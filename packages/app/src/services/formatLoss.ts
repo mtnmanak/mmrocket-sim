@@ -3,6 +3,7 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { getCatalogue, matchDbMotor, manufacturerMatches, type MotorDbEntry } from './motorDb.js';
 import { asStageNodes, nameOr, stageDefaultName } from '../tree/treeModel.js';
 import { num, numOpt } from '../tree/nodeNum.js';
+import { surfaceRoughnessOf } from '../tree/schema.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import { motorLengthLossNotes } from '../tree/motorLength.js';
 import { savedConfigLabel, type SavedConfig, type FlightOverrides } from '../model/design.js';
@@ -249,7 +250,8 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       'tubecoupler', 'trapezoidfinset', 'ellipticalfinset', 'freeformfinset', 'podset', 'parallelstage',
       'launchlug', 'tubefinset', 'parachute', 'streamer'].includes(n.type) && num(n, 'overrideCGX', 1) <= 0,
     'CG overrides at or ahead of the part’s front reopen here on the computed CG');
-    parts(n => ['rough', 'finishpolished', 'roughunfinished', 'optimum', 'mirror'].includes(String(n['finish'])),
+    parts(n => surfaceRoughnessOf(n) === undefined
+      && ['rough', 'finishpolished', 'roughunfinished', 'optimum', 'mirror'].includes(String(n['finish'])),
       'Surface finish is reduced to RockSim’s nearest finish choice');
     parts(n => ['stage', 'parallelstage'].includes(n.type) && has(n, 'separationEvent', 'separationDelay', 'separationAltitude'),
       'Separation settings are not kept; the reader supplies its own separation defaults');

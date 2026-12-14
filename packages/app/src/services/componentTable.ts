@@ -2,10 +2,10 @@ import type { ComponentInfo, ComponentNode, RocketTree } from '@online-openrocke
 import { numOpt } from '../tree/nodeNum.js';
 import { lineInstanceCount } from '../tree/counts.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
-import { blankValue, DISPLAY_NAME, FIELDS, type FieldDef } from '../tree/schema.js';
+import { blankValue, DISPLAY_NAME, FIELDS, METRES_PER_MICROMETRE, surfaceRoughnessOf, type FieldDef } from '../tree/schema.js';
 import { shroudEnds } from '../tree/shroud.js';
 import { asStageNodes, copiesInside, kernelStageIdByNode, nameOr } from '../tree/treeModel.js';
-import { siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
+import { fmtFieldValue, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { csvCell } from './csvUtil.js';
 import { materialCaption } from './designMaterials.js';
 import type { Cell } from './xlsx.js';
@@ -171,7 +171,7 @@ export function componentTable(
     return total;
   };
 
-  const walk = (nodes: ComponentNode[], stageName: string, parentName: string, mult: number) => {
+  const walk = (nodes: ComponentNode[], stageName: string, parentName: string, mult: number, parent: ComponentNode) => {
     for (const n of nodes) {
       const info = infoOf(n);
       const section = info && (n.children ?? []).length > 0 ? flownSection(n, mult) : null;
@@ -192,6 +192,8 @@ export function componentTable(
             : n[f.key] === undefined ? own.dflt : n[f.key];
         if (own.bool) return raw === true ? 'yes' : raw === false ? 'no' : '';
         if (own.options) {
+          const roughness = f.key === 'finish' ? surfaceRoughnessOf(n, parent) : undefined;
+          if (roughness !== undefined) return `Custom (${fmtFieldValue(roughness / METRES_PER_MICROMETRE)} µm)`;
           if (typeof raw !== 'string') return '';
           return own.options.find(([v]) => v === raw)?.[1] ?? raw;
         }
@@ -226,13 +228,13 @@ export function componentTable(
         lineMaterial, line ? density('lineDensity') : '',
         filletActive ? (filletDensity === undefined ? 'Cardboard (default)' : material('filletMaterialName') || 'Custom') : '',
       ]);
-      walk(n.children ?? [], stageName, nameOr(n, DISPLAY_NAME[n.type] ?? n.type), mult * copiesInside(n));
+      walk(n.children ?? [], stageName, nameOr(n, DISPLAY_NAME[n.type] ?? n.type), mult * copiesInside(n), n);
     }
   };
 
   for (const stage of asStageNodes(tree)) {
     const stageName = nameOr(stage, 'Stage');
-    walk(stage.children ?? [], stageName, stageName, 1);
+    walk(stage.children ?? [], stageName, stageName, 1, stage);
   }
 
   return { headers, rows, dimensionColumns };

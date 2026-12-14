@@ -3268,6 +3268,16 @@ describe('RockSim nose cone base extension', () => {
     expect(b.length).toBeCloseTo(a.length, 6);
   }, 60000);
 
+  it('writes the nose extension separately when only its custom finish differs', () => {
+    const { name, tree } = importRkt(fixture('rocksimTestRocket1.rkt'));
+    const chain = tree.components[0]!.children!;
+    ext(chain)!.surfaceRoughness = 21e-6;
+    const notes: string[] = [];
+    const xml = exportRkt({ name, tree, notes });
+    expect(xml).toContain('<BaseExtensionLen>0</BaseExtensionLen>');
+    expect(notes).toContainEqual(expect.stringMatching(/nearest RockSim surface finish preset/));
+  });
+
   it('refuses to fold a tube the user has edited', () => {
     for (const edit of [{ outerRadius: 0.09 }, { thickness: 0.009 },
       { density: 2000 }, { materialName: 'Edited material' }, { finish: 'smooth' }]) {

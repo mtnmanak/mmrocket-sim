@@ -52,6 +52,12 @@ const ALLOWED: { file: string; pattern: Pattern; snippet: string; reason: string
     reason: 'PadMassLine: both arms render a <p role="status"> in the same position, so React keeps the one node '
       + 'and only its text changes; the empty arm is the region waiting for its first message.',
   },
+  {
+    file: 'components/PropertyPanel.tsx', pattern: 'nested',
+    snippet: '{isFinish && supportsCustomSurfaceRoughness(node.type) && <div> … <div role="status">',
+    reason: 'The custom-roughness field mounts with the selected part, before any edit; its status region is empty '
+      + 'until a commit clamps the typed value, so the region exists before its first message.',
+  },
   // The workspace tabs. Keeping a hidden tab's panel mounted is a layout and
   // state change of its own, not this scan's to make.
   ...[

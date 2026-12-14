@@ -31,7 +31,7 @@ public abstract class TubeCalc extends RocketComponentCalc {
 		innerArea = Math.PI * MathUtil.pow2(tube.getInnerRadius());
 		totalArea = Math.PI * MathUtil.pow2(tube.getOuterRadius());
 		frontalArea = totalArea - innerArea;
-		epsilon = tube.getFinish().getRoughnessSize(); // roughness; note we don't maintain surface roughness of
+		epsilon = tube.getSurfaceRoughness(); // roughness; note we don't maintain surface roughness of
 		// interior separately from exterior.
 	}
 

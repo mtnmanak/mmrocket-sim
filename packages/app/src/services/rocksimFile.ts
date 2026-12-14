@@ -35,7 +35,7 @@ import {
   type OrkMotorRef,
 } from './orkFile.js';
 import { applyPresetLinks, createPresetLinkResolver, type PendingPresetLink, type Preset } from './presets.js';
-import { DISPLAY_NAME, fieldLimit, interleaveRotation, MAX_EVENT_ALTITUDE_M } from '../tree/schema.js';
+import { DISPLAY_NAME, fieldLimit, interleaveRotation, MAX_EVENT_ALTITUDE_M, nearestFinish, surfaceRoughnessOf } from '../tree/schema.js';
 import { evidenceGatedMotorId, findDbMotor, type MotorDbEntry } from './motorDb.js';
 import { physicalEvidenceFits, type MotorMatchContext } from './motorMatchPolicy.js';
 import { indexRocksimMotors, rocksimBurnTime, rocksimMotorEvidence, MAX_RKT_SERIAL_CHARACTERS, MAX_RKT_SERIAL_LENGTH, MAX_RKT_SERIAL_RECORDS } from './rocksimMotorEvidence.js';
@@ -230,6 +230,7 @@ const CROSS_SECTION_TO_CODE: Record<string, number> = lookupTable({ square: 0, r
 const FINISH_FROM_CODE: Record<string, string> = lookupTable({
   '0': 'polished', '1': 'smooth', '2': 'normal', '3': 'unfinished',
 });
+const RKT_FINISHES = Object.values(FINISH_FROM_CODE);
 const FINISH_TO_CODE = (finish: unknown): number => {
   switch (finish) {
     case 'polished': case 'finishpolished': return 0;
@@ -3912,7 +3913,8 @@ export function exportRkt(input: RktExportInput): string {
       if (b['filled'] === true) continue;
       if (numOpt(b, 'density') !== numOpt(a, 'density')
         || b['materialName'] !== a['materialName']
-        || (b['finish'] ?? 'normal') !== (a['finish'] ?? 'normal')) continue;
+        || (b['finish'] ?? 'normal') !== (a['finish'] ?? 'normal')
+        || surfaceRoughnessOf(b) !== surfaceRoughnessOf(a)) continue;
       if ((b.children ?? []).length) continue;
       // Finite overrides only, as common() reads them (audit row 522): a NaN or
       // infinite one overrides nothing in the kernel, and it kept the fold from
@@ -4278,7 +4280,12 @@ export function exportRkt(input: RktExportInput): string {
     }
     emit(`<KnownCG>${knownCG}</KnownCG>`);
     emit(`<UseKnownCG>${useKnown && !missingCounterpart ? 1 : 0}</UseKnownCG>`);
-    emit(`<FinishCode>${FINISH_TO_CODE(node['finish'])}</FinishCode>`);
+    const roughness = surfaceRoughnessOf(node, parent ?? undefined);
+    const finish = roughness === undefined ? node['finish'] : nearestFinish(roughness, RKT_FINISHES);
+    if (roughness !== undefined) {
+      notes?.push(`“${noteField(nameOr(node, dfltName))}”: .rkt saves the nearest RockSim surface finish preset in place of custom roughness. Save as .ork to keep the typed value.`);
+    }
+    emit(`<FinishCode>${FINISH_TO_CODE(finish)}</FinishCode>`);
     emit(`<SerialNo>${serial}</SerialNo>`);
     emit(`<LocationMode>${mode}</LocationMode>`);
     emit(`<Xb>${xbMm}</Xb>`);

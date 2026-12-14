@@ -29,7 +29,7 @@ import { OrkRocket } from '@online-openrocket/engine';
 import { recordCurrentPlacement } from '../services/legacyPositionCheck.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { axialLength, positionOf, resolveAbsolutePositions } from './position.js';
-import { defaultParams, DISPLAY_NAME, FIELDS, FINISH, type EditorComponentType } from './schema.js';
+import { defaultParams, DISPLAY_NAME, FIELDS, FINISH, hasSurfaceFinish, supportsCustomSurfaceRoughness, surfaceFinishPresetLabel, surfaceRoughnessLabel, surfaceRoughnessOf, type EditorComponentType } from './schema.js';
 import { shroudEnds, surfaceBumpFrontalArea } from './shroud.js';
 import { clusterCount } from './cluster.js';
 import { num, numOpt, numOrNull } from './nodeNum.js';
@@ -90,6 +90,7 @@ export function makeNode(type: EditorComponentType): ComponentNode {
     id: freshId(),
     name: DISPLAY_NAME[type],
     ...defaultParams(type),
+    ...(hasSurfaceFinish(type) || type === 'railbutton' ? { finish: 'smooth' } : {}),
   } as ComponentNode;
 }
 
@@ -553,6 +554,7 @@ export function updateNode(
 ): RocketTree {
   const apply = (node: ComponentNode): ComponentNode => {
     const next = { ...node, ...patch };
+    if (next.surfaceRoughness === undefined) delete next.surfaceRoughness;
     // An explicitly stated wall replaces the importer's assumed bore.
     if (node['boreAssumed'] === true && Object.hasOwn(patch, 'thickness')
       && numOpt(next, 'thickness') !== undefined && !Object.hasOwn(patch, 'boreAssumed')) {
@@ -2155,15 +2157,17 @@ function hasField(node: ComponentNode, key: string): boolean {
 /** Effective finishes in this scope, using the kernel's Regular paint fallback. */
 export function surfaceFinishes(nodes: readonly ComponentNode[]): Set<string> {
   const finishes = new Set<string>();
-  const visit = (node: ComponentNode) => {
+  const visit = (node: ComponentNode, parent?: ComponentNode) => {
     if (hasField(node, FINISH.key)) {
       const stored = node[FINISH.key];
       const finish = typeof stored === 'string' ? stored.toLowerCase() : FINISH.dflt;
-      finishes.add(FINISH.options.some(([value]) => value === finish) ? finish : FINISH.dflt);
+      const roughness = surfaceRoughnessOf(node, parent);
+      finishes.add(roughness !== undefined ? String(roughness)
+        : FINISH.options.some(([value]) => value === finish) ? finish : FINISH.dflt);
     }
-    node.children?.forEach(visit);
+    node.children?.forEach(child => visit(child, node));
   };
-  nodes.forEach(visit);
+  nodes.forEach(node => visit(node));
   return finishes;
 }
 
@@ -2171,14 +2175,22 @@ export function surfaceFinishes(nodes: readonly ComponentNode[]): Set<string> {
  * Applies a patch to every node in the subtree rooted at rootId that carries the patched fields.
  * A null rootId scopes the patch to the whole rocket.
  */
-export function updateSubtreeNodes(tree: RocketTree, rootId: string | null, patch: Partial<ComponentNode>): RocketTree {
-  const keys = Object.keys(patch);
-  const walk = (nodes: ComponentNode[], inScope: boolean): ComponentNode[] => {
+export function updateSubtreeNodes(tree: RocketTree, rootId: string | null, patch: Partial<ComponentNode>, notes?: string[]): RocketTree {
+  const keys = Object.keys(patch).filter(key => key !== 'surfaceRoughness');
+  const changesRoughness = Object.hasOwn(patch, 'surfaceRoughness');
+  const walk = (nodes: ComponentNode[], inScope: boolean, parent?: ComponentNode): ComponentNode[] => {
     let changed = false;
     const result = nodes.map((node) => {
       const scoped = inScope || node.id === rootId;
-      const next = scoped && keys.every((key) => hasField(node, key)) ? { ...node, ...patch } : node;
-      const children = next.children && walk(next.children, scoped);
+      const next = scoped && (!changesRoughness || hasSurfaceFinish(node.type)) && keys.every(key => hasField(node, key))
+        ? { ...node, ...patch } : node;
+      if (next !== node && changesRoughness && surfaceRoughnessOf(next, parent) === undefined) {
+        if (next.surfaceRoughness !== undefined && supportsCustomSurfaceRoughness(next.type)) {
+          notes?.push(`“${noteField(nameOr(next, next.type))}”: custom surface roughness ${surfaceRoughnessLabel(next.surfaceRoughness)} exceeds the supported range. Using the ${surfaceFinishPresetLabel(next)} preset instead.`);
+        }
+        delete next.surfaceRoughness;
+      }
+      const children = next.children && walk(next.children, scoped, next);
       const updated = children !== next.children ? { ...next, children } : next;
       changed ||= updated !== node;
       return updated;
@@ -2190,8 +2202,8 @@ export function updateSubtreeNodes(tree: RocketTree, rootId: string | null, patc
 }
 
 /** Applies a patch to every node that carries the patched fields. */
-export function updateAllNodes(tree: RocketTree, patch: Partial<ComponentNode>): RocketTree {
-  return updateSubtreeNodes(tree, null, patch);
+export function updateAllNodes(tree: RocketTree, patch: Partial<ComponentNode>, notes?: string[]): RocketTree {
+  return updateSubtreeNodes(tree, null, patch, notes);
 }
 
 /**
@@ -2205,7 +2217,7 @@ function aftRadiusOf(n: ComponentNode): number | null {
 
 /**
  * New components default to the specs of the component they follow: outer
- * diameter continues the airframe line, and material/finish carry over
+ * diameter continues the airframe line, and material carries over
  * (from the previous sibling, else the parent).
  */
 export function inheritDefaults(
@@ -2223,9 +2235,6 @@ export function inheritDefaults(
     out['density'] = density;
     if (src['materialName'] !== undefined) out['materialName'] = src['materialName'];
     else delete out['materialName'];
-  }
-  if (src['finish'] !== undefined && fields.some(f => f.key === 'finish')) {
-    out['finish'] = src['finish'];
   }
 
   // Airframe diameter continuity along the top-level chain.
@@ -2372,11 +2381,14 @@ export function defaultTree(): RocketTree {
  * rocket the Quick Start was written for (Eric, 2026-09-21).
  */
 export function isPristineDefault(t: RocketTree): boolean {
-  const strip = (n: ComponentNode): unknown => {
+  const strip = (n: ComponentNode, legacy = false): unknown => {
     const { id: _id, children, ...rest } = n;
-    return { ...rest, children: (children ?? []).map(strip) };
+    if (legacy) delete rest['finish'];
+    return { ...rest, children: (children ?? []).map(child => strip(child, legacy)) };
   };
   const ref = defaultTree();
-  return t.name === ref.name
-    && JSON.stringify(t.components.map(strip)) === JSON.stringify(ref.components.map(strip));
+  if (t.name !== ref.name) return false;
+  const design = JSON.stringify(t.components.map(n => strip(n)));
+  return design === JSON.stringify(ref.components.map(n => strip(n)))
+    || design === JSON.stringify(ref.components.map(n => strip(n, true)));
 }

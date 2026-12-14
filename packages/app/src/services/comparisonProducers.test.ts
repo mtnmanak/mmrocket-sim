@@ -1166,7 +1166,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // S3a-13 counts matching design option labels to show exact SI on collisions.
     // PropertyPanel.materials tests the same-name pair in both bulk selectors.
     // W4I post-cap: the STL clamp compares against MESH_CLAMP_TOLERANCE_M, not noticeEqual (one fewer).
-    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 11,
+    // U2c adds the bounded roughness field's shown range and its requested/flown notice.
+    // App.surfaceFinish.test covers the absolute cap, the lug bore cap and zero.
+    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 15,
     // W4I S3b-g5 converts a spinner step to the preferred motor dimension.
     // ScaleDialog.test covers clicking and ArrowUp. Fit limits are unchanged.
     'components/ScaleDialog.tsx': reviewedCensus.app['components/ScaleDialog.tsx'] + 1,
@@ -1279,7 +1281,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // A22 reuses noticeEqual for the 22.02 replacement note. The packed-radius
     // regressions in orkFile.test cover arithmetic residue and changed diameters.
     // Combined with the two RASAero part markers above (+4 from 537): 537 + 4 + 1.
-    'services/orkFile.ts': 542,
+    // U2c reads the roughness attribute from the successful <finish> setter.
+    // surfaceRoughness.test covers duplicate setters and invalid values.
+    'services/orkFile.ts': 543,
     // The canonicalizer has two markup literals (closing the XML declaration
     // and emitting a start tag). Motor inputs now serialize in orkFile above.
     'services/designFingerprint.ts': 2,
@@ -1341,7 +1345,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     // W3H S4a-g3 reuses the unit-aware limit text for restored and edited
     // rail-button dimensions. numericFieldRules.test pins both paths at the bounds.
-    'tree/sanitize.ts': reviewedCensus.app['tree/sanitize.ts'] + 3,
+    // U2c reports rejected custom roughness and the preset used on restore and import.
+    // The restore and bulk cases in surfaceRoughness.test cover both producers.
+    'tree/sanitize.ts': reviewedCensus.app['tree/sanitize.ts'] + 4,
+    'tree/treeModel.ts': reviewedCensus.app['tree/treeModel.ts'] + 1,
     // UI r2: small-alpha display precision belongs only to Flight loads.
     // The 1e-6 rad floor is display-only; no flight threshold is changed.
     // FlightLoadStats tests cover drift and small nonzero angles in both units.

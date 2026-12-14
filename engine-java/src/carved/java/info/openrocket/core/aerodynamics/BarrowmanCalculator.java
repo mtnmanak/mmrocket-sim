@@ -1038,6 +1038,10 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	 * @param warningSet    Set to handle warnings
 	 * @return friction drag for entire rocket
 	 */
+	private static double roughnessLimit(double roughness, double length, double correction) {
+		return 0.032 * Math.pow(roughness / length, 0.2) * correction;
+	}
+
 	private double calculateFrictionCD(FlightConfiguration configuration, FlightConditions conditions,
 			Map<RocketComponent, AerodynamicForces> forceMap, WarningSet warningSet) {
 		
@@ -1078,11 +1082,18 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			}
 
 			// Calculate the roughness-limited friction coefficient
-			Finish finish = ((ExternalComponent) c).getFinish();
-			if (Double.isNaN(roughnessLimited[finish.ordinal()])) {
-				roughnessLimited[finish.ordinal()] = 0.032
-						* Math.pow(finish.getRoughnessSize() / configuration.getLengthAerodynamic(), 0.2) *
-						roughnessCorrection;
+			ExternalComponent external = (ExternalComponent) c;
+			double componentRoughnessLimit;
+			if (external.hasCustomSurfaceRoughness()) {
+				componentRoughnessLimit = roughnessLimit(external.getSurfaceRoughness(),
+						configuration.getLengthAerodynamic(), roughnessCorrection);
+			} else {
+				Finish finish = external.getFinish();
+				if (Double.isNaN(roughnessLimited[finish.ordinal()])) {
+					roughnessLimited[finish.ordinal()] = roughnessLimit(finish.getRoughnessSize(),
+							configuration.getLengthAerodynamic(), roughnessCorrection);
+				}
+				componentRoughnessLimit = roughnessLimited[finish.ordinal()];
 			}
 			
 			/*
@@ -1095,8 +1106,8 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			if (partialLaminar(configuration)) {
 
 				// For perfect finish require Re > 1e6
-				if ((Re > 1.0e6) && (roughnessLimited[finish.ordinal()] > Cf)) {
-					componentCf = roughnessLimited[finish.ordinal()];
+				if ((Re > 1.0e6) && (componentRoughnessLimit > Cf)) {
+					componentCf = componentRoughnessLimit;
 				} else {
 					componentCf = Cf;
 				}
@@ -1104,7 +1115,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			} else {
 				
 				// For fully turbulent use simple max
-				componentCf = Math.max(Cf, roughnessLimited[finish.ordinal()]);
+				componentCf = Math.max(Cf, componentRoughnessLimit);
 				
 			}
 

@@ -264,8 +264,9 @@ it('J4 r3 keeps the measured button antecedent and original section introduction
 
 it('round 2 puts the RASAero save-note explanation before the Optimum round-trip detail', () => {
   const rendered = html();
-  expect(rendered.indexOf('The save note names that choice and the parts whose finish changes.'))
-    .toBeLessThan(rendered.indexOf("The app's Optimum paint"));
+  const note = rendered.indexOf('The save note names the parts that reopen at a different roughness.');
+  expect(note).toBeGreaterThan(-1);
+  expect(note).toBeLessThan(rendered.indexOf('Preset finishes save as these RASAero surfaces'));
 });
 
 it('keeps the Mach-Alt import rule inside its anchored glossary entry', () => {

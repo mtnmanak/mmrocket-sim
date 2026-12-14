@@ -7,6 +7,7 @@ import { PREFERRED_OPENING_SPEED_MS, MAX_CAUTION_OPENING_SPEED_MS } from './reco
 import type { RecordedFlightOverride } from './flightOverrideSummary.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { stageMotorInfo as motorInfoOf } from './flightPipeline.js';
+import { surfaceRoughnessOf } from '../tree/schema.js';
 import { flownInstanceCount, flownRecoveryDevices, hasIgnitionSourceStage, kernelStageIdByNode, motorMounts, mountMotorCount, stageRecoveryById, stages, type FlownRecoveryDevice } from '../tree/treeModel.js';
 import { lineInstanceCount } from '../tree/counts.js';
 import { numOrNull, num } from '../tree/nodeNum.js';
@@ -1567,6 +1568,12 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
           && (n['radiusMethod'] === 'coaxial'
             || (n['radiusMethod'] === 'free' && num(n, 'radiusOffset', 0) === 0)))
         || (n.children ?? []).some(visit);
+      return tree.components.some(visit);
+    } },
+  { id: 'custom-surface-roughness-v12', description: 'custom surface roughness',
+    affectsTree: tree => {
+      const visit = (node: ComponentNode): boolean => surfaceRoughnessOf(node) !== undefined
+        || (node.children ?? []).some(visit);
       return tree.components.some(visit);
     } },
 ];

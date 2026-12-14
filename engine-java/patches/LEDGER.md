@@ -1,5 +1,26 @@
 # Patch ledger
 
+## Per-part equivalent sand roughness (PRFL-2, 2026-12-14)
+
+- `ExternalComponent` stores an optional roughness in metres. The preset enum,
+  its values, and the Regular paint fallback are unchanged. The factory reads
+  `surfaceRoughness` from a component tree after attaching the part. Custom
+  external roughness is limited to 0-500 um, the existing Finish envelope.
+  Launch lugs and tube fins with an open bore also use the Swamee-Jain
+  relative-roughness ceiling of 0.05 times the bore diameter. Rejected values
+  leave the preset active, with the requested and flown roughness reported in
+  static and flight warnings. Component copies retain the accepted field.
+- `BarrowmanCalculator` passes the typed value through the existing roughness
+  limit in every model, including Classic. The per-preset cache stays on the
+  legacy path, so custom values on parts with the same preset remain independent.
+  `TubeCalc` uses the same input for pressure loss through open tubes, as it
+  already did for preset roughness. Existing drag overrides still take priority.
+- Two appended `goldenJvm` rows cover Kbf and Classic preset and custom drag.
+  The engine test also compares in-process drag and apogee for Classic, Kbf,
+  Hybrid and Supersonic. The lane's Gradle wrapper could not create its lock
+  directory. The before/after golden comparison, generated artifact and
+  JVM/TeaVM differential result are pending the integration build.
+
 ## In-line pod base exposure (Tier 0 row 193(a), 2026-12-13)
 
 - **Why:** the topological next-component search can miss a pod's aft

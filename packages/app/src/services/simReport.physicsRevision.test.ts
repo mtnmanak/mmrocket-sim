@@ -248,7 +248,7 @@ describe('ordered physics revision history', () => {
 describe('in-line pod base drag provenance', () => {
   it('stamps new runs and flags older Classic runs with a one-copy coaxial or free zero-offset pod', () => {
     const id = 'inline-pod-base-drag-v11';
-    expect(PHYSICS_REVISION).toBe(id);
+    expect(PHYSICS_REVISION).toBe('custom-surface-roughness-v12');
     const old = { physicsRevision: 'radius-ring-instances-v10' };
     for (const instanceCount of [undefined, 1, 2]) {
       for (const radiusMethod of [undefined, 'coaxial', 'free', 'relative', 'surface']) {
@@ -261,6 +261,7 @@ describe('in-line pod base drag provenance', () => {
             || (radiusMethod === 'free' && (radiusOffset ?? 0) === 0));
           expect(physicsRevisionsMissed(old, cur).map(r => r.id)).toEqual(affected ? [id] : []);
           expect(physicsRevisionsMissed({ physicsRevision: id }, cur)).toEqual([]);
+          expect(physicsRevisionsMissed({ physicsRevision: PHYSICS_REVISION }, cur)).toEqual([]);
         }
       }
     }

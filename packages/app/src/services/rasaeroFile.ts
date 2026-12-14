@@ -31,7 +31,7 @@ import { axialLength, positionOf } from '../tree/position.js';
 import { isTailCone } from '../tree/tailCone.js';
 import { isAssembly } from '../tree/assembly.js';
 import { ventLimit } from '../tree/canopyVent.js';
-import { MAX_DIMENSION_M } from '../tree/schema.js';
+import { MAX_DIMENSION_M, presetSurfaceRoughness, supportsCustomSurfaceRoughness, surfaceRoughnessOf } from '../tree/schema.js';
 import {
   isaPressurePa, PAD_PRESSURE_HPA_RANGE, PAD_PRESSURE_SEA_LEVEL_MARGIN, PAD_TEMP_C_RANGE, padAir, SITE_ALTITUDE_M_RANGE,
 } from './atmosphere.js';
@@ -153,14 +153,8 @@ const SECTION_TO_AIRFOIL: Record<string, string> = lookupTable({
 /**
  * RASAero's eight global surface strings ↔ our nine finish ids.
  *
- * THIS IS DESKTOP'S OWN MAP, transcribed from
- * `RASAeroCommonConstants.RASAERO_TO_OPENROCKET_SURFACE` (24.12, `:340-364`)
- * and `OPENROCKET_TO_RASAERO_SURFACE` (`:367-388`). It is not a judgement
- * call: a `.CDX1` opened here and on the desktop has to get the same skin
- * friction, or the two apps disagree about drag on every part of the rocket
- * for a reason the user cannot see. Desktop's own comment says the two sets of
- * finishes "are not really the same… there are some approximations here" —
- * true, and beside the point, because parity is the requirement.
+ * Desktop's fallback names are retained. The three paint surfaces also
+ * carry the approved RASAero roughness as a component input.
  *
  * Corrected 2026-09-07 (format audit rows 3 and 41). The previous table was
  * NOT desktop's and read rougher on the two strings the corpus actually uses:
@@ -186,12 +180,42 @@ const SURFACE_TO_FINISH: Record<string, string> = lookupTable({
  */
 const DEFAULT_SURFACE_FINISH = 'normal';
 
+// RASAero II Users Manual, p. 53, Table 1. PRFL-2 uses the nominal paint
+// values of 0.00025, 0.0004 and 0.0012 in: 6.35, 10.16 and 30.48 micrometres (RASAero II Users Manual, Table 1).
+const PAINT_ROUGHNESS_M: Readonly<Record<string, number>> = lookupTable({
+  'Smooth Paint': 6.35e-6,
+  'Camouflage Paint': 10.16e-6,
+  'Rough Camouflage Paint': 30.48e-6,
+});
+
+const SURFACE_ROUGHNESS_M = {
+  'Smooth (Zero Roughness)': 0,
+  'Polished': 1.27e-6,
+  'Sheet Metal': 4.064e-6,
+  ...PAINT_ROUGHNESS_M,
+  'Galvanized Metal': 152.4e-6,
+  'Cast Iron (Very Rough)': 254e-6,
+};
+
+function nearestCdx1Surface(roughness: number): string {
+  let closest = 'Smooth (Zero Roughness)';
+  let distance = Infinity;
+  for (const [surface, value] of Object.entries(SURFACE_ROUGHNESS_M)) {
+    const next = Math.abs(roughness - value);
+    if (next < distance) {
+      closest = surface;
+      distance = next;
+    }
+  }
+  return closest;
+}
+
 /**
  * The reverse. Missing desktop cases use nearest neighbours below. Optimum
  * follows desktop's OPENROCKET_TO_RASAERO_SURFACE (:372-373). RASAero's
  * Users Manual p. 53, Table 1 rates Sheet Metal at 0.00016 in (4.06 µm)
  * and Smooth Paint at 0.00025 in (6.35 µm): Sheet Metal is nearer the app's
- * 5 µm. Both import as optimum, so Smooth Paint saves back as Sheet Metal.
+ * 5 µm. Imported Smooth Paint also carries its custom roughness.
  *
  * RASAero has eight surface strings and OpenRocket has nine finishes, so
  * desktop's export leaves POLISHED (2 µm) and ROUGH (500 µm) with no case at
@@ -555,6 +579,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   const surfaceStr = text(design, ':scope > Surface');
   const surfaceKey = Object.keys(SURFACE_TO_FINISH).find(key => key.toLowerCase() === surfaceStr?.toLowerCase());
   const finish = (surfaceKey ? SURFACE_TO_FINISH[surfaceKey] : undefined) ?? DEFAULT_SURFACE_FINISH;
+  const surfaceRoughness = surfaceKey ? PAINT_ROUGHNESS_M[surfaceKey] : undefined;
   // Desktop warns on a surface string it does not know and falls back to
   // regular paint (`RASAeroCommonConstants.java:361-363`); say the same thing
   // rather than silently flying a finish the file never asked for.
@@ -2109,7 +2134,10 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   // Desktop SurfaceFinishHandler applies the global surface to every
   // ExternalComponent, including generated shoulders, boat tails and lugs.
   const applyFinish = (nodes: ComponentNode[]) => { for (const n of nodes) {
-    if (['nosecone', 'bodytube', 'transition', 'trapezoidfinset', 'freeformfinset', 'launchlug'].includes(n.type)) n['finish'] = finish;
+    if (['nosecone', 'bodytube', 'transition', 'trapezoidfinset', 'freeformfinset', 'launchlug'].includes(n.type)) {
+      n['finish'] = finish;
+      if (surfaceRoughness !== undefined && supportsCustomSurfaceRoughness(n.type)) n.surfaceRoughness = surfaceRoughness;
+    }
     applyFinish(n.children ?? []);
   } };
   applyFinish(tree.components);
@@ -2612,11 +2640,18 @@ export function cdx1WrittenParts(tree: RocketTree): Cdx1WrittenParts {
 }
 
 /** One global finish, weighted by represented exterior wetted area (m²). */
-export function cdx1SurfaceFinish(tree: RocketTree): { surface: string; note: string | null } {
+export function cdx1SurfaceFinish(tree: RocketTree): { surface: string; note: string | null; hasCustom: boolean } {
   const written = cdx1WrittenParts(tree);
   const parts = [...written.exterior, ...written.fins, ...written.lugs];
   const finishOf = (n: ComponentNode): string => typeof n['finish'] === 'string' && Object.hasOwn(FINISH_TO_SURFACE, n['finish'])
     ? n['finish'] : DEFAULT_SURFACE_FINISH;
+  const hasCustom = parts.some(n => surfaceRoughnessOf(n) !== undefined);
+  const surfaceKey = (n: ComponentNode): string => {
+    const finish = finishOf(n);
+    if (!hasCustom) return finish; // Keep the preset-only area vote used by older saves.
+    const roughness = surfaceRoughnessOf(n);
+    return roughness === undefined ? FINISH_TO_SURFACE[finish]! : nearestCdx1Surface(roughness);
+  };
   const ends = flownTransitionEnds(tree);
   const instances = new Map<ComponentNode, number>();
   const walk = (nodes: ComponentNode[], count: number) => { for (const n of nodes) {
@@ -2648,18 +2683,23 @@ export function cdx1SurfaceFinish(tree: RocketTree): { surface: string; note: st
   };
   const totals = new Map<string, number>();
   for (const n of parts) {
-    const finish = finishOf(n);
+    const finish = surfaceKey(n);
     const wetted = area(n) * (instances.get(n) ?? 1);
     totals.set(finish, (totals.get(finish) ?? 0) + (Number.isFinite(wetted) ? wetted : 0));
   }
   // Stable ties keep the first represented finish; an empty design uses normal.
   const chosen = [...totals].reduce((best, entry) => entry[1] > best[1] ? entry : best,
-    [DEFAULT_SURFACE_FINISH, -1] as [string, number])[0];
-  const surface = FINISH_TO_SURFACE[chosen]!;
-  const reopened = SURFACE_TO_FINISH[surface]!;
-  const different = parts.filter(n => finishOf(n) !== reopened);
-  return { surface, note: different.length
-    ? `Surface finish is global: ${surface} (the finish covering the largest exterior wetted area, mapped to RASAero’s nearest choice). `
+    [FINISH_TO_SURFACE[DEFAULT_SURFACE_FINISH]!, -1] as [string, number])[0];
+  const surface = hasCustom ? chosen : FINISH_TO_SURFACE[chosen] ?? chosen;
+  const reopenedRoughness = PAINT_ROUGHNESS_M[surface]
+    ?? presetSurfaceRoughness(SURFACE_TO_FINISH[surface] ?? DEFAULT_SURFACE_FINISH);
+  const different = parts.filter(n => {
+    const roughness = surfaceRoughnessOf(n) ?? presetSurfaceRoughness(finishOf(n));
+    // Equivalent decimal micrometre values can differ by an ulp after SI conversion.
+    return Math.abs(roughness - reopenedRoughness) > Number.EPSILON * Math.max(roughness, reopenedRoughness);
+  });
+  return { surface, hasCustom, note: different.length
+    ? `Surface finish is global: ${surface}${totals.size > 1 ? ' (selected by exterior wetted area)' : ''}. `
       + `These parts reopen with a different finish, changing skin friction and flight: ${noteField(different.map(n => nameOr(n, n.type)).join(', '))}.`
     : null };
 }
@@ -3360,8 +3400,9 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     locM += shoulderLen + bodyLen + btLen;
   }
 
-  const { surface, note: surfaceNote } = cdx1SurfaceFinish(tree);
+  const { surface, note: surfaceNote, hasCustom } = cdx1SurfaceFinish(tree);
   if (surfaceNote) notes?.push(surfaceNote);
+  if (hasCustom) notes?.push(`Custom surface roughness is saved as a single RASAero surface preset for the whole rocket (${surface}). Save as .ork to keep per-part values.`);
   emit(`<Surface>${surface}</Surface>`);
   emit('<CD>0</CD>');
   emit('<ModifiedBarrowman>False</ModifiedBarrowman>');

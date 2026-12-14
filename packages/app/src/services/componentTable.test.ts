@@ -33,6 +33,23 @@ const infoFor = (id: string): ComponentInfo | null => (id === 'n' ? {
 const prefs = { units: INITIAL_UNITS, radiusMode: 'diameter' as const };
 
 describe('componentTable', () => {
+  it('prints flown custom roughness in the existing finish column in CSV and XLSX', () => {
+    const input: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', name: 'Airframe', finish: 'optimum', surfaceRoughness: 6.35e-6 },
+      { type: 'bodytube', name: 'Smooth tube', finish: 'smooth', surfaceRoughness: 0 },
+      { type: 'bodytube', name: 'Preset tube', finish: 'smooth' },
+    ] }] };
+    const table = componentTable(input, prefs);
+    const column = table.headers.indexOf('Surface finish');
+    expect(table.rows.map(row => row[column])).toEqual(['Custom (6.35 µm)', 'Custom (0 µm)', 'Smooth paint (20 µm)']);
+    const csv = componentCsv(table);
+    const sheet = strFromU8(unzipSync(tableToXlsx(table.headers, table.rows))['xl/worksheets/sheet1.xml']!);
+    for (const exported of [csv, sheet]) {
+      expect(exported).toContain('Custom (6.35 µm)');
+      expect(exported).toContain('Custom (0 µm)');
+    }
+  });
+
   it('exports corrected Paraline captions in the line and cord cells of CSV and XLSX', () => {
     const lineMaterialName = 'Paraline Small IIIA (6.4 mm, 1.4 in)';
     const caption = 'Paraline small IIIA (6.4 mm, 1/4 in)';
