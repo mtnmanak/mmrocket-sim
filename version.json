@@ -1,5 +1,5 @@
 {
-  "version": "0.242",
+  "version": "0.243",
   "released": "2026-12-14",
-  "note": "Security updates to three dependencies; no flight or file format changes."
+  "note": "Four more run-table columns (launch guide length, wind profile, app version, Batch group delays) and a rough-estimate label on the roll-rate chart for canted fins."
 }

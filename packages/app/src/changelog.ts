@@ -40,6 +40,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.243",
+    "date": "2026-12-14",
+    "title": "Four more run-table columns, and a rough-estimate label on the roll-rate chart for canted fins",
+    "summary": [
+      "The downloaded run table (CSV and XLSX) and the flight-data bundle gain four columns after the existing ones: Launch guide length (m), Wind profile, App version and Group delays (s). Every existing column keeps its place.",
+      "On a design with canted fins, the Roll rate ÷ pitch natural frequency chart is labelled a rough estimate: checked against wind-tunnel and free-flight data, the simulated roll rate can be off by a factor of two or more.",
+      "No flight changes: apogees, speeds and every other number are as in v0.242."
+    ],
+    "items": [
+      "RUN TABLE. The CSV and XLSX run tables add four columns after “A barometric altimeter would read”, which stays where it was: Launch guide length (m), the rod or rail length entered for the run; Wind profile, the wind the run flew, level by level from the lowest, each with speed, direction and gust σ (rounded to 0.1 m, 0.01 m/s and 0.1°; the bundle’s launch-and-weather.json keeps the full profile); App version, the version that ran the simulation; and Group delays (s), for Batch combination rows, the delay each tube flew in each group, with a tube that did not ignite marked as such. Launch guide length and Wind profile come from the launch conditions the run recorded and are blank where none were recorded; App version and Group delays are blank for rows saved before this release. The flight-data bundle’s run.json carries the same values.",
+      "CANTED FINS. When a fin set has cant, the title of the Roll rate ÷ pitch natural frequency chart (and of a roll-rate chart, where one is shown) ends “Rough estimate for canted fins”, and the Stability diagnostics explanation says that, checked against wind-tunnel and free-flight data, the simulated roll rate can be off by a factor of two or more. The roll rate itself is unchanged.",
+      "WHAT FLIES DIFFERENTLY. Nothing: no simulation code changed."
+    ]
+  },
+  {
     "version": "0.242",
     "date": "2026-12-14",
     "title": "Security updates to three dependencies",
