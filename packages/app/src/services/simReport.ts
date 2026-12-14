@@ -17,7 +17,7 @@ import { storedWarnings } from './storedWarnings.js';
 import { APP_HYBRID_BAND, validHybridBand, type AeroProvenance } from './aeroProvenance.js';
 import { recommendedMotorDelay } from './motorDelayPolicy.js';
 import { mountedDelayEntry } from './motorLabels.js';
-import { canReplayDelays, delayMountsOf, delayRecommendation, mountedDelaySelection, resolutionMatchesPolicy, validDelayResolution, type DelayMount, type DelayResolution } from './autoDelaySolver.js';
+import { canReplayDelays, delayMountsOf, delayRecommendation, mountedDelaySelection, resolutionMatchesPolicy, validDelayResolution, type DelayMount, type DelayResolution, type StoredDelay } from './autoDelaySolver.js';
 import { installedMounts } from './flightRunner.js';
 import { railProfileFromFlight, type RailProfile } from './railNeeded.js';
 import { profileSurface, type WindProfileConditions } from './windProfile.js';
@@ -55,6 +55,11 @@ export interface RunMountPath {
   mountPath: string;
   /** One-based combination group within the run. */
   group?: number;
+}
+
+export interface RunGroupDelay {
+  group: number;
+  mounts: { mountPath: string; delayS: StoredDelay | null; ignited?: boolean }[];
 }
 
 export interface BatchMountRecord {
@@ -611,6 +616,10 @@ export interface BranchReport {
 export interface SimRun extends WindProfileConditions, AeroProvenance {
   /** Optional on older runs. Metadata for local flight-data bundles, never a replay input. */
   exportContext?: RunExportContext;
+  /** Version stamped on the row when the app builds the flight report. */
+  appVersion?: string;
+  /** One-based Batch combination groups, with each original mount's flown setting. */
+  groupDelays?: RunGroupDelay[];
   designFingerprint?: string;
   motorId?: string;
   mountPath?: string;
@@ -2506,6 +2515,7 @@ export function buildSimRun(input: {
   primaryMountId?: string;
   launchMountId?: string;
   mountPaths?: ReadonlyMap<string, RunMountPath>;
+  batchGroups?: readonly (readonly string[])[];
   designFingerprint?: string;
   result: FlightResult;
   info: DesignStaticInfo;
@@ -2853,6 +2863,21 @@ export function buildSimRun(input: {
   } : undefined;
   const recommendedDelayS = delayResolution?.mounts.find(m => m.mountId === input.primaryMountId)?.recommendedDelay
     ?? recommendDelay(optimumDelayS);
+  const groupDelays: RunGroupDelay[] = [];
+  if (input.batch && input.batchGroups && delayResolution) {
+    const byId = new Map(delayResolution.mounts.map(mount => [mount.mountId, mount]));
+    for (const [index, ids] of input.batchGroups.entries()) {
+      const mounts = ids.flatMap(id => {
+        const record = byId.get(id);
+        if (!record?.mountPath) return [];
+        const fired = ignited.has(id);
+        return [{ mountPath: record.mountPath, delayS: fired ? record.flownDelay : null,
+          ...(fired ? {} : { ignited: false }) }];
+      });
+      if (mounts.length !== ids.length || mounts.length === 0) break;
+      groupDelays.push({ group: index + 1, mounts });
+    }
+  }
 
   // Landing drift + peak roll rate come from the symbol-keyed series (Pl /
   // θl / dΦ) — null on an engine artifact that predates that export.
@@ -3177,6 +3202,7 @@ export function buildSimRun(input: {
     advisoryMotors, result, input.advisoryMountNames) : [];
   const mountPath = input.mountPaths?.get(input.launchMountId ?? input.primaryMountId ?? '')?.mountPath;
   const motorId = catalogueMotorId(meta?.motorId);
+  const exportContext = runExportContext(launch, input.weatherSnapshot ?? null);
   return {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
     when: Date.now(),
@@ -3298,7 +3324,9 @@ export function buildSimRun(input: {
     ...(nozzleStages && nozzleStages.length > 0 ? { nozzleStages } : {}),
     ...(nozzleImpulses ? { nozzleImpulses } : {}),
     conditionsKey: conditionsKeyOf(launch),
-    exportContext: runExportContext(launch, input.weatherSnapshot ?? null),
+    exportContext,
+    appVersion: exportContext.appVersion,
+    ...(groupDelays.length >= 2 && groupDelays.length === input.batchGroups?.length ? { groupDelays } : {}),
     physicsRevision: PHYSICS_REVISION,
     // Only when finite — a NaN would reach localStorage as null and read back
     // as "no figure" anyway; absent says that honestly from the start.

@@ -139,7 +139,8 @@ function described(out: DescribeFileResult) {
   const notes = noteStrings({ ...out.notes, analysis: out.notes.analysis.slice(out.analysisWarningCount) });
   notes.analysis = [...out.notes.analysis.slice(0, out.analysisWarningCount).map(text => warningEcho(text)), ...notes.analysis];
   const { group: _group, ...importNote } = notes.import;
-  const stages = out.stages.map(stage => ({ ...stage, name: warningName(stage.name) }));
+  const stages = out.stages.map(stage => ({ ...stage, name: warningName(stage.name),
+    recovery: stage.recovery.map(device => ({ ...device, name: warningName(device.name) })) }));
   return {
     api: '1',
     name: displayEcho(out.name),

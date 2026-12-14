@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { strFromU8, unzipSync } from 'fflate';
 import {
   addRun, addRuns, appendImportedRuns, clearRuns, deleteRun, dismissRunHistoryRecovery, loadRuns, persistFailed, restoreRun, runCapNote, runHistoryRecovery, runsEvictedByLastWrite, runsEvictedForUndoByLastWrite,
   runsToCsv, runsToTable, runsUnsavedByLastWrite, stampRunDesignFingerprint,
@@ -16,6 +17,7 @@ import { summaryOf } from './storedRunIdentity.js';
 import { escapeXmlAttr } from './xmlUtil.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import { unreadableBackupKey } from './storeBackup.js';
+import { tableToXlsx } from './xlsx.js';
 
 it('attaches a late fingerprint by run ID and leaves a deleted run out of history', () => {
   localStorage.clear();
@@ -326,8 +328,8 @@ it('retains a valid stored wind profile and its source', () => {
   const context = runExportContext(DEFAULT_CONDITIONS);
   const blankPlace = runExportContext({ ...DEFAULT_CONDITIONS, windLevels, windProfileSource: { ...windProfileSource, place: '', kind: 'open-meteo', method: 'search' } });
   for (const candidate of [run, { ...run, exportContext: context }, { ...run, exportContext: blankPlace }]) {
-    expect(runsToCsv([candidate], undefined, undefined, null, include).split('\n')[1]).toMatch(/,Field,\r?$/);
-    expect(runsToCsv([candidate]).split('\n')[1]).toMatch(/,,\r?$/);
+    expect(runsToCsv([candidate], undefined, undefined, null, include).split('\n')[1]).toContain(',Field,,');
+    expect(runsToCsv([candidate]).split('\n')[1]).not.toContain('Field');
   }
 });
 
@@ -347,8 +349,99 @@ it('keeps recorded flight comparisons and drops malformed fields at the history 
   for (const field of ['barometricApogeeM', 'flownCurves', 'unweighed']) expect(bad).not.toHaveProperty(field);
   const table = runsToTable(loadRuns());
   expect(table.rows.every(row => row.length === table.headers.length)).toBe(true);
-  expect(table.headers.at(-1)).toBe('A barometric altimeter would read (m)');
+  expect(table.headers.at(-5)).toBe('A barometric altimeter would read (m)');
   expect(table.rows.map(row => row[table.headers.indexOf('A barometric altimeter would read (m)')])).toEqual([0, '']);
+});
+
+it('writes the recorded launch and combination metadata in CSV and XLSX, leaving old cells blank', () => {
+  const mountPath = 'mp1:stage[0]/bodytube[0]/innertube';
+  const groupDelays: SimRun['groupDelays'] = [
+    { group: 1, mounts: [{ mountPath: `${mountPath}[0]`, delayS: 0 }, { mountPath: `${mountPath}[1]`, delayS: 4.5 }] },
+    { group: 2, mounts: [{ mountPath: `${mountPath}[0]`, delayS: 'plugged' },
+      { mountPath: `${mountPath}[2]`, delayS: null, ignited: false }] },
+  ];
+  const launch = { ...DEFAULT_CONDITIONS, launchRodLengthM: 1.75, windAverage: 4, windStdDev: 0.5 };
+  const appVersion = '0.123';
+  const single = mkRun('launch', { appVersion, exportContext: runExportContext(launch) });
+  const rawGroups = groupDelays.map(group => ({ ...group, extraGroup: true,
+    mounts: group.mounts.map(mount => ({ ...mount, extraMount: true })) }));
+  const combo = mkRun('combo', { appVersion, batch: true, motorConfig: 'mixed 2+2', groupDelays: rawGroups,
+    exportContext: runExportContext({ ...launch,
+      windLevels: [{ altitude: 125, speed: 8, direction: -Math.PI / 2, standardDeviation: 1.25 },
+        { altitude: -25, speed: 4, direction: 0 }],
+  }) });
+  const archived = mkRun('old', { exportContext: runExportContext(launch) });
+  const malformed = mkRun('bad-context', { exportContext: { ...runExportContext(launch),
+    launch: { ...launch, launchRodLengthM: '1' as unknown as number },
+  } });
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([single, combo, archived, mkRun('legacy'), malformed]));
+  const rows = loadRuns();
+  expect(rows[1]?.groupDelays).toEqual(groupDelays);
+  expect(rows[4]).not.toHaveProperty('exportContext');
+  const table = runsToTable(rows, IMPERIAL_UNITS);
+  const singleWind = 'wind 4.00 m/s, gust σ 0.50 m/s';
+  const profile = 'layers: -25.0 m: 4.00 m/s @ 0.0 deg, gust σ 0.00 m/s; 125.0 m: 8.00 m/s @ -90.0 deg, gust σ 1.25 m/s';
+  expect(table.headers.slice(-4)).toEqual(['Launch guide length (m)', 'Wind profile', 'App version', 'Group delays (s)']);
+  expect(table.rows.map(row => row.slice(-4))).toEqual([
+    [1.75, singleWind, appVersion, ''], [1.75, profile, appVersion, JSON.stringify(groupDelays)],
+    [1.75, singleWind, '', ''], ['', '', '', ''], ['', '', '', ''],
+  ]);
+  const [header, singleCsv, comboCsv, oldCsv, legacyCsv] = runsToCsv(rows, IMPERIAL_UNITS).split('\n');
+  expect(header!.split(',')).toEqual(table.headers);
+  expect(singleCsv).toMatch(new RegExp(`,1\\.75,"${singleWind}",${appVersion},$`));
+  expect(comboCsv?.endsWith(`,1.75,"${profile}",${appVersion},"${JSON.stringify(groupDelays).replaceAll('"', '""')}"`)).toBe(true);
+  const rawTable = runsToTable([combo]);
+  const sheet = strFromU8(unzipSync(tableToXlsx(rawTable.headers, rawTable.rows))['xl/worksheets/sheet1.xml']!);
+  const workbook = new DOMParser().parseFromString(sheet, 'application/xml');
+  const windRef = Array.from(workbook.querySelectorAll('row[r="1"] c')).find(cell => cell.textContent === 'Wind profile')!
+    .getAttribute('r')!.replace(/1$/, '2');
+  const xlsxWind = workbook.querySelector(`c[r="${windRef}"]`)?.textContent;
+  const rawCsv = runsToCsv([combo]);
+  const csvWind = rawCsv.match(/,1\.75,"((?:[^"]|"")*)",0\.123,"\[/)?.[1]?.replaceAll('""', '"');
+  expect(xlsxWind).toBe(profile);
+  expect(csvWind).toBe(xlsxWind);
+  expect(rawTable.rows[0]?.at(-1)).toBe(JSON.stringify(groupDelays));
+  expect(rawCsv).not.toMatch(/extraGroup|extraMount/);
+  expect(combo.exportContext?.launch.windLevels?.[0]?.altitude).toBe(125);
+  expect(oldCsv?.endsWith(`,1.75,"${singleWind}",,`)).toBe(true);
+  expect(legacyCsv?.endsWith(',,,,')).toBe(true);
+});
+
+it('removes malformed version and group fields without discarding the saved runs', () => {
+  const mountPath = 'mp1:stage[0]/bodytube[0]/innertube[0]';
+  const first = { group: 1, mounts: [{ mountPath, delayS: 0 }] };
+  const second = { group: 2, mounts: [{ mountPath, delayS: 5 }] };
+  const badGroups = [null, [], [first], [first, null], [first, { ...second, group: 1 }], [first, { ...second, mounts: [] }],
+    [first, second, { ...second, group: 3 }, { ...second, group: 4 }],
+    [first, { ...second, mounts: Array.from({ length: 65 }, (_, i) => ({ mountPath: `${mountPath}/innertube[${i}]`, delayS: 5 })) }],
+    [first, { ...second, mounts: [second.mounts[0], { mountPath, delayS: 6 }] }],
+    ...[{ mountPath: '' }, { mountPath: 4 }, { mountPath: mountPath.replace('mp1:', 'mp2:') }, { mountPath: 'mp1:stage[0]' },
+      { mountPath: 'mp1:stage[0]/bogus[0]/bodytube[0]' },
+      { delayS: -1 }, { delayS: '5' }, { delayS: null }, { delayS: null, ignited: true }, { ignited: false }, { ignited: 'yes' }].map(fields =>
+      [first, { ...second, mounts: [{ ...second.mounts[0], ...fields }] }]), [first, { ...second, mounts: [null] }]];
+  const batches = badGroups.map((groupDelays, i) => ({ ...mkRun(`bad-${i}`, { batch: true, motorConfig: 'mixed 2+2' }), groupDelays,
+    appVersion: [null, 123, '', 'bad'][i % 4] }));
+  const singles = [{ ...mkRun('not-batch', { motorConfig: 'mixed 2+2' }), groupDelays: [first, second] },
+    { ...mkRun('batch-single', { batch: true, motorConfig: 'single' }), groupDelays: [first, second] }];
+  const invalid = [...batches, ...singles] as SimRun[];
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify(invalid));
+  const table = runsToTable(invalid);
+  expect(table.rows.map(row => row.slice(-2))).toEqual(invalid.map(() => ['', '']));
+  const restored = loadRuns();
+  expect(restored).toHaveLength(invalid.length);
+  for (const run of restored) {
+    expect(run).not.toHaveProperty('appVersion');
+    expect(run).not.toHaveProperty('groupDelays');
+  }
+});
+
+it.each(['launchRodLengthM', 'windAverage', 'windStdDev'] as const)('drops negative recorded %s at reload and export', key => {
+  const invalid = mkRun('invalid', { exportContext: runExportContext({ ...DEFAULT_CONDITIONS, [key]: -1 }) });
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([invalid]));
+  const restored = loadRuns();
+  expect(restored).toHaveLength(1);
+  expect(restored[0]).not.toHaveProperty('exportContext');
+  expect(runsToTable([invalid, ...restored]).rows.map(row => row.slice(-4))).toEqual([['', '', '', ''], ['', '', '', '']]);
 });
 
 it.each(['', '0x10', true, null])('S1d-4 blanks nonnumeric lead and detail values: %j', value => {
@@ -510,14 +603,14 @@ it.each([-1, '2', {}, Infinity])('invalid stored last deployment ground speed %j
 it('appends the pad gust setting to CSV/XLSX in wind units, leaving legacy cells blank', () => {
   const list = [mkRun('calm', { windSigma: 0 }), mkRun('gusty', { windSigma: 1 }), mkRun('old', { conditionsKey: '{"windStdDev":9}' })];
   const table = runsToTable(list, IMPERIAL_UNITS);
-  const suffix = ['Wind gust setting at pad (mph)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK', 'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place', 'A barometric altimeter would read (ft)'];
+  const suffix = ['Wind gust setting at pad (mph)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK', 'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place', 'A barometric altimeter would read (ft)', 'Launch guide length (m)', 'Wind profile', 'App version', 'Group delays (s)'];
   expect(table.headers.slice(78)).toEqual(suffix);
   expect(table.rows.map(row => row.slice(78, 81))).toEqual([[0, '', ''], [2.2, '', ''], ['', '', '']]);
   const csv = runsToCsv(list, IMPERIAL_UNITS).split('\n');
   const source = 'CG: unavailable; CP: unavailable; Static margin: unavailable';
   expect(csv[0]?.endsWith(suffix.join(','))).toBe(true);
-  expect(csv[2]?.endsWith(`,2.2,,,scope unknown,${source},,,,,,,,,,`)).toBe(true);
-  expect(csv[3]?.endsWith(`,,,,scope unknown,${source},,,,,,,,,,`)).toBe(true);
+  expect(csv[2]?.endsWith(`,2.2,,,scope unknown,${source},,,,,,,,,,,,,,`)).toBe(true);
+  expect(csv[3]?.endsWith(`,,,,scope unknown,${source},,,,,,,,,,,,,,`)).toBe(true);
 });
 
 it.each([null, -1, '2', {}, Infinity])('invalid stored gust sigma %j becomes unknown', windSigma => {

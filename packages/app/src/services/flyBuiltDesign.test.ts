@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { APP_VERSION } from '../version.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type {
@@ -99,7 +100,9 @@ function recordingHandle(mach: number, events: FlightResult['events'] = []): Fli
     setSupersonicAero: () => {},
     setRogersModifiedBarrowman: () => {},
     simulate: () => ({
-      summary: { maxMachNumber: mach, optimumDelay: 6, maxAltitude: 321 }, events, series: {},
+      summary: { maxMachNumber: mach, optimumDelay: 6, maxAltitude: 321 }, events,
+      series: { time: [], altitude: [], velocity: [], acceleration: [], mass: [], thrust: [], drag: [],
+        mach: [], stability: [], cpLocation: [], cgLocation: [], aoa: [] },
     }) as unknown as FlightResult,
   };
 }
@@ -147,7 +150,11 @@ function recorded(over: { mach?: number; aeroMode?: AeroState['aeroMode']; super
   const hardware = { state: 'ok', appliedTo: 'm-sus', deltaKg: 0.02 } as HardwareMassResult;
   const built: BuiltDesign<FlightHandle & { staticInfo: () => StaticInfo }> = {
     rocket: { ...recordingHandle(over.mach ?? 0.4), staticInfo: () => ({}) as StaticInfo },
-    info: { mass: 1.5, stabilityFloorCal: 0.67 } as BuiltDesign['info'],
+    info: {
+      length: 1.2, lengthAerodynamic: 1.2, mass: 1.5, massEmpty: 1.1, cg: 0.58, cgEmpty: 0.53,
+      rotationalInertia: 0.001, longitudinalInertia: 0.12, rotationalInertiaEmpty: 0.0008, longitudinalInertiaEmpty: 0.1,
+      cp: 0.7, cna: 8, stabilityCalibers: 2.4, stabilityFloorCal: 0.67, refDiameter: 0.05, warnings: 0, warningTexts: [],
+    },
     motorFailures: [{ mountId: 'm-ref', text: 'refused' }],
     flownRecovery: [{ id: 'chute', name: 'Chute', cd: null, cdNominal: null, diameter: null, spillHoleDiameter: null }],
     hardware,
@@ -490,6 +497,9 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       expect(runArg().motorCatalogue).toBe(input.motorCatalogue);
       // W3: sigma is report metadata; the kernel options remain pinned above.
       expect(runArg().launch.windStdDev).toBe(input.launch.windStdDev);
+      const report = realBuildSimRun(runArg());
+      expect(report.appVersion).toBe(APP_VERSION);
+      expect(report).not.toHaveProperty('groupDelays');
       // W3: retain the untouched kernel summary for the separate desktop comparison value.
       expect(runArg().result.summary.deploymentVelocity).toBe(flight.result.summary.deploymentVelocity);
       expect(runArg().result.summary.optimumDelay).toBe(flight.result.summary.optimumDelay);
@@ -762,9 +772,12 @@ async function bothWays(state: DesignState, aero: AeroState, nozzleTerms?: Built
   expect(out.run.stabilityFloorCal).toBe(b.built.info.stabilityFloorCal);
   expect(ref.run.stabilityFloorCal).toBe(a.built.info.stabilityFloorCal);
   for (const run of [out.run, ref.run]) {
-    const state = runStabilityState(run);
-    expect(run.staticMarginState).toBe(state);
-    expect(run.staticMarginOk).toBe(state === null ? null : state === 'ok' || state === 'short-ok');
+    expect(run.appVersion).toBe(APP_VERSION);
+    expect(run).not.toHaveProperty('groupDelays');
+    expect(run.exportContext?.launch.launchRodLengthM).toBe(state.launch.launchRodLengthM);
+    const stability = runStabilityState(run);
+    expect(run.staticMarginState).toBe(stability);
+    expect(run.staticMarginOk).toBe(stability === null ? null : stability === 'ok' || stability === 'short-ok');
   }
   expect(out.run.exportContext).toMatchObject({ launch: state.launch, weather: null });
   // W3: both independently flown reports retain the launch's gust sigma.

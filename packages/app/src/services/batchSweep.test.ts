@@ -428,12 +428,23 @@ it('keeps original paths and group numbers on unloaded nested mounts of a split 
     outerRadius: 0.006, thickness: 0.0005, motorMount: true }];
   const result = await sweep(input(tree, {
     autoDelay: false, launch: { ...DEFAULT_CONDITIONS, maxFlightTimeS: 5 },
-    candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')],
+    candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '7')],
     splits: [splitClusterTree(tree, 'mount')!],
   }), { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({}) });
   const nestedPath = motorMountPaths(tree).get('nested');
-  expect(result.rows.find(row => row.combo)?.run?.batchMounts?.filter(m => m.role === 'empty')
+  const combination = result.rows.find(row => row.combo)?.run;
+  expect(combination?.batchMounts?.filter(m => m.role === 'empty')
     .map(m => [m.mountPath, m.group])).toEqual([[nestedPath, 1], [nestedPath, 2]]);
+  const mountPath = motorMountPaths(tree).get('mount');
+  expect(combination?.groupDelays).toEqual([
+    { group: 1, mounts: [{ mountPath, delayS: 5 }] },
+    { group: 2, mounts: [{ mountPath, delayS: 7 }] },
+  ]);
+  for (const row of result.rows) {
+    expect(row.run?.appVersion).toBe(row.run?.exportContext?.appVersion);
+    expect(row.run?.appVersion).toBeDefined();
+    if (!row.combo) expect(row.run).not.toHaveProperty('groupDelays');
+  }
 }, 60_000);
 
 it('completes a batch flight with a blank fingerprint when the digest rejects', async () => {
@@ -2781,6 +2792,7 @@ it('K7: plugged exception provenance matches Auto and rejects P on charge recove
 it('K7: plugged combination provenance keys every target leg at Auto', async () => {
   const tree = clusterRocket('4-ring', 'ejection');
   const split = splitClusterTree(tree, 'mount')!;
+  const fly = vi.spyOn(flightRunner, 'flyLaunch');
   const { rows } = await sweep(input(tree, {
     candidates: [entry('a', 'Acme', 'E20', 'P'), entry('b', 'Acme', 'E22', 'P')],
     splits: [split], autoDelay: false,
@@ -2788,6 +2800,16 @@ it('K7: plugged combination provenance keys every target leg at Auto', async () 
   const row = rows.find((r) => r.combo)!;
   expect(row.error).toBeUndefined();
   expect(row.optimumForPlugged).toBe(true);
+  const index = rows.indexOf(row);
+  const original = fly.mock.calls[index]![1].assigned;
+  expect(original.map(([, mm]) => mm.spec.ejectionDelay)).toEqual([Infinity, Infinity]);
+  const flight: Awaited<ReturnType<typeof flightRunner.flyLaunch>> = await fly.mock.results[index]!.value;
+  const path = motorMountPaths(tree).get('mount');
+  expect(row.run!.groupDelays).toEqual(split.mountIds.map((id, i) => {
+    const delay = flight.delayResolution.mounts.find(m => m.mountId === id)?.flownDelay;
+    expect(typeof delay === 'number' && Number.isFinite(delay)).toBe(true);
+    return { group: i + 1, mounts: [{ mountPath: path, delayS: delay }] };
+  }));
   const assigned = Object.fromEntries(split.mountIds.map((id, i) => {
     const mm = loadedMotor(i === 0 ? 'a' : 'b', i === 0 ? 'E20' : 'E22');
     return [id, { ...mm, spec: { ...mm.spec, ejectionDelay: Infinity }, meta: { ...mm.meta, autoDelay: true } }];
@@ -3571,6 +3593,10 @@ it.each([4, 6])('Round 4: 125 flies every separate %s-ring arrangement into symm
     expect(run.batchMounts?.every(m => m.role === 'candidate')).toBe(true);
     const split = n === 4 || run.motorConfig === 'mixed 3+3' ? ring.halves! : ring.pairs!;
     const expectedGroups = new Map(split.mountGroups!.flatMap((ids, group) => ids.map(id => [id, group + 1])));
+    const paths = motorMountPaths(setup.tree);
+    expect(run.groupDelays).toEqual(split.mountGroups!.map((ids, i) => ({ group: i + 1,
+      mounts: ids.map(id => ({ mountPath: paths.get(id), delayS: 5 })),
+    })));
     for (const mount of run.delayResolution!.mounts) {
       const identity = { mountPath: `mp1:stage[0]/bodytube[0]/innertube[${mount.mountId.slice(4)}]`,
         group: expectedGroups.get(mount.mountId), count: 1 };
@@ -3832,6 +3858,10 @@ it('Round 3 plugged exception provenance preserves unlit legs in both passes', a
     const unlit = assigned.find(([id]) => id === 'ring3')![1];
     expect(unlit.meta.autoDelay).toBe(false);
     expect(unlit.spec.ejectionDelay).toBe(Infinity);
+    if (row.combo) {
+      const mountPath = motorMountPaths(setup.tree).get('ring3');
+      expect(row.run?.groupDelays?.flatMap(group => group.mounts)).toContainEqual({ mountPath, delayS: null, ignited: false });
+    }
     const current = designPageKey(designState(setup.tree, Object.fromEntries(assigned.map(([id, mm]) => [id,
       mm.meta.autoDelay ? { ...mm, spec: { ...mm.spec, ejectionDelay: Infinity } } : mm]))));
     expect(row.run!.motorSetKey).toBe(current.motorSetKey);
@@ -3839,6 +3869,22 @@ it('Round 3 plugged exception provenance preserves unlit legs in both passes', a
     expect(canReplayDelays(row.run!.delayResolution, assigned, assigned[0]![0], row.run!.delayS, true)).toBe(true);
   }
 }, 60000);
+
+it('leaves the group delay null when a delayed start occurs after the flight cutoff', async () => {
+  const setup = separateRing();
+  const result = await sweep(input(setup.tree, { ...setup, autoDelay: false,
+    launch: { ...DEFAULT_CONDITIONS, maxFlightTimeS: 5 },
+    candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '7')],
+    splits: [batchRingSplits(setup.tree, setup.mounts).halves!],
+    assignedIgnitions: { ring3: { event: 'launch', delay: 20 } },
+  }), { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({}) });
+  const mixed = result.rows.find(row => row.combo);
+  expect(mixed?.error).toBeUndefined();
+  const path = motorMountPaths(setup.tree).get('ring3');
+  const mounts = mixed?.run?.groupDelays?.flatMap(group => group.mounts);
+  expect(mounts).toContainEqual({ mountPath: path, delayS: null, ignited: false });
+  expect(mounts?.filter(mount => Number.isFinite(mount.delayS))).toHaveLength(3);
+}, 60_000);
 
 describe('targetDelaySearch: a checked plugged-only variant beside an unknown-policy plugged motor (closure check)', () => {
   const unknownPlugged = { motorId: 'u', designation: 'I599N-P', manufacturerAbbrev: 'AeroTech', delays: 'P', type: 'reload' } as unknown as Parameters<typeof targetDelaySearch>[0][number];

@@ -1551,6 +1551,7 @@ async function runOwnedBatchSweep(
           result: f.res,
           delayResolution: f.delayResolution, primaryMountId: f.primaryMountId,
           mountPaths: splitPaths,
+          batchGroups: groups,
           info,
           motor: { ...specs[0]!, ejectionDelay: f.flownDelay },
           meta: {

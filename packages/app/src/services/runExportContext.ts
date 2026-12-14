@@ -1,5 +1,5 @@
 import { APP_VERSION } from '../version.js';
-import type { LaunchConditions } from './launchConditions.js';
+import { validStoredLaunchNumber, type LaunchConditions } from './launchConditions.js';
 import { validWeatherSnapshot, type WeatherSnapshot } from './weatherSnapshot.js';
 import { validWindLevels, validWindProfileSource } from './windProfile.js';
 
@@ -26,7 +26,10 @@ export function validRunExportContext(value: unknown): value is RunExportContext
   const v = value as Record<string, unknown>;
   if (typeof v['appVersion'] !== 'string' || !v['launch'] || typeof v['launch'] !== 'object' || Array.isArray(v['launch'])) return false;
   const launch = v['launch'] as Record<string, unknown>;
-  for (const key of ['launchRodLengthM', 'launchRodAngleDeg', 'windAverage', 'windStdDev', 'launchAltitudeM', 'latitudeDeg']) {
+  for (const key of ['launchRodLengthM', 'windAverage', 'windStdDev']) {
+    if (!validStoredLaunchNumber(key, launch[key])) return false;
+  }
+  for (const key of ['launchRodAngleDeg', 'launchAltitudeM', 'latitudeDeg']) {
     if (typeof launch[key] !== 'number' || !Number.isFinite(launch[key])) return false;
   }
   for (const key of ['temperatureC', 'pressureHPa', 'longitudeDeg', 'launchRodAimDeg', 'timeStepS', 'maxFlightTimeS']) {

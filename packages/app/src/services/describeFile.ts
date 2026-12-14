@@ -3,11 +3,13 @@ import { noteField, noteText } from './noteField.js';
 import { formatWarningText } from './simWarnings.js';
 import type { FlightOverrides, FlightTree, SavedConfig } from '../model/design.js';
 import type { NoticeSeverity } from '../components/NoticeBar.js';
+import { flownDeployEvent, type DeployEvent } from '../tree/deployEvent.js';
+import { kernelNum } from '../tree/kernelDefaults.js';
 import { motorLengthLimit } from '../tree/motorLength.js';
 import { num, numOpt } from '../tree/nodeNum.js';
 import { maxBodyDiameter, mountBore } from '../tree/scaleRocket.js';
 import { DISPLAY_NAME } from '../tree/schema.js';
-import { enclosingCopyCount, findNode, flownInstanceCount, launchMountOf, motorMountPaths, motorMounts, mountMotorCount, nameOr, stageIndexOf, stages } from '../tree/treeModel.js';
+import { enclosingCopyCount, findNode, flownInstanceCount, launchMountOf, motorMountPaths, motorMounts, mountPlacementAndCount, nameOr, stageIndexOf, stages } from '../tree/treeModel.js';
 import { hasAssumedMotorBore } from './assumedBore.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import { CD_REFERENCE_MACH, designCdOf } from './designCd.js';
@@ -16,6 +18,7 @@ import { flightDesignFingerprint } from './designFingerprint.js';
 import type { DesignFormat } from './designFile.js';
 import { aeroModelFor, rogersKbfFor } from './flightPipeline.js';
 import { resolveFlightState } from './flightState.js';
+import { deploymentTuple } from './foreignConfigLayers.js';
 import type { LaunchConditions } from './launchConditions.js';
 import { publishedExitSync } from './nozzleDb.js';
 import { exportOrk, ORK_MACH_ALT_LOSS } from './orkFile.js';
@@ -89,7 +92,13 @@ export interface DescribedMount {
   motorOverhangM: number;
   /** Motors one motor here becomes in flight: cluster × enclosing pods/strap-ons/inner clusters. */
   count: number;
+  placement: ReturnType<typeof mountPlacementAndCount>['placement'];
 }
+
+type DescribedRecovery = { name: string; deployEvent: DeployEvent; deployAltitudeM: number | null } & (
+  | { kind: 'parachute'; diameterM: number }
+  | { kind: 'streamer'; stripLengthM: number; stripWidthM: number }
+);
 
 export interface DescribedStage {
   kind: 'stage' | 'strapOn';
@@ -112,6 +121,7 @@ export interface DescribedStage {
   dryCgM: number | null;
   /** True on an axial stage whose dry figures include one or more of its strap-on entries. */
   massIncludesStrapOns: boolean;
+  recovery: DescribedRecovery[];
 }
 
 export interface DescribeAnalysis {
@@ -127,6 +137,8 @@ export interface DescribeAnalysis {
   referenceDiameterM: number;
   dryMassKg: number;
   dryCgM: number | null;
+  measuredMassKg: number | null;
+  measuredCgM: number | null;
   cpM: number | null;
   stabilityCalibers: number | null;
   cdEstimate: {
@@ -218,7 +230,7 @@ function describeStages(tree: RocketTree, rocket: OrkRocket, info: StaticInfo) {
     const add = (node: ComponentNode, kind: DescribedStage['kind'], name: string, count: number): DescribedStage => {
       const entry: DescribedStage = {
         kind, stageIndex, name, count, foreM: node.id ? rocket.componentInfo(node.id).positionX ?? 0 : 0,
-        lengthM: 0, maxDiameterM: 0, dryMassKg: null, dryCgM: null, massIncludesStrapOns: false,
+        lengthM: 0, maxDiameterM: 0, dryMassKg: null, dryCgM: null, massIncludesStrapOns: false, recovery: [],
       };
       entries.push(entry);
       bodyIds.set(entry, new Set());
@@ -241,6 +253,15 @@ function describeStages(tree: RocketTree, rocket: OrkRocket, info: StaticInfo) {
         }
       }
       owners.set(node, entry);
+      if (node.type === 'parachute' || node.type === 'streamer') {
+        const deployment = deploymentTuple(node);
+        const deployEvent = flownDeployEvent(deployment.deployEvent);
+        const recovery = { name: nameOr(node, DISPLAY_NAME[node.type]), deployEvent,
+          deployAltitudeM: deployEvent === 'altitude' ? deployment.deployAltitude : null };
+        entry.recovery.push(node.type === 'parachute'
+          ? { ...recovery, kind: 'parachute', diameterM: kernelNum(node, 'diameter') }
+          : { ...recovery, kind: 'streamer', stripLengthM: kernelNum(node, 'stripLength'), stripWidthM: kernelNum(node, 'stripWidth') });
+      }
       if (!inPod && node.id && (node.type === 'bodytube' || node.type === 'nosecone' || node.type === 'transition')) {
         bodyIds.get(entry)!.add(node.id);
       }
@@ -625,7 +646,7 @@ export async function describeFile(
       maxMotorLengthM: motorLengthLimit(node),
       aftM,
       motorOverhangM: num(node, 'motorOverhang', 0),
-      count: mountMotorCount(tree, m.id!),
+      ...mountPlacementAndCount(tree, m.id!),
     };
   });
   for (const stage of new Set(stageReport.missingExtents.values())) {
@@ -665,6 +686,8 @@ export async function describeFile(
       aerodynamicLengthM: aerodynamicLength(info),
       minStabilityCalibers: info.stabilityFloorCal ?? SAFETY.minStaticMargin,
       referenceDiameterM, dryMassKg, dryCgM, cpM, stabilityCalibers,
+      measuredMassKg: opened.measured.massKg,
+      measuredCgM: opened.measured.cgM,
       cdEstimate: {
         value: cdValue, mach: CD_REFERENCE_MACH, angleOfAttackRad: 0, powerState: 'off',
         atmosphere: DESCRIBE_ATMOSPHERE, referenceAreaM2: Math.PI * referenceDiameterM ** 2 / 4,

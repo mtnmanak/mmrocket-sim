@@ -2,11 +2,24 @@ import { describe, expect, it } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { OrkRocket } from '@online-openrocket/engine';
 import { mountBore } from './scaleRocket.js';
-import { addStage, bodyDragReference, clearStageNozzles, defaultTree, duplicateNode, engineTree, flownRecoveryDevices, isPristineDefault, stageDefaultName, fairingDeliveredCd, fairingFrontalArea, findNode, findParent, mountName, mountRadiusOf, mountsTie, hasParallelStage, inheritDefaults, isOnLaunchStage, makeNode, motorMounts, mountsIn, normalizeTree, primaryMountOf, protuberanceCd, protuberanceDeliveredCd, protuberanceFrontalArea, PROTUBERANCE_REF_MACH, referenceArea, resetBodyDragCache, splitClusterPairsTree, splitClusterTree, stageIdByNode, kernelStageIdByNode, motorisedStagesWithNozzle, stagesWithNozzle, stagesWithRecoveryDevice, updateAllNodes } from './treeModel.js';
+import { addStage, bodyDragReference, clearStageNozzles, defaultTree, duplicateNode, engineTree, flownRecoveryDevices, isPristineDefault, stageDefaultName, fairingDeliveredCd, fairingFrontalArea, findNode, findParent, mountName, mountPlacementAndCount, mountRadiusOf, mountsTie, hasParallelStage, inheritDefaults, isOnLaunchStage, makeNode, motorMounts, mountsIn, normalizeTree, primaryMountOf, protuberanceCd, protuberanceDeliveredCd, protuberanceFrontalArea, PROTUBERANCE_REF_MACH, referenceArea, resetBodyDragCache, splitClusterPairsTree, splitClusterTree, stageIdByNode, kernelStageIdByNode, motorisedStagesWithNozzle, stagesWithNozzle, stagesWithRecoveryDevice, updateAllNodes } from './treeModel.js';
 
 import { kernelDefault } from './kernelDefaults.js';
 import { clusterOffsets } from './cluster.js';
 import { allowedChildren, defaultParams, DISPLAY_NAME, FIELDS } from './schema.js';
+
+it.each([
+  { type: 'podset', inPod: true, inStrapOn: false },
+  { type: 'parallelstage', inPod: false, inStrapOn: true },
+] as const)('marks a one-copy $type on the mount path', ({ type, inPod, inStrapOn }) => {
+  const tree: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', children: [{
+    type, instanceCount: 1, children: [{ type: 'bodytube', id: 'motor', motorMount: true }],
+  }] }] }] };
+  const { placement, count } = mountPlacementAndCount(tree, 'motor');
+  expect(placement).toMatchObject({ inPod, inStrapOn, podCopies: 1, strapOnCopies: 1 });
+  expect(count).toBe(1);
+  expect(placement.motorsPerTube * placement.podCopies * placement.strapOnCopies * placement.enclosingClusterCopies).toBe(count);
+});
 
 describe('S4a-g2 new tube wall inheritance', () => {
   it('copies density and material name as a pair, clearing an old name for an unnamed density', () => {

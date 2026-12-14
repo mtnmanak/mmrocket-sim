@@ -824,7 +824,7 @@ describe('winds aloft through app launch conditions', () => {
       'Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status',
       'Wind gust setting at pad (m/s)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source',
       'Reported motor', 'First booster branch', 'All booster landings OK',
-      'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place', 'A barometric altimeter would read (m)',
+      'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place', 'A barometric altimeter would read (m)', 'Launch guide length (m)', 'Wind profile', 'App version', 'Group delays (s)',
     ]);
     expect(uniform.run.windSigma).toBe(0);
     expect(one.run.windSigma).toBe(0.6);

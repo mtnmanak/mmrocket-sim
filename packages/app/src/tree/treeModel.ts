@@ -464,7 +464,29 @@ export function motorMountPaths(tree: RocketTree): Map<string, string> {
  * case by case, in `mountMotorCount.kernel.test.ts`.
  */
 export function mountMotorCount(tree: RocketTree, mountId: string): number {
-  return clusterCount(findNode(tree, mountId)?.['cluster'] as string | undefined) * enclosingCopyCount(tree, mountId);
+  return mountPlacementAndCount(tree, mountId).count;
+}
+
+/** Multiplicities along a mount's path. A single pod or strap-on still sets its flag. */
+export function mountPlacementAndCount(tree: RocketTree, mountId: string) {
+  const placement = {
+    inPod: false, inStrapOn: false,
+    motorsPerTube: clusterCount(findNode(tree, mountId)?.['cluster'] as string | undefined),
+    podCopies: 1, strapOnCopies: 1, enclosingClusterCopies: 1,
+  };
+  for (const parent of ancestorsOf(tree, mountId)) {
+    const copies = copiesInside(parent);
+    if (parent.type === 'podset') {
+      placement.inPod = true;
+      placement.podCopies *= copies;
+    } else if (parent.type === 'parallelstage') {
+      placement.inStrapOn = true;
+      placement.strapOnCopies *= copies;
+    } else {
+      placement.enclosingClusterCopies *= copies;
+    }
+  }
+  return { placement, count: placement.motorsPerTube * placement.podCopies * placement.strapOnCopies * placement.enclosingClusterCopies };
 }
 
 /** Copies of each child the kernel builds inside this parent. */

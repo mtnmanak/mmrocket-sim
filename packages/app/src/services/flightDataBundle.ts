@@ -3,7 +3,7 @@ import type { FlightResult } from '@online-openrocket/engine';
 import { APP_VERSION } from '../version.js';
 import { exportOrk, type OrkTreeExportInput } from './orkFile.js';
 import { reconcileRunStability, type SimRun } from './simReport.js';
-import { runsToCsv } from './simStore.js';
+import { recordedGroupDelays, runsToCsv, validRunAppVersion } from './simStore.js';
 import { flightDataCsv } from './flightDataCsv.js';
 import { barometricRunAtmosphere } from './barometricAltitude.js';
 import { CSV_BOM, stampedName } from './fileName.js';
@@ -100,11 +100,12 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
   const files: Record<string, Uint8Array> = {};
   const json = (path: string, value: unknown) => { files[path] = strToU8(JSON.stringify(value, (_key, v: unknown) => v === Infinity ? 'Infinity' : v, 2) + '\n'); };
   files['design.ork'] = strToU8(xml);
-  const run = { ...input.run, staticMarginState: null };
+  const appVersion = validRunAppVersion(input.run.appVersion) ? input.run.appVersion : undefined;
+  const run = { ...input.run, staticMarginState: null, appVersion,
+    exportContext: context ?? undefined, groupDelays: recordedGroupDelays(input.run) };
   reconcileRunStability(run);
-  const exportedRun = clean(run);
-  json('run.json', exportedRun);
-  files['run.csv'] = strToU8(CSV_BOM + runsToCsv([exportedRun], undefined, undefined, null, { includeWeatherPlace: includeCoordinates }));
+  json('run.json', clean(run));
+  files['run.csv'] = strToU8(CSV_BOM + runsToCsv([run], undefined, undefined, null, { includeWeatherPlace: includeCoordinates }));
   json('launch-and-weather.json', clean(context));
   for (const key of ['apogeeM', 'maxVelocityMs', 'liftoffMassKg'] as const) {
     const n = input.measurements[key];
@@ -112,12 +113,12 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
   }
   json('measurements.json', input.measurements);
   if (result) files['flight-data.csv'] = strToU8(CSV_BOM + flightDataCsv(clean(result), undefined, undefined,
-    barometricRunAtmosphere({ ...run, exportContext: context ?? undefined })));
+    barometricRunAtmosphere(run)));
   if (attachment) files[attachmentPath(attachment.name)] = attachment.bytes;
   json('manifest.json', {
     format: 'mmrocket-flight-data-bundle', schemaVersion: 1,
     exportedAt: new Date().toISOString(), appVersionAtExport: APP_VERSION,
-    appVersionAtRun: context?.appVersion ?? null,
+    appVersionAtRun: appVersion ?? (validRunAppVersion(context?.appVersion) ? context.appVersion : null),
     selectedRunId: input.run.id, runTimeUnixMs: input.run.when,
     design: 'current design at export', changedSince: input.changedSince,
     changedSinceScope: 'simulation-relevant inputs; excludes site longitude and design presentation',
@@ -140,6 +141,9 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
       fields: { motorDiameterMm: 'mm', execMs: 'ms', elapsedMs: 'ms', when: 'Unix epoch ms', runTimeUnixMs: 'Unix epoch ms',
         validUnix: 'Unix epoch s', exportedAt: 'ISO 8601 UTC timestamp', retrievedAt: 'ISO 8601 timestamp',
         temperatureC: 'degrees Celsius', pressureHPa: 'hPa',
+        'exportContext.launch.launchRodLengthM': 'm', 'exportContext.launch.windAverage': 'm/s', 'exportContext.launch.windStdDev': 'm/s',
+        appVersion: 'version string', 'groupDelays[].group': 'one-based group index',
+        'groupDelays[].mounts[].delayS': 's from burnout, "plugged" for no charge, or null if the motor did not ignite',
         launchStaticMarginCal: 'calibers (body diameters)', launchStaticMarginPct: '%',
         stabilityFloorCal: 'calibers (body diameters)',
         'flownCurves[].impulseNs': 'N·s per motor', 'flownCurves[].catalogueImpulseNs': 'N·s per motor',
