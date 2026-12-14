@@ -280,6 +280,16 @@ beforeEach(() => {
 });
 
 describe('Preferences → Flight advice (N007/N010)', () => {
+  it('starts the impulse band off and saves the opt-in choice', () => {
+    mount();
+    const checkbox = byLabel('Compare an impulse band after Launch') as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
+    act(() => checkbox.click());
+    expect(stored().impulseBand).toBe(true);
+    act(() => checkbox.click());
+    expect(stored().impulseBand).toBe(false);
+  });
+
   it.each([
     ['Maximum airspeed', 'maxAirspeedMs'],
     ['Maximum Mach', 'maxMach'],
@@ -569,7 +579,7 @@ describe('Preferences → every label names its own control', () => {
     mount();
     pick(printerSelect(), 'bambu-h2d'); // every field on screen
     const labels = [...host.querySelectorAll('label')];
-    expect(labels).toHaveLength(QUANTITIES.length + SETTINGS.length + 8);
+    expect(labels).toHaveLength(QUANTITIES.length + SETTINGS.length + 9);
     for (const l of labels) {
       const control = l.control;
       expect(control, `"${labelWords(l)}" labels nothing`).not.toBeNull();

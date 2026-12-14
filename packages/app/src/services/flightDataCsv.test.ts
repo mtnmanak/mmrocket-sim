@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { OrkRocket, type FlightResult, type FlightSeries, type FlightSummary } from '@online-openrocket/engine';
 import { IMPERIAL_UNITS } from '../prefs/units.js';
 import { flightDataCsv, seriesColumns } from './flightDataCsv.js';
+import { isaPressurePa } from './atmosphere.js';
 
 const summary: FlightSummary = {
   maxAltitude: 100, maxVelocity: 50, maxAcceleration: 100, maxMachNumber: 0.2,
@@ -283,4 +284,20 @@ describe('flightDataCsv — spreadsheet safety', () => {
     // The bare, evaluable form must not appear anywhere in the header row.
     expect(headers).not.toContain(",=cmd|'/c calc.exe'!A1");
   });
+});
+
+it('appends pressure altitude after all existing branch columns and shares the pad zero', () => {
+  const main = { ...fakeSeries(), P: [1500, 1520, 1530].map(height => isaPressurePa(height)) };
+  const booster = { ...fakeSeries(), altitude: [40, 55, 57],
+    P: [1535, 1540, 1550].map(height => isaPressurePa(height)) };
+  const result = { summary, series: main, events: [], branches: [
+    { name: 'Sustainer', series: main, events: [] },
+    { name: 'Booster', series: booster, events: [] },
+  ] };
+  const [header, first, second] = flightDataCsv(result, IMPERIAL_UNITS).split('\n').map(line => line.split(','));
+  expect(header?.slice(-3)).toEqual(['Booster — P — Air pressure (mbar)', 'A barometric altimeter would read (ft)',
+    'Booster — A barometric altimeter would read (ft)']);
+  expect(Number(first?.at(-2))).toBe(0);
+  expect(Number(first?.at(-1))).toBeCloseTo(35 / 0.3048, 6);
+  expect(Number(second?.at(-2))).toBeCloseTo(20 / 0.3048, 6);
 });

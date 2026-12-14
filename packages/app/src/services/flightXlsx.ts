@@ -5,6 +5,8 @@ import { METRIC_UNITS, type UnitSelection } from '../prefs/units.js';
 import { exportColumnCatalog, seriesColumns } from './flightDataCsv.js';
 import type { FlightExportLayout } from './flightExportLayouts.js';
 import { withLoadSeries } from './flightLoads.js';
+import { BAROMETRIC_ALTITUDE_KEY, barometricAltitudeSeries, barometricPadAltitude, barometricReader,
+  type BarometricAtmosphere } from './barometricAltitude.js';
 import { sheetsToXlsx, xlsxDataSheetNames, type Cell, type ChartSeriesSpec, type ChartSpec, type Sheet } from './xlsx.js';
 
 /**
@@ -140,9 +142,12 @@ const SERIES_KEY = (() => {
 })();
 
 /** Each series key's look in the app's catalog for this branch. */
-function catalogLooks(series: FlightSeries, units: UnitSelection | undefined): Map<string, Look> {
+function catalogLooks(series: FlightSeries, units: UnitSelection | undefined, pad: number,
+  read: ReturnType<typeof barometricReader>): Map<string, Look> {
   // The unit choice moves no colour; a missing one reads as metric.
-  const catalog = arbitraryCatalog(series, { units: units ?? METRIC_UNITS }, LIGHT_PALETTE);
+  const data = series['P']?.length && Number.isFinite(pad)
+    ? { ...series, [BAROMETRIC_ALTITUDE_KEY]: barometricAltitudeSeries(series, pad, read) } : series;
+  const catalog = arbitraryCatalog(data, { units: units ?? METRIC_UNITS }, LIGHT_PALETTE);
   return new Map(catalog.map((d) => [String(d.key), {
     color: d.color.slice(1).toUpperCase(), ...(d.dash ? { dash: d.dash } : {}),
   }]));
@@ -213,16 +218,18 @@ function pairRows(b: Branch, xCol: number, yCol: number): number {
 }
 
 /** The whole flight as an .xlsx byte array (see module doc for the layout). */
-export function flightXlsx(result: FlightResult, units?: UnitSelection, layout?: FlightExportLayout): Uint8Array {
+export function flightXlsx(result: FlightResult, units?: UnitSelection, layout?: FlightExportLayout, atmosphere?: BarometricAtmosphere): Uint8Array {
   result = withLoadSeries(result);
   const exportBranches = result.branches ?? [];
   const staged = exportBranches.length >= 2;
   const dataTabNames = xlsxDataSheetNames(exportBranches.map(b => b.name));
+  const read = barometricReader(atmosphere);
+  const pad = barometricPadAltitude(result.series, read);
   const branches: Branch[] = staged
-    ? exportBranches.map((b, i) => ({ name: dataTabNames[i]!, cols: seriesColumns(b.series, '', units, layout, b.events),
-      looks: catalogLooks(b.series, units) }))
-    : [{ name: 'Flight data', cols: seriesColumns(result.series, '', units, layout, result.events),
-      looks: catalogLooks(result.series, units) }];
+    ? exportBranches.map((b, i) => ({ name: dataTabNames[i]!, cols: seriesColumns(b.series, '', units, layout, b.events, pad, true, read),
+      looks: catalogLooks(b.series, units, pad, read) }))
+    : [{ name: 'Flight data', cols: seriesColumns(result.series, '', units, layout, result.events, pad, true, read),
+      looks: catalogLooks(result.series, units, pad, read) }];
   /** A column's look on a branch: the app's, else the slot order (a column the catalog lacks). */
   const lookOf = (b: Branch, key: string, slot: number): Look =>
     b.looks.get(SERIES_KEY.get(key) ?? key) ?? { color: PALETTE[slot % PALETTE.length]! };

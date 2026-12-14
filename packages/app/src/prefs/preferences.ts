@@ -16,6 +16,7 @@ import type { FlightAdvisories } from './flightAdvisories.js';
  * re-exports both, so every existing importer gets the same bindings.
  */
 export interface Preferences {
+  impulseBand?: boolean;
   /** N011: viewer order only; absent preserves the file's configuration order. */
   configurationSort?: 'creation' | 'name' | 'name-desc' | 'motor' | 'motor-desc';
   flightAdvisories?: FlightAdvisories;

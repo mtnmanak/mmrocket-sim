@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { railNeeded, railNeededLine } from './railNeeded.js';
 import type { ComponentNode, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import type { FlightSeries } from '@online-openrocket/engine';
@@ -6,10 +6,14 @@ import { buildSimRun, extractLandingDrift, kernelGravity, rodExitFromSeries, WIN
 import { runsToCsv } from './simStore.js';
 import { formatWarning } from './simWarnings.js';
 import { DEFAULT_CONDITIONS, kernelSimOptions } from '../components/LaunchPanel.js';
-import { densityAltitudeM, isaAltitudeForDensity } from './atmosphere.js';
+import { densityAltitudeM, flightAtmospherePressure, isaAltitudeForDensity, padAir } from './atmosphere.js';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { flyImpulseBand } from './impulseBand.js';
+import { testResolution } from './autoDelay.testSupport.js';
+import { engineTree } from '../tree/treeModel.js';
+import type { MountMotor } from '../model/design.js';
 
 /**
  * Simulation warnings and landing drift, end-to-end through the REAL kernel
@@ -40,6 +44,113 @@ const tree = (withChute: boolean): RocketTree => ({
     } as ComponentNode,
   ],
 });
+
+it.each([false, true])('uses the flown layered atmosphere on standard, warm and cold days (Kbf: %s)', async effectiveKbf => {
+  const { OrkRocket } = await import('@online-openrocket/engine');
+  const rocket = OrkRocket.buildTree(tree(true));
+  try {
+    rocket.setMotorById('mount', C6);
+    const model = { effectiveKbf };
+    rocket.setRogersModifiedBarrowman(effectiveKbf);
+    for (const temperatureC of [null, 35, -10]) {
+      const launch = { ...DEFAULT_CONDITIONS, launchAltitudeM: 1100, temperatureC, windAverage: 0, windStdDev: 0 };
+      const result = rocket.simulate({ ...kernelSimOptions(launch, model), series: 'full' });
+      const run = buildSimRun({ result, info: rocket.staticInfo(), motor: C6, launch,
+        rocketName: 'Pressure altitude', rogersKbf: effectiveKbf, execMs: 0 });
+      expect(run.maxAltitude).toBeGreaterThan(20);
+      expect(Number.isFinite(run.barometricApogeeM)).toBe(true);
+      const difference = run.barometricApogeeM! - run.maxAltitude;
+      const pressureAt = flightAtmospherePressure(padAir(launch, model), model);
+      const padSample = result.series.altitude.findIndex((h, i) => h === 0 && Number.isFinite(result.series['P']?.[i]));
+      // The live pad is 20% of the way through the kernel's 1000–1500 m pressure cell.
+      const interpolated = 0.8 * pressureAt(-100) + 0.2 * pressureAt(400);
+      expect(result.series['P']?.[padSample]).toBeCloseTo(interpolated, 5);
+      if (temperatureC === null) expect(Math.abs(difference)).toBeLessThan(run.maxAltitude * 0.001);
+      else if (temperatureC > 0) expect(difference).toBeLessThan(-run.maxAltitude * 0.02);
+      else expect(difference).toBeGreaterThan(run.maxAltitude * 0.02);
+    }
+  } finally {
+    rocket.release();
+  }
+});
+
+it('scales each firing mount independently, keeps the flown model, and skips a flight without apogee', async () => {
+  const { OrkRocket } = await import('@online-openrocket/engine');
+  const design = tree(true);
+  design.components[1]!.children!.push({ ...design.components[1]!.children![1]!, id: 'second' });
+  const launch = { ...DEFAULT_CONDITIONS, launchAltitudeM: 2000, temperatureC: 25 };
+  const opts = kernelSimOptions(launch, { effectiveKbf: true });
+  const assigned: [string, MountMotor][] = [['mount', 'Black Powder'], ['second', 'Composite']].map(([id, propellant]) =>
+    [id!, { label: 'C6', spec: C6, meta: { label: 'C6', propellant }, ignition: { event: 'automatic', delay: 0 } }]);
+  const rocket = OrkRocket.buildTree(engineTree(design));
+  rocket.setRogersModifiedBarrowman(true);
+  for (const [id] of assigned) rocket.setMotorById(id, C6);
+  const result = rocket.simulate(opts);
+  expect(result.events.filter(event => event.type === 'IGNITION').map(event => event.motorMountId)).toEqual(expect.arrayContaining(['mount', 'second']));
+  const motors = vi.spyOn(OrkRocket.prototype, 'setMotorById');
+  const model = vi.spyOn(OrkRocket.prototype, 'setRogersModifiedBarrowman');
+  const simulate = vi.spyOn(OrkRocket.prototype, 'simulate');
+  try {
+    const input = { tree: design, assigned, hardware: undefined, refusedMountIds: [], launch, primaryMountId: 'mount',
+      run: { aeroModel: 'classic' as const, rogersKbf: true }, flight: { result, usedSupersonic: false, execMs: 0,
+        flownDelayS: C6.ejectionDelay, delayResolution: testResolution(assigned, [5, 5]) } };
+    expect(flyImpulseBand({ ...input, flight: { ...input.flight,
+      result: { ...result, events: result.events.filter(event => event.type !== 'APOGEE') } } })).toBeNull();
+    expect(simulate).not.toHaveBeenCalled();
+    const band = flyImpulseBand(input);
+    expect(band?.percentages).toEqual([3, 10]);
+    expect(band?.lowerThrustApogeeM).toBeLessThan(band?.higherThrustApogeeM ?? 0);
+    const installedThrusts = (id: string) => motors.mock.calls.filter(([mount]) => mount === id).map(([, spec]) => spec.thrusts[1]);
+    expect(installedThrusts('mount')).toEqual(expect.arrayContaining([C6.thrusts[1]! * 0.9, C6.thrusts[1]! * 1.1]));
+    expect(installedThrusts('second')).toEqual(expect.arrayContaining([C6.thrusts[1]! * 0.97, C6.thrusts[1]! * 1.03]));
+    expect(model).toHaveBeenCalledWith(true);
+    expect(simulate).toHaveBeenCalledTimes(2);
+    for (const [options] of simulate.mock.calls) expect(options?.pressure).toBeCloseTo(opts.pressure!, 6);
+  } finally {
+    motors.mockRestore();
+    model.mockRestore();
+    simulate.mockRestore();
+    rocket.release();
+  }
+});
+
+it.each([['Black Powder', 0.10], ['Composite', 0.03]] as const)(
+  're-flies %s with its default band, retaining all times, masses and the main flight',
+  async (propellant, change) => {
+    const { OrkRocket } = await import('@online-openrocket/engine');
+    const design = tree(true);
+    const rocket = OrkRocket.buildTree(engineTree(design));
+    const launch = { ...DEFAULT_CONDITIONS, windSpeedAvg: 0, windStdDev: 0 };
+    const assigned: [string, MountMotor][] = [['mount', { label: 'C6', spec: C6,
+      meta: { label: 'C6', propellant }, ignition: { event: 'automatic', delay: 0 } }]];
+    const delayResolution = testResolution(assigned, [C6.ejectionDelay]);
+    rocket.setMotorById('mount', C6);
+    const opts = kernelSimOptions(launch);
+    const result = rocket.simulate(opts);
+    const test = vi.spyOn(OrkRocket.prototype, 'setMotorById');
+    try {
+      const band = flyImpulseBand({ tree: design, assigned, hardware: undefined, refusedMountIds: [], launch,
+        primaryMountId: 'mount', run: { aeroModel: 'classic', rogersKbf: false },
+        flight: { result, delayResolution, usedSupersonic: false, execMs: 0, flownDelayS: C6.ejectionDelay } });
+      expect(band?.percentages).toEqual([change * 100]);
+      expect(band?.lowerThrustApogeeM).toBeLessThan(result.summary.maxAltitude);
+      expect(band?.higherThrustApogeeM).toBeGreaterThan(result.summary.maxAltitude);
+      const thrusts = test.mock.calls.map(([, spec]) => spec.thrusts[1]);
+      for (const direction of [-1, 1]) {
+        expect(thrusts).toContain(C6.thrusts[1]! * (1 + direction * change));
+      }
+      for (const [, spec] of test.mock.calls) {
+        expect(spec.times).toEqual(C6.times);
+        expect(spec.masses).toEqual(C6.masses);
+        expect(spec.ejectionDelay).toBe(C6.ejectionDelay);
+      }
+      expect(rocket.simulate(opts).summary.maxAltitude).toBe(result.summary.maxAltitude);
+    } finally {
+      test.mockRestore();
+      rocket.release();
+    }
+  },
+);
 
 it.each([false, true])('names the guiding rail line with three button stations (mixed lugs: %s)', async (withLug) => {
   const { OrkRocket, resetEngine } = await import('@online-openrocket/engine');
@@ -713,7 +824,7 @@ describe('winds aloft through app launch conditions', () => {
       'Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status',
       'Wind gust setting at pad (m/s)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source',
       'Reported motor', 'First booster branch', 'All booster landings OK',
-      'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place',
+      'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place', 'A barometric altimeter would read (m)',
     ]);
     expect(uniform.run.windSigma).toBe(0);
     expect(one.run.windSigma).toBe(0.6);

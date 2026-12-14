@@ -128,6 +128,7 @@ import { FixedMotorDelayPicker } from './components/FixedMotorDelayPicker.js';
 import { autoDelayCardText } from './components/MountDelayReport.js';
 import { installedMounts, reflyRun } from './services/flightRunner.js';
 import { flyBuiltDesign } from './services/simulateDesign.js';
+import { flyImpulseBand, type ImpulseBand } from './services/impulseBand.js';
 import { flightDesignFingerprint } from './services/designFingerprint.js';
 import { buildDesign, KERNEL_HANDLES, type DesignBuild } from './services/buildDesign.js';
 import { preflightAudit, readAuditMasses } from './services/preflightAudit.js';
@@ -210,6 +211,7 @@ import {
 } from './services/designDerivation.js';
 import { stageMotors } from './services/nozzleFollow.js';
 import { loadNozzleDb, nozzleDbFailed, nozzleDbRevision, publishedExitSync, subscribeNozzleDb, nozzleForMotorId, nozzleForMountedEx } from './services/nozzleDb.js';
+import { barometricRunAtmosphere } from './services/barometricAltitude.js';
 import { nozzleLoadCaution, withFlownNozzles } from './services/flownNozzles.js';
 import { stableJson, designFingerprint, type DesignSnapshot } from './services/dirtyState.js';
 import { lookupTable } from './services/xmlUtil.js';
@@ -879,6 +881,8 @@ export function App() {
    */
   const [result, setResult] = useState<{ runId: string; value: FlightResult } | null>(null);
   const [lastRun, setLastRun] = useState<SimRun | null>(null);
+  const [impulseComparison, setImpulseComparison] = useState<{ runId: string; band: ImpulseBand | 'pending' | null } | null>(null);
+  const bandRequest = useRef(0);
   // File summaries are read-only inspections, never the current flight.
   const [inspectedSummary, setInspectedSummary] = useState<SimRun | null>(null);
   /**
@@ -1212,7 +1216,7 @@ export function App() {
   };
   // File writes may finish after Open/New or a newer save has taken ownership.
   const documentGeneration = useRef(0);
-  const weatherGeneration = documentGeneration.current;
+  const renderedDocumentGeneration = documentGeneration.current;
   const documentNote = useCallback((generation: number, text: string, severity: NoticeSeverity = 'info', expand?: boolean, tier?: NoteTier) => {
     if (generation === documentGeneration.current) setFileNote(text, severity, expand, tier);
     else showEarlierSaveNote({ text, tier: tier ?? (severity === 'error' ? 'danger' : severity === 'warn' ? 'caution' : 'information') });
@@ -2243,6 +2247,10 @@ export function App() {
     // see the whole closure — the lint ceiling is 0, so a genuinely missing
     // dep added here later cannot hide behind this one.
   }, [flightPhysicsKey, motorFlightKey, launch, reflightCache]);
+  useEffect(() => {
+    bandRequest.current++;
+    setImpulseComparison(null);
+  }, [renderedDocumentGeneration, flightPhysicsKey, motorFlightKey, launch, hardwareDeltaKg]);
   /**
    * The design on screen, in the three terms the effect above resets on and a
    * fourth — what onLaunch compares the design it flew against before anything
@@ -2690,6 +2698,8 @@ export function App() {
       ? options as { fromLink: true; onRun: (runId: string) => void } : null;
     if (launchMotorRefusal) { setSimError(noteText(launchMotorRefusal)); return; }
     if (!built || !primaryMountId || !launchReady || flightHoldsHandle.current) return;
+    const request = ++bandRequest.current;
+    setImpulseComparison(null);
     const launchStampEpoch = stampEpoch.current;
     flightHoldsHandle.current = true;
     sessionDebugLog.record('launch-start');
@@ -2726,7 +2736,9 @@ export function App() {
         // hands the kernel and the report against this body as it stood at
         // 78d3015. The lint gate keeps flyLaunch and buildSimRun out of this
         // file, so the Launch cannot grow a second copy here.
-        const { flight: { result: res, execMs }, run } = await flyBuiltDesign({
+        const { flight, run } = await flyBuiltDesign({
+          measuredDryMassKg: measured.massKg,
+          publishedExit: id => !id.startsWith('ex:') && nozzleDbFailed() ? undefined : publishedExit(id),
           weatherSnapshot: weather,
           units: prefs.units,
           advisoryLimits: prefs.flightAdvisories,
@@ -2751,6 +2763,7 @@ export function App() {
           // it put "M+" on the strip and flew every later flight supersonic.
           onSupersonicUpgrade: () => { if (stillFlown()) setAutoSupersonic(true); },
         });
+        const { result: res, execMs } = flight;
         // Saved simulations keeps the flight whatever is on screen now: it is
         // stamped with the design it flew, and selecting it says what changed
         // since — a Launch press never simply vanishes.
@@ -2804,6 +2817,23 @@ export function App() {
           text: runStoppedEarly(run) ? 'The flight stopped early. The results are incomplete.'
             : `Flight complete — apogee ${noticeQuantity('altitude', res.summary.maxAltitude, prefs.units)}.`,
         }));
+        if (prefs.impulseBand === true) {
+          setImpulseComparison({ runId: run.id, band: 'pending' });
+          void afterPaint().then(() => {
+            if (request !== bandRequest.current || !stillFlown()) {
+              setImpulseComparison(current => current?.runId === run.id ? null : current);
+              return;
+            }
+            let band: ImpulseBand | null = null;
+            try {
+              band = flyImpulseBand({ tree: flownTree, assigned, hardware: built.hardware,
+                refusedMountIds, launch, primaryMountId, flight, run });
+            } catch {
+              // An unavailable comparison leaves the completed launch report in place.
+            }
+            setImpulseComparison({ runId: run.id, band });
+          });
+        }
       } catch (e) {
         // The error is the launched design's, and dies with it like the rest.
         sessionDebugLog.record('launch-failed', e);
@@ -5185,7 +5215,7 @@ export function App() {
           initialHour={showWeather === 'again' && weatherForDialog
             ? { validUnix: weatherForDialog.validUnix, timezone: weatherForDialog.timezone } : null}
           onApply={(patch, snapshot) => {
-            if (weatherGeneration === documentGeneration.current) applyWeather(patch, snapshot);
+            if (renderedDocumentGeneration === documentGeneration.current) applyWeather(patch, snapshot);
           }} onClose={() => setShowWeather(false)} />
       )}
       {showScale && (
@@ -6549,10 +6579,12 @@ export function App() {
             <>
               <PanelBoundary what="This flight's report" resetKey={lastRun.id}>
                 <FlightStats run={lastRun} />
-                <SimRunDetails run={lastRun} hasSeries changedSince={changedSince} mountOrder={mountOrder} />
+                <SimRunDetails run={lastRun} hasSeries changedSince={changedSince} mountOrder={mountOrder}
+                  impulseBand={impulseComparison?.runId === lastRun.id ? impulseComparison.band : undefined} />
               </PanelBoundary>
               <PanelBoundary what="The flight plots" resetKey={shownResult}>
                 <FlightCharts result={shownResult} onFullSeries={fetchFullSeriesResult} headingRef={flightPlotsHeading}
+                  atmosphere={barometricRunAtmosphere(lastRun)}
                   flightName={formatFlightChartLabel(lastRun)}
                   designName={tree.name}
                   /* The two downloads re-fly the design AS IT STANDS, so they
@@ -6576,7 +6608,8 @@ export function App() {
             <>
               <PanelBoundary what="This flight's report" resetKey={reportRun.id}>
                 <FlightStats run={reportRun} />
-                <SimRunDetails run={reportRun} changedSince={inspectedSummary ? null : changedSince} mountOrder={mountOrder} />
+                <SimRunDetails run={reportRun} changedSince={inspectedSummary ? null : changedSince} mountOrder={mountOrder}
+                  impulseBand={impulseComparison?.runId === reportRun.id ? impulseComparison.band : undefined} />
               </PanelBoundary>
               {!inspectedSummary && lastRun && (
               <div className="panel placeholder empty-state">

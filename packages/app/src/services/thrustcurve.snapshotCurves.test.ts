@@ -140,6 +140,7 @@ it('caches the usual correction and filtered digests on a cold snapshot digest r
     samples: snapshotSamples(curated), masses: curated.masses, curveEvidence: 2, t: expect.any(Number),
     origin: 'snapshot', source, digests: [correctedDigest], motorDigests: [digest, correctedDigest],
     motorDigestsSource: 'v4:' + source,
+    fileInfo: { simfileId: curated.simfileId, source: curated.source, format: curated.format },
   });
   expect(tcRequests).toEqual([]);
 });
@@ -163,6 +164,7 @@ describe('v0.236 cache parity for motors whose usual pick was unchanged', () => 
       samples: snapshotSamples(usual), masses: usual.masses, curveEvidence: 2, t: expect.any(Number),
       origin: 'snapshot', source: pub.entry.curves.sha256, digests: [digest], motorDigests: [digest, alternateDigest],
       motorDigestsSource: 'v4:' + pub.entry.curves.sha256,
+      fileInfo: { simfileId: usual.simfileId, source: usual.source, format: usual.format },
     });
     expect(Object.keys(localStorage).filter(k => k.startsWith(key))).toEqual([key]);
 
@@ -171,6 +173,7 @@ describe('v0.236 cache parity for motors whose usual pick was unchanged', () => 
     for (const label of [digest, 'non-desktop-digest']) {
       const read = await tc.curveFiles(motor, { digest: label });
       expect(read).toMatchObject({ origin: 'cache', flown: { samples: snapshotSamples(usual) },
+        cachedFileInfo: { simfileId: usual.simfileId, source: usual.source, format: usual.format },
         digest: { named: label === digest ? 'flown' : 'absent' } });
       expect(read.cacheFallback).toBeUndefined();
     }

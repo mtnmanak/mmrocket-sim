@@ -408,6 +408,7 @@ describe('flightXlsx', () => {
     expect(looks.get('Mass (kg)')).toEqual(want('altitude', 1));
     expect(looks.get('CP location (m)')).toEqual(want('acceleration', 1));
     expect(looks.get('CG location (m)')).toEqual(want('pressure', 1));
+    expect(looks.has('A barometric altimeter would read (m)')).toBe(true);
     // No two series of one workbook draw the same colour and pattern.
     const pairs = [...looks.values()].map((l) => `${l.color}|${l.dash}`);
     expect(new Set(pairs).size).toBe(pairs.length);

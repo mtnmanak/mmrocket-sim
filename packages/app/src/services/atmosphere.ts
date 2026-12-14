@@ -150,6 +150,18 @@ const ISA_LAYERS: readonly IsaLayer[] = (() => {
 /** Top of the modelled profile (m). Above it the model is clamped, as the kernel clamps. */
 export const ISA_TOP_M = ISA_LAYERS[ISA_LAYERS.length - 1]!.baseM;
 
+/** ISA pressure altitude, including below sea level. Use geometric metres for a geopotential flight model. */
+export function isaAltitudeForPressure(pressurePa: number, model?: AtmosphereModel): number {
+  if (!(pressurePa > 0) || !Number.isFinite(pressurePa)) return NaN;
+  let i = 0;
+  while (i < ISA_LAYERS.length - 1 && ISA_LAYERS[i + 1]!.basePa >= pressurePa) i++;
+  const { baseM, baseK, basePa, lapseKPerM } = ISA_LAYERS[i]!;
+  const logRatio = Math.log(pressurePa / basePa);
+  const h = lapseKPerM === 0 ? baseM - R_AIR * baseK / G0 * logRatio
+    : baseM + baseK / lapseKPerM * Math.expm1(-lapseKPerM * R_AIR / G0 * logRatio);
+  return usesGeopotentialIsa(model) ? geometricM(h) : h;
+}
+
 /**
  * The layer an altitude sits in — clamped into the profile at both ends, so
  * this is total: a non-finite altitude reads as sea level, anything above the
@@ -408,6 +420,34 @@ export function padAir(launch: PadConditions, model?: AtmosphereModel): PadAir {
     standard: tC === null && pHPa === null,
     temperatureFromSite: tC === null,
     pressureFromSite: pHPa === null,
+  };
+}
+
+/** ExtendedISAModel's pressure before its 500 m linear interpolation. */
+export function flightAtmospherePressure(air: PadAir, model: AtmosphereModel): (heightM: number) => number {
+  const corrected = usesGeopotentialIsa(model);
+  if (air.standard && corrected) return heightM => isaPressurePa(air.altitudeM + heightM, model);
+
+  const padM = air.standard ? 0 : corrected ? geopotentialM(air.altitudeM) : air.altitudeM;
+  const padK = air.standard ? ISA_SEA_LEVEL.temperatureK : air.temperatureK;
+  const padPa = air.standard ? ISA_SEA_LEVEL.pressurePa : air.pressurePa;
+  const tropopause = ISA_LAYERS[1]!;
+  const lapse = (tropopause.baseK - padK) / (tropopause.baseM - padM);
+  const layers: IsaLayer[] = [{ baseM: padM, baseK: padK, basePa: padPa,
+    lapseKPerM: Math.abs(lapse) > 1e-6 ? lapse : 0 }, ...ISA_LAYERS.slice(1).map(layer => ({ ...layer }))];
+  for (let i = 1; i < layers.length; i++) {
+    const layer = layers[i]!;
+    // Classic seeds each base using the pressure one metre below it.
+    layer.basePa = pressureInLayer(layers[i - 1]!, layer.baseM - (corrected ? 0 : 1));
+  }
+  const gridM = 500;
+  const topM = corrected ? ISA_TOP_M : (Math.ceil(ISA_TOP_M / gridM) - 1) * gridM;
+  return heightM => {
+    const z = Math.max(0, air.altitudeM + heightM);
+    const h = Math.min(corrected ? geopotentialM(z) : z, topM);
+    let i = 0;
+    while (i + 1 < layers.length && layers[i + 1]!.baseM <= h) i++;
+    return pressureInLayer(layers[i]!, h);
   };
 }
 

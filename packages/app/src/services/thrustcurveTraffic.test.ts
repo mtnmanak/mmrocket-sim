@@ -567,9 +567,13 @@ it('bundled and cached curves load byte for byte while the breaker is open', asy
   const fetcher = vi.fn(async () => response({}, 503));
   vi.stubGlobal('fetch', fetcher);
   const bundled = db.MOTOR_DB.find((m) => m.designation === 'C6' && m.manufacturerAbbrev === 'Estes')!;
-  const baseline = JSON.stringify(await tc.fetchMotorSpec(bundled, 5));
+  const spec = await tc.fetchMotorSpec(bundled, 5);
+  const baseline = JSON.stringify(spec);
   // Readable fixture captured from the pre-traffic client; no kernel floats.
-  expect(JSON.parse(baseline)).toEqual(C6_SPEC);
+  const { curveSource, catalogueImpulseNs, ...legacyFields } = JSON.parse(baseline);
+  expect(legacyFields).toEqual(C6_SPEC);
+  expect(curveSource).toMatchObject({ origin: 'bundle', file: { simfileId: expect.any(String) } });
+  expect(catalogueImpulseNs).toBe(bundled.totImpulseNs);
   localStorage.setItem('tc:samples:v8:cached', JSON.stringify({ samples, masses: null, curveEvidence: 2 }));
   const cached = JSON.stringify(await tc.fetchMotorSpec({ ...motor, motorId: 'cached' }, 5));
   expect(fetcher).not.toHaveBeenCalled();

@@ -27,6 +27,7 @@ import { DEFAULT_CONDITIONS, flownMaxFlightTimeS, kernelSimOptions, type LaunchC
 import { loadCatalogueMotor } from './motorMatch.js';
 import { importOrk } from './orkFile.js';
 import { buildSimRun, commentsOf, formatFlightChartLabel, formatRunLabel, runStabilityState, type DesignMatchKey, type FreshSimRun } from './simReport.js';
+import { flownCurveReports } from './flownCurves.js';
 import { comparable } from './simulate.testSupport.js';
 import { flyBuiltDesign, type BuiltLaunchInput } from './simulateDesign.js';
 import { statedWeightTextFor } from './unitText.js';
@@ -181,6 +182,31 @@ function recorded(over: { mach?: number; aeroMode?: AeroState['aeroMode']; super
 
 const flyArg = () => vi.mocked(flyLaunch).mock.calls[0]![1];
 const runArg = () => vi.mocked(buildSimRun).mock.calls[0]![0];
+
+it.each([
+  { kbf: false, mass: null, padWeighed: false, exit: null, unweighed: 'pad', missing: undefined },
+  { kbf: true, mass: null, padWeighed: true, exit: null, unweighed: 'airframe', missing: true },
+  { kbf: true, mass: 0.5, padWeighed: true, exit: undefined, unweighed: undefined, missing: undefined },
+  { kbf: true, mass: 0.5, padWeighed: true, exit: 0.01, unweighed: undefined, missing: undefined },
+] as const)('records weighing and known missing exits for firing mounts ($kbf, $mass, $exit)', async args => {
+  const input = recorded();
+  input.aero.effectiveKbf = args.kbf;
+  input.measuredDryMassKg = args.mass;
+  if (!args.padWeighed) input.built.hardware = { state: 'none', why: 'no-pad-mass' };
+  input.publishedExit = () => args.exit;
+  const [id, motor] = input.derived.assigned[1]!;
+  motor.meta.motorId = 'fixture';
+  vi.mocked(buildSimRun).mockReturnValueOnce({ id: 'stub', comments: '' } as FreshSimRun);
+  const onlyFiring = [[id, motor]] as [string, MountMotor][];
+  vi.mocked(flyLaunch).mockResolvedValueOnce({
+    result: { series: {}, summary: {}, events: [{ type: 'IGNITION', time: 0, motorMountId: id }] } as FlightResult,
+    usedSupersonic: false, execMs: 1, flownDelayS: 10, delayResolution: testResolution(onlyFiring, [10]),
+  });
+  await flyBuiltDesign(input);
+  expect(runArg().unweighed).toBe(args.unweighed);
+  expect(runArg().flownCurves).toHaveLength(1);
+  expect(runArg().flownCurves![0]!.missingPublishedExit).toBe(args.missing);
+});
 
 describe('flyBuiltDesign hands flyLaunch what onLaunch handed it', () => {
   it('records the sold Apogee name when Auto resolves to 4 s', async () => {
@@ -398,6 +424,12 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
     const primary = assigned.find(([id]) => id === primaryMountId)![1];
     const activeConfig = activeConfigId === null ? undefined : savedConfigs.find((c) => c.id === activeConfigId);
     return {
+      flownCurves: [
+        { mount: 'Pod MMT', motor: 'H128-10', impulseNs: 7.5 + (1.5 - 0.1) * 75, catalogueImpulseNs: null,
+          catalogueRatio: null, source: 'Stored curve (source unavailable)' },
+        { mount: 'Motor mount', motor: 'J350-14', impulseNs: 7.5 + (1.5 - 0.1) * 75, catalogueImpulseNs: null,
+          catalogueRatio: null, source: 'Stored curve (source unavailable)' },
+      ],
       weatherSnapshot: input.weatherSnapshot ?? null,
       maxFlightTimeS: flownMaxFlightTimeS(input.launch),
       advisoryLimits: input.advisoryLimits,
@@ -636,6 +668,7 @@ async function referenceLaunch(x: {
   const activeConfig = activeConfigId === null ? undefined
     : savedConfigs.find((c) => c.id === activeConfigId);
   const run = buildSimRun({
+    flownCurves: flownCurveReports(flownFiring, names, labelCatalogue()),
     maxFlightTimeS: flownMaxFlightTimeS(launch),
     weatherSnapshot: null,
     advisoryLimits: undefined,

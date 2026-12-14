@@ -2,7 +2,7 @@ import { noteField, noteText } from './noteField.js';
 import { configurationMotorLabel, flownMotorLabel, type MotorDbEntry } from './motorDb.js';
 import { labelCatalogue, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
 import { installedMounts } from './flightRunner.js';
-import { hasNoMotorsFiredAbort, knownUnlitIgnition } from './ignitionEvent.js';
+import { firingMotors, flownCurveReports } from './flownCurves.js';
 import { recordFlightOverrides, type RecordedFlightOverride } from './flightOverrideSummary.js';
 import { activeFlightOverrides, inactiveStageNames, resolveFlightState } from './flightState.js';
 import type { FlightResult, OrkRocket, RocketTree } from '@online-openrocket/engine';
@@ -11,7 +11,7 @@ import { effectiveAero } from '../prefs/aeroChoice.js';
 import { DEFAULT_PREFS } from '../prefs/preferences.js';
 import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import type { OrkMotorRef } from './orkFile.js';
-import { hasIgnitionSourceStage, isOnLaunchStage, launchMountOf, motorisedStagesWithNozzle, motorMountPaths, mountMotorCount, stageRecoveryById, stagesWithRecoveryDevice  } from '../tree/treeModel.js';
+import { isOnLaunchStage, launchMountOf, motorisedStagesWithNozzle, motorMountPaths, mountMotorCount, stageRecoveryById, stagesWithRecoveryDevice  } from '../tree/treeModel.js';
 import { APP_VERSION } from '../version.js';
 import { LEGACY_PAD_MASS_KEY } from './hardwareMass.js';
 import { buildDesign, KERNEL_HANDLES, type BuildHandle, type BuiltDesign, type HandleFactory } from './buildDesign.js';
@@ -24,7 +24,7 @@ import { flyLaunch, type LaunchFlight } from './flightRunner.js';
 import { DEFAULT_TIME_STEP_S, flownMaxFlightTimeS, kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { applyLegacyPadMassStep } from './padMassReconcile.js';
 import type { HeldNote } from './notices.js';
-import { buildSimRun, type DesignMatchKey, type FreshSimRun, type RunMountPath } from './simReport.js';
+import { buildSimRun, pressureThrustActive, type DesignMatchKey, type FreshSimRun, type RunMountPath } from './simReport.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { padMassTextFor } from './unitText.js';
 import type { WeatherSnapshot } from './weatherSnapshot.js';
@@ -74,6 +74,8 @@ import { nozzleForMountedEx, loadNozzleDb, nozzleDbFailed, publishedExitSync } f
 
 /** App's state as one Launch reads it, with the design already built. */
 export interface BuiltLaunchInput<R extends BuildHandle = OrkRocket> {
+  measuredDryMassKg?: number | null;
+  publishedExit?: PublishedExitLookup;
   mountName?: (name: string) => string;
   boundNumberedMountName?: (name: string) => string;
   /** Frozen onto this run when automatic exit data failed to load. */
@@ -190,12 +192,8 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   // ONE source for the motor the report names and the motor that flew. Read
   // after the flight, which has already refused a design with no motor there.
   const installed = installedMounts(assigned, refusedMountIds);
-  const ignitionIds = new Set([...(res.events ?? []), ...(res.branches ?? []).flatMap(b => b.events)]
-    .filter(e => e.type === 'IGNITION' && e.motorMountId).map(e => e.motorMountId));
-  const noMotorsFired = hasNoMotorsFiredAbort(res.events);
-  const didNotIgnite = (id: string, mm: MountMotor) => ignitionIds.size > 0 ? !ignitionIds.has(id)
-    : noMotorsFired || knownUnlitIgnition(mm.ignition.event, !hasIgnitionSourceStage(tree, id));
-  const firing = installed.filter(([id, mm]) => !didNotIgnite(id, mm));
+  const firing = firingMotors(res, tree, installed);
+  const firingIds = new Set(firing.map(([id]) => id));
   const reportedId = firing.some(([id]) => id === primaryMountId) ? primaryMountId : firing[0]?.[0] ?? primaryMountId;
   const primary: MountMotor = installed.find(([id]) => id === reportedId)![1];
   const reportedDelay = delayResolution.mounts.find(m => m.mountId === reportedId)?.flownDelay;
@@ -215,10 +213,10 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     return [id, configurationMotorLabel(entry, entry.flownDelay, catalogue)] as const;
   }));
   const motorDisplayName = configNames.get(reportedId);
-  const frozenMounts = installedNames ? installed.map(([id, mm], i) => ({
+  const frozenMounts = installedNames ? installed.map(([id], i) => ({
     mountId: id, mountName: mountNames[id]!, role: id === reportedId ? 'candidate' as const : 'kept' as const,
     motor: installedNames[i]!, count: mountMotorCount(tree, id),
-    ...(didNotIgnite(id, mm) ? { ignition: 'never' as const } : {}),
+    ...(!firingIds.has(id) ? { ignition: 'never' as const } : {}),
   })) : undefined;
   // Per-stage motor info so booster branches can be safety-checked
   // (a chuteless booster above the high-power line must warn). The branch
@@ -233,8 +231,12 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const flightConfig = configName === undefined ? (assigned.length ? 'working settings' : 'none')
     : configName || noteText(savedConfigLabel({ ...activeConfig!, name: null, motors: Object.fromEntries(firing),
       unmatched: undefined, unmatchedRefs: undefined }, tree, (motor, id) => configNames.get(id) ?? motor.label));
+  const flownModel = { aeroModel: aeroModelFor(aeroMode, usedSupersonic), rogersKbf: rogersKbfFor(effectiveKbf, usedSupersonic) };
   // The configuration identity and override tuples were captured before flight.
   const run = buildSimRun({
+    flownCurves: flownCurveReports(flownFiring, mountNames, catalogue,
+      pressureThrustActive(flownModel) ? input.publishedExit : undefined),
+    ...(input.measuredDryMassKg === null ? { unweighed: built.hardware.state === 'ok' ? 'airframe' : 'pad' } : {}),
     maxFlightTimeS: flownMaxFlightTimeS(launch),
     weatherSnapshot,
     ...(input.units ? { units } : {}),
@@ -274,8 +276,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     // Both stamps are permanent on the stored run, so both live in
     // services/flightPipeline.ts with their reasoning and their tests —
     // including why `effectiveKbf` and never the raw preference.
-    aeroModel: aeroModelFor(aeroMode, usedSupersonic),
-    rogersKbf: rogersKbfFor(effectiveKbf, usedSupersonic),
+    ...flownModel,
     flightConfig,
     ...(flightOverrides !== undefined ? { flightOverrides } : {}),
     // Provenance for the .ork <flightdata> guard: what this flight was
@@ -668,6 +669,8 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
   let flown: Awaited<ReturnType<typeof flyBuiltDesign>>;
   try {
     flown = await flyBuiltDesign({
+      measuredDryMassKg: state.measured.massKg,
+      publishedExit: id => !id.startsWith('ex:') && !opts.publishedExit && nozzleDbFailed() ? undefined : lookup(id),
       mountName: opts.mountName,
       boundNumberedMountName: opts.boundNumberedMountName,
       ...(opts.reportSeries ? { reportSeries: opts.reportSeries } : {}),

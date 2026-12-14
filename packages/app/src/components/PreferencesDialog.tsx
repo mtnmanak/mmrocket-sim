@@ -7,6 +7,7 @@ import { useBackdropClose, useDialog } from './useDialog.js';
 import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { UnitChip } from './UnitChip.js';
 import { FLIGHT_ADVISORY_MAX, type FlightAdvisories } from '../prefs/flightAdvisories.js';
+import { IMPULSE_BAND_HELP } from '../services/impulseBand.js';
 import { AERO_NAME, aeroChoiceOf, aeroOptionLabel, prefsForAeroChoice, usePrefs, type AeroChoice } from '../prefs/PrefsContext.js';
 import {
   CUSTOM_PRESET, DEFAULT_PRINT_CLEARANCE, DEFAULT_PRINT_MARGIN, MAX_PRINTER_DIMENSION_M, PRINTER_PRESETS,
@@ -279,6 +280,12 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
         </p>
 
         <h3 className="prefs-section">Flight advice</h3>
+        <label>
+          <input type="checkbox" checked={prefs.impulseBand === true}
+            onChange={e => editPrefs(latest => ({ ...latest, impulseBand: e.target.checked }))} />
+          {' '}Compare an impulse band after Launch
+        </label>
+        <p className="download-caption">{IMPULSE_BAND_HELP}</p>
         <div className="field-grid">
           {adviceField('maxAirspeedMs', 'Maximum airspeed', 'velocity')}
           {adviceField('maxMach', 'Maximum Mach')}

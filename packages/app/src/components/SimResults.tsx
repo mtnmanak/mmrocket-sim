@@ -31,6 +31,8 @@ import { tableToXlsx, XLSX_MIME } from '../services/xlsx.js';
 import { noteText } from '../services/noteField.js';
 import { DEFAULT_RUN_COLUMNS, RUN_SUMMARY_COLUMNS, summaryCell, summaryUnitSuffix } from '../services/runSummaryColumns.js';
 import { STABILITY_CLASS, STABILITY_GLYPH, STABILITY_WORD } from './stabilityWording.js';
+import { BAROMETRIC_ALTITUDE_HELP, BAROMETRIC_ALTITUDE_LABEL } from '../services/barometricAltitude.js';
+import type { ImpulseBand } from '../services/impulseBand.js';
 
 /**
  * Detailed launch report (the full attribute list from the owner's flight-day
@@ -214,8 +216,9 @@ function DeploymentTable({ deployments, alt, vel }: {
   );
 }
 
-export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
+export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impulseBand }: {
   run: SimRun;
+  impulseBand?: ImpulseBand | 'pending' | null;
   mountOrder?: readonly string[];
   hasSeries?: boolean;
   /**
@@ -229,6 +232,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
   const { prefs } = usePrefs();
   const [open, setOpen] = useState(false);
   const alt = prefs.units.altitude;
+  const altitude = (value: number | null) => value === null ? 'Unavailable' : `${fmtAltitude(alt, value)} ${alt}`;
   const vel = prefs.units.velocity;
   const len = prefs.units.length;
   const mass = prefs.units.mass;
@@ -282,6 +286,32 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder }: {
         </button>
       </div>
       <p className="comp-stats">{runConfigurationHeading(run, prefs.units.altitude)}</p>
+      {typeof run.barometricApogeeM === 'number' && Number.isFinite(run.barometricApogeeM) && (
+        <p className="comp-stats" title={BAROMETRIC_ALTITUDE_HELP}>
+          Geometric apogee <strong>{altitude(run.maxAltitude)}</strong>
+          {' · '}{BAROMETRIC_ALTITUDE_LABEL} <strong>{altitude(run.barometricApogeeM)}</strong>
+        </p>
+      )}
+      {impulseBand !== undefined && <p className="comp-stats" role="status">
+        Impulse band{' '}
+        {impulseBand === 'pending' ? 'calculating…' : impulseBand === null ? 'unavailable' : <>
+          ({impulseBand.percentages.map(p => `±${p}%`).join(' / ')}) ·
+          {' '}Lower thrust <strong>{altitude(impulseBand.lowerThrustApogeeM)}</strong> ·
+          {' '}Higher thrust <strong>{altitude(impulseBand.higherThrustApogeeM)}</strong>
+        </>}
+      </p>}
+      {Array.isArray(run.flownCurves) && run.flownCurves.map((curve, i) => (
+        <p className="comp-stats" key={i}>
+          Flown curve for {noteText(curve.motor)} ({noteText(curve.mount)}){' '}
+          <strong>{s(curve.impulseNs, 2)} N·s</strong>
+          {curve.catalogueRatio === null ? ' · catalogue total unavailable'
+            : ` · ${s(curve.catalogueRatio * 100, 1)}% of catalogue total (${s(curve.catalogueImpulseNs, 2)} N·s)`}
+          {' · '}{noteText(curve.source)}
+          {curve.missingPublishedExit === true && <> · No published nozzle exit</>}
+        </p>
+      ))}
+      {run.unweighed === 'pad' && <p className="comp-stats">Unweighed pad mass. Apogee changed by 0.4–0.6% per 1% of mass in comparison flights.</p>}
+      {run.unweighed === 'airframe' && <p className="comp-stats">Unweighed airframe in Measured mass &amp; CG. This flight used a weighed pad mass.</p>}
       {/* The pair of raw flight-data buttons used to sit in this header. They
           vanished exactly when a user went hunting for them — selecting a
           saved run nulled the result they were gated on — leaving only the

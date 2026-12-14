@@ -169,9 +169,10 @@ it.each(['batch', 'launch', 'archived', 'one-target batch'])('S3a-1 exports dist
     else expect(table.rows[0]![table.headers.indexOf(details)]).toBe(expected);
   }
   const identityColumns = ['Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place'];
-  expect(csvHeaders!.slice(87)).toEqual(identityColumns);
-  expect(table.headers.slice(87)).toEqual(kind === 'one-target batch' ? identityColumns : [
-    ...identityColumns, 'Delay by mount (s)', 'Optimal delay by mount (s)', 'Recommended delay by mount (s)',
+  const barometerColumn = 'A barometric altimeter would read (m)';
+  expect(csvHeaders!.slice(87)).toEqual([...identityColumns, barometerColumn]);
+  expect(table.headers.slice(87)).toEqual(kind === 'one-target batch' ? [...identityColumns, barometerColumn] : [
+    ...identityColumns, 'Delay by mount (s)', 'Optimal delay by mount (s)', 'Recommended delay by mount (s)', barometerColumn,
   ]);
   expect(table.rows[0]!.slice(87, 92)).toEqual(['', '', '', '', '']);
   if (kind === 'one-target batch') {
@@ -292,7 +293,7 @@ it('appends batch tail columns shared by CSV and XLSX, preserving all previous p
     'Angle of attack at max q·α (rad)', 'Angle of attack at max q·α (deg)', 'Hybrid band lower (Mach)',
     'Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status', 'Wind gust setting at pad (m/s)',
   ]);
-  expect(table.headers.slice(79)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK', 'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place']);
+  expect(table.headers.slice(79)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK', 'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place', 'A barometric altimeter would read (m)']);
   expect(table.rows.map(r => r.slice(79, 81))).toEqual([['MMT 1', 'K1499N in MMT 2'], ['', ''], ['', '']]);
   expect(table.rows[0]?.[table.headers.indexOf('Motor count')]).toBe(2);
   expect(table.rows[0]?.[table.headers.indexOf('Other motors')]).toBe('K1499N');
@@ -300,7 +301,7 @@ it('appends batch tail columns shared by CSV and XLSX, preserving all previous p
   expect(table.rows[2]?.[table.headers.indexOf('Flight config')]).toBe('');
   const csv = runsToCsv([row('batch', { batch: true, batchMounts: mounts })]).split('\n');
   expect(csv[0]).toBe(table.headers.join(','));
-  expect(csv[1]?.endsWith(',MMT 1,K1499N in MMT 2,installed in complete flight,CG: unavailable; CP: unavailable; Static margin: unavailable,,,,,,,,,')).toBe(true);
+  expect(csv[1]?.endsWith(',MMT 1,K1499N in MMT 2,installed in complete flight,CG: unavailable; CP: unavailable; Static margin: unavailable,,,,,,,,,,')).toBe(true);
 });
 
 it('Round 2 keeps duplicate mount numbering across both export columns and rejects truthy flags', () => {

@@ -326,9 +326,29 @@ it('retains a valid stored wind profile and its source', () => {
   const context = runExportContext(DEFAULT_CONDITIONS);
   const blankPlace = runExportContext({ ...DEFAULT_CONDITIONS, windLevels, windProfileSource: { ...windProfileSource, place: '', kind: 'open-meteo', method: 'search' } });
   for (const candidate of [run, { ...run, exportContext: context }, { ...run, exportContext: blankPlace }]) {
-    expect(runsToCsv([candidate], undefined, undefined, null, include).split('\n')[1]).toMatch(/Field\r?$/);
-    expect(runsToCsv([candidate]).split('\n')[1]).toMatch(/,\r?$/);
+    expect(runsToCsv([candidate], undefined, undefined, null, include).split('\n')[1]).toMatch(/,Field,\r?$/);
+    expect(runsToCsv([candidate]).split('\n')[1]).toMatch(/,,\r?$/);
   }
+});
+
+it('keeps recorded flight comparisons and drops malformed fields at the history boundary', () => {
+  const curve = { mount: 'Mount', motor: 'C6', impulseNs: 10, catalogueImpulseNs: 10, catalogueRatio: 1, source: 'Bundle' };
+  const noCatalogue = { ...curve, impulseNs: 0, catalogueImpulseNs: null, catalogueRatio: null, missingPublishedExit: true };
+  const malformed = [null, ...[
+    { impulseNs: -5 }, { catalogueImpulseNs: -1 }, { catalogueImpulseNs: 0 }, { catalogueRatio: -1 }, { catalogueRatio: 0 },
+    { catalogueImpulseNs: null }, { catalogueRatio: null }, { missingPublishedExit: false }, { missingPublishedExit: 'yes' },
+  ].map(fields => ({ ...curve, ...fields }))];
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([
+    { ...mkRun('comparison'), barometricApogeeM: 0, flownCurves: [...malformed, curve, noCatalogue], unweighed: 'pad' },
+    { ...mkRun('bad'), barometricApogeeM: '42', flownCurves: {}, unweighed: true },
+  ]));
+  const [good, bad] = loadRuns();
+  expect(good).toMatchObject({ barometricApogeeM: 0, flownCurves: [curve, noCatalogue], unweighed: 'pad' });
+  for (const field of ['barometricApogeeM', 'flownCurves', 'unweighed']) expect(bad).not.toHaveProperty(field);
+  const table = runsToTable(loadRuns());
+  expect(table.rows.every(row => row.length === table.headers.length)).toBe(true);
+  expect(table.headers.at(-1)).toBe('A barometric altimeter would read (m)');
+  expect(table.rows.map(row => row[table.headers.indexOf('A barometric altimeter would read (m)')])).toEqual([0, '']);
 });
 
 it.each(['', '0x10', true, null])('S1d-4 blanks nonnumeric lead and detail values: %j', value => {
@@ -490,14 +510,14 @@ it.each([-1, '2', {}, Infinity])('invalid stored last deployment ground speed %j
 it('appends the pad gust setting to CSV/XLSX in wind units, leaving legacy cells blank', () => {
   const list = [mkRun('calm', { windSigma: 0 }), mkRun('gusty', { windSigma: 1 }), mkRun('old', { conditionsKey: '{"windStdDev":9}' })];
   const table = runsToTable(list, IMPERIAL_UNITS);
-  const suffix = ['Wind gust setting at pad (mph)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK', 'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place'];
+  const suffix = ['Wind gust setting at pad (mph)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK', 'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place', 'A barometric altimeter would read (ft)'];
   expect(table.headers.slice(78)).toEqual(suffix);
   expect(table.rows.map(row => row.slice(78, 81))).toEqual([[0, '', ''], [2.2, '', ''], ['', '', '']]);
   const csv = runsToCsv(list, IMPERIAL_UNITS).split('\n');
   const source = 'CG: unavailable; CP: unavailable; Static margin: unavailable';
   expect(csv[0]?.endsWith(suffix.join(','))).toBe(true);
-  expect(csv[2]?.endsWith(`,2.2,,,scope unknown,${source},,,,,,,,,`)).toBe(true);
-  expect(csv[3]?.endsWith(`,,,,scope unknown,${source},,,,,,,,,`)).toBe(true);
+  expect(csv[2]?.endsWith(`,2.2,,,scope unknown,${source},,,,,,,,,,`)).toBe(true);
+  expect(csv[3]?.endsWith(`,,,,scope unknown,${source},,,,,,,,,,`)).toBe(true);
 });
 
 it.each([null, -1, '2', {}, Infinity])('invalid stored gust sigma %j becomes unknown', windSigma => {

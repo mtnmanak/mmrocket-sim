@@ -3,6 +3,8 @@ import type { FlightResult } from '@online-openrocket/engine';
 import { UNITS } from '../prefs/units.js';
 import { flightDataCsv, exportColumnCatalog } from './flightDataCsv.js';
 import { normalizeExportLayouts, type FlightExportLayout } from './flightExportLayouts.js';
+import { isaPressurePa } from './atmosphere.js';
+import { BAROMETRIC_ALTITUDE_KEY } from './barometricAltitude.js';
 
 const result = {
   summary: {}, events: [{ type: 'BURNOUT', time: 1 }, { type: 'APOGEE', time: 2 }],
@@ -54,10 +56,13 @@ describe('saved flight export layouts (N038)', () => {
     for (const unit of UNITS[q]) {
       it(`converts ${column.key} to ${unit.symbol} with its unit in the header`, () => {
         const si = siByQuantity[q as keyof typeof siByQuantity];
-        const flight = { ...result, series: { ...result.series, [column.key]: [si] } } as FlightResult;
+        const pressureAltitude = column.key === BAROMETRIC_ALTITUDE_KEY;
+        const series = pressureAltitude ? { ...result.series, P: [isaPressurePa(500), isaPressurePa(500 + si)] }
+          : { ...result.series, [column.key]: [si] };
+        const flight = { ...result, series };
         const csv = flightDataCsv(flight, undefined, { id: 'unit', name: 'Unit', columns: [{ key: column.key, unit: unit.symbol }], events: {} }).split('\n');
         expect(csv[0]).toContain(`(${unit.symbol}${column.suffix ?? ''})`);
-        expect(Number(csv[1])).toBeCloseTo(si / unit.toSI - (unit.offset ?? 0), 10);
+        expect(Number(csv[pressureAltitude ? 2 : 1])).toBeCloseTo(si / unit.toSI - (unit.offset ?? 0), 10);
       });
     }
   }
