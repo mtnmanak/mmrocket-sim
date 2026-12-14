@@ -1,7 +1,7 @@
 import { probeFlight, testMotor, testResolution } from './autoDelay.testSupport.js';
 import { delayMountsOf, solveAutoDelays } from './autoDelaySolver.js';
 import { describe, expect, it, vi } from 'vitest';
-import type { ComponentNode, FlightResult, FlightSeries, RocketTree, StaticInfo } from '@online-openrocket/engine';
+import type { ComponentNode, FlightResult, FlightSeries, NozzleTermOptions, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import {
   aerodynamicLength, launchGuideExplanation, buildSimRun, reconcileRunStability, commentLevelsAlign, commentsOf, conditionsKeyOf, extractLandingDrift, extractMaxRollRate,
   formatRunLabel, formatStability, openingVerdict, deploymentVerdict, deploymentRole, openingPolicy,
@@ -3381,10 +3381,8 @@ describe('conditionsKeyOf — absent and cleared are the same flight (services-r
  * The pressure-thrust line (2026-09-08). The kernel adds RASAero's
  * `A_exit x (101325 - P(h))` to a stage that carries a nozzle exit diameter,
  * while its motor burns, under Rogers Kbf or the supersonic model and never
- * under Classic Extended Barrowman. The kernel exports no per-run total for
- * it, so the report says what happened and NO number — the only figure the app
- * could print would be an app-side re-computation sitting beside a kernel
- * value it does not equal.
+ * under Classic Extended Barrowman. The impulse line uses the totals from the
+ * reported flight and the kernel's accepted-step eligibility signal.
  */
 describe('pressureThrustActive — the report reads the kernel’s own gate off the run stamps', () => {
   it('is on for Rogers Kbf, and for either spelling of supersonic', () => {
@@ -3410,9 +3408,11 @@ describe('pressureThrustActive — the report reads the kernel’s own gate off 
 describe('the launch report says when thrust was corrected for ambient pressure', () => {
   const build = (over: {
     nozzleStages?: string[];
+    nozzleTerms?: NozzleTermOptions;
     aeroModel?: SimRun['aeroModel'];
     rogersKbf?: boolean;
     launch?: typeof DEFAULT_CONDITIONS;
+    result?: FlightResult;
   }) => buildSimRun({
     result: fakeResult(), info, motor, meta: { label: 'C6-5' },
     launch: DEFAULT_CONDITIONS, rocketName: 'x', execMs: 1,
@@ -3420,6 +3420,61 @@ describe('the launch report says when thrust was corrected for ambient pressure'
   });
   const line = (run: SimRun): string | undefined =>
     run.comments.split(' | ').find((c) => c.startsWith('Thrust was corrected'));
+
+  it('shows the recorded impulse sizes only for a flight using nozzle effects', () => {
+    const effects = { pressureThrustNs: 0.25, pressureThrustPercent: 2.5, baseReliefNs: 0.125, curveImpulseNs: 10 };
+    const flight = fakeResult();
+    const result = { ...flight, summary: { ...flight.summary, nozzleTermsEvaluated: true, nozzleImpulses: effects } };
+    const configured = { nozzleStages: ['Sustainer'], result };
+    const run = build({ ...configured, aeroModel: 'supersonic' });
+    const impulseLines = run.comments.split(' | ').filter(c => c.startsWith('Pressure-thrust impulse'));
+    expect(impulseLines).toEqual([
+      'Pressure-thrust impulse 0.25 N·s (2.5 % of nozzle-equipped motors’ curve impulse). '
+      + 'Base-drag relief 0.125 N·s (unanchored, with no component measurements confirming its size).',
+    ]);
+    expect(run.nozzleImpulses).toEqual(effects);
+    const classic = build({ ...configured, aeroModel: 'classic', rogersKbf: false });
+    const noExit = build({ ...configured, aeroModel: 'supersonic',
+      result: { ...result, summary: { ...result.summary, nozzleTermsEvaluated: false, nozzleImpulses: {
+        pressureThrustNs: 0, pressureThrustPercent: 0, baseReliefNs: 0, curveImpulseNs: 0,
+      } } } });
+    for (const excluded of [classic, noExit, build({ aeroModel: 'supersonic' })]) {
+      expect(excluded.comments).not.toContain('Pressure-thrust impulse');
+      expect(excluded).not.toHaveProperty('nozzleImpulses');
+    }
+  });
+
+  it('uses accepted-step eligibility even when the curve or integrated impulse alone suggests otherwise', () => {
+    const flight = fakeResult();
+    const effects = { pressureThrustNs: 0, pressureThrustPercent: 0, baseReliefNs: 0, curveImpulseNs: 10 };
+    const run = (nozzleTermsEvaluated: boolean) => build({ aeroModel: 'supersonic', nozzleStages: ['Sustainer'],
+      result: { ...flight, summary: { ...flight.summary, nozzleTermsEvaluated, nozzleImpulses: effects } } });
+    const capped = run(false);
+    expect(capped).not.toHaveProperty('nozzleImpulses');
+    expect(capped.comments).not.toContain('Pressure-thrust impulse');
+    const evaluated = run(true);
+    expect(evaluated.nozzleImpulses).toEqual(effects);
+    expect(evaluated.comments).toContain('Pressure-thrust impulse 0 N·s');
+  });
+
+  it.each([
+    [{ pressureThrustEnabled: false }, false, true],
+    [{ nozzleBaseReliefEnabled: false }, true, true],
+    [{ pressureThrustEnabled: false, nozzleBaseReliefEnabled: false }, false, false],
+  ] as const)('applies the report gates for nozzle switches %j', (nozzleTerms, pressureNotice, impulseLine) => {
+    const flight = fakeResult();
+    const effects = {
+      pressureThrustNs: pressureNotice ? 0.25 : 0,
+      pressureThrustPercent: pressureNotice ? 2.5 : 0,
+      baseReliefNs: 'nozzleBaseReliefEnabled' in nozzleTerms ? 0 : 0.125,
+      curveImpulseNs: 10,
+    };
+    const run = build({ aeroModel: 'supersonic', nozzleStages: ['Sustainer'], nozzleTerms,
+      result: { ...flight, summary: { ...flight.summary, nozzleTermsEvaluated: true, nozzleImpulses: effects } } });
+    expect(Boolean(line(run))).toBe(pressureNotice);
+    expect(run.comments.includes('Pressure-thrust impulse')).toBe(impulseLine);
+    expect(run.nozzleImpulses).toEqual(impulseLine ? effects : undefined);
+  });
 
   it('describes the reduction possible above standard sea-level pressure', () => {
     const said = line(build({ nozzleStages: ['Sustainer'], aeroModel: 'supersonic',
@@ -3484,7 +3539,7 @@ describe('the launch report says when thrust was corrected for ambient pressure'
     expect(saved.comments).toBe(`${legacy} | Another comment.`);
   });
 
-  it('says it, names the stage, and explains zero versus automatic without an invented thrust total', () => {
+  it('keeps the existing exit wording and explains zero versus automatic', () => {
     const run = build({ nozzleStages: ['Sustainer'], aeroModel: 'classic', rogersKbf: true });
     const said = line(run)!;
     expect(said).toContain('Sustainer carries a nozzle exit diameter');
@@ -3494,9 +3549,7 @@ describe('the launch report says when thrust was corrected for ambient pressure'
     expect(said).toContain("Set the stage's Nozzle exit diameter to zero");
     expect(said).toContain('A blank nozzle field stays automatic.');
     expect(said).toContain('fly Classic Extended Barrowman, to fly the published curve');
-    // NOTHING numeric: the kernel exports no pressure-thrust total, so a
-    // figure here could only be invented. The only digits allowed in the
-    // sentence are none at all.
+    // The impulse report has its own line when the flight has those values.
     expect(said).not.toMatch(/\d/);
   });
 

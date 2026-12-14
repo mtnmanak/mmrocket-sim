@@ -16,7 +16,7 @@ import { addExMotors, exToMotorSpec, flightIdentity, loadExMotors, parseEng, par
 import { applyStageNozzles, defaultTree, makeNode } from '../tree/treeModel.js';
 import { runBatchSweep } from './batchSweep.js';
 import { useNozzleFollow } from '../hooks/useNozzleFollow.js';
-import { DEFAULT_CONDITIONS, kernelSimOptions } from './launchConditions.js';
+import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import type { DesignSnapshot } from './dirtyState.js';
 import type { FlightTree, MountMotor, SavedConfig } from '../model/design.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
@@ -98,21 +98,6 @@ function twoMountDesign() {
   return { tree, first: first.id!, second: second.id };
 }
 
-/** Direct Classic flight with both motors and the second ignition stated explicitly. */
-function twoMountApogee(snapshot: DesignSnapshot, motor: MountMotor, delay: number): number {
-  const [first, second] = motorMounts(snapshot.tree);
-  const rocket = OrkRocket.buildTree(engineTree(snapshot.tree));
-  try {
-    rocket.setRogersModifiedBarrowman(false);
-    rocket.setMotorById(first!.id!, motor.spec);
-    rocket.setMotorById(second!.id!, motor.spec);
-    rocket.setMotorIgnitionById(second!.id!, 'automatic', delay);
-    return rocket.simulate(kernelSimOptions(snapshot.launch, { aeroMode: 'classic', effectiveKbf: false })).summary.maxAltitude;
-  } finally {
-    rocket.release();
-  }
-}
-
 const savedOrk = (snapshot: DesignSnapshot) => {
   const { design } = prepareOrkExport({ snapshot, assigned: Object.entries(snapshot.mountMotors),
     unmatchedRefs: snapshot.unmatchedRefs ?? {}, exLibrary: () => [], flown: {}, flightData: {} });
@@ -141,6 +126,13 @@ async function sweepUnderNone(snapshot: DesignSnapshot, motor: MountMotor, allMo
   expect(run.batchMounts?.map(mount => mount.role)).toEqual(mounts.map(mount => targets.includes(mount) ? 'candidate' : 'empty'));
   expect(run.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
   return run;
+}
+
+/** Batch's `eb` model flown directly, as a same-process oracle for a Batch row's apogee. */
+async function ebApogee(state: DesignSnapshot): Promise<number> {
+  const { run } = await simulateDesign(state, { aero: { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false },
+    yieldToUi: () => Promise.resolve(), publishedExit: () => null });
+  return run.maxAltitude;
 }
 
 function expectStageReconstruction(out: DescribeFileResult) {
@@ -1588,10 +1580,16 @@ describe('describeFile: the motor-independent fragment', () => {
     const second = await fly(three);
     expect(first.run.delayResolution?.mounts.find(m => m.mountId === booster)).toMatchObject({ mode: 'auto', flownDelay: 0 });
     expect(second.run.delayResolution?.mounts.find(m => m.mountId === booster)).toMatchObject({ mode: 'auto', flownDelay: 5 });
-    expect(first.run.maxAltitude).toBeCloseTo(534.90, 1);
-    expect(second.run.maxAltitude).toBeCloseTo(622.63, 1);
+    // Each Auto flight flies its resolved charge: the oracle is the same design with that delay fixed.
+    const fixed = (delay: number) => fly({ ...snapshot,
+      mountMotors: { ...snapshot.mountMotors, [booster]: withAuto(withDelay(motor, delay), false) } });
+    const fixedZero = await fixed(0);
+    const fixedFive = await fixed(5);
+    expect(first.run.maxAltitude).toBeCloseTo(fixedZero.run.maxAltitude, 1);
+    expect(second.run.maxAltitude).toBeCloseTo(fixedFive.run.maxAltitude, 1);
+    expect(second.run.maxAltitude - first.run.maxAltitude).toBeGreaterThan(1);
     expect(await fingerprintOf(zero)).not.toBe(await fingerprintOf(three));
-  }, 15000);
+  }, 30000);
 
   it('reads the live Auto policy for fp1 after an offline flight used the shipped policy', async () => {
     const input = bytes('reference.ork');
@@ -1896,14 +1894,18 @@ describe('describeFile: the motor-independent fragment', () => {
       const run = result.rows[0]!.run!;
       expect(run.batchMounts?.map(mount => mount.role).sort()).toEqual(['candidate', 'kept']);
       expect(run.designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
-      expect(run.maxAltitude).toBeCloseTo(twoMountApogee(snapshot, motor, delay), 1);
-      return run;
+      // The same flight with the candidate assigned to the empty mount, which keeps its ignition delay.
+      const oracle = await ebApogee({ ...snapshot, mountMotors: { ...snapshot.mountMotors,
+        [target!.id]: { ...motor, ignition: { event: 'automatic', delay } } } });
+      return { run, oracle };
     };
     const immediate = await sweep(0);
     const delayed = await sweep(1);
-    expect(delayed.maxAltitude - immediate.maxAltitude).toBeGreaterThan(0.1);
-    expect(immediate.designFingerprint).not.toBe(delayed.designFingerprint);
-  }, 15000);
+    expect(immediate.run.maxAltitude).toBeCloseTo(immediate.oracle, 1);
+    expect(delayed.run.maxAltitude).toBeCloseTo(delayed.oracle, 1);
+    expect(delayed.run.maxAltitude - immediate.run.maxAltitude).toBeGreaterThan(1);
+    expect(immediate.run.designFingerprint).not.toBe(delayed.run.designFingerprint);
+  }, 30000);
 
   it('fingerprints a masked ignition default used by Batch under None', async () => {
     const { tree, first, second } = twoMountDesign();
@@ -1921,14 +1923,19 @@ describe('describeFile: the motor-independent fragment', () => {
       expect(snapshot.savedConfigs[0]?.ignitions?.[empty]).toEqual(override);
       expect((snapshot.tree as FlightTree).ignitionDefaults?.[empty]).toEqual({ event: 'automatic', delay });
       const run = await sweepUnderNone(snapshot, motor, true);
-      expect(run.maxAltitude).toBeCloseTo(twoMountApogee(snapshot, motor, delay), 1);
-      return run;
+      // Under None the saved override is masked: the oracle flies the candidate in both mounts on the default delay.
+      const [lit] = motorMounts(snapshot.tree);
+      const oracle = await ebApogee({ ...snapshot, activeConfigId: null, unmatchedRefs: {}, detachedOverrides: {},
+        mountMotors: { [lit!.id!]: motor, [empty]: { ...motor, ignition: { event: 'automatic', delay } } } });
+      return { run, oracle };
     };
     const immediate = await sweep(0);
     const delayed = await sweep(1);
-    expect(delayed.maxAltitude - immediate.maxAltitude).toBeGreaterThan(0.1);
-    expect(immediate.designFingerprint).not.toBe(delayed.designFingerprint);
-  }, 15000);
+    expect(immediate.run.maxAltitude).toBeCloseTo(immediate.oracle, 1);
+    expect(delayed.run.maxAltitude).toBeCloseTo(delayed.oracle, 1);
+    expect(delayed.run.maxAltitude - immediate.run.maxAltitude).toBeGreaterThan(1);
+    expect(immediate.run.designFingerprint).not.toBe(delayed.run.designFingerprint);
+  }, 30000);
 
   it('fingerprints a masked recovery default used by Batch under None', async () => {
     const { tree, first } = twoMountDesign();

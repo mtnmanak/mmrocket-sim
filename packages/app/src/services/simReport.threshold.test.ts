@@ -155,9 +155,20 @@ describe('193(b): supersonic margin advice', () => {
 
     expect(comments[transonic + 1]).toEqual(note);
     expect(note?.text).toContain(`the ${AERO_NAME[rogersKbf ? 'kbf' : 'eb']} model`);
-    expect(note?.text).toContain('every rocket measured (four slender, tail-finned configurations)');
-    expect(note?.text).toContain('Kbf showed 0.4–2.4 calibers less margin than measured');
-    expect(note?.text).toContain('Classic showed 0.8–4.3 calibers less');
+    expect(note?.text).toContain('placed the centre of pressure too far forward on four of the five rockets measured');
+    expect(note?.text).toContain('Kbf showed 0.4–2.4 calibers less margin than measured on those four');
+    expect(note?.text).toContain('Classic 0.8–4.3 calibers less');
+    // The fifth rocket (AEDC-TR-76-58 Modified Basic Finner) reverses Kbf's sign; Classic stays close.
+    expect(note?.text).toContain('On the fifth, a long body with small swept fins');
+    expect(note?.text).toContain('the Supersonic model');
+    if (rogersKbf) {
+      expect(note?.text).toContain('Kbf showed 0.2–0.5 caliber more margin than measured');
+      expect(note?.text).not.toContain('Classic was within about 0.4 caliber');
+    } else {
+      expect(note?.text).toContain('Classic was within about 0.4 caliber of the measurement');
+      expect(note?.text).not.toContain('Kbf showed 0.2–0.5 caliber more margin');
+    }
+    expect(note?.text).not.toContain('every rocket measured');
     expect(note?.text).toContain('Measured rockets also tend to lose stability margin');
     expect(note?.text).toContain('Supersonic model (Preferences → Aerodynamics)');
     const caution = tumble || margin < 1;
@@ -274,7 +285,7 @@ describe('193(b): supersonic margin advice', () => {
     const result = fastResult(2.01, NaN);
     result.series.stability[3] = NaN;
     const { note } = barrowmanRun(result, 'classic', false);
-    expect(note).toMatchObject({ level: 'info', text: expect.stringContaining('every rocket measured') });
+    expect(note).toMatchObject({ level: 'info', text: expect.stringContaining('four of the five rockets measured') });
     expect(note?.text).not.toMatch(/lowest|NaN/);
   });
 });

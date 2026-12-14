@@ -114,6 +114,104 @@ function fly(tree: RocketTree, model: Model, options: Record<string, unknown> = 
   };
 }
 
+describe('independent flight nozzle terms', () => {
+  it.each(['kbf', 'supersonic', 'hybrid'] as const)('keeps both terms on by default and isolates each one in %s', model => {
+    const setup = (diameter: number) => {
+      const rocket = OrkRocket.buildTree(oneStage(diameter));
+      rocket.setMotorById('mount', CONST_MOTOR);
+      if (model === 'kbf') rocket.setRogersModifiedBarrowman(true);
+      if (model === 'supersonic') rocket.setSupersonicAero(true);
+      if (model === 'hybrid') {
+        rocket.setHybridAero(true);
+        rocket.setHybridBand(0.06, 0.15);
+      }
+      return rocket;
+    };
+    const rocket = setup(0.02);
+    const pad = { launchAltitude: 1400, temperature: 303.15, pressure: 86000, maxTime: 4.2 };
+    const defaults = rocket.simulate(pad);
+    const noExit = setup(0).simulate(pad);
+    const on = rocket.simulate({ ...pad, pressureThrustEnabled: true, nozzleBaseReliefEnabled: true });
+    expect(on).toStrictEqual(defaults);
+    const pressureOff = rocket.simulate({ ...pad, pressureThrustEnabled: false });
+    const reliefOff = rocket.simulate({ ...pad, nozzleBaseReliefEnabled: false });
+    for (const flight of [defaults, pressureOff, reliefOff]) {
+      expect(flight.summary.nozzleTermsEvaluated).toBe(true);
+      if (model === 'hybrid') {
+        const poweredMach = flight.series.mach.filter((_, i) => flight.series.thrust[i]! > 0);
+        expect(poweredMach.some(mach => mach > 0.06 && mach < 0.15)).toBe(true);
+        expect(poweredMach.some(mach => mach > 0.15)).toBe(true);
+      }
+    }
+    expect(on.summary.nozzleImpulses!.pressureThrustNs).toBeGreaterThan(0);
+    expect(on.summary.nozzleImpulses!.baseReliefNs).toBeGreaterThan(0);
+    const curveImpulse = PLATEAU_N * (4 - 0.001);
+    expect(on.summary.nozzleImpulses!.curveImpulseNs / curveImpulse).toBeCloseTo(1, 12);
+    expect(on.summary.nozzleImpulses!.pressureThrustPercent)
+      .toBeCloseTo(100 * on.summary.nozzleImpulses!.pressureThrustNs / curveImpulse, 12);
+    expect(pressureOff.summary.nozzleImpulses!.pressureThrustNs).toBe(0);
+    expect(pressureOff.summary.nozzleImpulses!.baseReliefNs).toBeGreaterThan(0);
+    const curveRows = pressureOff.series.time.map((t, i) => ({ t, thrust: pressureOff.series.thrust[i] }))
+      .filter(({ t }) => t >= 0.001 && t <= 3.999);
+    expect(curveRows.length).toBeGreaterThan(0);
+    for (const { thrust } of curveRows) expect(thrust).toBe(PLATEAU_N);
+    expect(reliefOff.summary.nozzleImpulses!.baseReliefNs).toBe(0);
+    expect(reliefOff.summary.nozzleImpulses!.pressureThrustNs).toBeGreaterThan(0);
+
+    rocket.setPressureThrustEnabled(false);
+    expect(rocket.simulate(pad)).toStrictEqual(pressureOff);
+    rocket.setNozzleBaseReliefEnabled(false);
+    const bothOff = rocket.simulate(pad);
+    expect(bothOff.summary.nozzleTermsEvaluated).toBe(false);
+    expect(noExit.summary.nozzleTermsEvaluated).toBe(false);
+    expect(bothOff.summary.nozzleImpulses!.pressureThrustNs).toBe(0);
+    expect(bothOff.summary.nozzleImpulses!.baseReliefNs).toBe(0);
+    expect(noExit.summary.nozzleImpulses).toEqual({
+      pressureThrustNs: 0, pressureThrustPercent: 0, baseReliefNs: 0, curveImpulseNs: 0,
+    });
+    expect({ ...bothOff, summary: { ...bothOff.summary, nozzleImpulses: noExit.summary.nozzleImpulses } })
+      .toStrictEqual(noExit);
+    expect(rocket.simulate({ ...pad, pressureThrustEnabled: true, nozzleBaseReliefEnabled: true }))
+      .toStrictEqual(defaults);
+  }, 60000);
+
+  it('integrates base relief when all nonzero Mach samples are in the Hybrid blend', () => {
+    const rocket = OrkRocket.buildTree(oneStage(0.02));
+    rocket.setMotorById('mount', CONST_MOTOR);
+    rocket.setHybridAero(true);
+    rocket.setHybridBand(0, 1.2);
+    const options = { windAverage: 0, windStdDev: 0, pressureThrustEnabled: false, maxTime: 4.2 };
+    const blended = rocket.simulate(options);
+    expect(blended.summary.maxMachNumber).toBeLessThan(1.2);
+    expect(blended.series.mach.some((mach, i) => mach > 0.06 && blended.series.thrust[i]! > 0)).toBe(true);
+    expect(blended.summary.nozzleTermsEvaluated).toBe(true);
+    expect(blended.summary.nozzleImpulses!.baseReliefNs).toBeGreaterThan(0);
+    const disabled = rocket.simulate({ ...options, nozzleBaseReliefEnabled: false });
+    expect(disabled.summary.nozzleTermsEvaluated).toBe(false);
+    expect(disabled.summary.nozzleImpulses!.baseReliefNs).toBe(0);
+  }, 60000);
+
+  it('records full curve impulse without an evaluated term when capped before thrust starts', () => {
+    const rocket = OrkRocket.buildTree(oneStage(0.02));
+    rocket.setRogersModifiedBarrowman(true);
+    rocket.setMotorById('mount', {
+      ...CONST_MOTOR,
+      times: [0, 0.4, 0.401, 3.999, 4],
+      thrusts: [0, 0, PLATEAU_N, PLATEAU_N, 0],
+      masses: [0.35, 0.35, 0.3499, 0.1501, 0.15],
+    });
+    const options = { pressure: 86000, temperature: 293.15, launchAltitude: 1400 };
+    const capped = rocket.simulate({ ...options, maxTime: 0.2 });
+    expect(capped.events.some(event => event.type === 'IGNITION')).toBe(true);
+    expect(capped.series.thrust.length).toBeGreaterThan(0);
+    expect(capped.series.thrust.every(thrust => thrust === 0)).toBe(true);
+    expect(capped.summary.nozzleImpulses).toMatchObject({ pressureThrustNs: 0, baseReliefNs: 0 });
+    expect(capped.summary.nozzleImpulses!.curveImpulseNs).toBeGreaterThan(0);
+    expect(capped.summary.nozzleTermsEvaluated).toBe(false);
+    expect(rocket.simulate({ ...options, maxTime: 1 }).summary.nozzleTermsEvaluated).toBe(true);
+  }, 60000);
+});
+
 /** Row indices where the motor is on the plateau (the only rows carrying a term). */
 const plateauRows = (f: Flown) =>
   f.time.map((_t, i) => i).filter((i) => f.time[i]! > 0.05 && f.time[i]! < 3.9);

@@ -599,6 +599,16 @@ public final class OrkEngine {
         ctx.hybridHigh = high;
     }
 
+    @JSExport
+    public static void setPressureThrustEnabled(int rocketHandle, boolean enabled) {
+        ((RocketCtx) get(rocketHandle)).pressureThrustEnabled = enabled;
+    }
+
+    @JSExport
+    public static void setNozzleBaseReliefEnabled(int rocketHandle, boolean enabled) {
+        ((RocketCtx) get(rocketHandle)).nozzleBaseReliefEnabled = enabled;
+    }
+
     // OR #2731: both flight air and Mach-alt Reynolds matching follow the
     // same non-Classic boundary as the aerodynamic calculator.
     private static boolean geopotentialIsa(RocketCtx ctx) {
@@ -617,6 +627,8 @@ public final class OrkEngine {
         calc.setExperimentalSupersonicBase(ctx.experimentalSupersonicBase);
         calc.setExperimentalSweepWave(ctx.experimentalSweepWave);
         calc.setExperimentalKbfSectionSweep(ctx.experimentalKbfSectionSweep);
+        calc.setPressureThrustEnabled(ctx.pressureThrustEnabled);
+        calc.setNozzleBaseReliefEnabled(ctx.nozzleBaseReliefEnabled);
         return calc;
     }
 
@@ -1138,6 +1150,8 @@ public final class OrkEngine {
         }
         conditions.setGravityModel(new WGSGravityModel());
         BarrowmanCalculator aeroCalc = aerodynamicCalculator(ctx);
+        aeroCalc.setPressureThrustEnabled(JsonLite.bool(o, "pressureThrustEnabled", ctx.pressureThrustEnabled));
+        aeroCalc.setNozzleBaseReliefEnabled(JsonLite.bool(o, "nozzleBaseReliefEnabled", ctx.nozzleBaseReliefEnabled));
         int randomSeed = (int) JsonLite.dbl(o, "randomSeed", 42);
         conditions.setWindModel(windModelFor(o, randomSeed));
         conditions.setAerodynamicCalculator(aeroCalc);
@@ -1323,6 +1337,8 @@ public final class OrkEngine {
         boolean experimentalSupersonicBase = true;
         boolean experimentalSweepWave = true;
         boolean experimentalKbfSectionSweep = true;
+        boolean pressureThrustEnabled = true;
+        boolean nozzleBaseReliefEnabled = true;
         double hybridLow = BarrowmanCalculator.M_LOW;
         double hybridHigh = BarrowmanCalculator.M_HIGH;
 
@@ -1376,6 +1392,23 @@ public final class OrkEngine {
             warnings.addAll(data.getWarningSet());
             warnings.addAll(ctx.buildWarnings);
         }
+        double pressureImpulse = 0;
+        double reliefImpulse = 0;
+        double curveImpulse = 0;
+        boolean nozzleTermsEvaluated = false;
+        for (int i = 0; i < data.getBranchCount(); i++) {
+            FlightDataBranch branch = data.getBranch(i);
+            pressureImpulse += branch.getPressureThrustImpulse();
+            reliefImpulse += branch.getBaseReliefImpulse();
+            curveImpulse += branch.getNozzledCurveImpulse();
+            nozzleTermsEvaluated |= branch.hasEvaluatedNozzleTerms();
+        }
+        sb.append(",\"nozzleTermsEvaluated\":").append(nozzleTermsEvaluated);
+        sb.append(",\"nozzleImpulses\":{");
+        num(sb, "pressureThrustNs", pressureImpulse).append(',');
+        num(sb, "pressureThrustPercent", curveImpulse > 0 ? 100 * pressureImpulse / curveImpulse : 0).append(',');
+        num(sb, "baseReliefNs", reliefImpulse).append(',');
+        num(sb, "curveImpulseNs", curveImpulse).append('}');
         sb.append("},\"warnings\":");
         appendWarnings(sb, warnings, ctx);
         sb.append(",\"warningTexts\":");

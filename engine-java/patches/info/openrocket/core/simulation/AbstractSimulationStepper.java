@@ -383,6 +383,9 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 	 * step, since the contents change over the course of a step.
 	 */
 	protected static class DataStore {
+		double pressureThrust;
+		double baseReliefDrag;
+		boolean nozzleTermsEvaluated;
 	
 		public double timeStep = Double.NaN;
 		

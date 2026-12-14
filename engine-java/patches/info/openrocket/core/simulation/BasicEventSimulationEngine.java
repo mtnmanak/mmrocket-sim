@@ -433,7 +433,15 @@ public class BasicEventSimulationEngine implements SimulationEngine {
 					}
 					log.info("  Igniting motor: " + motorState.toDescription() + " @"
 							+ currentStatus.getSimulationTime());
+					// reset() sets the ignition time to +Infinity, a fresh state to NaN: either means not yet lit.
+					double priorIgnition = motorState.getIgnitionTime();
+					boolean firstIgnition = Double.isNaN(priorIgnition) || Double.isInfinite(priorIgnition);
 					motorState.ignite(event.getTime());
+					AxialStage motorStage = ((RocketComponent) motorState.getMount()).getStage();
+					if (firstIgnition && motorStage != null && motorStage.getNozzleExitDiameter() > 0.0) {
+						currentStatus.getFlightDataBranch().addNozzledCurveImpulse(
+								motorState.motorCount * motorState.getMotor().getTotalImpulseEstimate());
+					}
 
 					// Ignite the motor
 					currentStatus.setMotorIgnited(true);
@@ -453,7 +461,11 @@ public class BasicEventSimulationEngine implements SimulationEngine {
 				ThrustCurveMotor motor = (ThrustCurveMotor) motorState.getMotor();
 				double[] timePoints = motor.getTimePoints();
 				for (double point : timePoints) {
-					currentStatus.addEvent(new FlightEvent(FlightEvent.Type.ALTITUDE, point, event.getSource(), null));
+					// The motor curve uses the recorded ignition time, even if RK4 stepped past it.
+					double knotTime = motorState.getIgnitionTime() + point;
+					if (knotTime >= currentStatus.getSimulationTime()) {
+						currentStatus.addEvent(new FlightEvent(FlightEvent.Type.ALTITUDE, knotTime, event.getSource(), null));
+					}
 				}
 
 				// and queue up the burnout for this motor, as well.

@@ -125,7 +125,14 @@ export interface WindLevel {
  */
 export type GeodeticMethod = 'flat' | 'spherical' | 'wgs84';
 
-export interface SimulationOptions {
+export interface NozzleTermOptions {
+  /** Research override for pressure thrust. Defaults to the rocket's enabled setting. */
+  pressureThrustEnabled?: boolean;
+  /** Research override for power-on base relief. Defaults to the rocket's enabled setting. */
+  nozzleBaseReliefEnabled?: boolean;
+}
+
+export interface SimulationOptions extends NozzleTermOptions {
   /** Recovery-free target probe; keeps ignition, charges and separation active. */
   delayProbe?: boolean;
   launchRodLength?: number;
@@ -383,7 +390,22 @@ export interface RocketTree {
   components: ComponentNode[];
 }
 
+export interface NozzleImpulses {
+  /** Signed thrust change after the zero-thrust floor, in N·s. */
+  pressureThrustNs: number;
+  /** Signed thrust change as a percentage of the ignited motors' nozzle-equipped curves. */
+  pressureThrustPercent: number;
+  /** Axial drag impulse removed, in N·s. */
+  baseReliefNs: number;
+  /** Full curve impulse of ignited motors on stages with an exit, in N·s. */
+  curveImpulseNs: number;
+}
+
 export interface FlightSummary {
+  /** An enabled nozzle term was evaluated during an accepted powered RK4 step. */
+  nozzleTermsEvaluated?: boolean;
+  /** Integrated on the actual flight. Optional for older and synthetic results. */
+  nozzleImpulses?: NozzleImpulses;
   maxAltitude: number;
   maxVelocity: number;
   maxAcceleration: number;
@@ -912,6 +934,16 @@ export class OrkRocket {
     ork.setExperimentalKbfSectionSweep(this.handle, enabled);
   }
 
+  /** Independently enable pressure thrust in non-Classic models. Enabled by default. */
+  setPressureThrustEnabled(enabled: boolean): void {
+    ork.setPressureThrustEnabled(this.handle, enabled);
+  }
+
+  /** Independently enable power-on nozzle base relief in non-Classic models. Enabled by default. */
+  setNozzleBaseReliefEnabled(enabled: boolean): void {
+    ork.setNozzleBaseReliefEnabled(this.handle, enabled);
+  }
+
   /** Experiment band, Mach units. Defaults to 0.8-1.2; requires finite 0 <= low < high. */
   setHybridBand(low: number, high: number): void {
     if (!Number.isFinite(low) || !Number.isFinite(high) || low < 0 || high <= low) {
@@ -1045,6 +1077,8 @@ export class OrkRocket {
       randomSeed: options.randomSeed,
       series: options.series,
       delayProbe: options.delayProbe,
+      pressureThrustEnabled: options.pressureThrustEnabled,
+      nozzleBaseReliefEnabled: options.nozzleBaseReliefEnabled,
     }));
     const parsed = JSON.parse(raw) as FlightResult & { error?: string };
     if (parsed.error) {

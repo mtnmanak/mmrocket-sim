@@ -5,7 +5,7 @@ import { installedMounts } from './flightRunner.js';
 import { firingMotors, flownCurveReports } from './flownCurves.js';
 import { recordFlightOverrides, type RecordedFlightOverride } from './flightOverrideSummary.js';
 import { activeFlightOverrides, inactiveStageNames, resolveFlightState } from './flightState.js';
-import type { FlightResult, OrkRocket, RocketTree } from '@online-openrocket/engine';
+import type { FlightResult, NozzleTermOptions, OrkRocket, RocketTree } from '@online-openrocket/engine';
 import { installedMotorLabel, savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import { effectiveAero } from '../prefs/aeroChoice.js';
 import { DEFAULT_PREFS } from '../prefs/preferences.js';
@@ -80,6 +80,8 @@ export interface BuiltLaunchInput<R extends BuildHandle = OrkRocket> {
   boundNumberedMountName?: (name: string) => string;
   /** Frozen onto this run when automatic exit data failed to load. */
   nozzleCaution?: string;
+  /** Research switches shared by all probes and the reported flight. */
+  nozzleTerms?: NozzleTermOptions;
   /** Reported series set; see SimulateDesignOptions.reportSeries. App leaves this absent. */
   reportSeries?: 'full' | 'summary';
   weatherSnapshot?: WeatherSnapshot | null;
@@ -165,8 +167,8 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     refusedMountIds,
     hardware: built.hardware,
     primaryMountId,
-    simOptions: kernelSimOptions(launch, { ...aero, autoSupersonic: effectiveSupersonic }),
-    supersonicSimOptions: kernelSimOptions(launch, { aeroMode: 'supersonic' }),
+    simOptions: { ...kernelSimOptions(launch, { ...aero, autoSupersonic: effectiveSupersonic }), ...input.nozzleTerms },
+    supersonicSimOptions: { ...kernelSimOptions(launch, { aeroMode: 'supersonic' }), ...input.nozzleTerms },
     aeroMode,
     supersonic: effectiveSupersonic,
     isOnLaunchStage: (id) => isOnLaunchStage(tree, id),
@@ -300,6 +302,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     // corrected. Names only: whether the term was LIVE is decided from
     // the two model stamps above, which is the rest of that gate.
     nozzleStages: motorisedStagesWithNozzle(tree, firing).map((s) => s.name),
+    ...(input.nozzleTerms ? { nozzleTerms: input.nozzleTerms } : {}),
     recoveryStages: stagesWithRecoveryDevice(tree),
     recoveryByStage: stageRecoveryById(tree),
   });
@@ -331,6 +334,8 @@ export async function flyBuiltDesign<R extends BuildHandle>(
 export const APP_DEFAULT_AERO: AeroState = { ...effectiveAero(DEFAULT_PREFS, null), autoSupersonic: false };
 
 export interface SimulateDesignOptions {
+  /** Independently disable either nozzle term for a research flight. */
+  nozzleTerms?: NozzleTermOptions;
   motorCatalogue?: MotorDbEntry[];
   /** Host display rules for fit warnings and numbered names in flight reports. */
   mountName?: BuiltLaunchInput['mountName'];
@@ -672,6 +677,7 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
       measuredDryMassKg: state.measured.massKg,
       publishedExit: id => !id.startsWith('ex:') && !opts.publishedExit && nozzleDbFailed() ? undefined : lookup(id),
       mountName: opts.mountName,
+      ...(opts.nozzleTerms ? { nozzleTerms: opts.nozzleTerms } : {}),
       boundNumberedMountName: opts.boundNumberedMountName,
       ...(opts.reportSeries ? { reportSeries: opts.reportSeries } : {}),
       units: opts.units,

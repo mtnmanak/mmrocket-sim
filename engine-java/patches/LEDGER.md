@@ -21,6 +21,54 @@
   directory. The before/after golden comparison, generated artifact and
   JVM/TeaVM differential result are pending the integration build.
 
+## Round 2 row 11: thrust-curve knots use the simulation clock
+
+- **Why:** `BasicEventSimulationEngine` used relative curve timestamps as
+  absolute event times. For an airstart, past knots were processed immediately,
+  leaving RK4 without the intended step boundaries through the burn.
+- **Change:** queue each knot at the motor's recorded ignition time plus the
+  curve time. Store the sum in a local at the queue boundary, as for burnout.
+  RK4 can step past the ignition event before handling it, so skip knots whose
+  absolute timestamps have already elapsed.
+- **Scope and who moves:** all models, including Classic. A motor ignited at
+  t = 0 queues the same timestamps. Later launch ignition and staged ignition
+  can move the flight. The scoped engine tests cover both launch delays at
+  both steps and a 0.32 s staged sustainer. The JVM event test uses a 0.001 s
+  sustainer ignition delay at a 0.1 s step and checks queued and handled times
+  against the motor clock when the minimum step overruns ignition.
+- **Golden JVM and artifact:** baseline wrapper failed before Java compilation
+  when creating the Gradle distribution lock directory. No before/after row
+  counts, changed values or rebuilt artifact were verified in this lane.
+  This also leaves the follow-up recorded-ignition change awaiting a golden and
+  rebuilt-artifact comparison. The previous ledger entry records 548 baseline
+  rows from Claude's build.
+
+## Round 2 row 14 and decision 11: independent nozzle terms and flight impulse
+
+- **Why:** pressure thrust and power-on base relief need independently
+  reproducible flights. The reduction in base drag has no component anchor.
+- **Change:** `BarrowmanCalculator` carries separate default-on flags and
+  forwards base relief to both Hybrid endpoints. RK4 reads the pressure flag
+  on the same path used by acceleration and event-time thrust. The relief
+  coefficient comes from the area actually removed, including allocated pod
+  credit, the axial projection and base-dependent body-ratio overrides.
+  Accepted RK4 steps integrate both terms with the same quadrature as the
+  flight. Branch totals count the shared ascent once. The signed pressure
+  total reflects the thrust floor and is divided by the full curve impulse
+  of ignited motors on nozzle-equipped stages, counting each motor copy.
+  The flight summary also records whether either term was evaluated for a
+  thrusting motor in an accepted RK4 step. The launch report uses that signal
+  so an ignited curve that has yet to produce thrust does not print an impulse line.
+- **Scope and who moves:** research callers can disable either term
+  independently per rocket or flight. Classic ignores both terms. Default
+  forces are intended to stay bit-identical except for the separate knot fix.
+  The launch report displays the two impulses and labels relief unanchored.
+- **Golden JVM and artifact:** four new impulse rows are appended in
+  `GoldenMain`. Neither after count nor numerical parity was verified since
+  Gradle could not create its lock directory. Artifact grep returned no hits
+  for `setPressureThrustEnabled` or `setNozzleBaseReliefEnabled` in the
+  retained build. The regenerated artifact and mutation checks are pending.
+
 ## In-line pod base exposure (Tier 0 row 193(a), 2026-12-13)
 
 - **Why:** the topological next-component search can miss a pod's aft

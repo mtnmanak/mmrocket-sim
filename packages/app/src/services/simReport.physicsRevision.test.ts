@@ -25,6 +25,57 @@ const treeWith = (node: ComponentNode): RocketTree => ({
 
 const classicModel = { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false } as const;
 
+it('marks delayed and sourced staged ignition as stale even in Classic', () => {
+  const stage = (id: string): ComponentNode => ({
+    id, type: 'stage', children: [{ id: id + '-motor', type: 'bodytube', motorMount: true }],
+  });
+  const sustaining = stage('upper');
+  const booster = stage('lower');
+  const single = { components: [booster] };
+  const stacked = { components: [sustaining, booster] };
+  const mount = (id: string, event: MountMotor['ignition']['event'], delay = 0) =>
+    [id + '-motor', { ...motor, ignition: { event, delay } }] as const;
+  const onPad = mount('lower', 'automatic');
+  const delayed = mount('lower', 'launch', 0.537);
+  const staged = mount('upper', 'burnout');
+  const revision = 'delayed-thrust-knots-v13';
+  expect(PHYSICS_REVISION).toBe(revision);
+
+  expect(physicsRevisionsFor(single, [onPad])).not.toContain(revision);
+  expect(physicsRevisionsFor(single, [delayed])).toContain(revision);
+  expect(physicsRevisionsFor(single, [delayed], ['lower-motor'])).not.toContain(revision);
+  expect(physicsRevisionsFor(stacked, [onPad, staged])).toContain(revision);
+  expect(physicsRevisionsFor(stacked, [onPad, mount('upper', 'automatic')])).toContain(revision);
+  expect(physicsRevisionsFor(stacked, [onPad, mount('upper', 'launch')])).not.toContain(revision);
+  expect(physicsRevisionsFor(stacked, [onPad, mount('upper', 'never', 1)])).not.toContain(revision);
+  expect(physicsRevisionsFor(stacked, [staged])).not.toContain(revision);
+  const old = { physicsRevision: 'inline-pod-base-drag-v11', aeroModel: 'classic' } as const;
+  expect(physicsRevisionsMissed(old, { ...classicModel, physicsRevisions: physicsRevisionsFor(stacked, [onPad, staged]) })
+    .map(r => r.id)).toEqual([revision]);
+  expect(physicsRevisionsMissed(old, { ...classicModel, requiresPhysicsRevision: true })).toEqual([]);
+});
+
+it('keeps a fixed ejection charge from sourcing an airstart after burnout separation', () => {
+  const revision = 'delayed-thrust-knots-v13';
+  const upper: ComponentNode = { type: 'stage', id: 'upper', children: [{ type: 'bodytube', id: 'sustainer', motorMount: true }] };
+  const booster: ComponentNode = { type: 'stage', id: 'lower', children: [{ type: 'bodytube', id: 'booster', motorMount: true }] };
+  const fixed: MountMotor = { ...motor, spec: { ...motor.spec, ejectionDelay: 0.5 }, meta: { ...motor.meta, autoDelay: false } };
+  const assigned = (event: 'ejectioncharge' | 'automatic' | 'burnout', source = fixed) => [
+    ['booster', source], ['sustainer', { ...motor, ignition: { event, delay: 0 } }],
+  ] as const;
+  const tree = (separationEvent: string, separationDelay?: number) => ({
+    components: [upper, { ...booster, separationEvent, separationDelay }],
+  });
+
+  expect(physicsRevisionsFor(tree('burnout'), assigned('ejectioncharge'))).not.toContain(revision);
+  expect(physicsRevisionsFor(tree('burnout', 0.25), assigned('automatic'))).not.toContain(revision);
+  expect(physicsRevisionsFor(tree('burnout', 0.5), assigned('ejectioncharge'))).toContain(revision);
+  expect(physicsRevisionsFor(tree('burnout', 0.75), assigned('ejectioncharge'))).toContain(revision);
+  expect(physicsRevisionsFor(tree('ejection'), assigned('ejectioncharge'))).toContain(revision);
+  expect(physicsRevisionsFor(tree('burnout'), assigned('ejectioncharge', motor))).toContain(revision);
+  expect(physicsRevisionsFor(tree('burnout'), assigned('burnout'))).toContain(revision);
+});
+
 it.each(['two mounts', 'three recovery devices'])('S13a-9-4 requires new series for a v0.217 flight with %s', kind => {
   const installed = [['a', motor], ['b', motor]] as const;
   const tree = treeWith({ type: 'bodytube', children: kind === 'two mounts'
@@ -248,7 +299,7 @@ describe('ordered physics revision history', () => {
 describe('in-line pod base drag provenance', () => {
   it('stamps new runs and flags older Classic runs with a one-copy coaxial or free zero-offset pod', () => {
     const id = 'inline-pod-base-drag-v11';
-    expect(PHYSICS_REVISION).toBe('custom-surface-roughness-v12');
+    expect(PHYSICS_REVISION).toBe('delayed-thrust-knots-v13');
     const old = { physicsRevision: 'radius-ring-instances-v10' };
     for (const instanceCount of [undefined, 1, 2]) {
       for (const radiusMethod of [undefined, 'coaxial', 'free', 'relative', 'surface']) {

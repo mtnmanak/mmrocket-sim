@@ -472,6 +472,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       motorDataKeys: input.provenance.motorDataKeys,
       flownRecovery: built.flownRecovery,
       nozzleStages: motorisedStagesWithNozzle(tree, assigned).map((s) => s.name),
+      ...(input.nozzleTerms ? { nozzleTerms: input.nozzleTerms } : {}),
       recoveryStages: stagesWithRecoveryDevice(tree),
       recoveryByStage: stageRecoveryById(tree),
     };
@@ -614,6 +615,7 @@ async function referenceLaunch(x: {
   effectiveSupersonic: boolean; activeConfigId: string | null; savedConfigs: SavedConfig[];
   flightOverrides: NonNullable<BuiltLaunchInput['flightOverrides']>;
   provenanceKey: DesignMatchKey; onUpgrade: () => void;
+  nozzleTerms?: BuiltLaunchInput['nozzleTerms'];
 }) {
   const {
     built, tree, mounts, stageList, assigned, primaryMountId, refusedMountIds, launch, aeroMode,
@@ -625,7 +627,7 @@ async function referenceLaunch(x: {
     refusedMountIds,
     hardware: built.hardware,
     primaryMountId,
-    simOptions: kernelSimOptions(launch),
+    simOptions: { ...kernelSimOptions(launch), ...x.nozzleTerms },
     aeroMode,
     supersonic: effectiveSupersonic,
     isOnLaunchStage: (id) => isOnLaunchStage(tree, id),
@@ -709,6 +711,7 @@ async function referenceLaunch(x: {
     motorDataKeys: provenanceKey.motorDataKeys,
     flownRecovery: built.flownRecovery,
     nozzleStages: motorisedStagesWithNozzle(tree, firing).map((s) => s.name),
+    ...(x.nozzleTerms ? { nozzleTerms: x.nozzleTerms } : {}),
     recoveryStages: stagesWithRecoveryDevice(tree),
     recoveryByStage: stageRecoveryById(tree),
     // Since v0.176 Launch records the mounts the build refused (AUTO-DELAY).
@@ -733,7 +736,7 @@ function prepare(state: DesignState, aero: AeroState) {
   return { d, built, provenance };
 }
 
-async function bothWays(state: DesignState, aero: AeroState) {
+async function bothWays(state: DesignState, aero: AeroState, nozzleTerms?: BuiltLaunchInput['nozzleTerms']) {
   const a = prepare(state, aero);
   let refUpgraded = false;
   const ref = await referenceLaunch({
@@ -743,6 +746,7 @@ async function bothWays(state: DesignState, aero: AeroState) {
     effectiveKbf: aero.effectiveKbf, effectiveSupersonic: a.d.effectiveSupersonic, activeConfigId: state.activeConfigId,
     flightOverrides: [],
     savedConfigs: state.savedConfigs, provenanceKey: a.provenance, onUpgrade: () => { refUpgraded = true; },
+    nozzleTerms,
   });
   const b = prepare(state, aero);
   let upgraded = false;
@@ -751,6 +755,7 @@ async function bothWays(state: DesignState, aero: AeroState) {
     launch: state.launch, aero, activeConfigId: state.activeConfigId, savedConfigs: state.savedConfigs,
     flightOverrides: [],
     provenance: b.provenance, onSupersonicUpgrade: () => { upgraded = true; },
+    nozzleTerms,
   });
   expect(upgraded).toBe(refUpgraded);
   expect(comparable(out.run)).toStrictEqual(comparable(ref.run));
@@ -795,6 +800,18 @@ const fixture = (name: string): ArrayBuffer => {
 };
 
 describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number', () => {
+  it('passes the independent nozzle switches through Launch and freezes the recorded impulses', async () => {
+    const tree = defaultTree();
+    tree.components[0]!.nozzleExitDiameter = 0.012;
+    const id = motorMounts(tree)[0]!.id!;
+    const loaded = mm('C6', { spec: { ...SPEC, ejectionDelay: 5 } });
+    const state = blank(tree, { [id]: loaded }, { launch: { ...DEFAULT_CONDITIONS, maxFlightTimeS: 8 } });
+    const { out, ref } = await bothWays(state, CLASSIC, { pressureThrustEnabled: false });
+    expect(out.run.nozzleImpulses).toEqual(out.flight.result.summary.nozzleImpulses);
+    expect(ref.run.nozzleImpulses!.pressureThrustNs).toBe(0);
+    expect(ref.run.nozzleImpulses!.baseReliefNs).toBeGreaterThan(0);
+  });
+
   // DLY-r8: at a delay it is not sold with, the unnamed configuration's label keeps the Custom qualifier.
   it.each([[6, 'F25-6W', 'F25-6W'], [7, 'F25W', 'F25W (Custom simulation, 7 s)'],
     [Infinity, 'F25W', 'F25W (Custom simulation, plugged)']] as const)('freezes the displayed setting in a %s second Launch', async (delay, purchaseName, displayName) => {
