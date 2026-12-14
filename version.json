@@ -1,5 +1,5 @@
 {
   "version": "0.242",
   "released": "2026-12-14",
-  "note": "Security updates to three dependencies; no flight, design or file changes."
+  "note": "Security updates to three dependencies; no flight or file format changes."
 }

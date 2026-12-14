@@ -44,14 +44,14 @@ export const CHANGELOG: ChangelogEntry[] = [
     "date": "2026-12-14",
     "title": "Security updates to three dependencies",
     "summary": [
-      "This release changes no flight, design or file: three dependencies are updated for published security advisories, and the app’s code and simulation are as in v0.241.",
-      "css-what, which the app uses to find parts in the XML of a design file it opens, moves from 8.0.0 to 8.1.0. Its three advisories concern selectors; the app writes its own selectors and never takes one from a file.",
-      "cross-spawn (7.0.6 to 7.1.2; one critical and two high advisories, all on Windows) and terser (5.48.0 to 5.51.4; one moderate) run only when the app is built and checked, not in your browser."
+      "This release changes no flight and no design or file format: three dependencies are updated for published security advisories. Saved files and exports differ from v0.241 only in the version number they record.",
+      "None of the three is loaded by the app in your browser. cross-spawn (7.0.6 to 7.1.2; one critical and two high advisories, all on Windows) and terser (5.48.0 to 5.51.4; one moderate) run only when the app is built and checked.",
+      "css-what (8.0.0 to 8.1.0; three moderate advisories) is not used by the app in your browser, which reads design files with the browser’s own XML parser."
     ],
     "items": [
-      "SECURITY UPDATES. css-what 8.0.0 to 8.1.0 (GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff): the app uses it, through css-select, to find elements in the XML of the design files it opens. The selectors are written in the app’s own code and are never taken from a file, so the advisories’ inputs do not arise. cross-spawn 7.0.6 to 7.1.2 (GHSA-ghv9-86vm-4v8m, critical; GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f, high; all in Windows command-line handling) and terser 5.48.0 to 5.51.4 (GHSA-6jpm-p5cq-9q44, moderate) run only when the app is built and checked. After this release npm audit reports no advisories in the packages the app depends on at run time.",
-      "WHAT FLIES DIFFERENTLY. Nothing: no app or simulation code changed, and the test suites pass with the same counts as v0.241.",
-      "KNOWN LIMITS. npm audit still reports 7 advisories in development and build tools: ws through miniflare and wrangler (3 high), which needs a wrangler update past the pinned 4.149.0, and glob, minimatch, workbox-build and vite-plugin-pwa (4 moderate), whose only offered fix is an older vite-plugin-pwa. Neither group is part of what your browser loads."
+      "SECURITY UPDATES. cross-spawn 7.0.6 to 7.1.2 (GHSA-ghv9-86vm-4v8m, critical; GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f, high; all in Windows command-line handling), terser 5.48.0 to 5.51.4 (GHSA-6jpm-p5cq-9q44, moderate) and css-what 8.0.0 to 8.1.0 (GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff, moderate). None of the three is loaded by the app in your browser: cross-spawn and terser run only when the app is built and checked, and the app reads design files with the browser’s own XML parser, not with css-what. After this release npm audit reports no advisories in the packages the app depends on at run time.",
+      "WHAT FLIES DIFFERENTLY. Nothing: no simulation or file code changed. Saved files, flight data and exports differ from v0.241 only in the app version they record.",
+      "KNOWN LIMITS. npm audit still reports seven affected packages, from five advisories, all in development and build tools: one high advisory in ws, reached through miniflare and wrangler, which needs both of those pinned tools updated; and two advisories each in glob and minimatch, reached through workbox-build and vite-plugin-pwa, whose only offered fix is an older vite-plugin-pwa. None of the affected code is loaded by your browser."
     ]
   },
   {
