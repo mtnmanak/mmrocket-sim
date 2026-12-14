@@ -29,6 +29,118 @@ const C6_MOTOR: MotorSpec = {
   ejectionDelay: 5.0,
 };
 
+describe('research boat-tail candidates (round 2 row 18)', () => {
+  // A finned body with a conical boat tail (fineness 0.06 / (2 x 0.0035) > 3, so the
+  // shipped Kbf boat-tail pressure is zero) and a motor that takes it past Mach 1.2.
+  const FORE_R = 0.0125;
+  const AFT_R = 0.009;
+  const boatTailed = (): RocketTree => ({
+    components: [
+      { type: 'nosecone', length: 0.15, aftRadius: FORE_R, thickness: 0.002, shape: 'ogive' },
+      {
+        type: 'bodytube', length: 0.5, outerRadius: FORE_R, thickness: 0.0005, density: 950,
+        children: [
+          { type: 'trapezoidfinset', finCount: 3, rootChord: 0.06, tipChord: 0.03, sweep: 0.03, height: 0.035, thickness: 0.002 },
+          { type: 'innertube', id: 'mount', length: 0.1, outerRadius: 0.0095, thickness: 0.0005, motorMount: true },
+        ],
+      },
+      { type: 'transition', length: 0.06, foreRadius: FORE_R, aftRadius: AFT_R, thickness: 0.001, shape: 'conical', density: 680 },
+    ],
+  });
+  const FAST_MOTOR: MotorSpec = {
+    designation: 'X150', diameter: 0.018, length: 0.1,
+    times: [0, 0.05, 1.2, 1.25], thrusts: [0, 150, 150, 0], masses: [0.12, 0.118, 0.052, 0.05],
+    cgX: 0.05, ejectionDelay: 8.0,
+  };
+  const modes = {
+    Classic: (_rocket: OrkRocket) => {},
+    Kbf: (rocket: OrkRocket) => rocket.setRogersModifiedBarrowman(true),
+    Supersonic: (rocket: OrkRocket) => rocket.setSupersonicAero(true),
+    Hybrid: (rocket: OrkRocket) => rocket.setHybridAero(true),
+  };
+  // Which model each candidate acts in (Hybrid through its supersonic endpoint only).
+  const acts = { A: ['Supersonic', 'Hybrid'], B: ['Kbf'] } as const;
+  const cube = (mach: number) => {
+    const w = Math.min(1, Math.max(0, (mach - 1.05) / 0.15));
+    return 1 + w * (AFT_R / FORE_R - 1);
+  };
+  const machs = [0.6, 0.95, 1.05, 1.1, 1.2, 1.5, 2.5];
+
+  it.each(Object.entries(modes))('%s: off is the shipped law; each candidate acts only in its own model above Mach 1.05', (mode, configure) => {
+    const rocket = OrkRocket.buildTree(boatTailed());
+    configure(rocket);
+    const sweep = () => machs.map(mach => rocket.dragSweep({ machMin: mach, machMax: mach }).powerOff);
+    const shipped = sweep();
+    rocket.setBoatTailCandidate('off');
+    expect(sweep()).toStrictEqual(shipped);
+    for (const candidate of ['A', 'B'] as const) {
+      rocket.setBoatTailCandidate(candidate);
+      const on = sweep();
+      if (!(acts[candidate] as readonly string[]).includes(mode)) {
+        expect(on).toStrictEqual(shipped);
+        continue;
+      }
+      for (const [i, mach] of machs.entries()) {
+        expect(on[i]!.friction).toStrictEqual(shipped[i]!.friction);
+        if (mach <= 1.05) {
+          expect(on[i]).toStrictEqual(shipped[i]);
+          continue;
+        }
+        if (mode !== 'Hybrid' || mach >= 1.2) {
+          // Supersonic and Kbf (and Hybrid at full weight): the cube-law factor exactly.
+          expect(on[i]!.base[0]).toBeCloseTo(shipped[i]!.base[0]! * cube(mach), 12);
+        } else {
+          expect(on[i]!.base[0]).toBeLessThan(shipped[i]!.base[0]!);
+        }
+        if (candidate === 'A') {
+          expect(on[i]!.pressure).toStrictEqual(shipped[i]!.pressure);
+        } else {
+          // B adds the expansion term the shipped Kbf model lacks behind a fineness >= 3 tail.
+          expect(on[i]!.pressure[0]).toBeGreaterThan(shipped[i]!.pressure[0]!);
+        }
+      }
+    }
+  });
+
+  it('B ramps linearly to the Prandtl-Meyer term over Mach 1.05-1.2, with no plateau', () => {
+    const rocket = OrkRocket.buildTree(boatTailed());
+    rocket.setRogersModifiedBarrowman(true);
+    const term = (mach: number) => {
+      rocket.setBoatTailCandidate('off');
+      const off = rocket.dragSweep({ machMin: mach, machMax: mach }).powerOff.pressure[0]!;
+      rocket.setBoatTailCandidate('B');
+      return rocket.dragSweep({ machMin: mach, machMax: mach }).powerOff.pressure[0]! - off;
+    };
+    const full = term(1.2);
+    expect(full).toBeGreaterThan(0);
+    expect(term(1.125)).toBeCloseTo(full / 2, 6);
+    expect(term(1.05)).toBe(0);
+    expect(term(1.3)).toBeLessThan(full); // the expansion term decays above Mach 1.2
+  });
+
+  it.each(Object.entries(modes))('%s honors the per-flight override and keeps it local', (mode, configure) => {
+    const rocket = OrkRocket.buildTree(boatTailed());
+    configure(rocket);
+    rocket.setMotorById('mount', FAST_MOTOR);
+    const shipped = rocket.simulate();
+    expect(shipped.summary.maxMachNumber).toBeGreaterThan(1.25);
+    expect(rocket.simulate({ boatTailCandidate: 'off' })).toStrictEqual(shipped);
+    for (const candidate of ['A', 'B'] as const) {
+      const flown = rocket.simulate({ boatTailCandidate: candidate });
+      if (!(acts[candidate] as readonly string[]).includes(mode)) {
+        expect(flown).toStrictEqual(shipped);
+      } else {
+        expect(flown.summary.maxAltitude).not.toBe(shipped.summary.maxAltitude);
+      }
+      rocket.setBoatTailCandidate(candidate);
+      expect(rocket.simulate()).toStrictEqual(flown);
+      expect(rocket.simulate({ boatTailCandidate: 'off' })).toStrictEqual(shipped);
+      rocket.setBoatTailCandidate('off');
+    }
+    expect(rocket.simulate()).toStrictEqual(shipped);
+  }, 120_000); // up to eight real-kernel supersonic flights per mode
+});
+
 describe('OrkRocket (real OpenRocket kernel via TeaVM)', () => {
   it('computes static info matching the JVM goldens', () => {
     const rocket = OrkRocket.build(REFERENCE_ROCKET);

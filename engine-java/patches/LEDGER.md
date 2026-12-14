@@ -1,5 +1,51 @@
 # Patch ledger
 
+## Round 2 row 18 and decision 12: boat-tail research switch (candidates A and B)
+
+- **Why.** Finding D6: in Kbf and Classic a boat tail of fineness 3 or more has
+  zero pressure drag at every Mach, and the Supersonic model's transonic boat-tail
+  plateau is too strong at Mach 1.05-1.2. Three handbooks put the base behind a
+  boat tail on the cube of the diameter ratio where the kernel uses the square
+  (NSWC TR 81-156 eq. 18, C_AB = -C_PAB(M,1)(R_B/R_ref)^3, valid "at higher
+  supersonic Mach numbers"; R-100 p. 11; Hoerner eq. 35). Decision 12 (Eric,
+  14 Dec 2026): build each candidate alone and score it; neither ships without
+  his ruling; Classic is not changed.
+- **Change.** `boatTailCandidate` = OFF | A | B on `BarrowmanCalculator`.
+  A (Supersonic model, so Hybrid's supersonic endpoint and Auto once it re-flies
+  Supersonic): in the base pass, a base whose component is a decreasing
+  transition takes the coefficient times 1 + w (r_b/r_fore - 1), w = 0 at
+  Mach <= 1.05, linear to 1 at Mach 1.2, so the cube law from Mach 1.2. The
+  nozzle-relief credit uses the same coefficient. B (Kbf only; Hybrid's Kbf
+  endpoint is given OFF): the same base law, plus, in
+  `SymmetricComponentCalc`, the existing Prandtl-Meyer expansion term for every
+  decreasing transition, whole from Mach 1.2 and reached by a linear ramp from
+  the subsonic estimate over Mach 1.05-1.2; no 0.90-1.05 rise and no 1.05-1.2
+  plateau. The Supersonic model's own rise and plateau are unchanged (held). The
+  bridge takes the switch per rocket (`setBoatTailCandidate`) or per flight
+  (`boatTailCandidate`); clones and both Hybrid paths keep it.
+- **Scope.** Research only, default off, no UI or file field. Classic ignores
+  both. The M0.3 body-reference probe is unaffected (both act above Mach 1.05).
+- **Who moves.** Nobody until a ruling.
+- **Golden JVM and artifact (2026-12-14, laptop, JDK 17.0.20).** `goldenJvm`
+  on the base kernel and on this patch (switch absent): 554 lines each,
+  byte-identical (SHA-256 `dd739ebb...cdb67` both). `difftest.mjs`: 554 lines
+  (394 bit-identical, 160 within tolerance). Artifact grep:
+  `setBoatTailCandidate` 17, `boatTailBaseFactor` 2, `boatTailCubeBase` 2,
+  `setBoatTailExpansion` 4. Switch-off scorecards: every pre-existing cell
+  section byte-identical to the base kernel's (the 13 R-100 increments excepted,
+  whose anchor values changed); gates 15/45/79/80 of 178 unchanged.
+- **Component cells (informational, `validation/anchors.json`).** Gates of 178:
+  Supersonic 79 -> 88 with A, Hybrid 80 -> 89 with A (0 PASS->FAIL each), Kbf
+  45 -> 49 with B (1 PASS->FAIL, ARCAS Short-nosection at Mach 3.95). Detail:
+  the C18 lane report.
+- **Flight ledger (Node 22, 955 runs per arm, holdouts not flown).** Off is
+  identical to lane C17's off ledger on all 955 runs. Every run outside the
+  candidate's own model, and every design without a decreasing transition,
+  flies bit-identically. A (Supersonic/Hybrid/Auto): WM Mach 2 +1.6 %, Qu8k
+  +2.4 %, Proteus 6 +1.7 %, MESOS +0.54 to +0.56 %, AeroPac +0.06 %. B (Kbf):
+  WM Mach 2 -6.1 %, Qu8k -3.2 %, Proteus 6 -2.9 %, MESOS -1.8 to -2.0 %,
+  Half Fast G12ST (.CDX1) -0.33 %, AeroPac +0.06 %, Adventurer <= 0.04 %.
+
 ## Per-part equivalent sand roughness (PRFL-2, 2026-12-14)
 
 - `ExternalComponent` stores an optional roughness in metres. The preset enum,

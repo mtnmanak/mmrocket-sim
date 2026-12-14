@@ -132,7 +132,12 @@ export interface NozzleTermOptions {
   nozzleBaseReliefEnabled?: boolean;
 }
 
+/** Round 2 row 18 boat-tail research candidates (A: Supersonic/Hybrid, B: Kbf). */
+export type BoatTailCandidate = 'off' | 'A' | 'B';
+
 export interface SimulationOptions extends NozzleTermOptions {
+  /** Research override for the row 18 boat-tail candidates; Classic ignores it. */
+  boatTailCandidate?: BoatTailCandidate;
   /** Recovery-free target probe; keeps ignition, charges and separation active. */
   delayProbe?: boolean;
   launchRodLength?: number;
@@ -939,6 +944,11 @@ export class OrkRocket {
     ork.setPressureThrustEnabled(this.handle, enabled);
   }
 
+  /** Select a row 18 boat-tail research candidate. Defaults to off. */
+  setBoatTailCandidate(candidate: BoatTailCandidate): void {
+    ork.setBoatTailCandidate(this.handle, candidate);
+  }
+
   /** Independently enable power-on nozzle base relief in non-Classic models. Enabled by default. */
   setNozzleBaseReliefEnabled(enabled: boolean): void {
     ork.setNozzleBaseReliefEnabled(this.handle, enabled);
@@ -1079,6 +1089,7 @@ export class OrkRocket {
       delayProbe: options.delayProbe,
       pressureThrustEnabled: options.pressureThrustEnabled,
       nozzleBaseReliefEnabled: options.nozzleBaseReliefEnabled,
+      boatTailCandidate: options.boatTailCandidate,
     }));
     const parsed = JSON.parse(raw) as FlightResult & { error?: string };
     if (parsed.error) {

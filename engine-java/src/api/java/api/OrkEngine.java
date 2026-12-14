@@ -8,6 +8,7 @@ import org.teavm.jso.JSExport;
 
 import info.openrocket.core.aerodynamics.AerodynamicForces;
 import info.openrocket.core.aerodynamics.BarrowmanCalculator;
+import info.openrocket.core.aerodynamics.BarrowmanCalculator.BoatTailCandidate;
 import info.openrocket.core.aerodynamics.FlightConditions;
 import info.openrocket.core.document.Simulation;
 import info.openrocket.core.logging.SimulationAbort;
@@ -609,6 +610,16 @@ public final class OrkEngine {
         ((RocketCtx) get(rocketHandle)).nozzleBaseReliefEnabled = enabled;
     }
 
+    /** Round 2 row 18 research switch: "off", "A" or "B". Default off. */
+    @JSExport
+    public static void setBoatTailCandidate(int rocketHandle, String candidate) {
+        ((RocketCtx) get(rocketHandle)).boatTailCandidate = parseBoatTailCandidate(candidate);
+    }
+
+    private static BoatTailCandidate parseBoatTailCandidate(String candidate) {
+        return "off".equals(candidate) ? BoatTailCandidate.OFF : BoatTailCandidate.valueOf(candidate);
+    }
+
     // OR #2731: both flight air and Mach-alt Reynolds matching follow the
     // same non-Classic boundary as the aerodynamic calculator.
     private static boolean geopotentialIsa(RocketCtx ctx) {
@@ -629,6 +640,7 @@ public final class OrkEngine {
         calc.setExperimentalKbfSectionSweep(ctx.experimentalKbfSectionSweep);
         calc.setPressureThrustEnabled(ctx.pressureThrustEnabled);
         calc.setNozzleBaseReliefEnabled(ctx.nozzleBaseReliefEnabled);
+        calc.setBoatTailCandidate(ctx.boatTailCandidate);
         return calc;
     }
 
@@ -1152,6 +1164,10 @@ public final class OrkEngine {
         BarrowmanCalculator aeroCalc = aerodynamicCalculator(ctx);
         aeroCalc.setPressureThrustEnabled(JsonLite.bool(o, "pressureThrustEnabled", ctx.pressureThrustEnabled));
         aeroCalc.setNozzleBaseReliefEnabled(JsonLite.bool(o, "nozzleBaseReliefEnabled", ctx.nozzleBaseReliefEnabled));
+        String boatTailCandidate = JsonLite.str(o, "boatTailCandidate", null);
+        if (boatTailCandidate != null) {
+            aeroCalc.setBoatTailCandidate(parseBoatTailCandidate(boatTailCandidate));
+        }
         int randomSeed = (int) JsonLite.dbl(o, "randomSeed", 42);
         conditions.setWindModel(windModelFor(o, randomSeed));
         conditions.setAerodynamicCalculator(aeroCalc);
@@ -1339,6 +1355,7 @@ public final class OrkEngine {
         boolean experimentalKbfSectionSweep = true;
         boolean pressureThrustEnabled = true;
         boolean nozzleBaseReliefEnabled = true;
+        BoatTailCandidate boatTailCandidate = BoatTailCandidate.OFF;
         double hybridLow = BarrowmanCalculator.M_LOW;
         double hybridHigh = BarrowmanCalculator.M_HIGH;
 

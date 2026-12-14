@@ -310,3 +310,80 @@ test('v0.235 switches: --no-* flags score the pre-v0.235 laws; the old --experim
     assert.ok(result.stderr.includes(`use --no-${old.slice(15)} to turn it off`), old);
   }
 });
+
+// Round 2 row 18 (decision 12): the boat-tail research switch and its component cells. Every new cell is
+// informational, so the 178-point gate set and its published percentages are untouched.
+const boatTailCells = {
+  'd4821-bt-': 6, 'l56k22-bt-': 13, 'tnd7192-bt-': 4, 'l51f29-': 5,
+};
+test('row 18 boat-tail cells are informational and complete; the Fig. 13(a) set has all 15 symbols', () => {
+  const names = Object.keys(anchors).filter(name => !name.startsWith('_'));
+  for (const [prefix, count] of Object.entries(boatTailCells)) {
+    const cells = names.filter(name => name.startsWith(prefix));
+    assert.equal(cells.length, count, prefix);
+    for (const cell of cells) {
+      const tree = fixture(anchors[cell].fixture);
+      assert.equal(tree.components.at(-1).type, 'transition', `${cell}: ends in the boat tail`);
+      assert.ok(tree.components.at(-1).aftRadius < tree.components.at(-1).foreRadius, `${cell}: decreasing`);
+      for (const series of anchors[cell].series) {
+        assert.equal(series.gate, false, `${cell}/${series.id} must not gate`);
+        for (const point of series.points) assert.ok(point.length === 3 && point[2] > 0, `${cell}: bad point ${point}`);
+      }
+    }
+  }
+  const fig13a = names.filter(name => name.endsWith('-fig13a-2read'));
+  assert.equal(fig13a.length, 15);
+  for (const cell of fig13a) {
+    const [series] = anchors[cell].series;
+    assert.equal(series.quantity, 'cdAfterbody');
+    assert.equal(series.gate, false);
+    // The report's stated +/-0.01 combined with the reading bound, never less than the stated accuracy.
+    assert.ok(series.points[0][2] >= 0.01 && series.points[0][2] < 0.011, cell);
+  }
+});
+
+function candidateAt(tree, flag, candidate, mach) {
+  resetEngine();
+  const rocket = OrkRocket.buildTree(tree);
+  if (flag === '--kbf') rocket.setRogersModifiedBarrowman(true);
+  if (flag === '--supersonic') rocket.setSupersonicAero(true);
+  if (candidate !== 'off') rocket.setBoatTailCandidate(candidate);
+  return rocket.dragSweep({ machMin: mach, machMax: mach, machStep: 0.025, aoaDeg: 0 }).powerOff;
+}
+
+test('--candidate: off is the implicit default, Classic ignores it, and the tail quantities sample the exact Mach', { timeout: 60_000 }, () => {
+  const cell = 'd4821-bt-l15-b5';
+  const base = ['validation/score.mjs', '--fixture', `validation/fixtures/${anchors[cell].fixture}`];
+  const run = (...args) => spawnSync(process.execPath, [...base, ...args], { cwd: root, encoding: 'utf8' });
+  const invalid = run('--kbf', '--candidate', 'D4821');
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /--candidate requires off, A or B/);
+  const header = s => s.replace(/Row 18 boat-tail candidate: [AB]\.\n\n/, '');
+  assert.equal(run('--supersonic', '--candidate', 'off').stdout, run('--supersonic').stdout);
+  assert.equal(header(run('--candidate', 'A').stdout), run().stdout, 'Classic ignores A');
+  assert.equal(header(run('--candidate', 'B').stdout), run().stdout, 'Classic ignores B');
+  assert.equal(header(run('--supersonic', '--candidate', 'B').stdout), run('--supersonic').stdout, 'B is Kbf only');
+  assert.equal(header(run('--kbf', '--candidate', 'A').stdout), run('--kbf').stdout, 'A is not a Kbf candidate');
+  const tree = fixture(anchors[cell].fixture);
+  const forebody = { ...tree, components: tree.components.slice(0, -1) };
+  for (const [flag, candidate] of [['--supersonic', 'A'], ['--kbf', 'B']]) {
+    const scored = run(flag, '--candidate', candidate);
+    assert.equal(scored.status, 0, scored.stderr);
+    for (const mach of [0.95, 1.25]) {
+      const full = candidateAt(tree, flag, candidate, mach);
+      const fore = candidateAt(forebody, flag, candidate, mach);
+      const [, , baseModel] = scoredRow(scored.stdout, cell, 'cd-base-fig15b', mach);
+      const [, , tailModel] = scoredRow(scored.stdout, cell, 'cd-afterbody-fig17b', mach);
+      assert.ok(Math.abs(Number(baseModel) - full.base[0]) <= 0.000050001, `${flag} ${candidate} M${mach} base`);
+      assert.ok(Math.abs(Number(tailModel) - (full.pressure[0] - fore.pressure[0] + full.base[0])) <= 0.000050001,
+        `${flag} ${candidate} M${mach} tail`);
+      if (mach === 1.25) {
+        // Above Mach 1.2 both candidates carry the full cube law: base x r_b / r_fore.
+        const shipped = candidateAt(tree, flag, 'off', mach);
+        const tail = tree.components.at(-1);
+        const ratio = tail.aftRadius / tail.foreRadius;
+        assert.ok(Math.abs(full.base[0] - shipped.base[0] * ratio) < 1e-12, `${flag} ${candidate} cube law`);
+      }
+    }
+  }
+});

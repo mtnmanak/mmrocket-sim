@@ -14,6 +14,7 @@ node validation/score.mjs --kbf              # Rogers Kbf — THE MODEL THE APP 
 node validation/score.mjs --supersonic       # the opt-in supersonic aero model
 node validation/score.mjs --hybrid           # experimental Kbf/Supersonic blend
 node validation/score.mjs --strict           # exit 1 unless every gate point passes
+node validation/score.mjs --supersonic --candidate A  # row 18 boat-tail research switch: off (default), A, B
 node --test validation/score.test.mjs        # R-100 fixture and scoring regression checks
 ```
 
@@ -276,6 +277,29 @@ After any engine rebuild, regenerate and eyeball the scorecard:
 ```
 node validation/score.mjs > validation/scorecard.md
 ```
+
+## Row 18 boat-tail research cells (C18, 2026-12-14)
+
+`--candidate A|B` scores the round-2 row 18 boat-tail candidates (decision 12; research switch, default off, no
+UI). A: the Supersonic model (and Hybrid's supersonic endpoint) takes a cube-law base behind a boat tail above
+Mach 1.2, blended linearly from the shipped square law over Mach 1.05-1.2. B: Kbf only, the same base law plus the
+Prandtl-Meyer expansion boat-tail term from Mach 1.2 (linear ramp over 1.05-1.2, no transonic plateau). Classic
+ignores both. Every cell added for them is informational (`gate: false`), so the 178-point gate set is unchanged:
+
+- `r100-<cfg>-fig13a-2read` (15): R-100 Fig. 13(a) C_D,A at Mach 1.2, every symbol, the 14 December two-read
+  values, config identity from the data sheets; tolerance = hypot(the report's stated +/-0.01, reading bound). The
+  single-read `r100-82/83/100/101/92/98` cells are left as they were.
+- `r100-<cfg>-increment` (13): the Fig. 10 C_D,T increments at the 14 December two reads (the same text as lane C17).
+- `d4821-bt-*` (6): TN D-4821 Fig. 15 base and Fig. 17 afterbody (boat tail + base), 3/5/10 deg, L/D_m 1.0 and 1.5.
+- `l56k22-bt-*` (13): RM L56K22 Fig. 8(a)-(d) C_D,beta and C_D,b (16 deg near Mach 0.8 carries +/-0.01).
+- `tnd7192-bt-*` (4): TN D-7192 Fig. 11 jet-off C_D,beta and Fig. 10 jet-off base (on A_m, x 0.2601). Fig. 21
+  (jet on) is not entered: both candidates are power-off terms.
+- `l51f29-model<n>-holdout` (5): the row 18 holdout, RM L51F29 Fig. 7 base drag at Mach 1.2, two blind reads
+  (the lane by eye; agy, a model) within 0.002 in C_p,b, adopted mean, not reconciled by a third reader.
+
+New quantities: `cdBase` (exposed base drag at the exact Mach), `cdTailPressure` and `cdTail` (the last component's
+pressure drag, as the fixture's pressure minus the same fixture without it, without and with the base; exact Mach).
+D-4821, L56K22 and D-7192 bounds are digitization only (no quantified primary accuracy found).
 
 ## Files
 
