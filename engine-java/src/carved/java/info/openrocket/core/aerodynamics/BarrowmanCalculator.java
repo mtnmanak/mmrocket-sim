@@ -129,6 +129,19 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	private boolean pressureThrustEnabled = true;
 	private boolean nozzleBaseReliefEnabled = true;
 
+	public enum BodyBaseCandidate { OFF, A, B, D4821 }
+
+	private BodyBaseCandidate bodyBaseCandidate = BodyBaseCandidate.OFF;
+
+	public void setBodyBaseCandidate(BodyBaseCandidate candidate) {
+		if (bodyBaseCandidate != candidate) {
+			bodyBaseCandidate = candidate;
+			bodyReferenceProbe = null;
+			fullBodyReference = Double.NaN;
+			normalizedBodyScales.clear();
+		}
+	}
+
 	public void setPressureThrustEnabled(boolean enabled) {
 		pressureThrustEnabled = enabled;
 	}
@@ -153,6 +166,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			bodyReferenceProbe = new BarrowmanCalculator();
 			bodyReferenceProbe.setRogersKbf(rogersKbf);
 			bodyReferenceProbe.setSupersonicAero(supersonicAero);
+			bodyReferenceProbe.setBodyBaseCandidate(bodyBaseCandidate);
 		}
 		BarrowmanCalculator probe = bodyReferenceProbe;
 		probe.checkCache(configuration);
@@ -262,6 +276,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			copy.setExperimentalKbfSectionSweep(kbf.experimentalKbfSectionSweep);
 			copy.setPressureThrustEnabled(isPressureThrustEnabled());
 			copy.setNozzleBaseReliefEnabled(kbf.nozzleBaseReliefEnabled);
+			copy.setBodyBaseCandidate(kbf.bodyBaseCandidate);
 			return copy;
 		}
 
@@ -287,6 +302,13 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		public void setNozzleBaseReliefEnabled(boolean enabled) {
 			kbf.setNozzleBaseReliefEnabled(enabled);
 			supersonic.setNozzleBaseReliefEnabled(enabled);
+		}
+
+		@Override
+		public void setBodyBaseCandidate(BodyBaseCandidate candidate) {
+			super.setBodyBaseCandidate(candidate);
+			kbf.setBodyBaseCandidate(candidate);
+			supersonic.setBodyBaseCandidate(candidate);
 		}
 
 		private double weight(FlightConditions conditions) {
@@ -426,6 +448,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		c.experimentalKbfSectionSweep = this.experimentalKbfSectionSweep;
 		c.pressureThrustEnabled = this.pressureThrustEnabled;
 		c.nozzleBaseReliefEnabled = this.nozzleBaseReliefEnabled;
+		c.bodyBaseCandidate = this.bodyBaseCandidate;
 		return c;
 	}
 
@@ -1502,7 +1525,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			rebuildInlinePodBaseIndex(rocket);
 		}
 		
-		base = effectiveBaseCD(conditions.getMach());
+		base = exposedBodyBaseCD(conditions.getMach());
 		total = 0;
 		lastNozzleBaseReliefCD = 0;
 		
@@ -1939,6 +1962,36 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			return Math.max(cd, r100);
 		}
 		return cd;
+	}
+
+	// NASA TN D-4821 Fig. 15(b), adopted increasing-Mach cylinder points (2026-12-14),
+	// followed by the shared join. The 0.88 fairing and flagged repeat points are omitted.
+	private static final double[] D4821_MACH = { 0.30, 0.40, 0.50, 0.60, 0.80, 0.85, 0.90, 0.95, 1.05 };
+	private static final double[] D4821_BASE_CD = {
+			0.1312, 0.1348, 0.1313, 0.1348, 0.1444, 0.1499, 0.1552, 0.1651, 0.25 / 1.05
+	};
+
+	/** Round 2 step 5. Apply only to exposed body bases in the base pass. */
+	private double exposedBodyBaseCD(double mach) {
+		double shipped = effectiveBaseCD(mach);
+		if (bodyBaseCandidate == BodyBaseCandidate.OFF || !(rogersKbf || supersonicAero) || !(mach < 1.05)) {
+			return shipped;
+		}
+		double candidate;
+		if (bodyBaseCandidate == BodyBaseCandidate.D4821) {
+			double sample = Math.max(mach, D4821_MACH[0]);
+			int upper = 1;
+			while (sample > D4821_MACH[upper]) {
+				upper++;
+			}
+			int lower = upper - 1;
+			double fraction = (sample - D4821_MACH[lower]) / (D4821_MACH[upper] - D4821_MACH[lower]);
+			candidate = D4821_BASE_CD[lower] + fraction * (D4821_BASE_CD[upper] - D4821_BASE_CD[lower]);
+		} else {
+			double level = bodyBaseCandidate == BodyBaseCandidate.B ? 0.12 : 0.136;
+			candidate = mach <= 0.9 ? level : level + (0.25 / 1.05 - level) * (mach - 0.9) / 0.15;
+		}
+		return Math.min(shipped, candidate);
 	}
 
 	// NASA TR R-100 Fig. 3, 3-D base-pressure magnitude with turbulent flow ahead of the base.

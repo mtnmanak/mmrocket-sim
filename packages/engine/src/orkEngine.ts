@@ -132,7 +132,12 @@ export interface NozzleTermOptions {
   nozzleBaseReliefEnabled?: boolean;
 }
 
+/** Round 2 step 5 body-base drag research variants. */
+export type BodyBaseCandidate = 'off' | 'A' | 'B' | 'D4821';
+
 export interface SimulationOptions extends NozzleTermOptions {
+  /** Research override for exposed body-base drag in non-Classic models. */
+  bodyBaseCandidate?: BodyBaseCandidate;
   /** Recovery-free target probe; keeps ignition, charges and separation active. */
   delayProbe?: boolean;
   launchRodLength?: number;
@@ -939,6 +944,11 @@ export class OrkRocket {
     ork.setPressureThrustEnabled(this.handle, enabled);
   }
 
+  /** Select a research law for exposed body-base drag. Defaults to off. */
+  setBodyBaseCandidate(candidate: BodyBaseCandidate): void {
+    ork.setBodyBaseCandidate(this.handle, candidate);
+  }
+
   /** Independently enable power-on nozzle base relief in non-Classic models. Enabled by default. */
   setNozzleBaseReliefEnabled(enabled: boolean): void {
     ork.setNozzleBaseReliefEnabled(this.handle, enabled);
@@ -1079,6 +1089,7 @@ export class OrkRocket {
       delayProbe: options.delayProbe,
       pressureThrustEnabled: options.pressureThrustEnabled,
       nozzleBaseReliefEnabled: options.nozzleBaseReliefEnabled,
+      bodyBaseCandidate: options.bodyBaseCandidate,
     }));
     const parsed = JSON.parse(raw) as FlightResult & { error?: string };
     if (parsed.error) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OrkRocket, type ComponentNode, type MotorSpec, type RocketSpec, type RocketTree } from './orkEngine.js';
+import { OrkRocket, type BodyBaseCandidate, type ComponentNode, type MotorSpec, type RocketSpec, type RocketTree } from './orkEngine.js';
 
 /** Index of a Mach in a drag sweep's grid. Float-exact: the grid is generated, not measured. */
 const at = (s: { machs: number[] }, m: number) =>
@@ -28,6 +28,70 @@ const C6_MOTOR: MotorSpec = {
   cgX: 0.035,
   ejectionDelay: 5.0,
 };
+
+describe('research body-base drag', () => {
+  const modes = {
+    Classic: (_rocket: OrkRocket) => {},
+    Kbf: (rocket: OrkRocket) => rocket.setRogersModifiedBarrowman(true),
+    Supersonic: (rocket: OrkRocket) => rocket.setSupersonicAero(true),
+    Hybrid: (rocket: OrkRocket) => rocket.setHybridAero(true),
+  };
+  const candidateAtMach = {
+    A: [0.136, 0.136, 0.136 + (0.25 / 1.05 - 0.136) / 3],
+    B: [0.12, 0.12, 0.12 + (0.25 / 1.05 - 0.12) / 3],
+    D4821: [0.1312, 0.1348, 0.1651],
+  };
+  const variants = Object.keys(candidateAtMach) as (Exclude<BodyBaseCandidate, 'off'>)[];
+
+  it.each(Object.entries(modes))('%s scopes the candidate to the body-base pass below Mach 1.05', (mode, configure) => {
+    const rocket = OrkRocket.build(REFERENCE_ROCKET);
+    configure(rocket);
+    const machs = [0.2, 0.6, 0.95, 1.05, 1.1];
+    const sweep = () => machs.map(mach => rocket.dragSweep({ machMin: mach, machMax: mach }));
+    const shipped = sweep();
+    rocket.setBodyBaseCandidate('off');
+    expect(sweep()).toStrictEqual(shipped);
+
+    for (const variant of variants) {
+      rocket.setBodyBaseCandidate(variant);
+      const selected = sweep();
+      if (mode === 'Classic') {
+        expect(selected).toStrictEqual(shipped);
+        continue;
+      }
+      for (const [i, { powerOff }] of selected.entries()) {
+        const expected = candidateAtMach[variant][i];
+        if (expected === undefined) {
+          expect(selected[i]).toStrictEqual(shipped[i]);
+          continue;
+        }
+        const baseline = shipped[i]!.powerOff;
+        expect(powerOff.base[0]).toBeCloseTo(Math.min(baseline.base[0]!, expected), 12);
+        expect(powerOff.pressure).toStrictEqual(baseline.pressure);
+        expect(powerOff.friction).toStrictEqual(baseline.friction);
+      }
+      expect(selected[1]!.powerOff.base[0]).toBeLessThan(shipped[1]!.powerOff.base[0]!);
+    }
+  });
+
+  it.each(Object.entries(modes))('%s honors the per-flight override and keeps it local', (mode, configure) => {
+    const rocket = OrkRocket.build(REFERENCE_ROCKET);
+    configure(rocket);
+    rocket.setMotor(C6_MOTOR);
+    const shipped = rocket.simulate();
+    expect(rocket.simulate({ bodyBaseCandidate: 'off' })).toStrictEqual(shipped);
+    const candidate = rocket.simulate({ bodyBaseCandidate: 'B' });
+    if (mode === 'Classic') {
+      expect(candidate).toStrictEqual(shipped);
+    } else {
+      expect(candidate.summary.maxAltitude).toBeGreaterThan(shipped.summary.maxAltitude);
+    }
+    expect(rocket.simulate()).toStrictEqual(shipped);
+    rocket.setBodyBaseCandidate('B');
+    expect(rocket.simulate()).toStrictEqual(candidate);
+    expect(rocket.simulate({ bodyBaseCandidate: 'off' })).toStrictEqual(shipped);
+  }, 60_000); // six real-kernel flights per mode; the first (Classic) also warms the kernel
+});
 
 describe('OrkRocket (real OpenRocket kernel via TeaVM)', () => {
   it('computes static info matching the JVM goldens', () => {

@@ -11,6 +11,7 @@ const anchors = JSON.parse(readFileSync(new URL('anchors.json', import.meta.url)
 // v0.235: C1 supersonic base, two-edge sweep relief and the Kbf named-section sweep on by default,
 // and the HB-2 fixture on the AEDC drawing contour (Classic 8 -> 15 is the fixture alone).
 const gateScores = { '': 15, '--kbf': 45, '--supersonic': 79, '--hybrid': 80 };
+const gateCount = 217;
 const cases = [
   [82, 1.78, 0.438, 0.142, 0.007],
   [83, 1.78, 0.700, 0.114, 0.005],
@@ -49,7 +50,7 @@ function scoredRow(stdout, cell, series, mach) {
 // Cells added 2026-10-11 (harness coverage): every one informational, so the
 // gate set - and every published percentage - is untouched.
 const coverageCells = ['basic-finner-fig23', 'r100-23',
-  ...[78, 92, 98].map(c => `r100-${c}-finned`),
+  'l52e06-seen-base', 'd4821-flat-base', 'l56k22-cylinder-base',
   ...[79, 80, 81, 82, 83, 93, 94, 95, 99, 100, 101, 102, 103].map(c => `r100-${c}-increment`)];
 
 test('R-100 fixtures reproduce the six assigned geometries and informational readings', () => {
@@ -84,7 +85,7 @@ test('R-100 fixtures reproduce the six assigned geometries and informational rea
   }
 });
 
-test('the 2026-10-11 coverage cells stay informational; the revised gate set has 178 points', () => {
+test('two-read R-100 plain bodies gate; the increments and body-base research checks are informational', () => {
   for (const cell of coverageCells) {
     const spec = anchors[cell];
     assert.ok(spec, `missing ${cell}`);
@@ -102,14 +103,24 @@ test('the 2026-10-11 coverage cells stay informational; the revised gate set has
     const tree = fixture(anchors[cell].fixture);
     assert.ok(!tree.components.some(c => c.children?.length), `${cell}: increment fixture carries fins`);
   }
-  // The 2026-11-15 revision removes 13 untested fins-on fairing gates: every gating series'
-  // points inside its gate Mach window, the predicate score.mjs counts by.
+  // The same Mach-window predicate the scorer uses. The plain bodies add 39 gates.
   const gates = Object.entries(anchors).filter(([name]) => !name.startsWith('_'))
     .flatMap(([, spec]) => spec.series.filter(series => series.gate))
     .reduce((sum, series) => sum + series.points.filter(([m]) =>
       (series.gateMaxMach == null || m <= series.gateMaxMach)
       && (series.gateMinMach == null || m >= series.gateMinMach)).length, 0);
-  assert.equal(gates, 178);
+  assert.equal(gates, gateCount);
+  for (const [config, count] of [[78, 13], [92, 15], [98, 11]]) {
+    const [series] = anchors[`r100-${config}-finned`].series;
+    assert.equal(series.gate, true);
+    assert.equal(series.points.length, count);
+  }
+  assert.deepEqual(anchors['r100-79-increment'].series[0].points
+    .filter(([mach]) => [0.95, 0.975, 1].includes(mach)).map(([mach, cd]) => [mach, cd]),
+    [[0.95, -0.0975], [0.975, -0.0817], [1, -0.0507]]);
+  assert.equal(anchors['l52e06-seen-base'].series.length, 2);
+  assert.equal(anchors['l56k22-cylinder-base'].series.length, 3);
+  assert.ok(anchors['d4821-flat-base'].series.some(series => series.id.endsWith('-repeat')));
   // The finned cells carry the report's three type-A fins as drawn.
   for (const name of ['r100-78-finned.json', 'r100-92-finned.json', 'r100-98-finned.json', 'r100-23.json']) {
     const fins = fixture(name).components.flatMap(c => c.children ?? []);
@@ -130,7 +141,7 @@ for (const flag of ['', '--kbf', '--supersonic', '--hybrid']) {
     const result = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
     assert.equal(result.stderr, '');
     assert.equal(result.status, 1, 'existing failed gates retain strict exit 1');
-    assert.ok(result.stdout.includes(`Gate points: ${gateScores[flag]}/178 within tolerance`));
+    assert.ok(result.stdout.includes(`Gate points: ${gateScores[flag]}/${gateCount} within tolerance`));
     // The 2026-08-29 scale scores were measured on the 191-gate set; never relabel them with today's denominator.
     assert.ok(result.stdout.includes('on the 191-gate anchor set of the time, classic scored **13**'));
     for (const cell of ['arcas-short', 'arcas-short-nosection', 'arcas-long']) {
@@ -185,6 +196,32 @@ for (const flag of ['', '--kbf', '--supersonic', '--hybrid']) {
   });
 }
 
+test('the base-only scorer samples exact Mach and applies exposed area', () => {
+  const args = ['validation/score.mjs', '--kbf', '--fixture',
+    'validation/fixtures/' + anchors['l52e06-seen-base'].fixture];
+  const implicit = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
+  const off = spawnSync(process.execPath, [...args, '--candidate', 'off'], { cwd: root, encoding: 'utf8' });
+  assert.equal(implicit.status, 0, implicit.stderr);
+  assert.equal(off.status, 0, off.stderr);
+  assert.equal(off.stdout, implicit.stdout);
+  const invalid = spawnSync(process.execPath, [...args, '--candidate', 'invalid'], { cwd: root, encoding: 'utf8' });
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /--candidate requires off, A, B or D4821/);
+
+  for (const [cell, series, mach] of [
+    ['l52e06-seen-base', 'cd-base-fig8-a', 0.68],
+    ['d4821-flat-base', 'cd-base-l15-beta3-increasing', 0.85],
+  ]) {
+    const anchor = anchors[cell].series.find(s => s.id === series);
+    const expected = atMach(fixture(anchors[cell].fixture), '--kbf', mach).base * (anchor.baseAreaRatio ?? 1);
+    const [, observed, model, , tol] = scoredRow(off.stdout, cell, series, mach);
+    const point = anchor.points.find(([m]) => m === mach);
+    assert.equal(Number(observed), point[1]);
+    assert.equal(Number(model), Number(expected.toFixed(4)));
+    assert.equal(tol, `±${point[2].toFixed(4)}`);
+  }
+});
+
 // TN D-4013 subsonic CP (2026-10-11, board row 85): informational, one series per
 // independent read of the report figure, at the Machs the report tested.
 const subsonicCp = {
@@ -215,7 +252,7 @@ for (const flag of ['', '--kbf', '--supersonic', '--hybrid']) {
     const args = ['validation/score.mjs', ...(flag ? [flag] : [])];
     const result = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
     assert.equal(result.stderr, '');
-    assert.match(result.stdout, /Gate points: \d+\/178 within tolerance/);
+    assert.match(result.stdout, new RegExp(`Gate points: \\d+/${gateCount} within tolerance`));
     for (const [cell, ids] of Object.entries(subsonicCp)) {
       for (const mach of [0.6, 0.8, 0.9]) {
         resetEngine();
@@ -298,11 +335,11 @@ test('the TN D-4013 fins-on gates use tested Machs and report budgets; fairing r
 
 test('v0.235 switches: --no-* flags score the pre-v0.235 laws; the old --experimental-* flags are refused', { timeout: 60_000 }, () => {
   const off = ['--no-supersonic-base', '--no-sweep-wave', '--no-kbf-section-sweep'];
-  // All three off: Kbf 37 and Supersonic 75 of 178 on today's fixtures (register 11 December 2026 (c)).
+  // The R-100 promotion adds gates without adding a pass under either legacy model.
   for (const [flag, want] of [['--kbf', 37], ['--supersonic', 75]]) {
     const result = spawnSync(process.execPath, ['validation/score.mjs', flag, ...off], { cwd: root, encoding: 'utf8' });
     assert.equal(result.stderr, '');
-    assert.ok(result.stdout.includes(`Gate points: ${want}/178 within tolerance`), `${flag} with all three off`);
+    assert.ok(result.stdout.includes(`Gate points: ${want}/${gateCount} within tolerance`), `${flag} with all three off`);
   }
   for (const old of ['--experimental-supersonic-base', '--experimental-sweep-wave', '--experimental-kbf-section-sweep']) {
     const result = spawnSync(process.execPath, ['validation/score.mjs', old], { cwd: root, encoding: 'utf8' });

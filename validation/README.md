@@ -219,10 +219,14 @@ row's grade can change with neither the model nor the denominator moving. *(Hois
 | Rogers Kbf, same | 38/191 (19.9%) historical | same — M0.90 PASS → FAIL on Short, Short-nosection and Long |
 | Supersonic, same | 80/191 (41.9%) historical | same — M0.90 ×3 and Long M0.95/1.00/1.10 PASS → FAIL |
 | Hybrid, same | 80/191 (41.9%) historical | same — M0.90 ×3 PASS → FAIL, Long M1.10 FAIL → PASS |
-| **Current: classic, tested-Mach fins-on gates and report budgets (178 gates)** | **8/178 (4.5%)** | `scorecard-finson-gates-2026-11-15.md` — 13 fairing gates removed, 3 tested gates PASS → FAIL |
-| **Current: Rogers Kbf — THE SHIPPED DEFAULT, same** | **30/178 (16.9%)** | same — 3 passing fairing gates removed, 5 tested gates PASS → FAIL |
-| **Current: supersonic, same** | **68/178 (38.2%)** | same — 7 passing fairing gates removed, 5 tested gates PASS → FAIL |
-| **Current: hybrid, same** | **69/178 (38.8%)** | same — 6 passing fairing gates removed, 5 tested gates PASS → FAIL |
+| **2026-11-15: classic, tested-Mach fins-on gates and report budgets (178 gates)** | **8/178 (4.5%)** | `scorecard-finson-gates-2026-11-15.md` — 13 fairing gates removed, 3 tested gates PASS → FAIL |
+| **2026-11-15: Rogers Kbf — THE SHIPPED DEFAULT, same** | **30/178 (16.9%)** | same — 3 passing fairing gates removed, 5 tested gates PASS → FAIL |
+| **2026-11-15: supersonic, same** | **68/178 (38.2%)** | same — 7 passing fairing gates removed, 5 tested gates PASS → FAIL |
+| **2026-11-15: hybrid, same** | **69/178 (38.8%)** | same — 6 passing fairing gates removed, 5 tested gates PASS → FAIL |
+| **Current: Classic, 178 earlier gates + 39 adopted finned R-100 points** | **15/217 (6.9%)** | Body-base switch off; re-scored on the rebuilt C17 kernel 2026-12-14 (off = byte-identical scorecards to the pre-C17 kernel). All 39 promoted points are outside tolerance. |
+| **Current: Rogers Kbf, same gate set** | **45/217 (20.7%)** | Body-base switch off; re-scored on the rebuilt C17 kernel 2026-12-14 (off = byte-identical scorecards to the pre-C17 kernel). All 39 promoted points are outside tolerance. |
+| **Current: Supersonic, same gate set** | **79/217 (36.4%)** | Body-base switch off; re-scored on the rebuilt C17 kernel 2026-12-14 (off = byte-identical scorecards to the pre-C17 kernel). All 39 promoted points are outside tolerance. |
+| **Current: Hybrid, same gate set** | **80/217 (36.9%)** | Body-base switch off; re-scored on the rebuilt C17 kernel 2026-12-14 (off = byte-identical scorecards to the pre-C17 kernel). All 39 promoted points are outside tolerance. |
 
 **Read the two 2026-08-25 numbers together or not at all.** The supersonic percentage
 *fell* from the 2026-08-04 line (47.4% → 42.7%) while the model got materially better,

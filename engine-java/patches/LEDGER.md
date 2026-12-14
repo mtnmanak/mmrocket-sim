@@ -1,5 +1,28 @@
 # Patch ledger
 
+## Round 2 row 17 and decision 2: body-base research switch
+
+- **Why.** The free-flight and tunnel base measurements support testing a
+  lower subsonic base coefficient. Decision 2 requires a separate ruling on
+  shipping after the component and flight comparison.
+- **Change.** The exposed aft-facing body-base pass uses the lower of the
+  shipped coefficient and A (level 0.136), B (level 0.12), or the two-read
+  D-4821 cylinder curve below Mach 1.05. A and B blend from Mach 0.9 to
+  the same join. The pressure pass retains its existing coefficient.
+  The bridge accepts the option per rocket or per flight. Both Hybrid
+  endpoints and their clones retain it. The M0.3 body normalization probe
+  follows the body-base law and invalidates its cache when the choice changes.
+- **Scope.** Research only, default off. Classic ignores the switch.
+  Kbf, Supersonic, Hybrid and Auto can exercise it through the engine.
+- **Who moves.** Nobody until a ruling. The option has no UI or file field.
+- **Golden JVM and artifact (2026-12-14, laptop, JDK 17.0.20).** `goldenJvm`
+  on the base kernel and on this patch (switch absent = off): 554 lines each,
+  byte-identical (SHA-256 `dd739ebb...cdb67` both). `difftest.mjs`: 554 lines
+  (394 bit-identical, 160 within tolerance). Artifact grep:
+  `setBodyBaseCandidate` 15 occurrences, `exposedBodyBaseCD` 2. The four
+  `validation/score.mjs` scorecards with the switch off are byte-identical to
+  the pre-patch kernel's.
+
 ## Per-part equivalent sand roughness (PRFL-2, 2026-12-14)
 
 - `ExternalComponent` stores an optional roughness in metres. The preset enum,
