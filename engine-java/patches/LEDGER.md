@@ -1,5 +1,48 @@
 # Patch ledger
 
+## Round 2 row 12 and decision 4: pitch/yaw damping research switch
+
+- **Why.** 24.12 measures every damping arm from the nose tip: the multiplier
+  reads `conditions.getPitchCenter().x`, which stays at the origin because no
+  caller sets it. On the Basic Finner that term is 1.9 to 5.9 % of DREV-TM-9703's
+  measured pitch damping at 7 rad/s. Decision 4 asks for one candidate, the
+  x3 decided inside the A/B, and a separate ruling before anything ships.
+- **Change.** `pitchDampingCandidate`: OFF (24.12, untouched), ARM, ARM_LINEAR1,
+  ARM_LINEAR3, read only when `rogersKbf || supersonicAero`. When it is on,
+  `RK4SimulationStepper.calculateForces` sets the pitch centre to the CG. ARM is
+  the 24.12 quadratic multiplier with arms from the CG over the active stages'
+  body extents (cached per configuration state), x3, capped at the moment about
+  the CG, with the yaw rate negated: Cyaw is applied about -x, so 24.12's yaw
+  term pushes the out-of-plane rate along itself (OpenRocket pull 3410 makes the
+  same correction). ARM_LINEAR1/3 take that quadratic term x1 or x3 and add
+  linear rotary damping sum CNa_i (x_i - x_cg)^2 q / (V d), summed over the
+  per-instance CNa and CP of the same non-axial pass (Barrowman 3-108 to 3-114).
+  A net negative sum adds nothing. The bridge accepts the option per rocket or
+  per flight; both Hybrid endpoints and both `newInstance` paths carry it.
+  `getForceSamplesAbout` lets a research script give the pitch centre a flight
+  would take from its CG; OFF ignores it.
+- **Scope.** Research only, default OFF. Classic ignores the switch. No UI, no
+  file field. Jet damping was not built.
+- **Who moves.** Nobody until a ruling.
+- **Golden JVM and artifact (2026-12-14, laptop, JDK 17.0.20).** `goldenJvm`
+  before and after, switch absent: 554 lines each, byte-identical (SHA-256
+  `dd739ebb...cdb67` both). With each variant as the bridge default, 12
+  non-Classic flight rows move (apogee by at most 3e-7 relative; the
+  nozzle-impulse rows by up to 0.42 %); everything else is byte-identical.
+  `difftest.mjs`: 554 lines OK (394 bit-identical, 160 within tolerance).
+  Artifact grep: `setPitchDampingCandidate` 17, `getForceSamplesAbout` 5,
+  `calculateCandidateDampingMoments` 2, `getCgDampingMultiplier` 2.
+- **Component score.** `.lane/drev/drev-damping.md` in the lane worktree: Kbf
+  0.50 to 0.83 of DREV above Mach 1.2 with the linear term, Supersonic and Hybrid
+  0.72 to 0.98; ARM alone 0.2 to 0.6 %, a tenth of the shipped term.
+- **Flight ledger (lane, Node 22, 955 runs per variant, TRF holdouts not flown).**
+  Classic bit-identical on all 182 pairs per variant. Kbf apogee change, class
+  means: ARM -0.003 % (RASAero 30), -0.004 % (Harvey Mudd); ARM_LINEAR1 +0.024 %
+  and +0.018 %, largest +0.29 % (AeroPac 104K), LEM-IV +0.12 %. ARM_LINEAR3
+  differs from ARM_LINEAR1 by under 0.003 pp on class means. Median coast
+  damping ratio (rotary + heave) x2.2 to x2.3 with the linear term, x2.7 where
+  the coast starts above Mach 2; ARM leaves it at x1.00.
+
 ## Per-part equivalent sand roughness (PRFL-2, 2026-12-14)
 
 - `ExternalComponent` stores an optional roughness in metres. The preset enum,

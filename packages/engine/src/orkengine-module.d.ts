@@ -40,6 +40,7 @@ declare module '*orkengine.mjs' {
   export function setSupersonicAero(rocket: number, enabled: boolean): void;
   export function setPressureThrustEnabled(rocket: number, enabled: boolean): void;
   export function setNozzleBaseReliefEnabled(rocket: number, enabled: boolean): void;
+  export function setPitchDampingCandidate(rocket: number, candidate: string): void;
   export function setHybridAero(rocket: number, enabled: boolean): void;
   export function setExperimentalSupersonicBase(rocket: number, enabled: boolean): void;
   export function setExperimentalSweepWave(rocket: number, enabled: boolean): void;
@@ -48,6 +49,8 @@ declare module '*orkengine.mjs' {
   export function getAeroDiagnostics(rocket: number, mach: number, aoa: number, clone: boolean): string;
   export function getForceSamples(rocket: number, machs: number[], aoa: number,
     pitchRate: number, yawRate: number, rollRate: number): string;
+  export function getForceSamplesAbout(rocket: number, machs: number[], aoa: number,
+    pitchRate: number, yawRate: number, rollRate: number, pitchCenterX: number): string;
   export function setPerfectFinish(rocket: number, enabled: boolean): void;
   export function main(): void;
 }

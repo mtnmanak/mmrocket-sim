@@ -132,7 +132,16 @@ export interface NozzleTermOptions {
   nozzleBaseReliefEnabled?: boolean;
 }
 
+/**
+ * Round 2 row 12 pitch/yaw damping research variants (non-Classic models only).
+ * 'arm': the 24.12 quadratic damping about the CG, x3 kept; 'arm+linear1' and
+ * 'arm+linear3': that term x1 or x3 plus linear rotary damping.
+ */
+export type PitchDampingCandidate = 'off' | 'arm' | 'arm+linear1' | 'arm+linear3';
+
 export interface SimulationOptions extends NozzleTermOptions {
+  /** Research override for pitch/yaw damping in non-Classic models. */
+  pitchDampingCandidate?: PitchDampingCandidate;
   /** Recovery-free target probe; keeps ignition, charges and separation active. */
   delayProbe?: boolean;
   launchRodLength?: number;
@@ -944,6 +953,11 @@ export class OrkRocket {
     ork.setNozzleBaseReliefEnabled(this.handle, enabled);
   }
 
+  /** Select a research pitch/yaw damping variant. Defaults to off. */
+  setPitchDampingCandidate(candidate: PitchDampingCandidate): void {
+    ork.setPitchDampingCandidate(this.handle, candidate);
+  }
+
   /** Experiment band, Mach units. Defaults to 0.8-1.2; requires finite 0 <= low < high. */
   setHybridBand(low: number, high: number): void {
     if (!Number.isFinite(low) || !Number.isFinite(high) || low < 0 || high <= low) {
@@ -952,9 +966,17 @@ export class OrkRocket {
     ork.setHybridBand(this.handle, low, high);
   }
 
-  /** Complete force diagnostics. AoA is radians; angular rates are radians/second. */
-  forceSamples(machs: number[], aoa = 0, pitchRate = 0, yawRate = 0, rollRate = 0): AeroForceSample[] {
-    return JSON.parse(ork.getForceSamples(this.handle, machs, aoa, pitchRate, yawRate, rollRate)) as AeroForceSample[];
+  /**
+   * Complete force diagnostics. AoA is radians; angular rates are radians/second.
+   * `pitchCenterX` (metres from the nose tip) stands in for the CG a flight would
+   * supply; only a pitch-damping candidate reads it.
+   */
+  forceSamples(machs: number[], aoa = 0, pitchRate = 0, yawRate = 0, rollRate = 0,
+    pitchCenterX?: number): AeroForceSample[] {
+    const raw = pitchCenterX === undefined
+      ? ork.getForceSamples(this.handle, machs, aoa, pitchRate, yawRate, rollRate)
+      : ork.getForceSamplesAbout(this.handle, machs, aoa, pitchRate, yawRate, rollRate, pitchCenterX);
+    return JSON.parse(raw) as AeroForceSample[];
   }
 
   /** Direct CP/worst-CP and stall diagnostics, optionally from calculator.newInstance(). */
@@ -1079,6 +1101,7 @@ export class OrkRocket {
       delayProbe: options.delayProbe,
       pressureThrustEnabled: options.pressureThrustEnabled,
       nozzleBaseReliefEnabled: options.nozzleBaseReliefEnabled,
+      pitchDampingCandidate: options.pitchDampingCandidate,
     }));
     const parsed = JSON.parse(raw) as FlightResult & { error?: string };
     if (parsed.error) {
