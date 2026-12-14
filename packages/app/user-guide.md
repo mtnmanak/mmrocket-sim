@@ -1734,6 +1734,8 @@ Each serial or parallel stage carries its own **nozzle exit diameter**, edited o
 
 **The pressure correction can add or subtract thrust.** A published thrust curve records the motor’s thrust at the test stand’s ambient pressure. The app uses standard sea-level pressure as its reference. The correction raises thrust below standard sea-level pressure and lowers it above. The app uses your typed exit diameter or the automatic equivalent for the motors that can ignite when the field is blank. See *How It Works: Physics & Math → Motor thrust-curve model* for the formula.
 
+When a flight uses a nozzle exit, the launch report shows how much impulse pressure thrust added or subtracted in N·s and as a percentage of the nozzle-equipped motors’ curve impulse. It also shows the drag impulse the model removed in N·s, labelled **unanchored** because component measurements have yet to confirm its size.
+
 For a typed total shared by different motors, Launch also waits for the nozzle data used to divide that area. If those data cannot be loaded, the flight reports that it divided the typed area equally per motor copy. This fallback can change thrust and power-on drag while only some motors burn; check the exits on **Motors & Configuration** before relying on that flight. A blank automatic stage uses no nozzle exit when the data cannot be loaded.
 
 Five rules ride with the thrust term, and they are worth knowing before you trust the number:

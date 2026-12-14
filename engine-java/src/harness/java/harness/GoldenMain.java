@@ -55,7 +55,7 @@ public final class GoldenMain {
         massOverrideScenarios();
         lineInstanceScenarios();
         bodyRatioOverrideScenarios();
-        pressureThrustScenarios();
+        pressureThrustScenarios(false);
         offAxisInertiaScenarios();
         parallelPressureThrustScenarios();
         freeformRefusalScenarios();
@@ -77,6 +77,7 @@ public final class GoldenMain {
         experimentalSweepScenarios();
         inlinePodBaseScenarios();
         inlinePodBaseAfterEditScenario();
+        pressureThrustScenarios(true);
     }
 
     // Keep these rows after the existing golden prefix.
@@ -1614,7 +1615,7 @@ public final class GoldenMain {
      * `pthrust.term` is the formula worked by hand at a fixed altitude, so a reviewer
      * can check the arithmetic without running a flight.
      */
-    private static void pressureThrustScenarios() {
+    private static void pressureThrustScenarios(boolean measureImpulses) {
         // Same JSON as minDiameterScenarios, with the nozzle exit diameter as a hole
         // so the no-nozzle control is the identical airframe.
         String json = "{\"name\":\"MinDia\",\"components\":[{\"type\":\"stage\",\"name\":\"S\",\"nozzleExitDiameter\":%NOZ%,\"children\":["
@@ -1632,7 +1633,15 @@ public final class GoldenMain {
                 { "kbf.pad", "0.014", "true", "false",
                         "{\"rodLength\":1.0,\"launchAltitude\":1400,\"temperature\":303.15,\"pressure\":86000}" },
         };
-        for (String[] c : cases) {
+        String[][] impulseCases = {
+                { "default", "0.014", "true", "false", "{\"launchAltitude\":1400,\"maxTime\":4}" },
+                { "pressureOff", "0.014", "true", "false",
+                        "{\"launchAltitude\":1400,\"maxTime\":4,\"pressureThrustEnabled\":false}" },
+                { "reliefOff", "0.014", "true", "false",
+                        "{\"launchAltitude\":1400,\"maxTime\":4,\"nozzleBaseReliefEnabled\":false}" },
+                { "noExit", "0", "true", "false", "{\"launchAltitude\":1400,\"maxTime\":4}" },
+        };
+        for (String[] c : measureImpulses ? impulseCases : cases) {
             int r = api.OrkEngine.buildRocket(json.replace("%NOZ%", c[1]));
             api.OrkEngine.setMotorById(r, "body", "C6", 0.018, 0.070,
                     new double[] { 0, 0.1, 0.3, 0.5, 1.0, 1.5, 1.85, 2.0 },
@@ -1648,6 +1657,15 @@ public final class GoldenMain {
             String result = api.OrkEngine.simulateJson(r, c[4]);
             java.util.Map<String, Object> parsed = api.JsonLite.parseObject(result);
             java.util.Map<String, Object> summary = asMap(parsed.get("summary"));
+            if (measureImpulses) {
+                java.util.Map<String, Object> impulse = api.JsonLite.obj(summary, "nozzleImpulses");
+                line("flight.nozzleImpulse." + c[0],
+                        api.JsonLite.dbl(impulse, "pressureThrustNs", Double.NaN),
+                        api.JsonLite.dbl(impulse, "pressureThrustPercent", Double.NaN),
+                        api.JsonLite.dbl(impulse, "baseReliefNs", Double.NaN),
+                        api.JsonLite.dbl(impulse, "curveImpulseNs", Double.NaN));
+                continue;
+            }
             line("flight.pthrust." + c[0],
                     api.JsonLite.dbl(summary, "maxAltitude", Double.NaN),
                     api.JsonLite.dbl(summary, "maxVelocity", Double.NaN),
@@ -1666,6 +1684,8 @@ public final class GoldenMain {
                 }
             }
         }
+
+        if (measureImpulses) return;
 
         // The formula, worked by hand at a fixed altitude on the standard model.
         // A_e for the 14 mm exit is 1.5393804002589984e-4 m^2; at 300 m the standard

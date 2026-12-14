@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
+import type { ComponentNode, RocketTree, SimulationOptions } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import { effectiveAero } from '../prefs/aeroChoice.js';
 import { DEFAULT_PREFS } from '../prefs/preferences.js';
@@ -324,6 +324,32 @@ describe('simulateDesign flies the design', () => {
     expect(out.autoSupersonic).toBe(true);
     expect(out.provenance.autoSupersonic).toBe(true);
   }, 30000);
+
+  it.each([
+    [{ pressureThrustEnabled: false }, 'pressureThrustNs', 'baseReliefNs'],
+    [{ nozzleBaseReliefEnabled: false }, 'baseReliefNs', 'pressureThrustNs'],
+  ] as const)('passes nozzle switches %j through the Auto probe and Supersonic re-flight', async (nozzleTerms, disabled, enabled) => {
+    const input = await f67Auto();
+    input.tree.components[0]!.nozzleExitDiameter = 0.02;
+    input.launch = { ...input.launch, launchAltitudeM: 1400 };
+    const observed: (SimulationOptions | undefined)[] = [];
+    const handles = { ...KERNEL_HANDLES, build: (tree: RocketTree) => {
+      const rocket = KERNEL_HANDLES.build(tree);
+      const simulate = rocket.simulate.bind(rocket);
+      vi.spyOn(rocket, 'simulate').mockImplementation(options => {
+        observed.push(options);
+        return simulate(options);
+      });
+      return rocket;
+    } };
+    const out = await simulateDesign(input, { handles, aero: AUTO, nozzleTerms });
+    expect(out.flight.usedSupersonic).toBe(true);
+    expect(out.run.aeroModel).toBe('auto-supersonic');
+    expect(observed.length).toBeGreaterThan(1);
+    for (const options of observed) expect(options).toEqual(expect.objectContaining(nozzleTerms));
+    expect(out.result.summary.nozzleImpulses?.[disabled]).toBe(0);
+    expect(out.result.summary.nozzleImpulses?.[enabled]).toBeGreaterThan(0);
+  }, 60_000);
 });
 
 /**

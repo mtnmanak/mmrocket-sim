@@ -38,6 +38,8 @@ declare module '*orkengine.mjs' {
   export function getDragSweep(rocket: number, optionsJson: string): string;
   export function setRogersModifiedBarrowman(rocket: number, enabled: boolean): void;
   export function setSupersonicAero(rocket: number, enabled: boolean): void;
+  export function setPressureThrustEnabled(rocket: number, enabled: boolean): void;
+  export function setNozzleBaseReliefEnabled(rocket: number, enabled: boolean): void;
   export function setHybridAero(rocket: number, enabled: boolean): void;
   export function setExperimentalSupersonicBase(rocket: number, enabled: boolean): void;
   export function setExperimentalSweepWave(rocket: number, enabled: boolean): void;

@@ -50,6 +50,8 @@ export {
   type RocketSpec,
   type RocketTree,
   type SimulationOptions,
+  type NozzleTermOptions,
+  type NozzleImpulses,
   type StaticInfo,
   type WindLevel,
 } from './orkEngine.js';

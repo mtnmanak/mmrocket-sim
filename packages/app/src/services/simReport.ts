@@ -16,11 +16,11 @@ import { storedWarnings } from './storedWarnings.js';
 import { APP_HYBRID_BAND, validHybridBand, type AeroProvenance } from './aeroProvenance.js';
 import { recommendedMotorDelay } from './motorDelayPolicy.js';
 import { mountedDelayEntry } from './motorLabels.js';
-import { canReplayDelays, delayMountsOf, delayRecommendation, resolutionMatchesPolicy, validDelayResolution, type DelayMount, type DelayResolution } from './autoDelaySolver.js';
+import { canReplayDelays, delayMountsOf, delayRecommendation, mountedDelaySelection, resolutionMatchesPolicy, validDelayResolution, type DelayMount, type DelayResolution } from './autoDelaySolver.js';
 import { installedMounts } from './flightRunner.js';
 import { railProfileFromFlight, type RailProfile } from './railNeeded.js';
 import { profileSurface, type WindProfileConditions } from './windProfile.js';
-import type { ComponentNode, EngineWarning, FlightEvent, FlightResult, FlightSeries, MotorSpec, RocketTree, StaticInfo } from '@online-openrocket/engine';
+import type { ComponentNode, EngineWarning, FlightEvent, FlightResult, FlightSeries, MotorSpec, NozzleImpulses, NozzleTermOptions, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { boosterBranches, DEFAULT_TIME_STEP_S } from '@online-openrocket/engine';
 import { DEFAULT_MAX_FLIGHT_TIME_S, flownMaxFlightTimeS, flownGeodeticMethod, flownRodAimDeg, type LaunchConditions } from './launchConditions.js';
 import type { MountMotor } from '../model/design.js';
@@ -892,6 +892,8 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
    * meaning "older build" (2026-09-08).
    */
   nozzleStages?: string[];
+  /** Nozzle impulses from this flight's RK4 steps. Older runs may omit them. */
+  nozzleImpulses?: NozzleImpulses;
   /** Kernel revision at launch; absent on runs predating K9/K15. Never backfilled on load. */
   physicsRevision?: string;
   comments: string;
@@ -1507,7 +1509,7 @@ export interface PhysicsRevision {
   id: string;
   description: string;
   affects?: (n: ComponentNode) => boolean;
-  affectsTree?: (tree: RocketTree, installedMountIds?: ReadonlySet<string>) => boolean;
+  affectsTree?: (tree: RocketTree, installedMounts?: ReadonlyMap<string, MountMotor>) => boolean;
   affectsModel?: (model: AtmosphereModel) => boolean;
   atmosphereOnly?: boolean;
   seriesOnly?: boolean;
@@ -1516,6 +1518,59 @@ export interface PhysicsRevision {
 }
 
 const MOTOR_RECOVERY_ORDER_REVISION = 'motor-recovery-order-v7a';
+
+function hasDelayedMotorIgnition(tree: RocketTree, installed?: ReadonlyMap<string, MountMotor>): boolean {
+  if (!installed?.size) return false;
+  const serial = stages(tree);
+  const launchStage = serial.at(-1)?.id;
+  const ownerOf = kernelStageIdByNode(tree);
+  const upperOf = new Map<string, string>();
+  const parallel = new Set<string>();
+  const visit = (node: ComponentNode, stageId: string): void => {
+    if (node.type === 'parallelstage' && node.id) {
+      upperOf.set(node.id, stageId);
+      parallel.add(node.id);
+      stageId = node.id;
+    }
+    node.children?.forEach(child => visit(child, stageId));
+  };
+  serial.forEach((stage, i) => {
+    if (!stage.id) return;
+    const upper = serial[i - 1]?.id;
+    if (upper) upperOf.set(stage.id, upper);
+    visit(stage, stage.id);
+  });
+
+  const burnoutTargets = new Set<string>();
+  const ejectionTargets = new Set<string>();
+  const staged: { stage: string; event: 'burnout' | 'ejectioncharge' }[] = [];
+  for (const [id, motor] of installed) {
+    const stage = ownerOf.get(id);
+    if (!stage) continue;
+    const event = knownIgnitionEvent(motor.ignition.event);
+    if (event === 'launch' || (event === 'automatic' && (stage === launchStage || parallel.has(stage)))) {
+      if (motor.ignition.delay > 0) return true;
+      const upper = upperOf.get(stage);
+      if (!upper) continue;
+      burnoutTargets.add(upper);
+      const charge = mountedDelaySelection(motor, { tree, mountId: id });
+      if (charge.auto || Number.isFinite(charge.delay)) {
+        const sourceStage = serial.find(node => node.id === stage);
+        const separationEvent = sourceStage?.['separationEvent'];
+        const separationDelay = sourceStage?.['separationDelay'] ?? 0;
+        // An earlier burnout separation sends a fixed charge to the detached branch.
+        const separatesBeforeCharge = !charge.auto
+          && typeof separationEvent === 'string' && separationEvent.toLowerCase() === 'burnout'
+          && typeof separationDelay === 'number' && separationDelay < charge.delay;
+        if (!separatesBeforeCharge) ejectionTargets.add(upper);
+      }
+    } else if (event === 'automatic' || event === 'ejectioncharge' || event === 'burnout') {
+      staged.push({ stage, event: event === 'automatic' ? 'ejectioncharge' : event });
+    }
+  }
+  // The first airstart in any ignition cascade needs a launch-lit source.
+  return staged.some(({ stage, event }) => (event === 'burnout' ? burnoutTargets : ejectionTargets).has(stage));
+}
 
 /** Append revisions in flight order; each entry names only the designs it changes. */
 const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
@@ -1556,7 +1611,8 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
       return separable && generatedDrag;
     } },
   { id: 'burning-motor-nozzle-share-v9', description: 'burning-motor nozzle area',
-    affectsTree: affectsBurningNozzles, affectsModel: usesGeopotentialIsa },
+    affectsTree: (tree, installed) => affectsBurningNozzles(tree, installed && new Set(installed.keys())),
+    affectsModel: usesGeopotentialIsa },
   { id: 'radius-ring-instances-v10', description: 'repeated ring and bulkhead mass',
     affects: n => (n.type === 'centeringring' || n.type === 'bulkhead') && lineInstanceCount(n) > 1
       && !(num(n, 'instanceSeparation', 0) === 0 && numOrNull(n, 'overrideMass') !== null) },
@@ -1569,6 +1625,8 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
         || (n.children ?? []).some(visit);
       return tree.components.some(visit);
     } },
+  { id: 'delayed-thrust-knots-v12', description: 'delayed motor thrust-curve timing',
+    affectsTree: hasDelayedMotorIgnition },
 ];
 export const PHYSICS_REVISION = PHYSICS_REVISIONS[PHYSICS_REVISIONS.length - 1]!.id;
 
@@ -1594,7 +1652,7 @@ export const KERNEL_PHYSICS_CHANGED = 'the simulator’s physics';
 export function physicsRevisionsFor(
   tree: RocketTree, assigned?: readonly (readonly [string, MountMotor])[], refusedMountIds?: readonly string[],
 ): string[] {
-  const installed = assigned && new Set(installedMounts(assigned, refusedMountIds).map(([id]) => id));
+  const installed = assigned && new Map(installedMounts(assigned, refusedMountIds));
   return PHYSICS_REVISIONS.filter(({ affects, affectsTree }) => {
     if (affectsTree) return affectsTree(tree, installed);
     const visit = (n: ComponentNode): boolean => (affects?.(n) ?? false) || (n.children ?? []).some(visit);
@@ -1615,10 +1673,10 @@ export function physicsRevisionsMissed(
   cur: Pick<DesignMatchKey, 'aeroMode' | 'effectiveKbf' | 'autoSupersonic'> & { requiresPhysicsRevision?: boolean; physicsRevisions?: readonly string[] },
   options?: PhysicsRevisionOptions,
 ): PhysicsRevision[] {
-  // The legacy boolean describes tree revisions, not the aerodynamics model.
+  // The legacy boolean carries geometry evidence only. Ignition timing
+  // requires the explicit revisions derived from the assigned motors.
   const affected = cur.physicsRevisions
-    ?? (cur.requiresPhysicsRevision === true
-      ? [PHYSICS_REVISIONS.filter(r => !r.affectsModel).at(-1)!.id] : []);
+    ?? (cur.requiresPhysicsRevision === true ? ['inline-pod-base-drag-v11'] : []);
   const flownIndex = PHYSICS_REVISIONS.findIndex(({ id }) => id === run.physicsRevision);
   const runModel: AtmosphereModel = { aeroMode: run.aeroModel, effectiveKbf: run.rogersKbf };
   const unknownModel = !run.aeroModel || (run.aeroModel === 'classic' && run.rogersKbf === undefined);
@@ -1958,7 +2016,12 @@ function recoveryMassTime(events: FlightEvent[]): number | null {
   const firstDeploy = inFlightDeployTime(events);
   const settled = [lastOf('BURNOUT'), lastOf('STAGE_SEPARATION'), firstDeploy]
     .filter((t): t is number => t !== null && Number.isFinite(t));
-  return settled.length > 0 ? Math.max(...settled) : null;
+  if (settled.length === 0) return null;
+  // What comes down is what touches down: a motor that lights or burns out
+  // after the ground hit changes the mass only after landing.
+  const ground = events.find((e) => e.type === 'GROUND_HIT')?.time;
+  const latest = Math.max(...settled);
+  return ground !== undefined && Number.isFinite(ground) && latest > ground ? ground : latest;
 }
 
 function boosterRecoveryMass(events: FlightEvent[], series: FlightSeries): number | null {
@@ -2469,6 +2532,7 @@ export function buildSimRun(input: {
    * a nozzle exit, using that exit in the row's design provenance as well.
    */
   nozzleStages?: string[];
+  nozzleTerms?: NozzleTermOptions;
 }): FreshSimRun {
   const { result, info, motor, meta, launch, rocketName, execMs, stageMotorInfo, boosterMotors, aeroModel, rogersKbf, motorConfig, flightConfig, flightConfigId, designKey, motorSetKey, flownRecovery, nozzleStages, recoveryStages } = input;
   const da = densityAltitudeM(launch, { ...(aeroModel ? { aeroMode: aeroModel } : {}), effectiveKbf: rogersKbf === true });
@@ -2891,15 +2955,12 @@ export function buildSimRun(input: {
     const note = fastBarrowmanMarginNote(result, tRodExit, tDeploy, floorCal, aeroModelLabel(aeroModel, rogersKbf));
     say(note.text, note.level);
   }
-  // THE FLOWN THRUST IS NOT THE PUBLISHED CURVE (2026-09-08). Said only when
-  // the design actually carried a nozzle AND the model admits the term, which
-  // together are the kernel's own gate — see `pressureThrustActive`. No number:
-  // the kernel exports no per-run pressure-thrust total, and the only figure
-  // the app could derive would be an app-side re-computation of the atmosphere
-  // sitting beside a kernel value it does not equal. A sentence that says what
-  // happened, with both ways back, beats an invented one.
-  if (nozzleStages && nozzleStages.length > 0
-      && pressureThrustActive({ aeroModel, ...(rogersKbf !== undefined ? { rogersKbf } : {}) })) {
+  const usesNozzleModel = pressureThrustActive({ aeroModel, ...(rogersKbf !== undefined ? { rogersKbf } : {}) });
+  const effects = summary.nozzleImpulses;
+  const nozzleImpulses = usesNozzleModel && effects && summary.nozzleTermsEvaluated
+      && (input.nozzleTerms?.pressureThrustEnabled !== false || input.nozzleTerms?.nozzleBaseReliefEnabled !== false)
+    ? effects : undefined;
+  if (nozzleStages && nozzleStages.length > 0 && usesNozzleModel && input.nozzleTerms?.pressureThrustEnabled !== false) {
     say(
       input.batch === true && ignited.size === 0
       ? `Nozzle exit configured for ${listAnd(nozzleStages.map(stage => noteField(stage)))}. Corrections apply while motors on the stage produce thrust.`
@@ -2910,6 +2971,11 @@ export function buildSimRun(input: {
       + ' Pressure thrust and power-on base-drag relief use only the share of motors producing thrust at that instant. '
       + 'Usable exits weight each motor copy, including non-igniting copies in a typed total; if an exit is unknown, the typed stage area uses equal shares. '
       + 'Tail-off still uses the full geometric exit of each burning motor and can overstate thrust and apogee.');
+  }
+  if (nozzleImpulses) {
+    const { pressureThrustNs, pressureThrustPercent, baseReliefNs } = nozzleImpulses;
+    say(`Pressure-thrust impulse ${noticeNumber(pressureThrustNs, 6)} N·s (${noticeNumber(pressureThrustPercent, 6)} % of nozzle-equipped motors’ curve impulse). `
+      + `Base-drag relief ${noticeNumber(baseReliefNs, 6)} N·s (unanchored, with no component measurements confirming its size).`);
   }
   if (safeLiftoffSpeed === false) {
     const measurement = speed(rodExitVelocity!, SAFETY.minRodExitVelocity);
@@ -3200,6 +3266,7 @@ export function buildSimRun(input: {
     // and a design carrying a nozzle has a different `designKey` from one that
     // does not, so a matching run of a nozzle design always carries it.
     ...(nozzleStages && nozzleStages.length > 0 ? { nozzleStages } : {}),
+    ...(nozzleImpulses ? { nozzleImpulses } : {}),
     conditionsKey: conditionsKeyOf(launch),
     exportContext: runExportContext(launch, input.weatherSnapshot ?? null),
     physicsRevision: PHYSICS_REVISION,

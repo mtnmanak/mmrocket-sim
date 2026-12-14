@@ -48,6 +48,74 @@ class EventThrustTest {
         for (double step : new double[] {0.005, 0.0025}) seededFlight(2.005, THRUSTS[1], false, step, true);
     }
 
+    @Test void delayedIgnitionQueuesOnlyFutureKnotsOnTheMotorClock() {
+        Fixture f = reference();
+        f.stage.setName("Sustainer");
+        f.body.setLength(0.42);
+        TrapezoidFinSet upperFins = (TrapezoidFinSet) f.body.getChild(0);
+        upperFins.setHeight(0.05);
+        double[] knots = {0, 0.014, 0.038, 0.062, 0.081, 0.123, 0.151, 0.189, 0.231, 0.281, 0.32};
+        installMotor(f, f.mount, knots, new double[] {0, 35, 8, 39, 9, 29, 7, 31, 3, 17, 0},
+                IgnitionEvent.BURNOUT, Motor.PLUGGED_DELAY);
+        f.mount.getMotorConfig(f.fcid).setIgnitionDelay(0.001);
+
+        AxialStage booster = new AxialStage();
+        f.rocket.addChild(booster);
+        booster.getSeparationConfigurations().getDefault().setSeparationEvent(
+                StageSeparationConfiguration.SeparationEvent.BURNOUT);
+        BodyTube body = new BodyTube(0.17, 0.012, 0.0005);
+        booster.addChild(body);
+        TrapezoidFinSet fins = new TrapezoidFinSet(3, 0.05, 0.03, 0.02, 0.052);
+        fins.setThickness(0.002);
+        fins.setCrossSection(FinSet.CrossSection.ROUNDED);
+        body.addChild(fins);
+        InnerTube mount = (InnerTube) f.mount.copy();
+        body.addChild(mount);
+        installMotor(f, mount, new double[] {0, 0.017, 0.044, 0.087, 0.131, 0.221, 0.337, 0.469, 0.606, 0.727, 0.839, 0.94, 1.097},
+                new double[] {0, 18, 30, 22, 7, 12, 8, 11, 6, 9, 4, 5, 0}, IgnitionEvent.LAUNCH, Motor.PLUGGED_DELAY);
+
+        List<Double> queued = new ArrayList<>();
+        List<Double> handled = new ArrayList<>();
+        double[] ignition = {Double.NaN, Double.NaN};
+        SimulationConditions conditions = conditions(f, 0.1);
+        conditions.setLaunchRodLength(1.5);
+        conditions.setMaxSimulationTime(5);
+        fly(conditions, new MainListener() {
+            private boolean fromSustainer(FlightEvent e) {
+                return !coast && e.getSource() != null && e.getSource().getID().equals(f.mount.getID());
+            }
+
+            @Override public boolean addFlightEvent(SimulationStatus s, FlightEvent e) {
+                if (e.getType() == FlightEvent.Type.ALTITUDE && fromSustainer(e)) queued.add(e.getTime());
+                return true;
+            }
+
+            @Override public boolean handleFlightEvent(SimulationStatus s, FlightEvent e) {
+                if (!fromSustainer(e)) return true;
+                if (e.getType() == FlightEvent.Type.IGNITION) {
+                    ignition[0] = e.getTime();
+                    ignition[1] = s.getSimulationTime();
+                } else if (e.getType() == FlightEvent.Type.ALTITUDE) {
+                    handled.add(s.getSimulationTime());
+                }
+                return true;
+            }
+        });
+
+        assertTrue(ignition[1] > ignition[0], "the minimum step must overrun the ignition stamp");
+        List<Double> expected = new ArrayList<>();
+        for (double point : knots) {
+            double time = ignition[0] + point;
+            if (time >= ignition[1]) expected.add(time);
+        }
+        assertEquals(knots.length - 1, expected.size(), "only the initial knot has elapsed at handling");
+        assertEquals(expected, queued, "queued knots must follow the motor clock and skip elapsed points");
+        assertEquals(expected.size(), handled.size(), "all queued sustainer knots must fire");
+        for (int i = 0; i < expected.size(); i++) {
+            assertEquals(expected.get(i), handled.get(i), 1e-10, "sustainer knot fired off its curve time (s)");
+        }
+    }
+
     private static void seededFlight(double trigger, double seed, boolean burning, double step, boolean boundary) {
         Fixture f = reference();
         installMotor(f, f.mount, TIMES, THRUSTS, IgnitionEvent.LAUNCH, Motor.PLUGGED_DELAY);

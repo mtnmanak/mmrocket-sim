@@ -256,14 +256,25 @@ public class RK4SimulationStepper extends AbstractSimulationStepper {
 				status.getRocketRotationVelocity().length2() > 1.0e18) {
 			throw new SimulationCalculationException(trans.get("error.valuesTooLarge"), status.getFlightDataBranch());
 		}
+		status.getFlightDataBranch().addNozzleImpulses(
+				(k1.pressureThrust + 2 * (k2.pressureThrust + k3.pressureThrust) + k4.pressureThrust) * (store.timeStep / 6),
+				(k1.baseReliefDrag + 2 * (k2.baseReliefDrag + k3.baseReliefDrag) + k4.baseReliefDrag) * (store.timeStep / 6),
+				store.timeStep > 0 && (k1.nozzleTermsEvaluated || k2.nozzleTermsEvaluated
+						|| k3.nozzleTermsEvaluated || k4.nozzleTermsEvaluated));
 	}
 
 	private RK4Parameters computeParameters(SimulationStatus status, DataStore store)
 			throws SimulationException {
 		RK4Parameters params = new RK4Parameters();
 
+		store.pressureThrust = 0;
+		store.baseReliefDrag = 0;
+		store.nozzleTermsEvaluated = false;
 		calculateAcceleration(status, store);
 
+		params.pressureThrust = store.pressureThrust;
+		params.baseReliefDrag = store.baseReliefDrag;
+		params.nozzleTermsEvaluated = store.nozzleTermsEvaluated;
 		params.a = store.accelerationData.getLinearAccelerationWC();
 		params.ra = store.accelerationData.getRotationalAccelerationWC();
 		params.v = status.getRocketVelocity();
@@ -328,6 +339,7 @@ public class RK4SimulationStepper extends AbstractSimulationStepper {
 		// no floating-point operation touches `thrust` at all.
 		double pressureThrust = calculatePressureThrust(status, store, activeMotorList);
 		if (pressureThrust != 0.0) {
+			double curveThrust = thrust;
 			thrust += pressureThrust;
 			// FLOOR AT ZERO, and only on this path (2026-09-08, review). The term is
 			// SIGNED: a pad above 101325 Pa makes it negative, and the exit diameter
@@ -346,6 +358,7 @@ public class RK4SimulationStepper extends AbstractSimulationStepper {
 			if (thrust < 0.0) {
 				thrust = 0.0;
 			}
+			store.pressureThrust = thrust - curveThrust;
 		}
 
 		// Post-listeners
@@ -526,7 +539,7 @@ public class RK4SimulationStepper extends AbstractSimulationStepper {
 			return 0.0;
 		}
 		BarrowmanCalculator barrowman = (BarrowmanCalculator) aeroCalc;
-		if (!(barrowman.isRogersKbf() || barrowman.isSupersonicAero())) {
+		if (!barrowman.isPressureThrustEnabled() || !(barrowman.isRogersKbf() || barrowman.isSupersonicAero())) {
 			return 0.0;
 		}
 		if (store.flightConditions == null) {
@@ -566,6 +579,7 @@ public class RK4SimulationStepper extends AbstractSimulationStepper {
 			// Same expression as the drag half's nozzle area, so the two halves
 			// cannot disagree about what a diameter means.
 			double term = Math.PI * MathUtil.pow2(exitDiameter / 2.0) * deficit;
+			store.nozzleTermsEvaluated = true;
 			double share = store.flightConditions.getStageBurningShare(stageNumber);
 			if (share != 1.0) term *= share;
 			// One area per INSTANCE of the stage, as the drag half charges it (see
@@ -614,6 +628,8 @@ public class RK4SimulationStepper extends AbstractSimulationStepper {
 		
 		// Linear forces in rocket coordinates
 		store.dragForce = store.forces.getCDaxial() * dynP * refArea;
+		store.baseReliefDrag = store.forces.getNozzleBaseReliefAxialCD() * dynP * refArea;
+		store.nozzleTermsEvaluated = store.forces.hasEvaluatedNozzleBaseRelief();
 		double fN = store.forces.getCN() * dynP * refArea;
 		double fSide = store.forces.getCside() * dynP * refArea;
 
@@ -737,6 +753,9 @@ public class RK4SimulationStepper extends AbstractSimulationStepper {
 	
 
 	private static class RK4Parameters {
+		double pressureThrust;
+		double baseReliefDrag;
+		boolean nozzleTermsEvaluated;
 		/** Linear acceleration */
 		public Coordinate a;
 		/** Linear velocity */

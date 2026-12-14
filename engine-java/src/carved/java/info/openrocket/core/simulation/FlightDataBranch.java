@@ -30,6 +30,39 @@ public class FlightDataBranch extends DataBranch<FlightDataType> {
 	private double optimumAltitude = Double.NaN;
 	private double separationTime = Double.NaN;
 	private final ArrayList<FlightEvent> events = new ArrayList<>();
+
+	// Totals cover the portion flown by this branch. A new separated branch
+	// copies plot history but starts its impulse totals at zero.
+	private double pressureThrustImpulse;
+	private double baseReliefImpulse;
+	private double nozzledCurveImpulse;
+	private boolean nozzleTermsEvaluated;
+
+	void addNozzleImpulses(double pressureThrust, double baseRelief, boolean termsEvaluated) {
+		pressureThrustImpulse += pressureThrust;
+		baseReliefImpulse += baseRelief;
+		nozzleTermsEvaluated |= termsEvaluated;
+	}
+
+	public boolean hasEvaluatedNozzleTerms() {
+		return nozzleTermsEvaluated;
+	}
+
+	void addNozzledCurveImpulse(double curveImpulse) {
+		nozzledCurveImpulse += curveImpulse;
+	}
+
+	public double getPressureThrustImpulse() {
+		return pressureThrustImpulse;
+	}
+
+	public double getBaseReliefImpulse() {
+		return baseReliefImpulse;
+	}
+
+	public double getNozzledCurveImpulse() {
+		return nozzledCurveImpulse;
+	}
 	
 	/**
 	 * Sole constructor.  Defines the name of the FlightDataBranch and at least one variable type.
@@ -285,6 +318,10 @@ public class FlightDataBranch extends DataBranch<FlightDataType> {
 		clone.events.addAll(events);
 		clone.timeToOptimumAltitude = timeToOptimumAltitude;
 		clone.optimumAltitude = optimumAltitude;
+		clone.pressureThrustImpulse = pressureThrustImpulse;
+		clone.baseReliefImpulse = baseReliefImpulse;
+		clone.nozzledCurveImpulse = nozzledCurveImpulse;
+		clone.nozzleTermsEvaluated = nozzleTermsEvaluated;
 		clone.modID = modID;
 		return clone;
 	}

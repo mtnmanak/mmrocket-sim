@@ -42,6 +42,8 @@ public class AerodynamicForces implements Cloneable, Monitorable {
 
 	/** Axial drag coefficient, CA */
 	private double CDaxial = Double.NaN;
+	private double nozzleBaseReliefAxialCD;
+	private boolean nozzleBaseReliefEvaluated;
 
 	/** Total drag force coefficient, parallel to the airflow. */
 	private double CD = Double.NaN;
@@ -269,6 +271,22 @@ public class AerodynamicForces implements Cloneable, Monitorable {
 		modID= new ModID();
 	}
 
+	public double getNozzleBaseReliefAxialCD() {
+		return nozzleBaseReliefAxialCD;
+	}
+
+	public void setNozzleBaseReliefAxialCD(double cd) {
+		nozzleBaseReliefAxialCD = cd;
+	}
+
+	public boolean hasEvaluatedNozzleBaseRelief() {
+		return nozzleBaseReliefEvaluated;
+	}
+
+	public void setNozzleBaseReliefEvaluated(boolean evaluated) {
+		nozzleBaseReliefEvaluated = evaluated;
+	}
+
 	public double getCDaxial() {
 		return CDaxial;
 	}
@@ -411,6 +429,8 @@ public class AerodynamicForces implements Cloneable, Monitorable {
 		setCrollDamp(Double.NaN);
 		setCrollForce(Double.NaN);
 		setCDaxial(Double.NaN);
+		setNozzleBaseReliefAxialCD(0);
+		setNozzleBaseReliefEvaluated(false);
 		setCD(Double.NaN);
 		setPitchDampingMoment(Double.NaN);
 		setYawDampingMoment(Double.NaN);
@@ -432,6 +452,8 @@ public class AerodynamicForces implements Cloneable, Monitorable {
 		setCrollDamp(0);
 		setCrollForce(0);
 		setCDaxial(0);
+		setNozzleBaseReliefAxialCD(0);
+		setNozzleBaseReliefEvaluated(false);
 		setCD(0);
 		setPitchDampingMoment(0);
 		setYawDampingMoment(0);

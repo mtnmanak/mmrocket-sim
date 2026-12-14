@@ -1223,8 +1223,11 @@ describe('motor relabeling preserves flight state', () => {
         { ...upper, id: 'historical-booster-mount', children: [], name: 'Booster mount', length: 0.08 },
       ] });
     const motor = syntheticFlightMotor();
+    // Both mounts light at launch: a sustainer lit later would fall under the
+    // delayed-thrust-knot revision, and this flight must stay current.
     const motors = {
-      [upper.id!]: { ...motor, meta: { ...motor.meta, autoDelay: true } }, 'historical-booster-mount': motor,
+      [upper.id!]: { ...motor, ignition: { event: 'launch' as const, delay: 0 }, meta: { ...motor.meta, autoDelay: true } },
+      'historical-booster-mount': motor,
     };
     const configId = 'historical-two-mounts';
     const config = surface === 'Save summary'

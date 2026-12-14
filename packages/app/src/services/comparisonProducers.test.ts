@@ -1142,7 +1142,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // 193(b) adds the Mach 2 margin note: the strict Mach 2 peak, the Mach 2 sample window, the
     // report floor and the tumble Mach (simReport.threshold covers each boundary).
     // Round 2 adds a counted literal for the measured Mach 2 ranges without adding a threshold.
-    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13 + 4 + 1, // round 3: boundary-aware wording and saved-verdict reconciliation
+    // K1 adds three noticeNumber calls that print the kernel's nozzle impulses (pressure thrust in N·s
+    // and percent, base relief in N·s). Scope exemption: display formatting, no comparison or threshold.
+    // simReport.test covers the line and its gates (terms not evaluated, each switch off, both off).
+    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13 + 4 + 1 + 3, // round 3: boundary-aware wording and saved-verdict reconciliation
     // W2E S7c-3: remove the receipt-only approximate-equality check. The floor
     // now uses the same strict comparison as the kernel path. laneJ5 verifies
     // the selected site's snapshot, kernel settings and both host receipts.

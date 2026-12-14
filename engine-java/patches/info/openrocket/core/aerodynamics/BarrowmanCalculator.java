@@ -124,6 +124,22 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	private double lastBodyPressureCD = 0;
 	/** PATCH (MMRocket Sim): see {@link #lastBodyFrictionCD}. Body BASE drag. */
 	private double lastBodyBaseCD = 0;
+	private double lastNozzleBaseReliefCD;
+	private double lastNozzleOverrideReliefCD;
+	private boolean pressureThrustEnabled = true;
+	private boolean nozzleBaseReliefEnabled = true;
+
+	public void setPressureThrustEnabled(boolean enabled) {
+		pressureThrustEnabled = enabled;
+	}
+
+	public boolean isPressureThrustEnabled() {
+		return pressureThrustEnabled;
+	}
+
+	public void setNozzleBaseReliefEnabled(boolean enabled) {
+		nozzleBaseReliefEnabled = enabled;
+	}
 
 	// J7-K2: independent scratch calculator; never runs the override calculation.
 	// Keep the reference cache across live configurations, until the design changes.
@@ -244,6 +260,8 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			copy.setExperimentalSupersonicBase(kbf.experimentalSupersonicBase);
 			copy.setExperimentalSweepWave(kbf.experimentalSweepWave);
 			copy.setExperimentalKbfSectionSweep(kbf.experimentalKbfSectionSweep);
+			copy.setPressureThrustEnabled(isPressureThrustEnabled());
+			copy.setNozzleBaseReliefEnabled(kbf.nozzleBaseReliefEnabled);
 			return copy;
 		}
 
@@ -263,6 +281,12 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		public void setExperimentalKbfSectionSweep(boolean enabled) {
 			kbf.setExperimentalKbfSectionSweep(enabled);
 			supersonic.setExperimentalKbfSectionSweep(enabled);
+		}
+
+		@Override
+		public void setNozzleBaseReliefEnabled(boolean enabled) {
+			kbf.setNozzleBaseReliefEnabled(enabled);
+			supersonic.setNozzleBaseReliefEnabled(enabled);
 		}
 
 		private double weight(FlightConditions conditions) {
@@ -300,6 +324,8 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			f.setCrollDamp(mix(a.getCrollDamp(), b.getCrollDamp(), w));
 			f.setCD(mix(a.getCD(), b.getCD(), w));
 			f.setCDaxial(mix(a.getCDaxial(), b.getCDaxial(), w));
+			f.setNozzleBaseReliefAxialCD(mix(a.getNozzleBaseReliefAxialCD(), b.getNozzleBaseReliefAxialCD(), w));
+			f.setNozzleBaseReliefEvaluated(a.hasEvaluatedNozzleBaseRelief() || b.hasEvaluatedNozzleBaseRelief());
 			f.setFrictionCD(mix(a.getFrictionCD(), b.getFrictionCD(), w));
 			f.setPressureCD(mix(a.getPressureCD(), b.getPressureCD(), w));
 			f.setBaseCD(mix(a.getBaseCD(), b.getBaseCD(), w));
@@ -398,6 +424,8 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		c.experimentalSupersonicBase = this.experimentalSupersonicBase;
 		c.experimentalSweepWave = this.experimentalSweepWave;
 		c.experimentalKbfSectionSweep = this.experimentalKbfSectionSweep;
+		c.pressureThrustEnabled = this.pressureThrustEnabled;
+		c.nozzleBaseReliefEnabled = this.nozzleBaseReliefEnabled;
 		return c;
 	}
 
@@ -762,6 +790,12 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		total.setCD(total.getFrictionCD() + total.getPressureCD() + total.getBaseCD() + total.getOverrideCD());
 		
 		total.setCDaxial(calculateAxialCD(conditions, total.getCD()));
+		if (lastNozzleBaseReliefCD != 0.0) {
+			total.setNozzleBaseReliefEvaluated(true);
+			// Report the magnitude of axial drag removed, even at reversed flow.
+			double relief = lastNozzleBaseReliefCD + lastNozzleOverrideReliefCD;
+			total.setNozzleBaseReliefAxialCD(Math.abs(calculateAxialCD(conditions, relief)));
+		}
 		
 		// Calculate pitch and yaw damping moments
 		calculateDampingMoments(configuration, conditions, total);
@@ -1459,6 +1493,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		
 		base = effectiveBaseCD(conditions.getMach());
 		total = 0;
+		lastNozzleBaseReliefCD = 0;
 		
 		final InstanceMap imap = configuration.getActiveInstances();
 		// Lazy per-call allocation: null retains the legacy core/mixed destination.
@@ -1531,9 +1566,10 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 				// Pods-only loadouts instead share one budget over their motor-carrying
 				// pod bases (2026-09-30), via podsOnlyNozzleCredits below.
 				AxialStage stage = nozzleStage(s);
-				double nozzleDia = (rogersKbf || supersonicAero) && stage != null
+				double nozzleDia = nozzleBaseReliefEnabled && (rogersKbf || supersonicAero) && stage != null
 						? stage.getNozzleExitDiameter() : 0.0;
 				if (nozzleDia > 0.0 && stage != null && conditions.isStageThrusting(stage.getStageNumber())) {
+					double exposedArea = area;
 					if (podCredits == null) podCredits = new HashMap<>();
 					if (!podCredits.containsKey(stage)) {
 						podCredits.put(stage, podsOnlyNozzleCredits(configuration, stage, imap,
@@ -1548,6 +1584,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 						if (share != 1.0) nozzleArea *= share;
 						area = Math.max(0.0, area - nozzleArea);
 					}
+					lastNozzleBaseReliefCD += instanceCount * (base * (exposedArea - area) / conditions.getRefArea());
 				}
 
 				double cd = base * area / conditions.getRefArea();
@@ -1964,6 +2001,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			buildCalcMap(configuration);
 
 		double total = 0;
+		lastNozzleOverrideReliefCD = 0;
 		final InstanceMap imap = configuration.getActiveInstances();
 		for (Map.Entry<RocketComponent, ArrayList<InstanceContext>> entry : imap.entrySet()) {
 			final RocketComponent c = entry.getKey();
@@ -1998,16 +2036,22 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 				// upstream and desktop 24.12. Generated scalars also take that branch,
 				// then receive their reference-area correction below.
 				double cd;
+				double relief = 0;
 				final double ratio = c.getOverrideCDBodyRatio();
 				if (!Double.isNaN(ratio)) {
 					double ref = lastBodyFrictionCD + lastBodyPressureCD
 							+ (c.isOverrideCDBodyIncludesBase() ? lastBodyBaseCD : 0.0);
 					cd = instanceCount * ratio * ref;
+					if (lastNozzleBaseReliefCD != 0.0 && c.isOverrideCDBodyIncludesBase()) {
+						relief = instanceCount * ratio * lastNozzleBaseReliefCD;
+					}
 					if (c.isOverrideCDBodyNormalized()) {
 						double scale = normalizedBodyScale(configuration);
 						if (!Double.isFinite(scale)) {
 							cd = instanceCount * c.getOverrideCD();
+							relief = 0;
 						} else if (scale != 1.0) {
+							relief *= scale;
 							// Skip the multiply on the whole design, exactly as J7-K1
 							// skips equal radii. No probe runs on this path either.
 							cd *= scale;
@@ -2029,6 +2073,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 					// Skip equal radii exactly: TeaVM can reassociate cd * A0 / Ar.
 					if (rDesign != rLive) {
 						cd *= MathUtil.pow2(rDesign / rLive);
+						relief *= MathUtil.pow2(rDesign / rLive);
 					}
 				}
 				Map<RocketComponent, AerodynamicForces> forceMap = (c instanceof ComponentAssembly) ? assemblyMap
@@ -2037,6 +2082,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 					forceMap.get(c).setOverrideCD(cd);
 				}
 				total += cd;
+				lastNozzleOverrideReliefCD += relief;
 			}
 		}
 
