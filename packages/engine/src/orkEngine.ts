@@ -132,7 +132,8 @@ export interface NozzleTermOptions {
   nozzleBaseReliefEnabled?: boolean;
   /**
    * Round 2 row 25 (C25) research switch: the NASA SP-8039 tail-off fade of BOTH nozzle terms
-   * (pressure thrust and base relief), reaching zero with the curve thrust. Default 'off', the
+   * (pressure thrust by flight minus stand; base relief by its own flight-state factor, round 2),
+   * reaching zero with the curve thrust. Default 'off', the
    * shipped term. It acts only on motors the flight copy gives a published throat (automatic
    * catalogue exits); typed and imported exits keep the shipped term. Classic ignores it.
    */
@@ -141,10 +142,11 @@ export interface NozzleTermOptions {
 
 /**
  * Round 2 row 25 (C25): 'off' (default) | 'sp8039' (gamma 1.20, eta_F 0.96) | its gamma and eta_F
- * sensitivity arms | 'cut' (f = 0 once the flight is separated: the bracket, not a candidate).
+ * sensitivity arms | 'sp8039-r95' (relief-share upper bound, eps_0.95/eps) | 'cut' (f = 0 once the
+ * flight is separated: the bracket, not a candidate).
  */
 export type PressureThrustTailoff = 'off' | 'sp8039' | 'sp8039-g118' | 'sp8039-g125'
-  | 'sp8039-e092' | 'sp8039-e098' | 'cut';
+  | 'sp8039-e092' | 'sp8039-e098' | 'sp8039-r95' | 'cut';
 
 /**
  * Body-base drag law for exposed aft-facing body bases in non-Classic models (Round 2 row 17).
@@ -455,6 +457,8 @@ export interface PressureThrustTailoffCounts {
   missingThroatStages: number;
   epsAtMostOne: number;
   flightSeparatedOnly: number;
+  /** Motor evaluations whose relief factor was not exactly 1 (round 2). */
+  reliefFaded: number;
 }
 
 export interface FlightSummary {
@@ -664,6 +668,11 @@ export interface DragSweepOptions {
    * mechanism as RASAero's Mach-Alt table. Absent ⇒ sea level throughout.
    */
   machAlt?: [number, number][];
+  /**
+   * Research/test hook (C25 round 2): the base relief's own tail-off factor applied to every
+   * power-on stage. Absent: no factor (the shipped power-on relief).
+   */
+  nozzleReliefFade?: number;
 }
 
 /** One power state's drag coefficients across the Mach grid (index-aligned to `machs`). */
@@ -1130,6 +1139,7 @@ export class OrkRocket {
       machStep: options.machStep ?? 0.05,
       aoaDeg: options.aoaDeg ?? 0,
       machAlt: options.machAlt,
+      nozzleReliefFade: options.nozzleReliefFade,
     }));
     const parsed = JSON.parse(raw) as DragSweep & { error?: string };
     if (parsed.error) throw new Error(`Drag sweep failed: ${parsed.error}`);
@@ -1182,13 +1192,6 @@ export class OrkRocket {
   }
 }
 
-/**
- * Frees all engine-side objects (all OrkRocket handles become invalid). Handle
- * numbers are NOT reused afterwards, so any call on an OrkRocket built before
- * the reset throws `stale engine handle` rather than addressing whatever rocket
- * was built next under the same number — which is what it did until the
- * 2026-09-22 audit, when the kernel restarted its numbering at 1 on every reset.
- */
 /** C25 equation probe: the kernel's SP-8039 arithmetic for one motor copy (no flight). */
 export interface PressureThrustTailoffProbe {
   eps: number;
@@ -1196,6 +1199,8 @@ export interface PressureThrustTailoffProbe {
   onsetExitToAmbient: number | null;
   chokeRatio: number;
   fade: number;
+  /** Round 2: the base relief's own flight-state factor r. */
+  relief: number;
   /** 0 full flow, 1 flight separated only, 2 stand separated, 3 closing ramp, 4 eps <= 1. */
   reason: number;
   clamped: boolean;
@@ -1209,6 +1214,13 @@ export function probePressureThrustTailoff(tailoff: Exclude<PressureThrustTailof
     ambientPa)) as PressureThrustTailoffProbe;
 }
 
+/**
+ * Frees all engine-side objects (all OrkRocket handles become invalid). Handle
+ * numbers are NOT reused afterwards, so any call on an OrkRocket built before
+ * the reset throws `stale engine handle` rather than addressing whatever rocket
+ * was built next under the same number — which is what it did until the
+ * 2026-09-22 audit, when the kernel restarted its numbering at 1 on every reset.
+ */
 export function resetEngine(): void {
   ork.reset();
 }

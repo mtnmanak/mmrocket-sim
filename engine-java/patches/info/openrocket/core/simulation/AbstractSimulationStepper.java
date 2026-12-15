@@ -165,19 +165,22 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 
 	/**
 	 * PATCH (round 2 row 25, C25, research switch; see engine-java/patches/LEDGER.md and
-	 * BarrowmanCalculator.PressureThrustTailoff). Sets each thrusting stage's tail-off fade g,
-	 * which RK4SimulationStepper.calculatePressureThrust and both base-relief paths in
-	 * BarrowmanCalculator.calculateBaseCD multiply into the stage's burning share. With the
-	 * switch OFF (the default), under Classic, or with no thrusting stage, this returns before
-	 * any arithmetic and the conditions carry no fade at all (g reads 1.0 everywhere).
+	 * BarrowmanCalculator.PressureThrustTailoff). Sets each thrusting stage's two tail-off
+	 * factors: g, which RK4SimulationStepper.calculatePressureThrust multiplies into the
+	 * stage's burning share, and (round 2, Tier 0 row 202 (a)) the relief's own flight-state
+	 * factor R, which both base-relief paths in BarrowmanCalculator.calculateBaseCD multiply
+	 * into it. With the switch OFF (the default), under Classic, or with no thrusting stage,
+	 * this returns before any arithmetic and the conditions carry no factor at all (both
+	 * read 1.0 everywhere).
 	 * <p>
 	 * Per burning motor copy with a published throat and copy exit (both set by the app only
-	 * for automatic catalogue exits), f comes from {@link NozzleTailoff#fade}; the stage's g
-	 * is the exit-area-weighted mean over its burning motors, sum(copies d_e^2 f) /
-	 * sum(copies d_e^2), so the term is the shipped A_e dP x share x g. A stage with any
-	 * burning motor lacking a throat keeps g = 1 (typed and imported exits: no throat, no
-	 * chamber pressure, no fade). A stage whose every motor returns exactly f = 1 gets no
-	 * entry, so the main burn is bit-identical with the switch on.
+	 * for automatic catalogue exits), f and r come from {@link NozzleTailoff#fade} (r is
+	 * {@link NozzleTailoff#lastRelief}); the stage's g and R are the exit-area-weighted means
+	 * over its burning motors, sum(copies d_e^2 f) / sum(copies d_e^2) and likewise for r, so
+	 * the term is the shipped A_e dP x share x g and the credited exit A_e x share x R. A
+	 * stage with any burning motor lacking a throat keeps g = R = 1 (typed and imported
+	 * exits: no throat, no chamber pressure, no fade). A stage whose every motor returns
+	 * exactly 1 gets no entry, so the main burn is bit-identical with the switch on.
 	 */
 	private static void applyNozzleTailoff(SimulationStatus status, FlightConditions conditions,
 			java.util.Set<Integer> thrusting) {
@@ -206,7 +209,8 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 		NozzleTailoff model = state.model;
 		FlightDataBranch branch = status.getFlightDataBranch();
 		double time = status.getSimulationTime();
-		// [sum copies*d_e^2, sum copies*d_e^2*f, missing throat, any f != 1]
+		// [sum copies*d_e^2, sum copies*d_e^2*f, missing throat, any f != 1,
+		//  sum copies*d_e^2*r, any r != 1]
 		java.util.Map<Integer, double[]> stages = null;
 		for (MotorClusterState m : status.getActiveMotors()) {
 			double thrust = m.getThrust(time);
@@ -224,7 +228,7 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 			}
 			double[] sums = stages.get(stage.getStageNumber());
 			if (sums == null) {
-				sums = new double[4];
+				sums = new double[6];
 				stages.put(stage.getStageNumber(), sums);
 			}
 			if (sums[2] != 0.0) {
@@ -239,38 +243,54 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 			int copies = mount.getComponentLocations().length;
 			double[] constants = state.constants(mount, throat, exit);
 			double f = model.fade(constants, thrust / copies, ambient);
+			double r = model.lastRelief;
 			if (branch != null) {
 				if (model.lastReason == NozzleTailoff.EPS_AT_MOST_ONE) branch.addTailoffCount(5);
 				if (model.lastReason == NozzleTailoff.CLOSING) branch.addTailoffCount(3);
 				if (model.lastReason == NozzleTailoff.FLIGHT_SEPARATED) branch.addTailoffCount(6);
 				if (model.lastClamped) branch.addTailoffCount(2);
 				if (f != 1.0) branch.addTailoffCount(1);
+				if (r != 1.0) branch.addTailoffCount(7);
 			}
 			double w = copies * (exit * exit);
 			sums[0] += w;
 			sums[1] += w * f;
 			if (f != 1.0) sums[3] = 1.0;
+			sums[4] += w * r;
+			if (r != 1.0) sums[5] = 1.0;
 		}
 		if (stages == null) {
 			return;
 		}
 		java.util.Map<Integer, Double> fades = null;
+		java.util.Map<Integer, Double> reliefs = null;
 		for (java.util.Map.Entry<Integer, double[]> entry : stages.entrySet()) {
 			double[] sums = entry.getValue();
 			if (branch != null) {
 				branch.addTailoffCount(0);
 				if (sums[2] != 0.0) branch.addTailoffCount(4);
 			}
-			if (sums[2] != 0.0 || sums[3] == 0.0 || !(sums[0] > 0.0)) {
+			if (sums[2] != 0.0 || !(sums[0] > 0.0)) {
 				continue;
 			}
-			if (fades == null) {
-				fades = new java.util.HashMap<>();
+			if (sums[3] != 0.0) {
+				if (fades == null) {
+					fades = new java.util.HashMap<>();
+				}
+				fades.put(entry.getKey(), sums[1] / sums[0]);
 			}
-			fades.put(entry.getKey(), sums[1] / sums[0]);
+			if (sums[5] != 0.0) {
+				if (reliefs == null) {
+					reliefs = new java.util.HashMap<>();
+				}
+				reliefs.put(entry.getKey(), sums[4] / sums[0]);
+			}
 		}
 		if (fades != null) {
 			conditions.setStageNozzleFades(fades);
+		}
+		if (reliefs != null) {
+			conditions.setStageReliefFades(reliefs);
 		}
 	}
 
@@ -285,7 +305,7 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 
 		private TailoffState(info.openrocket.core.aerodynamics.BarrowmanCalculator.PressureThrustTailoff mode) {
 			this.mode = mode;
-			this.model = new NozzleTailoff(mode.gamma, mode.eta, mode.isCut());
+			this.model = new NozzleTailoff(mode.gamma, mode.eta, mode.isCut(), mode.isReliefUpperBound());
 		}
 
 		static TailoffState of(info.openrocket.core.aerodynamics.BarrowmanCalculator barrowman,
@@ -338,22 +358,54 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 	 * <li><b>Fraction:</b> f = P_c [C_F,total(P_c/P_h) - C_F,total(P_c/P_ref)] / (eps (P_ref - P_h)),
 	 * clamped to [0, 1]. Within 1 Pa of P_ref (a sea-level pad at ignition, where the term
 	 * itself is ~0) P_h is taken as P_ref - 1 Pa so the relief's fade stays finite.</li>
-	 * <li><b>Closing rule (Eric, Tier 0 row 199 "option a", 15 Dec 2026).</b> Below the choke
-	 * point, P_c &lt;= P_star = ((gamma+1)/2)^(gamma/(gamma-1)) max(P_ref, P_h) (1.771 P_ref at
-	 * gamma 1.2), the nozzle is not choked on the stand: the throat is subsonic, the jet
-	 * leaves at ambient pressure, eqs. (32)-(67) (correlations of separated SUPERSONIC flow)
-	 * describe nothing, and the stand inversion has no meaning. Stand and flight thrust are
-	 * then both momentum flux of a subsonic jet and vanish with the flow, so the
-	 * flight-minus-stand increment is of the order of the thrust itself. The rule takes that
-	 * leading order: below the choke thrust F_star = eta P_star A_t C_F,total(P_star / P_ref) the increment
-	 * keeps the ratio to the curve thrust it had at F_star, f(F) = f(F_star) F / F_star. f is continuous
-	 * at F_star and exactly 0 at F = 0, at burnout and at ignition. F_star is fixed by gamma, the
-	 * throat, eps, eta_F and P_ref; nothing is fitted. SP-8039 alone leaves f ~ 0.2 at the
-	 * end of a K480W curve (P_c/P_a ~ 2.5, still choked), and a bare f = 0 floor at the choke
-	 * would leave a step of that size.</li>
-	 * <li><b>eps &lt;= 1 + 1e-9</b> (no diverging section: AeroTech G69N): f = 1.</li>
-	 * <li><b>CUT</b> (the bracket): f = 0 below F_star or whenever the flight is separated at the
-	 * inverted P_c, else 1.</li>
+	 * <li><b>Closing rule (Eric, Tier 0 row 199 "option a", 15 Dec 2026).</b> Below the stand
+	 * choke point, P_c &lt;= P_star = ((gamma+1)/2)^(gamma/(gamma-1)) max(P_ref, P_h) (1.771 P_ref
+	 * at gamma 1.2), the nozzle is not choked ON THE STAND: the curve thrust no longer
+	 * determines a supersonic chamber state through eqs. (32)-(67), so the stand inversion
+	 * has no meaning there. Below the choke thrust F_star = eta P_star A_t C_F,total(P_star / P_ref)
+	 * both factors keep the ratio to the curve thrust they had at F_star: f(F) = f(F_star) F / F_star
+	 * (and r likewise). WHY ZERO: row 199 requires both plots to be continuous at ignition
+	 * and burnout, so both terms must reach zero with the curve; the ramp is the simplest
+	 * form that is continuous at F_star and exactly 0 at F = 0. It is NOT physics of the flight
+	 * nozzle: in flight at altitude the same chamber is still choked (at 25 kPa the
+	 * chamber-to-ambient ratio at F_star is about 7) and would still give some thrust above
+	 * the stand's (about 10 to 28 N on a K550W, K250W, K480W or M1500G) when the stand curve
+	 * reads zero, so the ramp under-credits that tail (Fable verification, 15 Dec 2026: about
+	 * 3 to 4 N s on BALLS-25's K250W). F_star is fixed by gamma, the throat, eps, eta_F and
+	 * P_ref; nothing is fitted. SP-8039 alone leaves f ~ 0.2 at the end of a K480W curve,
+	 * and a bare f = 0 floor at the choke would leave a step of that size.</li>
+	 * <li><b>Base relief, its own flight-state factor r (round 2; Eric, Tier 0 row 202 (a),
+	 * 15 Dec 2026: "give the relief its own flight-state factor").</b> The relief credits the
+	 * exit area the jet occupies; the curve's stand history does not enter it. r = 1 while
+	 * the FLIGHT nozzle flows full at the inverted P_c and the flight ambient (including a
+	 * motor separated on the sea-level stand but full at altitude). Once the flight nozzle
+	 * separates, r = eps_i / eps, the share of the exit plane inside the separated jet:
+	 * SP-8039 Fig. 15 (p. 33, PDF 41) draws the jet leaving the wall at the separation point
+	 * eps_i behind an oblique shock and continuing as a core no wider than the wall section
+	 * there, with separated, reverse flow and then a "region of negligible velocity" at
+	 * about ambient pressure between it and the wall out to the exit; eps_i is where the
+	 * isentropic wall pressure equals P_i of eq. (32) (p. 34, PDF 42; section 3.1.3.2.3,
+	 * pp. 69-70, PDF 77-78: "the expansion ratio eps_i should then be determined from
+	 * one-dimensional, isentropic, inviscid flow relationships"). In flight that annulus
+	 * opens onto the base region, so it is charged as base. r is continuous at the flight
+	 * onset (eps_i = eps there). Below F_star the same ramp: r(F) = r(F_star) F / F_star. The
+	 * flight ambient is the free-stream static pressure, as for the thrust half; in
+	 * supersonic flight the nozzle exhausts into the lower-pressure base region (Fable), which
+	 * would keep it full longer, but SP-8039 is a static-test correlation and no source in
+	 * the library gives a jet-on base pressure for this use, so static is kept and stated.
+	 * The R95 arm credits the jet out to eps_0.95 (eq. 66a/66b), an upper bound.</li>
+	 * <li><b>eta_F in the increment (round 2, decided, not changed).</b> f is the ratio of the
+	 * flight-minus-stand increment to the full-flow increment A_e (P_ref - P_h), both from the
+	 * same C_F model at the same P_c. If eta_F multiplies the whole thrust (the model the stand
+	 * inversion uses), it multiplies numerator and denominator and cancels; the shipped term
+	 * carries no eta, and f = 1 exactly under full flow keeps the main burn bit-identical.
+	 * Applying eta_F to the separation benefit only (Fable's form, f' = 1 - eta_F (1 - f))
+	 * would remove eta_F times as much (about 4 % less at 0.96); it mixes an eta-free
+	 * full-flow increment with an eta-scaled benefit, which neither the lumped nor a
+	 * momentum-only efficiency model gives, so it is reported as a size, not built.</li>
+	 * <li><b>eps &lt;= 1 + 1e-9</b> (no diverging section: AeroTech G69N): f = r = 1.</li>
+	 * <li><b>CUT</b> (the bracket): f = r = 0 below F_star or whenever the flight is separated at
+	 * the inverted P_c, else 1.</li>
 	 * </ol>
 	 * Mach from area ratio: Newton with a fixed 40 iterations from the large-Mach asymptote
 	 * (eps is increasing and convex for M &gt; 1, so the iterates fall monotonically onto the
@@ -381,6 +433,7 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 
 		private final double eta;
 		private final boolean cut;
+		private final boolean reliefUpperBound;
 		private final double b;
 		private final double a;
 		private final double k;
@@ -396,10 +449,21 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 		public boolean lastClamped;
 		/** The last stand-inverted chamber pressure (Pa); NaN in the closing ramp and for eps &lt;= 1. */
 		public double lastChamberPressure = Double.NaN;
+		/**
+		 * Round 2: the base relief's own flight-state factor r in [0, 1] from the last
+		 * {@link #fade} (1 while the flight nozzle flows full; eps_i/eps once it separates; the
+		 * closing ramp below F_star; f itself for CUT).
+		 */
+		public double lastRelief = 1.0;
 
 		public NozzleTailoff(double gamma, double eta, boolean cut) {
+			this(gamma, eta, cut, false);
+		}
+
+		public NozzleTailoff(double gamma, double eta, boolean cut, boolean reliefUpperBound) {
 			this.eta = eta;
 			this.cut = cut;
+			this.reliefUpperBound = reliefUpperBound;
 			this.b = (gamma - 1.0) / 2.0;
 			this.a = 2.0 / (gamma + 1.0);
 			this.k = (gamma + 1.0) / (2.0 * (gamma - 1.0));
@@ -469,6 +533,33 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 			return c[Q] * Math.pow(2.0 / (3.0 * c[Q]), 1.0 / 1.2);
 		}
 
+		/**
+		 * Round 2: the share of the exit plane the jet fills at x = P_c / P_a (flight ambient):
+		 * 1 at full flow (eq. 32 not met), else eps_i / eps, eps_i the isentropic area ratio at
+		 * P_i (SP-8039 Fig. 15, eq. 32, section 3.1.3.2.3); 1/eps if P_i lies above the
+		 * throat pressure. The R95 arm uses eps_0.95 / eps (eqs. 66a/66b), capped at 1.
+		 */
+		public double filledShare(double[] c, double x) {
+			double piOverPa = (2.0 / 3.0) * Math.pow(1.0 / x, 0.2);
+			double eps = c[EPS];
+			if (!(c[Q] * x < piOverPa)) {
+				return 1.0;
+			}
+			double qi = piOverPa / x;
+			double ei;
+			if (qi >= throatPressureRatio) {
+				ei = 1.0;
+			} else {
+				double mi = Math.sqrt((Math.pow(qi, -gm1g) - 1.0) * 2.0 / (2.0 * b));
+				ei = areaRatio(mi);
+			}
+			if (reliefUpperBound) {
+				double d = ei <= eps / 1.604 + 0.377 ? (ei - 1.0) / 2.4 : (eps - ei) / 1.45;
+				ei = Math.min(eps, ei + d);
+			}
+			return ei / eps;
+		}
+
 		/** Eq. (22) at full flow, or eqs. (66)-(67) when separated; x = P_c / P_a. */
 		public double thrustCoefficient(double[] c, double x) {
 			double piOverPa = (2.0 / 3.0) * Math.pow(1.0 / x, 0.2);
@@ -533,6 +624,7 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 		public double fade(double[] c, double thrust, double ambient) {
 			lastClamped = false;
 			lastChamberPressure = Double.NaN;
+			lastRelief = 1.0;
 			if (!(c[EPS] > 1.0 + 1e-9)) {
 				lastReason = EPS_AT_MOST_ONE;
 				return 1.0;
@@ -550,15 +642,23 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 					return 1.0;
 				}
 				lastReason = FLIGHT_SEPARATED;
-				return cut ? 0.0 : clamp(fraction(c, full, ambient));
+				if (cut) {
+					lastRelief = 0.0;
+					return 0.0;
+				}
+				lastRelief = filledShare(c, full / ambient);
+				return clamp(fraction(c, full, ambient));
 			}
 			double chokeThrust = standThrust(c, chokePressure);
 			if (thrust <= chokeThrust) {
 				lastReason = CLOSING;
 				if (cut) {
+					lastRelief = 0.0;
 					return 0.0;
 				}
-				return clamp(fraction(c, chokePressure, ambient)) * (thrust / chokeThrust);
+				double ramp = thrust / chokeThrust;
+				lastRelief = filledShare(c, chokePressure / ambient) * ramp;
+				return clamp(fraction(c, chokePressure, ambient)) * ramp;
 			}
 			double lo = chokePressure;
 			double hi = Math.max(full, chokePressure);
@@ -577,8 +677,13 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 			lastChamberPressure = chamber;
 			lastReason = STAND_SEPARATED;
 			if (cut) {
-				return separated(c, chamber / ambient) ? 0.0 : 1.0;
+				double hard = separated(c, chamber / ambient) ? 0.0 : 1.0;
+				lastRelief = hard;
+				return hard;
 			}
+			// Stand separated: f carries the stand's separation benefit; r reads the flight state
+			// only (1 while the flight nozzle flows full at this P_c).
+			lastRelief = filledShare(c, chamber / ambient);
 			return clamp(fraction(c, chamber, ambient));
 		}
 	}

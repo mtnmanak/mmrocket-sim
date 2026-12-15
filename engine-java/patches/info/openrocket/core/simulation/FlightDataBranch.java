@@ -66,7 +66,7 @@ public class FlightDataBranch extends DataBranch<FlightDataType> {
 	// separated branch starts at zero.
 	private final long[] tailoffCounts = new long[TAILOFF_COUNT_NAMES.length];
 	public static final String[] TAILOFF_COUNT_NAMES = { "stageEvaluations", "faded", "clampHits",
-			"closingRamp", "missingThroatStages", "epsAtMostOne", "flightSeparatedOnly" };
+			"closingRamp", "missingThroatStages", "epsAtMostOne", "flightSeparatedOnly", "reliefFaded" };
 
 	void addTailoffCount(int index) {
 		tailoffCounts[index]++;

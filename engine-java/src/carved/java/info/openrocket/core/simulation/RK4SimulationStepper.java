@@ -525,9 +525,10 @@ public class RK4SimulationStepper extends AbstractSimulationStepper {
 	 * is the point. The term and the base relief therefore switch on and off in one
 	 * step at ignition and burnout. Round 2 row 25 (C25) adds a RESEARCH switch,
 	 * BarrowmanCalculator.PressureThrustTailoff, default OFF: the NASA SP-8039 fade of
-	 * both nozzle terms by the stage factor g of AbstractSimulationStepper.NozzleTailoff,
-	 * reaching 0 with the curve thrust; it acts only on stages whose motors carry a
-	 * published throat (automatic catalogue exits).</li>
+	 * this term by the stage factor g of AbstractSimulationStepper.NozzleTailoff (and,
+	 * since round 2, of the base relief by its own flight-state factor), both reaching 0
+	 * with the curve thrust; it acts only on stages whose motors carry a published throat
+	 * (automatic catalogue exits).</li>
 	 * </ul>
 	 *
 	 * @param status          the current simulation status

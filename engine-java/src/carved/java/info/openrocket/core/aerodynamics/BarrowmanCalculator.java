@@ -237,13 +237,21 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	 * the NASA SP-8039 tail-off fade of the nozzle terms (pressure thrust and base relief).
 	 * OFF (the default) is the shipped binary gate, bit-identical. SP8039 is the candidate
 	 * at gamma 1.20 and eta_F 0.96; the _G118/_G125/_E092/_E098 values are its gamma and
-	 * eta_F sensitivity arms; CUT is the sourced-onset hard cut (the bracket, not a
-	 * candidate). Read by AbstractSimulationStepper.applyThrustState from the outer
-	 * calculator; Classic never takes it (the same model gate as both nozzle terms).
+	 * eta_F sensitivity arms; SP8039_R95 is the relief-share upper bound (the jet credited
+	 * out to the 0.95-ambient point, eps_0.95/eps, instead of the separation point,
+	 * eps_i/eps; the thrust half is SP8039's); CUT is the sourced-onset hard cut (the
+	 * bracket, not a candidate). Read by AbstractSimulationStepper.applyThrustState from
+	 * the outer calculator; Classic never takes it (the same model gate as both nozzle terms).
+	 * <p>
+	 * Round 2 of the lane (Eric, Tier 0 row 202 (a), 15 Dec 2026: "give the relief its own
+	 * flight-state factor"): the pressure-thrust term takes the stage factor g (flight minus
+	 * stand), the base relief its own factor from the FLIGHT state only (whole while the
+	 * flight nozzle flows full; the jet-filled share of the exit once it separates; the same
+	 * linear ramp to zero below the stand choke thrust). See AbstractSimulationStepper.NozzleTailoff.
 	 */
 	public enum PressureThrustTailoff {
 		OFF(0, 0), SP8039(1.20, 0.96), SP8039_G118(1.18, 0.96), SP8039_G125(1.25, 0.96),
-		SP8039_E092(1.20, 0.92), SP8039_E098(1.20, 0.98), CUT(1.20, 0.96);
+		SP8039_E092(1.20, 0.92), SP8039_E098(1.20, 0.98), SP8039_R95(1.20, 0.96), CUT(1.20, 0.96);
 
 		public final double gamma;
 		public final double eta;
@@ -255,6 +263,11 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 
 		public boolean isCut() {
 			return this == CUT;
+		}
+
+		/** The relief-share upper-bound arm: the jet credited out to eps_0.95, not eps_i. */
+		public boolean isReliefUpperBound() {
+			return this == SP8039_R95;
 		}
 	}
 
@@ -1846,10 +1859,10 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 					double exposedArea = area;
 					if (podCredits == null) podCredits = new HashMap<>();
 					if (!podCredits.containsKey(stage)) {
-						// C25: the tail-off fade scales the credited area with the burning share;
-						// exactly 1.0 (no arithmetic) with the switch off.
+						// C25: the relief's own flight-state factor scales the credited area with the
+						// burning share; exactly 1.0 (no arithmetic) with the switch off.
 						double podShare = conditions.getStageBurningShare(stage.getStageNumber());
-						double podFade = conditions.getStageNozzleFade(stage.getStageNumber());
+						double podFade = conditions.getStageReliefFade(stage.getStageNumber());
 						if (podFade != 1.0) podShare *= podFade;
 						podCredits.put(stage, podsOnlyNozzleCredits(configuration, stage, imap,
 								podShare, inlinePodBaseIndex));
@@ -1860,7 +1873,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 					} else if (isStageAftBase(s, stage, inlinePodBaseIndex)) {
 						double nozzleArea = Math.PI * pow2(nozzleDia / 2.0);
 						double share = conditions.getStageBurningShare(stage.getStageNumber());
-						double fade = conditions.getStageNozzleFade(stage.getStageNumber());
+						double fade = conditions.getStageReliefFade(stage.getStageNumber());
 						if (fade != 1.0) share *= fade;
 						if (share != 1.0) nozzleArea *= share;
 						area = Math.max(0.0, area - nozzleArea);

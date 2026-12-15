@@ -1,13 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  OrkRocket, probePressureThrustTailoff, type FlightResult, type MotorSpec, type PressureThrustTailoff, type RocketTree,
+  OrkRocket, probePressureThrustTailoff, type ComponentNode, type FlightResult, type MotorSpec, type PressureThrustTailoff,
+  type RocketTree,
 } from './orkEngine.js';
 
 /**
  * Round 2 row 25 (lane C25): the NASA SP-8039 tail-off fade of BOTH nozzle terms, behind the
  * research switch `pressureThrustTailoff` (default 'off', the shipped term). See
- * engine-java/patches/LEDGER.md (C25) and AbstractSimulationStepper.NozzleTailoff.
+ * engine-java/patches/LEDGER.md (C25) and AbstractSimulationStepper.NozzleTailoff. Since the lane's
+ * round 2 (Eric, Tier 0 row 202 (a)) the pressure-thrust term takes f (flight minus stand) and the base
+ * relief its OWN flight-state factor r (1 while the flight nozzle flows full; eps_i/eps once it separates;
+ * the same closing ramp below F*): the 'C25 round 2' blocks below.
  *
  * E1-E3 are EQUATION REPRODUCTIONS (a transcription check, not physics): the kernel's own
  * arithmetic, reached through the bridge probe, against an independent JavaScript reference
@@ -256,8 +260,8 @@ describe('C25 flights: switch identity and continuity at ignition and burnout', 
     for (const x of fullFlow) expect(x.g).toBeCloseTo(1, 9);
 
     // Drag at burnout: the base-relief step, against the pre-burnout trend (the rocket is slowing, so a raw sample
-    // difference is negative even off). It is faded with the same g, which at the last powered sample is at most
-    // curve/F* (the closing ramp): off shows the whole relief, sp8039 at most that fraction of it.
+    // difference is negative even off). It is faded by the relief's own factor, which at the last powered sample is
+    // r(F*) curve/F* <= curve/F* (the closing ramp): off shows the whole relief, sp8039 at most that fraction of it.
     const jump = (r: FlightResult) => {
       const { time, drag } = r.series;
       const i = time.findIndex(t => t >= 2.7);
@@ -292,4 +296,272 @@ describe('C25 flights: switch identity and continuity at ignition and burnout', 
     expect(rocket.simulate(opts)).toStrictEqual(perFlight);
     expect(() => rocket.setPressureThrustTailoff('nope' as PressureThrustTailoff)).toThrow();
   }, 60000);
+});
+
+/**
+ * C25 round 2 reference for the relief's own flight-state factor, in the reader's forms (nothing from the kernel):
+ * 1 at full flow (eq. 32 not met at P_c / P_h); else eps_i / eps, eps_i the isentropic area ratio where the wall
+ * pressure equals P_i = (2/3) P_h (P_h / P_c)^0.2 (SP-8039 eq. 32, Fig. 15, section 3.1.3.2.3); the upper-bound arm
+ * uses eps_0.95 = eps_i + d (eqs. 66a/66b), capped at eps.
+ */
+function filledRef(g: number, ee: number, pc: number, ph: number, upper = false): number {
+  const eps = (M: number) => (1 / M) * Math.pow((2 / (g + 1)) * (1 + (g - 1) / 2 * M * M), (g + 1) / (2 * (g - 1)));
+  let lo = 1.0001, hi = 20;
+  for (let i = 0; i < 200; i++) { const m = 0.5 * (lo + hi); if (eps(m) < ee) lo = m; else hi = m; }
+  const Me = 0.5 * (lo + hi);
+  const q = Math.pow(1 + (g - 1) / 2 * Me * Me, -g / (g - 1));
+  const x = pc / ph, pi = (2 / 3) * Math.pow(1 / x, 0.2);
+  if (q * x >= pi) return 1;
+  const qi = pi / x, qStar = Math.pow(1 + (g - 1) / 2, -g / (g - 1));
+  let ei = qi >= qStar ? 1 : eps(Math.sqrt((Math.pow(qi, -(g - 1) / g) - 1) * 2 / (g - 1)));
+  if (upper) ei = Math.min(ee, ei + (ei <= ee / 1.604 + 0.377 ? (ei - 1) / 2.4 : (ee - ei) / 1.45));
+  return ei / ee;
+}
+
+const k480Probe = (tailoff: Exclude<PressureThrustTailoff, 'off'>, F: number, ph: number) =>
+  probePressureThrustTailoff(tailoff, k480.throatDiameterM!, k480.exitDiameterM!, F, ph);
+const K480_EE = (k480.exitDiameterM! / k480.throatDiameterM!) ** 2;
+const K480_AT = Math.PI * (k480.throatDiameterM! / 2) ** 2;
+/** Stand thrust of the K480W nozzle at chamber pressure pc (the reader's forms, gamma 1.2, eta 0.96). */
+const k480Stand = (pc: number) => 0.96 * pc * K480_AT * reference(1.2).cfTotal(K480_EE, pc / P_REF).cf;
+
+describe('C25 round 2: the base relief has its own flight-state factor (probe)', () => {
+  const q = reference(1.2).cfVac(K480_EE).q;
+
+  it('stand separated but flight full: the thrust half fades, the relief stays whole (exactly 1)', () => {
+    // P_e/P_ref 0.30 on the stand (below the 0.400 onset), P_e/P_h 0.61 at 50 kPa (above it): full in flight.
+    const pc = 0.3 * P_REF / q;
+    const probe = k480Probe('sp8039', k480Stand(pc), 50000);
+    expect(probe.reason).toBe(2);
+    expect(probe.fade).toBeLessThan(0.95);
+    expect(probe.relief).toBe(1);
+  });
+
+  it('flight separated: the relief is the jet-filled share eps_i/eps of the exit', () => {
+    for (const [pe, ph] of [[0.2, 79495], [0.12, 54020], [0.3, 89875]] as const) {
+      const pc = pe * P_REF / q;
+      const probe = k480Probe('sp8039', k480Stand(pc), ph);
+      const r = filledRef(1.2, K480_EE, pc, ph);
+      expect(r).toBeLessThan(1);
+      expect(Math.abs(probe.relief - r), `P_e/P_ref ${pe}, P_h ${ph}`).toBeLessThan(1e-9);
+      // r is not the pressure-thrust fraction (the round-1 relief): it reads the flight only.
+      expect(Math.abs(probe.relief - probe.fade)).toBeGreaterThan(0.02);
+      const upper = k480Probe('sp8039-r95', k480Stand(pc), ph);
+      expect(Math.abs(upper.relief - filledRef(1.2, K480_EE, pc, ph, true))).toBeLessThan(1e-9);
+      expect(upper.relief).toBeGreaterThan(probe.relief);
+      expect(upper.fade).toBe(probe.fade); // the R95 arm changes the relief only
+    }
+  });
+
+  it('continuous at the flight separation onset (eps_i reaches eps)', () => {
+    const ph = 79495;
+    const onsetPc = Math.pow(2 / (3 * q), 1 / 1.2) * ph; // q x = (2/3) x^-0.2 at x = P_c/P_h
+    const below = k480Probe('sp8039', k480Stand(onsetPc * (1 - 1e-7)), ph);
+    const above = k480Probe('sp8039', k480Stand(onsetPc * (1 + 1e-7)), ph);
+    expect(above.relief).toBe(1);
+    expect(below.relief).toBeLessThan(1);
+    expect(1 - below.relief).toBeLessThan(1e-4);
+  });
+
+  it('below the stand choke thrust F*: the same linear ramp to zero as the thrust half, continuous at F*', () => {
+    const choke = Math.pow(2.2 / 2, 1.2 / 0.2);
+    const fStar = k480Stand(choke * P_REF);
+    for (const ph of [89875, 54020, 23463]) {
+      const atStar = k480Probe('sp8039', fStar * (1 - 1e-9), ph), justAbove = k480Probe('sp8039', fStar * (1 + 1e-9), ph);
+      expect(atStar.reason).toBe(3);
+      expect(Math.abs(atStar.relief - justAbove.relief)).toBeLessThan(1e-6);
+      expect(Math.abs(atStar.relief - filledRef(1.2, K480_EE, choke * P_REF, ph))).toBeLessThan(1e-6);
+      for (const s of [0.5, 0.1, 0.01, 1e-6]) {
+        expect(k480Probe('sp8039', fStar * s, ph).relief / atStar.relief).toBeCloseTo(s, 6);
+      }
+    }
+    expect(k480Probe('sp8039', 1e-12, 54020).relief).toBeLessThan(1e-12);
+  });
+
+  it('a pad above 101,325 Pa: the choke point is taken at the higher ambient, and a stand-full flight can separate', () => {
+    const ph = 104000, choke = Math.pow(2.2 / 2, 1.2 / 0.2);
+    const fStarRef = k480Stand(choke * P_REF), fStarAmb = k480Stand(choke * ph);
+    expect(fStarAmb).toBeGreaterThan(fStarRef * 1.01);
+    // Between the two choke thrusts: the closing ramp (the choke at max(P_ref, P_h)), not an inversion.
+    const mid = k480Probe('sp8039', 0.5 * (fStarRef + fStarAmb), ph);
+    expect(mid.reason).toBe(3);
+    expect(mid.chamberPressure).toBeNull();
+    // Stand full (P_e/P_ref 0.405, just above the 0.400 onset) but separated at 104 kPa: the flight-only branch.
+    const pc = 0.405 * P_REF / q;
+    const probe = k480Probe('sp8039', k480Stand(pc), ph);
+    expect(probe.reason).toBe(1);
+    expect(Math.abs(probe.relief - filledRef(1.2, K480_EE, pc, ph))).toBeLessThan(1e-9);
+    expect(probe.relief).toBeLessThan(1);
+    expect(Math.abs(probe.fade - reference(1.2).fraction(K480_EE, pc, ph))).toBeLessThan(0.0005);
+  });
+
+  it('cut: the relief is the hard bracket, equal to f', () => {
+    for (const F of [100, 230, 480, 8]) {
+      const probe = k480Probe('cut', F, 79495);
+      expect(probe.relief).toBe(probe.fade);
+    }
+  });
+});
+
+describe('C25 round 2: both relief paths read the relief factor (drag-sweep hook)', () => {
+  const sweep = (tree: RocketTree, fade?: number) => {
+    const r = OrkRocket.buildTree(tree);
+    r.setRogersModifiedBarrowman(true);
+    const s = r.dragSweep({ machMin: 0.3, machMax: 0.9, machStep: 0.3, ...(fade === undefined ? {} : { nozzleReliefFade: fade }) });
+    return s.powerOff.base.map((off, i) => ({ off, on: s.powerOn.base[i]! }));
+  };
+
+  it('aft base: the credited exit scales with the factor; 1 is the shipped relief exactly', () => {
+    const tree = rocketTree(true);
+    const full = sweep(tree);
+    expect(sweep(tree, 1)).toStrictEqual(full);
+    for (const fade of [0.6, 0.25, 0]) {
+      const faded = sweep(tree, fade);
+      faded.forEach((x, i) => {
+        expect(x.off).toBe(full[i]!.off);
+        expect(x.off - x.on).toBeCloseTo(fade * (full[i]!.off - full[i]!.on), 12);
+      });
+    }
+    expect(full.every(x => x.off - x.on > 1e-3)).toBe(true);
+  });
+
+  it('pods-only budget: the credited exit scales with the factor', () => {
+    const PR = 0.03;
+    const podsOnly: RocketTree = { name: 'Pods only', components: [{
+      type: 'stage', nozzleExitDiameter: 0.02, children: [
+        { type: 'nosecone', length: 0.15, aftRadius: PR, thickness: 0.001 },
+        { type: 'bodytube', length: 0.6, outerRadius: PR, thickness: 0.001, children: [
+          { type: 'trapezoidfinset', finCount: 3, rootChord: 0.12, tipChord: 0.06, sweep: 0.05, height: 0.06, thickness: 0.003 },
+          { type: 'podset', id: 'pods', instanceCount: 2, radiusMethod: 'relative', radiusOffset: 0,
+            position: { method: 'bottom', offset: 0 }, children: [
+              { type: 'nosecone', length: 0.06, aftRadius: 0.012, thickness: 0.001 },
+              { type: 'bodytube', length: 0.2, outerRadius: 0.012, thickness: 0.001, children: [
+                { type: 'innertube', id: 'pod-mount', motorMount: true, length: 0.1, outerRadius: 0.008, thickness: 0.001 },
+              ] },
+            ] },
+        ] },
+        { type: 'transition', length: 0.1, foreRadius: PR, aftRadius: 0, thickness: 0.001, shape: 'conical' },
+      ],
+    }] };
+    const full = sweep(podsOnly);
+    expect(full.every(x => x.off - x.on > 1e-4)).toBe(true);
+    for (const fade of [0.5, 0.1]) {
+      sweep(podsOnly, fade).forEach((x, i) => expect(x.off - x.on).toBeCloseTo(fade * (full[i]!.off - full[i]!.on), 12));
+    }
+  });
+});
+
+/** A curve that dwells in each regime of the K480W nozzle near 1.5-2 km: full, stand-only separated, flight separated. */
+const RELIEF_MOTOR: MotorSpec = {
+  designation: 'RELIEF',
+  diameter: 0.054,
+  length: 0.4,
+  times: [0, 0.05, 0.15, 1.2, 1.35, 1.9, 2.3, 2.6, 2.7],
+  thrusts: [0, 30, 450, 450, 235, 195, 60, 6, 0],
+  masses: [1.6, 1.599, 1.59, 1.2, 1.17, 1.07, 1.0, 0.9, 0.9],
+  cgX: 0.2,
+  ejectionDelay: 30,
+};
+
+const curveOf = (m: MotorSpec) => (t: number) => {
+  const { times, thrusts } = m;
+  if (t <= 0 || t >= times.at(-1)!) return 0;
+  for (let i = 1; i < times.length; i++) {
+    if (t <= times[i]!) {
+      const u = (t - times[i - 1]!) / (times[i]! - times[i - 1]!);
+      return thrusts[i - 1]! * (1 - u) + thrusts[i]! * u;
+    }
+  }
+  return 0;
+};
+
+/**
+ * Per powered sample of a flight: the realized pressure-thrust factor g (thrust minus the summed curve, over the
+ * shipped A_e (P_ref - P)) and the realized relief factor R from the base-drag coefficient against a drag sweep at the
+ * sample's Mach ((Cdb_off - Cdb) / (Cdb_off - Cdb_on), both at that Mach). Only samples with a usable shipped term.
+ */
+function realized(rocket: OrkRocket, r: FlightResult, curveTotal: (t: number) => number, stageExit: number) {
+  const ae = Math.PI * (stageExit / 2) ** 2;
+  const out: Array<{ t: number; i: number; g: number; R: number; P: number }> = [];
+  r.series.time.forEach((t, i) => {
+    const curve = curveTotal(t);
+    if (!(curve > 0)) return;
+    const P = r.series['P']![i] as number;
+    const mach = r.series.mach[i]!;
+    const s = rocket.dragSweep({ machMin: mach, machMax: mach, machStep: 1 });
+    const off = s.powerOff.base[0]!, on = s.powerOn.base[0]!;
+    out.push({ t, i, P, g: (r.series.thrust[i]! - curve) / (ae * (P_REF - P)),
+      R: (off - (r.series['Cdb']![i] as number)) / (off - on) });
+  });
+  return out;
+}
+
+describe('C25 round 2 flights: the relief factor and the cluster weighting reach the kernel', () => {
+  it('single mount: g and R follow the probe sample by sample through every regime', () => {
+    const rocket = OrkRocket.buildTree(rocketTree(true));
+    rocket.setMotorById('mount', RELIEF_MOTOR);
+    rocket.setRogersModifiedBarrowman(true);
+    const on = rocket.simulate({ launchRodLength: 1.5, series: 'full', launchAltitude: 1500, maxTime: 3.2,
+      pressureThrustTailoff: 'sp8039' });
+    const curve = curveOf(RELIEF_MOTOR);
+    const rows = realized(rocket, on, curve, k480.exitDiameterM!);
+    let standOnly = 0, flightSep = 0, closing = 0;
+    for (const x of rows) {
+      const p = k480Probe('sp8039', curve(x.t), x.P);
+      expect(Math.abs(x.g - p.fade), `g at t ${x.t}`).toBeLessThan(1e-6);
+      expect(Math.abs(x.R - p.relief), `R at t ${x.t}`).toBeLessThan(1e-6);
+      if (p.reason === 2 && p.fade < 0.99 && p.relief === 1) standOnly++;
+      if (p.reason === 2 && p.relief < 0.99) flightSep++;
+      if (p.reason === 3) closing++;
+    }
+    expect(standOnly).toBeGreaterThan(5);
+    expect(flightSep).toBeGreaterThan(5);
+    expect(closing).toBeGreaterThan(0);
+    expect(on.summary.pressureThrustTailoff!.reliefFaded).toBeGreaterThan(0);
+    expect(on.summary.pressureThrustTailoff!.reliefFaded).toBeLessThan(on.summary.pressureThrustTailoff!.faded);
+  }, 120000);
+
+  it('a cluster (core + two pod copies, different nozzles): both factors are the copies x d_e^2 weighted means', () => {
+    const pod = nozzleRows.find(m => m.exitDiameterM! >= 0.018 && m.exitDiameterM! <= 0.026
+      && (m.exitDiameterM! / m.throatDiameterM!) ** 2 > 3 && (m.exitDiameterM! / m.throatDiameterM!) ** 2 < 8)!;
+    expect(pod).toBeTruthy();
+    const tree = rocketTree(true);
+    const body = tree.components[0]!.children![1]!;
+    // Larger fins and light pod motors keep the clustered rocket stable through the tail (no tumble abort).
+    body.children![0] = { type: 'trapezoidfinset', finCount: 4, rootChord: 0.3, tipChord: 0.15, sweep: 0.12, height: 0.2, thickness: 0.004 };
+    body.children!.push({ type: 'podset', id: 'pods', instanceCount: 2, radiusMethod: 'relative', radiusOffset: 0,
+      position: { method: 'bottom', offset: 0 }, children: [
+        { type: 'nosecone', length: 0.08, aftRadius: 0.02, thickness: 0.002 },
+        { type: 'bodytube', length: 0.45, outerRadius: 0.02, thickness: 0.001, density: 1200, children: [
+          { type: 'innertube', id: 'pod-mount', motorMount: true, length: 0.4, outerRadius: 0.0285, thickness: 0.001,
+            position: { method: 'bottom', offset: 0 },
+            nozzleThroatDiameter: pod.throatDiameterM!, nozzleCopyExitDiameter: pod.exitDiameterM! },
+        ] },
+      ] } as ComponentNode);
+    const rocket = OrkRocket.buildTree(tree);
+    rocket.setMotorById('mount', RELIEF_MOTOR);
+    rocket.setMotorById('pod-mount', { ...RELIEF_MOTOR, designation: 'RELIEF-POD', masses: RELIEF_MOTOR.masses.map(m => m / 4) });
+    rocket.setRogersModifiedBarrowman(true);
+    const on = rocket.simulate({ launchRodLength: 1.5, series: 'full', launchAltitude: 1500, maxTime: 3.2,
+      pressureThrustTailoff: 'sp8039' });
+    const curve = curveOf(RELIEF_MOTOR);
+    const rows = realized(rocket, on, t => 3 * curve(t), k480.exitDiameterM!);
+    expect(on.events.some(e => e.type === 'SIM_ABORT')).toBe(false);
+    const wc = 1 * k480.exitDiameterM! ** 2, wp = 2 * pod.exitDiameterM! ** 2;
+    let differs = 0, reliefDiffers = 0;
+    for (const x of rows) {
+      const c = k480Probe('sp8039', curve(x.t), x.P);
+      const p = probePressureThrustTailoff('sp8039', pod.throatDiameterM!, pod.exitDiameterM!, curve(x.t), x.P);
+      const g = (wc * c.fade + wp * p.fade) / (wc + wp), R = (wc * c.relief + wp * p.relief) / (wc + wp);
+      expect(Math.abs(x.g - g), `g at t ${x.t}`).toBeLessThan(1e-6);
+      expect(Math.abs(x.R - R), `R at t ${x.t}`).toBeLessThan(1e-6);
+      // Samples where copies alone, or exits alone, would weight differently by more than the tolerance.
+      const gCopies = (c.fade + 2 * p.fade) / 3, gExits = (k480.exitDiameterM! ** 2 * c.fade + pod.exitDiameterM! ** 2 * p.fade)
+        / (k480.exitDiameterM! ** 2 + pod.exitDiameterM! ** 2);
+      if (Math.abs(gCopies - g) > 1e-4 && Math.abs(gExits - g) > 1e-4) differs++;
+      if (Math.abs((c.relief + 2 * p.relief) / 3 - R) > 1e-4) reliefDiffers++;
+    }
+    expect(differs).toBeGreaterThan(5);
+    expect(reliefDiffers).toBeGreaterThan(5);
+  }, 120000);
 });

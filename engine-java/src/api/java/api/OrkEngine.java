@@ -647,7 +647,8 @@ public final class OrkEngine {
     }
 
     /** Round 2 row 25 (C25) research switch: "off" (the default, shipped term) | "sp8039" |
-     * "sp8039-g118" | "sp8039-g125" | "sp8039-e092" | "sp8039-e098" | "cut" (the bracket). */
+     * "sp8039-g118" | "sp8039-g125" | "sp8039-e092" | "sp8039-e098" | "sp8039-r95" (relief upper
+     * bound) | "cut" (the bracket). */
     @JSExport
     public static void setPressureThrustTailoff(int rocketHandle, String tailoff) {
         ((RocketCtx) get(rocketHandle)).pressureThrustTailoff = parsePressureThrustTailoff(tailoff);
@@ -660,6 +661,7 @@ public final class OrkEngine {
         if ("sp8039-g125".equals(tailoff)) return PressureThrustTailoff.SP8039_G125;
         if ("sp8039-e092".equals(tailoff)) return PressureThrustTailoff.SP8039_E092;
         if ("sp8039-e098".equals(tailoff)) return PressureThrustTailoff.SP8039_E098;
+        if ("sp8039-r95".equals(tailoff)) return PressureThrustTailoff.SP8039_R95;
         if ("cut".equals(tailoff)) return PressureThrustTailoff.CUT;
         throw new IllegalArgumentException("Unknown pressureThrustTailoff: " + tailoff);
     }
@@ -667,7 +669,7 @@ public final class OrkEngine {
     /**
      * C25 equation probe for the engine tests (E1-E3): the kernel's own SP-8039 arithmetic for
      * one motor copy, no flight. Returns JSON {eps, onsetExitToAmbient, chokeRatio, fade,
-     * reason, clamped, chamberPressure, thrustCoefficientStand}.
+     * relief, reason, clamped, chamberPressure}.
      */
     @JSExport
     public static String probePressureThrustTailoff(String tailoff, double throatDiameter,
@@ -678,7 +680,7 @@ public final class OrkEngine {
         }
         info.openrocket.core.simulation.AbstractSimulationStepper.NozzleTailoff model =
                 new info.openrocket.core.simulation.AbstractSimulationStepper.NozzleTailoff(
-                        mode.gamma, mode.eta, mode.isCut());
+                        mode.gamma, mode.eta, mode.isCut(), mode.isReliefUpperBound());
         double[] c = model.mountConstants(throatDiameter, exitDiameter);
         double f = model.fade(c, copyThrust, ambientPressure);
         StringBuilder sb = new StringBuilder("{");
@@ -686,6 +688,7 @@ public final class OrkEngine {
         num(sb, "onsetExitToAmbient", c[2] > 1.0 + 1e-9 ? model.onsetExitToAmbient(c) : Double.NaN).append(',');
         num(sb, "chokeRatio", model.chokeRatio()).append(',');
         num(sb, "fade", f).append(',');
+        num(sb, "relief", model.lastRelief).append(',');
         num(sb, "reason", model.lastReason).append(',');
         sb.append("\"clamped\":").append(model.lastClamped).append(',');
         num(sb, "chamberPressure", model.lastChamberPressure);
@@ -974,6 +977,9 @@ public final class OrkEngine {
         double machMax = JsonLite.dbl(o, "machMax", 3.0);
         double machStep = JsonLite.dbl(o, "machStep", 0.05);
         double aoa = Math.toRadians(JsonLite.dbl(o, "aoaDeg", 0));
+        // C25 round 2 research/test hook: the base relief's own tail-off factor applied to every
+        // power-on stage (BarrowmanCalculator reads it on both relief paths). Absent: no factor.
+        double reliefFade = JsonLite.dbl(o, "nozzleReliefFade", Double.NaN);
         if (machStep <= 0) {
             machStep = 0.05;
         }
@@ -1076,6 +1082,11 @@ public final class OrkEngine {
             on.setMach(mach);
             on.setAOA(aoa);
             on.setThrustingStages(new java.util.HashSet<>(allStages));
+            if (Double.isFinite(reliefFade)) {
+                java.util.Map<Integer, Double> reliefs = new java.util.HashMap<>();
+                for (Integer stageNumber : allStages) reliefs.put(stageNumber, reliefFade);
+                on.setStageReliefFades(reliefs);
+            }
             AerodynamicForces fOn = calc.getAerodynamicForces(config, on, warnings);
             onTotal[i] = fOn.getCD();
             onFric[i] = fOn.getFrictionCD();
