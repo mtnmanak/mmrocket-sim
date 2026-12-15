@@ -1698,7 +1698,30 @@ it.each(['supersonic', 'hybrid'] as const)('keeps the flown %s model on a retain
   await openTab(host, 'Results');
   expect(host.textContent).toContain('flown on');
   expect(hasButton(host, 'Try Auto & re-fly')).toBe(false);
-  expect(host.textContent).not.toContain('on the classic aero model');
+  expect(host.textContent).not.toContain('Flight reaches Mach 1.20 on');
+  expect(host.textContent).not.toContain('approximate past Mach');
+}, 30000);
+
+it('names Rogers Kbf in the launch report and Results alert after selecting Classic for the next flight', async () => {
+  const host = await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  const choice = host.querySelector<HTMLSelectElement>('.vitals-aero-select')!;
+  await act(async () => { choice.value = 'kbf'; choice.dispatchEvent(new Event('change', { bubbles: true })); });
+  const real = vi.mocked(flyLaunch).getMockImplementation()!;
+  vi.mocked(flyLaunch).mockImplementationOnce(async (...args) => {
+    const flight = await real(...args);
+    return { ...flight, result: { ...flight.result, summary: { ...flight.result.summary, maxMachNumber: 1.2 } } };
+  });
+  await launch(host);
+  await waitFor(() => !!charts?.result, 'flight results');
+  await act(async () => { choice.value = 'eb'; choice.dispatchEvent(new Event('change', { bubbles: true })); });
+  await openTab(host, 'Results');
+  expect([...host.querySelectorAll('.flight-notes .simdet-comments')].map(note => note.textContent))
+    .toContainEqual(expect.stringContaining('Flight reaches Mach 1.20 on the Rogers Modified Barrowman (Kbf) model'));
+  const alert = host.querySelector('[role="alert"].mach-warn-alert')?.textContent;
+  expect(alert).toContain('Mach 1.20 on the Rogers Modified Barrowman (Kbf) model');
+  expect(alert).toContain('The Supersonic model is available. Switching to it changes the model for the entire flight, '
+    + 'including the subsonic portions, so expect stability and apogee to shift.');
 }, 30000);
 
 it('S7e-6 leaves Classic selected during another Launch and re-flies once ready', async () => {

@@ -571,14 +571,26 @@ it('groups failed flight comments and consequential kernel events once, retainin
   expect(host.textContent).toContain('Fast opening, caution band.');
 });
 
-it('names the classic model’s Mach limit beside the report title, only past the threshold (D7 §5, R05)', () => {
-  const title = () => host.querySelector('.panel-head h2')!.textContent ?? '';
-  render(<SimRunDetails run={{ ...run(), aeroModel: 'classic', maxMach: 1.23 }} />);
-  expect(title()).toContain('— classic aero model, approximate past Mach 0.9 (flown to Mach 1.23)');
-  for (const quiet of [{ aeroModel: 'classic' as const, maxMach: 0.5 }, { aeroModel: 'supersonic' as const, maxMach: 1.23 }]) {
-    render(<SimRunDetails run={{ ...run(), ...quiet }} />);
-    expect(title()).not.toContain('approximate past Mach');
-  }
+it.each([
+  ['classic', false, 'Classic Extended Barrowman model'],
+  ['classic', true, 'Rogers Modified Barrowman (Kbf) model'],
+  ['classic', undefined, 'Classic (Kbf not recorded) model'],
+] as const)('names the Mach limit beside the report title for %s with Kbf=%s', (aeroModel, rogersKbf, label) => {
+  render(<SimRunDetails run={{ ...run(), aeroModel, rogersKbf, maxMach: 1.23 }} />);
+  expect(host.querySelector('.panel-head h2')?.textContent)
+    .toContain(`— ${label}, approximate past Mach 0.9 (flown to Mach 1.23)`);
+});
+
+it.each([
+  { aeroModel: 'classic', maxMach: 0.5 },
+  { aeroModel: 'classic', maxMach: 0.9 },
+  { aeroModel: undefined, maxMach: 1.23 },
+  { aeroModel: 'supersonic', maxMach: 1.23 },
+  { aeroModel: 'auto-supersonic', maxMach: 1.23 },
+  { aeroModel: 'hybrid', maxMach: 1.23 },
+] as const)('omits the report title’s Mach limit for $aeroModel at Mach $maxMach (D7 §5, R05)', quiet => {
+  render(<SimRunDetails run={{ ...run(), ...quiet }} />);
+  expect(host.querySelector('.panel-head h2')?.textContent).not.toContain('approximate past Mach');
 });
 
 it.each([

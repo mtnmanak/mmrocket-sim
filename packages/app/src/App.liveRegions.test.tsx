@@ -351,8 +351,8 @@ describe('App results column — regions toggled to sr-only while empty', () => 
   }, 30_000);
 
   it.each([
-    { choice: 'eb', peak: MACH_AUTO_THRESHOLD + 0.3, model: 'classic aero', fast: false },
-    { choice: 'eb', peak: 2, model: 'classic aero', fast: false },
+    { choice: 'eb', peak: MACH_AUTO_THRESHOLD + 0.3, model: 'Classic Extended Barrowman', fast: false },
+    { choice: 'eb', peak: 2, model: 'Classic Extended Barrowman', fast: false },
     { choice: 'eb', peak: 2.01, model: 'Classic Extended Barrowman', fast: true },
     { choice: 'kbf', peak: 2.01, model: 'Rogers Modified Barrowman (Kbf)', fast: true },
   ])('the Mach $peak warning for $choice lands in the region that was already there', async ({ choice, peak, model, fast }) => {

@@ -259,12 +259,10 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
       <div className="panel-head">
         <h2 style={{ flex: 1 }}>
           Launch report — {formatRunLabel(run)}
-          {/* The classic model's limit beside the report's title, where the
-              numbers it qualifies start (D7 §5, R05) — the same condition as
-              the report comment simReport writes for it. */}
           {run.aeroModel === 'classic' && Number.isFinite(run.maxMach) && run.maxMach > MACH_AUTO_THRESHOLD && (
             <span className="chart-model-limit simdet-model-limit">
-              {' '}— classic aero model, approximate past Mach {MACH_AUTO_THRESHOLD} (flown to Mach {run.maxMach.toFixed(2)})
+              {' '}— {aeroModelLabel(run.aeroModel, run.rogersKbf)} model,
+              {' '}approximate past Mach {MACH_AUTO_THRESHOLD} (flown to Mach {run.maxMach.toFixed(2)})
               {run.maxMach > MACH_BARROWMAN_MARGIN_THRESHOLD
                 ? '; may show too little stability margin above about Mach 2' : ''}
             </span>
