@@ -1,5 +1,5 @@
 {
   "version": "0.244",
   "released": "2026-12-14",
-  "note": "Lower subsonic base drag in the Rogers Kbf, Supersonic, Hybrid and Auto models, from measured data; most tester designs fly 1 to 3 % higher."
+  "note": "Lower subsonic base drag in the Rogers Kbf, Supersonic, Hybrid and Auto models, from measured data; 101 of the 117 tester designs that fly go higher (median 1.87 %)."
 }
