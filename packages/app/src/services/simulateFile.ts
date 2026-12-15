@@ -1,6 +1,5 @@
 import { noticeEqual, INITIAL_UNITS } from '../prefs/units.js';
 import { InflatedFileTooLargeError } from './zipMember.js';
-import type { NoticeSeverity } from '../components/NoticeBar.js';
 import { designFileOpenFailure, designFileTooLarge, openDesignFile } from './designFile.js';
 import { planImport, resolveImportMotors, type ImportedDesign, type ImportPlan } from './importApply.js';
 import { DEFAULT_CONDITIONS, DEFAULT_TIME_STEP_S, flownMaxFlightTimeS, type LaunchConditions } from './launchConditions.js';
@@ -84,7 +83,7 @@ export interface SimulateFileResult extends SimulateDesignResult {
   /** The open as App would have applied it: the snapshot its saved mark is taken over, the note, the references. */
   plan: ImportPlan;
   /** The import note App shows after the open. */
-  importNote: { text: string; severity: NoticeSeverity };
+  importNote: ImportPlan['note'];
   /**
    * Present when the host raised the browser's Time step setting after import.
    * Both values are requested integration ceilings.

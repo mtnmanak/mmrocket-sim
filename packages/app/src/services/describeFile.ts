@@ -13,7 +13,7 @@ import { enclosingCopyCount, findNode, flownInstanceCount, launchMountOf, motorM
 import { hasAssumedMotorBore } from './assumedBore.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import { CD_REFERENCE_MACH, designCdOf } from './designCd.js';
-import { currentSetKeyOf, designBuildInputOf, effectiveSupersonicOf, mountNamesOf } from './designDerivation.js';
+import { currentSetKeyOf, designBuildInputOf, effectiveSupersonicOf, mountNamesOf, type AeroState } from './designDerivation.js';
 import { flightDesignFingerprint } from './designFingerprint.js';
 import type { DesignFormat } from './designFile.js';
 import { aeroModelFor, rogersKbfFor } from './flightPipeline.js';
@@ -59,6 +59,8 @@ export const DESCRIBE_BASIS = 'dry; no installed motors';
 const DESCRIBE_ATMOSPHERE = 'kernel default; no Mach-altitude table';
 
 export interface DescribeFileOptions {
+  /** Aerodynamics for the dry Design-tab analysis. Auto starts on its subsonic model. */
+  aero?: AeroState;
   /** Optional inflated XML cap; absent retains the browser default. */
   maxInflatedBytes?: number;
   /** API-only dead-holder detection while waiting for the kernel; see withKernel. */
@@ -546,7 +548,7 @@ function componentExtent(rocket: OrkRocket, id: string | undefined): { fore: num
 export async function describeFile(
   data: ArrayBuffer | Uint8Array, fileName: string, opts: DescribeFileOptions = {},
 ): Promise<DescribeFileResult> {
-  const aero = APP_DEFAULT_AERO;
+  const aero = opts.aero ?? APP_DEFAULT_AERO;
   const imported = await openHeadlessDesign(data, fileName, {
     network: 'forbid', maxInflatedBytes: opts.maxInflatedBytes, signal: opts.signal, aero, designName: opts.designName,
     legacyRktDefaults: true,

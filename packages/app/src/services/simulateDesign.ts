@@ -579,8 +579,23 @@ export async function simulateDesign(state: DesignState, opts: SimulateDesignOpt
   if (opts.kernelDeadHolderMs !== undefined && opts.yieldToUi === undefined) {
     opts = { ...opts, yieldToUi: () => Promise.resolve() };
   }
-  return withKernel(() => simulateDesignNow(state, opts), opts.signal,
-    { deadHolderMs: opts.kernelDeadHolderMs });
+  return withKernel(async () => {
+    const handles = opts.handles ?? KERNEL_HANDLES;
+    let rocket: OrkRocket | undefined;
+    try {
+      return await simulateDesignNow(state, opts, {
+        reset: () => handles.reset(),
+        setLengthUnit: handles.setLengthUnit?.bind(handles),
+        build(tree) {
+          rocket = handles.build(tree);
+          return rocket;
+        },
+      });
+    } finally {
+      // Release while this launch still owns the lock, even if a build or flight threw.
+      rocket?.release();
+    }
+  }, opts.signal, { deadHolderMs: opts.kernelDeadHolderMs });
 }
 
 function buildOrThrow(
@@ -674,14 +689,15 @@ export async function inspectDesignIdentity(input: DesignState, opts: SimulateDe
   }, opts.signal, { deadHolderMs: opts.kernelDeadHolderMs });
 }
 
-async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions): Promise<SimulateDesignResult> {
+async function simulateDesignNow(
+  input: DesignState, opts: SimulateDesignOptions, handles: HandleFactory<OrkRocket>,
+): Promise<SimulateDesignResult> {
   if (opts.minTimeStepS !== undefined && (input.launch.timeStepS ?? DEFAULT_TIME_STEP_S) < opts.minTimeStepS) {
     input = { ...input, launch: { ...input.launch, timeStepS: opts.minTimeStepS } };
   }
   const refusal = input.savedConfigs.find(c => c.id === input.activeConfigId)?.motorLoadoutRefusal;
   if (refusal) throw new SimulateDesignError('flight', noteText(refusal));
   const aero = opts.aero ?? APP_DEFAULT_AERO;
-  const handles = opts.handles ?? KERNEL_HANDLES;
   const prepared = prepareFlight(input, aero, handles, opts);
   const { step, storedTree, lookup } = prepared;
   let { state, derived, built } = prepared;
