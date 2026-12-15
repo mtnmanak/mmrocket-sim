@@ -1220,6 +1220,9 @@ describe('motor relabeling preserves flight state', () => {
   }, 30000);
 
   it.each(['sizing', 'Auto delay', 'Save summary'] as const)('S13a-9-4 keeps recorded %s current for a matching two-mount v0.217 flight', async surface => {
+    // Pure Classic: in every other model a v0.217 flight now predates the body-base law (C17,
+    // v0.244) and is stale for that alone. This test is about the event-ordering revision.
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, aeroModel: 'classic', rogersKbf: false }));
     const starter = defaultTree();
     const upper = motorMounts(starter)[0]!;
     const body = starter.components[0]!.children!.find(n => n.type === 'bodytube')!;

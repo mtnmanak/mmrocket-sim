@@ -376,7 +376,13 @@ describe('stored flights in real workerd', () => {
     delete json['timing'];
     expect(response.status, JSON.stringify(json)).toBe(200);
     expect(oracle.status).toBe(200);
-    close(json, oracle.json);
+    // This calm, vertical-rod flight's total flight time is step-sensitive: in Node alone a
+    // 1e-9 deg rod tilt moves it 1.8e-3 relative on v0.244's kernel (1.8e-4 on v0.243's) while
+    // apogee moves 3e-6 (measured 2026-12-15). Hold it to the documented Worker-versus-Node
+    // band (README: 0.26 % in flight time); every other value keeps the bounds above.
+    const flightTime = (body: unknown) => (body as Record<string, number>)['flightTimeS']!;
+    expect(Math.abs(flightTime(json) - flightTime(oracle.json))).toBeLessThanOrEqual(2.6e-3 * flightTime(oracle.json));
+    close({ ...json, flightTimeS: flightTime(oracle.json) }, oracle.json);
   });
 
   it.each(DESIGN_NAMES)('%s: workerd matches main\'s parser in Node', async name => {

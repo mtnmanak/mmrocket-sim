@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FlightResult } from '@online-openrocket/engine';
 import { matchingRecoveryEvents } from './recoveryFlight.js';
 import { completedRecoveryEvents } from './recoveryMass.js';
-import type { DesignMatchKey, SimRun } from './simReport.js';
+import { PHYSICS_REVISION, physicsRevisionsMissed, type DesignMatchKey, type SimRun } from './simReport.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import { delayMountsOf } from './autoDelaySolver.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
@@ -13,17 +13,25 @@ const run = (over: Partial<SimRun> = {}): SimRun => ({ ...key, id: 'r', when: 1,
   delayResolution: testResolution([['m', testMotor()]], [5]),
   recoveryEvents: [{ type: 'STAGE_SEPARATION', time: 3, sourceId: 'booster' }], ...over } as SimRun);
 describe('K1 matching recovery evidence', () => {
+  // C17 (v0.244): the body-base law reaches every non-Classic model and postdates every stamp
+  // below. Recovery evidence is read without atmosphere-only or series-only revisions
+  // (recoveryFlight.ts), so these lists show which revision refuses it.
+  const BODY_BASE = 'body-base-law-a-v14';
+  const missedForRecovery = (stored: SimRun, cur: Parameters<typeof physicsRevisionsMissed>[1]) =>
+    physicsRevisionsMissed(stored, cur, { includeModelRevisions: false, includeSeriesRevisions: false }).map(r => r.id);
   it('ignores unorderable timestamps when choosing the latest matching flight', () => {
     const malformed = { ...run({ recoveryEvents: [] }), when: { toString: 0, valueOf: 0 } } as unknown as SimRun;
     const dated = run({ when: 2 });
     expect(matchingRecoveryEvents([malformed, dated], key, () => undefined)).toEqual(dated.recoveryEvents);
   });
 
-  it.each([['0.178', false], ['0.179', false], ['0.180', true]] as const)('uses dated v6 recovery evidence from app %s', (appVersion, accepted) => {
+  it.each([['0.178', false], ['0.179', false], ['0.180', true]] as const)('uses dated v6 recovery evidence from app %s', (appVersion, dated) => {
     const current = { ...key, effectiveKbf: true, physicsRevisions: ['transonic-ogive-aero-v6a'] };
     const stored = run({ rogersKbf: true, physicsRevision: 'recovery-radial-mass-v6',
       exportContext: { appVersion, launch: DEFAULT_CONDITIONS, weather: null } });
-    expect(matchingRecoveryEvents([stored], current, () => undefined)).toEqual(accepted ? stored.recoveryEvents : undefined);
+    // Refused whatever its date (the body-base law); the app version still dates the v6 stamp.
+    expect(matchingRecoveryEvents([stored], current, () => undefined)).toBeUndefined();
+    expect(missedForRecovery(stored, current)).toEqual(dated ? [BODY_BASE] : ['transonic-ogive-aero-v6a', BODY_BASE]);
   });
   it('refuses pre-transonic-change events even when atmosphere changes are exempt', () => {
     const current = { ...key, effectiveKbf: true, physicsRevisions: ['transonic-ogive-aero-v6a'] };
@@ -31,17 +39,27 @@ describe('K1 matching recovery evidence', () => {
     expect(matchingRecoveryEvents([stored], current, () => undefined)).toBeUndefined();
     const ambiguous = { ...stored, physicsRevision: 'recovery-radial-mass-v6' };
     expect(matchingRecoveryEvents([ambiguous], current, () => undefined)).toBeUndefined();
+    // The atmosphere stays exempt: a v7 run misses only the body-base law, which reaches this
+    // Kbf run. A run flown on the current physics is used.
     const flown = { ...stored, physicsRevision: 'geopotential-isa-v7' };
-    expect(matchingRecoveryEvents([flown], current, () => undefined)).toEqual(flown.recoveryEvents);
+    expect(missedForRecovery(flown, current)).toEqual([BODY_BASE]);
+    expect(matchingRecoveryEvents([flown], current, () => undefined)).toBeUndefined();
+    const latest = { ...stored, physicsRevision: PHYSICS_REVISION };
+    expect(matchingRecoveryEvents([latest], current, () => undefined)).toEqual(latest.recoveryEvents);
   });
-  it.each([undefined, 'recovery-radial-mass-v6'])('retains atmosphere-only recovery evidence stamped %s', physicsRevision => {
+  it.each([undefined, 'recovery-radial-mass-v6'])('keeps the atmosphere exempt for recovery evidence stamped %s', physicsRevision => {
     const current = { ...key, effectiveKbf: true, physicsRevisions: [] };
     const stored = run({ rogersKbf: true, physicsRevision,
       recoveryEvents: [{ type: 'STAGE_SEPARATION', time: 3, sourceId: 'booster' },
         { type: 'BURNOUT', time: 2, motorMountId: 'm' }] });
-    expect(matchingRecoveryEvents([stored], current, () => undefined)).toEqual(stored.recoveryEvents);
-    expect(matchingRecoveryEvents([stored], { ...current, physicsRevisions: ['recovery-radial-mass-v6'] },
-      () => undefined)).toEqual(physicsRevision ? stored.recoveryEvents : undefined);
+    // These Kbf runs miss only the body-base law, which refuses them; the atmosphere is not
+    // counted. The radial-mass revision still counts only for an unstamped run.
+    expect(missedForRecovery(stored, current)).toEqual([BODY_BASE]);
+    expect(matchingRecoveryEvents([stored], current, () => undefined)).toBeUndefined();
+    expect(missedForRecovery(stored, { ...current, physicsRevisions: ['recovery-radial-mass-v6'] }))
+      .toEqual(physicsRevision ? [BODY_BASE] : ['recovery-radial-mass-v6', BODY_BASE]);
+    expect(matchingRecoveryEvents([{ ...stored, physicsRevision: PHYSICS_REVISION }], current, () => undefined))
+      .toEqual(stored.recoveryEvents);
     expect(matchingRecoveryEvents([stored], { ...current, effectiveKbf: false }, () => undefined)).toBeUndefined();
     expect(matchingRecoveryEvents([stored], { ...current, conditionsKey: 'changed' }, () => undefined)).toBeUndefined();
   });
