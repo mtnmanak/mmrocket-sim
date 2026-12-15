@@ -1658,6 +1658,11 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
   // the reach depends on the flown Mach, so every Kbf, Supersonic, Hybrid or Auto run is
   // stale; Classic runs are not.
   { id: 'body-base-law-a-v14', description: 'body-base drag', affectsModel: usesGeopotentialIsa },
+  // C12 (Eric, 2026-12-15: "go on C12 (a)"): pitch and yaw damping about the CG, out-of-plane
+  // damping switched on and linear rotary damping added, in every non-Classic model (the same
+  // kernel boundary). Every flight that pitches or yaws at all moves, so every Kbf, Supersonic,
+  // Hybrid or Auto run is stale; Classic runs are not.
+  { id: 'pitch-damping-arm-linear-v15', description: 'pitch and yaw damping', affectsModel: usesGeopotentialIsa },
 ];
 export const PHYSICS_REVISION = PHYSICS_REVISIONS[PHYSICS_REVISIONS.length - 1]!.id;
 

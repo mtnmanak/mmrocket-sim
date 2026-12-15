@@ -1,5 +1,58 @@
 # Patch ledger
 
+## C12: pitch/yaw damping about the CG, the non-Classic default (Round 2 row 12, decision 4)
+
+- **Why.** 24.12's rotary damping takes every arm from the nose tip (the pitch centre no
+  caller sets), keeps an unexplained x3, and has no yaw damping at all (its magnitude is
+  clamped against Cyaw, which is always 0). On the Basic Finner that term is 2-11 % of the
+  measured pitch damping (DREV-TM-9703 free flight, Mach 1.08-4.3; Franzmann 2022 ISL
+  tunnel, Mach 0.59-1.96). Eric ruled on 15 Dec 2026 after the component tables
+  (`docs/research/wave2-2026-12-14/C12-tables.md`): *"go on C12 (a)"*, ship `arm+linear1` as
+  the default in Rogers Kbf, Supersonic, Hybrid and Auto; Classic keeps 24.12's damping.
+- **Change.** `PitchDampingCandidate` defaults to `ARM_LINEAR1` in `BarrowmanCalculator` and
+  in `OrkEngine.RocketCtx` (the research switch's code is unchanged; see the row 12 entry
+  below): CG arms over the active stages' body, the 24.12 quadratic term at x1 capped at the
+  moment about the CG, out-of-plane damping on with RK4's sign, plus linear rotary damping
+  sum CNa_i (x_i - x_cg)^2 w / (V d). `off` (the pre-C12 term), `arm` and `arm+linear3` stay as
+  research values through `setPitchDampingCandidate` per rocket or `pitchDampingCandidate`
+  per flight. `getForceSamplesAbout` takes an eighth argument, theta (the roll angle of the
+  angle-of-attack plane), for the pre-ship guard; the TS wrapper passes 0 when it is absent.
+- **Scope.** Rogers Kbf, Supersonic, Hybrid (both endpoints) and Auto (`rogersKbf ||
+  supersonicAero`). Classic never reads the field. No UI, no file field;
+  `validation/score.mjs --pitch-damping off` scores the old term (static anchors: identical).
+- **Who moves.** Every non-Classic flight that pitches or yaws after the launch guide. Ledger
+  class means +0.004 to +0.04 % apogee, up to +0.3 % on flights that oscillate after the rail;
+  coast damping ratio x2.2-2.7 on class medians (lane C12). Gates (217) unchanged at the new
+  default and with `--pitch-damping off`: Classic 15, Kbf 46, Supersonic 80, Hybrid 81.
+- **Golden JVM and artifact (2026-12-15, laptop, JDK 17.0.20).** Merged tree (C17 + C12
+  switch) with the switch default off: 554 lines, SHA-256 `39bbbb54...25887`, byte-identical to
+  main `fe9c3f97`. Default `ARM_LINEAR1`: 554 lines, `7e66d65f...8fbd4`. 13 rows change, all
+  non-Classic: flight.pthrust.kbf / ss / nonozzle / kbf.pad / para1 / para2 / para3,
+  flight.podnozzle.pods.kbf / podmotors.kbf, flight.nozzleImpulse.default / pressureOff /
+  reliefOff (flight rows: apogee by at most 2.2e-7 relative; impulse integrals -0.06 % default, +0.38 % reliefOff), and aero.forcecp.rates (a direct
+  Kbf calculator with rates and no pitch centre: Cm 152.246 -> 151.649). All 17 `*classic*`
+  rows byte-identical. No row appended. `difftest.mjs`: 3 of 554 over tolerance on Node 22 and
+  2 on Node 24: the known flight.offaxis.split.canted (board DIFFTEST-N22, Node 22 only) and
+  flight.nozzleImpulse.default (1.2e-9 relative) / reliefOff (9.4e-9) on both Node versions,
+  against a 1e-9 flight tolerance. Not a miscompile: aero.forcecp.rates exercises the new term
+  and matches at 1e-13; these two impulse integrals are ill-conditioned on every variant (a
+  1-ULP launch-altitude change moves the off-switch impulse 2e-7, main included). The
+  tolerance was not changed. Artifact: `PitchDampingCandidate_ARM_LINEAR1` 7, both default
+  initialisers read it; `setPitchDampingCandidate` 17, `getForceSamplesAbout` 5,
+  `calculateCandidateDampingMoments` 2, `setBodyBaseCandidate` 18.
+- **Pre-ship guard.** `orkEngine.test.ts` "at theta != 0 the damping opposes the body
+  rotation through RK4's frame chain": body rates rotated by -theta, the force pass at theta,
+  the torque rotated back by +theta, for every non-Classic model and variant. A theta rotation
+  inside the damping (pull 3410's form, for body-frame rates) fails it in Kbf, Supersonic and
+  Hybrid while the theta = 0 test still passes (mutation, lane C12S).
+- **Tester corpus.** Node 22 both sides (base main `fe9c3f97`). 139 files: the
+  same 117 fly and the same 22 are refused; all 117 open in Kbf. On the 111 completed flights
+  apogee changes on 109, median +0.006 %, -0.016 to +0.673 % (pringles baseconehack). Six end
+  in SIM_ABORT (LargeAOA); two of them read +5.16 % because the stop moves 0.13 s later. The
+  recommended Auto delay is +1 s on 7 files (optimum within 0.03 s of a rounding boundary);
+  recovery events are identical on all 117. Forced Classic: the same 117 fly and the same 22
+  are refused, and no file changes in any recorded field.
+
 ## C17: body-base law A, the non-Classic default (Round 2 row 17, decision 2)
 
 - **Why.** NACA/NASA free-flight and tunnel base measurements (TR R-100, RM A53D02,
@@ -42,6 +95,67 @@
   `BodyBaseCandidate_A` (`setBodyBaseCandidate` 18 occurrences, `exposedBodyBaseCD` 2).
   The research switch's first build (default off) was byte-identical to the pre-C17
   kernel: goldenJvm `dd739ebb` both, and switch-absent scorecards byte-identical.
+
+## Round 2 row 12 and decision 4: pitch/yaw damping research switch
+
+*Default and scope superseded by the C12 entry above (15 Dec 2026: `ARM_LINEAR1` is the
+non-Classic default). The switch's code, its variants and the evidence below stand.*
+
+- **Why.** 24.12 measures every damping arm from the nose tip: the multiplier
+  reads `conditions.getPitchCenter().x`, which stays at the origin because no
+  caller sets it. On the Basic Finner that term is 1.9 to 5.9 % of DREV-TM-9703's
+  measured pitch damping at 7 rad/s. Decision 4 asks for one candidate, the
+  x3 decided inside the A/B, and a separate ruling before anything ships.
+- **Change.** `pitchDampingCandidate`: OFF (24.12, untouched), ARM, ARM_LINEAR1,
+  ARM_LINEAR3, read only when `rogersKbf || supersonicAero`. When it is on,
+  `RK4SimulationStepper.calculateForces` sets the pitch centre to the CG. ARM is
+  the 24.12 quadratic multiplier with arms from the CG over the active stages'
+  body extents (cached per configuration state), x3, capped at the moment about
+  the CG, with the yaw rate negated: Cyaw is applied about -x, so 24.12's yaw
+  term pushes the out-of-plane rate along itself (OpenRocket pull 3410 makes the
+  same correction). ARM_LINEAR1/3 take that quadratic term x1 or x3 and add
+  linear rotary damping sum CNa_i (x_i - x_cg)^2 q / (V d), summed over the
+  per-instance CNa and CP of the same non-axial pass (Barrowman 3-108 to 3-114).
+  A net negative sum adds nothing. The bridge accepts the option per rocket or
+  per flight; both Hybrid endpoints and both `newInstance` paths carry it.
+  `getForceSamplesAbout` lets a research script give the pitch centre a flight
+  would take from its CG; OFF ignores it.
+- **Scope.** Research only, default OFF. Classic ignores the switch. No UI, no
+  file field. Jet damping was not built.
+- **Who moves.** Nobody until a ruling.
+- **Golden JVM and artifact (2026-12-14, laptop, JDK 17.0.20).** `goldenJvm`
+  before and after, switch absent: 554 lines each, byte-identical (SHA-256
+  `dd739ebb...cdb67` both). With each variant as the bridge default, 12
+  non-Classic flight rows move (apogee by at most 3e-7 relative; the
+  nozzle-impulse rows by up to 0.42 %); everything else is byte-identical.
+  `difftest.mjs`: 554 lines OK (394 bit-identical, 160 within tolerance).
+  Artifact grep: `setPitchDampingCandidate` 17, `getForceSamplesAbout` 5,
+  `calculateCandidateDampingMoments` 2, `getCgDampingMultiplier` 2.
+- **Component score.** `.lane/drev/drev-damping.md` in the lane worktree: Kbf
+  0.50 to 0.83 of DREV above Mach 1.2 with the linear term, Supersonic and Hybrid
+  0.72 to 0.98; ARM alone 0.2 to 0.6 %, a tenth of the shipped term.
+- **Flight ledger (lane, Node 22, 955 runs per variant, TRF holdouts not flown).**
+  Classic bit-identical on all 182 pairs per variant. Kbf apogee change, class
+  means: ARM -0.003 % (RASAero 30), -0.004 % (Harvey Mudd); ARM_LINEAR1 +0.024 %
+  and +0.018 %, largest +0.29 % (AeroPac 104K), LEM-IV +0.12 %. ARM_LINEAR3
+  differs from ARM_LINEAR1 by under 0.003 pp on class means. Median coast
+  damping ratio (rotary + heave) x2.2 to x2.3 with the linear term, x2.7 where
+  the coast starts above Mach 2; ARM leaves it at x1.00.
+- **Correction (2026-12-14, adversarial verification; the sentences above are
+  kept as written).** The yaw clause in *Change* is wrong as stated: 24.12 clamps
+  the yaw damping magnitude against Cyaw, which is always 0, so the 24.12 yaw
+  damping moment is identically zero: out-of-plane rotation gets no rotary
+  damping. As written its sign is opposite to RK4's -x convention, so lifting
+  the clamp alone would anti-damp. The candidate switches yaw damping on with
+  the right sign. A sign flip alone is byte-identical (64 engine flights incl.
+  crosswind, 95 ledger records on 8 designs), so there is no standalone fix;
+  making yaw damping live is a behaviour change of about 0.02 % apogee that
+  belongs with decision 4 (Classic: row 163). Same code verbatim in upstream
+  24.12 (BarrowmanCalculator.java:990-1010, clamp at 1005). Also: the DREV
+  ratios in *Component score* used 340.29 m/s; `forceSamples` flies 293.15 K
+  (343.42 m/s), so every ratio rises 0.9 % (Kbf 0.50 to 0.84 above Mach 1.2,
+  Supersonic and Hybrid 0.73 to 0.99; no in/out change), and ARM's reduction is
+  9.5x on the Basic Finner but 4 to 10x across rockets, depending on the CG.
 
 ## Per-part equivalent sand roughness (PRFL-2, 2026-12-14)
 

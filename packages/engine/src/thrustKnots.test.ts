@@ -48,9 +48,14 @@ describe('motor thrust-curve knot timing', () => {
     const rocket = OrkRocket.buildTree({ components: [stage('upper')] });
     rocket.setMotorById('upper', motor);
     rocket.setRogersModifiedBarrowman(model === 'Kbf');
+    // The test is about thrust-knot timing, so Kbf flies the pre-C12 damping ('off'; Classic
+    // ignores it). Under the shipped arm+linear1 this calm 3-fin flight's apogee is ill-conditioned
+    // at about 1e-4: a 1e-12 relative change in rod length moves it 2.5e-5, and a 0.537 s delay
+    // 1.8e-4, against 3-4e-4 for the defect this guards (knots at absolute curve times, measured
+    // by mutation in lane C12S). 'off' keeps the guard's margin; Classic covers the same code.
     const fly = (delay: number): number => {
       rocket.setMotorIgnitionById('upper', 'launch', delay);
-      const result = rocket.simulate({ timeStep, launchRodLength: 1.5, maxTime: 20 });
+      const result = rocket.simulate({ timeStep, launchRodLength: 1.5, maxTime: 20, pitchDampingCandidate: 'off' });
       expect(result.events.find(e => e.type === 'IGNITION')?.time).toBe(delay);
       expect(result.events.some(e => e.type === 'APOGEE')).toBe(true);
       return result.summary.maxAltitude;

@@ -708,7 +708,14 @@ public class RK4SimulationStepper extends AbstractSimulationStepper {
 		
 		// Compute flight conditions
 		calculateFlightConditions(status, store);
-		
+		// PATCH (round 2 row 12, research switch): the damping candidate takes its arms
+		// from the CG. Switch off, the pitch centre stays at the origin as in 24.12.
+		AerodynamicCalculator dampingCalculator = status.getSimulationConditions().getAerodynamicCalculator();
+		if (dampingCalculator instanceof BarrowmanCalculator
+				&& ((BarrowmanCalculator) dampingCalculator).usesCgPitchCenter()) {
+			store.flightConditions.setPitchCenter(store.rocketMass.getCM());
+		}
+
 		/*
 		 * Check whether to store warnings or not.  Warnings are ignored when on the 
 		 * launch rod or 0.25 seconds after departure, and when the velocity has dropped

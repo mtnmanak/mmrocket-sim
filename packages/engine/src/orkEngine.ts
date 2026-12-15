@@ -139,9 +139,20 @@ export interface NozzleTermOptions {
  */
 export type BodyBaseCandidate = 'off' | 'A' | 'B' | 'D4821';
 
+/**
+ * Pitch/yaw rotary damping in non-Classic models (Round 2 row 12). 'arm+linear1' is the
+ * default since C12 (Eric, 2026-12-15): the 24.12 quadratic term at x1 with arms from the CG,
+ * out-of-plane damping on, plus linear rotary damping. 'off' is the pre-C12 term (nose-tip
+ * arms, x3, no yaw damping); 'arm' and 'arm+linear3' are research values. Classic Extended
+ * Barrowman ignores it.
+ */
+export type PitchDampingCandidate = 'off' | 'arm' | 'arm+linear1' | 'arm+linear3';
+
 export interface SimulationOptions extends NozzleTermOptions {
   /** Per-flight override of the body-base law in non-Classic models (default 'A'). */
   bodyBaseCandidate?: BodyBaseCandidate;
+  /** Per-flight override of pitch/yaw damping in non-Classic models (default 'arm+linear1'). */
+  pitchDampingCandidate?: PitchDampingCandidate;
   /** Recovery-free target probe; keeps ignition, charges and separation active. */
   delayProbe?: boolean;
   launchRodLength?: number;
@@ -958,6 +969,11 @@ export class OrkRocket {
     ork.setNozzleBaseReliefEnabled(this.handle, enabled);
   }
 
+  /** Select the pitch/yaw damping term (non-Classic models). Defaults to 'arm+linear1'; 'off' is the pre-C12 term. */
+  setPitchDampingCandidate(candidate: PitchDampingCandidate): void {
+    ork.setPitchDampingCandidate(this.handle, candidate);
+  }
+
   /** Experiment band, Mach units. Defaults to 0.8-1.2; requires finite 0 <= low < high. */
   setHybridBand(low: number, high: number): void {
     if (!Number.isFinite(low) || !Number.isFinite(high) || low < 0 || high <= low) {
@@ -966,9 +982,21 @@ export class OrkRocket {
     ork.setHybridBand(this.handle, low, high);
   }
 
-  /** Complete force diagnostics. AoA is radians; angular rates are radians/second. */
-  forceSamples(machs: number[], aoa = 0, pitchRate = 0, yawRate = 0, rollRate = 0): AeroForceSample[] {
-    return JSON.parse(ork.getForceSamples(this.handle, machs, aoa, pitchRate, yawRate, rollRate)) as AeroForceSample[];
+  /**
+   * Complete force diagnostics. AoA is radians; angular rates are radians/second.
+   * `pitchCenterX` (metres from the nose tip) stands in for the CG a flight would
+   * supply; only the row 12 damping (non-Classic, not 'off') reads it. Absent, its
+   * damping arms run from the nose tip, so pass the CG when the damping slots matter.
+   * `theta` (radians, default 0) is the roll angle of the angle-of-attack plane; the
+   * rates are then in that plane's frame, as a flight supplies them.
+   */
+  forceSamples(machs: number[], aoa = 0, pitchRate = 0, yawRate = 0, rollRate = 0,
+    pitchCenterX?: number, theta?: number): AeroForceSample[] {
+    const raw = pitchCenterX === undefined && theta === undefined
+      ? ork.getForceSamples(this.handle, machs, aoa, pitchRate, yawRate, rollRate)
+      : ork.getForceSamplesAbout(this.handle, machs, aoa, pitchRate, yawRate, rollRate,
+        pitchCenterX ?? Number.NaN, theta ?? 0);
+    return JSON.parse(raw) as AeroForceSample[];
   }
 
   /** Direct CP/worst-CP and stall diagnostics, optionally from calculator.newInstance(). */
@@ -1094,6 +1122,7 @@ export class OrkRocket {
       pressureThrustEnabled: options.pressureThrustEnabled,
       nozzleBaseReliefEnabled: options.nozzleBaseReliefEnabled,
       bodyBaseCandidate: options.bodyBaseCandidate,
+      pitchDampingCandidate: options.pitchDampingCandidate,
     }));
     const parsed = JSON.parse(raw) as FlightResult & { error?: string };
     if (parsed.error) {

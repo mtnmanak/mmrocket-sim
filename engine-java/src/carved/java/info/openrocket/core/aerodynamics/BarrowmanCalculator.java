@@ -156,6 +156,56 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		nozzleBaseReliefEnabled = enabled;
 	}
 
+	/**
+	 * PATCH (round 2 row 12, decision 4; see engine-java/patches/LEDGER.md):
+	 * pitch and yaw damping about the CG. C12 (Eric, 2026-12-15: "go on C12
+	 * (a)"): ARM_LINEAR1 is the shipped default for Rogers Kbf, Supersonic,
+	 * Hybrid and Auto; OFF, ARM and ARM_LINEAR3 stay as research values.
+	 * OFF is the 24.12 damping (nose-tip arms, x3, no yaw damping).
+	 * ARM: the 24.12 quadratic damping about the CG (body extents of the
+	 * active stages, cap against the moment about the CG, yaw sign fixed),
+	 * x3 kept. ARM_LINEAR1 and ARM_LINEAR3 add linear rotary damping
+	 * sum CNa_i (x_i - x_cg)^2 q / (V d) (Barrowman 3-108 to 3-114) to that
+	 * quadratic term taken x1 or x3. Classic never reads it.
+	 */
+	public enum PitchDampingCandidate {
+		OFF(false, 3), ARM(false, 3), ARM_LINEAR1(true, 1), ARM_LINEAR3(true, 3);
+
+		final boolean linear;
+		final double quadraticFactor;
+
+		PitchDampingCandidate(boolean linear, double quadraticFactor) {
+			this.linear = linear;
+			this.quadraticFactor = quadraticFactor;
+		}
+	}
+
+	// C12 (Eric, 2026-12-15): ARM_LINEAR1 is the default; Classic never reads it.
+	private PitchDampingCandidate pitchDampingCandidate = PitchDampingCandidate.ARM_LINEAR1;
+	// Per-instance CNa moments of the last calculateNonAxialForces pass (row 12 only).
+	private double dampingCNa0;
+	private double dampingCNa1;
+	private double dampingCNa2;
+	// Row 12: body extents of the active stages, cached per configuration state.
+	private ModID dampingExtentModID = null;
+	private double dampingDiameter;
+	private double dampingBodyLength;
+	private double dampingForeX;
+	private double dampingAftX;
+
+	public void setPitchDampingCandidate(PitchDampingCandidate candidate) {
+		pitchDampingCandidate = candidate;
+	}
+
+	public PitchDampingCandidate getPitchDampingCandidate() {
+		return pitchDampingCandidate;
+	}
+
+	/** Row 12: true when the damping is taken about the flight conditions' pitch centre (the CG). */
+	public boolean usesCgPitchCenter() {
+		return pitchDampingCandidate != PitchDampingCandidate.OFF && (rogersKbf || supersonicAero);
+	}
+
 	// J7-K2: independent scratch calculator; never runs the override calculation.
 	// Keep the reference cache across live configurations, until the design changes.
 	private BarrowmanCalculator bodyReferenceProbe;
@@ -279,7 +329,15 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			copy.setPressureThrustEnabled(isPressureThrustEnabled());
 			copy.setNozzleBaseReliefEnabled(kbf.nozzleBaseReliefEnabled);
 			copy.setBodyBaseCandidate(kbf.bodyBaseCandidate);
+			copy.setPitchDampingCandidate(kbf.getPitchDampingCandidate());
 			return copy;
+		}
+
+		@Override
+		public void setPitchDampingCandidate(PitchDampingCandidate candidate) {
+			super.setPitchDampingCandidate(candidate);
+			kbf.setPitchDampingCandidate(candidate);
+			supersonic.setPitchDampingCandidate(candidate);
 		}
 
 		@Override
@@ -451,6 +509,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		c.pressureThrustEnabled = this.pressureThrustEnabled;
 		c.nozzleBaseReliefEnabled = this.nozzleBaseReliefEnabled;
 		c.bodyBaseCandidate = this.bodyBaseCandidate;
+		c.pitchDampingCandidate = this.pitchDampingCandidate;
 		return c;
 	}
 
@@ -790,6 +849,10 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		
 		// Calculate non-axial force data
 		AerodynamicForces total = calculateNonAxialForces(configuration, conditions, warnings);
+		// PATCH (row 12): this pass's CNa moments, before any zero-rate re-evaluation below.
+		double dampS0 = dampingCNa0;
+		double dampS1 = dampingCNa1;
+		double dampS2 = dampingCNa2;
 
 		// PATCH (decision 66(b)): above 20 deg, the REPORTED CP is the force-consistent
 		// CP of a separate zero-rate normal-force evaluation. The simulation's CN, Cm,
@@ -823,7 +886,11 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		}
 		
 		// Calculate pitch and yaw damping moments
-		calculateDampingMoments(configuration, conditions, total);
+		if (usesCgPitchCenter()) {
+			calculateCandidateDampingMoments(configuration, conditions, total, dampS0, dampS1, dampS2);
+		} else {
+			calculateDampingMoments(configuration, conditions, total);
+		}
 		total.setCm(total.getCm() - total.getPitchDampingMoment());
 		total.setCyaw(total.getCyaw() - total.getYawDampingMoment());
 
@@ -854,6 +921,14 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			cp_abs = cp_abs.setY(0.0).setZ(0.0);
 
 			instanceForces.setCP(cp_abs);
+			if (pitchDampingCandidate.linear) {
+				// PATCH (row 12): CNa moments about the nose tip for linear rotary damping.
+				double w = cp_inst.weight;
+				double x = cp_abs.x;
+				dampingCNa0 += w;
+				dampingCNa1 += w * x;
+				dampingCNa2 += w * x * x;
+			}
 			double CN_instanced = instanceForces.getCN();
 			instanceForces.setCm(CN_instanced * instanceForces.getCP().x / conditions.getRefLength());
 
@@ -907,6 +982,12 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		}
 
 		final InstanceMap imap = configuration.getActiveInstances();
+
+		if (pitchDampingCandidate.linear) {
+			dampingCNa0 = 0;
+			dampingCNa1 = 0;
+			dampingCNa2 = 0;
+		}
 
 		// across the _entire_ assembly -- like a rocket, or a stage
 		final AerodynamicForces assemblyForces = new AerodynamicForces().zero();
@@ -2184,6 +2265,85 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		total.setYawDampingMoment(MathUtil.sign(yawRate) * yawDampingMomentMagnitude);
 	}
 
+	/**
+	 * PATCH (round 2 row 12, research switch): damping about the pitch centre,
+	 * which RK4SimulationStepper sets to the CG when usesCgPitchCenter().
+	 * The quadratic term is the 24.12 multiplier with CG arms, as in
+	 * OpenRocket pull 3410; s0, s1, s2 are this pass's sums of CNa_i,
+	 * CNa_i x_i and CNa_i x_i^2 (x from the nose tip, metres).
+	 */
+	private void calculateCandidateDampingMoments(FlightConfiguration configuration, FlightConditions conditions,
+			AerodynamicForces total, double s0, double s1, double s2) {
+		double pitchRate = conditions.getPitchRate();
+		// Cyaw is applied as -x in RK4SimulationStepper, so its damping takes the opposite sign.
+		double yawRate = -conditions.getYawRate();
+		double lateralRate = MathUtil.hypot(pitchRate, yawRate);
+		double velocity = conditions.getVelocity();
+		if (lateralRate < MathUtil.EPSILON || velocity < MathUtil.EPSILON) {
+			total.setPitchDampingMoment(0);
+			total.setYawDampingMoment(0);
+			return;
+		}
+		double cgx = conditions.getPitchCenter().x;
+		double refLength = conditions.getRefLength();
+		double mul = pitchDampingCandidate.quadraticFactor * getCgDampingMultiplier(configuration, conditions, cgx);
+		// Cap the quadratic term at the moment about the CG, as 24.12 capped it about the nose tip.
+		double cgMoment = Math.abs(total.getCm() - total.getCN() * cgx / refLength);
+		double magnitude = MathUtil.min(mul * pow2(lateralRate / velocity), cgMoment);
+		if (pitchDampingCandidate.linear) {
+			// sum CNa_i (x_i - x_cg)^2, m^2; a net negative sum adds nothing.
+			double arm2 = s2 - 2 * cgx * s1 + cgx * cgx * s0;
+			if (arm2 > 0) {
+				magnitude += arm2 * lateralRate / (velocity * refLength);
+			}
+		}
+		total.setPitchDampingMoment(magnitude * pitchRate / lateralRate);
+		total.setYawDampingMoment(magnitude * yawRate / lateralRate);
+	}
+
+	/** Row 12: the 24.12 damping multiplier with arms from the CG over the active stages' body. */
+	private double getCgDampingMultiplier(FlightConfiguration configuration, FlightConditions conditions,
+			double cgx) {
+		if (dampingExtentModID != configuration.getModID()) {
+			double area = 0;
+			double length = 0;
+			double fore = Double.MAX_VALUE;
+			double aft = -Double.MAX_VALUE;
+			for (RocketComponent c : configuration.getActiveComponents()) {
+				if (c instanceof SymmetricComponent) {
+					SymmetricComponent s = (SymmetricComponent) c;
+					area += s.getComponentPlanformArea();
+					length += s.getLength();
+					double x = s.toAbsolute(Coordinate.NUL)[0].x;
+					fore = Math.min(fore, x);
+					aft = Math.max(aft, x + s.getLength());
+				}
+			}
+			dampingBodyLength = length;
+			dampingDiameter = length > 0 ? area / length : 0;
+			dampingForeX = fore;
+			dampingAftX = aft;
+			dampingExtentModID = configuration.getModID();
+		}
+
+		double mul = 0;
+		if (dampingBodyLength > 0) {
+			mul = 0.275 * dampingDiameter / (conditions.getRefArea() * conditions.getRefLength());
+			mul *= (MathUtil.pow4(cgx - dampingForeX) + MathUtil.pow4(dampingAftX - cgx));
+		}
+		for (RocketComponent c : configuration.getActiveComponents()) {
+			if (c instanceof FinSet) {
+				FinSet f = (FinSet) c;
+				mul += 0.6 * Math.min(f.getFinCount(), 4) * f.getPlanformArea() *
+						MathUtil.pow3(Math.abs(f.toAbsolute(new Coordinate(
+								((FinSetCalc) calcMap.get(f)).getMidchordPos()))[0].x
+								- cgx)) /
+						(conditions.getRefArea() * conditions.getRefLength());
+			}
+		}
+		return mul;
+	}
+
 	private double getDampingMultiplier(FlightConfiguration configuration, FlightConditions conditions,
 			double cgx) {
 		if (cacheDiameter < 0) {
@@ -2240,6 +2400,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		normalizedBodyScales.clear();
 		cacheDiameter = -1;
 		cacheLength = -1;
+		dampingExtentModID = null;
 	}
 	
 	
