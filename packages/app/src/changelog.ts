@@ -40,6 +40,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.246",
+    "date": "2026-12-15",
+    "title": "Motor catalogue refreshed to 2026-12-15: adjustable delays on AeroTech and Loki reloads",
+    "summary": [
+      "Motor catalogue refreshed to 2026-12-15 — 1,157 motors (+0 new, -0 withdrawn, 107 corrected). thrustcurve.org now marks 83 AeroTech reloads, two AeroTech single-use motors and 22 Loki reloads as adjustable-delay, and changed some of their delay lists.",
+      "What changes in the app: the delays offered for 40 AeroTech reloads, the labels and Auto delay limits of the Loki reloads, the AeroTech G75M, and the default delay of the Loki I110-LW. Delays you already chose are kept.",
+      "A design with a fixed delay flies exactly as before; one on Auto delay with a Loki reload or the G75M can now get a different delay, because Auto is held to the motor’s listed range."
+    ],
+    "items": [
+      "AEROTECH RELOADS. For 40 AeroTech reloads the delays offered are now 6, 8, 10, 12 and 14 s (they were 4, 6, 8, 10 and 14 s); the default stays 14 s, and a delay drilled down to 4 s is still allowed. The AeroTech G75M (a DMS motor) is now adjustable from 6 to 13 s and is labelled G75M. The AeroTech G80T keeps the app’s own split: only the G80T-14A is adjustable.",
+      "LOKI RELOADS. 22 Loki reloads are now adjustable-delay: their labels drop the delay suffix, and Auto delay is capped at the longest delay listed. The Loki I110-LW’s default delay goes from 10 to 12 s, and the J474-CT and J-326-LR offer more delays.",
+      "WHAT STAYS. Delays saved in designs, configurations and files are not rewritten. A design with a fixed delay flies exactly as in v0.245. A design on Auto delay with a Loki reload or the G75M can fly a different delay, because Auto is now held to that motor’s listed range (6 to 13 s for the G75M). A motor newly picked from the list starts at its listed default."
+    ]
+  },
+  {
     "version": "0.245",
     "date": "2026-12-15",
     "title": "Wind-angle reserve at launch-guide exit, surface-finish comparisons, and the right model named in the Mach notes",

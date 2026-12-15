@@ -1,5 +1,5 @@
 {
-  "version": "0.245",
+  "version": "0.246",
   "released": "2026-12-15",
-  "note": "Wind-angle reserve at launch-guide exit in Results, print and the run table; opt-in surface-finish comparisons; Rogers Kbf flights named correctly in the Mach notes."
+  "note": "Motor catalogue refreshed to 2026-12-15: thrustcurve.org now lists most AeroTech reloads and the Loki reloads as adjustable-delay, and some delay lists changed."
 }
