@@ -42,13 +42,16 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     "version": "0.249",
     "date": "2026-12-15",
-    "title": "No change to flights or screens: an addition to the app’s API",
+    "title": "No change to flights, screens or exports in the app",
     "summary": [
-      "Nothing you see or fly in the app changes in this release: designs open, fly and export as in v0.248.",
-      "The change is in the app’s API, which other sites use to fly design files. It is described in the API guide."
+      "Flights in the app give the same figures as in v0.248, in every aerodynamics model.",
+      "What the app shows, opens, saves and exports is unchanged; only the version it records changes.",
+      "The rest of this release is for the app’s API, which deploys separately; the API guides describe it once that deploy is live."
     ],
     "items": [
-      "NO FLIGHT CHANGES. Flights run in the browser are untouched. Flights run without a screen (through the API) now release the rocket they built as soon as the flight is finished; their results are the same to the last digit, which a test compares before and after."
+      "FLIGHTS. No aerodynamics model, motor or launch setting changed, so a design flown in the app gives the same figures as in v0.248.",
+      "SCREENS, FILES AND EXPORTS. Nothing changed in what the app shows, opens, saves or exports. The version badge, What’s New and the files that record the app version now say v0.249.",
+      "API. The other changes in this release are for the app’s API, which other sites call. The API deploys separately, and its changes are listed in the API guides once that deploy is live."
     ]
   },
   {

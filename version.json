@@ -1,5 +1,5 @@
 {
   "version": "0.249",
   "released": "2026-12-15",
-  "note": "No change to the app’s flights or screens; the change is in the app’s API."
+  "note": "Flights, screens and exports in the app are unchanged; this release carries changes to the app’s API, which deploys separately."
 }
