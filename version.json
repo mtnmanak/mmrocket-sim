@@ -1,5 +1,5 @@
 {
-  "version": "0.248",
+  "version": "0.249",
   "released": "2026-12-15",
-  "note": "Lower base drag behind a gentle boat tail (16° or less) above Mach 1.05 in the Supersonic, Hybrid and Auto models; Rogers Kbf and Classic unchanged."
+  "note": "No change to the app’s flights or screens; the change is in the app’s API."
 }

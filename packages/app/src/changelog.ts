@@ -40,6 +40,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.249",
+    "date": "2026-12-15",
+    "title": "No change to flights or screens: an addition to the app’s API",
+    "summary": [
+      "Nothing you see or fly in the app changes in this release: designs open, fly and export as in v0.248.",
+      "The change is in the app’s API, which other sites use to fly design files. It is described in the API guide."
+    ],
+    "items": [
+      "NO FLIGHT CHANGES. Flights run in the browser are untouched. Flights run without a screen (through the API) now release the rocket they built as soon as the flight is finished; their results are the same to the last digit, which a test compares before and after."
+    ]
+  },
+  {
     "version": "0.248",
     "date": "2026-12-15",
     "title": "Lower base drag behind a gentle boat tail above Mach 1.05 in the Supersonic, Hybrid and Auto models",
