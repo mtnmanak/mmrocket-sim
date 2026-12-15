@@ -148,11 +148,22 @@ export type BodyBaseCandidate = 'off' | 'A' | 'B' | 'D4821';
  */
 export type PitchDampingCandidate = 'off' | 'arm' | 'arm+linear1' | 'arm+linear3';
 
+/**
+ * Round 2 row 18 boat-tail law (A: Supersonic/Hybrid, B: Kbf). 'A16' is the default since C18 (Eric, 2026-12-15):
+ * A applied only where the narrowing component owning the base has a chord half-angle
+ * atan((r_fore - r_aft) / length) at or below 16 deg; steeper tails keep the shipped square law. It acts in
+ * Supersonic, Hybrid's supersonic endpoint and Auto when it re-flies Supersonic. 'off' is the pre-C18 law; 'A', 'B',
+ * 'A8' and 'A10' are research values. Rogers Kbf reads only 'B'; Classic Extended Barrowman ignores every value.
+ */
+export type BoatTailCandidate = 'off' | 'A' | 'B' | 'A8' | 'A10' | 'A16';
+
 export interface SimulationOptions extends NozzleTermOptions {
   /** Per-flight override of the body-base law in non-Classic models (default 'A'). */
   bodyBaseCandidate?: BodyBaseCandidate;
   /** Per-flight override of pitch/yaw damping in non-Classic models (default 'arm+linear1'). */
   pitchDampingCandidate?: PitchDampingCandidate;
+  /** Per-flight override of the boat-tail base law (default 'A16'; acts in Supersonic and Hybrid). */
+  boatTailCandidate?: BoatTailCandidate;
   /** Recovery-free target probe; keeps ignition, charges and separation active. */
   delayProbe?: boolean;
   launchRodLength?: number;
@@ -964,6 +975,11 @@ export class OrkRocket {
     ork.setBodyBaseCandidate(this.handle, candidate);
   }
 
+  /** Select the row 18 boat-tail base law. Defaults to 'A16'; 'off' is the pre-C18 law. */
+  setBoatTailCandidate(candidate: BoatTailCandidate): void {
+    ork.setBoatTailCandidate(this.handle, candidate);
+  }
+
   /** Independently enable power-on nozzle base relief in non-Classic models. Enabled by default. */
   setNozzleBaseReliefEnabled(enabled: boolean): void {
     ork.setNozzleBaseReliefEnabled(this.handle, enabled);
@@ -1123,6 +1139,7 @@ export class OrkRocket {
       nozzleBaseReliefEnabled: options.nozzleBaseReliefEnabled,
       bodyBaseCandidate: options.bodyBaseCandidate,
       pitchDampingCandidate: options.pitchDampingCandidate,
+      boatTailCandidate: options.boatTailCandidate,
     }));
     const parsed = JSON.parse(raw) as FlightResult & { error?: string };
     if (parsed.error) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  OrkRocket, type BodyBaseCandidate, type ComponentNode, type MotorSpec, type PitchDampingCandidate, type RocketSpec,
+  OrkRocket, type BodyBaseCandidate, type BoatTailCandidate, type ComponentNode, type MotorSpec, type PitchDampingCandidate, type RocketSpec,
   type RocketTree,
 } from './orkEngine.js';
 
@@ -250,6 +250,216 @@ describe('pitch/yaw damping about the CG (C12 default arm+linear1)', () => {
   it('rejects an unknown candidate', () => {
     const rocket = OrkRocket.build(REFERENCE_ROCKET);
     expect(() => rocket.setPitchDampingCandidate('linear' as PitchDampingCandidate)).toThrow();
+  });
+});
+
+// C18 (Eric, 2026-12-15: "go on ... C18 (b)"): A16 is the shipped default. It acts in Supersonic and
+// Hybrid's supersonic endpoint (Auto re-flies one of those); Rogers Kbf and Classic never take it.
+// 'off' (the pre-C18 law), 'A', 'B', 'A8' and 'A10' stay as research values.
+describe('boat-tail base law (round 2 row 18, C18 default A16)', () => {
+  // A finned body with a conical boat tail (fineness 0.06 / (2 x 0.0035) > 3, so the
+  // shipped Kbf boat-tail pressure is zero) and a motor that takes it past Mach 1.2.
+  // Its chord half-angle, atan(0.0035 / 0.06) = 3.3 deg, is inside A16's cap.
+  const FORE_R = 0.0125;
+  const AFT_R = 0.009;
+  const boatTailed = (): RocketTree => ({
+    components: [
+      { type: 'nosecone', length: 0.15, aftRadius: FORE_R, thickness: 0.002, shape: 'ogive' },
+      {
+        type: 'bodytube', length: 0.5, outerRadius: FORE_R, thickness: 0.0005, density: 950,
+        children: [
+          { type: 'trapezoidfinset', finCount: 3, rootChord: 0.06, tipChord: 0.03, sweep: 0.03, height: 0.035, thickness: 0.002 },
+          { type: 'innertube', id: 'mount', length: 0.1, outerRadius: 0.0095, thickness: 0.0005, motorMount: true },
+        ],
+      },
+      { type: 'transition', length: 0.06, foreRadius: FORE_R, aftRadius: AFT_R, thickness: 0.001, shape: 'conical', density: 680 },
+    ],
+  });
+  const FAST_MOTOR: MotorSpec = {
+    designation: 'X150', diameter: 0.018, length: 0.1,
+    times: [0, 0.05, 1.2, 1.25], thrusts: [0, 150, 150, 0], masses: [0.12, 0.118, 0.052, 0.05],
+    cgX: 0.05, ejectionDelay: 8.0,
+  };
+  const modes = {
+    Classic: (_rocket: OrkRocket) => {},
+    Kbf: (rocket: OrkRocket) => rocket.setRogersModifiedBarrowman(true),
+    Supersonic: (rocket: OrkRocket) => rocket.setSupersonicAero(true),
+    Hybrid: (rocket: OrkRocket) => rocket.setHybridAero(true),
+  };
+  // Which model each candidate acts in (Hybrid through its supersonic endpoint only).
+  const acts = { A: ['Supersonic', 'Hybrid'], A16: ['Supersonic', 'Hybrid'], B: ['Kbf'] } as const;
+  const cube = (mach: number) => {
+    const w = Math.min(1, Math.max(0, (mach - 1.05) / 0.15));
+    return 1 + w * (AFT_R / FORE_R - 1);
+  };
+  const machs = [0.6, 0.95, 1.05, 1.1, 1.2, 1.5, 2.5];
+
+  it.each(Object.entries(modes))('%s: the default is A16; off is the pre-C18 law; each candidate acts only in its own model above Mach 1.05', (mode, configure) => {
+    const rocket = OrkRocket.buildTree(boatTailed());
+    configure(rocket);
+    const sweep = () => machs.map(mach => rocket.dragSweep({ machMin: mach, machMax: mach }).powerOff);
+    const shipped = sweep(); // the default
+    rocket.setBoatTailCandidate('A16');
+    expect(sweep()).toStrictEqual(shipped);
+    rocket.setBoatTailCandidate('off');
+    const legacy = sweep(); // the pre-C18 law
+    if (!(acts.A16 as readonly string[]).includes(mode)) {
+      expect(legacy).toStrictEqual(shipped); // Kbf and Classic do not change
+    }
+    for (const candidate of ['A', 'A16', 'B'] as const) {
+      rocket.setBoatTailCandidate(candidate);
+      const on = sweep();
+      if (!(acts[candidate] as readonly string[]).includes(mode)) {
+        expect(on).toStrictEqual(legacy);
+        continue;
+      }
+      if (candidate !== 'B') {
+        expect(on).toStrictEqual(shipped); // a 3.3 deg tail: A16 is A, and A is the default
+      }
+      for (const [i, mach] of machs.entries()) {
+        expect(on[i]!.friction).toStrictEqual(legacy[i]!.friction);
+        if (mach <= 1.05) {
+          expect(on[i]).toStrictEqual(legacy[i]);
+          continue;
+        }
+        if (mode !== 'Hybrid' || mach >= 1.2) {
+          // Supersonic and Kbf (and Hybrid at full weight): the cube-law factor exactly.
+          expect(on[i]!.base[0]).toBeCloseTo(legacy[i]!.base[0]! * cube(mach), 12);
+        } else {
+          expect(on[i]!.base[0]).toBeLessThan(legacy[i]!.base[0]!);
+        }
+        if (candidate !== 'B') {
+          expect(on[i]!.pressure).toStrictEqual(legacy[i]!.pressure);
+        } else {
+          // B adds the expansion term the shipped Kbf model lacks behind a fineness >= 3 tail.
+          expect(on[i]!.pressure[0]).toBeGreaterThan(legacy[i]!.pressure[0]!);
+        }
+      }
+    }
+  });
+
+  it('B ramps linearly to the Prandtl-Meyer term over Mach 1.05-1.2, with no plateau', () => {
+    const rocket = OrkRocket.buildTree(boatTailed());
+    rocket.setRogersModifiedBarrowman(true);
+    const term = (mach: number) => {
+      rocket.setBoatTailCandidate('off');
+      const off = rocket.dragSweep({ machMin: mach, machMax: mach }).powerOff.pressure[0]!;
+      rocket.setBoatTailCandidate('B');
+      return rocket.dragSweep({ machMin: mach, machMax: mach }).powerOff.pressure[0]! - off;
+    };
+    const full = term(1.2);
+    expect(full).toBeGreaterThan(0);
+    expect(term(1.125)).toBeCloseTo(full / 2, 6);
+    expect(term(1.05)).toBe(0);
+    expect(term(1.3)).toBeLessThan(full); // the expansion term decays above Mach 1.2
+  });
+
+  it.each(Object.entries(modes))('%s honors the per-flight override and keeps it local', (mode, configure) => {
+    const rocket = OrkRocket.buildTree(boatTailed());
+    configure(rocket);
+    rocket.setMotorById('mount', FAST_MOTOR);
+    const shipped = rocket.simulate(); // the default, A16
+    expect(shipped.summary.maxMachNumber).toBeGreaterThan(1.25);
+    expect(rocket.simulate({ boatTailCandidate: 'A16' })).toStrictEqual(shipped);
+    const legacy = rocket.simulate({ boatTailCandidate: 'off' });
+    if ((acts.A16 as readonly string[]).includes(mode)) {
+      expect(legacy.summary.maxAltitude).not.toBe(shipped.summary.maxAltitude);
+    } else {
+      expect(legacy).toStrictEqual(shipped);
+    }
+    for (const candidate of ['A', 'B'] as const) {
+      const flown = rocket.simulate({ boatTailCandidate: candidate });
+      if (!(acts[candidate] as readonly string[]).includes(mode)) {
+        expect(flown).toStrictEqual(legacy);
+      } else {
+        expect(flown.summary.maxAltitude).not.toBe(legacy.summary.maxAltitude);
+      }
+      rocket.setBoatTailCandidate(candidate);
+      expect(rocket.simulate()).toStrictEqual(flown);
+      expect(rocket.simulate({ boatTailCandidate: 'off' })).toStrictEqual(legacy);
+      rocket.setBoatTailCandidate('A16');
+    }
+    expect(rocket.simulate()).toStrictEqual(shipped);
+  }, 120_000); // up to nine real-kernel supersonic flights per mode
+
+  // C18-cap: A8, A10, A16 are A where the base-owning tail's chord half-angle
+  // atan((r_fore - r_aft) / length) is at or below the cap (inclusive, 0.001 deg tolerance),
+  // and the pre-C18 square law above it.
+  describe('angle caps A8, A10, A16', () => {
+    const TAIL_L = 0.02;
+    const tailAt = (deg: number): RocketTree => {
+      const tree = boatTailed();
+      const tail = tree.components[2] as ComponentNode & { length: number; aftRadius: number };
+      tail.length = TAIL_L;
+      tail.aftRadius = FORE_R - TAIL_L * Math.tan((deg * Math.PI) / 180);
+      return tree;
+    };
+    const caps = { A8: 8, A10: 10, A16: 16 } as const;
+    const sweepMachs = [0.95, 1.1, 1.5, 2.5];
+    const sweepOf = (rocket: OrkRocket, candidate: 'off' | 'A' | keyof typeof caps) => {
+      rocket.setBoatTailCandidate(candidate);
+      return sweepMachs.map(mach => rocket.dragSweep({ machMin: mach, machMax: mach }).powerOff);
+    };
+    const defaultSweep = (rocket: OrkRocket) =>
+      sweepMachs.map(mach => rocket.dragSweep({ machMin: mach, machMax: mach }).powerOff);
+
+    for (const [candidate, cap] of Object.entries(caps) as [keyof typeof caps, number][]) {
+      // Inside: well below, at the cap, within the tolerance. Outside: just past it, well above.
+      const cases: [number, boolean][] = [[cap - 0.5, true], [cap, true], [cap + 0.0005, true],
+        [cap + 0.002, false], [cap + 0.5, false]];
+      it.each(cases)(`${candidate}: a %f deg tail takes A: %s (Supersonic and Hybrid)`, (deg, inside) => {
+        for (const configure of [modes.Supersonic, modes.Hybrid]) {
+          const rocket = OrkRocket.buildTree(tailAt(deg));
+          configure(rocket);
+          const shipped = defaultSweep(rocket); // before any setter: the default
+          const off = sweepOf(rocket, 'off');
+          const a = sweepOf(rocket, 'A');
+          const capped = sweepOf(rocket, candidate);
+          expect(a[2]!.base[0]).toBeLessThan(off[2]!.base[0]!); // A acts on this tail
+          expect(capped).toStrictEqual(inside ? a : off);
+          expect(capped[0]).toStrictEqual(off[0]); // and never below Mach 1.05
+          // The default is A16: A at or below 16 deg (+0.001), the pre-C18 law above it.
+          expect(shipped).toStrictEqual(deg <= 16.001 ? a : off);
+        }
+      });
+    }
+
+    it('caps and the default never act in Classic or Kbf', () => {
+      for (const configure of [modes.Classic, modes.Kbf]) {
+        const rocket = OrkRocket.buildTree(tailAt(3));
+        configure(rocket);
+        const shipped = defaultSweep(rocket);
+        const off = sweepOf(rocket, 'off');
+        expect(shipped).toStrictEqual(off);
+        for (const candidate of Object.keys(caps) as (keyof typeof caps)[]) {
+          expect(sweepOf(rocket, candidate)).toStrictEqual(off);
+        }
+      }
+    });
+
+    it.each([['Supersonic', modes.Supersonic], ['Hybrid', modes.Hybrid]] as const)(
+      '%s: the default and the per-flight override take each cap; a 3 deg tail flies as A, a 25 deg tail as off', (_mode, configure) => {
+        for (const [deg, as] of [[3, 'A'], [25, 'off']] as const) {
+          const rocket = OrkRocket.buildTree(tailAt(deg));
+          configure(rocket);
+          rocket.setMotorById('mount', FAST_MOTOR);
+          const legacy = rocket.simulate({ boatTailCandidate: 'off' });
+          expect(legacy.summary.maxMachNumber).toBeGreaterThan(1.25);
+          const target = as === 'A' ? rocket.simulate({ boatTailCandidate: 'A' }) : legacy;
+          if (as === 'A') expect(target.summary.maxAltitude).not.toBe(legacy.summary.maxAltitude);
+          expect(rocket.simulate()).toStrictEqual(target); // the default, A16
+          expect(rocket.simulate({ boatTailCandidate: 'A16' })).toStrictEqual(target);
+          rocket.setBoatTailCandidate('A8');
+          expect(rocket.simulate()).toStrictEqual(target);
+          rocket.setBoatTailCandidate('off');
+          expect(rocket.simulate()).toStrictEqual(legacy);
+        }
+      }, 120_000);
+  });
+
+  it('rejects an unknown candidate', () => {
+    const rocket = OrkRocket.build(REFERENCE_ROCKET);
+    expect(() => rocket.setBoatTailCandidate('A12' as BoatTailCandidate)).toThrow();
   });
 });
 

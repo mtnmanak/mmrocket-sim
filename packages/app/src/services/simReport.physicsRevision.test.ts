@@ -39,9 +39,9 @@ it('marks delayed and sourced staged ignition as stale even in Classic', () => {
   const delayed = mount('lower', 'launch', 0.537);
   const staged = mount('upper', 'burnout');
   const revision = 'delayed-thrust-knots-v13';
-  // C17 and C12 appended the body-base and damping revisions after v13 (model-scoped: Classic
-  // never reaches them).
-  expect(PHYSICS_REVISION).toBe('pitch-damping-arm-linear-v15');
+  // C17, C12 and C18 appended the body-base, damping and boat-tail revisions after v13 (model-scoped:
+  // Classic never reaches them).
+  expect(PHYSICS_REVISION).toBe('boat-tail-base-a16-v16');
 
   expect(physicsRevisionsFor(single, [onPad])).not.toContain(revision);
   expect(physicsRevisionsFor(single, [delayed])).toContain(revision);
@@ -306,7 +306,7 @@ describe('ordered physics revision history', () => {
 describe('in-line pod base drag provenance', () => {
   it('stamps new runs and flags older Classic runs with a one-copy coaxial or free zero-offset pod', () => {
     const id = 'inline-pod-base-drag-v11';
-    expect(PHYSICS_REVISION).toBe('pitch-damping-arm-linear-v15');
+    expect(PHYSICS_REVISION).toBe('boat-tail-base-a16-v16');
     const old = { physicsRevision: 'radius-ring-instances-v10' };
     for (const instanceCount of [undefined, 1, 2]) {
       for (const radiusMethod of [undefined, 'coaxial', 'free', 'relative', 'surface']) {
@@ -512,5 +512,111 @@ describe('C12 pitch/yaw damping provenance', () => {
     expect(physicsRevisionsMissed(classicRun, kbf).map(r => r.id)).toEqual([]);
     const kbfRun = { ...classicRun, rogersKbf: true };
     expect(physicsRevisionsMissed(kbfRun, classicModel).map(r => r.id)).toEqual([]);
+  });
+});
+
+describe('C18 boat-tail base law A16 provenance', () => {
+  const revision = 'boat-tail-base-a16-v16';
+  const R = 0.02;
+  // A body tube, then a conical tail of the given chord half-angle, then nothing (an exposed base).
+  const tailed = (deg: number, extra: Partial<ComponentNode> = {}): RocketTree => ({
+    components: [{ type: 'stage', children: [
+      { type: 'nosecone', length: 0.1, aftRadius: R },
+      { type: 'bodytube', length: 0.4, outerRadius: R, children: [{ type: 'innertube', id: 'mount', motorMount: true }] },
+      { type: 'transition', length: 0.03, foreRadius: R, aftRadius: R - 0.03 * Math.tan(deg * Math.PI / 180), ...extra },
+    ] }],
+  });
+  const revisionsOf = (tree: RocketTree) => physicsRevisionsFor(tree, [['mount', motor]]);
+
+  it.each([
+    [3, true], [9.46, true], [16, true], [16.0005, true], [16.002, false], [25.6, false], [37.3, false],
+  ] as const)('a %f deg narrowing tail is named: %s', (deg, named) => {
+    expect(revisionsOf(tailed(deg)).includes(revision)).toBe(named);
+  });
+
+  it('names a part the kernel can reach and nothing that cannot narrow to a base', () => {
+    // An automatic fore radius resolves from the tube ahead: R, so the 3 deg tail is named.
+    expect(revisionsOf(tailed(3, { foreRadius: undefined }))).toContain(revision);
+    // A widening transition (a flare), a zero-length transition (a disk to the kernel), and a
+    // tail cone (a flipped nose cone ends in a point) leave no boat-tail base.
+    const flare: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', length: 0.4, outerRadius: R },
+      { type: 'transition', length: 0.03, foreRadius: R, aftRadius: R * 1.2 },
+    ] }] };
+    expect(revisionsOf(flare)).not.toContain(revision);
+    expect(revisionsOf(tailed(3, { length: 0 }))).not.toContain(revision);
+    const tailCone: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', length: 0.4, outerRadius: R },
+      { type: 'nosecone', length: 0.3, aftRadius: R, flipped: true },
+    ] }] };
+    expect(revisionsOf(tailCone)).not.toContain(revision);
+    // A gentle taper inside a pod is reached too (the kernel's base pass covers every part).
+    const pod: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', length: 0.4, outerRadius: R, children: [{ type: 'podset', children: [
+        { type: 'bodytube', length: 0.2, outerRadius: 0.01 },
+        { type: 'transition', length: 0.05, foreRadius: 0.01, aftRadius: 0.008 },
+      ] }] },
+    ] }] };
+    expect(revisionsOf(pod)).toContain(revision);
+  });
+
+  // Stored aeroModel/rogersKbf as buildSimRun records them: Auto stores its resolved model.
+  it.each([
+    ['Classic', 'classic', false, false, 'classic', false],
+    ['Rogers Kbf', 'classic', true, false, 'classic', false],
+    ['Supersonic', 'supersonic', false, false, 'supersonic', true],
+    ['Hybrid', 'hybrid', false, false, 'hybrid', true],
+    ['Auto (Kbf)', 'auto', true, false, 'classic', false],
+    ['Auto (Supersonic)', 'auto', false, true, 'auto-supersonic', true],
+  ] as const)('%s: a run flown before C18 is stale only where A16 acts', (_name, aeroMode, effectiveKbf, autoSupersonic, aeroModel, stale) => {
+    const tree = tailed(9.46);
+    const cur = { aeroMode, effectiveKbf, autoSupersonic, physicsRevisions: revisionsOf(tree) };
+    expect(cur.physicsRevisions).toContain(revision);
+    // Model-scoped as well: it never sets the legacy boolean.
+    expect(requiresPhysicsRevision(tree)).toBe(false);
+    const old = { physicsRevision: 'pitch-damping-arm-linear-v15', aeroModel, rogersKbf: effectiveKbf } as const;
+    expect(physicsRevisionsMissed(old, cur).map(r => r.id)).toEqual(stale ? [revision] : []);
+    expect(physicsChangeLabels(physicsRevisionsMissed(old, cur))).toEqual(stale ? ['the boat-tail base drag physics'] : []);
+    // Aero, not atmosphere: retained auto-delay and recovery evidence does not exempt it.
+    expect(physicsRevisionsMissed(old, cur, { includeModelRevisions: false }).map(r => r.id)).toEqual(stale ? [revision] : []);
+    expect(runCarriesPhysicsRevision({ ...old, physicsRevision: PHYSICS_REVISION }, cur)).toBe(true);
+    // A steeper tail (above the cap) leaves every model's run current.
+    const steep = { ...cur, physicsRevisions: revisionsOf(tailed(25.6)) };
+    expect(physicsRevisionsMissed(old, steep).map(r => r.id)).toEqual([]);
+  });
+
+  it('leaves a model switch to the model-change flag, not this revision', () => {
+    const supersonic = { aeroMode: 'supersonic', effectiveKbf: false, autoSupersonic: false,
+      physicsRevisions: revisionsOf(tailed(5)) } as const;
+    const kbfRun = { physicsRevision: 'pitch-damping-arm-linear-v15', aeroModel: 'classic', rogersKbf: true } as const;
+    expect(physicsRevisionsMissed(kbfRun, supersonic).map(r => r.id)).toEqual([]);
+    const supersonicRun = { ...kbfRun, aeroModel: 'supersonic', rogersKbf: false } as const;
+    const kbf = { ...supersonic, aeroMode: 'classic', effectiveKbf: true } as const;
+    expect(physicsRevisionsMissed(supersonicRun, kbf).map(r => r.id)).toEqual([]);
+  });
+});
+
+describe('C18 boat-tail provenance reads the run\'s recorded peak Mach', () => {
+  const R = 0.02;
+  const tree: RocketTree = { components: [{ type: 'stage', children: [
+    { type: 'bodytube', length: 0.4, outerRadius: R, children: [{ type: 'innertube', id: 'mount', motorMount: true }] },
+    { type: 'transition', length: 0.03, foreRadius: R, aftRadius: R - 0.005 },
+  ] }] };
+  const cur = { aeroMode: 'supersonic', effectiveKbf: false, autoSupersonic: false,
+    physicsRevisions: physicsRevisionsFor(tree, [['mount', motor]]) } as const;
+  const old = { physicsRevision: 'pitch-damping-arm-linear-v15', aeroModel: 'supersonic', rogersKbf: false } as const;
+  it.each([
+    [undefined, true], [Number.NaN, true], [0.5, false], [0.9999, false], [1.0, true], [1.0464, true], [2.0, true],
+  ] as const)('a run with recorded peak Mach %s is stale: %s', (maxMach, stale) => {
+    const run = maxMach === undefined ? old : { ...old, maxMach };
+    expect(physicsRevisionsMissed(run, cur).map(r => r.id)).toEqual(stale ? ['boat-tail-base-a16-v16'] : []);
+    // The same answer with the Auto-delay and recovery-evidence options.
+    expect(physicsRevisionsMissed(run, cur, { includeModelRevisions: false, includeSeriesRevisions: false })
+      .map(r => r.id)).toEqual(stale ? ['boat-tail-base-a16-v16'] : []);
+  });
+  it('leaves every other revision to its own scope: a slow Kbf run still misses the damping', () => {
+    const kbfCur = { ...cur, aeroMode: 'classic', effectiveKbf: true } as const;
+    const kbfRun = { physicsRevision: 'body-base-law-a-v14', aeroModel: 'classic', rogersKbf: true, maxMach: 0.5 } as const;
+    expect(physicsRevisionsMissed(kbfRun, kbfCur).map(r => r.id)).toEqual(['pitch-damping-arm-linear-v15']);
   });
 });

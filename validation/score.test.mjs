@@ -12,7 +12,9 @@ const anchors = JSON.parse(readFileSync(new URL('anchors.json', import.meta.url)
 // and the HB-2 fixture on the AEDC drawing contour (Classic 8 -> 15 is the fixture alone).
 // C17 (Eric, 2026-12-14): body-base candidate A is the non-Classic default; it passes one more
 // gate point in each non-Classic model (TR R-100 config 78 finned C_D,T at M1.00) and leaves Classic at 15.
-const gateScores = { '': 15, '--kbf': 46, '--supersonic': 80, '--hybrid': 81 };
+// C18 (Eric, 2026-12-15): boat-tail law A16 is the default in Supersonic and Hybrid; it passes nine more ARCAS
+// supersonic total-drag gate points in each (Mach 1.8-3.95, one 14.6 deg tail) and turns none from pass to fail.
+const gateScores = { '': 15, '--kbf': 46, '--supersonic': 89, '--hybrid': 90 };
 const gateCount = 217;
 const cases = [
   [82, 1.78, 0.438, 0.142, 0.007],
@@ -364,8 +366,9 @@ test('v0.235 switches: --no-* flags score the pre-v0.235 laws; the old --experim
   const off = ['--no-supersonic-base', '--no-sweep-wave', '--no-kbf-section-sweep'];
   // The R-100 promotion adds gates without adding a pass under either legacy model. The legacy
   // run also takes the pre-C17 body-base law (--candidate off); with the default A it is Kbf 38, Supersonic 75.
+  // The legacy run also takes the pre-C18 boat-tail law (--boat-tail off; Kbf ignores it).
   for (const [flag, want] of [['--kbf', 37], ['--supersonic', 75]]) {
-    const result = spawnSync(process.execPath, ['validation/score.mjs', flag, ...off, '--candidate', 'off'], { cwd: root, encoding: 'utf8' });
+    const result = spawnSync(process.execPath, ['validation/score.mjs', flag, ...off, '--candidate', 'off', '--boat-tail', 'off'], { cwd: root, encoding: 'utf8' });
     assert.equal(result.stderr, '');
     assert.ok(result.stdout.includes(`Gate points: ${want}/${gateCount} within tolerance`), `${flag} with all three off`);
   }
@@ -373,5 +376,112 @@ test('v0.235 switches: --no-* flags score the pre-v0.235 laws; the old --experim
     const result = spawnSync(process.execPath, ['validation/score.mjs', old], { cwd: root, encoding: 'utf8' });
     assert.equal(result.status, 2, old);
     assert.ok(result.stderr.includes(`use --no-${old.slice(15)} to turn it off`), old);
+  }
+});
+
+// Round 2 row 18 (decision 12): the boat-tail research switch and its component cells. Every new cell is
+// informational, so the 178-point gate set and its published percentages are untouched.
+const boatTailCells = {
+  'd4821-bt-': 6, 'l56k22-bt-': 13, 'tnd7192-bt-': 4, 'l51f29-': 5,
+};
+test('row 18 boat-tail cells are informational and complete; the Fig. 13(a) set has all 15 symbols', () => {
+  const names = Object.keys(anchors).filter(name => !name.startsWith('_'));
+  for (const [prefix, count] of Object.entries(boatTailCells)) {
+    const cells = names.filter(name => name.startsWith(prefix));
+    assert.equal(cells.length, count, prefix);
+    for (const cell of cells) {
+      const tree = fixture(anchors[cell].fixture);
+      assert.equal(tree.components.at(-1).type, 'transition', `${cell}: ends in the boat tail`);
+      assert.ok(tree.components.at(-1).aftRadius < tree.components.at(-1).foreRadius, `${cell}: decreasing`);
+      for (const series of anchors[cell].series) {
+        assert.equal(series.gate, false, `${cell}/${series.id} must not gate`);
+        for (const point of series.points) assert.ok(point.length === 3 && point[2] > 0, `${cell}: bad point ${point}`);
+      }
+    }
+  }
+  const fig13a = names.filter(name => name.endsWith('-fig13a-2read'));
+  assert.equal(fig13a.length, 15);
+  for (const cell of fig13a) {
+    const [series] = anchors[cell].series;
+    assert.equal(series.quantity, 'cdAfterbody');
+    assert.equal(series.gate, false);
+    // The report's stated +/-0.01 combined with the reading bound, never less than the stated accuracy.
+    assert.ok(series.points[0][2] >= 0.01 && series.points[0][2] < 0.011, cell);
+  }
+});
+
+function candidateAt(tree, flag, candidate, mach) {
+  resetEngine();
+  const rocket = OrkRocket.buildTree(tree);
+  if (flag === '--kbf') rocket.setRogersModifiedBarrowman(true);
+  if (flag === '--supersonic') rocket.setSupersonicAero(true);
+  rocket.setBoatTailCandidate(candidate);
+  return rocket.dragSweep({ machMin: mach, machMax: mach, machStep: 0.025, aoaDeg: 0 }).powerOff;
+}
+
+// C18 (Eric, 2026-12-15): the default boat-tail law is A16; --boat-tail names any other value and says so.
+const stripBoatTail = s => s.replace(/Boat-tail base law: \w+ \((?:pre-C18|research)\), not the default A16\.\n\n/, '');
+
+test('--boat-tail: A16 is the implicit default, Kbf and Classic ignore A, B is Kbf only, and the tail quantities sample the exact Mach', { timeout: 120_000 }, () => {
+  const cell = 'd4821-bt-l15-b5'; // a 4.9 deg tail: inside A16's cap
+  const base = ['validation/score.mjs', '--fixture', `validation/fixtures/${anchors[cell].fixture}`];
+  const run = (...args) => spawnSync(process.execPath, [...base, ...args], { cwd: root, encoding: 'utf8' });
+  const invalid = run('--kbf', '--boat-tail', 'D4821');
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /--boat-tail requires off, A, B, A8, A10 or A16/);
+  const supersonic = run('--supersonic').stdout;
+  assert.doesNotMatch(supersonic, /Boat-tail base law/);
+  assert.equal(run('--supersonic', '--boat-tail', 'A16').stdout, supersonic, 'A16 is the default');
+  assert.equal(stripBoatTail(run('--supersonic', '--boat-tail', 'A').stdout), supersonic, 'a 4.9 deg tail: A16 is A');
+  const off = run('--supersonic', '--boat-tail', 'off').stdout;
+  assert.match(off, /Boat-tail base law: off \(pre-C18\), not the default A16\./);
+  assert.notEqual(stripBoatTail(off), supersonic, 'off scores the pre-C18 law');
+  for (const value of ['off', 'A', 'B']) {
+    assert.equal(stripBoatTail(run('--boat-tail', value).stdout), run().stdout, `Classic ignores ${value}`);
+  }
+  assert.equal(stripBoatTail(run('--supersonic', '--boat-tail', 'B').stdout), stripBoatTail(off), 'B is Kbf only');
+  for (const value of ['off', 'A']) {
+    assert.equal(stripBoatTail(run('--kbf', '--boat-tail', value).stdout), run('--kbf').stdout, `Kbf ignores ${value}`);
+  }
+  const tree = fixture(anchors[cell].fixture);
+  const forebody = { ...tree, components: tree.components.slice(0, -1) };
+  for (const [flag, candidate] of [['--supersonic', 'A16'], ['--supersonic', 'A'], ['--kbf', 'B']]) {
+    const scored = run(flag, '--boat-tail', candidate);
+    assert.equal(scored.status, 0, scored.stderr);
+    for (const mach of [0.95, 1.25]) {
+      const full = candidateAt(tree, flag, candidate, mach);
+      const fore = candidateAt(forebody, flag, candidate, mach);
+      const [, , baseModel] = scoredRow(scored.stdout, cell, 'cd-base-fig15b', mach);
+      const [, , tailModel] = scoredRow(scored.stdout, cell, 'cd-afterbody-fig17b', mach);
+      assert.ok(Math.abs(Number(baseModel) - full.base[0]) <= 0.000050001, `${flag} ${candidate} M${mach} base`);
+      assert.ok(Math.abs(Number(tailModel) - (full.pressure[0] - fore.pressure[0] + full.base[0])) <= 0.000050001,
+        `${flag} ${candidate} M${mach} tail`);
+      if (mach === 1.25) {
+        // Above Mach 1.2 every candidate carries the full cube law: base x r_b / r_fore.
+        const legacy = candidateAt(tree, flag, 'off', mach);
+        const tail = tree.components.at(-1);
+        const ratio = tail.aftRadius / tail.foreRadius;
+        assert.ok(Math.abs(full.base[0] - legacy.base[0] * ratio) < 1e-12, `${flag} ${candidate} cube law`);
+      }
+    }
+  }
+});
+
+test('--boat-tail A8/A10/A16: A on tails at or below the cap, the pre-C18 law above it; the default is A16', { timeout: 120_000 }, () => {
+  const runCell = (cell, ...args) => spawnSync(process.execPath,
+    ['validation/score.mjs', '--fixture', `validation/fixtures/${anchors[cell].fixture}`, '--supersonic', ...args],
+    { cwd: root, encoding: 'utf8' });
+  // 4.9 deg (D-4821 l15-b5), 9.8 deg (D-4821 l15-b10), 17.0 deg chord (TN D-7192 config 1).
+  for (const [cell, inside] of [['d4821-bt-l15-b5', ['A8', 'A10', 'A16']], ['d4821-bt-l15-b10', ['A10', 'A16']],
+    ['tnd7192-bt-config1', []]]) {
+    const off = stripBoatTail(runCell(cell, '--boat-tail', 'off').stdout);
+    const a = stripBoatTail(runCell(cell, '--boat-tail', 'A').stdout);
+    assert.notEqual(a, off, `${cell}: A moves it`);
+    for (const cap of ['A8', 'A10', 'A16']) {
+      const scored = runCell(cell, '--boat-tail', cap);
+      assert.equal(scored.status, 0, scored.stderr);
+      assert.equal(stripBoatTail(scored.stdout), inside.includes(cap) ? a : off, `${cell} ${cap}`);
+    }
+    assert.equal(runCell(cell).stdout, inside.includes('A16') ? a : off, `${cell} default`);
   }
 });

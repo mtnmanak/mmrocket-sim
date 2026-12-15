@@ -30,6 +30,7 @@ export {
   type AeroDiagnostics,
   type BodyBaseCandidate,
   type PitchDampingCandidate,
+  type BoatTailCandidate,
   type ComponentInfo,
   type ComponentNode,
   type ComponentPosition,

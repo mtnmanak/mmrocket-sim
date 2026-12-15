@@ -1,0 +1,34 @@
+{
+  "name": "NASA TN D-4821 nacelle, L/Dm 1.0 conical afterbody, beta 3 deg, flat base (Ab/Am 0.8)",
+  "_notes": [
+    "Compton (1968), NASA TN D-4821, Langley 16-ft transonic tunnel; D_m = 0.1524 m; strut-mounted, finless, transition fixed. Coefficients on A_m.",
+    "Afterbody aft of station B: conical, length 1 D_m, base radius from the printed Ab/Am 0.8 (r_b = R sqrt(Ab/Am)); the kernel's boat-tail angle atan((R - r_b)/L) is then within 0.3 deg of the nominal beta.",
+    "Forebody (cone nose and cylinder) is a stand-in: the scored quantities are the last component's pressure drag (pressure minus the same body without it) and the exposed base drag, which do not depend on it. Friction is excluded in the source and the scorer."
+  ],
+  "components": [
+    {
+      "type": "nosecone",
+      "finish": "polished",
+      "shape": "conical",
+      "length": 0.4572,
+      "aftRadius": 0.0762,
+      "thickness": 0.002
+    },
+    {
+      "type": "bodytube",
+      "finish": "polished",
+      "length": 0.762,
+      "outerRadius": 0.0762,
+      "thickness": 0.002
+    },
+    {
+      "type": "transition",
+      "finish": "polished",
+      "shape": "conical",
+      "length": 0.1524,
+      "foreRadius": 0.0762,
+      "aftRadius": 0.0681554,
+      "thickness": 0.002
+    }
+  ]
+}

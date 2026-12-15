@@ -10,6 +10,7 @@ import info.openrocket.core.aerodynamics.AerodynamicForces;
 import info.openrocket.core.aerodynamics.BarrowmanCalculator;
 import info.openrocket.core.aerodynamics.BarrowmanCalculator.BodyBaseCandidate;
 import info.openrocket.core.aerodynamics.BarrowmanCalculator.PitchDampingCandidate;
+import info.openrocket.core.aerodynamics.BarrowmanCalculator.BoatTailCandidate;
 import info.openrocket.core.aerodynamics.FlightConditions;
 import info.openrocket.core.document.Simulation;
 import info.openrocket.core.logging.SimulationAbort;
@@ -634,6 +635,16 @@ public final class OrkEngine {
         throw new IllegalArgumentException("Unknown pitchDampingCandidate: " + candidate);
     }
 
+    /** Round 2 row 18 boat tail: "A16" (the default since C18, 2026-12-15) | "off" (pre-C18) | "A" | "B" | "A8" | "A10". */
+    @JSExport
+    public static void setBoatTailCandidate(int rocketHandle, String candidate) {
+        ((RocketCtx) get(rocketHandle)).boatTailCandidate = parseBoatTailCandidate(candidate);
+    }
+
+    private static BoatTailCandidate parseBoatTailCandidate(String candidate) {
+        return "off".equals(candidate) ? BoatTailCandidate.OFF : BoatTailCandidate.valueOf(candidate);
+    }
+
     // OR #2731: both flight air and Mach-alt Reynolds matching follow the
     // same non-Classic boundary as the aerodynamic calculator.
     private static boolean geopotentialIsa(RocketCtx ctx) {
@@ -656,6 +667,7 @@ public final class OrkEngine {
         calc.setNozzleBaseReliefEnabled(ctx.nozzleBaseReliefEnabled);
         calc.setBodyBaseCandidate(ctx.bodyBaseCandidate);
         calc.setPitchDampingCandidate(ctx.pitchDampingCandidate);
+        calc.setBoatTailCandidate(ctx.boatTailCandidate);
         return calc;
     }
 
@@ -1209,6 +1221,10 @@ public final class OrkEngine {
         if (pitchDampingCandidate != null) {
             aeroCalc.setPitchDampingCandidate(parsePitchDampingCandidate(pitchDampingCandidate));
         }
+        String boatTailCandidate = JsonLite.str(o, "boatTailCandidate", null);
+        if (boatTailCandidate != null) {
+            aeroCalc.setBoatTailCandidate(parseBoatTailCandidate(boatTailCandidate));
+        }
         int randomSeed = (int) JsonLite.dbl(o, "randomSeed", 42);
         conditions.setWindModel(windModelFor(o, randomSeed));
         conditions.setAerodynamicCalculator(aeroCalc);
@@ -1400,6 +1416,8 @@ public final class OrkEngine {
         BodyBaseCandidate bodyBaseCandidate = BodyBaseCandidate.A;
         // C12 (Eric, 2026-12-15): arm+linear1 is the default; "off" flies the pre-C12 damping.
         PitchDampingCandidate pitchDampingCandidate = PitchDampingCandidate.ARM_LINEAR1;
+        // C18 (Eric, 2026-12-15): A16 is the default; "off" flies the pre-C18 base law.
+        BoatTailCandidate boatTailCandidate = BoatTailCandidate.A16;
         double hybridLow = BarrowmanCalculator.M_LOW;
         double hybridHigh = BarrowmanCalculator.M_HIGH;
 
