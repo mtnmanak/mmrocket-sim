@@ -143,10 +143,13 @@ export interface NozzleTermOptions {
 /**
  * Round 2 row 25 (C25): 'off' (default) | 'sp8039' (gamma 1.20, eta_F 0.96) | its gamma and eta_F
  * sensitivity arms | 'sp8039-r95' (relief-share upper bound, eps_0.95/eps) | 'cut' (f = 0 once the
- * flight is separated: the bracket, not a candidate).
+ * flight is separated: the bracket, not a candidate). Round 3 (C25 candidate B, PREREG2 section 1):
+ * 'sep-linear' (thrust half x min(1, F/F_sep,stand), relief x min(1, F/F_sep,flight), F_sep the stand thrust where
+ * the isentropic exit pressure is psi P_ref or psi P_h, psi 0.40) and its psi sensitivity arms 'sep-linear-p30',
+ * 'sep-linear-p50'.
  */
 export type PressureThrustTailoff = 'off' | 'sp8039' | 'sp8039-g118' | 'sp8039-g125'
-  | 'sp8039-e092' | 'sp8039-e098' | 'sp8039-r95' | 'cut';
+  | 'sp8039-e092' | 'sp8039-e098' | 'sp8039-r95' | 'cut' | 'sep-linear' | 'sep-linear-p30' | 'sep-linear-p50';
 
 /**
  * Body-base drag law for exposed aft-facing body bases in non-Classic models (Round 2 row 17).
@@ -1205,6 +1208,9 @@ export interface PressureThrustTailoffProbe {
   reason: number;
   clamped: boolean;
   chamberPressure: number | null;
+  /** Round 3, the sep-linear arms only: F_sep,stand and F_sep,flight (N); null for the other arms. */
+  sepThrustStand: number | null;
+  sepThrustFlight: number | null;
 }
 
 /** Research/test only: f for one motor copy at a stand thrust (N) and an ambient pressure (Pa). */

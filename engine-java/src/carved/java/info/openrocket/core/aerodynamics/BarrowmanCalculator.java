@@ -248,17 +248,32 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	 * stand), the base relief its own factor from the FLIGHT state only (whole while the
 	 * flight nozzle flows full; the jet-filled share of the exit once it separates; the same
 	 * linear ramp to zero below the stand choke thrust). See AbstractSimulationStepper.NozzleTailoff.
+	 * <p>
+	 * Round 3 (C25 candidate B, PREREG2 section 1, 15 Dec 2026): SEP_LINEAR is the one-parameter
+	 * fade, thrust half x min(1, F / F_sep,stand) and relief x min(1, F / F_sep,flight), F_sep the
+	 * stand thrust (SP8039's own stand inversion, gamma 1.20, eta_F 0.96) at the chamber pressure
+	 * whose isentropic exit pressure is psi P_ref (stand) or psi P_h (flight); psi = 0.40 (the
+	 * Summerfield criterion, a literature value, not fitted). SEP_LINEAR_P30 and SEP_LINEAR_P50 are
+	 * its psi sensitivity arms (0.30, 0.50), reported, never chosen by fit.
 	 */
 	public enum PressureThrustTailoff {
 		OFF(0, 0), SP8039(1.20, 0.96), SP8039_G118(1.18, 0.96), SP8039_G125(1.25, 0.96),
-		SP8039_E092(1.20, 0.92), SP8039_E098(1.20, 0.98), SP8039_R95(1.20, 0.96), CUT(1.20, 0.96);
+		SP8039_E092(1.20, 0.92), SP8039_E098(1.20, 0.98), SP8039_R95(1.20, 0.96), CUT(1.20, 0.96),
+		SEP_LINEAR(1.20, 0.96, 0.40), SEP_LINEAR_P30(1.20, 0.96, 0.30), SEP_LINEAR_P50(1.20, 0.96, 0.50);
 
 		public final double gamma;
 		public final double eta;
+		/** Round 3: the separation pressure ratio psi of the SEP_LINEAR arms; NaN for every other value. */
+		public final double psi;
 
 		PressureThrustTailoff(double gamma, double eta) {
+			this(gamma, eta, Double.NaN);
+		}
+
+		PressureThrustTailoff(double gamma, double eta, double psi) {
 			this.gamma = gamma;
 			this.eta = eta;
+			this.psi = psi;
 		}
 
 		public boolean isCut() {

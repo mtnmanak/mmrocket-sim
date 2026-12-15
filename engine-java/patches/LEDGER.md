@@ -192,6 +192,19 @@
   BadaBoom: BALLS-25 -8.58 % (round 1 -9.68 %; the relief half now -0.60 % alone, was -1.63 %), Seymour -1.41 %; the
   drag step at the three readable burnouts -0.02 to -0.06 N. Mutations M4-M10 (cluster weights, pods-only fade, choke
   at P_ref, relief from the stand state, aft path reading g, relief ramp dropped, relief faded only below F*) each fail.
+- **Round 3: candidate B, the one-parameter linear fade (C25 PREREG2 section 1, 15 Dec 2026; research arms, default
+  OFF).** New values `SEP_LINEAR` (psi 0.40), `SEP_LINEAR_P30`, `SEP_LINEAR_P50` (sensitivity; `psi` on the enum, NaN for
+  the other values; bridge strings `sep-linear`, `sep-linear-p30`, `sep-linear-p50`). `NozzleTailoff` takes psi; for
+  these arms `fade` skips eq. (32), the separated-flow factors and the closing ramp and returns f = min(1, F / F_sep,stand)
+  with r = min(1, F / F_sep,flight): F_sep is the class's own stand thrust eta P_c A_t C_F,total(P_c / P_ref) at the chamber
+  pressure where the isentropic full-flow exit pressure equals psi P_ref (stand; a per-mount constant, `mountConstants`
+  slot 6) or psi P_h (flight; per call). psi = 0.40 is the Summerfield criterion (P_sep about 0.4 P_a), a literature value,
+  not fitted. Exactly 1 at F >= F_sep (no stage entry: bit-identical main burn), continuous at F_sep, linear below it,
+  exactly 0 at F = 0 (the closing is the factor itself). F_sep not positive and finite (no positive stand thrust at that
+  chamber pressure): factor 1. eps <= 1, missing throats, stage weighting (copies d_e^2), counters and both relief paths
+  exactly as SP8039. Reasons: 2 when f < 1, 1 when only r < 1 (a pad above P_ref), 0 otherwise; the closing-ramp and clamp
+  counters stay 0. Probe adds `sepThrustStand` and `sepThrustFlight` (null for the other arms). Off and the SP8039 arms
+  unchanged. Detail and measurements: `.lane/REPORT-C25-r3-B.md` of the lane (worktree `C:\git\oor-wt\c25b`).
 - **Equation tests (E1-E3), continuity and identities.** `packages/engine/src/pressureThrustTailoff.test.ts`; the
   references are computed in the test from the reader's forms (calc-k480.mjs), never hard-coded. Detail: the C25 lane
   report.

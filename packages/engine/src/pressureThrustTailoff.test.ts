@@ -565,3 +565,170 @@ describe('C25 round 2 flights: the relief factor and the cluster weighting reach
     expect(reliefDiffers).toBeGreaterThan(5);
   }, 120000);
 });
+
+/**
+ * C25 round 3, candidate B (PREREG2 section 1, docs/research/c25-fade-2026-12-15/PREREG2.md): 'sep-linear' and its psi
+ * sensitivity arms. Thrust half x min(1, F / F_sep,stand), relief x min(1, F / F_sep,flight); F_sep is the stand thrust
+ * (the same stand model the SP-8039 inversion uses: gamma 1.20, eta_F 0.96, the reader's cfTotal against P_ref) at the
+ * chamber pressure where the isentropic full-flow exit pressure q P_c equals psi P_ref (stand) or psi P_h (flight).
+ * References computed here from those forms; nothing taken from the kernel.
+ */
+const SEP_ARMS: Array<[Exclude<PressureThrustTailoff, 'off'>, number]> = [['sep-linear', 0.4], ['sep-linear-p30', 0.3], ['sep-linear-p50', 0.5]];
+
+/** The reference separation thrust for a nozzle (eps, A_t) at psi and ambient pa: stand thrust at P_c = psi pa / q. */
+function sepThrustRef(ee: number, at: number, psi: number, pa: number): number {
+  const ref = reference(1.2);
+  const pc = psi * pa / ref.cfVac(ee).q;
+  return 0.96 * pc * at * ref.cfTotal(ee, pc / P_REF).cf;
+}
+const linear = (F: number, Fsep: number) => (Fsep > 0 && Number.isFinite(Fsep) && F < Fsep ? Math.max(F, 0) / Fsep : 1);
+
+describe('C25 round 3: candidate B, the one-parameter linear fade (probe)', () => {
+  it('F_sep,stand and F_sep,flight are the stand thrust at q P_c = psi P_ref and psi P_h; f and r are min(1, F / F_sep)', () => {
+    for (const [arm, psi] of SEP_ARMS) {
+      const Fs = sepThrustRef(K480_EE, K480_AT, psi, P_REF);
+      for (const ph of [89875, 54020, 23463]) {
+        const Ff = sepThrustRef(K480_EE, K480_AT, psi, ph);
+        expect(Ff).toBeLessThan(Fs);
+        for (const F of [2 * Fs, 1.2 * Fs, 0.9 * Fs, 0.5 * Fs, 0.9 * Ff, 0.3 * Ff, 0.01 * Ff]) {
+          const p = k480Probe(arm, F, ph);
+          expect(Math.abs(p.sepThrustStand! / Fs - 1), `${arm} F_sep,stand`).toBeLessThan(1e-9);
+          expect(Math.abs(p.sepThrustFlight! / Ff - 1), `${arm} F_sep,flight at ${ph}`).toBeLessThan(1e-9);
+          expect(Math.abs(p.fade - linear(F, Fs)), `${arm} f at F ${F}, P_h ${ph}`).toBeLessThan(1e-9);
+          expect(Math.abs(p.relief - linear(F, Ff)), `${arm} r at F ${F}, P_h ${ph}`).toBeLessThan(1e-9);
+          expect(p.clamped).toBe(false);
+          expect(p.chamberPressure).toBeNull();
+          expect(p.reason).toBe(F < Fs ? 2 : 0);
+        }
+      }
+    }
+    // Near vacuum the separation chamber pressure psi P_h / q lies so far below the stand choke point that the stand model
+    // (extrapolated there; the reader's forms are undefined) gives no positive thrust: the relief is whole for every F > 0.
+    for (const [arm, psi] of SEP_ARMS) {
+      const Fs = sepThrustRef(K480_EE, K480_AT, psi, P_REF);
+      for (const F of [0.5 * Fs, 0.01 * Fs, 1e-6]) {
+        const p = k480Probe(arm, F, 2000);
+        expect(p.sepThrustFlight!).toBeLessThanOrEqual(0);
+        expect(p.relief).toBe(1);
+        expect(Math.abs(p.fade - F / Fs)).toBeLessThan(1e-9);
+      }
+    }
+    // psi orders the separation thrust: a larger psi separates earlier in the tail.
+    const fs = SEP_ARMS.map(([arm]) => k480Probe(arm, 100, 54020).sepThrustStand!);
+    expect(fs[1]).toBeLessThan(fs[0]!);
+    expect(fs[0]).toBeLessThan(fs[2]!);
+  });
+
+  it('full flow returns exactly 1 for both factors; exactly 0 at F = 0; continuous at F_sep', () => {
+    for (const [arm, psi] of SEP_ARMS) {
+      const Fs = sepThrustRef(K480_EE, K480_AT, psi, P_REF);
+      for (const ph of [89875, 23463]) {
+        const Ff = sepThrustRef(K480_EE, K480_AT, psi, ph);
+        for (const F of [1.0001 * Fs, 1.5 * Fs, Math.max(450, 1.0001 * Fs)]) {
+          const p = k480Probe(arm, F, ph);
+          expect(p.fade).toBe(1);
+          expect(p.relief).toBe(1);
+          expect(p.reason).toBe(0);
+        }
+        const zero = k480Probe(arm, 0, ph);
+        expect(zero.fade).toBe(0);
+        expect(zero.relief).toBe(0);
+        for (const Fsep of [Fs, Ff]) {
+          const below = k480Probe(arm, Fsep * (1 - 1e-9), ph), above = k480Probe(arm, Fsep * (1 + 1e-9), ph);
+          expect(Math.abs(below.fade - above.fade)).toBeLessThan(1e-8);
+          expect(Math.abs(below.relief - above.relief)).toBeLessThan(1e-8);
+        }
+        expect(k480Probe(arm, 1e-9, ph).fade).toBeLessThan(1e-10);
+      }
+    }
+  });
+
+  it('relief >= thrust factor wherever P_h <= P_ref, over every shipped nozzle (sep-linear)', () => {
+    let n = 0;
+    for (const row of nozzleRows) {
+      const ee = (row.exitDiameterM! / row.throatDiameterM!) ** 2;
+      if (ee <= 1 + 1e-9) continue;
+      const Fs = probePressureThrustTailoff('sep-linear', row.throatDiameterM!, row.exitDiameterM!, 1, P_REF).sepThrustStand;
+      if (!(Fs! > 0)) continue;
+      for (const ph of [P_REF, 90000, 60000, 30000, 10000, 1000]) {
+        for (const s of [1e-3, 0.1, 0.5, 0.9, 0.999, 1.2]) {
+          const p = probePressureThrustTailoff('sep-linear', row.throatDiameterM!, row.exitDiameterM!, s * Fs!, ph);
+          expect(p.relief, `${row.designation} P_h ${ph} F/F_sep ${s}`).toBeGreaterThanOrEqual(p.fade);
+          n++;
+        }
+      }
+    }
+    expect(n).toBeGreaterThan(1000);
+  });
+
+  it('a pad above 101,325 Pa: between F_sep,stand and F_sep,flight only the relief fades (reason 1)', () => {
+    const ph = 104000;
+    const Fs = sepThrustRef(K480_EE, K480_AT, 0.4, P_REF), Ff = sepThrustRef(K480_EE, K480_AT, 0.4, ph);
+    expect(Ff).toBeGreaterThan(Fs);
+    const F = 0.5 * (Fs + Ff);
+    const p = k480Probe('sep-linear', F, ph);
+    expect(p.reason).toBe(1);
+    expect(p.fade).toBe(1);
+    expect(Math.abs(p.relief - F / Ff)).toBeLessThan(1e-9);
+  });
+
+  it('eps <= 1 (G69N) is not faded, and the SP-8039 arms report no separation thrust', () => {
+    const g69 = nozzleRows.find(m => m.catalogDesignation === 'G69N')!;
+    const p = probePressureThrustTailoff('sep-linear', g69.throatDiameterM!, g69.exitDiameterM!, 1, 54020);
+    expect(p.reason).toBe(4);
+    expect(p.fade).toBe(1);
+    expect(p.relief).toBe(1);
+    expect(p.sepThrustStand).toBeNull();
+    expect(k480Probe('sp8039', 100, 54020).sepThrustStand).toBeNull();
+    expect(k480Probe('sp8039', 100, 54020).sepThrustFlight).toBeNull();
+  });
+});
+
+describe('C25 round 3 flights: candidate B reaches the kernel', () => {
+  it('single mount: g and R follow the probe sample by sample, the main burn is untouched, both reach zero with the curve', () => {
+    const rocket = OrkRocket.buildTree(rocketTree(true));
+    rocket.setMotorById('mount', RELIEF_MOTOR);
+    rocket.setRogersModifiedBarrowman(true);
+    const on = rocket.simulate({ launchRodLength: 1.5, series: 'full', launchAltitude: 1500, maxTime: 3.2,
+      pressureThrustTailoff: 'sep-linear' });
+    const curve = curveOf(RELIEF_MOTOR);
+    const rows = realized(rocket, on, curve, k480.exitDiameterM!);
+    const Fs = sepThrustRef(K480_EE, K480_AT, 0.4, P_REF);
+    let thrustOnly = 0, both = 0, full = 0, low = 0;
+    for (const x of rows) {
+      const F = curve(x.t);
+      const p = k480Probe('sep-linear', F, x.P);
+      expect(Math.abs(x.g - p.fade), `g at t ${x.t}`).toBeLessThan(1e-6);
+      expect(Math.abs(x.R - p.relief), `R at t ${x.t}`).toBeLessThan(1e-6);
+      expect(Math.abs(p.fade - linear(F, Fs))).toBeLessThan(1e-9);
+      if (p.fade < 0.99 && p.relief === 1) thrustOnly++;
+      if (p.relief < 0.99) both++;
+      if (p.fade === 1 && p.relief === 1) { full++; expect(x.g).toBeCloseTo(1, 9); }
+      if (F < 0.05 * Fs) { low++; expect(x.g).toBeLessThanOrEqual(F / Fs + 1e-6); expect(x.R).toBeLessThanOrEqual(F / p.sepThrustFlight! + 1e-6); }
+    }
+    expect(thrustOnly).toBeGreaterThan(3);
+    expect(both).toBeGreaterThan(5);
+    expect(full).toBeGreaterThan(10);
+    expect(low).toBeGreaterThan(0);
+    const counts = on.summary.pressureThrustTailoff!;
+    expect(counts.closingRamp).toBe(0);
+    expect(counts.clampHits).toBe(0);
+    expect(counts.faded).toBeGreaterThan(0);
+    expect(counts.reliefFaded).toBeGreaterThan(0);
+    expect(counts.reliefFaded).toBeLessThan(counts.faded);
+  }, 120000);
+
+  it('no throat on the mount, or Classic: sep-linear is the shipped term exactly', () => {
+    const plain = flyTail(false, {});
+    const noThroat = flyTail(false, { pressureThrustTailoff: 'sep-linear' });
+    expect({ ...noThroat, summary: { ...noThroat.summary, pressureThrustTailoff: undefined } })
+      .toStrictEqual({ ...plain, summary: { ...plain.summary, pressureThrustTailoff: undefined } });
+    expect(noThroat.summary.pressureThrustTailoff!.faded).toBe(0);
+    const classic = (tailoff: PressureThrustTailoff) => {
+      const rocket = OrkRocket.buildTree(rocketTree(true));
+      rocket.setMotorById('mount', TAIL_MOTOR);
+      return rocket.simulate({ launchRodLength: 1.5, launchAltitude: 1500, maxTime: 4, pressureThrustTailoff: tailoff });
+    };
+    expect(classic('sep-linear')).toStrictEqual(classic('off'));
+  }, 60000);
+});

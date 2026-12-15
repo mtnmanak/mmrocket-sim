@@ -648,7 +648,8 @@ public final class OrkEngine {
 
     /** Round 2 row 25 (C25) research switch: "off" (the default, shipped term) | "sp8039" |
      * "sp8039-g118" | "sp8039-g125" | "sp8039-e092" | "sp8039-e098" | "sp8039-r95" (relief upper
-     * bound) | "cut" (the bracket). */
+     * bound) | "cut" (the bracket) | round 3 (C25 candidate B): "sep-linear" (psi 0.40) and its psi
+     * sensitivity arms "sep-linear-p30", "sep-linear-p50". */
     @JSExport
     public static void setPressureThrustTailoff(int rocketHandle, String tailoff) {
         ((RocketCtx) get(rocketHandle)).pressureThrustTailoff = parsePressureThrustTailoff(tailoff);
@@ -663,13 +664,17 @@ public final class OrkEngine {
         if ("sp8039-e098".equals(tailoff)) return PressureThrustTailoff.SP8039_E098;
         if ("sp8039-r95".equals(tailoff)) return PressureThrustTailoff.SP8039_R95;
         if ("cut".equals(tailoff)) return PressureThrustTailoff.CUT;
+        if ("sep-linear".equals(tailoff)) return PressureThrustTailoff.SEP_LINEAR;
+        if ("sep-linear-p30".equals(tailoff)) return PressureThrustTailoff.SEP_LINEAR_P30;
+        if ("sep-linear-p50".equals(tailoff)) return PressureThrustTailoff.SEP_LINEAR_P50;
         throw new IllegalArgumentException("Unknown pressureThrustTailoff: " + tailoff);
     }
 
     /**
      * C25 equation probe for the engine tests (E1-E3): the kernel's own SP-8039 arithmetic for
      * one motor copy, no flight. Returns JSON {eps, onsetExitToAmbient, chokeRatio, fade,
-     * relief, reason, clamped, chamberPressure}.
+     * relief, reason, clamped, chamberPressure, sepThrustStand, sepThrustFlight}; the last two
+     * (round 3, the SEP_LINEAR arms' F_sep,stand and F_sep,flight in N) are null for the other arms.
      */
     @JSExport
     public static String probePressureThrustTailoff(String tailoff, double throatDiameter,
@@ -680,7 +685,7 @@ public final class OrkEngine {
         }
         info.openrocket.core.simulation.AbstractSimulationStepper.NozzleTailoff model =
                 new info.openrocket.core.simulation.AbstractSimulationStepper.NozzleTailoff(
-                        mode.gamma, mode.eta, mode.isCut(), mode.isReliefUpperBound());
+                        mode.gamma, mode.eta, mode.isCut(), mode.isReliefUpperBound(), mode.psi);
         double[] c = model.mountConstants(throatDiameter, exitDiameter);
         double f = model.fade(c, copyThrust, ambientPressure);
         StringBuilder sb = new StringBuilder("{");
@@ -691,7 +696,9 @@ public final class OrkEngine {
         num(sb, "relief", model.lastRelief).append(',');
         num(sb, "reason", model.lastReason).append(',');
         sb.append("\"clamped\":").append(model.lastClamped).append(',');
-        num(sb, "chamberPressure", model.lastChamberPressure);
+        num(sb, "chamberPressure", model.lastChamberPressure).append(',');
+        num(sb, "sepThrustStand", model.lastSepThrustStand).append(',');
+        num(sb, "sepThrustFlight", model.lastSepThrustFlight);
         return sb.append('}').toString();
     }
 

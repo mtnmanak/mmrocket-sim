@@ -305,7 +305,7 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 
 		private TailoffState(info.openrocket.core.aerodynamics.BarrowmanCalculator.PressureThrustTailoff mode) {
 			this.mode = mode;
-			this.model = new NozzleTailoff(mode.gamma, mode.eta, mode.isCut(), mode.isReliefUpperBound());
+			this.model = new NozzleTailoff(mode.gamma, mode.eta, mode.isCut(), mode.isReliefUpperBound(), mode.psi);
 		}
 
 		static TailoffState of(info.openrocket.core.aerodynamics.BarrowmanCalculator barrowman,
@@ -406,6 +406,22 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 	 * <li><b>eps &lt;= 1 + 1e-9</b> (no diverging section: AeroTech G69N): f = r = 1.</li>
 	 * <li><b>CUT</b> (the bracket): f = r = 0 below F_star or whenever the flight is separated at
 	 * the inverted P_c, else 1.</li>
+	 * <li><b>SEP_LINEAR (round 3, candidate B of PREREG2, 15 Dec 2026; psi finite).</b> No eq. (32)
+	 * onset, no separated-flow correlation for the factors, no closing ramp: f = min(1, F / F_sep,stand)
+	 * and r = min(1, F / F_sep,flight), F the copy's curve thrust. F_sep,stand is the stand thrust
+	 * eta P_c A_t C_F,total(P_c / P_ref) (this class's own stand model, the one fade() inverts) at the
+	 * chamber pressure where the isentropic full-flow exit pressure q P_c equals psi P_ref;
+	 * F_sep,flight the same stand thrust at q P_c = psi P_h, so the flight nozzle is taken to
+	 * separate when P_e &lt; psi P_h. psi is the Summerfield criterion (P_sep about 0.4 P_a, 0.40
+	 * for SEP_LINEAR; 0.30 and 0.50 are sensitivity arms), a literature value, not fitted. Both
+	 * factors are exactly 1 at F &gt;= F_sep (bit-identical main burn), continuous at F_sep, linear
+	 * below it and exactly 0 at F = 0, so the closing is the factor itself. If F_sep is not
+	 * positive and finite (the stand model gives no positive thrust at that chamber pressure, e.g.
+	 * a near-vacuum flight ambient or an eps close to 1) the factor is 1: every burning F &gt; 0 is
+	 * then above the separation chamber pressure. eps &lt;= 1 and missing throats as SP8039.
+	 * F_sep,stand is a per-mount constant; F_sep,flight is evaluated per call. Where the
+	 * separation chamber pressure lies below the stand choke point, the stand thrust there is the
+	 * stand model extrapolated (stated, not corrected).</li>
 	 * </ol>
 	 * Mach from area ratio: Newton with a fixed 40 iterations from the large-Mach asymptote
 	 * (eps is increasing and convex for M &gt; 1, so the iterates fall monotonically onto the
@@ -428,6 +444,8 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 		static final int AT = 3;
 		static final int Q = 4;
 		static final int CFVAC = 5;
+		/** Round 3: the stand separation thrust F_sep,stand of SEP_LINEAR (NaN for the other arms). */
+		static final int FSEP_STAND = 6;
 		private static final int NEWTON_STEPS = 40;
 		private static final int BISECTIONS = 64;
 
@@ -442,6 +460,8 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 		private final double momentumScale;
 		private final double throatPressureRatio;
 		private final double chokeRatio;
+		/** Round 3: the SEP_LINEAR separation pressure ratio psi; NaN for the SP-8039 and CUT arms. */
+		private final double sepPsi;
 
 		/** Why the last {@link #fade} returned what it did: FULL ... EPS_AT_MOST_ONE. */
 		public int lastReason;
@@ -455,12 +475,20 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 		 * closing ramp below F_star; f itself for CUT).
 		 */
 		public double lastRelief = 1.0;
+		/** Round 3 (SEP_LINEAR): the last F_sep,stand and F_sep,flight (N); NaN for the other arms. */
+		public double lastSepThrustStand = Double.NaN;
+		public double lastSepThrustFlight = Double.NaN;
 
 		public NozzleTailoff(double gamma, double eta, boolean cut) {
 			this(gamma, eta, cut, false);
 		}
 
 		public NozzleTailoff(double gamma, double eta, boolean cut, boolean reliefUpperBound) {
+			this(gamma, eta, cut, reliefUpperBound, Double.NaN);
+		}
+
+		public NozzleTailoff(double gamma, double eta, boolean cut, boolean reliefUpperBound, double sepPsi) {
+			this.sepPsi = sepPsi;
 			this.eta = eta;
 			this.cut = cut;
 			this.reliefUpperBound = reliefUpperBound;
@@ -506,7 +534,7 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 		public double[] mountConstants(double throat, double exit) {
 			double ratio = exit / throat;
 			double eps = ratio * ratio;
-			double[] c = new double[6];
+			double[] c = new double[7];
 			c[THROAT] = throat;
 			c[EXIT] = exit;
 			c[EPS] = eps;
@@ -520,6 +548,7 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 				c[Q] = Double.NaN;
 				c[CFVAC] = Double.NaN;
 			}
+			c[FSEP_STAND] = Double.isNaN(sepPsi) || !(eps > 1.0 + 1e-9) ? Double.NaN : separationThrust(c, P_REF);
 			return c;
 		}
 
@@ -589,6 +618,22 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 			return eta * chamber * c[AT] * thrustCoefficient(c, chamber / P_REF);
 		}
 
+		/**
+		 * Round 3 (SEP_LINEAR): the stand thrust at the chamber pressure whose isentropic full-flow
+		 * exit pressure is psi times the given ambient, P_c = psi P_a / q.
+		 */
+		public double separationThrust(double[] c, double ambient) {
+			return standThrust(c, sepPsi * ambient / c[Q]);
+		}
+
+		/** Round 3 (SEP_LINEAR): min(1, F / F_sep); 1 when F_sep is not positive and finite. */
+		private static double linearFactor(double thrust, double sepThrust) {
+			if (!(sepThrust > 0.0 && sepThrust < Double.POSITIVE_INFINITY) || thrust >= sepThrust) {
+				return 1.0;
+			}
+			return thrust > 0.0 ? thrust / sepThrust : 0.0;
+		}
+
 		/** f at a known chamber pressure (no clamp). */
 		public double fraction(double[] c, double chamber, double ambient) {
 			double flight = ambient;
@@ -625,9 +670,14 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 			lastClamped = false;
 			lastChamberPressure = Double.NaN;
 			lastRelief = 1.0;
+			lastSepThrustStand = Double.NaN;
+			lastSepThrustFlight = Double.NaN;
 			if (!(c[EPS] > 1.0 + 1e-9)) {
 				lastReason = EPS_AT_MOST_ONE;
 				return 1.0;
+			}
+			if (!Double.isNaN(sepPsi)) {
+				return sepLinearFade(c, thrust, ambient);
 			}
 			if (!(ambient > 0.0) || !(thrust > 0.0)) {
 				lastReason = FULL;
@@ -685,6 +735,22 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 			// only (1 while the flight nozzle flows full at this P_c).
 			lastRelief = filledShare(c, chamber / ambient);
 			return clamp(fraction(c, chamber, ambient));
+		}
+
+		/**
+		 * Round 3 (SEP_LINEAR, candidate B): f = min(1, F / F_sep,stand), r = min(1, F / F_sep,flight).
+		 * Reason: STAND_SEPARATED when f &lt; 1, FLIGHT_SEPARATED when only r &lt; 1 (a pad above
+		 * P_ref), FULL otherwise. A non-positive ambient gives F_sep,flight 0, so r = 1.
+		 */
+		private double sepLinearFade(double[] c, double thrust, double ambient) {
+			double stand = c[FSEP_STAND];
+			double flight = ambient > 0.0 ? separationThrust(c, ambient) : 0.0;
+			lastSepThrustStand = stand;
+			lastSepThrustFlight = flight;
+			double f = linearFactor(thrust, stand);
+			lastRelief = linearFactor(thrust, flight);
+			lastReason = f != 1.0 ? STAND_SEPARATED : lastRelief != 1.0 ? FLIGHT_SEPARATED : FULL;
+			return f;
 		}
 	}
 
