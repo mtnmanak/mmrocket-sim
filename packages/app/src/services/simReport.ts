@@ -39,6 +39,7 @@ import { hasNoMotorsFiredAbort, knownIgnitionEvent, knownUnlitIgnition } from '.
 import { flightLoads, type FlightLoads } from './flightLoads.js';
 import { affectsRollInertia, hasRecoveryRadialOffset, hasRollForcing } from './revisionInertia.js';
 import { affectsBurningNozzles, affectsPodsOnlyBase, affectsStrapOnNozzle } from './revisionNozzle.js';
+import { affectsSupersonicBoatTail, boatTailRunReached, usesSupersonicBoatTail } from './revisionBoatTail.js';
 import { completedRecoveryEvents, type RecoveryEvent } from './recoveryMass.js';
 import { branchLandings, flightLimitAdvice, groundWindAdvice, peakAirspeed, pluggedChargeFlightAdvice, zeroDelayRecoveryAdvice } from './flightAdvisories.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
@@ -1530,11 +1531,16 @@ export interface PhysicsRevision {
   affects?: (n: ComponentNode) => boolean;
   affectsTree?: (tree: RocketTree, installedMounts?: ReadonlyMap<string, MountMotor>) => boolean;
   affectsModel?: (model: AtmosphereModel) => boolean;
+  /** Run-level reach, read from what the run recorded (C18: its peak Mach). Absent evidence counts as reached. */
+  affectsRun?: (run: RevisionRunEvidence) => boolean;
   atmosphereOnly?: boolean;
   seriesOnly?: boolean;
   shippedRelease?: number;
   ambiguous?: boolean;
 }
+
+/** What a stored run recorded that a revision's {@link PhysicsRevision.affectsRun} may read. */
+export interface RevisionRunEvidence { maxMach?: number }
 
 const MOTOR_RECOVERY_ORDER_REVISION = 'motor-recovery-order-v7a';
 
@@ -1663,6 +1669,12 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
   // kernel boundary). Every flight that pitches or yaws at all moves, so every Kbf, Supersonic,
   // Hybrid or Auto run is stale; Classic runs are not.
   { id: 'pitch-damping-arm-linear-v15', description: 'pitch and yaw damping', affectsModel: usesGeopotentialIsa },
+  // C18 (Eric, 2026-12-15: "go on ... C18 (b)"): above Mach 1.05 the base behind a part that
+  // narrows at 16 deg or less takes the boat-tail cube law (A16), in Supersonic, Hybrid and Auto
+  // once it re-flies Supersonic; Rogers Kbf and Classic do not change. Scoped by model, by
+  // geometry (a superset: see affectsSupersonicBoatTail) and by the run's recorded peak Mach.
+  { id: 'boat-tail-base-a16-v16', description: 'boat-tail base drag',
+    affectsTree: affectsSupersonicBoatTail, affectsModel: usesSupersonicBoatTail, affectsRun: boatTailRunReached },
 ];
 export const PHYSICS_REVISION = PHYSICS_REVISIONS[PHYSICS_REVISIONS.length - 1]!.id;
 
@@ -1705,7 +1717,7 @@ interface PhysicsRevisionOptions {
 
 /** The revisions a run predates that reach the current design, in flight order. */
 export function physicsRevisionsMissed(
-  run: Pick<SimRun, 'physicsRevision' | 'aeroModel' | 'rogersKbf' | 'exportContext'>,
+  run: Pick<SimRun, 'physicsRevision' | 'aeroModel' | 'rogersKbf' | 'exportContext'> & RevisionRunEvidence,
   cur: Pick<DesignMatchKey, 'aeroMode' | 'effectiveKbf' | 'autoSupersonic'> & { requiresPhysicsRevision?: boolean; physicsRevisions?: readonly string[] },
   options?: PhysicsRevisionOptions,
 ): PhysicsRevision[] {
@@ -1723,8 +1735,9 @@ export function physicsRevisionsMissed(
   const aeroShipped = Number.isSafeInteger(major) && Number.isSafeInteger(release)
     ? major > 0 || release >= 180 : undefined;
   const v6Aero = (id: string) => id === 'transonic-ogive-aero-v6a' && run.physicsRevision === 'recovery-radial-mass-v6';
-  return PHYSICS_REVISIONS.filter(({ id, affectsModel, affects, affectsTree, atmosphereOnly, seriesOnly, shippedRelease }, i) => (i > flownIndex || v6Aero(id))
+  return PHYSICS_REVISIONS.filter(({ id, affectsModel, affects, affectsTree, affectsRun, atmosphereOnly, seriesOnly, shippedRelease }, i) => (i > flownIndex || v6Aero(id))
     && !(v6Aero(id) && aeroShipped === true)
+    && !(affectsRun && !affectsRun(run))
     && !(seriesOnly && options?.includeSeriesRevisions === false)
     && !(shippedRelease !== undefined && (major > 0 || release >= shippedRelease))
     && (affectsModel ? (!atmosphereOnly || options?.includeModelRevisions !== false)
@@ -1738,7 +1751,7 @@ export function requiresPhysicsRevision(tree: RocketTree): boolean {
 }
 
 export function runCarriesPhysicsRevision(
-  run: Pick<SimRun, 'physicsRevision' | 'aeroModel' | 'rogersKbf' | 'exportContext'>,
+  run: Pick<SimRun, 'physicsRevision' | 'aeroModel' | 'rogersKbf' | 'exportContext'> & RevisionRunEvidence,
   cur: Pick<DesignMatchKey, 'aeroMode' | 'effectiveKbf' | 'autoSupersonic'> & { requiresPhysicsRevision?: boolean; physicsRevisions?: readonly string[] },
   options?: PhysicsRevisionOptions,
 ): boolean {

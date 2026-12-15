@@ -206,6 +206,94 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		return pitchDampingCandidate != PitchDampingCandidate.OFF && (rogersKbf || supersonicAero);
 	}
 
+	/**
+	 * Round 2 row 18, decision 12 (Eric, 14 Dec 2026): two boat-tail candidates, each built
+	 * and scored alone. C18 (Eric, 2026-12-15: "go on ... C18 (b)"): A16 is the shipped
+	 * default; it acts in Supersonic, Hybrid's supersonic endpoint and Auto when it re-flies
+	 * Supersonic. OFF (pre-C18, bit-identical), A, B, A8 and A10 stay as research values.
+	 * A: Supersonic model (so Hybrid's supersonic endpoint): the base behind a boat tail
+	 *    follows the cube law above Mach 1.2, blending linearly from the shipped square law
+	 *    over Mach 1.05-1.2.
+	 * B: Rogers Kbf only: the same base law, plus the Prandtl-Meyer expansion boat-tail term
+	 *    from Mach 1.2 (linear ramp over 1.05-1.2, no transonic plateau).
+	 * Classic ignores both.
+	 * A8, A10, A16 (C18-cap, research): A applied only where the boat tail is at or below
+	 *    8, 10 or 16 deg (see boatTailWithinCap); above the cap the shipped square law stays.
+	 */
+	public enum BoatTailCandidate { OFF, A, B, A8, A10, A16 }
+
+	// C18 (Eric, 2026-12-15): A16 is the default; Rogers Kbf and Classic never take it (boatTailCubeBase).
+	private BoatTailCandidate boatTailCandidate = BoatTailCandidate.A16;
+
+	public void setBoatTailCandidate(BoatTailCandidate candidate) {
+		if (boatTailCandidate != candidate) {
+			boatTailCandidate = candidate;
+			calcMap = null;
+		}
+	}
+
+	public BoatTailCandidate getBoatTailCandidate() {
+		return boatTailCandidate;
+	}
+
+	/** Mach at which both candidates start to act, and Mach at which they are whole. */
+	private static final double BT_CANDIDATE_ONSET_MACH = 1.05;
+	private static final double BT_CANDIDATE_FULL_MACH = 1.2;
+
+	/** True when this calculator's model takes the candidate's cube-law base. */
+	private boolean boatTailCubeBase() {
+		return (isBoatTailCandidateA(boatTailCandidate) && supersonicAero)
+				|| (boatTailCandidate == BoatTailCandidate.B && rogersKbf && !supersonicAero);
+	}
+
+	/** A and its angle-capped variants A8, A10, A16 (the same law, the same models). */
+	private static boolean isBoatTailCandidateA(BoatTailCandidate candidate) {
+		return candidate == BoatTailCandidate.A || candidate == BoatTailCandidate.A8
+				|| candidate == BoatTailCandidate.A10 || candidate == BoatTailCandidate.A16;
+	}
+
+	/** Cap tolerance (deg): absorbs inch/metric rounding of nominal tunnel angles (8.000007, 16.00006). */
+	private static final double BT_CAP_TOLERANCE_DEG = 1e-3;
+
+	/**
+	 * C18-cap: whether the narrowing component that owns this base is gentle enough for the
+	 * candidate. The angle is the chord half-angle atan((r_fore - r_aft) / length) of that
+	 * component: the cone half-angle for a conical tail, the mean angle for an ogive, arc,
+	 * parabolic or power tail (the mean angle NASA TN D-7192's circular arcs are quoted at).
+	 * A has no cap; B never reaches here with a cap. Inclusive, within BT_CAP_TOLERANCE_DEG.
+	 */
+	private static boolean boatTailWithinCap(BoatTailCandidate candidate, double foreRadius,
+			double aftRadius, double length) {
+		double capDeg;
+		if (candidate == BoatTailCandidate.A8) {
+			capDeg = 8.0;
+		} else if (candidate == BoatTailCandidate.A10) {
+			capDeg = 10.0;
+		} else if (candidate == BoatTailCandidate.A16) {
+			capDeg = 16.0;
+		} else {
+			return true;
+		}
+		double thetaDeg = Math.toDegrees(Math.atan2(foreRadius - aftRadius, length));
+		return thetaDeg <= capDeg + BT_CAP_TOLERANCE_DEG;
+	}
+
+	/**
+	 * Cube-law multiplier on the base coefficient behind a boat tail (NSWC TR 81-156 eq. 18,
+	 * C_AB = -C_PAB(M,1) (R_B/R_ref)^3 with R_ref the afterbody radius ahead of the boat tail;
+	 * R-100 p. 11; Hoerner eq. 35): per unit base area the coefficient is scaled by
+	 * R_B/R_ref, which is what turns the kernel's square law into the cube law. Weight 0 at
+	 * and below Mach 1.05, 1 at and above Mach 1.2, linear between.
+	 */
+	private static double boatTailBaseFactor(double mach, double foreRadius, double aftRadius) {
+		if (!(mach > BT_CANDIDATE_ONSET_MACH) || !(aftRadius < foreRadius) || !(foreRadius > 0)) {
+			return 1.0;
+		}
+		double w = Math.min(1.0, (mach - BT_CANDIDATE_ONSET_MACH)
+				/ (BT_CANDIDATE_FULL_MACH - BT_CANDIDATE_ONSET_MACH));
+		return 1.0 + w * (aftRadius / foreRadius - 1.0);
+	}
+
 	// J7-K2: independent scratch calculator; never runs the override calculation.
 	// Keep the reference cache across live configurations, until the design changes.
 	private BarrowmanCalculator bodyReferenceProbe;
@@ -330,7 +418,17 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			copy.setNozzleBaseReliefEnabled(kbf.nozzleBaseReliefEnabled);
 			copy.setBodyBaseCandidate(kbf.bodyBaseCandidate);
 			copy.setPitchDampingCandidate(kbf.getPitchDampingCandidate());
+			copy.setBoatTailCandidate(getBoatTailCandidate());
 			return copy;
+		}
+
+		// Row 18: B is a Kbf-model candidate, so Hybrid's Kbf endpoint never takes it;
+		// A reaches the supersonic endpoint (and the Kbf endpoint ignores A by its gate).
+		@Override
+		public void setBoatTailCandidate(BoatTailCandidate candidate) {
+			super.setBoatTailCandidate(candidate);
+			kbf.setBoatTailCandidate(candidate == BoatTailCandidate.B ? BoatTailCandidate.OFF : candidate);
+			supersonic.setBoatTailCandidate(candidate);
 		}
 
 		@Override
@@ -510,6 +608,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		c.nozzleBaseReliefEnabled = this.nozzleBaseReliefEnabled;
 		c.bodyBaseCandidate = this.bodyBaseCandidate;
 		c.pitchDampingCandidate = this.pitchDampingCandidate;
+		c.boatTailCandidate = this.boatTailCandidate;
 		return c;
 	}
 
@@ -1611,7 +1710,8 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		base = exposedBodyBaseCD(conditions.getMach());
 		total = 0;
 		lastNozzleBaseReliefCD = 0;
-		
+		final boolean cubeBase = boatTailCubeBase();
+
 		final InstanceMap imap = configuration.getActiveInstances();
 		// Lazy per-call allocation: null retains the legacy core/mixed destination.
 		Map<AxialStage, Map<SymmetricComponent, Double>> podCredits = null;
@@ -1646,6 +1746,12 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			// base CD
 			if (nextRadius < aftRadius) {
 				double area = Math.PI * (pow2(aftRadius) - pow2(nextRadius));
+				// Row 18: A16 by default (C18, 2026-12-15); OFF gives baseHere == base exactly.
+				// The cube law scales the coefficient per unit base area behind a boat tail.
+				double baseHere = base;
+				if (cubeBase && boatTailWithinCap(boatTailCandidate, foreRadius, aftRadius, s.getLength())) {
+					baseHere = base * boatTailBaseFactor(conditions.getMach(), foreRadius, aftRadius);
+				}
 
 				// PATCH (RASAero power-on base drag, see engine-java/patches/LEDGER.md):
 				// while this component's stage motor is thrusting, the exhaust plume
@@ -1701,10 +1807,10 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 						if (share != 1.0) nozzleArea *= share;
 						area = Math.max(0.0, area - nozzleArea);
 					}
-					lastNozzleBaseReliefCD += instanceCount * (base * (exposedArea - area) / conditions.getRefArea());
+					lastNozzleBaseReliefCD += instanceCount * (baseHere * (exposedArea - area) / conditions.getRefArea());
 				}
 
-				double cd = base * area / conditions.getRefArea();
+				double cd = baseHere * area / conditions.getRefArea();
 				total += instanceCount * cd;
 				if (forceMap != null) {
 					forceMap.get(s).setBaseCD(cd);
@@ -2462,6 +2568,8 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			// the app actually ships, which defaults Rogers Kbf ON while leaving
 			// supersonic aero off.
 			scc.setRogersKbf(rogersKbf);
+			// Row 18 candidate B: the Kbf model only (Hybrid's Kbf endpoint is never given B).
+			scc.setBoatTailExpansion(boatTailCandidate == BoatTailCandidate.B && rogersKbf && !supersonicAero);
 			return scc;
 		}
 		if (comp instanceof ComponentAssembly)

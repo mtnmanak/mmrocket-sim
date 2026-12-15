@@ -14,6 +14,7 @@ node validation/score.mjs --kbf              # Rogers Kbf — THE MODEL THE APP 
 node validation/score.mjs --supersonic       # the opt-in supersonic aero model
 node validation/score.mjs --hybrid           # experimental Kbf/Supersonic blend
 node validation/score.mjs --strict           # exit 1 unless every gate point passes
+node validation/score.mjs --supersonic --boat-tail off  # row 18 boat-tail law: A16 (default since C18), off (pre-C18), A, B, A8, A10
 node --test validation/score.test.mjs        # R-100 fixture and scoring regression checks
 ```
 
@@ -227,10 +228,14 @@ row's grade can change with neither the model nor the denominator moving. *(Hois
 | **2026-12-14: Rogers Kbf, same gate set, pre-C17 body-base law** | **45/217 (20.7%)** | Body-base switch off; still scored with `--candidate off`. All 39 promoted points are outside tolerance. |
 | **2026-12-14: Supersonic, same gate set, pre-C17 body-base law** | **79/217 (36.4%)** | Body-base switch off; still scored with `--candidate off`. All 39 promoted points are outside tolerance. |
 | **2026-12-14: Hybrid, same gate set, pre-C17 body-base law** | **80/217 (36.9%)** | Body-base switch off; still scored with `--candidate off`. All 39 promoted points are outside tolerance. |
+| **2026-12-15: Classic, pre-C18 boat-tail law (`--boat-tail off`)** | **15/217 (6.9%)** | Classic never reads the boat-tail law; scorecard identical to the current line apart from its law header line. |
+| **2026-12-15: Rogers Kbf, pre-C18 boat-tail law** | **46/217 (21.2%)** | Kbf never reads A16; identical apart from the header line. |
+| **2026-12-15: Supersonic, pre-C18 boat-tail law** | **80/217 (36.9%)** | The C17 and C12 default, boat tail off. |
+| **2026-12-15: Hybrid, pre-C18 boat-tail law** | **81/217 (37.3%)** | The C17 and C12 default, boat tail off. |
 | **Current: Classic, C17 body-base law A shipped (217 gates)** | **15/217 (6.9%)** | C17 (Eric, 2026-12-14: "go on C17 A"); Classic never reads the law; scorecard identical to the line above apart from its law header line. |
 | **Current: Rogers Kbf — THE SHIPPED DEFAULT, body-base law A** | **46/217 (21.2%)** | Default kernel, no flag. One gate FAIL → PASS: TR R-100 config 78 finned C_D,T at M1.00 (the first of the 39 promoted points inside tolerance); 26 gated drag points better, 0 worse, 0 PASS → FAIL. Informational rows that worsen: Basic Finner Fig. 23 Cx0 M0.80 and HB-2 VTI CA0 M0.70 (round-2 tables, 14 December 2026). Scorecards identical to the round-2 `--candidate A` runs apart from the header line. |
-| **Current: Supersonic, body-base law A** | **80/217 (36.9%)** | Same single flip (R-100 config 78 finned M1.00). |
-| **Current: Hybrid, body-base law A** | **81/217 (37.3%)** | Same single flip (R-100 config 78 finned M1.00). |
+| **Current: Supersonic, body-base law A, boat-tail law A16 (C18, Eric 2026-12-15: "go on ... C18 (b)")** | **89/217 (41.0%)** | C17's flip (R-100 config 78 finned M1.00) plus nine ARCAS supersonic total-drag gates FAIL → PASS (Mach 1.8-3.95, two bodies sharing one 14.6° tail); 0 PASS → FAIL; 160 rows better, 5 worse by more than 0.0005 (ARCAS Mach 3.95-5), one informational RASAero parity row (ARCAS Short Mach 5) inside → outside. |
+| **Current: Hybrid, body-base law A, boat-tail law A16** | **90/217 (41.5%)** | The same nine gains and the same five worse rows as Supersonic. |
 
 **Read the two 2026-08-25 numbers together or not at all.** The supersonic percentage
 *fell* from the 2026-08-04 line (47.4% → 42.7%) while the model got materially better,
@@ -284,6 +289,32 @@ After any engine rebuild, regenerate and eyeball the scorecard:
 ```
 node validation/score.mjs > validation/scorecard.md
 ```
+
+## Row 18 boat-tail research cells (C18, 2026-12-14)
+
+`--boat-tail off|A|B|A8|A10|A16` scores the round-2 row 18 boat-tail candidates (decision 12). Since C18 (Eric,
+2026-12-15) A16 is the kernel default in Supersonic and Hybrid and the scorer's default; `off` scores the pre-C18 law
+(the flag was `--candidate` on the research branch, which collided with C17's body-base `--candidate`; no UI). A: the Supersonic model (and Hybrid's supersonic endpoint) takes a cube-law base behind a boat tail above
+Mach 1.2, blended linearly from the shipped square law over Mach 1.05-1.2. B: Kbf only, the same base law plus the
+Prandtl-Meyer expansion boat-tail term from Mach 1.2 (linear ramp over 1.05-1.2, no transonic plateau). Classic
+ignores both. Every cell added for them is informational (`gate: false`), so they add no gate (178 gates then; 217 since the R-100 promotion):
+
+- `r100-<cfg>-fig13a-2read` (15): R-100 Fig. 13(a) C_D,A at Mach 1.2, every symbol, the 14 December two-read
+  values, config identity from the data sheets; tolerance = hypot(the report's stated +/-0.01, reading bound). The
+  single-read `r100-82/83/100/101/92/98` cells are left as they were.
+- `r100-<cfg>-increment` (13): the Fig. 10 C_D,T increments at the 14 December two reads (the same text as lane C17).
+- `d4821-bt-*` (6): TN D-4821 Fig. 15 base and Fig. 17 afterbody (boat tail + base), 3/5/10 deg, L/D_m 1.0 and 1.5.
+- `l56k22-bt-*` (13): RM L56K22 Fig. 8(a)-(d) C_D,beta and C_D,b (16 deg near Mach 0.8 carries +/-0.01).
+- `tnd7192-bt-*` (4): TN D-7192 Fig. 11 jet-off C_D,beta and Fig. 10 jet-off base (on A_m, x 0.2601). Fig. 21
+  (jet on) is not entered: both candidates are power-off terms.
+- `l51f29-model<n>-holdout` (5): the row 18 holdout, RM L51F29 Fig. 7 base drag at Mach 1.2, two blind reads
+  (the lane by eye; agy, a model) within 0.002 in C_p,b, adopted mean, not reconciled by a third reader.
+  Tolerance +/-0.00248 = 0.1909 x hypot(+/-0.0127, reading +/-0.003): the report's C_p,b error is +/-0.015 at
+  Mach 1.1 and +/-0.008 at 1.4 (p. 5). The first entry's +/-0.010 / +/-0.005 (+/-0.00169) was the C_p,b' column.
+
+New quantities: `cdBase` (exposed base drag at the exact Mach), `cdTailPressure` and `cdTail` (the last component's
+pressure drag, as the fixture's pressure minus the same fixture without it, without and with the base; exact Mach).
+D-4821, L56K22 and D-7192 bounds are digitization only (no quantified primary accuracy found).
 
 ## Files
 

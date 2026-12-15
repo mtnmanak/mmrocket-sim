@@ -86,6 +86,16 @@ public class SymmetricComponentCalc extends RocketComponentCalc {
 		this.rogersKbf = enabled;
 	}
 
+	/**
+	 * Round 2 row 18 candidate B (research, default false; bound by BarrowmanCalculator only
+	 * for the Kbf model): the boat-tail expansion term from Mach 1.2 with no transonic plateau.
+	 */
+	private boolean boatTailExpansion = false;
+
+	public void setBoatTailExpansion(boolean enabled) {
+		this.boatTailExpansion = enabled;
+	}
+
 	public SymmetricComponentCalc(RocketComponent c) {
 		super(c);
 		if (!(c instanceof SymmetricComponent)) {
@@ -317,6 +327,19 @@ public class SymmetricComponentCalc extends RocketComponentCalc {
 			// ARCAS 15 deg turn: exact/linear 0.66 at M1.2, 0.73 at M1.8, 0.50
 			// at M4.65), so Phase 5 evaluates the expansion exactly instead.
 			double machB = conditions.getMach();
+			// Row 18 candidate B (Kbf only): the Prandtl-Meyer expansion term below, whole from
+			// Mach 1.2 (BT_TRUST_MACH), reached by a linear ramp from the subsonic estimate over
+			// Mach 1.05-1.2. No 0.90-1.05 rise and no 1.05-1.2 plateau.
+			if (boatTailExpansion && machB > BT_CANDIDATE_ONSET_MACH) {
+				double thetaB = Math.min(Math.atan2(foreRadius - aftRadius, length), 0.349);
+				double frontalRatioB = frontalArea / conditions.getRefArea();
+				if (machB >= BT_TRUST_MACH) {
+					return pmExpansionCp(machB, thetaB) * frontalRatioB;
+				}
+				double cdTrust = pmExpansionCp(BT_TRUST_MACH, thetaB) * frontalRatioB;
+				double r = (machB - BT_CANDIDATE_ONSET_MACH) / (BT_TRUST_MACH - BT_CANDIDATE_ONSET_MACH);
+				return cdSub + r * (cdTrust - cdSub);
+			}
 			if (!supersonicAero || machB <= BT_ONSET_MACH) {
 				return cdSub;
 			}
@@ -426,6 +449,8 @@ public class SymmetricComponentCalc extends RocketComponentCalc {
 	private static final double BT_ONSET_MACH = 0.90;
 	private static final double BT_PLATEAU_MACH = 1.05;
 	private static final double BT_TRUST_MACH = 1.20;
+	/** Row 18 candidate B: start of the linear ramp to the expansion term. */
+	private static final double BT_CANDIDATE_ONSET_MACH = 1.05;
 	/** Prandtl-Meyer maximum turn angle for gamma = 1.4 (rad). */
 	private static final double NU_MAX = (Math.sqrt(6) - 1) * Math.PI / 2;
 

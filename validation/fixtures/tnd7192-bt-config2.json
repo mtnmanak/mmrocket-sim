@@ -1,0 +1,34 @@
+{
+  "name": "NASA TN D-7192 circular-arc boat tail config2, l/dm 1, db/dm 0.51 (jet off)",
+  "_notes": [
+    "Reubush and Runckel (1973), NASA TN D-7192, Langley 16-ft transonic tunnel; d_m = 15.24 cm; sting-strut nacelle, jet off. Coefficients on A_m.",
+    "The source tail is a circular arc (closure ratio 0.50, db/dm 0.51). The kernel's boat-tail pressure and base terms read only the fore and aft radii and length (its expansion angle is the chord angle, here 13.7663 deg against the source's beta_c), so a conical transition of the same length and radii gives the same kernel numbers.",
+    "Nose and cylinder are stand-ins; the scored quantities do not depend on them."
+  ],
+  "components": [
+    {
+      "type": "nosecone",
+      "finish": "polished",
+      "shape": "conical",
+      "length": 0.4572,
+      "aftRadius": 0.0762,
+      "thickness": 0.002
+    },
+    {
+      "type": "bodytube",
+      "finish": "polished",
+      "length": 0.762,
+      "outerRadius": 0.0762,
+      "thickness": 0.002
+    },
+    {
+      "type": "transition",
+      "finish": "polished",
+      "shape": "conical",
+      "length": 0.1524,
+      "foreRadius": 0.0762,
+      "aftRadius": 0.038862,
+      "thickness": 0.002
+    }
+  ]
+}

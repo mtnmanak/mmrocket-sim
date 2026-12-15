@@ -1,5 +1,44 @@
 # Patch ledger
 
+## C18: boat-tail base law A16, the default in Supersonic, Hybrid and Auto (Round 2 row 18, decision 12)
+
+- **Why.** NSWC TR 81-156 eq. 18 (R-100 p. 11; Hoerner eq. 35) puts the base behind a boat tail on the cube of the
+  diameter ratio where the kernel uses the square. On the component cells (`docs/research/wave2-2026-12-14/C18-tables.md`)
+  A16 moves all 60 of its base-only movers toward the data and passes nine more gates in Supersonic and Hybrid, none
+  from pass to fail; the 16 deg cap stops A on the steep tails no cell covers (25.6-37.3 deg in the ledger). Eric ruled on
+  15 Dec 2026: *"go on ... C18 (b)"*, ship A16 as the default where A acts, in its own release.
+- **Change.** `BoatTailCandidate` defaults to `A16` in `BarrowmanCalculator` and in `OrkEngine.RocketCtx` (the research
+  switch's code is unchanged; see the row 18 entry below). `off` (the pre-C18 law), `A`, `B`, `A8` and `A10` stay as
+  research values through `setBoatTailCandidate` per rocket or `boatTailCandidate` per flight. `validation/score.mjs`
+  takes the switch as `--boat-tail` (default A16; the research branch's `--candidate` collided with C17's).
+- **Scope.** Supersonic, Hybrid's supersonic endpoint and Auto when it re-flies Supersonic (`boatTailCubeBase`: the A
+  family needs `supersonicAero`). Rogers Kbf and Classic never take it. Above Mach 1.05 only, on the base owned by a
+  narrowing part whose chord angle atan((r_fore - r_aft) / length) is at most 16.001 deg. No UI, no file field.
+- **Who moves.** Tester corpus (Node 22 both sides, base v0.247 `04cbf45b`; 139 files, the same 117 fly and the same 22
+  are refused in every pass): as opened (all 117 in Kbf) nothing changes; forced Supersonic or Auto, 6 files rise +0.91
+  to +1.59 % (Mach2.trf.ork the most), recommended Auto delay +1 s on 2 (Mach2.trf 24 -> 25 s, LEM-M2B 20 -> 21 s);
+  forced Hybrid, 10 rise +0.02 to +1.58 %. Recovery evidence, warning keys and note counts unchanged in every pass.
+  Flight ledger on this tree (Node 22, off vs A16, 955 runs each, TRF holdouts not flown; statuses identical, 914
+  flown): 889 bit-identical, 25 move, all Supersonic / Hybrid / Auto: WM Mach 2 +1.59 % (error +13.84 -> +15.65 %;
+  Hybrid +14.29 -> +16.10 %), MESOS +0.32 to +0.34 %, AeroPac 104K +0.063 %, Half Fast G12ST `file` +0.020 % (Hybrid),
+  HMC Adventurer <= +0.005 %. Qu8k and Proteus 6 (`rasp`) bit-identical; no Kbf or Classic run moves.
+- **Gates (217).** Classic 15, Kbf 46 (identical scorecards apart from the law header), Supersonic 80 -> 89, Hybrid
+  81 -> 90: nine ARCAS supersonic total-drag points FAIL -> PASS, 0 PASS -> FAIL, 160 rows better and 5 worse by more
+  than 0.0005 (ARCAS Mach 3.95-5), one informational RASAero parity row (ARCAS Short Mach 5) inside -> outside.
+- **Golden JVM and artifact (2026-12-15, laptop, JDK 17.0.20).** v0.247 `04cbf45b`: 554 lines, SHA-256
+  `7e66d65f...8fbd4`. Merged tree (C17 + C12 + C18 switch) with the default temporarily OFF: byte-identical
+  (`7e66d65f`). Default `A16`: 554 lines, `a802a70c...4a8f5`. 5 rows change, all Supersonic: ssphase5.boattail.4 / 11 /
+  21 (total CD -2.3 / -3.8 / -4.2 %, base -29 / -43 / -43 % at Mach 1.15 / 1.5 / 2.0) and
+  inlinepodbase.boat-tail.supersonic / can-and-tail.supersonic (supersonic base -20 / -27 %). All 17 `*classic*` rows
+  and every Kbf row byte-identical. `difftest.mjs` (Node 22): the same 3 lines as v0.247 (flight.offaxis.split.canted,
+  DIFFTEST-N22; flight.nozzleImpulse.default / reliefOff, the ill-conditioned impulse integrals); no new line; tolerance
+  unchanged. Artifact `7b6188a4...`: `BoatTailCandidate_A16` 8, both default initialisers read it;
+  `setBoatTailCandidate` 17, `boatTailWithinCap` 2, `boatTailBaseFactor` 2, `boatTailCubeBase` 2.
+- **App.** `PHYSICS_REVISIONS` `boat-tail-base-a16-v16`, scoped by model (Supersonic, Hybrid, Auto-supersonic), by
+  geometry (a narrowing transition at <= 16.001 deg, a superset: the exposed base is not tested) and by the run's
+  recorded peak Mach (below 1.0 is unreached; the corpus's G record 2023 peaks at 1.045 in Supersonic and is
+  bit-identical). C17's form: it refuses Auto-delay and recovery evidence too.
+
 ## C12: pitch/yaw damping about the CG, the non-Classic default (Round 2 row 12, decision 4)
 
 - **Why.** 24.12's rotary damping takes every arm from the nose tip (the pitch centre no
@@ -156,6 +195,79 @@ non-Classic default). The switch's code, its variants and the evidence below sta
   (343.42 m/s), so every ratio rises 0.9 % (Kbf 0.50 to 0.84 above Mach 1.2,
   Supersonic and Hybrid 0.73 to 0.99; no in/out change), and ARM's reduction is
   9.5x on the Basic Finner but 4 to 10x across rockets, depending on the CG.
+
+## Round 2 row 18 and decision 12: boat-tail research switch (candidates A and B)
+
+- **Why.** Finding D6: in Kbf and Classic a boat tail of fineness 3 or more has
+  zero pressure drag at every Mach, and the Supersonic model's transonic boat-tail
+  plateau is too strong at Mach 1.05-1.2. Three handbooks put the base behind a
+  boat tail on the cube of the diameter ratio where the kernel uses the square
+  (NSWC TR 81-156 eq. 18, C_AB = -C_PAB(M,1)(R_B/R_ref)^3; R-100 p. 11;
+  Hoerner eq. 35). NSWC's own caveat, whole (p. 14, PDF p. 27): eq. 18 "is
+  approximately valid at higher supersonic Mach numbers and invalid at other
+  Mach numbers except for very small boattail angles". Decision 12 (Eric,
+  14 Dec 2026): build each candidate alone and score it; neither ships without
+  his ruling; Classic is not changed.
+- **Change.** `boatTailCandidate` = OFF | A | B on `BarrowmanCalculator`.
+  A (Supersonic model, so Hybrid's supersonic endpoint and Auto once it re-flies
+  Supersonic): in the base pass, a base whose component is a decreasing
+  transition takes the coefficient times 1 + w (r_b/r_fore - 1), w = 0 at
+  Mach <= 1.05, linear to 1 at Mach 1.2, so the cube law from Mach 1.2. The
+  nozzle-relief credit uses the same coefficient. B (Kbf only; Hybrid's Kbf
+  endpoint is given OFF): the same base law, plus, in
+  `SymmetricComponentCalc`, the existing Prandtl-Meyer expansion term for every
+  decreasing transition, whole from Mach 1.2 and reached by a linear ramp from
+  the subsonic estimate over Mach 1.05-1.2; no 0.90-1.05 rise and no 1.05-1.2
+  plateau. The Supersonic model's own rise and plateau are unchanged (held). The
+  bridge takes the switch per rocket (`setBoatTailCandidate`) or per flight
+  (`boatTailCandidate`); clones and both Hybrid paths keep it.
+- **Scope.** Research only, default off, no UI or file field. Classic ignores
+  both. The M0.3 body-reference probe is unaffected (both act above Mach 1.05).
+- **Who moves.** Nobody until a ruling.
+- **Golden JVM and artifact (2026-12-14, laptop, JDK 17.0.20).** `goldenJvm`
+  on the base kernel and on this patch (switch absent): 554 lines each,
+  byte-identical (SHA-256 `dd739ebb...cdb67` both). `difftest.mjs`: 554 lines
+  (394 bit-identical, 160 within tolerance). Artifact grep:
+  `setBoatTailCandidate` 17, `boatTailBaseFactor` 2, `boatTailCubeBase` 2,
+  `setBoatTailExpansion` 4. Switch-off scorecards: every pre-existing cell
+  section byte-identical to the base kernel's (the 13 R-100 increments excepted,
+  whose anchor values changed); gates 15/45/79/80 of 178 unchanged.
+- **Component cells (informational, `validation/anchors.json`).** Gates of 178:
+  Supersonic 79 -> 88 with A, Hybrid 80 -> 89 with A (0 PASS->FAIL each), Kbf
+  45 -> 49 with B (1 PASS->FAIL, ARCAS Short-nosection at Mach 3.95). Detail:
+  the C18 lane report.
+- **Flight ledger (Node 22, 955 runs per arm, holdouts not flown).** Off is
+  identical to lane C17's off ledger on all 955 runs. Every run outside the
+  candidate's own model, and every design without a decreasing transition,
+  flies bit-identically. A (Supersonic/Hybrid/Auto): WM Mach 2 +1.6 %, Qu8k
+  +2.4 %, Proteus 6 +1.7 %, MESOS +0.54 to +0.56 %, AeroPac +0.06 %. B (Kbf):
+  WM Mach 2 -6.1 %, Qu8k -3.2 %, Proteus 6 -2.9 %, MESOS -1.8 to -2.0 %,
+  Half Fast G12ST (.CDX1) -0.33 %, AeroPac +0.06 %, Adventurer <= 0.04 %.
+- **C18-cap: A capped by boat-tail angle (`A8`, `A10`, `A16`; research, default
+  off).** The same law and models as A, applied to a base only when the
+  narrowing component that owns it has a chord half-angle
+  atan((r_fore - r_aft) / length) at or below 8, 10 or 16 deg (inclusive,
+  + 0.001 deg for inch/metric rounding of nominal angles). That is the cone
+  half-angle of a conical tail and the mean angle of an ogive, arc, parabolic
+  or power tail (the angle TN D-7192's arcs are quoted at); above the cap the
+  shipped square law stays. Why: the component cells span 3-16 deg, the one
+  steep cell (D-7192 config 1, mean 17.0 deg) goes 26-27 % low with A, NSWC
+  limits eq. 18 to "very small boattail angles" away from high supersonic Mach,
+  and the largest A flight movers are 26-37 deg tails. Golden JVM with the
+  switch absent: 554 lines byte-identical before and after (dd739ebb both).
+  Artifact dc65036e -> e5a76624 (rebuilt reproducibly after a mutation run);
+  grep `boatTailWithinCap` 2, `isBoatTailCandidateA` 2, `A16` 7. Difftest 554 OK
+  under Node 24 (394 bit-identical, 160 within tolerance); under Node 22 one
+  line (`flight.offaxis.split.canted`) differs, identically on the pre-cap
+  artifact. Every cap scorecard row (908 per model, 4 models) equals A's where
+  the fixture tail is inside the cap and off's where outside. Gates of 178:
+  A8 and A10 79 (Supersonic) / 80 (Hybrid), A16 88 / 89; the RASAero parity
+  row that A turns inside -> outside does so under A16 only. Flight ledger
+  (Node 22, 955 runs per cap, holdouts not flown): every run is bit-identical
+  to the off or A ledger as pre-registered, except MESOS (sustainer 0.4 deg tail
+  in, booster 25.6 deg tail out): +0.32 to +0.34 % under every cap (A +0.54 to
+  +0.56). Qu8k and Proteus 6 do not move; WM Mach 2 moves +1.6 % under A10/A16
+  only.
 
 ## Per-part equivalent sand roughness (PRFL-2, 2026-12-14)
 
