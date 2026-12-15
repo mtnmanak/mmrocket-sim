@@ -40,6 +40,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.244",
+    "date": "2026-12-14",
+    "title": "Lower subsonic base drag in the Rogers Kbf, Supersonic, Hybrid and Auto models, from measured data",
+    "summary": [
+      "In Rogers Modified Barrowman (Kbf), Supersonic, Hybrid and Auto, the drag of the rocket’s blunt tail (and of a step down to a narrower tube) between about Mach 0.35 and Mach 1.05 is now taken from NACA and NASA base-drag measurements, which put it lower than the formula the app used before.",
+      "Of the 139 tester design files, the same 117 fly and the same 22 are refused; 101 of the 117 fly higher, by 0.03 % to 5.6 % (half of them by more than 1.9 %). A design that stays below about Mach 0.34 does not change.",
+      "Classic Extended Barrowman is unchanged and is the only way to fly the old formula. Saved runs made in the other models before this release are marked for re-fly."
+    ],
+    "items": [
+      "SUBSONIC BASE DRAG (Rogers Kbf, Supersonic, Hybrid and Auto). Below Mach 1.05 the base drag of an exposed aft-facing body base (the blunt tail, or a step down to a narrower tube) now uses the lower of the previous formula (OpenRocket’s 0.12 + 0.13 M², per unit of base area) and a measured level: 0.136 from about Mach 0.35 to Mach 0.9, rising in a straight line to rejoin the previous value at Mach 1.05. The level comes from free-flight and wind-tunnel base measurements in NASA TR R-100, NACA RM A53D02 and RM L52E06, and NASA TN D-4821. At Mach 0.9 the base coefficient goes from 0.225 to 0.136. Boat tails, short transitions, fin trailing edges, tube fins and launch lugs keep the previous coefficient, and nothing changes at Mach 1.05 and above or below about Mach 0.34. Classic Extended Barrowman keeps OpenRocket’s formula.",
+      "WHAT FLIES DIFFERENTLY. Of the 139 tester design files, the same 117 return a result and the same 22 are refused as on v0.243. On the configuration each file opens on (all in Rogers Kbf), 101 of the 117 fly higher, by 0.03 % to 5.56 % in apogee (median 1.87 %); the largest are the two three-stage Estes .CDX1 files (2,681 m to 2,831 m, +5.6 %, and 2,486 m to 2,623 m, +5.5 %). The other 16 do not change. Saved runs flown in Rogers Kbf, Supersonic, Hybrid or Auto before this release are marked for re-fly; Classic runs are not.",
+      "HOW IT WAS CHECKED. Against the project’s wind-tunnel and flight anchors, all 26 drag points that the change moves come closer to the measurements and none moves from pass to fail; on the 19 flights with a barometric altimeter in the project’s flight ledger, the Rogers Kbf mean error goes from 3.2 % low to 1.2 % low. Two wind-tunnel series now read lower drag than measured near Mach 0.7 to 0.8 (the Basic Finner and HB-2 models); they are shown, not used to decide."
+    ]
+  },
+  {
     "version": "0.243",
     "date": "2026-12-14",
     "title": "Four more run-table columns, and a rough-estimate label on the roll-rate stability chart for canted fins",

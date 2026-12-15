@@ -1,5 +1,5 @@
 {
-  "version": "0.243",
+  "version": "0.244",
   "released": "2026-12-14",
-  "note": "Four more run-table columns (launch guide length, wind profile, app version, Batch group delays) and a rough-estimate label on the roll-rate stability chart for canted fins."
+  "note": "Lower subsonic base drag in the Rogers Kbf, Supersonic, Hybrid and Auto models, from measured data; most tester designs fly 1 to 3 % higher."
 }
