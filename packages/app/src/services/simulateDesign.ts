@@ -85,7 +85,9 @@ export interface BuiltLaunchInput<R extends BuildHandle = OrkRocket> {
   /** Research switches shared by all probes and the reported flight. */
   nozzleTerms?: NozzleTermOptions;
   compareFinishes?: boolean;
-  /** App publishes the flight before running the optional diagnostics. */
+  /** Request inline wind-angle reserve diagnostics for a full report. */
+  windReserve?: boolean;
+  /** Request the reserve for a full report and return its scan to run after publishing. */
   deferWindReserve?: boolean;
   /** Reported series set; see SimulateDesignOptions.reportSeries. App leaves this absent. */
   reportSeries?: 'full' | 'summary';
@@ -246,6 +248,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const flownModel = { aeroModel: aeroModelFor(aeroMode, usedSupersonic), rogersKbf: rogersKbfFor(effectiveKbf, usedSupersonic) };
   // The configuration identity and override tuples were captured before flight.
   let scanWindReserve: WindReserveScan | undefined;
+  const includeWindReserve = input.reportSeries !== 'summary' && (input.windReserve || input.deferWindReserve);
   const run = buildSimRun({
     flownCurves: flownCurveReports(flownFiring, mountNames, catalogue,
       pressureThrustActive(flownModel) ? input.publishedExit : undefined),
@@ -260,9 +263,10 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     motorCatalogue: catalogue,
     ...(input.mountName ? { displayMountName: input.mountName, advisoryMountNames: mountNames } : {}),
     result: res,
-    // Summary-only callers use the report for flight notes without the display figures.
-    windReserveRocket: input.reportSeries === 'summary' ? undefined : built.rocket,
-    ...(input.deferWindReserve ? { deferWindReserve: (scan: WindReserveScan) => { scanWindReserve = scan; } } : {}),
+    ...(includeWindReserve ? {
+      windReserveRocket: built.rocket,
+      ...(input.deferWindReserve ? { deferWindReserve: (scan: WindReserveScan) => { scanWindReserve = scan; } } : {}),
+    } : {}),
     delayResolution, primaryMountId: reportedId,
     launchMountId: installedLaunchMountOf(tree, mounts, installed) ?? undefined,
     mountPaths,
@@ -356,6 +360,8 @@ export const APP_DEFAULT_AERO: AeroState = { ...effectiveAero(DEFAULT_PREFS, nul
 
 export interface SimulateDesignOptions {
   compareFinishes?: boolean;
+  /** Request inline wind-angle reserve diagnostics for a full report. */
+  windReserve?: boolean;
   /** Independently disable either nozzle term for a research flight. */
   nozzleTerms?: NozzleTermOptions;
   motorCatalogue?: MotorDbEntry[];
@@ -705,6 +711,7 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
       ...(opts.nozzleTerms ? { nozzleTerms: opts.nozzleTerms } : {}),
       boundNumberedMountName: opts.boundNumberedMountName,
       ...(opts.reportSeries ? { reportSeries: opts.reportSeries } : {}),
+      windReserve: opts.windReserve,
       units: opts.units,
       advisoryLimits: opts.advisoryLimits,
       compareFinishes: opts.compareFinishes,

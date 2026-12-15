@@ -833,7 +833,7 @@ async function sessionCase(seed: object | null, aero: AeroState, opts: { presses
   const input: DesignState = seeded ?? designStateFromSession(peekSession(), { legacyMaxMotorLengthM: null }).state;
   const app = await launchInApp(host, opts.presses);
   const headless = opts.headless ?? aero;
-  const out = await simulateDesign(input, { aero: headless });
+  const out = await simulateDesign(input, { aero: headless, windReserve: true });
   await expectSameLaunch(app, out, headless, !seeded);
   return { app, out, input };
 }
@@ -860,7 +860,7 @@ async function fileCase(bytes: Uint8Array, name: string, aero: AeroState,
   const app = await launchInApp(host);
   const imported = structuredClone(parsed!);
   applyDesignNameFallback(imported, name);
-  const out = await simulateImported(imported, { aero });
+  const out = await simulateImported(imported, { aero, windReserve: true });
   // The plan-level proof: the fingerprint App took over its OWN plan.
   expect(importMark(out.plan)).toBe(app.savedMark);
   // The note App showed for the open (spec risk 10, verify-step1 finding 5).
@@ -880,7 +880,7 @@ async function fileCase(bytes: Uint8Array, name: string, aero: AeroState,
   expect(out.importNote).toStrictEqual(expectedNote);
   await expectSameLaunch(app, out, aero);
   // The bytes door: its own parse, its own presets, its own unit words.
-  const viaBytes = await simulateFile(bytes, name, { aero,
+  const viaBytes = await simulateFile(bytes, name, { aero, windReserve: true,
     units: feet ? { ...INITIAL_UNITS, altitude: 'ft', distance: 'km' } : INITIAL_UNITS });
   expect(plain(idFree(viaBytes.run))).toStrictEqual(plain(idFree(app.persistedRun)));
   expect(renumbered(viaBytes.result, positions(viaBytes.state.tree)))

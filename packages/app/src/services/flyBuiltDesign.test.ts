@@ -446,7 +446,6 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       fitMotorNames: new Map([['m-sus', 'H128-10'], ['m-boo', 'J350-14']]),
       motorCatalogue: input.motorCatalogue,
       result: flight.result,
-      windReserveRocket: built.rocket,
       delayResolution: flight.delayResolution, primaryMountId,
       launchMountId: 'm-boo',
       mountPaths: new Map([
@@ -768,7 +767,7 @@ async function bothWays(state: DesignState, aero: AeroState, nozzleTerms?: Built
     launch: state.launch, aero, activeConfigId: state.activeConfigId, savedConfigs: state.savedConfigs,
     flightOverrides: [],
     provenance: b.provenance, onSupersonicUpgrade: () => { upgraded = true; },
-    nozzleTerms, compareFinishes,
+    nozzleTerms, compareFinishes, windReserve: true,
   });
   if (!compareFinishes) expect(out.compareFinishes).toBeUndefined();
   expect(upgraded).toBe(refUpgraded);

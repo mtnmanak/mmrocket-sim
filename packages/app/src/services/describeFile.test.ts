@@ -1557,6 +1557,14 @@ describe('describeFile: the motor-independent fragment', () => {
     await expect(describeFile(data, 'legacy.ork', { signal: ctrl.signal })).rejects.toBe(abort);
   });
 
+  it('flies a file with full series without scanning the wind-angle reserve by default', async () => {
+    const diagnostics = vi.spyOn(OrkRocket.prototype, 'aeroDiagnostics');
+    const out = await simulateFile(bytes('reference.ork'), 'reference.ork', { network: 'forbid' });
+    expect(out.result.series['g']?.length).toBeGreaterThan(0);
+    expect(diagnostics).not.toHaveBeenCalled();
+    expect(out.run.windAngleReserve).toBeUndefined();
+  });
+
   it('skips the digest for a host that discards the fingerprint', async () => {
     const digest = vi.spyOn(crypto.subtle, 'digest');
     const out = await simulateFile(bytes('reference.ork'), 'reference.ork', {
