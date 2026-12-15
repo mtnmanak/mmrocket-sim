@@ -149,6 +149,16 @@ describe('APP_DEFAULT_AERO', () => {
 });
 
 describe('simulateDesign flies the design', () => {
+  it.each([false, true])('releases the headless engine handle when the launch rejects: %s', async fails => {
+    const input = fails ? state(defaultTree(), {}) : await starter();
+    const build = vi.fn(KERNEL_HANDLES.build);
+    const launch = simulateDesign(input, { handles: { ...KERNEL_HANDLES, build } });
+    if (fails) await expect(launch).rejects.toMatchObject({ kind: 'no-motor' });
+    else await expect(launch).resolves.toHaveProperty('result.summary');
+    expect(build).toHaveBeenCalledOnce();
+    expect(() => build.mock.results[0]!.value.staticInfo()).toThrow('stale engine handle');
+  });
+
   it('protects a persisted loadout refusal before reporting a headless flight error', async () => {
     const input = state(defaultTree(), {}, { activeConfigId: 'refused', savedConfigs: [{
       id: 'refused', name: null, isDefault: true, motors: {}, motorLoadoutRefusal: 'Refused “motor”\n\u200b\u202e',

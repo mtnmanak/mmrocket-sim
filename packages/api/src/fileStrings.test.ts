@@ -651,7 +651,7 @@ it('applies warning limits to kernel, rail and wake flight comments and warnings
     ...['\u200b', '\ufeff', '\u00ad', '\u2060', '\u2061', '\u2062', '\u2063', '\u2064', '\u180e', '\u201c', '\u201d'].map(ch => `A${ch}B`)];
   for (const name of alignedNames) out.run.simWarnings.push({ key: 'Other', message: `Part "${name}"`, sources: [{ name }] });
   const importNote = { ...out.importNote, text: alignedNames.map(() => 'Part note.').join('\n'),
-    group: { lines: alignedNames.map(part => ({ part, text: 'Part note.' })) } };
+    group: { lines: alignedNames.map(part => ({ part, text: 'Part note.', kind: 'note', tier: 'information' as const })) } };
   out.importNote = importNote;
   const spy = vi.spyOn(headless, 'simulateFile').mockResolvedValue(out);
   try {

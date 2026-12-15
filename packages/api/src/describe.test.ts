@@ -30,6 +30,7 @@ import { autoBody, bytesOf, clusterBody, orkOf, rktWithMotor, stampOf, unbundled
 type LocalWorker = Awaited<ReturnType<typeof unstable_startWorker>>;
 type Described = Omit<DescribeFileResult, 'fragment'> & {
   api: string; appVersion: string; fragment: string; link: string;
+  analysis: { aeroRequested: string; aeroFlown: string; sourceDesignFingerprint: string | null };
   engine: { openRocket: string; appVersion: string }; catalogue: { motorsGenerated: string; curvesGenerated: string };
 };
 const APP_URL = 'https://mmrsim.mountainmanrockets.com';
@@ -105,7 +106,11 @@ async function expectSingleMount(out: Described, body: Uint8Array, overhang: num
 
 async function sameAsNode(out: Described, node: DescribeFileResult) {
   expect(out.designFingerprint).toBe(node.designFingerprint);
-  const a = out.analysis, b = node.analysis;
+  const { aeroRequested, aeroFlown, sourceDesignFingerprint, ...a } = out.analysis;
+  expect({ aeroRequested, aeroFlown, sourceDesignFingerprint }).toEqual({
+    aeroRequested: 'kbf', aeroFlown: 'kbf', sourceDesignFingerprint: node.designFingerprint,
+  });
+  const b = node.analysis;
   expect({ ...a, lengthM: 0, aerodynamicLengthM: 0, minStabilityCalibers: 0, referenceDiameterM: 0, dryMassKg: 0, dryCgM: 0, cpM: 0, stabilityCalibers: 0,
     cdEstimate: { ...a.cdEstimate, value: 0, referenceAreaM2: 0 } }).toEqual({ ...b, lengthM: 0, aerodynamicLengthM: 0, minStabilityCalibers: 0, referenceDiameterM: 0,
     dryMassKg: 0, dryCgM: 0, cpM: 0, stabilityCalibers: 0, cdEstimate: { ...b.cdEstimate, value: 0, referenceAreaM2: 0 } });
@@ -146,18 +151,20 @@ it('OWNER-3 matches the kernel aft station through the authenticated /describe h
   await expectSingleMount(await response.json() as Described, body, 0);
 });
 
-it('returns HTTP 200 and a null fingerprint when the design digest rejects', async () => {
+it.each(['', '&aero=eb'])('returns HTTP 200 and null fingerprints when the design digest rejects (%s)', async query => {
   const { authenticatedWorker } = await import('./auth.testSupport.js');
   const subtle = crypto.subtle;
   const realDigest = subtle.digest.bind(subtle);
   const digest = vi.spyOn(subtle, 'digest').mockImplementationOnce(realDigest)
     .mockRejectedValueOnce(new Error('design digest failed'));
   try {
-    const out = await authenticatedWorker.fetch(new Request('http://local/describe?filename=reference.ork', {
+    const out = await authenticatedWorker.fetch(new Request(`http://local/describe?filename=reference.ork${query}`, {
       method: 'POST', body: bytesOf('reference.ork'),
     }), undefined, { waitUntil() {} });
     expect(out.status, await out.clone().text()).toBe(200);
-    expect((await out.json() as Described).designFingerprint).toBeNull();
+    const described = await out.json() as Described;
+    expect(described.designFingerprint).toBeNull();
+    expect(described.analysis.sourceDesignFingerprint).toBeNull();
     expect(digest).toHaveBeenCalledTimes(2);
   } finally { digest.mockRestore(); }
 });

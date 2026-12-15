@@ -1,4 +1,6 @@
 import { noticeNumber } from '../../app/src/prefs/units.js';
+import { AERO_NAME, effectiveAero, type AeroChoice } from '../../app/src/prefs/aeroChoice.js';
+import { DEFAULT_PREFS } from '../../app/src/prefs/preferences.js';
 import { boosterBranches } from '@online-openrocket/engine';
 import {
   kernelPoisoned, KernelUnavailableError, InflatedFileTooLargeError,
@@ -10,6 +12,7 @@ import { loadoutMotorNames, mountedDelayEntry } from '../../app/src/services/mot
 import { displayEcho, filenameEcho } from './filenameEcho.js';
 import { hasNoMotorsFiredAbort, knownUnlitIgnition } from '../../app/src/services/ignitionEvent.js';
 import { AutoDelayCarrierIncompleteError } from '../../app/src/services/autoDelaySolver.js';
+import { groupText, type NoteGroup } from '../../app/src/services/importNotes.js';
 import { hasIgnitionSourceStage } from '../../app/src/tree/treeModel.js';
 import { boundWarningName, noteEcho, noteStrings, warningEcho, warningName } from './fileStrings.js';
 import { stampedJson } from './stamp.js';
@@ -26,6 +29,7 @@ const MAX_API_INFLATED_BYTES = 16 * 1024 * 1024;
 const MIN_API_TIME_STEP_S = 0.05;
 const MAX_API_FLIGHT_TIME_S = 1200;
 const MAX_NOZZLE_MOTOR_IDS = 200;
+const AERO_CHOICES = ['kbf', 'eb', 'supersonic', 'hybrid', 'auto'] as const satisfies readonly AeroChoice[];
 const APP_URL = 'https://mmrsim.mountainmanrockets.com';
 let kernelUnavailableLogged = false;
 
@@ -60,11 +64,27 @@ async function rateLimit(limiter: NonNullable<Env['RATE_LIMITER']>, key: string)
   return undefined;
 }
 
+function aeroAnalysis(aeroRequested: AeroChoice, aeroModel: string, rogersKbf: boolean) {
+  const aeroFlown = aeroModel === 'supersonic' || aeroModel === 'auto-supersonic' ? 'supersonic'
+    : aeroModel === 'hybrid' ? 'hybrid' : rogersKbf ? 'kbf' : 'eb';
+  return { aeroModel, rogersKbf, aeroRequested, aeroFlown } as const;
+}
+
+function importNoteForModel<T extends { text: string; group?: NoteGroup }>(note: T, requested: AeroChoice, used: AeroChoice): T {
+  if (requested === used || !note.group?.lines.some(line => line.kind === 'I23.aero-model')) return note;
+  // The importer describes the preference at open. In an API success, name
+  // the model that produced the reported numbers if Auto picked a branch.
+  const group = { ...note.group, lines: note.group.lines.map(line => line.kind === 'I23.aero-model'
+    ? { ...line, text: `The file’s author turned Modified Barrowman off. The API used ${AERO_NAME[used]}. Choose Classic Extended Barrowman to match the author’s setting; importing changes no aerodynamics setting.` }
+    : line) };
+  return { ...note, group, text: groupText(group) };
+}
+
 export interface WorkerContext { waitUntil(promise: Promise<unknown>): void }
 const TIMING_BASIS = 'wall-clock; not CPU time; includes waiting behind other in-isolate flights; under deployed Workers the clock only advances at I/O, so treat these as local-only';
 
 /** Only mounts installed by the flight runner appear in its delay-resolution vector. */
-function summary(out: TimedSimulateFileResult) {
+function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
   // simulateDesign returns editor state; use the same projection as its flight.
   const state = resolveFlightState(out.state.tree, out.state.savedConfigs, out.state.activeConfigId,
     out.state.detachedOverrides ?? {}, out.state.mountMotors);
@@ -74,6 +94,7 @@ function summary(out: TimedSimulateFileResult) {
     .filter(e => e.type === 'IGNITION' && e.motorMountId).map(e => e.motorMountId!));
   const noIgnition = ignited.size === 0 && hasNoMotorsFiredAbort(out.result.events);
   const { maxAltitude, maxVelocity, maxMachNumber, flightTime } = out.result.summary;
+  const analysis = aeroAnalysis(requested, out.run.aeroModel!, out.run.rogersKbf!);
   const aborts = [
     { name: out.state.tree.name ?? 'Rocket', events: out.result.events },
     ...boosterBranches(out.result),
@@ -125,18 +146,21 @@ function summary(out: TimedSimulateFileResult) {
       ? [noticeNumber(floor.appStepS, 6) === noticeNumber(floor.flownStepS, 6)
         ? `The API raised Time step to its minimum setting of ${noticeNumber(floor.flownStepS, 6)} s. The browser uses a slightly finer setting. The solver can take shorter steps.`
         : `The API raised Time step to its minimum setting of ${noticeNumber(floor.flownStepS, 6)} s. The browser sets it to ${noticeNumber(floor.appStepS, 6)} s. The solver can take shorter steps.`] : [],
-      import: out.importNote, padMass: out.padMassNote }),
+      import: importNoteForModel(out.importNote, requested, analysis.aeroFlown), padMass: out.padMassNote }),
       flight: [
         ...warnings.filter(warning => warning.key === 'PLUGGED_CHARGE_MISSING')
           .map(warning => ({ level: 'caution' as const, text: warning.message })),
         ...commentsOf(out.run).map(entry => ({ ...noteStrings({ ...entry, text: '' }), text: warningEcho(entry.text) })),
       ] },
+    analysis: { ...analysis, physicsRevision: out.run.physicsRevision },
   };
 }
 
 /** The /describe v1 contract (S5): the service's result, with the fragment's full app link; stampedJson adds the stamp. */
-function described(out: DescribeFileResult) {
-  const notes = noteStrings({ ...out.notes, analysis: out.notes.analysis.slice(out.analysisWarningCount) });
+function described(out: DescribeFileResult, requested: AeroChoice) {
+  const aero = aeroAnalysis(requested, out.analysis.aeroModel, out.analysis.rogersKbf);
+  const notes = noteStrings({ ...out.notes, import: importNoteForModel(out.notes.import, requested, aero.aeroFlown),
+    analysis: out.notes.analysis.slice(out.analysisWarningCount) });
   notes.analysis = [...out.notes.analysis.slice(0, out.analysisWarningCount).map(text => warningEcho(text)), ...notes.analysis];
   const { group: _group, ...importNote } = notes.import;
   const stages = out.stages.map(stage => ({ ...stage, name: warningName(stage.name),
@@ -145,8 +169,9 @@ function described(out: DescribeFileResult) {
     api: '1',
     name: displayEcho(out.name),
     sourceFormat: out.sourceFormat,
-    designFingerprint: out.designFingerprint,
-    analysis: out.analysis,
+    designFingerprint: requested === 'kbf' || out.designFingerprint === null
+      ? out.designFingerprint : `aero:${requested}:${out.designFingerprint}`,
+    analysis: { ...out.analysis, ...aero, sourceDesignFingerprint: out.designFingerprint },
     launchMount: out.launchMount,
     mountPath: out.mountPath,
     // Mount names were projected from raw names before duplicate numbering.
@@ -204,6 +229,13 @@ export const worker = {
         }
       }
       filename = url.searchParams.get('filename')?.trim() ?? '';
+      const models = url.searchParams.getAll('aero');
+      const requested = models.length === 0 ? 'kbf' : AERO_CHOICES.find(choice => choice === models[0]);
+      if (models.length > 1 || requested === undefined) {
+        const limited = await rateLimit(env.RATE_LIMITER, 'refused:' + key.name);
+        return limited ?? error('INVALID_AERO', `Supply exactly one aero value from ${AERO_CHOICES.join(', ')}.`, 400);
+      }
+      const aero = { ...effectiveAero(DEFAULT_PREFS, requested), autoSupersonic: false };
       // Cheap refusals have their own bounded allowance, never an unlimited bypass.
       const declared = declaredBodySize(request);
       const refusal = !filename ? error('FILENAME_REQUIRED', 'Supply the design filename in ?filename=.', 400)
@@ -226,18 +258,19 @@ export const worker = {
       if (!data.byteLength) return error('EMPTY_FILE', 'Supply a raw design file as the request body.', 400);
       const readMs = performance.now() - readingStarted;
       if (describing) {
-        // No caller options: every other query parameter is ignored. The build and its
+        // Read only dry statics with the requested model. The build and its
         // handle reads take the kernel lock inside describeFile; the import before it and
         // the fragment compression after it run outside, so the watchdog's microtask-only
         // assumption holds. No flight, auto-delay solve or Mach probe.
         const description = kernelJob(() => describeFile(data, filename, {
+          aero,
           kernelDeadHolderMs: 10_000, maxInflatedBytes: MAX_API_INFLATED_BYTES, designName: displayEcho,
           includeImportNoteGroup: true, mountName: warningName, boundNumberedMountName: boundWarningName,
         }));
         ctx.waitUntil(description.catch(() => undefined));
-        return stampedJson(described(await description));
+        return stampedJson(described(await description, requested));
       }
-      // No caller-supplied options; the bundled snapshot is the only external motor source.
+      // The bundled snapshot is the only external motor source.
       // simulateFile takes withKernel internally. An outer lock here would deadlock.
       // A microtask-only flight has no macrotask cancellation point inside withKernel.
       // Shipped Wrangler bundles, old unminified kernel/full -> minified ASCII
@@ -251,6 +284,7 @@ export const worker = {
       // Summary carries local sound speed (Vs): the shared report grades the
       // first opening on Mach * Vs, with ground speed for older missing series.
       const flight = kernelJob(() => simulateFile(data, filename, {
+        aero,
         network: 'forbid', reportSeries: 'summary', yieldToUi: () => Promise.resolve(), computeDesignFingerprint: false,
         kernelDeadHolderMs: 10_000, minTimeStepS: MIN_API_TIME_STEP_S, maxInflatedBytes: MAX_API_INFLATED_BYTES,
         maxFlightTimeS: MAX_API_FLIGHT_TIME_S,
@@ -261,7 +295,7 @@ export const worker = {
       // Defence in depth: keep the real flight and its cleanup alive after disconnect.
       ctx.waitUntil(flight.catch(() => undefined));
       const out = await flight;
-      return stampedJson({ ...summary(out), timing: {
+      return stampedJson({ ...summary(out, requested), timing: {
         basis: TIMING_BASIS,
         parseMs: readMs + out.timing.parseMs,
         flyMs: out.timing.flyMs,

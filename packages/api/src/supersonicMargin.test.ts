@@ -19,8 +19,11 @@ vi.mock('../../app/src/services/flightRunner.js', async importOriginal => {
   } };
 });
 
-it('193(b) projects the Kbf margin caution into notes.flight', async () => {
-  const response = await worker.fetch(new Request('https://local/experimental/fly?filename=reference.ork',
+it.each([
+  ['', 'Rogers Modified Barrowman (Kbf)'],
+  ['&aero=eb', 'Classic Extended Barrowman'],
+])('193(b) names the flown classic model in the Mach cautions (%s)', async (query, name) => {
+  const response = await worker.fetch(new Request(`https://local/experimental/fly?filename=reference.ork${query}`,
     { method: 'POST', body: bytesOf('reference.ork') }), {}, { waitUntil() {} });
   expect(response.status, await response.clone().text()).toBe(200);
   const out = await response.json() as {
@@ -28,8 +31,7 @@ it('193(b) projects the Kbf margin caution into notes.flight', async () => {
     notes: { flight: { level: string; text: string }[] };
   };
   expect(out.maxMach).toBe(2.5);
-  expect(out.notes.flight).toContainEqual({
-    level: 'caution',
-    text: expect.stringMatching(/^Stability margin fell to 0\.50 cal at Mach 2\.50\. Above about Mach 2 the Rogers Modified Barrowman \(Kbf\) model/),
-  });
+  expect(out.notes.flight).toContainEqual({ level: 'caution',
+    text: expect.stringContaining(`Stability margin fell to 0.50 cal at Mach 2.50. Above about Mach 2 the ${name} model`) });
+  expect(out.notes.flight.map(note => note.text)).toContainEqual(expect.stringContaining(`Flight reaches Mach 2.50 on the ${name} model`));
 }, 60_000);

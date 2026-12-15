@@ -520,7 +520,7 @@ describe('version stamp on every route in real workerd', () => {
       catalogue: { motorsGenerated: MOTORS_GENERATED, curvesGenerated: CURVES_GENERATED } });
     if (_label.startsWith('fly ') && code === null) {
       expect(Object.keys(body)).toEqual(['experimental', 'outcome', 'partial', 'aborts', 'motorFailures', 'appVersion',
-        'apogeeM', 'maxVelocityMs', 'maxMach', 'flightTimeS', 'motors', 'warnings', 'notes', 'timing', 'engine', 'catalogue']);
+        'apogeeM', 'maxVelocityMs', 'maxMach', 'flightTimeS', 'motors', 'warnings', 'notes', 'analysis', 'timing', 'engine', 'catalogue']);
     }
     if (code) {
       // Beside the error, never inside it.

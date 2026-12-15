@@ -14,9 +14,16 @@ it('describes recorded ignition and its no-events fallback rather than installed
   expect(readme).toContain('knownUnlitIgnition');
 });
 
-it('does not claim the Worker runs Mach probes', () => {
-  expect(readme).not.toContain('including auto-delay and Mach probes');
-  expect(readme).toContain('The Worker runs no Mach probes.');
+it('documents the Auto Mach probe, API flight controls and dry model selection', () => {
+  expect(readme).not.toContain('The Worker runs no Mach probes.');
+  expect(readme).toMatch(/0\.05 s minimum[^.]*reported flight, Auto delay probes and the Auto aerodynamics Mach probe/);
+  expect(readme).toContain('The Auto aerodynamics Mach probe is capped at the lesser of its usual duration and the flight-time limit.');
+  expect(readme).toMatch(/very short stored Maximum flight time, Auto in the app can stay on Kbf[^.]*switch to Supersonic/);
+  expect(readme).toContain('`/describe?aero=auto` starts a fresh Auto session and uses Kbf for its dry figures.');
+  expect(readme).toContain('Use `/describe?aero=supersonic` for the Supersonic statics');
+  expect(readme).toContain('The optional `aero` parameter selects the aerodynamic model.');
+  expect(readme).not.toContain('no thrustcurve.org calls or caller options');
+  expect(readme).toContain('The API charges a single per-key work or refusal bucket per request.');
 });
 
 it('describes summary airspeed grading and the legacy recovery-opening fallback', () => {
