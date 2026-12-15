@@ -38,6 +38,8 @@ export const XML_JS_SUITES = [
   'src/services/maxFlightTime.test.ts',
   'src/services/asymmetricThrust.tester.test.ts',
   'src/services/r119.test.ts',
+  // ST2 (STAB-2): finish comparisons fly a design built by importOrk; both parsers must agree.
+  'src/services/finishComparison.test.ts',
   'src/services/integrationFix.test.ts',
   'src/services/fileNoteSafety.test.ts',
   'src/services/ejectionDelay.test.ts',

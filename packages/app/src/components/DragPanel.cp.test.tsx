@@ -197,6 +197,7 @@ it.each([
   const footnotes = texts().map(text => text.replace(/\s+/g, ' '));
   expect(footnotes).toContainEqual(expect.stringContaining(`Above ~Mach 1.5 these are ${model} estimates (approximate).`));
   expect(footnotes).toContainEqual(expect.stringMatching(/^Above ~Mach 1\.5 .* for the Supersonic model\.$/));
+  expect(footnotes).toContainEqual(expect.stringContaining('Pick Supersonic in the Aero selector (vitals strip'));
   expect(footnotes).toContainEqual(expect.stringMatching(/^The Barrowman models freeze body CP above Mach 1 .* for Mach-dependent body CP travel\.$/));
 });
 

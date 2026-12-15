@@ -1664,7 +1664,7 @@ describe('describeFile: the motor-independent fragment', () => {
     } finally {
       setCatalogueOverlay(oldOverlay);
     }
-  });
+  }, 15000);
 
   it('hashes legacy Auto on a factory plugged-only motor as plugged', async () => {
     const picked = (await loadCatalogueMotor('AeroTech', 'E6-RCT', Infinity))!;

@@ -1102,7 +1102,7 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
           ) : (
             <p className="motor-db-meta" style={{ marginTop: 2 }}>
               Above ~Mach&nbsp;1.5 these are {aeroModelLabel(aeroMode, kbfActive)} estimates
-              (approximate). Pick <strong>Supersonic</strong> in the <strong>Aero</strong>
+              (approximate). Pick <strong>Supersonic</strong> in the <strong>Aero</strong>{' '}
               selector (vitals strip, or Preferences&nbsp;→&nbsp;Aerodynamics) for the
               Supersonic model.
             </p>
