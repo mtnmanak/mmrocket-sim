@@ -35,6 +35,22 @@ it('shows the flown curve, missing exit and unweighed mass alongside the altimet
   expect(host.textContent).toContain('Unweighed pad mass');
 });
 
+it.each([
+  ['classic', false, 0.1, false], ['classic', true, 0.1, true], ['supersonic', false, 0.1, false],
+  ['hybrid', false, 0.79, true], ['hybrid', true, 0.8, true], ['hybrid', true, 0.81, true],
+  ['hybrid', true, 1.199, true], ['hybrid', true, 1.2, false],
+  ['hybrid', true, undefined, false],
+] as const)('shows the wind reserve with the flown %s help (Kbf %s, exit Mach %s)', (aeroModel, rogersKbf, exitMach, allowance) => {
+  render(<SimRunDetails run={{ ...run(), aeroModel, rogersKbf, windAngleReserve: {
+    exitAngleRad: 0, exitMach, marginCal: 1.2, zeroAngleRad: Math.PI / 12, zeroCrosswindMs: 10, zeroStatus: 'crossing',
+  } }} finishComparison={{ smoother: null, rougher: { apogeeM: 90 } }} />);
+  expect(host.textContent).toContain('0.0° angle of attack · 1.20 cal remaining · zero margin at 15.0°');
+  expect(host.textContent).toContain('Trusted to 20°, indicative to about 28°');
+  expect(host.textContent).toContain('Dahlquist');
+  expect(host.textContent?.includes('Allow 0.3 caliber under Rogers Kbf')).toBe(allowance);
+  expect(host.textContent).toContain('apogee with no smoother finish · rougher finish');
+});
+
 it('keeps unavailable curve facts and an unavailable band explicit', () => {
   render(<SimRunDetails run={{ ...run(), unweighed: 'airframe',
     flownCurves: [{ mount: 'Centre mount', motor: 'C6', impulseNs: 9.6, catalogueImpulseNs: null, catalogueRatio: null,
@@ -393,7 +409,7 @@ it.each([true, '0x10'])('does not coerce corrupt saved detail numbers %j', value
   render(<SimRunDetails run={saved} />);
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
   expect(host.textContent).not.toContain('Max roll rate');
-  const row = [...host.querySelectorAll('tr')].find(r => r.textContent?.includes('Angle of attack at launch guide exit'))!;
+  const row = [...host.querySelectorAll('tr')].find(r => r.textContent?.includes('Angle of attack at first CP sample'))!;
   expect(row.querySelectorAll('td')[1]!.textContent).toContain('—');
 });
 it('draws a corrupt Classic Mach as unavailable instead of crashing the saved report', () => {
@@ -1773,13 +1789,20 @@ it.each([
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { angle } }));
   render(<SimRunDetails run={{ ...run(), rodExitAoa }} />);
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
-  const row = [...host.querySelectorAll('tr')].find(r => r.firstElementChild?.textContent === 'Angle of attack at launch guide exit')!;
+  const row = [...host.querySelectorAll('tr')].find(r => r.firstElementChild?.textContent === 'Angle of attack at first CP sample')!;
   const cell = row.lastElementChild!;
   const chip = cell.querySelector('select')!;
   expect(`${cell.firstChild?.textContent} ${chip.value}`).toBe(expected);
 });
 
-it('formats guide exit angle of attack using the current angle preference', () => {
+it('labels the event-based angle of attack on a run with zero guided distance', () => {
+  render(<SimRunDetails run={{ ...run(), guidedLengthM: 0, rodExitAoa: 0.1 }} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  const row = [...host.querySelectorAll('tr')].find(r => r.firstElementChild?.textContent === 'Angle of attack at unguided departure');
+  expect(row?.textContent).toContain('5.7');
+});
+
+it('formats the angle of attack at the first CP sample using the current angle preference', () => {
   function SwitchUnits() {
     const { editPrefs } = usePrefs();
     return <button onClick={() => editPrefs(latest => ({ ...latest, units: { ...latest.units, angle: 'rad' } }))}>Use radians</button>;
@@ -1787,10 +1810,10 @@ it('formats guide exit angle of attack using the current angle preference', () =
   render(<><SwitchUnits /><SimRunDetails run={{ ...run(), rodExitAoa: 0.1 }} /></>);
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Use radians')!.click());
-  const row = [...host.querySelectorAll('tr')].find(r => r.textContent?.includes('Angle of attack at launch guide exit'))!;
-  expect(row.textContent).toContain('0.1');
-  expect(row.textContent).toContain('rad');
-  expect(row.textContent).not.toContain('5.7');
+  const row = [...host.querySelectorAll('tr')].find(r => r.textContent?.includes('Angle of attack at first CP sample'))!;
+  expect(row?.textContent).toContain('0.1');
+  expect(row?.textContent).toContain('rad');
+  expect(row?.textContent).not.toContain('5.7');
 });
 it('reformats saved warning quantities when the current units change', () => {
   const saved = run();

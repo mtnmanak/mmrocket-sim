@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import type {
   ComponentNode, FlightResult, IgnitionEvent, MotorSpec, RocketTree, StaticInfo,
 } from '@online-openrocket/engine';
+import { hasSurfaceFinish } from '../tree/schema.js';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import { configurationMotorLabel, flownMotorLabel } from './motorDb.js';
 import { labelCatalogue, motorLabelEntry, recordedLoadoutMotorNames } from './motorLabels.js';
@@ -445,6 +446,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       fitMotorNames: new Map([['m-sus', 'H128-10'], ['m-boo', 'J350-14']]),
       motorCatalogue: input.motorCatalogue,
       result: flight.result,
+      windReserveRocket: built.rocket,
       delayResolution: flight.delayResolution, primaryMountId,
       launchMountId: 'm-boo',
       mountPaths: new Map([
@@ -689,6 +691,7 @@ async function referenceLaunch(x: {
     fitMotorNames: new Map(installed.map(named).map(([id, mm]) => [id, mm.label])),
     motorCatalogue: labelCatalogue(),
     result: res,
+    windReserveRocket: built.rocket,
     delayResolution, primaryMountId: leadId, batchMounts, completeMotorCount: true,
     launchMountId: launchMountOf(tree, installed.map(([id]) => id)) ?? undefined,
     mountPaths: new Map([...motorMountPaths(tree)].map(([id, mountPath]) => [id, { mountPath }])),
@@ -746,7 +749,7 @@ function prepare(state: DesignState, aero: AeroState) {
   return { d, built, provenance };
 }
 
-async function bothWays(state: DesignState, aero: AeroState, nozzleTerms?: BuiltLaunchInput['nozzleTerms']) {
+async function bothWays(state: DesignState, aero: AeroState, nozzleTerms?: BuiltLaunchInput['nozzleTerms'], compareFinishes?: boolean) {
   const a = prepare(state, aero);
   let refUpgraded = false;
   const ref = await referenceLaunch({
@@ -765,8 +768,9 @@ async function bothWays(state: DesignState, aero: AeroState, nozzleTerms?: Built
     launch: state.launch, aero, activeConfigId: state.activeConfigId, savedConfigs: state.savedConfigs,
     flightOverrides: [],
     provenance: b.provenance, onSupersonicUpgrade: () => { upgraded = true; },
-    nozzleTerms,
+    nozzleTerms, compareFinishes,
   });
+  if (!compareFinishes) expect(out.compareFinishes).toBeUndefined();
   expect(upgraded).toBe(refUpgraded);
   expect(comparable(out.run)).toStrictEqual(comparable(ref.run));
   expect(out.run.stabilityFloorCal).toBe(b.built.info.stabilityFloorCal);
@@ -813,6 +817,43 @@ const fixture = (name: string): ArrayBuffer => {
 };
 
 describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number', () => {
+  it('matches both finish apogees to independent flights and keeps the primary run intact', async () => {
+    const makeFinish = (tree: RocketTree, finish: string): RocketTree => {
+      const visit = (node: ComponentNode): ComponentNode => ({
+        ...node, ...(hasSurfaceFinish(node.type) ? { finish } : {}),
+        ...(node.children ? { children: node.children.map(visit) } : {}),
+      });
+      return { ...tree, components: tree.components.map(visit) };
+    };
+    const tree = makeFinish(defaultTree(), 'unfinished');
+    const pristine = structuredClone(tree);
+    const id = motorMounts(tree)[0]!.id!;
+    const state = blank(tree, { [id]: mm('C6', { spec: { ...SPEC, ejectionDelay: 5 } }) });
+    const { out, ref } = await bothWays(state, CLASSIC, undefined, true);
+    expect(out.compareFinishes).toBeTypeOf('function');
+    const comparison = await out.compareFinishes!();
+    const independent = async (finish: string) => {
+      const design = { ...state, tree: makeFinish(tree, finish) };
+      const { d, built, provenance } = prepare(design, CLASSIC);
+      const { run } = await flyBuiltDesign({
+        built, tree: design.tree, derived: { ...d, primaryMountId: d.primaryMountId! },
+        launch: design.launch, aero: CLASSIC, activeConfigId: null, savedConfigs: [],
+        provenance, onSupersonicUpgrade: () => {},
+      });
+      return run.maxAltitude;
+    };
+    const smoother = await independent('normal');
+    const rougher = await independent('roughunfinished');
+    expect(smoother - out.run.maxAltitude).toBeGreaterThan(0.1);
+    expect(out.run.maxAltitude - rougher).toBeGreaterThan(0.1);
+    expect(comparison?.smoother?.apogeeM).toBeCloseTo(smoother, 6);
+    expect(comparison?.rougher?.apogeeM).toBeCloseTo(rougher, 6);
+    expect(out.run).not.toHaveProperty('finishComparison');
+    expect(tree).toStrictEqual(pristine);
+    expect(out.run.windAngleReserve).toBeDefined();
+    expect(out.run.windAngleReserve).toStrictEqual(ref.run.windAngleReserve);
+  }, 30000);
+
   it('passes the independent nozzle switches through Launch and freezes the recorded impulses', async () => {
     const tree = defaultTree();
     tree.components[0]!.nozzleExitDiameter = 0.012;

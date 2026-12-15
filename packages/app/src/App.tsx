@@ -40,6 +40,7 @@ import type {
   ComponentType,
   FlightResult,
   MotorSpec,
+  OrkRocket,
   RocketTree,
 } from '@online-openrocket/engine';
 import { BatchSimulate, batchUnavailableReason } from './components/BatchSimulate.js';
@@ -130,6 +131,7 @@ import { autoDelayCardText } from './components/MountDelayReport.js';
 import { installedMounts, reflyRun } from './services/flightRunner.js';
 import { flyBuiltDesign } from './services/simulateDesign.js';
 import { flyImpulseBand, type ImpulseBand } from './services/impulseBand.js';
+import type { FinishComparison } from './services/finishComparison.js';
 import { flightDesignFingerprint } from './services/designFingerprint.js';
 import { buildDesign, KERNEL_HANDLES, type DesignBuild } from './services/buildDesign.js';
 import { preflightAudit, readAuditMasses } from './services/preflightAudit.js';
@@ -167,7 +169,7 @@ import { formatWarning, staticWarningTier } from './services/simWarnings.js';
 import { StaticWarning } from './components/WarningCode.js';
 import { railInterferenceFindings } from './tree/mountAngle.js';
 import {
-  addRun, stampRunDesignFingerprint, appendImportedRuns, dismissRunHistoryRecovery, loadRuns, MAX_RUNS, runHistoryWriteFailure, runHistoryRecovery, runsEvictedByLastWrite, runsUnsavedByLastWrite, runsEvictedForUndoByLastWrite,
+  addRun, patchStoredRunReport, stampRunDesignFingerprint, withUnstoredFingerprint, type RunReportPatch, appendImportedRuns, dismissRunHistoryRecovery, loadRuns, MAX_RUNS, runHistoryWriteFailure, runHistoryRecovery, runsEvictedByLastWrite, runsUnsavedByLastWrite, runsEvictedForUndoByLastWrite,
 } from './services/simStore.js';
 import { APP_VERSION } from './version.js';
 import { useVersionCheck } from './services/versionCheck.js';
@@ -883,7 +885,11 @@ export function App() {
   const [result, setResult] = useState<{ runId: string; value: FlightResult } | null>(null);
   const [lastRun, setLastRun] = useState<SimRun | null>(null);
   const [impulseComparison, setImpulseComparison] = useState<{ runId: string; band: ImpulseBand | 'pending' | null } | null>(null);
-  const bandRequest = useRef(0);
+  const [finishComparison, setFinishComparison] = useState<{ runId: string; value: FinishComparison } | null>(null);
+  const bandRequest = useRef({ id: 0 });
+  const finishComparisonAbort = useRef<AbortController | null>(null);
+  const [windReserveRunId, setWindReserveRunId] = useState<string | null>(null);
+  const windReserveAbort = useRef<AbortController | null>(null);
   // File summaries are read-only inspections, never the current flight.
   const [inspectedSummary, setInspectedSummary] = useState<SimRun | null>(null);
   /**
@@ -917,7 +923,6 @@ export function App() {
    */
   const [lastSimCost, setLastSimCost] = useState<{ ms: number; timeStepS?: number } | null>(null);
   const [runs, setRuns] = useState<SimRun[]>(() => loadRuns());
-  const unstoredFingerprints = useRef(new Map<string, string>());
   const [historyRevision, setHistoryRevision] = useState(0);
   // A fingerprint stamp updates the displayed rows without invalidating flight evidence.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- recordRuns increments the revision on every evidence change
@@ -936,10 +941,7 @@ export function App() {
   // more than 500 can do the second, and they are not "the oldest" of anything.
   const [runsCapped, setRunsCapped] = useState({ evicted: 0, unsaved: 0, undoEvicted: 0 });
   const recordRuns = useCallback((next: SimRun[]) => {
-    setRuns(unstoredFingerprints.current.size ? next.map(run => {
-      const designFingerprint = unstoredFingerprints.current.get(run.id);
-      return designFingerprint && !run.designFingerprint ? { ...run, designFingerprint } : run;
-    }) : next);
+    setRuns(next.map(withUnstoredFingerprint));
     setHistoryRevision(revision => revision + 1);
     setInspectedSummary((selected) => selected
       ? next.find((r) => r.importedSummary && sameStoredFlight(r, selected)) ?? null : null);
@@ -1351,9 +1353,9 @@ export function App() {
   // Launch, Show charts and flight-data exports hold the engine across a
   // paint. Undo and reload must wait until they are done with the handle.
   const flightHoldsHandle = useFlightHandleHold(simulating || reflying !== null);
-  const fullSeriesHolds = useRef(0);
+  const postFlightHandleHolds = useRef(0);
   const flightWorkInProgress = useCallback(() =>
-    flightHoldsHandle.current || fullSeriesHolds.current > 0, [flightHoldsHandle]);
+    flightHoldsHandle.current || postFlightHandleHolds.current > 0, [flightHoldsHandle]);
   const openChooser = useRef<HTMLInputElement>(null);
   const finishOpenChooser = useRef<(() => void) | null>(null);
   const closeOpenChooser = useCallback(() => {
@@ -1944,7 +1946,10 @@ export function App() {
   // tests on a recording handle and on the kernel (audit 2026-09-22, row 494).
   // It never throws: the error is part of the memo's value, because setState
   // during render breaks under StrictMode's double-invoke.
+  const editorRocket = useRef<OrkRocket | null>(null);
+  const discardUncommittedBuild = useRef<(() => void) | null>(null);
   const flightBuild = useMemo(() => {
+    const created: OrkRocket[] = [];
     const build = (resolvedTree: RocketTree): DesignBuild => buildDesign(designBuildInputOf({
       tree: resolvedTree,
       assigned,
@@ -1957,10 +1962,16 @@ export function App() {
       lengthUnit: prefs.units.length,
     }), {
       ...KERNEL_HANDLES,
+      build: engine => {
+        const rocket = KERNEL_HANDLES.build(engine);
+        created.push(rocket);
+        return rocket;
+      },
       // Auto yields between probes. A render may build a newer design while the
-      // captured flight still owns its handle; keep that handle alive until done.
+      // flight or reserve still holds its handle. Reserve work can be cancelled
+      // by an edit, so its hold only guards the kernel reset.
       reset: () => {
-        if (!flightHoldsHandle.current && fullSeriesHolds.current === 0) KERNEL_HANDLES.reset();
+        if (!flightHoldsHandle.current && postFlightHandleHolds.current === 0 && !windReserveAbort.current) KERNEL_HANDLES.reset();
       },
     }, { deferDisplay: true });
     let projection = withFlownNozzles(flightTree, stageMotors(flightTree, assigned), publishedExit);
@@ -1972,7 +1983,19 @@ export function App() {
       if (flightBuildKeyOf(accepted.tree.components) !== flightBuildKeyOf(projection.tree.components)) result = build(accepted.tree);
       projection = accepted;
     }
-    return { ...projection, result };
+    const rocket = 'error' in result ? null : result.rocket;
+    for (const candidate of created.splice(0)) if (candidate !== rocket) candidate.release();
+    let holds = 0;
+    const releaseIfUnused = () => { if (holds === 0 && editorRocket.current !== rocket) rocket?.release(); };
+    const hold = () => {
+      holds++;
+      return () => { holds--; releaseIfUnused(); };
+    };
+    // StrictMode can discard a build before it commits. A committed build is
+    // retired by the layout effect, once the editor has switched handles.
+    if (discardUncommittedBuild.current) queueMicrotask(discardUncommittedBuild.current);
+    discardUncommittedBuild.current = releaseIfUnused;
+    return { ...projection, result, hold, releaseIfUnused };
   },
     // `tree.components`, not `tree` — see the note on `mounts` above. Renaming
     // the rocket is not a design change: `engineTree` passes `tree.name`
@@ -1989,9 +2012,17 @@ export function App() {
     // changes when they do.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- names and display units do not affect the physical build; warnings are refreshed below
   [flightTree.components, assigned, publishedExit, effectiveKbf, effectiveSupersonic, effectiveHybrid, measured.massKg, primaryMountId, currentSetKey, flightHoldsHandle]);
-  const { result: buildResult, tree: nozzleTree, unresolved: nozzleDbPending } = flightBuild;
+  const { result: buildResult, tree: nozzleTree, unresolved: nozzleDbPending, hold: holdFlightBuild, releaseIfUnused } = flightBuild;
   const flownTree = useMemo(() => ({ ...flightTree, components: nozzleTree.components }), [flightTree, nozzleTree.components]);
   const physicalBuild = 'error' in buildResult ? null : buildResult;
+  useLayoutEffect(() => {
+    editorRocket.current = physicalBuild?.rocket ?? null;
+    if (discardUncommittedBuild.current === releaseIfUnused) discardUncommittedBuild.current = null;
+    return () => {
+      editorRocket.current = null;
+      queueMicrotask(releaseIfUnused);
+    };
+  }, [physicalBuild, releaseIfUnused]);
   const { length: warningLength, angle: warningAngle, motorDimensions: warningMotorDimensions } = prefs.units;
   // Rail, wake and motor-fit checks only display these quantities.
   const warningUnits = useMemo(() => ({
@@ -2249,8 +2280,15 @@ export function App() {
     // dep added here later cannot hide behind this one.
   }, [flightPhysicsKey, motorFlightKey, launch, reflightCache]);
   useEffect(() => {
-    bandRequest.current++;
+    const sequence = bandRequest.current;
     setImpulseComparison(null);
+    setFinishComparison(null);
+    setWindReserveRunId(null);
+    return () => {
+      sequence.id++;
+      finishComparisonAbort.current?.abort();
+      windReserveAbort.current?.abort();
+    };
   }, [renderedDocumentGeneration, flightPhysicsKey, motorFlightKey, launch, hardwareDeltaKg]);
   /**
    * The design on screen, in the three terms the effect above resets on and a
@@ -2699,10 +2737,15 @@ export function App() {
       ? options as { fromLink: true; onRun: (runId: string) => void } : null;
     if (launchMotorRefusal) { setSimError(noteText(launchMotorRefusal)); return; }
     if (!built || !primaryMountId || !launchReady || flightHoldsHandle.current) return;
-    const request = ++bandRequest.current;
+    const request = ++bandRequest.current.id;
+    finishComparisonAbort.current?.abort();
+    windReserveAbort.current?.abort();
     setImpulseComparison(null);
+    setFinishComparison(null);
+    setWindReserveRunId(null);
     const launchStampEpoch = stampEpoch.current;
     flightHoldsHandle.current = true;
+    const releaseFlightBuild = holdFlightBuild();
     sessionDebugLog.record('launch-start');
     // The design this flight flies: this render's, the one `built` was built
     // from. Everything it computed lands after an await, and only while that
@@ -2737,7 +2780,9 @@ export function App() {
         // hands the kernel and the report against this body as it stood at
         // 78d3015. The lint gate keeps flyLaunch and buildSimRun out of this
         // file, so the Launch cannot grow a second copy here.
-        const { flight, run } = await flyBuiltDesign({
+        const { flight, run, compareFinishes, scanWindReserve } = await flyBuiltDesign({
+          deferWindReserve: true,
+          compareFinishes: prefs.compareFinishes,
           measuredDryMassKg: measured.massKg,
           publishedExit: id => !id.startsWith('ex:') && nozzleDbFailed() ? undefined : publishedExit(id),
           weatherSnapshot: weather,
@@ -2770,21 +2815,23 @@ export function App() {
         // since — a Launch press never simply vanishes.
         recordRuns(addRun(run));
         sessionDebugLog.record('launch-complete');
+        const patchVisibleRun = (patch: RunReportPatch, patchSavedRow = true) => {
+          const apply = <R extends SimRun | null,>(entry: R): R =>
+            entry?.id === run.id ? { ...entry, ...patch } : entry;
+          if (patchSavedRow) setRuns(current => current.some(entry => entry.id === run.id) ? current.map(apply) : current);
+          setLastRun(apply);
+          historyRef.current?.patchUndoReport(run.id, patch);
+        };
         // Hash the snapshot captured by this click, after completing the flight.
         // Read history again when it settles so deletions and newer runs win.
         setTimeout(() => {
           if (stampEpoch.current !== launchStampEpoch) return;
           void flightDesignFingerprint(designSnapshot, exLibrary, refusedMountIds).then(designFingerprint => {
             if (!designFingerprint || stampEpoch.current !== launchStampEpoch) return;
-            const stamp = <R extends SimRun | null,>(entry: R): R =>
-              entry?.id === run.id ? { ...entry, designFingerprint } : entry;
-            if (!stampRunDesignFingerprint(run.id, designFingerprint)) {
-              unstoredFingerprints.current.set(run.id, designFingerprint);
-            }
-            setRuns(current => current.some(entry => entry.id === run.id) ? current.map(stamp) : current);
-            setLastRun(stamp);
-            setBundleSource(current => current?.run.id === run.id ? { ...current, run: stamp(current.run) } : current);
-            historyRef.current?.stampUndo(run.id, designFingerprint);
+            stampRunDesignFingerprint(run.id, designFingerprint);
+            patchVisibleRun({ designFingerprint });
+            setBundleSource(current => current?.run.id === run.id
+              ? { ...current, run: { ...current.run, designFingerprint } } : current);
             for (const request of preparingBundles.current) {
               if (request.id === run.id) request.designFingerprint = designFingerprint;
             }
@@ -2818,10 +2865,54 @@ export function App() {
           text: runStoppedEarly(run) ? 'The flight stopped early. The results are incomplete.'
             : `Flight complete — apogee ${noticeQuantity('altitude', res.summary.maxAltitude, prefs.units)}.`,
         }));
+        const isCurrent = () => request === bandRequest.current.id && stillFlown();
+        if (scanWindReserve && isCurrent()) {
+          const controller = new AbortController();
+          const { signal } = controller;
+          windReserveAbort.current = controller;
+          setWindReserveRunId(run.id);
+          const releaseReserve = holdFlightBuild();
+          const finishReserve = () => {
+            if (windReserveAbort.current === controller) windReserveAbort.current = null;
+            releaseReserve();
+          };
+          signal.addEventListener('abort', finishReserve, { once: true });
+          void afterPaint().then(async () => {
+            if (signal.aborted || !isCurrent()) return;
+            const windAngleReserve = await scanWindReserve({ signal, isCurrent, yieldToUi: afterPaint });
+            if (!signal.aborted && windAngleReserve && isCurrent()) {
+              const patch = { windAngleReserve };
+              const outcome = patchStoredRunReport(run.id, patch);
+              if (outcome === 'storage refused') setRunsWriteFailure(runHistoryWriteFailure());
+              patchVisibleRun(patch, outcome === 'written');
+            }
+          }).catch(() => {
+            // The primary flight remains available if the optional scan fails.
+          }).finally(() => {
+            signal.removeEventListener('abort', finishReserve);
+            if (!signal.aborted) finishReserve();
+            setWindReserveRunId(current => current === run.id ? null : current);
+          });
+        }
+        if (compareFinishes) {
+          const controller = new AbortController();
+          finishComparisonAbort.current = controller;
+          void afterPaint().then(async () => {
+            try {
+              if (!isCurrent() || controller.signal.aborted) return;
+              const value = await compareFinishes({ signal: controller.signal, isCurrent, yieldToUi: afterPaint });
+              if (value && isCurrent() && !controller.signal.aborted) setFinishComparison({ runId: run.id, value });
+            } catch {
+              // Optional flights leave the primary report available.
+            } finally {
+              if (finishComparisonAbort.current === controller) finishComparisonAbort.current = null;
+            }
+          });
+        }
         if (prefs.impulseBand === true) {
           setImpulseComparison({ runId: run.id, band: 'pending' });
           void afterPaint().then(() => {
-            if (request !== bandRequest.current || !stillFlown()) {
+            if (!isCurrent()) {
               setImpulseComparison(current => current?.runId === run.id ? null : current);
               return;
             }
@@ -2840,6 +2931,7 @@ export function App() {
         sessionDebugLog.record('launch-failed', e);
         if (stillFlown()) setSimError(e instanceof Error ? e.message : String(e));
       } finally {
+        releaseFlightBuild();
         setSimulating(false);
       }
     });
@@ -2978,6 +3070,7 @@ export function App() {
     const focusPlots = keyboardButton && document.activeElement === keyboardButton;
     if (focusPlots) handoffFocus(keyboardButton, resultsMainRef.current);
     flightHoldsHandle.current = true;
+    const releaseFlightBuild = holdFlightBuild();
     setReflying(run.id);
     setLastRun(run);
     setInspectedSummary(null);
@@ -3004,10 +3097,11 @@ export function App() {
     } catch (e) {
       setSimError(e instanceof Error ? e.message : String(e));
     } finally {
+      releaseFlightBuild();
       flightHoldsHandle.current = false;
       setReflying(null);
     }
-  }, [built, primaryMountId, assigned, refusedMountIds, flightTree, launch, effectiveSupersonic, effectiveKbf, effectiveHybrid, cacheFlight, canShowCharts, flightHoldsHandle]);
+  }, [built, primaryMountId, assigned, refusedMountIds, flightTree, launch, effectiveSupersonic, effectiveKbf, effectiveHybrid, cacheFlight, canShowCharts, flightHoldsHandle, holdFlightBuild]);
 
   /**
    * Re-flies the LAST launch with `series: 'full'` for the flight-data CSV.
@@ -3035,8 +3129,9 @@ export function App() {
       throw new Error('This flight can no longer be reproduced — press Launch before downloading flight data.');
     }
     // Holds `built.rocket` across the paint below — no undo until it is done
-    // (see `fullSeriesHolds`).
-    fullSeriesHolds.current += 1;
+    // (see `postFlightHandleHolds`).
+    postFlightHandleHolds.current += 1;
+    const releaseFlightBuild = holdFlightBuild();
     try {
       // Let the caller's busy state paint before the synchronous re-simulation.
       await afterPaint();
@@ -3056,9 +3151,10 @@ export function App() {
         restore: { supersonic: effectiveSupersonic, kbf: effectiveKbf, hybrid: effectiveHybrid },
       });
     } finally {
-      fullSeriesHolds.current -= 1;
+      releaseFlightBuild();
+      postFlightHandleHolds.current -= 1;
     }
-  }, [built, primaryMountId, lastRun, assigned, refusedMountIds, flightTree, launch, effectiveSupersonic, effectiveKbf, effectiveHybrid, provenanceKey, flightHoldsHandle, installedAssigned, replayDelayMounts]);
+  }, [built, primaryMountId, lastRun, assigned, refusedMountIds, flightTree, launch, effectiveSupersonic, effectiveKbf, effectiveHybrid, provenanceKey, flightHoldsHandle, installedAssigned, replayDelayMounts, holdFlightBuild]);
 
   // ---- design file I/O (.ork native, .rkt RockSim) ----
   /**
@@ -4707,6 +4803,7 @@ export function App() {
     [lastRun, provenanceKey],
   );
   const preparePrintReport = () => {
+    const run = reportRun;
     // C-A6: imported references never reach installation, but still make the intended loadout incomplete.
     const unresolved = unresolvedMounts.map(mount => {
       const ref = overrideFor(unmatchedRefs, mount.id!)!;
@@ -4724,7 +4821,9 @@ export function App() {
       currentLoadout: `${liveActiveLayer ? savedConfigLabel(liveActiveLayer, tree) : flightWorking ? 'Working settings (not saved)' : 'None'}; `
         + (loadout.length ? loadout.join('; ') : 'no motor assigned'),
       infoFor: built ? id => { try { return built.rocket.componentInfo(id); } catch { return null; } } : undefined,
-      run: reportRun, changedSince: reportRun ? changedSinceRun(reportRun, provenanceKey) : null,
+      run, changedSince: run ? changedSinceRun(run, provenanceKey) : null,
+      windReservePending: run?.id === windReserveRunId,
+      finishComparison: finishComparison && finishComparison.runId === run?.id ? finishComparison.value : undefined,
     });
   };
   /**
@@ -5764,15 +5863,19 @@ export function App() {
                 // A rail button's pair is placed on the design it lands in,
                 // built exactly as the build memo builds it (same motors,
                 // weighing and model flags), so its CG is the one the panel's
-                // Auto-place reads. The reset is a no-op: resetting would
-                // invalidate `built.rocket`, which a flight may hold; these
-                // handles go at the memo's next build.
+                // Auto-place reads. Release its measurement handles without
+                // resetting the kernel, which could invalidate a flown handle.
+                const measurements: OrkRocket[] = [];
                 const measure = (t: RocketTree) => {
                   const b = buildDesign(designBuildInputOf({
                     tree: withFlownNozzles(resolveFlightState(t, [], null, activeOverrides, mountMotors).tree,
                       stageMotors(t, assigned, refusedMountIds), publishedExit).tree, assigned, effectiveKbf, effectiveSupersonic, hybrid: effectiveHybrid,
                     measuredDryMassKg: measured.massKg, primaryMountId, currentSetKey,
-                  }), { reset: () => {}, build: KERNEL_HANDLES.build });
+                  }), { reset: () => {}, build: engine => {
+                    const rocket = KERNEL_HANDLES.build(engine);
+                    measurements.push(rocket);
+                    return rocket;
+                  } });
                   if ('error' in b || b.motorFailures.length > 0 || !hasLoadedCg(b.info)) return null;
                   return {
                     rocketLength: b.info.length,
@@ -5782,9 +5885,13 @@ export function App() {
                     },
                   };
                 };
-                const { tree: next, node } = addNewComponent(tree, parentId, type, measure);
-                setTree(next);
-                if (findNode(treeRef.current, node.id!)) setSelectedId(node.id!);
+                try {
+                  const { tree: next, node } = addNewComponent(tree, parentId, type, measure);
+                  setTree(next);
+                  if (findNode(treeRef.current, node.id!)) setSelectedId(node.id!);
+                } finally {
+                  for (const rocket of measurements) rocket.release();
+                }
               }}
               onAddStage={() => {
                 const { tree: next, newId } = addStage(tree);
@@ -6559,7 +6666,7 @@ export function App() {
           {reportRun && <div className="panel">
             <button className="file-btn" disabled={nozzleFollowPending} title={nozzleSaveTitle} onClick={() => {
               const generation = documentGeneration.current;
-              const request = { id: reportRun.id, designFingerprint: reportRun.designFingerprint };
+              const request: { id: string; designFingerprint?: string } = { id: reportRun.id };
               preparingBundles.current.add(request);
               void (async () => {
                 try {
@@ -6585,7 +6692,9 @@ export function App() {
               <PanelBoundary what="This flight's report" resetKey={lastRun.id}>
                 <FlightStats run={lastRun} />
                 <SimRunDetails run={lastRun} hasSeries changedSince={changedSince} mountOrder={mountOrder}
-                  impulseBand={impulseComparison?.runId === lastRun.id ? impulseComparison.band : undefined} />
+                  windReservePending={windReserveRunId === lastRun.id}
+                  impulseBand={impulseComparison?.runId === lastRun.id ? impulseComparison.band : undefined}
+                  finishComparison={finishComparison?.runId === lastRun.id ? finishComparison.value : undefined} />
               </PanelBoundary>
               <PanelBoundary what="The flight plots" resetKey={shownResult}>
                 <FlightCharts result={shownResult} onFullSeries={fetchFullSeriesResult} headingRef={flightPlotsHeading}
@@ -6616,7 +6725,9 @@ export function App() {
               <PanelBoundary what="This flight's report" resetKey={reportRun.id}>
                 <FlightStats run={reportRun} />
                 <SimRunDetails run={reportRun} changedSince={inspectedSummary ? null : changedSince} mountOrder={mountOrder}
-                  impulseBand={impulseComparison?.runId === reportRun.id ? impulseComparison.band : undefined} />
+                  windReservePending={windReserveRunId === reportRun.id}
+                  impulseBand={impulseComparison?.runId === reportRun.id ? impulseComparison.band : undefined}
+                  finishComparison={finishComparison?.runId === reportRun.id ? finishComparison.value : undefined} />
               </PanelBoundary>
               {!inspectedSummary && lastRun && (
               <div className="panel placeholder empty-state">

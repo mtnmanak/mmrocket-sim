@@ -43,7 +43,7 @@ import { motorFitWarnings } from './motorFitWarnings.js';
  */
 
 /** The handle calls a build makes — `OrkRocket`'s, narrowed so a test can stand in for it. */
-export type BuildHandle = FlightHandle & Pick<OrkRocket, 'staticInfo'>;
+export type BuildHandle = FlightHandle & Pick<OrkRocket, 'staticInfo'> & Partial<Pick<OrkRocket, 'aeroDiagnostics'>>;
 
 /** Where a build gets its handle. */
 export interface HandleFactory<R extends BuildHandle> {

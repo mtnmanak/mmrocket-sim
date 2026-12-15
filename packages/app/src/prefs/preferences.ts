@@ -17,6 +17,7 @@ import type { FlightAdvisories } from './flightAdvisories.js';
  */
 export interface Preferences {
   impulseBand?: boolean;
+  compareFinishes?: boolean;
   /** N011: viewer order only; absent preserves the file's configuration order. */
   configurationSort?: 'creation' | 'name' | 'name-desc' | 'motor' | 'motor-desc';
   flightAdvisories?: FlightAdvisories;

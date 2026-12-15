@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentNode, RocketTree, SimulationOptions } from '@online-openrocket/engine';
+import { OrkRocket, type ComponentNode, type RocketTree, type SimulationOptions } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import { effectiveAero } from '../prefs/aeroChoice.js';
 import { DEFAULT_PREFS } from '../prefs/preferences.js';
@@ -197,6 +197,7 @@ describe('simulateDesign flies the design', () => {
   it('threads summary series through the headless Launch and leaves full as the default', async () => {
     const input = await starter();
     const full = await simulateDesign(input);
+    const diagnostics = vi.spyOn(OrkRocket.prototype, 'aeroDiagnostics');
     const summary = await simulateDesign(input, { reportSeries: 'summary' });
     expect(full.result.series['Vs']?.length).toBeGreaterThan(0);
     expect(full.run.loads?.maxQ).toMatchObject({ value: expect.any(Number) });
@@ -204,6 +205,10 @@ describe('simulateDesign flies the design', () => {
     expect(summary.result.series['Vs']).toEqual(full.result.series['Vs']);
     expect(summary.result.series['g']).toBeUndefined();
     expect(summary.run.loads).toEqual({ maxQ: null, maxQAlpha: null });
+    expect(full.run.windAngleReserve).toBeDefined();
+    expect(summary.run.windAngleReserve).toBeUndefined();
+    expect(diagnostics).not.toHaveBeenCalled();
+    diagnostics.mockRestore();
     expect(summary.result.summary).toEqual(full.result.summary);
     expect(summary.result.series.altitude).toEqual(full.result.series.altitude);
   }, 60_000);

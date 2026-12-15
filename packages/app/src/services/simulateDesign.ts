@@ -21,6 +21,8 @@ import {
 } from './designDerivation.js';
 import { aeroModelFor, rogersKbfFor, stageMotorInfo } from './flightPipeline.js';
 import { flyLaunch, type LaunchFlight } from './flightRunner.js';
+import type { WindReserveScan } from './windAngleReserve.js';
+import { flyFinishComparison, type FinishComparison, type FinishComparisonControl } from './finishComparison.js';
 import { DEFAULT_TIME_STEP_S, flownMaxFlightTimeS, kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { applyLegacyPadMassStep } from './padMassReconcile.js';
 import type { HeldNote } from './notices.js';
@@ -82,6 +84,9 @@ export interface BuiltLaunchInput<R extends BuildHandle = OrkRocket> {
   nozzleCaution?: string;
   /** Research switches shared by all probes and the reported flight. */
   nozzleTerms?: NozzleTermOptions;
+  compareFinishes?: boolean;
+  /** App publishes the flight before running the optional diagnostics. */
+  deferWindReserve?: boolean;
   /** Reported series set; see SimulateDesignOptions.reportSeries. App leaves this absent. */
   reportSeries?: 'full' | 'summary';
   weatherSnapshot?: WeatherSnapshot | null;
@@ -128,13 +133,18 @@ export interface BuiltLaunchInput<R extends BuildHandle = OrkRocket> {
 /**
  * Launch, from a built design: fly it (flightRunner.flyLaunch, which owns the
  * Mach probe, the Auto upgrade, the auto delay and the handle protocol) and
- * build the run the report and Saved simulations read. Everything after the
- * flight is pure — it was after the same await in onLaunch, so its order
- * against the kernel cannot matter.
+ * build the run the report and Saved simulations read. App can defer reserve
+ * diagnostics on the flown handle and finish comparisons on separate handles
+ * until the main result is visible.
  */
 export async function flyBuiltDesign<R extends BuildHandle>(
   input: BuiltLaunchInput<R>,
-): Promise<{ flight: LaunchFlight; run: FreshSimRun }> {
+): Promise<{
+  flight: LaunchFlight;
+  run: FreshSimRun;
+  scanWindReserve?: WindReserveScan;
+  compareFinishes?: (control?: FinishComparisonControl) => Promise<FinishComparison | undefined>;
+}> {
   const { built, tree, derived, launch, aero, activeConfigId, savedConfigs, provenance, signal, now } = input;
   const advisoryLimits = normalizeFlightAdvisories(input.advisoryLimits);
   const weatherSnapshot = structuredClone(input.weatherSnapshot ?? null);
@@ -235,6 +245,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
       unmatched: undefined, unmatchedRefs: undefined }, tree, (motor, id) => configNames.get(id) ?? motor.label));
   const flownModel = { aeroModel: aeroModelFor(aeroMode, usedSupersonic), rogersKbf: rogersKbfFor(effectiveKbf, usedSupersonic) };
   // The configuration identity and override tuples were captured before flight.
+  let scanWindReserve: WindReserveScan | undefined;
   const run = buildSimRun({
     flownCurves: flownCurveReports(flownFiring, mountNames, catalogue,
       pressureThrustActive(flownModel) ? input.publishedExit : undefined),
@@ -249,6 +260,9 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     motorCatalogue: catalogue,
     ...(input.mountName ? { displayMountName: input.mountName, advisoryMountNames: mountNames } : {}),
     result: res,
+    // Summary-only callers use the report for flight notes without the display figures.
+    windReserveRocket: input.reportSeries === 'summary' ? undefined : built.rocket,
+    ...(input.deferWindReserve ? { deferWindReserve: (scan: WindReserveScan) => { scanWindReserve = scan; } } : {}),
     delayResolution, primaryMountId: reportedId,
     launchMountId: installedLaunchMountOf(tree, mounts, installed) ?? undefined,
     mountPaths,
@@ -318,7 +332,14 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     run.comments = run.comments ? `${run.comments} | ${input.nozzleCaution}` : input.nozzleCaution;
     if (run.commentLevels) run.commentLevels = [...run.commentLevels, 'caution'];
   }
-  return { flight, run };
+  const compareFinishes = input.compareFinishes === true ? (control?: FinishComparisonControl) => flyFinishComparison(tree, flight, {
+    assigned, refusedMountIds, hardware: built.hardware, primaryMountId,
+    simOptions: { ...kernelSimOptions(launchForReport, {
+      aeroMode: flownModel.aeroModel, effectiveKbf: flownModel.rogersKbf,
+    }), ...input.nozzleTerms },
+    fly: { hybrid: aeroMode === 'hybrid', supersonic: usedSupersonic, kbf: flownModel.rogersKbf },
+  }, control) : undefined;
+  return { flight, run, ...(scanWindReserve ? { scanWindReserve } : {}), ...(compareFinishes ? { compareFinishes } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -334,6 +355,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
 export const APP_DEFAULT_AERO: AeroState = { ...effectiveAero(DEFAULT_PREFS, null), autoSupersonic: false };
 
 export interface SimulateDesignOptions {
+  compareFinishes?: boolean;
   /** Independently disable either nozzle term for a research flight. */
   nozzleTerms?: NozzleTermOptions;
   motorCatalogue?: MotorDbEntry[];
@@ -379,6 +401,8 @@ export interface SimulateDesignOptions {
 }
 
 export interface SimulateDesignResult {
+  /** Display-only comparison. The two additional flights have no saved runs. */
+  finishComparison?: FinishComparison;
   /** The ONE flight the report is built from. */
   result: FlightResult;
   /** The run Saved simulations would store (not stored: nothing is persisted). */
@@ -672,6 +696,7 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
   // Retain the editor design before the solver changes any flight inputs.
   let upgraded = false;
   let flown: Awaited<ReturnType<typeof flyBuiltDesign>>;
+  let finishComparison: FinishComparison | undefined;
   try {
     flown = await flyBuiltDesign({
       measuredDryMassKg: state.measured.massKg,
@@ -682,6 +707,7 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
       ...(opts.reportSeries ? { reportSeries: opts.reportSeries } : {}),
       units: opts.units,
       advisoryLimits: opts.advisoryLimits,
+      compareFinishes: opts.compareFinishes,
       motorCatalogue: opts.motorCatalogue,
       built,
       tree: state.tree,
@@ -703,6 +729,9 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
       ...(opts.now ? { now: opts.now } : {}),
       ...(opts.yieldToUi ? { yieldToUi: opts.yieldToUi } : {}),
     });
+    if (flown.compareFinishes) {
+      finishComparison = await flown.compareFinishes({ signal: opts.signal, yieldToUi: opts.yieldToUi });
+    }
   } catch (e) {
     // A cancel is the caller's, not a failed flight: the flight's own abort
     // check threw it, and it is reported as withKernel reports a queued one.
@@ -713,6 +742,7 @@ async function simulateDesignNow(input: DesignState, opts: SimulateDesignOptions
   return {
     result,
     run: flown.run,
+    ...(finishComparison ? { finishComparison } : {}),
     flight,
     autoSupersonic: aero.autoSupersonic || upgraded,
     build: { info: built.info, motorFailures: built.motorFailures, hardware: built.hardware, flownRecovery: built.flownRecovery },

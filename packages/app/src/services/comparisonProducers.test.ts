@@ -1038,6 +1038,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     app: comparisonCensus(fileURLToPath(new NodeURL('../', import.meta.url))),
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
+    // STAB-2 r4 reports the sampled range, bracket and missing CP outcomes.
+    // windAngleReserve.test covers the angle boundaries and both units, and
+    // App.print.test checks the selected unit in the reserve line.
+    'services/windAngleReserve.ts': 12,
     // DLY validates a persisted policy marker and its delay constraint before replay.
     // flightRunner tests cover both recorded legacy delays and catalogue limits.
     'services/autoDelaySolver.ts': reviewedCensus.app['services/autoDelaySolver.ts'] + 1,
@@ -1083,7 +1087,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'components/SimResults.tsx': reviewedCensus.app['components/SimResults.tsx'] - 2 + 1 + 1,
     // The appended barometric cell converts to the selected altitude unit.
     // simStore tests cover a recorded zero and an unavailable measurement.
-    'services/simStore.ts': reviewedCensus.app['services/simStore.ts'] + 1,
+    // STAB-2 checks the saved display data in simStore.batchColumns.test.
+    'services/simStore.ts': reviewedCensus.app['services/simStore.ts'] + 2,
     'components/StatTiles.tsx': reviewedCensus.app['components/StatTiles.tsx'] - 4,
     // W4J S3c-8 counts four CSS child selectors, with no physical comparison.
     // useDialog.test and BatchSimulate.sweep.test cover the focus boundaries.

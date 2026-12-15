@@ -7,6 +7,10 @@ import { DEFAULT_RUN_COLUMNS, normalizeRunColumns, RUN_SUMMARY_COLUMNS, summaryC
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
 
 describe('saved-run summary columns (N058)', () => {
+  it('names the recorded angle of attack sample in Saved simulations', () => {
+    const column = RUN_SUMMARY_COLUMNS.find(c => c.id === 'rodExitAoa')!;
+    expect(column.label).toBe('Angle of attack at first CP sample or unguided departure');
+  });
   it('r2 keeps both recorded candidate groups in optimum and recommended cells', () => {
     const delayResolution = testResolution([['a', testMotor()], ['b', testMotor()]], [9, 10]);
     delayResolution.mounts.forEach((m, i) => { m.rawOptimum = 8.6 + i; m.apogeeTime = 2 + m.rawOptimum; });

@@ -21,6 +21,10 @@ const tree: FlightTree = { name: 'Layers', ignitionDefaults: { a: { event: 'laun
     { type: 'parachute', id: 'chute', deployEvent: 'apogee', deployAltitude: 100, deployDelay: 0 },
   ] },
 ] };
+const treeWithBody: FlightTree = { ...tree, components: [{ ...tree.components[0]!, children: [{
+  type: 'bodytube', id: 'body', length: 0.5, outerRadius: 0.05, thickness: 0.002,
+  children: tree.components[0]!.children,
+}] }] };
 const config = (over: Partial<SavedConfig> = {}): SavedConfig => ({ id: 'A', name: 'A', isDefault: true, motors: { a: motor }, ...over });
 const exLibrary = () => [];
 afterEach(() => resetEngine());
@@ -132,10 +136,7 @@ describe('export assembly (S2-8)', () => {
   });
   it('matches an inactive flight against its actual hardware including a refused zero delta', () => {
     const mounts = tree.components[0]!.children!;
-    const physicalTree = { ...tree, components: [{ ...tree.components[0]!, children: [{
-      type: 'bodytube' as const, id: 'body', length: 0.5, outerRadius: 0.05, thickness: 0.002,
-      children: mounts,
-    }] }] };
+    const physicalTree = treeWithBody;
     const aero = { aeroMode: 'classic' as const, effectiveKbf: false, autoSupersonic: false };
     const savedConfigs = [config(), config({ id: 'B' })];
     const activeHandle = OrkRocket.buildTree(engineTree(physicalTree));
@@ -143,7 +144,7 @@ describe('export assembly (S2-8)', () => {
     const hardwareCache: ExportHardwareCache = new Map();
     const assemble = (launch = DEFAULT_CONDITIONS) => flightExportInput({ tree: physicalTree, runs: [], savedConfigs, activeConfigId: 'A', assigned: [['a', motor]],
       measuredDryMassKg: 0.5,
-      mountMotors: { a: motor }, detachedOverrides: {}, mounts: [tree.components[0]!.children![0]!],
+      mountMotors: { a: motor }, detachedOverrides: {}, mounts: [mounts[0]!],
       provenanceKey: provenanceKeyOf({ tree, physicsKey: physicsKeyOf(tree.components), assigned: [['a', motor]],
         hardwareDeltaKg: 0, launch, aero }), hardwareDeltaKg: 0, launch, ...aero }, hardwareCache);
     const input = assemble();
@@ -188,6 +189,33 @@ describe('export assembly (S2-8)', () => {
       expect(flownAutoDelays(zero)).toHaveProperty('B');
       expect(flightDataForExport(zero)).toHaveProperty('B');
     }
+  });
+  it('releases every inactive weighing handle when the shifted motor write is refused and retried', () => {
+    const aero = { aeroMode: 'classic' as const, effectiveKbf: false, autoSupersonic: false };
+    const savedConfigs = [config(), config({ id: 'B', motors: { a: { ...motor, padMassKg: 0.75 } } })];
+    const input = flightExportInput({ tree: treeWithBody, runs: [], savedConfigs, activeConfigId: 'A',
+      assigned: [['a', motor]], mountMotors: { a: motor }, detachedOverrides: {},
+      mounts: [tree.components[0]!.children![0]!], measuredDryMassKg: 0.5, hardwareDeltaKg: 0,
+      launch: DEFAULT_CONDITIONS, provenanceKey: provenanceKeyOf({ tree: treeWithBody,
+        physicsKey: physicsKeyOf(treeWithBody.components), assigned: [['a', motor]],
+        hardwareDeltaKg: 0, launch: DEFAULT_CONDITIONS, aero }), ...aero });
+    const build = designBuild.KERNEL_HANDLES.build;
+    const editor = build(engineTree(treeWithBody));
+    const refuseShiftedWrite = vi.fn(() => { throw new Error('shifted motor refused by test'); });
+    const builds = vi.spyOn(designBuild.KERNEL_HANDLES, 'build').mockImplementationOnce(engine => {
+      const rocket = build(engine);
+      const installMotor = rocket.setMotorById.bind(rocket);
+      vi.spyOn(rocket, 'setMotorById').mockImplementationOnce(installMotor).mockImplementationOnce(refuseShiftedWrite);
+      return rocket;
+    });
+    try {
+      expect(input.configurationState!('B').getHardwareDeltaKg!()).toBe(0);
+      expect(refuseShiftedWrite).toHaveBeenCalledOnce();
+      const weighingRockets = builds.mock.results.filter(result => result.type === 'return').map(result => result.value);
+      expect(weighingRockets).toHaveLength(2);
+      for (const rocket of weighingRockets) expect(() => rocket.staticInfo()).toThrow(/stale engine handle/i);
+      expect(() => editor.staticInfo()).not.toThrow();
+    } finally { builds.mockRestore(); }
   });
   it('keeps working records first and stored references first when tied mounts carry pad weights', () => {
     const weighted = { ...motor, padMassKg: 2 };

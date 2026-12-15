@@ -280,14 +280,17 @@ beforeEach(() => {
 });
 
 describe('Preferences → Flight advice (N007/N010)', () => {
-  it('starts the impulse band off and saves the opt-in choice', () => {
+  it.each([
+    ['Compare an impulse band after Launch', 'impulseBand'],
+    ['Compare surface finishes at Launch', 'compareFinishes'],
+  ] as const)('starts %s off and saves the opt-in choice', (label, key) => {
     mount();
-    const checkbox = byLabel('Compare an impulse band after Launch') as HTMLInputElement;
+    const checkbox = byLabel(label) as HTMLInputElement;
     expect(checkbox.checked).toBe(false);
     act(() => checkbox.click());
-    expect(stored().impulseBand).toBe(true);
+    expect(stored()[key]).toBe(true);
     act(() => checkbox.click());
-    expect(stored().impulseBand).toBe(false);
+    expect(stored()[key]).toBe(false);
   });
 
   it.each([
@@ -579,7 +582,7 @@ describe('Preferences → every label names its own control', () => {
     mount();
     pick(printerSelect(), 'bambu-h2d'); // every field on screen
     const labels = [...host.querySelectorAll('label')];
-    expect(labels).toHaveLength(QUANTITIES.length + SETTINGS.length + 9);
+    expect(labels).toHaveLength(QUANTITIES.length + SETTINGS.length + 10);
     for (const l of labels) {
       const control = l.control;
       expect(control, `"${labelWords(l)}" labels nothing`).not.toBeNull();

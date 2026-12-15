@@ -2,6 +2,7 @@ import { noteField, noteText } from './noteField.js';
 import { nameIncludesMotorDelay } from './designationText.js';
 import { flownLoadoutText, runMotorName, hasLegacyLaunchPeers, launchMountCountsMatch, validBatchMounts } from './batchLoadout.js';
 import { NO_LIFTOFF_ABORT_DETAIL } from './guideExitValues.js';
+import { scanWindAngleReserve, scanWindAngleReserveAsync, type WindAngleReserve, type WindReserveRocket, type WindReserveScan } from './windAngleReserve.js';
 import { noticeEqual, INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { PREFERRED_OPENING_SPEED_MS, MAX_CAUTION_OPENING_SPEED_MS } from './recoveryLimits.js';
 import type { RecordedFlightOverride } from './flightOverrideSummary.js';
@@ -722,6 +723,7 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
    * reading as a contradiction.
    */
   rodExitAoa: number | null;
+  windAngleReserve?: WindAngleReserve;
   launchCG: number | null;
   launchCP: number | null;
   launchStaticMarginCal: number | null;
@@ -2524,6 +2526,8 @@ export function buildSimRun(input: {
   batchGroups?: readonly (readonly string[])[];
   designFingerprint?: string;
   result: FlightResult;
+  windReserveRocket?: Partial<WindReserveRocket>;
+  deferWindReserve?: (scan: WindReserveScan) => void;
   info: DesignStaticInfo;
   motor: MotorSpec;
   motorDisplayName?: string;
@@ -2900,6 +2904,38 @@ export function buildSimRun(input: {
   const separatedByMarginSample = marginSampleTime !== null && [result, ...boosterBranches(result)].some(
     branch => branch.events.some(e => e.type === 'STAGE_SEPARATION' && e.time <= marginSampleTime),
   );
+  let windAngleReserve: WindAngleReserve | undefined;
+  const diagnose = input.windReserveRocket?.aeroDiagnostics?.bind(input.windReserveRocket);
+  if (diagnose && tGround !== null && tRodExit !== null && !result.events.some(e => e.type === 'SIM_ABORT')) {
+    // Diagnostics read the pad configuration. The bridge cannot select a
+    // continuing branch's active stages or its reference diameter.
+    const separatedByExit = [result, ...boosterBranches(result)].some(branch =>
+      branch.events.some(e => e.type === 'STAGE_SEPARATION' && e.time <= tRodExit));
+    const { time } = series;
+    if (!separatedByMarginSample && !separatedByExit && time[0]! <= tRodExit && tRodExit <= time[time.length - 1]!) {
+      const exactIndex = time.indexOf(tRodExit);
+      const atExit = (values: number[]) => exactIndex >= 0 ? sampleAt(values, exactIndex) : at(time, values, tRodExit);
+      const angleRad = atExit(series.aoa);
+      const mach = atExit(series.mach);
+      const cgM = atExit(series.cgLocation);
+      const speedMs = atExit(series.velocity);
+      const diameterM = info.refDiameter;
+      if (angleRad !== null && Number.isFinite(angleRad) && angleRad >= 0
+        && mach !== null && Number.isFinite(mach) && mach >= 0
+        && speedMs !== null && Number.isFinite(speedMs) && speedMs > 0) {
+        if (iRodClear < 0 && !hasAerodynamicForce(info)) {
+          windAngleReserve = { exitAngleRad: angleRad, exitMach: mach, marginCal: null,
+            zeroAngleRad: null, zeroCrosswindMs: null, zeroStatus: 'does-not-apply' };
+        } else if (iRodClear >= 0 && cgM !== null && Number.isFinite(cgM)
+          && Number.isFinite(diameterM) && diameterM > 0) {
+          const rocket = { aeroDiagnostics: diagnose };
+          const sample = { angleRad, mach, cgM, diameterM, speedMs };
+          if (input.deferWindReserve) input.deferWindReserve(control => scanWindAngleReserveAsync(rocket, sample, control));
+          else windAngleReserve = scanWindAngleReserve(rocket, sample);
+        }
+      }
+    }
+  }
   // The pad stack's allowance no longer applies once any part of it separates.
   const floorCal = separatedByMarginSample ? SAFETY.minStaticMargin : normalizeStabilityFloor(info.stabilityFloorCal);
   const marginState = stabilityState(launchStaticMarginCal, floorCal);
@@ -3254,6 +3290,7 @@ export function buildSimRun(input: {
     recoveryEvents: completedRecoveryEvents(result),
     ...(missedRecoveryDeployment ? { missedRecoveryDeployment } : {}),
     rodExitAoa,
+    ...(windAngleReserve ? { windAngleReserve } : {}),
     launchCG,
     launchCP,
     launchStaticMarginCal,
