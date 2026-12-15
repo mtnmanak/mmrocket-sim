@@ -253,10 +253,11 @@ it.each(['constructor', 'toString', '__proto__'])('ignores inherited Auto delays
 });
 
 describe('Round 2 atmosphere export provenance', () => {
-  // C17 (v0.244): the body-base law reaches every non-Classic model and postdates every run
-  // below. Auto delays read evidence without atmosphere-only or series-only revisions
-  // (orkFlightData.ts), so these lists show which revision refuses the evidence.
-  const BODY_BASE = 'body-base-law-a-v14';
+  // C17 (v0.244) and C12 (v0.247): the body-base law and the damping about the CG reach every
+  // non-Classic model and postdate every run below. Auto delays read evidence without
+  // atmosphere-only or series-only revisions (orkFlightData.ts), so these lists show which
+  // revisions refuse the evidence.
+  const MODEL_AERO = ['body-base-law-a-v14', 'pitch-damping-arm-linear-v15'];
   const missedForDelays = (run: SimRun, cur: Parameters<typeof physicsRevisionsMissed>[1]) =>
     physicsRevisionsMissed(run, cur, { includeModelRevisions: false, includeSeriesRevisions: false }).map(r => r.id);
   it.each([['0.178', false], ['0.179', false], ['0.180', true]] as const)('uses dated v6 Auto delay evidence from app %s', (appVersion, dated) => {
@@ -264,12 +265,12 @@ describe('Round 2 atmosphere export provenance', () => {
     const assigned: [string, MountMotor][] = [['m1', auto]];
     const saved: SimRun = { ...RUN, physicsRevision: 'recovery-radial-mass-v6',
       exportContext: { appVersion, launch: DEFAULT_CONDITIONS, weather: null }, delayResolution: testResolution(assigned, [7]) };
-    // Refused whatever its date: the run predates the body-base law...
+    // Refused whatever its date: the run predates the body-base law and the damping...
     expect(flownAutoDelays(base({ assigned, runs: [saved], physicsRevisions: ['transonic-ogive-aero-v6a'],
       savedConfigs: [{ ...CONFIG, motors: Object.fromEntries(assigned) }] }))).toEqual({});
     // ...and the app version still dates the v6 stamp: from 0.180 the transonic change is not missed.
     expect(missedForDelays(saved, { aeroMode: 'supersonic', effectiveKbf: true, autoSupersonic: false,
-      physicsRevisions: ['transonic-ogive-aero-v6a'] })).toEqual(dated ? [BODY_BASE] : ['transonic-ogive-aero-v6a', BODY_BASE]);
+      physicsRevisions: ['transonic-ogive-aero-v6a'] })).toEqual(dated ? MODEL_AERO : ['transonic-ogive-aero-v6a', ...MODEL_AERO]);
   });
   it.each(['recovery-radial-mass-v6', 'geopotential-isa-v7', PHYSICS_REVISION])('judges affected Auto delay evidence stamped %s', physicsRevision => {
     const auto = { ...MOTOR, meta: { ...MOTOR.meta, autoDelay: true } };
@@ -281,9 +282,10 @@ describe('Round 2 atmosphere export provenance', () => {
       model,
       savedConfigs: [{ ...CONFIG, motors: Object.fromEntries(assigned) }] }))).toEqual(physicsRevision === PHYSICS_REVISION ? { c1: { m1: 7 } } : {});
     // v6 misses the transonic change it cannot date. The atmosphere stays exempt, so a v7 run
-    // misses only the body-base law, which reaches this Kbf run; the current stamp misses nothing.
+    // misses only the body-base law and the damping, which reach this Kbf run; the current stamp
+    // misses nothing.
     expect(missedForDelays(saved, { ...model, physicsRevisions: ['transonic-ogive-aero-v6a'] })).toEqual(
-      physicsRevision === PHYSICS_REVISION ? [] : physicsRevision === 'geopotential-isa-v7' ? [BODY_BASE] : ['transonic-ogive-aero-v6a', BODY_BASE]);
+      physicsRevision === PHYSICS_REVISION ? [] : physicsRevision === 'geopotential-isa-v7' ? MODEL_AERO : ['transonic-ogive-aero-v6a', ...MODEL_AERO]);
   });
   it('does not write an ambiguous v6 flown Auto delay into the saved ork', () => {
     const auto = { ...MOTOR, spec: { ...MOTOR.spec, ejectionDelay: 3 }, meta: { ...MOTOR.meta, autoDelay: true } };
@@ -327,10 +329,10 @@ describe('Round 2 atmosphere export provenance', () => {
     for (const configurationState of [undefined, () => ({ designKey: state.designKey, motors: assigned })]) {
       const input = { ...state, configurationState };
       expect(Object.keys(flightDataForExport(input))).toEqual(accepted ? ['c1'] : []);
-      // Pure Classic keeps the Auto delay. Every other model misses only the body-base law: the
-      // atmosphere stays exempt for Auto delays, the new base drag does not.
+      // Pure Classic keeps the Auto delay. Every other model misses only the body-base law and the
+      // damping: the atmosphere stays exempt for Auto delays, the new aero terms do not.
       expect(flownAutoDelays(input)).toEqual(accepted ? { c1: { m1: 7 } } : {});
-      expect(missedForDelays(saved, { aeroMode, effectiveKbf, autoSupersonic })).toEqual(accepted ? [] : [BODY_BASE]);
+      expect(missedForDelays(saved, { aeroMode, effectiveKbf, autoSupersonic })).toEqual(accepted ? [] : MODEL_AERO);
       // Exported motor inputs keep the flown optimum where it is accepted, even when it differs
       // from the provisional spec; a refused optimum leaves the provisional delay.
       const provisional = { ...auto, spec: { ...auto.spec, ejectionDelay: 3 } };

@@ -1055,7 +1055,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // fins" in the title and one sentence in the diagnostics explanation. Scope exemption: a copy gate on
     // nonzero fin cant (hasRollForcing) and a chart-key membership test, no measurement threshold.
     // flightChartModel.test and FlightCharts.diagnostics.test cover canted, uncanted and other charts.
-    'components/FlightCharts.tsx': reviewedCensus.app['components/FlightCharts.tsx'] - 1 + 1,
+    // C12 (v0.247): the pitch damping explanation names Classic's term and the other models' term
+    // ("Under Classic Extended Barrowman ..."). Scope exemption: static help text, no threshold or
+    // comparison of values; FlightCharts.diagnostics.test pins both sentences.
+    'components/FlightCharts.tsx': reviewedCensus.app['components/FlightCharts.tsx'] - 1 + 1 + 1,
     'flightChartModel.ts': reviewedCensus.app['flightChartModel.ts'] + 1,
     // W3A S2-1 asks again when the outgoing design has "changed". This is
     // an edit check, with no measurement threshold. App.save covers it.

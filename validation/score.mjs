@@ -13,6 +13,8 @@
  *   node validation/score.mjs --supersonic --fixture <another fixture.json>
  *   node validation/score.mjs --kbf --candidate off  # body-base law: A (the default since C17,
  *                                                   # 2026-12-14), off (pre-C17), B, D4821
+ *   node validation/score.mjs --kbf --pitch-damping off  # damping: arm+linear1 (the default since
+ *                                                   # C12, 2026-12-15), off (pre-C12), arm, arm+linear3
  *   node validation/score.mjs --strict      # exit 1 if any gate point fails
  *
  * The three flags are the app's three aero models, and `--kbf` is the one the
@@ -68,6 +70,14 @@ const candidate = candidateOption < 0 ? 'A' : process.argv[candidateOption + 1];
 if (!['off', 'A', 'B', 'D4821'].includes(candidate)) {
   throw new Error('--candidate requires off, A, B or D4821');
 }
+const dampingOption = process.argv.indexOf('--pitch-damping');
+// C12 (Eric, 2026-12-15): the kernel's default pitch/yaw damping is arm+linear1 in every
+// non-Classic model. Every anchor here is static (no pitch or yaw rate), so the damping cannot
+// reach a score; the flag exists to show that, and prints which damping was flown.
+const pitchDamping = dampingOption < 0 ? 'arm+linear1' : process.argv[dampingOption + 1];
+if (!['off', 'arm', 'arm+linear1', 'arm+linear3'].includes(pitchDamping)) {
+  throw new Error('--pitch-damping requires off, arm, arm+linear1 or arm+linear3');
+}
 const strict = process.argv.includes('--strict');
 const hybrid = process.argv.includes('--hybrid');
 const supersonic = process.argv.includes('--supersonic');
@@ -105,6 +115,7 @@ function buildModel(tree) {
   if (noSweepWave) rocket.setExperimentalSweepWave(false);
   if (noKbfSectionSweep) rocket.setExperimentalKbfSectionSweep(false);
   if (candidate !== 'A') rocket.setBodyBaseCandidate(candidate);
+  if (pitchDamping !== 'arm+linear1') rocket.setPitchDampingCandidate(pitchDamping);
   return rocket;
 }
 
@@ -126,6 +137,10 @@ out.push(`# Anchor scorecard — ${modelName}`);
 out.push('');
 if (candidate !== 'A') {
   out.push(`Body-base law: ${candidate}${candidate === 'off' ? ' (pre-C17)' : ' (research)'}, not the default A.`);
+  out.push('');
+}
+if (pitchDamping !== 'arm+linear1') {
+  out.push(`Pitch/yaw damping: ${pitchDamping}${pitchDamping === 'off' ? ' (pre-C12)' : ' (research)'}, not the default arm+linear1.`);
   out.push('');
 }
 if (noSupersonicBase) {

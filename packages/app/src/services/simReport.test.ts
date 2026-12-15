@@ -590,8 +590,10 @@ it('does not exempt changed transonic aero physics when retaining recovery evide
   const revisions = physicsRevisionsMissed({ physicsRevision: 'pods-only-base-drag-v5', aeroModel: 'supersonic', rogersKbf: true },
     { aeroMode: 'supersonic', effectiveKbf: true, autoSupersonic: false, physicsRevisions: ['transonic-ogive-aero-v6a'] },
     { includeModelRevisions: false });
-  // C17's body-base law is aero, not atmosphere: retained recovery evidence does not exempt it either.
-  expect(revisions.map(r => r.id)).toEqual(['transonic-ogive-aero-v6a', 'body-base-law-a-v14']);
+  // C17's body-base law and C12's damping are aero, not atmosphere: retained recovery evidence
+  // does not exempt them either.
+  expect(revisions.map(r => r.id))
+    .toEqual(['transonic-ogive-aero-v6a', 'body-base-law-a-v14', 'pitch-damping-arm-linear-v15']);
 });
 it.each([8640000000000000, -8640000000000000])('formats Date boundary %s without timezone overflow', when => {
   const offset = vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(when > 0 ? -540 : 600);
@@ -603,10 +605,12 @@ it.each(['classic', 'supersonic'] as const)('treats affected v6 %s aero as ambig
   const revisions = physicsRevisionsMissed({ physicsRevision: 'recovery-radial-mass-v6', aeroModel: 'classic', rogersKbf: true },
     { aeroMode: aeroModel, effectiveKbf: true, autoSupersonic: false, physicsRevisions: ['transonic-ogive-aero-v6a'] },
     { includeModelRevisions: false });
-  // The Kbf run also predates C17's body-base law, which is known, not ambiguous.
-  expect(revisions.map(r => r.id)).toEqual(['transonic-ogive-aero-v6a', 'body-base-law-a-v14']);
+  // The Kbf run also predates C17's body-base law and C12's damping, which are known, not ambiguous.
+  expect(revisions.map(r => r.id))
+    .toEqual(['transonic-ogive-aero-v6a', 'body-base-law-a-v14', 'pitch-damping-arm-linear-v15']);
   expect(describeRunChanges(physicsChangeLabels(revisions)))
-    .toBe('the body-base drag physics changed since; this run may predate the transonic and ogive aerodynamics physics');
+    .toBe('the body-base drag physics and the pitch and yaw damping physics changed since; '
+      + 'this run may predate the transonic and ogive aerodynamics physics');
   expect(physicsRevisionsMissed({ physicsRevision: PHYSICS_REVISION, aeroModel, rogersKbf: true },
     { aeroMode: aeroModel, effectiveKbf: true, autoSupersonic: false, physicsRevisions: ['transonic-ogive-aero-v6a'] })).toEqual([]);
 });
@@ -617,8 +621,9 @@ it.each([
     exportContext: { appVersion, launch: DEFAULT_CONDITIONS, weather: null } },
   { aeroMode: 'classic', effectiveKbf: true, autoSupersonic: false, physicsRevisions: ['transonic-ogive-aero-v6a'] },
   { includeModelRevisions: false });
-  // The Kbf run predates C17's body-base law whatever its app version.
-  expect(revisions.map(r => r.id)).toEqual([...(missed ? ['transonic-ogive-aero-v6a'] : []), 'body-base-law-a-v14']);
+  // The Kbf run predates C17's body-base law and C12's damping whatever its app version.
+  expect(revisions.map(r => r.id))
+    .toEqual([...(missed ? ['transonic-ogive-aero-v6a'] : []), 'body-base-law-a-v14', 'pitch-damping-arm-linear-v15']);
   expect(revisions.some(r => r.ambiguous)).toBe(ambiguous);
 });
 it('J1 records frozen mounts for Launch as well as batch without promoting the batch flag', () => {

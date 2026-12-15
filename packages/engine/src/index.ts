@@ -29,6 +29,7 @@ export {
   type AeroForceSample,
   type AeroDiagnostics,
   type BodyBaseCandidate,
+  type PitchDampingCandidate,
   type ComponentInfo,
   type ComponentNode,
   type ComponentPosition,

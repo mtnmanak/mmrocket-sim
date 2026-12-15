@@ -9,6 +9,7 @@ import org.teavm.jso.JSExport;
 import info.openrocket.core.aerodynamics.AerodynamicForces;
 import info.openrocket.core.aerodynamics.BarrowmanCalculator;
 import info.openrocket.core.aerodynamics.BarrowmanCalculator.BodyBaseCandidate;
+import info.openrocket.core.aerodynamics.BarrowmanCalculator.PitchDampingCandidate;
 import info.openrocket.core.aerodynamics.FlightConditions;
 import info.openrocket.core.document.Simulation;
 import info.openrocket.core.logging.SimulationAbort;
@@ -619,6 +620,20 @@ public final class OrkEngine {
         return "off".equals(candidate) ? BodyBaseCandidate.OFF : BodyBaseCandidate.valueOf(candidate);
     }
 
+    /** Round 2 row 12 damping: arm+linear1 (the default since C12, 2026-12-15) | off (pre-C12) | arm | arm+linear3. */
+    @JSExport
+    public static void setPitchDampingCandidate(int rocketHandle, String candidate) {
+        ((RocketCtx) get(rocketHandle)).pitchDampingCandidate = parsePitchDampingCandidate(candidate);
+    }
+
+    private static PitchDampingCandidate parsePitchDampingCandidate(String candidate) {
+        if ("off".equals(candidate)) return PitchDampingCandidate.OFF;
+        if ("arm".equals(candidate)) return PitchDampingCandidate.ARM;
+        if ("arm+linear1".equals(candidate)) return PitchDampingCandidate.ARM_LINEAR1;
+        if ("arm+linear3".equals(candidate)) return PitchDampingCandidate.ARM_LINEAR3;
+        throw new IllegalArgumentException("Unknown pitchDampingCandidate: " + candidate);
+    }
+
     // OR #2731: both flight air and Mach-alt Reynolds matching follow the
     // same non-Classic boundary as the aerodynamic calculator.
     private static boolean geopotentialIsa(RocketCtx ctx) {
@@ -640,6 +655,7 @@ public final class OrkEngine {
         calc.setPressureThrustEnabled(ctx.pressureThrustEnabled);
         calc.setNozzleBaseReliefEnabled(ctx.nozzleBaseReliefEnabled);
         calc.setBodyBaseCandidate(ctx.bodyBaseCandidate);
+        calc.setPitchDampingCandidate(ctx.pitchDampingCandidate);
         return calc;
     }
 
@@ -649,6 +665,24 @@ public final class OrkEngine {
     @JSExport
     public static String getForceSamples(int rocketHandle, double[] machs, double aoa,
             double pitchRate, double yawRate, double rollRate) {
+        return forceSamples(rocketHandle, machs, aoa, pitchRate, yawRate, rollRate, Double.NaN, 0);
+    }
+
+    /** As getForceSamples, with the pitch centre (metres from the nose tip) a flight
+     * would take from its CG. Only the row 12 damping (non-Classic, not "off") reads it;
+     * "off" keeps the nose-tip arms it flies with. Without it (getForceSamples), the
+     * damping arms run from the nose tip, the conditions' default pitch centre. A NaN
+     * pitchCenterX keeps that default. theta is the roll angle of the angle-of-attack
+     * plane (radians); the rates are taken in that plane's frame, as RK4 supplies them
+     * (AbstractSimulationStepper rotates the body rates by -theta before the force pass). */
+    @JSExport
+    public static String getForceSamplesAbout(int rocketHandle, double[] machs, double aoa,
+            double pitchRate, double yawRate, double rollRate, double pitchCenterX, double theta) {
+        return forceSamples(rocketHandle, machs, aoa, pitchRate, yawRate, rollRate, pitchCenterX, theta);
+    }
+
+    private static String forceSamples(int rocketHandle, double[] machs, double aoa,
+            double pitchRate, double yawRate, double rollRate, double pitchCenterX, double theta) {
         RocketCtx ctx = (RocketCtx) get(rocketHandle);
         FlightConfiguration config = ctx.rocket.getSelectedConfiguration();
         BarrowmanCalculator calc = aerodynamicCalculator(ctx);
@@ -657,6 +691,10 @@ public final class OrkEngine {
         conditions.setPitchRate(pitchRate);
         conditions.setYawRate(yawRate);
         conditions.setRollRate(rollRate);
+        conditions.setTheta(theta);
+        if (Double.isFinite(pitchCenterX) && calc.usesCgPitchCenter()) {
+            conditions.setPitchCenter(new Coordinate(pitchCenterX, 0, 0));
+        }
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < machs.length; i++) {
             if (i > 0) sb.append(',');
@@ -1167,6 +1205,10 @@ public final class OrkEngine {
         if (bodyBaseCandidate != null) {
             aeroCalc.setBodyBaseCandidate(parseBodyBaseCandidate(bodyBaseCandidate));
         }
+        String pitchDampingCandidate = JsonLite.str(o, "pitchDampingCandidate", null);
+        if (pitchDampingCandidate != null) {
+            aeroCalc.setPitchDampingCandidate(parsePitchDampingCandidate(pitchDampingCandidate));
+        }
         int randomSeed = (int) JsonLite.dbl(o, "randomSeed", 42);
         conditions.setWindModel(windModelFor(o, randomSeed));
         conditions.setAerodynamicCalculator(aeroCalc);
@@ -1356,6 +1398,8 @@ public final class OrkEngine {
         boolean nozzleBaseReliefEnabled = true;
         // C17 (Eric, 2026-12-14): candidate A is the default; "off" flies the pre-C17 law.
         BodyBaseCandidate bodyBaseCandidate = BodyBaseCandidate.A;
+        // C12 (Eric, 2026-12-15): arm+linear1 is the default; "off" flies the pre-C12 damping.
+        PitchDampingCandidate pitchDampingCandidate = PitchDampingCandidate.ARM_LINEAR1;
         double hybridLow = BarrowmanCalculator.M_LOW;
         double hybridHigh = BarrowmanCalculator.M_HIGH;
 

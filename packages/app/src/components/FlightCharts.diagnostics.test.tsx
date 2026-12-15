@@ -232,6 +232,8 @@ it.each(['Pitch natural frequency', 'Roll rate ÷ pitch natural frequency', 'Pit
     expect(explanation.textContent).not.toContain('newer desktop OR');
     expect(explanation.textContent).toContain('aerodynamic pitch moment about the nose tip');
     expect(explanation.textContent).toContain("desktop OR 24.12's model");
+    // C12 (v0.247): the non-Classic models fly the damping about the CG.
+    expect(explanation.textContent).toContain('Under the other models it is taken about the CG');
     expect(explanation.textContent).not.toContain('OpenRocket');
     expect(explanation.textContent).toContain('seven diagnostic figures');
     expect(explanation.textContent).toContain('dynamic pressure × reference area × CNα × (CP − CG distance)');

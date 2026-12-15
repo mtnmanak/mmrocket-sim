@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { OrkRocket, type BodyBaseCandidate, type ComponentNode, type MotorSpec, type RocketSpec, type RocketTree } from './orkEngine.js';
+import {
+  OrkRocket, type BodyBaseCandidate, type ComponentNode, type MotorSpec, type PitchDampingCandidate, type RocketSpec,
+  type RocketTree,
+} from './orkEngine.js';
 
 /** Index of a Mach in a drag sweep's grid. Float-exact: the grid is generated, not measured. */
 const at = (s: { machs: number[] }, m: number) =>
@@ -106,6 +109,148 @@ describe('body-base drag law (C17 default A)', () => {
     rocket.setBodyBaseCandidate('off');
     expect(rocket.simulate()).toStrictEqual(legacy);
   }, 60_000); // eight real-kernel flights per mode; the first (Classic) also warms the kernel
+});
+
+// C12 (Eric, 2026-12-15: "go on C12 (a)"): 'arm+linear1' is the shipped pitch/yaw damping in
+// every non-Classic model; 'off' (the pre-C12 term), 'arm' and 'arm+linear3' stay as research values.
+describe('pitch/yaw damping about the CG (C12 default arm+linear1)', () => {
+  const modes = {
+    Classic: (_rocket: OrkRocket) => {},
+    Kbf: (rocket: OrkRocket) => rocket.setRogersModifiedBarrowman(true),
+    Supersonic: (rocket: OrkRocket) => rocket.setSupersonicAero(true),
+    Hybrid: (rocket: OrkRocket) => rocket.setHybridAero(true),
+  };
+  const variants: Exclude<PitchDampingCandidate, 'off'>[] = ['arm', 'arm+linear1', 'arm+linear3'];
+  const CG = 0.26; // the reference rocket's loaded CG, metres from the nose tip
+  const PITCH = 17, YAW = 18; // AeroForceSample slots
+  const machs = [0.3, 0.9, 1.5];
+
+  it.each(Object.entries(modes))('%s: arm+linear1 is the default, off the pre-C12 term; Classic never reads either', (mode, configure) => {
+    const rocket = OrkRocket.build(REFERENCE_ROCKET);
+    configure(rocket);
+    const shipped = rocket.forceSamples(machs, 0.05, 3, 1, 0, CG); // the default
+    rocket.setPitchDampingCandidate('arm+linear1');
+    expect(rocket.forceSamples(machs, 0.05, 3, 1, 0, CG)).toStrictEqual(shipped);
+    rocket.setPitchDampingCandidate('off');
+    const legacy = rocket.forceSamples(machs, 0.05, 3, 1, 0);
+    // 'off' ignores a supplied pitch centre: it keeps the nose-tip arms of 24.12.
+    expect(rocket.forceSamples(machs, 0.05, 3, 1, 0, CG)).toStrictEqual(legacy);
+    if (mode === 'Classic') expect(shipped).toStrictEqual(legacy);
+    for (const variant of variants) {
+      rocket.setPitchDampingCandidate(variant);
+      const candidate = rocket.forceSamples(machs, 0.05, 3, 1, 0, CG);
+      if (mode === 'Classic') {
+        expect(candidate).toStrictEqual(legacy);
+        continue;
+      }
+      // Only the two damping slots (and the moments they feed) move.
+      for (const [i, sample] of candidate.entries()) {
+        expect(sample.slice(0, 6)).toStrictEqual(legacy[i]!.slice(0, 6));
+        expect(sample.slice(8, PITCH)).toStrictEqual(legacy[i]!.slice(8, PITCH));
+        expect(sample[PITCH]).not.toBe(legacy[i]![PITCH]);
+      }
+    }
+  });
+
+  it.each(Object.entries(modes).filter(([mode]) => mode !== 'Classic'))(
+    '%s: every candidate opposes the lateral rotation with a direction-independent magnitude', (_mode, configure) => {
+      const rocket = OrkRocket.build(REFERENCE_ROCKET);
+      configure(rocket);
+      for (const variant of variants) {
+        rocket.setPitchDampingCandidate(variant);
+        let magnitude: number | undefined;
+        for (const angle of [0, 0.7, 1.9, 3.5, 5.1]) {
+          const q = 4 * Math.cos(angle), r = 4 * Math.sin(angle);
+          const [s] = rocket.forceSamples([0.6], 0.05, q, r, 0, CG);
+          // RK4 applies Cm about +y and Cyaw about -x, each minus its damping term, so the
+          // damping torque is (yawDamping, -pitchDamping) against the rate (yawRate, pitchRate).
+          const torque = [s![YAW]!, -s![PITCH]!];
+          const length = Math.hypot(torque[0]!, torque[1]!);
+          expect(length).toBeGreaterThan(0);
+          expect((torque[0]! * r + torque[1]! * q) / (length * 4)).toBeCloseTo(-1, 12);
+          magnitude ??= length;
+          expect(length).toBeCloseTo(magnitude, 12);
+        }
+      }
+    });
+
+  // Pre-ship guard (C12 ruling, section 6): at theta != 0 the angle-of-attack plane and the body
+  // frame differ. AbstractSimulationStepper hands the force pass body rates rotated by -theta, and
+  // RK4 rotates the resulting angular acceleration back by +theta, so the damping must work in the
+  // angle-of-attack-plane frame alone. A theta rotation inside the damping (as in OpenRocket pull
+  // 3410, written for body-frame rates) would oppose the wrong direction here, though not at theta 0.
+  it.each(Object.entries(modes).filter(([mode]) => mode !== 'Classic'))(
+    '%s: at theta != 0 the damping opposes the body rotation through RK4\'s frame chain', (_mode, configure) => {
+      const rocket = OrkRocket.build(REFERENCE_ROCKET);
+      configure(rocket);
+      for (const variant of variants) {
+        rocket.setPitchDampingCandidate(variant);
+        for (const theta of [0.4, 1.3, 2.2, -0.9]) {
+          const c = Math.cos(theta), sn = Math.sin(theta);
+          let magnitude: number | undefined;
+          for (const angle of [0, 0.7, 1.9, 3.5, 5.1]) {
+            const body = [4 * Math.sin(angle), 4 * Math.cos(angle)]; // (x: yaw axis, y: pitch axis)
+            // Rotation2D.invRotateZ, as AbstractSimulationStepper applies it to the body rates.
+            const plane = [c * body[0]! + sn * body[1]!, c * body[1]! - sn * body[0]!];
+            const [s] = rocket.forceSamples([0.6], 0.05, plane[1]!, plane[0]!, 0, CG, theta);
+            const t = [s![YAW]!, -s![PITCH]!];
+            // Rotation2D.rotateZ, as RK4 applies it to the angular acceleration.
+            const torque = [c * t[0]! - sn * t[1]!, c * t[1]! + sn * t[0]!];
+            const length = Math.hypot(torque[0]!, torque[1]!);
+            expect(length).toBeGreaterThan(0);
+            expect((torque[0]! * body[0]! + torque[1]! * body[1]!) / (length * 4)).toBeCloseTo(-1, 12);
+            magnitude ??= length;
+            expect(length).toBeCloseTo(magnitude, 12);
+          }
+        }
+      }
+    });
+
+  it('the arm fix alone cuts the nose-tip damping; the linear term grows in proportion to the rate', () => {
+    const rocket = OrkRocket.build(REFERENCE_ROCKET);
+    rocket.setRogersModifiedBarrowman(true);
+    const pitch = (rate: number) => rocket.forceSamples([0.6], 0.05, rate, 0, 0, CG)[0]![PITCH]!;
+    const linear = pitch(0.5); // the default, arm+linear1
+    rocket.setPitchDampingCandidate('off');
+    const legacy = pitch(0.5);
+    rocket.setPitchDampingCandidate('arm');
+    const arm = pitch(0.5);
+    expect(arm).toBeGreaterThan(0);
+    expect(arm).toBeLessThan(legacy / 3);
+    expect(pitch(1) / arm).toBeCloseTo(4, 6); // quadratic, under its cap
+    rocket.setPitchDampingCandidate('arm+linear1');
+    expect(pitch(0.5)).toBe(linear);
+    expect(linear).toBeGreaterThan(10 * legacy);
+    // Linear plus a small quadratic part: doubling the rate roughly doubles the moment.
+    expect(pitch(1) / linear).toBeGreaterThan(2);
+    expect(pitch(1) / linear).toBeLessThan(2.05);
+    rocket.setPitchDampingCandidate('arm+linear3');
+    expect(pitch(0.5) - linear).toBeCloseTo(2 * arm / 3, 12);
+  });
+
+  it.each(Object.entries(modes))('%s honors the per-flight override and keeps it local', (mode, configure) => {
+    const rocket = OrkRocket.build(REFERENCE_ROCKET);
+    configure(rocket);
+    rocket.setMotor(C6_MOTOR);
+    const wind = { windAverage: 4, windStdDeviation: 1 };
+    const shipped = rocket.simulate(wind); // the default, arm+linear1
+    expect(rocket.simulate({ ...wind, pitchDampingCandidate: 'arm+linear1' })).toStrictEqual(shipped);
+    const legacy = rocket.simulate({ ...wind, pitchDampingCandidate: 'off' });
+    if (mode === 'Classic') {
+      expect(legacy).toStrictEqual(shipped);
+    } else {
+      expect(legacy.summary.maxAltitude).not.toBe(shipped.summary.maxAltitude);
+    }
+    expect(rocket.simulate(wind)).toStrictEqual(shipped);
+    rocket.setPitchDampingCandidate('off');
+    expect(rocket.simulate(wind)).toStrictEqual(legacy);
+    expect(rocket.simulate({ ...wind, pitchDampingCandidate: 'arm+linear1' })).toStrictEqual(shipped);
+  }, 60_000); // six real-kernel flights per mode; the first (Classic) also warms the kernel
+
+  it('rejects an unknown candidate', () => {
+    const rocket = OrkRocket.build(REFERENCE_ROCKET);
+    expect(() => rocket.setPitchDampingCandidate('linear' as PitchDampingCandidate)).toThrow();
+  });
 });
 
 describe('OrkRocket (real OpenRocket kernel via TeaVM)', () => {

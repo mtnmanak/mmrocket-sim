@@ -583,9 +583,10 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
         <p>Pitch moment coefficient is the net pitching moment about the CG, including damping and a tiny deliberate
           random disturbance the simulation adds to prevent an over-perfect flight.
           <GlossaryHelp term={stabilityTerms.moment} label="Pitch moment coefficient" /> Pitch damping coefficient is
-          the simulation&apos;s damping term. The squared ratio of pitch rate to airspeed is multiplied by three and by a factor based on the body, fins and pitch center.
-          The aerodynamic pitch moment about the nose tip caps the result, which takes the sign of pitch rate. This is desktop OR 24.12&apos;s model;
-          it is not a damping ratio.
+          the simulation&apos;s damping term. Under Classic Extended Barrowman, which keeps desktop OR 24.12&apos;s model, the squared ratio of pitch
+          rate to airspeed is multiplied by three and by a factor based on the body, fins and pitch center, and the aerodynamic pitch moment about the
+          nose tip caps the result. Under the other models it is taken about the CG: that squared term once, capped at the pitch moment about the CG,
+          plus a part in proportion to pitch rate ÷ airspeed. Either way it takes the sign of pitch rate; it is not a damping ratio.
           <GlossaryHelp term={stabilityTerms.damping} label="Pitch damping coefficient" /></p>
       </Note>}
       <div className="comparison-controls">

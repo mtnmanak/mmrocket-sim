@@ -198,6 +198,25 @@ for (const flag of ['', '--kbf', '--supersonic', '--hybrid']) {
   });
 }
 
+test('--pitch-damping scores the C12 default and says when it does not; static anchors cannot see it', () => {
+  const args = ['validation/score.mjs', '--kbf', '--fixture',
+    'validation/fixtures/' + anchors['l52e06-seen-base'].fixture];
+  // C12 (Eric, 2026-12-15): arm+linear1 is the default. Every anchor is static (no pitch or yaw
+  // rate), so off scores the same rows; only its header line says which damping was flown.
+  const implicit = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
+  const explicit = spawnSync(process.execPath, [...args, '--pitch-damping', 'arm+linear1'], { cwd: root, encoding: 'utf8' });
+  const off = spawnSync(process.execPath, [...args, '--pitch-damping', 'off'], { cwd: root, encoding: 'utf8' });
+  for (const run of [implicit, explicit, off]) assert.equal(run.status, 0, run.stderr);
+  assert.equal(explicit.stdout, implicit.stdout);
+  assert.doesNotMatch(implicit.stdout, /Pitch\/yaw damping/);
+  const header = 'Pitch/yaw damping: off (pre-C12), not the default arm+linear1.\n\n';
+  assert.ok(off.stdout.includes(header));
+  assert.equal(off.stdout.replace(header, ''), implicit.stdout);
+  const invalid = spawnSync(process.execPath, [...args, '--pitch-damping', 'linear'], { cwd: root, encoding: 'utf8' });
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /--pitch-damping requires off, arm, arm\+linear1 or arm\+linear3/);
+});
+
 test('the base-only scorer samples exact Mach and applies exposed area', () => {
   const args = ['validation/score.mjs', '--kbf', '--fixture',
     'validation/fixtures/' + anchors['l52e06-seen-base'].fixture];
