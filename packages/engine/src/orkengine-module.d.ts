@@ -40,6 +40,7 @@ declare module '*orkengine.mjs' {
   export function setSupersonicAero(rocket: number, enabled: boolean): void;
   export function setPressureThrustEnabled(rocket: number, enabled: boolean): void;
   export function setNozzleBaseReliefEnabled(rocket: number, enabled: boolean): void;
+  export function setBodyBaseCandidate(rocket: number, candidate: string): void;
   export function setHybridAero(rocket: number, enabled: boolean): void;
   export function setExperimentalSupersonicBase(rocket: number, enabled: boolean): void;
   export function setExperimentalSweepWave(rocket: number, enabled: boolean): void;

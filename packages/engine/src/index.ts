@@ -28,6 +28,7 @@ export {
   takeKernelWorkCounters,
   type AeroForceSample,
   type AeroDiagnostics,
+  type BodyBaseCandidate,
   type ComponentInfo,
   type ComponentNode,
   type ComponentPosition,

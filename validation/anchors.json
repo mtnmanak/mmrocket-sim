@@ -508,69 +508,79 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , config 78 data sheet PDF p95 (Figure 10 systematic series): C_D,T against Mach, helium-gun free flight, no sting. A PLAIN-BODY (no boat-tail) cell: parabolic nose straight into a cylinder, with the report's three thin type-A fins on. Values: docs/research/Boat-tails/fig10-digitised/manual-read1.json (Claude, 2026-10-08: one careful manual read of the deskewed, gridline-calibrated sheet, +/-0.003, +/-0.01 on the steep M0.975-1.00 points; an automatic tracer agreed within 0.008 wherever it followed the right line). Per-point tolerance (third element) = quadrature sum of the report's own stated accuracy (p6: Delta C_D = +/-0.01 and Delta M = +/-0.01, from repeat flights of identical models), the reading resolution, and the stated Mach error times the read curve's local slope. INFORMATIONAL (gate false): a single reader, not two independent reads, and the fins' drag is inside the measured total - promote only after a second independent read.",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , config 78 data sheet PDF p95 (Figure 10 systematic series): C_D,T against Mach, helium-gun free flight, no sting. A PLAIN-BODY (no boat-tail) cell: parabolic nose straight into a cylinder, with the report's three thin type-A fins on. Promoted on the adopted 2026-12-14 two-read C_D,T data. Tolerance combines the stated +/-0.01 C_D,T, reading uncertainty and +/-0.01 Mach times the local adopted slope in quadrature.",
     "series": [
       {
         "id": "cd-total-fig10",
         "quantity": "cd",
         "base": "included",
-        "gate": false,
-        "source": "NASA TR R-100 config 78 sheet (PDF p95): measured total C_D,T, three type-A fins on; single manual read; per-point tol = hypot(0.01 stated, reading, 0.01 x slope); informational, never counted.",
+        "gate": true,
+        "source": "NASA TR R-100 config 78 sheet (PDF p95): helium-gun free-flight C_D,T on frontal area, three type-A fins fitted. Adopted two independent reads.",
         "points": [
           [
             0.8,
-            0.246,
-            0.01
+            0.244,
+            0.0102
           ],
           [
             0.85,
-            0.247,
-            0.01
+            0.245,
+            0.01021
           ],
           [
             0.9,
-            0.249,
-            0.011
+            0.248,
+            0.01029
           ],
           [
-            0.95,
-            0.265,
-            0.012
+            0.94,
+            0.2575,
+            0.01104
           ],
           [
-            0.975,
-            0.29,
-            0.02
+            0.96,
+            0.2695,
+            0.01629
+          ],
+          [
+            0.98,
+            0.3075,
+            0.02189
           ],
           [
             1,
-            0.339,
-            0.017
+            0.3405,
+            0.01781
+          ],
+          [
+            1.02,
+            0.357,
+            0.01122
           ],
           [
             1.05,
-            0.36,
-            0.011
+            0.361,
+            0.01021
           ],
           [
             1.1,
-            0.353,
-            0.011
+            0.3525,
+            0.01031
           ],
           [
             1.15,
-            0.348,
-            0.011
+            0.346,
+            0.01029
           ],
           [
             1.2,
             0.339,
-            0.011
+            0.01029
           ],
           [
             1.25,
-            0.333,
-            0.011
+            0.332,
+            0.01053
           ]
         ]
       }
@@ -581,69 +591,89 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , config 92 data sheet PDF p109 (Figure 10 systematic series): C_D,T against Mach, helium-gun free flight, no sting. A PLAIN-BODY (no boat-tail) cell: parabolic nose straight into a cylinder, with the report's three thin type-A fins on. Values: docs/research/Boat-tails/fig10-digitised/manual-read1.json (Claude, 2026-10-08: one careful manual read of the deskewed, gridline-calibrated sheet, +/-0.003, +/-0.01 on the steep M0.975-1.00 points; an automatic tracer agreed within 0.008 wherever it followed the right line). Per-point tolerance (third element) = quadrature sum of the report's own stated accuracy (p6: Delta C_D = +/-0.01 and Delta M = +/-0.01, from repeat flights of identical models), the reading resolution, and the stated Mach error times the read curve's local slope. INFORMATIONAL (gate false): a single reader, not two independent reads, and the fins' drag is inside the measured total - promote only after a second independent read.",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , config 92 data sheet PDF p109 (Figure 10 systematic series): C_D,T against Mach, helium-gun free flight, no sting. A PLAIN-BODY (no boat-tail) cell: parabolic nose straight into a cylinder, with the report's three thin type-A fins on. Promoted on the adopted 2026-12-14 two-read C_D,T data. Tolerance combines the stated +/-0.01 C_D,T, reading uncertainty and +/-0.01 Mach times the local adopted slope in quadrature.",
     "series": [
       {
         "id": "cd-total-fig10",
         "quantity": "cd",
         "base": "included",
-        "gate": false,
-        "source": "NASA TR R-100 config 92 sheet (PDF p109): measured total C_D,T, three type-A fins on; single manual read; per-point tol = hypot(0.01 stated, reading, 0.01 x slope); informational, never counted.",
+        "gate": true,
+        "source": "NASA TR R-100 config 92 sheet (PDF p109): helium-gun free-flight C_D,T on frontal area, three type-A fins fitted. Adopted two independent reads.",
         "points": [
           [
+            0.7,
+            0.285,
+            0.01023
+          ],
+          [
             0.8,
-            0.278,
-            0.01
+            0.277,
+            0.01022
           ],
           [
             0.85,
             0.274,
-            0.01
+            0.01022
           ],
           [
             0.9,
             0.27,
-            0.011
+            0.01023
           ],
           [
-            0.95,
-            0.287,
-            0.011
+            0.94,
+            0.281,
+            0.01101
           ],
           [
-            0.975,
+            0.96,
+            0.291,
+            0.01169
+          ],
+          [
+            0.98,
             0.302,
-            0.017
+            0.01539
           ],
           [
             1,
-            0.336,
-            0.017
+            0.335,
+            0.01984
+          ],
+          [
+            1.02,
+            0.3603,
+            0.01209
           ],
           [
             1.05,
-            0.366,
-            0.011
+            0.3655,
+            0.01022
           ],
           [
             1.1,
             0.366,
-            0.01
+            0.01021
           ],
           [
             1.15,
             0.361,
-            0.011
+            0.01029
           ],
           [
             1.2,
-            0.352,
-            0.011
+            0.3525,
+            0.01032
           ],
           [
             1.25,
-            0.348,
-            0.01
+            0.345,
+            0.01032
+          ],
+          [
+            1.3,
+            0.337,
+            0.01032
           ]
         ]
       }
@@ -654,64 +684,69 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , config 98 data sheet PDF p115 (Figure 10 systematic series): C_D,T against Mach, helium-gun free flight, no sting. A PLAIN-BODY (no boat-tail) cell: parabolic nose straight into a cylinder, with the report's three thin type-A fins on. Values: docs/research/Boat-tails/fig10-digitised/manual-read1.json (Claude, 2026-10-08: one careful manual read of the deskewed, gridline-calibrated sheet, +/-0.003, +/-0.01 on the steep M0.975-1.00 points; an automatic tracer agreed within 0.008 wherever it followed the right line). Per-point tolerance (third element) = quadrature sum of the report's own stated accuracy (p6: Delta C_D = +/-0.01 and Delta M = +/-0.01, from repeat flights of identical models), the reading resolution, and the stated Mach error times the read curve's local slope. INFORMATIONAL (gate false): a single reader, not two independent reads, and the fins' drag is inside the measured total - promote only after a second independent read.",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , config 98 data sheet PDF p115 (Figure 10 systematic series): C_D,T against Mach, helium-gun free flight, no sting. A PLAIN-BODY (no boat-tail) cell: parabolic nose straight into a cylinder, with the report's three thin type-A fins on. Promoted on the adopted 2026-12-14 two-read C_D,T data. Tolerance combines the stated +/-0.01 C_D,T, reading uncertainty and +/-0.01 Mach times the local adopted slope in quadrature.",
     "series": [
       {
         "id": "cd-total-fig10",
         "quantity": "cd",
         "base": "included",
-        "gate": false,
-        "source": "NASA TR R-100 config 98 sheet (PDF p115): measured total C_D,T, three type-A fins on; single manual read; per-point tol = hypot(0.01 stated, reading, 0.01 x slope); informational, never counted.",
+        "gate": true,
+        "source": "NASA TR R-100 config 98 sheet (PDF p115): helium-gun free-flight C_D,T on frontal area, three type-A fins fitted. Adopted two independent reads.",
         "points": [
           [
             0.8,
-            0.28,
-            0.01
+            0.281,
+            0.01022
           ],
           [
             0.85,
             0.278,
-            0.01
+            0.0102
           ],
           [
             0.9,
-            0.278,
-            0.01
+            0.2775,
+            0.0102
           ],
           [
             0.95,
-            0.28,
-            0.011
-          ],
-          [
-            0.975,
-            0.305,
-            0.02
+            0.2803,
+            0.01284
           ],
           [
             1,
-            0.354,
-            0.018
+            0.3555,
+            0.01894
           ],
           [
-            1.05,
+            1.02,
+            0.378,
+            0.0125
+          ],
+          [
+            1.04,
             0.383,
-            0.011
+            0.01022
+          ],
+          [
+            1.07,
+            0.375,
+            0.01032
           ],
           [
             1.1,
-            0.374,
-            0.011
+            0.3735,
+            0.01022
           ],
           [
             1.15,
             0.37,
-            0.01
+            0.01024
           ],
           [
             1.2,
-            0.365,
-            0.01
+            0.364,
+            0.01027
           ]
         ]
       }
@@ -722,7 +757,7 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 79 (parabolic afterbody, l_A/d 1.78, r_b/R 0; sheet PDF p96) MINUS config 78 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Values: manual-read1.json (single manual read; see the r100-*-finned cells). Per-point tolerance (third element) = quadrature of the stated +/-0.01 for each of the two configurations, both reading resolutions, and both configurations' stated Mach error (+/-0.01) times the local slope of each read curve. INFORMATIONAL (gate false): single reader, and fin-afterbody interference is assumed to cancel. Kernel side: cdDelta = total CD of this finless fixture minus total CD of r100-78.json, same flags and conditions (sea-level ISA reproduces the sheets' Re).",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 79 (parabolic afterbody, l_A/d 1.78, r_b/R 0; sheet PDF p96) MINUS config 78 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Adopted 2026-12-14 two-reader data-sheet differences (r100-increments.json). Per-point tolerance combines both C_D,T reading uncertainties, both stated CD errors of +/-0.01, and each adopted local slope times the stated Mach error of +/-0.01 in quadrature. Slopes are centered across neighboring cells or one-sided at endpoints. Where the adopted comparison Mach is just outside a curve, include the extrapolation distance times slope in the reading budget. Informational: assumes fin-afterbody interference cancels. The model uses identical model and atmosphere settings for both finless fixtures.",
     "series": [
       {
         "id": "cd-increment-fig10",
@@ -730,52 +765,67 @@
         "referenceFixture": "r100-78.json",
         "base": "included",
         "gate": false,
-        "source": "NASA TR R-100 Figure 10 series, config 79 minus config 78 (C_D,T, both measured); single manual read; per-point tol from the report's stated accuracy; informational, never counted.",
+        "source": "NASA TR R-100 data sheets (Fig. 10 family), config 79 minus config 78, measured total C_D,T on frontal area. Adopted 2026-12-14 two-read cells and source-derived per-point tolerance.",
         "points": [
           [
-            0.8,
+            0.825,
             -0.121,
-            0.015
+            0.01443
           ],
           [
             0.85,
-            -0.118,
-            0.015
+            -0.1205,
+            0.01445
           ],
           [
             0.9,
-            -0.082,
-            0.022
+            -0.1188,
+            0.01457
+          ],
+          [
+            0.925,
+            -0.1137,
+            0.01649
           ],
           [
             0.95,
-            0.02,
-            0.026
+            -0.0975,
+            0.0224
           ],
           [
             0.975,
-            0.034,
-            0.027
+            -0.0817,
+            0.03346
           ],
           [
             1,
-            -0.003,
-            0.022
+            -0.0507,
+            0.03001
+          ],
+          [
+            1.025,
+            -0.0348,
+            0.01743
           ],
           [
             1.05,
-            -0.022,
-            0.015
+            -0.0255,
+            0.01457
           ],
           [
             1.1,
-            -0.015,
-            0.015
+            -0.0141,
+            0.01449
           ],
           [
             1.15,
-            -0.014,
-            0.015
+            -0.0095,
+            0.0145
+          ],
+          [
+            1.2,
+            -0.0063,
+            0.01453
           ]
         ]
       }
@@ -786,7 +836,7 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 80 (parabolic afterbody, l_A/d 1.78, r_b/R 0.438; sheet PDF p97) MINUS config 78 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Values: manual-read1.json (single manual read; see the r100-*-finned cells). Per-point tolerance (third element) = quadrature of the stated +/-0.01 for each of the two configurations, both reading resolutions, and both configurations' stated Mach error (+/-0.01) times the local slope of each read curve. INFORMATIONAL (gate false): single reader, and fin-afterbody interference is assumed to cancel. Kernel side: cdDelta = total CD of this finless fixture minus total CD of r100-78.json, same flags and conditions (sea-level ISA reproduces the sheets' Re).",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 80 (parabolic afterbody, l_A/d 1.78, r_b/R 0.438; sheet PDF p97) MINUS config 78 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Adopted 2026-12-14 two-reader data-sheet differences (r100-increments.json). Per-point tolerance combines both C_D,T reading uncertainties, both stated CD errors of +/-0.01, and each adopted local slope times the stated Mach error of +/-0.01 in quadrature. Slopes are centered across neighboring cells or one-sided at endpoints. Where the adopted comparison Mach is just outside a curve, include the extrapolation distance times slope in the reading budget. Informational: assumes fin-afterbody interference cancels. The model uses identical model and atmosphere settings for both finless fixtures.",
     "series": [
       {
         "id": "cd-increment-fig10",
@@ -794,52 +844,67 @@
         "referenceFixture": "r100-78.json",
         "base": "included",
         "gate": false,
-        "source": "NASA TR R-100 Figure 10 series, config 80 minus config 78 (C_D,T, both measured); single manual read; per-point tol from the report's stated accuracy; informational, never counted.",
+        "source": "NASA TR R-100 data sheets (Fig. 10 family), config 80 minus config 78, measured total C_D,T on frontal area. Adopted 2026-12-14 two-read cells and source-derived per-point tolerance.",
         "points": [
           [
+            0.825,
+            -0.1133,
+            0.01442
+          ],
+          [
             0.85,
-            -0.116,
-            0.015
+            -0.1143,
+            0.01443
           ],
           [
             0.9,
-            -0.117,
-            0.015
+            -0.1165,
+            0.01446
+          ],
+          [
+            0.925,
+            -0.1188,
+            0.01524
           ],
           [
             0.95,
-            -0.109,
-            0.02
+            -0.1124,
+            0.0248
           ],
           [
             0.975,
-            -0.064,
-            0.035
+            -0.0697,
+            0.03416
           ],
           [
             1,
-            -0.058,
-            0.025
+            -0.0605,
+            0.02604
+          ],
+          [
+            1.025,
+            -0.0498,
+            0.01633
           ],
           [
             1.05,
-            -0.046,
-            0.015
+            -0.0471,
+            0.01445
           ],
           [
             1.1,
-            -0.043,
-            0.015
+            -0.0426,
+            0.01451
           ],
           [
             1.15,
-            -0.044,
-            0.015
+            -0.0413,
+            0.01451
           ],
           [
             1.2,
-            -0.038,
-            0.015
+            -0.0377,
+            0.01451
           ]
         ]
       }
@@ -850,7 +915,7 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 81 (parabolic afterbody, l_A/d 1.78, r_b/R 0.7; sheet PDF p98) MINUS config 78 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Values: manual-read1.json (single manual read; see the r100-*-finned cells). Per-point tolerance (third element) = quadrature of the stated +/-0.01 for each of the two configurations, both reading resolutions, and both configurations' stated Mach error (+/-0.01) times the local slope of each read curve. INFORMATIONAL (gate false): single reader, and fin-afterbody interference is assumed to cancel. Kernel side: cdDelta = total CD of this finless fixture minus total CD of r100-78.json, same flags and conditions (sea-level ISA reproduces the sheets' Re).",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 81 (parabolic afterbody, l_A/d 1.78, r_b/R 0.7; sheet PDF p98) MINUS config 78 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Adopted 2026-12-14 two-reader data-sheet differences (r100-increments.json). Per-point tolerance combines both C_D,T reading uncertainties, both stated CD errors of +/-0.01, and each adopted local slope times the stated Mach error of +/-0.01 in quadrature. Slopes are centered across neighboring cells or one-sided at endpoints. Where the adopted comparison Mach is just outside a curve, include the extrapolation distance times slope in the reading budget. Informational: assumes fin-afterbody interference cancels. The model uses identical model and atmosphere settings for both finless fixtures.",
     "series": [
       {
         "id": "cd-increment-fig10",
@@ -858,62 +923,67 @@
         "referenceFixture": "r100-78.json",
         "base": "included",
         "gate": false,
-        "source": "NASA TR R-100 Figure 10 series, config 81 minus config 78 (C_D,T, both measured); single manual read; per-point tol from the report's stated accuracy; informational, never counted.",
+        "source": "NASA TR R-100 data sheets (Fig. 10 family), config 81 minus config 78, measured total C_D,T on frontal area. Adopted 2026-12-14 two-read cells and source-derived per-point tolerance.",
         "points": [
           [
             0.8,
-            -0.095,
-            0.015
+            -0.0924,
+            0.0145
           ],
           [
             0.85,
-            -0.096,
-            0.015
+            -0.0943,
+            0.01443
           ],
           [
             0.9,
-            -0.099,
-            0.015
+            -0.097,
+            0.01445
+          ],
+          [
+            0.925,
+            -0.1008,
+            0.0153
           ],
           [
             0.95,
-            -0.094,
-            0.018
+            -0.0917,
+            0.02111
           ],
           [
             0.975,
-            -0.074,
-            0.031
+            -0.0789,
+            0.02985
           ],
           [
             1,
-            -0.074,
-            0.024
+            -0.0694,
+            0.02366
+          ],
+          [
+            1.025,
+            -0.0775,
+            0.01506
           ],
           [
             1.05,
-            -0.079,
-            0.015
+            -0.0794,
+            0.01446
           ],
           [
             1.1,
-            -0.075,
-            0.015
+            -0.0748,
+            0.0145
           ],
           [
             1.15,
-            -0.073,
-            0.015
+            -0.0709,
+            0.01449
           ],
           [
             1.2,
-            -0.066,
-            0.015
-          ],
-          [
-            1.25,
-            -0.062,
-            0.015
+            -0.065,
+            0.01451
           ]
         ]
       }
@@ -924,7 +994,7 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 82 (conical afterbody, l_A/d 1.78, r_b/R 0.438; sheet PDF p99) MINUS config 78 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Values: manual-read1.json (single manual read; see the r100-*-finned cells). Per-point tolerance (third element) = quadrature of the stated +/-0.01 for each of the two configurations, both reading resolutions, and both configurations' stated Mach error (+/-0.01) times the local slope of each read curve. INFORMATIONAL (gate false): single reader, and fin-afterbody interference is assumed to cancel. Kernel side: cdDelta = total CD of this finless fixture minus total CD of r100-78.json, same flags and conditions (sea-level ISA reproduces the sheets' Re).",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 82 (conical afterbody, l_A/d 1.78, r_b/R 0.438; sheet PDF p99) MINUS config 78 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Adopted 2026-12-14 two-reader data-sheet differences (r100-increments.json). Per-point tolerance combines both C_D,T reading uncertainties, both stated CD errors of +/-0.01, and each adopted local slope times the stated Mach error of +/-0.01 in quadrature. Slopes are centered across neighboring cells or one-sided at endpoints. Where the adopted comparison Mach is just outside a curve, include the extrapolation distance times slope in the reading budget. Informational: assumes fin-afterbody interference cancels. The model uses identical model and atmosphere settings for both finless fixtures.",
     "series": [
       {
         "id": "cd-increment-fig10",
@@ -932,57 +1002,67 @@
         "referenceFixture": "r100-78.json",
         "base": "included",
         "gate": false,
-        "source": "NASA TR R-100 Figure 10 series, config 82 minus config 78 (C_D,T, both measured); single manual read; per-point tol from the report's stated accuracy; informational, never counted.",
+        "source": "NASA TR R-100 data sheets (Fig. 10 family), config 82 minus config 78, measured total C_D,T on frontal area. Adopted 2026-12-14 two-read cells and source-derived per-point tolerance.",
         "points": [
           [
+            0.825,
+            -0.106,
+            0.01444
+          ],
+          [
             0.85,
-            -0.109,
-            0.015
+            -0.1087,
+            0.01443
           ],
           [
             0.9,
-            -0.112,
-            0.015
+            -0.1112,
+            0.01447
+          ],
+          [
+            0.925,
+            -0.1097,
+            0.01524
           ],
           [
             0.95,
-            -0.108,
-            0.018
+            -0.1071,
+            0.02042
           ],
           [
             0.975,
-            -0.091,
-            0.03
+            -0.0929,
+            0.02867
           ],
           [
             1,
-            -0.094,
-            0.024
+            -0.096,
+            0.02354
+          ],
+          [
+            1.025,
+            -0.0929,
+            0.01639
           ],
           [
             1.05,
-            -0.083,
-            0.015
+            -0.0823,
+            0.01456
           ],
           [
             1.1,
-            -0.074,
-            0.015
+            -0.0726,
+            0.01449
           ],
           [
             1.15,
-            -0.07,
-            0.015
+            -0.0671,
+            0.01449
           ],
           [
             1.2,
-            -0.064,
-            0.015
-          ],
-          [
-            1.25,
-            -0.062,
-            0.015
+            -0.0621,
+            0.01452
           ]
         ]
       }
@@ -993,7 +1073,7 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 83 (conical afterbody, l_A/d 1.78, r_b/R 0.7; sheet PDF p100) MINUS config 78 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Values: manual-read1.json (single manual read; see the r100-*-finned cells). Per-point tolerance (third element) = quadrature of the stated +/-0.01 for each of the two configurations, both reading resolutions, and both configurations' stated Mach error (+/-0.01) times the local slope of each read curve. INFORMATIONAL (gate false): single reader, and fin-afterbody interference is assumed to cancel. Kernel side: cdDelta = total CD of this finless fixture minus total CD of r100-78.json, same flags and conditions (sea-level ISA reproduces the sheets' Re).",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 83 (conical afterbody, l_A/d 1.78, r_b/R 0.7; sheet PDF p100) MINUS config 78 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Adopted 2026-12-14 two-reader data-sheet differences (r100-increments.json). Per-point tolerance combines both C_D,T reading uncertainties, both stated CD errors of +/-0.01, and each adopted local slope times the stated Mach error of +/-0.01 in quadrature. Slopes are centered across neighboring cells or one-sided at endpoints. Where the adopted comparison Mach is just outside a curve, include the extrapolation distance times slope in the reading budget. Informational: assumes fin-afterbody interference cancels. The model uses identical model and atmosphere settings for both finless fixtures.",
     "series": [
       {
         "id": "cd-increment-fig10",
@@ -1001,62 +1081,67 @@
         "referenceFixture": "r100-78.json",
         "base": "included",
         "gate": false,
-        "source": "NASA TR R-100 Figure 10 series, config 83 minus config 78 (C_D,T, both measured); single manual read; per-point tol from the report's stated accuracy; informational, never counted.",
+        "source": "NASA TR R-100 data sheets (Fig. 10 family), config 83 minus config 78, measured total C_D,T on frontal area. Adopted 2026-12-14 two-read cells and source-derived per-point tolerance.",
         "points": [
           [
             0.8,
-            -0.075,
-            0.015
+            -0.071,
+            0.01454
           ],
           [
             0.85,
-            -0.079,
-            0.015
+            -0.0774,
+            0.01445
           ],
           [
             0.9,
-            -0.083,
-            0.015
+            -0.0818,
+            0.01445
+          ],
+          [
+            0.925,
+            -0.0856,
+            0.01475
           ],
           [
             0.95,
-            -0.097,
-            0.016
+            -0.0952,
+            0.01801
           ],
           [
             0.975,
-            -0.09,
-            0.029
+            -0.0936,
+            0.02704
           ],
           [
             1,
-            -0.094,
-            0.023
+            -0.0939,
+            0.02268
+          ],
+          [
+            1.025,
+            -0.1013,
+            0.01511
           ],
           [
             1.05,
-            -0.102,
-            0.015
+            -0.1022,
+            0.01445
           ],
           [
             1.1,
-            -0.098,
-            0.015
+            -0.0964,
+            0.0145
           ],
           [
             1.15,
-            -0.095,
-            0.015
+            -0.0927,
+            0.01449
           ],
           [
             1.2,
-            -0.089,
-            0.015
-          ],
-          [
-            1.25,
-            -0.084,
-            0.015
+            -0.0879,
+            0.01451
           ]
         ]
       }
@@ -1067,7 +1152,7 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 93 (parabolic afterbody, l_A/d 3.5, r_b/R 0.7; sheet PDF p110) MINUS config 92 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Values: manual-read1.json (single manual read; see the r100-*-finned cells). Per-point tolerance (third element) = quadrature of the stated +/-0.01 for each of the two configurations, both reading resolutions, and both configurations' stated Mach error (+/-0.01) times the local slope of each read curve. INFORMATIONAL (gate false): single reader, and fin-afterbody interference is assumed to cancel. Kernel side: cdDelta = total CD of this finless fixture minus total CD of r100-92.json, same flags and conditions (sea-level ISA reproduces the sheets' Re).",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 93 (parabolic afterbody, l_A/d 3.5, r_b/R 0.7; sheet PDF p110) MINUS config 92 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Adopted 2026-12-14 two-reader data-sheet differences (r100-increments.json). Per-point tolerance combines both C_D,T reading uncertainties, both stated CD errors of +/-0.01, and each adopted local slope times the stated Mach error of +/-0.01 in quadrature. Slopes are centered across neighboring cells or one-sided at endpoints. Where the adopted comparison Mach is just outside a curve, include the extrapolation distance times slope in the reading budget. Informational: assumes fin-afterbody interference cancels. The model uses identical model and atmosphere settings for both finless fixtures.",
     "series": [
       {
         "id": "cd-increment-fig10",
@@ -1075,62 +1160,82 @@
         "referenceFixture": "r100-92.json",
         "base": "included",
         "gate": false,
-        "source": "NASA TR R-100 Figure 10 series, config 93 minus config 92 (C_D,T, both measured); single manual read; per-point tol from the report's stated accuracy; informational, never counted.",
+        "source": "NASA TR R-100 data sheets (Fig. 10 family), config 93 minus config 92, measured total C_D,T on frontal area. Adopted 2026-12-14 two-read cells and source-derived per-point tolerance.",
         "points": [
           [
+            0.75,
+            -0.0926,
+            0.01446
+          ],
+          [
             0.8,
-            -0.091,
-            0.015
+            -0.0914,
+            0.01446
           ],
           [
             0.85,
-            -0.09,
-            0.015
+            -0.0917,
+            0.01446
           ],
           [
             0.9,
-            -0.09,
-            0.015
+            -0.0914,
+            0.01444
+          ],
+          [
+            0.925,
+            -0.0951,
+            0.01479
           ],
           [
             0.95,
-            -0.106,
-            0.016
+            -0.1079,
+            0.01665
           ],
           [
             0.975,
-            -0.095,
-            0.026
+            -0.0916,
+            0.02254
           ],
           [
             1,
-            -0.088,
-            0.023
+            -0.0871,
+            0.02263
+          ],
+          [
+            1.025,
+            -0.0966,
+            0.0159
           ],
           [
             1.05,
-            -0.101,
-            0.015
+            -0.1003,
+            0.01444
           ],
           [
             1.1,
-            -0.102,
-            0.015
+            -0.1041,
+            0.01444
           ],
           [
             1.15,
-            -0.099,
-            0.015
+            -0.1003,
+            0.0145
           ],
           [
             1.2,
-            -0.092,
-            0.015
+            -0.0938,
+            0.01452
           ],
           [
             1.25,
-            -0.089,
-            0.015
+            -0.0878,
+            0.01452
+          ],
+          [
+            1.3,
+            -0.0789,
+            0.01478
           ]
         ]
       }
@@ -1141,7 +1246,7 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 94 (parabolic afterbody, l_A/d 3.5, r_b/R 0.438; sheet PDF p111) MINUS config 92 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Values: manual-read1.json (single manual read; see the r100-*-finned cells). Per-point tolerance (third element) = quadrature of the stated +/-0.01 for each of the two configurations, both reading resolutions, and both configurations' stated Mach error (+/-0.01) times the local slope of each read curve. INFORMATIONAL (gate false): single reader, and fin-afterbody interference is assumed to cancel. Kernel side: cdDelta = total CD of this finless fixture minus total CD of r100-92.json, same flags and conditions (sea-level ISA reproduces the sheets' Re).",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 94 (parabolic afterbody, l_A/d 3.5, r_b/R 0.438; sheet PDF p111) MINUS config 92 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Adopted 2026-12-14 two-reader data-sheet differences (r100-increments.json). Per-point tolerance combines both C_D,T reading uncertainties, both stated CD errors of +/-0.01, and each adopted local slope times the stated Mach error of +/-0.01 in quadrature. Slopes are centered across neighboring cells or one-sided at endpoints. Where the adopted comparison Mach is just outside a curve, include the extrapolation distance times slope in the reading budget. Informational: assumes fin-afterbody interference cancels. The model uses identical model and atmosphere settings for both finless fixtures.",
     "series": [
       {
         "id": "cd-increment-fig10",
@@ -1149,62 +1254,82 @@
         "referenceFixture": "r100-92.json",
         "base": "included",
         "gate": false,
-        "source": "NASA TR R-100 Figure 10 series, config 94 minus config 92 (C_D,T, both measured); single manual read; per-point tol from the report's stated accuracy; informational, never counted.",
+        "source": "NASA TR R-100 data sheets (Fig. 10 family), config 94 minus config 92, measured total C_D,T on frontal area. Adopted 2026-12-14 two-read cells and source-derived per-point tolerance.",
         "points": [
           [
+            0.75,
+            -0.1256,
+            0.01447
+          ],
+          [
             0.8,
-            -0.125,
-            0.015
+            -0.1253,
+            0.01446
           ],
           [
             0.85,
-            -0.123,
-            0.015
+            -0.1234,
+            0.01444
           ],
           [
             0.9,
-            -0.12,
-            0.015
+            -0.1211,
+            0.01443
+          ],
+          [
+            0.925,
+            -0.1241,
+            0.01479
           ],
           [
             0.95,
-            -0.136,
-            0.016
+            -0.1374,
+            0.01659
           ],
           [
             0.975,
-            -0.121,
-            0.025
+            -0.1214,
+            0.0213
           ],
           [
             1,
-            -0.125,
-            0.023
+            -0.1264,
+            0.02267
+          ],
+          [
+            1.025,
+            -0.1249,
+            0.01684
           ],
           [
             1.05,
-            -0.123,
-            0.015
+            -0.1237,
+            0.01444
           ],
           [
             1.1,
-            -0.125,
-            0.015
+            -0.1279,
+            0.01443
           ],
           [
             1.15,
-            -0.122,
-            0.015
+            -0.1225,
+            0.01449
           ],
           [
             1.2,
-            -0.114,
-            0.015
+            -0.1144,
+            0.01451
           ],
           [
             1.25,
-            -0.11,
-            0.015
+            -0.1083,
+            0.01452
+          ],
+          [
+            1.3,
+            -0.098,
+            0.01478
           ]
         ]
       }
@@ -1215,7 +1340,7 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 95 (parabolic afterbody, l_A/d 3.5, r_b/R 0; sheet PDF p112) MINUS config 92 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Values: manual-read1.json (single manual read; see the r100-*-finned cells). Per-point tolerance (third element) = quadrature of the stated +/-0.01 for each of the two configurations, both reading resolutions, and both configurations' stated Mach error (+/-0.01) times the local slope of each read curve. INFORMATIONAL (gate false): single reader, and fin-afterbody interference is assumed to cancel. Kernel side: cdDelta = total CD of this finless fixture minus total CD of r100-92.json, same flags and conditions (sea-level ISA reproduces the sheets' Re).",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 95 (parabolic afterbody, l_A/d 3.5, r_b/R 0; sheet PDF p112) MINUS config 92 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Adopted 2026-12-14 two-reader data-sheet differences (r100-increments.json). Per-point tolerance combines both C_D,T reading uncertainties, both stated CD errors of +/-0.01, and each adopted local slope times the stated Mach error of +/-0.01 in quadrature. Slopes are centered across neighboring cells or one-sided at endpoints. Where the adopted comparison Mach is just outside a curve, include the extrapolation distance times slope in the reading budget. Informational: assumes fin-afterbody interference cancels. The model uses identical model and atmosphere settings for both finless fixtures.",
     "series": [
       {
         "id": "cd-increment-fig10",
@@ -1223,62 +1348,87 @@
         "referenceFixture": "r100-92.json",
         "base": "included",
         "gate": false,
-        "source": "NASA TR R-100 Figure 10 series, config 95 minus config 92 (C_D,T, both measured); single manual read; per-point tol from the report's stated accuracy; informational, never counted.",
+        "source": "NASA TR R-100 data sheets (Fig. 10 family), config 95 minus config 92, measured total C_D,T on frontal area. Adopted 2026-12-14 two-read cells and source-derived per-point tolerance.",
         "points": [
           [
+            0.7,
+            -0.1372,
+            0.01458
+          ],
+          [
+            0.75,
+            -0.1367,
+            0.01446
+          ],
+          [
             0.8,
-            -0.137,
-            0.015
+            -0.1344,
+            0.01445
           ],
           [
             0.85,
-            -0.134,
-            0.015
+            -0.1328,
+            0.01444
           ],
           [
             0.9,
-            -0.122,
-            0.016
+            -0.1307,
+            0.01443
+          ],
+          [
+            0.925,
+            -0.1332,
+            0.01486
           ],
           [
             0.95,
-            -0.084,
-            0.02
+            -0.1398,
+            0.01657
           ],
           [
             0.975,
-            -0.063,
-            0.024
+            -0.1309,
+            0.02048
           ],
           [
             1,
-            -0.091,
-            0.022
+            -0.1365,
+            0.02393
+          ],
+          [
+            1.025,
+            -0.1237,
+            0.01783
           ],
           [
             1.05,
-            -0.12,
-            0.015
+            -0.1225,
+            0.01446
           ],
           [
             1.1,
-            -0.12,
-            0.015
+            -0.1225,
+            0.01443
           ],
           [
             1.15,
-            -0.115,
-            0.015
+            -0.1173,
+            0.01449
           ],
           [
             1.2,
-            -0.107,
-            0.015
+            -0.1087,
+            0.01451
           ],
           [
             1.25,
-            -0.101,
-            0.015
+            -0.102,
+            0.01452
+          ],
+          [
+            1.3,
+            -0.0931,
+            0.01478
           ]
         ]
       }
@@ -1289,7 +1439,7 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 99 (parabolic afterbody, l_A/d 5, r_b/R 0.7; sheet PDF p116) MINUS config 98 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Values: manual-read1.json (single manual read; see the r100-*-finned cells). Per-point tolerance (third element) = quadrature of the stated +/-0.01 for each of the two configurations, both reading resolutions, and both configurations' stated Mach error (+/-0.01) times the local slope of each read curve. INFORMATIONAL (gate false): single reader, and fin-afterbody interference is assumed to cancel. Kernel side: cdDelta = total CD of this finless fixture minus total CD of r100-98.json, same flags and conditions (sea-level ISA reproduces the sheets' Re).",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 99 (parabolic afterbody, l_A/d 5, r_b/R 0.7; sheet PDF p116) MINUS config 98 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Adopted 2026-12-14 two-reader data-sheet differences (r100-increments.json). Per-point tolerance combines both C_D,T reading uncertainties, both stated CD errors of +/-0.01, and each adopted local slope times the stated Mach error of +/-0.01 in quadrature. Slopes are centered across neighboring cells or one-sided at endpoints. Where the adopted comparison Mach is just outside a curve, include the extrapolation distance times slope in the reading budget. Informational: assumes fin-afterbody interference cancels. The model uses identical model and atmosphere settings for both finless fixtures.",
     "series": [
       {
         "id": "cd-increment-fig10",
@@ -1297,57 +1447,67 @@
         "referenceFixture": "r100-98.json",
         "base": "included",
         "gate": false,
-        "source": "NASA TR R-100 Figure 10 series, config 99 minus config 98 (C_D,T, both measured); single manual read; per-point tol from the report's stated accuracy; informational, never counted.",
+        "source": "NASA TR R-100 data sheets (Fig. 10 family), config 99 minus config 98, measured total C_D,T on frontal area. Adopted 2026-12-14 two-read cells and source-derived per-point tolerance.",
         "points": [
           [
             0.8,
-            -0.079,
-            0.015
+            -0.0807,
+            0.01446
           ],
           [
             0.85,
-            -0.078,
-            0.015
+            -0.0794,
+            0.01443
           ],
           [
             0.9,
-            -0.079,
-            0.015
+            -0.0809,
+            0.01444
+          ],
+          [
+            0.925,
+            -0.0833,
+            0.01444
           ],
           [
             0.95,
-            -0.083,
-            0.015
+            -0.0863,
+            0.01527
           ],
           [
             0.975,
-            -0.095,
-            0.027
+            -0.0874,
+            0.02311
           ],
           [
             1,
-            -0.111,
-            0.024
+            -0.1149,
+            0.02428
+          ],
+          [
+            1.025,
+            -0.1204,
+            0.01588
           ],
           [
             1.05,
-            -0.122,
-            0.015
+            -0.1215,
+            0.01445
           ],
           [
             1.1,
-            -0.113,
-            0.015
+            -0.1147,
+            0.01448
           ],
           [
             1.15,
-            -0.111,
-            0.015
+            -0.112,
+            0.01446
           ],
           [
             1.2,
-            -0.108,
-            0.015
+            -0.1073,
+            0.01459
           ]
         ]
       }
@@ -1358,7 +1518,7 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 100 (conical afterbody, l_A/d 5, r_b/R 0.7; sheet PDF p117) MINUS config 98 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Values: manual-read1.json (single manual read; see the r100-*-finned cells). Per-point tolerance (third element) = quadrature of the stated +/-0.01 for each of the two configurations, both reading resolutions, and both configurations' stated Mach error (+/-0.01) times the local slope of each read curve. INFORMATIONAL (gate false): single reader, and fin-afterbody interference is assumed to cancel. Kernel side: cdDelta = total CD of this finless fixture minus total CD of r100-98.json, same flags and conditions (sea-level ISA reproduces the sheets' Re).",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 100 (conical afterbody, l_A/d 5, r_b/R 0.7; sheet PDF p117) MINUS config 98 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Adopted 2026-12-14 two-reader data-sheet differences (r100-increments.json). Per-point tolerance combines both C_D,T reading uncertainties, both stated CD errors of +/-0.01, and each adopted local slope times the stated Mach error of +/-0.01 in quadrature. Slopes are centered across neighboring cells or one-sided at endpoints. Where the adopted comparison Mach is just outside a curve, include the extrapolation distance times slope in the reading budget. Informational: assumes fin-afterbody interference cancels. The model uses identical model and atmosphere settings for both finless fixtures.",
     "series": [
       {
         "id": "cd-increment-fig10",
@@ -1366,57 +1526,67 @@
         "referenceFixture": "r100-98.json",
         "base": "included",
         "gate": false,
-        "source": "NASA TR R-100 Figure 10 series, config 100 minus config 98 (C_D,T, both measured); single manual read; per-point tol from the report's stated accuracy; informational, never counted.",
+        "source": "NASA TR R-100 data sheets (Fig. 10 family), config 100 minus config 98, measured total C_D,T on frontal area. Adopted 2026-12-14 two-read cells and source-derived per-point tolerance.",
         "points": [
           [
             0.8,
-            -0.069,
-            0.015
+            -0.0712,
+            0.01445
           ],
           [
             0.85,
-            -0.069,
-            0.015
+            -0.0693,
+            0.01443
           ],
           [
             0.9,
-            -0.07,
-            0.015
+            -0.0698,
+            0.01443
+          ],
+          [
+            0.925,
+            -0.0709,
+            0.01444
           ],
           [
             0.95,
             -0.075,
-            0.015
+            0.01498
           ],
           [
             0.975,
-            -0.093,
-            0.026
+            -0.0858,
+            0.02227
           ],
           [
             1,
-            -0.11,
-            0.024
+            -0.1148,
+            0.02474
+          ],
+          [
+            1.025,
+            -0.1137,
+            0.01642
           ],
           [
             1.05,
-            -0.113,
-            0.015
+            -0.1125,
+            0.01445
           ],
           [
             1.1,
-            -0.106,
-            0.015
+            -0.1052,
+            0.01448
           ],
           [
             1.15,
-            -0.103,
-            0.015
+            -0.1037,
+            0.01446
           ],
           [
             1.2,
-            -0.101,
-            0.015
+            -0.1002,
+            0.0146
           ]
         ]
       }
@@ -1427,7 +1597,7 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 101 (conical afterbody, l_A/d 5, r_b/R 0.438; sheet PDF p118) MINUS config 98 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Values: manual-read1.json (single manual read; see the r100-*-finned cells). Per-point tolerance (third element) = quadrature of the stated +/-0.01 for each of the two configurations, both reading resolutions, and both configurations' stated Mach error (+/-0.01) times the local slope of each read curve. INFORMATIONAL (gate false): single reader, and fin-afterbody interference is assumed to cancel. Kernel side: cdDelta = total CD of this finless fixture minus total CD of r100-98.json, same flags and conditions (sea-level ISA reproduces the sheets' Re).",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 101 (conical afterbody, l_A/d 5, r_b/R 0.438; sheet PDF p118) MINUS config 98 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Adopted 2026-12-14 two-reader data-sheet differences (r100-increments.json). Per-point tolerance combines both C_D,T reading uncertainties, both stated CD errors of +/-0.01, and each adopted local slope times the stated Mach error of +/-0.01 in quadrature. Slopes are centered across neighboring cells or one-sided at endpoints. Where the adopted comparison Mach is just outside a curve, include the extrapolation distance times slope in the reading budget. Informational: assumes fin-afterbody interference cancels. The model uses identical model and atmosphere settings for both finless fixtures.",
     "series": [
       {
         "id": "cd-increment-fig10",
@@ -1435,52 +1605,62 @@
         "referenceFixture": "r100-98.json",
         "base": "included",
         "gate": false,
-        "source": "NASA TR R-100 Figure 10 series, config 101 minus config 98 (C_D,T, both measured); single manual read; per-point tol from the report's stated accuracy; informational, never counted.",
+        "source": "NASA TR R-100 data sheets (Fig. 10 family), config 101 minus config 98, measured total C_D,T on frontal area. Adopted 2026-12-14 two-read cells and source-derived per-point tolerance.",
         "points": [
           [
             0.85,
-            -0.13,
-            0.015
+            -0.1286,
+            0.01443
           ],
           [
             0.9,
-            -0.129,
-            0.015
+            -0.1272,
+            0.01442
+          ],
+          [
+            0.925,
+            -0.1285,
+            0.01444
           ],
           [
             0.95,
-            -0.13,
-            0.015
+            -0.1297,
+            0.01526
           ],
           [
             0.975,
-            -0.14,
-            0.027
+            -0.1329,
+            0.02361
           ],
           [
             1,
-            -0.155,
-            0.024
+            -0.1528,
+            0.02461
+          ],
+          [
+            1.025,
+            -0.1626,
+            0.01567
           ],
           [
             1.05,
-            -0.165,
-            0.015
+            -0.1643,
+            0.01445
           ],
           [
             1.1,
-            -0.156,
-            0.015
+            -0.1549,
+            0.01448
           ],
           [
             1.15,
-            -0.151,
-            0.015
+            -0.1508,
+            0.01445
           ],
           [
             1.2,
-            -0.145,
-            0.015
+            -0.1444,
+            0.01459
           ]
         ]
       }
@@ -1491,7 +1671,7 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 102 (parabolic afterbody, l_A/d 5, r_b/R 0.438; sheet PDF p119) MINUS config 98 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Values: manual-read1.json (single manual read; see the r100-*-finned cells). Per-point tolerance (third element) = quadrature of the stated +/-0.01 for each of the two configurations, both reading resolutions, and both configurations' stated Mach error (+/-0.01) times the local slope of each read curve. INFORMATIONAL (gate false): single reader, and fin-afterbody interference is assumed to cancel. Kernel side: cdDelta = total CD of this finless fixture minus total CD of r100-98.json, same flags and conditions (sea-level ISA reproduces the sheets' Re).",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 102 (parabolic afterbody, l_A/d 5, r_b/R 0.438; sheet PDF p119) MINUS config 98 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Adopted 2026-12-14 two-reader data-sheet differences (r100-increments.json). Per-point tolerance combines both C_D,T reading uncertainties, both stated CD errors of +/-0.01, and each adopted local slope times the stated Mach error of +/-0.01 in quadrature. Slopes are centered across neighboring cells or one-sided at endpoints. Where the adopted comparison Mach is just outside a curve, include the extrapolation distance times slope in the reading budget. Informational: assumes fin-afterbody interference cancels. The model uses identical model and atmosphere settings for both finless fixtures.",
     "series": [
       {
         "id": "cd-increment-fig10",
@@ -1499,57 +1679,67 @@
         "referenceFixture": "r100-98.json",
         "base": "included",
         "gate": false,
-        "source": "NASA TR R-100 Figure 10 series, config 102 minus config 98 (C_D,T, both measured); single manual read; per-point tol from the report's stated accuracy; informational, never counted.",
+        "source": "NASA TR R-100 data sheets (Fig. 10 family), config 102 minus config 98, measured total C_D,T on frontal area. Adopted 2026-12-14 two-read cells and source-derived per-point tolerance.",
         "points": [
           [
             0.8,
-            -0.116,
-            0.015
+            -0.1178,
+            0.01445
           ],
           [
             0.85,
-            -0.117,
-            0.015
+            -0.1169,
+            0.01443
           ],
           [
             0.9,
-            -0.117,
-            0.015
+            -0.1172,
+            0.01442
+          ],
+          [
+            0.925,
+            -0.118,
+            0.01444
           ],
           [
             0.95,
-            -0.12,
-            0.015
+            -0.121,
+            0.01497
           ],
           [
             0.975,
-            -0.136,
-            0.026
+            -0.1337,
+            0.02253
           ],
           [
             1,
-            -0.153,
-            0.024
+            -0.1572,
+            0.02496
+          ],
+          [
+            1.025,
+            -0.159,
+            0.01598
           ],
           [
             1.05,
-            -0.162,
-            0.015
+            -0.1619,
+            0.01445
           ],
           [
             1.1,
-            -0.154,
-            0.015
+            -0.1535,
+            0.01448
           ],
           [
             1.15,
-            -0.15,
-            0.015
+            -0.1508,
+            0.01445
           ],
           [
             1.2,
-            -0.146,
-            0.015
+            -0.1453,
+            0.01459
           ]
         ]
       }
@@ -1560,7 +1750,7 @@
     "refAreaScale": 1,
     "maxMach": 1.35,
     "aoaDeg": 0,
-    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 103 (parabolic afterbody, l_A/d 5, r_b/R 0; sheet PDF p120) MINUS config 98 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Values: manual-read1.json (single manual read; see the r100-*-finned cells). Per-point tolerance (third element) = quadrature of the stated +/-0.01 for each of the two configurations, both reading resolutions, and both configurations' stated Mach error (+/-0.01) times the local slope of each read curve. INFORMATIONAL (gate false): single reader, and fin-afterbody interference is assumed to cancel. Kernel side: cdDelta = total CD of this finless fixture minus total CD of r100-98.json, same flags and conditions (sea-level ISA reproduces the sheets' Re).",
+    "_provenance": "NASA TR R-100 (Stoney 1961), https://ntrs.nasa.gov/citations/19630004995 , Figure 10 systematic series: config 103 (parabolic afterbody, l_A/d 5, r_b/R 0; sheet PDF p120) MINUS config 98 (same nose, same-length cylinder). A BOAT-TAILED-BODY cell: the identical nose and three fins cancel in the measured difference (the report found fin interference small on these thin fins), so the increment is what the boattail itself does to total drag. Adopted 2026-12-14 two-reader data-sheet differences (r100-increments.json). Per-point tolerance combines both C_D,T reading uncertainties, both stated CD errors of +/-0.01, and each adopted local slope times the stated Mach error of +/-0.01 in quadrature. Slopes are centered across neighboring cells or one-sided at endpoints. Where the adopted comparison Mach is just outside a curve, include the extrapolation distance times slope in the reading budget. Informational: assumes fin-afterbody interference cancels. The model uses identical model and atmosphere settings for both finless fixtures.",
     "series": [
       {
         "id": "cd-increment-fig10",
@@ -1568,52 +1758,67 @@
         "referenceFixture": "r100-98.json",
         "base": "included",
         "gate": false,
-        "source": "NASA TR R-100 Figure 10 series, config 103 minus config 98 (C_D,T, both measured); single manual read; per-point tol from the report's stated accuracy; informational, never counted.",
+        "source": "NASA TR R-100 data sheets (Fig. 10 family), config 103 minus config 98, measured total C_D,T on frontal area. Adopted 2026-12-14 two-read cells and source-derived per-point tolerance.",
         "points": [
           [
+            0.825,
+            -0.1405,
+            0.01444
+          ],
+          [
             0.85,
-            -0.141,
-            0.015
+            -0.14,
+            0.01443
           ],
           [
             0.9,
-            -0.143,
-            0.015
+            -0.1417,
+            0.01443
+          ],
+          [
+            0.925,
+            -0.1437,
+            0.01444
           ],
           [
             0.95,
-            -0.146,
-            0.015
+            -0.1457,
+            0.01498
           ],
           [
             0.975,
-            -0.162,
-            0.026
+            -0.1591,
+            0.02233
           ],
           [
             1,
-            -0.181,
-            0.024
+            -0.1845,
+            0.02564
+          ],
+          [
+            1.025,
+            -0.1774,
+            0.01714
           ],
           [
             1.05,
-            -0.174,
-            0.015
+            -0.1732,
+            0.01448
           ],
           [
             1.1,
-            -0.165,
-            0.015
+            -0.164,
+            0.01447
           ],
           [
             1.15,
-            -0.161,
-            0.015
+            -0.1608,
+            0.01445
           ],
           [
             1.2,
-            -0.157,
-            0.015
+            -0.1555,
+            0.01459
           ]
         ]
       }
@@ -1692,6 +1897,1027 @@
             1.25,
             0.5,
             0.01
+          ]
+        ]
+      }
+    ]
+  },
+  "l52e06-seen-base": {
+    "fixture": "r100-78.json",
+    "maxMach": 1.3,
+    "aoaDeg": 0,
+    "_provenance": "The scorer uses the full-base cylindrical R-100 fixture to evaluate the model coefficient, which depends on Mach and exposed area. Both bodies have the same frontal and base area. The scorer isolates the model body-base bucket, which has no fin-interference term. The source base-CD error is +/-0.030 through Mach 0.8, interpolated to +/-0.013 at Mach 1.25 and held thereafter. Combine with digitization and +/-0.01 Mach times the local adopted slope in quadrature. Pre-registered seen check, not an independent holdout.",
+    "series": [
+      {
+        "id": "cd-base-fig8-a",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NACA RM L52E06 Fig. 8 body A, finless, free flight on frontal area, adopted two-read cells. SEEN check.",
+        "points": [
+          [
+            0.68,
+            0.1563,
+            0.03015
+          ],
+          [
+            0.7,
+            0.1561,
+            0.03015
+          ],
+          [
+            0.75,
+            0.1558,
+            0.03015
+          ],
+          [
+            0.8,
+            0.1544,
+            0.03015
+          ],
+          [
+            0.85,
+            0.1531,
+            0.02827
+          ],
+          [
+            0.9,
+            0.1545,
+            0.0264
+          ],
+          [
+            0.925,
+            0.1582,
+            0.02557
+          ],
+          [
+            0.95,
+            0.1668,
+            0.02518
+          ],
+          [
+            0.97,
+            0.181,
+            0.02597
+          ],
+          [
+            0.99,
+            0.2055,
+            0.02639
+          ],
+          [
+            1,
+            0.2178,
+            0.02475
+          ],
+          [
+            1.02,
+            0.233,
+            0.02231
+          ],
+          [
+            1.05,
+            0.2393,
+            0.02078
+          ],
+          [
+            1.08,
+            0.2314,
+            0.01984
+          ],
+          [
+            1.1,
+            0.2258,
+            0.01895
+          ],
+          [
+            1.15,
+            0.2224,
+            0.01705
+          ],
+          [
+            1.2,
+            0.2224,
+            0.01519
+          ],
+          [
+            1.25,
+            0.2221,
+            0.01335
+          ],
+          [
+            1.28,
+            0.2193,
+            0.01337
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-fig8-c",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NACA RM L52E06 Fig. 8 body C, finned, no tail nut, free flight on frontal area, adopted two-read cells. SEEN check.",
+        "points": [
+          [
+            0.68,
+            0.118,
+            0.03015
+          ],
+          [
+            0.7,
+            0.1169,
+            0.03015
+          ],
+          [
+            0.75,
+            0.1167,
+            0.03015
+          ],
+          [
+            0.8,
+            0.1169,
+            0.03015
+          ],
+          [
+            0.85,
+            0.1183,
+            0.02828
+          ],
+          [
+            0.875,
+            0.1212,
+            0.02735
+          ],
+          [
+            0.9,
+            0.1236,
+            0.02643
+          ],
+          [
+            0.925,
+            0.128,
+            0.02573
+          ],
+          [
+            0.95,
+            0.1423,
+            0.02598
+          ],
+          [
+            0.97,
+            0.1648,
+            0.02723
+          ],
+          [
+            0.99,
+            0.193,
+            0.0269
+          ],
+          [
+            1,
+            0.2048,
+            0.02418
+          ],
+          [
+            1.02,
+            0.2154,
+            0.02196
+          ],
+          [
+            1.05,
+            0.2134,
+            0.02079
+          ],
+          [
+            1.08,
+            0.2098,
+            0.01969
+          ],
+          [
+            1.1,
+            0.2071,
+            0.01895
+          ]
+        ]
+      }
+    ]
+  },
+  "d4821-flat-base": {
+    "fixture": "r100-78.json",
+    "maxMach": 1.3,
+    "aoaDeg": 0,
+    "_provenance": "The scorer uses the full-base cylindrical R-100 fixture to evaluate the model coefficient, which depends on Mach and exposed area. Scale to each reported Ab/Am. Fig. 15(a/b), mounted on a rearward strut. Increasing and repeat series remain distinct. Exclude the Mach 0.88 fairing and single-read cells. No quantified primary accuracy for these base values was identified, so digitization bounds remain informational; shock/strut effects are unquantified.",
+    "series": [
+      {
+        "id": "cd-base-l15-beta0-increasing",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(b), flat base, L/Dm=1.5, beta=0 deg, Mach increasing (unflagged). Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 1,
+        "points": [
+          [
+            0.3,
+            0.1312,
+            0.0013
+          ],
+          [
+            0.4,
+            0.1348,
+            0.0017
+          ],
+          [
+            0.5,
+            0.1313,
+            0.0017
+          ],
+          [
+            0.6,
+            0.1348,
+            0.0018
+          ],
+          [
+            0.8,
+            0.1444,
+            0.0007
+          ],
+          [
+            0.85,
+            0.1499,
+            0.0007
+          ],
+          [
+            0.9,
+            0.1552,
+            0.0007
+          ],
+          [
+            0.95,
+            0.1651,
+            0.0007
+          ],
+          [
+            1.2,
+            0.2138,
+            0.0007
+          ],
+          [
+            1.25,
+            0.2124,
+            0.0008
+          ],
+          [
+            1.3,
+            0.2011,
+            0.0012
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l15-beta0-repeat",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(b), flat base, L/Dm=1.5, beta=0 deg, Mach-decreasing repeat (flagged). Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 1,
+        "points": [
+          [
+            0.4,
+            0.147,
+            0.0007
+          ],
+          [
+            0.6,
+            0.1458,
+            0.0008
+          ],
+          [
+            0.9,
+            0.154,
+            0.001
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l15-beta0-probable-repeat",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(b), flat base, L/Dm=1.5, beta=0 deg, probable Mach-decreasing repeat. Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 1,
+        "points": [
+          [
+            0.7,
+            0.1435,
+            0.001
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l15-beta3-increasing",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(b), flat base, L/Dm=1.5, beta=3 deg, Mach increasing (unflagged). Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 0.7,
+        "points": [
+          [
+            0.3,
+            0.0667,
+            0.0008
+          ],
+          [
+            0.5,
+            0.0669,
+            0.0008
+          ],
+          [
+            0.85,
+            0.0677,
+            0.0007
+          ],
+          [
+            0.95,
+            0.0737,
+            0.0007
+          ],
+          [
+            1.2,
+            0.1194,
+            0.0008
+          ],
+          [
+            1.25,
+            0.1221,
+            0.0007
+          ],
+          [
+            1.3,
+            0.118,
+            0.0008
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l15-beta3-repeat",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(b), flat base, L/Dm=1.5, beta=3 deg, Mach-decreasing repeat (flagged). Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 0.7,
+        "points": [
+          [
+            0.4,
+            0.0689,
+            0.0009
+          ],
+          [
+            0.6,
+            0.0738,
+            0.0008
+          ],
+          [
+            0.7,
+            0.0729,
+            0.0011
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l15-beta3-unflagged-symbol",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(b), flat base, L/Dm=1.5, beta=3 deg, additional circle; direction not independently documented. Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 0.7,
+        "points": [
+          [
+            0.7,
+            0.0698,
+            0.0012
+          ],
+          [
+            0.8,
+            0.0696,
+            0.0008
+          ],
+          [
+            0.9,
+            0.0721,
+            0.0007
+          ],
+          [
+            0.9,
+            0.0676,
+            0.0012
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l15-beta5-increasing",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(b), flat base, L/Dm=1.5, beta=5 deg, Mach increasing (unflagged). Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 0.55,
+        "points": [
+          [
+            0.3,
+            0.0357,
+            0.0007
+          ],
+          [
+            0.5,
+            0.0294,
+            0.0014
+          ],
+          [
+            0.6,
+            0.0355,
+            0.0011
+          ],
+          [
+            0.85,
+            0.0331,
+            0.0007
+          ],
+          [
+            0.95,
+            0.0293,
+            0.0008
+          ],
+          [
+            1.2,
+            0.0755,
+            0.0008
+          ],
+          [
+            1.25,
+            0.0729,
+            0.0007
+          ],
+          [
+            1.3,
+            0.0703,
+            0.0008
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l15-beta5-repeat",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(b), flat base, L/Dm=1.5, beta=5 deg, Mach-decreasing repeat (flagged). Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 0.55,
+        "points": [
+          [
+            0.4,
+            0.0396,
+            0.0008
+          ],
+          [
+            0.9,
+            0.0303,
+            0.001
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l15-beta5-unflagged-symbol",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(b), flat base, L/Dm=1.5, beta=5 deg, additional circle; direction not independently documented. Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 0.55,
+        "points": [
+          [
+            0.4,
+            0.031,
+            0.0008
+          ],
+          [
+            0.7,
+            0.0358,
+            0.0009
+          ],
+          [
+            0.7,
+            0.0328,
+            0.0012
+          ],
+          [
+            0.8,
+            0.0353,
+            0.0008
+          ],
+          [
+            0.8,
+            0.0306,
+            0.0008
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l15-beta10-increasing",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(b), flat base, L/Dm=1.5, beta=10 deg, Mach increasing (unflagged). Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 0.23,
+        "points": [
+          [
+            0.3,
+            -0.0059,
+            0.0012
+          ],
+          [
+            0.4,
+            -0.0064,
+            0.0012
+          ],
+          [
+            0.5,
+            -0.006,
+            0.0012
+          ],
+          [
+            0.6,
+            -0.0069,
+            0.0012
+          ],
+          [
+            0.7,
+            -0.0088,
+            0.0012
+          ],
+          [
+            0.8,
+            -0.0107,
+            0.0012
+          ],
+          [
+            0.85,
+            -0.0121,
+            0.0012
+          ],
+          [
+            0.9,
+            -0.0143,
+            0.0012
+          ],
+          [
+            0.95,
+            -0.023,
+            0.0017
+          ],
+          [
+            1.2,
+            0.0004,
+            0.0012
+          ],
+          [
+            1.25,
+            0.0012,
+            0.0012
+          ],
+          [
+            1.3,
+            0.0006,
+            0.0014
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l10-beta3-increasing",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(a), flat base, L/Dm=1.0, beta=3 deg, Mach increasing (unflagged). Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 0.8,
+        "points": [
+          [
+            0.3,
+            0.0628,
+            0.0012
+          ],
+          [
+            0.4,
+            0.0703,
+            0.0017
+          ],
+          [
+            0.5,
+            0.0752,
+            0.0014
+          ],
+          [
+            0.85,
+            0.0856,
+            0.0008
+          ],
+          [
+            0.95,
+            0.0877,
+            0.0008
+          ],
+          [
+            1.2,
+            0.144,
+            0.0015
+          ],
+          [
+            1.25,
+            0.1386,
+            0.0013
+          ],
+          [
+            1.3,
+            0.1376,
+            0.0009
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l10-beta3-repeat",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(a), flat base, L/Dm=1.0, beta=3 deg, Mach-decreasing repeat (flagged). Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 0.8,
+        "points": [
+          [
+            0.4,
+            0.0872,
+            0.0009
+          ],
+          [
+            0.6,
+            0.087,
+            0.0008
+          ],
+          [
+            0.7,
+            0.0853,
+            0.0009
+          ],
+          [
+            0.9,
+            0.0885,
+            0.0008
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l10-beta3-direction-unresolved",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(a), flat base, L/Dm=1.0, beta=3 deg, direction unresolved by readers. Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 0.8,
+        "points": [
+          [
+            0.8,
+            0.0837,
+            0.0008
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l10-beta3-unflagged-symbol",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(a), flat base, L/Dm=1.0, beta=3 deg, additional circle; direction not independently documented. Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 0.8,
+        "points": [
+          [
+            0.9,
+            0.0833,
+            0.0012
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l10-beta5-increasing",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(a), flat base, L/Dm=1.0, beta=5 deg, Mach increasing (unflagged). Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 0.68,
+        "points": [
+          [
+            0.3,
+            0.0556,
+            0.0008
+          ],
+          [
+            0.4,
+            0.0573,
+            0.0011
+          ],
+          [
+            0.5,
+            0.0549,
+            0.0008
+          ],
+          [
+            0.8,
+            0.0544,
+            0.0008
+          ],
+          [
+            0.85,
+            0.0521,
+            0.001
+          ],
+          [
+            0.9,
+            0.053,
+            0.0009
+          ],
+          [
+            0.95,
+            0.0425,
+            0.0013
+          ],
+          [
+            1.2,
+            0.1103,
+            0.0009
+          ],
+          [
+            1.25,
+            0.1085,
+            0.0009
+          ],
+          [
+            1.3,
+            0.1051,
+            0.0009
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l10-beta5-repeat",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(a), flat base, L/Dm=1.0, beta=5 deg, Mach-decreasing repeat (flagged). Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 0.68,
+        "points": [
+          [
+            0.6,
+            0.0591,
+            0.0008
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l10-beta5-unflagged-symbol",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(a), flat base, L/Dm=1.0, beta=5 deg, additional circle; direction not independently documented. Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 0.68,
+        "points": [
+          [
+            0.6,
+            0.0527,
+            0.0009
+          ],
+          [
+            0.7,
+            0.0548,
+            0.0012
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-l10-beta10-increasing",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NASA TN D-4821 Fig. 15(a), flat base, L/Dm=1.0, beta=10 deg, Mach increasing (unflagged). Adopted two-read points, bounds are digitization only.",
+        "baseAreaRatio": 0.43,
+        "points": [
+          [
+            0.3,
+            0.003,
+            0.0011
+          ],
+          [
+            0.4,
+            0.0003,
+            0.0011
+          ],
+          [
+            0.5,
+            -0.0028,
+            0.0011
+          ],
+          [
+            0.6,
+            -0.0052,
+            0.0011
+          ],
+          [
+            0.7,
+            -0.0073,
+            0.0011
+          ],
+          [
+            0.8,
+            -0.0088,
+            0.0011
+          ],
+          [
+            0.85,
+            -0.0118,
+            0.0011
+          ],
+          [
+            0.9,
+            -0.0163,
+            0.0011
+          ],
+          [
+            0.95,
+            -0.0357,
+            0.0012
+          ],
+          [
+            1.2,
+            0.0269,
+            0.0017
+          ],
+          [
+            1.25,
+            0.0328,
+            0.0012
+          ],
+          [
+            1.3,
+            0.0327,
+            0.0012
+          ]
+        ]
+      }
+    ]
+  },
+  "l56k22-cylinder-base": {
+    "fixture": "r100-78.json",
+    "maxMach": 1.3,
+    "aoaDeg": 0,
+    "_provenance": "The scorer uses the full-base cylindrical R-100 fixture to evaluate the model coefficient, which depends on Mach and exposed area. Fig. 7 forward-sting cylindrical afterbody and two independent tunnel comparisons. Ref. 2 replots RM L52E06 and is excluded. No quantified primary accuracy for these Fig. 7 base values was identified, so digitization bounds remain informational; tunnel-wall effects near Mach 1 are unquantified.",
+    "series": [
+      {
+        "id": "cd-base-present-tests",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NACA RM L56K22 Fig. 7, present tests, cylinder; adopted two-read cells, bounds are digitization only.",
+        "points": [
+          [
+            0.595,
+            0.1313,
+            0.002
+          ],
+          [
+            0.806,
+            0.1343,
+            0.003
+          ],
+          [
+            0.904,
+            0.1285,
+            0.002
+          ],
+          [
+            0.999,
+            0.1623,
+            0.002
+          ],
+          [
+            1.089,
+            0.2132,
+            0.002
+          ],
+          [
+            1.177,
+            0.2078,
+            0.002
+          ],
+          [
+            1.275,
+            0.1845,
+            0.002
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-patterson",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NACA RM L56K22 Fig. 7, Ref1 Patterson tunnel, cylinder; adopted two-read cells, bounds are digitization only.",
+        "points": [
+          [
+            0.62,
+            0.1324,
+            0.002
+          ],
+          [
+            0.75,
+            0.1323,
+            0.002
+          ],
+          [
+            0.82,
+            0.1347,
+            0.003
+          ],
+          [
+            0.88,
+            0.1414,
+            0.002
+          ],
+          [
+            0.92,
+            0.1478,
+            0.004
+          ],
+          [
+            0.97,
+            0.1597,
+            0.004
+          ],
+          [
+            1.03,
+            0.1794,
+            0.004
+          ],
+          [
+            1.07,
+            0.1905,
+            0.002
+          ],
+          [
+            1.12,
+            0.1809,
+            0.002
+          ],
+          [
+            1.2,
+            0.1788,
+            0.002
+          ],
+          [
+            1.29,
+            0.1754,
+            0.002
+          ]
+        ]
+      },
+      {
+        "id": "cd-base-cubbage",
+        "quantity": "cdBase",
+        "gate": false,
+        "source": "NACA RM L56K22 Fig. 7, Ref3 Cubbage L56C21 tunnel, cylinder; adopted two-read cells, bounds are digitization only.",
+        "points": [
+          [
+            0.62,
+            0.1212,
+            0.003
+          ],
+          [
+            0.72,
+            0.1218,
+            0.003
+          ],
+          [
+            0.82,
+            0.126,
+            0.003
+          ],
+          [
+            0.88,
+            0.1355,
+            0.003
+          ],
+          [
+            0.92,
+            0.1466,
+            0.004
+          ],
+          [
+            1.03,
+            0.1849,
+            0.004
+          ],
+          [
+            1.07,
+            0.211,
+            0.003
+          ],
+          [
+            1.11,
+            0.2183,
+            0.003
+          ],
+          [
+            1.17,
+            0.2132,
+            0.003
+          ],
+          [
+            1.23,
+            0.203,
+            0.004
+          ],
+          [
+            1.25,
+            0.197,
+            0.004
           ]
         ]
       }

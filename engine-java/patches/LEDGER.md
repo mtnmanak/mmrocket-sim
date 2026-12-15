@@ -1,5 +1,48 @@
 # Patch ledger
 
+## C17: body-base law A, the non-Classic default (Round 2 row 17, decision 2)
+
+- **Why.** NACA/NASA free-flight and tunnel base measurements (TR R-100, RM A53D02,
+  L52E06, TN D-4821) put the subsonic base drag of a plain aft-facing body base well
+  below OpenRocket's 0.12 + 0.13 M^2: round 2 measured every gated drag point it moves
+  better and none worse. Eric ruled on 14 Dec 2026 after the component and flight tables:
+  *"go on C17 A"*, ship candidate A as the default in Rogers Kbf, Supersonic, Hybrid and
+  Auto; Classic Extended Barrowman keeps OpenRocket's law.
+- **Change.** The exposed aft-facing body-base pass (`exposedBodyBaseCD`, the base pass
+  only) uses min(shipped law, candidate) below Mach 1.05. A, the default: 0.136 to
+  Mach 0.9, then linear to the shared join 0.25/1.05 at Mach 1.05 (the old law is lower
+  below about Mach 0.34, so A only bites from there). The pressure pass keeps its
+  coefficient. `BodyBaseCandidate` defaults to `A` in `BarrowmanCalculator` and in
+  `OrkEngine.RocketCtx`. `off` (the pre-C17 law), `B` (level 0.12) and `D4821` (the
+  two-read TN D-4821 Fig. 15(b) cylinder curve) stay as research values through
+  `setBodyBaseCandidate` per rocket or `bodyBaseCandidate` per flight; the per-flight
+  option overrides. Both Hybrid endpoints and their clones carry the choice; the M0.3
+  body-normalization probe follows it and drops its cache when it changes.
+- **Scope.** Rogers Kbf, Supersonic, Hybrid and Auto (every calculator with
+  `rogersKbf || supersonicAero`). Classic ignores the field. No UI, no file field;
+  `validation/score.mjs --candidate off` scores the old law.
+- **Who moves.** Every non-Classic flight that passes about Mach 0.34 with an exposed
+  aft body base (lower coast drag, higher apogee); flights that stay below it, and every
+  Classic flight, are unchanged. Gates (217): Kbf 45 → 46, Supersonic 79 → 80, Hybrid
+  80 → 81 (TR R-100 config 78 finned C_D,T at M1.00), Classic 15 unchanged.
+- **Golden JVM and artifact (2026-12-14, laptop, JDK 17.0.20).** `goldenJvm` before
+  (branch head, switch default off): 554 lines, SHA-256 `dd739ebb...cdb67`; after
+  (default A): 554 lines, `39bbbb54...25887`. 34 rows change, every one a non-Classic
+  value: ssjunction 0.6/0.85 (Supersonic fields only), ssphase5.boattail.0,
+  stubby.ogive.6, ssphase6.finwave.0/2, ssphase6.airfoilwave.0/2, parity.nozzlebase (Kbf
+  and Supersonic fields only), flight.pthrust.kbf.pad / para2 / para3,
+  podnozzle.bare.1 / pods.1 / step.1 / pods.ss.1, flight.podnozzle.pods.kbf /
+  podmotors.kbf, inlinepodbase.{boat-tail, flush-can, can-and-tail, inset-can,
+  recessed-tail, can-and-recessed-tail, can-and-aft-tube}.{kbf, supersonic},
+  flight.nozzleImpulse.default / reliefOff. A Mach-0.9 base of 0.2253 becomes 0.136.
+  Classic: all 17 `*classic*` rows and the Classic fields of ssjunction and
+  parity.nozzlebase byte-identical; flights below about Mach 0.34 (pthrust.kbf / ss /
+  nonozzle / para1) unchanged. No row appended. `difftest.mjs`: 554 lines (393
+  bit-identical, 161 within tolerance). Artifact: the two default initialisers read
+  `BodyBaseCandidate_A` (`setBodyBaseCandidate` 18 occurrences, `exposedBodyBaseCD` 2).
+  The research switch's first build (default off) was byte-identical to the pre-C17
+  kernel: goldenJvm `dd739ebb` both, and switch-absent scorecards byte-identical.
+
 ## Per-part equivalent sand roughness (PRFL-2, 2026-12-14)
 
 - `ExternalComponent` stores an optional roughness in metres. The preset enum,

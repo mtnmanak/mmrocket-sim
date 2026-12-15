@@ -66,15 +66,19 @@ it.each([false, true])('S7b-2 artifact base-drag relief follows unequal burnout 
   const weighted = fly(true, 1, 0, false, podsOnly);
   const legacy = fly(false, 1, 0, false, podsOnly);
   const off = fly(false, 1, 0, false, podsOnly, 0);
-  // At subsonic speeds the kernel base law is 0.12 + 0.13 M^2; divide it out
-  // so trajectories with slightly different speeds compare the same base area.
+  // At subsonic speeds the Kbf body-base law is min(0.12 + 0.13 M^2, A(M)),
+  // A = C17's candidate A (the default since 2026-12-14): 0.136 to M0.9, then
+  // linear to 0.25/1.05 at M1.05. Divide it out so trajectories with slightly
+  // different speeds compare the same base area.
+  const baseLaw = (mach: number) => Math.min(0.12 + 0.13 * mach ** 2,
+    mach <= 0.9 ? 0.136 : 0.136 + (0.25 / 1.05 - 0.136) * (mach - 0.9) / 0.15);
   const normalized = (flight: typeof weighted, from: number, to: number) => {
     const values = flight.series.time.flatMap((t, i) => {
       const cd = flight.series['Cdb']?.[i];
       if (t < from || t > to || cd == null) return [];
       const mach = flight.series.mach[i]!;
       expect(mach).toBeLessThan(1);
-      return [cd / (0.12 + 0.13 * mach ** 2)];
+      return [cd / baseLaw(mach)];
     });
     expect(values.length).toBeGreaterThan(5);
     return values.reduce((sum, value) => sum + value, 0) / values.length;

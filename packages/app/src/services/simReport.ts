@@ -1650,6 +1650,12 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
     } },
   { id: 'delayed-thrust-knots-v13', description: 'delayed motor thrust-curve timing',
     affectsTree: hasDelayedMotorIgnition },
+  // C17 (Eric, 2026-12-14: "go on C17 A"): below Mach 1.05 the exposed body base takes the
+  // lower of the old law and 0.136 in every non-Classic model (the kernel's non-Classic
+  // boundary, the same one the atmosphere follows). Nearly every design has an aft base and
+  // the reach depends on the flown Mach, so every Kbf, Supersonic, Hybrid or Auto run is
+  // stale; Classic runs are not.
+  { id: 'body-base-law-a-v14', description: 'body-base drag', affectsModel: usesGeopotentialIsa },
 ];
 export const PHYSICS_REVISION = PHYSICS_REVISIONS[PHYSICS_REVISIONS.length - 1]!.id;
 

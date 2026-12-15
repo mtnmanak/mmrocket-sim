@@ -27,8 +27,13 @@ import { OrkRocket, type ComponentNode, type RocketTree } from './orkEngine.js';
  * diff is in the LEDGER entry.
  */
 
-/** The kernel's subsonic base law, `BarrowmanCalculator.calculateBaseCD(m)` for m <= 1. */
-const subsonicBaseCd = (m: number) => 0.12 + 0.13 * m * m;
+/**
+ * The non-Classic exposed body-base law for m <= 1: `BarrowmanCalculator.calculateBaseCD(m)`
+ * (0.12 + 0.13 m^2), capped since C17 (Eric, 2026-12-14) by candidate A, 0.136 to M0.9 then
+ * linear to 0.25/1.05 at M1.05. Every caller here flies Kbf or Supersonic.
+ */
+const subsonicBaseCd = (m: number) => Math.min(0.12 + 0.13 * m * m,
+  m <= 0.9 ? 0.136 : 0.136 + (0.25 / 1.05 - 0.136) * (m - 0.9) / 0.15);
 
 /** 29 mm airframe (outer radius 14.5 mm) — the reference diameter in every tree below. */
 const CORE_R = 0.0145;

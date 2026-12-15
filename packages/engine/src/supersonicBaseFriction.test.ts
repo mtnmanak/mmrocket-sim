@@ -41,7 +41,12 @@ describe('Supersonic model, high-Mach base and friction', () => {
     const ss = sweep('normal', true, false);
     kbf.machs.forEach((m, i) => {
       // One aft base of the reference diameter: the base CD is the law itself.
-      const hoerner = m <= 1 ? 0.12 + 0.13 * m * m : 0.25 / m;
+      // Below M1.05 the non-Classic exposed body base takes the lower of it and
+      // C17's candidate A (the default since 2026-12-14): 0.136 to M0.9, then
+      // linear to 0.25/1.05 at M1.05.
+      const oldLaw = m <= 1 ? 0.12 + 0.13 * m * m : 0.25 / m;
+      const lawA = m <= 0.9 ? 0.136 : 0.136 + (0.25 / 1.05 - 0.136) * (m - 0.9) / 0.15;
+      const hoerner = m < 1.05 ? Math.min(oldLaw, lawA) : oldLaw;
       const capped = m > 1 ? Math.min(hoerner, 1.2 / (m * m)) : hoerner;
       expect(kbf.powerOff.base[i]! / hoerner - 1, `kbf M${m}`).toBeCloseTo(0, 12);
       expect(ss.powerOff.base[i]! / capped - 1, `supersonic M${m}`).toBeCloseTo(0, 12);
