@@ -84,6 +84,13 @@ public class FlightConditions implements Cloneable, ChangeSource, Monitorable {
 	 */
 	private Set<Integer> thrustingStages = new HashSet<>();
 	private java.util.Map<Integer, Double> stageBurningShares = new java.util.HashMap<>();
+	/**
+	 * PATCH (round 2 row 25, C25; see engine-java/patches/LEDGER.md): per stage, the
+	 * SP-8039 tail-off fade g of the nozzle terms, set with the shares by
+	 * AbstractSimulationStepper.applyThrustState. Absent means 1.0, which is every
+	 * stage when the research switch is off, so the off path reads only 1.0.
+	 */
+	private java.util.Map<Integer, Double> stageNozzleFades = new java.util.HashMap<>();
 
 	/**
 	 * Sole constructor. The reference length is initialized to the reference length
@@ -427,6 +434,7 @@ public class FlightConditions implements Cloneable, ChangeSource, Monitorable {
 	public void setThrustingStages(Set<Integer> stages) {
 		this.thrustingStages = (stages != null) ? stages : new HashSet<>();
 		stageBurningShares.clear();
+		stageNozzleFades.clear();
 	}
 
 	/** PATCH S7b-2: transient, shared by pressure thrust and both base-drag paths. */
@@ -436,6 +444,20 @@ public class FlightConditions implements Cloneable, ChangeSource, Monitorable {
 
 	public double getStageBurningShare(int stageNumber) {
 		return isStageThrusting(stageNumber) ? stageBurningShares.getOrDefault(stageNumber, 1.0) : 0.0;
+	}
+
+	/** PATCH C25: transient, shared by pressure thrust and both base-relief paths. */
+	public void setStageNozzleFades(java.util.Map<Integer, Double> fades) {
+		stageNozzleFades = new java.util.HashMap<>(fades);
+	}
+
+	/**
+	 * PATCH C25: the tail-off fade g in [0, 1] of the stage's nozzle terms; exactly 1.0
+	 * when the research switch is off, before separation is reached and for any stage
+	 * the fade does not cover (no throat, typed or imported exits).
+	 */
+	public double getStageNozzleFade(int stageNumber) {
+		return stageNozzleFades.getOrDefault(stageNumber, 1.0);
 	}
 
 	/**
@@ -488,6 +510,7 @@ public class FlightConditions implements Cloneable, ChangeSource, Monitorable {
 			// PATCH: deep-copy so a clone can't share/mutate the source's set.
 			cond.thrustingStages = new HashSet<>(thrustingStages);
 			cond.stageBurningShares = new java.util.HashMap<>(stageBurningShares);
+			cond.stageNozzleFades = new java.util.HashMap<>(stageNozzleFades);
 			return cond;
 		} catch (CloneNotSupportedException e) {
 			throw new BugException("clone not supported!", e);

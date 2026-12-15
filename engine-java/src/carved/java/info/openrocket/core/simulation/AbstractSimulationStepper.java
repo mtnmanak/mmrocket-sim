@@ -160,6 +160,427 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 			}
 		}
 		conditions.setStageBurningShares(shares);
+		applyNozzleTailoff(status, conditions, thrusting);
+	}
+
+	/**
+	 * PATCH (round 2 row 25, C25, research switch; see engine-java/patches/LEDGER.md and
+	 * BarrowmanCalculator.PressureThrustTailoff). Sets each thrusting stage's tail-off fade g,
+	 * which RK4SimulationStepper.calculatePressureThrust and both base-relief paths in
+	 * BarrowmanCalculator.calculateBaseCD multiply into the stage's burning share. With the
+	 * switch OFF (the default), under Classic, or with no thrusting stage, this returns before
+	 * any arithmetic and the conditions carry no fade at all (g reads 1.0 everywhere).
+	 * <p>
+	 * Per burning motor copy with a published throat and copy exit (both set by the app only
+	 * for automatic catalogue exits), f comes from {@link NozzleTailoff#fade}; the stage's g
+	 * is the exit-area-weighted mean over its burning motors, sum(copies d_e^2 f) /
+	 * sum(copies d_e^2), so the term is the shipped A_e dP x share x g. A stage with any
+	 * burning motor lacking a throat keeps g = 1 (typed and imported exits: no throat, no
+	 * chamber pressure, no fade). A stage whose every motor returns exactly f = 1 gets no
+	 * entry, so the main burn is bit-identical with the switch on.
+	 */
+	private static void applyNozzleTailoff(SimulationStatus status, FlightConditions conditions,
+			java.util.Set<Integer> thrusting) {
+		if (thrusting.isEmpty()) {
+			return;
+		}
+		info.openrocket.core.aerodynamics.AerodynamicCalculator aero =
+				status.getSimulationConditions().getAerodynamicCalculator();
+		if (!(aero instanceof info.openrocket.core.aerodynamics.BarrowmanCalculator)) {
+			return;
+		}
+		info.openrocket.core.aerodynamics.BarrowmanCalculator barrowman =
+				(info.openrocket.core.aerodynamics.BarrowmanCalculator) aero;
+		info.openrocket.core.aerodynamics.BarrowmanCalculator.PressureThrustTailoff mode =
+				barrowman.getPressureThrustTailoff();
+		if (mode == info.openrocket.core.aerodynamics.BarrowmanCalculator.PressureThrustTailoff.OFF
+				|| !(barrowman.isRogersKbf() || barrowman.isSupersonicAero())) {
+			return;
+		}
+		AtmosphericConditions atmosphere = conditions.getAtmosphericConditions();
+		if (atmosphere == null) {
+			return;
+		}
+		double ambient = atmosphere.getPressure();
+		TailoffState state = TailoffState.of(barrowman, mode);
+		NozzleTailoff model = state.model;
+		FlightDataBranch branch = status.getFlightDataBranch();
+		double time = status.getSimulationTime();
+		// [sum copies*d_e^2, sum copies*d_e^2*f, missing throat, any f != 1]
+		java.util.Map<Integer, double[]> stages = null;
+		for (MotorClusterState m : status.getActiveMotors()) {
+			double thrust = m.getThrust(time);
+			if (!(thrust > 0.0)) {
+				continue;
+			}
+			info.openrocket.core.rocketcomponent.RocketComponent mount =
+					(info.openrocket.core.rocketcomponent.RocketComponent) m.getMount();
+			info.openrocket.core.rocketcomponent.AxialStage stage = mount.getStage();
+			if (stage == null || !(stage.getNozzleExitDiameter() > 0.0)) {
+				continue;
+			}
+			if (stages == null) {
+				stages = new java.util.HashMap<>();
+			}
+			double[] sums = stages.get(stage.getStageNumber());
+			if (sums == null) {
+				sums = new double[4];
+				stages.put(stage.getStageNumber(), sums);
+			}
+			if (sums[2] != 0.0) {
+				continue;
+			}
+			double throat = mount.getNozzleThroatDiameter();
+			double exit = mount.getNozzleCopyExitDiameter();
+			if (!(throat > 0.0 && exit > 0.0 && Double.isFinite(throat) && Double.isFinite(exit))) {
+				sums[2] = 1.0;
+				continue;
+			}
+			int copies = mount.getComponentLocations().length;
+			double[] constants = state.constants(mount, throat, exit);
+			double f = model.fade(constants, thrust / copies, ambient);
+			if (branch != null) {
+				if (model.lastReason == NozzleTailoff.EPS_AT_MOST_ONE) branch.addTailoffCount(5);
+				if (model.lastReason == NozzleTailoff.CLOSING) branch.addTailoffCount(3);
+				if (model.lastReason == NozzleTailoff.FLIGHT_SEPARATED) branch.addTailoffCount(6);
+				if (model.lastClamped) branch.addTailoffCount(2);
+				if (f != 1.0) branch.addTailoffCount(1);
+			}
+			double w = copies * (exit * exit);
+			sums[0] += w;
+			sums[1] += w * f;
+			if (f != 1.0) sums[3] = 1.0;
+		}
+		if (stages == null) {
+			return;
+		}
+		java.util.Map<Integer, Double> fades = null;
+		for (java.util.Map.Entry<Integer, double[]> entry : stages.entrySet()) {
+			double[] sums = entry.getValue();
+			if (branch != null) {
+				branch.addTailoffCount(0);
+				if (sums[2] != 0.0) branch.addTailoffCount(4);
+			}
+			if (sums[2] != 0.0 || sums[3] == 0.0 || !(sums[0] > 0.0)) {
+				continue;
+			}
+			if (fades == null) {
+				fades = new java.util.HashMap<>();
+			}
+			fades.put(entry.getKey(), sums[1] / sums[0]);
+		}
+		if (fades != null) {
+			conditions.setStageNozzleFades(fades);
+		}
+	}
+
+	/** C25: the SP-8039 model for one switch value and its per-mount constants, kept per flight. */
+	private static final class TailoffState {
+		final info.openrocket.core.aerodynamics.BarrowmanCalculator.PressureThrustTailoff mode;
+		final NozzleTailoff model;
+		// Mount identity -> constants, scanned by ==; a stage has a handful of mounts (no reliance on
+		// RocketComponent.equals, and no IdentityHashMap in the TeaVM classlib path).
+		final java.util.ArrayList<Object> mountKeys = new java.util.ArrayList<>();
+		final java.util.ArrayList<double[]> mountConstants = new java.util.ArrayList<>();
+
+		private TailoffState(info.openrocket.core.aerodynamics.BarrowmanCalculator.PressureThrustTailoff mode) {
+			this.mode = mode;
+			this.model = new NozzleTailoff(mode.gamma, mode.eta, mode.isCut());
+		}
+
+		static TailoffState of(info.openrocket.core.aerodynamics.BarrowmanCalculator barrowman,
+				info.openrocket.core.aerodynamics.BarrowmanCalculator.PressureThrustTailoff mode) {
+			Object held = barrowman.getPressureThrustTailoffState();
+			if (held instanceof TailoffState && ((TailoffState) held).mode == mode) {
+				return (TailoffState) held;
+			}
+			TailoffState state = new TailoffState(mode);
+			barrowman.setPressureThrustTailoffState(state);
+			return state;
+		}
+
+		double[] constants(Object mount, double throat, double exit) {
+			for (int i = 0; i < mountKeys.size(); i++) {
+				if (mountKeys.get(i) == mount) {
+					double[] c = mountConstants.get(i);
+					if (c[NozzleTailoff.THROAT] != throat || c[NozzleTailoff.EXIT] != exit) {
+						c = model.mountConstants(throat, exit);
+						mountConstants.set(i, c);
+					}
+					return c;
+				}
+			}
+			double[] c = model.mountConstants(throat, exit);
+			mountKeys.add(mount);
+			mountConstants.add(c);
+			return c;
+		}
+	}
+
+	/**
+	 * PATCH (round 2 row 25, C25): NASA SP-8039 (1971), "Solid Rocket Motor Performance
+	 * Analysis and Prediction", for the tail-off fade of the pressure-thrust term. Ideal
+	 * thrust coefficient eq. (22); separation onset eq. (32), Kalt and Badal,
+	 * P_i/P_a = (2/3)(P_a/P_c)^0.2, read in the PHYSICAL sense (separated when the full-flow
+	 * exit pressure P_e falls below P_i; the inequality printed under eq. (32) reads
+	 * inverted); separated-flow thrust coefficient eqs. (66), (66a), (66b) and (67), p. 70
+	 * (PDF 78), transcribed as in the round's reader script calc-k480.mjs:cfTotal (both read
+	 * twice from the rendered page). gamma and eta_F are fixed by the switch value.
+	 * <p>
+	 * Per motor copy: eps = (d_e/d_t)^2, A_t = pi d_t^2 / 4, F = the copy's curve thrust.
+	 * <ol>
+	 * <li><b>Stand inversion</b> at the stand reference P_ref = 101,325 Pa (the term's own
+	 * reference): the closed full-flow form P_c = (F/(eta A_t) + eps P_ref) / C_F,vac first;
+	 * only if eq. (32) says that P_c is separated at the stand, a 64-step bisection of
+	 * eta P_c A_t C_F,total(P_c/P_ref) = F (monotone in P_c over all 293 shipped nozzles).</li>
+	 * <li><b>Exact fall-through:</b> neither stand nor flight separated returns 1.0 with no
+	 * further arithmetic, so the main burn is bit-identical to the shipped term.</li>
+	 * <li><b>Fraction:</b> f = P_c [C_F,total(P_c/P_h) - C_F,total(P_c/P_ref)] / (eps (P_ref - P_h)),
+	 * clamped to [0, 1]. Within 1 Pa of P_ref (a sea-level pad at ignition, where the term
+	 * itself is ~0) P_h is taken as P_ref - 1 Pa so the relief's fade stays finite.</li>
+	 * <li><b>Closing rule (Eric, Tier 0 row 199 "option a", 15 Dec 2026).</b> Below the choke
+	 * point, P_c &lt;= P_star = ((gamma+1)/2)^(gamma/(gamma-1)) max(P_ref, P_h) (1.771 P_ref at
+	 * gamma 1.2), the nozzle is not choked on the stand: the throat is subsonic, the jet
+	 * leaves at ambient pressure, eqs. (32)-(67) (correlations of separated SUPERSONIC flow)
+	 * describe nothing, and the stand inversion has no meaning. Stand and flight thrust are
+	 * then both momentum flux of a subsonic jet and vanish with the flow, so the
+	 * flight-minus-stand increment is of the order of the thrust itself. The rule takes that
+	 * leading order: below the choke thrust F_star = eta P_star A_t C_F,total(P_star / P_ref) the increment
+	 * keeps the ratio to the curve thrust it had at F_star, f(F) = f(F_star) F / F_star. f is continuous
+	 * at F_star and exactly 0 at F = 0, at burnout and at ignition. F_star is fixed by gamma, the
+	 * throat, eps, eta_F and P_ref; nothing is fitted. SP-8039 alone leaves f ~ 0.2 at the
+	 * end of a K480W curve (P_c/P_a ~ 2.5, still choked), and a bare f = 0 floor at the choke
+	 * would leave a step of that size.</li>
+	 * <li><b>eps &lt;= 1 + 1e-9</b> (no diverging section: AeroTech G69N): f = 1.</li>
+	 * <li><b>CUT</b> (the bracket): f = 0 below F_star or whenever the flight is separated at the
+	 * inverted P_c, else 1.</li>
+	 * </ol>
+	 * Mach from area ratio: Newton with a fixed 40 iterations from the large-Mach asymptote
+	 * (eps is increasing and convex for M &gt; 1, so the iterates fall monotonically onto the
+	 * root). Only Math.pow and Math.sqrt; no allocation per evaluation. Below P_c/P_a = 10 the
+	 * correlation is extrapolated beyond SP-8039's plotted range (Fig. 14); the primary source
+	 * (Kalt and Badal 1965, SP-8039 ref. 96) is not in the library, and hobby-nozzle validity
+	 * is unmeasured.
+	 */
+	public static final class NozzleTailoff {
+		/** The stand reference; equal to RK4SimulationStepper.PRESSURE_THRUST_REFERENCE_PRESSURE. */
+		public static final double P_REF = 101325.0;
+		public static final int FULL = 0;
+		public static final int FLIGHT_SEPARATED = 1;
+		public static final int STAND_SEPARATED = 2;
+		public static final int CLOSING = 3;
+		public static final int EPS_AT_MOST_ONE = 4;
+		static final int THROAT = 0;
+		static final int EXIT = 1;
+		static final int EPS = 2;
+		static final int AT = 3;
+		static final int Q = 4;
+		static final int CFVAC = 5;
+		private static final int NEWTON_STEPS = 40;
+		private static final int BISECTIONS = 64;
+
+		private final double eta;
+		private final boolean cut;
+		private final double b;
+		private final double a;
+		private final double k;
+		private final double gm1g;
+		private final double pressureExponent;
+		private final double momentumScale;
+		private final double throatPressureRatio;
+		private final double chokeRatio;
+
+		/** Why the last {@link #fade} returned what it did: FULL ... EPS_AT_MOST_ONE. */
+		public int lastReason;
+		/** Whether the last {@link #fade} clamped f into [0, 1] (or replaced a non-finite f). */
+		public boolean lastClamped;
+		/** The last stand-inverted chamber pressure (Pa); NaN in the closing ramp and for eps &lt;= 1. */
+		public double lastChamberPressure = Double.NaN;
+
+		public NozzleTailoff(double gamma, double eta, boolean cut) {
+			this.eta = eta;
+			this.cut = cut;
+			this.b = (gamma - 1.0) / 2.0;
+			this.a = 2.0 / (gamma + 1.0);
+			this.k = (gamma + 1.0) / (2.0 * (gamma - 1.0));
+			this.gm1g = (gamma - 1.0) / gamma;
+			this.pressureExponent = -gamma / (gamma - 1.0);
+			this.momentumScale = Math.sqrt((2.0 * gamma * gamma / (gamma - 1.0))
+					* Math.pow(a, (gamma + 1.0) / (gamma - 1.0)));
+			this.throatPressureRatio = Math.pow(1.0 + b, pressureExponent);
+			this.chokeRatio = Math.pow((gamma + 1.0) / 2.0, gamma / (gamma - 1.0));
+		}
+
+		/** ((gamma+1)/2)^(gamma/(gamma-1)): 1.771 at gamma 1.2. */
+		public double chokeRatio() {
+			return chokeRatio;
+		}
+
+		private double areaRatio(double mach) {
+			return (1.0 / mach) * Math.pow(a * (1.0 + b * mach * mach), k);
+		}
+
+		/** Supersonic Mach for an area ratio eps &gt; 1 (fixed-count Newton). */
+		public double machFromAreaRatio(double eps) {
+			double mach = Math.pow(eps / Math.pow(a * b, k), 1.0 / (2.0 * k - 1.0));
+			for (int i = 0; i < NEWTON_STEPS; i++) {
+				double e = areaRatio(mach);
+				double slope = e * (-1.0 / mach + 2.0 * k * b * mach / (1.0 + b * mach * mach));
+				if (!(slope > 0.0)) {
+					break;
+				}
+				mach -= (e - eps) / slope;
+			}
+			return mach;
+		}
+
+		private double momentum(double q) {
+			return momentumScale * Math.sqrt(1.0 - Math.pow(q, gm1g));
+		}
+
+		/** {throat, exit, eps, A_t, P_e/P_c at full flow, C_F,vac}. */
+		public double[] mountConstants(double throat, double exit) {
+			double ratio = exit / throat;
+			double eps = ratio * ratio;
+			double[] c = new double[6];
+			c[THROAT] = throat;
+			c[EXIT] = exit;
+			c[EPS] = eps;
+			c[AT] = Math.PI * MathUtil.pow2(throat / 2.0);
+			if (eps > 1.0 + 1e-9) {
+				double mach = machFromAreaRatio(eps);
+				double q = Math.pow(1.0 + b * mach * mach, pressureExponent);
+				c[Q] = q;
+				c[CFVAC] = momentum(q) + q * eps;
+			} else {
+				c[Q] = Double.NaN;
+				c[CFVAC] = Double.NaN;
+			}
+			return c;
+		}
+
+		/** Eq. (32), physical sense: separated when the full-flow exit pressure is below P_i. */
+		public boolean separated(double[] c, double chamberToAmbient) {
+			return c[Q] * chamberToAmbient < (2.0 / 3.0) * Math.pow(1.0 / chamberToAmbient, 0.2);
+		}
+
+		/** Onset P_e/P_a, where eq. (32) and full flow meet: q (2/(3q))^(1/1.2). */
+		public double onsetExitToAmbient(double[] c) {
+			return c[Q] * Math.pow(2.0 / (3.0 * c[Q]), 1.0 / 1.2);
+		}
+
+		/** Eq. (22) at full flow, or eqs. (66)-(67) when separated; x = P_c / P_a. */
+		public double thrustCoefficient(double[] c, double x) {
+			double piOverPa = (2.0 / 3.0) * Math.pow(1.0 / x, 0.2);
+			double eps = c[EPS];
+			if (!(c[Q] * x < piOverPa)) {
+				return c[CFVAC] - eps / x;
+			}
+			double qi = piOverPa / x;
+			double ei;
+			double upstream;
+			if (qi >= throatPressureRatio) {
+				// Separation cannot sit upstream of the throat (reachable only below P_c/P_a 1.15,
+				// under the closing point).
+				ei = 1.0;
+				upstream = momentum(throatPressureRatio) + throatPressureRatio;
+			} else {
+				double mi = Math.sqrt((Math.pow(qi, -gm1g) - 1.0) * 2.0 / (2.0 * b));
+				ei = areaRatio(mi);
+				upstream = momentum(qi) + qi * ei;
+			}
+			double d = ei <= eps / 1.604 + 0.377 ? (ei - 1.0) / 2.4 : (eps - ei) / 1.45;
+			double e95 = ei + d;
+			return upstream + 0.55 * ((piOverPa + 0.95) / x) * d + 0.975 * (1.0 / x) * (eps - e95) - eps / x;
+		}
+
+		private double standThrust(double[] c, double chamber) {
+			return eta * chamber * c[AT] * thrustCoefficient(c, chamber / P_REF);
+		}
+
+		/** f at a known chamber pressure (no clamp). */
+		public double fraction(double[] c, double chamber, double ambient) {
+			double flight = ambient;
+			double deficit = P_REF - ambient;
+			if (Math.abs(deficit) < 1.0) {
+				flight = P_REF - 1.0;
+				deficit = 1.0;
+			}
+			if (!separated(c, chamber / P_REF) && !separated(c, chamber / flight)) {
+				return 1.0;
+			}
+			return chamber * (thrustCoefficient(c, chamber / flight) - thrustCoefficient(c, chamber / P_REF))
+					/ (c[EPS] * deficit);
+		}
+
+		private double clamp(double f) {
+			if (f >= 0.0 && f <= 1.0) {
+				return f;
+			}
+			lastClamped = true;
+			if (f > 1.0) return 1.0;
+			if (f < 0.0) return 0.0;
+			return 1.0;
+		}
+
+		/**
+		 * The fade f in [0, 1] for one motor copy.
+		 *
+		 * @param c       {@link #mountConstants}
+		 * @param thrust  the copy's curve (stand) thrust, N, &gt; 0
+		 * @param ambient the flight ambient pressure, Pa
+		 */
+		public double fade(double[] c, double thrust, double ambient) {
+			lastClamped = false;
+			lastChamberPressure = Double.NaN;
+			if (!(c[EPS] > 1.0 + 1e-9)) {
+				lastReason = EPS_AT_MOST_ONE;
+				return 1.0;
+			}
+			if (!(ambient > 0.0) || !(thrust > 0.0)) {
+				lastReason = FULL;
+				return 1.0;
+			}
+			double full = (thrust / (eta * c[AT]) + c[EPS] * P_REF) / c[CFVAC];
+			double chokePressure = chokeRatio * Math.max(P_REF, ambient);
+			if (full > chokePressure && !separated(c, full / P_REF)) {
+				lastChamberPressure = full;
+				if (!separated(c, full / ambient)) {
+					lastReason = FULL;
+					return 1.0;
+				}
+				lastReason = FLIGHT_SEPARATED;
+				return cut ? 0.0 : clamp(fraction(c, full, ambient));
+			}
+			double chokeThrust = standThrust(c, chokePressure);
+			if (thrust <= chokeThrust) {
+				lastReason = CLOSING;
+				if (cut) {
+					return 0.0;
+				}
+				return clamp(fraction(c, chokePressure, ambient)) * (thrust / chokeThrust);
+			}
+			double lo = chokePressure;
+			double hi = Math.max(full, chokePressure);
+			for (int i = 0; i < 60 && standThrust(c, hi) < thrust; i++) {
+				hi *= 2.0;
+			}
+			for (int i = 0; i < BISECTIONS; i++) {
+				double mid = 0.5 * (lo + hi);
+				if (standThrust(c, mid) < thrust) {
+					lo = mid;
+				} else {
+					hi = mid;
+				}
+			}
+			double chamber = 0.5 * (lo + hi);
+			lastChamberPressure = chamber;
+			lastReason = STAND_SEPARATED;
+			if (cut) {
+				return separated(c, chamber / ambient) ? 0.0 : 1.0;
+			}
+			return clamp(fraction(c, chamber, ambient));
+		}
 	}
 
 	/**

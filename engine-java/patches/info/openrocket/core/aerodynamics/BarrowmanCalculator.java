@@ -232,6 +232,55 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		}
 	}
 
+	/**
+	 * PATCH (round 2 row 25, C25, research switch; see engine-java/patches/LEDGER.md):
+	 * the NASA SP-8039 tail-off fade of the nozzle terms (pressure thrust and base relief).
+	 * OFF (the default) is the shipped binary gate, bit-identical. SP8039 is the candidate
+	 * at gamma 1.20 and eta_F 0.96; the _G118/_G125/_E092/_E098 values are its gamma and
+	 * eta_F sensitivity arms; CUT is the sourced-onset hard cut (the bracket, not a
+	 * candidate). Read by AbstractSimulationStepper.applyThrustState from the outer
+	 * calculator; Classic never takes it (the same model gate as both nozzle terms).
+	 */
+	public enum PressureThrustTailoff {
+		OFF(0, 0), SP8039(1.20, 0.96), SP8039_G118(1.18, 0.96), SP8039_G125(1.25, 0.96),
+		SP8039_E092(1.20, 0.92), SP8039_E098(1.20, 0.98), CUT(1.20, 0.96);
+
+		public final double gamma;
+		public final double eta;
+
+		PressureThrustTailoff(double gamma, double eta) {
+			this.gamma = gamma;
+			this.eta = eta;
+		}
+
+		public boolean isCut() {
+			return this == CUT;
+		}
+	}
+
+	private PressureThrustTailoff pressureThrustTailoff = PressureThrustTailoff.OFF;
+
+	public void setPressureThrustTailoff(PressureThrustTailoff tailoff) {
+		pressureThrustTailoff = tailoff == null ? PressureThrustTailoff.OFF : tailoff;
+	}
+
+	public PressureThrustTailoff getPressureThrustTailoff() {
+		return pressureThrustTailoff;
+	}
+
+	// C25: per-flight scratch for AbstractSimulationStepper.applyThrustState (the SP-8039 model
+	// for the current switch value and its per-mount constants). Never copied by newInstance:
+	// a clone starts empty and rebuilds it, so no state crosses flights.
+	private Object pressureThrustTailoffState;
+
+	public Object getPressureThrustTailoffState() {
+		return pressureThrustTailoffState;
+	}
+
+	public void setPressureThrustTailoffState(Object state) {
+		pressureThrustTailoffState = state;
+	}
+
 	public BoatTailCandidate getBoatTailCandidate() {
 		return boatTailCandidate;
 	}
@@ -419,6 +468,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			copy.setBodyBaseCandidate(kbf.bodyBaseCandidate);
 			copy.setPitchDampingCandidate(kbf.getPitchDampingCandidate());
 			copy.setBoatTailCandidate(getBoatTailCandidate());
+			copy.setPressureThrustTailoff(getPressureThrustTailoff());
 			return copy;
 		}
 
@@ -609,6 +659,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		c.bodyBaseCandidate = this.bodyBaseCandidate;
 		c.pitchDampingCandidate = this.pitchDampingCandidate;
 		c.boatTailCandidate = this.boatTailCandidate;
+		c.pressureThrustTailoff = this.pressureThrustTailoff;
 		return c;
 	}
 
@@ -1795,8 +1846,13 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 					double exposedArea = area;
 					if (podCredits == null) podCredits = new HashMap<>();
 					if (!podCredits.containsKey(stage)) {
+						// C25: the tail-off fade scales the credited area with the burning share;
+						// exactly 1.0 (no arithmetic) with the switch off.
+						double podShare = conditions.getStageBurningShare(stage.getStageNumber());
+						double podFade = conditions.getStageNozzleFade(stage.getStageNumber());
+						if (podFade != 1.0) podShare *= podFade;
 						podCredits.put(stage, podsOnlyNozzleCredits(configuration, stage, imap,
-								conditions.getStageBurningShare(stage.getStageNumber()), inlinePodBaseIndex));
+								podShare, inlinePodBaseIndex));
 					}
 					Map<SymmetricComponent, Double> credits = podCredits.get(stage);
 					if (credits != null) {
@@ -1804,6 +1860,8 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 					} else if (isStageAftBase(s, stage, inlinePodBaseIndex)) {
 						double nozzleArea = Math.PI * pow2(nozzleDia / 2.0);
 						double share = conditions.getStageBurningShare(stage.getStageNumber());
+						double fade = conditions.getStageNozzleFade(stage.getStageNumber());
+						if (fade != 1.0) share *= fade;
 						if (share != 1.0) nozzleArea *= share;
 						area = Math.max(0.0, area - nozzleArea);
 					}

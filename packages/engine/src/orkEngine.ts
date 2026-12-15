@@ -130,7 +130,21 @@ export interface NozzleTermOptions {
   pressureThrustEnabled?: boolean;
   /** Research override for power-on base relief. Defaults to the rocket's enabled setting. */
   nozzleBaseReliefEnabled?: boolean;
+  /**
+   * Round 2 row 25 (C25) research switch: the NASA SP-8039 tail-off fade of BOTH nozzle terms
+   * (pressure thrust and base relief), reaching zero with the curve thrust. Default 'off', the
+   * shipped term. It acts only on motors the flight copy gives a published throat (automatic
+   * catalogue exits); typed and imported exits keep the shipped term. Classic ignores it.
+   */
+  pressureThrustTailoff?: PressureThrustTailoff;
 }
+
+/**
+ * Round 2 row 25 (C25): 'off' (default) | 'sp8039' (gamma 1.20, eta_F 0.96) | its gamma and eta_F
+ * sensitivity arms | 'cut' (f = 0 once the flight is separated: the bracket, not a candidate).
+ */
+export type PressureThrustTailoff = 'off' | 'sp8039' | 'sp8039-g118' | 'sp8039-g125'
+  | 'sp8039-e092' | 'sp8039-e098' | 'cut';
 
 /**
  * Body-base drag law for exposed aft-facing body bases in non-Classic models (Round 2 row 17).
@@ -432,11 +446,24 @@ export interface NozzleImpulses {
   curveImpulseNs: number;
 }
 
+/** C25 diagnostics: counts per stage or motor evaluation (several per RK4 step). */
+export interface PressureThrustTailoffCounts {
+  stageEvaluations: number;
+  faded: number;
+  clampHits: number;
+  closingRamp: number;
+  missingThroatStages: number;
+  epsAtMostOne: number;
+  flightSeparatedOnly: number;
+}
+
 export interface FlightSummary {
   /** An enabled nozzle term was evaluated during an accepted powered RK4 step. */
   nozzleTermsEvaluated?: boolean;
   /** Integrated on the actual flight. Optional for older and synthetic results. */
   nozzleImpulses?: NozzleImpulses;
+  /** Present only when the C25 research switch counted anything. */
+  pressureThrustTailoff?: PressureThrustTailoffCounts;
   maxAltitude: number;
   maxVelocity: number;
   maxAcceleration: number;
@@ -980,6 +1007,11 @@ export class OrkRocket {
     ork.setBoatTailCandidate(this.handle, candidate);
   }
 
+  /** Select the row 25 (C25) tail-off research switch. Defaults to 'off', the shipped term. */
+  setPressureThrustTailoff(tailoff: PressureThrustTailoff): void {
+    ork.setPressureThrustTailoff(this.handle, tailoff);
+  }
+
   /** Independently enable power-on nozzle base relief in non-Classic models. Enabled by default. */
   setNozzleBaseReliefEnabled(enabled: boolean): void {
     ork.setNozzleBaseReliefEnabled(this.handle, enabled);
@@ -1140,6 +1172,7 @@ export class OrkRocket {
       bodyBaseCandidate: options.bodyBaseCandidate,
       pitchDampingCandidate: options.pitchDampingCandidate,
       boatTailCandidate: options.boatTailCandidate,
+      pressureThrustTailoff: options.pressureThrustTailoff,
     }));
     const parsed = JSON.parse(raw) as FlightResult & { error?: string };
     if (parsed.error) {
@@ -1156,6 +1189,26 @@ export class OrkRocket {
  * was built next under the same number — which is what it did until the
  * 2026-09-22 audit, when the kernel restarted its numbering at 1 on every reset.
  */
+/** C25 equation probe: the kernel's SP-8039 arithmetic for one motor copy (no flight). */
+export interface PressureThrustTailoffProbe {
+  eps: number;
+  /** Full-flow P_e/P_a at the eq. (32) onset; null when eps <= 1. */
+  onsetExitToAmbient: number | null;
+  chokeRatio: number;
+  fade: number;
+  /** 0 full flow, 1 flight separated only, 2 stand separated, 3 closing ramp, 4 eps <= 1. */
+  reason: number;
+  clamped: boolean;
+  chamberPressure: number | null;
+}
+
+/** Research/test only: f for one motor copy at a stand thrust (N) and an ambient pressure (Pa). */
+export function probePressureThrustTailoff(tailoff: Exclude<PressureThrustTailoff, 'off'>,
+  throatDiameterM: number, exitDiameterM: number, copyThrustN: number, ambientPa: number): PressureThrustTailoffProbe {
+  return JSON.parse(ork.probePressureThrustTailoff(tailoff, throatDiameterM, exitDiameterM, copyThrustN,
+    ambientPa)) as PressureThrustTailoffProbe;
+}
+
 export function resetEngine(): void {
   ork.reset();
 }

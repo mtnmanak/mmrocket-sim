@@ -135,6 +135,53 @@
   The research switch's first build (default off) was byte-identical to the pre-C17
   kernel: goldenJvm `dd739ebb` both, and switch-absent scorecards byte-identical.
 
+## Round 2 row 25 and Tier 0 row 199: pressure-thrust tail-off research switch (C25)
+
+- **Why.** Finding D4 and row 25 (decision 11): the pressure-thrust term A_e (101325 - P) assumes a nozzle flowing full,
+  and during tail-off the flow separates, so the full term overstates. Issue 2026-12-15a (burnout-step D-refute) showed
+  the visible consequence: both nozzle terms switch off in one step at burnout (34.4 N thrust and +21.6 N drag on
+  BadaBoom's K550W at Mach 2.29) and on in one step at ignition. Tier 0 row 199 (Eric, 15 Dec 2026, "option a")
+  extended row 25: the base relief fades with the same fraction, and both reach exactly zero by the end of the curve.
+- **Change.** `pressureThrustTailoff` = OFF | SP8039 | SP8039_G118 | SP8039_G125 | SP8039_E092 | SP8039_E098 | CUT on
+  `BarrowmanCalculator` (copied by both `newInstance` paths). `AbstractSimulationStepper.applyThrustState` calls
+  `applyNozzleTailoff`, which, under a non-Classic model with the switch on, computes per burning motor copy the NASA
+  SP-8039 fade f (`NozzleTailoff`: stand inversion at 101,325 Pa, eq. 32 onset in the physical sense, eqs. 66-67, exact
+  fall-through, clamp to [0, 1], eps <= 1 not faded) and the stage factor g = sum(copies d_e^2 f) / sum(copies d_e^2),
+  stored in `FlightConditions.stageNozzleFades`. `RK4SimulationStepper.calculatePressureThrust` and both relief paths in
+  `BarrowmanCalculator.calculateBaseCD` (aft base, pods-only budget) multiply the burning share by g, skipped when g is
+  exactly 1. Closing rule: below the stand choke thrust F* (P_c <= ((gamma+1)/2)^(gamma/(gamma-1)) max(P_ref, P_h)) the
+  nozzle is unchoked, the correlations do not apply and the increment is of the order of the thrust, so
+  f(F) = f(F*) F / F*: continuous at F* and exactly 0 at F = 0 (both ends of the burn). Mounts carry two bridge-only
+  flight inputs, `nozzleThroatDiameter` and `nozzleCopyExitDiameter` (`RocketComponent`, NaN default), which the app
+  sets only for automatic catalogue exits (`withFlownNozzles`, flight copy; the shared headless runner). Diagnostics:
+  `FlightDataBranch` counters, emitted as `summary.pressureThrustTailoff` only when non-zero. Bridge: per rocket
+  (`setPressureThrustTailoff`), per flight (`pressureThrustTailoff`), and `probePressureThrustTailoff` for the
+  equation tests.
+- **Scope.** Research only, default OFF, no UI, no file field, no app default. Classic ignores it. Typed and imported
+  exits carry no throat and keep the shipped step (decided: without a throat there is no chamber pressure to fade on).
+  The 101,325 Pa reference, the zero floor and the shipped term are unchanged.
+- **Who moves.** Nobody until a ruling. A ship ruling must also wire the interactive and batch flight paths
+  (`App.tsx`, `batchSweep.ts`) and rewrite the user guide's tail-off sentences (SWEEP-C25).
+- **Golden JVM and artifact.** `goldenJvm` with the switch absent: 554 lines, byte-identical to
+  v0.248 (SHA-256 `a802a70c...4a8f5` both). `difftest.mjs`: 3 of 554, the same three lines as v0.248 (flight.offaxis.split.canted
+  and the two ill-conditioned nozzle-impulse rows). Artifact `6efa5c8a...` grep: `setPressureThrustTailoff` 15,
+  `probePressureThrustTailoff` 5, `PressureThrustTailoff_SP8039` 25, `nozzleThroatDiameter` 5. The four `score.mjs`
+  scorecards byte-identical to v0.248. Mutations (swapped eq. 32 inequality; dropped fall-through; fade with the switch
+  off) fail 6, 2 and 2 engine tests.
+- **Flight ledger (Node 22, 955 runs per arm, holdouts not flown; PREREG saved before the first flight).** Off identical
+  to the v0.248 default arm on all 955 runs. sp8039 and cut: 754/754 exact-zero rows unmoved, 160/160 movers within the
+  pre-registered prediction; WM Mach 2 -2.19 % (Kbf) / -1.87 % (Supersonic, Hybrid, Auto), LEM-IV -0.14 %, HMC 0.00 to
+  -0.3 %; no clamp hit. BadaBoom (Kbf, automatic exits): Seymour -1.65 %, BALLS-25 -9.68 % (the K250W is separated on
+  the stand for 4.7 of its 10.2 s); the burnout term falls from 11-62 N to 0.5-1.9 N and the drag step from +10-22 N to
+  about 0.
+- **Equation tests (E1-E3), continuity and identities.** `packages/engine/src/pressureThrustTailoff.test.ts`; the
+  references are computed in the test from the reader's forms (calc-k480.mjs), never hard-coded. Detail: the C25 lane
+  report.
+- **Limits.** The separated-flow correlation is extrapolated below P_c/P_a = 10 (SP-8039 Fig. 14 plots no lower) and was
+  built on large conical nozzles; hobby-nozzle validity is unmeasured; the primary source (Kalt and Badal 1965) is not in
+  the library. No thrust-against-altitude anchor exists. The closing rule is a leading-order statement, not a measured
+  law. eta_F scales the stand inversion only.
+
 ## Round 2 row 12 and decision 4: pitch/yaw damping research switch
 
 *Default and scope superseded by the C12 entry above (15 Dec 2026: `ARM_LINEAR1` is the
@@ -462,7 +509,8 @@ non-Classic default). The switch's code, its variants and the evidence below sta
   and engine blocks remain single-instance thickness rings. Catalogue masses
   are per copy; new ring/bulkhead My parts use version 4, while older rows retain
   their saved totals. No Java mass formula or carved source was edited.
-- **Limits:** tail-off still credits the full geometric exit of a burning motor.
+- **Limits:** tail-off still credits the full geometric exit of a burning motor (the C25 research switch, default
+  off, fades both terms; see "Round 2 row 25 and Tier 0 row 199").
   Pods-only relief is a stage budget allocated geometrically, not one plume
   located over its own motor. The ring drawing still shows one copy; the import
   caution and guide distinguish that from the N-copy flight calculation.
@@ -1680,7 +1728,8 @@ no bridge export, no TypeScript method. The nozzle already reaches the stage
   negative.
 - **Tail-off caveat, recorded rather than modelled:** the full geometric exit area assumes a
   full-flowing nozzle; during tail-off the flow separates and `A_e·ΔP` overstates. RASAero
-  applies the full term whenever the motor burns and reproducing RASAero is the point.
+  applies the full term whenever the motor burns and reproducing RASAero is the point. Round 2 row 25 (C25) adds a
+  research switch, default off, that fades this term and the base relief together (see that entry).
 - **Consequence for the UI, which the changelog must carry:** the stored `thrust` series
   (`TYPE_THRUST_FORCE`, and `TYPE_THRUST_WEIGHT_RATIO` with it, hence thrust:weight at rod
   departure) now sits ABOVE the catalogue curve by `A_e·ΔP` in every plot.

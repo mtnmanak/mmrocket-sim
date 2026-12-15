@@ -1,6 +1,7 @@
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { numOrNull } from '../tree/nodeNum.js';
-import { applyStageNozzles, findNode, FLIGHT_NOZZLE_WEIGHT, type FlightNozzleNode } from '../tree/treeModel.js';
+import { applyStageNozzles, findNode, FLIGHT_NOZZLE_COPY_EXIT, FLIGHT_NOZZLE_THROAT, FLIGHT_NOZZLE_WEIGHT,
+  type FlightNozzleNode } from '../tree/treeModel.js';
 import { equivalentExitDiameterM, type StageMotors } from './nozzleFollow.js';
 import type { AeroState } from './designDerivation.js';
 import { nozzleLoadFailure } from './nozzleDb.js';
@@ -59,12 +60,42 @@ export function nozzleLoadCaution(
     : nozzleLoadFailure;
 }
 
-/** Resolve automatic exits on a flight copy only. Never persist this tree. */
+/**
+ * C25 (round 2 row 25): each motor copy's published throat and exit, on a flight copy only, for
+ * the SP-8039 tail-off research switch. Symbols, like the weights: never serialized.
+ */
+export function withFlownNozzleThroats<T extends RocketTree>(
+  tree: T, throats: ReadonlyMap<string, { throatM: number; exitM: number }>,
+): T {
+  if (!throats.size) return tree;
+  const walk = (nodes: ComponentNode[]): ComponentNode[] => nodes.map(n => {
+    const t = n.id ? throats.get(n.id) : undefined;
+    return { ...n,
+      ...(t ? { [FLIGHT_NOZZLE_THROAT]: t.throatM, [FLIGHT_NOZZLE_COPY_EXIT]: t.exitM } : {}),
+      ...(n.children ? { children: walk(n.children) } : {}),
+    } as FlightNozzleNode;
+  });
+  return { ...tree, components: walk(tree.components) };
+}
+
+const usableDiameter = (d: number | null | undefined): d is number =>
+  typeof d === 'number' && Number.isFinite(d) && d > 0;
+
+/**
+ * Resolve automatic exits on a flight copy only. Never persist this tree.
+ *
+ * C25: with `publishedThroatM`, every motor copy of an AUTOMATIC stage whose catalogue row
+ * publishes both a throat and an exit also carries them (the tail-off research switch reads
+ * them; off, the kernel ignores them). Typed stages never get one: a typed or imported exit
+ * has no throat, so the fade is inert there by construction.
+ */
 export function withFlownNozzles<T extends RocketTree>(
   tree: T, loadout: readonly StageMotors[], publishedExitM: PublishedExitLookup,
+  publishedThroatM?: PublishedExitLookup,
 ): { tree: T; unresolved: boolean } {
   const updates: Record<string, number> = Object.create(null) as Record<string, number>;
   const weights = new Map<string, number>();
+  const throats = new Map<string, { throatM: number; exitM: number }>();
   let unresolved = false;
   for (const stage of loadout) {
     const node = findNode(tree, stage.stageId);
@@ -87,7 +118,15 @@ export function withFlownNozzles<T extends RocketTree>(
       return { count: motor.count, exitDiameterM: diameter ?? null };
     }));
     if (exit !== null) updates[stage.stageId] = exit;
+    if (exit !== null && publishedThroatM) {
+      for (const motor of stage.motors) {
+        if (!findNode(tree, motor.mountId)) continue;
+        const copyExit = publishedExitM(motor.motorId);
+        const throat = publishedThroatM(motor.motorId);
+        if (usableDiameter(copyExit) && usableDiameter(throat)) throats.set(motor.mountId, { throatM: throat, exitM: copyExit });
+      }
+    }
   }
   const flown = Object.keys(updates).length ? applyStageNozzles(tree, updates) as T : tree;
-  return { tree: withFlownNozzleWeights(flown, weights), unresolved };
+  return { tree: withFlownNozzleThroats(withFlownNozzleWeights(flown, weights), throats), unresolved };
 }

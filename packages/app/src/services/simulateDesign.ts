@@ -32,7 +32,7 @@ import { padMassTextFor } from './unitText.js';
 import type { WeatherSnapshot } from './weatherSnapshot.js';
 import { nozzleLoadCaution, withFlownNozzles, type PublishedExitLookup } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
-import { nozzleForMountedEx, loadNozzleDb, nozzleDbFailed, publishedExitSync } from './nozzleDb.js';
+import { nozzleForMountedEx, loadNozzleDb, nozzleDbFailed, publishedExitSync, publishedThroatSync } from './nozzleDb.js';
 
 /**
  * THE LAUNCH, WITH NO REACT MOUNTED (2026-10-01; response-2026-10-01b § 3.2).
@@ -370,6 +370,11 @@ export interface SimulateDesignOptions {
   boundNumberedMountName?: BuiltLaunchInput['boundNumberedMountName'];
   /** File-owned EX snapshots on the headless path; no browser library required. */
   publishedExit?: PublishedExitLookup;
+  /**
+   * C25: the published throat per catalogue motor, for the tail-off research switch
+   * (`nozzleTerms.pressureThrustTailoff`). Default: the nozzle database; imported motors have none.
+   */
+  publishedThroat?: PublishedExitLookup;
   /** API-only dead-holder detection; unsafe with browser macrotask yields. Absent: wait indefinitely. */
   kernelDeadHolderMs?: number;
   /** Optional floor shared by the reported flight, auto-delay probes and Mach probe. */
@@ -611,12 +616,13 @@ function prepareFlight(input: DesignState, aero: AeroState, handles: HandleFacto
   const storedTree = state.tree;
   const lookup = opts.publishedExit ?? (id => id.startsWith('ex:')
     ? nozzleForMountedEx(id, Object.values(state.mountMotors))?.exitDiameterM ?? null : publishedExitSync(id));
+  const throatLookup = opts.publishedThroat ?? publishedThroatSync;
   state = { ...state, tree: withFlownNozzles(storedTree,
-    stageMotors(storedTree, deriveLaunchInputs(state, aero).assigned), lookup).tree };
+    stageMotors(storedTree, deriveLaunchInputs(state, aero).assigned), lookup, throatLookup).tree };
   let { derived, built } = buildOrThrow(state, aero, handles, opts);
   if (built.motorFailures.length) {
     const accepted = withFlownNozzles(storedTree,
-      stageMotors(storedTree, derived.assigned, refusedMountIdsOf(built.motorFailures)), lookup).tree;
+      stageMotors(storedTree, derived.assigned, refusedMountIdsOf(built.motorFailures)), lookup, throatLookup).tree;
     if (flightBuildKeyOf(accepted.components) !== flightBuildKeyOf(state.tree.components)) {
       state = { ...state, tree: accepted };
       built.rocket.release();

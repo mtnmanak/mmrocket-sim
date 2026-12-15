@@ -43,6 +43,9 @@ declare module '*orkengine.mjs' {
   export function setBodyBaseCandidate(rocket: number, candidate: string): void;
   export function setPitchDampingCandidate(rocket: number, candidate: string): void;
   export function setBoatTailCandidate(rocket: number, candidate: string): void;
+  export function setPressureThrustTailoff(rocket: number, tailoff: string): void;
+  export function probePressureThrustTailoff(tailoff: string, throatDiameter: number, exitDiameter: number,
+    copyThrust: number, ambientPressure: number): string;
   export function setHybridAero(rocket: number, enabled: boolean): void;
   export function setExperimentalSupersonicBase(rocket: number, enabled: boolean): void;
   export function setExperimentalSweepWave(rocket: number, enabled: boolean): void;

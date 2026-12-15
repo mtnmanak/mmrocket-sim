@@ -48,6 +48,12 @@ export interface NozzleEntry {
   exitSource?: string;
   /** Metres. Always finite and > 0 — entries without one are not returned. */
   exitDiameterM: number;
+  /**
+   * Metres: the published throat, present on catalogue rows that carry one (every shipped
+   * row with an exit does). Flight input only, for the round 2 row 25 (C25) tail-off
+   * research switch; never on an imported motor (its .rse throat is not read).
+   */
+  throatDiameterM?: number;
   /** AeroTech's part number for the nozzle itself, e.g. `01500-5`. */
   nozzlePartNo?: string;
   /**
@@ -111,6 +117,7 @@ interface RawMotor {
   designation: string;
   manufacturer?: string;
   exitDiameterM?: number;
+  throatDiameterM?: number;
   exitSource?: string;
   nozzlePartNo?: string;
   exitConfidence?: string;
@@ -157,6 +164,15 @@ export function publishedExitSync(motorId: string): number | null | undefined {
   return byMotorId ? byMotorId.get(motorId)?.exitDiameterM ?? null : failed ? null : undefined;
 }
 
+/**
+ * C25: the published throat (m) for a catalogue motor. undefined means pending; null means
+ * none (an imported `ex:` motor, a row without a throat, or a failed chunk).
+ */
+export function publishedThroatSync(motorId: string): number | null | undefined {
+  if (!motorId || motorId.startsWith('ex:')) return null;
+  return byMotorId ? byMotorId.get(motorId)?.throatDiameterM ?? null : failed ? null : undefined;
+}
+
 export const nozzleDbFailed = (): boolean => failed && byMotorId === null;
 export const nozzleLoadFailure = 'The automatic nozzle exit could not be loaded, so the flight used none — check Motors & Configuration.';
 
@@ -185,6 +201,8 @@ function toEntry(m: RawMotor): NozzleEntry | null {
     // hand-edited or older file names nobody rather than the wrong maker.
     manufacturer: m.manufacturer ?? 'the manufacturer',
     exitDiameterM: d,
+    ...(typeof m.throatDiameterM === 'number' && Number.isFinite(m.throatDiameterM) && m.throatDiameterM > 0
+      ? { throatDiameterM: m.throatDiameterM } : {}),
     ...(m.exitSource ? { exitSource: m.exitSource } : {}),
     ...(m.nozzlePartNo ? { nozzlePartNo: m.nozzlePartNo } : {}),
     confidence,

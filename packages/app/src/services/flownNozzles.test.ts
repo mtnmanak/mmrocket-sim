@@ -194,3 +194,44 @@ describe('flight-only nozzle exits', () => {
     expect(withFlownNozzles(tree, stageMotors(tree, [['m', motor]], ['m']), () => 0.02).tree).toBe(tree);
   });
 });
+
+describe('C25 tail-off research switch: published throats on the flight copy only', () => {
+  const two: RocketTree = { components: [{ type: 'stage', id: 's', children: [
+    { type: 'innertube', id: 'm', motorMount: true },
+    { type: 'innertube', id: 'n', motorMount: true, cluster: '3-ring' },
+  ] }] };
+  const loads: StageMotors[] = [{ ...loadout[0]!, motors: [...loadout[0]!.motors,
+    { mountId: 'n', motorId: 'ex:short', count: 3, label: 'Short' }] }];
+  const exits = (id: string) => id.startsWith('ex:') ? 0.01 : 0.02;
+  const throats = (id: string) => id.startsWith('ex:') ? null : 0.008;
+
+  it('emits each catalogue copy\'s throat and published exit on automatic stages, never in JSON or a save', () => {
+    const flown = withFlownNozzles(two, loads, exits, throats).tree;
+    const mounts = engineTree(flown).components[0]!.children!;
+    expect(mounts.map(n => [n['nozzleThroatDiameter'], n['nozzleCopyExitDiameter']]))
+      .toEqual([[0.008, 0.02], [undefined, undefined]]);
+    expect(JSON.stringify(flown)).not.toMatch(/nozzleThroatDiameter|nozzleCopyExitDiameter/);
+    expect(exportOrk({ tree: flown, name: 'Flight copy' })).not.toMatch(/nozzleThroat|nozzleCopyExit|flightNozzle/);
+    expect(engineTree(JSON.parse(JSON.stringify(flown))).components[0]!.children!
+      .map(n => n['nozzleThroatDiameter'])).toEqual([undefined, undefined]);
+  });
+
+  it('is inert without the throat lookup, on typed stages, and on a file-supplied key', () => {
+    expect(engineTree(withFlownNozzles(two, loads, exits).tree).components[0]!.children!
+      .map(n => n['nozzleThroatDiameter'])).toEqual([undefined, undefined]);
+    const typed: RocketTree = { components: [{ ...two.components[0]!, nozzleExitDiameter: 0.03 }] };
+    expect(engineTree(withFlownNozzles(typed, loads, exits, throats).tree).components[0]!.children!
+      .map(n => n['nozzleThroatDiameter'])).toEqual([undefined, undefined]);
+    const forged: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.03, children: [
+      { type: 'innertube', id: 'm', motorMount: true, nozzleThroatDiameter: 0.01, nozzleCopyExitDiameter: 0.02 },
+    ] }] };
+    expect(engineTree(forged).components[0]!.children!.map(n => [n['nozzleThroatDiameter'], n['nozzleCopyExitDiameter']]))
+      .toEqual([[undefined, undefined]]);
+  });
+
+  it('emits nothing when the automatic exit is unresolved', () => {
+    const flown = withFlownNozzles(tree, loadout, () => null, () => 0.008).tree;
+    expect(exit(flown)).toBeUndefined();
+    expect(engineTree(flown).components[0]!.children!.map(n => n['nozzleThroatDiameter'])).toEqual([undefined]);
+  });
+});
