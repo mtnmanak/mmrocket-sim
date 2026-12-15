@@ -42,6 +42,21 @@
   differs from ARM_LINEAR1 by under 0.003 pp on class means. Median coast
   damping ratio (rotary + heave) x2.2 to x2.3 with the linear term, x2.7 where
   the coast starts above Mach 2; ARM leaves it at x1.00.
+- **Correction (2026-12-14, adversarial verification; the sentences above are
+  kept as written).** The yaw clause in *Change* is wrong as stated: 24.12 clamps
+  the yaw damping magnitude against Cyaw, which is always 0, so the 24.12 yaw
+  damping moment is identically zero: out-of-plane rotation gets no rotary
+  damping. As written its sign is opposite to RK4's -x convention, so lifting
+  the clamp alone would anti-damp. The candidate switches yaw damping on with
+  the right sign. A sign flip alone is byte-identical (64 engine flights incl.
+  crosswind, 95 ledger records on 8 designs), so there is no standalone fix;
+  making yaw damping live is a behaviour change of about 0.02 % apogee that
+  belongs with decision 4 (Classic: row 163). Same code verbatim in upstream
+  24.12 (BarrowmanCalculator.java:990-1010, clamp at 1005). Also: the DREV
+  ratios in *Component score* used 340.29 m/s; `forceSamples` flies 293.15 K
+  (343.42 m/s), so every ratio rises 0.9 % (Kbf 0.50 to 0.84 above Mach 1.2,
+  Supersonic and Hybrid 0.73 to 0.99; no in/out change), and ARM's reduction is
+  9.5x on the Basic Finner but 4 to 10x across rockets, depending on the CG.
 
 ## Per-part equivalent sand roughness (PRFL-2, 2026-12-14)
 
