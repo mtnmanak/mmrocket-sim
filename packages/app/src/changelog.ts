@@ -40,6 +40,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.245",
+    "date": "2026-12-15",
+    "title": "Wind-angle reserve at launch-guide exit, surface-finish comparisons, and the right model named in the Mach notes",
+    "summary": [
+      "After a Launch, Results shows a wind-angle reserve: the angle of attack as the rocket leaves the rod or rail, the stability margin at that angle, and an estimate of the angle (and the steady crosswind) at which the margin would reach zero. It also appears in the printed launch report and as four new columns at the end of the downloaded run table.",
+      "A new option, Preferences → Flight advice → Compare surface finishes at Launch, adds the estimated apogee with the next smoother and next rougher finish to the launch report.",
+      "Flights in Rogers Kbf past Mach 0.9 were described as flown on “the classic aero model”; the notes, the report heading, the Results alert and the Drag analysis footnotes now name the model the flight used. No flight changes: apogees and every other number are as in v0.244."
+    ],
+    "items": [
+      "WIND-ANGLE RESERVE. After the main Results of a completed Launch appear, the app adds the reserve: the angle of attack at the instant the rocket crosses the end of the launch guide, the margin at that angle using the most-forward center of pressure over all roll angles, and the first angle at which the margin reaches zero, with the steady crosswind across the guide that would give that angle at the flown exit speed. It holds the loaded center of gravity and the Mach at guide exit fixed; gusts and wind along the guide change the angle. The estimate is trusted through 20°, indicative through about 28°, and beyond the model’s range above that; against Dahlquist’s hobby-scale wind-tunnel data it sits within roughly ±0.15 caliber through 20° under Classic, and the user guide says to allow 0.3 caliber when guide exit uses Rogers Kbf. It is an estimate for comparing conditions, not a safety verdict. It appears in Results, in the printed launch report (as a one-line “still being computed” note if you print before it finishes) and in the run-table downloads.",
+      "RUN TABLE. The CSV and XLSX run tables and the flight-data bundle’s run.csv add four columns after every existing one: Wind reserve exit angle (deg), Wind reserve exit margin (cal), Wind reserve zero-margin angle (deg) and Wind reserve zero-margin crosswind (in the selected wind unit; m/s in the bundle). Every existing column keeps its place. Batch runs and runs saved before this release leave the four cells blank.",
+      "SURFACE-FINISH COMPARISON. With Preferences → Flight advice → Compare surface finishes at Launch ticked, the launch report shows the estimated apogee with the next smoother and the next rougher finish. Each exterior part steps to its own neighbour in the nine-finish list; a custom roughness uses the presets just below and above its value. The comparison flights use the same motors, ejection settings, weather, stages and aerodynamic model as the main flight and run after it. The option is off by default.",
+      "MODEL NAMES. A Rogers Kbf run is stored as Classic with Kbf on, so the note “Flight reaches Mach N on the classic aero model …”, the launch-report heading, the Results alert between Mach 0.9 and 2, and the Drag analysis footnotes named Classic on Kbf flights. Each now names the model the flight or sweep used; a run saved without a model shows a note without a model name. The same places no longer call the Supersonic model “validated” or “wind-tunnel-validated”; they name it, and the user guide gives its tested results and limits. Notes stored in runs saved before this release keep their old wording until the run is flown again.",
+      "WHAT FLIES DIFFERENTLY. Nothing: no simulation code changed."
+    ]
+  },
+  {
     "version": "0.244",
     "date": "2026-12-14",
     "title": "Lower subsonic base drag in the Rogers Kbf, Supersonic, Hybrid and Auto models, from measured data",

@@ -1,5 +1,5 @@
 {
-  "version": "0.244",
-  "released": "2026-12-14",
-  "note": "Lower subsonic base drag in the Rogers Kbf, Supersonic, Hybrid and Auto models, from measured data; 101 of the 117 tester designs that fly go higher (median 1.87 %)."
+  "version": "0.245",
+  "released": "2026-12-15",
+  "note": "Wind-angle reserve at launch-guide exit in Results, print and the run table; opt-in surface-finish comparisons; Rogers Kbf flights named correctly in the Mach notes."
 }
