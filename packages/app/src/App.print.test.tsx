@@ -12,8 +12,10 @@ import { openPrintDocument } from './services/printDocument.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from './prefs/units.js';
 import type { OrkMotorRef } from './services/orkFile.js';
 import * as reportComposer from './services/designPrintReport.js';
+import * as simulation from './services/simulateDesign.js';
 import { flushSession } from './services/session.js';
 
+vi.mock('./components/FlightCharts.js', () => ({ FlightCharts: () => null }));
 vi.mock('./services/printDocument.js', async original => ({
   ...await original<typeof import('./services/printDocument.js')>(), openPrintDocument: vi.fn(),
 }));
@@ -60,6 +62,69 @@ it.each(['constructor', 'toString', '__proto__'])('renders an unloaded restored 
   expect(host.textContent).toContain('— no motor —');
 });
 afterEach(async () => { await act(async () => root.render(null)); localStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.resetAllMocks(); });
+
+it('prints the finish comparison and reserve after Launch', async () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, compareFinishes: true }));
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline (test)'); }));
+  await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
+  const button = (label: string) => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === label);
+  const waitFor = async (ready: () => boolean, description: string) => {
+    const deadline = Date.now() + 15000;
+    while (!ready()) {
+      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${description}`);
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+    }
+  };
+  await waitFor(() => button('Launch')?.disabled === false, 'Launch to be enabled');
+  await act(async () => button('Launch')!.click());
+  await waitFor(() => !!host.textContent?.includes('Whole-rocket finish comparison')
+    && host.textContent.includes('Wind-angle reserve at guide exit'), 'the finish comparison and reserve');
+  expect(host.textContent).toContain('Wind-angle reserve at guide exit');
+  const print = [...host.querySelectorAll('button')].find(b => b.textContent?.startsWith('Print design / flight report'))!;
+  await act(async () => print.click());
+  const html = vi.mocked(openPrintDocument).mock.calls[0]![0];
+  const report = new DOMParser().parseFromString(html, 'text/html').body.textContent;
+  expect(report).toMatch(/Whole-rocket finish comparison · apogee with smoother finish.*rougher finish/);
+  expect(report).toContain('Wind-angle reserve at guide exit');
+}, 60000);
+
+it('prints the reserve as pending on click and prints its value on the next click', async () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, units: { ...INITIAL_UNITS, angle: 'rad' } }));
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline (test)'); }));
+  const frame = vi.spyOn(globalThis, 'requestAnimationFrame');
+  const fly = simulation.flyBuiltDesign;
+  let paint: FrameRequestCallback | undefined;
+  vi.spyOn(simulation, 'flyBuiltDesign').mockImplementationOnce(async input => {
+    const out = await fly(input);
+    frame.mockImplementationOnce(callback => { paint = callback; return 0; });
+    return out;
+  });
+  const opened = vi.mocked(openPrintDocument);
+  const printed = (index: number) => new DOMParser().parseFromString(opened.mock.calls[index]![0], 'text/html').body;
+  const pendingLine = 'Wind-angle reserve: still being computed — print again in a moment to include it';
+  const waitFor = async (ready: () => boolean) => {
+    const deadline = Date.now() + 15000;
+    while (!ready()) {
+      if (Date.now() > deadline) throw new Error('Timed out waiting for the print test');
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+    }
+  };
+  await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
+  const launch = () => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Launch');
+  await waitFor(() => launch()?.disabled === false);
+  await act(async () => launch()!.click());
+  await waitFor(() => !!paint && host.textContent!.includes('Computing the wind-angle reserve…'));
+  const print = [...host.querySelectorAll('button')].find(b => b.textContent?.startsWith('Print design / flight report'))!;
+  await act(async () => print.click());
+  expect(opened).toHaveBeenCalledOnce();
+  expect([...printed(0).querySelectorAll('p')].filter(p => p.textContent === pendingLine)).toHaveLength(1);
+  expect(printed(0).textContent).not.toContain('Wind-angle reserve at guide exit');
+  await act(async () => { paint!(performance.now()); });
+  await waitFor(() => /Wind-angle reserve at guide exit · [\d.]+ rad angle of attack/.test(host.textContent!));
+  await act(async () => print.click());
+  expect(printed(1).textContent).toMatch(/Wind-angle reserve at guide exit · [\d.]+ rad angle of attack/);
+  expect(printed(1).textContent).not.toContain(pendingLine);
+}, 60000);
 
 it.each([false, true])('C-A6 prints the inspected row, rather than the newest row, with imperial/sun=%s', async imperial => {
   localStorage.clear();

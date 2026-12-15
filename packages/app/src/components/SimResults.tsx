@@ -24,7 +24,7 @@ import {
   isStabilityCaution, runStabilityState, WIND_BLOWS_TOWARD_DEG,
   SHARED_RECOVERY_NAME, STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type DeploymentVerdict, type SimRun,
 } from '../services/simReport.js';
-import { clearRuns, deleteRun, restoreRun, runsToCsv, runsToTable } from '../services/simStore.js';
+import { clearRuns, deleteRun, restoreRun, runsToCsv, runsToTable, type RunReportPatch } from '../services/simStore.js';
 import { formatWarning } from '../services/simWarnings.js';
 import { CSV_BOM, downloadBlob, stampedName } from '../services/fileName.js';
 import { tableToXlsx, XLSX_MIME } from '../services/xlsx.js';
@@ -33,6 +33,8 @@ import { DEFAULT_RUN_COLUMNS, RUN_SUMMARY_COLUMNS, summaryCell, summaryUnitSuffi
 import { STABILITY_CLASS, STABILITY_GLYPH, STABILITY_WORD } from './stabilityWording.js';
 import { BAROMETRIC_ALTITUDE_HELP, BAROMETRIC_ALTITUDE_LABEL } from '../services/barometricAltitude.js';
 import type { ImpulseBand } from '../services/impulseBand.js';
+import { finishComparisonText, type FinishComparison } from '../services/finishComparison.js';
+import { windReserveLimits, windReserveHelp, windReserveText, windReserveUsesKbf } from '../services/windAngleReserve.js';
 
 /**
  * Detailed launch report (the full attribute list from the owner's flight-day
@@ -216,9 +218,11 @@ function DeploymentTable({ deployments, alt, vel }: {
   );
 }
 
-export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impulseBand }: {
+export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impulseBand, finishComparison, windReservePending }: {
   run: SimRun;
   impulseBand?: ImpulseBand | 'pending' | null;
+  finishComparison?: FinishComparison;
+  windReservePending?: boolean;
   mountOrder?: readonly string[];
   hasSeries?: boolean;
   /**
@@ -292,6 +296,15 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
           {' · '}{BAROMETRIC_ALTITUDE_LABEL} <strong>{altitude(run.barometricApogeeM)}</strong>
         </p>
       )}
+      {windReservePending && <p className="comp-stats">Computing the wind-angle reserve…</p>}
+      {run.windAngleReserve && <>
+        <p className="comp-stats">{windReserveText(run.windAngleReserve, prefs.units)} {windReserveLimits(prefs.units)}</p>
+        <details className="comp-stats">
+          <summary>About the wind-angle reserve</summary>
+          <p>{windReserveHelp(windReserveUsesKbf(run))}</p>
+        </details>
+      </>}
+      {finishComparison && <p className="comp-stats">{finishComparisonText(finishComparison, alt)}</p>}
       <div role="status">{impulseBand !== undefined && <p className="comp-stats">
         Impulse band{' '}
         {impulseBand === 'pending' ? 'calculating…' : impulseBand === null ? 'unavailable' : <>
@@ -451,7 +464,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
                 value={run.burnoutMass == null ? '—' : fmtSi('mass', mass, run.burnoutMass)} quantity="mass" />
               {/* The cause, printed beside the effect: this is why the CP below
                   sits forward of the Design tab's. At zero wind they agree. */}
-              <Row label="Angle of attack at launch guide exit"
+              <Row label={run.guidedLengthM === 0 ? 'Angle of attack at unguided departure' : 'Angle of attack at first CP sample'}
                 value={run.rodExitAoa == null || !Number.isFinite(run.rodExitAoa) ? '—' : fmtSi('angle', prefs.units.angle, run.rodExitAoa, prefs.units.angle === '°' ? 1 : 3)} quantity="angle" />
               <Row label={guideExitValueLabel(run, 'cg')}
                 value={run.launchCG === null ? '—' : fmtSi('length', len, run.launchCG, 3)} quantity="length" />
@@ -574,7 +587,7 @@ export function historyMotorLabel(r: Pick<SimRun, 'manufacturer' | 'motor' | 'mo
 }
 
 export interface SimHistoryHandle {
-  stampUndo: (id: string, designFingerprint: string) => void;
+  patchUndoReport: (id: string, patch: RunReportPatch) => void;
 }
 
 export function SimHistory({
@@ -641,8 +654,8 @@ export function SimHistory({
     ? new Map(runs.map(run => [run, runStatus(run, provenance)])) : null, [open, runs, provenance]);
   const [undo, setUndo] = useState<{ run: SimRun; beforeId: string | null } | null>(null);
   useImperativeHandle(historyRef, () => ({
-    stampUndo: (id, designFingerprint) => setUndo(entry => entry?.run.id === id
-      ? { ...entry, run: { ...entry.run, designFingerprint } } : entry),
+    patchUndoReport: (id, patch) => setUndo(entry => entry?.run.id === id
+      ? { ...entry, run: { ...entry.run, ...patch } } : entry),
   }), []);
   const undoRef = useRef<HTMLButtonElement>(null);
   const historyToggle = useRef<HTMLButtonElement>(null);

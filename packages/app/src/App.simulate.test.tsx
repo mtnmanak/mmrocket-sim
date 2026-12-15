@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { act } from 'react';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest';
+import { act, StrictMode } from 'react';
 import { strFromU8, unzipSync } from 'fflate';
 import { existsSync, readFileSync } from 'node:fs';
 import { referenceDir } from '../../../scripts/reference-docs.mjs';
@@ -13,6 +13,7 @@ import { fmtSi, INITIAL_UNITS, IMPERIAL_UNITS } from './prefs/units.js';
 import { diffCatalogue, OVERLAY_KEY } from './services/catalogueOverlay.js';
 import { padMassSetKey } from './services/configSync.js';
 import { applyDesignNameFallback } from './services/designFile.js';
+import { KERNEL_HANDLES } from './services/buildDesign.js';
 import { deriveLaunchInputs, type AeroState, type DesignState } from './services/designDerivation.js';
 import { flightDesignFingerprint } from './services/designFingerprint.js';
 import { exToMotorSpec, parseEng } from './services/exMotors.js';
@@ -32,6 +33,8 @@ import { comparable, idFree } from './services/simulate.testSupport.js';
 import type { FreshSimRun } from './services/simReport.js';
 import type { MountMotor } from './model/design.js';
 import { flyBuiltDesign, simulateDesign, type SimulateDesignResult } from './services/simulateDesign.js';
+import type { FinishComparisonControl } from './services/finishComparison.js';
+import type { WindReserveRocket, WindReserveScan } from './services/windAngleReserve.js';
 import * as impulseBand from './services/impulseBand.js';
 import { withFlownNozzles } from './services/flownNozzles.js';
 import { stageMotors } from './services/nozzleFollow.js';
@@ -221,12 +224,13 @@ async function waitFor(pred: () => boolean, what: string, timeoutMs = 15000): Pr
   }
 }
 
-async function mountApp(): Promise<HTMLElement> {
+async function mountApp(strict = false): Promise<HTMLElement> {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
   mounted.push({ root, host });
-  await act(async () => { root.render(<PrefsProvider><App /></PrefsProvider>); });
+  const app = <PrefsProvider><App /></PrefsProvider>;
+  await act(async () => { root.render(strict ? <StrictMode>{app}</StrictMode> : app); });
   return host;
 }
 
@@ -702,6 +706,8 @@ async function launchInApp(host: HTMLElement, presses = 1, onShown?: (side: AppS
     await launch(host);
     await waitFor(() => runs() === n, `flight ${n} to be saved`);
     await waitFor(() => !!writtenRuns()[0]?.designFingerprint, `flight ${n} fingerprint`);
+    const launched = await vi.mocked(flyBuiltDesign).mock.results[n - 1]!.value;
+    if (launched.scanWindReserve) await waitFor(() => !!writtenRuns()[0]?.windAngleReserve, `flight ${n} reserve`);
   }
   // The button went through the shared path, once a press.
   expect(vi.mocked(flyBuiltDesign)).toHaveBeenCalledTimes(presses);
@@ -781,7 +787,9 @@ async function expectSameLaunch(app: AppSide, out: SimulateDesignResult, aero: A
   same(effective.tree, app.args.tree);
   // The flight and the run.
   const { designFingerprint, ...flightRun } = out.run;
-  expect(comparable(flightRun)).toStrictEqual(comparable(app.out.run));
+  const { windAngleReserve, ...primaryRun } = flightRun;
+  expect(comparable(app.out.scanWindReserve ? primaryRun : flightRun)).toStrictEqual(comparable(app.out.run));
+  expect(app.persistedRun.windAngleReserve).toStrictEqual(windAngleReserve);
   const expectedFingerprint = designFingerprint ?? await flightDesignFingerprint(out.state);
   expect(expectedFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
   expect(app.persistedRun.designFingerprint).toBe(expectedFingerprint);
@@ -933,7 +941,7 @@ it.each(['new design', 'launch conditions'])('clears the pending impulse band af
   fly.mockImplementationOnce(async input => {
     const out = await original(input);
     frame.mockImplementationOnce(callback => { paint = callback; return 0; });
-    return out;
+    return { ...out, scanWindReserve: undefined };
   });
   const click = async (label: string) => act(async () => {
     [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === label)!.click();
@@ -968,6 +976,428 @@ it.each(['new design', 'launch conditions'])('clears the pending impulse band af
     probe.mockRestore();
     frame.mockRestore();
   }
+}, 60000);
+
+it.each(['complete', 'model rebuild', 'new Launch', 'design change', 'unmount', 'csv', 'xlsx', 'bundle', 'delete', 'row absent', 'quota'] as const)(
+  'defers reserve diagnostics until after the first result (%s)', async outcome => {
+  prefs(CLASSIC);
+  const host = await mountApp();
+  await waitFor(starterStored, 'the starter motor to land');
+  const frame = vi.spyOn(globalThis, 'requestAnimationFrame');
+  const fly = vi.mocked(flyBuiltDesign);
+  const original = fly.getMockImplementation()!;
+  let paint: FrameRequestCallback | undefined;
+  let diagnostics: MockInstance<WindReserveRocket['aeroDiagnostics']> | undefined;
+  const scan = vi.fn<WindReserveScan>();
+  const download = vi.mocked(downloadBlob);
+  download.mockClear();
+  const save = vi.mocked(saveFile);
+  save.mockClear();
+  const click = (label: string) => act(async () => {
+    [...host.querySelectorAll('button')].find(b => b.textContent?.trim().includes(label))!.click();
+  });
+  const csvReserve = (csv: string) => csv.trimEnd().split('\n')[1]!.split(',').slice(-4);
+  const xlsxReserve = async (blob: Blob) => {
+    const sheet = strFromU8(unzipSync(new Uint8Array(await blob.arrayBuffer()))['xl/worksheets/sheet1.xml']!);
+    const xml = new DOMParser().parseFromString(sheet, 'application/xml');
+    const headers = [...xml.querySelectorAll('row[r="1"] c')].slice(-4);
+    return headers.map(header => xml.querySelector(`c[r="${header.getAttribute('r')!.replace(/1$/, '2')}"]`)?.textContent ?? '');
+  };
+  const downloadBundle = async () => {
+    await click('Download ZIP');
+    const blob = save.mock.lastCall![0] as Blob;
+    return unzipSync(new Uint8Array(await blob.arrayBuffer()));
+  };
+  let resume: FrameRequestCallback | undefined;
+  const storage = globalThis.localStorage;
+  const historyRows = () => host.querySelectorAll<HTMLTableRowElement>('[aria-label="Saved simulations"] tbody tr');
+  let renderedRow: HTMLTableRowElement | undefined;
+  fly.mockImplementationOnce(async input => {
+    diagnostics = vi.spyOn(input.built.rocket, 'aeroDiagnostics');
+    const out = await original(input);
+    frame.mockImplementationOnce(callback => { paint = callback; return 0; });
+    if (!out.scanWindReserve) return out;
+    scan.mockImplementation(out.scanWindReserve);
+    return { ...out, scanWindReserve: scan };
+  });
+  try {
+    await launch(host);
+    await waitFor(() => runs() === 1 && (!!paint || scan.mock.calls.length > 0), 'the primary flight and post-result scan scheduling');
+    expect(paint).toBeDefined();
+    const first = writtenRuns()[0]!;
+    expect(first.windAngleReserve).toBeUndefined();
+    expect(host.textContent).toContain('A barometric altimeter would read');
+    expect(host.textContent).toContain('Computing the wind-angle reserve…');
+    expect(diagnostics).not.toHaveBeenCalled();
+    if (outcome === 'csv' || outcome === 'xlsx') {
+      await click(`Run table (.${outcome})`);
+      expect(download).toHaveBeenCalledOnce();
+      const blob = download.mock.calls[0]![0];
+      expect(outcome === 'csv' ? csvReserve(await blob.text()) : await xlsxReserve(blob)).toEqual(['', '', '', '']);
+    } else if (outcome === 'bundle') {
+      await click('Export flight-data bundle');
+      expect(host.querySelector('[role="dialog"][aria-label="Export flight-data bundle"]')).toBeTruthy();
+      const files = await downloadBundle();
+      expect(JSON.parse(strFromU8(files['run.json']!))).not.toHaveProperty('windAngleReserve');
+      expect(csvReserve(strFromU8(files['run.csv']!))).toEqual(['', '', '', '']);
+    } else if (outcome === 'delete' || outcome === 'row absent') {
+      const history = [...host.querySelectorAll('.panel')].find(p => p.querySelector('h2')?.textContent?.startsWith('Saved simulations'))!;
+      await act(async () => [...history.querySelectorAll('button')].find(b => b.textContent === 'Show')!.click());
+      if (outcome === 'delete') {
+        await act(async () => history.querySelector<HTMLButtonElement>('button[title="Delete run"]')!.click());
+      } else {
+        await waitFor(() => !!writtenRuns()[0]?.designFingerprint, 'the fingerprint to save before external deletion');
+        expect(historyRows()).toHaveLength(1);
+        renderedRow = historyRows()[0]!;
+        storage.removeItem(RUNS_KEY);
+      }
+      expect(writtenRuns()).toEqual([]);
+    }
+    if (outcome === 'quota') {
+      await waitFor(() => !!writtenRuns()[0]?.designFingerprint, 'the fingerprint to save before the quota failure');
+      const write = storage.setItem.bind(storage);
+      vi.stubGlobal('localStorage', {
+        getItem: storage.getItem.bind(storage), removeItem: storage.removeItem.bind(storage),
+        setItem: (key: string, value: string) => {
+          if (key === RUNS_KEY && value.includes('"windAngleReserve"')) throw new DOMException('quota', 'QuotaExceededError');
+          write(key, value);
+        },
+      });
+    }
+    if (outcome === 'new Launch' || outcome === 'design change' || outcome === 'unmount') {
+      frame.mockImplementationOnce(callback => { resume = callback; return 0; });
+      await act(async () => { paint!(performance.now()); });
+      await waitFor(() => resume !== undefined, 'the scan to yield between samples');
+      expect(diagnostics).toHaveBeenCalledTimes(1);
+    }
+    if (outcome === 'new Launch') {
+      fly.mockImplementationOnce(async input => ({ ...await original(input), scanWindReserve: undefined }));
+      await launch(host);
+      await waitFor(() => runs() === 2, 'the superseding Launch');
+    } else if (outcome === 'model rebuild') {
+      const model = host.querySelector<HTMLSelectElement>('[aria-label="Aerodynamics model (this session)"]')!;
+      await act(async () => {
+        model.value = 'hybrid';
+        model.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(model.value).toBe('hybrid');
+    } else if (outcome === 'design change') {
+      await click('Design');
+      await click('✕ New');
+      await click('Discard & start new');
+    } else if (outcome === 'unmount') {
+      await unmountAll();
+    }
+    await act(async () => { (resume ?? paint)!(performance.now()); });
+    if (outcome !== 'new Launch' && outcome !== 'design change' && outcome !== 'unmount') {
+      await waitFor(() => host.textContent?.includes('Wind-angle reserve at guide exit') === true, 'the reserve to display');
+      expect(scan).toHaveBeenCalledExactlyOnceWith({ signal: expect.any(AbortSignal), isCurrent: expect.any(Function), yieldToUi: expect.any(Function) });
+      expect(diagnostics).toHaveBeenCalled();
+      expect(writtenRuns().map(r => r.id)).toEqual(outcome === 'delete' || outcome === 'row absent' ? [] : [first.id]);
+      expect(host.textContent).not.toContain('Computing the wind-angle reserve…');
+      if (outcome === 'quota') {
+        expect(writtenRuns()[0]?.windAngleReserve).toBeUndefined();
+        expect(host.querySelector('.runs-quota-alert')?.textContent).toContain('Run history is no longer being saved');
+        await click('Run table (.csv)');
+        expect(download).toHaveBeenCalledOnce();
+        expect(csvReserve(await download.mock.calls[0]![0].text())).toEqual(['', '', '', '']);
+        vi.stubGlobal('localStorage', storage);
+        fly.mockImplementationOnce(async input => ({ ...await original(input), scanWindReserve: undefined }));
+        await launch(host);
+        await waitFor(() => runs() === 2, 'a successful history save');
+        expect(writtenRuns().find(r => r.id === first.id)?.windAngleReserve).toBeUndefined();
+        expect(host.querySelector('.runs-quota-alert')?.textContent).not.toContain('Run history is no longer being saved');
+      } else if (outcome === 'delete') {
+        expect(host.querySelector('.runs-quota-alert')?.textContent).not.toContain('Run history is no longer being saved');
+        expect(runHistoryWriteFailure()).toBeNull();
+        await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label^="Undo: put back run"]')!.click());
+        expect(writtenRuns()[0]).toMatchObject({ id: first.id, windAngleReserve: { marginCal: expect.any(Number) } });
+      } else if (outcome === 'row absent') {
+        expect(runHistoryWriteFailure()).toBeNull();
+        expect(historyRows()).toHaveLength(1);
+        expect(historyRows()[0]).toBe(renderedRow);
+        const tableCsv = vi.spyOn(await import('./services/simStore.js'), 'runsToCsv');
+        onTestFinished(() => { tableCsv.mockRestore(); });
+        await click('Run table (.csv)');
+        expect(download).toHaveBeenCalledOnce();
+        expect(csvReserve(await download.mock.calls[0]![0].text())).toEqual(['', '', '', '']);
+        expect(tableCsv).toHaveBeenCalledOnce();
+        const [rows] = tableCsv.mock.calls[0]!;
+        expect(rows.map(row => row.id)).toEqual([first.id]);
+        expect(rows[0]).not.toHaveProperty('windAngleReserve');
+      } else {
+        expect(writtenRuns()[0]?.windAngleReserve?.marginCal).toEqual(expect.any(Number));
+        if (outcome === 'complete') {
+          expect(() => fly.mock.lastCall![0].built.rocket.staticInfo()).not.toThrow();
+        } else if (outcome === 'model rebuild') {
+          expect(() => fly.mock.lastCall![0].built.rocket.staticInfo()).toThrow(/stale engine handle/i);
+        }
+      }
+      if (outcome === 'csv' || outcome === 'xlsx') {
+        await click(`Run table (.${outcome})`);
+        expect(download).toHaveBeenCalledTimes(2);
+        const blob = download.mock.calls[1]![0];
+        const expected = runsToTable(writtenRuns(), INITIAL_UNITS).rows[0]!.slice(-4).map(String);
+        expect(outcome === 'csv' ? csvReserve(await blob.text()) : await xlsxReserve(blob)).toEqual(expected);
+      } else if (outcome === 'bundle') {
+        const pendingFiles = await downloadBundle();
+        expect(csvReserve(strFromU8(pendingFiles['run.csv']!))).toEqual(['', '', '', '']);
+        await click('Close');
+        await click('Export flight-data bundle');
+        const files = await downloadBundle();
+        expect(csvReserve(strFromU8(files['run.csv']!))).toEqual(runsToTable(writtenRuns()).rows[0]!.slice(-4).map(String));
+      }
+    } else {
+      await settle(30);
+      expect(diagnostics).toHaveBeenCalledTimes(1);
+      expect(writtenRuns().find(r => r.id === first.id)?.windAngleReserve).toBeUndefined();
+    }
+  } finally {
+    if (outcome === 'quota') vi.stubGlobal('localStorage', storage);
+    diagnostics?.mockRestore();
+    frame.mockRestore();
+  }
+}, 60000);
+
+function liveRockets(builds: MockInstance<typeof KERNEL_HANDLES.build>): number {
+  return builds.mock.results.filter(result => {
+    if (result.type !== 'return') return false;
+    try { result.value.staticInfo(); return true; } catch { return false; }
+  }).length;
+}
+
+it('returns kernel rocket handles to baseline after edits during pending reserves', async () => {
+  prefs(CLASSIC);
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!.id!;
+  findNode(tree, mount)!.name = 'Test motor mount';
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [mount]: await c6() },
+    launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, savedAt: 1, appVersion: APP_VERSION }));
+  const builds = vi.spyOn(KERNEL_HANDLES, 'build');
+  const reset = vi.spyOn(KERNEL_HANDLES, 'reset');
+  const host = await mountApp(true);
+  const frame = vi.spyOn(globalThis, 'requestAnimationFrame');
+  const fly = vi.mocked(flyBuiltDesign);
+  const original = fly.getMockImplementation()!;
+  const heldFrames: FrameRequestCallback[] = [];
+  const click = (label: string) => act(async () => {
+    [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === label)!.click();
+  });
+  const launchWithHeldReserve = async (count: number) => {
+    fly.mockImplementationOnce(async input => {
+      const out = await original(input);
+      frame.mockImplementationOnce(callback => { heldFrames.push(callback); return 0; });
+      return out;
+    });
+    await waitFor(() => [...host.querySelectorAll('button')].some(button => button.textContent?.trim() === 'Launch' && !button.disabled), 'Launch enabled');
+    await launch(host);
+    await waitFor(() => heldFrames.length === count && !!host.textContent?.includes('Computing the wind-angle reserve…'), 'the held reserve');
+  };
+  try {
+    await waitFor(() => [...host.querySelectorAll('button')].some(button => button.textContent?.trim() === 'Launch' && !button.disabled), 'editor ready');
+    const baseline = liveRockets(builds);
+    expect(baseline).toBe(1);
+    for (const [i, ignition] of [null, 'launch', 'automatic'].entries()) {
+      await launchWithHeldReserve(i + 1);
+      reset.mockClear();
+      if (ignition) {
+        await click('Motors & Configuration');
+        await act(async () => {
+          const select = host.querySelector<HTMLSelectElement>(`#ignition-${mount}`)!;
+          select.value = ignition;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+      } else {
+        await click('Design');
+        const motorMount = [...host.querySelectorAll<HTMLElement>('.tree-row')]
+          .find(row => row.querySelector('.tree-label')?.textContent === 'Test motor mount')!;
+        await act(async () => motorMount.click());
+        await click('+ Add to Body tube');
+        const railButton = [...host.querySelectorAll<HTMLButtonElement>('.add-menu-item')]
+          .find(button => button.textContent?.trim().endsWith('Rail button'))!;
+        await act(async () => railButton.click());
+      }
+      expect(reset).not.toHaveBeenCalled();
+      expect(liveRockets(builds)).toBe(baseline);
+    }
+    await launchWithHeldReserve(4);
+    const download = vi.mocked(downloadBlob);
+    download.mockClear();
+    let exportPaint: FrameRequestCallback | undefined;
+    frame.mockImplementationOnce(callback => { exportPaint = callback; return 0; });
+    await click('⬇ Flight data (.csv)');
+    expect(exportPaint).toBeDefined();
+    for (const mode of ['hybrid', 'classic', 'hybrid']) {
+      await act(async () => {
+        const model = host.querySelector<HTMLSelectElement>('[aria-label="Aerodynamics model (this session)"]')!;
+        model.value = mode;
+        model.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(liveRockets(builds)).toBe(baseline + 1);
+    }
+    await act(async () => { for (const callback of heldFrames) callback(performance.now()); });
+    await waitFor(() => writtenRuns()[3]?.id !== undefined && writtenRuns()[0]?.windAngleReserve != null, 'the final reserve');
+    expect(liveRockets(builds)).toBe(baseline + 1);
+    await act(async () => { exportPaint!(performance.now()); });
+    await waitFor(() => download.mock.calls.length === 1, 'the full flight-data download');
+    expect(liveRockets(builds)).toBe(baseline);
+  } finally {
+    frame.mockRestore();
+    builds.mockRestore();
+    reset.mockRestore();
+  }
+}, 60000);
+
+it('releases weighing handles after leaving a saved configuration during a pending reserve', async () => {
+  prefs(CLASSIC);
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!.id!;
+  const motor = await c6();
+  const mountMotors = { [mount]: { ...motor, padMassKg: weighed(tree, mount, motor),
+    padMassWeighedWith: padMassSetKey(tree, { [mount]: motor }) } };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors,
+    launch: DEFAULT_CONDITIONS, measured: { massKg: 0.1, cgM: null }, savedAt: 1, appVersion: APP_VERSION,
+    configLayers: 1, activeConfigId: 'weighed', savedConfigs: [
+      { id: 'weighed', name: 'Weighed', isDefault: true, motors: mountMotors },
+      { id: 'other', name: 'Other', isDefault: false, motors: { [mount]: motor } },
+    ],
+  }));
+  const builds = vi.spyOn(KERNEL_HANDLES, 'build');
+  const host = await mountApp(true);
+  const frame = vi.spyOn(globalThis, 'requestAnimationFrame');
+  const fly = vi.mocked(flyBuiltDesign);
+  const original = fly.getMockImplementation()!;
+  let paint: FrameRequestCallback | undefined;
+  fly.mockImplementationOnce(async input => {
+    const out = await original(input);
+    frame.mockImplementationOnce(callback => { paint = callback; return 0; });
+    return out;
+  });
+  try {
+    await waitFor(() => [...host.querySelectorAll('button')].some(button => button.textContent?.trim() === 'Launch' && !button.disabled), 'editor ready');
+    const baseline = liveRockets(builds);
+    expect(baseline).toBe(1);
+    await launch(host);
+    await waitFor(() => !!paint && !!host.textContent?.includes('Computing the wind-angle reserve…'), 'the held reserve');
+    expect(writtenRuns()[0]?.flightConfigId).toBe('weighed');
+    await act(async () => {
+      [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Motors & Configuration')!.click();
+    });
+    // Leaving this owner while its reserve is pending weighs the matching stored run.
+    const chooser = host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
+    await act(async () => {
+      chooser.value = 'other';
+      chooser.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(chooser.value).toBe('other');
+    expect(liveRockets(builds)).toBe(baseline);
+    await act(async () => { paint!(performance.now()); });
+  } finally {
+    frame.mockRestore();
+    builds.mockRestore();
+  }
+}, 60000);
+
+it.each([false, true])('passes the finish preference and shows the primary report before comparisons (%s)', async enabled => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, compareFinishes: enabled }));
+  const host = await mountApp();
+  await waitFor(starterStored, 'the starter motor to land');
+  const fly = vi.mocked(flyBuiltDesign);
+  const original = fly.getMockImplementation()!;
+  let primaryWasVisible = false;
+  const comparison = vi.fn(async () => {
+    primaryWasVisible = host.textContent?.includes('A barometric altimeter would read') === true && runs() === 1;
+    return { smoother: { apogeeM: 100 }, rougher: { apogeeM: 90 } };
+  });
+  fly.mockImplementationOnce(async input => {
+    const out = await original(input);
+    return out.compareFinishes ? { ...out, compareFinishes: comparison } : out;
+  });
+  await launch(host);
+  await waitFor(() => host.textContent?.includes('A barometric altimeter would read') === true, 'the primary report');
+  expect(fly.mock.calls[0]?.[0].compareFinishes).toBe(enabled);
+  if (enabled) await waitFor(() => host.textContent?.includes('Whole-rocket finish comparison') === true, 'the finish comparison');
+  await settle(50);
+  expect(comparison).toHaveBeenCalledTimes(enabled ? 1 : 0);
+  expect(primaryWasVisible).toBe(enabled);
+  expect(writtenRuns()).toHaveLength(1);
+  expect(writtenRuns()[0]).not.toHaveProperty('finishComparison');
+}, 60000);
+
+it('never starts a finish comparison superseded before paint', async () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, compareFinishes: true }));
+  const host = await mountApp();
+  await waitFor(starterStored, 'the starter motor to land');
+  const fly = vi.mocked(flyBuiltDesign);
+  const original = fly.getMockImplementation()!;
+  const comparison = vi.fn(async () => undefined);
+  const frame = vi.spyOn(globalThis, 'requestAnimationFrame');
+  let paint: FrameRequestCallback | undefined;
+  fly.mockImplementationOnce(async input => {
+    const out = await original(input);
+    frame.mockImplementationOnce(callback => { paint = callback; return 0; });
+    return { ...out, scanWindReserve: undefined, compareFinishes: comparison };
+  });
+  try {
+    await launch(host);
+    await waitFor(() => paint !== undefined && runs() === 1, 'the primary result and held paint');
+    fly.mockImplementationOnce(async input => ({ ...await original(input), compareFinishes: undefined }));
+    await launch(host);
+    await waitFor(() => runs() === 2, 'the superseding Launch');
+    await act(async () => { paint!(performance.now()); });
+    await settle(30);
+    expect(comparison).not.toHaveBeenCalled();
+  } finally {
+    frame.mockRestore();
+  }
+}, 60000);
+
+it.each([
+  ['design change', 'pending'], ['new Launch', 'pending'],
+  ['design change', 'shown'], ['new Launch', 'shown'],
+] as const)('drops a stale finish comparison after a %s (%s)', async (change, phase) => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, compareFinishes: true }));
+  const host = await mountApp();
+  await waitFor(starterStored, 'the starter motor to land');
+  const fly = vi.mocked(flyBuiltDesign);
+  const original = fly.getMockImplementation()!;
+  const value = { smoother: { apogeeM: 100 }, rougher: { apogeeM: 90 } };
+  let complete: ((result: typeof value) => void) | undefined;
+  const comparison = vi.fn((_control?: FinishComparisonControl) => phase === 'shown'
+    ? Promise.resolve(value) : new Promise<typeof value>(resolve => { complete = resolve; }));
+  fly.mockImplementationOnce(async input => ({ ...await original(input), compareFinishes: comparison }));
+  const click = async (label: string) => act(async () => {
+    [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === label)!.click();
+  });
+  await launch(host);
+  if (phase === 'shown') {
+    await waitFor(() => host.textContent?.includes('Whole-rocket finish comparison') === true, 'the finish comparison to show');
+  } else {
+    await waitFor(() => complete !== undefined, 'the pending finish comparison');
+  }
+  const { signal, isCurrent } = comparison.mock.calls[0]![0]!;
+  expect(signal!.aborted).toBe(false);
+  if (change === 'design change') {
+    await click('Design');
+    await click('✕ New');
+    await click('Discard & start new');
+    await click('Results');
+  } else {
+    fly.mockImplementationOnce(async input => ({ ...await original(input), compareFinishes: undefined }));
+    await launch(host);
+    await waitFor(() => runs() === 2, 'the new launch');
+  }
+  if (phase === 'pending') {
+    expect(signal!.aborted).toBe(true);
+    expect(isCurrent!()).toBe(false);
+    await act(async () => { complete!(value); });
+  }
+  const history = [...host.querySelectorAll('.panel')].find(panel => panel.querySelector('h2')?.textContent?.startsWith('Saved simulations'))!;
+  await act(async () => [...history.querySelectorAll('button')].find(b => b.textContent === 'Show')?.click());
+  const rows = host.querySelectorAll<HTMLElement>('.motor-row');
+  await act(async () => rows[rows.length - 1]!.click());
+  expect(host.textContent).toContain('A barometric altimeter would read');
+  expect(host.textContent).not.toContain('Whole-rocket finish comparison');
 }, 60000);
 
 it('reports a known missing imported exit even when the catalogue nozzle download failed', async () => {
@@ -1202,6 +1632,7 @@ it.each(['history', 'bundle', 'bundle after stamp', 'bundle preparing', 'undo', 
     await launch(host);
     await waitFor(() => digest.mock.calls.length === 1, 'digest started');
     expect(digest.mock.invocationCallOrder[0]).toBeGreaterThan(vi.mocked(flyBuiltDesign).mock.invocationCallOrder[0]!);
+    await waitFor(() => writtenRuns()[0]?.windAngleReserve !== undefined, 'saved reserve while the digest is held');
     expect(writtenRuns()).toHaveLength(quota ? 2 : 1);
     const [run] = writtenRuns();
     expect(run).not.toHaveProperty('designFingerprint');
@@ -1260,6 +1691,7 @@ it.each(['history', 'bundle', 'bundle after stamp', 'bundle preparing', 'undo', 
       await act(async () => {
         [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Run table (.csv)'))!.click();
       });
+      await waitFor(() => vi.mocked(downloadBlob).mock.calls.length === 1, 'live run CSV');
       const downloaded = vi.mocked(downloadBlob).mock.lastCall?.[0];
       expect(await downloaded?.text()).toContain(designFingerprint);
       if (quota) {

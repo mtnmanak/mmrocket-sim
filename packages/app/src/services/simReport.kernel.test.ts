@@ -45,6 +45,32 @@ const tree = (withChute: boolean): RocketTree => ({
   ],
 });
 
+it('uses the coarse effective guide crossing when the first CP sample is still in range', async () => {
+  const { OrkRocket } = await import('@online-openrocket/engine');
+  const rocket = OrkRocket.buildTree(tree(true));
+  const launch = { ...DEFAULT_CONDITIONS, launchRodLengthM: 0.8, windAverage: 11, windStdDev: 0, timeStepS: 0.20 };
+  try {
+    rocket.setMotorById('mount', C6);
+    const result = rocket.simulate(kernelSimOptions(launch));
+    const { time, aoa, cpLocation } = result.series;
+    const cpIndex = cpLocation.findIndex(Number.isFinite);
+    const crossing = rodExitFromSeries(result.series, result.effectiveLaunchRodLength!, launch.timeStepS)!;
+    const after = time.findIndex(t => t >= crossing.time);
+    const before = after - 1;
+    const fraction = (crossing.time - time[before]!) / (time[after]! - time[before]!);
+    const exitAngle = aoa[before]! + fraction * (aoa[after]! - aoa[before]!);
+    expect(aoa[cpIndex]).toBeLessThan(28 * Math.PI / 180);
+    expect(exitAngle).toBeGreaterThan(28 * Math.PI / 180);
+    const run = buildSimRun({ result, info: rocket.staticInfo(), motor: C6, launch, rocketName: 'Coarse exit',
+      execMs: 0, windReserveRocket: rocket });
+    expect(run.windAngleReserve?.exitAngleRad).toBeCloseTo(exitAngle, 9);
+    expect(run.windAngleReserve?.marginCal).toBeNull();
+    expect(run.launchStaticMarginCal).toBe(result.series.stability[cpIndex]);
+  } finally {
+    rocket.release();
+  }
+}, 30000);
+
 it.each([false, true])('uses the flown layered atmosphere on standard, warm and cold days (Kbf: %s)', async effectiveKbf => {
   const { OrkRocket } = await import('@online-openrocket/engine');
   const rocket = OrkRocket.buildTree(tree(true));
@@ -820,7 +846,7 @@ describe('winds aloft through app launch conditions', () => {
     expect(uniform.run.windLevels).toEqual(levels);
     expect(uniform.run.windLevels).not.toBe(levels);
     expect(runsToCsv([uniform.run]).split('\n')[0]!.split(',')).toContain('Winds aloft (levels)');
-    expect(runsToCsv([uniform.run]).split('\n')[0]!.trim().split(',').slice(74)).toEqual([
+    expect(runsToCsv([uniform.run]).split('\n')[0]!.trim().split(',').slice(74, -4)).toEqual([
       'Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status',
       'Wind gust setting at pad (m/s)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source',
       'Reported motor', 'First booster branch', 'All booster landings OK',

@@ -1,4 +1,4 @@
-import type { ComponentNode } from '@online-openrocket/engine';
+import type { ComponentNode, OrkRocket } from '@online-openrocket/engine';
 import type { LaunchConditions } from '../components/LaunchPanel.js';
 import type { FlightOverrides, FlightTree, MountMotor, SavedConfig } from '../model/design.js';
 import { primaryMountOf, stagesWithNozzle } from '../tree/treeModel.js';
@@ -130,10 +130,23 @@ export function flightExportInput(input: ExportFlightState, hardwareCache: Expor
         const key = stableJson({ ...buildInput, tree: { ...treeRest, physics: physicsKeyOf(resolved.tree.components) } });
         const cachedHardware = hardwareCache.get(id);
         if (cachedHardware?.key === key) return cachedHardware.delta;
-        const built = buildDesign(buildInput, { ...KERNEL_HANDLES, reset: () => {} });
-        const delta = 'error' in built ? NaN : hardwareDeltaKgOf(built);
-        hardwareCache.set(id, { key, delta });
-        return delta;
+        const temporary: OrkRocket[] = [];
+        try {
+          const built = buildDesign(buildInput, {
+            ...KERNEL_HANDLES,
+            reset: () => {},
+            build: engine => {
+              const rocket = KERNEL_HANDLES.build(engine);
+              temporary.push(rocket);
+              return rocket;
+            },
+          });
+          const delta = 'error' in built ? NaN : hardwareDeltaKgOf(built);
+          hardwareCache.set(id, { key, delta });
+          return delta;
+        } finally {
+          for (const rocket of temporary) rocket.release();
+        }
       };
       const getHardwareDeltaKg = () => {
         hardwareDelta ??= calculateHardwareDeltaKg();

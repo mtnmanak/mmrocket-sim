@@ -4,6 +4,7 @@ import { addRun, addRuns, deleteRun, loadRuns, MAX_RUNS, restoreRun, runsToCsv, 
 import { formatRunLabel, type BatchMountRecord, type SimRun } from './simReport.js';
 import { strFromU8, unzipSync } from 'fflate';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
+import { IMPERIAL_UNITS } from '../prefs/units.js';
 import { tableToXlsx } from './xlsx.js';
 
 afterEach(() => localStorage.clear());
@@ -22,6 +23,41 @@ const mounts: BatchMountRecord[] = [
 ];
 const row = (id: string, fields: Partial<SimRun> = {}) => ({ id, when: 0, motor: 'M1780NT', rocket: 'Batch',
   manufacturer: 'Test', comments: '', delayS: 5, ...fields }) as SimRun;
+
+it('appends the wind-angle reserve to CSV and XLSX and leaves legacy cells empty', () => {
+  const newer = row('new', { windAngleReserve: {
+    exitAngleRad: 5 * Math.PI / 180, marginCal: 1.23, zeroAngleRad: 15 * Math.PI / 180,
+    zeroCrosswindMs: 10, zeroStatus: 'crossing',
+  } });
+  const legacy = row('old', { rodExitAoa: 1 });
+  const batch = row('batch', { batch: true, windAngleReserve: newer.windAngleReserve });
+  const restored = addRuns([newer, legacy, batch]);
+  expect(restored.find(run => run.id === 'new')?.windAngleReserve).toEqual(newer.windAngleReserve);
+  const table = runsToTable([newer, legacy, batch], IMPERIAL_UNITS);
+  const tail = [
+    'A barometric altimeter would read (ft)', 'Wind reserve exit angle (deg)', 'Wind reserve exit margin (cal)',
+    'Wind reserve zero-margin angle (deg)', 'Wind reserve zero-margin crosswind (mph)',
+  ];
+  expect(table.headers.slice(-5)).toEqual(tail);
+  expect(table.rows.map(r => r.slice(-4))).toEqual([[5, 1.23, 15, 22.37], ['', '', '', ''], ['', '', '', '']]);
+  const csv = runsToCsv([newer, legacy, batch], IMPERIAL_UNITS).trimEnd().split(/\r?\n/);
+  expect(csv[0]?.endsWith(tail.join(','))).toBe(true);
+  expect(csv[1]).toMatch(/,5,1.23,15,22.37$/);
+  expect(csv[2]).toMatch(/,,,,,,$/);
+  expect(csv[3]).toMatch(/,,,,,,$/);
+  const sheet = strFromU8(unzipSync(tableToXlsx(table.headers, table.rows))['xl/worksheets/sheet1.xml']!);
+  const rows = sheet.match(/<row\b.*?<\/row>/g)!;
+  expect(rows[0]).toMatch(/Weather place.*Wind reserve exit angle.*Wind reserve exit margin.*Wind reserve zero-margin angle.*Wind reserve zero-margin crosswind/);
+  expect(rows[1]).toMatch(/<v>5<\/v>.*<v>1.23<\/v>.*<v>15<\/v>.*<v>22.37<\/v><\/c><\/row>$/);
+  expect(rows[2]).not.toContain('<v>1.23</v>');
+  expect(rows[3]).not.toContain('<v>1.23</v>');
+});
+
+it('drops a corrupt saved reserve before Results can render it', () => {
+  const windAngleReserve = { exitAngleRad: '5', marginCal: 1.2, zeroAngleRad: null, zeroCrosswindMs: null, zeroStatus: 'beyond' };
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([row('bad'), { ...row('bad'), windAngleReserve }]));
+  expect(loadRuns()[1]).not.toHaveProperty('windAngleReserve');
+});
 
 it('S3b-b3 exports the numeric deployment speed and qualifies an imported source', () => {
   const table = runsToTable([row('import', { importedSummary: true, velocityAtDeployment: 25 }),
@@ -170,8 +206,8 @@ it.each(['batch', 'launch', 'archived', 'one-target batch'])('S3a-1 exports dist
   }
   const identityColumns = ['Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place'];
   const barometerColumn = 'A barometric altimeter would read (m)';
-  expect(csvHeaders!.slice(87)).toEqual([...identityColumns, barometerColumn]);
-  expect(table.headers.slice(87)).toEqual(kind === 'one-target batch' ? [...identityColumns, barometerColumn] : [
+  expect(csvHeaders!.slice(87, -4)).toEqual([...identityColumns, barometerColumn]);
+  expect(table.headers.slice(87, -4)).toEqual(kind === 'one-target batch' ? [...identityColumns, barometerColumn] : [
     ...identityColumns, 'Delay by mount (s)', 'Optimal delay by mount (s)', 'Recommended delay by mount (s)', barometerColumn,
   ]);
   expect(table.rows[0]!.slice(87, 92)).toEqual(['', '', '', '', '']);
@@ -293,7 +329,7 @@ it('appends batch tail columns shared by CSV and XLSX, preserving all previous p
     'Angle of attack at max q·α (rad)', 'Angle of attack at max q·α (deg)', 'Hybrid band lower (Mach)',
     'Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status', 'Wind gust setting at pad (m/s)',
   ]);
-  expect(table.headers.slice(79)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK', 'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place', 'A barometric altimeter would read (m)']);
+  expect(table.headers.slice(79, -4)).toEqual(['Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK', 'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place', 'A barometric altimeter would read (m)']);
   expect(table.rows.map(r => r.slice(79, 81))).toEqual([['MMT 1', 'K1499N in MMT 2'], ['', ''], ['', '']]);
   expect(table.rows[0]?.[table.headers.indexOf('Motor count')]).toBe(2);
   expect(table.rows[0]?.[table.headers.indexOf('Other motors')]).toBe('K1499N');
@@ -301,7 +337,7 @@ it('appends batch tail columns shared by CSV and XLSX, preserving all previous p
   expect(table.rows[2]?.[table.headers.indexOf('Flight config')]).toBe('');
   const csv = runsToCsv([row('batch', { batch: true, batchMounts: mounts })]).split('\n');
   expect(csv[0]).toBe(table.headers.join(','));
-  expect(csv[1]?.endsWith(',MMT 1,K1499N in MMT 2,installed in complete flight,CG: unavailable; CP: unavailable; Static margin: unavailable,,,,,,,,,,')).toBe(true);
+  expect(csv[1]?.endsWith(',MMT 1,K1499N in MMT 2,installed in complete flight,CG: unavailable; CP: unavailable; Static margin: unavailable,,,,,,,,,,,,,,')).toBe(true);
 });
 
 it('Round 2 keeps duplicate mount numbering across both export columns and rejects truthy flags', () => {

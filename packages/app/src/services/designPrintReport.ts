@@ -10,6 +10,8 @@ import { finOutline } from './finTemplate.js';
 import { paperRingDimensions, paperRingOuterRadius } from './paperTemplates.js';
 import { catalogueDelayAdvice, validDelayResolution } from './autoDelaySolver.js';
 import { guideExitValueSources } from './guideExitValues.js';
+import { windReserveHelp, windReserveText, windReserveUsesKbf } from './windAngleReserve.js';
+import { finishComparisonText, type FinishComparison } from './finishComparison.js';
 import { formatWarning } from './simWarnings.js';
 import { loadoutBatch, recordedConfiguration, runConfigurationHeading } from './runConfiguration.js';
 import { dataHeader, EXPORT_VARS } from './schematicExport.js';
@@ -33,6 +35,8 @@ export interface DesignPrintInput {
   motorFailures?: readonly { mountId: string; text: string }[];
   infoFor?: (id: string) => ComponentInfo | null;
   run: SimRun | null; changedSince: readonly string[] | null;
+  finishComparison?: FinishComparison;
+  windReservePending?: boolean;
 }
 const e = (value: unknown) => escapeXml(String(value));
 const p = (s: string) => `<p>${e(s)}</p>`;
@@ -215,6 +219,11 @@ export function designPrintHtml(input: DesignPrintInput): string {
       p(`Launch CG: ${val('length', run.launchCG, 3)}; launch CP: ${val('length', run.launchCP, 3)}`),
       p(`Guide-exit value sources: ${guideExitValueSources(run)}`),
       stabilityRow,
+      ...(run.windAngleReserve ? [p(windReserveText(run.windAngleReserve, u)),
+        p(windReserveHelp(windReserveUsesKbf(run)))] : []),
+      ...(input.windReservePending && !run.windAngleReserve
+        ? [p('Wind-angle reserve: still being computed — print again in a moment to include it')] : []),
+      ...(input.finishComparison ? [p(finishComparisonText(input.finishComparison, u.altitude))] : []),
       p(`Guide exit speed: ${val('velocity', run.rodExitVelocity)}; thrust : weight: ${run.thrustToWeightAtRod ?? 'Unknown'}`),
       p(`Wind: ${val('windspeed', run.windAvg)}; density altitude: ${val('altitude', run.densityAltitudeM)}`),
       p(`Descent rate at landing: ${val('velocity', run.landingRate)}; impact ground speed: ${val('velocity', run.groundHitVelocity)}`),

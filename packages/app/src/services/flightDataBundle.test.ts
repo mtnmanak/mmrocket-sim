@@ -42,9 +42,17 @@ describe('flight-data bundle', () => {
     expect(series[0]?.split(',').at(-1)).toBe('A barometric altimeter would read (m)');
     expect(Number(series[2]?.split(',').at(-1))).toBeCloseTo(90, 7);
     const rows = strFromU8(files['run.csv']!).split('\n');
-    expect(rows[0]?.split(',').at(-1)).toBe('A barometric altimeter would read (m)');
-    expect(rows[1]?.split(',').at(-1)).toBe('90');
+    expect(rows[0]?.split(',').at(-5)).toBe('A barometric altimeter would read (m)');
+    expect(rows[1]?.split(',').at(-5)).toBe('90');
     expect(JSON.parse(strFromU8(files['run.json']!)).barometricApogeeM).toBe(90);
+  });
+
+  it('includes the reserve only in the appended run CSV columns', () => {
+    const files = unzipSync(buildFlightDataBundle({ ...input(), run: { ...run, windAngleReserve: {
+      exitAngleRad: 0, marginCal: 1.2, zeroAngleRad: Math.PI / 12, zeroCrosswindMs: 8, zeroStatus: 'crossing',
+    } } }).bytes);
+    expect(strFromU8(files['run.csv']!)).toMatch(/,0,1.2,15,8$/);
+    expect(JSON.parse(strFromU8(files['run.json']!))).not.toHaveProperty('windAngleReserve');
   });
 
   it('uses the recorded run atmosphere for the series after the design conditions change', () => {
@@ -82,10 +90,10 @@ describe('flight-data bundle', () => {
       expect(JSON.parse(strFromU8(files['run.json']!)).designFingerprint).toBe(designFingerprint);
       expect(strFromU8(files['design.ork']!)).toContain(editedDesign.name);
     }
-    expect(strFromU8(withLocation['run.csv']!)).toMatch(/,Recorded town,$/);
-    expect(strFromU8(withoutLocation['run.csv']!)).toMatch(new RegExp(designFingerprint + ',,$'));
+    expect(strFromU8(withLocation['run.csv']!)).toMatch(/,Recorded town,,,,,$/);
+    expect(strFromU8(withoutLocation['run.csv']!)).toMatch(new RegExp(designFingerprint + ',,,,,,$'));
     expect(Object.values(withoutLocation).map(file => strFromU8(file)).join('')).not.toContain('Recorded town');
-    expect(runsToCsv([selected])).toMatch(new RegExp(designFingerprint + ',,$'));
+    expect(runsToCsv([selected])).toMatch(new RegExp(designFingerprint + ',,,,,,$'));
     const table = runsToTable([selected]);
     const weatherColumn = table.headers.indexOf('Weather place');
     expect(weatherColumn).toBeGreaterThanOrEqual(0);

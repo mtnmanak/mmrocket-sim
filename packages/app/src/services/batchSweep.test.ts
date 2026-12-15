@@ -333,6 +333,7 @@ it.each([false, true])('136 mixed-only sweeps fetch specs and solve charge delay
   const candidates = [entry('a', 'Acme', 'E20', 'P'), entry('b', 'Acme', 'E22', 'P')];
   const fetchSpec = vi.fn(fetchFrom({ a: curve('E20'), b: curve('E22', 1.1) }));
   const progress = vi.fn();
+  const diagnostics = vi.spyOn(OrkRocket.prototype, 'aeroDiagnostics');
   const result = await runBatchSweep(input(tree, { candidates, splits: [split], includeSingles: false, autoDelay }),
     { signal: new AbortController().signal, onProgress: progress }, { fetchSpec, nozzleFor: nozzles({}), yieldToUi: noYield });
   expect(result.rows).toHaveLength(1);
@@ -343,6 +344,9 @@ it.each([false, true])('136 mixed-only sweeps fetch specs and solve charge delay
   expect(result.rows[0]!.optimumForPlugged).toBe(true);
   const run = result.rows[0]!.run!;
   const exported = runsToTable([run]);
+  expect(diagnostics).not.toHaveBeenCalled();
+  expect(run.windAngleReserve).toBeUndefined();
+  expect(exported.rows[0]?.slice(-4)).toEqual(['', '', '', '']);
   const [csvHeaders, csvValues] = runsToCsv([run]).split('\n').map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
   for (const [header, detail, field] of [
     ['Delay (s)', 'Delay by mount (s)', 'flownDelay'],
@@ -1336,6 +1340,7 @@ it('rail-needed sweep timing control: three fixed-delay motors, one flight each'
     launch: { ...DEFAULT_CONDITIONS, launchRodLengthM: 3 },
   });
   const flights = vi.spyOn(OrkRocket.prototype, 'simulate');
+  const diagnostics = vi.spyOn(OrkRocket.prototype, 'aeroDiagnostics');
   const start = performance.now();
   const result = await sweep(inp, {
     fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22', 1.1), c: curve('E24', 1.2) }),
@@ -1345,6 +1350,10 @@ it('rail-needed sweep timing control: three fixed-delay motors, one flight each'
   expect(result.rows).toHaveLength(3);
   expect(result.rows.every((r) => r.run && !r.error)).toBe(true);
   expect(flights).toHaveBeenCalledTimes(3);
+  expect(diagnostics).not.toHaveBeenCalled();
+  expect(result.rows.map(row => row.run?.windAngleReserve)).toEqual([undefined, undefined, undefined]);
+  expect(runsToTable(result.rows.map(row => row.run!)).rows.map(row => row.slice(-4)))
+    .toEqual(Array.from({ length: 3 }, () => ['', '', '', '']));
 }, 30000);
 
 describe('per-mount policy plumbing', () => {

@@ -33,6 +33,19 @@ const input = { tree, info, units: IMPERIAL_UNITS, radiusMode: 'diameter' as con
   stabilityUnit: 'both' as const, withMotors: true, appVersion: 'test', run, changedSince: ['the design'], };
 function doc(html: string) { return new DOMParser().parseFromString(html, 'text/html').body; }
 
+it.each([[0.79, true], [0.81, true], [1.2, false]] as const)('prints the Hybrid reserve and finish comparison at exit Mach %s',
+  (exitMach, allowance) => {
+    const body = doc(designPrintHtml({ ...input, run: { ...run, aeroModel: 'hybrid', hybridBand: [0.8, 1.2],
+      windAngleReserve: { exitAngleRad: 0, exitMach, marginCal: 1.2, zeroAngleRad: Math.PI / 12,
+        zeroCrosswindMs: 10, zeroStatus: 'crossing' } },
+    finishComparison: { smoother: { apogeeM: 304.8 }, rougher: null } }));
+    expect(body.textContent).toContain('0.0° angle of attack · 1.20 cal remaining · zero margin at 15.0°');
+    expect(body.textContent).toContain('equivalent crosswind 22.4 mph');
+    expect(body.textContent).toContain('Dahlquist');
+    expect(body.textContent?.includes('Allow 0.3 caliber under Rogers Kbf')).toBe(allowance);
+    expect(body.textContent).toMatch(/apogee with smoother finish 1,?000 ft · no rougher finish/);
+  });
+
 it('prints the frozen purchase name for the selected run', () => {
   const body = doc(designPrintHtml({ ...input, run: { ...run, motor: 'F25W', motorDisplayName: 'F25-6W', manufacturer: 'AeroTech', delayS: 6 } }));
   expect(body.textContent).toContain('Earlier design');

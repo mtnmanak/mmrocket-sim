@@ -758,6 +758,97 @@ const motor = {
   cgX: 0.035, ejectionDelay: 5,
 };
 
+it.each([0.55, 0.7])('samples all reserve inputs at the effective crossing (%s m)', guideLength => {
+  const result = fakeResult();
+  const deg = Math.PI / 180;
+  result.effectiveLaunchRodLength = guideLength;
+  result.series.altitude[0] = 0.5;
+  result.series.altitude[1] = 0.7;
+  result.series.cpLocation[0] = NaN;
+  result.series.cgLocation[0] = 0.1;
+  result.series.cgLocation[1] = 0.17;
+  result.series.aoa[0] = 36.2 * deg;
+  result.series.aoa[1] = 24.6 * deg;
+  const aeroDiagnostics = vi.fn((_mach: number, aoa = 0) => ({
+    cp: [0.5, 0, 0, 3], cpByTheta: [], worstCP: [0.22 - 0.003 * (aoa / deg), 0, 0, 3], stallMargin: 0,
+  } satisfies import('@online-openrocket/engine').AeroDiagnostics));
+  const run = buildSimRun({ result, info, motor, windReserveRocket: { aeroDiagnostics },
+    launch: { ...DEFAULT_CONDITIONS, timeStepS: 0.20 }, rocketName: 'Test', execMs: 1 });
+  const fraction = (guideLength - 0.5) / 0.2;
+  const expectedAngle = 36.2 + fraction * (24.6 - 36.2);
+  const expectedCg = 0.1 + fraction * (0.17 - 0.1);
+  const reserve = run.windAngleReserve!;
+  expect(reserve.exitAngleRad / deg).toBeCloseTo(expectedAngle, 8);
+  expect(reserve.exitMach).toBeCloseTo(0.05 * fraction, 8);
+  expect(aeroDiagnostics.mock.calls.every(([mach]) => Math.abs(mach - 0.05 * fraction) < 1e-8)).toBe(true);
+  if (expectedAngle > 28) {
+    expect(reserve.marginCal).toBeNull();
+    expect(reserve.zeroStatus).toBe('beyond');
+  } else {
+    expect(reserve.marginCal).toBeCloseTo((0.22 - 0.003 * expectedAngle - expectedCg) / info.refDiameter, 8);
+  }
+  expect(run.launchStaticMarginCal).toBe(1.3);
+});
+
+it('leaves deferred diagnostics uncalled when the reserve scan is aborted', async () => {
+  const result = fakeResult();
+  const aeroDiagnostics = vi.fn(() => ({
+    cp: [0.5, 0, 0, 3], cpByTheta: [], worstCP: [0.4, 0, 0, 3], stallMargin: 0,
+  } satisfies import('@online-openrocket/engine').AeroDiagnostics));
+  let deferred: import('./windAngleReserve.js').WindReserveScan | undefined;
+  const run = buildSimRun({ result, info, motor, windReserveRocket: { aeroDiagnostics },
+    deferWindReserve: scan => { deferred = scan; },
+    launch: DEFAULT_CONDITIONS, rocketName: 'Deferred reserve', execMs: 1 });
+  expect(run.windAngleReserve).toBeUndefined();
+  expect(deferred).toBeTypeOf('function');
+  expect(await deferred!({ signal: AbortSignal.abort(), isCurrent: () => true, yieldToUi: vi.fn() })).toBeUndefined();
+  expect(aeroDiagnostics).not.toHaveBeenCalled();
+});
+
+it('uses the crossing speed and loaded CG for a bracketed zero margin', () => {
+  const result = fakeResult();
+  const deg = Math.PI / 180;
+  result.effectiveLaunchRodLength = 1;
+  result.series.cpLocation[0] = NaN;
+  result.series.cgLocation[0] = 0.1;
+  result.series.cgLocation[1] = 0.2;
+  result.series.aoa[0] = 10 * deg;
+  result.series.aoa[1] = 20 * deg;
+  const aeroDiagnostics = vi.fn((_mach: number, aoa = 0) => ({
+    cp: [0.5, 0, 0, 3], cpByTheta: [], worstCP: [0.25 - 0.005 * (aoa / deg), 0, 0, 3], stallMargin: 0,
+  } satisfies import('@online-openrocket/engine').AeroDiagnostics));
+  const run = buildSimRun({ result, info, motor, windReserveRocket: { aeroDiagnostics },
+    launch: { ...DEFAULT_CONDITIONS, timeStepS: 0.20 }, rocketName: 'Test', execMs: 1 });
+  const reserve = run.windAngleReserve!;
+  expect(reserve.marginCal).toBeCloseTo((0.175 - 0.15) / info.refDiameter, 8);
+  expect(reserve.zeroAngleRad! / deg).toBeCloseTo(20, 1);
+  expect(Math.abs(reserve.zeroCrosswindMs! - 9.2 * Math.tan(20 * deg))).toBeLessThan(0.01);
+});
+
+it.each(['ground', 'abort', 'guide', 'separation', 'no-lift'])('qualifies missing exit evidence (%s)', reason => {
+  const result = fakeResult();
+  result.series.cpLocation[0] = NaN;
+  if (reason === 'ground') result.events = result.events.filter(e => e.type !== 'GROUND_HIT');
+  if (reason === 'abort') result.events.push({ type: 'SIM_ABORT', time: 104 });
+  if (reason === 'guide') result.events = result.events.filter(e => e.type !== 'LAUNCHROD');
+  if (reason === 'separation') result.events.push({ type: 'STAGE_SEPARATION', time: 0.12 });
+  if (reason === 'no-lift') result.series.cpLocation.fill(NaN);
+  const aeroDiagnostics = vi.fn(() => ({
+    cp: [0.5, 0, 0, 3], cpByTheta: [], worstCP: [0.4, 0, 0, 3], stallMargin: 0,
+  } satisfies import('@online-openrocket/engine').AeroDiagnostics));
+  const run = buildSimRun({ result, motor, windReserveRocket: { aeroDiagnostics },
+    info: reason === 'no-lift' ? { ...info, cna: 0, cnaWorst: 0 } : { ...info, stabilityFloorCal: 0.67 },
+    launch: DEFAULT_CONDITIONS, rocketName: 'Test', execMs: 1 });
+  expect(aeroDiagnostics).not.toHaveBeenCalled();
+  expect(run.windAngleReserve?.zeroStatus).toBe(reason === 'no-lift' ? 'does-not-apply' : undefined);
+  if (reason === 'separation') {
+    expect(run.stabilityFloorCal).toBe(1);
+    expect(run.launchStaticMarginCal).toBe(1.3);
+    expect(run.staticMarginState).toBe('ok');
+    expect(runsToTable([run]).rows[0]?.slice(-4)).toEqual(['', '', '', '']);
+  }
+});
+
 it('keeps static warning tiers in the flight report and exported comments', () => {
   const run = buildSimRun({ result: fakeResult(), info: { ...info, warningTexts: [
     '[Warning.RAIL_CHECK_INCOMPLETE] Check every button and fin before flying.',
@@ -2465,7 +2556,7 @@ describe('runsToCsv', () => {
     expect(hc[configAt + 2]).toBe('Winds aloft (levels)');
     expect(hc[configAt + 3]).toBe('Rail for 15.0 m/s (m)');
     expect(hc[configAt + 4]).toBe('Max dynamic pressure (Pa)');
-    expect(hc.slice(74)).toEqual(['Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status', 'Wind gust setting at pad (m/s)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK', 'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place', 'A barometric altimeter would read (m)']);
+    expect(hc.slice(74, -4)).toEqual(['Hybrid band upper (Mach)', 'Travel for 15.0 m/s (m)', 'Overrides', 'Status', 'Wind gust setting at pad (m/s)', 'Batch candidate mount', 'Batch other mounts', 'Motor count scope', 'Guide-exit value sources', 'Deployment velocity source', 'Reported motor', 'First booster branch', 'All booster landings OK', 'Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place', 'A barometric altimeter would read (m)']);
     expect(cells(row!).slice(76, 82)).toEqual(['not recorded', 'Unknown', '0', '', '', 'scope unknown']);
     expect(cells(row!)[hc.indexOf('Flight config')]).toBe('Club field C6');
     // A run stored before the field existed exports an empty configuration cell.
@@ -2489,8 +2580,7 @@ describe('the launch stability rows are labelled with the instant they belong to
     expect(header).toContain('CG at launch guide exit');
     expect(header).toContain('CP at launch guide exit');
     expect(header).toContain('Static margin at launch guide exit');
-    expect(header).toContain('Angle of attack at launch guide exit');
-    // The whole group speaks with one voice — these two predate the rename.
+    expect(header).toContain('Angle of attack at launch guide exit (deg)');
     expect(header).toContain('Time to launch guide exit');
     expect(header).toContain('Velocity at launch guide exit');
     // "Launch mass" IS a t=0 quantity and keeps its name.

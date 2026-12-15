@@ -20,6 +20,7 @@ import { batchLoadoutText, batchOtherMountsText, candidateDelayText, completeFli
   runMotorName, SAME_MOTOR_CONFIG_LABEL, validBatchMounts, validBatchTargetMountIds } from './batchLoadout.js';
 import { noteField, noteText } from './noteField.js';
 import { guideExitValueSources } from './guideExitValues.js';
+import { validWindAngleReserve } from './windAngleReserve.js';
 import { boundedOrkRunId } from './orkSummaryRunId.js';
 import { unreadableStoreBackupResult, hasUnreadableBackup, unreadableBackupCount, unreadableBackupKey } from './storeBackup.js';
 
@@ -129,6 +130,7 @@ export function loadRuns(): SimRun[] {
     for (const r of list) {
       reconcileRunStability(r);
       if (!Number.isFinite(r.barometricApogeeM)) delete r.barometricApogeeM;
+      if (r.importedSummary || !validWindAngleReserve(r.windAngleReserve)) delete r.windAngleReserve;
       if (Array.isArray(r.flownCurves)) r.flownCurves = r.flownCurves.filter(validFlownCurveReport);
       else delete r.flownCurves;
       if (r.unweighed !== 'airframe' && r.unweighed !== 'pad') delete r.unweighed;
@@ -443,20 +445,42 @@ export function addRun(run: SimRun): SimRun[] {
   return persist([run, ...loadRuns()], 1);
 }
 
-/** Patch optional metadata in place, preserving the history write status and every other row. */
-export function stampRunDesignFingerprint(id: string, designFingerprint: string): boolean {
+export type RunReportPatch = Partial<Pick<SimRun, 'designFingerprint' | 'windAngleReserve'>>;
+const unstoredFingerprints = new Map<string, string>();
+
+/** The optional report data already shown in this session survives a failed write. */
+export function withUnstoredFingerprint(run: SimRun): SimRun {
+  const designFingerprint = unstoredFingerprints.get(run.id);
+  return designFingerprint && !run.designFingerprint && !run.importedSummary ? { ...run, designFingerprint } : run;
+}
+
+/** Patch a late reserve in place. A missing row can be restored by Undo. */
+export function patchStoredRunReport(id: string, patch: Pick<Required<SimRun>, 'windAngleReserve'>) {
+  const outcome = writeStoredRunReport(id, patch);
+  if (outcome === 'storage refused') lastPersistFailure = 'storage';
+  return outcome;
+}
+
+function writeStoredRunReport(id: string, patch: RunReportPatch): 'written' | 'row absent' | 'storage refused' {
   try {
-    const runs: unknown = JSON.parse(localStorage.getItem(KEY) ?? 'null');
-    if (!Array.isArray(runs)) return false;
+    const runs: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]');
+    if (!Array.isArray(runs)) return 'storage refused';
     const row = (runs as unknown[]).find((run): run is Record<string, unknown> =>
-      typeof run === 'object' && run !== null && 'id' in run && run.id === id);
-    if (!row) return false;
-    row['designFingerprint'] = designFingerprint;
+      typeof run === 'object' && run !== null && 'id' in run && run.id === id && !('importedSummary' in run && run.importedSummary));
+    if (!row) return 'row absent';
+    Object.assign(row, patch);
     localStorage.setItem(KEY, JSON.stringify(runs));
-    return true;
+    return 'written';
   } catch {
-    return false;
+    return 'storage refused';
   }
+}
+
+export function stampRunDesignFingerprint(id: string, designFingerprint: string): boolean {
+  const written = writeStoredRunReport(id, { designFingerprint }) === 'written';
+  if (written) unstoredFingerprints.delete(id);
+  else unstoredFingerprints.set(id, designFingerprint);
+  return written;
 }
 
 export function addRuns(newRuns: SimRun[]): SimRun[] {
@@ -562,7 +586,10 @@ export function clearRuns(): SimRun[] {
   lastUndoEvicted = 0;
   try {
     lastPersistFailure = backUpUnreadableHistory();
-    if (!lastPersistFailure) localStorage.removeItem(KEY);
+    if (!lastPersistFailure) {
+      localStorage.removeItem(KEY);
+      unstoredFingerprints.clear();
+    }
   } catch {
     // Storage inaccessible outright (blocked site data) — not a quota case;
     // whatever is stored is still there and will be back on reload.
@@ -659,11 +686,8 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   // not been read there since audit 2026-09-22 (simReport `burnoutMass`). Same
   // position, so a spreadsheet keyed on column order is unaffected.
   [`Recovery weight (${sym('mass', 'kg')})`, (r) => cv('mass', r.burnoutMass ?? null, 4)],
-  // Named for the instant they belong to: the kernel records no CP until the
-  // guide is cleared, so these are exit values, not t=0 values. "Launch CG/CP"
-  // invited a like-for-like comparison against the Design tab's static CP,
-  // which is a different quantity (zero angle of attack, no crosswind) — the
-  // angle of attack below is printed beside them as the reason they differ.
+  // The AoA shares the first CP sample on guided flights. When the guided
+  // distance is zero it comes from the departure event.
   ['Angle of attack at launch guide exit (deg)',
     (r) => round(scaled(r.rodExitAoa, 180 / Math.PI), 2)],
   [`CG at launch guide exit (${sym('length', 'm')})`, (r) => cv('length', r.launchCG, 4)],
@@ -865,10 +889,25 @@ function flag(v: boolean | null): string {
 export function runsToCsv(runs: SimRun[], units?: UnitSelection, railThreshold: number = SAFETY.minRodExitVelocity,
   provenance: DesignMatchKey | null = null, { includeWeatherPlace = false } = {}): string {
   const cols = buildColumns(units, railThreshold, provenance, false, includeWeatherPlace);
-  cols.push(barometricRunColumn(units));
+  cols.push(...trailingRunColumns(units));
   const header = cols.map(([label]) => csvCell(label)).join(',');
   const rows = runs.map((r) => cols.map(([, f]) => csvCell(f(r))).join(','));
   return [header, ...rows].join('\n');
+}
+
+function trailingRunColumns(units?: UnitSelection): [string, (run: SimRun) => number | string][] {
+  const speedUnit = units?.windspeed ?? 'm/s';
+  const reserve = (run: SimRun) => run.batch === true ? undefined : run.windAngleReserve;
+  return [
+    barometricRunColumn(units),
+    ['Wind reserve exit angle (deg)', r => round(scaled(reserve(r)?.exitAngleRad, 180 / Math.PI), 2)],
+    ['Wind reserve exit margin (cal)', r => round(reserve(r)?.marginCal ?? null, 3)],
+    ['Wind reserve zero-margin angle (deg)', r => round(scaled(reserve(r)?.zeroAngleRad, 180 / Math.PI), 2)],
+    [`Wind reserve zero-margin crosswind (${speedUnit})`, r => {
+      const speed = reserve(r)?.zeroCrosswindMs;
+      return speed != null && Number.isFinite(speed) ? round(siToUi('windspeed', speedUnit, speed), 2) : '';
+    }],
+  ];
 }
 
 function barometricRunColumn(units?: UnitSelection): [string, (run: SimRun) => number | string] {
@@ -899,8 +938,9 @@ export function runsToTable(runs: SimRun[], units?: UnitSelection, railThreshold
       rows.forEach((row, i) => row.push(values[i]!));
     }
   }
-  const [label, value] = barometricRunColumn(units);
-  headers.push(label);
-  rows.forEach((row, i) => row.push(value(runs[i]!)));
+  for (const [label, value] of trailingRunColumns(units)) {
+    headers.push(label);
+    rows.forEach((row, i) => row.push(value(runs[i]!)));
+  }
   return { headers, rows };
 }
