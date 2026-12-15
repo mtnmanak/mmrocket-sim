@@ -1,5 +1,5 @@
 {
-  "version": "0.246",
+  "version": "0.247",
   "released": "2026-12-15",
-  "note": "Motor catalogue refreshed to 2026-12-15 (thrustcurve.org now marks 106 more reloads and motors adjustable-delay); selected chips show in Light mode; Clear filters in Batch simulate motors."
+  "note": "Pitch and yaw damping taken about the CG in the Rogers Kbf, Supersonic, Hybrid and Auto models; almost every apogee moves by less than 0.2 %."
 }
