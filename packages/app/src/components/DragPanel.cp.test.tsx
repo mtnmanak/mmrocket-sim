@@ -186,6 +186,20 @@ const cpSeries = (): (number | null)[] | null => {
   return p ? p.data[1]! : null;
 };
 const texts = () => [...host.querySelectorAll('p')].map((p) => p.textContent ?? '');
+
+it.each([
+  ['Classic Extended Barrowman', false],
+  ['Rogers Modified Barrowman (Kbf)', true],
+] as const)('describes the drag and CP limits for %s', (model, effectiveKbf) => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ rogersKbf: !effectiveKbf }));
+  const rocket = rocketOf(sweepOf(flat(0.6), flat(12)), { length: 1.2, cp: 0.6 });
+  act(() => root.render(<PrefsProvider><DragPanel rocket={rocket} effectiveKbf={effectiveKbf} open /></PrefsProvider>));
+  const footnotes = texts().map(text => text.replace(/\s+/g, ' '));
+  expect(footnotes).toContainEqual(expect.stringContaining(`Above ~Mach 1.5 these are ${model} estimates (approximate).`));
+  expect(footnotes).toContainEqual(expect.stringMatching(/^Above ~Mach 1\.5 .* for the Supersonic model\.$/));
+  expect(footnotes).toContainEqual(expect.stringMatching(/^The Barrowman models freeze body CP above Mach 1 .* for Mach-dependent body CP travel\.$/));
+});
+
 const csvOf = async (): Promise<string> => {
   const blobs: Blob[] = [];
   vi.spyOn(URL, 'createObjectURL').mockImplementation((b: Blob | MediaSource) => {

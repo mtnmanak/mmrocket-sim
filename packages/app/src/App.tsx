@@ -4761,9 +4761,10 @@ export function App() {
       handoffFocus(resultsMainRef.current, flightPlotsHeading.current);
     }
   }, [reportRun?.id, shownResult]);
-  // The Results column's classic-model Mach warning, read by its always-mounted region.
+  // The Results column's Barrowman Mach warning, read by its always-mounted region.
   const machWarning = !inspectedSummary && !!shownResult && lastRun?.aeroModel === 'classic'
     && shownResult.summary.maxMachNumber > MACH_AUTO_THRESHOLD;
+  const machWarningModel = machWarning ? aeroModelLabel(lastRun.aeroModel, lastRun.rogersKbf) : null;
   const fastBarrowmanAlert = machWarning && shownResult.summary.maxMachNumber > MACH_BARROWMAN_MARGIN_THRESHOLD;
 
   // Vitals strip: apogee of the most recent flight (fresh sim or reopened run).
@@ -6589,17 +6590,15 @@ export function App() {
               already in place is announced unreliably. sr-only while empty, so
               the column's flex gap does not space an empty region. */}
           <div role="alert" className={machWarning ? 'mach-warn-alert' : 'mach-warn-alert sr-only'}>
-          {machWarning && shownResult && (
+          {machWarningModel && shownResult && (
             <div className="file-note file-note-warn">
               ⚠ This flight reaches <strong>Mach {shownResult.summary.maxMachNumber.toFixed(2)}</strong> on
-              the {fastBarrowmanAlert ? aeroModelLabel('classic', lastRun?.rogersKbf) : 'classic aero'} model,
+              the {machWarningModel} model,
               which is approximate past ~Mach {MACH_AUTO_THRESHOLD}. {BARROWMAN_TRANSONIC_MARGIN_NOTE}{' '}
-              {fastBarrowmanAlert && `${barrowmanMach2Evidence(aeroModelLabel('classic', lastRun?.rogersKbf))} `
+              {fastBarrowmanAlert && `${barrowmanMach2Evidence(machWarningModel)} `
                 + 'A simulated flight can tumble even when the real rocket flies straight. '}
-              A wind-tunnel-validated
-              supersonic model is available. Note: a model applies to the <strong>entire
-              flight</strong>, subsonic portions included, so stability and apogee will shift when
-              it changes.{' '}
+              The Supersonic model is available. Switching to it changes the model for the <strong>entire
+              flight</strong>, including the subsonic portions, so expect stability and apogee to shift.{' '}
               <button aria-describedby={launchOverrideSummary ? 'launch-override-relaunch' : undefined} className="file-btn" style={{ marginLeft: 6 }}
                 disabled={!relaunchReady} title={relaunchUnavailable}
                 onClick={() => {

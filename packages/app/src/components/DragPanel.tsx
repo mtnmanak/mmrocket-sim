@@ -1062,7 +1062,7 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
                   The Barrowman models freeze body CP above Mach 1 — pick
                   <strong> Auto</strong> or <strong>Supersonic</strong> in the
                   <strong> Aero</strong> selector (vitals strip, or Preferences →
-                  Aerodynamics) for wind-tunnel-validated CP travel.
+                  Aerodynamics) for Mach-dependent body CP travel.
                 </p>
               )}
             </div>
@@ -1101,10 +1101,10 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
             </p>
           ) : (
             <p className="motor-db-meta" style={{ marginTop: 2 }}>
-              Above ~Mach&nbsp;1.5 these are classic Extended-Barrowman estimates
+              Above ~Mach&nbsp;1.5 these are {aeroModelLabel(aeroMode, kbfActive)} estimates
               (approximate). Pick <strong>Supersonic</strong> in the <strong>Aero</strong>
               selector (vitals strip, or Preferences&nbsp;→&nbsp;Aerodynamics) for the
-              validated supersonic model.
+              Supersonic model.
             </p>
           ))}
         </>

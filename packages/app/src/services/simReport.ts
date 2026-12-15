@@ -3039,10 +3039,11 @@ export function buildSimRun(input: {
   // Unstamped runs retain the Mach-0.9 note. The Mach-2 note names the model
   // from the run stamp and follows the transonic note on fast flights.
   if ((aeroModel ?? 'classic') === 'classic' && summary.maxMachNumber > MACH_AUTO_THRESHOLD) {
+    const model = aeroModel === undefined ? 'this aero model' : `the ${aeroModelLabel(aeroModel, rogersKbf)} model`;
     say(
-      `Flight reaches Mach ${summary.maxMachNumber.toFixed(2)} on the classic aero model, `
+      `Flight reaches Mach ${summary.maxMachNumber.toFixed(2)} on ${model}, `
       + `which is approximate past ~Mach ${MACH_AUTO_THRESHOLD}. ${BARROWMAN_TRANSONIC_MARGIN_NOTE} `
-      + 'Preferences → Aerodynamics offers a validated supersonic model — switching '
+      + 'Preferences → Aerodynamics offers the Supersonic model — switching '
       + 'changes the model for the entire flight, so expect stability and apogee to shift.');
   }
   if (aeroModel === 'classic' && summary.maxMachNumber > MACH_BARROWMAN_MARGIN_THRESHOLD) {

@@ -143,9 +143,12 @@ const delay = delayOptions(motor).find(Number.isFinite)!;
 const runs = () => JSON.parse(localStorage.getItem('online-openrocket.sim-runs.v1') ?? '[]') as unknown[];
 const session = () => JSON.parse(localStorage.getItem('online-openrocket.session.v1') ?? '{}');
 async function settle() { await act(async () => { await new Promise(r => setTimeout(r, 50)); }); }
-async function waitFor(test: () => boolean) {
-  for (let i = 0; i < 160; i++) { if (test()) return; await settle(); }
-  throw new Error('motor link did not settle');
+async function waitFor(test: () => boolean, what = 'motor link to settle') {
+  const deadline = Date.now() + 15_000;
+  while (!test()) {
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for ${what}`);
+    await settle();
+  }
 }
 async function open(suffix: string, fragment?: string) {
   const xml = fragment ?? readFileSync('src/services/__fixtures__/share-link-v0.100.txt', 'utf8').trim();
@@ -1215,8 +1218,11 @@ it.each(['event', 'delay'] as const)('round16 resetting the effective ignition %
     configs: [{ id: 'link-config', name: 'Link config', motors: {}, isDefault: true,
       ignitions: { [mountId]: ignition } }], activeConfigId: 'link-config' }));
   await open('&motor=' + motor.motorId, fragment);
-  await waitFor(() => vi.mocked(applyImportPlan).mock.calls.length === 1);
-  await waitFor(() => !!session().savedConfigs?.[0]?.ignitions);
+  await waitFor(() => held.linkFlight?.current?.committed === true, 'the imported flight to be held');
+  expect(applyImportPlan).toHaveBeenCalledOnce();
+  // Flush the real autosave after React commits each state so the comparison
+  // does not depend on when the debounce timer gets to run.
+  window.dispatchEvent(new Event('pagehide'));
   const before = session();
   expect(Object.values(before.savedConfigs[0].ignitions)).toContainEqual(ignition);
   await click('Motors & Configuration');
@@ -1224,10 +1230,12 @@ it.each(['event', 'delay'] as const)('round16 resetting the effective ignition %
     b.textContent === 'Reset to own setting' && b.parentElement?.querySelector('select[id^="ignition-"]'));
   expect(reset).toBeDefined();
   await act(async () => reset!.click());
-  await waitFor(() => Object.keys(session().savedConfigs[0].ignitions ?? {}).length === 0);
+  window.dispatchEvent(new Event('pagehide'));
+  const after = session();
   // This real UI reset changes only the configuration layer, not the raw motor or tree.
-  expect(session().tree).toEqual(before.tree);
-  expect(session().mountMotors).toEqual(before.mountMotors);
+  expect(Object.keys(after.savedConfigs[0].ignitions ?? {})).toHaveLength(0);
+  expect(after.tree).toEqual(before.tree);
+  expect(after.mountMotors).toEqual(before.mountMotors);
   held.build = false;
   const [, sinks] = vi.mocked(applyImportPlan).mock.calls[0]!;
   await act(async () => sinks.setMeasured({ massKg: 0.2, cgM: null }));

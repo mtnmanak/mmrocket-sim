@@ -291,11 +291,23 @@ describe('193(b): supersonic margin advice', () => {
 });
 
 describe('S7a-7: reports use the shared Mach threshold', () => {
-  it.each([[0.7, false], [0.8, true]])('at Mach %s warns=%s', (maxMachNumber, warns) => {
+  it.each([
+    { maxMachNumber: 0.69, aeroModel: 'classic', rogersKbf: false, model: null },
+    { maxMachNumber: 0.7, aeroModel: 'classic', rogersKbf: true, model: null },
+    { maxMachNumber: 0.8, aeroModel: 'classic', rogersKbf: false, model: `the ${AERO_NAME.eb} model` },
+    { maxMachNumber: 0.8, aeroModel: 'classic', rogersKbf: true, model: `the ${AERO_NAME.kbf} model` },
+    { maxMachNumber: 0.8, aeroModel: undefined, rogersKbf: true, model: 'this aero model' },
+  ] as const)('at Mach $maxMachNumber with aeroModel=$aeroModel and Kbf=$rogersKbf', ({ maxMachNumber, aeroModel, rogersKbf, model }) => {
     const result = fakeResult();
     result.summary.maxMachNumber = maxMachNumber;
     const run = buildSimRun({ result, info, motor, meta: { label: 'C6' },
-      launch: DEFAULT_CONDITIONS, rocketName: 'Threshold', execMs: 0, aeroModel: 'classic' });
-    expect(run.comments?.includes('approximate past ~Mach 0.7')).toBe(warns);
+      launch: DEFAULT_CONDITIONS, rocketName: 'Threshold', execMs: 0, aeroModel, rogersKbf });
+    const note = commentsOf(run).find(comment => comment.text.startsWith('Flight reaches Mach '));
+    if (model === null) {
+      expect(note).toBeUndefined();
+    } else {
+      expect(note).toMatchObject({ level: 'info', text: expect.stringContaining(`Flight reaches Mach 0.80 on ${model}, which is approximate past ~Mach 0.7.`) });
+      expect(note?.text).toContain('Preferences → Aerodynamics offers the Supersonic model — switching changes the model for the entire flight');
+    }
   });
 });
