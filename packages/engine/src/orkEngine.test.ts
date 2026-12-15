@@ -29,7 +29,9 @@ const C6_MOTOR: MotorSpec = {
   ejectionDelay: 5.0,
 };
 
-describe('research body-base drag', () => {
+// C17 (Eric, 2026-12-14: "go on C17 A"): candidate A is the shipped default in every
+// non-Classic model; 'off' (the pre-C17 law), 'B' and 'D4821' stay as research values.
+describe('body-base drag law (C17 default A)', () => {
   const modes = {
     Classic: (_rocket: OrkRocket) => {},
     Kbf: (rocket: OrkRocket) => rocket.setRogersModifiedBarrowman(true),
@@ -48,29 +50,35 @@ describe('research body-base drag', () => {
     configure(rocket);
     const machs = [0.2, 0.6, 0.95, 1.05, 1.1];
     const sweep = () => machs.map(mach => rocket.dragSweep({ machMin: mach, machMax: mach }));
-    const shipped = sweep();
+    const shipped = sweep(); // the default, candidate A
     rocket.setBodyBaseCandidate('off');
-    expect(sweep()).toStrictEqual(shipped);
+    const legacy = sweep(); // the pre-C17 law
+    if (mode === 'Classic') {
+      expect(legacy).toStrictEqual(shipped);
+    }
 
     for (const variant of variants) {
       rocket.setBodyBaseCandidate(variant);
       const selected = sweep();
-      if (mode === 'Classic') {
+      if (variant === 'A') {
         expect(selected).toStrictEqual(shipped);
+      }
+      if (mode === 'Classic') {
+        expect(selected).toStrictEqual(legacy);
         continue;
       }
       for (const [i, { powerOff }] of selected.entries()) {
         const expected = candidateAtMach[variant][i];
         if (expected === undefined) {
-          expect(selected[i]).toStrictEqual(shipped[i]);
+          expect(selected[i]).toStrictEqual(legacy[i]);
           continue;
         }
-        const baseline = shipped[i]!.powerOff;
+        const baseline = legacy[i]!.powerOff;
         expect(powerOff.base[0]).toBeCloseTo(Math.min(baseline.base[0]!, expected), 12);
         expect(powerOff.pressure).toStrictEqual(baseline.pressure);
         expect(powerOff.friction).toStrictEqual(baseline.friction);
       }
-      expect(selected[1]!.powerOff.base[0]).toBeLessThan(shipped[1]!.powerOff.base[0]!);
+      expect(selected[1]!.powerOff.base[0]).toBeLessThan(legacy[1]!.powerOff.base[0]!);
     }
   });
 
@@ -78,19 +86,26 @@ describe('research body-base drag', () => {
     const rocket = OrkRocket.build(REFERENCE_ROCKET);
     configure(rocket);
     rocket.setMotor(C6_MOTOR);
-    const shipped = rocket.simulate();
-    expect(rocket.simulate({ bodyBaseCandidate: 'off' })).toStrictEqual(shipped);
+    const shipped = rocket.simulate(); // the default, candidate A
+    expect(rocket.simulate({ bodyBaseCandidate: 'A' })).toStrictEqual(shipped);
+    const legacy = rocket.simulate({ bodyBaseCandidate: 'off' });
     const candidate = rocket.simulate({ bodyBaseCandidate: 'B' });
     if (mode === 'Classic') {
+      expect(legacy).toStrictEqual(shipped);
       expect(candidate).toStrictEqual(shipped);
     } else {
-      expect(candidate.summary.maxAltitude).toBeGreaterThan(shipped.summary.maxAltitude);
+      // A bites only above about Mach 0.34 (where the old law passes 0.136); B is below
+      // the old law at every Mach, so it always flies higher than 'off'.
+      expect(shipped.summary.maxAltitude).toBeGreaterThanOrEqual(legacy.summary.maxAltitude);
+      expect(candidate.summary.maxAltitude).toBeGreaterThan(legacy.summary.maxAltitude);
     }
     expect(rocket.simulate()).toStrictEqual(shipped);
     rocket.setBodyBaseCandidate('B');
     expect(rocket.simulate()).toStrictEqual(candidate);
-    expect(rocket.simulate({ bodyBaseCandidate: 'off' })).toStrictEqual(shipped);
-  }, 60_000); // six real-kernel flights per mode; the first (Classic) also warms the kernel
+    expect(rocket.simulate({ bodyBaseCandidate: 'A' })).toStrictEqual(shipped);
+    rocket.setBodyBaseCandidate('off');
+    expect(rocket.simulate()).toStrictEqual(legacy);
+  }, 60_000); // eight real-kernel flights per mode; the first (Classic) also warms the kernel
 });
 
 describe('OrkRocket (real OpenRocket kernel via TeaVM)', () => {
@@ -659,16 +674,19 @@ describe('OrkRocket (real OpenRocket kernel via TeaVM)', () => {
     // Both non-parity models must get the reduction, asserted SEPARATELY
     // because the gate is a disjunction and a Kbf-only check leaves
     // supersonicAero unexecuted. Equality between the two is well-founded
-    // here, not incidental: at M0.90 effectiveBaseCD is model-independent (the
+    // here, not incidental: at M0.90 the base law is model-independent (the
     // supersonic vacuum-limit cap only applies above M1) and the only
     // flag-dependent step is the area subtraction, which is pure geometry.
-    // Measured 2026-08-25: 0.12516666666666665 in each — the base law scaled
-    // by (12^2 - 8^2)/12^2, the annulus the 16 mm nozzle leaves of the base.
+    // Since C17 (Eric, 2026-12-14) the non-Classic exposed body base at M0.90
+    // takes min(0.12 + 0.13*M^2, 0.136) = 0.136 (candidate A), then the
+    // annulus the 16 mm nozzle leaves of the base, (12^2 - 8^2)/12^2.
+    // Before C17 it was 0.2253 scaled the same way (0.12516666666666665).
     for (const model of ['kbf', 'supersonic'] as const) {
       const m = baseCd(model);
-      expect(m.off).toBeCloseTo(classic.off, 12);
+      expect(m.off).toBeCloseTo(Math.min(classic.off, 0.136), 12);
+      expect(m.off).toBeLessThan(classic.off);
       expect(m.on).toBeLessThan(m.off);
-      expect(m.on).toBeCloseTo(0.12516666666666665, 12);
+      expect(m.on).toBeCloseTo(m.off * (12 ** 2 - 8 ** 2) / 12 ** 2, 12);
     }
   });
 

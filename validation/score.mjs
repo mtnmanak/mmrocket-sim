@@ -11,7 +11,8 @@
  *   node validation/score.mjs --hybrid --no-supersonic-base  # pre-v0.235 base law (C1 off)
  *   node validation/score.mjs --kbf --no-sweep-wave --no-kbf-section-sweep  # pre-v0.235 fin sweep relief
  *   node validation/score.mjs --supersonic --fixture <another fixture.json>
- *   node validation/score.mjs --kbf --candidate A  # research body-base law: off, A, B, D4821
+ *   node validation/score.mjs --kbf --candidate off  # body-base law: A (the default since C17,
+ *                                                   # 2026-12-14), off (pre-C17), B, D4821
  *   node validation/score.mjs --strict      # exit 1 if any gate point fails
  *
  * The three flags are the app's three aero models, and `--kbf` is the one the
@@ -61,7 +62,9 @@ const gateTotalExpected = Object.entries(anchors)
       && (ser.gateMinMach == null || m >= ser.gateMinMach)).length
     : 0), 0), 0);
 const candidateOption = process.argv.indexOf('--candidate');
-const candidate = candidateOption < 0 ? 'off' : process.argv[candidateOption + 1];
+// C17 (Eric, 2026-12-14): the kernel's default body-base law is A in every non-Classic
+// model. No --candidate scores that default; --candidate A scores the same and prints the same.
+const candidate = candidateOption < 0 ? 'A' : process.argv[candidateOption + 1];
 if (!['off', 'A', 'B', 'D4821'].includes(candidate)) {
   throw new Error('--candidate requires off, A, B or D4821');
 }
@@ -101,7 +104,7 @@ function buildModel(tree) {
   if (noSupersonicBase) rocket.setExperimentalSupersonicBase(false);
   if (noSweepWave) rocket.setExperimentalSweepWave(false);
   if (noKbfSectionSweep) rocket.setExperimentalKbfSectionSweep(false);
-  if (candidate !== 'off') rocket.setBodyBaseCandidate(candidate);
+  if (candidate !== 'A') rocket.setBodyBaseCandidate(candidate);
   return rocket;
 }
 
@@ -121,8 +124,8 @@ let gatePass = 0;
 const out = [];
 out.push(`# Anchor scorecard — ${modelName}`);
 out.push('');
-if (candidate !== 'off') {
-  out.push(`Step 5 body-base candidate: ${candidate}.`);
+if (candidate !== 'A') {
+  out.push(`Body-base law: ${candidate}${candidate === 'off' ? ' (pre-C17)' : ' (research)'}, not the default A.`);
   out.push('');
 }
 if (noSupersonicBase) {

@@ -131,7 +131,9 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 
 	public enum BodyBaseCandidate { OFF, A, B, D4821 }
 
-	private BodyBaseCandidate bodyBaseCandidate = BodyBaseCandidate.OFF;
+	// C17 (Eric, 2026-12-14: "go on C17 A"): A is the shipped default for Rogers Kbf,
+	// Supersonic, Hybrid and Auto. OFF, B and D4821 stay as research values; Classic never reads it.
+	private BodyBaseCandidate bodyBaseCandidate = BodyBaseCandidate.A;
 
 	public void setBodyBaseCandidate(BodyBaseCandidate candidate) {
 		if (bodyBaseCandidate != candidate) {
@@ -1971,7 +1973,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			0.1312, 0.1348, 0.1313, 0.1348, 0.1444, 0.1499, 0.1552, 0.1651, 0.25 / 1.05
 	};
 
-	/** Round 2 step 5. Apply only to exposed body bases in the base pass. */
+	/** Round 2 step 5 (C17, default A since 2026-12-14). Apply only to exposed body bases in the base pass. */
 	private double exposedBodyBaseCD(double mach) {
 		double shipped = effectiveBaseCD(mach);
 		if (bodyBaseCandidate == BodyBaseCandidate.OFF || !(rogersKbf || supersonicAero) || !(mach < 1.05)) {

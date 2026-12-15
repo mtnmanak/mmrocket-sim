@@ -28819,7 +28819,7 @@ ioca_BarrowmanCalculator__init_0 = $this => {
     $this.$pressureThrustEnabled = 1;
     $this.$nozzleBaseReliefEnabled = 1;
     ioca_BarrowmanCalculator$BodyBaseCandidate_$callClinit();
-    $this.$bodyBaseCandidate = ioca_BarrowmanCalculator$BodyBaseCandidate_OFF;
+    $this.$bodyBaseCandidate = ioca_BarrowmanCalculator$BodyBaseCandidate_A;
     $this.$normalizedBodyScales = ju_HashMap__init_();
     $this.$fullBodyReference = NaN;
     $this.$experimentalSupersonicBase = 1;
@@ -50596,7 +50596,7 @@ let a_OrkEngine$RocketCtx__init_0 = ($this, $rocket, $stage, $fcid) => {
     $this.$pressureThrustEnabled0 = 1;
     $this.$nozzleBaseReliefEnabled0 = 1;
     ioca_BarrowmanCalculator$BodyBaseCandidate_$callClinit();
-    $this.$bodyBaseCandidate0 = ioca_BarrowmanCalculator$BodyBaseCandidate_OFF;
+    $this.$bodyBaseCandidate0 = ioca_BarrowmanCalculator$BodyBaseCandidate_A;
     $this.$hybridLow = 0.8;
     $this.$hybridHigh = 1.2;
     $this.$rocket0 = $rocket;

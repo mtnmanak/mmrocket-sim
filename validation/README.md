@@ -223,10 +223,14 @@ row's grade can change with neither the model nor the denominator moving. *(Hois
 | **2026-11-15: Rogers Kbf — THE SHIPPED DEFAULT, same** | **30/178 (16.9%)** | same — 3 passing fairing gates removed, 5 tested gates PASS → FAIL |
 | **2026-11-15: supersonic, same** | **68/178 (38.2%)** | same — 7 passing fairing gates removed, 5 tested gates PASS → FAIL |
 | **2026-11-15: hybrid, same** | **69/178 (38.8%)** | same — 6 passing fairing gates removed, 5 tested gates PASS → FAIL |
-| **Current: Classic, 178 earlier gates + 39 adopted finned R-100 points** | **15/217 (6.9%)** | Body-base switch off; re-scored on the rebuilt C17 kernel 2026-12-14 (off = byte-identical scorecards to the pre-C17 kernel). All 39 promoted points are outside tolerance. |
-| **Current: Rogers Kbf, same gate set** | **45/217 (20.7%)** | Body-base switch off; re-scored on the rebuilt C17 kernel 2026-12-14 (off = byte-identical scorecards to the pre-C17 kernel). All 39 promoted points are outside tolerance. |
-| **Current: Supersonic, same gate set** | **79/217 (36.4%)** | Body-base switch off; re-scored on the rebuilt C17 kernel 2026-12-14 (off = byte-identical scorecards to the pre-C17 kernel). All 39 promoted points are outside tolerance. |
-| **Current: Hybrid, same gate set** | **80/217 (36.9%)** | Body-base switch off; re-scored on the rebuilt C17 kernel 2026-12-14 (off = byte-identical scorecards to the pre-C17 kernel). All 39 promoted points are outside tolerance. |
+| **2026-12-14: Classic, 178 earlier gates + 39 adopted finned R-100 points** | **15/217 (6.9%)** | Body-base switch off (pre-C17 law), C17 research kernel; byte-identical scorecards to the pre-C17 kernel. All 39 promoted points are outside tolerance. |
+| **2026-12-14: Rogers Kbf, same gate set, pre-C17 body-base law** | **45/217 (20.7%)** | Body-base switch off; still scored with `--candidate off`. All 39 promoted points are outside tolerance. |
+| **2026-12-14: Supersonic, same gate set, pre-C17 body-base law** | **79/217 (36.4%)** | Body-base switch off; still scored with `--candidate off`. All 39 promoted points are outside tolerance. |
+| **2026-12-14: Hybrid, same gate set, pre-C17 body-base law** | **80/217 (36.9%)** | Body-base switch off; still scored with `--candidate off`. All 39 promoted points are outside tolerance. |
+| **Current: Classic, C17 body-base law A shipped (217 gates)** | **15/217 (6.9%)** | C17 (Eric, 2026-12-14: "go on C17 A"); Classic never reads the law; scorecard identical to the line above apart from its law header line. |
+| **Current: Rogers Kbf — THE SHIPPED DEFAULT, body-base law A** | **46/217 (21.2%)** | Default kernel, no flag. One gate FAIL → PASS: TR R-100 config 78 finned C_D,T at M1.00 (the first of the 39 promoted points inside tolerance); 26 gated drag points better, 0 worse, 0 PASS → FAIL. Informational rows that worsen: Basic Finner Fig. 23 Cx0 M0.80 and HB-2 VTI CA0 M0.70 (round-2 tables, 14 December 2026). Scorecards identical to the round-2 `--candidate A` runs apart from the header line. |
+| **Current: Supersonic, body-base law A** | **80/217 (36.9%)** | Same single flip (R-100 config 78 finned M1.00). |
+| **Current: Hybrid, body-base law A** | **81/217 (37.3%)** | Same single flip (R-100 config 78 finned M1.00). |
 
 **Read the two 2026-08-25 numbers together or not at all.** The supersonic percentage
 *fell* from the 2026-08-04 line (47.4% → 42.7%) while the model got materially better,

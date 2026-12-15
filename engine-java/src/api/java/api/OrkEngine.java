@@ -1354,7 +1354,8 @@ public final class OrkEngine {
         boolean experimentalKbfSectionSweep = true;
         boolean pressureThrustEnabled = true;
         boolean nozzleBaseReliefEnabled = true;
-        BodyBaseCandidate bodyBaseCandidate = BodyBaseCandidate.OFF;
+        // C17 (Eric, 2026-12-14): candidate A is the default; "off" flies the pre-C17 law.
+        BodyBaseCandidate bodyBaseCandidate = BodyBaseCandidate.A;
         double hybridLow = BarrowmanCalculator.M_LOW;
         double hybridHigh = BarrowmanCalculator.M_HIGH;
 

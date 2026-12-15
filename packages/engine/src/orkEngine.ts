@@ -132,11 +132,15 @@ export interface NozzleTermOptions {
   nozzleBaseReliefEnabled?: boolean;
 }
 
-/** Round 2 step 5 body-base drag research variants. */
+/**
+ * Body-base drag law for exposed aft-facing body bases in non-Classic models (Round 2 row 17).
+ * 'A' is the default since C17 (Eric, 2026-12-14); 'off' is the pre-C17 law; 'B' and 'D4821'
+ * are research values. Classic Extended Barrowman ignores it.
+ */
 export type BodyBaseCandidate = 'off' | 'A' | 'B' | 'D4821';
 
 export interface SimulationOptions extends NozzleTermOptions {
-  /** Research override for exposed body-base drag in non-Classic models. */
+  /** Per-flight override of the body-base law in non-Classic models (default 'A'). */
   bodyBaseCandidate?: BodyBaseCandidate;
   /** Recovery-free target probe; keeps ignition, charges and separation active. */
   delayProbe?: boolean;
@@ -944,7 +948,7 @@ export class OrkRocket {
     ork.setPressureThrustEnabled(this.handle, enabled);
   }
 
-  /** Select a research law for exposed body-base drag. Defaults to off. */
+  /** Select the exposed body-base drag law (non-Classic models). Defaults to 'A'; 'off' is the pre-C17 law. */
   setBodyBaseCandidate(candidate: BodyBaseCandidate): void {
     ork.setBodyBaseCandidate(this.handle, candidate);
   }

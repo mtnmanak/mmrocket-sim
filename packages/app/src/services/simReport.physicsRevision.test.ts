@@ -39,7 +39,8 @@ it('marks delayed and sourced staged ignition as stale even in Classic', () => {
   const delayed = mount('lower', 'launch', 0.537);
   const staged = mount('upper', 'burnout');
   const revision = 'delayed-thrust-knots-v13';
-  expect(PHYSICS_REVISION).toBe(revision);
+  // C17 appended the body-base revision after v13 (model-scoped: Classic never reaches it).
+  expect(PHYSICS_REVISION).toBe('body-base-law-a-v14');
 
   expect(physicsRevisionsFor(single, [onPad])).not.toContain(revision);
   expect(physicsRevisionsFor(single, [delayed])).toContain(revision);
@@ -134,9 +135,11 @@ it.each([undefined, 'recovery-radial-mass-v6'])('judges atmosphere provenance on
   expect(changedSinceRun(stored, key)).toEqual([AERO_MODEL_CHANGED]);
   const kbf = { ...stored, rogersKbf: true };
   expect(runMatchesDesign(kbf, key)).toBe(false);
-  expect(changedSinceRun(kbf, key)).toEqual(['the atmosphere physics']);
+  // C17: a Kbf run also predates the non-Classic body-base law.
+  expect(changedSinceRun(kbf, key)).toEqual(['the atmosphere physics', 'the body-base drag physics']);
+  // An unknown flown model is judged by the current (Kbf) one: it also misses C17's body-base law.
   expect(physicsRevisionsMissed({ ...stored, aeroModel: undefined, rogersKbf: undefined }, key)
-    .map(r => r.id)).toEqual(['geopotential-isa-v7']);
+    .map(r => r.id)).toEqual(['geopotential-isa-v7', 'body-base-law-a-v14']);
 });
 
 it.each([
@@ -155,7 +158,9 @@ it.each([
   // A legacy boolean-only caller cannot rule out the later generated-drag
   // revision. The explicit empty list above still accepts unaffected Classic.
   expect(runMatchesDesign(stored, { ...key, physicsRevisions: undefined, requiresPhysicsRevision: true })).toBe(false);
-  expect(physicsRevisionsMissed(stored, key).map(r => r.id)).toEqual(accepted ? [] : ['geopotential-isa-v7']);
+  // Every non-accepted case flies a non-Classic model, so it also predates C17's body-base law.
+  expect(physicsRevisionsMissed(stored, key).map(r => r.id))
+    .toEqual(accepted ? [] : ['geopotential-isa-v7', 'body-base-law-a-v14']);
   expect(runMatchesDesign({ ...stored, physicsRevision: PHYSICS_REVISION }, key)).toBe(true);
 });
 
@@ -299,7 +304,7 @@ describe('ordered physics revision history', () => {
 describe('in-line pod base drag provenance', () => {
   it('stamps new runs and flags older Classic runs with a one-copy coaxial or free zero-offset pod', () => {
     const id = 'inline-pod-base-drag-v11';
-    expect(PHYSICS_REVISION).toBe('delayed-thrust-knots-v13');
+    expect(PHYSICS_REVISION).toBe('body-base-law-a-v14');
     const old = { physicsRevision: 'radius-ring-instances-v10' };
     for (const instanceCount of [undefined, 1, 2]) {
       for (const radiusMethod of [undefined, 'coaxial', 'free', 'relative', 'surface']) {
@@ -363,9 +368,10 @@ it('S7b-2 scopes nozzle provenance to two loaded mounts under pressure-thrust mo
         const cur = { ...classicModel, effectiveKbf,
           physicsRevisions: physicsRevisionsFor(tree, assigned, refused ? ['other'] : []) };
         const old = { physicsRevision: 'post-separation-generated-drag-v8', aeroModel: 'classic' as const, rogersKbf: effectiveKbf };
+        // A Kbf run also predates C17's body-base law, whatever the nozzle.
         expect(physicsRevisionsMissed(old, cur).map(r => r.id))
-          .toEqual(effectiveKbf && second && loaded && !refused && nozzleExitDiameter !== undefined && nozzleExitDiameter > 0
-            ? ['burning-motor-nozzle-share-v9'] : []);
+          .toEqual([...(effectiveKbf && second && loaded && !refused && nozzleExitDiameter !== undefined && nozzleExitDiameter > 0
+            ? ['burning-motor-nozzle-share-v9'] : []), ...(effectiveKbf ? ['body-base-law-a-v14'] : [])]);
       }
     }
   }
@@ -434,5 +440,38 @@ describe('v0.144 revisions: roll inertia, strap-on nozzle, pods-only base', () =
     expect(physicsChangeLabels(physicsRevisionsMissed({}, { ...classicModel, physicsRevisions: ['strap-on-nozzle-v4'] })))
       .toEqual(['the strap-on nozzle physics']);
     expect(physicsRevisionsMissed({ physicsRevision: PHYSICS_REVISION }, cur)).toEqual([]);
+  });
+});
+
+describe('C17 body-base law A provenance', () => {
+  const revision = 'body-base-law-a-v14';
+  // Stored aeroModel/rogersKbf as buildSimRun records them: Auto stores its resolved model.
+  it.each([
+    ['Classic', 'classic', false, false, 'classic', false],
+    ['Rogers Kbf', 'classic', true, false, 'classic', true],
+    ['Supersonic', 'supersonic', false, false, 'supersonic', true],
+    ['Hybrid', 'hybrid', false, false, 'hybrid', true],
+    ['Auto (Kbf)', 'auto', true, false, 'classic', true],
+    ['Auto (Supersonic)', 'auto', false, true, 'auto-supersonic', true],
+  ] as const)('%s: a run flown before C17 is stale only off Classic', (_name, aeroMode, effectiveKbf, autoSupersonic, aeroModel, stale) => {
+    const tree = treeWith({ type: 'innertube', id: 'mount', motorMount: true });
+    const cur = { aeroMode, effectiveKbf, autoSupersonic, physicsRevisions: physicsRevisionsFor(tree, [['mount', motor]]) };
+    // Model-scoped: never a geometry revision, so it never sets the legacy boolean.
+    expect(cur.physicsRevisions).not.toContain(revision);
+    expect(requiresPhysicsRevision(tree)).toBe(false);
+    const old = { physicsRevision: 'delayed-thrust-knots-v13', aeroModel, rogersKbf: effectiveKbf } as const;
+    expect(physicsRevisionsMissed(old, cur).map(r => r.id)).toEqual(stale ? [revision] : []);
+    expect(physicsChangeLabels(physicsRevisionsMissed(old, cur))).toEqual(stale ? ['the body-base drag physics'] : []);
+    // Aero, not atmosphere: retained auto-delay and recovery evidence does not exempt it.
+    expect(physicsRevisionsMissed(old, cur, { includeModelRevisions: false }).map(r => r.id)).toEqual(stale ? [revision] : []);
+    expect(runCarriesPhysicsRevision({ ...old, physicsRevision: PHYSICS_REVISION }, cur)).toBe(true);
+  });
+
+  it('leaves a model switch to the model-change flag, not this revision', () => {
+    const kbf = { aeroMode: 'classic', effectiveKbf: true, autoSupersonic: false, physicsRevisions: [] } as const;
+    const classicRun = { physicsRevision: 'delayed-thrust-knots-v13', aeroModel: 'classic', rogersKbf: false } as const;
+    expect(physicsRevisionsMissed(classicRun, kbf).map(r => r.id)).toEqual([]);
+    const kbfRun = { ...classicRun, rogersKbf: true };
+    expect(physicsRevisionsMissed(kbfRun, classicModel).map(r => r.id)).toEqual([]);
   });
 });

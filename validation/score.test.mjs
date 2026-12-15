@@ -10,7 +10,9 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const anchors = JSON.parse(readFileSync(new URL('anchors.json', import.meta.url), 'utf8'));
 // v0.235: C1 supersonic base, two-edge sweep relief and the Kbf named-section sweep on by default,
 // and the HB-2 fixture on the AEDC drawing contour (Classic 8 -> 15 is the fixture alone).
-const gateScores = { '': 15, '--kbf': 45, '--supersonic': 79, '--hybrid': 80 };
+// C17 (Eric, 2026-12-14): body-base candidate A is the non-Classic default; it passes one more
+// gate point in each non-Classic model (TR R-100 config 78 finned C_D,T at M1.00) and leaves Classic at 15.
+const gateScores = { '': 15, '--kbf': 46, '--supersonic': 80, '--hybrid': 81 };
 const gateCount = 217;
 const cases = [
   [82, 1.78, 0.438, 0.142, 0.007],
@@ -199,11 +201,17 @@ for (const flag of ['', '--kbf', '--supersonic', '--hybrid']) {
 test('the base-only scorer samples exact Mach and applies exposed area', () => {
   const args = ['validation/score.mjs', '--kbf', '--fixture',
     'validation/fixtures/' + anchors['l52e06-seen-base'].fixture];
+  // No --candidate scores the kernel's default (A since C17) and prints the same as --candidate A;
+  // --candidate off scores the pre-C17 law and says so.
   const implicit = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
+  const explicitA = spawnSync(process.execPath, [...args, '--candidate', 'A'], { cwd: root, encoding: 'utf8' });
   const off = spawnSync(process.execPath, [...args, '--candidate', 'off'], { cwd: root, encoding: 'utf8' });
   assert.equal(implicit.status, 0, implicit.stderr);
+  assert.equal(explicitA.status, 0, explicitA.stderr);
   assert.equal(off.status, 0, off.stderr);
-  assert.equal(off.stdout, implicit.stdout);
+  assert.equal(explicitA.stdout, implicit.stdout);
+  assert.notEqual(off.stdout, implicit.stdout);
+  assert.match(off.stdout, /Body-base law: off \(pre-C17\)/);
   const invalid = spawnSync(process.execPath, [...args, '--candidate', 'invalid'], { cwd: root, encoding: 'utf8' });
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /--candidate requires off, A, B or D4821/);
@@ -214,7 +222,7 @@ test('the base-only scorer samples exact Mach and applies exposed area', () => {
   ]) {
     const anchor = anchors[cell].series.find(s => s.id === series);
     const expected = atMach(fixture(anchors[cell].fixture), '--kbf', mach).base * (anchor.baseAreaRatio ?? 1);
-    const [, observed, model, , tol] = scoredRow(off.stdout, cell, series, mach);
+    const [, observed, model, , tol] = scoredRow(implicit.stdout, cell, series, mach);
     const point = anchor.points.find(([m]) => m === mach);
     assert.equal(Number(observed), point[1]);
     assert.equal(Number(model), Number(expected.toFixed(4)));
@@ -335,9 +343,10 @@ test('the TN D-4013 fins-on gates use tested Machs and report budgets; fairing r
 
 test('v0.235 switches: --no-* flags score the pre-v0.235 laws; the old --experimental-* flags are refused', { timeout: 60_000 }, () => {
   const off = ['--no-supersonic-base', '--no-sweep-wave', '--no-kbf-section-sweep'];
-  // The R-100 promotion adds gates without adding a pass under either legacy model.
+  // The R-100 promotion adds gates without adding a pass under either legacy model. The legacy
+  // run also takes the pre-C17 body-base law (--candidate off); with the default A it is Kbf 38, Supersonic 75.
   for (const [flag, want] of [['--kbf', 37], ['--supersonic', 75]]) {
-    const result = spawnSync(process.execPath, ['validation/score.mjs', flag, ...off], { cwd: root, encoding: 'utf8' });
+    const result = spawnSync(process.execPath, ['validation/score.mjs', flag, ...off, '--candidate', 'off'], { cwd: root, encoding: 'utf8' });
     assert.equal(result.stderr, '');
     assert.ok(result.stdout.includes(`Gate points: ${want}/${gateCount} within tolerance`), `${flag} with all three off`);
   }
