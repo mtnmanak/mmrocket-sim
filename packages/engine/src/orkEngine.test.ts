@@ -139,6 +139,73 @@ describe('research boat-tail candidates (round 2 row 18)', () => {
     }
     expect(rocket.simulate()).toStrictEqual(shipped);
   }, 120_000); // up to eight real-kernel supersonic flights per mode
+
+  // C18-cap: A8, A10, A16 are A where the base-owning tail's chord half-angle
+  // atan((r_fore - r_aft) / length) is at or below the cap (inclusive, 0.001 deg tolerance),
+  // and the shipped square law above it.
+  describe('angle caps A8, A10, A16', () => {
+    const TAIL_L = 0.02;
+    const tailAt = (deg: number): RocketTree => {
+      const tree = boatTailed();
+      const tail = tree.components[2] as ComponentNode & { length: number; aftRadius: number };
+      tail.length = TAIL_L;
+      tail.aftRadius = FORE_R - TAIL_L * Math.tan((deg * Math.PI) / 180);
+      return tree;
+    };
+    const caps = { A8: 8, A10: 10, A16: 16 } as const;
+    const sweepMachs = [0.95, 1.1, 1.5, 2.5];
+    const sweepOf = (rocket: OrkRocket, candidate: 'off' | 'A' | keyof typeof caps) => {
+      rocket.setBoatTailCandidate(candidate);
+      return sweepMachs.map(mach => rocket.dragSweep({ machMin: mach, machMax: mach }).powerOff);
+    };
+
+    for (const [candidate, cap] of Object.entries(caps) as [keyof typeof caps, number][]) {
+      // Inside: well below, at the cap, within the tolerance. Outside: just past it, well above.
+      const cases: [number, boolean][] = [[cap - 0.5, true], [cap, true], [cap + 0.0005, true],
+        [cap + 0.002, false], [cap + 0.5, false]];
+      it.each(cases)(`${candidate}: a %f deg tail takes A: %s (Supersonic and Hybrid)`, (deg, inside) => {
+        for (const configure of [modes.Supersonic, modes.Hybrid]) {
+          const rocket = OrkRocket.buildTree(tailAt(deg));
+          configure(rocket);
+          const off = sweepOf(rocket, 'off');
+          const a = sweepOf(rocket, 'A');
+          const capped = sweepOf(rocket, candidate);
+          expect(a[2]!.base[0]).toBeLessThan(off[2]!.base[0]!); // A acts on this tail
+          expect(capped).toStrictEqual(inside ? a : off);
+          expect(capped[0]).toStrictEqual(off[0]); // and never below Mach 1.05
+        }
+      });
+    }
+
+    it('caps never act in Classic or Kbf', () => {
+      for (const configure of [modes.Classic, modes.Kbf]) {
+        const rocket = OrkRocket.buildTree(tailAt(3));
+        configure(rocket);
+        const off = sweepOf(rocket, 'off');
+        for (const candidate of Object.keys(caps) as (keyof typeof caps)[]) {
+          expect(sweepOf(rocket, candidate)).toStrictEqual(off);
+        }
+      }
+    });
+
+    it.each([['Supersonic', modes.Supersonic], ['Hybrid', modes.Hybrid]] as const)(
+      '%s: the per-flight override takes each cap; a 3 deg tail flies as A, a 25 deg tail as off', (_mode, configure) => {
+        for (const [deg, as] of [[3, 'A'], [25, 'off']] as const) {
+          const rocket = OrkRocket.buildTree(tailAt(deg));
+          configure(rocket);
+          rocket.setMotorById('mount', FAST_MOTOR);
+          const shipped = rocket.simulate();
+          expect(shipped.summary.maxMachNumber).toBeGreaterThan(1.25);
+          const target = as === 'A' ? rocket.simulate({ boatTailCandidate: 'A' }) : shipped;
+          if (as === 'A') expect(target.summary.maxAltitude).not.toBe(shipped.summary.maxAltitude);
+          expect(rocket.simulate({ boatTailCandidate: 'A16' })).toStrictEqual(target);
+          rocket.setBoatTailCandidate('A8');
+          expect(rocket.simulate()).toStrictEqual(target);
+          rocket.setBoatTailCandidate('off');
+          expect(rocket.simulate()).toStrictEqual(shipped);
+        }
+      }, 120_000);
+  });
 });
 
 describe('OrkRocket (real OpenRocket kernel via TeaVM)', () => {

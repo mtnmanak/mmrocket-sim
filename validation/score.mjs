@@ -11,7 +11,7 @@
  *   node validation/score.mjs --hybrid --no-supersonic-base  # pre-v0.235 base law (C1 off)
  *   node validation/score.mjs --kbf --no-sweep-wave --no-kbf-section-sweep  # pre-v0.235 fin sweep relief
  *   node validation/score.mjs --supersonic --fixture <another fixture.json>
- *   node validation/score.mjs --supersonic --candidate A  # research boat-tail law (row 18): off, A, B
+ *   node validation/score.mjs --supersonic --candidate A  # research boat-tail law (row 18): off, A, B, A8, A10, A16
  *   node validation/score.mjs --strict      # exit 1 if any gate point fails
  *
  * The three flags are the app's three aero models, and `--kbf` is the one the
@@ -62,10 +62,11 @@ const gateTotalExpected = Object.entries(anchors)
     : 0), 0), 0);
 // Round 2 row 18 (decision 12): the boat-tail research switch. A acts in the Supersonic
 // model (and Hybrid's supersonic endpoint), B in Kbf; Classic ignores both. Default off.
+// A8, A10, A16: A only where the base-owning tail's chord half-angle is at or below 8, 10, 16 deg.
 const candidateOption = process.argv.indexOf('--candidate');
 const candidate = candidateOption < 0 ? 'off' : process.argv[candidateOption + 1];
-if (!['off', 'A', 'B'].includes(candidate)) {
-  throw new Error('--candidate requires off, A or B');
+if (!['off', 'A', 'B', 'A8', 'A10', 'A16'].includes(candidate)) {
+  throw new Error('--candidate requires off, A, B, A8, A10 or A16');
 }
 const strict = process.argv.includes('--strict');
 const hybrid = process.argv.includes('--hybrid');

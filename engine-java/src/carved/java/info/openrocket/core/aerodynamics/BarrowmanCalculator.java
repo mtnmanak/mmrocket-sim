@@ -150,8 +150,10 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	 * B: Rogers Kbf only: the same base law, plus the Prandtl-Meyer expansion boat-tail term
 	 *    from Mach 1.2 (linear ramp over 1.05-1.2, no transonic plateau).
 	 * Classic ignores both.
+	 * A8, A10, A16 (C18-cap, research): A applied only where the boat tail is at or below
+	 *    8, 10 or 16 deg (see boatTailWithinCap); above the cap the shipped square law stays.
 	 */
-	public enum BoatTailCandidate { OFF, A, B }
+	public enum BoatTailCandidate { OFF, A, B, A8, A10, A16 }
 
 	private BoatTailCandidate boatTailCandidate = BoatTailCandidate.OFF;
 
@@ -172,8 +174,40 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 
 	/** True when this calculator's model takes the candidate's cube-law base. */
 	private boolean boatTailCubeBase() {
-		return (boatTailCandidate == BoatTailCandidate.A && supersonicAero)
+		return (isBoatTailCandidateA(boatTailCandidate) && supersonicAero)
 				|| (boatTailCandidate == BoatTailCandidate.B && rogersKbf && !supersonicAero);
+	}
+
+	/** A and its angle-capped variants A8, A10, A16 (the same law, the same models). */
+	private static boolean isBoatTailCandidateA(BoatTailCandidate candidate) {
+		return candidate == BoatTailCandidate.A || candidate == BoatTailCandidate.A8
+				|| candidate == BoatTailCandidate.A10 || candidate == BoatTailCandidate.A16;
+	}
+
+	/** Cap tolerance (deg): absorbs inch/metric rounding of nominal tunnel angles (8.000007, 16.00006). */
+	private static final double BT_CAP_TOLERANCE_DEG = 1e-3;
+
+	/**
+	 * C18-cap: whether the narrowing component that owns this base is gentle enough for the
+	 * candidate. The angle is the chord half-angle atan((r_fore - r_aft) / length) of that
+	 * component: the cone half-angle for a conical tail, the mean angle for an ogive, arc,
+	 * parabolic or power tail (the mean angle NASA TN D-7192's circular arcs are quoted at).
+	 * A has no cap; B never reaches here with a cap. Inclusive, within BT_CAP_TOLERANCE_DEG.
+	 */
+	private static boolean boatTailWithinCap(BoatTailCandidate candidate, double foreRadius,
+			double aftRadius, double length) {
+		double capDeg;
+		if (candidate == BoatTailCandidate.A8) {
+			capDeg = 8.0;
+		} else if (candidate == BoatTailCandidate.A10) {
+			capDeg = 10.0;
+		} else if (candidate == BoatTailCandidate.A16) {
+			capDeg = 16.0;
+		} else {
+			return true;
+		}
+		double thetaDeg = Math.toDegrees(Math.atan2(foreRadius - aftRadius, length));
+		return thetaDeg <= capDeg + BT_CAP_TOLERANCE_DEG;
 	}
 
 	/**
@@ -1606,7 +1640,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 				// Row 18 research candidates A and B (default OFF: baseHere == base exactly).
 				// The cube law scales the coefficient per unit base area behind a boat tail.
 				double baseHere = base;
-				if (cubeBase) {
+				if (cubeBase && boatTailWithinCap(boatTailCandidate, foreRadius, aftRadius, s.getLength())) {
 					baseHere = base * boatTailBaseFactor(conditions.getMach(), foreRadius, aftRadius);
 				}
 

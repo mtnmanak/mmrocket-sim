@@ -132,8 +132,12 @@ export interface NozzleTermOptions {
   nozzleBaseReliefEnabled?: boolean;
 }
 
-/** Round 2 row 18 boat-tail research candidates (A: Supersonic/Hybrid, B: Kbf). */
-export type BoatTailCandidate = 'off' | 'A' | 'B';
+/**
+ * Round 2 row 18 boat-tail research candidates (A: Supersonic/Hybrid, B: Kbf). A8, A10 and A16 are A applied
+ * only where the narrowing component owning the base has a chord half-angle atan((r_fore - r_aft) / length) at or
+ * below 8, 10 or 16 deg; steeper tails keep the shipped square law.
+ */
+export type BoatTailCandidate = 'off' | 'A' | 'B' | 'A8' | 'A10' | 'A16';
 
 export interface SimulationOptions extends NozzleTermOptions {
   /** Research override for the row 18 boat-tail candidates; Classic ignores it. */

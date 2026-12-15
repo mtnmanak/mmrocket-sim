@@ -610,7 +610,7 @@ public final class OrkEngine {
         ((RocketCtx) get(rocketHandle)).nozzleBaseReliefEnabled = enabled;
     }
 
-    /** Round 2 row 18 research switch: "off", "A" or "B". Default off. */
+    /** Round 2 row 18 research switch: "off", "A", "B", or A capped by boat-tail angle "A8", "A10", "A16". Default off. */
     @JSExport
     public static void setBoatTailCandidate(int rocketHandle, String candidate) {
         ((RocketCtx) get(rocketHandle)).boatTailCandidate = parseBoatTailCandidate(candidate);

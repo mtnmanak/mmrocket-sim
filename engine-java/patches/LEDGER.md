@@ -47,6 +47,31 @@
   +2.4 %, Proteus 6 +1.7 %, MESOS +0.54 to +0.56 %, AeroPac +0.06 %. B (Kbf):
   WM Mach 2 -6.1 %, Qu8k -3.2 %, Proteus 6 -2.9 %, MESOS -1.8 to -2.0 %,
   Half Fast G12ST (.CDX1) -0.33 %, AeroPac +0.06 %, Adventurer <= 0.04 %.
+- **C18-cap: A capped by boat-tail angle (`A8`, `A10`, `A16`; research, default
+  off).** The same law and models as A, applied to a base only when the
+  narrowing component that owns it has a chord half-angle
+  atan((r_fore - r_aft) / length) at or below 8, 10 or 16 deg (inclusive,
+  + 0.001 deg for inch/metric rounding of nominal angles). That is the cone
+  half-angle of a conical tail and the mean angle of an ogive, arc, parabolic
+  or power tail (the angle TN D-7192's arcs are quoted at); above the cap the
+  shipped square law stays. Why: the component cells span 3-16 deg, the one
+  steep cell (D-7192 config 1, mean 17.0 deg) goes 26-27 % low with A, NSWC
+  limits eq. 18 to "very small boattail angles" away from high supersonic Mach,
+  and the largest A flight movers are 26-37 deg tails. Golden JVM with the
+  switch absent: 554 lines byte-identical before and after (dd739ebb both).
+  Artifact dc65036e -> e5a76624 (rebuilt reproducibly after a mutation run);
+  grep `boatTailWithinCap` 2, `isBoatTailCandidateA` 2, `A16` 7. Difftest 554 OK
+  under Node 24 (394 bit-identical, 160 within tolerance); under Node 22 one
+  line (`flight.offaxis.split.canted`) differs, identically on the pre-cap
+  artifact. Every cap scorecard row (908 per model, 4 models) equals A's where
+  the fixture tail is inside the cap and off's where outside. Gates of 178:
+  A8 and A10 79 (Supersonic) / 80 (Hybrid), A16 88 / 89; the RASAero parity
+  row that A turns inside -> outside does so under A16 only. Flight ledger
+  (Node 22, 955 runs per cap, holdouts not flown): every run is bit-identical
+  to the off or A ledger as pre-registered, except MESOS (sustainer 0.4 deg tail
+  in, booster 25.6 deg tail out): +0.32 to +0.34 % under every cap (A +0.54 to
+  +0.56). Qu8k and Proteus 6 do not move; WM Mach 2 moves +1.6 % under A10/A16
+  only.
 
 ## Per-part equivalent sand roughness (PRFL-2, 2026-12-14)
 

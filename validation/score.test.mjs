@@ -357,7 +357,7 @@ test('--candidate: off is the implicit default, Classic ignores it, and the tail
   const run = (...args) => spawnSync(process.execPath, [...base, ...args], { cwd: root, encoding: 'utf8' });
   const invalid = run('--kbf', '--candidate', 'D4821');
   assert.equal(invalid.status, 1);
-  assert.match(invalid.stderr, /--candidate requires off, A or B/);
+  assert.match(invalid.stderr, /--candidate requires off, A, B, A8, A10 or A16/);
   const header = s => s.replace(/Row 18 boat-tail candidate: [AB]\.\n\n/, '');
   assert.equal(run('--supersonic', '--candidate', 'off').stdout, run('--supersonic').stdout);
   assert.equal(header(run('--candidate', 'A').stdout), run().stdout, 'Classic ignores A');
@@ -384,6 +384,25 @@ test('--candidate: off is the implicit default, Classic ignores it, and the tail
         const ratio = tail.aftRadius / tail.foreRadius;
         assert.ok(Math.abs(full.base[0] - shipped.base[0] * ratio) < 1e-12, `${flag} ${candidate} cube law`);
       }
+    }
+  }
+});
+
+test('--candidate A8/A10/A16: A on tails at or below the cap, the shipped law above it', { timeout: 120_000 }, () => {
+  const strip = s => s.replace(/Row 18 boat-tail candidate: \w+\.\n\n/, '');
+  const runCell = (cell, ...args) => spawnSync(process.execPath,
+    ['validation/score.mjs', '--fixture', `validation/fixtures/${anchors[cell].fixture}`, '--supersonic', ...args],
+    { cwd: root, encoding: 'utf8' });
+  // 4.9 deg (D-4821 l15-b5), 9.8 deg (D-4821 l15-b10), 17.0 deg chord (TN D-7192 config 1).
+  for (const [cell, inside] of [['d4821-bt-l15-b5', ['A8', 'A10', 'A16']], ['d4821-bt-l15-b10', ['A10', 'A16']],
+    ['tnd7192-bt-config1', []]]) {
+    const off = runCell(cell).stdout;
+    const a = strip(runCell(cell, '--candidate', 'A').stdout);
+    assert.notEqual(a, off, `${cell}: A moves it`);
+    for (const cap of ['A8', 'A10', 'A16']) {
+      const scored = runCell(cell, '--candidate', cap);
+      assert.equal(scored.status, 0, scored.stderr);
+      assert.equal(strip(scored.stdout), inside.includes(cap) ? a : off, `${cell} ${cap}`);
     }
   }
 });
