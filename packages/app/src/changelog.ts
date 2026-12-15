@@ -42,16 +42,18 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     "version": "0.246",
     "date": "2026-12-15",
-    "title": "Motor catalogue refreshed to 2026-12-15: adjustable delays on AeroTech and Loki reloads",
+    "title": "Motor catalogue refreshed to 2026-12-15; selected chips visible in Light mode; Clear filters in Batch simulate motors",
     "summary": [
-      "Motor catalogue refreshed to 2026-12-15 — 1,157 motors (+0 new, -0 withdrawn, 107 corrected). thrustcurve.org now marks 83 AeroTech reloads, two AeroTech single-use motors and 22 Loki reloads as adjustable-delay, and changed some of their delay lists.",
-      "What changes in the app: the delays offered for 40 AeroTech reloads, the labels and Auto delay limits of the Loki reloads, the AeroTech G75M, and the default delay of the Loki I110-LW. Delays you already chose are kept.",
-      "A design with a fixed delay flies exactly as before; one on Auto delay with a Loki reload or the G75M can now get a different delay, because Auto is held to the motor’s listed range."
+      "Motor catalogue refreshed to 2026-12-15 — 1,157 motors (+0 new, -0 withdrawn, 107 corrected). thrustcurve.org now marks 82 more AeroTech reloads, two AeroTech single-use motors and 22 Loki reloads as adjustable-delay, and changed 44 delay lists.",
+      "In Light mode the chosen chips in Batch simulate motors (and the other filter chips) are now filled yellow, as in Daylight, and the dialog has a Clear filters button.",
+      "A loaded design with the same motors and a fixed delay flies exactly as before; a design on Auto delay with a Loki reload or the AeroTech G75M can now get a different delay."
     ],
     "items": [
-      "AEROTECH RELOADS. For 40 AeroTech reloads the delays offered are now 6, 8, 10, 12 and 14 s (they were 4, 6, 8, 10 and 14 s); the default stays 14 s, and a delay drilled down to 4 s is still allowed. The AeroTech G75M (a DMS motor) is now adjustable from 6 to 13 s and is labelled G75M. The AeroTech G80T keeps the app’s own split: only the G80T-14A is adjustable.",
-      "LOKI RELOADS. 22 Loki reloads are now adjustable-delay: their labels drop the delay suffix, and Auto delay is capped at the longest delay listed. The Loki I110-LW’s default delay goes from 10 to 12 s, and the J474-CT and J-326-LR offer more delays.",
-      "WHAT STAYS. Delays saved in designs, configurations and files are not rewritten. A design with a fixed delay flies exactly as in v0.245. A design on Auto delay with a Loki reload or the G75M can fly a different delay, because Auto is now held to that motor’s listed range (6 to 13 s for the G75M). A motor newly picked from the list starts at its listed default."
+      "AEROTECH. For 40 AeroTech reloads the delays offered are now 6, 8, 10, 12 and 14 s (they were 4, 6, 8, 10 and 14 s); the default stays 14 s, and a delay drilled down to 4 s is still allowed. The AeroTech G75M (a DMS motor, listed at 7, 9, 11 and 13 s) is now adjustable and labelled G75M; Auto delay holds it to 6 to 13 s, the app’s DMS drilling range. The AeroTech G80T keeps the app’s own split: only the G80T-14A is adjustable.",
+      "LOKI. 22 Loki reloads are now adjustable-delay: their labels drop the delay suffix, and Auto delay is capped at the longest delay listed (it has no lower limit from the list). The Loki I110-LW now lists 5, 8 and 12 s, so its default goes from 10 to 12 s; the J474-CT and J-326-LR list more delays.",
+      "WHAT STAYS. Delays already set on loaded motors are kept, and a loaded design with the same motors and a fixed delay flies exactly as in v0.245. A motor newly picked, or substituted when a file is opened, takes the app’s default for it when its previous delay is no longer listed; a RockSim file’s “every delay” now resolves to 12 s for the I110-LW (it was 10 s).",
+      "LIGHT MODE CHIPS. Chosen chips in Batch simulate motors, the motor diameter filter and the run-table column picker were hard to tell from the others in Light mode. They are now filled yellow with bold text, as in Daylight. The Flight plots series picker keeps its plain selected chip, because its coloured line samples would be hard to see on yellow.",
+      "CLEAR FILTERS. Batch simulate motors has a Clear filters button under the Makers, Diameter and Class chips. It clears all three and turns Include OOP off; the minimum rod-exit speed, thrust-to-weight and apogee settings, Auto delay and My motors stay as they are."
     ]
   },
   {
