@@ -13,6 +13,7 @@ import { BatchSimulate } from './BatchSimulate.js';
 import * as catalogue from './useCatalogue.js';
 import { labelMotor } from '../services/motorLabels.testSupport.js';
 import { batchEstimate, batchSummary, batchUnavailableReason } from '../services/batchCriteria.js';
+import * as batchSweep from '../services/batchSweep.js';
 import {
   batchFlownSpec, candidateIdentity, isWeighedCandidate, mixedComboCount,
   type BatchMountOption, type BatchWeighed, batchStageExit,
@@ -424,6 +425,90 @@ describe('the batch dialog', () => {
     expect(oop).toBeTruthy();
     act(() => { oop!.click(); });
     expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ ...criteria, includeOOP: true, impulse: [] });
+  });
+
+  const clearFiltersButton = () => [...host.querySelectorAll('button')]
+    .find(button => button.textContent?.trim() === 'Clear filters')!;
+  const checkbox = (words: string) => [...host.querySelectorAll('label')]
+    .find(label => label.textContent?.trim() === words)!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+
+  it('clears all candidate filters, preserves acceptance and delay settings, and restores the count on remount', () => {
+    const key = 'online-openrocket.batch-criteria.v1';
+    const acceptance = { minRodExit: 12, minThrustToWeight: 5, minApogee: 100, maxApogee: 1000, autoDelay: false };
+    localStorage.setItem(key, JSON.stringify(acceptance));
+    vi.spyOn(catalogue, 'useCatalogue').mockReturnValue([
+      labelMotor('E25'),
+      { ...labelMotor('D15'), diameter: 18, impulseClass: 'D' },
+      { ...labelMotor('F30', 'Beta'), impulseClass: 'F' },
+      { ...labelMotor('E30'), availability: 'OOP' },
+    ]);
+    mount();
+
+    const count = () => host.querySelector('.motor-load-row')!.textContent;
+    const criteriaValues = () => [...host.querySelector('#batch-rod')!.closest('.motor-filter-row')!
+      .querySelectorAll<HTMLInputElement>('.numfield input')].map(input => input.value);
+    const initialValues = criteriaValues();
+    expect(initialValues).toHaveLength(4);
+    expect(initialValues.every(value => value !== '')).toBe(true);
+    expect(checkbox('optimal delay per motor').checked).toBe(false);
+    expect(count()).toContain('3 candidate motors');
+    expect(clearFiltersButton().disabled).toBe(true);
+
+    act(() => checkbox('include OOP').click());
+    expect(clearFiltersButton().disabled).toBe(false);
+    const selectedChips = Object.entries({ Manufacturers: /^Acme\s/, 'Diameter classes': /^24 mm$/, 'Impulse classes': /^E/ })
+      .map(([group, name]) => [...host.querySelectorAll<HTMLButtonElement>(`[aria-label="${group}"] button[aria-pressed]`)]
+        .find(button => name.test(button.textContent!.trim()))!);
+    for (const chip of selectedChips) {
+      act(() => chip.click());
+      expect(chip.getAttribute('aria-pressed')).toBe('true');
+    }
+    expect(count()).toContain('2 candidate motors');
+
+    const expectCleared = () => {
+      expect(host.querySelectorAll('.motor-chip-row button[aria-pressed="true"]')).toHaveLength(0);
+      expect(checkbox('include OOP').checked).toBe(false);
+      expect(criteriaValues()).toEqual(initialValues);
+      expect(checkbox('optimal delay per motor').checked).toBe(false);
+      expect(count()).toContain('3 candidate motors');
+      expect(clearFiltersButton().disabled).toBe(true);
+    };
+    act(() => clearFiltersButton().click());
+    expectCleared();
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({
+      ...acceptance, manufacturers: [], classes: [], impulse: [], includeOOP: false,
+    });
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    mount();
+    expectCleared();
+  });
+
+  it('disables Clear filters while a batch runs or My motors supplies the candidates', async () => {
+    vi.spyOn(catalogue, 'useCatalogue').mockReturnValue([labelMotor('E25')]);
+    let finish!: () => void;
+    const sweep = vi.spyOn(batchSweep, 'runBatchSweep').mockImplementationOnce(
+      () => new Promise(resolve => { finish = () => resolve({ rows: [], stopped: false }); }),
+    );
+    mount();
+    act(() => checkbox('include OOP').click());
+    const clear = clearFiltersButton();
+    expect(clear.closest('fieldset[disabled]')).toBeNull();
+
+    act(() => checkbox('Fly only my motors').click());
+    expect(clear.closest('fieldset[disabled]')).not.toBeNull();
+    act(() => checkbox('Fly only my motors').click());
+    expect(clear.closest('fieldset[disabled]')).toBeNull();
+    expect(clear.disabled).toBe(false);
+
+    const simulate = host.querySelector<HTMLButtonElement>('button.launch-btn')!;
+    await act(async () => simulate.click());
+    expect(sweep).toHaveBeenCalledOnce();
+    expect(clear.closest('fieldset[disabled]')).not.toBeNull();
+    await act(async () => finish());
+    expect(clear.closest('fieldset[disabled]')).toBeNull();
+    expect(clear.disabled).toBe(false);
   });
 
   it('storage hardening: opens with defaults for malformed criteria and keeps valid fields', () => {

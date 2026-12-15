@@ -27,6 +27,23 @@ function block(sel: string): string {
  * same block already sets font-weight 700 on ALL chips. Both chips painted
  * white on white.
  */
+describe('Light: a selected series chip gets the Daylight yellow (owner, 2026-12-15)', () => {
+  const light = ".viz-root[data-theme='light']:not([data-contrast='high'])";
+  it('fills .series-chip-on in Light mode with #ffd18a and dark ink', () => {
+    const rule = block(light + ' .series-chip-on:not(:disabled)');
+    expect(rule).toMatch(/background:\s*#ffd18a/i);
+    expect(rule).toMatch(/color:\s*var\(--text-primary\)/);
+  });
+  it('keeps the flight series picker (line samples) off the yellow', () => {
+    const rule = block(light + ' .flight-series-picker .series-chip-on:not(:disabled)');
+    expect(rule).toMatch(/background:\s*var\(--surface-3\)/);
+    expect(css.indexOf(light + ' .flight-series-picker .series-chip-on')).toBeGreaterThan(css.indexOf(light + ' .series-chip-on'));
+  });
+  it('matches the yellow Daylight uses for --selected', () => {
+    expect(css).toMatch(/--selected:\s*#ffd18a;/);
+  });
+});
+
 describe('Daylight: a selected series chip is filled', () => {
   it('gives .series-chip-on a background in the Daylight block', () => {
     const rule = block(".viz-root[data-contrast='high'] .series-chip-on");

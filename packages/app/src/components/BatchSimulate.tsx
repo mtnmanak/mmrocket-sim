@@ -801,6 +801,14 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
               </button>;
             })}
           </div>
+          <div className="motor-filter-row">
+            <button type="button" className="file-btn"
+              disabled={criteria.manufacturers.length === 0 && criteria.classes.length === 0
+                && criteria.impulse.length === 0 && criteria.includeOOP === DEFAULT_CRITERIA.includeOOP}
+              onClick={() => setCriteria({ ...criteria, manufacturers: [], classes: [], impulse: [], includeOOP: DEFAULT_CRITERIA.includeOOP })}>
+              Clear filters
+            </button>
+          </div>
           </fieldset>
           {/* Explicit label targets keep clicks on the number, not its unit picker
               (audit 2026-10-11, S3a-g3). Each criteria box names ITSELF. A <label> with no `for` labels its
