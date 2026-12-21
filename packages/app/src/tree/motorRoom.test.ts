@@ -329,6 +329,23 @@ describe('estimateMotorRoom', () => {
     });
   });
 
+  it('keeps a closed sample when a clipped transition reopens at its stated aft radius', () => {
+    // agy closure review: the clipped solver closes just inside the end while
+    // the stated end radius (wider than the motor) passes the endpoint test.
+    const t = treeWith([], { outerRadius: 0.01, thickness: 0.001, motorOverhang: 0.05 });
+    findIn(t, 'b1')['length'] = 0.3;
+    findIn(t, 'b1')['outerRadius'] = 0.1;
+    t.components[0]!.children!.push({
+      type: 'transition', id: 'aft', name: 'Clipped ellipsoid', length: 0.001,
+      foreRadius: 0.1, aftRadius: 0.0337, thickness: 0.0245, shape: 'ellipsoid', clipped: true,
+    });
+    for (const diameter of [undefined, 0.018]) {
+      expect(measureMotorRoom(t, 'mt', diameter)).toMatchObject({
+        lengthM: expect.closeTo(0.049, 6), limitedBy: 'Clipped ellipsoid',
+      });
+    }
+  });
+
   it('skips a narrow open ring behind a body-tube motor mount', () => {
     const t: RocketTree = { components: [{ type: 'stage', children: [
       { type: 'bodytube', id: 'mt', motorMount: true, length: 0.3, outerRadius: 0.01,

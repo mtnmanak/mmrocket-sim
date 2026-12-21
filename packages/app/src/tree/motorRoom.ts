@@ -356,11 +356,13 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
       // The clipped profile solver can give a different radius just inside a
       // profile end. Uniform samples alone can miss that narrow closure.
       const inset = Math.min(STATION_TOLERANCE_M, span / 2);
-      let open = boreAt(bandFore + inset) > 0 && boreAt(bandAft - inset) > 0;
-      for (let i = 1; open && i <= 16; i++) {
-        open = boreAt(bandFore + span * (i / 17)) > 0;
-      }
-      if (open) return -Infinity;
+      const samples = [bandFore + inset, bandAft - inset];
+      for (let i = 1; i <= 16; i++) samples.push(bandFore + span * (i / 17));
+      const closedAt = Math.max(...samples.filter((station) => boreAt(station) <= 0));
+      if (closedAt === -Infinity) return -Infinity;
+      // A closed sample stops the motor even where the profile's stated end
+      // radius would let the endpoint test in shellStop pass it.
+      return Math.max(shellStop(bandFore, bandAft, exposedReach, boreAt), closedAt);
     }
     return shellStop(bandFore, bandAft, exposedReach, boreAt);
   };
