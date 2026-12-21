@@ -7,7 +7,12 @@
 # is the same on every runner, including both app projects (app and jsxml).
 # Keep each workspace's shard list complete; deploy-workflow.test.mjs guards coverage.
 # npm test locally still runs everything serially. Re-measure and rebalance when a
-# shard approaches its 15-minute limit; file counts alone do not predict runtime.
+# shard approaches its limit; file counts alone do not predict runtime.
+# The suite limit is 25 minutes since 2026-12-21: app 1/4 ran 594-887 s from
+# 15 December and passed all its tests at 879 s, a second too late, on API deploy
+# run 50739802585. Its three heaviest files (batchSweep, App.save, App.simulate,
+# 783 + 471 + 305 s of file time on that runner) hash into the same shard at any
+# shard count up to 6, so more shards would not split them (board CI-SHARD-1).
 
 name: Test suites
 
@@ -21,7 +26,7 @@ jobs:
   suite:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     strategy:
