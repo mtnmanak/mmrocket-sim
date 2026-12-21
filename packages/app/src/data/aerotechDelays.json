@@ -495,40 +495,6 @@
   "motorCount": 32,
   "pairCount": 83,
   "motors": {
-    "60159ce4b94d0e00040a8402": {
-      "designation": "D22W",
-      "manufacturer": "AeroTech",
-      "document": "TRA/24mm Quest Single Use/Quest Q-Jet D22-4, 7, 10W.pdf",
-      "url": "https://d3l66gvjdr7rqw.cloudfront.net/Templates/170652/myimages/d22w%20cert%20letter_1656516354757.pdf",
-      "form": "tmt",
-      "delays": [
-        {
-          "nominalS": 4,
-          "measuredS": [
-            4.762,
-            4.348,
-            3.994
-          ]
-        },
-        {
-          "nominalS": 7,
-          "measuredS": [
-            6.767,
-            6.703,
-            6.621,
-            6.249
-          ]
-        },
-        {
-          "nominalS": 10,
-          "measuredS": [
-            8.182,
-            8.47,
-            8.859
-          ]
-        }
-      ]
-    },
     "5f4294d2000231000000030e": {
       "designation": "E20W",
       "manufacturer": "AeroTech",
@@ -593,41 +559,6 @@
             8.32,
             8.708,
             8.254
-          ]
-        }
-      ]
-    },
-    "60159d7db94d0e00040a8404": {
-      "designation": "E26W",
-      "manufacturer": "AeroTech",
-      "document": "TRA/24mm Quest Single Use/Quest Q-Jet E26-4, 7, 10W.pdf",
-      "url": "https://d3l66gvjdr7rqw.cloudfront.net/Templates/170652/myimages/e26w%20cert%20letter_1656516313672.pdf",
-      "form": "tmt",
-      "delays": [
-        {
-          "nominalS": 4,
-          "measuredS": [
-            3.143,
-            3.879,
-            3.536,
-            3.635
-          ]
-        },
-        {
-          "nominalS": 7,
-          "measuredS": [
-            5.983,
-            6.22,
-            5.879
-          ]
-        },
-        {
-          "nominalS": 10,
-          "measuredS": [
-            9.048,
-            8.39,
-            8.816,
-            8.627
           ]
         }
       ]
@@ -1477,6 +1408,75 @@
             7.468,
             7.335,
             7.506
+          ]
+        }
+      ]
+    },
+    "60159ce4b94d0e00040a8402": {
+      "designation": "D22W",
+      "manufacturer": "Quest",
+      "document": "TRA/24mm Quest Single Use/Quest Q-Jet D22-4, 7, 10W.pdf",
+      "url": "https://d3l66gvjdr7rqw.cloudfront.net/Templates/170652/myimages/d22w%20cert%20letter_1656516354757.pdf",
+      "form": "tmt",
+      "delays": [
+        {
+          "nominalS": 4,
+          "measuredS": [
+            4.762,
+            4.348,
+            3.994
+          ]
+        },
+        {
+          "nominalS": 7,
+          "measuredS": [
+            6.767,
+            6.703,
+            6.621,
+            6.249
+          ]
+        },
+        {
+          "nominalS": 10,
+          "measuredS": [
+            8.182,
+            8.47,
+            8.859
+          ]
+        }
+      ]
+    },
+    "60159d7db94d0e00040a8404": {
+      "designation": "E26W",
+      "manufacturer": "Quest",
+      "document": "TRA/24mm Quest Single Use/Quest Q-Jet E26-4, 7, 10W.pdf",
+      "url": "https://d3l66gvjdr7rqw.cloudfront.net/Templates/170652/myimages/e26w%20cert%20letter_1656516313672.pdf",
+      "form": "tmt",
+      "delays": [
+        {
+          "nominalS": 4,
+          "measuredS": [
+            3.143,
+            3.879,
+            3.536,
+            3.635
+          ]
+        },
+        {
+          "nominalS": 7,
+          "measuredS": [
+            5.983,
+            6.22,
+            5.879
+          ]
+        },
+        {
+          "nominalS": 10,
+          "measuredS": [
+            9.048,
+            8.39,
+            8.816,
+            8.627
           ]
         }
       ]
@@ -2336,7 +2336,7 @@
       }
     },
     "5f4294d2000231000000045b": {
-      "designation": "A3",
+      "designation": "A3FJ",
       "manufacturer": "Quest",
       "documents": [
         "TRA/18mm Quest Single Use/Quest Q-Jet A3-4, 6FJ.pdf"
@@ -2358,7 +2358,7 @@
       }
     },
     "5f4294d2000231000000045c": {
-      "designation": "B4",
+      "designation": "B4FJ",
       "manufacturer": "Quest",
       "documents": [
         "TRA/18mm Quest Single Use/Quest Q-Jet B4-4, 6FJ.pdf"
@@ -2406,7 +2406,7 @@
       }
     },
     "5f4294d2000231000000045f": {
-      "designation": "D16",
+      "designation": "D16FJ",
       "manufacturer": "Quest",
       "documents": [
         "TRA/18mm Quest Single Use/Quest Q-Jet D16-4, 6, 8FJ.pdf"

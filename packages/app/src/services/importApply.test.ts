@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import type { MountMotor, SavedConfig } from '../model/design.js';
@@ -8,17 +9,18 @@ import { MOTOR_DB, MOTOR_DB_DATE, getCatalogue, setCatalogueOverlay, type MotorD
 import { savedConfigLabel } from '../model/design.js';
 import { matchImportedMotor, mountMotorFromDb, resolveDbRow, type MotorMatchResult } from './motorMatch.js';
 import { parseEng } from './exMotors.js';
-import type { OrkFlightConfig, OrkMotorRef } from './orkFile.js';
-import { padMassSetKey } from './configSync.js';
+import { exportOrk, importOrk, type OrkFlightConfig, type OrkMotorRef } from './orkFile.js';
+import { adoptsRefPadMass, padMassSetKey } from './configSync.js';
+import { toOrkMotor } from './orkExportMotors.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
 import {
   importedLaunch, retainedLaunchNote, importMark, openShareLink, planConfigSwitch, planImport, planNewDesign, planOrkSave,
   resolveImportMotors, starterMotorMayLand, type ImportedDesign, type ResolvedImportMotors,
 } from './importApply.js';
 import { createSequencer } from './latestWins.js';
-import { updateNode } from '../tree/treeModel.js';
+import { defaultTree, motorMounts, updateNode } from '../tree/treeModel.js';
 import { retireLoadoutNote } from './motorAssignment.js';
-import { bundledSimFiles } from './thrustcurve.js';
+import { bundledOnlyFetchSpec, bundledSimFiles } from './thrustcurve.js';
 
 /**
  * What an Open, a configuration switch and ✕ New put on screen (audit
@@ -536,6 +538,51 @@ describe('planImport — one plan, applied and marked', () => {
     expect(rec.padMassWeighedWith).toBe(motorSetIdentity([['mmt', motorIdentity(rec.meta, 'H100'), 2]]));
     // The configuration's own record carries the same value and key.
     expect(plan.snapshot.savedConfigs[0]!.motors['mmt']).toEqual(rec);
+  });
+
+  async function openWeighedQJet(motorId: string, manufacturer: string) {
+    const row = MOTOR_DB.find(m => m.motorId === motorId)!;
+    expect(row.manufacturerAbbrev).toBe('Quest');
+    const digest = (await bundledSimFiles(motorId)).flatMap(file => file.digests ?? [])[0]!;
+    expect(digest).toBeTruthy();
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!.id!;
+    const padMassKg = 1.5;
+    const imported = importOrk(exportOrk({ name: 'Weighed Q-Jet', tree, motors: { [mount]: {
+      designation: row.designation, manufacturer, diameter: row.diameter / 1000, length: row.length / 1000,
+      delay: 7, type: 'single', digest, padMassKg,
+    } } }));
+    const resolved = await resolveImportMotors(imported, input => matchImportedMotor(input, {
+      catalogue: MOTOR_DB, fetchSpec: bundledOnlyFetchSpec, exMotors: [],
+    }));
+    const [mountId, match] = Object.entries(resolved.working)[0]!;
+    expect(match.motor?.meta.motorId).toBe(motorId);
+    const plan = planImport(imported, resolved, { launch: LAUNCH, text: TEXT });
+    return { imported, match, plan, mountId, padMassKg, digest };
+  }
+
+  it.each([
+    ['60159ce4b94d0e00040a8402', 'AeroTech'], ['60159ce4b94d0e00040a8402', 'Quest'],
+    ['60159d7db94d0e00040a8404', 'AeroTech'], ['60159d7db94d0e00040a8404', 'Quest'],
+  ])('keeps the weighed pad mass and digest for Q-Jet %s saved as %s', async (motorId, manufacturer) => {
+    const { imported, match, plan, mountId, padMassKg, digest } = await openWeighedQJet(motorId, manufacturer);
+    expect(match.otherMaker).toBeUndefined();
+    const loaded = plan.snapshot.mountMotors[mountId]!;
+    expect(loaded.padMassKg).toBe(padMassKg);
+    expect(loaded.padMassWeighedWith).toBe(padMassSetKey(plan.snapshot.tree, plan.snapshot.mountMotors));
+    expect(adoptsRefPadMass({ ...imported.motors[mountId]!, padMassKg }, loaded)).toBe(padMassKg);
+    expect(plan.note.text).not.toContain('Re-weigh');
+    const saved = exportOrk({ name: imported.name, tree: plan.snapshot.tree,
+      motors: { [mountId]: toOrkMotor(loaded, undefined, () => []) } });
+    const reopened = importOrk(saved);
+    expect(Object.values(reopened.motors)[0]).toMatchObject({ manufacturer, motorType: 'single', digest });
+    expect(reopened.configs[0]?.padMassKg).toBe(padMassKg);
+  });
+
+  it('attributes a dropped Q-Jet weighing to the ambiguous file maker', async () => {
+    const { plan, mountId } = await openWeighedQJet('60159ce4b94d0e00040a8402', 'A');
+    expect(plan.snapshot.mountMotors[mountId]?.padMassKg).toBeUndefined();
+    expect(plan.note.text).toContain('because the file’s maker name “A” can mean more than one manufacturer');
   });
 
   it('keys a pad mass on a half-loaded set with the unmatched sentinel, and the v0.116 form legacy', () => {

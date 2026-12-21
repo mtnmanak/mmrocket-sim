@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { MotorSpec } from '@online-openrocket/engine';
-import { findDbMotor, namedDelayChoices, getCatalogue, matchDbMotor, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, type MotorDbEntry } from './motorDb.js';
-import { delayOptions, delayPolicy } from './motorDelayPolicy.js';
+import { findDbMotor, flownMotorLabel, isAvailable, namedDelayChoices, getCatalogue, matchDbMotor, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, type MotorDbEntry } from './motorDb.js';
+import { delayOptions, delayPolicy, policyDelayOptions } from './motorDelayPolicy.js';
 import { MOTOR_MATCH_POLICY as P } from './motorMatchPolicy.js';
 import { importOrk, type OrkMotorRef } from './orkFile.js';
 import { importRkt } from './rocksimFile.js';
@@ -82,6 +82,34 @@ it('round-trips the shipped catalogue purchase spellings through name-based impo
     const [eng] = parseEng(`${engName} ${row.diameter} ${row.length} ${delay === Infinity ? 'P' : delay} 0.01 0.03 AeroTech\n0 0\n0.2 20\n1 0`);
     expect(findDbMotor(eng!.designation, eng!.diameter, MOTOR_DB, eng!.realManufacturer)?.designation, label).toBe(row.designation);
     expect(delayOptions(eng!), label).toEqual([delay]);
+  }
+});
+
+it.each([false, true])('resolves every current Q-Jet purchase spelling (legacy defaults: %s)', legacyRktDefaults => {
+  const propellants = new Map([['Black Max', 'FJ'], ['White Lightning', 'W'], ['Fast White Lightning', 'W']]);
+  const rows = MOTOR_DB.filter(m => m.manufacturerAbbrev === 'Quest' && isAvailable(m)
+    && delayPolicy(m).kind === 'fixed' && propellants.has(m.propInfo ?? ''));
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) {
+    const delays = policyDelayOptions(row);
+    expect(delays.length, row.designation).toBeGreaterThan(0);
+    for (const delay of delays) {
+      const suffix = propellants.get(row.propInfo ?? '')!;
+      const stem = row.designation.endsWith(suffix) ? row.designation.slice(0, -suffix.length) : row.designation;
+      const label = `${stem}-${delay}${suffix}`;
+      expect(flownMotorLabel(row, delay, MOTOR_DB), row.designation).toBe(label);
+      for (const diameter of [row.diameter, undefined]) {
+        for (const maker of ['Quest', undefined]) {
+          const match = matchDbMotor(label, diameter, MOTOR_DB, maker, undefined, undefined, undefined, { legacyRktDefaults });
+          const context = `${label} (${diameter ?? 'no diameter'}, ${maker ?? 'no maker'})`;
+          expect(match?.motor, context).toBe(row);
+          expect(match?.tier, context).toBe(0);
+        }
+      }
+      expect(parseCdx1Engine(`${label}  (Quest)`, MOTOR_DB, legacyRktDefaults), label).toEqual({
+        manufacturer: 'Quest', designation: row.designation, delay, explicitDelay: delay,
+      });
+    }
   }
 });
 

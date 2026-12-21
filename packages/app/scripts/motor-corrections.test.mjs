@@ -13,8 +13,7 @@
  *     with its URL — never from thrustcurve.org, where the error is — and STATED
  *     by two documents: a letter can be the one that is wrong, a document
  *     that only bounds the figure is not a second statement of it, and two
- *     links to one document are one document (documentOf). Eric's
- *     explicit N2700W-PS ruling is the one narrowly pinned exception below.
+ *     links to one document are one document (documentOf).
  *  3. THE SHIPPED FILE AGREES WITH THE TABLE: motors.json holds every corrected
  *     figure, so the table can never describe a correction nobody applied.
  */
@@ -85,10 +84,9 @@ function unseconded(c) {
  * scheme, a `www.`, the host's case, a trailing slash, a fragment or its
  * percent-encoding, and none of those makes a second document. A PDF is known
  * by its file name wherever it is served: AeroTech's certification letters sit
- * under one name on a CloudFront host and on an S3 host (the F52C's and the
- * N2700W-PS's in the table use one each), and the same letter on both is one
- * document. Two unrelated PDFs that share a name read as one, which is the
- * safe way to be wrong: the entry fails here and someone looks. What this
+ * under one name on a CloudFront host and on an S3 host, and the same letter
+ * on both is one document. Two unrelated PDFs that share a name read as one,
+ * so the entry fails here for review when the documents share a filename. What this
  * cannot see is one document re-uploaded under another name; the rule's words
  * in motor-corrections.mjs still govern that.
  */
@@ -158,18 +156,8 @@ describe('every correction is sourced, and none from thrustcurve.org', () => {
   });
 
   it.each(MOTOR_CORRECTIONS.map((c) => [`${c.manufacturer} ${c.designation}`, c]))(
-    '%s: sources satisfy the two-document rule or the explicit N2700W-PS ruling', (_name, c) => {
+    '%s: sources satisfy the two-document rule', (_name, c) => {
       const problems = unseconded(c);
-      if (c.motorId === '6623cf91f873440002ac6a28') {
-        // Eric's explicit 2026-10-04 ruling, ONLY these two fields on this row.
-        expect(c.fields).toEqual({ totImpulseNs: { bad: 10637, good: 10322 }, maxThrustN: { bad: 5553.5, good: 4624.6 } });
-        expect(c.why).toContain('scoped exception to the two-document rule');
-        expect(problems).toEqual([
-          'totImpulseNs: one document is not enough to correct a row: a second has to state 10322 too',
-          'maxThrustN: one document is not enough to correct a row: a second has to state 4624.6 too',
-        ]);
-        return;
-      }
       expect(problems, problems.join('\n')).toEqual([]);
     });
 
@@ -284,7 +272,7 @@ describe('every correction is sourced, and none from thrustcurve.org', () => {
     expect(withinItsDigit('374.25', 374.2)).toBe(false);
     expect(printedIn('375', 'Dimensions (mm) 54 x 375 | Impulse')).toBe(true);
     expect(['1375 g', '375.5 mm', '3750'].map((says) => printedIn('375', says))).toEqual([false, false, false]);
-    expect(printedIn('10322', '[10,322 N.s]')).toBe(true);
+    expect(printedIn('12345', '[12,345 N.s]')).toBe(true);
     const source = (printed) => ({ by: 'TMT', says: `${printed} N`, states: { maxThrustN: printed } });
     expect(cannotSecond(source('74.57'), 'maxThrustN', { bad: 64.33, good: 74.6 })).toBeNull();
     expect(cannotSecond(source('50.42'), 'maxThrustN', { bad: 43.51, good: 50.4 })).toBeNull();
@@ -297,7 +285,6 @@ describe('Tier 0 row 57 rulings, 2026-10-04', () => {
   it.each([
     ['F52C', { maxThrustN: { bad: 64.33, good: 74.6 } }],
     ['H13ST', { maxThrustN: { bad: 43.51, good: 50.4 } }],
-    ['N2700W-PS', { totImpulseNs: { bad: 10637, good: 10322 }, maxThrustN: { bad: 5553.5, good: 4624.6 } }],
   ])('%s corrects exactly the ruled fields', (designation, fields) => {
     const c = MOTOR_CORRECTIONS.find((c) => c.designation === designation);
     expect(c?.fields).toEqual(fields);

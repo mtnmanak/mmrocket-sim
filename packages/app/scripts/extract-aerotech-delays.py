@@ -138,12 +138,13 @@ JOIN = {
     'NAR/RMS-24-60/F63R.pdf': ('AeroTech', 'F63R'),
     'NAR/RMS-29-40-120/G53FJ.pdf': ('AeroTech', 'G53FJ'),
     'NAR/RMS-29-40-120/G76G.pdf': ('AeroTech', 'G76G'),
-    # AeroTech makes the Q-Jets; thrustcurve.org files the 18 mm ones under Quest.
+    # AeroTech makes the Q-Jets; thrustcurve.org files them under Quest (the 24 mm
+    # D22W and E26W moved there from AeroTech in the 21 December 2026 refresh).
     'TRA/18mm Quest Single Use/Quest Q-Jet B6-4, 6W.pdf': ('Quest', 'B6W'),
     'TRA/18mm Quest Single Use/Quest Q-Jet C18-4, 6, 8W.pdf': ('Quest', 'C18W'),
     'TRA/18mm Quest Single Use/Quest Q-Jet D20-4, 6, 8W.pdf': ('Quest', 'D20W'),
-    'TRA/24mm Quest Single Use/Quest Q-Jet D22-4, 7, 10W.pdf': ('AeroTech', 'D22W'),
-    'TRA/24mm Quest Single Use/Quest Q-Jet E26-4, 7, 10W.pdf': ('AeroTech', 'E26W'),
+    'TRA/24mm Quest Single Use/Quest Q-Jet D22-4, 7, 10W.pdf': ('Quest', 'D22W'),
+    'TRA/24mm Quest Single Use/Quest Q-Jet E26-4, 7, 10W.pdf': ('Quest', 'E26W'),
     'TRA/29mm High Power Single-Use/G72DM-14A DMS.pdf': ('AeroTech', 'G72DM-14A'),
     'TRA/29mm High Power Single-Use/G75M-13A DMS.pdf': ('AeroTech', 'G75M'),
     'TRA/29mm High Power Single-Use/H169WS-13A DMS.pdf': ('AeroTech', 'H169WS-13'),
@@ -228,12 +229,14 @@ AVERAGE_JOIN = {
     'NAR/RMS-29-40-120/E23T.pdf': ('AeroTech', 'E23T'),
     'NAR/RMS-29-40-120/G71R.pdf': ('AeroTech', 'G71R'),
     # Quest Q-Jet letters filed with AeroTech's TRA documents; the catalogue
-    # lists them under Quest. A3 and B4 (4, 6 s) are the current rows, not
-    # the out-of-production A3T (2, 4 s) or B4-4 (4 s only).
-    'TRA/18mm Quest Single Use/Quest Q-Jet A3-4, 6FJ.pdf': ('Quest', 'A3'),
-    'TRA/18mm Quest Single Use/Quest Q-Jet B4-4, 6FJ.pdf': ('Quest', 'B4'),
+    # lists them under Quest. A3FJ and B4FJ (4, 6 s) are the current rows, not
+    # the out-of-production A3T (2, 4 s) or B4-4 (4 s only). thrustcurve.org
+    # renamed A3, B4 and D16 to A3FJ, B4FJ and D16FJ in the 21 December 2026
+    # refresh (same motorIds).
+    'TRA/18mm Quest Single Use/Quest Q-Jet A3-4, 6FJ.pdf': ('Quest', 'A3FJ'),
+    'TRA/18mm Quest Single Use/Quest Q-Jet B4-4, 6FJ.pdf': ('Quest', 'B4FJ'),
     'TRA/18mm Quest Single Use/Quest Q-Jet C12-4, 6, 8FJ.pdf': ('Quest', 'C12'),
-    'TRA/18mm Quest Single Use/Quest Q-Jet D16-4, 6, 8FJ.pdf': ('Quest', 'D16'),
+    'TRA/18mm Quest Single Use/Quest Q-Jet D16-4, 6, 8FJ.pdf': ('Quest', 'D16FJ'),
     'TRA/38mm High Power Single-Use/J435WS-14A DMS.pdf': ('AeroTech', 'J435WS'),
     'TRA/RMS-38-1080/J520-13A RMS-EZ.pdf': ('AeroTech', 'J520W'),
 }

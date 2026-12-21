@@ -6,6 +6,7 @@ import { DEFAULT_CONDITIONS, type LaunchConditions } from './launchConditions.js
 import { checkFormatLoss, type FormatLossInput, type LossyFormat } from './formatLoss.js';
 import { exportRkt, rktComponentInfo } from './rocksimFile.js';
 import { exportCdx1 } from './rasaeroFile.js';
+import { MOTOR_DB } from './motorDb.js';
 
 describe('lossy fix regressions', () => {
   it('J23N r6 uses the writer engine selection rather than a motor keyed to the stage itself', () => {
@@ -269,6 +270,14 @@ describe('lossy fix regressions', () => {
     n.airfoilSection = 'doublewedge';
     expect(line('cdx1', d, 'trailing edge is derived by the reader')).toBe(true);
   });
+  it('keeps a unique Q-Jet identity under its former catalogue maker in the RockSim save preview', () => {
+    const row = MOTOR_DB.find(m => m.motorId === '60159ce4b94d0e00040a8402')!;
+    const d = staged();
+    d.motors = { b: { designation: row.designation, manufacturer: 'AeroTech',
+      diameter: row.diameter / 1000, length: row.length / 1000, delay: 7 } };
+    expect(line('rkt', d, 'Motor identity')).toBe(false);
+  });
+
   it.each(['rkt', 'cdx1'] as const)('%s suppresses recreated stage names and unambiguous motor identity', format => {
     const d = staged(); d.tree.components[0]!.name = 'Sustainer';
     d.motors = { b: { designation: 'C6', manufacturer: 'Estes', diameter: 0.018, length: 0.07, delay: 5, type: 'single' } };

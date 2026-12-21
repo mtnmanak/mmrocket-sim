@@ -1,4 +1,4 @@
-import { AEROTECH_ADJUSTABLE_DELAY_SETTINGS, AEROTECH_DELAY_POLICY, AEROTECH_DMS_ALIASES, AEROTECH_DMS_WITH_SIX_SECOND_MINIMUM, AEROTECH_G80T_DELAY, AEROTECH_RMS_SHIPPED_DELAYS, AEROTECH_RMS_SHIPPED_DELAY_SOURCE, LEGACY_AEROTECH_DELAY_POLICY } from '../../scripts/aerotech-delay-policy.mjs';
+import { AEROTECH_ADJUSTABLE_DELAY_SETTINGS, AEROTECH_DELAY_POLICY, AEROTECH_DMS_ALIASES, AEROTECH_DMS_WITH_SIX_SECOND_MINIMUM, AEROTECH_G80T_DELAY, AEROTECH_RMS_SHIPPED_DELAYS, AEROTECH_RMS_SHIPPED_DELAY_SOURCE, LEGACY_AEROTECH_DELAY_POLICY, QUEST_FIXED_DELAY_POLICY } from '../../scripts/aerotech-delay-policy.mjs';
 import type { TcMotor } from './thrustcurve.js';
 import { parseDecimal } from './xmlUtil.js';
 
@@ -238,8 +238,14 @@ export function delayPolicy(motor: DelayPolicyMotor, legacyRktDefaults = false):
     }
   } else if (motor.delayAdjustable === true) {
     return { kind: 'adjustable', ...listed, source: 'ThrustCurve' };
-  } else if (motor.type === 'SU' && options.length) {
-    return { kind: 'fixed', ...listed, source: 'ThrustCurve' };
+  } else {
+    const checked = motor.manufacturerAbbrev === 'Quest' && (motor.type === undefined || motor.type === 'SU')
+      && Object.hasOwn(QUEST_FIXED_DELAY_POLICY, motor.designation) ? QUEST_FIXED_DELAY_POLICY[motor.designation] : undefined;
+    if (checked) {
+      const { kind, soldDelays, plugged, pluggedName, source } = checked;
+      return { kind, soldDelays: [...soldDelays], plugged, ...(pluggedName ? { pluggedName } : {}), source };
+    }
+    if (motor.type === 'SU' && options.length) return { kind: 'fixed', ...listed, source: 'ThrustCurve' };
   }
   return { kind: 'unknown', ...listed };
 }

@@ -14,7 +14,8 @@ export const VERIFIED_FIXED_DELAY_SUFFIXES = {
   },
   Quest: {
     'B4-4': '', A3: 'FJ', B4: 'FJ', C12: 'FJ', D16: 'FJ',
-    B6W: 'W', C18W: 'W', D20W: 'W', E35W: 'W', F41W: 'W',
+    A3FJ: 'FJ', B4FJ: 'FJ', D16FJ: 'FJ',
+    B6W: 'W', C18W: 'W', D20W: 'W', D22W: 'W', E26W: 'W', E35W: 'W', F41W: 'W',
   },
 };
 
@@ -118,7 +119,9 @@ const matrixAndCertificationPolicy = {
   F30FJ: fixed([4, 6, 8], matrix),
   F44W: fixed([4, 8], matrix),
   F67W: fixed([4, 6, 9], matrix),
-  G11: fixed([], 'thrustcurve.org (G11 listing)', true, 'G11-P'),
+  G11ST: fixed([], 'thrustcurve.org (G11ST listing)', true, 'G11-P'),
+  // Earlier catalogue snapshots list the same motor as G11.
+  G11: fixed([], 'thrustcurve.org (G11ST listing)', true, 'G11-P'),
   G74W: fixed([4, 6, 9], matrix),
   'J550ST-14': fixed([14], tra + 'RMS-54-852/J550ST-14.pdf', true),
   // Per Eric (11 Dec 2026), the matrix's K270W-14A designation for part
@@ -130,18 +133,23 @@ const matrixAndCertificationPolicy = {
   'N3120X-PS': fixed([], tra + '75mm High Power Single Use/N3120W-PS DMS.pdf', true, 'N3120X-PS'),
 };
 
+/** Certified fixed delays for Quest Q-Jets that ThrustCurve previously filed under AeroTech. */
+/** @type {Readonly<Record<string, ReturnType<typeof fixed>>>} */
+export const QUEST_FIXED_DELAY_POLICY = {
+  D22W: fixed([4, 7, 10], tra + '24mm Quest Single Use/Quest Q-Jet D22-4, 7, 10W.pdf'),
+  E26W: fixed([4, 7, 10], tra + '24mm Quest Single Use/Quest Q-Jet E26-4, 7, 10W.pdf'),
+};
+
 /** Fixed entries already in use before the matrix-based catalogue policy. */
 /** @type {Readonly<Record<string, ReturnType<typeof fixed>>>} */
 export const LEGACY_AEROTECH_DELAY_POLICY = {
   D10W: fixed([3, 5, 7], catalog),
   D21T: fixed([4, 7], upc),
-  // ThrustCurve files these two Quest Q-Jets under AeroTech.
-  D22W: fixed([4, 7, 10], tra + '24mm Quest Single Use/Quest Q-Jet D22-4, 7, 10W.pdf'),
+  ...QUEST_FIXED_DELAY_POLICY,
   // AeroTech Motor Data Sheet calls the plugged SKU 051500 E15-PW.
   E15W: fixed([4, 7], upc + '; ' + catalog + '; AeroTech Motor Data Sheet (051500)', true, 'E15-PW'),
   E20W: fixed([4, 7], 'Data Sheets/E20W Promotional Flyer.pdf'),
   E24C: fixed([4, 7, 10], tra + '29mm Model Rocket Single Use/E24-4, 7, 10C.pdf'),
-  E26W: fixed([4, 7, 10], tra + '24mm Quest Single Use/Quest Q-Jet E26-4, 7, 10W.pdf'),
   E30T: fixed([4, 7], upc),
   'F20W/L': fixed([4, 7], lms + 'F20W-L LMS Instructions.pdf'),
   F23FJ: fixed([4, 7], upc),
@@ -207,7 +215,7 @@ export const AEROTECH_RMS_SHIPPED_DELAY_SOURCE = matrix;
 export const AEROTECH_PURCHASE_NAME_MODELS = new Set([
   ...Object.keys(AEROTECH_DELAY_POLICY).filter(model => AEROTECH_DELAY_POLICY[model]?.source === matrix),
   ...AEROTECH_MATRIX_LOADABLES,
-  'G33', 'G71R', 'F23-RCW-SK', 'G11', 'J550ST-14', 'K270W', 'N3120X-PS',
+  'G33', 'G71R', 'F23-RCW-SK', 'G11', 'G11ST', 'J550ST-14', 'K270W', 'N3120X-PS',
 ]);
 
 /** @type {Readonly<Record<string, { settings: readonly number[], source: string }>>} */

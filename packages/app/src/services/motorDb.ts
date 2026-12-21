@@ -345,14 +345,20 @@ const g80tPurchases: readonly (readonly [number, string])[] = [
 ];
 const g80tPurchaseNames = g80tPurchases.map(([, name]) => name.toLowerCase());
 
-function aeroTechPurchaseAliases(catalogue: readonly MotorDbEntry[], name: string) {
+function isQuestQJet(maker: string, designation: string): boolean {
+  const suffixes = VERIFIED_FIXED_DELAY_SUFFIXES['Quest']!;
+  return maker === 'Quest' && Object.hasOwn(suffixes, designation) && Boolean(suffixes[designation]);
+}
+
+function verifiedPurchaseAliases(catalogue: readonly MotorDbEntry[], name: string, legacyRktDefaults = false) {
   let aliases = purchaseAliases.get(catalogue);
   if (!aliases) {
     aliases = new Map();
     for (const row of catalogue) {
+      const verified = (row.manufacturerAbbrev === 'AeroTech' && AEROTECH_PURCHASE_NAME_MODELS.has(row.designation))
+        || isQuestQJet(row.manufacturerAbbrev, row.designation);
       const variants = isCombinedG80T(row) ? g80tPurchases
-        : row.manufacturerAbbrev === 'AeroTech' && AEROTECH_PURCHASE_NAME_MODELS.has(row.designation)
-          && delayPolicy(row).kind === 'fixed'
+        : verified && delayPolicy(row).kind === 'fixed'
           ? policyDelayOptions(row).map(delay => [delay, flownMotorLabel(row, delay, catalogue)] as const) : [];
       for (const [delay, name] of variants) {
         if (!name) continue;
@@ -364,12 +370,19 @@ function aeroTechPurchaseAliases(catalogue: readonly MotorDbEntry[], name: strin
     }
     purchaseAliases.set(catalogue, aliases);
   }
-  return aliases.get(name.trim().toLowerCase());
+  const matches = aliases.get(name.trim().toLowerCase());
+  // /describe preserves the old AeroTech alias behavior because a new match can
+  // change the selected configuration, its delay defaults and staging. Quest
+  // Q-Jet purchase names restore the matches lost in the catalogue rename.
+  return legacyRktDefaults && matches
+    ? new Map([...matches].filter(([row]) => isQuestQJet(row.manufacturerAbbrev, row.designation)))
+    : matches;
 }
 
 /** Delay embedded in a verified maker spelling, for formats with no delay field. */
-export function purchaseDelay(entry: MotorDbEntry, designation: string, catalogue: readonly MotorDbEntry[] = getCatalogue()): number | undefined {
-  return aeroTechPurchaseAliases(catalogue, designation)?.get(entry);
+export function purchaseDelay(entry: MotorDbEntry, designation: string, catalogue: readonly MotorDbEntry[] = getCatalogue(),
+  legacyRktDefaults = false): number | undefined {
+  return verifiedPurchaseAliases(catalogue, designation, legacyRktDefaults)?.get(entry);
 }
 
 /** A known setting outside the motor's policy. */
@@ -851,17 +864,23 @@ const normName = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, ''
  * G80T, the 'unknown'/'custom' sentinels). Exported for motorMatch, which asks
  * it whether the row a reference loaded is the maker the file names.
  */
-export function manufacturerMatches(fileName: string | undefined, abbrev: string): boolean {
-  return makerStanding(fileName, abbrev) > 0;
+export function manufacturerMatches(fileName: string | undefined, abbrev: string, designation?: string): boolean {
+  return makerStanding(fileName, abbrev) > 0 || matchesAeroTechQJet(fileName, abbrev, designation);
+}
+
+// Older files name AeroTech for Q-Jets now catalogued under Quest.
+function matchesAeroTechQJet(fileName: string | undefined, abbrev: string, designation?: string): boolean {
+  return designation !== undefined && isQuestQJet(abbrev, designation) && makerStanding(fileName, 'AeroTech') === 2;
 }
 
 /** A weighing needs an unambiguous maker, even if the file matcher can rank several. */
-export function sameMotorManufacturer(fileName: string, abbrev: string): boolean {
-  const maker = normName(abbrev);
+export function sameMotorManufacturer(fileName: string, abbrev: string, designation?: string): boolean {
+  const matchedMaker = matchesAeroTechQJet(fileName, abbrev, designation) ? 'AeroTech' : abbrev;
+  const maker = normName(matchedMaker);
   if (maker && normName(fileName) === maker) return true;
   const matchesOther = (other: string) => normName(other) !== maker && makerStanding(fileName, other) > 0;
   // The documented merged makers compete even if a live snapshot lacks one.
-  return makerStanding(fileName, abbrev) === 2
+  return makerStanding(fileName, matchedMaker) === 2
     && !MAKER_FAMILIES.some(family => family.some(matchesOther))
     && !getCatalogue().some(m => matchesOther(m.manufacturerAbbrev));
 }
@@ -1235,7 +1254,7 @@ function rankMatches(
   versionCatalogue: MotorDbEntry[] = motors,
 ): DbMotorMatch | null {
   const looseWant = loose(want);
-  const purchase = identity.legacyRktDefaults ? undefined : aeroTechPurchaseAliases(versionCatalogue, want);
+  const purchase = verifiedPurchaseAliases(versionCatalogue, want, identity.legacyRktDefaults);
   // A catalogue designation begins the reference. One with no digit in it —
   // Quest's “MICRO_MAXX_II” — is still a whole designation, so it may begin
   // “MICRO_MAXX_II-1”; prefixWithoutSplit refuses a digit-free short side

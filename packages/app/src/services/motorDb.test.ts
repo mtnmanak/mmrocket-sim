@@ -4,12 +4,18 @@ import { fitsMount, getCatalogue, getCatalogueOverlay, setCatalogueOverlay, MOTO
 import {
   MOTOR_DB, allClasses, classLabel, classesFittingMount, diameterClass,
   displayDesignation, flownMotorLabel, motorLabel, filterMotors, findDbMotor, impulseClassesForMount, impulseLetter,
-  isBlackPowder,
+  isAvailable, isBlackPowder,
   manufacturerMatches, manufacturersForMount, matchDbMotor, nearestCommonClass, PROPELLANT_CODES,
-  propellantsForMount, rangesForMount, sortMotors,
+  propellantsForMount, rangesForMount, sameMotorManufacturer, sortMotors,
 } from './motorDb.js';
 import type { MotorDbEntry, MotorFilter } from './motorDb.js';
 import { labelMotor } from './motorLabels.testSupport.js';
+
+it('keeps Quest black-powder motors distinct from AeroTech', () => {
+  const blackPowder = labelMotor('B4-4', 'Quest');
+  expect(manufacturerMatches('AeroTech', blackPowder.manufacturerAbbrev, blackPowder.designation)).toBe(false);
+  expect(sameMotorManufacturer('AeroTech', blackPowder.manufacturerAbbrev, blackPowder.designation)).toBe(false);
+});
 
 it.each(['G80-7T', 'G80-10T', 'G80-13T', 'G80T-14A'])('finds the combined G80T catalogue row by %s', text => {
   const g80t = { ...labelMotor('G80T', 'AeroTech'), commonName: 'G80', delays: '6,7,8,9,10,11,12,13,14' };
@@ -307,9 +313,14 @@ describe('findDbMotor (.ork motor matching)', () => {
    */
   it('never matches by cutting a number in two', () => {
     const des = (d: string, mfr?: string) => findDbMotor(d, undefined, undefined, mfr)?.designation ?? null;
-    expect(des('G115-WT', 'Cesaroni Technology Inc.')).not.toBe('G11');
-    expect(des('G118-BS', 'CTI')).not.toBe('G11');
-    expect(des('G117WH', 'Cesaroni Technology Inc.')).not.toBe('G11');
+    const g11 = MOTOR_DB.filter(m => m.manufacturerAbbrev === 'AeroTech' && m.commonName === 'G11');
+    expect(g11).toHaveLength(1);
+    expect(des('G115-WT', 'Cesaroni Technology Inc.')).not.toBe(g11[0]!.designation);
+    expect(des('G118-BS', 'CTI')).not.toBe(g11[0]!.designation);
+    expect(des('G117WH', 'Cesaroni Technology Inc.')).not.toBe(g11[0]!.designation);
+    const bareG11 = labelMotor('G11', 'AeroTech');
+    const catalogue = [...MOTOR_DB.filter(m => m.manufacturerAbbrev === 'Cesaroni'), bareG11];
+    expect(matchDbMotor('G119ZZ', undefined, catalogue)).toBeNull();
     expect(des('I800-Vmax', 'Cesaroni Technology Inc.')).not.toBe('I80');   // RATT's
     expect(des('H55', 'unknown')).toBe('H55W');                             // was the 38 mm H550ST
     expect(des('J100', 'HYPER')).toBeNull();                                // was Loki's J1000-LW
@@ -631,7 +642,11 @@ describe('findDbMotor — the second review of the audit', () => {
     const l1090 = matchDbMotor('L1090 P')!;
     expect(l1090.motor.designation).toBe('L1090W');                  // was Cesaroni's 75 mm OOP 4815L1090-P
     expect(l1090.rivals.map((m) => m.designation)).toContain('4815L1090-P');
-    expect(find('B4 4', 'Quest')?.designation).toBe('B4');
+    // The space is a delay separator, so the current Quest B4 family wins.
+    const currentQuestB4 = MOTOR_DB.filter(m => m.manufacturerAbbrev === 'Quest' && m.commonName === 'B4'
+      && isAvailable(m) && m.delays?.split(',').includes('4'));
+    expect(currentQuestB4).toHaveLength(1);
+    expect(find('B4 4', 'Quest')).toBe(currentQuestB4[0]);
   });
 
   it('a catalogue designation with no digit still takes a delay', () => {
@@ -695,7 +710,7 @@ describe('findDbMotor — the third review of the audit', () => {
     expect(find('G1428222ALF', 'AeroTech')?.designation).toBe('G142');
     // Only the whole of the row's own propellant: a number cut short is refused.
     expect(find('G1428222')).toBeNull();
-    expect(find('G115-WT')?.designation).toBe('141G115-13A');     // not AeroTech's G11
+    expect(find('G115-WT')?.designation).toBe('141G115-13A');
   });
 
   /**

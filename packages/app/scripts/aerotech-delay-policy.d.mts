@@ -26,3 +26,4 @@ export const AEROTECH_DELAY_POLICY: Readonly<Record<string, {
   checked: string;
 }>>;
 export const LEGACY_AEROTECH_DELAY_POLICY: typeof AEROTECH_DELAY_POLICY;
+export const QUEST_FIXED_DELAY_POLICY: typeof AEROTECH_DELAY_POLICY;

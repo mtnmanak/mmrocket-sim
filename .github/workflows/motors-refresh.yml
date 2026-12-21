@@ -205,7 +205,11 @@ jobs:
     # sent with node:https since 29 Oct (Node fetch draws a Cloudflare
     # challenge; see the client's header): about four minutes. The 26 Oct run took 22.4 minutes, 17.8 of them the test suite,
     # which grows; 45 minutes is headroom for both, not an expectation.
-    timeout-minutes: 45
+    # It stopped being headroom on 21 Dec 2026: the test step took 26.7 min on
+    # 15 Dec and 31.7 min on 21 Dec (the job about 41), and that day's scheduled
+    # run was cancelled at 45 min inside the tests. 90 minutes, and the step is
+    # still serial; shard it like test-suites.yml if it nears this again.
+    timeout-minutes: 90
     permissions:
       contents: read
     # The verdict the publish job runs on (motor-diff-summary.mjs --github-output).

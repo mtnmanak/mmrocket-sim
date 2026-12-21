@@ -456,7 +456,7 @@ export function parseCdx1Engine(s: string, catalogue?: MotorDbEntry[], legacyRkt
   // D5-P, B4-4 and BB-54-1750 can be exact motor identities.
   const whole = findDbMotor(designation, undefined, catalogue, manufacturer, undefined, legacyRktDefaults);
   const exact = whole?.designation.toLowerCase() === designation.toLowerCase();
-  const purchased = !legacyRktDefaults && whole ? purchaseDelay(whole, designation, catalogue) : undefined;
+  const purchased = whole ? purchaseDelay(whole, designation, catalogue, legacyRktDefaults) : undefined;
   // A purchase alias can supply the delay without rewriting an exact file identity.
   if (whole && purchased != null) return { designation: exact ? designation : whole.designation, manufacturer, delay: purchased,
     explicitDelay: purchased === Infinity ? 'plugged' : purchased };

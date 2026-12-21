@@ -62,18 +62,18 @@ const FIGURES = [...CERTIFIED, ...MEASURED];
  * 0.5 %. Where the catalogue carries a motor these letters certify, its figure
  * IS the letter's, transcribed: as thrustcurve.org served it on 2026-10-01, 37
  * of the 41 matched rows agree on all three figures to 0.11 % or better (the
- * other four, the F52C, H13ST, J99N and N2700W-PS, are held in KNOWN, which
- * holds the B6W too, for its loaded mass alone), and the widest of the 37 are
+ * other four, the F52C, H13ST, J99N and N2700W-PS, were held in KNOWN, which
+ * also recorded the B6W's loaded mass), and the widest of the 37 are
  * rounding (the B6W's 4.87 N·s for the letter's 4.865, 0.10 %; the J1265T's
- * 1,073.3 for 1,072.3, 0.09 %).
+ * 1,073.3 for 1,072.3, 0.09 %). N2700W-PS joined the agreeing rows in the
+ * 2026-12-21 refresh, leaving three thrust disagreements and the B6W in KNOWN.
  * The ± each letter prints is another quantity: the spread between the motors
  * fired, 0.15 to 4.3 % of total impulse, 0.4 to 14.6 % of peak thrust and 0.3
  * to 9.2 % of average thrust. It says how far one motor may stray from the
  * certified figure, not how far a copy of that figure may, and as the tolerance
  * it would pass the J99N's 1.06 % over on impulse (its letter prints ± 1.12 %)
  * for a motor whose peak is 19 % over. So the band is five times the widest
- * rounding, and under the smallest real disagreement in these letters, the
- * N2700W-PS's 0.89 % on average thrust.
+ * rounding and below the remaining thrust disagreements.
  * The length and masses are copied the same way: as served, 39 of the 41 rows
  * agree on length to 0.31 % (the F67C's 112 mm for the letter's 112.35), 39 on
  * loaded mass to 0.23 % (the H14ST's 230 g for 229.47), and 37 of the 38 whose
@@ -226,15 +226,6 @@ const KNOWN = {
         read: '2026-10-01',
       },
     ],
-  },
-  '6623cf91f873440002ac6a28': {
-    designation: 'N2700W-PS',
-    holds: { totImpulseNs: 10322, maxThrustN: 4624.6, avgThrustN: 2692.6, length: 1232.5, totalWeightG: 9058.2, propWeightG: 5275 },
-    why: 'Eric ruled 2026-10-04: total impulse and peak corrected to the bracketed two-motor averages. '
-      + 'Average thrust remains 2692.6 N (letter 2716.9 N), outside the two fields named in the task. '
-      + 'The letter fired two motors and certifies their average, printed in brackets: 10,322 N·s, 4,624.6 N peak, '
-      + '2,716.9 N average (its TMT nomenclature, "10,322 N2717", is built from it). Before correction the row carried the FIRST motor\'s '
-      + 'own figures, 10,637 / 5,553.5 / 2,692.6: 3.1 % over on impulse and 20 % on peak',
   },
   '60ac76068dc4640004c24d93': {
     designation: 'B6W',

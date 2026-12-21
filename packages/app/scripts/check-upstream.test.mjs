@@ -474,20 +474,35 @@ describe('report-only execution, without network', () => {
  * is shared by every check in a run, so nothing here makes it move.
  */
 describe('thrustcurve.org rows this app corrects', () => {
-  it('watches each row 57 field independently, including a partial upstream fix', () => {
-    for (const designation of ['F52C', 'H13ST', 'N2700W-PS']) {
-      const c = MOTOR_CORRECTIONS.find((c) => c.designation === designation);
-      expect(c).toBeDefined();
+  it('watches each active correction field independently', () => {
+    for (const c of MOTOR_CORRECTIONS) {
       const bad = Object.fromEntries(Object.entries(c.fields).map(([f, v]) => [f, v.bad]));
       expect(motorCorrectionVerdicts(c, bad).every((v) => !v.moved)).toBe(true);
       for (const [field, { good }] of Object.entries(c.fields)) {
         const verdicts = motorCorrectionVerdicts(c, { ...bad, [field]: good });
         expect(verdicts.filter((v) => v.moved)).toEqual([
-          expect.objectContaining({ note: `retire motor correction AeroTech ${designation} ${field}` }),
+          expect.objectContaining({ note: `retire motor correction ${c.manufacturer} ${c.designation} ${field}` }),
         ]);
         expect(motorCorrectionVerdicts(c, { ...bad, [field]: good + 0.123 }).filter((v) => v.moved))
-          .toEqual([expect.objectContaining({ note: `investigate motor correction AeroTech ${designation} ${field}` })]);
+          .toEqual([expect.objectContaining({ note: `investigate motor correction ${c.manufacturer} ${c.designation} ${field}` })]);
       }
+    }
+  });
+
+  it('reports only the field that moves in a two-field correction', () => {
+    const correction = { manufacturer: 'Example', designation: 'X1', fields: {
+      length: { bad: 80, good: 100 },
+      maxThrustN: { bad: 20, good: 25 },
+    } };
+    for (const [live, field, action] of [
+      [{ length: 100, maxThrustN: 20 }, 'length', 'retire'],
+      [{ length: 80, maxThrustN: 25 }, 'maxThrustN', 'retire'],
+      [{ length: 101, maxThrustN: 20 }, 'length', 'investigate'],
+      [{ length: 80, maxThrustN: 26 }, 'maxThrustN', 'investigate'],
+    ]) {
+      const verdicts = motorCorrectionVerdicts(correction, live);
+      expect(verdicts.filter(v => !v.moved)).toHaveLength(1);
+      expect(verdicts.filter(v => v.moved).map(v => v.note)).toEqual([`${action} motor correction Example X1 ${field}`]);
     }
   });
 

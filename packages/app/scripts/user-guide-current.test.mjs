@@ -751,6 +751,8 @@ describe('the motor-catalogue corrections the guide states', () => {
   it('names every corrected figure, and the figure thrustcurve.org gives, in the shipped guide', () => {
     expect(readFileSync(SRC, 'utf8')).toContain('{{MOTOR_CORRECTIONS}}');
     const html = allHtml(compileGuide().ts);
+    const correctionSentence = `In the corrected catalogue, ${motorCorrectionsSentence(MOTOR_CORRECTIONS, motors)}.`;
+    expect(html.includes(correctionSentence), 'the generated clauses complete the guide sentence').toBe(true);
     for (const c of MOTOR_CORRECTIONS) {
       for (const { bad, good } of Object.values(c.fields)) {
         expect(html).toMatch(new RegExp(`${c.manufacturer} ${c.designation}[^;.]*\\b${n(good).replace('.', '\\.')} [^;]*thrustcurve\\.org lists ${n(bad)}\\b`));

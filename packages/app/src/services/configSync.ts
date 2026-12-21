@@ -305,7 +305,7 @@ function matchesWeighedMotor(ref: OrkMotorRef, { spec, meta }: MountMotor): bool
   if (!sameDesignation(ref.designation, spec.designation)) return false;
   if (ref.exMotorId !== undefined || meta.exMotorId !== undefined) {
     if (!ref.exMotorId?.trim() || ref.exMotorId !== meta.exMotorId) return false;
-  } else if (!meta.manufacturer || !sameMotorManufacturer(ref.manufacturer, meta.manufacturer)) return false;
+  } else if (!meta.manufacturer || !sameMotorManufacturer(ref.manufacturer, meta.manufacturer, spec.designation)) return false;
   // Compare physical sizes at the catalogue's precision (file sizes are in SI).
   return ref.diameter > 0 && ref.length > 0
     && Math.abs(spec.diameter * 1000 - ref.diameter * 1000) <= 0.5

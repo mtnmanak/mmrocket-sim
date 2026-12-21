@@ -114,6 +114,7 @@ export const XML_JS_SUITES = [
   'src/services/exMotors.audit.test.ts',
   'src/hooks/useNozzleFollow.test.tsx',
   'src/services/importApply.repick.test.ts',
+  'src/services/importApply.test.ts',
   'src/App.openMotorChoices.test.tsx',
   'src/services/importLimits.test.ts',
   // The 2,000-part refusal (board row 84) in all three importers.

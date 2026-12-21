@@ -11,7 +11,7 @@ import { KERNEL_HANDLES } from '../../app/src/services/buildDesign.js';
 import { motorFreeOrk, motorFreeProjection } from '../../app/src/services/describeFile.js';
 import { motorLinkParams } from '../../app/src/services/motorLink.js';
 import { exportOrk, importOrk } from '../../app/src/services/orkFile.js';
-import { MOTOR_DB, type MotorDbEntry } from '../../app/src/services/motorDb.js';
+import { isAvailable, MOTOR_DB, namedDelayChoices, type MotorDbEntry } from '../../app/src/services/motorDb.js';
 import { delayOptions } from '../../app/src/services/motorDelayPolicy.js';
 import { bundleHasCurve, bundledOnlyFetchSpec } from '../../app/src/services/thrustcurve.js';
 import { withKernel } from '../../app/src/services/simulateDesign.js';
@@ -235,6 +235,25 @@ async function describeLegacyFixture(name: string, body: string | Uint8Array,
   expect(out.catalogue).toEqual({ motorsGenerated: MOTORS_GENERATED, curvesGenerated: CURVES_GENERATED });
   return out;
 }
+
+it('carries the sold delay from current Q-Jet CDX1 purchase names through /describe', async () => {
+  const choices = MOTOR_DB.filter(row => row.manufacturerAbbrev === 'Quest' && isAvailable(row))
+    .flatMap(row => namedDelayChoices(row, MOTOR_DB)).filter(({ label }) => /-\d+(?:FJ|W)$/.test(label));
+  expect(choices.length).toBeGreaterThan(0);
+  const fixture = strFromU8(bytesOf('Show-off.CDX1'));
+  for (const { label, delay } of choices) {
+    const body = fixture.replace(/(<(?:Sustainer|Booster1|Booster2)Engine>)[^<]+/g, `$1${label}  (Quest)`);
+    const out = await describeLegacyFixture('q-jet.CDX1', body, delay);
+    expect(out.notes.import.text, label).not.toContain('matched no motor');
+  }
+}, 60_000);
+
+it('keeps the legacy RockSim every-delay default through /describe for a bare Q-Jet name', async () => {
+  const row = MOTOR_DB.find(m => m.manufacturerAbbrev === 'Quest' && m.commonName === 'B4' && isAvailable(m))!;
+  const longest = delayOptions(row).filter(Number.isFinite).at(-1)!;
+  const out = await describeLegacyFixture('q-jet.rkt', rktWithMotor(row.designation, 'Quest', -1), null);
+  expect(out.notes.import.text).toContain(`this takes ${longest} s`);
+});
 
 const parityMotors = new Map<string, MotorDbEntry>();
 for (const designation of ['J90W', 'I170G', 'J180T', 'I215R', 'G80T', 'D13W', 'K1499N', 'F62FJ']) {

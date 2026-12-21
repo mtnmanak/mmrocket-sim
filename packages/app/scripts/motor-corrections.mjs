@@ -52,9 +52,7 @@
  * floor under its length.
  * Where the sources disagree, nothing is corrected unless Eric explicitly rules
  * for a source. Tier 0 row 57 (2026-10-04) rules for the F52C/H13ST product-page
- * peaks (the letters agree when rounded to the pages' tenths), and for the
- * N2700W-PS letter's two-motor averages without a second document. That narrow
- * exception does not authorize other single-document corrections.
+ * peaks (the letters agree when rounded to the pages' tenths).
  *
  * CONTRACT, as apply-preset-corrections.mjs's: idempotent, and loud on surprise.
  * A row holding the known-bad figure is corrected. A row already holding the
@@ -115,25 +113,6 @@ export const MOTOR_CORRECTIONS = [
         url: 'https://d3l66gvjdr7rqw.cloudfront.net/Templates/170652/myimages/h13st%20cert%20letter_1656524721164.pdf',
         says: 'Max Impulse 50.42 N',
         states: { maxThrustN: '50.42' },
-        read: '2026-10-04',
-      },
-    ],
-  },
-  {
-    motorId: '6623cf91f873440002ac6a28',
-    manufacturer: 'AeroTech',
-    designation: 'N2700W-PS',
-    fields: { totImpulseNs: { bad: 10637, good: 10322 }, maxThrustN: { bad: 5553.5, good: 4624.6 } },
-    why: 'Eric, Tier 0 row 57, 2026-10-04 explicitly rules for the certification letter: the bracketed '
-      + 'two-motor averages, not motor 1. This is a scoped exception to the two-document rule. Only the '
-      + 'two fields named in the task are corrected; average thrust and burn time remain the catalogue values.',
-    sources: [
-      {
-        by: 'Tripoli Motor Testing, April 17, 2024 letter, tested March 30, 2024, pages 1-2; local RCS Schematics/'
-          + 'Cert Docs/TRA/RMS-75-10240/N2700W-PS.pdf, visually read (letter types M2700W-PS)',
-        url: 'https://s3.eu-west-1.amazonaws.com/static.fw1.biz/Templates/170652/myimages/n2700w%20tra%20cert_1754333128692.pdf',
-        says: 'Total Impulse [10,322 N.s]; Max Impulse [4624.6 N]; Number of Motors Tested 2',
-        states: { totImpulseNs: '10322', maxThrustN: '4624.6' },
         read: '2026-10-04',
       },
     ],

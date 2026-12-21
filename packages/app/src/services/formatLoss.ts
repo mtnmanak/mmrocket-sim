@@ -115,7 +115,7 @@ function motorIdentityLost(m: OrkExportMotor): boolean {
   const match = matchDbMotor(m.designation, undefined, catalogue, m.manufacturer);
   const other = match && matchDbMotor(m.designation, undefined, catalogue.filter(row => row !== match.motor), m.manufacturer);
   const lost = !match || match.rivals.length > 0 || (Boolean(m.manufacturer)
-    && !manufacturerMatches(m.manufacturer!, match.motor.manufacturerAbbrev))
+    && !manufacturerMatches(m.manufacturer!, match.motor.manufacturerAbbrev, match.motor.designation))
     || Boolean(other && other.tier === match.tier && manufacturerMatches(other.motor.manufacturerAbbrev, match.motor.manufacturerAbbrev));
   verdicts.set(key, lost);
   return lost;

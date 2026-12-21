@@ -513,7 +513,7 @@ function namedMaker(ref: OrkMotorRef): string | null {
 
 /** Does the file name a maker, and one that is not this row's? */
 export function namesOtherMaker(ref: OrkMotorRef, db: MotorDbEntry): boolean {
-  return namedMaker(ref) !== null && !manufacturerMatches(ref.manufacturer, db.manufacturerAbbrev);
+  return namedMaker(ref) !== null && !manufacturerMatches(ref.manufacturer, db.manufacturerAbbrev, db.designation);
 }
 
 /**

@@ -106,7 +106,7 @@ export function toOrkMotor(
   // file's spelling. Without a bound motor ID, an older stored identity cannot
   // be confirmed: omit it so desktop resolves the loaded maker and designation.
   const sameMaker = !!mm.meta?.orkManufacturer && !!mm.meta.manufacturer
-    && manufacturerMatches(mm.meta.orkManufacturer, mm.meta.manufacturer);
+    && manufacturerMatches(mm.meta.orkManufacturer, mm.meta.manufacturer, mm.spec?.designation);
   const sameMotor = !ex && mm.meta?.orkMotorId !== undefined
     && mm.meta.orkMotorId === mm.meta.motorId && (!mm.meta.orkManufacturer || sameMaker);
   // Open and the chooser bind an EX ID only when it matches the file's motor.
@@ -136,7 +136,7 @@ export function toOrkMotor(
     // The confirmed file identity wins over the display abbreviation — but the
     // thrustcurve abbrevs (AeroTech/Cesaroni/Estes…) are registered desktop
     // alternate names, so a database-picked motor still matches.
-    ...(ex ? exFields : { manufacturer: weighed ? manufacturerForWeighing(fileMaker, maker) : fileMaker }),
+    ...(ex ? exFields : { manufacturer: weighed ? manufacturerForWeighing(fileMaker, maker, mm.spec?.designation) : fileMaker }),
     ...(type ? { type } : {}),
     ...(sameMotor && mm.meta?.orkDigest ? { digest: mm.meta.orkDigest } : {}),
     diameter: mm.spec?.diameter ?? 0,
@@ -159,8 +159,8 @@ function hasPadMass(motor: Pick<MountMotor, 'padMassKg'>): boolean {
   return typeof kg === 'number' && Number.isFinite(kg) && kg > 0;
 }
 
-function manufacturerForWeighing(fileMaker: string | undefined, maker: string | undefined): string | undefined {
-  return fileMaker && maker && !sameMotorManufacturer(fileMaker, maker) ? maker : fileMaker;
+function manufacturerForWeighing(fileMaker: string | undefined, maker: string | undefined, designation?: string): string | undefined {
+  return fileMaker && maker && !sameMotorManufacturer(fileMaker, maker, designation) ? maker : fileMaker;
 }
 
 /**

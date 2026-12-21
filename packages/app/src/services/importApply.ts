@@ -610,12 +610,12 @@ export function planImport(
             // the looser catalogue test covers abbreviations.
             ? exMaker !== undefined && exMaker.trim().toLowerCase() !== ref.manufacturer?.trim().toLowerCase()
               && !manufacturerMatches(ref.manufacturer, exMaker)
-            : !!maker && !sameMotorManufacturer(ref.manufacturer, maker);
+            : !!maker && !sameMotorManufacturer(ref.manufacturer, maker, mm.spec.designation);
         if (validPadMass && weighingMismatch === undefined && namedMotorManufacturer(ref.manufacturer) !== null && otherMotor) {
           const namedMaker = noteField(ref.manufacturer);
           // "Ambiguous maker" only when the maker is the one thing that fails the check.
-          weighingMismatch = !ref.exMotorId && !mm.meta.exMotorId && maker && manufacturerMatches(ref.manufacturer, maker)
-            && ambiguousMotorManufacturer(ref.manufacturer)
+          weighingMismatch = !ref.exMotorId && !mm.meta.exMotorId && maker
+            && manufacturerMatches(ref.manufacturer, maker, mm.spec.designation) && ambiguousMotorManufacturer(ref.manufacturer)
             // A size the file left out cannot conflict: compare with the loaded motor's.
             && adoptsRefPadMass({ ...ref, manufacturer: maker, padMassKg,
               diameter: ref.diameter > 0 ? ref.diameter : mm.spec.diameter,
