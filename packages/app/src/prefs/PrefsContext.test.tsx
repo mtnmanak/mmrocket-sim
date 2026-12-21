@@ -476,3 +476,20 @@ it('keeps older preferences and applies the default note settings', () => {
   mount();
   expect(seen.prefs).toMatchObject({ daylight: true, noteMode: 'full', mutedNotes: [], noteHintSeen: false });
 });
+
+it.each([{ 'delay-offset': 'caution' }, 7])('rejects non-array mutes %j at load, edit and cross-tab refresh', mutedNotes => {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ noteMode: 'summary', mutedNotes }));
+  mount();
+  expect(seen.prefs).toMatchObject({ noteMode: 'summary', mutedNotes: [] });
+
+  act(() => { seen.editPrefs(latest => ({ ...latest, noteMode: 'compact', mutedNotes: mutedNotes as unknown as Preferences['mutedNotes'] })); });
+  expect(seen.prefs).toMatchObject({ noteMode: 'compact', mutedNotes: [] });
+  expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toMatchObject({ noteMode: 'compact', mutedNotes: [] });
+
+  act(() => { seen.editPrefs(latest => ({ ...latest, mutedNotes: [{ type: 'delay-offset', tier: 'caution' }] })); });
+  expect(seen.prefs.mutedNotes).toHaveLength(1);
+  const newValue = JSON.stringify({ noteMode: 'full', mutedNotes });
+  localStorage.setItem(STORAGE_KEY, newValue);
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY, storageArea: localStorage, newValue })); });
+  expect(seen.prefs).toMatchObject({ noteMode: 'full', mutedNotes: [] });
+});

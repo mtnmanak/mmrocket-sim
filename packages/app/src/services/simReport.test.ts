@@ -4517,3 +4517,39 @@ it('uses producer evidence when a recovery name resembles an old stability advis
   expect(run.comments).toBe('Static margin 0.8 cal opens at 30 m/s');
   expect(run.commentTypes).toEqual(['opening-speed']);
 });
+
+it.each([
+  { margin: 0.8, floor: 0.7, type: 'static-margin-short', text: 'rocket this short' },
+  { margin: 3.5, floor: 1, type: 'static-margin-over', text: 'weathercocks readily' },
+] as const)('retags a replaced under-stable advisory as $type', ({ margin, floor, type, text }) => {
+  const run = {
+    comments: 'Surface wind high | Static margin 0.75 cal — under-stable. | Fast opening',
+    commentLevels: ['caution', 'warning', 'warning'],
+    commentTypes: ['ground-wind', 'static-margin-under', 'opening-speed'],
+    launchStaticMarginCal: margin, stabilityFloorCal: floor,
+  } as SimRun;
+  reconcileRunStability(run);
+  expect(run.commentTypes).toEqual(['ground-wind', type, 'opening-speed']);
+  expect(flightNotes(run, INITIAL_UNITS).comments[1]).toMatchObject({
+    type, tier: 'caution', text: expect.stringContaining(text),
+  });
+});
+
+it.each([
+  { name: 'all aligned', fields: {}, levelsKnown: true },
+  { name: 'fewer levels', fields: { commentLevels: ['caution'] } },
+  { name: 'more levels', fields: { commentLevels: ['caution', 'warning', 'info', 'info'] } },
+  { name: 'missing levels', fields: { commentLevels: undefined } },
+  { name: 'non-array levels with the right length', fields: { commentLevels: 'abc' } },
+  { name: 'fewer comments', fields: { comments: 'Wind | Opening fast' } },
+  { name: 'more comments', fields: { comments: 'Wind | Opening fast | Model limit | One more note' } },
+])('reads comment types and levels only when aligned ($name)', ({ fields, levelsKnown = false }) => {
+  const types = ['ground-wind', 'opening-speed', 'barrowman-fast-model-limit'];
+  const run = {
+    comments: 'Wind | Opening fast | Model limit',
+    commentLevels: ['caution', 'warning', 'info'],
+    commentTypes: types, ...fields,
+  } as SimRun;
+  expect(commentTypesOf(run)).toEqual(levelsKnown ? types : undefined);
+  expect(flightNotes(run, INITIAL_UNITS).levelsKnown).toBe(levelsKnown);
+});

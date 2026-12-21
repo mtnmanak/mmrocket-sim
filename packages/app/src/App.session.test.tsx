@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { App } from './App.js';
-import { AERO_NAME, PrefsProvider } from './prefs/PrefsContext.js';
+import { AERO_NAME, PrefsProvider, usePrefs } from './prefs/PrefsContext.js';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +29,8 @@ import * as warningImports from './services/storedRunIdentity.js';
 import { addRuns, loadRuns } from './services/simStore.js';
 import * as runStorage from './services/simStore.js';
 import { savedConfigLabel } from './model/design.js';
-import { IMPERIAL_UNITS, uiToSi } from './prefs/units.js';
+import { IMPERIAL_UNITS, INITIAL_UNITS, METRIC_UNITS, uiToSi } from './prefs/units.js';
+import { flightNotes } from './services/flightNotes.js';
 import { resolveFlightState } from './services/flightState.js';
 import { warningAcksOf, type AckKey } from './services/warningAck.js';
 import { exportCdx1 } from './services/rasaeroFile.js';
@@ -178,13 +179,13 @@ it('keeps saved notes from another design visible despite matching component and
   };
   await open('Open design');
   expect(host.querySelectorAll('.flight-notes summary'), host.querySelector('.simdet-when')?.textContent ?? '').toHaveLength(2);
-  expect(alert()).toBe('1 acknowledged');
+  expect(alert()).toBe('');
   for (const name of ['Foreign design', 'Legacy design', 'Other tab', 'Batch run', 'Imported summary']) {
     await open(name);
     expect(notes()).toContain('Landing under Main at 24 ft/s.');
     expect(notes()).toContain('High ground wind at launch.');
     expect(host.querySelectorAll('.flight-notes summary, .flight-notes button[data-ack-index]')).toHaveLength(0);
-    expect(alert()).toBe(name === 'Imported summary' ? '' : 'Landing under Main at 24 ft/s.');
+    expect(alert()).toBe('');
   }
   await designAction('New');
   const newId = storedSession()?.warningAckDesignId;
@@ -204,7 +205,7 @@ it('keeps saved notes from another design visible despite matching component and
   expect(host.querySelectorAll('.flight-notes summary, .flight-notes button[data-ack-index]')).toHaveLength(0);
 }, 30_000);
 
-async function mountLandingDesign() {
+async function mountLandingDesign(Page = App) {
   await mountApp();
   await waitFor(starterStored, 'starter motor');
   await unmountAll();
@@ -213,7 +214,7 @@ async function mountLandingDesign() {
     .find(node => node.type === 'parachute')!;
   const tree = updateNode(session.tree, chute.id!, { id: 'c7', name: 'Canopy A', diameter: 0.13 });
   localStorage.setItem(SESSION_KEY, JSON.stringify({ ...session, tree }));
-  return mountApp();
+  return mountApp(Page);
 }
 
 async function flyAndSave(host: HTMLElement) {
@@ -287,6 +288,8 @@ it('keeps the deleted canopy’s saved note in full after reload and addition of
 it('shows an acknowledged landing note in full after a design edit and folds it after flying again', async () => {
   const host = await mountLandingDesign();
   await flyAndSave(host);
+  const alert = host.querySelector('.sr-only[aria-live="assertive"][role="alert"]')!;
+  const announcement = alert.firstElementChild;
   await act(async () => landingAckButton(host, 'Canopy A')!.click());
   expect(host.querySelector(flightFolds)?.textContent).toContain('1 acknowledged');
   await act(async () => button(host, 'Design').click());
@@ -297,13 +300,66 @@ it('shows an acknowledged landing note in full after a design edit and folds it 
   await act(async () => host.querySelector<HTMLElement>('tr.motor-row')!.click());
   expect(host.querySelector('.flight-notes.message-danger')?.textContent).toContain('Landing under Canopy A');
   expect(host.querySelectorAll(`${flightAckButtons}, ${flightFolds}`)).toHaveLength(0);
-  expect(host.querySelector('.sr-only[aria-live="assertive"][role="alert"]')?.textContent).toContain('Landing under Canopy A');
+  expect(announcement).not.toBeNull();
+  expect(alert.firstElementChild).toBe(announcement);
   await flyAndSave(host);
   expect(host.querySelector(flightFolds)?.textContent).toContain('1 acknowledged');
   await act(async () => host.querySelector<HTMLElement>(flightFolds)!.click());
   const unack = host.querySelector<HTMLButtonElement>(`${flightAckButtons}[aria-label^="Un-acknowledge: Landing under Canopy A"]`)!;
   await act(async () => unack.click());
   expect(landingAckButton(host, 'Canopy A')).toBeTruthy();
+}, 30_000);
+
+it('updates the assertive region once per Launch, including identical announcements', async () => {
+  let editPrefs!: ReturnType<typeof usePrefs>['editPrefs'];
+  function Page() {
+    const { editPrefs: edit } = usePrefs();
+    useEffect(() => { editPrefs = edit; }, [edit]);
+    return <App />;
+  }
+  const host = await mountLandingDesign(Page);
+  const region = host.querySelector('.sr-only[aria-live="assertive"][role="alert"]')!;
+  expect(region.textContent).toBe('');
+  const firstRun = await flyAndSave(host);
+  const first = region.firstElementChild;
+  const firstText = region.textContent;
+  const landing = flightNotes(firstRun, INITIAL_UNITS).comments.find(note => note.type === 'landing-rate')!;
+  expect(firstText).toContain(landing.text);
+  const expectFirst = () => {
+    expect(region.firstElementChild).toBe(first);
+    expect(region.textContent).toBe(firstText);
+  };
+
+  await act(async () => landingAckButton(host, 'Canopy A')!.click());
+  expectFirst();
+  await act(async () => { editPrefs(prefs => ({ ...prefs, mutedNotes: [{ type: 'landing-rate', tier: 'danger' }] })); });
+  expectFirst();
+  await act(async () => { editPrefs(prefs => ({ ...prefs, noteMode: 'summary' })); });
+  expectFirst();
+  await act(async () => { editPrefs(prefs => ({ ...prefs, units: METRIC_UNITS })); });
+  expectFirst();
+
+  await flyAndSave(host);
+  const second = region.firstElementChild;
+  const secondText = region.textContent;
+  expect(second).not.toBe(first);
+  expect(secondText).toContain('1 acknowledged.');
+  const imported = { ...firstRun, id: 'inspection', rocket: 'Imported inspection', importedSummary: true };
+  addRuns([imported]);
+  await flyAndSave(host);
+  expect(region.textContent).toBe(secondText);
+  expect(region.firstElementChild).not.toBe(second);
+  const latest = region.firstElementChild;
+  await openSavedRuns(host);
+  const rows = [...host.querySelectorAll<HTMLTableRowElement>('tr.motor-row')];
+  for (const run of [firstRun, imported]) {
+    const row = rows.findLast(row => row.cells[0]?.textContent === run.rocket)!;
+    expect(row.classList.contains('motor-row-picked')).toBe(false);
+    await act(async () => row.click());
+    expect(row.classList.contains('motor-row-picked')).toBe(true);
+    expect(region.firstElementChild).toBe(latest);
+    expect(region.textContent).toBe(secondText);
+  }
 }, 30_000);
 
 it('resaves the reservation for a deleted acknowledged part and keeps it on a second reload', async () => {

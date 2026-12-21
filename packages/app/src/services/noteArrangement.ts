@@ -1,13 +1,13 @@
 import type { UnitSelection } from '../prefs/units.js';
 import { flightNotes, type FlightNote } from './flightNotes.js';
 import { canMuteNote, knownNoteType, noteClass, NOTE_TIER_RANK, type NoteMode, type NoteMute } from './noteTypes.js';
-import type { SimRun } from './simReport.js';
+import { recordedSafetyLimits, SAFETY_LIMIT_KEYS } from './safetyLimits.js';
+import { listAnd, type SimRun } from './simReport.js';
 import { isAcknowledged, type AckKey } from './warningAck.js';
 
 type Fold = 'tier' | 'unchanged' | 'muted' | 'acknowledged';
 export interface PreviousNotes {
-  notes: readonly Pick<FlightNote, 'tier' | 'text'>[];
-  keys: readonly AckKey[];
+  notes: readonly Pick<FlightNote, 'tier' | 'text' | 'ack'>[];
 }
 
 interface NotePolicy {
@@ -16,6 +16,26 @@ interface NotePolicy {
   acks?: readonly AckKey[];
   previous?: PreviousNotes;
   levelsKnown: boolean;
+}
+
+function unchangedNotes(notes: readonly FlightNote[], previous: PreviousNotes): Set<number> {
+  const remaining = [...previous.notes];
+  const unchanged = new Set<number>();
+  // Protected, acknowledged and muted notes also use up their previous matches, so another copy counts as new.
+  notes.forEach((note, index) => {
+    const match = remaining.findIndex(entry => entry.tier === note.tier && entry.text === note.text);
+    if (match === -1) return;
+    remaining.splice(match, 1);
+    unchanged.add(index);
+  });
+  notes.forEach((note, index) => {
+    if (unchanged.has(index) || !note.ack) return;
+    const match = remaining.findIndex(entry => entry.ack && isAcknowledged([entry.ack], note.ack));
+    if (match === -1) return;
+    remaining.splice(match, 1);
+    unchanged.add(index);
+  });
+  return unchanged;
 }
 
 export function arrangeNotes<T extends FlightNote>(
@@ -28,20 +48,12 @@ export function arrangeNotes<T extends FlightNote>(
     muted: { danger: [], caution: [], information: [] },
     acknowledged: { danger: [], caution: [], information: [] },
   };
-  const counts = new Map<string, number>();
-  const textKey = (note: Pick<FlightNote, 'tier' | 'text'>) => JSON.stringify([note.tier, note.text]);
-  if (mode === 'compact') for (const note of previous?.notes ?? []) {
-    const key = textKey(note);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
+  const unchanged = mode === 'compact' && previous ? unchangedNotes(notes, previous) : undefined;
 
-  for (const note of notes) {
+  for (const [index, note] of notes.entries()) {
     const { tier } = note;
     const danger = tier === 'danger';
     const protectedNote = note.high || (danger && (!knownNoteType(note.type) || noteClass(note.type) === 'hard'));
-    const key = mode === 'compact' && previous && !danger ? textKey(note) : undefined;
-    const count = key === undefined ? 0 : counts.get(key) ?? 0;
-    if (key !== undefined && count > 0) counts.set(key, count - 1);
     if (protectedNote) {
       (mode === 'summary' && danger ? folds.tier.danger : shown).push(note);
     } else if (!levelsKnown && note.kind === 'comment') {
@@ -52,7 +64,7 @@ export function arrangeNotes<T extends FlightNote>(
       folds.muted[tier].push(note);
     } else if (mode === 'summary' || (mode === 'compact' && !danger && !previous)) {
       folds.tier[tier].push(note);
-    } else if (mode === 'compact' && !danger && previous && (count > 0 || isAcknowledged(previous.keys, note.ack))) {
+    } else if (!danger && unchanged?.has(index)) {
       folds.unchanged[tier].push(note);
     } else {
       shown.push(note);
@@ -63,13 +75,74 @@ export function arrangeNotes<T extends FlightNote>(
 
 export function previousFlightOf(run: SimRun, history: readonly SimRun[]): SimRun | undefined {
   const design = run.warningAckDesignId;
-  if (design === undefined || !history.some(candidate => candidate.id === run.id)) return undefined;
-  return history.find(candidate => candidate.id !== run.id && candidate.when < run.when
-    && candidate.warningAckDesignId === design && !candidate.batch && !candidate.importedSummary);
+  if (typeof design !== 'string' || !design || !Number.isFinite(run.when) || run.importedSummary
+    || !history.some(candidate => candidate.id === run.id)) return undefined;
+
+  let previous: SimRun | undefined;
+  for (const candidate of history) {
+    if (candidate.id !== run.id && candidate.warningAckDesignId === design && !candidate.batch && !candidate.importedSummary
+      && Number.isFinite(candidate.when) && candidate.when < run.when && (!previous || candidate.when > previous.when)) {
+      previous = candidate;
+    }
+  }
+  return previous;
 }
 
-export function previousNotes(run: SimRun, units: UnitSelection): PreviousNotes {
-  const { warnings, comments } = flightNotes(run, units);
+export function previousNotes(run: SimRun, units: UnitSelection, current: Pick<SimRun, 'safetyLimits'>): PreviousNotes {
+  const { warnings, comments, levelsKnown } = flightNotes(run, units);
+  const priorLimits = recordedSafetyLimits(run.safetyLimits);
+  const currentLimits = recordedSafetyLimits(current.safetyLimits);
+  const sameLimits = SAFETY_LIMIT_KEYS.every(key => priorLimits[key] === currentLimits[key]);
+  const comparableComments = levelsKnown ? comments.filter(note => note.tier !== 'danger' || comparableDanger(note)) : [];
+  const notes = [...warnings, ...comparableComments];
+  return { notes: sameLimits ? notes : notes.map(({ tier, text }) => ({ tier, text })) };
+}
+
+function comparableDanger(note: FlightNote): boolean {
+  return note.tier === 'danger' && note.type !== undefined
+    && (noteClass(note.type) === 'hard' || note.ack?.value !== undefined);
+}
+
+function countPhrase(count: number, singular: string, plural = singular): string[] {
+  return count ? [`${count} ${count === 1 ? singular : plural}`] : [];
+}
+
+export function flightDangerAlert(
+  run: SimRun, units: UnitSelection, acks: readonly AckKey[], mutes: readonly NoteMute[], previous?: SimRun,
+): string {
+  const { warnings, comments, levelsKnown } = flightNotes(run, units);
   const notes = [...warnings, ...comments];
-  return { notes, keys: notes.flatMap(note => note.ack ? [note.ack] : []) };
+  if (!notes.length) return '';
+
+  const { shown, folds } = arrangeNotes(notes, { mode: 'full', acks, mutes, levelsKnown });
+  const matchesPrevious = previous && unchangedNotes(notes, previousNotes(previous, units, run));
+  const visible = new Set(shown);
+  const labels: string[] = [];
+  let unchanged = 0;
+  let cautions = 0;
+  let information = 0;
+  for (const [index, note] of notes.entries()) {
+    if (!visible.has(note)) continue;
+    if (note.tier === 'caution') cautions++;
+    else if (note.tier === 'information') information++;
+    else if (comparableDanger(note) && matchesPrevious?.has(index)) unchanged++;
+    else {
+      const label = (note.kind === 'warning' ? note.label : note.text).trimEnd();
+      labels.push(/[.!?]$/.test(label) ? label : `${label}.`);
+    }
+  }
+  const counts = listAnd([
+    ...countPhrase(unchanged, 'unchanged danger', 'unchanged dangers'),
+    ...countPhrase(cautions, 'caution', 'cautions'),
+    ...countPhrase(information, 'note', 'notes'),
+  ]);
+  const folded = [
+    ...countPhrase(Object.values(folds.acknowledged).flat().length, 'acknowledged'),
+    ...countPhrase(Object.values(folds.muted).flat().length, 'muted'),
+  ];
+  return [
+    ...(labels.length ? labels : ['No new dangers.']),
+    ...(counts ? [`${labels.length ? 'Also ' : ''}${counts}.`] : []),
+    ...(folded.length ? [`${folded.join(', ')}.`] : []),
+  ].join(' ');
 }

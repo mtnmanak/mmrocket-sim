@@ -25,7 +25,8 @@ import type { MountMotor } from '../model/design.js';
 import { DEFAULT_CONDITIONS } from './LaunchPanel.js';
 import { gradeBatchRun, type Criteria } from '../services/batchCriteria.js';
 import type { FlightResult, RocketTree, StaticInfo } from '@online-openrocket/engine';
-import { flightDangerAlert, flightNotes } from '../services/flightNotes.js';
+import { flightNotes } from '../services/flightNotes.js';
+import { flightDangerAlert } from '../services/noteArrangement.js';
 import { ackSubject, type AckKey } from '../services/warningAck.js';
 import * as fileName from '../services/fileName.js';
 import * as xlsx from '../services/xlsx.js';
@@ -590,7 +591,7 @@ it.each([false, true])('moves focus after un-acknowledging a deleted source (oth
   expect(document.activeElement).toBe(target);
 });
 
-it('announces a motor fit caution until it is acknowledged and retains HIGH information warnings', () => {
+it('counts a motor fit caution and HIGH information, and counts the acknowledged caution separately', () => {
   const warning = { key: 'MOTOR_TOO_LONG', message: 'Long motor', priority: 'NORMAL' as const,
     sources: [{ name: 'Mount' }, { name: 'C6' }], motorFit: { actualM: 0.07, limitM: 0.03 } };
   const fit = warningAckOf(warning)!;
@@ -599,18 +600,19 @@ it('announces a motor fit caution until it is acknowledged and retains HIGH info
   const [caution, information] = flightNotes(saved, units.INITIAL_UNITS).warnings;
   expect(caution?.tier).toBe('caution');
   expect(information?.tier).toBe('information');
-  expect(flightDangerAlert(saved, units.INITIAL_UNITS, [])).toBe(`${caution!.label} ${information!.label}`);
-  expect(flightDangerAlert(saved, units.INITIAL_UNITS, [fit])).toBe(`${information!.label} 1 acknowledged`);
+  expect(flightDangerAlert(saved, units.INITIAL_UNITS, [], [])).toBe('No new dangers. 1 caution and 1 note.');
+  expect(flightDangerAlert(saved, units.INITIAL_UNITS, [fit], [])).toBe('No new dangers. 1 note. 1 acknowledged.');
 });
 
 it('keeps legacy comments visible and announces only the unacknowledged Danger notes', () => {
-  const saved = warningRun();
-  const alert = () => flightDangerAlert(saved, units.INITIAL_UNITS, [saved.commentAcks![0]!]);
-  expect(flightDangerAlert(saved, units.INITIAL_UNITS, [])).toContain('Landing under Main at 22 ft/s.');
-  expect(alert()).toBe('Drogue descent at 94 ft/s. Booster lands at 24 ft/s. 1 acknowledged');
-  const legacy = { ...saved, commentAcks: undefined };
+  const saved: SimRun = { ...warningRun(), commentTypes: ['landing-rate', 'drogue-descent', 'landing-rate'] };
+  const [landing, ...others] = flightNotes(saved, units.INITIAL_UNITS).comments.map(note => note.text);
+  expect(flightDangerAlert(saved, units.INITIAL_UNITS, [], [])).toContain(landing);
+  expect(flightDangerAlert(saved, units.INITIAL_UNITS, [saved.commentAcks![0]!], []))
+    .toBe([...others, '1 acknowledged.'].join(' '));
+  const legacy = { ...saved, commentAcks: undefined, commentTypes: undefined };
   render(<SimRunDetails run={legacy} warningAck={{ acks: [saved.commentAcks![0]!], onChange: () => {} }} />);
-  expect(host.querySelector('.flight-notes')?.textContent).toContain('Landing under Main at 22 ft/s.');
+  expect(host.querySelector('.flight-notes')?.textContent).toContain(landing);
   expect(host.querySelector('.flight-notes button[data-ack-index]')).toBeNull();
   expect(flightNotes({ ...saved, commentAcks: saved.commentAcks!.slice(1) }, units.INITIAL_UNITS).comments
     .every(note => note.ack === undefined)).toBe(true);

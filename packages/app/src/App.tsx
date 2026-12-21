@@ -167,7 +167,7 @@ import {
 import { APP_HYBRID_BAND, type AeroProvenance } from './services/aeroProvenance.js';
 import { Note, type NoteTier } from './components/Note.js';
 import { formatWarningText, staticWarningTier, warningAckOf } from './services/simWarnings.js';
-import { flightDangerAlert } from './services/flightNotes.js';
+import { flightDangerAlert, previousFlightOf } from './services/noteArrangement.js';
 import { acknowledge, highestWarningAckNodeId, preserveWarningAcks, unacknowledge, warningAcksOf, withoutWarningAcks, type AckKey } from './services/warningAck.js';
 import { WarningNotes, type WarningAckControls } from './components/WarningNotes.js';
 import { StaticWarning } from './components/WarningCode.js';
@@ -1026,6 +1026,9 @@ export function App() {
   const resultsMainRef = useRef<HTMLElement>(null);
   const motorsHeading = useRef<HTMLHeadingElement>(null);
   const [flightSaid, setFlightSaid] = useState({ seq: 0, text: '' });
+  const [dangerSaid, setDangerSaid] = useState({ seq: 0, text: '' });
+  const dangerAlertPrefs = useRef(prefs);
+  useLayoutEffect(() => { dangerAlertPrefs.current = prefs; }, [prefs]);
   const [simError, setSimError] = useState<string | null>(null);
   // Separate from the file note: repairing a loadout must preserve other import warnings.
   const [motorLoadoutRepair, setMotorLoadoutRepair] = useState<Notice | null>(null);
@@ -2868,7 +2871,8 @@ export function App() {
         // Saved simulations keeps the flight whatever is on screen now: it is
         // stamped with the design it flew, and selecting it says what changed
         // since — a Launch press never simply vanishes.
-        recordRuns(addRun(run));
+        const savedRuns = addRun(run);
+        recordRuns(savedRuns);
         sessionDebugLog.record('launch-complete');
         const patchVisibleRun = (patch: RunReportPatch, patchSavedRow = true) => {
           const apply = <R extends SimRun | null,>(entry: R): R =>
@@ -2915,6 +2919,10 @@ export function App() {
         // REMOVING a flight.
         markFlown();
         setSimError(null);
+        const previous = previousFlightOf(run, [run, ...savedRuns]);
+        const { units, mutedNotes } = dangerAlertPrefs.current;
+        const dangerText = flightDangerAlert(run, units, warningAcksOf(treeRef.current), mutedNotes, previous);
+        setDangerSaid(prev => ({ seq: prev.seq + 1, text: dangerText }));
         setFlightSaid((prev) => ({
           seq: prev.seq + 1,
           text: runStoppedEarly(run) ? 'The flight stopped early. The results are incomplete.'
@@ -6905,7 +6913,7 @@ export function App() {
       </div>
       <SiteBandFooter nav={mmrNav} />
       <div className="sr-only" role="alert" aria-live="assertive">
-        {!inspectedSummary && lastRun && flightDangerAlert(lastRun, prefs.units, lastRunWarningAck?.acks ?? [])}
+        {dangerSaid.text && <span key={dangerSaid.seq}>{dangerSaid.text}</span>}
       </div>
       <NoticeBar notices={notices} />
       {bundleSource && <FlightDataBundleDialog source={bundleSource} onClose={() => setBundleSource(null)} />}

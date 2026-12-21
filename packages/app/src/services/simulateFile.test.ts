@@ -669,6 +669,10 @@ it('types the hard booster recovery and plugged-charge consequences on kernel fl
   };
   expect(notes(await refly('never'))).toContainEqual(expect.objectContaining({ type: 'booster-recovery-never-opened', tier: 'danger' }));
   const plugged = notes(await refly('ejection'));
-  expect(plugged).toContainEqual(expect.objectContaining({ type: 'plugged-recovery-consequence', tier: 'danger' }));
-  expect(plugged).toContainEqual(expect.objectContaining({ type: 'plugged-ignition-consequence', tier: 'danger' }));
+  expect(plugged).toContainEqual(expect.objectContaining({
+    type: 'plugged-recovery-consequence', tier: 'danger', text: expect.stringContaining('“Booster chute” did not deploy.'),
+  }));
+  expect(plugged).toContainEqual(expect.objectContaining({
+    type: 'plugged-ignition-consequence', tier: 'danger', text: expect.stringMatching(/^The motor in .+ did not ignite\./),
+  }));
 }, 60_000);

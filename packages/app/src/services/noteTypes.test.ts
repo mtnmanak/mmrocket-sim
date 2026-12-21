@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { URL } from 'node:url';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath, URL } from 'node:url';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
 import { canMuteNote, knownNoteType, NOTE_TYPES } from './noteTypes.js';
@@ -7,25 +8,69 @@ import { WARNING_LABEL } from './simWarnings.js';
 
 it('requires a registry entry at every report producer and for every warning label', () => {
   for (const key of Object.keys(WARNING_LABEL)) expect(knownNoteType(key), key).toBe(key);
-  const forwarded = new Set([
-    'note.type', 'consequence.type', 'line.type', 'advisory.type',
-    'type',
-    "unlit ? 'nozzle-configured-unlit' : 'nozzle-pressure-model'",
-    "b.recoveryFitted ? 'booster-recovery-never-opened' : 'booster-no-recovery'",
+  const forwarded = new Set(['note.type', 'consequence.type', 'line.type', 'advisory.type', 'type']);
+  const typeProducers = new Map([
+    ['flightAdvisories.ts', 'type'], ['mountAngle.ts', 'type'],
+    ['buildDesign.ts', 'type'], ['motorFitWarnings.ts', 'key'],
   ]);
+  const src = fileURLToPath(new URL('../', import.meta.url));
   const calls = new Set<string>();
-  for (const file of ['simReport.ts', 'simulateDesign.ts', 'batchSweep.ts']) {
-    const source = ts.createSourceFile(file, readFileSync(new URL('./' + file, import.meta.url), 'utf8'),
-      ts.ScriptTarget.Latest, true);
-    function visit(node: ts.Node): void {
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)
-        && ['say', 'sayDevice', 'appendRunComment'].includes(node.expression.text)) {
-        calls.add(node.expression.text);
-        const type = node.arguments[0]!;
-        if (ts.isStringLiteral(type)) expect(knownNoteType(type.text), file).toBe(type.text);
-        else expect(forwarded.has(type.getText(source)), file + ': ' + type.getText(source)).toBe(true);
+  for (const file of readdirSync(src, { withFileTypes: true, recursive: true })) {
+    if (!file.isFile() || !/\.tsx?$/.test(file.name)) continue;
+    const path = join(file.parentPath, file.name);
+    const text = readFileSync(path, 'utf8');
+    const report = file.name === 'simReport.ts';
+    const producerProperty = typeProducers.get(file.name);
+    if (!report && !producerProperty && !text.includes('appendRunComment')) continue;
+    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+    const appendNames = new Set(['appendRunComment']);
+    for (const statement of source.statements) {
+      if (!ts.isImportDeclaration(statement)) continue;
+      const bindings = statement.importClause?.namedBindings;
+      if (!bindings || !ts.isNamedImports(bindings)) continue;
+      for (const { propertyName, name } of bindings.elements) {
+        if (propertyName?.text === 'appendRunComment') appendNames.add(name.text);
       }
-      ts.forEachChild(node, visit);
+    }
+
+    function checkType(value: ts.Expression, allowed: ReadonlySet<string> = new Set()): void {
+      const location = `${file.name}:${source.getLineAndCharacterOfPosition(value.getStart(source)).line + 1}`;
+      if (ts.isStringLiteral(value)) {
+        expect(knownNoteType(value.text), location).toBe(value.text);
+      } else if (ts.isAsExpression(value)) {
+        checkType(value.expression, allowed);
+      } else if (ts.isConditionalExpression(value)) {
+        checkType(value.whenTrue, allowed);
+        checkType(value.whenFalse, allowed);
+      } else if (file.name === 'flightAdvisories.ts' && ts.isTemplateExpression(value) && value.head.text === 'arming-'
+        && value.templateSpans.length === 1 && value.templateSpans[0]!.expression.getText(source) === 'kind') {
+        for (const kind of ['apogee', 'deployment']) {
+          const id = value.head.text + kind + value.templateSpans[0]!.literal.text;
+          expect(knownNoteType(id), location).toBe(id);
+        }
+      } else {
+        expect(allowed.has(value.getText(source)), `${location}: ${value.getText(source)}`).toBe(true);
+      }
+    }
+
+    function visit(node: ts.Node, property = producerProperty): void {
+      if (ts.isCallExpression(node)) {
+        const callee = node.expression;
+        const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : '';
+        if (appendNames.has(name)) {
+          calls.add('appendRunComment');
+          expect(node.arguments.length, file.name).toBeGreaterThan(0);
+          checkType(node.arguments[0]!);
+        } else if (report && (name === 'say' || name === 'sayDevice')) {
+          calls.add(name);
+          checkType(node.arguments[0]!, forwarded);
+        }
+      }
+      if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === property) {
+        checkType(node.initializer, file.name === 'buildDesign.ts' ? new Set(['knownNoteType(w.key)']) : undefined);
+      }
+      const fastMargin = report && ts.isFunctionDeclaration(node) && node.name?.text === 'fastBarrowmanMarginNote';
+      ts.forEachChild(node, child => visit(child, fastMargin ? 'type' : property));
     }
     visit(source);
   }

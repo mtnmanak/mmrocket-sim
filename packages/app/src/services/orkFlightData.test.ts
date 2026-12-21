@@ -364,6 +364,7 @@ it.each(['Hybrid', 'none'])('RES-1b imports only matched configuration labels, n
       { name, configId, data: { maxAltitude: 123 } },
     ] });
     expect(run!.flightConfig).toBeUndefined();
+    expect(run!.commentTypes).toEqual(['imported-summary']);
   }
 });
 

@@ -7,6 +7,7 @@ import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/de
 import type { OrkImportResult, OrkExportFlightData, OrkMotorRef } from './orkFile.js';
 import { ORK_PARTIAL_MOTOR_FLIGHT_NOTE } from './orkFile.js';
 import { boundedOrkRunId } from './orkSummaryRunId.js';
+import type { NoteType } from './noteTypes.js';
 import { expectedDelayMountsOf, motorDataKeyOf, motorDataKeysMatch, runCarriesNozzleStamp, runCarriesPhysicsRevision, runMatchesModel, type SimRun } from './simReport.js';
 import { lookupTable } from './xmlUtil.js';
 import { createWarningMergeBudget, mergeImportedWarnings, summaryOf, summaryFingerprint, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
@@ -198,7 +199,7 @@ savedConfigs: readonly SavedConfig[] = []): SummaryImportPlan {
       windAvg: NaN, execMs: NaN,
       comments: 'Summary imported from .ork; historical motor, delay, launch conditions, flight date, safety assessment and replay evidence are unknown.',
       commentLevels: ['info'],
-      commentTypes: ['imported-summary'],
+      commentTypes: ['imported-summary'] satisfies NoteType[],
     };
     rows.set(id, run);
     warningMergeBudget.rowCounts.set(id, run.simWarnings?.length ?? 0);

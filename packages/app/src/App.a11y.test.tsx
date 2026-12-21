@@ -245,13 +245,12 @@ describe('App — accessibility, as rendered', () => {
     expect(sessionDebugLog.text()).not.toContain('Private-design');
     expect(sessionDebugLog.text()).not.toContain('<private/>');
   }, 30000);
-  it('keeps HIGH warning announcements even when an unknown event has Information styling', async () => {
+  it('counts HIGH Information in the alert and keeps the warning text visible', async () => {
     const real = await vi.importActual<typeof import('./services/flightRunner.js')>('./services/flightRunner.js');
+    const warning = { key: 'UNMAPPED_EVENT', message: 'An unmapped recorded event', priority: 'HIGH' as const };
     vi.mocked(flyLaunch).mockImplementationOnce(async (...args) => {
       const out = await real.flyLaunch(...args);
-      return { ...out, result: { ...out.result, warnings: [
-        { key: 'UNMAPPED_EVENT', message: 'An unmapped recorded event', priority: 'HIGH' as const },
-      ] } };
+      return { ...out, result: { ...out.result, warnings: [warning] } };
     });
     const host = await mountApp();
     // The flight-warnings region is the only assertive sr-only alert: the
@@ -263,8 +262,9 @@ describe('App — accessibility, as rendered', () => {
     await launch(host);
     expect(host.querySelectorAll(warningsRegion)).toHaveLength(1);
     expect(host.querySelector(warningsRegion)).toBe(region);
-    expect(region.textContent).toContain('An unmapped recorded event');
-    const visible = [...host.querySelectorAll('.flight-notes p')].find(p => p.textContent?.includes('An unmapped recorded event'))!;
+    expect(region.textContent).toMatch(/\b\d+ notes?\./);
+    expect(region.textContent).not.toContain(warning.message);
+    const visible = [...host.querySelectorAll('.flight-notes p')].find(p => p.textContent?.includes(warning.message))!;
     expect(visible).toBeDefined();
     expect(visible.closest('.message-tier')).toBeNull();
   }, 30000);

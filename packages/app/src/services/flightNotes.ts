@@ -4,7 +4,7 @@ import { recordedSafetyLimits } from './safetyLimits.js';
 import type { UnitSelection } from '../prefs/units.js';
 import { commentAcksAlign, commentLevelsAlign, commentTypesOf, commentsOf, type CommentLevel, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
 import { formatWarning, warningAckOf } from './simWarnings.js';
-import { isAcknowledged, validAckKey, type AckKey } from './warningAck.js';
+import { validAckKey, type AckKey } from './warningAck.js';
 
 export interface FlightNote {
   kind: 'warning' | 'comment';
@@ -50,20 +50,10 @@ export function flightNotes(run: SimRun, units: UnitSelection) {
     comments: commentsOf(available).map((note, i) => {
       const ack = commentAcks?.[i];
       return {
-        ...note, kind: 'comment' as const, type: types?.[i] ?? undefined, tier: COMMENT_TIERS[note.level] ?? 'information', high: false,
+        ...note, kind: 'comment' as const, type: types?.[i] ?? undefined,
+        tier: Object.hasOwn(COMMENT_TIERS, note.level) ? COMMENT_TIERS[note.level] : 'information', high: false,
         ack: note.level !== 'warning' || (ack && dangerAckTypes.has(ack.type)) ? ack : undefined,
       };
     }),
   };
-}
-
-export function flightDangerAlert(run: SimRun, units: UnitSelection, acks: readonly AckKey[]): string {
-  const { warnings, comments } = flightNotes(run, units);
-  const announced = [
-    ...warnings.filter(w => w.high || w.tier !== 'information').map(w => ({ text: w.label, ack: w.ack })),
-    ...comments.filter(c => c.level === 'warning'),
-  ];
-  const visible = announced.filter(note => !isAcknowledged(acks, note.ack));
-  const hidden = announced.length - visible.length;
-  return [...visible.map(note => note.text), ...(hidden ? [`${hidden} acknowledged`] : [])].join(' ');
 }
