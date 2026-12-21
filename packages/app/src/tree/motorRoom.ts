@@ -340,10 +340,16 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
   }
   const loadedAssumedCan = assumedCan && loadedRadius !== undefined;
 
-  // The mount protects the case along its own length. There can be exposed
-  // stock both forward of the mount and between its aft end and the motor seat.
-  const exposedContact = (fore: number, aft: number, boreAt?: (station: number) => number) =>
-    shellStop(Math.max(fore, mountAft), Math.min(aft, motorAft), exposedReach, boreAt);
+  // A longer motor grows forward from the same seated aft face. Open parts
+  // around the overhang can be retainers, so only closed geometry there counts.
+  const exposedContact = (fore: number, aft: number, boreAt?: (station: number) => number) => {
+    const bandFore = Math.max(fore, mountAft);
+    const bandAft = Math.min(aft, motorAft);
+    if (bandAft - bandFore <= STATION_TOLERANCE_M) return -Infinity;
+    // A tapered bore is monotonic, so its ends tell us whether it closes in the band.
+    if (boreAt && boreAt(bandFore) > 0 && boreAt(bandAft) > 0) return -Infinity;
+    return shellStop(bandFore, bandAft, exposedReach, boreAt);
+  };
   const forwardContact = (fore: number, aft: number, boreAt?: (station: number) => number) =>
     shellStop(fore, Math.min(aft, mine.start), forwardReach, boreAt);
   const shellContact = (fore: number, aft: number, boreAt?: (station: number) => number,
@@ -423,12 +429,14 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
       for (let i = 0; i < count; i++) {
         const shift = i * separation;
         const face = end + shift;
+        const fore = start + shift;
+        if (node.type !== 'bulkhead' && fore >= mountAft - STATION_TOLERANCE_M) continue;
         const flushBulkhead = bulkhead && face >= mountAft - STATION_TOLERANCE_M && face <= mountAft + STATION_TOLERANCE_M
           && motorAft >= mountAft - STATION_TOLERANCE_M;
-        if (flushBulkhead || start + shift >= motorAft - STATION_TOLERANCE_M) continue;
+        if (flushBulkhead || fore >= motorAft - STATION_TOLERANCE_M) continue;
         // The aft face meets the case first, even on a plate straddling the rim.
         const section = face >= mountAft - STATION_TOLERANCE_M ? exposedMotor : motor;
-        const overlapsMount = Math.min(face, mountAft) - Math.max(start + shift, mine.start) > STATION_TOLERANCE_M;
+        const overlapsMount = Math.min(face, mountAft) - Math.max(fore, mine.start) > STATION_TOLERANCE_M;
         if (!inTheWay(tree, mount, node, section, overlapsMount)) continue;
         contact = Math.max(contact, face);
       }

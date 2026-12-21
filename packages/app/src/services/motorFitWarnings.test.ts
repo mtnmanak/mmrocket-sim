@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { RocketTree } from '@online-openrocket/engine';
 import { testMotor } from './autoDelay.testSupport.js';
-import { motorFitWarnings } from './motorFitWarnings.js';
+import { motorFitWarningDetail, motorFitWarnings } from './motorFitWarnings.js';
 import { balanceMotor, balanceTree } from './asymmetricThrust.testSupport.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS } from '../prefs/units.js';
 import { preflightAudit } from './preflightAudit.js';
@@ -247,6 +247,38 @@ it('reformats saved length and width cautions when motor dimension units change'
     motorFitWarnings(tree, [['m0', motor]], imperial).map(w => w.message));
 });
 
+it.each([
+  ['Cord bulkhead', 'Cord bulkhead'],
+  ['Cord “bulkhead”\n', 'Cord [U+201C]bulkhead[U+201D]'],
+])('names the part that sets the estimated motor room (%j)', (part, displayedPart) => {
+  const tree = balanceTree(1);
+  tree.components[0]!.children![0]!.children!.push({
+    type: 'bulkhead', id: 'stop', name: part, length: 0.006,
+    position: { method: 'top', offset: 0.75 },
+  });
+  const motor = balanceMotor();
+  motor.spec.length = 0.3;
+  const warnings = motorFitWarnings(tree, [['m0', motor]], INITIAL_UNITS);
+  expect(warnings).toEqual([expect.objectContaining({
+    key: 'MOTOR_TOO_LONG',
+    motorFit: { kind: 'estimated-room', actualM: 0.3, limitM: expect.closeTo(0.244, 10), limitedBy: displayedPart },
+  })]);
+  expect(warnings[0]!.message).toContain(`exceeds estimated room 244 mm (9.606 in), to “${displayedPart}”.`);
+  const saved = JSON.parse(JSON.stringify(storedWarnings(warnings))) as typeof warnings;
+  expect(motorFitWarningDetail(saved[0]!, IMPERIAL_UNITS))
+    .toContain(`exceeds estimated room 9.606 in (244 mm), to “${displayedPart}”.`);
+});
+
+it('re-renders old estimated-room evidence without a stop name', () => {
+  const saved = {
+    key: 'MOTOR_TOO_LONG', message: 'Saved detail', sources: [{ name: 'Mount' }, { name: 'Motor' }],
+    motorFit: { kind: 'estimated-room', actualM: 0.3, limitM: 0.244 },
+  };
+  expect(motorFitWarningDetail(saved, INITIAL_UNITS)).toBe('“Mount”: Motor: Motor length 300 mm (11.811 in) exceeds estimated room 244 mm (9.606 in). '
+    + 'The modelled motor room is an estimate; check the real clearance. '
+    + 'The motor may hit parts inside the rocket; the simulation does not model this collision.');
+});
+
 it.each([null, 0.05])('J23 warns at Caution for motor length with limit %s, using preferred units', limit => {
   const tree = balanceTree(1);
   const mount = motorMounts(tree)[0]!;
@@ -260,6 +292,10 @@ it.each([null, 0.05])('J23 warns at Caution for motor length with limit %s, usin
     expect(warnings.map(w => w.key)).toEqual(['MOTOR_TOO_LONG', 'MOTOR_TOO_WIDE']);
     expect(warnings.every(w => warningTier(w.key) === 'caution')).toBe(true);
     expect(warnings[0]!.message).toContain(limit === null ? 'estimated room' : 'Max motor length');
+    if (limit !== null) {
+      expect(warnings[0]!.message).not.toContain(', to “');
+      expect(warnings[0]).toEqual(expect.objectContaining({ motorFit: { kind: 'length-limit', actualM: 2, limitM: limit } }));
+    }
     expect(warnings[0]!.message.includes('is an estimate')).toBe(limit === null);
     expect(warnings[0]!.message).toContain(units.motorDimensions);
     expect(warnings[1]!.message).toMatch(/real rocket could not be built this way/i);

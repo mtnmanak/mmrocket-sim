@@ -4,8 +4,11 @@ import { join } from 'node:path';
 import { referenceDir } from '../../../../scripts/reference-docs.mjs';
 import { expect, it } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
+import { planImport, resolveImportMotors } from '../services/importApply.js';
+import { DEFAULT_CONDITIONS } from '../services/launchConditions.js';
+import { motorFitWarnings } from '../services/motorFitWarnings.js';
 import { importOrk } from '../services/orkFile.js';
-import { estimateMotorRoom } from './motorRoom.js';
+import { estimateMotorRoom, measureMotorRoom } from './motorRoom.js';
 import { absoluteStations } from './position.js';
 import { findNode } from './treeModel.js';
 
@@ -61,3 +64,27 @@ for (const { file, expected } of [
     expect(estimateMotorRoom(tree, mountId)?.lengthM).toBeCloseTo(expected, 6);
   });
 }
+
+const lemM2b = join(CORPUS ?? '', 'atestani files', 'LEM-M2B-2026-12-20.ork');
+it.skipIf(!CORPUS || !existsSync(lemM2b))('measures LEM-M2B from the seated face to the forward bulkhead', async () => {
+  const imported = importOrk(readFileSync(lemM2b));
+  const mountId = mountIn(imported.tree.components)!;
+  for (const diameter of [undefined, 0.038]) {
+    expect.soft(measureMotorRoom(imported.tree, mountId, diameter)).toMatchObject({
+      lengthM: expect.closeTo(0.695325, 6), limitedBy: 'Bulkhead',
+    });
+  }
+
+  const plan = planImport(imported, await resolveImportMotors(imported), {
+    launch: DEFAULT_CONDITIONS, text: { mass: String, length: String },
+  });
+  const { tree, mountMotors, savedConfigs } = plan.snapshot;
+  expect(mountMotors[mountId]?.label).toContain('J1026CT');
+  expect.soft(plan.note.text).not.toContain('exceeds estimated room');
+  expect.soft(motorFitWarnings(tree, Object.entries(mountMotors))).toEqual([]);
+  expect(savedConfigs.map(cfg => cfg.id)).toEqual(imported.configs.map(cfg => cfg.id));
+  for (const [i, cfg] of savedConfigs.entries()) {
+    expect(Object.keys(cfg.motors)).toEqual(Object.keys(imported.configs[i]!.motors));
+    expect.soft(motorFitWarnings(tree, Object.entries(cfg.motors)), cfg.name ?? cfg.id).toEqual([]);
+  }
+});
