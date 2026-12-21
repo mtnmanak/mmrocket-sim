@@ -11,7 +11,9 @@ import { groundWindAdvice } from '../services/flightAdvisories.js';
 import { windProfileSummary } from '../services/windProfile.js';
 import type { EngineWarning, RocketTree } from '@online-openrocket/engine';
 import { flightNotes } from '../services/flightNotes.js';
-import { WarningNotes, type WarningAckControls } from './WarningNotes.js';
+import { NotesBlock } from './NotesBlock.js';
+import { previousNotes } from '../services/noteArrangement.js';
+import type { WarningAckControls } from './WarningNotes.js';
 import { noteField, noteText } from '../services/noteField.js';
 import { Note } from './Note.js';
 import { ThrustBalanceNotes } from './ThrustBalanceNotes.js';
@@ -49,8 +51,9 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
   onLaunch, simulating, overrideSummary, onShowOverride, recovery, unresolvedLoadout, canLaunch, launchPendingLabel, onChangeMotor, onCompare, canCompare,
   staleModel, changedSince, onGetWeather, weather, configs = [], activeConfigId = null,
    hasWorkingSettings = false, onApplyConfig, onClearConfig, thrustWarnings = [], configurationLoading = false,
-   completeLoadout = true, warningAck }: LaunchOverrideProps & {
+   completeLoadout = true, warningAck, previousFlight }: LaunchOverrideProps & {
   warningAck?: WarningAckControls;
+  previousFlight?: SimRun;
   completeLoadout?: boolean;
   configurationLoading?: boolean;
   thrustWarnings?: readonly EngineWarning[];
@@ -195,13 +198,13 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
               {' '}Press Launch to fly the current design.
             </p>
           )}</div>
-          {(['danger', 'caution'] as const).map(tier =>
-            <WarningNotes key={tier} tier={tier} controls={warningAck} notes={flightWarnings
-              .filter(w => w.tier === tier)
+          <NotesBlock surface="fly" controls={warningAck}
+            previous={run && previousFlight ? previousNotes(previousFlight, prefs.units, run) : undefined}
+            notes={flightWarnings.filter(w => w.tier !== 'information')
               .map(w => ({
-                label: [w.label, w.detail].filter(Boolean).join(' '), ack: w.ack,
+                ...w, label: [w.label, w.detail].filter(Boolean).join(' '),
                 content: <><strong>{w.label}.</strong> {w.detail}</>,
-              }))} />)}
+              }))} />
           <div className="fly-stats">
             {stat('Apogee', run ? fmtSi('altitude', prefs.units.altitude, run.maxAltitude) : '—',
               run ? prefs.units.altitude : undefined)}

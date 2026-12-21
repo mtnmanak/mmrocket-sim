@@ -33,6 +33,8 @@ import { IMPERIAL_UNITS, INITIAL_UNITS, METRIC_UNITS, uiToSi } from './prefs/uni
 import { flightNotes } from './services/flightNotes.js';
 import { resolveFlightState } from './services/flightState.js';
 import { warningAcksOf, type AckKey } from './services/warningAck.js';
+import { warningAckOf } from './services/simWarnings.js';
+import * as treeHistory from './hooks/useTreeHistory.js';
 import { exportCdx1 } from './services/rasaeroFile.js';
 import { exportRkt } from './services/rocksimFile.js';
 import { decodeShareFragment, encodeShareFragment } from './services/shareLink.js';
@@ -147,7 +149,7 @@ it('keeps saved notes from another design visible despite matching component and
   const warningAckDesignId = session.warningAckDesignId;
   localStorage.setItem(SESSION_KEY, JSON.stringify({ ...session, tree: { ...session.tree, warningAcks: [landing, wind] } }));
   const sameNotes: typeof base = { ...base, comments, simWarnings: undefined, simWarningAcks: undefined,
-    commentLevels: ['warning', 'caution'], commentAcks: [landing, wind] };
+    commentLevels: ['warning', 'caution'], commentTypes: ['landing-rate', 'ground-wind'], commentAcks: [landing, wind] };
   addRuns([
     { ...sameNotes, id: 'local', rocket: 'Open design' },
     { ...sameNotes, id: 'foreign', rocket: 'Foreign design', warningAckDesignId: 'design-a' },
@@ -223,6 +225,152 @@ async function flyAndSave(host: HTMLElement) {
   await waitFor(() => loadRuns().length === count + 1, 'saved flight');
   return loadRuns()[0]!;
 }
+
+it('compares the inspected flight with its own history and shares mutes across Results, Fly and Design', async () => {
+  let host = await mountLandingDesign();
+  const base = await flyAndSave(host);
+  await unmountAll();
+  const session = storedSession()!;
+  const mount = motorMounts(session.tree)[0]!;
+  localStorage.setItem(SESSION_KEY, JSON.stringify({
+    ...session, tree: updateNode(session.tree, mount.id!, { maxMotorLength: 0.03 }),
+  }));
+  const caution = { key: 'MOTOR_TOO_LONG', message: 'Fixture motor fit' };
+  const fresh = { key: 'MOTOR_TOO_WIDE', message: 'Fixture motor width' };
+  const danger = { key: 'NO_RECOVERY_DEVICE', message: 'Fixture danger' };
+  const prior = { ...base, comments: '', commentLevels: [], commentAcks: [], simWarningAcks: undefined, when: 100 };
+  const shown = { ...prior, id: 'inspected-notes', rocket: 'Inspected notes', when: 300, simWarnings: [danger, caution, fresh] };
+  addRuns([
+    { ...prior, id: 'prior-notes', rocket: 'Prior notes', simWarnings: [caution] },
+    { ...prior, id: 'foreign-notes', rocket: 'Foreign notes', when: 200, warningAckDesignId: 'foreign-design', simWarnings: [fresh] },
+    shown,
+    { ...shown, id: 'newer-notes', rocket: 'Newer notes', when: 400 },
+    { ...shown, id: 'imported-notes', rocket: 'Imported notes', when: 500, importedSummary: true, simWarnings: [],
+      comments: 'Imported flight summary', commentLevels: ['info'], commentTypes: ['imported-summary'] },
+  ]);
+  host = await mountApp();
+  const tab = (name: string) => act(async () => {
+    [...host.querySelectorAll<HTMLButtonElement>('.workspace-tabs button')].find(b => b.textContent?.trim() === name)!.click();
+  });
+  const noteButton = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.notes-controls button')]
+    .find(b => b.textContent === name)!;
+  const open = async (name: string) => {
+    await openSavedRuns(host);
+    const row = host.querySelector(`[aria-label^="Delete run ${name}"]`)!.closest('tr')!;
+    await act(async () => row.click());
+  };
+  const fold = (scope: string) => host.querySelector(`${scope} .message-caution summary`)?.textContent;
+  const { default: axe } = await import('axe-core');
+  const auditNotes = async (name: string, selector: string) => {
+    const audit = await axe.run({ include: [selector, '.notes-controls'] }, {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] },
+      rules: { 'color-contrast': { enabled: false } },
+    });
+    expect(audit.violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)]), name).toEqual([]);
+  };
+  await tab('Results');
+  await open('Inspected notes');
+  await act(async () => noteButton('Compact').click());
+  expect(fold('.panel')).toBe('1 unchanged — Show');
+  expect(host.querySelector('.flight-notes.message-caution > p')?.textContent).toContain('Fixture motor width');
+  await tab('Fly');
+  expect(fold('.fly-col')).toBe('1 unchanged — Show');
+  expect(host.querySelector('.fly-col > .message-caution > p')?.textContent).toContain('Fixture motor width');
+  await tab('Results');
+  await open('Foreign notes');
+  expect(fold('.panel')).toBe('1 caution — Show');
+  await open('Imported notes');
+  expect(host.querySelector('.flight-notes summary')?.textContent).toBe('1 note — Show');
+  expect(noteButton('Mute note types…')).toBeUndefined();
+  expect(host.querySelector('.flight-notes [data-ack-index]')).toBeNull();
+  await open('Inspected notes');
+  await act(async () => noteButton('Mute note types…').click());
+  await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Mute Motor length"]')!.click());
+  expect(fold('.panel')).toBe('1 muted — Show');
+  await auditNotes('Results', '.flight-notes');
+  await tab('Fly');
+  expect(fold('.fly-col')).toBe('1 muted — Show');
+  await act(async () => noteButton('Summary').click());
+  expect(fold('.fly-col')).toBe('1 caution, 1 muted — Show');
+  await auditNotes('Fly', '.fly-col > .message-tier');
+  await tab('Design');
+  expect(host.querySelector('#design-notes button[aria-pressed="true"]')?.textContent).toBe('Summary');
+  await waitFor(() => fold('#design-notes') === '1 muted — Show', 'Design motor fit mute');
+  await auditNotes('Design', '#design-notes');
+  await tab('Results');
+  const summary = host.querySelector<HTMLElement>('.flight-notes.message-caution summary')!;
+  await act(async () => summary.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Unmute this type: Motor length"]')!.click());
+  expect(fold('.panel')).toBe('2 cautions — Show');
+  await act(async () => noteButton('Mute note types…').click());
+  await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Mute Motor length"]')!.click());
+  await act(async () => button(host, 'Preferences').click());
+  await waitFor(() => !!document.querySelector('[aria-label="Unmute Motor length"]'), 'Preferences mute');
+  expect(document.body.textContent).toContain('Muted note types (1)');
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Unmute Motor length"]')!.click());
+  expect(document.body.textContent).toContain('Muted note types (0)');
+  expect(fold('.panel')).toBe('2 cautions — Show');
+}, 30_000);
+
+it('acknowledges a flight in one undo-neutral tree write and autosaves the strongest evidence', async () => {
+  const recordWrite = vi.fn<treeHistory.TreeHistory['writeTree']>();
+  const tracked = new WeakMap<treeHistory.TreeHistory['writeTree'], treeHistory.TreeHistory['writeTree']>();
+  const useHistory = treeHistory.useTreeHistory;
+  const historySpy = vi.spyOn(treeHistory, 'useTreeHistory').mockImplementation(function useTrackedHistory(initial, options) {
+    const history = useHistory(initial, options);
+    let write = tracked.get(history.writeTree);
+    if (!write) {
+      write = next => { recordWrite(next); history.writeTree(next); };
+      tracked.set(history.writeTree, write);
+    }
+    return { ...history, writeTree: write };
+  });
+  onTestFinished(() => historySpy.mockRestore());
+  let host = await mountLandingDesign();
+  const base = await flyAndSave(host);
+  await unmountAll();
+  const motorWarning = { key: 'MOTOR_TOO_LONG', message: 'Motor fit fixture',
+    priority: 'NORMAL' as const, sources: [{ name: 'Motor mount' }], motorFit: { actualM: 0.07, limitM: 0.03 } };
+  const fit = warningAckOf(motorWarning)!;
+  const strongest: AckKey = { type: 'landing-rate', subject: [['id', 'c7']], value: 8, tier: 'danger' };
+  const weakerDanger: AckKey = { ...strongest, value: 7 };
+  const weakerTier: AckKey = { ...strongest, value: 8.1, tier: 'caution' };
+  const wind: AckKey = { type: 'ground-wind', subject: [['name', 'Launch']] };
+  addRuns([{ ...base, id: 'bulk-ack', rocket: 'Bulk acknowledgement', when: Date.now() + 10_000,
+    simWarnings: [motorWarning], simWarningAcks: [fit],
+    comments: 'Strongest landing evidence | Weaker danger | Caution evidence | Ground wind',
+    commentLevels: ['warning', 'warning', 'caution', 'caution'],
+    commentTypes: ['landing-rate', 'landing-rate', 'landing-rate', 'ground-wind'],
+    commentAcks: [strongest, weakerDanger, weakerTier, wind],
+  }]);
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({
+    tourOff: true, noteMode: 'summary', mutedNotes: [{ type: 'ground-wind', tier: 'caution' }],
+  }));
+  host = await mountApp();
+  await act(async () => button(host, 'Results').click());
+  await openSavedRuns(host);
+  await act(async () => host.querySelector('[aria-label^="Delete run Bulk acknowledgement"]')!.closest('tr')!.click());
+  expect(host.querySelector('.notes-header')?.textContent).toContain('Acknowledge all (4)');
+  const all = button(host, 'Acknowledge all (4)');
+  expect(all).toBeDefined();
+  all.focus();
+  recordWrite.mockClear();
+  await act(async () => all.click());
+  expect(recordWrite).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(host.querySelector('.notes-header'));
+  expect(host.querySelector('.flight-notes.message-danger summary')?.textContent).toBe('2 acknowledged — Show');
+  await waitFor(() => warningAcksOf(storedSession()!.tree).length === 2, 'bulk acknowledgement autosave');
+  expect(warningAcksOf(storedSession()!.tree)).toEqual([fit, strongest]);
+  expect(storedSession()!.warningAckReservedNodeId).toBe('c7');
+  await act(async () => button(host, 'Design').click());
+  expect(host.querySelector<HTMLButtonElement>('[data-history-button="undo"]')?.disabled).toBe(true);
+  await unmountAll();
+  host = await mountApp();
+  await act(async () => button(host, 'Results').click());
+  await openSavedRuns(host);
+  await act(async () => host.querySelector('[aria-label^="Delete run Bulk acknowledgement"]')!.closest('tr')!.click());
+  expect(host.querySelector('.flight-notes.message-danger summary')?.textContent).toBe('2 acknowledged — Show');
+}, 30_000);
 
 const flightAckButtons = '.flight-notes button[data-ack-index]';
 const flightFolds = '.flight-notes summary';

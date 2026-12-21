@@ -3323,6 +3323,52 @@ label.file-btn:focus-within {
   box-shadow: inset 0 -2px 0 var(--accent-graphic);
 }
 
+.notes-header, .notes-tip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.notes-mute-panel {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+
+.notes-mute-panel, .notes-tip { font-size: 14px; }
+.notes-mute-panel p { margin: 0 0 6px; }
+.notes-mute-panel ul, .notes-muted-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+/* One column of names, one of controls, so the boxes line up. */
+.notes-mute-panel li, .notes-muted-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 20rem) auto;
+  justify-content: start;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 4px 0;
+}
+
+.notes-mode-help { margin: 8px 0; }
+.notes-mode-help dt { font-weight: 600; }
+.notes-mode-help dd { margin: 0 0 4px; }
+.flight-notes summary, .fly-col .message-tier summary, #design-notes .message-tier summary,
+#design-notes .file-note summary { cursor: pointer; }
+.flight-notes summary { font-size: 13px; }
+
+@media (forced-colors: active) {
+  .view-toggle[aria-label="How notes are shown"] button.active { text-decoration: underline; }
+}
+
 /* --- Series picker (filter bar above charts) --- */
 .series-picker {
   display: flex;

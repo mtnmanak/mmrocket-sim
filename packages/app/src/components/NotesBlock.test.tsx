@@ -1,0 +1,246 @@
+// @vitest-environment happy-dom
+import { act, useState } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PrefsProvider, usePrefs } from '../prefs/PrefsContext.js';
+import { METRIC_UNITS } from '../prefs/units.js';
+import { isAcknowledged, type AckKey } from '../services/warningAck.js';
+import { NotesBlock } from './NotesBlock.js';
+import type { WarningNote } from './WarningNotes.js';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const PREFS = 'online-openrocket.prefs.v1';
+const ack = (type: string, subject: string): AckKey => ({ type, subject: [['name', subject]] });
+const note = (text: string, props: Partial<WarningNote> = {}): WarningNote => ({
+  kind: 'warning', type: 'MOTOR_TOO_LONG', tier: 'caution', high: false, text, label: text, content: text, ...props,
+});
+const hard = note('Hard danger', { tier: 'danger', type: 'NO_RECOVERY_DEVICE', ack: ack('NO_RECOVERY_DEVICE', 'rocket') });
+const fit = note('Motor fit', { ack: ack('MOTOR_TOO_LONG', 'mount') });
+const stability = note('Margin', { type: 'static-margin-over', ack: ack('static-margin-over', 'rocket') });
+const info = note('Thick fin', { tier: 'information', type: 'THICK_FIN' });
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  localStorage.clear();
+  host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+function draw(props: Parameters<typeof NotesBlock>[0]) {
+  act(() => root.render(<PrefsProvider><NotesBlock {...props} /></PrefsProvider>));
+}
+
+function button(name: string) {
+  const result = [...host.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent) === name);
+  expect(result, name).toBeDefined();
+  return result!;
+}
+
+function click(element: HTMLElement) {
+  element.focus();
+  act(() => element.click());
+}
+
+const summaries = () => [...host.querySelectorAll('summary')].map(el => el.textContent);
+
+describe.each(['results', 'fly', 'design'] as const)('%s notes', surface => {
+  it('shows the right header threshold and tier markup in all modes', () => {
+    draw({ surface, notes: [] });
+    expect(host.querySelector('.notes-header')).toBeNull();
+    const designRegion = host.querySelector('.design-notes-danger');
+    draw({ surface, notes: [hard] });
+    expect(host.querySelector('.notes-header')).toBeNull();
+    if (surface === 'design') {
+      expect(designRegion?.getAttribute('role')).toBe('alert');
+      expect(host.querySelector('.design-notes-danger')).toBe(designRegion);
+    }
+    draw({ surface, notes: [hard, fit] });
+    expect(host.querySelectorAll('.notes-header')).toHaveLength(1);
+    const notes = surface === 'fly' ? [hard, fit, stability] : [hard, fit, stability, info];
+    draw({ surface, notes });
+    expect(host.querySelectorAll('.notes-header')).toHaveLength(1);
+    expect(button('Full').getAttribute('aria-pressed')).toBe('true');
+    expect(summaries()).toEqual([]);
+    expect(host.querySelector('.message-danger > :not(.message-label)')?.textContent).toBe(hard.text);
+    click(button('Compact'));
+    expect(button('Compact').getAttribute('aria-pressed')).toBe('true');
+    expect(summaries()).toEqual(surface === 'fly' ? ['2 cautions — Show'] : ['2 cautions — Show', '1 note — Show']);
+    expect(host.querySelector('.message-danger details')).toBeNull();
+    click(button('Summary'));
+    expect(button('Summary').getAttribute('aria-pressed')).toBe('true');
+    expect(summaries()[0]).toBe('1 danger — Show');
+    expect(host.querySelector('.message-danger summary')).not.toBeNull();
+    draw({ surface, notes: [info] });
+    expect(host.querySelector('.notes-header')).not.toBeNull();
+    expect(summaries()).toEqual(['1 note — Show']);
+  });
+});
+
+it('counts two occurrences independently even when they share a note object', () => {
+  localStorage.setItem(PREFS, JSON.stringify({ noteMode: 'compact' }));
+  draw({ surface: 'results', notes: [fit, fit], previous: { notes: [fit] } });
+  expect(summaries()).toEqual(['1 unchanged — Show']);
+  expect(host.querySelectorAll('.message-caution > p')).toHaveLength(1);
+  expect(host.querySelectorAll('.message-caution details > p')).toHaveLength(1);
+});
+
+it('combines a tier count, acknowledgement and mute in one fold in note order', () => {
+  localStorage.setItem(PREFS, JSON.stringify({ noteMode: 'summary', mutedNotes: [{ type: fit.type, tier: 'caution' }] }));
+  draw({ surface: 'results', notes: [fit, stability, note('Unclassified caution', { type: undefined }), hard, { ...hard }],
+    controls: { acks: [stability.ack!, hard.ack!], onChange: vi.fn() } });
+  expect(summaries()).toEqual(['2 dangers — Show', '1 caution, 1 acknowledged, 1 muted — Show']);
+  const details = host.querySelector<HTMLDetailsElement>('.message-caution details')!;
+  click(details.querySelector('summary')!);
+  expect(details.open).toBe(true);
+  expect([...details.querySelectorAll('p')].map(el => el.firstChild?.textContent))
+    .toEqual(['Motor fit', 'Margin', 'Unclassified caution']);
+  expect(button('Un-acknowledge: Margin')).toBeDefined();
+  expect(button('Unmute this type: Motor length')).toBeDefined();
+  expect(host.querySelector('.message-danger button')).toBeNull();
+});
+
+it('keeps a hard Danger above stored acknowledgements and mutes in every mode', () => {
+  localStorage.setItem(PREFS, JSON.stringify({ mutedNotes: [{ type: hard.type, tier: 'danger' }] }));
+  draw({ surface: 'results', notes: [hard, fit], controls: { acks: [hard.ack!], onChange: vi.fn(), onAcknowledgeAll: vi.fn() } });
+  for (const mode of ['Full', 'Compact', 'Summary']) {
+    click(button(mode));
+    const danger = host.querySelector('.message-danger')!;
+    expect(danger.querySelector('summary')?.textContent ?? null).toBe(mode === 'Summary' ? '1 danger — Show' : null);
+    expect(danger.textContent).toContain(hard.text);
+    expect(danger.querySelector('button')).toBeNull();
+  }
+  const open = button('Mute note types…');
+  click(open);
+  expect(open.getAttribute('aria-expanded')).toBe('true');
+  expect(host.querySelector('.notes-mute-panel')?.textContent).toContain("Safety-critical dangers can't be muted.");
+  expect(host.querySelectorAll('.notes-mute-panel input')).toHaveLength(1);
+});
+
+it('keeps the open mixed fold through acknowledgement and unit changes', () => {
+  const a = note('Unchanged A', { ack: ack('MOTOR_TOO_LONG', 'A') });
+  const b = note('Unchanged B');
+  const c = note('Unchanged C');
+  const d = note('Unchanged D');
+  const e = note('Unchanged E');
+  const previous = { notes: [a, b, c, d, e], keys: [] };
+  localStorage.setItem(PREFS, JSON.stringify({ noteMode: 'compact' }));
+  function Model() {
+    const [acks, setAcks] = useState<AckKey[]>([]);
+    const { editPrefs } = usePrefs();
+    return <>
+      <NotesBlock surface="results" previous={previous} notes={[a, b, c, d, e]}
+        controls={{ acks, onChange: (key, add) => setAcks(add ? [key] : []) }} />
+      <button onClick={() => editPrefs(latest => ({ ...latest, units: METRIC_UNITS }))}>Metric</button>
+    </>;
+  }
+  act(() => root.render(<PrefsProvider><Model /></PrefsProvider>));
+  expect(summaries()).toEqual(['5 unchanged — Show']);
+  const details = host.querySelector('details')!;
+  const summary = details.querySelector('summary')!;
+  click(summary);
+  click(button('Acknowledge: Unchanged A'));
+  expect(summaries()).toEqual(['4 unchanged, 1 acknowledged — Show']);
+  expect(document.activeElement).toBe(summary);
+  click(button('Metric'));
+  expect(host.querySelector('details')).toBe(details);
+  expect(details.open).toBe(true);
+  click(button('Un-acknowledge: Unchanged A'));
+  expect(document.activeElement).toBe(button('Acknowledge: Unchanged A'));
+  click(button('Full'));
+  expect(host.querySelector('details')).toBeNull();
+  click(button('Compact'));
+  expect(host.querySelector('details')?.open).toBe(true);
+});
+
+it('returns keyboard focus to the tier and to the disclosure when its panel closes', () => {
+  draw({ surface: 'results', notes: [fit, hard] });
+  const disclosure = button('Mute note types…');
+  click(disclosure);
+  const checkbox = host.querySelector<HTMLInputElement>('input[aria-label="Mute Motor length"]')!;
+  expect(host.querySelector('.notes-mute-panel li')?.textContent).toContain('Motor length (1)');
+  click(checkbox);
+  const tier = host.querySelector('.message-caution')!;
+  const summary = tier.querySelector('summary')!;
+  expect(summary.textContent).toBe('1 muted — Show');
+  expect(document.activeElement).toBe(summary);
+  click(summary);
+  click(button('Unmute this type: Motor length'));
+  expect(tier.querySelector('details')).toBeNull();
+  expect(document.activeElement).toBe(tier);
+  checkbox.focus();
+  act(() => {
+    checkbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(disclosure);
+});
+
+it('counts folded eligible notes but excludes acknowledged, muted or deleted subjects', () => {
+  const notes = [fit, stability, note('Fit twice', { ack: ack('MOTOR_TOO_LONG', 'two') }), hard,
+    note('Deleted part', { ack: ack('MOTOR_TOO_LONG', 'deleted') }), note('Eligible other', { type: 'ground-wind', ack: ack('ground-wind', 'launch') })];
+  const all = vi.fn();
+  localStorage.setItem(PREFS, JSON.stringify({ noteMode: 'summary' }));
+  const controls = {
+    acks: [stability.ack!], canAcknowledge: (key: AckKey) => key.subject[0]?.[1] !== 'deleted',
+    onChange: vi.fn(), onAcknowledgeAll: all,
+  };
+  draw({ surface: 'results', notes: [fit, hard, stability], controls });
+  expect(host.querySelector('.notes-header')?.textContent).not.toContain('Acknowledge all');
+  draw({ surface: 'results', notes: [fit, hard, notes[2]!], controls });
+  expect(button('Acknowledge all (2)')).toBeDefined();
+  draw({ surface: 'results', notes, controls });
+  click(button('Acknowledge all (3)'));
+  expect(all).toHaveBeenCalledExactlyOnceWith([notes[0]!.ack, notes[2]!.ack, notes[5]!.ack]);
+  expect(document.activeElement).toBe(host.querySelector('.notes-header'));
+  click(button('Mute note types…'));
+  click(host.querySelector<HTMLInputElement>('input[aria-label="Mute Motor length"]')!);
+  expect(host.querySelector('.notes-header')?.textContent).not.toContain('Acknowledge all');
+  draw({ surface: 'results', notes, controls: { ...controls, acks: notes.flatMap(n => n.ack && !isAcknowledged(controls.acks, n.ack) ? [n.ack] : []) } });
+  expect(host.querySelector('.notes-header')?.textContent).not.toContain('Acknowledge all');
+});
+
+it('stores the highest tier once and brings a type back if it becomes more serious', () => {
+  const low = note('Usual descent', { type: 'landing-rate', tier: 'information' });
+  const medium = note('Fast descent', { type: 'landing-rate' });
+  const high = note('Dangerous descent', { type: 'landing-rate', tier: 'danger' });
+  draw({ surface: 'results', notes: [low, medium] });
+  click(button('Mute note types…'));
+  expect(host.querySelectorAll('input[aria-label="Mute Landing rate"]')).toHaveLength(1);
+  expect(host.querySelector('.notes-mute-panel li')?.textContent).toContain('Landing rate (2)');
+  click(host.querySelector<HTMLInputElement>('input[aria-label="Mute Landing rate"]')!);
+  expect(JSON.parse(localStorage.getItem(PREFS)!).mutedNotes).toEqual([{ type: 'landing-rate', tier: 'caution' }]);
+  draw({ surface: 'results', notes: [low, medium, high] });
+  expect(summaries()).toEqual(['1 muted — Show', '1 muted — Show']);
+  expect(host.querySelector('.message-danger > p')?.textContent).toBe(high.text);
+});
+
+it.each(['Try Compact', 'No thanks'])('saves the tip dismissal after %s', label => {
+  const notes = Array.from({ length: 7 }, (_, i) => note(`Note ${i}`));
+  draw({ surface: 'results', notes: notes.slice(1) });
+  expect(host.querySelector('.notes-tip')).toBeNull();
+  draw({ surface: 'results', notes });
+  expect(host.querySelector('.notes-tip [role="status"]')?.textContent).toContain('Many notes? Try Compact');
+  expect(host.querySelector('.notes-tip [role="alert"]')).toBeNull();
+  for (const mode of ['Compact', 'Summary']) {
+    click(button(mode));
+    expect(host.querySelector('.notes-tip')).toBeNull();
+  }
+  click(button('Full'));
+  click(button(label));
+  const stored = JSON.parse(localStorage.getItem(PREFS)!);
+  expect(stored.noteMode).toBe(label === 'Try Compact' ? 'compact' : 'full');
+  expect(stored.noteHintSeen).toBe(true);
+  act(() => root.unmount());
+  root = createRoot(host);
+  draw({ surface: 'results', notes });
+  click(button('Full'));
+  expect(host.querySelector('.notes-tip')).toBeNull();
+});

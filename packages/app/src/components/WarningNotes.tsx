@@ -1,62 +1,91 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { isAcknowledged, type AckKey } from '../services/warningAck.js';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { FlightNote } from '../services/flightNotes.js';
+import { NOTE_TYPES, type NoteType } from '../services/noteTypes.js';
+import type { AckKey } from '../services/warningAck.js';
 import { Note, type NoteTier } from './Note.js';
 
 export interface WarningAckControls {
   acks: readonly AckKey[];
   onChange: (key: AckKey, acknowledge: boolean) => void;
   canAcknowledge?: (key: AckKey) => boolean;
+  onAcknowledgeAll?: (keys: readonly AckKey[]) => void;
 }
 
-export interface WarningNote {
+export interface WarningNote extends FlightNote {
   label: string;
   content: ReactNode;
-  ack?: AckKey | null;
   className?: string;
 }
 
-export function WarningNotes({ tier, notes, controls, className, line = 'p', lineMargin }: {
+export type FoldReason = 'tier' | 'unchanged' | 'acknowledged' | 'muted';
+export interface TierNote {
+  note: WarningNote;
+  index: number;
+  fold?: FoldReason;
+  eligible: boolean;
+}
+
+const FOLD_ORDER: readonly FoldReason[] = ['tier', 'unchanged', 'acknowledged', 'muted'];
+
+export function WarningNotes({ tier, notes, controls, className, line = 'p', lineMargin, unmute, focusRequest }: {
   tier: NoteTier;
-  notes: readonly WarningNote[];
+  notes: readonly TierNote[];
   controls?: WarningAckControls;
   className?: string;
   line?: 'div' | 'p';
   lineMargin?: boolean;
+  unmute?: (type: NoteType, keepFocus: boolean) => void;
+  focusRequest?: object;
 }) {
   const id = useId();
+  const [open, setOpen] = useState(false);
   const focus = useRef<number | 'show' | null>(null);
+  const handledRequest = useRef(focusRequest);
+  const focusable = !!controls || !!focusRequest || notes.some(({ fold }) => fold === 'muted' && unmute);
   useLayoutEffect(() => {
-    const target = focus.current;
+    const requested = focusRequest !== handledRequest.current;
+    handledRequest.current = focusRequest;
+    const target = focus.current ?? (requested && focusRequest ? 'show' : null);
     focus.current = null;
     if (target !== null) {
       const container = document.getElementById(id);
       const button = target === 'show' ? null : container?.querySelector<HTMLElement>(`[data-ack-index="${target}"]`);
-      (button ?? container?.querySelector('summary') ?? container)?.focus();
+      const visibleButton = button?.closest('details:not([open])') ? null : button;
+      (visibleButton ?? container?.querySelector('summary') ?? container)?.focus();
     }
   });
   if (!notes.length) return null;
   const shown: ReactNode[] = [];
   const folded: ReactNode[] = [];
+  const counts = { tier: 0, unchanged: 0, acknowledged: 0, muted: 0 };
   const Line = line;
-  notes.forEach((note, index) => {
+  notes.forEach(({ note, index, fold, eligible }) => {
     const key = note.ack;
-    const hidden = !!controls && isAcknowledged(controls.acks, key);
-    const action = hidden ? 'Un-acknowledge' : 'Acknowledge';
+    const acknowledged = fold === 'acknowledged';
+    const action = acknowledged ? 'Un-acknowledge' : 'Acknowledge';
+    const type = fold === 'muted' ? note.type : undefined;
     const row = <Line key={index} className={note.className} style={lineMargin ? { margin: '2px 0 0' } : undefined}>
       {note.content}
-      {controls && key && (hidden || controls.canAcknowledge?.(key) !== false) && <> <button type="button" className="finish-all-btn" data-ack-index={index}
+      {controls && key && (acknowledged || (eligible && controls.canAcknowledge?.(key) !== false)) && <> <button type="button" className="finish-all-btn" data-ack-index={index}
         aria-label={`${action}: ${note.label}`}
         onClick={event => {
-          if (document.activeElement === event.currentTarget) focus.current = hidden ? index : 'show';
-          controls.onChange(key, !hidden);
+          if (document.activeElement === event.currentTarget) focus.current = acknowledged ? index : 'show';
+          controls.onChange(key, !acknowledged);
         }}>{action}</button></>}
+      {type && unmute && <> <button type="button" className="finish-all-btn"
+        aria-label={`Unmute this type: ${NOTE_TYPES[type].label}`}
+        onClick={event => unmute(type, document.activeElement === event.currentTarget)}>Unmute this type</button></>}
     </Line>;
-    (hidden ? folded : shown).push(row);
+    if (fold) counts[fold]++;
+    (fold ? folded : shown).push(row);
   });
-  return <Note tier={tier} id={controls ? id : undefined} tabIndex={controls ? -1 : undefined} className={className}>
+  const noun = tier === 'information' ? 'note' : tier;
+  const summary = FOLD_ORDER.filter(reason => counts[reason]).map(reason => reason === 'tier'
+    ? `${counts.tier} ${noun}${counts.tier === 1 ? '' : 's'}` : `${counts[reason]} ${reason}`).join(', ');
+  return <Note tier={tier} id={focusable ? id : undefined} tabIndex={focusable ? -1 : undefined} className={className}>
     {shown}
-    {!!folded.length && <details>
-      <summary>{folded.length} acknowledged — Show</summary>
+    {!!folded.length && <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>{summary} — Show</summary>
       {folded}
     </details>}
   </Note>;

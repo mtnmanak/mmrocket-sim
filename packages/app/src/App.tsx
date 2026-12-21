@@ -166,10 +166,12 @@ import {
 } from './services/simReport.js';
 import { APP_HYBRID_BAND, type AeroProvenance } from './services/aeroProvenance.js';
 import { Note, type NoteTier } from './components/Note.js';
-import { formatWarningText, staticWarningTier, warningAckOf } from './services/simWarnings.js';
+import { formatWarningText, staticWarningKey, staticWarningTier, warningAckOf } from './services/simWarnings.js';
 import { flightDangerAlert, previousFlightOf } from './services/noteArrangement.js';
-import { acknowledge, highestWarningAckNodeId, preserveWarningAcks, unacknowledge, warningAcksOf, withoutWarningAcks, type AckKey } from './services/warningAck.js';
-import { WarningNotes, type WarningAckControls } from './components/WarningNotes.js';
+import { ackId, acknowledge, highestWarningAckNodeId, preserveWarningAcks, unacknowledge, warningAcksOf, withoutWarningAcks, type AckKey } from './services/warningAck.js';
+import type { WarningAckControls } from './components/WarningNotes.js';
+import { NotesBlock } from './components/NotesBlock.js';
+import { knownNoteType } from './services/noteTypes.js';
 import { StaticWarning } from './components/WarningCode.js';
 import { railInterferenceFindings } from './tree/mountAngle.js';
 import {
@@ -632,15 +634,27 @@ export function App() {
       return found;
     });
   }, [warningAckComponents]);
+  const acknowledgeNotes = (keys: readonly AckKey[]) => {
+    const strongest = new Map<string, AckKey>();
+    for (const key of keys) {
+      const id = ackId(key);
+      const current = strongest.get(id);
+      const rank = Number(key.tier === 'danger') - Number(current?.tier === 'danger');
+      if (!current || rank > 0 || (rank === 0 && (key.value ?? -Infinity) > (current.value ?? -Infinity))) {
+        strongest.set(id, key);
+      }
+    }
+    const document = warningAckDocument.current;
+    warningAckDocument.current = { ...document, reservedNodeId: highestWarningAckNodeId(keys, document.reservedNodeId) };
+    writeTree([...strongest.values()].reduce(acknowledge, treeRef.current));
+  };
   const warningAck: WarningAckControls = {
     acks: warningAcksOf(tree),
     onChange: (key, acknowledged) => {
-      if (acknowledged) {
-        const document = warningAckDocument.current;
-        warningAckDocument.current = { ...document, reservedNodeId: highestWarningAckNodeId([key], document.reservedNodeId) };
-      }
-      writeTree((acknowledged ? acknowledge : unacknowledge)(treeRef.current, key));
+      if (acknowledged) acknowledgeNotes([key]);
+      else writeTree(unacknowledge(treeRef.current, key));
     },
+    onAcknowledgeAll: acknowledgeNotes,
     canAcknowledge,
   };
   const historyFocus = useRef<{ from: HTMLButtonElement; to: HTMLButtonElement | null } | null>(null);
@@ -2083,17 +2097,23 @@ export function App() {
   }, [physicalBuild, warningLength]);
   const minStaticMargin = prefs.safetyLimits?.minStaticMargin;
   const maxStaticMargin = prefs.safetyLimits?.maxStaticMargin;
-  const { built, warningRefreshError, fitKeys, fitOffset } = useMemo(() => {
+  const { built, warningRefreshError, designWarnings } = useMemo(() => {
     if (kernelWarnings && 'error' in kernelWarnings) return { built: null, warningRefreshError: kernelWarnings.error };
     if (!physicalBuild) return { built: null };
     const info = designSafetyInfo(physicalBuild, nonDefaultSafetyLimits({ minStaticMargin, maxStaticMargin }));
-    if (!physicalBuild.appWarningsFor || !kernelWarnings) return { built: { ...physicalBuild, info } };
+    const staticNote = (text: string) => ({ text, type: knownNoteType(staticWarningKey(text)), ack: undefined });
+    if (!physicalBuild.appWarningNotesFor || !kernelWarnings) {
+      return { built: { ...physicalBuild, info }, designWarnings: info.warningTexts.map(staticNote) };
+    }
     try {
       const fitKeys: (AckKey | undefined)[] = [];
-      const appTexts = physicalBuild.appWarningsFor(warningUnits, warning => fitKeys.push(warningAckOf(warning)));
-      const fitOffset = kernelWarnings.texts.length + appTexts.length - fitKeys.length;
-      return { fitKeys, fitOffset, built: { ...physicalBuild, info: { ...info,
-        warningTexts: [...kernelWarnings.texts, ...appTexts],
+      const appNotes = physicalBuild.appWarningNotesFor(warningUnits, warning => fitKeys.push(warningAckOf(warning)));
+      const fitOffset = appNotes.length - fitKeys.length;
+      const designWarnings = [...kernelWarnings.texts.map(staticNote),
+        ...appNotes.map((note, i) => ({ ...note, ack: fitKeys[i - fitOffset] }))];
+      return { designWarnings, built: { ...physicalBuild, info: { ...info,
+        warningTexts: designWarnings.map(note => note.text),
+        warningTypes: designWarnings.map(note => note.type ?? null),
       } } };
     } catch (e) {
       return { built: null, warningRefreshError: e instanceof Error ? e.message : String(e) };
@@ -2110,8 +2130,8 @@ export function App() {
       ? railInterferenceFindings({ components: warningComponents }, warningUnits)
         .filter(f => staticWarningTier(f.text) === 'information') : [];
     const railTexts = new Set(railFindings.map(f => f.text));
-    return { railFindings, rest: (warningTexts ?? []).map((text, index) => ({ text, index })).filter(({ text }) => !railTexts.has(text)) };
-  }, [warningComponents, warningTexts, warningUnits]);
+    return { railFindings, rest: (designWarnings ?? []).filter(({ text }) => !railTexts.has(text)) };
+  }, [warningComponents, warningTexts, warningUnits, designWarnings]);
   const auditCanReadMass = built !== null;
   const auditMasses = useMemo(() => auditCanReadMass ? readAuditMasses(flightTree) : {},
     // The diagnostic reads only components; motor picks and rocket renames do
@@ -4872,6 +4892,7 @@ export function App() {
   );
   const lastRunWarningAck = lastRun?.warningAckDesignId === warningAckDesignId
     && !lastRun.batch && !lastRun.importedSummary && changedSince?.length === 0 ? warningAck : undefined;
+  const previousFlight = lastRun && prefs.noteMode === 'compact' ? previousFlightOf(lastRun, runs) : undefined;
   const preparePrintReport = () => {
     const run = reportRun;
     // C-A6: imported references never reach installation, but still make the intended loadout incomplete.
@@ -5820,6 +5841,7 @@ export function App() {
             completeLoadout={completeLoadout}
             run={lastRun}
             warningAck={lastRunWarningAck}
+            previousFlight={previousFlight}
             motorLabel={primaryMountId && refusedMountIds.includes(primaryMountId) ? 'Motor omitted from build' : primaryLabel
               ? `${primaryLabel}${assignedCopies > 1 ? ` +${assignedCopies - 1}` : ''}`
               : null}
@@ -6126,15 +6148,10 @@ export function App() {
               // take no space. Danger and
               // caution interrupt; information and rail fit, which change no
               // flight number, are polite (owner ruling, row 113 (a)).
-              return <div id="design-notes" tabIndex={-1}>
-                {(['danger', 'caution', 'information'] as const).map(tier => {
-                  const texts = rest.filter(({ text }) => staticWarningTier(text) === tier);
-                  return <div key={tier} className={`design-notes-${tier}`} role={tier === 'information' ? 'status' : 'alert'}>
-                    <WarningNotes tier={tier} className="file-note" line="div" controls={warningAck}
-                      notes={texts.map(({ text, index }) => ({ label: formatWarningText(text, prefs.units),
-                        ack: fitOffset === undefined ? undefined : fitKeys?.[index - fitOffset], content: <StaticWarning text={text} /> }))} />
-                  </div>;
-                })}
+              return <NotesBlock surface="design" controls={warningAck} notes={rest.map(note => ({
+                ...note, kind: 'warning', high: false, tier: staticWarningTier(note.text),
+                label: formatWarningText(note.text, prefs.units), content: <StaticWarning text={note.text} />,
+              }))}>
                 <div className="rail-fit-alert" role="status">
                 {railFindings.length > 0 && (
                   <Note tier="information" className="file-note rail-fit-findings">
@@ -6151,7 +6168,7 @@ export function App() {
                   </Note>
                 )}
                 </div>
-              </div>;
+              </NotesBlock>;
             })()}
             <PreflightAudit result={designAudit} onSelectPart={setSelectedId} />
           </div>
@@ -6761,7 +6778,7 @@ export function App() {
             <>
               <PanelBoundary what="This flight's report" resetKey={lastRun.id}>
                 <FlightStats run={lastRun} />
-                <SimRunDetails warningAck={lastRunWarningAck} run={lastRun} hasSeries changedSince={changedSince} mountOrder={mountOrder}
+                <SimRunDetails warningAck={lastRunWarningAck} previousFlight={previousFlight} run={lastRun} hasSeries changedSince={changedSince} mountOrder={mountOrder}
                   windReservePending={windReserveRunId === lastRun.id}
                   impulseBand={impulseComparison?.runId === lastRun.id ? impulseComparison.band : undefined}
                   finishComparison={finishComparison?.runId === lastRun.id ? finishComparison.value : undefined} />
@@ -6794,7 +6811,7 @@ export function App() {
             <>
               <PanelBoundary what="This flight's report" resetKey={reportRun.id}>
                 <FlightStats run={reportRun} />
-                <SimRunDetails warningAck={inspectedSummary ? undefined : lastRunWarningAck}
+                <SimRunDetails warningAck={inspectedSummary ? undefined : lastRunWarningAck} previousFlight={inspectedSummary ? undefined : previousFlight}
                   run={reportRun} changedSince={inspectedSummary ? null : changedSince} mountOrder={mountOrder}
                   windReservePending={windReserveRunId === reportRun.id}
                   impulseBand={impulseComparison?.runId === reportRun.id ? impulseComparison.band : undefined}

@@ -50,7 +50,9 @@ export function flightNotes(run: SimRun, units: UnitSelection) {
     comments: commentsOf(available).map((note, i) => {
       const ack = commentAcks?.[i];
       return {
-        ...note, kind: 'comment' as const, type: types?.[i] ?? undefined,
+        ...note, kind: 'comment' as const,
+        // v0.250 to v0.252 saved acknowledgement evidence without a type.
+        type: types ? types[i] ?? undefined : knownNoteType(ack?.type),
         tier: Object.hasOwn(COMMENT_TIERS, note.level) ? COMMENT_TIERS[note.level] : 'information', high: false,
         ack: note.level !== 'warning' || (ack && dangerAckTypes.has(ack.type)) ? ack : undefined,
       };

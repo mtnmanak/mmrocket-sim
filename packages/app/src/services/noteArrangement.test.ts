@@ -338,11 +338,14 @@ describe('flight Danger alert', () => {
     expect(alert(alertRun([original], stricter), prior)).toBe('No new dangers. 1 unchanged danger.');
   });
 
-  it('announces legacy Dangers without comment types even when their text matches', () => {
+  it('compares a legacy Danger by its acknowledgement evidence, and announces one without any', () => {
     const saved = alertRun([opening(28)]);
-    const legacy = { ...saved, commentTypes: undefined };
+    const evidence = { ...saved, commentTypes: undefined };
+    expect(alert(evidence, saved)).toBe('No new dangers. 1 unchanged danger.');
+    expect(alert(saved, evidence)).toBe('No new dangers. 1 unchanged danger.');
+    const bare = { ...evidence, commentAcks: undefined };
     const expected = `${opening(28).text}.`;
-    expect(alert(legacy, saved)).toBe(expected);
-    expect(alert(saved, legacy)).toBe(expected);
+    expect(alert(bare, saved)).toBe(expected);
+    expect(alert(saved, bare)).toBe(expected);
   });
 });

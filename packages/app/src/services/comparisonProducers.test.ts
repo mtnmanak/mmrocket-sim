@@ -1038,10 +1038,14 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     app: comparisonCensus(fileURLToPath(new NodeURL('../', import.meta.url))),
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
+    // N077 r3b adds display copy and fold counts, with no physical comparisons.
+    'components/NotesBlock.tsx': 4,
+    'components/WarningNotes.tsx': 2,
     // N077 r3a scope exemption: producer IDs, labels, comparison keys and the
     // additional IDs in batchSweep/simReport carry existing wording and thresholds.
     'services/flightAdvisories.ts': reviewedCensus.app['services/flightAdvisories.ts'] + 4,
-    'services/noteArrangement.ts': 1,
+    // N077 r3c: +3, a type name and the counts "unchanged danger(s)" in the after-launch sentence; noteArrangement.test covers them.
+    'services/noteArrangement.ts': 1 + 3,
     'services/noteTypes.ts': 21,
     // STAB-2 r4 reports the sampled range, bracket and missing CP outcomes.
     // windAngleReserve.test covers the angle boundaries and both units, and

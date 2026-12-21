@@ -504,6 +504,7 @@ function warningRun(landingFps = 22): SimRun {
   return { ...saved, simWarnings: [], safeLandingRate: false, landingRate: landing.value,
     comments: `Landing under Main at ${landingFps} ft/s. | Drogue descent at 94 ft/s. | Booster lands at 24 ft/s.`,
     commentLevels: ['warning', 'warning', 'warning'],
+    commentTypes: ['landing-rate', 'drogue-descent', 'landing-rate'],
     commentAcks: [
       landing,
       { type: 'drogue-descent', subject: [ackSubject('drogue', 'Drogue')], value: 94 * 0.3048 },
@@ -616,6 +617,19 @@ it('keeps legacy comments visible and announces only the unacknowledged Danger n
   expect(host.querySelector('.flight-notes button[data-ack-index]')).toBeNull();
   expect(flightNotes({ ...saved, commentAcks: saved.commentAcks!.slice(1) }, units.INITIAL_UNITS).comments
     .every(note => note.ack === undefined)).toBe(true);
+});
+
+it('takes the type of a flight saved by v0.250 to v0.252 from its acknowledgement evidence', () => {
+  const saved = { ...warningRun(), commentTypes: undefined };
+  render(<SimRunDetails run={saved} warningAck={{ acks: [saved.commentAcks![0]!], onChange: () => {} }} />);
+  const danger = host.querySelector('.flight-notes.message-danger')!;
+  expect(danger.querySelector('summary')?.textContent).toBe('1 acknowledged — Show');
+  expect(danger.querySelector('details')?.textContent).toContain('Landing under Main at 22 ft/s.');
+  // A type this version doesn't know is not replaced by the evidence.
+  const unknown = { ...saved, commentTypes: ['from-a-newer-version', null, null] } as unknown as SimRun;
+  render(<SimRunDetails run={unknown} warningAck={{ acks: [saved.commentAcks![0]!], onChange: () => {} }} />);
+  expect(host.querySelector('.flight-notes.message-danger > p')?.textContent).toContain('Landing under Main at 22 ft/s.');
+  expect(host.querySelector('.flight-notes summary, .flight-notes [data-ack-index]')).toBeNull();
 });
 
 it('never offers acknowledgement for safety warnings or protected report comments', () => {

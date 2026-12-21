@@ -31,7 +31,7 @@ import * as motorMatch from './services/motorMatch.js';
 import { nozzleOversize } from './services/nozzleCheck.js';
 import { peekSession } from './services/session.js';
 import { resolveFlightState } from './services/flightState.js';
-import { designMatchKeyOf, runMatchesDesign, type SimRun } from './services/simReport.js';
+import { commentsOf, designMatchKeyOf, runMatchesDesign, type SimRun } from './services/simReport.js';
 import { flightExportInput } from './services/exportAssembly.js';
 import * as simStore from './services/simStore.js';
 import { addChild, addStage, defaultTree, fairingDeliveredCd, fairingFrontalArea, findNode, findParent, hasIgnitionSourceStage, hasParallelStage, makeNode, motorMounts, nozzleStages, stageIndexOf, suppressingAncestor, updateNode } from './tree/treeModel.js';
@@ -3719,12 +3719,37 @@ describe('motor and build display work', () => {
     const format = vi.fn(() => { throw new Error('Fixture app warning refresh failed'); });
     build.mockImplementationOnce((...args) => {
       const result = real(...args);
-      return 'error' in result ? result : { ...result, appWarningsFor: format };
+      return 'error' in result ? result : { ...result, appWarningNotesFor: format };
     });
     const host = await mountApp();
     expect(format).toHaveBeenCalled();
     expect(host.querySelector('.vitals-item-build')?.getAttribute('title')).toContain('Fixture app warning refresh failed');
     expect(host.textContent).toContain('Fixture app warning refresh failed');
     expect(host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled).toBe(true);
+  }, 30000);
+
+  it('keeps the producer type of a plain Design warning, on Design and in the flight it launches', async () => {
+    await seedStarterSession({ motor: displayFixtureMotor() });
+    const prefsKey = 'online-openrocket.prefs.v1';
+    localStorage.setItem(prefsKey, JSON.stringify({ ...JSON.parse(localStorage.getItem(prefsKey) ?? '{}'),
+      mutedNotes: [{ type: 'possible-base-drag', tier: 'information' }],
+    }));
+    const build = vi.mocked(buildDesign);
+    const real = build.getMockImplementation()!;
+    build.mockImplementationOnce((...args) => {
+      const result = real(...args);
+      return 'error' in result ? result : { ...result, appWarningNotesFor: () => [
+        { type: 'possible-base-drag', text: 'Plain fixture base drag warning.' },
+      ] };
+    });
+    const host = await mountApp();
+    const info = host.querySelector('#design-notes .design-notes-information')!;
+    expect(info.querySelector('summary')?.textContent).toBe('1 muted — Show');
+    expect(info.querySelector('details')?.textContent).toContain('Plain fixture base drag warning.');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.vitals-launch')!.click(); });
+    await waitFor(() => simStore.loadRuns().length > 0, 'the launched flight');
+    const [run] = simStore.loadRuns();
+    const at = commentsOf(run!).findIndex(note => note.text === 'Plain fixture base drag warning.');
+    expect(run!.commentTypes?.[at]).toBe('possible-base-drag');
   }, 30000);
 });

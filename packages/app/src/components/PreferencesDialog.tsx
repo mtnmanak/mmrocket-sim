@@ -1,13 +1,15 @@
 import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatSafetyLimit, nonDefaultSafetyLimits,
   SAFETY_LIMIT_FIELDS, SAFETY_LIMIT_KEYS, safetyLimitFromField, safetyLimitPairError, validSafetyLimit, type SafetyLimitKey } from '../services/safetyLimits.js';
 import { Note } from './Note.js';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { MyMaterialsDialog } from './MyMaterialsDialog.js';
 import { clearTourDone, markTourDone } from './FirstRunTour.js';
 import { NumField } from './NumField.js';
 import { useBackdropClose, useDialog } from './useDialog.js';
 import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { UnitChip } from './UnitChip.js';
+import { NOTE_MODES, NoteModeToggle } from './NotesBlock.js';
+import { NOTE_TYPES } from '../services/noteTypes.js';
 import { FLIGHT_ADVISORY_MAX, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { IMPULSE_BAND_HELP } from '../services/impulseBand.js';
 import { FINISH_COMPARISON_HELP } from '../services/finishComparison.js';
@@ -33,6 +35,7 @@ const CUSTOM_SEED: PrinterPrefs = {
 
 export function PreferencesDialog({ onClose }: { onClose: () => void }) {
   const [materialsOpen, setMaterialsOpen] = useState(false);
+  const mutedNotesHeading = useRef<HTMLHeadingElement>(null);
   const { prefs, editPrefs, aeroOverride, setAeroOverride } = usePrefs();
   /**
    * Every field's `<label htmlFor>` points at its own control (audit
@@ -291,6 +294,24 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
           for a photo and a shell with the numbers are different requests. The
           <strong> ◉ CG/CP</strong> button on the 3D view itself is the same switch, on and off.
         </p>
+
+        <h3 className="prefs-section">Notes and warnings</h3>
+        <NoteModeToggle mode={prefs.noteMode} onChange={noteMode => editPrefs(latest => ({ ...latest, noteMode }))} />
+        <dl className="notes-mode-help">
+          {NOTE_MODES.map(({ value, label, description }) => <div key={value}>
+            <dt>{label}</dt><dd>{description}</dd>
+          </div>)}
+        </dl>
+        <h4 ref={mutedNotesHeading} tabIndex={-1}>Muted note types ({prefs.mutedNotes.length})</h4>
+        {prefs.mutedNotes.length ? <ul className="notes-muted-list">
+          {prefs.mutedNotes.map(({ type }) => <li key={type}>
+            <span>{NOTE_TYPES[type].label}</span>
+            <button type="button" className="finish-all-btn" aria-label={`Unmute ${NOTE_TYPES[type].label}`} onClick={event => {
+              if (document.activeElement === event.currentTarget) mutedNotesHeading.current?.focus();
+              editPrefs(latest => ({ ...latest, mutedNotes: latest.mutedNotes.filter(mute => mute.type !== type) }));
+            }}>Unmute</button>
+          </li>)}
+        </ul> : <p className="prefs-hint">None</p>}
 
         <h3 className="prefs-section">Flight advice</h3>
         <label>

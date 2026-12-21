@@ -27,7 +27,9 @@ import {
 } from '../services/simReport.js';
 import { clearRuns, deleteRun, restoreRun, runsToCsv, runsToTable, type RunReportPatch } from '../services/simStore.js';
 import { flightNotes } from '../services/flightNotes.js';
-import { WarningNotes, type WarningAckControls } from './WarningNotes.js';
+import { NotesBlock } from './NotesBlock.js';
+import { previousNotes } from '../services/noteArrangement.js';
+import type { WarningAckControls } from './WarningNotes.js';
 import { CSV_BOM, downloadBlob, stampedName } from '../services/fileName.js';
 import { tableToXlsx, XLSX_MIME } from '../services/xlsx.js';
 import { noteText } from '../services/noteField.js';
@@ -240,12 +242,13 @@ function DeploymentTable({ deployments, alt, vel, safety }: {
   );
 }
 
-export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impulseBand, finishComparison, windReservePending, warningAck }: {
+export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impulseBand, finishComparison, windReservePending, warningAck, previousFlight }: {
   run: SimRun;
   impulseBand?: ImpulseBand | 'pending' | null;
   finishComparison?: FinishComparison;
   windReservePending?: boolean;
   warningAck?: WarningAckControls;
+  previousFlight?: SimRun;
   mountOrder?: readonly string[];
   hasSeries?: boolean;
   /**
@@ -389,21 +392,19 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
         ].filter(Boolean).join('; ')}. Your limits are not a structural rating or proof that electronics armed.
       </p>}
       {safetyDisclosure && <p className="simdet-comments">{safetyDisclosure}</p>}
-      {(['danger', 'caution', 'information'] as const).map(tier => {
-        const { warnings, comments } = flightNoteData;
-        return <WarningNotes key={tier} tier={tier} className="flight-notes" lineMargin controls={warningAck} notes={[
-          ...warnings.filter(w => w.tier === tier).map(w => ({
-            label: [w.label, w.detail].filter(Boolean).join(' '), ack: w.ack, className: 'simdet-comments',
+      <NotesBlock surface="results" controls={run.importedSummary ? undefined : warningAck} readOnly={run.importedSummary}
+        previous={!run.importedSummary && previousFlight ? previousNotes(previousFlight, prefs.units, run) : undefined}
+        levelsKnown={flightNoteData.levelsKnown} notes={[
+          ...flightNoteData.warnings.map(w => ({
+            ...w, label: [w.label, w.detail].filter(Boolean).join(' '), className: 'simdet-comments',
             content: <>{w.label}{w.detail && <span> — {w.detail}</span>}<WarningCode code={w.code} safety={safety} /></>,
           })),
-          ...comments.filter(c => (c.level === 'warning' ? 'danger' : c.level === 'caution' ? 'caution' : 'information') === tier)
-            .map(({ text, level, ack }) => ({
-              label: text, ack,
-              className: level === 'warning' ? 'simdet-comments stability-bad' : level === 'caution' ? 'simdet-comments stability-warn' : 'simdet-comments',
-              content: <>{level === 'warning' ? '⚠ ' : level === 'caution' ? '△ ' : ''}{text}</>,
-            })),
-        ]} />;
-      })}
+          ...flightNoteData.comments.map(c => ({
+            ...c, label: c.text,
+            className: c.level === 'warning' ? 'simdet-comments stability-bad' : c.level === 'caution' ? 'simdet-comments stability-warn' : 'simdet-comments',
+            content: <>{c.level === 'warning' ? '⚠ ' : c.level === 'caution' ? '△ ' : ''}{c.text}</>,
+          })),
+        ]} />
       {(run.deployments ?? []).length > 0 && (
         <div className="motor-table-wrap" style={{ marginTop: 8 }} tabIndex={0} role="region" aria-label="Recovery deployments">
           <DeploymentTable safety={safety} deployments={run.deployments ?? []} alt={alt} vel={vel} />
