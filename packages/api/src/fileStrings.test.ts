@@ -302,6 +302,24 @@ it('S8-1 fly bounds the source reads in fit warnings and flight mount names', as
   expect(out.warnings.find(w => w.key === 'MOTOR_TOO_WIDE')?.message).toContain(warningName(name));
 });
 
+it('S8-1 fly bounds the stored and rendered motor-room stop name to 200 code points', async () => {
+  const name = 'Cord “bulkhead” ' + '🚀'.repeat(220);
+  const xml = strFromU8(unzipSync(embeddedMounts(['Motor mount']))['rocket.ork']!);
+  const body = ork(xml.replace('</innertube>', `</innertube>
+    <bulkhead><name>${name}</name><axialoffset method="bottom">-0.03</axialoffset>
+    <length>0.005</length><outerradius>0.01</outerradius></bulkhead>`));
+  const response = await post('/experimental/fly', 'long-stop-name.ork', body);
+  expect(response.status, await response.clone().text()).toBe(200);
+  const out = await response.json() as { warnings: {
+    key: string; message: string; motorFit?: { kind: string; limitedBy: string };
+  }[] };
+  const warning = out.warnings.find(w => w.key === 'MOTOR_TOO_LONG');
+  const displayed = warningName(name);
+  expect(warning?.motorFit).toMatchObject({ kind: 'estimated-room', limitedBy: displayed });
+  expect(points(warning!.motorFit!.limitedBy)).toBe(200);
+  expect(warning?.message).toContain(`, to “${displayed}”.`);
+});
+
 it('S8-2 keeps the same four distinct labels for described, flown and refused mounts', async () => {
   const body = embeddedMounts(['X', 'X', 'Y', 'Y'].map(letter => 'A'.repeat(183) + letter + 'Z'.repeat(16)));
   const described = await post('/describe', 'duplicate-pairs.ork', body);

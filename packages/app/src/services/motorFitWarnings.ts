@@ -21,7 +21,8 @@ function fitDetail(fit: FitEvidence, mount: string, motor: string, units: UnitSe
   if (fit.kind === 'bore') return noteText(`${name}: motor diameter ${actual} exceeds the mount bore ${limit}. `
     + 'The real rocket could not be built this way. The simulation still flies this motor and does not model the interference.');
   const estimated = fit.kind === 'estimated-room';
-  const stop = estimated && typeof fit.limitedBy === 'string' ? `, to “${noteField(fit.limitedBy)}”` : '';
+  const stopName = estimated && typeof fit.limitedBy === 'string' ? noteField(fit.limitedBy) : '';
+  const stop = stopName.trim() ? `, to “${stopName}”` : '';
   return noteText(`${name}: Motor length ${actual} exceeds ${estimated ? 'estimated room' : 'Max motor length'} ${limit}${stop}. `
     + (estimated ? 'The modelled motor room is an estimate; check the real clearance. ' : 'Check the real clearance. ')
     + 'The motor may hit parts inside the rocket; the simulation does not model this collision.');
@@ -63,7 +64,9 @@ export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [s
     const room = limit ?? estimate?.lengthM;
     if (room !== undefined && motor.spec.length > room + 1e-9) {
       if (estimate) {
-        add({ kind: 'estimated-room', actualM: motor.spec.length, limitM: room, limitedBy: displayName(estimate.limitedBy) });
+        const limitedBy = displayName(estimate.limitedBy);
+        add({ kind: 'estimated-room', actualM: motor.spec.length, limitM: room,
+          ...(noteField(limitedBy).trim() ? { limitedBy } : {}) });
       } else {
         add({ kind: 'length-limit', actualM: motor.spec.length, limitM: room });
       }

@@ -2651,20 +2651,19 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     // RadiusRingComponent.setInnerRadius returns early on a value equal to the
     // automatic one the ring holds, so the bore stayed automatic. The engine
     // bridge now sets a stated bore through setStatedInnerRadius
-    // (ComponentFactory), and the baffle flies 4.402 g. Each part still stops
-    // the motor-room estimate unless its hole fits the motor (`holedBulkhead`,
-    // motorRoom.ts).
+    // (ComponentFactory), and the baffle flies 4.402 g. motorRoom.ts checks
+    // the aperture of a `holedBulkhead` when it is ahead of or overlaps the mount.
     const n = holedBulkheads.length;
     const one = holedBulkheads[0]!;
     notes.push((n === 1
       ? `Bulkhead “${noteField(one.name)}” has a ${noticeQuantity('length', one.idMm / LEN, units)} hole through it. RockSim weighs the part with that hole, and a `
         + 'bulkhead here is a solid disc, so it was imported as a centering ring with that bore; desktop OpenRocket '
-        + 'imports it solid. The ⌾ Estimate of Max motor length still stops at it unless the hole is wide enough '
-        + 'for the motor.'
+        + 'imports it solid.'
       : `${n} bulkheads have a hole through them (${holedBulkheads.map((b) => `“${noteField(b.name)}” ${noticeQuantity('length', b.idMm / LEN, units, { parenthesized: true })}`).join(', ')}). `
         + 'RockSim weighs each part with its hole, and a bulkhead here is a solid disc, so they were imported as '
-        + 'centering rings with those bores; desktop OpenRocket imports them solid. The ⌾ Estimate of Max motor '
-        + 'length still stops at each unless its hole is wide enough for the motor.'));
+        + 'centering rings with those bores; desktop OpenRocket imports them solid.')
+      + ' ⌾ Estimate for Max motor length skips open bulkheads wholly behind the mount. A holed bulkhead ahead of '
+      + 'or overlapping the mount can still stop the estimate if its hole is too small for the motor.');
   }
   if (airfoilPinned.size) {
     const both = [...airfoilPinned].filter(n => numOpt(n, 'overrideCGX') !== undefined).length;

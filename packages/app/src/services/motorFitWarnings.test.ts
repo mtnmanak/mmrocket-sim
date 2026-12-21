@@ -247,10 +247,7 @@ it('reformats saved length and width cautions when motor dimension units change'
     motorFitWarnings(tree, [['m0', motor]], imperial).map(w => w.message));
 });
 
-it.each([
-  ['Cord bulkhead', 'Cord bulkhead'],
-  ['Cord “bulkhead”\n', 'Cord [U+201C]bulkhead[U+201D]'],
-])('names the part that sets the estimated motor room (%j)', (part, displayedPart) => {
+function estimatedRoomFixture(part: string) {
   const tree = balanceTree(1);
   tree.components[0]!.children![0]!.children!.push({
     type: 'bulkhead', id: 'stop', name: part, length: 0.006,
@@ -258,6 +255,14 @@ it.each([
   });
   const motor = balanceMotor();
   motor.spec.length = 0.3;
+  return { tree, motor };
+}
+
+it.each([
+  ['Cord bulkhead', 'Cord bulkhead'],
+  ['Cord “bulkhead”\n', 'Cord [U+201C]bulkhead[U+201D]'],
+])('names the part that sets the estimated motor room (%j)', (part, displayedPart) => {
+  const { tree, motor } = estimatedRoomFixture(part);
   const warnings = motorFitWarnings(tree, [['m0', motor]], INITIAL_UNITS);
   expect(warnings).toEqual([expect.objectContaining({
     key: 'MOTOR_TOO_LONG',
@@ -267,6 +272,40 @@ it.each([
   const saved = JSON.parse(JSON.stringify(storedWarnings(warnings))) as typeof warnings;
   expect(motorFitWarningDetail(saved[0]!, IMPERIAL_UNITS))
     .toContain(`exceeds estimated room 9.606 in (244 mm), to “${displayedPart}”.`);
+});
+
+it('uses the supplied display-name formatter for the stored and rendered stop name', () => {
+  const { tree, motor } = estimatedRoomFixture('Cord bulkhead');
+  const [warning] = motorFitWarnings(tree, [['m0', motor]], INITIAL_UNITS, name => `Display ${name}`);
+  expect(warning).toMatchObject({ key: 'MOTOR_TOO_LONG', motorFit: { limitedBy: 'Display Cord bulkhead' } });
+  expect(warning?.message).toContain('exceeds estimated room 244 mm (9.606 in), to “Display Cord bulkhead”.');
+});
+
+it.each([
+  { name: '\u0007' },
+  { name: '\u0007  ' },
+  { name: 'Cord bulkhead', format: () => '' },
+  { name: 'Cord bulkhead', format: () => '   ' },
+])('omits an empty stop name from fresh estimated-room evidence (%j)', ({ name, format }) => {
+  const { tree, motor } = estimatedRoomFixture(name);
+  const [warning] = motorFitWarnings(tree, [['m0', motor]], INITIAL_UNITS, format);
+  expect(warning).toMatchObject({ key: 'MOTOR_TOO_LONG', motorFit: { kind: 'estimated-room' } });
+  expect(warning).not.toHaveProperty('motorFit.limitedBy');
+  expect(warning?.message).toContain('exceeds estimated room 244 mm (9.606 in).');
+});
+
+it.each([
+  ['Cord “bulkhead”', ', to “Cord [U+201C]bulkhead[U+201D]”'],
+  ['', ''],
+  ['   ', ''],
+  ['\u0007', ''],
+  ['\u0007  ', ''],
+])('sanitises a stop name from saved estimated-room evidence (%j)', (limitedBy, stop) => {
+  const saved = {
+    key: 'MOTOR_TOO_LONG', message: 'Saved detail', sources: [{ name: 'Mount' }, { name: 'Motor' }],
+    motorFit: { kind: 'estimated-room', actualM: 0.3, limitM: 0.244, limitedBy },
+  };
+  expect(motorFitWarningDetail(saved, INITIAL_UNITS)).toContain(`exceeds estimated room 244 mm (9.606 in)${stop}.`);
 });
 
 it('re-renders old estimated-room evidence without a stop name', () => {

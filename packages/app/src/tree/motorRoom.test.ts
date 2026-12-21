@@ -156,6 +156,19 @@ describe('estimateMotorRoom', () => {
     expect(measureMotorRoom(t, 'mt', 0.038)).toMatchObject({ lengthM: expect.closeTo(0.019, 10), limitedBy: 'Block' });
   });
 
+  it.each([
+    { type: 'engineblock', thickness: 0.008 },
+    { type: 'centeringring', holedBulkhead: true, innerRadius: 0 },
+  ])('stops at a zero-bore $type wholly behind the mount', part => {
+    const t = treeWith([{
+      ...part, id: 'stop', name: 'Closed stop', length: 0.003, outerRadius: 0.008,
+      position: { method: 'bottom', offset: 0.008 },
+    }], { outerRadius: 0.01, thickness: 0.001, motorOverhang: 0.05 });
+    expect(measureMotorRoom(t, 'mt', 0.018)).toMatchObject({
+      lengthM: expect.closeTo(0.042, 10), limitedBy: 'Closed stop',
+    });
+  });
+
   it('W4-r19 clears a wide-aperture engine block wholly forward of its parent mount', () => {
     const blockLength = 0.00127;
     const t = treeWith([{
@@ -277,6 +290,9 @@ describe('estimateMotorRoom', () => {
     { name: 'transition closes at its aft tip', section: { type: 'transition', shape: 'conical', foreRadius: 0.028, aftRadius: 0, thickness: 0.001 }, length: 0.03, room: 0.01 },
     { name: 'open transition spans the seated face', section: { type: 'transition', foreRadius: 0.025, aftRadius: 0.02, thickness: 0.001 }, length: 0.05, room: 0.54 },
     { name: 'open tube spans the seated face', section: { type: 'bodytube', outerRadius: 0.03, thickness: 0.001 }, length: 0.05, room: 0.54 },
+    { name: 'narrowing cone closes only behind the seated face', section: { type: 'transition', shape: 'conical', foreRadius: 0.014, aftRadius: 0, thickness: 0.001 }, length: 0.08, room: 0.54 },
+    // The bore reaches the 9 mm motor radius 18 mm into the 40 mm band.
+    { name: 'widening cone opens inside the band', section: { type: 'transition', shape: 'conical', foreRadius: 0.001, aftRadius: 0.021, thickness: 0.001 }, length: 0.04, room: 0.022 },
     { name: 'zero-wall base cone spans the seated face', section: { type: 'nosecone', shape: 'conical', aftRadius: 0.0381, thickness: 0 }, length: 0.23876, room: 0.54 },
     { name: 'base cone with a wall spans the seated face', section: { type: 'nosecone', shape: 'conical', aftRadius: 0.0381, thickness: 0.001 }, length: 0.23876, room: 0 },
   ] as const)('S4a-b1 checks airframe contact in the exposed overhang when a $name', ({ section, length, room }) => {
@@ -298,6 +314,34 @@ describe('estimateMotorRoom', () => {
       expect(warning).toMatchObject({ motorFit: { kind: 'estimated-room', limitM: expect.closeTo(room, 10) } });
     } else {
       expect(warning).toBeUndefined();
+    }
+  });
+
+  it('stops at a clipped power transition that closes just inside its aft end', () => {
+    const t = treeWith([], { outerRadius: 0.01, thickness: 0.001, motorOverhang: 0.05 });
+    findIn(t, 'b1')['length'] = 0.3;
+    t.components[0]!.children!.push({
+      type: 'transition', id: 'aft', name: 'Clipped transition', length: 0.015,
+      foreRadius: 0.019, aftRadius: 0.00202, thickness: 0.002, shape: 'power', shapeParameter: 0.5, clipped: true,
+    });
+    expect(measureMotorRoom(t, 'mt', 0.018)).toMatchObject({
+      lengthM: expect.closeTo(0.035, 10), limitedBy: 'Clipped transition',
+    });
+  });
+
+  it('skips a narrow open ring behind a body-tube motor mount', () => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'mt', motorMount: true, length: 0.3, outerRadius: 0.01,
+        thickness: 0.001, motorOverhang: 0.04, children: [
+          { type: 'bulkhead', id: 'stop', name: 'Forward bulkhead', length: 0.005,
+            position: { method: 'top', offset: 0.05 } },
+        ] },
+      { type: 'bodytube', id: 'ring', name: 'Retainer ring', length: 0.004, outerRadius: 0.01, thickness: 0.003 },
+    ] }] };
+    for (const diameter of [undefined, 0.018]) {
+      expect(measureMotorRoom(t, 'mt', diameter)).toMatchObject({
+        lengthM: expect.closeTo(0.285, 10), limitedBy: 'Forward bulkhead',
+      });
     }
   });
 

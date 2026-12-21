@@ -4022,12 +4022,13 @@ describe('RockSim bulkhead with a hole', () => {
     expect(p['innerRadius']).toBeCloseTo(0.0254, 12);
     expect(p['outerRadius']).toBeCloseTo(0.0682625, 12);
     expect(p['holedBulkhead']).toBe(true);
-    // What RockSim does with the hole, not what this app weighs: the kernel's
-    // own bore can differ (US Rockets 2.25 V2.rkt's baffle still flies solid,
-    // RadiusRingComponent.setInnerRadius), and the estimate still stops at it.
     expect(r.notes.filter((n) => /hole/.test(n))).toEqual([
-      expect.stringMatching(/^Bulkhead “Bulkplate Nose cone” has a 50\.8 mm \(2 in\) hole through it\. RockSim weighs the part with that hole, .*centering ring with that bore; desktop OpenRocket imports it solid\. The ⌾ Estimate of Max motor length still stops at it unless the hole is wide enough for the motor\.$/),
+      expect.stringMatching(/^Bulkhead “Bulkplate Nose cone” has a 50\.8 mm \(2 in\) hole through it\. RockSim weighs the part with that hole, .*centering ring with that bore; desktop OpenRocket imports it solid\./),
     ]);
+    expect(r.notes.find(n => n.startsWith('Bulkhead “Bulkplate Nose cone”')))
+      .toContain('skips open bulkheads wholly behind the mount');
+    expect(r.notes.find(n => n.startsWith('Bulkhead “Bulkplate Nose cone”')))
+      .toContain('ahead of or overlapping the mount can still stop the estimate if its hole is too small for the motor');
   });
 
   /**
@@ -4076,7 +4077,7 @@ describe('RockSim bulkhead with a hole', () => {
     expect(part(r, 'Ring Disc T Coupler').type).toBe('bulkhead');
     expect(part(r, 'Ring Disc T Coupler')['innerRadius']).toBeUndefined();
     expect(r.notes.filter((n) => /hole/.test(n))).toEqual([
-      expect.stringMatching(/^2 bulkheads have a hole through them \(“Ring Disc - Nose Cone” 101\.6 mm \[4 in\], “Bulkplate Nose cone” 50\.8 mm \[2 in\]\)/),
+      expect.stringMatching(/^2 bulkheads have a hole through them \(“Ring Disc - Nose Cone” 101\.6 mm \[4 in\], “Bulkplate Nose cone” 50\.8 mm \[2 in\]\).*skips open bulkheads wholly behind the mount/),
     ]);
   });
 });

@@ -201,6 +201,17 @@ function axisCentres(tree: RocketTree, node: ComponentNode): SectionPoint[] {
   return points;
 }
 
+function stopRadii(tree: RocketTree, stop: ComponentNode): { outer: number; inner: number } | undefined {
+  // If no radius is stated, size the part to the bore it sits in, as for STL and DXF.
+  const outer = numOpt(stop, 'outerRadius') ?? solidContextFor(tree, stop).parentInnerRadius;
+  if (outer === undefined) return undefined;
+  const inner = stop.type === 'engineblock'
+    ? Math.max(outer - num(stop, 'thickness', 0.00095), 0) // the bridge's default wall
+    : stop.type === 'centeringring' ? num(stop, 'innerRadius', 0) // a holed bulkhead's own hole
+    : 0;
+  return { outer, inner };
+}
+
 /**
  * Whether an engine block or bulkhead is in this mount's motor's way: whether
  * its solid section — a full disc for a bulkhead, a ring for an engine block or
@@ -228,16 +239,10 @@ function axisCentres(tree: RocketTree, node: ComponentNode): SectionPoint[] {
  */
 function inTheWay(
   tree: RocketTree, mount: ComponentNode, stop: ComponentNode,
-  motor: { centres: SectionPoint[]; r: number }, overlapsMount: boolean,
+  motor: { centres: SectionPoint[]; r: number }, overlapsMount: boolean, radii: ReturnType<typeof stopRadii>,
 ): boolean {
-  // An explicit radius as the kernel bridge takes it, else the automatic one:
-  // the bore it sits in, resolved as the STL and DXF exports size this part.
-  const outer = numOpt(stop, 'outerRadius') ?? solidContextFor(tree, stop).parentInnerRadius;
-  if (outer === undefined) return true;
-  const inner = stop.type === 'engineblock'
-    ? Math.max(outer - num(stop, 'thickness', 0.00095), 0) // the bridge's default wall
-    : stop.type === 'centeringring' ? num(stop, 'innerRadius', 0) // a holed bulkhead's own hole
-    : 0;
+  if (!radii) return true;
+  const { outer, inner } = radii;
   const intersects = axisCentres(tree, stop).some((s) => motor.centres.some((m) => {
     const d = Math.hypot(m.y - s.y, m.z - s.z);
     return d - motor.r < outer && d + motor.r > inner;
@@ -345,9 +350,18 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
   const exposedContact = (fore: number, aft: number, boreAt?: (station: number) => number) => {
     const bandFore = Math.max(fore, mountAft);
     const bandAft = Math.min(aft, motorAft);
-    if (bandAft - bandFore <= STATION_TOLERANCE_M) return -Infinity;
-    // A tapered bore is monotonic, so its ends tell us whether it closes in the band.
-    if (boreAt && boreAt(bandFore) > 0 && boreAt(bandAft) > 0) return -Infinity;
+    const span = bandAft - bandFore;
+    if (span <= STATION_TOLERANCE_M) return -Infinity;
+    if (boreAt && boreAt(bandFore) > 0 && boreAt(bandAft) > 0) {
+      // The clipped profile solver can give a different radius just inside a
+      // profile end. Uniform samples alone can miss that narrow closure.
+      const inset = Math.min(STATION_TOLERANCE_M, span / 2);
+      let open = boreAt(bandFore + inset) > 0 && boreAt(bandAft - inset) > 0;
+      for (let i = 1; open && i <= 16; i++) {
+        open = boreAt(bandFore + span * (i / 17)) > 0;
+      }
+      if (open) return -Infinity;
+    }
     return shellStop(bandFore, bandAft, exposedReach, boreAt);
   };
   const forwardContact = (fore: number, aft: number, boreAt?: (station: number) => number) =>
@@ -426,18 +440,19 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
       // from the seated motor, including one spanning its aft face.
       const count = bulkhead ? lineInstanceCount(node) : 1;
       const separation = num(node, 'instanceSeparation', 0);
+      const radii = stopRadii(tree, node);
       for (let i = 0; i < count; i++) {
         const shift = i * separation;
         const face = end + shift;
         const fore = start + shift;
-        if (node.type !== 'bulkhead' && fore >= mountAft - STATION_TOLERANCE_M) continue;
+        if (radii && radii.inner > 0 && fore >= mountAft - STATION_TOLERANCE_M) continue;
         const flushBulkhead = bulkhead && face >= mountAft - STATION_TOLERANCE_M && face <= mountAft + STATION_TOLERANCE_M
           && motorAft >= mountAft - STATION_TOLERANCE_M;
         if (flushBulkhead || fore >= motorAft - STATION_TOLERANCE_M) continue;
         // The aft face meets the case first, even on a plate straddling the rim.
         const section = face >= mountAft - STATION_TOLERANCE_M ? exposedMotor : motor;
         const overlapsMount = Math.min(face, mountAft) - Math.max(fore, mine.start) > STATION_TOLERANCE_M;
-        if (!inTheWay(tree, mount, node, section, overlapsMount)) continue;
+        if (!inTheWay(tree, mount, node, section, overlapsMount, radii)) continue;
         contact = Math.max(contact, face);
       }
     } else {
