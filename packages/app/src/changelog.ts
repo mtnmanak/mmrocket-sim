@@ -40,6 +40,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.250",
+    "date": "2026-12-21",
+    "title": "Motor room: open parts around the motor’s overhang no longer shorten the room estimate; the caution names what set it",
+    "summary": [
+      "When a motor sticks out behind its mount, an open ring, short tube or transition around that overhang no longer shortens the motor-room estimate or raises a false “Motor length … exceeds estimated room” caution. Closed parts there still count.",
+      "That caution now names what set the estimate (a part, or the front of the airframe), as the Max motor length line on Design already did.",
+      "No flight figure changes: the motor-room check is advice only. Of the 142 tester design files checked, only three copies of one design (LEM-M2B) read differently, unloaded or with a motor that fits its mount."
+    ],
+    "items": [
+      "MOTOR ROOM AROUND THE OVERHANG. When the motor sticks out behind its mount (Motor overhang), the room estimate has, since v0.229, stopped at airframe parts, bulkheads or engine blocks around that exposed length narrower than the mount’s bore (in the caution, since v0.230, narrower than the loaded motor), such as a retainer ring modelled as a short body tube, or a short tube or transition ahead of a boat tail. Room is a length measured forward from the motor’s aft end, and a longer motor of the same kind sits at the same aft end, so an open part around the exposed length cannot shorten it; a narrowing there can stand for retention hardware. Open tubes, transitions and shoulders there no longer stop the estimate, and engine blocks with an opening and bulkheads with a hole, lying wholly behind the mount, are skipped. Closed parts there still stop it: a filled tube or transition, a closed cone tip, a solid or capped shoulder, a solid bulkhead, an engine block with no opening. Thanks to @atestani for the report and the file.",
+      "WHERE IT SHOWS. The Max motor length line and ⌾ Estimate on Design, the motor-fit Caution on opening a file and in Design’s caution notes, preflight and the flight report, and Batch’s motor fit mark all use the same motor-room rules. On the design that showed it, the Caution that a 625.5 mm motor exceeded an estimated room of 8.255 mm is gone, and Design reads “Room for 695.325 mm (27.375 in) to Bulkhead.”, the figure v0.228 gave, instead of “No motor room to Boat Tail Extension.”",
+      "THE CAUTION NAMES THE STOP. When no Max motor length is set, the first sentence of the “Motor length … exceeds estimated room …” Caution now ends with what set the estimate, for example “…exceeds estimated room 244 mm (9.606 in), to “Cord bulkhead”.” With a Max motor length set, the Caution compares against that and names no part. Shock cords, parachutes, streamers and mass components do not stop the estimate; a bulkhead or an engine block in the motor’s path does. The note shown when a RockSim .rkt bulkhead with a hole opens as a centering ring now says the same about holed bulkheads behind the mount.",
+      "WHAT CHANGES. No flight figure changes in any aerodynamics model: the motor-room check gives advice and does not enter the simulation. Of the 142 tester design files checked (170 motor mounts), unloaded or with a motor that fits its mount, only three copies of LEM-M2B read differently, from no room (or 8.255 mm with the 38 mm motor loaded) to 695.325 mm. A Max motor length you have already saved is kept as it is; press ⌾ Estimate to replace it with the new estimate. Flights saved before this release keep the caution they recorded."
+    ]
+  },
+  {
     "version": "0.249",
     "date": "2026-12-15",
     "title": "No change to flights, screens or exports in the app",

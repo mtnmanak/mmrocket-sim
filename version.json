@@ -1,5 +1,5 @@
 {
-  "version": "0.249",
-  "released": "2026-12-15",
-  "note": "Flights, screens and exports in the app are unchanged; this release carries changes to the app’s API, which deploys separately."
+  "version": "0.250",
+  "released": "2026-12-21",
+  "note": "Motor room: open parts around the motor’s overhang no longer shorten the room estimate, and the estimated-room caution names what set it. No flight figure changes."
 }
