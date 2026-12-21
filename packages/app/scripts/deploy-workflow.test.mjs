@@ -666,9 +666,9 @@ describe('test-suites.yml — the sharded suite', () => {
     for (const to of [`${suite}\n        if: false`, `${suite}\n        continue-on-error: true`]) {
       expect(() => assertBlocking(replace(SUITES, suite, to))).toThrow();
     }
-    // Both limits: the suite matrix (25) and the stability worker (15). A limit
+    // Both limits: the suite matrix (20) and the stability worker (15). A limit
     // that is no longer in the file makes its mutation a no-op, and this fails.
-    for (const limit of ['timeout-minutes: 25', 'timeout-minutes: 15']) {
+    for (const limit of ['timeout-minutes: 20', 'timeout-minutes: 15']) {
       for (const to of [`${limit}\n    continue-on-error: true`, `${limit}\n    if: false`]) {
         expect(() => assertBlocking(replace(SUITES, limit, to))).toThrow();
       }
