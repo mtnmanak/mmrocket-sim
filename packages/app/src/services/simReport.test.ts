@@ -3,7 +3,7 @@ import { delayMountsOf, solveAutoDelays } from './autoDelaySolver.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, FlightResult, FlightSeries, NozzleTermOptions, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import {
-  aerodynamicLength, launchGuideExplanation, buildSimRun, reconcileRunStability, commentLevelsAlign, commentsOf, conditionsKeyOf, extractLandingDrift, extractMaxRollRate,
+  aerodynamicLength, appendRunComment, launchGuideExplanation, buildSimRun, reconcileRunStability, commentAcksAlign, commentLevelsAlign, commentsOf, conditionsKeyOf, extractLandingDrift, extractMaxRollRate,
   formatRunLabel, formatStability, openingVerdict, deploymentVerdict, deploymentRole, openingPolicy,
   recommendDelay, PHYSICS_REVISION,
   AERO_MODEL_CHANGED, changedSinceRun, formatRunWhen, formatRunWhenProse, listAnd,
@@ -19,12 +19,14 @@ import { defaultTree, engineTree, flownRecoveryDevices, motorMounts, stages } fr
 import { stageMotorInfo } from './flightPipeline.js';
 import type { MountMotor } from '../model/design.js';
 import { densityAltitudeM } from './atmosphere.js';
-import { formatWarning } from './simWarnings.js';
+import { formatWarning, warningAckOf } from './simWarnings.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS, uiToSi } from '../prefs/units.js';
 import { classifyRecoveryDevices } from './recoverySizing.js';
 import { nozzleData } from './nozzleData.js';
 import { nozzleForMotorId, resetNozzleDbCache } from './nozzleDb.js';
 import { simulateDesign } from './simulateDesign.js';
+import { isAcknowledged } from './warningAck.js';
+import { flightNotes } from './flightNotes.js';
 
 it('J1 labels all frozen Launch mounts and legacy clusters in plot/report identities', () => {
   expect(formatRunLabel({ rocket: 'Rocket', motor: 'C6-5', manufacturer: 'Estes', motorCount: 3 }))
@@ -1697,6 +1699,72 @@ function dualDeployResult(drogueRate: number, landRate: number, windDrift = 0): 
     },
   };
 }
+
+it.each(['drogue-descent', 'opening-speed'])('reopens %s when Caution crosses into Danger at 90 ft/s', type => {
+  const reportAt = (rate: number) => {
+    const run = buildSimRun({ result: dualDeployResult(rate, 5), info, motor,
+      launch: DEFAULT_CONDITIONS, rocketName: 'Tier crossing', execMs: 1 });
+    return flightNotes(run, INITIAL_UNITS).comments.find(note => note.ack?.type === type)!;
+  };
+  const caution = reportAt(27.42);
+  const danger = reportAt(27.46);
+  expect(caution.level).toBe('caution');
+  expect(danger.level).toBe('warning');
+  expect(isAcknowledged([caution.ack!], danger.ack)).toBe(false);
+  expect(isAcknowledged([danger.ack!], caution.ack)).toBe(true);
+});
+
+it('omits engine acknowledgement keys when a malformed warning shifts two equal warning types', () => {
+  const result = fakeResult();
+  const first = { key: 'PARALLEL_FINS', message: 'First', sources: [{ id: 'a', name: 'First fins' }] };
+  const second = { ...first, message: 'Second', sources: [{ id: 'b', name: 'Second fins' }] };
+  result.warnings = [{ key: 'Unreadable', message: 2 } as never, first, second];
+  const input = { result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Warning sources', execMs: 1 };
+  const damaged = buildSimRun(input);
+  expect(damaged.simWarnings?.map(w => w.key)).toEqual(['PARALLEL_FINS', 'PARALLEL_FINS', 'StoredWarningsUnavailable']);
+  expect(damaged.simWarningAcks).toBeUndefined();
+  expect(flightNotes(damaged, INITIAL_UNITS).warnings.every(note => !note.ack)).toBe(true);
+  result.warnings = [first, second];
+  const valid = buildSimRun(input);
+  const [firstAck, secondAck] = valid.simWarningAcks!;
+  expect(firstAck).toEqual(warningAckOf(first));
+  expect(secondAck).toEqual(warningAckOf(second));
+  expect(flightNotes(valid, INITIAL_UNITS).warnings.map(note => note.ack)).toEqual([firstAck, secondAck]);
+  const swapped = { ...valid, simWarningAcks: [secondAck!, firstAck!] };
+  expect(flightNotes(swapped, INITIAL_UNITS).warnings.every(note => !note.ack)).toBe(true);
+});
+
+it('keys merged landing advice by every device ID and keeps a namesake booster independent', () => {
+  const main = dualDeployResult(29, 22 * 0.3048);
+  const mainEvent = main.events.find(event => event.source === 'Main')!;
+  mainEvent.sourceId = 'main';
+  main.events.find(event => event.source === 'Drogue')!.sourceId = 'drogue';
+  main.events.splice(main.events.indexOf(mainEvent) + 1, 0, { ...mainEvent, source: 'Backup', sourceId: 'backup' });
+  const booster = dualDeployResult(29, 24 * 0.3048);
+  booster.events.splice(2, 0, { type: 'STAGE_SEPARATION', time: 2, source: 'Booster', sourceId: 'booster' });
+  booster.events.find(event => event.source === 'Main')!.sourceId = 'booster-main';
+  main.branches = [{ name: 'Sustainer', events: main.events, series: main.series },
+    { name: 'Booster', events: booster.events, series: booster.series }];
+  const build = () => buildSimRun({ result: main, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Staged', execMs: 1 });
+  const report = build();
+  const keyOf = (run: SimRun, start: string) => run.commentAcks?.[commentsOf(run).findIndex(note => note.text.startsWith(start))];
+  const landing = keyOf(report, 'Landing under');
+  expect(landing?.type).toBe('landing-rate');
+  expect(landing?.subject).toEqual([['id', 'main'], ['id', 'backup']]);
+  expect(landing?.value).toBeCloseTo(22 * 0.3048);
+  const branch = keyOf(report, 'Booster lands');
+  expect(branch?.subject).toEqual([['id', 'booster', 'branch'], ['id', 'booster-main']]);
+  expect(keyOf(report, 'Descent under Drogue')?.subject).toEqual([['id', 'drogue']]);
+  expect(isAcknowledged([landing!], branch)).toBe(false);
+  mainEvent.source = 'Renamed canopy';
+  expect(isAcknowledged([landing!], keyOf(build(), 'Landing under'))).toBe(true);
+  mainEvent.sourceId = 'replacement';
+  expect(isAcknowledged([landing!], keyOf(build(), 'Landing under'))).toBe(false);
+
+  appendRunComment(report, 'Additional flight note.', 'info');
+  expect(commentAcksAlign(report)).toBe(true);
+  expect(report.commentAcks?.at(-1)).toBeNull();
+});
 
 it.each([
   [18, null], [24, 'caution'], [31, 'warning'],
@@ -3942,6 +4010,7 @@ describe('a booster whose recovery device never opened', () => {
     expect(run.branches![0]!.recoveryFitted).toBe(true);
     expect(run.comments).toContain("Booster's recovery device never opened");
     expect(run.comments).not.toContain('has NO recovery device');
+    expect(run.commentAcks?.[commentsOf(run).findIndex(c => c.text.includes('recovery device never opened'))] ?? null).toBeNull();
   });
 
   it('uses the separation stage id to distinguish namesakes with different recovery', () => {
@@ -3955,7 +4024,9 @@ describe('a booster whose recovery device never opened', () => {
   });
 
   it('still says it has none when the stage carries none, or when that is not known', () => {
-    expect(runWith([]).comments).toContain('Booster has NO recovery device');
+    const run = runWith([]);
+    expect(run.comments).toContain('Booster has NO recovery device');
+    expect(run.commentAcks?.[commentsOf(run).findIndex(c => c.text.includes('NO recovery device'))] ?? null).toBeNull();
     expect(runWith().comments).toContain('Booster has NO recovery device');
   });
 });

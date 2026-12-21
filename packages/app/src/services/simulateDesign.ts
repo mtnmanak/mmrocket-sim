@@ -26,7 +26,7 @@ import { flyFinishComparison, type FinishComparison, type FinishComparisonContro
 import { DEFAULT_TIME_STEP_S, flownMaxFlightTimeS, kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { applyLegacyPadMassStep } from './padMassReconcile.js';
 import type { HeldNote } from './notices.js';
-import { buildSimRun, pressureThrustActive, type DesignMatchKey, type FreshSimRun, type RunMountPath } from './simReport.js';
+import { appendRunComment, buildSimRun, pressureThrustActive, type DesignMatchKey, type FreshSimRun, type RunMountPath } from './simReport.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { padMassTextFor } from './unitText.js';
 import type { WeatherSnapshot } from './weatherSnapshot.js';
@@ -329,12 +329,10 @@ export async function flyBuiltDesign<R extends BuildHandle>(
       + `Auto flew a hypothetical charge at ${record.flownDelay} s. Recovery follows the design's deployment settings; `
       + 'other motors may also supply charges. Select Plugged on this mount to fly without its charge; '
       + 'recovery that depends on it will not deploy unless you provide another charge or use apogee or altitude electronics.';
-    run.comments = run.comments ? `${run.comments} | ${note}` : note;
-    if (run.commentLevels) run.commentLevels = [...run.commentLevels, 'info'];
+    appendRunComment(run, note, 'info');
   }
   if (input.nozzleCaution) {
-    run.comments = run.comments ? `${run.comments} | ${input.nozzleCaution}` : input.nozzleCaution;
-    if (run.commentLevels) run.commentLevels = [...run.commentLevels, 'caution'];
+    appendRunComment(run, input.nozzleCaution, 'caution');
   }
   const compareFinishes = input.compareFinishes === true ? (control?: FinishComparisonControl) => flyFinishComparison(tree, flight, {
     assigned, refusedMountIds, hardware: built.hardware, primaryMountId,

@@ -43,7 +43,7 @@ export function motorFitWarningDetail(warning: EngineWarning, units: UnitSelecti
 /** Advice only: the kernel has no motor/airframe collision model. */
 export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [string, MountMotor])[],
   units: UnitSelection = INITIAL_UNITS, displayName = noteField,
-  opts?: { boundNumberedName?: (n: string) => string; names?: Record<string, string> },
+  opts?: { boundNumberedName?: (n: string) => string; names?: Record<string, string>; includeMountId?: boolean },
 ): EngineWarning[] {
   const warnings: (EngineWarning & { motorFit: FitEvidence })[] = [];
   let names: Record<string, string> | undefined;
@@ -57,7 +57,7 @@ export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [s
       const [mountLabel, motorLabel] = labels;
       warnings.push({ key: motorFit.kind === 'bore' ? 'MOTOR_TOO_WIDE' : 'MOTOR_TOO_LONG', priority: 'NORMAL',
         message: fitDetail(motorFit, mountLabel, motorLabel, units), motorFit,
-        sources: [{ name: mountLabel }, { name: motorLabel }] });
+        sources: [{ ...(opts?.includeMountId ? { id } : {}), name: mountLabel }, { name: motorLabel }] });
     };
     const limit = motorLengthLimit(mount);
     const estimate = limit === null ? measureMotorRoom(tree, id, motor.spec.diameter) : null;

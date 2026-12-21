@@ -19,8 +19,11 @@ import type { MountMotor } from '../model/design.js';
 import { DEFAULT_CONDITIONS } from './LaunchPanel.js';
 import { gradeBatchRun, type Criteria } from '../services/batchCriteria.js';
 import type { FlightResult, StaticInfo } from '@online-openrocket/engine';
+import { flightDangerAlert, flightNotes } from '../services/flightNotes.js';
+import { ackSubject, type AckKey } from '../services/warningAck.js';
 import * as fileName from '../services/fileName.js';
 import * as xlsx from '../services/xlsx.js';
+import { warningAckOf } from '../services/simWarnings.js';
 
 it('shows the flown curve, missing exit and unweighed mass alongside the altimeter comparison', () => {
   render(<SimRunDetails run={{ ...run(), maxAltitude: 100, barometricApogeeM: 93, unweighed: 'pad',
@@ -487,6 +490,150 @@ let root: Root;
 const render = (node: React.ReactNode) => act(() => root.render(
   <PrefsProvider>{node}</PrefsProvider>,
 ));
+
+function warningRun(landingFps = 22): SimRun {
+  const saved = run();
+  const landing = { type: 'landing-rate', subject: [ackSubject('main', 'Main')], value: landingFps * 0.3048 };
+  return { ...saved, simWarnings: [], safeLandingRate: false, landingRate: landing.value,
+    comments: `Landing under Main at ${landingFps} ft/s. | Drogue descent at 94 ft/s. | Booster lands at 24 ft/s.`,
+    commentLevels: ['warning', 'warning', 'warning'],
+    commentAcks: [
+      landing,
+      { type: 'drogue-descent', subject: [ackSubject('drogue', 'Drogue')], value: 94 * 0.3048 },
+      { type: 'landing-rate', subject: [ackSubject('booster', 'Booster', 'branch'), ackSubject('booster-main', 'Main')], value: 24 * 0.3048 },
+    ],
+  };
+}
+
+it('folds just the acknowledged landing note and keeps Results, Safe and CSV verdicts', async () => {
+  const original = warningRun();
+  let saved = original;
+  let acks: AckKey[] = [];
+  const click = (label: string) => {
+    const button = [...host.querySelectorAll('button')].find(b => b.getAttribute('aria-label')?.startsWith(label)
+      || b.textContent?.trim() === label);
+    expect(button, label).toBeDefined();
+    act(() => button!.click());
+  };
+  const draw = () => render(<>
+    <SimRunDetails run={saved} warningAck={{ acks, onChange: (key, add) => { acks = add ? [key] : []; } }} />
+    <SimHistory runs={[saved]} onRunsChange={() => {}} />
+  </>);
+  const landingRow = () => [...host.querySelectorAll('tr')].find(row => row.textContent?.includes('Landing rate OK'))?.textContent;
+  const safe = () => host.querySelector('[role="region"][aria-label="Saved simulations"] tbody tr .stability-bad')?.textContent;
+  const visibleNotes = () => [...host.querySelectorAll('.flight-notes p')].filter(note => !note.closest('details:not([open])'))
+    .map(note => note.textContent).join(' ');
+  const download = vi.spyOn(fileName, 'downloadBlob').mockResolvedValue(undefined);
+  const csvExport = async () => {
+    await act(async () => buttonForCsv().click());
+    const [blob, filename] = download.mock.calls.at(-1)!;
+    expect(filename).toMatch(/run-table\.csv$/);
+    return blob.text();
+  };
+  const buttonForCsv = () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Run table (.csv)'))!;
+  draw();
+  click('Show all details');
+  click('Show');
+  const csv = await csvExport();
+  expect(csv).toContain('Landing under Main at 22 ft/s.');
+  const originalSafe = safe();
+  const originalLanding = landingRow();
+  expect(originalSafe).toContain('⚠');
+  expect(originalLanding).toContain('⚠ NO');
+  click('Acknowledge: Landing under Main');
+  draw();
+  expect(visibleNotes()).not.toContain('22 ft/s');
+  expect(visibleNotes()).toContain('Drogue descent');
+  expect(visibleNotes()).toContain('Booster lands');
+  expect(host.querySelector('.flight-notes summary')?.textContent).toBe('1 acknowledged — Show');
+  expect(safe()).toBe(originalSafe);
+  expect(landingRow()).toBe(originalLanding);
+  expect(await csvExport()).toBe(csv);
+  expect(download).toHaveBeenCalledTimes(2);
+  const details = host.querySelector<HTMLDetailsElement>('.flight-notes details')!;
+  act(() => details.querySelector('summary')!.click());
+  expect(details.open).toBe(true);
+  expect(visibleNotes()).toContain('22 ft/s');
+  click('Un-acknowledge: Landing under Main');
+  draw();
+  expect(visibleNotes()).toContain('22 ft/s');
+  click('Acknowledge: Landing under Main');
+  saved = warningRun(27);
+  draw();
+  expect(visibleNotes()).toContain('27 ft/s');
+  expect(host.querySelector('.flight-notes summary')).toBeNull();
+});
+
+it.each([false, true])('moves focus after un-acknowledging a deleted source (other folded notes: %s)', otherFolded => {
+  const saved = warningRun();
+  const [landing, drogue] = saved.commentAcks!;
+  let acks = otherFolded ? [landing!, drogue!] : [landing!];
+  const draw = () => render(<SimRunDetails run={saved} warningAck={{
+    acks, canAcknowledge: key => key !== landing,
+    onChange: key => { acks = acks.filter(ack => ack !== key); },
+  }} />);
+  draw();
+  act(() => host.querySelector<HTMLElement>('.flight-notes summary')!.click());
+  const undo = host.querySelector<HTMLButtonElement>('[aria-label^="Un-acknowledge: Landing under Main"]')!;
+  undo.focus();
+  act(() => undo.click());
+  draw();
+  expect(host.querySelector('[aria-label^="Acknowledge: Landing under Main"]')).toBeNull();
+  const target = host.querySelector(otherFolded ? '.flight-notes summary' : '.flight-notes.message-danger');
+  expect(target).not.toBeNull();
+  expect(document.activeElement).toBe(target);
+});
+
+it('announces a motor fit caution until it is acknowledged and retains HIGH information warnings', () => {
+  const warning = { key: 'MOTOR_TOO_LONG', message: 'Long motor', priority: 'NORMAL' as const,
+    sources: [{ name: 'Mount' }, { name: 'C6' }], motorFit: { actualM: 0.07, limitM: 0.03 } };
+  const fit = warningAckOf(warning)!;
+  const high = { key: 'EARLY_SEPARATION', message: 'Early separation', priority: 'HIGH' as const };
+  const saved = { ...run(), simWarnings: [warning, high], simWarningAcks: [fit, null] };
+  const [caution, information] = flightNotes(saved, units.INITIAL_UNITS).warnings;
+  expect(caution?.tier).toBe('caution');
+  expect(information?.tier).toBe('information');
+  expect(flightDangerAlert(saved, units.INITIAL_UNITS, [])).toBe(`${caution!.label} ${information!.label}`);
+  expect(flightDangerAlert(saved, units.INITIAL_UNITS, [fit])).toBe(`${information!.label} 1 acknowledged`);
+});
+
+it('keeps legacy comments visible and announces only the unacknowledged Danger notes', () => {
+  const saved = warningRun();
+  const alert = () => flightDangerAlert(saved, units.INITIAL_UNITS, [saved.commentAcks![0]!]);
+  expect(flightDangerAlert(saved, units.INITIAL_UNITS, [])).toContain('Landing under Main at 22 ft/s.');
+  expect(alert()).toBe('Drogue descent at 94 ft/s. Booster lands at 24 ft/s. 1 acknowledged');
+  const legacy = { ...saved, commentAcks: undefined };
+  render(<SimRunDetails run={legacy} warningAck={{ acks: [saved.commentAcks![0]!], onChange: () => {} }} />);
+  expect(host.querySelector('.flight-notes')?.textContent).toContain('Landing under Main at 22 ft/s.');
+  expect(host.querySelector('.flight-notes button[data-ack-index]')).toBeNull();
+  expect(flightNotes({ ...saved, commentAcks: saved.commentAcks!.slice(1) }, units.INITIAL_UNITS).comments
+    .every(note => note.ack === undefined)).toBe(true);
+});
+
+it('never offers acknowledgement for safety warnings or protected report comments', () => {
+  const protectedKeys = [
+    'SIM_ABORT', 'INCOMPLETE_FLIGHT', 'NO_RECOVERY_DEVICE', 'RECOVERY_LAUNCH_ROD', 'TUMBLE_UNDER_THRUST',
+    'PLUGGED_CHARGE_MISSING', 'ASYMMETRIC_THRUST_LONE', 'ASYMMETRIC_THRUST_DANGER', 'ASYMMETRIC_THRUST_CAUTION',
+    'ASYMMETRIC_THRUST_UNKNOWN',
+  ];
+  const result = fakeResult();
+  result.events = result.events.filter(event => event.type !== 'RECOVERY_DEVICE_DEPLOYMENT');
+  result.summary.launchRodVelocity = 2;
+  result.series.velocity[1] = 2;
+  result.series.thrust[1] = 0.2;
+  result.series.stability.fill(0.2);
+  result.warnings = protectedKeys.map(key => ({ key, message: key, priority: 'NORMAL', sources: [{ id: 'part', name: 'Part' }] }));
+  const saved = buildSimRun({ result, info, launch: DEFAULT_CONDITIONS, rocketName: 'Protected', execMs: 0,
+    motor: { designation: 'C6', ejectionDelay: Infinity, diameter: 0.018, length: 0.07,
+      totalImpulse: 8.8, burnTime: 1.85, averageThrust: 4.7, maxThrust: 14.1 } as never });
+  render(<SimRunDetails run={saved} warningAck={{ acks: [], onChange: () => {} }} />);
+  expect(host.querySelector('.flight-notes [data-ack-index]')).toBeNull();
+  for (const key of protectedKeys) expect(host.querySelector(`[aria-label="Explain note ${key}"]`)).not.toBeNull();
+  expect(saved.comments).toMatch(/Rod-exit speed/);
+  expect(saved.comments).toMatch(/Thrust:weight/);
+  expect(saved.comments).toMatch(/Plugged motor/);
+  expect(saved.comments).toMatch(/Static margin/);
+});
 
 it('replaces all booster reports when a run with duplicate stage names is replaced', () => {
   const branch = (name: string, apogee: number) => ({ name, apogee, landingRate: null, deployments: [], tumbles: false, safeLandingRate: null });
@@ -1919,4 +2066,23 @@ describe('SimHistory — stored runs with no motor or no landing (cloud session 
     expect(safe(row('REF-1'))).not.toBe('⚠');
     expect(safe(row('LIMIT-1'))).toBe('⚠');
   });
+});
+
+it('never offers Acknowledge on a Danger comment whose stored key is not an advice-limit type', () => {
+  // Defence in depth behind the producers' allow-list: a stored run (an older
+  // build, an edited bundle) could carry a key on a protected Danger. Only the
+  // landing, drogue-descent and opening-speed Dangers may be acknowledged;
+  // a Caution or Information comment keeps its key.
+  const base = run();
+  const forged: SimRun = { ...base, simWarnings: [],
+    comments: 'Rod exit at 9 m/s is below the guideline. | Landing under Main at 22 ft/s. | Wind note.',
+    commentLevels: ['warning', 'warning', 'caution'],
+    commentAcks: [
+      { type: 'rod-exit', subject: [ackSubject('rail', 'Rail')], value: 9 },
+      { type: 'landing-rate', subject: [ackSubject('main', 'Main')], value: 6.7 },
+      { type: 'ground-wind', subject: [ackSubject(undefined, 'Launch')], value: 5 },
+    ],
+  };
+  const notes = flightNotes(forged, units.INITIAL_UNITS).comments;
+  expect(notes.map(note => note.ack?.type)).toEqual([undefined, 'landing-rate', 'ground-wind']);
 });

@@ -13,6 +13,7 @@ import { withFlownNozzles } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
 import { PHYSICS_REVISION, motorDataKeyOf, type SimRun } from './simReport.js';
 import { addExMotors, deleteExMotor, exToMotorSpec, parseEng } from './exMotors.js';
+import { acknowledge } from './warningAck.js';
 
 const motor = testMotor(true, 4);
 const tree: FlightTree = { name: 'Layers', ignitionDefaults: { a: { event: 'launch', delay: 2 } }, components: [
@@ -88,7 +89,7 @@ describe('export assembly (S2-8)', () => {
       expect(buildSpy).not.toHaveBeenCalled();
     } finally { buildSpy.mockRestore(); }
   });
-  it('does not rebuild inactive hardware when only a name, colour or comment changes', () => {
+  it('does not rebuild inactive hardware when a name, colour, comment or notice changes', () => {
     const savedConfigs = [config(), config({ id: 'B', motors: { a: { ...motor, padMassKg: 0.75 } } })];
     const aero = { aeroMode: 'classic' as const, effectiveKbf: false, autoSupersonic: false };
     const hardwareCache: ExportHardwareCache = new Map();
@@ -111,6 +112,10 @@ describe('export assembly (S2-8)', () => {
       owner.getHardwareDeltaKg!();
       expect(serialize).toHaveBeenCalledTimes(calls);
       serialize.mockRestore();
+      const acknowledged = acknowledge(renamed, { type: 'MOTOR_TOO_LONG', subject: [['id', 'a']], value: 0.03 });
+      assemble(acknowledged).configurationState!('B').getHardwareDeltaKg!();
+      const reviewed: FlightTree = { ...acknowledged, legacyPositionCheck: { pending: [] } };
+      assemble(reviewed).configurationState!('B').getHardwareDeltaKg!();
       expect(buildSpy).toHaveBeenCalledTimes(1);
     } finally { buildSpy.mockRestore(); }
   });

@@ -1,7 +1,7 @@
 import {
-  OrkRocket, resetEngine, setEngineLengthUnit, type ComponentNode, type RocketTree,
+  OrkRocket, resetEngine, setEngineLengthUnit, type ComponentNode, type EngineWarning, type RocketTree,
 } from '@online-openrocket/engine';
-import type { UnitSelection } from '../prefs/units.js';
+import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import type { MountMotor } from '../model/design.js';
 import { railInterferenceWarnings, wakeShadowWarnings } from '../tree/mountAngle.js';
 import { kernelNum } from '../tree/kernelDefaults.js';
@@ -101,7 +101,7 @@ export interface BuiltDesign<R extends BuildHandle = OrkRocket> {
   hardware: HardwareMassResult;
   /** Deferred for App, where display preferences can change after the build. */
   kernelWarningsFor?: (lengthUnit: string) => string[];
-  appWarningsFor?: (units: UnitSelection) => string[];
+  appWarningsFor?: (units: UnitSelection, onFit?: (warning: EngineWarning) => void) => string[];
 }
 
 /** A build, or why there is none. Never throws. */
@@ -319,12 +319,15 @@ function buildWithRefusals<R extends BuildHandle>(
         && hasKernelFinLift(input, rocket, info) ? lengthFloor : SAFETY.minStaticMargin,
       hasPossibleBaseDragModel,
     });
-    const appWarningsFor = (units?: UnitSelection) => [
+    const appWarningsFor: NonNullable<BuiltDesign<R>['appWarningsFor']> = (units, onFit) => [
       ...railInterferenceWarnings(tree, units),
       ...wakeShadowWarnings(tree, units),
       ...baseDragWarnings,
-      ...motorFitWarnings(tree, accepted, units, input.displayMountName, { boundNumberedName: input.boundNumberedMountName })
-        .map(w => `[Warning.${w.key}] ${w.message}`),
+      ...motorFitWarnings(tree, accepted, units, input.displayMountName, { boundNumberedName: input.boundNumberedMountName, includeMountId: !!onFit })
+        .map(w => {
+          onFit?.(w);
+          return `[Warning.${w.key}] ${w.message}`;
+        }),
     ];
     const built = { rocket, info: screenedInfo, motorFailures, flownRecovery, hardware };
     if (deferDisplay) {
@@ -337,7 +340,7 @@ function buildWithRefusals<R extends BuildHandle>(
       };
       return { ...built, kernelWarningsFor, appWarningsFor };
     }
-    info.warningTexts = [...info.warningTexts, ...appWarningsFor(input.units)];
+    info.warningTexts = [...info.warningTexts, ...appWarningsFor(input.units ?? INITIAL_UNITS)];
     return built;
   } catch (e) {
     // Named, not raw (audit 2026-09-22): the kernel's own text — "The number

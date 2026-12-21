@@ -6,7 +6,7 @@ import { restoredWarnings, storedWarnings } from './storedWarnings.js';
 import { csvCell } from './csvUtil.js';
 import { BAROMETRIC_ALTITUDE_LABEL } from './barometricAltitude.js';
 import { validFlownCurveReport } from './flownCurves.js';
-import { deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, incompleteFlightWarning, reconcileRunStability, runStabilityState, runStoppedEarly, SAFETY, type SimRun } from './simReport.js';
+import { commentAcksAlign, deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, incompleteFlightWarning, reconcileRunStability, runStabilityState, runStoppedEarly, SAFETY, type SimRun } from './simReport.js';
 import { flownMaxFlightTimeS, MAX_FLIGHT_TIME_S_RANGE } from './launchConditions.js';
 import { isAeroModel } from './aeroProvenance.js';
 import { railNeeded, railNeededResultCell, railNeededHeader } from './railNeeded.js';
@@ -209,6 +209,7 @@ export function loadRuns(): SimRun[] {
         r.comments = '';
         delete r.commentLevels;
       }
+      if (!commentAcksAlign(r)) delete r.commentAcks;
       if (r.timeStepS !== undefined && (!Number.isFinite(r.timeStepS) || !(r.timeStepS > 0))) delete r.timeStepS;
       if (r.maxFlightTimeS !== undefined && (!Number.isFinite(r.maxFlightTimeS)
         || r.maxFlightTimeS < MAX_FLIGHT_TIME_S_RANGE[0] || r.maxFlightTimeS > MAX_FLIGHT_TIME_S_RANGE[1])) delete r.maxFlightTimeS;
@@ -285,7 +286,12 @@ export function loadRuns(): SimRun[] {
           : e.type === 'BURNOUT' && typeof (e.motorMountId ?? e.sourceId) === 'string')))) delete r.recoveryEvents;
       for (const k of ARRAY_FIELDS) {
         if (!(k in r)) continue;
-        if (k === 'simWarnings') { r.simWarnings = restoredWarnings(r.simWarnings); continue; }
+        if (k === 'simWarnings') {
+          const warnings = restoredWarnings(r.simWarnings);
+          if (warnings !== r.simWarnings) delete r.simWarningAcks;
+          r.simWarnings = warnings;
+          continue;
+        }
         const entries = r[k];
         if (!Array.isArray(entries)) delete r[k];
         // An unreadable deployment device or branch name is blanked below, not
@@ -319,6 +325,7 @@ export function loadRuns(): SimRun[] {
       if (!r.importedSummary && !Number.isFinite(r.groundHitVelocity) && typeof r.totalFlightTime === 'number'
         && r.totalFlightTime >= flownMaxFlightTimeS(r) - 1e-6 && !runStoppedEarly(r)) {
         r.simWarnings = restoredWarnings([incompleteFlightWarning(undefined, r.totalFlightTime, false, flownMaxFlightTimeS(r)), ...(r.simWarnings ?? [])]);
+        delete r.simWarningAcks;
         Object.assign(r, { landingRate: null, safeLandingRate: null, landingDistanceM: null, landingBearingDeg: null });
         for (const d of r.deployments ?? []) {
           if (d.isLanding) Object.assign(d, { descentRate: null, groundSpeed: null });
@@ -452,7 +459,7 @@ function persist(runs: SimRun[], fresh = 0, undoPair?: ReadonlySet<string>): Sim
     ? runs.filter((run) => undoPair.has(run.id) || slots-- > 0)
     : runs.slice(0, MAX_RUNS)).map(run => {
     const simWarnings = restoredWarnings(run.simWarnings);
-    return simWarnings === run.simWarnings ? run : { ...run, simWarnings };
+    return simWarnings === run.simWarnings ? run : { ...run, simWarnings, simWarningAcks: undefined };
   });
   lastEvicted = 0;
   lastUnsaved = 0;
@@ -551,7 +558,7 @@ warningMergeBudget: WarningMergeBudget = createWarningMergeBudget()): SimRun[] {
       ? verifiesStoredRow(run, update.flightConfig) : null;
     if (simWarnings === run.simWarnings && !verify) return run;
     changed = true;
-    return { ...run, simWarnings, ...verify };
+    return { ...run, simWarnings, ...(simWarnings !== run.simWarnings ? { simWarningAcks: undefined } : {}), ...verify };
   });
   const additions = newRuns.slice(0, Math.max(0, MAX_RUNS - existing.length));
   if (!additions.length && !changed) {
@@ -585,11 +592,12 @@ export function restoreRun(run: SimRun, beforeId: string | null): SimRun[] {
     const simWarnings = mergeStoredWarnings(existing.simWarnings, run.simWarnings);
     if (existing.importedSummary && !run.importedSummary) {
       list[same] = { ...run, id: existing.id, simWarnings,
+        ...(simWarnings !== run.simWarnings ? { simWarningAcks: undefined } : {}),
         ...(existing.id !== run.id ? { importedRunId: run.importedRunId ?? run.id } : {}) };
       return persist(list);
     }
     if (simWarnings !== existing.simWarnings) {
-      list[same] = { ...existing, simWarnings };
+      list[same] = { ...existing, simWarnings, simWarningAcks: undefined };
       return persist(list);
     }
     lastPersistFailure = null;

@@ -14,7 +14,9 @@ import { lineInstanceCount } from '../tree/counts.js';
 import { numOrNull, num } from '../tree/nodeNum.js';
 // Reports and live alerts share the Mach policy (audit 2026-10-11, S7a-7).
 import { MACH_AUTO_THRESHOLD, MACH_BARROWMAN_MARGIN_THRESHOLD } from './machProbe.js';
-import { storedWarnings } from './storedWarnings.js';
+import { readableWarning, storedWarnings } from './storedWarnings.js';
+import { warningAckOf } from './simWarnings.js';
+import { ackSubject, validAckKey, type AckKey } from './warningAck.js';
 import { APP_HYBRID_BAND, validHybridBand, type AeroProvenance } from './aeroProvenance.js';
 import { recommendedMotorDelay } from './motorDelayPolicy.js';
 import { mountedDelayEntry } from './motorLabels.js';
@@ -338,11 +340,14 @@ export function reconcileRunStability(run: SimRun): void {
   const advisory = run.launchStaticMarginCal == null ? null : stabilityAdvisory(run.launchStaticMarginCal,
     floor, state, comments.some(text => isStabilityComment(text) && text.includes(BASE_DRAG_MARGIN_NOTE)));
   const levels = Array.isArray(run.commentLevels) && commentLevelsAlign(run) ? run.commentLevels : undefined;
+  const acks = commentAcksAlign(run) ? run.commentAcks : undefined;
   const kept = comments.flatMap((text, index) => {
-    if (!isStabilityComment(text)) return [{ text, level: levels?.[index] ?? 'info' as const }];
-    return index === first && advisory ? [advisory] : [];
+    if (!isStabilityComment(text)) return [{ text, level: levels?.[index] ?? 'info' as const, ack: acks?.[index] ?? null }];
+    return index === first && advisory ? [{ ...advisory, ack: null }] : [];
   });
   run.comments = kept.map(comment => comment.text).join(COMMENT_SEP);
+  if (acks) run.commentAcks = kept.map(comment => comment.ack);
+  else delete run.commentAcks;
   if (levels || advisory) run.commentLevels = kept.map(comment => comment.level);
   // A misaligned legacy array must not line up by accident with the shortened list.
   else delete run.commentLevels;
@@ -936,6 +941,11 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
    * drogue 1 ft/s over the preferred rate shouted as loudly as one 40 over.
    */
   commentLevels?: CommentLevel[];
+  /** Browser display eligibility aligned with comments and simWarnings respectively. */
+  commentAcks?: (AckKey | null)[];
+  simWarningAcks?: (AckKey | null)[];
+  /** Browser-local design ownership for warning acknowledgements. */
+  warningAckDesignId?: string;
 }
 
 /** @see SimRun.commentLevels */
@@ -2972,6 +2982,7 @@ export function buildSimRun(input: {
   const comments: string[] = [];
   /** Index-aligned severity — see `SimRun.commentLevels`. */
   const levels: CommentLevel[] = [];
+  const acks: (AckKey | null)[] = [];
   /**
    * Push a comment with its severity. Every `comments.push` in this function
    * went through here on 2026-09-07 so the two arrays cannot drift apart —
@@ -2988,9 +2999,10 @@ export function buildSimRun(input: {
    * split gives back exactly what was said. Any `|`, not just " | ": a name
    * ending "Main |" would put a second, unspaced bar beside the separator.
    */
-  const say = (text: string, level: CommentLevel = 'info'): void => {
+  const say = (text: string, level: CommentLevel = 'info', ack?: AckKey): void => {
     comments.push(text.replace(/\|/g, '/'));
     levels.push(level);
+    acks.push(ack ?? null);
   };
   const installedSpecs = input.advisoryMotors
     ? installedMounts(input.advisoryMotors, input.refusedMountIds).map(([, mm]) => mm.spec)
@@ -3016,7 +3028,7 @@ export function buildSimRun(input: {
   };
   const rodGuidance = noticeQuantity('velocity', SAFETY.minRodExitVelocity, units, { defined: { value: SAFETY.minRodExitVelocity, symbol: 'm/s' } });
   const windAdvice = groundWindAdvice(launch.windAverage, units);
-  if (windAdvice) say(windAdvice, 'caution');
+  if (windAdvice) say(windAdvice, 'caution', { type: 'ground-wind', subject: [ackSubject(undefined, 'Launch')], value: launch.windAverage });
   const pluggedCharge = input.advisoryTree && !noIgnition
     ? pluggedChargeFlightAdvice(input.advisoryTree, installedMounts(input.advisoryMotors ?? [], input.refusedMountIds),
       result, input.delayResolution, input.advisoryMountNames)
@@ -3106,13 +3118,19 @@ export function buildSimRun(input: {
    * Each sentence is rendered with a placeholder subject; devices whose
    * sentences are otherwise identical are named together in one.
    */
-  type DeviceLine = { names: string[]; level: CommentLevel; render: (who: string, many: boolean) => string };
+  type DeviceLine = { names: string[]; level: CommentLevel; render: (who: string, many: boolean) => string; ack: AckKey & { value: number } };
   const deviceLines = new Map<string, DeviceLine>();
-  const sayDevice = (name: string, render: DeviceLine['render'], level: CommentLevel): void => {
+  const sayDevice = (device: DeploymentReport, render: DeviceLine['render'], level: CommentLevel,
+    type: string, value: number): void => {
     const key = `${level}|${render('{device}', false)}`;
     const hit = deviceLines.get(key);
-    if (hit) hit.names.push(name);
-    else deviceLines.set(key, { names: [name], level, render });
+    const subject = ackSubject(device.sourceId, device.device);
+    if (hit) {
+      hit.names.push(device.device);
+      hit.ack = { type, subject: [...hit.ack.subject, subject], value: Math.max(hit.ack.value, value) };
+    } else {
+      deviceLines.set(key, { names: [device.device], level, render, ack: { type, subject: [subject], value } });
+    }
   };
   // Two canopies with ONE name (desktop OR's default "Parachute" on both) read
   // "Parachute and Parachute"; they are counted instead.
@@ -3121,8 +3139,15 @@ export function buildSimRun(input: {
     for (const n of names) counts.set(n, (counts.get(n) ?? 0) + 1);
     return listAnd([...counts].map(([n, c]) => (c > 1 ? `${noteField(n)} (×${c})` : noteField(n))));
   };
-  const flushDevices = (): void => {
-    for (const l of deviceLines.values()) say(l.render(nameDevices(l.names), l.names.length > 1), l.level);
+  const flushDevices = (branch?: BranchReport): void => {
+    for (const line of deviceLines.values()) {
+      const { ack, names } = line;
+      const subject = branch ? [ackSubject(branch.stageId, branch.name, 'branch'), ...ack.subject] : ack.subject;
+      say(line.render(nameDevices(names), names.length > 1), line.level, {
+        ...ack, subject, ...(ack.type === 'drogue-descent' || ack.type === 'opening-speed'
+          ? { tier: line.level === 'warning' ? 'danger' : 'caution' } as const : {}),
+      });
+    }
     deviceLines.clear();
   };
   // Both the sustainer and separated stages use the same drogue limits and
@@ -3132,11 +3157,11 @@ export function buildSimRun(input: {
       const fast = Math.abs(d.descentRate!) > SAFETY.warnDrogueDescentRate && !noticeEqual(Math.abs(d.descentRate!), SAFETY.warnDrogueDescentRate);
       const limit = fast ? SAFETY.warnDrogueDescentRate : SAFETY.maxDrogueDescentRate;
       const slight = speed(d.descentRate!, limit).startsWith('just ');
-      sayDevice(d.device, (who) => `${prefix}Descent under ${who} is ${slight ? '' : `${speed(d.descentRate!)} — `}`
+      sayDevice(d, (who) => `${prefix}Descent under ${who} is ${slight ? '' : `${speed(d.descentRate!)} — `}`
         + (fast
           ? `${slight ? 'just above' : 'past'} the ${limitSpeed(SAFETY.warnDrogueDescentRate, 90)} limit for a drogue.`
           : `${slight ? 'just above' : 'above'} the preferred ${limitSpeed(SAFETY.maxDrogueDescentRate, 70)}, in the caution band up to ${limitSpeed(SAFETY.warnDrogueDescentRate, 90)}.`),
-      fast ? 'warning' : 'caution');
+      fast ? 'warning' : 'caution', 'drogue-descent', Math.abs(d.descentRate!));
     }
   };
   for (const d of deployments) {
@@ -3153,8 +3178,8 @@ export function buildSimRun(input: {
       // warning above. The sentence says which it is rather than leaving the
       // reader to compare two numbers.
       const hard = d.openingOk === false;
-      sayDevice(d.device, (who, many) => `${who} ${many ? 'open' : 'opens'} ${openingText(air, hard)}`
-        + over + ` ${openingPolicy(deploymentRole(d)).expectation} These speed limits do not rate your recovery hardware.`, hard ? 'warning' : 'caution');
+      sayDevice(d, (who, many) => `${who} ${many ? 'open' : 'opens'} ${openingText(air, hard)}`
+        + over + ` ${openingPolicy(deploymentRole(d)).expectation} These speed limits do not rate your recovery hardware.`, hard ? 'warning' : 'caution', 'opening-speed', air);
     }
     sayDrogueDescent(d);
     if (d.descentOk === false && d.isLanding) {
@@ -3175,7 +3200,7 @@ export function buildSimRun(input: {
         && d.groundSpeed - d.descentRate > 0.1
         ? ` It touches down at ${speed(d.groundSpeed)} over the ground, the rest of that being wind drift.`
         : '';
-      sayDevice(d.device, (who) => `Landing under ${who} ${landingText(d.descentRate!, cdSaid)}${drift}`, 'warning');
+      sayDevice(d, (who) => `Landing under ${who} ${landingText(d.descentRate!, cdSaid)}${drift}`, 'warning', 'landing-rate', Math.abs(d.descentRate!));
     }
   }
   flushDevices();
@@ -3211,12 +3236,14 @@ export function buildSimRun(input: {
       && Math.abs(motor.ejectionDelay - optimumDelayS) > 1.5) {
     const label = primaryDelay && input.delayResolution?.mounts.some(m => m.mountId !== primaryDelay.mountId)
       ? `${noteField(primaryDelay.mountName)}: flown` : 'Flown';
-    say(`${label} delay ${motor.ejectionDelay}s vs optimal ${optimumDelayS.toFixed(1)}s.`);
+    say(`${label} delay ${motor.ejectionDelay}s vs optimal ${optimumDelayS.toFixed(1)}s.`, 'info',
+      { type: 'delay-offset', subject: [ackSubject(input.primaryMountId, label)], value: Math.abs(motor.ejectionDelay - optimumDelayS) });
   }
   for (const m of chargeMounts ?? []) {
     if (m.mountId === input.primaryMountId || m.flownDelay === 'plugged') continue;
     const optimum = m.rawOptimum ?? fixedOptimum(m.mountId);
-    if (optimum !== null && Math.abs(m.flownDelay - optimum) > 1.5) say(`${noteField(m.mountName)}: flown delay ${m.flownDelay}s vs optimal ${optimum.toFixed(1)}s.`);
+    if (optimum !== null && Math.abs(m.flownDelay - optimum) > 1.5) say(`${noteField(m.mountName)}: flown delay ${m.flownDelay}s vs optimal ${optimum.toFixed(1)}s.`, 'info',
+      { type: 'delay-offset', subject: [ackSubject(m.mountId, m.mountName)], value: Math.abs(m.flownDelay - optimum) });
   }
   // BOOSTER RECOVERY. A booster flying a motor over the high-power line has to
   // recover actively; a smaller one may tumble in, and that is not warned about.
@@ -3232,7 +3259,11 @@ export function buildSimRun(input: {
         ? `${noteField(b.name)}'s recovery device never opened — a booster this size must recover actively; it ${b.tumbles ? 'tumbles' : 'falls'} in at ${landTxt}. Check its deployment event.`
         : `${noteField(b.name)} has NO recovery device — a booster this size must recover actively; it ${b.tumbles ? 'tumbles' : 'falls'} in at ${landTxt}.`, 'warning');
     } else if (b.safeLandingRate === false) {
-      say(`${noteField(b.name)} lands ${landingText(b.landingRate!)}`, 'warning');
+      const group = b.deployments.filter(d => d.isLanding);
+      say(`${noteField(b.name)} lands ${landingText(b.landingRate!)}`, 'warning', group.length ? {
+        type: 'landing-rate', subject: [ackSubject(b.stageId, b.name, 'branch'), ...group.map(d => ackSubject(d.sourceId, d.device))],
+        value: Math.abs(b.landingRate!),
+      } : undefined);
     }
     for (const d of b.deployments) {
       sayDrogueDescent(d, `${noteField(b.name)}: `);
@@ -3240,12 +3271,12 @@ export function buildSimRun(input: {
         // Same three tiers as the sustainer's own devices, above.
         const v = Math.abs(d.velocityAtDeployment!);
         const hard = d.openingOk === false;
-        sayDevice(d.device, (who, many) => `${noteField(b.name)}: ${who} ${many ? 'open' : 'opens'} ${openingText(v, hard)}`
+        sayDevice(d, (who, many) => `${noteField(b.name)}: ${who} ${many ? 'open' : 'opens'} ${openingText(v, hard)}`
           + ` ${openingPolicy(deploymentRole(d)).expectation} These speed limits do not rate your recovery hardware.`,
-        hard ? 'warning' : 'caution');
+        hard ? 'warning' : 'caution', 'opening-speed', v);
       }
     }
-    flushDevices();
+    flushDevices(b);
   }
 
   const maxFlightTimeS = flownMaxFlightTimeS({ maxFlightTimeS: input.maxFlightTimeS ?? launch.maxFlightTimeS });
@@ -3258,9 +3289,14 @@ export function buildSimRun(input: {
   }) : advisoryMotors;
   const fitWarnings = input.advisoryTree ? motorFitWarnings(input.advisoryTree,
     fitMotors, units, input.displayMountName,
-    { names: input.advisoryMountNames }) : [];
+    { names: input.advisoryMountNames, includeMountId: true }) : [];
   const thrustWarnings = input.advisoryTree ? asymmetricThrustWarnings(input.advisoryTree,
     advisoryMotors, result, input.advisoryMountNames) : [];
+  const rawWarnings = [...stopWarnings, ...chargeWarnings, ...thrustWarnings, ...fitWarnings,
+    ...(result.warnings ?? []).filter(w => !readableWarning(w) || w.key !== 'THICK_FIN' || keepWarning(w.message))];
+  const warnings = storedWarnings(rawWarnings);
+  const warningAcks = rawWarnings.every(w => readableWarning(w) && w.key !== 'StoredWarningsUnavailable')
+    ? rawWarnings.map(w => warningAckOf(w) ?? null) : undefined;
   const mountPath = input.mountPaths?.get(input.launchMountId ?? input.primaryMountId ?? '')?.mountPath;
   const motorId = catalogueMotorId(meta?.motorId);
   const exportContext = runExportContext(launch, input.weatherSnapshot ?? null);
@@ -3345,8 +3381,7 @@ export function buildSimRun(input: {
     // empty warning list and nothing anywhere saying why. On the beta test
     // corpus 17 of the 72 flyable designs end this way, almost all .CDX1.
     ...(result.warnings !== undefined || chargeWarnings.length > 0 || stopWarnings.length > 0 || thrustWarnings.length > 0 || fitWarnings.length > 0
-      ? { simWarnings: storedWarnings([...stopWarnings, ...chargeWarnings, ...thrustWarnings, ...fitWarnings, ...(result.warnings ?? []).filter(w =>
-        w.key !== 'THICK_FIN' || keepWarning(w.message))]) }
+      ? { simWarnings: warnings }
       : {}),
     ...(pluggedCharge ? { pluggedChargeConsequences: pluggedCharge.consequences } : {}),
     landingDistanceM: drift.distanceM,
@@ -3395,6 +3430,8 @@ export function buildSimRun(input: {
     ...(Number.isFinite(da) ? { densityAltitudeM: da } : {}),
     comments: comments.join(COMMENT_SEP),
     commentLevels: levels,
+    ...(acks.some(Boolean) ? { commentAcks: acks } : {}),
+    ...(warningAcks?.some(Boolean) ? { simWarningAcks: warningAcks } : {}),
   };
 }
 
@@ -3434,6 +3471,21 @@ export function commentsOf(
       ? text.replace(LEGACY_PRESSURE_THRUST_EXPLANATION, PRESSURE_THRUST_EXPLANATION) : text,
     level: levels?.[i] ?? 'info',
   }));
+}
+
+/** Keep eligibility alongside the comment indices, without changing commentsOf's API shape. */
+export function commentAcksAlign(run: Pick<SimRun, 'comments' | 'commentLevels' | 'commentAcks'>): boolean {
+  if (run.commentAcks === undefined) return true;
+  return Array.isArray(run.commentAcks) && Array.isArray(run.commentLevels) && commentLevelsAlign(run)
+    && run.commentAcks.length === run.commentLevels.length
+    && run.commentAcks.every(key => key === null || validAckKey(key));
+}
+
+export function appendRunComment(run: SimRun, text: string, level: CommentLevel): void {
+  if (!commentAcksAlign(run)) delete run.commentAcks;
+  run.comments = run.comments ? `${run.comments}${COMMENT_SEP}${text}` : text;
+  if (run.commentLevels) run.commentLevels = [...run.commentLevels, level];
+  if (run.commentAcks) run.commentAcks = [...run.commentAcks, null];
 }
 
 /** Explanation is keyed to the kernel's flown decision, never re-derived from the edited tree. */

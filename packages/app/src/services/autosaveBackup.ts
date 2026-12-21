@@ -12,6 +12,7 @@ import { conditionsKeyOf, shortHash } from './simReport.js';
 import { syncActiveConfig } from './configSync.js';
 import { physicsKeyOf } from './designDerivation.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from './launchConditions.js';
+import { withoutWarningAcks } from './warningAck.js';
 
 type DelayInputs = Pick<SessionState, 'tree' | 'mountMotors' | 'savedConfigs' | 'measured' | 'activeConfigId' | 'launch' | 'detachedOverrides'>;
 
@@ -21,12 +22,17 @@ function autoDelayKey(s: DelayInputs, tree: unknown, launch: unknown): string {
 
 /** Bind cached delay evidence to the inputs that can change weighed hardware. */
 export function autoDelayHardwareKey(s: DelayInputs): string {
-  return autoDelayKey(s, s.tree, s.launch);
+  return autoDelayKey(s, autoDelayTree(s.tree), s.launch);
+}
+
+function autoDelayTree(tree: DelayInputs['tree']) {
+  const { legacyPositionCheck: _check, ...hardware } = withoutWarningAcks(tree);
+  return hardware;
 }
 
 /** Compare one resolved configuration while retaining the existing on-disk stamp. */
 export function autoDelayConfigKey(s: DelayInputs): string {
-  const { name: _name, components, ...root } = s.tree;
+  const { name: _name, components, ...root } = autoDelayTree(s.tree);
   // A stored session may lack launch (restore falls back to the defaults the same way); never throw in autosave.
   const launch = (s.launch as LaunchConditions | null | undefined) ?? DEFAULT_CONDITIONS;
   return autoDelayKey(s, { ...root, components: physicsKeyOf(components) }, conditionsKeyOf(launch));
@@ -99,7 +105,9 @@ function motorSet(
 export function verifiedAutosaveDelays(s: SessionState): SessionState['flownAutoDelays'] {
   if (!s.flownAutoDelays) return undefined;
   if (s.flownAutoDelayHardwareKey !== undefined) {
-    return s.flownAutoDelayHardwareKey === autoDelayHardwareKey(s) ? s.flownAutoDelays : undefined;
+    // Older saves stamped the entire root. Accept that stamp against its original inputs.
+    return s.flownAutoDelayHardwareKey === autoDelayHardwareKey(s)
+      || s.flownAutoDelayHardwareKey === autoDelayKey(s, s.tree, s.launch) ? s.flownAutoDelays : undefined;
   }
   const weighed = [s.mountMotors, ...s.savedConfigs?.map(c => c.motors) ?? [],
     s.unmatchedRefs, ...s.savedConfigs?.map(c => c.unmatchedRefs) ?? []]
@@ -210,6 +218,18 @@ export function autosavedDesignFile(): AutosaveFile | null {
     // Fall through to the bytes as stored.
   }
   if (raw === null) return null;
+  try {
+    const parsed = JSON.parse(raw) as SessionState | null;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const tree = parsed.tree && typeof parsed.tree === 'object' ? withoutWarningAcks(parsed.tree) : parsed.tree;
+      if (tree !== parsed.tree || Object.hasOwn(parsed, 'warningAckDesignId') || Object.hasOwn(parsed, 'warningAckReservedNodeId')) {
+        const { warningAckDesignId: _id, warningAckReservedNodeId: _reservedId, ...file } = parsed;
+        raw = JSON.stringify({ ...file, tree });
+      }
+    }
+  } catch {
+    // Preserve recovery bytes if the autosave itself cannot be read as JSON.
+  }
   return {
     name: 'rocket-autosave.json',
     data: raw,

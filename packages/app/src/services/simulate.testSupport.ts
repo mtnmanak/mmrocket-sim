@@ -1,5 +1,6 @@
 import { expect } from 'vitest';
 import type { DeploymentReport, FreshSimRun } from './simReport.js';
+import type { AckKey } from './warningAck.js';
 
 /**
  * A run with its wall-clock and random fields set aside, for comparing two
@@ -12,7 +13,7 @@ import type { DeploymentReport, FreshSimRun } from './simReport.js';
  * the last bits); compare two computed runs, as every caller of this does.
  */
 export function comparable(run: FreshSimRun) {
-  const { id: _id, when: _when, execMs: _ms, ...rest } = run;
+  const { id: _id, when: _when, execMs: _ms, warningAckDesignId: _warningAckDesignId, ...rest } = run;
   return {
     ...rest,
     ...(rest.delayResolution ? { delayResolution: { ...rest.delayResolution, elapsedMs: 0 } } : {}),
@@ -44,6 +45,9 @@ export function idFree(run: FreshSimRun) {
     ...deployment,
     ...(deployment.sourceId === undefined ? {} : { sourceId: renumber(deployment.sourceId) }),
   });
+  const renumberAck = (ack: AckKey | null) => ack === null ? null : {
+    ...ack, subject: ack.subject.map(([kind, subject, role]) => [kind, kind === 'id' ? renumber(subject) : subject, ...(role ? [role] : [])]),
+  };
   return {
     ...rest,
     // J1 Launch also freezes loadout evidence. Preserve every field while
@@ -60,6 +64,8 @@ export function idFree(run: FreshSimRun) {
       ...(event.sourceId === undefined ? {} : { sourceId: renumber(event.sourceId) }),
       ...(event.motorMountId === undefined ? {} : { motorMountId: renumber(event.motorMountId) }),
     })) } : {}),
+    ...(rest.commentAcks ? { commentAcks: rest.commentAcks.map(renumberAck) } : {}),
+    ...(rest.simWarningAcks ? { simWarningAcks: rest.simWarningAcks.map(renumberAck) } : {}),
     delayResolution: delayResolution
       && { ...delayResolution, mounts: delayResolution.mounts.map(({ mountId: _id, ...m }) => m) },
   };

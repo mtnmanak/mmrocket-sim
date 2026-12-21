@@ -256,6 +256,37 @@ it.each([false, true])('S13a-3-1 handles unstamped Auto delay evidence during lo
   await waitFor(() => write.mock.calls.length > 0, 'autosave after nozzle readiness');
 });
 
+it('keeps an inactive configuration’s flown Auto delay when a fit note is acknowledged during its nozzle lookup', async () => {
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!;
+  mount['maxMotorLength'] = 0.01;
+  const id = mount.id!;
+  const loaded = await bundledNozzleMotor();
+  const pending = { ...loaded, meta: { ...loaded.meta, autoDelay: true } };
+  const working = { ...loaded, meta: { ...loaded.meta, motorId: undefined } };
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  nozzleDb.resetNozzleDbCache();
+  vi.spyOn(nozzleDb, 'publishedExitSync').mockReturnValue(undefined);
+  const lookup = vi.spyOn(nozzleDb, 'loadNozzleDb').mockImplementation(async () => { await gate; return 'ready'; });
+  const flownAutoDelays = { B: { [id]: 7 } };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [id]: working }, launch: DEFAULT_CONDITIONS,
+    savedConfigs: [{ id: 'B', name: 'Inactive', isDefault: false, motors: { [id]: pending } }],
+    configLayers: 1, activeConfigId: null, flownAutoDelays, savedAt: Date.now(), appVersion: APP_VERSION }));
+  const host = await mountApp();
+  const acknowledgeFit = () => host.querySelector<HTMLButtonElement>('#design-notes [aria-label^="Acknowledge:"]');
+  try {
+    await waitFor(() => lookup.mock.calls.length > 0 && !!acknowledgeFit(), 'pending lookup and fit note');
+    await act(async () => acknowledgeFit()!.click());
+    window.dispatchEvent(new Event('pagehide'));
+    expect(storedSession()?.flownAutoDelays).toEqual(flownAutoDelays);
+    const recovery = autosavedDesignFile()!;
+    expect(recovery.ork).toBe(true);
+    const inactive = importOrk(recovery.data).configs.find(config => config.name === 'Inactive');
+    expect(Object.values(inactive?.motors ?? {})[0]?.delay).toBe(7);
+  } finally { await act(async () => { release(); await gate; }); }
+});
+
 it.each(['resolve', 'reject'] as const)('J23N r4 bundle readiness %s cannot affect a new document', async outcome => {
   const host = await mountApp();
   await waitFor(starterStored, 'starter motor');

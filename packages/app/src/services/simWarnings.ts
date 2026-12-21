@@ -5,6 +5,7 @@ import { lookupTable } from './xmlUtil.js';
 import type { NoteTier } from '../components/Note.js';
 import { INITIAL_UNITS, fmtSi, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { motorFitWarningDetail } from './motorFitWarnings.js';
+import { ackSubject, type AckKey } from './warningAck.js';
 
 /**
  * Plain-language presentation of the kernel's simulation warnings.
@@ -172,6 +173,49 @@ export function warningTier(key: string): NoteTier {
   if (['NO_RECOVERY_DEVICE', 'RECOVERY_LAUNCH_ROD', 'TUMBLE_UNDER_THRUST', 'SIM_ABORT', 'INCOMPLETE_FLIGHT'].includes(key)) return 'danger';
   if (['ZERO_AREA_FIN', 'FILE_INVALID_PARAMETER', 'RAIL_CHECK_INCOMPLETE', 'WAKE_CHECK_INCOMPLETE'].includes(key)) return 'caution';
   return 'information';
+}
+
+/** A key requires explicit eligibility and enough typed evidence to track changes. */
+export function warningAckOf(warning: EngineWarning): AckKey | undefined {
+  if (warning.priority === 'HIGH') return;
+  const sources = Array.isArray(warning.sources) ? warning.sources : [];
+  const motorFit = warning.key === 'MOTOR_TOO_LONG' || warning.key === 'MOTOR_TOO_WIDE';
+  const identities = motorFit ? sources.slice(0, 1) : sources;
+  const sourceNames = Array.from(identities, source => source?.name ?? '');
+  if (!sourceNames.length || !sourceNames.every(name => typeof name === 'string' && name.trim())) return;
+  const subject = sourceNames.map((name, i) => {
+    const source = identities[i];
+    const id = typeof source?.id === 'string' && source.id.trim() ? source.id : undefined;
+    return ackSubject(id, name);
+  });
+  const key = { type: warning.key, subject, sourceNames };
+  switch (warning.key) {
+    case 'MOTOR_TOO_LONG':
+    case 'MOTOR_TOO_WIDE': {
+      const fit = (warning as EngineWarning & { motorFit?: { actualM: number; limitM: number } }).motorFit;
+      if (fit && Number.isFinite(fit.actualM) && Number.isFinite(fit.limitM)) {
+        return { ...key, value: fit.actualM - fit.limitM };
+      }
+      return;
+    }
+    case 'HighSpeedDeployment':
+    case 'LargeAOA': {
+      const expected = warning.key === 'LargeAOA' ? 'angle' : 'velocity';
+      if (warning.quantity?.kind === expected && Number.isFinite(warning.quantity.value)) {
+        return { ...key, value: Math.abs(warning.quantity.value) };
+      }
+      return;
+    }
+    case 'OPEN_AIRFRAME_FORWARD':
+    case 'JAGGED_EDGED_FIN':
+    case 'ZERO_AREA_FIN':
+    case 'PARALLEL_FINS':
+    case 'ZERO_VOLUME_BODY':
+    case 'TUBE_ISOLATED':
+    case 'MissingMotor':
+      return key;
+    default: return;
+  }
 }
 
 /** Only machine-tagged static omissions qualify; geometric advice stays quiet. */

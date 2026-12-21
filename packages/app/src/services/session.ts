@@ -46,6 +46,9 @@ export interface SessionState {
   /** The opened file's original summaries; never reconstructed from history. */
   importedDocument?: ImportedSummaryDocument;
   tree: FlightTree;
+  /** Browser-local identity for saved warning acknowledgements. */
+  warningAckDesignId?: string;
+  warningAckReservedNodeId?: string;
   configLayers?: 1;
   detachedOverrides?: FlightOverrides;
   /** Transient load notes when the stored root could not be restored. */

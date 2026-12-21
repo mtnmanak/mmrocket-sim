@@ -149,12 +149,13 @@ const CLUSTER_TREE: RocketTree = {
 const CLUSTER_MOUNTS: BatchMountOption[] = [{ ...MOUNTS[0]!, label: '24 mm cluster', motorCount: 4 }];
 
 function mount({ strict = false, launch = DEFAULT_CONDITIONS, tree = TREE, mounts = MOUNTS, weighed, retainedHardware, provenance,
-  assignedIgnitions = {}, assignedMotors = {}, assignedAutoDelays, refusedMountIds, fingerprintDesign }: {
+  assignedIgnitions = {}, assignedMotors = {}, assignedAutoDelays, refusedMountIds, fingerprintDesign, warningAckDesignId }: {
   strict?: boolean; launch?: LaunchConditions; tree?: RocketTree; mounts?: BatchMountOption[]; weighed?: BatchWeighed;
   retainedHardware?: Pick<BatchWeighed, 'mountId' | 'deltaKg'>; provenance?: DesignMatchKey | null;
   assignedIgnitions?: Record<string, { event: IgnitionEvent; delay: number }>;
   assignedMotors?: Record<string, MotorSpec>; assignedAutoDelays?: Record<string, boolean>; refusedMountIds?: string[];
   fingerprintDesign?: designFingerprint.FingerprintDesign;
+  warningAckDesignId?: string;
 } = {}) {
   const dialog = (
     <PrefsProvider>
@@ -163,6 +164,7 @@ function mount({ strict = false, launch = DEFAULT_CONDITIONS, tree = TREE, mount
         assignedMountMotors={{}} assignedMotors={assignedMotors} assignedMotorIds={{}} assignedIgnitions={assignedIgnitions}
         assignedAutoDelays={assignedAutoDelays} refusedMountIds={refusedMountIds}
         fingerprintDesign={fingerprintDesign}
+        warningAckDesignId={warningAckDesignId}
         launch={launch} rocketName="Sweep bird" weighed={weighed}
         retainedHardware={retainedHardware}
         {...(provenance !== undefined ? { provenance } : {})}
@@ -1711,11 +1713,12 @@ describe('under StrictMode', () => {
    */
   it('a finished sweep still announces itself and still saves its accepted runs', async () => {
     sweep.mockResolvedValue({ rows: [row('a', 'Acme E20', 300)], stopped: false });
-    mount({ strict: true });
+    mount({ strict: true, warningAckDesignId: 'batch-design' });
     await start();
     expect(host.querySelector('.batch-finished')?.textContent).toMatch(/^Finished/);
     expect(saved).toHaveLength(1);
     expect(saved[0]!.map((r) => r.id)).toEqual(['a']);
+    expect(loadRuns()[0]?.warningAckDesignId).toBe('batch-design');
   });
 });
 

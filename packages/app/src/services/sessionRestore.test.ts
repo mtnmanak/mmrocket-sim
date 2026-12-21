@@ -17,6 +17,7 @@ import { designStateFromSession } from './sessionRestore.js';
 import { designFingerprint, isDirty, legacyDesignFingerprint } from './dirtyState.js';
 import { withActiveConfigSynced } from './configSync.js';
 import { planConfigSwitch } from './importApply.js';
+import { acknowledge, highestWarningAckNodeId, isAcknowledged, warningAcksOf, type AckKey } from './warningAck.js';
 
 /**
  * A STORED SESSION, RESTORED (2026-10-01). Every migration App's state
@@ -31,6 +32,34 @@ import { planConfigSwitch } from './importApply.js';
  */
 
 const NO_LIMIT = { legacyMaxMotorLengthM: null };
+it('reserves acknowledged component c7 before pruning it from the reloaded design', async () => {
+  vi.resetModules();
+  const { freshId: firstReloadId, removeNode } = await import('../tree/treeModel.js');
+  const { designStateFromSession: reload } = await import('./sessionRestore.js');
+  const tree: RocketTree = { components: [{ type: 'stage', id: 'c1', children: [
+    { type: 'bodytube', id: 'c2', length: 0.3, outerRadius: 0.02, thickness: 0.001,
+      children: [
+        ...['c3', 'c4', 'c5', 'c6'].map(id => ({ type: 'masscomponent' as const, id, length: 0.01 })),
+        { type: 'parachute', id: 'c7', diameter: 0.3 },
+      ] },
+  ] }] };
+  const key: AckKey = { type: 'landing-rate', subject: [['id', 'c7']], value: 7.3 };
+  const deleted = removeNode(acknowledge(tree, key), 'c7');
+  expect(warningAcksOf(deleted)).toEqual([key]);
+  const restored = reload(session({ tree: deleted }), NO_LIMIT).state.tree;
+  expect(warningAcksOf(restored)).toEqual([]);
+  expect(firstReloadId()).toBe('c8');
+  const resaved = session({ tree: restored, warningAckReservedNodeId: highestWarningAckNodeId(warningAcksOf(deleted)) });
+  vi.resetModules();
+  const { addChild, makeNode } = await import('../tree/treeModel.js');
+  const { designStateFromSession: reloadAgain } = await import('./sessionRestore.js');
+  const reloaded = reloadAgain(resaved, NO_LIMIT).state.tree;
+  const replacement = makeNode('parachute');
+  const added = addChild(reloaded, 'c2', replacement);
+  expect(replacement.id).toBe('c8');
+  expect(isAcknowledged(warningAcksOf(added), { ...key, subject: [['id', replacement.id!]] })).toBe(false);
+});
+
 it('preserves quarantined catalogue assignments as unresolved references on session restore', () => {
   const { motorId } = QUARANTINED_CURVE_FILES[0]!;
   const stored = motor('K600TR-P');

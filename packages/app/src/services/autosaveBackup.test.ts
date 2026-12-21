@@ -47,6 +47,16 @@ afterEach(() => {
 });
 
 describe('autoDelayConfigKey', () => {
+  it('keeps notice state out of both Auto-delay keys', () => {
+    const tree = defaultTree();
+    const base = { tree, launch: DEFAULT_CONDITIONS };
+    const warningAcks = [{ type: 'ground-wind', subject: [['name', 'Launch']], value: 8 }];
+    for (const key of [autoDelayConfigKey, autoDelayHardwareKey]) {
+      expect(key({ ...base, tree: { ...tree, warningAcks } as RocketTree })).toBe(key(base));
+      expect(key({ ...base, tree: { ...tree, legacyPositionCheck: true } })).toBe(key(base));
+    }
+  });
+
   it('keys a stored session without launch conditions as the defaults instead of throwing (closure V232A-N1)', () => {
     const base = { tree: defaultTree(), mountMotors: {}, savedConfigs: [], activeConfigId: null };
     const withDefaults = autoDelayConfigKey({ ...base, launch: DEFAULT_CONDITIONS });
@@ -57,6 +67,28 @@ describe('autoDelayConfigKey', () => {
 });
 
 describe('autosavedDesignFile', () => {
+  it('keeps browser-only warning acknowledgements and their design ID out of raw downloads', () => {
+    const writer = vi.spyOn(orkFile, 'exportOrk').mockImplementationOnce(() => { throw new Error('test fallback'); });
+    const tree = defaultTree();
+    const session = { tree: { ...tree, warningAcks: [{ type: 'ground-wind', subject: [['name', 'Launch']] }] },
+      launch: DEFAULT_CONDITIONS, savedAt: 1,
+      warningAckDesignId: 'local-design', warningAckReservedNodeId: 'c7' };
+    localStorage.setItem(KEY, JSON.stringify(session));
+    try {
+      const file = autosavedDesignFile()!;
+      expect(file.ork).toBe(false);
+      expect(JSON.parse(file.data)).toEqual({ tree, launch: session.launch, savedAt: 1 });
+    } finally { writer.mockRestore(); }
+  });
+
+  it.each([null, { warningAcks: [] }])('strips local acknowledgement state even when the recovery tree is %j', tree => {
+    const session = { tree, launch: DEFAULT_CONDITIONS, savedAt: 1 };
+    localStorage.setItem(KEY, JSON.stringify({ ...session, warningAckDesignId: 'local-design', warningAckReservedNodeId: 'c7' }));
+    const file = autosavedDesignFile()!;
+    expect(file.ork).toBe(false);
+    expect(JSON.parse(file.data)).toEqual({ ...session, tree: tree === null ? null : {} });
+  });
+
   it('exports a surviving file-owned summary as historical and leaves deleted configurations out', () => {
     const session = { tree: defaultTree(), launch: DEFAULT_CONDITIONS, savedAt: 1,
       mountMotors: {}, configLayers: 1, activeConfigId: 'kept',

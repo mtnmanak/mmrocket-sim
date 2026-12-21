@@ -1,3 +1,4 @@
+import { withoutWarningAcks } from './warningAck.js';
 import type { RocketTree } from '@online-openrocket/engine';
 import type { LaunchConditions } from './launchConditions.js';
 import type { FlightOverrides, MountMotor, SavedConfig } from '../model/design.js';
@@ -112,7 +113,7 @@ function fingerprintOf(s: DesignSnapshot, withDetached: (d: NonNullable<DesignSn
   // This placement bookkeeping is not a user edit. Showing or dismissing a
   // check must not mark a saved file dirty or prevent the existing restore
   // migrations from matching its mark.
-  const { legacyPositionCheck: _check, ...fileTree } = s.tree as RocketTree & { legacyPositionCheck?: unknown };
+  const { legacyPositionCheck: _check, ...fileTree } = withoutWarningAcks(s.tree) as RocketTree & { legacyPositionCheck?: unknown };
   return shortHash(stableJson([
     fileTree,
     s.mountMotors,

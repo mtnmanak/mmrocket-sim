@@ -144,7 +144,8 @@ function batchNozzleMark(run: SimRun, exitM: BatchRow['exitM']): ReactNode {
   return exitM === null ? <div className="motor-db-meta">Stage nozzle exit unavailable</div> : null;
 }
 
-export function BatchSimulate({ configurationForMount, overrideSummaryForMount, onShowOverride, provenance = null, info, tree, mounts, initialMountId, assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, weighed, retainedHardware, launch, weatherSnapshot, fingerprintDesign, rocketName, onRunsChange, onOpenRun, onClose }: {
+export function BatchSimulate({ configurationForMount, overrideSummaryForMount, onShowOverride, provenance = null, info, tree, mounts, initialMountId, assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, weighed, retainedHardware, launch, weatherSnapshot, fingerprintDesign, rocketName, warningAckDesignId, onRunsChange, onOpenRun, onClose }: {
+  warningAckDesignId?: string;
   /** The editing tree — the batch builds its OWN engine handles from it, so
    *  the design's shared handle is never touched (no restore, no stale
    *  motors left on unassigned mounts). */
@@ -517,7 +518,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
       // on it having done so.
       setRows(out);
       const accepted = out.flatMap((r) =>
-        (r.run && gradeBatchRun(r.run, criteriaRef.current).length === 0 ? [r.run] : []));
+        (r.run && gradeBatchRun(r.run, criteriaRef.current).length === 0
+          ? [warningAckDesignId ? { ...r.run, warningAckDesignId } : r.run] : []));
       // Saving them can push the oldest saved runs past the 500-run cap, which
       // used to happen in silence (audit 2026-09-22) — and a sweep that accepts
       // more than 500 does not fit at all. The line below says both, apart.

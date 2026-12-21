@@ -157,7 +157,7 @@ import {
   sessionConflicted, sessionPredatesThisBuild, sessionSaveFailing, takeOverSession, versionEarlierThan, type SessionState,
 } from './services/session.js';
 import {
-  AERO_MODEL_CHANGED, BARROWMAN_TRANSONIC_MARGIN_NOTE, aeroModelLabel, barrowmanMach2Evidence, changedSinceRun, commentsOf,
+  AERO_MODEL_CHANGED, BARROWMAN_TRANSONIC_MARGIN_NOTE, aeroModelLabel, barrowmanMach2Evidence, changedSinceRun,
   currentModelLabel, formatFlightChartLabel, formatRunWhenProse, formatStability, describeRunChanges,
   hasAerodynamicForce, hasLoadedCg, shownStability, runMatchesDesign, runMatchesModel, runMatchesReplayDesign,
   runStoppedEarly, storedSimCost,
@@ -165,7 +165,10 @@ import {
 } from './services/simReport.js';
 import { APP_HYBRID_BAND, type AeroProvenance } from './services/aeroProvenance.js';
 import { Note, type NoteTier } from './components/Note.js';
-import { formatWarning, staticWarningTier } from './services/simWarnings.js';
+import { formatWarningText, staticWarningTier, warningAckOf } from './services/simWarnings.js';
+import { flightDangerAlert } from './services/flightNotes.js';
+import { acknowledge, highestWarningAckNodeId, preserveWarningAcks, unacknowledge, warningAcksOf, withoutWarningAcks, type AckKey } from './services/warningAck.js';
+import { WarningNotes, type WarningAckControls } from './components/WarningNotes.js';
 import { StaticWarning } from './components/WarningCode.js';
 import { railInterferenceFindings } from './tree/mountAngle.js';
 import {
@@ -416,6 +419,14 @@ export function App() {
   const [loadedSession] = useState(loadSession);
   const [restored] = useState(() => designStateFromSession(loadedSession, { legacyMaxMotorLengthM: legacyMaxMotorLength(), units: prefs.units }));
   const session = restored.refused ? null : loadedSession;
+  const [initialWarningAckDocument] = useState(() => ({
+    id: typeof session?.warningAckDesignId === 'string' && session.warningAckDesignId
+      ? session.warningAckDesignId : crypto.randomUUID(),
+    reservedNodeId: session ? highestWarningAckNodeId(warningAcksOf(session.tree), session.warningAckReservedNodeId) : undefined,
+  }));
+  const warningAckDocument = useRef(initialWarningAckDocument);
+  const { id: warningAckDesignId, reservedNodeId: warningAckReservedNodeId } = warningAckDocument.current;
+  const restoringOtherWarningAckDesign = useRef(false);
   const [autosavePaused, setAutosavePaused] = useState(restored.refused);
   // Save-picker continuations can retain the render from before an open released the bytes.
   const autosavePausedRef = useRef(autosavePaused);
@@ -535,8 +546,10 @@ export function App() {
   } = useTreeHistory(initialTree, {
     onRefuse: (reason) => setFileNote(reason, 'warn', true, 'caution'),
     captureCompanion: (): { revision: object; configs: SavedConfig[]; motorRevision: object; motorState: OpenMotorState;
-      layerRevision: object; detachedOverrides: FlightOverrides; activeConfigId: string | null; detachedEpoch: object } => ({
+      layerRevision: object; detachedOverrides: FlightOverrides; activeConfigId: string | null; detachedEpoch: object;
+      warningDocument: typeof initialWarningAckDocument } => ({
       detachedEpoch: detachedHistoryEpoch.current,
+      warningDocument: warningAckDocument.current,
       layerRevision: layerRevision.current, detachedOverrides, activeConfigId,
       revision: scaleRevision.current,
       motorRevision: motorAnswerRevision.current,
@@ -544,7 +557,10 @@ export function App() {
       configs: withActiveConfigTreeSynced(savedConfigs, activeConfigId, treeRef.current),
     }),
     restoreCompanion: ({ revision, configs, motorRevision, motorState, layerRevision: priorLayerRevision,
-      detachedOverrides: priorDetached, activeConfigId: priorActiveId, detachedEpoch }) => {
+      detachedOverrides: priorDetached, activeConfigId: priorActiveId, detachedEpoch, warningDocument }) => {
+      // New is a reversible tree step. Crossing it also changes which design owns the notes.
+      restoringOtherWarningAckDesign.current = warningDocument.id !== warningAckDocument.current.id;
+      if (restoringOtherWarningAckDesign.current) warningAckDocument.current = warningDocument;
       if (priorLayerRevision !== layerRevision.current) {
         layerRevision.current = priorLayerRevision;
         if (detachedEpoch === detachedHistoryEpoch.current && priorActiveId === activeConfigId) setDetachedOverrides(priorDetached);
@@ -598,10 +614,34 @@ export function App() {
     },
     onRestore: (t): RocketTree => {
       restoreNozzleFollow(t);
-      return preserveLegacyPositionCheck(spendSpentMarks.current(t), treeRef.current);
+      const restoredTree = preserveLegacyPositionCheck(spendSpentMarks.current(t), treeRef.current);
+      return restoringOtherWarningAckDesign.current ? restoredTree : preserveWarningAcks(restoredTree, treeRef.current);
     },
     blocked: () => flightWorkInProgress(),
   });
+  const warningAckComponents = tree.components;
+  const canAcknowledge = useMemo(() => {
+    const present = new Map<string, boolean>();
+    return (key: AckKey) => key.subject.every(([kind, id]) => {
+      if (kind !== 'id') return true;
+      const cached = present.get(id);
+      if (cached !== undefined) return cached;
+      const found = findNode({ components: warningAckComponents }, id) !== null;
+      present.set(id, found);
+      return found;
+    });
+  }, [warningAckComponents]);
+  const warningAck: WarningAckControls = {
+    acks: warningAcksOf(tree),
+    onChange: (key, acknowledged) => {
+      if (acknowledged) {
+        const document = warningAckDocument.current;
+        warningAckDocument.current = { ...document, reservedNodeId: highestWarningAckNodeId([key], document.reservedNodeId) };
+      }
+      writeTree((acknowledged ? acknowledge : unacknowledge)(treeRef.current, key));
+    },
+    canAcknowledge,
+  };
   const historyFocus = useRef<{ from: HTMLButtonElement; to: HTMLButtonElement | null } | null>(null);
   useLayoutEffect(() => {
     const pending = historyFocus.current;
@@ -1581,6 +1621,7 @@ export function App() {
     const { snapshot: fresh, mark } = newDesign;
     setDesignNotesEpoch(epoch => epoch + 1);
     commitTreeStep(fresh.tree);
+    warningAckDocument.current = { id: crypto.randomUUID(), reservedNodeId: undefined };
     setCatalogueChanges(new Map());
     setMountMotors({});
     setUnmatchedRefs({});
@@ -1847,7 +1888,7 @@ export function App() {
   const flightState = useMemo(() => resolveFlightState(tree, [], null, activeOverrides, mountMotors),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a rocket rename does not alter kernel inputs
     [tree.components, (tree as FlightTree).ignitionDefaults, activeOverrides, mountMotors]);
-  const flightTree = useMemo(() => ({ ...tree, components: flightState.tree.components }), [tree, flightState.tree.components]);
+  const flightTree = useMemo(() => ({ ...withoutWarningAcks(tree), components: flightState.tree.components }), [tree, flightState.tree.components]);
   const assigned = useMemo(() => assignedMotorsOf(flightState.mountMotors, mounts), [flightState.mountMotors, mounts]);
   const nozzleRevision = useSyncExternalStore(subscribeNozzleDb, nozzleDbRevision);
   const mountedMotorRecords = useMemo(() => Object.values(mountMotors), [mountMotors]);
@@ -2036,12 +2077,15 @@ export function App() {
       return { error: e instanceof Error ? e.message : String(e) };
     }
   }, [physicalBuild, warningLength]);
-  const { built, warningRefreshError } = useMemo(() => {
+  const { built, warningRefreshError, fitKeys, fitOffset } = useMemo(() => {
     if (kernelWarnings && 'error' in kernelWarnings) return { built: null, warningRefreshError: kernelWarnings.error };
     if (!physicalBuild?.appWarningsFor || !kernelWarnings) return { built: physicalBuild };
     try {
-      return { built: { ...physicalBuild, info: { ...physicalBuild.info,
-        warningTexts: [...kernelWarnings.texts, ...physicalBuild.appWarningsFor(warningUnits)],
+      const fitKeys: (AckKey | undefined)[] = [];
+      const appTexts = physicalBuild.appWarningsFor(warningUnits, warning => fitKeys.push(warningAckOf(warning)));
+      const fitOffset = kernelWarnings.texts.length + appTexts.length - fitKeys.length;
+      return { fitKeys, fitOffset, built: { ...physicalBuild, info: { ...physicalBuild.info,
+        warningTexts: [...kernelWarnings.texts, ...appTexts],
       } } };
     } catch (e) {
       return { built: null, warningRefreshError: e instanceof Error ? e.message : String(e) };
@@ -2054,7 +2098,7 @@ export function App() {
       ? railInterferenceFindings({ components: warningComponents }, warningUnits)
         .filter(f => staticWarningTier(f.text) === 'information') : [];
     const railTexts = new Set(railFindings.map(f => f.text));
-    return { railFindings, rest: (warningTexts ?? []).filter(t => !railTexts.has(t)) };
+    return { railFindings, rest: (warningTexts ?? []).map((text, index) => ({ text, index })).filter(({ text }) => !railTexts.has(text)) };
   }, [warningComponents, warningTexts, warningUnits]);
   const auditCanReadMass = built !== null;
   const auditMasses = useMemo(() => auditCanReadMass ? readAuditMasses(flightTree) : {},
@@ -2780,7 +2824,7 @@ export function App() {
         // hands the kernel and the report against this body as it stood at
         // 78d3015. The lint gate keeps flyLaunch and buildSimRun out of this
         // file, so the Launch cannot grow a second copy here.
-        const { flight, run, compareFinishes, scanWindReserve } = await flyBuiltDesign({
+        const { flight, run: report, compareFinishes, scanWindReserve } = await flyBuiltDesign({
           deferWindReserve: true,
           compareFinishes: prefs.compareFinishes,
           measuredDryMassKg: measured.massKg,
@@ -2809,6 +2853,7 @@ export function App() {
           // it put "M+" on the strip and flew every later flight supersonic.
           onSupersonicUpgrade: () => { if (stillFlown()) setAutoSupersonic(true); },
         });
+        const run = { ...report, warningAckDesignId };
         const { result: res, execMs } = flight;
         // Saved simulations keeps the flight whatever is on screen now: it is
         // stamped with the design it flew, and selecting it says what changed
@@ -3328,6 +3373,8 @@ export function App() {
     }
     saveSessionDebounced({
       ...working,
+      warningAckDesignId,
+      warningAckReservedNodeId,
       // A metadata-only correction can leave the saved curve and masses
       // identical after a re-pick. Keep the per-mount reminder with its loadout.
       ...(catalogueNotices.length ? { catalogueNotices } : {}),
@@ -3367,7 +3414,7 @@ export function App() {
   // them costs no runs — and dirtyTick is how they announce a change. `weather`
   // (weather build, step 3) and `flownForAutosave` ride in the same payload,
   // outside the design snapshot, so they are dependencies too.
-  }, [motorLinkMark, autosavePaused, exportNozzlePending, nozzleFollowPending, pendingExitClears, designSnapshot, catalogueNotices, importedDocument, dirtyTick, savedMark, flownSinceSave, weather, flownForAutosave, fileMachAlt, designFile, lossySaved, currentMark, lossyFlights, autoDelayModel, aeroMode, effectiveKbf, autoSupersonic]);
+  }, [motorLinkMark, autosavePaused, exportNozzlePending, nozzleFollowPending, pendingExitClears, designSnapshot, catalogueNotices, importedDocument, dirtyTick, savedMark, flownSinceSave, weather, flownForAutosave, fileMachAlt, designFile, lossySaved, currentMark, lossyFlights, autoDelayModel, aeroMode, effectiveKbf, autoSupersonic, warningAckDesignId, warningAckReservedNodeId]);
 
   const downloadAutosavedDesign = async () => {
     setAutosaveDownloadError(null);
@@ -3532,7 +3579,8 @@ export function App() {
       // over the synced set (importApply.planOrkSave says why).
       const flightsAtSnapshot = flightCount.current;
       const { savedConfigs: synced, mark, design, snapshot } = await prepareCurrentOrk();
-      if (generation === documentGeneration.current && stableJson(latestDesignSnapshot.current) === stableJson(snapshot)
+      if (generation === documentGeneration.current && stableJson({ ...latestDesignSnapshot.current, tree: withoutWarningAcks(latestDesignSnapshot.current.tree) })
+          === stableJson({ ...snapshot, tree: withoutWarningAcks(snapshot.tree) })
           && synced !== savedConfigs) setSavedConfigs(synced);
       const losses = design.notes!;
       let omittedMotor = false;
@@ -3860,6 +3908,7 @@ export function App() {
       if (autosaveConsent.current === openId) autosaveConsent.current = null;
       clearMotorLink(true, imported);
       documentGeneration.current++;
+      warningAckDocument.current = { id: crypto.randomUUID(), reservedNodeId: undefined };
       deferredFlightMarks.current.clear();
       savedOrkFlight.current = null;
       setShowWeather(false);
@@ -4803,6 +4852,8 @@ export function App() {
     () => (lastRun ? changedSinceRun(lastRun, provenanceKey) : null),
     [lastRun, provenanceKey],
   );
+  const lastRunWarningAck = lastRun?.warningAckDesignId === warningAckDesignId
+    && !lastRun.batch && !lastRun.importedSummary && changedSince?.length === 0 ? warningAck : undefined;
   const preparePrintReport = () => {
     const run = reportRun;
     // C-A6: imported references never reach installation, but still make the intended loadout incomplete.
@@ -5379,6 +5430,7 @@ export function App() {
           Reported 2026-09-01b on two single-stage .ork files that carry no motor. */}
       {showBatch && built && mounts.length > 0 && !isStaged && (
         <BatchSimulate
+          warningAckDesignId={warningAckDesignId}
           configurationForMount={(targetId, targetIds) => {
             const inactiveStagesFlown = inactiveStageNames(flightTree, activeLayer);
             return {
@@ -5749,6 +5801,7 @@ export function App() {
             info={built?.info ?? null}
             completeLoadout={completeLoadout}
             run={lastRun}
+            warningAck={lastRunWarningAck}
             motorLabel={primaryMountId && refusedMountIds.includes(primaryMountId) ? 'Motor omitted from build' : primaryLabel
               ? `${primaryLabel}${assignedCopies > 1 ? ` +${assignedCopies - 1}` : ''}`
               : null}
@@ -6057,11 +6110,11 @@ export function App() {
               // flight number, are polite (owner ruling, row 113 (a)).
               return <div id="design-notes" tabIndex={-1}>
                 {(['danger', 'caution', 'information'] as const).map(tier => {
-                  const texts = rest.filter(t => staticWarningTier(t) === tier);
+                  const texts = rest.filter(({ text }) => staticWarningTier(text) === tier);
                   return <div key={tier} className={`design-notes-${tier}`} role={tier === 'information' ? 'status' : 'alert'}>
-                    {texts.length ? <Note tier={tier} className="file-note">
-                      {texts.map((text, i) => <div key={i}><StaticWarning text={text} /></div>)}
-                    </Note> : null}
+                    <WarningNotes tier={tier} className="file-note" line="div" controls={warningAck}
+                      notes={texts.map(({ text, index }) => ({ label: formatWarningText(text, prefs.units),
+                        ack: fitOffset === undefined ? undefined : fitKeys?.[index - fitOffset], content: <StaticWarning text={text} /> }))} />
                   </div>;
                 })}
                 <div className="rail-fit-alert" role="status">
@@ -6690,7 +6743,7 @@ export function App() {
             <>
               <PanelBoundary what="This flight's report" resetKey={lastRun.id}>
                 <FlightStats run={lastRun} />
-                <SimRunDetails run={lastRun} hasSeries changedSince={changedSince} mountOrder={mountOrder}
+                <SimRunDetails warningAck={lastRunWarningAck} run={lastRun} hasSeries changedSince={changedSince} mountOrder={mountOrder}
                   windReservePending={windReserveRunId === lastRun.id}
                   impulseBand={impulseComparison?.runId === lastRun.id ? impulseComparison.band : undefined}
                   finishComparison={finishComparison?.runId === lastRun.id ? finishComparison.value : undefined} />
@@ -6723,7 +6776,8 @@ export function App() {
             <>
               <PanelBoundary what="This flight's report" resetKey={reportRun.id}>
                 <FlightStats run={reportRun} />
-                <SimRunDetails run={reportRun} changedSince={inspectedSummary ? null : changedSince} mountOrder={mountOrder}
+                <SimRunDetails warningAck={inspectedSummary ? undefined : lastRunWarningAck}
+                  run={reportRun} changedSince={inspectedSummary ? null : changedSince} mountOrder={mountOrder}
                   windReservePending={windReserveRunId === reportRun.id}
                   impulseBand={impulseComparison?.runId === reportRun.id ? impulseComparison.band : undefined}
                   finishComparison={finishComparison?.runId === reportRun.id ? finishComparison.value : undefined} />
@@ -6841,10 +6895,7 @@ export function App() {
       </div>
       <SiteBandFooter nav={mmrNav} />
       <div className="sr-only" role="alert" aria-live="assertive">
-        {!inspectedSummary && lastRun && [
-          ...(lastRun.simWarnings ?? []).map(w => formatWarning(w, prefs.units)).filter(w => w.high || w.tier !== 'information').map(w => w.label),
-          ...commentsOf(lastRun).filter(c => c.level === 'warning').map(c => c.text),
-        ].join(' ')}
+        {!inspectedSummary && lastRun && flightDangerAlert(lastRun, prefs.units, lastRunWarningAck?.acks ?? [])}
       </div>
       <NoticeBar notices={notices} />
       {bundleSource && <FlightDataBundleDialog source={bundleSource} onClose={() => setBundleSource(null)} />}

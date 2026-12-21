@@ -9,7 +9,8 @@ import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { groundWindAdvice } from '../services/flightAdvisories.js';
 import { windProfileSummary } from '../services/windProfile.js';
 import type { EngineWarning, RocketTree } from '@online-openrocket/engine';
-import { formatWarning } from '../services/simWarnings.js';
+import { flightNotes } from '../services/flightNotes.js';
+import { WarningNotes, type WarningAckControls } from './WarningNotes.js';
 import { noteField, noteText } from '../services/noteField.js';
 import { Note } from './Note.js';
 import { ThrustBalanceNotes } from './ThrustBalanceNotes.js';
@@ -47,7 +48,8 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
   onLaunch, simulating, overrideSummary, onShowOverride, recovery, unresolvedLoadout, canLaunch, launchPendingLabel, onChangeMotor, onCompare, canCompare,
   staleModel, changedSince, onGetWeather, weather, configs = [], activeConfigId = null,
    hasWorkingSettings = false, onApplyConfig, onClearConfig, thrustWarnings = [], configurationLoading = false,
-   completeLoadout = true }: LaunchOverrideProps & {
+   completeLoadout = true, warningAck }: LaunchOverrideProps & {
+  warningAck?: WarningAckControls;
   completeLoadout?: boolean;
   configurationLoading?: boolean;
   thrustWarnings?: readonly EngineWarning[];
@@ -111,6 +113,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
   weather?: WeatherSnapshot | null;
 }) {
   const { prefs } = usePrefs();
+  const flightWarnings = run ? flightNotes(run, prefs.units).warnings : [];
   const motorButton = useRef<HTMLButtonElement>(null);
   const staleWeather = weather ? staleness(launch, weather) : null;
   const separateWeather = weather ? separateWeatherReceipt(launch, weather) : null;
@@ -190,12 +193,13 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
               {' '}Press Launch to fly the current design.
             </p>
           )}</div>
-          {(run?.simWarnings ?? []).map((w, i) => {
-            const shown = formatWarning(w, prefs.units);
-            return shown.tier === 'information' ? null : <Note key={i} as="p" tier={shown.tier}>
-              <strong>{shown.label}.</strong> {shown.detail}
-            </Note>;
-          })}
+          {(['danger', 'caution'] as const).map(tier =>
+            <WarningNotes key={tier} tier={tier} controls={warningAck} notes={flightWarnings
+              .filter(w => w.tier === tier)
+              .map(w => ({
+                label: [w.label, w.detail].filter(Boolean).join(' '), ack: w.ack,
+                content: <><strong>{w.label}.</strong> {w.detail}</>,
+              }))} />)}
           <div className="fly-stats">
             {stat('Apogee', run ? fmtSi('altitude', prefs.units.altitude, run.maxAltitude) : '—',
               run ? prefs.units.altitude : undefined)}

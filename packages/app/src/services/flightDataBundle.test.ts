@@ -151,6 +151,18 @@ describe('flight-data bundle', () => {
     expect(JSON.parse(strFromU8(files['run.json']!))).not.toHaveProperty('windAngleReserve');
   });
 
+  it('keeps browser-local acknowledgement fields out of bundle exports', () => {
+    const files = unzipSync(buildFlightDataBundle({ ...input(), run: { ...run, warningAckDesignId: 'local-design-id',
+      commentAcks: [{ type: 'landing-rate', subject: [['id', 'c7']], value: 7.3 }],
+      simWarningAcks: [{ type: 'PARALLEL_FINS', subject: [['id', 'c6']], sourceNames: ['Fins'] }],
+    } }).bytes);
+    const exported = JSON.parse(strFromU8(files['run.json']!));
+    for (const key of ['warningAckDesignId', 'commentAcks', 'simWarningAcks']) {
+      expect(exported).not.toHaveProperty(key);
+    }
+    expect(strFromU8(files['design.ork']!)).not.toContain('local-design-id');
+  });
+
   it('uses the recorded run atmosphere for the series after the design conditions change', () => {
     const p0 = isaPressurePa(1000, { effectiveKbf: true });
     const p1 = isaPressurePa(1500, { effectiveKbf: true });

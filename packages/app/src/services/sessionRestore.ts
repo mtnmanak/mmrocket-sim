@@ -16,6 +16,7 @@ import type { MeasuredFigures, OrkMotorRef } from './orkFile.js';
 import { sessionUnreadable, type SessionState } from './session.js';
 import { labelCatalogue, restoreMotorLabels, restoreConfigLabels } from './motorLabels.js';
 import { checkLegacyPositions } from './legacyPositionCheck.js';
+import { highestWarningAckNodeId, pruneTreeWarningAcks, warningAcksOf } from './warningAck.js';
 import { isLoneEmptyConfig } from './emptyConfig.js';
 import { TOO_MANY_INSTANCES_ERROR_NAME } from '../tree/sanitize.js';
 import { fitsMount } from './motorDb.js';
@@ -119,7 +120,9 @@ export function designStateFromSession(
     ...Object.values(session?.flownAutoDelays ?? {}),
     ...(session?.savedConfigs ?? []).flatMap(c => [c.motors, c.unmatchedRefs, c.deployments,
       c.separations, c.ignitions, c.nozzles, c.stageActiveness, c.stageMassOverrides])];
+  const warningAckReservedNodeId = session && highestWarningAckNodeId(warningAcksOf(session.tree), session.warningAckReservedNodeId);
   reserveNodeIds([...(session?.mountId ? [session.mountId] : []),
+    ...(warningAckReservedNodeId ? [warningAckReservedNodeId] : []),
     ...maps.flatMap(m => Object.keys(m ?? {})),
     ...[session?.mountMotors, ...(session?.savedConfigs ?? []).map(c => c.motors)]
       .flatMap(m => Object.values(m ?? {}).flatMap(mm =>
@@ -142,7 +145,7 @@ export function designStateFromSession(
   }
   const before = normalizeTree(checkLegacyPositions(storedTree, session !== null, restoreNotes), restoreNotes, { units: opts.units });
   const limits = legacyStageLimits(before, session, opts.legacyMaxMotorLengthM);
-  let tree = migrateMotorLengths(before, limits);
+  let tree = pruneTreeWarningAcks(migrateMotorLengths(before, limits));
   // Released RASAero imports invented a 2 mm wall without its provenance.
   // Recover that assumption on restore; an explicitly measured wall is false.
   tree = recoverAssumedBores(tree, (session?.designFile?.format === 'cdx1' && session.designFile.via === 'opened')

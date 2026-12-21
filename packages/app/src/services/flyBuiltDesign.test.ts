@@ -28,7 +28,7 @@ import { planConfigSwitch, planImport, resolveImportMotors } from './importApply
 import { DEFAULT_CONDITIONS, flownMaxFlightTimeS, kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { loadCatalogueMotor } from './motorMatch.js';
 import { importOrk } from './orkFile.js';
-import { buildSimRun, commentsOf, formatFlightChartLabel, formatRunLabel, runStabilityState, type DesignMatchKey, type FreshSimRun } from './simReport.js';
+import { buildSimRun, commentAcksAlign, commentsOf, formatFlightChartLabel, formatRunLabel, runStabilityState, type DesignMatchKey, type FreshSimRun } from './simReport.js';
 import { flownCurveReports } from './flownCurves.js';
 import { comparable } from './simulate.testSupport.js';
 import { flyBuiltDesign, type BuiltLaunchInput } from './simulateDesign.js';
@@ -772,6 +772,8 @@ async function bothWays(state: DesignState, aero: AeroState, nozzleTerms?: Built
   if (!compareFinishes) expect(out.compareFinishes).toBeUndefined();
   expect(upgraded).toBe(refUpgraded);
   expect(comparable(out.run)).toStrictEqual(comparable(ref.run));
+  expect(commentAcksAlign(out.run)).toBe(true);
+  if (out.run.simWarningAcks) expect(out.run.simWarningAcks).toHaveLength(out.run.simWarnings!.length);
   expect(out.run.stabilityFloorCal).toBe(b.built.info.stabilityFloorCal);
   expect(ref.run.stabilityFloorCal).toBe(a.built.info.stabilityFloorCal);
   for (const run of [out.run, ref.run]) {
@@ -889,6 +891,8 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     expect(out.run.simWarnings).toContainEqual(expect.objectContaining({
       key: 'MOTOR_TOO_LONG', sources: [expect.anything(), { name: purchaseName }],
     }));
+    const fitIndex = out.run.simWarnings!.findIndex(warning => warning.key === 'MOTOR_TOO_LONG');
+    expect(out.run.simWarningAcks?.[fitIndex]).toMatchObject({ type: 'MOTOR_TOO_LONG', subject: [['id', id]] });
     expect(formatRunLabel(out.run)).toContain(`${displayName} (AeroTech)`);
     expect(formatFlightChartLabel(out.run)).toBe(`${tree.name ?? 'Rocket'} · ${displayName} (AeroTech)`);
   });
@@ -975,8 +979,9 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     const [info, caution] = reports;
     expect(commentsOf(info!).find(note => note.text.includes('Above about Mach 2'))?.level).toBe('info');
     expect(commentsOf(caution!).find(note => note.text.includes('Above about Mach 2'))?.level).toBe('caution');
-    const { comments: _info, commentLevels: _infoLevels, ...infoFields } = comparable(info!);
-    const { comments: _caution, commentLevels: _cautionLevels, ...cautionFields } = comparable(caution!);
+    const { comments: _info, commentLevels: _infoLevels, commentAcks: infoAcks, ...infoFields } = comparable(info!);
+    const { comments: _caution, commentLevels: _cautionLevels, commentAcks: cautionAcks, ...cautionFields } = comparable(caution!);
+    expect(cautionAcks).toStrictEqual(infoAcks);
     expect(cautionFields).toStrictEqual(infoFields);
     const table = runsToTable([caution!]);
     expect(table.rows[0]![table.headers.indexOf('Comments')]).toContain('Stability margin fell to 0.50 cal at Mach 2.50.');

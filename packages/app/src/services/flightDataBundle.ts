@@ -106,6 +106,9 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
   reconcileRunStability(run);
   const jsonRun = { ...run };
   delete jsonRun.windAngleReserve;
+  delete jsonRun.commentAcks;
+  delete jsonRun.simWarningAcks;
+  delete jsonRun.warningAckDesignId;
   json('run.json', clean(jsonRun));
   files['run.csv'] = strToU8(CSV_BOM + runsToCsv([run], undefined, undefined, null, { includeWeatherPlace: includeCoordinates }));
   json('launch-and-weather.json', clean(context));

@@ -19,13 +19,14 @@ import { clickable } from './clickable.js';
 import { Modal } from './Modal.js';
 import { UnitChip } from './UnitChip.js';
 import {
-  launchGuideExplanation, aeroModelLabel, commentsOf, deploymentVerdict, openingVerdict, descentVerdict, formatRunLabel, formatRunStability, formatRunWhen, formatRunWhenProse, describeRunChanges,
+  launchGuideExplanation, aeroModelLabel, deploymentVerdict, openingVerdict, descentVerdict, formatRunLabel, formatRunStability, formatRunWhen, formatRunWhenProse, describeRunChanges,
   ROLL_RATE_MEANINGFUL_RAD_S, runLabelText, runHasCaution, runHasDanger, runStoppedEarly, SAFETY,
   isStabilityCaution, runStabilityState, WIND_BLOWS_TOWARD_DEG,
   SHARED_RECOVERY_NAME, STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type DeploymentVerdict, type SimRun,
 } from '../services/simReport.js';
 import { clearRuns, deleteRun, restoreRun, runsToCsv, runsToTable, type RunReportPatch } from '../services/simStore.js';
-import { formatWarning } from '../services/simWarnings.js';
+import { flightNotes } from '../services/flightNotes.js';
+import { WarningNotes, type WarningAckControls } from './WarningNotes.js';
 import { CSV_BOM, downloadBlob, stampedName } from '../services/fileName.js';
 import { tableToXlsx, XLSX_MIME } from '../services/xlsx.js';
 import { noteText } from '../services/noteField.js';
@@ -218,11 +219,12 @@ function DeploymentTable({ deployments, alt, vel }: {
   );
 }
 
-export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impulseBand, finishComparison, windReservePending }: {
+export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impulseBand, finishComparison, windReservePending, warningAck }: {
   run: SimRun;
   impulseBand?: ImpulseBand | 'pending' | null;
   finishComparison?: FinishComparison;
   windReservePending?: boolean;
+  warningAck?: WarningAckControls;
   mountOrder?: readonly string[];
   hasSeries?: boolean;
   /**
@@ -234,6 +236,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
   changedSince?: string[] | null;
 }) {
   const { prefs } = usePrefs();
+  const flightNoteData = flightNotes(run, prefs.units);
   const [open, setOpen] = useState(false);
   const alt = prefs.units.altitude;
   const altitude = (value: number | null) => value === null ? 'Unavailable' : `${fmtAltitude(alt, value)} ${alt}`;
@@ -360,17 +363,19 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
         ].filter(Boolean).join('; ')}. Your limits are not a structural rating or proof that electronics armed.
       </p>}
       {(['danger', 'caution', 'information'] as const).map(tier => {
-        const warnings = (run.simWarnings ?? []).map(w => formatWarning(w, prefs.units)).filter(w => w.tier === tier);
-        const comments = commentsOf(run).filter(c => (c.level === 'warning' ? 'danger' : c.level === 'caution' ? 'caution' : 'information') === tier);
-        if (!warnings.length && !comments.length) return null;
-        return <Note key={tier} tier={tier} className="flight-notes">
-          {warnings.map((f, i) => <p key={`warning-${i}`} className="simdet-comments" style={{ margin: '2px 0 0' }}>
-            {f.label}{f.detail && <span> — {f.detail}</span>}<WarningCode code={f.code} />
-          </p>)}
-          {comments.map(({ text, level }, i) => <p key={`comment-${i}`}
-            className={level === 'warning' ? 'simdet-comments stability-bad' : level === 'caution' ? 'simdet-comments stability-warn' : 'simdet-comments'}
-            style={{ margin: '2px 0 0' }}>{level === 'warning' ? '⚠ ' : level === 'caution' ? '△ ' : ''}{text}</p>)}
-        </Note>;
+        const { warnings, comments } = flightNoteData;
+        return <WarningNotes key={tier} tier={tier} className="flight-notes" lineMargin controls={warningAck} notes={[
+          ...warnings.filter(w => w.tier === tier).map(w => ({
+            label: [w.label, w.detail].filter(Boolean).join(' '), ack: w.ack, className: 'simdet-comments',
+            content: <>{w.label}{w.detail && <span> — {w.detail}</span>}<WarningCode code={w.code} /></>,
+          })),
+          ...comments.filter(c => (c.level === 'warning' ? 'danger' : c.level === 'caution' ? 'caution' : 'information') === tier)
+            .map(({ text, level, ack }) => ({
+              label: text, ack,
+              className: level === 'warning' ? 'simdet-comments stability-bad' : level === 'caution' ? 'simdet-comments stability-warn' : 'simdet-comments',
+              content: <>{level === 'warning' ? '⚠ ' : level === 'caution' ? '△ ' : ''}{text}</>,
+            })),
+        ]} />;
       })}
       {(run.deployments ?? []).length > 0 && (
         <div className="motor-table-wrap" style={{ marginTop: 8 }} tabIndex={0} role="region" aria-label="Recovery deployments">

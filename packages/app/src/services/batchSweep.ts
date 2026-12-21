@@ -20,7 +20,7 @@ import { keptBatchMotorLabels, mountLoadoutText, namedBatchMounts, validBatchMou
 import { delayPolicy, policyDelayOptions } from './motorDelayPolicy.js';
 import { defaultDelay, fetchMotorSpec, requireCurveBundle, type TcMotor } from './thrustcurve.js';
 import { motorIdentity, shiftMotorMass } from './hardwareMass.js';
-import { buildSimRun, pressureThrustActive, type BatchMountRecord, type MotorMeta, type RunMountPath, type SimRun } from './simReport.js';
+import { appendRunComment, buildSimRun, pressureThrustActive, type BatchMountRecord, type MotorMeta, type RunMountPath, type SimRun } from './simReport.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import { aeroModelFor, rogersKbfFor, type AeroMode } from './flightPipeline.js';
@@ -635,8 +635,7 @@ export function notePluggedAtOptimum(run: SimRun, legs: number): void {
     + `To fly ${them} as sold, untick optimal delay per motor and use apogee or altitude electronics wherever recovery would otherwise depend on those charges.`
     + (run.batchMounts?.some(m => m.role === 'kept' && flown?.some(d => d.mountId === m.mountId))
       ? ' For a kept Auto motor, choose Plugged on its mount card before running the batch again.' : '');
-  run.comments = run.comments === '' ? note : `${run.comments} | ${note}`;
-  if (run.commentLevels) run.commentLevels = [...run.commentLevels, 'info'];
+  appendRunComment(run, note, 'info');
 }
 
 /** One row of the sweep. Its verdict is NOT stored here: the dialog grades in render, against the criteria it shows. */
@@ -1019,8 +1018,7 @@ async function runOwnedBatchSweep(
   const noteRefused = (run: SimRun) => {
     if (!refused.size) return;
     const omission = `Build-refused mounts were left off this flight: ${[...refused].map(id => noteText(designMountNames.get(id) ?? id)).join(', ')}.`;
-    run.comments = [run.comments, omission.replace(/\|/g, '/')].filter(Boolean).join(' | ');
-    if (run.commentLevels) run.commentLevels.push('info');
+    appendRunComment(run, omission.replace(/\|/g, '/'), 'info');
     run.refusedMountIds = [...refused];
   };
 
@@ -1609,8 +1607,7 @@ async function runOwnedBatchSweep(
         if (mirrors.length) {
           const storedMappings = mirrorMembers.map(member => `${arrangement(member, storedNames)} — same flight as ${arrangement(idxs, storedNames)}`);
           const note = `Skipped symmetric arrangements (identical tubes; the model has no per-motor thrust-offset torque): ${storedMappings.join('. ')}. Their computed numbers can differ slightly from rounding (by millimetres in the app’s tests). Delay and optimum delay are not shown for skipped arrangements.`.replace(/\|/g, '/');
-          run.comments = run.comments ? `${run.comments} | ${note}` : note;
-          if (run.commentLevels) run.commentLevels = [...run.commentLevels, 'info'];
+          appendRunComment(run, note, 'info');
         }
         out.push({
           key, entry: entries[0]!, label: knownPolicy ? comboLabel('label') : label, combo: true, run, exitM,

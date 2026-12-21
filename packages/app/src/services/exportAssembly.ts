@@ -1,6 +1,7 @@
 import type { ComponentNode, OrkRocket } from '@online-openrocket/engine';
 import type { LaunchConditions } from '../components/LaunchPanel.js';
 import type { FlightOverrides, FlightTree, MountMotor, SavedConfig } from '../model/design.js';
+import { withoutWarningAcks } from './warningAck.js';
 import { primaryMountOf, stagesWithNozzle } from '../tree/treeModel.js';
 import { assignedMotorsOf, physicsKeyOf, provenanceKeyOf, currentSetKeyOf, hardwareDeltaKgOf } from './designDerivation.js';
 import { resolveFlightState } from './flightState.js';
@@ -126,7 +127,8 @@ export function flightExportInput(input: ExportFlightState, hardwareCache: Expor
           measuredDryMassKg: input.measuredDryMassKg ?? null, primaryMountId: primary,
           currentSetKey: currentSetKeyOf(resolved.tree, motors) };
         // Keyed like designKey: part names, colours and comments do not change the build, so a rename must not rebuild.
-        const { components: _components, name: _name, ...treeRest } = resolved.tree as typeof resolved.tree & { name?: string };
+        const { components: _components, name: _name, legacyPositionCheck: _check, ...treeRest } =
+          withoutWarningAcks(resolved.tree as FlightTree);
         const key = stableJson({ ...buildInput, tree: { ...treeRest, physics: physicsKeyOf(resolved.tree.components) } });
         const cachedHardware = hardwareCache.get(id);
         if (cachedHardware?.key === key) return cachedHardware.delta;

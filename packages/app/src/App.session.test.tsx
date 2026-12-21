@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { OrkRocket, type ComponentNode } from '@online-openrocket/engine';
 import { probeFlight } from './services/autoDelay.testSupport.js';
 import type { DelayResolution } from './services/autoDelaySolver.js';
-import { engineTree, findNode, findParent, motorMounts } from './tree/treeModel.js';
+import { engineTree, findNode, findParent, motorMounts, removeNode, updateNode } from './tree/treeModel.js';
 import type { SessionState } from './services/session.js';
 import * as sessionService from './services/session.js';
 import { exportOrk, importOrk } from './services/orkFile.js';
@@ -31,6 +31,10 @@ import * as runStorage from './services/simStore.js';
 import { savedConfigLabel } from './model/design.js';
 import { IMPERIAL_UNITS, uiToSi } from './prefs/units.js';
 import { resolveFlightState } from './services/flightState.js';
+import { warningAcksOf, type AckKey } from './services/warningAck.js';
+import { exportCdx1 } from './services/rasaeroFile.js';
+import { exportRkt } from './services/rocksimFile.js';
+import { decodeShareFragment, encodeShareFragment } from './services/shareLink.js';
 
 it('legacy position notice stays through Save and dismissal survives autosave reload', async () => {
   const tree = { name: 'Position review', components: [{ type: 'stage', id: 's', children: [
@@ -69,6 +73,253 @@ it('legacy position notice stays through Save and dismissal survives autosave re
     expect(host.querySelector('.notice-bar')?.textContent ?? '').not.toContain('Possible pre-v0.138');
   } finally { made.mockRestore(); revoked.mockRestore(); }
 }, 30000);
+
+it('keeps a motor-fit acknowledgement per mount through Undo and reload, and opens files clean', async () => {
+  await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  const previous = storedSession()!;
+  await unmountAll();
+  const mount = motorMounts(previous.tree)[0]!;
+  const motor = previous.mountMotors![mount.id!]!;
+  const body = findParent(previous.tree, mount.id!);
+  if (!body || body === 'stage') throw new Error('Starter mount has no body tube');
+  const twin = { ...mount, id: 'second-mount', name: 'Second mount', maxMotorLength: 0.03 };
+  const tree = updateNode(previous.tree, body.id!, { children: (body.children ?? []).map(part => part.id === mount.id
+    ? { ...part, name: 'First mount', maxMotorLength: 0.03 } : part).concat(twin) });
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ ...previous, tree, savedAt: Date.now(),
+    mountMotors: { [mount.id!]: motor, [twin.id]: motor } }));
+  let host = await mountApp();
+  const fitButtons = () => [...host.querySelectorAll<HTMLButtonElement>('#design-notes button')]
+    .filter(b => b.getAttribute('aria-label')?.startsWith('Acknowledge:') && !b.closest('details:not([open])'));
+  await waitFor(() => fitButtons().length === 2, 'both motor-fit warnings');
+  expect(fitButtons()[1]!.getAttribute('aria-label')).toContain('Second mount');
+  const made = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:warning-ack');
+  const revoked = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  onTestFinished(() => { made.mockRestore(); revoked.mockRestore(); });
+  await act(async () => button(host, 'Save As / Export').click());
+  await act(async () => button(host, 'Save .ork').click());
+  await settle(50);
+  await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Renamed design');
+  await act(async () => fitButtons().find(b => b.getAttribute('aria-label')?.includes('First mount'))!.click());
+  expect(fitButtons()).toHaveLength(1);
+  expect(fitButtons()[0]!.getAttribute('aria-label')).toContain('Second mount');
+  await act(async () => button(host, 'Undo').click());
+  expect(fitButtons()).toHaveLength(1);
+  const unload = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(unload);
+  expect(unload.defaultPrevented).toBe(false);
+  await act(async () => host.querySelector<HTMLElement>('#design-notes summary')!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('#design-notes [aria-label^="Un-acknowledge:"]')!.click());
+  await act(async () => button(host, 'Redo').click());
+  expect(fitButtons()).toHaveLength(2);
+  await act(async () => fitButtons().find(b => b.getAttribute('aria-label')?.includes('First mount'))!.click());
+  await unmountAll();
+  host = await mountApp();
+  await waitFor(() => fitButtons().length === 1 && !!host.querySelector('#design-notes summary'), 'restored fold');
+  const autosavedTree = storedSession()!.tree;
+  expect(warningAcksOf(autosavedTree)[0]?.subject).toEqual([['id', mount.id]]);
+  const fileInput = { name: 'Warning acknowledgement export', tree: autosavedTree, launch: DEFAULT_CONDITIONS };
+  const ork = exportOrk(fileInput);
+  const cdxInput = { ...fileInput, launchMassKg: 0.08, launchCgM: 0.2 };
+  const cdx = exportCdx1(cdxInput);
+  const rkt = exportRkt(fileInput);
+  const link = await decodeShareFragment(await encodeShareFragment(ork));
+  for (const output of [ork, cdx, rkt, link]) expect(output).not.toMatch(/warningAcks|MOTOR_TOO_LONG/);
+  const picker = input(host, 'Open a design file');
+  Object.defineProperty(picker, 'files', { configurable: true, value: [new File([ork], 'warning-ack.ork')] });
+  await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
+  const discard = [...document.querySelectorAll('button')].find(b => b.textContent?.includes('Open without saving'));
+  if (discard) await act(async () => discard.click());
+  await waitFor(() => storedSession()?.tree.name === fileInput.name, 'opened design autosave');
+  expect(warningAcksOf(storedSession()!.tree)).toEqual([]);
+  expect(storedSession()!.warningAckDesignId).not.toBe(previous.warningAckDesignId);
+}, 30_000);
+
+it('keeps saved notes from another design visible despite matching component and launch subjects', async () => {
+  let host = await mountLandingDesign();
+  const base = await flyAndSave(host);
+  await unmountAll();
+  const session = storedSession()!;
+  const landing: AckKey = { type: 'landing-rate', subject: [['id', 'c7']], value: 7.3 };
+  const wind: AckKey = { type: 'ground-wind', subject: [['name', 'Launch']], value: 8 };
+  const comments = 'Landing under Main at 24 ft/s. | High ground wind at launch.';
+  const warningAckDesignId = session.warningAckDesignId;
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ ...session, tree: { ...session.tree, warningAcks: [landing, wind] } }));
+  const sameNotes: typeof base = { ...base, comments, simWarnings: undefined, simWarningAcks: undefined,
+    commentLevels: ['warning', 'caution'], commentAcks: [landing, wind] };
+  addRuns([
+    { ...sameNotes, id: 'local', rocket: 'Open design' },
+    { ...sameNotes, id: 'foreign', rocket: 'Foreign design', warningAckDesignId: 'design-a' },
+    { ...sameNotes, id: 'legacy', rocket: 'Legacy design', warningAckDesignId: undefined },
+    // Another tab restored the same document and flew a different canopy at c7.
+    { ...sameNotes, id: 'other-tab', rocket: 'Other tab', designKey: 'other-tab-design-key' },
+    { ...sameNotes, id: 'batch', rocket: 'Batch run', batch: true },
+    { ...sameNotes, id: 'imported', rocket: 'Imported summary', importedSummary: true },
+  ]);
+  host = await mountApp();
+  await act(async () => button(host, 'Results').click());
+  await openSavedRuns(host);
+  const open = async (name: string) => {
+    const row = [...host.querySelectorAll<HTMLTableRowElement>('tr.motor-row')]
+      .find(row => row.querySelector(`[aria-label^="Delete run ${name}"]`))!;
+    await act(async () => row.click());
+  };
+  const alert = () => host.querySelector('.sr-only[aria-live="assertive"][role="alert"]')?.textContent;
+  const notes = () => [...host.querySelectorAll('.flight-notes')].map(note => note.textContent).join(' ');
+  const designAction = async (action: string) => {
+    await act(async () => button(host, 'Design').click());
+    await act(async () => button(host, action).click());
+    if (action === 'New' && host.textContent?.includes('Start a new design?')) {
+      await act(async () => button(host, 'Discard').click());
+    }
+    window.dispatchEvent(new Event('pagehide'));
+    await act(async () => button(host, 'Results').click());
+    await openSavedRuns(host);
+  };
+  await open('Open design');
+  expect(host.querySelectorAll('.flight-notes summary'), host.querySelector('.simdet-when')?.textContent ?? '').toHaveLength(2);
+  expect(alert()).toBe('1 acknowledged');
+  for (const name of ['Foreign design', 'Legacy design', 'Other tab', 'Batch run', 'Imported summary']) {
+    await open(name);
+    expect(notes()).toContain('Landing under Main at 24 ft/s.');
+    expect(notes()).toContain('High ground wind at launch.');
+    expect(host.querySelectorAll('.flight-notes summary, .flight-notes button[data-ack-index]')).toHaveLength(0);
+    expect(alert()).toBe(name === 'Imported summary' ? '' : 'Landing under Main at 24 ft/s.');
+  }
+  await designAction('New');
+  const newId = storedSession()?.warningAckDesignId;
+  expect(newId).toEqual(expect.any(String));
+  expect(newId).not.toBe(warningAckDesignId);
+  await open('Open design');
+  expect(host.querySelectorAll('.flight-notes summary, .flight-notes button[data-ack-index]')).toHaveLength(0);
+  await designAction('Undo');
+  expect(storedSession()?.warningAckDesignId).toBe(warningAckDesignId);
+  expect(warningAcksOf(storedSession()!.tree)).toEqual([landing, wind]);
+  await open('Open design');
+  expect(host.querySelector('.simdet-when')?.textContent).toContain('the motor changed');
+  expect(host.querySelectorAll('.flight-notes summary, .flight-notes button[data-ack-index]')).toHaveLength(0);
+  await designAction('Redo');
+  expect(storedSession()?.warningAckDesignId).toBe(newId);
+  await open('Open design');
+  expect(host.querySelectorAll('.flight-notes summary, .flight-notes button[data-ack-index]')).toHaveLength(0);
+}, 30_000);
+
+async function mountLandingDesign() {
+  await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  await unmountAll();
+  const session = storedSession()!;
+  const chute = session.tree.components[0]!.children!.flatMap(node => [node, ...(node.children ?? [])])
+    .find(node => node.type === 'parachute')!;
+  const tree = updateNode(session.tree, chute.id!, { id: 'c7', name: 'Canopy A', diameter: 0.13 });
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ ...session, tree }));
+  return mountApp();
+}
+
+async function flyAndSave(host: HTMLElement) {
+  const count = loadRuns().length;
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Launch')!.click());
+  await waitFor(() => loadRuns().length === count + 1, 'saved flight');
+  return loadRuns()[0]!;
+}
+
+const flightAckButtons = '.flight-notes button[data-ack-index]';
+const flightFolds = '.flight-notes summary';
+const landingAckButton = (host: HTMLElement, name: string) => host.querySelector<HTMLButtonElement>(
+  `${flightAckButtons}[aria-label^="Acknowledge: Landing under ${name}"]`,
+);
+
+async function selectComponent(host: HTMLElement, name: string) {
+  const label = [...host.querySelectorAll<HTMLElement>('.tree-label')].find(label => label.textContent === name)!;
+  await act(async () => label.closest<HTMLElement>('[role="treeitem"]')!.click());
+}
+
+async function scaleSelectedCanopy(host: HTMLElement, scale: number) {
+  const field = host.querySelector<HTMLInputElement>('input[id$="-diameter"]')!;
+  await act(async () => field.focus());
+  await type(field, String(Number(field.value) * scale));
+  await act(async () => field.blur());
+}
+
+it('keeps the deleted canopy’s saved note in full after reload and addition of a replacement', async () => {
+  let host = await mountLandingDesign();
+  const original = await flyAndSave(host);
+  expect(original.commentAcks ?? [], JSON.stringify({ comments: original.comments, deployments: original.deployments,
+    landingRate: original.landingRate, warnings: original.simWarnings })).toContainEqual(
+    expect.objectContaining({ type: 'landing-rate', subject: [['id', 'c7']] }),
+  );
+  expect(landingAckButton(host, 'Canopy A')).toBeTruthy();
+  await act(async () => button(host, 'Design').click());
+  await selectComponent(host, 'Canopy A');
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Delete Canopy A"]')!.click());
+  await unmountAll();
+  const deleted = storedSession()!;
+  expect(findNode(deleted.tree, 'c7')).toBeNull();
+  expect(warningAcksOf(deleted.tree)).toEqual([]);
+  host = await mountApp();
+  const body = deleted.tree.components[0]!.children!.find(node => node.type === 'bodytube')!;
+  await selectComponent(host, body.name!);
+  await act(async () => button(host, `Add to ${body.name}`).click());
+  await act(async () => button(host.querySelector<HTMLElement>('.add-menu')!, 'Parachute').click());
+  await type(input(host, 'Component name'), 'Canopy B');
+  await scaleSelectedCanopy(host, 0.46);
+  await unmountAll();
+  const replaced = storedSession()!;
+  const canopy = findNode(replaced.tree, body.id!)!.children!.find(node => node.name === 'Canopy B')!;
+  // A real page reload resets the allocator, whereas remounting App here does not.
+  const treeWithReusedId = updateNode(replaced.tree, canopy.id!, { id: 'c7' });
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ ...replaced, tree: treeWithReusedId }));
+  host = await mountApp();
+  await act(async () => button(host, 'Results').click());
+  await openSavedRuns(host);
+  await act(async () => host.querySelector<HTMLElement>('tr.motor-row')!.click());
+  expect(host.querySelector('.flight-notes.message-danger')?.textContent).toContain('Landing under Canopy A');
+  expect(host.querySelectorAll(`${flightAckButtons}, ${flightFolds}`)).toHaveLength(0);
+  const replacement = await flyAndSave(host);
+  const landingA = original.commentAcks?.find(key => key?.type === 'landing-rate');
+  const landingB = replacement.commentAcks?.find(key => key?.type === 'landing-rate');
+  expect(landingB?.subject).toEqual(landingA?.subject);
+  expect(landingB?.value).toBeLessThan(landingA!.value!);
+  expect(landingAckButton(host, 'Canopy B')).toBeTruthy();
+  expect(host.querySelectorAll(flightFolds)).toHaveLength(0);
+}, 30_000);
+
+it('shows an acknowledged landing note in full after a design edit and folds it after flying again', async () => {
+  const host = await mountLandingDesign();
+  await flyAndSave(host);
+  await act(async () => landingAckButton(host, 'Canopy A')!.click());
+  expect(host.querySelector(flightFolds)?.textContent).toContain('1 acknowledged');
+  await act(async () => button(host, 'Design').click());
+  await selectComponent(host, 'Canopy A');
+  await scaleSelectedCanopy(host, 1.1);
+  await act(async () => button(host, 'Results').click());
+  await openSavedRuns(host);
+  await act(async () => host.querySelector<HTMLElement>('tr.motor-row')!.click());
+  expect(host.querySelector('.flight-notes.message-danger')?.textContent).toContain('Landing under Canopy A');
+  expect(host.querySelectorAll(`${flightAckButtons}, ${flightFolds}`)).toHaveLength(0);
+  expect(host.querySelector('.sr-only[aria-live="assertive"][role="alert"]')?.textContent).toContain('Landing under Canopy A');
+  await flyAndSave(host);
+  expect(host.querySelector(flightFolds)?.textContent).toContain('1 acknowledged');
+  await act(async () => host.querySelector<HTMLElement>(flightFolds)!.click());
+  const unack = host.querySelector<HTMLButtonElement>(`${flightAckButtons}[aria-label^="Un-acknowledge: Landing under Canopy A"]`)!;
+  await act(async () => unack.click());
+  expect(landingAckButton(host, 'Canopy A')).toBeTruthy();
+}, 30_000);
+
+it('resaves the reservation for a deleted acknowledged part and keeps it on a second reload', async () => {
+  await mountLandingDesign();
+  await unmountAll();
+  const session = storedSession()!;
+  const key: AckKey = { type: 'landing-rate', subject: [['id', 'c7']], value: 7.3 };
+  const tree = { ...removeNode(session.tree, 'c7'), warningAcks: [key] };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ ...session, tree, warningAckReservedNodeId: undefined }));
+  for (let reload = 0; reload < 2; reload++) {
+    await mountApp();
+    await unmountAll();
+    expect(warningAcksOf(storedSession()!.tree)).toEqual([]);
+  }
+  expect(storedSession()!.warningAckReservedNodeId).toBe('c7');
+}, 30_000);
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -423,6 +674,9 @@ it('N007 App Launch freezes personal limits in the selected imperial units', asy
   });
   await waitFor(() => loadRuns().length === 1, 'saved flight');
   expect(loadRuns()[0]!.comments).toContain('10 ft/s (3 m/s)');
+  const designId = storedSession()?.warningAckDesignId;
+  expect(designId).toEqual(expect.any(String));
+  expect(loadRuns()[0]!.warningAckDesignId).toBe(designId);
 }, 30_000);
 
 it.each([
