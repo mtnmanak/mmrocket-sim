@@ -5,7 +5,7 @@ import { normalizePrinter } from './printers.js';
 import { normalizeDragAnalysis } from './dragAnalysis.js';
 import { normalizeFlightPlots } from './flightPlots.js';
 import { normalizeFlightAdvisories } from './flightAdvisories.js';
-import { DEFAULT_PREFS, type Preferences } from './preferences.js';
+import { DEFAULT_PREFS, normalizeNotePreferences, type Preferences } from './preferences.js';
 import type { AeroChoice } from './aeroChoice.js';
 import { normalizeRunColumns } from '../services/runSummaryColumns.js';
 import { normalizeExportLayouts } from '../services/flightExportLayouts.js';
@@ -17,7 +17,7 @@ import { MAX_DIMENSION_M } from '../tree/schema.js';
 // Re-exported, never copied: aeroChoice.test.ts checks every binding is the
 // module's own.
 export type { Preferences } from './preferences.js';
-export { DEFAULT_PREFS } from './preferences.js';
+export { DEFAULT_PREFS, normalizeNotePreferences } from './preferences.js';
 export type { AeroChoice } from './aeroChoice.js';
 export { AERO_NAME, aeroChoiceOf, aeroOptionLabel, effectiveAero, prefsForAeroChoice } from './aeroChoice.js';
 
@@ -101,6 +101,7 @@ function load(lastUnits = DEFAULT_PREFS.units, event?: StorageEvent): Preference
     return {
       ...DEFAULT_PREFS,
       ...parsed,
+      ...normalizeNotePreferences(parsed),
       units: knownUnits(parsed.units, lastUnits),
     };
   } catch {
@@ -184,15 +185,16 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
     // After a refused write, memory holds this tab's most recent preferences.
     // Apply the action once, including when the browser refuses this write too.
     const latest = current.current.saveFailing ? current.current.prefs : stored ?? current.current.prefs;
-    const next = edit(latest);
-    if (typeof next === 'string') return next;
-    if (next === latest) {
-      if (next !== current.current.prefs) {
-        current.current = { ...current.current, prefs: next };
+    const edited = edit(latest);
+    if (typeof edited === 'string') return edited;
+    if (edited === latest) {
+      if (edited !== current.current.prefs) {
+        current.current = { ...current.current, prefs: edited };
         setState(current.current);
       }
       return undefined;
     }
+    const next = { ...edited, ...normalizeNotePreferences(edited) };
     let ok = false;
     if (stored) {
       try {

@@ -1,3 +1,4 @@
+import type { NoteType } from '../services/noteTypes.js';
 import { noteField } from '../services/noteField.js';
 import { fmtSi, INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
@@ -379,6 +380,7 @@ export function railInterferenceWarnings(tree: RocketTree, units: UnitSelection 
  * burying a mechanical fit problem among aerodynamic footnotes.
  */
 export interface RailFinding {
+  type: NoteType;
   text: string;
   /** The parts the sentence names, button first; ids as in the tree. */
   parts: { id: string; name: string }[];
@@ -409,7 +411,7 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
   const addFinding = (finding: RailFinding) => {
     let entry = byText.get(finding.text);
     if (!entry) {
-      entry = { finding: { text: finding.text, parts: [] }, ids: new Set() };
+      entry = { finding: { ...finding, parts: [] }, ids: new Set() };
       byText.set(finding.text, entry);
       out.push(entry.finding);
     }
@@ -512,7 +514,7 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
         if (f.reach < b.radius - RADIAL_TOLERANCE_M) continue;
         const g = angleGap(b.angle, f.angle);
         if (g <= IN_LINE_TOLERANCE && budget.report(b.name, f.owner)) {
-          addFinding({ text: `“${noteField(b.name)}” at ${deg(b.angle)} is in line with a fin of “${noteField(f.owner)}” (${deg(g)} apart) — the rail runs down that line, so the fin fouls it. Move one of them.`,
+          addFinding({ type: 'rail-fin-inline', text: `“${noteField(b.name)}” at ${deg(b.angle)} is in line with a fin of “${noteField(f.owner)}” (${deg(g)} apart) — the rail runs down that line, so the fin fouls it. Move one of them.`,
             parts: [{ id: b.id, name: b.name }, { id: f.id, name: f.owner }] });
         }
       }
@@ -531,7 +533,7 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
           const text = inline
             ? `“${noteField(b.name)}” at ${deg(b.angle)} is in line with “${noteField(o.name)}” (${deg(g)} apart) — both sit on the rail's line.`
             : `“${noteField(o.name)}” extends across the rail line of “${noteField(b.name)}” (${deg(g)} apart) — the part can foul the rail during launch.`;
-          addFinding({ text,
+          addFinding({ type: inline ? 'rail-part-inline' : 'rail-part-crossing', text,
             parts: [{ id: b.id, name: b.name }, { id: o.id, name: o.name }] });
         }
       }
@@ -542,7 +544,7 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
       if (odd) {
         if (!budget.compare()) return;
         if (!budget.report(frame.buttons[0]!.name, odd.name)) return;
-        addFinding({ text: `Rail buttons on this airframe are at different angles (${deg(first)} and ${deg(odd.angle)}) — one rail is a straight line, so they cannot both engage it.`,
+        addFinding({ type: 'rail-buttons-misaligned', text: `Rail buttons on this airframe are at different angles (${deg(first)} and ${deg(odd.angle)}) — one rail is a straight line, so they cannot both engage it.`,
           parts: [{ id: frame.buttons[0]!.id, name: frame.buttons[0]!.name }, { id: odd.id, name: odd.name }] });
       }
     }
@@ -557,7 +559,7 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
   checkFrame(tree.components);
 
   // Two buttons at the same angle raise the same sentence twice; say it once.
-  if (budget.limited) out.push({ text: '[Warning.RAIL_CHECK_INCOMPLETE] Not all rail clearances were checked; a part may still foul the rail and prevent a clean launch. Check every rail button and fin for clearance before flying.', parts: [] });
+  if (budget.limited) out.push({ type: 'RAIL_CHECK_INCOMPLETE', text: '[Warning.RAIL_CHECK_INCOMPLETE] Not all rail clearances were checked; a part may still foul the rail and prevent a clean launch. Check every rail button and fin for clearance before flying.', parts: [] });
   return out;
 }
 
@@ -662,9 +664,13 @@ function wakeWindow(width: number, mountRadius: number): number {
  * sentence is worded that way.
  */
 export function wakeShadowWarnings(tree: RocketTree, units: UnitSelection = INITIAL_UNITS): string[] {
+  return wakeShadowFindings(tree, units).map(finding => finding.text);
+}
+
+export function wakeShadowFindings(tree: RocketTree, units: UnitSelection = INITIAL_UNITS): { type: NoteType; text: string }[] {
   const deg = (rad: number) => angle(rad, units);
   tree = resolveTransitionRadii(tree);
-  const out: string[] = [];
+  const out: { type: NoteType; text: string }[] = [];
   const seen = new Set<string>();
   const budget = warningBudget(() => out.length, 1024);
   // Stations in the rocket frame, WHOLE STACK — the same frame the rail check
@@ -757,7 +763,7 @@ export function wakeShadowWarnings(tree: RocketTree, units: UnitSelection = INIT
           + 'models it and no measurement sizes it. Clocking it between the fins removes the '
           + 'question.'
         );
-        if (!seen.has(text)) { seen.add(text); out.push(text); }
+        if (!seen.has(text)) { seen.add(text); out.push({ type: 'shroud-wake', text }); }
       }
     }
 
@@ -767,6 +773,6 @@ export function wakeShadowWarnings(tree: RocketTree, units: UnitSelection = INIT
   checkFrame(tree.components);
 
   // Two identical bumps (a pair of cable tunnels, say) raise one sentence.
-  if (budget.limited) out.push('[Warning.WAKE_CHECK_INCOMPLETE] Not all shroud wakes were checked; a fin may still be in a shroud wake. Check shroud and fin positions before flying.');
+  if (budget.limited) out.push({ type: 'WAKE_CHECK_INCOMPLETE', text: '[Warning.WAKE_CHECK_INCOMPLETE] Not all shroud wakes were checked; a fin may still be in a shroud wake. Check shroud and fin positions before flying.' });
   return out;
 }

@@ -1,3 +1,4 @@
+import type { NoteType } from './noteTypes.js';
 import { noteField } from './noteField.js';
 import type { ComponentNode, FlightEvent, FlightResult, FlightSeries, RocketTree } from '@online-openrocket/engine';
 import { boosterBranches } from '@online-openrocket/engine';
@@ -157,7 +158,7 @@ export function pluggedMotorPickAdvice(tree: RocketTree, id: string, motors: rea
 
 export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly ChargeMotor[],
   result: FlightResult, delayResolution?: DelayResolution, names?: Record<string, string>,
-): { cause: string | null; consequences: string[]; recoveryIds: string[] } | null {
+): { cause: string | null; consequences: { type: NoteType; text: string }[]; recoveryIds: string[] } | null {
   const flownDelays = new Map(delayResolution?.mounts.map(m => [m.mountId, m.flownDelay]));
   const plugged = new Set(motors.filter(([id, motor]) =>
     flownDelays.has(id) ? flownDelays.get(id) === 'plugged' : !motor.meta.autoDelay && motor.spec.ejectionDelay === Infinity,
@@ -243,8 +244,8 @@ export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly Cha
   return {
     cause: attributed.length ? `Plugged motors produced no ejection charge for ${attributed.map(target => `“${target.name}”`).join(', ')}.` : null,
     consequences: affected.map(target => target.kind === 'recovery'
-      ? `“${target.name}” did not deploy. The rocket can descend too fast.`
-      : `The motor in “${target.name}” did not ignite. The rocket carried that motor unburned.`),
+      ? { type: 'plugged-recovery-consequence', text: `“${target.name}” did not deploy. The rocket can descend too fast.` }
+      : { type: 'plugged-ignition-consequence', text: `The motor in “${target.name}” did not ignite. The rocket carried that motor unburned.` }),
     // The devices reported as not deployed: the report's generic "did not open in flight" caution skips them,
     // so one missed device is not reported twice (v0.227 corpus check: 38-54 2-stage.ork, goblin-256.ork).
     recoveryIds: affected.flatMap(target => target.kind === 'recovery' ? [target.id] : []),
@@ -272,10 +273,10 @@ export function peakAirspeed(series: Pick<FlightSeries, 'time' | 'mach'> & Recor
 /** N007/N010: compare recorded evidence; limits never reach simulation options.
  * Reaching an arming height does not establish that hardware actually armed. */
 export function flightLimitAdvice(result: FlightResult, rawLimits: FlightAdvisories | undefined,
-  configuration: string, tree?: RocketTree, units: UnitSelection = INITIAL_UNITS): { text: string; level: 'info' | 'caution' }[] {
+  configuration: string, tree?: RocketTree, units: UnitSelection = INITIAL_UNITS): { type: NoteType; text: string; level: 'info' | 'caution' }[] {
   const limits = normalizeFlightAdvisories(rawLimits, { recorded: true });
   if (!limits) return [];
-  const notes: { text: string; level: 'info' | 'caution' }[] = [];
+  const notes: { type: NoteType; text: string; level: 'info' | 'caution' }[] = [];
   const quantity = (kind: 'velocity' | 'altitude', si: number, digits = 3, parenthesized = false): string => {
     return noticeQuantity(kind, si, units, { digits: 3, otherDigits: digits, parenthesized, grouped: true });
   };
@@ -305,42 +306,42 @@ export function flightLimitAdvice(result: FlightResult, rawLimits: FlightAdvisor
       if (peak.value !== null && peak.value > limits.maxAirspeedMs && !noticeEqual(peak.value, limits.maxAirspeedMs)) {
         const pair = comparison('velocity', peak.value, limits.maxAirspeedMs);
         const measurement = pair.indistinguishable ? 'is just above' : `${pair.actual} exceeded`;
-        notes.push({ text: `${context}: recorded airspeed ${measurement} your maximum of ${pair.limit}. This is your limit, not a structural rating.`, level: 'caution' });
+        notes.push({ type: 'airspeed-limit-exceeded', text: `${context}: recorded airspeed ${measurement} your maximum of ${pair.limit}. This is your limit, not a structural rating.`, level: 'caution' });
       } else if (!peak.complete) {
-        notes.push({ text: `${context}: the app cannot check your airspeed limit of ${quantity('velocity', limits.maxAirspeedMs)} because airspeed telemetry is incomplete. Ground speed is not a substitute.`, level: 'info' });
+        notes.push({ type: 'airspeed-limit-unavailable', text: `${context}: the app cannot check your airspeed limit of ${quantity('velocity', limits.maxAirspeedMs)} because airspeed telemetry is incomplete. Ground speed is not a substitute.`, level: 'info' });
       }
     }
     if (limits.maxMach !== undefined) {
       if (typeof flight.mach === 'number' && Number.isFinite(flight.mach) && flight.mach > limits.maxMach) {
         const recorded = flight.mach.toFixed(3);
         const measurement = Number(recorded) <= limits.maxMach ? 'is just above' : `${recorded} exceeded`;
-        notes.push({ text: `${context}: maximum Mach ${measurement} your maximum of Mach ${limits.maxMach}. This is your limit, not a structural rating.`, level: 'caution' });
+        notes.push({ type: 'mach-limit-exceeded', text: `${context}: maximum Mach ${measurement} your maximum of Mach ${limits.maxMach}. This is your limit, not a structural rating.`, level: 'caution' });
       } else if (!Number.isFinite(flight.mach)) {
-        notes.push({ text: `${context}: the app cannot check your Mach limit because the maximum Mach is unavailable.`, level: 'info' });
+        notes.push({ type: 'mach-limit-unavailable', text: `${context}: the app cannot check your Mach limit because the maximum Mach is unavailable.`, level: 'info' });
       }
     }
     if (limits.armingAltitudeM === undefined) continue;
     const height = limits.armingAltitudeM;
     const band = limits.armingCautionBandM ?? 0;
-    const check = (label: string, altitude: number | null, unavailable = 'AGL altitude is unavailable'): void => {
+    const check = (kind: 'apogee' | 'deployment', label: string, altitude: number | null, unavailable = 'AGL altitude is unavailable'): void => {
       if (altitude === null || !Number.isFinite(altitude)) {
-        notes.push({ text: `${context}: the app cannot check ${label} against your electronics arming altitude; ${unavailable}.`, level: 'info' });
+        notes.push({ type: `arming-${kind}-unavailable`, text: `${context}: the app cannot check ${label} against your electronics arming altitude; ${unavailable}.`, level: 'info' });
       } else if (altitude <= height + band || noticeEqual(altitude, height + band)) {
         const below = altitude < height && !noticeEqual(altitude, height);
         const pair = noticeEqual(altitude, height) ? null : comparison('altitude', altitude, height);
         const measurement = !pair ? 'is at your arming altitude, within your arming caution band' : pair.indistinguishable ? `is just ${below ? 'below' : 'above'} your arming altitude`
           : `at ${pair?.actual ?? quantity('altitude', altitude)} AGL is ${below ? 'below your arming altitude' : 'within your arming caution band'}`;
-        notes.push({ text: `${context}: ${label} ${measurement} (arming ${quantity('altitude', height, pair?.digits ?? 3, true)} AGL, band ${quantity('altitude', band, 3, true)}). `
+        notes.push({ type: `arming-${kind}-low`, text: `${context}: ${label} ${measurement} (arming ${quantity('altitude', height, pair?.digits ?? 3, true)} AGL, band ${quantity('altitude', band, 3, true)}). `
           + 'If recovery depends on these electronics, they may not be armed when needed and recovery may fail. This comparison does not prove the electronics armed.', level: 'caution' });
       }
     };
     const aborted = flight.events.some(e => e.type === 'SIM_ABORT');
     // N010: an incomplete flight cannot establish its final maximum, even
     // when finite AGL samples and an apogee event were recorded before abort.
-    if (aborted) check('Apogee', null, 'the simulation aborted, so the final flight maximum is not established');
+    if (aborted) check('apogee', 'Apogee', null, 'the simulation aborted, so the final flight maximum is not established');
     else if (!flight.events.some(e => e.type === 'APOGEE')) {
-      check('Apogee', null, 'no apogee event was recorded, so the flight maximum is not established');
-    } else check('Apogee', flight.apogee);
+      check('apogee', 'Apogee', null, 'no apogee event was recorded, so the flight maximum is not established');
+    } else check('apogee', 'Apogee', flight.apogee);
     const groundTime = flight.events.find(e => e.type === 'GROUND_HIT')?.time;
     for (const event of flight.events.filter(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT'
       && (groundTime === undefined || e.time < groundTime))) {
@@ -361,7 +362,7 @@ export function flightLimitAdvice(result: FlightResult, rawLimits: FlightAdvisor
           }
         }
       }
-      check(`${noteField(nameOr(matches[0]!, 'Recovery device'))} deployment`, altitude);
+      check('deployment', `${noteField(nameOr(matches[0]!, 'Recovery device'))} deployment`, altitude);
     }
   }
   return notes;

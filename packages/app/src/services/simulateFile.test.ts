@@ -1,3 +1,4 @@
+import { flightNotes } from './flightNotes.js';
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
@@ -640,3 +641,34 @@ it('J23N r5 replacement uses live exit while Save and headless retain the archiv
   expect(headless.result.summary).toEqual(retained.result.summary);
   expect(headless.plan.snapshot.tree.components[0]!.nozzleExitDiameter).toBeUndefined();
 }, 30000);
+
+it('types the hard booster recovery and plugged-charge consequences on kernel flights', async () => {
+  const staged = await simulateFile(bytes('Complex.Two-Stage.CDX1'), 'Complex.Two-Stage.CDX1');
+  const [upper, booster] = staged.state.tree.components;
+  const upperMount = motorMounts({ components: [upper!] })[0]!.id!;
+  const boosterMount = motorMounts({ components: [booster!] })[0]!.id!;
+  const notes = (out: Awaited<ReturnType<typeof simulateDesign>>) => flightNotes(out.run, INITIAL_UNITS).comments;
+  expect(notes(staged)).toContainEqual(expect.objectContaining({ type: 'booster-no-recovery', tier: 'danger' }));
+
+  const refly = (deployment: 'never' | 'ejection') => {
+    const tube = booster!.children!.find(part => part.type === 'bodytube')!;
+    const fitted = booster!.children!.map(part => part !== tube ? part : { ...part, children: [
+      ...part.children ?? [],
+      { type: 'parachute' as const, id: 'note-test-chute', name: 'Booster chute', diameter: 0.25, cd: 0.8, deployEvent: deployment },
+    ] });
+    const tree = { ...staged.state.tree, components: [upper!, { ...booster!, children: fitted }] };
+    const bottom = staged.state.mountMotors[boosterMount]!;
+    return simulateDesign({
+      ...staged.state, tree, activeConfigId: null, savedConfigs: [],
+      detachedOverrides: deployment === 'never' ? {} : { ignitions: { [upperMount]: { event: 'ejectioncharge', delay: 0 } } },
+      mountMotors: deployment === 'never' ? staged.state.mountMotors : {
+        ...staged.state.mountMotors,
+        [boosterMount]: { ...bottom, meta: { ...bottom.meta, autoDelay: false }, spec: { ...bottom.spec, ejectionDelay: Infinity } },
+      },
+    }, { aero: { aeroMode: 'classic', effectiveKbf: true, autoSupersonic: false } });
+  };
+  expect(notes(await refly('never'))).toContainEqual(expect.objectContaining({ type: 'booster-recovery-never-opened', tier: 'danger' }));
+  const plugged = notes(await refly('ejection'));
+  expect(plugged).toContainEqual(expect.objectContaining({ type: 'plugged-recovery-consequence', tier: 'danger' }));
+  expect(plugged).toContainEqual(expect.objectContaining({ type: 'plugged-ignition-consequence', tier: 'danger' }));
+}, 60_000);

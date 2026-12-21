@@ -1622,3 +1622,23 @@ describe('stored runs: a flight the time limit cut off (audit S6-1)', () => {
     expect(runsToCsv(loaded)).toBe(runsToCsv(JSON.parse(raw) as SimRun[]));
   });
 });
+
+it.each([
+  { name: 'aligned', types: ['ground-wind', 'opening-speed'], expected: ['ground-wind', 'opening-speed'] },
+  { name: 'short', types: ['ground-wind'], expected: undefined },
+  { name: 'long', types: ['ground-wind', 'opening-speed', null], expected: undefined },
+  { name: 'not an array', types: 'ground-wind', expected: undefined },
+  { name: 'unknown ID', types: ['future', 'opening-speed'], expected: [null, 'opening-speed'] },
+])('normalizes run comment types on load, merge and save ($name)', ({ types, expected }) => {
+  const run = mkRun('types', { comments: 'Wind | Opening', commentLevels: ['caution', 'warning'],
+    commentTypes: types as SimRun['commentTypes'] });
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([run]));
+  expect(loadRuns()[0]?.commentTypes).toEqual(expected);
+  const [merged] = appendImportedRuns([], [{ ...run, commentTypes: ['delay-offset', 'delay-offset'],
+    simWarnings: [{ key: 'HighSpeedDeployment', message: 'Opened fast' }] }]);
+  expect(merged?.simWarnings?.map(warning => warning.key)).toContain('HighSpeedDeployment');
+  expect(merged?.commentTypes).toEqual(expected);
+  clearRuns();
+  expect(addRuns([run])[0]?.commentTypes).toEqual(expected);
+  expect(JSON.parse(localStorage.getItem('online-openrocket.sim-runs.v1')!)[0].commentTypes).toEqual(expected);
+});

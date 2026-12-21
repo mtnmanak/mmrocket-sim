@@ -7,7 +7,7 @@ import { restoredWarnings, storedWarnings } from './storedWarnings.js';
 import { csvCell } from './csvUtil.js';
 import { BAROMETRIC_ALTITUDE_LABEL } from './barometricAltitude.js';
 import { validFlownCurveReport } from './flownCurves.js';
-import { commentAcksAlign, deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, incompleteFlightWarning, reconcileRunStability, runSafetyLimitsText, runStabilityState, runStoppedEarly, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
+import { commentAcksAlign, deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, incompleteFlightWarning, normalizeRunCommentTypes, reconcileRunStability, runSafetyLimitsText, runStabilityState, runStoppedEarly, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
 import { flownMaxFlightTimeS, MAX_FLIGHT_TIME_S_RANGE } from './launchConditions.js';
 import { isAeroModel } from './aeroProvenance.js';
 import { batchRodExitSpeedLabel, railNeeded, railNeededResultCell, railNeededHeader } from './railNeeded.js';
@@ -216,6 +216,7 @@ export function loadRuns(): SimRun[] {
         delete r.commentLevels;
         delete r.commentChecks;
       }
+      normalizeRunCommentTypes(r);
       if (!commentAcksAlign(r)) delete r.commentAcks;
       if (r.timeStepS !== undefined && (!Number.isFinite(r.timeStepS) || !(r.timeStepS > 0))) delete r.timeStepS;
       if (r.maxFlightTimeS !== undefined && (!Number.isFinite(r.maxFlightTimeS)
@@ -466,7 +467,10 @@ function persist(runs: SimRun[], fresh = 0, undoPair?: ReadonlySet<string>): Sim
     ? runs.filter((run) => undoPair.has(run.id) || slots-- > 0)
     : runs.slice(0, MAX_RUNS)).map(run => {
     const simWarnings = restoredWarnings(run.simWarnings);
-    return simWarnings === run.simWarnings ? run : { ...run, simWarnings, simWarningAcks: undefined };
+    if (simWarnings === run.simWarnings && run.commentTypes === undefined) return run;
+    const stored = simWarnings === run.simWarnings ? { ...run } : { ...run, simWarnings, simWarningAcks: undefined };
+    normalizeRunCommentTypes(stored);
+    return stored;
   });
   lastEvicted = 0;
   lastUnsaved = 0;

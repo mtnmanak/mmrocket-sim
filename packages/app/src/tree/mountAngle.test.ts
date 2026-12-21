@@ -356,12 +356,13 @@ describe('rail interference', () => {
   it('names the parts each finding is about, by id, so Design can select them (D7 §5, R08)', () => {
     const f = railInterferenceFindings(tree([FINS3, { type: 'railbutton', id: 'r1', name: 'Button', angleOffset: 0 }]));
     expect(f).toHaveLength(1);
+    expect(f[0]!.type).toBe('rail-fin-inline');
     expect(f[0]!.parts.map((p) => p.id)).toEqual(['r1', FINS3.id]);
     expect(f[0]!.parts[0]!.name).toBe('Button');
     const two = railInterferenceFindings(tree([
       { type: 'railbutton', id: 'r1', angleOffset: D(180) }, { type: 'railbutton', id: 'r2', angleOffset: D(90) },
     ]));
-    expect(two.find((x) => x.text.includes('different angles'))!.parts.map((p) => p.id)).toEqual(['r1', 'r2']);
+    expect(two.find((x) => x.type === 'rail-buttons-misaligned')?.parts.map((p) => p.id)).toEqual(['r1', 'r2']);
     // The sentence list is exactly the findings' texts.
     expect(railInterferenceWarnings(tree([FINS3, { type: 'railbutton', id: 'r1', name: 'Button', angleOffset: 0 }])))
       .toEqual(f.map((x) => x.text));

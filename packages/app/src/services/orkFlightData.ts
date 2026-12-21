@@ -198,6 +198,7 @@ savedConfigs: readonly SavedConfig[] = []): SummaryImportPlan {
       windAvg: NaN, execMs: NaN,
       comments: 'Summary imported from .ork; historical motor, delay, launch conditions, flight date, safety assessment and replay evidence are unknown.',
       commentLevels: ['info'],
+      commentTypes: ['imported-summary'],
     };
     rows.set(id, run);
     warningMergeBudget.rowCounts.set(id, run.simWarnings?.length ?? 0);

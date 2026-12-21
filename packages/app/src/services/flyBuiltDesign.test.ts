@@ -991,8 +991,8 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     const [info, caution] = reports;
     expect(commentsOf(info!).find(note => note.text.includes('Above about Mach 2'))?.level).toBe('info');
     expect(commentsOf(caution!).find(note => note.text.includes('Above about Mach 2'))?.level).toBe('caution');
-    const { comments: _info, commentLevels: _infoLevels, commentAcks: infoAcks, ...infoFields } = comparable(info!);
-    const { comments: _caution, commentLevels: _cautionLevels, commentAcks: cautionAcks, ...cautionFields } = comparable(caution!);
+    const { comments: _info, commentLevels: _infoLevels, commentTypes: _infoTypes, commentAcks: infoAcks, ...infoFields } = comparable(info!);
+    const { comments: _caution, commentLevels: _cautionLevels, commentTypes: _cautionTypes, commentAcks: cautionAcks, ...cautionFields } = comparable(caution!);
     expect(cautionAcks).toStrictEqual(infoAcks);
     expect(cautionFields).toStrictEqual(infoFields);
     const table = runsToTable([caution!]);

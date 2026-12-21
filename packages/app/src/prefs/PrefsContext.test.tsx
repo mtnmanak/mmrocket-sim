@@ -449,3 +449,30 @@ describe('stored unit symbols (audit 2026-09-22)', () => {
     }
   });
 });
+
+it('validates the note settings on load and edits and retains each highest permitted tier', () => {
+  const bad = {
+    noteMode: 'future',
+    noteHintSeen: 'false',
+    mutedNotes: [null, [], { type: 'future', tier: 'information' }, { type: 'SIM_ABORT', tier: 'caution' },
+      { type: 'delay-offset', tier: 'danger' }, { type: 'delay-offset', tier: 'caution' },
+      { type: 'delay-offset', tier: 'information' }, { type: 'opening-speed', tier: 'information' },
+      { type: 'opening-speed', tier: 'danger' }, { type: 'ground-wind', tier: 'bogus' }],
+  };
+  const validated = { noteMode: 'full', noteHintSeen: false,
+    mutedNotes: [{ type: 'delay-offset', tier: 'caution' }, { type: 'opening-speed', tier: 'danger' }] };
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ daylight: true, ...bad }));
+  mount();
+  expect(seen.prefs).toMatchObject({ daylight: true, ...validated });
+  act(() => { seen.editPrefs(latest => ({ ...latest, noteMode: 'summary', mutedNotes: [], noteHintSeen: true })); });
+  expect(seen.prefs).toMatchObject({ noteMode: 'summary', mutedNotes: [], noteHintSeen: true });
+  act(() => { seen.editPrefs(latest => ({ ...latest, ...bad as unknown as Partial<Preferences> })); });
+  expect(seen.prefs).toMatchObject(validated);
+  expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toMatchObject(validated);
+});
+
+it('keeps older preferences and applies the default note settings', () => {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ daylight: true }));
+  mount();
+  expect(seen.prefs).toMatchObject({ daylight: true, noteMode: 'full', mutedNotes: [], noteHintSeen: false });
+});

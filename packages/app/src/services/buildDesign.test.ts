@@ -492,6 +492,7 @@ describe('buildDesign — the warning strip', () => {
     expect(built.info.warningTexts).not.toContain(kernelThick);
     expect(built.info.warningTexts[0]).toBe('[Warning.DISCONTINUITY]:  "Body tube"');
     // The wake sentence names the shroud — and the token — and survives.
+    expect(built.info.warningTypes).toEqual(['DISCONTINUITY', 'shroud-wake']);
     expect(built.info.warningTexts).toHaveLength(2);
     expect(built.info.warningTexts[1]).toContain(`“${name}” at 0° sits 220 mm (8.661 in) ahead of a fin of “Fins”`);
   });

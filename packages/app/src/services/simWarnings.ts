@@ -229,8 +229,12 @@ export function warningAckOf(warning: EngineWarning): AckKey | undefined {
 }
 
 /** Only machine-tagged static omissions qualify; geometric advice stays quiet. */
+export function staticWarningKey(text: string): string | undefined {
+  return /^\[Warning\.([^\]]+)\]/.exec(text)?.[1];
+}
+
 export function staticWarningTier(text: string): NoteTier {
-  const key = /^\[Warning\.([^\]]+)\]/.exec(text)?.[1];
+  const key = staticWarningKey(text);
   return key ? warningTier(key) : 'information';
 }
 
@@ -270,8 +274,7 @@ function quantityDetail(w: EngineWarning, units: UnitSelection, against?: number
  * halves, and mountAngle.test.ts the rail names.
  */
 export function formatWarningText(text: string, units: UnitSelection = INITIAL_UNITS): string {
-  const m = /^\[Warning\.([^\]]+)\]/.exec(text);
-  const key = m?.[1];
+  const key = staticWarningKey(text);
   const label = key !== undefined ? warningLabel(key, units) : undefined;
   const rest = noteText(stripBrackets(text));
   if (label === undefined) return rest || noteText(text);

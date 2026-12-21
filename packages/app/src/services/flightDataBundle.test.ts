@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
+import { encodeShareFragment } from './shareLink.js';
+import { describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -627,4 +628,21 @@ describe('flight-data bundle', () => {
     expect(JSON.parse(strFromU8(files['manifest.json']!)).attachment).toEqual({ path: 'attachment/manifest.json', originalName: '../../manifest.json', bytes: 5 });
     expect(Object.keys(files).some(p => p.includes('..'))).toBe(false);
   });
+});
+
+it('keeps the bundle and its share payload byte-identical when report types are present', async () => {
+  const source = { ...input(), run: { ...run, comments: 'Recovery note', commentLevels: ['caution' as const] } };
+  vi.useFakeTimers();
+  const uuid = vi.spyOn(crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000001');
+  try {
+    vi.setSystemTime(new Date(2026, 11, 21, 12));
+    const baseline = buildFlightDataBundle(source);
+    const typed = buildFlightDataBundle({ ...source, run: { ...source.run, commentTypes: ['opening-speed'] } });
+    const fragment = (archive: Uint8Array) => encodeShareFragment(strFromU8(unzipSync(archive)['design.ork']!));
+    expect(await fragment(typed.bytes) === await fragment(baseline.bytes)).toBe(true);
+    expect(Buffer.compare(typed.bytes, baseline.bytes)).toBe(0);
+  } finally {
+    uuid.mockRestore();
+    vi.useRealTimers();
+  }
 });

@@ -69,7 +69,7 @@ it('bounds duplicate long upper-stage names in plugged-charge advice', () => {
   expect(reads).toBeLessThanOrEqual(2 * 8192);
   const labels = motorFitWarnings(staged, upperMotors).filter(w => w.key === 'MOTOR_TOO_WIDE').map(w => w.sources![0]!.name);
   expect(labels.map(label => label.slice(-2))).toEqual([' 1', ' 2']);
-  expect(advice?.consequences).toEqual(labels.map(label =>
+  expect(advice?.consequences.map(note => note.text)).toEqual(labels.map(label =>
     `The motor in “${label}” did not ignite. The rocket carried that motor unburned.`));
 });
 

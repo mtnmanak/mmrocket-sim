@@ -108,6 +108,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
   const jsonRun = { ...withoutUnavailableSafetyComments(run) };
   delete jsonRun.windAngleReserve;
   delete jsonRun.commentChecks;
+  delete jsonRun.commentTypes;
   delete jsonRun.commentAcks;
   delete jsonRun.simWarningAcks;
   delete jsonRun.warningAckDesignId;

@@ -333,10 +333,10 @@ export async function flyBuiltDesign<R extends BuildHandle>(
       + `Auto flew a hypothetical charge at ${record.flownDelay} s. Recovery follows the design's deployment settings; `
       + 'other motors may also supply charges. Select Plugged on this mount to fly without its charge; '
       + 'recovery that depends on it will not deploy unless you provide another charge or use apogee or altitude electronics.';
-    appendRunComment(run, note, 'info');
+    appendRunComment('hypothetical-charge', run, note, 'info');
   }
   if (input.nozzleCaution) {
-    appendRunComment(run, input.nozzleCaution, 'caution');
+    appendRunComment('nozzle-data-unavailable', run, input.nozzleCaution, 'caution');
   }
   const compareFinishes = input.compareFinishes === true ? (control?: FinishComparisonControl) => flyFinishComparison(tree, flight, {
     assigned, refusedMountIds, hardware: built.hardware, primaryMountId,

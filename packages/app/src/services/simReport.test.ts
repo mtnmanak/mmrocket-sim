@@ -6,17 +6,17 @@ import { delayMountsOf, solveAutoDelays } from './autoDelaySolver.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, FlightResult, FlightSeries, NozzleTermOptions, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import {
-  aerodynamicLength, appendRunComment, launchGuideExplanation, buildSimRun, reconcileRunStability, commentAcksAlign, commentLevelsAlign, commentsOf, conditionsKeyOf, extractLandingDrift, extractMaxRollRate,
+  aerodynamicLength, appendRunComment, launchGuideExplanation, buildSimRun, reconcileRunStability, commentAcksAlign, commentLevelsAlign, commentTypesOf, withoutUnavailableSafetyComments, commentsOf, conditionsKeyOf, extractLandingDrift, extractMaxRollRate,
   formatRunLabel, formatStability, openingVerdict, deploymentVerdict, deploymentRole, openingPolicy,
   recommendDelay, PHYSICS_REVISION,
   AERO_MODEL_CHANGED, changedSinceRun, formatRunWhen, formatRunWhenProse, listAnd,
   pressureThrustActive, PRESSURE_THRUST_CHANGED, runCarriesNozzleStamp,
   ROLL_RATE_MEANINGFUL_RAD_S, runMatchesDesign, runStoppedEarly, SAFETY, stabilityFloorCal, stabilityLength, stabilityPercent, stabilityState, storedSimCost,
-  kernelGravity, physicsRevisionsMissed, physicsChangeLabels, describeRunChanges, type DesignMatchKey, type SimRun,
+  kernelGravity, physicsRevisionsMissed, physicsChangeLabels, describeRunChanges, type DesignMatchKey, type FreshSimRun, type SimRun,
 } from './simReport.js';
 import { runsToCsv, runsToTable } from './simStore.js';
 import { BASE_DRAG_MARGIN_NOTE } from './baseDragImportNotes.js';
-import { idFree } from './simulate.testSupport.js';
+import { comparable, idFree } from './simulate.testSupport.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from '../components/LaunchPanel.js';
 import { defaultTree, engineTree, flownRecoveryDevices, motorMounts, stages } from '../tree/treeModel.js';
 import { stageMotorInfo } from './flightPipeline.js';
@@ -158,6 +158,10 @@ it('BH-2 names the missing ejection charge and its separate consequences in the 
   expect(commentsOf(report(Infinity))).toEqual(expect.arrayContaining([
     expect.objectContaining({ level: 'warning', text: expect.stringMatching(/Drogue.*did not deploy/) }),
     expect.objectContaining({ level: 'warning', text: expect.stringMatching(/Upper mount.*did not ignite/) }),
+  ]));
+  expect(flightNotes(report(Infinity), INITIAL_UNITS).comments).toEqual(expect.arrayContaining([
+    expect.objectContaining({ tier: 'danger', type: 'plugged-recovery-consequence', text: expect.stringMatching(/Drogue.*did not deploy/) }),
+    expect.objectContaining({ tier: 'danger', type: 'plugged-ignition-consequence', text: expect.stringMatching(/Upper mount.*did not ignite/) }),
   ]));
   expect(report(Infinity).pluggedChargeConsequences).toEqual([
     expect.stringMatching(/Drogue.*did not deploy/), expect.stringMatching(/Upper mount.*did not ignite/),
@@ -1764,7 +1768,7 @@ it('keys merged landing advice by every device ID and keeps a namesake booster i
   mainEvent.sourceId = 'replacement';
   expect(isAcknowledged([landing!], keyOf(build(), 'Landing under'))).toBe(false);
 
-  appendRunComment(report, 'Additional flight note.', 'info');
+  appendRunComment('delay-offset', report, 'Additional flight note.', 'info');
   expect(commentAcksAlign(report)).toBe(true);
   expect(report.commentAcks?.at(-1)).toBeNull();
 });
@@ -4012,6 +4016,9 @@ describe('a booster whose recovery device never opened', () => {
     const run = runWith(['Booster']);
     expect(run.branches![0]!.recoveryFitted).toBe(true);
     expect(run.comments).toContain("Booster's recovery device never opened");
+    expect(flightNotes(run, INITIAL_UNITS).comments).toContainEqual(expect.objectContaining({
+      type: 'booster-recovery-never-opened', tier: 'danger', text: expect.stringContaining('recovery device never opened'),
+    }));
     expect(run.comments).not.toContain('has NO recovery device');
     expect(run.commentAcks?.[commentsOf(run).findIndex(c => c.text.includes('recovery device never opened'))] ?? null).toBeNull();
   });
@@ -4029,6 +4036,9 @@ describe('a booster whose recovery device never opened', () => {
   it('still says it has none when the stage carries none, or when that is not known', () => {
     const run = runWith([]);
     expect(run.comments).toContain('Booster has NO recovery device');
+    expect(flightNotes(run, INITIAL_UNITS).comments).toContainEqual(expect.objectContaining({
+      type: 'booster-no-recovery', tier: 'danger', text: expect.stringContaining('has NO recovery device'),
+    }));
     expect(run.commentAcks?.[commentsOf(run).findIndex(c => c.text.includes('NO recovery device'))] ?? null).toBeNull();
     expect(runWith().comments).toContain('Booster has NO recovery device');
   });
@@ -4433,4 +4443,77 @@ describe('personal safety verdicts', () => {
     expect(descentVerdict(after.deployments[0]!, effectiveSafetyLimits(after.safetyLimits))).toBe(drogueAfter);
     expect(after.safeLandingRate).toBe(before.safeLandingRate);
   });
+});
+
+it('types the rod-exit, thrust-to-weight and under-stable report Dangers from a kernel flight', async () => {
+  const tree = defaultTree();
+  const mountId = motorMounts(tree)[0]!.id!;
+  const mounted = testMotor(false, 5);
+  const { result, run } = await simulateDesign({
+    tree,
+    mountMotors: { [mountId]: { ...mounted, spec: { ...mounted.spec, diameter: 0.018, length: 0.07, cgX: 0.035 } } },
+    launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, savedConfigs: [],
+    activeConfigId: null, unmatchedRefs: {},
+  }, {
+    aero: { aeroMode: 'classic', effectiveKbf: true, autoSupersonic: false },
+    safetyLimits: { minRodExitVelocity: 150, minThrustToWeight: 100, minStaticMargin: 2.5 },
+  });
+  expect(result.events.some(event => event.type === 'LAUNCHROD')).toBe(true);
+  const notes = flightNotes(run, INITIAL_UNITS).comments;
+  for (const [type, prefix] of [
+    ['rod-exit-low', 'Rod-exit speed'], ['thrust-to-weight-low', 'Thrust:weight'], ['static-margin-under', 'Static margin'],
+  ] as const) expect.soft(notes.find(entry => entry.text.startsWith(prefix))).toMatchObject({ type, tier: 'danger' });
+}, 60_000);
+
+it('keeps recovery types even when names resemble other note types', () => {
+  const buildWith = (names: string[]) => {
+    const result = dualDeployResult(30, 10);
+    result.events.filter(event => event.type === 'RECOVERY_DEVICE_DEPLOYMENT').forEach((event, i) => { event.source = names[i]!; });
+    return flightNotes(buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Names', execMs: 0 }), INITIAL_UNITS);
+  };
+  const normal = buildWith(['Drogue', 'Main']);
+  const renamed = buildWith(['Rod-exit speed', '[Warning.NO_RECOVERY_DEVICE]']);
+  expect(renamed.comments.map(note => note.type)).toEqual(normal.comments.map(note => note.type));
+  expect(renamed.comments.some(note => note.type === 'drogue-descent' && note.text.includes('Rod-exit speed'))).toBe(true);
+  expect(renamed.comments.some(note => note.type === 'landing-rate' && note.text.includes('[Warning.NO_RECOVERY_DEVICE]'))).toBe(true);
+});
+
+it.each([
+  { name: 'aligned', types: ['ground-wind', 'static-margin-under', 'opening-speed'], valid: ['ground-wind', 'static-margin-under', 'opening-speed'] },
+  { name: 'short', types: ['ground-wind'], valid: undefined },
+  { name: 'long', types: ['ground-wind', null, null, 'opening-speed'], valid: undefined },
+  { name: 'not an array', types: 'abc', valid: undefined },
+  { name: 'unknown ID', types: ['future', 'static-margin-under', 'opening-speed'], valid: [null, 'static-margin-under', 'opening-speed'] },
+])('preserves report type alignment through each transformation ($name)', ({ types, valid }) => {
+  const run = {
+    comments: 'Surface wind high | Static margin 0.75 cal — under-stable. | Fast opening',
+    commentLevels: ['caution', 'warning', 'warning'],
+    commentChecks: [null, 'minStaticMargin', 'maxDeploymentVelocity'],
+    commentTypes: types, launchStaticMarginCal: 1.5,
+  } as unknown as SimRun;
+  expect(commentTypesOf(run)).toEqual(valid);
+  expect(flightNotes(run, INITIAL_UNITS).comments.map(entry => entry.type))
+    .toEqual([valid?.[0] ?? undefined, valid?.[1], valid?.[2]]);
+  const appended = { ...run };
+  appendRunComment('delay-offset', appended, 'Delay advice', 'info');
+  expect(appended.commentTypes).toEqual(valid && [...valid, 'delay-offset']);
+  const filtered = withoutUnavailableSafetyComments({ ...run, safetyLimits: { minStaticMargin: NaN } });
+  expect(filtered.comments).toBe('Surface wind high | Fast opening');
+  expect(filtered.commentTypes).toEqual(valid && [valid[0], valid[2]]);
+  expect(comparable(run as FreshSimRun).commentTypes).toEqual(valid);
+  reconcileRunStability(run);
+  expect(run.comments).toBe('Surface wind high | Fast opening');
+  expect(run.commentTypes).toEqual(valid && [valid[0], valid[2]]);
+});
+
+it('uses producer evidence when a recovery name resembles an old stability advisory', () => {
+  const run = {
+    comments: 'Static margin 0.8 cal opens at 30 m/s | Static margin 0.75 cal — under-stable.',
+    commentLevels: ['warning', 'warning'],
+    commentTypes: ['opening-speed', 'static-margin-under'],
+    launchStaticMarginCal: 1.5,
+  } as SimRun;
+  reconcileRunStability(run);
+  expect(run.comments).toBe('Static margin 0.8 cal opens at 30 m/s');
+  expect(run.commentTypes).toEqual(['opening-speed']);
 });

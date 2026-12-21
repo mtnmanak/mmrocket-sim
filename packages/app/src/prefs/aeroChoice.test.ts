@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aeroChoiceOf, effectiveAero, prefsForAeroChoice, type AeroChoice, type Preferences } from './PrefsContext.js';
+import { aeroChoiceOf, effectiveAero, normalizeNotePreferences, prefsForAeroChoice, type AeroChoice, type Preferences } from './PrefsContext.js';
 import { aeroModelLabel, currentModelLabel, runMatchesModel } from '../services/simReport.js';
 
 /**
@@ -15,6 +15,7 @@ import { aeroModelLabel, currentModelLabel, runMatchesModel } from '../services/
  */
 
 const P = (over: Partial<Preferences> = {}): Preferences => ({
+  ...normalizeNotePreferences({}),
   units: {} as Preferences['units'],
   radiusMode: 'diameter',
   theme: 'dark',

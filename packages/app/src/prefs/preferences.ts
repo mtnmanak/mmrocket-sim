@@ -1,3 +1,4 @@
+import { canMuteNote, knownNoteType, NOTE_TIER_RANK, type NoteMode, type NoteMute } from '../services/noteTypes.js';
 import type { SafetyLimits } from '../services/safetyLimits.js';
 import { INITIAL_UNITS, type UnitSelection } from './units.js';
 import type { PrinterPrefs } from './printers.js';
@@ -17,6 +18,9 @@ import type { FlightAdvisories } from './flightAdvisories.js';
  * re-exports both, so every existing importer gets the same bindings.
  */
 export interface Preferences {
+  noteMode: NoteMode;
+  mutedNotes: NoteMute[];
+  noteHintSeen: boolean;
   impulseBand?: boolean;
   compareFinishes?: boolean;
   /** N011: viewer order only; absent preserves the file's configuration order. */
@@ -141,9 +145,34 @@ export interface Preferences {
 
 /** The preferences of a store that holds none — what a first visit runs with. */
 export const DEFAULT_PREFS: Preferences = {
+  noteMode: 'full',
+  mutedNotes: [],
+  noteHintSeen: false,
   units: INITIAL_UNITS,
   radiusMode: 'diameter',
   theme: 'dark',
   stickyWorkspaceBar: false,
   rogersKbf: true,
 };
+
+type NotePreferences = Pick<Preferences, 'noteMode' | 'mutedNotes' | 'noteHintSeen'>;
+
+export function normalizeNotePreferences(raw: Partial<NotePreferences>): NotePreferences {
+  const mode = raw.noteMode;
+  const mutes = new Map<NoteMute['type'], NoteMute>();
+  const list: readonly unknown[] = Array.isArray(raw.mutedNotes) ? raw.mutedNotes : [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || !('type' in entry) || !('tier' in entry)) continue;
+    const type = knownNoteType(entry.type);
+    const { tier } = entry;
+    if (!type || (tier !== 'information' && tier !== 'caution' && tier !== 'danger')
+      || !canMuteNote({ type, tier, high: false })) continue;
+    const current = mutes.get(type);
+    if (!current || NOTE_TIER_RANK[tier] > NOTE_TIER_RANK[current.tier]) mutes.set(type, { type, tier });
+  }
+  return {
+    noteMode: mode === 'compact' || mode === 'summary' ? mode : 'full',
+    mutedNotes: [...mutes.values()],
+    noteHintSeen: raw.noteHintSeen === true,
+  };
+}

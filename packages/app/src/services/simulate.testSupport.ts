@@ -1,5 +1,5 @@
 import { expect } from 'vitest';
-import type { DeploymentReport, FreshSimRun } from './simReport.js';
+import { normalizeRunCommentTypes, type DeploymentReport, type FreshSimRun } from './simReport.js';
 import type { AckKey } from './warningAck.js';
 
 /**
@@ -14,6 +14,7 @@ import type { AckKey } from './warningAck.js';
  */
 export function comparable(run: FreshSimRun) {
   const { id: _id, when: _when, execMs: _ms, warningAckDesignId: _warningAckDesignId, ...rest } = run;
+  normalizeRunCommentTypes(rest);
   return {
     ...rest,
     ...(rest.delayResolution ? { delayResolution: { ...rest.delayResolution, elapsedMs: 0 } } : {}),

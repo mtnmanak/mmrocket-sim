@@ -1038,6 +1038,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     app: comparisonCensus(fileURLToPath(new NodeURL('../', import.meta.url))),
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
+    // N077 r3a scope exemption: producer IDs, labels, comparison keys and the
+    // additional IDs in batchSweep/simReport carry existing wording and thresholds.
+    'services/flightAdvisories.ts': reviewedCensus.app['services/flightAdvisories.ts'] + 4,
+    'services/noteArrangement.ts': 1,
+    'services/noteTypes.ts': 21,
     // STAB-2 r4 reports the sampled range, bracket and missing CP outcomes.
     // windAngleReserve.test covers the angle boundaries and both units, and
     // App.print.test checks the selected unit in the reserve line.
@@ -1145,7 +1150,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // S8-b2 labels estimated bores and selects the narrowest measured target.
     // Motor-selection tests retain the existing measured diameter limit.
     'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1 + 2 + 4,
-    'services/batchSweep.ts': reviewedCensus.app['services/batchSweep.ts'] + 2,
+    'services/batchSweep.ts': reviewedCensus.app['services/batchSweep.ts'] + 3,
     // W3-r20 certifies the generated segment height and explains which fit constraint blocked a split.
     // splitSolid.test covers the piece cap, joint height and the shoulder cut window.
     'tree/splitSolid.ts': reviewedCensus.app['tree/splitSolid.ts'] + 1,
@@ -1178,7 +1183,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // N077 r2h: a measurement shown as <0.001 is never printed as above or below a bound (one guard, two comparisons);
     // the opening note's ground speed takes the airspeed's precision beside a personal bound. No threshold moved;
     // simReport.test covers both, and both fail with the change reverted.
-    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13 + 4 + 1 + 3 + 2 + 20 + 4 + 9 + 2 + 6 + 2, // simReport.test covers active bounds, legacy wording, mixed bands and tiny margins.
+    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13 + 4 + 1 + 3 + 2 + 20 + 4 + 9 + 2 + 6 + 2 + 8, // simReport.test covers active bounds, legacy wording, mixed bands and tiny margins.
     // W2E S7c-3: remove the receipt-only approximate-equality check. The floor
     // now uses the same strict comparison as the kernel path. laneJ5 verifies
     // the selected site's snapshot, kernel settings and both host receipts.

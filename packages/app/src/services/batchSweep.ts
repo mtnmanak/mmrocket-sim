@@ -636,7 +636,7 @@ export function notePluggedAtOptimum(run: SimRun, legs: number): void {
     + `To fly ${them} as sold, untick optimal delay per motor and use apogee or altitude electronics wherever recovery would otherwise depend on those charges.`
     + (run.batchMounts?.some(m => m.role === 'kept' && flown?.some(d => d.mountId === m.mountId))
       ? ' For a kept Auto motor, choose Plugged on its mount card before running the batch again.' : '');
-  appendRunComment(run, note, 'info');
+  appendRunComment('hypothetical-charge', run, note, 'info');
 }
 
 /** One row of the sweep. Its verdict is NOT stored here: the dialog grades in render, against the criteria it shows. */
@@ -1021,7 +1021,7 @@ async function runOwnedBatchSweep(
   const noteRefused = (run: SimRun) => {
     if (!refused.size) return;
     const omission = `Build-refused mounts were left off this flight: ${[...refused].map(id => noteText(designMountNames.get(id) ?? id)).join(', ')}.`;
-    appendRunComment(run, omission.replace(/\|/g, '/'), 'info');
+    appendRunComment('build-refused-mounts', run, omission.replace(/\|/g, '/'), 'info');
     run.refusedMountIds = [...refused];
   };
 
@@ -1610,7 +1610,7 @@ async function runOwnedBatchSweep(
         if (mirrors.length) {
           const storedMappings = mirrorMembers.map(member => `${arrangement(member, storedNames)} — same flight as ${arrangement(idxs, storedNames)}`);
           const note = `Skipped symmetric arrangements (identical tubes; the model has no per-motor thrust-offset torque): ${storedMappings.join('. ')}. Their computed numbers can differ slightly from rounding (by millimetres in the app’s tests). Delay and optimum delay are not shown for skipped arrangements.`.replace(/\|/g, '/');
-          appendRunComment(run, note, 'info');
+          appendRunComment('batch-symmetric-arrangements', run, note, 'info');
         }
         out.push({
           key, entry: entries[0]!, label: knownPolicy ? comboLabel('label') : label, combo: true, run, exitM,

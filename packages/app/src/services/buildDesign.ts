@@ -1,10 +1,12 @@
+import { knownNoteType, type NoteType } from './noteTypes.js';
+import { staticWarningKey } from './simWarnings.js';
 import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, normalizeSafetyLimits, type SafetyLimits } from './safetyLimits.js';
 import {
   OrkRocket, resetEngine, setEngineLengthUnit, type ComponentNode, type EngineWarning, type RocketTree,
 } from '@online-openrocket/engine';
 import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import type { MountMotor } from '../model/design.js';
-import { railInterferenceWarnings, wakeShadowWarnings } from '../tree/mountAngle.js';
+import { railInterferenceFindings, wakeShadowFindings } from '../tree/mountAngle.js';
 import { kernelNum } from '../tree/kernelDefaults.js';
 import { numOpt } from '../tree/nodeNum.js';
 import { tubeFinWall } from '../tree/tubefins.js';
@@ -103,6 +105,7 @@ export interface BuiltDesign<R extends BuildHandle = OrkRocket> {
   hardware: HardwareMassResult;
   /** Deferred for App, where display preferences can change after the build. */
   kernelWarningsFor?: (lengthUnit: string) => string[];
+  appWarningNotesFor?: (units: UnitSelection, onFit?: (warning: EngineWarning) => void) => { type: NoteType | undefined; text: string }[];
   appWarningsFor?: (units: UnitSelection, onFit?: (warning: EngineWarning) => void) => string[];
 }
 
@@ -342,14 +345,14 @@ function buildWithRefusals<R extends BuildHandle>(
       stabilityFloorCal: stabilityFloorFor(DEFAULT_SAFETY_LIMITS.minStaticMargin),
       hasPossibleBaseDragModel,
     });
-    const appWarningsFor: NonNullable<BuiltDesign<R>['appWarningsFor']> = (units, onFit) => [
-      ...railInterferenceWarnings(tree, units),
-      ...wakeShadowWarnings(tree, units),
-      ...baseDragWarnings,
+    const appWarningNotesFor: NonNullable<BuiltDesign<R>['appWarningNotesFor']> = (units, onFit) => [
+      ...railInterferenceFindings(tree, units),
+      ...wakeShadowFindings(tree, units),
+      ...baseDragWarnings.map(text => ({ type: 'possible-base-drag' as const, text })),
       ...motorFitWarnings(tree, accepted, units, input.displayMountName, { boundNumberedName: input.boundNumberedMountName, includeMountId: !!onFit })
         .map(w => {
           onFit?.(w);
-          return `[Warning.${w.key}] ${w.message}`;
+          return { type: knownNoteType(w.key), text: `[Warning.${w.key}] ${w.message}` };
         }),
     ];
     const built = { rocket, info: screenedInfo, motorFailures, flownRecovery, hardware, stabilityFloorFor };
@@ -361,9 +364,16 @@ function buildWithRefusals<R extends BuildHandle>(
         handles.setLengthUnit(lengthUnit);
         return lengthUnit === input.lengthUnit ? info.warningTexts : rocket.staticInfo().warningTexts.filter(keepWarning);
       };
-      return { ...built, kernelWarningsFor, appWarningsFor };
+      const appWarningsFor: NonNullable<BuiltDesign<R>['appWarningsFor']> = (units, onFit) =>
+        appWarningNotesFor(units, onFit).map(note => note.text);
+      return { ...built, kernelWarningsFor, appWarningsFor, appWarningNotesFor };
     }
-    info.warningTexts = [...info.warningTexts, ...appWarningsFor(input.units ?? INITIAL_UNITS)];
+    const appNotes = appWarningNotesFor(input.units ?? INITIAL_UNITS);
+    screenedInfo.warningTypes = [
+      ...info.warningTexts.map(text => knownNoteType(staticWarningKey(text)) ?? null),
+      ...appNotes.map(note => note.type ?? null),
+    ];
+    info.warningTexts = [...info.warningTexts, ...appNotes.map(note => note.text)];
     return built;
   } catch (e) {
     // Named, not raw (audit 2026-09-22): the kernel's own text — "The number
