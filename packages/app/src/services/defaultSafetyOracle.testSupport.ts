@@ -2,9 +2,22 @@ import type { FlightResult, RocketTree, StaticInfo } from '@online-openrocket/en
 import { IMPERIAL_UNITS, METRIC_UNITS, type UnitSelection } from '../prefs/units.js';
 import { testMotor } from './autoDelay.testSupport.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
-import { buildSimRun, SAFETY } from './simReport.js';
+import { buildSimRun, SAFETY, type SimRun } from './simReport.js';
+import { APP_VERSION } from '../version.js';
 
 export const defaultOracleUnits = [METRIC_UNITS, IMPERIAL_UNITS];
+
+/**
+ * The default-output digests were recorded from 047da438 (v0.251), and the exports print the app version a flight was
+ * flown with. Without this pin every release breaks the digests while nothing they guard has changed. The stamp itself is
+ * checked first, so the pin cannot hide a wrong one.
+ */
+export const flownAtBaseVersion = (run: SimRun): SimRun => {
+  if (run.appVersion !== APP_VERSION || run.exportContext?.appVersion !== APP_VERSION) {
+    throw new Error(`the fixture flight is stamped ${run.appVersion} / ${run.exportContext?.appVersion}, not ${APP_VERSION}`);
+  }
+  return { ...run, appVersion: '0.251', exportContext: { ...run.exportContext, appVersion: '0.251' } };
+};
 
 const rocketName = 'Boundary fixture';
 export const defaultOracleTree: RocketTree = { name: rocketName, components: [{ type: 'stage', children: [
@@ -71,6 +84,6 @@ export function defaultBoundaryRuns(units: UnitSelection) {
     // From rest to rod departure over 3 m, so both Batch thresholds can be reached or missed.
     const railProfile = { segments: [[0, rodExit, 0, 3] as [number, number, number, number]],
       railM: 3, offsetM: 0, allowance: false, thrustEnded: false };
-    return { run: { ...flown, id, when: 0, railProfile }, field, value, measured };
+    return { run: flownAtBaseVersion({ ...flown, id, when: 0, railProfile }), field, value, measured };
   }));
 }

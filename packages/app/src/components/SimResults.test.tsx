@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { SafetyLimits } from '../services/safetyLimits.js';
 import { designPrintHtml } from '../services/designPrintReport.js';
-import { defaultBoundaryRuns, defaultOracleInfo, defaultOracleTree, defaultOracleUnits } from '../services/defaultSafetyOracle.testSupport.js';
+import { defaultBoundaryRuns, defaultOracleInfo, defaultOracleTree, defaultOracleUnits, flownAtBaseVersion } from '../services/defaultSafetyOracle.testSupport.js';
 import { recoverySizing } from '../services/recoverySizing.js';
 import { runsToCsv, runsToTable } from '../services/simStore.js';
 // @vitest-environment happy-dom
@@ -2365,7 +2365,7 @@ it('preserves the base default reports, exports and sizing byte for byte', () =>
   const landing = units.uiToSi('velocity', 'ft/s', 22);
   flight.series['Vz'] = flight.series.time.map((_, index) => index === flight.series.time.length - 1 ? -landing : 0);
   flight.summary.groundHitVelocity = landing;
-  const legacy = { ...run(flight), id: 'default-fixture', when: 0 };
+  const legacy = flownAtBaseVersion({ ...run(flight), id: 'default-fixture', when: 0 });
   render(<SimRunDetails run={legacy} />);
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
   const labels = [...host.querySelectorAll('tr')].flatMap(row => {
@@ -2448,7 +2448,7 @@ it('preserves the base default boundary output in reports, Results, exports and 
   const digests = Object.fromEntries(Object.entries(surfaces).map(([key, output]) =>
     [key, createHash('sha256').update(JSON.stringify(output)).digest('hex')]));
   expect(digests).toEqual(BASE_DEFAULT_BOUNDARY_DIGESTS);
-});
+}, 30_000); // renders 162 reports: 3.7 s in CI, over 5 s on a busy machine
 
 const BASE_DEFAULT_BOUNDARY_DIGESTS = {
   notes: 'c9a38d2ed739331bb1a922b5edce2c69b4b49d86735aa4130b43bc67e0827026',

@@ -4277,7 +4277,24 @@ describe('personal safety verdicts', () => {
     expect(commentsOf(plain).find(c => c.text.startsWith('Drogue opens'))?.text).toContain('It is moving 100 ft/s (30.5 m/s) over the ground');
   });
 
-  it('never prints an under-0.001 measurement as above or below an under-0.001 bound', () => {
+  it.each([
+    // The descent speed rounds to the target or below it, so the sentence hides it; the ground speed keeps the target's precision.
+    ['a hidden ft/s comparison', IMPERIAL_UNITS, 20.1, 20.12, 20.46, 'just above your 20.1 ft/s (6.126 m/s) landing target', '20.46 ft/s (6.236 m/s)'],
+    ['a hidden m/s comparison', INITIAL_UNITS, 6.14 / 0.3048, 6.145 / 0.3048, 6.246 / 0.3048, 'just above your 6.14 m/s (20.144 ft/s) landing target', '6.246 m/s (20.492 ft/s)'],
+    // A printed descent speed is rounded, so a precise ground speed (20.95) would read below it.
+    ['a printed comparison', IMPERIAL_UNITS, 20.1, 20.6, 20.95, 'at 21 ft/s (6.3 m/s) of descent', '21 ft/s (6.4 m/s)'],
+    ['the default target', IMPERIAL_UNITS, undefined, 25, 27, 'at 25 ft/s (7.6 m/s) of descent', '27 ft/s (8.2 m/s)'],
+  ] as const)('never prints a landing ground speed below the personal target or the descent speed: %s', (_case, units, target, rate, ground, said, drift) => {
+    const ftps = 0.3048;
+    const run = buildSimRun({ result: dualDeployResult(15, rate * ftps, Math.sqrt(ground ** 2 - rate ** 2) * ftps), info, motor,
+      launch: DEFAULT_CONDITIONS, rocketName: 'Landing drift', execMs: 1, units,
+      ...(target === undefined ? {} : { safetyLimits: { maxLandingRate: target * ftps } }) });
+    const note = commentsOf(run).find(c => c.text.startsWith('Landing under Main'))?.text;
+    expect(note).toContain(said);
+    expect(note).toContain(`It touches down at ${drift} over the ground`);
+  });
+
+  it('never prints an under-0.001 opening as above an under-0.001 bound', () => {
     const opening = dualDeployResult(10, 4);
     opening.series.velocity[2] = 0.00012;
     const open = buildSimRun({ result: opening, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Tiny opening',
@@ -4286,13 +4303,17 @@ describe('personal safety verdicts', () => {
     expect(openNote?.level).toBe('caution');
     expect(openNote?.text).toContain('Drogue opens just above your');
     expect(openNote?.text).not.toContain('at <0.001');
-    const drogue = buildSimRun({ result: dualDeployResult(0.00025, 4), info, motor, launch: DEFAULT_CONDITIONS,
+  });
+
+  it('never prints an under-0.001 drogue descent as past an under-0.001 ceiling', () => {
+    // Every one of these speeds reads "<0.001" in m/s and in ft/s, so only the "<" rule can hide the comparison.
+    const drogue = buildSimRun({ result: dualDeployResult(0.00014, 4), info, motor, launch: DEFAULT_CONDITIONS,
       rocketName: 'Tiny drogue', execMs: 1, units: INITIAL_UNITS,
-      safetyLimits: { maxDrogueDescentRate: 0.0001, warnDrogueDescentRate: 0.0002 } });
+      safetyLimits: { maxDrogueDescentRate: 0.0001, warnDrogueDescentRate: 0.00012 } });
     const drogueNote = commentsOf(drogue).find(c => c.text.startsWith('Descent under Drogue'));
     expect(drogueNote?.level).toBe('warning');
     expect(drogueNote?.text).toContain('Descent under Drogue is just above your caution ceiling');
-    expect(drogueNote?.text).not.toContain('<0.001 m/s (<0.001 ft/s) —');
+    expect(drogueNote?.text).not.toContain('is <0.001');
   });
 
   it('uses prose for tiny drogue descent bounds', () => {

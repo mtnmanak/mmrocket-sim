@@ -3280,9 +3280,12 @@ export function buildSimRun(input: {
         : ', the automatic value for a canopy with none typed';
       const cdSaid = d.cd === null ? ''
         : ` on a drag coefficient of ${d.cd.toFixed(2)}${d.cdAutomatic ? automatic : ''}`;
+      // When the descent speed is only "just above" a personal target, a rounded
+      // ground speed can read below it, so print that at the target's precision.
+      const besideHidden = custom('maxLandingRate') && comparedSpeed(d.descentRate!, 'maxLandingRate').startsWith('just ');
       const drift = d.groundSpeed !== null && d.descentRate !== null
         && d.groundSpeed - d.descentRate > 0.1
-        ? ` It touches down at ${speed(d.groundSpeed)} over the ground, the rest of that being wind drift.`
+        ? ` It touches down at ${besideHidden ? formatCustomSafetySpeed(d.groundSpeed, units.velocity) : speed(d.groundSpeed)} over the ground, the rest of that being wind drift.`
         : '';
       sayDevice(d, (who) => `Landing under ${who} ${landingText(d.descentRate!, cdSaid)}${drift}`, 'warning', 'landing-rate', Math.abs(d.descentRate!));
     }
