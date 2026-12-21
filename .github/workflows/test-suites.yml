@@ -4,7 +4,11 @@
 # This job holds no secret and only a read-only token, like the caller's build job.
 # Vitest --shard=i/n partitions SPECIFICATIONS (a project + a file).
 # The app config's ProjectShardSequencer keys them by project and path so the split
-# is the same on every runner, including both app projects (app and jsxml).
+# is the same on every runner, including both app projects (app and jsxml), and
+# since 2026-12-21 (CI-SHARD-1) deals them by CI seconds from
+# packages/app/scripts/shard-weights.mjs, heaviest first, to the least-loaded shard.
+# Regenerate the weights with scripts/measure-shard-weights.mjs <runId...> after a
+# heavy test file is split, renamed or grows.
 # Keep each workspace's shard list complete; deploy-workflow.test.mjs guards coverage.
 # npm test locally still runs everything serially. Re-measure and rebalance when a
 # shard approaches its limit; file counts alone do not predict runtime.
@@ -12,7 +16,8 @@
 # 15 December and passed all its tests at 879 s, a second too late, on API deploy
 # run 50739802585. Its three heaviest files (batchSweep, App.save, App.simulate,
 # 783 + 471 + 305 s of file time on that runner) hash into the same shard at any
-# shard count up to 6, so more shards would not split them (board CI-SHARD-1).
+# shard count up to 6, so more shards would not split them (board CI-SHARD-1);
+# the weighted deal above and the split of batchSweep.test.ts are the fix.
 
 name: Test suites
 

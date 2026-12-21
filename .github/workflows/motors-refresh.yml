@@ -78,7 +78,9 @@ name: Weekly motor catalogue refresh
 
 on:
   schedule:
-    # 09:17 UTC every Monday = 03:17 Mountain (MDT).
+    # 09:17 UTC every Monday = 03:17 Mountain in summer (MDT), 02:17 in winter (MST).
+    # GitHub starts scheduled runs late under load: 7 Dec 2026 began 23:25 UTC and
+    # 15 Dec (the 14 Dec run) began 06:38 UTC the next day, 14 and 21 hours late.
     #  - MINUTE 17, not 00: GitHub queues every on-the-hour cron in the world at
     #    once and delays or drops the overflow. An odd minute off the hour runs
     #    close to on time.
