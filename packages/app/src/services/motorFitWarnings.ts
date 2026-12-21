@@ -64,7 +64,9 @@ export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [s
     const room = limit ?? estimate?.lengthM;
     if (room !== undefined && motor.spec.length > room + 1e-9) {
       if (estimate) {
-        const limitedBy = displayName(estimate.limitedBy);
+        // Check the raw name first: a host formatter may turn a control-only
+        // name into a visible placeholder such as "?".
+        const limitedBy = noteField(estimate.limitedBy).trim() ? displayName(estimate.limitedBy) : '';
         add({ kind: 'estimated-room', actualM: motor.spec.length, limitM: room,
           ...(noteField(limitedBy).trim() ? { limitedBy } : {}) });
       } else {

@@ -286,6 +286,8 @@ it.each([
   { name: '\u0007  ' },
   { name: 'Cord bulkhead', format: () => '' },
   { name: 'Cord bulkhead', format: () => '   ' },
+  // A host formatter (the API's) can project a control-only name to "?".
+  { name: '\u007f', format: (n: string) => n.replace(/[\u0000-\u001f\u007f]/g, '?') },
 ])('omits an empty stop name from fresh estimated-room evidence (%j)', ({ name, format }) => {
   const { tree, motor } = estimatedRoomFixture(name);
   const [warning] = motorFitWarnings(tree, [['m0', motor]], INITIAL_UNITS, format);

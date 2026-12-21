@@ -346,6 +346,36 @@ describe('estimateMotorRoom', () => {
     }
   });
 
+  it('keeps the closed sample on Codex\'s 3 mm clipped ellipsoid with both end bores wider than the motor', () => {
+    const t = treeWith([], { outerRadius: 0.004, thickness: 0.0005, motorOverhang: 0.05 });
+    findIn(t, 'b1')['length'] = 0.3;
+    findIn(t, 'b1')['outerRadius'] = 0.055;
+    t.components[0]!.children!.push({
+      type: 'transition', id: 'aft', name: 'Clipped ellipsoid', length: 0.003,
+      foreRadius: 0.055, aftRadius: 0.01342, thickness: 0.01, shape: 'ellipsoid', clipped: true,
+    });
+    expect(measureMotorRoom(t, 'mt', 0.006)).toMatchObject({
+      lengthM: expect.closeTo(0.047, 6), limitedBy: 'Clipped ellipsoid',
+    });
+  });
+
+  it.each([
+    { part: { type: 'centeringring', holedBulkhead: true, innerRadius: 0.003 }, room: 0.285, limitedBy: 'Forward bulkhead' },
+    { part: { type: 'engineblock', thickness: 0.002 }, room: 0.285, limitedBy: 'Forward bulkhead' },
+    { part: { type: 'centeringring', holedBulkhead: true, innerRadius: 0 }, room: 0.03, limitedBy: 'Aft stop' },
+  ])('applies the block and holed-bulkhead rule behind a body-tube mount: $part.type, bore $part.innerRadius', ({ part, room, limitedBy }) => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'mt', motorMount: true, length: 0.3, outerRadius: 0.01,
+        thickness: 0.001, motorOverhang: 0.04, children: [
+          { type: 'bulkhead', id: 'stop', name: 'Forward bulkhead', length: 0.005,
+            position: { method: 'top', offset: 0.05 } },
+          { ...part, id: 'aftstop', name: 'Aft stop', length: 0.005, outerRadius: 0.009,
+            position: { method: 'bottom', offset: 0.01 } },
+        ] },
+    ] }] } as unknown as RocketTree;
+    expect(measureMotorRoom(t, 'mt', 0.018)).toMatchObject({ lengthM: expect.closeTo(room, 10), limitedBy });
+  });
+
   it('skips a narrow open ring behind a body-tube motor mount', () => {
     const t: RocketTree = { components: [{ type: 'stage', children: [
       { type: 'bodytube', id: 'mt', motorMount: true, length: 0.3, outerRadius: 0.01,
