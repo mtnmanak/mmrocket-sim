@@ -40,6 +40,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.251",
+    "date": "2026-12-21",
+    "title": "Acknowledge a warning you have read: it folds away for this design and comes back if its number gets worse",
+    "summary": [
+      "Many cautions and notes, and the landing, drogue-descent and opening-speed Dangers tied to a parachute or streamer, now have an Acknowledge button. An acknowledged note folds into a line such as “1 acknowledged — Show” in the same block; Un-acknowledge brings it back.",
+      "An acknowledged note comes back by itself if its number gets worse by more than a small margin (for example a landing, descent or opening faster by more than 0.05 m/s, or a motor longer or wider than its mount by more than 0.5 mm more), or if a Caution becomes a Danger.",
+      "Acknowledging changes only what is shown and what the screen-reader alert reads after a flight. The Safe column, Landing rate OK, the Saved simulations table, Batch grades, exports, the print report and the API show everything they showed before.",
+      "Some warnings can never be acknowledged, among them aborted or incomplete flights, missing recovery, tumbling under thrust, thrust imbalance, plugged charges, stability margin, rod exit and thrust to weight."
+    ],
+    "items": [
+      "ACKNOWLEDGING A WARNING (asked for by @atestani and @Art Upton). An eligible note has an Acknowledge button: in the notes of a flight on Results, in the cautions on Fly, and in the motor-fit cautions on the Design tab. Acknowledging folds it into one line at the bottom of its block, “n acknowledged — Show”; Show lists the folded notes, each with Un-acknowledge. Eligible: the motor-fit Cautions (motor too long or too wide for its mount); in the flight report, a landing above the 20 ft/s target, a drogue descent above 70 or 90 ft/s, and a fast or hard opening, each tied to a parachute or streamer, the ground-wind caution, and a flown delay more than 1.5 s from the optimum; and some of the simulator’s notes that name the part they concern, such as a fin with no area or a fast deployment. Never eligible: an aborted or incomplete flight, no recovery device (including a booster’s that never opened), tumbling under thrust, thrust imbalance, plugged-charge warnings, every stability-margin note, rod exit, thrust to weight and recovery on the launch guide. Every other note shows as before. On Fly, the simulator’s warnings now sit in one Danger box and one Caution box, Dangers first, instead of one box each.",
+      "WHEN IT COMES BACK. An acknowledgement covers one kind of note for one subject: a parachute or streamer, the devices one note names together, a separated stage’s recovery, a motor mount, the part a simulator note names or, for the ground-wind caution, the launch. Where the note has a number, the acknowledgement remembers it, and the note returns if the number gets worse by more than 0.05 m/s for a speed, 0.5 mm for a motor too long or too wide for its mount or 0.05 s for a delay. A note also returns if a Caution becomes a Danger: a drogue descent acknowledged as a Caution at 89.9 ft/s returns at 90.1 ft/s as a Danger. While the note keeps appearing with the same or a better number, it stays folded. Another parachute, stage or mount is not covered by this acknowledgement.",
+      "WHERE IT IS KEPT. Acknowledgements are kept in this browser with the autosaved design, and Undo keeps them. They are not written to .ork, .rkt or .CDX1 files, share links or the flight-data bundle, and are taken out of the autosave recovery download when that can be read. Acknowledging does not count as an unsaved change. Opening a file or share link, or starting a new design, starts with none. They apply to single flights of the design as it is now: after a change that makes a flight out of date, fly again to see them folded. Batch flights, flights read from a file, and a flight from another design or one that no longer matches the design show their notes in full with no Acknowledge buttons.",
+      "DISPLAY ONLY. The Safe column ⚠, the Landing rate OK row, the deployment table, the Saved simulations table, Batch grades, the CSV and XLSX exports, the print report and the API show everything they showed before. The screen-reader alert after a flight reads the same warnings and Danger notes as before, leaves out the acknowledged ones and says how many it left out.",
+      "ALSO FIXED. Dismissing the “Possible pre-v0.138 position error” notice no longer drops the flown Auto delay the browser autosave keeps for a configuration while that configuration’s nozzle data is still loading, so a recovery .ork downloaded in that window keeps the flown delay."
+    ]
+  },
+  {
     "version": "0.250",
     "date": "2026-12-21",
     "title": "Motor room: open parts around the motor’s overhang no longer shorten the room estimate; the caution names what set it",
