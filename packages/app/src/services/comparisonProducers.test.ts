@@ -1356,7 +1356,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // "under the verified factory-plugged motor policy" notice. Scope
     // exemption: it attributes a categorical policy and compares no measured
     // quantity. rocksimFile.test covers the ordinary E6 note and legacy text.
-    'services/rocksimFile.ts': 319,
+    // MR1 r2 inventory review: 319 -> 320 adds the static holed-bulkhead note
+    // ("…can still stop the estimate if its hole is too small for the motor").
+    // Scope exemption: it states the Estimate rule and compares no quantity;
+    // rocksimFile.test pins the singular and plural notes.
+    'services/rocksimFile.ts': 320,
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.
     // formatLoss.test covers adjacent, skipped and absent lower engines. No physical threshold changed.
