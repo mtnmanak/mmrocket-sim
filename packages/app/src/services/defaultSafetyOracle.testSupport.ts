@@ -14,7 +14,7 @@ export const defaultOracleUnits = [METRIC_UNITS, IMPERIAL_UNITS];
  */
 export const flownAtBaseVersion = (run: SimRun): SimRun => {
   if (run.appVersion !== APP_VERSION || run.exportContext?.appVersion !== APP_VERSION) {
-    throw new Error(`the fixture flight is stamped ${run.appVersion} / ${run.exportContext?.appVersion}, not ${APP_VERSION}`);
+    throw new Error(`the fixture flight is stamped ${String(run.appVersion)} / ${String(run.exportContext?.appVersion)}, not ${APP_VERSION}`);
   }
   return { ...run, appVersion: '0.251', exportContext: { ...run.exportContext, appVersion: '0.251' } };
 };
