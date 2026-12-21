@@ -1,3 +1,9 @@
+import { createHash } from 'node:crypto';
+import type { SafetyLimits } from '../services/safetyLimits.js';
+import { designPrintHtml } from '../services/designPrintReport.js';
+import { defaultBoundaryRuns, defaultOracleInfo, defaultOracleTree, defaultOracleUnits } from '../services/defaultSafetyOracle.testSupport.js';
+import { recoverySizing } from '../services/recoverySizing.js';
+import { runsToCsv, runsToTable } from '../services/simStore.js';
 // @vitest-environment happy-dom
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -18,12 +24,12 @@ import { delayMountsOf } from '../services/autoDelaySolver.js';
 import type { MountMotor } from '../model/design.js';
 import { DEFAULT_CONDITIONS } from './LaunchPanel.js';
 import { gradeBatchRun, type Criteria } from '../services/batchCriteria.js';
-import type { FlightResult, StaticInfo } from '@online-openrocket/engine';
+import type { FlightResult, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { flightDangerAlert, flightNotes } from '../services/flightNotes.js';
 import { ackSubject, type AckKey } from '../services/warningAck.js';
 import * as fileName from '../services/fileName.js';
 import * as xlsx from '../services/xlsx.js';
-import { warningAckOf } from '../services/simWarnings.js';
+import { formatWarning, warningAckOf } from '../services/simWarnings.js';
 
 it('shows the flown curve, missing exit and unweighed mass alongside the altimeter comparison', () => {
   render(<SimRunDetails run={{ ...run(), maxAltitude: 100, barometricApogeeM: 93, unweighed: 'pad',
@@ -472,8 +478,8 @@ function fakeResult(): FlightResult {
   } as unknown as FlightResult;
 }
 
-const run = (): SimRun => buildSimRun({
-  result: fakeResult(), info,
+const run = (result = fakeResult(), safetyLimits?: Partial<SafetyLimits>, displayUnits?: units.UnitSelection): SimRun => buildSimRun({
+  result, info, safetyLimits, units: displayUnits,
   motor: {
     designation: 'C6', ejectionDelay: 5, diameter: 0.018, length: 0.07,
     totalImpulse: 8.8, burnTime: 1.85, averageThrust: 4.7, maxThrust: 14.1,
@@ -2086,3 +2092,369 @@ it('never offers Acknowledge on a Danger comment whose stored key is not an advi
   const notes = flightNotes(forged, units.INITIAL_UNITS).comments;
   expect(notes.map(note => note.ack?.type)).toEqual([undefined, 'landing-rate', 'ground-wind']);
 });
+
+it('uses the recorded target for a 22 ft/s landing in Results, Safe and both exports', () => {
+  const flight = fakeResult();
+  const landing = units.uiToSi('velocity', 'ft/s', 22);
+  flight.series['Vz'] = flight.series.time.map((_, index) => index === flight.series.time.length - 1 ? -landing : 0);
+  flight.summary.groundHitVelocity = landing;
+  const legacy = { ...run(flight), id: 'default' };
+  const limit = units.uiToSi('velocity', 'ft/s', 25);
+  const custom = { ...run(flight, { maxLandingRate: limit }), id: 'custom' };
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { velocity: 'ft/s' },
+    safetyLimits: { maxLandingRate: units.uiToSi('velocity', 'ft/s', 30) } }));
+  addRuns([legacy, custom]);
+  const saved = loadRuns();
+  const old = saved.find(r => r.id === 'default')!;
+  const personal = saved.find(r => r.id === 'custom')!;
+  expect(old.safetyLimits).toBeUndefined();
+  expect(old.safeLandingRate).toBe(false);
+  expect(old.comments).toContain('landing target');
+  expect(personal.safetyLimits).toEqual({ maxLandingRate: limit });
+  expect(personal.safeLandingRate).toBe(true);
+  expect(personal.comments).not.toContain('landing target');
+  for (const [savedRun, fps, passed] of [[old, 20, false], [personal, 25, true]] as const) {
+    render(<SimRunDetails key={savedRun.id} run={savedRun} />);
+    const disclosure = 'Judged against your safety limits:';
+    if (passed) expect(host.textContent).toContain(`${disclosure} landing 25 ft/s`);
+    else expect(host.textContent).not.toContain(disclosure);
+    act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+    const check = [...host.querySelectorAll('tr')].find(row => row.textContent?.includes('Landing rate OK'))!;
+    expect(check.textContent).toContain(`Landing rate OK (≤ ${fps} ft/s`);
+    expect(check.lastElementChild?.textContent).toMatch(passed ? /\byes$/ : /\bNO$/);
+    expect(host.textContent?.includes('landing too fast')).toBe(!passed);
+  }
+  const forHistory = (savedRun: SimRun): SimRun => ({
+    ...savedRun, safeLandingRate: null, comments: '', commentLevels: undefined, commentAcks: undefined, simWarnings: [],
+  });
+  render(<SimHistory runs={[forHistory(old), forHistory(personal)]} onRunsChange={() => {}} />);
+  openTable();
+  expect([...host.querySelectorAll('tr.motor-row')].map(row => row.querySelector('.sr-only')?.textContent))
+    .toEqual(['Failed checks', 'Passed checks']);
+  const csv = runsToCsv([old, personal], units.IMPERIAL_UNITS);
+  expect(csv.split('\n')[0]?.endsWith(',Safety limits')).toBe(true);
+  expect(csv).toContain('landing 25 ft/s');
+  const { headers, rows } = runsToTable([old, personal], units.IMPERIAL_UNITS);
+  expect(headers.at(-1)).toBe('Safety limits');
+  expect(rows.map(row => row[headers.indexOf('Landing rate OK')])).toEqual(['NO', 'yes']);
+  expect(rows[0]?.at(-1)).toBe('');
+  expect(runsToCsv([old])).not.toContain('Safety limits');
+});
+
+it.each([[25.2, true], [25.4, true], [25.45, false]])('shows the same custom landing cutoff with a %s ft/s landing', (fps, passed) => {
+  const fly = (fps: number) => {
+    const flight = fakeResult();
+    const landing = units.uiToSi('velocity', 'ft/s', fps);
+    flight.series['Vz'] = flight.series.time.map((_, index) => index === flight.series.time.length - 1 ? -landing : 0);
+    flight.summary.groundHitVelocity = landing;
+    return run(flight, { maxLandingRate: units.uiToSi('velocity', 'ft/s', 25.4) }, units.IMPERIAL_UNITS);
+  };
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { velocity: 'ft/s' } }));
+  const flown = fly(fps);
+  render(<SimRunDetails run={flown} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  expect(host.textContent).toContain('Landing rate OK (≤ 25.4 ft/s');
+  expect(host.textContent).toContain('Judged against your safety limits: landing 25.4 ft/s');
+  const check = [...host.querySelectorAll('tr')].find(row => row.firstElementChild?.textContent?.includes('Landing rate OK'));
+  expect(check?.lastElementChild?.textContent).toMatch(passed ? /yes$/ : /NO$/);
+  expect(flown.safeLandingRate).toBe(passed);
+  if (!passed) expect(flown.comments).toContain('just above your 25.4 ft/s');
+  expect(runsToCsv([flown], units.IMPERIAL_UNITS)).toContain('landing 25.4 ft/s');
+  const { headers, rows } = runsToTable([flown], units.IMPERIAL_UNITS);
+  expect(rows[0]?.at(-1)).toContain('landing 25.4 ft/s');
+  expect(rows[0]?.[headers.indexOf('Landing rate OK')]).toBe(passed ? 'yes' : 'NO');
+});
+
+it.each([[6.98, true], [7.02, false]])('reports a 7 m/s cutoff with a %s m/s landing', (landing, passed) => {
+  const flight = fakeResult();
+  flight.series['Vz'] = flight.series.time.map((_, i) => i === flight.series.time.length - 1 ? -landing : 0);
+  flight.summary.groundHitVelocity = landing;
+  const flown = run(flight, { maxLandingRate: 7 }, units.METRIC_UNITS);
+  expect(flown.safeLandingRate).toBe(passed);
+  expect(runsToCsv([flown], units.METRIC_UNITS)).toContain('landing 7 m/s (22.966 ft/s)');
+  if (!passed) expect(flown.comments).toContain('just above your 7 m/s (22.966 ft/s) landing target');
+  expect(runsToCsv([flown], units.METRIC_UNITS)).not.toContain('22.965879');
+});
+
+it.each([[6.07, false], [6.09, true]])('grades %s:1 against a 6.08:1 minimum without a misleading failure number', (ratio, passed) => {
+  const flight = fakeResult();
+  flight.effectiveLaunchRodLength = 100;
+  flight.series['g'] = flight.series.time.map(() => 10);
+  flight.series.thrust = flight.series.mass.map(mass => mass * 10 * ratio);
+  const flown = run(flight, { minThrustToWeight: 6.08 });
+  expect(flown.thrustToWeightAtRod).toBeCloseTo(ratio);
+  expect(flown.safeThrustToWeight).toBe(passed);
+  if (passed) expect(flown.comments).not.toContain('Thrust:weight');
+  else {
+    expect(flown.comments).toContain('just below your 6.08:1 minimum');
+    expect(flown.comments).not.toContain('6.1:1 at rod exit');
+  }
+});
+
+it('displays a 90 ft/s preferred opening in Results, warnings and exports', () => {
+  const maxDeploymentVelocity = units.uiToSi('velocity', 'ft/s', 90);
+  const warning = { key: 'HighSpeedDeployment', message: 'Opening speed' };
+  const flown = run(fakeResult(), { maxDeploymentVelocity }, units.IMPERIAL_UNITS);
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { velocity: 'ft/s' } }));
+  render(<SimRunDetails run={flown} />);
+  expect(host.textContent).toContain('preferred opening 90 ft/s (27.432 m/s)');
+  expect(formatWarning(warning, units.IMPERIAL_UNITS, { maxDeploymentVelocity, warnDeploymentVelocity: maxDeploymentVelocity }).label).toContain('your 90 ft/s (27.432 m/s) limit');
+  expect(runsToCsv([flown], units.IMPERIAL_UNITS)).toContain('preferred opening 90 ft/s (27.432 m/s)');
+});
+
+it('uses the rod-exit limit in the Results check and Rail needed', () => {
+  const threshold = units.uiToSi('velocity', 'ft/s', 55.4);
+  const exit = units.uiToSi('velocity', 'ft/s', 55.2);
+  const flight = fakeResult();
+  flight.summary.launchRodVelocity = exit;
+  flight.effectiveLaunchRodLength = 3;
+  const flown = run(flight, { minRodExitVelocity: threshold }, units.IMPERIAL_UNITS);
+  flown.railProfile = { segments: [[0, exit, 0, 3]], railM: 3, offsetM: 0, allowance: false, thrustEnded: false };
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { velocity: 'ft/s' } }));
+  render(<SimRunDetails run={flown} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  expect(host.textContent).toContain('Lift-off speed OK (≥ 55.4 ft/s');
+  expect(host.textContent).toContain('Did not reach 55.4 ft/s');
+  expect(flown.safeLiftoffSpeed).toBe(false);
+});
+
+it('exports identical default headers for a snapshot of default values', () => {
+  const legacy = run();
+  const equivalent = { ...legacy, safetyLimits: { minRodExitVelocity: 15, maxLandingRate: 6.1 } };
+  expect(runsToCsv([equivalent])).toBe(runsToCsv([legacy]));
+  expect(runsToTable([equivalent])).toEqual(runsToTable([legacy]));
+});
+
+it('uses a single comparison in tiny landing and rod-exit check labels', () => {
+  render(<SimRunDetails run={run(fakeResult(), { maxLandingRate: 0.0004, minRodExitVelocity: 0.0001 })} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  expect(host.textContent).toContain('Landing rate OK (limit under 0.001 m/s [0.001 ft/s])');
+  expect(host.textContent).toContain('Lift-off speed OK (limit under 0.001 m/s [under 0.001 ft/s])');
+});
+
+it.each([
+  [units.INITIAL_UNITS, '27.42 m/s (89.961 ft/s)', '27.432 m/s (90 ft/s)'],
+  [units.IMPERIAL_UNITS, '89.961 ft/s (27.42 m/s)', '90 ft/s (27.432 m/s)'],
+] as const)('prints ascending opening guidance and warning bounds in %j', (display, preferred, ceiling) => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: display }));
+  const personal = { maxDeploymentVelocity: 27.42 };
+  render(<SimRunDetails run={run(fakeResult(), personal)} />);
+  expect(host.textContent).toContain(`Caution above ${preferred} through ${ceiling}, Danger above ${ceiling}.`);
+  const warning = { key: 'HighSpeedDeployment', message: '', priority: 'HIGH' } as const;
+  const formatted = formatWarning(warning, display, { ...personal, warnDeploymentVelocity: 27.432 });
+  expect(formatted.label).toContain(`It prefers your ${preferred} limit`);
+  expect(formatted.label).toContain(`cautions up to ${ceiling}.`);
+});
+
+it('uses prose for tiny preferred opening and caution ceiling bounds', () => {
+  render(<SimRunDetails run={run(fakeResult(), { maxDeploymentVelocity: 0.0001, warnDeploymentVelocity: 0.0002 })} />);
+  const policy = [...host.querySelectorAll('.simdet-comments')].find(p => p.textContent?.includes('A simulator opening-speed flag'));
+  expect(policy?.textContent).toContain('Your preferred opening speed limit is under 0.001 m/s');
+  expect(policy?.textContent).toContain('Caution above the preferred limit through the caution ceiling, Danger above the caution ceiling.');
+  expect(policy?.textContent).toContain('The caution ceiling is under 0.001 m/s');
+  expect(policy?.textContent).not.toMatch(/≤<|above <|through </);
+});
+
+it('keeps an abort or another known failure when the recorded landing check is unavailable', () => {
+  const broken: SimRun = { ...run(), id: 'broken-landing', safetyLimits: { maxLandingRate: 0 },
+    safeLandingRate: false, comments: 'Stale landing warning.', commentLevels: ['warning'], commentChecks: ['maxLandingRate'], simWarnings: [] };
+  const aborted = { ...broken, id: 'aborted', simWarnings: [{ key: 'SIM_ABORT', message: 'Simulation aborted.', priority: 'HIGH' }] } as SimRun;
+  const another = { ...broken, id: 'bad-thrust', safeThrustToWeight: false };
+  render(<SimHistory runs={[broken, aborted, another]} onRunsChange={() => {}} />);
+  openTable();
+  const cells = [...host.querySelectorAll('tr.motor-row .sr-only')];
+  expect(cells.map(cell => cell.textContent)).toEqual([
+    'Checks unavailable', 'Failed checks (some checks unavailable)', 'Failed checks (some checks unavailable)',
+  ]);
+  expect(cells[1]?.parentElement?.querySelector('[aria-hidden="true"]')?.textContent).toBe('⚠');
+  expect(cells[1]?.parentElement?.title).toBe('Some checks unavailable');
+  expect(flightNotes(aborted, units.METRIC_UNITS).comments).toEqual([]);
+
+  const print = designPrintHtml({ tree: { name: 'Fixture', components: [] }, info, units: units.METRIC_UNITS,
+    radiusMode: 'diameter', withMotors: true, appVersion: 'fixture', changedSince: null, run: aborted });
+  expect(print).toContain('The flight stopped early');
+  expect(print).toContain('Checks unavailable: landing');
+  expect(print).not.toContain('Stale landing warning.');
+  const csv = runsToCsv([aborted], units.METRIC_UNITS);
+  expect(csv).toContain('SIM_ABORT');
+  expect(csv).toContain('Flight incomplete');
+  expect(csv).not.toContain('Stale landing warning.');
+  const { headers, rows } = runsToTable([another], units.METRIC_UNITS);
+  expect(rows[0]?.[headers.indexOf('Landing rate OK')]).toBe('Checks unavailable');
+  expect(rows[0]?.[headers.indexOf('Thrust:weight OK')]).toBe('NO');
+});
+
+it('ignores unavailable lift-off, thrust and booster landing flags in History', () => {
+  const broken: SimRun = { ...run(), safeLiftoffSpeed: false, safeThrustToWeight: false,
+    safetyLimits: { minRodExitVelocity: 0, minThrustToWeight: 0, maxLandingRate: 0 },
+    branches: [{ name: 'Booster', apogee: 100, tumbles: false, deployments: [], landingRate: 10, safeLandingRate: false }],
+    comments: '', commentLevels: [], simWarnings: [] };
+  render(<SimHistory runs={[broken]} onRunsChange={() => {}} />);
+  openTable();
+  expect(host.querySelector('tr.motor-row .sr-only')?.textContent).toBe('Checks unavailable');
+});
+
+it('preserves a missed deployment caution when the opening checks are unavailable', () => {
+  const saved: SimRun = { ...run(), missedRecoveryDeployment: true, safetyLimits: { warnDeploymentVelocity: 0 }, comments: '', simWarnings: [] };
+  render(<SimHistory runs={[saved]} onRunsChange={() => {}} />);
+  openTable();
+  expect(host.querySelector('tr.motor-row .sr-only')?.textContent).toBe('Caution (some checks unavailable)');
+});
+
+it.each([
+  [0.9999, undefined], [3.0001, undefined], [2.1, { minStaticMargin: 5, maxStaticMargin: 1 }],
+] as const)('exports the measured %s cal when the display uses words or the check is unavailable', (cal, safetyLimits) => {
+  const saved = { ...run(), launchStaticMarginCal: cal, safetyLimits };
+  const label = 'Static margin at launch guide exit (cal)';
+  const [header, record] = runsToCsv([saved]).split('\n').map(line => line.split(','));
+  expect(record?.[header!.indexOf(label)]).toBe(String(cal));
+  const { headers, rows } = runsToTable([saved]);
+  expect(rows[0]?.[headers.indexOf(label)]).toBe(cal);
+});
+
+it.each([
+  { importedSummary: true, launchStaticMarginCal: 2.1 }, { launchStaticMarginCal: null }, { launchStaticMarginCal: Infinity },
+] as const)('leaves the export margin blank for an imported or unavailable measurement (%j)', fields => {
+  const saved = { ...run(), ...fields };
+  const label = 'Static margin at launch guide exit (cal)';
+  const [header, record] = runsToCsv([saved]).split('\n').map(line => line.split(','));
+  expect(record?.[header!.indexOf(label)]).toBe('');
+  const { headers, rows } = runsToTable([saved]);
+  expect(rows[0]?.[headers.indexOf(label)]).toBe('');
+});
+
+it('preserves corrupt recorded limits and marks only the affected checks unavailable', () => {
+  const legacy = { ...run(), id: 'legacy', safeLandingRate: true, comments: '', simWarnings: [] };
+  const broken = { ...legacy, id: 'broken', launchStaticMarginCal: 2.1, launchGuideDesignValues: [], safetyLimits: {
+    minRodExitVelocity: 0, maxDeploymentVelocity: 200, warnDeploymentVelocity: 10, maxLandingRate: -1,
+    minStaticMargin: 5, maxStaticMargin: 1,
+  } };
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([broken, legacy]));
+  const saved = loadRuns().find(record => record.id === 'broken')!;
+  expect(saved.safetyLimits).toEqual(broken.safetyLimits);
+  render(<SimRunDetails run={saved} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  const verdict = (label: string) => [...host.querySelectorAll('tr')]
+    .find(row => row.firstElementChild?.textContent === label)?.lastElementChild?.textContent;
+  expect(verdict('Landing rate OK')).toBe('Checks unavailable');
+  expect(verdict('Safe deployment')).toBe('Checks unavailable');
+  expect(verdict('Thrust : weight OK')).toMatch(/yes$/);
+  expect(verdict('Static margin')).toBe('Checks unavailable');
+  expect(verdict('Static margin at launch guide exit')).toContain('2.10');
+  expect(host.textContent).not.toContain('Preferred opening speed ≤');
+  render(<SimHistory runs={[saved]} onRunsChange={() => {}} />);
+  openTable();
+  expect(host.querySelector('tr.motor-row .sr-only')?.textContent).toBe('Checks unavailable');
+  const print = designPrintHtml({ tree: { name: 'Fixture', components: [] }, info, units: units.METRIC_UNITS,
+    radiusMode: 'diameter', withMotors: true, appVersion: 'fixture', changedSince: null, run: saved });
+  expect(print).toContain('Checks unavailable: rod exit, preferred opening, opening caution ceiling, landing, minimum static margin, maximum static margin');
+  expect(print).toContain('Launch stability: 2.10 cal');
+  const [csvHeader, csvRow] = runsToCsv([saved], units.METRIC_UNITS).split('\n').map(line => line.split(','));
+  expect(csvRow?.[csvHeader!.indexOf('Static margin at launch guide exit (cal)')]).toBe('2.1');
+  expect(csvRow?.[csvHeader!.indexOf('Static margin OK')]).toBe('Checks unavailable');
+  const { headers, rows } = runsToTable([saved, legacy], units.METRIC_UNITS);
+  expect(rows.map(row => row[headers.indexOf('Landing rate OK')])).toEqual(['Checks unavailable', 'yes']);
+  expect(rows[0]?.[headers.indexOf('Safe deployment')]).toBe('Checks unavailable');
+  expect(rows[0]?.[headers.indexOf('Thrust:weight OK')]).toBe('yes');
+  expect(rows[0]?.[headers.indexOf('Static margin at launch guide exit (cal)')]).toBe(2.1);
+  expect(rows[0]?.[headers.indexOf('Static margin OK')]).toBe('Checks unavailable');
+});
+
+it('preserves the base default reports, exports and sizing byte for byte', () => {
+  const flight = fakeResult();
+  const landing = units.uiToSi('velocity', 'ft/s', 22);
+  flight.series['Vz'] = flight.series.time.map((_, index) => index === flight.series.time.length - 1 ? -landing : 0);
+  flight.summary.groundHitVelocity = landing;
+  const legacy = { ...run(flight), id: 'default-fixture', when: 0 };
+  render(<SimRunDetails run={legacy} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  const labels = [...host.querySelectorAll('tr')].flatMap(row => {
+    const label = row.firstElementChild?.textContent ?? '';
+    return /Landing rate OK|Safe deployment|Lift-off speed OK|Thrust : weight OK|Static margin/.test(label) ? [label] : [];
+  });
+  expect(labels).toHaveLength(6);
+  const deploymentNote = [...host.querySelectorAll('.simdet-comments')]
+    .find(p => p.textContent?.includes('A simulator opening-speed flag'))?.textContent;
+  expect(deploymentNote).toBeDefined();
+  const tree: RocketTree = { name: 'Big Dog 4in', components: [{ type: 'stage', children: [
+    { type: 'bodytube', id: 'body', length: 0.37, outerRadius: 0.012, thickness: 0.001, children: [
+      { type: 'parachute', id: 'main', name: 'Main', diameter: 0.28, cd: 0.8, deployEvent: 'apogee' },
+    ] },
+  ] }] };
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+  let printHtml: string;
+  try {
+    printHtml = designPrintHtml({ tree, info, units: units.INITIAL_UNITS, radiusMode: 'diameter',
+      withMotors: true, appVersion: 'fixture', changedSince: null, run: { ...legacy, when: NaN } });
+  } finally {
+    vi.useRealTimers();
+  }
+  const sizing = recoverySizing({ tree, recovery: { state: 'ok', mass: 0.04, multiStage: false },
+    deviceMass: () => null, presets: [], launch: DEFAULT_CONDITIONS });
+  expect(sizing.state).toBe('ok');
+  const outputs = {
+    csvCommentsAndLabels: JSON.stringify([runsToCsv([legacy], units.INITIAL_UNITS), legacy.comments, labels]),
+    deploymentNote,
+    table: JSON.stringify(runsToTable([legacy], units.INITIAL_UNITS)),
+    printHtml,
+    sizing: JSON.stringify(sizing),
+  };
+  const digests = Object.fromEntries(Object.entries(outputs).map(([key, value]) =>
+    [key, createHash('sha256').update(value!).digest('hex')]));
+  expect(digests).toEqual(BASE_DEFAULT_DIGESTS);
+});
+
+const BASE_DEFAULT_DIGESTS = {
+  csvCommentsAndLabels: '8fc414b6a55f4a12088ed3254dee13eeccdd9b061b92be4c4b24a0ed7dec1adc',
+  deploymentNote: '0b8e35451b04f85391b3e0ad7c77eeba140a64810431d29a05734c52a111af69',
+  table: '824ece0aebfc52275c9e4c8ec95a381b12b878c7a6a3b8ab84019a5633f95e90',
+  printHtml: '5fcde07e9ed988d9d9eab4977e270082812722526e26de857834aad3743d02b3',
+  sizing: '90031109c06dddef69cb09316b8cf9f7c21149d8db516a36b3141f161ebb9f86',
+};
+
+it('preserves the base default boundary output in reports, Results, exports and print', () => {
+  const surfaces = { notes: [], checks: [], deploymentNote: [], csv: [], xlsxTable: [], printHtml: [] } as Record<string, string[]>;
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+  try {
+    for (const display of defaultOracleUnits) {
+      localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: display }));
+      const fixtures = defaultBoundaryRuns(display);
+      expect(fixtures).toHaveLength(81);
+      const runs = fixtures.map(({ run }) => run);
+      for (const { run, value, measured, field } of fixtures) {
+        expect(measured, `${run.id} ${field}`).toBeCloseTo(value, 10);
+        act(() => root.render(<PrefsProvider key={display.velocity}><SimRunDetails key={run.id} run={run} /></PrefsProvider>));
+        act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+        const checks = [...host.querySelectorAll('h3')].find(heading => heading.textContent === 'Checks & motor')!
+          .parentElement!.querySelectorAll('tr');
+        expect(checks.length).toBeGreaterThanOrEqual(5);
+        surfaces.checks!.push(JSON.stringify([...checks].map(row => [...row.cells].map(cell => cell.textContent))));
+        const deploymentNote = [...host.querySelectorAll('.simdet-comments')]
+          .find(p => p.textContent?.includes('A simulator opening-speed flag'))?.textContent;
+        expect(deploymentNote).toBeTruthy();
+        surfaces.deploymentNote!.push(deploymentNote!);
+        surfaces.notes!.push(JSON.stringify([run.comments, run.commentLevels, run.commentAcks]));
+        surfaces.printHtml!.push(designPrintHtml({ tree: defaultOracleTree, info: defaultOracleInfo, units: display,
+          radiusMode: 'diameter', withMotors: true, appVersion: 'fixture', changedSince: null, run: { ...run, when: NaN } }));
+      }
+      surfaces.csv!.push(runsToCsv(runs, display));
+      surfaces.xlsxTable!.push(JSON.stringify(runsToTable(runs, display)));
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+  const digests = Object.fromEntries(Object.entries(surfaces).map(([key, output]) =>
+    [key, createHash('sha256').update(JSON.stringify(output)).digest('hex')]));
+  expect(digests).toEqual(BASE_DEFAULT_BOUNDARY_DIGESTS);
+});
+
+const BASE_DEFAULT_BOUNDARY_DIGESTS = {
+  notes: 'c9a38d2ed739331bb1a922b5edce2c69b4b49d86735aa4130b43bc67e0827026',
+  checks: '0d2fa4574be8950671d46315da55aefb605f725f8e7cfb990f02dc32f73d1fa5',
+  deploymentNote: '1338ae2a578b1d4feaa317286d82f2d0189de56f099128e61b237416c3ef411f',
+  csv: '9f1a6cd601ea802c188df40bb18632432b29fa73b3366b4fc5170ed1ab891b72',
+  xlsxTable: 'f0958197a7ef33781cbe229f5369a899e80c4fa22ad6a18d6161b8d9c35f73ff',
+  printHtml: '33e92010bf0e961ba88c5d89227ffe970f6e512c474c7f275b39fc82e4bcbd14',
+};

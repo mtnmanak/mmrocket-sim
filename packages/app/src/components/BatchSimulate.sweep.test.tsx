@@ -1,13 +1,16 @@
 // @vitest-environment happy-dom
+import { createHash } from 'node:crypto';
 import { StrictMode, act } from 'react';
 import { strFromU8, unzipSync } from 'fflate';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IgnitionEvent, MotorSpec, RocketTree } from '@online-openrocket/engine';
-import { PrefsProvider } from '../prefs/PrefsContext.js';
+import { PrefsProvider, usePrefs } from '../prefs/PrefsContext.js';
+import { uiToSi } from '../prefs/units.js';
 import type { DesignMatchKey, SimRun } from '../services/simReport.js';
 import { MOTOR_DB, MOTOR_DB_DATE, fitsMount, getCatalogue, impulseClassesForMount, isAvailable, setCatalogueOverlay } from '../services/motorDb.js';
 import { batchLoadoutText } from '../services/batchLoadout.js';
+import { defaultBoundaryRuns, defaultOracleUnits } from '../services/defaultSafetyOracle.testSupport.js';
 import { loadBatchMyMotors } from '../services/batchMyMotors.js';
 import { noteText } from '../services/noteField.js';
 import { labelMotor } from '../services/motorLabels.testSupport.js';
@@ -149,16 +152,18 @@ const CLUSTER_TREE: RocketTree = {
 const CLUSTER_MOUNTS: BatchMountOption[] = [{ ...MOUNTS[0]!, label: '24 mm cluster', motorCount: 4 }];
 
 function mount({ strict = false, launch = DEFAULT_CONDITIONS, tree = TREE, mounts = MOUNTS, weighed, retainedHardware, provenance,
-  assignedIgnitions = {}, assignedMotors = {}, assignedAutoDelays, refusedMountIds, fingerprintDesign, warningAckDesignId }: {
+  assignedIgnitions = {}, assignedMotors = {}, assignedAutoDelays, refusedMountIds, fingerprintDesign, warningAckDesignId, children }: {
   strict?: boolean; launch?: LaunchConditions; tree?: RocketTree; mounts?: BatchMountOption[]; weighed?: BatchWeighed;
   retainedHardware?: Pick<BatchWeighed, 'mountId' | 'deltaKg'>; provenance?: DesignMatchKey | null;
   assignedIgnitions?: Record<string, { event: IgnitionEvent; delay: number }>;
   assignedMotors?: Record<string, MotorSpec>; assignedAutoDelays?: Record<string, boolean>; refusedMountIds?: string[];
   fingerprintDesign?: designFingerprint.FingerprintDesign;
   warningAckDesignId?: string;
+  children?: React.ReactNode;
 } = {}) {
   const dialog = (
     <PrefsProvider>
+      {children}
       <BatchSimulate
         tree={tree} info={{} as never} mounts={mounts} initialMountId="mount"
         assignedMountMotors={{}} assignedMotors={assignedMotors} assignedMotorIds={{}} assignedIgnitions={assignedIgnitions}
@@ -193,6 +198,23 @@ const type = (input: HTMLInputElement, text: string) => act(() => {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 });
 const start = () => act(async () => { primary().click(); });
+
+it.each([
+  [6.1, null],
+  [8, 'Judged against your safety limits: landing 8 m/s'],
+] as const)('only discloses a custom limit for the completed sweep (%s m/s)', async (maxLandingRate, disclosure) => {
+  function SetLimits() {
+    const { editPrefs } = usePrefs();
+    return <button onClick={() => editPrefs(prefs => ({ ...prefs, safetyLimits: { maxLandingRate } }))}>Set test limits</button>;
+  }
+  sweep.mockResolvedValue({ rows: [row('test', 'Test motor', 300)], stopped: false });
+  mount({ children: <SetLimits /> });
+  act(() => buttons().find(button => button.textContent === 'Set test limits')!.click());
+  await start();
+  expect(host.textContent).toContain('Completed sweep');
+  if (disclosure) expect(host.textContent).toContain(disclosure);
+  else expect(host.textContent).not.toContain('Judged against your safety limits:');
+});
 
 it('passes the editor refusals when fingerprinting a Batch sweep', async () => {
   const fingerprint = vi.spyOn(designFingerprint, 'flightDesignFingerprint');
@@ -1225,11 +1247,31 @@ it('124/125 offers all matching empty tubes by default, restores defaults on pic
   expect(host.textContent).toContain('m2’s max motor length');
 });
 
-it('r2 keeps the Danger mark when an explicit minimum accepts that guidance check', async () => {
+it.each([55.4, 55.432])('shows the same %s ft/s personal threshold in the Batch disclosure, headers and cells', async threshold => {
+  const minRodExitVelocity = uiToSi('velocity', 'ft/s', threshold);
+  const rodExitVelocity = uiToSi('velocity', 'ft/s', 55.2);
+  const safetyLimits = { minRodExitVelocity };
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { velocity: 'ft/s', length: 'ft' }, safetyLimits }));
+  const short = row('short', 'Short rail', 300);
+  Object.assign(short.run!, { safetyLimits, rodExitVelocity, safeLiftoffSpeed: false,
+    railProfile: { segments: [[0, rodExitVelocity, 0, 3]], railM: 3, offsetM: 0, allowance: false, thrustEnded: false } });
+  sweep.mockResolvedValue({ rows: [short], stopped: false });
+  mount();
+  await start();
+  expect(host.textContent).toContain(`Judged against your safety limits: rod exit ${threshold} ft/s`);
+  const headers = [...host.querySelectorAll('.motor-table th')].map(header => header.textContent);
+  expect(headers.slice(4, 6)).toEqual([`Travel for ${threshold} ft/s (ft)`, `Rail for ${threshold} ft/s (ft)`]);
+  for (const index of [4, 5]) expect(bodyRows()[0]?.children[index]?.textContent).toContain(`${threshold} ft/s not reached`);
+});
+
+it('names the Batch minima that waive recorded flight checks and labels the exported flags', async () => {
   localStorage.setItem('online-openrocket.batch-criteria.v1', JSON.stringify({ minRodExit: 12, minThrustToWeight: 3 }));
+  const safetyLimits = { minRodExitVelocity: 18, minThrustToWeight: 6 };
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ safetyLimits }));
   const warned = row('warned', 'Warning motor', 300);
-  Object.assign(warned.run!, { rodExitVelocity: 13, thrustToWeightAtRod: 4, simWarnings: [],
-    comments: 'Rod-exit speed 13 < guidance. | Thrust:weight 4:1 at rod exit < 5:1.', commentLevels: ['warning', 'warning'] });
+  Object.assign(warned.run!, { safetyLimits, rodExitVelocity: 13, thrustToWeightAtRod: 4, safeLiftoffSpeed: false, safeThrustToWeight: false, simWarnings: [],
+    comments: 'Rod-exit speed 13 < guidance. | Thrust:weight 4:1 at rod exit < 5:1.', commentLevels: ['warning', 'warning'],
+    commentChecks: ['minRodExitVelocity', 'minThrustToWeight'] });
   sweep.mockResolvedValue({ rows: [warned], stopped: false });
   mount();
   await start();
@@ -1238,7 +1280,129 @@ it('r2 keeps the Danger mark when an explicit minimum accepts that guidance chec
   expect(verdict).toContain('⚠ danger');
   expect(host.textContent).toContain('1 met your criteria');
   expect(loadRuns().map(r => r.id)).toEqual(['warned']);
+  const disclosure = [...host.querySelectorAll('p.motor-db-meta')].filter(p => p.textContent?.startsWith('Batch uses a minimum'));
+  expect(disclosure).toHaveLength(2);
+  expect(disclosure[1]?.textContent).toContain('Batch uses a minimum rod-exit speed of 12.0 m/s');
+  expect(disclosure[1]?.textContent).toContain('Batch uses a minimum thrust to weight of 3:1 for acceptance.');
+  act(() => { buttons().find(b => b.textContent === '⬇ CSV')!.click(); });
+  const csv = await vi.mocked(downloadBlob).mock.calls[0]![0].text();
+  const [header, data] = csv.split('\n').map(line => line.split(','));
+  for (const label of ['Lift-off speed OK (recorded flight check)', 'Thrust:weight OK (recorded flight check)']) {
+    expect(data?.[header!.indexOf(label)]).toBe('NO');
+  }
+  act(() => { buttons().find(b => b.textContent === '⬇ XLSX')!.click(); });
+  const files = unzipSync(new Uint8Array(await vi.mocked(downloadBlob).mock.calls[1]![0].arrayBuffer()));
+  expect(strFromU8(files['xl/worksheets/sheet1.xml']!)).toContain('Lift-off speed OK (recorded flight check)');
+  expect(strFromU8(files['xl/worksheets/sheet1.xml']!)).toContain('Thrust:weight OK (recorded flight check)');
 });
+
+it('preserves the base Batch copy and export labels for default safety limits and a 14 m/s criterion', async () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { velocity: 'm/s', length: 'm' } }));
+  localStorage.setItem('online-openrocket.batch-criteria.v1', JSON.stringify({ minRodExit: 14 }));
+  const warned = row('warned-default', 'Warning motor', 300);
+  Object.assign(warned.run!, { rodExitVelocity: 14.5, safeLiftoffSpeed: false,
+    comments: 'Rod-exit speed 14.5 < guidance.', commentLevels: ['warning'], commentChecks: ['minRodExitVelocity'] });
+  sweep.mockResolvedValue({ rows: [warned], stopped: false });
+  mount();
+  expect(host.textContent).not.toContain('Batch uses a minimum');
+  await start();
+  // Pinned from 047da438 BatchSimulate.tsx, simStore.ts and railNeeded.ts.
+  expect(host.textContent).toContain('Open is available for rows saved when the sweep ended. Changing criteria updates verdicts.');
+  expect(host.textContent).not.toContain('Batch uses a minimum');
+  expect(bodyRows()[0]?.lastElementChild?.textContent).toContain('✓ accepted');
+  const railLabels = ['Travel for 14.0 m/s (m)', 'Rail for 14.0 m/s (m)'];
+  expect([...host.querySelectorAll('.motor-table th')].map(header => header.textContent).slice(4, 6)).toEqual(railLabels);
+  act(() => { buttons().find(b => b.textContent === '⬇ CSV')!.click(); });
+  const csvHeader = (await vi.mocked(downloadBlob).mock.calls[0]![0].text()).split('\n')[0]!.split(',');
+  act(() => { buttons().find(b => b.textContent === '⬇ XLSX')!.click(); });
+  const files = unzipSync(new Uint8Array(await vi.mocked(downloadBlob).mock.calls[1]![0].arrayBuffer()));
+  const sheet = strFromU8(files['xl/worksheets/sheet1.xml']!);
+  for (const label of [...railLabels, 'Lift-off speed OK', 'Thrust:weight OK']) {
+    expect(csvHeader).toContain(label);
+    expect(sheet).toContain(`>${label}</t>`);
+  }
+  expect(csvHeader.join(',')).not.toContain('(recorded flight check)');
+  expect(sheet).not.toContain('(recorded flight check)');
+});
+
+it('uses the explicit 15 m/s Batch minimum in the ft/s disclosure, rail cells and both exports', async () => {
+  const safetyLimits = { minRodExitVelocity: uiToSi('velocity', 'ft/s', 60) };
+  const rodExitVelocity = uiToSi('velocity', 'ft/s', 49.1);
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { velocity: 'ft/s', length: 'ft' }, safetyLimits }));
+  localStorage.setItem('online-openrocket.batch-criteria.v1', JSON.stringify({ minRodExit: 15 }));
+  const short = row('explicit', 'Short rail', 300);
+  Object.assign(short.run!, { safetyLimits, rodExitVelocity, safeLiftoffSpeed: false,
+    railProfile: { segments: [[0, rodExitVelocity, 0, 3]], railM: 3, offsetM: 0, allowance: false, thrustEnded: false } });
+  sweep.mockResolvedValue({ rows: [short], stopped: false });
+  mount();
+  await start();
+  expect(host.textContent).toContain('Batch uses a minimum rod-exit speed of 49.213 ft/s (15 m/s) for acceptance.');
+  const labels = ['Travel for 49.213 ft/s (ft)', 'Rail for 49.213 ft/s (ft)'];
+  expect([...host.querySelectorAll('.motor-table th')].map(header => header.textContent).slice(4, 6)).toEqual(labels);
+  for (const index of [4, 5]) expect(bodyRows()[0]?.children[index]?.textContent).toContain('49.213 ft/s not reached');
+  expect(bodyRows()[0]?.lastElementChild?.textContent).toContain('✗ rod-exit velocity');
+  act(() => { buttons().find(b => b.textContent === '⬇ CSV')!.click(); });
+  const csvHeader = (await vi.mocked(downloadBlob).mock.calls[0]![0].text()).split('\n')[0]!.split(',');
+  act(() => { buttons().find(b => b.textContent === '⬇ XLSX')!.click(); });
+  const files = unzipSync(new Uint8Array(await vi.mocked(downloadBlob).mock.calls[1]![0].arrayBuffer()));
+  for (const label of labels) {
+    expect(csvHeader).toContain(label);
+    expect(strFromU8(files['xl/worksheets/sheet1.xml']!)).toContain(`>${label}</t>`);
+  }
+});
+
+it.each(defaultOracleUnits.flatMap(display => [undefined, 14].map(criterion => ({ display, criterion }))))(
+  'preserves the base default Batch boundary output with $display.velocity and criterion $criterion', async ({ display, criterion }) => {
+    // Keep asynchronous design fingerprint completion out of the safety-output fixture.
+    vi.spyOn(designFingerprint, 'flightDesignFingerprint').mockResolvedValue(undefined);
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: display }));
+    if (criterion !== undefined) localStorage.setItem('online-openrocket.batch-criteria.v1', JSON.stringify({ minRodExit: criterion }));
+    const rows = defaultBoundaryRuns(display).map(({ run }) => ({ ...row(run.id, run.id, run.maxAltitude), run }));
+    sweep.mockResolvedValue({ rows, stopped: false });
+    mount();
+    await start();
+    expect(bodyRows()).toHaveLength(81);
+    const headers = [...host.querySelectorAll('.motor-table th')].map(header => header.textContent);
+    const cells = bodyRows().map(row => [...row.cells].map(cell => cell.textContent));
+    expect(cells.some(row => /not reached within/i.test(row[5] ?? ''))).toBe(true);
+    act(() => { buttons().find(b => b.textContent === '⬇ CSV')!.click(); });
+    const csv = await vi.mocked(downloadBlob).mock.calls[0]![0].text();
+    act(() => { buttons().find(b => b.textContent === '⬇ XLSX')!.click(); });
+    const files = unzipSync(new Uint8Array(await vi.mocked(downloadBlob).mock.calls[1]![0].arrayBuffer()));
+    const xlsxSheet = strFromU8(files['xl/worksheets/sheet1.xml']!);
+    const outputs = { headers: JSON.stringify(headers), cells: JSON.stringify(cells), csv, xlsxSheet };
+    const digests = Object.fromEntries(Object.entries(outputs).map(([key, output]) =>
+      [key, createHash('sha256').update(output).digest('hex')]));
+    const scenario = `${display.velocity} ${criterion ?? 'default'}`;
+    expect(digests).toEqual(BASE_BATCH_BOUNDARY_DIGESTS[scenario]);
+  });
+
+const BASE_BATCH_BOUNDARY_DIGESTS: Record<string, Record<string, string>> = {
+  'm/s default': {
+    headers: '65d84861b97e3117d790fc46411f5500123a936c630186364d46533b62ed62f9',
+    cells: '9d7e0b4340705e447b9ad4a9ad6f4b10ddf2f34b38a3c569fdc541d52137402d',
+    csv: '9f7e8cced8ff3f44bd845769af6153508ee59cea5bb1b908957501d9de2e52db',
+    xlsxSheet: '77f2da0c046960f827744af4dd3ed5d2ceb23106d4b86bb24a04d222537e2534',
+  },
+  'm/s 14': {
+    headers: '252c780e00b547ca7c19625fc08dbeb1ad6be832547fe25b35ffda4e46055e98',
+    cells: '02cff32138c0df58688b2e27cff6c46980784b68da742100d6a26b5bffd1d797',
+    csv: 'f5670150c4cc43d00a104bffb2bdf9314d4c25a83718718d891a030cf5a439bc',
+    xlsxSheet: 'e6874553fa190a7c50ccb55aa1be5a4f8fdc71bf26aa90398c6cd802e5613ad8',
+  },
+  'ft/s default': {
+    headers: '161f25058295a16a663abb7cc2d0ee2ea46f24a74a7723f9de2ab75bb3184072',
+    cells: '28a7541b87d59e80593dcb60a5e76a453b44b8017a3eea75bcf192906e97ac35',
+    csv: '004a30bc6d5700f92d6ca667c02c339adbe4d3541869c3526f331f4d5bc3815e',
+    xlsxSheet: '779079fee24cafedcf4a35a87ad8f23d8ba9aa3d3afb7df65fe418a06ff7ffde',
+  },
+  'ft/s 14': {
+    headers: 'c003b66bf7efb2972833b54f6593d4e9af09d4804bc67f0b30ac695af3096a44',
+    cells: 'e446be6e9b6eb1c98396103f7886237a70828f0d09e4286fcabfe216a5e3bca0',
+    csv: 'd4437fa1cb20b3f619f30962b278f253cbe6b5dfdad476be6ce7fba89b973a75',
+    xlsxSheet: '338948034b0ffd46aa95349d8d3451b5204d33b26a9a585380c242b7fc901ac2',
+  },
+};
 
 it('J23 and S3c-8 include the final row’s thrust mark in the dialog Tab order', async () => {
   const warned = row('warned', 'Unbalanced', 310), balanced = row('balanced', 'Balanced', 300);

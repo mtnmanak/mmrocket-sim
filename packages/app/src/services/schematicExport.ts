@@ -1,3 +1,4 @@
+import { effectiveSafetyLimits, safetyLimitsText } from './safetyLimits.js';
 import { fmtSi, type UnitSelection } from '../prefs/units.js';
 import { FIN_DRAWING_OMISSION_NOTE } from '../tree/finOutline.js';
 import { escapeXml } from './xmlUtil.js';
@@ -71,7 +72,7 @@ export function dataHeader(d: ExportData) {
         const cg = `CG ${fmtSi('length', u.length, i.cg, 3)} ${u.length}`;
         // A printed template carries both margin units.
         const margin = cp ? formatStability(i, d.stabilityUnit ?? 'both') : '';
-        const state = cp ? stabilityState(shownStability(i), i.stabilityFloorCal) : null;
+        const state = cp ? stabilityState(shownStability(i), i.stabilityFloorCal, effectiveSafetyLimits(i.safetyLimits)) : null;
         if (state === 'under' || isStabilityCaution(state)) {
           stability = { index: lines.length, tier: state === 'under' ? 'danger' : 'caution' };
         }
@@ -82,6 +83,11 @@ export function dataHeader(d: ExportData) {
       }
     }
   }
+  const limits = d.info?.safetyLimits;
+  const disclosure = safetyLimitsText(limits && {
+    minStaticMargin: limits.minStaticMargin, maxStaticMargin: limits.maxStaticMargin,
+  }, u);
+  if (disclosure) lines.push(`Current design judged against your safety limits: ${disclosure}.`);
   if (d.omittedFins) lines.push(FIN_DRAWING_OMISSION_NOTE);
   lines.push(`MMRocket Sim v${d.appVersion} — ${new Date().toISOString().slice(0, 10)}`);
   return { lines, stability };

@@ -1,3 +1,4 @@
+import { effectiveSafetyLimits } from '../services/safetyLimits.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
@@ -176,7 +177,7 @@ export function calloutGadget(
   const aero = hasAerodynamicForce(info);
   const cg = hasLoadedCg(info);
   if (!aero && !cg) return null;
-  const state = aero && cg ? stabilityState(shownStability(info), info.stabilityFloorCal) : null;
+  const state = aero && cg ? stabilityState(shownStability(info), info.stabilityFloorCal, effectiveSafetyLimits(info.safetyLimits)) : null;
   return {
     off,
     r: markerR * 0.55,

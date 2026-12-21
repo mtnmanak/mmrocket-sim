@@ -20,11 +20,13 @@ it('r2 explicit Batch guidance criteria override only the matching Danger', () =
   const criteria: Criteria = { minRodExit: 12, minThrustToWeight: 3, minApogee: null, maxApogee: null,
     autoDelay: false, includeOOP: false, manufacturers: [], classes: [], impulse: [] };
   const run = { rodExitVelocity: 13, thrustToWeightAtRod: 4, comments: 'Rod-exit speed 13 < guidance. | Thrust:weight 4:1 at rod exit < 5:1.',
-    commentLevels: ['warning', 'warning'], simWarnings: [] } as unknown as SimRun;
+    commentLevels: ['warning', 'warning'], commentChecks: ['minRodExitVelocity', 'minThrustToWeight'], simWarnings: [] } as unknown as SimRun;
   expect(gradeBatchRun(run, criteria)).toEqual([]);
   expect(gradeBatchRun(run, { ...criteria, minRodExit: null })).toContain('danger');
   expect(gradeBatchRun(run, { ...criteria, minThrustToWeight: null })).toContain('danger');
-  expect(gradeBatchRun({ ...run, comments: run.comments + ' | Under-stable.', commentLevels: ['warning', 'warning', 'warning'] }, criteria)).toContain('danger');
+  expect(gradeBatchRun({ ...run, commentChecks: ['minRodExitVelocity', 'minThrustToWeight', null] }, criteria)).toContain('danger');
+  expect(gradeBatchRun({ ...run, comments: run.comments + ' | Under-stable.', commentLevels: ['warning', 'warning', 'warning'],
+    commentChecks: ['minRodExitVelocity', 'minThrustToWeight', null] }, criteria)).toContain('danger');
   expect(gradeBatchRun({ ...run, simWarnings: [{ key: 'NO_RECOVERY_DEVICE', priority: 'HIGH', message: 'No recovery' }] }, criteria)).toContain('danger');
   expect(gradeBatchRun({ ...run, rodExitVelocity: 11 }, criteria)).toContain('danger');
 });
@@ -295,3 +297,21 @@ describe('batchProgressAnnouncement — coarse on purpose', () => {
   });
 });
 
+
+it('honors explicit Batch waivers against both of the flight’s recorded minimums', () => {
+  const run = {
+    rodExitVelocity: 17, thrustToWeightAtRod: 6,
+    safetyLimits: { minRodExitVelocity: 19, minThrustToWeight: 7 },
+    comments: 'Rod-exit speed 17 m/s is below your minimum. | Thrust:weight 6:1 at rod exit is below your minimum.',
+    commentLevels: ['warning', 'warning'],
+    commentChecks: ['minRodExitVelocity', 'minThrustToWeight'],
+  } as SimRun;
+  const base: Criteria = {
+    minRodExit: null, minThrustToWeight: null, minApogee: null, maxApogee: null,
+    autoDelay: false, includeOOP: false, manufacturers: [], classes: [], impulse: [],
+  };
+  expect(gradeBatchRun(run, base)).toEqual(['danger']);
+  expect(gradeBatchRun(run, { ...base, minRodExit: 17 })).toEqual(['danger']);
+  expect(gradeBatchRun(run, { ...base, minThrustToWeight: 6 })).toEqual(['danger']);
+  expect(gradeBatchRun(run, { ...base, minRodExit: 17, minThrustToWeight: 6 })).toEqual([]);
+});

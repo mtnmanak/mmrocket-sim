@@ -1,3 +1,4 @@
+import { recordedSafetyLimits } from './safetyLimits.js';
 import type { ComponentInfo, ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { fmtSi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { layoutSchematic, schematicFrame, type SchematicShape } from '../tree/schematicLayout.js';
@@ -15,7 +16,7 @@ import { finishComparisonText, type FinishComparison } from './finishComparison.
 import { formatWarning } from './simWarnings.js';
 import { loadoutBatch, recordedConfiguration, runConfigurationHeading } from './runConfiguration.js';
 import { dataHeader, EXPORT_VARS } from './schematicExport.js';
-import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, describeRunChanges, isStabilityCaution,
+import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, describeRunChanges, isStabilityCaution, runSafetyLimitsDisclosure, withoutUnavailableSafetyComments,
   reconcileRunStability, runLabelText, runStabilityState,
   SHARED_RECOVERY_NAME, STORED_DEPLOYMENT_SPEED_LABEL,
   type DesignStaticInfo, type DeploymentReport, type SimRun, type StabilityUnit } from './simReport.js';
@@ -144,6 +145,8 @@ export function designPrintHtml(input: DesignPrintInput): string {
     '<h2>Selected flight / range card</h2>'];
   if (!run) body.push(p('No flight selected. Open a saved simulation or launch a flight, then print again.'));
   else {
+    const safetyDisclosure = runSafetyLimitsDisclosure(run, u);
+    if (safetyDisclosure) body.push(p(safetyDisclosure));
     const stabilityVerdict = runStabilityState(run);
     const stability = formatRunStability(run, input.stabilityUnit, stabilityVerdict);
     const stabilityText = stability.unit ? `${stability.value} ${stability.unit}` : stability.value;
@@ -239,9 +242,9 @@ export function designPrintHtml(input: DesignPrintInput): string {
     else if (run.importedSummary) body.push(p(`${STORED_DEPLOYMENT_SPEED_LABEL}: ${val('velocity', run.velocityAtDeployment)}. This cannot establish a device's air-relative opening speed.`));
     else body.push(p(`Recovery device details unavailable. First recorded deployment: ${val('altitude', run.altitudeAtDeployment)}; opening speed ${val('velocity', run.velocityAtDeployment)}.`));
     for (const branch of run.branches ?? []) body.push(p(`${branch.name}: ${branch.motorLabel ?? 'motor unknown'}; apogee ${val('altitude', branch.apogee)}; recovery mass ${val('mass', branch.recoveryMass)}; landing descent ${val('velocity', branch.landingRate)}${branch.tumbles ? '; tumble recovery' : ''}.`), ...branch.deployments.map(deployment));
-    body.push(...commentsOf(run).map(c => note(c.text, c.level === 'warning' ? 'danger' : c.level === 'caution' ? 'caution' : 'information')));
+    body.push(...commentsOf(withoutUnavailableSafetyComments(run)).map(c => note(c.text, c.level === 'warning' ? 'danger' : c.level === 'caution' ? 'caution' : 'information')));
     for (const warning of run.simWarnings ?? []) {
-      const w = formatWarning(warning, u);
+      const w = formatWarning(warning, u, recordedSafetyLimits(run.safetyLimits));
       body.push(note(`${w.label}${w.detail ? ` — ${w.detail}` : ''} (${w.code})`, w.tier));
     }
     body.push(note('These are simulated predictions, not flight measurements or certification. Check the built rocket and launch conditions before flight.'));

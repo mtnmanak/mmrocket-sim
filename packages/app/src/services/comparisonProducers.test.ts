@@ -1042,6 +1042,13 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // windAngleReserve.test covers the angle boundaries and both units, and
     // App.print.test checks the selected unit in the reserve line.
     'services/windAngleReserve.ts': 12,
+    // N077 r2c uses one limit formatter, moves the disclosures into simReport,
+    // and gives corrupt records and waived Batch checks explicit wording.
+    // safetyLimits, SimResults and BatchSimulate.sweep cover the changed boundaries.
+    'services/safetyLimits.ts': 17, // safetyLimits.test covers either sign when rounding would display zero.
+    // N077 r2f: mixed-band formatting and wording for tiny bounds. Tests cover both unit systems and sizing; thresholds did not change.
+    'services/simWarnings.ts': reviewedCensus.app['services/simWarnings.ts'] + 1 + 4,
+    'components/RecoverySizingPanel.tsx': reviewedCensus.app['components/RecoverySizingPanel.tsx'] + 1 + 3,
     // DLY validates a persisted policy marker and its delay constraint before replay.
     // flightRunner tests cover both recorded legacy delays and catalogue limits.
     'services/autoDelaySolver.ts': reviewedCensus.app['services/autoDelaySolver.ts'] + 1,
@@ -1087,11 +1094,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // temperature help compares times of day. Neither adds a physical test.
     // SimResults and flyBuiltDesign tests cover both weighing disclosures.
     'components/LaunchPanel.tsx': reviewedCensus.app['components/LaunchPanel.tsx'] + 1,
-    'components/SimResults.tsx': reviewedCensus.app['components/SimResults.tsx'] - 2 + 1 + 1,
+    'components/SimResults.tsx': reviewedCensus.app['components/SimResults.tsx'] - 2 + 1 + 1 + 1 + 7 + 8, // SimResults.test covers tiny opening wording and mixed bands.
     // The appended barometric cell converts to the selected altitude unit.
     // simStore tests cover a recorded zero and an unavailable measurement.
     // STAB-2 checks the saved display data in simStore.batchColumns.test.
-    'services/simStore.ts': reviewedCensus.app['services/simStore.ts'] + 2,
+    'services/simStore.ts': reviewedCensus.app['services/simStore.ts'] + 2 + 2, // Shared rail header removes one guard.
     'components/StatTiles.tsx': reviewedCensus.app['components/StatTiles.tsx'] - 4,
     // W4J S3c-8 counts four CSS child selectors, with no physical comparison.
     // useDialog.test and BatchSimulate.sweep.test cover the focus boundaries.
@@ -1108,7 +1115,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W3E bounds preference inputs, with stored and typed regressions in
     // flightAdvisories, printers and PreferencesDialog. Recovery adds limit
     // status text and a part-limit note lookup, neither with a new numeric threshold.
-    'components/PreferencesDialog.tsx': reviewedCensus.app['components/PreferencesDialog.tsx'] + 1,
+    'components/PreferencesDialog.tsx': reviewedCensus.app['components/PreferencesDialog.tsx'] + 1 + 3,
     'services/autosaveBackup.ts': 2,
     // W4M S7c-5 compares CSV cell counts before mapping. The mixed-width
     // regression keeps a shorter row and rejects both overflowing records.
@@ -1137,7 +1144,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/dxfExport.ts': reviewedCensus.app['services/dxfExport.ts'] + 1,
     // S8-b2 labels estimated bores and selects the narrowest measured target.
     // Motor-selection tests retain the existing measured diameter limit.
-    'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1,
+    'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1 + 2 + 4,
     'services/batchSweep.ts': reviewedCensus.app['services/batchSweep.ts'] + 2,
     // W3-r20 certifies the generated segment height and explains which fit constraint blocked a split.
     // splitSolid.test covers the piece cap, joint height and the shoulder cut window.
@@ -1168,7 +1175,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Round-2 decision 8 (14 Dec): the Mach 2 evidence gains one model-specific sentence per variant (Kbf more margin
     // than measured on the fifth rocket; Classic within 0.4 caliber), each with a measured comparison and no
     // threshold. simReport.threshold covers both variants.
-    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13 + 4 + 1 + 3 + 2, // round 3: boundary-aware wording and saved-verdict reconciliation
+    // N077 r2h: a measurement shown as <0.001 is never printed as above or below a bound (one guard, two comparisons);
+    // the opening note's ground speed takes the airspeed's precision beside a personal bound. No threshold moved;
+    // simReport.test covers both, and both fail with the change reverted.
+    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13 + 4 + 1 + 3 + 2 + 20 + 4 + 9 + 2 + 6 + 2, // simReport.test covers active bounds, legacy wording, mixed bands and tiny margins.
     // W2E S7c-3: remove the receipt-only approximate-equality check. The floor
     // now uses the same strict comparison as the kernel path. laneJ5 verifies
     // the selected site's snapshot, kernel settings and both host receipts.
@@ -1201,7 +1211,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W2H S7b-12 checks ordered on-guide travel and the clipped guide end.
     // W2-t shares the same noticeEqual call across both profile formats.
     // railNeeded.test covers invalid order, the clipped end and first-passage rebounds.
-    'services/railNeeded.ts': reviewedCensus.app['services/railNeeded.ts'],
+    'services/railNeeded.ts': reviewedCensus.app['services/railNeeded.ts'] + 1, // BatchSimulate.sweep.test covers equal and finer criterion labels.
     // W1C S7a-11: use each carrying branch's recorded time boundary to label
     // any later curve-based projection. The lone-burn test splits at the branch
     // end and the delayed-ignition test covers a completed landing. Thresholds
@@ -1212,7 +1222,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // with no measured threshold. Batch print and export cases verify both.
     // STAB1 uses the shared verdict to color the printed design and launch margin.
     // designPrintReport.test exercises both caution lines with their recorded floors.
-    'services/designPrintReport.ts': reviewedCensus.app['services/designPrintReport.ts'] + 6, // round 3: danger tier on the selected-flight row
+    'services/designPrintReport.ts': reviewedCensus.app['services/designPrintReport.ts'] + 6, // recorded-limit disclosure is shared with Results
     // S8-b4 counts XML root-name syntax, with mismatched-suffix coverage.
     'services/designFile.ts': reviewedCensus.app['services/designFile.ts'] + 1,
     // S1a-12 shares one CDATA opener literal across counting and rewriting.
@@ -1226,7 +1236,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/flightDataCsv.ts': reviewedCensus.app['services/flightDataCsv.ts'] + 1,
     // STAB1 round 2 documents the saved stability verdict and legacy flag.
     // flightDataBundle.test covers the manifest and run.json fields.
-    'services/flightDataBundle.ts': reviewedCensus.app['services/flightDataBundle.ts'] + 2,
+    'services/flightDataBundle.ts': reviewedCensus.app['services/flightDataBundle.ts'] + 3, // Invalid-snapshot metadata is a schema check.
     // W2D r5: the EX re-import gate compares flown endpoints with noticeEqual.
     // The receipt tests cover equal, near-equal, shorter and longer endpoints.
     // W4L classifies negative nozzle exits, checks numeric-name header dimensions
@@ -1236,7 +1246,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // S8-b1 replaces a header concatenation with a shared mass-availability check.
     // STAB1 round 2 applies the shared verdict to header text and warning ink.
     // schematicExport.test and TreeSchematic.test cover the word, glyph and color.
-    'services/schematicExport.ts': reviewedCensus.app['services/schematicExport.ts'] + 1, // round 3: one tier lookup replaces two comparisons
+    'services/schematicExport.ts': reviewedCensus.app['services/schematicExport.ts'] + 2, // tier lookup and current-design limit disclosure
     // W3I S4b-2 discloses drawing omission at the existing outline point limit.
     // The side and aft regressions cover retained oversized outlines. Flight
     // validation keeps its existing point limit and refusal.

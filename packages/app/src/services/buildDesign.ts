@@ -1,3 +1,4 @@
+import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, normalizeSafetyLimits, type SafetyLimits } from './safetyLimits.js';
 import {
   OrkRocket, resetEngine, setEngineLengthUnit, type ComponentNode, type EngineWarning, type RocketTree,
 } from '@online-openrocket/engine';
@@ -13,7 +14,7 @@ import { shroudWarningFilter } from './shroudWarnings.js';
 import { writeMountMotor, type FlightHandle } from './flightRunner.js';
 import { effectiveWeighedWith, flownSpec, hardwareMass, type HardwareMassResult } from './hardwareMass.js';
 import { baseDragCandidates, baseDragImportNotes } from './baseDragImportNotes.js';
-import { aerodynamicLength, hasAerodynamicForce, SAFETY, stabilityFloorCal, type DesignStaticInfo } from './simReport.js';
+import { aerodynamicLength, hasAerodynamicForce, stabilityFloorCal, type DesignStaticInfo } from './simReport.js';
 import { motorFitWarnings } from './motorFitWarnings.js';
 
 /**
@@ -95,6 +96,7 @@ export interface DesignBuildInput {
 export interface BuiltDesign<R extends BuildHandle = OrkRocket> {
   rocket: R;
   info: DesignStaticInfo;
+  stabilityFloorFor?: (minimum: number) => number;
   motorFailures: { mountId: string; text: string }[];
   flownRecovery: FlownRecoveryDevice[];
   /** What the weighed pad mass derived, and on which mount it is carried. */
@@ -102,6 +104,20 @@ export interface BuiltDesign<R extends BuildHandle = OrkRocket> {
   /** Deferred for App, where display preferences can change after the build. */
   kernelWarningsFor?: (lengthUnit: string) => string[];
   appWarningsFor?: (units: UnitSelection, onFit?: (warning: EngineWarning) => void) => string[];
+}
+
+/** Apply the app's screen to an already-built design. */
+export function designSafetyInfo(built: Pick<BuiltDesign<BuildHandle>, 'info' | 'stabilityFloorFor'>,
+  inputLimits?: Partial<SafetyLimits>): DesignStaticInfo {
+  const safetyLimits = normalizeSafetyLimits(inputLimits);
+  if (safetyLimits?.minStaticMargin === undefined && safetyLimits?.maxStaticMargin === undefined) return built.info;
+  const minimum = effectiveSafetyLimits(safetyLimits).minStaticMargin;
+  return {
+    ...built.info,
+    safetyLimits,
+    stabilityFloorCal: minimum === DEFAULT_SAFETY_LIMITS.minStaticMargin ? built.info.stabilityFloorCal
+      : built.stabilityFloorFor?.(minimum) ?? minimum,
+  };
 }
 
 /** A build, or why there is none. Never throws. */
@@ -312,11 +328,18 @@ function buildWithRefusals<R extends BuildHandle>(
     const baseDrag = baseDragCandidates(tree);
     const baseDragWarnings = baseDragImportNotes(tree, baseDrag);
     const hasPossibleBaseDragModel = baseDrag.length > 0;
-    const lengthFloor = stabilityFloorCal(aerodynamicLength(info), info.refDiameter, true, hasAerodynamicForce(info));
-    const screenedInfo: DesignStaticInfo = Object.assign(info, {
+    let finLift: boolean | undefined;
+    const length = aerodynamicLength(info);
+    const hasLift = hasAerodynamicForce(info);
+    const stabilityFloorFor = (minimum: number) => {
+      const lengthFloor = stabilityFloorCal(length, info.refDiameter, true, hasLift, minimum);
       // A flagged part can inflate the modeled margin, so it cannot earn an allowance.
-      stabilityFloorCal: !hasPossibleBaseDragModel && lengthFloor < SAFETY.minStaticMargin
-        && hasKernelFinLift(input, rocket, info) ? lengthFloor : SAFETY.minStaticMargin,
+      if (hasPossibleBaseDragModel || lengthFloor >= minimum) return minimum;
+      finLift ??= hasKernelFinLift(input, rocket, info);
+      return finLift ? lengthFloor : minimum;
+    };
+    const screenedInfo: DesignStaticInfo = Object.assign(info, {
+      stabilityFloorCal: stabilityFloorFor(DEFAULT_SAFETY_LIMITS.minStaticMargin),
       hasPossibleBaseDragModel,
     });
     const appWarningsFor: NonNullable<BuiltDesign<R>['appWarningsFor']> = (units, onFit) => [
@@ -329,7 +352,7 @@ function buildWithRefusals<R extends BuildHandle>(
           return `[Warning.${w.key}] ${w.message}`;
         }),
     ];
-    const built = { rocket, info: screenedInfo, motorFailures, flownRecovery, hardware };
+    const built = { rocket, info: screenedInfo, motorFailures, flownRecovery, hardware, stabilityFloorFor };
     if (deferDisplay) {
       const kernelWarningsFor = (lengthUnit: string) => {
         if (!handles.setLengthUnit) return info.warningTexts;

@@ -1,5 +1,5 @@
 import { noteField, noteText } from './noteField.js';
-import { PREFERRED_OPENING_SPEED_MS, MAX_CAUTION_OPENING_SPEED_MS } from './recoveryLimits.js';
+import { DEFAULT_SAFETY_LIMITS, formatSafetyLimit, formatSafetySpeedBand, type SafetyLimits } from './safetyLimits.js';
 import type { EngineWarning } from '@online-openrocket/engine';
 import { lookupTable } from './xmlUtil.js';
 import type { NoteTier } from '../components/Note.js';
@@ -131,11 +131,11 @@ export interface FormattedWarning {
 }
 
 /** One warning in current units; unknown/legacy payloads keep their raw text. */
-export function formatWarning(w: EngineWarning, units: UnitSelection = INITIAL_UNITS): FormattedWarning {
+export function formatWarning(w: EngineWarning, units: UnitSelection = INITIAL_UNITS, limits: Partial<SafetyLimits> = DEFAULT_SAFETY_LIMITS): FormattedWarning {
   const typedDetail = motorFitWarningDetail(w, units) ?? quantityDetail(w, units);
   const actual = w.key === 'HighSpeedDeployment' && w.quantity?.kind === 'velocity'
     && w.quantity.value > 20 && typedDetail !== null ? w.quantity.value : undefined;
-  const label = warningLabel(w.key, units);
+  const label = warningLabel(w.key, units, limits);
   let message = w.message ?? '';
   for (const source of Array.isArray(w.sources) ? w.sources : []) {
     if (typeof source?.name === 'string' && source.name) {
@@ -151,15 +151,25 @@ export function formatWarning(w: EngineWarning, units: UnitSelection = INITIAL_U
   return { code: w.key, label, detail: (actual === undefined ? typedDetail : quantityDetail(w, units, 20)?.replace(/\(just above .+?\)(?=:|$)/, '(slightly above this threshold)')) ?? (detail || null), high: isHighPriority(w), tier: warningTier(w.key) };
 }
 
-function highSpeedDeployment(units: UnitSelection): string {
-  const speed = (si: number) => noticeQuantity('velocity', si, units, { defined: { value: Math.round(si / 0.3048), symbol: 'ft/s' } });
-  return `Recovery device opened faster than the simulator’s fixed ${noticeQuantity('velocity', 20, units, { digits: units.velocity === 'ft/s' ? 1 : undefined, otherDigits: units.velocity === 'm/s' ? 1 : undefined, defined: { value: 20, symbol: 'm/s' } })} over the ground. The report uses airspeed for the first opening when available (ground speed otherwise) and descent rate for later openings (ground speed when that rate is unavailable). It prefers ${speed(PREFERRED_OPENING_SPEED_MS)} `
-    + `or less and cautions up to ${speed(MAX_CAUTION_OPENING_SPEED_MS)}. Ground speed at opening`;
+function highSpeedDeployment(units: UnitSelection, limits: Partial<SafetyLimits> = DEFAULT_SAFETY_LIMITS): string {
+  const low = 'maxDeploymentVelocity';
+  const high = 'warnDeploymentVelocity';
+  let advice = 'Opening checks unavailable because the recorded limits are invalid.';
+  if (limits[low] !== undefined && limits[high] !== undefined) {
+    const [preferred, upper] = formatSafetySpeedBand(low, high, limits[low], limits[high], units);
+    const limit = (key: typeof low | typeof high, value: string, name: string) => {
+      if (limits[key] === DEFAULT_SAFETY_LIMITS[key]) return value;
+      const label = value.startsWith('<') ? `your ${name} (${value.replaceAll('<', 'under ')})` : `your ${value} limit`;
+      return `${label} (the app's default is ${formatSafetyLimit(key, DEFAULT_SAFETY_LIMITS[key], units)})`;
+    };
+    advice = `It prefers ${limit(low, preferred, 'preferred limit')} or less and cautions up to ${limit(high, upper, 'caution ceiling')}.`;
+  }
+  return `Recovery device opened faster than the simulator’s fixed ${noticeQuantity('velocity', 20, units, { digits: units.velocity === 'ft/s' ? 1 : undefined, otherDigits: units.velocity === 'm/s' ? 1 : undefined, defined: { value: 20, symbol: 'm/s' } })} over the ground. The report uses airspeed for the first opening when available (ground speed otherwise) and descent rate for later openings (ground speed when that rate is unavailable). ${advice} Ground speed at opening`;
 }
 
-function warningLabel(key: string, units: UnitSelection): string | undefined {
+function warningLabel(key: string, units: UnitSelection, limits?: Partial<SafetyLimits>): string | undefined {
   if (key === 'HighSpeedDeployment' || key === 'RECOVERY_HIGH_SPEED') {
-    return highSpeedDeployment(units);
+    return highSpeedDeployment(units, limits);
   }
   return Object.hasOwn(WARNING_LABEL, key) ? WARNING_LABEL[key] : undefined;
 }

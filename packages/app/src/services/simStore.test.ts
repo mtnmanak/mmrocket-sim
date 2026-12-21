@@ -1296,6 +1296,25 @@ describe('the flight-day lead columns', () => {
       }
     }
   });
+
+  it('keeps the default rail and travel headers when an exported rod-exit limit is unavailable', () => {
+    const standard = mkRun('default-limit', { railProfile: {
+      segments: [[0, 20, 0, 2]], railM: 4, offsetM: 0.5, allowance: true, guideKind: 'buttons', thrustEnded: false,
+    } });
+    const runs = [standard, { ...standard, id: 'invalid-limit', safetyLimits: { minRodExitVelocity: 0 } }];
+    const table = runsToTable(runs);
+    const [csvHeaders, defaultRow, invalidRow] = runsToCsv(runs).split('\n').map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
+    for (const [header, distance] of [['Rail for 15.0 m/s (m)', 2], ['Travel for 15.0 m/s (m)', 1.5]] as const) {
+      const at = table.headers.indexOf(header);
+      expect(at).toBeGreaterThan(-1);
+      expect(table.rows.map(row => row[at])).toEqual([distance, 'Checks unavailable']);
+      const csvAt = csvHeaders!.indexOf(header);
+      expect(csvAt).toBeGreaterThan(-1);
+      expect(defaultRow![csvAt]).toBe(String(distance));
+      expect(invalidRow![csvAt]).toBe('Checks unavailable');
+    }
+  });
+
   const cell = (r: SimRun, header: string): string | number => {
     const { headers, rows } = runsToTable([r]);
     return rows[0]![headers.indexOf(header)]!;

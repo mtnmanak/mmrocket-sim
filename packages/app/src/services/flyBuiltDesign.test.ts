@@ -427,7 +427,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
   });
 
   /** What the frozen onLaunch body (below) passes buildSimRun, for a recorded input and its flight. */
-  const expected = (input: ReturnType<typeof recorded>, flight: Awaited<ReturnType<typeof flyLaunch>>) => {
+  const expected = (input: ReturnType<typeof recorded> & Pick<BuiltLaunchInput, 'safetyLimits'>, flight: Awaited<ReturnType<typeof flyLaunch>>) => {
     const { tree, derived: { assigned, stageList, primaryMountId }, built, aero, activeConfigId, savedConfigs } = input;
     const primary = assigned.find(([id]) => id === primaryMountId)![1];
     const activeConfig = activeConfigId === null ? undefined : savedConfigs.find((c) => c.id === activeConfigId);
@@ -441,6 +441,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       weatherSnapshot: input.weatherSnapshot ?? null,
       maxFlightTimeS: flownMaxFlightTimeS(input.launch),
       advisoryLimits: input.advisoryLimits,
+      ...(input.safetyLimits ? { safetyLimits: input.safetyLimits } : {}),
       advisoryTree: tree,
       advisoryMotors: installedMounts(assigned, refusedMountIdsOf(built.motorFailures)),
       fitMotorNames: new Map([['m-sus', 'H128-10'], ['m-boo', 'J350-14']]),
@@ -488,7 +489,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
 
   it.each<[string, number]>([['flown on the classic model', 0.4], ['upgraded by Auto past Mach 0.9', 1.2]])(
     'every field, %s', async (_what, mach) => {
-      const input = recorded({ mach, aeroMode: 'auto' });
+      const input = { ...recorded({ mach, aeroMode: 'auto' }), safetyLimits: mach > 0.9 ? { maxLandingRate: 7.62 } : undefined };
       const verdict = { staticMarginState: 'short-ok', staticMarginOk: true } as const;
       vi.mocked(buildSimRun).mockReturnValueOnce({ id: 'stub', ...verdict } as FreshSimRun);
       const { flight, run } = await flyBuiltDesign(input);
@@ -627,6 +628,7 @@ async function referenceLaunch(x: {
   flightOverrides: NonNullable<BuiltLaunchInput['flightOverrides']>;
   provenanceKey: DesignMatchKey; onUpgrade: () => void;
   nozzleTerms?: BuiltLaunchInput['nozzleTerms'];
+  safetyLimits?: BuiltLaunchInput['safetyLimits'];
 }) {
   const {
     built, tree, mounts, stageList, assigned, primaryMountId, refusedMountIds, launch, aeroMode,
@@ -685,6 +687,7 @@ async function referenceLaunch(x: {
     maxFlightTimeS: flownMaxFlightTimeS(launch),
     weatherSnapshot: null,
     advisoryLimits: undefined,
+    ...(x.safetyLimits ? { safetyLimits: x.safetyLimits } : {}),
     advisoryTree: tree,
     advisoryMotors: installed.map(configNamed),
     fitMotorNames: new Map(installed.map(named).map(([id, mm]) => [id, mm.label])),
@@ -748,7 +751,7 @@ function prepare(state: DesignState, aero: AeroState) {
   return { d, built, provenance };
 }
 
-async function bothWays(state: DesignState, aero: AeroState, nozzleTerms?: BuiltLaunchInput['nozzleTerms'], compareFinishes?: boolean) {
+async function bothWays(state: DesignState, aero: AeroState, nozzleTerms?: BuiltLaunchInput['nozzleTerms'], compareFinishes?: boolean, safetyLimits?: BuiltLaunchInput['safetyLimits']) {
   const a = prepare(state, aero);
   let refUpgraded = false;
   const ref = await referenceLaunch({
@@ -758,7 +761,7 @@ async function bothWays(state: DesignState, aero: AeroState, nozzleTerms?: Built
     effectiveKbf: aero.effectiveKbf, effectiveSupersonic: a.d.effectiveSupersonic, activeConfigId: state.activeConfigId,
     flightOverrides: [],
     savedConfigs: state.savedConfigs, provenanceKey: a.provenance, onUpgrade: () => { refUpgraded = true; },
-    nozzleTerms,
+    nozzleTerms, safetyLimits,
   });
   const b = prepare(state, aero);
   let upgraded = false;
@@ -767,7 +770,7 @@ async function bothWays(state: DesignState, aero: AeroState, nozzleTerms?: Built
     launch: state.launch, aero, activeConfigId: state.activeConfigId, savedConfigs: state.savedConfigs,
     flightOverrides: [],
     provenance: b.provenance, onSupersonicUpgrade: () => { upgraded = true; },
-    nozzleTerms, compareFinishes, windReserve: true,
+    nozzleTerms, compareFinishes, windReserve: true, safetyLimits,
   });
   if (!compareFinishes) expect(out.compareFinishes).toBeUndefined();
   expect(upgraded).toBe(refUpgraded);
@@ -947,6 +950,15 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     expect(built.motorFailures.map((f) => f.mountId)).toEqual(['pod-mmt']);
     expect(out.run.delayResolution?.mounts.map((m) => m.mountId)).toEqual([core]);
   }, 30000);
+
+  it('matches the reference report with recorded personal landing limits', async () => {
+    const tree = defaultTree();
+    const mountId = motorMounts(tree)[0]!.id!;
+    const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const safetyLimits = { maxLandingRate: 7.62 };
+    const { out } = await bothWays(blank(tree, { [mountId]: motor }), CLASSIC, undefined, false, safetyLimits);
+    expect(out.run.safetyLimits).toEqual(safetyLimits);
+  }, 30_000);
 
   it('193(b) changes only report comments and their levels when the fast-flight margin falls', async () => {
     const tree = defaultTree();

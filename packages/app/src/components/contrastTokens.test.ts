@@ -330,7 +330,9 @@ describe('row 466', () => {
       }
     }
     const history = read('SimResults.tsx');
-    expect(history).toMatch(/<td className=\{r\.importedSummary \? undefined : unsafe \? 'stability-bad'[^\n]*\n\s*<span aria-hidden="true">[^\n]*\n\s*<span className="sr-only">/);
+    expect(history).toMatch(/selectedId === r\.id \? 'motor-row-picked'/);
+    // The Safe cell pairs its status color with visible and accessible markers.
+    expect(history).toMatch(/<td className=\{checksUnavailable \? undefined : unsafe \? 'stability-bad'[^>]*>\s*<span aria-hidden="true">[^\n]*\n\s*<span className="sr-only">/);
   });
 
   it('the schematic export bakes the light theme\'s own status and launch colours', () => {

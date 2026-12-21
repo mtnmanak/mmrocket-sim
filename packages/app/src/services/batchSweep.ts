@@ -1,3 +1,4 @@
+import { normalizeSafetyLimits, type SafetyLimits } from './safetyLimits.js';
 import { lookupTable } from './xmlUtil.js';
 import {
   OrkRocket, type ComponentNode, type IgnitionEvent, type MotorSpec, type RocketTree,
@@ -664,6 +665,7 @@ export interface BatchRow {
 export interface BatchSweepInput {
   units?: UnitSelection;
   advisoryLimits?: FlightAdvisories;
+  safetyLimits?: Partial<SafetyLimits>;
   /** Base setup; every swept mount keeps its own ignition. */
   configuration?: Pick<SimRun, 'flightConfig' | 'flightConfigId' | 'flightOverrides' | 'inactiveStagesFlown'>;
   /** The editing tree — the sweep builds its OWN engine handles from it, so
@@ -780,6 +782,7 @@ async function runOwnedBatchSweep(
   // Empirical flight-data collection (open-items §4): keep the receipt from sweep start for both passes.
   const weatherSnapshot = structuredClone(input.weatherSnapshot ?? null);
   const advisoryLimits = normalizeFlightAdvisories(input.advisoryLimits);
+  const safetyLimits = normalizeSafetyLimits(input.safetyLimits);
   const units = { ...(input.units ?? INITIAL_UNITS) };
   const {
     fetchSpec = fetchMotorSpec,
@@ -1327,7 +1330,7 @@ async function runOwnedBatchSweep(
         maxFlightTimeS: flownMaxFlightTimeS(launch),
         units,
         weatherSnapshot,
-        advisoryLimits, advisoryTree: keyTree,
+        advisoryLimits, safetyLimits, advisoryTree: keyTree,
         ...motorAdvisoriesFor(f.assigned, f.delayResolution.mounts, candidateEntries),
         flightOverrides: configuration?.flightOverrides, batch: true,
         inactiveStagesFlown: configuration?.inactiveStagesFlown,
@@ -1536,7 +1539,7 @@ async function runOwnedBatchSweep(
           flownCurves: curveReportsFor(f, batchMounts, candidateEntries),
           ...(input.measuredDryMassKg === null ? { unweighed: appliedWeighed || f.retainedWeighing ? 'airframe' : 'pad' } : {}),
           maxFlightTimeS: flownMaxFlightTimeS(launch),
-          units, advisoryLimits,
+          units, advisoryLimits, safetyLimits,
           weatherSnapshot,
           advisoryTree: kbf && stageIdOfTarget !== '' && (exitM !== null || typedStageExitM !== null)
             ? applyStageNozzles(split.tree, { [stageIdOfTarget]: exitM }) : split.tree,

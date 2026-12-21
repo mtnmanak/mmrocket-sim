@@ -1,3 +1,4 @@
+import { DEFAULT_SAFETY_LIMITS, invalidRecordedSafetyLimits, normalizeSafetyLimits, recordedSafetyLimits, type SafetyLimitKey } from './safetyLimits.js';
 import { recordedConfiguration, runConfigurationLabel, runOverrideText, runStatus } from './runConfiguration.js';
 import { validDelayResolution } from './autoDelaySolver.js';
 import { validRunExportContext } from './runExportContext.js';
@@ -6,10 +7,10 @@ import { restoredWarnings, storedWarnings } from './storedWarnings.js';
 import { csvCell } from './csvUtil.js';
 import { BAROMETRIC_ALTITUDE_LABEL } from './barometricAltitude.js';
 import { validFlownCurveReport } from './flownCurves.js';
-import { commentAcksAlign, deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, incompleteFlightWarning, reconcileRunStability, runStabilityState, runStoppedEarly, SAFETY, type SimRun } from './simReport.js';
+import { commentAcksAlign, deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, incompleteFlightWarning, reconcileRunStability, runSafetyLimitsText, runStabilityState, runStoppedEarly, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
 import { flownMaxFlightTimeS, MAX_FLIGHT_TIME_S_RANGE } from './launchConditions.js';
 import { isAeroModel } from './aeroProvenance.js';
-import { railNeeded, railNeededResultCell, railNeededHeader } from './railNeeded.js';
+import { batchRodExitSpeedLabel, railNeeded, railNeededResultCell, railNeededHeader } from './railNeeded.js';
 import { createWarningMergeBudget, mergeImportedWarnings, mergeStoredWarnings, sameStoredFlight, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
 import { warningKeysCell } from './simWarnings.js';
 import { INITIAL_UNITS, noticeQuantity, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
@@ -166,6 +167,11 @@ export function loadRuns(): SimRun[] {
       && typeof (r as { id?: unknown }).id === 'string');
     const runIds = new Set(list.map(r => r.id));
     for (const r of list) {
+      if (!invalidRecordedSafetyLimits(r.safetyLimits).size) {
+        const safetyLimits = normalizeSafetyLimits(r.safetyLimits);
+        if (safetyLimits) r.safetyLimits = safetyLimits;
+        else delete r.safetyLimits;
+      }
       reconcileRunStability(r);
       if (!Number.isFinite(r.barometricApogeeM)) delete r.barometricApogeeM;
       if (r.importedSummary || !validWindAngleReserve(r.windAngleReserve)) delete r.windAngleReserve;
@@ -208,6 +214,7 @@ export function loadRuns(): SimRun[] {
       if (typeof r.comments !== 'string') {
         r.comments = '';
         delete r.commentLevels;
+        delete r.commentChecks;
       }
       if (!commentAcksAlign(r)) delete r.commentAcks;
       if (r.timeStepS !== undefined && (!Number.isFinite(r.timeStepS) || !(r.timeStepS > 0))) delete r.timeStepS;
@@ -662,8 +669,9 @@ const G_MS2 = 9.80665;
  * user's selected units (with the unit in each header) when a UnitSelection
  * is passed; without one they stay SI (tests, back-compat).
  */
-function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodExitVelocity, provenance: DesignMatchKey | null = null,
-  spreadsheet = false, includeWeatherPlace = false): [string, (r: SimRun) => string | number][] {
+function buildColumns(u?: UnitSelection, railThreshold?: number, provenance: DesignMatchKey | null = null,
+  spreadsheet = false, includeWeatherPlace = false, recordedRodLimits = false,
+  recordedChecks?: RunTableOptions['recordedChecks']): [string, (r: SimRun) => string | number][] {
   const delayText = (r: SimRun, field: Parameters<typeof candidateDelayText>[1], format: (value: number) => string = String) =>
     candidateDelayText(r, field, format, spreadsheet ? 'workbook' : 'display');
   // Convert an SI value to the user's unit for `quantity` (SI when no prefs).
@@ -683,9 +691,22 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   // would turn a real nonzero load into zero; retain the converted value.
   const loadPressure = (si: number | null | undefined): string | number =>
     si == null || !Number.isFinite(si) ? '' : u ? siToUi('pressure', u.pressure, si) : si;
+  const checkFlag = (run: SimRun, key: SafetyLimitKey, value: boolean | null) =>
+    invalidRecordedSafetyLimits(run.safetyLimits).has(key) ? 'Checks unavailable' : flightFlag(run, value);
+  const railExportHeader = (measure: 'rail' | 'travel') => {
+    const lengthUnit = sym('length', 'm');
+    if (railThreshold === undefined && recordedRodLimits) {
+      return `${measure === 'rail' ? 'Rail' : 'Travel'} for recorded rod-exit limit (${lengthUnit})`;
+    }
+    const velocityUnit = sym('velocity', 'm/s');
+    const label = railThreshold !== undefined && recordedRodLimits ? batchRodExitSpeedLabel(railThreshold, velocityUnit) : undefined;
+    return railNeededHeader(railThreshold ?? DEFAULT_SAFETY_LIMITS.minRodExitVelocity, velocityUnit, lengthUnit, measure, label);
+  };
   const railExportCell = (r: SimRun, measure: 'rail' | 'travel'): string | number => {
     if (r.importedSummary) return '';
-    const needed = railNeeded(r.railProfile, railThreshold);
+    const threshold = railThreshold ?? recordedSafetyLimits(r.safetyLimits).minRodExitVelocity;
+    if (threshold === undefined) return 'Checks unavailable';
+    const needed = railNeeded(r.railProfile, threshold);
     return needed?.status === 'reached' ? cv('length', measure === 'travel' ? needed.travelM : needed.railM, 3)
       : railNeededResultCell(needed, r.railProfile, sym('length', 'm'), measure);
   };
@@ -743,36 +764,46 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   [`CG at launch guide exit (${sym('length', 'm')})`, (r) => cv('length', r.launchCG, 4)],
   [`CP at launch guide exit (${sym('length', 'm')})`, (r) => cv('length', r.launchCP, 4)],
   ['Static margin at launch guide exit (cal)', (r) => {
-    const state = runStabilityState(r);
-    if (state === null || r.launchStaticMarginCal == null) return '';
-    const margin = formatRunStability(r, 'cal', state);
+    if (r.importedSummary || r.launchStaticMarginCal == null || !Number.isFinite(r.launchStaticMarginCal)) return '';
+    const margin = formatRunStability(r, 'cal');
     return margin.unit ? Number(margin.value) : r.launchStaticMarginCal;
   }],
   [`Altitude at deployment (${sym('altitude', 'm')})`, (r) => cv('altitude', r.altitudeAtDeployment)],
   [`Velocity at deployment (${sym('velocity', 'm/s')})`, (r) => cv('velocity', r.velocityAtDeployment)],
-  ['Deployments', (r) => (r.deployments ?? [])
-    .map((d) => `${d.device}@${Number.isFinite(d.time) ? `${d.time.toFixed(1)}s` : '?'} opens ${Number.isFinite(d.velocityAtDeployment) ? noticeQuantity('velocity', d.velocityAtDeployment!, u ?? INITIAL_UNITS) : '?'} descent ${Number.isFinite(d.descentRate) ? noticeQuantity('velocity', d.descentRate!, u ?? INITIAL_UNITS) : '?'}${openingVerdict(d.velocityAtDeployment) === false || descentVerdict(d) === false ? ' (!)' : openingVerdict(d.velocityAtDeployment) === 'caution' || descentVerdict(d) === 'caution' ? ' (caution)' : ''}`)
-    .join('; ')],
+  ['Deployments', (r) => {
+    const safety = recordedSafetyLimits(r.safetyLimits);
+    return (r.deployments ?? []).map(d => {
+      const opening = openingVerdict(d.velocityAtDeployment, undefined, safety);
+      const descent = descentVerdict(d, safety);
+      const invalid = safety.maxDeploymentVelocity === undefined || safety.warnDeploymentVelocity === undefined
+        || (d.isLanding ? safety.maxLandingRate === undefined
+          : safety.maxDrogueDescentRate === undefined || safety.warnDrogueDescentRate === undefined);
+      const verdict = opening === false || descent === false ? ' (!)'
+        : opening === 'caution' || descent === 'caution' ? ' (caution)' : '';
+      return `${d.device}@${Number.isFinite(d.time) ? `${d.time.toFixed(1)}s` : '?'} opens ${Number.isFinite(d.velocityAtDeployment) ? noticeQuantity('velocity', d.velocityAtDeployment!, u ?? INITIAL_UNITS) : '?'} descent ${Number.isFinite(d.descentRate) ? noticeQuantity('velocity', d.descentRate!, u ?? INITIAL_UNITS) : '?'}${verdict}${invalid ? ' (Checks unavailable)' : ''}`;
+    })
+    .join('; ');
+  }],
   [`Drogue descent rate (${sym('velocity', 'm/s')})`, (r) => {
     const drogue = (r.deployments ?? []).find((d) => !d.isLanding);
     return cv('velocity', drogue?.descentRate ?? null);
   }],
   [`Landing rate (${sym('velocity', 'm/s')})`, (r) => cv('velocity', r.landingRate ?? (r.importedSummary ? null : r.groundHitVelocity))],
-  ['Landing rate OK', (r) => flightFlag(r, r.safeLandingRate ?? null)],
+  ['Landing rate OK', (r) => checkFlag(r, 'maxLandingRate', r.safeLandingRate ?? null)],
   [`Landing distance (${sym('distance', 'm')})`, (r) => cv('distance', r.landingDistanceM ?? null, 1)],
   ['Landing bearing (deg from N)', (r) => round(r.landingBearingDeg ?? null, 0)],
   [`Ground hit velocity (${sym('velocity', 'm/s')})`, (r) => cv('velocity', r.groundHitVelocity)],
   ['Total flight time (s)', (r) => round(r.totalFlightTime)],
   ['Optimal delay (s)', (r) => delayText(r, 'rawOptimum', v => String(round(v))) ?? round(r.optimumDelayS)],
   ['Recommended delay (s)', (r) => delayText(r, 'recommendedDelay') ?? round(r.recommendedDelayS)],
-  ['Lift-off speed OK', (r) => flightFlag(r, r.safeLiftoffSpeed)],
-  ['Thrust:weight OK', (r) => flightFlag(r, r.safeThrustToWeight)],
-  ['Safe deployment', (r) => { const v = deploymentVerdict(r); return v === 'caution' ? 'caution' : flightFlag(r, v); }],
+  [recordedChecks?.rod ? 'Lift-off speed OK (recorded flight check)' : 'Lift-off speed OK', r => checkFlag(r, 'minRodExitVelocity', r.safeLiftoffSpeed)],
+  [recordedChecks?.thrust ? 'Thrust:weight OK (recorded flight check)' : 'Thrust:weight OK', r => checkFlag(r, 'minThrustToWeight', r.safeThrustToWeight)],
+  ['Safe deployment', (r) => { const v = deploymentVerdict(r); return v === 'caution' ? 'caution' : checkFlag(r, 'maxDeploymentVelocity', v); }],
   ['Static margin OK', (r) => {
     if (r.importedSummary) return '';
     const state = runStabilityState(r);
     if (state === 'short-ok') return 'caution';
-    return flightFlag(r, state === null ? r.staticMarginOk : state === 'ok');
+    return checkFlag(r, 'minStaticMargin', state === null ? r.staticMarginOk : state === 'ok');
   }],
   ['Weathercock risk', (r) => r.weathercockRisk ?? ''],
   ['Motor count', (r) => completeBatchCount(r) ?? (r.motorCount === undefined ? (r.importedSummary ? '' : 1)
@@ -782,7 +813,7 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
     ? keptBatchMotorLabels(r.batchMounts) : [])).join('; ')],
   [`First booster apogee (${sym('altitude', 'm')})`, (r) => cv('altitude', r.branches?.[0]?.apogee ?? null)],
   [`First booster landing rate (${sym('velocity', 'm/s')})`, (r) => cv('velocity', r.branches?.[0]?.landingRate ?? null)],
-  ['First booster landing OK', (r) => flightFlag(r, r.branches?.[0]?.safeLandingRate ?? null)],
+  ['First booster landing OK', (r) => checkFlag(r, 'maxLandingRate', r.branches?.[0]?.safeLandingRate ?? null)],
   [`Wind avg (${sym('windspeed', 'm/s')})`, (r) => cv('windspeed', r.windAvg, 1)],
   // Under Auto, different rows can have flown different models — without this
   // column the comparison table can't tell them apart.
@@ -796,7 +827,7 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   ['Comments', (r) => {
     const exported = { ...r };
     reconcileRunStability(exported);
-    const { comments } = exported;
+    const { comments } = withoutUnavailableSafetyComments(exported);
     return runStoppedEarly(r) ? `${comments}${comments ? ' | ' : ''}Flight incomplete: results must not be read as safe; check Maximum flight time and flight warnings.` : comments;
   }],
   // Trailing on purpose (Stage B): existing spreadsheet imports keep their
@@ -814,7 +845,7 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
     (r) => cv('altitude', r.densityAltitudeM)],
   ['Winds aloft (levels)', (r) => r.windLevels?.length ?? ''],
   // Append to preserve existing spreadsheet column positions.
-  [railNeededHeader(railThreshold, sym('velocity', 'm/s'), sym('length', 'm')), (r) => railExportCell(r, 'rail')],
+  [railExportHeader('rail'), (r) => railExportCell(r, 'rail')],
   [`Max dynamic pressure (${sym('pressure', 'Pa')})`, r => loadPressure(r.loads?.maxQ?.value)],
   ['Time at max Q (s)', r => round(r.loads?.maxQ?.time ?? null, 4)],
   [`Altitude at max Q (${sym('altitude', 'm')})`, r => cv('altitude', r.loads?.maxQ?.altitude)],
@@ -828,7 +859,7 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   ['Hybrid band lower (Mach)', (r) => round(r.hybridBand?.[0] ?? null, 3)],
   ['Hybrid band upper (Mach)', (r) => round(r.hybridBand?.[1] ?? null, 3)],
   // Append travel too, keeping all previously exported column positions stable.
-  [railNeededHeader(railThreshold, sym('velocity', 'm/s'), sym('length', 'm'), 'travel'), (r) => railExportCell(r, 'travel')],
+  [railExportHeader('travel'), (r) => railExportCell(r, 'travel')],
   ['Overrides', (r) => runOverrideText(r, u?.altitude ?? 'm')],
   ['Status', (r) => runStatus(r, provenance).label],
   [`${PAD_GUST_SETTING_LABEL} (${sym('windspeed', 'm/s')})`, (r) => cv('windspeed', r.windSigma, 1)],
@@ -844,7 +875,7 @@ function buildColumns(u?: UnitSelection, railThreshold: number = SAFETY.minRodEx
   ['First booster branch', firstBoosterBranch],
   ['All booster landings OK', r => {
     const branches = r.branches ?? [];
-    return flightFlag(r, branches.some(b => b.safeLandingRate === false) ? false
+    return checkFlag(r, 'maxLandingRate', branches.some(b => b.safeLandingRate === false) ? false
       : branches.length && branches.every(b => b.safeLandingRate === true) ? true : null);
   }],
   ['Motor ID', r => typeof r.motorId === 'string' ? r.motorId : ''],
@@ -936,13 +967,29 @@ function flag(v: boolean | null): string {
  * preferred units (headers carry the unit); omitted = SI detail columns.
  * Lead apogee follows Altitude; the other flight-day comparison units stay fixed.
  */
-export function runsToCsv(runs: SimRun[], units?: UnitSelection, railThreshold: number = SAFETY.minRodExitVelocity,
-  provenance: DesignMatchKey | null = null, { includeWeatherPlace = false } = {}): string {
-  const cols = buildColumns(units, railThreshold, provenance, false, includeWeatherPlace);
-  cols.push(...trailingRunColumns(units));
+interface RunTableOptions {
+  includeWeatherPlace?: boolean;
+  recordedChecks?: { rod: boolean; thrust: boolean };
+}
+
+function hasRecordedRodLimit(run: SimRun): boolean {
+  const limit = recordedSafetyLimits(run.safetyLimits).minRodExitVelocity;
+  return limit !== undefined && limit !== DEFAULT_SAFETY_LIMITS.minRodExitVelocity;
+}
+
+export function runsToCsv(runs: SimRun[], units?: UnitSelection, railThreshold?: number,
+  provenance: DesignMatchKey | null = null, { includeWeatherPlace = false, recordedChecks }: RunTableOptions = {}): string {
+  const cols = buildColumns(units, railThreshold, provenance, false, includeWeatherPlace,
+    runs.some(hasRecordedRodLimit), recordedChecks);
+  cols.push(...trailingRunColumns(units), ...safetyLimitColumns(runs, units));
   const header = cols.map(([label]) => csvCell(label)).join(',');
   const rows = runs.map((r) => cols.map(([, f]) => csvCell(f(r))).join(','));
   return [header, ...rows].join('\n');
+}
+
+function safetyLimitColumns(runs: SimRun[], units = INITIAL_UNITS): [string, (run: SimRun) => string][] {
+  return runs.some(run => runSafetyLimitsText(run, units))
+    ? [['Safety limits', run => runSafetyLimitsText(run, units)]] : [];
 }
 
 function barometricRunColumn(units?: UnitSelection): [string, (run: SimRun) => number | string] {
@@ -1001,10 +1048,12 @@ function windProfileCell(run: SimRun): string {
 /**
  * Keep the existing numeric columns and append mount details where values differ.
  */
-export function runsToTable(runs: SimRun[], units?: UnitSelection, railThreshold: number = SAFETY.minRodExitVelocity, provenance: DesignMatchKey | null = null): {
+export function runsToTable(runs: SimRun[], units?: UnitSelection, railThreshold?: number, provenance: DesignMatchKey | null = null,
+  { recordedChecks }: RunTableOptions = {}): {
   headers: string[]; rows: (string | number)[][];
 } {
-  const cols = buildColumns(units, railThreshold, provenance, true);
+  const cols = buildColumns(units, railThreshold, provenance, true, false,
+    runs.some(hasRecordedRodLimit), recordedChecks);
   const headers = cols.map(([label]) => label);
   const rows = runs.map(r => cols.map(([, f]) => f(r)));
   for (const [label, field, format] of [
@@ -1018,7 +1067,7 @@ export function runsToTable(runs: SimRun[], units?: UnitSelection, railThreshold
       rows.forEach((row, i) => row.push(values[i]!));
     }
   }
-  for (const [label, value] of trailingRunColumns(units)) {
+  for (const [label, value] of [...trailingRunColumns(units), ...safetyLimitColumns(runs, units)]) {
     headers.push(label);
     rows.forEach((row, i) => row.push(value(runs[i]!)));
   }

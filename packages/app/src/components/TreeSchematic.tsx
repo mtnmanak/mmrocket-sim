@@ -1,3 +1,4 @@
+import { effectiveSafetyLimits } from '../services/safetyLimits.js';
 import { guideToPx, pxToGuide, type GuideAxis } from '../services/rulerGuides.js';
 import { caliperReadout, schematicSnapTargets, snapCaliperPoint, type CaliperPoint } from '../services/schematicCaliper.js';
 import { createElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -635,7 +636,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
   // unstable-looking rocket beside tiles saying "no lift yet" (audit
   // 2026-09-22). The margin text already needed the force; now the CP does too.
   const cpX = info && aero && showLoadout ? ctx.x0 + shownCp(info) * scale : null;
-  const stab = info && aero && cgX !== null ? stabilityState(shownStability(info), info.stabilityFloorCal) : null;
+  const stab = info && aero && cgX !== null ? stabilityState(shownStability(info), info.stabilityFloorCal, effectiveSafetyLimits(info.safetyLimits)) : null;
   // One builder for both views — components/stabilityWording.ts. The 3D
   // callout printed the bare number until v0.105, so the whole verdict rode on
   // colour there while this view spelled it out.

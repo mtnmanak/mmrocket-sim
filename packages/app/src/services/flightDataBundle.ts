@@ -2,7 +2,7 @@ import { strToU8, zipSync } from 'fflate';
 import type { FlightResult } from '@online-openrocket/engine';
 import { APP_VERSION } from '../version.js';
 import { exportOrk, type OrkTreeExportInput } from './orkFile.js';
-import { reconcileRunStability, type SimRun } from './simReport.js';
+import { reconcileRunStability, withoutUnavailableSafetyComments, type DeploymentReport, type SimRun } from './simReport.js';
 import { recordedGroupDelays, runsToCsv, validRunAppVersion } from './simStore.js';
 import { flightDataCsv } from './flightDataCsv.js';
 import { barometricRunAtmosphere } from './barometricAltitude.js';
@@ -10,6 +10,7 @@ import { CSV_BOM, stampedName } from './fileName.js';
 import { validRunExportContext } from './runExportContext.js';
 import { WEATHER_CREDIT, weatherUsesGeoNames, windProfileUsesGeoNames } from './weatherSnapshot.js';
 import { flownLongitudeDeg } from './launchConditions.js';
+import { invalidRecordedSafetyLimits } from './safetyLimits.js';
 
 export interface FlightMeasurements {
   altimeterType: string;
@@ -104,12 +105,35 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
   const run = { ...input.run, staticMarginState: null, appVersion,
     exportContext: context ?? undefined, groupDelays: recordedGroupDelays(input.run) };
   reconcileRunStability(run);
-  const jsonRun = { ...run };
+  const jsonRun = { ...withoutUnavailableSafetyComments(run) };
   delete jsonRun.windAngleReserve;
+  delete jsonRun.commentChecks;
   delete jsonRun.commentAcks;
   delete jsonRun.simWarningAcks;
   delete jsonRun.warningAckDesignId;
-  json('run.json', clean(jsonRun));
+  const invalid = invalidRecordedSafetyLimits(run.safetyLimits);
+  if (invalid.size) {
+    const opening = invalid.has('maxDeploymentVelocity');
+    const landing = invalid.has('maxLandingRate');
+    const drogue = invalid.has('maxDrogueDescentRate');
+    const scrubDeployment = (d: DeploymentReport): DeploymentReport => ({
+      ...d,
+      openingOk: opening ? null : d.openingOk,
+      descentOk: (d.isLanding ? landing : drogue) ? null : d.descentOk,
+    });
+    if (invalid.has('minRodExitVelocity')) jsonRun.safeLiftoffSpeed = null;
+    if (invalid.has('minThrustToWeight')) jsonRun.safeThrustToWeight = null;
+    if (invalid.has('minStaticMargin')) jsonRun.staticMarginOk = null;
+    if (opening) jsonRun.safeDeployment = null;
+    if (landing) jsonRun.safeLandingRate = null;
+    jsonRun.deployments = run.deployments?.map(scrubDeployment);
+    jsonRun.branches = run.branches?.map(b => ({
+      ...b,
+      safeLandingRate: landing ? null : b.safeLandingRate,
+      deployments: b.deployments?.map(scrubDeployment) ?? b.deployments,
+    }));
+  }
+  json('run.json', clean(invalid.size ? { ...jsonRun, unavailableSafetyChecks: [...invalid] } : jsonRun));
   files['run.csv'] = strToU8(CSV_BOM + runsToCsv([run], undefined, undefined, null, { includeWeatherPlace: includeCoordinates }));
   json('launch-and-weather.json', clean(context));
   for (const key of ['apogeeM', 'maxVelocityMs', 'liftoffMassKg'] as const) {
@@ -136,6 +160,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
       staticMarginState: 'Guide-exit stability verdict. Values are ok, short-ok (short-rocket caution), under, over, or null (unavailable).',
       staticMarginOk: 'Legacy check. True for ok or short-ok and false for under or over. With no verdict it is null for imported summaries and may retain a recorded flag from older simulations.',
     },
+    ...(invalid.size ? { unavailableSafetyChecks: 'The run.json list names the invalid recorded limit keys. Affected verdicts are null.' } : {}),
     coordinatesIncluded: includeCoordinates,
     units: 'JSON retains the existing schemas and mixed units documented in jsonUnits; no values are converted. CSV headers govern each column, including coordinate degrees and dimensionless columns. run.csv retains the existing fixed ft/mph/G/g flight-day columns and SI detail columns.',
     jsonUnits: {

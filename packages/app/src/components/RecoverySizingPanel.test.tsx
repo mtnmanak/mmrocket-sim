@@ -90,6 +90,36 @@ describe('RecoverySizingPanel', () => {
   const headingReading = (el: Element) => [...el.childNodes]
     .map((n) => n.nodeType === 3 ? n.textContent : n instanceof HTMLSelectElement ? `[${n.value}]` : '').join('');
 
+  it('prints whole-foot definitions only for the default band', async () => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({
+      units: { velocity: 'mph' }, safetyLimits: { maxLandingRate: 8.9408 },
+    }));
+    await mount();
+    const [main, drogue] = [...host.querySelectorAll('.recovery-band-range')];
+    expect(headingReading(main!)).toContain('20 [mph]');
+    expect(headingReading(main!)).not.toContain('defined as');
+    expect(headingReading(drogue!)).toContain('defined as');
+  });
+  it('uses the same custom landing limit in the disclosure and the main sizing range', async () => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({
+      units: { velocity: 'ft/s' }, safetyLimits: { maxLandingRate: 25.4 * 0.3048 },
+    }));
+    await mount();
+    expect(host.textContent).toContain('landing 25.4 ft/s (7.742 m/s)');
+    const main = host.querySelector('.recovery-band-range')!;
+    expect(headingReading(main)).toContain('25.4 [ft/s]');
+    expect(headingReading(main)).toContain('7.742 m/s');
+  });
+
+  it('shows a tiny custom landing sizing range in ascending order in both units', async () => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({
+      units: { velocity: 'm/s' }, safetyLimits: { maxLandingRate: 0.068 },
+    }));
+    await mount();
+    const main = host.querySelector('.recovery-band-range')!;
+    expect(headingReading(main)).toBe('0.051–0.068 [m/s] (0.167–0.223 ft/s)');
+  });
+
   it('J4 S7b-b1 discloses co-deployed mains without naming either as an existing drogue', async () => {
     await mount({ tree: tree([
       { name: 'First main', diameter: 1, cd: 1, deployEvent: 'apogee' },
@@ -812,6 +842,16 @@ describe('RecoverySizingPanel', () => {
     expect(flagged[0]).toBe(false);
     // Nothing above the owner's 75 ft/s is ever offered, marked or not.
     for (const r of rows(1)) expect(rowRate(r)).toBeLessThanOrEqual(75.01);
+  });
+
+  it('prints both limits of a mixed drogue caution band precisely', async () => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { velocity: 'm/s' },
+      safetyLimits: { maxDrogueDescentRate: 21.35 } }));
+    await mount({ recovery: { state: 'ok', mass: 0.9, multiStage: false } });
+    const drogue = bands()[1]!;
+    expect(drogue.querySelector('.recovery-part-warn')).not.toBeNull();
+    expect(drogue.textContent).toContain('above the preferred 21.35 m/s (70.046 ft/s) for a drogue');
+    expect(drogue.textContent).toContain('in the caution band up to 27.432 m/s (90 ft/s)');
   });
 
   it('says so when the field is high — one clause, only when it applies', async () => {

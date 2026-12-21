@@ -1182,11 +1182,14 @@ it('W2-WARN freezes advisory limits on single and mixed rows without changing th
   const deps = { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({}) };
   const plain = await sweep(baseline, deps);
   const limits = { maxMach: 0.001 };
-  const advised = await sweep({ ...baseline, advisoryLimits: limits }, deps);
+  const safetyLimits = { maxLandingRate: 7.62 };
+  const advised = await sweep({ ...baseline, advisoryLimits: limits, safetyLimits }, deps);
   limits.maxMach = 99;
+  safetyLimits.maxLandingRate = 1;
   expect(advised.rows).toHaveLength(3);
   for (const [i, row] of advised.rows.entries()) {
     expect(row.run?.advisoryLimits).toEqual({ maxMach: 0.001 });
+    expect(row.run?.safetyLimits).toEqual({ maxLandingRate: 7.62 });
     expect(row.run?.comments).toContain('your maximum');
     // Same runtime and same inputs: advisory data must not move even the last bit.
     expect(row.run?.maxAltitude).toBe(plain.rows[i]?.run?.maxAltitude);

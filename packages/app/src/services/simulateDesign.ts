@@ -1,3 +1,4 @@
+import { normalizeSafetyLimits, type SafetyLimits } from './safetyLimits.js';
 import { noteField, noteText } from './noteField.js';
 import { configurationMotorLabel, flownMotorLabel, type MotorDbEntry } from './motorDb.js';
 import { labelCatalogue, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
@@ -14,7 +15,7 @@ import type { OrkMotorRef } from './orkFile.js';
 import { isOnLaunchStage, launchMountOf, motorisedStagesWithNozzle, motorMountPaths, mountMotorCount, stageRecoveryById, stagesWithRecoveryDevice  } from '../tree/treeModel.js';
 import { APP_VERSION } from '../version.js';
 import { LEGACY_PAD_MASS_KEY } from './hardwareMass.js';
-import { buildDesign, KERNEL_HANDLES, type BuildHandle, type BuiltDesign, type HandleFactory } from './buildDesign.js';
+import { buildDesign, designSafetyInfo, KERNEL_HANDLES, type BuildHandle, type BuiltDesign, type HandleFactory } from './buildDesign.js';
 import {
   deriveLaunchInputs, designBuildInputOf, flightBuildKeyOf, hardwareDeltaKgOf, legacyPadMassStepOf, mountNamesOf, provenanceKeyOf,
   refusedMountIdsOf, type AeroState, type Assigned, type DesignState, type LaunchDerivation,
@@ -94,6 +95,7 @@ export interface BuiltLaunchInput<R extends BuildHandle = OrkRocket> {
   weatherSnapshot?: WeatherSnapshot | null;
   units?: UnitSelection;
   advisoryLimits?: FlightAdvisories;
+  safetyLimits?: Partial<SafetyLimits>;
   /** The headless file path supplies the same catalogue that matched its motors. */
   motorCatalogue?: MotorDbEntry[];
   /** App: `built` (this render's). */
@@ -149,6 +151,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
 }> {
   const { built, tree, derived, launch, aero, activeConfigId, savedConfigs, provenance, signal, now } = input;
   const advisoryLimits = normalizeFlightAdvisories(input.advisoryLimits);
+  const safetyLimits = normalizeSafetyLimits(input.safetyLimits);
   const weatherSnapshot = structuredClone(input.weatherSnapshot ?? null);
   const launchForReport = structuredClone(launch);
   const units = { ...(input.units ?? INITIAL_UNITS) };
@@ -257,6 +260,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     weatherSnapshot,
     ...(input.units ? { units } : {}),
     advisoryLimits,
+    ...(safetyLimits ? { safetyLimits } : {}),
     advisoryTree: tree,
     advisoryMotors: installed.map(named),
     fitMotorNames,
@@ -278,7 +282,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     // Which of the configuration's motors did not fly: once another
     // configuration is active, nothing else can say (orkFlightData).
     refusedMountIds,
-    info: built.info,
+    info: designSafetyInfo(built, safetyLimits),
     motorDisplayName,
     motor: { ...primary.spec, ejectionDelay: reportedDelay === 'plugged' ? Infinity : reportedDelay ?? flownDelay },
     meta: {
@@ -392,6 +396,7 @@ export interface SimulateDesignOptions {
   /** Optional host yield; the headless barrel supplies a microtask-only default. */
   yieldToUi?: () => Promise<void>;
   advisoryLimits?: FlightAdvisories;
+  safetyLimits?: Partial<SafetyLimits>;
   /** The aero model to fly; default APP_DEFAULT_AERO (what a first visit flies). */
   aero?: AeroState;
   /** Where the build gets its handle; default the kernel's own (`resetEngine` + buildTree). */
@@ -728,6 +733,7 @@ async function simulateDesignNow(
       windReserve: opts.windReserve,
       units: opts.units,
       advisoryLimits: opts.advisoryLimits,
+      safetyLimits: opts.safetyLimits,
       compareFinishes: opts.compareFinishes,
       motorCatalogue: opts.motorCatalogue,
       built,

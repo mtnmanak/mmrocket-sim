@@ -1,3 +1,4 @@
+import { SAFETY_LIMIT_KEYS } from '../services/safetyLimits.js';
 // @vitest-environment happy-dom
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -582,7 +583,7 @@ describe('Preferences → every label names its own control', () => {
     mount();
     pick(printerSelect(), 'bambu-h2d'); // every field on screen
     const labels = [...host.querySelectorAll('label')];
-    expect(labels).toHaveLength(QUANTITIES.length + SETTINGS.length + 10);
+    expect(labels).toHaveLength(QUANTITIES.length + SETTINGS.length + 10 + SAFETY_LIMIT_KEYS.length);
     for (const l of labels) {
       const control = l.control;
       expect(control, `"${labelWords(l)}" labels nothing`).not.toBeNull();
@@ -800,4 +801,85 @@ it.each(['Bed X', 'Bed Y', 'Maximum Z'])('S3cg-4: marks zero %s invalid without 
   type(input, '0');
   expect(input.getAttribute('aria-invalid')).toBe('true');
   expect(stored().printer).toEqual(before);
+});
+
+it('edits safety limits in the velocity unit, refuses an inverted pair, persists and resets', () => {
+  mount();
+  pick(byLabel(QUANTITY_LABEL.velocity) as HTMLSelectElement, 'ft/s');
+  const landing = axis('Maximum landing rate')!;
+  act(() => landing.focus());
+  type(landing, '25');
+  act(() => landing.blur());
+  expect(stored().safetyLimits?.maxLandingRate).toBeCloseTo(7.62);
+  const opening = axis('Preferred opening speed')!;
+  const alert = opening.closest('.field')!.querySelector('[role="alert"]')!;
+  expect(alert.textContent).toBe('');
+  act(() => opening.focus());
+  type(opening, '110');
+  expect(opening.getAttribute('aria-invalid')).toBe('true');
+  expect(alert.textContent)
+    .toBe('Preferred opening speed must be at or below the opening speed caution ceiling.');
+  expect(stored().safetyLimits?.maxDeploymentVelocity).toBeUndefined();
+  act(() => opening.blur());
+  expect(alert.textContent).toBe('');
+  expect(opening.hasAttribute('aria-invalid')).toBe(false);
+  const margin = axis('Minimum static margin (cal)')!;
+  act(() => margin.focus());
+  type(margin, '-0.5');
+  act(() => margin.blur());
+  expect(stored().safetyLimits?.minStaticMargin).toBe(-0.5);
+  withOtherTab(<PreferencesDialog onClose={() => {}} />, other => {
+    expect((byLabel('Maximum landing rate', other) as HTMLInputElement).value).toBe('25');
+    expect((byLabel('Minimum static margin (cal)', other) as HTMLInputElement).value).toBe('-0.5');
+  });
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="Reset maximum landing rate"]')!.click());
+  expect(stored().safetyLimits).toEqual({ minStaticMargin: -0.5 });
+  act(() => [...host.querySelectorAll('button')].find(button => button.textContent === 'Reset all to defaults')!.click());
+  expect(stored().safetyLimits).toBeUndefined();
+});
+
+it('announces an unfocused spinner refusal without marking the committed value invalid', () => {
+  mount();
+  const margin = axis('Minimum static margin (cal)')!;
+  const field = margin.closest('.field')!;
+  const original = margin.value;
+  // Leave the minimum at its default. Set the ceiling just above it.
+  const ceiling = axis('Maximum static margin (cal)')!;
+  act(() => ceiling.focus());
+  type(ceiling, '1.05');
+  act(() => ceiling.blur());
+  act(() => field.querySelector<HTMLButtonElement>('[aria-label="Increment"]')!.click());
+  expect(field.querySelector('[role="alert"]')?.textContent).toContain('Minimum static margin must be below maximum');
+  expect(margin.value).toBe(original);
+  expect(margin.hasAttribute('aria-invalid')).toBe(false);
+  expect(field.querySelector<HTMLButtonElement>('[aria-label="Reset minimum static margin"]')?.disabled).toBe(true);
+});
+
+it('clears a refused edit on Enter and stores the displayed default as no override', () => {
+  mount();
+  pick(byLabel(QUANTITY_LABEL.velocity) as HTMLSelectElement, 'ft/s');
+  const opening = axis('Preferred opening speed')!;
+  const reset = (label: string) => host.querySelector<HTMLButtonElement>(`[aria-label="Reset ${label}"]`)!;
+  const resetAll = [...host.querySelectorAll('button')].find(button => button.textContent === 'Reset all to defaults')!;
+  const original = opening.value;
+  act(() => opening.focus());
+  type(opening, '110');
+  expect(reset('preferred opening speed').disabled).toBe(false);
+  expect(resetAll.disabled).toBe(false);
+  act(() => { opening.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+  expect(opening.value).toBe(original);
+  expect(opening.hasAttribute('aria-invalid')).toBe(false);
+  expect(reset('preferred opening speed').disabled).toBe(true);
+  expect(resetAll.disabled).toBe(true);
+  const landing = axis('Maximum landing rate')!;
+  act(() => landing.focus());
+  type(landing, '25');
+  expect(stored().safetyLimits?.maxLandingRate).toBeCloseTo(7.62);
+  type(landing, '20');
+  expect(stored().safetyLimits).toBeUndefined();
+  act(() => landing.blur());
+  act(() => opening.focus());
+  type(opening, '90');
+  expect(opening.hasAttribute('aria-invalid')).toBe(false);
+  expect(stored().safetyLimits?.maxDeploymentVelocity).toBeCloseTo(27.432);
 });

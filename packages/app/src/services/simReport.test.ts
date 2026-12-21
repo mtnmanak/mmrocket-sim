@@ -1,3 +1,6 @@
+import { descentVerdict, runStabilityState } from './simReport.js';
+import { gradeBatchRun, type Criteria } from './batchCriteria.js';
+import { effectiveSafetyLimits, type SafetyLimits } from './safetyLimits.js';
 import { probeFlight, testMotor, testResolution } from './autoDelay.testSupport.js';
 import { delayMountsOf, solveAutoDelays } from './autoDelaySolver.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -4171,5 +4174,242 @@ describe('reconcileRunStability leaves other comments alone (STAB1 final review)
     reconcileRunStability(run);
     expect(run.comments).toBe('Flight note.');
     expect(run.commentLevels).toBeUndefined();
+  });
+  it('drops misaligned check keys before they can match the shortened comments', () => {
+    const opening = 'Main opens at 35 m/s — hard opening.';
+    const run = stored({ comments: `Static margin 0.85 cal — under-stable. | ${opening}`,
+      commentLevels: ['warning', 'warning'], commentChecks: ['minRodExitVelocity'] });
+    reconcileRunStability(run);
+    expect(run.comments).toBe(opening);
+    expect(run.commentLevels).toEqual(['warning']);
+    expect(run).not.toHaveProperty('commentChecks');
+  });
+});
+
+describe('personal safety verdicts', () => {
+  it.each([
+    ['Rod-exit speed test', 'rod', undefined, 14.5],
+    ['Rod-exit speed test', 'rod', { minRodExitVelocity: 19 }, 18],
+    ['Thrust:weight test', 'thrust', undefined, 18],
+    ['Thrust:weight test', 'thrust', { minThrustToWeight: 6 }, 18],
+  ] as const)('keeps a hard opening from %s with a satisfied %s Batch minimum (%j)', (name, criterion, safetyLimits, exit) => {
+    const result = dualDeployResult(10, 4);
+    result.events.find(event => event.source === 'Drogue')!.source = name;
+    result.series.velocity[2] = 35;
+    result.series.thrust.fill(criterion === 'thrust' ? 20 : 40);
+    result.summary.launchRodVelocity = exit;
+    const flown = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Named drogue', execMs: 1,
+      units: INITIAL_UNITS, safetyLimits });
+    const criteria: Criteria = { minRodExit: criterion === 'rod' ? exit : null, minThrustToWeight: criterion === 'thrust' ? 1 : null,
+      minApogee: null, maxApogee: null, autoDelay: false, includeOOP: false, manufacturers: [], classes: [], impulse: [] };
+    const drogue = flown.deployments?.find(d => d.device === name);
+    expect(drogue).toMatchObject({ isLanding: false, openingOk: false, velocityAtDeployment: 35 });
+    expect(flown.comments).toContain(`${name} opens at`);
+    expect(gradeBatchRun(flown, criteria)).toEqual(['danger']);
+  });
+
+  it.each([
+    [INITIAL_UNITS, '27.42 m/s (89.961 ft/s)', '27.432 m/s (90 ft/s)'],
+    [IMPERIAL_UNITS, '89.961 ft/s (27.42 m/s)', '90 ft/s (27.432 m/s)'],
+  ] as const)('prints both bounds of a mixed drogue descent band in %j', (units, preferred, ceiling) => {
+    const flown = buildSimRun({ result: dualDeployResult(27.425, 4), info, motor, launch: DEFAULT_CONDITIONS,
+      rocketName: 'Personal drogue', execMs: 1, units, safetyLimits: { maxDrogueDescentRate: 27.42 } });
+    const note = commentsOf(flown).find(c => c.text.startsWith('Descent under Drogue'));
+    expect(note?.level).toBe('caution');
+    expect(note?.text).toContain(`your preferred ${preferred}`);
+    expect(note?.text).toContain(ceiling);
+  });
+
+  it.each([
+    [INITIAL_UNITS, '27.42 m/s (89.961 ft/s)', '27.432 m/s (90 ft/s)', '27.425 m/s (89.977 ft/s)', '27.5 m/s (90.223 ft/s)'],
+    [IMPERIAL_UNITS, '89.961 ft/s (27.42 m/s)', '90 ft/s (27.432 m/s)', '89.977 ft/s (27.425 m/s)', '90.223 ft/s (27.5 m/s)'],
+  ] as const)('prints precise mixed opening and drogue Danger comparisons in %j', (units, preferred, ceiling, cautionSpeed, hardSpeed) => {
+    const runAt = (opening: number, descent = 10) => {
+      const result = dualDeployResult(descent, 4);
+      result.series.velocity[2] = opening;
+      return buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Mixed recovery limits',
+        execMs: 1, units, safetyLimits: { maxDeploymentVelocity: 27.42, maxDrogueDescentRate: 27.42 } });
+    };
+    const hard = commentsOf(runAt(27.5)).find(c => c.text.startsWith('Drogue opens'));
+    expect(hard?.level).toBe('warning');
+    expect(hard?.text).toContain(`Drogue opens at ${hardSpeed} — hard opening, past the ${ceiling} limit.`);
+    expect(commentsOf(runAt(2, 27.5)).find(c => c.text.startsWith('Descent under Drogue'))).toMatchObject({
+      level: 'warning', text: `Descent under Drogue is ${hardSpeed} — past the ${ceiling} limit for a drogue.`,
+    });
+    const caution = commentsOf(runAt(27.425)).find(c => c.text.startsWith('Drogue opens'));
+    expect(caution?.level).toBe('caution');
+    expect(caution?.text).toContain(`Drogue opens at ${cautionSpeed} — above your ${preferred} preferred opening speed`);
+    expect(runAt(27.4321).comments).toContain(`Drogue opens just above the ${ceiling} limit — hard opening.`);
+    expect(runAt(2, 27.4321).comments).toContain(`Descent under Drogue is just above the ${ceiling} limit for a drogue.`);
+  });
+
+  it.each([
+    [INITIAL_UNITS, '21.34 m/s (70.013 ft/s)', '21.345 m/s (70.03 ft/s)'],
+    [IMPERIAL_UNITS, '70.013 ft/s (21.34 m/s)', '70.03 ft/s (21.345 m/s)'],
+  ] as const)('prints a default preferred opening precisely with a personal ceiling in %j', (units, preferred, measured) => {
+    const result = dualDeployResult(10, 4);
+    result.series.velocity[2] = 21.345;
+    const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Personal opening ceiling',
+      execMs: 1, units, safetyLimits: { warnDeploymentVelocity: 21.35 } });
+    const caution = commentsOf(run).find(c => c.text.startsWith('Drogue opens'));
+    expect(caution?.level).toBe('caution');
+    expect(caution?.text).toContain(`Drogue opens at ${measured} — fast opening, above the preferred ${preferred}; watch for a zippered tube.`);
+  });
+
+  it('prints the ground speed at the airspeed\'s precision beside a personal opening bound', () => {
+    const result = dualDeployResult(10, 4);
+    const ftps = 0.3048;
+    result.series['Vs'] = result.series.time.map(() => 340);
+    result.series.mach[2] = (90.12 * ftps) / 340;
+    result.series.velocity[2] = 90.46 * ftps;
+    const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Ground speed precision',
+      execMs: 1, units: IMPERIAL_UNITS, safetyLimits: { warnDeploymentVelocity: 90.1 * ftps } });
+    const note = commentsOf(run).find(c => c.text.startsWith('Drogue opens'));
+    expect(note?.level).toBe('warning');
+    expect(note?.text).toContain('opens at 90.12 ft/s');
+    expect(note?.text).toContain('It is moving 90.46 ft/s (27.572 m/s) over the ground');
+    const fallback = dualDeployResult(10, 4);
+    fallback.series['Vs'] = fallback.series.time.map(() => 340);
+    fallback.series.mach[2] = (95 * ftps) / 340;
+    fallback.series.velocity[2] = 100 * ftps;
+    const plain = buildSimRun({ result: fallback, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Default ground speed',
+      execMs: 1, units: IMPERIAL_UNITS });
+    expect(commentsOf(plain).find(c => c.text.startsWith('Drogue opens'))?.text).toContain('It is moving 100 ft/s (30.5 m/s) over the ground');
+  });
+
+  it('never prints an under-0.001 measurement as above or below an under-0.001 bound', () => {
+    const opening = dualDeployResult(10, 4);
+    opening.series.velocity[2] = 0.00012;
+    const open = buildSimRun({ result: opening, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Tiny opening',
+      execMs: 1, units: INITIAL_UNITS, safetyLimits: { maxDeploymentVelocity: 0.0001 } });
+    const openNote = commentsOf(open).find(c => c.text.startsWith('Drogue opens'));
+    expect(openNote?.level).toBe('caution');
+    expect(openNote?.text).toContain('Drogue opens just above your');
+    expect(openNote?.text).not.toContain('at <0.001');
+    const drogue = buildSimRun({ result: dualDeployResult(0.00025, 4), info, motor, launch: DEFAULT_CONDITIONS,
+      rocketName: 'Tiny drogue', execMs: 1, units: INITIAL_UNITS,
+      safetyLimits: { maxDrogueDescentRate: 0.0001, warnDrogueDescentRate: 0.0002 } });
+    const drogueNote = commentsOf(drogue).find(c => c.text.startsWith('Descent under Drogue'));
+    expect(drogueNote?.level).toBe('warning');
+    expect(drogueNote?.text).toContain('Descent under Drogue is just above your caution ceiling');
+    expect(drogueNote?.text).not.toContain('<0.001 m/s (<0.001 ft/s) —');
+  });
+
+  it('uses prose for tiny drogue descent bounds', () => {
+    const flown = buildSimRun({ result: dualDeployResult(0.00015, 4), info, motor, launch: DEFAULT_CONDITIONS,
+      rocketName: 'Personal drogue', execMs: 1, units: INITIAL_UNITS,
+      safetyLimits: { maxDrogueDescentRate: 0.0001, warnDrogueDescentRate: 0.0002 } });
+    const note = commentsOf(flown).find(c => c.text.startsWith('Descent under Drogue'));
+    expect(note?.level).toBe('caution');
+    expect(note?.text).toContain('your preferred rate (under 0.001 m/s');
+    expect(note?.text).toContain('your caution ceiling (under 0.001 m/s');
+  });
+
+  it.each([
+    ['landing', { maxLandingRate: 4 }, 15, 6.08, 20, 2, 'Landing under Main at 6.1 m/s (20 ft/s)'],
+    ['rod exit', { minRodExitVelocity: 25 }, 15, 4, 15.04, 2, 'Rod-exit speed 15 m/s (49 ft/s) is below'],
+    ['opening', { maxDeploymentVelocity: 10, warnDeploymentVelocity: 15 }, 10, 4, 20, 27.42, 'Drogue opens at 27.42 m/s (89.961 ft/s)'],
+    ['drogue', { maxDrogueDescentRate: 10, warnDrogueDescentRate: 25 }, 21.33, 4, 20, 2, 'Descent under Drogue is 21.3 m/s (70 ft/s)'],
+  ] as const)('keeps the measured %s speed when only the unused default rounds to it', (_type, safetyLimits, drogue, landing, rodExit, opening, text) => {
+    const result = dualDeployResult(drogue, landing);
+    result.summary.launchRodVelocity = rodExit;
+    result.series.velocity[2] = opening;
+    const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Personal limits', execMs: 1,
+      units: INITIAL_UNITS, safetyLimits });
+    expect(run.comments).toContain(text);
+  });
+
+  it('keeps the base metric landing and drogue caution sentences near default bounds', () => {
+    const run = buildSimRun({ result: dualDeployResult(27.4, 6.2), info, motor,
+      launch: DEFAULT_CONDITIONS, rocketName: 'Default limits', execMs: 1, units: INITIAL_UNITS });
+    expect(run.comments).toContain('Landing under Main at 6.2 m/s (20 ft/s) of descent');
+    expect(run.comments).toContain('Descent under Drogue is 27.4 m/s (90 ft/s) — above the preferred 21.3 m/s (70 ft/s), in the caution band up to 27.4 m/s (90 ft/s).');
+  });
+
+  it.each([
+    [7.13, 7.02, '7.02 m/s (23.031 ft/s)'],
+    [7.06, 7.05, '7.05 m/s (23.13 ft/s)'],
+  ])('reports a %s m/s landing against %s m/s without contradicting the cutoff in ft/s', (rate, cutoff, label) => {
+    const run = buildSimRun({ result: dualDeployResult(15, rate), info, motor, launch: DEFAULT_CONDITIONS,
+      rocketName: 'Personal landing', execMs: 1, units: INITIAL_UNITS, safetyLimits: { maxLandingRate: cutoff } });
+    expect(run.safeLandingRate).toBe(false);
+    expect(commentsOf(run).find(c => c.text.startsWith('Landing under Main'))?.text)
+      .toContain(`Landing under Main just above your ${label}`);
+  });
+
+  it.each([
+    [49.45, 49.5, '49.5 ft/s (15.088 m/s)'],
+    [47.45, 47.5, '47.5 ft/s (14.478 m/s)'],
+  ])('uses direction when a %s ft/s rod exit crosses the %s ft/s minimum in m/s only', (rate, cutoff, label) => {
+    const result = fakeResult();
+    result.summary.launchRodVelocity = uiToSi('velocity', 'ft/s', rate);
+    const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Personal exit',
+      execMs: 1, units: IMPERIAL_UNITS, safetyLimits: { minRodExitVelocity: uiToSi('velocity', 'ft/s', cutoff) } });
+    expect(run.safeLiftoffSpeed).toBe(false);
+    expect(commentsOf(run).find(c => c.text.startsWith('Rod-exit speed'))?.text)
+      .toContain(`Rod-exit speed just below your ${label} minimum`);
+  });
+
+  it.each([
+    [IMPERIAL_UNITS, 69.55, 65, 69.6, '65 ft/s (19.812 m/s)', '69.6 ft/s (21.214 m/s)'],
+    [INITIAL_UNITS, 20.055, 18, 20.06, '18 m/s (59.055 ft/s)', '20.06 m/s (65.814 ft/s)'],
+  ] as const)('checks both drogue caution bounds with %s units and descent %s', (units, rate, preferred, ceiling, target, high) => {
+    const velocity = (value: number) => uiToSi('velocity', units.velocity, value);
+    const run = buildSimRun({ result: dualDeployResult(velocity(rate), 4), info, motor, launch: DEFAULT_CONDITIONS,
+      rocketName: 'Personal drogue', execMs: 1, units, safetyLimits: {
+        maxDrogueDescentRate: velocity(preferred), warnDrogueDescentRate: velocity(ceiling),
+      } });
+    const note = commentsOf(run).find(c => c.text.startsWith('Descent under Drogue'));
+    expect(note?.level).toBe('caution');
+    expect(note?.text).toContain(`Descent under Drogue is above your preferred ${target}`);
+    expect(note?.text).toContain(`just below your ${high} caution ceiling`);
+  });
+
+  it.each([
+    [1.9999, 2, { minStaticMargin: 2 }, 'just below your 2 cal minimum'],
+    [1.9999, 1, { minStaticMargin: 2 }, 'just below your 2 cal minimum'],
+    [4.0001, 1, { maxStaticMargin: 4 }, 'just above your 4 cal maximum'],
+    [1.7499, 1.75, { minStaticMargin: 2 }, 'just below the 1.750 cal length floor'],
+    [-0.0001, -1, { minStaticMargin: -1, maxStaticMargin: -0.0004 }, 'just above your >-0.001 cal maximum'],
+  ] as const)('uses direction if a measured %s cal rounds to its bound', (launchStaticMarginCal, stabilityFloorCal, safetyLimits, text) => {
+    const run = { launchStaticMarginCal, stabilityFloorCal, safetyLimits, comments: 'Static margin 0 cal.' } as SimRun;
+    reconcileRunStability(run);
+    expect(run.comments).toContain(text);
+  });
+  it.each([
+    ['minRodExitVelocity', 25, 'safeLiftoffSpeed', 'Rod-exit speed'],
+    ['minThrustToWeight', 100, 'safeThrustToWeight', 'Thrust:weight'],
+    ['minStaticMargin', 2.5, 'staticMarginState', 'Static margin'],
+    ['maxStaticMargin', 1.1, 'staticMarginState', 'Static margin'],
+  ] as const)('changes only the %s verdict', (key, value, flag, note) => {
+    const launch = { ...DEFAULT_CONDITIONS, windAverage: 0 };
+    const input = { result: fakeResult(), info, motor, launch, rocketName: 'Personal limits', execMs: 1 };
+    const before = buildSimRun(input);
+    const after = buildSimRun({ ...input, safetyLimits: { [key]: value } });
+    expect(after[flag]).not.toBe(before[flag]);
+    for (const other of ['safeLiftoffSpeed', 'safeThrustToWeight', 'staticMarginState', 'safeDeployment', 'safeLandingRate'] as const) {
+      if (other !== flag) expect(after[other], other).toBe(before[other]);
+    }
+    if (flag === 'staticMarginState') expect(runStabilityState(after)).toBe(after[flag]);
+    expect(commentsOf(after).find(c => c.text.startsWith(note))?.text).toContain("the app's default");
+  });
+
+  it.each([
+    ['maxDeploymentVelocity', 24, 23, 'caution', true, 'caution', 'caution'],
+    ['warnDeploymentVelocity', 32, 30, false, 'caution', false, false],
+    ['maxDrogueDescentRate', 24, 23, 'caution', 'caution', 'caution', true],
+    ['warnDrogueDescentRate', 32, 30, false, false, false, 'caution'],
+  ] as const)('keeps opening and drogue descent separate with %s', (key, value, rate, openingBefore, openingAfter, drogueBefore, drogueAfter) => {
+    const fly = (safetyLimits?: Partial<SafetyLimits>) => buildSimRun({
+      result: dualDeployResult(rate, 4), info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Personal recovery', execMs: 1, safetyLimits,
+    });
+    const before = fly();
+    const after = fly({ [key]: value });
+    expect(deploymentVerdict(before)).toBe(openingBefore);
+    expect(deploymentVerdict(after)).toBe(openingAfter);
+    expect(after.safeDeployment).toBe(openingAfter);
+    expect(descentVerdict(before.deployments[0]!)).toBe(drogueBefore);
+    expect(descentVerdict(after.deployments[0]!, effectiveSafetyLimits(after.safetyLimits))).toBe(drogueAfter);
+    expect(after.safeLandingRate).toBe(before.safeLandingRate);
   });
 });

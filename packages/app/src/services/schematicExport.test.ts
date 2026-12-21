@@ -172,6 +172,13 @@ describe('dataHeaderLines — CP and margin, real kernel', () => {
   const tube = (kids: unknown[]) =>
     ({ type: 'bodytube', length: 0.3, outerRadius: 0.012, thickness: 0.0003, children: kids });
 
+  it('names only custom static margins in the schematic data header', async () => {
+    const info = await staticOf(nose, tube([twoFins(0)]));
+    const safetyLimits = { minStaticMargin: 0.5, maxStaticMargin: 3, maxLandingRate: 8 };
+    const lines = dataHeaderLines({ name: 'T', info: { ...info, safetyLimits }, units, withMotors: false, appVersion: 'x' });
+    expect(lines).toContain('Current design judged against your safety limits: minimum static margin 0.5 cal (default 1 cal).');
+  });
+
   it('J4 S2-b1 marks reduced-build figures unavailable when a motor is omitted', async () => {
     const info = await staticOf(nose, tube([twoFins(0)]));
     const lines = dataHeaderLines({ name: 'T', info, units, withMotors: true, appVersion: 'x', omittedMotors: ['Mount A'] });

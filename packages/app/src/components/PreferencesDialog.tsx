@@ -1,3 +1,5 @@
+import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatSafetyLimit, nonDefaultSafetyLimits,
+  SAFETY_LIMIT_FIELDS, SAFETY_LIMIT_KEYS, safetyLimitFromField, safetyLimitPairError, validSafetyLimit, type SafetyLimitKey } from '../services/safetyLimits.js';
 import { Note } from './Note.js';
 import { useId, useState } from 'react';
 import { MyMaterialsDialog } from './MyMaterialsDialog.js';
@@ -62,6 +64,16 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
           return { ...latest, flightAdvisories: Object.keys(next).length ? next : undefined };
         })} />
     </div>;
+  };
+
+  const [safetyError, setSafetyError] = useState<{ key: SafetyLimitKey; text: string; editing: boolean }>();
+  const safety = effectiveSafetyLimits(prefs.safetyLimits);
+  const updateSafety = (key: SafetyLimitKey, value: number, editing = false) => {
+    const error = editPrefs(latest => {
+      const next = { ...effectiveSafetyLimits(latest.safetyLimits), [key]: value };
+      return safetyLimitPairError(next) ?? { ...latest, safetyLimits: nonDefaultSafetyLimits(effectiveSafetyLimits(next)) };
+    });
+    setSafetyError(error ? { key, text: error, editing } : undefined);
   };
 
   // Build volumes are stored in metres and edited through the same
@@ -309,6 +321,42 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
           altitude, recovery may fail. Reaching it does not prove the electronics armed.
           Advice never blocks Launch.
         </p>
+
+        <h3 className="prefs-section">Safety limits</h3>
+        <p className="prefs-hint" id={idFor('safety-help')}>
+          These change the app's verdicts, not the physics. Each flight records the limits it was judged against.
+        </p>
+        <div className="field-grid">
+          {SAFETY_LIMIT_KEYS.map(key => {
+            const { label, unit } = SAFETY_LIMIT_FIELDS[key];
+            const symbol = prefs.units.velocity;
+            const toSi = (value: number) => safetyLimitFromField(key, value, prefs.units, prefs.fieldPrecision);
+            const error = safetyError?.key === key ? safetyError.text : undefined;
+            const invalid = !!error && safetyError?.editing === true;
+            const errorId = idFor(`${key}-error`);
+            return <div className="field" key={key}>
+              <label htmlFor={idFor(key)}>{label}{unit === 'velocity' ? <> <UnitChip quantity="velocity" /></>
+                : unit === 'cal' ? ' (cal)' : null}</label>
+              <NumField id={idFor(key)} allowNegative={unit === 'cal'} step={unit === 'velocity' ? 1 : 0.1}
+                value={unit === 'velocity' ? siToUi('velocity', symbol, safety[key]) : safety[key]}
+                validate={value => validSafetyLimit(key, toSi(value))}
+                invalid={invalid}
+                describedBy={[idFor('safety-help'), idFor(`${key}-default`), error && errorId].filter(Boolean).join(' ')}
+                onEditEnd={() => setSafetyError(current => current?.key === key ? undefined : current)}
+                onCommit={(value, editing) => { if (value !== null) updateSafety(key, toSi(value), editing); }} />
+              <span className="prefs-hint" id={idFor(`${key}-default`)}>Default {formatSafetyLimit(key, DEFAULT_SAFETY_LIMITS[key], prefs.units)}</span>
+              <button type="button" className="file-btn" aria-label={`Reset ${label.toLowerCase()}`}
+                disabled={prefs.safetyLimits?.[key] === undefined && !invalid}
+                onClick={() => updateSafety(key, DEFAULT_SAFETY_LIMITS[key])}>Reset</button>
+              <p className={error ? 'prefs-hint stability-bad' : 'sr-only'} role="alert" id={errorId}>{error}</p>
+            </div>;
+          })}
+        </div>
+        <button type="button" className="file-btn" disabled={!prefs.safetyLimits && !safetyError?.editing}
+          onClick={() => {
+            setSafetyError(undefined);
+            editPrefs(latest => ({ ...latest, safetyLimits: undefined }));
+          }}>Reset all to defaults</button>
 
         <h3 className="prefs-section">Aerodynamics</h3>
         {/* ONE pulldown, four explicit choices (2026-08-05c #9 — the separate

@@ -7,7 +7,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import type { FlightResult } from '@online-openrocket/engine';
 import { defaultTree } from '../tree/treeModel.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
-import type { SimRun } from './simReport.js';
+import type { DeploymentReport, SimRun } from './simReport.js';
 import { buildFlightDataBundle, flightDataBundleContents, flightDataBundleWeatherCredit } from './flightDataBundle.js';
 import { runExportContext } from './runExportContext.js';
 import { carryWeatherProvenance, undoApply, validWeatherSnapshot, type WeatherSnapshot } from './weatherSnapshot.js';
@@ -35,6 +35,70 @@ const input = () => ({ design: { name: 'Test', tree: defaultTree(),
 const filesOf = (x = input()) => unzipSync(buildFlightDataBundle(x).bytes);
 
 describe('flight-data bundle', () => {
+  const deployment = { openingOk: true, descentOk: true, velocityAtDeployment: 10, descentRate: 5,
+    device: 'Main', isLanding: true, time: 2 } as DeploymentReport;
+  const checked = { ...run, safeLiftoffSpeed: true, safeThrustToWeight: true, staticMarginOk: true,
+    launchStaticMarginCal: 2.1, safeDeployment: true, safeLandingRate: true,
+    deployments: [deployment, { ...deployment, device: 'Drogue', isLanding: false }],
+    branches: [{ name: 'Booster', deployments: [deployment], landingRate: 5, safeLandingRate: true }] as SimRun['branches'],
+  };
+
+  it('makes verdicts unavailable in JSON and CSV for corrupt recorded limits', () => {
+    const files = filesOf({ ...input(), run: { ...checked, safetyLimits: {
+      minRodExitVelocity: 0, minThrustToWeight: 0, maxLandingRate: 0, warnDeploymentVelocity: 0, maxStaticMargin: 0,
+    } } });
+    const exported = JSON.parse(strFromU8(files['run.json']!));
+    expect(exported).toMatchObject({
+      safeLiftoffSpeed: null, safeThrustToWeight: null, staticMarginOk: null, staticMarginState: null,
+      safeDeployment: null, safeLandingRate: null, launchStaticMarginCal: 2.1,
+      deployments: [
+        { openingOk: null, descentOk: null, descentRate: 5 },
+        { openingOk: null, descentOk: true, descentRate: 5 },
+      ],
+      branches: [{ safeLandingRate: null, deployments: [{ openingOk: null, descentOk: null }] }],
+    });
+    expect(exported.unavailableSafetyChecks).toHaveLength(7);
+    expect(exported.unavailableSafetyChecks).toEqual(expect.arrayContaining([
+      'minRodExitVelocity', 'minThrustToWeight', 'maxLandingRate', 'maxDeploymentVelocity',
+      'warnDeploymentVelocity', 'minStaticMargin', 'maxStaticMargin',
+    ]));
+    expect(strFromU8(files['manifest.json']!)).toContain('unavailableSafetyChecks');
+    expect(strFromU8(files['run.csv']!)).toContain('Checks unavailable');
+    expect(deployment.openingOk).toBe(true);
+  });
+
+  it('clears only drogue descent verdicts for an invalid drogue ceiling', () => {
+    const files = filesOf({ ...input(), run: { ...checked, safetyLimits: { warnDrogueDescentRate: 0 } } });
+    expect(JSON.parse(strFromU8(files['run.json']!))).toMatchObject({
+      safeLandingRate: true, safeDeployment: true,
+      deployments: [{ openingOk: true, descentOk: true }, { openingOk: true, descentOk: null }],
+      unavailableSafetyChecks: ['warnDrogueDescentRate', 'maxDrogueDescentRate'],
+    });
+  });
+
+  it.each(['typed check', 'stored acknowledgement'] as const)('keeps an abort and independent notes while clearing the unavailable landing check (%s)', evidence => {
+    const metadata: Pick<SimRun, 'commentChecks' | 'commentAcks'> = evidence === 'typed check'
+      ? { commentChecks: ['maxLandingRate', null] }
+      : { commentAcks: [{ type: 'landing-rate', subject: [['name', 'Main']], value: 10 }, null] };
+    const files = filesOf({ ...input(), run: { ...checked, safetyLimits: { maxLandingRate: 0 }, safeLandingRate: false,
+      comments: 'Stale landing warning. | Independent warning.', commentLevels: ['warning', 'warning'],
+      ...metadata, simWarnings: [{ key: 'SIM_ABORT', priority: 'HIGH', message: 'Flight aborted.' }] } });
+    expect(JSON.parse(strFromU8(files['run.json']!))).toMatchObject({ safeLandingRate: null, unavailableSafetyChecks: ['maxLandingRate'],
+      comments: 'Independent warning.', commentLevels: ['warning'], simWarnings: [{ key: 'SIM_ABORT' }] });
+    const csv = strFromU8(files['run.csv']!);
+    expect(csv).toContain('SIM_ABORT');
+    expect(csv).toContain('Flight incomplete');
+    expect(csv).toContain('Independent warning.');
+    expect(csv).not.toContain('Stale landing warning.');
+  });
+
+  it.each([undefined, { maxLandingRate: 7 }])('keeps recorded verdicts for an absent or valid snapshot %j', safetyLimits => {
+    const files = filesOf({ ...input(), run: { ...checked, safetyLimits } });
+    const exported = JSON.parse(strFromU8(files['run.json']!));
+    expect(exported).toMatchObject({ safeLandingRate: true, safeDeployment: true, staticMarginOk: true, deployments: checked.deployments });
+    expect(exported).not.toHaveProperty('unavailableSafetyChecks');
+  });
+
   it('keeps the barometric columns and appends the recorded run metadata to the run table and JSON', () => {
     const result = { summary: {}, events: [], series: { time: [0, 1], altitude: [0, 100],
       P: [isaPressurePa(1100), isaPressurePa(1190)] } } as unknown as FlightResult;

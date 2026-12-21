@@ -1,3 +1,4 @@
+import type { SafetyLimits } from '../services/safetyLimits.js';
 import { INITIAL_UNITS, type UnitSelection } from './units.js';
 import type { PrinterPrefs } from './printers.js';
 import type { DragAnalysisPrefs } from './dragAnalysis.js';
@@ -21,6 +22,7 @@ export interface Preferences {
   /** N011: viewer order only; absent preserves the file's configuration order. */
   configurationSort?: 'creation' | 'name' | 'name-desc' | 'motor' | 'motor-desc';
   flightAdvisories?: FlightAdvisories;
+  safetyLimits?: Partial<SafetyLimits>;
   units: UnitSelection;
   /** How round components are entered/displayed. Engine always stores radius (SI). */
   radiusMode: 'radius' | 'diameter';

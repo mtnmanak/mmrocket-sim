@@ -1,6 +1,7 @@
 import type { FlightResult } from '@online-openrocket/engine';
 import type { LaunchConditions } from './launchConditions.js';
 import { noticeQuantity, noticeEqual, fmtSi } from '../prefs/units.js';
+import { formatCustomSafetySpeed } from './safetyLimits.js';
 
 /** On-guide speed segments, retained for editable batch criteria. */
 export interface RailProfile {
@@ -138,23 +139,34 @@ export function railNeeded(profile: RailProfile | undefined, threshold: number):
 }
 
 export function railNeededCell(profile: RailProfile | undefined, threshold: number, lengthUnit: string,
-  measure: 'rail' | 'travel' = 'rail'): string {
-  return railNeededResultCell(railNeeded(profile, threshold), profile, lengthUnit, measure);
+  measure: 'rail' | 'travel' = 'rail', speedLabel?: string): string {
+  return railNeededResultCell(railNeeded(profile, threshold), profile, lengthUnit, measure, speedLabel);
 }
 
 export function railNeededResultCell(needed: RailNeeded | undefined, profile: RailProfile | undefined,
-  lengthUnit: string, measure: 'rail' | 'travel' = 'rail'): string {
+  lengthUnit: string, measure: 'rail' | 'travel' = 'rail', speedLabel?: string): string {
   if (!needed) return '';
   if (needed.status === 'undetermined') return 'Cannot be determined: no guided travel';
   if (needed.status === 'reached') return fmtSi('length', lengthUnit, measure === 'travel' ? needed.travelM : needed.railM, 1);
+  const target = speedLabel ? ` ${speedLabel}` : '';
   const limitM = measure === 'travel' ? availableTravel(profile!) : needed.railM;
-  return needed.status === 'thrust-ended' ? 'Cannot reach: thrust ended'
-    : `Not reached within ${noticeQuantity('length', limitM, lengthUnit)}`;
+  return needed.status === 'thrust-ended' ? `Cannot reach${target}: thrust ended`
+    : `${speedLabel ? `${speedLabel} not reached` : 'Not reached'} within ${noticeQuantity('length', limitM, lengthUnit)}`;
 }
 
 export function railNeededHeader(threshold: number, velocityUnit: string, lengthUnit: string,
-  measure: 'rail' | 'travel' = 'rail'): string {
-  return `${measure === 'travel' ? 'Travel' : 'Rail'} for ${fmtSi('velocity', velocityUnit, threshold)} ${velocityUnit} (${lengthUnit})`;
+  measure: 'rail' | 'travel' = 'rail', speedLabel = `${fmtSi('velocity', velocityUnit, threshold)} ${velocityUnit}`): string {
+  return `${measure === 'travel' ? 'Travel' : 'Rail'} for ${speedLabel} (${lengthUnit})`;
+}
+
+export function batchRodExitSpeedLabel(threshold: number, unit: string, bothUnits = false): string {
+  const speed = formatCustomSafetySpeed(threshold, unit);
+  const counterpartStart = speed.indexOf(' (');
+  const primary = speed.slice(0, counterpartStart);
+  const legacy = fmtSi('velocity', unit, threshold);
+  // Keep existing header typography where it quotes the same value.
+  const label = Number(legacy) === Number(primary.split(' ', 1)[0]) ? `${legacy} ${unit}` : primary;
+  return bothUnits ? label + speed.slice(counterpartStart) : label;
 }
 
 function availableTravel(profile: RailProfile): number {
@@ -162,10 +174,10 @@ function availableTravel(profile: RailProfile): number {
 }
 
 export function railNeededLine(profile: RailProfile | undefined, threshold: number, lengthUnit: string, velocityUnit: string,
-  legacyGuideKind?: FlightResult['launchGuideReason'], defined?: { value: number; symbol: string }): string | null {
+  legacyGuideKind?: FlightResult['launchGuideReason'], speedLabel?: string): string | null {
   const needed = railNeeded(profile, threshold);
   if (!needed || !profile) return null;
-  const speed = noticeQuantity('velocity', threshold, velocityUnit, { defined });
+  const speed = speedLabel ?? noticeQuantity('velocity', threshold, velocityUnit);
   const length = (m: number, parenthesized = false) => noticeQuantity('length', m, lengthUnit, { parenthesized });
   const kind = profile.allowance ? profile.guideKind ?? legacyGuideKind : 'off';
   const rocketTravel = kind === 'off' || kind === 'none' || kind === 'single-button';

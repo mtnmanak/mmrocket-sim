@@ -12,6 +12,7 @@ import { importCdx1 } from './rasaeroFile.js';
 import { importOrk } from './orkFile.js';
 import { flightLimitAdvice } from './flightAdvisories.js';
 import { parseCoordinates } from './openMeteo.js';
+import { DEFAULT_SAFETY_LIMITS, formatSafetyLimit } from './safetyLimits.js';
 import { railNeededLine } from './railNeeded.js';
 import { limitPatch, sanitizeTree } from '../tree/sanitize.js';
 import { normalizeTree } from '../tree/treeModel.js';
@@ -226,7 +227,7 @@ it.each(selections)('C21 keeps the arming endpoint paired with the reported alti
 
 it.each(['km/h', 'mph', 'kt'])('C36 retains the defining 15 m/s rail rule in %s', velocity => {
   const text = railNeededLine({ segments: [[0, 20, 0, 1]], railM: 2, offsetM: 0, allowance: false, thrustEnded: false },
-    15, 'm', velocity, undefined, { value: 15, symbol: 'm/s' });
+    15, 'm', velocity, undefined, formatSafetyLimit('minRodExitVelocity', DEFAULT_SAFETY_LIMITS.minRodExitVelocity, { ...INITIAL_UNITS, velocity }));
   expect(text).toContain('15 m/s');
 });
 

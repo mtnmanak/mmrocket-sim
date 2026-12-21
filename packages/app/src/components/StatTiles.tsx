@@ -1,3 +1,4 @@
+import { effectiveSafetyLimits, type SafetyLimits } from '../services/safetyLimits.js';
 import { candidateDelayText } from '../services/batchLoadout.js';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
@@ -15,8 +16,8 @@ import { guideExitValueSource } from '../services/guideExitValues.js';
 import { UnitChip } from './UnitChip.js';
 import { STABILITY_CLASS, STABILITY_GLYPH, STABILITY_WORD } from './stabilityWording.js';
 
-export function stabilityGlyphClass(cal: number | null | undefined, floorCal?: number) {
-  const st = stabilityState(cal, floorCal);
+export function stabilityGlyphClass(cal: number | null | undefined, floorCal?: number, limits?: SafetyLimits) {
+  const st = stabilityState(cal, floorCal, limits);
   // `null` means "not known", and it used to fall through to the ✓ — so an
   // absent or non-finite margin painted the same green tick as a good one.
   // Unknown gets its own neutral glyph. Words also name every tier to screen
@@ -75,9 +76,10 @@ export function DesignStats({ info, motorLabel, cd, recovery, unresolvedLoadout 
   // printing a number the design does not support.
   const aero = hasAerodynamicForce(info);
   const loadedCg = hasLoadedCg(info);
+  const safety = effectiveSafetyLimits(info.safetyLimits);
   const marginAvailable = aero && loadedCg;
   const { glyph, cls, label: stabilityLabel, short } = stabilityGlyphClass(
-    marginAvailable ? shownStability(info) : null, info.stabilityFloorCal);
+    marginAvailable ? shownStability(info) : null, info.stabilityFloorCal, safety);
   const pct = marginAvailable ? stabilityPercent(info) : null;
   // Only worth showing when the clocking actually changes the answer: three or
   // more fins measure identically swept or not.
@@ -126,7 +128,7 @@ export function DesignStats({ info, motorLabel, cd, recovery, unresolvedLoadout 
         />
         <Tile
           label="Stability"
-          value={loadedCg ? <><span aria-hidden="true">{glyph}</span><span className={short ? undefined : 'sr-only'}>{stabilityLabel} </span> {aero ? stabilityDisplay(shownStability(info), normalizeStabilityFloor(info.stabilityFloorCal), stabilityState(shownStability(info), info.stabilityFloorCal)).value : 'no lift yet'}</> : '—'}
+          value={loadedCg ? <><span aria-hidden="true">{glyph}</span><span className={short ? undefined : 'sr-only'}>{stabilityLabel} </span> {aero ? stabilityDisplay(shownStability(info), normalizeStabilityFloor(info.stabilityFloorCal, safety), stabilityState(shownStability(info), info.stabilityFloorCal, safety), safety).value : 'no lift yet'}</> : '—'}
           unit={marginAvailable ? 'cal' : undefined}
           className={cls}
         />
@@ -267,8 +269,9 @@ export function StatsChip({ info, drawerOpen = false, tight = false, unresolvedL
   const len = prefs.units.length;
   const aero = hasAerodynamicForce(info);
   const loadedCg = hasLoadedCg(info);
+  const safety = effectiveSafetyLimits(info.safetyLimits);
   const { glyph, cls, label: stabilityLabel, short } = stabilityGlyphClass(
-    aero && loadedCg ? shownStability(info) : null, info.stabilityFloorCal);
+    aero && loadedCg ? shownStability(info) : null, info.stabilityFloorCal, safety);
   const [chip, setChip] = useState(loadChipState);
   const ref = useRef<HTMLDivElement | null>(null);
   // Drag bookkeeping: pointer-to-chip offset at grab, and whether the pointer

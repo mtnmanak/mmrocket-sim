@@ -161,6 +161,15 @@ const sizing = (over: Partial<Parameters<typeof recoverySizing>[0]> = {}) => rec
   ...over,
 });
 
+it('keeps the default recovery bands when supplied limits are invalid or inverted', () => {
+  const fallback = ok(sizing());
+  const invalid = ok(sizing({
+    safetyLimits: { maxLandingRate: undefined, maxDrogueDescentRate: 40, warnDrogueDescentRate: 30 },
+  }));
+  expect(invalid.main.band).toEqual(fallback.main.band);
+  expect(invalid.drogue.band).toEqual(fallback.drogue.band);
+});
+
 it('ADV S7b-b1 sizes the selected main and candidates with combined co-deployed drag', () => {
   const tree = tube(0.3, [{ diameter: 1, cd: 0.8, deployEvent: 'apogee' },
     { diameter: 0.5, cd: 1.2, spillHoleDiameter: 0.1, deployEvent: 'apogee' }]);
@@ -2030,4 +2039,17 @@ describe('K5 packed bay fit', () => {
     Object.assign(bay, { type: 'transition', aftRadius: 0.1, length: 0.3 });
     expect(recoveryFit(tree, chute, preset())).toMatchObject({ known: false, reason: 'The cavity taper is automatic or unknown.' });
   });
+});
+
+it('sizes the main and drogue around the personal descent targets', () => {
+  const defaults = ok(sizing());
+  const custom = ok(sizing({ safetyLimits: { maxLandingRate: 8, maxDrogueDescentRate: 15, warnDrogueDescentRate: 16 } }));
+  expect(custom.main.band.max).toBe(8);
+  expect(custom.main.band.target).toBeGreaterThan(defaults.main.band.target);
+  expect(custom.main.diameter).toBeLessThan(defaults.main.diameter!);
+  expect(custom.drogue.band.max).toBe(16);
+  expect(custom.drogue.band.warnAbove).toBe(15);
+  expect(custom.drogue.band.cautionTo).toBe(16);
+  expect(custom.drogue.band.target).toBeLessThan(defaults.drogue.band.target);
+  expect(custom.drogue.diameter).toBeGreaterThan(defaults.drogue.diameter!);
 });

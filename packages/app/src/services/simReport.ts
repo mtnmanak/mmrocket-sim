@@ -4,7 +4,7 @@ import { flownLoadoutText, runMotorName, hasLegacyLaunchPeers, launchMountCounts
 import { NO_LIFTOFF_ABORT_DETAIL } from './guideExitValues.js';
 import { scanWindAngleReserve, scanWindAngleReserveAsync, type WindAngleReserve, type WindReserveRocket, type WindReserveScan } from './windAngleReserve.js';
 import { noticeEqual, INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
-import { PREFERRED_OPENING_SPEED_MS, MAX_CAUTION_OPENING_SPEED_MS } from './recoveryLimits.js';
+import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatCustomSafetySpeed, formatSafetyLimit, formatSafetySpeedBand, invalidRecordedSafetyLimits, normalizeSafetyLimits, recordedSafetyLimits, SAFETY_LIMIT_FIELDS, SAFETY_LIMIT_KEYS, safetyLimitsText, type SafetyLimitKey, type SafetyLimits } from './safetyLimits.js';
 import type { RecordedFlightOverride } from './flightOverrideSummary.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { stageMotorInfo as motorInfoOf } from './flightPipeline.js';
@@ -148,59 +148,7 @@ function motorTypeLabel(type: string | undefined): string {
     : type ?? '';
 }
 
-/** Safety thresholds (SI). Sources: common HPR/NAR guidance + the owner's rules. */
-export const SAFETY = {
-  /** Minimum speed leaving the launch guide (m/s) — ~50 ft/s guidance. */
-  minRodExitVelocity: 15,
-  /** Minimum thrust:weight at rod departure. */
-  minThrustToWeight: 5,
-  /**
-   * Opening shock, the top of the PREFERRED tier: at or under 70 ft/s the
-   * report says nothing; above it a device opening risks a zippered tube or a
-   * torn chute — a CAUTION up to `warnDeploymentVelocity` (90 ft/s), a WARNING
-   * past it. 70 ft/s is also the top of the preferred drogue descent rate, so
-   * a main opening under a healthy drogue never trips this.
-   *
-   * THREE TIERS, ONE VOCABULARY (audit 2026-09-22): preferred to 70, caution
-   * 70-90, warning above 90 — in this report and on the Recovery sizing panel
-   * alike. The panel used to call 70 ft/s "the accepted" drogue band while this
-   * report called 70-90 "still inside the accepted band to 90", so the app
-   * contradicted itself on the very threshold v0.114 existed to make one rule.
-   */
-  maxDeploymentVelocity: PREFERRED_OPENING_SPEED_MS,
-  /**
-   * Descent under a drogue: the PREFERRED rate tops out at 70 ft/s (the
-   * owner); 70-90 is a caution and above 90 a warning (`warnDrogueDescentRate`).
-   */
-  maxDrogueDescentRate: 21.34,
-  /**
-   * ABOVE THIS IT STOPS BEING A CAUTION AND BECOMES A WARNING — 90 ft/s, the
-   * owner's ruling 2026-09-07: *"i think we should keep the preferred drogue
-   * descent rate and opening shock rate at 70 ft/s. 70-90 ft/s should get a
-   * yellow 'caution' type notification, and, above 90 ft/s would be in the red
-   * warning area."*
-   *
-   * So the two thresholds above are unchanged and still mean what they meant —
-   * the top of what is PREFERRED — and these two say where the report stops
-   * advising and starts objecting. It applies to BOTH surfaces on purpose: a
-   * drogue in the 70-90 caution band drags the main's opening speed into the
-   * same band, and reporting one as fine and the other as a failure would be
-   * the app contradicting itself about a single event.
-   *
-   * 27.432 m/s is 90 ft/s exactly (90 x 0.3048).
-   */
-  warnDrogueDescentRate: 27.432,
-  /** The same 90 ft/s step for opening shock. See `warnDrogueDescentRate`. */
-  warnDeploymentVelocity: MAX_CAUTION_OPENING_SPEED_MS,
-  /** Landing descent rate: 20 ft/s or lower (the owner). */
-  maxLandingRate: 6.1,
-  /** Interim stability screen approved 2026-12-10 (rows 178/179a).
-   * Below the length-aware floor is a warning. Below 1 cal but within the
-   * short-rocket allowance is a caution, as is a margin above 3 cal. */
-  minStaticMargin: 1.0,
-  maxStaticMargin: 3.0,
-  shortRocketLengthFraction: 0.1,
-} as const;
+export const SAFETY = { ...DEFAULT_SAFETY_LIMITS, shortRocketLengthFraction: 0.1 } as const;
 
 export type StabilityState = 'ok' | 'under' | 'short-ok' | 'over';
 
@@ -208,13 +156,14 @@ export type StabilityState = 'ok' | 'under' | 'short-ok' | 'over';
 export type DesignStaticInfo = StaticInfo & {
   stabilityFloorCal?: number;
   hasPossibleBaseDragModel?: boolean;
+  safetyLimits?: Partial<SafetyLimits>;
 };
 
-export function stabilityFloorCal(physicalLengthM: number | null, refDiameter: number, hasFins: boolean, hasLift: boolean): number {
+export function stabilityFloorCal(physicalLengthM: number | null, refDiameter: number, hasFins: boolean, hasLift: boolean, minimum: number = DEFAULT_SAFETY_LIMITS.minStaticMargin): number {
   if (!hasFins || !hasLift || physicalLengthM === null
     || !Number.isFinite(physicalLengthM) || physicalLengthM <= 0
-    || !Number.isFinite(refDiameter) || refDiameter <= 0) return SAFETY.minStaticMargin;
-  return Math.min(SAFETY.minStaticMargin, SAFETY.shortRocketLengthFraction * (physicalLengthM / refDiameter));
+    || !Number.isFinite(refDiameter) || refDiameter <= 0) return minimum;
+  return Math.min(minimum, SAFETY.shortRocketLengthFraction * (physicalLengthM / refDiameter));
 }
 /**
  * Does this design generate any aerodynamic normal force at all?
@@ -269,52 +218,84 @@ export const shownStability = (
   info: Pick<StaticInfo, 'stabilityCalibers' | 'stabilityCalibersWorst'>,
 ): number => info.stabilityCalibersWorst ?? info.stabilityCalibers;
 
-export function normalizeStabilityFloor(floorCal: unknown): number {
-  return typeof floorCal === 'number' && floorCal > 0 && floorCal <= SAFETY.minStaticMargin
-    ? floorCal : SAFETY.minStaticMargin;
+export function normalizeStabilityFloor(floorCal: unknown, limits: SafetyLimits = DEFAULT_SAFETY_LIMITS): number {
+  return typeof floorCal === 'number' && Number.isFinite(floorCal) && floorCal <= limits.minStaticMargin
+    && (floorCal > 0 || floorCal === limits.minStaticMargin)
+    ? floorCal : limits.minStaticMargin;
 }
 
-export function stabilityState(cal: number | null | undefined, floorCal?: number): StabilityState | null {
+export function stabilityState(cal: number | null | undefined, floorCal?: number, limits: SafetyLimits = DEFAULT_SAFETY_LIMITS): StabilityState | null {
   if (cal == null || !Number.isFinite(cal)) return null;
-  const floor = normalizeStabilityFloor(floorCal);
+  const floor = normalizeStabilityFloor(floorCal, limits);
   if (cal < floor) return 'under';
-  if (cal < SAFETY.minStaticMargin) return 'short-ok';
-  if (cal > SAFETY.maxStaticMargin) return 'over';
+  if (cal < limits.minStaticMargin) return 'short-ok';
+  if (cal > limits.maxStaticMargin) return 'over';
   return 'ok';
 }
 
-export function runStabilityState(run: Pick<SimRun, 'launchStaticMarginCal' | 'stabilityFloorCal' | 'importedSummary'>): StabilityState | null {
-  return run.importedSummary ? null : stabilityState(run.launchStaticMarginCal, run.stabilityFloorCal);
+export function runStabilityState(run: Pick<SimRun, 'launchStaticMarginCal' | 'stabilityFloorCal' | 'importedSummary' | 'safetyLimits'>): StabilityState | null {
+  const limits = recordedSafetyLimits(run.safetyLimits);
+  if (run.importedSummary || limits.minStaticMargin === undefined || limits.maxStaticMargin === undefined) return null;
+  return stabilityState(run.launchStaticMarginCal, run.stabilityFloorCal, effectiveSafetyLimits(limits));
 }
 
 export function isStabilityCaution(state: StabilityState | null): boolean {
   return state === 'short-ok' || state === 'over';
 }
 
-export function stabilityDisplay(cal: number, floorCal: number, state: StabilityState | null) {
+export function stabilityDisplay(cal: number, floorCal: number, state: StabilityState | null, limits: SafetyLimits = DEFAULT_SAFETY_LIMITS) {
   const boundary = state === 'under' ? floorCal
-    : state === 'short-ok' ? SAFETY.minStaticMargin
-      : state === 'over' ? SAFETY.maxStaticMargin : null;
+    : state === 'short-ok' ? limits.minStaticMargin
+      : state === 'over' ? limits.maxStaticMargin : null;
   const digits = boundary !== null && cal.toFixed(2) === boundary.toFixed(2) ? 3 : 2;
   const value = cal.toFixed(digits);
   const relative = boundary === null || value !== boundary.toFixed(digits) ? null
-    : state === 'under' ? (floorCal < SAFETY.minStaticMargin ? 'just under its length floor' : 'just under its floor')
-      : state === 'short-ok' ? 'just under 1 caliber' : 'just above 3 calibers';
+    : state === 'under' ? (floorCal < limits.minStaticMargin ? 'just under its length floor' : 'just under its floor')
+      : state === 'short-ok'
+        ? (limits.minStaticMargin === DEFAULT_SAFETY_LIMITS.minStaticMargin ? 'just under 1 caliber' : 'just under your minimum static margin')
+        : (limits.maxStaticMargin === DEFAULT_SAFETY_LIMITS.maxStaticMargin ? 'just above 3 calibers' : 'just above your maximum static margin');
   return { value, digits, relative };
 }
 
-function stabilityAdvisory(cal: number, floorCal: number, state: StabilityState | null, baseDrag: boolean) {
+function tinyLimitHidesComparison(measured: number, bound: string, direction: number): boolean {
+  if (bound === '<0.001') return direction > 0 ? measured < 0.001 : direction < 0 && measured > 0;
+  if (bound === '>-0.001') return direction < 0 ? measured > -0.001 : direction > 0 && measured < 0;
+  return false;
+}
+
+function stabilityAdvisory(cal: number, floorCal: number, state: StabilityState | null, baseDrag: boolean, limits: SafetyLimits) {
   if (state === 'ok' || state === null) return null;
-  const { value, digits, relative } = stabilityDisplay(cal, floorCal, state);
+  const { value, digits, relative } = stabilityDisplay(cal, floorCal, state, limits);
   const margin = `Static margin ${relative ?? `${value} cal`}`;
   const baseDragNote = baseDrag ? ` Possible base-drag model. ${BASE_DRAG_MARGIN_NOTE}` : '';
+  const key = state === 'over' ? 'maxStaticMargin' : 'minStaticMargin';
+  if (limits[key] !== DEFAULT_SAFETY_LIMITS[key]) {
+    const limit = formatSafetyLimit(key, limits[key], INITIAL_UNITS);
+    const bound = `your ${limit} ${state === 'over' ? 'maximum' : 'minimum'} (the app's default is ${DEFAULT_SAFETY_LIMITS[key]} cal)`;
+    const measured = `Static margin ${value} cal`;
+    const shownBound = limit.split(' ', 1)[0]!;
+    const atShownBound = Number(value) === Number(shownBound)
+      || tinyLimitHidesComparison(Number(value), shownBound, Math.sign(cal - limits[key]));
+    if (state === 'under') {
+      const shortFloor = floorCal < limits.minStaticMargin;
+      const floor = `the ${floorCal.toFixed(digits)} cal length floor`;
+      const comparison = relative || atShownBound
+        ? `Static margin just below ${shortFloor ? `${floor} and below ` : ''}${bound}`
+        : `${measured} is below ${bound}${shortFloor ? `, below ${floor}` : ''}`;
+      return { text: `${comparison}.${baseDragNote}`, level: 'warning' as const };
+    }
+    if (state === 'short-ok') {
+      return { text: `${relative || atShownBound ? 'Static margin just below' : `${measured} is below`} ${bound} and meets the ${floorCal.toFixed(digits)} cal length floor. Check its speed off the launch guide and the wind.${baseDragNote}`, level: 'caution' as const };
+    }
+    return { text: `${relative || atShownBound ? 'Static margin just above' : `${measured} is above`} ${bound} (weathercocks readily).${baseDragNote}`, level: 'caution' as const };
+  }
   if (state === 'under') {
-    const floor = floorCal < SAFETY.minStaticMargin && !relative ? ` (below the ${floorCal.toFixed(digits)} cal floor)` : '';
+    const floor = floorCal < limits.minStaticMargin && !relative ? ` (below the ${floorCal.toFixed(digits)} cal floor)` : '';
     return { text: `${margin} — under-stable${floor}.${baseDragNote}`, level: 'warning' as const };
   }
   if (state === 'short-ok') {
     const shownFloor = floorCal.toFixed(digits);
-    const floor = shownFloor === SAFETY.minStaticMargin.toFixed(digits) ? 'floor' : `${shownFloor} cal floor`;
+    const floor = shownFloor === limits.minStaticMargin.toFixed(digits) ? 'floor' : `${shownFloor} cal floor`;
     const verdict = relative ? margin : `${margin} — under 1 caliber`;
     return { text: `${verdict} and meets the ${floor} for a rocket this short (10 % of its length). Check its speed off the launch guide and the wind.${baseDragNote}`,
       level: 'caution' as const };
@@ -324,7 +305,9 @@ function stabilityAdvisory(cal: number, floorCal: number, state: StabilityState 
 
 /** Keep the persisted verdict, legacy flag and existing stability advisory in agreement. */
 export function reconcileRunStability(run: SimRun): void {
-  const floor = normalizeStabilityFloor(run.stabilityFloorCal);
+  if (invalidRecordedSafetyLimits(run.safetyLimits).has('minStaticMargin')) return;
+  const limits = effectiveSafetyLimits(run.safetyLimits);
+  const floor = normalizeStabilityFloor(run.stabilityFloorCal, limits);
   if (run.stabilityFloorCal !== floor) delete run.stabilityFloorCal;
   const state = runStabilityState(run);
   if (run.staticMarginState !== undefined) run.staticMarginState = state;
@@ -338,14 +321,17 @@ export function reconcileRunStability(run: SimRun): void {
   const first = comments.findIndex(isStabilityComment);
   if (first === -1) return;
   const advisory = run.launchStaticMarginCal == null ? null : stabilityAdvisory(run.launchStaticMarginCal,
-    floor, state, comments.some(text => isStabilityComment(text) && text.includes(BASE_DRAG_MARGIN_NOTE)));
+    floor, state, comments.some(text => isStabilityComment(text) && text.includes(BASE_DRAG_MARGIN_NOTE)), limits);
   const levels = Array.isArray(run.commentLevels) && commentLevelsAlign(run) ? run.commentLevels : undefined;
   const acks = commentAcksAlign(run) ? run.commentAcks : undefined;
+  const checks = commentChecksOf(run);
   const kept = comments.flatMap((text, index) => {
-    if (!isStabilityComment(text)) return [{ text, level: levels?.[index] ?? 'info' as const, ack: acks?.[index] ?? null }];
-    return index === first && advisory ? [{ ...advisory, ack: null }] : [];
+    if (!isStabilityComment(text)) return [{ text, level: levels?.[index] ?? 'info' as const, ack: acks?.[index] ?? null, check: checks?.[index] ?? null }];
+    return index === first && advisory ? [{ ...advisory, ack: null, check: 'minStaticMargin' as const }] : [];
   });
   run.comments = kept.map(comment => comment.text).join(COMMENT_SEP);
+  if (checks) run.commentChecks = kept.map(comment => comment.check);
+  else delete run.commentChecks;
   if (acks) run.commentAcks = kept.map(comment => comment.ack);
   else delete run.commentAcks;
   if (levels || advisory) run.commentLevels = kept.map(comment => comment.level);
@@ -389,12 +375,13 @@ export type StabilityUnit = 'cal' | 'pct' | 'both';
  */
 export function formatStability(
   info: Pick<StaticInfo, 'cp' | 'cg' | 'length' | 'stabilityCalibers'>
-    & { lengthAerodynamic?: number; cpWorst?: number; stabilityCalibersWorst?: number; stabilityFloorCal?: number },
+    & { lengthAerodynamic?: number; cpWorst?: number; stabilityCalibersWorst?: number; stabilityFloorCal?: number; safetyLimits?: Partial<SafetyLimits> },
   unit: StabilityUnit = 'cal',
 ): string {
   const cal = shownStability(info);
-  const floor = normalizeStabilityFloor(info.stabilityFloorCal);
-  const margin = formatStabilityValues(cal, unit === 'cal' ? null : stabilityPercent(info), unit, floor, stabilityState(cal, floor));
+  const limits = effectiveSafetyLimits(info.safetyLimits);
+  const floor = normalizeStabilityFloor(info.stabilityFloorCal, limits);
+  const margin = formatStabilityValues(cal, unit === 'cal' ? null : stabilityPercent(info), unit, floor, stabilityState(cal, floor, limits), limits);
   return margin.value + (margin.unit === 'cal' ? ' cal' : margin.unit);
 }
 
@@ -403,25 +390,28 @@ export function formatStability(
  * predates `launchStaticMarginPct` — a saved flight cannot be re-measured.
  */
 export function formatRunStability(
-  run: Pick<SimRun, 'launchStaticMarginCal' | 'launchStaticMarginPct' | 'stabilityFloorCal' | 'importedSummary'>,
+  run: Pick<SimRun, 'launchStaticMarginCal' | 'launchStaticMarginPct' | 'stabilityFloorCal' | 'importedSummary' | 'safetyLimits'>,
   unit: StabilityUnit = 'cal',
   state = runStabilityState(run),
 ): { value: string; unit: string } {
-  if (state === null || run.launchStaticMarginCal == null) return { value: '—', unit: '' };
+  if (run.importedSummary || run.launchStaticMarginCal == null || !Number.isFinite(run.launchStaticMarginCal)) {
+    return { value: '—', unit: '' };
+  }
+  const limits = effectiveSafetyLimits(run.safetyLimits);
   return formatStabilityValues(run.launchStaticMarginCal, run.launchStaticMarginPct, unit,
-    normalizeStabilityFloor(run.stabilityFloorCal), state);
+    normalizeStabilityFloor(run.stabilityFloorCal, limits), state, limits);
 }
 
 function formatStabilityValues(
-  cal: number, pct: number | null | undefined, unit: StabilityUnit, floor: number, state: StabilityState | null,
+  cal: number, pct: number | null | undefined, unit: StabilityUnit, floor: number, state: StabilityState | null, limits: SafetyLimits,
 ): { value: string; unit: string } {
-  const { value, relative } = stabilityDisplay(cal, floor, state);
+  const { value, relative } = stabilityDisplay(cal, floor, state, limits);
   if (relative) return { value: relative, unit: '' };
   if (unit === 'cal' || pct == null || !Number.isFinite(pct)) {
     return { value, unit: 'cal' };
   }
   const boundary = state === 'under' ? floor
-    : state === 'short-ok' ? SAFETY.minStaticMargin : state === 'over' ? SAFETY.maxStaticMargin : null;
+    : state === 'short-ok' ? limits.minStaticMargin : state === 'over' ? limits.maxStaticMargin : null;
   const pctBoundary = boundary !== null && cal !== 0 ? pct / cal * boundary : null;
   const digits = pctBoundary !== null && pct.toFixed(1) === pctBoundary.toFixed(1) ? 2 : 1;
   const pctText = pct.toFixed(digits);
@@ -445,40 +435,63 @@ export function deploymentRole(d: Pick<DeploymentReport, 'role' | 'isLanding'>):
 /** N027: Eric's 2026-09-07 opening-speed ruling (SAFETY), not manufacturer
  * strength. Role labels describe opening order; neither checks apogee timing.
  * Opening limits are independent of the drogue descent-rate band. */
-export function openingPolicy(role: RecoveryRole) {
-  return { preferred: SAFETY.maxDeploymentVelocity, upper: SAFETY.warnDeploymentVelocity,
-    expectation: role === 'unknown' ? 'Recovery role unknown: using the generic opening-speed limits.'
+export function openingPolicy(role: RecoveryRole, limits: SafetyLimits = DEFAULT_SAFETY_LIMITS) {
+  return { preferred: limits.maxDeploymentVelocity, upper: limits.warnDeploymentVelocity,
+    expectation: limits.maxDeploymentVelocity !== DEFAULT_SAFETY_LIMITS.maxDeploymentVelocity
+      || limits.warnDeploymentVelocity !== DEFAULT_SAFETY_LIMITS.warnDeploymentVelocity
+      ? 'The app applies your opening-speed limits to both drogue and main.'
+      : role === 'unknown' ? 'Recovery role unknown: using the generic opening-speed limits.'
       : `${role === 'drogue' ? 'Drogue' : 'Main'} role, inferred from opening order: using the owner's shared opening-speed limits for drogue and main. `
         + 'The app does not check near-apogee timing or apply separate drogue opening limits.' };
 }
 
-export function openingVerdict(velocity: number | null | undefined, role: RecoveryRole = 'unknown'): DeploymentVerdict {
+export function openingVerdict(velocity: number | null | undefined, role: RecoveryRole = 'unknown', limits: Partial<SafetyLimits> = DEFAULT_SAFETY_LIMITS): DeploymentVerdict {
   if (velocity == null || !Number.isFinite(velocity)) return null;
   const speed = Math.abs(velocity);
-  const policy = openingPolicy(role);
+  if (limits.maxDeploymentVelocity === undefined || limits.warnDeploymentVelocity === undefined) return null;
+  const policy = openingPolicy(role, effectiveSafetyLimits(limits));
   return speed <= policy.preferred || noticeEqual(speed, policy.preferred) ? true
     : speed <= policy.upper || noticeEqual(speed, policy.upper) ? 'caution' : false;
 }
 
 /** Re-grade measured descent independently of the stored preferred-limit flag. */
-export function descentVerdict(d: Pick<DeploymentReport, 'descentRate' | 'isLanding'>): DeploymentVerdict {
+export function descentVerdict(d: Pick<DeploymentReport, 'descentRate' | 'isLanding'>, limits: Partial<SafetyLimits> = DEFAULT_SAFETY_LIMITS): DeploymentVerdict {
   if (!Number.isFinite(d.descentRate)) return null;
   const speed = Math.abs(d.descentRate!);
-  if (d.isLanding) return speed <= SAFETY.maxLandingRate || noticeEqual(speed, SAFETY.maxLandingRate);
-  return (speed <= SAFETY.maxDrogueDescentRate || noticeEqual(speed, SAFETY.maxDrogueDescentRate)) ? true
-    : (speed <= SAFETY.warnDrogueDescentRate || noticeEqual(speed, SAFETY.warnDrogueDescentRate)) ? 'caution' : false;
+  if (d.isLanding) return limits.maxLandingRate === undefined ? null
+    : speed <= limits.maxLandingRate || noticeEqual(speed, limits.maxLandingRate);
+  if (limits.maxDrogueDescentRate === undefined || limits.warnDrogueDescentRate === undefined) return null;
+  return (speed <= limits.maxDrogueDescentRate || noticeEqual(speed, limits.maxDrogueDescentRate)) ? true
+    : (speed <= limits.warnDrogueDescentRate || noticeEqual(speed, limits.warnDrogueDescentRate)) ? 'caution' : false;
+}
+
+export function runSafetyLimitsText(run: SimRun, units: UnitSelection): string {
+  const limits = safetyLimitsText(recordedSafetyLimits(run.safetyLimits), units);
+  const invalid = invalidRecordedSafetyLimits(run.safetyLimits);
+  const unavailable = invalid.size ? `Checks unavailable: ${SAFETY_LIMIT_KEYS.filter(key => invalid.has(key)).map(key => SAFETY_LIMIT_FIELDS[key].name).join(', ')} (invalid recorded limits)` : '';
+  return [unavailable, limits].filter(Boolean).join('; ');
+}
+
+export function runSafetyLimitsDisclosure(run: SimRun, units: UnitSelection): string {
+  const text = runSafetyLimitsText(run, units);
+  if (!text) return '';
+  return invalidRecordedSafetyLimits(run.safetyLimits).size
+    ? `${text}. Flight notes are from the original run.`
+    : `Judged against your safety limits: ${text}.`;
 }
 
 /** Re-grade recorded speeds so saved runs also follow K16, including boosters. */
-export function deploymentVerdict(run: Pick<SimRun, 'deployments' | 'branches' | 'velocityAtDeployment' | 'importedSummary' | 'missedRecoveryDeployment'>): DeploymentVerdict {
+export function deploymentVerdict(run: Pick<SimRun, 'deployments' | 'branches' | 'velocityAtDeployment' | 'importedSummary' | 'missedRecoveryDeployment' | 'safetyLimits'>): DeploymentVerdict {
   // .ork summaries record one scalar speed, not every device/branch opening.
   // It cannot establish an aggregate verdict, even when that speed is safe.
   if (run.importedSummary) return null;
+  const limits = recordedSafetyLimits(run.safetyLimits);
+  if (limits.maxDeploymentVelocity === undefined || limits.warnDeploymentVelocity === undefined) return null;
   const states = (run.deployments?.length
-    ? run.deployments.map((d) => openingVerdict(d.velocityAtDeployment, deploymentRole(d)))
-    : [openingVerdict(run.velocityAtDeployment)])
+    ? run.deployments.map((d) => openingVerdict(d.velocityAtDeployment, deploymentRole(d), limits))
+    : [openingVerdict(run.velocityAtDeployment, undefined, limits)])
     .concat((run.branches ?? []).flatMap((b) => (b.deployments ?? [])
-      .map((d) => openingVerdict(d.velocityAtDeployment, deploymentRole(d)))));
+      .map((d) => openingVerdict(d.velocityAtDeployment, deploymentRole(d), limits))));
   if (states.includes(false)) return false;
   if (states.includes('caution') || run.missedRecoveryDeployment === true) return 'caution';
   return states.includes(null) ? null : true;
@@ -505,15 +518,15 @@ export function runStoppedEarly(run: Pick<SimRun, 'simWarnings'>): boolean {
 }
 
 /** Report checks also emit Danger without a corresponding engine warning key. */
-export function runHasDanger(run: Pick<SimRun, 'simWarnings' | 'comments' | 'commentLevels'>): boolean {
+export function runHasDanger(run: SimRun): boolean {
   return (run.simWarnings?.some(w => warningTier(w.key) === 'danger') ?? false)
-    || commentsOf(run).some(comment => comment.level === 'warning');
+    || commentsOf(withoutUnavailableSafetyComments(run)).some(comment => comment.level === 'warning');
 }
 
 /** Stored cautions must keep the history check from claiming a pass too. */
-export function runHasCaution(run: Pick<SimRun, 'simWarnings' | 'comments' | 'commentLevels'>): boolean {
+export function runHasCaution(run: SimRun): boolean {
   return (run.simWarnings?.some(w => warningTier(w.key) === 'caution') ?? false)
-    || commentsOf(run).some(comment => comment.level === 'caution');
+    || commentsOf(withoutUnavailableSafetyComments(run)).some(comment => comment.level === 'caution');
 }
 
 export const SHARED_RECOVERY_NAME = 'shared device name';
@@ -632,6 +645,7 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   mountPath?: string;
   /** N007/N010: frozen limits; later preference edits cannot rewrite this flight. */
   advisoryLimits?: FlightAdvisories;
+  safetyLimits?: Partial<SafetyLimits>;
   /** Air-relative peak from Mach × local sound speed; absent on older runs without Vs. */
   maxAirspeedMs?: number | null;
   /** Imported summary only: no series, safety assessment or replay stamps. */
@@ -941,6 +955,8 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
    * drogue 1 ft/s over the preferred rate shouted as loudly as one 40 over.
    */
   commentLevels?: CommentLevel[];
+  /** Recorded check identity aligned with comments, independent of acknowledgement eligibility. */
+  commentChecks?: (SafetyLimitKey | null)[];
   /** Browser display eligibility aligned with comments and simWarnings respectively. */
   commentAcks?: (AckKey | null)[];
   simWarningAcks?: (AckKey | null)[];
@@ -2193,6 +2209,7 @@ function extractDeployments(
   /** The GROUND_HIT event's TIME. See tSettled below for why it is not the last sample. */
   tGroundHit: number | null,
   recoveryFor: (event: FlightEvent) => FlownRecoveryDevice | 'shared-name' | undefined,
+  limits: SafetyLimits,
 ): DeploymentReport[] {
   // A charge that fires at or after the ground hit opened nothing in flight: it made
   // a row reading 0 m/s and, as the LAST deployment, took the landing descent
@@ -2234,7 +2251,7 @@ function extractDeployments(
      * times local sound speed measures the air meeting it. For every device AFTER it the rocket has spent the
      * whole previous descent under canopy, where drag has relaxed its
      * horizontal velocity to the wind — so the ground speed is √(v_z² + w²)
-     * and the wind was being charged against `SAFETY.maxDeploymentVelocity`.
+     * and the wind was being charged against `limits.maxDeploymentVelocity`.
      *
      * Measured consequence: with the owner's reference 5 m/s wind, a drogue
      * descending at 20.8 m/s — INSIDE the app's own preferred drogue rate,
@@ -2288,12 +2305,12 @@ function extractDeployments(
       cdAutomatic: f?.cdAutomatic ?? false,
       diameter: f?.diameter ?? null,
       spillHoleDiameter: f?.spillHoleDiameter ?? null,
-      openingOk: openingVerdict(vDeploy, isLanding ? 'main' : 'drogue'),
+      openingOk: openingVerdict(vDeploy, isLanding ? 'main' : 'drogue', limits),
       // abs like openingOk — descent velocities are magnitudes today, but a
       // signed series would make an unsigned ≤ check pass vacuously.
       descentOk: descentRate === null ? null
-        : Math.abs(descentRate) <= (isLanding ? SAFETY.maxLandingRate : SAFETY.maxDrogueDescentRate)
-          || noticeEqual(Math.abs(descentRate), isLanding ? SAFETY.maxLandingRate : SAFETY.maxDrogueDescentRate),
+        : Math.abs(descentRate) <= (isLanding ? limits.maxLandingRate : limits.maxDrogueDescentRate)
+          || noticeEqual(Math.abs(descentRate), isLanding ? limits.maxLandingRate : limits.maxDrogueDescentRate),
     };
   });
 }
@@ -2539,6 +2556,7 @@ export function buildSimRun(input: {
   weatherSnapshot?: WeatherSnapshot | null;
   units?: UnitSelection;
   advisoryLimits?: FlightAdvisories;
+  safetyLimits?: Partial<SafetyLimits>;
   advisoryTree?: RocketTree;
   displayMountName?: (name: string) => string;
   advisoryMountNames?: Record<string, string>;
@@ -2614,6 +2632,8 @@ export function buildSimRun(input: {
   const barometricApogeeM = barometricApogee(result, { launch, model: atmosphere });
   const keepWarning = input.advisoryTree ? shroudWarningFilter(input.advisoryTree) : () => true;
   const advisoryLimits = normalizeFlightAdvisories(input.advisoryLimits);
+  const safetyLimits = normalizeSafetyLimits(input.safetyLimits);
+  const limits = effectiveSafetyLimits(safetyLimits);
   const maxAirspeedMs = peakAirspeed(series).value;
 
   const tRod = eventTime(result, 'LAUNCHROD');
@@ -2744,7 +2764,7 @@ export function buildSimRun(input: {
   };
   const deployments = extractDeployments(result.events, series,
     Number.isFinite(summary.groundHitVelocity) ? summary.groundHitVelocity : null,
-    tGround, recoveryFor);
+    tGround, recoveryFor, limits);
 
   /**
    * The FIRST deployment's own opening speed, to match `altitudeAtDeployment`
@@ -2793,7 +2813,7 @@ export function buildSimRun(input: {
     const vHit = groundEv ? at(b.series.time, b.series.velocity, groundEv.time) : null;
     const landing = vHit !== null && Number.isFinite(vHit) ? Math.abs(vHit) : null;
     const bDeployments = extractDeployments(
-      b.events, b.series, landing, groundEv?.time ?? null, recoveryFor);
+      b.events, b.series, landing, groundEv?.time ?? null, recoveryFor, limits);
     const bLanding = !groundEv ? null : bDeployments.length > 0
       ? (bDeployments[bDeployments.length - 1]!.descentRate ?? landing)
       : (verticalRateAt(b.series,
@@ -2810,7 +2830,7 @@ export function buildSimRun(input: {
       // Vertical, like the sustainer's — a booster drifts in the same wind, and
       // judging its arrival on ground speed charged the wind against it too.
       landingRate: bLanding,
-      safeLandingRate: bLanding === null ? null : (bLanding <= SAFETY.maxLandingRate || noticeEqual(bLanding, SAFETY.maxLandingRate)),
+      safeLandingRate: bLanding === null ? null : (bLanding <= limits.maxLandingRate || noticeEqual(bLanding, limits.maxLandingRate)),
       ...(recoveryFitted !== undefined ? { recoveryFitted } : {}),
     });
   }
@@ -2819,7 +2839,7 @@ export function buildSimRun(input: {
   /** Speed over the ground at impact: descent AND wind drift. */
   const landingGroundSpeed = landingRaw === null ? null : Math.abs(landingRaw);
   /**
-   * The DESCENT rate — vertical — which is what `SAFETY.maxLandingRate` is
+   * The DESCENT rate — vertical — which is what `limits.maxLandingRate` is
    * about. Drawn from the altitude series, because the kernel's velocity series
    * is speed over the ground and carries the full wind drift; see verticalRateAt.
    * The landing device's own settled figure is preferred (same instant, same
@@ -2831,7 +2851,7 @@ export function buildSimRun(input: {
     ? (deployments[deployments.length - 1]!.descentRate ?? landingGroundSpeed)
     : (verticalRateAt(series,
       tGround ?? series.time[series.time.length - 1] ?? 0) ?? landingGroundSpeed);
-  const safeLandingRate = landingRate === null ? null : (landingRate <= SAFETY.maxLandingRate || noticeEqual(landingRate, SAFETY.maxLandingRate));
+  const safeLandingRate = landingRate === null ? null : (landingRate <= limits.maxLandingRate || noticeEqual(landingRate, limits.maxLandingRate));
 
   const primaryDelay = input.delayResolution?.mounts.find((m) => m.mountId === input.primaryMountId);
   const detachedStages = new Set(detachedCarriers.flatMap(b => b.events
@@ -2923,11 +2943,11 @@ export function buildSimRun(input: {
   const maxRollRateRadS = extractMaxRollRate(series);
 
   const safeLiftoffSpeed = rodExitVelocity !== null
-    ? (rodExitVelocity >= SAFETY.minRodExitVelocity || noticeEqual(rodExitVelocity, SAFETY.minRodExitVelocity)) : null;
+    ? (rodExitVelocity >= limits.minRodExitVelocity || noticeEqual(rodExitVelocity, limits.minRodExitVelocity)) : null;
   const safeThrustToWeight = thrustToWeightAtRod !== null
-    ? thrustToWeightAtRod >= SAFETY.minThrustToWeight : null;
+    ? thrustToWeightAtRod >= limits.minThrustToWeight : null;
   const missedRecoveryDeployment = missedRecovery.length ? true : undefined;
-  const safeDeployment = deploymentVerdict({ deployments, branches, velocityAtDeployment, missedRecoveryDeployment });
+  const safeDeployment = deploymentVerdict({ deployments, branches, velocityAtDeployment, missedRecoveryDeployment, safetyLimits });
   const marginSampleTime = sampleAt(series.time, iRodClear);
   const separatedByMarginSample = marginSampleTime !== null && [result, ...boosterBranches(result)].some(
     branch => branch.events.some(e => e.type === 'STAGE_SEPARATION' && e.time <= marginSampleTime),
@@ -2965,8 +2985,11 @@ export function buildSimRun(input: {
     }
   }
   // The pad stack's allowance no longer applies once any part of it separates.
-  const floorCal = separatedByMarginSample ? SAFETY.minStaticMargin : normalizeStabilityFloor(info.stabilityFloorCal);
-  const marginState = stabilityState(launchStaticMarginCal, floorCal);
+  const sourceMinimum = info.safetyLimits?.minStaticMargin ?? DEFAULT_SAFETY_LIMITS.minStaticMargin;
+  const lengthFloor = info.stabilityFloorCal !== undefined && info.stabilityFloorCal < sourceMinimum
+    ? info.stabilityFloorCal : undefined;
+  const floorCal = separatedByMarginSample ? limits.minStaticMargin : normalizeStabilityFloor(lengthFloor, limits);
+  const marginState = stabilityState(launchStaticMarginCal, floorCal, limits);
   const staticMarginOk = marginState === null ? null : marginState === 'ok' || marginState === 'short-ok';
   const hasMarginAdvisory = marginState === 'under' || isStabilityCaution(marginState);
 
@@ -2983,9 +3006,10 @@ export function buildSimRun(input: {
   /** Index-aligned severity — see `SimRun.commentLevels`. */
   const levels: CommentLevel[] = [];
   const acks: (AckKey | null)[] = [];
+  const checks: (SafetyLimitKey | null)[] = [];
   /**
    * Push a comment with its severity. Every `comments.push` in this function
-   * went through here on 2026-09-07 so the two arrays cannot drift apart —
+   * goes through here so its text, level and metadata stay aligned —
    * a bare push would leave `levels` short and silently mis-colour every
    * comment after it.
    *
@@ -2999,10 +3023,11 @@ export function buildSimRun(input: {
    * split gives back exactly what was said. Any `|`, not just " | ": a name
    * ending "Main |" would put a second, unspaced bar beside the separator.
    */
-  const say = (text: string, level: CommentLevel = 'info', ack?: AckKey): void => {
+  const say = (text: string, level: CommentLevel = 'info', ack?: AckKey, check = recoveryCommentCheck(ack?.type)): void => {
     comments.push(text.replace(/\|/g, '/'));
     levels.push(level);
     acks.push(ack ?? null);
+    checks.push(check);
   };
   const installedSpecs = input.advisoryMotors
     ? installedMounts(input.advisoryMotors, input.refusedMountIds).map(([, mm]) => mm.spec)
@@ -3011,22 +3036,55 @@ export function buildSimRun(input: {
     if (note) say(note, 'caution');
   }
   const units = input.units ?? INITIAL_UNITS;
-  const speed = (si: number, against?: number) => noticeQuantity('velocity', si, units, { against });
-  const limitSpeed = (si: number, fps: number) => noticeQuantity('velocity', si, units, { defined: { value: fps, symbol: 'ft/s' } });
+  const speed = (si: number) => noticeQuantity('velocity', si, units);
+  const limitText = (key: SafetyLimitKey) => formatSafetyLimit(key, limits[key], units);
+  const custom = (key: SafetyLimitKey) => limits[key] !== DEFAULT_SAFETY_LIMITS[key];
+  const defaultText = (key: SafetyLimitKey) => ` (the app's default is ${formatSafetyLimit(key, DEFAULT_SAFETY_LIMITS[key], units)})`;
+  const displayedSpeeds = (text: string) => text.split(' (', 2).map(part => part.split(' ', 1)[0]!);
+  const hidesSpeedComparison = (si: number, text: string, limit: number, label: string) => {
+    const direction = noticeEqual(si, limit) ? 0 : Math.sign(si - limit);
+    const bounds = displayedSpeeds(label);
+    return displayedSpeeds(text).some((shown, index) => {
+      const bound = bounds[index]!;
+      // A measurement shown as "<0.001" cannot read as above anything, nor as
+      // below a bound that also reads "<0.001".
+      if (shown.startsWith('<') && (direction > 0 || bound.startsWith('<'))) return true;
+      const measured = Number(shown);
+      return tinyLimitHidesComparison(measured, bound, direction)
+        || (Number.isFinite(measured) && Number.isFinite(Number(bound)) && Math.sign(measured - Number(bound)) !== direction);
+    });
+  };
+  const comparedSpeed = (si: number, key: SafetyLimitKey) => {
+    if (!custom(key)) return noticeQuantity('velocity', si, units, { against: limits[key] });
+    const text = speed(si);
+    if (!hidesSpeedComparison(si, text, limits[key], limitText(key))) return text;
+    return si > limits[key] ? 'just above' : 'just below';
+  };
   const openingText = (si: number, hard: boolean): string => {
-    const limit = hard ? SAFETY.warnDeploymentVelocity : SAFETY.maxDeploymentVelocity;
-    const bound = limitSpeed(limit, hard ? 90 : 70);
-    const measured = speed(si, limit);
-    if (measured.startsWith('just ')) return `just above the ${bound} ${hard ? 'limit — hard opening.' : 'preferred speed — fast opening; watch for a zippered tube.'}`;
+    const preferred = 'maxDeploymentVelocity';
+    const high = 'warnDeploymentVelocity';
+    const key = hard ? high : preferred;
+    const personalBand = custom(preferred) || custom(high);
+    const [preferredLabel, ceilingLabel] = formatSafetySpeedBand(preferred, high, limits[preferred], limits[high], units);
+    const bound = hard ? ceilingLabel : preferredLabel;
+    const measured = personalBand ? formatCustomSafetySpeed(si, units.velocity) : comparedSpeed(si, key);
+    const nearBound = personalBand ? hidesSpeedComparison(si, measured, limits[key], bound) : measured.startsWith('just ');
+    if (custom(key)) {
+      const target = `your ${bound} ${hard ? 'opening caution ceiling' : 'preferred opening speed'}${defaultText(key)}`;
+      const verdict = hard ? 'hard opening.' : 'fast opening; watch for a zippered tube.';
+      return `${nearBound ? 'just above' : `at ${measured} — above`} ${target} — ${verdict}`;
+    }
+    if (nearBound) return `just above the ${bound} ${hard ? 'limit — hard opening.' : 'preferred speed — fast opening; watch for a zippered tube.'}`;
     return `at ${measured} — ${hard ? `hard opening, past the ${bound} limit.` : `fast opening, above the preferred ${bound}; watch for a zippered tube.`}`;
   };
   const landingText = (si: number, cd = ''): string => {
-    const measured = speed(si, SAFETY.maxLandingRate);
-    const bound = limitSpeed(SAFETY.maxLandingRate, 20);
-    return measured.startsWith('just ') ? `just above the ${bound} landing target${cd}.`
-      : `at ${measured} of descent${cd} — above the ${bound} landing target.`;
+    const key = 'maxLandingRate';
+    const measured = comparedSpeed(si, key);
+    const bound = limitText(key);
+    const target = custom(key) ? `your ${bound} landing target${defaultText(key)}` : `the ${bound} landing target`;
+    return measured.startsWith('just ') ? `just above ${target}${cd}.`
+      : `at ${measured} of descent${cd} — above ${target}.`;
   };
-  const rodGuidance = noticeQuantity('velocity', SAFETY.minRodExitVelocity, units, { defined: { value: SAFETY.minRodExitVelocity, symbol: 'm/s' } });
   const windAdvice = groundWindAdvice(launch.windAverage, units);
   if (windAdvice) say(windAdvice, 'caution', { type: 'ground-wind', subject: [ackSubject(undefined, 'Launch')], value: launch.windAverage });
   const pluggedCharge = input.advisoryTree && !noIgnition
@@ -3103,12 +3161,22 @@ export function buildSimRun(input: {
       + `Base-drag relief ${noticeNumber(baseReliefNs, 6)} N·s (unanchored, with no component measurements confirming its size).`);
   }
   if (safeLiftoffSpeed === false) {
-    const measurement = speed(rodExitVelocity!, SAFETY.minRodExitVelocity);
+    const rodGuidance = limitText('minRodExitVelocity');
+    const measurement = comparedSpeed(rodExitVelocity!, 'minRodExitVelocity');
     const measured = measurement.startsWith('just below') ? `just below ${rodGuidance}` : measurement;
-    say(`Rod-exit speed ${measured}${measured.startsWith('just below') ? '' : ` < ${rodGuidance}`} guidance.`, 'warning');
+    if (custom('minRodExitVelocity')) {
+      say(`Rod-exit speed ${measurement.startsWith('just below') ? 'just below' : `${measurement} is below`} your ${rodGuidance} minimum${defaultText('minRodExitVelocity')}.`, 'warning', undefined, 'minRodExitVelocity');
+    } else say(`Rod-exit speed ${measured}${measured.startsWith('just below') ? '' : ` < ${rodGuidance}`} guidance.`, 'warning', undefined, 'minRodExitVelocity');
   }
   if (safeThrustToWeight === false) {
-    say(`Thrust:weight ${thrustToWeightAtRod!.toFixed(1)}:1 at rod exit < ${SAFETY.minThrustToWeight}:1.`, 'warning');
+    const measured = thrustToWeightAtRod!.toFixed(1);
+    const key = 'minThrustToWeight';
+    const bound = limitText(key);
+    if (custom(key)) {
+      const comparison = Number(measured) >= Number(bound.split(':', 1)[0])
+        ? 'at rod exit is just below' : `${measured}:1 at rod exit is below`;
+      say(`Thrust:weight ${comparison} your ${bound} minimum${defaultText(key)}.`, 'warning', undefined, key);
+    } else say(`Thrust:weight ${measured}:1 at rod exit < ${bound}.`, 'warning', undefined, key);
   }
   /**
    * DEVICES THAT OPEN TOGETHER SHARE ONE SENTENCE (v0.171). A cluster of mains,
@@ -3154,14 +3222,27 @@ export function buildSimRun(input: {
   // wording, so a failed branch descent check always has an explanation.
   const sayDrogueDescent = (d: DeploymentReport, prefix = '') => {
     if (d.descentOk === false && !d.isLanding) {
-      const fast = Math.abs(d.descentRate!) > SAFETY.warnDrogueDescentRate && !noticeEqual(Math.abs(d.descentRate!), SAFETY.warnDrogueDescentRate);
-      const limit = fast ? SAFETY.warnDrogueDescentRate : SAFETY.maxDrogueDescentRate;
-      const slight = speed(d.descentRate!, limit).startsWith('just ');
-      sayDevice(d, (who) => `${prefix}Descent under ${who} is ${slight ? '' : `${speed(d.descentRate!)} — `}`
+      const rate = Math.abs(d.descentRate!);
+      const high = 'warnDrogueDescentRate';
+      const preferred = 'maxDrogueDescentRate';
+      const atCeiling = noticeEqual(rate, limits[high]);
+      const fast = rate > limits[high] && !atCeiling;
+      const personalBand = custom(preferred) || custom(high);
+      const measured = fast && personalBand ? formatCustomSafetySpeed(rate, units.velocity) : speed(rate);
+      const [preferredLabel, upper] = formatSafetySpeedBand(preferred, high, limits[preferred], limits[high], units);
+      const nearTarget = !fast && (personalBand ? hidesSpeedComparison(rate, measured, limits[preferred], preferredLabel)
+        : comparedSpeed(rate, preferred).startsWith('just '));
+      const nearCeiling = personalBand ? hidesSpeedComparison(rate, measured, limits[high], upper)
+        : fast && comparedSpeed(rate, high).startsWith('just ');
+      const ceiling = custom(high) ? (upper.startsWith('<') ? `your caution ceiling (${upper.replaceAll('<', 'under ')})${defaultText(high)}`
+        : `your ${upper} caution ceiling${defaultText(high)}`) : upper;
+      const target = custom(preferred) ? (preferredLabel.startsWith('<') ? `your preferred rate (${preferredLabel.replaceAll('<', 'under ')})${defaultText(preferred)}`
+        : `your preferred ${preferredLabel}${defaultText(preferred)}`) : `the preferred ${preferredLabel}`;
+      sayDevice(d, (who) => `${prefix}Descent under ${who} is ${nearTarget || nearCeiling ? '' : `${measured} — `}`
         + (fast
-          ? `${slight ? 'just above' : 'past'} the ${limitSpeed(SAFETY.warnDrogueDescentRate, 90)} limit for a drogue.`
-          : `${slight ? 'just above' : 'above'} the preferred ${limitSpeed(SAFETY.maxDrogueDescentRate, 70)}, in the caution band up to ${limitSpeed(SAFETY.warnDrogueDescentRate, 90)}.`),
-      fast ? 'warning' : 'caution', 'drogue-descent', Math.abs(d.descentRate!));
+          ? `${nearCeiling ? 'just above' : 'past'} ${custom(high) ? ceiling : `the ${ceiling} limit`} for a drogue.`
+          : `${nearTarget ? 'just above' : 'above'} ${target}, ${nearCeiling ? `${atCeiling ? 'at' : 'just below'} ${ceiling}` : `in the caution band up to ${ceiling}`}.`),
+      fast ? 'warning' : 'caution', 'drogue-descent', rate);
     }
   };
   for (const d of deployments) {
@@ -3171,15 +3252,18 @@ export function buildSimRun(input: {
       // deployment table, and a sentence quoting only one reads as a
       // contradiction of the other.
       const air = Math.abs(d.velocityAtDeployment!);
+      // With a personal opening bound the airspeed prints at the limits'
+      // precision; the ground speed must too, or it can print below it.
+      const personalOpening = custom('maxDeploymentVelocity') || custom('warnDeploymentVelocity');
       const over = d.groundSpeedAtDeployment != null && d.groundSpeedAtDeployment - air > 0.1
-        ? ` It is moving ${speed(d.groundSpeedAtDeployment)} over the ground, the rest of that being wind drift.`
+        ? ` It is moving ${personalOpening ? formatCustomSafetySpeed(d.groundSpeedAtDeployment, units.velocity) : speed(d.groundSpeedAtDeployment)} over the ground, the rest of that being wind drift.`
         : '';
       // Three tiers since 2026-09-07: preferred to 70 ft/s, caution to 90,
       // warning above. The sentence says which it is rather than leaving the
       // reader to compare two numbers.
       const hard = d.openingOk === false;
       sayDevice(d, (who, many) => `${who} ${many ? 'open' : 'opens'} ${openingText(air, hard)}`
-        + over + ` ${openingPolicy(deploymentRole(d)).expectation} These speed limits do not rate your recovery hardware.`, hard ? 'warning' : 'caution', 'opening-speed', air);
+        + over + ` ${openingPolicy(deploymentRole(d), limits).expectation} These speed limits do not rate your recovery hardware.`, hard ? 'warning' : 'caution', 'opening-speed', air);
     }
     sayDrogueDescent(d);
     if (d.descentOk === false && d.isLanding) {
@@ -3204,18 +3288,18 @@ export function buildSimRun(input: {
     }
   }
   flushDevices();
-  const fallbackOpening = openingVerdict(velocityAtDeployment);
+  const fallbackOpening = openingVerdict(velocityAtDeployment, undefined, limits);
   if (deployments.length === 0 && (fallbackOpening === false || fallbackOpening === 'caution')) {
     const hard = fallbackOpening === false;
     say(`Deployment ${openingText(Math.abs(velocityAtDeployment!), hard)}`,
-    hard ? 'warning' : 'caution');
+    hard ? 'warning' : 'caution', undefined, 'maxDeploymentVelocity');
   }
   if (deployments.length === 0 && safeLandingRate === false) {
-    say(`Landing ${landingText(landingRate!)}`, 'warning');
+    say(`Landing ${landingText(landingRate!)}`, 'warning', undefined, 'maxLandingRate');
   }
   if (hasMarginAdvisory && launchStaticMarginCal !== null) {
-    const advisory = stabilityAdvisory(launchStaticMarginCal, floorCal, marginState, info.hasPossibleBaseDragModel === true);
-    if (advisory) say(advisory.text, advisory.level);
+    const advisory = stabilityAdvisory(launchStaticMarginCal, floorCal, marginState, info.hasPossibleBaseDragModel === true, limits);
+    if (advisory) say(advisory.text, advisory.level, undefined, 'minStaticMargin');
   }
   const chargeStages = input.advisoryTree ? kernelStageIdByNode(input.advisoryTree) : undefined;
   const chargeStage = input.primaryMountId ? chargeStages?.get(input.primaryMountId) : undefined;
@@ -3263,7 +3347,7 @@ export function buildSimRun(input: {
       say(`${noteField(b.name)} lands ${landingText(b.landingRate!)}`, 'warning', group.length ? {
         type: 'landing-rate', subject: [ackSubject(b.stageId, b.name, 'branch'), ...group.map(d => ackSubject(d.sourceId, d.device))],
         value: Math.abs(b.landingRate!),
-      } : undefined);
+      } : undefined, 'maxLandingRate');
     }
     for (const d of b.deployments) {
       sayDrogueDescent(d, `${noteField(b.name)}: `);
@@ -3272,7 +3356,7 @@ export function buildSimRun(input: {
         const v = Math.abs(d.velocityAtDeployment!);
         const hard = d.openingOk === false;
         sayDevice(d, (who, many) => `${noteField(b.name)}: ${who} ${many ? 'open' : 'opens'} ${openingText(v, hard)}`
-          + ` ${openingPolicy(deploymentRole(d)).expectation} These speed limits do not rate your recovery hardware.`,
+          + ` ${openingPolicy(deploymentRole(d), limits).expectation} These speed limits do not rate your recovery hardware.`,
         hard ? 'warning' : 'caution', 'opening-speed', v);
       }
     }
@@ -3325,6 +3409,7 @@ export function buildSimRun(input: {
     ...(barometricApogeeM === null ? {} : { barometricApogeeM }),
     ...(input.flownCurves === undefined ? {} : { flownCurves: input.flownCurves }),
     ...(input.unweighed ? { unweighed: input.unweighed } : {}),
+    ...(safetyLimits ? { safetyLimits } : {}),
     ...(advisoryLimits ? { advisoryLimits: { ...advisoryLimits }, maxAirspeedMs } : {}),
     maxVelocity: summary.maxVelocity,
     maxMach: summary.maxMachNumber,
@@ -3430,6 +3515,7 @@ export function buildSimRun(input: {
     ...(Number.isFinite(da) ? { densityAltitudeM: da } : {}),
     comments: comments.join(COMMENT_SEP),
     commentLevels: levels,
+    ...(checks.some(Boolean) ? { commentChecks: checks } : {}),
     ...(acks.some(Boolean) ? { commentAcks: acks } : {}),
     ...(warningAcks?.some(Boolean) ? { simWarningAcks: warningAcks } : {}),
   };
@@ -3481,11 +3567,44 @@ export function commentAcksAlign(run: Pick<SimRun, 'comments' | 'commentLevels' 
     && run.commentAcks.every(key => key === null || validAckKey(key));
 }
 
+function recoveryCommentCheck(type?: string): SafetyLimitKey | null {
+  switch (type) {
+    case 'opening-speed': return 'maxDeploymentVelocity';
+    case 'drogue-descent': return 'maxDrogueDescentRate';
+    case 'landing-rate': return 'maxLandingRate';
+    default: return null;
+  }
+}
+
+export function commentChecksOf(run: SimRun): (SafetyLimitKey | null)[] | undefined {
+  const checks = run.commentChecks;
+  if (Array.isArray(checks) && Array.isArray(run.commentLevels) && commentLevelsAlign(run)
+    && checks.length === run.commentLevels.length && checks.every(key => key === null || SAFETY_LIMIT_KEYS.includes(key))) return checks;
+  return commentAcksAlign(run) ? run.commentAcks?.map(ack => recoveryCommentCheck(ack?.type)) : undefined;
+}
+
+export function withoutUnavailableSafetyComments(run: SimRun): SimRun {
+  const invalid = invalidRecordedSafetyLimits(run.safetyLimits);
+  if (!invalid.size) return run;
+  const checks = commentChecksOf(run);
+  if (!checks?.some(key => key !== null && invalid.has(key))) return run;
+  const keep = (_value: unknown, i: number) => {
+    const key = checks[i];
+    return key == null || !invalid.has(key);
+  };
+  return { ...run, comments: run.comments.split(COMMENT_SEP).filter(keep).join(COMMENT_SEP),
+    commentLevels: run.commentLevels?.filter(keep), commentChecks: checks.filter(keep),
+    commentAcks: commentAcksAlign(run) ? run.commentAcks?.filter(keep) : undefined };
+}
+
 export function appendRunComment(run: SimRun, text: string, level: CommentLevel): void {
+  const checks = commentChecksOf(run);
   if (!commentAcksAlign(run)) delete run.commentAcks;
   run.comments = run.comments ? `${run.comments}${COMMENT_SEP}${text}` : text;
   if (run.commentLevels) run.commentLevels = [...run.commentLevels, level];
   if (run.commentAcks) run.commentAcks = [...run.commentAcks, null];
+  if (checks) run.commentChecks = [...checks, null];
+  else delete run.commentChecks;
 }
 
 /** Explanation is keyed to the kernel's flown decision, never re-derived from the edited tree. */

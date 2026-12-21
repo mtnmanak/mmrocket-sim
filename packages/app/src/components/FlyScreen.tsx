@@ -1,3 +1,4 @@
+import { effectiveSafetyLimits } from '../services/safetyLimits.js';
 import { savedConfigLabel, type SavedConfig } from '../model/design.js';
 import { recordedConfiguration, runConfigurationLabel } from '../services/runConfiguration.js';
 import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasLegacyLaunchPeers, runMotorName } from '../services/batchLoadout.js';
@@ -22,7 +23,7 @@ import { nameIncludesMotorDelay } from '../services/designationText.js';
 import { fmtSi } from '../prefs/units.js';
 import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.js';
 import {
-  formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges, shownStability,
+  formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges, runSafetyLimitsDisclosure, shownStability,
   type DesignStaticInfo, type SimRun,
 } from '../services/simReport.js';
 import { staleness, weatherPlaceUsesGeoNames, type WeatherSnapshot } from '../services/weatherSnapshot.js';
@@ -113,6 +114,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
   weather?: WeatherSnapshot | null;
 }) {
   const { prefs } = usePrefs();
+  const safetyDisclosure = run ? runSafetyLimitsDisclosure(run, prefs.units) : '';
   const flightWarnings = run ? flightNotes(run, prefs.units).warnings : [];
   const motorButton = useRef<HTMLButtonElement>(null);
   const staleWeather = weather ? staleness(launch, weather) : null;
@@ -120,7 +122,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
   const windNoteId = useId();
   const windAdvice = groundWindAdvice(launch.windAverage, prefs.units);
   const stab = completeLoadout && info && hasAerodynamicForce(info) && hasLoadedCg(info)
-    ? stabilityGlyphClass(shownStability(info), info.stabilityFloorCal) : null;
+    ? stabilityGlyphClass(shownStability(info), info.stabilityFloorCal, effectiveSafetyLimits(info.safetyLimits)) : null;
   const descent = run ? (run.landingRate ?? run.groundHitVelocity) : null;
   const mountOptimum = run ? candidateDelayText(run, 'rawOptimum', v => `${v.toFixed(1)} s`) : null;
 
@@ -228,6 +230,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
 
           {/* No flight yet, no line: "Not recorded" is about a run that exists
               and did not record its configuration (review of b9-int). */}
+          {safetyDisclosure && <p className="download-caption">{safetyDisclosure}</p>}
           {run && <p className="download-caption">
             {recordedConfiguration(run) !== undefined || batchLoadoutText(run) !== null
               ? `Flight: ${runConfigurationLabel(run)} · ${formatRunWhenProse(run.when)}` : 'Not recorded'}

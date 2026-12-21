@@ -1,3 +1,4 @@
+import { formatCustomSafetySpeed, safetyLimitsText } from '../services/safetyLimits.js';
 import { UnitChip } from './UnitChip.js';
 import { CHUNK_LOAD_GUIDANCE } from '../services/lazyLoadFailure.js';
 import type { AtmosphereModel } from '../services/atmosphere.js';
@@ -11,7 +12,7 @@ import { loadPresets, type Preset } from '../services/presets.js';
 import type { RecoveryByStage, RecoveryMass } from '../services/recoveryMass.js';
 import type { BranchReport } from '../services/simReport.js';
 import {
-  recoverySizing, type BandAdvice, type Candidate, type RecoverySizing, type RecoverySizingInput,
+  DROGUE_BAND, MAIN_BAND, recoverySizing, type BandAdvice, type Candidate, type RecoverySizing, type RecoverySizingInput,
 } from '../services/recoverySizing.js';
 import type { LaunchConditions } from './LaunchPanel.js';
 import { stages } from '../tree/treeModel.js';
@@ -67,6 +68,12 @@ export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMas
   const panelToggle = useRef<HTMLButtonElement>(null);
   const atmosphereModel = useMemo(() => flownAtmosphere ?? effectiveAero(prefs, aeroOverride),
     [flownAtmosphere, prefs, aeroOverride]);
+  const safety = prefs.safetyLimits;
+  const sizingLimits = safetyLimitsText(safety && {
+    maxLandingRate: safety.maxLandingRate,
+    maxDrogueDescentRate: safety.maxDrogueDescentRate,
+    warnDrogueDescentRate: safety.warnDrogueDescentRate,
+  }, prefs.units);
   const lenSym = prefs.units.length;
   const velSym = prefs.units.velocity;
   const massSym = prefs.units.mass;
@@ -114,12 +121,12 @@ export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMas
     () => objects.map((o) => {
       const branch = o.isSustainer ? undefined : boosterApogees?.find(b => o.stageId && b.stageId === o.stageId);
       return recoverySizing({
-        recovery: o.recovery, tree, deviceMass, presets: presets ?? [], launch, atmosphereModel, scope: o.scope,
+        recovery: o.recovery, tree, deviceMass, presets: presets ?? [], launch, atmosphereModel, scope: o.scope, safetyLimits: safety,
         apogeeM: o.isSustainer ? apogeeM : branch?.apogee ?? undefined,
         deployments: o.isSustainer ? deployments : branch?.deployments,
       });
     }),
-    [objects, tree, deviceMass, presets, launch, atmosphereModel, apogeeM, deployments, boosterApogees],
+    [objects, tree, deviceMass, presets, launch, atmosphereModel, apogeeM, deployments, boosterApogees, safety],
   );
 
   const sustainer = sizings[0]!;
@@ -154,7 +161,6 @@ export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMas
     const a = Math.abs(v);
     return v.toFixed(a >= 10 ? 0 : a >= 1 ? 1 : 2);
   };
-  const rate = (si: number): string => noticeQuantity('velocity', si, velSym, { defined: { value: Math.round(si / 0.3048), symbol: 'ft/s' } });
 
   // What the header says when the panel is shut. The two size lines are the
   // conclusion; everything the panel expands to is the working behind them.
@@ -167,10 +173,11 @@ export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMas
     : sustainer.state === 'no-motor' ? 'needs a motor' : 'no recommendation')
     + (objects.length > 1 ? ` · +${objects.length - 1} stage${objects.length > 2 ? 's' : ''}` : '');
 
-  const fmt = { roughLength, rate, lenSym, velSym, massSym, altSym };
+  const fmt = { roughLength, lenSym, velSym, massSym, altSym };
 
   return (
     <Shell summary={summary} toggleRef={panelToggle}>
+      {sizingLimits && <p className="recovery-sizing-hint">Sized using your safety limits: {sizingLimits}.</p>}
       <div role="status">{catalogueFailed && (
         <p className="recovery-sizing-hint">
           Parts catalogue could not be loaded. {CHUNK_LOAD_GUIDANCE}{' '}<button type="button" className="file-btn" onClick={e => {
@@ -207,7 +214,7 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
   catalogueFailed: boolean;
   fmt: Fmt;
 }) {
-  const { roughLength, rate, lenSym, velSym, massSym, altSym } = fmt;
+  const { roughLength, lenSym, velSym, massSym, altSym } = fmt;
   const heading = label !== null && (
     <h3 className="recovery-object">{label}</h3>
   );
@@ -289,7 +296,6 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
           catalogueFailed={catalogueFailed}
           boreM={advice.boreM}
           roughLength={roughLength}
-          rate={rate}
           lenSym={lenSym}
           velSym={velSym}
           massSym={massSym}
@@ -301,7 +307,6 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
 
 interface Fmt {
   roughLength: (si: number) => string;
-  rate: (si: number) => string;
   lenSym: string;
   velSym: string;
   massSym: string;
@@ -363,7 +368,7 @@ function Shell({ summary, children, toggleRef }: {
 const RATE_PARTS = /^(\S+) \S+ \((\S+) (\S+)\)(?: \(defined as (\S+) (\S+)\))?$/;
 
 function BandSection({
-  advice, provisionalOrder, otherCanopies, catalogueReady, catalogueFailed, boreM, roughLength, rate, lenSym, velSym, massSym,
+  advice, provisionalOrder, otherCanopies, catalogueReady, catalogueFailed, boreM, roughLength, lenSym, velSym, massSym,
 }: {
   advice: BandAdvice;
   provisionalOrder?: true;
@@ -372,7 +377,6 @@ function BandSection({
   catalogueFailed: boolean;
   boreM: number | null;
   roughLength: (si: number) => string;
-  rate: (si: number) => string;
   lenSym: string;
   velSym: string;
   massSym: string;
@@ -403,7 +407,17 @@ function BandSection({
   // unit chip after them names the unit, then the counterpart (and the defined
   // ft/s figures) once for the pair. Each end through `rate` printed the unit
   // twice beside the chip (audit S7-2).
-  const [lo, hi] = [advice.band.min, advice.band.max].map((si) => RATE_PARTS.exec(rate(si)));
+  const defaultBand = advice.band === MAIN_BAND || advice.band === DROGUE_BAND;
+  const rate = (si: number) => defaultBand
+    ? noticeQuantity('velocity', si, velSym, { defined: { value: Math.round(si / 0.3048), symbol: 'ft/s' } })
+    : formatCustomSafetySpeed(si, velSym);
+  const low = rate(advice.band.min);
+  const high = rate(advice.band.max);
+  const preferredDrogue = advice.band.warnAbove == null ? '' : rate(advice.band.warnAbove);
+  const cautionDrogue = advice.band.cautionTo == null ? '' : rate(advice.band.cautionTo);
+  const drogueBound = (label: string, name: string) => label.startsWith('<') ? `${name} (${label.replaceAll('<', 'under ')})` : label;
+  const lo = RATE_PARTS.exec(low);
+  const hi = RATE_PARTS.exec(high);
 
   return (
     <section className="recovery-band">
@@ -412,7 +426,7 @@ function BandSection({
         <span className="recovery-band-range">
           {lo && hi
             ? <>{lo[1]}–{hi[1]} <UnitChip quantity="velocity" /> ({lo[2]}–{hi[2]} {lo[3]}){lo[4] && hi[4] && <> (defined as {lo[4]}–{hi[4]} {lo[5]})</>}</>
-            : <>{rate(advice.band.min)}–{rate(advice.band.max)} <UnitChip quantity="velocity" /></>}
+            : <>{low}–{high} <UnitChip quantity="velocity" /></>}
         </span>
       </h3>
       {advice.deviceName && <p className="recovery-sizing-hint">
@@ -506,8 +520,8 @@ function BandSection({
                 warning above — because it used to call 70 "the accepted" band
                 while the report called 70-90 still accepted (audit 2026-09-22). */}
             <span className="recovery-mark recovery-mark-warn">†</span> is above the preferred
-            {' '}{rate(advice.band.warnAbove!)} for a drogue, in the caution band up
-            to {rate(advice.band.cautionTo!)} — the launch report will flag it as a
+            {' '}{drogueBound(preferredDrogue, 'rate')} for a drogue, in the caution band up
+            to {drogueBound(cautionDrogue, 'the caution ceiling')} — the launch report will flag it as a
             caution.
           </>
         )}

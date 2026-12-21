@@ -224,6 +224,16 @@ describe('simulateDesign flies the design', () => {
     expect(summary.result.series.altitude).toEqual(full.result.series.altitude);
   }, 60_000);
 
+  it('keeps the kernel series and events identical when safety limits change', async () => {
+    const input = await starter();
+    const defaults = await simulateDesign(input);
+    const custom = await simulateDesign(input, { safetyLimits: { minRodExitVelocity: 500, maxLandingRate: 0.25 } });
+    expect(custom.result).toEqual(defaults.result);
+    expect(custom.provenance).toEqual(defaults.provenance);
+    expect(custom.run.safetyLimits).toEqual({ minRodExitVelocity: 500, maxLandingRate: 0.25 });
+    expect(custom.run.safeLiftoffSpeed).toBe(false);
+  }, 60_000);
+
   it('forwards the host yield through the Launch path', async () => {
     const yieldToUi = vi.fn(() => Promise.resolve());
     const out = await simulateDesign(await f67Auto(), { yieldToUi });

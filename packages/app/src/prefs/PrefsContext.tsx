@@ -1,3 +1,4 @@
+import { normalizeSafetyLimits } from '../services/safetyLimits.js';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { UNITS, type Quantity, type UnitSelection } from './units.js';
 import { normalizePrinter } from './printers.js';
@@ -91,6 +92,9 @@ function load(lastUnits = DEFAULT_PREFS.units, event?: StorageEvent): Preference
     const flightAdvisories = normalizeFlightAdvisories(parsed.flightAdvisories);
     if (flightAdvisories) parsed.flightAdvisories = flightAdvisories;
     else delete parsed.flightAdvisories;
+    const safetyLimits = normalizeSafetyLimits(parsed.safetyLimits);
+    if (safetyLimits) parsed.safetyLimits = safetyLimits;
+    else delete parsed.safetyLimits;
     if (!Array.isArray(parsed.resultTiles) || !parsed.resultTiles.every((tile) => typeof tile === 'string')) {
       delete parsed.resultTiles;
     }

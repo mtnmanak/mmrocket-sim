@@ -1,4 +1,5 @@
-import { commentsOf, runStoppedEarly, type SimRun } from './simReport.js';
+import { effectiveSafetyLimits, type SafetyLimits } from './safetyLimits.js';
+import { commentChecksOf, commentsOf, runStoppedEarly, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
 import { warningTier } from './simWarnings.js';
 import { classesFittingMount, filterMotors, impulseClassesForMount, manufacturersForMount, sortMotors, type MotorDbEntry } from './motorDb.js';
 import { batchFlightCount, type BatchCombination } from './batchSweep.js';
@@ -20,6 +21,14 @@ export interface Criteria {
   impulse: string[];
 }
 
+export function batchMinimumOverrides(criteria: Criteria, limits?: Partial<SafetyLimits>) {
+  const safety = effectiveSafetyLimits(limits);
+  return {
+    rod: criteria.minRodExit !== null && criteria.minRodExit < safety.minRodExitVelocity,
+    thrust: criteria.minThrustToWeight !== null && criteria.minThrustToWeight < safety.minThrustToWeight,
+  };
+}
+
 /**
  * Which acceptance criteria this flight fails (empty = accepted).
  *
@@ -31,13 +40,15 @@ export interface Criteria {
  */
 export function gradeBatchRun(run: SimRun, criteria: Criteria): string[] {
   const failed: string[] = [];
-  const rodPass = criteria.minRodExit !== null && run.rodExitVelocity !== null && run.rodExitVelocity >= criteria.minRodExit;
-  const thrustPass = criteria.minThrustToWeight !== null && run.thrustToWeightAtRod !== null
-    && run.thrustToWeightAtRod >= criteria.minThrustToWeight;
+  const overrides = batchMinimumOverrides(criteria, run.safetyLimits);
+  const rodPass = overrides.rod && run.rodExitVelocity !== null && run.rodExitVelocity >= criteria.minRodExit!;
+  const thrustPass = overrides.thrust && run.thrustToWeightAtRod !== null && run.thrustToWeightAtRod >= criteria.minThrustToWeight!;
+  const available = withoutUnavailableSafetyComments(run);
+  const checks = commentChecksOf(available);
   const danger = run.simWarnings?.some(w => warningTier(w.key) === 'danger')
-    || commentsOf(run).some(c => c.level === 'warning'
-      && !(rodPass && c.text.startsWith('Rod-exit speed '))
-      && !(thrustPass && c.text.startsWith('Thrust:weight ')));
+    || commentsOf(available).some((c, i) => c.level === 'warning'
+      && !(rodPass && checks?.[i] === 'minRodExitVelocity')
+      && !(thrustPass && checks?.[i] === 'minThrustToWeight'));
   if (danger) failed.push('danger');
   // An aborted flight can never be "accepted": the kernel stopped it early,
   // so its apogee is whatever height the rocket had reached when it gave up.

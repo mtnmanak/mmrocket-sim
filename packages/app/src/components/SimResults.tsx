@@ -1,3 +1,4 @@
+import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatSafetyLimit, formatSafetySpeedBand, invalidRecordedSafetyLimits, recordedSafetyLimits, type SafetyLimits } from '../services/safetyLimits.js';
 import { recordedConfiguration, runConfigurationHeading, runConfigurationLabel, runStatus } from '../services/runConfiguration.js';
 import { batchLoadoutText, candidateDelayText, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, reportedLaunchMotor, runMotorName, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
 import { guideExitValueLabel } from '../services/guideExitValues.js';
@@ -20,7 +21,7 @@ import { Modal } from './Modal.js';
 import { UnitChip } from './UnitChip.js';
 import {
   launchGuideExplanation, aeroModelLabel, deploymentVerdict, openingVerdict, descentVerdict, formatRunLabel, formatRunStability, formatRunWhen, formatRunWhenProse, describeRunChanges,
-  ROLL_RATE_MEANINGFUL_RAD_S, runLabelText, runHasCaution, runHasDanger, runStoppedEarly, SAFETY,
+  ROLL_RATE_MEANINGFUL_RAD_S, runLabelText, runHasCaution, runHasDanger, runSafetyLimitsDisclosure, runStoppedEarly,
   isStabilityCaution, runStabilityState, WIND_BLOWS_TOWARD_DEG,
   SHARED_RECOVERY_NAME, STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type DeploymentVerdict, type SimRun,
 } from '../services/simReport.js';
@@ -41,6 +42,10 @@ import { windReserveLimits, windReserveHelp, windReserveText, windReserveUsesKbf
  * Detailed launch report (the full attribute list from the owner's flight-day
  * workflow) + the stored-run history with CSV export for motor comparison.
  */
+
+function speedCheckLimit(limit: string, operator: '≤' | '≥'): string {
+  return /^[<>]/.test(limit) ? `limit ${limit.replaceAll('<', 'under ').replaceAll('>', 'over ')}` : `${operator} ${limit}`;
+}
 
 function Row({ label, value, quantity, unit, bad, warn, good }: {
   label: string;
@@ -105,6 +110,8 @@ function flownCd(d: DeploymentReport, lengthUnit: string): string {
   return `${flown} (${nominal} less a ${vent} vent)`;
 }
 
+const unavailableVerdict = { text: 'Checks unavailable', bad: false, warn: false };
+
 function verdict(v: DeploymentVerdict): { text: string; bad: boolean; warn?: boolean } {
   if (v === 'caution') return { text: '△ CAUTION', bad: false, warn: true };
   return v === null ? { text: '—', bad: false } : v
@@ -146,18 +153,28 @@ function compassPoint8(deg: number): string {
  * landing device is a drogue on a booster branch just as much as on the main
  * flight, and "drogue descent too fast" says which chute to look at.
  */
-function DeploymentRoleNote({ deployments }: { deployments: readonly DeploymentReport[] }) {
+function DeploymentRoleNote({ deployments, safety }: { deployments: readonly DeploymentReport[]; safety: Partial<SafetyLimits> }) {
   const { prefs } = usePrefs();
-  const speed = (si: number) => noticeQuantity('velocity', si, prefs.units, { defined: { value: Math.round(si / 0.3048), symbol: 'ft/s' } });
+  if (safety.maxDeploymentVelocity === undefined || safety.warnDeploymentVelocity === undefined) return null;
+  const [preferred, upper] = formatSafetySpeedBand('maxDeploymentVelocity', 'warnDeploymentVelocity',
+    safety.maxDeploymentVelocity, safety.warnDeploymentVelocity, prefs.units);
+  const custom = safety.maxDeploymentVelocity !== DEFAULT_SAFETY_LIMITS.maxDeploymentVelocity
+    || safety.warnDeploymentVelocity !== DEFAULT_SAFETY_LIMITS.warnDeploymentVelocity;
+  const preferredIsBound = preferred.startsWith('<');
+  const upperIsBound = upper.startsWith('<');
+  const preferredLimit = preferredIsBound ? 'the preferred limit' : preferred;
+  const upperLimit = upperIsBound ? 'the caution ceiling' : upper;
   return <p className="simdet-comments">
-    {deployments.map(d => `${d.device}: ${openingPolicy(deploymentRole(d)).expectation}`).join(' ')}{' '}
-    Preferred opening speed ≤{speed(SAFETY.maxDeploymentVelocity)}; Caution above {speed(SAFETY.maxDeploymentVelocity)} through {speed(SAFETY.warnDeploymentVelocity)}, Danger above {speed(SAFETY.warnDeploymentVelocity)}.
-    These are the app owner&rsquo;s advice limits, not recovery hardware ratings.
+    {deployments.map(d => `${d.device}: ${openingPolicy(deploymentRole(d), effectiveSafetyLimits(safety)).expectation}`).join(' ')}{' '}
+    {custom ? 'Your preferred opening speed' : 'Preferred opening speed'} {preferredIsBound ? `limit is ${preferred.replaceAll('<', 'under ')}` : `≤${preferred}`};{' '}
+    Caution above {preferredLimit} through {upperLimit}, Danger above {upperLimit}.{upperIsBound && ` The caution ceiling is ${upper.replaceAll('<', 'under ')}.`}{' '}
+    {custom ? 'These are your advice limits, not recovery hardware ratings.' : <>These are the app owner&rsquo;s advice limits, not recovery hardware ratings.</>}{' '}
     A simulator opening-speed flag, when recorded, remains separate and visible above with its measured speed.
   </p>;
 }
 
-function DeploymentTable({ deployments, alt, vel }: {
+function DeploymentTable({ deployments, alt, vel, safety }: {
+  safety: Partial<SafetyLimits>;
   deployments: readonly DeploymentReport[];
   alt: string;
   vel: string;
@@ -187,8 +204,11 @@ function DeploymentTable({ deployments, alt, vel }: {
       <tbody>
         {deployments.map((d, i) => {
           const problems: string[] = [];
-          const opening = openingVerdict(d.velocityAtDeployment, deploymentRole(d));
-          const descent = descentVerdict(d);
+          const opening = openingVerdict(d.velocityAtDeployment, deploymentRole(d), safety);
+          const descent = descentVerdict(d, safety);
+          const unavailable = safety.maxDeploymentVelocity === undefined || safety.warnDeploymentVelocity === undefined
+            || (d.isLanding ? safety.maxLandingRate === undefined
+              : safety.maxDrogueDescentRate === undefined || safety.warnDrogueDescentRate === undefined);
           if (opening === false) problems.push('hard opening');
           if (opening === 'caution') problems.push('fast opening — watch for a zippered tube');
           if (descent === 'caution') problems.push('drogue descent above preferred speed');
@@ -209,7 +229,8 @@ function DeploymentTable({ deployments, alt, vel }: {
               </td>
               <td>{typeof d.groundSpeed !== 'number' || !Number.isFinite(d.groundSpeed) ? '\u2014' : fmtSi('velocity', vel, d.groundSpeed)}</td>
               <td className={opening === false || descent === false ? 'stability-bad' : opening === 'caution' || descent === 'caution' ? 'stability-warn' : opening === true && descent === true ? 'stability-good' : undefined}>
-                {problems.length ? `${opening === false || descent === false ? '\u26a0' : '\u25b3'} ${problems.join(', ')}` : opening === true && descent === true ? '\u2713 ok' : '\u2014 not measured'}
+                {problems.length ? `${opening === false || descent === false ? '\u26a0' : '\u25b3'} ${problems.join(', ')}` : opening === true && descent === true ? '\u2713 ok' : unavailable ? 'Checks unavailable' : '\u2014 not measured'}
+                {unavailable && problems.length > 0 && ' · Checks unavailable'}
               </td>
             </tr>
           );
@@ -255,11 +276,16 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
   const reportedMotor = open ? reportedLaunchMotor(run) : '';
   const motorMetadataLabel = (label: string) => scopedMetadata && !reportedMotor
     ? `${label} (reported motor)` : label;
+  const safety = recordedSafetyLimits(run.safetyLimits);
+  const invalid = invalidRecordedSafetyLimits(run.safetyLimits);
+  const safetyDisclosure = runSafetyLimitsDisclosure(run, prefs.units);
   const limits = normalizeFlightAdvisories(run.advisoryLimits, { recorded: true });
   const limitQuantity = (kind: 'velocity' | 'altitude', value: number) =>
     noticeQuantity(kind, value, prefs.units, { digits: 3, otherDigits: 3, grouped: true });
-  const railLine = railNeededLine(run.railProfile, SAFETY.minRodExitVelocity, len, vel, run.launchGuideReason,
-    { value: SAFETY.minRodExitVelocity, symbol: 'm/s' });
+  const rodLimit = safety.minRodExitVelocity;
+  const railLine = rodLimit === undefined ? null
+    : railNeededLine(run.railProfile, rodLimit, len, vel, run.launchGuideReason,
+      formatSafetyLimit('minRodExitVelocity', rodLimit, prefs.units));
 
   return (
     <div className="panel" style={{ marginTop: 10 }}>
@@ -362,12 +388,13 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
           limits.armingAltitudeM === undefined && limits.armingCautionBandM !== undefined ? `arming band ${limitQuantity('altitude', limits.armingCautionBandM)} (off without an arming altitude)` : null,
         ].filter(Boolean).join('; ')}. Your limits are not a structural rating or proof that electronics armed.
       </p>}
+      {safetyDisclosure && <p className="simdet-comments">{safetyDisclosure}</p>}
       {(['danger', 'caution', 'information'] as const).map(tier => {
         const { warnings, comments } = flightNoteData;
         return <WarningNotes key={tier} tier={tier} className="flight-notes" lineMargin controls={warningAck} notes={[
           ...warnings.filter(w => w.tier === tier).map(w => ({
             label: [w.label, w.detail].filter(Boolean).join(' '), ack: w.ack, className: 'simdet-comments',
-            content: <>{w.label}{w.detail && <span> — {w.detail}</span>}<WarningCode code={w.code} /></>,
+            content: <>{w.label}{w.detail && <span> — {w.detail}</span>}<WarningCode code={w.code} safety={safety} /></>,
           })),
           ...comments.filter(c => (c.level === 'warning' ? 'danger' : c.level === 'caution' ? 'caution' : 'information') === tier)
             .map(({ text, level, ack }) => ({
@@ -379,12 +406,12 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
       })}
       {(run.deployments ?? []).length > 0 && (
         <div className="motor-table-wrap" style={{ marginTop: 8 }} tabIndex={0} role="region" aria-label="Recovery deployments">
-          <DeploymentTable deployments={run.deployments ?? []} alt={alt} vel={vel} />
-          <DeploymentRoleNote deployments={run.deployments ?? []} />
+          <DeploymentTable safety={safety} deployments={run.deployments ?? []} alt={alt} vel={vel} />
+          <DeploymentRoleNote safety={safety} deployments={run.deployments ?? []} />
         </div>
       )}
       {(run.branches ?? []).map((b, i) => {
-        const landBad = b.safeLandingRate === false;
+        const landBad = safety.maxLandingRate !== undefined && b.safeLandingRate === false;
         return (
           <div key={`${run.id}-branch-${i}`} style={{ marginTop: 10 }}>
             <p style={{ margin: '4px 0', fontWeight: 600 }}>
@@ -403,8 +430,8 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
             </p>
             {b.deployments.length > 0 && (
               <div className="motor-table-wrap" tabIndex={0} role="region" aria-label={`${b.name} recovery deployments`}>
-                <DeploymentTable deployments={b.deployments} alt={alt} vel={vel} />
-                <DeploymentRoleNote deployments={b.deployments} />
+                <DeploymentTable safety={safety} deployments={b.deployments} alt={alt} vel={vel} />
+                <DeploymentRoleNote safety={safety} deployments={b.deployments} />
               </div>
             )}
           </div>
@@ -454,10 +481,10 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
             <tbody>
               <Row label="Velocity at launch guide exit"
                 value={run.rodExitVelocity === null ? '—' : fmtSi('velocity', vel, run.rodExitVelocity)}
-                quantity="velocity" bad={run.safeLiftoffSpeed === false} />
+                quantity="velocity" bad={rodLimit !== undefined && run.safeLiftoffSpeed === false} />
               {railLine && <Row label="Rail needed" value={railLine} />}
               <Row label="Thrust : weight at departure" value={run.thrustToWeightAtRod === null ? '—' : `${s(run.thrustToWeightAtRod, 1)} : 1`}
-                bad={run.safeThrustToWeight === false} />
+                bad={safety.minThrustToWeight !== undefined && run.safeThrustToWeight === false} />
               <Row label="Launch mass"
                 value={run.launchMass === null ? '—' : fmtSi('mass', mass, run.launchMass)} quantity="mass" />
               {/* "After", not "at": on a staged flight it is read once the last
@@ -487,8 +514,8 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
                     quantity="altitude" />
                   <Row label={run.importedSummary ? STORED_DEPLOYMENT_SPEED_LABEL : 'Velocity at deployment'}
                     value={typeof run.velocityAtDeployment !== 'number' || !Number.isFinite(run.velocityAtDeployment) ? '—' : fmtSi('velocity', vel, Math.abs(run.velocityAtDeployment))}
-                    quantity="velocity" bad={!run.importedSummary && openingVerdict(run.velocityAtDeployment) === false}
-                    warn={!run.importedSummary && openingVerdict(run.velocityAtDeployment) === 'caution'} />
+                    quantity="velocity" bad={!run.importedSummary && openingVerdict(run.velocityAtDeployment, undefined, safety) === false}
+                    warn={!run.importedSummary && openingVerdict(run.velocityAtDeployment, undefined, safety) === 'caution'} />
                 </>
               )}
               <Row label="Landing descent rate"
@@ -497,7 +524,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
                   // guard it: landingRate is null exactly when it was non-finite.
                   : !run.importedSummary && Number.isFinite(run.groundHitVelocity) ? fmtSi('velocity', vel, run.groundHitVelocity)
                   : '—'}
-                quantity="velocity" bad={run.safeLandingRate === false} />
+                quantity="velocity" bad={safety.maxLandingRate !== undefined && run.safeLandingRate === false} />
               {run.importedSummary && (
                 <Row label="Ground-hit speed" value={fmtSi('velocity', vel, run.groundHitVelocity)} quantity="velocity" />
               )}
@@ -523,13 +550,14 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
           <h3>Checks &amp; motor</h3>
           <table className="fin-table">
             <tbody>
-              <Row label="Lift-off speed OK" {...(() => { const v = verdict(visibleCheck(run.safeLiftoffSpeed)); return { value: v.text, bad: v.bad }; })()} />
-              <Row label="Thrust : weight OK" {...(() => { const v = verdict(visibleCheck(run.safeThrustToWeight)); return { value: v.text, bad: v.bad }; })()} />
-              <Row label="Safe deployment" good={safeDeployment === true} {...(() => { const v = verdict(safeDeployment); return { value: v.text, bad: v.bad, warn: v.warn }; })()} />
-              <Row label={`Landing rate OK (≤ ${noticeQuantity('velocity', SAFETY.maxLandingRate, prefs.units, { parenthesized: true, defined: { value: 20, symbol: 'ft/s' } })})`} {...(() => { const v = verdict(visibleCheck(run.safeLandingRate ?? null)); return { value: v.text, bad: v.bad }; })()} />
+              <Row label={rodLimit !== undefined && rodLimit !== DEFAULT_SAFETY_LIMITS.minRodExitVelocity
+                ? `Lift-off speed OK (${speedCheckLimit(formatSafetyLimit('minRodExitVelocity', rodLimit, prefs.units, true), '≥')})` : 'Lift-off speed OK'} {...(() => { const v = safety.minRodExitVelocity === undefined ? unavailableVerdict : verdict(visibleCheck(run.safeLiftoffSpeed)); return { value: v.text, bad: v.bad }; })()} />
+              <Row label="Thrust : weight OK" {...(() => { const v = safety.minThrustToWeight === undefined ? unavailableVerdict : verdict(visibleCheck(run.safeThrustToWeight)); return { value: v.text, bad: v.bad }; })()} />
+              <Row label="Safe deployment" good={safeDeployment === true} {...(() => { const v = invalid.has('maxDeploymentVelocity') ? unavailableVerdict : verdict(safeDeployment); return { value: v.text, bad: v.bad, warn: v.warn }; })()} />
+              <Row label={safety.maxLandingRate === undefined ? 'Landing rate OK' : `Landing rate OK (${speedCheckLimit(formatSafetyLimit('maxLandingRate', safety.maxLandingRate, prefs.units, true), '≤')})`} {...(() => { const v = safety.maxLandingRate === undefined ? unavailableVerdict : verdict(visibleCheck(run.safeLandingRate ?? null)); return { value: v.text, bad: v.bad }; })()} />
               <Row label="Static margin" {...(() => {
                 const st = visibleCheck(launchStability);
-                return st === null ? { value: '—' } : {
+                return st === null ? { value: invalid.has('minStaticMargin') ? unavailableVerdict.text : '—' } : {
                   value: `${STABILITY_GLYPH[st]} ${STABILITY_WORD[st]}${st === 'over' ? ' (caution)' : ''}`,
                   bad: st === 'under', warn: isStabilityCaution(st),
                 };
@@ -827,19 +855,27 @@ export function SimHistory({
                 // a truncated flight, and for a rocket that never left the pad
                 // they are all blank (audit 2026-09-30). The batch's grade asks
                 // the same predicate.
+                const safety = recordedSafetyLimits(r.safetyLimits);
+                const invalidChecks = invalidRecordedSafetyLimits(r.safetyLimits);
+                const danger = runHasDanger(r);
                 const stability = runStabilityState(r);
-                const unsafe = runStoppedEarly(r) || runHasDanger(r)
-                  || r.safeLiftoffSpeed === false || deploymentVerdict(r) === false
+                const deployment = deploymentVerdict(r);
+                const landingAvailable = !invalidChecks.has('maxLandingRate');
+                const unsafe = !r.importedSummary && (runStoppedEarly(r) || danger
+                  || (!invalidChecks.has('minRodExitVelocity') && r.safeLiftoffSpeed === false) || deployment === false
                   || stability === 'under'
-                  || r.safeThrustToWeight === false
-                  || r.safeLandingRate === false
-                  || (r.deployments ?? []).some((d) => descentVerdict(d) === false)
-                  || (r.branches ?? []).some((b) => b.safeLandingRate === false
-                    || b.deployments?.some((d) => descentVerdict(d) === false));
-                const caution = !unsafe && (runHasCaution(r) || deploymentVerdict(r) === 'caution'
-                  || (r.deployments ?? []).some((d) => descentVerdict(d) === 'caution')
-                  || (r.branches ?? []).some((b) => b.deployments?.some((d) => descentVerdict(d) === 'caution'))
+                  || (!invalidChecks.has('minThrustToWeight') && r.safeThrustToWeight === false)
+                  || (landingAvailable && r.safeLandingRate === false)
+                  || (r.deployments ?? []).some((d) => descentVerdict(d, safety) === false)
+                  || (r.branches ?? []).some((b) => (landingAvailable && b.safeLandingRate === false)
+                    || b.deployments?.some((d) => descentVerdict(d, safety) === false)));
+                const caution = !r.importedSummary && !unsafe && (runHasCaution(r) || deployment === 'caution'
+                  || (invalidChecks.has('maxDeploymentVelocity') && r.missedRecoveryDeployment === true)
+                  || (r.deployments ?? []).some((d) => descentVerdict(d, safety) === 'caution')
+                  || (r.branches ?? []).some((b) => b.deployments?.some((d) => descentVerdict(d, safety) === 'caution'))
                   || isStabilityCaution(stability));
+                const checksUnavailable = r.importedSummary || (invalidChecks.size > 0 && !unsafe && !caution);
+                const partialChecks = invalidChecks.size > 0 && (unsafe || caution);
                 // A tab stop and Enter/Space, not a bare onClick. `onSelect` is
                 // the ONLY path that loads a stored run into the launch report,
                 // so with a mouse-only row a keyboard user could reach the ✕
@@ -866,12 +902,13 @@ export function SimHistory({
                       className={column.guideValue === 'stability' && stability && stability !== 'ok' ? STABILITY_CLASS[stability] : undefined}>
                       {summaryCell(column, r, prefs.units)}
                     </td>)}
-                    <td className={r.importedSummary ? undefined : unsafe ? 'stability-bad' : caution ? 'stability-warn' : 'stability-good'}>
-                      <span aria-hidden="true">{r.importedSummary ? '—' : unsafe ? '⚠' : caution ? '△' : '✓'}</span>
-                      <span className="sr-only">{r.importedSummary ? 'Checks unavailable' : unsafe ? 'Failed checks' : caution ? 'Caution' : 'Passed checks'}</span>
-                      {!r.importedSummary && runHasDanger(r)
+                    <td className={checksUnavailable ? undefined : unsafe ? 'stability-bad' : caution ? 'stability-warn' : 'stability-good'}
+                      title={partialChecks ? 'Some checks unavailable' : undefined}>
+                      <span aria-hidden="true">{checksUnavailable ? '—' : unsafe ? '⚠' : caution ? '△' : '✓'}</span>
+                      <span className="sr-only">{checksUnavailable ? 'Checks unavailable' : unsafe ? 'Failed checks' : caution ? 'Caution' : 'Passed checks'}{partialChecks && ' (some checks unavailable)'}</span>
+                      {!checksUnavailable && danger
                         && <span className="stability-bad"> ⚠ danger</span>}
-                      {stability && stability !== 'ok'
+                      {!checksUnavailable && stability && stability !== 'ok'
                         && <span className={STABILITY_CLASS[stability]}> {STABILITY_WORD[stability]}</span>}
                     </td>
                     <td title={status.title}>{status.label}</td>

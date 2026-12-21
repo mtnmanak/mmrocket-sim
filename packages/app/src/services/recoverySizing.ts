@@ -1,3 +1,4 @@
+import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, normalizeSafetyLimits, type SafetyLimits } from './safetyLimits.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { G0, ISA_SEA_LEVEL } from '@online-openrocket/engine';
 // The ONE manufacturer alias table, shared with the preset pipeline, so two
@@ -19,7 +20,7 @@ import { padAir, R_AIR, type AtmosphereModel } from './atmosphere.js';
 import type { Preset } from './presets.js';
 import type { RecoveryMass } from './recoveryMass.js';
 import { sustainerScope } from './recoveryMass.js';
-import { SAFETY, type DeploymentReport } from './simReport.js';
+import type { DeploymentReport } from './simReport.js';
 import { sameDeployment } from './deployOverrideNote.js';
 import { recoveryAssembly } from './flightAdvisories.js';
 import { noteField } from './noteField.js';
@@ -72,9 +73,9 @@ const FT_S = 0.3048;
  *    is bought with canopy: at Cd 2.2 and 8.786 kg, 15 ft/s asks for 78 in
  *    where 18 ft/s asks for 65 in — a canopy a third larger in area, heavier,
  *    and drifting proportionally further downwind. It is still clear of
- *    `SAFETY.maxLandingRate`, which is the rate the flight report checks.
+ *    `DEFAULT_SAFETY_LIMITS.maxLandingRate`, which is the rate the flight report checks.
  *  - DROGUE 60 ft/s is the middle of 50-70, NOT of 50-75. 70 ft/s is
- *    `SAFETY.maxDrogueDescentRate`, the top of the PREFERRED drogue rate: above
+ *    `DEFAULT_SAFETY_LIMITS.maxDrogueDescentRate`, the top of the PREFERRED drogue rate: above
  *    it this app's own launch report writes a CAUTION ("above the preferred
  *    70 ft/s, in the caution band up to 90 ft/s"), and above 90 a warning —
  *    the three tiers of `SAFETY`, one vocabulary on both surfaces (audit
@@ -105,7 +106,7 @@ export interface Band {
 }
 
 /**
- * Main: 15-20 ft/s. The fast edge is `SAFETY.maxLandingRate` itself rather
+ * Main: 15-20 ft/s. The fast edge is `DEFAULT_SAFETY_LIMITS.maxLandingRate` itself rather
  * than a fresh `20 * FT_S` literal — the constant is 6.1 m/s against 6.096,
  * 4 mm/s apart, and one definition of "too fast to land" is worth more than
  * that rounding: what this panel offers and what the launch report complains
@@ -126,7 +127,7 @@ export interface Band {
  */
 export const MAIN_BAND: Band = {
   min: 15 * FT_S,
-  max: SAFETY.maxLandingRate,
+  max: DEFAULT_SAFETY_LIMITS.maxLandingRate,
   target: 18 * FT_S,
   warnAbove: null,
   cautionTo: null,
@@ -141,8 +142,8 @@ export const DROGUE_BAND: Band = {
   min: 50 * FT_S,
   max: 75 * FT_S,
   target: 60 * FT_S,
-  warnAbove: SAFETY.maxDrogueDescentRate,
-  cautionTo: SAFETY.warnDrogueDescentRate,
+  warnAbove: DEFAULT_SAFETY_LIMITS.maxDrogueDescentRate,
+  cautionTo: DEFAULT_SAFETY_LIMITS.warnDrogueDescentRate,
 };
 
 /**
@@ -938,6 +939,7 @@ export type RecoverySizing =
   };
 
 export interface RecoverySizingInput {
+  safetyLimits?: Partial<SafetyLimits>;
   /** The answer from `recoveryMass` — reused, never recomputed. */
   recovery: RecoveryMass;
   /** The design tree, for the current chutes and the bay bore. */
@@ -1245,7 +1247,7 @@ function bandAdvice(
   const mergedVariants = kept.length - families.size;
 
   // --- order, then spread across manufacturers -----------------------------
-  // A drogue above SAFETY.maxDrogueDescentRate goes LAST, not away: the owner's
+  // A drogue above DEFAULT_SAFETY_LIMITS.maxDrogueDescentRate goes LAST, not away: the owner's
   // band reaches 75 ft/s and the app's launch report cautions above 70, and
   // the resolution he can act on is to see both facts on the same line.
   const ranked = [...families.values()].sort((a, b) => {
@@ -1352,13 +1354,28 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
     return total + deviceInstances(tree, device) * cd * Math.PI * diameter ** 2 / 4;
   }, 0);
 
-  const mainAdvice = bandAdvice('main', MAIN_BAND, {
+  const limits = effectiveSafetyLimits(normalizeSafetyLimits(input.safetyLimits));
+  const landing = limits.maxLandingRate;
+  const preferred = limits.maxDrogueDescentRate;
+  const caution = limits.warnDrogueDescentRate;
+  // Keep the default sizing targets proportionate to the selected maximum or preferred rate.
+  const mainBand = landing === MAIN_BAND.max ? MAIN_BAND : {
+    ...MAIN_BAND, max: landing,
+    min: landing * (MAIN_BAND.min / MAIN_BAND.max), target: landing * (MAIN_BAND.target / MAIN_BAND.max),
+  };
+  const drogueBand = preferred === DROGUE_BAND.warnAbove && caution === DROGUE_BAND.cautionTo ? DROGUE_BAND : {
+    min: preferred * (DROGUE_BAND.min / DEFAULT_SAFETY_LIMITS.maxDrogueDescentRate),
+    max: Math.min(caution, preferred * (DROGUE_BAND.max / DEFAULT_SAFETY_LIMITS.maxDrogueDescentRate)),
+    target: preferred * (DROGUE_BAND.target / DEFAULT_SAFETY_LIMITS.maxDrogueDescentRate),
+    warnAbove: preferred, cautionTo: caution,
+  };
+  const mainAdvice = bandAdvice('main', mainBand, {
     massKg: recovery.mass, rho, boreM, device: main, otherDevice: drogue,
     fitFor: (p) => recoveryFit(tree, main, p, scope),
     currentMass: main ? deviceMass(main) : 0,
     massPinned: slotMassPinned(tree, main, scope), instances: deviceInstances(tree, main), canopies, otherCdA,
   });
-  const drogueAdvice = bandAdvice('drogue', DROGUE_BAND, {
+  const drogueAdvice = bandAdvice('drogue', drogueBand, {
     massKg: recovery.mass, rho, boreM: drogueBoreM, device: drogue, otherDevice: main,
     fitFor: (p) => recoveryFit(tree, drogue, p, scope),
     currentMass: drogue ? deviceMass(drogue) : 0,

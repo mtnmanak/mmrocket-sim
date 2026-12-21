@@ -1,10 +1,11 @@
+import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatSafetyLimit, safetyLimitsText, type SafetyLimits } from '../services/safetyLimits.js';
 import { Note } from './Note.js';
 import { MOTOR_PICKER_LABEL } from '../services/motorPickerLabel.js';
 import { MotorFitMark, ThrustBalanceMark } from './ThrustBalanceNotes.js';
 import { LaunchOverrideWarning, type LaunchOverrideProps } from './LaunchOverrideWarning.js';
 import type { FlightOverrideSummary } from '../services/flightOverrideSummary.js';
 import {
-  gradeBatchRun, batchTableRows, batchCapNote, batchSummary, BATCH_CONFIRM_ABOVE_FLIGHTS, BATCH_TABLE_ROWS,
+  batchMinimumOverrides, gradeBatchRun, batchTableRows, batchCapNote, batchSummary, BATCH_CONFIRM_ABOVE_FLIGHTS, BATCH_TABLE_ROWS,
   BATCH_RUN_ANYWAY_ABOVE_FLIGHTS, batchConfirmationArmed, batchCandidates, batchFlightCount,
   batchEstimate, batchRefusal, batchButtonLabel, batchConfirmWarning, batchProgressAnnouncement, batchDelayProbeText,
   type BatchPace, type Criteria,
@@ -28,9 +29,9 @@ import {
 import { exToDbEntry, loadExMotors } from '../services/exMotors.js';
 import { delayPolicy, fixedPluggedOnly } from '../services/motorDelayPolicy.js';
 import { mountedDelayEntry } from '../services/motorLabels.js';
-import { runHasDanger, runStabilityState, SAFETY, type DesignMatchKey, type SimRun } from '../services/simReport.js';
+import { runHasDanger, runStabilityState, type DesignMatchKey, type SimRun } from '../services/simReport.js';
 import { STABILITY_CLASS, STABILITY_GLYPH, STABILITY_WORD } from './stabilityWording.js';
-import { railNeededCell, railNeededHeader } from '../services/railNeeded.js';
+import { batchRodExitSpeedLabel, railNeededCell, railNeededHeader } from '../services/railNeeded.js';
 import {
   addRuns, runHistoryWriteFailure, runCapNote, runsEvictedByLastWrite, runsToCsv, runsToTable, runsUnsavedByLastWrite,
 } from '../services/simStore.js';
@@ -213,8 +214,25 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const len = prefs.units.length;
 
   const [criteria, setCriteriaRaw] = useState<Criteria>(loadCriteria);
+  const personalMinimumOverrides = (limits?: Partial<SafetyLimits>) => {
+    const safety = effectiveSafetyLimits(limits);
+    const waives = batchMinimumOverrides(criteria, safety);
+    return {
+      rod: waives.rod && safety.minRodExitVelocity !== DEFAULT_SAFETY_LIMITS.minRodExitVelocity,
+      thrust: waives.thrust && safety.minThrustToWeight !== DEFAULT_SAFETY_LIMITS.minThrustToWeight,
+    };
+  };
+  const discloseMinimums = (limits?: Partial<SafetyLimits>) => {
+    const { rod, thrust } = personalMinimumOverrides(limits);
+    return [
+      rod && `Batch uses a minimum rod-exit speed of ${batchRodExitSpeedLabel(criteria.minRodExit!, vel, true)} for acceptance.`,
+      thrust && `Batch uses a minimum thrust to weight of ${formatSafetyLimit('minThrustToWeight', criteria.minThrustToWeight!, prefs.units)} for acceptance.`,
+    ].filter(Boolean).join(' ');
+  };
+  const nextSafetyDisclosure = safetyLimitsText(prefs.safetyLimits, prefs.units);
+  const nextMinimums = discloseMinimums(prefs.safetyLimits);
   const [savedRuns, setSavedRuns] = useState<Map<string, SimRun>>(new Map());
-  const railThreshold = criteria.minRodExit ?? SAFETY.minRodExitVelocity;
+  const railThreshold = criteria.minRodExit ?? undefined;
   // Batch-local aero model. Auto is the sensible default: a candidate list
   // routinely spans subsonic to supersonic flights, and one fixed model
   // would be wrong at one end or the other.
@@ -318,7 +336,16 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   /** The halves box's words — on the box, and in the refusal that tells you to untick it. */
   const halvesName = clusterSplit ? `mixed ${clusterSplit.groupSize}+${clusterSplit.groupSize}` : '';
   const [rows, setRows] = useState<BatchRow[]>([]);
-  const [sweepSetup, setSweepSetup] = useState<{ targetNames: string[]; targetIds: string[]; weighed?: BatchWeighed } | null>(null);
+  const [sweepSetup, setSweepSetup] = useState<{ targetNames: string[]; targetIds: string[]; weighed?: BatchWeighed; safetyLimits?: Partial<SafetyLimits> } | null>(null);
+  const sweepSafetyDisclosure = safetyLimitsText(sweepSetup?.safetyLimits, prefs.units);
+  const sweepMinimums = discloseMinimums(sweepSetup?.safetyLimits);
+  const sweepRodLimit = effectiveSafetyLimits(sweepSetup?.safetyLimits).minRodExitVelocity;
+  const sweepRailThreshold = railThreshold ?? sweepRodLimit;
+  const railLabel = (rodLimit: number) => {
+    if (rodLimit === DEFAULT_SAFETY_LIMITS.minRodExitVelocity) return undefined;
+    return railThreshold !== undefined ? batchRodExitSpeedLabel(railThreshold, vel)
+      : formatSafetyLimit('minRodExitVelocity', rodLimit, prefs.units).split(' (', 1)[0];
+  };
   const [running, setRunning] = useState(false);
   const stopButton = useRef<HTMLButtonElement>(null);
   const simulateButton = useRef<HTMLButtonElement>(null);
@@ -477,7 +504,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     batchFingerprint.current = undefined;
     setRows([]);
     setSavedRuns(new Map());
-    setSweepSetup({ targetNames: disclosure.targetNames, targetIds, weighed });
+    setSweepSetup({ targetNames: disclosure.targetNames, targetIds, weighed, safetyLimits: prefs.safetyLimits });
     const ctrl = new AbortController();
     abort.current = ctrl;
     // try/finally, so `running` can never stick. Anything that throws outside
@@ -498,6 +525,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
       const { rows: out, stopped } = await runBatchSweep({
         units: prefs.units,
         advisoryLimits: prefs.flightAdvisories,
+        safetyLimits: prefs.safetyLimits,
         tree, info, mounts, target: sel, candidates, splits, includeSingles: effectiveIncludeSingles,
         ...(effectiveSkipMirrors ? { skipMirrors: true } : {}),
         ...(allMatching ? { targetMountIds: targetIds } : {}),
@@ -599,23 +627,25 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     if (!runsOnly.some((r) => r.motorConfig?.startsWith('mixed'))) return runsOnly;
     return [...runsOnly].sort((a, b) => configRank(a) - configRank(b));
   };
+  const recordedChecks = personalMinimumOverrides(sweepSetup?.safetyLimits);
+  const exportOptions = { recordedChecks };
   const csvBlob = () => {
     // BOM: unit headers can carry non-ASCII; Excel needs it to decode UTF-8.
-    return new Blob(['﻿', runsToCsv(exportRuns(), prefs.units, railThreshold, provenance)], { type: 'text/csv' });
+    return new Blob(['﻿', runsToCsv(exportRuns(), prefs.units, railThreshold, provenance, exportOptions)], { type: 'text/csv' });
   };
   const xlsxBlob = () => {
     const all = exportRuns();
     const configs = [...new Set(all.map((r) => r.motorConfig ?? ''))].filter((c) => c.startsWith('mixed'));
     // Combination batches get one tab per config PLUS an everything tab.
     const sheets: Sheet[] = configs.length === 0
-      ? [{ name: 'Batch', ...runsToTable(all, prefs.units, railThreshold, provenance) }]
+      ? [{ name: 'Batch', ...runsToTable(all, prefs.units, railThreshold, provenance, exportOptions) }]
       : [
-        { name: 'All results', ...runsToTable(all, prefs.units, railThreshold, provenance) },
+        { name: 'All results', ...runsToTable(all, prefs.units, railThreshold, provenance, exportOptions) },
         ...(all.some(r => !r.motorConfig?.startsWith('mixed'))
-          ? [{ name: SAME_MOTOR_CONFIG_LABEL, ...runsToTable(all.filter((r) => !r.motorConfig?.startsWith('mixed')), prefs.units, railThreshold, provenance) }] : []),
+          ? [{ name: SAME_MOTOR_CONFIG_LABEL, ...runsToTable(all.filter((r) => !r.motorConfig?.startsWith('mixed')), prefs.units, railThreshold, provenance, exportOptions) }] : []),
         ...configs.map((c) => ({
           name: `Mixed ${c.replace('mixed ', '')}`,
-          ...runsToTable(all.filter((r) => r.motorConfig === c), prefs.units, railThreshold, provenance),
+          ...runsToTable(all.filter((r) => r.motorConfig === c), prefs.units, railThreshold, provenance, exportOptions),
         })),
       ];
     return new Blob([sheetsToXlsx(sheets) as BlobPart], { type: XLSX_MIME });
@@ -724,6 +754,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
           </h2>
           <button className="file-btn" onClick={close} disabled={running}>✕ Close</button>
         </div>
+        {nextSafetyDisclosure && <p className="motor-db-meta">{nextMinimums ? 'Your recorded flight limits' : 'Batch will be judged against your safety limits'}: {nextSafetyDisclosure}.</p>}
+        {nextMinimums && <p className="motor-db-meta">{nextMinimums}</p>}
         {hasEstimatedBore && <p className="motor-db-meta">A target has an estimated bore. Only measured bores limit motor diameter. Check the physical fit before flying.</p>}
 
         <div className="motor-filter-block">
@@ -1170,6 +1202,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
         </Note>
 
         {sorted.length > 0 && <>
+          {sweepSafetyDisclosure && <p className="motor-db-meta">{sweepMinimums ? 'Recorded flight limits' : 'Judged against your safety limits'}: {sweepSafetyDisclosure}.</p>}
+          {sweepMinimums && <p className="motor-db-meta">{sweepMinimums}</p>}
           {sweepSetup && <h3>{running ? 'Sweep in progress' : finished?.stopped || failure ? 'Stopped sweep' : 'Completed sweep'} — targets: {sweepSetup.targetNames.join(', ')}</h3>}
           <div ref={resultsRegion} className="motor-table-wrap" style={{ maxHeight: 320 }} tabIndex={0} role="region" aria-label="Batch simulation results">
             <table className="motor-table">
@@ -1179,8 +1213,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                   <th scope="col">Delay</th>
                   <th scope="col">Apogee (<UnitChip quantity="altitude" />)</th>
                   <th scope="col">Rod exit (<UnitChip quantity="velocity" />)</th>
-                  <th scope="col">{railNeededHeader(railThreshold, vel, len, 'travel')}</th>
-                  <th scope="col">{railNeededHeader(railThreshold, vel, len)}</th>
+                  <th scope="col">{railNeededHeader(sweepRailThreshold, vel, len, 'travel', railLabel(sweepRodLimit))}</th>
+                  <th scope="col">{railNeededHeader(sweepRailThreshold, vel, len, 'rail', railLabel(sweepRodLimit))}</th>
                   <th scope="col">T:W</th>
                   <th scope="col">Opt. delay</th>
                   <th scope="col">Verdict (current criteria)</th>
@@ -1199,6 +1233,9 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                   const flownWeighed = sweepSetup?.weighed;
                   const savedRun = run && savedRuns.get(run.id);
                   const stability = run ? runStabilityState(run) : null;
+                  const rowRodLimit = effectiveSafetyLimits(run?.safetyLimits).minRodExitVelocity;
+                  const rowRailThreshold = railThreshold ?? rowRodLimit;
+                  const rowRailLabel = railLabel(rowRodLimit);
                   return (
                   <tr key={key} className={failed.length ? 'motor-row-long' : ''}>
                     <td>
@@ -1225,8 +1262,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                     </td>
                     <td>{run ? fmtSi('altitude', alt, run.maxAltitude) : '—'}</td>
                     <td>{run?.rodExitVelocity != null ? fmtSi('velocity', vel, run.rodExitVelocity) : '—'}</td>
-                    <td>{run && !run.importedSummary ? railNeededCell(run.railProfile, railThreshold, len, 'travel') : ''}</td>
-                    <td>{run && !run.importedSummary ? railNeededCell(run.railProfile, railThreshold, len) : ''}</td>
+                    <td>{run && !run.importedSummary ? railNeededCell(run.railProfile, rowRailThreshold, len, 'travel', rowRailLabel) : ''}</td>
+                    <td>{run && !run.importedSummary ? railNeededCell(run.railProfile, rowRailThreshold, len, 'rail', rowRailLabel) : ''}</td>
                     <td>{run?.thrustToWeightAtRod != null ? run.thrustToWeightAtRod.toFixed(1) : '—'}</td>
                     <td>{run ? candidateDelayText(run, 'rawOptimum', v => `${v.toFixed(1)}s`)
                       ?? (run.optimumDelayS != null && Number.isFinite(run.optimumDelayS) ? `${run.optimumDelayS.toFixed(1)}s` : '—') : '—'}</td>

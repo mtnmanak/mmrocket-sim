@@ -1,3 +1,5 @@
+import { stabilityGlyphClass } from '../components/StatTiles.js';
+import { effectiveSafetyLimits } from './safetyLimits.js';
 import { describe, expect, it } from 'vitest';
 import type {
   FlightResult, IgnitionEvent, MotorSpec, RocketTree, StaticInfo,
@@ -6,7 +8,7 @@ import type { MountMotor } from '../model/design.js';
 import { DEFAULT_CONDITIONS, kernelSimOptions } from '../components/LaunchPanel.js';
 import { defaultTree, motorMounts, normalizeTree, primaryMountOf } from '../tree/treeModel.js';
 import {
-  buildDesign, KERNEL_HANDLES, type BuildHandle, type DesignBuildInput, type HandleFactory,
+  buildDesign, designSafetyInfo, KERNEL_HANDLES, type BuildHandle, type DesignBuildInput, type HandleFactory,
 } from './buildDesign.js';
 import { padMassSetKey } from './configSync.js';
 import { catalogueMotorMass } from './hardwareMass.js';
@@ -621,4 +623,23 @@ it('hands the user’s length unit to the kernel before it builds, for its airfr
   buildDesign({ ...input, lengthUnit: 'in' }, { ...handles, setLengthUnit: (u) => { calls.push(['unit', u]); } });
   expect(calls.slice(0, 3)).toEqual([['reset'], ['unit', 'in'], ['build']]);
   expect(KERNEL_HANDLES.setLengthUnit).toBeTypeOf('function');
+});
+
+it('grades the Design stability readout against the personal band without rebuilding', () => {
+  const { input } = starter({ event: 'automatic', delay: 0 }, null);
+  const { handles, calls } = recordingFactory();
+  const built = buildDesign(input, handles);
+  if ('error' in built) throw new Error(built.error);
+  built.info.stabilityCalibers = 2;
+  const callCount = calls.length;
+  const glyph = (limits?: Parameters<typeof designSafetyInfo>[1]) => {
+    const info = designSafetyInfo(built, limits);
+    return stabilityGlyphClass(shownStability(info), info.stabilityFloorCal, effectiveSafetyLimits(info.safetyLimits));
+  };
+  expect(glyph().label).toBe('stable');
+  expect(glyph({ minStaticMargin: 2.9 }).label).toBe('under-stable');
+  expect(glyph({ maxStaticMargin: 1.1 }).label).toBe('over-stable');
+  expect(designSafetyInfo(built, { minStaticMargin: NaN, maxStaticMargin: 1.1 }).safetyLimits).toEqual({ maxStaticMargin: 1.1 });
+  expect(designSafetyInfo(built, { minStaticMargin: 4, maxStaticMargin: 3 })).toBe(built.info);
+  expect(calls).toHaveLength(callCount);
 });

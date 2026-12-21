@@ -1,3 +1,4 @@
+import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatSafetyLimit, nonDefaultSafetyLimits } from './services/safetyLimits.js';
 import { ignitionDefaultFor } from './services/ignitionDefault.js';
 import { CompactAeroMarker, WorkspaceBar } from './components/WorkspaceBar.js';
 import { noteField, noteText } from './services/noteField.js';
@@ -133,7 +134,7 @@ import { flyBuiltDesign } from './services/simulateDesign.js';
 import { flyImpulseBand, type ImpulseBand } from './services/impulseBand.js';
 import type { FinishComparison } from './services/finishComparison.js';
 import { flightDesignFingerprint } from './services/designFingerprint.js';
-import { buildDesign, KERNEL_HANDLES, type DesignBuild } from './services/buildDesign.js';
+import { buildDesign, designSafetyInfo, KERNEL_HANDLES, type DesignBuild } from './services/buildDesign.js';
 import { preflightAudit, readAuditMasses } from './services/preflightAudit.js';
 import { loadExMotorIdentities, loadExMotors, subscribeExMotors } from './services/exMotors.js';
 import { asymmetricThrustWarnings } from './services/asymmetricThrust.js';
@@ -2077,20 +2078,28 @@ export function App() {
       return { error: e instanceof Error ? e.message : String(e) };
     }
   }, [physicalBuild, warningLength]);
+  const minStaticMargin = prefs.safetyLimits?.minStaticMargin;
+  const maxStaticMargin = prefs.safetyLimits?.maxStaticMargin;
   const { built, warningRefreshError, fitKeys, fitOffset } = useMemo(() => {
     if (kernelWarnings && 'error' in kernelWarnings) return { built: null, warningRefreshError: kernelWarnings.error };
-    if (!physicalBuild?.appWarningsFor || !kernelWarnings) return { built: physicalBuild };
+    if (!physicalBuild) return { built: null };
+    const info = designSafetyInfo(physicalBuild, nonDefaultSafetyLimits({ minStaticMargin, maxStaticMargin }));
+    if (!physicalBuild.appWarningsFor || !kernelWarnings) return { built: { ...physicalBuild, info } };
     try {
       const fitKeys: (AckKey | undefined)[] = [];
       const appTexts = physicalBuild.appWarningsFor(warningUnits, warning => fitKeys.push(warningAckOf(warning)));
       const fitOffset = kernelWarnings.texts.length + appTexts.length - fitKeys.length;
-      return { fitKeys, fitOffset, built: { ...physicalBuild, info: { ...physicalBuild.info,
+      return { fitKeys, fitOffset, built: { ...physicalBuild, info: { ...info,
         warningTexts: [...kernelWarnings.texts, ...appTexts],
       } } };
     } catch (e) {
       return { built: null, warningRefreshError: e instanceof Error ? e.message : String(e) };
     }
-  }, [physicalBuild, kernelWarnings, warningUnits]);
+  }, [physicalBuild, kernelWarnings, warningUnits, minStaticMargin, maxStaticMargin]);
+  const safety = effectiveSafetyLimits(prefs.safetyLimits);
+  const stabilityBand = `${formatSafetyLimit('minStaticMargin', safety.minStaticMargin, prefs.units).replace(/ cal$/, '')}–${formatSafetyLimit('maxStaticMargin', safety.maxStaticMargin, prefs.units)}`;
+  const personalStabilityBand = safety.minStaticMargin !== DEFAULT_SAFETY_LIMITS.minStaticMargin
+    || safety.maxStaticMargin !== DEFAULT_SAFETY_LIMITS.maxStaticMargin;
   const warningTexts = built?.info.warningTexts;
   const warningComponents = tree.components;
   const designWarningGroups = useMemo(() => {
@@ -2832,6 +2841,7 @@ export function App() {
           weatherSnapshot: weather,
           units: prefs.units,
           advisoryLimits: prefs.flightAdvisories,
+          safetyLimits: prefs.safetyLimits,
           built,
           tree: flownTree,
           mountPaths,
@@ -5592,7 +5602,7 @@ export function App() {
           {built ? (
             <>
               <span className="vitals-item vitals-item-stability"
-                title="Static stability margin. ✓ = 1–3 cal, △ = short-rocket caution or over-stable, ⚠ = below the stability floor. Calibers or % of length: Preferences → Display.">
+                title={`Static stability margin. ✓ = ${personalStabilityBand ? `your ${stabilityBand} band (default ${DEFAULT_SAFETY_LIMITS.minStaticMargin}–${DEFAULT_SAFETY_LIMITS.maxStaticMargin} cal)` : stabilityBand}, △ = short-rocket caution or over-stable, ⚠ = below the stability floor. Calibers or % of length: Preferences → Display.`}>
                 <span className="vitals-label">Stability</span>
                 {(() => {
                   // A design with no aerodynamic normal force has no margin to
@@ -5601,10 +5611,10 @@ export function App() {
                   const hasAero = completeLoadout && hasAerodynamicForce(built.info);
                   const hasCg = hasLoadedCg(built.info);
                   const { glyph, cls, label, short } = stabilityGlyphClass(
-                    hasAero && hasCg ? shownStability(built.info) : null, built.info.stabilityFloorCal);
+                    hasAero && hasCg ? shownStability(built.info) : null, built.info.stabilityFloorCal, safety);
                   return (
                     <span className={`vitals-value ${cls}`}>
-                      <span aria-hidden="true">{glyph}</span><span className={short ? undefined : 'sr-only'}>{label}{short ? ' ' : '; stable band 1–3 cal. '}</span> {hasAero && hasCg
+                      <span aria-hidden="true">{glyph}</span><span className={short ? undefined : 'sr-only'}>{label}{short ? ' ' : `; ${personalStabilityBand ? 'your ' : ''}stable band ${stabilityBand}. `}</span> {hasAero && hasCg
                         ? formatStability(built.info, prefs.stabilityUnit)
                         : completeLoadout ? (hasCg ? 'no lift yet' : 'unavailable — no center of gravity') : 'unavailable — motor omitted from build'}
                     </span>

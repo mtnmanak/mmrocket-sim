@@ -1,3 +1,4 @@
+import type { SafetyLimits } from '../services/safetyLimits.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -5,15 +6,15 @@ import { explanationFor, NOTE_EXPLANATIONS, staticWarningCode } from '../service
 import { formatWarningText } from '../services/simWarnings.js';
 import { useBackdropClose, useDialog } from './useDialog.js';
 
-function WarningLookup({ code, onClose }: { code: string; onClose: () => void }) {
+function WarningLookup({ code, onClose, safety }: { code: string; onClose: () => void; safety?: Partial<SafetyLimits> }) {
   const [selected, setSelected] = useState(code);
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const dialog = useDialog(onClose);
   const backdrop = useBackdropClose(onClose);
   const { prefs } = usePrefs();
-  const explanation = explanationFor(selected, prefs.units);
-  const matches = [...NOTE_EXPLANATIONS.keys()].map(key => [key, explanationFor(key, prefs.units)] as const).filter(([key, value]) =>
+  const explanation = explanationFor(selected, prefs.units, safety);
+  const matches = [...NOTE_EXPLANATIONS.keys()].map(key => [key, explanationFor(key, prefs.units, safety)] as const).filter(([key, value]) =>
     `${key} ${value.meaning}`.toLowerCase().includes(query.trim().toLowerCase()));
   return <div className="prefs-overlay" role="presentation" {...backdrop}>
     <div className="prefs-dialog panel warning-lookup" role="dialog" aria-modal="true" aria-label="Note explanations"
@@ -43,14 +44,14 @@ function WarningLookup({ code, onClose }: { code: string; onClose: () => void })
   </div>;
 }
 
-export function WarningCode({ code }: { code: string | undefined }) {
+export function WarningCode({ code, safety }: { code: string | undefined; safety?: Partial<SafetyLimits> }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   if (!code) return null;
   return <>
     {' '}<button type="button" className="warning-code" ref={trigger} aria-label={`Explain note ${code}`}
       aria-haspopup="dialog" onClick={() => setOpen(true)}>{code}</button>
-    {open && createPortal(<WarningLookup code={code} onClose={() => setOpen(false)} />,
+    {open && createPortal(<WarningLookup code={code} safety={safety} onClose={() => setOpen(false)} />,
       trigger.current?.closest('.viz-root') ?? document.body)}
   </>;
 }
