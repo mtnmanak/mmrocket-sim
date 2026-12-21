@@ -77,7 +77,7 @@ const runs = (lines, job) => steps(lines, job).map((s) => value(s, 'run')).filte
 
 function reservedStepEnvOverrides(catalogue = CATALOGUE) {
   const reserved = [];
-  for (const [lines, jobs] of [[REFRESH, ['refresh', 'publish']], [catalogue, ['validate', 'plan', 'catalogue']]]) {
+  for (const [lines, jobs] of [[REFRESH, ['week', 'refresh', 'publish']], [catalogue, ['validate', 'plan', 'catalogue']]]) {
     for (const job of jobs) for (const step of steps(lines, job)) {
       const keys = (child(step, 'env') ?? []).filter(isContent).map(l => l.trim().split(':')[0]);
       reserved.push(...keys.filter(key => /^(GITHUB_|RUNNER_)/.test(key)));
@@ -519,9 +519,9 @@ describe('both workflows — one pinned runner image', () => {
   // only by a commit that changes all jobs, including the catalogue publisher.
   it('runs all seven jobs on the same explicit image, never a -latest label', () => {
     const assertImages = (suites) => {
-      const images = [[DEPLOY, 'build'], [DEPLOY, 'deploy'], [API_DEPLOY, 'build'], [API_DEPLOY, 'deploy'], [API_DEPLOY, 'delete'], [REFRESH, 'refresh'], [REFRESH, 'publish'], [CATALOGUE, 'validate'], [CATALOGUE, 'plan'], [CATALOGUE, 'catalogue'], [suites, 'suite'], [suites, 'stability-worker']]
+      const images = [[DEPLOY, 'build'], [DEPLOY, 'deploy'], [API_DEPLOY, 'build'], [API_DEPLOY, 'deploy'], [API_DEPLOY, 'delete'], [REFRESH, 'week'], [REFRESH, 'refresh'], [REFRESH, 'publish'], [CATALOGUE, 'validate'], [CATALOGUE, 'plan'], [CATALOGUE, 'catalogue'], [suites, 'suite'], [suites, 'stability-worker']]
         .map(([lines, job]) => value(path(lines, 'jobs', job), 'runs-on'));
-      expect(images).toHaveLength(12);
+      expect(images).toHaveLength(13);
       for (const image of images) expect(image).toMatch(/^ubuntu-\d\d\.\d\d$/);
       expect(new Set(images).size).toBe(1);
     };
@@ -883,7 +883,7 @@ describe('catalogue workflow isolation and approval boundary', () => {
     expect(path(REFRESH, 'concurrency').filter(isContent)).toEqual(['  group: motors-refresh', '  cancel-in-progress: false']);
     expect(path(CATALOGUE, 'concurrency')).toBeNull();
     expect(path(CATALOGUE, 'jobs', 'catalogue', 'concurrency').filter(isContent).map((l) => l.trim())).toEqual(['group: catalogue-publish', 'cancel-in-progress: false']);
-    expect(path(REFRESH, 'jobs').filter((l) => indentOf(l) === 2 && isContent(l)).map((l) => l.trim())).toEqual(['refresh:', 'publish:']);
+    expect(path(REFRESH, 'jobs').filter((l) => indentOf(l) === 2 && isContent(l)).map((l) => l.trim())).toEqual(['week:', 'refresh:', 'publish:']);
     expect(path(REFRESH, 'jobs', 'refresh', 'concurrency')).toBeNull();
     expect(path(REFRESH, 'jobs', 'refresh').join('\n')).not.toMatch(/curl|catalogue-publish\.mjs plan/);
   });
@@ -988,7 +988,7 @@ describe('catalogue workflow isolation and approval boundary', () => {
       expect(list.indexOf(seal[0])).toBeLessThan(list.findIndex((s) => value(s, 'run') === 'npm ci'));
       expect(value(refresh, 'name')).toBe(SOURCE_WORKFLOW_NAME);
       expect(value(path(catalogue, 'on', 'workflow_run'), 'workflows')).toBe(`[${SOURCE_WORKFLOW_NAME}]`);
-      expect(value(job, 'if')).toBe(`github.repository == '${SOURCE_REPO}'`);
+      expect(value(job, 'if')).toBe(`github.repository == '${SOURCE_REPO}' && needs.week.outputs.run == 'true'`);
       expect(child(path(catalogue, 'jobs', 'plan'), 'if').join(' ')).toContain(`github.repository == '${SOURCE_REPO}'`);
     };
     expect(existsSync(new URL(`../../../.github/workflows/${SOURCE_WORKFLOW_FILE}`, import.meta.url))).toBe(true);
@@ -1140,7 +1140,7 @@ describe('catalogue workflow isolation and approval boundary', () => {
     const verify = list.find((s) => value(s, 'name') === 'Verify the public catalogue');
     expect(value(verify, 'run')).toBe('node packages/app/scripts/catalogue-publish.mjs verify --base https://catalogue.mountainmanrockets.com --plan "$RUNNER_TEMP/catalogue-plan"');
     expect(list.indexOf(verify)).toBe(list.indexOf(upload) + 1); expect(value(verify, 'env')).toBeUndefined();
-    for (const [name, lines, jobs] of [['motors-refresh.yml', REFRESH, ['refresh', 'publish']], ['catalogue-publish.yml', CATALOGUE, ['validate', 'plan', 'catalogue']]]) {
+    for (const [name, lines, jobs] of [['motors-refresh.yml', REFRESH, ['week', 'refresh', 'publish']], ['catalogue-publish.yml', CATALOGUE, ['validate', 'plan', 'catalogue']]]) {
       const original = readFileSync(new URL(`../../../.github/workflows/${name}`, import.meta.url), 'utf8');
       assertPinnedActions(original, jobs.flatMap((job) => steps(lines, job)).filter((s) => value(s, 'uses')).length);
     }

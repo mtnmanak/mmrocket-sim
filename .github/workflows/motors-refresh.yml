@@ -94,6 +94,14 @@ on:
     # NOTE: GitHub disables schedules in a repo with 60 days of no activity. This
     # repo commits most days; if it ever goes quiet, re-enable from the Actions tab.
     - cron: '17 9 * * 1'
+    # TUESDAY 09:17 UTC, the backup (Eric, 21 Dec 2026). Since late August 2026
+    # GitHub has started scheduled runs hours late and sometimes drops a slot
+    # (community discussions #207346 and #215300); this repo's Monday run began
+    # 6.6 h late on 14 Sep and 21.4 h late on 14 Dec. The `week` job below lets
+    # a scheduled run go ahead only when no refresh has succeeded since Monday
+    # 00:00 UTC, so the backup, and a late Monday run after a hand-run one, stop
+    # at once instead of sending thrustcurve.org the same requests twice.
+    - cron: '17 9 * * 2'
   workflow_dispatch:
 
 # A hand-run dispatch must not race the cron — both force-push the same branch.
@@ -107,10 +115,87 @@ permissions:
   contents: read
 
 jobs:
+  week:
+    # One refresh a week: a scheduled run (Monday, or the Tuesday backup) stops
+    # here when a refresh has already succeeded since Monday 00:00 UTC. A
+    # hand-run dispatch, and a hand re-run of any run, always goes ahead. It
+    # reads run history only: no checkout, no npm, no write scope. Every run of
+    # this workflow is in the motors-refresh concurrency group, so a late
+    # scheduled run waits for a hand-run one to finish and then sees it.
+    if: github.repository == 'mtnmanak/mmrocket-sim'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.week.outputs.run }}
+    steps:
+      - name: Skip a refresh this week already has
+        id: week
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ATTEMPT: ${{ github.run_attempt }}
+        # Evidence is a `refresh` JOB that concluded success and completed since
+        # Monday 00:00 UTC, on main, in any attempt of any other run created in
+        # the five weeks before this one's Monday (a re-run keeps its creation
+        # date, and GitHub allows re-runs for 30 days). A run's own conclusion
+        # is not evidence: a run whose refresh skipped is green too.
+        # Fails OPEN: if the history cannot be read within 240 s in all (60 s a
+        # call at most; the job has 300), it refreshes. A repeat costs thrustcurve.org ~50 polite requests; a
+        # missed week costs a stale catalogue.
+        # Known limit: GitHub keeps one PENDING run per concurrency group, so a
+        # third run that arrives while one runs and one waits replaces the
+        # waiting one (`queue: max` would avoid it; actionlint 1.7.12 rejects it).
+        run: |
+          if [ "$EVENT" != schedule ] || [ "${ATTEMPT:-1}" -gt 1 ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "A $EVENT run (attempt ${ATTEMPT:-1}) always refreshes."
+            exit 0
+          fi
+          now=$(date -u +%s)
+          monday=$(( now - ($(date -u -d "@$now" +%u) - 1) * 86400 ))
+          since=$(date -u -d "@$monday" +%Y-%m-%dT00:00:00Z)
+          lookback=$(date -u -d "@$(( monday - 35 * 86400 ))" +%Y-%m-%dT00:00:00Z)
+          deadline=$(( SECONDS + 240 ))
+          limit() {
+            local left=$(( deadline - SECONDS ))
+            [ "$left" -gt 0 ] || return 1
+            echo $(( left < 60 ? left : 60 ))
+          }
+          open() {
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Could not read this week's refresh runs ($1); refreshing anyway."
+            exit 0
+          }
+          t=$(limit) || open "time budget"
+          ids=$(timeout "$t" gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/motors-refresh.yml/runs" \
+            -f branch=main -f "created=>=$lookback" -F per_page=100 \
+            --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .id") || open "run list"
+          while IFS= read -r id; do
+            [ -n "$id" ] || continue
+            [[ "$id" =~ ^[0-9]+$ ]] || open "run id"
+            t=$(limit) || open "time budget"
+            n=$(timeout "$t" gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" \
+              -f filter=all -F per_page=100 \
+              --jq "[.jobs[] | select(.name == \"refresh\" and .conclusion == \"success\" and .completed_at >= \"$since\")] | length") \
+              || open "jobs of run $id"
+            [[ "$n" =~ ^[0-9]+$ ]] || open "jobs of run $id"
+            if [ "$n" -gt 0 ]; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::Run $id refreshed the catalogue since $since; this scheduled run stops here."
+              exit 0
+            fi
+          done <<< "$ids"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          echo "No refresh has succeeded since $since; refreshing."
+
   refresh:
+    needs: week
     # A fork inherits the cron. Without this it would run weekly in someone else's
     # account and open PRs there against a catalogue they never asked for.
-    if: github.repository == 'mtnmanak/mmrocket-sim'
+    if: github.repository == 'mtnmanak/mmrocket-sim' && needs.week.outputs.run == 'true'
     # Pinned with deploy.yml, test-suites.yml and the other workflows; move all runner images together.
     runs-on: ubuntu-24.04
     # Measured shape of the work: ~27 GETs for the catalogue plus 24 POST batches

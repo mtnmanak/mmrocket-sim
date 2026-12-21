@@ -118,7 +118,8 @@
   },
   "refresh": {
     "header": [
-      "if: github.repository == 'mtnmanak/mmrocket-sim'",
+      "needs: week",
+      "if: github.repository == 'mtnmanak/mmrocket-sim' && needs.week.outputs.run == 'true'",
       "runs-on: ubuntu-24.04",
       "timeout-minutes: 45",
       "permissions:",
