@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -41,6 +44,10 @@ const draw = (notices: Notice[]) => {
 };
 
 const bar = () => host.querySelector('.notice-bar');
+const toggle = () => host.querySelector<HTMLButtonElement>('.notice-toggle')!;
+const more = () => host.querySelector<HTMLButtonElement>('.notice-more');
+const shown = () => [...host.querySelectorAll('.notice-list > .notice-item .notice-text')]
+  .map(text => text.textContent);
 
 it.each([false, true])('S3c-b3 keeps focus after dismissing a global receipt (another remains: %s)', another => {
   function Receipts() {
@@ -86,6 +93,77 @@ it('S3c-b3 remembers the outside destination through successive notice dismissal
     act(() => { dismiss.focus(); dismiss.click(); });
     expect(document.activeElement).toBe(i === 0 ? host.querySelector('.notice-toggle') : editor);
   }
+});
+
+it('returns focus to the toggle when More disappears during an update', () => {
+  draw([info]);
+  draw([info, warn]);
+  const button = more()!;
+  act(() => button.focus());
+  expect(document.activeElement).toBe(button);
+  draw([warn]);
+  expect(button.isConnected).toBe(false);
+  expect(document.activeElement).toBe(toggle());
+});
+
+it('returns focus from an expired dismiss button to the control that preceded the bar', () => {
+  draw([{ ...warn, onDismiss: () => {} }]);
+  const editor = host.appendChild(document.createElement('button'));
+  const dismiss = buttonByLabel(/^dismiss:/i);
+  act(() => { editor.focus(); dismiss.focus(); });
+  expect(document.activeElement).toBe(dismiss);
+  dismiss.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  expect(document.activeElement).toBe(dismiss);
+  draw([]);
+  expect(document.activeElement).toBe(editor);
+});
+
+it('forgets where focus came from once the bar has gone or the user has clicked the page', () => {
+  const lone = { ...warn, onDismiss: () => root.render(<NoticeBar notices={[]} />) };
+  const dismissFrom = (from?: HTMLElement) => act(() => {
+    from?.focus();
+    const dismiss = buttonByLabel(/^dismiss:/i);
+    dismiss.focus();
+    dismiss.click();
+  });
+  draw([lone]);
+  const editor = host.appendChild(document.createElement('button'));
+  dismissFrom(editor);
+  expect(document.activeElement).toBe(editor);
+  act(() => editor.blur());
+  draw([lone]);
+  dismissFrom();
+  expect(document.activeElement).toBe(document.body);
+
+  draw([lone]);
+  act(() => { editor.focus(); toggle().focus(); });
+  act(() => toggle().blur());
+  dismissFrom();
+  expect(document.activeElement).toBe(document.body);
+});
+
+it('leaves focus outside the bar when the user has since moved away', () => {
+  draw([info]);
+  draw([info, warn]);
+  const button = more()!;
+  const editor = host.appendChild(document.createElement('button'));
+  act(() => { button.focus(); editor.focus(); });
+  draw([info, warn, err]);
+  expect(document.activeElement).toBe(editor);
+  editor.blur();
+  draw([warn, err]);
+  expect(button.isConnected).toBe(false);
+  expect(document.activeElement).toBe(document.body);
+});
+
+it('does not take focus back after a click on the page', () => {
+  draw([info]);
+  draw([info, warn]);
+  const control = more()!;
+  act(() => { control.focus(); control.blur(); });
+  draw([warn]);
+  expect(control.isConnected).toBe(false);
+  expect(document.activeElement).toBe(document.body);
 });
 
 it('visual tiers do not change announcement urgency or paint unrelated Information', () => {
@@ -146,6 +224,8 @@ it('says an announce-only notice without drawing it, beside or without others', 
   expect(bar()?.textContent).not.toContain('Save .ork failed');
   expect(bar()?.classList.contains('expanded')).toBe(false);
   expect(bar()?.querySelector('.notice-count')).toBeNull();
+  expect(toggle().textContent).toBe('⌃');
+  expect(toggle().getAttribute('aria-label')).toBe('Show 1 notice in full');
   expect(polite()?.textContent).toContain('Loaded');
 });
 const buttonByLabel = (re: RegExp): HTMLButtonElement => {
@@ -221,7 +301,7 @@ describe('NoticeBar', () => {
       }
     };
     const mo = new MutationObserver(log);
-    mo.observe(host, { childList: true, subtree: true });
+    mo.observe(host, { childList: true, characterData: true, subtree: true });
     try {
       const steps: Notice[][] = [[info], [], [err], [], [info], [warn, info], []];
       for (const step of steps) {
@@ -237,9 +317,42 @@ describe('NoticeBar', () => {
       // Each problem is spoken once, as it ARRIVES — not again as it goes.
       expect(said.get(a)).toEqual([`Error: ${err.text}`, `Warning: ${warn.text}`]);
       expect(said.get(p)).toEqual(['Notice: Loaded “Goblin.ork”.', 'Notice: Loaded “Goblin.ork”.']);
+
+      draw([info]);
+      draw([info, warn]);
+      log(mo.takeRecords());
+      const politeMessage = p.firstElementChild;
+      const alertMessage = a.firstElementChild;
+      const both = [`Notice: ${info.text}`, `Warning: ${warn.text}`];
+      expect(shown()).toEqual([`Warning: ${warn.text}`]);
+      const transitions = [[more()!, both], [toggle(), []], [toggle(), both]] as const;
+      for (const [button, expected] of transitions) {
+        act(() => button.click());
+        expect(shown()).toEqual(expected);
+        expect(polite()).toBe(p);
+        expect(assertive()).toBe(a);
+        expect(p.firstElementChild).toBe(politeMessage);
+        expect(a.firstElementChild).toBe(alertMessage);
+      }
+      expect(mo.takeRecords().filter(record => p.contains(record.target) || a.contains(record.target))).toEqual([]);
+      expect(said.get(a)).toEqual([`Error: ${err.text}`, `Warning: ${warn.text}`, `Warning: ${warn.text}`]);
+      expect(said.get(p)).toEqual(Array<string>(3).fill('Notice: Loaded “Goblin.ork”.'));
     } finally {
       mo.disconnect();
     }
+  });
+
+  it('announces a warning and a receipt arriving together once each', () => {
+    draw([]);
+    draw([warn, info]);
+    const problem = assertive()!.firstElementChild;
+    const receipt = polite()!.firstElementChild;
+    expect(problem?.textContent).toBe(`Warning: ${warn.text}`);
+    expect(receipt?.textContent).toBe('Notice: Loaded “Goblin.ork”.');
+    draw([{ ...warn }, { ...info }]);
+    expect(assertive()!.firstElementChild).toBe(problem);
+    expect(polite()!.firstElementChild).toBe(receipt);
+    expect([assertive()!.childElementCount, polite()!.childElementCount]).toEqual([1, 1]);
   });
 
   it('shows information collapsed to a single line, announced politely', () => {
@@ -249,6 +362,9 @@ describe('NoticeBar', () => {
     expect(el.textContent).toContain('Loaded “Goblin.ork”.');
     // The second line stays folded away until asked for.
     expect(el.textContent).not.toContain('Second line.');
+    expect(toggle().textContent).toBe('⌃');
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    expect(toggle().getAttribute('aria-label')).toBe('Show 1 notice in full');
     expect(polite()!.textContent).toBe('Notice: Loaded “Goblin.ork”.');
     expect(assertive()!.textContent).toBe('');
     // The visible bar is NOT itself a live region any more: expanding or
@@ -264,6 +380,8 @@ describe('NoticeBar', () => {
     expect(el.className).toContain('notice-warn');
     expect(el.className).toContain('expanded');
     expect(el.textContent).toContain('needed repair');
+    expect(toggle().textContent).toBe('⌄');
+    expect(more()).toBeNull();
     expect(assertive()!.textContent).toBe(`Warning: ${warn.text}`);
     expect(polite()!.textContent).toBe('');
   });
@@ -283,7 +401,7 @@ describe('NoticeBar', () => {
     draw([stale]);
     draw([stale, saved]);
     expect(bar()!.querySelector('.notice-oneline')!.textContent).toBe('Notice: Saved “Goblin.ork”.');
-    expect(host.querySelector('.notice-count')?.textContent).toBe('+1');
+    expect(toggle().textContent).toBe('2 notices — Show');
     expect(polite()!.textContent).toBe('Notice: Saved “Goblin.ork”.');
 
     // The same id with new words is new information: say it, and lead with it.
@@ -396,9 +514,200 @@ describe('NoticeBar', () => {
     expect(bar()!.className).toContain('expanded');
   });
 
-  it('counts the notices it is not showing while collapsed', () => {
-    draw([info, { ...warn, severity: 'info', id: 'd' }]);
-    expect(host.querySelector('.notice-count')?.textContent).toBe('+1');
+  it('counts every notice in the closed Show button, including the lead', () => {
+    draw([info, { ...warn, severity: 'info' }, { ...err, severity: 'info' }]);
+    expect(toggle().textContent).toBe('3 notices — Show');
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    expect(toggle().hasAttribute('aria-label')).toBe(false);
+    expect(bar()!.querySelectorAll('.notice-item')).toHaveLength(1);
+    expect(more()).toBeNull();
+    const hidden = { ...err, id: 'hidden', announceOnly: true };
+    draw([hidden, ...Array.from({ length: 5 }, (_, i) => ({ ...info, id: `receipt-${i}` }))]);
+    expect(toggle().textContent).toBe('5 notices — Show');
+    expect(toggle().hasAttribute('aria-label')).toBe(false);
+    draw([info, hidden]);
+    expect(toggle().textContent).toBe('⌃');
+    expect(toggle().getAttribute('aria-label')).toBe('Show 1 notice in full');
+  });
+
+  it('lets a long lead shrink and ellipsize while keeping the Show label on one line', () => {
+    const styles = document.createElement('style');
+    styles.textContent = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8');
+    document.head.append(styles);
+    try {
+      draw([{ ...info, text: 'A long receipt '.repeat(16) }, { ...warn, severity: 'info' }]);
+      const lead = host.querySelector<HTMLElement>('.notice-oneline')!;
+      expect(getComputedStyle(bar()!).display).toBe('grid');
+      expect(getComputedStyle(bar()!).gridTemplateColumns).toBe('minmax(0, 1fr) auto');
+      expect(Number.parseFloat(getComputedStyle(lead).minWidth)).toBe(0);
+      expect(getComputedStyle(lead).whiteSpace).toBe('nowrap');
+      expect(getComputedStyle(lead).overflow).toBe('hidden');
+      expect(getComputedStyle(lead).textOverflow).toBe('ellipsis');
+      expect(getComputedStyle(toggle()).whiteSpace).toBe('nowrap');
+    } finally {
+      styles.remove();
+    }
+  });
+
+  it('centers the closed toggle beside a framed lead and wraps unbroken text when open', () => {
+    const styles = document.createElement('style');
+    styles.textContent = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8');
+    document.head.append(styles);
+    try {
+      draw([{ ...info, tier: 'caution', text: 'long_file_name_'.repeat(14), onDismiss: () => {} }]);
+      expect(bar()!.querySelector('.message-caution')).not.toBeNull();
+      expect(getComputedStyle(toggle()).alignSelf).toBe('center');
+      // The label already draws the Caution icon.
+      const icon = () => getComputedStyle(bar()!.querySelector('.notice-glyph')!).display;
+      expect(icon()).toBe('none');
+      act(() => toggle().click());
+      expect(icon()).toBe('none');
+      expect(getComputedStyle(toggle()).alignSelf).not.toBe('center');
+      expect(getComputedStyle(bar()!).alignItems).toBe('start');
+      expect(getComputedStyle(host.querySelector('.notice-list .notice-text')!).overflowWrap).toBe('anywhere');
+    } finally {
+      styles.remove();
+    }
+  });
+
+  it('shows a whole arriving batch when all are new, and a receipt that arrives while it is open', () => {
+    draw([info, warn]);
+    expect(shown()).toEqual([`Notice: ${info.text}`, `Warning: ${warn.text}`]);
+    expect(more()).toBeNull();
+    draw([info, warn, { ...info, id: 'routine', text: 'Later receipt.' }]);
+    expect(shown()).toEqual([`Notice: ${info.text}`, `Warning: ${warn.text}`, 'Notice: Later receipt.']);
+    expect(more()).toBeNull();
+  });
+
+  it('shows two problems and a routine notice arriving together above an older receipt', () => {
+    draw([info]);
+    const routine = { ...info, id: 'routine', text: 'New receipt.' };
+    draw([err, info, routine, warn]);
+    expect(shown()).toEqual([`Error: ${err.text}`, `Notice: ${routine.text}`, `Warning: ${warn.text}`]);
+    expect(more()?.textContent).toBe('1 more notice — Show');
+  });
+
+  it('shows only the new problem when an older warning was collapsed', () => {
+    draw([warn]);
+    act(() => toggle().click());
+    expect(shown()).toEqual([]);
+    draw([warn, err]);
+    expect(shown()).toEqual([`Error: ${err.text}`]);
+    expect(more()?.textContent).toBe('1 more notice — Show');
+  });
+
+  it('shows the problem arriving in the same update as dismissal of the last new notice', () => {
+    draw([info]);
+    draw([info, { ...warn, onDismiss: () => root.render(<NoticeBar notices={[info, err]} />) }]);
+    act(() => buttonByLabel(/^dismiss:/i).click());
+    expect(shown()).toEqual([`Error: ${err.text}`]);
+    expect(more()?.textContent).toBe('1 more notice — Show');
+  });
+
+  it('adds receipts and problems to the open notices, and closes when the last of them goes', () => {
+    const older = { id: 'older', severity: 'info', text: 'Older receipt.' } satisfies Notice;
+    const routine = { id: 'routine', severity: 'info', text: 'Routine receipt.' } satisfies Notice;
+    draw([info, older]);
+    draw([info, older, warn]);
+    expect(shown()).toEqual([`Warning: ${warn.text}`]);
+    expect(more()?.textContent).toBe('2 more notices — Show');
+    draw([info, older, warn, routine]);
+    expect(shown()).toEqual([`Warning: ${warn.text}`, `Notice: ${routine.text}`]);
+    expect(more()?.textContent).toBe('2 more notices — Show');
+    draw([info, older, warn, routine, err]);
+    expect(shown()).toEqual([`Warning: ${warn.text}`, `Notice: ${routine.text}`, `Error: ${err.text}`]);
+    expect(more()?.textContent).toBe('2 more notices — Show');
+    draw([info, older, routine, err]);
+    expect(shown()).toEqual([`Notice: ${routine.text}`, `Error: ${err.text}`]);
+    expect(more()?.textContent).toBe('2 more notices — Show');
+    draw([info, older, routine]);
+    expect(shown()).toEqual([`Notice: ${routine.text}`]);
+    draw([info, older]);
+    expect(shown()).toEqual([]);
+    expect(toggle().textContent).toBe('2 notices — Show');
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it.each(['file-note', 'receipt'])('shows a receipt (%s) that replaces the only problem in view', id => {
+    const older = { ...err, id: 'older' };
+    draw([older]);
+    act(() => toggle().click());
+    draw([older, { ...warn, id: 'file-note' }]);
+    expect(shown()).toEqual([`Warning: ${warn.text}`]);
+    draw([older, { id, severity: 'info', text: 'Saved.' }]);
+    expect(shown()).toEqual(['Notice: Saved.']);
+    expect(more()?.textContent).toBe('1 more notice — Show');
+    draw([older]);
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('keeps showing all notices after Show, including routine arrivals and new problems', () => {
+    draw([info]);
+    act(() => toggle().click());
+    const routine = { ...warn, severity: 'info' } satisfies Notice;
+    draw([info, routine]);
+    expect(shown()).toEqual([`Notice: ${info.text}`, `Notice: ${routine.text}`]);
+    draw([info, routine, err]);
+    expect(shown()).toEqual([`Notice: ${info.text}`, `Notice: ${routine.text}`, `Error: ${err.text}`]);
+    const later = { ...info, id: 'later', text: 'Later receipt.' };
+    draw([info, routine, err, later]);
+    expect(shown()).toEqual([`Notice: ${info.text}`, `Notice: ${routine.text}`, `Error: ${err.text}`, `Notice: ${later.text}`]);
+    expect(more()).toBeNull();
+  });
+
+  it('starts closed when routine notices arrive after an emptied All view', () => {
+    draw([info]);
+    act(() => toggle().click());
+    expect(shown()).toEqual([`Notice: ${info.text}`]);
+    draw([{ ...warn, announceOnly: true }]);
+    expect(bar()).toBeNull();
+    draw([{ ...info, id: 'later', text: 'Later receipt.' }]);
+    expect(shown()).toEqual([]);
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('uses the previous view for two toggle clicks in the same update', () => {
+    draw([info]);
+    const button = toggle();
+    act(() => { button.click(); button.click(); });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('keeps toggle focus through Show, More, collapse, and dismissal of the last new notice', () => {
+    const older = { id: 'older', severity: 'info', text: 'Older receipt.' } satisfies Notice;
+    const activate = (button: HTMLButtonElement) => {
+      act(() => button.focus());
+      expect(document.activeElement).toBe(button);
+      act(() => button.click());
+    };
+    draw([info, older]);
+    const control = toggle();
+    activate(control);
+    expect(document.activeElement).toBe(control);
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    activate(control);
+    expect(document.activeElement).toBe(control);
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+
+    draw([info, older, warn]);
+    activate(more()!);
+    expect(document.activeElement).toBe(control);
+    expect(shown()).toEqual([`Notice: ${info.text}`, `Notice: ${older.text}`, `Warning: ${warn.text}`]);
+    expect(more()).toBeNull();
+    activate(control);
+    expect(document.activeElement).toBe(control);
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+
+    draw([info, older, warn, { ...err, onDismiss: () => root.render(<NoticeBar notices={[info, older, warn]} />) }]);
+    expect(shown()).toEqual([`Error: ${err.text}`]);
+    expect(more()?.textContent).toBe('3 more notices — Show');
+    const dismiss = buttonByLabel(/^dismiss:/i);
+    expect(dismiss.textContent).toBe('×');
+    activate(dismiss);
+    expect(document.activeElement).toBe(control);
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    expect(toggle().textContent).toBe('3 notices — Show');
+    expect(bar()!.querySelector('.notice-oneline')!.textContent).toBe(`Warning: ${warn.text}`);
   });
 
   it('dismisses only the notice that offers it', () => {

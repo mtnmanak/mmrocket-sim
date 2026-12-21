@@ -172,7 +172,7 @@ describe('designNotices', () => {
         [{ time: 0, thrust: 0 }, { time: 1, thrust: 20 }, { time: 2, thrust: 0 }])!;
       expect(note).toMatch(/^The thrust curve flown for J460T integrates to 20 N·s, \+100\.0 %/);
       const n = one({ assigned: [['mount', mm(spec('J460T', 54, { curveRepairs: [note] }))]] });
-      expect(n).toMatchObject({ id: 'curve-impulse:mount', severity: 'warn', text: note });
+      expect(n).toMatchObject({ id: `curve-impulse:${JSON.stringify(['mount', note])}`, severity: 'warn', text: note });
       expect(n.text).not.toContain('needed repair');
       expect(n.text).not.toContain('fault in the motor file');
     });
@@ -186,8 +186,29 @@ describe('designNotices', () => {
       expect(out.map((n) => [n.id, n.text])).toEqual([
         ['curve-repair:mount', 'J460T: its published thrust curve needed repair before it could be flown'
           + ' (put samples back into time order). This is a fault in the motor file, not in your design.'],
-        ['curve-impulse:mount', note],
+        [`curve-impulse:${JSON.stringify(['mount', note])}`, note],
       ]);
+    });
+
+    it('deduplicates repeated impulse text and gives distinct notes stable ids', () => {
+      const note = (thrust: number) => impulseNote({ designation: 'J460T', totImpulseNs: 10 },
+        [{ time: 0, thrust: 0 }, { time: 1, thrust }, { time: 2, thrust: 0 }])!;
+      const first = note(20);
+      const second = note(30);
+      const third = note(40);
+      const restored = (curveRepairs: string[]) => designNotices(quiet({
+        assigned: [['mount', mm(spec('J460T', 54, { curveRepairs }))]],
+      }), dismissers());
+
+      const notices = restored([first, second, first, third, second]);
+      expect(notices.map(n => n.text)).toEqual([first, second, third]);
+      expect(new Set(notices.map(n => n.id)).size).toBe(3);
+      expect(restored([first, third])).toEqual([notices[0], notices[2]]);
+      // A note that stays keeps its id when the one before it goes, so it is not announced again.
+      expect(restored([third, second])).toEqual([notices[2], notices[1]]);
+      const both = designNotices(quiet({ assigned: ['mount', 'booster'].map(id =>
+        [id, mm(spec('J460T', 54, { curveRepairs: [first, second] }))] as [string, MountMotor]) }), dismissers());
+      expect(new Set(both.map(n => n.id)).size).toBe(4);
     });
 
     /**

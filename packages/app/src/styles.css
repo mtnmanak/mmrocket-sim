@@ -2858,11 +2858,12 @@ html {
     justify-content: center;
     gap: 2px;
     margin: 0;
-    padding: 8px 2px 6px;
-    font-size: 11px;
+    padding: 8px 0 6px;
+    /* "Configuration" must fit a quarter of a 320 px screen without breaking, in the fallback font too. */
+    font-size: clamp(9.4px, 2.95vw, 11px);
     overflow-wrap: anywhere;
     min-width: 0;
-    letter-spacing: 0.02em;
+    letter-spacing: 0;
     border-bottom: none;
     border-top: 2px solid transparent;
     border-radius: 0;
@@ -5174,8 +5175,9 @@ select.unit-chip:hover {
      (61/62), so raising the bar cannot leave a dead strip where a click
      fails to close the menu. */
   z-index: 60;
-  display: flex;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
   gap: 8px;
   padding: 6px clamp(12px, 2vw, 40px);
   font-size: 12px;
@@ -5217,11 +5219,10 @@ select.unit-chip:hover {
    this it scrolls inside itself. */
 .notice-bar.expanded { max-height: 40vh; overflow-y: auto; }
 
-.notice-list { flex: 1; margin: 0; padding: 0; list-style: none; }
+.notice-list { margin: 0; padding: 0; list-style: none; }
 .notice-list .notice-item + .notice-item { margin-top: 6px; }
 
 .notice-item {
-  flex: 1;
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -5241,24 +5242,16 @@ select.unit-chip:hover {
   font-weight: 700;
   color: var(--text-muted);
 }
-.notice-text { min-width: 0; }
+.notice-text { min-width: 0; overflow-wrap: anywhere; }
 /* Collapsed: exactly one line, whatever the note's length. */
 .notice-oneline {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.notice-count {
-  flex: none;
-  padding: 0 6px;
-  border-radius: 8px;
-  background: var(--surface-2);
-  border: 1px solid var(--note-border);
-  color: var(--text-muted);
-  font-size: 11px;
-}
 .notice-dismiss,
-.notice-toggle {
+.notice-toggle,
+.notice-more {
   flex: none;
   border: none;
   background: none;
@@ -5268,8 +5261,15 @@ select.unit-chip:hover {
   cursor: pointer;
   color: var(--text-muted);
 }
+.notice-count {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.notice-bar:not(.expanded) > .notice-toggle { align-self: center; }
+.notice-more { grid-column: 1 / -1; justify-self: start; }
 .notice-dismiss:hover,
-.notice-toggle:hover { color: var(--text-primary); }
+.notice-toggle:hover,
+.notice-more:hover { color: var(--text-primary); }
 
 /* The reserve used to live here as `body.has-notice .mmr-band-footer
    { padding-bottom: 40px }`. Two problems: 40px is only ever right for a
@@ -5695,7 +5695,6 @@ select.unit-chip:hover {
    absolutely placed × sat over the end of the first line. */
 .message-tier.message-tier.file-note { padding-right: 28px; }
 .message-tier.message-tier.file-note:has(> .file-note-dismiss) { padding-right: 28px; }
-.message-tier.message-tier .notice-count { background: transparent; border-color: currentColor; }
 .message-tier.message-tier .file-note { background: transparent; color: inherit; border: 0; padding: 0; }
 /* A tint inside a tier (NozzleField's cleared / could-not-load notes sit in
    its Caution block) goes clear and takes the block's ink, as a .file-note
@@ -5718,9 +5717,11 @@ select.unit-chip:hover {
 .message-tier.message-tier :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .simdet-comments.stability-bad, .comp-stats.stability-bad { color: var(--status-serious); }
 .simdet-comments.stability-warn, .comp-stats.stability-warn { color: var(--status-warn); }
-.notice-count { color: var(--text-secondary); }
 .gust-estimate-muted { color: var(--text-secondary); }
 .notice-item.message-tier { margin: 2px 0; }
+/* The tier label beside it already shows this icon. */
+.notice-item.message-caution > .notice-look-warn,
+.notice-item.message-danger > .notice-look-error { display: none; }
 /* (0,3,0) and later than `.notice-item.notice-error .notice-glyph`, which the
    earlier (0,2,0) `.notice-bar .message-tier :where(…)` lost to. The GLYPH
    is not in it any more (mmr-brand 1.1.0): on the light and dark tiers,
@@ -5729,7 +5730,7 @@ select.unit-chip:hover {
    tier). Only Daylight's SOLID boxes, where a Danger glyph drew
    --status-serious on the red fill at 1.19:1, take the fill's ink for it
    (restated in its block). */
-.notice-item.message-tier :is(.notice-count, .notice-dismiss) { color: inherit; }
+.notice-item.message-tier .notice-dismiss { color: inherit; }
 @media (forced-colors: active) {
   .message-tier.message-tier.message-tier {
     forced-color-adjust: auto;

@@ -644,6 +644,9 @@ it('C-H3 / S2-4 does not log completion or clear the older-build notice for a su
   await act(async () => { release(); await gate; await new Promise(resolve => setTimeout(resolve, 20)); });
   await waitFor(() => resolvedSlow);
   expect(completeCount()).toBe(before);
+  // The error shows itself; the older notice waits behind the count.
+  expect(host.querySelector('.notice-more')?.textContent).toBe('1 more notice — Show');
+  await act(async () => host.querySelector<HTMLButtonElement>('.notice-more')!.click());
   expect(host.textContent).toContain(staleText);
   flush();
   expect(stored().tree.name).toBe('Before open');

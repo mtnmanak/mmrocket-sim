@@ -121,6 +121,9 @@ const groupSummary = (n: Notice): string | null => {
  * never hear the second.
  */
 const noticeKey = (n: Notice): string => `${n.id}\u0000${n.severity}\u0000${n.text}`;
+const noticeCount = (count: number): string => `${count} notice${count === 1 ? '' : 's'}`;
+
+type NoticeView = 'closed' | 'all' | ReadonlySet<string>;
 
 /**
  * What the announcer says for one notice: routine information as the one line
@@ -139,14 +142,13 @@ const spoken = (n: Notice): string => {
   return `${LABEL[n.severity]}: ${n.severity === 'info' && !n.expand ? firstLine(n.text) : n.text}`;
 };
 
+/** A group of one Caution or Danger line, whose label already draws the group's icon. */
+const iconInOnlyLine = (n: Notice) => !!n.group && !n.group.heading && n.group.lines.length === 1
+  && tierOf(n) !== 'information' && TIER_LOOK[tierOf(n)] === lookOf(n);
+
 export function NoticeBar({ notices: all }: { notices: Notice[] }) {
-  const [expanded, setExpanded] = useState(false);
   /** What the bar draws; the announcers below still speak for every notice. */
   const notices = useMemo(() => all.filter((n) => !n.announceOnly), [all]);
-  // Track what the user has already been shown — every id, severity and text on the
-  // bar — so a warning opens it the first time it appears and does NOT re-open
-  // it every render, nor fight the user if they collapse it again.
-  const announced = useRef<ReadonlySet<string>>(new Set());
 
   // The bar's tint follows what its notices look like, filled tiers included.
   const worst = notices.reduce<NoticeSeverity>(
@@ -157,20 +159,40 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
   /**
    * When each notice on the bar first appeared, as a batch number: notices
    * that arrive together share one, so on the first render the App's own
-   * order still decides. Derived during render (React's "adjust state when a
-   * prop changes" pattern), not in an effect, so the newest notice leads in
-   * the SAME frame it appears rather than one frame after an older one.
+   * order still decides. Update the view in the same render so a dismissal
+   * can restore focus to the toggle in its final state.
    */
-  const [age, setAge] = useState<{ textKey: string; batch: ReadonlyMap<string, number>; next: number }>(
-    { textKey: '', batch: new Map(), next: 0 });
+  const [age, setAge] = useState<{
+    textKey: string;
+    batch: ReadonlyMap<string, number>;
+    next: number;
+    view: NoticeView;
+  }>({ textKey: '', batch: new Map(), next: 0, view: 'closed' });
+  const { view } = age;
   if (age.textKey !== textKey) {
     const batch = new Map<string, number>();
     for (const n of notices) {
       const k = noticeKey(n);
       batch.set(k, age.batch.get(k) ?? age.next);
     }
-    setAge({ textKey, batch, next: age.next + 1 });
+    let nextView = view;
+    if (notices.length === 0) {
+      nextView = 'closed';
+    } else if (view !== 'all') {
+      // What is in view stays until it goes or the user closes the bar, and whatever
+      // arrives while it is open joins it, even in the update that takes the last one
+      // away: a receipt ("Saved") must not hide behind the count.
+      const arriving = notices.filter(n => !age.batch.has(noticeKey(n)));
+      const inView = view === 'closed' ? [] : notices.filter(n => view.has(noticeKey(n)));
+      const visible = view !== 'closed' || arriving.some(n => n.severity !== 'info' || n.expand)
+        ? [...inView, ...arriving] : [];
+      nextView = visible.length ? new Set(visible.map(noticeKey)) : 'closed';
+    }
+    setAge({ textKey, batch, next: age.next + 1, view: nextView });
   }
+  const expanded = view !== 'closed';
+  const shown = view === 'all' ? notices : view === 'closed' ? [] : notices.filter(n => view.has(noticeKey(n)));
+  const more = expanded ? notices.length - shown.length : 0;
 
   /**
    * The announcers' text: every notice not on the bar last time, routine ones
@@ -200,20 +222,6 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
   }, [spokenKey, all]);
 
   useEffect(() => {
-    const seen = announced.current;
-    announced.current = new Set(notices.map(noticeKey));
-    // Problems and flagged information open on arrival (FC-2). Only a notice
-    // NOT already on the bar counts (audit 2026-09-22): testing "is any
-    // problem present" re-opened a bar the user had collapsed over a warning
-    // every time a routine notice ("Share link copied") came or went beside it.
-    // Changed text or severity under the same id is new information; the flag
-    // is not part of the identity, so a later user collapse still wins.
-    if (notices.some((n) => (n.severity !== 'info' || n.expand) && !seen.has(noticeKey(n)))) {
-      setExpanded(true);
-    }
-  }, [textKey, notices]);
-
-  useEffect(() => {
     document.body.classList.toggle('has-notice', notices.length > 0);
     return () => document.body.classList.remove('has-notice');
   }, [notices.length]);
@@ -225,17 +233,20 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
   // than assumed, and re-measured on every resize — a long notice reflows to
   // two lines when the window narrows.
   const barRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const outsideFocus = useRef<HTMLElement | null>(null);
-  const dismissedControl = useRef<HTMLButtonElement | null>(null);
+  const focusedControl = useRef<Element | null>(null);
   useLayoutEffect(() => {
-    const removed = dismissedControl.current;
-    dismissedControl.current = null;
+    const removed = focusedControl.current;
+    const target = toggleRef.current ?? outsideFocus.current;
+    // The way back ends with the bar: reused by a later bar, it would scroll
+    // the page to a control the user left long ago.
+    if (!toggleRef.current) outsideFocus.current = null;
+    if (!removed || removed.isConnected) return;
+    focusedControl.current = null;
     // Respect a destination chosen by the notice's owner (for example a field
     // editor); otherwise return to the strip toggle or where focus entered it.
-    if (removed && !removed.isConnected && (document.activeElement === document.body || document.activeElement === removed)) {
-      const target = barRef.current?.querySelector<HTMLButtonElement>('.notice-toggle') ?? outsideFocus.current;
-      if (target?.isConnected) target.focus();
-    }
+    if ((document.activeElement === document.body || document.activeElement === removed) && target?.isConnected) target.focus();
   });
   useEffect(() => {
     const el = barRef.current;
@@ -254,7 +265,7 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
     const ro = new ResizeObserver(publish);
     ro.observe(el);
     return () => { ro.disconnect(); clear(); };
-  }, [key, expanded, notices.length]);
+  }, [key, expanded, more, notices.length]);
 
   // Show the most serious one when collapsed — an error must never hide behind
   // "Loaded Rocket.ork" — and among equals the NEWEST (audit 2026-09-22): the
@@ -268,7 +279,7 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
   const lead = [...notices].sort((a, b) =>
     RANK[b.severity] - RANK[a.severity] || tierRank(tierOf(b)) - tierRank(tierOf(a)) || newest(b) - newest(a))[0];
   const leadSummary = lead ? groupSummary(lead) : null;
-  const others = notices.length - 1;
+  const showCount = !expanded && notices.length > 1;
 
   // ONE shape with and without a bar: [bar-or-nothing, polite, alert]. The
   // empty case used to return the announcers' fragment on its own and the busy
@@ -285,8 +296,16 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
         <div
           ref={barRef}
           onFocusCapture={e => {
+            if (!e.currentTarget.contains(e.target)) return;
+            focusedControl.current = e.target;
             if (e.relatedTarget instanceof HTMLElement && e.relatedTarget !== document.body
               && !e.currentTarget.contains(e.relatedTarget)) outsideFocus.current = e.relatedTarget;
+          }}
+          onBlurCapture={e => {
+            // A window blur can leave the same control focused in the document.
+            if (e.relatedTarget || document.activeElement !== e.target) focusedControl.current = null;
+            // A click on the page itself leaves nothing to go back to.
+            if (!e.relatedTarget && document.activeElement !== e.target) outsideFocus.current = null;
           }}
           className={`notice-bar notice-${worst}${expanded ? ' expanded' : ''}`}
           role="region"
@@ -294,9 +313,9 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
         >
           {expanded ? (
             <ul className="notice-list">
-              {notices.map((n) => (
+              {shown.map((n) => (
                 <li key={n.id} className={`notice-item notice-${n.severity} ${n.group ? 'notice-group' : noteClass(tierOf(n))}`}>
-                  <span className={`notice-glyph notice-look-${lookOf(n)}`} aria-hidden="true">{GLYPH[lookOf(n)]}</span>
+                  {!iconInOnlyLine(n) && <span className={`notice-glyph notice-look-${lookOf(n)}`} aria-hidden="true">{GLYPH[lookOf(n)]}</span>}
                   {n.group ? (
                     // Each line its own tier, so a routine translation does not
                     // inherit an amber slab from the one line that earned it.
@@ -322,7 +341,7 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
                   {n.onDismiss && (
                     <button
                       className="notice-dismiss"
-                      onClick={e => { dismissedControl.current = e.currentTarget; n.onDismiss?.(); }}
+                      onClick={n.onDismiss}
                       aria-label={`Dismiss: ${firstLine(n.text)}`}
                     >×</button>
                   )}
@@ -336,15 +355,22 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
                 <span className="sr-only">{`${LABEL[lead.severity]}: `}</span>
                 <NoteLabel tier={tierOf(lead)} />{leadSummary ?? firstLine(lead.text)}
               </span>
-              {others > 0 && <span className="notice-count">{`+${others}`}</span>}
             </div>
           )}
           <button
-            className="notice-toggle"
-            onClick={() => setExpanded((v) => !v)}
+            ref={toggleRef}
+            className={showCount ? 'notice-toggle notice-count' : 'notice-toggle'}
+            onClick={() => setAge(previous => ({ ...previous, view: previous.view === 'closed' ? 'all' : 'closed' }))}
             aria-expanded={expanded}
-            aria-label={expanded ? 'Collapse notices' : `Show ${notices.length} notice${notices.length === 1 ? '' : 's'} in full`}
-          >{expanded ? '⌄' : '⌃'}</button>
+            aria-label={expanded ? 'Collapse notices' : showCount ? undefined : 'Show 1 notice in full'}
+          >{expanded ? '⌄' : showCount ? `${noticeCount(notices.length)} — Show` : '⌃'}</button>
+          {more > 0 && (
+            <button
+              type="button"
+              className="notice-more notice-count"
+              onClick={() => setAge(previous => ({ ...previous, view: 'all' }))}
+            >{`${more} more notice${more === 1 ? '' : 's'} — Show`}</button>
+          )}
         </div>
       )}
       <div className="notice-announce sr-only" role="status" aria-live="polite">

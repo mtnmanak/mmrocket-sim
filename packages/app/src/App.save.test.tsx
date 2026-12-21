@@ -4777,9 +4777,12 @@ describe('lane C2 save and share fidelity', () => {
     await act(async () => { host.querySelector<HTMLButtonElement>('.notice-toggle')!.click(); });
     await act(async () => { launch.click(); });
     expect.soft(host.querySelector('.notice-toggle')!.getAttribute('aria-expanded')).toBe('true');
-    if (host.querySelector('.notice-toggle')!.getAttribute('aria-expanded') === 'false') {
-      await act(async () => { host.querySelector<HTMLButtonElement>('.notice-toggle')!.click(); });
-    }
+    // The refusal shows itself; the import warning, collapsed before, waits behind the count.
+    const opened = [...host.querySelectorAll('.notice-list > .notice-item')].map(item => item.textContent);
+    expect.soft(opened).toHaveLength(1);
+    expect.soft(opened[0]).toContain(displayedRefusal);
+    expect(host.querySelector('.notice-more')?.textContent).toBe('1 more notice — Show');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.notice-more')!.click(); });
     expect.soft([...host.querySelectorAll('.notice-item')].some(item => item.textContent === importText)).toBe(true);
     const refusalItem = [...host.querySelectorAll('.notice-item')].find(item =>
       item.textContent?.includes(displayedRefusal) && !item.textContent.includes('unknown-model'))!;

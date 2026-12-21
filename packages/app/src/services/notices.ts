@@ -93,9 +93,8 @@ export interface NoticeDismissers {
 }
 
 /**
- * What the published thrust curves of the motors loaded needed, one entry per
- * motor per kind, keyed by mount so loading another motor does not make them
- * new to the bar.
+ * What the published thrust curves of the motors loaded needed, keyed by
+ * mount so loading another motor does not make them new to the bar.
  *
  * REPAIRS: thrustcurve.org carries manufacturer files with coincident time
  * points; the app mends them rather than refuse the motor, and says so here
@@ -133,8 +132,9 @@ export function curveNotes(assigned: NoticeInput['assigned']): { id: string; tex
           + 'motor file, not in your design.',
       });
     }
-    for (const note of entries.filter(isImpulseNote)) {
-      out.push({ id: `curve-impulse:${mountId}`, text: note });
+    // The words are part of the id: a note that stays while another goes is not new.
+    for (const note of new Set(entries.filter(isImpulseNote))) {
+      out.push({ id: `curve-impulse:${JSON.stringify([mountId, note])}`, text: note });
     }
   }
   return out;

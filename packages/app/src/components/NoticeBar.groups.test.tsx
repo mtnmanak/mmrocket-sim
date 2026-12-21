@@ -54,6 +54,46 @@ it('N046 shows producer codes beside import lines without changing their text or
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('missing parts');
 });
 
+it('returns focus to the toggle when a focused WarningCode expires', () => {
+  const receipt: Notice = { id: 'receipt', severity: 'info', text: 'Share link copied.' };
+  draw([receipt]);
+  draw([receipt, open([{ kind: 'I03.left-out', tier: 'caution', text: 'Left out the named part.' }], 'warn')]);
+  const code = host.querySelector<HTMLButtonElement>('button[aria-label="Explain note I03.left-out"]')!;
+  act(() => code.focus());
+  expect(document.activeElement).toBe(code);
+  draw([receipt]);
+  expect(code.isConnected).toBe(false);
+  expect(document.activeElement).toBe(toggle());
+});
+
+it('leaves focus alone when the WarningCode dialog was outside the bar', () => {
+  const receipt: Notice = { id: 'receipt', severity: 'info', text: 'Share link copied.' };
+  draw([receipt]);
+  draw([receipt, open([{ kind: 'I03.left-out', tier: 'caution', text: 'Left out the named part.' }], 'warn')]);
+  const code = host.querySelector<HTMLButtonElement>('button[aria-label="Explain note I03.left-out"]')!;
+  act(() => { code.focus(); code.click(); });
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  expect(bar().contains(dialog)).toBe(false);
+  draw([receipt]);
+  expect(dialog.isConnected).toBe(false);
+  expect(document.activeElement).toBe(document.body);
+});
+
+it('draws one icon for a single Caution line, and the group icon beside several', () => {
+  const caution = line('caution', 'A fin outline was replaced.');
+  const glyphs = () => bar().querySelectorAll('.notice-list > li > .notice-glyph').length;
+  const plain = (lines: ImportNote[], severity: Notice['severity']): Notice =>
+    ({ ...open(lines, severity), group: { lines } });
+  draw([plain([caution], 'warn')]);
+  expect(glyphs()).toBe(0);
+  expect(bar().querySelector('.notice-line')!.textContent).toContain('Caution:');
+  draw([plain([caution, line('information', 'Opened “A”.')], 'warn')]);
+  expect(glyphs()).toBe(1);
+  draw([plain([caution], 'error')]);
+  expect(glyphs()).toBe(1);
+});
+
 describe('the collapsed file-open group', () => {
   it('takes the highest line’s tier and leads with that line and "N changes", not "Loaded …"', () => {
     draw([open([line('information', 'Translated a pod.'), line('caution', 'A fin outline was replaced.'),
@@ -141,14 +181,29 @@ describe('announcing the group', () => {
     expect(bar().classList.contains('expanded')).toBe(true);
   });
 
-  it('keeps the expand-on-arrival flag for an Information group and a later collapse wins', () => {
+  it('keeps a flagged Information group collapsed until its text changes', () => {
     const note = { ...open([line('caution', 'Recovery: overrides.')]), expand: true };
-    draw([note]);
+    const copied = { id: 'copied', severity: 'info', text: 'Share link copied.' } satisfies Notice;
+    draw([copied]);
+    draw([copied, note]);
     expect(bar().classList.contains('expanded')).toBe(true);
+    expect(bar().querySelectorAll('.notice-list > .notice-item')).toHaveLength(1);
+    expect(bar().querySelector('.notice-group-heading')?.textContent).toBe('Loaded “Goblin.ork”.');
+    expect(bar().querySelector('.notice-more')?.textContent).toBe('1 more notice — Show');
     expect(polite().textContent).toBe('Notice: Loaded “Goblin.ork”. Caution: Recovery: overrides. — 1 change.');
     act(() => { toggle().click(); });
-    draw([{ ...note }]);
+    draw([copied, { ...note }]);
     expect(bar().classList.contains('expanded')).toBe(false);
+    expect(toggle().textContent).toBe('2 notices — Show');
+    const receipt: Notice = { id: 'saved', severity: 'info', text: 'Saved a design.' };
+    draw([copied, note, receipt]);
+    expect(bar().classList.contains('expanded')).toBe(false);
+    draw([copied, { ...open([line('caution', 'Recovery: updated overrides.')]), expand: true }, receipt]);
+    expect(bar().classList.contains('expanded')).toBe(true);
+    expect(bar().querySelectorAll('.notice-list > .notice-item')).toHaveLength(1);
+    expect(bar().querySelector('.notice-line')?.textContent).toContain('Recovery: updated overrides.');
+    expect(bar().querySelector('.notice-more')?.textContent).toBe('2 more notices — Show');
+    expect(polite().textContent).toBe('Notice: Loaded “Goblin.ork”. Caution: Recovery: updated overrides. — 1 change.');
   });
 
   it('a Caution group leads a quiet notice of the same severity on the collapsed bar', () => {
