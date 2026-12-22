@@ -170,7 +170,7 @@ function DeploymentRoleNote({ deployments, safety }: { deployments: readonly Dep
     {deployments.map(d => `${d.device}: ${openingPolicy(deploymentRole(d), effectiveSafetyLimits(safety)).expectation}`).join(' ')}{' '}
     {custom ? 'Your preferred opening speed' : 'Preferred opening speed'} {preferredIsBound ? `limit is ${preferred.replaceAll('<', 'under ')}` : `≤${preferred}`};{' '}
     Caution above {preferredLimit} through {upperLimit}, Danger above {upperLimit}.{upperIsBound && ` The caution ceiling is ${upper.replaceAll('<', 'under ')}.`}{' '}
-    {custom ? 'These are your advice limits, not recovery hardware ratings.' : <>These are the app owner&rsquo;s advice limits, not recovery hardware ratings.</>}{' '}
+    {custom ? 'These are your advice limits, not recovery hardware ratings.' : <>These are the app&rsquo;s advice limits, not recovery hardware ratings.</>}{' '}
     A simulator opening-speed flag, when recorded, remains separate and visible above with its measured speed.
   </p>;
 }

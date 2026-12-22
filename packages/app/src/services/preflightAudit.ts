@@ -7,7 +7,7 @@ import { LINE_DENSITY_RANGE, SURFACE_DENSITY_RANGE } from '../data/materialDensi
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import { numOpt } from '../tree/nodeNum.js';
 import { DISPLAY_NAME } from '../tree/schema.js';
-import { engineTree, findParent, nameOr, suppressingAncestor } from '../tree/treeModel.js';
+import { ancestorsOf, engineTree, findParent, nameOr, suppressingAncestor } from '../tree/treeModel.js';
 import { elasticCordNote } from './elasticCordNote.js';
 import { materialCaption } from './designMaterials.js';
 import { pluggedSeparationStages } from './flightAdvisories.js';
@@ -188,12 +188,16 @@ export function preflightAudit(
       }
     }
     const fields = densityFields(node);
-    const assembly = node.id ? suppressingAncestor(tree, node.id, 'overrideSubcomponentsMass', 'overrideMass') : null;
-    const covered = assembly !== null || (mass !== undefined && !IGNORED_MASS_OVERRIDES.has(node.type));
-    // Dec21:BX-21. A covered part keeps its computed balance point (MassCalculation): a filleted fin set's comes from
-    // its fin and fillet weights, a stage's from the parts inside it. A balance point the user set replaces either.
-    const movesBalance = assembly ? CONTAINERS.has(assembly.type) && numOpt(assembly, 'overrideCGX') === undefined
-      : fields.includes(FILLET) && numOpt(node, 'overrideCGX') === undefined;
+    const above = node.id ? ancestorsOf(tree, node.id) : [];
+    const covers = above.filter(a => a['overrideSubcomponentsMass'] === true && numOpt(a, 'overrideMass') !== undefined);
+    const ownMass = mass !== undefined && !IGNORED_MASS_OVERRIDES.has(node.type);
+    const covered = ownMass || covers.length > 0;
+    // Dec21:BX-21 (MassCalculation). Under a set weight the balance point still comes from computed weights: a filleted
+    // fin set's from its fin and fillets, a stage's from the parts inside it. A body part that covers its contents keeps
+    // its own balance point, and one the user set replaces either.
+    const balanceSet = covers.some(a => !CONTAINERS.has(a.type) || numOpt(a, 'overrideCGX') !== undefined)
+      || above.some(a => a['overrideSubcomponentsCG'] === true && numOpt(a, 'overrideCGX') !== undefined);
+    const movesBalance = !balanceSet && (!ownMass || (fields.includes(FILLET) && numOpt(node, 'overrideCGX') === undefined));
     const coveredNote = 'A mass override covers this part, so this density changes the weight only if the override is cleared.'
       + (movesBalance ? ' It can still move the balance point.' : '');
     for (const field of fields) {

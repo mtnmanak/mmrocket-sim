@@ -441,6 +441,14 @@ it('Dec21:BX-21 says when a covered density still moves the balance point', () =
   const whole = { overrideMass: 1, overrideSubcomponentsMass: true };
   expect(reasons(canopy, whole)).toContain(balance);
   expect(reasons(canopy, { ...whole, overrideCGX: 0.3, overrideSubcomponentsCG: true })).toMatch(/covers this part(?!.*still move)/);
+  // Its own weight as well, or a weight further out with a balance point, settles it.
+  expect(reasons({ ...canopy, overrideMass: 0.1 }, whole)).toMatch(/covers this part(?!.*still move)/);
+  expect(reasons(fins, whole)).toContain(balance);
+  const pods = { type: 'podset', ...whole, children: [{ type: 'bodytube', id: 'pod', name: 'Pod', length: 0.1, outerRadius: 0.01,
+    thickness: 0.001, materialName: 'Cardboard', density: 100_000 }] };
+  expect(reasons(pods)).toContain(balance);
+  expect(reasons(pods, { overrideCGX: 0.3, overrideSubcomponentsCG: true })).toMatch(/covers this part(?!.*still move)/);
+  expect(reasons(pods, { ...whole, overrideCGX: 0.3 })).toMatch(/covers this part(?!.*still move)/);
   const cord = { type: 'shockcord', lineMaterialName: 'Elastic cord (flat 25 mm, 1 in)', lineDensity: 0.0016 };
   expect(reasons(cord)).toMatch(/suspect low density(?!.*covers this part)/);
   expect(reasons({ ...cord, overrideMass: 0.1 })).toMatch(/suspect low density.*covers this part/);

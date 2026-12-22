@@ -2072,6 +2072,9 @@ it('uses the report opening threshold in mph role guidance', () => {
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { velocity: 'mph' } }));
   render(<SimRunDetails run={run()} />);
   expect(host.textContent).toContain('Preferred opening speed ≤47.74 mph (21.3 m/s) (defined as 70 ft/s)');
+  // Dec21:BX-27: the default limits are the app's, on every line about them.
+  expect(host.textContent).toContain('These are the app’s advice limits, not recovery hardware ratings.');
+  expect(host.textContent).not.toContain('owner');
 });
 
 describe('SimHistory — stored runs with no motor or no landing (cloud session 20)', () => {
@@ -2445,7 +2448,7 @@ it('preserves default reports, exports and sizing with the Dec21:BX-27 wording',
 
 const BASE_DEFAULT_DIGESTS = {
   csvCommentsAndLabels: '8fc414b6a55f4a12088ed3254dee13eeccdd9b061b92be4c4b24a0ed7dec1adc',
-  deploymentNote: '510285686e4307c69ac5b96fe29865bc253c1732de155089a645a59442f2e243',
+  deploymentNote: 'e2c5a3ebad7f28e54c122ed4c0a1580f17452b85c2d40f6ee694cab0fbede0ca',
   table: '824ece0aebfc52275c9e4c8ec95a381b12b878c7a6a3b8ab84019a5633f95e90',
   printHtml: '5fcde07e9ed988d9d9eab4977e270082812722526e26de857834aad3743d02b3',
   sizing: '90031109c06dddef69cb09316b8cf9f7c21149d8db516a36b3141f161ebb9f86',
@@ -2491,7 +2494,7 @@ it('pins default boundary output across surfaces with Dec21:BX-18 and Dec21:BX-2
 const BASE_DEFAULT_BOUNDARY_DIGESTS = {
   notes: 'a304ff33722b6576095f88d7bacc08ba009c2c0c57b1b373126ce85229a7f736',
   checks: '0d2fa4574be8950671d46315da55aefb605f725f8e7cfb990f02dc32f73d1fa5',
-  deploymentNote: '3ca9e8cc5ced575dab87456af7a1c60406cd8be0de019eb95849ef010593f02c',
+  deploymentNote: '318216744a945d1fd167c1e71a13833d67e7d9f2d65d524bb8ff7c87796ed6c7',
   csv: '351428ea33fa2cf0abc91452fceea4517f57b273fa23cb4320f497947d04f010',
   xlsxTable: 'c465a1f5e13c95eadf2fbc3b4175fd3d7aba9ade3d95ec40d7357be49a2489f9',
   printHtml: '926950e196d2a806055d57aa4e41e9110101a5fb3c5710b9f1a28f598bac9df2',

@@ -133,10 +133,20 @@ describe('estimateMotorRoom', () => {
     expect(motorFitWarnings(t, [['mt', motor]]).filter(w => w.key === 'MOTOR_TOO_LONG')).toEqual([]);
   });
 
-  it('Dec21:BX-4 keeps the mount’s own bore for Estimate behind a real step in diameter', () => {
-    const t = inches([{ nose: 2.26 }, { tube: [48, 2.26] }, { step: [4, 2.26, 4] }, { tube: [32, 4] }]);
+  // The last three round to one motor size on both sides, but its case is wider than the tube ahead.
+  it.each([[2.26, 4, 0.098], [2, 2.26, 0.054], [3.6, 4, 0.098], [5, 5.5, 0.132]])('Dec21:BX-4 keeps the mount’s own bore for Estimate behind a real step from %s to %s in', (ahead, own, motor) => {
+    const t = inches([{ nose: ahead }, { tube: [48, ahead] }, { step: [4, ahead, own] }, { tube: [32, own] }]);
     expect(estimateMotorRoom(t, 'mt')).toMatchObject({ lengthM: expect.closeTo(0.8128, 9), limitedBy: 'Step' });
-    expect(measureMotorRoom(t, 'mt', 0.098)).toMatchObject({ lengthM: expect.closeTo(0.8128, 9), limitedBy: 'Step' });
+    // A loaded case narrower than the mount's bore (132 mm in 135.7 mm) reaches into the taper until it closes on it.
+    const bore = (d: number) => d * 0.0254 - 0.004;
+    const into = Math.max(0, (bore(own) - motor) / (bore(own) - bore(ahead))) * 0.1016;
+    expect(measureMotorRoom(t, 'mt', motor)).toMatchObject({ lengthM: expect.closeTo(0.8128 + into, 9), limitedBy: 'Step' });
+  });
+
+  it.each([[0.0015, true], [0.0045, false]])('Dec21:BX-4 goes by the measured bore of the tube ahead (wall %s m, passes %s)', (wall, passes) => {
+    const t = inches([{ nose: 2.26 }, { tube: [48, 2.26] }, { tube: [32, 2.26] }]);
+    Object.assign(findIn(t, 'p1'), { thickness: wall, boreAssumed: false });
+    expect(estimateMotorRoom(t, 'mt')).toMatchObject({ lengthM: expect.closeTo(passes ? 2.032 : 0.8128, 9), limitedBy: passes ? 'Nose' : 'Tube' });
   });
 
   it('Dec21:BX-4 gives no length caution to a case the app accepts as 0.1 mm over a measured bore', () => {

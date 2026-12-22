@@ -155,6 +155,10 @@ it('Dec21:S1e-g1 keeps a target delay the adjustable motor can be drilled to, an
   expect(peer(7)).toBe(7);
   expect(peer(longest + 1)).toBe(defaultDelay(row));
   expect(peer(0)).toBe(defaultDelay(row));
+  const unmatched = (every: boolean) => otherMountMotor(pick, undefined, { designation: 'old', manufacturer: '', diameter: 0.029, length: 0.3,
+    delay: 7, ...(every ? { rktEveryDelay: true as const } : {}) }).spec.ejectionDelay;
+  expect(unmatched(false)).toBe(7);
+  expect(unmatched(true)).toBe(defaultDelay(row));
 });
 
 it('round 3 ignores provisional delay differences when the target stays Auto', () => {
