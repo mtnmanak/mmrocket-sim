@@ -130,10 +130,7 @@ export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMou
   if (keptMounts.some(m => m.count > 1)) sentences.push(`Each flight keeps ${mountLoadoutText(keptMounts)}.`);
   else if (kept.length) sentences.push(`${and(kept.map(g => `${and(g.names)} ${g.names.length === 1 ? 'keeps' : 'keep'} ${g.motor!}`))} for every flight.`);
   if (empty) sentences.push(`${and(empty.names)} ${empty.names.length === 1 ? 'stays' : 'stay'} empty.`);
-  for (const [id, motor] of unresolved) {
-    sentences.push(`${nameOf(id)} stays empty because the motor “${motor}” could not be matched.`);
-  }
-  const refusalSentences: string[] = [];
+  const refusalSentences = [...unresolved].map(([id, motor]) => `${nameOf(id)} stays empty because the motor “${motor}” could not be matched.`);
   if (omitted.length) refusalSentences.push(`${and(omitted.map(m => nameOf(m.id)))} ${omitted.length === 1
     ? 'was refused at build time and is left empty for the next sweep' : 'were refused at build time and are left empty for the next sweep'}.`);
   if (replacements.length) refusalSentences.push(`${and(replacements.map(nameOf))} can receive a replacement candidate for the motor refused at build time.`);
@@ -181,7 +178,7 @@ export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMou
   }
   const showSetup = others.length || replacements.length || targetIds.length > 1 || ignitionSuffix(selected.id);
   return { text: (motorNames ? (showSetup ? sentences : []) : refusalSentences).join(' ') || null,
-    matching, targetUnlit, hasOmissions: omitted.length > 0, mixedUnavailable, matchingMounts,
+    matching, targetUnlit, hasOmissions: omitted.length > 0 || unresolved.size > 0, mixedUnavailable, matchingMounts,
     targetNames: targetIds.map(nameOf), splitOmitsMotors: childMounts.length > 0,
     matchingLabel: `Use all ${matchingMounts.length} matching mounts (${matchingMounts.map(m => nameOf(m.id)).join(', ')})` };
 }

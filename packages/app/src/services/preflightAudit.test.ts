@@ -422,4 +422,26 @@ it.each(['own', 'ancestor', 'none'])('Dec21:BX-21 describes a suspect density wi
   const tree = design(body, override === 'ancestor' ? { overrideMass: 0.2, overrideSubcomponentsMass: true } : {});
   const note = preflightAudit(tree, masses).findings.find(finding => finding.kind === 'material-density');
   expect(note?.reason).toContain(override === 'none' ? 'changes computed weight' : 'mass override covers this part');
+  // One weight for a whole stage still takes its balance point from the parts inside it.
+  expect(note?.reason.includes('still move the balance point')).toBe(override === 'ancestor');
+});
+
+it('Dec21:BX-21 says when a covered density still moves the balance point', () => {
+  const reasons = (child: Record<string, unknown>, stage: Partial<ComponentNode> = {}) =>
+    preflightAudit(design(part({ children: [{ id: 'child', name: 'Child', ...child } as ComponentNode] }), stage), masses)
+      .findings.filter(f => f.kind === 'material-density').map(f => f.reason).join(' ');
+  const fins = { type: 'trapezoidfinset', filletRadius: 0.005, filletMaterialName: 'Balsa', filletDensity: 100_000, overrideMass: 0.1 };
+  const balance = 'It can still move the balance point';
+  expect(reasons(fins)).toContain(balance);
+  expect(reasons({ ...fins, overrideCGX: 0.02 })).not.toContain(balance);
+  // One density for fin and tab scales both: nothing moves. Nor does a tube that pins the weight of what is inside it.
+  expect(reasons({ type: 'trapezoidfinset', materialName: 'Balsa', density: 100_000, overrideMass: 0.1 })).toMatch(/covers this part(?!.*still move)/);
+  const canopy = { type: 'parachute', deployEvent: 'apogee', surfaceDensity: 5 };
+  expect(reasons({ ...canopy, overrideMass: 0.1 })).toMatch(/covers this part(?!.*still move)/);
+  const whole = { overrideMass: 1, overrideSubcomponentsMass: true };
+  expect(reasons(canopy, whole)).toContain(balance);
+  expect(reasons(canopy, { ...whole, overrideCGX: 0.3, overrideSubcomponentsCG: true })).toMatch(/covers this part(?!.*still move)/);
+  const cord = { type: 'shockcord', lineMaterialName: 'Elastic cord (flat 25 mm, 1 in)', lineDensity: 0.0016 };
+  expect(reasons(cord)).toMatch(/suspect low density(?!.*covers this part)/);
+  expect(reasons({ ...cord, overrideMass: 0.1 })).toMatch(/suspect low density.*covers this part/);
 });

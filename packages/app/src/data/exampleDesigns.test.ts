@@ -10,6 +10,8 @@ import { loadBundledPresets, linkedPreset } from '../services/presets.js';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { findParent, motorMounts, mountMotorCount } from '../tree/treeModel.js';
 import { absoluteStations } from '../tree/position.js';
+import { estimateMotorRoom } from '../tree/motorRoom.js';
+import { importOrk } from '../services/orkFile.js';
 import { simulateFile } from '../services/simulateFile.js';
 import { planImport, resolveImportMotors } from '../services/importApply.js';
 import { DEFAULT_CONDITIONS } from '../services/launchConditions.js';
@@ -35,6 +37,11 @@ it('cancels an unread HTTP refusal body', async () => {
 const assetPath = (name: string) => resolve('src/data/examples', name);
 const bytes = (name: string) => readFileSync(assetPath(name));
 const flatten = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap(n => [n, ...flatten(n.children ?? [])]);
+
+it('Dec21:S4a-g1 counts the nose shoulder in the minimum-diameter example’s motor room', () => {
+  const { tree } = importOrk(bytes('minimum-diameter.ork'));
+  expect(estimateMotorRoom(tree, motorMounts(tree)[0]!.id!)?.lengthM).toBeCloseTo(0.2921, 9);
+});
 
 it('ships six small archives and imports their explanations and catalogue parts', async () => {
   expect(EXAMPLE_DESIGNS.map(e => e.id)).toEqual([

@@ -178,7 +178,7 @@ export function windReserveHelp(rogersKbf: boolean, run?: WindReserveRun): strin
   if (supersonic) {
     // Dec21:BX-5: alpha-kernel.mjs fixture (Galejs, Peak of Flight 470) against
     // Dahlquist Fig. 1, Mach 0.05 in the model, at 9.9° and 17.2°.
-    return help + ' Supersonic showed about 0.10 to 0.18 caliber more margin than Dahlquist’s tunnel measurements on the Alpha II fixture. Allow for possible overestimation at guide exit.';
+    return help + ' Supersonic showed about 0.10 to 0.18 caliber more margin than Dahlquist’s low-speed tunnel measurements on the Alpha II fixture (Mach 0.05). Allow for possible overestimation at guide exit.';
   }
   return help + ' Dahlquist’s hobby-scale wind-tunnel data put the Classic estimate within about ±0.15 caliber through 20° on rockets of ordinary proportions.'
     + (rogersKbf ? ' Allow 0.3 caliber under Rogers Kbf. On the one fixture checked, its zero-angle center of pressure sat about 0.14 caliber farther aft and it showed 0.2 to 0.3 caliber more margin than the rocket had.' : '');

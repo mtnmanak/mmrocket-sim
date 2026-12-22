@@ -187,9 +187,18 @@ export function preflightAudit(
             + 'If you entered the weight of the whole assembly, its contents are being counted again. Review Mass in Overrides.' });
       }
     }
-    for (const field of densityFields(node)) {
+    const fields = densityFields(node);
+    const assembly = node.id ? suppressingAncestor(tree, node.id, 'overrideSubcomponentsMass', 'overrideMass') : null;
+    const covered = assembly !== null || (mass !== undefined && !IGNORED_MASS_OVERRIDES.has(node.type));
+    // Dec21:BX-21. A covered part keeps its computed balance point (MassCalculation): a filleted fin set's comes from
+    // its fin and fillet weights, a stage's from the parts inside it. A balance point the user set replaces either.
+    const movesBalance = assembly ? CONTAINERS.has(assembly.type) && numOpt(assembly, 'overrideCGX') === undefined
+      : fields.includes(FILLET) && numOpt(node, 'overrideCGX') === undefined;
+    const coveredNote = 'A mass override covers this part, so this density changes the weight only if the override is cleared.'
+      + (movesBalance ? ' It can still move the balance point.' : '');
+    for (const field of fields) {
       const elasticNote = field === LINE ? elasticCordNote(node[field.name], numOpt(node, field.field)) : undefined;
-      if (elasticNote) add(node, { kind: 'material-density', tier: 'information', reason: elasticNote });
+      if (elasticNote) add(node, { kind: 'material-density', tier: 'information', reason: covered ? `${elasticNote} ${coveredNote}` : elasticNote });
       const value = numOpt(node, field.field);
       // N028: the bridge only applies positive bulk/fillet densities, but accepts
       // every finite recovery surface/line value, including explicit zero.
@@ -216,15 +225,12 @@ export function preflightAudit(
       // bound, not measurement error (e.g. 0.4000000000000001 vs 0.4 kg/m2).
       const bound = value < range.min ? range.min : range.max;
       if ((value < range.min || value > range.max) && !noticeEqual(value, bound)) {
-        const covered = (mass !== undefined && !IGNORED_MASS_OVERRIDES.has(node.type))
-          || (node.id && suppressingAncestor(tree, node.id, 'overrideSubcomponentsMass', 'overrideMass'));
         add(node, {
           kind: 'material-density', tier: 'caution', density: { field: field.field, unit: field.unit, value, ...range },
           reason: `${noteField(field.field === 'filletDensity' ? 'Fillet material' : caption)}: density ${density(value, bound).startsWith('just ') ? 'is just outside' : `${density(value)} is outside`} `
             + `the screening range ${density(range.min)}–${density(range.max)} for ${material ? 'its material family' : 'this material type'}. `
             + 'Check the material and units. '
-            + (covered ? 'A mass override covers this part. The material density can affect weight if the override is cleared.'
-              : 'A wrong density changes computed weight and can change the stability margin.'),
+            + (covered ? coveredNote : 'A wrong density changes computed weight and can change the stability margin.'),
         });
       }
     }

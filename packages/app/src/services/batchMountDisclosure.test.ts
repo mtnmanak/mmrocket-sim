@@ -34,6 +34,7 @@ it('Dec21:BX-17 names the unresolved retained motor and excludes replacement tar
   expect(disclosure.text).toContain('retained stays empty because the motor “Unlisted motor” could not be matched.');
   expect(disclosure.text).toContain('empty stays empty.');
   expect(disclosure.text).not.toContain('Replacement target');
+  expect(disclosure.hasOmissions).toBe(true); // a Caution in the dialog, as each row has it
 });
 it('A25:4-3 discloses effective target and kept timers including inherited defaults', () => {
   const mounts = ['a', 'b'].map(option);
@@ -144,6 +145,8 @@ it('W1B r3 discloses omissions and replacements beside a long imported motor nam
     const result = batchMountDisclosure(tree, mounts, mounts[0]!, motors, {}, { Retained: ex!.motorId }, {},
       ['Sweep'], ['Sweep', 'Omitted']);
     expect(result.text).toBe('Omitted was refused at build time and is left empty for the next sweep. Sweep can receive a replacement candidate for the motor refused at build time.');
+    expect(batchMountDisclosure(tree, mounts, mounts[0]!, motors, {}, { Retained: ex!.motorId }, {}, ['Sweep'], [], true,
+      { Omitted: { designation: 'Unlisted motor' } }).text).toBe('Omitted stays empty because the motor “Unlisted motor” could not be matched.');
   } finally { spy.mockRestore(); }
 });
 it.each([

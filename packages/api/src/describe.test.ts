@@ -285,6 +285,8 @@ for (const [designation, delay, label] of [
     const xml = strFromU8(unzipSync(bytesOf('reference.ork'))['rocket.ork']!)
       .replace('<length>0.07</length>\n                <radialposition>', '<length>0.02</length>\n                <radialposition>')
       .replace('<outerradius>0.0095</outerradius>', '<outerradius>0.0385</outerradius>')
+      // An airframe as short as its mount: a case of any size sticks out of it (Dec21:BX-4 measures the loaded case).
+      .replace('<length>0.3</length>', '<length>0.02</length>')
       .replace(/<motor configid="([^"]+)">[\s\S]*?<\/motor>/, (_, id: string) =>
         `<motor configid="${id}"><manufacturer>AeroTech</manufacturer><designation>${designation}</designation>`
         + `<diameter>${row!.diameter / 1000}</diameter><length>${row!.length / 1000}</length><delay>${delay === -2 ? 'none' : delay}</delay></motor>`);

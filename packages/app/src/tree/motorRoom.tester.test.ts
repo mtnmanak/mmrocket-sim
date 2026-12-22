@@ -10,7 +10,7 @@ import { motorFitWarnings } from '../services/motorFitWarnings.js';
 import { importOrk } from '../services/orkFile.js';
 import { estimateMotorRoom, measureMotorRoom } from './motorRoom.js';
 import { absoluteStations } from './position.js';
-import { findNode, motorMounts } from './treeModel.js';
+import { findNode } from './treeModel.js';
 
 /**
  * Motor room on real tester designs whose boat tail or base cone the mount tube passes through (audit E7, S4a-g1).
@@ -19,13 +19,6 @@ import { findNode, motorMounts } from './treeModel.js';
  * CT's mount extends 50.8 mm past its host tube: the open flare it passes through is not a wall.
  */
 const CORPUS = referenceDir('User files');
-
-it('Dec21:S4a-g1 counts the nose shoulder in the bundled minimum-diameter example', () => {
-  const { tree } = importOrk(readFileSync('src/data/examples/minimum-diameter.ork'));
-  const [mount] = motorMounts(tree);
-  expect(estimateMotorRoom(tree, mount!.id!)?.lengthM).toBeCloseTo(0.2921, 9);
-});
-
 const mountIn = (nodes: ComponentNode[]): string | undefined => {
   for (const n of nodes) {
     if (n['motorMount'] === true && typeof n.id === 'string') return n.id;

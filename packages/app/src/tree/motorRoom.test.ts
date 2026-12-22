@@ -75,6 +75,13 @@ describe('estimateMotorRoom', () => {
     expect.soft(measureMotorRoom(t, 'mt', motor.spec.diameter)).toMatchObject(expected);
     expect.soft(estimateMotorRoom(t, 'mt')).toMatchObject(expected);
     expect.soft(motorFitWarnings(t, [['mt', motor]])).toEqual([]);
+    // Estimate asks what a case the size of the tube ahead clears, on the way there as well.
+    for (const [hole, limit] of [[0.0275, 'Nose'], [0.026, 'Holed bulkhead']] as const) {
+      const fore = structuredClone(t);
+      findIn(fore, 'fore').children = [{ type: 'centeringring', id: 'ring', name: 'Holed bulkhead', holedBulkhead: true,
+        innerRadius: hole, outerRadius: 0.02721, length: 0.005, position: { method: 'top', offset: 0.6 } }];
+      expect.soft(estimateMotorRoom(fore, 'mt')?.limitedBy).toBe(limit);
+    }
 
     motor.spec.diameter = 0.055;
     expect(motorFitWarnings(t, [['mt', motor]])).toContainEqual(expect.objectContaining({

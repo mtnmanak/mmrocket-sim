@@ -491,6 +491,15 @@ describe('kernel warnings + drift, end-to-end', () => {
       expect(formatWarning(flown.simWarnings!.find(x => x.key === 'NO_RECOVERY_DEVICE')!).label)
         .toContain(tumbles ? 'tumbled' : 'came down ballistic');
     }
+    // A recording that stops in the air: only a tumble in a flight past its apogee says how it came down.
+    for (const past of [false, true]) {
+      const flown = buildSimRun({
+        result: { ...result, events: [...events.filter(event => event.type !== 'GROUND_HIT' && (past || event.type !== 'APOGEE')), { type: 'TUMBLE', time: 1 }] },
+        info: rocket.staticInfo(), motor: C6, launch: DEFAULT_CONDITIONS, rocketName: 'Stopped', execMs: 1,
+      });
+      const label = formatWarning(flown.simWarnings!.find(x => x.key === 'NO_RECOVERY_DEVICE')!).label;
+      if (past) expect(label).toContain('tumbled during descent'); else expect(label).not.toMatch(/tumbled|ballistic/);
+    }
     // …and it reaches the run-table CSV's Sim warnings column.
     expect(runsToCsv([run])).toContain('NO_RECOVERY_DEVICE');
   }, 30000);

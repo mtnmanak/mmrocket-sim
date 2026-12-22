@@ -150,7 +150,7 @@ it('Dec21:S1e-g1 keeps a target delay the adjustable motor can be drilled to, an
   const row = MOTOR_DB.find(m => { const c = delayConstraint(m); return c?.kind === 'adjustable' && !c.settings && c.shippedDelay >= 9
     && !delayOptions(m).includes(7) && !delayOptions(m).includes(0) && (c.minimumDelay ?? 0) <= 7; })!;
   const constraint = delayConstraint(row), longest = constraint?.kind === 'adjustable' ? constraint.shippedDelay : NaN;
-  const pick = mountMotorFromDb(row, { ...motor.spec, ejectionDelay: longest }, longest);
+  const pick = mountMotorFromDb(row, { ...motor.spec, ejectionDelay: longest }, longest, motor.ignition);
   const peer = (ejectionDelay: number) => otherMountMotor(pick, { ...motor, spec: { ...motor.spec, ejectionDelay } }).spec.ejectionDelay;
   expect(peer(7)).toBe(7);
   expect(peer(longest + 1)).toBe(defaultDelay(row));

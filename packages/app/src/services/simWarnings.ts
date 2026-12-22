@@ -138,7 +138,8 @@ export function withNoRecoveryDescent(w: EngineWarning, events: readonly FlightE
   if (w.key !== 'NO_RECOVERY_DEVICE') return w;
   const ground = events.find(event => event.type === 'GROUND_HIT');
   const tumbles = events.some(event => event.type === 'TUMBLE' && (!ground || event.time <= ground.time));
-  if (!tumbles && !ground) return w;
+  // A flight that stopped before apogee never came down, so its tumble says nothing about the descent.
+  if (!ground && !(tumbles && events.some(event => event.type === 'APOGEE'))) return w;
   const evidence: EngineWarning & { noRecoveryDescent: 'tumble' | 'ballistic' } =
     { ...w, noRecoveryDescent: tumbles ? 'tumble' : 'ballistic' };
   return evidence;

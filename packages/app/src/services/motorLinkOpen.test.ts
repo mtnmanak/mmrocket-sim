@@ -176,6 +176,19 @@ describe('motor link plan', () => {
     expect(planMotorLink({ ...input(), catalogue: [short], params: { motorId: short.motorId, delayHint: below, problems: [] } }))
       .toMatchObject({ kind: 'fly', delay: defaultDelay(short)!, notes: [{ tier: 'caution', text: expect.stringContaining(`requested ${below} s`) }] });
   });
+  it('Dec21:S1e-g1 keeps the fallback and its Caution between two settings of a motor with set steps', () => {
+    const { stepped, settings, between } = catalogue.flatMap(m => {
+      const c = delayConstraint(m);
+      const steps = c?.kind === 'adjustable' ? c.settings ?? [] : [];
+      const gap = steps.map(s => s + 1).find(s => s < steps.at(-1)! && !steps.includes(s) && !delayOptions(m).includes(s));
+      return gap === undefined ? [] : [{ stepped: m, settings: steps, between: gap }];
+    })[0]!;
+    const plan = (delayHint: number) => planMotorLink({ ...input(), catalogue: [stepped],
+      params: { motorId: stepped.motorId, delayHint, problems: [] } });
+    expect(plan(between)).toMatchObject({ kind: 'fly', delay: defaultDelay(stepped)!, autoDelay: false,
+      notes: [{ tier: 'caution', text: expect.stringContaining(`requested ${between} s`) }] });
+    expect(plan(settings[1]!)).toMatchObject({ kind: 'fly', delay: settings[1], notes: [] });
+  });
   it('Dec21:S1e-g1 flies a drillable hint on a motor whose record lists no delay', () => {
     const shipped = catalogue.find(m => m.manufacturerAbbrev === 'AeroTech' && m.type === 'SU' && delayPolicy(m).kind === 'adjustable'
       && delayConstraint({ ...m, delays: '', delayAdjustable: true, designation: 'HP-Z1W-14A' })?.kind === 'adjustable')!;
