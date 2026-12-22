@@ -344,14 +344,14 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
     const host = (shoulder ? precedingShell(shoulder.start) : previous)?.node;
     if (host?.type === 'bodytube') {
       const hostBore = mountBore(host) / 2;
-      // Across a real step in diameter the tube ahead takes another motor size,
-      // or cannot take this one at all (a 54 mm case never enters a 2.0 in tube),
-      // and says nothing about the case in this mount.
-      const caseRadius = nearestCommonClass(mountRadius * 2000) / 2000;
-      const takesCase = nearestCommonClass(hostBore * 2000) / 2000 === caseRadius
-        && (hasAssumedMotorBore(host) ? caseRadius < kernelNum(host, 'outerRadius') : caseRadius <= hostBore + RADIAL_TOLERANCE_M);
-      if (loadedRadius === undefined && (assumedCan || (!hostsCan && takesCase)) && hostBore > 0) {
+      if (loadedRadius === undefined && assumedCan && hostBore > 0) {
         forwardRadius = Math.min(mountRadius, hostBore);
+      } else if (loadedRadius === undefined && !assumedCan && !hostsCan && hostBore < mountRadius) {
+        // A case of the mount's motor size that fits the narrower tube ahead
+        // is what Estimate asks about, as if that motor were loaded. When it
+        // does not fit, the mount's own bore stands and the step stops it.
+        const caseRadius = nearestCommonClass(mountRadius * 2000) / 2000;
+        if (caseRadius <= hostBore + RADIAL_TOLERANCE_M) forwardRadius = Math.min(mountRadius, caseRadius);
       }
       if (assumedCan && shoulder) {
         const { node } = shoulder;

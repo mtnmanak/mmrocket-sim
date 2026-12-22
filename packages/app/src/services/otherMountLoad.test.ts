@@ -6,7 +6,7 @@ import { mountMotorFromDb } from './motorMatch.js';
 import { otherMountMotor, otherMountPlan, otherMountShape, otherMountStageChanges, otherMountStagesHold,
   restoreOtherMounts, restoreOtherMountStages } from './otherMountLoad.js';
 import { fitsMount, MOTOR_DB } from './motorDb.js';
-import { delayConstraint, delayOptions } from './motorDelayPolicy.js';
+import { delayPolicy, delayConstraint, delayOptions } from './motorDelayPolicy.js';
 import { defaultDelay } from './thrustcurve.js';
 
 const motor = { ...testMotor(false, 5), meta: { ...testMotor(false, 5).meta, availableDelays: [2, 5, 7] },
@@ -155,10 +155,15 @@ it('Dec21:S1e-g1 keeps a target delay the adjustable motor can be drilled to, an
   expect(peer(7)).toBe(7);
   expect(peer(longest + 1)).toBe(defaultDelay(row));
   expect(peer(0)).toBe(defaultDelay(row));
-  const unmatched = (every: boolean) => otherMountMotor(pick, undefined, { designation: 'old', manufacturer: '', diameter: 0.029, length: 0.3,
-    delay: 7, ...(every ? { rktEveryDelay: true as const } : {}) }).spec.ejectionDelay;
-  expect(unmatched(false)).toBe(7);
-  expect(unmatched(true)).toBe(defaultDelay(row));
+  const unmatched = (from: typeof pick, delay: number, every: boolean) => otherMountMotor(from, undefined, { designation: 'old', manufacturer: '',
+    diameter: 0.029, length: 0.3, delay, ...(every ? { rktEveryDelay: true as const } : {}) }).spec.ejectionDelay;
+  expect(unmatched(pick, 7, false)).toBe(7);
+  // RockSim's "every delay" states none: not the old motor's default, and not plugged when the app does not know that motor.
+  const fixed = MOTOR_DB.find(m => { const p = delayPolicy(m); return p.kind === 'fixed' && p.soldDelays.filter(d => Number.isFinite(d)).length > 2
+    && !p.soldDelays.includes(7) && delayOptions(m).length > 2; })!;
+  const sold = mountMotorFromDb(fixed, { ...motor.spec, ejectionDelay: defaultDelay(fixed)! }, defaultDelay(fixed)!, motor.ignition);
+  expect(unmatched(sold, 7, false)).toBe(7);
+  for (const [from, own] of [[pick, defaultDelay(row)], [sold, defaultDelay(fixed)]] as const) for (const delay of [7, Infinity]) expect(unmatched(from, delay, true)).toBe(own);
 });
 
 it('round 3 ignores provisional delay differences when the target stays Auto', () => {

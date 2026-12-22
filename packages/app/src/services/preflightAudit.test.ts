@@ -449,6 +449,16 @@ it('Dec21:BX-21 says when a covered density still moves the balance point', () =
   expect(reasons(pods)).toContain(balance);
   expect(reasons(pods, { overrideCGX: 0.3, overrideSubcomponentsCG: true })).toMatch(/covers this part(?!.*still move)/);
   expect(reasons(pods, { ...whole, overrideCGX: 0.3 })).toMatch(/covers this part(?!.*still move)/);
+  // A group with a balance point but no weight of its own still counts by its weight in the stage's average.
+  const heavy = { type: 'innertube', id: 'heavy', name: 'Heavy', length: 0.1, outerRadius: 0.01, thickness: 0.001, materialName: 'Cardboard', density: 100_000 };
+  const grouped = (body: Partial<ComponentNode>, child: Record<string, unknown>) =>
+    preflightAudit(design(part({ ...body, children: [child as ComponentNode] }), whole), masses)
+      .findings.filter(f => f.kind === 'material-density').map(f => f.reason).join(' ');
+  const pinned = { overrideCGX: 0.2, overrideSubcomponentsCG: true };
+  expect(grouped(pinned, heavy)).toContain(balance);
+  expect(grouped({ ...pinned, overrideMass: 0.2 }, heavy)).toContain(balance);
+  expect(grouped({}, { ...pods, overrideMass: undefined, overrideSubcomponentsMass: undefined, ...pinned })).toContain(balance);
+  expect(grouped(pinned, { ...heavy, overrideMass: 0.1 })).toMatch(/covers this part(?!.*still move)/);
   const cord = { type: 'shockcord', lineMaterialName: 'Elastic cord (flat 25 mm, 1 in)', lineDensity: 0.0016 };
   expect(reasons(cord)).toMatch(/suspect low density(?!.*covers this part)/);
   expect(reasons({ ...cord, overrideMass: 0.1 })).toMatch(/suspect low density.*covers this part/);

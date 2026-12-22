@@ -59,14 +59,15 @@ export function otherMountMotor(fresh: MountMotor, old?: MountMotor, ref?: OrkMo
   if (fresh.spec.ejectionDelay === Infinity && !fresh.meta.autoDelay) return withAuto(next, false);
   if (!old && !ref) return next;
   if (old ? old.meta.autoDelay : ref?.autoDelay) return withAuto(next, true);
-  const delay = old?.spec.ejectionDelay ?? ref!.delay;
-  // Preserve an inherited fixed-family setting as a labelled Custom simulation.
-  if (policy.kind === 'fixed' && Number.isFinite(delay) && delay >= 0) return withDelay(next, delay);
+  // RockSim's "every delay" states none: its number, or plugged, only stood in for a motor the app could not match.
+  const delay = old ? old.spec.ejectionDelay : ref!.rktEveryDelay ? undefined : ref!.delay;
   const options = fresh.meta.availableDelays ?? [];
-  // Dec21:S1e-g1: an adjustable motor also keeps a delay it can be drilled to. RockSim's "every delay" states none:
-  // its number is the old motor's default.
-  const stated = old !== undefined || !ref!.rktEveryDelay;
-  if (delay === Infinity || options.includes(delay) || (stated && canDrillToDelay(entry, delay))) return withDelay(next, delay);
+  if (delay !== undefined) {
+    // Preserve an inherited fixed-family setting as a labelled Custom simulation.
+    if (policy.kind === 'fixed' && Number.isFinite(delay) && delay >= 0) return withDelay(next, delay);
+    // Dec21:S1e-g1: an adjustable motor also keeps a delay it can be drilled to.
+    if (delay === Infinity || options.includes(delay) || canDrillToDelay(entry, delay)) return withDelay(next, delay);
+  }
   const finite = options.filter(Number.isFinite);
   const fallback = finite[finite.length - 1] ?? options[options.length - 1];
   return fallback === undefined ? withAuto(withDelay(next, 0), true) : withDelay(next, fallback);

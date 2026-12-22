@@ -194,9 +194,11 @@ export function preflightAudit(
     const covered = ownMass || covers.length > 0;
     // Dec21:BX-21 (MassCalculation). Under a set weight the balance point still comes from computed weights: a filleted
     // fin set's from its fin and fillets, a stage's from the parts inside it. A body part that covers its contents keeps
-    // its own balance point, and one the user set replaces either.
+    // its own balance point, and one the user set replaces either. A balance point set for a group whose weight is not
+    // set fixes where the group balances, not how much it counts further out. (`above` runs outward.)
     const balanceSet = covers.some(a => !CONTAINERS.has(a.type) || numOpt(a, 'overrideCGX') !== undefined)
-      || above.some(a => a['overrideSubcomponentsCG'] === true && numOpt(a, 'overrideCGX') !== undefined);
+      || above.some((a, i) => a['overrideSubcomponentsCG'] === true && numOpt(a, 'overrideCGX') !== undefined
+        && (ownMass || above.slice(0, i + 1).some(inner => covers.includes(inner))));
     const movesBalance = !balanceSet && (!ownMass || (fields.includes(FILLET) && numOpt(node, 'overrideCGX') === undefined));
     const coveredNote = 'A mass override covers this part, so this density changes the weight only if the override is cleared.'
       + (movesBalance ? ' It can still move the balance point.' : '');

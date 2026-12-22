@@ -133,14 +133,22 @@ describe('estimateMotorRoom', () => {
     expect(motorFitWarnings(t, [['mt', motor]]).filter(w => w.key === 'MOTOR_TOO_LONG')).toEqual([]);
   });
 
-  // The last three round to one motor size on both sides, but its case is wider than the tube ahead.
-  it.each([[2.26, 4, 0.098], [2, 2.26, 0.054], [3.6, 4, 0.098], [5, 5.5, 0.132]])('Dec21:BX-4 keeps the mount’s own bore for Estimate behind a real step from %s to %s in', (ahead, own, motor) => {
+  // From the second on, both sides round to one motor size, but its case does not fit the bore of the tube ahead.
+  it.each([[2.26, 4, 0.098], [2, 2.26, 0.054], [3.6, 4, 0.098], [5, 5.5, 0.132], [1.5, 1.6, 0.038], [5.2, 5.5, 0.132], [2.2, 2.26, 0.054]])('Dec21:BX-4 keeps the mount’s own bore for Estimate behind a real step from %s to %s in', (ahead, own, motor) => {
     const t = inches([{ nose: ahead }, { tube: [48, ahead] }, { step: [4, ahead, own] }, { tube: [32, own] }]);
     expect(estimateMotorRoom(t, 'mt')).toMatchObject({ lengthM: expect.closeTo(0.8128, 9), limitedBy: 'Step' });
     // A loaded case narrower than the mount's bore (132 mm in 135.7 mm) reaches into the taper until it closes on it.
     const bore = (d: number) => d * 0.0254 - 0.004;
     const into = Math.max(0, (bore(own) - motor) / (bore(own) - bore(ahead))) * 0.1016;
     expect(measureMotorRoom(t, 'mt', motor)).toMatchObject({ lengthM: expect.closeTo(0.8128 + into, 9), limitedBy: 'Step' });
+  });
+
+  it.each([[0.0271, 'Nose'], [0.0269, 'Far tube']])('Dec21:BX-4 estimates for a 54 mm case all the way: a measured bore radius of %s m further on (%s)', (bore, limit) => {
+    // 2.3 in ahead of 2.47 in, as in 3pml-1g-54sl.CDX1: bores assumed 54.4 and 58.7 mm. Estimate agrees with a loaded 54 mm case.
+    const t = inches([{ nose: 2.3 }, { tube: [12, 2.3] }, { tube: [24, 2.3] }, { step: [1, 2.3, 2.47] }, { tube: [8, 2.47] }]);
+    Object.assign(findIn(t, 'p1'), { name: 'Far tube', thickness: 0.02921 - bore, boreAssumed: false });
+    expect(estimateMotorRoom(t, 'mt')?.limitedBy).toBe(limit);
+    expect(measureMotorRoom(t, 'mt', 0.054)).toEqual(estimateMotorRoom(t, 'mt'));
   });
 
   it.each([[0.0015, true], [0.0045, false]])('Dec21:BX-4 goes by the measured bore of the tube ahead (wall %s m, passes %s)', (wall, passes) => {
