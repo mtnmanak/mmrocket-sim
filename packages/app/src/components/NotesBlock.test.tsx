@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, useState } from 'react';
+import { act, useLayoutEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { PrefsProvider, usePrefs } from '../prefs/PrefsContext.js';
@@ -282,6 +282,82 @@ it('moves the focus on when an update takes away its control or the whole row, a
   expect(document.activeElement).toBe(document.body);
   draw({ surface: 'fly', notes: [fit, stability] });
   expect(document.activeElement).toBe(document.body);
+});
+
+it('moves the focus from a note that another flight or an update takes away, without scrolling the page', () => {
+  const main = document.body.appendChild(document.createElement('main'));
+  onTestFinished(() => main.remove());
+  main.tabIndex = -1;
+  main.append(host);
+  localStorage.setItem(PREFS, JSON.stringify({ noteMode: 'compact', mutedNotes: [{ type: stability.type, tier: 'caution' }] }));
+  const controls = { acks: [], onChange: vi.fn() };
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  onTestFinished(() => focus.mockRestore());
+  for (const inside of ['summary', '[data-ack-index]', '[aria-label^="Unmute this type"]']) {
+    draw({ surface: 'results', flight: 'first', notes: [hard, fit, stability], controls });
+    click(host.querySelector('summary')!);
+    host.querySelector<HTMLElement>(`.message-caution ${inside}`)!.focus();
+    expect(host.querySelector('.message-caution')!.contains(document.activeElement)).toBe(true);
+    focus.mockClear();
+    draw({ surface: 'results', flight: 'second', notes: [hard, fit, stability], controls });
+    expect(document.activeElement).toBe(host.querySelector('.notes-header'));
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+  }
+  // One note in Full has no row: the focus goes to what holds the notes.
+  localStorage.setItem(PREFS, JSON.stringify({ noteMode: 'full' }));
+  act(() => root.render(null));
+  draw({ surface: 'design', notes: [fit], controls });
+  host.querySelector<HTMLElement>('[data-ack-index]')!.focus();
+  draw({ surface: 'design', notes: [], controls });
+  expect(document.activeElement).toBe(host.querySelector('#design-notes'));
+});
+
+it('never takes the focus back once it has left the notes', () => {
+  const elsewhere = document.body.appendChild(document.createElement('button'));
+  onTestFinished(() => elsewhere.remove());
+  function Grab() {
+    useLayoutEffect(() => { elsewhere.focus(); }, []);
+    return null;
+  }
+  const show = (grab: boolean, notes: WarningNote[]) => act(() => root.render(
+    <PrefsProvider>{grab && <Grab />}<NotesBlock surface="design" notes={notes} /></PrefsProvider>));
+  localStorage.setItem(PREFS, JSON.stringify({ noteMode: 'summary' }));
+  // Full takes the row away and moves the focus to the only note. The reader then leaves it.
+  show(false, [fit]);
+  click(button('Full'));
+  const lone = host.querySelector<HTMLElement>('.file-note')!;
+  expect(document.activeElement).toBe(lone);
+  lone.blur();
+  show(false, [fit, stability]);
+  expect(document.activeElement).toBe(document.body);
+  // A dialog takes the focus in the same update that removes the control, and closes later.
+  button('Compact').focus();
+  show(true, [fit]);
+  expect(document.activeElement).toBe(elsewhere);
+  elsewhere.blur();
+  show(false, [fit, stability]);
+  expect(document.activeElement).toBe(document.body);
+});
+
+it('offers no mute for a comment whose level the flight did not record', () => {
+  const old = note('Opening speed of an old flight', { kind: 'comment', type: 'opening-speed', tier: 'information' });
+  const offered = () => [...host.querySelectorAll('.notes-mute-panel li > span')].map(el => el.textContent);
+  draw({ surface: 'results', notes: [old, fit], levelsKnown: false });
+  click(button('Mute note types…'));
+  expect(offered()).toEqual(['Motor length (1)']);
+  draw({ surface: 'results', notes: [old, fit] });
+  expect(offered()).toEqual(['Recovery opening speed (1)', 'Motor length (1)']);
+});
+
+it('forgets a focus request when another flight arrives', () => {
+  localStorage.setItem(PREFS, JSON.stringify({ mutedNotes: [{ type: fit.type, tier: 'caution' }] }));
+  const focusable = () => host.querySelector('.message-caution')!.hasAttribute('tabindex');
+  draw({ surface: 'results', flight: 'first', notes: [fit, stability] });
+  click(host.querySelector('summary')!);
+  click(button('Unmute this type: Motor length'));
+  expect(focusable()).toBe(true);
+  draw({ surface: 'results', flight: 'imported', notes: [fit, stability], readOnly: true });
+  expect(focusable()).toBe(false);
 });
 
 it('leaves an imported flight out of the mutes', () => {

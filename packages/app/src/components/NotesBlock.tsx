@@ -38,8 +38,9 @@ export function NotesBlock({ notes, controls, previous, levelsKnown = true, surf
   const panelId = useId();
   const disclosure = useRef<HTMLButtonElement>(null);
   const header = useRef<HTMLDivElement>(null);
-  // Set while the focus is in the row, with where it goes if an update takes the whole row away.
-  const rowFocus = useRef<{ fallback: HTMLElement | null | undefined }>(undefined);
+  const container = useRef<HTMLDivElement>(null);
+  /** The focus was last in these notes and has not left them by itself. */
+  const focusInside = useRef(false);
   const mode = prefs.noteMode;
   // An imported flight has no mute controls, so nothing folds there with no way back.
   const mutes = readOnly ? [] : prefs.mutedNotes;
@@ -52,13 +53,15 @@ export function NotesBlock({ notes, controls, previous, levelsKnown = true, surf
   if (panelFor !== flight) {
     setPanelFor(flight);
     setPanelOpen(false);
+    setFocusRequest(undefined);
   } else if (panelOpen && !controlsShown) setPanelOpen(false);
   useLayoutEffect(() => {
-    const lost = rowFocus.current;
-    if (!lost || document.activeElement !== document.body) return;
-    // An update elsewhere, such as an undo or a new flight, took away the control that had the focus.
-    rowFocus.current = undefined;
-    (header.current ?? lost.fallback)?.focus();
+    if (!focusInside.current || container.current?.contains(document.activeElement)) return;
+    // An update, such as an undo or a new flight, took away the control that had the focus.
+    focusInside.current = false;
+    if (document.activeElement !== document.body) return;
+    // The reader may have scrolled on since, so the page stays where it is.
+    (header.current ?? container.current?.closest<HTMLElement>('[tabindex]'))?.focus({ preventScroll: true });
   });
   const reasons = new Map<number, FoldReason>();
   for (const reason of FOLD_REASONS) {
@@ -72,7 +75,7 @@ export function NotesBlock({ notes, controls, previous, levelsKnown = true, surf
   const muteTypes = new Map<NoteType, { tier: NoteTier; count: number }>();
   if (panelOpen) for (const note of notes) {
     const { type, tier } = note;
-    if (!type || !canMuteNote(note)) continue;
+    if (!type || !canMuteNote(note) || (!levelsKnown && note.kind === 'comment')) continue;
     const entry = muteTypes.get(type);
     muteTypes.set(type, {
       count: (entry?.count ?? 0) + 1,
@@ -112,14 +115,11 @@ export function NotesBlock({ notes, controls, previous, levelsKnown = true, surf
       focusRequest={focusRequest?.block === block ? focusRequest : undefined} />;
   };
   const content = <>
-    {controlsShown && <div className="notes-controls"
-      onFocus={event => { rowFocus.current = { fallback: event.currentTarget.parentElement?.closest<HTMLElement>('[tabindex]') }; }}
-      onBlur={event => { if (document.activeElement !== event.target) rowFocus.current = undefined; }}
-      onKeyDown={event => {
-        if (event.key !== 'Escape' || !panelOpen) return;
-        event.stopPropagation();
-        closePanel();
-      }}>
+    {controlsShown && <div className="notes-controls" onKeyDown={event => {
+      if (event.key !== 'Escape' || !panelOpen) return;
+      event.stopPropagation();
+      closePanel();
+    }}>
       <div className="notes-header" ref={header} tabIndex={-1} role="group" aria-label="Notes">
         <span>Notes:</span>
         <NoteModeToggle mode={mode} onChange={setMode} />
@@ -157,7 +157,9 @@ export function NotesBlock({ notes, controls, previous, levelsKnown = true, surf
       <div className="rail-fit-alert" role="status">{noteBlock('rail-fit')}</div>
     </> : TIERS.map(noteBlock)}
   </>;
-  return design ? <div id="design-notes" tabIndex={-1}>{content}</div> : content;
+  return <div {...(design ? { id: 'design-notes', tabIndex: -1 } : { style: { display: 'contents' } })}
+    ref={container} onFocus={() => { focusInside.current = true; }}
+    onBlur={event => { if (document.activeElement !== event.target) focusInside.current = false; }}>{content}</div>;
 }
 
 function isProtectedDanger(note: WarningNote) {

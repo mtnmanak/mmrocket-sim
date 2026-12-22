@@ -253,6 +253,11 @@ it('shows reworded notes when limits change and keeps text matches and normalize
   expect(arrangeNotes(current, { ...options, previous: previousNotes(prior, INITIAL_UNITS, stricter) }).shown).toEqual(current);
   expect(arrangeNotes(current, { ...options, previous: previousNotes(saved, INITIAL_UNITS, stricter) })
     .folds.unchanged.caution).toEqual(current);
+  // The same personal limit on both flights is no change. Going back to the default is one.
+  const strictPrior = { ...prior, safetyLimits: stricter.safetyLimits };
+  expect(arrangeNotes(current, { ...options, previous: previousNotes(strictPrior, INITIAL_UNITS, stricter) })
+    .folds.unchanged.caution).toEqual(current);
+  expect(arrangeNotes(current, { ...options, previous: previousNotes(strictPrior, INITIAL_UNITS, saved) }).shown).toEqual(current);
 });
 
 describe('flight Danger alert', () => {
@@ -356,10 +361,8 @@ describe('flight Danger alert', () => {
     expect(alert(stricter(now(28.04)), prior)).toBe('No new dangers. 1 unchanged danger.');
     expect(alert(stricter(now(28.06)), prior)).toBe(`${words}.`);
     expect(alert(stricter(now(28, 'another-chute')), prior)).toBe(`${words}.`);
-    const caution = { ...before, tier: 'caution' as const };
     const compact = (value: number) => arrangeNotes([note({ text: words, ack: { ...key, value } })],
       { mode: 'compact', mutes: [], previous: { notes: [note({ text: words, ack: { ...key, value: 28 } })] }, levelsKnown: true });
-    expect(caution.text).toBe(words);
     expect(compact(28.04).folds.unchanged.caution).toHaveLength(1);
     expect(compact(28.06).shown).toHaveLength(1);
   });
@@ -371,6 +374,9 @@ describe('flight Danger alert', () => {
       expect(arrangeNotes([now], options).shown).toEqual([now]);
       expect(arrangeNotes([before], options).folds.unchanged.caution).toEqual([before]);
     }
+    // An older flight has no evidence list, a newer one says it has none for this note.
+    expect(arrangeNotes([note({ ack: null })], { ...defaults, mode: 'compact', previous: { notes: [bare] } })
+      .folds.unchanged.caution).toHaveLength(1);
   });
 
   it('announces a reworded Danger when its recorded limit changes', () => {

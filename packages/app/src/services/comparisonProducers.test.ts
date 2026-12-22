@@ -1039,7 +1039,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
     // N077 r3b adds display copy and fold counts, with no physical comparisons.
-    'components/NotesBlock.tsx': 4,
+    'components/NotesBlock.tsx': 2,
     'components/WarningNotes.tsx': 2,
     // N077 r3a scope exemption: producer IDs, labels, comparison keys and the
     // additional IDs in batchSweep/simReport carry existing wording and thresholds.
