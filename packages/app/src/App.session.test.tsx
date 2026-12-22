@@ -32,6 +32,7 @@ import { savedConfigLabel } from './model/design.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS, METRIC_UNITS, uiToSi } from './prefs/units.js';
 import { flightNotes } from './services/flightNotes.js';
 import { resolveFlightState } from './services/flightState.js';
+import * as flightRunner from './services/flightRunner.js';
 import { warningAcksOf, type AckKey } from './services/warningAck.js';
 import { warningAckOf } from './services/simWarnings.js';
 import * as treeHistory from './hooks/useTreeHistory.js';
@@ -509,6 +510,14 @@ it('updates the assertive region once per Launch, including identical announceme
   }
 }, 30_000);
 
+it('counts a muted Danger in the assertive region as Results does', async () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ mutedNotes: [{ type: 'landing-rate', tier: 'danger' }] }));
+  const host = await mountLandingDesign();
+  await flyAndSave(host);
+  expect(host.querySelector(flightFolds)?.textContent).toBe('1 muted — Show');
+  expect(host.querySelector('.sr-only[aria-live="assertive"][role="alert"]')!.textContent).toBe('No new dangers. 1 muted.');
+}, 30_000);
+
 it('does not say that a Danger is acknowledged when Results shows it after an aerodynamics change during the flight', async () => {
   let editPrefs!: ReturnType<typeof usePrefs>['editPrefs'];
   function Page() {
@@ -532,6 +541,26 @@ it('does not say that a Danger is acknowledged when Results shows it after an ae
   expect(host.querySelector('.flight-notes.message-danger')?.textContent).toContain(landing);
   expect(host.querySelector(flightFolds)).toBeNull();
   expect(region.textContent).toBe('No new dangers. 1 unchanged danger.');
+}, 30_000);
+
+it('counts an acknowledged Danger as Results does when Auto moves to the supersonic model during the flight', async () => {
+  const host = await mountLandingDesign();
+  const region = host.querySelector('.sr-only[aria-live="assertive"][role="alert"]')!;
+  const aero = host.querySelector<HTMLSelectElement>('.vitals-aero-select')!;
+  await act(async () => { aero.value = 'auto'; aero.dispatchEvent(new Event('change', { bubbles: true })); });
+  await flyAndSave(host);
+  await act(async () => landingAckButton(host, 'Canopy A')!.click());
+  const real = flightRunner.flyLaunch;
+  const spy = vi.spyOn(flightRunner, 'flyLaunch').mockImplementation(async (rocket, input) => {
+    const flight = await real(rocket, input);
+    input.onSupersonicUpgrade();
+    return { ...flight, usedSupersonic: true };
+  });
+  onTestFinished(() => spy.mockRestore());
+  const run = await flyAndSave(host);
+  expect(run.aeroModel).toBe('auto-supersonic');
+  expect(host.querySelector(flightFolds)?.textContent).toBe('1 acknowledged — Show');
+  expect(region.textContent).toBe('No new dangers. 1 acknowledged.');
 }, 30_000);
 
 it('resaves the reservation for a deleted acknowledged part and keeps it on a second reload', async () => {

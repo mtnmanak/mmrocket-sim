@@ -8,6 +8,8 @@ import { isAcknowledged, type AckKey } from './warningAck.js';
 type Fold = 'tier' | 'unchanged' | 'muted' | 'acknowledged';
 export interface PreviousNotes {
   notes: readonly Pick<FlightNote, 'tier' | 'text' | 'ack'>[];
+  /** A safety limit differs between the two flights: a note that reads differently is then new, whatever its number. */
+  limitsChanged?: boolean;
 }
 
 interface NotePolicy {
@@ -23,7 +25,7 @@ function unchangedNotes(notes: readonly FlightNote[], previous: PreviousNotes): 
   const unchanged = new Set<number>();
   // The same words can hide a worse number behind rounding, or another part behind the same name.
   const notWorse = (entry: PreviousNotes['notes'][number], note: FlightNote) =>
-    !entry.ack || !note.ack || isAcknowledged([entry.ack], note.ack);
+    entry.ack && note.ack ? isAcknowledged([entry.ack], note.ack) : !entry.ack && !note.ack;
   // Protected, acknowledged and muted notes also use up their previous matches, so another copy counts as new.
   notes.forEach((note, index) => {
     const match = remaining.findIndex(entry => entry.tier === note.tier && entry.text === note.text && notWorse(entry, note));
@@ -31,6 +33,7 @@ function unchangedNotes(notes: readonly FlightNote[], previous: PreviousNotes): 
     remaining.splice(match, 1);
     unchanged.add(index);
   });
+  if (previous.limitsChanged) return unchanged;
   notes.forEach((note, index) => {
     if (unchanged.has(index) || !note.ack) return;
     const match = remaining.findIndex(entry => entry.ack && isAcknowledged([entry.ack], note.ack));
@@ -94,10 +97,11 @@ export function previousNotes(run: SimRun, units: UnitSelection, current: Pick<S
   const { warnings, comments, levelsKnown } = flightNotes(run, units);
   const priorLimits = recordedSafetyLimits(run.safetyLimits);
   const currentLimits = recordedSafetyLimits(current.safetyLimits);
-  const sameLimits = SAFETY_LIMIT_KEYS.every(key => priorLimits[key] === currentLimits[key]);
   const comparableComments = levelsKnown ? comments.filter(note => note.tier !== 'danger' || comparableDanger(note)) : [];
-  const notes = [...warnings, ...comparableComments];
-  return { notes: sameLimits ? notes : notes.map(({ tier, text }) => ({ tier, text })) };
+  return {
+    notes: [...warnings, ...comparableComments],
+    limitsChanged: SAFETY_LIMIT_KEYS.some(key => priorLimits[key] !== currentLimits[key]),
+  };
 }
 
 function comparableDanger(note: FlightNote): boolean {

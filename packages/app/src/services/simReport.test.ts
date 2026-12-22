@@ -10,7 +10,7 @@ import {
   formatRunLabel, formatStability, openingVerdict, deploymentVerdict, deploymentRole, openingPolicy,
   recommendDelay, PHYSICS_REVISION,
   AERO_MODEL_CHANGED, changedSinceRun, formatRunWhen, formatRunWhenProse, listAnd,
-  pressureThrustActive, PRESSURE_THRUST_CHANGED, runCarriesNozzleStamp,
+  pressureThrustActive, PRESSURE_THRUST_CHANGED, runCarriesNozzleStamp, runHasCaution, runHasDanger,
   ROLL_RATE_MEANINGFUL_RAD_S, runMatchesDesign, runStoppedEarly, SAFETY, stabilityFloorCal, stabilityLength, stabilityPercent, stabilityState, storedSimCost,
   kernelGravity, physicsRevisionsMissed, physicsChangeLabels, describeRunChanges, type DesignMatchKey, type FreshSimRun, type SimRun,
 } from './simReport.js';
@@ -4193,6 +4193,9 @@ describe('reconcileRunStability leaves other comments alone (STAB1 final review)
       expect(run.commentLevels, `pass ${pass}`).toEqual([null, 'warning']);
       expect(levelsKnown).toBe(false);
       expect(comments.map(comment => comment.tier)).toEqual(['information', 'danger']);
+      expect(commentsOf(JSON.parse(JSON.stringify(run)) as SimRun).map(comment => comment.level)).toEqual(['info', 'warning']);
+      expect([runHasDanger(run), runHasCaution(run)]).toEqual([true, false]);
+      expect(runsToCsv([run])).toContain('Landing under Main at 30 ft/s.');
     }
   });
   it('drops misaligned check keys before they can match the shortened comments', () => {

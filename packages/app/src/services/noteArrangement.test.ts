@@ -61,7 +61,7 @@ describe('note arrangement precedence', () => {
     const first = note({ ack: undefined });
     const second = { ...first };
     const changedTier = note({ tier: 'information', ack: undefined });
-    const result = arrangeNotes([first, second, changedTier], { ...defaults, mode: 'compact', previous });
+    const result = arrangeNotes([first, second, changedTier], { ...defaults, mode: 'compact', previous: { notes: [{ ...first }] } });
     expect(result.folds.unchanged.caution).toHaveLength(1);
     expect(result.folds.unchanged.caution[0]).toBe(first);
     expect(result.shown[0]).toBe(second);
@@ -90,10 +90,11 @@ describe('note arrangement precedence', () => {
 
   it.each([
     { fold: 'shown', first: note({ high: true }), policy: {} },
-    { fold: 'acknowledged', first: caution, policy: { acks: [key] } },
+    { fold: 'acknowledged', first: note({ ack: { ...key, value: 24 } }), policy: { acks: [{ ...key, value: 24 }] } },
     { fold: 'muted', first: caution, policy: { mutes: [mute] } },
   ] as const)('counts a previous match used by a note in $fold', ({ fold, first, policy }) => {
-    const extra = note({ ack: undefined, type: 'delay-offset' });
+    const extra = note({ type: 'delay-offset' });
+    expect(arrangeNotes([extra], { ...defaults, mode: 'compact', previous, ...policy }).folds.unchanged.caution).toEqual([extra]);
     const result = arrangeNotes([first, extra], { ...defaults, mode: 'compact', previous, ...policy });
     expect(result.folds.unchanged.caution).toEqual([]);
     expect(result.shown).toEqual(fold === 'shown' ? [first, extra] : [extra]);
@@ -139,7 +140,7 @@ describe('note arrangement precedence', () => {
       expect(result.folds.unchanged.danger).toEqual([]);
       for (const entry of allNotes) {
         if (entry.high || entry.tier === 'danger' && (entry.type === undefined || entry.type === 'rod-exit-low')) {
-          expect(['shown', 'tier']).toContain(bucket(entry, result));
+          expect(bucket(entry, result)).toBe(mode === 'summary' && entry.tier === 'danger' ? 'tier' : 'shown');
         }
         if (entry.tier === 'danger' && mutes[0]?.tier === 'caution') expect(bucket(entry, result)).not.toBe('muted');
       }
@@ -336,6 +337,8 @@ describe('flight Danger alert', () => {
     for (const mode of ['full', 'compact'] as const) {
       expect(arrangeNotes([wind], { mode, acks: [wind.ack!], mutes: [{ type: 'ground-wind', tier: 'danger' }], levelsKnown: true }).shown).toEqual([wind]);
     }
+    expect(arrangeNotes([wind], { mode: 'summary', acks: [wind.ack!], mutes: [{ type: 'ground-wind', tier: 'danger' }], levelsKnown: true })
+      .folds.tier.danger).toEqual([wind]);
   });
 
   it('announces a Danger whose words repeat while its number got worse or its part changed', () => {
@@ -348,12 +351,26 @@ describe('flight Danger alert', () => {
     expect(alert(now(20), prior)).toBe('No new dangers. 1 unchanged danger.');
     expect(alert(now(28.06), prior)).toBe(`${words}.`);
     expect(alert(now(28, 'another-chute'), prior)).toBe(`${words}.`);
+    // A changed limit does not make the numbers behind the same words comparable by the words alone.
+    const stricter = (run: SimRun) => ({ ...run, safetyLimits: { maxLandingRate: 3 } });
+    expect(alert(stricter(now(28.04)), prior)).toBe('No new dangers. 1 unchanged danger.');
+    expect(alert(stricter(now(28.06)), prior)).toBe(`${words}.`);
+    expect(alert(stricter(now(28, 'another-chute')), prior)).toBe(`${words}.`);
     const caution = { ...before, tier: 'caution' as const };
     const compact = (value: number) => arrangeNotes([note({ text: words, ack: { ...key, value } })],
       { mode: 'compact', mutes: [], previous: { notes: [note({ text: words, ack: { ...key, value: 28 } })] }, levelsKnown: true });
     expect(caution.text).toBe(words);
     expect(compact(28.04).folds.unchanged.caution).toHaveLength(1);
     expect(compact(28.06).shown).toHaveLength(1);
+  });
+
+  it('counts a note as new when only one of the two flights recorded what it measured', () => {
+    const bare = note({ ack: undefined });
+    for (const [now, before] of [[caution, bare], [bare, caution]] as const) {
+      const options = { ...defaults, mode: 'compact', previous: { notes: [before] } } as const;
+      expect(arrangeNotes([now], options).shown).toEqual([now]);
+      expect(arrangeNotes([before], options).folds.unchanged.caution).toEqual([before]);
+    }
   });
 
   it('announces a reworded Danger when its recorded limit changes', () => {

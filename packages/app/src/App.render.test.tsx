@@ -3744,7 +3744,7 @@ describe('motor and build display work', () => {
     });
     const host = await mountApp();
     const info = host.querySelector('#design-notes .design-notes-information')!;
-    expect(info.querySelector('summary')?.textContent).toBe('1 muted — Show');
+    expect(info.querySelector('summary')?.textContent).toBe('1 muted note — Show');
     expect(info.querySelector('details')?.textContent).toContain('Plain fixture base drag warning.');
     await act(async () => { host.querySelector<HTMLButtonElement>('.vitals-launch')!.click(); });
     await waitFor(() => simStore.loadRuns().length > 0, 'the launched flight');

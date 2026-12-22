@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { arrangeNotes, type PreviousNotes } from '../services/noteArrangement.js';
 import { canMuteNote, noteClass, NOTE_TIER_RANK, NOTE_TYPES, type NoteMode, type NoteType } from '../services/noteTypes.js';
@@ -22,13 +22,15 @@ export function NoteModeToggle({ mode, onChange }: { mode: NoteMode; onChange: (
   </div>;
 }
 
-export function NotesBlock({ notes, controls, previous, levelsKnown = true, surface, readOnly }: {
+export function NotesBlock({ notes, controls, previous, levelsKnown = true, surface, readOnly, flight }: {
   notes: readonly WarningNote[];
   controls?: WarningAckControls;
   previous?: PreviousNotes;
   levelsKnown?: boolean;
   surface: 'design' | 'fly' | 'results';
   readOnly?: boolean;
+  /** The flight shown: another one starts with the mute panel and the folds closed. */
+  flight?: string;
 }) {
   const { prefs, editPrefs } = usePrefs();
   const [panelOpen, setPanelOpen] = useState(false);
@@ -36,6 +38,8 @@ export function NotesBlock({ notes, controls, previous, levelsKnown = true, surf
   const panelId = useId();
   const disclosure = useRef<HTMLButtonElement>(null);
   const header = useRef<HTMLDivElement>(null);
+  // Set while the focus is in the row, with where it goes if an update takes the whole row away.
+  const rowFocus = useRef<{ fallback: HTMLElement | null | undefined }>(undefined);
   const mode = prefs.noteMode;
   // An imported flight has no mute controls, so nothing folds there with no way back.
   const mutes = readOnly ? [] : prefs.mutedNotes;
@@ -44,7 +48,18 @@ export function NotesBlock({ notes, controls, previous, levelsKnown = true, surf
   const ordered = notes.map((note, position) => ({ ...note, position }));
   const { folds } = arrangeNotes(ordered, { mode, mutes, acks: controls?.acks, previous, levelsKnown });
   const controlsShown = notes.length >= 2 || (notes.length === 1 && mode !== 'full');
-  if (panelOpen && !controlsShown) setPanelOpen(false);
+  const [panelFor, setPanelFor] = useState(flight);
+  if (panelFor !== flight) {
+    setPanelFor(flight);
+    setPanelOpen(false);
+  } else if (panelOpen && !controlsShown) setPanelOpen(false);
+  useLayoutEffect(() => {
+    const lost = rowFocus.current;
+    if (!lost || document.activeElement !== document.body) return;
+    // An update elsewhere, such as an undo or a new flight, took away the control that had the focus.
+    rowFocus.current = undefined;
+    (header.current ?? lost.fallback)?.focus();
+  });
   const reasons = new Map<number, FoldReason>();
   for (const reason of FOLD_REASONS) {
     for (const tier of TIERS) for (const note of folds[reason][tier]) reasons.set(note.position, reason);
@@ -84,7 +99,8 @@ export function NotesBlock({ notes, controls, previous, levelsKnown = true, surf
   };
   const noteBlock = (block: NoteTier | 'rail-fit') => {
     const railFit = block === 'rail-fit';
-    return <WarningNotes key={block} tier={railFit ? 'information' : block} heading={railFit ? RAIL_FIT : undefined}
+    // A new flight starts with its folds closed, and never reuses a button for another note.
+    return <WarningNotes key={`${flight ?? ''} ${block}`} tier={railFit ? 'information' : block} heading={railFit ? RAIL_FIT : undefined}
       notes={ordered.filter(note => blockOf(note) === block).map((note, index) => ({
         note, index, fold: reasons.get(note.position), eligible: canAcknowledgeNote(note, levelsKnown),
       }))} controls={railFit ? undefined : controls}
@@ -97,6 +113,8 @@ export function NotesBlock({ notes, controls, previous, levelsKnown = true, surf
   };
   const content = <>
     {controlsShown && <div className="notes-controls"
+      onFocus={event => { rowFocus.current = { fallback: event.currentTarget.parentElement?.closest<HTMLElement>('[tabindex]') }; }}
+      onBlur={event => { if (document.activeElement !== event.target) rowFocus.current = undefined; }}
       onKeyDown={event => {
         if (event.key !== 'Escape' || !panelOpen) return;
         event.stopPropagation();

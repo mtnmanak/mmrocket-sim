@@ -392,7 +392,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
         ].filter(Boolean).join('; ')}. Your limits are not a structural rating or proof that electronics armed.
       </p>}
       {safetyDisclosure && <p className="simdet-comments">{safetyDisclosure}</p>}
-      <NotesBlock key={run.id} surface="results" controls={run.importedSummary ? undefined : warningAck} readOnly={run.importedSummary}
+      <NotesBlock flight={run.id} surface="results" controls={run.importedSummary ? undefined : warningAck} readOnly={run.importedSummary}
         previous={!run.importedSummary && previousFlight ? previousNotes(previousFlight, prefs.units, run) : undefined}
         levelsKnown={flightNoteData.levelsKnown} notes={[
           ...flightNoteData.warnings.map(w => ({

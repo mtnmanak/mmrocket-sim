@@ -1041,8 +1041,7 @@ export function App() {
   const motorsHeading = useRef<HTMLHeadingElement>(null);
   const [flightSaid, setFlightSaid] = useState({ seq: 0, text: '' });
   const [dangerSaid, setDangerSaid] = useState({ seq: 0, text: '' });
-  const dangerAlertPrefs = useRef(prefs);
-  useLayoutEffect(() => { dangerAlertPrefs.current = prefs; }, [prefs]);
+  const [unsaidRunId, setUnsaidRunId] = useState<string | null>(null);
   const [simError, setSimError] = useState<string | null>(null);
   // Separate from the file note: repairing a loadout must preserve other import warnings.
   const [motorLoadoutRepair, setMotorLoadoutRepair] = useState<Notice | null>(null);
@@ -2891,8 +2890,7 @@ export function App() {
         // Saved simulations keeps the flight whatever is on screen now: it is
         // stamped with the design it flew, and selecting it says what changed
         // since — a Launch press never simply vanishes.
-        const savedRuns = addRun(run);
-        recordRuns(savedRuns);
+        recordRuns(addRun(run));
         sessionDebugLog.record('launch-complete');
         const patchVisibleRun = (patch: RunReportPatch, patchSavedRow = true) => {
           const apply = <R extends SimRun | null,>(entry: R): R =>
@@ -2939,11 +2937,7 @@ export function App() {
         // REMOVING a flight.
         markFlown();
         setSimError(null);
-        const { units, mutedNotes } = dangerAlertPrefs.current;
-        // Results leaves acknowledgements out after a change, or when it cannot tell: say what it shows.
-        const acks = changedSinceRun(run, provenanceNow.current)?.length === 0 ? warningAcksOf(treeRef.current) : [];
-        const dangerText = flightDangerAlert(run, units, acks, mutedNotes, previousFlightOf(run, savedRuns));
-        setDangerSaid(prev => ({ seq: prev.seq + 1, text: dangerText }));
+        setUnsaidRunId(run.id);
         setFlightSaid((prev) => ({
           seq: prev.seq + 1,
           text: runStoppedEarly(run) ? 'The flight stopped early. The results are incomplete.'
@@ -3051,8 +3045,6 @@ export function App() {
     physicsKey, tree: flownTree, assigned, hardwareDeltaKg, launch, aero: { aeroMode, effectiveKbf, autoSupersonic },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.components deliberately: a rename must not re-run this
   }), [physicsKey, assigned, refusedMountIds, hardwareDeltaKg, launch, aeroMode, effectiveKbf, autoSupersonic, flownTree.components]);
-  const provenanceNow = useRef(provenanceKey);
-  useLayoutEffect(() => { provenanceNow.current = provenanceKey; }, [provenanceKey]);
   const recoveryEvents = useMemo(() => matchingRecoveryEvents(flightHistory, provenanceKey,
     (id) => result?.runId === id ? result.value : reflightCache.get(id)),
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Show charts fills the ref-backed cache before clearing reflying
@@ -4896,6 +4888,14 @@ export function App() {
   const lastRunWarningAck = lastRun?.warningAckDesignId === warningAckDesignId
     && !lastRun.batch && !lastRun.importedSummary && changedSince?.length === 0 ? warningAck : undefined;
   const previousFlight = lastRun && prefs.noteMode === 'compact' ? previousFlightOf(lastRun, runs) : undefined;
+  // Each launch is announced once, in the render that first shows its flight, so it counts what Results shows.
+  // A later unit change, mute or acknowledgement says nothing again.
+  if (unsaidRunId !== null) {
+    setUnsaidRunId(null);
+    const text = lastRun?.id === unsaidRunId ? flightDangerAlert(lastRun, prefs.units,
+      lastRunWarningAck?.acks ?? [], prefs.mutedNotes, previousFlightOf(lastRun, runs)) : '';
+    setDangerSaid(said => ({ seq: said.seq + 1, text }));
+  }
   const preparePrintReport = () => {
     const run = reportRun;
     // C-A6: imported references never reach installation, but still make the intended loadout incomplete.

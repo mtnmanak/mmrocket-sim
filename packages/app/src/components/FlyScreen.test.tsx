@@ -247,6 +247,16 @@ describe('FlyScreen', () => {
     ));
     return calls;
   }
+  it('starts another flight with the mute panel closed', () => {
+    const simWarnings = ['MOTOR_TOO_LONG', 'MOTOR_TOO_WIDE'].map(key => ({ key, message: '' }));
+    const panel = () => host.querySelector('.notes-mute-panel');
+    mount({ run: { ...RUN, id: 'first', simWarnings } });
+    act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Mute note types…')!.click());
+    mount({ run: { ...RUN, id: 'first', simWarnings } });
+    expect(panel()).not.toBeNull();
+    mount({ run: { ...RUN, id: 'second', simWarnings } });
+    expect(panel()).toBeNull();
+  });
   it('updates established status regions when a flight becomes stale', () => {
     const run = { ...RUN, motor: 'C6', manufacturer: 'Estes', delayS: 5, when: 0 };
     mount({ run, changedSince: [], staleModel: undefined });

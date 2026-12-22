@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { PrefsProvider, usePrefs } from '../prefs/PrefsContext.js';
 import { METRIC_UNITS } from '../prefs/units.js';
 import { isAcknowledged, type AckKey } from '../services/warningAck.js';
@@ -219,6 +219,71 @@ it('does not reopen the mute panel after an edit took its row away', () => {
   expect(button('Mute note types…').getAttribute('aria-expanded')).toBe('false');
 });
 
+it('keeps the focus in the row when another flight arrives, and starts it with everything closed', () => {
+  localStorage.setItem(PREFS, JSON.stringify({ noteMode: 'compact' }));
+  const controls = { acks: [], onChange: vi.fn() };
+  draw({ surface: 'results', flight: 'first', notes: [hard, fit, stability], controls });
+  click(host.querySelector('summary')!);
+  click(button('Mute note types…'));
+  const checkbox = host.querySelector<HTMLInputElement>('input[aria-label="Mute Motor length"]')!;
+  checkbox.focus();
+  // The same flight drawn again keeps what is open.
+  draw({ surface: 'results', flight: 'first', notes: [hard, fit, stability], controls });
+  expect(document.activeElement).toBe(checkbox);
+  expect(host.querySelector('details')?.open).toBe(true);
+  draw({ surface: 'results', flight: 'second', notes: [hard, fit, stability], controls });
+  expect(host.querySelector('.notes-mute-panel')).toBeNull();
+  expect(host.querySelector('details')?.open).toBe(false);
+  expect(document.activeElement).toBe(host.querySelector('.notes-header'));
+  const mode = button('Compact');
+  mode.focus();
+  const acknowledge = host.querySelector('[data-ack-index]');
+  draw({ surface: 'results', flight: 'third', notes: [hard, stability, fit], controls });
+  expect(document.activeElement).toBe(mode);
+  expect(host.contains(acknowledge)).toBe(false);
+});
+
+it('moves the focus on when an update takes away its control or the whole row, and never takes it from elsewhere', () => {
+  const main = document.body.appendChild(document.createElement('main'));
+  onTestFinished(() => main.remove());
+  main.tabIndex = -1;
+  main.append(host);
+  for (const surface of ['design', 'results'] as const) {
+    const behind = () => surface === 'design' ? host.querySelector('#design-notes') : main;
+    draw({ surface, notes: [fit, stability] });
+    click(button('Mute note types…'));
+    host.querySelector<HTMLInputElement>('input[aria-label="Mute Motor length"]')!.focus();
+    draw({ surface, notes: [stability, stability] });
+    expect(document.activeElement).toBe(host.querySelector('.notes-header'));
+    draw({ surface, notes: [stability] });
+    expect(host.querySelector('.notes-controls')).toBeNull();
+    expect(document.activeElement).toBe(behind());
+    // Focus that left the row by itself stays where it is when the row goes.
+    draw({ surface, notes: [fit, stability] });
+    button('Compact').focus();
+    button('Compact').blur();
+    draw({ surface, notes: [stability] });
+    expect(document.activeElement).toBe(document.body);
+    // Switching to another window blurs the control but leaves it the active element.
+    draw({ surface, notes: [fit, stability] });
+    const compact = button('Compact');
+    compact.focus();
+    act(() => { compact.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+    expect(document.activeElement).toBe(compact);
+    draw({ surface, notes: [stability] });
+    expect(document.activeElement).toBe(behind());
+    act(() => root.render(null));
+  }
+  // The Fly screen has nothing behind the row that takes focus, and a later flight must not either.
+  main.removeAttribute('tabindex');
+  draw({ surface: 'fly', notes: [fit, stability] });
+  button('Compact').focus();
+  draw({ surface: 'fly', notes: [stability] });
+  expect(document.activeElement).toBe(document.body);
+  draw({ surface: 'fly', notes: [fit, stability] });
+  expect(document.activeElement).toBe(document.body);
+});
+
 it('leaves an imported flight out of the mutes', () => {
   localStorage.setItem(PREFS, JSON.stringify({ mutedNotes: [{ type: fit.type, tier: 'caution' }] }));
   draw({ surface: 'results', notes: [fit, stability] });
@@ -229,8 +294,9 @@ it('leaves an imported flight out of the mutes', () => {
 });
 
 it('folds, counts and mutes the rail-fit list on Design under its own heading', () => {
+  const select = vi.fn<(text: string) => void>();
   const rail = (text: string) => note(text, { tier: 'information', type: 'rail-fin-inline', railFit: true,
-    content: <>{text} <button type="button">Select “{text}”</button></> });
+    content: <>{text} <button type="button" onClick={() => select(text)}>Select “{text}”</button></> });
   const heading = 'Rail fit on the pad (the parts’ angles; no flight number changes):';
   const region = () => host.querySelector('.rail-fit-alert[role="status"]')!;
   draw({ surface: 'design', notes: [] });
@@ -248,6 +314,11 @@ it('folds, counts and mutes the rail-fit list on Design under its own heading', 
     expect(region().querySelector('.rail-fit-findings > ul')).toBeNull();
     expect(region().querySelector('summary')?.textContent).toBe('2 notes — Show');
     expect(region().querySelectorAll('details > ul > li')).toHaveLength(2);
+    click(region().querySelector('summary')!);
+    click(button('Select “Fin B”'));
+    expect(select).toHaveBeenLastCalledWith('Fin B');
+    select.mockClear();
+    click(region().querySelector('summary')!);
   }
   click(button('Full'));
   click(button('Mute note types…'));
