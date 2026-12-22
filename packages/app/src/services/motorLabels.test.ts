@@ -19,7 +19,7 @@ function delayFixture(designation: string, delay: number, { autoDelay = false, t
 }
 
 it('describes an old Auto selection on a verified glider as plugged', () => {
-  const { motor } = delayFixture('E6', 8, { autoDelay: true, type: 'SU', delays: '4,6,8,P' });
+  const { motor } = delayFixture('E6-RCT', 8, { autoDelay: true, type: 'reload', delays: '4,6,8,P' });
   expect(motorTooltip(motor, [])).toBe('AeroTech E6-RCT, plugged (E6-RCT)');
 });
 

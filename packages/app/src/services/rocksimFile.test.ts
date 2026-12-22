@@ -2467,16 +2467,17 @@ describe('RockSim ejection-delay sentinels', () => {
   });
 
   it.each([
-    ['E18W', 'reload', '4,7,9', 9, 7], ['E6', 'SU', '4,6,8,P', 8, Infinity], ['H128W', 'reload', '4,6,8,10', 10, 14],
+    ['E18W', 'reload', '4,7,9', 9, 7], ['E6-RCT', 'reload', '4,6,8,P', 8, Infinity], ['H128W', 'reload', '4,6,8,10', 10, 14],
+    ['E6', 'SU', '4,6,8,P', 8, 8],
   ] as const)('uses the pre-matrix default for %s only on a legacy every-delay read', (designation, type, delays, legacy, stock) => {
     const row = { ...labelMotor(designation, 'AeroTech'), type, delays };
     expect(rktEveryDelay(designation, 'AeroTech', undefined, [row], true)).toEqual({ delay: legacy });
     expect(rktEveryDelay(designation, 'AeroTech', undefined, [row])).toMatchObject({ delay: stock });
   });
 
-  it('attributes plugged E6 on an every-delay open to the verified factory policy', () => {
-    const row = { ...labelMotor('E6', 'AeroTech'), delays: '4,6,8,P' };
-    const xml = cluster('E6', 'AeroTech', '-1');
+  it('attributes a plugged-only motor on an every-delay open to the verified factory policy', () => {
+    const row = { ...labelMotor('E6-RCT', 'AeroTech'), delays: '4,6,8,P' };
+    const xml = cluster('E6-RCT', 'AeroTech', '-1');
     const opened = importRkt(xml, { catalogue: [row] });
     expect(opened.notes).toContainEqual(expect.stringContaining(
       'It is taken plugged under the verified factory-plugged motor policy.'));

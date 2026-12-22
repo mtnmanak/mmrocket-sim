@@ -1600,7 +1600,7 @@ describe('the delay boxes on a motor card', () => {
     const tree = defaultTree();
     const id = motorMounts(tree)[0]!.id!;
     const { spec, ignition } = testMotor(true, 8);
-    const row = { ...labelMotor('E6', 'AeroTech', 'plugged-card-fixture'), delays: '4,6,8,P' };
+    const row = { ...labelMotor('E6-RCT', 'AeroTech', 'plugged-card-fixture'), delays: '4,6,8,P' };
     const motor = motorMatch.mountMotorFromDb(row, { ...spec, designation: row.designation }, 8, ignition,
       { autoDelay, availableDelays: [4, 6, 8] });
     localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [id]: motor },

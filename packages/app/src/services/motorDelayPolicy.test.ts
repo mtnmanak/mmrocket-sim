@@ -1,7 +1,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { namedDelayChoices, flownMotorLabel, isAvailable, legacyMotorLabel, motorLabel, MOTOR_DB, type MotorDbEntry } from './motorDb.js';
-import { adjustableDelayRange, delayConstraint, delayOptions, delayPolicy, documentedDmsModel, isCustomAdjustableDelay, isSoldDelay, legacyRktDefaultDelay, policyDelayOptions, recommendedMotorDelay } from './motorDelayPolicy.js';
+import { adjustableDelayRange, delayConstraint, delayPolicy, documentedDmsModel, isCustomAdjustableDelay, isSoldDelay, legacyRktDefaultDelay, policyDelayOptions, recommendedMotorDelay } from './motorDelayPolicy.js';
 import { loadoutMotorNames } from './motorLabels.js';
 import { defaultDelay } from './thrustcurve.js';
 import { AEROTECH_DELAY_POLICY, AEROTECH_RMS_SHIPPED_DELAYS, VERIFIED_FIXED_DELAY_SUFFIXES } from '../../scripts/aerotech-delay-policy.mjs';
@@ -194,7 +194,9 @@ it.each([
   ['F44W', 'SU', [4, 8], false],
   ['F67W', 'SU', [4, 6, 9], false],
   ['G74W', 'SU', [4, 6, 9], false],
-  ['E6', 'SU', [], true],
+  ['E6', 'SU', [4, 6, 8], true],
+  ['G101T', 'reload', [5, 8, 12], false],
+  ['J350W-OLD', 'reload', [6, 10, 14], false],
   ['N3120X-PS', 'SU', [], true],
   ['J550ST-14', 'reload', [14], true],
 ] as const)('checks %s against an independent maker setting list', (designation, type, soldDelays, plugged) => {
@@ -208,6 +210,7 @@ it.each([
 it.each([
   ['D13W', 7, 'D13-7W'], ['F52T', 8, 'F52-8T'], ['G33', 5, 'G33-5J'], ['G33', 7, 'G33-7J'],
   ['J550ST-14', 14, 'J550ST-14'], ['G77R/L', 7, 'G77-7R/L'],
+  ['E6', 6, 'E6-6'], ['G101T', 8, 'G101T-8'], ['J350W-OLD', 10, 'J350W-OLD-10'],
 ] as const)('uses the maker spelling for %s at %i s', (designation, delay, name) => {
   const motor = row(designation);
   expect(motorLabel(motor, delay, {}, [motor])).toBe(name);
@@ -263,19 +266,32 @@ it.each(['D22', 'E26'])('uses the certified %s delays under Quest and the older 
   expect(delayPolicy({ designation, manufacturerAbbrev, type: 'reload' }).kind).toBe('unknown');
 });
 
-it('keeps the discontinued AeroTech G101T adjustable under the RMS policy', () => {
-  // Eric's 11 Dec ruling: G101T uses the adjustable RMS-29/100 hardware
-  // shared by the matrix's G54W-14A and G104T-14A.
-  const g101 = MOTOR_DB.find(m => m.manufacturerAbbrev === 'AeroTech' && m.commonName === 'G101');
-  expect(g101).toBeDefined();
-  expect(delayPolicy(g101!).kind).toBe('adjustable');
-  expect(delayConstraint(g101!)).toEqual({
-    kind: 'adjustable', minimumDelay: 4, shippedDelay: Math.max(...delayOptions(g101!).filter(Number.isFinite)),
-  });
+it('follows the certification letters for three out-of-production AeroTech motors (Eric, 21 Dec 2026)', () => {
+  // Tripoli: G101T-SML (G85-5/8/12) and J350W-SML (J394-6/10/14). NAR: the single-use E6 with 4, 6 and 8 s and P.
+  // An older or newer list, or an adjustable flag on a reload, does not change what the letters certified.
+  for (const [designation, sold, plugged, optimum, flown] of [
+    ['G101T', [5, 8, 12], false, 9.9, 8], ['J350W-OLD', [6, 10, 14], false, 8.5, 10], ['E6', [4, 6, 8], true, 5.2, 6],
+  ] as const) {
+    const listed = MOTOR_DB.find(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === designation);
+    expect(listed, designation).toBeDefined();
+    for (const motor of [listed!, { ...listed!, delays: '4,6,8,10,12,14' },
+      ...(listed!.type === 'reload' ? [{ ...listed!, delayAdjustable: true }] : [])]) {
+      expect(delayPolicy(motor), designation).toMatchObject({ kind: 'fixed', soldDelays: sold, plugged });
+      expect(policyDelayOptions(motor)).toEqual([...sold, ...(plugged ? [Infinity] : [])]);
+      expect(defaultDelay(motor)).toBe(sold.at(-1));
+      expect(recommendedMotorDelay(optimum, delayConstraint(motor))).toBe(flown);
+    }
+    expect(motorLabel(listed!, 9)).toBe(`${designation} (Custom simulation, 9 s)`);
+  }
+  // The reload AeroTech sells today stays adjustable, and the R/C reload stays plugged.
+  const row350 = MOTOR_DB.find(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === 'J350W')!;
+  expect(delayConstraint(row350)).toEqual({ kind: 'adjustable', minimumDelay: 4, shippedDelay: 14 });
+  const glider = MOTOR_DB.find(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === 'E6-RCT')!;
+  expect(policyDelayOptions(glider)).toEqual([Infinity]);
 });
 
 it('uses the RMS fallback for an out-of-production reload with a negative adjustment flag', () => {
-  const rms = row('G101T', 'AeroTech', {
+  const rms = row('G199T', 'AeroTech', {
     type: 'reload', caseInfo: 'RMS-29/100', availability: 'OOP', delays: '5,8,12', delayAdjustable: false,
   });
   expect(delayPolicy(rms)).toMatchObject({ kind: 'adjustable', source: 'AeroTech RMS' });
@@ -298,13 +314,11 @@ it('keeps the RMS-54/426 I599N plugged-only (Eric, 11 Dec 2026)', () => {
   expect(policyDelayOptions(i599)).toEqual([Infinity]);
 });
 
-it('maps the OOP E6 SU record to the plugged-only E6-RCT glider motor (Eric, 11 Dec 2026)', () => {
-  // "the AeroTech E6 was only sold as a E6-RCT model, so it was a glider motor that was plugged and had no delays"
+it('names the single-use E6 apart from the plugged E6-RCT reload', () => {
   const e6 = row('E6', 'AeroTech', { type: 'SU', delays: '4,6,8,P', availability: 'OOP', delayAdjustable: false });
-  expect(delayPolicy(e6)).toMatchObject({ kind: 'fixed', soldDelays: [], plugged: true, pluggedName: 'E6-RCT' });
-  expect(policyDelayOptions(e6)).toEqual([Infinity]);
-  expect(defaultDelay(e6)).toBe(Infinity);
-  expect(motorLabel(e6, Infinity, {}, [e6])).toBe('E6-RCT');
+  const rct = row('E6-RCT', 'AeroTech', { type: 'reload', delays: 'P', delayAdjustable: false });
+  expect(namedDelayChoices(e6, [e6, rct]).map(choice => choice.label)).toEqual(['E6-4', 'E6-6', 'E6-8', 'E6-P']);
+  expect(namedDelayChoices(rct, [e6, rct]).map(choice => choice.label)).toEqual(['E6-RCT']);
 });
 
 it('uses the RMS matrix shipped delay for choices, defaults and Auto targets', () => {

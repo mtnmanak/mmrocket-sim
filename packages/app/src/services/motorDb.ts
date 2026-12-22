@@ -252,6 +252,8 @@ function fixedNameParts(entry: DelayPolicyMotor): { stem: string; suffix: string
   const name = displayDesignation(entry.designation, entry.manufacturerAbbrev);
   if (entry.manufacturerAbbrev === 'AeroTech') {
     if (name === 'G33') return { stem: name, suffix: 'J', model: name };
+    // Certified as G101T-S, -M and -L, never as G101-5T. The seconds follow the whole designation.
+    if (name === 'G101T') return { stem: name, suffix: '', model: name };
     // The cited 2010 release includes HP- in this fixed family's name.
     const model = entry.designation === 'HP-G75M' ? entry.designation : name.replace(/\/L$/i, '');
     const match = /^((?:HP-)?[A-O]\d+(?:\.\d+)?)(?:-\d+(?:\.\d+)?)?([A-Z]+)(?:-\d+(?:\.\d+)?A?|-P)?$/i.exec(model);

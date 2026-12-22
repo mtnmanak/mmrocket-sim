@@ -973,8 +973,8 @@ describe('flightDataForExport — the flown delay must be the one the file names
     } as SimRun], assigned: [['m1', plugged]] })).toEqual(['c1']);
   });
 
-  it('exports a fresh plugged flight for an E6 design saved at 8 s Auto in v0.233', async () => {
-    const row = { ...labelMotor('E6', 'AeroTech', 'old-e6-fixture'), delays: '4,6,8,P' };
+  it('exports a fresh plugged flight for a design saved at 8 s Auto before its motor was known as plugged-only', async () => {
+    const row = { ...labelMotor('E6-RCT', 'AeroTech', 'old-e6-fixture'), delays: '4,6,8,P' };
     const mounted = mountMotorFromDb(row, { ...MOTOR.spec, designation: row.designation, ejectionDelay: 8 },
       8, MOTOR.ignition, { autoDelay: true });
     const assigned: [string, MountMotor][] = [['m1', mounted]];
@@ -986,13 +986,14 @@ describe('flightDataForExport — the flown delay must be the one the file names
       runs: [{ ...RUN, delayResolution, delayS, motorDataKey: motorDataKeyOf(assigned) }] });
     expect(flownAutoDelays(input(old, 8))).toEqual({});
     expect(flightDataForExport(input(old, 8))).toEqual({});
-    expect(toOrkMotor(mounted, undefined, () => [])).toMatchObject({ designation: 'E6', delay: Infinity });
+    expect(toOrkMotor(mounted, undefined, () => [])).toMatchObject({ designation: 'E6-RCT', delay: Infinity });
     expect(fresh.mounts[0]).toMatchObject({ mode: 'plugged', flownDelay: 'plugged' });
     expect(Object.keys(flightDataForExport(input(fresh, Infinity)))).toEqual(['c1']);
   });
 
   it.each([
-    ['E6', 'SU', '4,6,8,P', 8, Infinity],
+    ['E6-RCT', 'reload', '4,6,8,P', 8, Infinity],
+    ['E6', 'SU', '4,6,8,P', 8, 8],
     ['D13W', 'reload', '4,7,10', 8, 8],
     ['G80T', 'SU', '6,7,8,9,10,11,12,13,14', 5, 5],
     ['G80T', 'SU', '6,7,8,9,10,11,12,13,14', 15, 15],

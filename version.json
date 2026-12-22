@@ -1,5 +1,5 @@
 {
-  "version": "0.253",
+  "version": "0.254",
   "released": "2026-12-21",
-  "note": "Choose how notes are shown: Full, Compact or Summary, and mute a type of note on every design. A new message no longer opens all the older ones. No flight number changes."
+  "note": "Three out-of-production AeroTech motors (G101T, J350W-OLD and the single-use E6) now offer the delays they were certified with. No other motor changes."
 }

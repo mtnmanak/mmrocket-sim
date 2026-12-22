@@ -2165,7 +2165,10 @@ describe('RASAero engine export (gated — see CDX1_ENGINE_EXPORT)', () => {
   it.each([
     ['K270W', 'K270W', 'reload', 'P', Infinity, undefined],
     ['I599N', 'I599N', 'reload', 'P', Infinity, undefined],
-    ['E6', 'E6', 'SU', '4,6,8,P', Infinity, undefined],
+    ['K480W', 'K480W', 'reload', '4,6,8,P', Infinity, undefined],
+    ['E6-6', 'E6', 'SU', '4,6,8,P', 6, 6],
+    ['G101T-8', 'G101T', 'reload', '5,8,12', 8, 8],
+    ['J350W-OLD-10', 'J350W-OLD', 'reload', '6,10,14', 10, 10],
     ['I599N-P', 'I599N', 'reload', 'P', Infinity, 'plugged'],
     ['I599N-7', 'I599N', 'reload', 'P', 7, 7],
     ['I170G-7', 'I170G', 'reload', '4,6,8,10', 7, 7],
@@ -2186,6 +2189,15 @@ describe('RASAero engine export (gated — see CDX1_ENGINE_EXPORT)', () => {
         .toContainEqual(expect.objectContaining({ designation, delay: Infinity }));
       expect(Object.values(importCdx1(xml, { catalogue: [row], legacyRktDefaults: true }).configs[0]!.motors))
         .toContainEqual(expect.objectContaining({ designation, delay: 0 }));
+    }
+  });
+
+  it('loads a bare single-use E6 on a booster at 0 s, like any other motor sold with a charge', () => {
+    for (const [designation, type, delays] of [['E6', 'SU', '4,6,8,P'], ['D13W', 'reload', '4,7,10']] as const) {
+      const row = { ...labelMotor(designation, 'AeroTech'), type, delays };
+      const xml = fixture('Complex.Two-Stage.CDX1').replace('I170G  (AT)', designation + '  (AT)');
+      const refs = Object.values(importCdx1(xml, { catalogue: [row] }).configs[0]!.motors).filter(ref => ref.designation === designation);
+      expect(refs.map(ref => [ref.delay, ref.statedDelay]), designation).toEqual([[0, undefined]]);
     }
   });
 

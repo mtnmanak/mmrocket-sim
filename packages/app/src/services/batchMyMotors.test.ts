@@ -10,9 +10,9 @@ import * as unitsModule from '../prefs/units.js';
 afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); });
 
 it('S8-b2 checks owned motors against measured target bores only', () => {
-  const motor = { ...labelMotor('E6', 'AeroTech'), delays: '4,6,8,P' };
+  const motor = { ...labelMotor('E6-RCT', 'AeroTech'), delays: '4,6,8,P' };
   const assumed = { id: 'a', label: 'Estimated', diameterMm: 18, boreAssumed: true, motorCount: 1, maxMotorLengthM: null };
-  // The 11 December E6-RCT ruling gives an owned E6 one plugged Batch variant.
+  // A verified plugged-only motor gives one plugged Batch variant, whatever delays an older list holds.
   expect(batchMyCandidates([motor.motorId], [motor], [assumed], INITIAL_UNITS).candidates)
     .toEqual([{ ...motor, batchDelay: Infinity }]);
   const measured = { ...assumed, id: 'b', label: 'Measured', boreAssumed: false };

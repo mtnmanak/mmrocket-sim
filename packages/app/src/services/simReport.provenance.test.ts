@@ -186,7 +186,7 @@ const INPUT: DesignMatchInput = {
 
 it.each(['single', 'ring', 'changed RMS range'] as const)(
   'replays an older Auto receipt for the %s design without marking it current', async scenario => {
-    const e6 = { ...labelMotor('E6', 'AeroTech', 'fixture-e6'), delays: '4,6,8,P' };
+    const e6 = { ...labelMotor('E6-RCT', 'AeroTech', 'fixture-e6'), delays: '4,6,8,P' };
     const reload = { ...labelMotor(scenario === 'ring' ? 'HP-G138T' : 'H128W', 'AeroTech'),
       delays: '4,6,8,10', type: 'reload' as const };
     const mount = (row: typeof e6, delay: number) => {

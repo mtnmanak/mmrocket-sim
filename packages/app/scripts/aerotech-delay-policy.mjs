@@ -79,10 +79,6 @@ const matrixPlugged = {
     'D7-RCT', 'E6-RCT', 'E7-RCT', 'E12-RCJ', 'F13-RCT', 'F16-RCJ', 'G12-RCT',
     'I40N-P', 'K76WN-P', 'L2775ST-PS', 'N2700W-PS', 'N4000W-PS', 'N1100W-PS', 'N1975W-PS', 'O5500X-PS',
   ].map(name => [name, name])),
-  // Eric's ruling, 11 Dec 2026: "the AeroTech E6 was only sold as a E6-RCT model,
-  // so it was a glider motor that was plugged and had no delays". The OOP SU
-  // record's 4,6,8,P delays are not a product that was sold.
-  E6: 'E6-RCT',
   'HP-H45W': 'H45W-PS',
   'K1800ST-P': 'K1800ST-PS',
   'M2050X-P': 'M2050X-PS',
@@ -131,6 +127,12 @@ const matrixAndCertificationPolicy = {
     checked: '2026-12-11',
   },
   'N3120X-PS': fixed([], tra + '75mm High Power Single Use/N3120W-PS DMS.pdf', true, 'N3120X-PS'),
+  // Three out-of-production motors follow their certifications (Eric, 21 Dec 2026, replacing his 11 Dec rulings).
+  // Tripoli certified both reloads with a short, a medium and a long delay (S, M and L in the maker's name).
+  G101T: { ...fixed([5, 8, 12], 'Tripoli certification letter, 25 July 2001 (G101T-SML, G85-5/8/12)'), checked: '2026-12-21' },
+  'J350W-OLD': { ...fixed([6, 10, 14], tra + 'RMS-38-720/J350W (Small Core).pdf (31 December 1998, J350W-SML, J394-6/10/14)'), checked: '2026-12-21' },
+  // The single-use E6 is a different product from the plugged E6-RCT reload. NAR withdrew its 2 s delay in July 1998.
+  E6: { ...fixed([4, 6, 8], 'NAR certification sheet for the AeroTech E6 (updated 9/98)', true), checked: '2026-12-21' },
 };
 
 /** Certified fixed delays for Quest Q-Jets that ThrustCurve previously filed under AeroTech. */
