@@ -40,6 +40,28 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.253",
+    "date": "2026-12-21",
+    "title": "Choose how notes are shown: Full, Compact or Summary; mute a type of note; a shorter message strip",
+    "summary": [
+      "Design, Fly and Results have a new row above two or more notes: Full (the default, as before), Compact or Summary. On Fly and Results, Compact folds the Cautions and notes that have not changed since this design’s previous flight. Summary shows one counted line for each level. Every folded note is counted, and Show opens it.",
+      "Acknowledge all takes every note on a flight that can be acknowledged. Mute note types… folds a type of note on every design until one reaches a higher level than when you muted it. Preferences → Notes and warnings lists your muted types.",
+      "Dangers such as a missing recovery device, a flight that stopped early, low rod-exit speed or an under-stable margin cannot be acknowledged or muted. Full and Compact always show them; Summary counts them on a red line.",
+      "The message strip at the bottom opens on what is new. Older messages wait behind a button such as “2 more notices — Show”; before, a new warning opened the whole list.",
+      "These choices change the display only, not flight numbers, safety verdicts, Batch grades, exports or the print report."
+    ],
+    "items": [
+      "FULL, COMPACT OR SUMMARY (Tier 0 row 206; Art Upton pointed out how much of the screen notes and warnings take up). When Design, Fly or Results has two or more notes, a small row above them sets how they are shown, and the choice applies to all three. It is also under Preferences → Notes and warnings. Full is the default and shows every note as before. Compact shows every Danger, and the Cautions and notes that are new or worse since this design’s previous flight; the rest fold into a counted line such as “4 unchanged — Show”. The previous flight is the latest earlier one of this design in Saved simulations, leaving out Batch and imported flights. With no previous flight, and always on Design, Compact folds all Cautions and notes. When the app cannot tell whether a note has changed, it shows it. Summary shows one counted line for each level, and the Danger line stays red. Notes you acknowledged or muted stay folded in all three. No setting hides a note without counting it.",
+      "ACKNOWLEDGE ALL. On Fly and Results, one button acknowledges every note on the flight that has an Acknowledge button, folded ones included, and shows how many that is. It appears when there are two or more. As before, an acknowledged note comes back if it gets worse.",
+      "MUTE A TYPE OF NOTE. Mute note types… lists the types that can be muted among the notes in front of you. A muted type, such as the note that compares your delay with the optimum, folds on every design and is still counted. It shows again if it reaches a higher level than when you muted it, such as a Caution that becomes a Danger; a worse number at the same level stays folded. Unmute it beside a folded note or under Preferences → Notes and warnings. Imported flight summaries ignore mutes.",
+      "WHAT ALWAYS SHOWS. These Dangers cannot be acknowledged or muted: a flight that stopped early or did not reach the ground, a missing or unopened recovery device, tumbling under thrust, unsafe thrust imbalance, recovery or ignition missed because of a plugged motor, recovery on the launch guide, low rod-exit speed, low thrust to weight, and an under-stable margin. Full and Compact always show them. The simulator’s high-priority warnings, such as an early stage separation, always show too.",
+      "A SHORTER MESSAGE STRIP. A new problem used to open the strip at the bottom with every older message in full. It now shows itself, and the older ones wait behind a button such as “2 more notices — Show”. Collapsed, the strip shows its most serious message and “3 notices — Show”. Messages that arrive while the strip is open join it.",
+      "AFTER A LAUNCH, A SCREEN READER HEARS WHAT CHANGED: each Danger that is new or worse since this design’s previous flight, each new high-priority warning, then how many other notes there are. Before, it heard every failed check and every Caution or Danger warning again after each launch.",
+      "SMALLER FIXES. Messages in the strip drew the Caution or Danger icon twice. When one of two impulse notes on a motor goes away, the other is no longer announced as new. On phones 360 px wide and narrower, the Configuration tab’s label broke onto a second line. The joined buttons above the drawing and in Drag analysis now show the whole keyboard focus ring; most of it was cut off. With more than six notes on a flight, Results suggests Compact until you answer.",
+      "WHAT DOES NOT CHANGE. These choices change the display only. Safety checks, saved-run grades, Batch, the CSV and XLSX exports, the flight-data bundle and the print report keep every note. Flight numbers do not change: 120 tester designs flown with v0.252 and with this release gave identical results."
+    ]
+  },
+  {
     "version": "0.252",
     "date": "2026-12-21",
     "title": "Set your own safety limits: landing rate, opening and drogue speeds, rod-exit speed, thrust to weight and the stability band",

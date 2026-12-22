@@ -1,5 +1,5 @@
 {
-  "version": "0.252",
+  "version": "0.253",
   "released": "2026-12-21",
-  "note": "Set your own safety limits in Preferences: flight verdicts, Batch grades, exports and recovery sizing follow them. The defaults and the flight physics are unchanged. Motor data refreshed on 21 December."
+  "note": "Choose how notes are shown: Full, Compact or Summary, and mute a type of note on every design. A new message no longer opens all the older ones. No flight number changes."
 }
