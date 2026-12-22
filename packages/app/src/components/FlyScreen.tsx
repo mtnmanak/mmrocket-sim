@@ -140,7 +140,8 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
   );
 
   return (
-    <main className="fly-screen">
+    // Focusable like the Results <main>: where the focus lands when a flight's last note goes with it.
+    <main className="fly-screen" tabIndex={-1}>
       <div className="fly-head">
         <span className="fly-name">{tree.name || 'Rocket'}</span>
         {info && stab && (

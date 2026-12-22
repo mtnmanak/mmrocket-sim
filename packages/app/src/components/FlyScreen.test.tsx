@@ -257,6 +257,15 @@ describe('FlyScreen', () => {
     mount({ run: { ...RUN, id: 'second', simWarnings } });
     expect(panel()).toBeNull();
   });
+  it('keeps the focus on the screen when the flight goes with the note that had it', () => {
+    mount({ run: { ...RUN, id: 'first', simWarnings: [{ key: 'MOTOR_TOO_LONG', message: '' }, { key: 'MOTOR_TOO_WIDE', message: '' }] } });
+    const header = host.querySelector<HTMLElement>('.notes-header button')!;
+    header.focus();
+    expect(document.activeElement).toBe(header);
+    mount({ run: null });
+    expect(host.querySelector('.notes-header')).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('main.fly-screen'));
+  });
   it('updates established status regions when a flight becomes stale', () => {
     const run = { ...RUN, motor: 'C6', manufacturer: 'Estes', delayS: 5, when: 0 };
     mount({ run, changedSince: [], staleModel: undefined });

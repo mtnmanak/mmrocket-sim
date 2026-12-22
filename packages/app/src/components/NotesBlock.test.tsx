@@ -274,7 +274,7 @@ it('moves the focus on when an update takes away its control or the whole row, a
     expect(document.activeElement).toBe(behind());
     act(() => root.render(null));
   }
-  // The Fly screen has nothing behind the row that takes focus, and a later flight must not either.
+  // With nothing around the notes that can take the focus, it is lost, and a later flight must not take it either.
   main.removeAttribute('tabindex');
   draw({ surface: 'fly', notes: [fit, stability] });
   button('Compact').focus();

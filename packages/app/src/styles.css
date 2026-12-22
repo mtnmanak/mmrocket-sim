@@ -2307,8 +2307,9 @@ html {
 /* Launch focuses this <main> by script (tabIndex -1) so focus is not left on
    <body> when the pressed button unmounts (audit 2026-09-22). It is a landing
    place, not a control: a ring round the whole column would say "press me".
-   The next Tab goes to the first control inside it. */
-.results-column:focus {
+   The next Tab goes to the first control inside it. The Fly screen is the same
+   for the focus of a note that went with its flight. */
+.results-column:focus, .fly-screen:focus {
   outline: none;
 }
 

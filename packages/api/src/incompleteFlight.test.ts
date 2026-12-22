@@ -77,4 +77,4 @@ it.skipIf(!INCOMPLETE_FILE || !existsSync(INCOMPLETE_FILE))('reports the real ti
   const quotedTime = Number(/T\+(\d+\.\d+) s/.exec(warning.message)![1]);
   // The note rounds the same last sample to hundredths; no fixed kernel float.
   expect(Math.abs(quotedTime - result.flightTimeS)).toBeLessThanOrEqual(0.005);
-}, 60_000);
+}, 180_000); // A long flight: over 30 s alone, twice that beside the app suites.

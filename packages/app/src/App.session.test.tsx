@@ -268,7 +268,7 @@ it('compares the inspected flight with its own history and shares mutes across R
   expect(host.querySelector('.flight-notes.message-caution > p')?.textContent).toContain('Fixture motor width');
   await tab('Fly');
   expect(fold('.fly-col')).toBe('1 unchanged — Show');
-  expect(host.querySelector('.fly-col > .message-caution > p')?.textContent).toContain('Fixture motor width');
+  expect(host.querySelector('.fly-col .message-caution > p')?.textContent).toContain('Fixture motor width');
   await tab('Results');
   await act(async () => host.querySelector<HTMLElement>('.flight-notes.message-caution summary')!.click());
   await act(async () => noteButton('Mute note types…').click());

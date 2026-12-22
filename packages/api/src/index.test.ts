@@ -113,7 +113,7 @@ describe('S1 in real workerd', () => {
     expect(result.aborts).toEqual([]);
     expect(result.outcome).toBe('incomplete');
     expect(result.partial).toBe(true);
-  }, 60_000);
+  }, 180_000); // The same long flight as in incompleteFlight.test.ts.
   it('returns 503 with retry guidance when a dead holder poisons the kernel', async () => {
     const response = await trapped!.fetch('http://local/__test/dead-kernel',
       { method: 'POST', body: bytesOf('reference.ork') });
