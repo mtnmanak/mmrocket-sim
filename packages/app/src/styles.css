@@ -3372,8 +3372,13 @@ label.file-btn:focus-within {
 .notes-mode-help dt { font-weight: 600; }
 .notes-mode-help dd { margin: 0 0 4px; }
 .flight-notes summary, .fly-col .message-tier summary, #design-notes .message-tier summary,
-#design-notes .file-note summary { cursor: pointer; }
-.flight-notes summary { font-size: 13px; }
+#design-notes .file-note summary, .notes-settled summary { cursor: pointer; }
+.flight-notes summary, .notes-settled summary { font-size: 13px; }
+/* Every note in the block is acknowledged or muted: one plain line, without the
+   level's frame. The text keeps the size it has inside the frame, also when opened. */
+.notes-settled { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.file-note.notes-settled { padding: 0; font-size: 13px; background: none; border: 0; }
+.notes-settled > details > :where(p, div) { margin: 6px 0; }
 
 @media (forced-colors: active) {
   .view-toggle[aria-label="How notes are shown"] button.active { text-decoration: underline; }

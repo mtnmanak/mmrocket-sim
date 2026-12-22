@@ -1432,7 +1432,7 @@ Older plain-text notes may have no code. An unknown code remains visible, with a
 
 ### Acknowledging a warning
 
-Select **Acknowledge** beside an eligible note. It folds into a counted line, such as **2 acknowledged — Show**. **Show** opens the acknowledged notes in that group, and **Un-acknowledge** takes the acknowledgement back. On **Fly** and **Results**, **Acknowledge all** does this for every note there that can be acknowledged and is not muted, including the ones Compact or Summary has folded. It shows how many that is, and it appears when there are two or more. Eligible notes include motor fit, landing above the flight’s recorded target, fast drogue descent and fast or hard openings. Abort and incomplete-flight warnings, missing or unopened recovery devices, tumble under thrust, thrust imbalance, plugged-charge consequences, stability margin, guide exit, thrust to weight and recovery on the launch guide cannot be acknowledged.
+Select **Acknowledge** beside an eligible note. It folds into a counted line, such as **2 acknowledged — Show**. When you have acknowledged or muted every note in a Danger or Caution box, the box goes too, and one plain line stays in its place, such as **1 acknowledged danger — Show**. **Show** opens the acknowledged notes in that group, and **Un-acknowledge** takes the acknowledgement back. On **Fly** and **Results**, **Acknowledge all** does this for every note there that can be acknowledged and is not muted, including the ones Compact or Summary has folded. It shows how many that is, and it appears when there are two or more. Eligible notes include motor fit, landing above the flight’s recorded target, fast drogue descent and fast or hard openings. Abort and incomplete-flight warnings, missing or unopened recovery devices, tumble under thrust, thrust imbalance, plugged-charge consequences, stability margin, guide exit, thrust to weight and recovery on the launch guide cannot be acknowledged.
 
 The browser keeps acknowledgements with the autosaved design. Undo keeps them, and opening a file or share link starts fresh. Acknowledgements apply to flights that match the current design. After changing the design, fly again to see acknowledged notes folded. They do not apply to saved flights from before a change or from another design.
 
@@ -1444,7 +1444,7 @@ A small row above the notes on **Design**, **Fly** and **Results** sets how they
 
 - **Full**, the default, shows every note in full.
 - **Compact** shows the Dangers in full, and the Cautions and notes that are new or worse since this design’s previous flight. The others fold into a counted line, such as **4 unchanged — Show**. With no previous flight, and always on **Design**, Compact folds the Cautions and notes. If the app cannot tell whether a note has changed since that flight, it shows it.
-- **Summary** shows one counted line for each level. The Danger line stays red.
+- **Summary** shows one counted line for each level. The Danger line stays red until you have acknowledged or muted every Danger it counts.
 
 The previous flight is the latest earlier one in **Saved simulations**, flown since you opened or started this design. Batch and imported flights do not count.
 

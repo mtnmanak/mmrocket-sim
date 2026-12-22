@@ -294,7 +294,8 @@ it('compares the inspected flight with its own history and shares mutes across R
   expect(fold('.fly-col')).toBe('1 caution, 1 muted — Show');
   await tab('Design');
   expect(host.querySelector('#design-notes button[aria-pressed="true"]')?.textContent).toBe('Summary');
-  await waitFor(() => fold('#design-notes') === '1 muted — Show', 'Design motor fit mute');
+  await waitFor(() => host.querySelector('#design-notes .notes-settled summary')?.textContent === '1 muted caution — Show', 'Design motor fit mute');
+  expect(fold('#design-notes')).toBeUndefined();
   await tab('Results');
   const summary = host.querySelector<HTMLElement>('.flight-notes.message-caution summary')!;
   await act(async () => summary.click());
@@ -358,7 +359,8 @@ it('acknowledges a flight in one undo-neutral tree write and autosaves the stron
   await act(async () => all.click());
   expect(recordWrite).toHaveBeenCalledTimes(1);
   expect(document.activeElement).toBe(host.querySelector('.notes-header'));
-  expect(host.querySelector('.flight-notes.message-danger summary')?.textContent).toBe('2 acknowledged — Show');
+  expect(host.querySelector('.flight-notes.message-danger')).toBeNull();
+  expect(host.querySelector('.flight-notes.notes-settled summary')?.textContent).toBe('2 acknowledged dangers — Show');
   await waitFor(() => warningAcksOf(storedSession()!.tree).length === 2, 'bulk acknowledgement autosave');
   expect(warningAcksOf(storedSession()!.tree)).toEqual([fit, strongest]);
   expect(storedSession()!.warningAckReservedNodeId).toBe('c7');
@@ -369,7 +371,8 @@ it('acknowledges a flight in one undo-neutral tree write and autosaves the stron
   await act(async () => button(host, 'Results').click());
   await openSavedRuns(host);
   await act(async () => host.querySelector('[aria-label^="Delete run Bulk acknowledgement"]')!.closest('tr')!.click());
-  expect(host.querySelector('.flight-notes.message-danger summary')?.textContent).toBe('2 acknowledged — Show');
+  expect(host.querySelector('.flight-notes.message-danger')).toBeNull();
+  expect(host.querySelector('.flight-notes.notes-settled summary')?.textContent).toBe('2 acknowledged dangers — Show');
 }, 30_000);
 
 const flightAckButtons = '.flight-notes button[data-ack-index]';
@@ -514,7 +517,8 @@ it('counts a muted Danger in the assertive region as Results does', async () => 
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ mutedNotes: [{ type: 'landing-rate', tier: 'danger' }] }));
   const host = await mountLandingDesign();
   await flyAndSave(host);
-  expect(host.querySelector(flightFolds)?.textContent).toBe('1 muted — Show');
+  expect(host.querySelector(flightFolds)?.textContent).toBe('1 muted danger — Show');
+  expect(host.querySelector('.flight-notes.message-danger')).toBeNull();
   expect(host.querySelector('.sr-only[aria-live="assertive"][role="alert"]')!.textContent).toBe('No new dangers. 1 muted.');
 }, 30_000);
 
@@ -559,7 +563,7 @@ it('counts an acknowledged Danger as Results does when Auto moves to the superso
   onTestFinished(() => spy.mockRestore());
   const run = await flyAndSave(host);
   expect(run.aeroModel).toBe('auto-supersonic');
-  expect(host.querySelector(flightFolds)?.textContent).toBe('1 acknowledged — Show');
+  expect(host.querySelector(flightFolds)?.textContent).toBe('1 acknowledged danger — Show');
   expect(region.textContent).toBe('No new dangers. 1 acknowledged.');
 }, 30_000);
 

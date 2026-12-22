@@ -85,14 +85,17 @@ export function WarningNotes({ tier, notes, controls, className, line = 'p', lin
     (fold ? folded : shown).push(row);
   });
   const information = tier === 'information';
+  // The reader acknowledged or muted every note here: the count stays, the level's label and frame go (@atestani).
+  const settled = !information && !shown.length && !counts.tier && !counts.unchanged;
   const summary = FOLD_ORDER.filter(reason => counts[reason]).map((reason, i) => {
     const count = counts[reason];
     const words: string[] = reason === 'tier' ? [] : [reason];
-    // An Information block has no label, so its first count says what it counts.
-    if (reason === 'tier' || (information && i === 0)) words.push(`${information ? 'note' : tier}${count === 1 ? '' : 's'}`);
+    // A block without a label says in its first count what it counts.
+    if (reason === 'tier' || ((information || settled) && i === 0)) words.push(`${information ? 'note' : tier}${count === 1 ? '' : 's'}`);
     return [count, ...words].join(' ');
   }).join(', ');
-  return <Note tier={tier} id={focusable ? id : undefined} tabIndex={focusable ? -1 : undefined} className={className}>
+  return <Note tier={settled ? 'information' : tier} id={focusable ? id : undefined} tabIndex={focusable ? -1 : undefined}
+    className={settled ? `${className ?? ''} notes-settled` : className}>
     {heading}
     {!!shown.length && rows(shown)}
     {!!folded.length && <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>

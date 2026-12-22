@@ -133,6 +133,69 @@ it('keeps a hard Danger above stored acknowledgements and mutes in every mode', 
   expect(host.querySelectorAll('.notes-mute-panel input')).toHaveLength(1);
 });
 
+describe.each(['results', 'fly', 'design'] as const)('%s: a block whose every note is settled', surface => {
+  const landing = note('Fast landing', { tier: 'danger', type: 'landing-rate', ack: ack('landing-rate', 'main') });
+  const drogue = note('Fast drogue', { tier: 'danger', type: 'drogue-descent', ack: ack('drogue-descent', 'drogue') });
+  const controls = (...acks: WarningNote[]) => ({ acks: acks.map(entry => entry.ack!), onChange: vi.fn() });
+  const labels = () => [...host.querySelectorAll('.message-label')].map(el => el.textContent?.trim());
+
+  it('loses the Danger and Caution frames and labels, and keeps the counts and the way back', () => {
+    draw({ surface, notes: [landing, drogue, fit], controls: controls(landing) });
+    expect(host.querySelector('.message-danger summary')?.textContent).toBe('1 acknowledged — Show');
+    expect(labels()).toEqual(['⛔ Danger:', '⚠ Caution:']);
+    draw({ surface, notes: [landing, drogue, fit], controls: controls(landing, drogue) });
+    expect(host.querySelector('.message-danger')).toBeNull();
+    expect(labels()).toEqual(['⚠ Caution:']);
+    expect(summaries()).toEqual(['2 acknowledged dangers — Show']);
+    draw({ surface, notes: [landing, drogue, fit], controls: controls(landing, drogue, fit) });
+    expect(host.querySelector('.message-tier')).toBeNull();
+    expect(labels()).toEqual([]);
+    expect(summaries()).toEqual(['2 acknowledged dangers — Show', '1 acknowledged caution — Show']);
+    click(host.querySelector<HTMLElement>('summary')!);
+    expect(host.querySelector('.notes-settled details')?.textContent).toContain('Fast landing');
+    expect(button('Un-acknowledge: Fast landing')).toBeDefined();
+    draw({ surface, notes: [landing, drogue, fit], controls: controls(drogue, fit) });
+    expect(host.querySelector('.message-danger > :not(.message-label)')?.firstChild?.textContent).toBe('Fast landing');
+  });
+
+  it('keeps the focus when the last open note is acknowledged and taken back', () => {
+    function Model() {
+      const [acks, setAcks] = useState<AckKey[]>([]);
+      return <NotesBlock surface={surface} notes={[landing]} controls={{ acks, onChange: (key, add) => setAcks(add ? [key] : []) }} />;
+    }
+    act(() => root.render(<PrefsProvider><Model /></PrefsProvider>));
+    expect(host.querySelector('.message-danger')).not.toBeNull();
+    click(button('Acknowledge: Fast landing'));
+    expect(host.querySelector('.message-tier')).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('.notes-settled summary'));
+    click(host.querySelector<HTMLElement>('.notes-settled summary')!);
+    click(button('Un-acknowledge: Fast landing'));
+    expect(host.querySelector('.message-danger')).not.toBeNull();
+    expect(document.activeElement).toBe(button('Acknowledge: Fast landing'));
+  });
+
+  it('does the same for muted notes, and in Summary, where an open Danger keeps its red count', () => {
+    localStorage.setItem(PREFS, JSON.stringify({ noteMode: 'summary', mutedNotes: [{ type: 'drogue-descent', tier: 'danger' }] }));
+    draw({ surface, notes: [landing, drogue], controls: controls() });
+    expect(host.querySelector('.message-danger summary')?.textContent).toBe('1 danger, 1 muted — Show');
+    draw({ surface, notes: [landing, drogue], controls: controls(landing) });
+    expect(host.querySelector('.message-tier')).toBeNull();
+    expect(summaries()).toEqual(['1 acknowledged danger, 1 muted — Show']);
+    draw({ surface, notes: [drogue], controls: controls() });
+    expect(host.querySelector('.message-tier')).toBeNull();
+    expect(summaries()).toEqual(['1 muted danger — Show']);
+  });
+
+  it('keeps the frame of a Danger that cannot be acknowledged, and of Cautions only Compact folded', () => {
+    localStorage.setItem(PREFS, JSON.stringify({ noteMode: 'compact' }));
+    draw({ surface, notes: [hard, landing, fit, stability], previous: { notes: [fit, stability] }, controls: controls(hard, landing, stability) });
+    expect(host.querySelector('.message-danger')?.textContent).toContain('Hard danger');
+    expect(host.querySelector('.message-danger summary')?.textContent).toBe('1 acknowledged — Show');
+    expect(host.querySelector('.message-caution summary')?.textContent).toBe('1 unchanged, 1 acknowledged — Show');
+    expect(host.querySelector('.notes-settled')).toBeNull();
+  });
+});
+
 it('keeps the open mixed fold through acknowledgement and unit changes', () => {
   const a = note('Unchanged A', { ack: ack('MOTOR_TOO_LONG', 'A') });
   const b = note('Unchanged B');
@@ -454,7 +517,7 @@ it('stores the highest tier once and brings a type back if it becomes more serio
   click(host.querySelector<HTMLInputElement>('input[aria-label="Mute Landing rate"]')!);
   expect(JSON.parse(localStorage.getItem(PREFS)!).mutedNotes).toEqual([{ type: 'landing-rate', tier: 'caution' }]);
   draw({ surface: 'results', notes: [low, medium, high] });
-  expect(summaries()).toEqual(['1 muted — Show', '1 muted note — Show']);
+  expect(summaries()).toEqual(['1 muted caution — Show', '1 muted note — Show']);
   expect(host.querySelector('.message-danger > p')?.textContent).toBe(high.text);
 });
 
