@@ -10,7 +10,7 @@ import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity, fmtSi, fmtSig, siToUi } from '../prefs/units.js';
 import { loadPresets, type Preset } from '../services/presets.js';
 import type { RecoveryByStage, RecoveryMass } from '../services/recoveryMass.js';
-import type { BranchReport } from '../services/simReport.js';
+import { branchReach, type BranchReport } from '../services/simReport.js';
 import {
   DROGUE_BAND, MAIN_BAND, recoverySizing, type BandAdvice, type Candidate, type RecoverySizing, type RecoverySizingInput,
 } from '../services/recoverySizing.js';
@@ -60,7 +60,7 @@ export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMas
   /** Apogee of the sustainer's group from a matching flight. */
   apogeeM?: number;
   deployments?: RecoverySizingInput['deployments'];
-  boosterApogees?: readonly (Pick<BranchReport, 'stageId' | 'apogee'> & Partial<Pick<BranchReport, 'deployments'>>)[];
+  boosterApogees?: readonly (Pick<BranchReport, 'stageId' | 'apogee' | 'highestAltitude'> & Partial<Pick<BranchReport, 'deployments'>>)[];
   /** Kernel mass of a component (kg), or null. See the substitution note in the service. */
   deviceMass: (node: ComponentNode) => number | null;
 }) {
@@ -122,7 +122,7 @@ export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMas
       const branch = o.isSustainer ? undefined : boosterApogees?.find(b => o.stageId && b.stageId === o.stageId);
       return recoverySizing({
         recovery: o.recovery, tree, deviceMass, presets: presets ?? [], launch, atmosphereModel, scope: o.scope, safetyLimits: safety,
-        apogeeM: o.isSustainer ? apogeeM : branch?.apogee ?? undefined,
+        apogeeM: o.isSustainer ? apogeeM : branch ? branchReach(branch) ?? undefined : undefined,
         deployments: o.isSustainer ? deployments : branch?.deployments,
       });
     }),

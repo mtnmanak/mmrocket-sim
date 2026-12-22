@@ -18,7 +18,7 @@ import { loadoutBatch, recordedConfiguration, runConfigurationHeading } from './
 import { dataHeader, EXPORT_VARS } from './schematicExport.js';
 import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, describeRunChanges, isStabilityCaution, runSafetyLimitsDisclosure, withoutUnavailableSafetyComments,
   reconcileRunStability, runLabelText, runStabilityState,
-  SHARED_RECOVERY_NAME, STORED_DEPLOYMENT_SPEED_LABEL,
+  SHARED_RECOVERY_NAME, STORED_DEPLOYMENT_SPEED_LABEL, branchEndingText,
   type DesignStaticInfo, type DeploymentReport, type SimRun, type StabilityUnit } from './simReport.js';
 import { stabilityReadout } from '../components/stabilityWording.js';
 import { escapeXml } from './xmlUtil.js';
@@ -241,7 +241,11 @@ export function designPrintHtml(input: DesignPrintInput): string {
     if (run.deployments?.length) body.push(...run.deployments.map(deployment));
     else if (run.importedSummary) body.push(p(`${STORED_DEPLOYMENT_SPEED_LABEL}: ${val('velocity', run.velocityAtDeployment)}. This cannot establish a device's air-relative opening speed.`));
     else body.push(p(`Recovery device details unavailable. First recorded deployment: ${val('altitude', run.altitudeAtDeployment)}; opening speed ${val('velocity', run.velocityAtDeployment)}.`));
-    for (const branch of run.branches ?? []) body.push(p(`${branch.name}: ${branch.motorLabel ?? 'motor unknown'}; apogee ${val('altitude', branch.apogee)}; recovery mass ${val('mass', branch.recoveryMass)}; landing descent ${val('velocity', branch.landingRate)}${branch.tumbles ? '; tumble recovery' : ''}.`), ...branch.deployments.map(deployment));
+    for (const branch of run.branches ?? []) {
+      const ending = branchEndingText(branch) ?? `landing descent ${val('velocity', branch.landingRate)}`;
+      body.push(p(`${branch.name}: ${branch.motorLabel ?? 'motor unknown'}; apogee ${val('altitude', branch.apogee)}; recovery mass ${val('mass', branch.recoveryMass)}; ${ending}${branch.tumbles ? '; tumble recovery' : ''}.`),
+        ...branch.deployments.map(deployment));
+    }
     body.push(...commentsOf(withoutUnavailableSafetyComments(run)).map(c => note(c.text, c.level === 'warning' ? 'danger' : c.level === 'caution' ? 'caution' : 'information')));
     for (const warning of run.simWarnings ?? []) {
       const w = formatWarning(warning, u, recordedSafetyLimits(run.safetyLimits));

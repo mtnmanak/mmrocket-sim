@@ -202,6 +202,7 @@ export function loadRuns(): SimRun[] {
       for (const key of ['maxMach', 'maxRollRateRadS', 'rodExitAoa', 'windAvg', 'motorCount'] as const) {
         if (r[key] != null && !Number.isFinite(r[key])) Object.assign(r, { [key]: null });
       }
+      if (typeof r.cantedFins !== 'boolean') delete r.cantedFins;
       // Absent is "model not recorded", as on a run stored before v0.025. A
       // value that is not a model printed "[object Object]" in the export, and
       // a non-boolean Kbf printed "+kbf" beside a model it never flew.
@@ -316,6 +317,8 @@ export function loadRuns(): SimRun[] {
         if (typeof b.name !== 'string') b.name = '';
         if (typeof b.stageId !== 'string') delete b.stageId;
         if (typeof b.motorLabel !== 'string') delete b.motorLabel;
+        if (b.flightEnd !== 'airborne' && b.flightEnd !== 'ground-separation') delete b.flightEnd;
+        if (b.highestAltitude !== undefined && !Number.isFinite(b.highestAltitude)) delete b.highestAltitude;
         if (!Array.isArray(b.deployments)) b.deployments = [];
         else b.deployments = b.deployments.filter((d) => d !== null && typeof d === 'object' && !Array.isArray(d));
       }
@@ -675,7 +678,7 @@ const G_MS2 = 9.80665;
  */
 function buildColumns(u?: UnitSelection, railThreshold?: number, provenance: DesignMatchKey | null = null,
   spreadsheet = false, includeWeatherPlace = false, recordedRodLimits = false,
-  recordedChecks?: RunTableOptions['recordedChecks']): [string, (r: SimRun) => string | number][] {
+  recordedChecks?: RunTableOptions['recordedChecks'], cantedFins = false): [string, (r: SimRun) => string | number][] {
   const delayText = (r: SimRun, field: Parameters<typeof candidateDelayText>[1], format: (value: number) => string = String) =>
     candidateDelayText(r, field, format, spreadsheet ? 'workbook' : 'display');
   // Convert an SI value to the user's unit for `quantity` (SI when no prefs).
@@ -750,7 +753,8 @@ function buildColumns(u?: UnitSelection, railThreshold?: number, provenance: Des
   ['Max Mach', (r) => round(r.maxMach, 3)],
   [`Max acceleration (${sym('acceleration', 'm/s2')})`, (r) => cv('acceleration', r.maxAcceleration)],
   // r/s (revolutions/second) matches the desktop's UNITS_ROLL default unit.
-  ['Max roll rate (r/s)', (r) => round(scaled(r.maxRollRateRadS, 1 / (2 * Math.PI)), 3)],
+  [cantedFins ? 'Max roll rate (r/s) — rough estimate for canted fins' : 'Max roll rate (r/s)',
+    (r) => round(scaled(r.maxRollRateRadS, 1 / (2 * Math.PI)), 3)],
   ['Time to apogee (s)', (r) => round(r.timeToApogee)],
   ['Time to burnout (s)', (r) => round(r.timeToBurnout)],
   ['Time to launch guide exit (s)', (r) => round(r.timeToRodDeparture, 3)],
@@ -984,7 +988,7 @@ function hasRecordedRodLimit(run: SimRun): boolean {
 export function runsToCsv(runs: SimRun[], units?: UnitSelection, railThreshold?: number,
   provenance: DesignMatchKey | null = null, { includeWeatherPlace = false, recordedChecks }: RunTableOptions = {}): string {
   const cols = buildColumns(units, railThreshold, provenance, false, includeWeatherPlace,
-    runs.some(hasRecordedRodLimit), recordedChecks);
+    runs.some(hasRecordedRodLimit), recordedChecks, runs.some(r => r.cantedFins === true));
   cols.push(...trailingRunColumns(units), ...safetyLimitColumns(runs, units));
   const header = cols.map(([label]) => csvCell(label)).join(',');
   const rows = runs.map((r) => cols.map(([, f]) => csvCell(f(r))).join(','));
@@ -1057,7 +1061,7 @@ export function runsToTable(runs: SimRun[], units?: UnitSelection, railThreshold
   headers: string[]; rows: (string | number)[][];
 } {
   const cols = buildColumns(units, railThreshold, provenance, true, false,
-    runs.some(hasRecordedRodLimit), recordedChecks);
+    runs.some(hasRecordedRodLimit), recordedChecks, runs.some(r => r.cantedFins === true));
   const headers = cols.map(([label]) => label);
   const rows = runs.map(r => cols.map(([, f]) => f(r)));
   for (const [label, field, format] of [

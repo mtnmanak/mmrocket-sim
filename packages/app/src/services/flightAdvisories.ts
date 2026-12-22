@@ -6,10 +6,11 @@ import type { MountMotor } from '../model/design.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { INITIAL_UNITS, noticeEqual, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
-import { motorMounts, nameOr, stages } from '../tree/treeModel.js';
+import { hasIgnitionSourceStage, motorMounts, nameOr, stages } from '../tree/treeModel.js';
+import { separationEventOrDefault } from '../tree/sanitize.js';
 import type { DelayResolution } from './autoDelaySolver.js';
 import { mountNamesOf } from './batchLoadout.js';
-import { knownIgnitionEvent } from './ignitionEvent.js';
+import { knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
 
 /** Read landings in branch order so a branch can inherit its parent's touchdown. */
 export function branchLandings<T extends { events?: readonly FlightEvent[] }>(branches: readonly T[]) {
@@ -32,7 +33,8 @@ export function branchLandings<T extends { events?: readonly FlightEvent[] }>(br
       const time = landings.get(parent)?.time;
       return time !== undefined && time <= split.time;
     })) {
-      landings.set(branch, { time: split.time, inherited: true });
+      // Dec21:S7a-b7: the child can also copy events between touchdown and separation.
+      landings.set(branch, { time: Math.max(...parents.map(parent => landings.get(parent)!.time)), inherited: true });
     }
   }
   return landings;
@@ -98,7 +100,7 @@ export function zeroDelayRecoveryAdvice(
 }
 
 type ChargeMotor = readonly [string, MountMotor];
-type ChargeTarget = { id: string; name: string; kind: 'recovery' | 'ignition'; scope: string; automatic?: boolean };
+type ChargeTarget = { id: string; name: string; kind: 'recovery' | 'ignition' | 'separation'; scope: string; automatic?: boolean };
 
 /** Recovery uses the nearest assembly. Ignition uses the source stage's upper stage. */
 function chargeDependencies(tree: RocketTree, motors: readonly ChargeMotor[], names?: Record<string, string>) {
@@ -107,6 +109,13 @@ function chargeDependencies(tree: RocketTree, motors: readonly ChargeMotor[], na
   const upperStages = new Map<string, string>();
   const owners = new Map<string, { stage: string; assembly: string }>();
   const targets: ChargeTarget[] = [];
+  // Dec21:BX-2: the kernel skips stage zero and compares the charge source's
+  // stage number with the separating stage's, including for parallel stages.
+  const addSeparation = (node: ComponentNode, id: string) => {
+    if (separationEventOrDefault(String(node['separationEvent'] ?? '')) === 'ejection') {
+      targets.push({ id, name: noteField(nameOr(node, 'Stage')), kind: 'separation', scope: id });
+    }
+  };
   const walk = (nodes: ComponentNode[], stage: string, assembly: string): void => {
     for (const node of nodes) {
       const ownerStage = node.type === 'parallelstage' && node.id ? node.id : stage;
@@ -114,6 +123,7 @@ function chargeDependencies(tree: RocketTree, motors: readonly ChargeMotor[], na
       if (ownerStage !== stage) {
         stageOrder.set(ownerStage, stageOrder.size);
         upperStages.set(ownerStage, stage);
+        addSeparation(node, ownerStage);
       }
       if (node.id) {
         owners.set(node.id, { stage: ownerStage, assembly: ownerAssembly });
@@ -127,6 +137,8 @@ function chargeDependencies(tree: RocketTree, motors: readonly ChargeMotor[], na
   for (const [i, stage] of core.entries()) {
     if (!stage.id) continue;
     stageOrder.set(stage.id, stageOrder.size);
+    owners.set(stage.id, { stage: stage.id, assembly: stage.id });
+    if (i > 0) addSeparation(stage, stage.id);
     const upper = core[i - 1]?.id;
     if (upper) upperStages.set(stage.id, upper);
     walk(stage.children ?? [], stage.id, stage.id);
@@ -144,7 +156,8 @@ function chargeDependencies(tree: RocketTree, motors: readonly ChargeMotor[], na
   }
   const sourceScope = (id: string, kind: ChargeTarget['kind']): string | undefined => {
     const owner = owners.get(id);
-    return kind === 'recovery' ? owner?.assembly : owner && upperStages.get(owner.stage);
+    if (kind === 'recovery') return owner?.assembly;
+    return kind === 'separation' ? owner?.stage : owner && upperStages.get(owner.stage);
   };
   return { targets, sourceScope, owners, stageOrder, core };
 }
@@ -152,8 +165,27 @@ function chargeDependencies(tree: RocketTree, motors: readonly ChargeMotor[], na
 export function pluggedMotorPickAdvice(tree: RocketTree, id: string, motors: readonly ChargeMotor[]): string | null {
   const { targets, sourceScope } = chargeDependencies(tree, motors);
   const affected = targets.filter(target => target.id !== id && sourceScope(id, target.kind) === target.scope);
-  const actions = affected.map(target => `${target.kind === 'recovery' ? 'deploy' : 'ignite the motor in'} “${target.name}”`);
-  return actions.length ? `This motor is plugged and has no ejection charge. Without another charge, the rocket cannot ${actions.join(' or ')}. Check deployment and ignition settings before flying.` : null;
+  if (!affected.length) return null;
+  const actions = affected.filter(target => target.kind !== 'separation')
+    .map(target => `${target.kind === 'recovery' ? 'deploy' : 'ignite the motor in'} “${target.name}”`);
+  const separation = affected.find(target => target.kind === 'separation');
+  return 'This motor is plugged and has no ejection charge.'
+    + (actions.length ? ` Without another charge, the rocket cannot ${actions.join(' or ')}. Check deployment and ignition settings before flying.` : '')
+    + (separation ? ` “${separation.name}” will not separate by itself unless another motor in that stage fires a charge. Check the separation setting before flying.` : '');
+}
+
+/** Preflight can tell when no assigned motor can supply the stage's charge. */
+export function pluggedSeparationStages(tree: RocketTree, motors: readonly ChargeMotor[]): string[] {
+  if (!motors.some(([, motor]) => !motor.meta.autoDelay && motor.spec.ejectionDelay === Infinity)) return [];
+  const { targets, sourceScope } = chargeDependencies(tree, motors);
+  const supplying = new Set<string | undefined>();
+  const plugged = new Set<string | undefined>();
+  for (const [id, motor] of motors) {
+    if (knownUnlitIgnition(motor.ignition.event, !hasIgnitionSourceStage(tree, id))) continue;
+    (motor.meta.autoDelay || motor.spec.ejectionDelay !== Infinity ? supplying : plugged).add(sourceScope(id, 'separation'));
+  }
+  return targets.flatMap(target => target.kind === 'separation' && plugged.has(target.scope)
+    && !supplying.has(target.scope) ? [target.id] : []);
 }
 
 export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly ChargeMotor[],
@@ -231,10 +263,20 @@ export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly Cha
       const shared = carries(id, target.id, event, i);
       return requireTrigger ? shared === true && autoUsesCharge(target, event, i) : shared !== false;
     }));
+  // "It stayed attached" is only known once the whole flight is in: a recording that stops early can still have a
+  // charge to come, and a stage dropped above this one takes it along (the kernel cuts every higher stage number).
+  const landed = result.events.some(event => event.type === 'GROUND_HIT');
+  const takenAlong = (target: ChargeTarget) => branches.some(({ events }) => events.some(event =>
+    event.type === 'STAGE_SEPARATION' && event.sourceId !== target.id
+    && (stageOrder.get(event.sourceId ?? '') ?? Infinity) < stageOrder.get(target.id)!));
   const affected = targets.filter(target => {
-    const acted = branches.some(({ events }) => events.some(e => target.kind === 'recovery'
-      ? e.type === 'RECOVERY_DEVICE_DEPLOYMENT' && e.sourceId === target.id
-      : e.type === 'IGNITION' && e.motorMountId === target.id));
+    if (target.kind === 'separation' && (!landed || takenAlong(target))) return false;
+    const acted = branches.some(({ events }) => events.some(e => {
+      if (target.kind === 'separation') return e.type === 'STAGE_SEPARATION'
+        && (e.sourceId === target.id || (!e.sourceId && (!e.source || noteField(e.source) === target.name)));
+      return target.kind === 'recovery' ? e.type === 'RECOVERY_DEVICE_DEPLOYMENT' && e.sourceId === target.id
+        : e.type === 'IGNITION' && e.motorMountId === target.id;
+    }));
     // The missed action is observed, so it is reported whenever a plugged burnout could have been its trigger (a branch
     // known to exclude the target never counts). Naming the plug as the cause needs affirmative ownership, below.
     return !acted && reaches(target, 'BURNOUT', false) && !reaches(target, 'EJECTION_CHARGE');
@@ -245,7 +287,9 @@ export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly Cha
     cause: attributed.length ? `Plugged motors produced no ejection charge for ${attributed.map(target => `“${target.name}”`).join(', ')}.` : null,
     consequences: affected.map(target => target.kind === 'recovery'
       ? { type: 'plugged-recovery-consequence', text: `“${target.name}” did not deploy. The rocket can descend too fast.` }
-      : { type: 'plugged-ignition-consequence', text: `The motor in “${target.name}” did not ignite. The rocket carried that motor unburned.` }),
+      : target.kind === 'ignition'
+        ? { type: 'plugged-ignition-consequence', text: `The motor in “${target.name}” did not ignite. The rocket carried that motor unburned.` }
+        : { type: 'plugged-separation-consequence', text: `“${target.name}” did not separate. It remained attached, adding weight and drag.` }),
     // The devices reported as not deployed: the report's generic "did not open in flight" caution skips them,
     // so one missed device is not reported twice (v0.227 corpus check: 38-54 2-stage.ork, goblin-256.ork).
     recoveryIds: affected.flatMap(target => target.kind === 'recovery' ? [target.id] : []),
@@ -299,6 +343,7 @@ export function flightLimitAdvice(result: FlightResult, rawLimits: FlightAdvisor
     apogee: result.summary.maxAltitude, mach: result.summary.maxMachNumber },
   ...boosterBranches(result).map(b => ({ name: b.name, series: b.series, events: b.events,
     apogee: peak(b.series.altitude), mach: peak(b.series.mach) }))];
+  const landings = branchLandings(flights);
   for (const flight of flights) {
     const context = `${noteField(configuration)} — ${noteField(flight.name)}`;
     if (limits.maxAirspeedMs !== undefined) {
@@ -342,7 +387,7 @@ export function flightLimitAdvice(result: FlightResult, rawLimits: FlightAdvisor
     else if (!flight.events.some(e => e.type === 'APOGEE')) {
       check('apogee', 'Apogee', null, 'no apogee event was recorded, so the flight maximum is not established');
     } else check('apogee', 'Apogee', flight.apogee);
-    const groundTime = flight.events.find(e => e.type === 'GROUND_HIT')?.time;
+    const groundTime = landings.get(flight)?.time;
     for (const event of flight.events.filter(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT'
       && (groundTime === undefined || e.time < groundTime))) {
       const matches = nodes.filter(n => ['parachute', 'streamer'].includes(n.type)

@@ -5,7 +5,7 @@ import { flownLoadoutText, runMotorName, hasLegacyLaunchPeers, launchMountCounts
 import { NO_LIFTOFF_ABORT_DETAIL } from './guideExitValues.js';
 import { scanWindAngleReserve, scanWindAngleReserveAsync, type WindAngleReserve, type WindReserveRocket, type WindReserveScan } from './windAngleReserve.js';
 import { noticeEqual, INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
-import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatCustomSafetySpeed, formatSafetyLimit, formatSafetySpeedBand, invalidRecordedSafetyLimits, normalizeSafetyLimits, recordedSafetyLimits, SAFETY_LIMIT_FIELDS, SAFETY_LIMIT_KEYS, safetyLimitsText, type SafetyLimitKey, type SafetyLimits } from './safetyLimits.js';
+import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatCustomSafetySpeed, formatSafetyLimit, formatSafetySpeedBand, invalidRecordedSafetyLimits, meetsRodExitMinimum, normalizeSafetyLimits, recordedSafetyLimits, SAFETY_LIMIT_FIELDS, SAFETY_LIMIT_KEYS, safetyLimitsText, type SafetyLimitKey, type SafetyLimits } from './safetyLimits.js';
 import type { RecordedFlightOverride } from './flightOverrideSummary.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { stageMotorInfo as motorInfoOf } from './flightPipeline.js';
@@ -450,7 +450,7 @@ export function openingPolicy(role: RecoveryRole, limits: SafetyLimits = DEFAULT
       || limits.warnDeploymentVelocity !== DEFAULT_SAFETY_LIMITS.warnDeploymentVelocity
       ? 'The app applies your opening-speed limits to both drogue and main.'
       : role === 'unknown' ? 'Recovery role unknown: using the generic opening-speed limits.'
-      : `${role === 'drogue' ? 'Drogue' : 'Main'} role, inferred from opening order: using the owner's shared opening-speed limits for drogue and main. `
+      : `${role === 'drogue' ? 'Drogue' : 'Main'} role, inferred from opening order: using the app's default opening-speed limits, the same for drogue and main. `
         + 'The app does not check near-apogee timing or apply separate drogue opening limits.' };
 }
 
@@ -629,8 +629,12 @@ export interface BranchReport {
   name: string;
   /** That stage's motor, when known. */
   motorLabel?: string;
-  /** Branch apogee (m) — the altitude at separation, roughly. */
+  /** Peak altitude after separation (m). */
   apogee: number | null;
+  /** The highest altitude the stage reached, attached or not (m). Only when it is not `apogee`: see {@link branchReach}. */
+  highestAltitude?: number;
+  /** Exceptional branch endings. Absent on ordinary landings and older runs. */
+  flightEnd?: 'airborne' | 'ground-separation';
   /** True when the branch shows tumble recovery (no device, TUMBLE event). */
   tumbles: boolean;
   deployments: DeploymentReport[];
@@ -640,6 +644,18 @@ export interface BranchReport {
   recoveryMass?: number | null;
   /** The stage carries a parachute or streamer; absent when not known (older runs). */
   recoveryFitted?: boolean;
+}
+
+/** How high the stage has been, attached or not: what an altitude-triggered device aboard has seen. Older runs hold it in `apogee`. */
+export function branchReach(branch: Pick<BranchReport, 'apogee' | 'highestAltitude'>): number | null {
+  return branch.highestAltitude ?? branch.apogee;
+}
+
+export function branchEndingText(branch: BranchReport): string | null {
+  if (branch.flightEnd === 'ground-separation') return 'separated on the ground';
+  if (branch.flightEnd === 'airborne') return branch.recoveryFitted && !branch.deployments.length
+    ? 'deployment and landing unconfirmed' : 'landing unconfirmed';
+  return null;
 }
 
 export interface SimRun extends WindProfileConditions, AeroProvenance {
@@ -829,6 +845,8 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   landingBearingDeg?: number | null;
   /** Peak |roll rate| over the flight (rad/s, from dΦ). Same absence rules. */
   maxRollRateRadS?: number | null;
+  /** Fin cant recorded from the flown tree. Absence preserves older reports. */
+  cantedFins?: boolean;
   /** Sampled ascent peaks (Pa and Pa·rad); absent on older stored runs. */
   loads?: FlightLoads;
 
@@ -2016,8 +2034,7 @@ function eventTime(result: FlightResult, type: string): number | null {
  * the deployment rows drop it (extractDeployments), and so must every other
  * reading of "the deployment": its time, altitude, speed and the recovery weight.
  */
-function inFlightDeployTime(events: FlightEvent[]): number | null {
-  const ground = events.find((e) => e.type === 'GROUND_HIT')?.time;
+function inFlightDeployTime(events: FlightEvent[], ground = events.find(e => e.type === 'GROUND_HIT')?.time): number | null {
   return events.find((e) => e.type === 'RECOVERY_DEVICE_DEPLOYMENT'
     && (ground === undefined || e.time < ground))?.time ?? null;
 }
@@ -2043,7 +2060,8 @@ export function barrowmanMach2Evidence(model: string): string {
 
 /** Main-flight samples before apogee, recovery, tumbling or abort. */
 function fastBarrowmanMarginNote(
-  result: FlightResult, guideExit: number | null, deploy: number | null, floorCal: number, model: string,
+  result: FlightResult, guideExit: number | null, deploy: number | null, separation: number,
+  padFloor: number, separatedFloor: number, model: string,
 ): { type: NoteType; text: string; level: CommentLevel } {
   const { series, events } = result;
   const abort = events.find(e => e.type === 'SIM_ABORT');
@@ -2077,6 +2095,7 @@ function fastBarrowmanMarginNote(
   }
 
   let lowest: { margin: number; mach: number } | undefined;
+  let belowFloor: typeof lowest;
   if (guideExit !== null) for (let i = 0; i < series.time.length; i++) {
     const t = series.time[i]!;
     const mach = series.mach[i]!;
@@ -2084,43 +2103,47 @@ function fastBarrowmanMarginNote(
     if (t < guideExit || t >= end || !Number.isFinite(mach) || mach < MACH_BARROWMAN_MARGIN_THRESHOLD
       || !Number.isFinite(margin)) continue;
     if (!lowest || margin < lowest.margin) lowest = { margin, mach };
+    // Dec21:S7a-3: a lower reading can pass on the stack while a higher
+    // reading fails once the short-rocket allowance no longer applies.
+    if (margin < (t < separation ? padFloor : separatedFloor) && (!belowFloor || margin < belowFloor.margin)) {
+      belowFloor = { margin, mach };
+    }
   }
 
   if (!lowest) {
     return { type: 'barrowman-fast-model-limit', level: 'info', text: `${evidence} `
       + `To compare, fly it on ${alternative}.` };
   }
-  const { margin, mach } = lowest;
-  const reading = `${margin.toFixed(2)} cal at Mach ${mach.toFixed(2)}`;
-  if (margin < floorCal) {
+  if (belowFloor) {
+    const reading = `${belowFloor.margin.toFixed(2)} cal at Mach ${belowFloor.mach.toFixed(2)}`;
     return { type: 'barrowman-fast-low-margin', level: 'caution', text: `Stability margin fell to ${reading}. ${evidence} `
       + `Verify the rocket’s stability before flight. Fly it on ${alternative} and compare before changing the design.` };
   }
+  const { margin, mach } = lowest;
   return { type: 'barrowman-fast-model-limit', level: 'info', text: `${evidence} The simulated stability margin above about Mach 2 `
     + `(lowest ${margin.toFixed(2)} cal, at Mach ${mach.toFixed(2)}) may be too low. `
     + `To compare, fly it on ${alternative}.` };
 }
 
 /** Shared sampling instant for each branch (open-items: Booster recovery weight in the launch report). */
-function recoveryMassTime(events: FlightEvent[]): number | null {
+function recoveryMassTime(events: FlightEvent[], ground = events.find(e => e.type === 'GROUND_HIT')?.time): number | null {
   const lastOf = (type: string): number | null => {
     const hits = events.filter((e) => e.type === type);
     return hits.length > 0 ? hits[hits.length - 1]!.time : null;
   };
-  const firstDeploy = inFlightDeployTime(events);
+  const firstDeploy = inFlightDeployTime(events, ground);
   const settled = [lastOf('BURNOUT'), lastOf('STAGE_SEPARATION'), firstDeploy]
     .filter((t): t is number => t !== null && Number.isFinite(t));
   if (settled.length === 0) return null;
   // What comes down is what touches down: a motor that lights or burns out
   // after the ground hit changes the mass only after landing.
-  const ground = events.find((e) => e.type === 'GROUND_HIT')?.time;
   const latest = Math.max(...settled);
   return ground !== undefined && Number.isFinite(ground) && latest > ground ? ground : latest;
 }
 
-function boosterRecoveryMass(events: FlightEvent[], series: FlightSeries): number | null {
-  if (inFlightDeployTime(events) === null) return null;
-  const t = recoveryMassTime(events);
+function boosterRecoveryMass(events: FlightEvent[], series: FlightSeries, touchdown: number): number | null {
+  if (inFlightDeployTime(events, touchdown) === null) return null;
+  const t = recoveryMassTime(events, touchdown);
   // Do not extrapolate a truncated booster flight into a weight under canopy.
   if (t === null || !(t >= series.time[0]! && t <= series.time[series.time.length - 1]!)) return null;
   const mass = at(series.time, series.mass, t);
@@ -2216,7 +2239,7 @@ function extractDeployments(
   series: FlightSeries,
   /** Speed over the ground AT IMPACT (m/s) — a velocity, not a time. */
   groundHit: number | null,
-  /** The GROUND_HIT event's TIME. See tSettled below for why it is not the last sample. */
+  /** Touchdown time, including a parent's touchdown before a split on the ground. */
   tGroundHit: number | null,
   recoveryFor: (event: FlightEvent) => FlownRecoveryDevice | 'shared-name' | undefined,
   limits: SafetyLimits,
@@ -2742,12 +2765,22 @@ export function buildSimRun(input: {
     ?? (staticLift ? shownStability(info) : null);
   const launchGuideDesignValues = useDesignEstimate ? (['cg', 'cp', 'stability'] as const).filter(key =>
     sampleAt(key === 'cg' ? series.cgLocation : key === 'cp' ? series.cpLocation : series.stability, iRodClear) === null) : [];
-  // The flight-series margin (calibers, at launch) rescaled onto the same
-  // denominator the design views use, so the Results tab can honour the
-  // stability-unit preference without re-deriving anything.
-  const launchStaticMarginPct = launchStaticMarginCal === null
-    ? null
-    : (launchStaticMarginCal * info.refDiameter) / stabilityLength(info) * 100;
+  const detachedCarriers = boosterBranches(result);
+  const firstSeparation = Math.min(Infinity, ...[result, ...detachedCarriers].flatMap(branch =>
+    branch.events.filter(e => e.type === 'STAGE_SEPARATION' && Number.isFinite(e.time)).map(e => e.time)));
+  const marginSampleTime = sampleAt(series.time, iRodClear);
+  const separatedByMarginSample = marginSampleTime !== null && firstSeparation <= marginSampleTime;
+  const sampledMargin = sampleAt(series.stability, iRodClear);
+  const sampleCp = sampleAt(series.cpLocation, iRodClear);
+  const sampleCg = sampleAt(series.cgLocation, iRodClear);
+  const activeLength = series.activeLength?.[iRodClear];
+  // Dec21:S7a-b6: match the plot's use of the active airframe at this sample.
+  const launchStaticMarginPct = launchStaticMarginCal === null ? null
+    : sampledMargin !== null && sampleCp !== null && sampleCg !== null
+      && activeLength != null && Number.isFinite(activeLength) && activeLength > 0
+      ? (sampleCp - sampleCg) / activeLength * 100
+      : sampledMargin !== null && separatedByMarginSample ? null
+        : launchStaticMarginCal * info.refDiameter / stabilityLength(info) * 100;
 
   const altitudeAtDeployment = tDeploy !== null ? at(series.time, series.altitude, tDeploy) : null;
 
@@ -2794,7 +2827,7 @@ export function buildSimRun(input: {
   // Booster branches (staged flights): each separated stage flies its OWN
   // descent — apogee, recovery (or tumble), and landing verdict per stage.
   const branches: BranchReport[] = [];
-  const detachedCarriers = boosterBranches(result);
+  const landings = branchLandings([result, ...detachedCarriers]);
   const mountStages = input.advisoryTree ? kernelStageIdByNode(input.advisoryTree) : undefined;
   const missedRecovery: { device: FlownRecoveryDevice; branch?: string }[] = [];
   const ignited = new Set([...result.events, ...detachedCarriers.flatMap(b => b.events)]
@@ -2807,36 +2840,46 @@ export function buildSimRun(input: {
     ? motorInfoOf(input.advisoryTree, installedMounts(input.advisoryMotors, input.refusedMountIds)
       .filter(([id, mm]) => !didNotIgnite(id, mm)), stages(input.advisoryTree), true) : undefined;
   for (const b of detachedCarriers) {
-    const stageId = b.events.find(e => e.type === 'STAGE_SEPARATION')?.sourceId;
+    const split = b.events.find(e => e.type === 'STAGE_SEPARATION');
+    const stageId = split?.sourceId;
     const facts = stageId && motorsByStageId ? motorsByStageId[stageId] : stageMotorInfo?.[b.name];
     const recoveryStageId = b.events.find(e => e.type === 'STAGE_SEPARATION' && e.sourceId
       && recoveryById && Object.hasOwn(recoveryById, e.sourceId))?.sourceId;
     const recoveryFitted = recoveryStageId !== undefined ? recoveryById![recoveryStageId]
       : recoveryStages ? recoveryStages.includes(b.name) : undefined;
-    const alt = b.series.altitude.filter((v): v is number => v !== null && Number.isFinite(v));
-    const groundEv = b.events.find((e) => e.type === 'GROUND_HIT');
+    const touchdown = landings.get(b);
+    const impact = touchdown && !touchdown.inherited ? touchdown.time : null;
+    // Dec21:S7a-b9: the kernel copies the carrier's samples into the new branch.
+    const alt = touchdown?.inherited ? [] : b.series.altitude.filter((v, i) =>
+      Number.isFinite(v) && (!split || b.series.time[i]! >= split.time));
+    const apogee = alt.length ? Math.max(...alt) : null;
+    const reached = b.series.altitude.filter(v => Number.isFinite(v));
+    const highest = reached.length ? Math.max(...reached) : null;
     if (stageId && mountStages?.has(stageId)) {
-      for (const device of missedRecoveryOn(b.events, groundEv?.time ?? null, id => mountStages.get(id) === stageId)) {
+      for (const device of missedRecoveryOn(b.events, impact, id => mountStages.get(id) === stageId)) {
         missedRecovery.push({ device, branch: b.name });
       }
     }
-    const vHit = groundEv ? at(b.series.time, b.series.velocity, groundEv.time) : null;
+    const vHit = impact === null ? null : at(b.series.time, b.series.velocity, impact);
     const landing = vHit !== null && Number.isFinite(vHit) ? Math.abs(vHit) : null;
     const bDeployments = extractDeployments(
-      b.events, b.series, landing, groundEv?.time ?? null, recoveryFor, limits);
-    const bLanding = !groundEv ? null : bDeployments.length > 0
+      b.events, b.series, landing, touchdown?.time ?? null, recoveryFor, limits);
+    const bLanding = impact === null ? null : bDeployments.length > 0
       ? (bDeployments[bDeployments.length - 1]!.descentRate ?? landing)
-      : (verticalRateAt(b.series,
-        groundEv?.time ?? b.series.time[b.series.time.length - 1] ?? 0) ?? landing);
+      : (verticalRateAt(b.series, impact) ?? landing);
     branches.push({
       name: b.name,
       ...(stageId ? { stageId } : {}),
       ...(facts?.highPower !== undefined ? { highPower: facts.highPower } : {}),
       motorLabel: facts?.label,
-      apogee: alt.length ? Math.max(...alt) : null,
+      apogee,
+      ...(highest !== null && highest !== apogee ? { highestAltitude: highest } : {}),
+      ...(!touchdown ? { flightEnd: 'airborne' as const }
+        : touchdown.inherited ? { flightEnd: 'ground-separation' as const } : {}),
       tumbles: b.events.some((e) => e.type === 'TUMBLE'),
       deployments: bDeployments,
-      recoveryMass: groundEv && !b.events.some(e => e.type === 'SIM_ABORT') ? boosterRecoveryMass(b.events, b.series) : null,
+      recoveryMass: impact !== null && !b.events.some(e => e.type === 'SIM_ABORT')
+        ? boosterRecoveryMass(b.events, b.series, impact) : null,
       // Vertical, like the sustainer's — a booster drifts in the same wind, and
       // judging its arrival on ground speed charged the wind against it too.
       landingRate: bLanding,
@@ -2952,16 +2995,11 @@ export function buildSimRun(input: {
   const drift = tGround === null ? { distanceM: null, bearingDeg: null } : extractLandingDrift(series);
   const maxRollRateRadS = extractMaxRollRate(series);
 
-  const safeLiftoffSpeed = rodExitVelocity !== null
-    ? (rodExitVelocity >= limits.minRodExitVelocity || noticeEqual(rodExitVelocity, limits.minRodExitVelocity)) : null;
+  const safeLiftoffSpeed = rodExitVelocity !== null ? meetsRodExitMinimum(rodExitVelocity, limits.minRodExitVelocity) : null;
   const safeThrustToWeight = thrustToWeightAtRod !== null
     ? thrustToWeightAtRod >= limits.minThrustToWeight : null;
   const missedRecoveryDeployment = missedRecovery.length ? true : undefined;
   const safeDeployment = deploymentVerdict({ deployments, branches, velocityAtDeployment, missedRecoveryDeployment, safetyLimits });
-  const marginSampleTime = sampleAt(series.time, iRodClear);
-  const separatedByMarginSample = marginSampleTime !== null && [result, ...boosterBranches(result)].some(
-    branch => branch.events.some(e => e.type === 'STAGE_SEPARATION' && e.time <= marginSampleTime),
-  );
   let windAngleReserve: WindAngleReserve | undefined;
   const diagnose = input.windReserveRocket?.aeroDiagnostics?.bind(input.windReserveRocket);
   if (diagnose && tGround !== null && tRodExit !== null && !result.events.some(e => e.type === 'SIM_ABORT')) {
@@ -2998,7 +3036,8 @@ export function buildSimRun(input: {
   const sourceMinimum = info.safetyLimits?.minStaticMargin ?? DEFAULT_SAFETY_LIMITS.minStaticMargin;
   const lengthFloor = info.stabilityFloorCal !== undefined && info.stabilityFloorCal < sourceMinimum
     ? info.stabilityFloorCal : undefined;
-  const floorCal = separatedByMarginSample ? limits.minStaticMargin : normalizeStabilityFloor(lengthFloor, limits);
+  const padFloor = normalizeStabilityFloor(lengthFloor, limits);
+  const floorCal = separatedByMarginSample ? limits.minStaticMargin : padFloor;
   const marginState = stabilityState(launchStaticMarginCal, floorCal, limits);
   const staticMarginOk = marginState === null ? null : marginState === 'ok' || marginState === 'short-ok';
   const hasMarginAdvisory = marginState === 'under' || isStabilityCaution(marginState);
@@ -3149,7 +3188,8 @@ export function buildSimRun(input: {
       + 'changes the model for the entire flight, so expect stability and apogee to shift.');
   }
   if (aeroModel === 'classic' && summary.maxMachNumber > MACH_BARROWMAN_MARGIN_THRESHOLD) {
-    const note = fastBarrowmanMarginNote(result, tRodExit, tDeploy, floorCal, aeroModelLabel(aeroModel, rogersKbf));
+    const note = fastBarrowmanMarginNote(result, tRodExit, tDeploy, firstSeparation,
+      padFloor, limits.minStaticMargin, aeroModelLabel(aeroModel, rogersKbf));
     say(note.type, note.text, note.level);
   }
   const usesNozzleModel = pressureThrustActive({ aeroModel, ...(rogersKbf !== undefined ? { rogersKbf } : {}) });
@@ -3187,11 +3227,14 @@ export function buildSimRun(input: {
     const measured = thrustToWeightAtRod!.toFixed(1);
     const key = 'minThrustToWeight';
     const bound = limitText(key);
+    const roundedTie = Number(measured) >= Number(bound.split(':', 1)[0]);
     if (custom(key)) {
-      const comparison = Number(measured) >= Number(bound.split(':', 1)[0])
-        ? 'at rod exit is just below' : `${measured}:1 at rod exit is below`;
+      const comparison = roundedTie ? 'at rod exit is just below' : `${measured}:1 at rod exit is below`;
       say('thrust-to-weight-low', `Thrust:weight ${comparison} your ${bound} minimum${defaultText(key)}.`, 'warning', undefined, key);
-    } else say('thrust-to-weight-low', `Thrust:weight ${measured}:1 at rod exit < ${bound}.`, 'warning', undefined, key);
+    } else {
+      const comparison = roundedTie ? 'at rod exit is just below' : `${measured}:1 at rod exit <`;
+      say('thrust-to-weight-low', `Thrust:weight ${comparison} ${bound}.`, 'warning', undefined, key);
+    }
   }
   /**
    * DEVICES THAT OPEN TOGETHER SHARE ONE SENTENCE (v0.171). A cluster of mains,
@@ -3357,9 +3400,18 @@ export function buildSimRun(input: {
   for (const b of branches) {
     const landTxt = b.landingRate !== null ? speed(b.landingRate) : 'unknown speed';
     if (b.deployments.length === 0 && b.highPower === true) {
-      say(b.recoveryFitted ? 'booster-recovery-never-opened' : 'booster-no-recovery', b.recoveryFitted
-        ? `${noteField(b.name)}'s recovery device never opened — a booster this size must recover actively; it ${b.tumbles ? 'tumbles' : 'falls'} in at ${landTxt}. Check its deployment event.`
-        : `${noteField(b.name)} has NO recovery device — a booster this size must recover actively; it ${b.tumbles ? 'tumbles' : 'falls'} in at ${landTxt}.`, 'warning');
+      const name = noteField(b.name);
+      const descent = b.flightEnd === 'ground-separation' ? 'it separated on the ground'
+        : b.flightEnd === 'airborne' ? 'the recording ended before landing'
+          : `it ${b.tumbles ? 'tumbles' : 'falls'} in at ${landTxt}`;
+      if (!b.recoveryFitted) {
+        say('booster-no-recovery', `${name} has NO recovery device — a booster this size must recover actively; ${descent}.`, 'warning');
+      } else if (b.flightEnd === 'airborne') {
+        say('booster-recovery-unconfirmed', `${name}: deployment and landing are unconfirmed because the recording ended before either event.`, 'info');
+      } else {
+        const opening = b.flightEnd === 'ground-separation' ? 'never opened before touchdown' : 'never opened';
+        say('booster-recovery-never-opened', `${name}'s recovery device ${opening} — a booster this size must recover actively; ${descent}. Check its deployment event.`, 'warning');
+      }
     } else if (b.safeLandingRate === false) {
       const group = b.deployments.filter(d => d.isLanding);
       say('landing-rate', `${noteField(b.name)} lands ${landingText(b.landingRate!)}`, 'warning', group.length ? {
@@ -3490,6 +3542,7 @@ export function buildSimRun(input: {
     landingDistanceM: drift.distanceM,
     landingBearingDeg: drift.bearingDeg,
     maxRollRateRadS,
+    ...(input.advisoryTree ? { cantedFins: hasRollForcing(input.advisoryTree) } : {}),
     loads: flightLoads(result),
     windAvg: launch.windAverage,
     windSigma: launch.windLevels?.length ? profileSurface(launch.windLevels).windStdDev : launch.windStdDev,

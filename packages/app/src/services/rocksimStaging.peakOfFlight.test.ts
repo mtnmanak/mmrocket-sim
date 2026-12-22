@@ -125,6 +125,7 @@ describe('Peak of Flight RockSim separation timers (121)', () => {
       ['1', '2', 'I11.staging-delays', 'different delays (1 s, 2 s)']] as const) {
       const result = importRkt(staged(delay, 1.1, second));
       expect(result.noteTiers).toContainEqual(expect.objectContaining({ kind: code, tier: 'caution', text: expect.stringContaining(text) }));
+      expect(result.notes.some(note => note.includes('the lower stage stays attached'))).toBe(delay === '-2'); // Dec21:BX-2
       expect(Object.values(result.motors).find(r => (r.ignitionEvent === 'burnout' || r.ignitionEvent === 'ejectioncharge'))?.ignitionDelay).toBe(1.1);
     }
   });

@@ -44,7 +44,7 @@ it('bounds duplicate long upper-stage names in plugged-charge advice', () => {
     { type: 'stage', id: 'upper', children: ids.map(id => ({
       type: 'innertube', id, name, motorMount: true, outerRadius: 0.01, thickness: 0.001,
     })) },
-    { type: 'stage', id: 'lower', children: [{ type: 'innertube', id: 'booster', motorMount: true }] },
+    { type: 'stage', id: 'lower', separationEvent: 'burnout', children: [{ type: 'innertube', id: 'booster', motorMount: true }] },
   ] };
   const upperMotors = ids.map(id => [id, testMotor(false, 3)] as const);
   const result = probeFlight();

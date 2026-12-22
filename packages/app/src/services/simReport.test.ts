@@ -1,4 +1,4 @@
-import { descentVerdict, runStabilityState } from './simReport.js';
+import { branchReach, descentVerdict, runStabilityState } from './simReport.js';
 import { gradeBatchRun, type Criteria } from './batchCriteria.js';
 import { effectiveSafetyLimits, type SafetyLimits } from './safetyLimits.js';
 import { probeFlight, testMotor, testResolution } from './autoDelay.testSupport.js';
@@ -137,6 +137,48 @@ it('reports a device that a plugged charge left undeployed once, not also as "di
   expect(deploymentVerdict(run)).toBe('caution');
 });
 
+it.each(['stage', 'parallelstage'] as const)('Dec21:BX-2 identifies why a plugged %s stayed attached', type => {
+  const booster: ComponentNode = { type, id: 'booster', name: 'Booster', children: [
+    { type: 'innertube', id: 'mount', motorMount: true },
+  ] };
+  const upper: ComponentNode = { type: 'stage', id: 'upper', children: type === 'parallelstage' ? [booster] : [] };
+  const tree: RocketTree = { components: type === 'stage' ? [upper, booster] : [upper] };
+  const result = fakeResult();
+  result.events = [{ type: 'BURNOUT', time: 2, motorMountId: 'mount' }, { type: 'GROUND_HIT', time: 11 }];
+  const report = () => buildSimRun({ result, info, motor, advisoryTree: tree,
+    advisoryMotors: [['mount', testMotor(false, Infinity)]], launch: DEFAULT_CONDITIONS, rocketName: 'Attached', execMs: 1 });
+  const run = report();
+  expect.soft(run.pluggedChargeConsequences).toEqual([expect.stringContaining('“Booster” did not separate')]);
+  expect.soft(flightNotes(run, INITIAL_UNITS).comments).toContainEqual(expect.objectContaining({
+    type: 'plugged-separation-consequence', tier: 'danger', text: expect.stringContaining('remained attached'),
+  }));
+  // A recording that stops in the air can still have a charge to come: nothing is said about separation yet.
+  const landing = result.events.pop()!;
+  expect(report().pluggedChargeConsequences).toBeUndefined();
+  result.events.push(landing);
+  result.events.splice(1, 0, { type: 'STAGE_SEPARATION', sourceId: 'booster', time: 3 });
+  expect(report().pluggedChargeConsequences).toBeUndefined();
+});
+
+it('Dec21:BX-2 does not call a plugged booster attached when a stage above it left and took it along', () => {
+  const mountOf = (id: string): ComponentNode => ({ type: 'innertube', id, motorMount: true });
+  const tree: RocketTree = { components: [
+    { type: 'stage', id: 'upper', children: [mountOf('sustainer'), { type: 'parallelstage', id: 'straps', name: 'Straps', separationEvent: 'burnout', children: [mountOf('strap')] }] },
+    { type: 'stage', id: 'core', name: 'Core booster', children: [mountOf('plug')] },
+  ] };
+  const result = fakeResult();
+  const flown = (events: typeof result.events) => {
+    result.events = events;
+    return buildSimRun({ result, info, motor, advisoryTree: tree, launch: DEFAULT_CONDITIONS, rocketName: 'Taken along', execMs: 1,
+      advisoryMotors: [['sustainer', testMotor(false, 3)], ['strap', testMotor(false, 3)], ['plug', testMotor(false, Infinity)]] })
+      .pluggedChargeConsequences;
+  };
+  const burnout = { type: 'BURNOUT', time: 2, motorMountId: 'plug' }, ground = { type: 'GROUND_HIT', time: 11 };
+  expect(flown([burnout, ground])).toContainEqual(expect.stringContaining('“Core booster” did not separate'));
+  expect(flown([burnout, { type: 'STAGE_SEPARATION', time: 3, sourceId: 'straps' }, ground]) ?? [])
+    .not.toContainEqual(expect.stringContaining('did not separate'));
+});
+
 it('BH-2 names the missing ejection charge and its separate consequences in the shared report', () => {
   const tree: RocketTree = { components: [
     { type: 'stage', id: 'upper', children: [{ type: 'innertube', id: 'sustainer', motorMount: true, name: 'Upper mount' }] },
@@ -164,6 +206,7 @@ it('BH-2 names the missing ejection charge and its separate consequences in the 
     expect.objectContaining({ tier: 'danger', type: 'plugged-ignition-consequence', text: expect.stringMatching(/Upper mount.*did not ignite/) }),
   ]));
   expect(report(Infinity).pluggedChargeConsequences).toEqual([
+    expect.stringMatching(/Stage.*did not separate/), // Dec21:BX-2
     expect.stringMatching(/Drogue.*did not deploy/), expect.stringMatching(/Upper mount.*did not ignite/),
   ]);
   const cause = (delay: number) => report(delay).simWarnings?.find(entry => entry.key === 'PLUGGED_CHARGE_MISSING');
@@ -1151,7 +1194,7 @@ describe('W2-WARN personal limits and frozen flight evidence', () => {
   it('N027 describes role order honestly and keeps shared unknown/old-run opening limits', () => {
     for (const role of ['drogue', 'main'] as const) {
       expect(openingPolicy(role).expectation).toContain('opening order');
-      expect(openingPolicy(role).expectation).toContain("the owner's shared opening-speed limits for drogue and main");
+      expect(openingPolicy(role).expectation).toContain("the app's default opening-speed limits, the same for drogue and main"); // Dec21:BX-27
       expect(openingPolicy(role).expectation).toContain('does not check near-apogee timing or apply separate drogue opening limits');
     }
     expect(openingPolicy('unknown').expectation).toContain('generic');
@@ -1192,7 +1235,7 @@ describe('W2-WARN personal limits and frozen flight evidence', () => {
       expect(openings[i]!.level).toBe('warning');
       expect(openings[i]!.text).toContain('30 m/s (98 ft/s)');
       expect(openings[i]!.text).toContain(`${role} role, inferred from opening order`);
-      expect(openings[i]!.text).toContain("the owner's shared opening-speed limits for drogue and main");
+      expect(openings[i]!.text).toContain("the app's default opening-speed limits, the same for drogue and main");
       expect(openings[i]!.text).toContain('does not check near-apogee timing or apply separate drogue opening limits');
     }
     expect(run.simWarnings?.[0]?.message).toBe('raw 30 m/s');
@@ -2527,6 +2570,12 @@ describe('landing drift & max roll rate (symbol-keyed series)', () => {
     expect(extractMaxRollRate(withSymbols({ 'dΦ': [null, null] }))).toBeNull();
   });
 
+  it.each([0, 0.03])('Dec21:BX-19 records cant from the flown tree (%s rad)', cant => {
+    const run = buildSimRun({ result: fakeResult(), info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Roll', execMs: 1,
+      advisoryTree: { components: [{ type: 'stage', children: [{ type: 'freeformfinset', cant }] }] } });
+    expect(run.cantedFins).toBe(cant !== 0);
+  });
+
   it('the noise floor separates integrator jitter from real roll', () => {
     // 0.01 rad/s ≈ 0.57 °/s: non-rolling sims report ~1e-10…1e-3 rad/s of
     // numerical drift; the slowest deliberate roll is orders of magnitude up.
@@ -2837,6 +2886,43 @@ describe('stability margin display', () => {
  * into the HIGH warning the report, the notices and the CSV all read.
  */
 describe('SIM_ABORT surfacing', () => {
+  it('Dec21:S7a-b7 and Dec21:S7a-b8 exclude deployments after the carrier landed', () => {
+    const base = fakeResult();
+    const split = { type: 'STAGE_SEPARATION', time: 110, source: 'Booster', sourceId: 'booster' };
+    const copiedLate = { type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 106, sourceId: 'chute', source: 'Booster chute' };
+    const events = [...base.events, copiedLate, split];
+    const tree: RocketTree = { components: [
+      { type: 'stage', id: 'upper' }, { type: 'stage', id: 'booster', children: [
+        { type: 'parachute', id: 'chute', name: 'Booster chute', deployEvent: 'launch' },
+      ] },
+    ] };
+    const series = { ...base.series, time: [...base.series.time, 106, 110, 111],
+      altitude: [...base.series.altitude, 0, 0, 0], velocity: [...base.series.velocity, 0, 0, 0] };
+    const run = buildSimRun({ result: { ...base, events, series, branches: [
+      { name: 'Sustainer', events, series },
+      { name: 'Booster', events: [split, copiedLate, { ...copiedLate, time: 111 }], series },
+    ] }, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Ground split', execMs: 1,
+    advisoryTree: tree, advisoryLimits: { armingAltitudeM: 100 }, recoveryStages: ['Booster'],
+    stageMotorInfo: { Booster: { highPower: true } } });
+    expect.soft(run.branches?.[0]).toMatchObject({ deployments: [], recoveryMass: null, landingRate: null });
+    expect.soft(run.commentTypes).not.toContain('arming-deployment-low');
+    expect(run.comments).toContain('separated on the ground');
+  });
+
+  it('Dec21:S7a-b9 takes the separate flight peak after a split on descent', () => {
+    const base = fakeResult();
+    const split = { type: 'STAGE_SEPARATION', time: 9, source: 'Booster', sourceId: 'booster' };
+    const series = { ...base.series, time: [0, 7, 9, 10], altitude: [0, 297, 30, 0] };
+    const run = buildSimRun({ result: { ...base, branches: [
+      { name: 'Sustainer', events: [...base.events, split], series: base.series },
+      { name: 'Booster', events: [split, { type: 'GROUND_HIT', time: 10 }], series },
+    ] }, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Descent split', execMs: 1 });
+    expect(run.branches?.[0]?.apogee).toBe(30);
+    // Canopy sizing asks what an altitude device aboard has seen, attached or not.
+    expect(branchReach(run.branches![0]!)).toBe(297);
+    expect(branchReach({ apogee: 250 })).toBe(250);
+  });
+
   it.each([[104, 'booster'], [110, 'booster'], [110, undefined]] as const)(
     'does not call a booster separated at T+%s s after landing incomplete (sourceId=%s)', (time, sourceId) => {
     const base = fakeResult();
@@ -2855,6 +2941,7 @@ describe('SIM_ABORT surfacing', () => {
     expect(runStoppedEarly(run)).toBe(false);
     // No separate booster impact was measured; do not invent one.
     expect(run.branches![0]!.landingRate).toBeNull();
+    expect(run.branches![0]!.apogee).toBeNull(); // Dec21:S7a-b9
     expect(run.landingRate).not.toBeNull();
   });
 
@@ -4021,6 +4108,18 @@ describe('a booster whose recovery device never opened', () => {
     }));
     expect(run.comments).not.toContain('has NO recovery device');
     expect(run.commentAcks?.[commentsOf(run).findIndex(c => c.text.includes('recovery device never opened'))] ?? null).toBeNull();
+  });
+
+  it('Dec21:S7a-2 leaves deployment and landing unconfirmed when the booster stops airborne', () => {
+    const result = tumbling();
+    const branch = result.branches![1]!;
+    branch.events = branch.events.filter(e => e.type === 'STAGE_SEPARATION');
+    branch.events.push({ type: 'SIMULATION_END', time: 9 });
+    const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Time limit', execMs: 1,
+      stageMotorInfo: { Booster: { highPower: true } }, recoveryStages: ['Booster'] });
+    expect.soft(run.simWarnings?.some(w => w.key === 'INCOMPLETE_FLIGHT')).toBe(true);
+    expect.soft(run.comments).not.toContain('recovery device never opened');
+    expect(run.comments).toContain('deployment and landing are unconfirmed');
   });
 
   it('uses the separation stage id to distinguish namesakes with different recovery', () => {

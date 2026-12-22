@@ -323,7 +323,8 @@ function stageIgnitions(motors: Record<string, OrkMotorRef>, stageOfMount: Reado
       }
       const reason = plugged ? `${below.length === 1 ? 'its motor is' : 'its motors are'} plugged, so RockSim would not stage this rocket`
         : `the motors on that stage carry different delays (${[...delays].map(d => Number.isFinite(d) ? `${d} s` : Number.isNaN(d) ? 'Auto' : 'plugged').join(', ')})`;
-      const note = `“${noteField(ref.designation)}”: RockSim counts its ${ig} s ignition delay from the separation of the stage below, which that stage's ejection charge sets off, and ${reason}. The app lights it ${ig} s after that stage's burnout. Check ${plugged ? 'the staging' : 'the ignition setting'} on Motors & Configuration before flying.`;
+      const separation = plugged ? " With the app's default separation setting, the lower stage stays attached because it has no charge." : '';
+      const note = `“${noteField(ref.designation)}”: RockSim counts its ${ig} s ignition delay from the separation of the stage below, which that stage's ejection charge sets off, and ${reason}. The app lights it ${ig} s after that stage's burnout.${separation} Check ${plugged ? 'the staging' : 'the ignition setting'} on Motors & Configuration before flying.`;
       if (!stagingNotes.includes(note)) cautionNote(stagingNotes, plugged ? 'I11.staging-plugged' : 'I11.staging-delays', note);
     }
   }

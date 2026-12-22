@@ -304,7 +304,7 @@ describe('flyBuiltDesign hands flyLaunch what onLaunch handed it', () => {
       const { run } = await flyBuiltDesign(input);
       expect(run.boosterMotors).toEqual([label]);
       expect(runArg().stageMotorInfo?.Booster?.label).toBe(label);
-      expect(run.branches?.[0]).toMatchObject({ stageId: 'boo', motorLabel: label });
+      expect(run.branches?.[0]).toMatchObject({ stageId: 'boo', motorLabel: label, flightEnd: 'airborne' }); // Dec21:S7a-2
       const table = runsToTable([run]);
       expect(table.rows[0]![table.headers.indexOf('Other motors')]).toBe(label);
       const [headers, values] = runsToCsv([run]).split(/\r?\n/).map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
@@ -781,6 +781,9 @@ async function bothWays(state: DesignState, aero: AeroState, nozzleTerms?: Built
   expect(ref.run.stabilityFloorCal).toBe(a.built.info.stabilityFloorCal);
   for (const run of [out.run, ref.run]) {
     expect(run.appVersion).toBe(APP_VERSION);
+    for (const branch of run.branches ?? []) {
+      if (branch.landingRate != null) expect(branch).not.toHaveProperty('flightEnd');
+    }
     expect(run).not.toHaveProperty('groupDelays');
     expect(run.exportContext?.launch.launchRodLengthM).toBe(state.launch.launchRodLengthM);
     const stability = runStabilityState(run);

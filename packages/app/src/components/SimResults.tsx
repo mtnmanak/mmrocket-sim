@@ -20,7 +20,7 @@ import { clickable } from './clickable.js';
 import { Modal } from './Modal.js';
 import { UnitChip } from './UnitChip.js';
 import {
-  launchGuideExplanation, aeroModelLabel, deploymentVerdict, openingVerdict, descentVerdict, formatRunLabel, formatRunStability, formatRunWhen, formatRunWhenProse, describeRunChanges,
+  launchGuideExplanation, aeroModelLabel, branchEndingText, deploymentVerdict, openingVerdict, descentVerdict, formatRunLabel, formatRunStability, formatRunWhen, formatRunWhenProse, describeRunChanges,
   ROLL_RATE_MEANINGFUL_RAD_S, runLabelText, runHasCaution, runHasDanger, runSafetyLimitsDisclosure, runStoppedEarly,
   isStabilityCaution, runStabilityState, WIND_BLOWS_TOWARD_DEG,
   SHARED_RECOVERY_NAME, STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type DeploymentVerdict, type SimRun,
@@ -413,20 +413,22 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
       )}
       {(run.branches ?? []).map((b, i) => {
         const landBad = safety.maxLandingRate !== undefined && b.safeLandingRate === false;
+        const ending = branchEndingText(b);
         return (
           <div key={`${run.id}-branch-${i}`} style={{ marginTop: 10 }}>
             <p style={{ margin: '4px 0', fontWeight: 600 }}>
               {b.name}{b.motorLabel ? ` (${b.motorLabel})` : ''} — separate flight:
               {' '}apogee {b.apogee === null ? '—' : fmtSi('altitude', alt, b.apogee)} <UnitChip quantity="altitude" />
-              {' '}· lands at{' '}
-              <span className={landBad ? 'stability-bad' : undefined}>
+              {ending ? ` · ${ending}` : <> · lands at{' '}<span className={landBad ? 'stability-bad' : undefined}>
                 {b.landingRate === null ? '—' : fmtSi('velocity', vel, b.landingRate)} <UnitChip quantity="velocity" />
-              </span>
+              </span></>}
               {b.recoveryMass != null && (
                 <>{' '}· recovery weight {fmtSi('mass', mass, b.recoveryMass)} <UnitChip quantity="mass" /></>
               )}
-              {b.deployments.length === 0 && (
-                <span className="simdet-comments"> · {b.recoveryFitted ? 'recovery device never opened' : 'no recovery device'}{b.tumbles ? ' (tumbles)' : ''}</span>
+              {b.deployments.length === 0 && !(b.flightEnd === 'airborne' && b.recoveryFitted) && (
+                <span className="simdet-comments"> · {b.recoveryFitted
+                  ? b.flightEnd === 'ground-separation' ? 'recovery device never opened before touchdown' : 'recovery device never opened'
+                  : 'no recovery device'}{b.tumbles ? ' (tumbles)' : ''}</span>
               )}
             </p>
             {b.deployments.length > 0 && (
@@ -455,7 +457,8 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
                   flyers think in degrees. */}
               {Number.isFinite(run.maxRollRateRadS) && run.maxRollRateRadS != null && run.maxRollRateRadS > ROLL_RATE_MEANINGFUL_RAD_S && (
                 <Row label="Max roll rate"
-                  value={`${(run.maxRollRateRadS / (2 * Math.PI)).toFixed(2)} r/s (${Math.round((run.maxRollRateRadS * 180) / Math.PI)}°/s)`} />
+                  value={`${(run.maxRollRateRadS / (2 * Math.PI)).toFixed(2)} r/s (${Math.round((run.maxRollRateRadS * 180) / Math.PI)}°/s)`
+                    + (run.cantedFins === true ? ' — rough estimate for canted fins, which can be off by a factor of two or more' : '')} />
               )}
               {run.guidedLengthM != null && run.enteredRodLengthM != null && <tr>
                 <td className="simdet-label">Guided length</td>

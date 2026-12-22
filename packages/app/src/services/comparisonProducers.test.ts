@@ -1054,7 +1054,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // N077 r2c uses one limit formatter, moves the disclosures into simReport,
     // and gives corrupt records and waived Batch checks explicit wording.
     // safetyLimits, SimResults and BatchSimulate.sweep cover the changed boundaries.
-    'services/safetyLimits.ts': 17, // safetyLimits.test covers either sign when rounding would display zero.
+    // Dec21:S7f-5 moves Launch's rod-exit comparison into a shared predicate.
+    // batchCriteria.test covers the residue boundary and the matching warning waiver.
+    'services/safetyLimits.ts': 18, // safetyLimits.test covers either sign when rounding would display zero.
     // N077 r2f: mixed-band formatting and wording for tiny bounds. Tests cover both unit systems and sizing; thresholds did not change.
     'services/simWarnings.ts': reviewedCensus.app['services/simWarnings.ts'] + 1 + 4,
     'components/RecoverySizingPanel.tsx': reviewedCensus.app['components/RecoverySizingPanel.tsx'] + 1 + 3,

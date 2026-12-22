@@ -60,7 +60,7 @@ describe('RecoverySizingPanel', () => {
     launch?: Partial<LaunchConditions>;
     apogeeM?: number;
     deployments?: sizingService.RecoverySizingInput['deployments'];
-    boosterApogees?: readonly { stageId?: string; apogee: number | null }[];
+    boosterApogees?: readonly { stageId?: string; apogee: number | null; highestAltitude?: number }[];
   } = {}) => {
     await act(async () => {
       root.render(
@@ -208,7 +208,7 @@ describe('RecoverySizingPanel', () => {
     expect(host.textContent).toContain(`The main estimate leaves out Higher chute because ${reason}.`);
   });
 
-  it.each([250, 350])('S7b-b2 r3 uses the separate booster apogee of %s m', async apogee => {
+  it.each([[250], [350], [30, 350], [null, 350]])('S7b-b2 r3 uses the separate booster apogee of %s m, or the height it reached attached (%s)', async (apogee, highestAltitude?: number) => {
     const design = tree();
     const booster = tree([
       { id: 'bmain', name: 'Booster main', diameter: 1, deployEvent: 'altitude', deployAltitude: 150 },
@@ -217,12 +217,12 @@ describe('RecoverySizingPanel', () => {
     Object.assign(booster, { id: 's1', name: 'Booster' });
     booster.children![0]!.id = 'bt1';
     design.components.push(booster);
-    await mount({ tree: design, apogeeM: 500, boosterApogees: [{ stageId: 's1', apogee }],
+    await mount({ tree: design, apogeeM: 500, boosterApogees: [{ stageId: 's1', apogee, ...(highestAltitude ? { highestAltitude } : {}) }],
       byStage: { state: 'ok', groups: [
         { stageIds: ['s0'], stageNames: ['Sustainer'], isSustainer: true, mass: WILDMAN },
         { stageIds: ['s1'], stageNames: ['Booster'], isSustainer: false, mass: WILDMAN },
       ] } });
-    expect(host.textContent).toContain(apogee > 300
+    expect(host.textContent).toContain((highestAltitude ?? apogee!) > 300
       ? 'expected to open earlier and stay out (Booster higher chute)'
       : 'the known apogee does not exceed the required deployment altitude');
   });
