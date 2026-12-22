@@ -66,22 +66,24 @@ it('retains both real identical EventAfterLanding warnings on first import and r
   const duplicates = result.warnings!.filter(w => w.key === 'EventAfterLanding');
   expect(duplicates).toHaveLength(2);
   expect(duplicates[0]).toEqual(duplicates[1]);
+  expect(formatWarning(duplicates[0]!)).toMatchObject({ label: 'Ejection charge fired after landing', tier: 'information' });
+  expect(run.simWarnings?.filter(w => w.key === 'EventAfterLanding')).toEqual(duplicates);
   addRun(run);
-  expect(loadRuns()[0]!.simWarnings).toEqual(result.warnings);
+  expect(loadRuns()[0]!.simWarnings).toEqual(run.simWarnings);
   localStorage.clear();
   const xml = exportOrk({ name: tree.name!, tree, launch,
     configs: [{ id: 'c1', name: 'Flight', isDefault: true, motors: {} }],
     activeConfigId: 'c1', flightData: { c1: summaryOf(run) } });
   const imported = importOrk(xml);
-  expect(imported.storedSimulations![0]!.data.simWarnings).toEqual(result.warnings);
+  expect(imported.storedSimulations![0]!.data.simWarnings).toEqual(run.simWarnings);
   const plan = planSummaryImport(imported);
   appendImportedRuns(plan.runs, plan.updatedRuns);
-  expect(loadRuns()[0]!.simWarnings).toEqual(result.warnings);
+  expect(loadRuns()[0]!.simWarnings).toEqual(run.simWarnings);
   const repeat = planSummaryImport(imported, loadRuns());
   expect(repeat.runs).toEqual([]);
   expect(repeat.updatedRuns).toEqual([]);
   appendImportedRuns(repeat.runs, repeat.updatedRuns);
-  expect(loadRuns()[0]!.simWarnings).toEqual(result.warnings);
+  expect(loadRuns()[0]!.simWarnings).toEqual(run.simWarnings);
 }, 30000); // load-flaky under the full suite; passes alone (v0.229 integration)
 
 describe.each(['rounded', 'airfoil'])('real kernel warning quantities (%s freeform fins)', crossSection => {

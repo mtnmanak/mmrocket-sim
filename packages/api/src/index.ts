@@ -113,7 +113,9 @@ function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
         return `${text.label}${text.detail ? ` — ${text.detail}` : ''}`;
       },
     });
-    return { ...safe, message };
+    // The descent evidence serves browser history. The API exposes the resulting message.
+    const { noRecoveryDescent: _descent, ...responseWarning } = safe as typeof safe & { noRecoveryDescent?: unknown };
+    return { ...responseWarning, message };
   });
   return {
     experimental: true,

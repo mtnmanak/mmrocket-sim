@@ -30,7 +30,7 @@ describe('formatWarning', () => {
   });
   it('N046 preserves known and future warning codes without changing their presentation', () => {
     expect(formatWarning({ key: 'NO_RECOVERY_DEVICE', message: '[Warning.NO_RECOVERY_DEVICE]', priority: 'HIGH' }))
-      .toMatchObject({ code: 'NO_RECOVERY_DEVICE', label: 'No recovery device — the rocket comes down ballistic', tier: 'danger', high: true });
+      .toMatchObject({ code: 'NO_RECOVERY_DEVICE', label: 'No recovery device — the rocket can hit the ground at high speed', tier: 'danger', high: true });
     expect(formatWarning({ key: 'FutureWarning', message: 'Original message' }))
       .toMatchObject({ code: 'FutureWarning', label: 'Original message', tier: 'information' });
   });
@@ -40,7 +40,7 @@ describe('formatWarning', () => {
       message: '[Warning.NO_RECOVERY_DEVICE]',
       priority: 'HIGH',
     });
-    expect(f.label).toBe('No recovery device — the rocket comes down ballistic');
+    expect(f.label).toBe('No recovery device — the rocket can hit the ground at high speed');
     expect(f.detail).toBeNull();
     expect(f.high).toBe(true);
   });
@@ -229,4 +229,16 @@ describe('a warning key that is also an Object.prototype member', () => {
     expect(formatWarning({ key: 'LargeAOA', message: '[Warning.LargeAOA.str1]' }).label)
       .toBe(WARNING_LABEL['LargeAOA']);
   });
+});
+it.each([
+  ['IGNITION', 'Motor ignited after landing', 'danger'],
+  ['BURNOUT', 'Motor burned out after landing', 'information'],
+  ['EJECTION_CHARGE', 'Ejection charge fired after landing', 'information'],
+  ['RECOVERY_DEVICE_DEPLOYMENT', 'Recovery device deployed after landing', 'information'],
+  ['SIM_ABORT', 'Flight simulation stopped after landing', 'information'],
+  ['FUTURE_EVENT', 'Flight event after landing', 'information'],
+])('Dec21:BX-3 describes %s after landing', (event, label, tier) => {
+  const warning = formatWarning({ key: 'EventAfterLanding', priority: 'HIGH',
+    message: `[Warning.EventAfterLanding] [FlightEvent.Type.${event}]` });
+  expect(warning).toMatchObject({ label, tier, high: true });
 });

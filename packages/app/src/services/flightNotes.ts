@@ -42,7 +42,7 @@ export function flightNotes(run: SimRun, units: UnitSelection) {
       return {
         ...shown,
         kind: 'warning' as const,
-        type: knownNoteType(warning.key),
+        type: knownNoteType(shown.code),
         text: shown.detail ? shown.label + ' — ' + shown.detail : shown.label,
         ack: matches ? key : undefined,
       };

@@ -7,7 +7,7 @@ import { LINE_DENSITY_RANGE, SURFACE_DENSITY_RANGE } from '../data/materialDensi
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import { numOpt } from '../tree/nodeNum.js';
 import { DISPLAY_NAME } from '../tree/schema.js';
-import { engineTree, suppressingAncestor } from '../tree/treeModel.js';
+import { engineTree, findParent, nameOr, suppressingAncestor } from '../tree/treeModel.js';
 import { elasticCordNote } from './elasticCordNote.js';
 import { materialCaption } from './designMaterials.js';
 
@@ -53,8 +53,21 @@ function allParts(tree: RocketTree): ComponentNode[] {
   visit(tree.components);
   return out;
 }
+/**
+ * Dec21:BX-6. RockSim states one weight for a nose cone and its base extension, so the import gives the tube behind a
+ * weighed cone a zero of its own. An .ork keeps that zero and the tube's name, not the import's mark. Once the cone has
+ * no weight of its own, the zero is a real gap and is checked again.
+ */
+function weighedWithCone(tree: RocketTree, node: ComponentNode): boolean {
+  if (node.type !== 'bodytube' || numOpt(node, 'overrideMass') !== 0) return false;
+  const parent = findParent(tree, node.id!);
+  const chain = parent && parent !== 'stage' ? parent.children ?? [] : tree.components;
+  const cone = chain[chain.findIndex(n => n.id === node.id) - 1];
+  return cone?.type === 'nosecone' && numOpt(cone, 'overrideMass') !== undefined
+    && (node['rktBaseExtension'] === true || node.name === `${nameOr(cone, 'Nose cone')} base extension`);
+}
 function comparableMass(tree: RocketTree, node: ComponentNode): boolean {
-  return !!node.id && numOpt(node, 'overrideMass') !== undefined
+  return !!node.id && numOpt(node, 'overrideMass') !== undefined && !weighedWithCone(tree, node)
     && !CONTAINERS.has(node.type) && !IGNORED_MASS_OVERRIDES.has(node.type)
     && !(node['overrideSubcomponentsMass'] === true && (node.children?.length ?? 0) > 0)
     && !suppressingAncestor(tree, node.id, 'overrideSubcomponentsMass', 'overrideMass');
@@ -193,12 +206,18 @@ export function preflightAudit(
       // Eight relative ULPs cover arithmetic/serialization residue at a family
       // bound, not measurement error (e.g. 0.4000000000000001 vs 0.4 kg/m2).
       const bound = value < range.min ? range.min : range.max;
-      if ((value < range.min || value > range.max) && !noticeEqual(value, bound)) add(node, {
-        kind: 'material-density', tier: 'caution', density: { field: field.field, unit: field.unit, value, ...range },
-        reason: `${noteField(field.field === 'filletDensity' ? 'Fillet material' : caption)}: density ${density(value, bound).startsWith('just ') ? 'is just outside' : `${density(value)} is outside`} `
-          + `the screening range ${density(range.min)}–${density(range.max)} for ${material ? 'its material family' : 'this material type'}. `
-          + 'Check the material and units. A wrong density changes computed weight and can change the stability margin.',
-      });
+      if ((value < range.min || value > range.max) && !noticeEqual(value, bound)) {
+        const covered = (mass !== undefined && !IGNORED_MASS_OVERRIDES.has(node.type))
+          || (node.id && suppressingAncestor(tree, node.id, 'overrideSubcomponentsMass', 'overrideMass'));
+        add(node, {
+          kind: 'material-density', tier: 'caution', density: { field: field.field, unit: field.unit, value, ...range },
+          reason: `${noteField(field.field === 'filletDensity' ? 'Fillet material' : caption)}: density ${density(value, bound).startsWith('just ') ? 'is just outside' : `${density(value)} is outside`} `
+            + `the screening range ${density(range.min)}–${density(range.max)} for ${material ? 'its material family' : 'this material type'}. `
+            + 'Check the material and units. '
+            + (covered ? 'A mass override covers this part. The material density can affect weight if the override is cleared.'
+              : 'A wrong density changes computed weight and can change the stability margin.'),
+        });
+      }
     }
   }
 

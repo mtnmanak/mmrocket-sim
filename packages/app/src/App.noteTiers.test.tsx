@@ -66,7 +66,7 @@ async function reconcileLine(host: HTMLElement): Promise<HTMLElement | undefined
   if (toggle) await act(async () => { toggle.click(); });
   const bar = host.querySelector('[aria-label="Notices"]');
   // A group's own line first: the group's item holds every line's text.
-  const has = (el: HTMLElement) => !!el.textContent?.includes('mass and CG overrides have been cleared');
+  const has = (el: HTMLElement) => !!el.textContent?.includes('mass override has been cleared');
   return [...(bar?.querySelectorAll<HTMLElement>('.notice-line') ?? [])].find(has)
     ?? [...(bar?.querySelectorAll<HTMLElement>('.notice-item') ?? [])].find(has);
 }

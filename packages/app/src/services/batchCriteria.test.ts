@@ -28,6 +28,11 @@ it('r2 explicit Batch guidance criteria override only the matching Danger', () =
   expect(gradeBatchRun({ ...run, comments: run.comments + ' | Under-stable.', commentLevels: ['warning', 'warning', 'warning'],
     commentChecks: ['minRodExitVelocity', 'minThrustToWeight', null] }, criteria)).toContain('danger');
   expect(gradeBatchRun({ ...run, simWarnings: [{ key: 'NO_RECOVERY_DEVICE', priority: 'HIGH', message: 'No recovery' }] }, criteria)).toContain('danger');
+  for (const event of ['IGNITION', 'BURNOUT']) {
+    const candidate = { ...run, simWarnings: [{ key: 'EventAfterLanding', priority: 'HIGH' as const,
+      message: `[Warning.EventAfterLanding] [FlightEvent.Type.${event}]` }] };
+    expect(gradeBatchRun(candidate, criteria).includes('danger')).toBe(event === 'IGNITION');
+  }
   expect(gradeBatchRun({ ...run, rodExitVelocity: 11 }, criteria)).toContain('danger');
 });
 import {

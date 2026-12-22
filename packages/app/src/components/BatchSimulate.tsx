@@ -29,7 +29,7 @@ import {
 import { exToDbEntry, loadExMotors } from '../services/exMotors.js';
 import { delayPolicy, fixedPluggedOnly } from '../services/motorDelayPolicy.js';
 import { mountedDelayEntry } from '../services/motorLabels.js';
-import { runHasDanger, runStabilityState, type DesignMatchKey, type SimRun } from '../services/simReport.js';
+import { commentsOf, commentTypesOf, runHasDanger, runStabilityState, type DesignMatchKey, type SimRun } from '../services/simReport.js';
 import { STABILITY_CLASS, STABILITY_GLYPH, STABILITY_WORD } from './stabilityWording.js';
 import { batchRodExitSpeedLabel, railNeededCell, railNeededHeader } from '../services/railNeeded.js';
 import {
@@ -51,7 +51,8 @@ import { MAX_EVENT_ALTITUDE_M } from '../tree/schema.js';
 import { UnitChip } from './UnitChip.js';
 import { safeName } from '../services/fileName.js';
 import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
-import { batchMatchingMounts, batchMountDisclosure, batchTargetIgnition, batchTargetsDefault } from '../services/batchMountDisclosure.js';
+import { batchMatchingMounts, batchMountDisclosure, batchTargetIgnition, batchTargetsDefault, type BatchUnmatchedRefs } from '../services/batchMountDisclosure.js';
+import { flightWarningCode, formatWarning, LATE_IGNITION_CODE } from '../services/simWarnings.js';
 import { batchRingSplits, batchRingSubset } from '../services/batchRing.js';
 import { batchLoadoutText, candidateDelayText, LOADOUT_UNAVAILABLE, SAME_MOTOR_CONFIG_LABEL, unlitMountIds, validBatchMounts } from '../services/batchLoadout.js';
 import { knownUnlitIgnition } from '../services/ignitionEvent.js';
@@ -145,7 +146,7 @@ function batchNozzleMark(run: SimRun, exitM: BatchRow['exitM']): ReactNode {
   return exitM === null ? <div className="motor-db-meta">Stage nozzle exit unavailable</div> : null;
 }
 
-export function BatchSimulate({ configurationForMount, overrideSummaryForMount, onShowOverride, provenance = null, info, tree, mounts, initialMountId, assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, weighed, retainedHardware, launch, weatherSnapshot, fingerprintDesign, rocketName, warningAckDesignId, onRunsChange, onOpenRun, onClose }: {
+export function BatchSimulate({ configurationForMount, overrideSummaryForMount, onShowOverride, provenance = null, info, tree, mounts, initialMountId, assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, unmatchedRefs, weighed, retainedHardware, launch, weatherSnapshot, fingerprintDesign, rocketName, warningAckDesignId, onRunsChange, onOpenRun, onClose }: {
   warningAckDesignId?: string;
   /** The editing tree — the batch builds its OWN engine handles from it, so
    *  the design's shared handle is never touched (no restore, no stale
@@ -194,6 +195,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   assignedIgnitions: Record<string, { event: IgnitionEvent; delay: number }>;
   assignedAutoDelays?: Record<string, boolean>;
   refusedMountIds?: readonly string[];
+  unmatchedRefs?: BatchUnmatchedRefs;
   /** The weighed pad mass, when the design page is carrying one (see
    *  {@link BatchWeighed}); the candidate matching it on its mount flies
    *  shifted, every other row at catalogue weight. */
@@ -316,8 +318,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   // treatment, and the same reason, as the stripped nozzle above.
   const includedMotor = useMemo(() => includedMotorOf(tree, sel.id), [tree, sel.id]);
   const disclosure = useMemo(() => batchMountDisclosure(tree, mounts, sel, assignedMotors, assignedMountMotors, assignedMotorIds,
-    assignedIgnitions, targetIds, refusedMountIds, includeSingles),
-  [tree, mounts, sel, assignedMotors, assignedMountMotors, assignedMotorIds, assignedIgnitions, targetIds, refusedMountIds, includeSingles]);
+    assignedIgnitions, targetIds, refusedMountIds, includeSingles, unmatchedRefs),
+  [tree, mounts, sel, assignedMotors, assignedMountMotors, assignedMotorIds, assignedIgnitions, targetIds, refusedMountIds, includeSingles, unmatchedRefs]);
   const selectableRingSplits = useMemo(() => batchRingSplits(tree, ringSubset ?? matchingMounts), [tree, ringSubset, matchingMounts]);
   const ringSplits = useMemo(() => allMatching ? batchRingSplits(tree, targets) : null, [tree, allMatching, targets]);
   const clusterSplit = useMemo<BatchSplit | null>(() => allMatching ? ringSplits?.halves ?? null
@@ -531,7 +533,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
         ...(allMatching ? { targetMountIds: targetIds } : {}),
         configuration: configurationForMount?.(allMatching ? undefined : sel.id, allMatching ? targetIds : undefined),
         measuredDryMassKg: design.measured.massKg,
-        assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, weighed, retainedHardware,
+        assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, unmatchedRefs, weighed, retainedHardware,
         model: batchModel, autoDelay: criteria.autoDelay, launch, weatherSnapshot, rocketName,
       }, { signal: ctrl.signal, onProgress: setProgress, onRows: setRows, designFingerprint });
       // The run ENDING used to be invisible: the progress bar and its
@@ -1233,6 +1235,10 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                   const flownWeighed = sweepSetup?.weighed;
                   const savedRun = run && savedRuns.get(run.id);
                   const stability = run ? runStabilityState(run) : null;
+                  const ignitionWarning = run?.simWarnings?.find(w => flightWarningCode(w) === LATE_IGNITION_CODE);
+                  const lateIgnition = ignitionWarning ? formatWarning(ignitionWarning) : undefined;
+                  const unresolvedIndex = run ? commentTypesOf(run)?.indexOf('unresolved-motors') ?? -1 : -1;
+                  const unresolved = run && unresolvedIndex >= 0 ? commentsOf(run)[unresolvedIndex]?.text : undefined;
                   const rowRodLimit = effectiveSafetyLimits(run?.safetyLimits).minRodExitVelocity;
                   const rowRailThreshold = railThreshold ?? rowRodLimit;
                   const rowRailLabel = railLabel(rowRodLimit);
@@ -1275,6 +1281,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                         && <span className={STABILITY_CLASS[stability]}> · {STABILITY_GLYPH[stability]} {STABILITY_WORD[stability]}</span>}
                       <ThrustBalanceMark warnings={run?.simWarnings ?? []} />
                       <MotorFitMark warnings={run?.simWarnings ?? []} units={prefs.units} />
+                      {lateIgnition && <Note as="p" tier="danger">{lateIgnition.label}. {lateIgnition.detail}</Note>}
+                      {unresolved && <Note as="p" tier="caution">{unresolved}</Note>}
                       {run?.simWarnings?.filter(w => w.key === 'PLUGGED_CHARGE_MISSING').map(w =>
                         <Note key={w.key} as="p" tier="caution">{w.message}</Note>)}
                       {run?.pluggedChargeConsequences?.map((text, i) => <Note key={i} as="p" tier="danger">{text}</Note>)}

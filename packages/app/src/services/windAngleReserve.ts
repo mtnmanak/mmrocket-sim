@@ -49,7 +49,7 @@ export function validWindAngleReserve(reserve: WindAngleReserve | undefined): bo
     && (reserve.zeroStatus === 'bracketed' || reserve.zeroStatus === 'cp-gap'
       ? Array.isArray(bracket) && bracket.length === 2 && bracket.every(inRange) && bracket[0] < bracket[1]
       : bracket === undefined)
-    && (reserve.marginCal === null || Number.isFinite(reserve.marginCal))
+    && (reserve.marginCal === null || (inRange(reserve.exitAngleRad) && Number.isFinite(reserve.marginCal)))
     && (reserve.zeroAngleRad === null || inRange(reserve.zeroAngleRad))
     && (reserve.zeroCrosswindMs === null || Number.isFinite(reserve.zeroCrosswindMs) && reserve.zeroCrosswindMs >= 0)
     && (reserve.zeroStatus === 'crossing' ? reserve.zeroAngleRad !== null && reserve.zeroCrosswindMs !== null
@@ -161,7 +161,9 @@ export async function scanWindAngleReserveAsync(rocket: WindReserveRocket, sampl
   return undefined;
 }
 
-export function windReserveUsesKbf(run: AeroProvenance & { windAngleReserve?: WindAngleReserve }): boolean {
+type WindReserveRun = AeroProvenance & { windAngleReserve?: WindAngleReserve };
+
+export function windReserveUsesKbf(run: WindReserveRun): boolean {
   if (run.aeroModel === 'hybrid') {
     const mach = run.windAngleReserve?.exitMach;
     return mach !== undefined && mach < (run.hybridBand ?? APP_HYBRID_BAND)[1];
@@ -169,8 +171,16 @@ export function windReserveUsesKbf(run: AeroProvenance & { windAngleReserve?: Wi
   return run.aeroModel === 'classic' && run.rogersKbf === true;
 }
 
-export function windReserveHelp(rogersKbf: boolean): string {
-  return `${windReserveLimits()} The estimate uses the most-forward center of pressure over all roll angles, the loaded center of gravity and Mach at guide exit. The equivalent crosswind is perpendicular to the guide at the flown exit speed. Gusts and wind along the guide change the angle. The center-of-pressure calculation changes above 20°. Dahlquist’s hobby-scale wind-tunnel data put the Classic estimate within about ±0.15 caliber through 20° on rockets of ordinary proportions.`
+export function windReserveHelp(rogersKbf: boolean, run?: WindReserveRun): string {
+  const help = `${windReserveLimits()} The estimate uses the most-forward center of pressure over all roll angles, the loaded center of gravity and Mach at guide exit. The equivalent crosswind is perpendicular to the guide at the flown exit speed. Gusts and wind along the guide change the angle. The center-of-pressure calculation changes above 20°.`;
+  const supersonic = run?.aeroModel === 'supersonic' || run?.aeroModel === 'auto-supersonic'
+    || (run?.aeroModel === 'hybrid' && (run.windAngleReserve?.exitMach ?? -Infinity) >= (run.hybridBand ?? APP_HYBRID_BAND)[1]);
+  if (supersonic) {
+    // Dec21:BX-5: alpha-kernel.mjs fixture (Galejs, Peak of Flight 470) against
+    // Dahlquist Fig. 1, Mach 0.05 in the model, at 9.9° and 17.2°.
+    return help + ' Supersonic showed about 0.10 to 0.18 caliber more margin than Dahlquist’s tunnel measurements on the Alpha II fixture. Allow for possible overestimation at guide exit.';
+  }
+  return help + ' Dahlquist’s hobby-scale wind-tunnel data put the Classic estimate within about ±0.15 caliber through 20° on rockets of ordinary proportions.'
     + (rogersKbf ? ' Allow 0.3 caliber under Rogers Kbf. On the one fixture checked, its zero-angle center of pressure sat about 0.14 caliber farther aft and it showed 0.2 to 0.3 caliber more margin than the rocket had.' : '');
 }
 

@@ -163,3 +163,15 @@ it.each(['abort', 'stale'] as const)('stops an in-progress scan before the next 
   expect(reserve).toBeUndefined();
   expect(rocket.aeroDiagnostics).toHaveBeenCalledTimes(1);
 });
+it('Dec21:S7a-10 rejects a stored finite margin beyond the model range', () => {
+  const reserve = scanWindAngleReserve(diagnostic(() => 1), { ...calmSample, angleRad: 30 * DEG });
+  expect(validWindAngleReserve(reserve)).toBe(true);
+  expect(validWindAngleReserve({ ...reserve, marginCal: 1 })).toBe(false);
+  expect(validWindAngleReserve({ ...reserve, exitAngleRad: 28 * DEG, marginCal: 1 })).toBe(true);
+});
+
+it.each(['supersonic', 'auto-supersonic'] as const)('Dec21:BX-5 gives %s its own tunnel comparison', aeroModel => {
+  const help = windReserveHelp(false, { aeroModel });
+  expect(help).toMatch(/Supersonic.*0\.10 to 0\.18 caliber.*more margin.*Alpha II/);
+  expect(help).not.toMatch(/Allow 0\.3 caliber|±0\.15 caliber/);
+});

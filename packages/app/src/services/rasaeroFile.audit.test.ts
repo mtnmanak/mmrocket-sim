@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, it } from 'vitest';
+import type { ComponentNode } from '@online-openrocket/engine';
 import { importCdx1 } from './rasaeroFile.js';
 import { attachedOf, planConfigSwitch, planImport, resolveImportMotors } from './importApply.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
@@ -24,6 +25,39 @@ const motor = (designation: string, launchMassKg: number) => ({
   designation, launchMassKg, lengthM: 0.4, cgXFromFrontM: 0.2,
 });
 beforeEach(() => localStorage.clear());
+
+it('Dec21:BX-23 keeps rejected launch figures without claiming overrides were cleared', () => {
+  const imported = importCdx1(file(simulation('M787  (KIP)')));
+  const stage: ComponentNode = { ...imported.tree.components[0]!, [STATED_STAGE_FIGURES]: {
+    motor: 'M787', launchKg: 1, launchCgM: 0.7,
+  } };
+  delete stage.overrideMass;
+  delete stage.overrideCGX;
+  delete stage[OVERRIDE_INCLUDES_MOTOR];
+  const tree = { ...imported.tree, components: [stage] };
+  const id = Object.keys(imported.motors)[0]!;
+  const rejected = reconcileIncludedMotor(tree, id, motor('M787', 2), TEXT);
+  expect(rejected?.note ?? null).toBeNull();
+  const recovered = reconcileIncludedMotor(rejected?.tree ?? tree, id, motor('M787', 0.5), TEXT);
+  expect(recovered?.tree.components[0]?.overrideMass).toBeCloseTo(0.5);
+});
+
+it('Dec21:BX-24 includes the stack above in the rejected dry-mass arithmetic', () => {
+  const ex = parseEng('Audit54 54 400 P 0.5 3 AeroTech\n0 0\n0.1 200\n2 0')[0]!;
+  const catalogue = [{ ...exToDbEntry(ex), manufacturerAbbrev: 'AT' }];
+  const sim = simulation('Audit54  (AT)').replace('</Simulation>', `<IncludeBooster1>True</IncludeBooster1>
+    <Booster1Engine>Audit54  (AT)</Booster1Engine><Booster1LaunchWt>${12 * LB}</Booster1LaunchWt></Simulation>`);
+  const design = file(sim).replace('</RocketDesign>', '<Booster><Length>30</Length><Diameter>4</Diameter></Booster></RocketDesign>');
+  expect(importCdx1(design, { catalogue }).notes.find(note => note.includes('which is not a mass')))
+    .toMatch(/Booster.*and subtracting .* above.*which is not a mass/);
+});
+
+it('Dec21:BX-25 reports an unreadable motor even when its tube exists', () => {
+  const opened = importCdx1(file(simulation('0'), simulation('M787  (KIP)')));
+  expect(opened.notes).toContainEqual(expect.stringMatching(/Sustainer.*motor entry “0” could not be read/));
+  expect(opened.notes).not.toContainEqual(expect.stringMatching(/no stage tube.*0/));
+  expect(Object.values(opened.motors).map(ref => ref.designation)).toContain('M787');
+});
 
 it.each(['overrideSubcomponentsMass', 'overrideSubcomponentsCG'])(
   'keeps unresolved launch provenance across capture and reopen with unticked %s', flag => {

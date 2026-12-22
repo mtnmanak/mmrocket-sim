@@ -37,7 +37,7 @@ import { CATALOGUE_LINK_KEYS } from './presets.js';
 import { KERNEL_DEFAULT_MATERIALS } from '../tree/kernelDefaults.js';
 import { positionOf } from '../tree/position.js';
 import type { WeatherSnapshot } from './weatherSnapshot.js';
-import { batchMatchingMounts, batchTargetIgnition, retainedClusterChildMounts } from './batchMountDisclosure.js';
+import { batchMatchingMounts, batchTargetIgnition, batchUnresolvedMounts, retainedClusterChildMounts, type BatchUnmatchedRefs } from './batchMountDisclosure.js';
 export { batchTargetIgnition } from './batchMountDisclosure.js';
 import { hasNoMotorsFiredAbort, knownUnlitIgnition } from './ignitionEvent.js';
 
@@ -695,6 +695,7 @@ export interface BatchSweepInput {
   assignedIgnitions: Record<string, { event: IgnitionEvent; delay: number }>;
   assignedAutoDelays?: Record<string, boolean>;
   refusedMountIds?: readonly string[];
+  unmatchedRefs?: BatchUnmatchedRefs;
   measuredDryMassKg?: number | null;
   weighed?: BatchWeighed;
   /** Hardware already in assignedMotors, including an accepted legacy weighing. Provenance only. */
@@ -810,6 +811,7 @@ async function runOwnedBatchSweep(
   const targetMotorCount = targets.reduce((sum, m) => sum + m.motorCount, 0);
   const firingTargetCount = targets.reduce((sum, m) => sum + (unlitTarget(m.id) ? 0 : m.motorCount), 0);
   const refused = new Set((input.refusedMountIds ?? []).filter(id => !targetIds.includes(id)));
+  const unresolvedMotors = [...batchUnresolvedMounts(mounts, targetIds, assignedMotors, refused, input.unmatchedRefs).values()];
   if (splits.some(split => !split.mountGroups) && retainedClusterChildMounts(tree, target.id, assignedMotors, input.refusedMountIds).length) {
     throw new Error('Mixed batches cannot keep the motors nested inside the cluster.');
   }
@@ -1324,6 +1326,7 @@ async function runOwnedBatchSweep(
       const batchMounts = batchMountsFor(tree, candidateEntries, f.delayResolution.mounts, designMountNames, f.res);
       const motorDisplayName = batchFlownName(entry, f.flownDelay, catalogue);
       const run = buildSimRun({
+        unresolvedMotors,
         flownCurves: curveReportsFor(f, batchMounts, candidateEntries),
         ...(input.measuredDryMassKg === null ? { unweighed: carriedWeighing || f.retainedWeighing ? 'airframe' : 'pad' } : {}),
         motorDisplayName,
@@ -1536,6 +1539,7 @@ async function runOwnedBatchSweep(
         const batchMounts = batchMountsFor(split.tree, candidateEntries,
           f.delayResolution.mounts, splitMountNames, f.res, split.mountGroups ? undefined : target.id);
         const run = buildSimRun({
+          unresolvedMotors,
           flownCurves: curveReportsFor(f, batchMounts, candidateEntries),
           ...(input.measuredDryMassKg === null ? { unweighed: appliedWeighed || f.retainedWeighing ? 'airframe' : 'pad' } : {}),
           maxFlightTimeS: flownMaxFlightTimeS(launch),

@@ -3,6 +3,7 @@ import { FINISH, hasSurfaceFinish, presetSurfaceRoughness, surfaceRoughnessOf } 
 import { engineTree } from '../tree/treeModel.js';
 import { fmtAltitude } from '../prefs/units.js';
 import { reflyRun, type LaunchFlight, type ReflyInput } from './flightRunner.js';
+import { throwIfAborted } from './abortSignal.js';
 
 export const FINISH_COMPARISON_HELP = 'Runs up to two extra flights after the Launch result appears. Each part moves one step smoother or rougher on the surface finish list, using the same motors, ejection settings, weather and aerodynamic model.';
 
@@ -41,7 +42,7 @@ export interface FinishComparisonControl {
   yieldToUi?: () => Promise<void>;
 }
 
-function reachedApogee(result: LaunchFlight['result']): boolean {
+export function reachedApogee(result: LaunchFlight['result']): boolean {
   return result.events.some(e => e.type === 'APOGEE') && !result.events.some(e => e.type === 'SIM_ABORT');
 }
 
@@ -49,7 +50,7 @@ export async function flyFinishComparison(tree: RocketTree, flight: LaunchFlight
   'assigned' | 'hardware' | 'refusedMountIds' | 'primaryMountId' | 'simOptions' | 'fly'>,
   { signal, isCurrent = () => true, yieldToUi = () => new Promise(resolve => setTimeout(resolve, 0)) }: FinishComparisonControl = {},
 ): Promise<FinishComparison | undefined> {
-  signal?.throwIfAborted();
+  throwIfAborted(signal);
   if (!isCurrent() || !reachedApogee(flight.result)) return undefined;
   const apogee = (direction: Direction): FinishApogee => {
     const comparison = nextFinishTree(tree, direction);
@@ -69,7 +70,7 @@ export async function flyFinishComparison(tree: RocketTree, flight: LaunchFlight
   };
   const smoother = apogee('smoother');
   await yieldToUi();
-  signal?.throwIfAborted();
+  throwIfAborted(signal);
   if (!isCurrent()) return undefined;
   return { smoother, rougher: apogee('rougher') };
 }

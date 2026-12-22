@@ -1,6 +1,6 @@
 import { effectiveSafetyLimits, type SafetyLimits } from './safetyLimits.js';
 import { commentChecksOf, commentsOf, runStoppedEarly, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
-import { warningTier } from './simWarnings.js';
+import { flightWarningCode, warningTier } from './simWarnings.js';
 import { classesFittingMount, filterMotors, impulseClassesForMount, manufacturersForMount, sortMotors, type MotorDbEntry } from './motorDb.js';
 import { batchFlightCount, type BatchCombination } from './batchSweep.js';
 export { batchFlightCount } from './batchSweep.js';
@@ -45,7 +45,7 @@ export function gradeBatchRun(run: SimRun, criteria: Criteria): string[] {
   const thrustPass = overrides.thrust && run.thrustToWeightAtRod !== null && run.thrustToWeightAtRod >= criteria.minThrustToWeight!;
   const available = withoutUnavailableSafetyComments(run);
   const checks = commentChecksOf(available);
-  const danger = run.simWarnings?.some(w => warningTier(w.key) === 'danger')
+  const danger = run.simWarnings?.some(w => warningTier(flightWarningCode(w)) === 'danger')
     || commentsOf(available).some((c, i) => c.level === 'warning'
       && !(rodPass && checks?.[i] === 'minRodExitVelocity')
       && !(thrustPass && checks?.[i] === 'minThrustToWeight'));

@@ -282,7 +282,7 @@ it('N046 opens a flight warning explanation from its unchanged code and keeps th
   const dialog = document.querySelector('[role="dialog"]')!;
   expect(dialog.textContent).toContain('What it means');
   expect(dialog.textContent).toContain('What to do');
-  expect(dialog.textContent).toContain('ballistic');
+  expect(dialog.textContent).toContain('hit the ground at high speed');
 });
 
 it.each(['ASYMMETRIC_THRUST_DANGER', 'NO_RECOVERY_DEVICE', 'TUMBLE_UNDER_THRUST', 'RECOVERY_LAUNCH_ROD'])(
@@ -370,7 +370,7 @@ it('N046 opens a flight warning explanation from its unchanged code and keeps th
   const dialog = document.querySelector('[role="dialog"]')!;
   expect(dialog.textContent).toContain('What it means');
   expect(dialog.textContent).toContain('What to do');
-  expect(dialog.textContent).toContain('ballistic');
+  expect(dialog.textContent).toContain('hit the ground at high speed');
 });
 it('does not invent a recommendation for a legacy flight with no recommended delay', () => {
   const saved = { ...run(), delayResolution: undefined, optimumDelayS: 5, recommendedDelayS: undefined } as unknown as SimRun;

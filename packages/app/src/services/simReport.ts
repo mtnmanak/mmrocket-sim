@@ -33,7 +33,7 @@ import { runExportContext, type RunExportContext } from './runExportContext.js';
 import type { WeatherSnapshot } from './weatherSnapshot.js';
 import { motorIdentity } from './hardwareMass.js';
 import { displayDesignation, type MotorDbEntry } from './motorDb.js';
-import { formatWarningText, staticWarningKey, staticWarningTier, warningTier } from './simWarnings.js';
+import { flightWarningCode, formatWarningText, staticWarningKey, staticWarningTier, warningTier, withNoRecoveryDescent } from './simWarnings.js';
 import { motorFitWarnings } from './motorFitWarnings.js';
 import { asymmetricThrustWarnings } from './asymmetricThrust.js';
 import { AERO_NAME, aeroOptionLabel } from '../prefs/aeroChoice.js';
@@ -528,13 +528,13 @@ export function runStoppedEarly(run: Pick<SimRun, 'simWarnings'>): boolean {
 
 /** Report checks also emit Danger without a corresponding engine warning key. */
 export function runHasDanger(run: SimRun): boolean {
-  return (run.simWarnings?.some(w => warningTier(w.key) === 'danger') ?? false)
+  return (run.simWarnings?.some(w => warningTier(flightWarningCode(w)) === 'danger') ?? false)
     || commentsOf(withoutUnavailableSafetyComments(run)).some(comment => comment.level === 'warning');
 }
 
 /** Stored cautions must keep the history check from claiming a pass too. */
 export function runHasCaution(run: SimRun): boolean {
-  return (run.simWarnings?.some(w => warningTier(w.key) === 'caution') ?? false)
+  return (run.simWarnings?.some(w => warningTier(flightWarningCode(w)) === 'caution') ?? false)
     || commentsOf(withoutUnavailableSafetyComments(run)).some(comment => comment.level === 'caution');
 }
 
@@ -3395,7 +3395,8 @@ export function buildSimRun(input: {
   const thrustWarnings = input.advisoryTree ? asymmetricThrustWarnings(input.advisoryTree,
     advisoryMotors, result, input.advisoryMountNames) : [];
   const rawWarnings = [...stopWarnings, ...chargeWarnings, ...thrustWarnings, ...fitWarnings,
-    ...(result.warnings ?? []).filter(w => !readableWarning(w) || w.key !== 'THICK_FIN' || keepWarning(w.message))];
+    ...(result.warnings ?? []).filter(w => !readableWarning(w) || w.key !== 'THICK_FIN' || keepWarning(w.message))
+      .map(w => readableWarning(w) ? withNoRecoveryDescent(w, result.events) : w)];
   const warnings = storedWarnings(rawWarnings);
   const warningAcks = rawWarnings.every(w => readableWarning(w) && w.key !== 'StoredWarningsUnavailable')
     ? rawWarnings.map(w => warningAckOf(w) ?? null) : undefined;

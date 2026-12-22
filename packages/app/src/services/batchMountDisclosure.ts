@@ -7,13 +7,26 @@ import { CLUSTER_OPTIONS, clusterCount } from '../tree/cluster.js';
 import { mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
 import { delayPolicy, fixedPluggedOnly } from './motorDelayPolicy.js';
 import { overrideFor } from './flightState.js';
-import { noteText } from './noteField.js';
+import { noteField, noteText } from './noteField.js';
 import type { BatchMountOption } from './batchSweep.js';
 import { describeIgnitionTuple } from './flightOverrideText.js';
 import { mountLoadoutText, namedBatchMounts } from './batchLoadout.js';
 import type { BatchMountRecord } from './simReport.js';
 import { motorIdentity } from './hardwareMass.js';
 import { batchRingSplits, batchRingSubset } from './batchRing.js';
+import type { OrkMotorRef } from './orkFile.js';
+
+export type BatchUnmatchedRefs = Readonly<Record<string, Pick<OrkMotorRef, 'designation'>>>;
+
+/** A replaced, loaded or build-refused mount has a different reason for its loadout. */
+export function batchUnresolvedMounts(mounts: readonly BatchMountOption[], targetIds: readonly string[],
+  motors: Record<string, MotorSpec>, refused: ReadonlySet<string>, refs?: BatchUnmatchedRefs) {
+  return new Map(mounts.flatMap(({ id }) => {
+    const ref = overrideFor(refs, id);
+    return ref && !targetIds.includes(id) && !refused.has(id) && !overrideFor(motors, id)
+      ? [[id, noteField(ref.designation, 256)] as const] : [];
+  }));
+}
 
 const and = (names: string[]) => names.length < 3 ? names.join(' and ')
   : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`;
@@ -58,13 +71,14 @@ export function retainedClusterChildMounts(tree: RocketTree, selectedId: string,
 export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMountOption[], selected: BatchMountOption,
   motors: Record<string, MotorSpec>, metadata: Record<string, MountMotor>, ids: Record<string, string | undefined>,
   ignitions: Record<string, { event: IgnitionEvent; delay: number }>, targetIds: readonly string[] = [selected.id],
-  refusedMountIds?: readonly string[], includeSingles = true) {
+  refusedMountIds?: readonly string[], includeSingles = true, unmatchedRefs?: BatchUnmatchedRefs) {
   const target = findNode(tree, selected.id);
   const names = new Map(namedBatchMounts(motorMounts(tree).map(m => ({ id: m.id, mountName: mountName(m) })))
     .map(m => [m.id, m.mountName]));
   const nameOf = (id: string) => names.get(id) ?? noteText(mountName(findNode(tree, id)));
   const count = mountMotorCount(tree, selected.id);
   const refused = new Set(refusedMountIds);
+  const unresolved = batchUnresolvedMounts(mounts, targetIds, motors, refused, unmatchedRefs);
   const others = mounts.filter(m => !targetIds.includes(m.id));
   const omitted = others.filter(m => refused.has(m.id));
   const replacements = targetIds.filter(id => refused.has(id));
@@ -90,7 +104,7 @@ export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMou
   };
   let index = 0;
   for (const m of others) {
-    if (refused.has(m.id)) continue;
+    if (refused.has(m.id) || unresolved.has(m.id)) continue;
     const spec = overrideFor(motors, m.id);
     const motor = spec && motorNames ? motorNames[index++]! + ignitionSuffix(m.id) : null;
     const key = JSON.stringify(motor);
@@ -116,6 +130,9 @@ export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMou
   if (keptMounts.some(m => m.count > 1)) sentences.push(`Each flight keeps ${mountLoadoutText(keptMounts)}.`);
   else if (kept.length) sentences.push(`${and(kept.map(g => `${and(g.names)} ${g.names.length === 1 ? 'keeps' : 'keep'} ${g.motor!}`))} for every flight.`);
   if (empty) sentences.push(`${and(empty.names)} ${empty.names.length === 1 ? 'stays' : 'stay'} empty.`);
+  for (const [id, motor] of unresolved) {
+    sentences.push(`${nameOf(id)} stays empty because the motor “${motor}” could not be matched.`);
+  }
   const refusalSentences: string[] = [];
   if (omitted.length) refusalSentences.push(`${and(omitted.map(m => nameOf(m.id)))} ${omitted.length === 1
     ? 'was refused at build time and is left empty for the next sweep' : 'were refused at build time and are left empty for the next sweep'}.`);

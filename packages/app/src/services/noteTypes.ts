@@ -16,6 +16,7 @@ export const NOTE_TYPES = {
   HighSpeedDeployment: { label: 'Simulator opening-speed flag' },
   LargeAOA: { label: 'Large angle of attack' },
   EventAfterLanding: { label: 'Flight event after landing' },
+  IGNITION_AFTER_LANDING: { label: 'Motor ignited after landing', class: 'hard' },
   SEPARATION_ORDER: { label: 'Stage separation order' },
   EARLY_SEPARATION: { label: 'Early stage separation' },
   TUMBLE_UNDER_THRUST: { label: 'Tumble under thrust', class: 'hard' },
