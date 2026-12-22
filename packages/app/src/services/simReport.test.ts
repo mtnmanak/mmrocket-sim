@@ -2601,8 +2601,10 @@ describe('landing drift & max roll rate (symbol-keyed series)', () => {
     expect(run.landingBearingDeg).toBeCloseTo(90, 3);
     expect(run.maxRollRateRadS).toBeCloseTo(0.5);
     expect(run.simWarnings).toEqual([
-      result.warnings[0], { ...result.warnings[1], sources: [{ name: 'Main' }] }, result.warnings[2],
+      { ...result.warnings[0], noRecoveryDescent: 'ballistic' },
+      { ...result.warnings[1], sources: [{ name: 'Main' }] }, result.warnings[2],
     ]);
+    expect(result.warnings[0]).not.toHaveProperty('noRecoveryDescent');
     expect(result.warnings[1]!.sources).toEqual([{ id: 'chute', name: 'Main' }]);
   });
 

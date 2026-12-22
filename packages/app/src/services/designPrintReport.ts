@@ -223,7 +223,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
       p(`Guide-exit value sources: ${guideExitValueSources(run)}`),
       stabilityRow,
       ...(run.windAngleReserve ? [p(windReserveText(run.windAngleReserve, u)),
-        p(windReserveHelp(windReserveUsesKbf(run)))] : []),
+        p(windReserveHelp(windReserveUsesKbf(run), run))] : []),
       ...(input.windReservePending && !run.windAngleReserve
         ? [p('Wind-angle reserve: still being computed — print again in a moment to include it')] : []),
       ...(input.finishComparison ? [p(finishComparisonText(input.finishComparison, u.altitude))] : []),

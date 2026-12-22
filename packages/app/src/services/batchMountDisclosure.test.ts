@@ -26,6 +26,15 @@ it.each([4, 6])('r3 offers the %s-tube ring while retaining a same-bore centre m
 });
 
 const option = (id: string): BatchMountOption => ({ id, label: id, diameterMm: 75, motorCount: 1, maxMotorLengthM: null });
+it('Dec21:BX-17 names the unresolved retained motor and excludes replacement targets', () => {
+  const mounts = ['target', 'retained', 'empty'].map(option);
+  const tree = { components: mounts.map(m => ({ type: 'innertube' as const, id: m.id, name: m.id, motorMount: true })) };
+  const disclosure = batchMountDisclosure(tree, mounts, mounts[0]!, {}, {}, {}, {}, ['target'], [], true,
+    { target: { designation: 'Replacement target' }, retained: { designation: 'Unlisted motor' } });
+  expect(disclosure.text).toContain('retained stays empty because the motor “Unlisted motor” could not be matched.');
+  expect(disclosure.text).toContain('empty stays empty.');
+  expect(disclosure.text).not.toContain('Replacement target');
+});
 it('A25:4-3 discloses effective target and kept timers including inherited defaults', () => {
   const mounts = ['a', 'b'].map(option);
   const tree = { ignitionDefaults: { a: { event: 'launch' as const, delay: 1.5 }, b: { event: 'launch' as const, delay: 2 } },

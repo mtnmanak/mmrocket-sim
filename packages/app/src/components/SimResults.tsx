@@ -331,7 +331,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
         <p className="comp-stats">{windReserveText(run.windAngleReserve, prefs.units)} {windReserveLimits(prefs.units)}</p>
         <details className="comp-stats">
           <summary>About the wind-angle reserve</summary>
-          <p>{windReserveHelp(windReserveUsesKbf(run))}</p>
+          <p>{windReserveHelp(windReserveUsesKbf(run), run)}</p>
         </details>
       </>}
       {finishComparison && <p className="comp-stats">{finishComparisonText(finishComparison, alt)}</p>}

@@ -504,8 +504,10 @@ export function restateBackedOutMotor(
     } else {
       delete next['overrideMass'];
       delete next['overrideSubcomponentsMass'];
-      severity = 'warn';
-      cleared.push('mass');
+      if (rec.massKg !== undefined) {
+        severity = 'warn';
+        cleared.push('mass');
+      }
     }
   }
   if (cg !== undefined) {
@@ -518,8 +520,10 @@ export function restateBackedOutMotor(
     } else {
       delete next['overrideCGX'];
       delete next['overrideSubcomponentsCG'];
-      severity = 'warn';
-      cleared.push('CG');
+      if (rec.cgM !== undefined) {
+        severity = 'warn';
+        cleared.push('CG');
+      }
     }
   }
   next[STATED_STAGE_FIGURES] = after;
@@ -527,7 +531,8 @@ export function restateBackedOutMotor(
   return {
     tree: replaceStage(tree, index, next),
     severity,
-    note: `“${noteField(name)}”: its overrides come from the RASAero file’s stated launch weight and CG with ${who} backed out. `
+    note: !parts.length && !cleared.length ? null
+      : `“${noteField(name)}”: its overrides come from the RASAero file’s stated launch weight and CG with ${who} backed out. `
       + `The ${loaded}, so it has been backed out again, as opening the file again would do`
       + `${parts.length > 0 ? ` — ${parts.join(', and ')}` : ''}.`
       + (cleared.length > 0
@@ -582,6 +587,9 @@ export function reconcileIncludedMotor(
   delete cleared[STATED_STAGE_FIGURES];
   const name = nameOr(stage, 'Stage');
   const who = `“${noteField(named)}”`;
+  const hasMass = stated !== undefined && stated > 0;
+  const hasCg = numOpt(cleared, 'overrideCGX') !== undefined;
+  const clearedOverrides = hasMass && hasCg ? 'mass and CG overrides have' : hasMass ? 'mass override has' : 'CG override has';
 
   // ---- a motor that is NOT the one the mark names (2026-09-08, from review) ----
   // Nothing here can be corrected: the figure holds `named`, whose weight is
@@ -590,9 +598,6 @@ export function reconcileIncludedMotor(
   // what subtracting did on PePe2 (+94 %) — and quote the file's own figure in
   // the note so the user can put it back by hand.
   if (!namesSameMotor(motor.designation, named)) {
-    const hasMass = stated !== undefined && stated > 0;
-    // A finite CG only, as the kernel reads one (audit row 522).
-    const hasCg = numOpt(cleared, 'overrideCGX') !== undefined;
     if (!hasMass && !hasCg) {
       // Nothing left to clear — both were cleared by hand already. Drop the
       // stale mark quietly, exactly as the matching path does below.
@@ -625,7 +630,7 @@ export function reconcileIncludedMotor(
       note: `“${noteField(name)}”: ${what} that still holds ${who}, and the motor loaded on that stage now is `
         + `“${noteField(motor.designation)}”. ${who} matched no motor in the motor database when the file was imported, so `
         + `that figure still carries its weight, and flying it under “${noteField(motor.designation)}” would carry two motors’ `
-        + 'weight. The stage’s mass and CG overrides have been cleared and it is back on its computed '
+        + `weight. The stage’s ${clearedOverrides} been cleared and it is back on its computed `
         + 'geometry. Type what the stage weighs without a motor under Overrides. A RASAero file states a launch weight '
         + `per simulation, and this one belongs to the simulation that named ${who}.`,
     };
@@ -681,7 +686,7 @@ export function reconcileIncludedMotor(
         + (sameDisplay ? `weighs ${noticeEqual(stated, motor.launchMassKg) ? 'as much as' : 'slightly more than'} that on its own`
           : `weighs ${motorText} on its own — as much as the whole stage or more`)
         + ', so the file’s weight cannot be right for this '
-        + 'motor. The stage’s mass and CG overrides have been cleared and it is back on its computed '
+        + `motor. The stage’s ${clearedOverrides} been cleared and it is back on its computed `
         + 'geometry. Check the weight in the file, or type your own under Overrides.',
     };
   }

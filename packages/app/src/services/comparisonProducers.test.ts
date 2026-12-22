@@ -1050,7 +1050,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // STAB-2 r4 reports the sampled range, bracket and missing CP outcomes.
     // windAngleReserve.test covers the angle boundaries and both units, and
     // App.print.test checks the selected unit in the reserve line.
-    'services/windAngleReserve.ts': 12,
+    // Dec21:BX-5 adds a Hybrid model selection and an already measured two-point
+    // comparison in help. Dec21:S7a-10 reuses the existing range at restore.
+    'services/windAngleReserve.ts': 13,
     // N077 r2c uses one limit formatter, moves the disclosures into simReport,
     // and gives corrupt records and waived Batch checks explicit wording.
     // safetyLimits, SimResults and BatchSimulate.sweep cover the changed boundaries.
@@ -1301,7 +1303,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // envelope, user units and the export disclosure for out-of-band values.
     // Lane I nets one entry for the stepped fin-can geometry and fallback copy.
     // rasaeroFile.test covers both flush tolerance and host length boundaries.
-    'services/rasaeroFile.ts': 286,
+    // Dec21:BX-24 adds the above-stage term to the refusal text. The RASAero
+    // audit test checks the note with synthetic inputs.
+    'services/rasaeroFile.ts': 287,
     // W1G r2 adds a RASAero hardware child selector for the explicit clock-angle
     // marker. The .ork round-trip test covers absent and stated zero angles.
     // S7b-b3 adds the editor's existing 1 s maximum to import and restore.
@@ -1391,7 +1395,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // cord CG and folded launch sites. The text adds no decision threshold.
     // W2J r2 names the Motors & Configuration tab in the folded-site remedy.
     // This label is static copy and adds no numeric comparison.
-    'services/noteExplanations.ts': 53,
+    // Dec21:BX-25 adds an explanation for an unreadable engine entry.
+    'services/noteExplanations.ts': 54,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     // W3H S4a-g3 reuses the unit-aware limit text for restored and edited

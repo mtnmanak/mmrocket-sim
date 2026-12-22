@@ -117,6 +117,26 @@ import {
 } from './batchSweep.js';
 import { clusterRocket, curve, entry, fetchFrom, input, MOUNT, noYield, nozzles, rocket, separateRing, sweep } from './batchSweep.testSupport.js';
 
+it('Dec21:BX-17 records unresolved kept motors in both sweep builders and CSV', async () => {
+  const tree = clusterRocket('4-ring', 'apogee');
+  const side = { ...MOUNT, id: 'side', label: 'Side' };
+  tree.components[0]!.children![1]!.children!.push({
+    type: 'innertube', id: side.id, name: side.label, motorMount: true,
+    outerRadius: 0.0125, thickness: 0.0005, length: 0.2,
+  });
+  const candidates = [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')];
+  const result = await sweep(input(tree, {
+    mounts: [MOUNT, side], candidates, autoDelay: false, splits: [splitClusterTree(tree, 'mount')!],
+    unmatchedRefs: { side: { designation: 'Unlisted side' }, mount: { designation: 'Replaced target' } },
+  }), { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({}) });
+  expect(result.rows).toHaveLength(3);
+  for (const { run } of result.rows) {
+    expect(run?.comments).toContain('Unresolved motors were left out of this flight (“Unlisted side”)');
+    expect(run?.comments).not.toContain('Replaced target');
+    expect(runsToCsv([run!])).toContain('Unlisted side');
+  }
+}, 60_000);
+
 /**
  * services/batchSweep.ts — the batch sweep out of its component (audit
  * 2026-09-22), flown here on the REAL TeaVM kernel. Only the network (the

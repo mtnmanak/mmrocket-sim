@@ -5501,6 +5501,7 @@ export function App() {
           // because a design with nothing loaded is the normal starting point.
           initialMountId={primaryMountId ?? mounts[0]!.id!}
           assignedMountMotors={flightState.mountMotors}
+          unmatchedRefs={unmatchedRefs}
           refusedMountIds={refusedMountIds}
           // Flown specs, not catalogue: a weighed motor on a NON-target mount
           // keeps its hardware through the batch's applyOthers; the batch

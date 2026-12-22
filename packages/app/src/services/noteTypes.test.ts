@@ -81,7 +81,7 @@ it('pins the complete hard and advice lists by producer ID', () => {
   const classified = (classification: 'hard' | 'advice') => Object.entries(NOTE_TYPES)
     .filter(([, definition]) => 'class' in definition && definition.class === classification).map(([type]) => type).sort();
   expect(classified('hard')).toEqual([
-    'ASYMMETRIC_THRUST_DANGER', 'INCOMPLETE_FLIGHT', 'NO_RECOVERY_DEVICE', 'RECOVERY_LAUNCH_ROD',
+    'ASYMMETRIC_THRUST_DANGER', 'IGNITION_AFTER_LANDING', 'INCOMPLETE_FLIGHT', 'NO_RECOVERY_DEVICE', 'RECOVERY_LAUNCH_ROD',
     'SIM_ABORT', 'TUMBLE_UNDER_THRUST', 'booster-no-recovery', 'booster-recovery-never-opened',
     'plugged-ignition-consequence', 'plugged-recovery-consequence', 'plugged-separation-consequence', 'rod-exit-low', 'static-margin-under', 'thrust-to-weight-low',
   ].sort());

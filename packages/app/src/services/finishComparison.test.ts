@@ -73,20 +73,24 @@ it.each(['missing apogee', 'abort after apogee'] as const)('skips both flights a
   }
 });
 
-it.each(['abort', 'supersession'] as const)('does not start the second flight after %s during the yield', async reason => {
+it.each(['abort', 'supersession', 'legacy abort', 'legacy completion'] as const)('Dec21:S7a-5 handles %s during the yield', async reason => {
   const controller = new AbortController();
+  if (reason.startsWith('legacy')) Object.defineProperty(controller.signal, 'throwIfAborted', { value: undefined });
   let current = true;
   const yieldToUi = vi.fn(async () => {
-    if (reason === 'abort') controller.abort();
-    else current = false;
+    if (reason.endsWith('abort')) controller.abort();
+    if (reason === 'supersession') current = false;
   });
   const build = vi.spyOn(OrkRocket, 'buildTree').mockImplementation(() => { throw new Error('Flight unavailable'); });
   try {
     const comparison = flyFinishComparison(design, flight, replay, { signal: controller.signal, isCurrent: () => current, yieldToUi });
-    if (reason === 'abort') await expect(comparison).rejects.toMatchObject({ name: 'AbortError' });
+    if (reason.endsWith('abort')) await expect(comparison).rejects.toMatchObject({ name: 'AbortError' });
+    else if (reason === 'legacy completion') await expect(comparison).resolves.toEqual({
+      smoother: { apogeeM: null }, rougher: { apogeeM: null },
+    });
     else await expect(comparison).resolves.toBeUndefined();
     expect(yieldToUi).toHaveBeenCalledOnce();
-    expect(build).toHaveBeenCalledOnce();
+    expect(build).toHaveBeenCalledTimes(reason === 'legacy completion' ? 2 : 1);
   } finally {
     build.mockRestore();
   }

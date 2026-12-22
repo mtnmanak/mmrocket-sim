@@ -1340,6 +1340,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   // private naming choice.
   const simNumbers = new Map<string, number>();
   const unattached = new Set<string>();
+  const unreadableEngines = new Set<string>();
   const sims = Array.from(doc.querySelectorAll('SimulationList > Simulation'));
   const simulationOrdinals = new Map(sims.map((sim, i) => [sim, i + 1]));
   /*
@@ -1451,8 +1452,13 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       if (!engineStr || engineStr.includes('NoThrust')) continue;
       const eng = parseCdx1Engine(engineStr, opts?.catalogue, opts?.legacyRktDefaults);
       const stage = stages[stageIdx];
+      if (!eng) {
+        const stageName = nameOr(stage, stageIdx === 0 ? 'Sustainer' : `Booster ${stageIdx}`);
+        unreadableEngines.add(`${noteField(stageName)}: the motor entry “${noteField(engineStr)}” could not be read`);
+        continue;
+      }
       const mount = aftTube(stage);
-      if (!eng || !stage?.id || !mount?.id) {
+      if (!stage?.id || !mount?.id) {
         unattached.add(engineStr);
         continue;
       }
@@ -1866,7 +1872,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
                 + `${above > 0 ? ` − ${lbTxt(above)} above` : ''} = ${lbTxt(dry)}`;
             } else {
               skipped.push(`${stageName(i)}: backing ${m ? `${noteField(m.label)} (${lbTxt(m.massKg, true)}) ` : ''}`
-                + `out of its ${lbTxt(wt[i])} leaves ${lbTxt(dry)}, which is not a mass.`);
+                + `out of its ${lbTxt(wt[i])}${above > 0 ? ` and subtracting ${lbTxt(above)} above` : ''} leaves ${lbTxt(dry)}, which is not a mass.`);
             }
           }
         }
@@ -2027,6 +2033,9 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   }
   if (unattached.size) {
     cautionNote(notes, 'I12.unattached-motors', `Motors in the RASAero file with no stage tube to mount them on: ${[...unattached].map(n => noteField(n)).join(', ')} — add a body tube and pick them from the database.`);
+  }
+  if (unreadableEngines.size) {
+    cautionNote(notes, 'I12.unreadable-motors', `${[...unreadableEngines].join('. ')}. Check the motor entries in the RASAero file.`);
   }
   // Open-time disclosures follow the same configuration as the working tree.
   // planImport swaps this group when the catalogue resolves another simulation.

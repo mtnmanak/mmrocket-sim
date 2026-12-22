@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { flyImpulseBand } from './impulseBand.js';
-import { testResolution } from './autoDelay.testSupport.js';
+import { probeFlight, testResolution } from './autoDelay.testSupport.js';
 import { engineTree } from '../tree/treeModel.js';
 import type { MountMotor } from '../model/design.js';
 
@@ -137,6 +137,33 @@ it('scales each firing mount independently, keeps the flown model, and skips a f
     model.mockRestore();
     simulate.mockRestore();
     rocket.release();
+  }
+});
+
+it('Dec21:S7a-g1 rejects main and comparison flights that abort after apogee', async () => {
+  const { OrkRocket } = await import('@online-openrocket/engine');
+  const assigned: [string, MountMotor][] = [['mount', { label: 'C6', spec: C6,
+    meta: { label: 'C6', propellant: 'Black Powder' }, ignition: { event: 'automatic', delay: 0 } }]];
+  const completed = { ...probeFlight(['mount']), events: [
+    { type: 'IGNITION' as const, motorMountId: 'mount', time: 0 },
+    { type: 'APOGEE' as const, time: 6 },
+    { type: 'GROUND_HIT' as const, time: 12 },
+  ] };
+  const aborted = { ...completed, events: [...completed.events.slice(0, 2), { type: 'SIM_ABORT' as const, time: 8 }] };
+  const input = { tree: tree(true), assigned, hardware: undefined, refusedMountIds: [], launch: DEFAULT_CONDITIONS,
+    primaryMountId: 'mount', run: { aeroModel: 'classic' as const, rogersKbf: false },
+    flight: { result: completed, delayResolution: testResolution(assigned, [5]), usedSupersonic: false,
+      execMs: 0, flownDelayS: C6.ejectionDelay } };
+  const simulate = vi.spyOn(OrkRocket.prototype, 'simulate')
+    .mockReturnValueOnce(aborted).mockReturnValueOnce(completed);
+  try {
+    expect(flyImpulseBand(input)).toMatchObject({
+      lowerThrustApogeeM: null, higherThrustApogeeM: completed.summary.maxAltitude,
+    });
+    expect(flyImpulseBand({ ...input, flight: { ...input.flight, result: aborted } })).toBeNull();
+    expect(simulate).toHaveBeenCalledTimes(2);
+  } finally {
+    simulate.mockRestore();
   }
 });
 
@@ -453,6 +480,17 @@ describe('kernel warnings + drift, end-to-end', () => {
     });
     expect(run.simWarnings?.some((x) => x.key === 'NO_RECOVERY_DEVICE')).toBe(true);
     expect(formatWarning(run.simWarnings!.find((x) => x.key === 'NO_RECOVERY_DEVICE')!).high).toBe(true);
+    const ground = result.events.find(event => event.type === 'GROUND_HIT')!;
+    const events = result.events.filter(event => event.type !== 'TUMBLE');
+    // Dec21:BX-20: identical launch-time warning, different descent events.
+    for (const tumbles of [false, true]) {
+      const flown = buildSimRun({
+        result: { ...result, events: tumbles ? [...events, { type: 'TUMBLE', time: ground.time - 1 }] : events },
+        info: rocket.staticInfo(), motor: C6, launch: DEFAULT_CONDITIONS, rocketName: 'No chute', execMs: 1,
+      });
+      expect(formatWarning(flown.simWarnings!.find(x => x.key === 'NO_RECOVERY_DEVICE')!).label)
+        .toContain(tumbles ? 'tumbled' : 'came down ballistic');
+    }
     // …and it reaches the run-table CSV's Sim warnings column.
     expect(runsToCsv([run])).toContain('NO_RECOVERY_DEVICE');
   }, 30000);

@@ -5,6 +5,7 @@ import { installedMounts, reflyRun, type LaunchFlight, type ReflyInput } from '.
 import { kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { isBlackPowder } from './motorDb.js';
 import type { SimRun } from './simReport.js';
+import { reachedApogee } from './finishComparison.js';
 
 export const IMPULSE_BAND_HELP = 'A comparison aid. It re-flies with thrust 10% lower and higher for black-powder motors '
   + 'and 3% lower and higher for other motors, including composite. The curve times, main result and saved run stay as flown.';
@@ -29,7 +30,7 @@ export function flyImpulseBand(input: {
   const { tree, hardware, launch, primaryMountId, flight, run } = input;
   const installed = installedMounts(input.assigned, input.refusedMountIds);
   const firing = firingMotors(flight.result, tree, installed);
-  if (!firing.length || !flight.result.events.some(event => event.type === 'APOGEE')) return null;
+  if (!firing.length || !reachedApogee(flight.result)) return null;
   const bands = new Map(firing.map(([id, motor]) => {
     return [id, isBlackPowder({ propInfo: motor.meta.propellant }) ? 10 : 3];
   }));
@@ -47,7 +48,7 @@ export function flyImpulseBand(input: {
         const result = reflyRun(rocket, { tree, assigned, hardware, primaryMountId, delayS: flight.flownDelayS,
           delayResolution: flight.delayResolution, motorIdentityVerified: true,
           simOptions: kernelSimOptions(launch, { aeroMode: run.aeroModel, effectiveKbf: fly.kbf }), fly, restore: fly });
-        return result.events.some(event => event.type === 'APOGEE') && Number.isFinite(result.summary.maxAltitude)
+        return reachedApogee(result) && Number.isFinite(result.summary.maxAltitude)
           ? result.summary.maxAltitude : null;
       } catch {
         return null;

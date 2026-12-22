@@ -1,6 +1,6 @@
 import { noteField, noteText } from './noteField.js';
 import { DEFAULT_SAFETY_LIMITS, formatSafetyLimit, formatSafetySpeedBand, type SafetyLimits } from './safetyLimits.js';
-import type { EngineWarning } from '@online-openrocket/engine';
+import type { EngineWarning, FlightEvent } from '@online-openrocket/engine';
 import { lookupTable } from './xmlUtil.js';
 import type { NoteTier } from '../components/Note.js';
 import { INITIAL_UNITS, fmtSi, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
@@ -59,14 +59,15 @@ export const WARNING_LABEL: Record<string, string> = lookupTable({
   ASYMMETRIC_THRUST_CAUTION: 'Unbalanced thrust',
   ASYMMETRIC_THRUST_UNKNOWN: 'Thrust balance unknown',
   // Flight-event warnings (BasicEventSimulationEngine / RK4SimulationStepper)
-  NO_RECOVERY_DEVICE: 'No recovery device — the rocket comes down ballistic',
+  NO_RECOVERY_DEVICE: 'No recovery device — the rocket can hit the ground at high speed',
   RECOVERY_LAUNCH_ROD: 'Recovery device deployed while still on the launch guide',
   // BasicEventSimulationEngine measures total ground speed. The report checks
   // the first opening on airspeed and later openings on descent when available.
   RECOVERY_HIGH_SPEED: HIGH_SPEED_DEPLOYMENT,
   HighSpeedDeployment: HIGH_SPEED_DEPLOYMENT,
   LargeAOA: 'Large angle of attack — the rocket flew notably sideways to its path',
-  EventAfterLanding: 'Flight event after landing — the ejection charge likely fired on the ground',
+  EventAfterLanding: 'Flight event after landing',
+  IGNITION_AFTER_LANDING: 'Motor ignited after landing',
   SEPARATION_ORDER: 'Stages separated out of order (an upper stage left before a lower one)',
   EARLY_SEPARATION: 'Stage separated before clearing the launch guide',
   TUMBLE_UNDER_THRUST: 'The rocket tumbled while the motor was still burning',
@@ -115,6 +116,34 @@ function stripBrackets(message: unknown): string {
   return message.replace(/^\[[^\]]*\]\s*/, '').replace(/:\s{2,}/g, ': ').trim();
 }
 
+const lateEventToken = /^(?:\[Warning\.[^\]]+\]\s*)?\[FlightEvent\.Type\.([A-Z_]+)\]/;
+const lateEventLabels = lookupTable({
+  BURNOUT: 'Motor burned out after landing',
+  EJECTION_CHARGE: 'Ejection charge fired after landing',
+  RECOVERY_DEVICE_DEPLOYMENT: 'Recovery device deployed after landing',
+  STAGE_SEPARATION: 'Stage separated after landing',
+  SIM_ABORT: 'Flight simulation stopped after landing',
+});
+export const LATE_IGNITION_CODE = 'IGNITION_AFTER_LANDING';
+const lateIgnitionConsequence = 'A motor firing on the ground can move the rocket and injure someone nearby.';
+
+/** Dec21:BX-3: keep the original kernel key in stored warnings and classify the event for display. */
+export function flightWarningCode(w: EngineWarning): string {
+  return w.key === 'EventAfterLanding' && lateEventToken.exec(w.message)?.[1] === 'IGNITION'
+    ? LATE_IGNITION_CODE : w.key;
+}
+
+/** Dec21:BX-20: keep the descent evidence with the launch-time warning for saved reports. */
+export function withNoRecoveryDescent(w: EngineWarning, events: readonly FlightEvent[]): EngineWarning {
+  if (w.key !== 'NO_RECOVERY_DEVICE') return w;
+  const ground = events.find(event => event.type === 'GROUND_HIT');
+  const tumbles = events.some(event => event.type === 'TUMBLE' && (!ground || event.time <= ground.time));
+  if (!tumbles && !ground) return w;
+  const evidence: EngineWarning & { noRecoveryDescent: 'tumble' | 'ballistic' } =
+    { ...w, noRecoveryDescent: tumbles ? 'tumble' : 'ballistic' };
+  return evidence;
+}
+
 export interface FormattedWarning {
   /** N046: preserve the producer's identity at the display boundary only. */
   code: string;
@@ -132,23 +161,37 @@ export interface FormattedWarning {
 
 /** One warning in current units; unknown/legacy payloads keep their raw text. */
 export function formatWarning(w: EngineWarning, units: UnitSelection = INITIAL_UNITS, limits: Partial<SafetyLimits> = DEFAULT_SAFETY_LIMITS): FormattedWarning {
+  const code = flightWarningCode(w);
+  const tier = warningTier(code);
   const typedDetail = motorFitWarningDetail(w, units) ?? quantityDetail(w, units);
   const actual = w.key === 'HighSpeedDeployment' && w.quantity?.kind === 'velocity'
     && w.quantity.value > 20 && typedDetail !== null ? w.quantity.value : undefined;
-  const label = warningLabel(w.key, units, limits);
+  let label = warningLabel(code, units, limits);
+  if (code === 'NO_RECOVERY_DEVICE' && 'noRecoveryDescent' in w) {
+    if (w.noRecoveryDescent === 'tumble') label = 'No recovery device — the rocket tumbled during descent';
+    if (w.noRecoveryDescent === 'ballistic') label = 'No recovery device — the rocket came down ballistic';
+  }
   let message = w.message ?? '';
+  if (w.key === 'EventAfterLanding') {
+    const token = lateEventToken.exec(message);
+    if (token && (code === LATE_IGNITION_CODE || Object.hasOwn(lateEventLabels, token[1]!))) {
+      if (code !== LATE_IGNITION_CODE) label = lateEventLabels[token[1]!]!;
+      message = message.slice(token[0].length).trim();
+    }
+  }
   for (const source of Array.isArray(w.sources) ? w.sources : []) {
     if (typeof source?.name === 'string' && source.name) {
       message = message.replaceAll(`"${source.name}"`, () => `“${noteField(source.name)}”`);
     }
   }
-  const detail = noteText(stripBrackets(message));
+  const rest = noteText(stripBrackets(message));
+  const detail = code === LATE_IGNITION_CODE ? [lateIgnitionConsequence, rest].filter(Boolean).join(' ') : rest;
   if (label === undefined) {
     // Unknown key (new kernel warning, or "Other"): the stripped message IS
     // the label; show the raw text rather than hiding the warning.
-    return { code: w.key, label: detail || w.key, detail: null, high: isHighPriority(w), tier: warningTier(w.key) };
+    return { code, label: detail || code, detail: null, high: isHighPriority(w), tier };
   }
-  return { code: w.key, label, detail: (actual === undefined ? typedDetail : quantityDetail(w, units, 20)?.replace(/\(just above .+?\)(?=:|$)/, '(slightly above this threshold)')) ?? (detail || null), high: isHighPriority(w), tier: warningTier(w.key) };
+  return { code, label, detail: (actual === undefined ? typedDetail : quantityDetail(w, units, 20)?.replace(/\(just above .+?\)(?=:|$)/, '(slightly above this threshold)')) ?? (detail || null), high: isHighPriority(w), tier };
 }
 
 function highSpeedDeployment(units: UnitSelection, limits: Partial<SafetyLimits> = DEFAULT_SAFETY_LIMITS): string {
@@ -180,7 +223,7 @@ export function warningTier(key: string): NoteTier {
   if (['MOTOR_TOO_LONG', 'MOTOR_TOO_WIDE', 'PLUGGED_CHARGE_MISSING', 'ASYMMETRIC_THRUST_LONE'].includes(key)) return 'caution';
   if (key === 'ASYMMETRIC_THRUST_DANGER') return 'danger';
   if (key === 'ASYMMETRIC_THRUST_CAUTION' || key === 'ASYMMETRIC_THRUST_UNKNOWN') return 'caution';
-  if (['NO_RECOVERY_DEVICE', 'RECOVERY_LAUNCH_ROD', 'TUMBLE_UNDER_THRUST', 'SIM_ABORT', 'INCOMPLETE_FLIGHT'].includes(key)) return 'danger';
+  if (['NO_RECOVERY_DEVICE', 'RECOVERY_LAUNCH_ROD', 'TUMBLE_UNDER_THRUST', 'SIM_ABORT', 'INCOMPLETE_FLIGHT', LATE_IGNITION_CODE].includes(key)) return 'danger';
   if (['ZERO_AREA_FIN', 'FILE_INVALID_PARAMETER', 'RAIL_CHECK_INCOMPLETE', 'WAKE_CHECK_INCOMPLETE'].includes(key)) return 'caution';
   return 'information';
 }
@@ -283,5 +326,5 @@ export function formatWarningText(text: string, units: UnitSelection = INITIAL_U
 
 /** Compact machine-readable cell for the run-history CSV/XLSX ("key; key"). */
 export function warningKeysCell(warnings: EngineWarning[] | undefined): string {
-  return (warnings ?? []).map((w) => w.key).join('; ');
+  return (warnings ?? []).map(flightWarningCode).join('; ');
 }
