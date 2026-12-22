@@ -4,6 +4,7 @@ import { exToDbEntry, exToMotorSpec, parseEng } from './exMotors.js';
 import { mountMotorFromDb } from './motorMatch.js';
 import { restoreMotorLabels, motorTooltip, loadoutMotorNames, motorEntryForIdentity, designationForMotorIdentity, mountedDelayEntry, mountedMotorName } from './motorLabels.js';
 import { batchMotorNames, candidateIdentity } from './batchSweep.js';
+import { orkMotorDelay } from './orkExportMotors.js';
 import { catalogueSuffixPair, labelMotor } from './motorLabels.testSupport.js';
 import { testMotor } from './autoDelay.testSupport.js';
 import { changedMotorsInDesign, diffCatalogue } from './catalogueOverlay.js';
@@ -19,8 +20,28 @@ function delayFixture(designation: string, delay: number, { autoDelay = false, t
 }
 
 it('describes an old Auto selection on a verified glider as plugged', () => {
-  const { motor } = delayFixture('E6-RCT', 8, { autoDelay: true, type: 'reload', delays: '4,6,8,P' });
-  expect(motorTooltip(motor, [])).toBe('AeroTech E6-RCT, plugged (E6-RCT)');
+  const { motor } = delayFixture('K480W', 8, { autoDelay: true, type: 'reload', delays: '4,6,8,P' });
+  expect(motorTooltip(motor, [])).toBe('AeroTech K480W-PS, plugged (K480W-PS)');
+});
+
+it('gives a motor stored as plugged only its delays once it is known to be sold with a charge', () => {
+  // v0.235 to v0.253 stored the single-use E6 as the plugged E6-RCT reload.
+  const row = { ...labelMotor('E6', 'AeroTech'), type: 'SU' as const, delays: '4,6,8,P' };
+  const { spec, ignition } = testMotor(false, Infinity);
+  const fresh = mountMotorFromDb(row, { ...spec, designation: 'E6' }, Infinity, ignition, { autoDelay: false });
+  const stored = { ...fresh, label: 'E6-RCT', meta: { ...fresh.meta, label: 'E6-RCT', availableDelays: [Infinity] } };
+  const restored = restoreMotorLabels({ mount: stored }, [row]).mount!;
+  expect(restored).toMatchObject({ label: 'E6-P', meta: { availableDelays: [4, 6, 8, Infinity] } });
+  expect(restored.spec.ejectionDelay).toBe(Infinity);
+  // Auto that has not flown yet is saved with its charge, where the old list saved it plugged.
+  const onAuto = (mm: Parameters<typeof orkMotorDelay>[0]) => orkMotorDelay({ ...mm, spec: { ...mm.spec, ejectionDelay: 8 }, meta: { ...mm.meta, autoDelay: true } }, undefined).delay;
+  expect([onAuto(stored), onAuto(restored)]).toEqual([Infinity, 8]);
+  expect(restoreMotorLabels({ mount: restored }, [row]).mount).toBe(restored);
+  // A motor that is still plugged only, one missing from the catalogue and an imported one keep what they stored.
+  const glider = { ...labelMotor('E6-RCT', 'AeroTech'), type: 'reload' as const, delays: 'P' };
+  const kept = mountMotorFromDb(glider, { ...spec, designation: 'E6-RCT' }, Infinity, ignition, { autoDelay: false });
+  expect(restoreMotorLabels({ mount: kept }, [glider]).mount!.meta.availableDelays).toEqual([Infinity]);
+  expect(restoreMotorLabels({ mount: stored }, []).mount!.meta.availableDelays).toEqual([Infinity]);
 });
 
 it.each([['H128W', 3, 'H128W'], ['J615ST-20A', 13, 'J615ST']] as const)(

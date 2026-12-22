@@ -4,7 +4,7 @@ import { applyOverlay, configurationMotorLabel, displayMotorManufacturer, getCat
 import { loadStoredOverlay } from './catalogueOverlay.js';
 import { stripDelay } from './designationText.js';
 import { fileImpulseNs, type RepairedMotorSpec } from './thrustcurve.js';
-import { delayPolicy, fixedPluggedOnly, isCombinedG80T, type DelayPolicyMotor } from './motorDelayPolicy.js';
+import { delayPolicy, fixedPluggedOnly, isCombinedG80T, policyDelayOptions, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import { noteText } from './noteField.js';
 
 let startupCatalogue: { base: ReturnType<typeof getCatalogue>; overlay: string; motors: ReturnType<typeof getCatalogue> } | undefined;
@@ -198,7 +198,10 @@ function storedCurveHighPower(spec: MountMotor['spec']): boolean | null {
   return isHighPower({ avgThrustN: impulse / span, totImpulseNs: impulse });
 }
 
-/** Refresh resolved stored motor labels and optionally repair a saved power flag. */
+/**
+ * Refresh resolved stored motor labels and optionally repair a saved power flag. A motor stored as plugged only
+ * that is now known to be sold with a charge gets its delays too: an Auto delay that has not flown is saved by that list.
+ */
 export function restoreMotorLabels(
   motors: Record<string, MountMotor>, catalogue = labelCatalogue(), options: MotorRestoreOptions = {},
 ): Record<string, MountMotor> {
@@ -222,9 +225,13 @@ export function restoreMotorLabels(
         && storedCurveHighPower(mm.spec) === isHighPower(entry)) {
       highPower = isHighPower(entry);
     }
-    if (label === mm.label && label === mm.meta.label && highPower === mm.meta.highPower) continue;
+    const stored = mm.meta.availableDelays;
+    const current = entry && stored?.length && !stored.some(Number.isFinite) ? policyDelayOptions(entry) : [];
+    const relisted = current.some(Number.isFinite);
+    if (!relisted && label === mm.label && label === mm.meta.label && highPower === mm.meta.highPower) continue;
     if (result === motors) result = { ...motors };
-    result[id] = { ...mm, label, meta: { ...mm.meta, label, ...(highPower !== undefined ? { highPower } : {}) } };
+    result[id] = { ...mm, label, meta: { ...mm.meta, label, ...(highPower !== undefined ? { highPower } : {}),
+      ...(relisted ? { availableDelays: current } : {}) } };
   }
   return result;
 }
