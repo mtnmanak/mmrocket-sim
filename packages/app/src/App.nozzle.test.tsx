@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { App } from './App.js';
+import { HISTORY_COALESCE_MS } from './hooks/useTreeHistory.js';
 import { DEFAULT_CONDITIONS } from './components/LaunchPanel.js';
 import type { MountMotor } from './model/design.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
@@ -513,6 +514,86 @@ describe('Undo after a motor is unloaded', () => {
     expect('nozzleExitDiameter' in storedSession().tree.components[0]!).toBe(false);
   }, 30000);
 });
+
+describe.each(['rocket name', 'design notes'] as const)('Dec21:S7e-b1 after two %s edits', field => {
+  it.each(['Undo', 'Redo'] as const)('%s restores the edit and launches with the replacement motor’s automatic exit', async direction => {
+    const tree = defaultTree();
+    seedSession(tree, { [motorMounts(tree)[0]!.id!]: await c6() });
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    const exit = () => input(host, 'Nozzle exit diameter for Sustainer');
+    await type(exit(), '12');
+    expect(Number(exit().value)).toBe(12);
+
+    await openTab(host, 'Design');
+    const editField = () => host.querySelector<HTMLInputElement>(field === 'rocket name' ? '#rocket-name' : '.design-notes input[id$="-designer"]')!;
+    const edited = editField();
+    if (field === 'design notes') host.querySelector<HTMLDetailsElement>('.design-notes')!.open = true;
+    let time = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => time);
+    try {
+      time += HISTORY_COALESCE_MS + 1;
+      await type(edited, 'First edit');
+      time += HISTORY_COALESCE_MS + 1;
+      await type(edited, 'Second edit');
+    } finally {
+      clock.mockRestore();
+    }
+    if (direction === 'Redo') {
+      await act(async () => { button(host, '↩ Undo').click(); });
+      expect(edited.value).toBe('First edit');
+    }
+
+    await openTab(host, 'Motors & Configuration');
+    const replacement = (await loadCatalogueMotor('AeroTech', 'D13', 10))!;
+    const published = (await nozzleForMotorId(replacement.meta.motorId))!.exitDiameterM;
+    await act(async () => { pickerProps.onSelect(replacement.label, replacement.spec, replacement.meta); });
+    await waitFor(() => exit().value === '', 'the motor swap to clear the typed exit');
+    await act(async () => { button(host, direction === 'Undo' ? '↩ Undo' : 'Redo').click(); });
+    await openTab(host, 'Design');
+    expect(editField().value).toBe(direction === 'Undo' ? 'First edit' : 'Second edit');
+    await openTab(host, 'Motors & Configuration');
+    expect(exit().value).toBe('');
+    expect(host.querySelector('[data-nozzle="published"]')).not.toBeNull();
+    await launch(host);
+    expect(vi.mocked(buildDesign).mock.calls.at(-1)![0].tree.components[0]!.nozzleExitDiameter).toBe(published);
+  }, 30000);
+});
+
+it('Dec21:S7e-b1 Undo to a renamed rocket clears the old exit and names its motor when the new one has no known exit', async () => {
+  const tree = defaultTree();
+  const old = await c6();
+  seedSession(tree, { [motorMounts(tree)[0]!.id!]: old });
+  const host = await mountApp();
+  await openTab(host, 'Motors & Configuration');
+  const exit = () => input(host, 'Nozzle exit diameter for Sustainer');
+  await type(exit(), '12');
+  await openTab(host, 'Design');
+  let time = performance.now();
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => time);
+  try {
+    for (const name of ['First edit', 'Second edit']) {
+      time += HISTORY_COALESCE_MS + 1;
+      await type(host.querySelector<HTMLInputElement>('#rocket-name')!, name);
+    }
+  } finally {
+    clock.mockRestore();
+  }
+  await openTab(host, 'Motors & Configuration');
+  let row: (typeof MOTOR_DB)[number] | undefined;
+  for (const m of MOTOR_DB) {
+    if (m.manufacturerAbbrev === 'Estes' && m.diameter === 18 && m.motorId !== old.meta.motorId && !(await nozzleForMotorId(m.motorId))) { row = m; break; }
+  }
+  const unknown = (await loadCatalogueMotor(row!.manufacturerAbbrev, row!.designation, defaultDelay(row!) ?? 0))!;
+  await act(async () => { pickerProps.onSelect(unknown.label, unknown.spec, unknown.meta); });
+  await waitFor(() => exit().value === '', 'the motor swap to clear the typed exit');
+  await act(async () => { button(host, '↩ Undo').click(); });
+  const cleared = () => host.querySelector('[data-nozzle="cleared"] strong')?.textContent;
+  await waitFor(() => cleared() !== undefined, 'the note on the cleared exit');
+  expect(exit().value).toBe('');
+  expect(cleared()).toMatch(/^Cleared — the 12 mm .*here was for /);
+  expect(cleared()).toContain(old.label);
+}, 30000);
 
 /**
  * THE LAUNCH REPORT NAMES THE STAGES THAT FLEW A NOZZLE (2026-09-08). The

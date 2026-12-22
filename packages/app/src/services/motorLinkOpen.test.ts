@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { getCatalogue, MOTOR_DB_DATE } from './motorDb.js';
 import { defaultDelay, delayOptions } from './thrustcurve.js';
+import { delayConstraint, delayPolicy, isCustomAdjustableDelay, policyDelayOptions } from './motorDelayPolicy.js';
 import { chooseLinkDelay, planMotorLink, motorLinkLoadFailure } from './motorLinkOpen.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { motorLinkParams, type MotorLinkParams } from './motorLink.js';
@@ -136,6 +137,54 @@ describe('motor link plan', () => {
       .toMatchObject({ delay: hint, autoDelay: false, notes: [] });
     const mixed = catalogue.find(m => delayOptions(m).includes(Infinity) && delayOptions(m).some(Number.isFinite))!;
     expect(chooseLinkDelay(mixed, 'plugged')).toBe(Infinity);
+  });
+  it('Dec21:S1e-g1 flies an in-range unlisted link delay and warns about an out-of-range one', () => {
+    const sample = catalogue.flatMap(entry => {
+      const constraint = delayConstraint(entry);
+      if (constraint?.kind !== 'adjustable' || constraint.settings) return [];
+      const options = [...policyDelayOptions(entry), ...delayOptions(entry)];
+      const first = Math.max(1, Math.ceil(constraint.minimumDelay ?? 0));
+      const over = Math.floor(constraint.shippedDelay) + 1;
+      const delay = Array.from({ length: over - first }, (_, i) => first + i)
+        .find(d => !options.includes(d) && !isCustomAdjustableDelay(constraint, d));
+      return delay !== undefined && !options.includes(over) ? [{ entry, delay, over }] : [];
+    })[0]!;
+    const plan = (delayHint: number) => planMotorLink({ ...input(), catalogue: [sample.entry],
+      params: { motorId: sample.entry.motorId, delayHint, problems: [] } });
+    const fallback = defaultDelay(sample.entry)!;
+    expect(plan(sample.over)).toMatchObject({ kind: 'fly', delay: fallback, autoDelay: false, notes: [
+      { tier: 'caution', text: expect.stringContaining(`requested ${sample.over} s`) },
+    ] });
+    expect(plan(sample.delay)).toMatchObject({ kind: 'fly', delay: sample.delay, autoDelay: false, notes: [] });
+  });
+  it('Dec21:S1e-g1 keeps the fallback and its Caution for 0 s and for plugged on a motor that can only be drilled', () => {
+    const open = catalogue.find(m => { const c = delayConstraint(m);
+      return c?.kind === 'adjustable' && c.minimumDelay === undefined && !c.settings
+        && !delayOptions(m).includes(0) && !delayOptions(m).includes(1) && !delayOptions(m).includes(Infinity); })!;
+    const plan = (delayHint: MotorLinkParams['delayHint']) => planMotorLink({ ...input(), catalogue: [open],
+      params: { motorId: open.motorId, delayHint, problems: [] } });
+    const fallback = { kind: 'fly', delay: defaultDelay(open)!, autoDelay: false, notes: [{ tier: 'caution' }] };
+    expect(plan(0)).toMatchObject(fallback);
+    expect(plan('plugged')).toMatchObject(fallback);
+    expect(plan(1)).toMatchObject({ kind: 'fly', delay: 1, autoDelay: false, notes: [] });
+  });
+  it('Dec21:S1e-g1 keeps the fallback and its Caution below the shortest delay a motor can be drilled to', () => {
+    const short = catalogue.find(m => { const c = delayConstraint(m); return c?.kind === 'adjustable' && (c.minimumDelay ?? 0) > 1
+      && !delayOptions(m).includes(c.minimumDelay! - 1) && !policyDelayOptions(m).includes(c.minimumDelay! - 1); })!;
+    const constraint = delayConstraint(short);
+    const below = constraint?.kind === 'adjustable' ? constraint.minimumDelay! - 1 : NaN;
+    expect(planMotorLink({ ...input(), catalogue: [short], params: { motorId: short.motorId, delayHint: below, problems: [] } }))
+      .toMatchObject({ kind: 'fly', delay: defaultDelay(short)!, notes: [{ tier: 'caution', text: expect.stringContaining(`requested ${below} s`) }] });
+  });
+  it('Dec21:S1e-g1 flies a drillable hint on a motor whose record lists no delay', () => {
+    const shipped = catalogue.find(m => m.manufacturerAbbrev === 'AeroTech' && m.type === 'SU' && delayPolicy(m).kind === 'adjustable'
+      && delayConstraint({ ...m, delays: '', delayAdjustable: true, designation: 'HP-Z1W-14A' })?.kind === 'adjustable')!;
+    const bare = { ...shipped, motorId: 'f'.repeat(24), designation: 'HP-Z1W-14A', delays: '', delayAdjustable: true };
+    expect(policyDelayOptions(bare)).toEqual([]);
+    const plan = (delayHint: number | null) => planMotorLink({ ...input(), catalogue: [bare],
+      params: { motorId: bare.motorId, delayHint, problems: [] } });
+    expect(plan(9)).toMatchObject({ kind: 'fly', delay: 9, autoDelay: false, notes: [] });
+    expect(plan(null)).toMatchObject({ kind: 'fly', autoDelay: true });
   });
   it('reports invalid motor parameters once without inventing an unknown ID', () => {
     expect(planMotorLink({ ...input(), params: { motorId: null, delayHint: null, problems: ['was ignored'] } }))

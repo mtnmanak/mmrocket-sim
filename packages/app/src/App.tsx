@@ -550,15 +550,18 @@ export function App() {
     onRefuse: (reason) => setFileNote(reason, 'warn', true, 'caution'),
     captureCompanion: (): { revision: object; configs: SavedConfig[]; motorRevision: object; motorState: OpenMotorState;
       layerRevision: object; detachedOverrides: FlightOverrides; activeConfigId: string | null; detachedEpoch: object;
-      warningDocument: typeof initialWarningAckDocument } => ({
-      detachedEpoch: detachedHistoryEpoch.current,
-      warningDocument: warningAckDocument.current,
-      layerRevision: layerRevision.current, detachedOverrides, activeConfigId,
-      revision: scaleRevision.current,
-      motorRevision: motorAnswerRevision.current,
-      motorState: { mountMotors, savedConfigs, unmatchedRefs },
-      configs: withActiveConfigTreeSynced(savedConfigs, activeConfigId, treeRef.current),
-    }),
+      warningDocument: typeof initialWarningAckDocument } => {
+      stampNozzleHistoryTree(treeRef.current);
+      return {
+        detachedEpoch: detachedHistoryEpoch.current,
+        warningDocument: warningAckDocument.current,
+        layerRevision: layerRevision.current, detachedOverrides, activeConfigId,
+        revision: scaleRevision.current,
+        motorRevision: motorAnswerRevision.current,
+        motorState: { mountMotors, savedConfigs, unmatchedRefs },
+        configs: withActiveConfigTreeSynced(savedConfigs, activeConfigId, treeRef.current),
+      };
+    },
     restoreCompanion: ({ revision, configs, motorRevision, motorState, layerRevision: priorLayerRevision,
       detachedOverrides: priorDetached, activeConfigId: priorActiveId, detachedEpoch, warningDocument }) => {
       // New is a reversible tree step. Crossing it also changes which design owns the notes.
@@ -2181,6 +2184,7 @@ export function App() {
     [flightTree.components, (flightTree as FlightTree).ignitionDefaults, installedAssigned, refusedMountIds]);
   const {
     cleared: nozzleCleared, pending: nozzleFollowPending, pendingExitClears, seed: seedNozzleFollow, restoring: restoreNozzleFollow, recordManualExit,
+    stampHistoryTree: stampNozzleHistoryTree,
   } = useNozzleFollow({ loadout: stageMotorLoadout, treeRef, writeTree, lookup: fieldNozzleFor });
   const nozzlePending = nozzleFollowPending || nozzleDbPending;
   const nozzleSaveTitle = nozzleFollowPending ? 'Wait for the nozzle to update for the new motor before saving or sharing' : undefined;

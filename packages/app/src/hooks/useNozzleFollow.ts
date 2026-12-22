@@ -79,6 +79,8 @@ export function useNozzleFollow(opts: {
    * swap. See `seed` below.
    */
   seed: (stages: readonly StageMotors[]) => void;
+  /** Save ownership when the history takes a snapshot, including root-only edits. */
+  stampHistoryTree: (t: RocketTree) => void;
   /**
    * Call with a tree coming BACK off the undo / redo stack, before it is
    * written — App's `onRestore`. See `restoring` below.
@@ -93,7 +95,7 @@ export function useNozzleFollow(opts: {
   // Remember resolved exits across library deletion, which leaves the motor
   // mounted (audit 2026-10-11, S3c-2 follow-up). Re-imports still replace them.
   const nozzleKeys = useRef(new Map<string, string>());
-  // Keep stamping every new tree for undo, but only read the EX library when
+  // Keep tracking nozzle ownership for undo, but only read the EX library when
   // the key inputs change (audit 2026-10-11, S3c-2 integration).
   const loadoutKey = JSON.stringify(loadout.map(s => [s.stageId, s.motors.map(stageMotorIdentity), s.unlitMotors?.map(stageMotorIdentity)]));
   const { motorKeys, currentKeys, installedKeys } = useMemo(() => {
@@ -351,6 +353,11 @@ export function useNozzleFollow(opts: {
       return next;
     });
   }, []);
+  const stampHistoryTree = useCallback((t: RocketTree) => {
+    // Dec21:S7e-b1: a tree can reach history without changing the loadout or
+    // even rendering. Keep any decision already recorded for this snapshot.
+    if (!stamps.current.has(t)) stamps.current.set(t, decided.current);
+  }, []);
   /**
    * UNDO AFTER A MOTOR CHANGE (audit 2026-09-22, from review). The undo stack
    * holds the tree alone, and the nozzle is the one field in it that follows
@@ -367,9 +374,7 @@ export function useNozzleFollow(opts: {
    * decision on the restored state: clear to automatic, with a note when the
    * new exit is unknown. Where it IS what is loaded now
    * (undoing a nozzle typed for this motor, or a deleted mount coming back
-   * with its motor), nothing changes and the restored value stands. A tree
-   * with no stamp — written and pushed in one tick, never rendered — is left
-   * to the record as it stands, which is how every restore behaved before.
+   * with its motor), nothing changes and the restored value stands.
    */
   const restoring = useCallback((t: RocketTree) => {
     const was = stamps.current.get(t);
@@ -399,5 +404,5 @@ export function useNozzleFollow(opts: {
       }
     }
   }
-  return { cleared, pending, pendingExitClears, seed, restoring, recordManualExit };
+  return { cleared, pending, pendingExitClears, seed, stampHistoryTree, restoring, recordManualExit };
 }

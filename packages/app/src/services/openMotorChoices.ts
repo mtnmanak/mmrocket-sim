@@ -9,7 +9,7 @@ import type { OrkMotorRef } from './orkFile.js';
 import { catalogueCurveNote, fetchSpecByDigest, fileMotorIdentity, matchingExMotors, MOTOR_LENGTH_TOLERANCE_MM, mountMotorFromDb, namesOtherMaker, type MotorMatchDeps } from './motorMatch.js';
 import { exToDbEntry, exToMotorSpec, type ExMotor } from './exMotors.js';
 import { defaultDelay } from './thrustcurve.js';
-import { delayPolicy, fixedPluggedOnly, policyDelayOptions } from './motorDelayPolicy.js';
+import { canDrillToDelay, delayPolicy, fixedPluggedOnly, policyDelayOptions } from './motorDelayPolicy.js';
 import { findNode, kernelStageIdByNode, motorMounts, mountName } from '../tree/treeModel.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { lookupTable } from './xmlUtil.js';
@@ -176,7 +176,10 @@ export async function applyOpenMotorChoices(
       const policy = delayPolicy(db);
       const customFixed = policy.kind === 'fixed' && !fixedPluggedOnly(policy)
         && (previousDelay === Infinity || Number.isFinite(previousDelay) && previousDelay >= 0);
-      return choice.kind === 'ex' || customFixed || policyDelayOptions(db).includes(previousDelay) ? previousDelay : fallback;
+      // Dec21:S1e-g1: the file's own delay stays when the chosen motor can be drilled to it, listed or not.
+      // An Auto mount has no delay of its own: its number is the default of the row as first read.
+      return choice.kind === 'ex' || customFixed || policyDelayOptions(db).includes(previousDelay)
+        || (!old?.meta.autoDelay && canDrillToDelay(db, previousDelay)) ? previousDelay : fallback;
     };
     let delay = delayFor();
     // The file's <digest> goes along: on the motor the file named, it is the

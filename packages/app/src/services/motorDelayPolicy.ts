@@ -149,6 +149,17 @@ export function delayConstraint(motor: DelayPolicyMotor): DelayConstraint | unde
   return { kind: 'adjustable', shippedDelay, ...(minimumDelay === undefined ? {} : { minimumDelay }) };
 }
 
+/**
+ * The motor can be drilled to this delay, listed or not (Dec21:S1e-g1). 0 s is
+ * how a file states that it has no delay: a motor without a recorded minimum
+ * does not offer it, or a link and a file answer would fire the charge at burnout.
+ */
+export function canDrillToDelay(motor: DelayPolicyMotor, delay: number): boolean {
+  if (!Number.isFinite(delay) || delay <= 0) return false;
+  const constraint = delayConstraint(motor);
+  return constraint?.kind === 'adjustable' && !isCustomAdjustableDelay(constraint, delay);
+}
+
 /** The catalogue fields needed to interpret a mounted delay, including offline. */
 export function motorDelayFacts(motor: DelayPolicyMotor): DelayPolicyMotor {
   const { designation, manufacturerAbbrev, delayAdjustable, delays, diameter, motorId, type, caseInfo } = motor;
