@@ -60,6 +60,149 @@ const treeWith = (mountChildren: Record<string, unknown>[], mountExtra: Record<s
 } as unknown as RocketTree);
 
 describe('estimateMotorRoom', () => {
+  it('Dec21:BX-4 checks the loaded case through a step and uses the tube ahead for an unloaded estimate', () => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'nosecone', id: 'nose', name: 'Nose', length: 0.1, aftRadius: 0.02921 },
+      { type: 'bodytube', id: 'fore', length: 1.20396, outerRadius: 0.02921, thickness: 0.002, boreAssumed: true },
+      { type: 'transition', id: 'step', name: 'Step', length: 0.000254, foreRadius: 0.02921,
+        aftRadius: 0.031369, shape: 'conical', thickness: 0.002 },
+      { type: 'bodytube', id: 'mt', length: 0.03048, outerRadius: 0.031369, thickness: 0.002, boreAssumed: true },
+    ] }] };
+    const motor = balanceMotor();
+    motor.spec.length = 0.398;
+    motor.spec.diameter = 0.054;
+    const expected = { lengthM: expect.closeTo(1.234694, 9), limitedBy: 'Nose' };
+    expect.soft(measureMotorRoom(t, 'mt', motor.spec.diameter)).toMatchObject(expected);
+    expect.soft(estimateMotorRoom(t, 'mt')).toMatchObject(expected);
+    expect.soft(motorFitWarnings(t, [['mt', motor]])).toEqual([]);
+
+    motor.spec.diameter = 0.055;
+    expect(motorFitWarnings(t, [['mt', motor]])).toContainEqual(expect.objectContaining({
+      key: 'MOTOR_TOO_LONG', motorFit: expect.objectContaining({ limitedBy: 'Step' }),
+    }));
+  });
+
+  it.each([
+    { type: 'engineblock', thickness: 0.002 },
+    { type: 'centeringring', holedBulkhead: true, innerRadius: 0.018 },
+  ])('Dec21:BX-4 checks a forward $type against the loaded case', part => {
+    const t = treeWith([], { outerRadius: 0.020, thickness: 0.001 });
+    findIn(t, 'b1').children!.push({ ...part, id: 'stop', name: 'Stop', outerRadius: 0.020, length: 0.01,
+      position: { method: 'top', offset: 0.2 } });
+    expect(estimateMotorRoom(t, 'mt')).toMatchObject({ lengthM: expect.closeTo(0.39, 10), limitedBy: 'Stop' });
+    expect.soft(measureMotorRoom(t, 'mt', 0.035)?.lengthM).toBeCloseTo(0.6, 10);
+    expect(measureMotorRoom(t, 'mt', 0.037)).toMatchObject({ lengthM: expect.closeTo(0.39, 10), limitedBy: 'Stop' });
+  });
+
+  it.each([true, false])('Dec21:BX-4 uses the stated bore of a matching fore tube when its wall is measured (assumed: %s)', assumed => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'fore', name: 'Fore tube', length: 0.5, outerRadius: 0.02032, thickness: 0.002, boreAssumed: assumed },
+      { type: 'bodytube', id: 'mt', length: 0.01, outerRadius: 0.02032, thickness: 0.002, boreAssumed: true },
+    ] }] };
+    const motor = balanceMotor();
+    motor.spec.diameter = 0.038;
+    motor.spec.length = 0.3;
+    expect(measureMotorRoom(t, 'mt', motor.spec.diameter)?.lengthM).toBeCloseTo(assumed ? 0.51 : 0.01, 10);
+    expect(motorFitWarnings(t, [['mt', motor]]).some(w => w.key === 'MOTOR_TOO_LONG')).toBe(!assumed);
+  });
+
+  // Lengths and outside diameters in inches, 2 mm walls, as a RASAero file opens (walls assumed) or with measured walls.
+  const inches = (parts: { nose?: number; tube?: [number, number]; step?: [number, number, number] }[], assumed = true): RocketTree => ({ components: [{
+    type: 'stage', children: parts.map(({ nose, tube, step }, i) => nose !== undefined
+      ? { type: 'nosecone', id: 'nose', name: 'Nose', length: 0.2, aftRadius: nose * 0.0127 }
+      : step ? { type: 'transition', id: `p${i}`, name: 'Step', shape: 'conical', thickness: 0.002, length: step[0] * 0.0254, foreRadius: step[1] * 0.0127, aftRadius: step[2] * 0.0127 }
+      : { type: 'bodytube', id: i === parts.length - 1 ? 'mt' : `p${i}`, name: 'Tube', length: tube![0] * 0.0254, outerRadius: tube![1] * 0.0127, thickness: 0.002, ...(assumed ? { boreAssumed: true } : {}) }) as ComponentNode[],
+  }] });
+  it.each([
+    ['a larger tube and a reducer', [{ nose: 2.26 }, { tube: [24, 2.26] }, { step: [2, 2.26, 1.6] }, { tube: [8, 1.6] }], 0.8636],
+    ['a slightly larger tube', [{ nose: 1.65 }, { tube: [24, 1.65] }, { tube: [8, 1.6] }], 0.8128],
+  ] as [string, Parameters<typeof inches>[0], number][])('Dec21:BX-4 lets a 38 mm case in a mount assumed 36.64 mm wide pass %s', (_ahead, parts, room) => {
+    const t = inches(parts);
+    const motor = balanceMotor();
+    motor.spec.diameter = 0.038;
+    motor.spec.length = 0.3;
+    expect.soft(measureMotorRoom(t, 'mt', 0.038)?.lengthM).toBeCloseTo(room, 9);
+    expect.soft(estimateMotorRoom(t, 'mt')?.lengthM).toBeCloseTo(room, 9);
+    expect(motorFitWarnings(t, [['mt', motor]]).filter(w => w.key === 'MOTOR_TOO_LONG')).toEqual([]);
+  });
+
+  it('Dec21:BX-4 keeps the mount’s own bore for Estimate behind a real step in diameter', () => {
+    const t = inches([{ nose: 2.26 }, { tube: [48, 2.26] }, { step: [4, 2.26, 4] }, { tube: [32, 4] }]);
+    expect(estimateMotorRoom(t, 'mt')).toMatchObject({ lengthM: expect.closeTo(0.8128, 9), limitedBy: 'Step' });
+    expect(measureMotorRoom(t, 'mt', 0.098)).toMatchObject({ lengthM: expect.closeTo(0.8128, 9), limitedBy: 'Step' });
+  });
+
+  it('Dec21:BX-4 gives no length caution to a case the app accepts as 0.1 mm over a measured bore', () => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'fore', name: 'Fore', length: 0.6, outerRadius: 0.02895, thickness: 0.002 },
+      { type: 'bodytube', id: 'mt', length: 0.2, outerRadius: 0.02895, thickness: 0.002 },
+    ] }] };
+    const motor = balanceMotor();
+    motor.spec.diameter = 0.054;
+    motor.spec.length = 0.3;
+    expect(measureMotorRoom(t, 'mt', 0.054)?.lengthM).toBeCloseTo(0.8, 9);
+    expect(motorFitWarnings(t, [['mt', motor]])).toEqual([]);
+  });
+
+  it('Dec21:S4a-g1 counts a nose shoulder that reaches the mount through a spacer tube', () => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'nosecone', id: 'nose', name: 'Nose', length: 0.1, aftRadius: 0.020, shoulderLength: 0.05, shoulderRadius: 0.019, shoulderThickness: 0.002 },
+      { type: 'bodytube', id: 'spacer', name: 'Spacer', length: 0.02, outerRadius: 0.020, thickness: 0.001 },
+      { type: 'bodytube', id: 'mt', length: 0.3, outerRadius: 0.020, thickness: 0.001 },
+    ] }] };
+    expect(estimateMotorRoom(t, 'mt')).toMatchObject({ lengthM: expect.closeTo(0.27, 9), limitedBy: 'Nose' });
+    expect(measureMotorRoom(t, 'mt', 0.038)).toMatchObject({ lengthM: expect.closeTo(0.27, 9), limitedBy: 'Nose' });
+  });
+
+  it.each([
+    { shape: 'open and narrow', radius: 0.019, wall: 0.002, capped: false, room: 0.25 },
+    { shape: 'open and wide', radius: 0.019, wall: 0.001, capped: false, room: 0.3 },
+    { shape: 'capped', radius: 0.019, wall: 0.001, capped: true, room: 0.25 },
+    { shape: 'solid', radius: 0.019, wall: 0.019, capped: false, room: 0.25 },
+  ])('Dec21:S4a-g1 measures the $shape nose shoulder inside a body-tube mount', ({ radius, wall, capped, room }) => {
+    // The Estimate uses a 38 mm bore. The 36 mm loaded case clears only the wide, open shoulder.
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'nosecone', id: 'nose', name: 'Nose', length: 0.1, aftRadius: 0.020,
+        shoulderLength: 0.05, shoulderRadius: radius, shoulderThickness: wall, shoulderCapped: capped },
+      { type: 'bodytube', id: 'mt', length: 0.3, outerRadius: 0.020, thickness: 0.001 },
+    ] }] };
+    const motor = balanceMotor();
+    motor.spec.diameter = 0.036;
+    motor.spec.length = 0.29;
+    expect.soft(estimateMotorRoom(t, 'mt')).toMatchObject({ lengthM: expect.closeTo(0.25, 10), limitedBy: 'Nose' });
+    expect.soft(measureMotorRoom(t, 'mt', motor.spec.diameter)).toMatchObject({
+      lengthM: expect.closeTo(room, 10), limitedBy: 'Nose',
+    });
+    const warning = motorFitWarnings(t, [['mt', motor]]).find(w => w.key === 'MOTOR_TOO_LONG');
+    if (room < motor.spec.length) {
+      expect(warning).toMatchObject({ motorFit: { kind: 'estimated-room', limitM: expect.closeTo(room, 10) } });
+    } else {
+      expect(warning).toBeUndefined();
+    }
+  });
+
+  it('Dec21:S4a-g1 leaves an open boat-tail shoulder around the seat clear', () => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'mt', length: 0.3, outerRadius: 0.020, thickness: 0.001, motorOverhang: 0.02 },
+      { type: 'transition', id: 'tail', length: 0.04, foreRadius: 0.020, aftRadius: 0.018, thickness: 0.001,
+        foreShoulderLength: 0.012, foreShoulderRadius: 0.019, foreShoulderThickness: 0.002 },
+    ] }] };
+    expect(estimateMotorRoom(t, 'mt')?.lengthM).toBeCloseTo(0.32, 10);
+    expect(measureMotorRoom(t, 'mt', 0.036)?.lengthM).toBeCloseTo(0.32, 10);
+  });
+
+  it('Dec21:S4a-g1 measures to the cap of a transition shoulder in a recessed body-tube mount', () => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'transition', id: 'tr', name: 'Transition', length: 0.1, foreRadius: 0.020, aftRadius: 0.020,
+        thickness: 0.001, aftShoulderLength: 0.05, aftShoulderRadius: 0.019, aftShoulderThickness: 0.001,
+        aftShoulderCapped: true },
+      { type: 'bodytube', id: 'mt', length: 0.3, outerRadius: 0.020, thickness: 0.001, motorOverhang: -0.02 },
+    ] }] };
+    expect(measureMotorRoom(t, 'mt', 0.036)).toMatchObject({
+      lengthM: expect.closeTo(0.23, 10), limitedBy: 'Transition',
+    });
+  });
+
   it('W3-r2 ignores the exposed tube and the tighter holed ring behind the mount', () => {
     const t: RocketTree = { components: [{ type: 'stage', children: [
       { type: 'bodytube', id: 'b1', length: 0.2, outerRadius: 0.03, children: [

@@ -1,8 +1,9 @@
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { hasAssumedMotorBore } from '../services/assumedBore.js';
+import { nearestCommonClass } from '../services/motorDb.js';
 import { isAssembly } from './assembly.js';
 import { clusterOffsets } from './cluster.js';
-import { lineInstanceCount } from './counts.js';
+import { assemblyInstanceCount, lineInstanceCount } from './counts.js';
 import { kernelNum } from './kernelDefaults.js';
 import { frameContaining } from './mountAngle.js';
 import { num, numOpt } from './nodeNum.js';
@@ -302,26 +303,38 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
   let limit = assembly?.id ? stations.get(assembly.id)?.start ?? 0 : 0;
   let limitedBy: string | null = null;
 
-  // The motor's own section, for `inTheWay`: as wide as the mount's bore —
-  // `mountBore`, the reading the motor browser's fit filter uses — at every
-  // place the mount's tubes sit.
-  const motor = { centres: axisCentres(tree, mount), r: mountBore(mount) / 2 };
+  const mountRadius = mountBore(mount) / 2;
   // A mount with no bore holds no motor — a SOLID tube (BodyTube
   // .getMotorMountDiameter is 0 when filled), or a wall as thick as the tube —
   // so there is no room to estimate. Measured anyway, a section of radius 0
   // slipped past a bulkhead on the axis and the room ran on to the nose cone.
-  if (!(motor.r > 0)) return null;
+  if (!(mountRadius > 0)) return null;
   const loadedRadius = loadedDiameterM !== undefined && Number.isFinite(loadedDiameterM) && loadedDiameterM > 0
     ? loadedDiameterM / 2 : undefined;
-  const exposedMotor = loadedRadius === undefined ? motor : { ...motor, r: loadedRadius };
-  const offset = Math.max(...motor.centres.map(m => Math.hypot(m.y, m.z)));
-  const reach = offset + motor.r;
+  const centres = axisCentres(tree, mount);
+  const offset = Math.max(...centres.map(m => Math.hypot(m.y, m.z)));
+  const exposedMotor = { centres, r: loadedRadius ?? mountRadius };
   const exposedReach = offset + exposedMotor.r;
-  const assumedCan = mount['rasaeroPart'] === 'fincan' && hasAssumedMotorBore(mount);
-  let forwardReach = reach;
+  const assumedMount = mount.type === 'bodytube' && hasAssumedMotorBore(mount);
+  const assumedCan = mount['rasaeroPart'] === 'fincan' && assumedMount;
+  // In the legacy pod form the mount already is the host bore. Keep the
+  // same estimate when an external fin can covers the aft end of that tube.
+  const hostsCan = assumedMount && loadedRadius === undefined && mount.children?.some(pod =>
+    pod.type === 'podset' && assemblyInstanceCount(pod) === 1
+    && (pod['radiusMethod'] === 'coaxial' || (pod['radiusMethod'] === 'free' && num(pod, 'radiusOffset', 0) === 0))
+    && pod.children?.some(tube => {
+      const span = tube.id ? stations.get(tube.id) : undefined;
+      return tube.type === 'bodytube' && kernelNum(tube, 'outerRadius') >= kernelNum(mount, 'outerRadius')
+        && span !== undefined && span.start < mountAft && span.end >= mountAft - STATION_TOLERANCE_M;
+    }));
+  // Dec21:BX-4. Judge a loaded case by its own width along the path, but never
+  // as wider than the mount that holds it: a case over the mount's bore has its
+  // own caution, and the app accepts one up to 1 mm over without any.
+  // For Estimate on an imported mount with an assumed bore, the tube ahead
+  // can size the case more accurately than the seat's assumed wall alone.
+  let forwardRadius = assumedCan ? exposedMotor.r : Math.min(exposedMotor.r, mountRadius);
   let assumedShoulder: ComponentNode | undefined;
-  if (assumedCan) {
-    forwardReach = exposedReach;
+  if (assumedMount && (loadedRadius === undefined || assumedCan)) {
     const orderedStations = Array.from(stations.values());
     const precedingShell = (station: number) => orderedStations.find(s => s.parent === mine.parent
       && CHAIN.has(s.node.type) && s.end - s.start > STATION_TOLERANCE_M
@@ -330,11 +343,14 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
     const shoulder = previous?.node.type === 'transition' ? previous : undefined;
     const host = (shoulder ? precedingShell(shoulder.start) : previous)?.node;
     if (host?.type === 'bodytube') {
-      // The pod form measured from the host bore. The larger can shell is
-      // only the seat for the case, so use the host bore for an unloaded estimate.
       const hostBore = mountBore(host) / 2;
-      if (loadedRadius === undefined && hostBore > 0) forwardReach = offset + Math.min(motor.r, hostBore);
-      if (shoulder) {
+      // Across a real step in diameter the tube ahead takes another motor size
+      // and says nothing about the case in this mount.
+      const sameClass = assumedCan || nearestCommonClass(mountRadius * 2000) === nearestCommonClass(hostBore * 2000);
+      if (loadedRadius === undefined && (assumedCan || !hostsCan) && hostBore > 0 && sameClass) {
+        forwardRadius = Math.min(mountRadius, hostBore);
+      }
+      if (assumedCan && shoulder) {
         const { node } = shoulder;
         const aft = numOpt(node, 'aftRadius');
         if (node['shape'] === 'conical' && aft !== undefined && num(node, 'foreRadius', Infinity) <= aft
@@ -343,6 +359,8 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
       }
     }
   }
+  const forwardMotor = { centres, r: forwardRadius };
+  const forwardReach = offset + forwardRadius;
   const loadedAssumedCan = assumedCan && loadedRadius !== undefined;
 
   // A longer motor grows forward from the same seated aft face. Open parts
@@ -368,11 +386,7 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
   };
   const forwardContact = (fore: number, aft: number, boreAt?: (station: number) => number) =>
     shellStop(fore, Math.min(aft, mine.start), forwardReach, boreAt);
-  const shellContact = (fore: number, aft: number, boreAt?: (station: number) => number,
-    forwardBore = boreAt) =>
-    Math.max(exposedContact(fore, aft, boreAt), forwardContact(fore, aft, forwardBore));
-
-  for (const { start, end, node } of stations.values()) {
+  for (const { start, end, node, parent } of stations.values()) {
     if (node.id === mountId || !frame.has(node.id)) continue;
     const ahead = end - mine.start <= STATION_TOLERANCE_M;
     const tapered = node.type === 'nosecone' || node.type === 'transition';
@@ -421,20 +435,32 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
         const thickness = Math.max(0, num(node, `${key}Thickness`, 0));
         const fore = side === 'aft' ? end : start - length;
         const aft = fore + length;
-        contact = Math.max(contact, shellContact(fore, aft, () => radius - thickness));
+        // Dec21:S4a-g1. An aft shoulder that reaches into a body-tube mount,
+        // directly or through a spacer tube, occupies the mount's bore.
+        const plugsIntoMount = mount.type === 'bodytube' && side === 'aft' && parent === mine.parent
+          && end <= mine.start + STATION_TOLERANCE_M && aft > mine.start + STATION_TOLERANCE_M;
+        const shoulderEnd = plugsIntoMount ? Math.min(mountAft, motorAft) : mine.start;
+        const shoulderContact = (from: number, to: number, boreAt?: (station: number) => number) =>
+          Math.max(exposedContact(from, to, boreAt), shellStop(from, Math.min(to, shoulderEnd), forwardReach, boreAt));
+        contact = Math.max(contact, shoulderContact(fore, aft, () => radius - thickness));
         if (node[`${key}Capped`] === true) {
           // A cap closes the free end of its shoulder.
           const cap = Math.min(length, Math.max(thickness, 2 * STATION_TOLERANCE_M));
           const capFore = side === 'aft' ? aft - cap : fore;
           const capAft = side === 'aft' ? aft : fore + cap;
-          contact = Math.max(contact, shellContact(capFore, capAft));
+          contact = Math.max(contact, shoulderContact(capFore, capAft));
         }
       }
     } else if (node.type === 'bodytube') {
       const outer = kernelNum(node, 'outerRadius');
       const bore = outer - kernelNum(node, 'thickness');
       const boreAt = node['filled'] === true ? undefined : () => bore;
-      contact = shellContact(start, end, boreAt, loadedAssumedCan && hasAssumedMotorBore(node) ? () => outer : boreAt);
+      const assumedBore = hasAssumedMotorBore(node);
+      // The mount's own bore is a guess here, so a MEASURED tube ahead is the
+      // better evidence: the whole width of the loaded case has to pass it.
+      const reach = assumedMount && loadedRadius !== undefined && !assumedBore ? exposedReach : forwardReach;
+      contact = Math.max(exposedContact(start, end, boreAt),
+        shellStop(start, Math.min(end, mine.start), reach, loadedAssumedCan && assumedBore ? () => outer : boreAt));
     } else if (bulkhead || node.type === 'engineblock') {
       contact = -Infinity;
       // The station map holds instance zero. Preserve the flush bulkhead
@@ -452,7 +478,7 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
           && motorAft >= mountAft - STATION_TOLERANCE_M;
         if (flushBulkhead || fore >= motorAft - STATION_TOLERANCE_M) continue;
         // The aft face meets the case first, even on a plate straddling the rim.
-        const section = face >= mountAft - STATION_TOLERANCE_M ? exposedMotor : motor;
+        const section = face >= mountAft - STATION_TOLERANCE_M ? exposedMotor : forwardMotor;
         const overlapsMount = Math.min(face, mountAft) - Math.max(fore, mine.start) > STATION_TOLERANCE_M;
         if (!inTheWay(tree, mount, node, section, overlapsMount, radii)) continue;
         contact = Math.max(contact, face);
