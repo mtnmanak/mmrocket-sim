@@ -681,7 +681,7 @@ describe('K9/K15 upgrade with an unchanged design, motor and conditions', () => 
 
       // Recreate a pre-release payload: identical input keys, different historical
       // output. Those numbers must survive, never acquire today's charts or optimum.
-      const { physicsRevision: _revision, ...unstamped } = fresh;
+      const { physicsRevision: _revision, commentTypes: _types, ...unstamped } = fresh;
       const old = { ...unstamped, maxAltitude: 123, delayS: 8, recommendedDelayS: 8,
         safeLiftoffSpeed: false, comments: 'Historical safety report' };
       localStorage.setItem(RUNS_KEY, JSON.stringify([old]));

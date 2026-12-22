@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useRef, useState } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { arrangeNotes, type PreviousNotes } from '../services/noteArrangement.js';
 import { canMuteNote, noteClass, NOTE_TIER_RANK, NOTE_TYPES, type NoteMode, type NoteType } from '../services/noteTypes.js';
@@ -6,12 +6,13 @@ import type { NoteTier } from './Note.js';
 import { WarningNotes, type FoldReason, type WarningAckControls, type WarningNote } from './WarningNotes.js';
 
 export const NOTE_MODES = [
-  { value: 'full', label: 'Full', description: 'Shows the full text of notes, with acknowledged and muted notes folded.' },
-  { value: 'compact', label: 'Compact', description: 'Folds Cautions and Information that haven’t changed since the previous flight. With no previous flight, folds both tiers.' },
-  { value: 'summary', label: 'Summary', description: 'Shows counts by tier, including a Danger count.' },
+  { value: 'full', label: 'Full', description: 'Shows every note in full, apart from the ones you acknowledged or muted.' },
+  { value: 'compact', label: 'Compact', description: 'Shows Dangers in full, and Cautions and notes only when they are new or worse since the design’s previous flight. On Design, or with no previous flight, folds all Cautions and notes.' },
+  { value: 'summary', label: 'Summary', description: 'Shows one counted line for each level, Dangers included.' },
 ] as const;
 
 const TIERS = ['danger', 'caution', 'information'] as const;
+const RAIL_FIT = <><strong>Rail fit on the pad</strong> (the parts&rsquo; angles; no flight number changes):</>;
 const FOLD_REASONS: readonly FoldReason[] = ['tier', 'unchanged', 'acknowledged', 'muted'];
 
 export function NoteModeToggle({ mode, onChange }: { mode: NoteMode; onChange: (mode: NoteMode) => void }) {
@@ -21,27 +22,29 @@ export function NoteModeToggle({ mode, onChange }: { mode: NoteMode; onChange: (
   </div>;
 }
 
-export function NotesBlock({ notes, controls, previous, levelsKnown = true, surface, readOnly, children }: {
+export function NotesBlock({ notes, controls, previous, levelsKnown = true, surface, readOnly }: {
   notes: readonly WarningNote[];
   controls?: WarningAckControls;
   previous?: PreviousNotes;
   levelsKnown?: boolean;
   surface: 'design' | 'fly' | 'results';
   readOnly?: boolean;
-  children?: ReactNode;
 }) {
   const { prefs, editPrefs } = usePrefs();
   const [panelOpen, setPanelOpen] = useState(false);
-  const [focusRequest, setFocusRequest] = useState<{ tier: NoteTier }>();
+  const [focusRequest, setFocusRequest] = useState<{ block: NoteTier | 'rail-fit' }>();
   const panelId = useId();
   const disclosure = useRef<HTMLButtonElement>(null);
   const header = useRef<HTMLDivElement>(null);
   const mode = prefs.noteMode;
-  const mutes = prefs.mutedNotes;
+  // An imported flight has no mute controls, so nothing folds there with no way back.
+  const mutes = readOnly ? [] : prefs.mutedNotes;
   const design = surface === 'design';
   const results = surface === 'results';
   const ordered = notes.map((note, position) => ({ ...note, position }));
   const { folds } = arrangeNotes(ordered, { mode, mutes, acks: controls?.acks, previous, levelsKnown });
+  const controlsShown = notes.length >= 2 || (notes.length === 1 && mode !== 'full');
+  if (panelOpen && !controlsShown) setPanelOpen(false);
   const reasons = new Map<number, FoldReason>();
   for (const reason of FOLD_REASONS) {
     for (const tier of TIERS) for (const note of folds[reason][tier]) reasons.set(note.position, reason);
@@ -61,7 +64,13 @@ export function NotesBlock({ notes, controls, previous, levelsKnown = true, surf
       tier: entry && NOTE_TIER_RANK[entry.tier] > NOTE_TIER_RANK[tier] ? entry.tier : tier,
     });
   }
-  const setMode = (noteMode: NoteMode) => editPrefs(latest => ({ ...latest, noteMode }));
+  const blockOf = (note: WarningNote) => note.railFit ? 'rail-fit' : note.tier;
+  const setMode = (noteMode: NoteMode) => {
+    // With one note, Full takes this row away with the focused button.
+    const lone = notes.length === 1 && noteMode === 'full' ? notes[0] : undefined;
+    if (lone && header.current?.contains(document.activeElement)) setFocusRequest({ block: blockOf(lone) });
+    editPrefs(latest => ({ ...latest, noteMode }));
+  };
   const setMute = (type: NoteType, tier?: NoteTier) => editPrefs(latest => ({
     ...latest, mutedNotes: [...latest.mutedNotes.filter(mute => mute.type !== type), ...(tier ? [{ type, tier }] : [])],
   }));
@@ -73,8 +82,21 @@ export function NotesBlock({ notes, controls, previous, levelsKnown = true, surf
     header.current?.focus();
     editPrefs(latest => ({ ...latest, noteHintSeen: true, noteMode: compact ? 'compact' : latest.noteMode }));
   };
+  const noteBlock = (block: NoteTier | 'rail-fit') => {
+    const railFit = block === 'rail-fit';
+    return <WarningNotes key={block} tier={railFit ? 'information' : block} heading={railFit ? RAIL_FIT : undefined}
+      notes={ordered.filter(note => blockOf(note) === block).map((note, index) => ({
+        note, index, fold: reasons.get(note.position), eligible: canAcknowledgeNote(note, levelsKnown),
+      }))} controls={railFit ? undefined : controls}
+      className={railFit ? 'file-note rail-fit-findings' : design ? 'file-note' : results ? 'flight-notes' : undefined}
+      line={design ? 'div' : 'p'} lineMargin={results} unmute={readOnly ? undefined : (type, keepFocus) => {
+        if (keepFocus) setFocusRequest({ block });
+        setMute(type);
+      }}
+      focusRequest={focusRequest?.block === block ? focusRequest : undefined} />;
+  };
   const content = <>
-    {(notes.length >= 2 || (notes.length === 1 && mode !== 'full')) && <div className="notes-controls"
+    {controlsShown && <div className="notes-controls"
       onKeyDown={event => {
         if (event.key !== 'Escape' || !panelOpen) return;
         event.stopPropagation();
@@ -92,46 +114,36 @@ export function NotesBlock({ notes, controls, previous, levelsKnown = true, surf
           onClick={() => { if (panelOpen) closePanel(); else setPanelOpen(true); }}>Mute note types…</button>}
       </div>
       {!readOnly && panelOpen && <div className="notes-mute-panel" id={panelId}>
-        <p>A muted type is folded on every design and still counted. If a note of that type gets more serious than it is now, it shows again.</p>
-        {notes.some(isProtectedDanger) && <p>Safety-critical dangers can&apos;t be muted.</p>}
+        <p>Muting folds a type of note on every design. It is still counted, and it shows again if it reaches a higher level, such as a Caution that becomes a Danger. A worse number at the same level stays folded.</p>
+        {notes.some(isProtectedDanger) ? <p>Safety-critical dangers can&apos;t be muted.</p>
+          : !muteTypes.size && <p>None of these notes can be muted.</p>}
         {muteTypes.size > 0 && <ul>{[...muteTypes].map(([type, { tier, count }]) => {
           const label = NOTE_TYPES[type].label;
           const checked = mutes.some(mute => mute.type === type && NOTE_TIER_RANK[mute.tier] >= NOTE_TIER_RANK[tier]);
           return <li key={type}><span>{label} ({count})</span>
-            <label><input type="checkbox" checked={checked} aria-label={`Mute ${label}`} onChange={event => {
-              if (document.activeElement === event.currentTarget) setFocusRequest({ tier });
-              setMute(type, event.currentTarget.checked ? tier : undefined);
-            }} /> Mute</label>
+            <label><input type="checkbox" checked={checked} aria-label={`Mute ${label}`} onChange={event =>
+              setMute(type, event.currentTarget.checked ? tier : undefined)} /> Mute</label>
           </li>;
         })}</ul>}
       </div>}
     </div>}
     {results && !readOnly && notes.length > 6 && mode === 'full' && !prefs.noteHintSeen && <div className="notes-tip">
-      <span role="status">Many notes? Try Compact: it folds the ones that haven&apos;t changed since your last flight.</span>
+      <span>Many notes? Try Compact: it keeps Dangers in full, folds the rest into counts, and shows what is new after each flight.</span>
       <button type="button" className="finish-all-btn" onClick={() => finishTip(true)}>Try Compact</button>
       <button type="button" className="finish-all-btn" onClick={() => finishTip(false)}>No thanks</button>
     </div>}
-    {TIERS.map(tier => {
-      const tierNotes = ordered.filter(note => note.tier === tier).map((note, index) => ({
-        note, index, fold: reasons.get(note.position), eligible: canAcknowledgeNote(note, levelsKnown),
-      }));
-      const block = <WarningNotes key={tier} tier={tier} notes={tierNotes} controls={controls}
-        className={design ? 'file-note' : results ? 'flight-notes' : undefined} line={design ? 'div' : 'p'}
-        lineMargin={results} unmute={readOnly ? undefined : (type, keepFocus) => {
-          if (keepFocus) setFocusRequest({ tier });
-          setMute(type);
-        }}
-        focusRequest={focusRequest?.tier === tier ? focusRequest : undefined} />;
-      return design ? <div key={tier} className={`design-notes-${tier}`} role={tier === 'information' ? 'status' : 'alert'}>
-        {block}
-      </div> : block;
-    })}
+    {design ? <>
+      {TIERS.map(tier => <div key={tier} className={`design-notes-${tier}`} role={tier === 'information' ? 'status' : 'alert'}>
+        {noteBlock(tier)}
+      </div>)}
+      <div className="rail-fit-alert" role="status">{noteBlock('rail-fit')}</div>
+    </> : TIERS.map(noteBlock)}
   </>;
-  return design ? <div id="design-notes" tabIndex={-1}>{content}{children}</div> : content;
+  return design ? <div id="design-notes" tabIndex={-1}>{content}</div> : content;
 }
 
 function isProtectedDanger(note: WarningNote) {
-  return note.tier === 'danger' && (note.high || !note.type || noteClass(note.type) === 'hard');
+  return note.tier === 'danger' && (note.high || noteClass(note.type) !== 'advice');
 }
 
 function canAcknowledgeNote(note: WarningNote, levelsKnown: boolean) {

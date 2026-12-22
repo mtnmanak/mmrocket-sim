@@ -28,7 +28,7 @@ export function flightNotes(run: SimRun, units: UnitSelection) {
   const types = commentTypesOf(available);
   return {
     levelsKnown: Array.isArray(run.commentLevels) && commentLevelsAlign(run)
-      && run.commentLevels.every(level => Object.hasOwn(COMMENT_TIERS, level)),
+      && run.commentLevels.every(level => level !== null && Object.hasOwn(COMMENT_TIERS, level)),
     warnings: (run.simWarnings ?? []).map((warning, i) => {
       const shown = formatWarning(warning, units, safety);
       const key = warningAcks?.[i];

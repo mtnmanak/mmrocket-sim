@@ -198,7 +198,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
               {' '}Press Launch to fly the current design.
             </p>
           )}</div>
-          <NotesBlock surface="fly" controls={warningAck}
+          <NotesBlock key={run?.id} surface="fly" controls={warningAck}
             previous={run && previousFlight ? previousNotes(previousFlight, prefs.units, run) : undefined}
             notes={flightWarnings.filter(w => w.tier !== 'information')
               .map(w => ({

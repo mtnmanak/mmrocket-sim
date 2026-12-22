@@ -4185,6 +4185,16 @@ describe('reconcileRunStability leaves other comments alone (STAB1 final review)
     expect(run.comments).toBe('Flight note.');
     expect(run.commentLevels).toBeUndefined();
   });
+  it('leaves older ungraded notes ungraded beside the advisory it rewrites', () => {
+    const run = stored({ launchStaticMarginCal: 0.5, comments: 'Landing under Main at 30 ft/s. | Static margin 0.50 cal — under-stable.' });
+    for (const pass of [1, 2]) {
+      reconcileRunStability(run);
+      const { levelsKnown, comments } = flightNotes(run, INITIAL_UNITS);
+      expect(run.commentLevels, `pass ${pass}`).toEqual([null, 'warning']);
+      expect(levelsKnown).toBe(false);
+      expect(comments.map(comment => comment.tier)).toEqual(['information', 'danger']);
+    }
+  });
   it('drops misaligned check keys before they can match the shortened comments', () => {
     const opening = 'Main opens at 35 m/s — hard opening.';
     const run = stored({ comments: `Static margin 0.85 cal — under-stable. | ${opening}`,

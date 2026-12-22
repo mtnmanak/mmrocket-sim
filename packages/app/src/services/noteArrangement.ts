@@ -1,6 +1,6 @@
 import type { UnitSelection } from '../prefs/units.js';
 import { flightNotes, type FlightNote } from './flightNotes.js';
-import { canMuteNote, knownNoteType, noteClass, NOTE_TIER_RANK, type NoteMode, type NoteMute } from './noteTypes.js';
+import { canMuteNote, noteClass, NOTE_TIER_RANK, type NoteMode, type NoteMute } from './noteTypes.js';
 import { recordedSafetyLimits, SAFETY_LIMIT_KEYS } from './safetyLimits.js';
 import { listAnd, type SimRun } from './simReport.js';
 import { isAcknowledged, type AckKey } from './warningAck.js';
@@ -21,9 +21,12 @@ interface NotePolicy {
 function unchangedNotes(notes: readonly FlightNote[], previous: PreviousNotes): Set<number> {
   const remaining = [...previous.notes];
   const unchanged = new Set<number>();
+  // The same words can hide a worse number behind rounding, or another part behind the same name.
+  const notWorse = (entry: PreviousNotes['notes'][number], note: FlightNote) =>
+    !entry.ack || !note.ack || isAcknowledged([entry.ack], note.ack);
   // Protected, acknowledged and muted notes also use up their previous matches, so another copy counts as new.
   notes.forEach((note, index) => {
-    const match = remaining.findIndex(entry => entry.tier === note.tier && entry.text === note.text);
+    const match = remaining.findIndex(entry => entry.tier === note.tier && entry.text === note.text && notWorse(entry, note));
     if (match === -1) return;
     remaining.splice(match, 1);
     unchanged.add(index);
@@ -53,7 +56,7 @@ export function arrangeNotes<T extends FlightNote>(
   for (const [index, note] of notes.entries()) {
     const { tier } = note;
     const danger = tier === 'danger';
-    const protectedNote = note.high || (danger && (!knownNoteType(note.type) || noteClass(note.type) === 'hard'));
+    const protectedNote = note.high || (danger && noteClass(note.type) !== 'advice');
     if (protectedNote) {
       (mode === 'summary' && danger ? folds.tier.danger : shown).push(note);
     } else if (!levelsKnown && note.kind === 'comment') {
@@ -75,8 +78,7 @@ export function arrangeNotes<T extends FlightNote>(
 
 export function previousFlightOf(run: SimRun, history: readonly SimRun[]): SimRun | undefined {
   const design = run.warningAckDesignId;
-  if (typeof design !== 'string' || !design || !Number.isFinite(run.when) || run.importedSummary
-    || !history.some(candidate => candidate.id === run.id)) return undefined;
+  if (typeof design !== 'string' || !design || !Number.isFinite(run.when) || run.importedSummary) return undefined;
 
   let previous: SimRun | undefined;
   for (const candidate of history) {
@@ -123,13 +125,14 @@ export function flightDangerAlert(
   let information = 0;
   for (const [index, note] of notes.entries()) {
     if (!visible.has(note)) continue;
-    if (note.tier === 'caution') cautions++;
-    else if (note.tier === 'information') information++;
-    else if (comparableDanger(note) && matchesPrevious?.has(index)) unchanged++;
-    else {
+    const repeated = !!matchesPrevious?.has(index);
+    // A HIGH simulator warning is named too, whatever its tier: it is never folded either.
+    if (note.tier === 'danger' ? !(repeated && comparableDanger(note)) : note.high && !repeated) {
       const label = (note.kind === 'warning' ? note.label : note.text).trimEnd();
       labels.push(/[.!?]$/.test(label) ? label : `${label}.`);
-    }
+    } else if (note.tier === 'danger') unchanged++;
+    else if (note.tier === 'caution') cautions++;
+    else information++;
   }
   const counts = listAnd([
     ...countPhrase(unchanged, 'unchanged danger', 'unchanged dangers'),

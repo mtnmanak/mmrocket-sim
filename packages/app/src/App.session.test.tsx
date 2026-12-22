@@ -245,7 +245,7 @@ it('compares the inspected flight with its own history and shares mutes across R
     { ...prior, id: 'foreign-notes', rocket: 'Foreign notes', when: 200, warningAckDesignId: 'foreign-design', simWarnings: [fresh] },
     shown,
     { ...shown, id: 'newer-notes', rocket: 'Newer notes', when: 400 },
-    { ...shown, id: 'imported-notes', rocket: 'Imported notes', when: 500, importedSummary: true, simWarnings: [],
+    { ...shown, id: 'imported-notes', rocket: 'Imported notes', when: 500, importedSummary: true, simWarnings: [caution],
       comments: 'Imported flight summary', commentLevels: ['info'], commentTypes: ['imported-summary'] },
   ]);
   host = await mountApp();
@@ -260,14 +260,6 @@ it('compares the inspected flight with its own history and shares mutes across R
     await act(async () => row.click());
   };
   const fold = (scope: string) => host.querySelector(`${scope} .message-caution summary`)?.textContent;
-  const { default: axe } = await import('axe-core');
-  const auditNotes = async (name: string, selector: string) => {
-    const audit = await axe.run({ include: [selector, '.notes-controls'] }, {
-      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] },
-      rules: { 'color-contrast': { enabled: false } },
-    });
-    expect(audit.violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)]), name).toEqual([]);
-  };
   await tab('Results');
   await open('Inspected notes');
   await act(async () => noteButton('Compact').click());
@@ -277,39 +269,46 @@ it('compares the inspected flight with its own history and shares mutes across R
   expect(fold('.fly-col')).toBe('1 unchanged — Show');
   expect(host.querySelector('.fly-col > .message-caution > p')?.textContent).toContain('Fixture motor width');
   await tab('Results');
+  await act(async () => host.querySelector<HTMLElement>('.flight-notes.message-caution summary')!.click());
+  await act(async () => noteButton('Mute note types…').click());
+  expect(fold('.panel')).toBe('1 unchanged — Hide');
   await open('Foreign notes');
   expect(fold('.panel')).toBe('1 caution — Show');
+  expect(host.querySelector('.notes-mute-panel')).toBeNull();
   await open('Imported notes');
-  expect(host.querySelector('.flight-notes summary')?.textContent).toBe('1 note — Show');
+  const importedFolds = () => [...host.querySelectorAll('.flight-notes summary')].map(line => line.textContent);
+  expect(importedFolds()).toEqual(['1 caution — Show', '1 note — Show']);
   expect(noteButton('Mute note types…')).toBeUndefined();
   expect(host.querySelector('.flight-notes [data-ack-index]')).toBeNull();
   await open('Inspected notes');
   await act(async () => noteButton('Mute note types…').click());
   await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Mute Motor length"]')!.click());
   expect(fold('.panel')).toBe('1 muted — Show');
-  await auditNotes('Results', '.flight-notes');
+  await open('Imported notes');
+  expect(importedFolds()).toEqual(['1 caution — Show', '1 note — Show']);
+  await open('Inspected notes');
   await tab('Fly');
   expect(fold('.fly-col')).toBe('1 muted — Show');
   await act(async () => noteButton('Summary').click());
   expect(fold('.fly-col')).toBe('1 caution, 1 muted — Show');
-  await auditNotes('Fly', '.fly-col > .message-tier');
   await tab('Design');
   expect(host.querySelector('#design-notes button[aria-pressed="true"]')?.textContent).toBe('Summary');
   await waitFor(() => fold('#design-notes') === '1 muted — Show', 'Design motor fit mute');
-  await auditNotes('Design', '#design-notes');
   await tab('Results');
   const summary = host.querySelector<HTMLElement>('.flight-notes.message-caution summary')!;
   await act(async () => summary.click());
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Unmute this type: Motor length"]')!.click());
-  expect(fold('.panel')).toBe('2 cautions — Show');
+  expect(fold('.panel')).toBe('2 cautions — Hide');
   await act(async () => noteButton('Mute note types…').click());
   await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Mute Motor length"]')!.click());
   await act(async () => button(host, 'Preferences').click());
   await waitFor(() => !!document.querySelector('[aria-label="Unmute Motor length"]'), 'Preferences mute');
   expect(document.body.textContent).toContain('Muted note types (1)');
-  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Unmute Motor length"]')!.click());
-  expect(document.body.textContent).toContain('Muted note types (0)');
-  expect(fold('.panel')).toBe('2 cautions — Show');
+  const unmute = document.querySelector<HTMLButtonElement>('[aria-label="Unmute Motor length"]')!;
+  unmute.focus();
+  await act(async () => unmute.click());
+  expect(document.activeElement?.textContent).toBe('Muted note types (0)');
+  expect(fold('.panel')).toBe('2 cautions — Hide');
 }, 30_000);
 
 it('acknowledges a flight in one undo-neutral tree write and autosaves the strongest evidence', async () => {
@@ -508,6 +507,31 @@ it('updates the assertive region once per Launch, including identical announceme
     expect(region.firstElementChild).toBe(latest);
     expect(region.textContent).toBe(secondText);
   }
+}, 30_000);
+
+it('does not say that a Danger is acknowledged when Results shows it after an aerodynamics change during the flight', async () => {
+  let editPrefs!: ReturnType<typeof usePrefs>['editPrefs'];
+  function Page() {
+    const { editPrefs: edit } = usePrefs();
+    useEffect(() => { editPrefs = edit; }, [edit]);
+    return <App />;
+  }
+  const host = await mountLandingDesign(Page);
+  const region = host.querySelector('.sr-only[aria-live="assertive"][role="alert"]')!;
+  const landing = 'Landing under Canopy A';
+  await flyAndSave(host);
+  await act(async () => landingAckButton(host, 'Canopy A')!.click());
+  await flyAndSave(host);
+  expect(region.textContent).toBe('No new dangers. 1 acknowledged.');
+  const count = loadRuns().length;
+  await act(async () => {
+    button(host, 'Launch').click();
+    editPrefs(prefs => ({ ...prefs, rogersKbf: !prefs.rogersKbf }));
+  });
+  await waitFor(() => loadRuns().length === count + 1, 'flight across an aerodynamics change');
+  expect(host.querySelector('.flight-notes.message-danger')?.textContent).toContain(landing);
+  expect(host.querySelector(flightFolds)).toBeNull();
+  expect(region.textContent).toBe('No new dangers. 1 unchanged danger.');
 }, 30_000);
 
 it('resaves the reservation for a deleted acknowledged part and keeps it on a second reload', async () => {

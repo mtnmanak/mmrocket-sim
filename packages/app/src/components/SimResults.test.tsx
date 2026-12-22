@@ -592,7 +592,7 @@ it.each([false, true])('moves focus after un-acknowledging a deleted source (oth
   expect(document.activeElement).toBe(target);
 });
 
-it('counts a motor fit caution and HIGH information, and counts the acknowledged caution separately', () => {
+it('names new HIGH information, and counts a motor fit caution, acknowledged or not', () => {
   const warning = { key: 'MOTOR_TOO_LONG', message: 'Long motor', priority: 'NORMAL' as const,
     sources: [{ name: 'Mount' }, { name: 'C6' }], motorFit: { actualM: 0.07, limitM: 0.03 } };
   const fit = warningAckOf(warning)!;
@@ -601,8 +601,10 @@ it('counts a motor fit caution and HIGH information, and counts the acknowledged
   const [caution, information] = flightNotes(saved, units.INITIAL_UNITS).warnings;
   expect(caution?.tier).toBe('caution');
   expect(information?.tier).toBe('information');
-  expect(flightDangerAlert(saved, units.INITIAL_UNITS, [], [])).toBe('No new dangers. 1 caution and 1 note.');
-  expect(flightDangerAlert(saved, units.INITIAL_UNITS, [fit], [])).toBe('No new dangers. 1 note. 1 acknowledged.');
+  const named = 'Stage separated before clearing the launch guide.';
+  expect(flightDangerAlert(saved, units.INITIAL_UNITS, [], [])).toBe(`${named} Also 1 caution.`);
+  expect(flightDangerAlert(saved, units.INITIAL_UNITS, [fit], [])).toBe(`${named} 1 acknowledged.`);
+  expect(flightDangerAlert(saved, units.INITIAL_UNITS, [], [], saved)).toBe('No new dangers. 1 caution and 1 note.');
 });
 
 it('keeps legacy comments visible and announces only the unacknowledged Danger notes', () => {

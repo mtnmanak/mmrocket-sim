@@ -161,7 +161,8 @@ it('finds the nearest strictly older launch of the same design, even after a mot
     run('foreign', 7, { warningAckDesignId: 'other' }), run('legacy', 6, { warningAckDesignId: undefined })];
   const history = [next, current, ...intervening, previous, run('oldest', 1)];
   expect(previousFlightOf({ ...current }, history)).toBe(previous);
-  expect(previousFlightOf(current, history.filter(row => row !== current))).toBeUndefined();
+  // Browser storage can refuse the flight just flown.
+  expect(previousFlightOf(current, history.filter(row => row !== current))).toBe(previous);
   expect(previousFlightOf(current, [current, ...intervening])).toBeUndefined();
   for (const candidate of [next, ...intervening, { ...current, when: 9 }]) {
     expect.soft(previousFlightOf(current, [current, candidate, previous]), candidate.id).toBe(previous);
@@ -326,7 +327,33 @@ describe('flight Danger alert', () => {
     expect(alert(alertRun([keyOnly, exact]), prior)).toBe(`${keyOnly.text}. Also 1 unchanged danger.`);
     const acknowledged: AckKey = { ...exact.ack, subject: [['id', 'other']] };
     const saved = alertRun([keyOnly, { ...exact, ack: acknowledged }]);
-    expect(flightDangerAlert(saved, INITIAL_UNITS, [acknowledged], [], prior)).toBe(`${keyOnly.text}. 1 acknowledged.`);
+    // The same words about another part are not a repeat, so the evidence pairs the first one.
+    expect(flightDangerAlert(saved, INITIAL_UNITS, [acknowledged], [], prior)).toBe('No new dangers. 1 unchanged danger. 1 acknowledged.');
+  });
+
+  it('keeps a Danger of an unclassified type in full, whatever was acknowledged or muted', () => {
+    const wind = note({ type: 'ground-wind', tier: 'danger', ack: { ...key, tier: 'danger' } });
+    for (const mode of ['full', 'compact'] as const) {
+      expect(arrangeNotes([wind], { mode, acks: [wind.ack!], mutes: [{ type: 'ground-wind', tier: 'danger' }], levelsKnown: true }).shown).toEqual([wind]);
+    }
+  });
+
+  it('announces a Danger whose words repeat while its number got worse or its part changed', () => {
+    const words = 'Opening just above 90 ft/s';
+    const before = { ...opening(28), text: words };
+    const prior = alertRun([before]);
+    const now = (value: number, id = before.ack.subject[0]![1]) =>
+      alertRun([{ ...before, ack: { ...before.ack, value, subject: [['id', id]] } as AckKey }]);
+    expect(alert(now(28.04), prior)).toBe('No new dangers. 1 unchanged danger.');
+    expect(alert(now(20), prior)).toBe('No new dangers. 1 unchanged danger.');
+    expect(alert(now(28.06), prior)).toBe(`${words}.`);
+    expect(alert(now(28, 'another-chute'), prior)).toBe(`${words}.`);
+    const caution = { ...before, tier: 'caution' as const };
+    const compact = (value: number) => arrangeNotes([note({ text: words, ack: { ...key, value } })],
+      { mode: 'compact', mutes: [], previous: { notes: [note({ text: words, ack: { ...key, value: 28 } })] }, levelsKnown: true });
+    expect(caution.text).toBe(words);
+    expect(compact(28.04).folds.unchanged.caution).toHaveLength(1);
+    expect(compact(28.06).shown).toHaveLength(1);
   });
 
   it('announces a reworded Danger when its recorded limit changes', () => {

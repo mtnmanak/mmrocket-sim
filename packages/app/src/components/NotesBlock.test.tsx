@@ -107,6 +107,15 @@ it('combines a tier count, acknowledgement and mute in one fold in note order', 
   expect(host.querySelector('.message-danger button')).toBeNull();
 });
 
+it('names notes once in a mixed Information fold, which has no label of its own', () => {
+  const old = note('Old note', { tier: 'information', type: 'HighSpeedDeployment', ack: ack('HighSpeedDeployment', 'chute') });
+  const controls = { acks: [old.ack!], onChange: vi.fn() };
+  draw({ surface: 'results', notes: [old, info], controls });
+  expect(summaries()).toEqual(['1 acknowledged note — Show']);
+  click(button('Summary'));
+  expect(summaries()).toEqual(['1 note, 1 acknowledged — Show']);
+});
+
 it('keeps a hard Danger above stored acknowledgements and mutes in every mode', () => {
   localStorage.setItem(PREFS, JSON.stringify({ mutedNotes: [{ type: hard.type, tier: 'danger' }] }));
   draw({ surface: 'results', notes: [hard, fit], controls: { acks: [hard.ack!], onChange: vi.fn(), onAcknowledgeAll: vi.fn() } });
@@ -130,7 +139,7 @@ it('keeps the open mixed fold through acknowledgement and unit changes', () => {
   const c = note('Unchanged C');
   const d = note('Unchanged D');
   const e = note('Unchanged E');
-  const previous = { notes: [a, b, c, d, e], keys: [] };
+  const previous = { notes: [a, b, c, d, e] };
   localStorage.setItem(PREFS, JSON.stringify({ noteMode: 'compact' }));
   function Model() {
     const [acks, setAcks] = useState<AckKey[]>([]);
@@ -146,8 +155,9 @@ it('keeps the open mixed fold through acknowledgement and unit changes', () => {
   const details = host.querySelector('details')!;
   const summary = details.querySelector('summary')!;
   click(summary);
+  expect(summaries()).toEqual(['5 unchanged — Hide']);
   click(button('Acknowledge: Unchanged A'));
-  expect(summaries()).toEqual(['4 unchanged, 1 acknowledged — Show']);
+  expect(summaries()).toEqual(['4 unchanged, 1 acknowledged — Hide']);
   expect(document.activeElement).toBe(summary);
   click(button('Metric'));
   expect(host.querySelector('details')).toBe(details);
@@ -160,27 +170,106 @@ it('keeps the open mixed fold through acknowledgement and unit changes', () => {
   expect(host.querySelector('details')?.open).toBe(true);
 });
 
-it('returns keyboard focus to the tier and to the disclosure when its panel closes', () => {
-  draw({ surface: 'results', notes: [fit, hard] });
+it('keeps keyboard focus in the mute panel, and moves it to the tier or the disclosure when a control goes', () => {
+  draw({ surface: 'results', notes: [fit, stability, hard] });
   const disclosure = button('Mute note types…');
   click(disclosure);
   const checkbox = host.querySelector<HTMLInputElement>('input[aria-label="Mute Motor length"]')!;
   expect(host.querySelector('.notes-mute-panel li')?.textContent).toContain('Motor length (1)');
   click(checkbox);
+  expect(document.activeElement).toBe(checkbox);
   const tier = host.querySelector('.message-caution')!;
   const summary = tier.querySelector('summary')!;
   expect(summary.textContent).toBe('1 muted — Show');
-  expect(document.activeElement).toBe(summary);
   click(summary);
   click(button('Unmute this type: Motor length'));
   expect(tier.querySelector('details')).toBeNull();
   expect(document.activeElement).toBe(tier);
-  checkbox.focus();
+  click(checkbox);
+  click(checkbox);
+  expect(checkbox.checked).toBe(false);
+  expect(document.activeElement).toBe(checkbox);
   act(() => {
     checkbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   });
   expect(disclosure.getAttribute('aria-expanded')).toBe('false');
   expect(document.activeElement).toBe(disclosure);
+});
+
+it.each([fit, { ...info, railFit: true }])('moves focus to the only note when Full takes the row away', lone => {
+  localStorage.setItem(PREFS, JSON.stringify({ noteMode: 'summary' }));
+  draw({ surface: 'design', notes: [lone] });
+  click(button('Mute note types…'));
+  click(button('Full'));
+  expect(host.querySelector('.notes-controls')).toBeNull();
+  expect(document.activeElement).toBe(host.querySelector('.file-note'));
+  expect(document.activeElement?.textContent).toContain(lone.text);
+  draw({ surface: 'design', notes: [lone, stability] });
+  expect(host.querySelector('.notes-mute-panel')).toBeNull();
+});
+
+it('does not reopen the mute panel after an edit took its row away', () => {
+  draw({ surface: 'design', notes: [fit, stability] });
+  click(button('Mute note types…'));
+  expect(host.querySelector('.notes-mute-panel')).not.toBeNull();
+  draw({ surface: 'design', notes: [fit] });
+  expect(host.querySelector('.notes-controls')).toBeNull();
+  draw({ surface: 'design', notes: [fit, stability] });
+  expect(host.querySelector('.notes-mute-panel')).toBeNull();
+  expect(button('Mute note types…').getAttribute('aria-expanded')).toBe('false');
+});
+
+it('leaves an imported flight out of the mutes', () => {
+  localStorage.setItem(PREFS, JSON.stringify({ mutedNotes: [{ type: fit.type, tier: 'caution' }] }));
+  draw({ surface: 'results', notes: [fit, stability] });
+  expect(summaries()).toEqual(['1 muted — Show']);
+  draw({ surface: 'results', notes: [fit, stability], readOnly: true });
+  expect(summaries()).toEqual([]);
+  expect(host.querySelectorAll('.message-caution > p')).toHaveLength(2);
+});
+
+it('folds, counts and mutes the rail-fit list on Design under its own heading', () => {
+  const rail = (text: string) => note(text, { tier: 'information', type: 'rail-fin-inline', railFit: true,
+    content: <>{text} <button type="button">Select “{text}”</button></> });
+  const heading = 'Rail fit on the pad (the parts’ angles; no flight number changes):';
+  const region = () => host.querySelector('.rail-fit-alert[role="status"]')!;
+  draw({ surface: 'design', notes: [] });
+  const mounted = region();
+  expect(mounted.textContent).toBe('');
+  draw({ surface: 'design', notes: [info, rail('Fin A'), rail('Fin B')] });
+  expect(region()).toBe(mounted);
+  expect(region().querySelector('.rail-fit-findings')?.id).toBe('');
+  expect([...region().querySelectorAll('.rail-fit-findings > ul > li')].map(li => li.textContent))
+    .toEqual(['Fin A Select “Fin A”', 'Fin B Select “Fin B”']);
+  expect(host.querySelector('.design-notes-information')?.textContent).toBe(info.text);
+  for (const mode of ['Compact', 'Summary']) {
+    click(button(mode));
+    expect(region().textContent).toContain(heading);
+    expect(region().querySelector('.rail-fit-findings > ul')).toBeNull();
+    expect(region().querySelector('summary')?.textContent).toBe('2 notes — Show');
+    expect(region().querySelectorAll('details > ul > li')).toHaveLength(2);
+  }
+  click(button('Full'));
+  click(button('Mute note types…'));
+  click(host.querySelector<HTMLInputElement>('input[aria-label="Mute Fin in line with a rail button"]')!);
+  expect(summaries()).toEqual(['2 muted notes — Show']);
+  click(region().querySelector('summary')!);
+  click(button('Unmute this type: Fin in line with a rail button'));
+  expect(document.activeElement).toBe(region().querySelector('.rail-fit-findings'));
+  expect(region().querySelectorAll('.rail-fit-findings > ul > li')).toHaveLength(2);
+});
+
+it('says so when none of the notes can be muted', () => {
+  const panel = () => host.querySelector('.notes-mute-panel')?.textContent;
+  const untyped = note('Older note', { type: undefined });
+  draw({ surface: 'results', notes: [untyped, { ...untyped }] });
+  click(button('Mute note types…'));
+  expect(panel()).toContain('None of these notes can be muted.');
+  draw({ surface: 'results', notes: [untyped, fit] });
+  expect(panel()).not.toContain('None of these notes');
+  draw({ surface: 'results', notes: [untyped, hard] });
+  expect(panel()).toContain("Safety-critical dangers can't be muted.");
+  expect(panel()).not.toContain('None of these notes');
 });
 
 it('counts folded eligible notes but excludes acknowledged, muted or deleted subjects', () => {
@@ -218,8 +307,14 @@ it('stores the highest tier once and brings a type back if it becomes more serio
   click(host.querySelector<HTMLInputElement>('input[aria-label="Mute Landing rate"]')!);
   expect(JSON.parse(localStorage.getItem(PREFS)!).mutedNotes).toEqual([{ type: 'landing-rate', tier: 'caution' }]);
   draw({ surface: 'results', notes: [low, medium, high] });
-  expect(summaries()).toEqual(['1 muted — Show', '1 muted — Show']);
+  expect(summaries()).toEqual(['1 muted — Show', '1 muted note — Show']);
   expect(host.querySelector('.message-danger > p')?.textContent).toBe(high.text);
+});
+
+it.each([{ surface: 'fly' }, { surface: 'design' }, { surface: 'results', readOnly: true }] as const)('keeps the tip off $surface', props => {
+  draw({ ...props, notes: Array.from({ length: 7 }, (_, i) => note(`Note ${i}`)) });
+  expect(host.querySelector('.notes-header')).not.toBeNull();
+  expect(host.querySelector('.notes-tip')).toBeNull();
 });
 
 it.each(['Try Compact', 'No thanks'])('saves the tip dismissal after %s', label => {
@@ -227,14 +322,15 @@ it.each(['Try Compact', 'No thanks'])('saves the tip dismissal after %s', label 
   draw({ surface: 'results', notes: notes.slice(1) });
   expect(host.querySelector('.notes-tip')).toBeNull();
   draw({ surface: 'results', notes });
-  expect(host.querySelector('.notes-tip [role="status"]')?.textContent).toContain('Many notes? Try Compact');
-  expect(host.querySelector('.notes-tip [role="alert"]')).toBeNull();
+  expect(host.querySelector('.notes-tip')?.textContent).toContain('Many notes? Try Compact');
+  expect(host.querySelector('.notes-tip [role]')).toBeNull();
   for (const mode of ['Compact', 'Summary']) {
     click(button(mode));
     expect(host.querySelector('.notes-tip')).toBeNull();
   }
   click(button('Full'));
   click(button(label));
+  expect(document.activeElement).toBe(host.querySelector('.notes-header'));
   const stored = JSON.parse(localStorage.getItem(PREFS)!);
   expect(stored.noteMode).toBe(label === 'Try Compact' ? 'compact' : 'full');
   expect(stored.noteHintSeen).toBe(true);

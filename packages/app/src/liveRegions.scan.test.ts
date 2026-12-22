@@ -61,10 +61,10 @@ const ALLOWED: { file: string; pattern: Pattern; snippet: string; reason: string
   // The workspace tabs. Keeping a hidden tab's panel mounted is a layout and
   // state change of its own, not this scan's to make.
   ...[
-    "{tab === 'design' && ( … <div key={tier} className={`design-notes-${tier}`}",
-    "{tab === 'design' && ( … <div className=\"rail-fit-alert\"",
-  ].map((snippet) => ({ file: 'App.tsx', pattern: 'nested' as const, snippet,
-    reason: TAB + ', a failed build included.' })),
+    "{design ? <> … <div key={tier} className={`design-notes-${tier}`}",
+    "{design ? <> … <div className=\"rail-fit-alert\"",
+  ].map((snippet) => ({ file: 'components/NotesBlock.tsx', pattern: 'nested' as const, snippet,
+    reason: TAB + ', a failed build included; a mounted block never changes its surface.' })),
   ...[
     "{tab === 'motors' && ( … <div className=\"zero-delay-recovery\"",
     "{tab === 'motors' && ( … <div className=\"unmatched-pad-mass-status\"",

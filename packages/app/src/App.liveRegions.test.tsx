@@ -301,7 +301,7 @@ describe('App design notes — one region per tier, mounted with the design', ()
     await reshape();
     await waitFor(() => regions.slice(0, 3).every((r) => (r.textContent ?? '') !== ''), 'the notes');
     expect(host.querySelector('#design-notes')).toBe(notes);
-    for (const [i, region] of regions.entries()) expect(notes!.children[i]).toBe(region);
+    expect([...notes!.children].filter(child => !child.matches('.notes-controls'))).toEqual(regions);
     expect(regions[0]!.querySelector('.message-danger')).not.toBeNull();
     expect(regions[1]!.querySelector('.message-caution')).not.toBeNull();
     expect(regions[2]!.querySelector('.file-note')).not.toBeNull();

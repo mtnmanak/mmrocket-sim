@@ -334,7 +334,7 @@ export function reconcileRunStability(run: SimRun): void {
   const acks = commentAcksAlign(run) ? run.commentAcks : undefined;
   const checks = commentChecksOf(run);
   const kept = comments.flatMap((text, index) => {
-    if (!isStabilityComment(text, index)) return [{ text, type: types?.[index] ?? null, level: levels?.[index] ?? 'info' as const, ack: acks?.[index] ?? null, check: checks?.[index] ?? null }];
+    if (!isStabilityComment(text, index)) return [{ text, type: types?.[index] ?? null, level: levels?.[index] ?? null, ack: acks?.[index] ?? null, check: checks?.[index] ?? null }];
     return index === first && advisory ? [{ ...advisory, ack: null, check: 'minStaticMargin' as const }] : [];
   });
   run.comments = kept.map(comment => comment.text).join(COMMENT_SEP);
@@ -959,11 +959,11 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
    * parallel array safe.
    *
    * 'warning' is the red treatment the verdict rows use; 'caution' is the
-   * amber one; 'info' is plain. The owner's 2026-09-07 ruling created the
+   * amber one; 'info' is plain; null marks a note saved before levels existed. The owner's 2026-09-07 ruling created the
    * middle tier — before it, every sentence here was the same weight, so a
    * drogue 1 ft/s over the preferred rate shouted as loudly as one 40 over.
    */
-  commentLevels?: CommentLevel[];
+  commentLevels?: (CommentLevel | null)[];
   commentTypes?: (string | null)[];
   /** Recorded check identity aligned with comments, independent of acknowledgement eligibility. */
   commentChecks?: (SafetyLimitKey | null)[];

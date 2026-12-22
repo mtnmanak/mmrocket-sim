@@ -2939,9 +2939,10 @@ export function App() {
         // REMOVING a flight.
         markFlown();
         setSimError(null);
-        const previous = previousFlightOf(run, [run, ...savedRuns]);
         const { units, mutedNotes } = dangerAlertPrefs.current;
-        const dangerText = flightDangerAlert(run, units, warningAcksOf(treeRef.current), mutedNotes, previous);
+        // Results leaves acknowledgements out after a change, or when it cannot tell: say what it shows.
+        const acks = changedSinceRun(run, provenanceNow.current)?.length === 0 ? warningAcksOf(treeRef.current) : [];
+        const dangerText = flightDangerAlert(run, units, acks, mutedNotes, previousFlightOf(run, savedRuns));
         setDangerSaid(prev => ({ seq: prev.seq + 1, text: dangerText }));
         setFlightSaid((prev) => ({
           seq: prev.seq + 1,
@@ -3050,6 +3051,8 @@ export function App() {
     physicsKey, tree: flownTree, assigned, hardwareDeltaKg, launch, aero: { aeroMode, effectiveKbf, autoSupersonic },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.components deliberately: a rename must not re-run this
   }), [physicsKey, assigned, refusedMountIds, hardwareDeltaKg, launch, aeroMode, effectiveKbf, autoSupersonic, flownTree.components]);
+  const provenanceNow = useRef(provenanceKey);
+  useLayoutEffect(() => { provenanceNow.current = provenanceKey; }, [provenanceKey]);
   const recoveryEvents = useMemo(() => matchingRecoveryEvents(flightHistory, provenanceKey,
     (id) => result?.runId === id ? result.value : reflightCache.get(id)),
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Show charts fills the ref-backed cache before clearing reflying
@@ -6148,27 +6151,19 @@ export function App() {
               // take no space. Danger and
               // caution interrupt; information and rail fit, which change no
               // flight number, are polite (owner ruling, row 113 (a)).
-              return <NotesBlock surface="design" controls={warningAck} notes={rest.map(note => ({
-                ...note, kind: 'warning', high: false, tier: staticWarningTier(note.text),
-                label: formatWarningText(note.text, prefs.units), content: <StaticWarning text={note.text} />,
-              }))}>
-                <div className="rail-fit-alert" role="status">
-                {railFindings.length > 0 && (
-                  <Note tier="information" className="file-note rail-fit-findings">
-                    <strong>Rail fit on the pad</strong> (the parts&rsquo; angles; no flight number changes):
-                    <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-                      {railFindings.map(f => <li key={f.text}>
-                        {f.text}{' '}
-                        {f.parts.filter(p => p.id).map(p => (
-                          <button key={p.id} type="button" className="finish-all-btn"
-                            onClick={() => setSelectedId(p.id)}>Select “{p.name}”</button>
-                        ))}
-                      </li>)}
-                    </ul>
-                  </Note>
-                )}
-                </div>
-              </NotesBlock>;
+              return <NotesBlock surface="design" controls={warningAck} notes={[
+                ...rest.map(note => ({
+                  ...note, kind: 'warning' as const, high: false, tier: staticWarningTier(note.text),
+                  label: formatWarningText(note.text, prefs.units), content: <StaticWarning text={note.text} />,
+                })),
+                ...railFindings.map(({ type, text, parts }) => ({
+                  kind: 'warning' as const, type, tier: 'information' as const, high: false, text, label: text, railFit: true,
+                  content: <>{text}{' '}{parts.filter(p => p.id).map(p => (
+                    <button key={p.id} type="button" className="finish-all-btn"
+                      onClick={() => setSelectedId(p.id)}>Select “{p.name}”</button>
+                  ))}</>,
+                })),
+              ]} />;
             })()}
             <PreflightAudit result={designAudit} onSelectPart={setSelectedId} />
           </div>
