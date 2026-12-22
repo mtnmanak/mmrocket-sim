@@ -422,6 +422,22 @@ it.each([true, '0x10'])('does not coerce corrupt saved detail numbers %j', value
   const row = [...host.querySelectorAll('tr')].find(r => r.textContent?.includes('Angle of attack at first CP sample'))!;
   expect(row.querySelectorAll('td')[1]!.textContent).toContain('—');
 });
+it('Dec21:BX-19 shows the canted roll estimate by the maximum value', () => {
+  const saved = { ...run(), cantedFins: true, maxRollRateRadS: 2 * Math.PI };
+  render(<SimRunDetails run={saved} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  const row = [...host.querySelectorAll('tr')].find(r => r.textContent?.includes('Max roll rate'));
+  expect(row?.textContent).toContain('rough estimate for canted fins');
+  expect(row?.textContent).toContain('factor of two or more');
+});
+
+it('Dec21:S7a-2 identifies an unconfirmed booster landing in the branch row', () => {
+  const branch = { name: 'Booster', apogee: 100, landingRate: null, tumbles: false, deployments: [],
+    safeLandingRate: null, recoveryFitted: true, flightEnd: 'airborne' as const };
+  render(<SimRunDetails run={{ ...run(), branches: [branch] }} />);
+  expect(host.textContent).toContain('deployment and landing unconfirmed');
+  expect(host.textContent).not.toContain('recovery device never opened');
+});
 it('draws a corrupt Classic Mach as unavailable instead of crashing the saved report', () => {
   const saved = { ...run(), aeroModel: 'classic', maxMach: '2.2' } as unknown as SimRun;
   expect(() => render(<SimRunDetails run={saved} />)).not.toThrow();
@@ -2382,7 +2398,7 @@ it('preserves corrupt recorded limits and marks only the affected checks unavail
   expect(rows[0]?.[headers.indexOf('Static margin OK')]).toBe('Checks unavailable');
 });
 
-it('preserves the base default reports, exports and sizing byte for byte', () => {
+it('preserves default reports, exports and sizing with the Dec21:BX-27 wording', () => {
   const flight = fakeResult();
   const landing = units.uiToSi('velocity', 'ft/s', 22);
   flight.series['Vz'] = flight.series.time.map((_, index) => index === flight.series.time.length - 1 ? -landing : 0);
@@ -2429,13 +2445,13 @@ it('preserves the base default reports, exports and sizing byte for byte', () =>
 
 const BASE_DEFAULT_DIGESTS = {
   csvCommentsAndLabels: '8fc414b6a55f4a12088ed3254dee13eeccdd9b061b92be4c4b24a0ed7dec1adc',
-  deploymentNote: '0b8e35451b04f85391b3e0ad7c77eeba140a64810431d29a05734c52a111af69',
+  deploymentNote: '510285686e4307c69ac5b96fe29865bc253c1732de155089a645a59442f2e243',
   table: '824ece0aebfc52275c9e4c8ec95a381b12b878c7a6a3b8ab84019a5633f95e90',
   printHtml: '5fcde07e9ed988d9d9eab4977e270082812722526e26de857834aad3743d02b3',
   sizing: '90031109c06dddef69cb09316b8cf9f7c21149d8db516a36b3141f161ebb9f86',
 };
 
-it('preserves the base default boundary output in reports, Results, exports and print', () => {
+it('pins default boundary output across surfaces with Dec21:BX-18 and Dec21:BX-27 wording', () => {
   const surfaces = { notes: [], checks: [], deploymentNote: [], csv: [], xlsxTable: [], printHtml: [] } as Record<string, string[]>;
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
@@ -2473,10 +2489,10 @@ it('preserves the base default boundary output in reports, Results, exports and 
 }, 30_000); // renders 162 reports: 3.7 s in CI, over 5 s on a busy machine
 
 const BASE_DEFAULT_BOUNDARY_DIGESTS = {
-  notes: 'c9a38d2ed739331bb1a922b5edce2c69b4b49d86735aa4130b43bc67e0827026',
+  notes: 'a304ff33722b6576095f88d7bacc08ba009c2c0c57b1b373126ce85229a7f736',
   checks: '0d2fa4574be8950671d46315da55aefb605f725f8e7cfb990f02dc32f73d1fa5',
-  deploymentNote: '1338ae2a578b1d4feaa317286d82f2d0189de56f099128e61b237416c3ef411f',
-  csv: '9f1a6cd601ea802c188df40bb18632432b29fa73b3366b4fc5170ed1ab891b72',
-  xlsxTable: 'f0958197a7ef33781cbe229f5369a899e80c4fa22ad6a18d6161b8d9c35f73ff',
-  printHtml: '33e92010bf0e961ba88c5d89227ffe970f6e512c474c7f275b39fc82e4bcbd14',
+  deploymentNote: '3ca9e8cc5ced575dab87456af7a1c60406cd8be0de019eb95849ef010593f02c',
+  csv: '351428ea33fa2cf0abc91452fceea4517f57b273fa23cb4320f497947d04f010',
+  xlsxTable: 'c465a1f5e13c95eadf2fbc3b4175fd3d7aba9ade3d95ec40d7357be49a2489f9',
+  printHtml: '926950e196d2a806055d57aa4e41e9110101a5fb3c5710b9f1a28f598bac9df2',
 };

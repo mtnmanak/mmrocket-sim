@@ -5,6 +5,9 @@ import { resolveFlightState } from './flightState.js';
 import { preflightAudit, readAuditMasses, type AuditMasses } from './preflightAudit.js';
 import { LINE_DENSITY_RANGE, SURFACE_DENSITY_RANGE } from '../data/materialDensityRanges.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS, noticeQuantity } from '../prefs/units.js';
+import { testMotor } from './autoDelay.testSupport.js';
+import { pluggedMotorPickAdvice } from './flightAdvisories.js';
+import type { MountMotor } from '../model/design.js';
 
 const part = (patch: Partial<ComponentNode> = {}): ComponentNode => ({
   type: 'bodytube', id: 'body', name: 'Body', length: 0.4, outerRadius: 0.025,
@@ -20,6 +23,28 @@ const design = (body = part(), stage: Partial<ComponentNode> = {}): RocketTree =
 const masses: AuditMasses = { body: 0.1 };
 const kinds = (tree: RocketTree, baseline: AuditMasses = masses) =>
   preflightAudit(tree, baseline).findings.map(f => f.kind);
+
+it('Dec21:BX-2 flags separation only when the stage has no available charge', () => {
+  const tree: RocketTree = { components: [
+    { type: 'stage', id: 'upper', children: [part({ id: 'upper-mount', motorMount: true })] },
+    { type: 'stage', id: 'lower', name: 'Lower', children: [
+      part({ id: 'plug', motorMount: true }), part({ id: 'peer', motorMount: true }),
+    ] },
+  ] };
+  const motors: [string, MountMotor][] = [['upper-mount', testMotor(false, 5)], ['plug', testMotor(false, Infinity)]];
+  const findings = () => preflightAudit(tree, {}, [], INITIAL_UNITS, motors).findings
+    .filter(f => f.kind === 'plugged-separation');
+  expect.soft(pluggedMotorPickAdvice(tree, 'plug', motors)).toContain('“Lower” will not separate by itself');
+  expect.soft(findings()).toEqual([expect.objectContaining({
+    tier: 'caution', part: { id: 'lower', name: 'Lower' }, reason: expect.stringContaining('will not separate by itself'),
+  })]);
+  motors.push(['peer', testMotor(false, 5)]);
+  expect(findings()).toEqual([]);
+  motors.pop();
+  tree.components[1]!['separationEvent'] = 'burnout';
+  expect(findings()).toEqual([]);
+  expect(pluggedMotorPickAdvice(tree, 'plug', motors)).not.toContain('separate by itself');
+});
 
 it.each([false, true])('S4a-2 releases the audit diagnostic after a failed read=%s', failedRead => {
   const tree = design(part({ overrideMass: 2 }));

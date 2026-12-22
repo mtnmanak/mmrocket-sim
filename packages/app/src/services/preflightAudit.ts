@@ -10,6 +10,8 @@ import { DISPLAY_NAME } from '../tree/schema.js';
 import { engineTree, suppressingAncestor } from '../tree/treeModel.js';
 import { elasticCordNote } from './elasticCordNote.js';
 import { materialCaption } from './designMaterials.js';
+import { pluggedSeparationStages } from './flightAdvisories.js';
+import type { MountMotor } from '../model/design.js';
 
 // N028: tenfold differences catch likely unit/decimal slips without treating a
 // normal measured/catalogue mass as an error. The 1 g floor avoids tiny parts.
@@ -24,7 +26,7 @@ export type AuditMasses = Readonly<Record<string, number | null | undefined>>;
 export interface AuditFinding {
   id: string;
   kind: 'mass-ratio' | 'whole-mass-without-cg' | 'covered-mass' | 'nested-mass' | 'material-density'
-    | 'no-recovery' | 'no-deployment' | 'existing-recovery-note' | 'motor-fit';
+    | 'no-recovery' | 'no-deployment' | 'existing-recovery-note' | 'motor-fit' | 'plugged-separation';
   tier: NoteTier;
   part: AuditPart;
   reason: string;
@@ -123,6 +125,7 @@ function densityFields(node: ComponentNode): DensityField[] {
  * editor tree. Findings are advice; nothing here repairs, persists or flies. */
 export function preflightAudit(
   tree: RocketTree, masses: AuditMasses, existingNotes: readonly string[] = [], units: UnitSelection = INITIAL_UNITS,
+  motors: readonly (readonly [string, MountMotor])[] = [],
 ): PreflightAuditResult {
   const result: PreflightAuditResult = { findings: [], uncheckedMassParts: [], unknownMaterialCount: 0 };
   const parts = allParts(tree);
@@ -136,7 +139,13 @@ export function preflightAudit(
     if (!node.id) return;
     result.findings.push({ ...finding, id: `${finding.kind}:${node.id}:${finding.density?.field ?? ''}`, part: namedPart(node) });
   };
+  const pluggedStages = new Set(pluggedSeparationStages(tree, motors));
   for (const node of parts) {
+    if (node.id && pluggedStages.has(node.id)) add({ ...node, name: noteField(namedPart(node).name) }, {
+      kind: 'plugged-separation', tier: 'caution',
+      reason: 'This stage waits for its own motor ejection charge, but its motors that can ignite are plugged. '
+        + 'It will not separate by itself, and it adds weight and drag while it stays attached. Check the separation setting before flying.',
+    });
     const mass = numOpt(node, 'overrideMass');
     if (mass !== undefined && node.id && !IGNORED_MASS_OVERRIDES.has(node.type)) {
       const ancestor = suppressingAncestor(tree, node.id, 'overrideSubcomponentsMass', 'overrideMass');

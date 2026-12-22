@@ -791,6 +791,16 @@ it('N032: prints heights in the Altitude unit and ground distance in Horizontal 
   expect(text).not.toMatch(/0\.3048? km|0\.15 km/);
 });
 
+it('Dec21:S7a-2 and Dec21:S7a-b9 print exceptional booster endings', () => {
+  const branch = { name: 'Booster', motorLabel: 'F40', apogee: null, tumbles: false,
+    deployments: [], landingRate: null, safeLandingRate: null, recoveryFitted: true };
+  const text = doc(designPrintHtml({ ...input, run: { ...run, branches: [
+    { ...branch, flightEnd: 'airborne' }, { ...branch, flightEnd: 'ground-separation' },
+  ] } })).textContent;
+  expect.soft(text).toContain('deployment and landing unconfirmed');
+  expect(text).toContain('separated on the ground');
+});
+
 // Closure audit of v0.194, row E: a stored run can lack these (loadRuns blanks
 // them only when present), and the card printed "undefined — undefined undefined".
 it('prints the flight card header with a complete run as before', () => {

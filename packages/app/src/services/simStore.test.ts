@@ -19,6 +19,17 @@ import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import { unreadableBackupKey } from './storeBackup.js';
 import { tableToXlsx } from './xlsx.js';
 
+it('Dec21:BX-19 labels the roll rate heading in canted CSV and XLSX exports', () => {
+  const uncanted = mkRun('uncanted', { maxRollRateRadS: 2 * Math.PI });
+  const canted = { ...uncanted, cantedFins: true } satisfies SimRun;
+  const heading = 'Max roll rate (r/s) — rough estimate for canted fins';
+  expect.soft(runsToCsv([canted])).toBe(runsToCsv([uncanted]).replace('Max roll rate (r/s)', heading));
+  const table = runsToTable([uncanted, canted]);
+  const col = table.headers.indexOf(heading);
+  expect.soft(col).toBeGreaterThanOrEqual(0);
+  expect(table.rows.map(row => row[col])).toEqual([1, 1]);
+});
+
 it('attaches a late fingerprint by run ID and leaves a deleted run out of history', () => {
   localStorage.clear();
   addRun(mkRun('launch'));

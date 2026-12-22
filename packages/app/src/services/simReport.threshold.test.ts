@@ -61,6 +61,29 @@ const motor = {
 };
 
 describe('U: report notification units', () => {
+  it('Dec21:BX-18 describes a rounded tie below the default thrust-to-weight minimum', () => {
+    const result = fakeResult();
+    result.series.g = result.series.time.map(() => 10);
+    result.series.thrust[1] = 4.98 * result.series.mass[1]! * 10;
+    const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Near guidance', execMs: 0 });
+    expect(run.safeThrustToWeight).toBe(false);
+    expect(run.comments).toContain('Thrust:weight at rod exit is just below 5:1.');
+  });
+
+  it('Dec21:S7a-b6 reads the active airframe at the first CP sample', () => {
+    const result = fakeResult();
+    result.events.splice(1, 0, { type: 'STAGE_SEPARATION', time: 0 });
+    result.series.cpLocation[0] = NaN;
+    result.series.cpLocation[1] = 0.28;
+    result.series.cgLocation[1] = 0.24;
+    result.series.stability[1] = 2;
+    result.series.activeLength = result.series.time.map(() => 0.4);
+    const run = buildSimRun({ result, info: { ...info, refDiameter: 0.06, lengthAerodynamic: 0.8 },
+      motor, launch: DEFAULT_CONDITIONS, rocketName: 'Wide booster', execMs: 0 });
+    expect(run.launchStaticMarginCal).toBe(2);
+    expect(run.launchStaticMarginPct).toBeCloseTo(10);
+  });
+
   it.each([14.85, 14.9, 14.95])('R12 names rod guidance once when %s m/s rounds to the same primary feet', velocity => {
     const result = fakeResult();
     result.summary.launchRodVelocity = velocity;
@@ -189,6 +212,18 @@ describe('193(b): supersonic margin advice', () => {
   it.each([undefined, 0.75, 0.8] as const)('compares 0.75 cal with the report floor %s', floor => {
     const { note } = barrowmanRun(fastResult(), 'classic', true, floor);
     expect(note?.level).toBe(floor === 0.75 ? 'info' : 'caution');
+  });
+
+  it('Dec21:S7a-3 uses the active floor at each Mach-2 sample', () => {
+    const result = fastResult(2.2, 0.75);
+    result.series.stability[3] = 0.8;
+    const split = { type: 'STAGE_SEPARATION', time: 1.5 };
+    result.events.splice(2, 0, split);
+    expect(barrowmanRun(result, 'classic', true, 0.7).note).toMatchObject({
+      level: 'caution', text: expect.stringContaining('fell to 0.80 cal at Mach 2.20'),
+    });
+    split.time = 2.1;
+    expect(barrowmanRun(result, 'classic', true, 0.7).note?.level).toBe('info');
   });
 
   it.each(['APOGEE', 'RECOVERY_DEVICE_DEPLOYMENT', 'TUMBLE', 'SIM_ABORT'] as const)(

@@ -30,6 +30,16 @@ it('r2 explicit Batch guidance criteria override only the matching Danger', () =
   expect(gradeBatchRun({ ...run, simWarnings: [{ key: 'NO_RECOVERY_DEVICE', priority: 'HIGH', message: 'No recovery' }] }, criteria)).toContain('danger');
   expect(gradeBatchRun({ ...run, rodExitVelocity: 11 }, criteria)).toContain('danger');
 });
+
+it('Dec21:S7f-5 accepts arithmetic residue in both Batch rod-exit checks', () => {
+  const criteria: Criteria = { minRodExit: 15, minThrustToWeight: null, minApogee: null, maxApogee: null,
+    autoDelay: false, includeOOP: false, manufacturers: [], classes: [], impulse: [] };
+  const run = { rodExitVelocity: 15 - 5e-13, comments: '', simWarnings: [] } as unknown as SimRun;
+  expect.soft(gradeBatchRun(run, criteria)).toEqual([]);
+  expect.soft(gradeBatchRun({ ...run, safetyLimits: { minRodExitVelocity: 20 },
+    comments: 'Below guidance.', commentLevels: ['warning'], commentChecks: ['minRodExitVelocity'] }, criteria)).toEqual([]);
+  expect(gradeBatchRun({ ...run, rodExitVelocity: 14.99999 }, criteria)).toEqual(['rod-exit velocity']);
+});
 import {
   BATCH_ESTIMATE_ABOVE_FLIGHTS, BATCH_FLIGHT_S, BATCH_MAX_FLIGHTS, batchButtonLabel, batchCandidates,
   batchConfirmWarning, batchDurationText, batchEstimate, batchFlightCount, batchMaxCandidates,

@@ -1,4 +1,4 @@
-import { effectiveSafetyLimits, type SafetyLimits } from './safetyLimits.js';
+import { effectiveSafetyLimits, meetsRodExitMinimum, type SafetyLimits } from './safetyLimits.js';
 import { commentChecksOf, commentsOf, runStoppedEarly, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
 import { warningTier } from './simWarnings.js';
 import { classesFittingMount, filterMotors, impulseClassesForMount, manufacturersForMount, sortMotors, type MotorDbEntry } from './motorDb.js';
@@ -41,7 +41,9 @@ export function batchMinimumOverrides(criteria: Criteria, limits?: Partial<Safet
 export function gradeBatchRun(run: SimRun, criteria: Criteria): string[] {
   const failed: string[] = [];
   const overrides = batchMinimumOverrides(criteria, run.safetyLimits);
-  const rodPass = overrides.rod && run.rodExitVelocity !== null && run.rodExitVelocity >= criteria.minRodExit!;
+  const meetsRodCriterion = criteria.minRodExit === null || (run.rodExitVelocity !== null
+    && meetsRodExitMinimum(run.rodExitVelocity, criteria.minRodExit));
+  const rodPass = overrides.rod && meetsRodCriterion;
   const thrustPass = overrides.thrust && run.thrustToWeightAtRod !== null && run.thrustToWeightAtRod >= criteria.minThrustToWeight!;
   const available = withoutUnavailableSafetyComments(run);
   const checks = commentChecksOf(available);
@@ -58,8 +60,7 @@ export function gradeBatchRun(run: SimRun, criteria: Criteria): string[] {
   if (runStoppedEarly(run)) {
     failed.push('flight stopped early');
   }
-  if (criteria.minRodExit !== null
-      && (run.rodExitVelocity === null || run.rodExitVelocity < criteria.minRodExit)) {
+  if (!meetsRodCriterion) {
     failed.push('rod-exit velocity');
   }
   if (criteria.minThrustToWeight !== null

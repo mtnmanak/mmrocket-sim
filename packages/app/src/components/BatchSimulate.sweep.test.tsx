@@ -1352,7 +1352,7 @@ it('uses the explicit 15 m/s Batch minimum in the ft/s disclosure, rail cells an
 });
 
 it.each(defaultOracleUnits.flatMap(display => [undefined, 14].map(criterion => ({ display, criterion }))))(
-  'preserves the base default Batch boundary output with $display.velocity and criterion $criterion', async ({ display, criterion }) => {
+  'pins default Batch boundary output with $display.velocity and criterion $criterion', async ({ display, criterion }) => {
     // Keep asynchronous design fingerprint completion out of the safety-output fixture.
     vi.spyOn(designFingerprint, 'flightDesignFingerprint').mockResolvedValue(undefined);
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: display }));
@@ -1370,6 +1370,8 @@ it.each(defaultOracleUnits.flatMap(display => [undefined, 14].map(criterion => (
     act(() => { buttons().find(b => b.textContent === '⬇ XLSX')!.click(); });
     const files = unzipSync(new Uint8Array(await vi.mocked(downloadBlob).mock.calls[1]![0].arrayBuffer()));
     const xlsxSheet = strFromU8(files['xl/worksheets/sheet1.xml']!);
+    expect(csv).toContain("the app's default opening-speed limits"); // Dec21:BX-27
+    expect(xlsxSheet).toContain('Thrust:weight at rod exit is just below 5:1.'); // Dec21:BX-18
     const outputs = { headers: JSON.stringify(headers), cells: JSON.stringify(cells), csv, xlsxSheet };
     const digests = Object.fromEntries(Object.entries(outputs).map(([key, output]) =>
       [key, createHash('sha256').update(output).digest('hex')]));
@@ -1381,26 +1383,26 @@ const BASE_BATCH_BOUNDARY_DIGESTS: Record<string, Record<string, string>> = {
   'm/s default': {
     headers: '65d84861b97e3117d790fc46411f5500123a936c630186364d46533b62ed62f9',
     cells: '9d7e0b4340705e447b9ad4a9ad6f4b10ddf2f34b38a3c569fdc541d52137402d',
-    csv: '9f7e8cced8ff3f44bd845769af6153508ee59cea5bb1b908957501d9de2e52db',
-    xlsxSheet: '77f2da0c046960f827744af4dd3ed5d2ceb23106d4b86bb24a04d222537e2534',
+    csv: 'fc7d6cb6dbe34b5c505b6f59b7cc4020bbc91343ea52a6706c4b277a9de92690',
+    xlsxSheet: '86c1847bc50b2fe19c7e6a2cc5e32e8f66002551a1e021a50877d38997bcdc2c',
   },
   'm/s 14': {
     headers: '252c780e00b547ca7c19625fc08dbeb1ad6be832547fe25b35ffda4e46055e98',
     cells: '02cff32138c0df58688b2e27cff6c46980784b68da742100d6a26b5bffd1d797',
-    csv: 'f5670150c4cc43d00a104bffb2bdf9314d4c25a83718718d891a030cf5a439bc',
-    xlsxSheet: 'e6874553fa190a7c50ccb55aa1be5a4f8fdc71bf26aa90398c6cd802e5613ad8',
+    csv: '2dffd693ee4afb898cd5d0b7613779fbf5c66337002a924208d60122405162da',
+    xlsxSheet: 'fed77a54a089e6d7eebdeb34811021a30330c3c26b7c8771d1828512ceb3fbf6',
   },
   'ft/s default': {
     headers: '161f25058295a16a663abb7cc2d0ee2ea46f24a74a7723f9de2ab75bb3184072',
     cells: '28a7541b87d59e80593dcb60a5e76a453b44b8017a3eea75bcf192906e97ac35',
-    csv: '004a30bc6d5700f92d6ca667c02c339adbe4d3541869c3526f331f4d5bc3815e',
-    xlsxSheet: '779079fee24cafedcf4a35a87ad8f23d8ba9aa3d3afb7df65fe418a06ff7ffde',
+    csv: 'e7bab29963116a1e8301308f24d65aa5edddc6ca71a8566ee69ae5851baa017d',
+    xlsxSheet: '62bd45c2e596bfd9f013428e1a4f44492f61f3232e75904a2fd32bf2b4fe0407',
   },
   'ft/s 14': {
     headers: 'c003b66bf7efb2972833b54f6593d4e9af09d4804bc67f0b30ac695af3096a44',
     cells: 'e446be6e9b6eb1c98396103f7886237a70828f0d09e4286fcabfe216a5e3bca0',
-    csv: 'd4437fa1cb20b3f619f30962b278f253cbe6b5dfdad476be6ce7fba89b973a75',
-    xlsxSheet: '338948034b0ffd46aa95349d8d3451b5204d33b26a9a585380c242b7fc901ac2',
+    csv: '484247d54aba9a0925c97b432e6c60fc20a830f6113f894f6c8a4ee2d4ef023d',
+    xlsxSheet: 'f64a037df5331c4544764d41a5d403ed55fea520db5fae0f88930fd78b328952',
   },
 };
 

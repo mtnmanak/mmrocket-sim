@@ -2137,9 +2137,10 @@ export function App() {
     // not change computed own-part mass (N028). Keep numeric evidence, not a handle.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- components deliberately: no rocket-name dependency
     [flightTree.components, auditCanReadMass]);
-  const designAudit = useMemo(() => preflightAudit(flightTree, auditMasses, built?.info.warningTexts, prefs.units),
+  const designAudit = useMemo(() => preflightAudit(flightTree, auditMasses, built?.info.warningTexts, prefs.units,
+    installedMounts(assigned, built ? refusedMountIdsOf(built.motorFailures) : undefined)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- components deliberately: no rocket-name dependency
-    [flightTree.components, auditMasses, built, prefs.units]);
+    [flightTree.components, auditMasses, built, prefs.units, assigned]);
   const stabilityRangeInput = useMemo(() => ({
     tree: { components: tree.components, ignitionDefaults: (tree as FlightTree).ignitionDefaults },
     configs: withActiveConfigTreeSynced(liveConfigs, activeConfigId, tree),
@@ -6784,7 +6785,7 @@ export function App() {
                   flightName={formatFlightChartLabel(lastRun)}
                   designName={tree.name}
                   /* Decision 17: a canted design's roll-rate charts say the roll rate is a rough estimate. */
-                  cantedFins={hasRollForcing(tree)}
+                  cantedFins={lastRun.cantedFins ?? hasRollForcing(tree)}
                   /* The two downloads re-fly the design AS IT STANDS, so they
                      refuse where the 📈 Charts button already does. The
                      aerodynamics model is excluded on purpose —

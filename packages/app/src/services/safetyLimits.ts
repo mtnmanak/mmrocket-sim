@@ -1,5 +1,10 @@
 import { PREFERRED_OPENING_SPEED_MS, MAX_CAUTION_OPENING_SPEED_MS } from './recoveryLimits.js';
-import { fmtFieldValue, noticeQuantity, siToUi, uiToSi, type UnitSelection } from '../prefs/units.js';
+import { fmtFieldValue, noticeEqual, noticeQuantity, siToUi, uiToSi, type UnitSelection } from '../prefs/units.js';
+
+/** Dec21:S7f-5: both flight reports and Batch accept arithmetic residue. */
+export function meetsRodExitMinimum(speed: number, minimum: number): boolean {
+  return speed >= minimum || noticeEqual(speed, minimum);
+}
 
 export interface SafetyLimits {
   minRodExitVelocity: number;
