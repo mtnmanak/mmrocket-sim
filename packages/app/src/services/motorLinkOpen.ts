@@ -4,7 +4,7 @@ import { launchMountOf, nameOr, stageIndexOf, stages } from '../tree/treeModel.j
 import { motorLabel, type MotorDbEntry } from './motorDb.js';
 import type { DelayHint, MotorLinkParams } from './motorLink.js';
 import { noteField } from './noteField.js';
-import { delayOptions, delayPolicy, isSoldDelay, policyDelayOptions, revisedFixedDefault } from './motorDelayPolicy.js';
+import { canDrillToDelay, delayOptions, delayPolicy, isSoldDelay, policyDelayOptions, revisedFixedDefault } from './motorDelayPolicy.js';
 import { defaultDelay, type TcMotor } from './thrustcurve.js';
 import type { UnitSelection } from '../prefs/units.js';
 import { fmtStepS } from './orkFile.js';
@@ -19,7 +19,9 @@ export function chooseLinkDelay(motor: TcMotor, hint: DelayHint | null): number 
   const wanted = hint === 'plugged' ? Infinity : hint;
   // An explicit delay the catalogue lists is flown as recorded, as before the delay-policy work, even when it
   // is not one the motor is sold with (a link made earlier must fly what it flew).
-  return wanted !== null && (policyDelayOptions(motor).includes(wanted) || delayOptions(motor).includes(wanted))
+  // Dec21:S1e-g1: an adjustable motor also offers every setting it can be drilled to.
+  return wanted !== null && (policyDelayOptions(motor).includes(wanted) || delayOptions(motor).includes(wanted)
+    || canDrillToDelay(motor, wanted))
     ? wanted : defaultDelay(motor) ?? 0;
 }
 
@@ -49,8 +51,8 @@ export function planMotorLink(input: {
   if (!motor) notes.push({ tier: 'information', text: copy.unknown(params.motorId, input.catalogueDate, mountId !== null) });
   if (mountId === null || !motor) return { kind: 'no-flight', notes };
   const delay = chooseLinkDelay(motor, params.delayHint);
-  const autoDelay = policyDelayOptions(motor).length === 0;
   const requested = params.delayHint === 'plugged' ? Infinity : params.delayHint;
+  const autoDelay = policyDelayOptions(motor).length === 0 && (requested === null || !canDrillToDelay(motor, requested));
   if (requested !== null && (requested !== delay || autoDelay)) {
     const setting = (seconds: number) => seconds === Infinity ? 'plugged' : `${fmtStepS(seconds)} s`;
     const consequence = delay === Infinity

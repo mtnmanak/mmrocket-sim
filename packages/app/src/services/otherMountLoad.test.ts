@@ -5,7 +5,9 @@ import { labelMotor } from './motorLabels.testSupport.js';
 import { mountMotorFromDb } from './motorMatch.js';
 import { otherMountMotor, otherMountPlan, otherMountShape, otherMountStageChanges, otherMountStagesHold,
   restoreOtherMounts, restoreOtherMountStages } from './otherMountLoad.js';
-import { fitsMount } from './motorDb.js';
+import { fitsMount, MOTOR_DB } from './motorDb.js';
+import { delayConstraint, delayOptions } from './motorDelayPolicy.js';
+import { defaultDelay } from './thrustcurve.js';
 
 const motor = { ...testMotor(false, 5), meta: { ...testMotor(false, 5).meta, availableDelays: [2, 5, 7] },
   spec: { ...testMotor(false, 5).spec, diameter: 0.075, length: 0.405 } };
@@ -142,6 +144,17 @@ it('round 3 retains offered target fixed delays and otherwise uses the single-pi
         length: 0.4, delay: 7 })).toMatchObject({ spec: { ejectionDelay: delay }, meta: { autoDelay: auto } });
     }
   }
+});
+
+it('Dec21:S1e-g1 keeps a target delay the adjustable motor can be drilled to, and no other', () => {
+  const row = MOTOR_DB.find(m => { const c = delayConstraint(m); return c?.kind === 'adjustable' && !c.settings && c.shippedDelay >= 9
+    && !delayOptions(m).includes(7) && !delayOptions(m).includes(0) && (c.minimumDelay ?? 0) <= 7; })!;
+  const constraint = delayConstraint(row), longest = constraint?.kind === 'adjustable' ? constraint.shippedDelay : NaN;
+  const pick = mountMotorFromDb(row, { ...motor.spec, ejectionDelay: longest }, longest);
+  const peer = (ejectionDelay: number) => otherMountMotor(pick, { ...motor, spec: { ...motor.spec, ejectionDelay } }).spec.ejectionDelay;
+  expect(peer(7)).toBe(7);
+  expect(peer(longest + 1)).toBe(defaultDelay(row));
+  expect(peer(0)).toBe(defaultDelay(row));
 });
 
 it('round 3 ignores provisional delay differences when the target stays Auto', () => {

@@ -11,7 +11,7 @@ import { withFlownNozzles } from './flownNozzles.js';
 import { designFingerprint, type DesignSnapshot } from './dirtyState.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS } from '../prefs/units.js';
 import { getCatalogue, MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './motorDb.js';
-import { delayPolicy } from './motorDelayPolicy.js';
+import { delayConstraint, delayOptions, delayPolicy } from './motorDelayPolicy.js';
 import { matchImportedMotor, mountMotorFromDb, withMountCount, type fetchSpecByDigest } from './motorMatch.js';
 import { toOrkMotor } from './orkExportMotors.js';
 import { exportOrk, importOrk } from './orkFile.js';
@@ -340,6 +340,43 @@ describe('ask at open choices', () => {
     expect(mounted.spec.ejectionDelay).toBe(expectDelay);
     expect(mounted.meta.autoDelay === true).toBe(expectAuto);
     if (designation === 'HP-I65W') expect(mounted.label).toBe('I65W-PS');
+  });
+  it.each(['kept', 'above the shipped delay', 'zero'] as const)(
+    'Dec21:S1e-g1 answers with an adjustable motor: the file delay is %s', async which => {
+      const { state, groups } = await fixture();
+      const shipped = MOTOR_DB.find(m => { const c = delayConstraint(m);
+        return c?.kind === 'adjustable' && !c.settings && c.minimumDelay === undefined && c.shippedDelay >= 9
+          && !delayOptions(m).includes(0) && [3, 5, 7].some(d => !delayOptions(m).includes(d)); })!;
+      const inRange = [3, 5, 7].find(d => !delayOptions(shipped).includes(d))!;
+      const constraint = delayConstraint(shipped);
+      const limit = constraint?.kind === 'adjustable' ? constraint.shippedDelay : NaN;
+      const delay = which === 'kept' ? inRange : which === 'zero' ? 0 : limit + 1;
+      const old = { ...state.mountMotors.m!, spec: { ...state.mountMotors.m!.spec, ejectionDelay: delay } };
+      const source = { ...ref, delay };
+      const group = { ...offerCatalogueRow(groups[0]!, shipped), locations: [{ configId: null, mountId: 'm', ref: source }] };
+      const next = await applyOpenMotorChoices({ ...state, mountMotors: { m: old } }, null,
+        [group], { [group.key]: { kind: 'catalogue', motor: shipped } }, fetchSpec);
+      expect(next.mountMotors.m!.spec.ejectionDelay).toBe(which === 'kept' ? inRange : thrustcurve.defaultDelay(shipped));
+      expect(next.mountMotors.m!.meta.autoDelay).toBeUndefined();
+    });
+  it('Dec21:S1e-g1 follows the refreshed default of an Auto mount instead of the default it read first', async () => {
+    const shipped = MOTOR_DB.find(m => { const c = delayConstraint(m); return c?.kind === 'adjustable' && !c.settings
+      && c.shippedDelay >= 9 && thrustcurve.defaultDelay(m) === c.shippedDelay && /-\d+A$/.test(m.designation); })!;
+    const first = thrustcurve.defaultDelay(shipped)!;
+    const refreshed = { ...shipped, designation: shipped.designation.replace(/-\d+A$/, `-${first + 1}A`), delays: `${first + 1}` };
+    const { state, groups } = await fixture();
+    const old = { ...state.mountMotors.m!, meta: { ...state.mountMotors.m!.meta, autoDelay: true },
+      spec: { ...state.mountMotors.m!.spec, ejectionDelay: first } };
+    const source = { ...ref, delay: 5 };
+    const group = { ...offerCatalogueRow(groups[0]!, shipped), locations: [{ configId: null, mountId: 'm', ref: source }] };
+    const refreshing: typeof fetchSpecByDigest = async (row, delay) => {
+      setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length, added: [],
+        changed: [{ motorId: shipped.motorId, before: shipped, after: refreshed, fields: ['designation', 'delays'] }], removed: [], rejected: [] });
+      return fetchSpec(row, delay);
+    };
+    const next = await applyOpenMotorChoices({ ...state, mountMotors: { m: old } }, null,
+      [group], { [group.key]: { kind: 'catalogue', motor: shipped } }, refreshing);
+    expect(next.mountMotors.m!.spec.ejectionDelay).toBe(first + 1);
   });
   it.each([['', '0,3,5', false, 5], ['0,3,5', '', true, 0]] as const)(
     'J4 r2 S7a-g6 recomputes every-delay Auto after refreshing %s to %s', async (before, after, auto, delay) => {
