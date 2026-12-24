@@ -1255,7 +1255,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // U2c adds the bounded roughness field's shown range and its requested/flown notice.
     // App.surfaceFinish.test covers the absolute cap, the lug bore cap and zero.
     // Dec21:S3a-b3 tells a stage that keeps only a CG from one that keeps its weight (PropertyPanel.statedWeight).
-    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 16,
+    // Dec21:M5G retires the paired figure banner, counts enclosing drag copies
+    // and tests the transition cap's clamped opening. PropertyPanel tests cover
+    // one/two copies and walls below/above the radius. These are display gates.
+    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 14,
     // W4I S3b-g5 converts a spinner step to the preferred motor dimension.
     // ScaleDialog.test covers clicking and ArrowUp. Fit limits are unchanged.
     'components/ScaleDialog.tsx': reviewedCensus.app['components/ScaleDialog.tsx'] + 1,
@@ -1290,6 +1293,14 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // "under the same name". The EX, fin-template and flight-export regressions
     // cover those paths without changing any measured safety threshold.
     'services/finTemplate.ts': reviewedCensus.app['services/finTemplate.ts'] + 1,
+    // Dec21:S4b-9, Dec21:S4b-b10 and Dec21:S4a-b6 label the existing cut span.
+    // Dec21:S7d-b2 checks whether rounded SVG endpoints collapse an arc.
+    // The fin, wrap and paper tests cover output precision only.
+    'services/finTabCutNote.ts': 2,
+    'services/paperTemplates.ts': 18,
+    // Dec21:S4a-b6 r3 summarizes distinct clip notes when they exceed three groups.
+    // The 25-set wrap test covers this page-layout rule. Flight comparisons are unchanged.
+    'services/tubeWrapGuide.ts': reviewedCensus.app['services/tubeWrapGuide.ts'] + 1,
     'services/flightDataCsv.ts': reviewedCensus.app['services/flightDataCsv.ts'] + 1,
     // STAB1 round 2 documents the saved stability verdict and legacy flag.
     // flightDataBundle.test covers the manifest and run.json fields.
@@ -1402,7 +1413,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // These check file syntax and recorded evidence. No flight threshold or tolerance changes.
     // Dec21:BX-22 bounds the guide attribute before decoding it. session.test
     // covers rejected record counts and the recovery and share-link round trips.
-    'services/orkFile.ts': 565,
+    // Dec21:S3a-b1 consolidates the XML mark for single-figure provenance.
+    // PropertyPanel.statedWeight covers reopening and loading the named motor.
+    'services/orkFile.ts': 562,
     // Comment, CDATA and tag bounds are XML syntax. orkFile.laneM3A
     // covers the shared scanner, archive budgets and negative flight delays.
     'services/orkLargeFile.ts': 14,

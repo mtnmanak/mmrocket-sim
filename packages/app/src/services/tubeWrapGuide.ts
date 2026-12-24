@@ -5,7 +5,8 @@ import { finRootChord, finTabSpan } from '../tree/finTab.js';
 import { kernelNum, KERNEL_DEFAULT_FIN_POINTS } from '../tree/kernelDefaults.js';
 import { num } from '../tree/nodeNum.js';
 import { absoluteStations, axialLength, axialStart } from '../tree/position.js';
-import { fmtSi, fmtSig, siToUi, type UnitSelection } from '../prefs/units.js';
+import { fmtSi, fmtSig, INITIAL_UNITS, siToUi, type UnitSelection } from '../prefs/units.js';
+import { finTabCutNote } from './finTabCutNote.js';
 import type { FinTemplateBackground } from './finTemplate.js';
 import { escapeXml } from './xmlUtil.js';
 import { tubeHoleMarks, TUBE_HOLE_ADVICE, type TubeHoleMark } from '../tree/tubeHoles.js';
@@ -31,10 +32,12 @@ export interface TubeWrapGeometry {
   lines: TubeWrapLine[];
   holes: (TubeHoleMark & { x: number; label: string })[];
   notes: string[];
+  /** Those of the notes that only explain a shortened fin tab: left off the sheets when they have no room. */
+  cutNotes: string[];
 }
 
 /** C-A8/R09: fabrication only, in the selected straight tube's own angular frame. */
-export function tubeWrapGeometry(tree: RocketTree, tube: ComponentNode): TubeWrapGeometry {
+export function tubeWrapGeometry(tree: RocketTree, tube: ComponentNode, lengthUnit = INITIAL_UNITS.length): TubeWrapGeometry {
   if (tube.type !== 'bodytube') throw new Error('Select a straight round body tube.');
   const radius = kernelNum(tube, 'outerRadius');
   const length = axialLength(tube);
@@ -47,6 +50,7 @@ export function tubeWrapGeometry(tree: RocketTree, tube: ComponentNode): TubeWra
   if (tubeStart === undefined) throw new Error('This tube is not in the design.');
   const lines: TubeWrapLine[] = [];
   const notes: string[] = [];
+  const cuts = new Map<string, { name: string; count: number }>();
   const holes: TubeWrapGeometry['holes'] = [];
   for (let child of tube.children ?? []) {
     if ((child.type as string) === 'tubehole') {
@@ -70,6 +74,13 @@ export function tubeWrapGeometry(tree: RocketTree, tube: ComponentNode): TubeWra
     if (tab && !(thickness > 0)) notes.push(`${noteField(nameOr(child, 'Fin set'))} has no positive thickness: slot outlines are omitted.`);
     const slot = tab && thickness > 0
       ? { start: start + tab.x0, end: start + tab.x1, width: thickness } : null;
+    const cutNote = isFin && !cant && tube['filled'] !== true && thickness > 0
+      ? finTabCutNote(child, tab, lengthUnit) : undefined;
+    if (cutNote) {
+      const group = cuts.get(cutNote);
+      if (group) group.count++;
+      else cuts.set(cutNote, { name: nameOr(child, 'Fin set'), count: 1 });
+    }
     const count = isFin ? finCountOf(child) : lineInstanceCount(child);
     for (let i = 0; i < count; i++) {
       const rawAngle = isFin ? num(child, 'rotation', 0) + 2 * Math.PI * i / count
@@ -85,6 +96,12 @@ export function tubeWrapGeometry(tree: RocketTree, tube: ComponentNode): TubeWra
       });
     }
   }
+  // Every sheet repeats the notes, so many different cuts share one.
+  const sets = [...cuts.values()].reduce((sum, group) => sum + group.count, 0);
+  const cutNotes = cuts.size > 3
+    ? [`The tabs of ${sets} fin sets are drawn shorter than entered, or not at all. Each fin template gives the lengths.`]
+    : [...cuts].map(([note, { name, count }]) => `${note} (${count === 1 ? noteField(name) : `${count} fin sets`})`);
+  notes.push(...cutNotes);
   if (lines.some(l => l.root.start < -1e-9 || l.root.end > length + 1e-9)) {
     notes.push('Some parts extend past this tube. The wrap stops at the tube ends; check the fitted parts before cutting.');
   }
@@ -92,7 +109,7 @@ export function tubeWrapGeometry(tree: RocketTree, tube: ComponentNode): TubeWra
   if (holes.some(hole => hole.station - hole.diameter / 2 < 0 || hole.station + hole.diameter / 2 > length)) {
     notes.push('Some hole marks extend past this tube. Check their position and diameter before drilling.');
   }
-  return { name: nameOr(tube, 'Body tube'), diameter: radius * 2, circumference, length, lines, holes, notes: [...new Set(notes)] };
+  return { name: nameOr(tube, 'Body tube'), diameter: radius * 2, circumference, length, lines, holes, notes: [...new Set(notes)], cutNotes };
 }
 
 export interface TubeWrapPage {
@@ -104,12 +121,9 @@ export interface TubeWrapPage {
   svg: string;
 }
 
-/** 210 x 279 mm fits A4 and US Letter; every sheet repeats the ruler and instructions. */
-export function tubeWrapPages(
-  guide: TubeWrapGeometry, rocketName: string, units: Pick<UnitSelection, 'length' | 'angle'>,
-  background: FinTemplateBackground = 'white',
-): TubeWrapPage[] {
-  const printedNotes = guide.notes.flatMap(note => {
+/** The grid of sheets that these notes leave room for. */
+function wrapSheets(guide: TubeWrapGeometry, notes: readonly string[]) {
+  const printedNotes = notes.flatMap(note => {
     const result: string[] = [];
     let line = note === TUBE_HOLE_ADVICE ? '' : 'Caution:';
     for (const word of note.split(/\s+/)) {
@@ -127,6 +141,22 @@ export function tubeWrapPages(
   if (!Number.isFinite(columns * rows) || columns * rows > 100) {
     throw new Error('This wrap needs more than 100 pages. Check the tube dimensions before exporting.');
   }
+  return { printedNotes, width, height, overlap, left, top, circumference, length, columns, rows };
+}
+
+/** 210 x 279 mm fits A4 and US Letter; every sheet repeats the ruler and instructions. */
+export function tubeWrapPages(
+  guide: TubeWrapGeometry, rocketName: string, units: Pick<UnitSelection, 'length' | 'angle'>,
+  background: FinTemplateBackground = 'white',
+): TubeWrapPage[] {
+  let sheets: ReturnType<typeof wrapSheets>;
+  try { sheets = wrapSheets(guide, guide.notes); }
+  catch (error) {
+    // A wrap that prints without the note about a shortened tab prints; the note stays beside the preview.
+    if (!guide.cutNotes.length) throw error;
+    sheets = wrapSheets(guide, guide.notes.filter(note => !guide.cutNotes.includes(note)));
+  }
+  const { printedNotes, width, height, overlap, left, top, circumference, length, columns, rows } = sheets;
   const dim = (m: number) => `${fmtSig(siToUi('length', units.length, m), 3, 3)} ${units.length}`;
   const inches = units.length === 'in' || units.length === 'ft';
   const ruler = inches ? 50.8 : 50;

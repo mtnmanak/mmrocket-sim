@@ -36,6 +36,14 @@ const input = { tree, info, units: IMPERIAL_UNITS, radiusMode: 'diameter' as con
   stabilityUnit: 'both' as const, withMotors: true, appVersion: 'test', run, changedSince: ['the design'], };
 function doc(html: string) { return new DOMParser().parseFromString(html, 'text/html').body; }
 
+it('Dec21:S7c-b2 identifies the additive override on the printed stage row', () => {
+  const stage = { ...tree.components[0]!, name: 'Sustainer', overrideMass: 0.2 };
+  const body = doc(designPrintHtml({ ...input, tree: { ...tree, components: [stage] }, run: null }));
+  const rows = [...body.querySelectorAll('tbody tr')];
+  expect(rows.filter(row => row.textContent?.includes('Stage override adds to its contents'))).toEqual([rows[0]]);
+  expect(rows[0]?.textContent).toContain('Sustainer');
+});
+
 it.each(['', '   '])('Dec21:BX-14 names a blank design Rocket in print (%j)', name => {
   const html = designPrintHtml({ ...input, tree: { ...tree, name } });
   expect(doc(html).querySelector('h1')?.textContent).toBe('Rocket');

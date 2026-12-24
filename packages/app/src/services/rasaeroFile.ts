@@ -2908,9 +2908,9 @@ export function cdx1EngineSlots({ tree, motors, engineExport, stageActiveness, n
           if (switchedOff) {
             excludedMotors.push(candidate);
           } else if (candidate.cdx1Omission) {
-            const provenance = st[OVERRIDE_INCLUDES_MOTOR];
-            const retained = typeof provenance === 'string' && nnum(st, 'overrideMass', 0) > 0
-              && namesSameMotor(provenance, candidate.designation);
+            const provenance = includedMotorFigures(st);
+            const retained = provenance && (provenance.massKg ?? 0) > 0
+              && namesSameMotor(provenance.motor, candidate.designation);
             const weight = Number(stackWt?.(stIdx)) > 0
               ? (retained ? 'The launch weight still includes this motor through the imported stage override.'
                 : 'The launch weight excludes this motor.')

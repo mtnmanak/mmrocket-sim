@@ -370,13 +370,29 @@ export interface StatedStageFigures {
 }
 
 /** Remember the imported launch figures while their motor is still unresolved. */
-export function includedMotorFigures(stage: ComponentNode): StatedStageFigures | undefined {
+export function includedMotorFigures(stage: ComponentNode, only?: 'mass' | 'cg'): StatedStageFigures | undefined {
   const motor = stage[OVERRIDE_INCLUDES_MOTOR];
   if (typeof motor !== 'string' || !motor) return undefined;
-  const massKg = numOpt(stage, 'overrideMass');
-  const cgM = numOpt(stage, 'overrideCGX');
+  const record = statedFiguresOf(stage);
+  if (record?.includesMotor && record.motor === motor) return record;
+  const massKg = only === 'cg' ? undefined : numOpt(stage, 'overrideMass');
+  const cgM = only === 'mass' ? undefined : numOpt(stage, 'overrideCGX');
+  if (massKg === undefined && cgM === undefined) return undefined;
   return { motor, includesMotor: true, ...(massKg !== undefined ? { launchKg: massKg, massKg } : {}),
     ...(cgM !== undefined ? { launchCgM: cgM, cgM } : {}) };
+}
+
+/** Dec21:S3a-b1: retyping an override retires only that figure's launch provenance. */
+export function retireIncludedMotorFigure(stage: ComponentNode, figure: 'mass' | 'cg'): Partial<ComponentNode> {
+  const figures = includedMotorFigures(stage);
+  if (!figures) return {};
+  if (figure === 'mass' && figures.cgM !== undefined) {
+    return { [STATED_STAGE_FIGURES]: { motor: figures.motor, includesMotor: true, cgM: figures.cgM, launchCgM: figures.launchCgM } };
+  }
+  if (figure === 'cg' && figures.massKg !== undefined) {
+    return { [STATED_STAGE_FIGURES]: { motor: figures.motor, includesMotor: true, massKg: figures.massKg, launchKg: figures.launchKg } };
+  }
+  return { [OVERRIDE_INCLUDES_MOTOR]: undefined, [STATED_STAGE_FIGURES]: undefined };
 }
 
 /** A stage's stated figures, or null when it carries none (or a malformed record). */
@@ -404,9 +420,8 @@ export function statedFiguresOf(stage: ComponentNode): StatedStageFigures | null
 const nearly = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 
 /**
- * Do a stage's overrides still hold what its stated figures produced? False
- * once either has been typed, cleared or scaled since: the overrides are the
- * user's then, and the record describes nothing on screen.
+ * Do the tracked overrides still hold what the stated figures produced?
+ * A record may track only one figure after an edit, including after back-out.
  */
 export function statedFiguresHold(
   rec: StatedStageFigures, overrideMass: number | undefined, overrideCGX: number | undefined,
@@ -416,7 +431,10 @@ export function statedFiguresHold(
     (want === undefined ? cur === undefined : cur !== undefined && nearly(want, cur));
   // Unresolved launch figures still need their motor removed with unticked boxes.
   // Dry figures stop tracking the file when their replacement boxes are unticked.
-  return holds(rec.massKg, overrideMass) && holds(rec.cgM, overrideCGX)
+  // A dry record with a launch input but no output still tracks a rejected
+  // figure. Retry it only while the user has left that override blank.
+  return (rec.launchKg === undefined || holds(rec.massKg, overrideMass))
+    && (rec.launchCgM === undefined || holds(rec.cgM, overrideCGX))
     && (rec.includesMotor || ((rec.massKg === undefined || subMass === true) && (rec.cgM === undefined || subCg === true)));
 }
 
@@ -528,17 +546,21 @@ export function restateBackedOutMotor(
   }
   next[STATED_STAGE_FIGURES] = after;
   const loaded = `${who} loaded now weighs ${text.mass(motor.launchMassKg)} and is ${text.length(motor.lengthM)} long`;
+  const typedCg = rec.launchCgM === undefined && numOpt(stage, 'overrideCGX') !== undefined;
   return {
     tree: replaceStage(tree, index, next),
     severity,
     note: !parts.length && !cleared.length ? null
-      : `“${noteField(name)}”: its overrides come from the RASAero file’s stated launch weight and CG with ${who} backed out. `
+      : `“${noteField(name)}”: ${typedCg ? 'its mass override comes from the RASAero file’s stated launch weight'
+        : 'its overrides come from the RASAero file’s stated launch weight and CG'} with ${who} backed out. `
       + `The ${loaded}, so it has been backed out again, as opening the file again would do`
       + `${parts.length > 0 ? ` — ${parts.join(', and ')}` : ''}.`
       + (cleared.length > 0
         ? ` Backing it out no longer leaves a ${cleared.join(' or ')} inside the stage, so the stage’s `
-          + `${cleared.join(' and ')} override${cleared.length > 1 ? 's have' : ' has'} been cleared and it is back on its `
-          + 'computed geometry. Check the figures in the file, or type your own under Overrides.'
+          + `${cleared.join(' and ')} override${cleared.length > 1 ? 's have' : ' has'} been cleared and the stage is back on its `
+          + (typedCg
+            ? 'computed mass. The CG you entered is still in use.' : 'computed geometry.')
+          + ' Check the figures in the file, or type your own under Overrides.'
         : ''),
   };
 }
@@ -576,8 +598,6 @@ export function reconcileIncludedMotor(
     [OVERRIDE_INCLUDES_MOTOR]: _mark, ...unmarked
   } = stage as ComponentNode & Record<string, unknown>;
   const cleared = unmarked as ComponentNode;
-  const stated = numOpt(cleared, 'overrideMass');
-  if (stated === undefined) delete cleared['overrideMass'];
   const recorded = statedFiguresOf(stage);
   if (recorded?.includesMotor && recorded.motor === named && !statedFiguresHold(recorded, numOpt(stage, 'overrideMass'), numOpt(stage, 'overrideCGX'),
     stage['overrideSubcomponentsMass'], stage['overrideSubcomponentsCG'])) {
@@ -585,6 +605,23 @@ export function reconcileIncludedMotor(
     return { tree: replaceStage(tree, index, cleared), note: null, severity: 'info' };
   }
   delete cleared[STATED_STAGE_FIGURES];
+  const included = includedMotorFigures(stage);
+  const authored: Partial<ComponentNode> = {};
+  if (included?.massKg === undefined && numOpt(stage, 'overrideMass') !== undefined) {
+    authored['overrideMass'] = stage['overrideMass'];
+    authored['overrideSubcomponentsMass'] = stage['overrideSubcomponentsMass'];
+    delete cleared['overrideMass'];
+    delete cleared['overrideSubcomponentsMass'];
+  }
+  if (included?.cgM === undefined && numOpt(stage, 'overrideCGX') !== undefined) {
+    authored['overrideCGX'] = stage['overrideCGX'];
+    authored['overrideSubcomponentsCG'] = stage['overrideSubcomponentsCG'];
+    delete cleared['overrideCGX'];
+    delete cleared['overrideSubcomponentsCG'];
+  }
+  const replace = (next: ComponentNode) => replaceStage(tree, index, { ...next, ...authored });
+  const stated = numOpt(cleared, 'overrideMass');
+  if (stated === undefined) delete cleared['overrideMass'];
   const name = nameOr(stage, 'Stage');
   const who = `“${noteField(named)}”`;
   const hasMass = stated !== undefined && stated > 0;
@@ -601,7 +638,7 @@ export function reconcileIncludedMotor(
     if (!hasMass && !hasCg) {
       // Nothing left to clear — both were cleared by hand already. Drop the
       // stale mark quietly, exactly as the matching path does below.
-      return { tree: replaceStage(tree, index, cleared), note: null, severity: 'info' };
+      return { tree: replace(cleared), note: null, severity: 'info' };
     }
     const bare = { ...cleared };
     delete bare['overrideMass'];
@@ -620,7 +657,7 @@ export function reconcileIncludedMotor(
     const remedy = hasMass && hasCg ? 'the measured dry weight and center of gravity'
       : hasMass ? 'the measured dry weight' : 'the measured dry center of gravity';
     return {
-      tree: replaceStage(tree, index, bare),
+      tree: replace(bare),
       severity: 'warn',
       // "MATCHED NO MOTOR ... WHEN THE FILE WAS IMPORTED", not "is not in the
       // motor database" (audit 2026-09-23): a mark written before the matcher
@@ -633,7 +670,8 @@ export function reconcileIncludedMotor(
       note: `“${noteField(name)}”: the RASAero file's ${figures} still include${hasMass && hasCg ? '' : 's'} ${who}. `
         + `${who} matched no motor in the motor database when the file was imported. The motor loaded now is `
         + `“${noteField(motor.designation)}”.${weight}${stability} The stage’s ${clearedOverrides} been cleared `
-        + `and it is back on its computed geometry. Enter ${remedy} under Overrides if you have it.`,
+        + (Object.keys(authored).length ? `and the figure you entered is still in use. ` : 'and it is back on its computed geometry. ')
+        + `Enter ${remedy} under Overrides if you have it.`,
     };
   }
 
@@ -645,17 +683,19 @@ export function reconcileIncludedMotor(
     // than none" ruling the branch below runs on. With no CG either there is
     // nothing to correct and nothing worth a notice — just drop the stale mark.
     if (numOpt(cleared, 'overrideCGX') === undefined) {
-      return { tree: replaceStage(tree, index, cleared), note: null, severity: 'info' };
+      return { tree: replace(cleared), note: null, severity: 'info' };
     }
     const bare = { ...cleared };
     delete bare['overrideCGX'];
     delete bare['overrideSubcomponentsCG'];
     return {
-      tree: replaceStage(tree, index, bare),
+      tree: replace(bare),
       severity: 'warn',
       note: `“${noteField(name)}”: the CG the RASAero file stated for that stage was a LAUNCH CG with ${who} `
-        + 'still inside it, and the file gave no stage weight to back that motor out of. That motor is '
-        + 'loaded now, so the CG override has been cleared and the stage is back on its computed CG '
+        + ('overrideMass' in authored
+          ? 'still inside it. The mass you entered is still in use. Without the file’s stage weight, the app cannot work out the CG with the motor removed. '
+          : 'still inside it, and the stage has no file weight to back that motor out of. ')
+        + 'That motor is loaded now, so the CG override has been cleared and the stage is back on its computed CG '
         + 'rather than one that counts the motor twice. Type your own under Overrides if you have '
         + 'measured it.',
     };
@@ -680,15 +720,16 @@ export function reconcileIncludedMotor(
     const motorText = text.mass(motor.launchMassKg);
     const sameDisplay = noticeEqual(stated, motor.launchMassKg) || text.mass(motor.launchMassKg, stated).startsWith('just ');
     return {
-      tree: replaceStage(tree, index, bare),
+      tree: replace(bare),
       severity: 'warn',
       note: `“${noteField(name)}”: the ${statedText} the RASAero file stated for that stage was a launch `
         + `weight with its motor still inside it, but ${who} `
         + (sameDisplay ? `weighs ${noticeEqual(stated, motor.launchMassKg) ? 'as much as' : 'slightly more than'} that on its own`
           : `weighs ${motorText} on its own — as much as the whole stage or more`)
         + ', so the file’s weight cannot be right for this '
-        + `motor. The stage’s ${clearedOverrides} been cleared and it is back on its computed `
-        + 'geometry. Check the weight in the file, or type your own under Overrides.',
+        + `motor. The stage’s ${clearedOverrides} been cleared `
+        + (Object.keys(authored).length ? 'and the figure you entered is still in use. ' : 'and it is back on its computed geometry. ')
+        + 'Check the weight in the file, or type your own under Overrides.',
     };
   }
 
@@ -750,13 +791,16 @@ export function reconcileIncludedMotor(
     numOpt(next, 'overrideCGX') !== undefined && next['overrideSubcomponentsCG'] !== true,
   ].filter(Boolean).length;
   return {
-    tree: replaceStage(tree, index, next),
+    tree: replace(next),
     severity,
     note: `“${noteField(name)}”: the ${text.mass(stated)} the RASAero file stated for that stage was a launch weight `
       + `with ${who} still inside it. That motor is loaded now, so its ${text.mass(motor.launchMassKg)} has `
       + `been taken back out — ${parts.join(', and ')}. Without that the motor would have been counted `
-      + `twice and the rocket would fly ${text.mass(motor.launchMassKg)} heavy. Clear the overrides under `
-      + `Overrides to go back to the computed geometry.${trailer}`
+      + `twice and the rocket would fly ${text.mass(motor.launchMassKg)} heavy. `
+      + (included?.cgM === undefined && numOpt(authored, 'overrideCGX') !== undefined
+        ? 'The CG you entered is still in use. Clear the mass override to use the computed mass.'
+        : 'Clear the overrides under Overrides to go back to the computed geometry.')
+      + trailer
       + (unticked > 0
         ? ` Your unticked Use instead of everything inside ${unticked === 1 ? 'box has' : 'boxes have'} been kept unticked.` : ''),
   };

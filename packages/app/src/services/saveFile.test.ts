@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { downloadBlob, downloadSettingHint, isSavingFile, onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote } from './saveFile.js';
+import { downloadBlob, downloadBlobWithOutcome, downloadSettingHint, isSavingFile, onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote } from './saveFile.js';
 
 /**
  * A tester on Windows 10 + Chrome: *"When I click on save ORK or others it
@@ -45,6 +45,11 @@ afterEach(() => {
 });
 
 describe('saveFile — with a Save-As dialog (Chrome, Edge)', () => {
+  it('Dec21:S4b-9 returns a cancelled export outcome without starting a download', async () => {
+    (window as PickerWin).showSaveFilePicker = vi.fn().mockRejectedValue(new DOMException('Cancelled', 'AbortError'));
+    await expect(downloadBlobWithOutcome(new Blob(['data']), 'fin.stl')).resolves.toEqual({ kind: 'cancelled' });
+    expect(clicked).toEqual([]);
+  });
   it('S1d-b8 announces a failed export write that became a browser download', async () => {
     const notice = vi.fn();
     const unsubscribe = onExportDownloadFallback(() => notice);

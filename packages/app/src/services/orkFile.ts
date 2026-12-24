@@ -1675,12 +1675,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     // session clears that CG with a note. Reader and writer now agree.
     // (readOverrides sets finite values only — `num` falls back on anything
     // else — so numOpt reads these exactly as the typeof test did.)
-    const included = text(stageEl, `:scope > ${OVERRIDE_INCLUDES_MOTOR.toLowerCase()}`);
-    if (included
-      && (numOpt(stage, 'overrideMass') !== undefined || numOpt(stage, 'overrideCGX') !== undefined)) {
-      stage[OVERRIDE_INCLUDES_MOTOR] = included;
-      stage[STATED_STAGE_FIGURES] = includedMotorFigures(stage);
-    }
+    readIncludedMotor(stageEl, stage, notes);
     // App extension: a COMPLETE snapshot per stage/configuration, so an
     // empty block clears bare overrides. Desktop keeps the bare active values.
     for (const c of configs) {
@@ -1688,11 +1683,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       if (!block) continue;
       const value: ComponentNode = { type: 'stage' };
       readOverrides(block, value, notes);
-      const mark = text(block, ':scope > overrideincludesmotor');
-      if (mark) {
-        value['overrideIncludesMotor'] = mark;
-        value[STATED_STAGE_FIGURES] = includedMotorFigures(value);
-      }
+      readIncludedMotor(block, value, notes);
       const snapshot = captureStageMass(value, notes, units);
       (c.stageMassOverrides ??= {})[stage.id!] = snapshot;
       if (c.id === chosenConfigId) {
@@ -3751,8 +3742,8 @@ export function exportOrk({
       const value = owns && c.id !== active?.id ? c.stageMassOverrides![node.id!]! : captureStageMass(node);
       emit(depth, `<stagemassconfiguration configid="${escapeXmlAttr(c.id)}">`);
       overrides(depth + 1, { type: 'stage', ...value });
-      if (value.overrideIncludesMotor) emit(depth + 1,
-        `<overrideincludesmotor>${escapeXml(value.overrideIncludesMotor)}</overrideincludesmotor>`);
+      const motorMark = includedMotorElement({ type: 'stage', ...value });
+      if (motorMark) emit(depth + 1, motorMark);
       emit(depth, '</stagemassconfiguration>');
     }
   };
@@ -4405,11 +4396,8 @@ export function exportOrk({
     // set — so every other design still round-trips byte-identically. It has to
     // survive Save: without it, a design saved before the motor was found comes
     // back looking like a dry mass, and loading that motor doubles it again.
-    if (!forFingerprint && typeof st[OVERRIDE_INCLUDES_MOTOR] === 'string' && st[OVERRIDE_INCLUDES_MOTOR] !== '') {
-      emit(4, `<${OVERRIDE_INCLUDES_MOTOR.toLowerCase()}>`
-        + `${escapeXml(st[OVERRIDE_INCLUDES_MOTOR] as string)}`
-        + `</${OVERRIDE_INCLUDES_MOTOR.toLowerCase()}>`);
-    }
+    const motorMark = !forFingerprint && includedMotorElement(st);
+    if (motorMark) emit(4, motorMark);
     if (i > 0) {
       // Separation (lower stages only) — desktop writes the DEFAULT params
       // bare, then a per-config block (AxialStageSaver).
@@ -4666,6 +4654,26 @@ export function exportOrk({
 }
 
 // ============================ helpers ============================
+
+/** Dec21:S3a-b1: legacy marks cover both present figures. Paired dry and launch values identify the launch figure. */
+function readIncludedMotor(el: XmlElement, node: ComponentNode, notes: string[]): void {
+  // The figure belongs to the tag whose text is used, which is the last valid one.
+  let only = null as string | null;
+  const mark = scalarText(el, ':scope > overrideincludesmotor', notes, null, field => { only = field.getAttribute('figure'); });
+  if (!mark) return;
+  node[OVERRIDE_INCLUDES_MOTOR] = mark;
+  const figures = includedMotorFigures(node, only === 'mass' || only === 'cg' ? only : undefined);
+  if (figures) node[STATED_STAGE_FIGURES] = figures;
+  else delete node[OVERRIDE_INCLUDES_MOTOR];
+}
+
+function includedMotorElement(node: ComponentNode): string | null {
+  const figures = includedMotorFigures(node);
+  if (!figures) return null;
+  const scope = figures.massKg === undefined && numOpt(node, 'overrideMass') !== undefined ? ' figure="cg"'
+    : figures.cgM === undefined && numOpt(node, 'overrideCGX') !== undefined ? ' figure="mass"' : '';
+  return `<overrideincludesmotor${scope}>${escapeXml(figures.motor)}</overrideincludesmotor>`;
+}
 
 /**
  * Mass / CG / Cd overrides and their "applies to all subcomponents" flags.

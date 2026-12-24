@@ -242,6 +242,8 @@ export const XML_JS_SUITES = [
   'src/services/filletExport.test.ts',
   // S3a-1 (audit 2026-10-17): an unknown cross-section opens through importOrk into the panel.
   'src/components/PropertyPanel.finPrintScope.test.tsx',
+  // Dec21:S3a-b1: motor picks after an edit, with an .ork save and reopen between them.
+  'src/components/PropertyPanel.statedWeight.test.tsx',
   // C-A3: the bundled example rockets open through importOrk.
   'src/App.examples.test.tsx',
   'src/components/ExampleDesignsDialog.test.tsx',

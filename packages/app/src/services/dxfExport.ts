@@ -11,6 +11,7 @@ import { axialLength } from '../tree/position.js';
 import { lineInstanceCount } from '../tree/counts.js';
 import { enclosingCopyCount } from '../tree/treeModel.js';
 import { finRootChord, finTabSpan } from '../tree/finTab.js';
+import { finTabCutNote } from './finTabCutNote.js';
 
 /**
  * DXF export — the 2D CNC/laser boundary. Everything offered here is a FLAT
@@ -365,7 +366,8 @@ function partProfile(node: ComponentNode, ctx: SolidContext, rocketName: string,
           ? ` | TTW tab ${dim(tabDepth)} ${U} deep x ${dim(tabX1 - tabX0)} ${U} long`
             + ` at x ${dim(tabX0)}-${dim(tabX1)} ${U}`
           : '');
-      return { label, ents: [...geom, ...labelEnts(geom, [head(label, count), dims, foot])] };
+      const cutNote = finTabCutNote(node, tabDepth > EPS ? { x0: tabX0, x1: tabX1 } : null, U);
+      return { label, ents: [...geom, ...labelEnts(geom, [head(label, count), dims, ...(cutNote ? [cutNote] : []), foot])] };
     }
 
     case 'centeringring': {
