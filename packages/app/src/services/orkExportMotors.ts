@@ -1,7 +1,7 @@
 import type { RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, MountMotor } from '../model/design.js';
 import { motorMounts, mountsTie, primaryMountOf } from '../tree/treeModel.js';
-import type { ExMotor, ExMotorIdentity } from './exMotors.js';
+import { legacyExLibraryMatch, type ExLibraryEntry } from './exMotors.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
 import { delayOptions } from './motorDelayPolicy.js';
 import { refToExportMotor } from './motorMatch.js';
@@ -28,7 +28,7 @@ import { lookupTable } from './xmlUtil.js';
  * parses the whole stored library (a tester's runs to 750 KB), and most
  * designs carry no EX motor.
  */
-export type ExLibrary = () => readonly (ExMotorIdentity & Partial<Pick<ExMotor, 'delays'>>)[];
+export type ExLibrary = () => readonly ExLibraryEntry[];
 
 /**
  * Each Auto mount's flown delay from one complete flight, by configuration
@@ -60,20 +60,22 @@ function exExportFields(mm: MountMotor, exLibrary: ExLibrary): Pick<OrkExportMot
   // wrote whichever vendor imported first into the file.
   const definition = (mm.spec as RepairedMotorSpec | undefined)?.exDefinition;
   const id = mm.meta.exMotorId || definition?.motorId;
-  const entry = id ? lib.find(m => m.motorId === id) : lib.find(m => m.designation === mm.spec?.designation);
+  const match = id && !definition ? legacyExLibraryMatch(lib, id, mm.spec, mm.meta.availableDelays) : undefined;
+  const entry = id ? (match ? match.entry : lib.find(m => m.motorId === id))
+    : lib.find(m => m.designation === mm.spec?.designation);
   const raw = (definition ?? entry)?.realManufacturer;
   const mounted = mm.meta.availableDelays;
   const storedDelays = typeof definition?.delays === 'string' ? definition.delays : undefined;
   const exDelays = mounted?.length
     ? mounted.map(d => Number.isFinite(d) ? String(d) : 'P').join(',')
     // An empty list is known to be empty: the archive must not make one up from the delay in use.
-    : storedDelays || entry?.delays || (mounted || storedDelays !== undefined ? '' : undefined);
+    : storedDelays || (match?.ambiguous ? undefined : entry?.delays) || (mounted || storedDelays !== undefined ? '' : undefined);
   // An .rse with no mfg attribute carries the 'EX' sentinel — a display
   // badge, not a manufacturer. Omit it from the file: no desktop motor is
   // literally named EX (the match would always fail), while omission lets
   // the designation-only description tier still find the motor.
   return { manufacturer: raw && raw !== 'EX' ? raw : undefined,
-    exMotorId: mm.meta.exMotorId ?? definition?.motorId ?? entry?.motorId ?? 'ex:snapshot',
+    exMotorId: definition ? (mm.meta.exMotorId ?? definition.motorId) : (entry?.motorId ?? mm.meta.exMotorId ?? 'ex:snapshot'),
     ...(exDelays !== undefined ? { exDelays } : {}) };
 }
 

@@ -4,7 +4,7 @@ import { overrideFor } from './flightState.js';
 import { ownEntry } from './ownEntry.js';
 import { savedConfigLabel } from '../model/design.js';
 import { appliedFileDelayNotes, applyRktIgnitions, unconfirmedNotes, type ImportedDesign, type ResolvedImportMotors } from './importApply.js';
-import { getCatalogue, type MotorDbEntry } from './motorDb.js';
+import { getCatalogue, getCatalogueOverlay, type MotorDbEntry } from './motorDb.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { catalogueCurveNote, fetchSpecByDigest, fileCustomDelay, fileMotorIdentity, fileUnsoldDelay, matchingExMotors, MOTOR_LENGTH_TOLERANCE_MM, mountMotorFromDb, namesOtherMaker, type MotorMatchDeps } from './motorMatch.js';
 import { exToDbEntry, exToMotorSpec, type ExMotor } from './exMotors.js';
@@ -18,8 +18,6 @@ import type { DesignSnapshot } from './dirtyState.js';
 import { motorFitWarnings, refreshFileMotorIds } from './motorFitWarnings.js';
 import { noteFlags, tierLines, type ImportNote } from './importNotes.js';
 import { resolveRktStaging } from './rocksimFile.js';
-
-const liveRow = (motor: MotorDbEntry) => getCatalogue().find(m => m.motorId === motor.motorId) ?? motor;
 
 function stillFitsQuestion(ref: OrkMotorRef, offered: MotorDbEntry, dimensions: Pick<MotorDbEntry, 'diameter' | 'length'>): boolean {
   // An original offer may already differ from the file's stated dimensions.
@@ -125,7 +123,11 @@ export async function applyOpenMotorChoices(
   motorNotes: { removed: Set<string>; added: ImportNote[] };
   stagingNotes?: { previousNotes: string[]; lines: ImportNote[] };
 }> {
-  const loadSpec = fetchSpec ?? ((motor, delay, digest) => fetchSpecByDigest(motor, delay, digest, units));
+  // Dec21:S7f-2: the same publication supplies all answered mounts and configurations.
+  const catalogue = getCatalogue();
+  const overlay = getCatalogueOverlay();
+  const liveRow = (motor: MotorDbEntry) => catalogue.find(m => m.motorId === motor.motorId) ?? motor;
+  const loadSpec = fetchSpec ?? ((motor, delay, digest) => fetchSpecByDigest(motor, delay, digest, units, overlay));
   const mountMotors = Object.assign(Object.create(null) as Record<string, MountMotor>, state.mountMotors);
   const unmatchedRefs = { ...state.unmatchedRefs };
   const savedConfigs = state.savedConfigs.map(c => ({ ...c, motors: Object.assign(Object.create(null) as Record<string, MountMotor>, c.motors) }));
@@ -167,7 +169,7 @@ export async function applyOpenMotorChoices(
       const live = liveRow(offered);
       return stillFitsQuestion(ref, offered, live) ? live : offersChanged();
     };
-    let db = choice.kind === 'ex' ? exToDbEntry(choice.motor) : catalogueRow(choice.motor);
+    const db = choice.kind === 'ex' ? exToDbEntry(choice.motor) : catalogueRow(choice.motor);
     const previousDelay = old?.meta.autoDelay ? defaultDelay(db) ?? 0 : old?.spec.ejectionDelay ?? ref.delay;
     // The chosen EX motor owns its every-delay list, just as it does on open
     // (audit 2026-10-11, S7a-2). Explicit Auto survives the choice as well.
@@ -182,24 +184,14 @@ export async function applyOpenMotorChoices(
       return choice.kind === 'ex' || customFixed || policyDelayOptions(db).includes(previousDelay)
         || (!old?.meta.autoDelay && (canDrillToDelay(db, previousDelay) || listedDmsDelayOutsideRange(db, previousDelay))) ? previousDelay : fallback;
     };
-    let delay = delayFor();
+    const delay = delayFor();
     // The file's <digest> goes along: on the motor the file named, it is the
     // curve desktop flew (thrustcurve.ts pickDigestFile); on another, it names
     // none of its files and changes nothing.
-    let spec = choice.kind === 'ex' ? exToMotorSpec(choice.motor, delay) : await loadSpec(db, delay, ref.digest);
-    if (choice.kind === 'catalogue') {
-      const now = catalogueRow(choice.motor);
-      if (JSON.stringify(now) !== JSON.stringify(db)) {
-        db = now;
-        delay = delayFor();
-        spec = await loadSpec(db, delay, ref.digest);
-      }
-    }
+    const spec = choice.kind === 'ex' ? exToMotorSpec(choice.motor, delay) : await loadSpec(db, delay, ref.digest);
     // Catalogue replacements bind retained fields to the old row. A matching
     // EX choice is the file's motor, just as for a single EX match on open.
     const sameEx = choice.kind === 'ex' && matchingExMotors(ref, [choice.motor]).length === 1;
-    // The catalogue may have refreshed while loading the curve. Delay and
-    // Auto must describe the same final row.
     const exAuto = ref.rktEveryDelay ? defaultDelay(db) === null : ref.autoDelay;
     const identity = { ...fileMotorIdentity(ref),
       orkMotorId: choice.kind === 'ex' ? sameEx ? db.motorId : '' : old?.meta.motorId ?? '' };
@@ -213,7 +205,7 @@ export async function applyOpenMotorChoices(
       { ...identity, ...(choice.kind === 'ex' ? { exMotorId: choice.motor.motorId } : {}),
         ...(exAuto || (choice.kind === 'catalogue' && (defaultDelay(db) === null
           || (!ref.rktEveryDelay && old?.meta.autoDelay && delayPolicy(db).kind === 'fixed'
-            && !fixedPluggedOnly(delayPolicy(db))))) ? { autoDelay: true } : {}) });
+            && !fixedPluggedOnly(delayPolicy(db))))) ? { autoDelay: true } : {}) }, catalogue);
     // @atestani TRF #162, Eric 2026-10-06: the weighed-set key must still flag a changed loadout.
     const next = { ...old, ...motor };
     delete next.openNote;

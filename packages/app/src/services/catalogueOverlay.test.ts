@@ -6,7 +6,7 @@ import {
 } from './motorDb.js';
 import {
   OVERLAY_KEY, RECHECK_MIN_MS, changedMotorsInDesign, checkForCatalogueUpdates as checkUpdates, describeOverlay,
-  diffCatalogue, discardCatalogueOverlay, loadStoredOverlay, restoreCatalogueOverlay, screenEntry, designChangeLine, reportedCatalogueChanges, restoreCatalogueChanges,
+  diffCatalogue, discardCatalogueOverlay, loadStoredOverlay, restoreCatalogueOverlay, restoredCatalogueConflicts, screenEntry, designChangeLine, reportedCatalogueChanges, restoreCatalogueChanges,
 } from './catalogueOverlay.js';
 import { mountMotorFromDb } from './motorMatch.js';
 import type { MotorSpec } from '@online-openrocket/engine';
@@ -20,6 +20,24 @@ import { CATALOGUE_BASE, CURATED_CHECK_SINCE } from './catalogueClient.js';
 import { catalogueFetch, daysAfter, manifestOf, publication, type Publication } from './catalogueFixture.testSupport.js';
 
 const checkForCatalogueUpdates = checkUpdates;
+
+it('Dec21:S7c-4 names a damaged saved ID and clears the notice after checking the same publication', async () => {
+  const motor = row();
+  const pub = await publication(daysAfter(MOTOR_DB_DATE, 2), [motor]);
+  const fetchImpl = vi.fn(catalogueFetch(manifestOf(pub), [pub]));
+  const check = () => checkForCatalogueUpdates({ force: true, fetchImpl });
+  const { overlay } = await check();
+  localStorage.setItem(OVERLAY_KEY, JSON.stringify({ ...overlay, added: [motor, motor],
+    rejected: [{ entry: { motorId: 7 }, reason: 'conflicting or unknown motor ID in the saved catalogue update' }] }));
+  const restored = restoreCatalogueOverlay()!;
+  expect(restored.added).toEqual([motor]);
+  expect(restoredCatalogueConflicts(restored)).toMatch(/2 conflicting.*unknown.*live-1/);
+  fetchImpl.mockClear();
+  const checked = await check();
+  expect(fetchImpl.mock.calls.some(c => String(c[0]).endsWith(pub.entry.motors.path))).toBe(true);
+  expect(checked.overlay.added).toEqual([motor]);
+  expect(restoredCatalogueConflicts(loadStoredOverlay())).toBeNull();
+});
 
 /**
  * The in-app "check for newer motors" path, which reads the curated
@@ -1436,4 +1454,14 @@ describe('one check at a time', () => {
     expect(seen[0]?.aborted).toBe(true);
     expect((await first)?.name).toBe('AbortError');
   });
+});
+it('Dec21:S7c-4 keeps the first valid saved addition and reports later conflicts', () => {
+  const first = row({ motorId: 'restored-twin' });
+  localStorage.setItem(OVERLAY_KEY, JSON.stringify({ baseGenerated: MOTOR_DB_DATE, fetchedAt: MOTOR_DB_DATE,
+    liveCount: MOTOR_DB.length + 1, added: [first, { ...first, length: first.length + 5 }], changed: [],
+    removed: [first.motorId, first.motorId, 'unknown-removed'], rejected: [] }));
+  const restored = restoreCatalogueOverlay()!;
+  expect(restored.added).toEqual([first]);
+  expect(restored.removed).toEqual([first.motorId]);
+  expect(restored.rejected).toHaveLength(3);
 });

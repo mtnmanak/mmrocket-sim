@@ -4,7 +4,7 @@ import { NumField } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeEqual, noticeQuantity, fmtSi, niceStep, siToUi, uiToSi } from '../prefs/units.js';
-import type { HardwareMassResult, MountChange } from '../services/hardwareMass.js';
+import { catalogueWeighingMotors, type HardwareMassResult, type MountChange } from '../services/hardwareMass.js';
 import { noteText } from '../services/noteField.js';
 
 /**
@@ -208,11 +208,7 @@ function padMassLineContent({
 }) {
   const plain = (text: string) => <Note as="p" tier="information" id={id} className="comp-stats" style={{ margin: '3px 0 0' }}>{text}</Note>;
   const warn = (text: string) => <Note as="p" tier="caution" id={id} className="print-note print-note-warn" role="status">{text}</Note>;
-  // `motorMassKg` sums EVERY mount's catalogue motor, but `motorLabel` is the
-  // primary's alone — so with two mounts the total must not sit beside one
-  // motor's name ("catalogue J540R 1584 g" for a J540R plus a booster motor).
-  const catalogue = (r: { mountCount: number }): string =>
-    r.mountCount > 1 ? `catalogue motors on ${r.mountCount} mounts` : `catalogue ${motorLabel}`;
+  const catalogue = (r: Extract<HardwareMassResult, { state: 'ok' | 'implausible' }>) => catalogueWeighingMotors(r, motorLabel);
 
   const noPadMass = hardware?.state === 'none' && hardware.why === 'no-pad-mass';
   // A number in the input must never sit over "Blank —". Without a build

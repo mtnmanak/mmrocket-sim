@@ -186,9 +186,21 @@ it('W3C r2 S3c-3 holds Launch across views while a Quick pick replaces a loaded 
     expect(panel.title).toContain('motor to finish loading');
     expect(panel.nextElementSibling?.textContent ?? '').toContain('motor to finish loading');
     expect(flyStatus ?? '').toContain('motor to finish loading');
+    await click('Fly');
     await act(async () => reject(new Error('test curve unavailable')));
-    expect(panel.disabled).toBe(false);
-    expect(panel.parentElement?.textContent).not.toContain('motor to finish loading');
+    expect(launch('.fly-launch').disabled).toBe(false);
+    const bar = () => host.querySelector('.notice-bar');
+    expect(bar()?.textContent).toContain('test curve unavailable'); // Dec21:S2-b5
+    await click('Motors & Configuration');
+    expect(host.querySelector('.print-note-warn')?.textContent).toContain('test curve unavailable');
+    expect(bar()?.textContent ?? '').not.toContain('test curve unavailable');
+    await click('Fly');
+    const expand = bar()?.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
+    if (expand) await act(async () => expand.click());
+    const dismiss = bar()?.querySelector<HTMLButtonElement>('button[aria-label="Dismiss: test curve unavailable"]');
+    expect(dismiss).toBeTruthy();
+    await act(async () => dismiss!.click());
+    expect(bar()?.textContent ?? '').not.toContain('test curve unavailable');
   } finally {
     load.mockRestore();
   }

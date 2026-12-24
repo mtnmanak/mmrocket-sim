@@ -40,6 +40,7 @@ export function NumField({
   value, onCommit, nullable = false, min, max, allowNegative = false,
   integer = false, step = 1, placeholder, autoValue, ariaLabel, id, invalid = false, describedBy,
   clampToMax = false, clampToBounds = false, onClamp, validate, onEditStart, onEditEnd, onEditCancel,
+  keepInvalidDraft = false,
 }: {
   value: number | undefined;
   /** Called with each valid value; editing is false for an unfocused spinner. */
@@ -106,6 +107,8 @@ export function NumField({
   onClamp?: (requested: number, bounded: number) => void;
   /** Extra draft/step check, e.g. a finite display value that overflows in SI. */
   validate?: (v: number) => boolean;
+  /** Keep invalid text visible and marked after focus leaves the field. */
+  keepInvalidDraft?: boolean;
 }) {
   const { prefs } = usePrefs();
   const [draft, setDraft] = useState<string | null>(null);
@@ -123,7 +126,7 @@ export function NumField({
    * tube whose computed mass was 120 g. Undo and unit switches kept it too.
    */
   const [focused, setFocused] = useState(false);
-  const live = focused ? draft : null;
+  const live = focused || keepInvalidDraft ? draft : null;
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelled = useRef(false);
   /**
@@ -214,8 +217,8 @@ export function NumField({
   };
 
   const shown = live !== null ? live : fmtDisplay(value);
-  const draftInvalid = live !== null && live.trim() !== ''
-    && !isIncomplete(live.trim()) && parse(live) === null;
+  const draftInvalid = live !== null && (keepInvalidDraft || (live.trim() !== '' && !isIncomplete(live.trim())))
+    && parse(live) === null;
 
   const change = (s: string) => {
     setDraft(s);
@@ -274,9 +277,8 @@ export function NumField({
   };
 
   const stepBy = (dir: 1 | -1) => {
-    // Unfocused (a spinner click), the committed value is the only truth: a
-    // draft is never read here, and none is written below.
-    const base = (live !== null ? parse(live) : null) ?? value ?? autoBase();
+    // An invalid retained draft steps from the committed value.
+    const base = (live !== null && !(keepInvalidDraft && draftInvalid) ? parse(live) : null) ?? value ?? autoBase();
     // A blank field with no figure behind it: nothing to step FROM, so commit
     // nothing and put the caret in the box for typing instead. This used to
     // seed from 0, and a blank there is rarely "zero" (audit 2026-09-22): ▴ on
@@ -305,7 +307,7 @@ export function NumField({
       const text = next === lowBound && !Number.isInteger(next) ? fmtDisplay(next) : String(next);
       setOwnText((prev) => new Set(prev).add(text));
       setDraft(text);
-    }
+    } else if (keepInvalidDraft) setDraft(null);
     onCommit(next, focused);
   };
 
@@ -325,7 +327,7 @@ export function NumField({
         onFocus={() => {
           cancelled.current = false;
           onEditStart?.();
-          const seed = fmtEdit(value);
+          const seed = keepInvalidDraft && draftInvalid ? draft! : fmtEdit(value);
           setFocused(true);
           setFocusSeed({ text: seed, value });
           setOwnText(new Set([fmtDisplay(value), seed]));
@@ -333,7 +335,9 @@ export function NumField({
         }}
         onChange={(e) => change(e.target.value)}
         onBlur={() => {
-          setFocused(false); setDraft(null); setOwnText(NO_TEXT);
+          setFocused(false);
+          if (!keepInvalidDraft || !draftInvalid || cancelled.current) setDraft(null);
+          setOwnText(NO_TEXT);
           setFocusSeed(null);
           if (!cancelled.current) onEditEnd?.();
         }}

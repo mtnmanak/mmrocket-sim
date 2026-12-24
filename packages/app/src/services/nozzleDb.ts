@@ -31,6 +31,7 @@ import type { RepairedMotorSpec } from './thrustcurve.js';
 
 import { exitDiameterFromRse, getExMotor, type ExMotor } from './exMotors.js';
 import { nozzleData } from './nozzleData.js';
+import { getCatalogue, type MotorDbEntry } from './motorDb.js';
 
 /** One motor's nozzle, as the panel needs it. */
 export interface NozzleEntry {
@@ -48,6 +49,7 @@ export interface NozzleEntry {
   exitSource?: string;
   /** Metres. Always finite and > 0 — entries without one are not returned. */
   exitDiameterM: number;
+  casingDiameterMm?: number;
   /** AeroTech's part number for the nozzle itself, e.g. `01500-5`. */
   nozzlePartNo?: string;
   /**
@@ -111,6 +113,7 @@ interface RawMotor {
   designation: string;
   manufacturer?: string;
   exitDiameterM?: number;
+  casingDiameterMm?: number;
   exitSource?: string;
   nozzlePartNo?: string;
   exitConfidence?: string;
@@ -149,12 +152,27 @@ export function loadNozzleDb(): Promise<'ready' | 'failed'> {
 }
 
 /** undefined means pending; null means no usable exit (or failed chunk). */
-export function publishedExitSync(motorId: string): number | null | undefined {
+export function publishedExitSync(motorId: string, catalogue = getCatalogue()): number | null | undefined {
   if (!motorId) return null;
   if (motorId.startsWith('ex:')) {
     return exNozzleEntry(getExMotor(motorId))?.exitDiameterM ?? null;
   }
-  return byMotorId ? byMotorId.get(motorId)?.exitDiameterM ?? null : failed ? null : undefined;
+  return byMotorId ? publishedEntry(byMotorId.get(motorId), catalogue)?.exitDiameterM ?? null : failed ? null : undefined;
+}
+
+// Dec21:S10a-b1: the published figure was joined to a specific casing size.
+function casingMismatch(entry: NozzleEntry | undefined, catalogue: readonly MotorDbEntry[]): boolean {
+  if (entry?.casingDiameterMm === undefined) return false;
+  const active = catalogue.find(m => m.motorId === entry.motorId);
+  return active !== undefined && Math.abs(active.diameter - entry.casingDiameterMm) > 1.5;
+}
+
+function publishedEntry(entry: NozzleEntry | undefined, catalogue: readonly MotorDbEntry[]): NozzleEntry | null {
+  return casingMismatch(entry, catalogue) ? null : entry ?? null;
+}
+
+export function publishedNozzleCasingMismatch(motorId: string, catalogue = getCatalogue()): boolean {
+  return casingMismatch(byMotorId?.get(motorId), catalogue);
 }
 
 export const nozzleDbFailed = (): boolean => failed && byMotorId === null;
@@ -185,6 +203,7 @@ function toEntry(m: RawMotor): NozzleEntry | null {
     // hand-edited or older file names nobody rather than the wrong maker.
     manufacturer: m.manufacturer ?? 'the manufacturer',
     exitDiameterM: d,
+    ...(m.casingDiameterMm !== undefined ? { casingDiameterMm: m.casingDiameterMm } : {}),
     ...(m.exitSource ? { exitSource: m.exitSource } : {}),
     ...(m.nozzlePartNo ? { nozzlePartNo: m.nozzlePartNo } : {}),
     confidence,
@@ -263,7 +282,7 @@ export async function nozzleForMotorId(motorId: string | undefined): Promise<Noz
   if (motorId.startsWith('ex:')) {
     return exNozzleEntry(getExMotor(motorId));
   }
-  return (await db()).get(motorId) ?? null;
+  return publishedEntry((await db()).get(motorId), getCatalogue());
 }
 
 /** The same validated provenance for live and retained mounted EX definitions. */

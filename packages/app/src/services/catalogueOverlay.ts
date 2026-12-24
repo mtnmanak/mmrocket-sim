@@ -229,6 +229,12 @@ const isOverlay = (v: unknown): v is CatalogueOverlay => {
  * changed the shipped catalogue's date. Refused rows move to `rejected` the way
  * a check refuses them, and a refused change keeps the shipped row.
  */
+function claimMotorId(ids: Set<string>, id: string): boolean {
+  if (!id || ids.has(id)) return false;
+  ids.add(id);
+  return true;
+}
+
 function rescreen(o: CatalogueOverlay): CatalogueOverlay {
   const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
   let repaired = false;
@@ -259,24 +265,37 @@ function rescreen(o: CatalogueOverlay): CatalogueOverlay {
     projected = true;
     return Object.fromEntries(CATALOGUE_FIELDS.filter(f => Object.hasOwn(entry, f)).map(f => [f, entry[f]])) as unknown as T;
   };
-  const added = o.added.filter(passes).map(project);
+  const accepted = new Set<string>();
+  const shippedIds = new Set(MOTOR_DB.map(m => m.motorId));
+  const accept = (entry: MotorDbEntry, shipped: boolean) => {
+    if (shippedIds.has(entry.motorId) === shipped && claimMotorId(accepted, entry.motorId)) return true;
+    rejected.push({ entry, reason: storedIdConflict });
+    return false;
+  };
+  const added = o.added.filter(m => passes(m) && accept(m, false)).map(project);
   const changed = o.changed.filter(c => {
     if (!passes((c as CatalogueChange | null)?.after)) return false;
     if (object(c) && object(c.before) && screenEntry(c.before) === null
       && c.motorId === c.after.motorId && c.motorId === c.before.motorId
       && Array.isArray(c.fields) && c.fields.length > 0
-      && c.fields.every(f => typeof f === 'string' && CATALOGUE_FIELD_SET.has(f))) return true;
+      && c.fields.every(f => typeof f === 'string' && CATALOGUE_FIELD_SET.has(f))) return accept(c.after, true);
     rejected.push({ entry: c.after, reason: 'unreadable stored change metadata discarded; the shipped motor was kept' });
     return false;
   }).map(c => {
     const before = project(c.before), after = project(c.after);
     return before === c.before && after === c.after ? c : { ...c, before, after };
   });
-  const removed = o.removed.filter(id => typeof id === 'string' && id.length > 0);
-  if (removed.length !== o.removed.length) {
+  const removedIds = new Set<string>();
+  const changedIds = new Set(changed.map(c => c.motorId));
+  const removed = o.removed.filter(id => {
+    if (typeof id === 'string' && id.length > 0) {
+      // A previously added motor may subsequently be delisted. Its OOP row is intentional.
+      if ((shippedIds.has(id) || accepted.has(id)) && !changedIds.has(id) && claimMotorId(removedIds, id)) return true;
+      rejected.push({ entry: { motorId: id }, reason: storedIdConflict });
+    } else rejected.push({ entry: {}, reason: 'unreadable stored removed motor IDs discarded' });
     repaired = true;
-    rejected.push({ entry: {}, reason: 'unreadable stored removed motor IDs discarded' });
-  }
+    return false;
+  });
   const fetchedAt = validCatalogueDate(o.fetchedAt) ? o.fetchedAt : '';
   if (fetchedAt !== o.fetchedAt) {
     repaired = true;
@@ -336,6 +355,16 @@ export function loadStoredOverlay(): CatalogueOverlay | null {
 }
 
 let unstoredOverlay: CatalogueOverlay | null = null;
+export const catalogueTabOnly = 'This browser could not save the check result. Any new changes are available only in this tab until you reload or close it.';
+export const catalogueIsTabOnly = (overlay: CatalogueOverlay | null): boolean => overlay !== null && overlay === unstoredOverlay;
+const storedIdConflict = 'conflicting or unknown motor ID in the saved catalogue update';
+const isStoredIdConflict = (r: CatalogueOverlay['rejected'][number]): boolean => r.reason === storedIdConflict;
+export function restoredCatalogueConflicts(overlay: CatalogueOverlay | null): string | null {
+  const conflicts = overlay?.rejected.filter(isStoredIdConflict) ?? [];
+  if (!conflicts.length) return null;
+  const ids = [...new Set(conflicts.map(r => typeof r.entry.motorId === 'string' ? noteField(r.entry.motorId) : 'unknown'))];
+  return `The saved catalogue update skipped ${conflicts.length} conflicting or unknown motor ${conflicts.length === 1 ? 'entry' : 'entries'} (${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', …' : ''}). Check for newer motors to refresh the list.`;
+}
 
 function overlayForCheck(stored = loadStoredOverlay()): CatalogueOverlay | null {
   const live = getCatalogueOverlay();
@@ -452,10 +481,9 @@ async function readSnapshotMotors(current: ManifestSnapshot, opts: { signal: Abo
   if (!rows.length || rows.length !== doc['count'] || rows.length !== current.motors.count) return unreadable('does not hold the number of motors it states');
   const ids = new Set<string>();
   for (const m of rows) {
-    if (!object(m) || typeof m['motorId'] !== 'string' || !m['motorId'] || ids.has(m['motorId'])) {
+    if (!object(m) || typeof m['motorId'] !== 'string' || !claimMotorId(ids, m['motorId'])) {
       return unreadable('has a row that is not a motor, or a repeated motor id');
     }
-    ids.add(m['motorId']);
   }
   // Projected, not screened: screening belongs to the rows the diff would
   // apply (checkForCatalogueUpdates), so a shipped row the catalogue still
@@ -596,7 +624,8 @@ export async function checkForCatalogueUpdates(
       });
     }
     // The same snapshot normally only refreshes the date the throttle runs from.
-    if (previous?.snapshot?.id === snapshot.id && previous.snapshot.motorsSha256 === snapshot.motorsSha256) {
+    if (previous?.snapshot?.id === snapshot.id && previous.snapshot.motorsSha256 === snapshot.motorsSha256
+      && !previous.rejected.some(isStoredIdConflict)) {
       const recovered = await recover(previous);
       return await install(base => {
         const latest = base && snapshotKey(base.snapshot) === snapshotKey(previous.snapshot) ? base : previous;

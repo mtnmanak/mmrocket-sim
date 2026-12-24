@@ -136,7 +136,7 @@ import type { FinishComparison } from './services/finishComparison.js';
 import { flightDesignFingerprint } from './services/designFingerprint.js';
 import { buildDesign, designSafetyInfo, KERNEL_HANDLES, type DesignBuild } from './services/buildDesign.js';
 import { preflightAudit, readAuditMasses } from './services/preflightAudit.js';
-import { loadExMotorIdentities, loadExMotors, subscribeExMotors } from './services/exMotors.js';
+import { loadExMotorExportLibrary, loadExMotors, subscribeExMotors } from './services/exMotors.js';
 import { asymmetricThrustWarnings } from './services/asymmetricThrust.js';
 import { exportOrk, importOrk, type MeasuredFigures, type OrkMotorRef } from './services/orkFile.js';
 import {
@@ -733,20 +733,23 @@ export function App() {
   }, []);
   const motorChoices = useRef(new Map<string, { label?: string }>());
   const [pendingMotorChoices, setPendingMotorChoices] = useState<readonly { label?: string }[]>([]);
-  const retireMotorChoice = (mountId?: string) => {
+  const [quickPickFailure, setQuickPickFailure] = useState<{ mountId: string; text: string } | null>(null);
+  const retireMotorChoice = (mountId?: string, settled = false) => {
     if (mountId === undefined) motorChoices.current.clear();
     else motorChoices.current.delete(mountId);
+    if (!settled) setQuickPickFailure(failure => !mountId || failure?.mountId === mountId ? null : failure);
     setPendingMotorChoices([...motorChoices.current.values()]);
   };
   const [exLibraryRevision, setExLibraryRevision] = useState(0);
   useEffect(() => subscribeExMotors(() => setExLibraryRevision(v => v + 1)), []);
   const beginMotorChoice = (mountId: string, label?: string) => {
     const token = { label };
+    setQuickPickFailure(failure => failure?.mountId === mountId ? null : failure);
     motorChoices.current.set(mountId, token);
     setPendingMotorChoices([...motorChoices.current.values()]);
     return Object.assign(() => motorChoices.current.get(mountId) === token
       && motorMounts(treeRef.current).some((m) => m.id === mountId), {
-      settled: () => { if (motorChoices.current.get(mountId) === token) retireMotorChoice(mountId); },
+      settled: () => { if (motorChoices.current.get(mountId) === token) retireMotorChoice(mountId, true); },
     });
   };
   // A previous catalogue check (the motor browser's button, or the automatic
@@ -1765,6 +1768,10 @@ export function App() {
   // so a real 40-component design is materially worse.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- tree.components deliberately: a rename must not re-run this
   const mounts = useMemo(() => motorMounts(tree), [tree.components]);
+  const failedQuickPickMount = quickPickFailure && mounts.find(m => m.id === quickPickFailure.mountId);
+  useEffect(() => {
+    if (quickPickFailure && !failedQuickPickMount) setQuickPickFailure(null);
+  }, [quickPickFailure, failedQuickPickMount]);
   const mountOrder = useMemo(() => mounts.map(m => m.id!), [mounts]);
   const mountPaths = useMemo(() => new Map([...motorMountPaths({ components: tree.components })]
     .map(([id, mountPath]) => [id, { mountPath }])), [tree.components]);
@@ -1925,10 +1932,10 @@ export function App() {
   }, [mountedMotorRecords, savedConfigs, exLibraryRevision]);
   const publishedExit = useCallback((id: string) => id.startsWith('ex:')
     ? nozzleForMountedEx(id, mountedMotorRecords, key => exLibrary.find(m => m.motorId === key))?.exitDiameterM ?? null
-    : publishedExitSync(id),
+    : publishedExitSync(id, catalogue),
   // Revisions invalidate external library/database data used by the build.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- external store revisions
-  [mountedMotorRecords, exLibrary, nozzleRevision]);
+  [mountedMotorRecords, exLibrary, nozzleRevision, catalogue]);
   const fieldNozzleFor = useCallback((id: string | undefined) => id?.startsWith('ex:')
     ? Promise.resolve(nozzleForMountedEx(id, mountedMotorRecords)) : nozzleForMotorId(id),
   // eslint-disable-next-line react-hooks/exhaustive-deps -- external library revision
@@ -2617,11 +2624,15 @@ export function App() {
     legacyPositions: () => writeTree(dismissLegacyPositions(treeRef.current)),
   }), ...cancelledDoorNotes.map(note => ({ id: `cancelled-design-action-${note.id}`, text: note.text, severity: 'warn' as const,
     onDismiss: () => setCancelledDoorNotes(previous => previous.filter(entry => entry.id !== note.id)) })),
-  ...(guideNotice ? [guideNotice] : []), ...(motorLoadoutRepair ? [motorLoadoutRepair] : []), ...(catalogueNotice ? [catalogueNotice] : [])],
+  ...(guideNotice ? [guideNotice] : []), ...(motorLoadoutRepair ? [motorLoadoutRepair] : []), ...(catalogueNotice ? [catalogueNotice] : []),
+  ...(quickPickFailure && failedQuickPickMount && tab !== 'motors' ? [{
+    id: 'quick-pick-failure', text: quickPickFailure.text, severity: 'info' as const,
+    onDismiss: () => setQuickPickFailure(null),
+  }] : [])],
   // eslint-disable-next-line react-hooks/exhaustive-deps -- components and legacy check deliberately: a rename must not re-run this (row 513)
   [buildError, buildFailed, motorFailures, fileNoteWithoutGuide, guideNotice, setFileNote, cancelledDoorNotes, motorLoadoutRepair, catalogueNotice,
     restoredByOlderBuild, timeStepMigrated, timeStepMigratedFrom, padMassNote, runsCapped,
-    tree.components, legacyPositionCheck, treeRef, writeTree, assigned, prefs.units.motorDimensions]);
+    tree.components, legacyPositionCheck, treeRef, writeTree, assigned, prefs.units.motorDimensions, quickPickFailure, failedQuickPickMount, tab]);
 
   /** Assigns a motor to a mount, with the propellant-aware ignition default. */
   const assignMotor = (targetMountId: string, label: string, spec: MotorSpec, meta: MotorMeta, sourceMountId?: string) => {
@@ -3281,7 +3292,7 @@ export function App() {
    * typed or cleared on the card supersedes it (typedPadMass).
    */
   const exportMotorsMap = (flown: FlownAutoDelays = {}) => assembleExportMotors({
-    assigned, unmatchedRefs, tree, activeConfigId, refusedMountIds, exLibrary: loadExMotorIdentities,
+    assigned, unmatchedRefs, tree, activeConfigId, refusedMountIds, exLibrary: loadExMotorExportLibrary,
   }, flown);
 
   /**
@@ -3517,7 +3528,7 @@ export function App() {
     const exportInput = makeFlightExportInput();
     const flown = flownAutoDelays(exportInput);
     const flightNotes: string[] = [];
-    return { ...prepareOrkExport({ snapshot, assigned, unmatchedRefs, exLibrary: loadExMotorIdentities,
+    return { ...prepareOrkExport({ snapshot, assigned, unmatchedRefs, exLibrary: loadExMotorExportLibrary,
       flown, flightData: flightDataForExportPure(exportInput, flown, flightNotes, context !== 'bundle'), flightNotes, fileMachAlt, context: context === 'share' ? context : undefined }), snapshot };
   };
 
@@ -4281,6 +4292,7 @@ export function App() {
     // Older scale companions cannot restore configurations created after them.
     resetHistory();
     copyCatalogueNotices(next.activeConfigId);
+    retireMotorChoice();
     setSavedConfigs(next.savedConfigs);
     setActiveConfigId(next.activeConfigId);
     setDetachedOverrides(next.detachedOverrides);
@@ -4294,6 +4306,7 @@ export function App() {
     if (!next) return;
     resetHistory();
     copyCatalogueNotices(next.activeConfigId);
+    retireMotorChoice();
     setSavedConfigs(next.savedConfigs);
     setActiveConfigId(next.activeConfigId);
     setFileNote('Flight configuration duplicated.');
@@ -4308,7 +4321,10 @@ export function App() {
   const deleteFlightConfig = (config: SavedConfig) => {
     if (configurationLoading && config.id === activeConfigId) return;
     const next = deleteConfig(savedConfigs, activeConfigId, config.id, detachedOverrides);
-    if (next.activeConfigId !== activeConfigId) copyCatalogueNotices(next.activeConfigId);
+    if (next.activeConfigId !== activeConfigId) {
+      copyCatalogueNotices(next.activeConfigId);
+      retireMotorChoice();
+    }
     setSavedConfigs(next.savedConfigs);
     setActiveConfigId(next.activeConfigId);
     setDetachedOverrides(next.detachedOverrides);
@@ -6493,6 +6509,8 @@ export function App() {
                     maxMotorLengthM={motorLengthLimit(mNode)}
                     selectedLabel={mm?.label ?? ''}
                     beginSelection={label => beginMotorChoice(m.id!, label)}
+                    onQuickPickFailure={text => setQuickPickFailure({ mountId: m.id!, text: noteText(text) })}
+                    quickPickFailure={quickPickFailure?.mountId === m.id ? quickPickFailure?.text : undefined}
                     onSelect={(label, spec, meta) => {
                       assignMotor(m.id!, label, spec, meta);
                       offerOtherMounts(m.id!);

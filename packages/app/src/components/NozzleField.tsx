@@ -3,7 +3,7 @@ import { ReloadPageButton } from './ReloadPageButton.js';
 import { useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity, fmtSi, niceStep, siToUi, uiToSi } from '../prefs/units.js';
-import { nozzleForMotorId, type NozzleEntry } from '../services/nozzleDb.js';
+import { nozzleForMotorId, publishedNozzleCasingMismatch, type NozzleEntry } from '../services/nozzleDb.js';
 import { noteField } from '../services/noteField.js';
 import { equivalentExitDiameterM, mountedNozzleExit, motorNozzleKey } from '../services/nozzleFollow.js';
 import { exMotorRevision, subscribeExMotors } from '../services/exMotors.js';
@@ -11,6 +11,7 @@ import { NumField } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
 import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { MAX_DIMENSION_M } from '../tree/schema.js';
+import { useCatalogue } from './useCatalogue.js';
 
 /**
  * A stage's nozzle exit diameter, with the automatic flight value and provenance.
@@ -93,8 +94,9 @@ export function NozzleField({
   const hasUnlitMotors = unlitMotors.length > 0;
   const useAutomatic = exitDiameterM === null;
   const motors = !useAutomatic && hasUnlitMotors ? [...firingMotors, ...unlitMotors] : firingMotors;
+  const catalogue = useCatalogue();
   /** `entries: null` — the look-up FAILED for this loadout (below). */
-  const [lookup, setLookup] = useState<{ key: string; entries: (NozzleFieldEntry | null)[] | null } | null>(null);
+  const [lookup, setLookup] = useState<{ key: string; catalogue: typeof catalogue; entries: (NozzleFieldEntry | null)[] | null } | null>(null);
 
   // A library write need not render the parent (audit 2026-10-11, S3c-2).
   useSyncExternalStore(subscribeExMotors, exMotorRevision);
@@ -126,16 +128,18 @@ export function NozzleField({
       if (failure) console.error('The nozzle data could not be loaded:', failure.reason);
       const entries = failure && !knownMissing ? null
         : results.map(result => result.status === 'fulfilled' ? result.value : null);
-      if (live) setLookup({ key, entries });
+      if (live) setLookup({ key, catalogue, entries });
     })();
     return () => { live = false; };
     // `motors` is a fresh array each render; `key` is its stable content.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- key IS motors
-  }, [key, nozzleFor]);
+  }, [key, nozzleFor, catalogue]);
 
-  const settled = lookup?.key === key ? lookup : null;
+  const settled = lookup?.key === key && lookup.catalogue === catalogue ? lookup : null;
   const entries = settled?.entries ?? null;
   const unavailable = settled !== null && settled.entries === null;
+  const mismatchedCasing = entries !== null && motors.some((m, i) => entries[i] === null
+    && !!m.motorId && publishedNozzleCasingMismatch(m.motorId, catalogue));
 
   // The stage's equivalent nozzle: null when it has no motors, or when any
   // motor in it has no published figure (a partial sum is short by whatever it
@@ -203,6 +207,7 @@ export function NozzleField({
         {hasUnlitMotors && firingMotors.length === 0 && ' No installed motor is set to ignite in this stage.'}
       </p>
       {exitDiameterM === 0 && <p className="comp-stats" data-nozzle="off">Nozzle effects are off.</p>}
+      {exitDiameterM == null && mismatchedCasing && <Note as="p" tier="caution">The catalogue casing size changed. The published nozzle exit for the earlier casing is unavailable for automatic thrust correction. Check your hardware and enter its exit diameter here.</Note>}
       {mixed && published !== null && entries && (
         <ul className="comp-stats" data-nozzle="sources">
           {entries.map((source, i) => source && <li key={i}>

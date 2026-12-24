@@ -231,6 +231,7 @@ describe('hardwareMass — clusters and multiple mounts', () => {
     expect(r.motorMassKg).toBeCloseTo(0.3, 12);
     expect(r.deltaKg).toBeCloseTo(0.06, 9);
     expect(r.motorCount).toBe(3);
+    expect(r.installedMotorCount).toBe(3);
     expect(r.perMotorShiftKg).toBeCloseTo(0.02, 9);
     // Three copies of the shifted spec — what the kernel effectively flies —
     // sum to the whole delta.
@@ -479,7 +480,9 @@ describe('weighed-with identity', () => {
 
   it('an unparsable stored key counts every current mount as new', () => {
     const now = motorSetIdentity([at('s-mmt', 'AeroTech/J540R'), at('b-mmt', 'AeroTech/I284W')]);
-    for (const bad of ['', 'not json', '{"a":1}', '[["m","x"]]', '[1,2]', '[["m",1,1]]']) {
+    // Dec21:S7b-b13: a damaged count must never be quoted in the stale weighing explanation.
+    for (const bad of ['', 'not json', '{"a":1}', '[["m","x"]]', '[1,2]', '[["m",1,1]]',
+      ...['-1', '0', '1.5', '1e400', '9007199254740992'].map(count => `[["s-mmt","AeroTech/J540R",${count}]]`)]) {
       expect(parseSetIdentity(bad), bad).toBeNull();
       expect(changedMounts(bad, now), bad).toEqual([
         { mountId: 'b-mmt', kind: 'new', now: 'AeroTech/I284W', nowCount: 1 },

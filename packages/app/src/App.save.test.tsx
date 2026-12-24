@@ -7149,6 +7149,36 @@ describe('a hand-edited autosave', () => {
     }
   });
 
+  it('V257-3 shows the shared-ID caution when Save has no listed delays to tell the twins apart', async () => {
+    const first = parseEng('X99 18 70 6 0.01 0.024 Home\n0 0\n0.5 12\n1 0')[0]!;
+    const twin = { ...first, delays: '8' };
+    localStorage.setItem('online-openrocket.ex-motors.v1', JSON.stringify([first, twin]));
+    const tree = defaultTree(), mount = motorMounts(tree)[0]!.id!;
+    const loaded = mountMotorFromDb(exToDbEntry(twin), exToMotorSpec(twin, 8), 8,
+      { event: 'automatic', delay: 0 }, { exMotorId: first.motorId });
+    const { exDefinition: _definition, ...spec } = exToMotorSpec(twin, 8);
+    delete loaded.meta.availableDelays;
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [mount]: { ...loaded, spec } },
+      launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
+    const host = await mountApp();
+    const flights = vi.mocked(flyBuiltDesign).mock;
+    const before = flights.calls.length;
+    const launch = host.querySelector<HTMLButtonElement>('.vitals-launch')!;
+    await waitFor(() => !launch.disabled, 'Launch with the legacy motor');
+    await act(async () => { launch.click(); });
+    await waitFor(() => flights.calls.length > before, 'the legacy motor flight');
+    await act(async () => {
+      const flown = await flights.results.at(-1)!.value;
+      expect(flown.flight.delayResolution.mounts).toContainEqual(expect.objectContaining({ mountId: mount, flownDelay: 8 }));
+    });
+    await saveAs(host, 'Save .ork');
+    const saved = importOrk(lastSaveXml());
+    expect(Object.values(saved.motors)[0]?.delay).toBe(8);
+    expect(saved.embeddedExMotors?.[0]?.delays).toBe('8');
+    await waitFor(() => host.textContent?.includes('the shared library ID did not identify one variant') === true,
+      'the shared EX ID receipt');
+  });
+
   it('saves an EX motor whose stored definition names a non-text maker', async () => {
     const ex: ExMotor = { motorId: 'ex:stored', designation: 'C6', realManufacturer: 'Stored Test',
       diameter: 18, length: 70, totalWeightG: 24, propWeightG: 10, delays: '5',

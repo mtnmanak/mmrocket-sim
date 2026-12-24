@@ -10,7 +10,7 @@ import {
   curveQuarantineVersion, hasCurveCurationMetadata, isPreferredFlightCurve, isQuarantinedCurveFile,
 } from './curveCuration.mjs';
 import { MAX_MOTOR_THRUST_N, sampleListProblem, repairSamples, flownCurve } from '../../scripts/motor-samples.mjs';
-import { MOTOR_DB, MOTOR_DB_DATE, getCatalogueOverlay } from './motorDb.js';
+import { MOTOR_DB, MOTOR_DB_DATE, getCatalogueOverlay, type CatalogueOverlay } from './motorDb.js';
 import {
   CatalogueError, CURVES_MAX_BYTES, NO_HASH_MESSAGE, canCheckCatalogueFiles, fetchCatalogueFile, isThrustcurvePull, validSnapshotRef,
   type CatalogueSnapshotRef,
@@ -657,15 +657,15 @@ export function validCatalogueDate(date: unknown): date is string {
  * nothing — whether a check stored it (v0.196 did, and its same-snapshot
  * shortcut kept putting it back) or it arrived some other way.
  */
-function activeSnapshot(): CatalogueSnapshotRef | null {
-  const snapshot = getCatalogueOverlay()?.snapshot;
+function activeSnapshot(overlay: CatalogueOverlay | null): CatalogueSnapshotRef | null {
+  const snapshot = overlay?.snapshot;
   return validSnapshotRef(snapshot) && snapshot.generated >= MOTOR_DB_DATE ? snapshot : null;
 }
 
-function curveSnapshot(motorId: string): CatalogueSnapshotRef | null {
-  const sources = getCatalogueOverlay()?.carriedCurveSnapshots;
+function curveSnapshot(motorId: string, overlay: CatalogueOverlay | null): CatalogueSnapshotRef | null {
+  const sources = overlay?.carriedCurveSnapshots;
   const source = sources && Object.hasOwn(sources, motorId) ? sources[motorId] : undefined;
-  return validSnapshotRef(source) && source.generated >= MOTOR_DB_DATE ? source : activeSnapshot();
+  return validSnapshotRef(source) && source.generated >= MOTOR_DB_DATE ? source : activeSnapshot(overlay);
 }
 
 /**
@@ -682,10 +682,9 @@ function curveSnapshot(motorId: string): CatalogueSnapshotRef | null {
  * date: the build is the newest catalogue it has. isThrustcurvePull tells
  * the two apart.
  */
-const catalogueDate = (): string => {
-  const snapshot = activeSnapshot();
+const catalogueDate = (overlay: CatalogueOverlay | null): string => {
+  const snapshot = activeSnapshot(overlay);
   if (snapshot) return snapshot.generated;
-  const overlay = getCatalogueOverlay();
   const fetchedAt = overlay?.fetchedAt;
   return isThrustcurvePull(overlay) && validCatalogueDate(fetchedAt) ? fetchedAt : MOTOR_DB_DATE;
 };
@@ -776,14 +775,14 @@ export async function knownNoPublishedCurve(motorId: string): Promise<boolean> {
   return !curveQuarantineVersion(motorId) && await knownNoAvailableCurve(motorId);
 }
 
-async function knownNoAvailableCurve(motorId: string): Promise<boolean> {
-  const snapshot = curveSnapshot(motorId);
+async function knownNoAvailableCurve(motorId: string, overlay = getCatalogueOverlay()): Promise<boolean> {
+  const snapshot = curveSnapshot(motorId, overlay);
   if (snapshot) {
     if (!shippedMotorIds.has(motorId) || (await bundleHasCurve(motorId)) !== false) return false;
     const read = readSnapshotCurves.get(snapshot.curves.sha256);
     return read ? !read.has(motorId) : false;
   }
-  if (Date.parse(catalogueDate()) > Date.parse(MOTOR_DB_DATE)) return false;
+  if (Date.parse(catalogueDate(overlay)) > Date.parse(MOTOR_DB_DATE)) return false;
   return (await bundleHasCurve(motorId)) === false && bundledComplete
     && bundledCatalogueGenerated === MOTOR_DB_DATE && shippedMotorIds.has(motorId);
 }
@@ -1537,11 +1536,11 @@ function unreadableCurvesFile(designation: string, err: unknown): Error {
  */
 export async function curveFiles(
   motor: TcMotor,
-  opts: { bundleOnly?: boolean; cacheOnly?: boolean; digest?: string; signal?: AbortSignal } = {},
+  opts: { bundleOnly?: boolean; cacheOnly?: boolean; digest?: string; signal?: AbortSignal; overlay?: CatalogueOverlay | null } = {},
 ): Promise<CurveFiles> {
   const { motorId } = motor;
   if (motorId.startsWith('ex:')) throw new TypeError(`curveFiles reads catalogue curves; ${motorId} is an EX-library motor.`);
-  const { bundleOnly = false, cacheOnly = false, digest, signal } = opts;
+  const { bundleOnly = false, cacheOnly = false, digest, signal, overlay = getCatalogueOverlay() } = opts;
   // Once per page load, on the app's path only (see fetchMotorSpec's `opts`),
   // whether or not this motor reaches the cache.
   if (!bundleOnly) {
@@ -1611,12 +1610,12 @@ export async function curveFiles(
     // motors local rather than issuing a download for every batch candidate.
     if (digest && cached.digests?.includes(digest)) return fromCache(cached, 'flown');
     if (!digest && bundleFailed && shippedMotorIds.has(motorId)) return fromCache(cached, 'unknown', 'failed');
-    const snapshot = curveSnapshot(motorId);
+    const snapshot = curveSnapshot(motorId, overlay);
     const current = !snapshot || (cached.source ?? cached.motorDigestsSource) === snapshot.curves.sha256;
     if (!digest && current) return fromCache(cached, 'unknown');
     // Not desktop's form (32 lowercase hex, its MD5; digestCurveNote holds
     // the same test): no published file has it, so nothing to ask for.
-    const source = snapshot?.curves.sha256 ?? catalogueDate();
+    const source = snapshot?.curves.sha256 ?? catalogueDate(overlay);
     if (digest && DESKTOP_DIGEST.test(digest) && cached.source === source
       && cached.unusableDigests?.includes(digest)) return fromCache(cached, 'unusable');
     if (digest && (!DESKTOP_DIGEST.test(digest)
@@ -1626,7 +1625,7 @@ export async function curveFiles(
   // The snapshot's curves file may take 120 s to give up (catalogueClient.ts).
   if (cached && isOffline()) return fromCache(cached, 'unknown', 'offline');
   try {
-    return remember(await curveFilesFromNetwork(motor, { digest, signal, bundleFailed,
+    return remember(await curveFilesFromNetwork(motor, { digest, signal, bundleFailed, overlay,
       bundleEmpty: !bundleFailed && bundle.length === 0, chosen }));
   } catch (err) {
     // A named file the network could not give: the usual pick, from the
@@ -1639,9 +1638,10 @@ export async function curveFiles(
 /** curveFiles' steps 3 and 4: the curated snapshot's curves file, then thrustcurve.org. */
 async function curveFilesFromNetwork(motor: TcMotor, ctx: {
   digest?: string; signal?: AbortSignal; bundleFailed: boolean; bundleEmpty: boolean;
+  overlay: CatalogueOverlay | null;
   chosen: (origin: CurveOrigin, files: TcSimFile[], evidence?: TcSimFile[]) => CurveFiles | null;
 }): Promise<CurveFiles> {
-  const { signal, bundleFailed, bundleEmpty, chosen } = ctx;
+  const { signal, bundleFailed, bundleEmpty, chosen, overlay } = ctx;
   // The curated snapshot's curves file (row 110), for a motor the app shipped
   // no curve for: one the overlay ADDED, or a shipped motor the bundle lacks
   // (D.7). Never for a shipped motor the bundle has — that curve is never
@@ -1649,13 +1649,13 @@ async function curveFilesFromNetwork(motor: TcMotor, ctx: {
   // curve for has no published curve, and thrustcurve.org is not asked; a file
   // that could not be read says only that (audit S5-1). An added motor falls
   // through to the download below either way.
-  const snapshot = curveSnapshot(motor.motorId);
+  const snapshot = curveSnapshot(motor.motorId, overlay);
   let unusableSnapshot: Error | undefined;
   const shipped = shippedMotorIds.has(motor.motorId);
   // An unread shipped bundle cannot establish that the requested digest is absent.
   let snapshotEvidence: TcSimFile[] = shipped && bundleFailed ? [{}] : [];
   if (snapshot) {
-    const added = !shipped && (getCatalogueOverlay()?.added.some((m) => m.motorId === motor.motorId) ?? false);
+    const added = !shipped && (overlay?.added.some((m) => m.motorId === motor.motorId) ?? false);
     const curveless = shipped && !bundleFailed && !await bundleListsMotor(motor.motorId);
     if (added || curveless) {
       let files: TcSimFile[] | undefined;
@@ -1684,15 +1684,15 @@ async function curveFilesFromNetwork(motor: TcMotor, ctx: {
   // The builder downloads the entire shipped catalogue, not just the IDs
   // present in `curves`. Only a complete bundle and equal dates establish that set:
   // a newer overlay ID or mismatched bundle must retain its download path.
-  if (!bundleFailed && bundleEmpty && await knownNoAvailableCurve(motor.motorId)) {
+  if (!bundleFailed && bundleEmpty && await knownNoAvailableCurve(motor.motorId, overlay)) {
     throw missingCurveError(motor);
   }
-  const source = curveSnapshot(motor.motorId)?.curves.sha256 ?? catalogueDate();
+  const source = snapshot?.curves.sha256 ?? catalogueDate(overlay);
   // A publication permits another upstream try even if this motor still uses
   // an earlier snapshot for its curated curve and cache provenance.
-  const currentSnapshot = activeSnapshot();
+  const currentSnapshot = activeSnapshot(overlay);
   const absenceSource = currentSnapshot
-    ? `${currentSnapshot.id}:${currentSnapshot.curves.sha256}` : catalogueDate();
+    ? `${currentSnapshot.id}:${currentSnapshot.curves.sha256}` : catalogueDate(overlay);
   if (noCurveEntries().get(motor.motorId) === absenceSource) throw unusableSnapshot ?? missingCurveError(motor);
   const limit = deadline(signal, FETCH_TIMEOUT_MS);
   let body: { results?: unknown } | null | undefined;
@@ -1841,6 +1841,8 @@ export async function fetchMotorSpec(
    */
   opts: {
     bundleOnly?: boolean;
+    /** Publication captured when a multi-mount choice started. */
+    overlay?: CatalogueOverlay | null;
     /** Batch may use bundled or cached samples when its bundle preflight fails. */
     cacheOnly?: boolean;
     units?: UnitSelection;
@@ -1870,7 +1872,7 @@ export async function fetchMotorSpec(
   }
 
   // The files it flies from, and which one: curveFiles has the order and why.
-  const read = await curveFiles(motor, { bundleOnly, cacheOnly: opts.cacheOnly, digest, signal });
+  const read = await curveFiles(motor, { bundleOnly, cacheOnly: opts.cacheOnly, digest, signal, overlay: opts.overlay });
   const { flown } = read;
   const masses = headerMasses(flown);
   const spec = samplesToMotorSpec(motor, flown.samples!, ejectionDelay, masses, opts.units);

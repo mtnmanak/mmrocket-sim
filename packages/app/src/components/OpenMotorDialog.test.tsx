@@ -259,6 +259,24 @@ describe('open motor dialog', () => {
     await act(async () => button('Apply').click());
     expect(apply.mock.calls[0]![0]['0']).toMatchObject({ kind: 'ex', motor: { realManufacturer: 'Enerjet', designation: 'F67' } });
   });
+  it('Dec21:S3d-b1 distinguishes matching imported curve choices', () => {
+    const first = parseEng('F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0')[0]!;
+    const second = { ...first, motorId: `${first.motorId}~2`, samples: first.samples.map(p => ({ ...p, time: p.time * 2 })) };
+    const third = { ...first, motorId: `${first.motorId}~3`, delays: '8' };
+    localStorage.setItem('online-openrocket.ex-motors.v1', JSON.stringify([first, second, third]));
+    render();
+    const labels = [...host.querySelectorAll('fieldset label')].map(label => label.textContent ?? '').filter(label => label.includes('Enerjet F67 (EX'));
+    expect(labels).toHaveLength(3);
+    expect(new Set(labels).size).toBe(3);
+    expect(labels.every(label => label.includes('Ns') && label.includes(' s'))).toBe(true);
+  });
+
+  it('V257-3 pairs an imported maker with an equivalent spelling', () => {
+    const ex = parseEng('F67 28.6 127 6 0.043 0.112 Ener-jet\n0 0\n0.1 80\n1 0')[0]!;
+    localStorage.setItem('online-openrocket.ex-motors.v1', JSON.stringify([ex]));
+    render();
+    expect(host.textContent).toContain('Ener-jet F67 (EX');
+  });
   it('keeps choices and shows a failed Apply, allowing retry', async () => {
     let reject!: (error: Error) => void;
     apply.mockReturnValueOnce(new Promise<void>((_, fail) => { reject = fail; }));

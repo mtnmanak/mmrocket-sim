@@ -47,7 +47,7 @@ const QUICK_PICKS: ReadonlyArray<{ mfr: string; des: string; delay: number }> = 
 
 const pickLabel = (p: { mfr: string; des: string; delay: number }): string => `${p.mfr} ${p.des}-${p.delay}`;
 
-export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, selectedLabel, onSelect, beginSelection, loadedMotors, showQuickPicks, primaryControlId, recoveryAdviceFor, fileMotorIds }: {
+export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, selectedLabel, onSelect, beginSelection, onQuickPickFailure, quickPickFailure, loadedMotors, showQuickPicks, primaryControlId, recoveryAdviceFor, fileMotorIds }: {
   fileMotorIds?: readonly string[];
   recoveryAdviceFor?: (delay: number, auto: boolean) => string | null;
   mountDiameterMm: number;
@@ -58,6 +58,8 @@ export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, sel
   onSelect: (label: string, spec: MotorSpec, meta: MotorMeta) => void;
   /** App owns the choice across tab remounts and retires it on unload/open. */
   beginSelection?: (label?: string) => (() => boolean) & { settled?: () => void };
+  onQuickPickFailure?: (text: string) => void;
+  quickPickFailure?: string;
   /** Every motor loaded in the design, so a catalogue check can name the ones it changed. */
   loadedMotors?: readonly { label: string; manufacturer?: string; motorId?: string }[];
   /** Offer the Quick Picks at all — false once the design is no longer the
@@ -72,7 +74,8 @@ export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, sel
   const [browsing, setBrowsing] = useState(false);
   const [loading, setLoading] = useState<string | null>(null);
   const { prefs } = usePrefs();
-  const [problem, setProblem] = useState<string | null>(null);
+  const [localProblem, setProblem] = useState<string | null>(null);
+  const problem = quickPickFailure ?? localProblem;
   const ownPicksId = useId();
   const browseButton = useRef<HTMLButtonElement>(null);
 
@@ -116,7 +119,7 @@ export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, sel
       if (!m) throw new Error(`${pickLabel(p)} is not in the motor database.`);
       onSelect(m.label, m.spec, m.meta);
     } catch (e) {
-      if (mine === latest.current && mayLand()) setProblem(e instanceof Error ? e.message : String(e));
+      if (mine === latest.current && mayLand()) (onQuickPickFailure ?? setProblem)(e instanceof Error ? e.message : String(e));
     } finally {
       mayLand.settled?.();
       if (mine === latest.current) setLoading(null);

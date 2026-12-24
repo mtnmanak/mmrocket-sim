@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   EXIT_MAX_FRACTION_OF_CASE, EXIT_MIN_FRACTION_OF_CASE, addExMotors, exToDbEntry, exitDiameterFromRse,
-  getExMotor, impulseClassOf, loadExMotors, parseEng, parseRse, requireListedExMotor, restoreExMotors, exToMotorSpec, validExMotor, validImportedExMotor,
+  getExMotor, impulseClassOf, loadExMotors, parseEng, parseRse, requireListedExMotor, restoreExMotors, exToMotorSpec, validExMotor, validImportedExMotor, type ExMotor,
 } from './exMotors.js';
 import { defaultDelay, delayOptions, fetchMotorSpec, fileImpulseNs } from './thrustcurve.js';
 import { MAX_STATED_MASS_KG } from '../tree/schema.js';
@@ -980,6 +980,18 @@ describe('the EX library on a full storage', () => {
     const { fetchMotorSpec } = await import('./thrustcurve.js');
     const spec = await fetchMotorSpec(ex.exToDbEntry(ex.getExMotor(id)!), 0);
     expect(spec.designation).toBe('K550W');
+  });
+
+  it('V257-3 retries saving repaired IDs after a session-only import', async () => {
+    const map = quotaStorage(3); // repair, then both import writes
+    const ex = await fresh();
+    const key = 'online-openrocket.ex-motors.v1';
+    const first = parseEng(ENG)[0]!;
+    map.set(key, JSON.stringify([first, { ...first, delays: '7' }]));
+    const imported = { ...first, motorId: 'ex:another', designation: 'Another' };
+    expect(ex.addExMotors([imported]).stored).toBe(false);
+    expect(ex.loadExMotors().map(m => m.motorId)).toContain(imported.motorId);
+    expect(JSON.parse(map.get(key)!).map((m: ExMotor) => m.motorId)).toEqual([first.motorId, `${first.motorId}~2`]);
   });
 });
 

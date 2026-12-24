@@ -251,7 +251,7 @@ describe('ask at open choices', () => {
     expect((await matchImportedMotor(longer, reopen)).motor).toBeUndefined();
   });
 
-  it.each(['before', 'during'] as const)('S7a-4 rejects a catalogue row whose dimensions change %s loading', async when => {
+  it.each(['before', 'during'] as const)('S7a-4 validates offered dimensions against the catalogue captured at Apply (%s change)', async when => {
     const original = MOTOR_DB[0]!;
     const changed = { ...original, length: original.length + 50 };
     const reference = { ...ref, diameter: original.diameter / 1000, length: original.length / 1000 };
@@ -265,8 +265,10 @@ describe('ask at open choices', () => {
       return fetchSpec(row, delay);
     });
     if (when === 'before') install();
-    await expect(applyOpenMotorChoices({ tree: { components: [] }, mountMotors: {}, savedConfigs: [], unmatchedRefs: {} },
-      null, [group], { g: { kind: 'catalogue', motor: original } }, load)).rejects.toMatchObject({ questionKey: 'g' });
+    const applied = applyOpenMotorChoices({ tree: { components: [] }, mountMotors: {}, savedConfigs: [], unmatchedRefs: {} },
+      null, [group], { g: { kind: 'catalogue', motor: original } }, load);
+    if (when === 'before') await expect(applied).rejects.toMatchObject({ questionKey: 'g' });
+    else expect((await applied).mountMotors.m?.spec.length).toBeCloseTo(original.length / 1000, 10);
     expect(load).toHaveBeenCalledTimes(when === 'before' ? 0 : 1);
   });
 
@@ -406,7 +408,7 @@ describe('ask at open choices', () => {
       expect(next.mountMotors.m!.spec.ejectionDelay).toBe(which === 'kept' ? inRange : thrustcurve.defaultDelay(shipped));
       expect(next.mountMotors.m!.meta.autoDelay).toBeUndefined();
     });
-  it('Dec21:S1e-g1 follows the refreshed default of an Auto mount instead of the default it read first', async () => {
+  it('Dec21:S7f-2 uses one catalogue across an Auto mount and its saved copy', async () => {
     const shipped = MOTOR_DB.find(m => { const c = delayConstraint(m); return c?.kind === 'adjustable' && !c.settings
       && c.shippedDelay >= 9 && thrustcurve.defaultDelay(m) === c.shippedDelay && /-\d+A$/.test(m.designation); })!;
     const first = thrustcurve.defaultDelay(shipped)!;
@@ -415,18 +417,20 @@ describe('ask at open choices', () => {
     const old = { ...state.mountMotors.m!, meta: { ...state.mountMotors.m!.meta, autoDelay: true },
       spec: { ...state.mountMotors.m!.spec, ejectionDelay: first } };
     const source = { ...ref, delay: 5 };
-    const group = { ...offerCatalogueRow(groups[0]!, shipped), locations: [{ configId: null, mountId: 'm', ref: source }] };
+    const group = { ...offerCatalogueRow(groups[0]!, shipped), locations: [{ configId: 'a', mountId: 'm', ref: source }] };
     const refreshing: typeof fetchSpecByDigest = async (row, delay) => {
       setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length, added: [],
         changed: [{ motorId: shipped.motorId, before: shipped, after: refreshed, fields: ['designation', 'delays'] }], removed: [], rejected: [] });
       return fetchSpec(row, delay);
     };
-    const next = await applyOpenMotorChoices({ ...state, mountMotors: { m: old } }, null,
+    const next = await applyOpenMotorChoices({ ...state, mountMotors: { m: old },
+      savedConfigs: state.savedConfigs.map(config => ({ ...config, motors: { m: old } })) }, 'a',
       [group], { [group.key]: { kind: 'catalogue', motor: shipped } }, refreshing);
-    expect(next.mountMotors.m!.spec.ejectionDelay).toBe(first + 1);
+    expect(next.mountMotors.m!.spec.ejectionDelay).toBe(first);
+    expect(next.savedConfigs.find(config => config.id === 'a')?.motors.m?.spec.ejectionDelay).toBe(first);
   });
-  it.each([['', '0,3,5', false, 5], ['0,3,5', '', true, 0]] as const)(
-    'J4 r2 S7a-g6 recomputes every-delay Auto after refreshing %s to %s', async (before, after, auto, delay) => {
+  it.each([['', '0,3,5'], ['0,3,5', '']] as const)(
+    'Dec21:S7f-2 uses the captured every-delay policy while refreshing %s to %s', async (before, after) => {
       const shipped = catalogueDelayFixture();
       const original = { ...shipped, delays: before };
       const changed = { ...original, delays: after };
@@ -444,9 +448,9 @@ describe('ask at open choices', () => {
       });
       const next = await applyOpenMotorChoices({ tree: { components: [] }, mountMotors: {}, savedConfigs: [], unmatchedRefs: {} },
         null, [group], { refresh: { kind: 'catalogue', motor: original } }, load);
-      expect(load).toHaveBeenCalledTimes(2);
-      expect(next.mountMotors.m!.spec.ejectionDelay).toBe(delay);
-      expect(next.mountMotors.m!.meta.autoDelay === true).toBe(auto);
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(next.mountMotors.m!.spec.ejectionDelay).toBe(thrustcurve.defaultDelay(original) ?? 0);
+      expect(next.mountMotors.m!.meta.autoDelay === true).toBe(thrustcurve.defaultDelay(original) === null);
     });
 
   it.each(['offered', 'same-maker'] as const)('saves the chosen %s motor without the original digest or type', async kind => {
@@ -497,7 +501,7 @@ describe('ask at open choices', () => {
     expect(toOrkMotor(next.mountMotors.m!, undefined, () => [ex])).not.toHaveProperty('digest');
   });
 
-  it.each(['before', 'during'] as const)('loads the live catalogue row when an overlay changes %s the curve wait', async when => {
+  it.each(['before', 'during'] as const)('uses the catalogue captured at Apply when an overlay changes %s the load', async when => {
     setCatalogueOverlay(null);
     const original = catalogueDelayFixture();
     const changed = { ...original, propInfo: 'updated propellant', length: original.length + 10, delays: '11' };
@@ -515,12 +519,14 @@ describe('ask at open choices', () => {
       if (when === 'before') install();
       const next = await applyOpenMotorChoices({ tree: { components: [] }, mountMotors: {}, savedConfigs: [], unmatchedRefs: {} },
         null, [group], { g: { kind: 'catalogue', motor: original } }, load);
-      expect(next.mountMotors.m!.meta.propellant).toBe(changed.propInfo);
-      expect(next.mountMotors.m!.meta.availableDelays).toEqual([11]);
-      expect(next.mountMotors.m!.spec.length).toBeCloseTo(changed.length / 1000, 12);
-      expect(next.mountMotors.m!.spec.ejectionDelay).toBe(11);
-      expect(load).toHaveBeenCalledTimes(when === 'before' ? 1 : 2);
-      expect(load.mock.calls.at(-1)).toEqual([changed, 11, reference.digest]);
+      const captured = when === 'before' ? changed : original;
+      const delay = when === 'before' ? 11 : reference.delay;
+      expect(next.mountMotors.m!.meta.propellant).toBe(captured.propInfo || undefined);
+      expect(next.mountMotors.m!.meta.availableDelays).toEqual(delayOptions(captured));
+      expect(next.mountMotors.m!.spec.length).toBeCloseTo(captured.length / 1000, 12);
+      expect(next.mountMotors.m!.spec.ejectionDelay).toBe(delay);
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(load.mock.calls[0]).toEqual([captured, delay, reference.digest]);
     } finally { setCatalogueOverlay(null); }
   });
 

@@ -31,6 +31,40 @@ const ref = (over: Partial<OrkMotorRef> = {}): OrkMotorRef => ({
   ...over,
 });
 
+it.each([
+  ['Müller', 'Möller', false],
+  ['कल', 'काल', false],
+  ['Ракета', 'Ракета', true],
+  // No alias, code or prefix for the user's own curves: another name is another maker.
+  ['Estes Industries', 'Estes', false],
+  ['CTI', 'Cesaroni', false],
+  ['Alpha Hybrids', 'Alpha Rocketry', false],
+  ['Home', 'home', true],
+  ['AT/RCS', 'AT RCS', true],
+  ['Mu\u0308ller', 'Müller', true],
+])('V257-3 compares EX makers %s and %s through library matches', async (fileMaker, libraryMaker, matches) => {
+  const [ex] = parseEng(`X99 29 100 6 0.01 0.024 ${libraryMaker}\n0 0\n0.5 12\n1 0`);
+  const source = ref({ manufacturer: fileMaker, designation: 'X99', diameter: 0.029, length: 0.1 });
+  const result = await matchImportedMotor(source, { catalogue: [], exMotors: [ex!] });
+  expect(result.motor?.meta.exMotorId).toBe(matches ? ex!.motorId : undefined);
+});
+
+it('V257-3 prefers the maker spelling of the file, as v0.257 did, over another spelling of it', async () => {
+  const library = ['AT/RCS', 'AT RCS'].map((maker, i) => ({ ...parseEng(`X99 29 100 6 0.01 0.024 X\n0 0\n0.5 ${12 + i}\n1 0`)[0]!, realManufacturer: maker, motorId: `ex:x99-${i}` }));
+  const open = (manufacturer: string) => matchImportedMotor(ref({ manufacturer, designation: 'X99', diameter: 0.029, length: 0.1 }), { catalogue: [], exMotors: library });
+  expect((await open('at/rcs')).motor?.meta.exMotorId).toBe('ex:x99-0');
+  expect((await open('AT RCS')).motor?.meta.exMotorId).toBe('ex:x99-1');
+  expect((await open('AT-RCS')).motor).toBeUndefined(); // both fit equally: the app asks
+});
+
+it('V257-3 retains the design’s 12 mm exit on the matching embedded Ракета motor', async () => {
+  const [ex] = parseEng('X99 29 100 6 0.01 0.024 Ракета\n0 0\n0.5 12\n1 0');
+  const source = ref({ manufacturer: 'Ракета', designation: 'X99', diameter: 0.029, length: 0.1,
+    exMotorId: ex!.motorId, exDefinition: ex, statedNozzleExitM: 0.012 });
+  const result = await matchImportedMotor(source, { catalogue: [], exMotors: [] });
+  expect(result.motor?.meta.statedNozzleExitM).toBe(0.012);
+});
+
 const dbEntry = (over: Partial<MotorDbEntry> = {}): MotorDbEntry => ({
   motorId: 'x', manufacturerAbbrev: 'Estes', designation: 'C6', commonName: 'C6',
   impulseClass: 'C', diameter: 18, length: 70, type: 'SU',

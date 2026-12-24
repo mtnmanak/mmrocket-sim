@@ -1137,7 +1137,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'components/MotorLengthField.tsx': reviewedCensus.app['components/MotorLengthField.tsx'] + 1,
     // W4N S13a-11-6 names both signs of the existing pressure correction.
     // NozzleField.test covers the mismatch copy. The reference pressure is unchanged.
-    'components/NozzleField.tsx': reviewedCensus.app['components/NozzleField.tsx'] + 1,
+    // Dec21:S10a-b1 displays the case change already checked by nozzleDb.test.
+    'components/NozzleField.tsx': reviewedCensus.app['components/NozzleField.tsx'] + 2,
+    // Dec21:S3d-b1 compares choice counts to disambiguate labels; OpenMotorDialog.test covers tied figures.
+    'components/OpenMotorDialog.tsx': reviewedCensus.app['components/OpenMotorDialog.tsx'] + 3,
     // W3E bounds preference inputs, with stored and typed regressions in
     // flightAdvisories, printers and PreferencesDialog. Recovery adds limit
     // status text and a part-limit note lookup, neither with a new numeric threshold.
@@ -1150,7 +1153,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // MotorBrowser.test checks both waits and the immediate manual check.
     // W4-r30 adds two CSS class literals containing "range". MotorBrowser.test
     // covers their layout wrappers. The filter bounds use the same thresholds.
-    'components/MotorBrowser.tsx': reviewedCensus.app['components/MotorBrowser.tsx'] + 1,
+    // Dec21:S3a-b2 and Dec21:S3a-12 show bore refusal and the applicable delay cap in MotorBrowser.test.
+    'components/MotorBrowser.tsx': reviewedCensus.app['components/MotorBrowser.tsx'] + 3,
     // W3C S3b-b1 enforces the existing mount bore limit at the Scale writer.
     // scaleRocket.test covers rejected and accepted calls without the dialog.
     'tree/scaleRocket.ts': reviewedCensus.app['tree/scaleRocket.ts'] + 1,

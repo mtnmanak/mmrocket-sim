@@ -7,6 +7,7 @@ import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { nozzleForMotorId, type NozzleEntry } from '../services/nozzleDb.js';
 import { addExMotors, getExMotor } from '../services/exMotors.js';
 import { nozzleData } from '../services/nozzleData.js';
+import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from '../services/motorDb.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -125,6 +126,30 @@ const render = async (over: {
 };
 
 const text = () => host.textContent ?? '';
+
+it('Dec21:S10a-b1 explains a changed casing while preserving a file-stated exit', async () => {
+  const motors = (await nozzleData.load()).default.motors;
+  const row = motors.find(m => m.motorId && m.exitDiameterM && m.casingDiameterMm !== undefined
+    && MOTOR_DB.some(db => db.motorId === m.motorId))!;
+  const before = MOTOR_DB.find(m => m.motorId === row.motorId)!;
+  await render({ motorIds: [before.motorId] });
+  expect(text()).not.toContain('catalogue casing size changed');
+  try {
+    act(() => setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: MOTOR_DB_DATE,
+      liveCount: MOTOR_DB.length, added: [], changed: [{ motorId: before.motorId, before,
+        after: { ...before, diameter: row.casingDiameterMm! + 2 }, fields: ['diameter'] }], removed: [], rejected: [] }));
+    await flush();
+    expect(text()).toContain('catalogue casing size changed');
+    expect(host.querySelector('[data-nozzle="published"]')).toBeNull();
+    for (const exitDiameterM of [0.012, 0]) {
+      await render({ motorIds: [before.motorId], exitDiameterM });
+      expect(text()).not.toContain('catalogue casing size changed');
+    }
+    await render({ motors: [{ motorId: before.motorId, count: 1, statedNozzleExitM: row.exitDiameterM! }] });
+    expect(text()).toContain('stated in the design file');
+    expect(text()).not.toContain('catalogue casing size changed');
+  } finally { act(() => setCatalogueOverlay(null)); }
+});
 
 it('ORK111-EXIT shows the design file as the automatic source without asking the catalogue', async () => {
   const nozzleFor = vi.fn(async () => null);

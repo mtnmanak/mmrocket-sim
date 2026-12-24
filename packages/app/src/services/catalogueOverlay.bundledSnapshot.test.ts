@@ -111,12 +111,13 @@ describe('the bundled snapshot record', () => {
     expect(overlay.added.map(m => m.motorId)).toEqual(['new-1']);
   });
 
-  /** A stored overlay carrying an added row from an answering maker, and added, changed and removed rows from a maker the bundle does not carry. */
+  /** A stored overlay with a change to a shipped row and additions from both an answering and a silent maker. */
+  const shipped = MOTOR_DB[0]!;
   const learned = () => ({
     baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date(0).toISOString(), liveCount: MOTOR_DB.length + 2,
     added: [row({ motorId: 'answering-added' }), row({ motorId: 'silent-added', manufacturerAbbrev: 'NoSuchMaker' })],
-    changed: [{ motorId: 'silent-changed', before: row({ motorId: 'silent-changed', manufacturerAbbrev: 'NoSuchMaker' }),
-      after: row({ motorId: 'silent-changed', manufacturerAbbrev: 'NoSuchMaker', avgThrustN: 6 }), fields: ['avgThrustN'] }],
+    changed: [{ motorId: shipped.motorId, before: shipped,
+      after: { ...shipped, avgThrustN: shipped.avgThrustN * 0.99 }, fields: ['avgThrustN'] }],
     removed: ['silent-added'], rejected: [{ entry: row({ motorId: 'refused' }), reason: 'no burn time' }],
     snapshot: { id: `${daysAfter(MOTOR_DB_DATE, 1)}`, generated: daysAfter(MOTOR_DB_DATE, 1), motorsSha256: 'a'.repeat(64),
       curves: { path: `v1/${daysAfter(MOTOR_DB_DATE, 1)}/motorCurves.json`, bytes: 10, sha256: 'b'.repeat(64) } },

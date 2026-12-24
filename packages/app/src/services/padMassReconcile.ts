@@ -5,7 +5,7 @@ import type { MountMotor } from '../model/design.js';
 import { findNode, motorMounts, mountName, mountsTie } from '../tree/treeModel.js';
 import { namedBatchMounts } from './batchLoadout.js';
 import { stripRefPadMass, type migrateLegacyPadMass } from './configSync.js';
-import { LEGACY_PAD_MASS_KEY, type HardwareMassResult } from './hardwareMass.js';
+import { catalogueWeighingMotors, LEGACY_PAD_MASS_KEY, type HardwareMassResult } from './hardwareMass.js';
 import type { HeldNote } from './notices.js';
 import type { OrkMotorRef } from './orkFile.js';
 
@@ -157,6 +157,7 @@ export function reconcileLegacyPadMass(input: LegacyPadMassInput): LegacyPadMass
     };
   }
   if (h.state === 'implausible') {
+    const catalogue = catalogueWeighingMotors(h, name);
     return {
       kind: 'drop',
       mountId: primaryMountId,
@@ -165,10 +166,10 @@ export function reconcileLegacyPadMass(input: LegacyPadMassInput): LegacyPadMass
         tier: 'caution',
         text: h.reason === 'negative'
           ? `The weighed pad mass entered before this version (${text.mass(kg)}) was not kept: it is lighter`
-            + ` than the dry rocket plus the catalogue ${noteField(name)}, so it was weighed with a different motor.`
+            + ` than the dry rocket plus the ${catalogue}, so it was weighed with a different motor.`
             + ' Re-weigh with this motor in and type it under it on Motors & Configuration.'
           : `The weighed pad mass entered before this version (${text.mass(kg)}) was not kept: against the`
-            + ` catalogue ${noteField(name)} it would carry more hardware than the airframe itself. Re-weigh with this`
+            + ` ${catalogue} it would carry more hardware than the airframe itself. Re-weigh with this`
             + ' motor in and type it under it on Motors & Configuration.',
       },
     };
