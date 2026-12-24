@@ -156,7 +156,8 @@ it('S1c-5 drops legacy invalid fields at the library boundary and retains the va
     { ...good, designation: 'Repaired', sampleMassesKg: [0, 0, 0] }, good,
   ]));
   const notes: string[] = [];
-  expect(loadExMotors(notes)).toEqual([{ ...good, designation: 'Repaired', sampleMassesKg: undefined }, good]);
+  const expected = [{ ...good, designation: 'Repaired', sampleMassesKg: undefined }, { ...good, motorId: `${good.motorId}~2` }];
+  expect(loadExMotors(notes)).toEqual(expected);
   expect(notes.join(' ')).toMatch(/Repaired.*stored per-point masses.*burn-off/);
-  expect(loadExMotors()).toEqual([{ ...good, designation: 'Repaired', sampleMassesKg: undefined }, good]);
+  expect(loadExMotors()).toEqual(expected);
 });

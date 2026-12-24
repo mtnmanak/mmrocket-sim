@@ -50,7 +50,7 @@ export function archiveExMotors(
     const captured = validArchivedExMotor(rawCaptured) ? repairStoredExMotor(rawCaptured, capturedNotes) : rawCaptured;
     const spec = loadedSpec && repairFlightSnapshot(loadedSpec, notes, validArchivedExMotor(captured) ? captured : undefined);
     if (!ref.manufacturer && !captured && !current) {
-      cautionNote(notes, 'export-loss', `EX motor ${name}: no maker is available in its loaded data or library definition. The saved file cannot identify a maker for desktop OR. If the original .eng/.rse names a maker, re-import it to include that maker; a source naming only EX has no maker to restore.`);
+      cautionNote(notes, 'export-loss', `EX motor ${name}: no maker is available in its loaded data or library definition. The saved file cannot identify a maker for desktop OR. If the original .eng, .rse or .txt names a maker, re-import it to include that maker; a source naming only EX has no maker to restore.`);
     }
     const snapshotValid = spec && validFlightSnapshot(spec);
     // v0.227 source definitions at the limit could gain an origin on load.
@@ -173,7 +173,7 @@ export function readArchivedExMotors(rocket: XmlElement, notes: string[]): Map<s
         : !validExMotorFields(m) ? `invalid definition, non-finite value, or over ${MAX_EX_MOTOR_SAMPLES} samples per motor`
         : !validArchivedExMotor(m) ? exMotorFlightProblem(m) : null;
       if (reason) {
-        if (!duplicate || !namedDuplicates.has(name)) cautionNote(notes, 'I15.embedded-ex-refused', `Embedded EX motor ${name} was not loaded: ${reason}. ${beyond ? 'Correct its source file or choose another motor before flying.' : 'Re-import its original .eng/.rse file.'}`);
+        if (!duplicate || !namedDuplicates.has(name)) cautionNote(notes, 'I15.embedded-ex-refused', `Embedded EX motor ${name} was not loaded: ${reason}. ${beyond ? 'Correct its source file or choose another motor before flying.' : 'Re-import its original .eng, .rse or .txt file.'}`);
         if (duplicate) namedDuplicates.add(name);
       }
       else usable.push(m as ExMotor);
@@ -181,7 +181,7 @@ export function readArchivedExMotors(rocket: XmlElement, notes: string[]): Map<s
     return new Map(usable.map(m => [m.motorId, repairStoredExMotor(m, notes)]));
   } catch (error) {
     const reason = noteText(error instanceof Error ? error.message : String(error));
-    cautionNote(notes, 'I15.embedded-ex-refused', `Embedded EX motors were refused: ${reason}. Re-import the original .eng/.rse; these motors were not loaded.`);
+    cautionNote(notes, 'I15.embedded-ex-refused', `Embedded EX motors were refused: ${reason}. Re-import the original .eng, .rse or .txt; these motors were not loaded.`);
     return new Map();
   }
 }

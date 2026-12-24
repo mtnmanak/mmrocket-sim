@@ -1,7 +1,7 @@
 import { noteField } from './noteField.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { getCatalogue, matchDbMotor, manufacturerMatches, type MotorDbEntry } from './motorDb.js';
-import { asStageNodes, nameOr, stageDefaultName } from '../tree/treeModel.js';
+import { asStageNodes, hasStageParts, nameOr, stageDefaultName } from '../tree/treeModel.js';
 import { num, numOpt } from '../tree/nodeNum.js';
 import { surfaceRoughnessOf } from '../tree/schema.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
@@ -19,13 +19,15 @@ import { designProvenanceLossNotes } from './designProvenance.js';
 import { cleanDocumentMaterials } from './documentMaterials.js';
 import type { FlightTree } from '../model/design.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
-import type { UnitSelection } from '../prefs/units.js';
+import { INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 
 export type LossyFormat = 'rkt' | 'cdx1';
 export interface FormatLossReport {
   format: LossyFormat;
   /** The real exporter's refusal, without translating or duplicating its rules. */
   refused: string | null;
+  /** An empty design is also refused by the .ork writer. */
+  orkFallback?: false;
   losses: string[];
   hasMachAlt?: true;
 }
@@ -138,6 +140,7 @@ function nodesOf(tree: RocketTree): ComponentNode[] {
 /** Shared assembly for preview, header and post-save notice; never reads the engine or storage. */
 export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): FormatLossReport {
   const losses: string[] = [];
+  const active = input.configs.find(c => c.id === input.activeConfigId);
   losses.push(...designProvenanceLossNotes(input.tree, format));
   // Part materials in RockSim do not preserve the reusable document list.
   const count = cleanDocumentMaterials((input.tree as FlightTree).documentMaterials).length;
@@ -153,22 +156,25 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       ...(input.distanceUnit !== undefined ? { distanceUnit: input.distanceUnit } : {}) });
     else exportCdx1({ name: input.tree.name ?? 'My Rocket', tree: input.tree,
       motors: input.motors, overrides: input.overrides, launch: input.launch, ...input.cdx1Figures,
-      notes: losses, units: input.units, dryRun: true });
+      stageActiveness: active?.stageActiveness, notes: losses, units: input.units, dryRun: true });
   } catch (e) { refused = e instanceof Error ? e.message : String(e); }
   // Remaining loss predicates must inspect the same effective settings as the writer.
   input = { ...input,
     motors: exportIgnitions(input.tree, input.motors, input.overrides ?? {})!,
     tree: resolveFlightState(input.tree, [], null, input.overrides ?? {}, {}).tree };
   const ext = formatExtension(format);
-  const engineSlots = format === 'cdx1' ? cdx1EngineSlots(input) : [];
+  const engineSlots = format === 'cdx1' ? cdx1EngineSlots({ ...input, stageActiveness: active?.stageActiveness }) : [];
   const exportedEngines = engineSlots.map(s => s.engine);
   losses.push(...windProfileSaveNotes(input.launch, ext), ...motorLengthLossNotes(input.tree, ext));
   if (format === 'cdx1') {
-    losses.push(...nozzleExportNotes(input.storedNozzleTree ?? input.tree, ext, exportedEngines));
+    losses.push(...nozzleExportNotes(input.storedNozzleTree ?? input.tree, ext, exportedEngines,
+      engineSlots.map(slot => Boolean(slot.excludedMotors?.length))));
     for (const note of [cdx1RodAimNote(input.launch), cdx1RecoveryDelayNote(input.tree, input.units)]) if (note) losses.push(note);
   }
   const nodes = nodesOf(input.tree);
   const stages = asStageNodes(input.tree);
+  const excludedMotors = new Set(stages.flatMap((stage, i) => engineSlots[i]?.switchedOff
+    ? nodesOf({ components: [stage] }).map(n => overrideFor(input.motors, n.id ?? '')) : []));
   const add = (condition: boolean, text: string) => { if (condition) losses.push(text); };
   const parts = (predicate: (n: ComponentNode) => boolean, text: string) => {
     const found = nodes.filter(predicate);
@@ -179,17 +185,19 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     'Part comments are not saved; use .ork to keep them');
   const launchFields = lostLaunchFields(format, input.launch);
   add(launchFields.length > 0, `Launch settings (${launchFields.join(', ')}) are not saved; another reader opens with its own defaults.`);
-  const active = input.configs.find(c => c.id === input.activeConfigId);
   const otherConfigs = input.configs.filter(c => c.id !== input.activeConfigId);
   add(otherConfigs.length > 0, `Flight configurations: only ${active ? `“${noteField(savedConfigLabel(active, input.tree))}”` : 'the current working setup'} is written. Other configurations' motors, deployment, ignition, separation, stage on/off and stage mass settings are not kept.`);
   // audit 2026-10-11, S1d-1: all-true desktop OR maps lose no disabled stages.
-  // A .CDX1 writes one simulation, and leaves a booster without an engine out of it: that is the mark, kept.
-  const lostMark = (c: SavedConfig) => Object.entries(c.stageActiveness ?? {}).some(([id, on]) => !on && (format !== 'cdx1'
-    || (c === active && (stages[0]?.id === id || engineSlots[stages.findIndex(s => s.id === id)]?.engine !== null))));
-  add(input.configs.some(c => c.motorLoadoutRefusal || lostMark(c)),
-    'Which stages each flight configuration switches off, and the record of configuration motors that could not be loaded, are not kept.');
+  // CDX1 can switch off boosters in the written simulation. Other configurations have their own loss line above.
+  const lostMark = input.configs.some(c => Object.entries(c.stageActiveness ?? {}).some(([id, on]) => !on
+    && (format !== 'cdx1' || (c === active && stages[0]?.id === id))));
+  const loadoutRefusal = input.configs.some(c => c.motorLoadoutRefusal);
+  add(lostMark || loadoutRefusal, lostMark && loadoutRefusal
+    ? 'Which stages each flight configuration switches off, and the record of configuration motors that could not be loaded, are not kept.'
+    : lostMark ? 'Which stages each flight configuration switches off is not kept.'
+      : 'The record of configuration motors that could not be loaded is not kept.');
   add(Object.keys(input.flightData).length > 0, 'Flight summaries, their warnings and simulation provenance are not kept.');
-  const motors = Object.values(input.motors);
+  const motors = Object.values(input.motors).filter(motor => !excludedMotors.has(motor));
   for (const m of motors) {
     add(Boolean(m.exMotorId || m.exMotorSpec || m.exDefinition), `EX motor “${noteField(m.designation)}”: its curve, definition and available delays are not embedded; only a motor reference can travel.`);
   }
@@ -352,16 +360,18 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
         || kids.some(n => n.type === 'transition' && String(n['shape'] ?? 'conical') !== 'conical'),
       `Booster geometry ${named(stage)}: forward noses are omitted, tube boundaries and radii collapse to one tube, and shoulder/boat-tail shapes become conical.`);
       // A blank (automatic) booster gets its one note from nozzleExportNotes.
-      const storedExit = asStageNodes(input.storedNozzleTree ?? input.tree)[stages.indexOf(stage)]?.['nozzleExitDiameter'];
-      add(storedExit != null && num(stage, 'nozzleExitDiameter', 0) > 0 && !exportedEngines[stages.indexOf(stage)],
-        `Booster nozzle ${named(stage)} is not kept because this stage has no exported engine.`);
+      const index = stages.indexOf(stage);
+      const storedExit = asStageNodes(input.storedNozzleTree ?? input.tree)[index]?.['nozzleExitDiameter'];
+      const reason = engineSlots[index]?.excludedMotors?.length ? 'this booster is switched off' : 'this stage has no exported engine';
+      add(storedExit != null && num(stage, 'nozzleExitDiameter', 0) > 0 && !exportedEngines[index],
+        `Booster nozzle ${named(stage)} is not kept because ${reason}.`);
     }
     parts(n => planar(n) && nonzero(n, 'cant', 'rotation'), 'Fin cant and rotation are not kept');
     parts(n => planar(n) && has(n, 'tabHeight', 'tabLength', 'tabOffset'), 'Fin tabs and their positions are not kept');
     const writtenPlanarFin = (n: ComponentNode) => planar(n) && written.fins.has(n);
     parts(n => (writtenPlanarFin(n) || n.type === 'podset') && (n['position'] as { method?: string } | undefined)?.method === 'absolute',
       'Absolute fin or pod positions are not kept; their exported offset becomes zero');
-    parts(n => written.fins.has(n) && n.type === 'freeformfinset', 'Freeform fins reopen as trapezoids; the editable outline and its root origin are not kept');
+    parts(n => written.fins.has(n) && !written.transitionFins.has(n) && n.type === 'freeformfinset', 'Freeform fins reopen as trapezoids; the editable outline and its root origin are not kept');
     const losesWrittenTrailingEdge = (n: ComponentNode) => writtenPlanarFin(n) && losesTrailingEdge(n);
     parts(n => writtenPlanarFin(n) && ((!n['airfoilSection'] && nonzero(n, 'airfoilLeDiamond', 'airfoilTeDiamond', 'finLeRadius'))
       || (Boolean(n['airfoilSection']) && n['crossSection'] !== undefined && n['crossSection'] !== 'airfoil')
@@ -377,7 +387,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       && nodesOf({ components: stages.slice(-1) }).some(n => overrideFor(input.motors, n.id ?? '') === m);
     const stageMotors = stages.map(s => nodesOf({ components: [s] }).flatMap(n => {
       const motor = overrideFor(input.motors, n.id ?? '');
-      return motor && savedMotor(motor) ? [motor] : [];
+      return motor && savedMotor(motor) && !excludedMotors.has(motor) ? [motor] : [];
     }));
     for (const m of motors.filter(savedMotor)) {
       if (!rasaeroManufacturerAbbrev(m.manufacturer)) {
@@ -388,7 +398,9 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
         `Motor “${noteField(m.designation)}”: selected ejection delay (including plugged/Auto) is not kept; the reader chooses its own delay.`);
       const ignition = knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic';
       const chargeHandledByWriter = ignition === 'ejectioncharge' && engineSlots.some(slot => slot.engine && slot.motor === m);
-      add(!launchDelayNoted(m) && !chargeHandledByWriter && (!['automatic', 'burnout'].includes(ignition) || (ignition !== 'burnout' && (m.ignitionDelay ?? 0) !== 0)),
+      const stageIndex = engineSlots.findIndex(slot => slot.engine && slot.motor === m);
+      const coveredByExcludedBooster = stageIndex >= 0 && Boolean(engineSlots[stageIndex + 1]?.excludedLoadedMotor);
+      add(!coveredByExcludedBooster && !launchDelayNoted(m) && !chargeHandledByWriter && (!['automatic', 'burnout'].includes(ignition) || (ignition !== 'burnout' && (m.ignitionDelay ?? 0) !== 0)),
         `Motor “${noteField(m.designation)}”: ignition trigger/timing is not kept; only burnout-relative delays can be written for the upper two stages.`);
     }
     // Automatic is launch only on the bottom active core stage (AxialStage).
@@ -396,6 +408,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     for (let i = 0; i < launchStage; i++) {
       const { engine, motor: m } = engineSlots[i]!;
       if (!engine || !m || (knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic') !== 'automatic') continue;
+      if (engineSlots[i + 1]?.excludedLoadedMotor) continue;
       const below = stageMotors[i + 1] ?? [];
       if (!exportedEngines.slice(i + 1).some(Boolean)) {
         losses.push(`Motor “${noteField(m.designation)}” reopens at launch because there is no exported lower engine; its automatic ejection-charge trigger in the app is not kept.`);
@@ -413,7 +426,8 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       'Bottom-stage ignition delay is not kept; Booster2 has no ignition-delay field.');
     parts(n => n.type === 'launchlug', 'Launch lugs lose placement, spacing, walls and extra instances; only the first lug’s size on each supported sustainer tube is kept, and booster lugs are omitted');
     parts(n => n.type === 'railbutton', 'Rail buttons, including their geometry and drag, are omitted');
-    parts(n => (n.type as string) === 'protuberance', 'Protuberances lose placement, mass and custom Cd settings; grouped frontal areas on sustainer body tubes and two plate angles are kept, subject to rounding. Imported rail guides and launch shoes return to their hardware fields only as 90-degree flat plates with default Cd (unset or nonpositive), count 2 and positive dimensions and field values after formatting, on a written sustainer tube, fin-can tube or booster body. Each hardware field set holds one guide pair; shoe-pair areas combine');
+    parts(n => (n.type as string) === 'protuberance' && !written.omittedCanProtuberances.has(n), 'Protuberances lose placement, mass and custom Cd settings; grouped frontal areas on sustainer body tubes outside fin cans and two plate angles are kept, subject to rounding. Imported rail guides and launch shoes return to their hardware fields only as 90-degree flat plates with default Cd (unset or nonpositive), count 2 and positive dimensions and field values after formatting, on a written sustainer tube, fin-can tube or booster body. Each hardware field set holds one guide pair; shoe-pair areas combine');
+    parts(n => written.omittedCanProtuberances.has(n), 'Protuberance drag on fin-can tubes is omitted. Save .ork to keep these parts and their drag');
     parts(n => n.type === 'streamer', 'Streamers and their deployment settings are omitted');
     const chutes = nodes.filter(n => n.type === 'parachute');
     const slotted = new Set(written.recovery.map(slot => slot.chute));
@@ -425,20 +439,24 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       'Unsupported parachute events and their delays become disabled; these parachutes do not reopen');
     add(chutes.length > 0, 'Parachute construction, names, attachment, packing, lines and materials are not kept. Spill holes are folded into Cd, Auto Cd becomes a number, and the reader recreates recovery on the sustainer.');
     for (const [i, stage] of stages.entries()) {
-      if (i === 0) continue;
+      if (i === 0 || engineSlots[i]?.excludedMotors?.length) continue;
       const event = String(stage['separationEvent'] ?? 'ejection');
       const delay = num(stage, 'separationDelay', 0);
       const engine = Boolean(exportedEngines[i]);
-      if (event !== (engine ? 'burnout' : 'ejection') || (!engine && delay !== 0) || nonzero(stage, 'separationAltitude'))
+      if (event !== (engine ? 'burnout' : 'ejection') || (!engine && delay !== 0))
         losses.push(`Separation ${named(stage)}: ${engine ? `${event} separation becomes burnout with ${event === 'burnout' ? delay : 0} s delay`
           : 'reopens on ejection with 0 s delay because this stage has no exported engine'}.`
           + (delay !== 0 && (event !== 'burnout' || !engine) ? ` The ${delay} s delay is not kept.` : ''));
+      if (num(stage, 'separationAltitude', 200) !== 200) {
+        losses.push(`Separation altitude ${named(stage)} resets to ${noticeQuantity('altitude', 200, input.units ?? INITIAL_UNITS)} on reopen. Save .ork to keep the setting.`);
+      }
     }
   }
   // Editing dependencies and provenance are a single footnote, never a forest
   // of XML-field warnings. Show it only alongside a substantive loss.
   if (losses.length) losses.push('Some editing settings (how positions and automatic sizes were set, grouping and preset provenance) are saved as plain numbers or are not kept.');
-  return { format, refused, losses: [...new Set(losses)], ...(input.fileMachAlt?.length ? { hasMachAlt: true as const } : {}) };
+  return { format, refused, ...(refused && !hasStageParts(input.tree) ? { orkFallback: false as const } : {}),
+    losses: [...new Set(losses)], ...(input.fileMachAlt?.length ? { hasMachAlt: true as const } : {}) };
 }
 
 /** A checkFormatLossSafely report. `incomplete` marks the one-line report of a check that did not finish: its list is not a count. */

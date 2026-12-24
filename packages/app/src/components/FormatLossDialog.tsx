@@ -17,10 +17,11 @@ export function FormatLossDialog({ report, confirm, onSave, onSaveOrk, onClose }
       <p>{formatPhrase(report.format, true)} can't store {lossItems(report.losses.length)} from this design. If you save as {ext}, these will be lost:</p>
       <ul className="format-loss-list">{report.losses.map(loss => <li key={loss}>{loss}</li>)}</ul>
     </>}
-    {!report.incomplete && <p>{nativeSaveNote(report.hasMachAlt === true, report.format, report.refused !== null)}</p>}
+    {!report.incomplete && report.orkFallback !== false && <p>{nativeSaveNote(report.hasMachAlt === true, report.format, report.refused !== null)}</p>}
     </Note>
     <div className="modal-actions">
-      <button className="file-btn" onClick={onSaveOrk}>{confirm || report.refused ? 'Save .ork instead' : 'Save .ork'}</button>
+      {report.orkFallback !== false &&
+        <button className="file-btn" onClick={onSaveOrk}>{confirm || report.refused ? 'Save .ork instead' : 'Save .ork'}</button>}
       {confirm && !report.refused && <button className="file-btn modal-danger" onClick={onSave}>Save {ext} anyway</button>}
       <button className="file-btn" onClick={onClose}>{confirm && !report.refused ? 'Cancel' : 'Close'}</button>
     </div>

@@ -27,7 +27,9 @@ import {
   DEFAULT_CONDITIONS, PANEL_TIME_STEP_CEILING_S, PANEL_TIME_STEP_FLOOR_S, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE, WIND_MS_RANGE,
   type LaunchConditions,
 } from './launchConditions.js';
-import { applyStageNozzles, asStageNodes, freshId, nameOr, nozzleStages, stageDefaultName } from '../tree/treeModel.js';
+import {
+  applyStageNozzles, asStageNodes, EMPTY_DESIGN_SAVE_MESSAGE, freshId, hasStageParts, nameOr, nozzleStages, stageDefaultName,
+} from '../tree/treeModel.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
 import { shapeIsClippable, shapeParamDefault } from '../tree/shapeProfile.js';
 import { importedFinOutlineBudget, savedFinOutlineBudget } from './importFinOutline.js';
@@ -2766,6 +2768,8 @@ export interface OrkExportMotor {
   exDelays?: string;
   designation: string;
   manufacturer?: string;
+  /** Maker token from a confirmed .CDX1 engine reference. */
+  cdx1SourceManufacturer?: string;
   /** Desktop <type> (single|reload|hybrid); omitted from the file when unknown. */
   type?: string;
   /** Desktop motor digest, carried from import — its silent-match tier. */
@@ -2870,6 +2874,8 @@ export interface OrkTreeExportInput {
   workingOverrides?: FlightOverrides;
   /** Include flight inputs the ordinary .ork format cannot round-trip. Only for hashing. */
   forFingerprint?: boolean;
+  /** Crash recovery and flight-data bundles can carry settings from a design with no parts. */
+  allowEmptyRecovery?: boolean;
   /** Preserve the current v1 /describe fragment bytes. */
   legacyAngleText?: boolean;
   exLibrary?: () => readonly ExMotor[];
@@ -3155,8 +3161,11 @@ const hasSummaryData = (fd: OrkExportFlightData | undefined): boolean =>
 
 export function exportOrk({
   name, tree, motors, launch, configs, activeConfigId, measured, flightData,
-  flightDataDefault, notes, onOmittedMotor, workingOverrides = {}, newId, forFingerprint = false, legacyAngleText = false, exLibrary,
+  flightDataDefault, notes, onOmittedMotor, workingOverrides = {}, newId, forFingerprint = false, allowEmptyRecovery = false, legacyAngleText = false, exLibrary,
 }: OrkTreeExportInput): string {
+  if (!forFingerprint && !allowEmptyRecovery && !hasStageParts(tree)) {
+    throw new Error(EMPTY_DESIGN_SAVE_MESSAGE);
+  }
   const uuid = newId ?? configUuid;
   const checkSavedOutline = notes && savedFinOutlineBudget(notes);
   const partCount = countParts(tree.components);
@@ -4263,7 +4272,7 @@ export function exportOrk({
   }
   if (exArchive?.json) {
     emit(2, `<${EX_MOTORS_TAG} version="1">${escapeXml(exArchive.json)}</${EX_MOTORS_TAG}>`);
-    notes?.push('Used EX motors are embedded for the app. Desktop OpenRocket ignores the embedded curves; install the original .eng/.rse there.');
+    notes?.push('Used EX motors are embedded for the app. Desktop OpenRocket needs the original motor files installed separately. Rename a .txt motor file to .eng (RASP text) or .rse (RockSim XML) first.');
   }
   // The mass and balance point the builder actually MEASURED. The ballast this
   // produces ("Build allowance") is an ordinary mass component and always

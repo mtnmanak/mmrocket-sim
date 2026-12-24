@@ -1,14 +1,275 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { OrkRocket, resetEngine, type ComponentNode } from '@online-openrocket/engine';
 import { engineTree } from '../tree/treeModel.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from './launchConditions.js';
 import { checkFormatLoss, type FormatLossInput, type LossyFormat } from './formatLoss.js';
 import { exportRkt, rktComponentInfo } from './rocksimFile.js';
-import { exportCdx1 } from './rasaeroFile.js';
+import { cdx1WrittenParts, exportCdx1, importCdx1 } from './rasaeroFile.js';
+import { exportOrk, importOrk } from './orkFile.js';
 import { MOTOR_DB } from './motorDb.js';
+import { labelMotor } from './motorLabels.testSupport.js';
+import { fileMotorIdentity } from './motorMatch.js';
+import { toOrkMotor } from './orkExportMotors.js';
+import { testMotor } from './autoDelay.testSupport.js';
 
 describe('lossy fix regressions', () => {
+  it('Dec21:S1c-b4 refuses empty file saves with the same reason in both foreign previews', () => {
+    const d = input();
+    d.tree.components[0]!.children = [];
+    const reason = 'Add at least one nose cone, body tube or transition before saving.';
+    expect(checkFormatLoss('cdx1', d)).toMatchObject({ refused: reason, orkFallback: false });
+    expect(checkFormatLoss('rkt', d)).toMatchObject({ refused: reason, orkFallback: false });
+    for (const save of [exportCdx1, exportRkt, exportOrk]) {
+      expect(() => save({ name: 'Empty', tree: d.tree })).toThrow(reason);
+    }
+  });
+
+  it('Dec21:S1c-b4 suppresses the ORK fallback for empty designs refused by the stage limit', () => {
+    const d = input();
+    d.tree.components = Array.from({ length: 4 }, () => ({ type: 'stage', children: [] }));
+    for (const format of ['rkt', 'cdx1'] as const) {
+      expect(checkFormatLoss(format, d)).toMatchObject({ refused: expect.stringContaining('at most 3 stages'), orkFallback: false });
+    }
+  });
+
+  it.each<ComponentNode>([
+    { type: 'masscomponent', mass: 0.01 },
+    { type: 'podset', children: [{ type: 'bodytube', length: 0.15, outerRadius: 0.02 }] },
+    { type: 'podset', children: [] },
+  ])('Dec21:S1c-b4 refuses a RockSim stage containing only $type', part => {
+    const d = input();
+    d.tree.components[0]!.children = [part];
+    const reason = 'Add at least one nose cone, body tube or transition before saving.';
+    expect(checkFormatLoss('rkt', d).refused).toBe(reason);
+    expect(checkFormatLoss('rkt', d).orkFallback).toBeUndefined();
+    expect(() => exportRkt({ name: 'No exterior', tree: d.tree })).toThrow(reason);
+    expect(importOrk(exportOrk({ name: 'No exterior', tree: d.tree })).tree.components[0]!.children)
+      .toContainEqual(expect.objectContaining({ type: part.type }));
+  });
+
+  it('Dec21:S1c-7 keeps editable transition fins and discloses the difference on body tubes', () => {
+    const points = [[0, 0], [0.02, 0.03], [0.04, 0.03], [0.05, 0]];
+    const fin: ComponentNode = { type: 'freeformfinset', points };
+    const d = input();
+    const parts = d.tree.components[0]!.children!;
+    parts.push({ type: 'transition', shape: 'conical', length: 0.1, foreRadius: 0.02, aftRadius: 0.01, children: [fin] });
+    const reopen = () => importCdx1(exportCdx1({ name: 'Fins', tree: d.tree })).tree.components[0]!.children!;
+    const reopened = reopen().find(n => n.type === 'transition')!.children![0]!;
+    expect(reopened.type).toBe('freeformfinset');
+    expect(reopened.points).toHaveLength(points.length);
+    (reopened.points as number[][]).forEach((point, i) => point.forEach((coordinate, j) => expect(coordinate).toBeCloseTo(points[i]![j]!, 5)));
+    expect(line('cdx1', d, 'Freeform fins reopen as trapezoids')).toBe(false);
+    parts.pop();
+    parts[0]!.children = [{ type: 'podset', radiusMethod: 'coaxial', instanceCount: 1,
+      children: [{ type: 'transition', shape: 'conical', length: 0.1, foreRadius: 0.03, aftRadius: 0.02, children: [fin] }] }];
+    const findFreeform = (nodes: ComponentNode[]): ComponentNode | undefined => {
+      for (const node of nodes) {
+        if (node.type === 'freeformfinset') return node;
+        const nested = findFreeform(node.children ?? []);
+        if (nested) return nested;
+      }
+      return undefined;
+    };
+    expect(findFreeform(reopen())).toBeDefined();
+    expect(cdx1WrittenParts(d.tree).transitionFins.has(fin)).toBe(true);
+    expect(line('cdx1', d, 'Freeform fins reopen as trapezoids')).toBe(false);
+    parts[0]!.children = [fin];
+    expect(reopen()[0]!.children![0]!.type).toBe('trapezoidfinset');
+    expect(line('cdx1', d, 'Freeform fins reopen as trapezoids')).toBe(true);
+  });
+
+  it('Dec21:S1c-b8 explains why blank Temperature becomes fixed on reopen', () => {
+    const d = input();
+    d.launch = { ...d.launch, launchAltitudeM: 2682, temperatureC: null };
+    const notes: string[] = [];
+    const xml = exportCdx1({ name: 'Site', tree: d.tree, launch: d.launch, notes });
+    expect(importCdx1(xml).launch?.temperatureC).toBeCloseTo(-2.43, 1);
+    expect(notes).toContainEqual(expect.stringMatching(/Temperature.*fixed.*Site altitude/));
+    expect(line('cdx1', d, 'Temperature is blank')).toBe(true);
+    d.launch.temperatureC = 20;
+    expect(line('cdx1', d, 'Temperature is blank')).toBe(false);
+  });
+
+  it.each(['Loki', 'LOKI'])('Dec21:BX-28 discloses the imported %s maker changing to LR', maker => {
+    const d = input();
+    const picked = testMotor(false);
+    picked.meta = { ...picked.meta, manufacturer: 'Loki', motorId: 'test-loki' };
+    picked.spec.designation = 'Test';
+    d.motors.b = toOrkMotor(picked, undefined, () => []);
+    const xml = exportCdx1({ name: 'Loki test', tree: d.tree, motors: d.motors });
+    expect(xml).toContain('Test  (LR)');
+    expect(line('cdx1', d, 'changes the maker in its engine text')).toBe(false);
+    const imported = importCdx1(xml.replace('Test  (LR)', `Test  (${maker})`));
+    expect(line('cdx1', { ...d, tree: imported.tree, motors: imported.motors }, `from “(${maker})” to “(LR)”`)).toBe(true);
+    const ref = Object.values(imported.motors)[0]!;
+    const loaded = { ...picked, meta: { ...picked.meta, ...fileMotorIdentity(ref), orkMotorId: picked.meta.motorId } };
+    d.motors.b = toOrkMotor(loaded, undefined, () => []);
+    expect(line('cdx1', d, `from “(${maker})” to “(LR)”`)).toBe(true);
+    const unchanged = importCdx1(xml);
+    expect(line('cdx1', { ...d, tree: unchanged.tree, motors: unchanged.motors }, 'changes the maker in its engine text')).toBe(false);
+  });
+
+  it.each([false, true])('Dec21:S1c-g2 reports drag omitted from the fin can (legacy pod: %s)', legacy => {
+    const fixture = join(dirname(fileURLToPath(import.meta.url)), '__fixtures__', 'Show-off.CDX1');
+    const source = readFileSync(fixture, 'utf8');
+    const original = importCdx1(legacy ? source.replace(/(<FinCan>[\s\S]*?<Offset>)([^<]+)/,
+      (_, prefix: string, offset: string) => prefix + (Number(offset) + 0.01)) : source);
+    const d = { ...input(), tree: original.tree };
+    const parts = d.tree.components[0]!.children!;
+    const host = parts.find(n => n.type === 'bodytube' && (legacy ? n.children?.some(p => p.name === 'Fin can') : n.rasaeroPart !== 'fincan'))!;
+    const can = (legacy ? host.children!.find(p => p.name === 'Fin can')!.children!.find(n => n.type === 'bodytube')
+      : parts.find(n => n.rasaeroPart === 'fincan'))!;
+    const bump: ComponentNode = { type: 'protuberance' as ComponentNode['type'], name: 'Test drag bump', dragClass: 'streamlined', width: 0.01, height: 0.01 };
+    const save = () => exportCdx1({ name: original.name, tree: d.tree });
+    (can.children ??= []).push(bump);
+    expect(save()).toContain('<FinCan>');
+    expect(save()).not.toContain('<Protuberance>');
+    expect(line('cdx1', d, 'Protuberance drag on fin-can tubes is omitted')).toBe(true);
+    expect(checkFormatLoss('cdx1', d).losses.find(note => note.includes('grouped frontal areas')) ?? '').not.toContain('Test drag bump');
+    can.children!.pop();
+    (host.children ??= []).push(bump);
+    expect(save()).toContain('<Protuberance>');
+    expect(line('cdx1', d, 'Protuberance drag on fin-can tubes is omitted')).toBe(false);
+    expect(checkFormatLoss('cdx1', d).losses.find(note => note.includes('grouped frontal areas on sustainer body tubes outside fin cans')))
+      .toContain('Test drag bump');
+  });
+
+  it('Dec21:S1d-b5 discloses a changed separation altitude only', () => {
+    const d = input();
+    const booster: ComponentNode = { type: 'stage', id: 'lower', name: 'Booster', separationEvent: 'burnout',
+      separationDelay: 2, separationAltitude: 200, children: [{ type: 'bodytube', id: 'boost', length: 0.3, outerRadius: 0.03 }] };
+    d.tree.components.push(booster);
+    d.motors.boost = { designation: 'G80', manufacturer: 'AeroTech', diameter: 0.029, length: 0.1, delay: 0 };
+    expect(line('cdx1', d, 'Separation “Booster”')).toBe(false);
+    expect(line('cdx1', d, 'Separation altitude “Booster”')).toBe(false);
+    booster.separationAltitude = 300;
+    expect(line('cdx1', d, 'Separation altitude “Booster”')).toBe(true);
+    expect(line('cdx1', d, 'becomes burnout with 2 s')).toBe(false);
+  });
+
+  it('keeps stage marks for loaded boosters when saving CDX1', () => {
+    const d = input();
+    d.tree.components[0]!.id = 'upper';
+    d.motors.b = { designation: 'G80', manufacturer: 'AeroTech', diameter: 0.029, length: 0.1, delay: 0 };
+    for (const i of [1, 2]) {
+      d.tree.components.push({ type: 'stage', id: `stage${i}`, children: [{ type: 'bodytube', id: `motor${i}`, length: 0.3, outerRadius: 0.03 }] });
+      d.motors[`motor${i}`] = { designation: 'G80', manufacturer: 'AeroTech', diameter: 0.029, length: 0.1, delay: 0 };
+    }
+    const stageActiveness = { stage1: false, stage2: false, upper: true };
+    d.configs = [{ id: 'a', name: 'Test', isDefault: true, motors: {}, stageActiveness }];
+    d.activeConfigId = 'a';
+    const save = () => exportCdx1({ name: 'Stages', tree: d.tree, motors: d.motors, stageActiveness });
+    expect(save()).toMatch(/<IncludeBooster1>False<\/IncludeBooster1>[\s\S]*<IncludeBooster2>False<\/IncludeBooster2>/);
+    expect(line('cdx1', d, 'Which stages each flight configuration switches off')).toBe(false);
+    stageActiveness.stage1 = true;
+    expect(save()).toContain('<IncludeBooster1>True</IncludeBooster1>');
+    stageActiveness.upper = false;
+    expect(line('cdx1', d, 'Which stages each flight configuration switches off')).toBe(true);
+    const withoutSustainerMark = save();
+    expect(withoutSustainerMark).toContain('<SustainerEngine>');
+    stageActiveness.upper = true;
+    expect(save()).toBe(withoutSustainerMark);
+  });
+  it.each((['off', 'unknown maker', 'no motor'] as const).flatMap(route => (['burnout', 'automatic', 'ejectioncharge', 'launch', 'never'] as const).map(event => [route, event] as const)))(
+    'says once that a motor stays unlit above a stage .CDX1 leaves out while a lower one lights (%s, %s)', (route, event) => {
+      const d = input();
+      const motor = { designation: 'H101', manufacturer: 'AeroTech', diameter: 0.029, length: 0.1, delay: 5 };
+      d.motors.b = { ...motor, designation: 'G80', ignitionEvent: event };
+      for (const [id, name] of [['mid', 'Middle \nStage'], ['aft', 'Aft Booster']]) {
+        d.tree.components.push({ type: 'stage', id, name, children: [{ type: 'bodytube', id: `${id}-tube`, length: 0.3, outerRadius: 0.03 }] });
+      }
+      d.motors['aft-tube'] = motor;
+      if (route !== 'no motor') d.motors['mid-tube'] = { ...motor, designation: 'H102', manufacturer: route === 'off' ? 'AeroTech' : 'Home' };
+      const stageActiveness = { mid: route !== 'off', aft: true };
+      d.configs = [{ id: 'a', name: 'Test', isDefault: true, motors: {}, stageActiveness }];
+      d.activeConfigId = 'a';
+      const preview = checkFormatLoss('cdx1', d);
+      expect(preview.refused).toBeNull();
+      const unlit = preview.losses.filter(note => note.includes('would stay unlit on reopening'));
+      expect(unlit).toHaveLength(event === 'never' ? 0 : 1);
+      expect(preview.losses.join(' ')).not.toContain('then lights at launch');
+      const xml = exportCdx1({ name: 'Stages', tree: d.tree, motors: d.motors, stageActiveness });
+      expect(xml).toMatch(/<IncludeBooster1>False<\/IncludeBooster1>[\s\S]*<IncludeBooster2>True<\/IncludeBooster2>/);
+      const reopened = importCdx1(xml, { catalogue: ['G80', 'H101'].map(designation => labelMotor(designation, 'AeroTech')) });
+      expect(Object.values(reopened.motors).map(m => [m.designation, m.ignitionEvent])).toEqual([['G80', 'burnout'], ['H101', 'automatic']]);
+    });
+
+  it.each([undefined, 'unmatched', 'refused'] as const)('names every motor on an excluded booster (first motor %s)', cdx1Omission => {
+    const d = input();
+    d.tree.components.push({ type: 'stage', id: 'lower', name: 'Booster', children: [
+      { type: 'bodytube', id: 'boost', length: 0.3, outerRadius: 0.03, children: [{ type: 'innertube', id: 'second' }] },
+    ] });
+    const first = { designation: 'H128W', manufacturer: 'AeroTech', diameter: 0.029, length: 0.1, delay: 0, cdx1Omission };
+    d.motors.boost = first;
+    const stageActiveness = { lower: false };
+    d.configs = [{ id: 'a', name: 'Test', isDefault: true, motors: {}, stageActiveness }];
+    d.activeConfigId = 'a';
+    const preview = () => checkFormatLoss('cdx1', d).losses;
+    expect(preview().find(note => note.includes('is switched off in this configuration'))).toContain('Its motor (H128W)');
+    expect(preview().some(note => note.includes("The app's own flights include it."))).toBe(!cdx1Omission);
+    d.motors.second = { designation: 'K100', manufacturer: 'AeroTech', diameter: 0.029, length: 0.1, delay: 0 };
+    expect(preview().find(note => note.includes('is switched off in this configuration'))).toContain('Its motors (H128W and K100)');
+    expect(preview().join(' ')).toContain('because this booster is switched off');
+    expect(preview().join(' ')).not.toContain('because it has no exported engine');
+  });
+
+  it.each([
+    { off: [1], count: 2, launchIndex: 0 },
+    { off: [1, 2], count: 3, launchIndex: 0 },
+    { off: [2], count: 3, launchIndex: 1, upperEvent: 'ejectioncharge' },
+    { off: [2], count: 3, launchIndex: 1, upperEvent: 'launch' },
+  ])('omits disabled CDX1 boosters $off of $count stages and writes their effective timing ($upperEvent)', ({ off, count, launchIndex, upperEvent }) => {
+    const d = input();
+    d.tree.components[0]!.id = 'upper';
+    const stageActiveness: Record<string, boolean> = {};
+    const motor = { designation: 'G80', manufacturer: 'AeroTech', diameter: 0.029, length: 0.1,
+      delay: 5, ignitionEvent: 'burnout', ignitionDelay: 5 };
+    d.motors.b = { ...motor, ignitionEvent: off.length === 2 ? 'automatic' : 'burnout' };
+    for (let i = 1; i < count; i++) {
+      const id = `stage${i}`;
+      d.tree.components.push({ type: 'stage', id, name: `Booster ${i}`, separationEvent: 'ejection', separationDelay: 2,
+        separationAltitude: 300, nozzleExitDiameter: 0.01,
+        children: [{ type: 'bodytube', id: `motor${i}`, length: 0.3, outerRadius: 0.03 }] });
+      stageActiveness[id] = !off.includes(i);
+      d.motors[`motor${i}`] = { ...motor, designation: `H${100 + i}`,
+        ignitionEvent: i === 1 && launchIndex === 1 ? upperEvent : 'burnout' };
+    }
+    d.configs = [{ id: 'a', name: 'Test', isDefault: true, motors: {}, stageActiveness }];
+    d.activeConfigId = 'a';
+    const notes: string[] = [];
+    const xml = exportCdx1({ name: 'Stages', tree: d.tree, motors: d.motors, stageActiveness, notes });
+    const preview = checkFormatLoss('cdx1', d).losses;
+    for (const i of off) {
+      expect(xml).toContain(`<IncludeBooster${i}>False</IncludeBooster${i}>`);
+      expect(xml).not.toContain(`<Booster${i}Engine>`);
+      expect(xml).toContain(`<Booster${i}Nozzle>0</Booster${i}Nozzle>`);
+      expect(xml).toContain(`<Booster${i}NozzleDiameter>0</Booster${i}NozzleDiameter>`);
+      const sep = i === 1 ? 'Booster1SeparationDelay' : 'Booster2Delay';
+      expect(xml).toContain(`<${sep}>0</${sep}>`);
+      const notice = notes.find(n => n.startsWith(`“Booster ${i}” is switched off`));
+      expect(notice).toContain(`Its motor (H${100 + i}) and its separation setting do not come back`);
+      expect(preview).toContain(notice);
+      expect(preview.join(' ')).not.toMatch(new RegExp(`“Booster ${i}”: separation on the motor|Separation altitude “Booster ${i}”|Motor “H${100 + i}”`));
+      expect(preview).toContain(`Booster nozzle “Booster ${i}” is not kept because this booster is switched off.`);
+    }
+    const tag = launchIndex === 0 ? 'SustainerIgnitionDelay' : 'Booster1IgnitionDelay';
+    expect(xml).toContain(`<${tag}>0</${tag}>`);
+    const catalogue = ['G80', 'H101', 'H102'].map(designation => labelMotor(designation, 'AeroTech'));
+    const reopened = importCdx1(xml, { catalogue });
+    const motors = Object.values(reopened.motors);
+    expect(motors.map(m => m.designation)).toEqual(['G80', ...[1, 2].filter(i => i < count && !off.includes(i)).map(i => `H${100 + i}`)]);
+    expect(motors.at(-1)).toMatchObject({ ignitionEvent: launchIndex === count - 1 ? 'automatic' : 'launch', ignitionDelay: 0 });
+    if (launchIndex < count - 1) expect(preview.join(' ')).toContain('The motor above it then lights at launch.');
+    expect(preview.join(' ')).not.toContain(`Motor “${motors.at(-1)!.designation}”: ignition trigger/timing is not kept`);
+    expect(preview.join(' ')).not.toContain(`Motor “${motors.at(-1)!.designation}” reopens at launch because there is no exported lower engine`);
+    for (const i of off) delete d.motors[`motor${i}`];
+    expect(line('cdx1', d, 'is switched off in this configuration')).toBe(false);
+    for (const i of off) expect(line('cdx1', d, `Booster ${i}: no booster engine is exported`)).toBe(true);
+  });
   it('J23N r6 uses the writer engine selection rather than a motor keyed to the stage itself', () => {
     const d = input();
     d.tree.components.push({ type: 'stage', id: 'lower', name: 'EX Booster', nozzleExitDiameter: 0.008,
@@ -489,7 +750,8 @@ describe('design-specific format losses', () => {
   ] as const)('checks the actual default for %s', (key, value, label, cdxLoss) => {
     const d = input(); d.launch = { ...d.launch, [key]: value } as LaunchConditions;
     expect(line('rkt', d, label)).toBe(true);
-    expect(line('cdx1', d, label)).toBe(cdxLoss);
+    const launchLoss = checkFormatLoss('cdx1', d).losses.find(note => note.startsWith('Launch settings ('));
+    expect(launchLoss?.includes(label) ?? false).toBe(cdxLoss);
     expect(line('rkt', input(), label)).toBe(false);
   });
   it('previews the reopened pressure when a CDX1 sea-level equivalent is outside 28–31 inHg', () => {

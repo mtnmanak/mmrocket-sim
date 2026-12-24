@@ -13,6 +13,7 @@ import { syncActiveConfig } from './configSync.js';
 import { physicsKeyOf } from './designDerivation.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from './launchConditions.js';
 import { withoutWarningAcks } from './warningAck.js';
+import { hasStageParts } from '../tree/treeModel.js';
 
 type DelayInputs = Pick<SessionState, 'tree' | 'mountMotors' | 'savedConfigs' | 'measured' | 'activeConfigId' | 'launch' | 'detachedOverrides'>;
 
@@ -158,6 +159,7 @@ export function autosaveToOrk(s: SessionState): { xml: string; notes: string[]; 
   let omitted = false;
   if (s.fileMachAlt?.length) notes.push(ORK_MACH_ALT_LOSS);
   const xml = exportOrk({
+    allowEmptyRecovery: true,
     notes,
     onOmittedMotor: () => { omitted = true; },
     name: rocketDisplayName(s.tree.name),
@@ -177,7 +179,9 @@ export function autosaveToOrk(s: SessionState): { xml: string; notes: string[]; 
     ...(s.measured ? { measured: s.measured } : {}),
   });
   if (omitted) throw new Error('The recovery .ork would omit a motor; keep the complete raw autosave.');
-  return { xml, notes, reopenable: !restored.refused && !noteFlags(notes).some(note => note.kind === 'I03.part-limit') };
+  const hasParts = hasStageParts(s.tree);
+  if (!hasParts) notes.push('This recovery file holds settings only because the design was empty.');
+  return { xml, notes, reopenable: hasParts && !restored.refused && !noteFlags(notes).some(note => note.kind === 'I03.part-limit') };
 }
 
 /**

@@ -25,6 +25,17 @@ it('Dec21:S1d-b9 quotes the complete RockSim warning button in bold', () => {
   expect(save).toContain("<strong>⚠ The RockSim file format (.rkt) can't store 3 items from this design. Save as .ork to keep the design in the app’s native format.</strong>");
 });
 
+it('names all motor file types in the duplicate embedded ID instructions', () => {
+  const paragraph = html().match(/<p>An embedded EX motor with unreadable fields.*?<\/p>/s)?.[0];
+  expect(paragraph).toContain('re-import the original <code>.eng</code>, <code>.rse</code> or <code>.txt</code> motor files');
+});
+
+it('explains how the app flies a stage .CDX1 leaves out, and the motor above it', () => {
+  const paragraph = html().match(/<p>For <code>\.CDX1<\/code>, a blank .*?<\/p>/s)?.[0];
+  expect(paragraph).toContain("The app's own flights still include that stage and any motor loaded for flight.");
+  expect(paragraph).toContain('the motor above would stay unlit on reopening, and the save note says so.');
+});
+
 it('Dec21:BX-15 describes the Rocket filename fallback with room for an export prefix', () => {
   expect(html().match(/Generated filenames for that design[^.]+\./)?.[0])
     .toBe('Generated filenames for that design use <strong>Rocket</strong> as the rocket’s name.');

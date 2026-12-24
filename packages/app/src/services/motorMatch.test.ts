@@ -722,6 +722,7 @@ describe('file motor length preference (A30-4 round 2)', () => {
     const result = await matchImportedMotor({ ...file, exMotorId: 'ex:missing' }, { catalogue, fetchSpec });
     expect(result.motor).toBeUndefined();
     expect(result.missing).toBe('curve');
+    expect(result.note).toContain('re-import the original .eng, .rse or .txt');
   });
 
   it('does not override an injected explicit choice', async () => {

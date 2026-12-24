@@ -20,6 +20,7 @@ it.each(['non-finite', 'samples', 'definition', 'null'] as const)('keeps good si
   expect([...readArchivedExMotors(archive(raw), notes).keys()]).toEqual(['ex:good']);
   expect(notes).toHaveLength(1);
   expect(notes[0]).toContain('was not loaded:');
+  expect(notes[0]).toContain('Re-import its original .eng, .rse or .txt file.');
 });
 
 it.each([
@@ -113,7 +114,7 @@ it.each([
   expect(notes[0]).not.toContain(control);
   expect(notes[0]).toContain('\u6a5f\u4f53');
   expect(notes[0]).toContain('Embedded EX motors were refused:');
-  expect(notes[0]).toContain('Re-import the original .eng/.rse; these motors were not loaded.');
+  expect(notes[0]).toContain('Re-import the original .eng, .rse or .txt; these motors were not loaded.');
 });
 
 it('preserves ordinary embedded EX refusal text', () => {
@@ -121,5 +122,5 @@ it('preserves ordinary embedded EX refusal text', () => {
   const notes: string[] = [];
 
   expect(readArchivedExMotors(rocket, notes).size).toBe(0);
-  expect(notes).toEqual(['Embedded EX motors were refused: unsupported or repeated extension. Re-import the original .eng/.rse; these motors were not loaded.']);
+  expect(notes).toEqual(['Embedded EX motors were refused: unsupported or repeated extension. Re-import the original .eng, .rse or .txt; these motors were not loaded.']);
 });

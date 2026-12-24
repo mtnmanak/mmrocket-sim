@@ -77,6 +77,16 @@ it('establishes a silent outcome region before a motor answer', async () => {
   expect(status!.textContent).toContain('Imported 1 EX motor');
   expect(status!.classList.contains('sr-only')).toBe(false);
 });
+
+it('shows the EX ID repair in its status region and then acknowledges it', () => {
+  localStorage.setItem('online-openrocket.ex-motors.v1', JSON.stringify([candidate, candidate]));
+  loadExMotors();
+  render();
+  expect(host.querySelector('[role="status"].message-caution')?.textContent).toContain('shared ID');
+  const notes: string[] = [];
+  loadExMotors(notes);
+  expect(notes).toEqual([]);
+});
 it('B establishes an empty alert region that receives a refused selection', async () => {
   render();
   const alert = host.querySelector('[role="alert"]');

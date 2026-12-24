@@ -109,6 +109,8 @@ export const XML_JS_SUITES = [
   'src/services/configSync.test.ts',
   'src/services/autosaveBackup.test.ts',
   'src/services/exMotors.test.ts',
+  'src/services/exMotors.storageNotes.test.ts',
+  'src/services/formatLoss.test.ts',
   'src/services/h4MotorBounds.test.ts',
   'src/services/h4MassProperty.test.ts',
   'src/services/importMotorFiles.test.ts',

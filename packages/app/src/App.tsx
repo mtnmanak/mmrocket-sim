@@ -3793,6 +3793,7 @@ export function App() {
             compInfo: data.compInfo ?? {},
             ...(data.distanceUnit !== undefined ? { distanceUnit: data.distanceUnit } : {}) })
           : exportCdx1({ name, tree: data.tree, overrides: activeOverrides, motors: data.motors, launch,
+            stageActiveness: data.configs.find(c => c.id === data.activeConfigId)?.stageActiveness,
             ...data.cdx1Figures,
             ...(fileMachAlt ? { machAlt: fileMachAlt } : {}) });
         const out = await download(xml, format === 'rkt' ? 'rkt' : 'CDX1', '', report.losses, undefined, generation, saveId);
@@ -5311,7 +5312,7 @@ export function App() {
           </span>
           {liveLossReport && (liveLossReport.refused || liveLossReport.losses.length > 0) && (
             <button className={`design-loss-warning message-tier message-${liveLossReport.refused ? 'danger' : 'caution'}`} onClick={() => setLossDialog({ report: liveLossReport, confirm: false })}>
-              {liveLossReport.refused ? `\u26a0 This design can't be saved in ${formatPhrase(liveLossReport.format)} — save as .ork`
+              {liveLossReport.refused ? `\u26a0 This design can't be saved in ${formatPhrase(liveLossReport.format)}${liveLossReport.orkFallback === false ? '' : ' — save as .ork'}`
                 : liveLossReport.incomplete ? `\u26a0 Couldn't fully check what ${formatPhrase(liveLossReport.format)} can store`
                 : `\u26a0 ${formatPhrase(liveLossReport.format, true)} can't store ${lossItems(liveLossReport.losses.length)} from this design. ${nativeSaveNote(Boolean(fileMachAlt?.length), liveLossReport.format)}`}
             </button>

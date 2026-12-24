@@ -505,7 +505,6 @@ export function planImport(
     launchSiteRefused: pickedLaunch.launchSiteRefused, longitudeCheck: pickedLaunch.longitudeCheck };
   const openRefs = pick ? pick.cfg.motors : imported.motors;
   const openMatches = pick ? pick.matches : resolved.working;
-  const appliedLaunch = importedLaunch(ctx.launch, imported.launch);
   const readerNotes = pick
     ? swapConfigNotes(imported.notes, imported.configNotes, imported.chosenConfigId!, pick.cfg.id, pick.skipNote)
     : imported.notes;
@@ -517,6 +516,8 @@ export function planImport(
   if (!pickedLaunch && imported.launchForSite) imported = {
     ...imported, launch: { ...imported.launch, ...imported.launchForSite(ctx.launch.launchAltitudeM, notes) },
   };
+  // After launchForSite: a RASAero file without a site altitude gets its pad pressure at the altitude that stays.
+  const appliedLaunch = importedLaunch(ctx.launch, imported.launch);
   if (imported.newerFormat) carryFlags(notes, readerNotes.filter(n => n.startsWith('Warning: this file uses format '))
     .map(text => ({ kind: 'note', tier: 'caution', text })));
   if (pick) carryFlags(notes, [{ kind: 'I12.reader-pick-skipped', tier: 'caution', text: pick.skipNote }]);

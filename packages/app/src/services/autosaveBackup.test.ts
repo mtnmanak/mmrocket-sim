@@ -272,6 +272,16 @@ describe('autosavedDesignFile', () => {
     expect(file.notes.join(' ')).toContain('the app cannot reopen this .ork');
     expect(() => importOrk(file.data)).toThrow(/parts/i);
   });
+  it('labels a crash backup of an empty design as settings only', () => {
+    const { xml, reopenable, notes } = autosaveToOrk({
+      tree: { name: 'Empty session', components: [{ type: 'stage', children: [] }] },
+      launch: DEFAULT_CONDITIONS, savedAt: 0,
+    });
+    expect(xml).toContain('Empty session');
+    expect(reopenable).toBe(false);
+    expect(notes.join(' ')).toContain('holds settings only');
+    expect(() => importOrk(xml)).toThrow(/No supported components/);
+  });
   it('S1d-7 preserves plugged delays in a held raw JSON recovery', () => {
     const storage = localStorage;
     vi.stubGlobal('localStorage', { getItem: (key: string) => storage.getItem(key),

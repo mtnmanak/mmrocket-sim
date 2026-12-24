@@ -85,7 +85,8 @@ export function baseDesignation(designation: string): string {
 export function fileMotorIdentity(ref: OrkMotorRef): Partial<MotorMeta> {
   return {
     ...(namedMotorManufacturer(ref.manufacturer)
-      ? { orkManufacturer: ref.manufacturer } : {}),
+      ? { orkManufacturer: ref.manufacturer,
+        ...(ref.matchContext?.source === 'rasaero' ? { cdx1SourceManufacturer: ref.manufacturer } : {}) } : {}),
     ...(ref.motorType ? { orkType: ref.motorType } : {}),
     ...(ref.digest ? { orkDigest: ref.digest } : {}),
     ...(ref.statedNozzleExitM === undefined ? {} : { statedNozzleExitM: ref.statedNozzleExitM }),
@@ -351,7 +352,7 @@ async function matchImportedMotorOnce(
   const fileIdentity = fileMotorIdentity(ref);
   if (ref.exMotorId !== undefined) {
     const ex = ref.exMotorMissing ? undefined : ref.exDefinition;
-    if (!ex) return { note: `EX motor ${noteField(ref.designation)}: its embedded definition is missing or refused; re-import the original .eng/.rse.`, missing: 'curve' };
+    if (!ex) return { note: `EX motor ${noteField(ref.designation)}: its embedded definition is missing or refused; re-import the original .eng, .rse or .txt.`, missing: 'curve' };
     try {
       const db = exToDbEntry(ex);
       const spec = exToMotorSpec(ex, ref.delay);
