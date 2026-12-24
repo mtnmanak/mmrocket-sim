@@ -283,7 +283,7 @@ export function createSwUpdateStore() {
       return elapsed >= 0 && elapsed <= AUTO_APPLY_WINDOW_MS;
     };
     const autoApply = async (worker: ServiceWorker) => {
-      if (manuallyChecked || !workers.get(worker)?.atLoad || !fresh() || !deps.isUntouched() || isReloadHeld()) return;
+      if (stopped || applying || manuallyChecked || !workers.get(worker)?.atLoad || !fresh() || !deps.isUntouched() || isReloadHeld()) return;
       try {
         const others = await trackWorkerQuestion(deps.otherTabsOpen());
         // Recheck after the worker answers: work may have started meanwhile, or a click has applied the update.

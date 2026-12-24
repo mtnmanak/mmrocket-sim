@@ -51,15 +51,19 @@ export function createOfflineStatusStore() {
 
   let nextLook: ReturnType<typeof setTimeout> | undefined;
   let looks = { repairing: 0, waiting: 0 };
+  /** Without a connection there is nothing to look for: its return is an event of its own. */
+  function lookLater(phase: keyof typeof LOOK_AGAIN_MS): void {
+    clearTimeout(nextLook);
+    if (navigator.onLine === false) return;
+    if (phase === 'waiting') looks.repairing = 0;
+    const delays = LOOK_AGAIN_MS[phase];
+    nextLook = setTimeout(() => { void recheck(); }, delays[Math.min(looks[phase]++, delays.length - 1)]);
+  }
   function publishWorker(sw: ServiceWorkerContainer, controller: ServiceWorker, ticket: number, answer: PrecacheAnswer | undefined): void {
     if (ticket !== generation || sw.controller !== controller) return;
     // No answer this time from a worker that has answered before: what is shown stays.
     if (answer) publish(workerStatus(controller, answer.ready));
-    if (state.kind === 'ready' || answer?.ready === null || navigator.onLine === false) return;
-    const phase = answer?.repairing ? 'repairing' : 'waiting';
-    if (phase === 'waiting') looks.repairing = 0;
-    const delays = LOOK_AGAIN_MS[phase];
-    nextLook = setTimeout(() => { void recheck(); }, delays[Math.min(looks[phase]++, delays.length - 1)]);
+    if (state.kind !== 'ready') lookLater(answer?.repairing ? 'repairing' : 'waiting');
   }
 
   // registerSW has no general "controlling" callback. Its onNeedReload is an
@@ -69,7 +73,7 @@ export function createOfflineStatusStore() {
     clearTimeout(nextLook);
     let next: OfflineStatus;
     let empty: ServiceWorkerRegistration | undefined;
-    let silent = false;
+    let again = false;
     try {
       const sw = navigator.serviceWorker;
       if (!sw) {
@@ -77,6 +81,8 @@ export function createOfflineStatusStore() {
       } else {
         const controller = sw.controller;
         const reg = controller ? await sw.getRegistration() : undefined;
+        // Stopped, or a newer probe asks already.
+        if (ticket !== generation) return;
         if (!controller || !reg || reg.active?.scriptURL !== controller.scriptURL) {
           next = registrationError
             ? unavailable('registration failed', registrationError)
@@ -89,23 +95,21 @@ export function createOfflineStatusStore() {
             publishWorker(sw, controller, ticket, copy.answer);
             return;
           }
-          silent = true;
+          // A worker from before the protocol, or one that was slow with its first answer: ask once more.
+          again = looks.waiting === 0;
           next = copy.ready ? readyStatus(controller, copy.detail) : downloadMissing(controller, copy.detail);
           if (!copy.ready) empty = reg;
         }
       }
     } catch (error) {
+      again = true;
       next = unavailable('could not verify', errorText(error));
     }
     // An install callback or a newer probe is stronger than an older async result.
     if (ticket !== generation) return;
     onChecked?.(next, empty);
     publish(next);
-    // A worker from before the protocol, or one that was slow with its first answer: ask once more.
-    if (silent && looks.waiting === 0) {
-      looks.waiting = 1;
-      nextLook = setTimeout(() => { void recheck(); }, LOOK_AGAIN_MS.waiting[0]);
-    }
+    if (again) lookLater('waiting');
   }
 
   function start(register: Register, onRegisteredSW: Registered,
@@ -182,7 +186,10 @@ export function createOfflineStatusStore() {
           void lookAtPrecache(controller).then(answer => {
             if (ticket !== generation || container.controller !== controller) return;
             if (answer) publishWorker(container, controller, ticket, answer);
-            else publish(installed);
+            else {
+              publish(installed);
+              lookLater('waiting');
+            }
           });
         },
         onRegisterError: (error: unknown) => {

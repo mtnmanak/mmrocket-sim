@@ -176,6 +176,15 @@ it('gives the new worker its five seconds after the wait for open questions', as
   await question;
 });
 
+it('asks nothing about other tabs once the update is being applied', async () => {
+  const s = setup({ waiting: true, pagePredicate: true });
+  await s.store.applyUpdate();
+  expect(s.worker.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'SKIP_WAITING' });
+  cleanups.push(setIsUntouched(() => true));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(s.otherTabsOpen).not.toHaveBeenCalled();
+});
+
 it('counts the question about other tabs among those that a click waits for', async () => {
   vi.useFakeTimers();
   let answer!: (others: boolean) => void;

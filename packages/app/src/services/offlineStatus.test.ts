@@ -234,14 +234,56 @@ it('hand r3 leaves the status alone when a worker that has answered before misse
   expect(open).not.toHaveBeenCalled();
 });
 
-it('Dec21:S11-b1 reports an explicit storage failure without falling back or looking again', async () => {
+it('Dec21:S11-b1 reports an explicit storage failure without falling back, and looks again later', async () => {
   const page = live({ ready: null });
   start();
   await settle();
   expect(store.getSnapshot()).toMatchObject({ kind: 'unavailable', reason: 'could not verify' });
-  await page.pass(3_600_000);
-  expect(page.asked).toEqual(['repair']);
+  await page.pass(9_999);
+  expect(page.asked).toHaveLength(1);
+  page.answer = { ready: true };
+  await page.pass(1);
+  expect(store.getSnapshot()).toMatchObject({ kind: 'ready' });
   expect(keys).not.toHaveBeenCalled();
+});
+
+it('looks again after an error of the browser', async () => {
+  const page = live({ ready: true });
+  sw.getRegistration.mockRejectedValueOnce(new Error('Try again'));
+  start();
+  await settle();
+  expect(store.getSnapshot()).toMatchObject({ kind: 'unavailable', reason: 'could not verify', detail: 'Try again' });
+  await page.pass(10_000);
+  expect(store.getSnapshot()).toMatchObject({ kind: 'ready' });
+});
+
+it('asks nothing when it is stopped while the browser looks up the registration', async () => {
+  const page = live({ ready: false });
+  let found!: (value: unknown) => void;
+  sw.getRegistration.mockReturnValueOnce(new Promise(resolve => { found = resolve; }));
+  start();
+  await settle();
+  stop?.(); stop = undefined;
+  found(reg);
+  await page.pass(3_600_000);
+  expect(page.asked).toEqual([]);
+});
+
+it('looks once more when the worker stays silent after an install', async () => {
+  const page = live(null);
+  sw.controller = null;
+  start();
+  await settle();
+  sw.controller = { ...controller, postMessage: (message: { type: string }, [port]: [{ postMessage: (data: unknown) => void }]) => {
+    page.asked.push(message.type);
+    if (page.answer) port.postMessage(page.answer);
+  } } as unknown as ServiceWorker;
+  options.onOfflineReady?.();
+  await page.pass(1000);
+  expect(store.getSnapshot()).toMatchObject({ kind: 'ready' });
+  page.answer = { ready: false, repairing: true };
+  await page.pass(10_000);
+  expect(store.getSnapshot()).toMatchObject(MISSING);
 });
 
 it('Dec21:S11-b1 uses the install result after one second if the readiness probe gets no answer', async () => {
