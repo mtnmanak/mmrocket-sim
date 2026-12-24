@@ -76,6 +76,71 @@ it('drops only invalid optional mount metadata from restored runs', () => {
   expect(restored!.batchMounts![1]).toEqual(goodBatch);
 });
 
+it('Dec21:S1d-10 drops malformed saved paths and fingerprints while retaining motor IDs', () => {
+  const delay = testResolution([['a', testMotor()], ['b', testMotor()]], [5, 5]);
+  const mountPath = 'mp1:stage[0]/bodytube[0]/innertube[0]';
+  const designFingerprint = 'fp1:' + 'ab'.repeat(32);
+  const snapshot = mkRun('valid', {
+    mountPath, designFingerprint, motorId: 'ex:example',
+    delayResolution: { ...delay, mounts: delay.mounts.map(m => ({ ...m, mountPath, count: 1, motorId: 'motor' })) },
+    batchMounts: [{ mountId: 'a', mountName: 'A', role: 'candidate', motor: 'C6', count: 1, mountPath }],
+  });
+  const badPath = 'mp1:stage[0]/bogus[0]/bodytube[0]';
+  const raw = { ...snapshot, id: 'corrupt', mountPath: 'nope', designFingerprint: 'garbage',
+    delayResolution: { ...delay, mounts: [
+      { ...snapshot.delayResolution!.mounts[0]!, mountPath: badPath }, snapshot.delayResolution!.mounts[1]!,
+    ] },
+    batchMounts: [{ ...snapshot.batchMounts![0]!, mountPath: badPath }] };
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([snapshot, raw]));
+  const [valid, corrupt] = loadRuns();
+  expect(valid).toMatchObject({ mountPath, designFingerprint, motorId: 'ex:example',
+    delayResolution: snapshot.delayResolution, batchMounts: snapshot.batchMounts });
+  expect(corrupt).toMatchObject({ id: 'corrupt', motorId: 'ex:example', maxAltitude: snapshot.maxAltitude });
+  expect.soft(corrupt).not.toHaveProperty('mountPath');
+  expect.soft(corrupt).not.toHaveProperty('designFingerprint');
+  expect.soft(corrupt!.delayResolution!.mounts[0]).not.toHaveProperty('mountPath');
+  expect(corrupt!.delayResolution!.mounts[1]?.mountPath).toBe(mountPath);
+  expect.soft(corrupt!.batchMounts![0]).not.toHaveProperty('mountPath');
+  expect(runsToCsv([corrupt!])).not.toMatch(/nope|garbage|bogus/);
+  expect.soft(runsToCsv([raw])).not.toMatch(/nope|garbage|bogus/);
+  const table = runsToTable([raw]);
+  for (const heading of ['Mount path', 'Mount composition', 'Design fingerprint']) {
+    expect.soft(table.rows[0]![table.headers.indexOf(heading)], heading).toBe('');
+  }
+});
+
+it('Dec21:S7f-1 preserves heading names and positions for run-table imports', () => {
+  // Import programs look up exact headings, and some require the first fourteen in order.
+  const runs = [mkRun('ordinary')];
+  for (const headers of [runsToCsv(runs).split('\n')[0]!.split(','), runsToTable(runs).headers]) {
+    expect(headers.slice(0, 14)).toEqual([
+      'Designation', 'Apogee (ft)', 'Velocity (mph)', 'Manufacturer', 'Diameter (mm)',
+      'Type', 'Propellant', 'Case', 'T:W', 'Guide (mph)', 'Accel (Gs)', 'Delay (s)', 'Pad Weight (g)', 'Recovery Weight (g)',
+    ]);
+    expect(headers.slice(87, 92)).toEqual(['Motor ID', 'Mount path', 'Mount composition', 'Design fingerprint', 'Weather place']);
+    expect(headers).not.toContain('Motor ID scope');
+  }
+});
+
+it('V255-TESTS round-trips branch endings, attained height and the canted-fin flag', () => {
+  const branch = { name: 'Booster', apogee: 30, deployments: [], tumbles: false, landingRate: null, safeLandingRate: null };
+  const active = mkRun('recorded', { cantedFins: true, branches: [
+    { ...branch, flightEnd: 'airborne', highestAltitude: 50 },
+    { ...branch, flightEnd: 'ground-separation', highestAltitude: 0 },
+  ] });
+  const old = mkRun('old');
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([old,
+    { ...old, id: 'damaged', cantedFins: 'false', branches: [{ ...branch, flightEnd: 'landed', highestAltitude: '50' }] },
+  ]));
+  addRun(active);
+  const [restored, legacy, damaged] = loadRuns();
+  expect(restored).toMatchObject({ cantedFins: true, branches: active.branches });
+  expect(legacy).not.toHaveProperty('cantedFins');
+  expect(damaged).not.toHaveProperty('cantedFins');
+  expect(damaged?.branches).toEqual([branch]);
+  expect(damaged?.id).toBe('damaged');
+});
+
 it('keeps the successful history write status when the optional fingerprint exceeds quota', () => {
   localStorage.clear();
   addRun(mkRun('launch'));
@@ -412,15 +477,15 @@ it('writes the recorded launch and combination metadata in CSV and XLSX, leaving
   const table = runsToTable(rows, IMPERIAL_UNITS);
   const singleWind = 'wind 4.00 m/s, gust σ 0.50 m/s';
   const profile = 'layers: -25.0 m: 4.00 m/s @ 0.0 deg, gust σ 0.00 m/s; 125.0 m: 8.00 m/s @ -90.0 deg, gust σ 1.25 m/s';
-  expect(table.headers.slice(-8, -4)).toEqual(['Launch guide length (m)', 'Wind profile', 'App version', 'Group delays (s)']);
-  expect(table.rows.map(row => row.slice(-8, -4))).toEqual([
+  expect(table.headers.slice(-9, -5)).toEqual(['Launch guide length (m)', 'Wind profile', 'App version', 'Group delays (s)']);
+  expect(table.rows.map(row => row.slice(-9, -5))).toEqual([
     [1.75, singleWind, appVersion, ''], [1.75, profile, appVersion, JSON.stringify(groupDelays)],
     [1.75, singleWind, '', ''], ['', '', '', ''], ['', '', '', ''],
   ]);
   const [header, singleCsv, comboCsv, oldCsv, legacyCsv] = runsToCsv(rows, IMPERIAL_UNITS).split('\n');
   expect(header!.split(',')).toEqual(table.headers);
-  expect(singleCsv?.endsWith(`,1.75,"${singleWind}",${appVersion},,,,,`)).toBe(true);
-  expect(comboCsv?.endsWith(`,1.75,"${profile}",${appVersion},"${JSON.stringify(groupDelays).replaceAll('"', '""')}",,,,`)).toBe(true);
+  expect(singleCsv?.endsWith(`,1.75,"${singleWind}",${appVersion},,,,,,`)).toBe(true);
+  expect(comboCsv?.endsWith(`,1.75,"${profile}",${appVersion},"${JSON.stringify(groupDelays).replaceAll('"', '""')}",,,,,"Diameter, Motor ID and Mount path: first of 2 motor groups"`)).toBe(true);
   const rawTable = runsToTable([combo]);
   const sheet = strFromU8(unzipSync(tableToXlsx(rawTable.headers, rawTable.rows))['xl/worksheets/sheet1.xml']!);
   const workbook = new DOMParser().parseFromString(sheet, 'application/xml');
@@ -431,11 +496,11 @@ it('writes the recorded launch and combination metadata in CSV and XLSX, leaving
   const csvWind = rawCsv.match(/,1\.75,"((?:[^"]|"")*)",0\.123,"\[/)?.[1]?.replaceAll('""', '"');
   expect(xlsxWind).toBe(profile);
   expect(csvWind).toBe(xlsxWind);
-  expect(rawTable.rows[0]?.at(-5)).toBe(JSON.stringify(groupDelays));
+  expect(rawTable.rows[0]?.at(-6)).toBe(JSON.stringify(groupDelays));
   expect(rawCsv).not.toMatch(/extraGroup|extraMount/);
   expect(combo.exportContext?.launch.windLevels?.[0]?.altitude).toBe(125);
-  expect(oldCsv?.endsWith(`,1.75,"${singleWind}",,,,,,`)).toBe(true);
-  expect(legacyCsv?.endsWith(','.repeat(8))).toBe(true);
+  expect(oldCsv?.endsWith(`,1.75,"${singleWind}",,,,,,,`)).toBe(true);
+  expect(legacyCsv?.endsWith(','.repeat(9))).toBe(true);
 });
 
 it('removes malformed version and group fields without discarding the saved runs', () => {
@@ -457,7 +522,8 @@ it('removes malformed version and group fields without discarding the saved runs
   const invalid = [...batches, ...singles] as SimRun[];
   localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify(invalid));
   const table = runsToTable(invalid);
-  expect(table.rows.map(row => row.slice(-6, -4))).toEqual(invalid.map(() => ['', '']));
+  const metadataColumns = ['App version', 'Group delays (s)'].map(label => table.headers.indexOf(label));
+  expect(table.rows.map(row => metadataColumns.map(column => row[column]))).toEqual(invalid.map(() => ['', '']));
   const restored = loadRuns();
   expect(restored).toHaveLength(invalid.length);
   for (const run of restored) {
@@ -562,12 +628,14 @@ it('N032 summary CSV/table use altitude units for heights and distance units for
   expect(run).toEqual(before);
 });
 
-it('leaves summary CSV and workbook cells blank when a finite altitude overflows in feet', () => {
-  const run = mkRun('oversized', { maxAltitude: 1e308 });
+it('Dec21:S1d-12 leaves CSV and workbook altitude cells blank when feet conversion overflows', () => {
+  const run = mkRun('oversized', { maxAltitude: 1e308, barometricApogeeM: 1e308 });
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([run]));
+  const runs = loadRuns();
   const units = { ...IMPERIAL_UNITS, altitude: 'ft' };
-  const table = runsToTable([run], units);
-  const csv = runsToCsv([run], units).split('\n');
-  for (const header of ['Apogee (ft)', 'Max altitude (ft)']) {
+  const table = runsToTable(runs, units);
+  const csv = runsToCsv(runs, units).split('\n');
+  for (const header of ['Apogee (ft)', 'Max altitude (ft)', 'A barometric altimeter would read (ft)']) {
     expect(table.rows[0]![table.headers.indexOf(header)]).toBe('');
     expect(csv[1]!.split(',')[csv[0]!.split(',').indexOf(header)]).toBe('');
   }

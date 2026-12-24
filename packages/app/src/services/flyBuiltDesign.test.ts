@@ -39,6 +39,7 @@ import { runConfigurationHeading } from './runConfiguration.js';
 import { historyMotorLabel } from '../components/SimResults.js';
 import { flightMotorSummary } from '../components/FlyScreen.js';
 import { addRuns, loadRuns, runsToCsv, runsToTable } from './simStore.js';
+import { curve, separateRing } from './batchSweep.testSupport.js';
 
 /**
  * WHAT THE LAUNCH BUTTON HANDS THE KERNEL AND THE REPORT (2026-10-01).
@@ -1021,7 +1022,7 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
    * has the primary first, so "the first assigned record" would pass them all
    * while the report named the booster's motor over the sustainer's flight.
    */
-  it('names the lead motor consistently and records a switched configuration’s ignored booster flag (S7e-b1)', async () => {
+  it('names the lead motor and its export scope and records a switched configuration’s ignored booster flag (S7e-b1, Dec21:S7f-1)', async () => {
     const base = defaultTree();
     const sustainer = motorMounts(base)[0]!.id!;
     const { tree: staged, newId } = addStage(base);
@@ -1044,6 +1045,16 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
       mountPath: out.run.mountPath, motorId: b6.meta.motorId, count: 1,
     });
     expect(out.run.boosterMotors).toEqual([b6.label]);
+    const unknownMount = { ...out.run, delayMountId: undefined, batchMounts: undefined };
+    // A damaged delay mount that names the booster cannot make its path the reported motor's.
+    const contradicted = { ...out.run, delayMountId: 'boo-mmt' };
+    const identity = runsToTable([out.run, unknownMount, contradicted]);
+    expect.soft(identity.headers.at(-1)).toBe('Motor ID scope');
+    expect.soft(identity.rows.map(row => row.at(-1))).toEqual([
+      'Diameter and Motor ID: reported motor; Mount path: launch mount',
+      'Diameter and Motor ID: reported motor; Mount path: launch mount',
+      'Diameter and Motor ID: reported motor; Mount path: launch mount',
+    ]);
 
     const allActive = { id: 'all', name: 'All active', isDefault: true, motors: state.mountMotors };
     const target = { ...allActive, id: 'sustainer', name: 'Sustainer only', isDefault: false,
@@ -1067,6 +1078,20 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     expect(runConfigurationHeading(saved, 'm')).toContain(disclosure);
     const table = runsToTable([saved]);
     expect(table.rows[0]![table.headers.indexOf('Flight config')]).toContain(disclosure);
+  }, 30000);
+
+  it('Dec21:S7f-1 scopes Launch identity when the reported motor is in the launch mount', async () => {
+    const { tree, targetMountIds: [first, second] } = separateRing();
+    const { out } = await bothWays(blank(tree, {
+      [first!]: mm('E20', { spec: curve('E20'), meta: { label: 'E20', motorId: 'first' } }),
+      [second!]: mm('E22', { spec: curve('E22'), meta: { label: 'E22', motorId: 'second' } }),
+    }), CLASSIC);
+    const { run } = out;
+    expect(run.batchMounts).toHaveLength(2);
+    expect(run.delayResolution!.mounts.find(m => m.mountId === run.delayMountId)?.mountPath).toBe(run.mountPath);
+    const table = runsToTable([run]);
+    expect.soft(table.headers.at(-1)).toBe('Motor ID scope');
+    expect(table.rows[0]?.at(-1)).toBe('Diameter, Motor ID and Mount path: reported motor');
   }, 30000);
 
   it('a two-configuration .ork: the active configuration is named on the run', async () => {

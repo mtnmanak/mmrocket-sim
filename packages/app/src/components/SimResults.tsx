@@ -1,6 +1,6 @@
 import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatSafetyLimit, formatSafetySpeedBand, invalidRecordedSafetyLimits, recordedSafetyLimits, type SafetyLimits } from '../services/safetyLimits.js';
 import { recordedConfiguration, runConfigurationHeading, runConfigurationLabel, runStatus } from '../services/runConfiguration.js';
-import { batchLoadoutText, candidateDelayText, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, reportedLaunchMotor, runMotorName, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
+import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasKeptBatchMotors, missingLaunchLoadoutDelayText, motorCountScope, reportedLaunchMotor, runMotorName, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
 import { guideExitValueLabel } from '../services/guideExitValues.js';
 import type { DesignMatchKey } from '../services/simReport.js';
 import { deploymentRole, openingPolicy } from '../services/simReport.js';
@@ -277,8 +277,10 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
   const safeDeployment = visibleCheck(deploymentVerdict(run));
   const motorScope = motorCountScope(run);
   const reportedMotor = open ? reportedLaunchMotor(run) : '';
-  const motorMetadataLabel = (label: string) => scopedMetadata && !reportedMotor
-    ? `${label} (reported motor)` : label;
+  const mixedBatch = run.motorConfig?.startsWith('mixed ') === true;
+  const candidateOnly = open && !mixedBatch && hasKeptBatchMotors(run);
+  const motorMetadataLabel = (label: string) => candidateOnly ? `${label} (Batch candidate)`
+    : scopedMetadata && !reportedMotor ? `${label} (reported motor)` : label;
   const safety = recordedSafetyLimits(run.safetyLimits);
   const invalid = invalidRecordedSafetyLimits(run.safetyLimits);
   const safetyDisclosure = runSafetyLimitsDisclosure(run, prefs.units);
@@ -579,7 +581,8 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
                   quantity="altitude" />
               )}
               {reportedMotor && <Row label="Reported motor" value={reportedMotor} />}
-              <Row label={motorMetadataLabel('Motor diameter')} value={Number.isFinite(run.motorDiameterMm) ? noticeQuantity('motorDimensions', run.motorDiameterMm! / 1000, prefs.units) : '—'} />
+              <Row label={mixedBatch ? 'Motor diameter (first Batch candidate group)' : motorMetadataLabel('Motor diameter')}
+                value={Number.isFinite(run.motorDiameterMm) ? noticeQuantity('motorDimensions', run.motorDiameterMm! / 1000, prefs.units) : '—'} />
               <Row label={motorMetadataLabel('Manufacturer')} value={run.manufacturer || '—'} />
               <Row label={motorMetadataLabel('Motor type')} value={run.motorType || '—'} />
               <Row label={motorMetadataLabel('Propellant')} value={run.propellant || '—'} />

@@ -102,6 +102,7 @@ import { batchMyCandidates } from './batchMyMotors.js';
 import { batchLoadoutText } from './batchLoadout.js';
 import { runConfigurationLabel } from './runConfiguration.js';
 import { runsToCsv, runsToTable } from './simStore.js';
+import { tableToXlsx } from './xlsx.js';
 import { matchingRecoveryEvents } from './recoveryFlight.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS, uiToSi } from '../prefs/units.js';
 import { designPrintHtml } from './designPrintReport.js';
@@ -145,6 +146,78 @@ it('Dec21:BX-17 records unresolved kept motors in both sweep builders and CSV', 
  */
 
 afterEach(() => { vi.restoreAllMocks(); });
+
+it('Dec21:S1d-4 Dec21:S7b-b1 Dec21:S7f-g1 scopes mixed Batch export cells to the first candidate group', async () => {
+  const tree = clusterRocket('4-ring', 'apogee');
+  const candidates = [
+    { ...entry('small', 'Acme', 'B7', '5'), diameter: 13 },
+    { ...entry('large', 'Acme', 'C3', '5'), diameter: 18 },
+  ];
+  const result = await sweep(input(tree, { candidates, splits: [splitClusterTree(tree, 'mount')!],
+    includeSingles: false, autoDelay: false, safetyLimits: { minRodExitVelocity: 14 } }), {
+    fetchSpec: fetchFrom({ small: { ...curve('B7'), diameter: 0.013 }, large: { ...curve('C3'), diameter: 0.018 } }),
+    nozzleFor: nozzles({}),
+  });
+  expect(result.rows).toHaveLength(1);
+  expect(result.rows[0]!.error).toBeUndefined();
+  const run = result.rows[0]!.run!;
+  const ids = run.delayResolution!.mounts.map(m => m.motorId);
+  expect(new Set(ids)).toEqual(new Set(['small', 'large']));
+  const ordinary = { ...run, batch: true, motorConfig: 'single', batchMounts: undefined, delayResolution: undefined };
+  const table = runsToTable([run, ordinary]);
+  const [csvHeader, csvRow, ordinaryRow] = runsToCsv([run, ordinary]).split('\n').map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
+  const scope = 'Diameter, Motor ID and Mount path: first of 2 motor groups';
+  expect.soft(table.headers.slice(-2)).toEqual(['Safety limits', 'Motor ID scope']);
+  expect.soft(table.rows.map(row => row.at(-1))).toEqual([scope, '']);
+  expect.soft(csvHeader?.slice(-2)).toEqual(['Safety limits', 'Motor ID scope']);
+  expect.soft(csvRow?.at(-1)).toBe(`"${scope}"`);
+  expect.soft(ordinaryRow?.at(-1)).toBe('');
+  const sheet = strFromU8(unzipSync(tableToXlsx(table.headers, table.rows))['xl/worksheets/sheet1.xml']!);
+  const sheetRows = sheet.match(/<row\b.*?<\/row>/g)!;
+  expect.soft(sheetRows[0]).toMatch(/Safety limits.*>Motor ID scope<\/t><\/is><\/c><\/row>$/);
+  expect.soft(sheetRows[1]).toContain(scope);
+  const fields = [
+    ['Diameter (mm)', ids[0] === 'small' ? 13 : 18],
+    ['Motor ID', ids[0]],
+    ['Mount path', run.delayResolution!.mounts[0]!.mountPath],
+  ] as const;
+  for (const [header, value] of fields) {
+    expect(value).toBeDefined();
+    expect(table.rows[0]![table.headers.indexOf(header)]).toBe(value);
+    expect(csvRow![csvHeader!.indexOf(header)]).toBe(String(value));
+  }
+  const composition = JSON.parse(String(table.rows[0]![table.headers.indexOf('Mount composition')]));
+  expect(composition).toEqual(run.delayResolution!.mounts.map(({ mountPath, motorId, count, group }) => ({
+    mountPath, motorId, count, group,
+  })));
+});
+
+it.each([
+  { several: false, keep: true, scope: 'Diameter, Motor ID and Mount path: Batch candidate, not the kept motors' },
+  { several: true, keep: false, scope: 'Mount path: first of 4 candidate mounts' },
+  { several: true, keep: true, scope: 'Diameter, Motor ID and Mount path: Batch candidate, not the kept motors; Mount path: first of 4 candidate mounts' },
+])('Dec21:S7f-g1 scopes a real Batch single with several=$several and keep=$keep', async ({ several, keep, scope }) => {
+  const setup = separateRing();
+  const body = setup.tree.components[0]!.children![1]!;
+  body.children!.push({ ...body.children!.find(m => m.id === 'ring0')!, id: 'kept', name: 'Kept', radialPosition: 0 });
+  const { rows } = await sweep(input(setup.tree, { ...setup,
+    mounts: [...setup.mounts, { ...MOUNT, id: 'kept', label: 'Kept' }],
+    targetMountIds: several ? setup.targetMountIds : undefined,
+    candidates: [entry('a', 'Acme', 'E20', '5')], autoDelay: false,
+    assignedMotors: keep ? { kept: { ...curve('D18'), diameter: 0.018 } } : {},
+    assignedMotorIds: keep ? { kept: 'kept' } : {},
+  }), { fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({}) });
+  expect(rows[0]?.error).toBeUndefined();
+  const run = rows[0]!.run!;
+  expect(run.batchMounts?.filter(m => m.role === 'candidate')).toHaveLength(several ? 4 : 1);
+  expect(run.batchMounts?.filter(m => m.role === 'kept')).toHaveLength(keep ? 1 : 0);
+  const table = runsToTable([run]);
+  expect.soft(table.headers.at(-1)).toBe('Motor ID scope');
+  expect(table.rows[0]?.at(-1)).toBe(scope);
+  // Without the loadout, the delay record still tells the kept motor from the candidates.
+  const bare = runsToTable([{ ...run, batchMounts: undefined, boosterMotors: undefined }]);
+  expect(bare.rows[0]?.at(-1)).toBe(scope);
+});
 
 it.each(['finished', 'cancelled', 'error', 'setup-error'] as const)(
   'S4a-2 releases every Batch-owned handle when %s and preserves the live design', async outcome => {
@@ -290,7 +363,7 @@ it.each([false, true])('136 mixed-only sweeps fetch specs and solve charge delay
   const exported = runsToTable([run]);
   expect(diagnostics).not.toHaveBeenCalled();
   expect(run.windAngleReserve).toBeUndefined();
-  expect(exported.rows[0]?.slice(-4)).toEqual(['', '', '', '']);
+  expect(exported.rows[0]?.slice(-5, -1)).toEqual(['', '', '', '']);
   const [csvHeaders, csvValues] = runsToCsv([run]).split('\n').map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
   for (const [header, detail, field] of [
     ['Delay (s)', 'Delay by mount (s)', 'flownDelay'],
@@ -2827,6 +2900,20 @@ it.each([null, 0.2])('records the resolved curves and per-row weighing for singl
   for (const row of rows) {
     expect(row.error).toBeUndefined();
     const run = row.run!;
+    if (row.combo) {
+      const mounts = run.delayResolution!.mounts;
+      const first = mounts.find(m => m.mountId === run.delayMountId)!;
+      expect(first.group).toBe(1);
+      expect(new Set(mounts.map(m => m.mountPath)).size).toBe(4);
+      const table = runsToTable([run]);
+      const cell = (heading: string) => table.rows[0]![table.headers.indexOf(heading)];
+      expect(cell('Mount path')).toBe(first.mountPath);
+      expect(cell('Motor ID')).toBe(first.motorId);
+      expect(cell('Motor ID scope')).toBe('Diameter, Motor ID and Mount path: first of 2 motor groups');
+      expect(JSON.parse(String(cell('Mount composition')))).toEqual(mounts.map(({ mountPath, motorId, count, group }) => ({
+        mountPath, motorId, count, group,
+      })));
+    }
     expect(run.delayResolution?.mounts.some(mount => mount.mode === 'auto')).toBe(true);
     const recorded = run.batchMounts!.flatMap(mount => mount.motor === null ? [] : [mount.motor]);
     expect(recorded).toHaveLength(4);
@@ -3256,8 +3343,17 @@ it.each([4, 6])('Round 4 retains v0.200 cluster-split %s-ring counts and multise
   expect(result.rows.filter(r => r.run!.motorConfig === `mixed ${n / 2}+${n / 2}`).map(r => r.key)).toEqual(
     [['a', 'b'], ['a', 'c'], ['b', 'c']].map(ids => batchRowKey(`mixed ${n / 2}+${n / 2}`, ids)));
   if (n === 6) {
-    expect(result.rows.filter(r => r.run!.motorConfig === 'mixed 4+2')).toHaveLength(6);
-    expect(result.rows.filter(r => r.run!.motorConfig === 'mixed 2+2+2')).toHaveLength(1);
+    const fourTwo = result.rows.filter(r => r.run!.motorConfig === 'mixed 4+2');
+    expect(fourTwo).toHaveLength(6);
+    // Mount composition numbers three groups on such a row, and its Motor ID is the first one's.
+    const { headers, rows } = runsToTable([fourTwo[0]!.run!]);
+    expect(rows[0]!.at(-1)).toBe('Diameter, Motor ID and Mount path: first of 3 motor groups');
+    const composition = JSON.parse(String(rows[0]![headers.indexOf('Mount composition')])) as { group: number; motorId: string }[];
+    expect(composition.map(m => m.group)).toEqual([1, 2, 3]);
+    expect(rows[0]![headers.indexOf('Motor ID')]).toBe(composition[0]!.motorId);
+    const threeGroups = result.rows.filter(r => r.run!.motorConfig === 'mixed 2+2+2');
+    expect(threeGroups).toHaveLength(1);
+    expect(runsToTable([threeGroups[0]!.run!]).rows[0]?.at(-1)).toBe('Diameter, Motor ID and Mount path: first of 3 motor groups');
   }
 }, 30000);
 

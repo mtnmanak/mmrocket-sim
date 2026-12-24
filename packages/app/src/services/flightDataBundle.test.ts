@@ -9,7 +9,7 @@ import type { FlightResult } from '@online-openrocket/engine';
 import { defaultTree } from '../tree/treeModel.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import type { DeploymentReport, SimRun } from './simReport.js';
-import { buildFlightDataBundle, flightDataBundleContents, flightDataBundleWeatherCredit } from './flightDataBundle.js';
+import { buildFlightDataBundle, flightDataBundleContents, flightDataBundleWeatherCredit, type FlightDataBundleInput } from './flightDataBundle.js';
 import { runExportContext } from './runExportContext.js';
 import { carryWeatherProvenance, undoApply, validWeatherSnapshot, type WeatherSnapshot } from './weatherSnapshot.js';
 import { exportOrk, importOrk } from './orkFile.js';
@@ -20,6 +20,7 @@ import { FlightDataBundleDialog } from '../components/FlightDataBundleDialog.js'
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { isaPressurePa } from './atmosphere.js';
 import { tableToXlsx } from './xlsx.js';
+import { testMotor, testResolution } from './autoDelay.testSupport.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -33,7 +34,7 @@ const input = () => ({ design: { name: 'Test', tree: defaultTree(),
   run, changedSince: ['the design'], includeCoordinates: false,
   measurements: { altimeterType: '', apogeeM: null, maxVelocityMs: null, liftoffMassKg: null, notes: '' },
 });
-const filesOf = (x = input()) => unzipSync(buildFlightDataBundle(x).bytes);
+const filesOf = (x: FlightDataBundleInput = input()) => unzipSync(buildFlightDataBundle(x).bytes);
 
 describe('flight-data bundle', () => {
   const deployment = { openingOk: true, descentOk: true, velocityAtDeployment: 10, descentRate: 5,
@@ -119,10 +120,10 @@ describe('flight-data bundle', () => {
       ...run, barometricApogeeM: 90, exportContext, appVersion: '0.123', batch: true, motorConfig: 'mixed 2+2', groupDelays: rawGroups,
     } }).bytes);
     const [header, row] = strFromU8(files['run.csv']!).split('\n');
-    expect(header?.split(',').slice(-9, -4)).toEqual([
+    expect(header?.split(',').slice(-10, -5)).toEqual([
       'A barometric altimeter would read (m)', 'Launch guide length (m)', 'Wind profile', 'App version', 'Group delays (s)',
     ]);
-    expect(row?.endsWith(`,90,2.5,"wind 3.00 m/s, gust σ 0.50 m/s",0.123,"${JSON.stringify(groupDelays).replaceAll('"', '""')}",,,,`)).toBe(true);
+    expect(row?.endsWith(`,90,2.5,"wind 3.00 m/s, gust σ 0.50 m/s",0.123,"${JSON.stringify(groupDelays).replaceAll('"', '""')}",,,,,"Diameter, Motor ID and Mount path: first of 2 motor groups"`)).toBe(true);
     const exportedRun = JSON.parse(strFromU8(files['run.json']!));
     expect(exportedRun).toMatchObject({ barometricApogeeM: 90, appVersion: '0.123',
       exportContext: { launch: { launchRodLengthM: 2.5, windAverage: 3, windStdDev: 0.5 } },
@@ -419,6 +420,83 @@ describe('flight-data bundle', () => {
     expect(strFromU8(files['manifest.json']!)).toContain('motorDisplayName');
   });
 
+  it('Dec21:S7f-1 Dec21:S7f-b2 scopes staged Launch identity in the run table and bundle', () => {
+    const launchPath = 'mp1:stage[1]/bodytube[0]';
+    const reportedPath = 'mp1:stage[0]/bodytube[0]';
+    const delayResolution = testResolution([['sustainer', testMotor()], ['booster', testMotor()]], [5, 5]);
+    const mounts = [
+      { ...delayResolution.mounts[0]!, mountPath: reportedPath, motorId: 'upper', count: 1 },
+      { ...delayResolution.mounts[1]!, mountPath: launchPath, motorId: 'lower', count: 1 },
+    ];
+    const selected = { ...run, mountPath: launchPath, motorId: 'upper', delayMountId: 'sustainer',
+      delayResolution: { ...delayResolution, mounts } };
+    const files = filesOf({ ...input(), run: selected });
+    const table = runsToTable([selected]);
+    expect.soft(table.headers.slice(87, 90)).toEqual(['Motor ID', 'Mount path', 'Mount composition']);
+    expect.soft(table.rows[0]?.slice(87, 89)).toEqual(['upper', launchPath]);
+    expect.soft(JSON.parse(String(table.rows[0]?.[89]))).toEqual([
+      { mountPath: reportedPath, motorId: 'upper', count: 1 },
+      { mountPath: launchPath, motorId: 'lower', count: 1 },
+    ]);
+    const exported = JSON.parse(strFromU8(files['run.json']!));
+    expect.soft(exported).toMatchObject({ motorId: 'upper', mountPath: launchPath });
+    expect.soft(exported.delayResolution.mounts.map(({ mountPath, motorId }: typeof mounts[number]) => ({ mountPath, motorId })))
+      .toEqual([{ mountPath: reportedPath, motorId: 'upper' }, { mountPath: launchPath, motorId: 'lower' }]);
+    const [header, row] = strFromU8(files['run.csv']!).split('\n');
+    expect.soft(header?.split(',').at(-1)).toBe('Motor ID scope');
+    expect.soft(row).toMatch(/,Diameter and Motor ID: reported motor; Mount path: launch mount$/);
+    const manifest = JSON.parse(strFromU8(files['manifest.json']!));
+    const description = manifest.files.find((f: { path: string }) => f.path === 'run.json').description;
+    expect.soft(description).toContain('motorId identifies the reported motor');
+    expect.soft(description).toContain('mountPath identifies the installed launch mount');
+    expect(description).toContain('delayResolution.mounts');
+  });
+
+  it.each([
+    { changedSince: [], status: 'Current' },
+    { changedSince: ['the design'], status: 'Changed' },
+    { changedSince: null, status: 'Unknown' },
+  ])('Dec21:S7f-b6 writes $status in the bundle CSV from the manifest comparison', ({ changedSince, status }) => {
+    const files = filesOf({ ...input(), changedSince });
+    expect(JSON.parse(strFromU8(files['manifest.json']!)).changedSince).toEqual(changedSince);
+    const [header, row] = strFromU8(files['run.csv']!).split('\n').map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
+    expect(row?.[header!.indexOf('Status')]).toBe(status);
+  });
+
+  it('Dec21:S1d-g4 omits corrupt consequence and nozzle fields from a saved run bundle', () => {
+    const key = 'online-openrocket.sim-runs.v1';
+    const nozzleImpulses = { pressureThrustNs: -0.25, baseReliefNs: 0, curveImpulseNs: 5, pressureThrustPercent: -5 };
+    const pluggedChargeConsequences = ['Main did not deploy.'];
+    const previous = localStorage.getItem(key);
+    localStorage.setItem(key, JSON.stringify([
+      { ...run, id: 'corrupt', pluggedChargeConsequences: [false], nozzleImpulses: { ...nozzleImpulses, pressureThrustNs: '-0.25' } },
+      { ...run, pluggedChargeConsequences, nozzleImpulses },
+      { ...run, id: 'partial', nozzleImpulses: { pressureThrustNs: 1 } },
+      { ...run, id: 'extra', nozzleImpulses: { ...nozzleImpulses, extra: 'damaged' } },
+      { ...run, id: 'string', pluggedChargeConsequences: 'Main did not deploy.' },
+      { ...run, id: 'object', pluggedChargeConsequences: { 0: 'Main did not deploy.' } },
+    ]));
+    try {
+      const [bad, good, partial, extra, string, object] = loadRuns();
+      const exported = (selected: SimRun) => JSON.parse(strFromU8(filesOf({ ...input(), run: selected })['run.json']!));
+      const corrupt = exported(bad!);
+      expect(corrupt).toMatchObject({ id: 'corrupt', maxAltitude: run.maxAltitude });
+      expect.soft(corrupt).not.toHaveProperty('pluggedChargeConsequences');
+      expect(corrupt).not.toHaveProperty('nozzleImpulses');
+      expect(exported(good!)).toMatchObject({ pluggedChargeConsequences, nozzleImpulses });
+      expect(partial).not.toHaveProperty('nozzleImpulses');
+      expect(extra).not.toHaveProperty('nozzleImpulses');
+      for (const [id, malformed] of [['string', string], ['object', object]] as const) {
+        const saved = exported(malformed!);
+        expect.soft(saved.id).toBe(id);
+        expect.soft(saved).not.toHaveProperty('pluggedChargeConsequences');
+      }
+    } finally {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }
+  });
+
   it('documents mixed JSON units and CSV column units without converting saved values', () => {
     const x = input();
     const selected = { ...run, motorDiameterMm: 18, execMs: 411.25, when: 1700000000123,
@@ -449,6 +527,18 @@ describe('flight-data bundle', () => {
     expect(manifest.runTimeUnixMs).toBe(1700000000123);
     expect(JSON.parse(strFromU8(files['launch-and-weather.json']!)).launch).toMatchObject({ temperatureC: 12, pressureHPa: 1000 });
     expect(strFromU8(files['flight-data.csv']!)).toContain('Longitude (°)');
+  });
+
+  it('Dec21:S7f-b9 documents nozzle impulse units and the pressure-thrust percentage denominator', () => {
+    const nozzleImpulses = { pressureThrustNs: -0.25, baseReliefNs: 0, curveImpulseNs: 5, pressureThrustPercent: -5 };
+    const files = filesOf({ ...input(), run: { ...run, nozzleImpulses } });
+    expect(JSON.parse(strFromU8(files['run.json']!)).nozzleImpulses).toEqual(nozzleImpulses);
+    expect(JSON.parse(strFromU8(files['manifest.json']!)).jsonUnits.fields).toMatchObject({
+      'nozzleImpulses.pressureThrustNs': 'N·s',
+      'nozzleImpulses.baseReliefNs': 'N·s',
+      'nozzleImpulses.curveImpulseNs': 'N·s',
+      'nozzleImpulses.pressureThrustPercent': '% of ignited nozzle-equipped motors’ curve impulse',
+    });
   });
 
   it.each([

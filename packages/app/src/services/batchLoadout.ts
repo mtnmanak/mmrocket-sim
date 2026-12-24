@@ -128,6 +128,49 @@ export function motorCountScope(run: Pick<SimRun, 'importedSummary' | 'batch' | 
   return completeFlightMotorCount(run) ? 'installed in complete flight' : 'scope unknown';
 }
 
+/** Whether a Batch row flew motors besides its candidate, from the loadout or, where that is missing, the delay record. */
+export function hasKeptBatchMotors(run: Pick<SimRun, 'batch' | 'motorConfig' | 'batchMounts' | 'boosterMotors' | 'delayResolution' | 'batchTargetMountIds'>): boolean {
+  if (run.batch !== true && !run.motorConfig) return false;
+  if (validBatchMounts(run.batchMounts)) return run.batchMounts.some(m => m.role === 'kept');
+  if (Array.isArray(run.boosterMotors) && run.boosterMotors.length > 0) return true;
+  // The groups of a mixed row are candidates too, and its delay record does not tell them from a kept motor.
+  if (run.motorConfig?.startsWith('mixed') || !validDelayResolution(run.delayResolution)) return false;
+  const targets = validBatchTargetMountIds(run.batchTargetMountIds) ? run.batchTargetMountIds : [];
+  return targets.length ? run.delayResolution.mounts.some(m => !targets.includes(m.mountId)) : run.delayResolution.mounts.length > 1;
+}
+
+/** Explain where the three scalar motor identity fields come from. */
+export function motorIdScope(run: SimRun): string {
+  if (run.importedSummary) return '';
+  const mounts = validBatchMounts(run.batchMounts) ? run.batchMounts : [];
+  const delays = validDelayResolution(run.delayResolution) ? run.delayResolution.mounts : [];
+  const pattern = /^mixed (\d+(?:\+\d+)+)$/.exec(run.motorConfig ?? '')?.[1];
+  if (pattern) {
+    // A 4+2 row flies three groups of two: count them as Mount composition and Group delays number them.
+    const groups = Math.max(pattern.split('+').length, ...delays.map(m => m.group ?? 0));
+    return `Diameter, Motor ID and Mount path: first of ${groups} motor groups`;
+  }
+
+  if (run.batch === true || run.motorConfig) {
+    const count = hasMultipleBatchTargets(run) ? run.batchTargetMountIds!.length
+      : mounts.filter(m => m.role === 'candidate').length;
+    const firstMount = count > 1 ? `Mount path: first of ${count} candidate mounts` : '';
+    if (!hasKeptBatchMotors(run)) return firstMount;
+    const candidate = 'Diameter, Motor ID and Mount path: Batch candidate, not the kept motors';
+    return firstMount ? `${candidate}; ${firstMount}` : candidate;
+  }
+
+  if (mounts.filter(m => m.role !== 'empty').length < 2 && delays.length < 2 && !hasLegacyLaunchPeers(run)) return '';
+  // The loadout frozen at launch names the reported motor's mount; a damaged delay mount cannot overrule it.
+  const leads = mounts.filter(m => m.role === 'candidate');
+  const reportedId = leads.length === 1 ? leads[0]!.mountId : recordedPrimaryMountId(run, '');
+  const reportedPath = mounts.find(m => m.mountId === reportedId)?.mountPath
+    ?? delays.find(m => m.mountId === reportedId)?.mountPath;
+  return reportedPath && reportedPath === run.mountPath
+    ? 'Diameter, Motor ID and Mount path: reported motor'
+    : 'Diameter and Motor ID: reported motor; Mount path: launch mount';
+}
+
 /** The recorded Launch motor whose metadata and delay the report shows. */
 export function reportedLaunchMotor(run: Pick<SimRun, 'batch' | 'importedSummary' | 'batchMounts' | 'motorConfig' | 'completeMotorCount' | 'motor' | 'motorDisplayName' | 'manufacturer' | 'boosterMotors'>): string {
   if (run.batch === true || run.motorConfig || run.importedSummary) return '';

@@ -101,7 +101,10 @@ function overrideSummary(run: ConfigurationRecord, unit: string): string {
 
 /** Use the same recorded-result comparison as the selected report. */
 export function runStatus(run: SimRun, current: DesignMatchKey | null) {
-  const changed = changedSinceRun(run, current);
+  return runStatusFromChanges(changedSinceRun(run, current));
+}
+
+export function runStatusFromChanges(changed: string[] | null) {
   return changed === null ? { label: 'Unknown', title: 'Not recorded or cannot compare' }
     : changed.length ? { label: 'Changed', title: `${listAnd(changed)} changed since this flight` }
     : { label: 'Current', title: 'Matches the design, motors and launch conditions' };
