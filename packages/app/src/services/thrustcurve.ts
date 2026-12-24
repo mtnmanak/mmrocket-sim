@@ -1349,11 +1349,12 @@ function writeCurveCache(
 }
 
 function storeCurveCache(motorId: string, entry: string, publication?: string, provisional?: boolean): void {
-  const cacheKey = publication ? publicationCachePrefix(motorId) + publication : CACHE_PREFIX + motorId;
+  let cacheKey = publication ? publicationCachePrefix(motorId) + publication : CACHE_PREFIX + motorId;
   try {
-    // A slower download in another tab cannot displace verified data for this publication.
+    // An unconfirmed download does not displace the publication's confirmed curve. Kept in the motor-only slot, it is still
+    // found by a saved digest that names it.
     const existing = publication && provisional ? readCurveCacheEntry(motorId, cacheKey, publication) : null;
-    if (existing?.verifiedEvidence && !existing.provisional) return;
+    if (existing?.verifiedEvidence && !existing.provisional) cacheKey = CACHE_PREFIX + motorId;
     if (liveKeys().length >= MAX_CACHED_CURVES + Number(localStorage.getItem(cacheKey) !== null)) evictOldest(EVICT_TO, motorId);
     localStorage.setItem(cacheKey, entry);
   } catch {
@@ -1708,14 +1709,13 @@ async function pickUnbundledCurve(
   if (verified && digest && !DESKTOP_DIGEST.test(digest)) return fromCache(verified, 'absent');
   // 6.
   if (!snapshot && verified && settled(verified)) return fromCache(verified, cachedDigest(verified));
-  // The snapshot's curves file may take 120 s to give up (catalogueClient.ts).
-  if (kept && isOffline()) return standIn(kept, 'offline');
-
   // The curated file never replaces a bundled curve, and a shipped motor without one is never asked for at thrustcurve.org.
   const curveless = Boolean(snapshot && shipped && !bundleFailed && !await bundleListsMotor(motorId));
   const added = !shipped && (overlay?.added.some(m => m.motorId === motorId) ?? false);
   const curated = added || curveless;
   const ready = own && settled(own) ? own : undefined;
+  // The snapshot's curves file may take 120 s to give up (catalogueClient.ts).
+  if (kept && isOffline()) return ready && !curated ? fromCache(ready, cachedDigest(ready)) : standIn(kept, 'offline');
   let answered = false;
   let unread: Error | undefined;
   let unusable: Error | undefined;

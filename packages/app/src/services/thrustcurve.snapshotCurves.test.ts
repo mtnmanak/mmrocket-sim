@@ -663,6 +663,35 @@ describe('an added motor', () => {
       expect(repeat.cacheFallback).toBe(state === 'unreadable' ? 'failed' : undefined);
     });
 
+    it('row 1: a download made beside a confirmed curve is found again by the digest that names it', async () => {
+      const { overlay } = await install({ [addedMotor.motorId]: [file(60)] }, { added: [addedMotor] });
+      await tc.curveFiles(addedMotor);
+      await reload(overlay);
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).startsWith(CATALOGUE_BASE)) return new Response('down', { status: 503 });
+        tcRequests.push(String(input));
+        return downloadResponse(addedMotor, liveFile);
+      }));
+      const named = [];
+      for (let i = 0; i < 4; i++) named.push(await tc.curveFiles(addedMotor, { digest }));
+      const plain = await tc.curveFiles(addedMotor);
+      expect(tcRequests).toHaveLength(1);
+      for (const read of named) expect(read).toMatchObject({ digest: { named: 'flown' }, flown: { samples: snapshotSamples(liveFile) } });
+      expect(plain.flown.samples).toEqual(snapshotSamples(file(60)));
+      expect(plain.cacheFallback).toBeUndefined();
+    });
+
+    it.each([false, true])('row 2: offline, the caution is only for a motor that the curated file can answer for (added: %s)', async added => {
+      const { pub } = await install({}, { added: added ? [addedMotor] : [] });
+      localStorage.setItem(`tc:samples:v8:${addedMotor.motorId}`, JSON.stringify({ samples: snapshotSamples(liveFile),
+        source: pub.entry.curves.sha256, origin: 'download', curveEvidence: 2, downloadIdentityChecked: true }));
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      const read = await tc.curveFiles(addedMotor);
+      expect(read.flown.samples).toEqual(snapshotSamples(liveFile));
+      expect(read.cacheFallback).toBe(added ? 'offline' : undefined);
+      expect([...tcRequests, ...catalogueRequests]).toEqual([]);
+    });
+
     it('row 7: a curve withdrawn everywhere stands in with a caution', async () => {
       await install({ [addedMotor.motorId]: [file(40)] }, { added: [addedMotor] });
       await tc.curveFiles(addedMotor);
