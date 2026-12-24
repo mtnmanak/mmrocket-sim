@@ -31,7 +31,9 @@ function writeStl(soup: number[], name: string): Uint8Array {
   const bytes = new Uint8Array(HEADER_BYTES + 4 + TRIANGLE_BYTES * count);
   const dv = new DataView(bytes.buffer);
 
-  const header = `MMRocket Sim ${name} (units: mm)`;
+  const prefix = 'MMRocket Sim ';
+  const suffix = ' (units: mm)';
+  const header = `${prefix}${name.slice(0, HEADER_BYTES - prefix.length - suffix.length)}${suffix}`;
   for (let i = 0; i < HEADER_BYTES && i < header.length; i++) {
     const c = header.charCodeAt(i);
     bytes[i] = c >= 0x20 && c < 0x7f ? c : 0x3f; // printable ASCII, else '?'

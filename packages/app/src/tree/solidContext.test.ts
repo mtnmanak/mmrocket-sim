@@ -1,22 +1,121 @@
 import { describe, expect, it } from 'vitest';
 
-it.each([false, true])('keeps a stated hole beside a wider centered tube (coupler=%s)', wrapped => {
-  const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003, innerRadius: 0.005 };
-  const tube: ComponentNode = { type: 'innertube', length: 0.3, outerRadius: 0.012 };
+it.each([false, true])('Dec21:S4b-b2 keeps a 20 mm hole and warns beside a 30 mm tube (coupler=%s)', wrapped => {
+  const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003, innerRadius: 0.01 };
+  const tube: ComponentNode = { type: 'innertube', length: 0.3, outerRadius: 0.015 };
   const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.3, outerRadius: 0.03,
     children: [ring, wrapped ? { type: 'tubecoupler', length: 0.3, children: [tube] } : tube] }] };
   const context = solidContextFor(tree, ring);
-  if (wrapped) {
-    expect(context.mountLayoutUnresolved).toBe(true);
-    expect(componentLoop(ring, context)).toBeNull();
-    expect(() => paperTemplateGeometry(ring, context)).toThrow(/wider than this ring's hole/);
-    expect(componentDxf(ring, context, 'Centered tube')).toBeNull();
-    return;
+  const loop = componentLoop(ring, context)?.loop ?? [];
+  expect(Math.min(...loop.map(([, r]) => r))).toBeCloseTo(0.01, 12);
+  const paper = paperTemplateGeometry(ring, context, undefined, tree);
+  expect(paper.circles).toEqual([expect.closeTo(0.0297, 12), 0.01]);
+  expect(paper.notes.join(' ')).toMatch(/Caution:.*10 mm.*cannot pass/);
+  expect(componentDxf(ring, context, 'Centered tube', undefined, tree)?.text).toContain('Caution:');
+});
+
+it.each([
+  { inside: 0.02, direct: 0.01, shortfall: false },
+  { inside: 0.01, direct: 0.02, shortfall: true },
+])('Dec21:W3-r24 compares a coupler-held tube to the stated bore %j', ({ inside, direct, shortfall }) => {
+  const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003, innerRadius: inside };
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.3, outerRadius: 0.04, children: [
+    ring, { type: 'innertube', length: 0.3, outerRadius: direct },
+    { type: 'tubecoupler', length: 0.3, children: [
+      { type: 'innertube', length: 0.3, outerRadius: 0.015 },
+    ] },
+  ] }] };
+  const paper = paperTemplateGeometry(ring, solidContextFor(tree, ring), undefined, tree);
+  expect(paper.circles[1]).toBe(inside);
+  expect(paper.notes.some(note => note.startsWith('Caution:'))).toBe(shortfall);
+});
+
+it.each([
+  { outerRadius: 0.005, radialPosition: 0.025 },
+  { outerRadius: 0.021, thickness: 0.001 },
+])('Dec21:S4b-b2 ignores tubes that clear the ring stock %j', dimensions => {
+  const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003, outerRadius: 0.02, innerRadius: 0.01 };
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.3, outerRadius: 0.05, children: [
+    ring, { type: 'innertube', length: 0.3, ...dimensions },
+  ] }] };
+  const paper = paperTemplateGeometry(ring, solidContextFor(tree, ring), undefined, tree);
+  expect(paper.circles).toEqual([0.02, 0.01]);
+  expect(paper.notes.join(' ')).not.toContain('Caution:');
+});
+
+it.each([0.00005, 0.0005, 0.0006])('Dec21:S4b-b2 allows catalogue diameter rounding with a shortfall of %s m', shortfall => {
+  const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003, innerRadius: 0.01 };
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.3, outerRadius: 0.05, children: [
+    ring, { type: 'innertube', length: 0.3, outerRadius: 0.01 + shortfall / 2 },
+  ] }] };
+  const paper = paperTemplateGeometry(ring, solidContextFor(tree, ring), undefined, tree);
+  expect(paper.circles[1]).toBe(0.01);
+  expect(paper.notes.some(note => note.startsWith('Caution:'))).toBe(shortfall > 0.0005);
+});
+
+it('Dec21:S4b-b2 allows catalogue rounding for siblings inside the same coupler', () => {
+  const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003, innerRadius: 0.01 };
+  const tube: ComponentNode = { type: 'innertube', length: 0.3, outerRadius: 0.0102 };
+  const coupler: ComponentNode = { type: 'tubecoupler', length: 0.3, children: [ring, tube] };
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.3, outerRadius: 0.05, children: [coupler] }] };
+  const paper = paperTemplateGeometry(ring, solidContextFor(tree, ring), undefined, tree);
+  expect(paper.circles[1]).toBe(0.01);
+  expect(paper.notes.join(' ')).not.toContain('Caution:');
+});
+
+it.each(['centred', 'off-centre', 'cluster', 'coupler'] as const)('S13a-12-1 checks a stated zero opening against a %s mount', async layout => {
+  const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003, innerRadius: 0 };
+  const tube: ComponentNode = { type: 'innertube', length: 0.3, outerRadius: 0.009,
+    radialPosition: layout === 'off-centre' || layout === 'coupler' ? 0.01 : 0,
+    cluster: layout === 'cluster' ? '4-ring' : 'single' };
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.3, outerRadius: 0.05, children: [
+    ring, layout === 'coupler' ? { type: 'tubecoupler', length: 0.3, children: [tube] } : tube,
+  ] }] };
+  const ctx = solidContextFor(tree, ring);
+  if (layout === 'centred') {
+    expect(await componentSolid(ring, ctx)).not.toBeNull();
+    expect(componentDxf(ring, ctx, 'Solid ring', undefined, tree)?.text).toContain('This ring has no hole, and a tube crosses it.');
+    expect(paperTemplateGeometry(ring, ctx, undefined, tree).notes.join(' ')).toContain('This ring has no hole, and a tube crosses it.');
+  } else {
+    expect(ctx.mountLayoutUnresolved).toBe(true);
+    expect(await componentSolid(ring, ctx)).toBeNull();
+    expect(componentDxf(ring, ctx, 'Solid ring', undefined, tree)).toBeNull();
+    expect(() => paperTemplateGeometry(ring, ctx, undefined, tree)).toThrow(/Lay the holes out by hand/);
   }
-  expect(context.mountLayoutUnresolved).not.toBe(true);
-  expect(componentLoop(ring, context)).not.toBeNull();
-  expect(paperTemplateGeometry(ring, context).circles).toEqual([expect.closeTo(0.0297, 12), 0.005]);
-  expect(componentDxf(ring, context, 'Centered tube')).not.toBeNull();
+});
+
+it('Dec21:S4b-b2 refuses the Level 3 ring with off-centre rods outside its hole', () => {
+  const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003, innerRadius: 0.051115 };
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.3, outerRadius: 0.06985, children: [
+    ring, { type: 'innertube', length: 0.3, outerRadius: 0.051105 },
+    ...[0, Math.PI].map(radialDirection => ({ type: 'innertube', length: 0.3, outerRadius: 0.003175,
+      radialPosition: 0.059, radialDirection }) as ComponentNode),
+  ] }] };
+  expect(solidContextFor(tree, ring).mountLayoutUnresolved).toBe(true);
+});
+
+it('Dec21:S4b-b2 accepts a cluster contained in one large centred hole', () => {
+  const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003, innerRadius: 0.03 };
+  const tube: ComponentNode = { type: 'innertube', length: 0.3, outerRadius: 0.01, cluster: '4-ring' };
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.3, outerRadius: 0.05, children: [ring, tube] }] };
+  const ctx = solidContextFor(tree, ring);
+  expect(componentLoop(ring, ctx)).not.toBeNull();
+  expect(paperTemplateGeometry(ring, ctx, undefined, tree).notes.join(' ')).not.toContain('Caution:');
+});
+
+it('Dec21:W3-r24 checks a ring inside a coupler against crossing tubes attached to the airframe', () => {
+  const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003, innerRadius: 0.01,
+    position: { method: 'top', offset: 0 } };
+  const mount: ComponentNode = { type: 'innertube', length: 0.1, outerRadius: 0.012,
+    position: { method: 'top', offset: 0 } };
+  const host: ComponentNode = { type: 'tubecoupler', length: 0.12, children: [ring],
+    position: { method: 'top', offset: 0.1 } };
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.4, outerRadius: 0.03,
+    children: [host, mount] }] };
+  const template = () => paperTemplateGeometry(ring, solidContextFor(tree, ring), undefined, tree);
+  expect(template().notes.some(note => note.startsWith('Caution:'))).toBe(false);
+  mount['position'] = { method: 'top', offset: 0.06 };
+  expect(template().notes.join(' ')).toMatch(/Caution:.*4 mm.*cannot pass/);
 });
 
 it.each([false, true])('flags an obstructing coupler descendant beside a direct bore tube (coupler first=%s)', couplerFirst => {
@@ -582,16 +681,22 @@ describe('C-A7: a ring around more than one centred tube', () => {
     expect(componentDxf(ring, ctx, 'Ninja')).not.toBeNull();
     expect(paperTemplateGeometry(ring, ctx).circles).toEqual([0.0494919, 0.0287401]);
   });
-  it('refuses Goblin-style four off-axis 75 mm mounts even with a stated 80 mm ID', async () => {
+  it('Dec21:S4b-b2 refuses four off-axis 80 mm tubes until the stated hole contains them', async () => {
     const t = tree({ id: 'bt', type: 'bodytube', length: 1, outerRadius: 0.1016, thickness: 0.0021, children: [
-      ...[0, 1, 2, 3].map(i => ({ id: `mount${i}`, type: 'innertube', length: 1, outerRadius: 0.0375,
+      ...[0, 1, 2, 3].map(i => ({ id: `mount${i}`, type: 'innertube', length: 1, outerRadius: 0.04,
         radialPosition: 0.0566, radialDirection: i * Math.PI / 2, motorMount: true })),
       { id: 'ring', type: 'centeringring', length: 0.003, outerRadius: 0.0995, innerRadius: 0.04 },
     ] });
     const ring = find(t, 'ring'), ctx = solidContextFor(t, ring);
-    expect(componentLoop(ring, ctx)).toBeNull();
     expect(await componentSolid(ring, ctx)).toBeNull();
-    expect(componentDxf(ring, ctx, 'Goblin')).toBeNull();
-    expect(() => paperTemplateGeometry(ring, ctx)).toThrow(/holes/);
+    expect(componentDxf(ring, ctx, 'Goblin', undefined, t)).toBeNull();
+    expect(() => paperTemplateGeometry(ring, ctx)).toThrow(/Lay the holes out by hand/);
+    ring['innerRadius'] = 0.098;
+    const clear = solidContextFor(t, ring);
+    expect(await componentSolid(ring, clear)).not.toBeNull();
+    expect(componentDxf(ring, clear, 'Goblin', undefined, t)?.text).not.toContain('Caution:');
+    const paper = paperTemplateGeometry(ring, clear, undefined, t);
+    expect(paper.circles).toEqual([0.0995, 0.098]);
+    expect(paper.notes.join(' ')).not.toContain('Caution:');
   });
 });

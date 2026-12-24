@@ -20,13 +20,9 @@ const nose = (over: Record<string, unknown> = {}): ComponentNode =>
  */
 describe('a printable solid must actually be a solid', () => {
   it('refuses a zero-wall shell that isWatertight() calls sound', async () => {
-    // Measured before the fix: 24,384 triangles, volume -3.6180e-20 m^3,
-    // isWatertight() === true, componentSolid returned it, and the button
-    // beside the field downloaded it. `thickness` has smin: 0 and the panel
-    // clamps only its maximum, so one drag to the left stop reaches this.
-    const loop = componentLoop(nose({ thickness: 0 }), ctx);
-    expect(loop, 'the loop is still built — the guard is downstream').not.toBeNull();
-    const raw = revolveProfile(loop!.loop);
+    // Revolve coincident skin and bore paths directly, outside the component guard.
+    const skin: Array<[number, number]> = [[0, 0], [0.1, 0.02], [0.2, 0.027]];
+    const raw = revolveProfile([...skin, skin[1]!]);
     expect(isWatertight(raw), 'this is exactly why isWatertight is not enough').toBe(true);
     expect(Math.abs(solidVolume(raw))).toBeLessThan(1e-9);
 

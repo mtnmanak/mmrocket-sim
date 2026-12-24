@@ -319,8 +319,8 @@ export function planAxialSplit(
           fits: true, cuts: [], segments: 1, tallestPrint: h, leanUsed: true, leanDeg,
           bedRotationDeg: bedDeg,
           reason: `Fits in one piece leaned ${printAngle(leanDeg, units)} off vertical (${dim(h, true)} tall)${bedDeg > 0 ? `, with the footprint rotated ${printAngle(bedDeg, units)} on the bed` : ''} — its `
-            + `steepest wall is ${printAngle(Math.round((slope * 180) / Math.PI), units)} off axis, so nothing `
-            + `overhangs past ${printAngle(45, units)}, and there is no joint to glue.`,
+            + `steepest wall is ${printAngle(Math.round((slope * 180) / Math.PI), units)} off axis, so the checked outer walls `
+            + `stay within ${printAngle(45, units)} of vertical.`,
         };
       }
     }
@@ -338,7 +338,7 @@ export function planAxialSplit(
   const cap = printer.maxSegments ?? DEFAULT_MAX_SEGMENTS;
   if (n > cap) {
     return none(
-      `Would need more than ${cap} pieces (limit ${cap}) — at that many joints buy the tube rather than print it.`,
+      `Would need more than ${cap} pieces (limit ${cap}).`,
     );
   }
 
@@ -535,14 +535,21 @@ function spigotOuter(
   loop: ReadonlyArray<[number, number]>, c: number, len: number, clearance: number, minWall: number,
 ): Array<[number, number]> | null {
   const xs = new Set<number>([c, c + len]);
-  for (const [x] of loop) if (x > c && x < c + len) xs.add(x);
+  const steps = new Set<number>();
+  for (const [i, [x]] of loop.entries()) {
+    if (x > c && x < c + len) xs.add(x);
+    if (x === loop[(i + 1) % loop.length]![0]) steps.add(x);
+  }
   const sorted = [...xs].sort((a, b) => a - b);
   const out: Array<[number, number]> = [];
   let run = Infinity;
   for (const x of sorted) {
     const cr = crossingsAt(loop, x);
     if (cr.length !== 2) break;
-    run = Math.min(run, cr[0]!);
+    // Sample both faces of a step. At an ordinary vertex keep the aft sample.
+    const fore = steps.has(x) ? crossingsAt(loop, x, true) : cr;
+    if (fore.length !== 2) break;
+    run = Math.min(run, cr[0]!, fore[0]!);
     const r = run - clearance;
     if (r <= minWall + EPS) break;
     out.push([x, r]);
@@ -563,6 +570,7 @@ function spigotRoom(segment: number, clearance: number, nextJoint: boolean): num
  * Cut ONE closed (x, r) loop — the same loop bodyLoop() produces — into
  * N loops at the given cut planes, each ready for an UNMODIFIED
  * revolveProfile(). Cuts are in loop x, meters, and need not be sorted.
+ * Supply joint.bodySpan for a loop with shoulders.
  *
  * Throws SplitError rather than returning a broken part: a cut inside a
  * shoulder, within one wall of an end, or anywhere the profile is not a plain
@@ -571,11 +579,17 @@ function spigotRoom(segment: number, clearance: number, nextJoint: boolean): num
 export function splitBodyLoop(
   loop: ReadonlyArray<[number, number]>, cuts: readonly number[], joint: SplitJoint = {}, units: UnitSelection = INITIAL_UNITS,
 ): Array<Array<[number, number]>> {
+  return buildSplitJoints(loop, cuts, joint, units).loops;
+}
+
+function buildSplitJoints(
+  loop: ReadonlyArray<[number, number]>, cuts: readonly number[], joint: SplitJoint, units: UnitSelection,
+): { loops: ComponentSplit['loops']; matingBore: number } {
   const dim = (v: number, parenthesized = false) => dimension(v, units, parenthesized);
   const src = collapseLoop(loop.map(([x, r]) => [x, Math.max(r, 0)] as [number, number]));
   if (src.length < 3) throw new SplitError('Profile is empty.');
   const sorted = [...cuts].sort((a, b) => a - b);
-  if (sorted.length === 0) return [src];
+  if (sorted.length === 0) return { loops: [src], matingBore: 0 };
 
   const [x0, x1] = extentOf(src);
   const clearance = Math.max(joint.clearance ?? DEFAULT_CLEARANCE, 0);
@@ -620,6 +634,7 @@ export function splitBodyLoop(
     pieces.push(p);
   }
 
+  let matingBore = 0;
   for (let k = 0; k < sorted.length; k++) {
     const c = sorted[k]!;
     const [bore, outer] = crossingsAt(src, c) as [number, number];
@@ -770,6 +785,7 @@ export function splitBodyLoop(
         [c, rs + clearance + chamfer], [c + chamfer, rs + clearance],
         [c + depth, rs + clearance], [c + depth, 0],
       ], undefined, units);
+      matingBore = Math.max(matingBore, 2 * (rs + clearance));
       continue;
     }
 
@@ -797,12 +813,18 @@ export function splitBodyLoop(
       const [x, r] = face[i]!;
       back.push([x, Math.max(r - ts, 0)]);
     }
-    const ramp = Math.min(clearance + ts, 0.4 * (c - bounds[k]!));
+    // Dec21:S4b-g3: keep the foot on the body side of a fore shoulder step.
+    const pieceStart = bounds[k]!;
+    const bodyStart = joint.bodySpan?.[0] ?? pieceStart;
+    const distanceToBodyStart = c - bodyStart;
+    const bodyRoom = bodyStart > pieceStart ? distanceToBodyStart - Math.min(2 * EPS, distanceToBodyStart / 2) : Infinity;
+    const ramp = Math.min(clearance + ts, 0.4 * (c - pieceStart), bodyRoom);
     const rampR = crossingsAt(src, c - ramp)[0] ?? bore;
     pieces[k] = spliceAtFace(pieces[k]!, c, [...face, ...back, [c - ramp, rampR]], c - ramp, units);
+    matingBore = Math.max(matingBore, 2 * bore);
   }
 
-  return pieces.map((p) => collapseLoop(p));
+  return { loops: pieces.map((p) => collapseLoop(p)), matingBore };
 }
 
 export interface ComponentSplit {
@@ -817,6 +839,8 @@ export interface ComponentSplit {
   wholeVolume: number;
   /** fore -> aft; empty when the part prints whole or cannot be split */
   loops: Array<Array<[number, number]>>;
+  /** Largest mating diameter (m) at a cut, excluding the socket chamfer. Zero without a split. */
+  matingBore: number;
 }
 
 /**
@@ -963,16 +987,17 @@ export function splitComponent(
   const dim = (v: number, parenthesized = false) => dimension(v, units, parenthesized);
   const first = componentLoop(node, ctx);
   if (!first) return null;
-  const [x0, x1] = extentOf(first.loop);
+  const [x0, x1] = first.loop.length ? extentOf(first.loop) : first.bodySpan;
   const total = x1 - x0;
   const maxRadius = maxRadiusOf(first.loop);
   const wholeVolume = revolvedVolume(first.loop);
+  const unsplit = { label: first.label, wholeVolume, loops: [], matingBore: 0 };
   if (!hasPrintableRevolvedVolume(first.loop)) {
     return { plan: { fits: false, cuts: [], segments: 0, tallestPrint: total, reason: NO_PRINTABLE_VOLUME_NOTE },
-      label: first.label, wholeVolume, loops: [] };
+      ...unsplit };
   }
   const plan = planAxialSplit(total, maxRadius, printer, maxOuterSlope(first.loop, first.bodySpan), units);
-  if (plan.fits) return { plan, label: first.label, wholeVolume, loops: [] };
+  if (plan.fits) return { plan, ...unsplit };
 
   const u = usableBox(printer);
   const spigot = printer.spigot ?? spigotLengthFor(2 * maxRadius);
@@ -981,7 +1006,7 @@ export function splitComponent(
   const minimum = Math.min(spigot, MIN_SPIGOT);
   const shortestPlan = minimum === spigot ? plan
     : planAxialSplit(total, maxRadius, { ...printer, spigot: minimum, lean: false }, 0, units);
-  if (shortestPlan.segments < 2) return { plan, label: first.label, wholeVolume, loops: [] };
+  if (shortestPlan.segments < 2) return { plan, ...unsplit };
   const spans = [...new Set([u.z - spigot, u.z - minimum])];
   const clearance = Math.max(printer.clearance ?? DEFAULT_CLEARANCE, 0);
   // Keep the strict tube predicate for thin cylindrical walls. A near-cylinder
@@ -1013,7 +1038,7 @@ export function splitComponent(
 
   const cap = printer.maxSegments ?? DEFAULT_MAX_SEGMENTS;
   type CutRejection = 'joint' | 'height';
-  type CutFit = { cuts: number[]; loops: ComponentSplit['loops']; tallestPrint: number };
+  type CutFit = ReturnType<typeof buildSplitJoints> & { cuts: number[]; tallestPrint: number };
   let fit: CutFit | undefined;
   let heightRejected = false;
   let windowRejected = false;
@@ -1024,9 +1049,9 @@ export function splitComponent(
   let n = shortestPlan.segments;
   const tryCuts = (candidate: number[]): CutFit | CutRejection => {
     const exact = componentLoop(node, ctx, candidate) ?? first;
-    let loops: ComponentSplit['loops'];
+    let joints: ReturnType<typeof buildSplitJoints>;
     try {
-      loops = splitBodyLoop(exact.loop, candidate, {
+      joints = buildSplitJoints(exact.loop, candidate, {
         clearance: printer.clearance ?? DEFAULT_CLEARANCE,
         spigot: printer.spigot,
         bodySpan: exact.bodySpan,
@@ -1037,7 +1062,7 @@ export function splitComponent(
       jointFailure ??= err.message;
       return 'joint';
     }
-    const height = Math.max(...loops.map(loop => {
+    const height = Math.max(...joints.loops.map(loop => {
       const [fore, aft] = extentOf(loop);
       return aft - fore;
     }));
@@ -1045,7 +1070,7 @@ export function splitComponent(
       heightRejected = true;
       return 'height';
     }
-    return { cuts: candidate, loops, tallestPrint: height };
+    return { ...joints, cuts: candidate, tallestPrint: height };
   };
   try {
     for (; n <= cap; n++) {
@@ -1127,35 +1152,30 @@ export function splitComponent(
     }
   } catch (err) {
     return { plan: { fits: false, cuts: [], segments: 0, tallestPrint: plan.tallestPrint, reason: String(err) },
-      label: first.label, wholeVolume, loops: [] };
+      ...unsplit };
   }
   if (!fit) {
-    // The minimum allowance got past the nominal plan's refusal. When the
-    // generated joints still ran out of height, retain the piece-limit reason
-    // if the nominal spigot left usable height and only the count refused it.
-    let reason: string;
+    // Dec21:S4b-6: the planner checked a bounded set of placements.
+    let reason = `No split into ${cap} pieces or fewer was found for this printer.`;
     if (heightRejected) {
-      reason = plan.segments === 0 && spigot < u.z && !windowRejected && !jointFailure ? plan.reason
-        : `The pieces including their joints exceed ${dim(u.z)} of usable Z.`;
+      if (plan.segments !== 0 || spigot >= u.z || windowRejected || jointFailure) {
+        reason += ` The tested pieces including their joints exceed ${dim(u.z)} of usable Z.`;
+      }
     } else if (jointFailure) {
-      reason = jointFailure;
+      reason += ` ${jointFailure}`;
     } else if (windowRejected) {
       const blockedBy = b0 > x0 + EPS || b1 < x1 - EPS ? 'Shoulders or end faces' : 'End faces';
-      reason = `${blockedBy} block the cuts needed to fit the build volume.`;
-    } else {
-      reason = `No cut placement leaves room for the joints within ${dim(u.z)} of usable Z.`;
+      reason += ` ${blockedBy} block the attempted cuts.`;
     }
     return {
       plan: {
         fits: false, cuts: [], segments: 0, tallestPrint: plan.tallestPrint, reason,
       },
-      label: first.label,
-      wholeVolume,
-      loops: [],
+      ...unsplit,
     };
   }
 
-  const { cuts, loops, tallestPrint } = fit;
+  const { cuts, loops, matingBore, tallestPrint } = fit;
   const moved = n !== plan.segments
     || cuts.some((c, i) => {
       const planned = plan.cuts[i];
@@ -1181,6 +1201,6 @@ export function splitComponent(
       reason: `${lead} ${dim(u.z)} of usable Z — ${n} pieces of ${shortest === longest ? shortest : `${shortest}-${longest}`}`
         + `${spacing}, tallest print ${dim(tallestPrint)} including any spigot.`,
     },
-    label: first.label, wholeVolume, loops,
+    label: first.label, wholeVolume, loops, matingBore,
   };
 }

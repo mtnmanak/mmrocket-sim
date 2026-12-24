@@ -10,6 +10,7 @@ import { wakeShadowWarnings } from './mountAngle.js';
 import { aftLayout } from './aftLayout.js';
 import { layoutSchematic, schematicFrame } from './schematicLayout.js';
 import { paperRingDimensions } from '../services/paperTemplates.js';
+import { couplerRingFitNote } from '../components/ringFit.js';
 import { protuberanceFrontalArea } from './treeModel.js';
 
 const body = (children: ComponentNode[], extra = {}): RocketTree => ({ components: [
@@ -17,12 +18,11 @@ const body = (children: ComponentNode[], extra = {}): RocketTree => ({ component
 ] });
 
 it.each([
-  { direct: 0.009, inner: 0.005, radius: 0.007, offset: 0, unresolved: false },
-  { direct: undefined, inner: 0.01, radius: 0.003, offset: 0.002, unresolved: false },
-  { direct: 0.009, inner: 0.005, radius: 0.003, offset: 0.007, unresolved: true },
-  { direct: undefined, inner: 0.005, radius: 0.007, offset: 0, unresolved: true },
-  { direct: 0.009, inner: 0.005, radius: 0.011, offset: 0, unresolved: true },
-])('r8 applies coupler envelope containment %j', ({ direct, inner, radius, offset, unresolved }) => {
+  { direct: 0.009, inner: 0.005, radius: 0.007, offset: 0, warns: true },
+  { direct: undefined, inner: 0.01, radius: 0.003, offset: 0.002, warns: false },
+  { direct: undefined, inner: 0.005, radius: 0.007, offset: 0, warns: true },
+  { direct: 0.009, inner: 0.005, radius: 0.011, offset: 0, warns: true },
+])('Dec21:S4b-b2 compares tube envelopes with the stated hole %j', ({ direct, inner, radius, offset, warns }) => {
   const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003, innerRadius: inner };
   const tree = body([ring,
     ...(direct === undefined ? [] : [{ type: 'innertube', length: 0.7, outerRadius: direct } as ComponentNode]),
@@ -31,12 +31,12 @@ it.each([
     ] },
   ], { outerRadius: 0.03 });
   const ctx = solidContextFor(tree, ring);
-  expect(ctx.mountLayoutUnresolved === true).toBe(unresolved);
-  expect(componentLoop(ring, ctx) === null).toBe(unresolved);
-  if (!unresolved) expect(paperRingDimensions(ring, ctx)).toBeTruthy();
+  expect(componentLoop(ring, ctx)).not.toBeNull();
+  expect(paperRingDimensions(ring, ctx).bore).toBe(inner);
+  expect(Boolean(couplerRingFitNote(tree, ring))).toBe(warns);
 });
 
-it.each([true, false])('r9 refuses wider centred coupler tubes (direct=%s)', async direct => {
+it.each([true, false])('Dec21:W3-r24 keeps the stated bore with a centred coupler tube (direct=%s)', async direct => {
   const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003,
     innerRadius: direct ? 0.012 : 0.01 };
   const tree = body([ring,
@@ -46,15 +46,11 @@ it.each([true, false])('r9 refuses wider centred coupler tubes (direct=%s)', asy
     ] },
   ], { outerRadius: 0.03 });
   const ctx = solidContextFor(tree, ring);
-  expect(ctx.mountLayoutUnresolved).toBe(true);
-  expect(componentLoop(ring, ctx)).toBeNull();
-  expect(await componentSolid(ring, ctx)).toBeNull();
-  expect(componentDxf(ring, ctx, 'Test')).toBeNull();
-  expect(() => paperRingDimensions(ring, ctx)).toThrow(direct
-    ? "a tube held in a coupler is wider than the ring's direct mount tube"
-    : "a tube held in a coupler is wider than this ring's hole");
-  if (direct) expect(() => paperRingDimensions(ring, ctx)).not.toThrow(/cannot pass/);
-  expect(() => paperRingDimensions(ring, ctx)).not.toThrow(/off-centre|off-axis/);
+  expect(await componentSolid(ring, ctx)).not.toBeNull();
+  expect(paperRingDimensions(ring, ctx).bore).toBe(direct ? 0.012 : 0.01);
+  const dxf = componentDxf(ring, ctx, 'Test', undefined, tree);
+  expect(dxf).not.toBeNull();
+  expect(dxf?.text.includes('cannot pass through')).toBe(!direct);
 });
 
 it('r10 allows catalogue fit clearance on a stated hole without a direct tube', async () => {
@@ -69,25 +65,26 @@ it('r10 allows catalogue fit clearance on a stated hole without a direct tube', 
   expect(paperRingDimensions(ring, ctx).bore).toBeCloseTo(0.0145, 12);
 });
 
-it.each([false, true])('r10 preserves refusal beyond the applicable tolerance (direct=%s)', direct => {
+it.each([false, true])('Dec21:W3-r24 cautions on a shortfall at either side of catalogue tolerance (direct=%s)', direct => {
   const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003, innerRadius: 0.0145 };
-  const ctx = solidContextFor(body([ring,
+  const tree = body([ring,
     ...(direct ? [{ type: 'innertube', length: 0.7, outerRadius: 0.0145 } as ComponentNode] : []),
     { type: 'tubecoupler', length: 0.7, children: [
       { type: 'innertube', length: 0.7, outerRadius: direct ? 0.01455 : 0.0148 },
     ] },
-  ]), ring);
-  expect(ctx.mountLayoutUnresolved).toBe(true);
-  expect(componentLoop(ring, ctx)).toBeNull();
+  ]);
+  const ctx = solidContextFor(tree, ring);
+  expect(componentLoop(ring, ctx)).not.toBeNull();
+  expect(couplerRingFitNote(tree, ring)).toContain('cannot pass through');
 });
 
-it('r8 still refuses a collapsed cluster wider than the hole', () => {
+it('Dec21:S4b-b2 refuses a collapsed cluster wider than the stated hole', () => {
   const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003, innerRadius: 0.005 };
-  const ctx = solidContextFor(body([ring, { type: 'tubecoupler', length: 0.7, children: [
+  const tree = body([ring, { type: 'tubecoupler', length: 0.7, children: [
     { type: 'innertube', length: 0.7, outerRadius: 0.007, cluster: '3-ring', clusterScale: 0 },
-  ] }]), ring);
-  expect(ctx.mountLayoutUnresolved).toBe(true);
-  expect(componentLoop(ring, ctx)).toBeNull();
+  ] }]);
+  expect(() => paperRingDimensions(ring, solidContextFor(tree, ring))).toThrow(/Lay the holes out by hand/);
+  expect(couplerRingFitNote(tree, ring)).toBeUndefined();
 });
 
 it('S4b-g1 refuses sockets that consume the next solid cut backing', () => {
@@ -109,17 +106,16 @@ it('S4b-g2 ignores coupler radial and cluster fields in sections and meshes', ()
 });
 
 it.each([{ radialPosition: 0.012 }, { cluster: '3-ring', clusterScale: 4 }])(
-  'S4b-g3 refuses a stated bore crossed by coupler contents %j', async layout => {
+  'Dec21:S4b-b2 refuses when offset coupler contents cross a stated bore %j', async layout => {
     const ring: ComponentNode = { type: 'centeringring', id: 'ring', innerRadius: 0.01, length: 0.003,
       position: { method: 'top', offset: 0.2 } };
     const t = body([ring, { type: 'tubecoupler', length: 0.1, position: { method: 'top', offset: 0 }, children: [
       { type: 'innertube', length: 0.3, outerRadius: 0.005, position: { method: 'top', offset: 0 }, ...layout },
     ] }]);
     const ctx = solidContextFor(t, ring);
-    expect(ctx.mountLayoutUnresolved).toBe(true);
     expect(await componentSolid(ring, ctx)).toBeNull();
-    expect(componentDxf(ring, ctx, 'Test')).toBeNull();
-    expect(() => paperRingDimensions(ring, ctx)).toThrow(/off-centre/);
+    expect(componentDxf(ring, ctx, 'Test', undefined, t)).toBeNull();
+    expect(() => paperRingDimensions(ring, ctx)).toThrow(/Lay the holes out by hand/);
   });
 
 it.each(['fairing', 'protuberance'].flatMap(type => ['height', 'width'].map(missing => ({ type, missing }))))(

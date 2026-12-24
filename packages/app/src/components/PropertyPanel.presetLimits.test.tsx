@@ -74,7 +74,7 @@ function fixture(type: 'centeringring' | 'bulkhead' = 'centeringring') {
   return { body, get ring() { return ring; }, setRing: (p: Partial<ComponentNode>) => { ring = { ...ring, ...p }; },
     render: () => {
       body.children = [ring, ...(body.children ?? []).filter(n => n.id !== ring.id)];
-      act(() => root.render(<PrefsProvider><PropertyPanel tree={fitTree} node={ring}
+      act(() => root.render(<PrefsProvider><PropertyPanel tree={{ ...fitTree }} node={ring}
         onPatch={p => { patches.push(p); ring = { ...ring, ...p }; }} /></PrefsProvider>));
     } };
 }
@@ -134,9 +134,10 @@ describe('PropertyPanel - pick-only fit', () => {
     picked = presetPatch('centeringring', { kind: 'CenteringRing', manufacturer: 'EX', partNo: 'One diameter',
       description: '', ...(dimension === 'inside' ? { insideDiameter: 0.02484 } : { outsideDiameter: 0.04046 }) });
     f.render(); applyPick(); f.render();
-    const text = host.querySelector('.message-caution')?.textContent;
-    expect(text).toContain('catalogue ' + dimension + ' diameter');
-    expect(text).not.toContain('catalogue ' + (dimension === 'inside' ? 'outside' : 'inside') + ' diameter');
+    const text = host.querySelector('.message-caution[role="status"]')?.textContent;
+    if (dimension === 'outside') expect(text).toContain('catalogue outside diameter');
+    else expect(text).toBeUndefined();
+    expect(host.textContent).toContain('The tube cannot pass through the stated hole.');
     expect(f.ring[dimension === 'inside' ? 'outerRadius' : 'innerRadius']).toBe(dimension === 'inside' ? 0.03 : 0.009);
   });
   it('keeps an inside-only pick silent when only the retained outside diameter misfits', () => {
@@ -147,22 +148,26 @@ describe('PropertyPanel - pick-only fit', () => {
     f.render(); applyPick(); f.render();
     expect(host.querySelector('.message-caution')).toBeNull();
   });
-  it.each([[0.0649, 0.02], [0.0653, 0.0196], [0.062, 0.021]])('keeps a pick with OD %s m and ID %s m silent', (od, id) => {
+  it.each([[0.0649, 0.02], [0.0653, 0.0196], [0.062, 0.021]])('keeps the pick-only note silent within catalogue tolerance (%s m OD, %s m ID)', (od, id) => {
     const f = fixture();
     f.body.children = [{ id: 'mount', type: 'innertube', length: 0.3, outerRadius: 0.01 }];
     picked = { ...picked, outerRadius: od / 2, innerRadius: id / 2 };
     f.render(); applyPick(); f.render();
-    expect(host.querySelector('.message-caution')).toBeNull();
+    expect(host.querySelector('.message-caution[role="status"]')).toBeNull();
+    expect(host.textContent).not.toContain('The tube cannot pass through the stated hole.');
   });
-  it.each([false, true])('names a too-large inner tube after the pick, motorMount=%s', motorMount => {
+  it.each([false, true])('Dec21:S4b-b2 shows one inside-fit caution after a pick, motorMount=%s', motorMount => {
     const f = fixture();
-    f.body.children = [{ id: 'mount', type: 'innertube', name: 'Payload tube', length: 0.3, outerRadius: 0.013, motorMount }];
+    const mount: ComponentNode = { id: 'mount', type: 'innertube', name: 'Payload tube', length: 0.3, outerRadius: 0.013, motorMount };
+    f.body.children = [mount];
     picked = { ...picked, outerRadius: 0.03245 };
     f.render(); applyPick(); f.render();
-    const text = host.querySelector('.message-caution')?.textContent;
-    expect(text).toContain('catalogue inside diameter (24.84 mm [0.978 in]) is smaller');
-    expect(text).toContain('tube it fits around (Payload tube) (26 mm [1.024 in])');
-    expect(text?.includes('motor-mount')).toBe(motorMount);
+    expect(host.querySelector('.message-caution[role="status"]')).toBeNull();
+    expect(host.querySelector('.message-caution')?.textContent).toContain('1.16 mm');
+    expect(host.textContent!.match(/The tube cannot pass through the stated hole\./g)).toHaveLength(1);
+    f.body.children = [{ ...mount, outerRadius: 0.01 }];
+    f.render();
+    expect(host.textContent).not.toContain('The tube cannot pass through the stated hole.');
   });
   it.each(['sibling coupler', 'sibling inner tube', 'beyond parent', 'before parent', 'transition', 'nosecone', 'cluster', 'off-axis', 'overlapping tubes'] as const)(
     'keeps an uncertain pick silent: %s', layout => {
@@ -176,7 +181,7 @@ describe('PropertyPanel - pick-only fit', () => {
         f.body.children = [mount, ...(layout === 'overlapping tubes' ? [{ ...mount, id: 'mount2' }] : [])];
       }
       f.render(); applyPick(); f.render();
-      expect(host.querySelector('.message-caution')).toBeNull();
+      expect(host.querySelector('.message-caution[role="status"]')).toBeNull();
     });
   it('clears pick advice on selection, reselection and remount', () => {
     const f = fixture(); f.render(); applyPick(); f.render();

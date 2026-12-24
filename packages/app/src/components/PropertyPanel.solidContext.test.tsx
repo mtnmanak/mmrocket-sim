@@ -40,7 +40,7 @@ async function downloadText(glyph: string): Promise<string> {
   HTMLAnchorElement.prototype.click = function click() {};
   try {
     const btn = [...host.querySelectorAll('button')].find((b) => b.textContent!.startsWith(glyph))!;
-    await act(async () => { btn.click(); });
+    await act(async () => { btn.click(); await vi.dynamicImportSettled(); });
     // 📐 opens a format choice: take its first entry, the white SVG.
     if (btn.getAttribute('aria-expanded') === 'true') {
       const pick = host.querySelector('[aria-label="Fin template — file format"] button') as HTMLButtonElement;
@@ -72,7 +72,7 @@ const circleRadii = (dxf: string): number[] => {
 
 const note = (): HTMLElement | null => host.querySelector('.print-note');
 
-it.each([0.0099, 0.01, 0.0101, 0.01025, 0.0103])('HF7 advises only in the accepted coupler fit band (%s m)', async radius => {
+it.each([0.0099, 0.01, 0.0101, 0.01025, 0.0103])('Dec21:S4b-b2 cautions whenever a stated bore is too small (%s m)', async radius => {
   const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003,
     innerRadius: 0.01, position: { method: 'top', offset: 0.2 } };
   const tree: RocketTree = { components: [{ type: 'bodytube', id: 'body', length: 0.4,
@@ -80,11 +80,11 @@ it.each([0.0099, 0.01, 0.0101, 0.01025, 0.0103])('HF7 advises only in the accept
       position: { method: 'top', offset: 0 }, children: [{ type: 'innertube', length: 0.3,
         outerRadius: radius, position: { method: 'top', offset: 0 } }] }] }] };
   mount(tree, ring);
-  const warns = radius > 0.01 && radius <= 0.01025;
+  const warns = radius > 0.01;
   expect(host.textContent!.includes('The tube cannot pass through the stated hole')).toBe(warns);
   if (warns) {
     expect(host.textContent).toContain('Check the tube and hole dimensions before cutting or printing');
-    expect(host.textContent).toContain(radius === 0.0101 ? '0.2 mm' : '0.5 mm');
+    expect(host.textContent).toContain(`${((radius - 0.01) * 2000).toFixed(1)} mm`);
     const exported = await dxfText();
     expect(circleRadii(exported).some(r => Math.abs(r - 10) < 1e-8)).toBe(true);
     expect(exported).toContain('Caution: The stated hole is');
@@ -143,7 +143,7 @@ it.each(['bulkhead', 'centeringring'] as const)('explains no bore for automatic 
   }
 });
 
-it.each([true, false])('r9 explains a wider centred coupler tube for STL and DXF (direct=%s)', async direct => {
+it.each([true, false])('Dec21:W3-r24 shows fit advice beside STL and DXF (direct=%s)', async direct => {
   const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003,
     innerRadius: direct ? 0.012 : 0.01 };
   const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.3, outerRadius: 0.03, children: [ring,
@@ -152,19 +152,11 @@ it.each([true, false])('r9 explains a wider centred coupler tube for STL and DXF
       { type: 'innertube', length: 0.3, outerRadius: direct ? 0.011 : 0.012 },
     ] },
   ] }] };
-  const made = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:should-not-export');
   mount(tree, ring);
-  for (const title of ['Flat 1:1', 'Watertight solid STL']) {
-    const button = [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.title.startsWith(title))!;
-    await act(async () => button.click());
-    const text = host.querySelector('.part-export-alert')!.textContent;
-    expect(text).toContain(direct
-      ? "a tube held in a coupler is wider than the ring's direct mount tube"
-      : "a tube held in a coupler is wider than this ring's hole");
-    if (direct) expect(text).not.toContain('cannot pass');
-    expect(text).not.toMatch(/off-centre|off-axis/);
-    expect(made).not.toHaveBeenCalled();
-  }
+  expect(host.textContent?.includes('The tube cannot pass through')).toBe(!direct);
+  const dxf = await dxfText();
+  expect(circleRadii(dxf)).toContain(direct ? 12 : 10);
+  expect(dxf.includes('The tube cannot pass through')).toBe(!direct);
 });
 
 it('reports zero ring OD as nothing to cut, without blaming mount holes', async () => {
@@ -195,22 +187,21 @@ it.each([undefined, 0.01])('reports an empty ring STL without blaming mount hole
   expect(host.textContent).not.toContain('cannot lay out');
 });
 
-it.each(['✂', '🖨'])('refuses the %s ring export with an off-axis stated bore and gives usable advice', async glyph => {
+it.each(['✂', '🖨'])('Dec21:S4b-b2 refuses a stated bore that does not clear an off-axis tube (%s)', async glyph => {
   const ring = { type: 'centeringring', id: 'ring', length: 0.003, innerRadius: 0.015 } as ComponentNode;
   const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [
     { type: 'bodytube', id: 'body', length: 0.3, outerRadius: 0.03, thickness: 0.001, children: [
       { type: 'innertube', id: 'mount', outerRadius: 0.01, length: 0.3, radialPosition: 0.012 }, ring,
     ] },
   ] }] };
-  const made = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:should-not-export');
   mount(tree, ring);
+  const made = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:should-not-export');
   const button = [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.startsWith(glyph))!;
   await act(async () => button.click());
   expect(made).not.toHaveBeenCalled();
   expect(host.textContent).toContain('one centred opening would not fit');
   expect(host.textContent).toContain('Lay out the holes by hand.');
-  expect(host.textContent).toContain('The ring’s stated ID cannot place off-axis holes.');
-  expect(host.textContent).not.toContain('or state the ring ID');
+  expect(host.textContent).not.toContain('The tube cannot pass through the stated hole.');
 });
 
 beforeEach(() => {

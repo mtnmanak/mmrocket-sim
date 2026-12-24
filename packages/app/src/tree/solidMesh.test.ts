@@ -258,13 +258,27 @@ describe('componentSolid: nose cones', () => {
     expect(relErr(v, expected)).toBeLessThan(0.01);
   });
 
-  it('solid shoulder narrower than the cavity mouth stays watertight (pinch bridge)', async () => {
-    // shoulderThickness > shoulderRadius makes the shoulder a solid rod whose
-    // radius is far below the cavity mouth — degenerate input, must not leak.
-    check((await solid(node('nosecone', {
-      shape: 'conical', length: 0.1, aftRadius: 0.02, thickness: 0.002,
-      shoulderRadius: 0.005, shoulderLength: 0.02, shoulderThickness: 0.01,
-    }))).mesh);
+  it.each([['nosecone', 0.025], ['nosecone', 0.005], ['transition', 0.025]] as const)(
+    'Dec21:S4b-g2 welds the solid shoulder on a hollow %s with shoulder radius %s m', async (type, radius) => {
+    const prefix = type === 'nosecone' ? 'shoulder' : 'foreShoulder';
+    const part = node(type, {
+      shape: 'conical', length: 0.1, foreRadius: 0.027, aftRadius: 0.027, thickness: 0.002,
+      [`${prefix}Radius`]: radius, [`${prefix}Length`]: 0.02,
+      [`${prefix}Thickness`]: 0.02, [`${prefix}Capped`]: true,
+    });
+    const { mesh } = await solid(part);
+    check(mesh);
+    const positions = new Map<string, number>();
+    const welded = new Uint32Array(mesh.positions.length / 3);
+    for (let i = 0; i < welded.length; i++) {
+      const key = Array.from(mesh.positions.subarray(i * 3, i * 3 + 3), x => Math.round(x * 1e9)).join(',');
+      if (!positions.has(key)) positions.set(key, positions.size);
+      welded[i] = positions.get(key)!;
+    }
+    expect(isWatertight({ ...mesh, triangles: mesh.triangles.map(i => welded[i]!) })).toBe(true);
+    const mouth = componentLoop(part, {})!.loop
+      .filter(([x, r]) => x === (type === 'nosecone' ? 0.1 : 0) && r > 0).map(([, r]) => r);
+    expect(Math.min(...mouth)).toBeCloseTo(radius - 0.002, 9);
   });
 
   it('zero-length shoulder is ignored', async () => {
