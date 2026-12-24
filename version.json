@@ -1,5 +1,5 @@
 {
-  "version": "0.258",
+  "version": "0.259",
   "released": "2026-12-24",
-  "note": "Estes minis and older AeroTech names in RASAero files keep their delay. Parts that share a catalogue number find their own size. Recovery sizing says when it only estimates the bore of the tube and counts the parachutes that open with the drogue. A nozzle exit typed for a stage of mixed motor sizes is shared by casing size. The 126 test designs that fly give the same numbers."
+  "note": "The app’s reload buttons no longer cut off a file that is still being saved, and saving is held back while a motor is still loading. The offline copy checks its files and tries to download missing ones again. RASAero files with strap-ons or a typed balance point keep their stated weights. Coordinates for the weather can be typed in more notations. The 126 test designs that fly give the same numbers."
 }
