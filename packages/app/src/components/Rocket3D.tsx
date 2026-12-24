@@ -13,7 +13,7 @@ import {
 import { captureExportDownloadFallback } from '../services/saveFile.js';
 import { noteText } from '../services/noteField.js';
 import { useExportAttempt } from '../hooks/useExportFeedback.js';
-import { safeName } from '../services/fileName.js';
+import { rocketFileStem } from '../services/fileName.js';
 import { shroudLengthOmissionNotice } from '../services/meshExportNotes.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import {
@@ -569,7 +569,7 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, b
       // safeName, not an inline copy of its regex: the copy had no fallback,
       // so a design named in Cyrillic saved "_-3d.png" and an empty name
       // "-3d.png" (AUDIT row 399, the last of the three copies).
-      await downloadImage(blob, `${safeName(exportData.name)}-3d.${IMAGE_FORMAT_EXT[format]}`, receiveFallback);
+      await downloadImage(blob, `${rocketFileStem(exportData.name)}-3d.${IMAGE_FORMAT_EXT[format]}`, receiveFallback);
     } catch (e) {
       reportFailure(`Image export failed: ${noteText(e instanceof Error ? e.message : String(e))} — try a smaller width.`);
     }

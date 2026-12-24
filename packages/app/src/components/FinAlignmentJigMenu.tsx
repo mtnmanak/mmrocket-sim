@@ -4,7 +4,7 @@ import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity, siToUi, uiToSi } from '../prefs/units.js';
 import { finAlignmentJigGeometry, finAlignmentJigSvg } from '../services/finAlignmentJig.js';
 import { FIN_TEMPLATE_DPI, finTemplatePixelSize } from '../services/finTemplate.js';
-import { safeName } from '../services/fileName.js';
+import { rocketDisplayName, safeName } from '../services/fileName.js';
 import { svgToImage } from '../services/schematicExport.js';
 import { assertRasterizable, withDpi } from '../services/rasterDpi.js';
 import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
@@ -34,7 +34,7 @@ export function FinAlignmentJigMenu({ tree, tube, fin }: { tree: RocketTree; tub
     setBusy(true);
     const publish = beginExport({ status: 'Preparing fin alignment jig…' });
     try {
-      const svg = finAlignmentJigSvg(tube, fin, clearance, tree.name ?? 'Rocket', prefs.units,
+      const svg = finAlignmentJigSvg(tube, fin, clearance, rocketDisplayName(tree.name), prefs.units,
         format === 'svg-transparent' ? 'transparent' : 'white');
       const raster = format === 'png' || format === 'jpeg';
       let blob = new Blob([svg], { type: 'image/svg+xml' });

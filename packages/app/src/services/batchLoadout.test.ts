@@ -10,6 +10,19 @@ import { labelMotor } from './motorLabels.testSupport.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import { formatFlightChartLabel, formatRunLabel, type BatchMountRecord, type SimRun } from './simReport.js';
 
+it('Dec21:S7f-7 preserves the peer mount in display and details after an invalid Launch delay vector', () => {
+  const delayResolution = testResolution([['a', testMotor()]], [7]);
+  delayResolution.mounts[0]!.recommendedDelay = 3;
+  const run = { batch: false, delayResolution, delayMountId: 'a', batchMounts: [
+    { mountId: 'a', mountName: 'Lead', motor: 'A', role: 'candidate', count: 1, ignition: 'never' },
+    { mountId: 'b', mountName: 'Peer', motor: 'B', role: 'kept', count: 1 },
+  ] satisfies NonNullable<SimRun['batchMounts']> };
+  const perMount = 'Lead: did not ignite; Peer: unavailable';
+  expect(candidateDelayText(run, 'flownDelay', String, 'display')).toBe(perMount);
+  expect(candidateDelayText(run, 'flownDelay', String, 'workbook')).toBe('Did not ignite');
+  expect(candidateDelayText(run, 'flownDelay', String, 'details')).toBe(perMount);
+});
+
 it('retains both sold-delay names and counts in a homogeneous two-mount Batch run', () => {
   const run = { batch: true, motorConfig: 'single', batchTargetMountIds: ['m1', 'm2'],
     batchMounts: [mount(1, 'candidate', 'F25-6W', 2), mount(2, 'candidate', 'F25-9W', 2)] };

@@ -6,6 +6,7 @@ import { componentCsv, componentTable } from './componentTable.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
 import { importRkt } from './rocksimFile.js';
 import { tableToXlsx } from './xlsx.js';
+import { resolveFlightState } from './flightState.js';
 
 const tree: RocketTree = {
   name: 'Test Rocket',
@@ -33,6 +34,83 @@ const infoFor = (id: string): ComponentInfo | null => (id === 'n' ? {
 const prefs = { units: INITIAL_UNITS, radiusMode: 'diameter' as const };
 
 describe('componentTable', () => {
+  it('Dec21:S7c-b1 exports the projected flight settings and identifies the differing own settings', () => {
+    const input: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'parachute', id: 'p', name: 'Main', deployEvent: 'altitude', deployAltitude: 91.44 },
+      { type: 'parallelstage', id: 'b', name: 'Booster', separationEvent: 'altitudedescending', separationAltitude: 100 },
+      { type: 'streamer', id: 's', name: 'Streamer', deployEvent: 'apogee' },
+      { type: 'streamer', id: 'off', name: 'Disabled', deployEvent: 'never', deployDelay: 1 },
+    ] }, { type: 'stage', id: 'lower', name: 'Lower stage', overrideMass: 0.1, overrideSubcomponentsMass: true,
+      separationEvent: 'ejection', separationDelay: 3, separationAltitude: 150 }] };
+    const flight = resolveFlightState(input, [], null, {
+      deployments: { p: { deployEvent: 'ejection', deployDelay: 0.5, deployAltitude: 91.44 } },
+      separations: {
+        b: { separationEvent: 'ejection', separationDelay: 1, separationAltitude: 100 },
+        lower: { separationEvent: 'burnout', separationDelay: 1, separationAltitude: 150 },
+      },
+    }, {});
+    const table = componentTable(input, prefs, undefined, { tree: flight.tree, name: 'Flight B' });
+    const cell = (name: string, col: string) => table.rows.find(r => r[0] === name)![table.headers.indexOf(col)];
+    expect(cell('Main', 'Flight configuration')).toBe('Flight B');
+    expect(cell('Main', 'Deploy at')).toMatch(/ejection/i);
+    expect(cell('Main', 'Deploy altitude (AGL) (m)')).toBe('');
+    expect(cell('Main', 'Part’s own flight setting')).toContain('91.44 m');
+    expect(cell('Booster', 'Separate at')).toMatch(/ejection/i);
+    expect(cell('Booster', 'Part’s own flight setting')).toContain('100 m');
+    expect(cell('Lower stage', 'Flight configuration')).toBe('Flight B');
+    expect(cell('Lower stage', 'Separate at (lower stages)')).toContain('motor burnout');
+    expect(cell('Lower stage', 'Separation delay (s)')).toBe(1);
+    expect(cell('Lower stage', 'Separation altitude (AGL) (m)')).toBe('');
+    expect(cell('Lower stage', 'Part’s own flight setting')).toBe("This stage's ejection charge (stored altitude 150 m), delay 3 s");
+    expect(cell('Streamer', 'Part’s own flight setting')).toBe('');
+    expect(cell('Disabled', 'Deploy delay (s)')).toBe('');
+    const sheet = strFromU8(unzipSync(tableToXlsx(table.headers, table.rows))['xl/worksheets/sheet1.xml']!);
+    for (const exported of [componentCsv(table), sheet]) {
+      expect(exported).toContain('Flight B');
+      expect(exported).toContain('91.44 m');
+      expect(exported).toContain('motor burnout');
+      expect(exported).toContain('stored altitude 150 m), delay 3 s');
+    }
+  });
+
+  it('Dec21:S7c-b1 gives every stage below the top one a row with its separation, and the top stage no separation', () => {
+    const top = { type: 'stage', id: 'top', name: 'Top stage', separationEvent: 'ejection', separationDelay: 2, children: [
+      { type: 'streamer', id: 's', name: 'Streamer', deployEvent: 'apogee' }] } as ComponentNode;
+    const lower = { type: 'stage', id: 'lower', name: 'Lower stage', separationEvent: 'burnout', separationDelay: 1, children: [
+      { type: 'bodytube', id: 't', name: 'Tube' }] } as ComponentNode;
+    const of = (...components: ComponentNode[]) => componentTable({ components }, prefs, undefined, { tree: { components }, name: 'Flight B' });
+    const plain = of(top, lower);
+    expect(plain.rows.map(r => r[0])).toEqual(['Streamer', 'Lower stage', 'Tube']);
+    const weighed = of({ ...top, overrideMass: 0.1 } as ComponentNode, lower);
+    expect(weighed.rows.map(r => r[0])).toEqual(['Top stage', 'Streamer', 'Lower stage', 'Tube']);
+    for (const table of [plain, weighed]) {
+      const cell = (name: string, col: string) => table.rows.find(r => r[0] === name)![table.headers.indexOf(col)];
+      expect(cell('Lower stage', 'Separate at (lower stages)')).toContain('motor burnout');
+      expect(cell('Lower stage', 'Separation delay (s)')).toBe(1);
+      expect(cell('Lower stage', 'Flight configuration')).toBe('Flight B');
+    }
+    const settings = ['Separate at (lower stages)', 'Separation delay (s)', 'Separation altitude (AGL) (m)', 'Flight configuration', 'Part’s own flight setting'];
+    expect(settings.map(col => weighed.rows[0]![weighed.headers.indexOf(col)])).toEqual(['', '', '', '', '']);
+    // A rocket of one stage has nothing to separate, weighed or not.
+    const single = of({ ...top, overrideMass: 0.1 } as ComponentNode);
+    expect(single.rows[0]![0]).toBe('Top stage');
+    expect(single.headers.filter(h => h.startsWith('Separat'))).toEqual([]);
+  });
+
+  it('Dec21:S7c-3 identifies the subtree mass and its already-counted parts', () => {
+    const input: RocketTree = { components: [{ type: 'stage', children: [
+      { type: 'bodytube', id: 'b', name: 'Assembly', overrideMass: 0.1, overrideSubcomponentsMass: true,
+        children: [{ type: 'masscomponent', id: 'm', name: 'Ballast' }] },
+    ] }] };
+    const table = componentTable(input, prefs, id => ({ mass: id === 'b' ? 0.1 : 0.05 } as ComponentInfo));
+    const mass = table.headers.indexOf('Mass (g)');
+    const scope = table.headers.indexOf('Mass scope');
+    const covered = table.headers.indexOf('Mass already counted (g)');
+    expect(table.rows.map(row => [row[mass], row[scope], row[covered]])).toEqual([
+      [100, 'Override includes everything inside', ''], ['', 'Already counted in Assembly', 50],
+    ]);
+    expect(componentCsv(table)).toContain('Already counted in Assembly');
+  });
   it('prints flown custom roughness in the existing finish column in CSV and XLSX', () => {
     const input: RocketTree = { components: [{ type: 'stage', children: [
       { type: 'bodytube', name: 'Airframe', finish: 'optimum', surfaceRoughness: 6.35e-6 },
@@ -303,6 +381,31 @@ describe('componentTable — pods, strap-ons and clusters as the kernel flies th
     return { rocket, table, col, row, info: rocket.staticInfo() };
   };
   const massH = `Mass (${INITIAL_UNITS.mass})`;
+
+  it.each([['podset', true], ['parallelstage', true], ['stage', true], ['stage', false]] as const)(
+    'Dec21:S7c-3 reconciles a weighed %s with kernel dry mass (covers parts: %s)', async (type, coversParts) => {
+      const t = design(type === 'stage' ? 'podset' : type);
+      const stage = t.components[0]!;
+      const assembly = type === 'stage' ? stage : stage.children![1]!.children![1]!;
+      assembly['overrideMass'] = 0.2;
+      assembly['overrideSubcomponentsMass'] = coversParts;
+      const { table, col, info } = await onKernel(t);
+      const scope = col('Mass scope');
+      const counted = table.rows.filter(row => !String(row[scope]).startsWith('Already counted'));
+      const mass = table.rows.reduce((sum, row) => sum + Number(row[col(massH)]), 0);
+      expect(table.rows.some(row => row[scope] === 'Override includes everything inside')).toBe(coversParts);
+      expect(counted.length < table.rows.length).toBe(coversParts);
+      expect(mass).toBeCloseTo(info.massEmpty * 1000, 3);
+    });
+  it('Dec21:S7c-b1 adds no mass with the row of a lower stage that carries none of its own', async () => {
+    const t = design('podset');
+    t.components.push({ type: 'stage', id: 'low', name: 'Lower stage', children: [
+      { type: 'bodytube', id: 'lb', name: 'Lower tube', length: 0.3, outerRadius: 0.025, thickness: 0.0005, density: 950 } as ComponentNode] } as ComponentNode);
+    const { table, col, row, info } = await onKernel(t);
+    expect(row('Lower stage')[col(massH)]).toBe(0);
+    expect(row('Lower stage')[col(`Mass with children (${INITIAL_UNITS.mass})`)]).toBe(row('Lower tube')[col(massH)]);
+    expect(table.rows.reduce((sum, r) => sum + Number(r[col(massH)]), 0)).toBeCloseTo(info.massEmpty * 1000, 3);
+  });
   const withH = `Mass with children (${INITIAL_UNITS.mass})`;
   const g = (kg: number) => kg * 1000;
 

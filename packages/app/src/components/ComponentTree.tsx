@@ -5,6 +5,7 @@ import type { ComponentNode, ComponentType, RocketTree } from '@online-openrocke
 import { allowedChildren, DISPLAY_NAME } from '../tree/schema.js';
 import { Icon } from './Icon.js';
 import { Note } from './Note.js';
+import { rocketDisplayName } from '../services/fileName.js';
 import { findNode, findParent, nameOr, stageIndexOf, type ParentId } from '../tree/treeModel.js';
 import { lookupTable } from '../services/xmlUtil.js';
 import { hiddenPartIds } from '../tree/partVisibility.js';
@@ -351,7 +352,7 @@ export function ComponentTree({
           aria-expanded={tree.components.length > 0}
           {...rove('')}>
           <span className="tree-icon"><Icon name="rocket" size={12} /></span>
-          <span className="tree-label">{tree.name ?? 'Rocket'}</span>
+          <span className="tree-label">{rocketDisplayName(tree.name)}</span>
         </div>
         {tree.components.map((n) => (
           <NodeRow key={n.id} node={n} depth={1} selectedId={selectedId} rove={rove}

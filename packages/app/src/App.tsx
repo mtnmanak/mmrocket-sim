@@ -145,7 +145,7 @@ import {
 import { exportRkt, rktComponentInfo } from './services/rocksimFile.js';
 import { loadPresets } from './services/presets.js';
 import { componentCsv, componentTable } from './services/componentTable.js';
-import { CSV_BOM, GLB_MIME, safeName } from './services/fileName.js';
+import { CSV_BOM, GLB_MIME, rocketDisplayName, rocketFileStem } from './services/fileName.js';
 import { offeredDesignFileName, designFileLabel, designFileTitle, documentTitle, openedDesignFileRef, savedDesignFileRef, type DesignFileRef } from './services/designFileName.js';
 import { isSavingFile, onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote, type SaveOutcome } from './services/saveFile.js';
 import { tableToXlsx, XLSX_MIME } from './services/xlsx.js';
@@ -1087,7 +1087,7 @@ export function App() {
     const when = typeof savedAt === 'number' && savedAt > 0 && Number.isFinite(new Date(savedAt).getTime())
       ? `, saved ${new Date(savedAt).toLocaleString()}` : '';
     // The sanitised tree's name: the stored one can be any JSON (Gemini review, 28 Oct).
-    return `Restored your previous session (“${noteField(initialTree.name ?? 'unnamed')}”${when}).`;
+    return `Restored your previous session (“${noteField(rocketDisplayName(initialTree.name))}”${when}).`;
   });
   const [sessionNoteFading, setSessionNoteFading] = useState(false);
   useEffect(() => {
@@ -3525,7 +3525,7 @@ export function App() {
     const designSave = suffix === '' && ['ork', 'rkt', 'cdx1'].includes(ext.toLowerCase());
     const name = designSave
       ? offeredDesignFileName(designFile, tree.name, ext.toLowerCase() as DesignFileRef['format'])
-      : `${safeName(tree.name ?? 'rocket')}${suffix}.${ext}`;
+      : `${rocketFileStem(tree.name)}${suffix}.${ext}`;
     const out = await saveFile(new Blob(parts, { type: info.mime }), {
       suggestedName: name,
       mime: info.mime,
@@ -3585,6 +3585,7 @@ export function App() {
     built ? (id) => {
       try { return built.rocket.componentInfo(id); } catch { return null; }
     } : undefined,
+    currentComponentFlightSettings,
   );
 
   const exportComponentData = async (kind: 'csv' | 'xlsx') => {
@@ -3770,11 +3771,12 @@ export function App() {
       setLossDialog(null);
       try {
         if (format === 'cdx1' && stageList.length > 1 && !data.cdx1Figures) throw new Error('The app could not calculate the stage weights and CGs. Fix the design before saving .CDX1.');
+        const name = data.tree.name ?? 'My Rocket';
         const xml = format === 'rkt'
-          ? exportRkt({ name: tree.name ?? 'My Rocket', tree, overrides: activeOverrides, motors: data.motors, measured,
+          ? exportRkt({ name, tree, overrides: activeOverrides, motors: data.motors, measured,
             compInfo: data.compInfo ?? {},
             ...(data.distanceUnit !== undefined ? { distanceUnit: data.distanceUnit } : {}) })
-          : exportCdx1({ name: tree.name ?? 'My Rocket', tree: data.tree, overrides: activeOverrides, motors: data.motors, launch,
+          : exportCdx1({ name, tree: data.tree, overrides: activeOverrides, motors: data.motors, launch,
             ...data.cdx1Figures,
             ...(fileMachAlt ? { machAlt: fileMachAlt } : {}) });
         const out = await download(xml, format === 'rkt' ? 'rkt' : 'CDX1', '', report.losses, undefined, generation, saveId);
@@ -3808,7 +3810,7 @@ export function App() {
     const generation = documentGeneration.current;
     try {
       const { rocketToObj } = await import('./services/objExport.js');
-      await download(rocketToObj(tree, tree.name ?? 'Rocket'), 'obj', '', meshExportNotes(tree, prefs.units), undefined, generation);
+      await download(rocketToObj(tree, rocketDisplayName(tree.name)), 'obj', '', meshExportNotes(tree, prefs.units), undefined, generation);
     } catch (e) {
       documentNote(generation, `OBJ export failed: ${geometryExportFailure(e)}`, 'error', undefined, 'danger');
     }
@@ -3826,7 +3828,7 @@ export function App() {
     const generation = documentGeneration.current;
     try {
       const { rocketToGlb } = await import('./services/gltfExport.js');
-      await download(new Uint8Array(await rocketToGlb(tree, tree.name ?? 'Rocket')), 'glb', '', meshExportNotes(tree, prefs.units), undefined, generation);
+      await download(new Uint8Array(await rocketToGlb(tree, rocketDisplayName(tree.name))), 'glb', '', meshExportNotes(tree, prefs.units), undefined, generation);
     } catch (e) {
       documentNote(generation, `glTF export failed: ${geometryExportFailure(e)}`, 'error', undefined, 'danger');
     }
@@ -3840,7 +3842,7 @@ export function App() {
         import('./services/stlExport.js'),
       ]);
       const { pieces } = buildPieces(tree);
-      await download(piecesToStl(pieces, tree.name ?? 'Rocket'), 'stl', '', meshExportNotes(tree, prefs.units), undefined, generation);
+      await download(piecesToStl(pieces, rocketDisplayName(tree.name)), 'stl', '', meshExportNotes(tree, prefs.units), undefined, generation);
     } catch (e) {
       documentNote(generation, `STL export failed: ${geometryExportFailure(e)}`, 'error', undefined, 'danger');
     }
@@ -4514,6 +4516,10 @@ export function App() {
         }
         const imported = importOrk(await decodeShareFragment(h), { units: prefs.units, presets: await loadPresets(), distanceUnit: prefs.units.altitude,
           horizontalDistanceUnit: prefs.units.distance });
+        if (!imported.hasRocketName) {
+          imported.name = rocketDisplayName(undefined);
+          imported.tree.name = imported.name;
+        }
         linkOpenIds.current.set(imported, openId);
         return prepareMotorLink(imported, link, openId);
       },
@@ -4569,7 +4575,7 @@ export function App() {
         : '';
       try {
         await navigator.clipboard.writeText(url);
-        documentNote(generation, [`Share link copied for “${noteField(tree.name ?? 'My Rocket')}”.${sizeNote}`,
+        documentNote(generation, [`Share link copied for “${noteField(design.name)}”.${sizeNote}`,
           ...saveNotes].join('\n'), saveNotes.length ? 'warn' : 'info', undefined, lossTier);
       } catch {
         // Clipboard refused (permissions, iframe embed, non-secure context):
@@ -4676,7 +4682,7 @@ export function App() {
   const omittedMotors = useMemo(() => motorFailures.map(f =>
     noteField(mountName(findNode({ components: tree.components }, f.mountId)))),
   [motorFailures, tree.components]);
-  const exportName = tree.name ?? 'Rocket';
+  const exportName = rocketDisplayName(tree.name);
   const exportInfo = built?.info ?? null;
   const exportWithMotors = installedAssigned.length > 0;
   const viewExportData = useMemo(() => ({
@@ -4901,6 +4907,10 @@ export function App() {
       lastRunWarningAck?.acks ?? [], prefs.mutedNotes, previousFlightOf(lastRun, runs)) : '';
     setDangerSaid(said => ({ seq: said.seq + 1, text }));
   }
+  const currentComponentFlightSettings = {
+    tree: flightState.tree,
+    name: overrideConfigLabel ?? (flightWorking ? 'Working settings (not saved)' : 'None'),
+  };
   const preparePrintReport = () => {
     const run = reportRun;
     // C-A6: imported references never reach installation, but still make the intended loadout incomplete.
@@ -4917,7 +4927,8 @@ export function App() {
       stabilityUnit: prefs.stabilityUnit, withMotors: installedMounts(assigned, refusedMountIds).length > 0, appVersion: APP_VERSION,
       motorFailures: [...motorFailures, ...unresolved.map(({ mount, identity }) => ({ mountId: mount.id!,
         text: `Unresolved imported motor ${noteField(identity)}: no motor curve is loaded.` }))],
-      currentLoadout: `${liveActiveLayer ? savedConfigLabel(liveActiveLayer, tree) : flightWorking ? 'Working settings (not saved)' : 'None'}; `
+      componentFlightSettings: currentComponentFlightSettings,
+      currentLoadout: `${currentComponentFlightSettings.name}; `
         + (loadout.length ? loadout.join('; ') : 'no motor assigned'),
       infoFor: built ? id => { try { return built.rocket.componentInfo(id); } catch { return null; } } : undefined,
       run, changedSince: run ? changedSinceRun(run, provenanceKey) : null,
@@ -5526,7 +5537,7 @@ export function App() {
           retainedHardware={batchRetainedHardware}
           launch={launch}
           weatherSnapshot={weather}
-          rocketName={tree.name ?? 'Rocket'}
+          rocketName={rocketDisplayName(tree.name)}
           onRunsChange={recordRuns}
           onOpenRun={(r) => {
             setInspectedSummary(r.importedSummary ? r : null);
@@ -5635,7 +5646,7 @@ export function App() {
         <div className="vitals-strip">
           <span className="vitals-item vitals-item-name" title="Rocket name — edit it in the Design workspace">
             <span className="vitals-label">Rocket</span>
-            <span className="vitals-value">{tree.name || 'Rocket'}</span>
+            <span className="vitals-value">{rocketDisplayName(tree.name)}</span>
           </span>
           {built ? (
             <>

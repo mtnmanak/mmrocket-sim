@@ -3,6 +3,7 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity } from '../prefs/units.js';
 import { paperTemplateGeometry, paperTemplatePages } from '../services/paperTemplates.js';
+import { rocketDisplayName } from '../services/fileName.js';
 import { openPrintDocument, printDocument } from '../services/printDocument.js';
 import { solidContextFor } from '../tree/solidContext.js';
 import { nameOr } from '../tree/treeModel.js';
@@ -17,7 +18,7 @@ export function PaperTemplateButton({ tree, node }: { tree: RocketTree; node: Co
     <button type="button" className="file-btn" style={{ marginTop: 6, width: '100%' }} onClick={() => {
       try {
         const geometry = paperTemplateGeometry(node, solidContextFor(tree, node), prefs.units, tree);
-        const pages = paperTemplatePages(geometry, tree.name ?? 'Rocket', prefs.units);
+        const pages = paperTemplatePages(geometry, rocketDisplayName(tree.name), prefs.units);
         openPrintDocument(printDocument(`${nameOr(node, node.type)} — paper template`,
           `<main class="template-scroll">${pages.map(p => `<section class="template-page">${p.svg}</section>`).join('')}</main>`, true));
         setError(null);

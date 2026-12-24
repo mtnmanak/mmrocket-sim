@@ -1,6 +1,8 @@
 import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatSafetyLimit, formatSafetySpeedBand, invalidRecordedSafetyLimits, recordedSafetyLimits, type SafetyLimits } from '../services/safetyLimits.js';
 import { recordedConfiguration, runConfigurationHeading, runConfigurationLabel, runStatus } from '../services/runConfiguration.js';
-import { batchLoadoutText, candidateDelayText, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, reportedLaunchMotor, runMotorName, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
+import { batchLoadoutText, candidateDelayText, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, recordedScalarDidNotIgnite, reportedLaunchMotor, runMotorName, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
+import { validDelayResolution } from '../services/autoDelaySolver.js';
+import { flownCd, flownCurveDisplay, formatMach, formatThrustToWeight } from '../services/runDisplay.js';
 import { guideExitValueLabel } from '../services/guideExitValues.js';
 import type { DesignMatchKey } from '../services/simReport.js';
 import { deploymentRole, openingPolicy } from '../services/simReport.js';
@@ -23,7 +25,7 @@ import {
   launchGuideExplanation, aeroModelLabel, branchEndingText, deploymentVerdict, openingVerdict, descentVerdict, formatRunLabel, formatRunStability, formatRunWhen, formatRunWhenProse, describeRunChanges,
   ROLL_RATE_MEANINGFUL_RAD_S, runLabelText, runHasCaution, runHasDanger, runSafetyLimitsDisclosure, runStoppedEarly,
   isStabilityCaution, runStabilityState, WIND_BLOWS_TOWARD_DEG,
-  SHARED_RECOVERY_NAME, STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type DeploymentVerdict, type SimRun,
+  STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type DeploymentVerdict, type SimRun,
 } from '../services/simReport.js';
 import { clearRuns, deleteRun, restoreRun, runsToCsv, runsToTable, type RunReportPatch } from '../services/simStore.js';
 import { flightNotes } from '../services/flightNotes.js';
@@ -72,45 +74,6 @@ function Row({ label, value, quantity, unit, bad, warn, good }: {
 
 const s = (v: number | null, digits = 2) =>
   v === null || !Number.isFinite(v) ? '—' : v.toFixed(digits);
-
-/**
- * The drag coefficient a recovery device actually flew.
- *
- * A vented canopy shows both figures — "2.13 (2.2 less a 375 mm vent)" — because
- * the design panel holds the manufacturer's 2.2 and the kernel is handed the
- * scaled value, and a reader comparing the two should see why they differ
- * rather than suspect the app of losing their number.
- *
- * Runs stored before v0.099 carry no coefficient; they show "—" rather than a
- * guess. "No coefficient" there means NO KEY — the row predates the fields, so
- * `cd`, `cdNominal` and `spillHoleDiameter` are undefined, not null, and the
- * finite checks below cover absent and malformed values. An `=== null` guard let an
- * absent `cd` through to `.toFixed` and took the whole app down on a click in
- * Saved simulations (audit 2026-09-22).
- *
- * FOUR CASES, since 2026-09-21:
- *   typed, unvented    `2.20`
- *   typed, vented      `1.44 (1.50 less a 122 mm vent)`
- *   untyped, unvented  `0.80 (auto)`                      — was `—`
- *   untyped, vented    `0.77 (0.80 auto, less a 122 mm vent)`
- * A canopy with nothing typed flies the kernel's automatic 0.80, and this
- * column showed nothing at all for it — while the landing verdict beside it
- * rested on that very number. "auto" is the word the entry field already uses
- * (`schema.ts`), so the column and the field say the same thing. A streamer's
- * automatic coefficient comes from its strip length and material density.
- */
-function flownCd(d: DeploymentReport, lengthUnit: string): string {
-  if (!Number.isFinite(d.cd)) return d.cdUnavailableReason === 'shared-name' ? `Unavailable (${SHARED_RECOVERY_NAME})` : '—';
-  const flown = s(d.cd);
-  const vented = Number.isFinite(d.spillHoleDiameter) && d.spillHoleDiameter! > 0
-    && Number.isFinite(d.cdNominal) && Math.abs(d.cdNominal! - d.cd!) > 1e-9;
-  if (!vented) return d.cdAutomatic ? `${flown} (auto)` : flown;
-  const nominal = d.cdAutomatic ? `${d.cdNominal!.toFixed(2)} auto,` : `${d.cdNominal!.toFixed(2)}`;
-  const diameter = d.spillHoleDiameter!;
-  const vent = lengthUnit === 'mm' ? `${fmtSi('length', lengthUnit, diameter, 3)} mm`
-    : noticeQuantity('length', diameter, lengthUnit, { parenthesized: true });
-  return `${flown} (${nominal} less a ${vent} vent)`;
-}
 
 const unavailableVerdict = { text: 'Checks unavailable', bad: false, warn: false };
 
@@ -272,6 +235,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
   const launchStability = runStabilityState(run);
   const scopedMetadata = separatelyScopedMotorMetadata(run);
   const unavailableDelay = unavailableBatchDelayText(run) ?? missingLaunchLoadoutDelayText(run);
+  const unlitScalar = !validDelayResolution(run.delayResolution) && recordedScalarDidNotIgnite(run);
   const visibleCheck = <T,>(value: T): T | null => stoppedEarly
     && value !== false && value !== 'caution' && value !== 'under' && value !== 'over' && value !== 'short-ok' ? null : value;
   const safeDeployment = visibleCheck(deploymentVerdict(run));
@@ -343,16 +307,10 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
           {' '}Higher thrust <strong>{altitude(impulseBand.higherThrustApogeeM)}</strong>
         </>}
       </p>}</div>
-      {Array.isArray(run.flownCurves) && run.flownCurves.map((curve, i) => (
-        <p className="comp-stats" key={i}>
-          Flown curve for {noteText(curve.motor)} ({noteText(curve.mount)}){' '}
-          <strong>{s(curve.impulseNs, 2)} N·s</strong>
-          {curve.catalogueRatio === null ? ' · catalogue total unavailable'
-            : ` · ${s(curve.catalogueRatio * 100, 1)}% of catalogue total (${s(curve.catalogueImpulseNs, 2)} N·s)`}
-          {' · '}{noteText(curve.source)}
-          {curve.missingPublishedExit === true && <> · No published nozzle exit</>}
-        </p>
-      ))}
+      {Array.isArray(run.flownCurves) && run.flownCurves.map((curve, i) => {
+        const { label, impulse, detail } = flownCurveDisplay(curve);
+        return <p className="comp-stats" key={i}>{label} <strong>{impulse}</strong>{detail}</p>;
+      })}
       {run.unweighed === 'pad' && <p className="comp-stats">Unweighed pad mass. Apogee changed by 0.4–0.6% per 1% of mass in comparison flights.</p>}
       {run.unweighed === 'airframe' && <p className="comp-stats">Unweighed airframe in Measured mass &amp; CG. This flight used a weighed pad mass.</p>}
       {/* The pair of raw flight-data buttons used to sit in this header. They
@@ -369,7 +327,8 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
       </p>
       {unavailableDelay ? <p className="simdet-delay">{unavailableDelay}</p>
         : <MountDelayReport resolution={run.delayResolution} run={run} mountOrder={mountOrder} />}
-      {!unavailableDelay && !run.delayResolution && (run.optimumDelayS != null || run.recommendedDelayS != null) && (
+      {!unavailableDelay && unlitScalar && <p className="simdet-delay">Primary motor ejection delay: Did not ignite</p>}
+      {!unavailableDelay && !unlitScalar && !run.delayResolution && (run.optimumDelayS != null || run.recommendedDelayS != null) && (
         <p className="simdet-delay">
           Legacy summary optimum <strong>{s(run.optimumDelayS, 1)} s</strong>
           {run.recommendedDelayS != null && (
@@ -449,7 +408,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
             <tbody>
               <Row label="Max altitude" value={fmtSi('altitude', alt, run.maxAltitude)} quantity="altitude" />
               <Row label="Max velocity" value={fmtSi('velocity', vel, run.maxVelocity)} quantity="velocity" />
-              <Row label="Max Mach" value={s(run.maxMach, 3)} />
+              <Row label="Max Mach" value={formatMach(run.maxMach)} />
               <Row label="Max acceleration" value={fmtSi('acceleration', acc, run.maxAcceleration)} quantity="acceleration" />
               {/* Most rockets don't roll — below the noise floor the row is
                   omitted rather than showing a meaningless 0.000. r/s matches
@@ -487,7 +446,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
                 value={run.rodExitVelocity === null ? '—' : fmtSi('velocity', vel, run.rodExitVelocity)}
                 quantity="velocity" bad={rodLimit !== undefined && run.safeLiftoffSpeed === false} />
               {railLine && <Row label="Rail needed" value={railLine} />}
-              <Row label="Thrust : weight at departure" value={run.thrustToWeightAtRod === null ? '—' : `${s(run.thrustToWeightAtRod, 1)} : 1`}
+              <Row label="Thrust : weight at departure" value={formatThrustToWeight(run.thrustToWeightAtRod)}
                 bad={safety.minThrustToWeight !== undefined && run.safeThrustToWeight === false} />
               <Row label="Launch mass"
                 value={run.launchMass === null ? '—' : fmtSi('mass', mass, run.launchMass)} quantity="mass" />

@@ -327,7 +327,7 @@ it('S3b-b3 gives the printed imported deployment speed its recorded-source label
 
 it.each([
   ['S13a-2-4', 'Cardboard marked as the default when there is no usable positive fillet density'],
-  ['S7d-g1', 'deployment and parallel-stage separation altitudes in the parts list'],
+  ['S7d-g1', 'deployment, serial-stage separation and parallel-stage separation altitudes in the parts list'],
 ])('%s describes the printed Parts rows', (_id, wording) => {
   const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('Choose **Save As / Export → Print design'));
   expect(paragraph).toContain(wording);

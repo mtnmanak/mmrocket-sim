@@ -149,6 +149,12 @@ describe('APP_DEFAULT_AERO', () => {
 });
 
 describe('simulateDesign flies the design', () => {
+  it.each(['', '   '])('Dec21:BX-14 records a blank Launch name as Rocket (%j)', async name => {
+    const input = await starter();
+    const { run } = await simulateDesign({ ...input, tree: { ...input.tree, name } }, { aero: CLASSIC });
+    expect(run.rocket).toBe('Rocket');
+  });
+
   it.each([false, true])('releases the headless engine handle when the launch rejects: %s', async fails => {
     const input = fails ? state(defaultTree(), {}) : await starter();
     const build = vi.fn(KERNEL_HANDLES.build);

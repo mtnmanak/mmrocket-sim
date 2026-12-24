@@ -2450,7 +2450,8 @@ const BASE_DEFAULT_DIGESTS = {
   csvCommentsAndLabels: '8fc414b6a55f4a12088ed3254dee13eeccdd9b061b92be4c4b24a0ed7dec1adc',
   deploymentNote: 'e2c5a3ebad7f28e54c122ed4c0a1580f17452b85c2d40f6ee694cab0fbede0ca',
   table: '824ece0aebfc52275c9e4c8ec95a381b12b878c7a6a3b8ab84019a5633f95e90',
-  printHtml: '5fcde07e9ed988d9d9eab4977e270082812722526e26de857834aad3743d02b3',
+  // Dec21:S7c-3 and Dec21:S7f-g4 change the mass disclosure and Mach and ratio formatting in print.
+  printHtml: '63389d1cfde1432692043f9006b2ea0c0c7ac663c847e6a34e33fa2f9f071681',
   sizing: '90031109c06dddef69cb09316b8cf9f7c21149d8db516a36b3141f161ebb9f86',
 };
 
@@ -2497,5 +2498,6 @@ const BASE_DEFAULT_BOUNDARY_DIGESTS = {
   deploymentNote: '318216744a945d1fd167c1e71a13833d67e7d9f2d65d524bb8ff7c87796ed6c7',
   csv: '351428ea33fa2cf0abc91452fceea4517f57b273fa23cb4320f497947d04f010',
   xlsxTable: 'c465a1f5e13c95eadf2fbc3b4175fd3d7aba9ade3d95ec40d7357be49a2489f9',
-  printHtml: '926950e196d2a806055d57aa4e41e9110101a5fb3c5710b9f1a28f598bac9df2',
+  // Dec21:S7c-3, Dec21:S7a-b10 and Dec21:S7f-g4 align the printed disclosures and formatting.
+  printHtml: 'b3f108fdbccc4ee2c145a260642078a49be18075ee33f7d635c144144efc2bf6',
 };

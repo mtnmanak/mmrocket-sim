@@ -2540,6 +2540,37 @@ async function saveAs(host: HTMLElement, entry: string, confirmLoss = true): Pro
   if (confirmLoss && anyway) await act(async () => { anyway.click(); });
 }
 
+it('Dec21:S7c-b1 exports the active deployment setting through the component CSV and print buttons', async () => {
+  const tree: RocketTree = { name: 'Active deployment', components: [{ type: 'stage', id: 'stage', children: [
+    { type: 'bodytube', id: 'tube', length: 0.3, outerRadius: 0.025, children: [
+      { type: 'parachute', id: 'main', name: 'Main', deployEvent: 'altitude', deployDelay: 0, deployAltitude: 91.44 },
+    ] },
+  ] }] };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS, mountMotors: {},
+    configLayers: 1, activeConfigId: 'flight', savedConfigs: [{ id: 'flight', name: 'Ejection flight', motors: {},
+      deployments: { main: { deployEvent: 'ejection', deployDelay: 0, deployAltitude: 91.44 } } }],
+    appVersion: APP_VERSION, savedAt: Date.now() }));
+  const host = await mountApp();
+
+  await saveAs(host, 'Export .csv');
+  await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'the component CSV');
+  const csv = await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text();
+  const [header, ...rows] = csv.split(/\r?\n/);
+  const mainRow = rows.find(row => row.startsWith('Main,'));
+  expect.soft(mainRow?.split(',')[header!.split(',').indexOf('Deploy at')]).toBe('Motor ejection charge');
+  expect.soft(mainRow).toContain('Ejection flight');
+  expect.soft(mainRow).toContain('Altitude (descending)');
+
+  await saveAs(host, 'Print design / flight report');
+  const html = vi.mocked(openPrintDocument).mock.lastCall?.[0];
+  const printed = new DOMParser().parseFromString(html ?? '', 'text/html');
+  const configuration = [...printed.querySelectorAll('p')].find(p => p.textContent?.startsWith('Deployment and separation settings'));
+  const printedMain = [...printed.querySelectorAll('tbody tr')].find(row => row.firstElementChild?.textContent?.startsWith('Main'));
+  expect.soft(configuration?.textContent).toContain('flight configuration: Ejection flight');
+  expect.soft(printedMain?.textContent).toContain('Setting for flight: Deploy at: Motor ejection charge');
+  expect.soft(printedMain?.textContent).toContain('Part’s own flight setting: Altitude (descending)');
+});
+
 it.each(['Export .obj — 3D geometry', 'Export .glb — 3D model with colors',
   'Export .stl — 3D shell (reference)'])('S4a-8 explains an omitted sole shroud in %s', async entry => {
   const tree: RocketTree = { name: 'Collapsed shroud design', components: [{ type: 'stage', id: 'stage',
@@ -5582,6 +5613,53 @@ describe('an open and ✕ New leave a design that reads saved', () => {
     expect(label().title).toContain('browser may have saved it under another name');
   }, 30000);
 
+  it.each(['', '   '])('Dec21:BX-14 shares and exports a blank design as Rocket (%j)', async name => {
+    const host = await mountApp();
+    await type(host.querySelector<HTMLInputElement>('#rocket-name')!, name);
+    expect(shownName(host)).toBe('Rocket');
+    expect(document.title).toBe('*Rocket — MMRocket Sim');
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeText = vi.fn<(url: string) => Promise<void>>().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      await saveAs(host, 'Copy share link');
+      await waitFor(() => writeText.mock.calls.length === 1, 'share clipboard');
+      const xml = await decodeShareFragment(new URL(writeText.mock.calls[0]![0]).hash);
+      expect(importOrk(xml).tree.name).toBe('Rocket');
+      expect(host.textContent).toContain('Share link copied for “Rocket”');
+      await saveAs(host, 'Export .csv');
+      expect(vi.mocked(saveFile).mock.lastCall?.[1].suggestedName).toBe('Rocket-components.csv');
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('Dec21:BX-14 opens an older share payload with an empty name as Rocket', async () => {
+    window.location.hash = (await encodeShareFragment(exportOrk({ name: '', tree: defaultTree() }))).replace(/^#/, '');
+    const host = await mountApp();
+    await waitFor(() => shownName(host) === 'Rocket', 'the nameless share link to open');
+    await saveAs(host, 'Save .ork');
+    expect(vi.mocked(saveFile).mock.lastCall?.[1].suggestedName).toBe('Rocket.ork');
+  });
+
+  it.each(['CDX1', 'rkt'])('Dec21:BX-14 keeps the raw blank name in .%s while offering a Rocket filename', async ext => {
+    const comment = 'Old & note\nSecond line';
+    const tree = { ...defaultTree(), name: '', provenance: { comment } };
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS, mountMotors: {},
+      appVersion: APP_VERSION, savedAt: Date.now() }));
+    const host = await mountApp();
+    const check = vi.spyOn(formatLoss, 'checkFormatLossSafely');
+    await saveAs(host, `Save .${ext}`);
+    await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, `the .${ext} save`);
+    const [blob, options] = vi.mocked(saveFile).mock.calls[0]!;
+    expect(options.suggestedName).toBe(`Rocket.${ext}`);
+    expect(check.mock.lastCall?.[1].tree.name).toBe('');
+    const xml = parseXml(await (blob as Blob).text(), 'Malformed export');
+    if (ext === 'CDX1') expect(xml.querySelector('RocketDesign > Comments')?.textContent).toBe(comment);
+    else expect(xml.querySelector('RocketDesign > Name')?.textContent).toBe('');
+  });
+
   it('an opened file reads saved, and so does the empty design ✕ New leaves', async () => {
     const host = await mountApp();
     await waitFor(starterStored, 'the starter motor to be autosaved');
@@ -7040,6 +7118,14 @@ describe('a hand-edited autosave', () => {
     const host = await mountApp();
     expect(host.textContent).toContain('Restored your previous session (“My Rocket”).');
     expect(host.textContent).not.toMatch(/Invalid Date|1970/);
+  });
+
+  it.each(['', '   '])('Dec21:BX-14 names a restored blank design Rocket (%j)', async name => {
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree: { ...defaultTree(), name },
+      launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: 'unknown' }));
+    const host = await mountApp();
+    expect(host.textContent?.match(/Restored your previous session \(“[^”]*”\)\./)?.[0])
+      .toBe('Restored your previous session (“Rocket”).');
   });
 
   // The note reads the sanitised tree's name, not the stored one (Gemini review, 28 Oct).

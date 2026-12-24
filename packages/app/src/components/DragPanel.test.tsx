@@ -374,6 +374,14 @@ describe('DragPanel — sweep conditions', () => {
     expect(caption()).toContain('20 °C (68 °F) — the kernel default');
   });
 
+  it('Dec21:BX-14 identifies a spaces-only design as Rocket in the drag CSV', async () => {
+    mount(undefined, '   ');
+    openPanel();
+    const { csv, saved } = await exportCsv();
+    expect(saved).toBe('Rocket-drag-table.csv');
+    expect(csv.split('\n')[1]).toBe('# design: Rocket');
+  });
+
   it('turns a typed altitude into a constant-altitude table, and blank back into sea level', () => {
     mount();
     openPanel();

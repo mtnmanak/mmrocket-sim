@@ -8,6 +8,10 @@ import { asStageNodes, copiesInside, kernelStageIdByNode, nameOr } from '../tree
 import { fmtFieldValue, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { csvCell } from './csvUtil.js';
 import { materialCaption } from './designMaterials.js';
+import { noteText } from './noteField.js';
+import { deploymentTuple } from './foreignConfigLayers.js';
+import { describeComponentFlightTuple, separationTuple, type ComponentFlightTuple } from './flightOverrideText.js';
+import { separationEventOrDefault } from '../tree/sanitize.js';
 import type { Cell } from './xlsx.js';
 
 /**
@@ -71,12 +75,30 @@ export interface ComponentTable {
 /** Fixed columns before the schema fields. Length is the only fixed dimension printed. */
 const LENGTH_COLUMN = 6;
 const FIRST_FIELD_COLUMN = 11;
+const flightFields = new Set(['deployEvent', 'deployDelay', 'deployAltitude', 'separationEvent', 'separationDelay', 'separationAltitude']);
+export const COMPONENT_MASS_SCOPE = 'Mass scope';
+export const COMPONENT_OWN_FLIGHT_SETTING = 'Part’s own flight setting';
+
+export interface ComponentFlightSettings {
+  tree: RocketTree;
+  name: string;
+}
+
+function componentFlightTuple(node: ComponentNode): ComponentFlightTuple | null {
+  if (node.type === 'parachute' || node.type === 'streamer') return deploymentTuple(node);
+  return node.type === 'stage' || node.type === 'parallelstage' ? separationTuple(node) : null;
+}
+
+const hasMassOverride = (n: ComponentNode) => numOpt(n, 'overrideMass') !== undefined;
+const coversSubtree = (n: ComponentNode) =>
+  n['overrideSubcomponentsMass'] === true && hasMassOverride(n);
 
 export function componentTable(
   tree: RocketTree,
   prefs: ComponentTablePrefs,
   infoFor?: (id: string) => ComponentInfo | null,
-): ComponentTable & { dimensionColumns: number[] } {
+  flight?: ComponentFlightSettings,
+): ComponentTable & { dimensionColumns: number[]; flightColumns: number[]; coveredMassColumn: number; nodes: ComponentNode[] } {
   const asDia = prefs.radiusMode === 'diameter';
   const lenSym = prefs.units.length;
   const massSym = prefs.units.mass;
@@ -95,13 +117,17 @@ export function componentTable(
     return `${label}${suffix}`;
   };
 
+  // The top stage never separates. Every stage below it does, so it has a row for its setting.
+  const stages = asStageNodes(tree);
+  const topStage = stages[0];
+
   // Column union across the component types present, in schema (FIELDS)
   // order so the layout is stable run to run. The fixed Length column
   // already covers the 'length' param.
   const present = new Set<string>();
   const walkTypes = (nodes: ComponentNode[]) => {
     for (const n of nodes) {
-      present.add(n.type);
+      if (n !== topStage) present.add(n.type);
       walkTypes(n.children ?? []);
     }
   };
@@ -109,10 +135,9 @@ export function componentTable(
   const fieldCols: FieldDef[] = [];
   const seen = new Set<string>();
   for (const type of Object.keys(FIELDS)) {
-    // Stage rows aren't emitted (stages are the grouping column), so stage
-    // fields (separation etc.) would be permanently-empty columns.
-    if (!present.has(type) || type === 'stage') continue;
+    if (!present.has(type)) continue;
     for (const f of fieldsFor(type)) {
+      if (type === 'stage' && !flightFields.has(f.key)) continue;
       const column = `${f.key}\u0000${fieldHeader(f)}`;
       if (f.key === 'length' || seen.has(column)) continue;
       seen.add(column);
@@ -127,11 +152,17 @@ export function componentTable(
     `CG (${lenSym} from component front)`,
     ...fieldCols.map(fieldHeader),
     'Surface material', 'Surface density (kg/m²)', 'Line material', 'Line density (kg/m)', 'Fillet material',
+    COMPONENT_MASS_SCOPE, `Mass already counted (${massSym})`,
+    ...(flight ? ['Flight configuration', COMPONENT_OWN_FLIGHT_SETTING] : []),
   ];
   const dimensionColumns = [LENGTH_COLUMN, ...fieldCols.flatMap((f, i) =>
-    f.unit === 'mm' || f.unit === 'm' || f.unit === 'deg' ? [FIRST_FIELD_COLUMN + i] : [])];
+    (f.unit === 'mm' || f.unit === 'm' || f.unit === 'deg') && !(flight && flightFields.has(f.key))
+      ? [FIRST_FIELD_COLUMN + i] : [])];
+  const flightColumns = flight ? fieldCols.flatMap((f, i) => flightFields.has(f.key) ? [FIRST_FIELD_COLUMN + i] : []) : [];
+  const coveredMassColumn = headers.indexOf(COMPONENT_MASS_SCOPE) + 1;
 
   const rows: Cell[][] = [];
+  const rowNodes: ComponentNode[] = [];
   const uiLen = (si: number): number => round(siToUi('length', lenSym, si));
   const uiMass = (si: number): number => round(siToUi('mass', massSym, si));
 
@@ -149,6 +180,14 @@ export function componentTable(
   nameStages(tree.components);
   const kernelStage = kernelStageIdByNode(tree);
   const infoOf = (n: ComponentNode): ComponentInfo | null => (n.id && infoFor ? infoFor(n.id) : null);
+  const projectedNodes = new Map<string, ComponentNode>();
+  const indexProjected = (nodes: ComponentNode[]) => {
+    for (const n of nodes) {
+      if (n.id) projectedNodes.set(n.id, n);
+      indexProjected(n.children ?? []);
+    }
+  };
+  if (flight && flight.tree !== tree) indexProjected(flight.tree.components);
 
   /**
    * The mass the kernel flies for this node and everything under it, `mult`
@@ -161,7 +200,7 @@ export function componentTable(
     if (!info) return null;
     let total = info.mass * mult;
     // A finite override, as the kernel reads one (audit row 522).
-    if (n['overrideSubcomponentsMass'] === true && numOpt(n, 'overrideMass') !== undefined) return total;
+    if (coversSubtree(n)) return total;
     const inner = mult * copiesInside(n);
     for (const c of n.children ?? []) {
       const sub = flownSection(c, inner);
@@ -171,21 +210,41 @@ export function componentTable(
     return total;
   };
 
-  const walk = (nodes: ComponentNode[], stageName: string, parentName: string, mult: number, parent: ComponentNode) => {
+  const walk = (nodes: ComponentNode[], stageName: string, parentName: string, mult: number, parent: ComponentNode, coveredBy = '') => {
     for (const n of nodes) {
+      const name = nameOr(n, DISPLAY_NAME[n.type] ?? n.type);
       const info = infoOf(n);
-      const section = info && (n.children ?? []).length > 0 ? flownSection(n, mult) : null;
+      const mass = info ? uiMass(info.mass * mult) : '';
+      const covers = coversSubtree(n) && (n.children ?? []).length > 0;
+      const section = !coveredBy && info && (n.children ?? []).length > 0 ? flownSection(n, mult) : null;
+      const flown = n.id ? projectedNodes.get(n.id) ?? n : n;
+      const effective = flight && n !== topStage ? componentFlightTuple(flown) : null;
+      const ownTuple = effective && flown !== n ? componentFlightTuple(n) : null;
+      const ownSetting = ownTuple && JSON.stringify(ownTuple) !== JSON.stringify(effective)
+        ? noteText(describeComponentFlightTuple(ownTuple, prefs.units.altitude)) : '';
       const filletActive = ['trapezoidfinset', 'ellipticalfinset', 'freeformfinset'].includes(n.type)
         && (numOpt(n, 'filletRadius') ?? 0) > 0;
       const storedFilletDensity = numOpt(n, 'filletDensity') ?? 0;
       const filletDensity = storedFilletDensity > 0 ? storedFilletDensity : undefined;
       const fieldCells = fieldCols.map((f): Cell => {
         const own = fieldsFor(n.type).find((d) => d.key === f.key && fieldHeader(d) === fieldHeader(f));
-        if (!own) return '';
+        if (!own || (n === topStage && flightFields.has(f.key))) return '';
         if (f.key === 'filletDensity') return filletActive
           ? toUi(f, filletDensity ?? blankValue(n.type, 'filletDensity')!) : '';
         if (f.key === 'instanceCount' && lineParts.has(n.type)) return lineInstanceCount(n);
         if (f.key === 'instanceSeparation' && n.type !== 'railbutton' && lineInstanceCount(n) === 1) return '';
+        if (effective && flightFields.has(f.key)) {
+          if ('deployEvent' in effective) {
+            const event = flownDeployEvent(effective.deployEvent);
+            if (f.key === 'deployEvent') return own.options!.find(([key]) => key === event)![1];
+            if (f.key === 'deployDelay') return event === 'never' ? '' : toUi(f, effective.deployDelay);
+            return event === 'altitude' ? toUi(f, effective.deployAltitude) : '';
+          }
+          const event = separationEventOrDefault(effective.separationEvent);
+          if (f.key === 'separationEvent') return own.options!.find(([key]) => key === event)![1];
+          if (f.key === 'separationDelay') return event === 'never' ? '' : toUi(f, effective.separationDelay);
+          return event.startsWith('altitude') ? toUi(f, effective.separationAltitude) : '';
+        }
         const raw = f.key === 'deployEvent' ? flownDeployEvent(n[f.key])
           : f.key === 'fairingForeShape' ? shroudEnds(n).fore
           : f.key === 'fairingAftShape' ? shroudEnds(n).aft
@@ -212,7 +271,7 @@ export function componentTable(
         return v === undefined ? '' : round(v);
       };
       rows.push([
-        nameOr(n, DISPLAY_NAME[n.type] ?? n.type),
+        name,
         DISPLAY_NAME[n.type] ?? n.type,
         (kStage !== undefined ? stageNames.get(kStage) : undefined) ?? stageName,
         parentName,
@@ -220,24 +279,30 @@ export function componentTable(
         info ? uiLen(info.positionX) : '',
         info ? uiLen(info.length) : ownLength !== undefined ? uiLen(ownLength) : '',
         mult * (lineParts.has(n.type) ? lineInstanceCount(n) : 1),
-        info ? uiMass(info.mass * mult) : '',
-        info && section != null && section > info.mass * mult + 1e-9 ? uiMass(section) : '',
+        coveredBy ? '' : mass,
+        info && section != null && (covers || section > info.mass * mult + 1e-9) ? uiMass(section) : '',
         info ? uiLen(info.cgX) : '',
         ...fieldCells,
         surface ? material('surfaceMaterialName') : '', surface ? density('surfaceDensity') : '',
         lineMaterial, line ? density('lineDensity') : '',
         filletActive ? (filletDensity === undefined ? 'Cardboard (default)' : material('filletMaterialName') || 'Custom') : '',
+        coveredBy ? `Already counted in ${noteText(coveredBy)}` : covers ? 'Override includes everything inside' : '',
+        coveredBy ? mass : '',
+        ...(flight ? [effective ? noteText(flight.name) : '', ownSetting] : []),
       ]);
-      walk(n.children ?? [], stageName, nameOr(n, DISPLAY_NAME[n.type] ?? n.type), mult * copiesInside(n), n);
+      rowNodes.push(n);
+      walk(n.children ?? [], stageName, name, mult * copiesInside(n), n, coveredBy || (covers ? name : ''));
     }
   };
 
-  for (const stage of asStageNodes(tree)) {
+  for (const stage of stages) {
     const stageName = nameOr(stage, 'Stage');
-    walk(stage.children ?? [], stageName, stageName, 1, stage);
+    // The top stage has nothing to show unless its override adds mass or replaces its assembly's mass.
+    if (stage !== topStage || hasMassOverride(stage)) walk([stage], stageName, '', 1, stage);
+    else walk(stage.children ?? [], stageName, stageName, 1, stage);
   }
 
-  return { headers, rows, dimensionColumns };
+  return { headers, rows, dimensionColumns, flightColumns, coveredMassColumn, nodes: rowNodes };
 }
 
 /** RFC-4180 CSV of the component table. */

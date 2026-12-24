@@ -1,5 +1,6 @@
 import { effectiveSafetyLimits, type SafetyLimits } from '../services/safetyLimits.js';
 import { candidateDelayText } from '../services/batchLoadout.js';
+import { formatThrustToWeight } from '../services/runDisplay.js';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { RULER_LEFT, RULER_TOP } from './TreeSchematic.js';
@@ -666,10 +667,7 @@ export const RESULT_TILE_METRICS: TileSpec[] = [
   },
   {
     id: 'thrustToWeight', label: 'Thrust : weight',
-    render: (r) => {
-      const tw = tileFixed(r.thrustToWeightAtRod, 1);
-      return { value: tw === NO_VALUE ? NO_VALUE : `${tw} : 1` };
-    },
+    render: (r) => ({ value: formatThrustToWeight(r.thrustToWeightAtRod) }),
   },
   {
     id: 'guideVelocity', label: 'Guide departure',

@@ -157,6 +157,14 @@ export function unlitMountIds(run?: Pick<SimRun, 'batchMounts'>): Set<string> {
     ? run.batchMounts.filter(m => m.ignition === 'never').map(m => m.mountId) : []);
 }
 
+/** An unreadable delay vector does not erase the recorded scalar source's ignition. Of several possible sources, none lit. */
+export function recordedScalarDidNotIgnite(run: Pick<SimRun, 'batch' | 'batchMounts' | 'delayMountId'>): boolean {
+  const unlit = unlitMountIds(run);
+  const source = recordedPrimaryMountId(run, '');
+  return source ? unlit.has(source)
+    : unlit.size > 0 && run.batchMounts!.every(m => m.role !== 'candidate' || unlit.has(m.mountId));
+}
+
 /** Catalogue fields describe one reported motor on a mixed complete loadout. */
 export function separatelyScopedMotorMetadata(run: LoadoutRun & Pick<SimRun, 'motorConfig' | 'boosterMotors'>): boolean {
   if (run.batch === true || run.motorConfig) return false;
@@ -209,6 +217,9 @@ export function candidateDelayText(run: LaunchDelayEvidence & Pick<SimRun, 'dela
   let shown: readonly { mountId: string; mountName: string; ignition?: 'never' }[];
   if (mounts) {
     shown = namedBatchMounts(mounts).filter(m => batch ? m.role === 'candidate' : m.role !== 'empty');
+    // The CSV and the tables name each mount, so they say it for the row only when no candidate lit.
+    if (!resolution && field === 'flownDelay' && mode !== 'details' && recordedScalarDidNotIgnite(run)
+      && (mode === 'workbook' || (batch && shown.every(m => m.ignition === 'never')))) return 'Did not ignite';
     if (batch && shown.length > 1 && !resolution) return mode === 'details' ? null : 'Per-mount delays unavailable';
     const unlit = shown.some(m => m.ignition === 'never');
     if (!batch && shown.every(m => m.ignition === 'never')) {

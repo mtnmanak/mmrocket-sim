@@ -481,16 +481,19 @@ describe('the 3D image export filename', () => {
     return vi.mocked(downloadImage).mock.calls[0]![1];
   };
 
-  it('keeps an ASCII name', async () => {
-    expect(await savedAs('WM Goblin')).toBe('WM_Goblin-3d.png');
+  it.each(['WM Goblin', '  WM Goblin  '])('Dec21:BX-15 generates the same ASCII stem for %j', async name => {
+    expect(await savedAs(name)).toBe('WM_Goblin-3d.png');
   });
 
   it.each([
     ['all Cyrillic', 'Ракета'],
     ['all emoji', '🚀🚀'],
-    ['empty', ''],
   ])('falls back to "rocket" for a name that is %s', async (_what, name) => {
     expect(await savedAs(name)).toBe('rocket-3d.png');
+  });
+
+  it('Dec21:BX-14 uses the shared blank-design stem', async () => {
+    expect(await savedAs('')).toBe('Rocket-3d.png');
   });
 });
 

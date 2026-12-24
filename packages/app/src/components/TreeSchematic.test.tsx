@@ -696,6 +696,8 @@ describe('the 2D export filename', () => {
 
   it('names the file for the design, and falls back to "rocket" when nothing ASCII survives', () => {
     expect(savedAs('WM Goblin')).toBe('WM_Goblin-2d.svg');
+    expect(savedAs('  WM Goblin  ')).toBe('WM_Goblin-2d.svg');
+    expect(savedAs('  ')).toBe('Rocket-2d.svg');
     expect(savedAs('Ракета')).toBe('rocket-2d.svg');
   });
 });

@@ -92,7 +92,7 @@ import { TubeWrapMenu } from './TubeWrapMenu.js';
 import { FinAlignmentJigMenu } from './FinAlignmentJigMenu.js';
 import { TUBE_HOLE_ADVICE } from '../tree/tubeHoles.js';
 import { WRAP_FINS } from '../services/tubeWrapGuide.js';
-import { safeName } from '../services/fileName.js';
+import { rocketDisplayName, safeName } from '../services/fileName.js';
 import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
 import { MOTOR_PICKER_LABEL } from '../services/motorPickerLabel.js';
 import { builtInMaterial, designMaterials, MATERIAL_UNITS, materialCaption, materialNameKey, type MaterialKind } from '../services/designMaterials.js';
@@ -1593,7 +1593,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           // radius exactly as the ✂ and 🖨 files clamp theirs.
           let svg: string;
           try {
-            svg = finTemplateSvg(node, tree.name ?? 'Rocket', solidContextFor(tree, node),
+            svg = finTemplateSvg(node, rocketDisplayName(tree.name), solidContextFor(tree, node),
               format === 'svg-transparent' ? 'transparent' : 'white', prefs.units, tree);
           } catch {
             setExportNote('Could not export this fin template. Check the outline in the fin editor before exporting.');
@@ -1655,7 +1655,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             try {
               const omitted = finMeshOmissionNotice(node);
               if (omitted) { setExportNote(omitted); return; }
-              const dxf = componentDxf(node, solidContextFor(tree, node), tree.name ?? 'Rocket',
+              const dxf = componentDxf(node, solidContextFor(tree, node), rocketDisplayName(tree.name),
                 dxfUnitFor(prefs.units.length), tree);
               // Same reason as the STL button below: componentDxf returns null for
               // a planform that collapses under three distinct corners, and a
