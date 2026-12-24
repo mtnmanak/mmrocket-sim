@@ -2,7 +2,7 @@ import { canonicalEnum, DISPLAY_NAME, ENUM_LIMITS, FIELDS, MAX_DIMENSION_M, MAX_
 import { recoverAssumedBores } from './assumedBore.js';
 import { noteField } from './noteField.js';
 import { importFlightDelay } from './sessionFlightLayers.js';
-import { boundedWarningEvidence, readableWarning, restoredWarnings, storedWarnings, validStoredWarnings, storedWarningLimitNote } from './storedWarnings.js';
+import { boundedWarningEvidence, readableWarning, restoredWarnings, stopWithoutDetails, storedWarnings, validStoredWarnings, storedWarningLimitNote } from './storedWarnings.js';
 import { finRootChord } from '../tree/finTab.js';
 import { readDesignProvenance, writeDesignProvenance } from './designProvenance.js';
 import { importedEjectionDelay } from './ejectionDelay.js';
@@ -2981,11 +2981,13 @@ export interface OrkExportFlightData extends AeroProvenance {
   storedDeploymentSpeed?: number;
   /** Keeps a desktop summary's basis when this app writes it back. */
   desktopDeploymentSpeed?: true;
+  /** App-only delay from the primary motor's burnout. Null declares the desktop field's basis when this value is unknown. */
+  primaryMountOptimumDelay?: number | null;
   optimumDelay?: number | null;
 }
 
 /** Attribute name on disk → field, in the desktop writer's own order. */
-const FLIGHTDATA_ATTRS: [string, Exclude<keyof OrkExportFlightData, keyof AeroProvenance | 'runId' | 'importedSummary' | 'simWarnings' | 'firstOpeningAirspeed' | 'storedDeploymentSpeed' | 'desktopDeploymentSpeed'>][] = [
+const FLIGHTDATA_ATTRS: [string, Exclude<keyof OrkExportFlightData, keyof AeroProvenance | 'runId' | 'importedSummary' | 'simWarnings' | 'firstOpeningAirspeed' | 'storedDeploymentSpeed' | 'desktopDeploymentSpeed' | 'primaryMountOptimumDelay'>][] = [
   ['maxaltitude', 'maxAltitude'],
   ['maxvelocity', 'maxVelocity'],
   ['maxacceleration', 'maxAcceleration'],
@@ -3070,6 +3072,11 @@ function readStoredSimulations(simEls: XmlElement[], notes: string[], appFile: b
     if (!isAeroModel(aeroModel) || !tag) continue;
     const data: OrkExportFlightData = { aeroModel };
     const runId = tag.getAttribute('runid');
+    const primaryDelay = tag.getAttribute('primarymountoptimumdelay');
+    if (primaryDelay !== null) {
+      const delay = parseDecimal(primaryDelay);
+      data.primaryMountOptimumDelay = Number.isFinite(delay) ? delay : null;
+    }
     const opening = tag.getAttribute('firstopeningairspeed');
     if (opening !== null) {
       const speed = parseDecimal(opening);
@@ -3122,13 +3129,17 @@ function readStoredSimulations(simEls: XmlElement[], notes: string[], appFile: b
           // A too-wide warning never reaches matching. Keep a bounded, explicit
           // unavailable record, including readable stop/HIGH evidence.
           data.simWarnings = restoredWarnings(parsed as EngineWarning[]);
-          const kept = data.simWarnings?.some(w => w.key !== 'StoredWarningsUnavailable');
-          const readable = Array.isArray(parsed) && parsed.some(readableWarning);
+          const kept = data.simWarnings?.filter(w => w.key !== 'StoredWarningsUnavailable') ?? [];
           const oversized = Array.isArray(parsed) && !boundedWarningEvidence(parsed);
-          cautionNote(notes, 'I28.stored-warnings', readable && oversized
-              ? `${unreadable} Only stop and high-priority warnings were kept, without oversized details. ${storedWarningLimitNote} ${missingEvidence}`
-              : kept ? `${unreadable} The readable warnings were kept. ${missingEvidence}`
-                : `${unreadable} No warnings could be read. ${oversized ? storedWarningLimitNote + ' ' : ''}${missingEvidence}`);
+          const readable = Array.isArray(parsed) && parsed.some(w => readableWarning(w) && w.key !== 'StoredWarningsUnavailable');
+          const stopLeft = kept.some(stopWithoutDetails) ? 'The stop signal was kept without its original details.' : '';
+          const retained = [
+            !kept.length && !readable ? 'No warnings could be read.'
+              : oversized ? 'Only stop and high-priority warnings were kept, without oversized details.'
+              : kept.every(stopWithoutDetails) ? '' : 'The readable warnings were kept.',
+            stopLeft].filter(Boolean).join(' ');
+          cautionNote(notes, 'I28.stored-warnings',
+            `${unreadable} ${retained} ${oversized ? storedWarningLimitNote + ' ' : ''}${missingEvidence}`);
         }
       } catch {
         data.simWarnings = storedWarnings([null] as unknown as EngineWarning[]);
@@ -3166,7 +3177,7 @@ export function flightDataAttrs(fd: OrkExportFlightData | undefined): string | n
 
 const hasSummaryData = (fd: OrkExportFlightData | undefined): boolean =>
   Boolean(flightDataAttrs(fd)) || Number.isFinite(fd?.storedDeploymentSpeed)
-  || Number.isFinite(fd?.firstOpeningAirspeed);
+  || Number.isFinite(fd?.firstOpeningAirspeed) || Number.isFinite(fd?.primaryMountOptimumDelay);
 
 export function exportOrk({
   name, tree, motors, launch, configs, activeConfigId, measured, flightData,
@@ -4531,9 +4542,11 @@ export function exportOrk({
         const opening = fd.firstOpeningAirspeed === undefined ? ''
           : ` firstopeningairspeed="${Number.isFinite(fd.firstOpeningAirspeed) ? String(fd.firstOpeningAirspeed) : 'unknown'}"`;
         const legacy = Number.isFinite(fd.storedDeploymentSpeed) ? ` storeddeploymentspeed="${String(fd.storedDeploymentSpeed)}"` : '';
+        const primaryDelay = fd.primaryMountOptimumDelay === undefined ? ''
+          : ` primarymountoptimumdelay="${Number.isFinite(fd.primaryMountOptimumDelay) ? String(fd.primaryMountOptimumDelay) : 'unknown'}"`;
         const desktop = fd.desktopDeploymentSpeed || Number.isFinite(fd.storedDeploymentSpeed) && Number.isFinite(fd.deploymentVelocity)
           ? ' deploymentbasis="last-ground-speed"' : '';
-        emit(3, `<aeromodel${kbf}${band}${runId}${opening}${legacy}${desktop}>${fd.aeroModel}</aeromodel>`);
+        emit(3, `<aeromodel${kbf}${band}${runId}${opening}${legacy}${desktop}${primaryDelay}>${fd.aeroModel}</aeromodel>`);
         if (fd.simWarnings !== undefined) {
           emit(3, `<simwarnings version="1">${escapeXml(JSON.stringify(restoredWarnings(fd.simWarnings)))}</simwarnings>`);
         }

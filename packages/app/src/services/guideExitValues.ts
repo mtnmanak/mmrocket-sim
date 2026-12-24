@@ -13,8 +13,8 @@ export function guideExitValueSource(run: SimRun, key: GuideExitValue, value = r
   if (Array.isArray(run.launchGuideDesignValues)) return run.launchGuideDesignValues.includes(key) ? DESIGN_ESTIMATE : 'flight sample';
   // Older runs kept the app's abort warning instead of the engine event.
   // Only the main flight's specific no-liftoff cause establishes a substitute.
-  return run.simWarnings?.some(w => w.key === 'SIM_ABORT' && w.message.startsWith('The flight stopped')
-    && w.message.endsWith(NO_LIFTOFF_ABORT_DETAIL)) ? DESIGN_ESTIMATE : 'source not recorded';
+  return run.simWarnings?.some(w => w.key === 'SIM_ABORT' && w.message?.startsWith('The flight stopped')
+    && w.message?.endsWith(NO_LIFTOFF_ABORT_DETAIL)) ? DESIGN_ESTIMATE : 'source not recorded';
 }
 
 export function guideExitValueLabel(run: SimRun, key: GuideExitValue): string {

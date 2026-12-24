@@ -78,6 +78,14 @@ afterEach(() => {
 });
 
 describe('AppBoundary', () => {
+  it('Dec21:S1d-6 describes the JSON fallback as recovery data', async () => {
+    localStorage.setItem(SESSION, JSON.stringify({ tree: null, warningAckDesignId: 'local' }));
+    renderCrashed();
+    await act(async () => { button('Download the autosaved design').click(); });
+    const receipt = host.querySelector('[role="status"]')?.textContent;
+    expect(receipt).toContain('recovery JSON');
+    expect(receipt).toContain('warning acknowledgements may be omitted');
+  });
   it('r3 keeps a failed recovery download local without claiming a backup exists', async () => {
     renderCrashed();
     vi.mocked(saveFile).mockRejectedValueOnce(new Error('blocked object URL'));

@@ -3,7 +3,7 @@ import { DebugLogDownload } from './DebugLogDownload.js';
 import { sessionDebugLog } from '../services/sessionDebugLog.js';
 import { Component, createRef, type ErrorInfo, type ReactNode } from 'react';
 import { handoffFocusAfterCommit } from './useFocusHandoff.js';
-import { autosavedDesignFile } from '../services/autosaveBackup.js';
+import { autosavedDesignFile, recoveryJsonReceipt } from '../services/autosaveBackup.js';
 import { saveFile, saveOutcomeNote } from '../services/saveFile.js';
 import { setCrashReloadHold } from '../services/swUpdate.js';
 import { noteText } from '../services/noteField.js';
@@ -118,8 +118,7 @@ export class AppBoundary extends Component<
         note: file.ork
           ? [file.reopenable === false ? where : `${where} Open it with Open… once the app is running again.`,
             ...file.notes].join('\n')
-          : `${where} The design could not be written as an .ork, so this is the autosave exactly as`
-            + ' the browser holds it — keep it, and attach it to a bug report.',
+          : `${where} ${recoveryJsonReceipt} Keep it and attach it to a bug report.`,
       }), () => this.downloadButton.current);
     } catch (e) {
       this.setState({ note: `Recovery download failed: ${noteText(e instanceof Error ? e.message : String(e))}` });

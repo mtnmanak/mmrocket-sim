@@ -902,15 +902,17 @@ it('Dec21:S7c-1 reads the stage marks as they stand now for the loss note', asyn
   expect(report).not.toContain('Which stages each flight configuration switches off');
 }, 30_000);
 
-it('S1a-14 r3 keeps the first historical summary through the App Save command', async () => {
+it('Dec21:S1a-5 and Dec21:S1a-b3 count omitted summaries through the App Save command', async () => {
   const sims = [111, 222].map((altitude, i) => `<simulation status="outdated"><name>Recorded ${i + 1}</name>
     <conditions><configid>A</configid></conditions><flightdata maxaltitude="${altitude}"/>
     <aeromodel runid="recorded-${i + 1}">classic</aeromodel></simulation>`).join('');
-  const xml = `<openrocket version="1.10"><rocket><name>Two historical simulations</name>
+  const desktop = '<simulation status="uptodate"><name>Desktop flight</name><conditions><configid>A</configid></conditions>'
+    + '<flightdata maxaltitude="333"/></simulation>';
+  const xml = `<openrocket version="1.10" creator="OpenRocket 24.12"><rocket><name>Two historical simulations</name>
     <motorconfiguration configid="A" default="true"><name>A</name></motorconfiguration>
     <subcomponents><stage><name>Main</name><subcomponents><bodytube><length>0.3</length>
     <radius>0.02</radius><thickness>0.001</thickness></bodytube></subcomponents></stage></subcomponents>
-    </rocket><simulations>${sims}</simulations></openrocket>`;
+    </rocket><simulations>${sims}${desktop}</simulations></openrocket>`;
   const host = await mountApp();
   await waitFor(starterStored, 'starter motor');
   await pick(host, new File([xml], 'two-historical.ork'));
@@ -921,6 +923,50 @@ it('S1a-14 r3 keeps the first historical summary through the App Save command', 
   expect(importOrk(saved).storedSimulations).toEqual([
     expect.objectContaining({ configId: 'A', status: 'outdated', data: expect.objectContaining({ runId: 'recorded-1', maxAltitude: 111 }) }),
   ]);
+  await waitFor(() => Boolean(host.textContent?.includes(
+    'The file you opened held 1 stored prediction of desktop OpenRocket. This copy does not; run the simulations again in desktop OR if you need them, or keep the original file if you still have it. This copy leaves out 1 additional app flight summary. Keep the original .ork, if you still have it, to retain it.',
+  )), 'save omission receipt');
+}, 30_000);
+
+it.each([false, true])('Dec21:S1a-5 re-saves an app-written summary without a loss caution (relaunch %s)', async relaunch => {
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!.id!;
+  const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+  localStorage.setItem(SESSION_KEY, JSON.stringify({
+    tree, mountMotors: { [mount]: motor }, launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(),
+    configLayers: 1, activeConfigId: 'A',
+    savedConfigs: [{ id: 'A', name: 'Calm', isDefault: true, motors: { [mount]: motor } }],
+  }));
+  const host = await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  const saveCopy = async (count: number) => {
+    await saveAs(host, 'Save .ork');
+    await waitFor(() => vi.mocked(saveFile).mock.calls.length === count, 'save copy');
+    return (vi.mocked(saveFile).mock.calls[count - 1]![0] as Blob).text();
+  };
+  const initial = await saveCopy(1);
+  await pick(host, new File([initial], 'Flight design.ork'));
+  await waitFor(() => storedSession()?.designFile?.name === 'Flight design.ork'
+    && !button(host, 'Launch').disabled, 'native design to open');
+  const launch = async (count: number) => {
+    await act(async () => { button(host, 'Launch').click(); });
+    await waitFor(() => (JSON.parse(localStorage.getItem(RUNS_KEY) ?? '[]') as unknown[]).length === count, 'flight to save');
+  };
+  await launch(1);
+  const first = await saveCopy(2);
+  const runId = importOrk(first).storedSimulations?.[0]?.data.runId;
+  expect(runId).toBeTruthy();
+  await pick(host, new File([first], 'App flight.ork'));
+  await waitFor(() => storedSession()?.importedDocument?.storedSimulations[0]?.data.runId === runId
+    && !button(host, 'Launch').disabled, 'saved flight to reopen');
+  if (relaunch) await launch(2);
+  const second = await saveCopy(3);
+  const saved = importOrk(second).storedSimulations!;
+  expect(saved).toHaveLength(1);
+  expect(saved[0]!.status).toBe('uptodate');
+  expect(saved[0]!.data.runId === runId).toBe(!relaunch);
+  await waitFor(() => host.textContent!.includes('download folder'), 'second save receipt');
+  expect(host.textContent).not.toContain('additional app flight summary');
 }, 30_000);
 
 it.each([1, 2])('M3 allows a failed-build CDX1 save only with one stage (%i stages)', async count => {
@@ -1522,6 +1568,7 @@ describe('AS1 preserved autosave replacement', () => {
     expect(host.querySelector('.autosave-paused-alert')?.textContent).toContain('The autosave stored in this browser could not be read.');
     await act(async () => { button(host, 'Download the autosaved design (JSON)').click(); });
     expect(vi.mocked(saveFile).mock.calls.at(-1)![0]).toBe(original);
+    expect(host.textContent).toContain('This is a recovery JSON file. Browser-only warning acknowledgements may be omitted.');
     flush();
     expect(localStorage.getItem(SESSION_KEY)).toBe(original);
   }, 30_000);
@@ -3296,7 +3343,7 @@ describe('lane H regressions', () => {
     expect(host.querySelector('.earlier-save-note')?.textContent).toContain('Omitted.ork');
   }, 30000);
 
-  it('a plain delayed receipt cannot replace an undismissed fallback warning', async () => {
+  it.each(['Folder unavailable', ''])('Dec21:S1d-g6 a plain delayed receipt cannot replace a fallback warning (%j)', async reason => {
     const host = await mountApp();
     await waitFor(starterStored, 'starter motor');
     const finishes: ((out: SaveOutcome) => void)[] = [];
@@ -3306,7 +3353,7 @@ describe('lane H regressions', () => {
     }
     await pick(host, new File([fixture(RKT)], 'Replacement.rkt'));
     await waitFor(() => shownName(host) === RKT_NAME, 'opened design');
-    await act(async () => { finishes[0]!({ kind: 'downloaded', name: 'Fallback.ork', fellBack: 'Folder unavailable' }); });
+    await act(async () => { finishes[0]!({ kind: 'downloaded', name: 'Fallback.ork', fellBack: reason }); });
     const warning = host.querySelector('.earlier-save-note')!.textContent;
     await act(async () => { finishes[1]!({ kind: 'saved', name: 'Plain.ork' }); });
     expect(host.querySelector('.earlier-save-note')!.textContent).toBe(warning);

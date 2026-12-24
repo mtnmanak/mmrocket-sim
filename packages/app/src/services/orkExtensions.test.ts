@@ -197,6 +197,7 @@ describe('opaque desktop simulation extensions', () => {
       + withData('Second', 222, 'second-run', air)));
     expect(importedSummaryRuns(opened).map(run => [run.id, run.maxAltitude]))
       .toEqual([['first-run', 111], ['second-run', 222]]);
+    const notes: string[] = [];
     const flightData = flightDataForExport({
       importedDocument: summaryDocument(opened),
       runs: importedSummaryRuns(opened),
@@ -204,7 +205,8 @@ describe('opaque desktop simulation extensions', () => {
       activeConfigId: 'A', assigned: [], mountIds: [], designKey: '', conditionsKey: '',
       model: { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false },
       hasNozzle: false, hardwareDeltaKg: 0, motorSetKeyOf: () => '', primaryMountOf: () => null,
-    });
+    }, undefined, notes);
+    expect(notes).toEqual(['This copy leaves out 1 additional app flight summary. Keep the original .ork, if you still have it, to retain it.']);
     const saved = exportOrk({ ...opened, launch: DEFAULT_CONDITIONS, configs: opened.configs,
       activeConfigId: 'A', flightData });
     const reopened = importOrk(saved);

@@ -355,7 +355,7 @@ export function loadStoredOverlay(): CatalogueOverlay | null {
 }
 
 let unstoredOverlay: CatalogueOverlay | null = null;
-export const catalogueTabOnly = 'This browser could not save the check result. Any new changes are available only in this tab until you reload or close it.';
+export const catalogueTabOnly = 'The result of this check is not stored in this browser. Any new changes are available only in this tab until you reload or close it.';
 export const catalogueIsTabOnly = (overlay: CatalogueOverlay | null): boolean => overlay !== null && overlay === unstoredOverlay;
 const storedIdConflict = 'conflicting or unknown motor ID in the saved catalogue update';
 const isStoredIdConflict = (r: CatalogueOverlay['rejected'][number]): boolean => r.reason === storedIdConflict;
@@ -572,7 +572,10 @@ export async function checkForCatalogueUpdates(
         }
         const samePublication = latest && snapshotKey(latestSnapshot) === snapshotKey(previous?.snapshot);
         const [overlay, silent = []] = build(moved || samePublication ? latest : previous);
-        const stored = storeOverlay(overlay);
+        // Another tab removed the overlay this check started from.
+        const discarded = startingSnapshot !== null && latest === null;
+        if (discarded) unstoredOverlay = overlay;
+        const stored = !discarded && storeOverlay(overlay);
         const changedThisCheck = installAndCompare(overlay);
         return { overlay, skipped: null, stored, silent: silent.map(maker => noteField(maker)), changedThisCheck };
       };

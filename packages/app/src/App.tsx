@@ -226,7 +226,7 @@ import { nozzleLoadCaution, withFlownNozzles } from './services/flownNozzles.js'
 import { stableJson, designFingerprint, type DesignSnapshot } from './services/dirtyState.js';
 import { lookupTable } from './services/xmlUtil.js';
 import { ownEntry } from './services/ownEntry.js';
-import { autoDelayConfigKey, autoDelayHardwareKey, autosavedDesignFile, verifiedAutosaveDelays } from './services/autosaveBackup.js';
+import { autoDelayConfigKey, autoDelayHardwareKey, autosavedDesignFile, recoveryJsonReceipt, verifiedAutosaveDelays } from './services/autosaveBackup.js';
 import { designStateFromSession, type RankedPadMass } from './services/sessionRestore.js';
 import { createSequencer } from './services/latestWins.js';
 import { throwIfAborted } from './services/abortSignal.js';
@@ -3510,7 +3510,7 @@ export function App() {
       extensions: [file.extension], description: file.description });
     const note = saveOutcomeNote(out);
     if (note) documentNote(generation, file.ork ? [note.text, ...file.notes].join('\n')
-      : `${note.text} The design could not be written as an .ork; this file keeps the raw autosave as JSON.`,
+      : `${note.text} ${recoveryJsonReceipt}`,
       file.notes.length ? 'warn' : note.severity, true, file.notes.length ? 'caution' : undefined);
     } catch (e) {
       const text = `Autosave download failed: ${noteText(e instanceof Error ? e.message : String(e))}`;
@@ -3587,7 +3587,7 @@ export function App() {
       invalidateSaved();
     }
     const said = saveOutcomeNote(out, losses);
-    const tier = out.kind === 'downloaded' && out.fellBack ? 'caution' : lossTier;
+    const tier = out.kind === 'downloaded' && out.fellBack !== undefined ? 'caution' : lossTier;
     if (suffix === '' && ['ork', 'rkt', 'cdx1'].includes(ext.toLowerCase())
         && (out.kind === 'saved' || out.kind === 'downloaded')) {
       // C-A2: keep the exact bytes written, including lossy formats' own limits.

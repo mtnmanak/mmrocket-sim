@@ -11,7 +11,7 @@ import { boundedOrkRunId } from './orkSummaryRunId.js';
 import type { NoteType } from './noteTypes.js';
 import { delaysAtCurrentMounts, expectedDelayMountsOf, motorDataKeyOf, motorDataKeysMatch, runCarriesNozzleStamp, runCarriesPhysicsRevision, runComparisonKeys, runMatchesModel, type DesignMatchKey, type SimRun } from './simReport.js';
 import { lookupTable } from './xmlUtil.js';
-import { createWarningMergeBudget, mergeImportedWarnings, summaryOf, summaryFingerprint, upgradedOpeningSpeed, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
+import { createWarningMergeBudget, mergeImportedWarnings, summaryOf, summaryFingerprint, upgradedLastBurnoutDelay, upgradedOpeningSpeed, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
 export { summaryOf } from './storedRunIdentity.js';
 import { MAX_RUNS } from './simStore.js';
 
@@ -108,6 +108,7 @@ export function summaryImportCounts(plan: SummaryImportPlan, saved: readonly Sim
   const ids = new Set(saved.map((run) => run.id));
   const added = plan.runs.filter((run) => ids.has(run.id)).length;
   const updated = plan.updatedRuns.filter((run) => saved.some((kept) => kept.id === run.id
+    && kept.lastBurnoutOptimalDelayS === run.lastBurnoutOptimalDelayS
     && JSON.stringify(storedWarnings(kept.simWarnings)) === JSON.stringify(storedWarnings(run.simWarnings)))).length;
   const kept = plan.summaryIds.filter((id) => ids.has(id)).length;
   return { added, updated, alreadySaved: kept - added - updated, notKept: plan.total - kept };
@@ -168,6 +169,7 @@ savedConfigs: readonly SavedConfig[] = []): SummaryImportPlan {
       // this open proves. Same fingerprint, so the same configuration id.
       const verify = verifiesStoredRow(previous, flightConfig);
       const taggedSpeed = upgradedOpeningSpeed(previous, fd);
+      const taggedDelay = upgradedLastBurnoutDelay(previous, fd);
       if (taggedSpeed) {
         const sourceId = previous.importedRunId ?? previous.id;
         untaggedIdentities.delete(identity(sourceId, legacy));
@@ -175,8 +177,8 @@ savedConfigs: readonly SavedConfig[] = []): SummaryImportPlan {
         identities.set(identity(sourceId, fingerprint), matching);
         fingerprints.set(fingerprint, matching);
       }
-      if (simWarnings !== previous.simWarnings || verify || taggedSpeed) {
-        const enriched = { ...previous, simWarnings, ...verify, ...taggedSpeed };
+      if (simWarnings !== previous.simWarnings || verify || taggedSpeed || taggedDelay) {
+        const enriched = { ...previous, simWarnings, ...verify, ...taggedSpeed, ...taggedDelay };
         rows.set(matching, enriched);
         updatedRuns.set(matching, enriched);
       }
@@ -219,7 +221,9 @@ savedConfigs: readonly SavedConfig[] = []): SummaryImportPlan {
       ...(fd.firstOpeningAirspeed !== undefined ? { lastDeploymentGroundSpeed: fd.deploymentVelocity ?? null }
         : fd.storedDeploymentSpeed !== undefined ? { storedDeploymentBasis: 'unknown' as const,
           ...(fd.deploymentVelocity === undefined ? {} : { lastDeploymentGroundSpeed: fd.deploymentVelocity }) } : {}),
-      optimumDelayS: fd.optimumDelay ?? null, recommendedDelayS: null,
+      optimumDelayS: (fd.primaryMountOptimumDelay === undefined ? fd.optimumDelay : fd.primaryMountOptimumDelay) ?? null,
+      lastBurnoutOptimalDelayS: fd.primaryMountOptimumDelay === undefined ? null : fd.optimumDelay ?? null,
+      recommendedDelayS: null,
       timeToBurnout: null, timeToRodDeparture: null, thrustToWeightAtRod: null,
       launchMass: null, rodExitAoa: null, launchCG: null, launchCP: null,
       launchStaticMarginCal: null, altitudeAtDeployment: null,
@@ -483,23 +487,40 @@ export function flightDataForExport(
     }
     out[r.flightConfigId] = summaryOf(r);
   }
-  return preserveImportedFlightSummaries(input.importedDocument, input.savedConfigs, out);
+  return preserveImportedFlightSummaries(input.importedDocument, input.savedConfigs, out, notes);
 }
 
 /** Surviving file-owned summaries are historical, and any qualifying app flight takes precedence. */
 export function preserveImportedFlightSummaries(
   document: ImportedSummaryDocument | undefined, configs: readonly { id: string }[],
   out = lookupTable<OrkExportFlightData>({}),
+  notes?: string[],
 ): Record<string, OrkExportFlightData> {
+  const configIds = new Set(configs.map(c => c.id));
+  let displaced = 0;
   for (const sim of document?.storedSimulations ?? []) {
-    if (!sim.configId || out[sim.configId] || !configs.some((c) => c.id === sim.configId)) continue;
+    if (!sim.configId || !configIds.has(sim.configId)) continue;
+    if (out[sim.configId]) {
+      if (out[sim.configId]!.importedSummary) displaced++;
+      continue;
+    }
     const data = { ...sim.data, importedSummary: true };
+    if (data.primaryMountOptimumDelay === undefined && Number.isFinite(data.optimumDelay)) {
+      data.primaryMountOptimumDelay = data.optimumDelay;
+      delete data.optimumDelay;
+    }
     // A browser session may already hold an older imported app summary.
     if (data.firstOpeningAirspeed === undefined && data.storedDeploymentSpeed === undefined && !data.desktopDeploymentSpeed && data.deploymentVelocity != null) {
       data.storedDeploymentSpeed ??= data.deploymentVelocity;
       delete data.deploymentVelocity;
     }
     out[sim.configId] = data;
+  }
+  const desktop = document?.desktopPredictions?.length ?? 0;
+  if (notes && (desktop || displaced)) {
+    const desktopNote = desktop ? `The file you opened held ${desktop} stored ${desktop === 1 ? 'prediction' : 'predictions'} of desktop OpenRocket. This copy does not; run the simulations again in desktop OR if you need them, or keep the original file if you still have it.` : '';
+    const appNote = displaced ? `This copy leaves out ${displaced} additional app flight ${displaced === 1 ? 'summary' : 'summaries'}. Keep the original .ork, if you still have it, to retain ${displaced === 1 ? 'it' : 'them'}.` : '';
+    notes.push([desktopNote, appNote].filter(Boolean).join(' '));
   }
   return out;
 }

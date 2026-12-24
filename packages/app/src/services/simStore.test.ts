@@ -570,6 +570,26 @@ it.each(['launchRodLengthM', 'windAverage', 'windStdDev'] as const)('drops negat
   expect(runsToTable([invalid, ...restored]).rows.map(row => row.slice(-8, -4))).toEqual([['', '', '', ''], ['', '', '', '']]);
 });
 
+it.each([2, null, undefined])('Dec21:S7f-8 restores the launch record of a run with time step %s', timeStepS => {
+  const exportContext = { ...runExportContext({ ...DEFAULT_CONDITIONS, timeStepS }), appVersion: '0.227' };
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([mkRun('historical', { exportContext })]));
+  expect(loadRuns()[0]?.exportContext).toEqual(exportContext);
+});
+
+it.each([undefined, 5])('Dec21:S1d-1 and Dec21:S1d-b2 export a restored stop with message %s', message => {
+  const run = mkRun('stopped', { launchCG: 0.3, safeLiftoffSpeed: true });
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([
+    { ...run, simWarnings: [{ key: 'SIM_ABORT', message }] },
+  ]));
+  const restored = loadRuns();
+  expect(runStoppedEarly(restored[0]!)).toBe(true);
+  const csv = runsToCsv(restored);
+  const table = runsToTable(restored);
+  expect(csv).toContain('CG: source not recorded');
+  expect(table.rows[0]?.[table.headers.indexOf('Lift-off speed OK')]).toBe('');
+  if (message !== undefined) expect(csv).toContain('StoredWarningsUnavailable');
+});
+
 it.each(['', '0x10', true, null])('S1d-4 blanks nonnumeric lead and detail values: %j', value => {
   localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([{ ...mkRun('bad'),
     maxVelocity: value, rodExitVelocity: value, maxAcceleration: value,

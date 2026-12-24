@@ -52,9 +52,11 @@ it.each<[string, unknown]>([
 it('keeps a valid stored simulation through restore and file round-trip', () => {
   const { loaded, sim } = restoreData(data);
   expect(loaded.importedDocument!.storedSimulations).toEqual([sim]);
-  const { deploymentVelocity, ...fields } = data;
+  // This untagged delay comes from the legacy app's primary mount.
+  const { deploymentVelocity, optimumDelay, ...fields } = data;
   const reopened = importOrk(save(loaded.importedDocument!));
-  expect(reopened.storedSimulations).toEqual([{ ...sim, data: { ...fields, storedDeploymentSpeed: deploymentVelocity } }]);
+  expect(reopened.storedSimulations).toEqual([{ ...sim, data: { ...fields,
+    primaryMountOptimumDelay: optimumDelay, storedDeploymentSpeed: deploymentVelocity } }]);
   expect(importOrk(save(summaryDocument(reopened)!)).storedSimulations).toEqual(reopened.storedSimulations);
 });
 

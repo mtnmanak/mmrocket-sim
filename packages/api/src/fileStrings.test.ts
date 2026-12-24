@@ -4,6 +4,15 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { authenticatedWorker as worker } from './auth.testSupport.js';
 import * as headless from '../../app/src/headless/index.js';
 import { boundWarningName, noteEcho, noteStrings, warningEcho, warningName } from './fileStrings.js';
+import { noteVariationCases } from '../../app/src/services/noteVariation.testSupport.js';
+
+it.each(noteVariationCases)('Dec21:S1d-g7 applies the shared note selector rule to %s', (raw, shown) => {
+  expect(noteEcho(raw)).toBe(shown);
+  if (!raw.includes('\n')) {
+    expect(noteStrings({ part: raw, configuration: raw })).toEqual({ part: shown, configuration: shown });
+    expect(warningEcho(`Flight "${raw}"`)).toBe(`Flight "${shown}"`);
+  }
+});
 import * as fileStrings from './fileStrings.js';
 import * as flightRunner from '../../app/src/services/flightRunner.js';
 import { parseEng } from '../../app/src/services/exMotors.js';

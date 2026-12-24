@@ -115,6 +115,7 @@ describe('PropertyPanel — a stage still holding the file’s stated launch wei
     mount(stage({ [OVERRIDE_INCLUDES_MOTOR]: 'M787' }));
     const both = banner()!.textContent!;
     expect(both).toContain('They are the launch mass and CG the file states');
+    expect(both).toContain('any other motor loaded on this stage clears these figures instead');
     expect(both).toContain('both become yours');
   });
 

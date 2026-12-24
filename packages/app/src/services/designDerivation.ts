@@ -132,8 +132,12 @@ export function physicsKeyOf(components: readonly ComponentNode[], keepIds = tru
     const { children, ...rest } = Object.fromEntries(Object.entries(n)
       .filter(([key]) => (keepIds || key !== 'id') && !NON_PHYSICAL_COMPONENT_KEYS.includes(key))) as ComponentNode;
     const figures = rest[STATED_STAGE_FIGURES] as StatedStageFigures | undefined;
-    if (positions && typeof figures?.mountId === 'string') {
-      rest[STATED_STAGE_FIGURES] = { ...figures, mountId: positions.get(figures.mountId) ?? figures.mountId };
+    if (positions && figures) {
+      const placed = { ...figures };
+      for (const key of ['mountId', 'loadedMountId'] as const) {
+        if (typeof figures[key] === 'string') placed[key] = positions.get(figures[key]) ?? figures[key];
+      }
+      rest[STATED_STAGE_FIGURES] = placed;
     }
     return { ...rest, children: (children ?? []).map(strip) };
   };

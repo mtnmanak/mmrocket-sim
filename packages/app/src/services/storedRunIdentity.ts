@@ -264,6 +264,7 @@ export function summaryOf(r: SimRun): OrkExportFlightData {
   const desktop = r.storedDeploymentBasis === 'last-ground-speed';
   const unknownBasis = legacy || r.storedDeploymentBasis === 'unknown';
   const deploymentVelocity = desktop ? r.velocityAtDeployment : r.lastDeploymentGroundSpeed;
+  const primaryDelay = Number.isFinite(r.optimumDelayS) ? r.optimumDelayS : null;
   return {
     runId: r.importedRunId ?? r.id,
     ...(r.simWarnings !== undefined ? { simWarnings: storedWarnings(r.simWarnings) } : {}),
@@ -280,7 +281,9 @@ export function summaryOf(r: SimRun): OrkExportFlightData {
     ...(desktop ? { desktopDeploymentSpeed: true as const } : {}),
     ...(!unknownBasis && !desktop && (r.velocityAtDeployment != null || r.lastDeploymentGroundSpeed != null)
       ? { firstOpeningAirspeed: r.velocityAtDeployment } : {}),
-    optimumDelay: r.optimumDelayS,
+    ...(Number.isFinite(r.lastBurnoutOptimalDelayS) ? { optimumDelay: r.lastBurnoutOptimalDelayS } : {}),
+    ...(primaryDelay !== null || Number.isFinite(r.lastBurnoutOptimalDelayS)
+      ? { primaryMountOptimumDelay: primaryDelay } : {}),
   };
 }
 
@@ -290,7 +293,9 @@ export function summaryFingerprint(configId: string | null | undefined, fd: OrkE
     configId ?? null, fd.aeroModel, fd.rogersKbf, fd.hybridBand ?? null,
     fd.maxAltitude, fd.maxVelocity, fd.maxAcceleration, fd.maxMach,
     fd.timeToApogee, fd.flightTime, fd.groundHitVelocity, fd.launchRodVelocity,
-    fd.firstOpeningAirspeed === undefined ? fd.storedDeploymentSpeed ?? fd.deploymentVelocity : fd.firstOpeningAirspeed, fd.optimumDelay,
+    fd.firstOpeningAirspeed === undefined ? fd.storedDeploymentSpeed ?? fd.deploymentVelocity : fd.firstOpeningAirspeed,
+    // The primary value was the sole delay in older files and remains the identity field.
+    fd.primaryMountOptimumDelay === undefined ? fd.optimumDelay : fd.primaryMountOptimumDelay,
     legacyBasis || fd.firstOpeningAirspeed === undefined && fd.storedDeploymentSpeed === undefined ? null : fd.deploymentVelocity,
   ]);
 }
@@ -300,6 +305,12 @@ export function upgradedOpeningSpeed(previous: SimRun, next: OrkExportFlightData
       || previous.storedDeploymentBasis === 'last-ground-speed' || next.firstOpeningAirspeed === undefined) return undefined;
   return { velocityAtDeployment: next.firstOpeningAirspeed, lastDeploymentGroundSpeed: next.deploymentVelocity ?? null,
     storedDeploymentBasis: undefined };
+}
+
+export function upgradedLastBurnoutDelay(previous: SimRun, next: OrkExportFlightData): Pick<SimRun, 'lastBurnoutOptimalDelayS'> | undefined {
+  if (Number.isFinite(previous.lastBurnoutOptimalDelayS) || next.primaryMountOptimumDelay === undefined
+    || !Number.isFinite(next.optimumDelay)) return undefined;
+  return { lastBurnoutOptimalDelayS: next.optimumDelay };
 }
 
 export function sameStoredFlight(a: SimRun, b: SimRun): boolean {

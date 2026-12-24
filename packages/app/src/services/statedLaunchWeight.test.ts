@@ -12,6 +12,9 @@ import { fetchMotorSpec } from './thrustcurve.js';
 import { findDbMotor, MOTOR_DB } from './motorDb.js';
 import { num } from '../tree/nodeNum.js';
 import { captureStageMass } from './stageMassOverrides.js';
+import { balanceMotor } from './asymmetricThrust.testSupport.js';
+import { DEFAULT_CONDITIONS } from './launchConditions.js';
+import { simulateDesign } from './simulateDesign.js';
 import {
   includedMotorOf, namesSameMotor, OVERRIDE_INCLUDES_MOTOR, reconcileAllIncludedMotors,
   reconcileIncludedMotor, STATED_STAGE_FIGURES,
@@ -309,6 +312,81 @@ describe('the refusals — a wrong override is worse than none', () => {
   });
   const motor = (massKg: number, lengthM = 0.3) => ({
     designation: 'M787', launchMassKg: massKg, lengthM, cgXFromFrontM: lengthM / 2,
+  });
+
+  it('Dec21:S7b-2 keeps core launch figures when loading a strap-on', async () => {
+    const tree = marked();
+    const stage = tree.components[0]!;
+    stage.children!.unshift({ type: 'nosecone', length: 0.2, aftRadius: 0.04, shape: 'ogive' });
+    stage.children![1]!.children = [{ type: 'parallelstage', id: 'strap-stage', instanceCount: 2,
+      radiusMethod: 'free', radiusOffset: 0.06, children: [
+        { type: 'bodytube', id: 'strap', motorMount: true, length: 0.3, outerRadius: 0.02 },
+      ] }];
+    const strap = balanceMotor(60);
+    const fix = reconcileIncludedMotor(tree, 'strap', { ...motor(strap.spec.masses[0]!), designation: 'K550' }, TEXT);
+    const flown = await simulateDesign({ tree: fix?.tree ?? tree, mountMotors: { strap },
+      launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, savedConfigs: [], activeConfigId: null, unmatchedRefs: {} },
+    { aero: { aeroMode: 'classic', effectiveKbf: true, autoSupersonic: false } });
+    expect(fix, `Flight launch mass: ${flown.run.launchMass} kg`).toBeNull();
+    expect(flown.run.launchMass).toBeCloseTo(2 + 2 * strap.spec.masses[0]!, 6);
+    expect(includedMotorOf(tree, 'strap')).toBeNull();
+    expect(includedMotorOf(tree, 'bt')).toBe('M787');
+  }, 60_000);
+
+  it.each(['K550', 'M787'])('Dec21:S7b-g2 recovers the recorded aft mount after rejecting %s on a forward mount', designation => {
+    const tree = marked({ overrideMass: 10, [STATED_STAGE_FIGURES]: {
+      motor: 'M787', mountId: 'bt', includesMotor: true, launchKg: 10, launchCgM: 0.5,
+      massKg: 10, cgM: 0.5,
+    } });
+    tree.components[0]!.children!.unshift({ type: 'bodytube', id: 'forward', length: 0.1 });
+    const rejected = reconcileIncludedMotor(tree, 'forward', { ...motor(11), designation }, TEXT)!;
+    const recovered = reconcileIncludedMotor(rejected.tree, 'bt', motor(2), TEXT);
+    expect(rejected.tree.components[0]![STATED_STAGE_FIGURES]).toMatchObject({ mountId: 'bt' });
+    expect(recovered?.tree.components[0]!.overrideMass).toBe(8);
+    expect(recovered?.tree.components[0]!.overrideCGX).toBeCloseTo(0.3875, 9);
+  });
+
+  it('Dec21:S7b-g2 restores cleared figures on a direct mount other than the recorded or aft-most tube', () => {
+    const tree = marked({ overrideMass: 10, [STATED_STAGE_FIGURES]: {
+      motor: 'M787', mountId: 'bt', includesMotor: true, launchKg: 10, launchCgM: 0.5,
+      massKg: 10, cgM: 0.5,
+    } });
+    const stage = tree.components[0]!;
+    stage.children!.unshift({ type: 'bodytube', id: 'forward', length: 0.1 });
+    stage.children!.push({ type: 'bodytube', id: 'aft', length: 0.2 });
+    const first = reconcileIncludedMotor(tree, 'forward', motor(2), TEXT)!.tree.components[0]!;
+    const rejected = reconcileIncludedMotor(tree, 'forward', { ...motor(2), designation: 'K550' }, TEXT)!;
+    expect(rejected.tree.components[0]![STATED_STAGE_FIGURES]).toMatchObject({ mountId: 'bt' });
+    const recovered = reconcileIncludedMotor(rejected.tree, 'forward', motor(2), TEXT)?.tree.components[0];
+    expect(recovered?.overrideMass).toBe(8);
+    expect(recovered?.overrideCGX).toBeCloseTo(Number(first.overrideCGX), 9);
+    const repick = reconcileIncludedMotor(reconcileIncludedMotor(rejected.tree, 'forward', motor(2), TEXT)!.tree,
+      'forward', motor(3), TEXT);
+    expect(repick?.tree.components[0]!.overrideMass).toBe(7);
+  });
+
+  it.each([
+    ['unresolved', false], ['after another motor', true],
+  ] as const)('Dec21:S7b-g2 restates the figures when the motor moves from another tube to the file’s own (%s)', (_name, wrongFirst) => {
+    const tree = marked({ overrideMass: 10, [STATED_STAGE_FIGURES]: {
+      motor: 'M787', mountId: 'bt', includesMotor: true, launchKg: 10, launchCgM: 0.5, massKg: 10, cgM: 0.5,
+    } });
+    tree.components[0]!.children!.unshift({ type: 'bodytube', id: 'forward', length: 0.1 });
+    const start = wrongFirst ? reconcileIncludedMotor(tree, 'forward', { ...motor(2), designation: 'K550' }, TEXT)!.tree : tree;
+    const direct = reconcileIncludedMotor(start, 'bt', motor(2), TEXT)!.tree.components[0]!;
+    const forward = reconcileIncludedMotor(start, 'forward', motor(2), TEXT)!;
+    expect(forward.tree.components[0]![STATED_STAGE_FIGURES]).toMatchObject({ mountId: 'bt', loadedMountId: 'forward' });
+    expect(forward.tree.components[0]!.overrideCGX).not.toBeCloseTo(Number(direct.overrideCGX), 3);
+    // Still in the other tube: a heavier motor there is backed out again, the same one changes nothing.
+    expect(reconcileIncludedMotor(forward.tree, 'forward', motor(2), TEXT)).toBeNull();
+    expect(reconcileIncludedMotor(forward.tree, 'forward', motor(3), TEXT)?.tree.components[0]!.overrideMass).toBe(7);
+    const moved = reconcileIncludedMotor(forward.tree, 'bt', motor(2), TEXT)!;
+    expect(moved.note).toContain('its CG override');
+    expect(moved.tree.components[0]!.overrideCGX).toBeCloseTo(Number(direct.overrideCGX), 9);
+    expect(moved.tree.components[0]!.overrideMass).toBe(8);
+    expect(moved.tree.components[0]![STATED_STAGE_FIGURES]).not.toHaveProperty('loadedMountId');
+    // Now the figures belong to the file's tube: the other one no longer restates them.
+    expect(reconcileIncludedMotor(moved.tree, 'forward', motor(3), TEXT)).toBeNull();
   });
 
   it.each([

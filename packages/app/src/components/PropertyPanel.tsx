@@ -1113,7 +1113,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     ? {
       lead: 'These came from the RASAero file, with the motor still in them.',
       figures: 'They are the launch mass and CG the file states for this stage, and they still include the weight of',
-      load: 'and the app takes its weight back out first, and any other motor clears these figures instead',
+      load: 'and the app takes its weight back out first, and any other motor loaded on this stage clears these figures instead',
       mine: 'both become yours',
       enter: 'so enter what the stage weighs, and where it balances, with no motor in it',
     }

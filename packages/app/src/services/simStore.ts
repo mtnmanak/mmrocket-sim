@@ -11,7 +11,7 @@ import { commentAcksAlign, deploymentVerdict, openingVerdict, descentVerdict, fo
 import { flownMaxFlightTimeS, MAX_FLIGHT_TIME_S_RANGE } from './launchConditions.js';
 import { isAeroModel } from './aeroProvenance.js';
 import { batchRodExitSpeedLabel, railNeeded, railNeededResultCell, railNeededHeader } from './railNeeded.js';
-import { createWarningMergeBudget, mergeImportedWarnings, mergeStoredWarnings, sameStoredFlight, summaryFingerprint, summaryOf, upgradedOpeningSpeed, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
+import { createWarningMergeBudget, mergeImportedWarnings, mergeStoredWarnings, sameStoredFlight, summaryFingerprint, summaryOf, upgradedLastBurnoutDelay, upgradedOpeningSpeed, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
 import { warningKeysCell } from './simWarnings.js';
 import { INITIAL_UNITS, noticeQuantity, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { normalizeFlightAdvisories } from '../prefs/flightAdvisories.js';
@@ -582,6 +582,7 @@ warningMergeBudget: WarningMergeBudget = createWarningMergeBudget()): SimRun[] {
       && summaryFingerprint(run.flightConfigId, summaryOf(run), true) === summaryFingerprint(update.flightConfigId, next, true)
       ? upgradedOpeningSpeed(run, next) : undefined;
     if (!taggedSpeed && !sameStoredFlight(run, update)) return run;
+    const taggedDelay = upgradedLastBurnoutDelay(run, next);
     const prepared = warningMergeBudget.preparedUpdates.get(run.id);
     warningMergeBudget.rowCounts.set(run.id, run.simWarnings?.length ?? 0);
     // Planning used this exact baseline. Reuse its prepaid result rather than
@@ -593,9 +594,9 @@ warningMergeBudget: WarningMergeBudget = createWarningMergeBudget()): SimRun[] {
     // A configuration identity this open verified (RES-1c), for the same id only.
     const verify = update.importedConfigVerified === true && update.flightConfigId === run.flightConfigId
       ? verifiesStoredRow(run, update.flightConfig) : null;
-    if (simWarnings === run.simWarnings && !verify && !taggedSpeed) return run;
+    if (simWarnings === run.simWarnings && !verify && !taggedSpeed && !taggedDelay) return run;
     changed = true;
-    return { ...run, simWarnings, ...(simWarnings !== run.simWarnings ? { simWarningAcks: undefined } : {}), ...verify, ...taggedSpeed };
+    return { ...run, simWarnings, ...(simWarnings !== run.simWarnings ? { simWarningAcks: undefined } : {}), ...verify, ...taggedSpeed, ...taggedDelay };
   });
   const additions = newRuns.slice(0, Math.max(0, MAX_RUNS - existing.length));
   if (!additions.length && !changed) {

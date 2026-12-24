@@ -503,6 +503,15 @@ describe('closure lane persisted records', () => {
     expect(loaded.importedDocument?.storedSimulations).toEqual(Array.isArray(storedSimulations) ? [good] : []);
     expect(loaded.treeRestoreNotes?.join(' ')).toContain('simulation');
   });
+  it('Dec21:S1a-b2 retains the desktop delay basis when the saved primary delay is damaged', () => {
+    localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), importedDocument: {
+      name: 'Imported', storedSimulations: [{ name: 'Flight', configId: 'c', data: {
+        optimumDelay: 5, primaryMountOptimumDelay: 'unreadable',
+      } }],
+    } }));
+    expect(loadSession()?.importedDocument?.storedSimulations[0]?.data)
+      .toMatchObject({ optimumDelay: 5, primaryMountOptimumDelay: null });
+  });
   it.each([{ massKg: '0x10', cgM: 0.5 }, {}, { massKg: true, cgM: {} }])('repairs unreadable measured figures: %j', measured => {
     localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), measured }));
     const loaded = loadSession()!;

@@ -34,6 +34,18 @@ beforeEach(() => localStorage.clear());
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe('warning evidence on matching imported runs', () => {
+  it('Dec21:S1a-b2 fills in a legacy history row from a matching file and persists it once', () => {
+    const legacy = write(undefined, { optimumDelay: 7 });
+    const current = write(undefined, { primaryMountOptimumDelay: 7, optimumDelay: 5 });
+    expect(open(legacy)).toMatchObject({ added: 1 });
+    const previous = loadRuns()[0]!;
+    expect(previous).toMatchObject({ optimumDelayS: 7, lastBurnoutOptimalDelayS: null });
+    expect(open(current)).toEqual({ added: 0, updated: 1, alreadySaved: 0, notKept: 0 });
+    expect(loadRuns()).toEqual([{ ...previous, lastBurnoutOptimalDelayS: 5 }]);
+    expect(open(legacy)).toMatchObject({ added: 0, updated: 0, alreadySaved: 1 });
+    expect(loadRuns()[0]!.lastBurnoutOptimalDelayS).toBe(5);
+  });
+
   it('stores identical warnings after two fresh opens and does not duplicate them on re-import', async () => {
     const bytes = new Uint8Array(readFileSync(join(dirname(import.meta.filename), '__fixtures__', 'TubeFins2.rkt')));
     const first = await simulateFile(bytes, 'TubeFins2.rkt');
@@ -260,6 +272,26 @@ describe('S1d-1 bounded stored warning evidence', () => {
     expect(importOrk(withRawWarnings(Array.from({ length: MAX_STORED_WARNINGS }, () => text)))
       .storedSimulations![0]!.data.simWarnings).toHaveLength(MAX_STORED_WARNINGS);
 
+  });
+  it.each([1, MAX_STORED_WARNINGS + 1])('Dec21:S1d-b2 describes a salvaged stop in a list of %i damaged warnings', count => {
+    const r = importOrk(withRawWarnings([{ key: 'SIM_ABORT', message: 5 }, ...Array(count - 1).fill(null)]));
+    expect(r.storedSimulations![0]!.data.simWarnings).toEqual([
+      expect.objectContaining({ key: 'SIM_ABORT' }), expect.objectContaining({ key: 'StoredWarningsUnavailable' }),
+    ]);
+    const receipt = r.notes.join('\n');
+    expect(receipt).toContain('The stop signal was kept');
+    expect(receipt).not.toContain('The readable warnings were kept');
+    expect(receipt.includes(`more than ${MAX_STORED_WARNINGS.toLocaleString('en-US')} warnings`)).toBe(count > MAX_STORED_WARNINGS);
+  });
+  it('Dec21:S1d-b2 names what was kept, not what could have been read', () => {
+    const damagedStop = { key: 'SIM_ABORT', message: 5 };
+    const receipt = (warnings: unknown) => importOrk(withRawWarnings(warnings)).notes.join('\n');
+    const few = receipt([damagedStop, text]);
+    expect(few).toContain('The readable warnings were kept. The stop signal was kept without its original details.');
+    // Too many: the readable ones of low priority are gone as well.
+    const many = receipt([damagedStop, ...Array.from({ length: MAX_STORED_WARNINGS }, () => ({ key: 'LOW', message: 'low', priority: 'LOW' }))]);
+    expect(many).toContain('Only stop and high-priority warnings were kept, without oversized details. The stop signal was kept without its original details.');
+    expect(receipt([{ key: 'SIM_ABORT', message: 'Stopped' }, null])).not.toContain('without its original details');
   });
   it('bounds nested and wide warning evidence before recursive matching', () => {
     let nested: unknown = 'leaf';

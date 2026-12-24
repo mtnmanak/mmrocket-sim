@@ -1,6 +1,6 @@
 import { displayEcho, FILENAME_ECHO_MAX } from './filenameEcho.js';
 import {
-  cleanNoteControls, EMOJI_SELECTOR, hasEmojiSelectorBase, noteField, noteFiller, noteShapingNeighbour, noteText,
+  attachedNoteSelector, cleanNoteControls, noteField, noteFiller, noteShapingNeighbour, noteText, noteVariationSelector,
 } from '../../app/src/services/noteField.js';
 
 /** Per-entry bound: the structured aggregate is rebuilt without a combined cut. */
@@ -30,8 +30,9 @@ function* visibleNotePoints(text: string, start = 0, end = text.length, rawStart
     const ch = pointAt(text, at)!;
     at += ch.length;
     const right = at < end ? pointAt(text, at) : undefined;
-    if (ch === EMOJI_SELECTOR) yield hasEmojiSelectorBase(left, right) ? ch : marker(ch);
-    else if (!ignorable.test(ch)) yield ch;
+    if (noteVariationSelector.test(ch)) yield attachedNoteSelector(ch, left, right) ? ch : marker(ch);
+    // The final noteText pass applies legacy span handling to Mongolian selectors.
+    else if (!ignorable.test(ch) || /\p{Variation_Selector}/u.test(ch)) yield ch;
     else {
       // Fillers and bidi controls never supply shaping, and both neighbours must be visible.
       const shaping = noteShapingNeighbour(left, before) && noteShapingNeighbour(right)

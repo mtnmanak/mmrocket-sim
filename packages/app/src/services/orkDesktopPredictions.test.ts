@@ -67,14 +67,20 @@ describe('desktop stored predictions', () => {
     saveSessionDebounced({ tree: defaultTree(), launch: DEFAULT_CONDITIONS, importedDocument: document });
     flushSession();
     expect(loadSession()?.importedDocument?.desktopPredictions?.[0]?.data.maxAltitude).toBe(123);
-    const output = exportOrk({ tree: defaultTree(), name: 'Desktop design', flightData: flightDataForExport({
+    const notes: string[] = [];
+    const saveInput = {
       runs: [], savedConfigs: [], importedDocument: document, activeConfigId: null,
       assigned: [], mountIds: [], designKey: '', conditionsKey: '',
-      model: { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false },
+      model: { aeroMode: 'classic' as const, effectiveKbf: false, autoSupersonic: false },
       hasNozzle: false, motorSetKeyOf: () => '', hardwareDeltaKg: 0, primaryMountOf: () => null,
-    }) });
+    };
+    const output = exportOrk({ tree: defaultTree(), name: 'Desktop design', flightData: flightDataForExport(saveInput, undefined, notes) });
+    expect(notes).toEqual(['The file you opened held 1 stored prediction of desktop OpenRocket. This copy does not; run the simulations again in desktop OR if you need them, or keep the original file if you still have it.']);
     expect(importOrk(output).desktopPredictions).toBeUndefined();
     expect(importOrk(output).storedSimulations).toBeUndefined();
+    const resaveNotes: string[] = [];
+    flightDataForExport({ ...saveInput, importedDocument: summaryDocument(importOrk(output)) }, undefined, resaveNotes);
+    expect(resaveNotes).toEqual([]);
   });
 
   it('drops malformed persisted comparisons without losing the session', () => {

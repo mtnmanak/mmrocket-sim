@@ -158,12 +158,42 @@ describe('flight-data bundle', () => {
     expect(JSON.parse(strFromU8(files['manifest.json']!))).toMatchObject({ appVersionAtRun: '0.123', launchAndWeather: 'not recorded' });
   });
 
+  it.each([
+    ['launchRodAngleDeg', 31], ['launchAltitudeM', -10000], ['latitudeDeg', 120],
+    ['temperatureC', -300], ['pressureHPa', -1], ['longitudeDeg', 181], ['launchRodAimDeg', 181],
+    ['timeStepS', 0], ['maxFlightTimeS', -1],
+  ] as const)('Dec21:S7f-8 omits a context with an out-of-range %s', (key, value) => {
+    const exportContext = runExportContext({ ...DEFAULT_CONDITIONS, [key]: value });
+    const files = filesOf({ ...input(), includeCoordinates: true, run: { ...run, exportContext } });
+    expect(JSON.parse(strFromU8(files['run.json']!))).not.toHaveProperty('exportContext');
+    expect(JSON.parse(strFromU8(files['launch-and-weather.json']!))).toBeNull();
+  });
+
   it.each([undefined, 'invalid'])('uses the context version when the run version is %s', appVersion => {
     const exportContext = { ...runExportContext(DEFAULT_CONDITIONS), appVersion: '0.123' };
     const files = filesOf({ ...input(), run: { ...run, appVersion, exportContext } });
     expect(JSON.parse(strFromU8(files['manifest.json']!)).appVersionAtRun).toBe('0.123');
     expect(JSON.parse(strFromU8(files['run.json']!))).not.toHaveProperty('appVersion');
     expect(strFromU8(files['run.csv']!).split('\n')[1]).toMatch(/,{6}$/);
+  });
+
+  it('Dec21:S7f-8 retains historical recorded timing above current editor limits', () => {
+    const exportContext = { ...runExportContext({ ...DEFAULT_CONDITIONS, timeStepS: 2, maxFlightTimeS: 20_000 }),
+      appVersion: '0.227' };
+    const files = filesOf({ ...input(), includeCoordinates: true, run: { ...run, exportContext } });
+    expect(JSON.parse(strFromU8(files['run.json']!)).exportContext).toEqual(exportContext);
+    expect(JSON.parse(strFromU8(files['launch-and-weather.json']!))).toMatchObject({
+      launch: { timeStepS: 2, maxFlightTimeS: 20_000 },
+    });
+  });
+
+  it.each(['timeStepS', 'maxFlightTimeS'])('Dec21:S7f-8 keeps the launch record when %s was blank, and refuses a damaged one', key => {
+    const exportContext = runExportContext(DEFAULT_CONDITIONS);
+    const written = (value: unknown) => JSON.parse(strFromU8(filesOf({ ...input(), run: { ...run, exportContext: {
+      ...exportContext, launch: { ...exportContext.launch, [key]: value },
+    } } })['launch-and-weather.json']!)) as unknown;
+    expect(written(null)).toMatchObject({ launch: { [key]: null, launchRodLengthM: DEFAULT_CONDITIONS.launchRodLengthM } });
+    for (const damaged of [0, -1, 'x']) expect(written(damaged)).toBeNull();
   });
 
   it('leaves the manifest version unknown for a malformed context version and keeps its weather receipt', () => {

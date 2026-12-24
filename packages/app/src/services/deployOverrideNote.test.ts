@@ -143,6 +143,17 @@ describe('importOrk — a configuration that overrides a recovery device', () =>
     expect(overrideNotes(importOrk(same).notes)).toEqual([]);
   });
 
+  it('Dec21:S7b-b9 retains a sub-millisecond override without a flight-change caution', () => {
+    const xml = lem('', '', false).replace('<deployevent>altitude</deployevent>', '<deployevent>apogee</deployevent>')
+      .replace('<deployevent>ejection</deployevent>', '<deployevent>apogee</deployevent>')
+      .replace('<deployaltitude>200.0</deployaltitude><deploydelay>0.0</deploydelay>',
+        '<deployaltitude>200.0</deployaltitude><deploydelay>0.0005</deploydelay>');
+    const opened = importOrk(xml);
+    expect(opened.tree.components[0]!.children![1]!.children![0]!.deployDelay).toBe(0);
+    expect(effective(opened).components[0]!.children![1]!.children![0]!.deployDelay).toBe(0.0005);
+    expect(overrideNotes(opened.notes)).toEqual([]);
+  });
+
   it('is silent when only a configuration the file does NOT open with overrides', () => {
     const other = lem('', '', false).replace('configid="cfg-a">\n', 'configid="cfg-z">\n')
       .replace('<deploymentconfiguration configid="cfg-a">', '<deploymentconfiguration configid="cfg-z">');

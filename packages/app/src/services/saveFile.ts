@@ -299,17 +299,19 @@ export function saveOutcomeNote(
   if (out.kind === 'saved') {
     return { text: `Saved “${noteField(out.name)}”.${lossLines}`, severity: losses.length ? 'warn' : 'info' };
   }
+  const fellBack = out.fellBack !== undefined;
+  const reason = out.fellBack ? ` (${noteField(out.fellBack)})` : '';
   return {
-    text: (out.fellBack
+    text: (fellBack
       // The dialog opened and then the write failed — a full disk, a locked
       // file, a revoked permission. Reporting a plain success there would
       // send the user looking in the folder they picked.
-      ? `Couldn't write to the folder you chose (${noteField(out.fellBack)}) — `
+      ? `Couldn't write to the folder you chose${reason} — `
         + `“${noteField(out.name)}” went to your browser's download folder instead.`
       // With the setting on, Firefox asked where, so "the download folder"
       // may not be where it went.
       : hint ? `Saved “${noteField(out.name)}” as a download — to your download folder, unless Firefox asked you where. ${hint}`
       : `Saved “${noteField(out.name)}” to your browser's download folder.`) + lossLines,
-    severity: out.fellBack || losses.length ? 'warn' : 'info',
+    severity: fellBack || losses.length ? 'warn' : 'info',
   };
 }

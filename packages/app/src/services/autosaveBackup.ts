@@ -15,6 +15,9 @@ import { DEFAULT_CONDITIONS, type LaunchConditions } from './launchConditions.js
 import { withoutWarningAcks } from './warningAck.js';
 import { hasStageParts } from '../tree/treeModel.js';
 
+export const recoveryJsonReceipt = 'The design could not be written as an .ork. This is a recovery JSON file. '
+  + 'Browser-only warning acknowledgements may be omitted.';
+
 type DelayInputs = Pick<SessionState, 'tree' | 'mountMotors' | 'savedConfigs' | 'measured' | 'activeConfigId' | 'launch' | 'detachedOverrides'>;
 
 function autoDelayKey(s: DelayInputs, tree: unknown, launch: unknown): string {
@@ -173,7 +176,7 @@ export function autosaveToOrk(s: SessionState): { xml: string; notes: string[]; 
     motors,
     launch: s.launch,
     configs,
-    flightData: preserveImportedFlightSummaries(s.importedDocument, configs),
+    flightData: preserveImportedFlightSummaries(s.importedDocument, configs, undefined, notes),
     activeConfigId: s.activeConfigId ?? null,
     workingOverrides: s.detachedOverrides,
     ...(s.measured ? { measured: s.measured } : {}),

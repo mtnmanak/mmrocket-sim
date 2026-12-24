@@ -581,6 +581,10 @@ function readSession(restoreRoot: boolean): SessionState | null {
             'flightTime', 'groundHitVelocity', 'launchRodVelocity', 'deploymentVelocity', 'optimumDelay', 'firstOpeningAirspeed', 'storedDeploymentSpeed'] as const) {
             if (data[key] != null && !Number.isFinite(data[key])) delete data[key];
           }
+          // Presence records the basis of the separate desktop attribute, even if the primary delay is unknown.
+          if (data.primaryMountOptimumDelay != null && !Number.isFinite(data.primaryMountOptimumDelay)) {
+            data.primaryMountOptimumDelay = null;
+          }
         }
         if (repairedRunId) cautionNote(s.treeRestoreNotes ??= [], 'I28.stored-runs', 'Oversized saved simulation run IDs were replaced with shorter local IDs. The flight summaries were kept.');
         s.importedDocument.storedSimulations = readable;
