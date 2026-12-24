@@ -82,7 +82,9 @@ it.each(['pending', 'cancel', 'escape', 'discard', 'replace', 'unmount'])(
       return <DesignConfirms tree={{ name: 'Current', components: [] }}
         lossDialog={null} setLossDialog={() => {}} saveLossy={() => {}}
         confirmNew={false} setConfirmNew={() => {}} replaceLoss={null} startNewDesign={() => {}}
-        onSaveOrk={() => save} pendingOpen={pending} setPendingOpen={setPending} prepareOpenOrk={chosen => () => open(chosen)}
+        onSaveOrk={() => save} pendingOpen={pending} setPendingOpen={setPending} prepareOpenOrk={chosen => async () => {
+          if (chosen !== 'other-tab') await open(chosen);
+        }}
         shareOffer={null} setShareOffer={() => {}} applyImported={async () => {}}
         shroudPrompt={null} setShroudPrompt={() => {}} hasOpenMotorQuestion={false} onConvertShrouds={() => {}} />;
     }

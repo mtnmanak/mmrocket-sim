@@ -1,5 +1,7 @@
 import { noteField } from '../services/noteField.js';
-import { knownUnlitIgnition } from '../services/ignitionEvent.js';
+import { knownIgnitionEvent, knownUnlitIgnition } from '../services/ignitionEvent.js';
+import { ownEntry } from '../services/ownEntry.js';
+import type { FlightTree, MountMotor, SavedConfig } from '../model/design.js';
 import type { UnitSelection } from '../prefs/units.js';
 // The engine is imported as a VALUE here, not only as types: the two
 // body-CD-referenced protuberance classes need the kernel to tell them what
@@ -2381,16 +2383,59 @@ export function isOnLaunchStage(tree: RocketTree, id: string): boolean {
 
 /** The kernel routes a stage's charge/burnout to its upper stage, including a strap-on's carrying stage. */
 export function hasIgnitionSourceStage(tree: RocketTree, id: string): boolean {
+  return ignitionSourceStages(tree, id).stages.length > 0;
+}
+
+function ignitionSourceStages(tree: RocketTree, id: string) {
   const owners = kernelStageIdByNode(tree);
   const owner = owners.get(id);
-  if (!owner) return false;
   const serial = stages(tree);
-  if (serial.some((stage, i) => stage.id === owner && i < serial.length - 1)) return true;
-  const walk = (nodes: ComponentNode[], carrying?: string): boolean => nodes.some(node => {
-    if (node.type === 'parallelstage' && carrying === owner) return true;
-    return walk(node.children ?? [], node.type === 'stage' || node.type === 'parallelstage' ? node.id : carrying);
-  });
-  return walk(tree.components);
+  const index = owner ? serial.findIndex(stage => stage.id === owner) : -1;
+  const lower = index < 0 ? undefined : serial[index + 1];
+  const sources = lower ? [lower] : [];
+  const walk = (nodes: ComponentNode[], carrying?: string) => {
+    for (const node of nodes) {
+      if (node.type === 'parallelstage' && carrying === owner) sources.push(node);
+      walk(node.children ?? [], node.type === 'stage' || node.type === 'parallelstage' ? node.id : carrying);
+    }
+  };
+  if (owner) walk(tree.components);
+  return { stages: sources, lower, owners };
+}
+
+export type MissingCharge = 'empty' | 'plugged' | 'separated';
+
+/** Dec21:UNLIT-SOURCE-1. Only rules that establish a missing charge before flight. */
+export function missingIgnitionCharge(tree: FlightTree, id: string, raw: string | undefined,
+  motors: readonly (readonly [string, MountMotor])[], overrides?: Pick<SavedConfig, 'ignitions' | 'separations'>): MissingCharge | undefined {
+  const event = knownIgnitionEvent(raw ?? 'automatic');
+  if (event !== 'automatic' && event !== 'ejectioncharge') return undefined;
+  const { stages: sources, lower, owners } = ignitionSourceStages(tree, id);
+  if (!sources.length || (event === 'automatic' && !lower)) return undefined;
+  let reason: MissingCharge = 'empty';
+  for (const source of sources) {
+    const separation = source.id ? ownEntry(overrides?.separations, source.id) : undefined;
+    const trigger = (separation?.separationEvent ?? String(source['separationEvent'] ?? '')).toLowerCase().replaceAll('_', '');
+    const delay = separation?.separationDelay ?? num(source, 'separationDelay', 0);
+    for (const [mount, motor] of motors) {
+      if (owners.get(mount) !== source.id || !source.id) continue;
+      // Without an override map the caller has already projected the loadout.
+      const ignition = overrides ? ownEntry(overrides.ignitions, mount)
+        ?? ownEntry(tree.ignitionDefaults, mount) ?? motor.ignition : motor.ignition;
+      if (knownUnlitIgnition(ignition?.event, !hasIgnitionSourceStage(tree, mount))) continue;
+      if (motor.meta?.autoDelay) return undefined;
+      if (motor.spec?.ejectionDelay === Infinity) {
+        if (reason === 'empty') reason = 'plugged';
+        continue;
+      }
+      // Separation removes the source's events from the continuing branch.
+      // Before burnout, the earliest possible charge also includes the burn.
+      const burn = trigger === 'burnout' ? 0 : motor.spec?.times?.at(-1) ?? 0;
+      if (!['launch', 'ignition', 'burnout'].includes(trigger) || !(delay < (motor.spec?.ejectionDelay ?? 0) + burn)) return undefined;
+      reason = 'separated';
+    }
+  }
+  return reason;
 }
 
 /** A blank design — one empty stage — for starting from scratch. */

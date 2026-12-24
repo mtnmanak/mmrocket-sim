@@ -300,6 +300,25 @@ it.each([undefined, 'Unmatched\u202e motor'])(
 );
 
 describe('CFG-1 comparison and summary', () => {
+  it('Dec21:UNLIT-SOURCE-1 compares the charge source in each saved configuration', () => {
+    const host = document.createElement('div'), root = createRoot(host);
+    const staged = structuredClone(tree);
+    staged.components[1]!.children = [{ type: 'bodytube', id: 'source', motorMount: true }];
+    const source = config.motors.mount!;
+    const powered: SavedConfig = { ...config, ignitions: { mount: { event: 'ejectioncharge', delay: 0 },
+      source: { event: 'launch', delay: 0 } },
+      separations: undefined, motors: { ...config.motors, source } };
+    const plugged: SavedConfig = { ...powered, id: 'b', name: 'Plugged booster',
+      motors: { ...powered.motors, source: { ...source, spec: { ...source.spec, ejectionDelay: Infinity } } } };
+    try {
+      act(() => root.render(<PrefsProvider><ConfigOverview tree={staged} configs={[powered, plugged]}
+        activeConfigId={powered.id} onApply={noop} onShowPart={noop} /></PrefsProvider>));
+      showGrid(host);
+      const cells = [...host.querySelectorAll('tbody tr > td:first-of-type')];
+      expect(cells[0]?.textContent).toContain('Lower stage ejection charge');
+      expect(cells[1]?.textContent).toContain('Does not ignite because the lower-stage motors are plugged');
+    } finally { act(() => root.unmount()); }
+  });
   it('Dec21:S7f-b4 distinguishes identical burnout settings with and without a source', () => {
     const host = document.createElement('div'), root = createRoot(host);
     const staged = { components: [

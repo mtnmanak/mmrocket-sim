@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { OrkRocket, type ComponentNode, type MotorSpec } from '@online-openrocket/engine';
 import type { DeploymentTuple, FlightTree, IgnitionTuple, MountMotor } from '../model/design.js';
-import { describeFlightOverrides, overrideFliesDifferently, recordFlightOverrides } from './flightOverrideSummary.js';
+import { describeFlightOverrides, describeRecordedOverride, overrideFliesDifferently, recordFlightOverrides } from './flightOverrideSummary.js';
+import { testMotor } from './autoDelay.testSupport.js';
 
 const own: DeploymentTuple = { deployEvent: 'altitude', deployAltitude: 91.44, deployDelay: 0 };
 const flown: DeploymentTuple = { ...own, deployEvent: 'ejection' };
@@ -13,6 +14,36 @@ const tree: FlightTree = { components: [{ type: 'stage', id: 'sustainer', name: 
 const motor = { ignition: { event: 'automatic', delay: 0 } } as MountMotor;
 
 describe('launch override summary', () => {
+  it.each([
+    ['empty', 'no motor is loaded in a lower stage that can supply the charge'], ['plugged', 'the lower-stage motors are plugged'],
+    ['separated', 'the lower stage separates before its charge fires'],
+    ['launch separation', 'the lower stage separates before its charge fires'],
+    ['never', 'no motor is loaded in a lower stage that can supply the charge'],
+  ])('Dec21:UNLIT-SOURCE-1 reports a %s charge source in launch and recorded overrides', (scenario, why) => {
+    const staged: FlightTree = { components: [
+      { type: 'stage', id: 'top', children: [{ type: 'bodytube', id: 'upper', length: 0.35, outerRadius: 0.025,
+        thickness: 0.001, motorMount: true, children: [{ type: 'trapezoidfinset', finCount: 3, rootChord: 0.08,
+          tipChord: 0.04, height: 0.05, sweepLength: 0.02, thickness: 0.003 }] }] },
+      { type: 'stage', id: 'bottom', separationEvent: scenario === 'launch separation' ? 'launch' : 'burnout',
+        separationDelay: scenario === 'launch separation' ? 4 : 0, children: [
+        { type: 'bodytube', id: 'lower', length: 0.2, outerRadius: 0.025, thickness: 0.001, motorMount: true },
+      ] },
+    ], ignitionDefaults: { upper: { event: 'launch', delay: 0 } } };
+    const overrides = { ignitions: { upper: { event: 'ejectioncharge' as const, delay: 0 },
+      ...(scenario === 'never' ? { lower: { event: 'never' as const, delay: 0 } } : {}) } };
+    const upper = testMotor(false, Infinity);
+    const lower = testMotor(false, scenario === 'plugged' ? Infinity : 3);
+    const motors: Record<string, MountMotor> = scenario === 'empty' ? { upper } : { upper, lower };
+    const rocket = OrkRocket.buildTree(staged);
+    for (const [id, entry] of Object.entries(motors)) rocket.setMotorById(id, entry.spec);
+    rocket.setMotorIgnitionById('upper', 'ejectioncharge', 0);
+    if (scenario === 'never') rocket.setMotorIgnitionById('lower', 'never', 0);
+    const result = rocket.simulate({ delayProbe: true, windAverage: 0, windStdDeviation: 0, maxTime: 10 });
+    expect(result.delayProbe?.branches.flatMap(b => b.events).some(e => e.type === 'IGNITION' && e.motorMountId === 'upper')).toBe(false);
+    const summary = describeFlightOverrides(staged, overrides, motors, null, 'm')!;
+    expect(summary.text).toContain(`does not ignite because ${why}`);
+    expect(describeRecordedOverride(summary.records[0]!, 'flies', 'm')).toBe(`Does not ignite because ${why}`);
+  });
   it('Dec21:S7f-b4 keeps identical ignition overrides separate when only one mount has a source', () => {
     const staged = structuredClone(tree);
     staged.components[0]!.children = [{ type: 'innertube', id: 'upper', name: 'Upper mount', motorMount: true }];
@@ -34,10 +65,12 @@ describe('launch override summary', () => {
     const mounts = { mount: motor };
     const withSource = structuredClone(tree);
     withSource.components[0]!.children = [withSource.components[1]!.children!.pop()!];
+    withSource.components[1]!.children!.push({ type: 'innertube', id: 'source', motorMount: true });
     const summary = describeFlightOverrides(tree, overrides, mounts, null, 'm')!;
     for (const text of [summary.text, summary.shortText]) expect(text).toContain('does not ignite because no lower stage supplies this event');
     expect(summary.records[0]?.flies).toEqual(tuple);
-    expect(describeFlightOverrides(withSource, overrides, mounts, null, 'm')?.text).toContain('ignites at Lower stage');
+    expect(describeFlightOverrides(withSource, overrides, { ...mounts, source: testMotor(false, 3) }, null, 'm')?.text)
+      .toContain('ignites at Lower stage');
   });
 
   it('Dec21:S7f-b8 compares deployment delays at the 1 ms scheduling floor and records larger delays as entered', () => {

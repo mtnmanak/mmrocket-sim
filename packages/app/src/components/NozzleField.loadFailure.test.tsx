@@ -80,7 +80,7 @@ afterEach(() => {
 
 const render = (over: {
   exitDiameterM?: number | null;
-  motors?: { motorId: string; count: number }[];
+  motors?: { motorId: string; count: number; label?: string; statedNozzleExitM?: number }[];
   clearedFor?: { previousLabel: string; previousM: number } | null;
   nozzleFor?: typeof nozzleForMotorId;
 } = {}) => {
@@ -132,7 +132,7 @@ describe('NozzleField — the nozzle data could not be loaded', () => {
     render({ exitDiameterM: null });
     await waitFor(() => note() !== null, 'the could-not-load note');
     expect(note()!.textContent).toMatch(/nozzle data could not be loaded/);
-    expect(note()!.textContent).toMatch(/the flight cannot use\s+the automatic exit/);
+    expect(note()!.textContent).toContain('so the app cannot look up a published exit for this motor');
     expect(note()!.textContent).toContain('Save this tab’s design as an .ork file before reloading');
     expect(note()!.closest('.message-caution')).not.toBeNull();
     // Blank is not "automatic" while nothing can fill it: say what blank does.
@@ -156,8 +156,26 @@ describe('NozzleField — the nozzle data could not be loaded', () => {
       clearedFor: { previousLabel: 'Prior motor', previousM: 0.012 }, nozzleFor: missing,
     }));
     expect(missing).toHaveBeenCalledWith('catalogue-fixture');
-    if (exitDiameterM === null) expect(text()).toContain('A usable exit diameter is missing for at least one loaded motor');
+    expect(host.querySelector('[data-nozzle="missing-exit"]')).toBeNull();
     expect(text()).not.toContain('could not be loaded');
+    expect(committed).toEqual([]);
+  });
+
+  it('Dec21:S13a-17-1 names a settled miss alongside a known exit and a failed lookup', async () => {
+    const lookup = vi.fn(async (id: string | undefined) => {
+      if (id === 'catalogue-fixture') throw new Error('catalogue offline');
+      return null;
+    });
+    await act(async () => render({
+      motors: [
+        { motorId: '', count: 1, statedNozzleExitM: 0.01 },
+        { motorId: 'catalogue-fixture', count: 1, label: 'Unchecked motor' },
+        { motorId: 'ex:missing', count: 1, label: 'Local motor' },
+      ],
+      nozzleFor: lookup,
+    }));
+    const missing = host.querySelector('[data-nozzle="missing-exit"]');
+    expect(missing?.textContent).toContain('No usable exit diameter for Local motor.');
     expect(committed).toEqual([]);
   });
 

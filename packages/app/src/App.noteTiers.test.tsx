@@ -89,7 +89,7 @@ afterEach(async () => {
 });
 
 describe('the RASAero stated-weight reconcile on a motor pick and on Undo', () => {
-  it('is Caution through the motor picker, and again when Ctrl+Z re-runs it', async () => {
+  it('shows the pick with the leading caution glyph and removes its note on Undo', async () => {
     const tree = defaultTree();
     // A stage whose stated launch weight still holds a motor the catalogue never matched.
     Object.assign(tree.components[0]!, { overrideIncludesMotor: 'Z999TEST', overrideMass: 0.5,
@@ -103,22 +103,14 @@ describe('the RASAero stated-weight reconcile on a motor pick and on Undo', () =
     const c6 = (await loadCatalogueMotor('Estes', 'C6', 5))!;
     await act(async () => { pickerProps.onSelect(c6.label, c6.spec, c6.meta); });
     await settle(50);
-    let line = await reconcileLine(host);
+    const line = await reconcileLine(host);
     expect(line, 'the reconcile note on the bar').toBeDefined();
     expect(line!.className).toContain('message-caution');
     expect(line!.textContent).toContain('Caution:');
-
-    // Dismissed, so what follows is Undo's own note and not this one left standing.
-    const dismiss = line!.closest('.notice-item')!.querySelector<HTMLButtonElement>('.notice-dismiss')!;
-    await act(async () => { dismiss.click(); });
-    expect(await reconcileLine(host)).toBeUndefined();
-    // Undo puts the marked tree back; the reconcile runs again under the C6.
+    expect(line!.querySelector('.notice-glyph')?.textContent).toContain('⚠');
     await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true })); });
     await settle(50);
-    line = await reconcileLine(host);
-    expect(line, 'the reconcile note after Undo').toBeDefined();
-    expect(line!.className).toContain('message-caution');
-    expect(line!.textContent).toContain('Caution:');
+    expect(await reconcileLine(host)).toBeUndefined();
   }, 30000);
 });
 

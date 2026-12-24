@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { importCdx1 } from './rasaeroFile.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { orkMotorSet } from './orkExportMotors.js';
-import { applyConfigSwitchPlan, planConfigSwitch, planImport, planOrkSave, resolveImportMotors, type ImportedDesign } from './importApply.js';
+import { applyConfigSwitchPlan, attachedOf, planConfigSwitch, planImport, planOrkSave, resolveImportMotors, type ImportedDesign } from './importApply.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { createLoadedConfig, padMassSetKey, withActiveConfigTreeSynced } from './configSync.js';
@@ -314,7 +314,7 @@ it('Dec21:S3a-b1 keeps a mass-only mark in an inactive configuration with a sepa
   expect(captureStageMass(reopened).statedStageFigures?.cgM).toBeUndefined();
 });
 
-it('the writer takes live active edits even before sync, preserving the inactive snapshot', async () => {
+it('Dec21:STATED-PICK-1 preserves the inactive snapshot while writing live active edits', async () => {
   const a = await open(importCdx1(cdx(A, B)));
   const stage = a.tree.components[0]!;
   const live = { ...stage, overrideMass: 3, overrideCGX: 0.7 };
@@ -326,11 +326,40 @@ it('the writer takes live active edits even before sync, preserving the inactive
   expect(captureStageMass(importOrk(xml).tree.components[0]!)).toEqual(captureStageMass(live));
   expect(notes.join(' ')).toContain('OpenRocket desktop uses the active configuration');
   const inactive = importOrk(xml, { configId: a.savedConfigs[1]!.id });
-  // The overrides travel; the RASAero figures they were backed out of do not
-  // (a .ork holds the overrides as they stand — statedLaunchWeight.ts).
   const { statedStageFigures: stated, ...saved } = a.savedConfigs[1]!.stageMassOverrides![stage.id!]!;
   expect(stated).toBeDefined();
-  expect(captureStageMass(inactive.tree.components[0]!)).toEqual(saved);
+  expect(captureStageMass(inactive.tree.components[0]!)).toEqual({ ...saved, statedStageFigures: {
+    ...stated, mountId: inactive.tree.components[0]!.children!.find(c => c['motorMount'])!.id,
+  } });
+});
+
+it('Dec21:STATED-PICK-1 restores rejected signed launch CG and discards an out-of-bounds weight record', async () => {
+  const s = await open(importCdx1(cdx(A)));
+  const stage = s.tree.components[0]!;
+  const record = captureStageMass(stage).statedStageFigures!;
+  const tree = { ...s.tree, components: [{ ...stage, overrideCGX: undefined,
+    statedStageFigures: { ...record, cgM: undefined, launchCgM: -0.02 } }] };
+  const xml = save({ ...s, tree });
+  expect(captureStageMass(importOrk(xml).tree.components[0]!).statedStageFigures?.launchCgM).toBe(-0.02);
+  const invalid = xml.replaceAll(/(&quot;launchKg&quot;:)[\d.]+/g, (_match, field: string) => `${field}1e20`);
+  expect(invalid).not.toBe(xml);
+  const read = captureStageMass(importOrk(invalid).tree.components[0]!);
+  expect(read.statedStageFigures).toBeUndefined();
+  expect(read.overrideMass).toBeCloseTo(record.massKg!, 9);
+  const authored = { ...tree.components[0]!, ...retireIncludedMotorFigure(tree.components[0]!, 'mass') };
+  expect(captureStageMass(authored).statedStageFigures).toBeUndefined();
+  expect(captureStageMass(authored).overrideMass).toBeCloseTo(record.massKg!, 9);
+});
+
+it('Dec21:STATED-PICK-1 keeps the stated launch weight when picking a heavier motor after reopening', async () => {
+  const original = await open(importCdx1(cdx(A)));
+  const reopened = await open(importOrk(save(original)));
+  expectStated(reopened, 9, 40);
+  const [id, motor] = Object.entries(reopened.mountMotors)[0]!;
+  const heavier = { ...motor, spec: { ...motor.spec, masses: motor.spec.masses.map(mass => 1.02 * mass) } };
+  const correction = reconcileIncludedMotor(reopened.tree, id, attachedOf(heavier.spec), TEXT);
+  expect(correction?.note).toContain('backed out again');
+  expectStated({ ...reopened, tree: correction!.tree, mountMotors: { [id]: heavier } }, 9, 40);
 });
 
 it('switch resets undo and redo so neither restores previous overrides under the new motor', async () => {

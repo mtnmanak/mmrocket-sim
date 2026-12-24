@@ -334,9 +334,8 @@ export function stageCgWithoutMotor(
  *
  * `massKg` / `cgM` are the overrides those figures produced, so a stage whose
  * overrides have since been typed, cleared or scaled is told apart from one
- * still holding the import's own numbers, and left alone. Not written to a
- * saved file: a design saved and opened again keeps its overrides as they
- * stand.
+ * still holding the import's own numbers, and left alone. The app saves the
+ * record alongside those overrides so a later pick can correct them again.
  */
 export const STATED_STAGE_FIGURES = 'statedStageFigures';
 
@@ -382,10 +381,14 @@ export function includedMotorFigures(stage: ComponentNode, only?: 'mass' | 'cg')
     ...(cgM !== undefined ? { launchCgM: cgM, cgM } : {}) };
 }
 
-/** Dec21:S3a-b1: retyping an override retires only that figure's launch provenance. */
+/** Retyping a dry override ends correction. An unresolved mark can keep its other figure (Dec21:S3a-b1). */
 export function retireIncludedMotorFigure(stage: ComponentNode, figure: 'mass' | 'cg'): Partial<ComponentNode> {
   const figures = includedMotorFigures(stage);
-  if (!figures) return {};
+  if (!figures) {
+    const dry = statedFiguresOf(stage);
+    return dry && (figure === 'mass' ? dry.launchKg : dry.launchCgM) !== undefined
+      ? { [STATED_STAGE_FIGURES]: undefined } : {};
+  }
   // The other figure keeps the file's motor and mount.
   const kept: StatedStageFigures = { motor: figures.motor, includesMotor: true, ...(figures.mountId ? { mountId: figures.mountId } : {}) };
   if (figure === 'mass' && figures.cgM !== undefined) {

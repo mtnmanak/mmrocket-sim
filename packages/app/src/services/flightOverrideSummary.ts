@@ -1,7 +1,7 @@
 import { noteField } from './noteField.js';
 import type { ComponentNode } from '@online-openrocket/engine';
-import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, MountMotor, SeparationTuple } from '../model/design.js';
-import { hasIgnitionSourceStage, motorMounts, nameOr, stages } from '../tree/treeModel.js';
+import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, MountMotor, SavedConfig, SeparationTuple } from '../model/design.js';
+import { hasIgnitionSourceStage, missingIgnitionCharge, motorMounts, nameOr, stages, type MissingCharge } from '../tree/treeModel.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import { effectiveDeploymentDelay } from './deployOverrideNote.js';
 import { deploymentTuple } from './foreignConfigLayers.js';
@@ -14,7 +14,7 @@ export type OverrideFamily = 'recovery' | 'separation' | 'ignition';
 export type RecordedFlightOverride = { partName: string } & (
   | { family: 'recovery'; kind: 'parachute' | 'streamer'; flies: DeploymentTuple; own: DeploymentTuple }
   | { family: 'separation'; kind: 'stage'; flies: SeparationTuple; own: SeparationTuple }
-  | { family: 'ignition'; kind: 'motor mount'; flies: IgnitionTuple; own: IgnitionTuple }
+  | { family: 'ignition'; kind: 'motor mount'; flies: IgnitionTuple; own: IgnitionTuple; unlit?: MissingCharge }
 );
 export interface FlightOverrideSummary {
   records: RecordedFlightOverride[];
@@ -22,7 +22,7 @@ export interface FlightOverrideSummary {
   shortText: string;
   first: { id: string; family: OverrideFamily };
 }
-type UnlitReason = 'never' | 'no-source';
+type UnlitReason = 'never' | 'no-source' | MissingCharge;
 interface Group {
   family: OverrideFamily; kind: string; names: string[]; flown: string; own: string; unlit?: UnlitReason;
 }
@@ -90,10 +90,16 @@ export function describeFlownIgnition(tuple: IgnitionTuple): string {
   return describeIgnitionTuple(flownIgnition(tuple), 'warning');
 }
 
-export const NO_IGNITION_SOURCE = 'because no lower stage supplies this event';
+const NO_IGNITION_SOURCE = 'because no lower stage supplies this event';
+const CHARGE_REASON: Record<MissingCharge, string> = {
+  empty: 'because no motor is loaded in a lower stage that can supply the charge',
+  plugged: 'because the lower-stage motors are plugged',
+  separated: 'because the lower stage separates before its charge fires',
+};
 
 export function unlitIgnitionText(reason: UnlitReason): string {
-  return reason === 'no-source' ? `not ignite ${NO_IGNITION_SOURCE}` : 'not ignite';
+  if (reason === 'never') return 'not ignite';
+  return `not ignite ${reason === 'no-source' ? NO_IGNITION_SOURCE : CHARGE_REASON[reason]}`;
 }
 
 export function unlitIgnitionReason(event: IgnitionTuple['event'], withoutSourceStage: boolean): UnlitReason | undefined {
@@ -101,8 +107,10 @@ export function unlitIgnitionReason(event: IgnitionTuple['event'], withoutSource
   return knownIgnitionEvent(event) === 'never' ? 'never' : 'no-source';
 }
 
-export function unlitOverrideReason(tree: FlightTree, id: string, tuple: IgnitionTuple): UnlitReason | undefined {
-  return unlitIgnitionReason(tuple.event, !hasIgnitionSourceStage(tree, id));
+export function unlitOverrideReason(tree: FlightTree, id: string, tuple: IgnitionTuple,
+  motors: readonly (readonly [string, MountMotor])[], overrides?: Pick<SavedConfig, 'ignitions' | 'separations'>): UnlitReason | undefined {
+  return unlitIgnitionReason(tuple.event, !hasIgnitionSourceStage(tree, id))
+    ?? missingIgnitionCharge(tree, id, tuple.event, motors, overrides);
 }
 
 export function ignitionOverrideFliesDifferently(own: IgnitionTuple, override: IgnitionTuple, withoutSourceStage: boolean): boolean {
@@ -119,6 +127,7 @@ export function describeFlightOverrides(
   const records: RecordedFlightOverride[] = [];
   const groups = new Map<string, Group>();
   const mountIds = new Set(motorMounts(tree).map(node => node.id));
+  const sourceMotors = Object.entries(motors).filter(([id]) => mountIds.has(id) && !refusedMountIds.includes(id));
   const topStage = stages(tree)[0];
   let first: FlightOverrideSummary['first'] | undefined;
   const add = (node: ComponentNode, family: OverrideFamily, kind: string, flown: string, own: string, unlit?: UnlitReason) => {
@@ -158,9 +167,11 @@ export function describeFlightOverrides(
         const own = overrideFor(tree.ignitionDefaults, id) ?? motor?.ignition ?? { event: 'automatic' as const, delay: 0 };
         const withoutSourceStage = !!tuple && !hasIgnitionSourceStage(tree, id);
         if (tuple && ignitionOverrideFliesDifferently(own, tuple, withoutSourceStage)) {
+          const unlit = missingIgnitionCharge(tree, id, tuple.event, sourceMotors, overrides);
           records.push({ family: 'ignition', kind: 'motor mount', partName: nameOr(node, 'motor mount'),
-            flies: { ...tuple }, own: { ...own } });
-          add(node, 'ignition', 'motor mount', describeFlownIgnition(tuple), describeFlownIgnition(own), unlitIgnitionReason(tuple.event, withoutSourceStage));
+            flies: { ...tuple }, own: { ...own }, ...(unlit ? { unlit } : {}) });
+          add(node, 'ignition', 'motor mount', describeFlownIgnition(tuple), describeFlownIgnition(own),
+            unlitIgnitionReason(tuple.event, withoutSourceStage) ?? unlit);
         }
       }
       if (node.children) visit(node.children);
@@ -194,6 +205,7 @@ export function describeFlightOverrides(
 export function describeRecordedOverride(record: RecordedFlightOverride, side: 'flies' | 'own', unit: string): string {
   if (record.family === 'recovery') return describeFlownDeployment(record[side], unit);
   if (record.family === 'separation') return describeComponentFlightTuple(flownSeparation(record[side]), unit, 'warning');
+  if (side === 'flies' && record.unlit && Object.hasOwn(CHARGE_REASON, record.unlit)) return `Does ${unlitIgnitionText(record.unlit)}`;
   return describeIgnitionTuple(flownIgnition(record[side]), 'warning');
 }
 

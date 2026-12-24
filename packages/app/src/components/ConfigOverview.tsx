@@ -7,7 +7,7 @@ import { motorMounts, nameOr, stages } from '../tree/treeModel.js';
 import { DISPLAY_NAME } from '../tree/schema.js';
 import { deploymentTuple } from '../services/foreignConfigLayers.js';
 import { separationTuple } from '../services/flightOverrideText.js';
-import { describeFlownDeployment, describeFlownIgnition, describeFlownSeparation, NO_IGNITION_SOURCE, unlitOverrideReason } from '../services/flightOverrideSummary.js';
+import { describeFlownDeployment, describeFlownIgnition, describeFlownSeparation, unlitIgnitionText, unlitOverrideReason } from '../services/flightOverrideSummary.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { overrideFor } from '../services/flightState.js';
 import { noteText } from '../services/noteField.js';
@@ -35,8 +35,10 @@ function partValue(part: Part, config: Pick<SavedConfig, 'motors' | 'deployments
   if (family === 'ignition') {
     const motor = overrideFor(config.motors, id);
     const ignition = overrideFor(config.ignitions, id);
-    const describe = (tuple: IgnitionTuple) => unlitOverrideReason(tree, id, tuple) === 'no-source'
-      ? `Does not ignite ${NO_IGNITION_SOURCE}` : describeFlownIgnition(tuple);
+    const describe = (tuple: IgnitionTuple) => {
+      const reason = unlitOverrideReason(tree, id, tuple, Object.entries(config.motors), config);
+      return reason && reason !== 'never' ? `Does ${unlitIgnitionText(reason)}` : describeFlownIgnition(tuple);
+    };
     if (!motor) {
       const ref = overrideFor(config.unmatchedRefs, id);
       const status = ref ? `${noteText(ref.designation)} (not loaded)` : 'No motor';

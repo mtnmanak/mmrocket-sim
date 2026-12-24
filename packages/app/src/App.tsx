@@ -188,7 +188,7 @@ import { sessionDebugLog } from './services/sessionDebugLog.js';
 import { offlineStatusText, useOfflineStatus } from './services/offlineStatus.js';
 import { hasIgnitionSourceStage,
   addChild, addStage, nozzleStages, nozzleEditableStageIds, applyStageNozzles, autoDelayBox, cloneSubtree, duplicateNode, findNode,
-  hasParallelStage, motorMountPaths, motorMounts, moveNode,
+  hasParallelStage, missingIgnitionCharge, motorMountPaths, motorMounts, moveNode,
   isPristineDefault, mountCountNote, mountMotorCount, mountName, nameOr, removeNode, stageIndexOf, stages,
   suppressingAncestor, updateAllNodes, updateNode, updateSubtreeNodes,
  } from './tree/treeModel.js';
@@ -369,6 +369,19 @@ type FileNote = HeldNote & {
   motorAnswer?: { revision: object; provisional: ImportNote[]; confirmed: ImportNote[] };
 };
 
+type MotorHistoryRevision = {
+  correction?: { previous: MotorHistoryRevision; pickedMotors: Record<string, MountMotor>; configId: string | null };
+};
+
+function restoreMotorEntries<T>(current: Record<string, T>, saved: Record<string, T>, ids: readonly string[]): Record<string, T> {
+  const restored = { ...current };
+  for (const id of ids) {
+    if (Object.hasOwn(saved, id)) restored[id] = saved[id]!;
+    else delete restored[id];
+  }
+  return restored;
+}
+
 function withFileNoteGroup(note: FileNote | null, group: NoteGroup): FileNote {
   const severity = highestTier(group.lines) === 'information'
     && !group.lines.some(line => line.text.startsWith('Warning: this file uses format ')) ? 'info' : 'warn';
@@ -531,7 +544,7 @@ export function App() {
   // None clears a detached working set permanently, without resetting tree history.
   const detachedHistoryEpoch = useRef<object>({});
   const flightEdit = useRef<{ owner: 'default' | 'detached' | { configId: string }; committed: boolean; cancel: () => void } | null>(null);
-  const motorAnswerRevision = useRef<object>({});
+  const motorAnswerRevision = useRef<MotorHistoryRevision>({});
   const restoringMotors = useRef<Record<string, MountMotor> | null>(null);
   const [openMotorQuestion, setMotorQuestionState] = useState<{ identities: OpenMotorIdentity[]; openId: number; generation: number;
     rocksim?: Pick<ImportedDesign, 'rktStaging' | 'configs'> } | null>(null);
@@ -554,7 +567,7 @@ export function App() {
     reset: resetHistory, canUndo, canRedo,
   } = useTreeHistory(initialTree, {
     onRefuse: (reason) => setFileNote(reason, 'warn', true, 'caution'),
-    captureCompanion: (): { revision: object; configs: SavedConfig[]; motorRevision: object; motorState: OpenMotorState;
+    captureCompanion: (): { revision: object; configs: SavedConfig[]; motorRevision: MotorHistoryRevision; motorState: OpenMotorState;
       layerRevision: object; detachedOverrides: FlightOverrides; activeConfigId: string | null; detachedEpoch: object;
       warningDocument: typeof initialWarningAckDocument } => {
       stampNozzleHistoryTree(treeRef.current);
@@ -564,7 +577,7 @@ export function App() {
         layerRevision: layerRevision.current, detachedOverrides, activeConfigId,
         revision: scaleRevision.current,
         motorRevision: motorAnswerRevision.current,
-        motorState: { mountMotors, savedConfigs, unmatchedRefs },
+        motorState: { mountMotors: mountMotorsRef.current, savedConfigs, unmatchedRefs: unmatchedRefsRef.current },
         configs: withActiveConfigTreeSynced(savedConfigs, activeConfigId, treeRef.current),
       };
     },
@@ -589,28 +602,49 @@ export function App() {
         }));
       }
       // React has not installed these motors when onRestore runs (audit 2026-10-11, S2-3).
-      restoringMotors.current = motorRevision !== motorAnswerRevision.current ? motorState.mountMotors : null;
-      // @atestani TRF #162, Eric 2026-10-06: only crossing an answer restores motors.
+      restoringMotors.current = null;
+      // A motor answer or a pick that corrects stated weight restores its loadout with the tree.
       if (motorRevision !== motorAnswerRevision.current) {
         const currentRevision = motorAnswerRevision.current;
+        const undoCorrection = currentRevision.correction?.previous === motorRevision ? currentRevision.correction : undefined;
+        const redoCorrection = motorRevision.correction?.previous === currentRevision ? motorRevision.correction : undefined;
+        const correction = undoCorrection ?? redoCorrection;
+        const mountIds = correction ? Object.keys(correction.pickedMotors) : [];
         motorAnswerRevision.current = motorRevision;
         setFileNoteState(note => {
           if (!note?.motorAnswer) return note;
           const answer = note.motorAnswer;
           const undoAnswer = answer.revision === currentRevision;
           if (!undoAnswer && answer.revision !== motorRevision) return note;
+          if (correction && !note.group) {
+            const line = undoAnswer ? undefined : answer.confirmed[0];
+            return { ...note, text: line?.text ?? '', tier: line?.tier,
+              severity: line?.tier === 'caution' ? 'warn' : 'info' };
+          }
           const outgoing = new Set(undoAnswer ? answer.confirmed : answer.provisional);
           const incoming = undoAnswer ? answer.provisional : answer.confirmed;
           const group = groupOf(note);
-          return withFileNoteGroup(note, { ...group, lines: [...group.lines.filter(line => !outgoing.has(line)), ...incoming] });
+          const lines = [...group.lines.filter(line => !outgoing.has(line)), ...incoming];
+          return { ...withFileNoteGroup(note, { ...group, lines }), motorAnswer: answer };
         });
-        setMountMotors(motorState.mountMotors);
-        setUnmatchedRefs(motorState.unmatchedRefs);
+        restoringMotors.current = correction
+          ? restoreMotorEntries(mountMotorsRef.current, redoCorrection?.pickedMotors ?? motorState.mountMotors, mountIds)
+          : motorState.mountMotors;
+        setMountMotors(restoringMotors.current);
+        setUnmatchedRefs(correction
+          ? restoreMotorEntries(unmatchedRefsRef.current, motorState.unmatchedRefs, mountIds) : motorState.unmatchedRefs);
         // Configuration names and deletions are not tree-history edits; keep
         // them when crossing a motor answer (audit 2026-10-11, S2-1).
         setSavedConfigs(prev => prev.map(c => {
           const old = motorState.savedConfigs.find(row => row.id === c.id);
           if (!old) return c;
+          if (correction) {
+            if (correction.configId !== c.id) return c;
+            const refs = restoreMotorEntries(c.unmatchedRefs ?? {}, old.unmatchedRefs ?? {}, mountIds);
+            const unmatched = Object.values(refs).map(ref => ref.designation);
+            return { ...c, unmatchedRefs: unmatched.length ? refs : undefined, unmatched: unmatched.length ? unmatched : undefined,
+              motorLoadoutRefusal: old.motorLoadoutRefusal };
+          }
           const { motors, unmatchedRefs, unmatched, nozzles } = old;
           return { ...c, motors, unmatchedRefs, unmatched, nozzles };
         }));
@@ -1268,7 +1302,7 @@ export function App() {
     legacyPadMass.current, rankedPadMass.current, { tree: initialTree, motors: mountMotors, text: padMassText }));
 
   /** The file the user picked while there was unsaved work — held for the prompt. */
-  const [pendingOpen, setPendingOpen] = useState<File | null>(null);
+  const [pendingOpen, setPendingOpen] = useState<File | 'other-tab' | null>(null);
   const doorQuestions = useRef({ pendingOpen, confirmNew });
   doorQuestions.current = { pendingOpen, confirmNew };
   const visibleDesignQuestion = useRef<string | null>(null);
@@ -1276,7 +1310,9 @@ export function App() {
     const held = doorQuestions.current;
     // Save/discard describes the replaced design, even when already visible.
     if (held.pendingOpen) {
-      reportCancelledDoor(`“${noteField(held.pendingOpen.name)}” was not opened because ${reason}.`, held.pendingOpen.name);
+      if (held.pendingOpen !== 'other-tab') {
+        reportCancelledDoor(`“${noteField(held.pendingOpen.name)}” was not opened because ${reason}.`, held.pendingOpen.name);
+      }
       held.pendingOpen = null;
       setPendingOpen(null);
     }
@@ -1515,6 +1551,11 @@ export function App() {
     setWaitingForSaveToReload(true);
     void afterFileSaves().then(() => setWaitingForSaveToReload(false));
     return true;
+  };
+  const reloadOtherTab = () => {
+    if (!sessionConflicted() || motorChoicePending() || holdReloadForSave()) return;
+    leavingForOtherTab.current = true;
+    window.location.reload();
   };
   const reloadWarning = dirty
     ? 'This tab has unsaved changes: save them (.ork) if you want to keep them, then Reload.'
@@ -2753,6 +2794,18 @@ export function App() {
       const old = overrideFor(mountMotorsRef.current, targetMountId);
       plan.fresh = otherMountMotor(plan.fresh, old, plan.droppedRef);
     }
+    // Dec21:V259-3: capture the old loadout before assigning the motor.
+    const fix = plan.reconciliation;
+    const beforeMotors = mountMotorsRef.current;
+    const nextMotors = assignMotorRecords(beforeMotors, live, targetMountId, plan);
+    const correction: MotorHistoryRevision | null = fix?.note && sourceMountId === undefined ? { correction: {
+      previous: motorAnswerRevision.current, configId: activeConfigId,
+      pickedMotors: Object.fromEntries(Object.entries(nextMotors).filter(([id, motor]) => motor !== ownEntry(beforeMotors, id))),
+    } } : null;
+    if (correction && fix) {
+      commitTreeStep(fix.tree);
+      motorAnswerRevision.current = correction;
+    }
     // A fresh pick can yield identical flight data. An offered bulk pick can
     // also go stale if a catalogue check lands before the user applies it.
     setCatalogueChanges(previous => {
@@ -2766,7 +2819,7 @@ export function App() {
       else next.delete(key);
       return next;
     });
-    setMountMotors((prev) => assignMotorRecords(prev, live, targetMountId, plan));
+    setMountMotors(nextMotors);
     const { repairedConfig, repairNotice } = plan;
     if (repairedConfig && repairNotice) {
       setFileNoteState(prev => retireLoadoutNote(prev, repairedConfig));
@@ -2792,11 +2845,16 @@ export function App() {
     // only collide with the pad-mass notes above when a file left a weighed
     // pad mass on an unmatched reference AND a stage carries the mark, and the
     // mass being 79 % wrong outranks a note about where a weighing went.
-    const fix = plan.reconciliation;
     if (fix) {
       if (fix.note) {
-        commitTreeStep(fix.tree);
-        setFileNote(fix.note, fix.severity, undefined, plan.reconciliationTier);
+        if (correction) {
+          const confirmed = [{ text: fix.note, tier: plan.reconciliationTier ?? 'information', kind: 'I17.reconcile' }];
+          setFileNoteState({ text: fix.note, severity: fix.severity, tier: plan.reconciliationTier,
+            motorAnswer: { revision: correction, provisional: [], confirmed } });
+        } else {
+          commitTreeStep(fix.tree);
+          setFileNote(fix.note, fix.severity, undefined, plan.reconciliationTier);
+        }
       } else {
         // A STALE mark and nothing else: both overrides were already cleared by
         // hand, so this only drops the bookkeeping key. `setTree` would push an
@@ -3636,6 +3694,11 @@ export function App() {
       throw new Error('The design changed while preparing the export. Try again.');
     }
   };
+  const exportDocumentChanged = (generation: number) => {
+    if (generation === documentGeneration.current) return false;
+    showEarlierSaveNote({ text: 'The design changed while preparing the export. Try again.', tier: 'information' });
+    return true;
+  };
   const prepareCurrentOrk = async (context?: 'share' | 'bundle') => {
     requireResolvedMotorChoice();
     if (nozzleSaveTitle) throw new Error(nozzleSaveTitle);
@@ -3675,6 +3738,7 @@ export function App() {
     generation = documentGeneration.current,
     saveId = 0,
   ) => {
+    if (exportDocumentChanged(generation)) return { kind: 'cancelled' } as const;
     // CSV gets a UTF-8 BOM: headers can carry non-ASCII (units, symbols), and
     // Excel's double-click open decodes BOM-less CSV as the ANSI codepage.
     // Same convention as the flight-data and run-history CSVs (SimResults).
@@ -3853,12 +3917,15 @@ export function App() {
   // which is the defect this guard exists for. Only a complete .ork marks.
   // flownForAutosave and flightDataNow are this render's flownAutoDelaysNow()
   // and flightDataForExport(), memoized: the check runs after every edit.
+  // Dec21:S13a-17-1: RASAero stages on burnout plus delay, even with a plugged booster.
+  const cdx1NozzleLoadout = useMemo(() => stageMotors(flightTree, installedAssigned, refusedMountIds,
+    { requireIgnitionCharge: false }), [flightTree, installedAssigned, refusedMountIds]);
   const lossInput = (format: LossyFormat, { refresh = false, forSave = false }: {
     refresh?: boolean; forSave?: boolean;
   } = {}): FormatLossInput => {
     const exportInput = refresh ? makeFlightExportInput() : null;
     const flown = exportInput ? flownAutoDelays(exportInput) : flownForAutosave;
-    const exportTree = format === 'cdx1' ? withFlownNozzles(tree, stageMotorLoadout, publishedExit).tree : tree;
+    const exportTree = format === 'cdx1' ? withFlownNozzles(tree, cdx1NozzleLoadout, publishedExit).tree : tree;
     const motors = exportMotorsMap(flown);
     return {
       tree: exportTree,
@@ -3926,9 +3993,9 @@ export function App() {
       return;
     }
     const saveId = ++saveCounter.current;
-    const refresh = exportNozzlePending || (format === 'cdx1' && withFlownNozzles(flightTree, stageMotorLoadout, publishedExit).unresolved);
+    const refresh = exportNozzlePending || (format === 'cdx1' && withFlownNozzles(flightTree, cdx1NozzleLoadout, publishedExit).unresolved);
     if (refresh) await loadNozzleDb();
-    if (generation !== documentGeneration.current) return;
+    if (exportDocumentChanged(generation)) return;
     // Nozzle readiness can rebuild the rocket and retire the previous handle.
     const current = lossInputRef.current;
     const stillBlocked = motorChoicePending() ? motorSaveTitle : format === 'cdx1' ? current.nozzleSaveTitle : undefined;
@@ -4756,6 +4823,7 @@ export function App() {
       const xml = exportOrk({ ...design, onOmittedMotor: () => { omittedMotor = true; } });
       const lossTier = omittedMotor || hasPreparationNotes ? 'caution' : highestTier(noteFlags(saveNotes));
       const frag = await encodeShareFragment(xml);
+      if (exportDocumentChanged(generation)) return;
       const url = `${window.location.origin}${window.location.pathname}${window.location.search}${frag}`;
       // DELIBERATELY does not clear the unsaved-changes mark. The payload is
       // byte-identical to what a .ork save writes, so it is not a fidelity
@@ -4773,6 +4841,7 @@ export function App() {
         documentNote(generation, [`Share link copied for “${noteField(design.name)}”.${sizeNote}`,
           ...saveNotes].join('\n'), saveNotes.length ? 'warn' : 'info', undefined, lossTier);
       } catch {
+        if (exportDocumentChanged(generation)) return;
         // Clipboard refused (permissions, iframe embed, non-secure context):
         // hand the link over for a manual Ctrl+C — prompt() pre-selects it.
         window.prompt('Copy this share link (Ctrl+C):', url);
@@ -5420,7 +5489,7 @@ export function App() {
               it outside the Design tab (issue 2026-08-05a #20). */}
           <button className="file-btn" data-history-button="undo" onClick={event => runHistoryButton(event.currentTarget, 'undo')} disabled={!canUndo}
             // audit 2026-10-11, S2-6: crossing a motor answer restores its companion state.
-            title="Undo the last change to the design tree (Ctrl+Z) — 50 steps. Motors and launch conditions are not part of undo, except that undoing past an answer to the open-file motor question restores the motors it replaced.">
+            title="Undo the last change to the design tree (Ctrl+Z) — 50 steps. Motors and launch conditions are not part of undo, except that undoing past an answer to the open-file motor question restores the motors it replaced. Undoing a motor pick that corrected a stated launch weight restores that motor and weight together.">
             ↩ Undo
           </button>
           <button className="file-btn" data-history-button="redo" onClick={event => runHistoryButton(event.currentTarget, 'redo')} disabled={!canRedo}
@@ -5575,8 +5644,8 @@ export function App() {
               onClick={() => {
                 if (motorChoicePending()) return;
                 if (holdReloadForSave()) return;
-                leavingForOtherTab.current = true;
-                window.location.reload();
+                if (hasUnprotectedDesignWork() || flownSinceSave.current) setPendingOpen('other-tab');
+                else reloadOtherTab();
               }}>
               Load the other tab&apos;s design
             </button>
@@ -5789,7 +5858,16 @@ export function App() {
         onSaveOrk={onSaveOrk} nozzleSaveTitle={saveTitle} pendingOpen={pendingOpen} setPendingOpen={setPendingOpen}
         prepareOpenOrk={file => {
           const outgoing = openRevision();
-          return () => onOpenOrk(file, outgoing);
+          const generation = documentGeneration.current;
+          return async () => {
+            if (file !== 'other-tab') return onOpenOrk(file, outgoing);
+            if (generation !== documentGeneration.current) return;
+            const current = openRevision();
+            if ((current.mark !== outgoing.mark && current.mark !== savedMark.current) || current.flights !== outgoing.flights
+              || (current.tree !== outgoing.tree && current.tree !== committedDesign.current.tree) || hasQueuedMotorEdit()) {
+              setFileNote('This design changed while saving. Choose Load the other tab’s design again to replace it.', 'warn');
+            } else reloadOtherTab();
+          };
         }}
         shareOffer={shareOffer} setShareOffer={setShareOffer}
         cancelShareOffer={() => {
@@ -6138,7 +6216,7 @@ export function App() {
                 ⤢ Scale…
               </button>
               <button className="file-btn" data-history-button="undo" onClick={event => runHistoryButton(event.currentTarget, 'undo')} disabled={!canUndo}
-                title="Undo the last design-tree change (Ctrl+Z). Undoing past an answer to the open-file motor question restores the motors it replaced.">↩ Undo</button>
+                title="Undo the last design-tree change (Ctrl+Z). Undoing past an answer to the open-file motor question restores the motors it replaced. Undoing a motor pick that corrected a stated launch weight restores that motor and weight together.">↩ Undo</button>
               <button className="file-btn" data-history-button="redo" onClick={event => runHistoryButton(event.currentTarget, 'redo')} disabled={!canRedo}
                 title="Redo (Ctrl+Shift+Z or Ctrl+Y)">↪ Redo</button>
             </div>
@@ -6788,6 +6866,7 @@ export function App() {
                         override={overrideFor(activeOverrides.ignitions, m.id!)}
                         overrideLabel={overrideScopeLabel} isStaged={isStaged}
                         withoutSourceStage={!mountsWithIgnitionSource.has(m.id!)}
+                        missingCharge={event => missingIgnitionCharge(flightTree, m.id!, event, installedAssigned)}
                         onEdit={(scope, tuple, numeric) => editIgnition(m.id!, tuple, scope, numeric)}
                         onEditStart={beginFlightEdit}
                         onEditCancel={cancelFlightEdit}

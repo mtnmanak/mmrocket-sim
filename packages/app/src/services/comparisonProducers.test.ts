@@ -1117,7 +1117,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Round 2 shares the measured Mach 2 comparison with the flight report.
     // Dec21:S2-1 r2: the export can say the design changed during readiness.
     // This compares document identity and adds no measurement threshold.
-    'App.tsx': reviewedCensus.app['App.tsx'] - 2 + 1 - 1 + 1,
+    // Dec21:V257-2 and V259-1 report replaced-document exports and changes during Save, then open. Identity checks only.
+    'App.tsx': reviewedCensus.app['App.tsx'] - 2 + 1 - 1 + 1 + 2,
     'components/DragPanel.tsx': reviewedCensus.app['components/DragPanel.tsx'] + 1,
     'components/DesignConfirms.tsx': reviewedCensus.app['components/DesignConfirms.tsx'] + 1,
     // S7d-2 displays the existing altitude comparison on Fly. App.weather
@@ -1156,6 +1157,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W4N S13a-11-6 names both signs of the existing pressure correction.
     // NozzleField.test covers the mismatch copy. The reference pressure is unchanged.
     // Dec21:S10a-b1 displays the case change already checked by nozzleDb.test.
+    // Dec21:S13a-17-1 counts a mixed-loadout disclosure and keeps the existing just-cleared wording.
+    // Both branches describe lookup evidence without changing a flight threshold.
     'components/NozzleField.tsx': reviewedCensus.app['components/NozzleField.tsx'] + 2,
     // Dec21:S3d-b1 compares choice counts to disambiguate labels; OpenMotorDialog.test covers tied figures.
     'components/OpenMotorDialog.tsx': reviewedCensus.app['components/OpenMotorDialog.tsx'] + 3,
@@ -1448,7 +1451,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // covers rejected record counts and the recovery and share-link round trips.
     // Dec21:S3a-b1 consolidates the XML mark for single-figure provenance.
     // PropertyPanel.statedWeight covers reopening and loading the named motor.
-    'services/orkFile.ts': 562,
+    // Dec21:STATED-PICK-1 checks optional launch metadata against existing representation bounds.
+    'services/orkFile.ts': 563,
     // Comment, CDATA and tag bounds are XML syntax. orkFile.laneM3A
     // covers the shared scanner, archive budgets and negative flight delays.
     'services/orkLargeFile.ts': 14,

@@ -50,7 +50,7 @@ import { MAX_FIN_POINTS, MAX_NESTING, TOO_DEEP_NESTING, TOO_MANY_FIN_POINTS, dec
 import { oversizedFlightDataMessage, unpackDesignXml } from './orkLargeFile.js';
 import { applyPresetLinks, ORK_PRESET_KEYS, type PendingPresetLink, type Preset } from './presets.js';
 import { ORK_PRESET_IMPORT_STATE, ORK_PRESET_KEPT_ATTRIBUTE, presetImportState, presetOverrideFields } from './orkPresetState.js';
-import { includedMotorFigures, OVERRIDE_INCLUDES_MOTOR, STATED_STAGE_FIGURES } from './statedLaunchWeight.js';
+import { includedMotorFigures, OVERRIDE_INCLUDES_MOTOR, STATED_STAGE_FIGURES, statedFiguresOf } from './statedLaunchWeight.js';
 import {
   isaPressurePa, isaTemperatureK, PAD_PRESSURE_HPA_RANGE, PAD_TEMP_C_RANGE, padAir, SITE_ALTITUDE_M_RANGE,
 } from './atmosphere.js';
@@ -73,6 +73,7 @@ import { checkLegacyPositions, currentPlacementStamp, legacyPositionCandidates, 
 
 const ORK_FILLET_FALLBACK_ATTRIBUTE = 'mmrsim-fillet-fallback';
 const STATED_GUIDES_ATTRIBUTE = 'mmrsim-stated-guides';
+const STATED_STAGE_ATTRIBUTE = 'mmrsim-stated-stage-figures';
 
 /** The writer gives a configuration without a name an empty <name> to carry its stated guides: nothing is wrong with it. */
 const namelessGuideCarrier = (config: XmlElement): boolean => {
@@ -892,6 +893,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   const motorExitEvidence = new Map<XmlElement, { designation: string; exit?: number }>();
   /** Each plugged motor's note: where it sits in `notes`, and how many mounts carry it. */
   const pluggedNotes = new Map<string, { at: number; evidence: PluggedMotorEvidence }>();
+  const importedMountIds = new Map<string, string>();
   const readMotor = (el: XmlElement, node: ComponentNode) => {
     const mountEl = el.querySelector(':scope > motormount');
     if (!mountEl) return;
@@ -899,6 +901,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     // on a minimum-diameter rocket (kernel BodyTube implements MotorMount,
     // same as the desktop). The flag survives even with no motor loaded.
     node['motorMount'] = true;
+    const fileId = text(el, ':scope > id');
+    if (fileId && node.id) importedMountIds.set(fileId, importedMountIds.has(fileId) ? '' : node.id);
     const appIgnitions = new Map<string, IgnitionTuple>();
     let hasInvalidIgnitions = false;
     const invalidIgnitions = () => { hasInvalidIgnitions = true; };
@@ -1691,6 +1695,29 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     // (readOverrides sets finite values only — `num` falls back on anything
     // else — so numOpt reads these exactly as the typeof test did.)
     readIncludedMotor(stageEl, stage, notes);
+    const kids = convertChildren(stageEl);
+    const readFigures = (el: XmlElement, target: ComponentNode) => {
+      const raw = el.getAttribute(STATED_STAGE_ATTRIBUTE);
+      if (!raw || raw.length > 4096) return;
+      try {
+        const data = JSON.parse(raw) as Record<string, unknown>;
+        const figures = statedFiguresOf({ ...target, [STATED_STAGE_FIGURES]: data });
+        if (!figures || figures.includesMotor || target[OVERRIDE_INCLUDES_MOTOR]
+          || (['launchKg', 'massKg', 'launchCgM', 'cgM', 'mountId', 'loadedMountId'] as const)
+            .some(key => Object.hasOwn(data, key) && figures[key] === undefined)
+          || [figures.launchKg, figures.massKg].some(v => v !== undefined && (v < 0 || v > MAX_STATED_MASS_KG))
+          || [figures.launchCgM, figures.cgM].some(v => v !== undefined && Math.abs(v) > MAX_DIMENSION_M)) return;
+        for (const key of ['mountId', 'loadedMountId'] as const) {
+          if (!figures[key]) continue;
+          const id = importedMountIds.get(figures[key]);
+          if (!id || !kids.some(kid => kid.id === id)) return;
+          figures[key] = id;
+        }
+        const snapshot = captureStageMass({ ...target, [STATED_STAGE_FIGURES]: figures });
+        if (snapshot.statedStageFigures) target[STATED_STAGE_FIGURES] = snapshot.statedStageFigures;
+      } catch { /* Optional metadata cannot prevent the design from opening. */ }
+    };
+    readFigures(stageEl, stage);
     // App extension: a COMPLETE snapshot per stage/configuration, so an
     // empty block clears bare overrides. Desktop keeps the bare active values.
     for (const c of configs) {
@@ -1699,6 +1726,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       const value: ComponentNode = { type: 'stage' };
       readOverrides(block, value, notes);
       readIncludedMotor(block, value, notes);
+      readFigures(block, value);
       const snapshot = captureStageMass(value, notes, units);
       (c.stageMassOverrides ??= {})[stage.id!] = snapshot;
       if (c.id === chosenConfigId) {
@@ -1712,7 +1740,6 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       readSeparation(stageEl, stage, null, notes, units);
       captureSeparations(stageEl, stage);
     }
-    const kids = convertChildren(stageEl);
     if (kids.length > 0) stage.children = kids;
     return stage;
   });
@@ -3419,13 +3446,32 @@ export function exportOrk({
   };
 
   const savedMountIds = new Map<string, string>();
+  const savedMountId = (id: string) => {
+    const saved = savedMountIds.get(id) ?? uuid();
+    savedMountIds.set(id, saved);
+    return saved;
+  };
+  // Dec21:STATED-PICK-1: desktop ignores this attribute on the known stage element.
+  const statedStageAttribute = (stage: ComponentNode, value?: StageMassOverride) => {
+    if (forFingerprint) return '';
+    const figures = (value ?? captureStageMass(stage)).statedStageFigures;
+    if (!figures || figures.includesMotor) return '';
+    const saved = { ...figures };
+    for (const key of ['mountId', 'loadedMountId'] as const) {
+      const id = saved[key];
+      if (!id) continue;
+      if (!stage.children?.some(kid => kid.id === id && (kid['motorMount'] === true || mountConfigs(id).length > 0))) return '';
+      saved[key] = savedMountId(id);
+    }
+    const raw = JSON.stringify(saved);
+    return raw.length > 4096 ? '' : ` ${STATED_STAGE_ATTRIBUTE}="${escapeXmlAttr(raw)}"`;
+  };
   const motorNozzleEntries: string[] = [];
   const header = (depth: number, node: ComponentNode, fallback: string) => {
     emit(depth, `<name>${nameXml(nameOr(node, fallback), DISPLAY_NAME[node.type] ?? fallback)}</name>`);
-    const savedId = uuid();
+    const savedId = !forFingerprint && node.id && (node['motorMount'] === true || mountConfigs(node.id).length > 0)
+      ? savedMountId(node.id) : uuid();
     emit(depth, `<id>${savedId}</id>`);
-    // The tubes that go out with a <motormount>: the flag, or a motor on a tube without it.
-    if (!forFingerprint && node.id && (node['motorMount'] === true || mountConfigs(node.id).length > 0)) savedMountIds.set(node.id, savedId);
     commentXml(depth, node);
     presetLink(depth, node);
     overrides(depth, node, !forFingerprint || node.type !== 'parallelstage');
@@ -3772,7 +3818,7 @@ export function exportOrk({
       const owns = node.type === 'stage' && node.id && c.stageMassOverrides && Object.hasOwn(c.stageMassOverrides, node.id);
       if (!forFingerprint && !owns) continue;
       const value = owns && c.id !== active?.id ? c.stageMassOverrides![node.id!]! : captureStageMass(node);
-      emit(depth, `<stagemassconfiguration configid="${escapeXmlAttr(c.id)}">`);
+      emit(depth, `<stagemassconfiguration configid="${escapeXmlAttr(c.id)}"${statedStageAttribute(node, value)}>`);
       overrides(depth + 1, { type: 'stage', ...value });
       const motorMark = includedMotorElement({ type: 'stage', ...value });
       if (motorMark) emit(depth + 1, motorMark);
@@ -4407,7 +4453,7 @@ export function exportOrk({
   emit(2, '<subcomponents>');
   for (let i = 0; i < stageNodes.length; i++) {
     const st = stageNodes[i]!;
-    emit(3, '<stage>');
+    emit(3, `<stage${statedStageAttribute(st)}>`);
     const stageName = i === 0 ? 'Sustainer' : `Booster ${i}`;
     emit(4, `<name>${nameXml(nameOr(st, stageName), stageDefaultName(i))}</name>`);
     emit(4, `<id>${uuid()}</id>`);

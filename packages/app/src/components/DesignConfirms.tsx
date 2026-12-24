@@ -26,9 +26,9 @@ interface DesignConfirmsProps {
   startNewDesign: () => void;
   onSaveOrk: () => Promise<SaveOutcome | { kind: 'failed' | 'incomplete' }>;
   nozzleSaveTitle?: string;
-  pendingOpen: File | null;
+  pendingOpen: File | 'other-tab' | null;
   setPendingOpen: (value: null) => void;
-  prepareOpenOrk: (file: File) => () => Promise<void>;
+  prepareOpenOrk: (file: File | 'other-tab') => () => Promise<void>;
   shareOffer: ImportedDesign | null;
   setShareOffer: (value: null) => void;
   cancelShareOffer?: () => void;
@@ -162,11 +162,13 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
           <h2>Save “{rocketName}” first?</h2>
           <Note tier="danger">
             <p className="note-para">
-              Opening “{pendingOpen.name}” replaces what is on screen, and
-              “{rocketName}” has changes that are not in any
-              file you have saved. There is one autosave slot and the new design
-              takes it, so those changes would be gone — Ctrl+Z does not reach
-              across a file open.
+              {pendingOpen === 'other-tab'
+                ? 'This tab has changes that are not in any file you have saved. Loading the other tab’s design discards those changes.'
+                : <>Opening “{noteField(pendingOpen.name)}” replaces what is on screen, and
+                  “{rocketName}” has changes that are not in any
+                  file you have saved. There is one autosave slot and the new design
+                  takes it, so those changes would be gone — Ctrl+Z does not reach
+                  across a file open.</>}
             </p>
             {replaceLoss && <p className="replacement-loss note-para">{replaceLoss}</p>}
           </Note>

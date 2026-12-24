@@ -1,6 +1,6 @@
 import type { RocketTree } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
-import { hasIgnitionSourceStage, kernelStageIdByNode, nameOr, nozzleMotorCount, nozzleStages } from '../tree/treeModel.js';
+import { hasIgnitionSourceStage, kernelStageIdByNode, missingIgnitionCharge, nameOr, nozzleMotorCount, nozzleStages } from '../tree/treeModel.js';
 import { knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
 import { getExMotor, motorWithinRepresentabilityLimits } from './exMotors.js';
 
@@ -90,16 +90,17 @@ export function stageMotors(
   tree: RocketTree,
   assigned: readonly (readonly [string, MountMotor])[],
   refusedMountIds: readonly string[] = [],
+  { requireIgnitionCharge = true }: { requireIgnitionCharge?: boolean } = {},
 ): StageMotors[] {
   // The nearest serial or parallel stage owns the per-instance exit budget.
   const stageOfNode = kernelStageIdByNode(tree);
   const byStage = new Map<string, StageMotors['motors']>();
   const unlitByStage = new Map<string, StageMotors['motors']>();
-  for (const [mountId, mm] of assigned) {
-    if (refusedMountIds.includes(mountId)) continue;
+  const installed = assigned.filter(([id, mm]) => !refusedMountIds.includes(id)
+    && (!mm.ignition || knownIgnitionEvent(mm.ignition.event) !== null) && motorWithinRepresentabilityLimits(mm.spec));
+  for (const [mountId, mm] of installed) {
     const stageId = stageOfNode.get(mountId);
     if (stageId === undefined) continue;
-    if (mm.ignition && knownIgnitionEvent(mm.ignition.event) === null || !motorWithinRepresentabilityLimits(mm.spec)) continue;
     // An EX motor carries `exMotorId`, never `motorId` (MotorBrowser pins the
     // library entry that way so an .ork export names the right vendor). Reading
     // only `motorId` made every imported motor INVISIBLE here: the stage read
@@ -107,7 +108,9 @@ export function stageMotors(
     // exit diameter could never reach the field. Since 2026-09-21 an EX motor
     // can publish an exit of its own, so it has to be in this list to do it.
     const motorId = mm.meta.motorId ?? mm.meta.exMotorId;
-    const groups = knownUnlitIgnition(mm.ignition?.event, !hasIgnitionSourceStage(tree, mountId)) ? unlitByStage : byStage;
+    const unlit = knownUnlitIgnition(mm.ignition?.event, !hasIgnitionSourceStage(tree, mountId))
+      || (requireIgnitionCharge && missingIgnitionCharge(tree, mountId, mm.ignition?.event, installed));
+    const groups = unlit ? unlitByStage : byStage;
     const list = groups.get(stageId) ?? [];
     list.push({
       mountId,

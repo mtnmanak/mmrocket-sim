@@ -1730,6 +1730,16 @@ describe('another tab\'s autosave is not overwritten (audit 2026-09-22)', () => 
     } finally { saving.mockRestore(); settled.mockRestore(); await act(async () => finishSave()); }
     expect(host.querySelector('.notice-bar')?.textContent ?? '').not.toContain('Wait for the save to finish before reloading.');
     await act(async () => { button(host, 'Load the other tab').click(); });
+    // Dec21:V259-1: the banner uses the same question as Open.
+    const question = () => host.querySelector<HTMLElement>('[aria-label="Unsaved changes"]');
+    expect(reload).not.toHaveBeenCalled();
+    expect(question()?.textContent).toContain('This tab has changes that are not in any file you have saved.');
+    expect(question()?.textContent).toContain('Loading the other tab’s design discards those changes.');
+    expect(question()?.textContent).not.toContain('autosave slot');
+    await act(async () => { button(question()!, 'Cancel').click(); });
+    expect(reload).not.toHaveBeenCalled();
+    await act(async () => { button(host, 'Load the other tab').click(); });
+    await act(async () => { button(question()!, 'Open without saving').click(); });
     expect(reload).toHaveBeenCalledOnce();
     await act(async () => { window.dispatchEvent(new Event('pagehide')); });
     expect(localStorage.getItem(SESSION_KEY)).toBe(raw);

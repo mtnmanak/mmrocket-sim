@@ -24,7 +24,7 @@ import { designCdOf } from './designCd.js';
 import { designBuildInputOf, deriveLaunchInputs } from './designDerivation.js';
 import { DESCRIBE_BASIS, describeFile, MAX_STAGE_PARTITIONS, motorFreeOrk, stagePartitionReconstructs, motorFreeProjection, type DescribeFileResult } from './describeFile.js';
 import { resolveFlightState } from './flightState.js';
-import { applyStageMass } from './stageMassOverrides.js';
+import { applyStageMass, captureStageMass } from './stageMassOverrides.js';
 import { mountedDelaySelection } from './autoDelaySolver.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { decodeShareFragment, encodeShareFragment, MAX_FRAGMENT_CHARS, MAX_INFLATED_BYTES, SHARE_TOO_LARGE_ERROR_NAME } from './shareLink.js';
@@ -2308,6 +2308,15 @@ describe('describeFile: the motor-independent fragment', () => {
           source.savedConfigs.filter(c => Object.hasOwn(c.nozzles ?? {}, stage.id!)).map(c =>
             `<nozzleconfiguration configid="${c.id}">${String(c.nozzles?.[stage.id!] ?? 'auto')}</nozzleconfiguration>`)));
         for (const line of layers ?? []) xml = xml.replace(line, '');
+        // Dec21:STATED-PICK-1. Check the saved evidence before normalizing the base digest.
+        const figuresAttribute = / mmrsim-stated-stage-figures="[^"]+"/g;
+        expect(xml).toMatch(figuresAttribute);
+        const launchFigures = (stage: ComponentNode) => {
+          const figures = captureStageMass(stage).statedStageFigures;
+          return figures && !figures.includesMotor ? { launchKg: figures.launchKg, launchCgM: figures.launchCgM } : undefined;
+        };
+        expect(importOrk(xml).tree.components.map(launchFigures)).toEqual(source.tree.components.map(launchFigures));
+        xml = xml.replace(figuresAttribute, '');
       }
       let id = 0;
       const normalized = xml.replace(/<id>[^<]+<\/id>/g, () => `<id>${++id}</id>`);

@@ -15,12 +15,13 @@ import { NumField } from './NumField.js';
  * starts again from its own default scope; the controls stay mounted.
  */
 export function MountIgnitionField({ mountId, mountName, ownerKey, own, override, overrideLabel, isStaged, withoutSourceStage,
-  onEdit, onEditStart, onEditEnd, onEditCancel, onReset }: {
+  missingCharge, onEdit, onEditStart, onEditEnd, onEditCancel, onReset }: {
   mountId: string; mountName: string; ownerKey: string;
   own: IgnitionTuple; override: IgnitionTuple | undefined;
   /** The override scope's wording; null when no configuration or working set is active. */
   overrideLabel: string | null; isStaged: boolean;
   withoutSourceStage: boolean;
+  missingCharge?: (event: IgnitionTuple['event']) => import('../tree/treeModel.js').MissingCharge | undefined;
   onEdit: (scope: FlightEditScope, tuple: IgnitionTuple, numeric: boolean) => void;
   onEditStart: () => void;
   onEditEnd: (scope: FlightEditScope, tuple: IgnitionTuple) => void;
@@ -47,7 +48,7 @@ export function MountIgnitionField({ mountId, mountName, ownerKey, own, override
   // one that flies the same is said quietly (review of b9-int, finding 12).
   const differs = !!override && ignitionOverrideFliesDifferently(own, override, withoutSourceStage);
   const describe = (tuple: IgnitionTuple) => {
-    const reason = unlitIgnitionReason(tuple.event, withoutSourceStage);
+    const reason = unlitIgnitionReason(tuple.event, withoutSourceStage) ?? missingCharge?.(tuple.event);
     return reason ? `Does ${unlitIgnitionText(reason)}` : describeFlownIgnition(tuple);
   };
   // "Never" is a setting; an event that no stage supplies needs the reason.

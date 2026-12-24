@@ -798,6 +798,28 @@ it('M3 saves real cumulative weights and CGs through the staged CDX1 Save action
   }
 }, 30_000);
 
+it.each(['plugged', 'empty', 'early separation'] as const)(
+  'Dec21:S13a-17-1 writes the CDX1 sustainer exit (booster case: %s)', async condition => {
+    const tree = defaultTree();
+    tree.components = asStageNodes(tree);
+    const mount = motorMounts(tree)[0]!.id!;
+    const motor = await bundledNozzleMotor();
+    const sustainer = { ...motor, ignition: { event: 'ejectioncharge', delay: 0 } } satisfies MountMotor;
+    const booster = { ...motor, spec: { ...motor.spec, ejectionDelay: condition === 'plugged' ? Infinity : 3 } };
+    tree.components.push({ type: 'stage', id: 'booster', separationEvent: condition === 'early separation' ? 'launch' : 'ejection',
+      children: [{ type: 'bodytube', id: 'booster-tube', length: 0.4, outerRadius: 0.02, motorMount: true }] });
+    const mountMotors = condition === 'empty' ? { [mount]: sustainer } : { [mount]: sustainer, 'booster-tube': booster };
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors, launch: DEFAULT_CONDITIONS,
+      appVersion: APP_VERSION, savedAt: Date.now(), configLayers: 1 }));
+    const expectedIn = nozzleDb.publishedExitSync(motor.meta.motorId!)! * 39.37;
+    const host = await mountApp();
+    await saveAs(host, 'Save .CDX1');
+    await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'the staged CDX1 save');
+    const xml = await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text();
+    const exitIn = Number(xml.match(/<SustainerNozzle>([^<]+)<\/SustainerNozzle>/)?.[1]);
+    expect(exitIn).toBeCloseTo(expectedIn, 4);
+  }, 30_000);
+
 it.each(['off', 'on', 'gap'] as const)('uses the active booster marks when saving CDX1 (%s)', async layout => {
   const tree = defaultTree();
   tree.components = asStageNodes(tree);
@@ -3220,8 +3242,12 @@ describe('lane H regressions', () => {
         await waitFor(() => !!host.querySelector('.earlier-save-note')?.textContent || prompt.mock.calls.length > 0, 'share completion');
         expect(host.querySelector('[aria-label="Notices"]')!.textContent).toBe(notes);
         if (stage === 'clipboard' && outcome === 'failure') {
-          expect(host.querySelector('.earlier-save-note')?.textContent).toContain('The earlier share could not keep a motor.');
-          expect(host.querySelector('.earlier-save-note')?.textContent).toContain('Caution:');
+          expect(prompt).not.toHaveBeenCalled();
+          expect(host.querySelector('.earlier-save-note')?.textContent).toContain('The design changed while preparing the export.');
+        }
+        if (stage === 'encode' && outcome === 'success') {
+          expect(writeText).not.toHaveBeenCalled();
+          expect(host.querySelector('.earlier-save-note')?.textContent).toContain('The design changed while preparing the export.');
         }
       } finally {
         release();
@@ -3502,9 +3528,7 @@ describe('lane H regressions', () => {
     expect(receipt.textContent).toBe('');
   }, 30000);
 
-  // The STL variant is left out: under a full-suite load its chunk never started within 30 s in three runs
-  // (it passes alone). obj and glb run the same delayed-save path in download(), which is what this pins.
-  it.each(['obj', 'glb'] as const)('a delayed %s chunk keeps the opened design import notices', async ext => {
+  it.each(['obj', 'glb', 'stl'] as const)('Dec21:V257-2 cancels a delayed %s export after opening another design', async ext => {
     const module = ext === 'obj' ? './services/objExport.js' : ext === 'glb' ? './services/gltfExport.js' : './services/stlExport.js';
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -3517,6 +3541,8 @@ describe('lane H regressions', () => {
         : ext === 'glb' ? { rocketToGlb: async (tree: RocketTree, name: string) => convert(tree, name) } : { piecesToStl: convert };
     });
     try {
+      // Prime the STL converter's mocked chunk so Vite can start it before save.
+      if (ext === 'stl') void import('./services/stlExport.js');
       const host = await mountApp();
       await waitFor(starterStored, 'starter motor');
       await saveAs(host, `Export .${ext}`);
@@ -3530,10 +3556,11 @@ describe('lane H regressions', () => {
       const before = host.querySelector('[aria-label="Notices"]')!.textContent;
       expect(before).toContain(`Loaded “${RKT_NAME}”.`);
       await act(async () => { release(); });
-      await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'old geometry export');
-      expect(convert.mock.calls[0]![1]).toBe('My Rocket');
+      await waitFor(() => !!host.querySelector('.earlier-save-note')?.textContent, 'cancelled geometry export');
+      expect(convert).toHaveBeenCalledOnce();
+      expect(saveFile).not.toHaveBeenCalled();
       expect(host.querySelector('[aria-label="Notices"]')!.textContent).toBe(before);
-      expect(host.querySelector('.earlier-save-note')?.textContent).toContain(`.${ext}`);
+      expect(host.querySelector('.earlier-save-note')?.textContent).toContain('The design changed while preparing the export.');
       expect(host.querySelector('.design-file-name')?.textContent).toContain('Replacement.rkt');
     } finally { release(); vi.doUnmock(module); }
   }, 60000);
@@ -6820,15 +6847,45 @@ describe('Dec21 App shell regressions', () => {
     return { curve, finish };
   }
 
-  async function shippedMotor() {
+  async function shippedMotor(excludeDesignation?: string) {
     for (const row of MOTOR_DB) {
       const delay = row.delays?.split(',').find(value => /^\d+$/.test(value));
-      if (!delay || !fitsMount(18, row) || row.length > 70 || !await bundleHasCurve(row.motorId)) continue;
+      if (!delay || row.designation === excludeDesignation || !fitsMount(18, row) || row.length > 70 || !await bundleHasCurve(row.motorId)) continue;
       const motor = await loadCatalogueMotor(row.manufacturerAbbrev, row.designation, Number(delay));
       if (motor) return { row, motor };
     }
     throw new Error('No bundled motor fits the starter mount');
   }
+
+  it.each([false, true])('Dec21:V259-3 puts the motor pick and stated weight correction in one history step (later pick: %s)', async laterPick => {
+    const picker = vi.spyOn(motorPicker, 'MotorPicker');
+    const tree = defaultTree();
+    const mountId = motorMounts(tree)[0]!.id!;
+    const { motor } = await shippedMotor();
+    const designation = motor.spec.designation;
+    Object.assign(tree.components[0]!, { overrideMass: 5, overrideSubcomponentsMass: true, overrideIncludesMotor: designation });
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {}, launch: DEFAULT_CONDITIONS,
+      appVersion: APP_VERSION, savedAt: Date.now() }));
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    await act(async () => { picker.mock.lastCall![0].onSelect(motor.label, motor.spec, motor.meta); });
+    const snapshot = () => { window.dispatchEvent(new Event('pagehide')); return storedSession()!; };
+    const picked = snapshot();
+    expect(picked.mountMotors?.[mountId]?.spec.designation).toBe(designation);
+    expect(picked.tree.components[0]!.overrideIncludesMotor).toBeUndefined();
+    expect(picked.tree.components[0]!.overrideMass).toBeLessThan(5);
+    if (laterPick) {
+      const { motor: later } = await shippedMotor(designation);
+      await act(async () => { picker.mock.lastCall![0].onSelect(later.label, later.spec, later.meta); });
+      expect(snapshot().mountMotors?.[mountId]?.spec.designation).toBe(later.spec.designation);
+    }
+    await act(async () => { button(host, 'Undo').click(); });
+    expect(snapshot().mountMotors?.[mountId]).toBeUndefined();
+    expect(snapshot().tree.components[0]!.overrideMass).toBe(5);
+    await act(async () => { button(host, 'Redo').click(); });
+    expect(snapshot().mountMotors?.[mountId]?.spec.designation).toBe(designation);
+    expect(snapshot().tree.components[0]!.overrideMass).toBe(picked.tree.components[0]!.overrideMass);
+  });
 
   it.each(['undo', 'redo'])('round r2 restores companion-only recovery edits and clears %s correctly', async history => {
     const tree = defaultTree();

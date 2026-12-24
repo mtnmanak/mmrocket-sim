@@ -44,9 +44,8 @@ import { useCatalogue } from './useCatalogue.js';
  *     offer a one-click return to automatic. That is the file-import case, where
  *     the database earns its keep: a tester's file gave the N1000W a 2.737 in
  *     exit where AeroTech's drawing says 1.750 — 2.4x the area.
- *  4. No published figure -> say nothing, unless the value was JUST cleared
- *     because the motor changed, which the user has to be told about because it
- *     is a number that disappeared from under them.
+ *  4. If a blank field has a mix of usable and missing exits, name the
+ *     missing motor. If a typed value was cleared, say what it belonged to.
  *
  * Provenance is DERIVED, never stored: the entry is looked up fresh and
  * compared with the field. So it survives a `.ork` round-trip without a new
@@ -96,8 +95,9 @@ export function NozzleField({
   const useAutomatic = exitDiameterM === null;
   const motors = !useAutomatic && hasUnlitMotors ? [...firingMotors, ...unlitMotors] : firingMotors;
   const catalogue = useCatalogue();
-  /** `entries: null` — the look-up FAILED for this loadout (below). */
-  const [lookup, setLookup] = useState<{ key: string; catalogue: typeof catalogue; entries: (NozzleFieldEntry | null)[] | null } | null>(null);
+  /** Null entries are settled misses. Undefined entries are failed lookups. */
+  const [lookup, setLookup] = useState<{ key: string; catalogue: typeof catalogue;
+    entries: (NozzleFieldEntry | null | undefined)[]; unavailable: boolean } | null>(null);
 
   // A library write need not render the parent (audit 2026-10-11, S3c-2).
   useSyncExternalStore(subscribeExMotors, exMotorRevision);
@@ -119,17 +119,12 @@ export function NozzleField({
         };
         return m.motorId ? nozzleFor(m.motorId) : null;
       }));
-      // An unresolved motor or an EX motor with no local exit already rules out
-      // the automatic sum, whether the remaining catalogue lookups work or fail.
-      const knownMissing = motors.some((m, i) => {
-        const result = results[i]!;
-        return result.status === 'fulfilled' && result.value === null && (!m.motorId || m.motorId.startsWith('ex:'));
-      });
+      // A settled miss already rules out the sum, even if another lookup fails.
+      const knownMissing = results.some(result => result.status === 'fulfilled' && result.value === null);
       const failure = results.find(result => result.status === 'rejected');
       if (failure) console.error('The nozzle data could not be loaded:', failure.reason);
-      const entries = failure && !knownMissing ? null
-        : results.map(result => result.status === 'fulfilled' ? result.value : null);
-      if (live) setLookup({ key, catalogue, entries });
+      const entries = results.map(result => result.status === 'fulfilled' ? result.value : undefined);
+      if (live) setLookup({ key, catalogue, entries, unavailable: !!failure && !knownMissing });
     })();
     return () => { live = false; };
     // `motors` is a fresh array each render; `key` is its stable content.
@@ -138,9 +133,11 @@ export function NozzleField({
 
   const settled = lookup?.key === key && lookup.catalogue === catalogue ? lookup : null;
   const entries = settled?.entries ?? null;
-  const unavailable = settled !== null && settled.entries === null;
+  const unavailable = settled?.unavailable ?? false;
   const mismatchedCasing = entries !== null && motors.some((m, i) => entries[i] === null
     && !!m.motorId && publishedNozzleCasingMismatch(m.motorId, catalogue));
+  const missingExits = useAutomatic && entries?.some(entry => entry != null) && !mismatchedCasing ? [...new Set(motors.flatMap((motor, i) =>
+    entries[i] === null ? [noteField(motor.label ?? (motors.length === 1 ? motorLabel ?? 'this motor' : `Motor ${i + 1}`))] : []))] : [];
 
   // The stage's equivalent nozzle: null when it has no motors, or when any
   // motor in it has no published figure (a partial sum is short by whatever it
@@ -152,7 +149,7 @@ export function NozzleField({
     firingMotors.map((m, i) => ({ count: m.count, exitDiameterM: entries[i]?.exitDiameterM ?? null })),
   );
   // Single-source attribution; mixed loadouts list every contributing source.
-  const entry = entries?.find((e): e is NozzleFieldEntry => e !== null) ?? null;
+  const entry = entries?.find((e): e is NozzleFieldEntry => e != null) ?? null;
   const clustered = motors.length > 1 || motors.some((m) => m.count > 1);
   const mixed = new Set(motors.map(m => JSON.stringify([m.motorId, m.statedNozzleExitM]))).size > 1;
 
@@ -259,7 +256,7 @@ export function NozzleField({
           </button>
         </p>
       )}
-      <Note tier={exitDiameterM === null && published === null && (clearedFor != null || unavailable) ? 'caution' : 'information'}>
+      <Note tier={exitDiameterM === null && published === null && (clearedFor != null || unavailable || missingExits.length) ? 'caution' : 'information'}>
       {clearedFor && exitDiameterM === null && published === null && (
         <p className="field-caution" style={{ margin: '3px 0 0' }} data-nozzle="cleared">
           <strong>Cleared — the {ui(clearedFor.previousM)} here was for {clearedFor.previousLabel}.</strong>
@@ -267,19 +264,23 @@ export function NozzleField({
           {motors.length === 0
             ? (hasUnlitMotors ? 'No motor is set to fire in this stage, so the nozzle has no effect.'
               : 'No motor is loaded in this stage, so there is no nozzle.')
-            // "No usable exit diameter" would be false when the figure could
-            // not be LOOKED UP — the note below says that, and what blank does.
-            : unavailable ? null
-            : `${motors.length > 1 ? 'A usable exit diameter is missing for at least one loaded motor' : `No usable exit diameter for ${motorLabel ?? 'this motor'}`}. Type one if you have measured it — blank means the pressure-thrust term and the power-on base-drag reduction are both off for this stage.`}
+            : entries?.every(value => value === null)
+              ? `${motors.length > 1 ? 'A usable exit diameter is missing for at least one loaded motor' : `No usable exit diameter for ${noteField(motorLabel ?? 'this motor')}`}. Type one if you have measured it — blank means the pressure-thrust term and the power-on base-drag reduction are both off for this stage.`
+              : null}
         </p>
       )}
+      {missingExits.length > 0 && <p className="field-caution" data-nozzle="missing-exit">
+        No usable exit diameter for {missingExits[0]}{missingExits.length > 1 && ` and ${missingExits.length - 1} more`}.
+        {' '}With the field blank, the stage gets no pressure-thrust term or power-on base-drag reduction.
+        {' '}Enter the total exit for the stage if you have measured it.
+      </p>}
       {/* Not on a stage switched OFF: nothing is filled or checked there anyway.
           The reload is the cure, as for the lazy dialogs (LazyDialog.tsx): it
           fetches the current build's chunk, or the service worker's copy. */}
       {unavailable && exitDiameterM !== 0 && (
         <p className="field-caution" style={{ margin: '3px 0 0' }} data-nozzle="unavailable">
-          <strong>The nozzle data could not be loaded</strong>, so the flight cannot use
-          the automatic exit. This field also cannot check a typed value against it.
+          <strong>The nozzle data could not be loaded</strong>, so the app cannot look up a published exit for this motor.
+          This field also cannot check a typed value against it.
           {exitDiameterM === null && ' Blank means the pressure-thrust term and the power-on base-drag reduction are both off for this stage.'}
           {' '}The connection may have dropped, or the app may have been updated since this page loaded.
           {' '}Save this tab&rsquo;s design as an .ork file before reloading: another tab may have replaced the shared autosave, and reloading can lose this tab&rsquo;s design.

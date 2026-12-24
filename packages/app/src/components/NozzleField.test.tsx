@@ -92,7 +92,7 @@ const flush = async () => {
 const render = async (over: {
   exitDiameterM?: number | null;
   parallel?: boolean;
-  motors?: { motorId: string; count: number; statedNozzleExitM?: number }[];
+  motors?: { motorId: string; count: number; label?: string; statedNozzleExitM?: number }[];
   unlitMotors?: { motorId: string; count: number }[];
   motorIds?: string[];
   motorLabel?: string | null;
@@ -484,11 +484,11 @@ describe('NozzleField with shipped catalogue data', () => {
       expect(committed).toEqual([]);
     });
 
-    it('J4 r4 does not blame the first mount for an incomplete multi-mount exit', async () => {
-      await renderCatalogue({ motors: [{ motorId: aeroTech.motorId, count: 1 }, { motorId: 'no-such-motor', count: 1 }],
-        clearedFor: { previousLabel: `${aeroTech.designation} + prior motor`, previousM: 0.02 } });
+    it('Dec21:S13a-17-1 names the missing exit on a blank multi-mount field', async () => {
+      await renderCatalogue({ motors: [{ motorId: aeroTech.motorId, count: 1 },
+        { motorId: 'no-such-motor', count: 1, label: 'Test\u202e missing' }] });
       expect(text()).not.toContain(`No usable exit diameter for ${aeroTech.designation}.`);
-      expect(text()).toContain('A usable exit diameter is missing for at least one loaded motor');
+      expect(text()).toContain('No usable exit diameter for Test[U+202E] missing');
       expect(text()).toContain('pressure-thrust term');
     });
     // Eric, 2026-09-13: "unloading the motor keeps the old exit diameter value —

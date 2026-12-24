@@ -72,7 +72,7 @@ describe('stageMotors', () => {
     // indistinguishable from one that never changed — and "the motor was
     // removed" is the first of the two reports this module answers.
     const tree = design([{ id: 'sus', mounts: [['m1']] }, { id: 'boost', mounts: [['m2']] }]);
-    const out = stageMotors(tree, [['m1', mm('aero-1')]]);
+    const out = stageMotors(tree, [['m1', { ...mm('aero-1'), ignition: { event: 'launch', delay: 0 } }]]);
     expect(out.map((s) => s.stageId)).toEqual(['sus', 'boost']);
     expect(out[0]!.motors.map((m) => m.motorId)).toEqual(['aero-1']);
     expect(out[1]!.motors).toEqual([]);
