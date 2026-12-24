@@ -16,6 +16,19 @@ import { innerTubeSections } from './tubeLayout.js';
 export const RING_FIT_TOLERANCE = 0.00025;
 
 /**
+ * Outside radius (m) shared by ring fit checks and fabrication outputs.
+ * A stated radius takes precedence over the enclosing bore. When neither
+ * is available, the outputs label the 12 mm fallback as assumed.
+ */
+export function ringOuterRadius(node: ComponentNode, ctx: SolidContext): { r: number; assumed: boolean } {
+  const own = numOpt(node, 'outerRadius');
+  if (own !== undefined) return { r: Math.max(0, own), assumed: false };
+  const bore = ctx.parentInnerRadius;
+  if (bore !== undefined && Number.isFinite(bore)) return { r: Math.max(0, bore), assumed: false };
+  return { r: 0.012, assumed: true };
+}
+
+/**
  * Parent-derived diameters for the printable (STL) and cuttable (DXF) exports
  * of ONE component: rings, bulkheads, couplers and engine blocks size to the
  * bore they sit in, a centering ring's own bore comes from the inner tubes it
@@ -48,7 +61,7 @@ export const RING_FIT_TOLERANCE = 0.00025;
  * File mode preserves the kernel's radius-minus-wall sizing in filled tapered
  * hosts; the default fabrication mode refuses stock inside those solid hosts.
  */
-export function solidContextFor(tree: RocketTree, node: ComponentNode, purpose: 'fabrication' | 'file' = 'fabrication'): SolidContext {
+export function solidContextFor(tree: RocketTree, node: ComponentNode, purpose: 'fabrication' | 'file' | 'catalogue' = 'fabrication'): SolidContext {
   const ctx: SolidContext = {};
   tree = resolveTransitionRadii(tree);
   if (node.type === 'transition' && node.id) {
@@ -74,12 +87,14 @@ export function solidContextFor(tree: RocketTree, node: ComponentNode, purpose: 
       ? num(parent, 'outerRadius', kernelDefault('bodytube', 'outerRadius')!)
       : num(parent, 'thickness', kernelDefault('bodytube', 'thickness')!);
   }
-  const bore = boreAt(chain, 0, node, purpose === 'fabrication');
+  const bore = boreAt(chain, 0, node, purpose !== 'file');
   if (bore !== undefined) ctx.parentInnerRadius = bore;
   const pOuter = numOpt(parent, 'outerRadius');
   if (pOuter !== undefined) ctx.bodyRadius = pOuter;
-  const { widest: mountOuter, unresolved, couplerTooWide } = overlappingTubes(parent, node);
+  const statedBore = purpose === 'fabrication' && node.type === 'centeringring' ? numOpt(node, 'innerRadius') : undefined;
+  const { widest: mountOuter, unresolved, couplerTooWide } = overlappingTubes(parent, node, statedBore !== undefined);
   if (mountOuter !== undefined) ctx.mountOuterRadius = mountOuter;
+  if (statedBore !== undefined) Object.assign(ctx, statedRingFit(chain, node, statedBore, ringOuterRadius(node, ctx).r));
   if (unresolved) ctx.mountLayoutUnresolved = true;
   if (couplerTooWide) ctx.mountCouplerTooWide = true;
   if (TABBED_FINS.has(node.type)) {
@@ -143,7 +158,9 @@ export function massObjectParentRadius(tree: RocketTree, id: string): number {
  * with the bore of the 29 mm motor mount listed before it — and `.ork` writes
  * `auto` for every automatic ring, so that was the common case.
  */
-function overlappingTubes(parent: ComponentNode, node: ComponentNode): { widest?: number; unresolved: boolean; couplerTooWide?: boolean } {
+function overlappingTubes(parent: ComponentNode, node: ComponentNode, fabricatesStatedBore: boolean): {
+  widest?: number; unresolved: boolean; couplerTooWide?: boolean;
+} {
   const pLen = axialLength(parent);
   const span = (n: ComponentNode): [number, number] => {
     const len = axialLength(n);
@@ -157,22 +174,27 @@ function overlappingTubes(parent: ComponentNode, node: ComponentNode): { widest?
   for (const tube of parent.children ?? []) {
     if (tube === node) continue;
     if (tube.type === 'tubecoupler') {
-      couplerSections.push(...innerTubeSections(tube, pLen).filter(s => s.end >= fore && s.start <= aft));
+      if (!fabricatesStatedBore) couplerSections.push(...innerTubeSections(tube, pLen).filter(s => s.end >= fore && s.start <= aft));
       continue;
     }
     if (tube.type !== 'innertube') continue;
     const [tubeFore, tubeAft] = span(tube);
     const overlaps = aft >= tubeFore && fore <= tubeAft;
+    const r = kernelNum(tube, 'outerRadius');
+    if (fabricatesStatedBore) {
+      if (overlaps) widest = Math.max(widest ?? r, r);
+      continue;
+    }
     const sections = innerTubeSections(tube, pLen).filter(s => s.end >= fore && s.start <= aft);
     if (!sections.length) continue;
     // Descendants can obstruct fabrication, but cannot create a kernel bore.
     if (!overlaps) { unresolved = true; continue; }
     const cluster = typeof tube['cluster'] === 'string' ? tube['cluster'] : undefined;
     if (overlaps && (clusterCount(cluster) > 1 || Math.abs(numOpt(tube, 'radialPosition') ?? 0) > 1e-9)) unresolved = true;
-    const r = kernelNum(tube, 'outerRadius');
     if (sections.some(s => Math.hypot(s.y, s.z) + s.r > r + 1e-9)) unresolved = true;
     widest = Math.max(widest ?? r, r);
   }
+  if (fabricatesStatedBore) return { widest, unresolved: false };
   // A coupler cannot set the kernel bore, but its contents can cross one.
   const stated = numOpt(node, 'innerRadius');
   const bore = widest ?? (stated !== undefined && stated > 0 ? stated : undefined);
@@ -185,6 +207,38 @@ function overlappingTubes(parent: ComponentNode, node: ComponentNode): { widest?
   // centred tube wider than the direct mount tube or the stated hole.
   const couplerTooWide = !unresolved && !offAxis && obstructing.length > 0;
   return { widest, unresolved: unresolved || offAxis || obstructing.length > 0, couplerTooWide };
+}
+
+/** Dec21:S4b-b2 / Dec21:W3-r24: compare a stated bore to the crossing tubes at their actual positions. */
+function statedRingFit(chain: ComponentNode[], node: ComponentNode, inside: number, outside: number): SolidContext {
+  const length = axialLength(node);
+  let host = chain[0]!;
+  const siblings = host.children ?? [];
+  let fore = startFromPosition(positionOf(node), length, axialLength(host));
+  // A ring inside a coupler can still be crossed by a tube attached to the airframe.
+  for (const parent of chain.slice(1)) {
+    if (host.type !== 'tubecoupler' || parent.type === 'stage') break;
+    fore += startFromPosition(positionOf(host), axialLength(host), axialLength(parent));
+    host = parent;
+  }
+  const hostLength = axialLength(host);
+  let required = 0;
+  for (const child of host.children ?? []) {
+    if (child.type !== 'innertube' && child.type !== 'tubecoupler') continue;
+    for (const { tube, start, end, y, z, r, clustered } of innerTubeSections(child, hostLength)) {
+      if (end <= fore + 1e-9 || start >= fore + length - 1e-9) continue;
+      const distance = Math.hypot(y, z);
+      const tubeBore = r - Math.max(0, kernelNum(tube, 'thickness'));
+      if (distance - r >= outside - 1e-9 || distance + outside <= tubeBore + 1e-9) continue;
+      const edge = distance + r;
+      if (edge <= inside + 1e-9) continue;
+      if (clustered || distance > 1e-9) return { mountLayoutUnresolved: true };
+      const direct = child === tube || siblings.includes(tube);
+      const tolerance = direct && inside > 0 ? RING_FIT_TOLERANCE : 0;
+      if (edge > inside + tolerance + 1e-9) required = Math.max(required, edge);
+    }
+  }
+  return required > 0 ? { mountRequiredRadius: required } : {};
 }
 
 /** The node's ancestors, nearest first (stage last), or null if it is not in the tree. */

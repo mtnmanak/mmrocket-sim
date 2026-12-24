@@ -98,10 +98,10 @@ describe('solidToStl', () => {
     expect(first12).toBe('MMRocket Sim');
   });
 
-  it('truncates a long name to the 80-byte header without corrupting the body', () => {
-    const bytes = solidToStl(cube, 'x'.repeat(200));
+  it('Dec21:S7c-11 truncates a long name while keeping the header units and facets', () => {
+    const bytes = solidToStl(cube, 'µ'.repeat(200));
     const { header, count } = parseStl(bytes);
-    expect(header.length).toBeLessThanOrEqual(80);
+    expect(header).toBe(`MMRocket Sim ${'?'.repeat(55)} (units: mm)`);
     expect(count).toBe(12);
   });
 

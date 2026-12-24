@@ -851,10 +851,14 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     const limited = limitPatch(node, patch, notes, prefs.units);
     const picked = { ...node, ...limited };
     const wroteDiameter = limited['outerRadius'] !== undefined || limited['innerRadius'] !== undefined;
-    const fit = node.id && wroteDiameter ? ringFitFor(updateNode(tree, node.id, limited), picked, {
-      outside: limited['outerRadius'] !== undefined, inside: limited['innerRadius'] !== undefined,
-    }, prefs.units) : null;
-    if (fit) notes.push(...fit.notes);
+    if (node.id && wroteDiameter) {
+      const pickedTree = updateNode(tree, node.id, limited);
+      const fit = ringFitFor(pickedTree, picked, {
+        outside: limited['outerRadius'] !== undefined,
+        inside: limited['innerRadius'] !== undefined && !couplerRingFitNote(pickedTree, picked, prefs.units),
+      }, prefs.units);
+      notes.push(...fit.notes);
+    }
     onCommitPatch(limited);
     showPresetNote(picked, notes.join(' '));
   };

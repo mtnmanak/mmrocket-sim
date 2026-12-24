@@ -34,6 +34,8 @@ import {
   sectionProfile, type FinSectionLaw, type FinSectionSpec,
 } from './finSection.js';
 import { chordOutline, chordRatioStations, finSectionFlatReason, seatedChordPoints, sectionMacGeometry } from './finChords.js';
+import { ringOuterRadius } from './solidContext.js';
+export { ringOuterRadius };
 
 export interface SolidMesh {
   /** xyz triples, meters */
@@ -59,6 +61,8 @@ export interface SolidContext {
    * states none of its own (centeringRingBore); unset when no tube overlaps
    */
   mountOuterRadius?: number;
+  /** Required radius (m) for a crossing centred tube that exceeds the stated bore and fit tolerance. */
+  mountRequiredRadius?: number;
   /**
    * C-A7: true when a cluster or off-centre tube needs holes that one centred
    * bore cannot represent, or a coupler-held tube exceeds that opening.
@@ -397,8 +401,9 @@ function bodyLoop(
   }
 
   if (!solid) {
-    const aftClamp = as ? (as.solid ? as.rs : as.rsi) : Infinity;
-    const foreClamp = fs ? (fs.solid ? fs.rs : fs.rsi) : Infinity;
+    // Dec21:S4b-g2: a solid shoulder needs wall thickness at the joint too.
+    const aftClamp = as ? (as.solid ? Math.max(as.rs - w, 0) : as.rsi) : Infinity;
+    const foreClamp = fs ? (fs.solid ? Math.max(fs.rs - w, 0) : fs.rsi) : Infinity;
     for (let i = last; i >= 0; i--) {
       let r = innerR[i]!;
       if (i === last) r = Math.min(r, aftClamp);
@@ -1304,29 +1309,6 @@ export interface PrintableLoop {
   boreAssumed?: boolean;
 }
 
-/**
- * The outer radius (m) a ring-type part — coupler, engine block, centering
- * ring, bulkhead — is printed or cut at, and whether it had to be ASSUMED.
- * Shared by componentLoop and the DXF writer, so the printed and the machined
- * version of one part cannot come out different sizes.
- *
- * In the kernel's order (audit 2026-09-22): the part's OWN outer radius when
- * it states one — a catalogue part, and every RockSim ring, carries its OD, and
- * the kernel bridge flies that radius — then the bore it sits in
- * (tree/solidContext.ts resolves it the way the kernel resolves an automatic
- * radius). Only when neither exists does it fall back to FALLBACK_RADIUS, and
- * then it SAYS so. It used to take the bore alone and fall back silently: a
- * bulkhead in a coupler from the Add menu exported as a 24.0 mm disc labelled
- * plainly "Bulkhead" whatever the airframe diameter.
- */
-export function ringOuterRadius(node: ComponentNode, ctx: SolidContext): { r: number; assumed: boolean } {
-  const own = numOpt(node, 'outerRadius');
-  if (own !== undefined) return { r: Math.max(0, own), assumed: false };
-  const bore = ctx.parentInnerRadius;
-  if (bore !== undefined && Number.isFinite(bore)) return { r: Math.max(0, bore), assumed: false };
-  return { r: FALLBACK_RADIUS, assumed: true };
-}
-
 /** A stated bore is never replaced with an automatic one when it cannot fit. */
 export function unusableStatedRingBore(node: ComponentNode, ctx: SolidContext): boolean {
   if (node.type !== 'centeringring') return false;
@@ -1352,7 +1334,7 @@ export const UNUSABLE_RING_BORE_NOTE = 'The stated inside diameter leaves no rin
  * mount alone until the 2026-09-22 audit's review, so an imported ring of OD 40
  * / ID 29 mm in a tube with no inner tube printed and cut with a made-up 20 mm
  * bore labelled "no motor mount found". A stated zero is a solid disc.
- * Unresolved mount layouts refuse fabrication even with a stated bore.
+ * A mount layout can refuse fabrication when one centred bore cannot fit.
  */
 export function centeringRingBore(node: ComponentNode, ctx: SolidContext, R: number): number | null | undefined {
   const own = numOpt(node, 'innerRadius');
@@ -1391,9 +1373,15 @@ function shoulderedBodyProfile(node: ComponentNode, ctx: SolidContext, extraX?: 
   };
 }
 
+/** Dec21:S4b-1: a shoulder cannot supply material to a zero-wall body. */
+function hasZeroWallHollowBody(node: ComponentNode): boolean {
+  return (node.type === 'nosecone' || node.type === 'transition')
+    && node['filled'] !== true && kernelNum(node, 'thickness') <= EPS;
+}
+
 /**
  * Profile loop for one revolved printable component, or null if this type is
- * not a revolve (fins) or not printable at all.
+ * not a revolve (fins) or not printable at all. An empty loop has no material.
  *
  * `extraX` (meters, loop x) is forwarded to outerProfile() so a caller that
  * intends to cut at those abscissas gets exact samples there instead of
@@ -1417,7 +1405,7 @@ export function componentLoop(
       // A tail cone prints base forward with its shoulder at the front.
       const tailCone = isTailCone(node);
       const shoulder = shoulderOf(node, '', wall);
-      const loop = bodyLoop(outer, wall, node['filled'] === true,
+      const loop = hasZeroWallHollowBody(node) ? [] : bodyLoop(outer, wall, node['filled'] === true,
         tailCone ? shoulder : null, tailCone ? null : shoulder);
       return { loop, label: tailCone ? 'Tail cone' : 'Nose cone', bodySpan: [0, L], wall,
         zeroWallShouldersOmitted: zeroWallShoulder(shoulder) };
@@ -1427,7 +1415,7 @@ export function componentLoop(
       const wall = kernelNum(node, 'thickness');
       const foreShoulder = shoulderOf(node, 'fore', wall);
       const aftShoulder = shoulderOf(node, 'aft', wall);
-      const loop = bodyLoop(
+      const loop = hasZeroWallHollowBody(node) ? [] : bodyLoop(
         outer, wall, node['filled'] === true,
         foreShoulder, aftShoulder,
       );

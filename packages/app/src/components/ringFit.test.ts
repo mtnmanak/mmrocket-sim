@@ -24,7 +24,7 @@ it.each([0.01, 0.009, 0.0100000005])('HF7 r2 stays silent when the stated bore i
   expect(couplerRingFitNote(tree, ring)).toBeUndefined();
 });
 
-it('HF7 formats the coupler clearance shortfall in the selected length unit and ignores other layouts', () => {
+it('Dec21:S4b-b2 formats the shortfall for a direct or coupler-held tube in the selected length unit', () => {
   const ring: ComponentNode = { type: 'centeringring', id: 'ring', innerRadius: 0.01, length: 0.003,
     position: { method: 'top', offset: 0.1 } };
   const tube: ComponentNode = { type: 'innertube', length: 0.3, outerRadius: 0.0101 };
@@ -40,8 +40,12 @@ it('HF7 formats the coupler clearance shortfall in the selected length unit and 
   expect(couplerRingFitNote(tree, ring)).toBeUndefined(); // automatic hole
   ring['innerRadius'] = 0.01;
   tree.components[0]!.children = [ring, tube];
-  expect(couplerRingFitNote(tree, ring)).toBeUndefined();
+  expect(couplerRingFitNote(tree, ring, IMPERIAL_UNITS)).toBeUndefined();
   expect(ringFitFor(tree, ring, { outside: false, inside: true }).notes).toEqual([]); // existing direct tolerance
+  tube['outerRadius'] = 0.0105;
+  expect(couplerRingFitNote(tree, ring, IMPERIAL_UNITS)).toContain(noticeQuantity('length', 0.001, IMPERIAL_UNITS)); // beyond it
+  ring['innerRadius'] = 5e-10;
+  expect(couplerRingFitNote(tree, ring)).toBeUndefined(); // the exports assume a bore here
 });
 
 describe('Round 5 certain-or-silent catalogue fit', () => {

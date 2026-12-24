@@ -14,6 +14,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import { INITIAL_UNITS, IMPERIAL_UNITS, noticeQuantity } from '../prefs/units.js';
 
+it('keeps the spigot clear of both sides of the aft shoulder step', () => {
+  const part: ComponentNode = { type: 'transition', shape: 'conical', length: 0.24, thickness: 0.005,
+    foreRadius: 0.0695, aftRadius: 0.034, aftShoulderLength: 0.25, aftShoulderRadius: 0.0305,
+    aftShoulderThickness: 0.001 };
+  const { plan, loops } = splitComponent(part, {}, { x: 0.25, y: 0.25, z: 0.256, margin: 0 })!;
+  expect(plan.segments).toBe(2);
+  const stepRadii = loops[0]!.filter(([x]) => Math.abs(x - 0.24) < 1e-9).map(([, r]) => r);
+  expect(stepRadii.length).toBeGreaterThan(0);
+  expect(Math.max(...stepRadii)).toBeCloseTo(0.02885, 8);
+});
+
 it('S4b-4 retries a legal two-piece cut when the midpoint cannot take a joint', () => {
   const printer = { x: 0.24, y: 0.24, z: 0.24, margin: 0, lean: false };
   const nose: ComponentNode = { type: 'nosecone', shape: 'conical', length: 0.4,
@@ -91,7 +102,7 @@ it('W3-r20 reports the piece limit when the generated joints make both-piece pla
   const { plan, loops } = splitComponent(tube, {}, printer)!;
   expect(plan.segments).toBe(0);
   expect(loops).toEqual([]);
-  expect(plan.reason).toContain('Would need more than 2 pieces (limit 2)');
+  expect(plan.reason).toContain('No split into 2 pieces or fewer was found for this printer.');
 });
 
 it.each<{
@@ -167,12 +178,36 @@ it('W4-r43 keeps a taper beyond 0.1 mm out of the planner’s constant-bore sear
   expect(loops).toEqual([]);
 });
 
+it('Dec21:S4b-g3 keeps the ramp foot inside a transition with a long, narrow fore shoulder', () => {
+  const part: ComponentNode = { type: 'transition', shape: 'conical', length: 0.11,
+    foreRadius: 0.03, aftRadius: 0.03, thickness: 0.001,
+    foreShoulderRadius: 0.015, foreShoulderLength: 0.15, foreShoulderThickness: 0.001 };
+  const printer = { x: 0.25, y: 0.25, z: 0.25, margin: 0 };
+  const { plan, loops } = splitComponent(part, {}, printer)!;
+  expect(plan.cuts[0]).toBeCloseTo(0.151, 9);
+  expectFitsBuildVolume(loops, printer);
+  const side = ([ax, ar]: [number, number], [bx, br]: [number, number], [cx, cr]: [number, number]) =>
+    (bx - ax) * (cr - ar) - (br - ar) * (cx - ax);
+  for (const loop of loops) {
+    const crossings = loop.flatMap((a, i) => {
+      const b = loop[(i + 1) % loop.length]!;
+      return loop.slice(i + 2).filter((c, k) => {
+        const d = loop[(i + k + 3) % loop.length]!;
+        return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
+      });
+    });
+    expect(crossings).toHaveLength(0);
+    expect(isWatertight(revolveProfile(loop))).toBe(true);
+  }
+  expect(loops[0]!.filter(([x]) => x < 0).map(([, r]) => r)).toEqual([expect.closeTo(0.014, 12), 0.015]);
+});
+
 it('W3-r20 reports the piece limit for a 48-inch tube on the MK4S', () => {
   const tube: ComponentNode = { type: 'bodytube', length: 1.2192, outerRadius: 0.0381, thickness: 0.002 };
   const { plan, loops } = splitComponent(tube, {}, MK4S)!;
   expect(plan.segments).toBe(0);
   expect(loops).toEqual([]);
-  expect(plan.reason).toBe('Would need more than 6 pieces (limit 6) — at that many joints buy the tube rather than print it.');
+  expect(plan.reason).toBe('No split into 6 pieces or fewer was found for this printer.');
 });
 
 it.each([2, 1.4])('W3-r20 reports that a %s m tube exceeds the piece limit on the MK4S', (length) => {

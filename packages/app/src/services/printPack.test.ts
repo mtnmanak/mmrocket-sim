@@ -16,12 +16,54 @@ import { printerFromPreset, toPrinterVolume } from '../prefs/printers.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 import { splitComponent, usableBox, type PrinterVolume } from '../tree/splitSolid.js';
 import { buildPrintPack, facesNeedingSupport, printOffer, printPackReadme, SINGLE_BUTTON, standingEnd } from './printPack.js';
-import { componentSolid } from '../tree/solidMesh.js';
+import { componentSolid, NO_PRINTABLE_VOLUME_NOTE } from '../tree/solidMesh.js';
+import { paperTemplateGeometry } from './paperTemplates.js';
 
 const node = (type: string, params: Record<string, unknown>): ComponentNode =>
   ({ type, ...params } as unknown as ComponentNode);
 
 const H2D = toPrinterVolume(printerFromPreset('bambu-h2d')!)!;
+
+it.each(['nosecone', 'transition'] as const)('Dec21:S4b-1 rejects a zero-wall hollow %s with a walled shoulder', async type => {
+  const prefix = type === 'nosecone' ? 'shoulder' : 'foreShoulder';
+  const part = node(type, { shape: 'conical', length: 0.4, foreRadius: 0.025, aftRadius: 0.027, thickness: 0,
+    [`${prefix}Radius`]: 0.023, [`${prefix}Length`]: 0.02, [`${prefix}Thickness`]: 0.002 });
+  expect(printOffer(part, {}, null)).toMatchObject({ kind: 'refuse', note: NO_PRINTABLE_VOLUME_NOTE });
+  expect(splitComponent(part, {}, H2D)?.plan).toMatchObject({ segments: 0, reason: NO_PRINTABLE_VOLUME_NOTE });
+  expect(await componentSolid(part, {})).toBeNull();
+  expect(paperTemplateGeometry(part, {})).toEqual(paperTemplateGeometry({ ...part, thickness: 0.002 }, {}));
+  expect(await componentSolid({ ...part, filled: true }, {})).not.toBeNull();
+});
+
+it('Dec21:S4b-6 describes the exhausted split search without claiming seven pieces are necessary', () => {
+  const part = node('transition', { shape: 'conical', length: 0.093,
+    foreRadius: 0.038, aftRadius: 0.03812, thickness: 0.002 });
+  const offer = printOffer(part, {}, { x: 0.2, y: 0.2, z: 0.027, margin: 0 });
+  expect(offer).toMatchObject({ kind: 'refuse', split: null });
+  expect(offer.note).toContain('No split into 6 pieces or fewer was found for this printer.');
+  expect(offer.note).toContain('exports the whole part');
+  expect(offer.note).not.toContain('buying the tube');
+  const tube = node('bodytube', { length: 3, outerRadius: 0.027, thickness: 0.002 });
+  expect(printOffer(tube, {}, H2D).note).toContain('For a long tube, buying the tube is easier.');
+  expect(printOffer({ ...tube, length: 0.1, outerRadius: 0.18 }, {}, H2D).note).not.toContain('buying the tube');
+});
+
+it('Dec21:S4b-b4 keeps the lean and calls out support for a shoulder ledge', () => {
+  const cone = node('nosecone', { shape: 'conical', length: 0.32, aftRadius: 0.025, thickness: 0.002,
+    shoulderRadius: 0.018, shoulderLength: 0.02, shoulderThickness: 0.002 });
+  const printer = { x: 0.25, y: 0.25, z: 0.325, margin: 0 };
+  expect(printOffer(cone, {}, printer)).toMatchObject({ kind: 'single', note: expect.stringContaining('leaned') });
+  expect(printOffer(cone, {}, printer).note).toContain('shoulder ledge may need support');
+  expect(printOffer({ ...cone, shoulderRadius: 0 }, {}, { ...printer, z: 0.31 }).note).not.toContain('shoulder ledge');
+});
+
+it('Dec21:S7c-b7 quotes the bore at the entrance to a reducing joint', () => {
+  const reducer = node('transition', { shape: 'conical', length: 0.5,
+    foreRadius: 0.05, aftRadius: 0.03, thickness: 0.002 });
+  const split = splitComponent(reducer, {}, H2D)!;
+  expect(split.plan.cuts[0]).toBeCloseTo(0.25, 9);
+  expect(printPackReadme(split, 'Reducer', H2D)).toMatch(/76 mm .* joint bore, 0\.7% is 0\.532 mm/);
+});
 
 it('S4b-b9 refuses printer-fit advice for a tube whose STL has no solid volume', async () => {
   const printer = { x: 0.25, y: 0.25, z: 0.25, margin: 0 };
@@ -37,6 +79,16 @@ it('S4b-6 describes the omitted shoulder even without a configured printer', () 
     shoulderRadius: 0.023, shoulderLength: 0.030, shoulderThickness: 0 });
   expect(printOffer(cone, {}, null)).toMatchObject({ kind: 'single', tone: 'warn',
     note: expect.stringMatching(/leaves out.*shoulder/) });
+});
+
+it('describes an omitted shoulder in the ZIP README', async () => {
+  const cone = node('nosecone', { length: 0.6, aftRadius: 0.027, thickness: 0.002,
+    shoulderRadius: 0.023, shoulderLength: 0.03, shoulderThickness: 0, shoulderCapped: true });
+  const offer = printOffer(cone, {}, H2D);
+  expect(offer.kind).toBe('split');
+  const pack = await buildPrintPack(offer.split!, 'Cone', H2D);
+  const readme = strFromU8(unzipSync(pack.bytes)['README.txt']!);
+  expect(readme.split('GLUING')[0]).toMatch(/WHAT IS IN HERE[\s\S]+The STL leaves out any shoulder and end cap/);
 });
 
 it('S4b-4 gives the bed rotation required by a diagonal fit in the visible offer', () => {
@@ -56,7 +108,7 @@ it('S4b-11 gives the lean and bed rotation in radians alongside the certified de
     expect(text).toContain('rotated 0.785398163 rad (45°) on the bed');
   }
   expect(plan.reason).toContain('steepest wall is 0 rad (0°) off axis');
-  expect(plan.reason).toContain('nothing overhangs past 0.785398163 rad (45°)');
+  expect(plan.reason).toContain('the checked outer walls stay within 0.785398163 rad (45°) of vertical');
 });
 
 it('S4b-1 explains an unusable stated bore before the export click', () => {
@@ -141,7 +193,7 @@ it('W4-r19 offers six printable pieces for a 93 mm tube on a 27 mm usable bed he
   expect(offer.note).toContain('The longest glued spigot is 19.05 mm (0.75 in).');
   const capped = printOffer(tube(0.093), {}, { ...printer, maxSegments: 5 });
   expect(capped).toMatchObject({ kind: 'refuse', button: SINGLE_BUTTON, split: null });
-  expect(capped.note).toMatch(/Would need more than 5 pieces \(limit 5\).*exports the whole part/);
+  expect(capped.note).toMatch(/No split into 5 pieces or fewer was found.*exports the whole part/);
 });
 
 describe('printOffer — no printer configured (the compatibility guarantee)', () => {
@@ -302,14 +354,18 @@ describe('printOffer — printer set, part does not fit', () => {
     expect(o.note).toContain('Exports as 4 segments');
   });
 
-  it('warns about clocking when the part carries a rail button or launch lug', () => {
-    const withButton = tube(0.6, { children: [node('railbutton', {})] });
-    const o = printOffer(withButton, {}, H2D, 'Bambu H2D');
-    expect(o.kind).toBe('split');
-    expect(o.note).toContain('rail button or launch lug');
-    expect(o.note).toContain('alignment line');
-    // ...and a plain tube says nothing about clocking.
-    expect(printOffer(tube(0.6), {}, H2D, 'Bambu H2D').note).not.toContain('alignment line');
+  it('Dec21:S7c-b10 carries the same alignment advice into the split ZIP', async () => {
+    for (const type of ['railbutton', 'launchlug', 'freeformfinset', 'podset', 'streamer']) {
+      const offer = printOffer(tube(0.6, { children: [node(type, {})] }), {}, H2D);
+      expect(offer.kind).toBe('split');
+      const pack = await buildPrintPack(offer.split!, 'Tube', H2D);
+      const readme = strFromU8(unzipSync(pack.bytes)['README.txt']!);
+      expect(offer.note?.includes('alignment line')).toBe(type !== 'streamer');
+      expect(readme.includes('alignment line')).toBe(type !== 'streamer');
+      if (type !== 'streamer') {
+        expect(readme).toContain('  Draw an alignment line down the outside before gluing.\n  The round joints');
+      }
+    }
   });
 });
 

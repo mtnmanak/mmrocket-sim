@@ -518,15 +518,14 @@ it.each([0.0099, 0.0101, 0.01025, 0.0103])('HF7 r2 prints the shared advice besi
   const d = doc(designPrintHtml({ ...input, tree, units: INITIAL_UNITS }));
   const cell = d.querySelectorAll('tbody tr')[1]!.querySelector('td:nth-child(3)')!;
   const advice = couplerRingFitNote(tree, ring);
-  if (radius === 0.0101 || radius === 0.01025) {
+  if (radius > 0.01) {
     expect(cell.textContent).toContain('Opening diameter: 20 mm');
     expect(cell.querySelector('.note.caution')?.textContent).toBe(`Caution: ${advice}`);
   } else {
     expect(cell.textContent).not.toContain('Exports keep that hole size');
-    if (radius === 0.0103) expect(cell.textContent).toContain('Do not cut from unresolved dimensions');
   }
 });
-it.each([true, false])('r10 reports the correct coupler width reference (direct=%s)', direct => {
+it.each([true, false])('Dec21:W3-r24 reports fit against the stated opening (direct=%s)', direct => {
   const tree: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube',
     length: 0.3, outerRadius: 0.03, children: [
       { type: 'centeringring', id: 'ring', length: 0.003, innerRadius: direct ? 0.012 : 0.01 },
@@ -536,9 +535,9 @@ it.each([true, false])('r10 reports the correct coupler width reference (direct=
       ] },
     ],
   }] }] };
-  const text = doc(designPrintHtml({ ...input, tree })).textContent;
-  expect(text).toContain(direct ? "wider than the ring's direct mount tube" : "wider than this ring's hole");
-  if (direct) expect(text).not.toContain('cannot pass through');
+  const text = doc(designPrintHtml({ ...input, tree, units: INITIAL_UNITS })).textContent;
+  expect(text).toContain(`Opening diameter: ${direct ? 24 : 20} mm`);
+  expect(text?.includes('cannot pass through')).toBe(!direct);
 });
 it.each(['trapezoidfinset', 'ellipticalfinset', 'freeformfinset'] as const)('prints the fillet material pair for %s', type => {
   const tree: RocketTree = { components: [{ type: 'stage', children: [
@@ -872,11 +871,11 @@ it('prints stated solid discs and marks invalid ring dimensions without substitu
   }
   expect(JSON.stringify(tree)).toBe(before);
 });
-it('keeps the known outside diameter but refuses the opening around a four-tube offset cluster', () => {
+it.each([0, 0.04])('Dec21:S4b-b2 refuses the stated opening of radius %s m around a four-tube cluster', innerRadius => {
   const tree: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', id: 'body',
     outerRadius: 0.1016, thickness: 0.003, length: 1, children: [
       { type: 'innertube', id: 'mount', outerRadius: 0.0375, length: 1, motorMount: true, cluster: '4-ring' },
-      { type: 'centeringring', id: 'ring', outerRadius: 0.0986, innerRadius: 0.04, length: 0.003 },
+      { type: 'centeringring', id: 'ring', outerRadius: 0.0986, innerRadius, length: 0.003 },
     ] }] }] };
   const d = doc(designPrintHtml({ ...input, tree, units: INITIAL_UNITS, run: null }));
   const row = [...d.querySelectorAll('tbody tr')].find(r => r.textContent?.includes('Opening diameter:'))!;
@@ -884,7 +883,7 @@ it('keeps the known outside diameter but refuses the opening around a four-tube 
   expect(row.textContent).not.toContain('Outside diameter: Unknown');
   expect(row.textContent).toContain('Opening diameter: Unknown');
   expect(row.textContent).toContain('Caution:');
-  expect(row.textContent).toMatch(/cluster/);
+  expect(row.textContent).toContain('Lay the holes out by hand.');
 });
 it('prints the recorded delays for each mount and branch rather than one cluster recommendation', () => {
   const resolution = testResolution([['primary', testMotor()], ['secondary', testMotor()]], [7, 3]);

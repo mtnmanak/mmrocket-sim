@@ -1066,7 +1066,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // (0.5 mm), and which end leaves the fewest. printPack.test covers 45° itself, 48° over 2 mm and over 30 mm,
     // a 0.4 mm step, ceilings under and over 5 mm (flat) and 20 mm (closing at a slope), a foot under half the
     // other end's, and walls inside and outside. Print advice only: no flight limit.
-    'services/printPack.ts': 18,
+    // Dec21:S4b-b4 locates the outer shoulder step. printPack.test covers leaned parts with and without the ledge.
+    'services/printPack.ts': 19,
     // STAB-2 r4 reports the sampled range, bracket and missing CP outcomes.
     // windAngleReserve.test covers the angle boundaries and both units, and
     // App.print.test checks the selected unit in the reserve line.

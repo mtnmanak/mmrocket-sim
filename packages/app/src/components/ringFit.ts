@@ -7,7 +7,6 @@ import { axialLength, positionOf, resolveAbsolutePositions, startFromPosition } 
 import { DISPLAY_NAME } from '../tree/schema.js';
 import { RING_FIT_TOLERANCE, solidContextFor } from '../tree/solidContext.js';
 import { findParent } from '../tree/treeModel.js';
-import { innerTubeSections } from '../tree/tubeLayout.js';
 import { centeringRingBore, ringOuterRadius } from '../tree/solidMesh.js';
 
 interface RingFitComparison {
@@ -19,7 +18,7 @@ interface RingFitComparison {
 
 export { RING_FIT_TOLERANCE };
 
-/** Persistent fabrication advice for the accepted, no-direct-tube fit band. */
+/** Persistent fit advice for a stated bore. */
 export function couplerRingFitNote(tree: RocketTree, node: ComponentNode, units: UnitSelection = INITIAL_UNITS): string | undefined {
   if (node.type !== 'centeringring' || !node.id) return undefined;
   tree = resolveAbsolutePositions(tree);
@@ -27,21 +26,16 @@ export function couplerRingFitNote(tree: RocketTree, node: ComponentNode, units:
   if (!parent || parent === 'stage') return undefined;
   node = parent.children?.find(child => child.id === node.id) ?? node;
   const inside = numOpt(node, 'innerRadius');
-  if (inside === undefined || inside <= 1e-9) return undefined;
+  if (inside === undefined) return undefined;
+  // The exports do not cut a hole this small: they assume a bore and say so.
+  if (inside !== 0 && inside <= 1e-9) return undefined;
   const ctx = solidContextFor(tree, node);
-  if (ctx.mountLayoutUnresolved || ctx.mountOuterRadius !== undefined) return undefined;
-  // Fabrication substitutes an assumed bore when the stated hole cannot fit.
-  // Ask the export resolver rather than asserting it retains an unusable ID.
+  // Only report a fit against a bore the export can actually cut.
   if (centeringRingBore(node, ctx, ringOuterRadius(node, ctx).r) !== inside) return undefined;
-  const length = axialLength(parent);
-  const fore = startFromPosition(positionOf(node), axialLength(node), length);
-  const aft = fore + axialLength(node);
-  const sections = (parent.children ?? []).filter(n => n.type === 'tubecoupler')
-    .flatMap(n => innerTubeSections(n, length)).filter(s => s.end >= fore && s.start <= aft);
-  const required = Math.max(inside, ...sections.map(s => Math.hypot(s.y, s.z) + s.r));
-  // Match the export's upper bound exactly; ignore coordinate roundoff below it.
-  if (required <= inside + 1e-9 || required > inside + RING_FIT_TOLERANCE) return undefined;
-  return `The stated hole is ${noticeQuantity('length', 2 * (required - inside), units)} smaller in diameter than the opening needed for a tube held in a coupler. The tube cannot pass through the stated hole. Exports keep that hole size. Check the tube and hole dimensions before cutting or printing.`;
+  const required = ctx.mountRequiredRadius ?? 0;
+  if (required <= inside + 1e-9) return undefined;
+  if (inside === 0) return 'This ring has no hole, and a tube crosses it. Check the tube and hole dimensions before cutting or printing.';
+  return `The stated hole is ${noticeQuantity('length', 2 * (required - inside), units)} smaller in diameter than the opening the tube needs at its current position. The tube cannot pass through the stated hole. Exports keep that hole size. Check the tube and hole dimensions before cutting or printing.`;
 }
 
 /** Pick-only advice: compare written catalogue dimensions only in certain layouts. */
@@ -67,7 +61,7 @@ export function ringFitFor(tree: RocketTree, node: ComponentNode, written: { out
   // Allow roundoff at an end, not a physical overhang. Automatic sizing clamps
   // to the parent's ends even when an imported part actually sits elsewhere.
   if (fore < -1e-9 || aft > axialLength(parent) + 1e-9) return result;
-  const ctx = solidContextFor(tree, node);
+  const ctx = solidContextFor(tree, node, 'catalogue');
   if (ctx.mountLayoutUnresolved) return result;
   const outside = numOpt(node, 'outerRadius');
   const inside = numOpt(node, 'innerRadius');

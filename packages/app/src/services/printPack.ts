@@ -32,6 +32,8 @@ export const SINGLE_BUTTON = '🖨 STL for printing (mm)';
 
 export type PrintTone = 'none' | 'info' | 'warn';
 
+type PrintPackSplit = ComponentSplit & { alignmentNote?: string; shoulderNote?: string };
+
 export interface PrintOffer {
   /** 'single' = today's one STL; 'split' = a zip of segments; 'refuse' = won't assemble */
   kind: 'single' | 'split' | 'refuse';
@@ -41,7 +43,7 @@ export interface PrintOffer {
   note: string | null;
   tone: PrintTone;
   /** the segments to write; only set when kind === 'split' */
-  split: ComponentSplit | null;
+  split: PrintPackSplit | null;
 }
 
 /**
@@ -53,17 +55,13 @@ export interface PrintOffer {
 const HINT_LENGTH = 0.180 - DEFAULT_MARGIN;
 
 /**
- * Component types whose CHILDREN carry a rotational feature. A plain round
- * spigot has no clocking: the segments can be glued at any relative angle, so
- * a rail button on one side and a launch lug on the other are no longer
- * guaranteed to line up. We warn rather than refuse, deliberately — the
- * button and the lug are separate components and are NOT part of this mesh
- * (they are printed or bought separately and fitted after assembly), so the
- * exported segments are correct; what the builder loses is the reference line,
- * and a line drawn down the tube before cutting solves it in ten seconds.
- * Refusing here would block a perfectly good body-tube export.
+ * Outside features are placed separately from the printed segments. The round
+ * joints leave the builder to set the relative angle before gluing.
  */
-const CLOCKED_CHILDREN = new Set(['railbutton', 'launchlug']);
+const CLOCKED_CHILDREN = new Set([
+  'railbutton', 'launchlug', 'trapezoidfinset', 'ellipticalfinset', 'freeformfinset', 'tubefinset',
+  'podset', 'parallelstage', 'fairing', 'protuberance', 'tubehole',
+]);
 
 /**
  * The tallest spigot the user will actually see (m), measured off the cut
@@ -86,27 +84,6 @@ function longestSpigot(split: ComponentSplit): number {
     out = Math.max(out, hi - (x0 + split.plan.cuts[i]!));
   }
   return Math.max(out, 0);
-}
-
-/**
- * The mating bore the joints are cut into (m, DIAMETER), largest of them.
- *
- * Every spigot is an offset of the real bore — its OD is (bore - clearance) —
- * so the widest thing the fore piece carries past a cut plane, plus the
- * clearance back on, IS the socket it has to enter. The solid stub-and-socket
- * joint measures the same way: there the "bore" is the socket the stub keys
- * into. Returns 0 if there is nothing to measure.
- */
-function matingBore(split: ComponentSplit, clearance: number): number {
-  const first = split.loops[0];
-  if (!first) return 0;
-  const x0 = Math.min(...first.map(([x]) => x));
-  let widest = 0;
-  for (let i = 0; i + 1 < split.loops.length; i++) {
-    const c = x0 + split.plan.cuts[i]!;
-    for (const [x, r] of split.loops[i]!) if (x > c + 1e-9 && r > widest) widest = r;
-  }
-  return widest > 0 ? 2 * (widest + clearance) : 0;
 }
 
 /**
@@ -273,12 +250,10 @@ function usableZ(printer: PrinterVolume): number {
   return printer.z - (printer.margin ?? DEFAULT_MARGIN);
 }
 
-function clockingNote(node: ComponentNode): string {
-  const kids = (node.children ?? []).filter((c) => CLOCKED_CHILDREN.has(c.type));
-  if (kids.length === 0) return '';
-  return ' This part carries a rail button or launch lug: a round joint holds no clocking, '
-    + 'so draw an alignment line down the outside before you glue.';
-}
+const ALIGNMENT_NOTE = 'Draw an alignment line down the outside before gluing.\n'
+  + 'The round joints can turn and leave the outside features out of line.';
+const OMITTED_SHOULDER_NOTE = 'The STL leaves out any shoulder and end cap with no usable shoulder wall.\n'
+  + 'Set the shoulder thickness to include them.';
 
 /**
  * A zip-member stem for a part name.
@@ -329,9 +304,8 @@ export function printOffer(
   // them. Nothing changes for those.
   const base = componentLoop(node, ctx);
   const shoulderNote = base?.zeroWallShouldersOmitted
-    ? 'The STL leaves out any shoulder and end cap with no usable shoulder wall. Set the shoulder thickness to include them.'
-    : null;
-  const withShoulderNote = (note: string | null) => note && shoulderNote ? `${note} ${shoulderNote}` : (note ?? shoulderNote);
+    ? OMITTED_SHOULDER_NOTE : undefined;
+  const withShoulderNote = (note: string | null) => [note, shoulderNote?.replace('\n', ' ')].filter(Boolean).join(' ') || null;
   const single = (note: string | null, tone: PrintTone): PrintOffer =>
     ({ kind: 'single', button: SINGLE_BUTTON, note: withShoulderNote(note), tone: shoulderNote ? 'warn' : tone, split: null });
   if (!base) return single(null, 'none');
@@ -383,7 +357,16 @@ export function printOffer(
   if (plan.fits) {
     const how = plan.leanDeg !== undefined ? `leaned ${printAngle(plan.leanDeg, units)} off vertical`
       + (plan.bedRotationDeg ? `, with the footprint rotated ${printAngle(plan.bedRotationDeg, units)} on the bed` : '') : 'upright';
-    return single(`${dim(total)} — fits your ${printerLabel} ${how}.`, 'info');
+    const [fore, aft] = base.bodySpan;
+    const shoulderLedge = plan.leanUsed && base.loop.some(([x, r], i, loop) => {
+      const next = loop[i + 1];
+      if (next?.[0] !== x) return false;
+      return (x === fore && (loop[i - 1]?.[0] ?? fore) < fore && next[1] > r)
+        || (x === aft && (loop[i + 2]?.[0] ?? aft) > aft && next[1] < r);
+    });
+    const supports = shoulderLedge
+      ? ' The overhang check skips the shoulder ledge. Check the slicer preview because the shoulder ledge may need support.' : '';
+    return single(`${dim(total)} — fits your ${printerLabel} ${how}.${supports}`, 'info');
   }
 
   if (plan.segments < 2 || split.loops.length < 2) {
@@ -392,11 +375,13 @@ export function printOffer(
     // The whole-part STL is still worth having — a club printer or a friend's
     // machine may be bigger — so the button keeps working; what it must not do
     // is quietly hand over segments that will not assemble.
+    const tallTube = (node.type === 'bodytube' || node.type === 'innertube') && total > usableZ(printer);
+    const tubeAdvice = tallTube ? ' For a long tube, buying the tube is easier.' : '';
     return {
       kind: 'refuse',
       button: SINGLE_BUTTON,
       note: withShoulderNote(`${dim(total)} — does not fit your ${printerLabel}, and cannot be split: `
-        + `${plan.reason} The button exports the whole part.`),
+        + `${plan.reason}${tubeAdvice} The button exports the whole part.`),
       tone: 'warn',
       split: null,
     };
@@ -415,12 +400,13 @@ export function printOffer(
     ? ` The ${n - 1} joints add about ${Math.round(overhead * 100)}% to the filament and print time.`
     : '';
   const joints = n === 2 ? ` with a ${spigot} glued spigot.` : `. The longest glued spigot is ${spigot}.`;
+  const alignmentNote = node.children?.some(child => CLOCKED_CHILDREN.has(child.type)) ? ALIGNMENT_NOTE : undefined;
   return {
     kind: 'split',
     button: `🖨 STL for printing — ${n} pieces`,
-    note: withShoulderNote(`${lead} Exports as ${n} segments${joints}${cost}${clockingNote(node)}`),
+    note: withShoulderNote(`${lead} Exports as ${n} segments${joints}${cost}${alignmentNote ? ` ${alignmentNote.replace('\n', ' ')}` : ''}`),
     tone: 'warn',
-    split,
+    split: { ...split, alignmentNote, shoulderNote },
   };
 }
 
@@ -448,7 +434,7 @@ function assembledLength(split: ComponentSplit): number {
  * each other at all.
  */
 export function printPackReadme(
-  split: ComponentSplit, partName: string, printer: PrinterVolume, printerLabel = 'printer', units: UnitSelection = INITIAL_UNITS,
+  split: PrintPackSplit, partName: string, printer: PrinterVolume, printerLabel = 'printer', units: UnitSelection = INITIAL_UNITS,
 ): string {
   const n = split.plan.segments;
   const base = safeZipStem(partName);
@@ -462,14 +448,8 @@ export function printPackReadme(
     ? `\n  The ${n - 1} spigots and their bosses are extra material: budget about `
       + `${Math.round(overhead * 100)}% more\n  filament and print time than the finished part's own volume.\n`
     : '';
-  // The bore the joints were actually cut into, not an illustration. Quoting a
-  // fixed 72 mm next to a clearance that IS interpolated from the user's own
-  // preferences read as equally specific to their part, and overstated the
-  // shrinkage risk threefold on anything small: 0.7% of a 24 mm bore is 0.17
-  // mm, not 0.5. Falls back to the widest thing in the box if the joints
-  // cannot be measured.
-  const bore = matingBore(split, clearance)
-    || 2 * Math.max(0, ...split.loops.flatMap((l) => l.map(([, r]) => r)));
+  // Dec21:S7c-b7: the widest bore at the joint, measured when the splitter cuts it.
+  const bore = split.matingBore;
   const shrink = 0.007 * bore;
   // Same basis as the clearance quoted beside it (per side), so the ratio is
   // the one the GLUING section's numbers can be checked against.
@@ -514,7 +494,7 @@ ${list.join('\n')}
 Made by MMRocket Sim. STL coordinates are millimetres.
 
 WHAT IS IN HERE
-${files}
+${files}${split.shoulderNote ? `\n\n  ${split.shoulderNote.replace('\n', '\n  ')}` : ''}
 
   Assembled length ${dim(assembled)}. The segment lengths above add up to it exactly:
   the spigot is a plug that vanishes inside the joint, and the two flat faces meeting
@@ -551,7 +531,7 @@ GLUING
   before it grabs. Do NOT use thin CA — at ${dim(clearance, 2)} it wicks, then seizes half
   way in; CA wants about ${dim(0.00005, 2)} and an instant, final push.
   DRY-FIT EVERY JOINT FIRST, with no glue. It should slide to the flat stop with hand
-  pressure and no rock. If it is tight, scrape or sand the spigot — never the socket.
+  pressure and no rock. If it is tight, scrape or sand the spigot — never the socket.${split.alignmentNote ? `\n  ${split.alignmentNote.replace('\n', '\n  ')}` : ''}
 
 BEFORE YOU COMMIT TO THE LONG PRINT
   If you are unsure of the fit, print a ${dim(0.02)} test ring: slice a ${dim(0.02)} slab off each
@@ -586,7 +566,7 @@ export interface PrintPack {
  * actual click on "STL for printing" pays for it.
  */
 export async function buildPrintPack(
-  split: ComponentSplit, partName: string, printer: PrinterVolume, printerLabel = 'printer', units: UnitSelection = INITIAL_UNITS,
+  split: PrintPackSplit, partName: string, printer: PrinterVolume, printerLabel = 'printer', units: UnitSelection = INITIAL_UNITS,
 ): Promise<PrintPack> {
   const { solidToStl } = await import('./stlExport.js');
   const n = split.plan.segments;

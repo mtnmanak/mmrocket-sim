@@ -21,29 +21,24 @@ const mount = (node: ComponentNode) => {
   act(() => root.render(<PrefsProvider><PropertyPanel tree={tree} node={node} onPatch={() => {}} /></PrefsProvider>));
 };
 const button = () => [...host.querySelectorAll('button')].find(b => b.textContent!.includes('Paper template (1:1)'));
-it.each([0.0099, 0.0101, 0.01025, 0.0103])('HF7 r3 carries the fit caution on the sheet for radius %s m', radius => {
+it.each([0.0099, 0.0101, 0.01025, 0.0103])('Dec21:S4b-b2 carries the fit caution on the sheet for radius %s m', radius => {
   const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.003, innerRadius: 0.01 };
   const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.3, outerRadius: 0.03,
     children: [ring, { type: 'tubecoupler', length: 0.3,
       children: [{ type: 'innertube', length: 0.3, outerRadius: radius }] }] }] };
   act(() => root.render(<PrefsProvider><PropertyPanel tree={tree} node={ring} onPatch={() => {}} /></PrefsProvider>));
   act(() => button()!.click());
-  if (radius === 0.0103) {
-    expect(openPrintDocument).not.toHaveBeenCalled();
-    expect(alertTexts().join(' ')).toContain('The tube cannot pass through it');
-  } else {
-    const html = vi.mocked(openPrintDocument).mock.calls[0]![0];
-    const sheet = new DOMParser().parseFromString(html, 'text/html');
-    const text = [...sheet.querySelectorAll('svg text')].map(t => t.textContent).join(' ').replace(/\s+/g, ' ');
-    expect(text.includes('Caution: The stated hole is')).toBe(radius !== 0.0099);
-    if (radius !== 0.0099) {
-      expect(text).toContain(`Caution: ${couplerRingFitNote(tree, ring)}`);
-      expect(text).toContain(radius === 0.0101 ? '0.2 mm' : '0.5 mm');
-      expect(text).toContain('The tube cannot pass through the stated hole.');
-      expect(text).toContain('Check the tube and hole dimensions before cutting or printing.');
-    }
-    expect([...sheet.querySelectorAll('circle')].some(c => c.getAttribute('r') === '10.0000')).toBe(true);
+  const html = vi.mocked(openPrintDocument).mock.calls[0]![0];
+  const sheet = new DOMParser().parseFromString(html, 'text/html');
+  const text = [...sheet.querySelectorAll('svg text')].map(t => t.textContent).join(' ').replace(/\s+/g, ' ');
+  expect(text.includes('Caution: The stated hole is')).toBe(radius > 0.01);
+  if (radius > 0.01) {
+    expect(text).toContain(`Caution: ${couplerRingFitNote(tree, ring)}`);
+    expect(text).toContain(`${((radius - 0.01) * 2000).toFixed(1)} mm`);
+    expect(text).toContain('The tube cannot pass through the stated hole.');
+    expect(text).toContain('Check the tube and hole dimensions before cutting or printing.');
   }
+  expect([...sheet.querySelectorAll('circle')].some(c => c.getAttribute('r') === '10.0000')).toBe(true);
 });
 afterEach(() => { act(() => root.render(null)); vi.resetAllMocks(); localStorage.clear(); });
 it.each(['bulkhead', 'centeringring', 'transition', 'nosecone'])('offers a calibrated template on %s without changing the design', type => {

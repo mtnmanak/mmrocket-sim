@@ -95,7 +95,8 @@ describe('PropertyPanel — the print button', () => {
     mount();
     expect(printButton().textContent).toBe('🖨 STL for printing (mm)');
     expect(note()!.textContent)
-      .toBe('381 mm (15 in) — fits your Elegoo Neptune 4 Plus leaned 30° off vertical.');
+      .toBe('381 mm (15 in) — fits your Elegoo Neptune 4 Plus leaned 30° off vertical. '
+        + 'The overhang check skips the shoulder ledge. Check the slicer preview because the shoulder ledge may need support.');
     expect(note()!.className).toBe('print-note');
   });
 
