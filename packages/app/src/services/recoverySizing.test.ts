@@ -1786,7 +1786,14 @@ describe('K5 packed bay fit', () => {
     expect(recoveryFit(tree, chute, bundle)).not.toMatchObject({ fits: true, known: true });
     forward.children = [];
     delete forward['aftRadius'];
-    expect(recoveryFit(tree, chute, bundle)).toMatchObject({ fits: true, known: false });
+    const sparse = recoveryFit(tree, chute, bundle);
+    expect(sparse).toMatchObject(type === 'nosecone'
+      ? { fits: false, known: true } : { fits: true, known: false });
+    if (type === 'nosecone') {
+      forward['aftRadius'] = 0.012;
+      const stated = recoveryFit(tree, chute, bundle);
+      expect(sparse.reason).toBe(stated.reason);
+    }
   });
   it('rejects excess packed length and volume and filters the candidate', () => {
     const { tree, bay, chute } = setup();
@@ -2129,6 +2136,17 @@ describe('K5 packed bay fit', () => {
     part[prefix + 'Capped'] = false;
     part['filled'] = true;
     expect(recoveryFit(tree, chute, preset())).toMatchObject({ fits: true, known: false });
+  });
+  it('Dec21:S4a-g7 clamps a sparse nose shoulder when checking a body-tube packing route', () => {
+    const { tree, bay, chute } = setup();
+    bay['length'] = 0.15;
+    const nose: ComponentNode = { type: 'nosecone', id: 'nose', length: 0.2,
+      shoulderLength: 0.15, shoulderRadius: 0.04, shoulderThickness: 0.002 };
+    tree.components[0]!.children!.unshift(nose);
+    const bundle = preset({ packedDiameter: 0.03, packedLength: 0.05 });
+    expect.soft(recoveryFit(tree, chute, bundle)).toMatchObject({ fits: false, known: true });
+    nose['aftRadius'] = 0.012;
+    expect(recoveryFit(tree, chute, bundle)).toMatchObject({ fits: false, known: true });
   });
   it('ROUND3 resolves an automatic coupler and checks adjacent shoulders', () => {
     const { tree, bay, chute } = setup();

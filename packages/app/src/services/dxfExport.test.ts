@@ -9,7 +9,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
 import type { SolidContext } from '../tree/solidMesh.js';
-import { finOutline, tabOutline } from './finTemplate.js';
+import { finOutline, finTemplateSvg, tabOutline } from './finTemplate.js';
+import { profileMount } from '../tree/finRoot.js';
 import { componentDxf, DXF_CUTTABLE, DXF_MIME } from './dxfExport.js';
 
 interface Pair { code: number; value: string }
@@ -32,6 +33,40 @@ it('S13b-g8 multiplies the DXF fin count by enclosing copies', () => {
   const fin = node('freeformfinset', { id: 'fin', points: [[0, 0], [0.02, 0.03], [0.06, 0]], finCount: 3 });
   const tree = { components: [node('stage', { children: [node('podset', { instanceCount: 2, children: [fin] })] })] };
   expect(componentDxf(fin, {}, 'Rocket', 'mm', tree)?.text).toContain(' (cut 6)');
+});
+
+it.each(['engineblock', 'tubecoupler'])('Dec21:S7c-g2 labels a repeated %s with its enclosing cut quantity', type => {
+  const part = node(type, { id: 'part', name: 'Part', outerRadius: 0.02 });
+  const mount = node('innertube', { cluster: '3-ring', children: [part] });
+  const pod = node('podset', { instanceCount: 2, children: [mount] });
+  const tree = { components: [node('stage', { children: [pod] })] };
+  expect(componentDxf(part, {}, 'Rocket', 'mm', tree)?.text).toContain('Rocket - Part (cut 6)');
+  expect(componentDxf(part, {}, 'Rocket')?.text).toContain('Rocket - Part\r\n');
+});
+
+it.each([
+  { points: [[0, 0], [0.08, 0.04], [0.02, 0.04], [0.1, 0]], ctx: {} },
+  // The outline passes through its own 40 mm edge exactly at the point (50, 40).
+  { points: [[0, 0], [0, 0.04], [0.08, 0.04], [0.07, 0.06], [0.05, 0.04], [0.1, 0]], ctx: {} },
+  { points: [[0, 0], [0.02, 0.005], [0.12, 0.005], [0.1, 0]],
+    ctx: { finMount: profileMount('conical', undefined, 0.12, 0.038, 0.05), finFront: 0.02 } },
+])('Dec21:S4b-b1 refuses a crossed cut contour in DXF and SVG', ({ points, ctx }) => {
+  const fin = node('freeformfinset', { points, thickness: 0.003, crossSection: 'airfoil' });
+  expect.soft(componentDxf(fin, ctx, 'Rocket')).toBeNull();
+  expect(() => finTemplateSvg(fin, 'Rocket', ctx)).toThrow(/crosses itself/);
+});
+
+it.each([
+  { what: 'touches its own edge at a point and turns back', points: [[0, 0], [0, 0.04], [0.08, 0.04], [0.07, 0.02], [0.05, 0.04], [0.03, 0.02], [0.1, 0]] },
+  { what: 'has a point on the root line', points: [[0, 0], [0.02, 0.04], [0.08, 0.04], [0.1, 0], [0.05, 0]] },
+])('Dec21:S4b-b1 still cuts an outline that $what', ({ points }) => {
+  expect(componentDxf(node('freeformfinset', { points, thickness: 0.003 }), {}, 'Rocket')).not.toBeNull();
+});
+
+it('Dec21:S4b-b1 exports a sound two-dimensional cut at zero stock thickness', () => {
+  const fin = node('trapezoidfinset', { rootChord: 0.1, tipChord: 0.05, sweep: 0.03, height: 0.05, thickness: 0 });
+  expect.soft(componentDxf(fin, {}, 'Rocket')?.text ?? '').toContain('POLYLINE\r\n8\r\nCUT');
+  expect(finTemplateSvg(fin, 'Rocket', {})).toContain('<path d=');
 });
 
 it.each([

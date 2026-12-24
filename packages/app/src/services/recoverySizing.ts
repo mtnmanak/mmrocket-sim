@@ -12,6 +12,7 @@ import { profileRadius } from '../tree/shapeProfile.js';
 import { noseEnds } from '../tree/tailCone.js';
 import { CANOPY_DIAMETER_FALLBACK, ventLimit } from '../tree/canopyVent.js';
 import { num as nnum, numOrNull } from '../tree/nodeNum.js';
+import { kernelNum } from '../tree/kernelDefaults.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import {
   findParent, isSeparatingParallelStage, kernelStageIdByNode, KERNEL_DEFAULT_CD, mountMotorCount, nameOr, stageIndexOf, suppressingAncestor,
@@ -665,7 +666,7 @@ function recoveryFitInBay(
       if (!(shoulderEnd > 0) || part[`${prefix}Capped`] === true) continue;
       const shoulderRadius = nnum(part, `${prefix}Radius`, 0);
       if (shoulderRadius <= 0) continue;
-      const aft = numOrNull(part, 'aftRadius');
+      const aft = isNose ? kernelNum(part, 'aftRadius') : numOrNull(part, 'aftRadius');
       const fore = isNose ? 0 : numOrNull(part, 'foreRadius');
       const partLength = axialLength(part);
       if (!(partLength > 0)) continue;
@@ -742,7 +743,7 @@ function recoveryFitInBay(
           addObstacle(start, end, child);
           return;
         }
-        const base = numOrNull(child, isNose ? 'aftRadius' : `${side}Radius`);
+        const base = isNose ? kernelNum(child, 'aftRadius') : numOrNull(child, `${side}Radius`);
         const outer = base === null ? r : Math.min(r, base);
         openings.push([start, end,
           Math.max(0, 2 * (outer - nnum(child, `${prefix}Thickness`, 0))), wallUnknown(child, prefix),

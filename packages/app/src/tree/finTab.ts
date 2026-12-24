@@ -17,8 +17,6 @@ import { num } from './nodeNum.js';
  */
 
 const EPS = 1e-9;
-/** A closing point this close to the first counts as a repeat of it (m). */
-const SAME_POINT = 1e-7;
 
 /**
  * The fin's ROOT CHORD (m) — the kernel's `length`, the span of the root edge
@@ -46,7 +44,7 @@ export function finRootChord(node: ComponentNode): number {
   while (pts.length > 1) {
     const a = pts[0]!;
     const b = pts[pts.length - 1]!;
-    if (Math.abs(a[0] - b[0]) <= SAME_POINT && Math.abs(a[1] - b[1]) <= SAME_POINT) pts.pop();
+    if (a[0] === b[0] && a[1] === b[1]) pts.pop();
     else break;
   }
   return pts.length > 0 ? Math.max(0, pts[pts.length - 1]![0]) : 0;

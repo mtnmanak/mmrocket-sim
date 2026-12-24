@@ -645,7 +645,7 @@ export type FinPrintShape =
   /** `tab`: whether the printed fin carries a tab (it stays flat at full stock) */
   | { kind: 'shaped'; law: FinSectionLaw; minEdge: number; tab: boolean }
   | { kind: 'fallback'; law: FinSectionLaw; reason: FinPrintFallback }
-  | { kind: 'refused'; reason?: 'touching-lobes' };
+  | { kind: 'refused'; reason?: 'touching-lobes' | 'thickness' };
 
 export const TOUCHING_FIN_LOBES_NOTE = 'Two regions of this fin only touch at an edge in the STL. '
   + 'Connect them with a region of the fin or make them separate parts before printing.';
@@ -1211,16 +1211,22 @@ function properCross(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
   return o1 !== 0 && o2 !== 0 && o3 !== 0 && o4 !== 0 && o1 !== o2 && o3 !== o4;
 }
 
+/** Whether a contour passes through the open edge a-b exactly at its own point v, from one side to the other (touching does not count). */
+function crossesAtPoint(before: Pt, v: Pt, after: Pt, a: Pt, b: Pt): boolean {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const side = (p: Pt): number => Math.sign(dx * (p[1] - a[1]) - dy * (p[0] - a[0]));
+  const along = dx * (v[0] - a[0]) + dy * (v[1] - a[1]);
+  return side(v) === 0 && along > 0 && along < dx * dx + dy * dy && side(before) * side(after) < 0;
+}
+
 /**
- * Whether componentSolid declines this fin set's STL — synchronously, for the
- * panel, on the outlines extrudePolygon is handed: no stock, no cut contour,
- * or a contour that, after the same clean-up extrudePolygon runs, has fewer
- * than three points, encloses no area, or crosses itself. (extrudePolygon's
+ * Reject missing or crossed cut contours and contours that enclose no area
+ * after the same clean-up extrudePolygon runs. (extrudePolygon's
  * own test is three's ear-clipper, loaded on demand; a crossing that only
  * touches can still fail it at export, where the panel's export note says so.)
  */
-function finPrintRefused(node: ComponentNode, contours: Pt[][] | null): boolean {
-  if (!(kernelNum(node, 'thickness') > 0)) return true;
+export function finCutRefused(contours: Pt[][] | null): boolean {
   if (!contours?.length) return true;
   return contours.some((c) => {
     const loop = dropCollinear(collapseLoop(c.map(([x, y]) => [x, y] as Pt)));
@@ -1230,6 +1236,9 @@ function finPrintRefused(node: ComponentNode, contours: Pt[][] | null): boolean 
       for (let j = i + 2; j < n; j++) {
         if (i === 0 && j === n - 1) continue; // neighbours across the wrap
         if (properCross(loop[i]!, loop[(i + 1) % n]!, loop[j]!, loop[(j + 1) % n]!)) return true;
+      }
+      for (let j = i + 1; j < i + n - 1; j++) {
+        if (crossesAtPoint(loop[(i + n - 1) % n]!, loop[i]!, loop[(i + 1) % n]!, loop[j % n]!, loop[(j + 1) % n]!)) return true;
       }
     }
     return false;
@@ -1250,8 +1259,9 @@ export function finPrintShape(node: ComponentNode, ctx: SolidContext = {}): FinP
   if (node.type !== 'trapezoidfinset' && node.type !== 'ellipticalfinset' && node.type !== 'freeformfinset') {
     return { kind: 'flat' };
   }
+  if (!(kernelNum(node, 'thickness') > 0)) return { kind: 'refused', reason: 'thickness' };
   const contours = finCutContours(node, ctx);
-  if (finPrintRefused(node, contours)) return { kind: 'refused' };
+  if (finCutRefused(contours)) return { kind: 'refused' };
   if (contours && touchingFinLobes(contours)) return { kind: 'refused', reason: 'touching-lobes' };
   return shapedFinFor(node, ctx).shape;
 }

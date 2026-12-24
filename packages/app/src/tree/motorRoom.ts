@@ -244,7 +244,7 @@ function inTheWay(
 ): boolean {
   if (!radii) return true;
   const { outer, inner } = radii;
-  const intersects = axisCentres(tree, stop).some((s) => motor.centres.some((m) => {
+  const intersects = outer > inner + RADIAL_TOLERANCE_M && axisCentres(tree, stop).some((s) => motor.centres.some((m) => {
     const d = Math.hypot(m.y - s.y, m.z - s.z);
     return d - motor.r < outer && d + motor.r > inner;
   }));
@@ -411,7 +411,7 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
       );
       contact = profileContact();
       if (!filled && (reachesOverhang || (reachesForward && openForward))) {
-        const { fore: foreRadius, aft: aftRadius } = node.type === 'nosecone' ? noseEnds(node, num(node, 'aftRadius', 0.012))
+        const { fore: foreRadius, aft: aftRadius } = node.type === 'nosecone' ? noseEnds(node, kernelNum(node, 'aftRadius'))
           : { fore: numOpt(node, 'foreRadius'), aft: numOpt(node, 'aftRadius') };
         if (foreRadius === undefined || aftRadius === undefined) {
           if (!ahead) return null;
@@ -429,7 +429,7 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
       // filled or lies in the motor's path, and on nose cones too (W3G r3).
       // A nose cone's one shoulder sits at its base: the front of a tail cone.
       const shoulders = node.type === 'nosecone'
-        ? [{ side: isTailCone(node) ? 'fore' as const : 'aft' as const, key: 'shoulder', body: numOpt(node, 'aftRadius') }]
+        ? [{ side: isTailCone(node) ? 'fore' as const : 'aft' as const, key: 'shoulder', body: kernelNum(node, 'aftRadius') }]
         : (['aft', 'fore'] as const).map(side => ({ side, key: `${side}Shoulder`, body: numOpt(node, `${side}Radius`) }));
       for (const { side, key, body } of shoulders) {
         const length = num(node, `${key}Length`, 0);

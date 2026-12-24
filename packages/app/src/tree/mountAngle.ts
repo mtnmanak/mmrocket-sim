@@ -1,12 +1,12 @@
 import type { NoteType } from '../services/noteTypes.js';
 import { noteField } from '../services/noteField.js';
-import { fmtSi, INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/units.js';
+import { fmtSi, INITIAL_UNITS, noticeQuantity, uiToSi, type UnitSelection } from '../prefs/units.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { num, numOpt } from './nodeNum.js';
 import { kernelNum, KERNEL_DEFAULT_FIN_POINTS } from './kernelDefaults.js';
 import { absoluteStations, axialLength, positionOf, startFromPosition } from './position.js';
 import { assemblyInstanceCount, finCountOf } from './counts.js';
-import { isAssembly, resolveAssemblyRadius } from './assembly.js';
+import { assemblyBoundingRadius, isAssembly, resolveAssemblyRadius } from './assembly.js';
 // mountRadiusOf, not a fourth copy of "how wide is the tube under this part".
 // It is the expression all three views and engineTree already use, fallbacks
 // included (treeModel.ts l. 806), and the wake window below is a fraction of
@@ -96,7 +96,11 @@ function finReach(n: ComponentNode, parent: ComponentNode | undefined, radius: n
   if (n.type === 'tubefinset') return isFinSet(n, parent) ? radius + 2 * tubeFinRadius(n, radius) : null;
   const points = n.type === 'freeformfinset' ? freeformPoints(n) : isFinSet(n, parent) ? finPlanformPoints(n) : null;
   if (!points) return null;
-  const { r0, lobes } = mountedOutline(n, parent, points);
+  // finOnMount treats the last point as the trailing root, even at zero chord.
+  const root = kernelNum(n, 'rootChord');
+  const seated = n.type === 'trapezoidfinset' && points.at(-1)![1] !== 0
+    ? [...points, [root, 0] as const] : points;
+  const { r0, lobes } = mountedOutline(n, parent, seated);
   let reach: number | null = null;
   for (const lobe of lobes) {
     if (!enclosesArea(lobe)) continue;
@@ -282,15 +286,18 @@ export function betweenFinAnglesAmong(members: ComponentNode[]): number[] {
   return clearMidpoints(finAnglesAmong(members));
 }
 
-function clearMidpoints(fins: number[]): number[] {
+function clearMidpoints(fins: number[], window = IN_LINE_TOLERANCE + 5e-13): number[] {
+  return Array.from(clearGaps(fins, window), ({ midpoint }) => midpoint);
+}
+
+function* clearGaps(fins: number[], window: number) {
   const angles = [...new Set(fins)].sort((a, b) => a - b);
-  const clear: number[] = [];
   for (let i = 0; i < angles.length; i++) {
     const a = angles[i]!;
     const b = angles[i + 1] ?? angles[0]! + 2 * Math.PI;
-    if (b - a > 2 * IN_LINE_TOLERANCE + 1e-12) clear.push(reducePi((a + b) / 2));
+    const margin = (b - a) / 2 - window;
+    if (margin > 0) yield { midpoint: reducePi((a + b) / 2), margin };
   }
-  return clear;
 }
 
 /** TEST-ONLY, for the same reason as {@link finAnglesOn} above. */
@@ -455,7 +462,7 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
       buttons: [] as RailButton[],
       fins: [] as RailFin[],
       others: [] as { angle: number; name: string; id: string; halfAngle: number;
-        section?: { top: number; halfWidth: number } }[],
+        section?: { top: number; halfWidth: number }; body?: { distance: number; radius: number } }[],
     };
     const { members, offAxis } = collectSharedAxisFrame(roots, budget.compare);
     if (budget.limited) return;
@@ -475,8 +482,12 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
             frame.fins.push({ angle: reducePi(rot + (2 * Math.PI * i) / c), owner: nameOf(n, 'Fins'), id: n.id ?? '', reach });
           }
         } else if (SURFACE.has(n.type as string)) {
-          const base = roll + num(n, 'angleOffset', 0);
-          const c = isAssembly(n.type) ? assemblyInstanceCount(n) : 1;
+          const assembly = isAssembly(n.type);
+          const distance = assembly ? resolveAssemblyRadius(n, radius) : 0;
+          const body = assembly ? { distance: Math.abs(distance), radius: assemblyBoundingRadius(n) } : undefined;
+          if (body && body.radius <= 0) continue;
+          const base = roll + num(n, 'angleOffset', 0) + (distance < 0 ? Math.PI : 0);
+          const c = assembly ? assemblyInstanceCount(n) : 1;
           let halfAngle = 0;
           let section: { top: number; halfWidth: number } | undefined;
           const fairing = n.type === 'fairing';
@@ -495,6 +506,7 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
               id: n.id ?? '',
               halfAngle,
               section,
+              body,
             });
           }
         }
@@ -522,7 +534,16 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
         if (!budget.compare()) return;
         const g = angleGap(b.angle, o.angle);
         const inline = g <= IN_LINE_TOLERANCE;
-        if (inline || g <= o.halfAngle) {
+        if (o.body) {
+          if (o.body.distance + o.body.radius <= b.radius) continue;
+          if (!inline) {
+            // Closest point on the outward rail ray, starting at the button's radius.
+            const along = o.body.distance * Math.cos(g);
+            const across = o.body.distance * Math.sin(g);
+            if (Math.hypot(Math.max(0, b.radius - along), across) > o.body.radius) continue;
+          }
+        }
+        if (o.body || inline || g <= o.halfAngle) {
           if (!inline && o.section) {
             // Beyond the rail's in-line allowance, the ray must reach the button radius.
             const { top, halfWidth } = o.section;
@@ -624,6 +645,25 @@ function wakeWindow(width: number, mountRadius: number): number {
   return Math.asin(Math.min(1, width / (2 * mountRadius))) + IN_LINE_TOLERANCE;
 }
 
+/** The nearest wake gap with a midpoint that still clears after display rounding. */
+function wakeClearAngle(angles: number[], window: number, from: number, unit: UnitSelection['angle']): string | null {
+  let best: string | null = null;
+  let bestGap = Infinity;
+  for (const { midpoint, margin } of clearGaps(angles, window + 5e-13)) {
+    const gap = angleGap(midpoint, from);
+    if (gap >= bestGap) continue;
+    // Round exactly as shown in the warning and check the value the field will store.
+    for (const digits of [0, 1, 2]) {
+      const shown = fmtSi('angle', unit, midpoint, digits);
+      if (angleGap(midpoint, uiToSi('angle', unit, Number(shown))) >= margin) continue;
+      best = `${shown}${unit === '°' ? '' : ' '}${unit}`;
+      bestGap = gap;
+      break;
+    }
+  }
+  return best;
+}
+
 /**
  * A camera shroud (or protuberance) standing in front of a fin.
  *
@@ -678,7 +718,7 @@ export function wakeShadowFindings(tree: RocketTree, units: UnitSelection = INIT
   // boost, when every stage is still attached and the margin matters.
   const stations = absoluteStations(tree);
 
-  interface Source { name: string; angle: number; height: number; window: number; end: number }
+  interface Source { node: ComponentNode; roll: number; name: string; angle: number; height: number; window: number; end: number }
   interface Downstream { owner: string; leading: number; angles: number[] }
 
   const checkFrame = (roots: ComponentNode[]) => {
@@ -710,6 +750,7 @@ export function wakeShadowFindings(tree: RocketTree, units: UnitSelection = INIT
         // cutoff below is measured in heights, so it has nothing to divide by.
         if (!(height > 0)) continue;
         sources.push({
+          node: n, roll,
           name: nameOf(n, WAKE_SOURCE_NAME[n.type as string] ?? (n.type as string)),
           angle: reducePi(roll + num(n, 'angleOffset', 0)),
           height,
@@ -726,9 +767,14 @@ export function wakeShadowFindings(tree: RocketTree, units: UnitSelection = INIT
       }
     }
 
+    const adviceByPart = new Map<ComponentNode, { angles: number[]; rotation?: string | null }>();
+    const warnings: { s: Source; f: Downstream; gap: number; nearest: number }[] = [];
     for (const s of sources) {
+      if (budget.limited) break;
+      const advice = adviceByPart.get(s.node) ?? { angles: [] };
+      adviceByPart.set(s.node, advice);
       for (const f of downstream) {
-        if (!budget.compare()) return;
+        if (!budget.compare()) break;
         // A wake needs somewhere downstream to go: the bump's AFT end has to be
         // strictly forward of the fin's leading edge. That is all this
         // condition is — it is NOT a claim about what the physics does when the
@@ -745,26 +791,40 @@ export function wakeShadowFindings(tree: RocketTree, units: UnitSelection = INIT
         // instances inside the window at different separations, which would
         // otherwise be two sentences about one piece of geometry.
         let nearest = Infinity;
-        for (const a of f.angles) nearest = Math.min(nearest, angleGap(s.angle, a));
+        for (const a of f.angles) {
+          nearest = Math.min(nearest, angleGap(s.angle, a));
+          advice.angles.push(reducePi(a - s.roll));
+        }
         if (!(nearest <= s.window)) continue;
-        if (!budget.report(s.name, f.owner)) return;
-        const gapText = noticeQuantity('length', gap, units);
-        const heights = Number((gap / s.height).toFixed(1));
-        // The name is QUOTED, as the rail sentences' are since AUDIT row 238:
-        // `stripBrackets` (simWarnings.ts) strips a LEADING bracketed token from
-        // every warning string, so a part someone called "[cam]" would lose its
-        // name if the sentence opened with it bare.
-        const text = (
-          `“${noteField(s.name)}” at ${deg(s.angle)} sits ${gapText} ahead of a fin of “${noteField(f.owner)}” — `
-          + `${heights} times its own height upstream, ${deg(nearest)} off that fin's line. `
-          + 'The wake it sheds is not modelled: that fin is flown at full free-stream dynamic '
-          + 'pressure, so the CP shown is computed as if the shroud were not there. On its own '
-          + 'that term moves CP forward, toward less margin — but nothing in hobby software '
-          + 'models it and no measurement sizes it. Clocking it between the fins removes the '
-          + 'question.'
-        );
-        if (!seen.has(text)) { seen.add(text); out.push({ type: 'shroud-wake', text }); }
+        if (!budget.report(s.name, f.owner)) break;
+        warnings.push({ s, f, gap, nearest });
       }
+    }
+    for (const { s, f, gap, nearest } of warnings) {
+      if (out.length >= 1000 && !budget.compare()) break;
+      // Use the gaps between fins this wake can reach, in the part's local
+      // clock. Include every centered copy of the part.
+      const advice = adviceByPart.get(s.node)!;
+      if (!budget.limited && advice.rotation === undefined) {
+        advice.rotation = wakeClearAngle(advice.angles, s.window, num(s.node, 'angleOffset', 0), units.angle);
+      }
+      const rotation = advice.rotation === undefined ? '' : advice.rotation === null ? ' No angle clears the wake check.'
+        : ` Set "Angle around body" to about ${advice.rotation} to clear this check.`;
+      const gapText = noticeQuantity('length', gap, units);
+      const heights = Number((gap / s.height).toFixed(1));
+      // The name is QUOTED, as the rail sentences' are since AUDIT row 238:
+      // `stripBrackets` (simWarnings.ts) strips a LEADING bracketed token from
+      // every warning string, so a part someone called "[cam]" would lose its
+      // name if the sentence opened with it bare.
+      const text = (
+        `“${noteField(s.name)}” at ${deg(s.angle)} sits ${gapText} ahead of a fin of “${noteField(f.owner)}” — `
+        + `${heights} times its own height upstream, ${deg(nearest)} off that fin's line. `
+        + 'The wake it sheds is not modelled: that fin is flown at full free-stream dynamic '
+        + 'pressure, so the CP shown is computed as if the shroud were not there. On its own '
+        + 'that term moves CP forward, toward less margin — but nothing in hobby software '
+        + `models it and no measurement sizes it.${rotation}`
+      );
+      if (!seen.has(text)) { seen.add(text); out.push({ type: 'shroud-wake', text }); }
     }
 
     for (const node of offAxis) checkFrame(node.children ?? []);

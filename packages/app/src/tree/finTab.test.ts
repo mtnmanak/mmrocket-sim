@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { finRootChord, finTabFront, finTabSpan } from './finTab.js';
+import { finPlanformPoints } from './finPlanform.js';
 
 const fin = (params: Record<string, unknown>): ComponentNode =>
   ({ type: 'trapezoidfinset', ...params } as unknown as ComponentNode);
@@ -50,6 +51,12 @@ describe('tree/ imports no React component', () => {
 });
 
 describe('finRootChord — the chord, never the drawn extent', () => {
+  it('Dec21:S4a-b5 keeps a distinct endpoint even within 0.1 micrometres of the first', () => {
+    const ff = fin({ type: 'freeformfinset', points: [[0, 0], [0.02, 0.03], [0.1, 0.04], [5e-8, 0]] });
+    expect(finRootChord(ff)).toBe(5e-8);
+    expect(finPlanformPoints(ff)?.at(-1)).toEqual([5e-8, 0]);
+  });
+
   it('trapezoid: rootChord, even when sweep + tip overhangs it', () => {
     expect(finRootChord(fin({ rootChord: 0.1, tipChord: 0.05, sweep: 0.08 }))).toBe(0.1);
   });

@@ -4,7 +4,7 @@ import { finRootChord, finTabSpan } from '../tree/finTab.js';
 import { finTabCutNote } from './finTabCutNote.js';
 import { kernelNum, KERNEL_DEFAULT_FIN_POINTS } from '../tree/kernelDefaults.js';
 import { num, numOpt } from '../tree/nodeNum.js';
-import { finCutContours, type SolidContext } from '../tree/solidMesh.js';
+import { finCutContours, finCutRefused, type SolidContext } from '../tree/solidMesh.js';
 import { escapeXml as esc } from './xmlUtil.js';
 import { wrapSvgLabel } from './svgLabels.js';
 import { enclosingCopyCount, nameOr } from '../tree/treeModel.js';
@@ -87,6 +87,8 @@ export function tabOutline(
  */
 export type FinTemplateBackground = 'white' | 'transparent';
 
+export const FIN_CUT_OUTLINE_NOTE = 'This fin outline crosses itself or encloses no area — fix the fin points before exporting.';
+
 /**
  * `ctx` is the exporters' own context (tree/solidContext.ts) — the template
  * reads its `tabMaxDepth`, so the paper tab is no deeper than the cut ones.
@@ -113,6 +115,7 @@ export function finTemplateSvg(
   const rootLenM = finRootChord(node);
   const cutContours = finCutContours(node, ctx);
   if (!cutContours?.length) throw new Error('This fin set has no usable outline.');
+  if (finCutRefused(cutContours)) throw new Error(FIN_CUT_OUTLINE_NOTE);
   const cutOutline = cutContours.flat();
   // The cut contour merges a tab only across root-line endpoints. Read its
   // normalized endpoints so closed freeform lists follow the same rule.

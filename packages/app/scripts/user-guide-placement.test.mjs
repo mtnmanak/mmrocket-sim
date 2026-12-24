@@ -5,6 +5,10 @@ import { compileGuide } from '../../../scripts/build-user-guide.mjs';
 const html = () => [...compileGuide().ts.matchAll(/"html": (".*")/g)]
   .map((match) => JSON.parse(match[1])).join('\n');
 
+it('Dec21:S4a-4 names Auto-align fin sets in the canted plate instructions', () => {
+  expect(html().includes('<strong>🧭 Auto-align fin sets</strong> also checks whether a canted plate')).toBe(true);
+});
+
 it('Dec21:S7f-2 explains which catalogue Apply uses for all mounts', () => {
   expect(html().includes('An update that arrives during <strong>Apply</strong> does not change it: every affected mount and configuration gets the catalogue you chose from.')).toBe(true);
 });

@@ -38,6 +38,17 @@ const pick = async (label: string) => {
 beforeEach(() => { localStorage.clear(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); localStorage.clear(); vi.clearAllMocks(); });
 
+it('Dec21:S4b-b1 identifies zero fin thickness in the STL hint and export refusal', async () => {
+  const fin = { ...fins, thickness: 0 };
+  const design = { ...tree, components: [{ ...tree.components[0]!, children: [{ ...tube, children: [fin] }] }] };
+  mount(fin, design);
+  expect.soft(host.querySelector('.fin-print-scope')?.textContent).toContain('Set Thickness above zero');
+  const stl = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('STL for printing'))!;
+  await act(async () => { stl.click(); });
+  expect(alertTexts().join(' ')).toContain('Set Thickness above zero');
+  expect(downloadBlobWithOutcome).not.toHaveBeenCalled();
+});
+
 it.each(['saved', 'downloaded', 'cancelled'] as const)('Dec21:S4b-9 reports the clipped tab after an STL save outcome of %s', async kind => {
   vi.mocked(downloadBlobWithOutcome).mockResolvedValueOnce(kind === 'cancelled' ? { kind } : { kind, name: 'fin.stl' });
   const fin = { ...makeNode('trapezoidfinset'), id: 'cut', rootChord: 0.1, tabLength: 0.12, tabHeight: 0.01 };
