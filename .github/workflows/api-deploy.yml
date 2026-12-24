@@ -167,7 +167,7 @@ jobs:
           path: packages/api/dist
 
       - name: Stage the locked Wrangler install
-        run: node scripts/stage-deploy-wrangler.mjs "$RUNNER_TEMP/deploy-wrangler" wrangler@4.149.0
+        run: node scripts/stage-deploy-wrangler.mjs "$RUNNER_TEMP/deploy-wrangler" wrangler@4.177.0
 
       - name: Install Wrangler without Cloudflare credentials
         run: npm ci --prefix "$RUNNER_TEMP/deploy-wrangler" --ignore-scripts --no-audit
@@ -220,7 +220,7 @@ jobs:
           node-version: 22
 
       - name: Stage the locked Wrangler install
-        run: node scripts/stage-deploy-wrangler.mjs "$RUNNER_TEMP/deploy-wrangler" wrangler@4.149.0
+        run: node scripts/stage-deploy-wrangler.mjs "$RUNNER_TEMP/deploy-wrangler" wrangler@4.177.0
 
       - name: Install Wrangler without Cloudflare credentials
         run: npm ci --prefix "$RUNNER_TEMP/deploy-wrangler" --ignore-scripts --no-audit

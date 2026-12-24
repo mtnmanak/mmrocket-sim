@@ -159,7 +159,7 @@ jobs:
         env:
           WRANGLER_SEND_METRICS: "false"
         run: |
-          pin=wrangler@4.149.0
+          pin=wrangler@4.177.0
           stage="$RUNNER_TEMP/deploy-wrangler"
           node scripts/stage-deploy-wrangler.mjs "$stage" "$pin"
           npm ci --prefix "$stage" --ignore-scripts --no-audit
@@ -279,7 +279,7 @@ jobs:
           path: packages/app/dist
 
       - name: Stage the locked Wrangler install
-        run: node scripts/stage-deploy-wrangler.mjs "$RUNNER_TEMP/deploy-wrangler" wrangler@4.149.0
+        run: node scripts/stage-deploy-wrangler.mjs "$RUNNER_TEMP/deploy-wrangler" wrangler@4.177.0
 
       - name: Install Wrangler without Cloudflare credentials
         run: npm ci --prefix "$RUNNER_TEMP/deploy-wrangler" --ignore-scripts --no-audit
