@@ -290,7 +290,7 @@ describe('FMT RASAero fidelity', () => {
     part[field] = field === 'dragClass' ? 'streamlinedbase' : field === 'count' ? 3 : field === 'plateAngle' ? Math.PI / 4 : 0.8;
     const notes: string[] = [];
     const saved = exportCdx1({ name: result.name, tree: result.tree, launch: DEFAULT_CONDITIONS, notes });
-    expect(notes.join(' ')).toContain('grouped protuberance frontal area on a sustainer body tube');
+    expect(notes.join(' ')).toContain('grouped protuberance frontal area on a regular sustainer body tube');
     if (field === 'dragClass') expect(Number(parseXml(saved, 'RASAero').querySelector('StreamlinedWithBaseDrag')?.textContent)).toBeGreaterThan(0);
   });
 

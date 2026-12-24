@@ -19,7 +19,7 @@ it.each([
   { windLevels: [{ altitude: 0, speed: 2, direction: 0.4 }], launchRodAngleDeg: NaN, launchAltitudeM: 500 },
 ])('keeps exact legacy XML for unaffected conditions %j', conditions => {
   let id = 0;
-  expect(exportOrk({ name: 'Legacy', tree: { components: [] },
+  expect(exportOrk({ name: 'Legacy', tree: { components: [] }, allowEmptyRecovery: true,
     launch: { ...DEFAULT_CONDITIONS, ...conditions }, newId: () => `fixed-${++id}` })).toMatchSnapshot();
 });
 

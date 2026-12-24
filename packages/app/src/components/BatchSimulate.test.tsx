@@ -12,6 +12,7 @@ import { DEFAULT_CONDITIONS, type LaunchConditions } from './LaunchPanel.js';
 import { BatchSimulate } from './BatchSimulate.js';
 import * as catalogue from './useCatalogue.js';
 import { labelMotor } from '../services/motorLabels.testSupport.js';
+import { loadExMotors, parseEng } from '../services/exMotors.js';
 import { batchEstimate, batchSummary, batchUnavailableReason } from '../services/batchCriteria.js';
 import * as batchSweep from '../services/batchSweep.js';
 import {
@@ -189,6 +190,21 @@ describe('the batch dialog', () => {
     expect(caution?.classList.contains('message-caution')).toBe(true);
     expect(caution?.textContent).toContain('The stored motor library could not be read. Its data was left in this browser.');
     expect(localStorage.getItem(key)).toBe(unreadable);
+  });
+
+  it('shows an unseen EX ID repair by the candidate count', () => {
+    const [motor] = parseEng('F67C 29 127 6 0.043 0.112 AeroTech\n0 0\n0.1 80\n2 0');
+    localStorage.setItem('online-openrocket.ex-motors.v1', JSON.stringify([motor, motor]));
+    loadExMotors();
+    const currentCatalogue = vi.spyOn(catalogue, 'useCatalogue').mockReturnValue([]);
+    mount();
+    expect(host.querySelector('.motor-load-row + .message-caution')?.textContent).toContain('shared ID');
+    const notes: string[] = [];
+    loadExMotors(notes);
+    expect(notes).toEqual([]);
+    currentCatalogue.mockReturnValue([labelMotor('E25')]);
+    mount();
+    expect(host.querySelector('.motor-load-row + .message-caution')?.textContent).toContain('shared ID');
   });
 
   it('returns focus to the active Batch maker chip when its all button disappears', () => {

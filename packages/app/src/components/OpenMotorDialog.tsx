@@ -7,7 +7,7 @@ import { handoffFocus } from './useFocusHandoff.js';
 import { describeRow, matchingExMotors } from '../services/motorMatch.js';
 import { importMotorFiles } from '../services/importMotorFiles.js';
 import { noteFlags } from '../services/importNotes.js';
-import { exToDbEntry, loadExMotors, type ExMotor } from '../services/exMotors.js';
+import { acknowledgeExMotorIdRepair, exToDbEntry, loadExMotors, type ExMotor } from '../services/exMotors.js';
 import { OpenMotorOffersChanged, type OpenMotorChoice, type OpenMotorIdentity } from '../services/openMotorChoices.js';
 import { noteField } from '../services/noteField.js';
 
@@ -24,8 +24,8 @@ export function OpenMotorDialog({ identities, onApply, onLater }: {
   const offersFor = (group: OpenMotorIdentity) => updatedOffers[group.key] ?? group.candidates;
   const [initialLibrary] = useState(() => {
     const notes: string[] = [];
-    const motors = loadExMotors(notes, prefs.units);
-    const caution = noteFlags(notes).find(note => note.kind === 'I15.ex-library-unreadable');
+    const motors = loadExMotors(notes, prefs.units, false);
+    const caution = noteFlags(notes).find(note => note.kind === 'I15.ex-library-unreadable' || note.kind === 'I15.ex-library-ids');
     return { motors, caution };
   });
   const [library, setLibrary] = useState(initialLibrary.motors);
@@ -38,6 +38,9 @@ export function OpenMotorDialog({ identities, onApply, onLater }: {
   const pending = useRef(false);
   const importing = useRef<AbortController | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (initialLibrary.caution?.kind === 'I15.ex-library-ids') acknowledgeExMotorIdRepair();
+  }, [initialLibrary]);
   useEffect(() => () => { importing.current?.abort(); }, []);
   const choose = (key: string, choice: OpenMotorChoice) => setChoices(prev => ({ ...prev, [key]: choice }));
   const later = () => { if (!pending.current) onLater(); };

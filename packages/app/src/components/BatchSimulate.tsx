@@ -26,7 +26,7 @@ import { sheetsToXlsx, type Sheet } from '../services/xlsx.js';
 import {
   classLabel, classesFittingMount, fitsMount, manufacturersForMount, impulseClassesForMount, impulseLetter, filterMotors, matchesMotorText,
 } from '../services/motorDb.js';
-import { exToDbEntry, loadExMotors } from '../services/exMotors.js';
+import { acknowledgeExMotorIdRepair, exToDbEntry, loadExMotors } from '../services/exMotors.js';
 import { delayPolicy, fixedPluggedOnly } from '../services/motorDelayPolicy.js';
 import { loadoutMotorNames, mountedDelayEntry } from '../services/motorLabels.js';
 import { commentsOf, commentTypesOf, runHasDanger, runStabilityState, type DesignMatchKey, type SimRun } from '../services/simReport.js';
@@ -422,13 +422,20 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   // design page and the stale one here: two apogees for one motor, which is
   // the trust problem v0.135 was written to remove (audit 2026-09-22).
   const catalogue = useCatalogue();
-  const { allMotors, listedExMotors, exLibraryCaution } = useMemo(() => {
+  const { allMotors, listedExMotors, caution } = useMemo(() => {
     const notes: string[] = [];
-    const motors = loadExMotors(notes, prefs.units);
-    const exLibraryCaution = noteFlags(notes).find(note => note.kind === 'I15.ex-library-unreadable');
+    const motors = loadExMotors(notes, prefs.units, false);
+    const caution = noteFlags(notes).find(note => note.kind === 'I15.ex-library-unreadable' || note.kind === 'I15.ex-library-ids');
     return { allMotors: [...catalogue, ...motors.map(exToDbEntry)],
-      listedExMotors: new Map(motors.map(m => [m.motorId, m])), exLibraryCaution };
+      listedExMotors: new Map(motors.map(m => [m.motorId, m])), caution };
   }, [catalogue, prefs.units]);
+  // The repair is announced once, so its line has to outlive the read that brought it. The other caution is about the
+  // library as it reads now.
+  const [idRepair] = useState(caution?.kind === 'I15.ex-library-ids' ? caution : undefined);
+  const exLibraryCaution = caution ?? idRepair;
+  useEffect(() => {
+    if (exLibraryCaution?.kind === 'I15.ex-library-ids') acknowledgeExMotorIdRepair();
+  }, [exLibraryCaution]);
   const motorNames = useMemo(() => batchMotorNames(allMotors), [allMotors]);
   const nozzleMotorName = useMemo(() => {
     const motorId = assignedMotorIds[sel.id];

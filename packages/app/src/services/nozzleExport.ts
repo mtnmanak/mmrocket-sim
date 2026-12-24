@@ -3,7 +3,8 @@ import type { RocketTree } from '@online-openrocket/engine';
 import { asStageNodes, nameOr, nozzleStages } from '../tree/treeModel.js';
 
 /** Unsupported formats must not silently lose a typed exit or durable OFF. */
-export function nozzleExportNotes(tree: RocketTree, format: '.rkt' | '.CDX1', exportedEngines: readonly (string | null)[] = []): string[] {
+export function nozzleExportNotes(tree: RocketTree, format: '.rkt' | '.CDX1', exportedEngines: readonly (string | null)[] = [],
+  switchedOffWithMotor: readonly boolean[] = []): string[] {
   const stages = asStageNodes(tree);
   return nozzleStages(tree).flatMap((s) => {
     const d = s['nozzleExitDiameter'];
@@ -12,7 +13,10 @@ export function nozzleExportNotes(tree: RocketTree, format: '.rkt' | '.CDX1', ex
       const index = stages.indexOf(s);
       // The writer puts 0 in both booster slots when the stage has no exported
       // engine, and a readable stated 0 reopens as OFF (ruling D2).
-      if (index > 0 && !exportedEngines[index]) return [`${name}: .CDX1 writes 0 (OFF) for this stage because it has no exported engine, so any automatic exit is lost and the stage reopens with nozzle effects off. Keep an .ork copy.`];
+      if (index > 0 && !exportedEngines[index]) {
+        const reason = switchedOffWithMotor[index] ? 'this booster is switched off' : 'it has no exported engine';
+        return [`${name}: .CDX1 writes 0 (OFF) for this stage because ${reason}, so any automatic exit is lost and the stage reopens with nozzle effects off. Keep an .ork copy.`];
+      }
       return [`${name}: .CDX1 writes the flown automatic exit, or 0 (OFF) when none is flown; automatic motor-following is lost on reopen. Keep an .ork copy.`];
     }
     if (typeof d !== 'number' || !Number.isFinite(d) || d < 0) return [];

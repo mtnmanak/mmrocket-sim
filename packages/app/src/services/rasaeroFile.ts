@@ -16,7 +16,7 @@ import type { ComponentNode, MotorSpec, RocketTree } from '@online-openrocket/en
 import {
   flownRodAimDeg, importLaunchValue, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE, WIND_MS_RANGE, type LaunchConditions,
 } from './launchConditions.js';
-import { asStageNodes, flownInstanceCount, freshId, mountMotorCount, mountsIn, nameOr, protuberanceFrontalArea } from '../tree/treeModel.js';
+import { asStageNodes, EMPTY_DESIGN_SAVE_MESSAGE, flownInstanceCount, freshId, mountMotorCount, mountsIn, nameOr, protuberanceFrontalArea } from '../tree/treeModel.js';
 import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelNum, kernelRecoveryCd } from '../tree/kernelDefaults.js';
 import { flownTransitionEnds } from '../tree/transitionRadii.js';
 import { outerProfile } from '../tree/shapeProfile.js';
@@ -2186,6 +2186,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
 export interface Cdx1ExportEngine {
   designation: string;
   manufacturer?: string;
+  cdx1SourceManufacturer?: string;
+  matchContext?: OrkMotorRef['matchContext'];
   /** Kernel ignition event; charge timers also require the lower motor's delay. */
   ignitionEvent?: string;
   /** Seconds after ignitionEvent; CDX1 stores a burnout-relative timer. */
@@ -2206,6 +2208,8 @@ export interface Cdx1ExportInput {
   tree: FlightTree;
   /** Active configuration (or detached working set); recovery has only global file slots. */
   overrides?: FlightOverrides;
+  /** Stage marks from the working configuration, after synchronizing its motors. */
+  stageActiveness?: Readonly<Record<string, boolean>>;
   /** Loaded launch mass (kg) and CG (m), for the mandatory simulation block. */
   launchMassKg?: number;
   launchCgM?: number;
@@ -2567,6 +2571,10 @@ export interface Cdx1WrittenParts {
   canLiners: Set<ComponentNode>;
   /** The fin sets the file carries. */
   fins: Set<ComponentNode>;
+  /** Transition and boat-tail fins reopen as editable freeform sets. */
+  transitionFins: Set<ComponentNode>;
+  /** Bumps on written fin cans whose drag has no file field. */
+  omittedCanProtuberances: Set<ComponentNode>;
   /** The launch lug whose size each written tube carries (its first). */
   lugs: Set<ComponentNode>;
   /** Imported hardware whose original fields the writer carries. */
@@ -2595,15 +2603,28 @@ export function cdx1WrittenParts(tree: RocketTree): Cdx1WrittenParts {
   const stages = asStageNodes(tree);
   const out: Cdx1WrittenParts = {
     stages, exterior: new Set(), canShoulders: new Set(), fins: new Set(), lugs: new Set(), hardware: new Set(), pods: new Map(),
-    steppedCans: new Set(), canLiners: new Set(),
+    steppedCans: new Set(), canLiners: new Set(), transitionFins: new Set(), omittedCanProtuberances: new Set(),
     boosterShoulders: new Map(), boosterBoatTails: new Map(), recovery: cdx1RecoverySlots(tree),
   };
-  const finsOn = (p: ComponentNode) => { const f = cdx1FinSetOf(p); if (f) out.fins.add(f); };
+  const finsOn = (p: ComponentNode) => {
+    const f = cdx1FinSetOf(p);
+    if (!f) return;
+    out.fins.add(f);
+    if (p.type === 'transition') out.transitionFins.add(f);
+  };
   const lugOn = (t: ComponentNode) => { const l = cdx1LugOf(t); if (l) out.lugs.add(l); };
   const hardwareOn = (tubes: ComponentNode[]) => {
     const { guide, shoes } = cdx1HardwareOf(tubes);
     if (guide) out.hardware.add(guide);
     for (const shoe of shoes) out.hardware.add(shoe);
+  };
+  const finCanHardwareOn = (can: ComponentNode) => {
+    hardwareOn([can]);
+    for (const child of can.children ?? []) {
+      if ((child.type as string) === 'protuberance' && child['rasaeroHardware'] !== 'railguide' && child['rasaeroHardware'] !== 'launchshoe') {
+        out.omittedCanProtuberances.add(child);
+      }
+    }
   };
   const chain = cdx1ExternalChain(stages[0]);
   const writtenLength = (lengthM: number) => Number(cdx1FinLengthText(lengthM)) / IN;
@@ -2636,14 +2657,15 @@ export function cdx1WrittenParts(tree: RocketTree): Cdx1WrittenParts {
     finsOn(n);
     if (n.type !== 'bodytube') continue;
     lugOn(n);
-    hardwareOn([n]);
+    if (out.steppedCans.has(n)) finCanHardwareOn(n);
+    else hardwareOn([n]);
     for (const pod of (n.children ?? []).filter((c) => (c.type as string) === 'podset')) {
       const part = cdx1PodPart(n, pod, ends);
       if (part.kind === 'refused') continue;
       out.pods.set(pod, part);
       if (part.kind === 'boatTail') { out.exterior.add(part.boatTail); finsOn(part.boatTail); continue; }
       out.exterior.add(part.can); finsOn(part.can); lugOn(part.can);
-      hardwareOn([part.can]);
+      finCanHardwareOn(part.can);
       if (part.shoulder) { out.exterior.add(part.shoulder); out.canShoulders.add(part.shoulder); }
     }
   }
@@ -2747,7 +2769,7 @@ export function cdx1RecoveryDelayNote(tree: RocketTree, units?: UnitSelection): 
 export type Cdx1LaunchFigures = Pick<Cdx1ExportInput, 'launchMassKg' | 'launchCgM' | 'launchStages'>;
 
 /** The writer and save notes must agree on which stages carry an engine. */
-export function cdx1EngineSlots({ tree, motors, engineExport, notes }: Pick<Cdx1ExportInput, 'tree' | 'motors' | 'engineExport' | 'notes'>,
+export function cdx1EngineSlots({ tree, motors, engineExport, stageActiveness, notes }: Pick<Cdx1ExportInput, 'tree' | 'motors' | 'engineExport' | 'stageActiveness' | 'notes'>,
   refuseClusters = false, stackWt?: (stageIdx: number) => string) {
   const stagesIn = asStageNodes(tree);
   // Per-stage engine strings, desktop format 'DESIGNATION  (ABBREV)' — two
@@ -2764,15 +2786,20 @@ export function cdx1EngineSlots({ tree, motors, engineExport, notes }: Pick<Cdx1
   // .CDX1 export — and the first fix filled a parallel delays array by
   // side-effect pushes on each of the map's exit paths, one future
   // early-return away from writing Booster1's delay into the Sustainer cell.
-  return stagesIn.map((st, stIdx): { engine: string | null; ignitionDelay: number; motor?: Cdx1ExportEngine; delayLossNoted?: true } => {
+  return stagesIn.map((st, stIdx): { engine: string | null; ignitionDelay: number; motor?: Cdx1ExportEngine; delayLossNoted?: true;
+    switchedOff?: true; excludedMotors?: Cdx1ExportEngine[]; excludedLoadedMotor?: boolean } => {
     if (!engineOn || !motors) return { engine: null, ignitionDelay: 0 };
+    const switchedOff = stIdx > 0 && overrideFor(stageActiveness, st.id ?? '') === false;
+    const excludedMotors: Cdx1ExportEngine[] = [];
     let found: Cdx1ExportEngine | undefined;
     let motorCount = 0;
     const seek = (nodes: ComponentNode[]) => {
       for (const n of nodes) {
         if (n.id && Object.hasOwn(motors, n.id) && motors[n.id]) {
           const candidate = motors[n.id]!;
-          if (candidate.cdx1Omission) {
+          if (switchedOff) {
+            excludedMotors.push(candidate);
+          } else if (candidate.cdx1Omission) {
             const provenance = st[OVERRIDE_INCLUDES_MOTOR];
             const retained = typeof provenance === 'string' && nnum(st, 'overrideMass', 0) > 0
               && namesSameMotor(provenance, candidate.designation);
@@ -2790,6 +2817,8 @@ export function cdx1EngineSlots({ tree, motors, engineExport, notes }: Pick<Cdx1
       }
     };
     seek(st.children ?? []);
+    if (switchedOff) return { engine: null, ignitionDelay: 0, switchedOff: true, excludedMotors,
+      excludedLoadedMotor: excludedMotors.some(candidate => !candidate.cdx1Omission) };
     if (motorCount > 1 && refuseClusters) {
       // An unnamed stage by the number Motors & Configuration shows for it.
       throw new Error(`RASAero supports one engine per stage — “${noteField(nameOr(st, `Stage ${stIdx + 1}`))}” has ${motorCount} motors. `
@@ -2798,6 +2827,11 @@ export function cdx1EngineSlots({ tree, motors, engineExport, notes }: Pick<Cdx1
     // Only a burnout-triggered motor has a delay this format can express; a
     // launch-stage motor, or any other ignition event, writes RASAero's own 0.
     const abbrev = found ? rasaeroManufacturerAbbrev(found.manufacturer) : null;
+    const sourceMaker = found?.cdx1SourceManufacturer
+      ?? (found?.matchContext?.source === 'rasaero' ? found.manufacturer : undefined);
+    if (found && sourceMaker?.toUpperCase() === 'LOKI' && abbrev === 'LR') {
+      notes?.push(`Motor “${noteField(found.designation)}”: .CDX1 changes the maker in its engine text from “(${noteField(sourceMaker)})” to “(LR)”.`);
+    }
     const ignitionDelay = abbrev && knownIgnitionEvent(found?.ignitionEvent) === 'burnout' ? (found?.ignitionDelay ?? 0) : 0;
     if (found && abbrev && stIdx === stagesIn.length - 1
       && (knownIgnitionEvent(found.ignitionEvent) ?? 'automatic') === 'automatic' && (found.ignitionDelay ?? 0) !== 0) {
@@ -2819,7 +2853,7 @@ export function cdx1EngineSlots({ tree, motors, engineExport, notes }: Pick<Cdx1
   });
 }
 
-export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM, launchStages, launch, motors, engineExport, machAlt, notes, units = INITIAL_UNITS, dryRun }: Cdx1ExportInput): string {
+export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launchMassKg, launchCgM, launchStages, launch, motors, engineExport, machAlt, notes, units = INITIAL_UNITS, dryRun }: Cdx1ExportInput): string {
   // CDX1 can carry only the effective recovery, not its separate own setting.
   // Disclose the lost layer even for one configuration (audit 2026-10-11, FC-3).
   for (const chute of cdx1Chutes(tree)) {
@@ -2841,27 +2875,43 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   noteHoles(tree.components);
   const stagesIn = asStageNodes(tree);
   if (stagesIn.length > 3) throw new Error('RASAero supports at most 3 stages.');
+  if (stagesIn.every(stage => cdx1ExternalChain(stage).length === 0)) throw new Error(EMPTY_DESIGN_SAVE_MESSAGE);
 
   // Each prefix includes its loaded motors. Zero marks an unstated weight.
   const figure = (i: number): Cdx1StageFigures | undefined => i < stagesIn.length
     ? (stagesIn.length === 1 ? { mass: launchMassKg ?? 0, cg: launchCgM ?? 0 } : launchStages?.[i]) : undefined;
   const stackWt = (i: number): string => cdx1FormatNumber((figure(i)?.mass ?? 0) * LB);
-  const stageSlots = cdx1EngineSlots({ tree, motors, engineExport, notes }, true, stackWt);
+  const stageSlots = cdx1EngineSlots({ tree, motors, engineExport, stageActiveness, notes }, true, stackWt);
   const stageEngines = stageSlots.map((s) => s.engine);
   for (const [i, slot] of stageSlots.entries()) {
-    if (stageEngines.slice(i + 1).some(Boolean)) continue;
-    const stage = stagesIn[i];
-    const entries = (nodes: ComponentNode[]): Cdx1ExportEngine[] => nodes.flatMap(n => [
-      ...(n.id && motors?.[n.id] && !motors[n.id]!.cdx1Omission ? [motors[n.id]!] : []), ...entries(n.children ?? []),
-    ]);
-    for (const motor of entries(stage?.children ?? [])) {
-      if (slot.engine && knownIgnitionEvent(motor.ignitionEvent) === 'burnout') notes?.push(`Motor “${noteField(motor.designation)}” reopens at launch with no delay because there is no exported lower engine; its burnout trigger is not kept. This can turn an unlit motor into a lit motor and change the flight. Save .ork to keep the timing.`);
+    const stage = stagesIn[i]!;
+    const lowerEngine = stageEngines.slice(i + 1).some(Boolean);
+    if (slot.engine && slot.motor && !lowerEngine) {
+      if (!stageSlots[i + 1]?.excludedLoadedMotor && knownIgnitionEvent(slot.motor.ignitionEvent) === 'burnout') {
+        notes?.push(`Motor “${noteField(slot.motor.designation)}” reopens at launch with no delay because there is no exported lower engine; its burnout trigger is not kept. This can turn an unlit motor into a lit motor and change the flight. Save .ork to keep the timing.`);
+      }
+      slot.ignitionDelay = 0;
     }
-    slot.ignitionDelay = 0;
-  }
-  for (const [i, stage] of stagesIn.entries()) if (i > 0 && !stageEngines[i]) {
-    notes?.push(`${noteField(nameOr(stage, `Stage ${i + 1}`))}: no booster engine is exported, so RASAero excludes this stage. `
-      + 'Its weight and CG cells are ignored when reopened; its mass and balance use the computed construction figures. Save .ork to preserve them.');
+    if (i === 0 || slot.engine) continue;
+    // The reader lights the lowest exported engine at launch and every other one on the burnout of the stage right below it.
+    // With this stage left out and an engine further down, that burnout never comes. An automatic or charge-relative motor
+    // has a line of its own for this, unless the motor left out here is one the app loaded.
+    const above = stageSlots[i - 1]!;
+    const aboveEvent = knownIgnitionEvent(above.motor?.ignitionEvent ?? null) ?? 'automatic';
+    const unlit = above.engine && lowerEngine && aboveEvent !== 'never'
+      && (slot.excludedLoadedMotor || (aboveEvent !== 'automatic' && aboveEvent !== 'ejectioncharge'))
+      ? ' The motor above it would stay unlit on reopening, because it waits for the burnout of this stage.' : '';
+    if (slot.excludedMotors?.length) {
+      const motorNames = new Intl.ListFormat('en').format(slot.excludedMotors.map(m => noteField(m.designation)));
+      const timing = unlit || (slot.excludedLoadedMotor && above.engine && !lowerEngine ? ' The motor above it then lights at launch.' : '');
+      notes?.push(`“${noteField(nameOr(stage, `Stage ${i + 1}`))}” is switched off in this configuration, so RASAero flies without it. `
+        + (slot.excludedLoadedMotor ? "The app's own flights include it. " : '')
+        + `Its ${slot.excludedMotors.length === 1 ? 'motor' : 'motors'} (${motorNames}) and its separation setting do not come back when this file is opened again.${timing} `
+        + 'The reader skips its launch weight and CG settings.');
+    } else {
+      notes?.push(`${noteField(nameOr(stage, `Stage ${i + 1}`))}: no booster engine is exported, so RASAero excludes this stage. `
+        + `Its weight and CG cells are ignored when reopened; its mass and balance use the computed construction figures.${unlit} Save .ork to preserve them.`);
+    }
   }
   /**
    * A stage's nozzle exit diameter in INCHES, which is the unit this format
@@ -2875,6 +2925,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   };
   const stageIgnitionDelays = stageSlots.map((s, i) => {
     if (!s.engine) return 0;
+    if (stageSlots[i + 1]?.excludedLoadedMotor) return 0;
     if (knownIgnitionEvent(s.motor?.ignitionEvent) !== 'ejectioncharge') return s.ignitionDelay;
     const upper = `“${noteField(s.motor!.designation)}”`;
     const lower = stageSlots[i + 1];
@@ -3459,6 +3510,9 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   // site: at 2,682 m that re-opened 17.4 °C too warm, 0.8824 kg/m³ against the
   // 0.9393 flown. 59 °F is still what a sea-level site writes.
   const air = padAir(launch ?? {});
+  if (air.temperatureFromSite) {
+    notes?.push('Temperature is blank. The .CDX1 saves the temperature for the current site as a fixed value. After reopening, clear Temperature to let it follow Site altitude again.');
+  }
   let altitudeFt = fmt(air.altitudeM * FT);
   const pressureHPa = air.pressurePa / 100;
   // A rounded altitude can move a sea-level equivalent off a closed band edge.
@@ -3586,14 +3640,8 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   emit(`<Booster1SeparationDelay>${stageSeparationDelay(1)}</Booster1SeparationDelay>`);
   emit(`<Booster1IgnitionDelay>${fmt(stageIgnitionDelays[1] ?? 0)}</Booster1IgnitionDelay>`);
   emit(`<Booster1CG>${stackCg(1)}</Booster1CG>`);
-  // Gated on the engine exactly as IncludeBooster1 below is, which is what
-  // RASAero's own files do: across the 132 simulations in the 66-file corpus
-  // here, every simulation whose IncludeBooster1 is not True carries a zero.
+  // A simulation's nozzle is zero when its booster is excluded. The design retains the staged geometry.
   emit(`<Booster1NozzleDiameter>${stageEngines[1] ? stageNozzleIn(1) : '0'}</Booster1NozzleDiameter>`);
-  // IncludeBooster mirrors the desktop (mount present && is a motor mount):
-  // True only when that stage got an engine string. A sim that claims a
-  // booster without an engine is another null lookup waiting to happen. The
-  // design-level UseBooster flags still carry the staged geometry.
   emit(`<IncludeBooster1>${stageEngines[1] ? 'True' : 'False'}</IncludeBooster1>`);
   if (stageEngines[2]) emit(`<Booster2Engine>${esc(stageEngines[2])}</Booster2Engine>`);
   emit(`<Booster2LaunchWt>${stackWt(2)}</Booster2LaunchWt>`);
@@ -3613,7 +3661,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
   const noteHardware = (nodes: ComponentNode[]): void => {
     for (const node of nodes) {
       if ((node['rasaeroHardware'] === 'railguide' || node['rasaeroHardware'] === 'launchshoe') && !writtenHardware.has(node)) {
-        notes?.push(`“${noteField(nameOr(node, 'RASAero hardware'))}”: its rail-guide or launch-shoe fields are not kept. Its drag settings, pair count, dimensions after rounding, or supported tube's single guide-pair slot cannot be represented there; only grouped protuberance frontal area on a sustainer body tube can be saved, subject to rounding and two plate-angle slots. Other locations lose any nonzero drag it has. Save .ork to keep the part and check predicted apogee before flying the exported file.`);
+        notes?.push(`“${noteField(nameOr(node, 'RASAero hardware'))}”: its rail-guide or launch-shoe fields are not kept. Its drag settings, pair count, dimensions after rounding, or supported tube's single guide-pair slot cannot be represented there; only grouped protuberance frontal area on a regular sustainer body tube can be saved, subject to rounding and two plate-angle slots. Other locations lose any nonzero drag it has. Save .ork to keep the part and check predicted apogee before flying the exported file.`);
       }
       noteHardware(node.children ?? []);
     }

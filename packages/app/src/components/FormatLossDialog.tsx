@@ -20,7 +20,8 @@ export function FormatLossDialog({ report, confirm, onSave, onSaveOrk, onClose }
     </>}
     </Note>
     <div className="modal-actions">
-      <button className="file-btn" onClick={onSaveOrk}>{confirm || report.refused ? 'Save .ork instead' : 'Save .ork'}</button>
+      {report.orkFallback !== false &&
+        <button className="file-btn" onClick={onSaveOrk}>{confirm || report.refused ? 'Save .ork instead' : 'Save .ork'}</button>}
       {confirm && !report.refused && <button className="file-btn modal-danger" onClick={onSave}>Save {ext} anyway</button>}
       <button className="file-btn" onClick={onClose}>{confirm && !report.refused ? 'Cancel' : 'Close'}</button>
     </div>

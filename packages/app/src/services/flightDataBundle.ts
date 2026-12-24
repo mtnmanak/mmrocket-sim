@@ -97,7 +97,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
   // as that design's flight. Keep its normal flightdata guards at the caller.
   const design = clean(input.design);
   const designExportNotes = [...(design.notes ?? [])];
-  let xml = exportOrk({ ...design, notes: designExportNotes, onOmittedMotor: () => {
+  let xml = exportOrk({ ...design, allowEmptyRecovery: true, notes: designExportNotes, onOmittedMotor: () => {
     designExportNotes.push('A motor could not be included in the design file. Review its motor assignments before using the file for another simulation.');
   } });
   if (!includeCoordinates) xml = xml.replace(/<launch(?:latitude|longitude)\b[^>]*>[^<]*<\/launch(?:latitude|longitude)>\s*/g, '');

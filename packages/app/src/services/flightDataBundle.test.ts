@@ -37,6 +37,13 @@ const input = () => ({ design: { name: 'Test', tree: defaultTree(),
 const filesOf = (x: FlightDataBundleInput = input()) => unzipSync(buildFlightDataBundle(x).bytes);
 
 describe('flight-data bundle', () => {
+  it('exports a recorded run when the current design is empty', () => {
+    const x = input();
+    const files = filesOf({ ...x, design: { ...x.design, tree: { components: [] } } });
+    expect(strFromU8(files['design.ork']!)).toContain('<name>Test</name>');
+    expect(JSON.parse(strFromU8(files['run.json']!))).toMatchObject({ id: run.id, maxAltitude: run.maxAltitude });
+    expect(files['run.csv']).toBeDefined();
+  });
   const deployment = { openingOk: true, descentOk: true, velocityAtDeployment: 10, descentRate: 5,
     device: 'Main', isLanding: true, time: 2 } as DeploymentReport;
   const checked = { ...run, safeLiftoffSpeed: true, safeThrustToWeight: true, staticMarginOk: true,

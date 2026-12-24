@@ -1144,7 +1144,7 @@ describe('lane C EX import regressions', () => {
 
     const write = addExMotors([second!]);
     expect(write.replaced).toEqual(['R99']);
-    expect(write.motors).toEqual([first, second]);
+    expect(write.motors).toEqual([first, { ...second, motorId: `${first!.motorId}~2` }]);
     expect(exToMotorSpec(getExMotor(first!.motorId)!, 0).times.at(-1)).toBe(1.6);
   });
 

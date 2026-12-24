@@ -8,6 +8,7 @@ import { ConfigPartEditors } from './ConfigPartEditors.js';
 import { DesignFlightSetting } from './DesignFlightSetting.js';
 import type { FlightTree } from '../model/design.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
+import { EMPTY_DESIGN_SAVE_MESSAGE } from '../tree/treeModel.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
@@ -22,6 +23,12 @@ it.each([false, true])('lossy save/refusal has one operation block; refused=%s',
   expect(host.querySelectorAll('.message-tier')).toHaveLength(1);
   expect(host.querySelector(refused ? '.message-danger' : '.message-caution')).not.toBeNull();
   expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Save .rkt anyway')).toBe(!refused);
+});
+
+it.each(['rkt', 'cdx1'] as const)('offers only Close when the empty design cannot save as %s or ORK', format => {
+  act(() => root.render(<FormatLossDialog report={{ format, losses: [], refused: EMPTY_DESIGN_SAVE_MESSAGE, orkFallback: false }}
+    confirm onClose={noop} onSave={noop} onSaveOrk={noop} />));
+  expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Close']);
 });
 
 it.each([

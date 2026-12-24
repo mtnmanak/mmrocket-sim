@@ -5,6 +5,17 @@ import { compileGuide } from '../../../scripts/build-user-guide.mjs';
 const html = () => [...compileGuide().ts.matchAll(/"html": (".*")/g)]
   .map((match) => JSON.parse(match[1])).join('\n');
 
+it('names all motor file types in the duplicate embedded ID instructions', () => {
+  const paragraph = html().match(/<p>An embedded EX motor with unreadable fields.*?<\/p>/s)?.[0];
+  expect(paragraph).toContain('re-import the original <code>.eng</code>, <code>.rse</code> or <code>.txt</code> motor files');
+});
+
+it('explains the CDX1 booster refusal and how the app flies an excluded stage', () => {
+  const paragraph = html().match(/<p>For <code>\.CDX1<\/code>, a blank .*?<\/p>/s)?.[0];
+  expect(paragraph).toContain("The app's own flights still include that stage and any motor loaded for flight.");
+  expect(paragraph).toContain('If Booster 1 is switched off and Booster 2 would be included, the app refuses to save the .CDX1.');
+});
+
 it('Dec21:BX-15 describes the Rocket filename fallback with room for an export prefix', () => {
   expect(html().match(/Generated filenames for that design[^.]+\./)?.[0])
     .toBe('Generated filenames for that design use <strong>Rocket</strong> as the rocket’s name.');

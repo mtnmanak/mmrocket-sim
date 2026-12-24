@@ -20,7 +20,7 @@ import {
   sortMotors, type CatalogueChange, type MotorDbEntry, type MotorSortKey,
 } from '../services/motorDb.js';
 import {
-  deleteExMotor, exLibraryBackupNote, exToDbEntry, getExMotor, loadExMotors, requireListedExMotor,
+  acknowledgeExMotorIdRepair, deleteExMotor, exLibraryBackupNote, exToDbEntry, getExMotor, loadExMotors, requireListedExMotor,
 } from '../services/exMotors.js';
 import {
   bundledFiles, defaultDelay, headerMasses, knownNoPublishedCurve, pickSampleFile,
@@ -357,9 +357,13 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   // loader's own (D7 I15: a stored motor that did not load is Caution).
   const [initialEx] = useState(() => {
     const notes: string[] = [];
-    const motors = loadExMotors(notes, prefs.units);
-    return { motors, notice: notes.join(' ') || null, tier: highestTier(noteFlags(notes)) };
+    const motors = loadExMotors(notes, prefs.units, false);
+    const flags = noteFlags(notes);
+    return { motors, notice: notes.join(' ') || null, tier: highestTier(flags), idRepair: flags.some(note => note.kind === 'I15.ex-library-ids') };
   });
+  useEffect(() => {
+    if (initialEx.idRepair) acknowledgeExMotorIdRepair();
+  }, [initialEx.idRepair]);
   const [importTier, setImportTier] = useState<NoteTier>(initialEx.tier);
   /** The tier the import notice alone carries — what remains once its error is replaced. */
   const [noticeTier, setNoticeTier] = useState<NoteTier>(initialEx.tier);

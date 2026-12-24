@@ -109,7 +109,8 @@ export const EXIT_MAX_FRACTION_OF_CASE = 0.75;
 export function exitDiameterFromRse(
   exitDiaMm: number | null, caseDiaMm: number, units: UnitSelection = INITIAL_UNITS,
 ): { exitDiameterM: number } | { rejected: string } | null {
-  if (exitDiaMm === null || !Number.isFinite(exitDiaMm) || exitDiaMm === 0) return null;
+  if (exitDiaMm === null || exitDiaMm === 0) return null;
+  if (!Number.isFinite(exitDiaMm)) return { rejected: '(not a plain decimal number)' };
   if (exitDiaMm < 0) return { rejected: `${exitDiaMm} mm (a negative diameter)` };
   if (!Number.isFinite(caseDiaMm) || caseDiaMm <= 0) return null;
   const f = exitDiaMm / caseDiaMm;
@@ -338,19 +339,98 @@ export function loadExMotorIdentities(): Pick<ExMotor, 'motorId' | 'designation'
   }
 }
 
-export function loadExMotors(notes?: string[], units: UnitSelection = INITIAL_UNITS): ExMotor[] {
-  if (unstored) return unstored;
+let pendingIdRepairs = 0;
+let pendingIdVariants = false;
+let unsavedIdRepair: string | null = null;
+const ID_REPAIR_KEY = `${KEY}.id-repairs`;
+
+function storedIdRepairs(): { count: number; hasVariants: boolean } {
+  const [storedCount, kind] = (localStorage.getItem(ID_REPAIR_KEY) ?? '').split(':');
+  const count = Number(storedCount);
+  return Number.isSafeInteger(count) && count > 0
+    ? { count, hasVariants: kind !== 'identical' }
+    : { count: 0, hasVariants: false };
+}
+
+function rememberSavedIdRepairs(): void {
+  unsavedIdRepair = null;
+  if (!pendingIdRepairs) return;
+  try {
+    const saved = storedIdRepairs();
+    const kind = saved.hasVariants || pendingIdVariants ? '' : ':identical';
+    localStorage.setItem(ID_REPAIR_KEY, `${saved.count + pendingIdRepairs}${kind}`);
+    pendingIdRepairs = 0;
+    pendingIdVariants = false;
+  } catch { /* Keep the notice in memory if the marker cannot be saved. */ }
+}
+
+export function acknowledgeExMotorIdRepair(): void {
+  pendingIdRepairs = 0;
+  pendingIdVariants = false;
+  try { localStorage.removeItem(ID_REPAIR_KEY); } catch { /* Storage may be unavailable. */ }
+}
+
+const storedMassText = (value: unknown): string => value !== null && typeof value === 'object'
+  ? Array.isArray(value) ? 'list' : 'object'
+  : noteField(String(value));
+
+export function loadExMotors(notes?: string[], units: UnitSelection = INITIAL_UNITS, acknowledgeRepair = true): ExMotor[] {
   const unreadable = () => {
-    if (notes) cautionNote(notes, 'I15.ex-library-unreadable', 'The stored motor library could not be read. Its data was left in this browser. Keep the original .eng or .rse files so you can re-import the motors you need.');
+    if (notes) cautionNote(notes, 'I15.ex-library-unreadable', 'The stored motor library could not be read. Its data was left in this browser. Keep the original .eng, .rse or .txt files so you can re-import the motors you need.');
     return [];
   };
+  const noteIdRepair = () => {
+    if (!notes) return;
+    let saved = { count: 0, hasVariants: false };
+    try { saved = storedIdRepairs(); } catch { /* The in-memory notice remains available. */ }
+    const count = pendingIdRepairs + saved.count;
+    if (!count) return;
+    cautionNote(notes, 'I15.ex-library-ids', `Some older motor library entries had a shared ID. The app gave ${count === 1 ? 'the later entry its own ID' : `${count} later entries their own IDs`} so each row loads separately.`
+      + (pendingIdVariants || saved.hasVariants ? ' Check the curve when choosing a variant.' : '')
+      + (unsavedIdRepair ? ' Browser storage did not save the new IDs.' : ''));
+    if (acknowledgeRepair) acknowledgeExMotorIdRepair();
+  };
+  if (unstored) { noteIdRepair(); return unstored; }
   try {
     const raw = localStorage.getItem(KEY);
-    const list: unknown = raw === null ? [] : JSON.parse(raw);
+    if (raw === null) {
+      unsavedIdRepair = null;
+      acknowledgeExMotorIdRepair();
+      return [];
+    }
+    if (unsavedIdRepair && raw !== unsavedIdRepair) {
+      pendingIdRepairs = 0;
+      pendingIdVariants = false;
+      unsavedIdRepair = null;
+    }
+    const list: unknown = JSON.parse(raw);
     if (!Array.isArray(list)) return unreadable();
+    const reserved = new Set(list.flatMap(value => validExMotorIdentity(value) ? [value['motorId']] : []));
+    const firstById = new Map<string, ExMotor>();
+    const nextSuffix = new Map<string, number>();
     const valid: ExMotor[] = [];
-    for (const value of list) {
-      if (validExMotor(value)) { valid.push(repairStoredExMotor(value, notes)); continue; }
+    let idRepairs = 0;
+    let hasVariants = false;
+    for (const [index, value] of list.entries()) {
+      if (validExMotor(value)) {
+        let entry = value;
+        const first = firstById.get(value.motorId);
+        if (first) {
+          let suffix = nextSuffix.get(value.motorId) ?? 2;
+          let id: string;
+          do { id = boundedExId(value.motorId, `~${suffix++}`); } while (reserved.has(id));
+          nextSuffix.set(value.motorId, suffix);
+          reserved.add(id);
+          entry = { ...value, motorId: id };
+          list[index] = entry;
+          idRepairs++;
+          hasVariants ||= exMotorIdentity(first) !== exMotorIdentity(value);
+        } else {
+          firstById.set(value.motorId, value);
+        }
+        valid.push(repairStoredExMotor(entry, notes));
+        continue;
+      }
       // The browser reports these once on opening; routine library lookups
       // only refuse them, without repeating notices (audit 2026-10-11, S1c-5).
       if (notes) {
@@ -358,13 +438,22 @@ export function loadExMotors(notes?: string[], units: UnitSelection = INITIAL_UN
         const name = /[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(designation)
           ? noteField(designation, 160).trim() || '(unnamed)' : '(unnamed)';
         const reason = !record(value) ? null
-          : !finite(value['totalWeightG']) ? `loaded mass “${noteField(String(value['totalWeightG']))}” is not a finite number`
-            : !finite(value['propWeightG']) ? `propellant mass “${noteField(String(value['propWeightG']))}” is not a finite number`
+          : !finite(value['totalWeightG']) ? `loaded mass “${storedMassText(value['totalWeightG'])}” is not a finite number`
+            : !finite(value['propWeightG']) ? `propellant mass “${storedMassText(value['propWeightG'])}” is not a finite number`
               : massProblem(value['propWeightG'], value['totalWeightG'], units)
                 ?? (validExMotorFields(value) ? exMotorFlightProblem(value) : null);
-        cautionNote(notes, 'I15.stored-ex-refused', `Stored EX motor ${noteField(name)} was not loaded: ${reason ?? 'invalid dimensions, curve or motor fields'}. Re-import its original .eng/.rse file.`);
+        cautionNote(notes, 'I15.stored-ex-refused', `Stored EX motor ${noteField(name)} was not loaded: ${reason ?? 'invalid dimensions, curve or motor fields'}. Re-import its original .eng, .rse or .txt file.`);
       }
     }
+    if (idRepairs) {
+      if (raw !== unsavedIdRepair) {
+        pendingIdRepairs += idRepairs;
+        pendingIdVariants ||= hasVariants;
+      }
+      try { localStorage.setItem(KEY, JSON.stringify(list)); rememberSavedIdRepairs(); }
+      catch { unsavedIdRepair = raw; }
+    }
+    noteIdRepair();
     return valid;
   } catch {
     return unreadable();
@@ -455,6 +544,7 @@ function persist(motors: ExMotor[], removed: readonly string[] = []): ExLibraryW
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       localStorage.setItem(KEY, json);
+      rememberSavedIdRepairs();
       exhaustedCacheSize = undefined;
       unstored = null;
       changedLibrary();
@@ -597,7 +687,7 @@ export function addExMotors(added: ExMotor[]): ExImport {
     incoming.set(identity, { motor, key });
     nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
   }
-  // Target the matched row even if an old library has more than one row with its ID.
+  // Target the matched row by identity.
   const updates = new Map<ExMotor, ExMotor>();
   const newEntries: ExMotor[] = [];
   const batchNames = new Set<string>();
@@ -1149,8 +1239,8 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
     // 1,275 engine records in the local .rse corpus say exitDia="0."; the one
     // that does not is a real 5 mm exit on an 18 mm Klima B2. throatDia is
     // deliberately NOT read: no line of this app or its kernel uses a throat.
-    // Absent or blank is NaN, which exitDiameterFromRse reads as no exit.
-    const exit = exitDiameterFromRse(parseDecimal(el.getAttribute('exitDia')), numAttr('dia'), units);
+    const exitText = el.getAttribute('exitDia')?.trim();
+    const exit = exitDiameterFromRse(exitText ? parseDecimal(exitText) : null, numAttr('dia'), units);
     // Said, not just dropped (audit 2026-09-22): the v0.137 notes and the guide
     // promise an out-of-band exit "is ignored with a note", and without one an
     // inches-denominated file lost its exit with nothing to say why.

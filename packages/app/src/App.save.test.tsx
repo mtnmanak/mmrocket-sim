@@ -786,6 +786,48 @@ it('M3 saves real cumulative weights and CGs through the staged CDX1 Save action
   }
 }, 30_000);
 
+it.each(['off', 'on', 'gap'] as const)('uses the active booster marks when saving CDX1 (%s)', async layout => {
+  const tree = defaultTree();
+  tree.components = asStageNodes(tree);
+  const row = (await Promise.all(MOTOR_DB.filter(m => m.manufacturerAbbrev === 'Estes')
+    .map(async m => await bundleHasCurve(m.motorId) ? m : null))).find(m => m !== null)!;
+  const motor = (await loadCatalogueMotor(row.manufacturerAbbrev, row.designation, 0))!;
+  const motors = { [motorMounts(tree)[0]!.id!]: motor };
+  for (const [id, name] of layout === 'gap' ? [['first', 'First Booster'], ['second', 'Second Booster']] : [['first', 'First Booster']]) {
+    const mountId = `${id}-tube`;
+    tree.components.push({ type: 'stage', id, name, children: [
+      { type: 'bodytube', id: mountId, length: 0.4, outerRadius: 0.02, motorMount: true },
+    ] });
+    motors[mountId] = motor;
+  }
+  const stageActiveness = { first: layout === 'on', ...(layout === 'gap' ? { second: true } : {}) };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: motors, launch: DEFAULT_CONDITIONS,
+    appVersion: APP_VERSION, savedAt: Date.now(), configLayers: 1, activeConfigId: 'a',
+    savedConfigs: [{ id: 'a', name: 'Flight', isDefault: true, motors, stageActiveness }] }));
+  const host = await mountApp();
+  await saveAs(host, 'Save .CDX1');
+  await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'CDX1 with the active booster marks');
+  const xml = await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text();
+  expect(xml).toContain(`<IncludeBooster1>${layout === 'on' ? 'True' : 'False'}</IncludeBooster1>`);
+  expect(xml.includes('<Booster1Engine>')).toBe(layout === 'on');
+  expect(xml).toContain(`<IncludeBooster2>${layout === 'gap' ? 'True' : 'False'}</IncludeBooster2>`);
+}, 30_000);
+
+it.each([['rkt', 'empty.rkt'], ['cdx1', 'empty.CDX1']])('offers no .ork fallback in the %s header for an empty design', async (format, name) => {
+  const tree: RocketTree = { name: 'Empty', components: [{ type: 'stage', id: 'stage', children: [] }] };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {}, launch: DEFAULT_CONDITIONS,
+    savedAt: Date.now(), appVersion: APP_VERSION, designFile: { name, format, via: 'opened' } }));
+  const host = await mountApp();
+  await waitFor(() => !!host.querySelector('.design-loss-warning'), 'empty design loss warning');
+  const warning = host.querySelector<HTMLButtonElement>('.design-loss-warning')!;
+  expect(warning.textContent).toContain("This design can't be saved");
+  expect(warning.textContent).not.toContain('save as .ork');
+  await act(async () => { warning.click(); });
+  const dialog = host.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain('Add at least one nose cone, body tube or transition before saving.');
+  expect(dialog.textContent).not.toContain('Save .ork instead');
+}, 30_000);
+
 it('RAS r2 E4-1 omits a build-refused engine from CDX1 save and names it in the loss preview', async () => {
   const tree = defaultTree();
   const id = motorMounts(tree)[0]!.id!;

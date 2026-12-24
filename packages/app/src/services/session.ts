@@ -638,7 +638,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
         && Number.isFinite(spec['cgX'])
         && (spec['ejectionDelay'] === Infinity || spec['ejectionDelay'] === 'Infinity' || spec['ejectionDelay'] === null
           || Number.isFinite(spec['ejectionDelay']))
-        && ['motorId', 'exMotorId', 'manufacturer', 'orkType', 'orkManufacturer', 'orkMotorId', 'orkDigest', 'label'].every(key => meta[key] === undefined || typeof meta[key] === 'string')
+        && ['motorId', 'exMotorId', 'manufacturer', 'orkType', 'orkManufacturer', 'cdx1SourceManufacturer', 'orkMotorId', 'orkDigest', 'label'].every(key => meta[key] === undefined || typeof meta[key] === 'string')
         && ['type', 'propellant', 'motorCase'].every(key => meta[key] == null || typeof meta[key] === 'string')
         && ['autoDelay', 'highPower'].every(key => meta[key] === undefined || typeof meta[key] === 'boolean')
         && (meta['motorCount'] === undefined || (Number.isSafeInteger(meta['motorCount']) && (meta['motorCount'] as number) > 0))

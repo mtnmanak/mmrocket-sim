@@ -137,6 +137,8 @@ export function toOrkMotor(
     // thrustcurve abbrevs (AeroTech/Cesaroni/Estes…) are registered desktop
     // alternate names, so a database-picked motor still matches.
     ...(ex ? exFields : { manufacturer: weighed ? manufacturerForWeighing(fileMaker, maker, mm.spec?.designation) : fileMaker }),
+    ...((sameMotor || sameExMotor) && mm.meta?.cdx1SourceManufacturer
+      ? { cdx1SourceManufacturer: mm.meta.cdx1SourceManufacturer } : {}),
     ...(type ? { type } : {}),
     ...(sameMotor && mm.meta?.orkDigest ? { digest: mm.meta.orkDigest } : {}),
     diameter: mm.spec?.diameter ?? 0,

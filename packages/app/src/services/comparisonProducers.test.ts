@@ -1332,7 +1332,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:BX-24 adds the above-stage term to the refusal text. The RASAero
     // audit test checks the note with synthetic inputs.
     // Dec21:S3a-b3 names a stated CG that falls with a refused weight, "the stack above it" included: no figure is compared.
-    'services/rasaeroFile.ts': 288,
+    // Dec21:S1d-b5 names the motor “above” a stage .CDX1 leaves out: the word, no figure.
+    // formatLoss.test covers every way a middle stage can be left out.
+    'services/rasaeroFile.ts': 290,
     // W1G r2 adds a RASAero hardware child selector for the explicit clock-angle
     // marker. The .ork round-trip test covers absent and stated zero angles.
     // S7b-b3 adds the editor's existing 1 s maximum to import and restore.
@@ -1416,7 +1418,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.
     // formatLoss.test covers adjacent, skipped and absent lower engines. No physical threshold changed.
-    'services/formatLoss.ts': 9,
+    // Dec21:S1d-b5 compares the stored separation altitude with the 200 m CDX1 reopen default.
+    // Dec21:S1c-g2 qualifies frontal area preservation by where the bump is attached.
+    // formatLoss.test covers both cases. No flight threshold changed.
+    'services/formatLoss.ts': 11,
     // BH-2 adds one static explanation for the missing-charge warning.
     // W2J adds static explanations for dropped recovery, fabric fallback,
     // cord CG and folded launch sites. The text adds no decision threshold.
@@ -1431,7 +1436,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // U2c reports rejected custom roughness and the preset used on restore and import.
     // The restore and bulk cases in surfaceRoughness.test cover both producers.
     'tree/sanitize.ts': reviewedCensus.app['tree/sanitize.ts'] + 4,
-    'tree/treeModel.ts': reviewedCensus.app['tree/treeModel.ts'] + 1,
+    // Dec21:S1c-b4 adds shared empty-design save copy. No physical comparison.
+    'tree/treeModel.ts': reviewedCensus.app['tree/treeModel.ts'] + 2,
     // UI r2: small-alpha display precision belongs only to Flight loads.
     // The 1e-6 rad floor is display-only; no flight threshold is changed.
     // FlightLoadStats tests cover drift and small nonzero angles in both units.

@@ -247,6 +247,12 @@ export function asStageNodes(tree: RocketTree): ComponentNode[] {
     : [{ type: 'stage', name: 'Sustainer', children: tree.components } as ComponentNode];
 }
 
+export const EMPTY_DESIGN_SAVE_MESSAGE = 'Add at least one nose cone, body tube or transition before saving.';
+
+export function hasStageParts(tree: RocketTree): boolean {
+  return asStageNodes(tree).some(stage => Boolean(stage.children?.length));
+}
+
 /** Appends a booster stage below the existing ones. */
 /**
  * The default name for the stage at index `i`: Sustainer, Booster, then

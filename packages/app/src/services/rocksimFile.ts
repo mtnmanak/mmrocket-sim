@@ -12,7 +12,7 @@ import { filletExportNotes } from './filletExport.js';
 import { simulationExtensionLossNotes } from './orkExtensions.js';
 import { finCollisionFor, type FinComparisonBudget } from '../tree/finCollision.js';
 import { importedFinOutlineBudget, repairImportedFinOutline, savedFinOutlineBudget } from './importFinOutline.js';
-import { asStageNodes, findNode, flownInstanceCount, freshId, mountsIn, nameOr } from '../tree/treeModel.js';
+import { asStageNodes, EMPTY_DESIGN_SAVE_MESSAGE, findNode, flownInstanceCount, freshId, mountsIn, nameOr } from '../tree/treeModel.js';
 import { mountBore } from '../tree/scaleRocket.js';
 import { CLUSTER_POINTS, clusterCount, clusterOffsets } from '../tree/cluster.js';
 import { resolveAssemblyRadius } from '../tree/assembly.js';
@@ -3859,6 +3859,12 @@ export function exportRkt(input: RktExportInput): string {
     throw new Error('A .rkt file holds at most 3 stages.');
   }
   notes?.push(...subtreeOverrideNotes(stagesIn));
+  // The reader accepts only these tags directly under a stage. An inner tube
+  // also writes a BodyTube and reopens on the stage when there is no host.
+  if (!stagesIn.some(stage => stage.children?.some(part =>
+    part.type === 'nosecone' || part.type === 'transition' || part.type === 'bodytube' || part.type === 'innertube'))) {
+    throw new Error(EMPTY_DESIGN_SAVE_MESSAGE);
+  }
   const podLabels = new Map<ComponentNode, { name: string; index: number }>();
   const podCounts = new Map<string, number>();
   if (notes) {
