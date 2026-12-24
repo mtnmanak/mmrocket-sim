@@ -1,0 +1,26 @@
+# The whole gate of deploy.yml (build, typecheck, lint, every test shard) for work that is not on main yet, under a
+# name of its own: a run called "Deploy" that fails is then always about main (Eric, 24 December 2026; until then these
+# runs were "Deploy" runs started by hand on a ci/ branch, and 33 red ones in one night looked like failed deploys).
+#
+# Push a branch named ci/<name> to start it. It publishes nothing: deploy.yml's preflight and deploy jobs refuse every
+# ref but main, and no secret is passed to the called workflow. For a push the file is read from the pushed commit, so
+# a branch made from an older main needs this file and the `workflow_call` trigger of deploy.yml.
+name: Branch tests
+
+on:
+  push:
+    branches: ['ci/**']
+
+# A newer push to the same branch replaces its run.
+concurrency:
+  group: branch-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    uses: ./.github/workflows/deploy.yml
+    permissions:
+      contents: read

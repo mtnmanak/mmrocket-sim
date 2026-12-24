@@ -514,6 +514,33 @@ it('installs and executes only locked Wrangler for each Cloudflare write', () =>
   }
 });
 
+describe('branch-tests.yml — the same gate for a ci/ branch, under its own name', () => {
+  const BRANCH = workflow('branch-tests.yml');
+
+  it('starts only for a pushed ci/ branch and never bears the name of the deploy', () => {
+    expect(value(BRANCH, 'name')).toBe('Branch tests');
+    expect(value(DEPLOY, 'name')).toBe('Deploy');
+    expect(child(BRANCH, 'on').filter(isContent).map((l) => l.trim())).toEqual(['push:', "branches: ['ci/**']"]);
+  });
+
+  it('runs deploy.yml itself, read-only, and passes no secret on', () => {
+    const jobs = child(BRANCH, 'jobs').filter(isContent).map((l) => l.trim());
+    expect(jobs).toEqual(['gate:', 'uses: ./.github/workflows/deploy.yml', 'permissions:', 'contents: read']);
+    expect(child(BRANCH, 'permissions').filter(isContent).map((l) => l.trim())).toEqual(['contents: read']);
+    expect(BRANCH.filter(isContent).join('\n')).not.toMatch(/secret/i);
+    // Callable without inputs, so the called gate cannot be thinned out.
+    expect((child(path(DEPLOY, 'on'), 'workflow_call') ?? []).filter(isContent)).toEqual([]);
+  });
+
+  it('cannot reach production: a called run keeps the branch as its ref', () => {
+    for (const job of ['preflight', 'deploy']) {
+      const when = value(path(DEPLOY, 'jobs', job), 'if');
+      expect(when).toContain("github.ref == 'refs/heads/main'");
+    }
+    expect(evaluate(value(path(DEPLOY, 'jobs', 'preflight'), 'if'), { event: 'push', ref: 'refs/heads/ci/M5B-r3' })).toBe(false);
+  });
+});
+
 describe('both workflows — one pinned runner image', () => {
   // ubuntu-latest moves on GitHub's date, not on a commit here. The image moves
   // only by a commit that changes all jobs, including the catalogue publisher.

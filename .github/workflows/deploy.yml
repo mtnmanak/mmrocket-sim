@@ -74,6 +74,9 @@ on:
   # every ref but main, because the command below hard-codes --branch=main and
   # would otherwise publish unmerged code to every tester.
   workflow_dispatch:
+  # Branch tests (branch-tests.yml) call this file for a pushed ci/ branch: the same build and test jobs, no secret
+  # passed on, and `github.ref` is the branch, so preflight and deploy stay skipped.
+  workflow_call:
 
 # A newer push to the same PR replaces its run. Main checks run independently;
 # only a deploy that passes preflight joins the production write group below.
