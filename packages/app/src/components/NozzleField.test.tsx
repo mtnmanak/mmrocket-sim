@@ -141,6 +141,12 @@ it('Dec21:S10a-b1 explains a changed casing while preserving a file-stated exit'
     await flush();
     expect(text()).toContain('catalogue casing size changed');
     expect(host.querySelector('[data-nozzle="published"]')).toBeNull();
+    // Another motor without an exit is still named beside that notice; the changed casing is not named twice.
+    await render({ motors: [{ motorId: before.motorId, count: 1, label: 'Changed casing' },
+      { motorId: '', count: 1, label: 'Known exit', statedNozzleExitM: 0.01 }, { motorId: 'ex:missing', count: 1, label: 'Local motor' }] });
+    expect(text()).toContain('catalogue casing size changed');
+    expect(host.querySelector('[data-nozzle="missing-exit"]')?.textContent).toMatch(/^No usable exit diameter for Local motor\./);
+    await render({ motorIds: [before.motorId] });
     for (const exitDiameterM of [0.012, 0]) {
       await render({ motorIds: [before.motorId], exitDiameterM });
       expect(text()).not.toContain('catalogue casing size changed');

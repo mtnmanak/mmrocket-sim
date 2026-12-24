@@ -2423,6 +2423,8 @@ export function missingIgnitionCharge(tree: FlightTree, id: string, raw: string 
       const ignition = overrides ? ownEntry(overrides.ignitions, mount)
         ?? ownEntry(tree.ignitionDefaults, mount) ?? motor.ignition : motor.ignition;
       if (knownUnlitIgnition(ignition?.event, !hasIgnitionSourceStage(tree, mount))) continue;
+      // A source that waits for such a charge itself gives none. The walk ends: a source lies below or outside its stage.
+      if (missingIgnitionCharge(tree, mount, ignition?.event, motors, overrides)) continue;
       if (motor.meta?.autoDelay) return undefined;
       if (motor.spec?.ejectionDelay === Infinity) {
         if (reason === 'empty') reason = 'plugged';

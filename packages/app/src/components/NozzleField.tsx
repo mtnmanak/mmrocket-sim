@@ -136,8 +136,9 @@ export function NozzleField({
   const unavailable = settled?.unavailable ?? false;
   const mismatchedCasing = entries !== null && motors.some((m, i) => entries[i] === null
     && !!m.motorId && publishedNozzleCasingMismatch(m.motorId, catalogue));
-  const missingExits = useAutomatic && entries?.some(entry => entry != null) && !mismatchedCasing ? [...new Set(motors.flatMap((motor, i) =>
-    entries[i] === null ? [noteField(motor.label ?? (motors.length === 1 ? motorLabel ?? 'this motor' : `Motor ${i + 1}`))] : []))] : [];
+  // A mismatched casing has a notice of its own.
+  const missingExits = useAutomatic && entries?.some(entry => entry != null) ? [...new Set(motors.flatMap((motor, i) =>
+    entries[i] === null && !(motor.motorId && publishedNozzleCasingMismatch(motor.motorId, catalogue)) ? [noteField(motor.label ?? (motors.length === 1 ? motorLabel ?? 'this motor' : `Motor ${i + 1}`))] : []))] : [];
 
   // The stage's equivalent nozzle: null when it has no motors, or when any
   // motor in it has no published figure (a partial sum is short by whatever it
@@ -264,7 +265,8 @@ export function NozzleField({
           {motors.length === 0
             ? (hasUnlitMotors ? 'No motor is set to fire in this stage, so the nozzle has no effect.'
               : 'No motor is loaded in this stage, so there is no nozzle.')
-            : entries?.every(value => value === null)
+            // Said below when the look-up failed, or with the name of the motor.
+            : !unavailable && !missingExits.length
               ? `${motors.length > 1 ? 'A usable exit diameter is missing for at least one loaded motor' : `No usable exit diameter for ${noteField(motorLabel ?? 'this motor')}`}. Type one if you have measured it — blank means the pressure-thrust term and the power-on base-drag reduction are both off for this stage.`
               : null}
         </p>

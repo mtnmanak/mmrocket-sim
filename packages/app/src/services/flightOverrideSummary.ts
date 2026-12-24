@@ -202,10 +202,17 @@ export function describeFlightOverrides(
   return { text: sentences(false).join(' '), shortText: sentences(true).join(' '), first, records };
 }
 
+/** "not ignite because …" for a recorded ignition override that has no charge to wait for. */
+export function recordedUnlitText(record: RecordedFlightOverride): string | undefined {
+  return record.family === 'ignition' && record.unlit && Object.hasOwn(CHARGE_REASON, record.unlit)
+    ? unlitIgnitionText(record.unlit) : undefined;
+}
+
 export function describeRecordedOverride(record: RecordedFlightOverride, side: 'flies' | 'own', unit: string): string {
   if (record.family === 'recovery') return describeFlownDeployment(record[side], unit);
   if (record.family === 'separation') return describeComponentFlightTuple(flownSeparation(record[side]), unit, 'warning');
-  if (side === 'flies' && record.unlit && Object.hasOwn(CHARGE_REASON, record.unlit)) return `Does ${unlitIgnitionText(record.unlit)}`;
+  const unlit = side === 'flies' ? recordedUnlitText(record) : undefined;
+  if (unlit) return `Does ${unlit}`;
   return describeIgnitionTuple(flownIgnition(record[side]), 'warning');
 }
 

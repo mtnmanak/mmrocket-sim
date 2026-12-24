@@ -157,6 +157,9 @@ describe('NozzleField — the nozzle data could not be loaded', () => {
     }));
     expect(missing).toHaveBeenCalledWith('catalogue-fixture');
     expect(host.querySelector('[data-nozzle="missing-exit"]')).toBeNull();
+    // A blank field still says why it is blank and what blank means.
+    if (exitDiameterM === null) expect(host.querySelector('[data-nozzle="cleared"]')?.textContent)
+      .toMatch(/A usable exit diameter is missing for at least one loaded motor.*both off for this stage/);
     expect(text()).not.toContain('could not be loaded');
     expect(committed).toEqual([]);
   });

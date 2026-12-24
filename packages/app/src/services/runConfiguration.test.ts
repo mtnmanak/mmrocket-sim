@@ -52,6 +52,13 @@ describe('RES-1 frozen run configuration', () => {
     expect(runConfigurationHeading(run, 'ft')).toContain('Batch · Flew: G80T in Inner Tube · overrides: 1 parachute at Altitude (descending), 300 ft');
     expect(runConfigurationHeading({ batch: true, flightConfig: 'G80T in Inner Tube' }, 'm')).toBe('Batch · Flew: G80T in Inner Tube · overrides: not recorded');
   });
+  it('Dec21:UNLIT-SOURCE-1 says in the heading that a motor does not ignite', () => {
+    const dark = (id: string) => ({ family: 'ignition' as const, partId: id, partName: id, kind: 'motor mount', unlit: 'plugged' as const,
+      flies: { ignitionEvent: 'ejectioncharge', event: 'ejectioncharge', delay: 0 }, own: { ignitionEvent: 'burnout', event: 'burnout', delay: 0 } });
+    const run = (...ids: string[]) => ({ batch: true, flightConfig: 'Two stages', flightOverrides: ids.map(dark) as never });
+    expect(runConfigurationHeading(run('a'), 'm')).toMatch(/overrides: 1 motor mount does not ignite because the lower-stage motors are plugged$/);
+    expect(runConfigurationHeading(run('a', 'b'), 'm')).toMatch(/overrides: 2 motor mounts do not ignite because the lower-stage motors are plugged$/);
+  });
   // Closure review r4 (agy LOW): a batch row stored before any configuration record is not a loadout row.
   it('r4 closure leaves a batch row with no configuration record unrecorded', () => {
     expect(runConfigurationLabel({ batch: true })).toBe('—');

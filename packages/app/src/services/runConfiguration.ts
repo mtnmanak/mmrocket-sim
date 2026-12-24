@@ -1,5 +1,5 @@
 import { changedSinceRun, listAnd, type DesignMatchKey, type SimRun } from './simReport.js';
-import { describeRecordedOverride } from './flightOverrideSummary.js';
+import { describeRecordedOverride, recordedUnlitText } from './flightOverrideSummary.js';
 import { batchLoadoutText, LOADOUT_UNAVAILABLE } from './batchLoadout.js';
 import { noteField, noteText } from './noteField.js';
 
@@ -89,15 +89,16 @@ function configurationHeading(run: ConfigurationRecord, unit: string): string {
 
 function overrideSummary(run: ConfigurationRecord, unit: string): string {
   if (!run.flightOverrides?.length) return `overrides: ${run.flightOverrides ? 'none' : 'not recorded'}`;
-  const groups = new Map<string, { count: number; kind: string; value: string }>();
+  const groups = new Map<string, { count: number; kind: string; value: string; unlit: string | undefined }>();
   for (const record of run.flightOverrides) {
     const value = describeRecordedOverride(record, 'flies', unit);
     const key = JSON.stringify([record.family, record.kind, value]);
-    const group = groups.get(key) ?? { count: 0, kind: record.kind, value };
+    const group = groups.get(key) ?? { count: 0, kind: record.kind, value, unlit: recordedUnlitText(record) };
     group.count++;
     groups.set(key, group);
   }
-  return `overrides: ${[...groups.values()].map(g => `${g.count} ${g.kind}${g.count === 1 ? '' : 's'} at ${g.value}`).join('; ')}`;
+  return `overrides: ${[...groups.values()].map(g => `${g.count} ${g.kind}${g.count === 1 ? '' : 's'} ${g.unlit
+    ? `${g.count === 1 ? 'does' : 'do'} ${g.unlit}` : `at ${g.value}`}`).join('; ')}`;
 }
 
 /** Use the same recorded-result comparison as the selected report. */
