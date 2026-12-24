@@ -8,7 +8,7 @@ import { installFatalErrorBar } from './services/fatalErrorBar.js';
 import { sessionDebugLog, startSessionDebugCapture } from './services/sessionDebugLog.js';
 import { exportDownloadFallbackNote, saveFile } from './services/saveFile.js';
 import { startCatalogueAutoCheck } from './services/catalogueAutoCheck.js';
-import { isPageUntouched, otherTabsOpen, startSwUpdate, stopRepair, swUpdate } from './services/swUpdate.js';
+import { isPageUntouched, otherTabsOpen, startSwUpdate, swUpdate } from './services/swUpdate.js';
 import { pageActivity } from './services/pageActivity.js';
 
 // Capture before registration: first-install clientsClaim must not reload.
@@ -30,7 +30,7 @@ const trackRegistration = (reg: ServiceWorkerRegistration) => {
   stopSwUpdate = startSwUpdate(reg, {
     container: workerContainer, initialController,
     reload: () => window.location.reload(), now: Date.now,
-    otherTabsOpen: () => otherTabsOpen(reg), stopRepair: () => stopRepair(reg), isUntouched: isPageUntouched,
+    otherTabsOpen: () => otherTabsOpen(reg), isUntouched: isPageUntouched,
   });
 };
 // register() can queue behind an in-flight install; this lookup does not.

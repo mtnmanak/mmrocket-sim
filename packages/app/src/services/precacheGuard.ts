@@ -43,24 +43,28 @@ export const updateTakesOver = () => {
 // Workers that have answered the questions below. A later silence is a busy worker, never one from before the protocol.
 const answered = new WeakSet<ServiceWorker>();
 
-function askPrecache(worker: ServiceWorker, type: 'MMR_PRECACHE_READY' | 'MMR_PRECACHE_REPAIR', timeout: number): Promise<boolean | null | undefined> {
+/** The answer of the worker in charge: is every file there (null: it cannot tell), and is it downloading missing ones just now? */
+export interface PrecacheAnswer { ready: boolean | null; repairing: boolean }
+
+/** undefined means no answer in time. Both questions are answered at once; the second one also starts a download of missing files. */
+function askPrecache(worker: ServiceWorker, type: 'MMR_PRECACHE_READY' | 'MMR_PRECACHE_REPAIR', timeout: number): Promise<PrecacheAnswer | undefined> {
   if (updateTakesOver() || typeof worker.postMessage !== 'function') return Promise.resolve(undefined);
   return trackWorkerQuestion(new Promise(resolve => {
     let channel: MessageChannel | undefined;
-    const finish = (ready: boolean | null | undefined) => {
+    const finish = (answer: PrecacheAnswer | undefined) => {
       clearTimeout(timer);
       channel?.port1.close();
       channel?.port2.close();
-      resolve(ready);
+      resolve(answer);
     };
     const timer = setTimeout(() => finish(undefined), timeout);
     try {
       channel = new MessageChannel();
-      channel.port1.onmessage = (event: MessageEvent<{ ready?: unknown }>) => {
+      channel.port1.onmessage = (event: MessageEvent<{ ready?: unknown; repairing?: unknown }>) => {
         const ready = event.data?.ready;
-        const valid = typeof ready === 'boolean' || ready === null;
-        if (valid) answered.add(worker);
-        finish(valid ? ready : undefined);
+        if (typeof ready !== 'boolean' && ready !== null) { finish(undefined); return; }
+        answered.add(worker);
+        finish({ ready, repairing: event.data.repairing === true });
       };
       channel.port1.onmessageerror = () => finish(undefined);
       worker.postMessage({ type }, [channel.port2]);
@@ -68,21 +72,20 @@ function askPrecache(worker: ServiceWorker, type: 'MMR_PRECACHE_READY' | 'MMR_PR
   }));
 }
 
-// undefined means no protocol answer; null is an explicit storage failure.
-export const askPrecacheReady = (worker: ServiceWorker, timeout = 1000) => askPrecache(worker, 'MMR_PRECACHE_READY', timeout);
+export const askPrecacheReady = async (worker: ServiceWorker, timeout = 1000) => (await askPrecache(worker, 'MMR_PRECACHE_READY', timeout))?.ready;
 /** How long a worker must stay silent before it is taken away: a slow device can need more than a second to start one. */
 const SILENT_WORKER_MS = 5000;
-/** About as long as a browser lets a worker work on one message: a whole copy on a slow line needs minutes. */
-const REPAIR_LIMIT_MS = 5 * 60_000;
-export const askPrecacheRepair = (worker: ServiceWorker) => askPrecache(worker, 'MMR_PRECACHE_REPAIR', REPAIR_LIMIT_MS);
+/** Asks for the files and, with a connection, for a download of missing ones. */
+export const lookAtPrecache = (worker: ServiceWorker) =>
+  askPrecache(worker, globalThis.navigator?.onLine === false ? 'MMR_PRECACHE_READY' : 'MMR_PRECACHE_REPAIR', 1000);
 
 export const incompleteOfflineCopy = 'Some files needed for the complete offline copy are missing or invalid.';
 
-/** Older or silent workers retain the original scope-cache count check. `ready: undefined`: no news, what is shown stays. */
+/** Older or silent workers retain the original scope-cache count check. `answer: undefined`: no news, what is shown stays. */
 export async function inspectPrecache(worker: ServiceWorker, scope: string, caches: PrecacheGuardEnv['caches']) {
-  if (updateTakesOver()) return { ready: undefined, legacy: false } as const;
-  const ready = await askPrecacheReady(worker);
-  if (ready !== undefined || answered.has(worker) || updateTakesOver()) return { ready, legacy: false } as const;
+  if (updateTakesOver()) return { answer: undefined, legacy: false } as const;
+  const answer = await lookAtPrecache(worker);
+  if (answer || answered.has(worker) || updateTakesOver()) return { answer, legacy: false } as const;
   return { ...await countPrecache(scope, caches), legacy: true } as const;
 }
 

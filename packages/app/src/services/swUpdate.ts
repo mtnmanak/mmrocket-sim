@@ -12,7 +12,6 @@ export interface SwUpdateDeps {
   reload: () => void;
   now: () => number;
   otherTabsOpen: () => Promise<boolean>;
-  stopRepair?: () => Promise<unknown>;
   isUntouched: () => boolean;
   workerVersion?: (worker: ServiceWorker) => Promise<string | null>;
 }
@@ -79,28 +78,6 @@ export function trackWorkerQuestion<T>(question: Promise<T>): Promise<T> {
 }
 const questionsAnswered = () => Promise.allSettled([...openQuestions]);
 const QUESTION_WAIT_MS = 1000;
-
-/**
- * Ends a repair of the offline copy in the worker in charge, in whichever tab it began: the new version brings a copy of its own.
- * Settles when that worker has nothing left to do, or after a second (one from before v0.259 does not know the message).
- */
-export function stopRepair(reg: ServiceWorkerRegistration): Promise<void> {
-  return new Promise(resolve => {
-    let channel: MessageChannel | undefined;
-    const finish = () => {
-      clearTimeout(timer);
-      channel?.port1.close();
-      channel?.port2.close();
-      resolve();
-    };
-    const timer = setTimeout(finish, QUESTION_WAIT_MS);
-    try {
-      channel = new MessageChannel();
-      channel.port1.onmessage = finish;
-      reg.active!.postMessage({ type: 'MMR_PRECACHE_STOP' }, [channel.port2]);
-    } catch { finish(); }
-  });
-}
 
 export const AUTO_APPLY_WINDOW_MS = 5 * 60_000;
 export const SAVE_BEFORE_RELOAD = 'Wait for the save to finish before reloading.';
@@ -286,16 +263,15 @@ export function createSwUpdateStore() {
       reloadAuthorization = authorize;
       applying = true;
       publishUpdate('ready');
-      fallback = setTimeout(() => {
-        if (worker.state === 'redundant') inspect(worker);
-        else reloadOnce();
-      }, 5000);
       const takeOver = () => {
         if (stopped || applyingWorker !== worker) return;
+        fallback = setTimeout(() => {
+          if (worker.state === 'redundant') inspect(worker);
+          else reloadOnce();
+        }, 5000);
         try { worker.postMessage({ type: 'SKIP_WAITING' }); }
         catch { /* The fallback still reloads if the worker disappeared. */ }
       };
-      if (deps.stopRepair) void trackWorkerQuestion(deps.stopRepair());
       if (!openQuestions.size) takeOver();
       else void Promise.race([questionsAnswered(), new Promise(resolve => { setTimeout(resolve, QUESTION_WAIT_MS); })]).then(takeOver);
     };

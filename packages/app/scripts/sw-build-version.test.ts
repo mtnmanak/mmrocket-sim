@@ -43,7 +43,7 @@ it('Dec21:S11-b1 checks every manifest entry without modifying the precache', as
     const waitUntil = vi.fn();
     onMessage({ data: { type: 'MMR_PRECACHE_READY' }, ports: [{ postMessage }], waitUntil });
     await waitUntil.mock.calls[0]![0];
-    expect(postMessage).toHaveBeenCalledExactlyOnceWith({ ready });
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith({ ready, repairing: false });
   };
   await ask(false);
   cached.set(shell, html);

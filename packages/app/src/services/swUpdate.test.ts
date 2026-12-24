@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AUTO_APPLY_WINDOW_MS, createSwUpdateStore, isPageUntouched, setIsUntouched, otherTabsOpen, waitingWorkerVersion, swUpdate, isReloadHeld, setReloadHold, stopRepair, trackWorkerQuestion } from './swUpdate.js';
+import { AUTO_APPLY_WINDOW_MS, createSwUpdateStore, isPageUntouched, setIsUntouched, otherTabsOpen, waitingWorkerVersion, swUpdate, isReloadHeld, setReloadHold, trackWorkerQuestion } from './swUpdate.js';
 import { pageActivity } from './pageActivity.js';
 import * as fileSaving from './saveFile.js';
 
@@ -12,7 +12,7 @@ class Worker extends EventTarget {
 function setup(options: {
   first?: boolean; waiting?: boolean; installing?: boolean; untouched?: boolean; others?: boolean;
   activeNull?: boolean; initialController?: ServiceWorker | null; claimedBeforeStart?: boolean;
-  uncontrolled?: boolean; pagePredicate?: boolean; heldOthers?: Promise<boolean>; stopRepair?: () => Promise<unknown>;
+  uncontrolled?: boolean; pagePredicate?: boolean; heldOthers?: Promise<boolean>;
   workerVersion?: () => Promise<string | null>;
 } = {}) {
   const worker = new Worker();
@@ -34,7 +34,6 @@ function setup(options: {
     initialController: ('initialController' in options ? options.initialController! : container.controller) as ServiceWorker | null,
     workerVersion: options.workerVersion ?? vi.fn().mockResolvedValue(null),
     reload, now: () => now, isUntouched: options.pagePredicate ? isPageUntouched : isUntouched, otherTabsOpen,
-    ...(options.stopRepair ? { stopRepair: options.stopRepair } : {}),
   });
   cleanups.push(stop);
   const found = (time = 0) => {
@@ -163,42 +162,18 @@ it('applies an update by itself only after the questions to the old worker are a
   await vi.waitFor(() => expect(s.worker.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'SKIP_WAITING' }));
 });
 
-it.each(['answered', 'no answer'])('ends a repair in the old worker before a hand-over (%s)', async mode => {
+it('gives the new worker its five seconds after the wait for open questions', async () => {
   vi.useFakeTimers();
+  const s = setup({ waiting: true });
   let answer!: () => void;
-  const stopRepair = vi.fn(() => new Promise<void>(resolve => { answer = resolve; }));
-  const s = setup({ waiting: true, stopRepair });
-  expect(stopRepair).not.toHaveBeenCalled();
+  const question = trackWorkerQuestion(new Promise<void>(resolve => { answer = resolve; }));
   await s.store.applyUpdate();
-  expect(stopRepair).toHaveBeenCalledOnce();
-  await vi.advanceTimersByTimeAsync(999);
-  expect(s.worker.postMessage).not.toHaveBeenCalled();
-  if (mode === 'answered') answer();
-  await vi.advanceTimersByTimeAsync(mode === 'answered' ? 0 : 1);
-  expect(s.worker.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'SKIP_WAITING' });
-  answer();
-  await vi.advanceTimersByTimeAsync(0);
-});
-
-it('asks the worker in charge to end its repair, and goes on after a second without an answer', async () => {
-  vi.useFakeTimers();
-  vi.stubGlobal('MessageChannel', class {
-    port1 = { onmessage: undefined as (() => void) | undefined, close() {} };
-    port2 = { postMessage: () => this.port1.onmessage?.(), close() {} };
-  });
-  const done = vi.fn();
-  const postMessage = vi.fn();
-  const reg = { active: { postMessage } } as unknown as ServiceWorkerRegistration;
-  const silent = stopRepair(reg).then(done);
-  await vi.advanceTimersByTimeAsync(999);
-  expect(done).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(5999);
+  expect(s.reload).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
-  await silent;
-  expect(done).toHaveBeenCalledOnce();
-  expect(postMessage.mock.calls[0]![0]).toEqual({ type: 'MMR_PRECACHE_STOP' });
-  postMessage.mockImplementation((_message, [port]: [{ postMessage: () => void }]) => port.postMessage());
-  await expect(stopRepair(reg)).resolves.toBeUndefined();
-  await expect(stopRepair({ active: null } as ServiceWorkerRegistration)).resolves.toBeUndefined();
+  expect(s.reload).toHaveBeenCalledOnce();
+  answer();
+  await question;
 });
 
 it('counts the question about other tabs among those that a click waits for', async () => {

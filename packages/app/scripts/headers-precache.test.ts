@@ -8,7 +8,7 @@ import { expect, it, vi } from 'vitest';
 
 type WorkerEvent = {
   data?: { type: string };
-  ports?: { postMessage: (result: { ready: boolean | null }) => void }[];
+  ports?: { postMessage: (result: { ready: boolean | null; repairing: boolean }) => void }[];
   request?: Request;
   respondWith?: (response: Promise<Response>) => void;
   waitUntil: (promise: Promise<unknown>) => void;
@@ -43,7 +43,8 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
     } });
   };
   const location = new URL('sw.js', scope);
-  const globals = { AbortController, URL, Request, Response, ExtendableEvent, FetchEvent, location, define, fetch,
+  let clock = 0;
+  const globals = { performance: { now: () => clock }, URL, Request, Response, ExtendableEvent, FetchEvent, location, define, fetch,
     navigator: { userAgent: 'worker fixture' }, __WB_DISABLE_DEV_LOGS: true,
     setTimeout, importScripts() {}, registration: { scope }, clients: { claim: vi.fn() },
     addEventListener(name: string, listener: (event: WorkerEvent) => void) {
@@ -76,7 +77,13 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
     expect(postMessage).toHaveBeenCalledOnce();
     return postMessage.mock.calls[0]![0];
   }
-  const repair = () => ask('MMR_PRECACHE_REPAIR');
+  /** Ask for the files, wait for the download that this starts, ask again. */
+  const repair = async () => {
+    clock += 5000;
+    let answer = await ask('MMR_PRECACHE_REPAIR');
+    await vi.waitFor(async () => { answer = await ask(); expect(answer.repairing).toBe(false); });
+    return answer;
+  };
   const key = (url: string) => {
     const file = manifest.find(entry => entry.url === url)!;
     const address = new URL(file.url, scope);
@@ -90,17 +97,17 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
   const fill = () => manifest.forEach(({ url }) => entries.set(key(url), url === 'index.html' ? page() : asset()));
   const network = async (request: string | Request) => String(request instanceof Request ? request.url : request).endsWith('/index.html') ? page() : asset();
 
-  expect(await ask()).toEqual({ ready: false });
+  expect(await ask()).toEqual({ ready: false, repairing: false });
   expect(open).not.toHaveBeenCalled();
   fetch.mockImplementation(network);
-  expect(await repair()).toEqual({ ready: true });
+  expect(await repair()).toEqual({ ready: true, repairing: false });
   expect(fetch).toHaveBeenCalledTimes(manifest.length);
   expect([...entries.keys()].sort()).toEqual(manifest.map(({ url }) => key(url)).sort());
-  expect(await ask()).toEqual({ ready: true });
+  expect(await ask()).toEqual({ ready: true, repairing: false });
 
   for (const file of ['manifest.webmanifest', 'og-card.jpg']) {
     entries.delete(key(file));
-    expect(await ask(), file).toEqual({ ready: false });
+    expect(await ask(), file).toEqual({ ready: false, repairing: false });
     entries.set(key(file), asset());
   }
   entries.delete(key(font));
@@ -108,66 +115,71 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
   const redirected = asset();
   Object.defineProperty(redirected, 'redirected', { value: true });
   fetch.mockResolvedValueOnce(redirected);
-  expect(await Promise.all([repair(), repair()])).toEqual([{ ready: true }, { ready: true }]);
-  expect(fetch).toHaveBeenCalledExactlyOnceWith(`${scope}${font}`, { cache: 'reload', signal: expect.any(AbortSignal) });
+  expect(await Promise.all([repair(), repair()])).toEqual([{ ready: true, repairing: false }, { ready: true, repairing: false }]);
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(`${scope}${font}`, { cache: 'reload' });
   expect(entries.get(key(font))?.redirected).toBe(false);
   expect(await entries.get(key(font))?.clone().text()).toBe('asset');
 
   entries.set(key(startup), page());
   fetch.mockReset().mockRejectedValue(new Error('offline'));
   const prior = [...entries.keys()].filter(entry => entry !== key(startup));
-  expect(await repair()).toEqual({ ready: false });
+  expect(await repair()).toEqual({ ready: false, repairing: false });
   expect([...entries.keys()]).toEqual(prior);
   expect(remove).toHaveBeenCalledExactlyOnceWith(key(startup));
 
   entries.delete(key(font));
   fetch.mockReset().mockImplementation(async request => request === `${scope}${font}` ? new Response(null, { status: 503 }) : asset());
-  expect(await repair()).toEqual({ ready: false });
+  expect(await repair()).toEqual({ ready: false, repairing: false });
   expect(entries.has(key(startup))).toBe(true);
   expect(entries.has(key(font))).toBe(false);
   fetch.mockResolvedValueOnce(page());
-  expect(await repair()).toEqual({ ready: false });
+  expect(await repair()).toEqual({ ready: false, repairing: false });
   expect(entries.has(key(font))).toBe(false);
 
   entries.delete(key(startup));
   fetch.mockImplementation(network);
   put.mockImplementationOnce(async () => { throw new Error('Quota exceeded'); });
-  expect(await repair()).toEqual({ ready: false });
+  expect(await repair()).toEqual({ ready: false, repairing: false });
   expect([key(font), key(startup)].filter(entry => entries.has(entry))).toHaveLength(1);
 
   entries.delete(key('index.html'));
   fetch.mockImplementation(async request => request === `${scope}index.html`
     ? new Response(shellHtml.replace(startup, 'assets/index-newer.js') + `<!-- ${startup} -->`) : asset());
-  expect(await repair()).toEqual({ ready: false });
+  expect(await repair()).toEqual({ ready: false, repairing: false });
   expect(entries.has(key('index.html'))).toBe(false);
   // The same module with other served headers is a newer build's page too.
   const marker = /(name="mmr-headers-revision" content=")[^"]+/;
   expect(shellHtml).toMatch(marker);
   fetch.mockImplementation(async request => request === `${scope}index.html`
     ? new Response(shellHtml.replace(marker, '$1newer')) : asset());
-  expect(await repair()).toEqual({ ready: false });
+  expect(await repair()).toEqual({ ready: false, repairing: false });
   expect(entries.has(key('index.html'))).toBe(false);
 
-  // A new version takes over: a download that hangs ends at once, and the next repair starts afresh.
+  // A download that hangs belongs to no event, so a new version can take over; the worker says that it runs and starts no second one.
   entries.set(key('index.html'), page());
   entries.delete(key(font));
-  fetch.mockReset().mockImplementation((_request, init) => new Promise((_resolve, reject) => {
-    init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason as Error));
-  }));
-  const hanging = repair();
+  clock += 5000;
+  let deliver!: (response: Response) => void;
+  fetch.mockReset().mockReturnValue(new Promise(resolve => { deliver = resolve; }));
+  expect(await ask('MMR_PRECACHE_REPAIR')).toEqual({ ready: false, repairing: true });
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
-  await ask('MMR_PRECACHE_STOP');
-  expect(await hanging).toEqual({ ready: false });
+  expect(await ask('MMR_PRECACHE_REPAIR')).toEqual({ ready: false, repairing: true });
+  expect(await ask()).toEqual({ ready: false, repairing: true });
+  expect(fetch).toHaveBeenCalledOnce();
+  deliver(new Response(null, { status: 503 }));
+  await vi.waitFor(async () => expect(await ask()).toEqual({ ready: false, repairing: false }));
+  // After a failure the next one waits five seconds.
   fetch.mockImplementation(network);
-  expect(await repair()).toEqual({ ready: true });
-  // Without a repair there is nothing to end.
-  await ask('MMR_PRECACHE_STOP');
-  expect(await ask()).toEqual({ ready: true });
+  clock += 4999;
+  expect(await ask('MMR_PRECACHE_REPAIR')).toEqual({ ready: false, repairing: false });
+  clock += 1;
+  expect(await ask('MMR_PRECACHE_REPAIR')).toEqual({ ready: false, repairing: true });
+  await vi.waitFor(async () => expect(await ask()).toEqual({ ready: true, repairing: false }));
 
   fetch.mockClear();
   match.mockRejectedValue(new Error('Cache Storage unavailable'));
-  expect(await ask()).toEqual({ ready: null });
-  expect(await repair()).toEqual({ ready: null });
+  expect(await ask()).toEqual({ ready: null, repairing: false });
+  expect(await repair()).toEqual({ ready: null, repairing: false });
   expect(fetch).not.toHaveBeenCalled();
   match.mockImplementation(async key => entries.get(typeof key === 'string' ? key : key.url)?.clone());
 

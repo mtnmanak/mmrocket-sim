@@ -151,7 +151,7 @@ export function checkDist(distDir) {
     throw new Error('The build must include 404.html.');
   }
   const worker = readFileSync(join(distDir, 'sw.js'), 'utf8');
-  if (!worker.includes('MMR_PRECACHE_READY: check')) {
+  if (!worker.includes("type !== 'MMR_PRECACHE_READY'")) {
     throw new Error('The built sw.js must include the offline copy check.');
   }
   return uncachedFiles(files.sort(), worker);

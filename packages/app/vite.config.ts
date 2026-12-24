@@ -79,9 +79,9 @@ export function workerPrecacheCheck(manifest: ReturnType<typeof precacheManifest
     if (await caches.has(cacheName)) await inspect(await caches.open(cacheName));
   })().catch(() => { /* Cache Storage can be unavailable. */ })));
 
-  const download = async (file, signal) => {
+  const download = async file => {
     try {
-      const response = await fetch(file.address, { cache: 'reload', signal });
+      const response = await fetch(file.address, { cache: 'reload' });
       if (!response.ok || wrongKind(file, response)) return null;
       if (file.url === 'index.html') {
         const text = await response.clone().text();
@@ -94,35 +94,32 @@ export function workerPrecacheCheck(manifest: ReturnType<typeof precacheManifest
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers: response.headers });
     } catch { return null; }
   };
-  const repair = async signal => {
+  const repair = async () => {
     const cache = await caches.open(cacheName);
     const missing = await inspect(cache);
     await Promise.allSettled(missing.map(async file => {
-      const response = await download(file, signal);
+      const response = await download(file);
       if (response) await cache.put(file.key, response);
     }));
     return check();
   };
-  let repairing, stop;
-  const questions = {
-    MMR_PRECACHE_READY: check,
-    MMR_PRECACHE_REPAIR: () => {
-      if (!repairing) {
-        stop = new AbortController();
-        repairing = repair(stop.signal).finally(() => { repairing = undefined; });
-      }
-      return repairing;
-    },
-    // A new version takes over, with a copy of its own. A browser waits with that until this worker has nothing left to do.
-    MMR_PRECACHE_STOP: async () => {
-      stop?.abort();
-      return repairing;
-    },
+  // No event waits for the repair: a browser hands over to a new version only when the old worker has no event left. The page asks
+  // again every few seconds while files are missing, and that keeps this worker awake. A repair that failed is not repeated at once.
+  let repairing, restUntil = 0;
+  const startRepair = () => {
+    if (repairing || performance.now() < restUntil) return;
+    repairing = repair().catch(() => false).then(complete => {
+      repairing = undefined;
+      if (!complete) restUntil = performance.now() + 5000;
+    });
   };
   self.addEventListener('message', event => {
     const type = event.data?.type;
-    if (!Object.hasOwn(questions, type) || !event.ports[0]) return;
-    event.waitUntil(questions[type]().catch(() => null).then(ready => event.ports[0].postMessage({ ready })));
+    if ((type !== 'MMR_PRECACHE_READY' && type !== 'MMR_PRECACHE_REPAIR') || !event.ports[0]) return;
+    event.waitUntil(check().catch(() => null).then(ready => {
+      if (ready === false && type === 'MMR_PRECACHE_REPAIR') startRepair();
+      event.ports[0].postMessage({ ready, repairing: !!repairing });
+    }));
   });
 }
 `;
