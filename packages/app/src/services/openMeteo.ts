@@ -902,6 +902,10 @@ const EW_DMS = hemisphereFigure('east|west|[ew]', HEMISPHERE_DMS);
 const ADJACENT_DECIMALS = /(?<![\d.])[-+]?\d{1,3}\.\d+\s*[,;/|\s]\s*[-+]?\d{1,3}\.\d+(?![\d.])/;
 // The same with decimal commas, where a semicolon or a space parts the numbers.
 const ADJACENT_COMMA_DECIMALS = /(?<![\d.,])[-+]?\d{1,3}(?:,\d+\s*;\s*[-+]?\d{1,3},\d+|,\d{2,}\s+[-+]?\d{1,3},\d{2,})(?![\d.,])/;
+// Degrees, minutes and seconds parted by hyphens, colons or the letters d and m: two of them are a pair.
+const DMS_FIGURES = /(?<![\d.,-])\d{1,3}\s*[-:d]\s*[0-5]?\d\s*[-:m]\s*[0-5]?\d(?:[.,]\d+)?(?!\d)/gi;
+// A decimal, one short word and a negative decimal, as in "40.87 and -119.06".
+const JOINED_DECIMALS = /(?<![\d.])[-+]?\d{1,3}\.\d+\s+\p{L}{1,3}\s+-\d{1,3}\.\d+(?![\d.])/u;
 // Two high-precision numbers can be a pair even with words between them.
 const PRECISE_DECIMAL = /[.,]\d{3,}$/;
 
@@ -918,6 +922,7 @@ function hasPositionIndicators(text: string): boolean {
 
   if (NS_NUMBER.test(text) && EW_NUMBER.test(text)
     && (NS_FRACTION.test(text) || EW_FRACTION.test(text) || (NS_DMS.test(text) && EW_DMS.test(text)))) return true;
+  if (JOINED_DECIMALS.test(text) || (text.match(DMS_FIGURES)?.length ?? 0) >= 2) return true;
   return ADJACENT_DECIMALS.test(text) || ADJACENT_COMMA_DECIMALS.test(text) || numbers.filter(([number]) => PRECISE_DECIMAL.test(number)).length >= 2;
 }
 

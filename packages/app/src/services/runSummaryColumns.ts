@@ -1,5 +1,5 @@
 import { fmtSi, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
-import { formatRunStability, runStabilityState, type SimRun } from './simReport.js';
+import { formatRunStability, reachedApogeeAt, runStabilityState, type SimRun } from './simReport.js';
 import { stabilityReadout } from '../components/stabilityWording.js';
 import { candidateDelayText } from './batchLoadout.js';
 import { guideExitValueSource, type GuideExitValue } from './guideExitValues.js';
@@ -23,7 +23,7 @@ export const RUN_SUMMARY_COLUMNS: RunColumn[] = [
   { id: 'rodExitVelocity', label: 'Rod exit', quantity: 'velocity', value: r => r.rodExitVelocity },
   { id: 'maxMach', label: 'Max Mach', value: r => r.maxMach },
   { id: 'maxAcceleration', label: 'Max acceleration', quantity: 'acceleration', value: r => r.maxAcceleration },
-  { id: 'timeToApogee', label: 'Time to apogee', unit: 's', value: r => r.timeToApogee },
+  { id: 'timeToApogee', label: 'Time to apogee', unit: 's', value: r => reachedApogeeAt(r) },
   { id: 'timeToBurnout', label: 'Time to first burnout', unit: 's', value: r => r.timeToBurnout },
   { id: 'timeToRodDeparture', label: 'Time to guide exit', unit: 's', value: r => r.timeToRodDeparture },
   { id: 'velocityAtDeployment', label: 'First deployment speed', quantity: 'velocity', value: r => r.velocityAtDeployment },

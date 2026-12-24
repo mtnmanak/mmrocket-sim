@@ -7,7 +7,7 @@ import { restoredWarnings, storedWarnings } from './storedWarnings.js';
 import { csvCell } from './csvUtil.js';
 import { BAROMETRIC_ALTITUDE_LABEL } from './barometricAltitude.js';
 import { validFlownCurveReport } from './flownCurves.js';
-import { commentAcksAlign, deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, hasPositionKeys, incompleteFlightWarning, missedDeploymentWithUnavailableSpeed, normalizeRunCommentTypes, reconcileRunStability, runSafetyLimitsText, runStabilityState, runStoppedEarly, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
+import { commentAcksAlign, deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, hasPositionKeys, incompleteFlightWarning, missedDeploymentWithUnavailableSpeed, normalizeRunCommentTypes, reachedApogeeAt, reconcileRunStability, runSafetyLimitsText, runStabilityState, runStoppedEarly, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
 import { flownMaxFlightTimeS, MAX_FLIGHT_TIME_S_RANGE } from './launchConditions.js';
 import { isAeroModel } from './aeroProvenance.js';
 import { batchRodExitSpeedLabel, railNeeded, railNeededResultCell, railNeededHeader } from './railNeeded.js';
@@ -781,7 +781,8 @@ function buildColumns(u: UnitSelection | undefined, railThreshold: number | unde
   // r/s (revolutions/second) matches the desktop's UNITS_ROLL default unit.
   [cantedFins ? 'Max roll rate (r/s) — rough estimate for canted fins' : 'Max roll rate (r/s)',
     (r) => round(scaled(r.maxRollRateRadS, 1 / (2 * Math.PI)), 3)],
-  ['Time to apogee (s)', (r) => round(r.timeToApogee)],
+  // Empty for a flight that stopped on its way up: the stored time is then that of its last sample.
+  ['Time to apogee (s)', (r) => round(reachedApogeeAt(r))],
   ['Time to burnout (s)', (r) => round(r.timeToBurnout)],
   ['Time to launch guide exit (s)', (r) => round(r.timeToRodDeparture, 3)],
   [`Velocity at launch guide exit (${sym('velocity', 'm/s')})`, (r) => cv('velocity', r.rodExitVelocity)],

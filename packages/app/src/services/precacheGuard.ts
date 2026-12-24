@@ -34,14 +34,17 @@ export function precacheCacheName(scope: string): string {
   return `workbox-precache-v2-${scope}`;
 }
 
-/** While an update takes over, the old worker must stay idle: see trackWorkerQuestion. */
-export const updateTakesOver = () => swUpdate.getSnapshot().applying;
+/** While an update takes over, the old worker must stay idle: see trackWorkerQuestion. A check for updates alone needs no silence. */
+export const updateTakesOver = () => {
+  const { applying, checking } = swUpdate.getSnapshot();
+  return applying && !checking;
+};
 
 // Workers that have answered the questions below. A later silence is a busy worker, never one from before the protocol.
 const answered = new WeakSet<ServiceWorker>();
 
 function askPrecache(worker: ServiceWorker, type: 'MMR_PRECACHE_READY' | 'MMR_PRECACHE_REPAIR', timeout: number): Promise<boolean | null | undefined> {
-  if (typeof worker.postMessage !== 'function') return Promise.resolve(undefined);
+  if (updateTakesOver() || typeof worker.postMessage !== 'function') return Promise.resolve(undefined);
   return trackWorkerQuestion(new Promise(resolve => {
     let channel: MessageChannel | undefined;
     const finish = (ready: boolean | null | undefined) => {
@@ -69,7 +72,9 @@ function askPrecache(worker: ServiceWorker, type: 'MMR_PRECACHE_READY' | 'MMR_PR
 export const askPrecacheReady = (worker: ServiceWorker, timeout = 1000) => askPrecache(worker, 'MMR_PRECACHE_READY', timeout);
 /** How long a worker must stay silent before it is taken away: a slow device can need more than a second to start one. */
 const SILENT_WORKER_MS = 5000;
-export const askPrecacheRepair = (worker: ServiceWorker) => askPrecache(worker, 'MMR_PRECACHE_REPAIR', 60_000);
+/** About as long as a browser lets a worker work on one message: a whole copy on a slow line needs minutes. */
+const REPAIR_LIMIT_MS = 5 * 60_000;
+export const askPrecacheRepair = (worker: ServiceWorker) => askPrecache(worker, 'MMR_PRECACHE_REPAIR', REPAIR_LIMIT_MS);
 
 export const incompleteOfflineCopy = 'Some files needed for the complete offline copy are missing or invalid.';
 
@@ -196,6 +201,8 @@ export async function guardPrecache(
       try { if (await readReady()) return 'precache-ok'; }
       catch { return 'unknown'; }
       if (blocked()) return 'held';
+      // An answer to another question can have arrived during the server check: this worker repairs its own copy.
+      if (worker && answered.has(worker)) return 'unknown';
       // A retry after the UI deadline can join an outstanding unregister.
       if (!unregistered && !unregistering) {
         try {

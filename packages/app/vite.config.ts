@@ -79,9 +79,9 @@ export function workerPrecacheCheck(manifest: ReturnType<typeof precacheManifest
     if (await caches.has(cacheName)) await inspect(await caches.open(cacheName));
   })().catch(() => { /* Cache Storage can be unavailable. */ })));
 
-  const download = async file => {
+  const download = async (file, signal) => {
     try {
-      const response = await fetch(file.address, { cache: 'reload' });
+      const response = await fetch(file.address, { cache: 'reload', signal });
       if (!response.ok || wrongKind(file, response)) return null;
       if (file.url === 'index.html') {
         const text = await response.clone().text();
@@ -94,22 +94,35 @@ export function workerPrecacheCheck(manifest: ReturnType<typeof precacheManifest
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers: response.headers });
     } catch { return null; }
   };
-  const repair = async () => {
+  const repair = async signal => {
     const cache = await caches.open(cacheName);
     const missing = await inspect(cache);
     await Promise.allSettled(missing.map(async file => {
-      const response = await download(file);
+      const response = await download(file, signal);
       if (response) await cache.put(file.key, response);
     }));
     return check();
   };
-  let repairing;
+  let repairing, stop;
+  const questions = {
+    MMR_PRECACHE_READY: check,
+    MMR_PRECACHE_REPAIR: () => {
+      if (!repairing) {
+        stop = new AbortController();
+        repairing = repair(stop.signal).finally(() => { repairing = undefined; });
+      }
+      return repairing;
+    },
+    // A new version takes over, with a copy of its own. A browser waits with that until this worker has nothing left to do.
+    MMR_PRECACHE_STOP: async () => {
+      stop?.abort();
+      return repairing;
+    },
+  };
   self.addEventListener('message', event => {
     const type = event.data?.type;
-    if ((type !== 'MMR_PRECACHE_READY' && type !== 'MMR_PRECACHE_REPAIR') || !event.ports[0]) return;
-    const result = type === 'MMR_PRECACHE_READY' ? check()
-      : (repairing ??= repair().finally(() => { repairing = undefined; }));
-    event.waitUntil(result.catch(() => null).then(ready => event.ports[0].postMessage({ ready })));
+    if (!Object.hasOwn(questions, type) || !event.ports[0]) return;
+    event.waitUntil(questions[type]().catch(() => null).then(ready => event.ports[0].postMessage({ ready })));
   });
 }
 `;

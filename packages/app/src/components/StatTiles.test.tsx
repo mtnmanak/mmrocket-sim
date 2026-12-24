@@ -19,6 +19,12 @@ it('r3 shows both mixed optimum delays in the optional optimal-delay tile', () =
   expect(metric.render(run, U).unit).toBeUndefined();
 });
 
+it('calls the height of a flight that stopped on its way up the highest recorded one', () => {
+  const metric = RESULT_TILE_METRICS.find(m => m.id === 'apogee')!;
+  expect(metric.render({ ...GOOD, mainFlightEvents: { apogee: false, landing: false } }, U).qualification).toBe('highest recorded');
+  expect(metric.render({ ...GOOD, mainFlightEvents: { apogee: true, landing: false } }, U).qualification).toBeUndefined();
+});
+
 it('S3c-6 names archived mount optima in the optional optimal-delay tile', () => {
   const metric = RESULT_TILE_METRICS.find(m => m.id === 'optimalDelay')!;
   const run = { ...GOOD, delayResolution: testResolution([['Core', testMotor()], ['Outboard', testMotor()]], [4, 7]) };

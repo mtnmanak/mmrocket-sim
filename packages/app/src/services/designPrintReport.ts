@@ -33,7 +33,7 @@ import { flownCd, flownCurveDisplay, formatMach, formatThrustToWeight } from './
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { validRunExportContext } from './runExportContext.js';
 import { weatherCreditHtml } from '../components/WeatherCredit.js';
-import { weatherReceiptText } from './weatherSnapshot.js';
+import { validWeatherSnapshot, weatherReceiptText } from './weatherSnapshot.js';
 
 export interface DesignPrintInput {
   tree: RocketTree; info: DesignStaticInfo | null; units: UnitSelection;
@@ -260,7 +260,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
     ];
     body.push(`<div class="summary">${results.join('')}</div>`);
     const context = run.exportContext;
-    const receipt = validRunExportContext(context) ? weatherReceiptText(context.launch, context.weather, { activeOnly: true })
+    const receipt = validRunExportContext(context) ? weatherReceiptText(context.launch, validWeatherSnapshot(context.weather), { activeOnly: true })
       : weatherReceiptText({ ...DEFAULT_CONDITIONS, windLevels: run.windLevels, windProfileSource: run.windProfileSource }, null);
     if (receipt) {
       const credit = weatherCreditHtml(receipt.geoNames);

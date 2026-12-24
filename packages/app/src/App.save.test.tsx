@@ -6942,9 +6942,16 @@ describe('Dec21 App shell regressions', () => {
     recheck.mockClear();
     await act(async () => { first.finish(null); await first.curve; });
     expect.soft(recheck).toHaveBeenCalledOnce();
-    pendingCurve();
+    const second = pendingCurve();
     await quickPick(host);
     expect(apply.mock.calls[1]![0]!()).toBe(false);
+    // The question goes with its last reason, and the focus does not get lost with its buttons.
+    await act(async () => { update().click(); });
+    const keep = button(host, 'Keep working');
+    keep.focus();
+    await act(async () => { second.finish(null); await second.curve; });
+    expect(host.querySelector('.reload-confirmation')).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('.version-badge'));
   }, 30000);
 
   it('round r2 holds loading the other tab’s design while a motor pick is pending', async () => {
@@ -7794,6 +7801,28 @@ describe('Dec21 App shell regressions', () => {
     expect(host.textContent).not.toContain(advice);
   }, 30000);
 
+  it('keeps the reminder of a plugged motor that is not loaded', async () => {
+    const tree = { ...defaultTree(), name: 'Plugged and unlisted' };
+    const { motor } = await shippedMotor();
+    const xml = exportOrk({ name: tree.name, tree, motors: { [motorMounts(tree)[0]!.id!]: {
+      manufacturer: 'Nobody', designation: 'Z9999-Unlisted', delay: Infinity, diameter: 0.018, length: 0.07,
+    } } });
+    const advice = 'Motor Z9999-Unlisted: plugged (no ejection charge) — make sure recovery deploys on apogee/altitude';
+    const unfold = () => act(async () => { document.querySelector<HTMLButtonElement>('.notice-toggle[aria-expanded="false"]')?.click(); });
+    const picker = vi.spyOn(motorPicker, 'MotorPicker');
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    await pick(host, new File([xml], 'plugged.ork'));
+    await waitFor(() => shownName(host) === tree.name, 'the design opened');
+    await unfold();
+    expect(host.textContent).toContain(advice);
+    // Another motor with a charge: the file's own motor still has none.
+    await openTab(host, 'Motors & Configuration');
+    await act(async () => { picker.mock.calls.at(-1)![0].onSelect(motor.label, motor.spec, motor.meta); });
+    await unfold();
+    expect(host.textContent).toContain(advice);
+  }, 30000);
+
   it.each(['only an inactive configuration', 'two configurations', 'a motor that matched nothing'])(
     'hand r3 keeps the delay caution of %s until it is dismissed', async source => {
       const tree = { ...defaultTree(), name: 'Delay caution' };
@@ -7829,6 +7858,26 @@ describe('Dec21 App shell regressions', () => {
       await unfold();
       expect(host.textContent).toContain(advice);
     }, 30000);
+
+  it('keeps the delay caution of a motor that the build refuses', async () => {
+    const tree = { ...defaultTree(), name: 'Refused motor' };
+    const { row } = await shippedMotor();
+    const xml = exportOrk({ name: tree.name, tree, motors: { [motorMounts(tree)[0]!.id!]: {
+      manufacturer: row.manufacturerAbbrev, designation: row.designation, delay: Infinity, diameter: row.diameter / 1000, length: row.length / 1000,
+    } } }).replace('<delay>none</delay>', '');
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const build = designBuild.buildDesign;
+    vi.spyOn(designBuild, 'buildDesign').mockImplementation((input, factory) => {
+      const result = build({ ...input, assigned: [] }, factory);
+      return 'error' in result ? result
+        : { ...result, motorFailures: input.assigned.map(([mountId]) => ({ mountId, text: 'Rejected test motor' })) };
+    });
+    await pick(host, new File([xml], 'refused.ork'));
+    await waitFor(() => shownName(host) === tree.name, 'the design opened');
+    await act(async () => { document.querySelector<HTMLButtonElement>('.notice-toggle[aria-expanded="false"]')?.click(); });
+    expect(host.textContent).toContain('the file gives no ejection delay, so it is read as plugged');
+  }, 30000);
 
   it.each(['same curve', 'same ID'])('round r3 keeps plugged EX advice after remapping a motor with the %s', async collision => {
     const ex = parseEng('X99 18 70 P 0.01 0.024 Home\n0 0\n0.5 12\n1 0')[0]!;

@@ -26,7 +26,8 @@ import { nameIncludesMotorDelay } from '../services/designationText.js';
 import { fmtSi } from '../prefs/units.js';
 import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.js';
 import {
-  formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges, runSafetyLimitsDisclosure, shownStability,
+  formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges, mainFlightStoppedClimbing,
+  runSafetyLimitsDisclosure, shownStability,
   type DesignStaticInfo, type SimRun,
 } from '../services/simReport.js';
 import { staleness, weatherReceiptText, type WeatherSnapshot } from '../services/weatherSnapshot.js';
@@ -221,7 +222,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
                 .map(c => ({ ...c, label: c.text, content: c.text })),
             ]} />
           <div className="fly-stats">
-            {stat('Apogee', run ? fmtSi('altitude', prefs.units.altitude, run.maxAltitude) : '—',
+            {stat(run && mainFlightStoppedClimbing(run) ? 'Apogee (highest recorded)' : 'Apogee', run ? fmtSi('altitude', prefs.units.altitude, run.maxAltitude) : '—',
               run ? prefs.units.altitude : undefined)}
             {stat('Optimum delay', mountOptimum ?? (typeof run?.optimumDelayS === 'number' && Number.isFinite(run.optimumDelayS) ? run.optimumDelayS.toFixed(1) : '—'),
               !mountOptimum && Number.isFinite(run?.optimumDelayS) ? 's' : undefined)}

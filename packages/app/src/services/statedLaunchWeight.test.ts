@@ -378,6 +378,26 @@ describe('the refusals — a wrong override is worse than none', () => {
     expect(moved.tree.components[0]).toMatchObject({ overrideMass: 7, overrideCGX: 0.42 });
   });
 
+  it('uses the aft-most tube as the file’s mount for a record without one, as after a save and reopen', () => {
+    const tree = marked({ overrideMass: 10, overrideCGX: 0.5 });
+    tree.components[0]!.children!.unshift({ type: 'bodytube', id: 'forward', length: 0.1 });
+    const direct = reconcileIncludedMotor(tree, 'bt', motor(2), TEXT)!.tree.components[0]!;
+    const forward = reconcileIncludedMotor(tree, 'forward', motor(2), TEXT)!;
+    expect(forward.tree.components[0]![STATED_STAGE_FIGURES]).toMatchObject({ mountId: 'bt', loadedMountId: 'forward' });
+    const moved = reconcileIncludedMotor(forward.tree, 'bt', motor(2), TEXT)!;
+    expect(moved.tree.components[0]!.overrideCGX).toBeCloseTo(Number(direct.overrideCGX), 9);
+  });
+
+  it('says that only the mass comes from the file when the CG override was cleared', () => {
+    const tree = marked({ overrideMass: 10, overrideCGX: undefined, [STATED_STAGE_FIGURES]: {
+      motor: 'M787', mountId: 'bt', includesMotor: true, launchKg: 10, massKg: 10,
+    } });
+    const first = reconcileIncludedMotor(tree, 'bt', motor(2), TEXT)!;
+    const again = reconcileIncludedMotor(first.tree, 'bt', motor(3), TEXT)!;
+    expect(again.note).toContain('its mass override comes from the RASAero file’s stated launch weight with');
+    expect(again.note).not.toContain('launch weight and CG');
+  });
+
   it.each([
     ['unresolved', false], ['after another motor', true],
   ] as const)('Dec21:S7b-g2 restates the figures when the motor moves from another tube to the file’s own (%s)', (_name, wrongFirst) => {

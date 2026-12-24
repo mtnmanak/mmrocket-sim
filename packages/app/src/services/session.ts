@@ -31,7 +31,7 @@ import { MAX_DIMENSION_M, MAX_STATED_MASS_KG } from '../tree/schema.js';
 import { repairTreeShape } from '../tree/treeModel.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
 import type { CatalogueChange } from './motorDb.js';
-import { STATED_STAGE_FIGURES, statedFiguresOf } from './statedLaunchWeight.js';
+import { remarkIncludedMotor, STATED_STAGE_FIGURES, statedFiguresOf } from './statedLaunchWeight.js';
 
 /**
  * Session autosave: the whole working state (design tree, selected motor,
@@ -464,6 +464,7 @@ function repairStageMassOverrides(cfg: SavedConfig): { cleared: boolean; reduced
         repaired = true;
       }
     }
+    remarkIncludedMotor(value as Record<string, unknown>);
     const bounded = captureStageMass(value);
     for (const key of ['overrideMass', 'overrideCGX'] as const) {
       if (value[key] !== bounded[key]) {
@@ -602,6 +603,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
     }
     s.tree = sanitizeDesignProvenance(s.tree, s.treeRestoreNotes ??= []);
     s.tree = sanitizeDocumentMaterials(s.tree, s.treeRestoreNotes);
+    for (const stage of s.tree.components) if (isTable(stage) && stage.type === 'stage') remarkIncludedMotor(stage);
     // Optional metadata outside the tree reaches the same recursive writer.
     let trimmedDepth = trimStoredDepth(s.tree);
     for (const [key, value] of Object.entries(s)) {

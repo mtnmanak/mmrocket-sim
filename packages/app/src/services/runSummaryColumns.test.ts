@@ -23,6 +23,12 @@ describe('saved-run summary columns (N058)', () => {
     expect(summaryCell(RUN_SUMMARY_COLUMNS.find(c => c.id === 'recommendedDelayS')!, run, INITIAL_UNITS))
       .toBe('Pair A: 9; Pair B: 10');
   });
+  it('shows no time to apogee for a flight that stopped on its way up', () => {
+    const column = RUN_SUMMARY_COLUMNS.find(c => c.id === 'timeToApogee')!;
+    const run = { timeToApogee: 3.99, totalFlightTime: 3.99, mainFlightEvents: { apogee: true, landing: false } } as SimRun;
+    expect(summaryCell(column, run, INITIAL_UNITS)).toBe('3.99');
+    expect(summaryCell(column, { ...run, mainFlightEvents: { apogee: false, landing: false } }, INITIAL_UNITS)).toBe('');
+  });
   it('J10 identifies static substitutes in selected numeric history columns', () => {
     const run = { launchCG: 0.2, launchCP: 0.3, launchStaticMarginCal: 1, launchStaticMarginPct: 10,
       launchGuideDesignValues: ['cg', 'cp', 'stability'] } as SimRun;

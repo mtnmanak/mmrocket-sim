@@ -1023,6 +1023,23 @@ it('Dec21:S3c-b12 prints no apogee for a flight that stopped while climbing', ()
   expect(text(run)).toContain('time to apogee: 7 s');
 });
 
+it('prints a flight whose stored weather has a damaged source inside it', () => {
+  const weather = {
+    v: 1, provider: 'open-meteo', model: 'best_match', endpoint: 'forecast',
+    place: { label: 'Gerlach', latitudeDeg: 40.65, longitudeDeg: -119.35, method: 'search' },
+    grid: { latitudeDeg: null, longitudeDeg: null }, demElevationM: null, forAltitudeM: 1190, timezone: 'UTC',
+    validUnix: Date.UTC(2026, 8, 26, 21) / 1000, retrievedAt: '2026-09-22T18:00:00.000Z',
+    fetched: { temperatureC: 20, pressureHPa: null, windSpeedMs: null, windGustMs: null, windFromDeg: null },
+    applied: { temperatureC: 20 }, before: { temperatureC: null },
+    retainedAir: { pressureHPa: { value: 880, forAltitudeM: 1190, endpoint: 'forecast', source: {} } },
+    sigmaEstimate: { applied: 1, before: 0, source: {} },
+  };
+  const exportContext = { ...runExportContext({ ...DEFAULT_CONDITIONS, temperatureC: 20, pressureHPa: 880 }), weather };
+  const text = doc(designPrintHtml({ ...input, run: { ...run, exportContext } as unknown as SimRun })).textContent;
+  expect(text).toContain('Recovery');
+  expect(text).toContain('Open-Meteo');
+});
+
 it('N032: prints heights in the Altitude unit and ground distance in Horizontal distance', () => {
   const units = { ...INITIAL_UNITS, altitude: 'ft', distance: 'km' };
   const flown = { ...run, landingDistanceM: 1500, densityAltitudeM: 152.4,

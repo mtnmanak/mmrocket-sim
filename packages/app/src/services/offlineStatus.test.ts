@@ -140,6 +140,39 @@ it('asks the old worker nothing while an update takes over, and asks again after
   expect(postMessage.mock.calls.map(([message]) => message.type)).toEqual(['MMR_PRECACHE_READY', 'MMR_PRECACHE_REPAIR']);
 });
 
+it('asks for a failed repair again on the next return to the tab, five seconds after its end at the earliest', async () => {
+  const win = new EventTarget();
+  vi.stubGlobal('window', win);
+  vi.stubGlobal('navigator', { serviceWorker: sw, onLine: true });
+  let now = 1_000_000;
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  const repairs = vi.fn();
+  const postMessage = vi.fn(({ type }, [port]: [MessagePort]) => {
+    if (type === 'MMR_PRECACHE_REPAIR') repairs();
+    port.postMessage({ ready: false });
+  });
+  sw.controller = { ...controller, postMessage } as unknown as ServiceWorker;
+  const back = async () => { win.dispatchEvent(new Event('pageshow')); await new Promise(resolve => setTimeout(resolve, 20)); };
+  start();
+  await vi.waitFor(() => expect(repairs).toHaveBeenCalledTimes(1));
+  now += 4_999;
+  await back();
+  expect(repairs).toHaveBeenCalledTimes(1);
+  now += 1;
+  await back();
+  expect(repairs).toHaveBeenCalledTimes(2);
+  await back();
+  expect(repairs).toHaveBeenCalledTimes(2);
+});
+
+it('goes on asking while the app only checks for an update', async () => {
+  const postMessage = vi.fn((_message, [port]: [MessagePort]) => port.postMessage({ ready: true }));
+  sw.controller = { ...controller, postMessage } as unknown as ServiceWorker;
+  vi.spyOn(swUpdate, 'getSnapshot').mockReturnValue({ kind: 'idle', applying: true, checking: true });
+  await store.recheck();
+  await vi.waitFor(() => expect(store.getSnapshot()).toMatchObject({ kind: 'ready' }));
+});
+
 it('hand r3 leaves the status alone when a worker that has answered before misses one question', async () => {
   vi.useFakeTimers();
   let silent = false;

@@ -22,6 +22,9 @@ function errorText(error: unknown): string {
   catch { return 'Unknown browser error'; }
 }
 
+/** A return to the tab asks for a repair again, but not at once after one that failed: some returns bring two events. */
+const REPAIR_PAUSE_MS = 5000;
+
 /** No stored flag: readiness belongs to this browser/container and this load. */
 export function createOfflineStatusStore() {
   let state: OfflineStatus = { kind: 'unknown' };
@@ -44,9 +47,10 @@ export function createOfflineStatusStore() {
     : ready ? readyStatus(controller, 'The complete offline copy is cached.') : downloadMissing(controller, incompleteOfflineCopy);
 
   const repairs = new WeakMap<ServiceWorker, ReturnType<typeof askPrecacheRepair>>();
-  // A load, an install and a reconnect ask for the repair. A newer probe (pageshow comes with every load) can overtake
+  // A load, an install, a reconnect and a return to the tab ask for the repair. A newer probe (pageshow comes with every load) can overtake
   // the one that asked, so the request stays until a repair has started or the copy is complete.
   let repairWanted = false;
+  let repairEnded = -Infinity;
   async function publishWorker(sw: ServiceWorkerContainer, controller: ServiceWorker, ticket: number,
     ready: boolean | null | undefined): Promise<void> {
     const current = () => ticket === generation && sw.controller === controller;
@@ -58,7 +62,10 @@ export function createOfflineStatusStore() {
     let repair = repairs.get(controller);
     if (!repair && repairWanted && navigator.onLine !== false && !updateTakesOver()) {
       repairWanted = false;
-      repair = askPrecacheRepair(controller).finally(() => repairs.delete(controller));
+      repair = askPrecacheRepair(controller).finally(() => {
+        repairs.delete(controller);
+        repairEnded = Date.now();
+      });
       repairs.set(controller, repair);
     }
     const repaired = await repair;
@@ -70,7 +77,7 @@ export function createOfflineStatusStore() {
   async function recheck(onChecked?: (status: OfflineStatus, empty?: ServiceWorkerRegistration) => void,
     repairMissing = false): Promise<void> {
     const ticket = ++generation;
-    if (repairMissing) repairWanted = true;
+    if (repairMissing || Date.now() - repairEnded >= REPAIR_PAUSE_MS) repairWanted = true;
     let next: OfflineStatus;
     let empty: ServiceWorkerRegistration | undefined;
     try {

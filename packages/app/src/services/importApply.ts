@@ -920,10 +920,10 @@ export function planImport(
             const ref = ownEntry(openRefs, mount.mountId);
             return ref?.designation === pluggedMotor.designation && ref.statedDelay === undefined;
           });
-          // Only a loaded motor can settle the question about its delay. A caution that also names another
-          // configuration, or a motor that matched nothing, stays as it was read (v0.258).
-          if (line.kind === 'I11.delay-plugged' && (mounts.length < pluggedMotor.mounts.length
-            || mounts.some(({ mountId }) => !ownEntry(nextMotors, mountId)))) return { ...entry, text };
+          // Only a loaded motor can settle the question about its delay: a line about a motor that matched nothing
+          // stays as it was read, and so does a caution that also names another configuration (v0.258).
+          if (mounts.some(({ mountId }) => !ownEntry(nextMotors, mountId))
+            || (line.kind === 'I11.delay-plugged' && mounts.length < pluggedMotor.mounts.length)) return { ...entry, text };
           return bindPluggedMotorNote({ ...entry, text, pluggedMotor: { ...pluggedMotor, mounts } }, nextMotors);
         }) } },
     // Hand-rolled shrouds (1-fin freeform sets named like "Camera Shroud")

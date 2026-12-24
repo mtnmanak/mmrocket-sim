@@ -179,6 +179,14 @@ describe('FlyScreen', () => {
     expect(host.querySelector('.fly-col .message-danger')).not.toBeNull();
   });
 
+  it('calls the height of a flight that stopped on its way up the highest recorded one', () => {
+    const label = () => host.querySelector('.fly-stats .stat-label')?.textContent;
+    mount({ run: { ...RUN, mainFlightEvents: { apogee: false, landing: false } } });
+    expect(label()).toBe('Apogee (highest recorded)');
+    mount({ run: { ...RUN, mainFlightEvents: { apogee: true, landing: true } } });
+    expect(label()).toBe('Apogee');
+  });
+
   it('J6 discloses active thrust imbalance before Launch', () => {
     mount({ thrustWarnings: [{ key: 'ASYMMETRIC_THRUST_DANGER', message: 'Unequal motors', priority: 'HIGH' }] });
     expect(host.querySelector('.message-danger')?.textContent).toContain('Unbalanced thrust');

@@ -43,7 +43,7 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
     } });
   };
   const location = new URL('sw.js', scope);
-  const globals = { URL, Request, Response, ExtendableEvent, FetchEvent, location, define, fetch,
+  const globals = { AbortController, URL, Request, Response, ExtendableEvent, FetchEvent, location, define, fetch,
     navigator: { userAgent: 'worker fixture' }, __WB_DISABLE_DEV_LOGS: true,
     setTimeout, importScripts() {}, registration: { scope }, clients: { claim: vi.fn() },
     addEventListener(name: string, listener: (event: WorkerEvent) => void) {
@@ -109,7 +109,7 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
   Object.defineProperty(redirected, 'redirected', { value: true });
   fetch.mockResolvedValueOnce(redirected);
   expect(await Promise.all([repair(), repair()])).toEqual([{ ready: true }, { ready: true }]);
-  expect(fetch).toHaveBeenCalledExactlyOnceWith(`${scope}${font}`, { cache: 'reload' });
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(`${scope}${font}`, { cache: 'reload', signal: expect.any(AbortSignal) });
   expect(entries.get(key(font))?.redirected).toBe(false);
   expect(await entries.get(key(font))?.clone().text()).toBe('asset');
 
@@ -147,6 +147,22 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
     ? new Response(shellHtml.replace(marker, '$1newer')) : asset());
   expect(await repair()).toEqual({ ready: false });
   expect(entries.has(key('index.html'))).toBe(false);
+
+  // A new version takes over: a download that hangs ends at once, and the next repair starts afresh.
+  entries.set(key('index.html'), page());
+  entries.delete(key(font));
+  fetch.mockReset().mockImplementation((_request, init) => new Promise((_resolve, reject) => {
+    init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason as Error));
+  }));
+  const hanging = repair();
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  await ask('MMR_PRECACHE_STOP');
+  expect(await hanging).toEqual({ ready: false });
+  fetch.mockImplementation(network);
+  expect(await repair()).toEqual({ ready: true });
+  // Without a repair there is nothing to end.
+  await ask('MMR_PRECACHE_STOP');
+  expect(await ask()).toEqual({ ready: true });
 
   fetch.mockClear();
   match.mockRejectedValue(new Error('Cache Storage unavailable'));

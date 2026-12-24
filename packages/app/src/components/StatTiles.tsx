@@ -10,7 +10,7 @@ import {
   formatRunStability, formatStability, hasAerodynamicForce, hasLoadedCg, runStabilityState, runStoppedEarly, shownCp, shownStability,
   designStabilityReadout, stabilityPercent, stabilityState,
   type DesignStaticInfo, type SimRun, type StabilityUnit,
-  reachedApogeeAt,
+  mainFlightStoppedClimbing, reachedApogeeAt,
 } from '../services/simReport.js';
 import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.js';
 import { CD_REFERENCE_MACH } from '../services/designCd.js';
@@ -620,7 +620,8 @@ function tileFixed(v: number | null | undefined, digits: number): string {
 
 /** Every metric the highlighted tiles can show, in display order. */
 export const RESULT_TILE_METRICS: TileSpec[] = [
-  { id: 'apogee', label: 'Apogee', render: (r, u) => ({ value: tileSi('altitude', u.alt, r.maxAltitude), quantity: 'altitude' }) },
+  { id: 'apogee', label: 'Apogee', render: (r, u) => ({ value: tileSi('altitude', u.alt, r.maxAltitude), quantity: 'altitude',
+    ...(mainFlightStoppedClimbing(r) ? { qualification: 'highest recorded' } : {}) }) },
   { id: 'maxVelocity', label: 'Max velocity', render: (r, u) => ({ value: tileSi('velocity', u.vel, r.maxVelocity), quantity: 'velocity' }) },
   { id: 'maxMach', label: 'Max Mach', render: (r) => ({ value: tileFixed(r.maxMach, 2) }) },
   { id: 'maxAccel', label: 'Max accel', render: (r, u) => ({ value: tileSi('acceleration', u.acc, r.maxAcceleration), quantity: 'acceleration' }) },

@@ -160,7 +160,7 @@ import {
 import {
   AERO_MODEL_CHANGED, BARROWMAN_TRANSONIC_MARGIN_NOTE, aeroModelLabel, barrowmanMach2Evidence, changedSinceRun,
   currentModelLabel, formatFlightChartLabel, formatRunWhenProse, formatStability, describeRunChanges,
-  delaysAtCurrentMounts, hasAerodynamicForce, hasLoadedCg, previousAutoDelayRun, shownStability, replayMountsForRun, runMatchesDesign, runMatchesModel, runMatchesReplayDesign, runMatchesSessionDesignKey,
+  delaysAtCurrentMounts, hasAerodynamicForce, hasLoadedCg, mainFlightStoppedClimbing, previousAutoDelayRun, shownStability, replayMountsForRun, runMatchesDesign, runMatchesModel, runMatchesReplayDesign, runMatchesSessionDesignKey,
   runStoppedEarly, storedSimCost,
   type DesignMatchKey, type MotorMeta, type SimRun,
 } from './services/simReport.js';
@@ -1522,6 +1522,14 @@ export function App() {
     : pendingDesignOpen || openMotorQuestion !== null || pageActivity.importsInProgress() > 0
       ? 'Save this tab’s design as an .ork file and finish or cancel the pending open first. Reloading can lose this tab’s work.'
       : pendingMotorChoices.length ? 'The selected motor is still loading. Reloading now will discard this choice.' : null;
+  // The question before an update goes with its last reason, as when the motor that it waited for has failed to load.
+  const updateQuestion = useRef<HTMLSpanElement>(null);
+  const updateQuestionStands = pendingMotorChoices.length > 0 || dirty || sessionConflict || (hasDesignWork && heldSession() !== null);
+  useEffect(() => {
+    if (!confirmUpdate || updateQuestionStands) return;
+    if (updateQuestion.current?.contains(document.activeElement)) versionBadgeButton.current?.focus();
+    setConfirmUpdate(false);
+  }, [confirmUpdate, updateQuestionStands]);
   const onApplyUpdate = (source: HTMLButtonElement, confirmed = false) => {
     if (holdReloadForSave()) return;
     if (pendingDesignOpen || motorQuestionPending.current || pageActivity.importsInProgress() > 0) {
@@ -2675,13 +2683,14 @@ export function App() {
     const group = fileNoteState?.group;
     if (!group?.lines.some(line => isStatedGuideNote(line.kind) || isFileDelayNote(line.kind) || line.pluggedMotor)) return fileNoteState;
     const flown = new Set(appliedFileDelayNotes(Object.values(mountMotors)).map(line => line.text));
-    const installed = new Map(installedAssigned);
+    // Loaded on a mount of this design, whether or not the build accepts the motor: a refused one keeps its cautions.
+    const loaded = new Map(assigned);
     const lines = group.lines.flatMap(line => {
       if (isStatedGuideNote(line.kind) || (isFileDelayNote(line.kind) && !flown.has(line.text))) return [];
       const evidence = line.pluggedMotor;
       if (!evidence) return [line];
       const count = evidence.mounts.filter(({ mountId, identity }) => {
-        const motor = installed.get(mountId);
+        const motor = loaded.get(mountId);
         return motor?.spec.ejectionDelay === Infinity && !motor.meta.autoDelay
           && motorIdentity(motor.meta, motor.spec.designation) === identity;
       }).length;
@@ -2691,7 +2700,7 @@ export function App() {
     });
     if (lines.length === group.lines.length && lines.every((line, index) => line === group.lines[index])) return fileNoteState;
     return lines.length ? withFileNoteGroup(fileNoteState!, { ...group, lines }) : null;
-  }, [fileNoteState, mountMotors, installedAssigned]);
+  }, [fileNoteState, mountMotors, assigned]);
   const notices = useMemo((): Notice[] => [...designNotices({
     error: buildError,
     buildFailed,
@@ -5142,7 +5151,10 @@ export function App() {
    */
   const designMatchUnknown = changedSince === null;
   const savedApogee = lastRun && (result?.runId !== lastRun.id || designMatchUnknown);
-  const apogeeLabel = savedApogee ? `Apogee of the saved flight ${formatRunWhenProse(lastRun.when)}` : 'Apogee of the most recent flight';
+  // A flight that stopped on its way up has a highest point, not an apogee.
+  const apogeeName = lastRun && mainFlightStoppedClimbing(lastRun) ? 'Highest recorded' : 'Apogee';
+  const apogeeNoun = apogeeName === 'Apogee' ? apogeeName : `${apogeeName} altitude`;
+  const apogeeLabel = savedApogee ? `${apogeeNoun} of the saved flight ${formatRunWhenProse(lastRun.when)}` : `${apogeeNoun} of the most recent flight`;
   /**
    * WHY the ⚠ is there, in one sentence: the strip's tooltip AND, since the ⚠
    * itself is aria-hidden, what a screen reader hears after the number (audit
@@ -5155,7 +5167,7 @@ export function App() {
     : modelMatch === false
       ? `${apogeeLabel}, which was flown on ${aeroModelLabel(lastRun.aeroModel, lastRun.rogersKbf)}. That is not the model now selected. Press Launch to re-fly it.`
       : changedSinceNonModel.length > 0
-        ? `Apogee of the flight ${formatRunWhenProse(lastRun.when)} — ${describeRunChanges(changedSinceNonModel)}. Press Launch to fly the current design.`
+        ? `${apogeeNoun} of the flight ${formatRunWhenProse(lastRun.when)} — ${describeRunChanges(changedSinceNonModel)}. Press Launch to fly the current design.`
         : designMatchUnknown ? `${apogeeLabel}. Design match unknown. Press Launch to fly the current design.` : null;
 
   // "Try Auto & re-fly" from the supersonic-flight alert: once the session
@@ -5240,7 +5252,7 @@ export function App() {
                 "check again" does not destroy the node the user is standing
                 on and throw focus back to the document. */}
             <span className="version-check" aria-live="polite">
-              {confirmUpdate && <span className="reload-confirmation">
+              {confirmUpdate && <span className="reload-confirmation" ref={updateQuestion}>
                 {pendingMotorChoices.length > 0 && <>The selected motor is still loading. Reloading now will discard this choice.{' '}</>}
                 {(dirty || sessionConflict || (hasDesignWork && heldSession() !== null)) && <>
                   Save this tab’s design as an .ork file before applying the update.
@@ -5977,7 +5989,7 @@ export function App() {
           {lastApogee !== null && (
             <span className={`vitals-item vitals-item-apogee${apogeeStaleWhy ? ' vitals-item-stale' : ''}`}
               title={apogeeStaleWhy ?? apogeeLabel}>
-              <span className="vitals-label">Apogee</span>
+              <span className="vitals-label">{apogeeName}</span>
               <span className="vitals-value">
                 {fmtSi('altitude', prefs.units.altitude, lastApogee)}&nbsp;<UnitChip quantity="altitude" />
                 {/* A model switch no longer throws the flight away — so the

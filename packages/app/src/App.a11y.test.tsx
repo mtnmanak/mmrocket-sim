@@ -412,7 +412,8 @@ describe('App — accessibility, as rendered', () => {
     when.setHours(6, 41, 0, 0);
     const older = new Date(2020, 3, 2, 10);
     localStorage.setItem(RUNS_KEY, JSON.stringify([{ ...run, when: +when, rocket: 'Matched history' },
-      { ...run, id: 'changed-launch', rocket: 'Changed conditions', when: +older, conditionsKey: 'different conditions' }]));
+      { ...run, id: 'changed-launch', rocket: 'Changed conditions', when: +older, conditionsKey: 'different conditions' },
+      { ...run, id: 'stopped', rocket: 'Stopped flight', when: +older, mainFlightEvents: { apogee: false, landing: false } }]));
     const host = await mountApp();
     await openTab(host, 'Results');
     const history = [...host.querySelectorAll('h2')].find(h => h.textContent?.startsWith('Saved simulations'))!.closest('.panel')!;
@@ -436,6 +437,10 @@ describe('App — accessibility, as rendered', () => {
     const date = older.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
     const clock = older.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     expect(title()).toContain(`Apogee of the flight on ${date} at ${clock} — the launch conditions changed since`);
+    // A flight that stopped on its way up has no apogee to name.
+    await selectRun('Stopped flight');
+    expect(title()).toBe(`Highest recorded altitude of the saved flight on ${date} at ${clock}`);
+    expect(host.querySelector('.vitals-item-apogee .vitals-label')?.textContent).toBe('Highest recorded');
   }, 30000);
 
   it('row 444: a stale apogee carries its reason in words, the same words as its tooltip', async () => {

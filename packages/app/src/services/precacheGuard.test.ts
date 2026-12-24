@@ -4,7 +4,7 @@ import { setReloadHold, settleReloadHold, swUpdate } from './swUpdate.js';
 import { pageActivity } from './pageActivity.js';
 import { cacheNames } from 'workbox-core/_private/cacheNames.js';
 import {
-  PRECACHE_GUARD_KEY, guardPrecache, precacheCacheName, precacheVerdict, type PrecacheGuardEnv,
+  PRECACHE_GUARD_KEY, askPrecacheReady, guardPrecache, precacheCacheName, precacheVerdict, type PrecacheGuardEnv,
 } from './precacheGuard.js';
 
 /**
@@ -161,6 +161,45 @@ it.each(['answered before', 'answers late', 'never answers'])('hand r3 unregiste
     expect(unregister).toHaveBeenCalledTimes(mode === 'never answers' ? 1 : 0);
     expect(seen.reloads).toBe(mode === 'never answers' ? 1 : 0);
   } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
+});
+
+it('never unregisters a worker whose first answer arrives while the server is asked', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('MessageChannel', class {
+    port1 = { onmessage: undefined as ((event: { data: unknown }) => void) | undefined, close() {} };
+    port2 = { postMessage: (data: unknown) => this.port1.onmessage?.({ data }), close() {} };
+  });
+  try {
+    const { e, seen } = env();
+    let silent = true;
+    const worker = { postMessage: vi.fn((_message, [port]: [MessagePort]) => { if (!silent) port.postMessage({ ready: false }); }) } as unknown as ServiceWorker;
+    const unregister = vi.fn().mockResolvedValue(true);
+    e.serverAnswers = async () => { silent = false; await askPrecacheReady(worker); return true; };
+    const outcome = guardPrecache({ scope: SCOPE, active: worker, unregister } as unknown as ServiceWorkerRegistration, e);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(await outcome).toBe('unknown');
+    expect(unregister).not.toHaveBeenCalled();
+    expect(seen.reloads).toBe(0);
+  } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
+});
+
+it('unregisters nothing and asks nothing more when an update takes over while a silent worker is being judged', async () => {
+  const { e, seen } = env();
+  const postMessage = vi.fn();
+  const unregister = vi.fn().mockResolvedValue(true);
+  let applying = false;
+  vi.spyOn(swUpdate, 'getSnapshot').mockImplementation(() => ({ kind: 'ready', applying }));
+  const caches = e.caches;
+  e.caches = () => { applying = true; return caches(); }; // the update begins between the two questions
+  vi.useFakeTimers();
+  try {
+    const outcome = guardPrecache({ scope: SCOPE, active: { postMessage }, unregister } as unknown as ServiceWorkerRegistration, e);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(await outcome).toBe('unknown');
+    expect(postMessage).toHaveBeenCalledOnce();
+    expect(unregister).not.toHaveBeenCalled();
+    expect(seen.reloads).toBe(0);
+  } finally { vi.useRealTimers(); vi.restoreAllMocks(); }
 });
 
 /** A registration, with an active worker unless told otherwise. */
