@@ -22,6 +22,7 @@ import { matchImportedMotor } from './services/motorMatch.js';
 import * as motorMatch from './services/motorMatch.js';
 import * as thrustcurve from './services/thrustcurve.js';
 import { testMotor } from './services/autoDelay.testSupport.js';
+import { listedCustomDmsMotor } from './services/motorLabels.testSupport.js';
 import { defaultTree, motorMounts } from './tree/treeModel.js';
 import type { ComponentProps } from 'react';
 import type { BatchSimulate } from './components/BatchSimulate.js';
@@ -509,6 +510,35 @@ it('S11-2 holds an explicit reload during the open-time motor question and its p
     await act(async () => stop());
   }
 }, 30_000);
+
+it('Dec21:S1e-g3 removes the applied range line from the receipt after Leave empty', async () => {
+  const row = listedCustomDmsMotor;
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!;
+  Object.assign(mount, { outerRadius: 0.021, thickness: 0.001 });
+  const xml = exportOrk({ name: 'Custom delay', tree, motors: { [mount.id!]: {
+    designation: row.designation, manufacturer: 'Enerjet', diameter: 0.038, length: 0.07, delay: 5,
+  } } });
+  const real = await vi.importActual<typeof import('./services/importApply.js')>('./services/importApply.js');
+  vi.mocked(resolveImportMotors).mockImplementationOnce(imported => real.resolveImportMotors(imported, ref =>
+    matchImportedMotor(ref, { catalogue: [row], fetchSpec: async () => ({
+      ...testMotor(false, 5).spec, designation: row.designation, diameter: 0.038, length: 0.07,
+    }) })));
+  const picker = host.querySelector<HTMLInputElement>('input[aria-label="Open a design file"]')!;
+  Object.defineProperty(picker, 'files', { configurable: true, value: [new File([xml], 'Custom.ork')] });
+  await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
+  if (button('Open without saving')) await act(async () => button('Open without saving').click());
+  const dialog = () => host.querySelector('[aria-label="Choose motors for this file"]');
+  await waitFor(() => !!dialog());
+  const receipt = () => host.querySelector('[aria-label="Notices"]')?.textContent;
+  expect(receipt()).toContain('Allowed delay: 6 to 13 s');
+  const empty = [...dialog()!.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+    .find(input => input.closest('label')?.textContent?.match(/empty/i))!;
+  await act(async () => empty.click());
+  await act(async () => button('Apply').click());
+  await waitFor(() => !dialog());
+  expect(receipt() ?? '').not.toContain('Allowed delay: 6 to 13 s');
+});
 
 it.each(['empty', 'wide'] as const)('r7 dialog refreshes file motor ids and fit cautions for %s', async kind => {
   await open('Fit choice', '', '', 0.01);

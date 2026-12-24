@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { testMotor } from './autoDelay.testSupport.js';
-import { labelMotor } from './motorLabels.testSupport.js';
+import { labelMotor, listedCustomDmsMotor } from './motorLabels.testSupport.js';
 import { mountMotorFromDb } from './motorMatch.js';
 import { otherMountMotor, otherMountPlan, otherMountShape, otherMountStageChanges, otherMountStagesHold,
   restoreOtherMounts, restoreOtherMountStages } from './otherMountLoad.js';
@@ -23,6 +23,15 @@ it('r3 preserves plugged-only Auto on an empty peer and an Auto peer', () => {
     meta: { ...motor.meta, availableDelays: [Infinity], autoDelay: true } };
   expect(otherMountMotor(fresh).meta.autoDelay).toBe(true);
   expect(otherMountMotor(fresh, fresh).meta.autoDelay).toBe(true);
+});
+
+it('Dec21:S1e-b3 Also load keeps a listed custom delay from the target file', () => {
+  const row = listedCustomDmsMotor;
+  const fresh = mountMotorFromDb(row, { ...motor.spec, designation: row.designation }, defaultDelay(row)!, motor.ignition);
+  expect(fresh.meta.availableDelays).not.toContain(5);
+  const sourceRef = { designation: row.designation, manufacturer: row.manufacturerAbbrev, diameter: row.diameter / 1000, length: 0 };
+  expect(otherMountMotor(fresh, undefined, { ...sourceRef, delay: 5 }).spec.ejectionDelay).toBe(5);
+  expect(otherMountMotor(fresh, undefined, { ...sourceRef, delay: 3 }).spec.ejectionDelay).toBe(defaultDelay(row));
 });
 
 it('J1 gives duplicate offer targets and skipped mounts the same numbered design names', () => {

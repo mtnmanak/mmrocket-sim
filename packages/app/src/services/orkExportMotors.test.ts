@@ -21,6 +21,8 @@ import { typedPadMass } from './padMassReconcile.js';
 import { padMassSetKey } from './configSync.js';
 import { planImport, resolveImportMotors } from './importApply.js';
 import { exToDbEntry, exToMotorSpec, parseEng } from './exMotors.js';
+import { labelMotor } from './motorLabels.testSupport.js';
+import { testMotor } from './autoDelay.testSupport.js';
 
 /**
  * THE .ork EXPORT MAPPING FOR MOTORS, ON ITS OWN (audit 2026-09-30, item 23).
@@ -613,6 +615,20 @@ describe('toOrkMotor — the Auto delay', () => {
 });
 
 describe('orkMotorSet', () => {
+  it('Dec21:S1a-g3 keeps the AeroTech maker on a weighed Quest Q-Jet', async () => {
+    const tree = defaultTree();
+    const mountId = motorMounts(tree)[0]!.id!;
+    const row = labelMotor('D22W', 'Quest');
+    const fileMotor = ref({ designation: row.designation, manufacturer: 'AeroTech',
+      diameter: row.diameter / 1000, length: row.length / 1000 });
+    const { motor: loaded } = await matchImportedMotor(fileMotor, { catalogue: [row],
+      fetchSpec: async (_row, ejectionDelay) => ({ ...testMotor(false, ejectionDelay).spec, designation: row.designation,
+        diameter: fileMotor.diameter, length: fileMotor.length, ejectionDelay }) });
+    expect(loaded?.meta.manufacturer).toBe('Quest');
+    const records = { [mountId]: { ...loaded!, padMassKg: 0.5 } };
+    expect(orkMotorSet({ records, tree, configKey: '', exLibrary: noLibrary, first: 'records' })[mountId])
+      .toMatchObject({ manufacturer: 'AeroTech', padMassKg: 0.5 });
+  });
   it('reads each Auto mount’s flown delay from its own configuration', () => {
     const { tree, core } = podTree();
     const records = { [core]: motor({ meta: { autoDelay: true } }) };

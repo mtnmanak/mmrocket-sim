@@ -5,7 +5,7 @@ import {
   MOTOR_DB, allClasses, classLabel, classesFittingMount, diameterClass,
   displayDesignation, flownMotorLabel, motorLabel, filterMotors, findDbMotor, impulseClassesForMount, impulseLetter,
   isAvailable, isBlackPowder,
-  manufacturerMatches, manufacturersForMount, matchDbMotor, nearestCommonClass, PROPELLANT_CODES,
+  manufacturerMatches, manufacturersForMount, matchDbMotor, matchesMotorText, nearestCommonClass, PROPELLANT_CODES,
   propellantsForMount, rangesForMount, sameMotorManufacturer, sortMotors,
 } from './motorDb.js';
 import type { MotorDbEntry, MotorFilter } from './motorDb.js';
@@ -23,6 +23,28 @@ it.each(['G80-7T', 'G80-10T', 'G80-13T', 'G80T-14A'])('finds the combined G80T c
   const filter: MotorFilter = { manufacturers: new Set(), classes: new Set(), boreMm: 24, includeOOP: false, text };
   expect(filterMotors(filter, [other, g80t])).toEqual([g80t]);
   expect(matchDbMotor(text, undefined, [other, g80t], 'AeroTech')).toMatchObject({ motor: g80t, tier: 0, rivals: [] });
+});
+
+it.each([
+  ['F25-6W', 'F25W'], ['E15-PW', 'E15W'], ['C12-4FJ', 'C12'], ['J1265ST', 'J1265T'],
+  ['G11-P', 'G11ST'], ['H45W-PS', 'HP-H45W'],
+])('Dec21:S1e-g6 finds %s in the names shown by the app', (text, designation) => {
+  const filter: MotorFilter = { manufacturers: new Set(), classes: new Set(), boreMm: 152, includeOOP: true, text };
+  const maker = text === 'C12-4FJ' ? 'Quest' : 'AeroTech';
+  const fixture = { ...labelMotor(designation, maker), delays: '4,6,9',
+    ...(designation === 'J1265T' ? { diameter: 54, delayAdjustable: true, delays: '8,14' } : {}) };
+  expect(filterMotors(filter, [fixture])).toEqual([fixture]);
+});
+
+it('Dec21:S1e-g6 reuses indexed names for each query on a catalogue snapshot', () => {
+  const row = { ...labelMotor('F25W', 'AeroTech'), get designation() { return 'F25W'; } };
+  const read = vi.spyOn(row, 'designation', 'get');
+  const catalogue = [row];
+  expect(matchesMotorText(row, 'f25-6w', catalogue)).toBe(true);
+  read.mockClear();
+  expect(matchesMotorText(row, 'f25-', catalogue)).toBe(true);
+  expect(matchesMotorText(row, 'no such motor', catalogue)).toBe(false);
+  expect(read).not.toHaveBeenCalled();
 });
 
 describe('EXF imported file types', () => {
@@ -561,7 +583,7 @@ describe('findDbMotor — the second review of the audit', () => {
    * first. 38 such references in 30 of the owner's files (LOC MAGNUM 329.rkt,
    * Katana-38mm.rkt, Peregrine.rkt, Wildman/Demon98.ork …) matched nothing.
    */
-  it('reads RockSim’s impulse-first Cesaroni form, and holds the row to the impulse it states', () => {
+  it('Dec21:S1e-7 reads RockSim’s impulse-first Cesaroni form and holds the row to the impulse it states', () => {
     expect(find('217-H135-WH-12A', 'CTI')?.designation).toBe('217H135-12A');
     expect(find('24-E22-SS-13A', 'CTI')?.designation).toBe('24E22-13A');
     expect(find('819-J354-WH-16A', 'Cesaroni Technology')?.designation).toBe('819J354-16A');
@@ -575,6 +597,11 @@ describe('findDbMotor — the second review of the audit', () => {
     expect(find('232-H123-SK-14A', 'CTI')?.designation).toBe('232H123-14A');
     // …and one that disagrees with it matches nothing.
     expect(find('300-H135-WH-12A', 'CTI')).toBeNull();
+    // Dec21:S1e-7: an overflowing value is not evidence for any impulse class.
+    const sample = { ...labelMotor('217H135-12A', 'Cesaroni'), commonName: 'H135',
+      propInfo: 'White', totImpulseNs: 216.7 };
+    expect(matchDbMotor('217-H135-WH-12A', undefined, [sample], 'CTI')?.motor).toBe(sample);
+    expect(matchDbMotor(`${'9'.repeat(309)}-H135-WH-12A`, undefined, [sample], 'CTI')).toBeNull();
     // Unchanged: White is not White Thunder, and AeroTech's H135W is not White.
     expect(find('26-E31-WH-15A', 'CTI')).toBeNull();
     expect(find('217-H135-WH-12A', 'AT')?.designation).toBe('217H135-12A');

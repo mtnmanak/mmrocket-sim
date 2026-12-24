@@ -9,6 +9,7 @@ import { MOTOR_DB, MOTOR_DB_DATE, getCatalogue, setCatalogueOverlay, type MotorD
 import { savedConfigLabel } from '../model/design.js';
 import { matchImportedMotor, mountMotorFromDb, resolveDbRow, type MotorMatchResult } from './motorMatch.js';
 import { parseEng } from './exMotors.js';
+import { listedCustomDmsMotor } from './motorLabels.testSupport.js';
 import { exportOrk, importOrk, type OrkFlightConfig, type OrkMotorRef } from './orkFile.js';
 import { adoptsRefPadMass, padMassSetKey } from './configSync.js';
 import { toOrkMotor } from './orkExportMotors.js';
@@ -108,6 +109,52 @@ const resolvedAll = (imported: ImportedDesign): ResolvedImportMotors => ({
   working: Object.fromEntries(Object.entries(imported.motors).map(([id, r]) => [id, { motor: motor(r.designation), note: '' }])),
   configs: Object.fromEntries((imported.configs ?? []).filter((c) => c.id !== imported.chosenConfigId)
     .map((c) => [c.id, Object.fromEntries(Object.entries(c.motors).map(([id, r]) => [id, motor(r.designation)]))])),
+});
+
+it('Dec21:S1e-g3 reports the file delay for the configuration actually applied', async () => {
+  const row = listedCustomDmsMotor;
+  const design = defaultTree();
+  const mount = motorMounts(design)[0]!;
+  Object.assign(mount, { outerRadius: 0.021, thickness: 0.001 });
+  const motorsFor = (delay: number) => ({ [mount.id!]: {
+    designation: row.designation, manufacturer: row.manufacturerAbbrev, diameter: row.diameter / 1000, length: 0.07, delay,
+  } });
+  const openFile = (activeConfigId: string) => importOrk(exportOrk({ name: 'File delays', tree: design,
+    activeConfigId, motors: motorsFor(activeConfigId === 'a' ? 7 : 5),
+    configs: [{ id: 'a', name: 'Ordinary', isDefault: activeConfigId === 'a', motors: motorsFor(7) },
+      { id: 'b', name: 'Custom', isDefault: activeConfigId === 'b', motors: motorsFor(5) }] }));
+  const ctx = { launch: LAUNCH, text: TEXT };
+  const resolve = (input: OrkMotorRef) => matchImportedMotor(input, { catalogue: [row],
+    fetchSpec: async (_row, delay) => ({ ...motor(row.designation).spec, diameter: row.diameter / 1000, length: 0.07, ejectionDelay: delay }) });
+  const imported = openFile('a');
+  const opened = planImport(imported, await resolveImportMotors(imported, resolve), ctx);
+  const rangeLine = { kind: 'I12.listed-custom-delay', tier: 'information',
+    text: expect.stringMatching(/I175WS.*5 s.*Allowed delay: 6 to 13 s/) };
+  expect(opened.note.group.lines).not.toContainEqual(rangeLine);
+  expect(Object.values(opened.snapshot.mountMotors)[0]?.spec.ejectionDelay).toBe(7);
+  const { tree, mountMotors, savedConfigs } = opened.snapshot;
+  const switched = planConfigSwitch({ tree, mountMotors, savedConfigs, activeConfigId: imported.chosenConfigId ?? null, unmatchedRefs: {} },
+    savedConfigs.find(config => config.name === 'Custom')!, TEXT);
+  expect(Object.values(switched.mountMotors)[0]?.spec.ejectionDelay).toBe(5);
+  expect(switched.note.group.lines).toContainEqual(rangeLine);
+  const file = openFile('b');
+  expect(planImport(file, await resolveImportMotors(file, resolve), ctx).note.group.lines).toContainEqual(rangeLine);
+});
+
+it('Dec21:S1e-g2 repeats the caution on an unsold delay with a switch, while 0 s flies', () => {
+  const imported: ImportedDesign = { name: 'Unsold', tree: podTree(), motors: {}, notes: [], configs: [config('A', {})], chosenConfigId: 'A' };
+  const { tree, savedConfigs } = planImport(imported, resolvedAll(imported), { launch: LAUNCH, text: TEXT }).snapshot;
+  const loaded = motor('F25W');
+  const switched = (ejectionDelay: number) => {
+    const target = { ...savedConfigs[0]!, motors: { mmt: { ...loaded, fileUnsoldDelay: 7, spec: { ...loaded.spec, ejectionDelay },
+      meta: { ...loaded.meta, delayPolicyMotor: { designation: 'F25W', manufacturerAbbrev: 'AeroTech', delays: '4,6,9' } } } } } as unknown as SavedConfig;
+    return planConfigSwitch({ tree, mountMotors: {}, savedConfigs: [target], activeConfigId: null, unmatchedRefs: {} }, target, TEXT).note;
+  };
+  const isCaution = (line: { kind?: string }) => line.kind === 'I12.unsold-delay';
+  expect(switched(0)).toMatchObject({ severity: 'warn' });
+  expect(switched(0).group.lines.filter(isCaution)).toEqual([{ kind: 'I12.unsold-delay', tier: 'caution', text: expect.stringMatching(/7 s.*0 s/) }]);
+  expect(switched(6).group.lines.filter(isCaution)).toEqual([]);
+  expect(switched(6).severity).toBe('info');
 });
 
 it('A30-11 carries a runtime OOP/current pair through the import plan', async () => {

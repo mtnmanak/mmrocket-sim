@@ -21,7 +21,7 @@ import { planConfigSwitch, resolveImportMotors, type ImportedDesign } from './im
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { applyOpenMotorChoices, collectOpenMotorIdentities, commitOpenMotorChoices, type OpenMotorState } from './openMotorChoices.js';
 import { importRkt } from './rocksimFile.js';
-import { labelMotor } from './motorLabels.testSupport.js';
+import { labelMotor, listedCustomDmsMotor } from './motorLabels.testSupport.js';
 import * as thrustcurve from './thrustcurve.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -38,6 +38,37 @@ const classic = { ...exToDbEntry(shortFixture), motorId: 'fixture-classic', manu
 const white = { ...classic, motorId: 'fixture-white', designation: 'F67W', propInfo: 'White Lightning' };
 const catalogue = [classic, white];
 const catalogueDelayFixture = () => MOTOR_DB.find(m => m.type === 'SU' && delayPolicy(m).kind === 'unknown')!;
+
+it('Dec21:S1e-b3 a file motor answer preserves its listed custom delay', async () => {
+  const row = listedCustomDmsMotor;
+  const reference = { ...ref, designation: 'Unknown motor', manufacturer: row.manufacturerAbbrev, delay: 5,
+    length: row.length / 1000, diameter: row.diameter / 1000 };
+  const tree = defaultTree();
+  const mountId = motorMounts(tree)[0]!.id!;
+  const state = { tree, mountMotors: {}, savedConfigs: [], unmatchedRefs: { [mountId]: reference } };
+  const group = { key: 'motor', ref: reference, candidates: [row], carriedBy: [],
+    locations: [{ configId: null, mountId, ref: reference }] };
+  const next = await applyOpenMotorChoices(state, null, [group], { motor: { kind: 'catalogue', motor: row } }, fetchSpec);
+  expect(next.mountMotors[mountId]?.spec.ejectionDelay).toBe(5);
+  expect(next.mountMotors[mountId]?.meta.availableDelays).not.toContain(5);
+  expect(next.motorNotes.added).toContainEqual({ kind: 'I12.listed-custom-delay', tier: 'information',
+    text: expect.stringMatching(/I175WS.*5 s.*Allowed delay: 6 to 13 s/) });
+});
+
+it('Dec21:S1e-g3 retires the file delay line when the user leaves the mount empty', async () => {
+  const row = listedCustomDmsMotor;
+  const reference = { ...ref, designation: row.designation, manufacturer: row.manufacturerAbbrev, delay: 5,
+    length: row.length / 1000, diameter: row.diameter / 1000 };
+  const tree = defaultTree();
+  const mountId = motorMounts(tree)[0]!.id!;
+  const loaded = await matchImportedMotor(reference, { catalogue: [row], fetchSpec });
+  const state = { tree, mountMotors: { [mountId]: loaded.motor! }, savedConfigs: [], unmatchedRefs: {} };
+  const group = { key: 'motor', ref: reference, candidates: [row], carriedBy: [],
+    locations: [{ configId: null, mountId, ref: reference }] };
+  const next = await applyOpenMotorChoices(state, null, [group], { motor: { kind: 'empty' } }, fetchSpec);
+  expect(next.mountMotors[mountId]).toBeUndefined();
+  expect([...next.motorNotes.removed]).toContainEqual(expect.stringMatching(/I175WS.*5 s.*Allowed delay: 6 to 13 s/));
+});
 
 it.each(['alternate', 'empty', 'empty with an unmatched mount'] as const)('W2-a stages a clustered RockSim booster from the confirmed %s choice', async choice => {
   const body = (serial: number) => `<BodyTube><SerialNo>${serial}</SerialNo>

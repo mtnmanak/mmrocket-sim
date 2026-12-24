@@ -126,6 +126,11 @@ export class QuarantinedCurveError extends Error {
   }
 }
 
+/** The same refusal and remedy on file and motor-link opens. */
+export function quarantinedCurveNote(error: unknown): string | undefined {
+  return error instanceof QuarantinedCurveError ? error.message : undefined;
+}
+
 const missingCurveError = (motor: TcMotor): Error => curveQuarantineVersion(motor.motorId)
   ? new QuarantinedCurveError(motor) : new NoPublishedCurveError(motor.designation);
 

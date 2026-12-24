@@ -1142,6 +1142,22 @@ it('finds individual purchase names and shows a legacy single variant by its nam
   expect(panel.querySelectorAll('[type="checkbox"]')).toHaveLength(3);
 });
 
+it('finds a motor that is one row by each of its package names', () => {
+  const g80 = { ...labelMotor('G80T', 'AeroTech', 'inventory-g80'), delays: '4,7,10,13,14' };
+  vi.spyOn(catalogue, 'useCatalogue').mockReturnValue([g80]);
+  localStorage.setItem('online-openrocket.batch-my-motors.v1', JSON.stringify([g80.motorId]));
+  mount();
+  act(() => buttons().find(b => b.textContent === 'Edit my motors')!.click());
+  const panel = host.querySelector('[aria-label="My motors"]')!;
+  const search = panel.querySelector<HTMLInputElement>('input[type="search"]')!;
+  for (const name of ['G80-7T', 'g80-10t', 'G80T-14A']) {
+    type(search, name);
+    expect.soft(panel.querySelectorAll('[type="checkbox"]').length, name).toBeGreaterThan(0);
+  }
+  type(search, 'G80-8T');
+  expect(panel.querySelectorAll('[type="checkbox"]')).toHaveLength(0);
+});
+
 it('r2-7 a three-candidate mixed-only 2+2 finishes as three flights', async () => {
   const motors = ['E10', 'E20', 'E30'].map(name => ({ ...labelMotor(name), type: 'reload' }));
   vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(motors);

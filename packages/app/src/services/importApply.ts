@@ -22,6 +22,7 @@ import { LEGACY_PAD_MASS_KEY } from './hardwareMass.js';
 import type { Sequencer } from './latestWins.js';
 import { throwIfAborted } from './abortSignal.js';
 import { matchImportedMotor, resolveDbRow, withMountCount, type MotorMatchResult } from './motorMatch.js';
+import { listedDmsDelayNote } from './motorDelayPolicy.js';
 import { ambiguousMotorManufacturer, getCatalogue, manufacturerMatches, sameMotorManufacturer } from './motorDb.js';
 import {
   fmtStepS, type MeasuredFigures, type OrkFlightConfig, type OrkImportResult, type OrkMotorRef,
@@ -444,6 +445,22 @@ export function unconfirmedNotes(perMount: readonly (string | undefined)[]): str
   return [...counts].map(([n, mounts]) => withMountCount(n, mounts));
 }
 
+/** What the file says about a motor's delay, told of the delay that flies: gone once the user sets another. */
+export function appliedFileDelayNotes(motors: readonly MountMotor[]): ImportNote[] {
+  const unsold = unconfirmedNotes(motors.map(({ fileUnsoldDelay, meta, spec }) => {
+    const row = meta.delayPolicyMotor;
+    if (fileUnsoldDelay === undefined || !Number.isFinite(fileUnsoldDelay) || meta.autoDelay || spec.ejectionDelay !== 0 || !row) return undefined;
+    return `Motor “${noteField(meta.manufacturer ?? '')} ${noteField(row.designation)}”: the file names a ${noticeNumber(fileUnsoldDelay)} s delay, which is not sold for this motor. `
+      + 'The app uses 0 s, so the ejection charge fires at burnout. Check the delay before flying.';
+  })).map((text): ImportNote => ({ kind: 'I12.unsold-delay', tier: 'caution', text }));
+  return [...unsold, ...unconfirmedNotes(motors.map(({ fileCustomDelay, meta, spec }) => {
+    const row = meta.delayPolicyMotor;
+    if (fileCustomDelay === undefined || meta.autoDelay || fileCustomDelay !== spec.ejectionDelay || !row) return undefined;
+    const delay = listedDmsDelayNote(row, fileCustomDelay);
+    return delay && `Motor “${noteField(meta.manufacturer ?? '')} ${noteField(row.designation)}”: the file states ${delay}`;
+  })).map((text): ImportNote => ({ kind: 'I12.listed-custom-delay', tier: 'information', text }))];
+}
+
 /** What App writes for an opened design, and the mark it takes over it. */
 export interface ImportPlan {
   embeddedExMotors?: ExMotor[];
@@ -811,6 +828,7 @@ export function planImport(
   // @atestani TRF #162, Eric 2026-10-06: confirmed EX matches are information,
   // counted like the other open lines but not treated as motor trouble.
   notes.push(...unconfirmedNotes(infoNotes));
+  for (const line of appliedFileDelayNotes(Object.values(nextMotors))) flagNote(notes, line);
   const spent = reconcileAllIncludedMotors(importedTree, attachedSet(nextMotors), ctx.text);
   importedTree = spent.tree;
   appendNotes(notes, spent.notes);
@@ -1067,12 +1085,14 @@ export function planConfigSwitch(
     // These are the import's decisions, even if the user has since edited a
     // snapshot or resolved its motor (audit 2026-10-11, S1c-3). Preserve the
     // reader's code; older sessions only carried the I17 override notes.
-    const all = [...lines, ...(stageDisclosure ? [{ kind: 'I06.stage-activeness', tier: 'caution', text: stageDisclosure } as const] : []), ...fitNotes,
+    const delayNotes = appliedFileDelayNotes(appliedMotors);
+    const all = [...lines, ...delayNotes,
+      ...(stageDisclosure ? [{ kind: 'I06.stage-activeness', tier: 'caution', text: stageDisclosure } as const] : []), ...fitNotes,
       ...fileNotes, ...guideNotes,
       ...tierLines(spent.notes, noteFlags(spent.notes))];
     const group: NoteGroup = { lines: all };
     return { text: groupText(group), group,
-      severity: (stageDisclosure || spent.severity === 'warn' || [...fileNotes, ...guideNotes].some(note => note.tier === 'caution') || fitNotes.length)
+      severity: (stageDisclosure || spent.severity === 'warn' || [...fileNotes, ...guideNotes, ...delayNotes].some(note => note.tier === 'caution') || fitNotes.length)
         && sev === 'info' ? 'warn' as const : sev };
   };
   const caution = (kind: string, text: string): ImportNote => ({ kind, tier: 'caution', text });
@@ -1082,8 +1102,8 @@ export function planConfigSwitch(
   // A motor the file did not confirm is said again when its configuration is
   // applied (second review of audit 2026-09-23): the open says it only for the
   // configuration it shows, so a switch loaded the rest in silence.
-  const unconfirmed = unconfirmedNotes(Object.entries(cfg.motors)
-    .filter(([id]) => mountIds.has(id)).map(([, m]) => m.openNote)).map(t => caution('I12.motor-unconfirmed', t));
+  const appliedMotors = Object.entries(cfg.motors).filter(([id]) => mountIds.has(id)).map(([, m]) => m);
+  const unconfirmed = unconfirmedNotes(appliedMotors.map(m => m.openNote)).map(t => caution('I12.motor-unconfirmed', t));
   const applied = `Flight configuration “${noteField(savedConfigLabel(cfg, state.tree))}” applied`;
   const receipt: ImportNote = { kind: 'config-applied', tier: 'information', text: `${applied}.` };
   let note: ConfigSwitchPlan['note'];

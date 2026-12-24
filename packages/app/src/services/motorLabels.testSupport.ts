@@ -7,6 +7,11 @@ export const labelMotor = (designation: string, manufacturerAbbrev = 'Acme', mot
   delays: '5', availability: 'regular',
 });
 
+/** A documented DMS model with a synthetic catalogue delay below its minimum. */
+export const listedCustomDmsMotor = {
+  ...labelMotor('I175WS', 'AeroTech'), commonName: 'I175', diameter: 38, delayAdjustable: true, delays: '5,7,13',
+};
+
 /** Integration evidence is optional: find any same-maker base/suffix pair. */
 export const catalogueSuffixPair = (() => {
   for (const base of MOTOR_DB) {

@@ -24,7 +24,7 @@ import { hasIgnitionSourceStage, motorMounts,
  } from '../tree/treeModel.js';
 import { sheetsToXlsx, type Sheet } from '../services/xlsx.js';
 import {
-  classLabel, classesFittingMount, fitsMount, manufacturersForMount, impulseClassesForMount, impulseLetter, filterMotors, matchesMotorText,
+  classLabel, classesFittingMount, fitsMount, manufacturersForMount, impulseClassesForMount, impulseLetter, filterMotors, matchesMotorModelText, matchesMotorText,
 } from '../services/motorDb.js';
 import { acknowledgeExMotorIdRepair, exToDbEntry, loadExMotors } from '../services/exMotors.js';
 import { delayPolicy, fixedPluggedOnly } from '../services/motorDelayPolicy.js';
@@ -482,7 +482,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
       includeOOP: true, text: '' }, allMotors);
     return fitting.flatMap(motor => {
       const variants = expandBatchCandidates([motor]);
-      const matchesMotor = !search || matchesMotorText(motor, search);
+      // A row that is not split into its delays answers to every name the app shows for it.
+      const matchesMotor = !search || (variants.length > 1 ? matchesMotorModelText : matchesMotorText)(motor, search, allMotors);
       return variants.flatMap(variant => {
         const label = batchCandidateLabel(variant, motorNames, true, allMotors);
         return matchesMotor || label.toLowerCase().includes(search)

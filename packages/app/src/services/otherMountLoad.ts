@@ -7,7 +7,7 @@ import { kernelNum } from '../tree/kernelDefaults.js';
 import { diameterClass, fitsMount, MOUNT_TOLERANCE_MM } from './motorDb.js';
 import { hasAssumedMotorBore } from './assumedBore.js';
 import { motorIdentity } from './hardwareMass.js';
-import { canDrillToDelay, delayPolicy, fixedPluggedOnly } from './motorDelayPolicy.js';
+import { canDrillToDelay, delayPolicy, fixedPluggedOnly, listedDmsDelayOutsideRange } from './motorDelayPolicy.js';
 import { mountedDelayEntry } from './motorLabels.js';
 import { withAuto, withDelay } from './mountDelayEdits.js';
 import { stableJson } from './dirtyState.js';
@@ -66,7 +66,8 @@ export function otherMountMotor(fresh: MountMotor, old?: MountMotor, ref?: OrkMo
   const options = policy.kind === 'fixed' ? policy.soldDelays : fresh.meta.availableDelays ?? [];
   if (delay !== undefined) {
     // Dec21:S1e-g1: an adjustable motor also keeps a delay it can be drilled to.
-    if (delay === Infinity || options.includes(delay) || canDrillToDelay(entry, delay)) return withDelay(next, delay);
+    if (delay === Infinity || options.includes(delay) || canDrillToDelay(entry, delay)
+      || listedDmsDelayOutsideRange(entry, delay)) return withDelay(next, delay);
   }
   const finite = options.filter(Number.isFinite);
   const fallback = finite[finite.length - 1] ?? options[options.length - 1];

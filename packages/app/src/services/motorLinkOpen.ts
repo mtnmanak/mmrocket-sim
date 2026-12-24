@@ -3,9 +3,9 @@ import type { NoteTier } from '../components/Note.js';
 import { launchMountOf, nameOr, stageIndexOf, stages } from '../tree/treeModel.js';
 import { motorLabel, type MotorDbEntry } from './motorDb.js';
 import type { DelayHint, MotorLinkParams } from './motorLink.js';
-import { noteField } from './noteField.js';
-import { canDrillToDelay, delayOptions, delayPolicy, isSoldDelay, policyDelayOptions, revisedFixedDefault } from './motorDelayPolicy.js';
-import { defaultDelay, type TcMotor } from './thrustcurve.js';
+import { noteField, noteText } from './noteField.js';
+import { canDrillToDelay, delayOptions, delayPolicy, isSoldDelay, listedDmsDelayNote, policyDelayOptions, revisedFixedDefault } from './motorDelayPolicy.js';
+import { defaultDelay, quarantinedCurveNote, type TcMotor } from './thrustcurve.js';
 import type { UnitSelection } from '../prefs/units.js';
 import { fmtStepS } from './orkFile.js';
 
@@ -26,8 +26,14 @@ export function chooseLinkDelay(motor: TcMotor, hint: DelayHint | null): number 
 }
 
 // Keep all motor-link user copy here so it can be reviewed together.
-export const motorLinkLoadFailure = (motor: TcMotor, delay: number, autoDelay = false): string =>
-  `The link's motor “${noteField(motorLabel(motor, delay, { autoDelay }))}” could not be loaded. The design is open; no flight was run.`;
+export function motorLinkLoadFailure(motor: TcMotor, delay: number, autoDelay = false, error?: unknown): string {
+  const quarantine = quarantinedCurveNote(error);
+  const reason = quarantine ? noteText(quarantine)
+    : `The link's motor “${noteField(motorLabel(motor, delay, { autoDelay }))}” could not be loaded.`;
+  return `${reason} The design is open; no flight was run.`;
+}
+
+const setting = (seconds: number) => seconds === Infinity ? 'plugged' : `${fmtStepS(seconds)} s`;
 
 const copy = {
   unknown: (id: string, date: string, hasMount: boolean) => `The link asked for motor ID “${noteField(id)}”, which this app's motor list (dated ${noteField(date)}) does not have. No motor was loaded from the link`
@@ -52,9 +58,10 @@ export function planMotorLink(input: {
   if (mountId === null || !motor) return { kind: 'no-flight', notes };
   const delay = chooseLinkDelay(motor, params.delayHint);
   const requested = params.delayHint === 'plugged' ? Infinity : params.delayHint;
-  const autoDelay = policyDelayOptions(motor).length === 0 && (requested === null || !canDrillToDelay(motor, requested));
+  const listedDmsNote = requested !== null && requested === delay ? listedDmsDelayNote(motor, delay) : undefined;
+  const autoDelay = policyDelayOptions(motor).length === 0 && !listedDmsNote
+    && (requested === null || !canDrillToDelay(motor, requested));
   if (requested !== null && (requested !== delay || autoDelay)) {
-    const setting = (seconds: number) => seconds === Infinity ? 'plugged' : `${fmtStepS(seconds)} s`;
     const consequence = delay === Infinity
       ? '. The motor is plugged, so it fires no ejection charge. Recovery that depends on its charge will not deploy.'
       : `, so the app uses ${autoDelay ? 'Auto (optimal)' : setting(delay)}. If recovery uses the motor’s ejection charge, it can open at a different time.`;
@@ -63,8 +70,11 @@ export function planMotorLink(input: {
   }
   const policy = delayPolicy(motor);
   if (requested !== null && requested === delay && !autoDelay && policy.kind === 'fixed' && !isSoldDelay(policy, delay)) {
-    notes.push({ tier: 'information', text: `The link's ejection delay of ${fmtStepS(delay)} s is not one this motor is sold with. The app flies it as a Custom simulation; check the delays the motor is sold with before buying.` });
+    const choice = delay === Infinity ? `${setting(delay)} setting` : `ejection delay of ${setting(delay)}`;
+    const consequence = delay === Infinity ? ' With this setting, recovery that relies on the motor’s charge will not deploy.' : '';
+    notes.push({ tier: 'information', text: `The link's ${choice} is not one this motor is sold with. The app flies it as a Custom simulation; check the delays the motor is sold with before buying.${consequence}` });
   }
+  if (listedDmsNote) notes.push({ tier: 'information', text: `The link requested ${listedDmsNote}` });
   if (requested === null) {
     const revised = revisedFixedDefault(motor);
     if (revised) notes.push({ tier: 'information', text: `The link contains no ejection delay. ${revised.note}` });
