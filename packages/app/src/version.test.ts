@@ -117,6 +117,10 @@ describe('APP_VERSION / CHANGELOG / version.json pairing', () => {
       expect(e.items.length, e.version).toBeGreaterThan(0);
     }
   });
+
+  it('Dec21:S6a-g18 dates v0.244 to its successful deployment (run 49475893444)', () => {
+    expect(CHANGELOG.find(entry => entry.version === '0.244')?.date).toBe('2026-12-15');
+  });
 });
 
 /**
