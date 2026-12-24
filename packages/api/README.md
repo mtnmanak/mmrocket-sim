@@ -6,7 +6,7 @@ Live at `https://api.mmrsim.mountainmanrockets.com` since 2026-10-29 (commit `99
 
 ## Access and limits
 
-The configured hostname is `https://api.mmrsim.mountainmanrockets.com`, a Workers Custom Domain. `workers.dev` and preview URLs are disabled. `GET /health` is public. Every other route requires `Authorization: Bearer <key>` (scheme case-insensitive). Missing or unknown keys get 401 and a link to the app. Path and method checks run first, followed by key verification and configuration. Missing filenames, absent bodies, declared oversize bodies, a poisoned kernel, an already-full kernel queue and the per-key upload guard are refused before upload using a separate bounded refusal allowance. Declared oversize gets 413 before queue/upload admission checks. Requests that pass the cheap checks use the work rate limit before loading nozzle data or reading and admitting a design. A rejecting rate-limit binding fails closed with 503 `INTERNAL_ERROR` and `Retry-After: 5` on every keyed route.
+The configured hostname is `https://api.mmrsim.mountainmanrockets.com`, a Workers Custom Domain. `workers.dev` and preview URLs are disabled. `GET /health` is public. Every other route requires `Authorization: Bearer <key>` (scheme case-insensitive). Missing or unknown keys get 401 and a link to the app. Path and method checks run first, followed by key verification and configuration. An invalid `aero` selector, missing filename, absent body, declared oversize bodies, a poisoned kernel, an already-full kernel queue and the per-key upload guard are refused before upload using a separate bounded refusal allowance. After authentication and configuration, the Worker checks `aero` before the filename, body and admission checks. Requests that pass the cheap checks use the work rate limit before loading nozzle data or reading and admitting a design. A rejecting rate-limit binding fails closed with 503 `INTERNAL_ERROR` and `Retry-After: 5` on every keyed route.
 
 The `API_KEYS` Worker secret contains newline- or comma-separated `<name>:<sha256>` entries: names match `[a-z0-9-]{1,32}`, hashes are 64 lowercase hex digits. Blank/malformed lines are skipped; no valid entries, or a missing `RATE_LIMITER`, fails closed with 503 `NOT_CONFIGURED`. The app never receives a caller's key. Rate-limit identifiers use the configured name, with a `refused:` prefix for cheap refusals; they never contain the credential.
 
@@ -26,6 +26,8 @@ The secret replaces the whole list, so leaving an entry out revokes that key. `n
 - Both design routes share three admitted jobs per isolate, one kernel holder plus at most two waiters. A full queue is checked before upload and checked again at admission after upload. A fourth job gets 503 `KERNEL_BUSY` with `Retry-After: 5`. Slots cover the entire service promise, including import and describe's compression. After a client disconnect, `ctx.waitUntil` can extend execution by up to 30 seconds. A job can still be canceled by the platform before its promise settles. The Worker releases the slot when the promise settles. A killed flight whose promise never settles retains its slot until isolate replacement. The 10 s dead-holder watchdog rejects queued calls and poisons the kernel, and those rejected jobs release their slots. [Cloudflare Worker context](https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil)
 - The upload reader's deadline is 30 seconds from handler start, including time spent on authentication and rate limiting. If the reader reaches its deadline while the request is still active, the Worker cancels the read, responds with 408 `BODY_TIMEOUT` and releases the buffer reservation. A client disconnect or platform termination can end the request first. The timer is cleared on every reader exit.
 - Body 8 MiB, inflated XML 16 MiB; reader capacity 24 MiB per isolate including buffers during growth. Each configured key name may reserve at most 12 MiB across both routes, leaving at least half the reader budget available to other keys. There is no upload-count cap. Initial reservations of 64 KiB are claimed before the work limiter; a reservation that would cross either byte cap gets 503 `SERVER_BUSY`, `Retry-After: 5`, without reading or spending a work token. Growth checks both byte caps before allocating; a refusal after reading spends a work token. Bytes remain charged to the key until returned during shrinking or response cleanup, including while kernel work runs. XML: 16,000 kept elements, 64,000 nodes and depth 64; omitted stored-flight samples have separate 1,000,000-element / 4,000,000-node limits.
+
+### Error contract
 
 Every route uses the stamped error envelope described below.
 
@@ -66,7 +68,7 @@ npm run dev -w @online-openrocket/api
 npm test -w @online-openrocket/api
 ```
 
-`GET http://127.0.0.1:8787/health` reports app/engine versions and the bundled catalogue dates. POST a raw file to `http://127.0.0.1:8787/experimental/fly?filename=reference.ork` (for example, `curl -H 'Authorization: Bearer <key>' --data-binary @reference.ork 'http://127.0.0.1:8787/experimental/fly?filename=reference.ork'`). Motors resolve from the bundled external catalogue or validated EX definitions embedded in the upload. The experimental JSON includes apogee in m, velocity in m/s, Mach, flight time in s, motors with recorded ignition (subject to the fallback described below), counts and flown delays (`"plugged"` for no charge; a flown mount with no motor entry is left out of `motors` rather than failing the request), existing warnings and notes, and wall timings in ms. This is not the API contract.
+`GET http://127.0.0.1:8787/health` returns `ok: true` and `api: "s1"` with the app, engine and catalogue stamp. POST a raw file to `http://127.0.0.1:8787/experimental/fly?filename=reference.ork` (for example, `curl -H 'Authorization: Bearer <key>' --data-binary @reference.ork 'http://127.0.0.1:8787/experimental/fly?filename=reference.ork'`). Motors resolve from the bundled external catalogue or validated EX definitions embedded in the upload. The experimental JSON includes apogee in m, velocity in m/s, Mach, flight time in s, motors with recorded ignition (subject to the fallback described below), counts and flown delays (`"plugged"` for no charge; a flown mount with no motor entry is left out of `motors` rather than failing the request), existing warnings and notes, and wall timings in ms. This is not the API contract.
 
 ### Aerodynamics for design requests
 
@@ -82,7 +84,11 @@ Every JSON body, success or error, from every route carries the same version sta
 
 S2 measures resources from outside: host-side elapsed time and workerd process memory locally, then Workers CPU metrics after deploy. A body over 8 MiB (8,388,608 bytes), a ZIP member whose declared size is over 16 MiB (16,777,216 bytes), or gzip XML that expands past 16 MiB returns HTTP 413 `FILE_TOO_LARGE` and points to https://mmrsim.mountainmanrockets.com for larger files. ZIP data that inflates past its own declared size is refused as damaged with HTTP 400 `INVALID_FILE`, whatever its size. These API-only caps leave the app's 64 MiB limits unchanged. They do not establish safety within a 128 MB isolate: deployed memory peaked at 118.7 MB, leaving about 9 MB of headroom. Content-Length only enables early rejection above the cap; it never sizes the buffer. An early size refusal says declared bytes; a streamed overrun says received bytes. The reader grows one resizable buffer in place to the received bytes rounded up to 64 KiB steps (never past its 8 MiB maxByteLength). Growth uses `resize()` and reserves only the added capacity, so an 8 MiB body peaks at 8 MiB of reader capacity; no received chunk is retained. At handoff a shorter buffer is shrunk in place with `resize(received)`, with no second buffer or importer view copy. The installed workerd 1.20261006.1 supports growth and shrinking: local regressions check TextDecoder, Blob and SHA-256 on a grown 8 MiB buffer, successfully describe a streamed 6 MiB design while the same key holds a small body, and hold three concurrent uploads of 8 MiB minus one byte at 24 MiB of reader capacity, checking the same backing buffers shrink by one byte each at handoff. A header declaring 8 MiB but sending ten bytes presents exactly ten bytes backed by ten bytes after an initial 64 KiB reservation. Format decoding can allocate further buffers. Each request reserves its current backing capacity against an isolate-wide reader budget of 24 MiB and gives it back when its response is built, on every exit. Three full 8 MiB buffers fit, including during growth. An upload that would cross the isolate or 12 MiB per-key cap is cancelled and refused with HTTP 503 `SERVER_BUSY` and `Retry-After: 5`. Incoming stream chunks, downstream import/parse allocations and buffers awaiting garbage collection are outside this reader budget, so 24 MiB is not a process-memory ceiling. Earlier resizable-reader measurements used transferToFixedLength and cannot establish this implementation's deployed memory peak. The live API uses the 24 MiB reader budget as a policy limit; it is not a measured process-memory ceiling.
 
-Responses explicitly say `outcome: "completed" | "aborted" | "incomplete"`; `aborts` gives the reason and stopping event, and `partial: true` means at least one flight branch did not complete (`partial: false` for completed flights). SIM_ABORT or EXCEPTION on any flight branch marks the result aborted. Without an abort, an INCOMPLETE_FLIGHT warning on any branch marks it incomplete, matching the app's stopped-flight signal. The top-level numbers always describe the main flight. If only a booster is incomplete, `outcome` is still `incomplete` and `partial` is true, but the completed main flight's numbers remain valid, including its time to landing in `flightTimeS`. Events recorded after the main flight touches down do not extend `flightTimeS`. If the main flight is incomplete, its numbers cover only the recorded part of that flight and `flightTimeS` is its last recorded sample time, not time to landing. The required Show-off.CDX1 fixture currently aborts when recovery deploys under thrust. `motorFailures` preserves kernel build refusals (`mount`, `text`) and uses the same API mount-name map as `motors`. Node ids come from a module counter and differ with the isolate's history, so `motorFailures` and abort events omit them. The motor list starts with the flight runner's delay-resolution mounts and the projected flight state. When any mount has a recorded `IGNITION` event on the main or booster branches, only mounts that ignited by the touchdown of their carrying branch appear. A motor that ignites after landing is reported through the flight warnings. If no mount has recorded ignition and the main flight aborts with `NO_MOTORS_FIRED`, `motors` is empty. With neither kind of evidence, the list falls back to excluding mounts whose ignition configuration is known to leave them unlit (`knownUnlitIgnition`). This fallback lists possible firing mounts. Warnings use the app's human text. Error bodies retain import notes, including the reason for a missing motor. The stamp pairs OpenRocket 24.12 with the app version; there is no independent kernel build identity yet.
+Responses explicitly say `outcome: "completed" | "aborted" | "incomplete"`; `aborts` gives the reason and stopping event, and `partial: true` means at least one flight branch did not complete (`partial: false` for completed flights). SIM_ABORT or EXCEPTION on any flight branch marks the result aborted. Without an abort, an INCOMPLETE_FLIGHT warning on any branch marks it incomplete, matching the app's stopped-flight signal. The top-level numbers always describe the main flight. If only a booster is incomplete, `outcome` is still `incomplete` and `partial` is true, but the completed main flight's numbers remain valid, including its time to landing in `flightTimeS`. Events recorded after the main flight touches down do not extend `flightTimeS`. If the main flight is incomplete, its numbers cover only the recorded part of that flight and `flightTimeS` is its last recorded sample time, not time to landing. The required Show-off.CDX1 fixture currently aborts when recovery deploys under thrust. `motorFailures` preserves kernel build refusals (`mount`, `text`) and uses the same API mount-name map as `motors`. Node ids come from a module counter and differ with the isolate's history, so `motorFailures` and abort events omit them.
+
+The motor list starts with the flight runner's delay-resolution mounts and the projected flight state. When any mount has a recorded `IGNITION` event on the main or booster branches, `motors` lists the motors that ignited in flight. A motor whose only ignition came after its part had landed is not listed. The Worker assigns display names across all installed mounts, including unlit mounts, and disambiguates different motors that would have the same name. If no mount has recorded ignition and the main flight aborts with `NO_MOTORS_FIRED`, `motors` is empty. With neither kind of evidence, the list falls back to excluding mounts whose ignition configuration is known to leave them unlit (`knownUnlitIgnition`). This fallback lists possible firing mounts. Warnings use the app's human text. Error bodies retain import notes, including the reason for a missing motor. The stamp pairs OpenRocket 24.12 with the app version; there is no independent kernel build identity yet.
+
+`enteredRodLengthM` gives the configured rod or rail length in metres, `guidedLengthM` gives the effective guided distance in metres and `launchGuideReason` gives the recorded reason. The reason can be `none` (no lug or button, full length as for a tower), `lug`, `buttons`, `single-button` (zero guided distance), `mixed-lug`, `mixed-buttons` or `off` (guide allowance switched off). A missing recorded value is `null`.
 
 The headless barrel defaults to a timer-free microtask yield; the underlying service retains its timer default when the watchdog is off for app parity tests, and App still yields between auto-delay probes. Enabling the watchdog without an explicit yield also selects microtask-only yields. The Worker explicitly passes the microtask yield and keeps the real flight in `ctx.waitUntil` as defence in depth. It opts into a 10 s dead-holder watchdog only while a call waits for the kernel lock. Because locked API work is microtask-only, a watchdog timer firing means no holder is running: the instance is then poisoned, the waiter and later flights return HTTP 503 `KERNEL_UNAVAILABLE` without `Retry-After`: this instance cannot recover until replaced, so no recovery time can be promised. Later requests to a poisoned isolate are refused before reserving reader capacity or reading the upload, using the separate refusal allowance instead of a work token. Poison arising during upload is also checked at admission before inflation or parsing; that request has already spent its work token. The Worker logs one fixed line per poisoned isolate, without request data or credentials. Clients should avoid immediate automatic retries. This guard is unsafe with browser macrotask yields and is off by default. Any future in-lock I/O or timer requires revisiting this assumption. A poisoned instance keeps answering 503 until Cloudflare replaces it; a redeploy replaces every instance. Resetting the lock instead is unsafe: the per-flight kernel reset (`OrkEngine.reset`) clears handles only, not the kernel's static state or class initialisers. Admission is now bounded as described above, independently of the body budget. On the deployed Worker (2026-10-23), Cloudflare spread concurrent requests over isolates, and eight simultaneous requests for the memory-heaviest corpus design all succeeded. Platform termination itself cannot be caught as JSON.
 
@@ -152,6 +158,10 @@ Send a Bearer key with `GET /nozzles`. The request takes no body or filename. Om
 
 The response is `{ api: "1", nozzles: { generated, catalogueGenerated, source, rule, motors }, appVersion, engine, catalogue }`. The four `nozzles` metadata fields describe the nozzle snapshot. `catalogueGenerated` is the date of the motor catalogue used to build that snapshot. The outer `catalogue` identifies the Worker's currently bundled motor and curve snapshots. The motor rows carry their available names, identifiers, dimensions and source or confidence information, including alternate figures and Medusa details where present. `…M` diameters are in metres, `…In` diameters and `throatVariants` are in inches, and `casingDiameterMm` is in millimetres. Figures are copied from the snapshot. Optional fields are omitted when the source row lacks them. The response omits internal file references, including `provenance` and `alternatives[].assemblyDrawing`.
 
+- Motor row keys are `motorId`, `manufacturer`, `designation`, `catalogDesignation`, `commonName`, `caseFamily`, `docFamily`, `casingDiameterMm`, `nozzlePartNo`, `exitDiameterM`, `exitDiameterIn`, `throatDiameterM`, `throatDiameterIn`, `exitSource`, `exitConfidence`, `confidenceNote`, `throatVariants`, `exitAmbiguous`, `exitPickedBy`, `customExitNote`, `alternatives` and `medusa`.
+- `alternatives[]` can contain `nozzlePartNo`, `exitDiameterM`, `exitDiameterIn`, `throatDiameterM`, `lomDescription` and `medusa`.
+- `medusa` and `alternatives[].medusa` can contain `openOuterThroats`, `outerCountAssumed`, `centerExitIn`, `outerExitIn`, `centerThroatIn` and `outerThroatIn`.
+
 Success includes `Cache-Control: private, max-age=3600` and `Vary: Authorization`. The request shares the work allowance with the design routes. Invalid filters use the separate bounded refusal allowance. The Worker loads the snapshot on demand and serves it without an upload reservation or a kernel job. If loading fails, it returns 503 `NOZZLE_DATA_UNAVAILABLE`.
 
 ## V1: `POST /describe` (endpoint live since 2026-10-29)
@@ -179,10 +189,12 @@ Success includes `Cache-Control: private, max-age=3600` and `Vary: Authorization
     angleOfAttackRad: 0,
     lengthM: number,
     aerodynamicLengthM: number | null,      // modeled kernel aerodynamic span (lengthM if unavailable)
-    minStabilityCalibers: number,           // static stability warning floor, 1 for flagged base-drag designs
+    minStabilityCalibers: number,           // static stability warning floor at the app's default limits
     referenceDiameterM: number,             // the kernel's aerodynamic reference diameter
     dryMassKg: number,
     dryCgM: number | null,                  // unavailable when dry mass is zero
+    measuredMassKg: number | null,          // stated airframe measurement, when supplied
+    measuredCgM: number | null,             // stated balance point, when supplied
     cpM: number | null,                     // forward CP over all roll angles
     stabilityCalibers: number | null,       // (cpM − dryCgM) / referenceDiameterM
     cdEstimate: {
@@ -196,6 +208,7 @@ Success includes `Cache-Control: private, max-age=3600` and `Vary: Authorization
   },
   mounts: [{
     key: string,                            // "m1", "m2", … request-local traversal order; not a placement instruction
+    mountPath: string,                      // design-relative typed component path for this dry mount
     name: string,
     stageIndex: number,                     // 0 = sustainer (top stage)
     stageName: string,
@@ -204,9 +217,31 @@ Success includes `Cache-Control: private, max-age=3600` and `Vary: Authorization
     maxMotorLengthM: number | null,         // the mount's stored limit; null = unset, 0 is a real limit
     aftM: number | null,                    // mount tube's aft end in metres from the whole rocket's nose tip, or null if unavailable
     motorOverhangM: number,                 // signed metres, positive aft, default 0; motor aft end = aftM + motorOverhangM when aftM is known
-    count: number                           // motors one motor here becomes: cluster × pods/strap-ons × enclosing clusters
+    count: number,                          // motors one motor here becomes: cluster × pods/strap-ons × enclosing clusters
+    placement: {
+      inPod: boolean, inStrapOn: boolean,
+      motorsPerTube: number, podCopies: number, strapOnCopies: number, enclosingClusterCopies: number
+    }
+  }],
+  stages: [{
+    kind: "stage" | "strapOn",
+    stageIndex: number,                     // own axial stage or the axial stage carrying this strap-on set
+    name: string,
+    count: number,                          // 1 for axial stages, total copies for a strap-on set
+    foreM: number,                          // forward end from the whole rocket's nose tip
+    lengthM: number,                        // modeled body span of one instance
+    maxDiameterM: number,                   // maximum outside body diameter of one instance
+    dryMassKg: number | null,               // all copies, null when merged or unavailable
+    dryCgM: number | null,                  // from the whole rocket's nose tip, null when unavailable
+    massIncludesStrapOns: boolean,          // axial stage figures include one or more of its strap-on entries
+    recovery: ({ name: string, deployEvent: "ejection" | "apogee" | "altitude" | "launch" | "never",
+      deployAltitudeM: number | null } & (  // altitude event only
+      { kind: "parachute", diameterM: number } |
+      { kind: "streamer", stripLengthM: number, stripWidthM: number }
+    ))[]
   }],
   launchMount: string | null,                // mounts[].key filled by a motor link; null when mounts is empty
+  mountPath: string | null,                  // design-relative path of the installed launch mount in the identity pass
   fragment: string,                         // "#d=1.…", optionally followed by &delay=<seconds|P>; no motor chosen
   link: string,                             // exactly "https://mmrsim.mountainmanrockets.com/" + fragment
   notes: {
@@ -220,42 +255,130 @@ Success includes `Cache-Control: private, max-age=3600` and `Vary: Authorization
 }
 ```
 
-Historical capture: `reference.ork` at app 0.195, before v1 (the fragment and link are truncated here; the full fragment is about 2,100 characters). Its draft markers record that response and are not the current schema. The numbers are illustrative and move with the app, kernel and catalogue.
+`reference.ork` captured with app 0.259. The fragment and link are shortened for display. The figures and catalogue stamp describe this capture.
 
 ```json
 {
-  "experimental": true, "api": "s3-draft",
-  "name": "Reference Rocket", "sourceFormat": "ork",
+  "api": "1",
+  "name": "Reference Rocket",
+  "sourceFormat": "ork",
+  "designFingerprint": "fp1:e1099a9b69464b652f9155406d469a3ef406e8c4145e294decadb4c7e5d335fa",
   "analysis": {
-    "basis": "dry; no installed motors", "aeroModel": "classic", "rogersKbf": true, "mach": 0.3, "angleOfAttackRad": 0,
-    "lengthM": 0.37, "referenceDiameterM": 0.024, "dryMassKg": 0.02733579215809241,
-    "dryCgM": 0.19313402043559422, "cpM": 0.2990617804118221, "stabilityCalibers": 4.413656665676161,
-    "cdEstimate": { "value": 1.0840587963267343, "mach": 0.3, "angleOfAttackRad": 0, "powerState": "off",
-      "atmosphere": "kernel default; no Mach-altitude table", "referenceAreaM2": 0.0004523893421169302 }
+    "basis": "dry; no installed motors",
+    "aeroModel": "classic",
+    "rogersKbf": true,
+    "mach": 0.3,
+    "angleOfAttackRad": 0,
+    "lengthM": 0.37,
+    "aerodynamicLengthM": 0.37,
+    "minStabilityCalibers": 1,
+    "referenceDiameterM": 0.024,
+    "dryMassKg": 0.02733579215809241,
+    "dryCgM": 0.19313402043559422,
+    "cpM": 0.2990617804118221,
+    "stabilityCalibers": 4.413656665676161,
+    "measuredMassKg": null,
+    "measuredCgM": null,
+    "cdEstimate": {
+      "value": 1.0840587963267343,
+      "mach": 0.3,
+      "angleOfAttackRad": 0,
+      "powerState": "off",
+      "atmosphere": "kernel default; no Mach-altitude table",
+      "referenceAreaM2": 0.0004523893421169302
+    },
+    "aeroRequested": "kbf",
+    "aeroFlown": "kbf",
+    "sourceDesignFingerprint": "fp1:e1099a9b69464b652f9155406d469a3ef406e8c4145e294decadb4c7e5d335fa"
   },
-  "mounts": [{ "key": "m1", "name": "Inner Tube", "stageIndex": 0, "stageName": "Sustainer",
-    "diameterM": 0.018, "maxMotorLengthM": null, "count": 1 }],
-  "fragment": "#d=1.vVjbbuM2EH3fryD0khZ…",
-  "link": "https://mmrsim.mountainmanrockets.com/#d=1.vVjbbuM2EH3fryD0kh…",
+  "launchMount": "m1",
+  "mountPath": "mp1:stage[0]/bodytube[0]/innertube[0]",
+  "mounts": [
+    {
+      "key": "m1",
+      "mountPath": "mp1:stage[0]/bodytube[0]/innertube[0]",
+      "name": "Inner Tube",
+      "stageIndex": 0,
+      "stageName": "Sustainer",
+      "diameterM": 0.018,
+      "boreAssumed": false,
+      "maxMotorLengthM": null,
+      "aftM": 0.37,
+      "motorOverhangM": 0,
+      "placement": {
+        "inPod": false,
+        "inStrapOn": false,
+        "motorsPerTube": 1,
+        "podCopies": 1,
+        "strapOnCopies": 1,
+        "enclosingClusterCopies": 1
+      },
+      "count": 1
+    }
+  ],
+  "stages": [
+    {
+      "kind": "stage",
+      "stageIndex": 0,
+      "name": "Sustainer",
+      "count": 1,
+      "foreM": 0,
+      "lengthM": 0.37,
+      "maxDiameterM": 0.024,
+      "dryMassKg": 0.02733579215809241,
+      "dryCgM": 0.19313402043559422,
+      "massIncludesStrapOns": false,
+      "recovery": [
+        {
+          "name": "Parachute",
+          "deployEvent": "ejection",
+          "deployAltitudeM": null,
+          "kind": "parachute",
+          "diameterM": 0.3
+        }
+      ]
+    }
+  ],
+  "fragment": "#d=1.vVjbbuM2EH3fryD0khZoLNmJ7RigtWgXLVAUWyyS_…",
+  "link": "https://mmrsim.mountainmanrockets.com/#d=1.vVjbbuM2EH3fryD0khZoLNmJ7RigtWgXLVAUWyyS_…",
   "notes": {
-    "import": { "text": "Loaded “Reference Rocket”.\nMotor “C6” loaded as Estes C6 … Check it is the motor you fly, or pick another via “Browse motors / import EX (.eng, .rse, .txt)…”.", "severity": "warn" },
+    "import": {
+      "text": "Loaded “Reference Rocket”.\nMotor “C6” loaded as Estes C6 (18 mm [0.709 in], 8.8 Ns, black powder). 2 other motors match it as well: Klima C6 (18 mm [0.709 in], 10 Ns, composite); Quest C6 (18 mm [0.709 in], 8.8 Ns, black powder). Different motors can change thrust, mass and flight results. Check it is the motor you fly, or pick another.",
+      "severity": "warn"
+    },
     "analysis": [],
-    "export": ["Motor selections were removed from the link: 1 on the opened motor set and 1 across 1 saved configuration (unmatched references included). Each selected motor's ejection delay went with it; mount ignition settings are kept."]
+    "export": [
+      "Motor selections were removed from the link: 1 on the opened motor set and 1 across 1 saved configuration (unmatched references included). Selected motor delays were removed from the design payload. This link carries a delay hint of 5 s. Mount ignition settings are kept."
+    ]
   },
-  "appVersion": "0.195", "engine": { "openRocket": "24.12", "appVersion": "0.195" },
-  "catalogue": { "motorsGenerated": "2026-10-12", "curvesGenerated": "2026-10-12" }
+  "appVersion": "0.259",
+  "engine": {
+    "openRocket": "24.12",
+    "appVersion": "0.259"
+  },
+  "catalogue": {
+    "motorsGenerated": "2026-12-21",
+    "curvesGenerated": "2026-12-21"
+  }
 }
 ```
 
-**Units and meaning.** Lengths, CG and CP in metres, measured aft from the nose tip; mass in kilograms; angles in radians; Mach, Cd, count and calibers are dimensionless, and one caliber is `referenceDiameterM`. The figures are the Design tab's, with **no motor installed**: `basis` says so, and the margin is the DRY margin, not pad, rod-exit or flight stability. The design is the configuration the app's open selects (the flight route's choice), projected as a flight reads it (`resolveFlightState`); mounts, mass and CG all come from that one projection. Dry analysis uses Kbf by default or the selected `aero` model. Imported design overrides (Cd, mass/CG, stage overrides) still apply. Auto uses Kbf for dry analysis. The model name and Rogers Kbf flag are separate fields (`aeroModel`, `rogersKbf`). When `mounts` is empty, `notes.analysis` says that the design has no motor mount, so no motor can be placed in it. `cpM`/`stabilityCalibers` are the app's forward-CP figures (`shownCp`/`shownStability`), and both are `null` with a note when no part produces normal force (the kernel's no-force sentinel would otherwise read as a large negative margin). A design with zero dry mass returns `null` for `dryCgM` and `stabilityCalibers`. The service still reports an available CP. `cdEstimate` is the Design tab's one-point power-off drag sweep at Mach 0.3, angle of attack 0, in the kernel's default atmosphere: an estimate under those stated conditions, not a measured or flown coefficient. A Cd-only failure gives `null` plus a note; a missing dry CG likewise. JSON never carries NaN or Infinity; a non-finite length, reference diameter or dry mass is a build failure (422), not a zero.
+**Units and meaning.** Lengths, CG and CP in metres, measured aft from the nose tip; mass in kilograms; angles in radians; Mach, Cd, count and calibers are dimensionless, and one caliber is `referenceDiameterM`. The analysis uses a design with **no motor installed**. Its stability margin is the dry margin. Dry analysis uses Kbf by default or the selected `aero` model. Imported design overrides (Cd, mass/CG, stage overrides) still apply. Auto uses Kbf for dry analysis. The model name and Rogers Kbf flag are separate fields (`aeroModel`, `rogersKbf`). When `mounts` is empty, `notes.analysis` says that the design has no motor mount, so no motor can be placed in it. `cpM`/`stabilityCalibers` are the app's forward-CP figures (`shownCp`/`shownStability`), and both are `null` with a note when no part produces normal force (the kernel's no-force sentinel would otherwise read as a large negative margin). A design with zero dry mass returns `null` for `dryCgM` and `stabilityCalibers`. The service still reports an available CP. `cdEstimate` is a one-point power-off drag sweep at Mach 0.3, angle of attack 0, in the kernel's default atmosphere: an estimate under those stated conditions, not a measured or flown coefficient. A Cd-only failure gives `null` plus a note; a missing dry CG likewise. JSON never carries NaN or Infinity; a non-finite length, reference diameter or dry mass is a build failure (422), not a zero.
 
-**Kernel lock.** The build, `staticInfo` and drag sweep share one `withKernel` turn, under the same 10 s dead-holder watchdog as a flight; all of it is synchronous, with no I/O or timer inside the lock. The import before it and the fragment compression after it run outside. A refused build releases the lock; a poisoned instance answers 503.
+The dry figures, mounts, stages, import note and link use the legacy RockSim import defaults. The top-level `designFingerprint` and `mountPath` use the current import rules, as does `/experimental/fly`. For example, the legacy delay default can retain charge-triggered ignition for the upper stage where the current import uses burnout ignition.
+
+`minStabilityCalibers` is the static stability warning floor at the app's default limits. It is normally 1. It is `0.1 * aerodynamicLengthM / referenceDiameterM` when that ratio is below 1, both dimensions are positive and finite, the airframe produces normal force, eligible fins provide lift, and there is no possible base-drag model flagged. The browser can use a personal stability minimum.
+
+When `aftM` is `null`, `notes.analysis` names the mount whose aft end the kernel could not locate. Stage extents span the located nose cones, body tubes and transitions for that entry, excluding pods and other entries. An unlocated airframe component produces a partial-extent note. If none can be located, the extent starts at the kernel's stage position (zero if unavailable) with zero length. The maximum diameter still uses the entry's modeled body dimensions.
+
+**Kernel lock.** The dry build, `staticInfo` and drag sweep share one synchronous `withKernel` turn under the 10 s dead-holder watchdog. The first import and compression run outside that lock. After fragment compression the Worker imports the file again using current rules. When this pass has resolved mount motors, inspecting the installed design takes a second kernel turn and can wait behind other requests. If either turn is refused because the kernel is poisoned, the request returns 503 `KERNEL_UNAVAILABLE`, even if the dry figures and fragment were ready.
 
 **Fragment and projection.** The fragment is the app's existing share-link codec, format 1 (`#d=1.` + base64url of deflate-raw .ork XML, `shareLink.ts`), unchanged; any existing `#d=1.` link still decodes, and a future packing change must keep this reader. It is written by `exportOrk` from a private, motor-free projection of the opened design (`describeFile.ts`, `motorFreeProjection`), never by editing XML text:
 
 - Removed: the working motor set and every saved configuration's motors (exportOrk's `motors: {}` alone would have kept the inactive ones), unmatched motor references and their text, motor-loadout refusals, the weighed pad mass (it rides on the motor record) and so any embedded EX motor archive; no stored simulation summaries, warnings, provenance or series are written (every `<simulation>` is `notsimulated`).
-- Kept: the normalized tree (geometry, motor-mount tubes and flags, fins including freeform/rounded/airfoil, materials, component and stage mass/CG overrides, the opened configuration's stage nozzle settings), each mount's ignition default and every configuration's ignition, deployment, separation, stage-activeness and stage mass/CG layers, the launch conditions the open merged (there is no caller location field), the Measured mass & CG box and the design notes. Scripts follow the exporter's existing inert rules.
+- Kept: the normalized tree (geometry, motor-mount tubes and flags, fins including freeform/rounded/airfoil, materials, component and stage mass/CG overrides, the opened configuration's stage nozzle settings), each mount's ignition default and every configuration's ignition, deployment, separation, stage-activeness and stage mass/CG layers, the launch conditions the open merged (there is no caller location field), the positive values of the Measured mass & CG box and the design notes. Scripts follow the exporter's existing inert rules.
 - A configuration with no motor and no overrides is written with its simulation conditions; the app's reader folds such a lone empty configuration into the launch conditions on reopen, as it does for any dry save.
+- Format-1 links write lug, rail-button, shroud and protuberance angle offsets to four decimal places in degrees. The same limit applies to radial directions for lugs, internal tubes and rings, recovery devices, shock cords and mass components. Fin rotation and cant keep full-precision degree text.
 - Every configuration's nozzle exits are written since app 0.257 (`<nozzleconfiguration>` on the stage: a diameter in metres, `0` for off, `auto` for automatic). An exit that an OpenRocket 26.11 file states for one motor belongs to that motor, and the link carries no motors. `notes.export` no longer reports exits that differ between configurations.
 - Delay: each selected motor's ejection delay is removed from the design payload with the motor (said in `notes.export`); a mount's ignition delay is kept. Only the file's stated delay for the active configuration's launch-mount motor supplies a hint outside the compressed payload, whether matched or unmatched. `P` requires explicit plugged evidence (RockSim -2, `.ork` `none`, or a RASAero P token). No motor, Auto, RockSim every-delay (-1), unset, unreadable or overflowing values give no hint; catalogue defaults and synthesized flight delays never supply it. Finite delays in [0, 999.99] s within 0.000001 s of two-decimal rounding are written rounded; other values give no hint. The normal flight import rules still apply, independently of the hint. `notes.export` names the hint actually written. The complete fragment reserves 31 characters for ThrustCurve's motor suffix within the app's character cap; a larger result is refused with HTTP 413 `LINK_TOO_LARGE`.
 
@@ -263,13 +386,15 @@ Historical capture: `reference.ork` at app 0.195, before v1 (the fragment and li
 
 When `boreAssumed` is `true`, `diameterM` is an estimate derived from an assumed wall thickness. Check the actual bore before using that estimate to rule out a motor.
 
-`launchMount` names the request-local `mounts[].key` the motor link fills: the bottom-most inline stage with a mount, then core before pod before strap-on, then traversal order. It is null exactly when `mounts` is empty. Keys remain display-only, not caller placement instructions. One mount with N positions gets N copies of the motor; other mounts stay empty with a note. Use the hint if the new motor offers that delay, otherwise use the Motors tab's default. The S5 app reader opens the design, loads the motor and flies automatically; a plain link only opens. A motor that does not fit is loaded and flown with a warning explaining the physical consequence. The file's launch conditions and the viewer's aerodynamics Preferences apply.
+`launchMount` names the request-local `mounts[].key` the motor link fills: the bottom-most inline stage with a mount, then core before pod before strap-on, then traversal order. It is null exactly when `mounts` is empty. Keys remain display-only, not caller placement instructions. One mount with N positions gets N copies of the motor; other mounts stay empty with a note. Use the hint if the new motor offers that delay, otherwise use the Motors & Configuration tab's default. The S5 app reader opens the design, loads the motor and flies automatically; a plain link only opens. The fit warning is advisory and explains the physical consequence of using the motor. Automatic flight still requires an eligible motor-free design, a launch mount, a motor in the catalogue, a loadout the app accepts, and a usable curve the app and kernel can load. An existing motor assignment in the active configuration, a refused loadout, a missing motor or mount, or a failed motor load prevents automatic flight. The file's launch conditions and the viewer's aerodynamics Preferences apply.
 
-For an unknown motor ID, the S5 reader first checks the same motor sources as the Motors tab (bundled catalogue plus any newer published snapshot, including corrections), with a bounded wait for a pending catalogue check. If still absent, it opens the design with the launch mount empty, does not fly, and shows the requested ID and catalogue date, directing the person to the Motors tab. The app's automatic load-and-fly reader implements this contract; `/describe` is v1 (`api: "1"`).
+For an unknown motor ID, the S5 reader first checks the same motor sources as the Motors & Configuration tab (bundled catalogue plus any newer published snapshot, including corrections), with a bounded wait for a pending catalogue check. If still absent, it opens the design with the launch mount empty, does not fly, and shows the requested ID and catalogue date, directing the person to the Motors & Configuration tab. The app's automatic load-and-fly reader implements this contract; `/describe` is v1 (`api: "1"`).
 
 **Determinism.** Node ids come from a module counter, so they depend on earlier requests in the isolate. The projection renames every node depth-first (`n1`, `n2`, …) on its clone, with every id-keyed map and id-naming record (`mountId`) following; configuration ids already come from the bytes (the `.ork` configid, `rocksim-sim-N`, `rasaero-sim-N`) and are kept; `exportOrk` takes an optional id source (absent in the app, so app saves and share links keep random UUIDs) and the projection passes a counter. The global counter is never reset. Tests repeat identical describes around unrelated describes and flights in one isolate and compare the complete JSON and fragment.
 
 **Errors** (S1's `{ error: { code, message, importNote? } }` envelope with the version stamp beside it, `{ error, appVersion, engine, catalogue }`; no stacks):
+
+The table gives describe-specific details. The [shared errors](#error-contract) also apply.
 
 | HTTP | code | when |
 | --- | --- | --- |
@@ -287,7 +412,7 @@ For an unknown motor ID, the S5 reader first checks the same motor sources as th
 
 A refusal that repeats `?filename=` (both routes) uses `displayEcho`: at most 200 code points, keeping the head and last 16 code points around `…`, with control, line-separator, bidi-control and lone-surrogate characters shown as `?`. The design `name`, motor designations and manufacturers retain this rule. Component and stage names use the shared warning-name projection below. For ZIP uploads, a supported design suffix in the filename sets the first member preference. Other filenames start with `.ork`. If no usable member has the preferred suffix, the reader looks for `.ork`, `.rkt` and `.cdx1` in that order, then picks the first usable member if none match. After at most one ZIP or gzip layer, the XML root in the selected file determines the reader and `sourceFormat` when recognizable. Otherwise it uses the same format hint from the filename, with `.ork` as the default. The full filename also supplies the fallback design name. Nested archives are refused as `400 INVALID_FILE`.
 
-The `/describe` response `name` is the display echo of the design name (owner ruling 113-14a). Its `mounts[].name`, `mounts[].stageName`, and nested note entries' `part` fields use the warning-name projection. Analysis warning notes use the flight route's 200-code-point quoted-span and 1,000-code-point message bounds. Other note text uses the per-entry note rule below; note `configuration` fields use the DATA head-and-tail selection with visible markers, followed by a 200-code-point head-only bound. Every warning name, warning text, note text, configuration and part uses the shared visibility rule below. Joiners require visible immediate raw neighbours under that rule, with both-ASCII neighbours marked. U+FE0F immediately after an Extended_Pictographic code point counts as a visible neighbour. Whitespace, other ignorables and string edges do not. The rule runs before any trim, whitespace collapse or cut; fillers and bidi controls are always marked. Fields may differ in spacing, but never in which retained characters are marked. For example, a name consisting of NBSP, U+034F and A has `part: "[U+034F]A"`, while note text retains the NBSP before `[U+034F]A`. The flight route's additional warning-name fields are listed below.
+The `/describe` response `name` is the display echo of the design name (owner ruling 113-14a). Its `mounts[].name`, `mounts[].stageName`, `stages[].name` and `stages[].recovery[].name` use the warning-name projection. Analysis warning notes use the flight route's 200-code-point quoted-span and 1,000-code-point message bounds. Other note text uses the per-entry note rule below. Structured note `configuration` and `part` fields appear on the flight route. Every warning name, warning text, note text, configuration and part uses the shared visibility rule below. Joiners require visible immediate raw neighbours under that rule, with both-ASCII neighbours marked. U+FE0F immediately after an Extended_Pictographic code point counts as a visible neighbour. Whitespace, other ignorables and string edges do not. The rule runs before any trim, whitespace collapse or cut; fillers and bidi controls are always marked. Fields may differ in spacing, but never in which retained characters are marked. For example, a name consisting of NBSP, U+034F and A has `part: "[U+034F]A"`, while note text retains the NBSP before `[U+034F]A`. The flight route's additional warning-name fields are listed below.
 
 Notes, nested note entries, motor-refusal text and import-error text are limited to 4,000 code points per entry, including a final ellipsis if cut. Structured import-note headings and entries are joined with newlines after sanitizing; the aggregate has no combined cut. Within entries, file line breaks (including Unicode line separators), unsafe controls and lone surrogates are dropped, and TAB becomes a space.
 
@@ -295,7 +420,7 @@ The shared `noteText`/`noteField` rule marks Unicode format characters (`Cf`), i
 
 At the API boundary, the remaining default-ignorables also need visible immediate raw neighbours. Emoji tag runs are marked at this boundary because their neighbours are other ignorables. `noteEcho` decides visibility on the raw input, then applies a head-only cut and sanitizes, keeping markers complete and including the final ellipsis within the bound. A structured note's `configuration` field makes the DATA head-and-tail selection by raw code point before expanding the selected tokens (other unsafe characters become `?`; over 200 code points keeps 183 head code points, an ellipsis and 16 tail code points), then a 200-code-point head-only bound; its `part` field uses the warning-name projection described below. This second head-only cut may remove the retained tail when invisible characters expand into markers. Warning messages, flight notes from design checks and build-error messages have a 1,000-code-point bound. In a flight warning, a quoted span that matches an exact raw source name uses the same head-and-tail projection as the structured source name. Other quoted warning spans use the raw-neighbour rule and a 200-code-point head-only cut with visible markers. Straight `"…"` or curly `“…”` delimit spans; an unclosed span runs to the end, and `’` is an apostrophe. An embedded closing quote ends a span, leaving the remainder under the whole-message bound. The encoded fragment and its full link remain intact as payloads.
 
-`warnings[].sources[].name`, nested `notes[].part`, `motors[].mount`, `motorFailures[].mount`, `aborts[].branch`, `aborts[].event.source`, and `/describe`'s `mounts[].name` and `mounts[].stageName` use the same warning-name projection: decide visibility on raw neighbours, select the DATA head and tail by raw code point, expand selected tokens and curly quote delimiters into visible `[U+XXXX]` markers, then apply a 200-code-point bound including any ellipsis. A head cut beside a retained shaping run includes its right neighbour, using fewer tail points as needed; a tail cut skips a shaping run whose left neighbour was removed. Later bounds omit a shaping character if its neighbour cannot fit. Every retained shaping character therefore keeps its visible neighbours, and projecting the displayed spelling again leaves it unchanged. Each API carrier decides visibility once from its raw input. Mount names are projected before duplicate numbering. Each suffix is chosen against the reserved names after applying the 200-code-point bound, so numbered labels remain distinct. Structured names with marked invisible characters trim and collapse whitespace after visibility is decided. Warning messages expose the same invisible characters in quoted source names; note text may retain whitespace that a structured name collapses. Clients should treat these fields as display text, not stable identifiers. This changes these fields for names containing those characters.
+`warnings[].sources[].name`, nested `notes[].part`, `motors[].mount`, `motorFailures[].mount`, `aborts[].branch`, `aborts[].event.source`, and `/describe`'s `mounts[].name`, `mounts[].stageName`, `stages[].name` and `stages[].recovery[].name` use the same warning-name projection: decide visibility on raw neighbours, select the DATA head and tail by raw code point, expand selected tokens and curly quote delimiters into visible `[U+XXXX]` markers, then apply a 200-code-point bound including any ellipsis. A head cut beside a retained shaping run includes its right neighbour, using fewer tail points as needed; a tail cut skips a shaping run whose left neighbour was removed. Later bounds omit a shaping character if its neighbour cannot fit. Every retained shaping character therefore keeps its visible neighbours, and projecting the displayed spelling again leaves it unchanged. Each API carrier decides visibility once from its raw input. Mount names are projected before duplicate numbering. Each suffix is chosen against the reserved names after applying the 200-code-point bound, so numbered labels remain distinct. Structured names with marked invisible characters trim and collapse whitespace after visibility is decided. Warning messages expose the same invisible characters in quoted source names; note text may retain whitespace that a structured name collapses. Clients should treat these fields as display text, not stable identifiers. This changes these fields for names containing those characters.
 
 Every row's body carries `appVersion`, `engine` and `catalogue` beside `error`.
 

@@ -45,6 +45,7 @@ full GPLv3 text is in this repository's [`LICENSE`](LICENSE) file.
 
 - `packages/engine` — the UI-free simulation engine (`@online-openrocket/engine`)
 - `packages/app` — Vite + React front-end
+- [`packages/api`](packages/api/README.md) — Cloudflare Worker and API contract
 - `engine-java/` — the TeaVM Java→JS kernel build (carve + patches + differential tests)
 - `packages/app/user-guide.md` — the in-app user guide's source (built into the app)
 - `validation/` — supersonic-aero validation harness and anchors
@@ -60,7 +61,7 @@ import `net.ts` need the TypeScript type stripping of 22.18. The deploy runs Nod
 ```bash
 npm ci
 npm run build     # engine, then the app -> packages/app/dist
-npm test          # engine + app test suites
+npm test          # engine, app and API test suites
 npm run dev       # Vite dev server
 ```
 

@@ -18,7 +18,7 @@ import { deriveLaunchInputs, type AeroState, type DesignState } from './services
 import { flightDesignFingerprint } from './services/designFingerprint.js';
 import { exToMotorSpec, parseEng } from './services/exMotors.js';
 import { catalogueMotorMass, LEGACY_PAD_MASS_KEY } from './services/hardwareMass.js';
-import { importMark, type ImportedDesign } from './services/importApply.js';
+import { headlessNoteText, importMark, type ImportedDesign } from './services/importApply.js';
 import { DEFAULT_CONDITIONS } from './services/launchConditions.js';
 import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './services/motorDb.js';
 import { loadCatalogueMotor, mountMotorFromDb } from './services/motorMatch.js';
@@ -870,14 +870,13 @@ async function fileCase(bytes: Uint8Array, name: string, aero: AeroState,
   // it), so the notes agree except for the browser's retained-panel receipt and
   // the place where the app shows the launch settings. A file whose motor App
   // downloads and the bundle lacks would not belong in this list.
-  const headlessText = (text: string) => text.replaceAll(' under Launch conditions on Motors & Configuration', '');
   expect(originalImportNote?.group).toBeDefined();
   const retained = originalImportNote!.group!.lines.filter(line => line.kind === 'I24.launch-retained');
   const expectedNote = { ...originalImportNote!,
-    text: headlessText(originalImportNote!.text.split('\n').filter(line => !retained.some(note => note.text === line)).join('\n')),
+    text: headlessNoteText(originalImportNote!.text.split('\n').filter(line => !retained.some(note => note.text === line)).join('\n')),
     group: { ...originalImportNote!.group!,
       lines: originalImportNote!.group!.lines.filter(line => line.kind !== 'I24.launch-retained')
-        .map(({ pluggedMotor: _evidence, ...line }) => ({ ...line, text: headlessText(line.text) })) },
+        .map(({ pluggedMotor: _evidence, ...line }) => ({ ...line, text: headlessNoteText(line.text) })) },
   };
   for (const note of retained) expect(out.importNote.text).not.toContain(note.text);
   expect(out.importNote).toStrictEqual(expectedNote);

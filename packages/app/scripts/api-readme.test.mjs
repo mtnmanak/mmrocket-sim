@@ -1,10 +1,82 @@
 import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 import { expect, it } from 'vitest';
+import { authenticatedWorker } from '../../api/src/auth.testSupport.ts';
+import { bytesOf } from '../../api/src/fixtures.testSupport.ts';
 
 // Keep these public claims consistent with the Worker's summary and flight options.
 // Runtime route tests cover the behavior; these catch stale prose surviving a rewrite.
 const readme = readFileSync(new URL('../../api/README.md', import.meta.url), 'utf8');
 const readmeLines = readme.split('\n');
+
+function hasSchemaPath(type, [key, ...rest]) {
+  if (key === undefined) return true;
+  if (!type) return false;
+  if (ts.isParenthesizedTypeNode(type)) return hasSchemaPath(type.type, [key, ...rest]);
+  if (ts.isUnionTypeNode(type) || ts.isIntersectionTypeNode(type)) {
+    return type.types.some(member => hasSchemaPath(member, [key, ...rest]));
+  }
+  if (key === '[]' && ts.isArrayTypeNode(type)) return hasSchemaPath(type.elementType, rest);
+  if (key === '[]' && ts.isTupleTypeNode(type)) return type.elements.some(element => hasSchemaPath(element, rest));
+  return ts.isTypeLiteralNode(type) && type.members.some(member =>
+    ts.isPropertySignature(member) && member.name.getText() === key && hasSchemaPath(member.type, rest));
+}
+
+it('Dec21:W4-r40 and Dec21:S8b-g1 document the keys of a real describe response', async () => {
+  const response = await authenticatedWorker.fetch(new Request('http://local/describe?filename=reference.ork', {
+    method: 'POST', body: bytesOf('reference.ork'),
+  }), {}, { waitUntil() {} });
+  expect(response.status).toBe(200);
+  const [schema] = readme.match(/(?<=```ts\n)[\s\S]+?(?=\n```)/) ?? [];
+  const source = ts.createSourceFile('describe.ts', `type Describe = ${schema}`, ts.ScriptTarget.Latest, true);
+  expect(source.parseDiagnostics).toEqual([]);
+  const [declaration] = source.statements;
+  expect(ts.isTypeAliasDeclaration(declaration)).toBe(true);
+  const [example] = readme.match(/(?<=```json\n)[\s\S]+?(?=\n```)/) ?? [];
+  function checkKeys(actual, documented, path = []) {
+    if (Array.isArray(actual)) {
+      for (const item of actual) checkKeys(item, documented[0], [...path, '[]']);
+    } else if (actual && typeof actual === 'object') {
+      for (const [key, value] of Object.entries(actual)) {
+        const child = [...path, key];
+        const label = child.join('.').replaceAll('.[]', '[]');
+        expect(hasSchemaPath(declaration.type, child), `${label} in schema`).toBe(true);
+        expect(documented, `${label} in example`).toHaveProperty(key);
+        checkKeys(value, documented[key], child);
+      }
+    }
+  }
+  checkKeys(await response.json(), JSON.parse(example));
+  expect(readme).toMatch(/fit warning is advisory/);
+  expect(readme).toContain('An existing motor assignment in the active configuration');
+  expect(readme).not.toContain('the Motors tab');
+  expect(readme).toMatch(/`aftM` is `null`.*`notes\.analysis`/);
+  expect(readme).toMatch(/stage position.*zero length/);
+  expect(readme).toContain('`stages[].recovery[].name`');
+});
+
+it.each([
+  ['Dec21:S8a-b1', /`enteredRodLengthM`.*`guidedLengthM`.*`launchGuideReason`/],
+  ['Dec21:S7a-b1', /A motor whose only ignition came after its part had landed is not listed\./],
+  ['Dec21:S8a-1', /display names.*all installed mounts/],
+  ['Dec21:S8b-1', /legacy RockSim import.*current import rules/],
+  ['Dec21:S8b-9', /After fragment compression.*second.*kernel turn.*If either turn is refused because the kernel is poisoned/],
+  ['Dec21:S1d-b6', /four decimal places in degrees/],
+  ['Dec21:S8b-11', /static stability warning floor at the app's default limits/],
+  ['Dec21:S8b-g4 health', /`ok: true` and `api: "s1"`/],
+  ['Dec21:S8b-g4 nozzles', /`alternatives\[\]\.medusa`.*`outerThroatIn`/],
+  ['Dec21:S8b-g6 overview', /invalid `aero`.*filename.*body/],
+  ['Dec21:S8b-g6 table', /describe-specific.*\[shared errors\]\(#error-contract\)/],
+  ['Dec21:S8b-g7', /0\.1 \* aerodynamicLengthM \/ referenceDiameterM/],
+])('documents %s', (_row, claim) => {
+  expect(readme).toMatch(claim);
+});
+
+it('Dec21:S8b-g8 lists the API workspace and its inclusion in root npm test', () => {
+  const root = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8');
+  expect(root).toContain('](packages/api/README.md)');
+  expect(root).toMatch(/npm test\s+# engine, app and API test suites/);
+});
 
 it('describes recorded ignition and its no-events fallback rather than installed motors', () => {
   expect(readme).not.toContain('installed motors with counts');

@@ -618,8 +618,12 @@ export async function describeFile(
   const cdValue = finiteOrNull(cd);
   if (cdError !== null) notes.push(`The drag estimate is unavailable: ${cdError}`);
   else if (cdValue === null) notes.push('The kernel returned no finite drag coefficient.');
-  if (opened.measured.massKg !== null || opened.measured.cgM !== null) {
-    notes.push('The file carries a Measured mass & CG figure. As on the Design tab, the analysis reports the computed airframe; the measured figures travel in the link.');
+  // Dec21:S8b-12. The .ork writer carries only positive finite measurements.
+  const { massKg, cgM } = opened.measured;
+  if ((Number.isFinite(massKg) && (massKg ?? 0) > 0) || (Number.isFinite(cgM) && (cgM ?? 0) > 0)) {
+    notes.push(imported.sourceFormat === 'ork'
+      ? 'The file states a measured mass or CG. The analysis reports the computed airframe; the measured values travel in the link.'
+      : 'The analysis reports the computed airframe. Positive measured values from the file travel in the link.');
   }
   const massIncludesMotor = includesMotorOverride(tree.components, 'massKg');
   const cgIncludesMotor = includesMotorOverride(tree.components, 'cgM');

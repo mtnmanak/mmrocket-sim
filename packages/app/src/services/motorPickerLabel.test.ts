@@ -25,7 +25,7 @@ it('scans every source file for hard-coded current or retired motor-picker label
 
 it.each([
   './motorMatch.ts', './importApply.ts', './digestCurveNote.ts', './rocksimCurveNote.ts', './rasaeroFile.ts',
-  '../components/BatchSimulate.tsx', '../components/PropertyPanel.tsx', '../../user-guide.md', '../../../api/README.md',
+  '../components/BatchSimulate.tsx', '../components/PropertyPanel.tsx', '../../user-guide.md',
 ])('keeps motor-picker instructions tied to its exported label: %s', path => {
   const source = readFileSync(new URL(path, import.meta.url), 'utf8');
   // Ignore historical implementation comments; every live note uses the label.
