@@ -7,7 +7,7 @@ import { nameOr, updateNode } from './treeModel.js';
 import { num } from './nodeNum.js';
 import { isFinSet } from './mountAngle.js';
 import { resolveTransitionRadii } from './transitionRadii.js';
-import { finCollisionFor, type FinComparisonBudget } from './finCollision.js';
+import { finCantStock, finCollisionFor, type FinComparisonBudget } from './finCollision.js';
 
 /**
  * One-click fin-set alignment (issue 2026-08-05e): rotates intersecting
@@ -92,15 +92,30 @@ export function autoAlignFinSets(tree: RocketTree, units: UnitSelection = INITIA
       // from — a cleared tube is its type's default, not 0.2 m.
       const pLen = axialLength(parentNode);
       const ranges = finSets.map(f => finSetSpan(f, pLen));
+      const cantedRanges = finSets.some(f => f.type === 'tubefinset') ? finSets.map((f, i): [number, number] | null => {
+        if (f.type === 'tubefinset' || num(f, 'cant', 0) === 0) return null;
+        const chord = axialLength(f);
+        const pivot = startFromPosition(positionOf(f), chord, pLen) + chord / 2;
+        const [fore, aft] = ranges[i]!;
+        const { cos, sin, halfThickness } = finCantStock(f);
+        return [pivot + (fore - pivot) * cos - halfThickness * sin,
+          pivot + (aft - pivot) * cos + halfThickness * sin];
+      }) : [];
       const outlinesMeet = finCollisionFor(tree, parentNode);
       const neighbours = finSets.map(() => [] as number[]);
       for (let i = 1; i < finSets.length; i++) {
         for (let j = 0; j < i; j++) {
           if (++budget.comparisons > budget.limit) { limited = true; return; }
-          if (!spansOverlap(ranges[j]!, ranges[i]!)) continue;
+          const spansMeet = spansOverlap(ranges[j]!, ranges[i]!);
+          if (!spansMeet) {
+            const stock = finSets[j]!.type === 'tubefinset' ? cantedRanges[i]
+              : finSets[i]!.type === 'tubefinset' ? cantedRanges[j] : null;
+            const tube = finSets[j]!.type === 'tubefinset' ? ranges[j]! : ranges[i]!;
+            if (!stock || stock[0] > tube[1] || tube[0] > stock[1]) continue;
+          }
           const meet = outlinesMeet(finSets[j]!, finSets[i]!, budget);
           if (budget.comparisons > budget.limit) { limited = true; return; }
-          if (meet !== false) {
+          if (meet ?? spansMeet) {
             neighbours[i]!.push(j);
             neighbours[j]!.push(i);
           }

@@ -85,7 +85,7 @@ import {
 } from '../services/presets.js';
 import { limitPatch, POSITION_LIMIT } from '../tree/sanitize.js';
 import { includedMotorFigures, retireIncludedMotorFigure } from '../services/statedLaunchWeight.js';
-import { FIN_TEMPLATE_DPI, finTemplatePixelSize, finTemplateSvg } from '../services/finTemplate.js';
+import { FIN_CUT_OUTLINE_NOTE, FIN_TEMPLATE_DPI, finTemplatePixelSize, finTemplateSvg } from '../services/finTemplate.js';
 import { svgToImage } from '../services/schematicExport.js';
 import { rasterLimitProblem, withDpi } from '../services/rasterDpi.js';
 import { FinTemplateMenu, type FinTemplateFormat } from './FinTemplateMenu.js';
@@ -623,6 +623,8 @@ const PRINT_FALLBACK_WHY: Record<FinPrintFallback, string> = {
   'no-planform': 'none of the fin stands clear of the body',
 };
 
+const FIN_STL_THICKNESS_NOTE = 'This fin needs stock thickness for an STL. Set Thickness above zero before printing.';
+
 /**
  * What the per-part 🖨 STL of a planar fin set holds (N062 §3–4): the hint
  * under the button. finPrintShape is the print path's own answer, so the
@@ -638,6 +640,7 @@ function FinPrintScope({ node, lengthSym, shape, tab }: {
   if (shape.kind === 'refused') {
     const omitted = finMeshOmissionNotice(node);
     if (omitted) return <p className="hint fin-print-scope">{omitted}</p>;
+    if (shape.reason === 'thickness') return <p className="hint fin-print-scope">{FIN_STL_THICKNESS_NOTE}</p>;
     if (shape.reason === 'touching-lobes') return <p className="hint fin-print-scope">{TOUCHING_FIN_LOBES_NOTE}</p>;
     return (
       <p className="hint fin-print-scope">
@@ -1608,8 +1611,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           try {
             svg = finTemplateSvg(node, rocketDisplayName(tree.name), solidContextFor(tree, node),
               format === 'svg-transparent' ? 'transparent' : 'white', prefs.units, tree);
-          } catch {
-            setExportNote('Could not export this fin template. Check the outline in the fin editor before exporting.');
+          } catch (e) {
+            setExportNote(e instanceof Error && e.message === FIN_CUT_OUTLINE_NOTE ? FIN_CUT_OUTLINE_NOTE
+              : 'Could not export this fin template. Check the outline in the fin editor before exporting.');
             return;
           }
           const stem = `${safeName(node.name ?? 'fin', 'fin')}-template`;
@@ -1670,9 +1674,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               if (omitted) { setExportNote(omitted); return; }
               const dxf = componentDxf(node, solidContextFor(tree, node), rocketDisplayName(tree.name),
                 dxfUnitFor(prefs.units.length), tree);
-              // Same reason as the STL button below: componentDxf returns null for
-              // a planform that collapses under three distinct corners, and a
-              // button that silently does nothing reads as a broken button.
+              // Report the same contour refusal as the print button, along with
+              // the ring-specific reasons for a missing DXF.
               if (!dxf) {
                 const ctx = solidContextFor(tree, node);
                 setExportNote(unusableStatedRingBore(node, ctx) ? UNUSABLE_RING_BORE_NOTE
@@ -1684,8 +1687,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                     : offAxisRingNote
                   : noParentBore ? noBoreNote
                   : node.type.endsWith('finset')
-                  ? 'This fin outline crosses itself or encloses no area — fix the '
-                    + 'fin points before exporting.'
+                  ? FIN_CUT_OUTLINE_NOTE
                   : 'Nothing to cut for this component.');
                 return;
               }
@@ -1750,10 +1752,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                       ? `This tube-fin set has an Outer ${prefs.radiusMode} of 0, so there is nothing to print — `
                         + `clear the field for automatic sizing or enter a ${prefs.radiusMode}.`
                       : loop && !hasPrintableRevolvedVolume(loop.loop) ? NO_PRINTABLE_VOLUME_NOTE
+                      : fin.kind === 'refused' && fin.reason === 'thickness' ? FIN_STL_THICKNESS_NOTE
                       : fin.kind === 'refused' && fin.reason === 'touching-lobes' ? TOUCHING_FIN_LOBES_NOTE
                       : node.type.endsWith('finset') && node.type !== 'tubefinset'
-                      ? 'This fin outline crosses itself or encloses no area — fix the '
-                        + 'fin points before exporting.'
+                      ? FIN_CUT_OUTLINE_NOTE
                       : 'Nothing to export for this component.');
                     return;
                   }

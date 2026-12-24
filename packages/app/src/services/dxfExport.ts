@@ -2,7 +2,7 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { fmtSig, noticeNumber, INITIAL_UNITS } from '../prefs/units.js';
 import { couplerRingFitNote } from '../components/ringFit.js';
 import {
-  centeringRingBore, collapseLoop, finCutContours, ringOuterRadius, type SolidContext,
+  centeringRingBore, collapseLoop, finCutContours, finCutRefused, ringOuterRadius, type SolidContext,
 } from '../tree/solidMesh.js';
 import { asciiOnly } from './textFold.js';
 import { kernelNum } from '../tree/kernelDefaults.js';
@@ -316,12 +316,11 @@ function partProfile(node: ComponentNode, ctx: SolidContext, rocketName: string,
       // carries the zero-length segments into the file, where a degenerate
       // edge has no defined normal for kerf/cutter compensation and Fusion
       // 360 / LightBurn read the profile as an error or as unclosed. The
-      // < 3 guard is re-checked AFTER the collapse, since collapsing is what
-      // can drop a contour below three distinct corners.
+      // Check the collapsed contour that will be sent to the cutter.
       const raw = finCutContours(node, ctx);
       if (!raw?.length) return null;
       const contours = raw.map(collapseLoop);
-      if (contours.some(outline => outline.length < 3)) return null;
+      if (finCutRefused(contours)) return null;
       // Separate seated lobes need separate closed cuts (audit 2026-10-11, S4b-1).
       const polygons = contours.map(outline => outline.map(([x, y]) => ({ x, y })));
       const pts = polygons.flat();
@@ -449,7 +448,8 @@ function partProfile(node: ComponentNode, ctx: SolidContext, rocketName: string,
         + ` | wall ${dim(R - bore)} ${U} | ${dim(axialLength(node))} ${U} long`
         + ' (this is the ring SECTION, not a developed tube)'
         + (assumed ? OD_ASSUMED : '');
-      return { label, ents: [...geom, ...labelEnts(geom, [head(label), dims, foot])] };
+      const copies = enclosingCopyCount(tree, node.id);
+      return { label, ents: [...geom, ...labelEnts(geom, [head(label, copies > 1 ? copies : undefined), dims, foot])] };
     }
 
     default:

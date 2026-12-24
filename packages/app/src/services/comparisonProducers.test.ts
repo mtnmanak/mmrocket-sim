@@ -1271,7 +1271,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:M5G retires the paired figure banner, counts enclosing drag copies
     // and tests the transition cap's clamped opening. PropertyPanel tests cover
     // one/two copies and walls below/above the radius. These are display gates.
-    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 14,
+    // Dec21:S4b-b1 names positive stock in the STL refusal. PropertyPanel.fabrication
+    // covers the zero-stock hint and click outcome. Its existing print requirement stays fixed.
+    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 15,
     // W4I S3b-g5 converts a spinner step to the preferred motor dimension.
     // ScaleDialog.test covers clicking and ArrowUp. Fit limits are unchanged.
     'components/ScaleDialog.tsx': reviewedCensus.app['components/ScaleDialog.tsx'] + 1,
@@ -1341,6 +1343,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // The side and aft regressions cover retained oversized outlines. Flight
     // validation keeps its existing point limit and refusal.
     'tree/finOutline.ts': reviewedCensus.app['tree/finOutline.ts'] + 1,
+    // Dec21:S4a-8 formats a suggested angle and checks the typed value against
+    // the existing wake window. mountAngle.test covers both sides of the rounding boundary.
+    'tree/mountAngle.ts': reviewedCensus.app['tree/mountAngle.ts'] + 1,
     // S7a-b6 formats stored fit evidence at display time. S7a-b4 compares the
     // measured diameter to the bore plus the existing 1 mm allowance.
     // motorFitWarnings.test covers two off-class casings, a standard mount

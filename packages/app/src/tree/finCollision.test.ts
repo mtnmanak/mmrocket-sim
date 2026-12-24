@@ -9,6 +9,39 @@ import { KERNEL_DEFAULT_FIN_POINTS } from './kernelDefaults.js';
 
 afterEach(() => vi.restoreAllMocks());
 
+it.each([[0.0002, true], [0.0005, false]] as const)('Dec21:S4a-4 checks canted stock across a %s m axial gap', (gap, contact) => {
+  const plate: ComponentNode = { type: 'trapezoidfinset', id: 'plate', thickness: 0.006, cant: 0.25,
+    rootChord: 0.02, tipChord: 0.02, height: 0.03, sweep: 0, finCount: 3,
+    position: { method: 'top', offset: 0 } };
+  const tube: ComponentNode = { type: 'tubefinset', id: 'tube', length: 0.04, outerRadius: 0.02, thickness: 0.001,
+    finCount: 3, position: { method: 'top', offset: 0.02 + gap } };
+  const parent: ComponentNode = { type: 'bodytube', length: 0.3, outerRadius: 0.03, children: [plate, tube] };
+  const tree = { components: [parent] };
+  expect(finCollisionFor(tree, parent)(plate, tube, { comparisons: 0, limit: 10000 })).toBe(contact);
+  expect(autoAlignFinSets(tree).changes).toHaveLength(contact ? 1 : 0);
+});
+
+it('Dec21:W3-r25 leaves a canted fin alone when the nearest stock clears the tube', () => {
+  const tube: ComponentNode = { type: 'tubefinset', id: 'tube', length: 0.04, outerRadius: 0.02, thickness: 0.001,
+    finCount: 1, position: { method: 'top', offset: 0.085 } };
+  const plate: ComponentNode = { type: 'freeformfinset', id: 'plate', thickness: 0.003, cant: 0.25, finCount: 1,
+    points: [[0, 0], [0.075, 0.05], [0.145, 0.035], [0.14, 0.027], [0.08, 0.042], [0.07, 0]],
+    position: { method: 'top', offset: 0 } };
+  const parent: ComponentNode = { type: 'bodytube', length: 0.3, outerRadius: 0.03, children: [tube, plate] };
+  const tree = { components: [parent] };
+  expect.soft(finCollisionFor(tree, parent)(tube, plate, { comparisons: 0, limit: 10000 })).toBe(false);
+  expect(autoAlignFinSets(tree).tree).toBe(tree);
+});
+
+it('Dec21:W3-r25 detects contact inside canted stock even when its projected perimeter clears', () => {
+  const plate: ComponentNode = { type: 'trapezoidfinset', id: 'plate', thickness: 0.003, cant: 0.25, finCount: 1,
+    rootChord: 0.2, tipChord: 0.2, height: 0.06, sweep: 0, position: { method: 'top', offset: 0 } };
+  const tube: ComponentNode = { type: 'tubefinset', id: 'tube', length: 0.01, outerRadius: 0.02, thickness: 0.001,
+    finCount: 1, position: { method: 'top', offset: 0.12 } };
+  const parent: ComponentNode = { type: 'bodytube', length: 0.3, outerRadius: 0.03, children: [plate, tube] };
+  expect(finCollisionFor({ components: [parent] }, parent)(plate, tube, { comparisons: 0, limit: 10000 })).toBe(true);
+});
+
 it.each([false, true])('S4b-b1 detects a plate crossing the tube wall only when it reaches the wall (%s)', crosses => {
   const tube: ComponentNode = { type: 'tubefinset', length: 0.04, outerRadius: 0.02, thickness: 0.001,
     position: { method: 'top', offset: 0.12 } };

@@ -460,6 +460,31 @@ describe('rail interference', () => {
     expect(w[0]).not.toContain('“parallelstage”');
   });
 
+  it.each(['podset', 'parallelstage'] as const)('Dec21:S4a-b2 checks the rail ray against a %s body', type => {
+    const button = { type: 'railbutton', id: 'button', angleOffset: 0 };
+    const pod = { type, id: 'pod', name: 'Outboard', instanceCount: 1, angleOffset: Math.PI / 9,
+      children: [{ type: 'bodytube', id: 'pod-body', length: 0.3, outerRadius: 0.02 }] };
+    expect.soft(warn([button, pod])[0]).toContain('extends across the rail line');
+    expect(warn([button, { ...pod, angleOffset: Math.PI / 6 }])).toEqual([]);
+    expect(warn([button, { ...pod, radiusMethod: 'free', radiusOffset: 0.005, angleOffset: 0 }])).toEqual([]);
+  });
+
+  it.each(['podset', 'parallelstage'] as const)('Dec21:S4a-b2 keeps the rail allowance for a narrow %s', type => {
+    const button = { type: 'railbutton', id: 'button', angleOffset: 0 };
+    const pod = { type, id: 'pod', instanceCount: 1, radiusMethod: 'relative', angleOffset: D(7),
+      children: [{ type: 'bodytube', id: 'pod-body', length: 0.3, outerRadius: 0.005 }] };
+    const design = { components: [{ ...body([button, pod]), outerRadius: 0.05 }] };
+    expect(railInterferenceWarnings(design).join(' ')).toContain('is in line with');
+  });
+
+  it('Dec21:S4a-g5 preserves the root endpoint when seating a swept zero-root trapezoid', () => {
+    const w = warn([{ type: 'railbutton', id: 'button', angleOffset: 0 }, {
+      type: 'trapezoidfinset', id: 'fin', rotation: 0, rootChord: 0, tipChord: 0.03,
+      sweep: -0.03, height: 0.03, thickness: 0.003,
+    }]);
+    expect(w[0]).toContain('is in line with a fin');
+  });
+
   /**
    * AUDIT row 238, the half the lookupTable fix did not reach. Both rail
    * sentences opened with the button's name BARE, and formatWarningText reads
@@ -805,7 +830,7 @@ describe('a shroud in a fin\'s wake', () => {
     expect(w[0]).toContain('11 times its own height');
     expect(w[0]).toContain('0° off that fin\'s line');
     expect(w[0]).toContain('not modelled');
-    expect(w[0]).toContain('Clocking it between the fins');
+    expect(w[0]).toContain('Set "Angle around body" to about 60° to clear this check.');
     // THE COPY RULE, pinned: this term moves CP forward and the sentence says
     // so, but it must never claim the app's margin is optimistic OVERALL —
     // @Buckeye's own CFD puts Barrowman CP up to 2.3 calibers TOO FAR FORWARD,
@@ -825,6 +850,49 @@ describe('a shroud in a fin\'s wake', () => {
     expect(wakeShadowWarnings(camTree({
       fins: { finCount: 4 }, shroud: { angleOffset: D(45) },
     }))).toHaveLength(0);
+  });
+
+  it('Dec21:S4a-8 gives no rotation when every angle falls within a wake window', () => {
+    const w = wakeShadowWarnings(camTree({ fins: { finCount: 6 }, shroud: { angleOffset: D(30) } }));
+    expect(w[0]).toContain('No angle clears the wake check');
+  });
+
+  it('Dec21:S4a-8 gives a manual wake-clear angle even when forward fins change the snap', () => {
+    const t = camTree({ shroud: { angleOffset: D(1) } });
+    const tube = t.components[0]!.children![1]!;
+    tube.children!.push({ ...tube.children![1]!, id: 'forward-fins', rotation: D(30),
+      position: { method: 'top', offset: 0 } });
+    expect(finSnapAngles(t, 'cam', D(1))?.between).toBeCloseTo(D(15));
+    const w = wakeShadowWarnings(t);
+    expect(w[0]).toContain('Set "Angle around body" to about 60° to clear this check.');
+    tube.children![0]!['angleOffset'] = D(60);
+    expect(wakeShadowWarnings(t)).toEqual([]);
+  });
+
+  it('Dec21:S4a-8 shows enough decimals for the typed angle to clear the check', () => {
+    const width = 0.023664;
+    const fins = { finCount: 5, rotation: D(0.04) };
+    const warningsAt = (angleOffset: number) => wakeShadowWarnings(camTree({ fins, shroud: { width, angleOffset } }));
+    const advice = warningsAt(D(1))[0]?.match(/Set "Angle around body" to about (\S+)° to clear this check\./);
+    expect(advice?.[1]).toBe('36.04');
+    expect(warningsAt(D(Number(advice![1])))).toEqual([]);
+    expect(warningsAt(D(36))).toHaveLength(1);
+  });
+
+  it('Dec21:S4a-8 gives no rotation when the clear gaps need more than two decimals', () => {
+    const fins = { finCount: 5, rotation: D(0.004) };
+    const width = 0.023671;
+    const warningsAt = (angleOffset: number) => wakeShadowWarnings(camTree({ fins, shroud: { width, angleOffset } }));
+    expect(warningsAt(D(1))[0]).toContain('No angle clears the wake check.');
+    expect(warningsAt(D(36.004))).toEqual([]);
+  });
+
+  it('Dec21:S4a-8 gives an enterable negative angle in the selected unit', () => {
+    const design = (angleOffset: number) => camTree({ fins: { finCount: 4 }, shroud: { angleOffset } });
+    const units = { ...INITIAL_UNITS, angle: 'rad' } as const;
+    expect(wakeShadowWarnings(design(D(-15)))[0]).toContain('Set "Angle around body" to about -45°');
+    expect(wakeShadowWarnings(design(D(-15)), units)[0]).toContain('Set "Angle around body" to about -0.8 rad');
+    expect(wakeShadowWarnings(design(-0.8), units)).toEqual([]);
   });
 
   /**

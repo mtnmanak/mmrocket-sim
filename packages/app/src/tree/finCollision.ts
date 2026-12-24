@@ -5,7 +5,7 @@ import { KERNEL_DEFAULT_FIN_POINTS, kernelNum } from './kernelDefaults.js';
 import { axialLength, positionOf, startFromPosition } from './position.js';
 import { enclosesArea } from './polygon.js';
 import { applyFieldLimit, fieldLimit } from './schema.js';
-import { finPlanformPoints } from './solidMesh.js';
+import { finPlanformPoints } from './finPlanform.js';
 import { tubeFinRadius, tubeFinWall } from './tubefins.js';
 import { num } from './nodeNum.js';
 
@@ -14,24 +14,49 @@ export interface FinComparisonBudget {
   limit: number;
 }
 
-/** Clip a planform at one axial or radial bound, keeping points on the bound. */
-function clipOutline(points: [number, number][], axis: 0 | 1, bound: number, side: 1 | -1): [number, number][] {
+/** Clip at a straight boundary, keeping points on the boundary. */
+function clipOutline(points: [number, number][], distance: (p: [number, number]) => number): [number, number][] {
   const clipped: [number, number][] = [];
   let previous = points.at(-1);
   for (const point of points) {
-    const delta = side * (point[axis] - bound);
+    const delta = distance(point);
     if (previous) {
-      const priorDelta = side * (previous[axis] - bound);
+      const priorDelta = distance(previous);
       if ((priorDelta < 0 && delta > 0) || (priorDelta > 0 && delta < 0)) {
-        const across = (axis === 0 ? 1 : 0);
-        const value = previous[across] + (point[across] - previous[across]) * priorDelta / (priorDelta - delta);
-        clipped.push(axis === 0 ? [bound, value] : [value, bound]);
+        const f = priorDelta / (priorDelta - delta);
+        clipped.push([previous[0] + (point[0] - previous[0]) * f, previous[1] + (point[1] - previous[1]) * f]);
       }
     }
     if (delta >= 0) clipped.push(point);
     previous = point;
   }
   return clipped;
+}
+
+export function finCantStock(node: ComponentNode) {
+  const cant = Math.min(Math.PI / 12, Math.abs(num(node, 'cant', 0)));
+  const halfThickness = applyFieldLimit(fieldLimit(node.type, 'thickness')!, kernelNum(node, 'thickness')) / 2;
+  return { cos: Math.cos(cant), sin: Math.sin(cant), halfThickness };
+}
+
+/** A convex patch of stock projected onto the tube's cross-section. */
+function meetsAnnulus(loop: [number, number][], inner: number, outer: number): boolean {
+  if (!loop.length || !loop.some(([x, y]) => Math.hypot(x, y) >= inner)) return false;
+  let positive = false, negative = false;
+  let previous = loop.at(-1)!;
+  for (const point of loop) {
+    const [x, y] = previous;
+    const dx = point[0] - x, dy = point[1] - y;
+    const lengthSquared = dx * dx + dy * dy;
+    const f = lengthSquared > 0 ? Math.max(0, Math.min(1, -(x * dx + y * dy) / lengthSquared)) : 0;
+    if (Math.hypot(x + f * dx, y + f * dy) <= outer) return true;
+    const cross = x * dy - y * dx;
+    positive ||= cross > 0;
+    negative ||= cross < 0;
+    previous = point;
+  }
+  // If the origin is inside the patch, its closest distance is zero.
+  return positive !== negative;
 }
 
 /**
@@ -137,67 +162,61 @@ export function finCollisionFor(_tree: RocketTree, parent: ComponentNode) {
     const tubeRadius = tubeFinRadius(tube, radius);
     const parentWall = parent['filled'] === true ? radius : kernelNum(parent, 'thickness');
     const boreRadius = tubeRadius - tubeFinWall(tube, tubeRadius, parentWall);
-    // RockSim checks collisions before sanitising. Use the same field limit;
-    // kernelNum already uses the starting thickness for non-finite values.
-    const halfThickness = applyFieldLimit(fieldLimit(plate.type, 'thickness')!, kernelNum(plate, 'thickness')) / 2;
+    const { cos, sin, halfThickness } = finCantStock(plate);
     const [start, low] = tubeOutline[0]!;
     const [end, high] = tubeOutline[2]!;
-    const cant = Math.min(Math.PI / 12, Math.abs(num(plate, 'cant', 0)));
     const centre = low + tubeRadius;
-    if (cant === 0) {
+    if (sin === 0) {
       if (boreRadius <= halfThickness) return meet(tubeOutline, plateOutline);
       const boreHeight = Math.sqrt((boreRadius - halfThickness) * (boreRadius + halfThickness));
       const near = meet(rectangle(start, end, low, centre - boreHeight), plateOutline);
       return near === false ? meet(rectangle(start, end, centre + boreHeight, high), plateOutline) : near;
     }
 
-    // Use the mesh's cant about the root mid-chord. Invert both tube ends
-    // for both stock faces. Between those stations each edge of the available
-    // stock has a linear tangential coordinate, so the maximum distance from
-    // the bore axis is at a clipped vertex. Keep the outer radial bounds of
-    // the existing planform check.
-    const cos = Math.cos(cant);
-    const sin = Math.sin(cant);
+    // Clip canted stock to the axial tube ends, then test it in the tube's
+    // cross-section. The two coordinates used in each distance describe one
+    // point on the stock, including a possible closest point along an edge.
     const chord = axialLength(plate);
     const pivot = startFromPosition(positionOf(plate), chord, length) + chord / 2;
-    const axialReach = halfThickness * sin;
-    const cuts = [start - axialReach, start + axialReach, end - axialReach, end + axialReach]
-      .map(x => pivot + (x - pivot) / cos).sort((a, b) => a - b);
-    if (boreRadius <= 0) return meet(rectangle(cuts[0]!, cuts[3]!, low, high), plateOutline);
-    // Each clip grows its input by at most half. Reserve both radial passes
-    // and three axial slabs, each with two clipping passes and a vertex walk.
+    const fore = start - pivot, aft = end - pivot;
     budget.comparisons += 36 * plateOutline.length;
     if (budget.comparisons > budget.limit) return undefined;
-    const withinHeight = clipOutline(clipOutline(plateOutline, 1, low, 1), 1, high, -1);
-    // Contact needs stock that reaches the bore AND stock no farther than
-    // the tube's outer radius: a slab's stock is connected, so together they
-    // put stock in the wall. The nearest point is bounded below by the
-    // nearest radial and tangential offsets taken separately; both ranges are
-    // set at vertices, because each stock face's tangential coordinate rises
-    // with the axial one. The bound can only admit contact, never miss it, so
-    // stock wholly beside the tube no longer counts (W3F r3).
-    const nearest = (lo: number, hi: number) => lo <= 0 && hi >= 0 ? 0 : Math.min(Math.abs(lo), Math.abs(hi));
-    for (let i = 0; i < cuts.length - 1; i++) {
-      const slab = clipOutline(clipOutline(withinHeight, 0, cuts[i]!, 1), 0, cuts[i + 1]!, -1);
-      let reachesBore = false;
-      let radialLow = Infinity, radialHigh = -Infinity, tangentialLow = Infinity, tangentialHigh = -Infinity;
-      for (const [x, y] of slab) {
-        const relativeX = x - pivot;
-        const axial = pivot + relativeX * cos;
-        const near = Math.max(-halfThickness, Math.min(halfThickness, (axial - end) / sin));
-        const far = Math.max(-halfThickness, Math.min(halfThickness, (axial - start) / sin));
-        const nearFace = relativeX * sin + near * cos;
-        const farFace = relativeX * sin + far * cos;
-        if (Math.hypot(y - centre, Math.max(Math.abs(nearFace), Math.abs(farFace))) >= boreRadius) reachesBore = true;
-        radialLow = Math.min(radialLow, y - centre);
-        radialHigh = Math.max(radialHigh, y - centre);
-        tangentialLow = Math.min(tangentialLow, nearFace, farFace);
-        tangentialHigh = Math.max(tangentialHigh, nearFace, farFace);
-      }
-      if (reachesBore && Math.hypot(nearest(radialLow, radialHigh), nearest(tangentialLow, tangentialHigh)) <= tubeRadius) {
-        return true;
-      }
+    let [x0, y0] = plateOutline.at(-1)!;
+    for (const [x1, y1] of plateOutline) {
+      const xAt = (f: number) => x0 - pivot + f * (x1 - x0);
+      const axial = ([f, z]: [number, number]) => xAt(f) * cos - z * sin;
+      const stock = rectangle(0, 1, -halfThickness, halfThickness);
+      const clipped = clipOutline(clipOutline(stock, p => axial(p) - fore), p => aft - axial(p));
+      const projection = clipped.map(([f, z]): [number, number] =>
+        [xAt(f) * sin + z * cos, y0 - centre + f * (y1 - y0)]);
+      if (meetsAnnulus(projection, boreRadius, tubeRadius)) return true;
+      x0 = x1;
+      y0 = y1;
     }
-    return false;
+
+    // At a fixed radial height, projection endpoints come from outline edges
+    // or where a thickness face meets one of the two axial cuts. Each such
+    // cut edge is a radial segment. If it reaches the wall without an outline
+    // edge touching it, it must cross the outer circle. Also test one point
+    // on that circle for the case where stock contains the entire annulus.
+    const insidePlate = (x: number, y: number) => {
+      let inside = false;
+      let [px, py] = plateOutline.at(-1)!;
+      for (const [qx, qy] of plateOutline) {
+        if ((py > y) !== (qy > y) && x < px + (qx - px) * (y - py) / (qy - py)) inside = !inside;
+        px = qx;
+        py = qy;
+      }
+      return inside;
+    };
+    for (const [axial, z] of [[fore, -halfThickness], [aft, halfThickness]] as const) {
+      const x = (axial + z * sin) / cos;
+      const t = x * sin + z * cos;
+      if (Math.abs(t) > tubeRadius) continue;
+      const radial = Math.sqrt((tubeRadius - t) * (tubeRadius + t));
+      if (insidePlate(pivot + x, centre - radial) || insidePlate(pivot + x, centre + radial)) return true;
+    }
+    const atZero = Math.max(fore, -halfThickness / sin);
+    return atZero <= Math.min(aft, halfThickness / sin) && insidePlate(pivot + atZero * cos, high);
   };
 }

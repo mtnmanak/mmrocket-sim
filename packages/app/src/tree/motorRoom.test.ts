@@ -60,6 +60,38 @@ const treeWith = (mountChildren: Record<string, unknown>[], mountExtra: Record<s
 } as unknown as RocketTree);
 
 describe('estimateMotorRoom', () => {
+  it.each([
+    { type: 'engineblock', thickness: 0 },
+    { type: 'centeringring', holedBulkhead: true, innerRadius: 0.018 },
+    { type: 'centeringring', holedBulkhead: true, innerRadius: 0.019 },
+  ])('Dec21:S4b-5 passes a $type with no material ahead of the mount', part => {
+    const t = treeWith([], { length: 0.2, outerRadius: 0.020, thickness: 0.001 });
+    const stop = { ...part, id: 'stop', name: 'Empty stop', outerRadius: 0.018, length: 0.005,
+      position: { method: 'top', offset: 0.3 } };
+    const motor = balanceMotor();
+    motor.spec.length = 0.4;
+    motor.spec.diameter = 0.038;
+    findIn(t, 'b1').children!.push(stop);
+    expect.soft(estimateMotorRoom(t, 'mt')?.lengthM).toBeCloseTo(0.6, 9);
+    expect(motorFitWarnings(t, [['mt', motor]])).toEqual([]);
+  });
+
+  it('Dec21:S4b-5 preserves the stop for an engine block inside its mount', () => {
+    const t = treeWith([{ type: 'engineblock', id: 'stop', length: 0.005, thickness: 0, outerRadius: 0.018,
+      position: { method: 'top', offset: 0 } }], { outerRadius: 0.02, thickness: 0.001 });
+    expect(estimateMotorRoom(t, 'mt')?.lengthM).toBeCloseTo(0.295, 9);
+  });
+
+  it('Dec21:S4a-g7 clamps a sparse nose shoulder to the kernel default base', () => {
+    const t = treeWith([], { length: 0.2, outerRadius: 0.0135, thickness: 0.001 });
+    const stage = t.components[0]!;
+    const nose: ComponentNode = { type: 'nosecone', id: 'nose', length: 0.15, shoulderLength: 0.03,
+      shoulderRadius: 0.02, shoulderThickness: 0.002 };
+    stage.children!.unshift(nose);
+    expect.soft(measureMotorRoom(t, 'mt', 0.024)?.lengthM).toBeCloseTo(0.57, 9);
+    nose['aftRadius'] = 0.012;
+    expect(measureMotorRoom(t, 'mt', 0.024)?.lengthM).toBeCloseTo(0.57, 9);
+  });
   it('Dec21:BX-4 checks the loaded case through a step and uses the tube ahead for an unloaded estimate', () => {
     const t: RocketTree = { components: [{ type: 'stage', children: [
       { type: 'nosecone', id: 'nose', name: 'Nose', length: 0.1, aftRadius: 0.02921 },

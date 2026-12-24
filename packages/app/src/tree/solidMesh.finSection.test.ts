@@ -475,7 +475,7 @@ describe('an outline the STL path refuses says so, never "flat prism" (N062 revi
 
   it('zero stock is refused too', async () => {
     const node = trap({ crossSection: 'rounded', thickness: 0 });
-    expect(finPrintShape(node)).toEqual({ kind: 'refused' });
+    expect(finPrintShape(node)).toEqual({ kind: 'refused', reason: 'thickness' });
     expect(await componentSolid(node, {})).toBeNull();
   });
 

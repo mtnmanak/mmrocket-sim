@@ -67,7 +67,8 @@ export function finPlanformPoints(node: ComponentNode): Array<[number, number]> 
   while (pts.length > 1) {
     const a = pts[0]!;
     const b = pts[pts.length - 1]!;
-    if (Math.abs(a[0] - b[0]) <= 1e-7 && Math.abs(a[1] - b[1]) <= 1e-7) pts.pop();
+    if (node.type === 'freeformfinset' ? a[0] === b[0] && a[1] === b[1]
+      : Math.abs(a[0] - b[0]) <= 1e-7 && Math.abs(a[1] - b[1]) <= 1e-7) pts.pop();
     else break;
   }
   if (pts.length < 3) return null;
