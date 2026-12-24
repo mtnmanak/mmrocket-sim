@@ -14,10 +14,11 @@ import {
 import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
 import { handoffFocus } from './useFocusHandoff.js';
 
-export const MATERIAL_STORAGE_FAILURE = 'My materials could not be saved in this browser. Storage may be full or blocked. Export CSV to keep a copy before trying again.';
+export const MATERIAL_STORAGE_FAILURE = 'My materials could not be saved in this browser. Storage may be full or blocked.';
+export const MATERIAL_EXPORT_ADVICE = 'Export CSV to keep a copy before trying again.';
 
 export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
-  const { materials, note } = useUserMaterials();
+  const { materials, note, available } = useUserMaterials();
   const { prefs } = usePrefs();
   const densitySeed = (m: UserMaterial) => String(m.kind === 'bulk'
     ? Number(siToUi('density', prefs.units.density, m.density).toPrecision(12)) : m.density);
@@ -50,9 +51,15 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
     focusAfterEdit.current = null;
   });
   const uid = useId();
-  const persist = (next: UserMaterial[], success: string): boolean => {
+  const persist = (next: UserMaterial[], success: string, refused = ''): boolean => {
     const written = writeUserMaterials(next);
-    if (written === 'unreadable' || written === 'failed' || written === 'backup-write-failed') { setMessage(written === 'unreadable' ? USER_MATERIALS_UNREADABLE : written === 'backup-write-failed' ? USER_MATERIALS_BACKUP_FAILED : MATERIAL_STORAGE_FAILURE); return false; }
+    if (written === 'unreadable' || written === 'failed' || written === 'backup-write-failed') {
+      const failure = written === 'unreadable' ? USER_MATERIALS_UNREADABLE
+        : written === 'backup-write-failed' ? USER_MATERIALS_BACKUP_FAILED : MATERIAL_STORAGE_FAILURE;
+      const advice = available && written !== 'unreadable' ? MATERIAL_EXPORT_ADVICE : '';
+      setMessage([failure, advice, refused].filter(Boolean).join(' '));
+      return false;
+    }
     setMessage(written === 'backed-up' ? `${success} ${USER_MATERIALS_BACKED_UP}`
       : written === 'partly-backed-up' ? `${success} ${USER_MATERIALS_PARTLY_BACKED_UP}` : success, written === 'saved' ? 'information' : 'caution');
     return true;
@@ -63,9 +70,9 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
         <h2 ref={heading} tabIndex={-1} style={{ flex: 1 }}>My materials</h2>
         <button ref={closeButton} className="file-btn" type="button" onClick={close} aria-label="Close My materials">Close</button>
       </div>
-      <p>Saved in this browser only. Export CSV to keep a copy or move your materials to another browser. Editing this library does not change parts already in a design.</p>
+      <p>Saved in this browser only. {available && 'Export CSV to keep a copy or move your materials to another browser. '}Editing this library does not change parts already in a design.</p>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        <button className="file-btn" type="button" aria-label="Export CSV of My materials" onClick={() => { void (async () => {
+        <button className="file-btn" type="button" aria-label="Export CSV of My materials" disabled={!available} onClick={() => { void (async () => {
           const receiveOutside = captureExportDownloadFallback();
           try {
             await downloadBlob(new Blob([userMaterialsToCsv(materials)], { type: 'text/csv;charset=utf-8' }), 'my-materials.csv', 'File', receipt => {
@@ -94,7 +101,10 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
               const summary = `${result.added} added, ${result.replaced} replaced, ${result.refused} refused.`;
               const details = result.reasons.slice(0, 10).join('; ')
                 + (result.reasons.length > 10 ? `; and ${result.reasons.length - 10} more` : '');
-              if (result.added || result.replaced) persist(result.materials, `${summary} ${details}`);
+              if (result.added || result.replaced) {
+                const refused = result.refused ? `${result.refused} row(s) refused. ${details}` : '';
+                persist(result.materials, `${summary} ${details}`, refused);
+              }
               else setMessage(`${summary} ${details}`);
             } catch { if (alive.current) setMessage('The CSV could not be read. Choose a CSV file and try again.'); }
             finally { if (alive.current) setReading(false); }

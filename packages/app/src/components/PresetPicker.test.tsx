@@ -97,6 +97,60 @@ it('r3 gives save-and-reload guidance when the parts chunk is unavailable', asyn
   expect(host.querySelector('.message-danger')).not.toBeNull();
 });
 
+it.each([false, true])('Dec21:S3d-b2 waits for the list and exports My parts after the catalogue fails (My parts only=%s)', async myPartsOnly => {
+  let reject!: (error: Error) => void;
+  const unavailable = new Promise<never>((_resolve, fail) => { reject = fail; });
+  vi.mocked(loadPresets).mockReturnValueOnce(unavailable);
+  vi.mocked(loadBundledPresets).mockReturnValueOnce(unavailable);
+  localStorage.setItem('online-openrocket.preset-my-parts-only.v1', String(myPartsOnly));
+  saveCustomPresets([{ kind: 'BodyTube', manufacturer: 'ACME', partNo: 'LOCAL', description: '' }]);
+  await render();
+  const csv = [...host.querySelectorAll('button')].find(b => b.textContent === '⬇ CSV')!;
+  const download = vi.spyOn(saveFile, 'downloadBlob').mockResolvedValue(undefined);
+  expect.soft(csv.disabled).toBe(true);
+  await act(async () => reject(new TypeError('Failed to fetch dynamically imported module: /old-presets.js')));
+  expect(host.textContent).toContain('LOCAL');
+  expect(csv.disabled).toBe(!myPartsOnly);
+  const advice = 'Turn on My parts only to export your stored parts.';
+  expect.soft(host.textContent?.includes(advice)).toBe(!myPartsOnly);
+  if (!myPartsOnly) {
+    act(() => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    expect(host.textContent).not.toContain(advice);
+  }
+  expect(csv.disabled).toBe(false);
+  await act(async () => csv.click());
+  expect(await download.mock.calls[0]![0].text()).toContain('BodyTube,ACME,LOCAL,');
+});
+
+it('Dec21:S3d-b2 keeps both exports off when My parts storage is unreadable', async () => {
+  localStorage.setItem('online-openrocket.custom-presets.v1', '{broken');
+  await render();
+  const csv = [...host.querySelectorAll('button')].find(b => b.textContent === '⬇ CSV')!;
+  expect.soft(csv.disabled).toBe(true);
+  expect(host.textContent).toContain('Stored My parts could not be read');
+  act(() => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  expect(csv.disabled).toBe(true);
+});
+
+it('Dec21:S3d-b2 r3 refuses to apply a My part while the catalogue is unavailable', async () => {
+  vi.mocked(loadPresets).mockRejectedValueOnce(new TypeError('Failed to fetch dynamically imported module'));
+  vi.mocked(loadBundledPresets).mockRejectedValueOnce(new TypeError('Failed to fetch dynamically imported module'));
+  saveCustomPresets([{ kind: 'BodyTube', manufacturer: 'ACME', partNo: 'LOCAL', description: '' }]);
+  const onApply = vi.fn();
+  await render(undefined, onApply);
+  const row = [...host.querySelectorAll<HTMLTableRowElement>('tbody tr')].find(tr => tr.textContent?.includes('LOCAL'))!;
+  act(() => row.click());
+  expect.soft(onApply).not.toHaveBeenCalled();
+  expect(host.querySelector('.message-caution')?.textContent).toContain('Reload the parts catalogue before applying a My part');
+});
+
+it('Dec21:S3d-b2 omits the My parts export hint when there are no stored parts', async () => {
+  vi.mocked(loadPresets).mockRejectedValueOnce(new Error('offline catalogue'));
+  await render();
+  expect(host.textContent).toContain('offline catalogue');
+  expect(host.textContent).not.toContain('Turn on My parts only to export your stored parts.');
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLDivElement;
@@ -108,13 +162,13 @@ const CSV = [
   'BodyTube,ACME,BAD-1,Density with a unit on it,Fiberglass,BULK,0.68 g/cm3,0.024,0.3',
 ].join('\n');
 
-const render = async (onClose = () => {}) => {
+const render = async (onClose = () => {}, onApply = () => {}) => {
   act(() => {
     root.render(
       <PrefsProvider>
         <PresetPicker
           type={'bodytube' as ComponentNode['type']}
-          onApply={() => {}}
+          onApply={onApply}
           onClose={onClose}
         />
       </PrefsProvider>,
@@ -346,6 +400,12 @@ describe('N026 parachute preset comparisons', () => {
     expect(host.querySelector('thead')!.textContent).toContain('Packed diameter (mm)');
     expect(host.querySelector('thead')!.textContent).toContain('Packed length (mm)');
     expect(text()).toContain('Packed sizes are as published');
+  });
+
+  it('Dec21:S3d-g5 leaves the Dimensions cell blank on a CSV row with no dimensions', async () => {
+    await open([]);
+    await importCsv('kind,manufacturer,partNo\nParachute,ACME,NO-SIZE\n');
+    expect(cells('NO-SIZE')[3]).toBe('');
   });
 
   it('keeps Cd and vent area together and does not fill unknown Cd with the flight default', async () => {

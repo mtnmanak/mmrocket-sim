@@ -62,8 +62,8 @@ it.each([
   expect(patches.at(-1)?.[key]).toBeUndefined();
   expect(host.querySelector('.message-caution')?.textContent).toMatch(/beyond the numbers the simulator can handle/);
 });
-it('R4 shows the recovery copy when saving a material fails', () => {
-  localStorage.setItem(USER_MATERIALS_KEY, 'broken JSON');
+it.each([['broken JSON', false], ['[null,{"kind":"bulk","name":"Old mix","density":850}]', true]])('R4 shows the recovery copy when saving a material fails (stored list %s)', (raw, canExport) => {
+  localStorage.setItem(USER_MATERIALS_KEY, raw);
   show(tube('t', { materialName: 'My mix', density: 900 }));
   const real = localStorage.setItem;
   onTestFinished(() => { Object.defineProperty(localStorage, 'setItem', { configurable: true, value: real }); });
@@ -73,6 +73,7 @@ it('R4 shows the recovery copy when saving a material fails', () => {
   });
   click(button('Save to My materials: Material'));
   expect([...host.querySelectorAll('.message-caution')].some(n => n.textContent?.includes('Nothing new was saved') && n.textContent.includes('recovery copy'))).toBe(true);
+  expect(host.textContent?.includes('Export CSV to keep a copy before trying again.')).toBe(canExport);
 });
 it('clears an information tier when later material validation fails', () => {
   show(tube('t', { materialName: 'My mix', density: 900 }));
@@ -133,7 +134,7 @@ it('shows the corrected Paraline width on a saved material option without changi
   // Current storage validation reserves built-in names. Supply the row at the picker boundary.
   const library = vi.spyOn(userMaterialsHook, 'useUserMaterials');
   onTestFinished(() => { library.mockRestore(); });
-  library.mockReturnValue({ materials: [{ kind: 'line', name, density: 0.004 }], note: '' });
+  library.mockReturnValue({ materials: [{ kind: 'line', name, density: 0.004 }], note: '', available: true });
   show({ type: 'shockcord', id: 'cord' });
   const menu = select('Cord material');
   const option = menu.querySelector<HTMLOptionElement>('optgroup[label="My materials"] option')!;
@@ -414,6 +415,7 @@ it('shows quota, cap, and corrupt-store messages; a failed save retains the old 
   storageSpy('setItem').mockImplementation(() => { throw Error('quota'); });
   click(button('Save to My materials: Material'));
   expect(host.textContent).toContain('Storage may be full or blocked');
+  expect(host.textContent).toContain('Export CSV to keep a copy before trying again.');
   expect(loadUserMaterials()).toEqual([]);
   vi.restoreAllMocks();
   Object.defineProperty(localStorage, 'setItem', { configurable: true, value: ownSet });

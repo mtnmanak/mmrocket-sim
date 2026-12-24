@@ -126,6 +126,7 @@ describe('M2.2 save dialog', () => {
     try {
       await save();
       expect(host.textContent).toContain('storage is full or blocked');
+      expect(host.querySelector('.message-caution')?.textContent).toContain('Export your parts');
       expect(close).not.toHaveBeenCalled();
       expect(field('Part number').value).toBe('T1');
       expect(field('Part number').getAttribute('aria-invalid')).toBeNull();
@@ -250,6 +251,8 @@ describe('S7-3 save keeps rows it cannot read', () => {
     input('Part number', 'P1'); await save();
     expect(host.querySelector('.message-caution')?.textContent).toContain('Nothing new was saved');
     expect(host.querySelector('.message-caution')?.textContent).toContain('recovery copy');
+    expect(host.querySelector('.message-caution')?.textContent).not.toContain('Export your parts');
+    expect(localStorage.getItem(KEY)).toBe('broken JSON');
     expect(localStorage.getItem(`${KEY}.unreadable-backup`)).toBe('broken JSON');
     expect(close).not.toHaveBeenCalled();
   });

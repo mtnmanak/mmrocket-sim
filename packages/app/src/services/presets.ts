@@ -228,7 +228,7 @@ export function editCustomPresets(remove: (p: Preset) => boolean, add: Preset[] 
 
 /** Custom identities retain Unicode; the bundled catalogue's ASCII key cannot distinguish these names. */
 export const customPartKey = (value: string): string => value.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}+]/gu, '');
-const customManufacturerKey = (value: string): string => {
+export const customManufacturerKey = (value: string): string => {
   const key = customPartKey(value).replace(/\+/g, '');
   return /^[a-z0-9]*$/.test(key) ? mfrKey(value) : key;
 };
@@ -975,7 +975,7 @@ const linkKey = (kind: string, manufacturer: unknown, partNo: unknown): string =
   `${kind}|${mfrKey(manufacturer)}|${partKey(partNo)}`;
 
 /** Every part number a row answers to: its own, and those of the duplicates it absorbed. */
-const partNumbersOf = (p: Preset): unknown[] =>
+const partNumbersOf = (p: Preset): string[] =>
   [p.partNo, ...(Array.isArray(p['altPartNos']) ? p['altPartNos'].filter((v): v is string => typeof v === 'string') : [])];
 
 /** Use the design-link identity so a My part cannot shadow a bundled row or alias. */
@@ -986,28 +986,42 @@ export function bundledPresetLinkCheck(bundled: readonly Preset[]): (row: Preset
     : undefined;
 }
 
-interface PresetLinkMatch {
-  preset: Preset;
-  customCollision: boolean;
-}
+type PresetLinkMatch = { preset: Preset | undefined; customCollision: boolean };
+type PresetImportOptions = {
+  /** App-authored .ork, share link or recovery: link only, retaining deliberate blanks and edits. */
+  ownFile?: boolean;
+  /** Foreign .ork recovery: take missing mass and the whole auto-Cd pair. */
+  orkRecovery?: boolean;
+  /** RockSim still has single-device dimensions when it fills catalogue values. */
+  perDeviceRecovery?: boolean;
+};
 
-/** Index primary and absorbed part numbers in catalogue order. The first row to answer wins. */
-export function createPresetLinkResolver(presets: readonly Preset[]): (link: PendingPresetLink) => PresetLinkMatch | undefined {
-  const byKey = new Map<string, PresetLinkMatch>();
+const myPartLinkKey = (kind: string, manufacturer: string, partNo: string): string =>
+  `custom|${kind}|${customManufacturerKey(manufacturer)}|${customPartKey(partNo)}`;
+
+const rowLinkKey = (row: Preset, partNo: string): string =>
+  (customPresetCsvRows.has(row) ? myPartLinkKey : linkKey)(row.kind, row.manufacturer, partNo);
+
+/** Index primary and absorbed part numbers for all the links in a file. */
+export function createPresetLinkResolver(
+  presets: readonly Preset[], importOptions?: PresetImportOptions,
+): (link: PendingPresetLink) => PresetLinkMatch | undefined {
+  const byKey = new Map<string, Set<Preset>>();
   for (const preset of presets) {
-    // Surviving rows still answer to the numbers of the duplicates they absorbed.
     for (const partNo of partNumbersOf(preset)) {
-      const key = linkKey(preset.kind, preset.manufacturer, partNo);
-      const first = byKey.get(key);
-      if (!first) byKey.set(key, { preset, customCollision: false });
-      else if (first.preset !== preset && customPresetCsvRows.has(first.preset) && customPresetCsvRows.has(preset)) {
-        first.customCollision = true;
-      }
+      const key = rowLinkKey(preset, partNo);
+      const rows = byKey.get(key);
+      if (rows) rows.add(preset);
+      else byKey.set(key, new Set([preset]));
     }
   }
-  return ({ node, manufacturer, partNo }) => {
+  return link => {
+    const { node, manufacturer, partNo } = link;
     const kind = KIND_FOR_TYPE[node.type];
-    return kind ? byKey.get(linkKey(kind, manufacturer, partNo)) : undefined;
+    // A legacy My part must not shadow a bundled part number or its aliases.
+    const rows = kind && (byKey.get(linkKey(kind, manufacturer, partNo))
+      ?? byKey.get(myPartLinkKey(kind, manufacturer, partNo)));
+    return rows ? resolvePresetCandidates(link, [...rows], importOptions) : undefined;
   };
 }
 
@@ -1457,19 +1471,114 @@ export function catalogueDifferences(node: ComponentNode, row: Preset): Catalogu
   return out;
 }
 
-/**
- * The catalogue row a part is linked to, or undefined: no link, or a row this
- * browser does not have (a user's CSV preset from another browser, a row since
- * curated away). Matched the way `applyPresetLinks` matches a file's part —
- * the alias table, part-number normalisation, absorbed part numbers — and the
- * first row to answer wins, as there.
- */
-export function linkedPreset(node: ComponentNode, presets: readonly Preset[]): Preset | undefined {
+const VARIANT_DIMENSIONS = [
+  'length', 'outerRadius', 'innerRadius', 'foreRadius', 'aftRadius', 'thickness',
+  'shoulderRadius', 'shoulderLength', 'shoulderThickness', 'foreShoulderRadius',
+  'foreShoulderLength', 'foreShoulderThickness', 'aftShoulderRadius', 'aftShoulderLength',
+  'aftShoulderThickness', 'diameter', 'stripLength', 'stripWidth', 'spillHoleDiameter', 'lineLength',
+] as const;
+
+/** A canopy with no stated spill hole is unvented. */
+const variantValue = (type: string, key: string, values: Record<string, unknown>): unknown =>
+  key === 'spillHoleDiameter' && type === 'parachute' ? numOpt(values, key) ?? 0 : values[key];
+
+/** Dec21:S7c-8 / Dec21:S10b-b4. Resolve the same row during open and in the panel. */
+function resolvePresetCandidates(
+  { node, manufacturer, partNo }: PendingPresetLink, candidates: readonly Preset[], importOptions?: PresetImportOptions,
+): PresetLinkMatch | undefined {
+  if (!candidates.length) return undefined;
+  // A legacy My part must not shadow a bundled part number or its aliases.
+  const catalogue = candidates.filter(row => !customPresetCsvRows.has(row));
+  let rows = catalogue.length ? catalogue : candidates;
+  if (rows.length === 1) return { preset: rows[0]!, customCollision: false };
+  if (!catalogue.length) {
+    const exact = rows.filter(row => row.manufacturer === manufacturer && row.partNo === partNo);
+    if (exact.length === 1) return { preset: exact[0]!, customCollision: false };
+    if (exact.length > 1) rows = exact;
+  }
+  const customCollision = catalogue.length === 0;
+  const unresolved = { preset: undefined, customCollision };
+  if (!importOptions?.perDeviceRecovery && combinedRecovery(node)) return unresolved;
+
+  const ranked = rows.flatMap(preset => {
+    const patch = presetPatch(node.type, preset, undefined, undefined, { saved: true });
+    const bothStateShape = node['shape'] !== undefined && patch['shape'] !== undefined;
+    if (bothStateShape && differsFromCatalogue(SAME, node['shape'], patch['shape'])) return [];
+    let full = true;
+    let score = 0;
+    let primary = false;
+    for (const key of VARIANT_DIMENSIONS) {
+      const stated = numOpt(node, key);
+      const unvented = key === 'spillHoleDiameter' && node.type === 'parachute' ? 0 : undefined;
+      const have = stated ?? unvented;
+      const want = numOpt(patch, key) ?? unvented;
+      if (have === undefined || want === undefined) continue;
+      const tolerance = catalogueField(node.type, key)?.differs;
+      if (!tolerance) continue; // A tube cut to length still has its stock diameter.
+      if (differsFromCatalogue(tolerance, have, want)) {
+        full = false;
+        continue;
+      }
+      if (stated !== undefined) score += 1;
+      primary ||= key === 'diameter' || (key !== 'lineLength' && /(?:[lL]ength|Radius)$/u.test(key));
+    }
+    return [{ preset, patch, full: full && score > 0, score, primary, matchingShape: bothStateShape }];
+  });
+  if (!ranked.length) return unresolved;
+  const fullMatches = ranked.filter(row => row.full);
+  const contenders = fullMatches.length ? fullMatches : ranked;
+  // A stated dimension that agrees is stronger evidence than a blank in the row.
+  const bestScore = Math.max(...contenders.map(row => row.score));
+  const best = contenders.filter(row => row.score === bestScore);
+  const withShape = best.filter(row => row.matchingShape);
+  const matches = withShape.length ? withShape : best;
+  const first = matches[0]!;
+  if (!first.full) {
+    return matches.length === 1 && first.primary ? { preset: first.preset, customCollision } : unresolved;
+  }
+  if (matches.length === 1) return { preset: first.preset, customCollision };
+
+  const importValues = (preset: Preset) => {
+    if (!importOptions || importOptions.ownFile) return {};
+    const patch = presetPatch(node.type, preset);
+    const { canFill, takePair } = presetFillRules(node, patch, importOptions);
+    const values = Object.fromEntries(Object.entries(patch).filter(([key, value]) => canFill(key, value)));
+    if (node.type === 'parachute' && takePair) values['spillHoleDiameter'] = variantValue(node.type, 'spillHoleDiameter', patch);
+    return values;
+  };
+  const firstFill = importValues(first.preset);
+  for (const { preset, patch } of matches.slice(1)) {
+    const fills = importValues(preset);
+    if ([...new Set([...Object.keys(firstFill), ...Object.keys(fills)])].some(key => fills[key] !== firstFill[key])) return unresolved;
+    for (const key of new Set([...Object.keys(first.patch), ...Object.keys(patch)])) {
+      const have = variantValue(node.type, key, first.patch);
+      const want = variantValue(node.type, key, patch);
+      if (have === want) continue;
+      if (DENSITY_KEYS.has(key) && !weighsByDensity(node, first.patch) && !weighsByDensity(node, patch)) continue;
+      if (key === 'spillHoleDiameter' && first.patch['cd'] === undefined && patch['cd'] === undefined) continue;
+      const savedProfile = [first.preset, preset].some(row => row['savedComponent'] === true && Object.hasOwn(row, key));
+      const tolerance = savedProfile && key === 'shapeParameter' ? SHAPE_PARAMETER
+        : savedProfile && key === 'clipped' ? SAME : catalogueField(node.type, key)?.differs;
+      if (tolerance && (have === undefined || want === undefined || differsFromCatalogue(tolerance, have, want))) return unresolved;
+    }
+  }
+  return { preset: first.preset, customCollision };
+}
+
+/** Undefined means a missing key. A match without a row means the variants could not be resolved. */
+export function linkedPresetMatch(node: ComponentNode, presets: readonly Preset[]): PresetLinkMatch | undefined {
   const kind = KIND_FOR_TYPE[node.type];
-  if (!kind || typeof node['presetPartNo'] !== 'string') return undefined;
-  const want = linkKey(kind, node['presetManufacturer'], node['presetPartNo']);
-  return presets.find((p) => p.kind === kind
-    && partNumbersOf(p).some((pn) => linkKey(kind, p.manufacturer, pn) === want));
+  const partNo = node['presetPartNo'];
+  if (!kind || typeof partNo !== 'string') return undefined;
+  const manufacturer = typeof node['presetManufacturer'] === 'string' ? node['presetManufacturer'] : '';
+  const keys = new Set([linkKey(kind, manufacturer, partNo), myPartLinkKey(kind, manufacturer, partNo)]);
+  const candidates = presets.filter(p => p.kind === kind
+    && partNumbersOf(p).some(pn => keys.has(rowLinkKey(p, pn))));
+  return resolvePresetCandidates({ node, manufacturer, partNo }, [...new Set(candidates)]);
+}
+
+export function linkedPreset(node: ComponentNode, presets: readonly Preset[]): Preset | undefined {
+  return linkedPresetMatch(node, presets)?.preset;
 }
 
 /** Every key that makes up a part's catalogue link — Detach clears these, and nothing else. */
@@ -1485,6 +1594,37 @@ export const CATALOGUE_LINK_KEYS: readonly string[] = [
  */
 export function detachPatch(): Partial<ComponentNode> {
   return Object.fromEntries(CATALOGUE_LINK_KEYS.map((k) => [k, undefined]));
+}
+
+const CANOPY_PAIR = ['cd', 'spillHoleDiameter'] as const;
+
+/** The same fill rules decide whether tied rows would import identical values. */
+function presetFillRules(node: ComponentNode, patch: Partial<ComponentNode>, opts?: PresetImportOptions) {
+  const isCanopy = node.type === 'parachute';
+  const orkRecovery = opts?.orkRecovery && (isCanopy || node.type === 'streamer');
+  const canopyStatesHalf = isCanopy && CANOPY_PAIR.some(key => node[key] !== undefined);
+  const takePair = patch['cd'] !== undefined && (orkRecovery ? node['cd'] === undefined : !canopyStatesHalf);
+  // A wall means the part is hollow (audit 2026-09-22). Filling the row's solid flag
+  // over a stated wall moved a Rocketarium HIPS nose from 19.6 g → 107.8 g and a
+  // Madcow 2.6" fiberglass nose from 103.1 g → 907.4 g, overstating stability.
+  const statesHollow = (node.type === 'nosecone' || node.type === 'transition' || node.type === 'bodytube')
+    && node['filled'] === undefined && numOpt(node, 'thickness') !== undefined;
+  const stated = (key: string): unknown => (key === 'filled' && statesHollow ? false : node[key]);
+  // Either zero shoulder dimension says the shoulder is absent.
+  const absentShoulders = (node.type === 'nosecone' ? ['shoulder']
+    : node.type === 'transition' ? ['foreShoulder', 'aftShoulder'] : [])
+    .filter(key => node[`${key}Radius`] === 0 || node[`${key}Length`] === 0);
+  const canFill = (key: string, value: unknown): boolean => {
+    if (value === undefined || key === 'name' || CATALOGUE_LINK_KEYS.includes(key)) return false;
+    if (isCanopy && (key === 'cd' || key === 'spillHoleDiameter')) return takePair;
+    if ((key === 'overrideMass' && !orkRecovery) || (key === 'filled' && value === false)) return false;
+    if (absentShoulders.some(shoulder => key.startsWith(shoulder))) return false;
+    // On import, absent radii on rings and some .ork couplers and blocks stay automatic.
+    if ((node.type === 'centeringring' || node.type === 'bulkhead') && (key === 'outerRadius' || key === 'innerRadius')) return false;
+    if (opts?.orkRecovery && (node.type === 'tubecoupler' || node.type === 'engineblock') && key === 'outerRadius') return false;
+    return stated(key) === undefined;
+  };
+  return { stated, canFill, takePair, canopyStatesHalf, orkRecovery };
 }
 
 /**
@@ -1517,31 +1657,15 @@ export function applyPresetLinks(
   pending: readonly PendingPresetLink[],
   presets: readonly Preset[] | undefined,
   notes: string[],
-  opts?: {
-    /**
-     * A FILE THIS APP WROTE — an .ork carrying its creator stamp: a save, a
-     * share link, the autosave recovery file. A blank in it is the user's own,
-     * not a gap: an automatic Cd they went back to while the ≠ marker sat
-     * beside it, a vent they took out. So each part is linked and nothing
-     * else: the catalogue fills nothing, and differences are not reported, because a
-     * difference the user kept is not news at every open (the owner's
-     * constraint on the conflict marker, issues-2026-09-03b: "we don't want to
-     * nag them every time they open the file if they decide to override the
-     * default catalogue values"). The property panel's markers show it. Filled,
-     * a save and reopen changed the design (wave 3 verifier): b2 Rocketry
-     * CL-24-N with its Cd cleared came back flying the rated 1.16.
-     */
-    ownFile?: boolean;
-    /** Foreign .ork recovery: take missing mass and the whole auto-Cd pair.
-     * Cd follows our catalogue policy; desktop OR's auto Cd is 0.8 unless its linked preset supplies a Cd. */
-    orkRecovery?: boolean;
-  },
+  opts?: PresetImportOptions,
 ): number {
   if (!presets?.length || pending.length === 0) return 0;
-  const resolveLink = createPresetLinkResolver(presets);
+  const resolveLink = createPresetLinkResolver(presets, opts ?? {});
   const lines: string[] = [];
   /** Tier (a) of the conflict marker: one line per part whose stated values disagree with its row. */
   const conflictLines: string[] = [];
+  const ambiguousLinks = new Set<string>();
+  const ambiguousCustomLinks = new Set<string>();
   /** D7 I19: the catalogue supplied a missing value, or could not apply a Cd/vent pair. */
   let changedFlight = false;
   let linked = 0;
@@ -1549,13 +1673,22 @@ export function applyPresetLinks(
     const { node } = link;
     const match = resolveLink(link);
     if (!match) continue;
+    if (!match.preset) {
+      node['presetManufacturer'] = link.manufacturer;
+      node['presetPartNo'] = link.partNo;
+      if (!opts?.ownFile) {
+        const ambiguous = match.customCollision ? ambiguousCustomLinks : ambiguousLinks;
+        ambiguous.add(`${noteField(link.manufacturer)} ${noteField(link.partNo)}`);
+      }
+      continue;
+    }
     const { preset: p, customCollision } = match;
     const patch = opts?.ownFile ? null : presetPatch(node.type, p) as Record<string, unknown>;
     if (patch && Object.keys(patch).length === 0) continue;
     if (customCollision) {
       const csvRow = customPresetCsvRows.get(p)!;
       const description = p.description ? ` (“${noteField(p.description)}”)` : '';
-      notes.push(`${noteField(nameOr(node, node.type))} uses the first My parts definition for ${noteField(p.manufacturer)} ${noteField(p.partNo)}${description}. `
+      notes.push(`${noteField(nameOr(node, node.type))} uses the My parts definition for ${noteField(p.manufacturer)} ${noteField(p.partNo)}${description}. `
         + `It is row ${csvRow} of an unfiltered My parts CSV export in its original order. Give the matching definitions distinct part numbers to tell them apart.`);
     }
     if (!patch) {
@@ -1586,35 +1719,13 @@ export function applyPresetLinks(
     // Only a CANOPY has the pair: a streamer's Cd is referenced to strip area
     // and it has no vent, so it keeps the plain per-key gate below.
     const isCanopy = node.type === 'parachute';
-    const orkRecovery = opts?.orkRecovery && (isCanopy || node.type === 'streamer');
-    const PAIR = ['cd', 'spillHoleDiameter'] as const;
-    const canopyStatesHalf = isCanopy && PAIR.some((k) => node[k] !== undefined);
-    const takePair = patch['cd'] !== undefined && (orkRecovery ? node['cd'] === undefined : !canopyStatesHalf);
+    const { stated, canFill, takePair, canopyStatesHalf, orkRecovery } = presetFillRules(node, patch, opts);
     const fileVent = node['spillHoleDiameter'];
     const replacedVent = isCanopy && takePair && fileVent !== undefined && fileVent !== patch['spillHoleDiameter'];
     if (isCanopy && takePair && orkRecovery) {
       // An unvented catalogue canopy must also replace a file's lone vent.
       node['spillHoleDiameter'] = patch['spillHoleDiameter'];
     }
-    /**
-     * A WALL THICKNESS IS A STATEMENT THAT THE PART IS HOLLOW (audit 2026-09-22).
-     * The .ork reader marks a solid part `filled: true` and a hollow one only by
-     * its numeric <thickness> — desktop's own setThickness clears `filled` — so
-     * "filled is unset" on such a node is not "the file left it unset". Before
-     * this, the catalogue's `filled: true` landed on hollow noses a file had
-     * modelled with a wall: 19.6 g → 107.8 g (Rocketarium HIPS) and 103.1 g →
-     * 907.4 g (Madcow 2.6" fiberglass), overstating stability, from any file.
-     * Read as `filled: false` for both the fill and the conflict marker. (The
-     * RockSim reader now writes the `false` itself; this covers every reader.)
-     */
-    const statesHollow = (node.type === 'nosecone' || node.type === 'transition' || node.type === 'bodytube')
-      && node['filled'] === undefined && numOpt(node, 'thickness') !== undefined;
-    const stated = (key: string): unknown => (key === 'filled' && statesHollow ? false : node[key]);
-    // Either zero dimension states that this shoulder is absent. Do not fill
-    // its other dimensions or wall from a catalogue row, even if omitted.
-    const absentShoulders = (node.type === 'nosecone' ? ['shoulder']
-      : node.type === 'transition' ? ['foreShoulder', 'aftShoulder'] : [])
-      .filter((key) => node[`${key}Radius`] === 0 || node[`${key}Length`] === 0);
     /**
      * THE CONFLICT MARKER, tier (a) — the owner's caveat on the precedence
      * ruling (issues-2026-09-03b.md:26: *"in the case where file's explicit
@@ -1658,40 +1769,21 @@ export function applyPresetLinks(
       }
       if (have === undefined) continue;
       if (isCanopy && (key === 'cd' || key === 'spillHoleDiameter')
-        && !PAIR.every((k) => node[k] !== undefined)) continue;
+        && !CANOPY_PAIR.every((k) => node[k] !== undefined)) continue;
       if (key === 'overrideMass') continue; // shared per-instance/retired-mass comparison below
       if (DENSITY_KEYS.has(key) && !byDensity) continue;
       if (differsFromCatalogue(field.differs, have, value)) conflicts.push(field.words);
     }
     if (catalogueDifferences(node, p).some(d => d.key === 'overrideMass')) conflicts.push(wordsFor(node.type, 'overrideMass'));
     for (const [key, value] of Object.entries(patch)) {
-      if (value === undefined || key === 'name' || (key === 'overrideMass' && !orkRecovery)) continue;
       if (key === 'presetManufacturer' || key === 'presetPartNo') {
-        node[key] = value;
+        if (value !== undefined) node[key] = value;
         continue;
       }
-      if (isCanopy && (key === 'cd' || key === 'spillHoleDiameter')) {
-        if (!takePair) continue;
-        node[key] = value;
-        if (key !== 'spillHoleDiameter' || fileVent === undefined) filled.add(wordsFor(node.type, key));
-        continue;
-      }
-      // A hollow row's `filled: false` is the default an unset node already
-      // flies, so there is nothing to fill — and "took solid from the
-      // catalogue" would be a false note.
-      if (key === 'filled' && value === false) continue;
-      if (absentShoulders.some((shoulder) => key.startsWith(shoulder))) continue;
-      // A foreign ring's absent radius means desktop's automatic flag. Only a
-      // new catalogue pick may replace it; stated radii are still compared above.
-      if ((node.type === 'centeringring' || node.type === 'bulkhead')
-        && (key === 'outerRadius' || key === 'innerRadius')) continue;
-      if (opts?.orkRecovery && (node.type === 'tubecoupler' || node.type === 'engineblock')
-        && key === 'outerRadius') continue;
-      if (stated(key) === undefined) {
-        node[key] = value;
-        if (key === 'overrideMass' && orkRecovery) delete node['overrideSubcomponentsMass'];
-        filled.add(wordsFor(node.type, key));
-      }
+      if (!canFill(key, value)) continue;
+      node[key] = value;
+      if (key === 'overrideMass' && orkRecovery) delete node['overrideSubcomponentsMass'];
+      if (key !== 'spillHoleDiameter' || fileVent === undefined) filled.add(wordsFor(node.type, key));
     }
     linked += 1;
     if (conflicts.length) conflictLines.push(`${noteField(nameOr(node, node.type))}: ${[...new Set(conflicts)].join(', ')}`);
@@ -1704,7 +1796,7 @@ export function applyPresetLinks(
       : '';
     // A stated half-pair keeps the catalogue's whole pair out of the flight;
     // a canopy that states both halves is missing nothing.
-    if (filled.size || (declined && !PAIR.every((k) => node[k] !== undefined))) changedFlight = true;
+    if (filled.size || (declined && !CANOPY_PAIR.every((k) => node[k] !== undefined))) changedFlight = true;
     const replaced = replacedVent ? ' — replaced the file’s spill hole with the catalogue’s to keep its drag coefficient and vent together' : '';
     lines.push(`${noteField(nameOr(node, node.type))} → ${noteField(p.manufacturer)} ${noteField(p.partNo)}${took}${declined}${replaced}`);
   }
@@ -1725,6 +1817,14 @@ export function applyPresetLinks(
         + `${n === 1 ? 'its' : 'their'} catalogue row — the file's value was kept: ${conflictLines.join('; ')}.`,
       );
     }
+  }
+  if (ambiguousLinks.size) {
+    notes.push(`These part numbers have several sizes or shapes in the parts catalogue: ${[...ambiguousLinks].join('; ')}. `
+      + 'The file kept its values. Check the actual part dimensions before using catalogue values.');
+  }
+  if (ambiguousCustomLinks.size) {
+    notes.push(`These part numbers have several definitions in My parts: ${[...ambiguousCustomLinks].join('; ')}. `
+      + 'The file kept its values. Give the matching definitions different part numbers to tell them apart.');
   }
   return linked;
 }

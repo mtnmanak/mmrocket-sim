@@ -9,8 +9,165 @@ import { numOpt } from '../tree/nodeNum.js';
 import { centeringRingBore, ringOuterRadius } from '../tree/solidMesh.js';
 import { aftLayout } from '../tree/aftLayout.js';
 import { layoutSchematic } from '../tree/schematicLayout.js';
+import { exportOrk, importOrk } from './orkFile.js';
+import { currentXmlParser, setXmlParser } from './xmlParse.js';
+import { jsXmlParser } from './xmlParseJs.js';
 
 const db = (presetsJson as { presets: Preset[] }).presets;
+describe('Dec21:S10b-b4 shared catalogue links', () => {
+  const rows = db.filter(p => p.manufacturer === 'Apogee' && p.partNo === '29126');
+  it.each([12, 15, 18])('matches the %i in Apogee hexagon in the panel and on import', inches => {
+    const diameter = inches * 0.0254;
+    const row = rows.find(p => Math.abs(numOpt(p, 'diameter')! - diameter) < 1e-9)!;
+    const picked: ComponentNode = { type: 'parachute', ...presetPatch('parachute', row) };
+    expect.soft(linkedPreset(picked, db)).toBe(row);
+    const node: ComponentNode = { type: 'parachute', diameter };
+    const notes: string[] = [];
+    expect(applyPresetLinks([{ node, manufacturer: row.manufacturer, partNo: row.partNo }], db, notes,
+      { orkRecovery: true })).toBe(1);
+    expect.soft(node['overrideMass']).toBe(row.mass);
+    expect(notes.join('\n')).not.toContain('disagrees with');
+  });
+
+  it('offers no values when the dimensions do not match or the matching rows disagree', () => {
+    const [row] = rows;
+    const duplicate = { ...row!, description: 'Equivalent row' };
+    const node: ComponentNode = { type: 'parachute', ...presetPatch('parachute', row!) };
+    expect([row, duplicate]).toContain(linkedPreset(node, [row!, duplicate]));
+    expect.soft(linkedPreset(node, [row!, { ...duplicate, mass: 0.1 }])).toBeUndefined();
+    const foreign: ComponentNode = { type: 'parachute', diameter: 0.35 };
+    const notes: string[] = [];
+    applyPresetLinks([{ node: foreign, manufacturer: row!.manufacturer, partNo: row!.partNo }], db, notes,
+      { orkRecovery: true });
+    expect.soft(foreign['overrideMass']).toBeUndefined();
+    expect(notes.join('\n')).toContain('several sizes or shapes');
+  });
+
+  it('uses the stated shape to distinguish same-size SEMROC transitions', () => {
+    const transitions = db.filter(p => p.manufacturer === 'SEMROC' && p.partNo === 'TA-5060 [R]');
+    const ellipsoid = transitions.find(p => p['shape'] === 'ELLIPSOID')!;
+    const node: ComponentNode = { type: 'transition', ...presetPatch('transition', ellipsoid) };
+    expect(linkedPreset(node, transitions)).toBe(ellipsoid);
+    expect(linkedPreset({ ...node, shape: undefined }, transitions)).toBeUndefined();
+  });
+
+  it('r3 keeps the conical SEMROC transition after an aft shoulder edit', () => {
+    const transitions = db.filter(p => p.manufacturer === 'SEMROC' && p.partNo === 'TA-5060 [R]');
+    const cone = transitions.find(p => p['shape'] === 'CONICAL')!;
+    const ellipsoid = transitions.find(p => p['shape'] === 'ELLIPSOID')!;
+    const node: ComponentNode = { type: 'transition', ...presetPatch('transition', cone), aftShoulderLength: 0.012 };
+    const shapeUnstated = { ...cone, shape: undefined };
+    expect.soft(linkedPreset(node, transitions)).toBe(cone);
+    expect.soft(linkedPreset(node, [ellipsoid, shapeUnstated])).toBe(shapeUnstated);
+    expect(linkedPreset(node, [shapeUnstated, cone])).toBe(cone);
+  });
+
+  it('keeps an unresolved app-authored link without a reopen receipt', () => {
+    const node: ComponentNode = { type: 'parachute', diameter: 0.35 };
+    const notes: string[] = [];
+    expect(applyPresetLinks([{ node, manufacturer: 'Apogee', partNo: '29126' }], rows, notes, { ownFile: true })).toBe(0);
+    expect(node).toMatchObject({ presetManufacturer: 'Apogee', presetPartNo: '29126', diameter: 0.35 });
+    expect(linkedPreset(node, rows)).toBeUndefined();
+    expect(notes).toEqual([]);
+  });
+
+  it('r3 accepts indistinguishable My parts tube diameters unless import would fill different values', () => {
+    const first = { kind: 'BodyTube', manufacturer: 'Home', partNo: 'T-1', description: '', outsideDiameter: 0.05, length: 0.3 };
+    const second = { ...first, partNo: 't1', outsideDiameter: 0.05001 };
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify([first, second]) });
+    try {
+      const rows = loadCustomPresets();
+      const node: ComponentNode = { type: 'bodytube', outerRadius: 0.025, presetManufacturer: 'Home', presetPartNo: 'T1' };
+      expect.soft(catalogueDifferences(node, rows[1]!)).toEqual([]);
+      expect.soft(linkedPreset(node, rows)).toBe(rows[0]);
+      expect.soft(applyPresetLinks([{ node, manufacturer: 'Home', partNo: 'T1' }], rows, [])).toBe(1);
+      const tube: ComponentNode = { type: 'bodytube', outerRadius: 0.025 };
+      const changedLength = loadCustomPresets();
+      changedLength[1]!.length = 0.30001;
+      expect(applyPresetLinks([{ node: tube, manufacturer: 'Home', partNo: 'T1' }], changedLength, [])).toBe(0);
+      expect(tube['length']).toBeUndefined();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('r3 keeps Unicode My parts identities distinct after removal and on own-file reopen', () => {
+    const first = { kind: 'BodyTube', manufacturer: '東京ロケット', partNo: '甲-1', description: '', outsideDiameter: 0.05 };
+    const otherMaker = { ...first, manufacturer: 'Ракета', partNo: 'Б-1' };
+    const otherNumber = { ...first, partNo: '乙-1' };
+    const node: ComponentNode = { type: 'bodytube', outerRadius: 0.025, presetManufacturer: first.manufacturer, presetPartNo: first.partNo };
+    const file = exportOrk({ name: 'Unicode part link', tree: { components: [{ type: 'stage', children: [node] }] } });
+    for (const remaining of [otherMaker, { ...otherMaker, partNo: first.partNo }, otherNumber]) {
+      vi.stubGlobal('localStorage', { getItem: () => JSON.stringify([remaining]) });
+      const parser = currentXmlParser();
+      setXmlParser(jsXmlParser);
+      try {
+        const rows = loadCustomPresets();
+        expect.soft(linkedPreset(node, rows)).toBeUndefined();
+        const { tree, notes } = importOrk(file, { presets: rows });
+        const reopened = tree.components[0]!.children![0]!;
+        // As for any part this browser's lists lack: no link, the file's own name kept, never another maker's.
+        expect.soft(reopened).toMatchObject({ orkPresetManufacturer: first.manufacturer, orkPresetPartNo: first.partNo });
+        expect.soft(reopened['presetManufacturer']).toBeUndefined();
+        expect(notes.join('\n')).not.toMatch(/My parts|parts catalogue/);
+      } finally {
+        setXmlParser(parser);
+        vi.unstubAllGlobals();
+      }
+    }
+  });
+
+  it('r3 treats an omitted spill hole as zero on the canopy and in its row', () => {
+    const row = { ...rows[0]!, dragCoefficient: 1.5, spillHoleDiameter: undefined };
+    const zero = { ...row, spillHoleDiameter: 0 };
+    const vented = { ...row, spillHoleDiameter: 0.05 };
+    const node: ComponentNode = { type: 'parachute', ...presetPatch('parachute', row) };
+    expect.soft(linkedPreset(node, [vented, row])).toBe(row);
+    expect.soft(linkedPreset(node, [row, zero])).toBe(row);
+    const foreign: ComponentNode = { type: 'parachute', diameter: numOpt(row, 'diameter') };
+    expect(applyPresetLinks([{ node: foreign, manufacturer: row.manufacturer, partNo: row.partNo }], [row, zero], [])).toBe(1);
+    expect(foreign['cd']).toBe(row.dragCoefficient);
+  });
+
+  it('treats material names and a stated tube’s stock lengths as equivalent', () => {
+    const row: Preset = {
+      kind: 'BodyTube', manufacturer: 'Test', partNo: 'Tube', description: '',
+      outsideDiameter: 0.04, length: 0.3, material: { type: 'BULK', density: 550, name: 'Cardboard' },
+    };
+    const other = { ...row, length: 0.6, material: { ...row.material!, name: 'Kraft' } };
+    const node: ComponentNode = { type: 'bodytube', ...presetPatch('bodytube', row), length: 0.4 };
+    expect.soft(linkedPreset(node, [row, other])).toBe(row);
+    const notes: string[] = [];
+    const link = { node, manufacturer: row.manufacturer, partNo: row.partNo };
+    expect.soft(applyPresetLinks([link], [row, other], notes)).toBe(1);
+    expect(node.length).toBe(0.4);
+    const missingLength: ComponentNode = { type: 'bodytube', outerRadius: 0.02 };
+    expect(applyPresetLinks([{ ...link, node: missingLength }], [row, other], [])).toBe(0);
+    expect(missingLength.length).toBeUndefined();
+  });
+
+  it.each([['spillHoleDiameter', 0.05], ['lineLength', 0.75]] as const)('uses a stated %s to resolve same-diameter canopies', (key, value) => {
+    const row = { ...rows[0]!, dragCoefficient: 1.5, spillHoleDiameter: 0.02, lineLength: 0.25 };
+    const other = { ...row, [key]: value };
+    const node: ComponentNode = { type: 'parachute', ...presetPatch('parachute', other), [key]: value };
+    expect.soft(linkedPreset(node, [row, other])).toBe(other);
+    const notes: string[] = [];
+    applyPresetLinks([{ node, manufacturer: row.manufacturer, partNo: row.partNo }], [row, other], notes);
+    expect(notes.join('\n')).not.toContain('several sizes or shapes');
+  });
+
+  it('prefers a matching shroud length to a row that gives no length', () => {
+    const row = { ...rows[0]!, lineLength: undefined };
+    const other = { ...row, lineLength: 0.75 };
+    const node: ComponentNode = { type: 'parachute', ...presetPatch('parachute', other) };
+    expect(linkedPreset(node, [row, other])).toBe(other);
+  });
+
+  it('keeps the comparison for the unique best fit after a SEMROC shoulder edit', () => {
+    const transitions = db.filter(p => p.manufacturer === 'SEMROC' && p.partNo === 'BR-78 [R]');
+    const original = transitions.find(row => row.description.includes('0.90'))!;
+    const node: ComponentNode = { type: 'transition', ...presetPatch('transition', original), aftShoulderLength: 0.012 };
+    expect(linkedPreset(node, transitions)).toBe(original);
+  });
+});
 it.each(['', ' \t '])('ORK r2 labels blank-named parts in layouts and preset receipts (%j)', name => {
   const part: ComponentNode = { type: 'innertube', id: 'mount', name, length: 0.1, outerRadius: 0.01 };
   const tree = { components: [{ type: 'bodytube' as const, id: 'body', length: 0.3, outerRadius: 0.03, children: [part] }] };

@@ -17,7 +17,7 @@ vi.mock('../services/presets.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/presets.js')>();
   const row = { kind: 'FinSet', manufacturer: 'Test', partNo: 'F1', description: '' };
   return { ...actual, KIND_FOR_TYPE: { ...actual.KIND_FOR_TYPE, freeformfinset: 'FinSet' },
-    loadPresets: async () => [row], linkedPreset: () => row,
+    loadPresets: async () => [row], linkedPresetMatch: () => ({ preset: row }),
     catalogueDifferences: () => catalogue.differences };
 });
 
