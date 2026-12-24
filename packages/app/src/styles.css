@@ -4739,6 +4739,18 @@ select.unit-chip:hover {
   white-space: nowrap;
 }
 
+/* For a label that lists names: as long as the design makes it, so it wraps
+   instead of running out of the dialog on a phone. */
+.motor-inline-label.wrapping {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.motor-inline-label.wrapping input {
+  flex: none;
+}
+
 .motor-inline-label input,
 .motor-inline-label select {
   font: inherit;

@@ -946,7 +946,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
               </label>
             )}
             {matchingMounts.length > 1 && (
-              <label className="motor-inline-label">
+              <label className="motor-inline-label wrapping">
                 <input type="checkbox" checked={allMatching && !ringOnly} disabled={running} style={{ width: 'auto' }}
                   onChange={e => { setTargetChoice({ tree, id: sel.id, settings: motorSettings, on: e.target.checked }); setComboMode(false); setPairMode(false); setIncludeSingles(true); }} />
                 {disclosure.matchingLabel}
