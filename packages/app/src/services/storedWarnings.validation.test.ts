@@ -29,6 +29,17 @@ it('S7a-4 formats a malformed message safely even before hydration', () => {
   expect(() => formatWarning({ key: 'LargeAOA', message: {} } as EngineWarning)).not.toThrow();
 });
 
+it.each(['SIM_ABORT', 'INCOMPLETE_FLIGHT'])('Dec21:S1d-b2 restores a %s even when its message is damaged', key => {
+  const stop = { key, message: { invalid: true } } as unknown as EngineWarning;
+  const filler = { key: 'Joint', message: 'Gap' };
+  for (const warnings of [[stop], [...Array<EngineWarning>(MAX_STORED_WARNINGS).fill(filler), stop]]) {
+    expect(restoredWarnings(warnings)).toEqual([
+      { key, message: 'The saved flight stopped early.' },
+      expect.objectContaining({ key: 'StoredWarningsUnavailable' }),
+    ]);
+  }
+});
+
 it.each([null, {}, 'warnings'])('marks a malformed saved warning list: %j', value => {
   expect(restoredWarnings(value as unknown as EngineWarning[])).toEqual([
     expect.objectContaining({ key: 'StoredWarningsUnavailable' }),

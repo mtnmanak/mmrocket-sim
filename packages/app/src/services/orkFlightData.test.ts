@@ -714,7 +714,7 @@ describe('flightDataForExport — the baseline qualifies', () => {
     ['hybrid', true, 'hybrid', false],
   ] as const)('saves/loads %s (Kbf=%s) with its aero provenance',
     (aeroModel, rogersKbf, aeroMode, autoSupersonic) => {
-      const run = { ...RUN, aeroModel, rogersKbf, lastDeploymentGroundSpeed: 35.4 } as SimRun;
+      const run = { ...RUN, aeroModel, rogersKbf, lastDeploymentGroundSpeed: 35.4, lastBurnoutOptimalDelayS: 5 } as SimRun;
       const flightData = flightDataForExport(base({
         runs: [run], model: { aeroMode, effectiveKbf: rogersKbf, autoSupersonic },
       }));
@@ -733,7 +733,8 @@ describe('flightDataForExport — the baseline qualifies', () => {
       expect(xml).toContain('<calculator>BarrowmanCalculator</calculator>');
       expect(xml).toContain('<flightdata maxaltitude="1234.5" maxvelocity="210.1"'
         + ' maxacceleration="190.2" maxmach="0.62" timetoapogee="15.9" flighttime="88.4"'
-        + ' groundhitvelocity="5.6" launchrodvelocity="19.3" deploymentvelocity="35.4" optimumdelay="7"/>');
+        + ' groundhitvelocity="5.6" launchrodvelocity="19.3" deploymentvelocity="35.4" optimumdelay="5"/>');
+      expect(xml).toContain('primarymountoptimumdelay="7"');
       expect(xml).toContain('firstopeningairspeed="12.1"');
       expect(xml).toContain(`>${aeroModel}</aeromodel>`);
       const loaded = importOrk(xml);
@@ -889,7 +890,67 @@ describe('flightDataForExport — the baseline qualifies', () => {
     'unmatched reference').toEqual([]);
   });
 
-  it('writes desktop summary values in its units and records the app opening speed separately', () => {
+  it.each([5, undefined])('Dec21:S1a-b2 round-trips a mount delay of 7 s with last-burnout delay %s', lastBurnoutOptimalDelayS => {
+    const run = { ...RUN, lastBurnoutOptimalDelayS };
+    const input = { name: 'Staggered burnout', tree: { components: [{ type: 'stage' as const, children: [
+      { type: 'bodytube' as const, length: 0.3, outerRadius: 0.02 },
+    ] }] }, launch: DEFAULT_CONDITIONS, configs: [{ id: 'c1', name: 'Main', isDefault: true, motors: {} }],
+    activeConfigId: 'c1' };
+    const xml = exportOrk({ ...input, flightData: flightDataForExport(base({ runs: [run] })) });
+    if (lastBurnoutOptimalDelayS === undefined) expect(xml).not.toContain(' optimumdelay=');
+    else expect(xml).toContain('optimumdelay="5"');
+    expect(xml).toContain('primarymountoptimumdelay="7"');
+    const reopened = importOrk(xml);
+    expect(importedSummaryRuns(reopened)[0]).toMatchObject({
+      optimumDelayS: 7, lastBurnoutOptimalDelayS: lastBurnoutOptimalDelayS ?? null,
+    });
+    expect(importedSummaryRuns(reopened, [run])).toEqual([]);
+    expect(exportOrk({ ...input, flightData: preserveImportedFlightSummaries(summaryDocument(reopened), input.configs) }))
+      .toContain('primarymountoptimumdelay="7"');
+    if (lastBurnoutOptimalDelayS === undefined) {
+      const legacyXml = xml.replace(' primarymountoptimumdelay="7"', '')
+        .replace('<flightdata ', '<flightdata optimumdelay="7" ');
+      const legacy = importOrk(legacyXml);
+      expect(importedSummaryRuns(legacy)[0]).toMatchObject({ optimumDelayS: 7, lastBurnoutOptimalDelayS: null });
+      const v258History = planSummaryImport(legacy, [{ ...run, lastBurnoutOptimalDelayS: 5 }]);
+      expect(v258History.runs).toEqual([]);
+      expect(v258History.updatedRuns).toEqual([]);
+      const resaved = exportOrk({ ...input, flightData: preserveImportedFlightSummaries(summaryDocument(legacy), input.configs) });
+      expect(resaved).toContain('primarymountoptimumdelay="7"');
+      expect(resaved).not.toContain(' optimumdelay=');
+    } else {
+      const previous = { ...run, lastBurnoutOptimalDelayS: null };
+      const plan = planSummaryImport(reopened, [previous]);
+      expect(plan.runs).toEqual([]);
+      expect(plan.updatedRuns).toEqual([{ ...previous, lastBurnoutOptimalDelayS: 5 }]);
+      expect(summaryImportCounts(plan, plan.updatedRuns)).toMatchObject({ updated: 1, alreadySaved: 0 });
+      // A full store keeps the row without the figure: nothing was updated.
+      expect(summaryImportCounts(plan, [previous])).toMatchObject({ updated: 0, alreadySaved: 1 });
+    }
+  });
+
+  it('Dec21:S1a-b2 keeps the primary-mount delay in the identity of a stored run', () => {
+    const run = { ...RUN, lastBurnoutOptimalDelayS: 5 };
+    const opened = { name: 'Staggered burnout', storedSimulations: [{ name: 'Flight', configId: 'c1', data: summaryOf(run) }] };
+    expect(planSummaryImport(opened, [run]).runs).toEqual([]);
+    expect(planSummaryImport(opened, [{ ...run, optimumDelayS: 8 }]).runs).toHaveLength(1);
+  });
+
+  it.each([false, true])('Dec21:S1a-b2 preserves delay-only summaries (desktop basis %s)', desktop => {
+    const run = { ...RUN, maxAltitude: NaN, maxVelocity: NaN, maxAcceleration: NaN, maxMach: NaN,
+      timeToApogee: NaN, totalFlightTime: NaN, groundHitVelocity: NaN, rodExitVelocity: NaN,
+      velocityAtDeployment: null, optimumDelayS: desktop ? null : 7, lastBurnoutOptimalDelayS: desktop ? 5 : null };
+    const xml = exportOrk({ name: 'Delay only', tree: { components: [{ type: 'stage', children: [
+      { type: 'bodytube', length: 0.3, outerRadius: 0.02 },
+    ] }] }, launch: DEFAULT_CONDITIONS, configs: [{ ...CONFIG, motors: {} }], activeConfigId: 'c1',
+    flightData: { c1: summaryOf(run) } });
+    expect(xml).toContain(`primarymountoptimumdelay="${desktop ? 'unknown' : '7'}"`);
+    expect(importedSummaryRuns(importOrk(xml))).toMatchObject([{
+      optimumDelayS: run.optimumDelayS, lastBurnoutOptimalDelayS: run.lastBurnoutOptimalDelayS,
+    }]);
+  });
+
+  it('writes desktop summary values in its units and records the app-only values separately', () => {
     const out = flightDataForExport(base());
     expect(out['c1']).toEqual({
       runId: 'r1',
@@ -904,7 +965,7 @@ describe('flightDataForExport — the baseline qualifies', () => {
       groundHitVelocity: 5.6,
       launchRodVelocity: 19.3,
       firstOpeningAirspeed: 12.1,
-      optimumDelay: 7,
+      primaryMountOptimumDelay: 7,
     });
     // The ONE mapping — `summaryOf` sat unreferenced in App.tsx while this
     // function built the identical literal inline, so a units or field-name fix

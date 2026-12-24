@@ -89,20 +89,22 @@ describe('autosavedDesignFile', () => {
     expect(JSON.parse(file.data)).toEqual({ ...session, tree: tree === null ? null : {} });
   });
 
-  it('exports a surviving file-owned summary as historical and leaves deleted configurations out', () => {
+  it('Dec21:S1a-5 and Dec21:S1a-b3 keep the historical summary and count what recovery omits', () => {
     const session = { tree: defaultTree(), launch: DEFAULT_CONDITIONS, savedAt: 1,
       mountMotors: {}, configLayers: 1, activeConfigId: 'kept',
       savedConfigs: [{ id: 'kept', name: 'Kept', isDefault: true, motors: {} }],
       importedDocument: { name: 'Source', storedSimulations: [
         { name: 'Kept flight', configId: 'kept', data: { aeroModel: 'classic', maxAltitude: 321 } },
+        { name: 'Another flight', configId: 'kept', data: { aeroModel: 'classic', maxAltitude: 432 } },
         { name: 'Deleted flight', configId: 'removed', data: { aeroModel: 'classic', maxAltitude: 456 } },
-      ] },
+      ], desktopPredictions: [{ name: 'Desktop flight', configId: 'kept', data: { maxAltitude: 543 } }] },
     } satisfies SessionState;
     localStorage.setItem(KEY, JSON.stringify(session));
     const file = autosavedDesignFile()!;
     expect(importOrk(file.data).storedSimulations).toEqual([
       expect.objectContaining({ configId: 'kept', status: 'outdated', data: { aeroModel: 'classic', maxAltitude: 321 } }),
     ]);
+    expect(file.notes).toEqual(['The file you opened held 1 stored prediction of desktop OpenRocket. This copy does not; run the simulations again in desktop OR if you need them, or keep the original file if you still have it. This copy leaves out 1 additional app flight summary. Keep the original .ork, if you still have it, to retain it.']);
   });
 
   it('S1d-5 names the Mach-Alt table omitted from a recovery .ork', () => {

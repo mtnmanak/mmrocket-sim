@@ -26,14 +26,16 @@ export function validRunExportContext(value: unknown): value is RunExportContext
   const v = value as Record<string, unknown>;
   if (typeof v['appVersion'] !== 'string' || !v['launch'] || typeof v['launch'] !== 'object' || Array.isArray(v['launch'])) return false;
   const launch = v['launch'] as Record<string, unknown>;
-  for (const key of ['launchRodLengthM', 'windAverage', 'windStdDev']) {
+  for (const key of ['launchRodLengthM', 'windAverage', 'windStdDev', 'launchRodAngleDeg', 'launchAltitudeM', 'latitudeDeg']) {
     if (!validStoredLaunchNumber(key, launch[key])) return false;
   }
-  for (const key of ['launchRodAngleDeg', 'launchAltitudeM', 'latitudeDeg']) {
-    if (typeof launch[key] !== 'number' || !Number.isFinite(launch[key])) return false;
+  for (const key of ['temperatureC', 'pressureHPa', 'longitudeDeg', 'launchRodAimDeg']) {
+    if (launch[key] != null && !validStoredLaunchNumber(key, launch[key])) return false;
   }
-  for (const key of ['temperatureC', 'pressureHPa', 'longitudeDeg', 'launchRodAimDeg', 'timeStepS', 'maxFlightTimeS']) {
-    if (launch[key] != null && !Number.isFinite(launch[key])) return false;
+  // Historical recordings can exceed today's editor limits. An emptied Time step box is recorded as null: it flies the default.
+  for (const key of ['timeStepS', 'maxFlightTimeS']) {
+    const value = launch[key];
+    if (value != null && (!validStoredLaunchNumber(key, value) || value <= 0)) return false;
   }
   if (launch['launchGuideAllowance'] !== undefined && typeof launch['launchGuideAllowance'] !== 'boolean') return false;
   if (launch['geodeticMethod'] !== undefined && (typeof launch['geodeticMethod'] !== 'string'

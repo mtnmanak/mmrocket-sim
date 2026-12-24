@@ -60,6 +60,12 @@ export function validStoredWarnings(warnings: unknown): warnings is EngineWarnin
   return Array.isArray(warnings) && boundedWarningEvidence(warnings) && warnings.every(readableWarning);
 }
 
+const hasStopKey = (warning: EngineWarning | null | undefined): boolean =>
+  warning?.key === 'SIM_ABORT' || warning?.key === 'INCOMPLETE_FLIGHT';
+const missingStopMessage = 'The saved flight stopped early.';
+/** A stop signal that was kept although its own text could not be read. */
+export const stopWithoutDetails = (warning: EngineWarning): boolean => hasStopKey(warning) && warning.message === missingStopMessage;
+
 /** Storage is untrusted. Keep stop/danger signals even when other evidence
  * exceeds the read budget; copy only their readable scalar fields, never the
  * oversized details. Live results use storedWarnings directly; saved copies
@@ -72,10 +78,10 @@ export function restoredWarnings(warnings: EngineWarning[] | undefined, cache?: 
   for (const aborts of [true, false]) {
     for (const warning of warnings) {
       if (critical.length >= MAX_STORED_WARNINGS - 1) break;
-      if (!readableWarning(warning)) continue;
-      const stop = warning.key === 'SIM_ABORT' || warning.key === 'INCOMPLETE_FLIGHT';
-      if (aborts ? !stop : stop || warning.priority !== 'HIGH') continue;
-      critical.push({ key: warning.key, message: warning.message ?? '',
+      const readable = readableWarning(warning);
+      const stop = hasStopKey(warning);
+      if (aborts ? !stop : stop || !readable || warning.priority !== 'HIGH') continue;
+      critical.push({ key: warning.key, message: readable ? warning.message ?? '' : missingStopMessage,
         ...(['LOW', 'NORMAL', 'HIGH'].includes(warning.priority ?? '') ? { priority: warning.priority } : {}),
       });
     }
@@ -94,11 +100,16 @@ export function storedWarnings(warnings: EngineWarning[] | undefined, cache?: St
   if (!Array.isArray(warnings)) return [{ key: 'StoredWarningsUnavailable',
     message: 'Some saved simulation warnings could not be read; this does not mean the flight had none.' }];
   let changed = false;
+  let malformed = false;
   // Stored evidence can be malformed; string operations in the report must
   // only receive readable warnings (audit 2026-10-11, S7a-4).
-  const valid = warnings.filter(readableWarning);
-  changed = valid.length !== warnings.length;
-  const normalized = valid.map(warning => {
+  const normalized = warnings.flatMap(warning => {
+    const key = warning?.key;
+    if (!readableWarning(warning)) {
+      changed = true;
+      malformed = true;
+      return key === 'SIM_ABORT' || key === 'INCOMPLETE_FLIGHT' ? [{ key, message: missingStopMessage }] : [];
+    }
     const cached = cache?.normalized.get(warning);
     if (cached) { changed ||= cached !== warning; return cached; }
     if (!Array.isArray(warning.sources)) { cache?.normalized.set(warning, warning); return warning; }
@@ -116,7 +127,7 @@ export function storedWarnings(warnings: EngineWarning[] | undefined, cache?: St
     cache?.normalized.set(result, result);
     return result;
   });
-  if (valid.length !== warnings.length && !valid.some(w => w.key === 'StoredWarningsUnavailable')) {
+  if (malformed && !normalized.some(w => w.key === 'StoredWarningsUnavailable')) {
     normalized.push({ key: 'StoredWarningsUnavailable',
       message: 'Some saved simulation warnings could not be read; this does not mean the flight had none.' });
   }

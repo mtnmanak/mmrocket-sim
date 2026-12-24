@@ -335,6 +335,15 @@ describe('saveFile — the download fallback (Firefox, Safari)', () => {
  * .rkt saved (audit 2026-09-22, row 477); it was a regex over App.tsx here.
  */
 describe('saveOutcomeNote — the save line, and the losses under it', () => {
+  it('Dec21:S1d-g6 reports a failed chosen destination with an empty error message', async () => {
+    (window as PickerWin).showSaveFilePicker = () => Promise.resolve({ name: 'Rocket.ork',
+      createWritable: () => Promise.resolve({ write: () => Promise.reject(new Error('')), close: async () => {} }) });
+    const outcome = await saveFile('x', OPTS);
+    expect(outcome).toMatchObject({ kind: 'downloaded', fellBack: '' });
+    expect(saveOutcomeNote(outcome, [], null))
+      .toEqual({ text: "Couldn't write to the folder you chose — “Wild_Child.ork” went to your browser's download folder instead.", severity: 'warn' });
+  });
+
   const loss = '“K250W” is set never to light. RockSim times … so the .rkt lights it 0 s after launch.';
 
   it('says where the file went, as information when nothing was lost', () => {

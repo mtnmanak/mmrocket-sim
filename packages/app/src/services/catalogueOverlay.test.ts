@@ -5,7 +5,7 @@ import {
   setCatalogueOverlay, type CatalogueOverlay, type MotorDbEntry,
 } from './motorDb.js';
 import {
-  OVERLAY_KEY, RECHECK_MIN_MS, changedMotorsInDesign, checkForCatalogueUpdates as checkUpdates, describeOverlay,
+  OVERLAY_KEY, RECHECK_MIN_MS, catalogueIsTabOnly, changedMotorsInDesign, checkForCatalogueUpdates as checkUpdates, describeOverlay,
   diffCatalogue, discardCatalogueOverlay, loadStoredOverlay, restoreCatalogueOverlay, restoredCatalogueConflicts, screenEntry, designChangeLine, reportedCatalogueChanges, restoreCatalogueChanges,
 } from './catalogueOverlay.js';
 import { mountMotorFromDb } from './motorMatch.js';
@@ -309,6 +309,28 @@ it('keeps a newer snapshot committed by another tab during its download, and acc
   const rolledBack = await checkForCatalogueUpdates({ force: true, fetchImpl: catalogueFetch(manifestOf(older, [newer]), [older]) });
   expect(rolledBack.overlay.snapshot?.id).toBe(older.id);
   expect(loadStoredOverlay()?.snapshot?.id).toBe(older.id);
+});
+
+it('Dec21:S7c-b6 keeps an in-flight result tab-local when another tab discards the stored overlay', async () => {
+  const checkKey = 'online-openrocket.motor-catalogue-check.v1';
+  const before = await publication(daysAfter(MOTOR_DB_DATE, 1), [...MOTOR_DB, row({ motorId: 'before-discard' })]);
+  await checkForCatalogueUpdates({ force: true, fetchImpl: catalogueFetch(manifestOf(before), [before]) });
+  expect(loadStoredOverlay()?.snapshot?.id).toBe(before.id);
+  const next = await publication(daysAfter(MOTOR_DB_DATE, 2), [...MOTOR_DB, row({ motorId: 'after-discard' })]);
+  const pending = catalogueFetch(manifestOf(next), [next], {
+    [next.entry.motors.path]: () => {
+      localStorage.removeItem(OVERLAY_KEY);
+      localStorage.removeItem(checkKey);
+      return new Response(next.motorsBytes as Uint8Array<ArrayBuffer>);
+    },
+  });
+  const result = await checkForCatalogueUpdates({ force: true, fetchImpl: pending });
+  expect(result.overlay.snapshot?.id).toBe(next.id);
+  expect(getCatalogue().some(m => m.motorId === 'after-discard')).toBe(true);
+  expect(result.stored).toBe(false);
+  expect(catalogueIsTabOnly(result.overlay)).toBe(true); // the Motors browser says so
+  expect(restoreCatalogueOverlay()).toBeNull();
+  expect(localStorage.getItem(checkKey)).toBeNull();
 });
 
 it('commits a newer same-day edition under the cross-tab lock and carries the latest silent-maker rows', async () => {

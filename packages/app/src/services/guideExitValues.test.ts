@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { guideExitValueLabel, guideExitValueSource, guideExitValueSources } from './guideExitValues.js';
 import type { SimRun } from './simReport.js';
+import { restoredWarnings } from './storedWarnings.js';
 
 describe('guide-exit value provenance', () => {
+  it('Dec21:S1d-1 shows unknown provenance when the restored stop lacks a message', () => {
+    const simWarnings = restoredWarnings([{ key: 'SIM_ABORT' } as NonNullable<SimRun['simWarnings']>[number]]);
+    expect(guideExitValueSources({ launchCG: 0.2, simWarnings } as SimRun)).toContain('CG: source not recorded');
+  });
   const run = { launchCG: 0.2, launchCP: 0.3, launchStaticMarginCal: 1,
     launchGuideDesignValues: [] } as unknown as SimRun;
   it('keeps genuine flight samples labelled as guide-exit values', () => {

@@ -4,16 +4,26 @@ const DEFAULT_FIELD_LIMIT = 65536; // The saved EX note display can use a line t
 /** Invisible fillers and the grapheme joiner are always shown as markers. */
 export const noteFiller = /\u034f|\u115f|\u1160|\u17b4|\u17b5|\u3164|\uffa0/u;
 
-export const EMOJI_SELECTOR = '\ufe0f';
+const EMOJI_SELECTOR = '\ufe0f';
+export const noteVariationSelector = /[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u;
+const pictographic = /\p{Extended_Pictographic}/u;
 
-/** A presentation selector belongs to the immediately preceding emoji base. */
-export function hasEmojiSelectorBase(left?: string, right?: string): boolean {
-  return /\p{Extended_Pictographic}/u.test(left ?? '')
-    || (right === '\u20e3' && /^[0-9#*]$/.test(left ?? ''));
+/** Check the raw sequence, before stripping controls or clipping the displayed name. */
+export function attachedNoteSelector(ch: string, left?: string, right?: string): boolean {
+  if (left === undefined || /\p{Default_Ignorable_Code_Point}/u.test(left)) return false;
+  if (/[\u{e0100}-\u{e01ef}]/u.test(ch)) return /\p{Ideographic}/u.test(left);
+  // JavaScript exposes properties of the base, rather than a registry of pairs.
+  if (ch === '\ufe0e' || ch === EMOJI_SELECTOR) {
+    // A bare ASCII digit in a file name keeps the app's previous spelling.
+    if (/^[0-9#*]$/.test(left)) return right === '\u20e3';
+    return /\p{Emoji}/u.test(left) || pictographic.test(left);
+  }
+  return !/[\x00-\x7f]/.test(left) && /[\p{L}\p{M}\p{N}\p{S}]/u.test(left)
+    && /[\p{Script=Han}\p{Script=Myanmar}\p{Script=Phags_Pa}\p{Sm}]/u.test(left);
 }
 
 export const noteShapingNeighbour = (ch: string | undefined, before?: string): ch is string => ch !== undefined
-  && (ch === EMOJI_SELECTOR ? hasEmojiSelectorBase(before)
+  && (ch === EMOJI_SELECTOR ? pictographic.test(before ?? '')
     : !/[\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(ch)
       && /[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Modifier}]/u.test(ch));
 
@@ -29,11 +39,14 @@ export function noteText(text: string): string {
 function formatNote(text: string, escapeQuotes: boolean, limit: number): string {
   // As at the API boundary, shaping needs visible immediate raw code points
   // on BOTH sides, before removing line controls can create new neighbours.
-  const shaping = text.replace(/[\u200c\u200d]|\ufe0f/gu, (ch, at: number, source: string) => {
+  const shaping = text.replace(/[\u200c\u200d\p{Variation_Selector}]/gu, (ch, at: number, source: string) => {
     const preceding = Array.from(source.slice(Math.max(0, at - 4), at));
     const left = preceding.at(-1);
-    const right = at + 1 < source.length ? String.fromCodePoint(source.codePointAt(at + 1)!) : undefined;
-    if (ch === EMOJI_SELECTOR) return hasEmojiSelectorBase(left, right) ? ch : marker(ch);
+    const next = source.codePointAt(at + ch.length);
+    const right = next === undefined ? undefined : String.fromCodePoint(next);
+    if (/\p{Variation_Selector}/u.test(ch)) {
+      return !noteVariationSelector.test(ch) || attachedNoteSelector(ch, left, right) ? ch : marker(ch);
+    }
     const ascii = (c: string | undefined) => c !== undefined && /[\x00-\x7f]/.test(c);
     return noteShapingNeighbour(left, preceding.at(-2)) && noteShapingNeighbour(right)
       && !(ascii(left) && ascii(right)) ? ch : marker(ch);
@@ -61,9 +74,9 @@ function formatNote(text: string, escapeQuotes: boolean, limit: number): string 
       const edge = (c: string | undefined) => c === undefined || /[\u201c\u201d]/.test(c);
       const ascii = (edge(left) && edge(right)) || (asciiChar(left) && (asciiChar(right) || edge(right)))
         || (edge(left) && asciiChar(right));
-      // Remaining joiners and emoji selectors passed the raw neighbour checks.
+      // Mongolian selectors still use the legacy handling for this span.
       for (const point of ch) {
-        const shown = point !== EMOJI_SELECTOR && !/[\u200c\u200d]/u.test(point)
+        const shown = !/[\u200c\u200d]/u.test(point) && !noteVariationSelector.test(point)
           && (ascii || /\p{Cf}/u.test(point) || noteFiller.test(point))
           ? marker(point) : point;
         if (result.length + shown.length > limit) return result;

@@ -3,7 +3,7 @@ import { noticeChange, noticeEqual } from '../prefs/units.js';
 import { cautionNote } from './importNotes.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { numOpt } from '../tree/nodeNum.js';
-import { nameOr } from '../tree/treeModel.js';
+import { ancestorsOf, nameOr } from '../tree/treeModel.js';
 import { axialLength } from '../tree/position.js';
 import { IMPULSE_PREFIX, looseDesignation, prefixWithoutSplit } from './designationText.js';
 
@@ -132,13 +132,12 @@ export interface ReconciledStatedWeight {
   severity: 'info' | 'warn';
 }
 
-/** The stage node that CONTAINS this mount, and its index; null when none. */
+/** RASAero's stated figures belong to axial stages. A strap-on owns its own mounts. */
 function stageOf(tree: RocketTree, mountId: string): { stage: ComponentNode; index: number } | null {
-  const holds = (n: ComponentNode): boolean =>
-    n.id === mountId || (n.children ?? []).some(holds);
-  const index = tree.components.findIndex((s) => (s.children ?? []).some(holds));
-  const stage = index === -1 ? undefined : tree.components[index];
-  return stage ? { stage, index } : null;
+  const stage = ancestorsOf(tree, mountId).find(n => n.type === 'stage' || n.type === 'parallelstage');
+  if (stage?.type !== 'stage') return null;
+  const index = tree.components.indexOf(stage);
+  return index === -1 ? null : { stage, index };
 }
 
 /**
@@ -237,8 +236,7 @@ export function namesSameMotor(a: string, b: string): boolean {
 
 /**
  * The designation of the motor still inside this stage's overrides, or null.
- * `mountId` may be any node in the stage. Cheap enough for the assignment
- * path: one findIndex over the stage list.
+ * `mountId` may be any descendant owned by the axial stage.
  */
 export function includedMotorOf(tree: RocketTree, mountId: string): string | null {
   const found = stageOf(tree, mountId);
@@ -359,6 +357,8 @@ export interface StatedStageFigures {
    * stage's aft-most body tube, the mount the importer would have used.
    */
   mountId?: string;
+  /** The tube the present overrides were worked out in, when the motor sits in another one than the file's. */
+  loadedMountId?: string;
   /** The stage plus that motor, the stack above already off (kg). */
   launchKg?: number;
   /** The `overrideMass` last written from it; absent when back-out was rejected. */
@@ -390,6 +390,7 @@ export function statedFiguresOf(stage: ComponentNode): StatedStageFigures | null
   if (r['includesMotor'] === true) out.includesMotor = true;
   if (typeof r['fileMotor'] === 'string' && r['fileMotor'] !== '') out.fileMotor = r['fileMotor'];
   if (typeof r['mountId'] === 'string' && r['mountId'] !== '') out.mountId = r['mountId'];
+  if (typeof r['loadedMountId'] === 'string' && r['loadedMountId'] !== '') out.loadedMountId = r['loadedMountId'];
   for (const k of ['launchKg', 'massKg', 'launchCgM', 'cgM'] as const) {
     const v = fin(k);
     if (v !== undefined) out[k] = v;
@@ -460,10 +461,13 @@ export function restateBackedOutMotor(
   const kids = stage.children ?? [];
   const mount = kids.find((c) => c.id === mountId);
   if (!mount) return null; // not a direct child: nothing the import placed
-  // Only the mount the figures were worked out for (StatedStageFigures.mountId).
+  // A cleared record still has launch figures to back out on any direct mount,
+  // as when the file's motor is first resolved. Dry figures belong to the tube
+  // they were worked out in, and moving the motor to the file's own tube restates them.
   const tubes = kids.filter((c) => c.type === 'bodytube');
   const recordedFor = rec.mountId ?? tubes[tubes.length - 1]?.id;
-  if (mount.id !== recordedFor) return null;
+  const hadOverride = rec.massKg !== undefined || rec.cgM !== undefined;
+  if (hadOverride && mount.id !== recordedFor && mount.id !== rec.loadedMountId) return null;
 
   const flown: BackedOutMotor = {
     massKg: motor.launchMassKg, lengthM: motor.lengthM, cgXFromFrontM: motor.cgXFromFrontM,
@@ -526,6 +530,7 @@ export function restateBackedOutMotor(
       }
     }
   }
+  if (mount.id !== recordedFor && (after.massKg !== undefined || after.cgM !== undefined)) after.loadedMountId = mount.id;
   next[STATED_STAGE_FIGURES] = after;
   const loaded = `${who} loaded now weighs ${text.mass(motor.launchMassKg)} and is ${text.length(motor.lengthM)} long`;
   return {
@@ -609,7 +614,7 @@ export function reconcileIncludedMotor(
     delete bare['overrideCGX'];
     delete bare['overrideSubcomponentsCG'];
     if (cleared['overrideSubcomponentsMass'] === true && (!hasCg || cleared['overrideSubcomponentsCG'] === true)) {
-      bare[STATED_STAGE_FIGURES] = { motor: named, mountId,
+      bare[STATED_STAGE_FIGURES] = { motor: named, ...(recorded?.mountId ? { mountId: recorded.mountId } : {}),
         ...(hasMass ? { launchKg: stated } : {}),
         ...(hasCg ? { launchCgM: numOpt(cleared, 'overrideCGX') } : {}) } satisfies StatedStageFigures;
     }
@@ -673,7 +678,7 @@ export function reconcileIncludedMotor(
     delete bare['overrideSubcomponentsCG'];
     if (cleared['overrideSubcomponentsMass'] === true
       && (numOpt(cleared, 'overrideCGX') === undefined || cleared['overrideSubcomponentsCG'] === true)) {
-      bare[STATED_STAGE_FIGURES] = { motor: named, mountId, launchKg: stated,
+      bare[STATED_STAGE_FIGURES] = { motor: named, ...(recorded?.mountId ? { mountId: recorded.mountId } : {}), launchKg: stated,
         ...(numOpt(cleared, 'overrideCGX') !== undefined ? { launchCgM: numOpt(cleared, 'overrideCGX') } : {}) } satisfies StatedStageFigures;
     }
     const statedText = text.mass(stated);
@@ -695,7 +700,9 @@ export function reconcileIncludedMotor(
   const next: ComponentNode = { ...cleared, overrideMass: dry };
   // A motor first resolved after import needs the same re-pick record as a
   // catalogue back-out (audit 2026-10-11, S7b-1).
-  const figures: StatedStageFigures = { motor: named, mountId, launchKg: stated, massKg: dry };
+  const own = recorded?.mountId ?? mountId;
+  const figures: StatedStageFigures = { motor: named, mountId: own, ...(own !== mountId ? { loadedMountId: mountId } : {}),
+    launchKg: stated, massKg: dry };
   const parts = [`its mass override is now ${text.mass(dry)} of airframe`];
   let severity: ReconciledStatedWeight['severity'] = 'info';
   let trailer = '';

@@ -1,6 +1,12 @@
 import { expect, it, vi } from 'vitest';
 import { noteField, noteText } from './noteField.js';
 import { matchImportedMotor } from './motorMatch.js';
+import { noteVariationCases } from './noteVariation.testSupport.js';
+
+it.each(noteVariationCases)('Dec21:S1d-g7 applies the shared note selector rule to %s', (raw, shown) => {
+  expect(noteField(raw)).toBe(shown);
+  expect(noteText(`“${raw}”`)).toBe(`“${shown}”`);
+});
 
 it.each(['\u3164', '\u034f'])('S1d-g4 exposes an otherwise invisible name %s', ch => {
   const mark = `[U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`;
