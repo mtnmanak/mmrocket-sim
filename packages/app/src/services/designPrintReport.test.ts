@@ -48,6 +48,21 @@ const input = { tree, info, units: IMPERIAL_UNITS, radiusMode: 'diameter' as con
   stabilityUnit: 'both' as const, withMotors: true, appVersion: 'test', run, changedSince: ['the design'], };
 function doc(html: string) { return new DOMParser().parseFromString(html, 'text/html').body; }
 
+it.each([undefined, 0.00025, 0.0005, 0.005])('Dec21:S7c-b9 prints max diameter only for a qualifying airframe (%s m radius)', outerRadius => {
+  const tree: RocketTree = { components: outerRadius === undefined ? [] : [{ type: 'bodytube', outerRadius }] };
+  const refDiameter = outerRadius === 0.0005 ? 0.001 : 0.01;
+  const report = doc(designPrintHtml({ ...input, tree, info: { ...info, refDiameter }, run: null }));
+  expect(report.textContent?.includes('max diameter')).toBe(outerRadius !== undefined && outerRadius >= 0.0005);
+  if (outerRadius === 0.0005) expect(report.textContent).toContain('max diameter 0.039 in');
+});
+
+it('Dec21:S4b-b12 puts the omitted bump notice in the printed heading', () => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', children: [{ type: 'protuberance' as ComponentNode['type'],
+    name: 'Air scoop', length: 0, width: 0.02, height: 0.01 }] }] };
+  const report = doc(designPrintHtml({ ...input, tree, run: null }));
+  expect([...report.querySelectorAll('main > p')].some(el => /Air scoop.*zero length.*omitted/.test(el.textContent ?? ''))).toBe(true);
+});
+
 it('Dec21:S7c-b2 identifies the additive override on the printed stage row', () => {
   const stage = { ...tree.components[0]!, name: 'Sustainer', overrideMass: 0.2 };
   const body = doc(designPrintHtml({ ...input, tree: { ...tree, components: [stage] }, run: null }));

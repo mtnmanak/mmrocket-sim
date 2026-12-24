@@ -88,6 +88,38 @@ it('r2 does not warn for consistent 11/8/3 mm rail-button dimensions', () => {
   expect(host.textContent).not.toContain('The stored dimensions conflict');
 });
 
+it.each([
+  ['launchlug', 'length', 0.02, 'length'],
+  ['railbutton', 'outerDiameter', 0.0097, 'outer diameter'],
+  ['tubefinset', 'length', 0.05, 'length'],
+])('Dec21:S4b-b13 gives the full omission reason in the %s properties', (partType, field, restored, dimension) => {
+  const part = { id: 'hardware', type: partType, name: 'Tail fitting' };
+  mount(onBody({ ...part, [field]: 0 }));
+  expect(host.textContent).toContain(`“Tail fitting” has zero ${dimension} and is omitted from the design views`);
+  expect(host.textContent).toContain('Enter its measured dimensions');
+  mount(onBody({ ...part, [field]: restored }));
+  expect(host.textContent).not.toContain('omitted from the design views');
+});
+
+it('Dec21:S4b-b13 explains why a zero-length drag bump is omitted in Properties', () => {
+  const bump = { id: 'bump', type: 'protuberance', name: 'Tail bump', width: 0.02, height: 0.01 };
+  mount(onBody({ ...bump, length: 0 }));
+  expect(host.textContent).toMatch(/Tail bump.*zero length and is omitted from the design views/);
+  mount(onBody({ ...bump, length: 0.02 }));
+  expect(host.textContent).not.toContain('omitted from the design views');
+});
+
+it('Dec21:S4b-b13 does not report an omission for tube fins on an automatic transition', () => {
+  const node: ComponentNode = { id: 'tf', type: 'tubefinset', name: 'Tail tubes', length: 0.05, thickness: 0.001 };
+  const tree: RocketTree = { components: [{ id: 'stage', type: 'stage', children: [
+    { id: 'fore', type: 'bodytube', length: 0.3, outerRadius: 0.025 },
+    { id: 'mount', type: 'transition', length: 0.09, children: [node] },
+    { id: 'aft', type: 'bodytube', length: 0.3, outerRadius: 0.02 },
+  ] }] };
+  mount({ tree, node });
+  expect(host.textContent).not.toContain('omitted from the design views');
+});
+
 it('refuses a typed 6 mm flange with an 8 mm total and 6 mm base', () => {
   mountRailButton({ totalHeight: 0.008, baseHeight: 0.006, flangeHeight: 0.002 });
   const flange = box('Flange height (mm)');

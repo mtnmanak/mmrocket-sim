@@ -1,6 +1,8 @@
+import type { RocketTree } from '@online-openrocket/engine';
 import { effectiveSafetyLimits, safetyLimitsText } from './safetyLimits.js';
 import { fmtSi, type UnitSelection } from '../prefs/units.js';
 import { FIN_DRAWING_OMISSION_NOTE } from '../tree/finOutline.js';
+import { maxBodyDiameter } from '../tree/scaleRocket.js';
 import { escapeXml } from './xmlUtil.js';
 import { wrapSvgLabel } from './svgLabels.js';
 import { formatStability, hasAerodynamicForce, hasLoadedCg, isStabilityCaution, shownCp, shownStability, stabilityState, type DesignStaticInfo, type StabilityUnit } from './simReport.js';
@@ -24,10 +26,18 @@ export interface ExportData {
   /** Measured transverse span including fins and pods (m). */
   spanM?: number;
   omittedFins?: boolean;
+  surfaceOmissions?: readonly string[];
+  maxDiameterM?: number | null;
   withMotors: boolean;
   omittedMotors?: readonly string[];
   unresolvedMotors?: readonly string[];
   appVersion: string;
+}
+
+/** Dec21:S7c-b9: distinguish a real 10 mm diameter from the kernel's fallback. */
+export function displayMaxDiameter(tree: RocketTree, referenceDiameter: number): number | null {
+  if (referenceDiameter < 0.001) return null;
+  return referenceDiameter === 0.01 && maxBodyDiameter(tree) < 0.001 ? null : referenceDiameter;
 }
 
 /** RockSim-style header block: the numbers a cert reviewer wants on the page. */
@@ -47,9 +57,10 @@ export function dataHeader(d: ExportData) {
   }
   if (d.info) {
     const i = d.info;
+    const diameter = d.maxDiameterM === undefined ? i.refDiameter : d.maxDiameterM;
     const dims = [
       `Length ${fmtSi('length', u.length, i.length, 3)} ${u.length}`,
-      `max diameter ${fmtSi('length', u.length, i.refDiameter, 3)} ${u.length}`,
+      ...(diameter === null ? [] : [`max diameter ${fmtSi('length', u.length, diameter, 3)} ${u.length}`]),
       ...(d.spanM ? [`span ${fmtSi('length', u.length, d.spanM, 3)} ${u.length}`] : []),
     ];
     lines.push(dims.join(', '));
@@ -89,6 +100,7 @@ export function dataHeader(d: ExportData) {
   }, u);
   if (disclosure) lines.push(`Current design judged against your safety limits: ${disclosure}.`);
   if (d.omittedFins) lines.push(FIN_DRAWING_OMISSION_NOTE);
+  lines.push(...(d.surfaceOmissions ?? []));
   lines.push(`MMRocket Sim v${d.appVersion} — ${new Date().toISOString().slice(0, 10)}`);
   return { lines, stability };
 }
@@ -132,6 +144,17 @@ export const EXPORT_VARS: [string, string][] = [
   ['var(--status-serious)', UNDER_STABLE_INK],
 ];
 
+/** Dec21:S7c-10: bake only presentation values, including inline CSS. */
+export function exportSvgAttribute(name: string, value: string): string {
+  return /^(?:style|color|fill|stroke|stop-color|flood-color|lighting-color)$/.test(name)
+    ? bakeExportColors(value) : value;
+}
+
+function bakeExportColors(value: string): string {
+  for (const [token, ink] of EXPORT_VARS) value = value.split(token).join(ink);
+  return value;
+}
+
 /**
  * Standalone SVG from the live schematic <svg>: identity view transform,
  * CSS variables baked to light-theme values, white background, data header
@@ -171,12 +194,16 @@ export function schematicSvg(
   // on-screen ruler's, are resolved for the zoomed view.
   clone.querySelectorAll('[data-guides], [data-caliper], [data-hover-overlay]').forEach(node => node.remove());
 
-  let inner = new XMLSerializer().serializeToString(clone);
-  // The wrapper svg re-declares size/viewBox; keep only the content.
-  inner = inner.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
-  for (const [v, val] of EXPORT_VARS) {
-    inner = inner.split(v).join(val);
+  for (const node of clone.querySelectorAll('*')) {
+    for (const attr of node.attributes) {
+      const value = exportSvgAttribute(attr.name, attr.value);
+      if (value !== attr.value) attr.value = value;
+    }
+    if (node.localName === 'style') node.textContent = bakeExportColors(node.textContent ?? '');
   }
+  const serialized = new XMLSerializer().serializeToString(clone);
+  // The wrapper svg re-declares size/viewBox; keep only the content.
+  const inner = serialized.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
 
   // Header band: proportional to drawing width so it stays readable at any
   // physical size (a 4 m rocket printed 1:1 gets 4 m of banner).

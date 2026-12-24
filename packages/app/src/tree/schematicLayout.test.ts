@@ -321,6 +321,27 @@ it.each([false, true])('S3a-b4 fits a pod fin overhanging 70 mm aft (nested: %s)
   expect(fin.x1).toBeLessThan(f.w);
 });
 
+it('Dec21:S4b-b3 fits core fin overhang without changing the airframe length', () => {
+  const { f, l } = lay(rocket([{
+    id: 'core-fin', type: 'trapezoidfinset', finCount: 1, rootChord: 0.1, tipChord: 0.1, sweep: 0.15, height: 0.025,
+  }]));
+  const fin = l.extents.get('core-fin')!;
+  expect(f.axialLen).toBeCloseTo(0.4, 10);
+  expect((fin.x1 - l.extents.get('b1')!.x1) / f.scale).toBeCloseTo(0.15, 10);
+  expect(fin.x1).toBeLessThan(f.w);
+});
+
+it('Dec21:S4b-b3 fits an exposed core shoulder without counting it in the airframe length', () => {
+  const tree: RocketTree = { components: [{ type: 'transition', id: 'tail', length: 0.15,
+    foreRadius: 0.025, aftRadius: 0.02, aftShoulderRadius: 0.017, aftShoulderLength: 0.045 }] };
+  const { f, l } = lay(tree);
+  const { x, width } = l.shapes.find(s => s.key.endsWith(':shoulder-aft'))!.attrs;
+  const edge = Number(x) + Number(width);
+  expect(f.axialLen).toBeCloseTo(0.15, 10);
+  expect((edge - f.x0) / f.scale).toBeCloseTo(0.195, 10);
+  expect(edge).toBeLessThan(f.w);
+});
+
 it.each(['bodytube', 'innertube'] as const)('S3a-b4 fits a pod motor overhanging 60 mm from a %s', type => {
   const mount = { id: 'pod-mount', type, length: 0.2, outerRadius: 0.009, motorOverhang: 0.06,
     position: { method: 'bottom', offset: 0 } };

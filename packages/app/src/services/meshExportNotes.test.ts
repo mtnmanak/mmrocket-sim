@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
-import { meshExportNotes, shroudWidthNotice } from './meshExportNotes.js';
+import { meshExportNotes, shroudWidthNotice, surfaceOmissionNotes } from './meshExportNotes.js';
 import { IMPERIAL_UNITS } from '../prefs/units.js';
 import { buildPieces } from '../tree/pieces.js';
 
@@ -19,11 +19,83 @@ it('discloses a zero-length shroud omitted from the view and shell exports', () 
   expect(meshExportNotes(tree).join(' ')).toMatch(/Cameraplate.*zero length.*omitted.*mass and drag/);
 });
 
+it.each(['length', 'width', 'height'])('Dec21:S4b-8 discloses a drag bump with zero %s in mesh exports', dim => {
+  const bump: ComponentNode = { type: 'protuberance' as ComponentNode['type'], name: 'Aft\nbump',
+    length: 0.02, width: 0.02, height: 0.01, [dim]: 0 };
+  const tree: RocketTree = { components: [{ type: 'bodytube', children: [bump] }] };
+  expect(buildPieces(tree).pieces.some(piece => piece.key.startsWith('prot'))).toBe(false);
+  expect(meshExportNotes(tree)).toEqual([expect.stringMatching(new RegExp(`Aftbump.*zero ${dim}.*omitted`))]);
+  expect(meshExportNotes({ components: [{ type: 'bodytube', children: [{ ...bump, [dim]: 0.02 }] }] })).toEqual([]);
+});
+
+it('Dec21:S4b-8 discloses collapsed external hardware, with a bounded drawing summary', () => {
+  const children: ComponentNode[] = [
+    { type: 'launchlug', id: 'lug', name: 'Tail lug', length: 0, outerRadius: 0.0022 },
+    { type: 'railbutton', name: 'Forward button', outerDiameter: 0, totalHeight: 0.0097 },
+    { type: 'ellipticalfinset', name: 'Fins', thickness: 0 },
+    { type: 'launchlug', name: 'Forward lug', length: 0.02, outerRadius: 0 },
+    { type: 'railbutton', name: 'Aft button', totalHeight: 0 },
+    { type: 'launchlug', name: 'Good lug' },
+  ];
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.3, outerRadius: 0.02, children }] };
+  const notes = surfaceOmissionNotes(tree);
+  expect(notes.summary).toBe('Not drawn: "Tail lug" (length 0), "Forward button" (outer diameter 0), "Fins" (thickness 0) and 2 more.');
+  expect(notes.details).toHaveLength(5);
+  expect(notes.details[3]).toContain('“Forward lug” has zero outer diameter');
+  expect(notes.details[4]).toContain('“Aft button” has zero total height');
+  expect(meshExportNotes(tree)).toEqual(notes.details);
+  expect(surfaceOmissionNotes(tree, new Set(['lug'])).summary).not.toContain('Tail lug');
+  const pieces = buildPieces(tree).pieces;
+  expect(pieces.filter(piece => piece.key.startsWith('lug'))).toHaveLength(1);
+  expect(pieces.some(piece => /^(rbtn|fin)/.test(piece.key))).toBe(false);
+});
+
+it('Dec21:S4b-8 names a freeform fin omitted because its outline has no area', () => {
+  const fin: ComponentNode = { type: 'freeformfinset', name: 'Flat fins', thickness: 0.003,
+    points: [[0, 0], [0.04, 0], [0.10, 0]] };
+  const tree = (node: ComponentNode): RocketTree => ({ components: [{ type: 'bodytube',
+    length: 0.3, outerRadius: 0.02, children: [node] }] });
+  const flat = tree(fin);
+  expect(buildPieces(flat).pieces).toHaveLength(1);
+  const notes = surfaceOmissionNotes(flat);
+  expect(notes.summary).toBe('Not drawn: "Flat fins" (no area).');
+  expect(notes.details).toEqual([expect.stringMatching(/Flat fins.*no area.*omitted/)]);
+  expect(meshExportNotes(flat)).toEqual(notes.details);
+  const restored = tree({ ...fin, points: [[0, 0], [0.04, 0.02], [0.10, 0]] });
+  expect(surfaceOmissionNotes(restored)).toEqual({ summary: null, details: [] });
+  expect(meshExportNotes(restored)).toEqual([]);
+});
+
+it('Dec21:S4b-8 names just the diameter when a tube fin has zero outer diameter', () => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', outerRadius: 0.012, children: [
+    { type: 'tubefinset', name: 'Tail tubes', length: 0.05, outerRadius: 0, thickness: 0.001 },
+  ] }] };
+  const notes = surfaceOmissionNotes(tree);
+  expect(notes.summary).toBe('Not drawn: "Tail tubes" (outer diameter 0).');
+  expect(notes.details).toEqual([expect.stringMatching(/Tail tubes.*zero outer diameter and is omitted/)]);
+  expect(meshExportNotes(tree)).toEqual(notes.details);
+});
+
+it('Dec21:S4b-12 keeps tube fins on a resolved automatic transition out of the omission notices', () => {
+  const tree: RocketTree = { components: [{ type: 'stage', children: [
+    { type: 'bodytube', length: 0.3, outerRadius: 0.025 },
+    { type: 'transition', length: 0.09, children: [{ type: 'tubefinset', length: 0.05, thickness: 0.001 }] },
+    { type: 'bodytube', length: 0.3, outerRadius: 0.02 },
+  ] }] };
+  expect(buildPieces(tree).pieces.some(piece => piece.key.startsWith('tubefin'))).toBe(true);
+  expect(surfaceOmissionNotes(tree)).toEqual({ summary: null, details: [] });
+  expect(meshExportNotes(tree)).toEqual([]);
+});
+
 it('discloses a shroud omitted because its mounting surface has zero radius', () => {
   const tree: RocketTree = { components: [{ type: 'bodytube', outerRadius: 0, children: [
     { type: 'fairing', length: 0.08, width: 0.025, height: 0.02 },
   ] }] };
   expect(meshExportNotes(tree).join(' ')).toMatch(/zero radius.*omitted.*3D view.*whole-rocket mesh exports/);
+  // The drawings name it too, and say it once.
+  expect(surfaceOmissionNotes(tree)).toEqual({ summary: 'Not drawn: "Camera shroud" (mounting radius 0).', details: meshExportNotes(tree) });
+  tree.components[0]!['outerRadius'] = 0.012;
+  expect(surfaceOmissionNotes(tree)).toEqual({ summary: null, details: [] });
 });
 
 it('S4a-b2 discloses the capped width, including shrouds on pods', () => {

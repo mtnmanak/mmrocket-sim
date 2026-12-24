@@ -15,7 +15,8 @@ import { windReserveHelp, windReserveText, windReserveUsesKbf } from './windAngl
 import { finishComparisonText, type FinishComparison } from './finishComparison.js';
 import { formatWarning } from './simWarnings.js';
 import { loadoutBatch, recordedConfiguration, runConfigurationHeading } from './runConfiguration.js';
-import { dataHeader, EXPORT_VARS } from './schematicExport.js';
+import { dataHeader, displayMaxDiameter, exportSvgAttribute } from './schematicExport.js';
+import { surfaceOmissionNotes } from './meshExportNotes.js';
 import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, describeRunChanges, isStabilityCaution, missedDeploymentWithUnavailableSpeed, runSafetyLimitsDisclosure, withoutUnavailableSafetyComments,
   reconcileRunStability, runLabelText, runStabilityState,
   storedDeploymentSpeedLabel, branchEndingText,
@@ -39,6 +40,7 @@ export interface DesignPrintInput {
   tree: RocketTree; info: DesignStaticInfo | null; units: UnitSelection;
   radiusMode: 'radius' | 'diameter'; stabilityUnit?: StabilityUnit;
   withMotors: boolean; appVersion: string;
+  maxDiameterM?: number | null;
   currentLoadout?: string;
   componentFlightSettings?: ComponentFlightSettings;
   motorFailures?: readonly { mountId: string; text: string }[];
@@ -58,15 +60,16 @@ function schematic(tree: RocketTree): string {
   const layout = layoutSchematic(tree, { ...frame, roll: 0, idPrefix: 'print' });
   const shape = (s: SchematicShape): string => {
     const attrs = Object.entries(s.attrs).filter(([, v]) => typeof v === 'string' || typeof v === 'number')
-      .map(([k, v]) => `${k.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`)}="${e(v)}"`).join(' ');
+      .map(([k, v]) => {
+        const name = k.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`);
+        return `${name}="${e(exportSvgAttribute(name, String(v)))}"`;
+      }).join(' ');
     return `<${s.tag} ${attrs}>${s.text === undefined ? '' : e(s.text)}${(s.children ?? []).map(shape).join('')}</${s.tag}>`;
   };
   const clips = layout.clips.map(c => `<clipPath id="${e(c.id)}"><rect x="-100000" y="-100000" width="200000" height="${c.top + 100000}"/>
 <rect x="-100000" y="${c.bottom}" width="200000" height="100000"/></clipPath>`).join('');
-  let svg = `<svg class="schematic" aria-label="Current design schematic" role="img" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${frame.w} ${frame.h}"><defs>
+  return `<svg class="schematic" aria-label="Current design schematic" role="img" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${frame.w} ${frame.h}"><defs>
 <pattern id="bulkhead-hatch" patternUnits="userSpaceOnUse" width="5" height="5"><path d="M0 5 L5 0" stroke="#66748c" stroke-width="0.9"/></pattern>${clips}</defs>${layout.shapes.map(shape).join('')}</svg>`;
-  for (const [variable, ink] of EXPORT_VARS) svg = svg.split(variable).join(ink);
-  return svg;
 }
 
 /** C-A6: the selected flight never borrows figures from today's build. */
@@ -136,7 +139,8 @@ export function designPrintHtml(input: DesignPrintInput): string {
 <td>${e(row[7])}</td><td>${e(mass === '' ? 'Unknown' : mass)}${row[massScopeColumn] ? `<br>${e(row[massScopeColumn])}` : ''}</td></tr>`;
   }).join('');
   const { lines: header, stability: designStability } = dataHeader({ name, info, units: u, stabilityUnit: input.stabilityUnit ?? 'cal', withMotors: input.withMotors,
-    appVersion: input.appVersion, omittedFins: hasOversizedFinOutline(tree.components) });
+    appVersion: input.appVersion, omittedFins: hasOversizedFinOutline(tree.components), surfaceOmissions: surfaceOmissionNotes(tree).details,
+    maxDiameterM: input.maxDiameterM === undefined && info ? displayMaxDiameter(tree, info.refDiameter) : input.maxDiameterM });
   const failures = input.motorFailures ?? [];
   const omitted = (id: string) => `${mountName(table.nodes.find(n => n.id === id))} (${id})`;
   // C-A6: a partial build is valid, but cannot describe the complete assigned loadout.

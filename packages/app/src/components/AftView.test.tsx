@@ -426,6 +426,17 @@ describe('a protuberance is drawn end-on, as the frontal box it is', () => {
     expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(0.02, 9);
   });
 
+  it('Dec21:S4b-b13 names the collapsed drag bump and clears the notice when restored', () => {
+    show(<AftView tree={bumpRocket({ name: 'Air scoop', length: 0 })} />);
+    const note = host.querySelector<HTMLElement>('.schematic-omission-note');
+    expect(note?.textContent).toBe('Not drawn: "Air scoop" (length 0).');
+    expect(note?.style.position).toBe('absolute');
+    expect(note?.style.top).toBe('4px');
+    expect([...host.querySelectorAll('title')].some(el => el.textContent === 'Air scoop')).toBe(false);
+    show(<AftView tree={bumpRocket({ name: 'Air scoop' })} />);
+    expect(host.querySelector('.schematic-omission-note')).toBeNull();
+  });
+
   it('turns with its mount angle and the view roll, like every surface part', () => {
     show(<AftView tree={bumpRocket({ angleOffset: Math.PI / 2 })} />);
     const far = box().pts.reduce((a, b) => (Math.hypot(...b) > Math.hypot(...a) ? b : a));

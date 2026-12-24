@@ -4,6 +4,7 @@ import { arrowPan, releasedDuring, startsGesture, wheelNotches } from '../chartP
 import { shroudHalfWidth } from '../tree/shroud.js';
 import { FIN_DRAWING_OMISSION_NOTE, hasOversizedFinOutline } from '../tree/finOutline.js';
 import { AFT_MOTOR_FILL, aftLayout, type MotorDims, type Shape } from '../tree/aftLayout.js';
+import { surfaceOmissionNotes } from '../services/meshExportNotes.js';
 import { RollControl } from './RollControl.js';
 
 /**
@@ -95,6 +96,7 @@ export function AftView({ tree, motors, hiddenIds, roll: rollProp, onRoll }: {
   const { hulls, inner, outer, extent } = useMemo(
     () => aftLayout(tree, roll, motors, hiddenIds), [tree, roll, motors, hiddenIds]);
   const omittedFins = useMemo(() => hasOversizedFinOutline(tree.components), [tree]);
+  const surfaceOmissions = useMemo(() => surfaceOmissionNotes(tree, hiddenIds), [tree, hiddenIds]);
 
   const E = extent * 1.12;
   // Written in an EFFECT, not in the render body (2026-09-08 audit). A ref
@@ -271,6 +273,10 @@ export function AftView({ tree, motors, hiddenIds, roll: rollProp, onRoll }: {
         </g>
       </svg>
       {omittedFins && <p className="hint">{FIN_DRAWING_OMISSION_NOTE}</p>}
+      {surfaceOmissions.summary && <p className="hint schematic-omission-note" style={{ position: 'absolute', top: 4, insetInline: 8,
+        margin: 0, textAlign: 'center', pointerEvents: 'none', background: 'var(--surface-1)', overflowWrap: 'anywhere' }}>
+        {surfaceOmissions.summary}
+      </p>}
       <RollControl roll={roll} onRoll={setRoll} />
       {/* aria-label, not title alone: name-from-content wins over `title`, so
           these three announced as "plus sign button", "minus sign button" and

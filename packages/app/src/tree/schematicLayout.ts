@@ -260,13 +260,13 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
   function scanChildren(parent: ComponentNode, start: number, length: number, inPod: boolean) {
     for (const child of parent.children ?? []) {
       const t = child.type;
-      if (isHidden(child) || !hasSurfaceSize(child) || (t.endsWith('finset') && !isFinSet(child, parent))) continue;
+      if (isHidden(child) || oversizedFinOutline(child) || !hasSurfaceSize(child) || (t.endsWith('finset') && !isFinSet(child, parent))) continue;
       const childLength = axialLength(child);
       const childStart = axialStart(child, childLength, start, length);
       if (isAssembly(t)) {
         scanAxial(child.children ?? [], childStart, true);
       } else if ((t as string) === 'tubehole') {
-        if (inPod) for (const hole of tubeHoleMarks(child)) {
+        for (const hole of tubeHoleMarks(child)) {
           includeAxial(start + hole.station - hole.diameter / 2, start + hole.station + hole.diameter / 2);
         }
       } else {
@@ -275,7 +275,9 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
         // not stretch the frame either (review of the W3I merge).
         const omittedShroud = t === 'fairing'
           && !(shroudHalfWidth(drawnRadius(parent), kernelNum(child, 'width'), isConformal(child)) > 0);
-        if (inPod && !omittedShroud) {
+        const external = t.endsWith('finset') || t === 'launchlug' || t === 'railbutton'
+          || t === 'fairing' || (t as string) === 'protuberance';
+        if ((inPod || external) && !omittedShroud) {
           const [front, back] = drawnSpan(child);
           const halfButton = t === 'railbutton' ? num(child, 'outerDiameter', 0.0097) / 2 : 0;
           const lastInstance = t === 'railbutton' || t === 'launchlug'
@@ -293,19 +295,17 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
       const length = axialLength(node);
       if (!isHidden(node)) {
         if (node.type === 'bodytube') includeMotor(node, start + length);
-        if (inPod) {
-          let front = start;
-          let back = start + length;
-          if (node.type === 'nosecone' && num(node, 'shoulderRadius', 0) > 0) {
-            const shoulder = num(node, 'shoulderLength', 0);
-            if (isTailCone(node)) front -= shoulder;
-            else back += shoulder;
-          } else if (node.type === 'transition') {
-            if (num(node, 'foreShoulderRadius', 0) > 0) front -= num(node, 'foreShoulderLength', 0);
-            if (num(node, 'aftShoulderRadius', 0) > 0) back += num(node, 'aftShoulderLength', 0);
-          }
-          includeAxial(front, back);
+        let front = start;
+        let back = start + length;
+        if (node.type === 'nosecone' && num(node, 'shoulderRadius', 0) > 0) {
+          const shoulder = num(node, 'shoulderLength', 0);
+          if (isTailCone(node)) front -= shoulder;
+          else back += shoulder;
+        } else if (node.type === 'transition') {
+          if (num(node, 'foreShoulderRadius', 0) > 0) front -= num(node, 'foreShoulderLength', 0);
+          if (num(node, 'aftShoulderRadius', 0) > 0) back += num(node, 'aftShoulderLength', 0);
         }
+        includeAxial(front, back);
         scanChildren(node, start, length, inPod);
       }
       start += length;

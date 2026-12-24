@@ -37,7 +37,7 @@ import { finSnapAngles } from '../tree/mountAngle.js';
 import { shroudEnds } from '../tree/shroud.js';
 import { drawnRadius } from '../tree/schematicLayout.js';
 import { displayTransitionEnds, resolveTransitionRadii } from '../tree/transitionRadii.js';
-import { finMeshOmissionNotice, shroudLengthOmissionNotice, shroudWidthNotice } from '../services/meshExportNotes.js';
+import { finMeshOmissionNotice, surfaceOmissionNotice, shroudWidthNotice } from '../services/meshExportNotes.js';
 import { finTabFit, shoulderFit } from '../tree/fitHelpers.js';
 import { ventLimit } from '../tree/canopyVent.js';
 import { num, numOpt } from '../tree/nodeNum.js';
@@ -994,8 +994,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   if (node.type === 'parachute' || node.type === 'streamer') placed.add('surfaceDensity');
   if (node.type === 'parachute' || node.type === 'shockcord') placed.add('lineDensity');
   const parent = useMemo(() => findParent(tree, node.id!), [tree, node.id]);
-  const drawnFairingParent = useMemo(() => node.type === 'fairing'
-    ? findParent(resolveTransitionRadii(tree), node.id!) : null, [tree, node.id, node.type]);
+  const drawnSurfaceParent = useMemo(() => {
+    const finOnTransition = parent && parent !== 'stage' && parent.type === 'transition' && node.type.endsWith('finset');
+    return node.type === 'fairing' || finOnTransition ? findParent(resolveTransitionRadii(tree), node.id!) : parent;
+  }, [tree, node.id, node.type, parent]);
   const fairingArea = useMemo(() => node.type === 'fairing' ? fairingFrontalArea(tree, node) : 0, [tree, node]);
   const deliveredFairingCd = useMemo(() => node.type === 'fairing' ? fairingDeliveredCd(tree, node) : 0, [tree, node]);
   const fairingCdBlocker = useMemo(() => node.type === 'fairing' && node.id
@@ -1813,6 +1815,11 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           🧭 Auto-align fin sets
         </button>
       )}
+      {(() => {
+        if (node.type !== 'launchlug' && node.type !== 'railbutton' && !node.type.endsWith('finset')) return null;
+        const notice = surfaceOmissionNotice(node, drawnSurfaceParent === 'stage' ? undefined : drawnSurfaceParent ?? undefined);
+        return notice && <Note as="p" tier="caution">{notice}</Note>;
+      })()}
       {node.type === 'railbutton' && (() => {
         // One-shot AUTO-PLACE: the pair across the CG and an inch off the
         // tail — the rule is services/railButtonPlacement.ts; the words are here.
@@ -2151,8 +2158,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         const streamlined = !explicit && (cls === 'streamlined' || cls === 'streamlinedbase');
         const body = streamlined ? panelBody : null;
         const cdBlocker = protuberanceCdBlocker;
+        const meshNotice = surfaceOmissionNotice(node);
         return (
           <p className="comp-stats" style={{ marginTop: 6 }}>
+            {meshNotice && <><strong>{meshNotice}</strong><br /></>}
             {noticeQuantity('area', protuberanceFrontalArea(node), prefs.units)} frontal
             {' × '}Cd {selectedProtuberanceCd.toFixed(3)}
             {dragCopies > 1 ? ` × ${dragCopies} copies = ` : ' = '}
@@ -2213,9 +2222,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         const H = num(node, 'height', 0.02);
         const area = fairingArea;
         const flat = Math.max(0, W) * Math.max(0, H);
-        const drawnParent = drawnFairingParent;
+        const drawnParent = drawnSurfaceParent;
         const bodyR = drawnParent && drawnParent !== 'stage' ? drawnRadius(drawnParent) : 0;
-        const meshNotice = shroudLengthOmissionNotice(node) ?? shroudWidthNotice(node, bodyR, prefs.units);
+        const meshNotice = surfaceOmissionNotice(node) ?? shroudWidthNotice(node, bodyR, prefs.units);
         const crescent = area - flat;
         const body = panelBody!;
         const followsBody = body.measured && Number.isFinite(body.withBase) && body.withBase > 1e-9;

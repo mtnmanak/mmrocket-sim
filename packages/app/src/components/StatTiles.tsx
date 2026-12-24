@@ -55,8 +55,9 @@ function Tile({ label, value, unit, quantity, className, title }: {
 /** Reference Mach for the design-tab drag coefficient; defined beside the sweep (services/designCd.ts). */
 export { CD_REFERENCE_MACH };
 
-export function DesignStats({ info, motorLabel, cd, recovery, unresolvedLoadout }: {
+export function DesignStats({ info, maxDiameterM = info.refDiameter, motorLabel, cd, recovery, unresolvedLoadout }: {
   info: DesignStaticInfo;
+  maxDiameterM?: number | null;
   motorLabel?: string;
   /**
    * Power-off total Cd at CD_REFERENCE_MACH, or null while it is unavailable.
@@ -93,7 +94,8 @@ export function DesignStats({ info, motorLabel, cd, recovery, unresolvedLoadout 
     <>
       <div className="stat-row">
         <Tile label="Length" value={fmtSi('length', len, info.length, 3)} quantity="length" />
-        <Tile label="Max diameter" value={fmtSi('length', len, info.refDiameter, 3)} quantity="length" />
+        <Tile label="Max diameter" value={maxDiameterM === null ? '—' : fmtSi('length', len, maxDiameterM, 3)}
+          quantity={maxDiameterM === null ? undefined : 'length'} />
         <Tile label="Mass (empty)" value={fmtSi('mass', mass, info.massEmpty)} quantity="mass" />
         {unresolvedLoadout
           ? <Tile label="Mass (loaded)" value="Unavailable" title={unresolvedLoadout} className="stat-value-muted" />

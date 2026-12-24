@@ -557,6 +557,27 @@ describe('the wheel is swallowed only when it zooms (audit 2026-09-22)', () => {
     expect(patches).toHaveLength(1);
   });
 
+  it('Dec21:S3a-g4 requires five client pixels to start a drag after resizing', () => {
+    const { patches } = mount(rocket([fin({ method: 'top', offset: 0.1 })]));
+    const start = finX();
+    const svg = svgEl();
+    const rect = svg.getBoundingClientRect();
+    pointer(finShape(), 'pointerdown', { x: 200 });
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ ...rect, width: 480, right: 480 });
+    pointer(svg, 'pointermove', { x: 201 });
+    expect(patches).toHaveLength(0);
+    expect(finX()).toBe(start);
+
+    pointer(svg, 'pointermove', { x: 204 });
+    expect(finX()).toBe(start);
+    pointer(svg, 'pointermove', { x: 205 });
+    expect(finX()).toBeGreaterThan(start);
+    pointer(svg, 'pointermove', { x: 230 });
+    pointer(svg, 'pointerup', { x: 230 });
+    expect(patches).toHaveLength(1);
+    expect(offsetOf(patches[0])).toBeCloseTo(0.130075, 6);
+  });
+
   it('S7e-8 keeps a held fin steady when Undo restores a pod station on another tube', () => {
     const tree = rocket([fin({ method: 'top', offset: 0.1 })]);
     tree.components[0]!.children!.push({

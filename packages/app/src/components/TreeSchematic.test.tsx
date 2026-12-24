@@ -48,6 +48,70 @@ const mount = (info: Props['info'], extra: Partial<Props> = {}) => act(() => roo
   <TreeSchematic tree={tree} info={info} {...extra} />,
 ));
 
+it('Dec21:FLY-LABEL-CUT-1 keeps the vertical stability label inside the cross axis', () => {
+  const label = '✓ 1.57 cal — ok';
+  const width = 160;
+  const { margin } = calloutLayout(130, 190, 80, 50, 320, width, label, 0, 0, true);
+  const center = width - margin!.y;
+  const half = label.length * 7.2 / 2;
+  expect(center - half).toBeGreaterThanOrEqual(2);
+  expect(center + half).toBeLessThanOrEqual(width - 2);
+});
+
+it.each([[220, 230], [250, 260], [260, 250]])('Dec21:FLY-LABEL-CUT-1 clears both discs and the roll bar at %s/%s', (cg, cp) => {
+  const { margin } = calloutLayout(cg, cp, 80, 5, 290, 160, '✕ 0.40 cal — under-stable', 0, 0, true);
+  expect(Math.abs(margin!.x - cg)).toBeGreaterThanOrEqual(17);
+  expect(Math.abs(margin!.x - cp)).toBeGreaterThanOrEqual(17);
+  expect(margin!.x + 8).toBeLessThanOrEqual(290);
+});
+
+it('Dec21:S4b-b12 discloses a collapsed drag bump in the side view and image exports', async () => {
+  const bump: ComponentNode = { id: 'bump', name: 'Tail bump', type: 'protuberance' as ComponentNode['type'],
+    length: 0, width: 0.02, height: 0.01 };
+  const withBump: RocketTree = { components: [{ type: 'bodytube', children: [bump] }] };
+  const exportData = { name: 'Test', info: null, units: INITIAL_UNITS, withMotors: false, appVersion: 'test' };
+  const download = vi.spyOn(schematicExport, 'downloadImage').mockResolvedValue(undefined);
+  const raster = vi.spyOn(schematicExport, 'svgToImage').mockResolvedValue(new Blob());
+  try {
+    mount(null, { tree: withBump, exportData });
+    expect(host.querySelector('.schematic-omission-note')?.textContent).toBe('Not drawn: "Tail bump" (length 0).');
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('⬇ SVG'))!.click());
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('⬇ Image'))!.click());
+    await act(async () => [...host.querySelectorAll('button')].find(b => /px wide$/.test(b.title))!.click());
+    expect(String(download.mock.calls[0]![0])).toContain('“Tail bump” has zero length');
+    expect(raster.mock.calls[0]![0]).toContain('“Tail bump” has zero length');
+  } finally {
+    download.mockRestore();
+    raster.mockRestore();
+  }
+  mount(null, { tree: withBump, hiddenIds: new Set(['bump']) });
+  expect(host.textContent).not.toContain('Tail bump');
+});
+
+it('Dec21:S7c-10 recolors a presentation attribute and preserves literal token labels', () => {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const element = (tag: string, text?: string) => {
+    const el = document.createElementNS(svg.namespaceURI, tag);
+    if (text !== undefined) el.textContent = text;
+    return el;
+  };
+  const rect = element('rect');
+  rect.setAttribute('aria-label', 'var(--border)');
+  rect.setAttribute('stroke', 'var(--border)');
+  rect.setAttribute('style', 'fill:var(--border)');
+  rect.append(element('title', 'var(--border)'));
+  svg.append(element('style', 'rect{fill:var(--border)}'), rect, element('text', 'var(--border)'));
+  const exported = schematicSvg(svg, 1000, 640, 200, { name: 'Rocket', info: null,
+    units: INITIAL_UNITS, withMotors: false, appVersion: 'test' });
+  const ink = EXPORT_VARS.find(([token]) => token === 'var(--border)')![1];
+  expect(exported).toContain(`stroke="${ink}"`);
+  expect(exported).toContain(`style="fill:${ink}"`);
+  expect(exported).toContain(`rect{fill:${ink}}`);
+  expect(exported).toContain('aria-label="var(--border)"');
+  expect(exported).toContain('<title>var(--border)</title>');
+  expect(exported).toContain('<text>var(--border)</text>');
+});
+
 it.each([
   ['Fit', '[title="Fit the whole rocket in view"]', 1],
   ['Zoom out', '[aria-label="Zoom out"]', 1],
@@ -304,6 +368,14 @@ describe('schematic export', () => {
 });
 
 describe('TreeSchematic — vertical nose-up mode (S1/S4)', () => {
+  it('Dec21:FLY-LABEL-CUT-1 reserves the bottom 30 px for the mounted roll control', () => {
+    mount({ ...infoOf(1.52), cg: 0.55, cp: 0.6 }, { vertical: true });
+    const svg = host.querySelector('svg')!;
+    const height = Number(svg.getAttribute('viewBox')!.split(' ')[3]);
+    const label = texts().find(t => t.textContent?.includes('1.52 cal'))!;
+    expect(Number(label.getAttribute('x')) + 8).toBeLessThanOrEqual(height - 30);
+  });
+
   it('transposes the viewBox and rotates the drawing group nose-up', () => {
     mount(infoOf(1.52), { vertical: true });
     const svg = host.querySelector('svg')!;

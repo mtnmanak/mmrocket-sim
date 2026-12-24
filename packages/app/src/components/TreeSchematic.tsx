@@ -15,6 +15,7 @@ import {
   downloadImage, IMAGE_FORMAT_EXT, schematicSvg, svgToImage, type ExportData,
 } from '../services/schematicExport.js';
 import { captureExportDownloadFallback } from '../services/saveFile.js';
+import { surfaceOmissionNotes } from '../services/meshExportNotes.js';
 import { noteText } from '../services/noteField.js';
 import { rocketFileStem } from '../services/fileName.js';
 import { ImageExportMenu } from './ImageExportMenu.js';
@@ -96,7 +97,7 @@ export interface CalloutLayout {
 export function calloutLayout(
   cgX: number | null, cpX: number | null,
   cy: number, halfPx: number, w: number, h: number,
-  marginText: string | null, top = 0, left = 0,
+  marginText: string | null, top = 0, left = 0, vertical = false,
 ): CalloutLayout {
   const laneTop = Math.max(top + 10, cy - Math.max(halfPx, MARKER_R) - LANE_GAP);
   const laneBottom = Math.min(h - 10, cy + Math.max(halfPx, MARKER_R) + LANE_GAP);
@@ -105,14 +106,29 @@ export function calloutLayout(
   let margin: { x: number; y: number } | null = null;
   if (marginText !== null && cgX !== null && cpX !== null) {
     const halfW = marginHalfW(marginText);
-    const clamp = (x: number) => Math.min(w - halfW - 2, Math.max(left + halfW + 2, x));
-    const collides = (x: number) => x + halfW > cpX - CP_LABEL_L && x - halfW < cpX + CP_LABEL_R;
+    // The nose-up SVG is transposed, and the text rotates back upright.
+    // Its width therefore occupies y in the drawing, while its height occupies x.
+    const halfX = vertical ? 8 : halfW;
+    const clamp = (x: number) => Math.min(w - halfX - 2, Math.max(left + halfX + 2, x));
+    const collides = (x: number) => x + halfX > cpX - CP_LABEL_L && x - halfX < cpX + CP_LABEL_R;
     let x = clamp((cgX + cpX) / 2);
-    if (collides(x)) {
-      const right = clamp(cpX + CP_LABEL_R + halfW);
-      x = collides(right) ? clamp(cpX - CP_LABEL_L - halfW) : right;
+    const inset = Math.min(h / 2, halfW + 2);
+    const y = vertical ? Math.min(h - inset, Math.max(inset, laneBottom)) : laneBottom;
+    if (vertical) {
+      const crossGap = Math.max(0, Math.abs(y - cy) - Math.min(halfW, Math.max(0, h / 2 - 2)));
+      if (crossGap < MARKER_R) {
+        const clearance = halfX + Math.sqrt(MARKER_R ** 2 - crossGap ** 2);
+        const hitsMark = (at: number) => Math.abs(at - cgX) < clearance || Math.abs(at - cpX) < clearance;
+        if (hitsMark(x)) {
+          const aft = clamp(Math.max(cgX, cpX) + clearance + 1);
+          x = hitsMark(aft) ? clamp(Math.min(cgX, cpX) - clearance - 1) : aft;
+        }
+      }
+    } else if (collides(x)) {
+      const right = clamp(cpX + CP_LABEL_R + halfX);
+      x = collides(right) ? clamp(cpX - CP_LABEL_L - halfX) : right;
     }
-    margin = { x, y: laneBottom };
+    margin = { x, y };
   }
   return { cg, cp, margin };
 }
@@ -275,6 +291,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
   const { frame, isActive: axialDragActive } = axial;
   const { w, h, gutX, gutY, scale, vHalf, naturalH } = frame;
   const omittedFins = useMemo(() => hasOversizedFinOutline(tree.components), [tree]);
+  const surfaceOmissions = useMemo(() => surfaceOmissionNotes(tree, hiddenIds), [tree, hiddenIds]);
   const drawingH = h - bottomReserve;
   const drawingCx = (gutX + w) / 2;
   const drawingCy = (gutY + drawingH) / 2;
@@ -643,7 +660,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
   const marginText = info && stab
     ? stabilityReadout(stab, formatStability(info, prefs.stabilityUnit))
     : null;
-  const callouts = calloutLayout(cgX, cpX, ctx.cy, vHalf * scale, w, drawingH, marginText, gutY, gutX);
+  const callouts = calloutLayout(cgX, cpX, ctx.cy, vHalf * scale, w - rollBar, drawingH, marginText, gutY, gutX, vertical);
 
   /**
    * The ruler gutters: a horizontal scale along the top reading axial
@@ -855,6 +872,10 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
               {callouts.margin && stab && (
                 <text x={callouts.margin.x} y={callouts.margin.y} textAnchor="middle" dominantBaseline="central"
                   fontSize="13" fontWeight="bold" fill={STABILITY_VAR[stab]}
+                  // Nose-up, the text crosses the pale airframe: an outline in the page colour keeps the verdict legible there.
+                  {...(vertical ? { stroke: 'var(--surface-1)', strokeWidth: 3, strokeLinejoin: 'round', paintOrder: 'stroke' } : {})}
+                  {...(vertical && marginText && marginHalfW(marginText) * 2 > drawingH - 4
+                    ? { textLength: drawingH - 4, lengthAdjust: 'spacingAndGlyphs' } : {})}
                   {...textUp(callouts.margin.x, callouts.margin.y)}>{marginText}</text>
               )}
             </g>
@@ -913,8 +934,10 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
       </svg>
       {/* Overlaid, as in the 3D view: after a full-height <svg> a flow note is
           clipped by the hero stage (agy W3I r3). */}
-      {omittedFins && <p className="hint schematic-omission-note" style={{ position: 'absolute', top: 4, insetInline: 8, margin: 0,
-        textAlign: 'center', pointerEvents: 'none', background: 'var(--surface-1)' }}>{FIN_DRAWING_OMISSION_NOTE}</p>}
+      {(omittedFins || surfaceOmissions.summary) && <p className="hint schematic-omission-note" style={{ position: 'absolute', top: 4, insetInline: 8, margin: 0,
+        textAlign: 'center', pointerEvents: 'none', background: 'var(--surface-1)', overflowWrap: 'anywhere' }}>
+        {[omittedFins ? FIN_DRAWING_OMISSION_NOTE : null, surfaceOmissions.summary].filter(Boolean).join(' ')}
+      </p>}
       {(walls || measuring) && <div className="schematic-tool-notes" style={{ left: rollW, bottom: rollBar }}>
         {walls && <span>Schematic cutaway · wall bands show thickness</span>}
         {measuring && caliper && <>
@@ -958,7 +981,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
                 if (!attempt) return;
                 const { svg, reportFailure } = attempt;
                 try {
-                  const data = { ...exportData, spanM: layout.projectedSpanM, omittedFins };
+                  const data = { ...exportData, spanM: layout.projectedSpanM, omittedFins, surfaceOmissions: surfaceOmissions.details };
                   // safeName, not an inline copy of its regex: the copy had no
                   // fallback, so a design named in Cyrillic saved "_-2d.svg"
                   // (audit 2026-09-22).
@@ -978,7 +1001,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
                 const { svg, reportFailure } = attempt;
                 const receiveFallback = captureExportDownloadFallback();
                 try {
-                  const data = { ...exportData, spanM: layout.projectedSpanM, omittedFins };
+                  const data = { ...exportData, spanM: layout.projectedSpanM, omittedFins, surfaceOmissions: surfaceOmissions.details };
                   const drawing = schematicSvg(svg, scale, w, h, data);
                   await downloadImage(await svgToImage(drawing, widthPx, format),
                     `${rocketFileStem(data.name)}-2d.${IMAGE_FORMAT_EXT[format]}`, receiveFallback);

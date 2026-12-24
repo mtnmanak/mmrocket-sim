@@ -21,6 +21,7 @@ import { noseEnds } from './tailCone.js';
 import { axialLength, axialStart } from './position.js';
 import { displayTransitionEnds, resolveTransitionRadii } from './transitionRadii.js';
 import { hiddenPartIds } from './partVisibility.js';
+import { hasSurfaceSize } from './mountAngle.js';
 import {
   cantRootY, cantMesh, filletMesh, finGeometry, onRoot, planformReach, rootRuns, shapedFin,
   type FinPlacement,
@@ -150,13 +151,12 @@ export type MotorDims = Record<string, { length: number; diameter: number; label
 
 /** Shared with the OBJ exporter — this IS the app's 3D geometry. */
 export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: ReadonlySet<string>): {
-  pieces: Piece[]; totalLen: number; maxR: number; zeroLengthShrouds: ReadonlySet<ComponentNode>;
+  pieces: Piece[]; totalLen: number; maxR: number;
 } {
   if (motors) motors = lookupTable(motors);
   const hidden = hiddenPartIds(tree, hiddenIds);
   tree = resolveTransitionRadii(tree);
   const pieces: Piece[] = [];
-  const zeroLengthShrouds = new Set<ComponentNode>();
   let maxR = 0.005;
   let k = 0;
   // The chain being built's axis, as a distance from the CORE axis: 0 on the
@@ -427,6 +427,7 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
   ) => {
     for (const child of parent.children ?? []) {
       if (child.id && hidden.has(child.id)) continue;
+      if (!hasSurfaceSize(child)) continue;
       if (child.type === 'trapezoidfinset' || child.type === 'ellipticalfinset' || child.type === 'freeformfinset') {
         addFins(child, pStart, pLen, mount, xform);
       } else if (child.type === 'tubefinset') {
@@ -471,15 +472,11 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
         // on the +y surface at the right radius, so unlike the box it needs no
         // radial offset — only the rotation to its mounting angle.
         const len = axialLength(child);
-        if (!(len > 0)) {
-          zeroLengthShrouds.add(child);
-          continue;
-        }
         const wid = kernelNum(child, 'width');
         const hgt = kernelNum(child, 'height');
         const conformal = isConformal(child);
         const halfWidth = shroudHalfWidth(pRadius, wid, conformal);
-        if (!(halfWidth > 0 && hgt > 0)) continue;
+        if (!(halfWidth > 0)) continue;
         const start = axialStart(child, len, pStart, pLen);
         reach(Math.hypot(pRadius + hgt, halfWidth));
         const ends = shroudEnds(child);
@@ -496,7 +493,6 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
         const len = axialLength(child);
         const wid = kernelNum(child, 'width');
         const hgt = kernelNum(child, 'height');
-        if (!(len > 0 && wid > 0 && hgt > 0)) continue;
         const start = axialStart(child, len, pStart, pLen);
         reach(Math.hypot(pRadius + hgt, wid / 2));
         const geo = new THREE.BoxGeometry(len, hgt, wid);
@@ -507,7 +503,6 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
       } else if (child.type === 'launchlug') {
         const len = axialLength(child);
         const r = kernelNum(child, 'outerRadius');
-        if (!(len > 0 && r > 0)) continue;
         reach(pRadius + 2 * r);
         const start = axialStart(child, len, pStart, pLen);
         const geo = new THREE.CylinderGeometry(r, r, len, 16);
@@ -547,7 +542,6 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
         // the property panel so the three cannot drift again.
         const bd = num(child, 'outerDiameter', 0.0097);
         const bh = num(child, 'totalHeight', 0.0097);
-        if (!(bd > 0 && bh > 0)) continue;
         const station = axialStart(child, axialLength(child), pStart, pLen);
         const bGeo = new THREE.CylinderGeometry(bd / 2, bd / 2, bh, 16);
         const ba = num(child, 'angleOffset', 0);
@@ -709,5 +703,5 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
   const chain = tree.components.flatMap((n) => (n.type === 'stage' ? n.children ?? [] : [n]));
   const totalLen = addChain(chain);
 
-  return { pieces, totalLen: Math.max(totalLen, 0.05), maxR, zeroLengthShrouds };
+  return { pieces, totalLen: Math.max(totalLen, 0.05), maxR };
 }
