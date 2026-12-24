@@ -166,8 +166,12 @@ export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMas
   // conclusion; everything the panel expands to is the working behind them.
   // On a multi-stage design it is the SUSTAINER's pair — the object the rest
   // of the app means by "the rocket" — with a count of the others.
-  const sizeSummary = (advice: BandAdvice): string => advice.diameter === null
-    ? `${advice.role} —` : `${advice.role} ~${roughLength(advice.diameter)} ${lenSym}`;
+  const sizeSummary = (advice: BandAdvice): string => {
+    if (advice.companionRate !== undefined) {
+      return `${advice.role} · other canopies alone at ${noticeQuantity('velocity', advice.companionRate, velSym, { digits: 1 })}`;
+    }
+    return advice.diameter === null ? `${advice.role} —` : `${advice.role} ~${roughLength(advice.diameter)} ${lenSym}`;
+  };
   const summary = (sustainer.state === 'ok'
     ? sizeSummary(sustainer.main) + ` · ${sizeSummary(sustainer.drogue)}` + (sustainer.provisionalOrder ? ' · opening order uncertain' : '')
     : sustainer.state === 'no-motor' ? 'needs a motor' : 'no recommendation')
@@ -268,11 +272,15 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
       {sizing.coDeployedMainCount && <p className="recovery-sizing-hint">
         {sizing.coDeployedMainCount} landing parachutes {sizing.recordedOrder ? 'opened in the last group of the matching flight' : 'deploy together'}.
         The main size and catalogue rates include the combined drag of all landing canopies.
-        A zero size means the other canopies' drag already meets the target. No co-deployed landing canopy is treated as a drogue.
+        No co-deployed landing canopy is treated as a drogue.
       </p>}
       {sizing.earlierMainCanopies && <p className="recovery-sizing-hint">
         The main estimate includes the drag of parachutes {sizing.recordedOrder
           ? 'that opened earlier in the matching flight' : 'expected to open earlier and stay out'} ({sizing.earlierMainCanopies.join(', ')}).
+      </p>}
+      {sizing.drogueCompanions && <p className="recovery-sizing-hint">
+        The drogue size and catalogue rates include the drag of parachutes {sizing.recordedOrder
+          ? 'that opened with it in the matching flight' : 'set to open with it'} ({sizing.drogueCompanions.join(', ')}).
       </p>}
       {sizing.uncertainMainCanopies && <p className="recovery-sizing-hint">
         Deployment order can vary for {sizing.uncertainMainCanopies.join(', ')}. The main estimate leaves their drag out.
@@ -291,7 +299,7 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
           key={advice.role}
           advice={advice}
           provisionalOrder={sizing.provisionalOrder}
-          otherCanopies={advice.role === 'main' ? mainCompanions : undefined}
+          otherCanopies={advice.role === 'main' ? mainCompanions : sizing.drogueCompanions?.join(', ')}
           catalogueReady={catalogueReady}
           catalogueFailed={catalogueFailed}
           boreM={advice.boreM}
@@ -442,7 +450,9 @@ function BandSection({
           of the answer that survives leaving this catalogue behind, and the Cd
           travels with it because a diameter alone is not an answer. */}
       {advice.diameter === null ? (
-        <p className="recovery-sizing-hint">No size recommendation: {advice.reason}.</p>
+        <p className="recovery-sizing-hint">{advice.companionRate !== undefined
+          ? <>The other canopies alone keep descent at {noticeQuantity('velocity', advice.companionRate, velSym, { digits: 1 })}, meeting the target.</>
+          : <>No size recommendation: {advice.reason}.</>}</p>
       ) : (
         <>
           <p className="recovery-size-line">
@@ -491,7 +501,7 @@ function BandSection({
 
       <p className="recovery-band-foot">
         {advice.checkedFits > 0 && <>Fit assumes a cylindrical bundle; hollow couplers and open shoulders narrow the opening, while solid internals reserve their full axial span. Allow extra room for wadding and deployment.{' '}</>}
-        {boreM !== null && <>Bay opening: {noticeQuantity('length', boreM, lenSym)} bore.{' '}</>}
+        {boreM !== null && <>Bay opening: {noticeQuantity('length', boreM, lenSym)} {advice.estimatedBore ? 'estimated bore' : 'bore'}.{' '}</>}
         {advice.excludedForFit > 0 && (
           <>
             {advice.excludedForFit} of {advice.inBand} canopies that hit this band exceed the bay’s

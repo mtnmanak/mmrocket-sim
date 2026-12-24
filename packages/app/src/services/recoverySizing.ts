@@ -20,10 +20,11 @@ import { padAir, R_AIR, type AtmosphereModel } from './atmosphere.js';
 import type { Preset } from './presets.js';
 import type { RecoveryMass } from './recoveryMass.js';
 import { sustainerScope } from './recoveryMass.js';
-import type { DeploymentReport } from './simReport.js';
-import { sameDeployment } from './deployOverrideNote.js';
+import { recoveryDeploymentGroups, type DeploymentReport } from './simReport.js';
+import { effectiveDeploymentDelay, sameDeployment } from './deployOverrideNote.js';
 import { recoveryAssembly } from './flightAdvisories.js';
 import { noteField } from './noteField.js';
+import { hasAssumedMotorBore } from './assumedBore.js';
 
 /**
  * RECOVERY SIZING — the answer, not the arithmetic.
@@ -303,6 +304,7 @@ export function classifyRecoveryDevices(
   main: ComponentNode | null;
   drogue: ComponentNode | null;
   coDeployedMains?: ComponentNode[];
+  coDeployedDrogues?: ComponentNode[];
   earlierCanopies?: ComponentNode[];
   uncertainCanopies?: ComponentNode[];
   unconfirmedAltitudeCanopies?: ComponentNode[];
@@ -344,8 +346,16 @@ export function classifyRecoveryDevices(
     if (main) {
       const coDeployedMains = landing.filter(n => n !== main);
       const earlierCanopies = chutes.filter(n => earlierIds.has(n.id) && !landingIds.has(n.id));
-      return { main, drogue: biggest(earlierCanopies), recordedOrder: true,
+      const drogue = biggest(earlierCanopies);
+      const recorded = deployments.flatMap(d => d.time !== undefined && Number.isFinite(d.time) ? [{ ...d, time: d.time }] : [])
+        .sort((a, b) => a.time - b.time);
+      const { groupOf } = recoveryDeploymentGroups(recorded);
+      const drogueGroup = groupOf[recorded.findIndex(d => d.sourceId === drogue?.id && !d.isLanding)];
+      const companionIds = new Set(recorded.filter((d, i) => !d.isLanding && groupOf[i] === drogueGroup).map(d => d.sourceId));
+      const coDeployedDrogues = earlierCanopies.filter(n => n !== drogue && companionIds.has(n.id));
+      return { main, drogue, recordedOrder: true,
         ...(coDeployedMains.length ? { coDeployedMains } : {}),
+        ...(coDeployedDrogues.length ? { coDeployedDrogues } : {}),
         ...(earlierCanopies.length ? { earlierCanopies } : {}) };
     }
     if (landingIds.size > 0) return { main: null, drogue: null, recordedOrder: true };
@@ -360,15 +370,16 @@ export function classifyRecoveryDevices(
   const lowest = atAltitude.reduce((alt, n) => Math.min(alt, setting(n).deployAltitude), Infinity);
   const main = biggest(atAltitude.length ? atAltitude.filter(n => setting(n).deployAltitude === lowest) : chutes);
   const stageOf = kernelStageIdByNode(tree);
-  const globalTrigger = ['apogee', 'altitude', 'launch'].includes(flownDeployEvent(main!['deployEvent']));
   // Ejection follows the nearest assembly, including pod sets; other
   // stage-relative triggers follow the kernel stage.
-  const ejection = flownDeployEvent(main!['deployEvent']) === 'ejection';
-  const coDeploys = (n: ComponentNode): boolean => sameDeployment(setting(n), setting(main!))
-    && (globalTrigger || (ejection
-      ? recoveryAssembly(tree, n.id ?? '')[0] === recoveryAssembly(tree, main!.id ?? '')[0]
-      : stageOf.get(n.id ?? '') === stageOf.get(main!.id ?? '')));
-  const coDeployedMains = chutes.filter(n => n !== main && coDeploys(n));
+  const coDeploys = (n: ComponentNode, reference: ComponentNode): boolean => {
+    const event = flownDeployEvent(reference['deployEvent']);
+    return n !== reference && sameDeployment(setting(n), setting(reference))
+      && (['apogee', 'altitude', 'launch'].includes(event) || (event === 'ejection'
+        ? recoveryAssembly(tree, n.id ?? '')[0] === recoveryAssembly(tree, reference.id ?? '')[0]
+        : stageOf.get(n.id ?? '') === stageOf.get(reference.id ?? '')));
+  };
+  const coDeployedMains = chutes.filter(n => coDeploys(n, main!));
   const separate = chutes.filter(n => n !== main && !coDeployedMains.includes(n));
   const mainSetting = setting(main!);
   const mainEvent = flownDeployEvent(mainSetting.deployEvent);
@@ -380,9 +391,9 @@ export function classifyRecoveryDevices(
     const own = setting(n);
     const event = flownDeployEvent(own.deployEvent);
     // The kernel queues deployment at least 1 ms after the trigger.
-    const noLongerDelay = Math.max(0.001, own.deployDelay) <= Math.max(0.001, mainSetting.deployDelay);
+    const noLongerDelay = effectiveDeploymentDelay(own.deployDelay) <= effectiveDeploymentDelay(mainSetting.deployDelay);
     const earlierAltitude = event === 'altitude' && own.deployAltitude >= mainSetting.deployAltitude;
-    if (event === 'launch' && own.deployDelay === 0 && mainEvent !== 'launch') {
+    if (event === 'launch' && effectiveDeploymentDelay(own.deployDelay) === effectiveDeploymentDelay(0) && mainEvent !== 'launch') {
       earlierCanopies.push(n);
     } else if (mainEvent === 'altitude' && noLongerDelay && (event === 'apogee' || earlierAltitude)) {
       if (earlierAltitude && own.deployAltitude > mainSetting.deployAltitude
@@ -391,8 +402,11 @@ export function classifyRecoveryDevices(
     } else uncertainCanopies.push(n);
   }
   const provisionalOrder = uncertainCanopies.some(n =>
-    Math.max(0.001, setting(n).deployDelay) > Math.max(0.001, mainSetting.deployDelay));
-  return { main, drogue: biggest(separate), ...(coDeployedMains.length ? { coDeployedMains } : {}),
+    effectiveDeploymentDelay(setting(n).deployDelay) > effectiveDeploymentDelay(mainSetting.deployDelay));
+  const drogue = biggest(separate);
+  const coDeployedDrogues = drogue ? separate.filter(n => coDeploys(n, drogue)) : [];
+  return { main, drogue, ...(coDeployedMains.length ? { coDeployedMains } : {}),
+    ...(coDeployedDrogues.length ? { coDeployedDrogues } : {}),
     ...(provisionalOrder ? { provisionalOrder: true } : {}),
     ...(earlierCanopies.length ? { earlierCanopies } : {}), ...(uncertainCanopies.length ? { uncertainCanopies } : {}),
     ...(unconfirmedAltitudeCanopies.length ? { unconfirmedAltitudeCanopies } : {}) };
@@ -511,7 +525,16 @@ function recoveryBays(tree: RocketTree, device: ComponentNode | null, scope: rea
   return bays.sort((a, b) => mountBore(b) - mountBore(a));
 }
 
-export interface RecoveryFit { fits: boolean; known: boolean; reason: string; checked?: true; packingNote?: string }
+export interface RecoveryFit {
+  fits: boolean;
+  known: boolean;
+  reason: string;
+  checked?: true;
+  packingNote?: string;
+  beyondEstimatedBore?: true;
+  /** The bay's bore comes from an assumed wall. */
+  estimatedBore?: true;
+}
 
 /** Couplers inherit their parent's bore; mountBore's placeholder is not fit evidence. */
 function packingBore(tree: RocketTree, node: ComponentNode): number | null {
@@ -521,6 +544,13 @@ function packingBore(tree: RocketTree, node: ComponentNode): number | null {
   if (!parent || parent === 'stage' || !['bodytube', 'innertube', 'tubecoupler'].includes(parent.type)) return null;
   const bore = packingBore(tree, parent);
   return bore === null ? null : Math.max(0, bore - 2 * nnum(node, 'thickness', 0.0005));
+}
+
+function assumedPackingWall(tree: RocketTree, node: ComponentNode): ComponentNode | undefined {
+  if (hasAssumedMotorBore(node)) return node;
+  if (node.type !== 'tubecoupler' || numOrNull(node, 'outerRadius') !== null) return undefined;
+  const parent = node.id ? findParent(tree, node.id) : null;
+  return parent && parent !== 'stage' ? assumedPackingWall(tree, parent) : undefined;
 }
 
 /** Find a packing span; mass-placement anchors are not packing plans. */
@@ -535,8 +565,9 @@ export function recoveryFit(
   for (const bay of bays) {
     const fit = recoveryFitInBay(tree, device, preset, scope, bay);
     if (fit.known && fit.fits) return fit;
-    if (!fit.known) unverified ??= fit;
-    else exclusion ??= fit;
+    if (!fit.known) {
+      if (!unverified || (unverified.beyondEstimatedBore && !fit.beyondEstimatedBore)) unverified = fit;
+    } else exclusion ??= fit;
   }
   return (unverified ?? exclusion)!;
 }
@@ -546,10 +577,12 @@ function recoveryFitInBay(
   scope: readonly ComponentNode[], bay: ComponentNode,
 ): RecoveryFit {
   let checked = false;
+  let beyondEstimatedBore = false;
   const sharedItems = new Set<string>();
   const note = (): { packingNote?: string } => sharedItems.size
     ? { packingNote: `Allow room for ${[...sharedItems].join(', ')} sharing this bay.` } : {};
-  const unknown = (reason: string): RecoveryFit => ({ fits: true, known: false, reason, ...note(), ...(checked ? { checked: true } : {}) });
+  const unknown = (reason: string): RecoveryFit => ({ fits: true, known: false, reason, ...note(),
+    ...(checked ? { checked: true } : {}), ...(beyondEstimatedBore ? { beyondEstimatedBore: true } : {}), ...(assumedWall ? { estimatedBore: true } : {}) });
   const no = (reason: string): RecoveryFit => ({ fits: false, known: true, reason, ...note(), ...(checked ? { checked: true } : {}) });
   if (bay['filled'] === true) return no('The recovery bay is solid.');
   const cavity = bay.type === 'nosecone' || bay.type === 'transition';
@@ -559,13 +592,20 @@ function recoveryFitInBay(
       && node[`${prefix}Capped`] !== true && !(nnum(node, `${prefix}Thickness`, 0) > 0);
   let uncertain = false;
   const bore = cavity ? recoveryBayBore(tree, device, scope) : packingBore(tree, bay);
-  if (!cavity && bore !== null && bore <= 0) return no('The recovery bay has no usable bore.');
+  const assumedWall = assumedPackingWall(tree, bay);
+  if (!assumedWall && !cavity && bore !== null && bore <= 0) return no('The recovery bay has no usable bore.');
   const diameter = numOrNull(preset, 'packedDiameter');
   const length = numOrNull(preset, 'packedLength');
-  if (!transition && diameter !== null && diameter > 0 && bore !== null) {
+  const outsideRadius = assumedWall ? numOrNull(assumedWall, 'outerRadius') : null;
+  if (outsideRadius !== null && diameter !== null && diameter > 2 * outsideRadius + 1e-9) {
+    checked = true;
+    return no('The packed diameter exceeds the tube’s outside diameter.');
+  }
+  if (!assumedWall && !transition && diameter !== null && diameter > 0 && bore !== null) {
     checked = true;
     if (diameter > bore + 1e-9) return no('The packed diameter exceeds the bay opening.');
   }
+  beyondEstimatedBore = !!assumedWall && diameter !== null && bore !== null && diameter > bore + 1e-9;
   if (length === null || !(length > 0)) return unknown('Packed length is unpublished.');
   checked = true;
   const bayLength = axialLength(bay);
@@ -646,8 +686,8 @@ function recoveryFitInBay(
     }
   }
   if (length > bayMax - bayMin + 1e-9) return no('The packed length exceeds the bay length.');
-  const obstacles: [number, number, boolean][] = [];
-  const openings: [number, number, number | null, boolean, boolean][] = [];
+  const obstacles: [start: number, end: number, adjacent: boolean, hole: number][] = [];
+  const openings: [start: number, end: number, bore: number | null, unknownWall: boolean, otherStage: boolean, own: boolean][] = [];
   const ancestors = new Set<ComponentNode>([bay]);
   let parent = bay.id ? findParent(tree, bay.id) : null;
   while (parent && parent !== 'stage') {
@@ -655,12 +695,15 @@ function recoveryFitInBay(
     parent = parent.id ? findParent(tree, parent.id) : null;
   }
   const intersects = (a: number, b: number): boolean => a < bayMax - 1e-9 && b > bayMin + 1e-9;
-  const addObstacle = (a: number, b: number, child: ComponentNode): void => {
+  const ownsPackingPart = (child: ComponentNode): boolean => {
     let owner = child.id ? stations.get(child.id)?.parent ?? null : null;
     while (owner && owner !== bay && owner !== forwardCavity?.part) {
       owner = owner.id ? stations.get(owner.id)?.parent ?? null : null;
     }
-    obstacles.push([a, b, !owner]);
+    return !!owner;
+  };
+  const addObstacle = (a: number, b: number, child: ComponentNode): void => {
+    obstacles.push([a, b, !ownsPackingPart(child), child.type === 'centeringring' ? 2 * Math.max(0, nnum(child, 'innerRadius', 0)) : 0]);
   };
   for (const station of stations.values()) {
     const child = station.node;
@@ -671,7 +714,9 @@ function recoveryFitInBay(
     if (intersects(a, b)) {
       if (OBSTRUCTION_TYPES.has(child.type)) {
         if (child.type === 'tubecoupler' && child['filled'] !== true) {
-          openings.push([a, b, packingBore(tree, child), false, stageIndexOf(tree, child.id ?? '') !== bayStage]);
+          const assumed = !!assumedPackingWall(tree, child);
+          openings.push([a, b, assumed ? null : packingBore(tree, child), assumed,
+            stageIndexOf(tree, child.id ?? '') !== bayStage, ownsPackingPart(child)]);
         } else {
           addObstacle(a, b, child);
         }
@@ -701,7 +746,7 @@ function recoveryFitInBay(
         const outer = base === null ? r : Math.min(r, base);
         openings.push([start, end,
           Math.max(0, 2 * (outer - nnum(child, `${prefix}Thickness`, 0))), wallUnknown(child, prefix),
-          stageIndexOf(tree, child.id ?? '') !== bayStage]);
+          stageIndexOf(tree, child.id ?? '') !== bayStage, false]);
       };
       shoulder(a - fore, a, 'fore');
       shoulder(b, b + aft, 'aft');
@@ -808,8 +853,26 @@ function recoveryFitInBay(
   if (!freeStarts.length) {
     return possibleStarts.some(start => routeFits(start, true)) ? adjacentBay() : no(noRoute);
   }
+  // Dec21:S7b-b4: check entry to each span. A removable neighbour comes off, which
+  // leaves the tube's own end open at its full bore: only a span that starts inside
+  // the shoulder has to pass the shoulder's opening. A ring closes the way when its
+  // hole is narrower than the bundle.
+  const tubeAccess = (start: number, requireKnown: boolean): boolean => {
+    const clearsOwnParts = (from: number, to: number): boolean =>
+      !obstacles.some(([a, b, adjacent, hole]) => !adjacent && crosses(from, to, a, b) && diameter > hole + 1e-9)
+      && !openings.some(([a, b, opening, unknownWall, , own]) => own && crosses(from, to, a, b)
+        && (opening === null ? requireKnown : diameter > opening + 1e-9 || (requireKnown && unknownWall)));
+    const clearsShoulder = start >= -1e-9 || !forwardCavity || (forwardCavity.opening === null
+      ? !requireKnown
+      : diameter <= forwardCavity.opening + 1e-9 && (!requireKnown || !forwardCavity.unknownWall));
+    return (clearsShoulder && clearsOwnParts(Math.min(0, start), forwardRouteEnd(start))) || clearsOwnParts(start, bayLength);
+  };
+  if (!cavity && !freeStarts.some(start => tubeAccess(start, false))) {
+    return unknown('Rigid parts close both ends of the bay. Check which part comes out for packing and deployment.');
+  }
+  if (assumedWall) return unknown('The bore is estimated. Measure the bay opening and check the packed diameter.');
   if (!transition && bore === null) return unknown('The bay opening or shoulder wall is unknown. A blank or zero shoulder wall does not verify a physical opening; measure it before choosing a canopy.');
-  if (!freeStarts.some(routeKnown)) uncertain = true;
+  if (!freeStarts.some(start => routeKnown(start) && (cavity || tubeAccess(start, true)))) uncertain = true;
   if (uncertain) return unknown('An internal opening, shoulder wall or position is unknown. A blank or zero shoulder wall does not verify a physical opening; measure it before choosing a canopy.');
   // Clearing the minimum bore throughout this uninterrupted span also bounds
   // pi * packedDiameter^2 * packedLength / 4 by the usable cavity volume.
@@ -866,9 +929,12 @@ export interface BandAdvice {
   deviceName?: string;
   /** Bore of this device’s own bay (m), or null when unverified. */
   boreM: number | null;
+  estimatedBore?: true;
   band: Band;
-  /** Diameter (m) that hits `band.target` at `cd`, or null when its Cd is unusable. */
+  /** Positive replacement diameter (m) at `cd` for `band.target`, when available. */
   diameter: number | null;
+  /** Descent rate (m/s) with the other canopies alone, when they already meet the target. */
+  companionRate?: number;
   /** Why this band's size line is unavailable; catalogue candidates remain usable. */
   reason?: string;
   /**
@@ -931,6 +997,7 @@ export type RecoverySizing =
     main: BandAdvice;
     drogue: BandAdvice;
     coDeployedMainCount?: number;
+    drogueCompanions?: string[];
     earlierMainCanopies?: string[];
     uncertainMainCanopies?: string[];
     unconfirmedAltitudeMainCanopies?: { names: string[]; knownApogee: boolean };
@@ -959,7 +1026,7 @@ export interface RecoverySizingInput {
   /** Apogee of a matching flight for this recovery group, in metres above launch. */
   apogeeM?: number;
   /** Opening groups from the same matching flight. */
-  deployments?: readonly Pick<DeploymentReport, 'sourceId' | 'isLanding'>[];
+  deployments?: readonly (Pick<DeploymentReport, 'sourceId' | 'isLanding'> & Partial<Pick<DeploymentReport, 'time'>>)[];
   /**
    * The stage nodes whose devices and bay this answer is about. Defaults to
    * the stages that come down with the sustainer (`sustainerScope`), which is
@@ -1204,7 +1271,9 @@ function bandAdvice(
   // to swap; the candidate list below is where the substitution belongs.
   // Subtract the drag of co-deployed canopies that stay in place, then share
   // the remaining required drag across this slot's instances (PER CANOPY).
-  const diameter = usableCd ? Math.sqrt(Math.max(0,
+  const remainingCdA = 2 * massKg * G0 / (rho * band.target ** 2) - otherCdA;
+  const companionRate = remainingCdA <= 0 ? descentRate(massKg, otherCdA, rho) : undefined;
+  const diameter = usableCd && companionRate === undefined ? Math.sqrt(Math.max(0,
     diameterForRate(massKg, cd, rho, band.target) ** 2 - 4 * otherCdA / (Math.PI * cd)) / instances) : null;
 
   // --- the candidates ------------------------------------------------------
@@ -1240,6 +1309,10 @@ function bandAdvice(
     prev.count += 1;
     const better = (a: Scored, b: Scored): boolean => {
       if (a.known !== b.known) return a.known;
+      // Under an estimated bore: a published size that fits it, then an unpublished size, then one beyond it.
+      const estimate = (s: Scored): number => !s.estimatedBore ? 0 : s.beyondEstimatedBore ? 2
+        : numOrNull(s.p, 'packedDiameter') !== null && numOrNull(s.p, 'packedLength') !== null ? 0 : 1;
+      if (estimate(a) !== estimate(b)) return estimate(a) < estimate(b);
       return (presetMass(a.p) ?? Infinity) < (presetMass(b.p) ?? Infinity);
     };
     if (better(s, prev.best)) prev.best = s;
@@ -1251,6 +1324,7 @@ function bandAdvice(
   // band reaches 75 ft/s and the app's launch report cautions above 70, and
   // the resolution he can act on is to see both facts on the same line.
   const ranked = [...families.values()].sort((a, b) => {
+    if (!!a.best.beyondEstimatedBore !== !!b.best.beyondEstimatedBore) return a.best.beyondEstimatedBore ? 1 : -1;
     const fa = band.warnAbove !== null && a.best.rate > band.warnAbove ? 1 : 0;
     const fb = band.warnAbove !== null && b.best.rate > band.warnAbove ? 1 : 0;
     if (fa !== fb) return fa - fb;
@@ -1270,11 +1344,13 @@ function bandAdvice(
     if (list) list.push(r); else byMfr.set(k, [r]);
   }
   const picked: typeof ranked = [];
-  for (let round = 0; round < PER_MANUFACTURER_LIMIT && picked.length < LIST_LIMIT; round++) {
-    for (const list of byMfr.values()) {
-      if (picked.length >= LIST_LIMIT) break;
-      const r = list[round];
-      if (r) picked.push(r);
+  for (const beyondEstimate of [false, true]) {
+    for (let round = 0; round < PER_MANUFACTURER_LIMIT && picked.length < LIST_LIMIT; round++) {
+      for (const list of byMfr.values()) {
+        if (picked.length >= LIST_LIMIT) break;
+        const r = list[round];
+        if (r && !!r.best.beyondEstimatedBore === beyondEstimate) picked.push(r);
+      }
     }
   }
   picked.sort((a, b) => ranked.indexOf(a) - ranked.indexOf(b));
@@ -1304,6 +1380,7 @@ function bandAdvice(
   const otherRole = role === 'main' ? 'drogue' : 'main';
   return {
     role, boreM, band, diameter, cd, cdNominal, ventFactor: vent, cdSource, massKg, instances,
+    ...(companionRate === undefined ? {} : { companionRate }),
     ...(device ? { deviceName: noteField(nameOr(device, 'Parachute')) } : {}),
     ...(usableCd ? {} : { reason: cdSource === 'the design’s other chute'
       ? `there is no ${role} parachute in this design, and the Cd it borrows from the ${otherRole} canopy is not greater than zero after its spill hole; check the ${otherRole} canopy's Cd and spill hole`
@@ -1335,7 +1412,7 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
   // come down together, not over the whole stack. The default is the
   // sustainer's group; the per-stage panel passes each booster group in turn.
   const scope = input.scope ?? sustainerScope(tree);
-  const { main, drogue, coDeployedMains, earlierCanopies, uncertainCanopies, unconfirmedAltitudeCanopies,
+  const { main, drogue, coDeployedMains, coDeployedDrogues, earlierCanopies, uncertainCanopies, unconfirmedAltitudeCanopies,
     recordedOrder, provisionalOrder, streamerOnly } = classifyRecoveryDevices(tree, scope, input.apogeeM, input.deployments);
   if (streamerOnly) {
     return { state: 'unavailable', reason: 'this recovery group has no parachute set to deploy' };
@@ -1348,7 +1425,7 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
   const drogueBoreM = recoveryBayBore(tree, drogue, scope);
 
   const canopies = presets.filter((p) => p.kind === 'Parachute');
-  const otherCdA = [...(coDeployedMains ?? []), ...(earlierCanopies ?? [])].reduce((total, device) => {
+  const companionCdA = (devices: ComponentNode[]) => devices.reduce((total, device) => {
     const diameter = Math.max(0, nnum(device, 'diameter', CANOPY_DIAMETER_FALLBACK));
     const cd = Math.max(0, nnum(device, 'cd', DEFAULT_CANOPY_CD)) * ventFactor(device);
     return total + deviceInstances(tree, device) * cd * Math.PI * diameter ** 2 / 4;
@@ -1373,14 +1450,20 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
     massKg: recovery.mass, rho, boreM, device: main, otherDevice: drogue,
     fitFor: (p) => recoveryFit(tree, main, p, scope),
     currentMass: main ? deviceMass(main) : 0,
-    massPinned: slotMassPinned(tree, main, scope), instances: deviceInstances(tree, main), canopies, otherCdA,
+    massPinned: slotMassPinned(tree, main, scope), instances: deviceInstances(tree, main), canopies,
+    otherCdA: companionCdA([...(coDeployedMains ?? []), ...(earlierCanopies ?? [])]),
   });
   const drogueAdvice = bandAdvice('drogue', drogueBand, {
     massKg: recovery.mass, rho, boreM: drogueBoreM, device: drogue, otherDevice: main,
     fitFor: (p) => recoveryFit(tree, drogue, p, scope),
     currentMass: drogue ? deviceMass(drogue) : 0,
     massPinned: slotMassPinned(tree, drogue, scope), instances: deviceInstances(tree, drogue), canopies,
+    otherCdA: companionCdA(coDeployedDrogues ?? []),
   });
+  for (const [advice, device] of [[mainAdvice, main], [drogueAdvice, drogue]] as const) {
+    const bay = recoveryBays(tree, device, scope)[0];
+    if (bay && assumedPackingWall(tree, bay)) advice.estimatedBore = true;
+  }
 
   return {
     state: 'ok',
@@ -1398,6 +1481,7 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
     ...(coDeployedMains ? { coDeployedMainCount: [main!, ...coDeployedMains]
       .reduce((total, device) => total + deviceInstances(tree, device), 0) } : {}),
     ...(earlierCanopies ? { earlierMainCanopies: earlierCanopies.map(n => noteField(nameOr(n, 'Parachute'))) } : {}),
+    ...(coDeployedDrogues ? { drogueCompanions: coDeployedDrogues.map(n => noteField(nameOr(n, 'Parachute'))) } : {}),
     ...(uncertainCanopies ? { uncertainMainCanopies: uncertainCanopies.map(n => noteField(nameOr(n, 'Parachute'))) } : {}),
     ...(unconfirmedAltitudeCanopies ? { unconfirmedAltitudeMainCanopies: {
       names: unconfirmedAltitudeCanopies.map(n => noteField(nameOr(n, 'Parachute'))),

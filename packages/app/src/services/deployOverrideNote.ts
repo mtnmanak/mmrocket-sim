@@ -47,9 +47,12 @@ export interface DeployOverride {
 export function sameDeployment(a: DeploySetting, b: DeploySetting): boolean {
   const event = flownDeployEvent(a.deployEvent);
   if (event !== flownDeployEvent(b.deployEvent)) return false;
-  if (Math.abs(a.deployDelay - b.deployDelay) > 1e-9) return false;
+  if (Math.abs(effectiveDeploymentDelay(a.deployDelay) - effectiveDeploymentDelay(b.deployDelay)) > 1e-9) return false;
   return event !== 'altitude' || Math.abs(a.deployAltitude - b.deployAltitude) <= 1e-6;
 }
+
+/** The kernel queues deployment at least 1 ms after its trigger. */
+export const effectiveDeploymentDelay = (delay: number): number => Math.max(0.001, delay);
 
 const LABEL = new Map(DEPLOY_EVENTS);
 

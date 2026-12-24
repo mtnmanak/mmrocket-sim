@@ -46,7 +46,8 @@ export interface StageMotors {
   stageId: string;
   stageName: string;
   /** In mount order. A cluster, or a mount inside a pod set, is ONE entry with `count` above 1. */
-  motors: { mountId: string; motorId: string; count: number; label: string; identity?: string; statedNozzleExitM?: number }[];
+  motors: { mountId: string; motorId: string; count: number; label: string; identity?: string;
+    statedNozzleExitM?: number; caseDiameterM?: number }[];
   /** Installed but known not to ignite; only a typed exit total includes their shares. */
   unlitMotors?: StageMotors['motors'];
 }
@@ -115,6 +116,7 @@ export function stageMotors(
       // Multiplicities strictly below the owning stage only.
       count: nozzleMotorCount(tree, mountId),
       label: mm.label,
+      caseDiameterM: mm.spec.diameter,
       ...(mm.meta.statedNozzleExitM === undefined ? {} : { statedNozzleExitM: mm.meta.statedNozzleExitM }),
     });
     groups.set(stageId, list);

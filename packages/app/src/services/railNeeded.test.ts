@@ -16,6 +16,28 @@ const flight = (): FlightResult => ({
 const extract = (f = flight()) => railProfileFromFlight(f, launch);
 
 describe('rail travel from the existing flight', () => {
+  it('Dec21:S7b-4 preserves observed crossings when the run stops on the guide', () => {
+    const f = flight();
+    f.events = [{ type: 'SIMULATION_END', time: 0.04 }];
+    f.effectiveLaunchRodLength = 2;
+    const profile = railProfileFromFlight(f, { ...launch, launchRodLengthM: 2 });
+    expect(railNeeded(profile, 15)?.status).toBe('reached');
+    expect(railNeeded(profile, 45)?.status).toBe('undetermined');
+    expect(railNeededLine(profile, 45, 'm', 'm/s')).toContain('run stopped early');
+    expect(railNeededCell(profile, 45, 'm')).toBe('Cannot be determined: run stopped early on the guide');
+  });
+  it('Dec21:S7b-4 reports observed burnout even when the run stops on the guide', () => {
+    const f = flight();
+    f.events = [{ type: 'BURNOUT', time: 0.03 }, { type: 'SIMULATION_END', time: 0.04 }];
+    f.series.thrust[4] = 0;
+    f.effectiveLaunchRodLength = 2;
+    const profile = railProfileFromFlight(f, { ...launch, launchRodLengthM: 2 });
+    expect(profile).toMatchObject({ stoppedEarly: true, thrustEnded: true });
+    expect(railNeeded(profile, 15)?.status).toBe('reached');
+    expect(railNeededLine(profile, 45, 'm', 'm/s')).toContain('thrust ended');
+    expect(railNeededCell(profile, 45, 'm')).toBe('Cannot reach: thrust ended');
+    expect(railNeededCell(profile, 45, 'm', 'travel')).toBe('Cannot reach: thrust ended');
+  });
   it('inverts the first upward crossing exactly, including an endpoint', () => {
     const crossing = railNeeded(extract(), 15);
     expect(crossing?.status).toBe('reached');
@@ -308,6 +330,9 @@ describe('rail travel from the existing flight', () => {
   });
 
   it.each<[string, Partial<RailProfile>]>([
+    ['Dec21:S7b-9 string thrust-ended flag', { thrustEnded: 'false' as never }],
+    ['Dec21:S7b-b11 string allowance at zero offset',
+      { allowance: 'false' as never, guideKind: 'buttons', offsetM: 0 }],
     ['negative rail length', { railM: -4 }],
     ['negative offset', { offsetM: -0.5 }],
     ['offset beyond the rail', { offsetM: 4.5 }],

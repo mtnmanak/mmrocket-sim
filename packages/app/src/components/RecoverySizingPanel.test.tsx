@@ -132,6 +132,23 @@ describe('RecoverySizingPanel', () => {
     expect(drogue.querySelector('.recovery-size-note')!.textContent).not.toContain('Second main');
   });
 
+  it('Dec21:S7b-b3 gives the companion-only drogue rate in the header and the details', async () => {
+    await mount({
+      tree: tree([
+        { name: 'Main', diameter: 0.9, deployEvent: 'altitude', deployAltitude: 200 },
+        { name: 'Drogue A', diameter: 0.65, cd: 1.5, deployEvent: 'apogee' },
+        { name: 'Drogue B', diameter: 0.65, cd: 1.5, deployEvent: 'apogee' },
+      ]),
+      recovery: { state: 'ok', mass: 8, multiStage: false },
+    });
+    const drogue = host.querySelectorAll('.recovery-band')[1]!;
+    expect(drogue.textContent).toMatch(/other canopies alone.*52\.6\d* ft\/s/i);
+    expect(drogue.querySelector('.recovery-size-line')).toBeNull();
+    const toggle = host.querySelector<HTMLButtonElement>('.recovery-sizing button[aria-expanded]')!;
+    act(() => toggle.click());
+    expect(host.querySelector('.recovery-sizing-summary')?.textContent).toMatch(/drogue.*52\.6\d* ft\/s/i);
+  });
+
   it('J4 r3 counts physical co-deployed canopies and describes the selected main group', async () => {
     const t = tree([{ name: 'Core main', diameter: 0.5, deployEvent: 'apogee' }]);
     t.components[0]!.children![0]!.children!.push({ type: 'podset', id: 'pods', instanceCount: 2, children: [

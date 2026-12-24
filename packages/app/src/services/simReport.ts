@@ -2341,6 +2341,17 @@ const verticalRateAt = (
  */
 const SETTLE_MARGIN_S = 0.2;
 
+export function recoveryDeploymentGroups(events: readonly { time: number }[]) {
+  const groupOf: number[] = [];
+  const groupStart: number[] = [];
+  for (const ev of events) {
+    const g = groupStart.length - 1;
+    if (g >= 0 && ev.time - groupStart[g]! < SETTLE_MARGIN_S) groupOf.push(g);
+    else { groupStart.push(ev.time); groupOf.push(g + 1); }
+  }
+  return { groupOf, groupStart };
+}
+
 /** Per-device deployments for ONE flight branch (drogue/main ordering). */
 function firstOpeningAirspeedAt(series: FlightSeries, time: number): number | null {
   const mach = at(series.time, series.mach, time);
@@ -2376,13 +2387,7 @@ function extractDeployments(
    * descent is read once, before the NEXT group opens, and only the first
    * group's opening uses measured airspeed, with ground speed as fallback.
    */
-  const groupOf: number[] = [];
-  const groupStart: number[] = [];
-  for (const ev of deployEvents) {
-    const g = groupStart.length - 1;
-    if (g >= 0 && ev.time - groupStart[g]! < SETTLE_MARGIN_S) groupOf.push(g);
-    else { groupStart.push(ev.time); groupOf.push(g + 1); }
-  }
+  const { groupOf, groupStart } = recoveryDeploymentGroups(deployEvents);
   const lastGroup = groupStart.length - 1;
   return deployEvents.map((ev, i) => {
     const device = ev.source ?? `Recovery device ${i + 1}`;
@@ -3334,7 +3339,7 @@ export function buildSimRun(input: {
       + " Set the stage's Nozzle exit diameter to zero, or "
       + 'fly Classic Extended Barrowman, to fly the published curve. A blank nozzle field stays automatic.'
       + ' Pressure thrust and power-on base-drag relief use only the share of motors producing thrust at that instant. '
-      + 'Usable exits weight each motor copy, including non-igniting copies in a typed total; if an exit is unknown, the typed stage area uses equal shares. '
+      + 'Usable exits weight each motor copy, including non-igniting copies in a typed total; if an exit is unknown, the typed stage area is shared by casing area when casing sizes are known. '
       + 'Tail-off still uses the full geometric exit of each burning motor and can overstate thrust and apogee.');
   }
   if (nozzleImpulses) {

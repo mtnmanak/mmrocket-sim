@@ -350,7 +350,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
       + 'recovery that depends on it will not deploy unless you provide another charge or use apogee or altitude electronics.';
     appendRunComment('hypothetical-charge', run, note, 'info');
   }
-  if (input.nozzleCaution) {
+  if (input.nozzleCaution && pressureThrustActive(flownModel)) {
     appendRunComment('nozzle-data-unavailable', run, input.nozzleCaution, 'caution');
   }
   const compareFinishes = input.compareFinishes === true ? (control?: FinishComparisonControl) => flyFinishComparison(tree, flight, {
@@ -753,8 +753,8 @@ async function simulateDesignNow(
       motorCatalogue: opts.motorCatalogue,
       built,
       tree: state.tree,
-      ...(nozzleDbFailed() ? { nozzleCaution: nozzleLoadCaution(storedTree,
-        stageMotors(storedTree, derived.assigned, refusedMountIds), lookup, aero) } : {}),
+      nozzleCaution: nozzleLoadCaution(storedTree,
+        stageMotors(storedTree, derived.assigned, refusedMountIds), lookup, aero, nozzleDbFailed()),
       derived: { ...derived, primaryMountId },
       launch: state.launch,
       aero,

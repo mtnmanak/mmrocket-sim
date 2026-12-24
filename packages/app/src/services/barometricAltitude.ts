@@ -53,12 +53,20 @@ export function barometricApogee(result: FlightResult, atmosphere?: BarometricAt
   if (!series) return null;
   let peak = -1;
   let highest = -Infinity;
+  let last = -Infinity; // the last sample with a height
   series.altitude?.forEach((height, i) => {
-    if (height != null && Number.isFinite(height) && height > highest) {
+    if (height == null || !Number.isFinite(height)) return;
+    last = height;
+    if (height > highest) {
       highest = height;
       peak = i;
     }
   });
+  // An earlier local peak can leave an APOGEE event even while a later
+  // ignition sends a truncated flight up to a new high.
+  if (highest - last <= 1e-6
+    && result.events.some(event => event.type === 'SIMULATION_END' || event.type === 'SIM_ABORT')
+    && !result.events.some(event => event.type === 'GROUND_HIT')) return null;
   const read = barometricReader(atmosphere);
   const altitude = read(series, peak) - barometricPadAltitude(series, read);
   return Number.isFinite(altitude) ? altitude : null;

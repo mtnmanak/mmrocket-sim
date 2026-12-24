@@ -416,6 +416,15 @@ describe('flyBuiltDesign hands flyLaunch what onLaunch handed it', () => {
 describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
   beforeEach(() => { vi.mocked(buildSimRun).mockImplementation(() => ({ id: 'stub' }) as FreshSimRun); });
 
+  it.each([[0.4, false], [1.2, true]] as const)('Dec21:S7b-3 gates the nozzle caution on the model flown at Mach %s', async (mach, active) => {
+    const input = recorded({ mach, aeroMode: 'auto' });
+    input.aero.effectiveKbf = false;
+    vi.mocked(buildSimRun).mockImplementationOnce(realBuildSimRun);
+    const { run } = await flyBuiltDesign({ ...input, nozzleCaution: 'fixture nozzle caution' });
+    expect(run.aeroModel).toBe(active ? 'auto-supersonic' : 'classic');
+    expect(run.commentTypes?.includes('nozzle-data-unavailable') ?? false).toBe(active);
+  });
+
   it('r3 freezes that all 65 Launch mounts were unlit independently of the loadout', async () => {
     const input = recorded({ activeConfigId: null });
     const mounts: ComponentNode[] = Array.from({ length: 65 }, (_, i) => ({

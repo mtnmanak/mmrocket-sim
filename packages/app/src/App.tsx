@@ -2895,7 +2895,7 @@ export function App() {
           built,
           tree: flownTree,
           mountPaths,
-          ...(nozzleDbFailed() ? { nozzleCaution: nozzleLoadCaution(flightTree, stageMotorLoadout, publishedExit, { aeroMode, effectiveKbf }) } : {}),
+          nozzleCaution: nozzleLoadCaution(flightTree, stageMotorLoadout, publishedExit, { aeroMode, effectiveKbf }, nozzleDbFailed()),
           flightOverrides: launchOverrideSummary?.records ?? [],
           derived: { mounts, stageList, assigned, effectiveSupersonic, primaryMountId },
           launch,

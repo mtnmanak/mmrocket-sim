@@ -129,6 +129,31 @@ it.each([null, 0.03])('S7b-2 uses equal weights when an exit is unknown (%s)', d
 });
 
 describe('flight-only nozzle exits', () => {
+  it('Dec21:S7b-3 splits 55 mm across 29 and 54 mm casings by area when an exit is missing', () => {
+    const design: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.055,
+      children: ['m', 'n'].map(id => ({ type: 'innertube', id, motorMount: true })) }] };
+    const motor = testMotor(true, 4);
+    const loads = stageMotors(design, [['m', { ...motor, meta: { ...motor.meta, motorId: 'small' } }],
+      ['n', { ...motor, meta: { ...motor.meta, motorId: 'large' }, spec: { ...motor.spec, diameter: 0.054 } }]]);
+    const flown = withFlownNozzles(design, loads, () => null).tree;
+    expect(engineTree(flown).components[0]!.children!.map(n => n['nozzleExitWeight'])).toEqual([0.029 ** 2, 0.054 ** 2]);
+    expect(exit(flown)).toBe(0.055);
+    const aero = { aeroMode: 'classic', effectiveKbf: true } as const;
+    expect(nozzleLoadCaution(design, loads, () => null, aero, false)).toContain('no usable nozzle exit data');
+    expect(nozzleLoadCaution(design, loads, () => undefined, aero, true)).toContain('could not be loaded');
+    expect(nozzleLoadCaution(design, loads, () => 0.015, aero, false)).toBeUndefined();
+  });
+
+  it('Dec21:S7b-8 skips the lookup caution for a typed all-Never stage', () => {
+    const design = { components: [{ ...tree.components[0]!, nozzleExitDiameter: 0.03 }] };
+    const loads = [{ ...loadout[0]!, motors: [], unlitMotors: [
+      { ...loadout[0]!.motors[0]!, caseDiameterM: 0.029 },
+      { mountId: 'n', motorId: 'other', count: 1, label: 'Other', caseDiameterM: 0.054 },
+    ] }];
+    const aero = { aeroMode: 'classic', effectiveKbf: true } as const;
+    expect(nozzleLoadCaution(design, loads, () => null, aero)).toBeUndefined();
+    expect(nozzleLoadCaution(design, loads, id => id === 'other' ? null : 0.015, aero, false)).toBeUndefined();
+  });
   it('S7b-11 does not blame the catalogue for a stage with an ID-less motor', () => {
     const mixed = [{ ...loadout[0]!, motors: [...loadout[0]!.motors,
       { ...loadout[0]!.motors[0]!, motorId: '', identity: 'legacy', mountId: 'legacy' }] }];

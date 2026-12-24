@@ -21,6 +21,19 @@ const typedShareLookup = (node: ComponentNode, motors: StageMotors['motors']): b
   (numOrNull(node, 'nozzleExitDiameter') ?? 0) > 0
   && new Set(motors.map(m => JSON.stringify([m.motorId || m.identity, m.statedNozzleExitM]))).size > 1;
 
+type NozzleShare = { exit: number | null | undefined; caseDiameterM?: number };
+
+const usableSize = (d: number | null | undefined): d is number => d != null && Number.isFinite(d) && d > 0;
+const caseAreaSplit = (parts: readonly NozzleShare[]): boolean =>
+  parts.every(p => usableSize(p.caseDiameterM)) && new Set(parts.map(p => p.caseDiameterM)).size > 1;
+
+/** Dec21:S7b-3: preserve the typed total and weight unlike casings by area without usable exits. */
+export function nozzleShareWeights(parts: readonly NozzleShare[], typed: boolean): number[] {
+  if (parts.every(p => usableSize(p.exit))) return parts.map(p => p.exit! ** 2);
+  if (typed && caseAreaSplit(parts)) return parts.map(p => p.caseDiameterM! ** 2);
+  return parts.map(() => 1);
+}
+
 /** A failed catalogue chunk matters only if each motor can supply a usable exit. */
 export function nozzleLoadAffectsFlight(
   tree: RocketTree, loadout: readonly StageMotors[], lookup: PublishedExitLookup,
@@ -28,6 +41,7 @@ export function nozzleLoadAffectsFlight(
 ): boolean {
   if (aero.aeroMode === 'classic' && !aero.effectiveKbf) return false;
   return loadout.some(stage => {
+    if (!stage.motors.length) return false; // Dec21:S7b-8: an all-Never stage cannot use a share.
     const node = findNode(tree, stage.stageId);
     if (!node) return false;
     const motors = [...stage.motors, ...(stage.unlitMotors ?? [])];
@@ -43,20 +57,35 @@ export function nozzleLoadAffectsFlight(
 export function nozzleLoadCaution(
   tree: RocketTree, loadout: readonly StageMotors[], lookup: PublishedExitLookup,
   aero: Pick<AeroState, 'aeroMode' | 'effectiveKbf'>,
+  catalogueFailed = true,
 ): string | undefined {
-  const affected = loadout.filter(stage => nozzleLoadAffectsFlight(tree, [stage], lookup, aero));
-  if (!affected.length) return undefined;
-  const typed = affected.some(stage => {
+  if (aero.aeroMode === 'classic' && !aero.effectiveKbf) return undefined;
+  const affected = catalogueFailed ? loadout.filter(stage => nozzleLoadAffectsFlight(tree, [stage], lookup, aero)) : [];
+  const typedFailures = affected.filter(stage => {
     const node = findNode(tree, stage.stageId);
     return node && typedShareLookup(node, [...stage.motors, ...(stage.unlitMotors ?? [])]);
   });
-  return typed
-    ? 'The automatic nozzle exits could not be loaded, so typed stage areas were divided equally per motor copy; '
-      + 'this can change thrust and power-on drag when only some motors burn. '
-      + (affected.some(stage => numOrNull(findNode(tree, stage.stageId)!, 'nozzleExitDiameter') === null)
-        ? 'Automatic stages used no exit. ' : '')
-      + 'Check Motors & Configuration.'
-    : nozzleLoadFailure;
+  const casingSplits = loadout.filter(stage => {
+    const node = findNode(tree, stage.stageId);
+    if (!stage.motors.length || !node || !((numOrNull(node, 'nozzleExitDiameter') ?? 0) > 0)) return false;
+    const parts = [...stage.motors, ...(stage.unlitMotors ?? [])].map(m => ({
+      caseDiameterM: m.caseDiameterM, exit: mountedNozzleExit(m, () => lookup(m.motorId)),
+    }));
+    return caseAreaSplit(parts) && parts.some(p => !usableSize(p.exit));
+  });
+  if (!typedFailures.length && !casingSplits.length) return affected.length ? nozzleLoadFailure : undefined;
+  const splitNotes = [];
+  if (casingSplits.some(stage => typedFailures.includes(stage))) {
+    splitNotes.push('The automatic nozzle exits could not be loaded, so typed stage areas were divided by motor casing area.');
+  }
+  if (casingSplits.some(stage => !typedFailures.includes(stage))) {
+    splitNotes.push('Some motors have no usable nozzle exit data, so typed stage areas were divided by motor casing area.');
+  }
+  if (typedFailures.some(stage => !casingSplits.includes(stage))) {
+    splitNotes.push('The automatic nozzle exits could not be loaded, so typed stage areas were divided equally per motor copy.');
+  }
+  if (affected.length > typedFailures.length) splitNotes.push('Automatic stages used no exit.');
+  return `${splitNotes.join(' ')} This can change thrust and power-on drag when only some motors burn. Check the motor exits before relying on this flight.`;
 }
 
 /** Resolve automatic exits on a flight copy only. Never persist this tree. */
@@ -76,8 +105,8 @@ export function withFlownNozzles<T extends RocketTree>(
     if (hasStatedWithUnlit || motors.reduce((sum, m) => sum + (findNode(tree, m.mountId) ? m.count : 0), 0) > 1) {
       const exits = motors.map(m => mountedNozzleExit(m, () => publishedExitM(m.motorId)));
       if (typedShareLookup(node, motors) && exits.some(d => d === undefined)) unresolved = true;
-      const known = exits.every(d => d != null && Number.isFinite(d) && d > 0);
-      motors.forEach((m, i) => weights.set(m.mountId, known ? exits[i]! ** 2 : 1));
+      const shares = nozzleShareWeights(motors.map((m, i) => ({ exit: exits[i], caseDiameterM: m.caseDiameterM })), typed);
+      motors.forEach((m, i) => weights.set(m.mountId, shares[i]!));
       // These motors remain installed in the kernel, but their exits were excluded from the automatic magnitude.
       if (!typed) stage.unlitMotors?.forEach(m => weights.set(m.mountId, 0));
     }

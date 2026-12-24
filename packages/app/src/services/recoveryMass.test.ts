@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { ComponentNode, IgnitionEvent, MotorSpec, RocketTree } from '@online-openrocket/engine';
+import type { ComponentNode, FlightResult, IgnitionEvent, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import {
   engineTree, hasParallelStage, hasSeparatingParallelStage, isSeparatingParallelStage, motorMounts, stageIndexOf,
   stages,
@@ -855,6 +855,19 @@ describe('what actually comes down — one weight per separating object', () => 
   });
 });
 
+it('Dec21:S7b-1 uses the attached mass when the stack splits on the ground', async () => {
+  const tree = twoStage();
+  const { info, sectionMass } = await onKernel(tree, { m1: C6(), m2: C6() });
+  const split = { type: 'STAGE_SEPARATION', time: 60, sourceId: 's2' };
+  const result = { events: [{ type: 'GROUND_HIT', time: 30 }, split], branches: [{ events: [split] }] } as FlightResult;
+  const flightEvents = completedRecoveryEvents(result);
+  expect(flightEvents).toEqual([]);
+  const r = recoveryMass({ tree, info, sectionMass, flightEvents,
+    motors: [['m1', { spec: C6() }], ['m2', { spec: C6() }]] });
+  expect(r).toMatchObject({ state: 'ok', mass: expect.closeTo(info.mass, 10) });
+  expect(r).not.toHaveProperty('estimate');
+});
+
 it.each(['ejection', 'ignition', 'burnout'])('S7b-1: refuses %s separation without a firing motor', async (trigger) => {
   const tree = twoStage();
   tree.components[1]!['separationEvent'] = trigger;
@@ -1595,9 +1608,12 @@ describe('R2 motor mass at landing from its curve', () => {
     const r = recoveryMass({ tree: tree(), info: { mass: 0.221, massEmpty: 0.2 }, sectionMass: () => 0.2,
       motors: [['m1', { spec: C6() }]], flightEvents });
     expect(r).toMatchObject({ state: 'ok', mass: expect.closeTo(expected, 12), burningAtLanding: true });
-    // Saved JSON that is not a number reads as burned out, as before the field existed.
-    const bad = recoveryMass({ tree: tree(), info: { mass: 0.221, massEmpty: 0.2 }, sectionMass: () => 0.2,
-      motors: [['m1', { spec: C6() }]], flightEvents: [{ ...flightEvents[0]!, burningAtLandingS: 'x' as never }] });
+  });
+
+  it.each(['x', -1, 0, null])('Dec21:S7b-b12 reads malformed elapsed burn %s as burned out', burningAtLandingS => {
+    const bad = recoveryMass({ tree: singleStage(), info: { mass: 0.221, massEmpty: 0.2 }, sectionMass: () => 0.2,
+      motors: [['m1', { spec: C6() }]],
+      flightEvents: [{ type: 'BURNOUT', time: 50, motorMountId: 'm1', burningAtLandingS: burningAtLandingS as never }] });
     expect(bad).toMatchObject({ state: 'ok', mass: expect.closeTo(0.209, 12) });
     expect(bad).not.toHaveProperty('burningAtLanding');
   });

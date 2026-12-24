@@ -1071,7 +1071,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/safetyLimits.ts': 18, // safetyLimits.test covers either sign when rounding would display zero.
     // N077 r2f: mixed-band formatting and wording for tiny bounds. Tests cover both unit systems and sizing; thresholds did not change.
     'services/simWarnings.ts': reviewedCensus.app['services/simWarnings.ts'] + 1 + 4,
-    'components/RecoverySizingPanel.tsx': reviewedCensus.app['components/RecoverySizingPanel.tsx'] + 1 + 3,
+    // Dec21:S7b-b3 renders the companion-only rate in the header and band when present.
+    'components/RecoverySizingPanel.tsx': reviewedCensus.app['components/RecoverySizingPanel.tsx'] + 1 + 3 + 2,
+    // Dec21:S7b-b2 checks the stated outside diameter. The catalogue and packing tests cover the estimated bore and outside limit.
+    'services/recoverySizing.ts': reviewedCensus.app['services/recoverySizing.ts'] + 1,
     // DLY validates a persisted policy marker and its delay constraint before replay.
     // flightRunner tests cover both recorded legacy delays and catalogue limits.
     'services/autoDelaySolver.ts': reviewedCensus.app['services/autoDelaySolver.ts'] + 1,
@@ -1722,6 +1725,6 @@ it('R9 caps impulse percentages and retains small nonzero certified impulse',()=
 // a typed nozzle exit; designPrintReport checks legacy summary delay wording.
 // KS2 r2 inventory review: counts unchanged. Loaded-mount provenance and
 // coincident overridden-ring exclusions compare configuration/geometry, not
-// measured flight values. Typed nozzle shares now use known published exits;
-// unknown exits retain equal shares. Regression cases cover both producers,
+// measured flight values. Dec21:S7b-3 uses casing areas for a typed total
+// shared by unlike motors when some exits are unknown. Regression cases cover both producers,
 // known-unlit mounts and refused/empty mounts. No tolerance or default changed.
