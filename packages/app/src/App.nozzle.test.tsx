@@ -429,7 +429,7 @@ describe('a flight-configuration switch in App', () => {
     expect(exit('Booster')).toBeCloseTo(44.45, 2);
     await openConfigOverview(host);
     await act(async () => {
-      host.querySelector<HTMLButtonElement>('button[aria-label^="Apply [M1401-P, N1560-P, N5800-0] — configuration"]')!.click();
+      host.querySelector<HTMLButtonElement>('button[aria-label^="Apply [M1401-P, N1560-P, N5800"]')!.click();
     });
     await settle(50); // the follow hook's lookups
     // sim-2 states 1.000 in and 2.500 in, and the switch keeps both…

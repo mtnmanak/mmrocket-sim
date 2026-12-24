@@ -2641,7 +2641,7 @@ describe('RASAero import — measured launch weight and CG', () => {
     expect(booster['overrideCGX']).toBeUndefined();
     expect(booster['overrideSubcomponentsCG']).toBeUndefined();
     expect(booster['overrideMass']).toBeDefined(); // mass is frame-independent
-    expect(r.notes.join(' ')).toMatch(/stated CG 1143 mm \(45 in\) works out to .*which is outside the stage/);
+    expect(r.notes.join(' ')).toMatch(/<Booster1CG> of 1143 mm \(45 in\) works out to .*which is outside the stage/);
   });
 
   it('applies nothing at all to a file with no <Simulation> block', () => {
@@ -4180,7 +4180,7 @@ describe('lane C S1c-2 Mach-Alt limits', () => {
 it('keeps near-equal cumulative stage weight refusals distinct', () => {
   const xml = fixture('Complex.Two-Stage.CDX1').replace('<Booster1LaunchWt>5.64', '<Booster1LaunchWt>4.05999');
   const result = importCdx1(xml, { units: { ...INITIAL_UNITS, mass: 'lb' } });
-  expect(result.notes.join(' ')).toContain('its weight is slightly LESS than the 4.06 lb (1.84 kg) stated for the stack above it');
+  expect(result.notes.join(' ')).toContain('<Booster1LaunchWt> is slightly LESS than the 4.06 lb (1.84 kg) stated for the stack above it');
 });
 
 it('names the built station once for a display-equal booster location mismatch in metres', () => {

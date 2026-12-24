@@ -307,7 +307,7 @@ export interface OrkDeployOverride {
  */
 export interface OrkImportResult extends OrkTreeImportResult {
   /** Rebase only the settings that depend on a retained site altitude. */
-  launchForSite?: (altitudeM: number) => SiteWind | undefined;
+  launchForSite?: (altitudeM: number, notes?: string[]) => Partial<LaunchConditions> | undefined;
   /** Reader site and diagnostics for each simulation, used when motor matching re-picks it. */
   configLaunch?: Record<string, Pick<OrkTreeImportResult, 'launch' | 'launchSiteRefused' | 'longitudeCheck'>>;
   /** Set by lossy readers too, so pre-parsed/headless imports use the same notices. */

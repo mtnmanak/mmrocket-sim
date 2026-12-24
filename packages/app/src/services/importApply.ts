@@ -487,9 +487,6 @@ export function planImport(
   const pickedLaunch = pick && ownEntry(imported.configLaunch, pick.cfg.id);
   if (pickedLaunch) imported = { ...imported, launch: pickedLaunch.launch,
     launchSiteRefused: pickedLaunch.launchSiteRefused, longitudeCheck: pickedLaunch.longitudeCheck };
-  else if (imported.launchForSite) imported = {
-    ...imported, launch: { ...imported.launch, ...imported.launchForSite(ctx.launch.launchAltitudeM) },
-  };
   const openRefs = pick ? pick.cfg.motors : imported.motors;
   const openMatches = pick ? pick.matches : resolved.working;
   const readerNotes = pick
@@ -500,6 +497,9 @@ export function planImport(
   // lead: the configuration the reader chose cannot leave the pad, so
   // another was opened — a source choice not followed (D7 I12).
   carryFlags(notes, imported.noteTiers ?? []);
+  if (!pickedLaunch && imported.launchForSite) imported = {
+    ...imported, launch: { ...imported.launch, ...imported.launchForSite(ctx.launch.launchAltitudeM, notes) },
+  };
   if (imported.newerFormat) carryFlags(notes, readerNotes.filter(n => n.startsWith('Warning: this file uses format '))
     .map(text => ({ kind: 'note', tier: 'caution', text })));
   if (pick) carryFlags(notes, [{ kind: 'I12.reader-pick-skipped', tier: 'caution', text: pick.skipNote }]);

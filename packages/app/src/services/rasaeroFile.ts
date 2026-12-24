@@ -36,7 +36,7 @@ import {
   isaPressurePa, PAD_PRESSURE_HPA_RANGE, PAD_PRESSURE_SEA_LEVEL_MARGIN, PAD_TEMP_C_RANGE, padAir, SITE_ALTITUDE_M_RANGE,
 } from './atmosphere.js';
 import { findDbMotor, hasMassData, purchaseDelay, withoutLabelDelay, type MotorDbEntry } from './motorDb.js';
-import { delayPolicy, fixedPluggedOnly } from './motorDelayPolicy.js';
+import { delayPolicy, fixedPluggedOnly, listsOnlyPluggedDelays } from './motorDelayPolicy.js';
 import { decodeXml, escapeXml as esc, lookupTable, parseDecimal, xmlNum, xmlText as text } from './xmlUtil.js';
 import { matcherEngineName } from '../../scripts/matcher-engine-name.mjs';
 import { gunzipCapped, unzipMember } from './zipMember.js';
@@ -349,9 +349,10 @@ export type MachAltTable = [number, number][];
  * not tidiness — the engine's interpolator walks the rows assuming each Mach
  * appears once and ascending. First row wins for a repeated Mach.
  */
-function readMachAltTable(el: XmlElement | null, notes: string[]): MachAltTable | undefined {
+function readMachAltTable(el: XmlElement | null, notes: string[], units: UnitSelection): MachAltTable | undefined {
   if (!el) return undefined;
   const byMach = new Map<number, number>();
+  const conflicts = new Map<number, number>();
   let dropped = 0;
   for (const item of Array.from(el.querySelectorAll(':scope > Item'))) {
     const raw = item.textContent ?? '';
@@ -366,17 +367,38 @@ function readMachAltTable(el: XmlElement | null, notes: string[]): MachAltTable 
     // A negative Mach or a sub-sea-level altitude is not a row RASAero can
     // mean; dropping it beats handing the ISA model an altitude it clamps.
     if (!Number.isFinite(mach) || !Number.isFinite(altFt) || mach < 0 || altFt < 0) { dropped++; continue; }
-    if (!byMach.has(mach)) {
+    const retained = byMach.get(mach);
+    if (retained === undefined) {
       if (byMach.size >= MAX_MACH_ALT_ROWS) {
         throw new Error(`Mach-Alt table exceeds the limit of ${MAX_MACH_ALT_ROWS.toLocaleString('en-US')} distinct rows.`);
       }
       byMach.set(mach, altFt / FT);
+    } else if (retained !== altFt / FT) {
+      conflicts.set(mach, retained);
     }
   }
   if (dropped > 0) cautionNote(notes, 'I04.unreadable-numbers', `Mach-Alt table: dropped ${dropped} unreadable or unsupported row(s). Check the file conditions before using them in Drag analysis; these rows never affect a flight.`);
+  if (conflicts.size > 0) {
+    const examples = [...conflicts].slice(0, 3).map(([mach, altitude]) => `Mach ${mach} at ${noticeQuantity('altitude', altitude, units)}`);
+    cautionNote(notes, 'I04.mach-alt-conflict', `Mach-Alt table: conflicting altitudes at ${conflicts.size} Mach value(s). The first altitude for each was kept (${examples.join('; ')}${conflicts.size > examples.length ? ', and others' : ''}). Check the table before using it in Drag analysis.`);
+  }
   if (byMach.size === 0) return undefined;
   return [...byMach.entries()].sort((a, b) => a[0] - b[0]).map(([m, alt]) => [m, alt]);
 }
+
+// Dec21:S1c-b3. All five dimensions use the same units. Sample the can or
+// its shoulder only where it overlaps the joint, using the host underneath.
+function finCanJointRadius(host: number, can: number, inside: number, length: number, shoulder: number, bottom: number): number {
+  if (bottom < 0 || bottom > length + shoulder) return host;
+  if (bottom <= length) return Math.max(host, can);
+  return Math.max(host, inside + (can - inside) * (length + shoulder - bottom) / shoulder);
+}
+
+function finCanBottomOffset(deltaIn: number): number {
+  return Math.abs(deltaIn) > 0.001 + 1e-9 ? deltaIn : 0;
+}
+
+const poweredEngine = (value: string | null): string | null => value && !value.includes('NoThrust') ? value : null;
 
 /**
  * What `importCdx1` returns: an `.ork` import result plus the RASAero-only
@@ -732,6 +754,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         position: { method: 'top', offset: 0.0254 },
         angleOffset: -Math.acos(Math.max(-1, Math.min(1, (0.6616 * parentRadius - radius) / (parentRadius + radius)))),
       } as ComponentNode);
+    } else if (lugD !== 0 || lugL !== 0) {
+      cautionNote(notes, 'I03.hardware', `“${noteField(name)}”: LaunchLugDiameter and LaunchLugLength do not both state positive dimensions. Launch lugs and their drag are omitted. Add the measured hardware before flying or predicted apogee can be too high.`);
     }
     readProtuberances(el, tube, name);
     // Users Manual pp. 19–21: dimensions/area describe ONE item; drag counts TWO.
@@ -938,8 +962,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         const canLen = canTube['length'] as number;
         let bottomOffM = 0;
         if (Number.isFinite(locIn) && Number.isFinite(offIn)) {
-          const delta = (locIn + offIn + num(el, 'Length', 12)) - stationIn; // inches
-          if (Math.abs(delta) > 0.001 + 1e-9) {
+          const delta = finCanBottomOffset(locIn + offIn + num(el, 'Length', 12) - stationIn);
+          if (delta !== 0) {
             bottomOffM = delta / IN;
             notes.push(`This file’s fin can is not flush with the tube’s aft end — its <Location> ${locIn} `
               + `and <Offset> ${offIn} put it ${noticeQuantity('length', Math.abs(delta) / IN, units)} `
@@ -949,7 +973,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         const covered = canLen + shLen;
         const hostLen = lastTube['length'] as number;
         const hostName = noteField(nameOr(lastTube, 'Body tube'));
-        stationAftRadius = canR;
+        stationAftRadius = Math.max(stationAftRadius ?? hostR, finCanJointRadius(hostR, canR, insideR, canLen, shLen, bottomOffM));
         if (bottomOffM === 0 && covered > 0 && hostLen > covered && lastTube['rasaeroPart'] !== 'fincan'
           && canLen >= 0 && canR >= hostR && (!shoulder || insideR <= canR)) {
           const shortened = hostLen - covered;
@@ -1011,7 +1035,9 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         const btLen = num(el, 'BoattailLength', 0);
         const btRear = num(el, 'BoattailRearDiameter', 0);
         if (btLen > 0 && btRear <= 0) {
-          cautionNote(notes, 'I21.booster-boattail', `${stageName} boat tail is omitted because its rear diameter is missing or zero. Its length still advances the next station; the missing geometry changes drag and mass. Check the boat tail before flying.`);
+          cautionNote(notes, 'I21.booster-boattail', `${stageName} boat tail is omitted because its rear diameter is missing or nonpositive (BoattailRearDiameter). Its length still advances the next station; the missing geometry changes drag and mass. Check the boat tail before flying.`);
+        } else if (btRear > 0 && btLen <= 0) {
+          cautionNote(notes, 'I21.booster-boattail', `${stageName} boat tail is omitted because BoattailLength is missing or nonpositive despite a positive BoattailRearDiameter. The missing geometry changes drag and mass. Check the boat tail before flying.`);
         }
         if (btLen > 0 && btRear > 0) {
           stage.children!.push({
@@ -1046,7 +1072,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
             + `it add up to ${built}. Built from the parts — a stale <Location> is the `
             + 'usual cause, but check this one against RASAero.');
         }
-        stationIn += shoulderLen + num(el, 'Length', 12) + btLen;
+        stationIn += Math.max(0, shoulderLen) + num(el, 'Length', 12) + Math.max(0, btLen);
         stationAftRadius = (btLen > 0 && btRear > 0)
           ? btRear / IN / 2
           : boosterTube['outerRadius'] as number;
@@ -1081,6 +1107,11 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     const firstTube = sustainer.children!.find((c) => c.type === 'bodytube');
     const firstEnabled = (text(recovery, ':scope > Event1') ?? 'false').toLowerCase() === 'true'
       && (text(recovery, ':scope > EventType1') ?? 'None') !== 'None';
+    const secondEvent = text(recovery, ':scope > EventType2') ?? 'None';
+    const reverseRoles = firstEnabled && text(recovery, ':scope > EventType1') === 'Altitude'
+      && (text(recovery, ':scope > Event2') ?? 'false').toLowerCase() === 'true'
+      && secondEvent !== 'None' && secondEvent !== 'Altitude'
+      && [1, 2].every(slot => ['Parachute', 'None'].includes(text(recovery, `:scope > DeviceType${slot}`) ?? 'Parachute'));
     const desktopEnabled = (slot: number) => rawRecovery(`Event${slot}`)?.toLowerCase() === 'true'
       && rawRecovery(`EventType${slot}`) !== 'None';
     // Keep each slot's diagnostics together, including overlapping numeric and
@@ -1191,7 +1222,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       const cd = num(recovery, `CD${slot}`, NaN);
       const chute: ComponentNode = {
         type: 'parachute', id: freshId(),
-        name: slot === 1 ? 'Drogue' : 'Main',
+        name: (slot === 1) !== reverseRoles ? 'Drogue' : 'Main',
         diameter: deviceType === 'None' ? 0 : num(recovery, `Size${slot}`, 36) / IN,
         cd: Number.isFinite(cd) && cd !== 0 ? cd : undefined,
         deployEvent: eventType === 'Apogee' ? 'apogee' : 'altitude',
@@ -1223,6 +1254,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
 
   // ---- launch site: feet / °F / in-Hg / mph → SI (desktop LaunchSiteHandler) ----
   let launch: Partial<LaunchConditions> | undefined;
+  let launchForSite: Cdx1ImportResult['launchForSite'];
   const site = auxiliary('LaunchSite');
   if (site) {
     launch = {};
@@ -1272,34 +1304,47 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     const press = num(site, 'Pressure', 0);
     const hPa = press * INHG;
     // Use the altitude the app flies, including any clamp applied above.
-    const pressureAltitude = launch.launchAltitudeM;
-    const pad = press > 0 ? cdx1PadPressure(hPa, pressureAltitude ?? 0) : null;
-    launch.pressureHPa = pad?.hPa ?? null;
     const showPressure = (value: number) => noticeQuantity('pressure', value * 100, units);
-    if (pad) {
-      const source = `Launch site: RASAero stores sea-level pressure. The file states ${showPressure(hPa)}`;
-      const used = pressureAltitude === undefined
-        ? `. With no usable site altitude in the file, the app flies ${showPressure(pad.hPa)} at the pad.`
-        : pad.fromStation
-          ? ', which fits this site’s station pressure. The app keeps it as a station reading and flies it at the pad.'
-          : (pad.bothCredible ? ', which could also be a station reading here. The app reads it as sea-level pressure.' : '.')
-            + ` At a site altitude of ${ft(pressureAltitude)}, the app flies ${showPressure(pad.hPa)} at the pad.`;
-      if (!pad.fromStation && pressureAltitude !== undefined && pressureAltitude > 0) {
-        launch.cdx1PressureConversion = { pressureHPa: pad.hPa, launchAltitudeM: pressureAltitude };
+    const pressureAt = (altitude: number | undefined, receipt: string[], retained = false): Partial<LaunchConditions> => {
+      const pad = press > 0 ? cdx1PadPressure(hPa, altitude ?? 0) : null;
+      if (pad) {
+        const source = `Launch site: RASAero stores sea-level pressure. The file states ${showPressure(hPa)}`;
+        const used = retained && altitude !== undefined
+          ? `. With no usable altitude in the file, the app keeps the site altitude of ${ft(altitude)}. It ${pad.fromStation ? 'keeps the file’s pressure as a station reading and ' : ''}flies ${showPressure(pad.hPa)} at the pad.`
+          : altitude === undefined
+            ? `. With no usable site altitude in the file, the app flies ${showPressure(pad.hPa)} at the pad.`
+            : pad.fromStation
+              ? ', which fits this site’s station pressure. The app keeps it as a station reading and flies it at the pad.'
+              : (pad.bothCredible ? ', which could also be a station reading here. The app reads it as sea-level pressure.' : '.')
+                + ` At a site altitude of ${ft(altitude)}, the app flies ${showPressure(pad.hPa)} at the pad.`;
+        receipt.push(source + used);
+        return { pressureHPa: pad.hPa, ...(!pad.fromStation && altitude !== undefined && altitude > 0
+          ? { cdx1PressureConversion: { pressureHPa: pad.hPa, launchAltitudeM: altitude } } : {}) };
       }
-      notes.push(source + used);
-    } else if (press !== 0) {
-      const [low, high] = PAD_PRESSURE_HPA_RANGE;
-      const against = (hPa < low ? low : high) * 100;
-      const rejected = noticeComparison('pressure', hPa * 100, against, units)[0].startsWith('just ')
-        ? 'just outside the supported range' : showPressure(hPa);
-      const reason = pressureInRange(hPa, PAD_PRESSURE_HPA_RANGE) === null
-        ? `${rejected}, is outside the ${showPressure(low)} to ${showPressure(high)} the Station pressure `
-          + 'field accepts. (That file field holds in-Hg: sea level is 29.92 in it, not 1013.25.) '
-        : `${showPressure(hPa)}, does not yield a supported pad pressure for this site. `;
-      cautionNote(notes, 'I25.pressure', `Launch site: this file's pressure, ${reason}`
-        + 'The pressure reading was ignored. The app uses the standard pressure for the site altitude. '
-        + 'Set the station pressure under Launch conditions if you know it.');
+      if (press !== 0) {
+        const [low, high] = PAD_PRESSURE_HPA_RANGE;
+        const against = (hPa < low ? low : high) * 100;
+        const rejected = noticeComparison('pressure', hPa * 100, against, units)[0].startsWith('just ')
+          ? 'just outside the supported range' : showPressure(hPa);
+        const reason = pressureInRange(hPa, PAD_PRESSURE_HPA_RANGE) === null
+          ? `${rejected}, is outside the ${showPressure(low)} to ${showPressure(high)} the Station pressure `
+            + 'field accepts. (That file field holds in-Hg: sea level is 29.92 in it, not 1013.25.) '
+          : `${showPressure(hPa)}, does not yield a supported pad pressure for this site. `;
+        cautionNote(receipt, 'I25.pressure', `Launch site: this file's pressure, ${reason}`
+          + 'The pressure reading was ignored. The app uses the standard pressure for the site altitude. '
+          + 'Set the station pressure under Launch conditions if you know it.');
+      }
+      return { pressureHPa: null };
+    };
+    const pressureNoteIndex = notes.length;
+    Object.assign(launch, pressureAt(launch.launchAltitudeM, notes));
+    if (launch.launchAltitudeM === undefined && press > 0 && pressureInRange(hPa, PAD_PRESSURE_HPA_RANGE) !== null) {
+      const provisional = notes[pressureNoteIndex]!;
+      launchForSite = (altitude, receipt = []) => {
+        const index = receipt.indexOf(provisional);
+        if (index >= 0) receipt.splice(index, 1);
+        return pressureAt(altitude, receipt, true);
+      };
     }
     const rodAngle = num(site, 'RodAngle', NaN);
     if (!Number.isNaN(rodAngle)) {
@@ -1448,8 +1493,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
           && (text(sim, `:scope > ${slot.include}`) ?? 'false').toLowerCase() !== 'true') {
         continue;
       }
-      const engineStr = text(sim, `:scope > ${slot.engine}`);
-      if (!engineStr || engineStr.includes('NoThrust')) continue;
+      const engineStr = poweredEngine(text(sim, `:scope > ${slot.engine}`));
+      if (!engineStr) continue;
       const eng = parseCdx1Engine(engineStr, opts?.catalogue, opts?.legacyRktDefaults);
       const stage = stages[stageIdx];
       if (!eng) {
@@ -1481,11 +1526,14 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         ignitionEvent: 'burnout',
         ignitionDelay: 'ignitionDelay' in slot ? num(sim, slot.ignitionDelay, 0) : 0,
       };
-      // The writer keeps the raw catalogue name. A verified plugged-only
-      // booster with that bare name has no charge, even with no file suffix.
+      // The writer keeps the raw catalogue name. Dec21:BX-12 also honors
+      // a catalogue with only a plug, even when its delay policy is unknown.
       if (!opts?.legacyRktDefaults && stageIdx > 0 && eng.delay === undefined) {
         const row = motorRowOf(ref);
-        if (row && fixedPluggedOnly(delayPolicy(row))) ref.delay = Infinity;
+        if (row) {
+          const policy = delayPolicy(row);
+          if (fixedPluggedOnly(policy) || (policy.kind === 'unknown' && listsOnlyPluggedDelays(row))) ref.delay = Infinity;
+        }
       }
       cfgMotors[mount.id] = ref;
       placed.push({ stageIdx, ref });
@@ -1757,6 +1805,9 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         [stageMotorOf(0, chosen, catalogueStandIns), stageMotorOf(1, chosen, catalogueStandIns), stageMotorOf(2, chosen, catalogueStandIns)];
       // The fallbacks below count as Motors & Configuration does, the sustainer being Stage 1.
       const stageName = (i: number): string => nameOr(stages[i], `Stage ${i + 1}`);
+      const prefix = (i: number): string => i === 0 ? 'Sustainer' : `Booster${i}`;
+      const invalidCell = (tag: string, value: number, show: (n: number) => string): string =>
+        Number.isNaN(value) ? `<${tag}> is missing or unreadable` : `<${tag}> is ${show(value)} and must be positive`;
 
       // Desktop runs every mass override and THEN every CG override. One pass
       // per stage is the same computation — a stage's CG needs only its OWN
@@ -1782,15 +1833,45 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         // lands the ENTIRE stack mass on the booster alone, on top of the
         // sustainer's own fabricated mass — mass inflated, CG wrong, a stable
         // design flipped unstable, compounding on every import→export→import.
-        const hasWt = Number.isFinite(wt[i]) && wt[i] !== 0
-          && (i === 0 || (Number.isFinite(above) && above !== 0));
-        const hasCg = cg[i] > 0 && (i === 0 || cgAbove > 0);
-        if (!hasWt && !hasCg) continue;
+        const weightCell = `${prefix(i)}LaunchWt`;
+        const cgCell = `${prefix(i)}CG`;
+        const weightAboveCell = `${prefix(i - 1)}LaunchWt`;
+        const badWeight = wt[i] > 0 ? undefined : invalidCell(weightCell, wt[i], lbTxt);
+        const badWeightAbove = i === 0 || above > 0 ? undefined : invalidCell(weightAboveCell, above, lbTxt);
+        const badStackWeight = badWeight ?? badWeightAbove;
+        const hasWt = badStackWeight === undefined;
+        const refusal = (figures: string, why: string) => `${stageName(i)} keeps its computed ${figures}: ${why}`;
+        const statedWeight = `<${weightCell}>`;
+        const statedCg = `<${cgCell}> of ${inTxt(cg[i])}`;
+        const stackCg = `${statedCg} gives the CG of the whole stack down to this stage.`;
+        const needsStackWeights = `${stackCg} The stage’s own CG needs both launch weights to give a positive weight for this stage.`;
+        let hasCg = cg[i] > 0;
+        let massProblem: string | undefined;
+        if (cg[i] < 0) skipped.push(refusal('CG', `${invalidCell(cgCell, cg[i], inTxt)}.`));
+        if (badStackWeight) {
+          const refusesWeight = wt[i] > 0 || wt[i] < 0;
+          if (i > 0 && hasCg) {
+            skipped.push(refusal(refusesWeight ? 'mass and CG' : 'CG',
+              `${refusesWeight ? `The stated ${statedWeight} could not be used. ` : ''}${stackCg} `
+              + `The app could not work out the stage’s own ${refusesWeight ? 'mass or CG' : 'CG'} because ${badStackWeight}.`));
+            hasCg = false;
+          } else if (refusesWeight) {
+            massProblem = badWeight ? `${badWeight}.` : `The stated ${statedWeight} could not be used because ${badStackWeight}.`;
+          }
+        }
+        if (i > 0 && hasCg && !(cgAbove > 0)) {
+          skipped.push(refusal('CG', `${stackCg} The app could not work out the stage’s own CG because ${invalidCell(`${prefix(i - 1)}CG`, cgAbove, inTxt)}.`));
+          hasCg = false;
+        }
+        if (!hasWt && !hasCg) {
+          if (massProblem) skipped.push(refusal('mass', massProblem));
+          continue;
+        }
 
-        const rawEngine = text(overrideSim, `:scope > ${['SustainerEngine', 'Booster1Engine', 'Booster2Engine'][i]!}`);
+        const rawEngine = poweredEngine(text(overrideSim, `:scope > ${prefix(i)}Engine`));
         // A named but unreadable engine has no mounted reference either. Keep
         // its designation solely to reconcile the stated figures on a later pick.
-        const unreadEngine = motor[i] === null && rawEngine && !rawEngine.includes('NoThrust')
+        const unreadEngine = motor[i] === null && rawEngine
           ? rawEngine.replace(/\s+\([^()]*\)$/, '').trim() : null;
         const slot = unreadEngine ? 'absent' : motor[i];
         if (slot === 'unknown') {
@@ -1799,10 +1880,11 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
           // did not subtract. Applying the weight anyway would fold that mass
           // into the airframe.
           const ref = chosen?.motors[aftTube(st)?.id ?? ''];
-          const stated = [hasWt ? lbTxt(wt[i]) : null, hasCg ? `CG ${inTxt(cg[i])}` : null]
+          const stated = [hasWt ? `${statedWeight} (${lbTxt(wt[i])})` : null, hasCg ? statedCg : null]
             .filter((s): s is string => s !== null).join(' / ');
-          skipped.push(`${stageName(i)}: “${noteField(ref?.designation ?? '?')}” isn’t in the motor database with a `
-            + `loaded weight, so it can’t be taken back out of the stated ${stated}.`);
+          if (massProblem) skipped.push(refusal('mass', massProblem));
+          skipped.push(refusal(hasWt && hasCg ? 'mass and CG' : hasWt ? 'mass' : 'CG',
+            `“${noteField(ref?.designation ?? '?')}” isn’t in the motor database with a loaded weight, so it can’t be taken back out of the stated ${stated}.`));
           continue;
         }
         // 'absent' takes desktop's engine-less path: nothing is mounted for this
@@ -1840,8 +1922,11 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
             // zero-mass stage is exactly the authoritative-looking wrong number
             // this whole block exists to avoid, so we skip instead and say why.
             const [actual, limit] = noticeComparison('mass', wt[i], above, units);
-            skipped.push(`${stageName(i)}: its ${actual.startsWith('just ') ? `weight is slightly LESS than the ${limit}` : `${actual} is LESS than the ${limit}`} stated for `
-              + 'the stack above it, which cannot be — the file’s weights disagree with themselves.');
+            skipped.push(refusal(hasCg ? 'mass and CG' : 'mass',
+              `Its ${statedWeight} ${actual.startsWith('just ') ? `is slightly LESS than the ${limit}` : `of ${actual} is LESS than the ${limit}`} `
+              + `stated for the stack above it in <${weightAboveCell}>. The file’s weights disagree with themselves.`
+              + (hasCg ? ` ${needsStackWeights}` : '')));
+            continue;
           } else {
             const launchKg = wt[i] - above;
             const dry = stageMassWithoutMotor(launchKg, m);
@@ -1873,27 +1958,26 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
               massDetail[i] = `${lbTxt(wt[i])}${m ? ` − ${noteField(m.label)} ${lbTxt(m.massKg)}` : ''}`
                 + `${above > 0 ? ` − ${lbTxt(above)} above` : ''} = ${lbTxt(dry)}`;
             } else {
-              skipped.push(`${stageName(i)}: backing ${m ? `${noteField(m.label)} (${lbTxt(m.massKg, true)}) ` : ''}`
-                + `out of its ${lbTxt(wt[i])}${above > 0 ? ` and subtracting ${lbTxt(above)} above` : ''} leaves ${lbTxt(dry)}, which is not a mass.`);
+              massProblem = `Using ${statedWeight} (${lbTxt(wt[i])})${m ? ` and backing out ${noteField(m.label)} (${lbTxt(m.massKg, true)})` : ''}`
+                + `${above > 0 ? ` and subtracting ${lbTxt(above)} above from <${weightAboveCell}>` : ''} leaves ${lbTxt(dry)}, which is not a mass.`;
+              if (i > 0 && hasCg && !(launchKg > 0)) {
+                skipped.push(refusal('mass and CG', `${massProblem} ${needsStackWeights}`));
+                continue;
+              }
             }
           }
         }
 
         // ---- CG (desktop applyCGOverrides, :353-475) ----
-        if (!hasCg) continue;
+        if (!hasCg) {
+          if (massProblem) skipped.push(refusal('mass', massProblem));
+          continue;
+        }
         // The file's CG is of the whole stack down to here, so back-transform
         // against the stack above (desktop applyBooster1/2CGOverride) before
         // removing this stage's own motor. Stage 0 has no stack above it.
         let combined = cg[i];
-        if (i > 0) {
-          const ownStackMass = wt[i] - above;
-          if (!(ownStackMass > 0)) { // guarded: desktop divides by this
-            skipped.push(`${stageName(i)}: its stated CG ${inTxt(cg[i])} is of the whole stack down to this stage. The stage’s own `
-              + 'cannot be worked out from it without usable weights for the stage and the stack above it.');
-            continue;
-          }
-          combined = cgFromCombined(above, ownStackMass, cgAbove, cg[i]);
-        }
+        if (i > 0) combined = cgFromCombined(above, wt[i] - above, cgAbove, cg[i]);
         // Desktop references a booster's override to the front of the BOOSTER,
         // not to the nose (:427) — an override CG is always component-relative —
         // so the combined CG moves into that frame before the motor comes out.
@@ -1907,7 +1991,14 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
             launchCgM: launchCg,
             ...(stageCg >= 0 && stageCg <= len ? { cgM: stageCg } : {}),
           } satisfies StatedStageFigures;
+          if (overrideMassKg[i] === undefined) {
+            const needDryMass = `Working out the stage’s own CG from ${statedCg} needs a positive dry mass.`;
+            skipped.push(massProblem ? refusal('mass and CG', `${massProblem} ${needDryMass}`)
+              : refusal('CG', `${needDryMass} ${invalidCell(weightCell, wt[i], lbTxt)}.`));
+            continue;
+          }
         }
+        if (massProblem) skipped.push(refusal('mass', massProblem));
         if (!(stageCg >= 0) || stageCg > len) {
           // Outside the stage's own extent is not a CG the file can mean — a
           // stage's mass is inside the stage. Either the file's numbers
@@ -1919,9 +2010,10 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
           // Complex.Two-Stage's booster CG land ahead of the booster's own front.
           // With the pods in place that file's override applies, and this branch
           // is back to meaning what it says.)
-          skipped.push(`${stageName(i)}: its stated CG ${inTxt(cg[i])} works out to `
+          skipped.push(refusal('CG', `${statedCg} works out to `
             + `${Number.isFinite(stageCg) ? noticeComparison('length', stageCg, stageCg < 0 ? 0 : len, units)[0].startsWith('just ') ? stageCg < 0 ? 'just before the front of a' : 'just beyond the end of a' : `${noticeQuantity('length', stageCg, units)} into a` : 'no computable place in a'} ${noticeQuantity('length', len, units)} `
-            + 'stage once the motor and the stack above are backed out, which is outside the stage.');
+            + `stage${m && i > 0 ? ' once the motor and the stack above are backed out' : m ? ' once the motor is backed out'
+              : i > 0 ? ' once the stack above is backed out' : ''}, which is outside the stage.`));
           continue;
         }
         st['overrideCGX'] = stageCg;
@@ -1995,7 +2087,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     if (!(storedApogeeFt > 0)) return undefined;
     // Every motor that flew it — a stored apogee is the whole stack's, so naming
     // only the sustainer told a reader one K627LR reached 100,727 ft.
-    const engineOf = (tag: string) => noteField((text(storedSim, `:scope > ${tag}`) ?? '').replace(/\s+/g, ' ').trim());
+    const engineOf = (tag: string) => noteField((poweredEngine(text(storedSim, `:scope > ${tag}`)) ?? '').replace(/\s+/g, ' ').trim());
     const included = (n: number) => (text(storedSim, `:scope > IncludeBooster${n}`) ?? '').toLowerCase() === 'true';
     // A booster by the name it has on screen, RASAero's own beside it where they
     // differ (batch 6): the import names RASAero's Booster 1 "Booster".
@@ -2022,7 +2114,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   for (const st of stages) Object.assign(st, opening.values[st.id!]);
 
   // ---- design-level conditions table (Mach -> altitude) ----
-  const machAlt = readMachAltTable(auxiliary('MachAlt'), notes);
+  const machAlt = readMachAltTable(auxiliary('MachAlt'), notes, units);
 
   // ---- what RASAero can't tell us (be honest, don't invent) ----
   // Leads the honesty block: a substituted dimension changes every number
@@ -2172,6 +2264,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     // Keep each producer's code when planImport opens another configuration.
     noteTiers: [notes, ...(chosen ? Object.values(configNotes) : [openingNotes])].flatMap(noteFlags),
     ...(launch ? { launch } : {}),
+    ...(launchForSite ? { launchForSite } : {}),
     ...(machAlt ? { machAlt } : {}),
     configs, chosenConfigId,
     configSources: Object.fromEntries(configs.map(c => [c.id, `Simulation ${simNumbers.get(c.id)!}`])),
@@ -2278,16 +2371,15 @@ export interface Cdx1RecoverySlot {
 /*
  * RASAero's two recovery slots are ORDERED BY WHEN THEY FIRE, not
  * interchangeable: slot 1 is the first event of the descent and slot 2 the
- * second, which is why importCdx1 reads slot 1 back as 'Drogue' and slot 2
- * as 'Main' (the Recovery block above). Tree order is the wrong key. A
+ * second. Import names an apogee/altitude pair by what each device does.
+ * Export uses deployment events even if an older design has swapped names. A
  * conventional dual-deploy is laid out nose-to-tail — payload-bay MAIN
  * (altitude, e.g. 700 ft) ahead of booster-tube DROGUE (apogee) — so
- * findChutes hands the MAIN to slot 1 and the export carries
+ * findChutes hands the MAIN to slot 1, and without the sort the export would carry
  * <EventType1>Altitude</EventType1> with <EventType2>Apogee</EventType2>.
  * RASAero's own editor cannot author that file, and reading it back: the
  * drogue never deploys, the descent is ballistic to 700 ft and the main
- * opens at terminal velocity. A round trip through our own importer also
- * swaps the two names. Sort by deploy semantics instead — apogee, then
+ * opens at terminal velocity. Sort by deploy semantics — apogee, then
  * altitude (higher altitude first, since it opens first), then anything that
  * exports as no event at all so a real event never loses slot 1. The sort is
  * stable, so two chutes on the same event keep tree order.
@@ -3010,6 +3102,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     const diameter = fmt(lug ? nnum(lug, 'outerRadius', 0.0022) * 2 * IN : 0);
     const length = fmt(lug ? nnum(lug, 'length', 0.05) * IN : 0);
     if (positive(diameter) && positive(length)) reopenedParts++;
+    else if (lug) notes?.push(`“${noteField(nameOr(lug, 'Launch lug'))}”: the saved lug needs positive length and diameter. The lugs and their drag are omitted on reopening. Check both dimensions or save .ork.`);
     emit(`<LaunchLugDiameter>${diameter}</LaunchLugDiameter>`);
     emit(`<LaunchLugLength>${length}</LaunchLugLength>`);
   };
@@ -3148,18 +3241,25 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     if (shoulder && positive(shoulderIn) && !positive(insideDiameterIn)) {
       noteForeRadius(shoulder, insideRadius, fmt(nnum(host, 'outerRadius', 0.012) * 2 * IN));
     }
-    previousDiameterIn = fmt(nnum(can, 'outerRadius', 0.012) * 2 * IN);
+    const hostDiameterIn = fmt(nnum(host, 'outerRadius', 0.012) * 2 * IN);
+    const canDiameterIn = fmt(nnum(can, 'outerRadius', 0.012) * 2 * IN);
+    const lengthIn = fmt(canLen * IN);
+    const location = fmt(locationIn);
+    const offset = fmt((bottomOffsetM - canLen) * IN);
+    const bottom = finCanBottomOffset(Number(location) + Number(offset) + Number(lengthIn) - reopenedStationIn);
+    previousDiameterIn = fmt(finCanJointRadius(Number(previousDiameterIn ?? hostDiameterIn), Number(canDiameterIn),
+      positive(insideDiameterIn) ? Number(insideDiameterIn) : Number(hostDiameterIn), Number(lengthIn), Number(shoulderIn), bottom));
     reopenedParts += 2 + Number(positive(shoulderIn)); // Can, liner or pod, and optional shoulder.
     emit('<FinCan>');
     emit('<PartType>FinCan</PartType>');
-    emit(`<Length>${fmt(canLen * IN)}</Length>`);
-    emit(`<Diameter>${previousDiameterIn}</Diameter>`);
+    emit(`<Length>${lengthIn}</Length>`);
+    emit(`<Diameter>${canDiameterIn}</Diameter>`);
     emit(`<InsideDiameter>${insideDiameterIn}</InsideDiameter>`);
     lugXml(can);
     hardwareXml([can]);
-    emit(`<Location>${fmt(locationIn)}</Location>`);
+    emit(`<Location>${location}</Location>`);
     emit(`<ShoulderLength>${shoulderIn}</ShoulderLength>`);
-    emit(`<Offset>${fmt((bottomOffsetM - canLen) * IN)}</Offset>`);
+    emit(`<Offset>${offset}</Offset>`);
     emit('<Color>Black</Color>');
     // No RASAero-written fin can in the corpus carries a <Protuberance> block.
     finXml(can);
@@ -3342,8 +3442,9 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     if (extraTrans.length > 0) {
       throw new Error(`RASAero boosters support only a shoulder and a boat tail — stage ${stageSaid}${rasaeroSaid} has other transitions; export as .ork/.rkt.`);
     }
-    const shoulderLen = shoulder ? axialLength(shoulder) : 0;
-    const btLen = boattail ? axialLength(boattail) : 0;
+    // Never below zero, as the reader counts them: a negative length must not pull the next booster forward.
+    const shoulderLen = shoulder ? Math.max(0, axialLength(shoulder)) : 0;
+    const btLen = boattail ? Math.max(0, axialLength(boattail)) : 0;
     if (finParents.length > 1) {
       throw new Error(`RASAero allows ONE fin set per booster — stage ${stageSaid}${rasaeroSaid} has several; export as .ork/.rkt.`);
     }
@@ -3381,6 +3482,7 @@ export function exportCdx1({ name, tree, overrides = {}, launchMassKg, launchCgM
     const insideDiameterIn = fmt(insideRadius * 2 * IN);
     const keepsTail = boattail && positive(tailLengthIn) && positive(tailRearIn);
     if (keepsTail) noteForeRadius(boattail, foreR(boattail, 0.012), tubeDiameterIn);
+    else if (boattail) notes?.push(`“${noteField(nameOr(boattail, 'Boat tail'))}”: the saved booster boat tail needs positive length and rear diameter. Its geometry, drag and mass are omitted on reopening.${positive(tailLengthIn) ? ' Its length still advances the next station.' : ''} Check both dimensions or save .ork.`);
     if (shoulder && positive(shoulderIn) && !positive(insideDiameterIn)) {
       noteForeRadius(shoulder, insideRadius, previousDiameterIn ?? tubeDiameterIn);
     }
