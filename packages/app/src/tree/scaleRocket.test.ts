@@ -11,6 +11,47 @@ import { sanitizeTree } from './sanitize.js';
 import { OVERRIDE_INCLUDES_MOTOR, retireIncludedMotorFigure } from '../services/statedLaunchWeight.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
 
+it.each([0.001, undefined])('Dec21:S13b-g2 keeps custom roughness and names the scaled limit (fin wall %s)', thickness => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', outerRadius: 0.006, thickness: 0.001, children: [
+    { id: 'fin', type: 'tubefinset', name: 'Tube fins', outerRadius: 0.006, thickness,
+      finish: 'roughunfinished', surfaceRoughness: 400e-6 },
+    { id: 'lug', type: 'launchlug', outerRadius: 0.006, thickness: 0.001, surfaceRoughness: 400e-6 },
+  ] }] };
+  const scaled = scaleRocket(tree, 0.5);
+  expect(findNode(scaled.tree, 'fin')?.surfaceRoughness).toBe(400e-6);
+  expect(findNode(scaled.tree, 'lug')?.surfaceRoughness).toBe(400e-6);
+  expect(scaled.componentNotes).toEqual([expect.stringMatching(/Tube fins.*400 µm.*250 µm.*Rough unfinished \(250 µm\)/)]);
+  expect(scaled.needsAttention).toBe(true);
+  expect(findNode(tree, 'fin')?.surfaceRoughness).toBe(400e-6);
+});
+
+it.each([[1.05, true, true], [0.98, true, false], [1.05, false, false]] as const)(
+  'Dec21:S13b-g1 uses the scaled outside diameter only with an assumed bore (%s ×, assumed %s)',
+  (factor, boreAssumed, fits) => {
+    const tree: RocketTree = { components: [{ type: 'bodytube', id: 'b', name: 'Motor tube',
+      outerRadius: 0.027, thickness: 0.002, motorMount: true, boreAssumed }] };
+    const options = { assignedMotorDiameters: { b: 0.054 } };
+    expect(previewMounts(tree, factor, options)[0]?.motorStillFits).toBe(fits);
+    const scaled = scaleRocket(tree, factor, options);
+    expect(scaled.needsAttention).toBe(!fits);
+    const warning = scaled.notes.find(note => note.includes('no longer fits'));
+    if (fits) expect(warning).toBeUndefined();
+    else expect(warning).toContain(boreAssumed ? 'outside diameter' : 'bore');
+  },
+);
+
+it('Dec21:S13b-g1 judges an assumed inner tube against the bore chosen in Scale', () => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', outerRadius: 0.04, thickness: 0.002, children: [
+    { type: 'innertube', id: 'mount', name: 'Motor tube', outerRadius: 0.027, thickness: 0.002,
+      motorMount: true, boreAssumed: true },
+  ] }] };
+  const options = { assignedMotorDiameters: { mount: 0.054 }, mountChoices: { mount: { boreMm: 38 } } };
+  expect(previewMounts(tree, 1.05, options)[0]).toMatchObject({
+    finalBoreMm: 38, verdict: 'resized', motorFitOutsideMm: null, motorStillFits: false,
+  });
+  expect(scaleRocket(tree, 1.05, options).notes).toContainEqual(expect.stringMatching(/no longer fits the 38 mm .*bore/));
+});
+
 it.each([0, 0.001])('S3b-b1 bounds a four-ring mount using its scaled offset (%s m)', radialPosition => {
   const tree: RocketTree = { components: [{ type: 'bodytube', id: 'body', length: 0.2,
     outerRadius: 0.016, thickness: 0.001, children: [{ type: 'innertube', id: 'mount', motorMount: true,

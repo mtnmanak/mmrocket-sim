@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
+import { OrkRocket, type ComponentNode, type RocketTree } from '@online-openrocket/engine';
 import { addNewComponent } from './addComponent.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { exportRkt, importRkt } from './rocksimFile.js';
@@ -10,7 +10,22 @@ import { cdx1SurfaceFinish, exportCdx1, importCdx1 } from './rasaeroFile.js';
 import { physicsRevisionsFor } from './simReport.js';
 import { defaultTree, duplicateNode, findNode, isPristineDefault, makeNode, updateSubtreeNodes } from '../tree/treeModel.js';
 import { sanitizeTree } from '../tree/sanitize.js';
-import { hasSurfaceFinish } from '../tree/schema.js';
+import { customSurfaceRoughnessLimit, hasSurfaceFinish, surfaceRoughnessOf } from '../tree/schema.js';
+
+it.each([[390e-6, undefined], [450e-6, undefined], [390e-6, 0.006], [450e-6, 0.006]] as const)(
+  'Dec21:S4a-g2 matches the kernel for a tube fin that inherits its wall (%s m roughness, %s m radius)', (roughness, outerRadius) => {
+    const fin: ComponentNode = { type: 'tubefinset', name: 'Inherited wall', length: 0.05,
+      finCount: 6, finish: 'rough', surfaceRoughness: roughness, outerRadius };
+    const host: ComponentNode = { type: 'bodytube', length: 0.5, outerRadius: 0.006, thickness: 0.002, children: [fin] };
+    expect(customSurfaceRoughnessLimit(fin, host)).toBeCloseTo(400e-6, 12);
+    const design = OrkRocket.buildTree({ components: [host] });
+    try {
+      const kernelRejected = design.staticInfo().warningTexts?.some(note => note.includes('invalid custom surface roughness')) ?? false;
+      expect(kernelRejected).toBe(roughness === 450e-6);
+      expect(surfaceRoughnessOf(fin, host) === undefined).toBe(kernelRejected);
+    } finally { design.release(); }
+  },
+);
 
 const hash = (data: string) => createHash('sha256').update(data).digest('hex');
 const load = (path: string) => readFileSync(new URL(path, import.meta.url));

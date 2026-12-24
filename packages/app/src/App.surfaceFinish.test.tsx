@@ -6,7 +6,11 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { App } from './App.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
 import { DEFAULT_CONDITIONS } from './services/launchConditions.js';
-import { findNode, updateSubtreeNodes } from './tree/treeModel.js';
+import { physicsKeyOf } from './services/designDerivation.js';
+import { designStateFromSession } from './services/sessionRestore.js';
+import { saveCustomPresets } from './services/presets.js';
+import { findNode, normalizeTree, updateSubtreeNodes } from './tree/treeModel.js';
+import { APP_VERSION } from './version.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | undefined;
@@ -63,7 +67,7 @@ it('patches only the named subtree and reaches finish-bearing parts in nested as
 async function mount(tree: RocketTree) {
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true }));
   localStorage.setItem('online-openrocket.session.v1', JSON.stringify({
-    tree, launch: DEFAULT_CONDITIONS, savedAt: 1,
+    tree, launch: DEFAULT_CONDITIONS, savedAt: 1, configLayers: 1, appVersion: APP_VERSION,
   }));
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline (test)'); }));
   host = document.createElement('div');
@@ -200,6 +204,167 @@ function enterRoughness(value: string): HTMLInputElement {
   });
   return input;
 }
+
+const roughnessHint = () => host.querySelector('[id$="-roughness-fallback"]')?.textContent?.trim();
+const noticeBar = () => host.querySelector('.notice-bar')?.textContent ?? '';
+const button = (text: string) => [...host.querySelectorAll('button')].find(el => el.textContent?.trim() === text)!;
+const history = (direction: 'undo' | 'redo') => act(() => host.querySelector<HTMLButtonElement>(`[data-history-button="${direction}"]`)!.click());
+
+function editField(input: HTMLInputElement, value: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+function savedTree(): RocketTree {
+  act(() => { window.dispatchEvent(new Event('pagehide')); });
+  return JSON.parse(localStorage.getItem('online-openrocket.session.v1')!).tree as RocketTree;
+}
+
+it('Dec21:S3a-g1 keeps the lug roughness during a drag there and back, Undo and Redo', async () => {
+  const tree = design();
+  findNode(tree, 'Core tube')!.children!.push({ type: 'launchlug', id: 'lug', name: 'Custom lug',
+    outerRadius: 0.005, thickness: 0.0005, finish: 'roughunfinished', surfaceRoughness: 300e-6 });
+  await mount(tree);
+  selectRow('Custom lug');
+  const slider = host.querySelector<HTMLInputElement>('input[type="range"][aria-label^="Outer diameter"]')!;
+  const drag = (values: string[]) => {
+    act(() => { slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
+    for (const value of values) editField(slider, value);
+    act(() => { slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); });
+  };
+  drag(['4']);
+  expect(roughnessHint()).toBe('Custom roughness 300 µm is not used: with this bore the limit is 150 µm. The part flies Rough unfinished (250 µm).');
+  expect(findNode(savedTree(), 'lug')?.surfaceRoughness).toBe(300e-6);
+  history('undo');
+  expect(roughnessHint()).toBeUndefined();
+  history('redo');
+  expect(roughnessHint()).toContain('300 µm');
+  drag(['3', '10']);
+  expect(roughnessHint()).toBeUndefined();
+  expect(finishSelect('Surface finish').value).toBe('custom');
+  expect(findNode(savedTree(), 'lug')?.surfaceRoughness).toBe(300e-6);
+});
+
+it.each([
+  ['Tube fins', 'thickness', '16', '0.5'],
+  ['Core tube', 'outerRadius', '4', '16'],
+  ['Tube fins', 'finCount', '8', '4'],
+] as const)('Dec21:S3a-g1 updates the tube-fin hint after editing %s %s', async (part, field, narrow, wide) => {
+  const tree = design();
+  const core = findNode(tree, 'Core tube')!;
+  Object.assign(core, { outerRadius: 0.008, thickness: 0.0005 });
+  core.children!.push({ type: 'tubefinset', id: 'fins', name: 'Tube fins', length: 0.05,
+    finCount: 4, thickness: 0.0005, finish: 'roughunfinished', surfaceRoughness: 450e-6 });
+  await mount(tree);
+  const edit = (value: string) => {
+    selectRow(part);
+    const input = host.querySelector<HTMLInputElement>(`input[id$="-${field}"]`)!;
+    act(() => input.focus());
+    editField(input, value);
+    act(() => input.blur());
+    selectRow('Tube fins');
+  };
+  expect(roughnessHint()).toBeUndefined();
+  edit(narrow);
+  expect(roughnessHint()).toMatch(/450 µm.*limit is.*Rough unfinished/);
+  edit(wide);
+  expect(roughnessHint()).toBeUndefined();
+  expect(finishSelect('Surface finish').value).toBe('custom');
+});
+
+it('Dec21:S3a-g1 leaves the file caution on the bar during a lug edit', async () => {
+  await mount(design());
+  const xml = '<openrocket version="1.10"><rocket><name>File with caution</name><subcomponents><stage><subcomponents><bodytube><length>0.25</length><radius>0.02</radius><material type="bulk" density="0">Weightless</material><subcomponents><launchlug><name>File lug</name><radius>0.005</radius><thickness>0.0005</thickness><length>0.04</length></launchlug></subcomponents></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>';
+  const picker = host.querySelector<HTMLInputElement>('input[aria-label="Open a design file"]')!;
+  Object.defineProperty(picker, 'files', { value: [new File([xml], 'Caution.ork')] });
+  await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
+  const proceed = button('Open without saving');
+  if (proceed) await act(async () => proceed.click());
+  await vi.waitFor(async () => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+    expect(host.textContent).toContain('File lug');
+  }, { interval: 1 });
+  const expand = host.querySelector<HTMLButtonElement>('.notice-bar button[aria-expanded="false"]');
+  if (expand) act(() => expand.click());
+  expect(noticeBar()).toContain('zero bulk density');
+  selectRow('File lug');
+  const custom = enterRoughness('300');
+  act(() => custom.blur());
+  const diameter = host.querySelector<HTMLInputElement>('input[id$="-outerRadius"]')!;
+  act(() => diameter.focus());
+  editField(diameter, '4');
+  act(() => diameter.blur());
+  expect(roughnessHint()).toContain('300 µm');
+  expect(noticeBar()).toContain('zero bulk density');
+});
+
+it('Dec21:S13b-g2 keeps the roughness and the Scale receipt while choosing a finish', async () => {
+  const tree = design();
+  findNode(tree, 'Core tube')!.children!.push({ type: 'tubefinset', id: 'fins', name: 'Custom tube fins',
+    length: 0.05, finCount: 6, outerRadius: 0.006, thickness: 0.001, finish: 'roughunfinished', surfaceRoughness: 400e-6 });
+  await mount(tree);
+  selectRow('Custom tube fins');
+  expect(finishSelect('Surface finish').value).toBe('custom');
+  await act(async () => { button('⤢ Scale…').click(); });
+  act(() => button('0.5×').click());
+  act(() => button('Scale to 50.0 %').click());
+  expect(finishSelect('Surface finish').value).toBe('roughunfinished');
+  expect(findNode(savedTree(), 'fins')?.surfaceRoughness).toBe(400e-6);
+  expect(noticeBar()).toContain('stored custom roughness 400 µm exceeds');
+  choose(finishSelect('Surface finish'), 'smooth');
+  expect(roughnessHint()).toBeUndefined();
+  expect(noticeBar()).toContain('stored custom roughness 400 µm exceeds');
+  history('undo');
+  expect(roughnessHint()).toContain('400 µm');
+  history('undo');
+  expect(finishSelect('Surface finish').value).toBe('custom');
+});
+
+it('Dec21:S3a-b7 keeps the restored physics key and explains zero bulk and active fillet density', async () => {
+  const tree = design();
+  const core = findNode(tree, 'Core tube')!;
+  Object.assign(core, { density: 0, materialName: 'Weightless' });
+  core.children!.push({ type: 'trapezoidfinset', id: 'fillets', name: 'Fillets', filletRadius: 0.001, filletDensity: 0 },
+    { type: 'trapezoidfinset', id: 'dry-fins', name: 'No fillets', filletRadius: 0, filletDensity: 0 });
+  Object.assign(findNode(tree, 'Lower tube')!, { density: 0, overrideMass: 0.01 });
+  Object.assign(findNode(tree, 'strap-on')!, { overrideMass: 0.02, overrideSubcomponentsMass: true });
+  Object.assign(findNode(tree, 'Booster tube')!, { density: 0 });
+  const normalized = normalizeTree(tree);
+  const { state, restoreNotes } = designStateFromSession({ tree, launch: DEFAULT_CONDITIONS, savedAt: 1, configLayers: 1 },
+    { legacyMaxMotorLengthM: null });
+  expect(restoreNotes).toEqual([]);
+  expect(physicsKeyOf(state.tree.components)).toBe(physicsKeyOf(normalized.components));
+  expect(findNode(state.tree, 'Core tube')).toMatchObject({ density: 0, materialName: 'Weightless' });
+  await mount(tree);
+  const fallback = (key: string) => host.querySelector(`[id$="-${key}-fallback"]`)?.textContent;
+  for (const [part, key] of [['Core tube', 'density'], ['Fillets', 'filletDensity']]) {
+    selectRow(part!);
+    expect(fallback(key!)).toBe('A density of 0 cannot be flown: the simulation uses 680 kg/m³ (Cardboard).');
+  }
+  selectRow('No fillets');
+  expect(fallback('filletDensity')).toBeUndefined();
+  selectRow('Lower tube');
+  expect(fallback('density')).toBeUndefined();
+  selectRow('Booster tube');
+  expect(fallback('density')).toBeUndefined();
+});
+
+it('Dec21:S3a-b7 explains stored zero density once the old My part is picked', async () => {
+  saveCustomPresets([{ kind: 'BodyTube', manufacturer: 'Mine', partNo: 'Legacy tube', description: '',
+    savedComponent: true, material: { type: 'BULK', name: 'Weightless', density: 0 } }]);
+  await mount(design());
+  selectRow('Core tube');
+  await act(async () => button('📦 Choose from preset database…').click());
+  const filter = [...host.querySelectorAll('label')].find(label => label.textContent?.includes('My parts only'))!;
+  await act(async () => (filter.control as HTMLInputElement).click());
+  const row = [...host.querySelectorAll<HTMLTableRowElement>('tbody tr')].find(tr => tr.cells[1]?.textContent === 'Legacy tube')!;
+  await act(async () => row.click());
+  expect(host.querySelector('[id$="-density-fallback"]')?.textContent).toContain('680 kg/m³ (Cardboard)');
+  expect(findNode(savedTree(), 'Core tube')).toMatchObject({ density: 0, materialName: 'Weightless' });
+  expect(noticeBar()).not.toContain('zero bulk density');
+});
 
 it('clears custom roughness when choosing a part preset or clearing the field', async () => {
   await mount(design());

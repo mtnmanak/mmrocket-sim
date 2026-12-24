@@ -6,6 +6,16 @@ import {
 import { defaultTree, engineTree, normalizeTree } from './treeModel.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
 import { siToUi } from '../prefs/units.js';
+import { KERNEL_DEFAULT_FIN_POINTS } from './kernelDefaults.js';
+
+it('Dec21:S4a-g3 replaces a restored outline when translation overflows', () => {
+  const notes: string[] = [];
+  const restored = normalizeTree(rocket([{ id: 'fin', type: 'freeformfinset', name: 'Bad fin',
+    points: [[1e308, 0], [-1e308, 0.05], [1e308, 0]] }]), notes);
+  expect(kid(restored)['points']).toEqual(KERNEL_DEFAULT_FIN_POINTS);
+  expect(notes).toEqual([expect.stringMatching(/Bad fin.*points were unreadable.*default outline/)]);
+  expect(tierLines(notes, noteFlags(notes))[0]?.tier).toBe('caution');
+});
 
 it('S3a-b2 stores and edits the rail-button height the kernel flies', () => {
   const node: ComponentNode = { type: 'railbutton', totalHeight: 0, baseHeight: 0.002, flangeHeight: 0.002 };

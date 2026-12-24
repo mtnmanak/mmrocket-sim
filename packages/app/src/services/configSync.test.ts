@@ -20,6 +20,36 @@ import { scaleConfigStageMass } from './configSync.js';
 import { scaleRocket } from '../tree/scaleRocket.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS } from '../prefs/units.js';
 
+it.each([[1.05, false], [0.98, true]] as const)(
+  'Dec21:S13b-g1 checks the inactive motor against an assumed-bore tube’s scaled outside diameter (%s ×)',
+  (factor, warns) => {
+    const tree: RocketTree = { components: [{ type: 'bodytube', id: 'mount', name: 'Motor tube',
+      outerRadius: 0.027, thickness: 0.002, motorMount: true, boreAssumed: true }] };
+    const testMotor = motor('Test');
+    const configs = [cfg('A', {}), cfg('B', { mount: { ...testMotor, spec: { ...testMotor.spec, diameter: 0.054 } } })];
+    const diagnostics = { notes: [] as string[], needsAttention: false };
+    scaleConfigStageMass(configs, 'A', tree, factor, diagnostics);
+    expect(diagnostics.needsAttention).toBe(warns);
+    expect(diagnostics.notes).toEqual(warns ? [expect.stringMatching(/Configuration B.*no longer fits.*outside diameter/)] : []);
+  },
+);
+
+it('Dec21:S13b-g1 judges an inactive motor against the bore chosen in Scale for an estimated tube', () => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', outerRadius: 0.04, thickness: 0.002, length: 0.4, children: [
+    { type: 'innertube', id: 'mount', name: 'Motor tube', outerRadius: 0.02, thickness: 0.002, length: 0.2,
+      motorMount: true, boreAssumed: true },
+  ] }] };
+  const wide = { ...motor('Test'), spec: { ...motor('Test').spec, diameter: 0.04 } };
+  const warnings = (options: Parameters<typeof scaleRocket>[2]) => {
+    const diagnostics = { notes: [] as string[], needsAttention: false };
+    scaleConfigStageMass([cfg('A', {}), cfg('B', { mount: wide })], 'A', tree, 1.05, diagnostics, scaleRocket(tree, 1.05, options).tree);
+    return diagnostics.notes;
+  };
+  // The scaled tube is 42 mm outside: a 40 mm motor could fit while the bore is an estimate, never in a chosen 38 mm bore.
+  expect(warnings({})).toEqual([]);
+  expect(warnings({ mountChoices: { mount: { boreMm: 38 } } })).toEqual([expect.stringMatching(/Configuration B.*40 mm.*no longer fits the 38 mm .*bore/)]);
+});
+
 it.each([false, true])('warns when only an inactive configuration motor is too wide, resized=%s', resized => {
   const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [
     { type: 'bodytube', outerRadius: 0.03, length: 0.4, children: [

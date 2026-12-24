@@ -5,6 +5,7 @@ import {
   classLabel, fitsMount, nearestCommonClass,
 } from '../services/motorDb.js';
 import { includedMotorFigures, OVERRIDE_INCLUDES_MOTOR, STATED_STAGE_FIGURES } from '../services/statedLaunchWeight.js';
+import { hasAssumedMotorBore } from '../services/assumedBore.js';
 import { kernelDefault, kernelNum, KERNEL_DEFAULT_FIN_POINTS } from './kernelDefaults.js';
 import { finCoordinateProblem, finOutlineProblem, kernelFinPoints, MAX_FIN_POINT_M, MAX_FIN_OUTLINE_POINTS, type FinOutlinePoint } from './finOutline.js';
 import { ancestorsOf, motorMounts, mountName, nameOr } from './treeModel.js';
@@ -12,14 +13,14 @@ import { absoluteStations, axialLength, positionOf, startFromPosition, type Abso
 import { lookupTable } from '../services/xmlUtil.js';
 import { TUBE_HOLE_DEFAULTS } from './tubeHoles.js';
 import { limitPatch } from './sanitize.js';
-import { MAX_DIMENSION_M } from './schema.js';
+import { customSurfaceRoughnessLimit, MAX_DIMENSION_M, surfaceFinishPresetLabel, surfaceRoughnessLabel } from './schema.js';
 import { clusterOffsets } from './cluster.js';
 import { resolveTransitionRadii } from './transitionRadii.js';
 import { profileRadius } from './shapeProfile.js';
 import { isTailCone, noseEnds } from './tailCone.js';
 // Under its old local name: this module's field walk carried a private copy
 // of numOrNull until 2026-09-22, and ten call sites read it as `num`.
-import { numOrNull as num } from './nodeNum.js';
+import { numOpt, numOrNull as num } from './nodeNum.js';
 
 /**
  * Scale a whole rocket by one factor — the "upscale/downscale a plan" workflow
@@ -417,7 +418,9 @@ export interface MountPreview {
    * for 0 mm, and the motor checks called a motor that never fitted it lost
    * and sent the reader to a motor browser that lists none for it.
    */
-  verdict: 'on-class' | 'snapped' | 'airframe-left' | 'off-class' | 'resized' | 'solid';
+  verdict: 'on-class' | 'snapped' | 'airframe-left' | 'off-class' | 'resized' | 'solid' | 'assumed-bore';
+  /** Outside diameter used for fit when the file gives no measured bore. */
+  motorFitOutsideMm: number | null;
   /** Why an unchanged zero-bore mount cannot take a motor. */
   noBoreReason: 'filled' | 'wall' | null;
   /** The assigned motor's class (mm), when one is loaded. */
@@ -579,15 +582,19 @@ export function previewMounts(
     // with no bore there is no class to be on, near or off.
     // A wall reaching the axis is also no bore; a requested resize can open
     // it, so judge the final bore (audit 2026-10-11, S4a-4).
-    const noBoreReason = finalBoreMm <= 0 ? (isSolidTube(m) ? 'filled' : 'wall') : null;
-    const verdict: MountPreview['verdict'] = noBoreReason ? 'solid'
+    const motorFitOutsideMm = targetBoreMm === null && hasAssumedMotorBore(m)
+      ? kernelNum(scaledMount, 'outerRadius') * 2000 : null;
+    const noBoreReason = finalBoreMm <= 0 && motorFitOutsideMm === null ? (isSolidTube(m) ? 'filled' : 'wall') : null;
+    const verdict: MountPreview['verdict'] = motorFitOutsideMm !== null ? 'assumed-bore'
+      : noBoreReason ? 'solid'
       : chosenExplicitly ? 'resized'
         : onStandardClass && targetBoreMm === null ? 'on-class'
           : targetBoreMm !== null ? 'snapped'
             : snapMounts && isAirframe ? 'airframe-left'
               : 'off-class';
-    const fits = (boreMm2: number) => motorMm === null
-      || fitsMount(boreMm2, { diameter: motorMm });
+    const fits = (boreMm2: number) => motorMm === null || (motorFitOutsideMm !== null
+      ? motorMm <= motorFitOutsideMm + 1e-9
+      : fitsMount(boreMm2, { diameter: motorMm }));
     // The room inside the scaled host, less this mount's own walls —
     // `outerRadiusForBore` at a zero bore IS the wall, case-airframe branch
     // included. Both through the real `scaleNode`, as the bore above is.
@@ -672,6 +679,7 @@ export function previewMounts(
       verdict,
       noBoreReason,
       motorMm,
+      motorFitOutsideMm,
       isAirframe,
       motorStillFits: fits(finalBoreMm),
       motorFitsUnsnapped: fits(scaledBoreMm),
@@ -845,7 +853,7 @@ export function scaleRocket(
   /** Stages whose overrides were the file's stated LAUNCH weight — see below. */
   const statedLaunch: { name: string; motor: string; hadMass: boolean; hadCg: boolean }[] = [];
 
-  const walk = (nodes: ComponentNode[]): ComponentNode[] => nodes.map((n) => {
+  const walk = (nodes: ComponentNode[], parent?: ComponentNode): ComponentNode[] => nodes.map((n) => {
     const type = n.type as string;
     if (FIXED_SIZE.has(type)) fixedSeen.add(type);
     if (type === 'launchlug') lugSeen.add(type);
@@ -879,6 +887,13 @@ export function scaleRocket(
     for (const key of defaultEnds.get(n) ?? []) {
       Object.assign(scaled, limitPatch(n, { [key]: round(0.025 * k) }, limitNotes, units));
     }
+    const roughness = numOpt(scaled, 'surfaceRoughness');
+    if (type === 'tubefinset' && roughness !== undefined) {
+      const limit = customSurfaceRoughnessLimit(scaled, parent);
+      if (roughness > limit) {
+        limitNotes.push(`“${noteField(nameOr(scaled, 'Tube fins'))}”: the stored custom roughness ${surfaceRoughnessLabel(roughness)} exceeds the scaled bore limit of ${surfaceRoughnessLabel(limit)}. The part flies ${surfaceFinishPresetLabel(scaled)}.`);
+      }
+    }
     // A RASAero stage whose overrides are the file's stated LAUNCH figures,
     // motor still inside them (services/statedLaunchWeight.ts). Scaling has
     // just multiplied that motor's weight by k³ along with the airframe's,
@@ -909,7 +924,7 @@ export function scaleRocket(
         delete scaled['overrideSubcomponentsCG'];
       }
     }
-    return n.children ? { ...scaled, children: walk(n.children) } as ComponentNode : scaled;
+    return n.children ? { ...scaled, children: walk(n.children, scaled) } as ComponentNode : scaled;
   });
 
   let next: RocketTree = { ...tree, components: walk(tree.components) };
@@ -938,7 +953,9 @@ export function scaleRocket(
         // mount type. The wall it uses is the SCALED wall (this runs on the
         // scaled tree), so the snapped tube keeps the proportions the scale
         // gave it and only its bore lands on the standard size.
-        out = { ...n, ...limitPatch(n, { outerRadius: round(outerRadiusForBore(n, target)) }, limitNotes, units) } as ComponentNode;
+        // The bore is now the one that was asked for, not the file's estimate (as with a typed wall in updateNode).
+        out = { ...n, ...limitPatch(n, { outerRadius: round(outerRadiusForBore(n, target)) }, limitNotes, units),
+          ...(n['boreAssumed'] === true ? { boreAssumed: false } : {}) } as ComponentNode;
       }
       return out.children ? { ...out, children: snap(out.children) } as ComponentNode : out;
     });
@@ -953,7 +970,9 @@ export function scaleRocket(
     const head = `${noteField(m.name)}: ${motorDimension(m.boreMm)} bore becomes ${motorDimension(m.scaledBoreMm)}`;
     // Switched on the SAME discriminant the dialog renders from — see
     // `MountPreview.verdict`.
-    if (m.verdict === 'solid') {
+    if (m.motorFitOutsideMm !== null) {
+      mountNotes.push(`${noteField(m.name)}: scaled outside diameter ${motorDimension(m.motorFitOutsideMm)}. The file’s bore was estimated. Measure the actual bore before building.`);
+    } else if (m.verdict === 'solid') {
       mountNotes.push(m.noBoreReason === 'wall'
         ? `${noteField(m.name)}: its wall reaches or passes its radius, so it has no bore. Reduce its wall thickness to fit a motor.`
         : `${noteField(m.name)}: solid (filled), so it has no bore and no motor fits it, scaled or not.`
@@ -993,7 +1012,9 @@ export function scaleRocket(
       // is undone by choosing another, so do not send them to the tick box.
       const snapLostIt = m.verdict === 'snapped' && m.motorFitsUnsnapped;
       mountNotes.push(`${noteField(m.name)}: the ${motorDimension(m.motorMm)} motor loaded in it no longer `
-        + `fits the ${motorDimension(m.finalBoreMm)} bore.`
+        + `fits ${m.motorFitOutsideMm === null
+          ? `the ${motorDimension(m.finalBoreMm)} bore`
+          : `within the ${motorDimension(m.motorFitOutsideMm)} outside diameter`}.`
         + (snapLostIt
           ? ' Snapping to the standard size is what lost it — untick “Snap to standard motor'
             + ` sizes” and the scaled ${motorDimension(m.scaledBoreMm)} bore still takes it.`

@@ -24,7 +24,8 @@ import { NumField } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
 import {
   applyFieldLimit, blankValue, customSurfaceRoughnessLimit, DISPLAY_NAME, FIELDS, FINISH, MAX_BULK_DENSITY, MAX_RECOVERY_DENSITY, METRES_PER_MICROMETRE, nearestFinish,
-  POSITIONABLE, presetSurfaceRoughness, supportsCustomSurfaceRoughness, SURFACE_FINISH_HELP, surfaceRoughnessOf, type FieldDef,
+  POSITIONABLE, presetSurfaceRoughness, supportsCustomSurfaceRoughness, SURFACE_FINISH_HELP, surfaceFinishPresetLabel,
+  surfaceRoughnessLabel, surfaceRoughnessOf, type FieldDef,
 } from '../tree/schema.js';
 import {
   bodyDragReference, enclosingCopyCount, fairingCd, fairingDeliveredCd, fairingFrontalArea, findParent,
@@ -74,7 +75,7 @@ import { buildPrintPack, printOffer, SINGLE_BUTTON, ZIP_MIME } from '../services
 import { AERO_NAME } from '../prefs/aeroChoice.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { printerName, toPrinterVolume } from '../prefs/printers.js';
-import { noticeComparison, noticeEqual, noticeQuantity, fmtFieldValue, fmtSi, fmtSig, niceStep, QUANTITY_LABEL, siToUi, uiToSi, type Quantity } from '../prefs/units.js';
+import { noticeComparison, noticeEqual, noticeNumber, noticeQuantity, fmtFieldValue, fmtSi, fmtSig, niceStep, QUANTITY_LABEL, siToUi, uiToSi, type Quantity } from '../prefs/units.js';
 import { BULK_MATERIALS, LINE_MATERIALS, SURFACE_MATERIALS, type MaterialDef } from '../data/materials.js';
 import { elasticCordNote } from '../services/elasticCordNote.js';
 import { PresetPicker, ringDiameterWarning } from './PresetPicker.js';
@@ -1388,9 +1389,16 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         </Note>;
       }
     }
+    const bulk = KERNEL_DEFAULT_MATERIALS.bulk;
+    const densityHint = raw !== undefined && raw <= 0 && massOverride === undefined
+      && (f.key === 'density' || (f.key === 'filletDensity' && num(node, 'filletRadius', 0) > 0))
+      && !(node.id && suppressingAncestor(tree, node.id, 'overrideSubcomponentsMass', 'overrideMass'))
+      ? `A density of ${noticeNumber(siToUi('density', prefs.units.density, raw))} cannot be flown: the simulation uses ${noticeNumber(siToUi('density', prefs.units.density, bulk.density))} ${prefs.units.density} (${bulk.name}).`
+      : undefined;
     const describedBy = [
       (emptyShoulder || f.help) && idFor(`${f.key}-hint`),
       shoulderNotice && idFor(`${f.key}-shoulder-limit`),
+      densityHint && idFor(`${f.key}-fallback`),
     ].filter(Boolean).join(' ') || undefined;
 
     const fieldLabel = (
@@ -1455,6 +1463,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         />
         {catalogueChip}
         {shoulderNotice}
+        {densityHint && <p className="hint" id={idFor(`${f.key}-fallback`)}>{densityHint}</p>}
         {f.help && <p className="hint" id={idFor(`${f.key}-hint`)}>{f.help}</p>}
         {emptyShoulder && (
           <p className="hint" id={idFor(`${f.key}-hint`)}>
@@ -1955,6 +1964,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             const roughnessParent = parent === 'stage' ? undefined : parent ?? undefined;
             const roughness = isFinish ? surfaceRoughnessOf(node, roughnessParent) : undefined;
             const maxRoughness = isFinish ? customSurfaceRoughnessLimit(node, roughnessParent) : 0;
+            const storedRoughness = numOpt(node, 'surfaceRoughness');
+            const roughnessOverLimit = storedRoughness !== undefined && storedRoughness > maxRoughness;
             return (
               <Fragment key={f.key}>
               <div className="field">
@@ -2014,7 +2025,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   <NumField id={idFor('surfaceRoughness')} value={roughness === undefined ? undefined : roughness / METRES_PER_MICROMETRE}
                     ariaLabel="Custom roughness (µm)" nullable min={0} max={maxRoughness / METRES_PER_MICROMETRE}
                     step={1} placeholder="Use preset" clampToBounds
-                    describedBy={idFor('roughness-limit')}
+                    describedBy={roughnessOverLimit ? `${idFor('roughness-limit')} ${idFor('roughness-fallback')}` : idFor('roughness-limit')}
                     autoValue={presetSurfaceRoughness(String(node['finish'] ?? FINISH.dflt)) / METRES_PER_MICROMETRE}
                     onClamp={(requested, flown) => setRoughnessNotice(`Entered ${requested} µm. The app uses ${Number(flown.toPrecision(12))} µm instead.`)}
                     onCommit={(value) => {
@@ -2026,6 +2037,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                       }
                     }} />
                   <span id={idFor('roughness-limit')} className="hint">Range 0 to {Number((maxRoughness / METRES_PER_MICROMETRE).toPrecision(12))} µm.</span>
+                  {roughnessOverLimit && <p className="hint" id={idFor('roughness-fallback')}>
+                    Custom roughness {surfaceRoughnessLabel(storedRoughness)} is not used: with this bore the limit is {surfaceRoughnessLabel(maxRoughness)}. The part flies {surfaceFinishPresetLabel(node)}.
+                  </p>}
                   <div role="status">{roughness !== undefined && roughnessNotice && <Note as="p" tier="caution">{roughnessNotice}</Note>}</div>
                 </div>}
                 {sdiff && typeof sdiff.want === 'string' && (() => {

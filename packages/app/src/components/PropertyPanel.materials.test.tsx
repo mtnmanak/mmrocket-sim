@@ -30,6 +30,12 @@ it('warns when saving a named material sets an unreadable library aside', () => 
   expect(loadUserMaterials()).toEqual([{ kind: 'bulk', name: 'My mix', density: 900 }]);
 });
 const treeOf = (...children: ComponentNode[]): RocketTree => ({ name: 'Materials', components: [{ type: 'stage', id: 's', children }] });
+it('Dec21:S3a-b7 gives the density that flies in the chosen unit', () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { density: 'g/cm³' } }));
+  show(tube('t', { density: 0 }));
+  expect(host.querySelector('[id$="-density-fallback"]')?.textContent)
+    .toBe('A density of 0 cannot be flown: the simulation uses 0.68 g/cm³ (Cardboard).');
+});
 it('J4 r4 names a blank stage covering a component override', () => {
   const node = tube('t', { overrideMass: 0.1 });
   const tree = treeOf(node);

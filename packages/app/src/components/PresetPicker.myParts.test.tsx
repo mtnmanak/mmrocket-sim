@@ -10,6 +10,7 @@ import {
 import type { ComponentNode } from '@online-openrocket/engine';
 import { downloadBlob } from '../services/saveFile.js';
 import * as presets from '../services/presets.js';
+import { INITIAL_UNITS, noticeQuantity } from '../prefs/units.js';
 
 vi.mock('../data/presets.json', () => ({ default: { presets: [
   { kind: 'BodyTube', manufacturer: 'Factory', partNo: 'B1', altPartNos: ['BT-1'], description: 'Bundled tube', length: 0.2, outsideDiameter: 0.03 },
@@ -193,6 +194,34 @@ describe('M2.3 My parts picker', () => {
     expect(applyPresetLinks([{ node, manufacturer: second.manufacturer, partNo: second.partNo }],
       catalogue, [], { ownFile: true })).toBe(1);
     expect(node['presetPartNo']).toBe(second.partNo);
+  });
+
+  it('Dec21:S7c-b8 leaves a drag area blank that no unit can show, and names a size in the chosen unit', async () => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { length: 'in' } }));
+    const huge: Preset = { kind: 'Parachute', manufacturer: 'Mine', partNo: 'HUGE', description: '',
+      diameter: 1, dragCoefficient: 1e306, packedDiameter: 0.03, packedLength: 5000 };
+    const mocks = [vi.spyOn(presets, 'loadPresets').mockResolvedValue([huge]), vi.spyOn(presets, 'loadBundledPresets').mockResolvedValue([huge])];
+    onTestFinished(() => mocks.forEach(mock => mock.mockRestore()));
+    const node: ComponentNode = { type: 'parachute', id: 'chute' };
+    act(() => root.render(<PrefsProvider><PresetPicker type="parachute" node={node} parentRadius={0.02} onApply={apply} onClose={close} /></PrefsProvider>));
+    await flush();
+    expect([...rows()[0]!.cells].map(cell => cell.textContent).filter(text => /Infinity|∞|NaN|e\+|—/.test(text ?? ''))).toEqual([]);
+    act(() => rows()[0]!.click());
+    expect(apply.mock.calls[0]?.[1]).toContainEqual(expect.stringContaining(`packed length (${noticeQuantity('length', 5000, { ...INITIAL_UNITS, length: 'in' })})`));
+  });
+
+  it('Dec21:S3a-b7 imports and picks a saved zero-density My part without a storage or repair caution', async () => {
+    const row: Preset = { ...CUSTOM, savedComponent: true,
+      material: { name: 'Weightless', type: 'BULK', density: 0 } };
+    await render();
+    await importCsv(presetsToCsv([row]));
+    expect(host.textContent).toContain('Imported 1 preset(s)');
+    expect(host.querySelector('.message-caution')).toBeNull();
+    const notes: string[] = [];
+    expect(loadCustomPresets(notes)[0]?.material).toEqual(row.material);
+    expect(notes).toEqual([]);
+    act(() => rows().find(result => result.cells[1]?.textContent === row.partNo)!.click());
+    expect(apply.mock.calls[0]).toEqual([expect.objectContaining({ density: 0, materialName: 'Weightless' })]);
   });
   it.each([false, true])('Dec21:S10b-b4 names the dimension-matched legacy My parts definition (own file=%s)', async (ownFile) => {
     const first = { ...CUSTOM, partNo: 'T1', description: 'Wide tube\u202e', outsideDiameter: 0.05 };

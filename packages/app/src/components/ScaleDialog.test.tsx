@@ -153,6 +153,19 @@ afterEach(() => {
 });
 
 describe('ScaleDialog', () => {
+  it('Dec21:S13b-g1 gives the outside diameter for a mount whose bore the file did not state', async () => {
+    const design = tree();
+    await render({}, design);
+    const row = () => host.querySelector('[aria-labelledby="scale-mounts"] li')!.textContent;
+    expect(row()).not.toContain('estimated');
+    act(() => root.unmount());
+    root = createRoot(host);
+    findNode(design, 'm')!['boreAssumed'] = true;
+    await render({}, design);
+    // The dialog opens at 2x: 29 mm outside becomes 58 mm.
+    expect(row()).toMatch(/scaled outside diameter 58 mm .*The file’s bore was estimated\. Measure the actual bore before building\./);
+  });
+
   it('S3b-b1 greys out a standard bore that puts the cluster through the airframe', async () => {
     const design: RocketTree = { components: [{ type: 'stage', children: [
       { type: 'bodytube', id: 'body', length: 0.2, outerRadius: 0.016, thickness: 0.001, children: [

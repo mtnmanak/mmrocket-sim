@@ -1,5 +1,6 @@
 import { noteField } from './noteField.js';
 import { cautionNote } from './importNotes.js';
+import { INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { backUpUnreadableStore } from './storeBackup.js';
 import type { ComponentNode, ComponentType } from '@online-openrocket/engine';
 import { csvCell, csvDensityCommaHint, unescapeCsvText } from './csvUtil.js';
@@ -8,7 +9,7 @@ import { numOpt } from '../tree/nodeNum.js';
 import { nameOr } from '../tree/treeModel.js';
 import { clusterCount } from '../tree/cluster.js';
 import { lineInstanceCount } from '../tree/counts.js';
-import { blankValue } from '../tree/schema.js';
+import { blankValue, MAX_DIMENSION_M } from '../tree/schema.js';
 import { shapeIsClippable, shapeParamDefault, shapeUsesParameter } from '../tree/shapeProfile.js';
 // The ONE manufacturer alias table + part-number key, shared with the preset
 // pipeline so the app matches a file's part the same way the database dedupes.
@@ -433,7 +434,7 @@ export function presetPatch(
    * Pick options. `saved`: only an interactive My part pick restores saved automatic and extra fields.
    * `notes`: receives the pick's user-readable notes (for example a ring whose catalogue diameters cannot be applied).
    */
-  options?: { saved?: boolean; notes?: string[] },
+  options?: { saved?: boolean; notes?: string[]; units?: UnitSelection },
 ): Partial<ComponentNode> {
   if (type === 'centeringring' && n(p, 'insideDiameter') !== undefined && n(p, 'outsideDiameter') !== undefined
     && n(p, 'insideDiameter')! >= n(p, 'outsideDiameter')!) {
@@ -454,6 +455,17 @@ export function presetPatch(
     set('materialName', p.material.name);
     set('density', p.material.density);
   }
+  const packedSize = (column: 'packedDiameter' | 'packedLength', scale = 1): number | undefined => {
+    if (p[column] === undefined) return undefined;
+    const value = n(p, column);
+    const max = MAX_DIMENSION_M * scale;
+    if (value !== undefined && value >= 0 && value <= max) return value / scale;
+    const units = options?.units ?? INITIAL_UNITS;
+    const size = value === undefined ? '' : ` (${noticeQuantity('length', value, units)})`;
+    const field = column === 'packedDiameter' ? 'packed diameter' : 'packed length';
+    options?.notes?.push(`${noteField(p.manufacturer)} ${noteField(p.partNo)}: the catalogue's ${field}${size} is outside the supported range and was not applied. Check the packed size against the recovery bay before flying.`);
+    return undefined;
+  };
   // A catalogued mass of ZERO is not a part that weighs nothing, it is a row
   // that states no mass — and `overrideMass: 0` makes the component contribute
   // nothing at all while every other field still looks right, which on a nose
@@ -638,14 +650,19 @@ export function presetPatch(
       // a bare `auto`; a later tube edit does not re-size it. No radius from
       // the parent (0): the row's own, as MassObject.getAutoRadius keeps.
       if (place) {
-        const pl = pos(n(p, 'packedLength'));
-        const pr = half(pos(n(p, 'packedDiameter')));
+        const pl = pos(packedSize('packedLength'));
+        const pr = pos(packedSize('packedDiameter', 2));
         set('packedLength', pl);
         set('packedRadius', pr);
         const R = place.parentRadius;
         if (pl !== undefined && pr !== undefined && Number.isFinite(R) && R > 0) {
-          set('packedRadius', R);
-          set('packedLength', (pr * pr * pl) / (R * R));
+          const fitted = (pr * pr * pl) / (R * R);
+          if (R <= MAX_DIMENSION_M && Number.isFinite(fitted) && fitted > 0 && fitted <= MAX_DIMENSION_M) {
+            set('packedRadius', R);
+            set('packedLength', fitted);
+          } else {
+            options?.notes?.push(`${noteField(p.manufacturer)} ${noteField(p.partNo)}: fitting the packed size to this bay would exceed the supported range. The catalogue packed size was kept. Check it against the recovery bay before flying.`);
+          }
         }
       }
       break;
@@ -675,6 +692,11 @@ export function presetPatch(
       if (key === 'shapeParameter' && !shapeUsesParameter(shape)) continue;
       // A placed canopy was already fitted to its new bay above.
       if (type === 'parachute' && place && (key === 'packedRadius' || key === 'packedLength')) continue;
+      if (key === 'packedRadius' || key === 'packedLength') {
+        const size = packedSize(key === 'packedRadius' ? 'packedDiameter' : 'packedLength', scale);
+        if (size !== undefined || p[column] === undefined) own(key, size);
+        continue;
+      }
       const raw = n(p, column);
       let value = raw;
       if (key === 'cd' || key === 'diameter') value = raw !== undefined && raw > 0 ? raw : undefined;

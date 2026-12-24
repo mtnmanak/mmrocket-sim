@@ -1164,7 +1164,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/autosaveBackup.ts': 2,
     // W4M S7c-5 compares CSV cell counts before mapping. The mixed-width
     // regression keeps a shorter row and rejects both overflowing records.
-    'services/presets.ts': reviewedCensus.app['services/presets.ts'] + 1,
+    'services/presets.ts': reviewedCensus.app['services/presets.ts'] + 1 + 3, // Dec21:S7c-b8 checks the representable packed sizes before and after fitting.
     // W3E S11-5 rewrites the check tooltip to describe the automatic cooldown.
     // MotorBrowser.test checks both waits and the immediate manual check.
     // W4-r30 adds two CSS class literals containing "range". MotorBrowser.test
@@ -1173,7 +1173,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'components/MotorBrowser.tsx': reviewedCensus.app['components/MotorBrowser.tsx'] + 3,
     // W3C S3b-b1 enforces the existing mount bore limit at the Scale writer.
     // scaleRocket.test covers rejected and accepted calls without the dialog.
-    'tree/scaleRocket.ts': reviewedCensus.app['tree/scaleRocket.ts'] + 1,
+    // Dec21:S13b-g1 checks the actual motor width against scaled outside diameter for assumed bores.
+    // Dec21:S13b-g2 compares stored roughness with the scaled bore limit, including inherited walls.
+    'tree/scaleRocket.ts': reviewedCensus.app['tree/scaleRocket.ts'] + 1 + 2 + 1,
     // W2O removed a duplicate message (-1). W3C S3c-b4 adds the refresh checks
     // (+2) and checks the revision, time and byte count in the Recent read (+3).
     // RecentDesignsDialog and recentDesigns tests exercise those identity checks.
@@ -1271,10 +1273,12 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:M5G retires the paired figure banner, counts enclosing drag copies
     // and tests the transition cap's clamped opening. PropertyPanel tests cover
     // one/two copies and walls below/above the radius. These are display gates.
-    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 14,
+    // Dec21:S3a-g1 and S3a-b7 show a fallback only when the stored roughness or applicable density cannot fly.
+    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 14 + 6,
     // W4I S3b-g5 converts a spinner step to the preferred motor dimension.
     // ScaleDialog.test covers clicking and ArrowUp. Fit limits are unchanged.
-    'components/ScaleDialog.tsx': reviewedCensus.app['components/ScaleDialog.tsx'] + 1,
+    'components/ScaleDialog.tsx': reviewedCensus.app['components/ScaleDialog.tsx'] + 1 + 2, // Dec21:S13b-g1 renders the shared verdict and outside limit.
+    'services/configSync.ts': 1, // Dec21:S13b-g1 chooses the units-formatted dimension from Scale's shared fit result.
     // W2H S7b-12 checks ordered on-guide travel and the clipped guide end.
     // W2-t shares the same noticeEqual call across both profile formats.
     // railNeeded.test covers invalid order, the clipped end and first-passage rebounds.
