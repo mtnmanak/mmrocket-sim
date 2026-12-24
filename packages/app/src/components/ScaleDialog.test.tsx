@@ -533,6 +533,22 @@ describe('ScaleDialog', () => {
     expect(applyButton().textContent).toBe('Scale to 201.9 %');
   });
 
+  it('Dec21:S3b-b10 focuses and steps from the full catalogue diameter in metres', async () => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { length: 'm' } }));
+    await render();
+    const select = host.querySelector('select')!;
+    const option = [...select.options].find(o => o.textContent?.includes('Other dup'))!;
+    act(() => {
+      select.value = option.value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const target = numberInputs()[1]!;
+    act(() => target.focus());
+    expect(target.value).toBe('0.10201');
+    act(() => { target.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); });
+    expect(target.value).toBe('0.10301');
+  });
+
   /**
    * Audit 2026-09-22: nothing bounded the mount sizes or the factor. A 380 mm
    * custom bore previewed as "resized" in a 98 mm rocket and applied a motor

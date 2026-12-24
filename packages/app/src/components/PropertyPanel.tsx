@@ -1065,7 +1065,11 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   ) && (
     numOpt(node, 'foreRadius') === undefined || numOpt(node, 'aftRadius') === undefined
   ) ? solidContextFor(tree, node) : null, [tree, node]);
-  const lenToUi = (si: number) => Number(siToUi('length', lengthSym, si).toFixed(6));
+  const lenToUi = (si: number) => {
+    const value = siToUi('length', lengthSym, si);
+    return Math.abs(value) <= 1e-10 ? 0 : value;
+  };
+  const roundedLenToUi = (si: number) => Number(lenToUi(si).toFixed(6));
   const lenFromUi = (ui: number) => uiToSi('length', lengthSym, ui);
   const massSym = prefs.units.mass;
 
@@ -2265,8 +2269,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             className="file-btn"
             style={{ marginTop: 6 }}
             title={tab.toTube
-              ? `Set the estimated tab depth for the fitted tube (${lenToUi(tab.depth)} ${lengthSym})`
-              : `No reachable tube at the tab. Set tab depth to the body tube wall (${lenToUi(tab.depth)} ${lengthSym})`}
+              ? `Set the estimated tab depth for the fitted tube (${roundedLenToUi(tab.depth)} ${lengthSym})`
+              : `No reachable tube at the tab. Set tab depth to the body tube wall (${roundedLenToUi(tab.depth)} ${lengthSym})`}
             onClick={() => onPatch(tab.patch)}
           >
             {tab.toMount ? 'Fit tab to motor tube' : tab.toTube ? 'Fit tab to inner tube' : 'Fit tab to body wall'}
@@ -2288,7 +2292,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             disabled={shoulder.solid}
             title={shoulder.solid
               ? 'The adjacent tube is solid (filled), so it has no bore for a shoulder to fit into.'
-              : `Set the shoulder to the adjacent tube's inner ${prefs.radiusMode} (${lenToUi(shown)} ${lengthSym})`}
+              : `Set the shoulder to the adjacent tube's inner ${prefs.radiusMode} (${roundedLenToUi(shown)} ${lengthSym})`}
             onClick={() => onPatch(shoulder.patch)}
           >
             Fit shoulder to tube ⌀
@@ -2606,9 +2610,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               />
               <ValueSlider
                 ariaLabel="Position offset"
-                value={lenToUi(pos.offset)}
-                min={lenToUi(-parentLenSi)}
-                max={lenToUi(parentLenSi)}
+                value={roundedLenToUi(pos.offset)}
+                min={roundedLenToUi(-parentLenSi)}
+                max={roundedLenToUi(parentLenSi)}
                 step={niceStep(siToUi('length', lengthSym, 0.001))}
                 onChange={(v, pointer) => {
                   // The keyboard steps exactly: snapping an arrow press put it

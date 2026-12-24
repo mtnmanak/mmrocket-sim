@@ -8,7 +8,7 @@ import { LineSample } from './LineSample.js';
 import { chartSummary, nameChartCanvas } from '../chartSummary.js';
 import { formatReadout, tooltipPlugin } from '../chartTooltip.js';
 import { panelHeight, panZoomPlugin, plotIsZoomed, resetPlots, zoomPercent } from '../chartPanZoom.js';
-import { comparisonMembers, convertedValues, directionDash, phaseData, usableSeries,
+import { comparisonMembers, convertedValues, directionDash, flightChartTitle, phaseData, usableSeries,
   type ComparisonPreset, type SeriesDef } from '../flightChartModel.js';
 import { UnitChip } from './UnitChip.js';
 import { emphasizeSeries } from '../chartEmphasis.js';
@@ -30,7 +30,7 @@ const phaseDash = (d: ReturnType<typeof directionDash>, direction: string) =>
 
 /** One branch, real scales. Phase plots never enter either time-sync bus. */
 export function ComparisonChart({ series, preset, catalog, flightName, plots, onZoomChange, onStatus, csvNote, emphasis = null,
-  events = NO_EVENTS, selectedEvents = NO_SELECTION }: {
+  events = NO_EVENTS, selectedEvents = NO_SELECTION, modelLimit }: {
   events?: FlightEvent[];
   selectedEvents?: readonly string[];
   emphasis?: keyof FlightSeries | null;
@@ -42,6 +42,7 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
   onZoomChange: (zoomed: boolean, percent: number) => void;
   onStatus?: (message: string) => void;
   csvNote?: string;
+  modelLimit?: string | null;
 }) {
   const { prefs, daylight, resolvedTheme } = usePrefs();
   const ref = useRef<HTMLDivElement>(null);
@@ -74,21 +75,22 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
     onStatus?.(status);
     return () => onStatus?.('');
   }, [onStatus, status]);
+  const title = flightChartTitle(flightName, modelLimit);
   const summary = useMemo(() => {
     const axes = members.map((d) => `${d.axis} axis: ${labelled(d)}`).join('; ');
     if (prepared) {
       const range = prepared.xs.length ? `${formatReadout(prepared.xs[0])} to ${formatReadout(prepared.xs.at(-1))} ${altitude.unit}` : 'no data';
-      return `${preset.title} — ${flightName}. ${axes}. ${preset.x === 'altitude' ? 'Altitude above launch' : labelled(altitude)}: ${range}. `
+      return `${preset.title}${title.text}. ${axes}. ${preset.x === 'altitude' ? 'Altitude above launch' : labelled(altitude)}: ${range}. `
         + prepared.runs.map((run, i) => chartSummary({
           title: `${run.direction} portion ${i + 1}`, x: run.samples.map((s) => s.time),
           at: (t) => `${formatReadout(t)} s`,
           series: [{ label: labelled(members[0]!), values: run.samples.map((s) => members[0]!.f?.(s.velocity) ?? s.velocity) }],
         })).join(' ') + (csvNote ? ` ${csvNote}` : '');
     }
-    return chartSummary({ title: `${preset.title} — ${flightName}. ${axes}. Time (s)`,
+    return chartSummary({ title: `${preset.title}${title.text}. ${axes}. Time (s)`,
       x: series.time, at: (t) => `${formatReadout(t)} s`,
       series: members.map((d, i) => ({ label: labelled(d), values: values[i]! })), source: csvNote });
-  }, [members, prepared, altitude, preset.title, preset.x, flightName, series, values, csvNote]);
+  }, [members, prepared, altitude, preset.title, preset.x, title.text, series, values, csvNote]);
   const summaryRef = useRef(summary);
   summaryRef.current = summary;
   useEffect(() => { if (ref.current) nameChartCanvas(ref.current, summary); }, [summary]);
@@ -235,8 +237,8 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
   const start = Math.min(page * pageSize, Math.max(0, Math.floor((series.time.length - 1) / pageSize) * pageSize));
   return <section className="chart-panel comparison-panel">
     <div className="chart-panel-head">
-      <h3>{preset.title} — {flightName}</h3>
-      {available && <PlotImage container={ref} title={`${preset.title} — ${flightName}. X: ${phase ? labelled(altitude) : 'Time (s)'}. ${members.map(labelled).join('; ')}`}
+      <h3>{preset.title}{title.identity}{title.qualification && <span className="chart-model-limit">{title.qualification}</span>}</h3>
+      {available && <PlotImage container={ref} title={`${preset.title}${title.text}. X: ${phase ? labelled(altitude) : 'Time (s)'}. ${members.map(labelled).join('; ')}`}
         captions={phase ? [] : eventCaptions(events, selectedEvents)} legend={legendEntries} />}
       <button className="chart-btn" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}
         aria-label={`${expanded ? 'Restore' : 'Expand'} ${preset.title} chart`}>{expanded ? 'Restore size' : 'Expand'}</button>
@@ -279,7 +281,7 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
         {tableOpen && <>
           <div ref={tableRegion} className="comparison-table-scroll" tabIndex={0} role="region" aria-label="Comparison samples">
             <table>
-              <caption>{preset.title} — {flightName}. Recorded samples, six significant digits.</caption>
+              <caption>{preset.title}{title.text}. Recorded samples, six significant digits.</caption>
               <thead><tr><th scope="col">Time (s)</th>{tableMembers.map((d, i) => <th scope="col" key={`${i}-${String(d.key)}`}>{labelled(d)}</th>)}</tr></thead>
               <tbody>{series.time.slice(start, start + pageSize).map((t, i) => <tr key={start + i}>
                 <td>{formatReadout(t)}</td>{tableValues.map((v, j) => <td key={j}>{formatReadout(v[start + i])}</td>)}

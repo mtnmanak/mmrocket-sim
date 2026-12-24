@@ -21,7 +21,7 @@ import { formatReadout, tooltipPlugin } from '../chartTooltip.js';
 import { chartSummary, nameChartCanvas } from '../chartSummary.js';
 import { downloadBlob, rocketDisplayName, stampedName } from '../services/fileName.js';
 import { aeroModelLabel, hasAerodynamicForce, hasLoadedCg, shownCp } from '../services/simReport.js';
-import { CP_AOA_DEGREES, dragTableCsv, sweepCp, type DragTableMeta } from '../services/dragTable.js';
+import { CP_AOA_DEGREES, POWER_ON_ASSUMPTION, dragTableCsv, sweepCp, type DragTableMeta } from '../services/dragTable.js';
 import { GestureHints } from './FlightCharts.js';
 import { rollPlaneAnalysis } from '../services/rollPlaneAnalysis.js';
 import { GlossaryHelp } from './GlossaryHelp.js';
@@ -526,7 +526,11 @@ function SweepAltitudeBox({ altM, altUnit, onCommit }: {
     // outside a `.field` nothing else sizes it. React's onBlur is focusout,
     // so it hears the input inside; its onChange likewise hears the input's.
     <span ref={wrapRef} className="inline-numfield" style={{ width: 96 }}
-      onChangeCapture={() => { typing.current = true; }}
+      onChangeCapture={() => {
+        typing.current = true;
+        // Dec21:S3b-5: only this draft can supply a new altitude on blur.
+        setHeld(null);
+      }}
       onChange={() => { typing.current = false; }}
       onBlur={() => {
         if (held === null) return;
@@ -558,8 +562,10 @@ function SweepAltitudeBox({ altM, altUnit, onCommit }: {
   );
 }
 
-export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, aeroLabel, designName, fileMachAlt, unresolvedLoadout, open: openProp, onOpenChange }: {
+export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, aeroLabel, designName, fileMachAlt, unresolvedLoadout, multiStage = false, open: openProp, onOpenChange }: {
   rocket: OrkRocket;
+  /** Serial and parallel stages both count. */
+  multiStage?: boolean;
   /**
    * Controlled open state. Design holds it (CFG-SPEC B2) so the panel stays as
    * the user left it across workspace switches for the session; omitted, the
@@ -585,9 +591,9 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
   unresolvedLoadout?: string | null;
   /**
    * The design's own Mach-Alt conditions table, when it came from a RASAero
-   * .CDX1 that carries one (`importCdx1(...).machAlt`). Its only effect is to
-   * OFFER a third Conditions choice — nothing is applied until the user picks
-   * it, so a file with a table still sweeps at sea level until asked.
+   * .CDX1 that carries one (`importCdx1(...).machAlt`). The saved Conditions
+   * choice uses this table when available and falls back to sea level for
+   * designs without one.
    */
   fileMachAlt?: MachAlt;
 }) {
@@ -647,9 +653,7 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
   // when the model changes — so switching the supersonic model off at Mach 25
   // swept the new Barrowman handle all the way to Mach 25 first, then again to
   // 5 (LEM-IV, real kernel: 350-540 ms, against 160 for the one sweep to 5).
-  // The effect stays, to bring the CHOICE down too, so switching the model
-  // back on starts from 5 as it always has; by then the sweep is already the
-  // right one and its memo does not re-run.
+  // Dec21:S3b-b7: keep the stored choice for tabs and models that can use it.
   const machTop = supersonicModel ? machMax : Math.min(machMax, CLASSIC_MACH_MAX);
   // The model's limitation rides IN the chart's title (D7 §5, R27), not only in
   // a footnote under the third chart: same conditions as those footnotes.
@@ -661,20 +665,6 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
       ? '. Above about Mach 2, CP can be too far forward and show too little stability margin.' : '');
   const cnaLimit = hybridModel ? hybridLimit
     : !supersonicModel ? 'Barrowman: body normal-force slope is Mach-independent; fins vary with Mach' : null;
-  // Apply both fallbacks in one write so they cannot overwrite each other.
-  // Neither imported tables nor computed sweeps are saved in preferences.
-  useEffect(() => {
-    if (settings.machMax !== machTop || settings.conditions !== conditions) {
-      editPrefs(latest => {
-        const stored = latest.dragAnalysis ?? DEFAULT_DRAG_ANALYSIS;
-        const machMax = supersonicModel ? stored.machMax : Math.min(stored.machMax, CLASSIC_MACH_MAX);
-        const conditions = stored.conditions === 'file' && !hasFileTable ? 'sealevel' : stored.conditions;
-        if (stored.machMax === machMax && stored.conditions === conditions) return latest;
-        return { ...latest, dragAnalysis: { ...stored, machMax, conditions } };
-      });
-    }
-  }, [settings, machTop, conditions, editPrefs, supersonicModel, hasFileTable]);
-
   /**
    * The conditions table handed to the kernel. `undefined` — never `[]` — for
    * the default, because an empty array would still be a table: the engine
@@ -716,18 +706,21 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
     setExportError(null);
     return () => { sequence.value++; };
   }, [designName, rocket, sweepInputs]);
-  const [settled, setSettled] = useState({ rocket, inputs: sweepInputs });
+  const [settled, setSettled] = useState({ rocket, inputs: sweepInputs, multiStage });
   const pending = open && settled.rocket !== rocket && settled.inputs === sweepInputs;
   const sweepRocket = pending ? settled.rocket : rocket;
+  const sweepMultiStage = pending ? settled.multiStage : multiStage;
   useEffect(() => {
     if (!open) return;
     if (!pending) {
-      if (settled.rocket !== rocket || settled.inputs !== sweepInputs) setSettled({ rocket, inputs: sweepInputs });
+      if (settled.rocket !== rocket || settled.inputs !== sweepInputs || settled.multiStage !== multiStage) {
+        setSettled({ rocket, inputs: sweepInputs, multiStage });
+      }
       return;
     }
-    const t = setTimeout(() => setSettled({ rocket, inputs: sweepInputs }), DRAG_SWEEP_IDLE_MS);
+    const t = setTimeout(() => setSettled({ rocket, inputs: sweepInputs, multiStage }), DRAG_SWEEP_IDLE_MS);
     return () => clearTimeout(t);
-  }, [open, pending, rocket, settled, sweepInputs]);
+  }, [open, pending, rocket, settled, sweepInputs, multiStage]);
 
   // Only pay the sweep cost while the panel is open. Recomputes when the design
   // (rocket handle), the range or the conditions change — and not on a return
@@ -770,6 +763,7 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
   // chart needs the length to scale by, and the roll note below needs the
   // single-plane and swept CPs.
   const hasSweep = Boolean(sweep && !('error' in sweep));
+  const showPowerOnAssumption = sweepMultiStage && !!sweep && !('error' in sweep) && sweep.hasNozzle;
   const info = useMemo<StaticInfo | null>(() => {
     if (!hasSweep) return null;
     try {
@@ -915,6 +909,7 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
               // can't claim different air; the file keeps its established
               // single-unit format while the caption pairs units.
               conditions: conditionsText(conditions, altM, fileMachAlt, altUnit, correctedIsa),
+              showPowerOnAssumption,
               rollCp: rollNote,
               // The CP chart's angle, when above 0: one more cp column, named
               // for the angle (services/dragTable.ts). At 0 the file is unchanged.
@@ -950,6 +945,9 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
                   pick it above to compare against a curve computed at those altitudes.</>
               )}
             </p>
+            {showPowerOnAssumption && (
+              <p className="motor-db-meta" style={{ marginTop: 4 }}>{POWER_ON_ASSUMPTION}</p>
+            )}
             {!sweep.hasNozzle && (
               <p className="motor-db-meta" style={{ marginTop: 4 }}>
                 Set a stage <strong>nozzle exit diameter</strong> to see a distinct power-on curve

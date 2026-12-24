@@ -8,7 +8,7 @@ import { ROLL_COL } from './RollControl.js';
 import { fmtSi, type Quantity } from '../prefs/units.js';
 import {
   formatRunStability, formatStability, hasAerodynamicForce, hasLoadedCg, runStabilityState, runStoppedEarly, shownCp, shownStability,
-  normalizeStabilityFloor, stabilityDisplay, stabilityPercent, stabilityState,
+  designStabilityReadout, stabilityPercent, stabilityState,
   type DesignStaticInfo, type SimRun, type StabilityUnit,
 } from '../services/simReport.js';
 import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.js';
@@ -82,6 +82,8 @@ export function DesignStats({ info, motorLabel, cd, recovery, unresolvedLoadout 
   const { glyph, cls, label: stabilityLabel, short } = stabilityGlyphClass(
     marginAvailable ? shownStability(info) : null, info.stabilityFloorCal, safety);
   const pct = marginAvailable ? stabilityPercent(info) : null;
+  const margin = marginAvailable ? designStabilityReadout(info) : null;
+  const percent = pct === null ? null : designStabilityReadout(info, 'pct');
   // Only worth showing when the clocking actually changes the answer: three or
   // more fins measure identically swept or not.
   const planeDiffers = info.cpWorst !== undefined
@@ -129,17 +131,18 @@ export function DesignStats({ info, motorLabel, cd, recovery, unresolvedLoadout 
         />
         <Tile
           label="Stability"
-          value={loadedCg ? <><span aria-hidden="true">{glyph}</span><span className={short ? undefined : 'sr-only'}>{stabilityLabel} </span> {aero ? stabilityDisplay(shownStability(info), normalizeStabilityFloor(info.stabilityFloorCal, safety), stabilityState(shownStability(info), info.stabilityFloorCal, safety), safety).value : 'no lift yet'}</> : '—'}
-          unit={marginAvailable ? 'cal' : undefined}
+          value={loadedCg ? <><span aria-hidden="true">{glyph}</span><span className={short ? undefined : 'sr-only'}>{stabilityLabel} </span> {margin?.value ?? 'no lift yet'}</> : '—'}
+          unit={margin?.unit}
           className={cls}
         />
-        {/* The All-stats drawer is the "everything" view, so it shows BOTH
-            forms regardless of the stability-unit preference — but the two
-            tiles must not both read "Stability". */}
+        {/* The All-stats drawer is the "everything" view, so it has a tile for
+            each form whatever the stability-unit preference, and the two must
+            not both read "Stability". Near a limit either one shows words or
+            calibers instead of a figure that would round onto the limit. */}
         <Tile
           label="Stability (of length)"
-          value={pct === null ? '—' : pct.toFixed(1)}
-          unit={loadedCg ? '%' : undefined}
+          value={percent?.value ?? '—'}
+          unit={percent?.unit}
           className={cls}
         />
         {/* The single-plane figure, kept because the swept one deliberately

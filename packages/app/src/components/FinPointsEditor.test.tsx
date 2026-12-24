@@ -52,9 +52,31 @@ it('S3b-g6 inserts a point on the leading edge from the coordinate table', () =>
   expect(committed.at(-1)).toEqual([[0, 0], [0.01, 0.015], ...GOOD.slice(1)]);
 });
 
+it('Dec21:S3b-b10 focuses and steps from the stored freeform coordinates in metres', () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { length: 'm' } }));
+  render([[0, 0], [0.02037, 0.03042], GOOD[2]!, GOOD[3]!]);
+  const x = field('Point 2 x');
+  const y = field('Point 2 y');
+  act(() => y.focus());
+  expect.soft(y.value).toBe('0.03042');
+  act(() => x.focus());
+  expect.soft(x.value).toBe('0.02037');
+  act(() => { x.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); });
+  expect(committed.at(-1)?.[1]?.[0]).toBeCloseTo(0.02137, 9);
+});
+
 it('explains a restored over-limit outline immediately', () => {
   render([[0, 0], [0.02, 3], [0.06, 0]]);
   expect(host.querySelector('.fin-points-alert[role="alert"]')?.textContent).toContain('2500 mm (98.425 in) coordinate limit');
+});
+
+it('N1 focuses near-zero freeform coordinates as plain zero', () => {
+  render([[0, 0], [1e-14, 0.03], [0.02, -1e-14], GOOD[3]!]);
+  for (const label of ['Point 2 x', 'Point 3 y']) {
+    const input = field(label);
+    act(() => input.focus());
+    expect.soft(input.value).toBe('0');
+  }
 });
 
 it('r2 S4b-b2 refuses oversized editing without mounting thousands of fields', () => {

@@ -1096,6 +1096,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // comparison of values; FlightCharts.diagnostics.test pins both sentences.
     'components/FlightCharts.tsx': reviewedCensus.app['components/FlightCharts.tsx'] - 1 + 1 + 1,
     'flightChartModel.ts': reviewedCensus.app['flightChartModel.ts'] + 1,
+    // Dec21:S2-8 shows the existing canted-fin qualification on custom charts.
+    // FlightCharts.diagnostics tests roll rate on each axis. No flight threshold changes.
+    'components/ComparisonChart.tsx': reviewedCensus.app['components/ComparisonChart.tsx'] + 1,
     // W3A S2-1 asks again when the outgoing design has "changed". This is
     // an edit check, with no measurement threshold. App.save covers it.
     // W3-r9 moves the late edit's replacement wording to the shared dialog.

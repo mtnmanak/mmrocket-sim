@@ -337,7 +337,7 @@ export function ScaleDialog({
               <label htmlFor="scale-target">New body diameter ({lenSym})</label>
               <NumField
                 id="scale-target"
-                value={Number(siToUi('length', lenSym, targetD).toFixed(4))}
+                value={siToUi('length', lenSym, targetD)}
                 onCommit={(v) => {
                   if (v === null || !(v > 0)) return;
                   const si = uiToSi('length', lenSym, v);

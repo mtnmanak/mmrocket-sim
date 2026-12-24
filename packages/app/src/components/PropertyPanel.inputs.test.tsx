@@ -434,14 +434,28 @@ describe('PropertyPanel — a "default:" or "auto:" figure in metres', () => {
 
   it('the mass and CG overrides step from the computed figures, not their rounding', () => {
     // In kg a 4.5 g part's placeholder reads "0.004" and a 123.4 mm CG in m
-    // reads "0.123"; ▴ committed 4.1 g and 124 mm.
+    // reads "0.123"; ▴ committed 4.1 g and 124 mm. The CG also carries
+    // digits beyond the stored-value display precision.
     prefs({ units: { length: 'm', mass: 'kg' } });
     const a = tube('A');
-    show(treeOf(a), a, { ...infoOf(0.0045), cgX: 0.1234 } as ComponentInfo);
+    show(treeOf(a), a, { ...infoOf(0.0045), cgX: 0.1234649 } as ComponentInfo);
     click(spinner('Mass override', 0));
     expect(patches.at(-1)!['overrideMass']).toBeCloseTo(0.0046, 9);
     click(spinner('CG override, from component top', 0));
-    expect(patches.at(-1)!['overrideCGX']).toBeCloseTo(0.1244, 9);
+    expect(patches.at(-1)!['overrideCGX']).toBeCloseTo(0.12446, 9);
+  });
+
+  it('Dec21:S3b-b10 retains the stored digits on focus for CG override and Position offset', () => {
+    prefs({ units: { length: 'm' } });
+    const fin: ComponentNode = { id: 'f', type: 'trapezoidfinset', overrideCGX: 0.0123456,
+      position: { method: 'top', offset: 0.0234567 } };
+    show(treeOf(tube('A', { children: [fin] })), fin);
+    const cg = inputNamed('CG override, from component top');
+    const offset = host.querySelector<HTMLInputElement>('input[type="text"][aria-label="Position offset"]')!;
+    act(() => cg.focus());
+    expect.soft(cg.value).toBe('0.0123456');
+    act(() => offset.focus());
+    expect(offset.value).toBe('0.0234567');
   });
 });
 

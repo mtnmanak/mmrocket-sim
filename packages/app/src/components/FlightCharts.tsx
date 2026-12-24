@@ -5,7 +5,7 @@ import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { boosterBranches, type FlightResult, type FlightSeries } from '@online-openrocket/engine';
 import { usePrefs } from '../prefs/PrefsContext.js';
-import { flightChartCatalogs, PRESETS, STABILITY_DIAGNOSTIC_KEYS, STABILITY_DIAGNOSTIC_PANELS, usableSeries, withStabilityDiagnostics, withStabilityPercent, withRollPitchRatio, rollPitchResonance, cantedRollRateLimit, CANTED_ROLL_RATE_NOTE, type ComparisonPreset, type SeriesDef } from '../flightChartModel.js';
+import { flightChartCatalogs, flightChartTitle, PRESETS, STABILITY_DIAGNOSTIC_KEYS, STABILITY_DIAGNOSTIC_PANELS, usableSeries, withStabilityDiagnostics, withStabilityPercent, withRollPitchRatio, rollPitchResonance, cantedRollRateLimit, CANTED_ROLL_RATE_NOTE, type ComparisonPreset, type SeriesDef } from '../flightChartModel.js';
 import { GlossaryHelp } from './GlossaryHelp.js';
 import { stabilityTerms } from '../tree/glossaryTerms.js';
 import { ComparisonChart } from './ComparisonChart.js';
@@ -117,14 +117,15 @@ function Panel({ result, def, flightName, plots, expanded, onToggleExpand, onZoo
   }, [result, def]);
   // The canvas's name (audit 2026-09-22): each plot was a bare canvas, so a
   // screen reader got its heading and the legend's series name, never the curve.
+  const title = flightChartTitle(flightName, modelLimit);
   const summary = useMemo(() => chartSummary({
-    title: `${def.title}${def.unit ? ` (${def.unit})` : ''} over time — ${flightName}`,
+    title: `${def.title}${def.unit ? ` (${def.unit})` : ''} over time${title.text}`,
     x: result.series.time,
     at: (t) => `${formatReadout(t, 3)} s`,
     series: [{ label: def.title, values }],
     source: def.key === 'rollPitchRatio'
       ? `Shaded band: 0.85 to 1.15; reference line: 1. ${csvNote ?? ROLL_PITCH_RATIO_NOTE}` : csvNote,
-  }), [result, def, values, csvNote, flightName]);
+  }), [result, def, values, csvNote, title.text]);
   // Read through a ref by the plot effect, and applied on its own below: the
   // download note changes when the design moves under a flight (staleReason),
   // and that must re-word the canvas, not destroy and rebuild the plot.
@@ -221,10 +222,10 @@ function Panel({ result, def, flightName, plots, expanded, onToggleExpand, onZoo
           {def.quantity
             ? <> <UnitChip quantity={def.quantity} /></>
             : def.unit ? ` (${def.unit})` : ''}
-          {' — '}{flightName}
-          {modelLimit && <span className="chart-model-limit"> — {modelLimit}</span>}
+          {title.identity}
+          {title.qualification && <span className="chart-model-limit">{title.qualification}</span>}
         </h3>
-        <PlotImage container={ref} title={`${def.title}${def.unit ? ` (${def.unit})` : ''} over Time (s) — ${flightName}`}
+        <PlotImage container={ref} title={`${def.title}${def.unit ? ` (${def.unit})` : ''} over Time (s)${title.text}`}
           captions={eventCaptions(result.events, selectedEvents)}
           legend={[{ label: def.title, color: def.color, ...(def.dash ? { dash: def.dash } : {}) }]} />
         <button className="chart-btn" onClick={onToggleExpand} aria-pressed={expanded}
@@ -422,7 +423,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
       const full = await onFullSeries();
       const blob = kind === 'csv'
         ? new Blob([CSV_BOM, flightDataCsv(full, prefs.units, exportLayout, atmosphere)], { type: 'text/csv;charset=utf-8' })
-        : new Blob([flightXlsx(full, prefs.units, exportLayout, atmosphere) as BlobPart], { type: XLSX_MIME });
+        : new Blob([flightXlsx(full, prefs.units, exportLayout, atmosphere, cantedFins) as BlobPart], { type: XLSX_MIME });
       await downloadBlob(blob, stampedName(designName, 'flight-data', kind), 'File', receiveFallback);
     } catch (e) {
       if (mounted.current && currentResult.current === result) setExportError(e instanceof Error ? e.message : String(e));
@@ -696,6 +697,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
         flightName={plotIdentity} catalog={plotCatalog} plots={plotsRef.current}
         events={shown.events} selectedEvents={selectedEvents}
         onZoomChange={(z, pct) => { setZoomed(z); setZoomPct(pct); }}
+        modelLimit={cantedRollRateLimit([preset.x, ...preset.left, ...preset.right], cantedFins)}
         csvNote={chartCsvNote([preset.x, ...preset.left, ...preset.right])} />}
       <div className="charts-grid">
         {visible.map((d) => (

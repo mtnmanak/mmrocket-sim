@@ -332,6 +332,13 @@ export function cantedRollRateLimit(keys: readonly string[], cantedFins: boolean
   return cantedFins && keys.some(key => ROLL_RATE_CHART_KEYS.includes(key)) ? CANTED_ROLL_RATE_LIMIT : null;
 }
 
+/** Dec21:S3b-b5, Dec21:S2-8: one title ending for headings, images and spoken summaries. */
+export function flightChartTitle(flightName: string, modelLimit?: string | null) {
+  const identity = ` — ${flightName}`;
+  const qualification = modelLimit ? ` — ${modelLimit}` : '';
+  return { identity, qualification, text: identity + qualification };
+}
+
 /** Integrate straight segments, never bridge a missing sample or extrapolate.
  * Exact unity samples (including a plateau's first sample) count once per run. */
 export function rollPitchResonance(series: FlightSeries, events: FlightEvent[]): {

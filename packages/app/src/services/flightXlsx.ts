@@ -1,6 +1,6 @@
 import type { FlightResult, FlightSeries } from '@online-openrocket/engine';
 import { LIGHT_PALETTE } from '../chartTheme.js';
-import { arbitraryCatalog } from '../flightChartModel.js';
+import { arbitraryCatalog, cantedRollRateLimit, flightChartTitle } from '../flightChartModel.js';
 import { METRIC_UNITS, type UnitSelection } from '../prefs/units.js';
 import { exportColumnCatalog, seriesColumns } from './flightDataCsv.js';
 import type { FlightExportLayout } from './flightExportLayouts.js';
@@ -218,7 +218,9 @@ function pairRows(b: Branch, xCol: number, yCol: number): number {
 }
 
 /** The whole flight as an .xlsx byte array (see module doc for the layout). */
-export function flightXlsx(result: FlightResult, units?: UnitSelection, layout?: FlightExportLayout, atmosphere?: BarometricAtmosphere): Uint8Array {
+export function flightXlsx(
+  result: FlightResult, units?: UnitSelection, layout?: FlightExportLayout, atmosphere?: BarometricAtmosphere, cantedFins = false,
+): Uint8Array {
   result = withLoadSeries(result);
   const exportBranches = result.branches ?? [];
   const staged = exportBranches.length >= 2;
@@ -255,6 +257,8 @@ export function flightXlsx(result: FlightResult, units?: UnitSelection, layout?:
   // still contributes to whatever charts its own columns support).
   const claimed = new Set<string>(['Time']);
   const charts: ChartSpec[] = [];
+  const qualifyTitle = (title: string, keys: readonly string[]) =>
+    title + flightChartTitle(title, cantedRollRateLimit(keys, cantedFins)).qualification;
 
   /** One tab, one series per branch — the headline quantities. */
   const addNamedChart = (key: string, colorSlot: number) => {
@@ -281,7 +285,7 @@ export function flightXlsx(result: FlightResult, units?: UnitSelection, layout?:
     if (series.length === 0) return;
     claimed.add(key);
     const title = staged && series.length === 1 ? `${yTitle} — ${branches[series[0]!.sheetIndex]!.name}` : yTitle;
-    charts.push({ name: quantityName(yTitle), title, xTitle, yTitle, series });
+    charts.push({ name: quantityName(yTitle), title: qualifyTitle(title, [key]), xTitle, yTitle, series });
   };
 
   /** One tab per branch, one series per member — the themed families. */
@@ -289,12 +293,14 @@ export function flightXlsx(result: FlightResult, units?: UnitSelection, layout?:
     branches.forEach((b, bi) => {
       const headers = headersOf[bi]!;
       const series: ChartSeriesSpec[] = [];
+      const keys: string[] = [];
       let unit = '';
       def.members.forEach((key, mi) => {
         const yCol = colIndex(headers, key);
         const n = pairRows(b, timeCols[bi]!, yCol);
         if (n < 2) return;
         claimed.add(key);
+        keys.push(key);
         if (!unit) unit = unitOf(headers[yCol]!);
         series.push({
           name: quantityName(headers[yCol]!),
@@ -313,7 +319,7 @@ export function flightXlsx(result: FlightResult, units?: UnitSelection, layout?:
       const titleStage = stage && !b.name.startsWith(stage) ? `${stage} (${b.name})` : b.name;
       charts.push({
         name: staged ? `${trimGroupTab(def.tab, b.name)} — ${b.name}` : def.tab,
-        title: staged ? `${def.tab} — ${titleStage}` : def.tab,
+        title: qualifyTitle(staged ? `${def.tab} — ${titleStage}` : def.tab, keys),
         xTitle: headers[timeCols[bi]!]!,
         yTitle,
         series,
