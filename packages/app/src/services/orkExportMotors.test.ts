@@ -20,7 +20,7 @@ import type { MotorMeta } from './simReport.js';
 import { typedPadMass } from './padMassReconcile.js';
 import { padMassSetKey } from './configSync.js';
 import { planImport, resolveImportMotors } from './importApply.js';
-import { exToDbEntry, exToMotorSpec, parseEng } from './exMotors.js';
+import { exToDbEntry, exToMotorSpec, loadExMotorExportLibrary, loadExMotors, parseEng } from './exMotors.js';
 
 /**
  * THE .ork EXPORT MAPPING FOR MOTORS, ON ITS OWN (audit 2026-09-30, item 23).
@@ -41,6 +41,36 @@ const motor = (
 }) as unknown as MountMotor;
 
 const noLibrary: ExLibrary = () => [];
+
+it.each([false, true])('V257-3 saves the matching shared-ID variant after first twin deleted=%s', async deleted => {
+  const first = parseEng('X99 18 70 6 0.02 0.05 Home\n0 0\n0.5 25\n1 0')[0]!;
+  const twin = { ...first, delays: '8', totalWeightG: 60, samples: first.samples.map(p => ({ ...p, thrust: p.thrust * 1.2 })) };
+  const { exDefinition: _definition, ...spec } = exToMotorSpec(twin, 8);
+  const mounted = { ...exMotor({ exMotorId: first.motorId }), spec };
+  const key = 'online-openrocket.ex-motors.v1';
+  localStorage.setItem(key, JSON.stringify([first, twin]));
+  try {
+    const repaired = loadExMotors();
+    if (deleted) localStorage.setItem(key, JSON.stringify(repaired.slice(1)));
+    const exported = toOrkMotor(mounted, undefined, loadExMotorExportLibrary);
+    expect(exported.exMotorId).toBe(repaired[1]!.motorId);
+    expect(exported.exDelays).toBe('8');
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!.id!;
+    const reopened = importOrk(exportOrk({ name: 'Legacy EX', tree, motors: { [mount]: exported } }));
+    const result = await matchImportedMotor(Object.values(reopened.motors)[0]!);
+    expect(result.motor?.spec.thrusts).toEqual(spec.thrusts);
+    expect(result.motor?.meta.availableDelays).toEqual([8]);
+  } finally { localStorage.removeItem(key); }
+});
+
+it('V257-3 uses normalized plugged delays to distinguish twins of one curve', () => {
+  const first = parseEng('X99 18 70 0 0.02 0.05 Home\n0 0\n0.5 25\n1 0')[0]!;
+  const twin = { ...first, motorId: `${first.motorId}~2`, libraryMotorId: first.motorId, delays: '100' };
+  const { exDefinition: _definition, ...spec } = exToMotorSpec(twin, Infinity);
+  const mounted = { ...exMotor({ exMotorId: first.motorId, availableDelays: [Infinity] }), spec };
+  expect(toOrkMotor(mounted, undefined, () => [first, twin])).toMatchObject({ exMotorId: twin.motorId, exDelays: 'P' });
+});
 
 it.each([0, 6])('r4 exports an unresolved sold-plugged Auto delay %s as plugged through Save and Share', async provisional => {
   const mm = motor({ spec: { ejectionDelay: provisional }, meta: { autoDelay: true, availableDelays: [Infinity] } });

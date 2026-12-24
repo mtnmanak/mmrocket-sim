@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { readArchivedExMotors } from './exMotorArchive.js';
+import { archiveExMotors, readArchivedExMotors } from './exMotorArchive.js';
 import { jsXmlParser } from './xmlParseJs.js';
 import { escapeXml } from './xmlUtil.js';
 import { parseEng } from './exMotors.js';
@@ -123,4 +123,22 @@ it('preserves ordinary embedded EX refusal text', () => {
 
   expect(readArchivedExMotors(rocket, notes).size).toBe(0);
   expect(notes).toEqual(['Embedded EX motors were refused: unsupported or repeated extension. Re-import the original .eng, .rse or .txt; these motors were not loaded.']);
+});
+it('V257-3 resolves a shared archive source from its retained delays and discloses a first-entry fallback', () => {
+  const first = { ...goodMotor(), delays: '6' };
+  const later = { ...first, delays: '8', samples: first.samples.map(p => ({ ...p, thrust: p.thrust * 2 })) };
+  const legacy = { designation: first.designation, manufacturer: first.realManufacturer, exMotorId: first.motorId,
+    diameter: first.diameter / 1000, length: first.length / 1000, delay: 8 };
+  const library = () => [first, later];
+  const notes: string[] = [];
+  const matched = archiveExMotors([{ ...legacy, exDelays: '8' }], notes, library);
+  expect(JSON.parse(matched.json!)[0].samples).toEqual(later.samples);
+  expect(notes).toEqual([]);
+  const ambiguous = archiveExMotors([legacy], notes, library);
+  expect(JSON.parse(ambiguous.json!)[0].samples).toEqual(first.samples);
+  expect(notes.join(' ')).toContain('The first library definition was used');
+  notes.length = 0;
+  const missing = archiveExMotors([{ ...legacy, exMotorMissing: true }], notes, library);
+  expect(missing.json).toBeNull();
+  expect(notes.join(' ')).not.toContain('The first library definition was used');
 });

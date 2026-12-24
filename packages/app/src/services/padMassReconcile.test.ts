@@ -128,9 +128,16 @@ describe('reconcileLegacyPadMass — after the first build', () => {
       / If that is not the motor you weighed with, clear it and re-weigh\. H220 carries no mass curve, so nothing is carried until a motor with one is loaded\.$/);
   });
 
+  it.each(['negative', 'heavier-than-airframe'] as const)('Dec21:S3c-2 names all four copies in a %s refusal', reason => {
+    const step = reconcileLegacyPadMass(input({
+      hardware: { state: 'implausible', reason, mountCount: 1, installedMotorCount: 4 } as HardwareMassResult,
+    }));
+    expect(step?.note.text).toContain('catalogue H220 ×4');
+  });
+
   it('drops a value lighter than the rocket plus the motor, naming both', () => {
     const step = reconcileLegacyPadMass(input({
-      hardware: { state: 'implausible', reason: 'negative' } as HardwareMassResult,
+      hardware: { state: 'implausible', reason: 'negative', mountCount: 1, installedMotorCount: 1 } as HardwareMassResult,
     }));
     expect(step).toEqual({
       kind: 'drop',
@@ -147,7 +154,7 @@ describe('reconcileLegacyPadMass — after the first build', () => {
 
   it('drops a value that would carry more hardware than the airframe', () => {
     const step = reconcileLegacyPadMass(input({
-      hardware: { state: 'implausible', reason: 'heavier-than-airframe' } as HardwareMassResult,
+      hardware: { state: 'implausible', reason: 'heavier-than-airframe', mountCount: 1, installedMotorCount: 1 } as HardwareMassResult,
     }));
     expect(step?.kind).toBe('drop');
     expect(step?.note).toEqual({

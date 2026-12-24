@@ -850,6 +850,19 @@ const MANUFACTURER_ALIASES: Record<string, string> = lookupTable({
 
 const normName = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
+const exMakerKey = (name: string): string => name.normalize('NFC').toLowerCase().replace(/[\p{White_Space}\p{P}]/gu, '');
+
+/**
+ * Two spellings of one maker of an imported motor: equal apart from case, spaces and punctuation,
+ * in any script. No alias, code or prefix: the curves are the user's own, and "Alpha Hybrids" is not
+ * "Alpha Rocketry". (The catalogue's comparison, run per library entry, took 40 s for 900 motors.)
+ */
+export function sameExManufacturer(a: string, b: string): boolean {
+  if (a.trim().toLowerCase() === b.trim().toLowerCase()) return true;
+  const key = exMakerKey(a);
+  return key !== '' && key === exMakerKey(b);
+}
+
 /**
  * Does the manufacturer a design file names refer to this catalog entry's
  * vendor?

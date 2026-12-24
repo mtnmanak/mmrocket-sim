@@ -1,6 +1,6 @@
 import { Note, type NoteTier } from './Note.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
-import { noticeQuantity } from '../prefs/units.js';
+import { noticeNumber, noticeQuantity } from '../prefs/units.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Modal } from './Modal.js';
 import { handoffFocus } from './useFocusHandoff.js';
@@ -114,6 +114,15 @@ export function OpenMotorDialog({ identities, onApply, onLater }: {
       {identities.map((group, index) => {
         const selected = choices[group.key];
         const exMatches = matchingExMotors(group.ref, library);
+        // Dec21:S3d-b1: distinguish variants with the figures of their flown curves.
+        const exLabels = exMatches.map(motor => {
+          const db = exToDbEntry(motor);
+          const dimensions = noticeQuantity('motorDimensions', db.diameter / 1000, prefs.units);
+          const details = exMatches.length < 2 ? '' : `, ${noticeNumber(db.totImpulseNs, 1)} Ns, ${noticeNumber(db.burnTimeS, 2)} s burn, ${noticeQuantity('motorDimensions', db.length / 1000, prefs.units)} long`;
+          return `${noteField(motor.realManufacturer)} ${noteField(db.designation)} (EX, ${dimensions}${details})`;
+        });
+        const labelCounts = new Map<string, number>();
+        for (const label of exLabels) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
         const catalogue = offersFor(group);
         const fileName = `${noteField(group.ref.manufacturer)} ${noteField(group.ref.designation)}`;
         const fileSize = [group.ref.diameter, group.ref.length].filter(m => m > 0)
@@ -130,15 +139,13 @@ export function OpenMotorDialog({ identities, onApply, onLater }: {
                 {describeRow(motor, catalogue, prefs.units)}
               </label>
             ))}
-            {exMatches.map(motor => {
-              // Choice labels describe the same snapshot used by matching and
-              // Launch (audit 2026-10-11, S1c-2 follow-up).
-              const db = exToDbEntry(motor);
+            {exMatches.map((motor, variantIndex) => {
+              const label = exLabels[variantIndex]!;
               return (
                 <label key={motor.motorId}>
                   <input type="radio" name={`${id}-${index}`} checked={selected?.kind === 'ex' && selected.motor.motorId === motor.motorId}
                     onChange={() => choose(group.key, { kind: 'ex', motor })} />
-                  {motor.realManufacturer} {db.designation} (EX, {noticeQuantity('motorDimensions', db.diameter / 1000, prefs.units)})
+                  {label}{(labelCounts.get(label) ?? 0) > 1 && ` [${noteField(motor.motorId)}]`}
                 </label>
               );
             })}

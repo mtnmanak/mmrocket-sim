@@ -322,6 +322,48 @@ it('J4 r2 S3a-g2 preserves an invalid delay through pointer focus before Load', 
   expect(document.activeElement).toBe(field);
 });
 
+it.each(['Tab', 'Enter', 'pointer'])('Dec21:S3a-12 keeps an over-limit adjustable delay after %s', async key => {
+  const motor = { ...labelMotor('H128W', 'AeroTech', 'delay-limit'), diameter: 29,
+    delays: '4,6,8,10,14', type: 'reload' as const };
+  setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: '', liveCount: 1, added: [motor], changed: [], removed: [], rejected: [] });
+  const fetchSpec = vi.spyOn(thrustcurve, 'fetchMotorSpec').mockImplementation(async (m, ejectionDelay) =>
+    ({ ...testMotor().spec, designation: m.designation, ejectionDelay }));
+  onTestFinished(() => fetchSpec.mockRestore());
+  const h = openBrowser({ mountDiameterMm: 29 });
+  onTestFinished(() => closeBrowser(h));
+  search(h, 'H128W'); click(rowFor(h, 'AeroTech', 'H128W')!);
+  act(() => { delaySelect(h)!.value = 'custom'; delaySelect(h)!.dispatchEvent(new Event('change', { bubbles: true })); });
+  const field = h.host.querySelector<HTMLInputElement>('input[aria-label="Custom delay (s)"]')!;
+  act(() => field.focus());
+  for (const [key, value] of [['1', '1'], ['5', '15']] as const) {
+    act(() => { field.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
+    typeInto(field, value);
+  }
+  if (key !== 'pointer') act(() => { field.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
+  act(() => loadButton(h)!.focus());
+  click(loadButton(h)!);
+  expect(field.value).toBe('15');
+  expect(h.host.textContent).toContain('14 s or less');
+  expect(fetchSpec).not.toHaveBeenCalled();
+  if (key === 'pointer') {
+    act(() => loadButton(h)!.focus());
+    const stepper = field.parentElement!.parentElement!;
+    click(stepper.querySelector<HTMLButtonElement>('[aria-label="Increment"]')!);
+    expect(field.value).toBe('2');
+    expect(field.getAttribute('aria-invalid')).not.toBe('true');
+    click(stepper.querySelector<HTMLButtonElement>('[aria-label="Decrement"]')!);
+    expect(field.value).toBe('1');
+  }
+  typeInto(field, '');
+  act(() => { loadButton(h)!.focus(); });
+  click(loadButton(h)!);
+  expect(fetchSpec).not.toHaveBeenCalled();
+  typeInto(field, '8');
+  click(loadButton(h)!);
+  await settle(20);
+  expect(h.specs[0]?.ejectionDelay).toBe(8);
+});
+
 it('J4 S3a-g4 exposes every propellant filter, including lower-ranked makers', () => {
   const h = openBrowser({ mountDiameterMm: 75, filters: { showAll: true, fitsOnly: false } });
   onTestFinished(() => closeBrowser(h));
@@ -498,7 +540,7 @@ it('Dec21:S3a-2 refuses to load a changed EX curve from a stale browser row', as
   addExMotors([{ ...motor, diameter: 38 }]);
   await act(async () => { loadButton(h)!.click(); });
   expect(h.selected).toHaveLength(0);
-  expect(h.host.textContent).toContain('changed after it was listed');
+  expect(h.host.textContent).toContain('changed and is too wide for this mount');
 });
 
 it.each(['newer selection', 'close', 'unmount'])('H1 cancels a pending EX folder import on %s', async action => {
@@ -1046,6 +1088,59 @@ describe('MotorBrowser — what an import says about the motors it took (audit 2
     expect(spec.ejectionDelay).toBe(8);
   });
 
+  it.each([29, 54])('Dec21:S3a-1 rechecks an EX replacement on Load in a %s mm mount', async mountDiameterMm => {
+    h = openBrowser({ mountDiameterMm });
+    await importFiles(h, [{ name: 'home.eng', text: 'H99 29 200 6 0.15 0.3 Home\n0 0\n0.5 120\n1.5 0\n' }]);
+    search(h, 'H99'); click(rowFor(h, 'Home (EX)', 'H99')!);
+    addExMotors(parseEng('H99 38 250 8 0.2 0.35 Home\n0 0\n0.5 140\n1.5 0\n'));
+    click(loadButton(h)!);
+    expect(h.selected).toHaveLength(0);
+    expect(delaySelect(h)?.value).toBe('8');
+    if (mountDiameterMm === 29) {
+      expect(h.host.textContent).toContain('too wide for this mount');
+      expect(loadButton(h)?.disabled).toBe(true);
+    } else {
+      expect(h.host.textContent).toContain('press Load motor again');
+      click(loadButton(h)!);
+      await settle(20);
+      expect(h.specs[0]?.ejectionDelay).toBe(8);
+    }
+  });
+
+  it('Dec21:S3a-1 reports an unreadable EX library at Load', async () => {
+    h = openBrowser({ mountDiameterMm: 29 });
+    await importFiles(h, [{ name: 'home.eng', text: 'H99 29 200 6 0.15 0.3 Home\n0 0\n0.5 120\n1.5 0\n' }]);
+    search(h, 'H99'); click(rowFor(h, 'Home (EX)', 'H99')!);
+    localStorage.setItem('online-openrocket.ex-motors.v1', '{');
+    click(loadButton(h)!);
+    expect(h.selected).toHaveLength(0);
+    expect(h.host.textContent).toContain('The stored motor library could not be read');
+    expect(h.host.textContent).not.toContain('no longer in the library');
+  });
+
+  it('Dec21:S3a-b2 shows the bore refusal after importing a wider replacement in this tab', async () => {
+    h = openBrowser({ mountDiameterMm: 29 });
+    await importFiles(h, [{ name: 'home.eng', text: 'H99 29 200 6 0.15 0.3 Home\n0 0\n0.5 120\n1.5 0\n' }]);
+    search(h, 'H99'); click(rowFor(h, 'Home (EX)', 'H99')!);
+    await importFiles(h, [{ name: 'home.eng', text: 'H99 38 250 8 0.2 0.35 Home\n0 0\n0.5 140\n1.5 0\n' }]);
+    expect(h.host.textContent).toContain('too wide for this mount');
+    expect(loadButton(h)?.disabled).toBe(true);
+  });
+
+  it('Dec21:S3a-b2 refuses a picked catalogue motor that an update makes too wide', () => {
+    const before = MOTOR_DB.find(m => isAvailable(m) && Math.abs(m.diameter - 29) < 0.1)!;
+    h = openBrowser({ mountDiameterMm: 29 });
+    search(h, before.designation);
+    click(rowFor(h, displayMotorManufacturer(before), before.designation) ?? [...h.host.querySelectorAll<HTMLElement>('tbody tr')][0]!);
+    expect(loadButton(h)?.disabled).toBe(false);
+    try {
+      act(() => setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: MOTOR_DB_DATE, liveCount: MOTOR_DB.length, added: [], removed: [], rejected: [],
+        changed: MOTOR_DB.filter(m => Math.abs(m.diameter - 29) < 0.6).map(m => ({ motorId: m.motorId, before: m, after: { ...m, diameter: 38 }, fields: ['diameter'] })) }));
+      expect(h.host.textContent).toContain('This motor is too wide for this mount');
+      expect(loadButton(h)?.disabled).toBe(true);
+    } finally { act(() => setCatalogueOverlay(null)); }
+  });
+
   it('names a refused .rse nozzle exit in the import notice', async () => {
     h = openBrowser({ mountDiameterMm: 29 });
     await importFiles(h, [{ name: 'inches.rse', text: `<engine-database><engine-list>
@@ -1192,6 +1287,22 @@ describe('MotorBrowser — the "Check for newer motors" button (audit 2026-09-22
     expect(region.textContent).toContain('1 new');
     expect(localStorage.getItem(OVERLAY_KEY) !== null).toBe(persisted);
     expect(region.textContent!.includes('available only in this tab until you reload or close it')).toBe(!persisted);
+  });
+
+  it('Dec21:S11-b8 discloses an unstored automatic catalogue check on opening the browser', async () => {
+    const { startCatalogueAutoCheck, resetCatalogueAutoCheckForTests } = await import('../services/catalogueAutoCheck.js');
+    resetCatalogueAutoCheckForTests();
+    const set = localStorage.setItem.bind(localStorage);
+    const storage = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === OVERLAY_KEY) throw new DOMException('Storage full', 'QuotaExceededError');
+      set(key, value);
+    });
+    onTestFinished(() => { storage.mockRestore(); resetCatalogueAutoCheckForTests(); });
+    await stubCatalogue([...MOTOR_DB, { ...MOTOR_DB[0]!, motorId: 'automatic-tab-only' }]);
+    expect(await startCatalogueAutoCheck({ online: () => true, now: Date.now, storage: () => localStorage,
+      fetchImpl: fetch, restored: () => true, onInstall: () => () => {} })).toBe('checked');
+    h = openBrowser({ mountDiameterMm: 29 });
+    expect(h.host.querySelector('.motor-check-status')?.textContent).toContain('available only in this tab');
   });
 
   /**

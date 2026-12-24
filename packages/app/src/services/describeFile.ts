@@ -21,6 +21,7 @@ import { resolveFlightState } from './flightState.js';
 import { deploymentTuple } from './foreignConfigLayers.js';
 import type { LaunchConditions } from './launchConditions.js';
 import { publishedExitSync } from './nozzleDb.js';
+import { MOTOR_DB } from './motorDb.js';
 import { exportOrk, ORK_MACH_ALT_LOSS } from './orkFile.js';
 import { encodeShareFragment, MAX_FRAGMENT_CHARS, SHARE_TOO_LARGE_ERROR_NAME } from './shareLink.js';
 import { motorLinkParams, withDelayHint, type DelayHint } from './motorLink.js';
@@ -520,7 +521,7 @@ async function describeIdentity(data: ArrayBuffer | Uint8Array, fileName: string
     const { design, mountPath } = await inspectDesignIdentity(plan.snapshot, {
       signal: opts.signal, kernelDeadHolderMs: opts.kernelDeadHolderMs,
       publishedExit: id => id.startsWith('ex:')
-        ? plan.embeddedExMotors?.find(m => m.motorId === id)?.exitDiameterM ?? null : publishedExitSync(id),
+        ? plan.embeddedExMotors?.find(m => m.motorId === id)?.exitDiameterM ?? null : publishedExitSync(id, MOTOR_DB),
     });
     const fingerprint = await flightDesignFingerprint(design, plan.embeddedExMotors);
     refuseIfAborted(opts.signal);

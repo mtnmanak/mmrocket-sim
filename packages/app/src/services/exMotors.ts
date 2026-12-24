@@ -8,6 +8,7 @@ import { parseDecimal } from './xmlUtil.js';
 import { backUpUnreadableStore } from './storeBackup.js';
 import { parseXml, type XmlElement } from './xmlParse.js';
 import { usableMotorMasses } from './motorMass.js';
+import { delayOptions } from './motorDelayPolicy.js';
 import { EX_MOTOR_COUNT_NOTE, EX_SAMPLE_LIMIT_NOTE, MAX_EX_IMPORT_MOTORS, MAX_EX_MOTOR_SAMPLES } from './exMotorLimits.js';
 import type { MotorSpec } from '@online-openrocket/engine';
 
@@ -327,12 +328,24 @@ export function validStoredExDefinition(v: unknown): boolean {
 }
 
 /** Save can retain a legacy maker even when its curve cannot be loaded (audit 2026-10-11, S1c-5 integration). */
-export function loadExMotorIdentities(): (ExMotorIdentity & Partial<Pick<ExMotor, 'delays'>>)[] {
+export type ExLibraryEntry = ExMotorIdentity & Partial<ExMotor>;
+
+export function loadExMotorIdentities(): ExMotorIdentity[] {
+  return readExLibrary(false);
+}
+
+/** Save can compare loadable curves and still name makers from refused definitions. */
+export function loadExMotorExportLibrary(): ExLibraryEntry[] {
+  return readExLibrary(true);
+}
+
+function readExLibrary(includeCurves: boolean): ExLibraryEntry[] {
   try {
     const list: unknown = unstored ?? JSON.parse(localStorage.getItem(KEY) ?? '[]');
     if (!Array.isArray(list)) return [];
     return list.flatMap((value: unknown) => {
       if (!validExMotorIdentity(value)) return [];
+      if (includeCurves && validExMotor(value)) return [value];
       // Export metadata only: never expose rejected curves to a motor loader.
       return [{ motorId: value.motorId, designation: value.designation, realManufacturer: value.realManufacturer,
         ...('delays' in value && typeof value.delays === 'string' ? { delays: value.delays } : {}) }];
@@ -344,7 +357,7 @@ export function loadExMotorIdentities(): (ExMotorIdentity & Partial<Pick<ExMotor
 
 let pendingIdRepairs = 0;
 let pendingIdVariants = false;
-let unsavedIdRepair: string | null = null;
+let unsavedIdRepair: { before: string; after: string } | null = null;
 const ID_REPAIR_KEY = `${KEY}.id-repairs`;
 
 function storedIdRepairs(): { count: number; hasVariants: boolean } {
@@ -393,7 +406,17 @@ export function loadExMotors(notes?: string[], units: UnitSelection = INITIAL_UN
       + (unsavedIdRepair ? ' Browser storage did not save the new IDs.' : ''));
     if (acknowledgeRepair) acknowledgeExMotorIdRepair();
   };
-  if (unstored) { noteIdRepair(); return unstored; }
+  if (unstored) {
+    // V257-3: disk can accept the ID repair before it has room for the import.
+    try {
+      if (unsavedIdRepair && localStorage.getItem(KEY) === unsavedIdRepair.before) {
+        localStorage.setItem(KEY, unsavedIdRepair.after);
+        rememberSavedIdRepairs();
+      }
+    } catch { /* Keep the repaired list and new imports available in memory. */ }
+    noteIdRepair();
+    return unstored;
+  }
   try {
     const raw = localStorage.getItem(KEY);
     if (raw === null) {
@@ -401,7 +424,7 @@ export function loadExMotors(notes?: string[], units: UnitSelection = INITIAL_UN
       acknowledgeExMotorIdRepair();
       return [];
     }
-    if (unsavedIdRepair && raw !== unsavedIdRepair) {
+    if (unsavedIdRepair && raw !== unsavedIdRepair.before) {
       pendingIdRepairs = 0;
       pendingIdVariants = false;
       unsavedIdRepair = null;
@@ -424,7 +447,9 @@ export function loadExMotors(notes?: string[], units: UnitSelection = INITIAL_UN
           do { id = boundedExId(value.motorId, `~${suffix++}`); } while (reserved.has(id));
           nextSuffix.set(value.motorId, suffix);
           reserved.add(id);
-          entry = { ...value, motorId: id };
+          const alias = value.libraryMotorId
+            ?? (value.designation === first.designation && value.realManufacturer === first.realManufacturer ? value.motorId : undefined);
+          entry = { ...value, motorId: id, ...(alias !== undefined ? { libraryMotorId: alias } : {}) };
           list[index] = entry;
           idRepairs++;
           hasVariants ||= exMotorIdentity(first) !== exMotorIdentity(value);
@@ -449,12 +474,13 @@ export function loadExMotors(notes?: string[], units: UnitSelection = INITIAL_UN
       }
     }
     if (idRepairs) {
-      if (raw !== unsavedIdRepair) {
+      if (raw !== unsavedIdRepair?.before) {
         pendingIdRepairs += idRepairs;
         pendingIdVariants ||= hasVariants;
       }
-      try { localStorage.setItem(KEY, JSON.stringify(list)); rememberSavedIdRepairs(); }
-      catch { unsavedIdRepair = raw; }
+      const after = JSON.stringify(list);
+      try { localStorage.setItem(KEY, after); rememberSavedIdRepairs(); }
+      catch { unsavedIdRepair = { before: raw, after }; }
     }
     noteIdRepair();
     return valid;
@@ -737,14 +763,18 @@ export function getExMotor(motorId: string): ExMotor | undefined {
   return loadExMotors().find((m) => m.motorId === motorId);
 }
 
+export function sameListedExMotor(listed: ExMotor | undefined, current: ExMotor): boolean {
+  return !!listed && listed.motorId === current.motorId && listed.source === current.source
+    && exMotorIdentity(listed) === exMotorIdentity(current);
+}
+
 /** Dec21:S3a-2: reject a stale picker row even if the new curve kept its id. */
 export function requireListedExMotor(designation: string, listed: ExMotor | undefined, current: ExMotor | undefined): ExMotor {
   const name = noteField(designation);
   if (!current) throw new Error(`Imported motor “${name}” is no longer stored. Reopen this dialog to refresh the list.`);
   // The row and report also use the source format. Import time and the archive's
   // original library id are storage metadata.
-  if (!listed || current.motorId !== listed.motorId || current.source !== listed.source
-    || exMotorIdentity(current) !== exMotorIdentity(listed)) {
+  if (!sameListedExMotor(listed, current)) {
     throw new Error(`Imported motor “${name}” changed after it was listed. Reopen this dialog to refresh the list.`);
   }
   return current;
@@ -838,6 +868,40 @@ export function exToMotorSpec(ex: ExMotor, ejectionDelay: number): RepairedMotor
 
 export function flightIdentity(s: ExFlightSnapshot): string {
   return JSON.stringify([s.designation, s.diameter, s.length, s.times, s.thrusts, s.masses, s.cgX]);
+}
+
+/** V257-3: resolve legacy shared IDs using evidence from the mounted motor. */
+export function legacyExLibraryMatch<T extends ExLibraryEntry>(library: readonly T[], id: string, spec?: Partial<MotorSpec>,
+  delays?: readonly number[]): { entry: T | undefined; ambiguous: boolean } {
+  const first = library.find(m => m.motorId === id);
+  const variants = library.filter(m => {
+    if (m.motorId === id || m.libraryMotorId === id) return true;
+    // v0.257 wrote the suffix without recording the previous ID.
+    const suffix = /~\d+$/.exec(m.motorId)?.[0];
+    return first !== undefined && suffix !== undefined && boundedExId(id, suffix) === m.motorId
+      && m.designation === first.designation && m.realManufacturer === first.realManufacturer;
+  });
+  if (first && variants.length < 2) return { entry: first, ambiguous: false };
+  const definition = (m: T) => validExMotor(m) ? exToMotorSpec(m, spec?.ejectionDelay ?? 0) : undefined;
+  if (spec && validFlightSnapshot(spec)) {
+    const identity = flightIdentity(spec);
+    const curveMatches = variants.filter(m => { const flown = definition(m); return flown && flightIdentity(flown) === identity; });
+    if (curveMatches.length === 1) return { entry: curveMatches[0], ambiguous: false };
+    if (curveMatches.length) variants.splice(0, variants.length, ...curveMatches);
+    else if (!first) return { entry: undefined, ambiguous: false };
+  } else if (!first) {
+    return { entry: undefined, ambiguous: false };
+  }
+  const listedDelays = delays?.map(d => Number.isFinite(d) ? String(d) : 'P').sort().join(',');
+  const matches = variants.filter(m => {
+    const flown = definition(m);
+    return (!spec || !flown || ((!spec.diameter || spec.diameter === flown.diameter) && (!spec.length || spec.length === flown.length)
+      && (spec.masses?.[0] === undefined || spec.masses[0] === flown.masses[0])
+      && (spec.masses?.at(-1) === undefined || spec.masses.at(-1) === flown.masses.at(-1))))
+      && (listedDelays === undefined || (m.delays !== undefined
+        && delayOptions(m).map(d => Number.isFinite(d) ? String(d) : 'P').sort().join(',') === listedDelays));
+  });
+  return matches.length === 1 ? { entry: matches[0], ambiguous: false } : { entry: first, ambiguous: true };
 }
 
 function sourceMotorSpec(ex: ExMotor, ejectionDelay: number): RepairedMotorSpec {

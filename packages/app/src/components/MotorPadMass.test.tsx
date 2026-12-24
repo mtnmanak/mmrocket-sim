@@ -40,7 +40,7 @@ afterEach(() => {
 
 const MAMBA: HardwareMassResult = {
   state: 'ok', deltaKg: 0.182, appliedTo: 'mmt', motorCount: 1, perMotorShiftKg: 0.182,
-  motorMassKg: 1.084, mountCount: 1, dryMassKg: 9.308, drySource: 'measured', large: false,
+  motorMassKg: 1.084, mountCount: 1, installedMotorCount: 1, dryMassKg: 9.308, drySource: 'measured', large: false,
 };
 
 const MOUNTS: Record<string, string> = { mmt: 'Sustainer MMT', booster: 'Booster MMT' };
@@ -236,10 +236,11 @@ describe('MotorPadMass — the line under the field', () => {
       valueKg: 1.5, motorLabel: 'D12', multiMotor: true,
       hardware: {
         state: 'ok', deltaKg: 0.2, appliedTo: 'mmt', motorCount: 3, perMotorShiftKg: 0.2 / 3,
-        motorMassKg: 0.3, mountCount: 1, dryMassKg: 1.0, drySource: 'computed', large: true,
+        motorMassKg: 0.3, mountCount: 1, installedMotorCount: 3, dryMassKg: 1.0, drySource: 'computed', large: true,
       },
     });
     expect(text()).toContain('200 g (7.05 oz) carried as hardware');
+    expect(text()).toContain('catalogue D12 ×3'); // Dec21:S3c-2
     expect(text()).toContain('as computed');
     expect(text()).toContain('(×3, 66.7 g [2.35 oz] each)');
     expect(text()).toContain('More than half the motor’s own weight — check the entry.');
@@ -253,7 +254,7 @@ describe('MotorPadMass — the line under the field', () => {
       valueKg: 11.158, flownPadMassKg: 11.158, mountName: 'Sustainer MMT', multiMotor: true,
       hardware: {
         state: 'ok', deltaKg: 0.266, appliedTo: 'mmt', motorCount: 1, perMotorShiftKg: 0.266,
-        motorMassKg: 1.584, mountCount: 2, dryMassKg: 9.308, drySource: 'measured', large: false,
+        motorMassKg: 1.584, mountCount: 2, installedMotorCount: 2, dryMassKg: 9.308, drySource: 'measured', large: false,
       },
     });
     expect(text()).toContain('266 g (9.38 oz) carried as hardware');
@@ -364,7 +365,7 @@ describe('MotorPadMass — the line under the field', () => {
       valueKg: 7.0, motorLabel: 'J460T',
       hardware: {
         state: 'implausible', reason: 'negative', deltaKg: -0.351, motorMassKg: 0.801,
-        mountCount: 1, dryMassKg: 6.55, drySource: 'computed',
+        mountCount: 1, installedMotorCount: 1, dryMassKg: 6.55, drySource: 'computed',
       },
     });
     expect(text()).toBe('\u26a0 Caution: Weighed pad mass is 351 g (12.4 oz) LIGHTER than the dry rocket plus the catalogue J460T with mass 801 g (1.77 lb) — a typo or a different motor. Nothing is carried.');
@@ -376,10 +377,15 @@ describe('MotorPadMass — the line under the field', () => {
       valueKg: 7.0, motorLabel: 'J460T',
       hardware: {
         state: 'implausible', reason: 'negative', deltaKg: -0.351, motorMassKg: 1.301,
-        mountCount: 2, dryMassKg: 6.55, drySource: 'computed',
+        mountCount: 2, installedMotorCount: 2, dryMassKg: 6.55, drySource: 'computed',
       },
     });
     expect(text()).toContain('plus the catalogue motors on 2 mounts with mass 1301 g (2.87 lb)');
+    show({ valueKg: 7, motorLabel: 'D12', hardware: {
+      state: 'implausible', reason: 'negative', deltaKg: -0.351, motorMassKg: 0.801,
+      mountCount: 1, installedMotorCount: 4, dryMassKg: 6.55, drySource: 'computed',
+    } });
+    expect(text()).toContain('catalogue D12 ×4 with mass');
   });
 
   it('refuses hardware heavier than the airframe', () => {
@@ -387,7 +393,7 @@ describe('MotorPadMass — the line under the field', () => {
       valueKg: 105.74,
       hardware: {
         state: 'implausible', reason: 'heavier-than-airframe', deltaKg: 95.348, motorMassKg: 1.084,
-        mountCount: 1, dryMassKg: 9.308, drySource: 'measured',
+        mountCount: 1, installedMotorCount: 1, dryMassKg: 9.308, drySource: 'measured',
       },
     });
     expect(text()).toBe('\u26a0 Caution: That would carry 95348 g (210 lb) as hardware — more than the airframe itself. A typo or a different motor; nothing is carried.');

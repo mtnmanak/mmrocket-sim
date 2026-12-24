@@ -3,6 +3,7 @@ import { loadNozzleDb, nozzleDbRevision, nozzleForMotorId, nozzleForMountedEx, p
 import { addExMotors, deleteExMotor, exToMotorSpec, parseEng } from './exMotors.js';
 import nozzles from '../data/nozzles.json';
 import { nozzleData } from './nozzleData.js';
+import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './motorDb.js';
 
 it('J23N r5 live EX entry wins over every mounted snapshot, even when it has no exit', () => {
   const ex = { ...parseEng('G100 18 70 5 0.01 0.025 Home\n0 0\n0.1 100\n1 0\n')[0]!, exitDiameterM: 0.008 };
@@ -32,6 +33,33 @@ it.each([NaN, Infinity, -0.01, 0, 0.001, 10])('J23N r5 refuses deleted-library m
  */
 describe('the published nozzle lookup', () => {
   beforeEach(resetNozzleDbCache);
+
+  it('Dec21:S10a-b1 withholds a published exit when the active casing moves out of tolerance', async () => {
+    const row = nozzles.motors.find(m => m.motorId && m.exitDiameterM && m.casingDiameterMm !== undefined
+      && MOTOR_DB.some(db => db.motorId === m.motorId))!;
+    const before = MOTOR_DB.find(m => m.motorId === row.motorId)!;
+    const casingMm = row.casingDiameterMm!;
+    await loadNozzleDb();
+    const install = (differenceMm: number) => setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: MOTOR_DB_DATE,
+      liveCount: MOTOR_DB.length, added: [], changed: [{ motorId: before.motorId, before,
+        after: { ...before, diameter: casingMm + differenceMm }, fields: ['diameter'] }], removed: [], rejected: [] });
+    try {
+      install(1.5);
+      expect(publishedExitSync(before.motorId)).toBe(row.exitDiameterM);
+      install(1.6);
+      expect(publishedExitSync(before.motorId)).toBeNull();
+      expect(await nozzleForMotorId(before.motorId)).toBeNull();
+    } finally { setCatalogueOverlay(null); }
+  });
+
+  it('Dec21:S10a-b1 preserves every shipped motor with a nozzle row', async () => {
+    await loadNozzleDb();
+    const rows = new Map(nozzles.motors.map(row => [row.motorId, row]));
+    const motors = MOTOR_DB.filter(m => rows.has(m.motorId));
+    const changed = motors.filter(m => publishedExitSync(m.motorId) !== (rows.get(m.motorId)?.exitDiameterM ?? null));
+    expect(motors.length).toBeGreaterThan(0);
+    expect(changed.map(m => m.motorId)).toEqual([]);
+  });
 
   it('keeps the exit source for both measured and published catalogue rows', async () => {
     const published = nozzles.motors.find(m => m.motorId && m.exitDiameterM && m.exitSource !== 'measured')!;

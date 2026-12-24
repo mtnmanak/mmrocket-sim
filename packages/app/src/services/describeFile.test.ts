@@ -31,6 +31,7 @@ import { decodeShareFragment, encodeShareFragment, MAX_FRAGMENT_CHARS, MAX_INFLA
 import { shownCp } from './simReport.js';
 import { APP_DEFAULT_AERO, KernelUnavailableError, resetKernelForTests, inspectDesignIdentity, simulateDesign, SimulateDesignError, withKernel } from './simulateDesign.js';
 import { loadNozzleDb, nozzleForMountedEx, publishedExitSync, resetNozzleDbCache } from './nozzleDb.js';
+import * as nozzleDb from './nozzleDb.js';
 import { nozzleData } from './nozzleData.js';
 import { stageMotors } from './nozzleFollow.js';
 import { withAuto, withDelay } from './mountDelayEdits.js';
@@ -2096,6 +2097,38 @@ describe('describeFile: the motor-independent fragment', () => {
     expect(never.groundHitVelocity).toBeCloseTo(9.64, 1);
     expect(apogee.designFingerprint).not.toBe(never.designFingerprint);
   }, 15000);
+
+  it('Dec21:S10a-b1 ships the same file flight and fingerprint with a conflicting browser casing', async () => {
+    expect(await loadNozzleDb()).toBe('ready');
+    const snapshot = await opened(bytes('reference.ork'), 'reference.ork');
+    const mount = motorMounts(snapshot.tree)[0]!.id!;
+    const published = (await nozzleData.load()).default.motors;
+    const stock = MOTOR_DB.find(row => row.diameter <= 18.5 && published.some(entry =>
+      entry.motorId === row.motorId && entry.exitDiameterM && entry.casingDiameterMm !== undefined))!;
+    const picked = (await loadCatalogueMotor(stock.manufacturerAbbrev, stock.designation, 5))!;
+    expect(picked.meta.motorId).toBe(stock.motorId);
+    const source = { ...snapshot, mountMotors: { [mount]: picked }, savedConfigs: [], activeConfigId: null };
+    const data = savedOrk(source);
+    const opts = { aero: { aeroMode: 'hybrid' as const, effectiveKbf: true, autoSupersonic: false } };
+    const beforeFlight = await simulateFile(data, 'casing.ork', opts);
+    expect(beforeFlight.run.nozzleStages).toHaveLength(1);
+    const beforeIdentity = (await describeFile(data, 'casing.ork')).designFingerprint;
+    expect(beforeIdentity).toMatch(/^fp1/);
+    setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: MOTOR_DB_DATE, liveCount: MOTOR_DB.length,
+      added: [], changed: [{ motorId: stock.motorId, before: stock, after: { ...stock, diameter: stock.diameter + 3 },
+        fields: ['diameter'] }], removed: [], rejected: [] });
+    const lookup = vi.spyOn(nozzleDb, 'publishedExitSync');
+    try {
+      expect(publishedExitSync(stock.motorId)).toBeNull();
+      expect.soft((await simulateFile(data, 'casing.ork', opts)).result.summary).toEqual(beforeFlight.result.summary);
+      lookup.mockClear();
+      expect((await describeFile(data, 'casing.ork')).designFingerprint).toBe(beforeIdentity);
+      expect(lookup).toHaveBeenCalledWith(stock.motorId, MOTOR_DB);
+    } finally {
+      lookup.mockRestore();
+      setCatalogueOverlay(null);
+    }
+  });
 
   it('keeps fp1 when a legacy D13W gains its published exit after native Save and reopen', async () => {
     expect(await loadNozzleDb()).toBe('ready');

@@ -2,6 +2,7 @@ import { MAX_STATED_MASS_KG } from '../tree/schema.js';
 import type { MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { mountMotorCount } from '../tree/treeModel.js';
 import { motorLoadedMass } from './recoveryMass.js';
+import { noteField } from './noteField.js';
 
 /**
  * WEIGHED PAD MASS → the motor hardware the catalogue weight leaves out.
@@ -114,6 +115,7 @@ export type HardwareMassResult =
     motorMassKg: number;
     /** How many mounts `motorMassKg` sums — see the 'ok' field. */
     mountCount: number;
+    installedMotorCount: number;
     dryMassKg: number;
     drySource: DrySource;
   }
@@ -142,6 +144,7 @@ export type HardwareMassResult =
      * booster motor), so it words the total as motors on N mounts instead.
      */
     mountCount: number;
+    installedMotorCount: number;
     dryMassKg: number;
     drySource: DrySource;
     /** Above LARGE_HARDWARE_FRACTION of `motorMassKg` — caution, still applied. */
@@ -256,6 +259,7 @@ export function parseSetIdentity(key: string): SetEntry[] | null {
     if (!Array.isArray(e) || e.length !== 3
         // eslint-disable-next-line mmr/compound-number-guard -- a count in the app’s own JSON set key (audit row 522)
         || typeof e[0] !== 'string' || typeof e[1] !== 'string' || typeof e[2] !== 'number') return null;
+    if (!Number.isSafeInteger(e[2]) || e[2] <= 0) return null; // Dec21:S7b-b13
     out.push([e[0], e[1], e[2]]);
   }
   return out;
@@ -335,6 +339,14 @@ export function catalogueMotorMass(
   return sum;
 }
 
+/** Dec21:S3c-2: describe the entire motor mass subtracted from a weighing. */
+export function catalogueWeighingMotors(r: Pick<Extract<HardwareMassResult, { state: 'ok' }>, 'mountCount' | 'installedMotorCount'>, label: string): string {
+  const { mountCount, installedMotorCount } = r;
+  if (mountCount === 1) return `catalogue ${noteField(label)}${installedMotorCount > 1 ? ` ×${installedMotorCount}` : ''}`;
+  const count = installedMotorCount > mountCount ? `${installedMotorCount} ` : '';
+  return `${count}catalogue motors on ${mountCount} mounts`;
+}
+
 /** The hardware delta and where it goes — see the header. */
 export function hardwareMass(input: HardwareMassInput): HardwareMassResult {
   const {
@@ -383,14 +395,15 @@ export function hardwareMass(input: HardwareMassInput): HardwareMassResult {
 
   // 6. Refusals, both carrying the numbers so the UI can quote them.
   const mountCount = motors.length;
+  const installedMotorCount = motors.reduce((total, [mountId]) => total + mountMotorCount(tree, mountId), 0);
   if (deltaKg < -HARDWARE_MASS_TOLERANCE_KG) {
     return {
-      state: 'implausible', reason: 'negative', deltaKg, motorMassKg, mountCount, dryMassKg, drySource,
+      state: 'implausible', reason: 'negative', deltaKg, motorMassKg, mountCount, installedMotorCount, dryMassKg, drySource,
     };
   }
   if (deltaKg > dryMassKg) {
     return {
-      state: 'implausible', reason: 'heavier-than-airframe', deltaKg, motorMassKg, mountCount, dryMassKg,
+      state: 'implausible', reason: 'heavier-than-airframe', deltaKg, motorMassKg, mountCount, installedMotorCount, dryMassKg,
       drySource,
     };
   }
@@ -406,6 +419,7 @@ export function hardwareMass(input: HardwareMassInput): HardwareMassResult {
     perMotorShiftKg: deltaKg / motorCount,
     motorMassKg,
     mountCount,
+    installedMotorCount,
     dryMassKg,
     drySource,
     large: deltaKg > LARGE_HARDWARE_FRACTION * motorMassKg,

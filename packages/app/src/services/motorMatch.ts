@@ -4,8 +4,8 @@ import { INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from 
 import type { MotorSpec } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import {
-  displayDesignation, motorLabel, findDbMotor, getCatalogue, isAvailable, isHighPower, manufacturerMatches, matchDbMotor, MOTOR_DB,
-  type DbMotorMatch, type MotorDbEntry,
+  displayDesignation, motorLabel, findDbMotor, getCatalogue, isAvailable, isHighPower, manufacturerMatches, matchDbMotor, MOTOR_DB, sameExManufacturer,
+  type CatalogueOverlay, type DbMotorMatch, type MotorDbEntry,
 } from './motorDb.js';
 import type { OrkExportMotor, OrkMotorRef } from './orkFile.js';
 import type { MotorMeta } from './simReport.js';
@@ -184,8 +184,8 @@ export interface MotorMatchDeps {
 }
 
 /** fetchMotorSpec in MotorMatchDeps.fetchSpec's shape. */
-export const fetchSpecByDigest = (motor: MotorDbEntry, ejectionDelay: number, digest?: string, units?: UnitSelection): Promise<MotorSpec> =>
-  fetchMotorSpec(motor, ejectionDelay, undefined, { digest, units });
+export const fetchSpecByDigest = (motor: MotorDbEntry, ejectionDelay: number, digest?: string, units?: UnitSelection,
+  overlay?: CatalogueOverlay | null): Promise<MotorSpec> => fetchMotorSpec(motor, ejectionDelay, undefined, { digest, units, overlay });
 
 /** Curve disclosures for the catalogue row and the spec that actually loaded. */
 export async function catalogueCurveNote(ref: OrkMotorRef, row: MotorDbEntry, spec: MotorSpec, legacyRktDefaults?: boolean): Promise<string | undefined> {
@@ -269,7 +269,7 @@ export async function loadCatalogueMotor(
 export const MOTOR_LENGTH_TOLERANCE_MM = 5;
 
 function matchesExIdentity(ref: OrkMotorRef, ex: ExMotor, db: MotorDbEntry, maker: string | null): boolean {
-  return maker !== null && ex.realManufacturer.trim().toLowerCase() === maker.toLowerCase()
+  return maker !== null && sameExManufacturer(maker, ex.realManufacturer)
     && (db.designation.trim().toLowerCase() === ref.designation.trim().toLowerCase()
       || baseDesignation(db.designation) === baseDesignation(ref.designation))
     && (!(ref.diameter > 0) || Math.abs(db.diameter - ref.diameter * 1000) <= 0.5);
@@ -278,13 +278,17 @@ function matchesExIdentity(ref: OrkMotorRef, ex: ExMotor, db: MotorDbEntry, make
 /** @atestani TRF #162, Eric 2026-10-06: opening and the import dialog must agree. */
 export function matchingExMotors(ref: OrkMotorRef, library: ExMotor[]): ExMotor[] {
   const maker = namedMaker(ref);
-  return maker ? library.filter(ex => {
+  if (!maker) return [];
+  const matches = library.filter(ex => {
     // Match the motor that flies, not its archived source's potentially different
     // designation or geometry (audit 2026-10-11, S1c-2 follow-up).
     const db = exToDbEntry(ex);
     return matchesExIdentity(ref, ex, db, maker)
       && (!(ref.length > 0) || Math.abs(db.length - ref.length * 1000) <= MOTOR_LENGTH_TOLERANCE_MM);
-  }) : [];
+  });
+  // The file's own spelling of the maker comes first; another spelling counts only when there is none.
+  const spelled = matches.filter(ex => ex.realManufacturer.trim().toLowerCase() === maker.toLowerCase());
+  return spelled.length ? spelled : matches;
 }
 
 /**

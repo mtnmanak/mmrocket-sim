@@ -5,6 +5,10 @@ import { compileGuide } from '../../../scripts/build-user-guide.mjs';
 const html = () => [...compileGuide().ts.matchAll(/"html": (".*")/g)]
   .map((match) => JSON.parse(match[1])).join('\n');
 
+it('Dec21:S7f-2 explains which catalogue and curves Apply uses for all mounts', () => {
+  expect(html().includes('An update that arrives during <strong>Apply</strong> leaves your choices on the same catalogue and thrust curves for all affected mounts and configurations.')).toBe(true);
+});
+
 it('Dec21:S1d-g2 explains dormant fillet density in the fingerprint limits', () => {
   const limits = html().match(/<p><strong>Limits\.<\/strong> Inherited stage exits.*?<\/p>/s)?.[0];
   expect(limits).toContain('Changing fillet material density on fins with a zero fillet radius can change the fingerprint');
@@ -276,7 +280,7 @@ it('J4 r2 keeps section introductions ahead of new limits and export details', (
   for (const [intro, detail] of [
     ['Under the component tree on the Design workspace', 'is limited to 1,000 m'],
     ['An interactive 3D model of the rocket', 'Image and SVG export headers list refused'],
-    ["The prescribed delays from the motor's label", 'keeps the existing 60 s limit'],
+    ["The prescribed delays from the motor's label", 'accepts up to 60 s'],
     ['The two CSV buttons at the top of the picker', 'A nonblank numeric cell must contain'],
   ]) {
     expect(rendered.indexOf(intro), intro).toBeGreaterThan(-1);

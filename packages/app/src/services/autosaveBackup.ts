@@ -1,6 +1,6 @@
 import { designStateFromSession } from './sessionRestore.js';
 import type { MountMotor } from '../model/design.js';
-import { loadExMotorIdentities } from './exMotors.js';
+import { loadExMotorExportLibrary } from './exMotors.js';
 import { rocketDisplayName, rocketFileStem } from './fileName.js';
 import { orkMotorSet, type OrkMotorSetInput } from './orkExportMotors.js';
 import { autoDelaySaveNote, exportOrk, ORK_MACH_ALT_LOSS, type OrkExportMotor, type OrkMotorRef } from './orkFile.js';
@@ -97,7 +97,7 @@ function motorSet(
   configIgnitions: OrkMotorSetInput['ignitions'],
 ): Record<string, OrkExportMotor> {
   return orkMotorSet({
-    records: motors ?? {}, refs, tree: s.tree, flown: s.flownAutoDelays, configKey, exLibrary: loadExMotorIdentities, first,
+    records: motors ?? {}, refs, tree: s.tree, flown: s.flownAutoDelays, configKey, exLibrary: loadExMotorExportLibrary, first,
     ignitions: { ...s.tree.ignitionDefaults, ...configIgnitions },
   });
 }

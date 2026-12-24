@@ -2,7 +2,7 @@ import { highestTier, noteFlags } from '../services/importNotes.js';
 import { Note, type NoteTier } from './Note.js';
 import { importMotorFiles as readMotorFiles } from '../services/importMotorFiles.js';
 import {
-  useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode,
+  useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode,
 } from 'react';
 import { useBackdropClose, useDialog } from './useDialog.js';
 import { useRovingRows } from './useRovingRows.js';
@@ -11,16 +11,17 @@ import { useOnline } from '../hooks/useOnline.js';
 import { handoffFocus, handoffFocusAfterCommit } from './useFocusHandoff.js';
 import {
   reportedCatalogueChanges, changedMotorsInDesign, checkForCatalogueUpdates, designChangeLine, describeOverlay, discardCatalogueOverlay,
+  catalogueIsTabOnly, catalogueTabOnly, restoredCatalogueConflicts,
 } from '../services/catalogueOverlay.js';
 import type { MotorSpec } from '@online-openrocket/engine';
 import {
   MOTOR_DB, MOTOR_DB_DATE, classLabel, classesFittingMount,
-  displayDesignation, displayMotorManufacturer, filterMotors, hasMassData, impulseClassesForMount, isAvailable, namedDelayChoices,
+  displayDesignation, displayMotorManufacturer, filterMotors, fitsMount, hasMassData, impulseClassesForMount, isAvailable, namedDelayChoices,
   manufacturersForMount, propellantsForMount, rangesForMount,
   sortMotors, type CatalogueChange, type MotorDbEntry, type MotorSortKey,
 } from '../services/motorDb.js';
 import {
-  acknowledgeExMotorIdRepair, deleteExMotor, exLibraryBackupNote, exToDbEntry, getExMotor, loadExMotors, requireListedExMotor,
+  acknowledgeExMotorIdRepair, deleteExMotor, exLibraryBackupNote, exToDbEntry, loadExMotors, sameListedExMotor,
 } from '../services/exMotors.js';
 import {
   bundledFiles, defaultDelay, headerMasses, knownNoPublishedCurve, pickSampleFile,
@@ -237,6 +238,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   // automatic one on load — left in this browser; see catalogueOverlay.ts.
   const catalogue = useCatalogue();
   const overlay = useCatalogueOverlay();
+  const restoredConflicts = restoredCatalogueConflicts(overlay);
   const changedCount = useMemo(() => overlay ? reportedCatalogueChanges(overlay.changed).length : 0, [overlay]);
   const [checking, setChecking] = useState(false);
   const [checkNote, setCheckNote] = useState<string[] | null>(null);
@@ -298,10 +300,9 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
     setCheckError(null);
     setCheckNote(null);
     try {
-      const { overlay: o, silent, stored, changedThisCheck } = await checkForCatalogueUpdates({ force: true, signal: ctrl.signal });
+      const { overlay: o, silent, changedThisCheck } = await checkForCatalogueUpdates({ force: true, signal: ctrl.signal });
       publishCatalogueCheckResult({ ...o, changed: changedThisCheck });
       const lines = describeOverlay(o, prefs.units);
-      if (!stored) lines.push('This browser could not save the check result. Any new changes are available only in this tab until you reload or close it.');
       if (silent.length) {
         lines.push(`The catalogue lists no motors at all for ${silent.join(', ')} — `
           + 'read as a gap in the catalogue, so none of them were marked out of production.');
@@ -338,6 +339,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   const [picked, setPicked] = useState<MotorDbEntry | null>(null);
   const [delay, setDelay] = useState<number | 'auto' | 'custom'>(0);
   const [customDelay, setCustomDelay] = useState(6);
+  const customDelayHintId = useId();
   const recoveryAdvice = picked ? recoveryAdviceFor?.(
     delay === 'custom' ? customDelay : typeof delay === 'number' ? delay : NaN, delay === 'auto') : null;
   const [busy, setBusy] = useState(false);
@@ -429,6 +431,8 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   }, [catalogue, overlay?.fetchedAt]);
 
   const boreLimitMm = motorBoreLimitMm(mountDiameterMm, boreAssumed);
+  // The table never offers one; an import or a catalogue update can widen the motor that is picked already.
+  const pickedTooWide = picked !== null && !fileMotorIds?.includes(picked.motorId) && !fitsMount(boreLimitMm, picked);
   const fittingClasses = useMemo(
     () => classesFittingMount(boreLimitMm, allMotors),
     [boreLimitMm, allMotors]);
@@ -623,7 +627,27 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   const load = async (from: HTMLButtonElement) => {
     const invalid = dialogRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
     if (invalid) { invalid.focus(); return; }
-    if (!picked) return;
+    if (!picked || pickedTooWide) return;
+    // Dec21:S3a-1, Dec21:S3a-b2: read the library once before using the displayed delay.
+    let exDefinition;
+    if (picked.motorId.startsWith('ex:')) {
+      const notes: string[] = [];
+      const library = loadExMotors(notes, prefs.units);
+      const unreadable = noteFlags(notes).some(note => note.kind === 'I15.ex-library-unreadable');
+      exDefinition = library.find(m => m.motorId === picked.motorId);
+      if (!exDefinition || !sameListedExMotor(exMotors.find(m => m.motorId === picked.motorId), exDefinition)) {
+        const updated = exDefinition ? exToDbEntry(exDefinition) : null;
+        setExMotors(library);
+        setPicked(updated);
+        setDelay(updated ? defaultDelay(updated) ?? 'auto' : 0);
+        setError(updated ? (!fileMotorIds?.includes(updated.motorId) && !fitsMount(boreLimitMm, updated)
+          ? 'The imported motor changed and is too wide for this mount. Choose a motor that fits.'
+          : 'The imported motor changed. Check the updated motor and delay, then press Load motor again.')
+          : unreadable ? 'The stored motor library could not be read. Re-import the original motor file or choose another motor.'
+            : 'The selected imported motor is no longer in the library. Choose another motor.');
+        return;
+      }
+    }
     loadAbort.current?.abort();
     pendingSelection.current?.settled?.();
     const mayLand: (() => boolean) & { settled?: () => void } = beginSelection?.() ?? (() => true);
@@ -641,15 +665,13 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
     // The controls stay live during a download; only the choice still shown
     // may reach the design (audit 2026-10-11, S3a-1).
     const superseded = () => ctrl.signal.aborted || loadChoice.current.picked !== picked
-      || loadChoice.current.delay !== delay || loadChoice.current.customDelay !== customDelay;
+      || loadChoice.current.delay !== delay || loadChoice.current.customDelay !== customDelay
+      || !!dialogRef.current?.querySelector('[aria-invalid="true"]');
     try {
       // Auto starts at the default and resolves its final setting on Launch.
       const chosen = delay === 'auto' ? defaultDelay(picked) ?? 0
         : delay === 'custom' ? customDelay
         : delay;
-      const exDefinition = picked.motorId.startsWith('ex:')
-        ? requireListedExMotor(picked.designation, exMotors.find(m => m.motorId === picked.motorId), getExMotor(picked.motorId))
-        : undefined;
       const loaded = await loadMotorForMount(picked, chosen, {
         units: prefs.units, signal: ctrl.signal, autoDelay: delay === 'auto', exDefinition,
       });
@@ -696,6 +718,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
   const pickedPolicy = picked ? delayPolicy(picked) : undefined;
   const onlyPlugged = pickedPolicy && fixedPluggedOnly(pickedPolicy);
   const constraint = picked ? delayConstraint(picked) : undefined;
+  const customDelayLimit = constraint?.kind === 'adjustable' ? Math.min(60, constraint.shippedDelay) : 60;
   const adjustableRange = adjustableDelayRange(constraint);
   const revisedDefault = picked ? revisedFixedDefault(picked) : undefined;
 
@@ -750,6 +773,8 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
             dialog say why), so pressing Check could answer a screen-reader
             user with silence. */}
         <div className="motor-check-status" role="status">
+          {catalogueIsTabOnly(overlay) && <p className="motor-db-meta">{catalogueTabOnly}</p>}
+          {restoredConflicts && <Note as="p" tier="information">{restoredConflicts}</Note>}
           {offline && <p className="motor-db-meta">{catalogue === MOTOR_DB
             ? 'Offline. Showing the built-in catalogue.'
             : 'Offline. Showing catalogue updates from the last check.'}</p>}
@@ -1101,6 +1126,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                   </>
                 )}
                 {tooLong(picked) && <span className="stability-bad"> ⚠ exceeds max motor length</span>}
+                {pickedTooWide && <span className="stability-bad"> {picked.motorId.startsWith('ex:') ? 'This imported motor' : 'This motor'} is too wide for this mount.</span>}
               </span>
               <label className="motor-inline-label">
                 Delay
@@ -1108,6 +1134,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                   value={delay}
                   onChange={(e) => {
                     const v = e.target.value;
+                    if (v === 'custom') setCustomDelay(current => Math.min(current, customDelayLimit));
                     setDelay(v === 'auto' || v === 'custom' ? v : Number(v));
                   }}
                 >
@@ -1130,10 +1157,13 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
               {adjustableRange && <span className="motor-db-meta">{adjustableRange}</span>}
               {revisedDefault && delay === revisedDefault.delay && <span className="motor-db-meta">{revisedDefault.note}</span>}
               {!onlyPlugged && delay === 'custom' && (
-                <span className="inline-numfield" style={{ width: 70 }}>
-                  <NumField value={customDelay} step={1} max={60} clampToMax={constraint?.kind !== 'adjustable'} ariaLabel="Custom delay (s)"
-                    onCommit={(v) => { if (v !== null) setCustomDelay(v); }} />
-                </span>
+                <>
+                  <span className="inline-numfield" style={{ width: 70 }}>
+                    <NumField key={picked.motorId} value={customDelay} step={1} max={customDelayLimit} keepInvalidDraft ariaLabel="Custom delay (s)"
+                      invalid={customDelay > customDelayLimit} describedBy={customDelayHintId} onCommit={(v) => { if (v !== null) setCustomDelay(v); }} />
+                  </span>
+                  <small id={customDelayHintId}>Enter a delay of {customDelayLimit} s or less.</small>
+                </>
               )}
               <button className="launch-btn" style={{ width: 'auto', marginTop: 0, padding: '6px 16px' }}
                 onMouseDown={e => {
@@ -1141,7 +1171,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                   // the browser otherwise blurs it before dispatching click.
                   if (dialogRef.current?.querySelector('[aria-invalid="true"]')) e.preventDefault();
                 }}
-                onClick={event => { void load(event.currentTarget); }} disabled={busy}>
+                onClick={event => { void load(event.currentTarget); }} disabled={busy || pickedTooWide}>
                 {busy ? 'Loading…' : 'Load motor'}
               </button>
             </>

@@ -422,7 +422,7 @@ describe('complete per-mount Launch protocol', () => {
   it('keeps weighed hardware through probes, final writes and restoration', async () => {
     const { handle, input, specs } = setup();
     input.hardware = { state: 'ok', appliedTo: 'a', motorCount: 1, perMotorShiftKg: 0.05,
-      deltaKg: 0.05, motorMassKg: 0.4, mountCount: 2, dryMassKg: 0.2, drySource: 'computed', large: false };
+      deltaKg: 0.05, motorMassKg: 0.4, mountCount: 2, installedMotorCount: 2, dryMassKg: 0.2, drySource: 'computed', large: false };
     const simulate = handle.simulate;
     handle.simulate = (o) => {
       expect(specs.get('a')!.masses[0]).toBeCloseTo(testMotor().spec.masses[0]! + 0.05, 12);
