@@ -12,6 +12,7 @@ import { loadoutMotorNames, mountedDelayEntry } from '../../app/src/services/mot
 import { displayEcho, filenameEcho } from './filenameEcho.js';
 import { hasNoMotorsFiredAbort, knownUnlitIgnition } from '../../app/src/services/ignitionEvent.js';
 import { ignitionEvidence } from '../../app/src/services/flownCurves.js';
+import { headlessNoteText } from '../../app/src/services/importApply.js';
 import { AutoDelayCarrierIncompleteError } from '../../app/src/services/autoDelaySolver.js';
 import { groupText, type NoteGroup } from '../../app/src/services/importNotes.js';
 import { hasIgnitionSourceStage } from '../../app/src/tree/treeModel.js';
@@ -93,6 +94,14 @@ function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
   const floor = out.timeStepFloor;
   const { ignited, inFlight } = ignitionEvidence(out.result);
   const noIgnition = ignited.size === 0 && hasNoMotorsFiredAbort(out.result.events);
+  const installed = out.flight.delayResolution.mounts.flatMap(mount => {
+    const motor = state.mountMotors[mount.mountId];
+    return motor ? [{ mount, motor }] : [];
+  });
+  // Dec21:S8a-1. Disambiguate names across the installed loadout before selecting the receipt rows.
+  const motorNames = loadoutMotorNames(installed.map(({ mount, motor }) => ({
+    ...mountedDelayEntry(motor, MOTOR_DB), flownDelay: mount.flownDelay === 'plugged' ? Infinity : mount.flownDelay,
+  })), MOTOR_DB);
   const { maxAltitude, maxVelocity, maxMachNumber } = out.result.summary;
   const analysis = aeroAnalysis(requested, out.run.aeroModel!, out.run.rogersKbf!);
   const aborts = [
@@ -110,7 +119,7 @@ function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
       names: (warning.sources ?? []).flatMap(source => source?.name ? [source.name] : []),
       format: shown => {
         const text = formatWarning({ ...safe, message: shown });
-        return `${text.label}${text.detail ? ` — ${text.detail}` : ''}`;
+        return headlessNoteText(`${text.label}${text.detail ? ` — ${text.detail}` : ''}`);
       },
     });
     // The descent evidence serves browser history. The API exposes the resulting message.
@@ -123,21 +132,21 @@ function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
     partial: aborts.length > 0 || incomplete,
     aborts,
     // No node id: ids come from a module counter, so they would differ per isolate history.
-    motorFailures: out.build.motorFailures.map(({ mountId, text }) => ({ mount: mountNames[mountId], text: noteEcho(text) })),
+    motorFailures: out.build.motorFailures.map(({ mountId, text }) => ({ mount: mountNames[mountId], text: noteEcho(headlessNoteText(text)) })),
     appVersion: out.appVersion,
     apogeeM: maxAltitude,
     maxVelocityMs: maxVelocity,
     maxMach: maxMachNumber,
     flightTimeS: out.run.totalFlightTime,
-    motors: noIgnition ? [] : out.flight.delayResolution.mounts.flatMap((mount) => {
-      const motor = state.mountMotors[mount.mountId];
-      // A flown mount with no motor entry (no known input) is left out, not a 500 after the flight.
-      if (!motor || (ignited.size > 0 ? !inFlight.has(mount.mountId) : knownUnlitIgnition(motor.ignition?.event, !hasIgnitionSourceStage(state.tree, mount.mountId)))) return [];
-      const flownDelay = mount.flownDelay === 'plugged' ? Infinity : mount.flownDelay;
-      const [displayName] = loadoutMotorNames([{ ...mountedDelayEntry(motor, MOTOR_DB), flownDelay }], MOTOR_DB);
+    // Dec21:S8a-b1. Use the lengths and reason already recorded by the run.
+    enteredRodLengthM: out.run.enteredRodLengthM ?? null,
+    guidedLengthM: out.run.guidedLengthM ?? null,
+    launchGuideReason: out.run.launchGuideReason ?? null,
+    motors: noIgnition ? [] : installed.flatMap(({ mount, motor }, index) => {
+      if (ignited.size > 0 ? !inFlight.has(mount.mountId) : knownUnlitIgnition(motor.ignition?.event, !hasIgnitionSourceStage(state.tree, mount.mountId))) return [];
       return [{
         mount: mountNames[mount.mountId] ?? warningName(mount.mountName), designation: displayEcho(motor.spec.designation),
-        displayName: displayEcho(displayName!),
+        displayName: displayEcho(motorNames[index]!),
         manufacturer: displayEcho(motor.meta.manufacturer ?? ''),
         count: mountMotorCount(state.tree, mount.mountId), delayS: mount.flownDelay,
         ...(mount.customDelay ? { customDelay: true } : {}),
@@ -148,11 +157,12 @@ function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
       ? [noticeNumber(floor.appStepS, 6) === noticeNumber(floor.flownStepS, 6)
         ? `The API raised Time step to its minimum setting of ${noticeNumber(floor.flownStepS, 6)} s. The browser uses a slightly finer setting. The solver can take shorter steps.`
         : `The API raised Time step to its minimum setting of ${noticeNumber(floor.flownStepS, 6)} s. The browser sets it to ${noticeNumber(floor.appStepS, 6)} s. The solver can take shorter steps.`] : [],
-      import: importNoteForModel(out.importNote, requested, analysis.aeroFlown), padMass: out.padMassNote }),
+      import: importNoteForModel(out.importNote, requested, analysis.aeroFlown),
+      padMass: out.padMassNote && { ...out.padMassNote, text: headlessNoteText(out.padMassNote.text) } }),
       flight: [
         ...warnings.filter(warning => warning.key === 'PLUGGED_CHARGE_MISSING')
           .map(warning => ({ level: 'caution' as const, text: warning.message })),
-        ...commentsOf(out.run).map(entry => ({ ...noteStrings({ ...entry, text: '' }), text: warningEcho(entry.text) })),
+        ...commentsOf(out.run).map(entry => ({ ...noteStrings({ ...entry, text: '' }), text: warningEcho(headlessNoteText(entry.text)) })),
       ] },
     analysis: { ...analysis, physicsRevision: out.run.physicsRevision },
   };
@@ -162,8 +172,9 @@ function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
 function described(out: DescribeFileResult, requested: AeroChoice) {
   const aero = aeroAnalysis(requested, out.analysis.aeroModel, out.analysis.rogersKbf);
   const notes = noteStrings({ ...out.notes, import: importNoteForModel(out.notes.import, requested, aero.aeroFlown),
-    analysis: out.notes.analysis.slice(out.analysisWarningCount) });
-  notes.analysis = [...out.notes.analysis.slice(0, out.analysisWarningCount).map(text => warningEcho(text)), ...notes.analysis];
+    analysis: out.notes.analysis.slice(out.analysisWarningCount).map(headlessNoteText) });
+  notes.analysis = [...out.notes.analysis.slice(0, out.analysisWarningCount)
+    .map(text => warningEcho(text, { format: headlessNoteText })), ...notes.analysis];
   const { group: _group, ...importNote } = notes.import;
   const stages = out.stages.map(stage => ({ ...stage, name: warningName(stage.name),
     recovery: stage.recovery.map(device => ({ ...device, name: warningName(device.name) })) }));
@@ -332,9 +343,12 @@ export const worker = {
       if (e instanceof SimulateDesignError) {
         const codes = { file: 'FILE_TOO_LARGE', parse: 'INVALID_FILE', build: 'DESIGN_BUILD_FAILED',
           'no-motor': 'NO_MOTOR', flight: 'FLIGHT_FAILED' } as const;
+        // Auto delay errors put mount names before the final remedy sentence without quotes.
+        const remedyAt = e.kind === 'flight' && e.message.startsWith('Auto delay did not settle for ')
+          ? e.message.lastIndexOf('. ') + 2 : 0;
         const message = e.kind === 'flight' && e.cause instanceof AutoDelayCarrierIncompleteError
           ? `Auto delay did not settle for ${warningName(e.cause.mountName)}: the carrier flight aborted or ended before landing. This API uses a fixed Maximum flight time of ${noticeNumber(MAX_API_FLIGHT_TIME_S, 6)} s. Open the file in ${APP_URL} to review the flight, adjust the time limit if it was reached, or choose a fixed delay.`
-          : e.message;
+          : e.message.slice(0, remedyAt) + headlessNoteText(e.message.slice(remedyAt));
         return stampedJson({ error: { code: codes[e.kind], message: e.kind === 'build' ? warningEcho(message) : noteEcho(message),
           ...(e.importNote ? { importNote: noteStrings(e.importNote) } : {}) } },
         { status: e.kind === 'file' ? 413 : e.kind === 'parse' ? 400 : 422 });

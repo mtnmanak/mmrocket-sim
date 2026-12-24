@@ -1216,7 +1216,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:BX-22 moved the guide comparison to statedGuides.
     // v0.257 integration: one text comparison that leaves the app's places out for an API caller. No figure is compared.
     // Dec21:S1e-g2: the caution on an unsold delay is said only while 0 s flies. importApply.test covers 0 s and an edited delay.
-    'services/importApply.ts': reviewedCensus.app['services/importApply.ts'] + 2,
+    // Dec21:V259-2 adds headless wording replacements. The added matches are control names and prose, not thresholds.
+    'services/importApply.ts': reviewedCensus.app['services/importApply.ts'] + 2 + 9 + 19,
     // W3A S2-9 removes "exceeded" from the Auto-selected model label.
     // The flight threshold is unchanged. aeroChoice and orkAero cover the label.
     // W4N S13a-11-6 also recognizes old one-sided pressure copy for display.

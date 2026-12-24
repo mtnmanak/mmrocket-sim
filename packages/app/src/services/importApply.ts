@@ -884,8 +884,7 @@ export function planImport(
   // WITHOUT the numbers must clear the previous rocket's, or the box would
   // report the new design's gap against someone else's scale.
   const measured: MeasuredFigures = imported.measured ?? { massKg: null, cgM: null };
-  // A caller without a browser has no tabs: keep what a line says and leave out where the app shows it.
-  const said = (text: string) => ctx.headless ? text.replaceAll(' under Launch conditions on Motors & Configuration', '') : text;
+  const said = (text: string) => ctx.headless ? headlessNoteText(text) : text;
   return {
     ...(imported.embeddedExMotors ? { embeddedExMotors: imported.embeddedExMotors } : {}),
     snapshot: {
@@ -930,6 +929,80 @@ export function planImport(
     // get an offer to become the native fairing component (2026-08-05e).
     shrouds: findShroudCandidates(importedTree),
   };
+}
+
+// Dec21:V259-2. Keep the browser's instructions at open and use the setting itself in headless receipts.
+const headlessRewording = new Map([
+  [' under Launch conditions on Motors & Configuration', ''],
+  [' Switch between them under Motors & Configuration → Flight configurations.', ''],
+  ['set it on Motors & Configuration', 'set its ejection delay in the design'],
+  ['. The values, reduced to the limits, are filled into Measured mass & CG on the Design tab, which reports the gap against your parts and can add it as ballast — nothing has been applied to the simulation yet.',
+    ". The reported values were reduced to the limits. The file's measured mass and CG are reported on their own. Nothing has been applied to the simulation."],
+  ['. It is filled into Measured mass & CG on the Design tab, which reports the gap against your parts and can add it as ballast — nothing has been applied to the simulation yet.',
+    ". The file's measured mass and CG are reported on their own. Nothing has been applied to the simulation."],
+  ['Measured mass & CG on the Design tab covers the whole rocket, so nothing was filled in — enter what you weighed there if you want it applied.',
+    'The per-stage measurements are reported separately. Nothing has been applied to the simulation. You can record measured mass and CG for the design. They cover the whole rocket.'],
+  ['the Design tab of the copy', 'the copy'],
+  ['in the Design tab to fly without it, or select its mount there and pick a motor', 'to fly without it, or assign a motor to its mount'],
+  // Whole phrases of the app's own sentences, never a bare name of a page: a part in the file may carry that name without quotes.
+  ['> in the Design tab: nozzle exit diameter ', '> in the RASAero design settings: nozzle exit diameter '],
+  ['from the Design tab, because ', 'from the RASAero design settings, because '],
+  ['from the Design tab (this file carries no simulation)', 'from the RASAero design settings (this file carries no simulation)'],
+  ['To choose a finer step, use Time step in the Launch panel. A finer step costs run time.', 'A finer time step costs run time.'],
+  ['under Time step in the Launch panel; it will tell you what that costs.', 'in the design. A finer time step costs run time.'],
+  [' under Geodetic calculations in the Launch panel', ' as the geodetic model'],
+  ['Geodetic calculations, in the Launch panel, changes it.', 'set the geodetic model in the design to change it.'],
+  ['use Delete on this part in the component tree', 'remove the part from the design'],
+  ['pick it under Drag analysis → Conditions to sweep', 'use the table to sweep'],
+  [' — switch under Flight configurations.', '.'],
+  ['. Switch under Flight configurations.', '.'],
+  ['Other simulations in this file carry their own — switching under Flight configurations applies it.',
+    'Other simulations in this file carry their own nozzle exit settings, which apply when those simulations are selected.'],
+  ['⌾ Estimate for Max motor length', 'The maximum motor length estimate'],
+  ['In Overrides (blank = calculated), clear Mass (all fins combined) and CG from component top', 'Clear the mass and CG overrides'],
+  ['In Overrides (blank = calculated), clear Mass (all fins combined)', 'Clear the mass override'],
+  ['In Overrides (blank = calculated), enter the measured Mass (all fins combined)', 'Enter the measured total fin mass'],
+  ['clear Mass under Overrides', 'clear the mass override'],
+  ['clear it under Overrides', 'clear the override'],
+  ['type your own under Overrides.', 'set your own overrides in the design.'],
+  ['Type your own under Overrides if you have', 'Set your own CG override if you have'],
+  ['type your measured CG under Overrides', 'set your measured CG as an override'],
+  [' under Overrides if you have it.', ' as an override if you have it.'],
+  ['Clear the overrides under Overrides', 'Clear the overrides'],
+  ['Your unticked Use instead of everything inside box has been kept unticked.',
+    'The mass or CG override still applies to the component alone.'],
+  ['Your unticked Use instead of everything inside boxes have been kept unticked.',
+    'Those mass or CG overrides still apply to the components alone.'],
+  ['redraw it in the fin editor.', 'correct the fin outline in the design.'],
+  ['check the outline in the fin editor.', 'check the fin outline in the design.'],
+  ['Choose a fixed delay and Launch again.', 'Set a fixed delay in the design and submit it again.'],
+  [" The Recovery section on Motors & Configuration shows both; Reset to own setting there returns this configuration to the component's own setting.",
+    ' To use the component’s deployment setting, remove the configuration override.'],
+  [" The Stages section on Motors & Configuration shows both; Reset to own setting there returns this configuration to the stage's own setting.",
+    ' To use the stage’s separation setting, remove the configuration override.'],
+  [" The motor card on Motors & Configuration shows both; Reset to own setting there returns this configuration to the mount's own setting.",
+    ' To use the mount’s ignition setting, remove the configuration override.'],
+  ['in the Flight configuration chooser', 'as the only configuration to export'],
+  [` via “${MOTOR_PICKER_LABEL}”`, ''],
+  [`Picking the motor again in “${MOTOR_PICKER_LABEL}”`, 'Selecting the catalogue motor again'],
+  [`choose “Import .eng/.rse/.txt” in “${MOTOR_PICKER_LABEL}”, then select the imported motor under EX`, 'import its .eng/.rse/.txt curve, then assign that motor'],
+  [`${MOTOR_PICKER_LABEL} takes an .eng, .rse or .txt file`, 'you can import an .eng, .rse or .txt curve'],
+  [' (Preferences → Aerodynamics)', ''],
+  ['Preferences → Aerodynamics offers the Supersonic model — switching ', 'Use `aero=supersonic` to try the Supersonic model. Switching '],
+  [' in the Measured mass & CG box', ''],
+  ['type it under the top motor on Motors & Configuration', 'record it as the weighed pad mass for the top motor'],
+  ['type it under it on Motors & Configuration', 'record it as the weighed pad mass for that motor'],
+  ['type it under that motor on Motors & Configuration', 'record it as the weighed pad mass for that motor'],
+  [' on Motors & Configuration, and the line there says what it carries.', '.'],
+  ...['again', 'it', 'motor', 'motors', 'mount', 'one', 'settings', 'staging', 'them']
+    .map((word): [string, string] => [` ${word} on Motors & Configuration`, ` ${word}`]),
+]);
+// A quoted file value can contain the same words. Match it as a whole before looking inside it.
+const headlessPhrases = new RegExp(`“[^”\\n]*(?:”|(?=\\n|$))|"[^"\\n]*(?:"|(?=\\n|$))|${[...headlessRewording.keys()]
+  .map(phrase => phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')}`, 'g');
+
+export function headlessNoteText(text: string): string {
+  return text.replace(headlessPhrases, phrase => headlessRewording.get(phrase) ?? phrase);
 }
 
 /** Bind each source mount to the resolved motor, whose designation can differ from the file's. */

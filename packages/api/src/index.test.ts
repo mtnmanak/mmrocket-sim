@@ -12,6 +12,7 @@ import { boosterBranches } from '@online-openrocket/engine';
 import { MOTOR_DB } from '../../app/src/services/motorDb.js';
 import { loadoutMotorNames, mountedDelayEntry } from '../../app/src/services/motorLabels.js';
 import { knownUnlitIgnition } from '../../app/src/services/ignitionEvent.js';
+import { branchLandings } from '../../app/src/services/flightAdvisories.js';
 import { importOrk } from '../../app/src/services/orkFile.js';
 import { decodeShareFragment } from '../../app/src/services/shareLink.js';
 import { hasIgnitionSourceStage } from '../../app/src/tree/treeModel.js';
@@ -38,6 +39,9 @@ interface FlightResponse {
   maxVelocityMs: number;
   maxMach: number;
   flightTimeS: number;
+  enteredRodLengthM: number | null;
+  guidedLengthM: number | null;
+  launchGuideReason: string | null;
   motors: { mount: string; manufacturer: string; designation: string; displayName: string; count: number; delayS: number | 'plugged' }[];
   warnings: { message: string }[];
   notes: { api: string[]; import: { text: string; group: { lines: { text: string }[] } }; padMass: unknown; flight: unknown[] };
@@ -255,6 +259,9 @@ describe('S1 in real workerd', () => {
       close(result.maxVelocityMs, node.result.summary.maxVelocity);
       close(result.maxMach, node.result.summary.maxMachNumber);
       close(result.flightTimeS, node.result.summary.flightTime, true);
+      sameNumeric([result.enteredRodLengthM, result.guidedLengthM],
+        [node.run.enteredRodLengthM ?? null, node.run.guidedLengthM ?? null]);
+      expect(result.launchGuideReason).toBe(node.run.launchGuideReason ?? null);
       sameNumeric(result.motors, expectedMotors(node));
       const aborts = [node.result, ...boosterBranches(node.result)].flatMap(branch =>
         branch.events.filter(e => e.type === 'SIM_ABORT' || e.type === 'EXCEPTION')
@@ -520,7 +527,8 @@ describe('version stamp on every route in real workerd', () => {
       catalogue: { motorsGenerated: MOTORS_GENERATED, curvesGenerated: CURVES_GENERATED } });
     if (_label.startsWith('fly ') && code === null) {
       expect(Object.keys(body)).toEqual(['experimental', 'outcome', 'partial', 'aborts', 'motorFailures', 'appVersion',
-        'apogeeM', 'maxVelocityMs', 'maxMach', 'flightTimeS', 'motors', 'warnings', 'notes', 'analysis', 'timing', 'engine', 'catalogue']);
+        'apogeeM', 'maxVelocityMs', 'maxMach', 'flightTimeS', 'enteredRodLengthM', 'guidedLengthM', 'launchGuideReason',
+        'motors', 'warnings', 'notes', 'analysis', 'timing', 'engine', 'catalogue']);
     }
     if (code) {
       // Beside the error, never inside it.
@@ -563,13 +571,26 @@ function expectedFailures(node: Awaited<ReturnType<typeof simulateFile>>) {
 function expectedMotors(node: Awaited<ReturnType<typeof simulateFile>>) {
   const state = resolveFlightState(node.state.tree, node.state.savedConfigs, node.state.activeConfigId,
     node.state.detachedOverrides ?? {}, node.state.mountMotors);
-  const ignited = new Set([...node.result.events, ...boosterBranches(node.result).flatMap(b => b.events)]
-    .filter(e => e.type === 'IGNITION' && e.motorMountId).map(e => e.motorMountId));
-  return node.flight.delayResolution.mounts.flatMap(m => {
+  const branches = [node.result, ...boosterBranches(node.result)];
+  const landings = branchLandings(branches);
+  const ignitions = branches.flatMap(branch => {
+    const landing = landings.get(branch)?.time ?? Infinity;
+    return branch.events.flatMap(event => event.type === 'IGNITION' && event.motorMountId
+      ? [{ mountId: event.motorMountId, airborne: event.time <= landing }] : []);
+  });
+  if (!ignitions.length && node.result.events.some(event => event.type === 'SIM_ABORT' && event.cause === 'NO_MOTORS_FIRED')) return [];
+  const installed = node.flight.delayResolution.mounts.flatMap(m => {
     const motor = state.mountMotors[m.mountId];
-    return !motor || (ignited.size > 0 ? !ignited.has(m.mountId) : knownUnlitIgnition(motor.ignition?.event, !hasIgnitionSourceStage(state.tree, m.mountId))) ? [] : [{ mount: m.mountName, designation: motor.spec.designation,
-      displayName: loadoutMotorNames([{ ...mountedDelayEntry(motor, MOTOR_DB),
-        flownDelay: m.flownDelay === 'plugged' ? Infinity : m.flownDelay }], MOTOR_DB)[0],
-      manufacturer: motor.meta.manufacturer ?? '', count: mountMotorCount(state.tree, m.mountId), delayS: m.flownDelay }];
+    return motor ? [{ m, motor }] : [];
+  });
+  const names = loadoutMotorNames(installed.map(({ m, motor }) => ({
+    ...mountedDelayEntry(motor, MOTOR_DB), flownDelay: m.flownDelay === 'plugged' ? Infinity : m.flownDelay,
+  })), MOTOR_DB);
+  return installed.flatMap(({ m, motor }, i) => {
+    if (ignitions.length ? !ignitions.some(ignition => ignition.mountId === m.mountId && ignition.airborne)
+      : knownUnlitIgnition(motor.ignition?.event, !hasIgnitionSourceStage(state.tree, m.mountId))) return [];
+    return [{ mount: m.mountName, designation: motor.spec.designation, displayName: names[i],
+      manufacturer: motor.meta.manufacturer ?? '', count: mountMotorCount(state.tree, m.mountId), delayS: m.flownDelay,
+      ...(m.customDelay ? { customDelay: true } : {}) }];
   });
 }

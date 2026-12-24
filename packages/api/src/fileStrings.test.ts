@@ -5,6 +5,8 @@ import { authenticatedWorker as worker } from './auth.testSupport.js';
 import * as headless from '../../app/src/headless/index.js';
 import { boundWarningName, noteEcho, noteStrings, warningEcho, warningName } from './fileStrings.js';
 import { noteVariationCases } from '../../app/src/services/noteVariation.testSupport.js';
+import { headlessNoteText } from '../../app/src/services/importApply.js';
+import { MOTOR_PICKER_LABEL } from '../../app/src/services/motorPickerLabel.js';
 
 it.each(noteVariationCases)('Dec21:S1d-g7 applies the shared note selector rule to %s', (raw, shown) => {
   expect(noteEcho(raw)).toBe(shown);
@@ -675,8 +677,11 @@ it('applies warning limits to kernel, rail and wake flight comments and warnings
     { key: 'HighSpeedDeployment', message: '', quantity: { kind: 'velocity', value: 30 },
       sources: Array.from({ length: 8 }, () => ({ name: 'S'.repeat(180) })) }];
   const alignedNames = ['A\u202eB', '\u200cA', 'A\u200d', '\u200dA', 'A\u200c', 'Head' + 'X'.repeat(250) + 'Tail',
-    ...['\u200b', '\ufeff', '\u00ad', '\u2060', '\u2061', '\u2062', '\u2063', '\u2064', '\u180e', '\u201c', '\u201d'].map(ch => `A${ch}B`)];
-  for (const name of alignedNames) out.run.simWarnings.push({ key: 'Other', message: `Part "${name}"`, sources: [{ name }] });
+    ...['\u200b', '\ufeff', '\u00ad', '\u2060', '\u2061', '\u2062', '\u2063', '\u2064', '\u180e', '\u201c', '\u201d'].map(ch => `A${ch}B`),
+    'the Design tab ' + 'X'.repeat(210) + '\u200b Tail'];
+  for (const name of alignedNames) out.run.simWarnings.push({
+    key: 'Other', message: `Part "${name}": check its settings on Motors & Configuration`, sources: [{ name }],
+  });
   const importNote = { ...out.importNote, text: alignedNames.map(() => 'Part note.').join('\n'),
     group: { lines: alignedNames.map(part => ({ part, text: 'Part note.', kind: 'note', tier: 'information' as const })) } };
   out.importNote = importNote;
@@ -686,7 +691,7 @@ it('applies warning limits to kernel, rail and wake flight comments and warnings
     expect(response.status).toBe(200);
     const result = await response.json() as { warnings: { message: string; sources?: { name: string }[] }[]; notes: { flight: { text: string }[]; import: { group: { lines: { part: string }[] } } } };
     for (const [i, warning] of result.warnings.slice(-alignedNames.length).entries()) {
-      expect(warning.message).toBe(`Part “${warning.sources![0]!.name}”`);
+      expect(warning.message).toBe(`Part “${warning.sources![0]!.name}”: check its settings`);
       expect(result.notes.import.group.lines[i]!.part).toBe(warning.sources![0]!.name);
     }
     expect(result.notes.flight).toHaveLength(comments.length);
@@ -752,6 +757,65 @@ it('never cuts the app text around a name, and treats the apostrophe as text', (
   const between = ' and ' + 'the app text between two names stays whole. '.repeat(8);
   expect(warningEcho('"A"' + between + '"B" end.')).toBe('"A"' + between + '"B" end.');
   expect(warningEcho('Tab\there and \u201cname\u201d')).toBe('Tab here and \u201cname\u201d');
+});
+
+it.each([
+  ['Part "the Design tab": check its settings on Motors & Configuration.', 'Part "the Design tab": check its settings.'],
+  ['Part “the Design tab”: check its settings on Motors & Configuration.', 'Part “the Design tab”: check its settings.'],
+  [`Picking the motor again in “${MOTOR_PICKER_LABEL}” flies the app’s pick.`,
+    'Selecting the catalogue motor again flies the app’s pick.'],
+  ['pick it under Drag analysis → Conditions to sweep', 'use the table to sweep'],
+  ['Simulation 2 was opened — switch under Flight configurations.', 'Simulation 2 was opened.'],
+  ['Simulation 2 was opened. Switch under Flight configurations.', 'Simulation 2 was opened.'],
+  ['Other simulations in this file carry their own — switching under Flight configurations applies it.',
+    'Other simulations in this file carry their own nozzle exit settings, which apply when those simulations are selected.'],
+  ['⌾ Estimate for Max motor length skips open bulkheads', 'The maximum motor length estimate skips open bulkheads'],
+  ['In Overrides (blank = calculated), clear Mass (all fins combined) and CG from component top',
+    'Clear the mass and CG overrides'],
+  ['In Overrides (blank = calculated), clear Mass (all fins combined)', 'Clear the mass override'],
+  ['In Overrides (blank = calculated), enter the measured Mass (all fins combined)',
+    'Enter the measured total fin mass'],
+  ['clear Mass under Overrides on each named device', 'clear the mass override on each named device'],
+  ['clear it under Overrides to go back', 'clear the override to go back'],
+  ['Type your own under Overrides if you have measured it.', 'Set your own CG override if you have measured it.'],
+  ['Your unticked Use instead of everything inside box has been kept unticked.',
+    'The mass or CG override still applies to the component alone.'],
+  ['Your unticked Use instead of everything inside boxes have been kept unticked.',
+    'Those mass or CG overrides still apply to the components alone.'],
+  ['The set keeps a default outline; redraw it in the fin editor.', 'The set keeps a default outline; correct the fin outline in the design.'],
+  ['Sustainer OFF from the Design tab, because simulation 1 has no positive exit.', 'Sustainer OFF from the RASAero design settings, because simulation 1 has no positive exit.'],
+  ['Check the staging on Motors & Configuration before flying.', 'Check the staging before flying.'],
+  ['Assign motors on Motors & Configuration to separate mounts.', 'Assign motors to separate mounts.'],
+  // Names from a file, printed without quotes.
+  ['Embedded EX motor the Design tab was not loaded.', 'Embedded EX motor the Design tab was not loaded.'],
+  ['Landing under the Design tab at 9.1 m/s.', 'Landing under the Design tab at 9.1 m/s.'],
+  ['Upper on Motors & Configuration: flown delay 7 s.', 'Upper on Motors & Configuration: flown delay 7 s.'],
+])('Dec21:V259-2 translates API wording in %j', (browser, api) => {
+  expect(headlessNoteText(browser)).toBe(api);
+});
+
+it('Dec21:V259-2 rewrites analysis advice after preserving the quoted part name', async () => {
+  const result = await headless.describeFile(bytesOf('reference.ork'), 'reference.ork');
+  result.notes.analysis.push('Possible base-drag model: “the Design tab”. To model the real airframe without it, use Delete on this part in the component tree, then run the simulation again.');
+  const spy = vi.spyOn(headless, 'describeFile').mockResolvedValue(result);
+  try {
+    const response = await post('/describe', 'reference.ork', bytesOf('reference.ork'));
+    expect(response.status).toBe(200);
+    expect((await response.json()).notes.analysis).toContain('Possible base-drag model: “the Design tab”. To model the real airframe without it, remove the part from the design, then run the simulation again.');
+  } finally { spy.mockRestore(); }
+});
+
+it('Dec21:V259-2 preserves the refused Auto-delay mount name and rewrites the retry', async () => {
+  const name = 'Test mount on Motors & Configuration';
+  const failure = new headless.SimulateDesignError('flight', 'Auto delay did not settle for '
+    + name + ': the motor was refused at build time. Choose a fixed delay and Launch again.');
+  const spy = vi.spyOn(headless, 'simulateFile').mockRejectedValue(failure);
+  try {
+    const response = await post('/experimental/fly', 'refused.ork', bytesOf('reference.ork'));
+    expect(response.status).toBe(422);
+    expect((await response.json()).error).toEqual({ code: 'FLIGHT_FAILED', message: 'Auto delay did not settle for '
+      + name + ': the motor was refused at build time. Set a fixed delay in the design and submit it again.' });
+  } finally { spy.mockRestore(); }
 });
 it.each(['/describe', '/experimental/fly'])('%s applies warning bounds to build-error names and whole messages', async route => {
   const name = 'N'.repeat(300);
