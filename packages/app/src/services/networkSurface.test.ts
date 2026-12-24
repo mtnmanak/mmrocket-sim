@@ -112,6 +112,12 @@ describe('the guide’s network paragraph', () => {
     expect(paragraph).toContain('waiting 15 minutes after a failed automatic check');
   });
 
+  // Not requests of the app's: the browser reports to these on the sites' own Report-To headers (Dec21:O-3).
+  it('says where browsers report failed requests, and that a shared design is not in the report', () => {
+    for (const host of ['a.nel.cloudflare.com', 'nel.heroku.com']) expect(paragraph, host).toContain(host);
+    expect(paragraph).toContain('The address never includes the part after #');
+  });
+
   it('names every host the app reaches out to', () => {
     for (const h of NETWORK_HOSTS) {
       const host = new URL(h).host.replace(/^www\./, '');
