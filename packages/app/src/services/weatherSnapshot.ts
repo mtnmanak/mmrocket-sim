@@ -1,6 +1,8 @@
 import { DEFAULT_CONDITIONS, validStoredLaunchNumber, type LaunchConditions } from './launchConditions.js';
 import { padAir } from './atmosphere.js';
-import { parseCoordinates, type Endpoint, type PlaceMethod } from './openMeteo.js';
+import { formatDay, formatValidTime, parseCoordinates, requestDegrees, type Endpoint, type PlaceMethod } from './openMeteo.js';
+import { weatherPlaceLabel } from './coordinates.js';
+import { noteField } from './noteField.js';
 import { editProfileSurface, reconcileProfileSurface, validWindLevels, validWindProfileSource, type WindProfileConditions, type WindProfileSource } from './windProfile.js';
 
 /**
@@ -31,8 +33,9 @@ export const APPLY_KEYS = [
 export type ApplyKey = (typeof APPLY_KEYS)[number];
 const AIR_KEYS = ['temperatureC', 'pressureHPa'] as const;
 type AirKey = (typeof AIR_KEYS)[number];
-type AirOrigin = { value: number; forAltitudeM: number; endpoint: Endpoint; source?: WeatherSource };
-type AirReadings = Partial<Record<AirKey, AirOrigin>>;
+type ReadingOrigin = { value: number; forAltitudeM: number; endpoint: Endpoint; source?: WeatherSource };
+type WeatherReadings = Partial<Record<ApplyKey, ReadingOrigin>>;
+type WeatherLaunch = Partial<Pick<LaunchConditions, ApplyKey>> & Pick<LaunchConditions, 'windStdDev'> & WindProfileConditions;
 
 /** One Apply's write: ticked scalar fields and the optional profile. Empty levels clear it. */
 export type WeatherPatch = Partial<Record<ApplyKey, number>> & WindProfileConditions;
@@ -95,10 +98,10 @@ export interface WeatherSnapshot extends WeatherSource {
    * restores the absence, not a null.
    */
   before: Partial<Record<ApplyKey, number | null>> & WindProfileConditions;
-  /** Earlier Apply values that this Apply left in place. */
-  retainedAir?: AirReadings;
-  /** Earlier Apply values this Apply replaced and Undo may restore. */
-  beforeAir?: AirReadings;
+  /** Earlier Apply values that this Apply left in place. Keeps the original storage key. */
+  retainedAir?: WeatherReadings;
+  /** Earlier Apply values this Apply replaced and Undo may restore. Keeps the original storage key. */
+  beforeAir?: WeatherReadings;
   /**
    * Wind gusts σ as the GUST CHIP wrote it from this record, and what σ held
    * just before that click — absent until the chip is clicked. Apply never
@@ -109,7 +112,12 @@ export interface WeatherSnapshot extends WeatherSource {
    * with nothing saying where it came from). Dismiss keeps it, as it keeps
    * every value.
    */
-  sigmaEstimate?: { applied: number; before: number; origin?: SigmaEstimateOrigin };
+  sigmaEstimate?: { applied: number; before: number; origin?: SigmaEstimateOrigin; source?: WeatherSource };
+}
+
+function receiptSource({ applied: _applied, before: _before, retainedAir: _retainedAir,
+    beforeAir: _beforeAir, sigmaEstimate: _sigmaEstimate, ...source }: WeatherSnapshot): WeatherSource {
+  return source;
 }
 
 /** Two stored values the same for provenance purposes: equal, or equal to float noise. */
@@ -200,19 +208,23 @@ export function withSigmaEstimate(snap: WeatherSnapshot, sigmaMs: number, before
     && JSON.stringify(launch.windLevels) === JSON.stringify(snap.applied.windLevels)
     ? { ...snap.applied, windLevels: editProfileSurface(launch, { ...launch, windStdDev: sigmaMs }).windLevels }
     : snap.applied;
-  const { windSpeedMs, windGustMs } = snap.fetched;
-  const origin = windSpeedMs === null || windGustMs === null ? undefined : { endpoint: snap.endpoint, windSpeedMs, windGustMs };
+  const source = launch ? weatherWindSource(launch, snap) : receiptSource(snap);
+  const { windSpeedMs, windGustMs } = source.fetched;
+  const origin = windSpeedMs === null || windGustMs === null ? undefined : { endpoint: source.endpoint, windSpeedMs, windGustMs };
   const carried = snap.sigmaEstimate;
   const before = carried && sameValue(beforeMs, sigmaMs) && sameValue(beforeMs, carried.applied) ? carried.before : beforeMs;
-  return { ...snap, applied, sigmaEstimate: { applied: sigmaMs, before, ...(origin ? { origin } : {}) } };
+  return { ...snap, applied, sigmaEstimate: { applied: sigmaMs, before,
+    ...(origin ? { origin, source } : {}) } };
 }
 
 /** Legacy receipts still support Undo, but lack a verified source and wind pair. */
-export function sigmaEstimateForWeather(snap: WeatherSnapshot | null | undefined): number | undefined {
+export function sigmaEstimateForWeather(snap: WeatherSnapshot | null | undefined,
+    launch?: Pick<LaunchConditions, 'windAverage'>): number | undefined {
   const estimate = snap?.sigmaEstimate;
   const origin = estimate?.origin;
-  if (estimate && origin && origin.endpoint === snap?.endpoint && origin.windSpeedMs === snap.fetched.windSpeedMs
-    && origin.windGustMs === snap.fetched.windGustMs) return estimate.applied;
+  const source = snap && launch ? weatherWindSource(launch, snap) : snap;
+  if (estimate && origin && origin.endpoint === source?.endpoint && origin.windSpeedMs === source.fetched.windSpeedMs
+    && origin.windGustMs === source.fetched.windGustMs) return estimate.applied;
   return undefined;
 }
 
@@ -228,61 +240,166 @@ export function sigmaEstimateForWeather(snap: WeatherSnapshot | null | undefined
 export function carrySigmaEstimate(prev: WeatherSnapshot | null, next: WeatherSnapshot,
     launch: Pick<LaunchConditions, 'windStdDev'>): WeatherSnapshot {
   const est = prev?.sigmaEstimate;
-  if (!est || next.sigmaEstimate || !sameValue(launch.windStdDev, est.applied)) return next;
-  return { ...next, sigmaEstimate: est };
+  if (!prev || !est || next.sigmaEstimate || !sameValue(launch.windStdDev, est.applied)) return next;
+  const source = sigmaWeatherSource(launch, prev);
+  return { ...next, sigmaEstimate: source ? { ...est, source } : est };
 }
 
-function airOrigin(snap: WeatherSnapshot, key: AirKey): AirOrigin | undefined {
+function readingOrigin(snap: WeatherSnapshot, key: ApplyKey): ReadingOrigin | undefined {
   const value = snap.applied[key];
   return value === undefined ? snap.retainedAir?.[key]
     : { value, forAltitudeM: snap.forAltitudeM, endpoint: snap.endpoint };
 }
 
-/** Matching readings to list separately when an earlier fetch still supplies the launch. */
-export function weatherReceiptOrigins(launch: LaunchConditions, snap: WeatherSnapshot) {
-  const sourceOf = (key: AirKey) => {
-    const origin = airOrigin(snap, key);
-    if (!origin || !sameValue(launch[key], origin.value)) return undefined;
-    return snap.applied[key] === undefined ? origin.source : snap;
-  };
-  const temperature = sourceOf('temperatureC');
-  const pressure = sourceOf('pressureHPa');
-  const sourceKey = (source: WeatherSource) => JSON.stringify([
-    source.endpoint, source.forAltitudeM, source.validUnix, source.retrievedAt,
-    source.place.latitudeDeg, source.place.longitudeDeg, source.place.method,
-  ]);
-  const currentKey = sourceKey(snap);
-  const origins = new Set([temperature, pressure].filter(source => source !== undefined).map(sourceKey));
-  const profile = launch.windLevels?.length ? launch.windProfileSource : undefined;
-  const appliedProfile = snap.applied.windProfileSource;
-  // A surface edit can rescale the levels without changing their source.
-  const sameProfileSource = profile?.kind === 'open-meteo' && appliedProfile?.kind === 'open-meteo'
-    && profile.place === appliedProfile.place && profile.validUnix === appliedProfile.validUnix
-    && profile.method === appliedProfile.method && profile.surfaceFromDeg === appliedProfile.surfaceFromDeg
-    && (profile.retrievedAt === undefined || profile.retrievedAt === appliedProfile.retrievedAt);
-  // The receipt that applied the profile may have been replaced or consumed by Undo.
-  const profileSharesAirSource = profile?.kind === 'open-meteo' && [temperature, pressure].some(source =>
-    source?.endpoint === 'forecast' && profile.place === source.place.label && profile.validUnix === source.validUnix
-    && (profile.retrievedAt === undefined || profile.retrievedAt === source.retrievedAt)
-    && (profile.method === undefined || profile.method === source.place.method)
-    && profile.surfaceFromDeg === source.fetched.windFromDeg);
-  const aloft = sameProfileSource || profileSharesAirSource ? undefined : profile;
-  if (!aloft && (!origins.size || (origins.size === 1 && origins.has(currentKey)))) return null;
-  const estimatedSigma = sigmaEstimateForWeather(snap);
-  const suppliesOtherFields = APPLY_KEYS.some(key => key !== 'temperatureC' && key !== 'pressureHPa'
-    && snap.applied[key] !== undefined && sameValue(launch[key], snap.applied[key]))
-    || sameProfileSource
-    || (!profile && snap.applied.windLevels?.length && JSON.stringify(launch.windLevels) === JSON.stringify(snap.applied.windLevels))
-    || (estimatedSigma !== undefined && sameValue(launch.windStdDev, estimatedSigma));
-  const other = suppliesOtherFields && !origins.has(currentKey) ? snap : undefined;
-  if (other) origins.add(currentKey);
-  return { temperature, pressure, other, aloft, mixed: origins.size + (aloft ? 1 : 0) > 1 };
+export function weatherWindSource(launch: Pick<LaunchConditions, 'windAverage'>, snap: WeatherSnapshot): WeatherSource {
+  const retained = snap.applied.windAverage === undefined ? snap.retainedAir?.windAverage : undefined;
+  return retained?.source && sameValue(launch.windAverage, retained.value) ? retained.source : receiptSource(snap);
 }
 
-/** A dialog can reuse a place and hour when the receipt points to one fetch. */
+const SOURCE_FIELDS: Record<ApplyKey, string> = {
+  temperatureC: 'Temperature', pressureHPa: 'Station pressure', windAverage: 'Wind avg',
+  launchAltitudeM: 'Site altitude', latitudeDeg: 'Latitude', longitudeDeg: 'Longitude',
+};
+
+const placeKey = ({ latitudeDeg, longitudeDeg }: Pick<WeatherSource['place'], 'latitudeDeg' | 'longitudeDeg'>) =>
+  JSON.stringify([requestDegrees(latitudeDeg), requestDegrees(longitudeDeg)]);
+const sourceKey = (source: WeatherSource) => JSON.stringify([
+  source.endpoint, source.validUnix, source.place.method, placeKey(source.place),
+]);
+
+export function sigmaWeatherSource(launch: Pick<LaunchConditions, 'windStdDev'>, snap: WeatherSnapshot) {
+  const estimate = snap.sigmaEstimate;
+  if (!estimate || !sameValue(launch.windStdDev, estimate.applied)) return undefined;
+  return estimate.source ?? (sigmaEstimateForWeather(snap) !== undefined ? receiptSource(snap) : undefined);
+}
+
+/** The sources of the weather values still in use. */
+function weatherReceiptOrigins(launch: WeatherLaunch, snap: WeatherSnapshot) {
+  const groups = new Map<string, { source: WeatherSource; fields: string[]; fetched: Set<string | undefined> }>();
+  const sites = new Map<string, { source: WeatherSource; fields: string[] }>();
+  const sources: WeatherSource[] = [];
+  const add = (source: WeatherSource, field: string, retrievedAt: string | undefined) => {
+    sources.push(source);
+    const key = sourceKey(source);
+    let group = groups.get(key);
+    if (!group) {
+      group = { source, fields: [], fetched: new Set() };
+      groups.set(key, group);
+    }
+    group.fields.push(field);
+    group.fetched.add(retrievedAt);
+  };
+  for (const key of APPLY_KEYS) {
+    const origin = readingOrigin(snap, key);
+    if (!origin || !sameValue(launch[key], origin.value)) continue;
+    const source = snap.applied[key] === undefined ? origin.source : snap;
+    if (!source) continue;
+    if (key === 'launchAltitudeM' || key === 'latitudeDeg' || key === 'longitudeDeg') {
+      const position = placeKey(source.place);
+      const site = sites.get(position) ?? { source, fields: [] };
+      // The same point may have been searched once and typed once: the search result carries a credit.
+      if (weatherPlaceUsesGeoNames(source.place) && !weatherPlaceUsesGeoNames(site.source.place)) site.source = source;
+      site.fields.push(SOURCE_FIELDS[key]);
+      sites.set(position, site);
+    } else add(source, SOURCE_FIELDS[key], source.retrievedAt);
+  }
+  const sigma = sigmaWeatherSource(launch, snap);
+  if (sigma) add(sigma, 'Wind gusts σ', sigma.retrievedAt);
+  const profile = launch.windLevels?.length ? launch.windProfileSource : undefined;
+  const profilePlace: WeatherSource['place'] | undefined = profile?.kind === 'open-meteo'
+    && profile.latitudeDeg !== undefined && profile.longitudeDeg !== undefined
+    ? { latitudeDeg: profile.latitudeDeg, longitudeDeg: profile.longitudeDeg,
+      label: profile.place, method: profile.method ?? 'coordinates' } : undefined;
+  const matchesProfile = (source: WeatherSource) => profile?.kind === 'open-meteo'
+    && source.endpoint === 'forecast' && profile.validUnix === source.validUnix
+    && (profile.method === undefined || profile.method === source.place.method)
+    && (profilePlace ? placeKey(profilePlace) === placeKey(source.place)
+      // Older coordinate labels are rounded. Use the recorded fetch to link them.
+      : profile.place === source.place.label && (source.place.method === 'search'
+        || (profile.retrievedAt === source.retrievedAt && profile.surfaceFromDeg === source.fetched.windFromDeg)));
+  const candidates = new Map(sources.filter(matchesProfile).map(source => [sourceKey(source), source]));
+  const profileSource = candidates.size === 1 ? candidates.values().next().value
+    : candidates.size === 0 && snap.applied.windProfileSource && matchesProfile(snap) ? snap : undefined;
+  if (profileSource && profile?.kind === 'open-meteo') add(profileSource, 'Winds aloft', profile.retrievedAt);
+  const aloft = profileSource ? undefined : profile;
+  const places = new Set([...sites.keys(), ...sources.map(source => placeKey(source.place))]);
+  if (aloft) places.add(profilePlace ? placeKey(profilePlace) : '');
+  const mixed = groups.size + (aloft ? 1 : 0) > 1 || places.size > 1;
+  return { groups, sites, aloft, profilePlace, mixed };
+}
+
+/** The dialog can reuse the place shared by the weather still in use. */
 export function weatherDialogSource(launch: LaunchConditions, snap: WeatherSnapshot) {
-  const origins = weatherReceiptOrigins(launch, snap);
-  return origins?.mixed || origins?.aloft ? null : origins?.temperature ?? origins?.pressure ?? snap;
+  const { groups, sites, aloft, profilePlace } = weatherReceiptOrigins(launch, snap);
+  const timed = [...groups.values()].map(group => group.source);
+  const selected = groups.has(sourceKey(snap)) ? snap : timed[0] ?? sites.values().next().value?.source ?? snap;
+  const place = !timed.length && !sites.size && aloft && profilePlace ? profilePlace : selected.place;
+  if (timed.some(source => placeKey(source.place) !== placeKey(place))
+    || [...sites.keys()].some(key => key !== placeKey(place))) return null;
+  if (aloft?.kind === 'ork') return null;
+  // Older stored profiles have only a label. Rounded coordinate labels alone
+  // cannot tell whether two manually entered positions were the same.
+  if (aloft?.kind === 'open-meteo'
+    && (profilePlace ? placeKey(profilePlace) !== placeKey(place)
+      : selected.place.method !== 'search' || selected.place.label !== aloft.place)) return null;
+  const hours = new Set(timed.map(source => source.validUnix));
+  if (aloft?.kind === 'open-meteo') hours.add(aloft.validUnix);
+  return { place, timezone: placeKey(place) === placeKey(selected.place) ? selected.timezone : 'UTC',
+    validUnix: hours.size === 1 ? hours.values().next().value! : null };
+}
+
+export function windProfileCreditText(source: Extract<WindProfileSource, { kind: 'open-meteo' }>): string {
+  return `${noteField(source.place) || 'Open-Meteo'} · ${formatValidTime(source.validUnix, 'UTC', true)}`;
+}
+
+const fieldList = (fields: string[]): string => [fields.slice(0, -1).join(', '), fields.at(-1)].filter(Boolean).join(' and ');
+
+/** The same description is used on Launch conditions, Fly and the flight printout. */
+export function weatherReceiptText(launch: WeatherLaunch, snap: WeatherSnapshot | null | undefined,
+    { activeOnly = false } = {}) {
+  if (!snap) {
+    const source = launch.windLevels?.length ? launch.windProfileSource : undefined;
+    return source?.kind === 'open-meteo'
+      ? { text: `Winds aloft: ${windProfileCreditText(source)}`, geoNames: windProfileUsesGeoNames(source) } : null;
+  }
+  const { groups, sites, aloft, mixed } = weatherReceiptOrigins(launch, snap);
+  const siteText = [...sites.values()].map(({ source, fields }) =>
+    `${fieldList(fields)} from ${noteField(weatherPlaceLabel(source.place))}.`).join(' ');
+  const currentGroup = groups.get(sourceKey(snap));
+  const onlyGroup = groups.size === 1 ? groups.values().next().value : undefined;
+  if (activeOnly && groups.size === 0 && !sites.size && aloft?.kind !== 'open-meteo') return null;
+  if (activeOnly && onlyGroup?.fields.length === 1 && onlyGroup.fields[0] === 'Winds aloft' && !sites.size) {
+    return weatherReceiptText(launch, null);
+  }
+  const geoNames = [...groups.values(), ...sites.values()].some(({ source }) => weatherPlaceUsesGeoNames(source.place))
+    || windProfileUsesGeoNames(aloft);
+  if (!mixed && !aloft && ((!groups.size && !sites.size) || (groups.size === 1 && currentGroup))) {
+    const siteFields = [...sites.values()].flatMap(site => site.fields);
+    if (!currentGroup && siteFields.length) return { text: siteText, geoNames };
+    const archive = snap.endpoint === 'archive';
+    const retrievedAt = !currentGroup ? snap.retrievedAt
+      : currentGroup.fetched.size === 1 ? currentGroup.fetched.values().next().value : undefined;
+    const fetched = retrievedAt ? ` · fetched ${formatDay(Date.parse(retrievedAt), undefined, archive)}` : '';
+    const settings = currentGroup ? ` · ${fieldList([...currentGroup.fields, ...siteFields])}` : '';
+    return {
+      text: `${archive ? 'ERA5 reanalysis' : 'Forecast'} for ${noteField(weatherPlaceLabel(snap.place))} · ${formatValidTime(snap.validUnix, snap.timezone, archive)}${fetched}${settings}`,
+      geoNames: geoNames || weatherPlaceUsesGeoNames(snap.place),
+    };
+  }
+  const readings = [...groups.values()].map(({ source, fields }) => {
+    const archive = source.endpoint === 'archive';
+    return `${fieldList(fields)} from ${noteField(weatherPlaceLabel(source.place))} (${archive ? 'ERA5 reanalysis · ' : ''}${formatValidTime(source.validUnix, source.timezone, archive)}).`;
+  });
+  return {
+    text: [
+      mixed && 'Mixed weather sources.',
+      ...readings,
+      siteText,
+      aloft?.kind === 'open-meteo' ? `Winds aloft${activeOnly && !groups.size ? ':' : ' from'} ${windProfileCreditText(aloft)}.`
+        : aloft && 'Winds aloft from the imported design.',
+    ].filter(Boolean).join(' '),
+    geoNames,
+  };
 }
 
 export function weatherPlaceUsesGeoNames(place: { label?: unknown; method?: unknown } | null | undefined): boolean {
@@ -297,22 +414,23 @@ export function windProfileUsesGeoNames(source: WindProfileSource | undefined): 
 
 /** A bundle carries the current receipt and both sets of earlier readings. */
 export function weatherUsesGeoNames(snap: WeatherSnapshot): boolean {
-  return weatherPlaceUsesGeoNames(snap.place) || AIR_KEYS.some(key =>
-    weatherPlaceUsesGeoNames(snap.retainedAir?.[key]?.source?.place) || weatherPlaceUsesGeoNames(snap.beforeAir?.[key]?.source?.place));
+  return weatherPlaceUsesGeoNames(snap.place) || weatherPlaceUsesGeoNames(snap.sigmaEstimate?.source?.place)
+    || APPLY_KEYS.some(key => weatherPlaceUsesGeoNames(snap.retainedAir?.[key]?.source?.place)
+      || weatherPlaceUsesGeoNames(snap.beforeAir?.[key]?.source?.place));
 }
 
 export function carryWeatherProvenance(prev: WeatherSnapshot | null, next: WeatherSnapshot,
-    launch: Pick<LaunchConditions, 'windStdDev' | AirKey>): WeatherSnapshot {
+    launch: Pick<LaunchConditions, 'windStdDev' | ApplyKey>): WeatherSnapshot {
   const receipt = carrySigmaEstimate(prev, next, launch);
   if (!prev) return receipt;
-  const { applied, before: _before, retainedAir: _retainedAir, beforeAir: _beforeAir, sigmaEstimate: _sigmaEstimate, ...source } = prev;
-  const retainedAir: AirReadings = {};
-  const beforeAir: AirReadings = {};
-  for (const key of AIR_KEYS) {
-    const origin = airOrigin(prev, key);
+  const source = receiptSource(prev);
+  const retainedAir: WeatherReadings = {};
+  const beforeAir: WeatherReadings = {};
+  for (const key of APPLY_KEYS) {
+    const origin = readingOrigin(prev, key);
     if (!origin || !sameValue(launch[key], origin.value)) continue;
     const origins = next.applied[key] === undefined ? retainedAir : beforeAir;
-    origins[key] = applied[key] === undefined ? origin : { ...origin, source };
+    origins[key] = prev.applied[key] === undefined ? origin : { ...origin, source };
   }
   return { ...receipt,
     ...(Object.keys(retainedAir).length > 0 ? { retainedAir } : {}),
@@ -323,16 +441,26 @@ export function carryWeatherProvenance(prev: WeatherSnapshot | null, next: Weath
 /** Undo consumes its receipt, but earlier weather still in use keeps its origin. */
 export function weatherAfterUndo(launch: LaunchConditions, snap: WeatherSnapshot): WeatherSnapshot | null {
   const restored = undoApply(launch, snap);
-  const retainedAir: AirReadings = {};
+  const retainedAir: WeatherReadings = {};
   let source: WeatherSource | undefined;
-  for (const key of AIR_KEYS) {
+  for (const key of APPLY_KEYS) {
+    const applied = snap.applied[key];
+    const keptProfileWind = key === 'windAverage' && snap.applied.windLevels !== undefined
+      && restored.windLevels?.length && restored.windLevels === launch.windLevels
+      && sameValue(launch[key], applied);
     const origin = snap.applied[key] === undefined ? snap.retainedAir?.[key]
-      : sameValue(launch[key], snap.applied[key]) ? snap.beforeAir?.[key] : undefined;
+      : keptProfileWind ? { value: applied!, endpoint: snap.endpoint, forAltitudeM: snap.forAltitudeM, source: receiptSource(snap) }
+        : sameValue(launch[key], applied) ? snap.beforeAir?.[key] : undefined;
     if (!origin || !sameValue(restored[key], origin.value)) continue;
     retainedAir[key] = origin;
     if (origin.source && (!source || origin.source.retrievedAt > source.retrievedAt)) source = origin.source;
   }
-  return source ? { ...source, applied: {}, before: {}, retainedAir } : null;
+  const sigma = snap.sigmaEstimate && sameValue(restored.windStdDev, snap.sigmaEstimate.applied)
+    ? sigmaWeatherSource(launch, snap) : undefined;
+  source ??= sigma;
+  return source ? { ...source, applied: {}, before: {}, retainedAir,
+    ...(sigma && snap.sigmaEstimate
+      ? { sigmaEstimate: { ...snap.sigmaEstimate, before: snap.sigmaEstimate.applied, source: sigma } } : {}) } : null;
 }
 
 /**
@@ -344,7 +472,7 @@ export function weatherAfterUndo(launch: LaunchConditions, snap: WeatherSnapshot
 export function staleness(launch: LaunchConditions, snap: WeatherSnapshot, key?: AirKey): { forAltitudeM: number; nowAltitudeM: number } | null {
   const now = padAir(launch).altitudeM;
   for (const field of key ? [key] : AIR_KEYS) {
-    const origin = airOrigin(snap, field);
+    const origin = readingOrigin(snap, field);
     if (origin && Math.abs(now - origin.forAltitudeM) >= 1e-6 && sameValue(launch[field], origin.value)) {
       return { forAltitudeM: origin.forAltitudeM, nowAltitudeM: now };
     }
@@ -356,7 +484,7 @@ export function staleness(launch: LaunchConditions, snap: WeatherSnapshot, key?:
 export type FieldProvenance = { kind: 'forecast' } | { kind: 'edited'; said: number };
 
 export function fieldProvenance(launch: LaunchConditions, snap: WeatherSnapshot | null, key: ApplyKey): FieldProvenance | null {
-  const said = snap?.applied[key] ?? ((key === 'temperatureC' || key === 'pressureHPa') ? snap?.retainedAir?.[key]?.value : undefined);
+  const said = snap ? readingOrigin(snap, key)?.value : undefined;
   if (said === undefined) return null;
   return sameValue(launch[key], said) ? { kind: 'forecast' } : { kind: 'edited', said };
 }
@@ -463,10 +591,10 @@ export function validWeatherSnapshot(x: unknown): WeatherSnapshot | null {
     && finite(origin['windSpeedMs']) && finite(origin['windGustMs'])
     ? { endpoint: origin['endpoint'], windSpeedMs: origin['windSpeedMs'], windGustMs: origin['windGustMs'] } satisfies SigmaEstimateOrigin
     : undefined;
-  const readAir = (input: unknown, overwritten: boolean): AirReadings => {
-    const air: AirReadings = {};
+  const readFields = (input: unknown, overwritten: boolean): WeatherReadings => {
+    const air: WeatherReadings = {};
     if (!isObj(input)) return air;
-    for (const key of AIR_KEYS) {
+    for (const key of APPLY_KEYS) {
       const item = input[key];
       if ((applied[key] !== undefined) !== overwritten || !isObj(item) || !validStoredLaunchNumber(key, item['value'])
         || !finite(item['forAltitudeM']) || (item['endpoint'] !== 'forecast' && item['endpoint'] !== 'archive')) continue;
@@ -476,13 +604,17 @@ export function validWeatherSnapshot(x: unknown): WeatherSnapshot | null {
     }
     return air;
   };
-  const retainedAir = readAir(x['retainedAir'], false);
-  const beforeAir = readAir(x['beforeAir'], true);
+  const sigmaSource = isObj(s) ? validWeatherSource(s['source']) : null;
+  const retainedAir = readFields(x['retainedAir'], false);
+  const beforeAir = readFields(x['beforeAir'], true);
   return {
     ...source, applied, before,
-    ...(Object.keys(retainedAir).length > 0 ? { retainedAir } : {}),
+    ...(isObj(x['retainedAir']) ? { retainedAir } : {}),
     ...(Object.keys(beforeAir).length > 0 ? { beforeAir } : {}),
     ...(isObj(s) ? { sigmaEstimate: { applied: s['applied'] as number, before: s['before'] as number,
-      ...(knownOrigin ? { origin: knownOrigin } : {}) } } : {}),
+      ...(knownOrigin ? { origin: knownOrigin } : {}),
+      ...(sigmaSource && knownOrigin?.endpoint === sigmaSource.endpoint
+        && knownOrigin.windSpeedMs === sigmaSource.fetched.windSpeedMs
+        && knownOrigin.windGustMs === sigmaSource.fetched.windGustMs ? { source: sigmaSource } : {}) } } : {}),
   };
 }

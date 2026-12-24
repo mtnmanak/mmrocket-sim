@@ -8,7 +8,7 @@ import type { SessionState } from './services/session.js';
 import { exportOrk } from './services/orkFile.js';
 import { encodeShareFragment } from './services/shareLink.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from './components/LaunchPanel.js';
-import { applyProposal, beforeOf, carrySigmaEstimate, withSigmaEstimate, type WeatherSnapshot } from './services/weatherSnapshot.js';
+import { applyProposal, beforeOf, carrySigmaEstimate, carryWeatherProvenance, withSigmaEstimate, type WeatherSnapshot } from './services/weatherSnapshot.js';
 import { kernelWindProfile } from './services/windProfile.js';
 import { coordinatesLabel } from './services/coordinates.js';
 import { ymdInZone } from './services/openMeteo.js';
@@ -143,7 +143,7 @@ describe('applied weather across a reload and an open', () => {
     const host = await mountApp();
     const strip = host.querySelector('[data-weather="strip"]')!;
     expect.soft(strip.textContent).toContain('Mixed weather sources');
-    expect.soft(strip.textContent).toContain('Temperature from Gerlach, Nevada, US (ERA5 reanalysis');
+    expect.soft(strip.textContent).toContain('Temperature and Station pressure from Gerlach, Nevada, US (ERA5 reanalysis');
     expect.soft(strip.textContent).toContain('Winds aloft from Another field');
     expect.soft([...strip.querySelectorAll('button')].some(b => b.textContent === 'Fetch again')).toBe(false);
     await act(async () => host.querySelector<HTMLButtonElement>('.weather-btn')!.click());
@@ -153,7 +153,7 @@ describe('applied weather across a reload and an open', () => {
     const fly = [...host.querySelectorAll<HTMLButtonElement>('.workspace-tabs button')].find(b => b.textContent?.trim() === 'Fly')!;
     await act(async () => fly.click());
     expect.soft(host.querySelector('.fly-weather')?.textContent).toContain('Winds aloft from Another field');
-    expect(host.querySelector('.fly-weather')?.textContent).toContain('Temperature from Gerlach, Nevada, US (ERA5 reanalysis');
+    expect(host.querySelector('.fly-weather')?.textContent).toContain('Temperature and Station pressure from Gerlach, Nevada, US (ERA5 reanalysis');
   });
 
   it.each(['same coordinate label', 'matching archive air', 'legacy retained air'] as const)(
@@ -188,6 +188,27 @@ describe('applied weather across a reload and an open', () => {
       expect(dialog.mock.lastCall![0].initialHour).toBeNull();
     },
   );
+
+  it('Dec21:S7d-g1 opens Get weather at a shared place without reusing either hour', async () => {
+    const first = { ...SNAP, applied: { temperatureC: 23.3 } };
+    const launch = applyProposal({ ...DEFAULT_CONDITIONS, launchAltitudeM: 1524 }, first.applied);
+    const patch = { windAverage: 4 };
+    const later = { ...SNAP, place: { ...SNAP.place, method: 'coordinates' as const, label: 'Design site' },
+      applied: patch, before: beforeOf(launch, patch), validUnix: SNAP.validUnix + 3600 };
+    localStorage.setItem(SESSION_KEY, JSON.stringify({
+      tree: { name: 'Mine', components: [] }, launch: applyProposal(launch, patch),
+      weather: carryWeatherProvenance(first, later, launch), appVersion: APP_VERSION, savedAt: Date.now(),
+    }));
+    const dialog = vi.spyOn(weatherDialog, 'WeatherDialog').mockReturnValue(<></>);
+    const host = await mountApp();
+    const strip = host.querySelector('[data-weather="strip"]')!;
+    expect(strip.textContent).toContain('Mixed weather sources.');
+    expect(strip.textContent).toContain('Use Get weather to choose the place and time.');
+    expect([...strip.querySelectorAll('button')].some(b => b.textContent === 'Fetch again')).toBe(false);
+    await act(async () => host.querySelector<HTMLButtonElement>('.weather-btn')!.click());
+    expect(dialog.mock.lastCall![0].initialPlace).toMatchObject(later.place);
+    expect(dialog.mock.lastCall![0].initialHour).toBeNull();
+  });
 
   it.each(['Undo', 'edit'] as const)('W4-r42(a) groups retained air and winds aloft from the same fetch after %s', async action => {
     const applied: WeatherSnapshot['applied'] = {
@@ -357,8 +378,11 @@ describe('applied weather across a reload and an open', () => {
       applied: patch, before: beforeOf(APPLIED, patch) };
     await act(async () => apply!(patch, second));
     const appliedStatus = host.querySelector('[data-weather="status"]')?.textContent;
-    expect(appliedStatus).toContain(replacesAir ? 'Forecast for Place B' : 'Other settings from Place B');
-    if (!replacesAir) expect(appliedStatus).toMatch(/Mixed weather sources.*Temperature from Gerlach.*Station pressure from Gerlach/);
+    expect(appliedStatus).toContain(replacesAir ? 'Forecast for Place B' : 'Site altitude from Place B');
+    if (!replacesAir) {
+      expect(appliedStatus).not.toContain('Mixed weather sources');
+      expect(appliedStatus).toMatch(/^Temperature and Station pressure from Gerlach.*Site altitude from Place B\.$/);
+    }
     if (replacesAir) {
       const altitude = labelledBox(host, 'Site altitude')!;
       await act(async () => {
@@ -514,13 +538,52 @@ describe('applied weather across a reload and an open', () => {
     expect(labelledBox(host, 'Wind gusts')?.value).toBe('0.7');
   });
 
+  it('Dec21:S7d-g1 keeps a surviving gust marker and consumes Undo across reload', async () => {
+    const applied: WeatherSnapshot['applied'] = {
+      windAverage: 5, windLevels: [{ altitude: 0, speed: 5, direction: 0, standardDeviation: 0.7 }],
+      windProfileSource: { kind: 'open-meteo', place: SNAP.place.label, validUnix: SNAP.validUnix,
+        surfaceFromDeg: 294, method: 'search', retrievedAt: SNAP.retrievedAt },
+    };
+    const initial = { ...DEFAULT_CONDITIONS, windStdDev: 0.7 };
+    const weather: WeatherSnapshot = { ...SNAP, applied, before: beforeOf(initial, applied),
+      fetched: { ...SNAP.fetched, windSpeedMs: 5, windGustMs: 11 } };
+    localStorage.setItem(SESSION_KEY, JSON.stringify({
+      tree: { name: 'Mine', components: [] }, launch: applyProposal(initial, applied), weather,
+      appVersion: APP_VERSION, savedAt: Date.now(),
+    }));
+    const host = await mountApp();
+    await act(async () => host.querySelector<HTMLButtonElement>('.gust-estimate button')!.click());
+    const wind = labelledBox(host, 'Wind avg')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(wind, '8');
+      wind.dispatchEvent(new Event('input', { bubbles: true }));
+      wind.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    const undo = (h: HTMLElement) => [...h.querySelectorAll<HTMLButtonElement>('[data-weather="strip"] button')]
+      .find(b => b.textContent === 'Undo');
+    await act(async () => undo(host)!.click());
+    expect(undo(host)).toBeUndefined();
+    window.dispatchEvent(new Event('pagehide'));
+    const { root } = mounted.pop()!;
+    await act(async () => root.unmount());
+    host.remove();
+    const reloaded = await mountApp();
+    expect(undo(reloaded)).toBeUndefined();
+    expect(reloaded.querySelector('.gust-estimate')?.textContent).toContain('was estimated against the forecast’s');
+    expect(reloaded.querySelector('[data-weather="status"]')?.textContent).toContain('Wind gusts σ');
+  });
+
   it.each(['sigma', 'average', 'gust', 'gust then average', 'clear', 'clear then undo clear'] as const)(
     'displayed surface matches the kernel after Apply, %s, weather Undo', async (action) => {
       const initial = { ...DEFAULT_CONDITIONS, windStdDev: 0.7 };
-      const patch = { windAverage: 5, windLevels: [
-        { altitude: 10, speed: 5, direction: 0, standardDeviation: 0.7 },
-        { altitude: 80, speed: 10, direction: 0.2, standardDeviation: 1.4 },
-      ] };
+      const patch: WeatherSnapshot['applied'] = {
+        windAverage: 5, windLevels: [
+          { altitude: 10, speed: 5, direction: 0, standardDeviation: 0.7 },
+          { altitude: 80, speed: 10, direction: 0.2, standardDeviation: 1.4 },
+        ],
+        windProfileSource: { kind: 'open-meteo', place: SNAP.place.label, validUnix: SNAP.validUnix,
+          surfaceFromDeg: SNAP.fetched.windFromDeg!, method: SNAP.place.method, retrievedAt: SNAP.retrievedAt },
+      };
       const launch = applyProposal(initial, patch);
       localStorage.setItem(SESSION_KEY, JSON.stringify({
         tree: { name: 'Mine', components: [] }, launch,
@@ -567,7 +630,15 @@ describe('applied weather across a reload and an open', () => {
         expect(back.windLevels).toBeUndefined();
         expect(back.windAverage).toBe(0);
       }
-      expect(host.querySelector('[data-weather="strip"]')).toBeNull();
+      const strip = host.querySelector('[data-weather="strip"]');
+      if (action === 'gust then average') {
+        expect(strip?.textContent).toContain('Wind gusts σ and Winds aloft');
+        expect([...strip!.querySelectorAll('button')].some(b => b.textContent === 'Undo')).toBe(false);
+      } else if (action === 'sigma') {
+        expect(strip?.textContent).toContain('Wind avg and Winds aloft');
+        expect(host.querySelector('[data-launch-field="windAverage"] .field-provenance')?.textContent).toBe('forecast');
+        expect([...strip!.querySelectorAll('button')].some(b => b.textContent === 'Undo')).toBe(false);
+      } else expect(strip).toBeNull();
       expect(host.textContent).not.toContain('Undo clear winds aloft');
     }, 30000);
 

@@ -107,6 +107,14 @@ function formatYmd(fmt: Intl.DateTimeFormat, ms: number): string {
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
+export function usableTimeZone(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value) return undefined;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    return value;
+  } catch { return undefined; }
+}
+
 /** "YYYY-MM-DD" of an instant as the calendar reads in `timeZone` (the browser's own when absent or unknown). */
 export function ymdInZone(ms: number, timeZone: string | undefined): string {
   // formatToParts, never a locale's whole-date string: 'en-CA' happens to
@@ -181,7 +189,7 @@ export function planDateWindow(date: string, today: string): DateWindow {
 
 /** What the dialog says for a date no endpoint answers. */
 const DATE_REFUSAL: Readonly<Record<'too-far-ahead' | 'too-early' | 'bad-date', string>> = {
-  'too-far-ahead': 'Open-Meteo forecasts 16 days ahead at most.',
+  'too-far-ahead': 'Open-Meteo forecasts up to 15 days after today at the site.',
   'too-early': 'Open-Meteo’s records go back to 1 January 1940.',
   'bad-date': 'Pick a date.',
 };
@@ -190,6 +198,8 @@ const DATE_REFUSAL: Readonly<Record<'too-far-ahead' | 'too-early' | 'bad-date', 
 
 /** Coordinates to 3 decimals (~100 m), which is finer than any grid answering. */
 const dp3 = (x: number) => x.toFixed(3);
+/** A position as it is sent and shown, about 100 m: one place for the forecast, and all that a saved profile tells. */
+export const requestDegrees = (x: number): number => Number(dp3(x));
 /** An elevation to 0.1 m — the answer echoes it, and is checked against it. */
 const elev = (m: number) => String(Math.round(m * 10) / 10);
 
@@ -493,6 +503,8 @@ export const isDigitsOnly = (q: string): boolean => /^[\d\s-]+$/.test(q.trim()) 
  */
 export function usCommaRetry(q: string): string | null {
   const m = /^(.*\S)\s+([A-Za-z]{2})$/.exec(q.trim());
+  // An ordinal followed by "St" is a numbered street.
+  if (m && /^st$/i.test(m[2]!) && /\d+(?:st|nd|rd|th)$/i.test(m[1]!)) return null;
   return m && !m[1]!.includes(',') ? `${m[1]!}, ${m[2]!}` : null;
 }
 
@@ -544,10 +556,14 @@ const withoutGpsAltitude = (text: string): string =>
  * almost always means the pair was pasted the other way round, and a link
  * with no coordinates in it.
  */
-export function parseCoordinates(text: string): ParsedCoordinates | null {
-  let t = text.trim()
+function normalizeCoordinateText(text: string): string {
+  return text.trim()
     .replace(/[′’‘`]/g, "'").replace(/[″”“]/g, '"').replace(/''/g, '"')
     .replace(/[º˚]/g, '°').replace(/−/g, '-');
+}
+
+export function parseCoordinates(text: string): ParsedCoordinates | null {
+  const t = normalizeCoordinateText(text);
   if (t === '') return null;
   // A map link that states the point as a query instead — Google's ?q=, the
   // Maps URLs API's ?query=, Apple's ?ll= — its comma often percent-encoded
@@ -568,7 +584,7 @@ export function parseCoordinates(text: string): ParsedCoordinates | null {
       const pin = data && /!3d([+-]?\d+(?:\.\d+)?)!4d([+-]?\d+(?:\.\d+)?)(?=!|$)/.exec(decodeMapText(data[1]!));
       if (pin) return checked(Number(pin[1]), Number(pin[2]));
       const label = mapValue(place[1]!);
-      const namedPin = coordinateShape(label) ? parseCoordinates(label) : null;
+      const namedPin = readCoordinatePair(normalizeCoordinateText(label));
       if (namedPin) return namedPin;
     }
     for (const [, value] of query.matchAll(/(?:^|&)(?:q|query|ll|daddr|destination)=([^&]*)/gi)) {
@@ -587,9 +603,73 @@ export function parseCoordinates(text: string): ParsedCoordinates | null {
       : checked(Number(viewport[1]), Number(viewport[2]));
     return { ok: false, error: MAP_LINK_WITHOUT_COORDINATES };
   }
-  const wrapped = /^(?:\((.*)\)|\[(.*)\])$/s.exec(t);
-  if (wrapped) t = (wrapped[1] ?? wrapped[2]!).trim();
-  t = withoutGpsAltitude(t);
+  return readCoordinatePair(t);
+}
+
+const AXIS = 'lat(?:itude)?|lon(?:gitude|g)?|lng';
+const POSITION_LABEL = 'gps|coords?|coordinates|position';
+const LABEL = `(?:${AXIS}|${POSITION_LABEL})`;
+const AXIS_LABELS = new RegExp(`\\b(?:${AXIS})\\b`, 'gi');
+const LEADING_POSITION = new RegExp(`^(?:${POSITION_LABEL})\\b\\s*[:=]?\\s*`, 'i');
+const LEADING_SITE = /^(?:launch\s+)?site\b\s*[:=]?\s*(?=.*(?:[.,]\d{3,}|[°º˚]|\d\s*[NSEW]\b))/i;
+const DEGREE_WORD = /(?<=\d)\s*(?:deg|degrees)\b/gi;
+const HEMISPHERE_WORD = /(?<![a-z])(?:north|south|east|west)\b/gi;
+
+/** Each labelled half must read as one coordinate with a compatible hemisphere. */
+function readLabelledPair(t: string): ParsedCoordinates | null {
+  const labels = [...t.matchAll(AXIS_LABELS)];
+  const [first, second] = labels;
+  if (!first || labels.length > 2) return null;
+  const part = (s: string) => s.trim().replace(/^[=:;,]\s*|\s*[=:;,]$/g, '');
+  const coordinate = (s: string, label?: string): Coord | null => {
+    const c = oneCoordinate(part(s).replace(/(?<=\d),(?=\d)/g, '.'));
+    if (!c || !label) return c;
+    const hemi = /^lat/i.test(label) ? 'NS' : 'EW';
+    return !c.hemi || c.hemi === hemi ? { ...c, hemi } : null;
+  };
+  const pair = (a: Coord | null, b: Coord | null) => a && b ? assign(a, b) : null;
+  const splitPair = (chunk: string, firstLabel?: string, secondLabel?: string) => {
+    const candidates = [...chunk.matchAll(/[,;]/g)].flatMap(separator => {
+      const a = coordinate(chunk.slice(0, separator.index), firstLabel);
+      const b = coordinate(chunk.slice(separator.index + 1), secondLabel);
+      const result = pair(a, b);
+      return result ? [result] : [];
+    });
+    return candidates.length === 1 ? candidates[0]! : null;
+  };
+  const before = t.slice(0, first.index);
+  const afterFirst = t.slice(first.index + first[0].length);
+  if (second) {
+    const middle = t.slice(first.index + first[0].length, second.index);
+    const after = t.slice(second.index + second[0].length);
+    if (!part(before) && !part(after)) return splitPair(part(middle), first[0], second[0]);
+    if (!part(middle)) return pair(coordinate(before, first[0]), coordinate(after, second[0]));
+    if (!part(before)) return pair(coordinate(middle, first[0]), coordinate(after, second[0]));
+    if (!part(after)) return pair(coordinate(before, first[0]), coordinate(middle, second[0]));
+    return null;
+  }
+  if (part(before) && part(afterFirst) && /[,;]\s*$/.test(before)) {
+    return pair(coordinate(before), coordinate(afterFirst, first[0]));
+  }
+  if (part(before) && part(afterFirst) && /^\s*[,;]/.test(afterFirst)) {
+    return pair(coordinate(before, first[0]), coordinate(afterFirst));
+  }
+  // A single label on the outside can mark one half of a delimited pair.
+  const prefix = !part(before);
+  const suffix = !part(afterFirst);
+  if (!prefix && !suffix) return null;
+  return splitPair(part(prefix ? afterFirst : before), prefix ? first[0] : undefined, suffix ? first[0] : undefined);
+}
+
+/** Coordinates only, including when reading the label on a map pin. */
+function readCoordinatePair(text: string): ParsedCoordinates | null {
+  let t = withoutGpsAltitude(text.replace(/[()[\]]/g, ' ').trim())
+    .replace(LEADING_POSITION, '').replace(LEADING_SITE, '').replace(DEGREE_WORD, '°')
+    .replace(HEMISPHERE_WORD, word => word[0]!);
+  // Bare DMS needs both complete, hemisphere-marked triples to identify it.
+  const bareDms = /^(\d+)\s+(\d+)\s+(\d+(?:\.\d+)?)\s*([NS])\s*[,;]?\s*(\d+)\s+(\d+)\s+(\d+(?:\.\d+)?)\s*([EW])$/i;
+  t = t.replace(bareDms, '$1°$2\'$3"$4, $5°$6\'$7"$8');
+  if (t.search(AXIS_LABELS) !== -1) return readLabelledPair(t);
   // Decimal commas, the pair split by ';'.
   if (t.includes(';')) {
     const halves = t.split(';');
@@ -625,6 +705,8 @@ function coordinateList(s: string): Coord[] | null {
   const flush = (): boolean => {
     if (cur.deg === null) return cur.hemi === null;
     if ((cur.min !== null && (cur.min < 0 || cur.min >= 60)) || (cur.sec !== null && (cur.sec < 0 || cur.sec >= 60))) return false;
+    if ((cur.min !== null || cur.sec !== null) && !Number.isInteger(cur.deg)) return false;
+    if (cur.min !== null && cur.sec !== null && !Number.isInteger(cur.min)) return false;
     const mag = Math.abs(cur.deg) + (cur.min ?? 0) / 60 + (cur.sec ?? 0) / 3600;
     const negative = cur.deg < 0 || Object.is(cur.deg, -0) || cur.hemi === 'S' || cur.hemi === 'W';
     out.push({ value: negative ? -mag : mag, hemi: cur.hemi === null ? null : /[NS]/.test(cur.hemi) ? 'NS' : 'EW' });
@@ -660,9 +742,15 @@ function coordinateList(s: string): Coord[] | null {
       const v = Number(tok);
       if (mark === "'" || mark === '"') {
         if (cur.deg === null) return null;
-        if (mark === "'") { if (cur.min !== null) return null; cur.min = v; } else { if (cur.sec !== null) return null; cur.sec = v; }
+        if (cur.sec !== null) return null;
+        if (mark === "'") {
+          if (cur.min !== null) return null;
+          cur.min = v;
+        } else cur.sec = v;
         i = j;
       } else {
+        // A second marked degree figure needs a separator from the first coordinate.
+        if (cur.deg !== null && mark === '°' && !/^\s+$/.test(tokens[i - 1]!)) return null;
         // A degree figure, marked or not; a second one starts the next coordinate.
         if (cur.deg !== null && !flush()) return null;
         cur.deg = v;
@@ -774,8 +862,63 @@ function coordinateShape(text: string): 'pair' | 'prefix' | null {
   // ("40.123456, ++12.654321, 100 furlongs"): its digits never go to the geocoder.
   if ((head.match(/\d+(?:[.,]\d+)?/g)?.length ?? 0) >= 2) return 'prefix';
   const beforeAltitude = head.replace(/(?:[,;]\s*|\s+)[+\-−]?\d+(?:[.,]\d+)?\s*$/, '');
-  return parseCoordinates(head) !== null || (head !== beforeAltitude && parseCoordinates(beforeAltitude) !== null)
+  return readCoordinatePair(normalizeCoordinateText(head)) !== null
+    || (head !== beforeAltitude && readCoordinatePair(normalizeCoordinateText(beforeAltitude)) !== null)
     ? 'prefix' : null;
+}
+
+const POSITION_NUMBER = /[-+]?(?:\d+(?:[.,]\d+)?|[.,]\d+)/g;
+// Degree figures followed by ordinary words may be ordinals, as in "1° Maggio".
+const POSITION_DEGREES = /\d\s*°(?!\s*(?!(?:lat|latitude|lon|long|lng|longitude)(?!\p{L}))\p{L}{2,})/giu;
+// A minute mark following a degree figure identifies a position.
+const POSITION_MINUTES = /\d\s*°\s*\d+(?:[.,]\d+)?\s*['′’]/;
+// A degree figure with only punctuation or hemispheres is a partial position.
+const BARE_DEGREES = /^[\d\s.,;:+°'"′″’”/-]*$/;
+const POSITION_HEMISPHERES = /(?<!\p{L})(?:north|south|east|west|[nsew])(?!\p{L})/giu;
+// Axis labels can run directly into a hemisphere and number.
+const LATITUDE_INDICATOR = /(?<!\p{L})lat(?:itude)?(?:(?!\p{L})|(?=[NS][\s\d]))/iu;
+const LONGITUDE_INDICATOR = /(?<!\p{L})(?:lon(?:g(?:itude)?)?|lng)(?:(?!\p{L})|(?=[EW][\s\d]))/iu;
+// One label next to a fraction or a marked degree figure is enough. (Escaped sign: a tagged template reaches the API's ASCII bundle as written.)
+const LABELLED_FRACTION_OR_DEGREE = new RegExp(
+  String.raw`(?<!\p{L})${LABEL}[\s.:=]*(?:[NSEW](?=[\s\d.+-]))?\s*[-+]?(?:\d*[.,]\d+|\d+\s*\u00b0)|(?:\d[.,]\d+|\d\s*\u00b0)\s*(?:[NSEW]\s*)?[:=]?\s*${LABEL}(?!\p{L})`, 'iu',
+);
+// General position labels also identify whole-number pairs without other words.
+const POSITION_INDICATOR = new RegExp(String.raw`(?<!\p{L})(?:${POSITION_LABEL})(?!\p{L})`, 'iu');
+const POSITION_WORDS = /gps|coordinates|coords?|position|north|south|east|west/giu;
+// Whole numbers with compass letters are also used in street addresses.
+const HEMISPHERE_NUMBER = String.raw`\d+(?:[.,]\d+)?`;
+const HEMISPHERE_FRACTION = String.raw`\d+[.,]\d+`;
+const HEMISPHERE_DMS = String.raw`(?<![\d.,-])\d{1,3}\s+[0-5]?\d(?:\s+[0-5]?\d(?:[.,]\d+)?)?`;
+function hemisphereFigure(hemisphere: string, number: string): RegExp {
+  return new RegExp(String.raw`(?<!\p{L})(?:${hemisphere})\s*${number}|${number}\s*\u00b0?\s*(?:${hemisphere})(?!\p{L})`, 'iu');
+}
+const NS_NUMBER = hemisphereFigure('north|south|[ns]', HEMISPHERE_NUMBER);
+const EW_NUMBER = hemisphereFigure('east|west|[ew]', HEMISPHERE_NUMBER);
+const NS_FRACTION = hemisphereFigure('north|south|[ns]', HEMISPHERE_FRACTION);
+const EW_FRACTION = hemisphereFigure('east|west|[ew]', HEMISPHERE_FRACTION);
+const NS_DMS = hemisphereFigure('north|south|[ns]', HEMISPHERE_DMS);
+const EW_DMS = hemisphereFigure('east|west|[ew]', HEMISPHERE_DMS);
+// Adjacent decimal numbers can be a pair even with a place name before them.
+const ADJACENT_DECIMALS = /(?<![\d.])[-+]?\d{1,3}\.\d+\s*[,;/|\s]\s*[-+]?\d{1,3}\.\d+(?![\d.])/;
+// The same with decimal commas, where a semicolon or a space parts the numbers.
+const ADJACENT_COMMA_DECIMALS = /(?<![\d.,])[-+]?\d{1,3}(?:,\d+\s*;\s*[-+]?\d{1,3},\d+|,\d{2,}\s+[-+]?\d{1,3},\d{2,})(?![\d.,])/;
+// Two high-precision numbers can be a pair even with words between them.
+const PRECISE_DECIMAL = /[.,]\d{3,}$/;
+
+function hasPositionIndicators(text: string): boolean {
+  text = text.replace(/[()[\]_]/g, ' ').replace(/[–−]/g, '-').replace(/[º˚]/g, '°')
+    .replace(/(?<=\d)\s*deg(?:rees?)?\b/gi, '°').replace(/(?<!\p{L})(?:north|south|east|west)(?!\p{L})/giu, word => word[0]!);
+  if ((text.includes('°') && BARE_DEGREES.test(text.replace(POSITION_HEMISPHERES, '')))
+    || [...text.matchAll(POSITION_DEGREES)].length >= 2 || POSITION_MINUTES.test(text)) return true;
+
+  const numbers = [...text.matchAll(POSITION_NUMBER)];
+  if (numbers.length >= 2 && LATITUDE_INDICATOR.test(text) && LONGITUDE_INDICATOR.test(text)) return true;
+  if (LABELLED_FRACTION_OR_DEGREE.test(text)) return true;
+  if (numbers.length >= 2 && POSITION_INDICATOR.test(text) && !/\p{L}{3,}/u.test(text.replace(POSITION_WORDS, ''))) return true;
+
+  if (NS_NUMBER.test(text) && EW_NUMBER.test(text)
+    && (NS_FRACTION.test(text) || EW_FRACTION.test(text) || (NS_DMS.test(text) && EW_DMS.test(text)))) return true;
+  return ADJACENT_DECIMALS.test(text) || ADJACENT_COMMA_DECIMALS.test(text) || numbers.filter(([number]) => PRECISE_DECIMAL.test(number)).length >= 2;
 }
 
 /** A house number and compass abbreviation followed by a street name or number. */
@@ -825,7 +968,7 @@ export async function searchPlace(text: string, countryCode: string | undefined,
   }
   const shape = coordinateShape(q);
   const streetAddress = isCompassStreetAddress(q);
-  if (shape === 'pair' || (shape === 'prefix' && !streetAddress)) {
+  if (shape === 'pair' || (shape === 'prefix' && !streetAddress) || hasPositionIndicators(q)) {
     return { kind: 'none', message: 'Could not read those coordinates. Enter latitude and longitude separated by a comma.' };
   }
   const digits = isDigitsOnly(q);
@@ -1044,18 +1187,16 @@ async function fetchGeocode(name: string, countryCode: string | undefined, o: Fe
 }
 
 /** Ask only for the metadata needed to plan a date on the site's calendar. */
-async function fetchSiteTimezone(latitudeDeg: number, longitudeDeg: number, o: FetchOpts): Promise<string> {
+async function fetchSiteTimezone(latitudeDeg: number, longitudeDeg: number, o: FetchOpts):
+    Promise<{ timezone: string } | { offsetSeconds: number }> {
   const url = `${FORECAST_API}?latitude=${dp3(latitudeDeg)}&longitude=${dp3(longitudeDeg)}&timezone=auto&forecast_days=1`;
   return cached(url, async () => {
     const a = await getJsonCapped(url, { ...REQUEST, ...o, timeoutMs: REQUEST_TIMEOUT_MS });
     if (a.status < 200 || a.status >= 300) throw httpError(a.status, a.json);
-    const timezone = isObj(a.json) ? a.json['timezone'] : null;
-    if (typeof timezone === 'string' && timezone !== '') {
-      try {
-        new Intl.DateTimeFormat('en-US', { timeZone: timezone });
-        return timezone;
-      } catch { /* Report a malformed time zone with the same error as a missing one. */ }
-    }
+    const timezone = usableTimeZone(isObj(a.json) ? a.json['timezone'] : undefined);
+    if (timezone) return { timezone };
+    const offsetSeconds = isObj(a.json) ? finiteOrNull(a.json['utc_offset_seconds']) : null;
+    if (offsetSeconds !== null && offsetSeconds >= -12 * 3600 && offsetSeconds <= 14 * 3600) return { offsetSeconds };
     throw new WeatherError('shape', 'Open-Meteo’s answer had no usable time zone for this site.');
   }, o.now);
 }
@@ -1101,7 +1242,7 @@ export interface WeatherAnswer {
   /** The elevations asked for, in request order — `variants` matches it index for index. */
   elevationsM: number[];
   variants: ForecastVariant[];
-  /** The site's zone: the answer's own, else the place's, else the browser's. */
+  /** The usable zone from the answer or place, or UTC when neither is usable. */
   timezone: string;
   /** ISO 8601 UTC timestamp when the forecast response was retrieved (or originally cached). */
   retrievedAt: string;
@@ -1110,8 +1251,11 @@ export interface WeatherAnswer {
 /** A date no endpoint answers. */
 export class DateRefusal extends Error {
   readonly reason: 'too-far-ahead' | 'too-early' | 'bad-date';
-  constructor(reason: 'too-far-ahead' | 'too-early' | 'bad-date') {
-    super(DATE_REFUSAL[reason]);
+  constructor(reason: 'too-far-ahead' | 'too-early' | 'bad-date', lastDate?: string) {
+    super(reason === 'too-far-ahead' && lastDate
+      ? `Open-Meteo forecasts up to ${new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC',
+        day: 'numeric', month: 'long' }).format(new Date(`${lastDate}T00:00:00Z`))}.`
+      : DATE_REFUSAL[reason]);
     this.name = 'DateRefusal';
     this.reason = reason;
   }
@@ -1126,6 +1270,8 @@ export async function fetchWeather(q: {
   /** The site altitude the flight flies (padAir's, clamped). */
   siteM: number;
   date: string | undefined;
+  /** Fetch again can carry the original instant before its site zone is known. */
+  dateInstantMs?: number;
   /** An explicit calendar date for callers that already know the site's today. */
   today?: string;
 }, o: FetchOpts = {}): Promise<WeatherAnswer> {
@@ -1135,7 +1281,7 @@ export async function fetchWeather(q: {
   }
   const { latitudeDeg, longitudeDeg } = q.place;
   const now = (o.now ?? Date.now)();
-  let timezone = q.place.timezone;
+  let timezone = usableTimeZone(q.place.timezone);
   let today = q.today;
   if (today === undefined && timezone === undefined && q.date !== undefined) {
     // Site calendars span UTC−12 to UTC+14. The earliest archive window is
@@ -1151,22 +1297,35 @@ export async function fetchWeather(q: {
         && latestWindow.startDate === window.startDate && latestWindow.endDate === window.endDate) today = earliest;
     }
   }
-  if (today === undefined) {
-    timezone ??= await fetchSiteTimezone(latitudeDeg, longitudeDeg, o);
-    today = ymdInZone(now, timezone);
+  const dateInstantMs = q.date === undefined ? q.dateInstantMs : undefined;
+  if (today === undefined || (dateInstantMs !== undefined && timezone === undefined)) {
+    if (timezone) today = ymdInZone(now, timezone);
+    else {
+      const siteClock = await fetchSiteTimezone(latitudeDeg, longitudeDeg, o).catch((err: unknown) => {
+        if (dateInstantMs === undefined || isCancel(err)) throw err;
+        return null;
+      });
+      timezone = siteClock && 'timezone' in siteClock ? siteClock.timezone : undefined;
+      // An offset from the metadata is for today only.
+      const offset = siteClock && 'offsetSeconds' in siteClock ? siteClock.offsetSeconds : 0;
+      today ??= timezone ? ymdInZone(now, timezone) : ymdInZone(now + offset * 1000, 'UTC');
+    }
   }
-  const date = q.date ?? today;
+  const date = q.date ?? (dateInstantMs === undefined ? today : ymdInZone(dateInstantMs, timezone ?? 'UTC'));
   const w = planDateWindow(date, today);
-  if (!w.ok) throw new DateRefusal(w.reason);
+  if (!w.ok) throw new DateRefusal(w.reason, timezone ? addDaysYmd(today, FORECAST_DAYS_AHEAD) : undefined);
   const demM = await fetchElevation(q.place.latitudeDeg, q.place.longitudeDeg, o);
   const elevationsM = requestElevations(q.siteM, demM);
   const { at, value: variants } = await fetchForecastWithTime({
     endpoint: w.endpoint, latitudeDeg: q.place.latitudeDeg, longitudeDeg: q.place.longitudeDeg,
     elevationsM, startDate: w.startDate, endDate: w.endDate,
   }, o);
+  const answerZone = variants.map(variant => usableTimeZone(variant.timezone)).find(zone => zone !== undefined);
+  const resolvedZone = answerZone ?? timezone ?? 'UTC';
   return {
-    endpoint: w.endpoint, date, demM, elevationsM, variants,
-    timezone: variants[0]?.timezone ?? timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+    endpoint: w.endpoint,
+    date: dateInstantMs === undefined ? date : ymdInZone(dateInstantMs, resolvedZone),
+    demM, elevationsM, variants, timezone: resolvedZone,
     retrievedAt: new Date(at).toISOString(),
   };
 }

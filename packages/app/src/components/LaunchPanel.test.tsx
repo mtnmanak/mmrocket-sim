@@ -14,7 +14,8 @@ import { importedLaunch } from '../services/importApply.js';
 import { importCdx1 } from '../services/rasaeroFile.js';
 import pressureFixture from '../services/__fixtures__/vb38-dragstudy02.CDX1?raw';
 import { fmtSi } from '../prefs/units.js';
-import { applyProposal, undoApply, type WeatherSnapshot } from '../services/weatherSnapshot.js';
+import { applyProposal, carryWeatherProvenance, undoApply, type WeatherSnapshot } from '../services/weatherSnapshot.js';
+import { profileSurface } from '../services/windProfile.js';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -224,6 +225,25 @@ function renderConditions(over: Partial<typeof DEFAULT_CONDITIONS>, flownAtmosph
   });
   return host.querySelector('[data-caution="pad-pressure"]');
 }
+
+it('Dec21:S7b-10 explains why Wind avg needs room for a pad level', () => {
+  const windLevels = [{ altitude: -10, speed: 4, direction: 0 },
+    ...Array.from({ length: 499 }, (_, i) => ({ altitude: 10 + i, speed: 4, direction: Math.PI }))];
+  renderConditions({ windAverage: profileSurface(windLevels).windAverage, windLevels });
+  const input = launchBox('Wind avg')!;
+  act(() => input.focus());
+  expect.soft(input.value).toBe('0');
+  expect.soft(input.getAttribute('aria-invalid')).not.toBe('true');
+  const attachedNotes = () => (input.getAttribute('aria-describedby') ?? '').split(' ')
+    .map(id => document.getElementById(id)?.textContent).join(' ');
+  expect(attachedNotes()).toContain('The wind profile is full. Clear the winds aloft under Launch conditions, or remove a level from the profile in its source file and open it again.');
+  act(() => input.closest('.field')!.querySelector<HTMLButtonElement>('[aria-label="Increment"]')!.click());
+  expect(lastLaunch).toBeNull();
+  renderConditions({ windAverage: 0, windLevels: windLevels.slice(0, -1) });
+  expect(attachedNotes()).not.toContain('The wind profile is full');
+  act(() => input.closest('.field')!.querySelector<HTMLButtonElement>('[aria-label="Increment"]')!.click());
+  expect(lastLaunch).toMatchObject({ windLevels: expect.arrayContaining([expect.objectContaining({ altitude: 0 })]) });
+});
 
 it('W2-WARN shows surface-wind Caution above 20 mph and leaves Launch enabled', () => {
   renderConditions({ windAverage: 8.9408 });
@@ -1079,6 +1099,32 @@ describe('applied weather in the Launch panel', () => {
     });
   }
   const strip = () => host.querySelector('[data-weather="strip"]');
+  it('Dec21:S7d-3 uses the retained wind for its marker, gust offer and compass', () => {
+    const patch = { temperatureC: 25 };
+    const later: WeatherSnapshot = { ...SNAP, applied: patch, validUnix: SNAP.validUnix + 3600,
+      fetched: { ...SNAP.fetched, windSpeedMs: 8, windGustMs: 14, windFromDeg: 180 } };
+    const earlier = { ...SNAP, endpoint: 'archive' as const, applied: { windAverage: APPLIED.windAverage } };
+    renderWeather({ ...APPLIED, ...patch, launchAltitudeM: 1524 }, carryWeatherProvenance(earlier, later, APPLIED));
+    expect(provenance('windAverage')).toBe('reanalysis');
+    expect(host.querySelector('.gust-estimate button')?.textContent).toBe('Estimate from reanalysis gust');
+    expect(host.querySelector('[data-direction="weather"]')?.getAttribute('transform')).toBe('rotate(294 50 50)');
+    expect(host.querySelector('[data-weather="stale"]')?.textContent).toMatch(/^These came from the forecast for /);
+    const windOnly = carryWeatherProvenance(earlier, later, APPLIED);
+    renderWeather({ ...APPLIED, temperatureC: null, pressureHPa: null, launchAltitudeM: 1524 }, windOnly);
+    expect(host.querySelector('[data-weather-slot="stale"]')?.textContent).toBe('');
+  });
+  it('Dec21:S7d-g1 marks a legacy gust estimate after another wind is applied', () => {
+    const earlier: WeatherSnapshot = { ...SNAP, endpoint: 'archive', sigmaEstimate: {
+      applied: 0.95, before: 0.7, origin: { endpoint: 'archive', windSpeedMs: 1.75, windGustMs: 4.6 },
+    } };
+    const patch = { windAverage: 8 };
+    const later: WeatherSnapshot = { ...SNAP, applied: patch, validUnix: SNAP.validUnix + 3600,
+      fetched: { ...SNAP.fetched, windSpeedMs: 8, windGustMs: 14, windFromDeg: 180 } };
+    const launch = { ...APPLIED, windStdDev: 0.95 };
+    renderWeather({ ...launch, ...patch }, carryWeatherProvenance(earlier, later, launch));
+    expect(provenance('windStdDev')).toBe('estimate from the reanalysis gust');
+    expect(strip()?.textContent).toContain('Wind gusts σ from Gerlach, Nevada, US (ERA5 reanalysis');
+  });
   it('N005 weather provenance quotes the four-decimal wind field', () => {
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ fieldPrecision: 4, units: { windspeed: 'm/s' } }));
     try {

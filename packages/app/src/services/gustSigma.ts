@@ -71,6 +71,6 @@ export function sigmaFromGust(meanMs?: number | null, gustMs?: number | null): G
     intensity,
     capped: raw > meanMs,
     sigmaMs: Math.min(Math.round(raw * 100) / 100, meanMs),
-    convective: intensity > GUST_CONVECTIVE_INTENSITY,
+    convective: intensity - GUST_CONVECTIVE_INTENSITY > 1e-9,
   };
 }

@@ -23,6 +23,8 @@ describe('sigmaFromGust', () => {
     expect(ok(5, 9.5).intensity).toBeCloseTo(0.3, 12);
     // In gust space 0.3 × 3 is 0.8999999999999999; the test is on σ/mean.
     expect(ok(10, 19)).toMatchObject({ sigmaMs: 3, convective: false });
+    expect(ok(9, 17.1), 'Dec21:S7b-b10').toMatchObject({ sigmaMs: 2.7, convective: false });
+    expect(ok(1, 1 + 3 * (0.3 + 1.01e-9)).convective).toBe(true);
     expect(ok(5, 9.53)).toMatchObject({ sigmaMs: 1.51, convective: true });
     expect(ok(5, 9.53).intensity).toBeCloseTo(0.302, 12);
     expect(ok(3.7, 7.0)).toMatchObject({ sigmaMs: 1.1, convective: false });

@@ -3,41 +3,13 @@ import { noticeQuantity } from '../prefs/units.js';
 import { Note } from './Note.js';
 import { useOnline } from '../hooks/useOnline.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
-import { weatherPlaceLabel } from '../services/coordinates.js';
-import { noteField } from '../services/noteField.js';
 import type { LaunchConditions } from './LaunchPanel.js';
-import { formatDay, formatValidTime } from '../services/openMeteo.js';
 import {
-  fieldProvenance, staleness, weatherDialogSource, weatherPlaceUsesGeoNames, weatherReceiptOrigins, windProfileUsesGeoNames, type ApplyKey, type WeatherSnapshot,
+  fieldProvenance, staleness, weatherDialogSource, weatherReceiptText, type ApplyKey, type WeatherSnapshot,
 } from '../services/weatherSnapshot.js';
 import { WEATHER_OFFLINE_TITLE } from './WeatherButton.js';
 import { WeatherCredit } from './WeatherCredit.js';
-import { fieldNoticeText, fieldText, showsYear, sourceHeading, sourceWord } from './weatherText.js';
-
-export function separateWeatherReceipt(launch: LaunchConditions, weather: WeatherSnapshot) {
-  const sources = weatherReceiptOrigins(launch, weather);
-  if (!sources) return null;
-  const describe = (source: NonNullable<typeof sources.temperature>) => {
-    const place = noteField(weatherPlaceLabel(source.place));
-    const archive = source.endpoint === 'archive' ? 'ERA5 reanalysis · ' : '';
-    return `${place} (${archive}${formatValidTime(source.validUnix, source.timezone, showsYear(source.endpoint))})`;
-  };
-  const aloft = sources.aloft;
-  const aloftText = aloft?.kind === 'open-meteo'
-    ? `Winds aloft from ${noteField(aloft.place) || 'Open-Meteo'} (${formatValidTime(aloft.validUnix, 'UTC', true)}).`
-    : aloft && 'Winds aloft from the imported design.';
-  return {
-    text: [
-      sources.mixed && 'Mixed weather sources.',
-      sources.temperature && `Temperature from ${describe(sources.temperature)}.`,
-      sources.pressure && `Station pressure from ${describe(sources.pressure)}.`,
-      sources.other && `Other settings from ${describe(sources.other)}.`,
-      aloftText,
-    ].filter(Boolean).join(' '),
-    geoNames: [sources.temperature, sources.pressure, sources.other].some(source => weatherPlaceUsesGeoNames(source?.place))
-      || windProfileUsesGeoNames(aloft),
-  };
-}
+import { fieldNoticeText, fieldText, sourceWord } from './weatherText.js';
 
 /**
  * WHERE THE APPLIED WEATHER CAME FROM, under the Launch panel's grid (weather
@@ -66,11 +38,7 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
   const online = useOnline();
   const alt = (m: number) => noticeQuantity('altitude', m, prefs.units, { grouped: true });
   const stale = weather ? staleness(launch, weather) : null;
-  const separate = weather ? separateWeatherReceipt(launch, weather) : null;
-  // Both dates in ONE format (formatDay), and both with their year for an
-  // ERA5 answer: the valid time in the site's zone, the fetch in yours.
-  const year = weather ? showsYear(weather.endpoint) : false;
-  const fetchedText = weather ? formatDay(Date.parse(weather.retrievedAt), undefined, year) : '';
+  const receipt = weather ? weatherReceiptText(launch, weather) : null;
   const editWeather = (button: HTMLButtonElement, commit: () => void) => {
     const panel = button.closest('.panel');
     flushSync(commit);
@@ -79,17 +47,15 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
   return (
     <Note tier={stale ? 'caution' : 'information'} className={weather ? 'weather-strip' : undefined} data-weather={weather ? 'strip' : undefined}>
       <span role="status" data-weather="status">
-        {separate ? separate.text : weather && <>
-          {sourceHeading(weather.endpoint)}{' '}
-          <strong>{noteField(weatherPlaceLabel(weather.place))}</strong> · {formatValidTime(weather.validUnix, weather.timezone, year)} · fetched {fetchedText}
-        </>}
+        {receipt?.text}
       </span>
       {weather && <>
         {' '}
         {/* Undo takes back a σ the gust chip worked out from this weather too
             (weatherSnapshot.sigmaEstimate); Dismiss keeps every value, σ
             included, and drops only the notes — the chip's goes with the rest. */}
-        {(!weather.retainedAir || Object.keys(weather.applied).length > 0 || weather.sigmaEstimate) && <button type="button" className="file-btn"
+        {(!weather.retainedAir || Object.keys(weather.applied).length > 0
+          || (weather.sigmaEstimate && weather.sigmaEstimate.applied !== weather.sigmaEstimate.before)) && <button type="button" className="file-btn"
           onClick={e => editWeather(e.currentTarget, onUndo)}
           title={'Put back what the applied fields held, and Wind gusts σ if you took the estimate — '
             + 'any you have edited since stay as they are'}>Undo</button>}
@@ -97,17 +63,17 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
         <button type="button" className="file-btn file-btn-ghost" onClick={e => editWeather(e.currentTarget, onDismiss)}
           title="Keep every value, an estimated Wind gusts σ included, and stop showing where they came from">Dismiss</button>
         {' — '}
-        <WeatherCredit geoNames={separate?.geoNames ?? weatherPlaceUsesGeoNames(weather.place)} />
+        <WeatherCredit geoNames={receipt?.geoNames ?? false} />
       </>}
       <div className={stale ? 'weather-stale' : undefined} data-weather={stale ? 'stale' : undefined} data-weather-slot="stale">
         <span role="status">{stale && weather && <>
-          {weather.retainedAir ? <>The launch still uses weather values for a previous altitude. Check the notes by Temperature and Station pressure. Site altitude is
+          {weather.retainedAir?.temperatureC || weather.retainedAir?.pressureHPa ? <>The launch still uses weather values for a previous altitude. Check the notes by Temperature and Station pressure. Site altitude is
           now {alt(stale.nowAltitudeM)}.</> : <>These came from the {sourceWord(weather.endpoint)} for {alt(stale.forAltitudeM)}; Site altitude is
           now {alt(stale.nowAltitudeM)}.</>}
         </>}</span>
         {stale && weather && <>
           {' '}
-          {weatherDialogSource(launch, weather) === null ? <>Use Get weather to choose the place and time.</> : onFetchAgain && (
+          {(weatherDialogSource(launch, weather)?.validUnix ?? null) === null ? <>Use Get weather to choose the place and time.</> : onFetchAgain && (
             <button type="button" className="file-btn" onClick={onFetchAgain} disabled={!online}
               title={online ? undefined : WEATHER_OFFLINE_TITLE}>Fetch again</button>
           )}
@@ -130,8 +96,7 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
  */
 function sourceOf(key: ApplyKey, weather: WeatherSnapshot): string {
   switch (key) {
-    case 'temperatureC': case 'pressureHPa': return sourceWord(weather.retainedAir?.[key]?.endpoint ?? weather.endpoint);
-    case 'windAverage': return sourceWord(weather.endpoint);
+    case 'temperatureC': case 'pressureHPa': case 'windAverage': return sourceWord(weather.retainedAir?.[key]?.endpoint ?? weather.endpoint);
     case 'launchAltitudeM': return 'terrain model';
     case 'latitudeDeg': case 'longitudeDeg': return 'weather place';
   }

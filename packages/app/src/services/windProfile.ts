@@ -21,6 +21,9 @@ export type WindProfileSource =
     method?: PlaceMethod;
     /** When the forecast was fetched (ISO 8601). Older profiles omit it. */
     retrievedAt?: string;
+    /** The source's position to 3 decimals (requestDegrees), independent of the displayed place name. */
+    latitudeDeg?: number;
+    longitudeDeg?: number;
   }
   | { kind: 'ork' };
 
@@ -119,6 +122,19 @@ export function reconcileProfileSurface<T extends WindProfileConditions & { wind
 }
 
 /** Editing the surface fields keeps the speed ratios and the chosen intensity. */
+const MAX_WIND_LEVELS = 500;
+
+function hasCalmSpeedRatios(levels: readonly RelativeWindLevel[]): boolean {
+  return levels.every(l => Number.isFinite(l.calmSpeedRatio) && l.calmSpeedRatio! >= 0);
+}
+
+export function windProfileNeedsRoomForPad(launch: WindProfileConditions & { windAverage: number }): boolean {
+  const levels = launch.windLevels;
+  return levels?.length === MAX_WIND_LEVELS && isCalmWind(launch.windAverage)
+    && levels.some(l => l.altitude < 0) && levels.every(l => l.altitude !== 0)
+    && !hasCalmSpeedRatios(levels);
+}
+
 export function editProfileSurface<T extends WindProfileConditions & { windAverage: number; windStdDev: number }>(before: T, after: T): T {
   try { return rescaleProfileSurface(before, after); }
   catch (error) {
@@ -131,7 +147,7 @@ function rescaleProfileSurface<T extends WindProfileConditions & { windAverage: 
   if (!before.windLevels?.length || (before.windAverage === after.windAverage && before.windStdDev === after.windStdDev)) return after;
   const padSpeedChanged = before.windAverage !== after.windAverage;
   const calm = isCalmWind(before.windAverage);
-  const retained = calm && before.windLevels.every((l) => Number.isFinite(l.calmSpeedRatio) && l.calmSpeedRatio! >= 0);
+  const retained = calm && hasCalmSpeedRatios(before.windLevels);
   const levels = [...before.windLevels].sort((a, b) => a.altitude - b.altitude).map((l, i) => {
     const speed = retained ? l.calmSpeedRatio! * after.windAverage
       : calm ? (padSpeedChanged && i === 0 && l.altitude >= 0 ? after.windAverage : l.speed)
@@ -171,13 +187,16 @@ export function validWindProfileSource(x: unknown): x is WindProfileSource {
   const s = x as WindProfileSource;
   return s.kind === 'ork' || (s.kind === 'open-meteo' && typeof s.place === 'string'
     && Number.isFinite(s.validUnix) && Number.isFinite(s.surfaceFromDeg)
+    && ((s.latitudeDeg === undefined && s.longitudeDeg === undefined)
+      || (Number.isFinite(s.latitudeDeg) && Math.abs(s.latitudeDeg!) <= 90
+        && Number.isFinite(s.longitudeDeg) && Math.abs(s.longitudeDeg!) <= 180))
     && (s.retrievedAt === undefined || typeof s.retrievedAt === 'string')
     && (s.method === undefined || (typeof s.method === 'string' && Object.hasOwn(PLACE_METHODS, s.method))));
 }
 
 /** Used for stored weather receipts as well as imported app metadata. */
 export function validWindLevels(x: unknown): x is RelativeWindLevel[] {
-  if (!Array.isArray(x) || x.length > 500) return false;
+  if (!Array.isArray(x) || x.length > MAX_WIND_LEVELS) return false;
   const heights = new Set<number>();
   return x.every((v: unknown) => {
     if (typeof v !== 'object' || v === null) return false;

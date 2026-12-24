@@ -238,11 +238,13 @@ export function readCachedNav(): MmrNav | null {
   }
 }
 
-export function writeCachedNav(nav: MmrNav): void {
+export function writeCachedNav(nav: MmrNav): boolean {
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify(nav));
+    return true;
   } catch {
     /* Quota, private mode, blocked storage — the band works, it just re-fetches. */
+    return false;
   }
 }
 
@@ -272,11 +274,14 @@ export async function fetchNav(signal?: AbortSignal): Promise<MmrNav | null> {
 }
 
 const REFRESH_KEY = 'mmr-chrome:v1:refresh';
+const SUCCESS_WAIT = 5 * 60_000;
 export function navRefreshDue(now = Date.now()): boolean {
   try {
     const receipt = JSON.parse(localStorage.getItem(REFRESH_KEY) ?? 'null') as { at?: number; wait?: number } | null;
-    const elapsed = now - (receipt?.at ?? NaN);
-    return !(Number.isFinite(elapsed) && elapsed >= 0 && elapsed < (receipt?.wait ?? 0));
+    const at = receipt?.at ?? NaN;
+    const wait = receipt?.wait ?? NaN;
+    const elapsed = now - at;
+    return !(Number.isFinite(at) && Number.isFinite(wait) && elapsed >= 0 && elapsed < Math.min(wait, SUCCESS_WAIT));
   } catch { return true; }
 }
 function recordRefresh(wait: number) {
@@ -314,9 +319,11 @@ export function useMmrNav(fallback: MmrNav = MMR_NAV_FALLBACK): MmrNavState {
     fetchNav(ctrl?.signal)
       .then((fresh) => {
         if (!alive) return;
-        recordRefresh(fresh ? 5 * 60_000 : 60_000);
-        if (!fresh) return;
-        writeCachedNav(fresh);
+        if (!fresh) {
+          recordRefresh(60_000);
+          return;
+        }
+        if (writeCachedNav(fresh)) recordRefresh(SUCCESS_WAIT);
         // Set unconditionally even when menuVersion matches what we already
         // had: `data-mmr-source` must reach "live" for the spec §7 debugging
         // protocol to mean anything. When the version is unchanged the render

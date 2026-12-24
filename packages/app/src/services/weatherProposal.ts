@@ -5,7 +5,7 @@ import {
 import {
   type AtmosphereModel, densityAltitudeM, PAD_PRESSURE_HPA_RANGE, PAD_TEMP_C_RANGE, padAir, padPressureIssue, SITE_ALTITUDE_M_RANGE,
 } from './atmosphere.js';
-import { distanceM, type HourSample, type WeatherAnswer, type WeatherPlace } from './openMeteo.js';
+import { distanceM, requestDegrees, type HourSample, type WeatherAnswer, type WeatherPlace } from './openMeteo.js';
 import { applyProposal, beforeOf, type ApplyKey, type WeatherPatch, type WeatherSnapshot } from './weatherSnapshot.js';
 import { relativeWindDirection, scaleWindSigma, type RelativeWindLevel } from './windProfile.js';
 
@@ -198,7 +198,7 @@ export const applicable = (p: Proposal): ProposalRow[] => p.rows.filter((r) => r
 export function patchOf(p: Proposal, ticked: ReadonlySet<ProposalRow['key']>, { aloft }: {
   aloft?: {
     ticked: boolean;
-    place: Pick<WeatherPlace, 'label' | 'method'> | null;
+    place: Pick<WeatherPlace, 'label' | 'method' | 'latitudeDeg' | 'longitudeDeg'> | null;
     currentLevels: LaunchConditions['windLevels'];
   };
 } = {}): WeatherPatch {
@@ -214,7 +214,9 @@ export function patchOf(p: Proposal, ticked: ReadonlySet<ProposalRow['key']>, { 
       patch.windLevels = p.windLevels;
       // Keep attribution and fetch identity with the profile after the snapshot.
       patch.windProfileSource = { kind: 'open-meteo', place: aloft.place.label, validUnix: p.sample.unix,
-        surfaceFromDeg: p.sample.windFromDeg!, method: aloft.place.method, retrievedAt: p.retrievedAt };
+        surfaceFromDeg: p.sample.windFromDeg!, method: aloft.place.method, retrievedAt: p.retrievedAt,
+        // The profile is saved with the design, also when its coordinates are not applied.
+        latitudeDeg: requestDegrees(aloft.place.latitudeDeg), longitudeDeg: requestDegrees(aloft.place.longitudeDeg) };
     } else if (aloft.currentLevels?.length) {
       patch.windLevels = [];
     }

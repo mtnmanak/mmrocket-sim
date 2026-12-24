@@ -60,7 +60,8 @@ afterEach(() => {
 });
 
 function render(opts: { launch?: LaunchConditions; route?: Route; geolocation?: Pick<Geolocation, 'getCurrentPosition'> | null;
-    initialPlace?: WeatherPlace; initialHour?: { validUnix: number; timezone: string }; now?: () => number } = {}) {
+    initialPlace?: WeatherPlace; initialHour?: { validUnix: number; timezone: string }; now?: () => number;
+    siteClock?: { timezone: string; utc_offset_seconds?: number } } = {}) {
   const route = opts.route ?? GERLACH;
   const fetchImpl: typeof fetch = async (input) => {
     const url = String(input);
@@ -70,7 +71,7 @@ function render(opts: { launch?: LaunchConditions; route?: Route; geolocation?: 
       const lon = Number(params.get('longitude'));
       const timezone = lon > 170 ? 'Pacific/Auckland' : lon > 130 ? 'Asia/Tokyo'
         : lon > 70 ? 'Asia/Kolkata' : lon > -100 ? 'America/New_York' : 'America/Los_Angeles';
-      return Response.json({ timezone });
+      return Response.json(opts.siteClock ?? { timezone });
     }
     urls.push(url);
     const { status = 200, body } = await route(url);
@@ -930,7 +931,7 @@ describe('the weather dialog', () => {
     await click(button('Search'));
     typeInto(q('input[type="date"]'), '2026-10-09');
     await click(button('Fetch'));
-    expect(q('.weather-note')!.textContent).toBe('Open-Meteo forecasts 16 days ahead at most.');
+    expect(q('.weather-note')!.textContent).toBe('Open-Meteo forecasts up to 15 days after today at the site.');
     expect(q('.weather-note')!.closest('.weather-when')).not.toBeNull();
     expect(regions.has(q('.weather-note')!.closest('[role="status"]')!)).toBe(true);
     expect(urls).toEqual([]);
@@ -1228,6 +1229,43 @@ describe('the weather dialog', () => {
   it('opens ☁ Get weather on today at the last place', () => {
     render({ initialPlace: { ...GERLACH_PLACE, timezone: 'Pacific/Kiritimati' } });
     expect(q<HTMLInputElement>('input[type="date"]')!.value).toBe('2026-09-23');
+  });
+
+  it.each(['America/Los_Angeles', 'Not/AZone'])('Dec21:S7d-4 fetches the saved instant with metadata zone %s', async timezone => {
+    const saved = Date.UTC(2025, 5, 15, 4) / 1000;
+    render({
+      launch: { ...DEFAULT_CONDITIONS, launchAltitudeM: 1190 },
+      route: u => {
+        if (u.includes('/v1/elevation')) return { body: fixture('elevation-blackrock.json') };
+        const archive = fixture('archive-blackrock-2025-06-14.json') as Record<string, unknown>;
+        return { body: { ...archive, timezone } };
+      },
+      initialPlace: { ...GERLACH_PLACE, timezone: 'Not/AZone' },
+      initialHour: { validUnix: saved, timezone: 'Not/AZone' },
+      siteClock: { timezone, utc_offset_seconds: -7 * 3600 },
+    });
+    expect(q<HTMLInputElement>('input[type="date"]')!.value).toBe('');
+    await click(button('Fetch'));
+    const utc = timezone === 'Not/AZone';
+    expect(urls.at(-1)).toContain('archive-api.open-meteo.com');
+    expect(new URL(urls.at(-1)!).searchParams.get('start_date')).toBe(utc ? '2025-06-14' : '2025-06-13');
+    expect(q<HTMLInputElement>('input[type="date"]')!.value).toBe(utc ? '2025-06-15' : '2025-06-14');
+    expect(q<HTMLSelectElement>('.weather-when select')!.value).toBe(String(saved));
+    expect(host.textContent!.includes('Date and hours shown in UTC.')).toBe(utc);
+  });
+
+  it.each(['initial place', 'chosen place'] as const)('Dec21:S7d-4 defers today for an unusable zone at the %s', async entry => {
+    const initialPlace = { ...GERLACH_PLACE, timezone: entry === 'initial place' ? 'Not/AZone' : 'America/Los_Angeles' };
+    const geocode = fixture('geocode-gerlach.json') as { results: Record<string, unknown>[] };
+    render({ initialPlace, route: u => u.includes('geocoding-api')
+      ? { body: { results: [{ ...geocode.results[0], timezone: 'Not/AZone' }] } } : GERLACH(u) });
+    if (entry === 'chosen place') {
+      typeInto(q('input[aria-label="Place"]'), 'Gerlach');
+      await click(button('Search'));
+    }
+    expect(q<HTMLInputElement>('input[type="date"]')!.value).toBe('');
+    expect(host.textContent).toContain('Fetch uses today at the selected site.');
+    expect(zoneUrls).toEqual([]);
   });
 
   it('offers this design’s own site when it has one, and starts from the last place on Fetch again', async () => {

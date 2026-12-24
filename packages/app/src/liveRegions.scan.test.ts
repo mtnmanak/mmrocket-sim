@@ -80,12 +80,6 @@ const ALLOWED: { file: string; pattern: Pattern; snippet: string; reason: string
       + 'rail button panel is open, and its note arrives after an edit adjusts a related dimension.',
   },
   {
-    file: 'components/FlyScreen.tsx', pattern: 'nested',
-    snippet: '{(onGetWeather || weather) && ( … <div role="status">',
-    reason: 'App always passes onGetWeather, so the weather block mounts with the Fly screen and the region is present '
-      + 'before the stale-weather caution, which arrives after a site-altitude change.',
-  },
-  {
     file: 'components/FlightCharts.tsx', pattern: 'nested',
     snippet: '{onFullSeries && ( … <span className="download-caption" id="flight-data-stale" role="status">',
     reason: 'App always passes onFullSeries (a useCallback), so the block mounts with the plots. The caption is never '

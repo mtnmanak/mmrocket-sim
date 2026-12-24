@@ -9,7 +9,7 @@ import {
   densityAltitudeM, isaPressurePa, isaTemperatureK, PAD_PRESSURE_HPA_RANGE, PAD_TEMP_C_RANGE, padAir,
   padPressureIssue, SITE_ALTITUDE_M_RANGE,
 } from '../services/atmosphere.js';
-import { APPLY_KEYS, sigmaEstimateForWeather, type ApplyKey, type WeatherSnapshot } from '../services/weatherSnapshot.js';
+import { APPLY_KEYS, sigmaEstimateForWeather, sigmaWeatherSource, weatherWindSource, type ApplyKey, type WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { GustEstimate } from './GustEstimate.js';
 import { LongitudeCheck, type LongitudeReview } from './LongitudeCheck.js';
 import { Icon } from './Icon.js';
@@ -25,7 +25,7 @@ import {
   LONGITUDE_DEG_RANGE, PANEL_TIME_STEP_CEILING_S, PANEL_TIME_STEP_FLOOR_S, ROD_AIM_DEG_RANGE, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE,
   timeStepCostFactor, WIND_MS_RANGE, type LaunchConditions,
 } from '../services/launchConditions.js';
-import { editProfileSurface } from '../services/windProfile.js';
+import { editProfileSurface, windProfileNeedsRoomForPad } from '../services/windProfile.js';
 import { WindProfile } from './WindProfile.js';
 import { GroundWindNote } from './GroundWindNote.js';
 import { groundWindAdvice } from '../services/flightAdvisories.js';
@@ -129,6 +129,8 @@ export function LaunchField({
   const uid = useId();
   const helpId = `${uid}-help`;
   const inputId = `${uid}-input`;
+  const profileNoteId = `${uid}-profile`;
+  const fullProfile = field === 'windAverage' && windProfileNeedsRoomForPad(value);
   const spec = FIELD_SPEC[field];
   const symbol = spec ? prefs.units[spec.quantity] : null;
   /**
@@ -175,7 +177,7 @@ export function LaunchField({
       {help ? <span id={helpId} className="sr-only">{help}</span> : null}
       <NumField
         id={inputId}
-        describedBy={help ? [helpId, describedBy].filter(Boolean).join(' ') : describedBy}
+        describedBy={[help ? helpId : undefined, describedBy, fullProfile ? profileNoteId : undefined].filter(Boolean).join(' ') || undefined}
         // `== null`, not `=== null`: an OPTIONAL field is absent (undefined)
         // from every session saved before it existed, and absent reads as
         // blank — or, for a non-nullable one given `absentStored` (Rod aim),
@@ -207,13 +209,18 @@ export function LaunchField({
         // stepping the spinner up from a blank field seeded from -258.15 and
         // committed the field's own -60 C floor, and a typed value IS flown.
         autoValue={autoStored !== undefined ? toUi(autoStored) : undefined}
+        validate={fullProfile ? ui => Math.abs(fromUi(ui) - value.windAverage) <= 1e-9 : undefined}
         onCommit={(ui) => {
+          if (fullProfile) return;
           if (ui === null && !nullable) return;
           const next = { ...value, [field]: ui === null ? null : fromUi(ui) };
           if (field === 'pressureHPa' || field === 'launchAltitudeM') delete next.cdx1PressureConversion;
           onChange(ui === null ? next : editProfileSurface(value, next));
         }}
       />
+      {fullProfile && <span id={profileNoteId} className="field-provenance">
+        The wind profile is full. Clear the winds aloft under Launch conditions, or remove a level from the profile in its source file and open it again.
+      </span>}
       {(field === 'latitudeDeg' || field === 'longitudeDeg') && (
         <span className="field-provenance" data-coordinate={field}>
           {coordinateLabel(value[field] ?? KERNEL_DEFAULT_LONGITUDE_DEG,
@@ -555,13 +562,16 @@ export function LaunchPanel({
   // The applied forecast hour's mean wind and gust — what the σ chip works
   // from. From the snapshot's FETCHED values, whether or not the wind was
   // applied; the chip itself decides whether Wind avg still matches.
-  const fetched = weather?.fetched;
+  const windSource = weather && weatherWindSource(value, weather);
+  const fetched = windSource?.fetched;
+  const estimatedSigmaMs = sigmaEstimateForWeather(weather, value);
+  const retainedSigma = weather && estimatedSigmaMs === undefined ? sigmaWeatherSource(value, weather) : undefined;
   // Both are number | null, and finite or null wherever a snapshot is built
   // (openMeteo's finiteOrNull, weatherSnapshot's finiteNullOrInvalid), so this
   // is a null test.
   // eslint-disable-next-line mmr/compound-number-guard -- snapshot validation already ensures finite values or null
-  const forecastWind = weather && typeof fetched?.windSpeedMs === 'number' && typeof fetched.windGustMs === 'number'
-    ? { meanMs: fetched.windSpeedMs, gustMs: fetched.windGustMs, source: sourceWord(weather.endpoint) } : null;
+  const forecastWind = windSource && typeof fetched?.windSpeedMs === 'number' && typeof fetched.windGustMs === 'number'
+    ? { meanMs: fetched.windSpeedMs, gustMs: fetched.windGustMs, source: sourceWord(windSource.endpoint) } : null;
   // The Site altitude the flight flies: `padAir` clamps the stored one into the
   // field's range (NaN as 0). The blank atmosphere boxes advertise, and their
   // spinners step from, the standard day HERE — the stored figure is not a pad
@@ -574,8 +584,9 @@ export function LaunchPanel({
       stepStored={stepStored} min={min} max={max} nullable={nullable}
       autoStored={autoStored} absentStored={absentStored} help={help}
       describedBy={key === 'windAverage' && windAdvice ? windNoteId : undefined}
-      provenance={weather && (APPLY_KEYS as readonly string[]).includes(key)
-        ? provenanceText(value, weather, key as ApplyKey, prefs.units, prefs.fieldPrecision) : undefined} />
+      provenance={key === 'windStdDev' && retainedSigma ? `estimate from the ${sourceWord(retainedSigma.endpoint)} gust`
+        : weather && (APPLY_KEYS as readonly string[]).includes(key)
+          ? provenanceText(value, weather, key as ApplyKey, prefs.units, prefs.fieldPrecision) : undefined} />
   );
 
   return (
@@ -585,7 +596,7 @@ export function LaunchPanel({
         {onGetWeather && <WeatherButton onClick={onGetWeather} />}
       </div>
       <p className="comp-stats">Shared by every flight configuration.</p>
-      <LaunchCompass value={value} weatherFromDeg={weather?.fetched.windFromDeg
+      <LaunchCompass value={value} weatherFromDeg={fetched?.windFromDeg
         ?? (value.windProfileSource?.kind === 'open-meteo' ? value.windProfileSource.surfaceFromDeg : undefined)} />
       <div className="field-grid">
         {/* THE ORDER IS THE LAYOUT. `.field-grid` is a fixed two columns, so
@@ -619,7 +630,7 @@ export function LaunchPanel({
             Fly screen shares. */}
         <GustEstimate value={value} onChange={onChange} onEstimate={onWeatherSigma} forecastWind={forecastWind}
           forecastIdentity={fetched}
-          estimatedSigmaMs={sigmaEstimateForWeather(weather)} />
+          estimatedSigmaMs={estimatedSigmaMs} />
         <div>
           {numField('Rod length', 'launchRodLengthM', 0.1, ROD_LENGTH_M_RANGE[0], undefined, false,
             rodLengthHelp(hasLaunchGuide, value.launchGuideAllowance))}
