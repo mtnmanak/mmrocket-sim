@@ -79,20 +79,38 @@ export function workerPrecacheCheck(manifest: ReturnType<typeof precacheManifest
     if (await caches.has(cacheName)) await inspect(await caches.open(cacheName));
   })().catch(() => { /* Cache Storage can be unavailable. */ })));
 
+  // Slow is fine, silent is not: a download that brings nothing for a minute is given up. The page's questions keep this worker awake,
+  // so nothing else would end it.
   const download = async file => {
+    const stop = new AbortController();
+    let silence;
+    const alive = () => {
+      clearTimeout(silence);
+      silence = setTimeout(() => stop.abort(), 60000);
+    };
     try {
-      const response = await fetch(file.address, { cache: 'reload' });
+      alive();
+      const response = await fetch(file.address, { cache: 'reload', signal: stop.signal });
       if (!response.ok || wrongKind(file, response)) return null;
+      const reader = response.body.getReader();
+      const parts = [];
+      for (;;) {
+        alive();
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+      }
+      const body = new Blob(parts);
       if (file.url === 'index.html') {
-        const text = await response.clone().text();
+        const text = await body.text();
         const module = ${SHELL_MODULE}.exec(text)?.[1];
         // A page of a newer build belongs to that build's worker.
         if (!module || new URL(module, file.address).href !== new URL(${JSON.stringify(shellModule)}, file.address).href
           || (${SHELL_HEADERS}.exec(text)?.[1] ?? '') !== ${JSON.stringify(shellHeaders)}) return null;
       }
       // A fresh Response carries the bytes and headers without a redirected URL.
-      return new Response(response.body, { status: response.status, statusText: response.statusText, headers: response.headers });
-    } catch { return null; }
+      return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+    } catch { return null; } finally { clearTimeout(silence); }
   };
   const repair = async () => {
     const cache = await caches.open(cacheName);

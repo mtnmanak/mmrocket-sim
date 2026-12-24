@@ -44,9 +44,17 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
   };
   const location = new URL('sw.js', scope);
   let clock = 0;
-  const globals = { performance: { now: () => clock }, URL, Request, Response, ExtendableEvent, FetchEvent, location, define, fetch,
+  /** The timers of a minute, to be run by hand: how long a download may stay silent. */
+  const minutes = new Map<number, () => void>();
+  let timers = 0;
+  const globals = { performance: { now: () => clock }, AbortController, Blob, URL, Request, Response, ExtendableEvent, FetchEvent, location, define, fetch,
     navigator: { userAgent: 'worker fixture' }, __WB_DISABLE_DEV_LOGS: true,
-    setTimeout, importScripts() {}, registration: { scope }, clients: { claim: vi.fn() },
+    setTimeout: (run: () => void, ms: number) => {
+      if (ms !== 60_000) return setTimeout(run, ms);
+      minutes.set(--timers, run);
+      return timers;
+    },
+    clearTimeout: (id: number | undefined) => { if (id !== undefined && id < 0) minutes.delete(id); else clearTimeout(id); }, importScripts() {}, registration: { scope }, clients: { claim: vi.fn() },
     addEventListener(name: string, listener: (event: WorkerEvent) => void) {
       const events = listeners.get(name) ?? [];
       events.push(listener);
@@ -116,7 +124,8 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
   Object.defineProperty(redirected, 'redirected', { value: true });
   fetch.mockResolvedValueOnce(redirected);
   expect(await Promise.all([repair(), repair()])).toEqual([{ ready: true, repairing: false }, { ready: true, repairing: false }]);
-  expect(fetch).toHaveBeenCalledExactlyOnceWith(`${scope}${font}`, { cache: 'reload' });
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(`${scope}${font}`, { cache: 'reload', signal: expect.any(AbortSignal) });
+  expect(minutes.size).toBe(0);
   expect(entries.get(key(font))?.redirected).toBe(false);
   expect(await entries.get(key(font))?.clone().text()).toBe('asset');
 
@@ -168,8 +177,32 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
   expect(fetch).toHaveBeenCalledOnce();
   deliver(new Response(null, { status: 503 }));
   await vi.waitFor(async () => expect(await ask()).toEqual({ ready: false, repairing: false }));
+  // A minute without a byte ends a download, before the answer and in the middle of it; each byte starts the minute again.
+  for (const started of [false, true]) {
+    clock += 5000;
+    let feed!: ReadableStreamDefaultController<Uint8Array>;
+    fetch.mockReset().mockImplementation((_request, init) => {
+      const lost = (fail: (reason: unknown) => void) => init!.signal!.addEventListener('abort', () => fail(init!.signal!.reason));
+      return started ? Promise.resolve(new Response(new ReadableStream<Uint8Array>({ start(controller) { feed = controller; lost(reason => controller.error(reason)); } })))
+        : new Promise((_resolve, reject) => { lost(reject); });
+    });
+    await ask('MMR_PRECACHE_REPAIR');
+    await vi.waitFor(() => expect(minutes.size).toBe(1));
+    if (started) {
+      await vi.waitFor(() => expect(feed).toBeDefined());
+      const [first] = minutes.keys();
+      feed.enqueue(new Uint8Array([1]));
+      await vi.waitFor(() => expect([...minutes.keys()]).not.toContain(first));
+      expect(minutes.size).toBe(1);
+    }
+    expect((await ask()).repairing).toBe(true);
+    [...minutes.values()][0]!();
+    await vi.waitFor(async () => expect(await ask()).toEqual({ ready: false, repairing: false }));
+    expect(minutes.size).toBe(0);
+    expect(entries.has(key(font))).toBe(false);
+  }
   // After a failure the next one waits five seconds.
-  fetch.mockImplementation(network);
+  fetch.mockReset().mockImplementation(network);
   clock += 4999;
   expect(await ask('MMR_PRECACHE_REPAIR')).toEqual({ ready: false, repairing: false });
   clock += 1;
