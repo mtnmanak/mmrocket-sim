@@ -100,7 +100,7 @@ it.each([false, true])('uses the flown layered atmosphere on standard, warm and 
   }
 });
 
-it('scales each firing mount independently, keeps the flown model, and skips a flight without apogee', async () => {
+it('Dec21:S7a-b1 scales each ignited mount, including after touchdown, and skips a flight without apogee', async () => {
   const { OrkRocket } = await import('@online-openrocket/engine');
   const design = tree(true);
   design.components[1]!.children!.push({ ...design.components[1]!.children![1]!, id: 'second' });
@@ -123,7 +123,10 @@ it('scales each firing mount independently, keeps the flown model, and skips a f
     expect(flyImpulseBand({ ...input, flight: { ...input.flight,
       result: { ...result, events: result.events.filter(event => event.type !== 'APOGEE') } } })).toBeNull();
     expect(simulate).not.toHaveBeenCalled();
-    const band = flyImpulseBand(input);
+    const ground = result.events.find(event => event.type === 'GROUND_HIT')!;
+    const events = result.events.map(event => event.type === 'IGNITION' && event.motorMountId === 'second'
+      ? { ...event, time: ground.time + 1 } : event);
+    const band = flyImpulseBand({ ...input, flight: { ...input.flight, result: { ...result, events } } });
     expect(band?.percentages).toEqual([3, 10]);
     expect(band?.lowerThrustApogeeM).toBeLessThan(band?.higherThrustApogeeM ?? 0);
     const installedThrusts = (id: string) => motors.mock.calls.filter(([mount]) => mount === id).map(([, spec]) => spec.thrusts[1]);

@@ -10,7 +10,7 @@ import type { RecordedFlightOverride } from './flightOverrideSummary.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { stageMotorInfo as motorInfoOf } from './flightPipeline.js';
 import { surfaceRoughnessOf } from '../tree/schema.js';
-import { flownInstanceCount, flownRecoveryDevices, hasIgnitionSourceStage, kernelStageIdByNode, motorMounts, mountMotorCount, stageRecoveryById, stages, type FlownRecoveryDevice } from '../tree/treeModel.js';
+import { flownInstanceCount, flownRecoveryDevices, hasIgnitionSourceStage, kernelStageIdByNode, motorMountPaths, motorMounts, mountMotorCount, stageRecoveryById, stages, type FlownRecoveryDevice } from '../tree/treeModel.js';
 import { lineInstanceCount } from '../tree/counts.js';
 import { numOrNull, num } from '../tree/nodeNum.js';
 // Reports and live alerts share the Mach policy (audit 2026-10-11, S7a-7).
@@ -49,7 +49,8 @@ import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/fligh
 import { cachedCurveFallbackNote } from './thrustcurve.js';
 import { BASE_DRAG_MARGIN_NOTE } from './baseDragImportNotes.js';
 import { barometricApogee } from './barometricAltitude.js';
-import type { FlownCurveReport } from './flownCurves.js';
+import { ignitionEvidence, type FlownCurveReport } from './flownCurves.js';
+import { ownEntry } from './ownEntry.js';
 
 /** The catalogue ID comes from loaded metadata, never a delay identity or an EX library ID. */
 function catalogueMotorId(id: string | undefined): string | undefined {
@@ -76,7 +77,7 @@ export interface BatchMountRecord {
   motor: string | null;
   /** Physical motors: cluster times enclosing pod multiplicity. */
   count: number;
-  ignition?: 'never';
+  ignition?: 'never' | 'after-landing';
 }
 
 /**
@@ -506,6 +507,11 @@ export function deploymentVerdict(run: Pick<SimRun, 'deployments' | 'branches' |
   return states.includes(null) ? null : true;
 }
 
+export function missedDeploymentWithUnavailableSpeed(run: Pick<SimRun, 'missedRecoveryDeployment' | 'safetyLimits' | 'importedSummary'>): string | undefined {
+  return !run.importedSummary && run.missedRecoveryDeployment === true && invalidRecordedSafetyLimits(run.safetyLimits).has('maxDeploymentVelocity')
+    ? 'Missed deployment (caution) · opening-speed checks unavailable' : undefined;
+}
+
 export const STORED_DEPLOYMENT_SPEED_LABEL = 'Stored deployment speed (basis and device unknown)';
 
 /**
@@ -686,6 +692,8 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
    * which of its motors did not fly (orkFlightData's describedMotors).
    */
   refusedMountIds?: string[];
+  /** Where those mounts sit in the design, in the same order: a reopened file has new ids. */
+  refusedMountPaths?: string[];
   id: string;
   /** epoch ms */
   when: number;
@@ -927,6 +935,8 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   motorDataKey?: string;
   /** Catalogue fingerprints per mount, for previous Auto-delay evidence. */
   motorDataKeys?: Record<string, string>;
+  /** Reopen-stable evidence. Earlier runs carry only session-based keys. */
+  positionKeys?: RunPositionKeys;
   /** The launch conditions in force, serialized. */
   conditionsKey?: string;
   /**
@@ -1047,13 +1057,15 @@ export type FreshSimRun = SimRun & {
  * default, and the caution scales from that.
  */
 export function storedSimCost(
-  runs: readonly SimRun[], design: Pick<DesignMatchKey, 'designKey' | 'motorSetKey' | 'motorDataKey'>, rocketName: string,
+  runs: readonly SimRun[], design: Pick<DesignMatchKey, 'designKey' | 'motorSetKey' | 'motorDataKey' | 'positionKeys'>, rocketName: string,
 ): { ms: number; timeStepS?: number } | null {
-  const r = runs.find((run) => (run.designKey !== undefined
-    ? run.designKey === design.designKey && run.motorSetKey === design.motorSetKey
-      && (run.motorDataKey === undefined || run.motorDataKey === design.motorDataKey)
-    : run.conditionsKey === undefined && run.rocket === rocketName)
-    && Number.isFinite(run.execMs) && run.execMs > 0);
+  const r = runs.find(run => {
+    if (!Number.isFinite(run.execMs) || run.execMs <= 0) return false;
+    const { saved, current } = runComparisonKeys(run, design);
+    if (saved.designKey === undefined) return run.conditionsKey === undefined && run.rocket === rocketName;
+    return saved.designKey === current.designKey && saved.motorSetKey === current.motorSetKey
+      && (saved.motorDataKey === undefined || saved.motorDataKey === current.motorDataKey);
+  });
   if (!r) return null;
   return { ms: r.execMs, ...(r.timeStepS != null ? { timeStepS: r.timeStepS } : {}) };
 }
@@ -1079,6 +1091,12 @@ export function storedSimCost(
  * `null` there means "this run predates the field" and must not be read as a
  * mismatch.
  */
+interface RunPositionKeys {
+  designKey: string;
+  motorSetKey: string;
+  motorDataKey: string;
+}
+
 export interface DesignMatchKey {
   /** The expected flight's mount policies; not a persisted key. */
   delayMounts: readonly DelayMount[];
@@ -1086,6 +1104,8 @@ export interface DesignMatchKey {
   motorSetKey: string;
   motorDataKey: string;
   motorDataKeys?: Record<string, string>;
+  positionKeys?: RunPositionKeys;
+  mountPaths?: ReadonlyMap<string, string>;
   conditionsKey: string;
   aeroMode: 'classic' | 'supersonic' | 'auto' | 'hybrid';
   effectiveKbf: boolean;
@@ -1187,6 +1207,7 @@ export interface DesignMatchInput {
   refusedMountIds?: readonly string[];
   /** App's `physicsKey`: the physics-relevant tree, names and colours stripped. */
   physicsKey: string;
+  positionPhysicsKey?: string;
   tree?: RocketTree;
   /** App's `assigned`: every in-tree mount with a motor. */
   assigned: readonly (readonly [string, MountMotor])[];
@@ -1222,12 +1243,20 @@ export function expectedDelayMountsOf(
  */
 export function designMatchKeyOf(input: DesignMatchInput): DesignMatchKey {
   const tree = input.tree;
+  const mountPaths = tree && input.positionPhysicsKey !== undefined ? motorMountPaths(tree) : undefined;
+  const positioned = mountPaths && input.assigned.every(([id]) => mountPaths.has(id))
+    ? input.assigned.map(([id, motor]) => [mountPaths.get(id)!, motor] as const) : undefined;
   return {
     delayMounts: expectedDelayMountsOf(input.assigned, input.refusedMountIds, input.tree),
     designKey: shortHash(input.physicsKey),
     motorSetKey: motorSetKeyOf(input.assigned, input.hardwareDeltaKg),
     motorDataKey: motorDataKeyOf(input.assigned),
     motorDataKeys: Object.fromEntries(input.assigned.map((mount) => [mount[0], motorDataKeyOf([mount])])),
+    ...(positioned ? { mountPaths, positionKeys: {
+      designKey: shortHash(input.positionPhysicsKey!),
+      motorSetKey: motorSetKeyOf(positioned, input.hardwareDeltaKg),
+      motorDataKey: motorDataKeyOf(positioned),
+    } } : {}),
     conditionsKey: conditionsKeyOf(input.launch),
     aeroMode: input.aeroMode,
     effectiveKbf: input.effectiveKbf,
@@ -1361,11 +1390,77 @@ export const AERO_MODEL_CHANGED = 'the aerodynamics model';
  * a single-mount scalar run cannot establish its policy from those numbers.
  */
 function runMatchesDelayPolicy(run: SimRun, cur: DesignMatchKey): boolean | null {
-  const r = run.delayResolution;
+  const r = delaysAtCurrentMounts(run, cur.mountPaths);
   if (!validDelayResolution(r) || !cur.delayMounts
     || r.mounts.length !== cur.delayMounts.length
     || !cur.delayMounts.every((m) => r.mounts.some((flown) => flown.mountId === m.mountId))) return null;
   return resolutionMatchesPolicy(r, cur.delayMounts);
+}
+
+/** Join saved delay evidence to a reopened tree only by its recorded mount paths. */
+export function delaysAtCurrentMounts(run: SimRun, currentPaths: DesignMatchKey['mountPaths']): DelayResolution | undefined {
+  const resolution = run.delayResolution;
+  if (!currentPaths || !run.positionKeys || !validDelayResolution(resolution)) return resolution;
+  const ids = new Map([...currentPaths].map(([id, path]) => [path, id]));
+  const mounts = resolution.mounts.map(mount => ({
+    ...mount, mountId: mount.mountPath === undefined ? '' : ids.get(mount.mountPath) ?? '',
+  }));
+  if (mounts.some(mount => !mount.mountId)) return resolution;
+  return { ...resolution, mounts };
+}
+
+export function replayMountsForRun(run: SimRun, tree: RocketTree, recordedPrimaryId: string) {
+  if (!validDelayResolution(run.delayResolution)) return { primaryMountId: recordedPrimaryId, delayResolution: undefined };
+  const delayResolution = delaysAtCurrentMounts(run, run.positionKeys ? motorMountPaths(tree) : undefined);
+  const index = run.delayResolution.mounts.findIndex(mount => mount.mountId === recordedPrimaryId);
+  return { delayResolution, primaryMountId: delayResolution?.mounts[index]?.mountId ?? recordedPrimaryId };
+}
+
+type ComparisonKeys = Pick<SimRun, 'designKey' | 'motorSetKey' | 'motorDataKey' | 'positionKeys'>;
+
+export function hasPositionKeys(keys: ComparisonKeys): keys is ComparisonKeys & { positionKeys: RunPositionKeys } {
+  return typeof keys.positionKeys?.designKey === 'string' && keys.positionKeys.designKey !== ''
+    && typeof keys.positionKeys.motorSetKey === 'string' && keys.positionKeys.motorSetKey !== ''
+    && typeof keys.positionKeys.motorDataKey === 'string' && keys.positionKeys.motorDataKey !== '';
+}
+
+/** Compare in the same key space, including when one record predates position keys. */
+export function runComparisonKeys<T extends ComparisonKeys>(run: ComparisonKeys, cur: T) {
+  if (hasPositionKeys(run) && hasPositionKeys(cur)) {
+    return { saved: run.positionKeys, current: cur.positionKeys, positioned: true };
+  }
+  return { saved: run, current: cur, positioned: false };
+}
+
+/** A previous Auto hint belongs to this design and this mount's motor. */
+export function previousAutoDelayRun(runs: readonly SimRun[], cur: DesignMatchKey, mountId: string,
+  motor: MountMotor | undefined, motorIdentity: string | undefined,
+): SimRun | undefined {
+  for (const run of runs) {
+    const { saved, current, positioned } = runComparisonKeys(run, cur);
+    if (saved.designKey !== current.designKey) continue;
+    const reopened = positioned && run.designKey !== cur.designKey;
+    const delayResolution = delaysAtCurrentMounts(run, positioned ? cur.mountPaths : undefined);
+    if (!validDelayResolution(delayResolution)) continue;
+    const mount = delayResolution.mounts.find(d => d.mountId === mountId && d.mode === 'auto');
+    if (!mount || (reopened && saved.motorSetKey !== current.motorSetKey && mount.motorIdentity !== motorIdentity)) continue;
+    const path = reopened ? cur.mountPaths?.get(mountId) : undefined;
+    const recordedId = reopened
+      ? (path && run.delayResolution?.mounts.find(d => d.mountPath === path)?.mountId)
+      : mountId;
+    if (!recordedId) continue;
+    if (run.motorDataKeys && typeof run.motorDataKeys === 'object' && !Array.isArray(run.motorDataKeys)) {
+      const key = ownEntry(run.motorDataKeys, recordedId);
+      // The fingerprint itself includes the mount ID. Use the recorded ID for
+      // the current curve at the same path so the hashes are comparable.
+      const currentKey = reopened && motor ? motorDataKeyOf([[recordedId, motor]]) : ownEntry(cur.motorDataKeys, mountId);
+      if (key === undefined || key !== currentKey) continue;
+    } else if (saved.motorDataKey !== undefined
+      ? saved.motorDataKey !== current.motorDataKey
+      : saved.motorSetKey !== current.motorSetKey && mount.motorIdentity !== motorIdentity) continue;
+    return { ...run, delayResolution };
+  }
+  return undefined;
 }
 
 /** Available per-mount fingerprints remain motor evidence, independent of delay policy. */
@@ -1376,14 +1471,16 @@ export function motorDataKeysMatch(saved: SimRun['motorDataKeys'], current: Desi
 
 /** Compare a recorded result without requiring the original time series to be reproducible. */
 export function changedSinceRun(run: SimRun, cur: DesignMatchKey | null): string[] | null {
+  if (!cur) return null;
   // The saved keys must identify the current design and loadout. Two physical
   // motors rule out order-dependent thrust sums even on clustered mounts.
   let orderOnly = false;
-  if (cur?.motorRecoveryOrderOnly === true && run.designKey === cur.designKey && run.motorSetKey === cur.motorSetKey) {
+  const { saved, current } = runComparisonKeys(run, cur);
+  if (cur.motorRecoveryOrderOnly === true && saved.designKey === current.designKey && saved.motorSetKey === current.motorSetKey) {
     if (!run.batch && !run.motorConfig && !run.importedSummary && validBatchMounts(run.batchMounts)) {
       // Older Launch totals counted installed motors, including Never mounts.
       const firingCount = run.batchMounts.reduce((sum, mount) =>
-        mount.role === 'empty' || mount.ignition === 'never' ? sum : sum + mount.count, 0);
+        mount.role === 'empty' || mount.ignition !== undefined ? sum : sum + mount.count, 0);
       orderOnly = firingCount === 2 && launchMountCountsMatch(run);
     } else {
       orderOnly = run.motorCount === 2 && (run.completeMotorCount === true || launchMountCountsMatch(run));
@@ -1398,11 +1495,12 @@ function compareRun(
   recordedDelaysMatch = false,
 ): string[] | null {
   if (!cur) return null;
+  const { saved, current, positioned } = runComparisonKeys(run, cur);
   const changed: string[] = [];
   // A key the run does not carry cannot be compared — but one that IS carried
   // and differs is a real mismatch worth naming, so a partial run still reports.
-  if (run.designKey && run.designKey !== cur.designKey) changed.push('the design');
-  if (run.motorSetKey && run.motorSetKey !== cur.motorSetKey) {
+  if (saved.designKey && saved.designKey !== current.designKey) changed.push('the design');
+  if (saved.motorSetKey && saved.motorSetKey !== current.motorSetKey) {
     // The motor-set key ends in a `|hw:<0.1 g>` term when a weighed pad mass
     // carries hardware (motorSetKeyOf, above). Split it off before comparing:
     // a run flown before the weighing differs ONLY in that term, and saying
@@ -1413,10 +1511,10 @@ function compareRun(
       const at = key.lastIndexOf(HW_TERM);
       return at === -1 ? key : key.slice(0, at);
     };
-    changed.push(motorsOf(run.motorSetKey) !== motorsOf(cur.motorSetKey) ? 'the motor' : 'the weighed pad mass');
+    changed.push(motorsOf(saved.motorSetKey) !== motorsOf(current.motorSetKey) ? 'the motor' : 'the weighed pad mass');
   }
-  if (((run.motorDataKey !== undefined && run.motorDataKey !== cur.motorDataKey)
-    || !motorDataKeysMatch(run.motorDataKeys, cur.motorDataKeys)) && !changed.includes('the motor')) {
+  if (((saved.motorDataKey !== undefined && saved.motorDataKey !== current.motorDataKey)
+    || (!positioned && !motorDataKeysMatch(run.motorDataKeys, cur.motorDataKeys))) && !changed.includes('the motor')) {
     changed.push('the motor');
   }
   const delayMatch = recordedDelaysMatch || runMatchesDelayPolicy(run, cur);
@@ -1468,8 +1566,9 @@ export function runMatchesDesign(run: SimRun, cur: DesignMatchKey, options?: Phy
 export function runMatchesReplayDesign(run: SimRun, cur: DesignMatchKey,
   assigned: readonly (readonly [string, MountMotor])[], primaryId: string, tree: RocketTree,
   delayMounts?: readonly DelayMount[]): boolean {
-  return validDelayResolution(run.delayResolution)
-    && canReplayDelays(run.delayResolution, assigned, primaryId, run.delayS, true, tree, delayMounts)
+  const replay = replayMountsForRun(run, tree, primaryId);
+  return validDelayResolution(replay.delayResolution)
+    && canReplayDelays(replay.delayResolution, assigned, replay.primaryMountId, run.delayS, true, tree, delayMounts)
     && compareRun(run, cur, undefined, true)?.length === 0;
 }
 
@@ -2638,6 +2737,7 @@ export function buildSimRun(input: {
   motorSetKey?: string;
   motorDataKey?: string;
   motorDataKeys?: Record<string, string>;
+  positionKeys?: RunPositionKeys;
   /** What the kernel was handed for each recovery device — see FlownRecoveryDevice. */
   flownRecovery?: readonly FlownRecoveryDevice[];
   /**
@@ -2830,15 +2930,18 @@ export function buildSimRun(input: {
   const landings = branchLandings([result, ...detachedCarriers]);
   const mountStages = input.advisoryTree ? kernelStageIdByNode(input.advisoryTree) : undefined;
   const missedRecovery: { device: FlownRecoveryDevice; branch?: string }[] = [];
-  const ignited = new Set([...result.events, ...detachedCarriers.flatMap(b => b.events)]
-    .filter(e => e.type === 'IGNITION' && e.motorMountId).map(e => e.motorMountId!));
+  const { ignited, inFlight, afterLanding } = ignitionEvidence(result);
   const noIgnition = ignited.size === 0 && hasNoMotorsFiredAbort(result.events);
   const didNotIgnite = (id: string, mm: MountMotor) => ignited.size > 0 ? !ignited.has(id) : noIgnition || knownUnlitIgnition(mm.ignition.event,
     input.advisoryTree ? !hasIgnitionSourceStage(input.advisoryTree, id) : false);
   const recoveryById = input.recoveryByStage ?? (input.advisoryTree ? stageRecoveryById(input.advisoryTree) : undefined);
-  const motorsByStageId = input.advisoryTree && input.advisoryMotors
-    ? motorInfoOf(input.advisoryTree, installedMounts(input.advisoryMotors, input.refusedMountIds)
-      .filter(([id, mm]) => !didNotIgnite(id, mm)), stages(input.advisoryTree), true) : undefined;
+  const branchMotors = input.advisoryMotors && installedMounts(input.advisoryMotors, input.refusedMountIds)
+    .filter(([id, mm]) => !didNotIgnite(id, mm));
+  const motorsByStageId = input.advisoryTree && branchMotors
+    ? motorInfoOf(input.advisoryTree, branchMotors, stages(input.advisoryTree), true) : undefined;
+  const inFlightMotorsByStageId = input.advisoryTree && branchMotors && afterLanding.size
+    ? motorInfoOf(input.advisoryTree, branchMotors.filter(([id]) => !afterLanding.has(id)), stages(input.advisoryTree), true)
+    : motorsByStageId;
   for (const b of detachedCarriers) {
     const split = b.events.find(e => e.type === 'STAGE_SEPARATION');
     const stageId = split?.sourceId;
@@ -2871,7 +2974,7 @@ export function buildSimRun(input: {
       name: b.name,
       ...(stageId ? { stageId } : {}),
       ...(facts?.highPower !== undefined ? { highPower: facts.highPower } : {}),
-      motorLabel: facts?.label,
+      motorLabel: stageId && inFlightMotorsByStageId ? inFlightMotorsByStageId[stageId]?.label : facts?.label,
       apogee,
       ...(highest !== null && highest !== apogee ? { highestAltitude: highest } : {}),
       ...(!touchdown ? { flightEnd: 'airborne' as const }
@@ -2981,7 +3084,7 @@ export function buildSimRun(input: {
       const mounts = ids.flatMap(id => {
         const record = byId.get(id);
         if (!record?.mountPath) return [];
-        const fired = ignited.has(id);
+        const fired = inFlight.has(id);
         return [{ mountPath: record.mountPath, delayS: fired ? record.flownDelay : null,
           ...(fired ? {} : { ignited: false }) }];
       });
@@ -3475,7 +3578,9 @@ export function buildSimRun(input: {
     ...(input.completeMotorCount ? { completeMotorCount: true as const } : {}),
     delayS: motor.ejectionDelay,
     ...(delayResolution ? { delayResolution } : {}),
-    ...(input.refusedMountIds?.length ? { refusedMountIds: [...input.refusedMountIds] } : {}),
+    ...(input.refusedMountIds?.length ? { refusedMountIds: [...input.refusedMountIds],
+      ...(input.refusedMountIds.every(id => input.mountPaths?.has(id))
+        ? { refusedMountPaths: input.refusedMountIds.map(id => input.mountPaths!.get(id)!.mountPath) } : {}) } : {}),
     maxAltitude: summary.maxAltitude,
     ...(barometricApogeeM === null ? {} : { barometricApogeeM }),
     ...(input.flownCurves === undefined ? {} : { flownCurves: input.flownCurves }),
@@ -3518,7 +3623,7 @@ export function buildSimRun(input: {
     landingRate,
     safeLandingRate,
     groundHitVelocity: summary.groundHitVelocity,
-    totalFlightTime: summary.flightTime,
+    totalFlightTime: tGround !== null && Number.isFinite(tGround) ? tGround : summary.flightTime,
     optimumDelayS,
     lastBurnoutOptimalDelayS: Number.isFinite(summary.optimumDelay) ? summary.optimumDelay : null,
     recommendedDelayS,
@@ -3571,6 +3676,7 @@ export function buildSimRun(input: {
     ...(motorSetKey !== undefined ? { motorSetKey } : {}),
     ...(input.motorDataKey !== undefined ? { motorDataKey: input.motorDataKey } : {}),
     ...(input.motorDataKeys !== undefined ? { motorDataKeys: input.motorDataKeys } : {}),
+    ...(input.positionKeys !== undefined ? { positionKeys: input.positionKeys } : {}),
     // The pressure-thrust stamp — see SimRun.nozzleStages. Written only when
     // there is one, because ABSENT has to keep meaning "flown before v0.119",
     // and a design carrying a nozzle has a different `designKey` from one that

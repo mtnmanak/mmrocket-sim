@@ -2169,13 +2169,18 @@ describe('describeFile: the motor-independent fragment', () => {
     ['Show-off.CDX1', '82744079e952547ce3592003e6304e0995ba0499f995acf0ec3498354e0f28ee'],
     ['lemiv-motors.ork', 'edfe8b44864ff3393ed329e288c6327b0826c0755d9a3a86ff575d5be9c7eabb'],
   ])(
-    '%s ordinary .ork bytes match base 186df605 outside intentional angle precision', async (file, expected) => {
+    '%s ordinary .ork bytes match base 186df605 outside intentional angle and stage settings', async (file, expected) => {
       let xml = strFromU8(unzipSync(savedOrk(await opened(bytes(file), file)))['rocket.ork']!);
       if (file === 'Show-off.CDX1') {
         for (const tag of ['<angleoffset method="relative">', '<radialdirection>']) {
           expect(xml).toContain(tag + '-62.21742174552633');
           xml = xml.replace(tag + '-62.21742174552633', tag + '-62.2174');
         }
+        // Dec21:S7c-1: verify the sole stage flag change before comparing all other bytes.
+        expect(xml.match(/active="false"/g)).toHaveLength(1);
+        const excludedBooster = /(<motorconfiguration configid="rasaero-sim-2"[^>]*>\s*<stage number="0" active="true"\/>\s*<stage number="1" active=")false/;
+        expect(xml).toMatch(excludedBooster);
+        xml = xml.replace(excludedBooster, '$1true');
       }
       let id = 0;
       const normalized = xml.replace(/<id>[^<]+<\/id>/g, () => `<id>${++id}</id>`);

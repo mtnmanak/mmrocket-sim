@@ -4,7 +4,7 @@ import { lookupTable } from './xmlUtil.js';
 import { captureStageMass, completeStageMass } from './stageMassOverrides.js';
 import { configUuid, MAX_CONFIG_NAME_LENGTH, MAX_ORK_CONFIGURATIONS, snapshotConfigFamilies, snapshotLoadedConfig } from './configSnapshot.js';
 import { savedConfigLabel } from '../model/design.js';
-import { activeFlightOverrides, overrideFor, snapshotFlightOverrides } from './flightState.js';
+import { activeFlightOverrides, overrideFor, snapshotFlightOverrides, stageActivenessWith } from './flightState.js';
 import { motorDimensionText, previewMounts, scaleRocket } from '../tree/scaleRocket.js';
 import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import type { RocketTree } from '@online-openrocket/engine';
@@ -29,7 +29,8 @@ export function createLoadedConfig(state: {
   const existing = completeStageMass(state.savedConfigs, state.tree);
   const active = state.savedConfigs.find(c => c.id === state.activeConfigId);
   const config = snapshotLoadedConfig(state.tree, state.mountMotors,
-    { ...snapshotConfigFamilies(state.savedConfigs), deployments: false, separations: false, stageActiveness: active?.stageActiveness });
+    { ...snapshotConfigFamilies(state.savedConfigs), deployments: false, separations: false,
+      stageActiveness: active && stageActivenessWith(state.tree, active, state.mountMotors) });
   Object.assign(config, snapshotFlightOverrides(state.tree, state.savedConfigs, state.activeConfigId, state.detachedOverrides ?? {}, state.mountMotors));
   if (Object.keys(state.unmatchedRefs).length) {
     config.unmatchedRefs = state.unmatchedRefs;
@@ -124,11 +125,12 @@ export function padMassSetKey(
  * REPLACED: both keys deleted when `unmatchedRefs` is empty, else
  * `unmatchedRefs` set and `unmatched` derived from the refs' designations in
  * insertion order (the order applyImported wrote them). A `...c` spread alone
- * would leave a stale `unmatched` beside an empty set.
+ * would leave a stale `unmatched` beside an empty set. With `tree`, a motor
+ * loaded into a switched-off stage that held none switches that stage on.
  */
 export function withActiveConfigSynced(
   configs: SavedConfig[], activeId: string | null,
-  motors: Record<string, MountMotor>, unmatchedRefs: Record<string, OrkMotorRef>,
+  motors: Record<string, MountMotor>, unmatchedRefs: Record<string, OrkMotorRef>, tree?: RocketTree,
 ): SavedConfig[] {
   if (activeId === null) return configs;
   const at = configs.findIndex((c) => c.id === activeId);
@@ -143,7 +145,9 @@ export function withActiveConfigSynced(
       && stableJson(c.unmatched ?? []) === stableJson(unmatched)) {
     return configs;
   }
-  const { unmatched: _u, unmatchedRefs: _r, ...rest } = c;
+  const { unmatched: _u, unmatchedRefs: _r, ...stored } = c;
+  const stageActiveness = tree ? stageActivenessWith(tree, c, motors) : c.stageActiveness;
+  const rest = stageActiveness ? { ...stored, stageActiveness } : stored;
   const next: SavedConfig = unmatched.length === 0
     ? { ...rest, motors }
     : { ...rest, motors, unmatched, unmatchedRefs };
@@ -204,7 +208,7 @@ export function syncActiveConfig(
   live: { motors: Record<string, MountMotor>; unmatchedRefs: Record<string, OrkMotorRef>; tree: RocketTree },
 ): SavedConfig[] {
   return withActiveConfigTreeSynced(
-    withActiveConfigSynced(configs, activeId, live.motors, live.unmatchedRefs), activeId, live.tree);
+    withActiveConfigSynced(configs, activeId, live.motors, live.unmatchedRefs, live.tree), activeId, live.tree);
 }
 
 /** Apply the tree scaler's exact mass/CG and unresolved-motor policy to every snapshot. */

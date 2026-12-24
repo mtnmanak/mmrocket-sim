@@ -521,6 +521,20 @@ describe('design-specific format losses', () => {
     d.configs[0]!.stageActiveness = { s: false };
     expect(line(format, d, 'Which stages each flight configuration switches off')).toBe(true);
   });
+  it('Dec21:S7c-1 a .CDX1 keeps a booster without a motor out of its simulation, so that mark is not lost', () => {
+    const d = input();
+    const top = d.tree.components[0]!;
+    const booster = { ...structuredClone(top), id: 'low', name: 'Booster' };
+    const relabel = (nodes: ComponentNode[]): ComponentNode[] => nodes.map(n => ({ ...n, id: `low-${n.id}`, ...(n.children ? { children: relabel(n.children) } : {}) }));
+    booster.children = relabel(booster.children!);
+    d.tree = { ...d.tree, components: [top, booster] };
+    d.configs = [{ id: 'a', name: 'Sustainer only', motors: {}, isDefault: true, stageActiveness: { [top.id!]: true, low: false } }];
+    d.activeConfigId = 'a';
+    const lost = 'Which stages each flight configuration switches off';
+    expect([line('cdx1', d, lost), line('rkt', d, lost)]).toEqual([false, true]);
+    d.configs[0]!.stageActiveness = { [top.id!]: false, low: true };
+    expect([line('cdx1', d, lost), line('rkt', d, lost)]).toEqual([true, true]);
+  });
   it('reports stage names and ineffective overrides only when stored', () => {
     const d = input(); const stage = d.tree.components[0]!;
     for (const text of ['Axial stage names', 'Stage mass/CG']) expect(line('rkt', d, text)).toBe(false);

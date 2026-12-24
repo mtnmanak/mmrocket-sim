@@ -9,7 +9,8 @@ export function matchingRecoveryEvents(
 ): readonly RecoveryEvent[] | undefined {
   // Keep recorded separations/burnouts across atmosphere-only and series-only revisions;
   // all design, model, motor, delay, nozzle and tree-revision checks still apply.
-  const matching = runs.filter((r) => !r.importedSummary
+  // Recovery events address session mount and stage IDs.
+  const matching = runs.filter((r) => !r.importedSummary && r.designKey === key.designKey
     && runMatchesDesign(r, key, { includeModelRevisions: false, includeSeriesRevisions: false }));
   const run = matching.filter((r) => Number.isFinite(r.when))
     .reduce<SimRun | undefined>((latest, r) => !latest || r.when > latest.when ? r : latest, undefined) ?? matching[0];

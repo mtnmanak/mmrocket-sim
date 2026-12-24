@@ -1003,7 +1003,8 @@ export function planConfigSwitch(
   // The reconcile's own sentences ride whichever note is written, rather than
   // a second note that would overwrite the first: the mass that just
   // changed by tens of pounds belongs in the box the switch already writes.
-  const stageDisclosure = inactiveStagesDisclosure(inactiveStageNames(next, cfg));
+  const stageDisclosure = cfg.stageMassNoteKinds?.includes('I12.booster-excluded')
+    ? '' : inactiveStagesDisclosure(inactiveStageNames(next, cfg));
   const withSpent = (lines: ImportNote[], sev: NoticeSeverity): ConfigSwitchPlan['note'] => {
     // These are the import's decisions, even if the user has since edited a
     // snapshot or resolved its motor (audit 2026-10-11, S1c-3). Preserve the

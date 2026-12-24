@@ -176,7 +176,10 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
   const otherConfigs = input.configs.filter(c => c.id !== input.activeConfigId);
   add(otherConfigs.length > 0, `Flight configurations: only ${active ? `“${noteField(savedConfigLabel(active, input.tree))}”` : 'the current working setup'} is written. Other configurations' motors, deployment, ignition, separation, stage on/off and stage mass settings are not kept.`);
   // audit 2026-10-11, S1d-1: all-true desktop OR maps lose no disabled stages.
-  add(input.configs.some(c => c.motorLoadoutRefusal || Object.values(c.stageActiveness ?? {}).includes(false)),
+  // A .CDX1 writes one simulation, and leaves a booster without an engine out of it: that is the mark, kept.
+  const lostMark = (c: SavedConfig) => Object.entries(c.stageActiveness ?? {}).some(([id, on]) => !on && (format !== 'cdx1'
+    || (c === active && (stages[0]?.id === id || engineSlots[stages.findIndex(s => s.id === id)]?.engine !== null))));
+  add(input.configs.some(c => c.motorLoadoutRefusal || lostMark(c)),
     'Which stages each flight configuration switches off, and the record of configuration motors that could not be loaded, are not kept.');
   add(Object.keys(input.flightData).length > 0, 'Flight summaries, their warnings and simulation provenance are not kept.');
   const motors = Object.values(input.motors);

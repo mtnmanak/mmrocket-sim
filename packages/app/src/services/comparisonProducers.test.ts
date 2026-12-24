@@ -1191,7 +1191,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // N077 r2h: a measurement shown as <0.001 is never printed as above or below a bound (one guard, two comparisons);
     // the opening note's ground speed takes the airspeed's precision beside a personal bound. No threshold moved;
     // simReport.test covers both, and both fail with the change reverted.
-    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13 + 4 + 1 + 3 + 2 + 20 + 4 + 9 + 2 + 6 + 2 + 8, // simReport.test covers active bounds, legacy wording, mixed bands and tiny margins.
+    // Dec21:M2E: report-only use of recorded touchdown and missed deployment.
+    // simReport and SimResults exercise the evidence present and unavailable.
+    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13 + 4 + 1 + 3 + 2 + 20 + 4 + 9 + 2 + 6 + 2 + 8 + 1,
     // W2E S7c-3: remove the receipt-only approximate-equality check. The floor
     // now uses the same strict comparison as the kernel path. laneJ5 verifies
     // the selected site's snapshot, kernel settings and both host receipts.

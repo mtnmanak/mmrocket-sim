@@ -16,7 +16,7 @@ import { finishComparisonText, type FinishComparison } from './finishComparison.
 import { formatWarning } from './simWarnings.js';
 import { loadoutBatch, recordedConfiguration, runConfigurationHeading } from './runConfiguration.js';
 import { dataHeader, EXPORT_VARS } from './schematicExport.js';
-import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, describeRunChanges, isStabilityCaution, runSafetyLimitsDisclosure, withoutUnavailableSafetyComments,
+import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, describeRunChanges, isStabilityCaution, missedDeploymentWithUnavailableSpeed, runSafetyLimitsDisclosure, withoutUnavailableSafetyComments,
   reconcileRunStability, runLabelText, runStabilityState,
   SHARED_RECOVERY_NAME, STORED_DEPLOYMENT_SPEED_LABEL, branchEndingText,
   type DesignStaticInfo, type DeploymentReport, type SimRun, type StabilityUnit } from './simReport.js';
@@ -25,7 +25,7 @@ import { escapeXml } from './xmlUtil.js';
 import { printDocument } from './printDocument.js';
 import { couplerRingFitNote } from '../components/ringFit.js';
 import { noteText } from './noteField.js';
-import { runMotorName, completeFlightMotorCount, delayReportMotorNames, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, SAME_MOTOR_CONFIG_LABEL, unavailableBatchDelayText, unlitMountIds, validBatchMounts } from './batchLoadout.js';
+import { runMotorName, completeFlightMotorCount, delayReportMotorNames, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, SAME_MOTOR_CONFIG_LABEL, storedIgnitionDisclosures, unavailableBatchDelayText, validBatchMounts } from './batchLoadout.js';
 import { formatDelayAverage, formatDelayBand, publishedDelayAverage, publishedDelayBand, PRINTED_AVERAGE_NOTE, PUBLISHED_DELAYS_URL } from './publishedDelays.js';
 
 export interface DesignPrintInput {
@@ -147,6 +147,8 @@ export function designPrintHtml(input: DesignPrintInput): string {
   else {
     const safetyDisclosure = runSafetyLimitsDisclosure(run, u);
     if (safetyDisclosure) body.push(p(safetyDisclosure));
+    const missedDeployment = missedDeploymentWithUnavailableSpeed(run);
+    if (missedDeployment) body.push(p(missedDeployment));
     const stabilityVerdict = runStabilityState(run);
     const stability = formatRunStability(run, input.stabilityUnit, stabilityVerdict);
     const stabilityText = stability.unit ? `${stability.value} ${stability.unit}` : stability.value;
@@ -180,7 +182,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
     if (unavailableDelay) body.push(note(unavailableDelay, 'caution'));
     else if (validDelayResolution(run.delayResolution)) {
       const motorNames = delayReportMotorNames(run.delayResolution.mounts, run, motorMounts(tree).map(m => m.id!));
-      const unlitMounts = unlitMountIds(run);
+      const unlitMounts = storedIgnitionDisclosures(run);
       const bands = run.delayResolution.mounts.map(m => unlitMounts.has(m.mountId) ? null : publishedDelayBand(m.motorIdentity, m.flownDelay));
       const averages = run.delayResolution.mounts.map((m, i) => unlitMounts.has(m.mountId) || bands[i] ? null : publishedDelayAverage(m.motorIdentity, m.flownDelay));
       const anyBand = bands.some(b => b !== null);
@@ -188,7 +190,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
       const anyPublished = anyBand || anyAverage;
       const rows = run.delayResolution.mounts.map((m, i) => {
         const mount = `<tr><th scope="row">${e(`${m.mountName} (${m.mountId})`)}</th><td>${e(noteText(motorNames?.get(m.mountId) ?? '—'))}</td>`;
-        if (unlitMounts.has(m.mountId)) return `${mount}<td>${e(m.motorIdentity)}</td><td>—</td><td>${e(m.mode)}</td><td>Unavailable</td><td>Unavailable</td><td>Did not ignite</td>${anyPublished ? '<td>—</td>' : ''}</tr>`;
+        if (unlitMounts.has(m.mountId)) return `${mount}<td>${e(m.motorIdentity)}</td><td>—</td><td>${e(m.mode)}</td><td>Unavailable</td><td>Unavailable</td><td>${e(unlitMounts.get(m.mountId)!)}</td>${anyPublished ? '<td>—</td>' : ''}</tr>`;
         const flown = m.flownDelay === 'plugged' ? 'plugged — no ejection charge' : sec(m.flownDelay);
         const marks = (m.exception === 'plugged-on-charge' ? ' · hypothetical charge (motor sold plugged)' : '')
           + (m.mode === 'auto' && m.rawOptimum !== null && m.rawOptimum < 0 ? ' · limited by burnout' : '')

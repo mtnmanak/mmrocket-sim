@@ -1,6 +1,6 @@
 import { OrkRocket, type RocketTree } from '@online-openrocket/engine';
 import { engineTree } from '../tree/treeModel.js';
-import { firingMotors } from './flownCurves.js';
+import { firingMotors, ignitionEvidence } from './flownCurves.js';
 import { installedMounts, reflyRun, type LaunchFlight, type ReflyInput } from './flightRunner.js';
 import { kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { isBlackPowder } from './motorDb.js';
@@ -29,7 +29,9 @@ export function flyImpulseBand(input: {
 }): ImpulseBand | null {
   const { tree, hardware, launch, primaryMountId, flight, run } = input;
   const installed = installedMounts(input.assigned, input.refusedMountIds);
-  const firing = firingMotors(flight.result, tree, installed);
+  // Keep the old perturbation set: a probe can touch down later than the original flight.
+  const evidence = ignitionEvidence(flight.result);
+  const firing = firingMotors(flight.result, tree, installed, { ...evidence, inFlight: evidence.ignited });
   if (!firing.length || !reachedApogee(flight.result)) return null;
   const bands = new Map(firing.map(([id, motor]) => {
     return [id, isBlackPowder({ propInfo: motor.meta.propellant }) ? 10 : 3];

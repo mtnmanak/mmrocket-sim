@@ -1,7 +1,7 @@
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
-import type { MountMotor } from '../model/design.js';
+import { installedMotorLabel, type MountMotor } from '../model/design.js';
 import type { SimRun } from './simReport.js';
-import { findParent, stageIndexOf } from '../tree/treeModel.js';
+import { findParent, mountMotorCount, stageIndexOf } from '../tree/treeModel.js';
 import { lookupTable } from './xmlUtil.js';
 
 /**
@@ -80,8 +80,9 @@ export function stageMotorInfo(
       // a second, smaller motor cannot un-certify the first — and the label
       // names every motor rather than an arbitrary one of them.
       const prev = byStage.get(branchStage);
+      const label = installedMotorLabel(mm.label, mountMotorCount(tree, id));
       byStage.set(branchStage, {
-        label: prev ? `${prev.label} + ${mm.label}` : mm.label,
+        label: prev ? `${prev.label} + ${label}` : label,
         highPower: prev?.highPower === true || mm.meta.highPower === true,
       });
     }

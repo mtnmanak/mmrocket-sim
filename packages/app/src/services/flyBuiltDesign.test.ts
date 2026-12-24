@@ -14,10 +14,11 @@ import { validDelayResolution } from './autoDelaySolver.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { knownUnlitIgnition } from './ignitionEvent.js';
 import { hasIgnitionSourceStage,
-  addChild, addStage, defaultTree, isOnLaunchStage, launchMountOf, motorMountPaths, motorisedStagesWithNozzle, stagesWithRecoveryDevice, stageRecoveryById, motorMounts, mountMotorCount,
+  addChild, addStage, defaultTree, findNode, isOnLaunchStage, launchMountOf, motorMountPaths, motorisedStagesWithNozzle, stagesWithRecoveryDevice, stageRecoveryById, motorMounts, mountMotorCount,
  } from '../tree/treeModel.js';
 import { buildDesign, KERNEL_HANDLES, type BuiltDesign } from './buildDesign.js';
-import { padMassSetKey } from './configSync.js';
+import { createLoadedConfig, padMassSetKey, syncActiveConfig } from './configSync.js';
+import { exportConfigs } from './exportAssembly.js';
 import {
   deriveLaunchInputs, designBuildInputOf, hardwareDeltaKgOf, mountNamesOf, provenanceKeyOf, refusedMountIdsOf, type AeroState, type DesignState,
 } from './designDerivation.js';
@@ -27,11 +28,14 @@ import { catalogueMotorMass, type HardwareMassResult } from './hardwareMass.js';
 import { planConfigSwitch, planImport, resolveImportMotors } from './importApply.js';
 import { DEFAULT_CONDITIONS, flownMaxFlightTimeS, kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { loadCatalogueMotor } from './motorMatch.js';
-import { importOrk } from './orkFile.js';
+import { exportOrk, importOrk } from './orkFile.js';
+import { designPrintHtml } from './designPrintReport.js';
 import { buildSimRun, commentAcksAlign, commentsOf, formatFlightChartLabel, formatRunLabel, runStabilityState, type DesignMatchKey, type FreshSimRun } from './simReport.js';
 import { flownCurveReports } from './flownCurves.js';
 import { comparable } from './simulate.testSupport.js';
-import { flyBuiltDesign, type BuiltLaunchInput } from './simulateDesign.js';
+import { flyBuiltDesign, simulateDesign, type BuiltLaunchInput } from './simulateDesign.js';
+import { planHeadlessImport } from './simulateFile.js';
+import { importCdx1 } from './rasaeroFile.js';
 import { statedWeightTextFor } from './unitText.js';
 import { testResolution } from './autoDelay.testSupport.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
@@ -272,13 +276,19 @@ describe('flyBuiltDesign hands flyLaunch what onLaunch handed it', () => {
   });
 
   it.each([
-    ['AeroTech', 'F25W', 7, 'F25W (Custom simulation, 7 s)', false],
-    ['Apogee', '1/2A2', 4, '1/2A2-4', true],
+    ['AeroTech', 'F25W', 7, 'F25W (Custom simulation, 7 s)', false, false],
+    ['Apogee', '1/2A2', 4, '1/2A2-4', true, false],
+    ['Fixture', 'E20', 4, '4× E20-4', true, true],
   ] as const)('uses the flown %s %s setting for the other Launch motor and its branch',
-    async (maker, designation, delay, label, autoDelay) => {
+    async (maker, designation, delay, label, autoDelay, clustered) => {
       const input = recorded();
+      if (clustered) {
+        input.tree = structuredClone(input.tree);
+        findNode(input.tree, 'm-boo')!['cluster'] = '4-ring';
+      }
       input.built.info.warningTexts = [];
-      const row = labelCatalogue().find(m => m.manufacturerAbbrev === maker && m.designation === designation)!;
+      const row = clustered ? { ...labelMotor(designation, maker), delays: String(delay) }
+        : labelCatalogue().find(m => m.manufacturerAbbrev === maker && m.designation === designation)!;
       const savedLabel = autoDelay ? `${designation} (auto delay)` : designation;
       const booster = mm(savedLabel, { spec: { ...SPEC, designation, ejectionDelay: delay },
         meta: { label: savedLabel, manufacturer: maker, motorId: row.motorId, autoDelay } });
@@ -305,6 +315,12 @@ describe('flyBuiltDesign hands flyLaunch what onLaunch handed it', () => {
       expect(run.boosterMotors).toEqual([label]);
       expect(runArg().stageMotorInfo?.Booster?.label).toBe(label);
       expect(run.branches?.[0]).toMatchObject({ stageId: 'boo', motorLabel: label, flightEnd: 'airborne' }); // Dec21:S7a-2
+      // Dec21:S7a-1 covers the label carried all the way into the separate-flight print line.
+      if (clustered) {
+        const print = designPrintHtml({ tree: input.tree, info: null, units: INITIAL_UNITS,
+          radiusMode: 'diameter', withMotors: true, appVersion: 'test', changedSince: [], run });
+        expect(print).toContain('Booster: 4× E20-4; apogee');
+      }
       const table = runsToTable([run]);
       expect(table.rows[0]![table.headers.indexOf('Other motors')]).toBe(label);
       const [headers, values] = runsToCsv([run]).split(/\r?\n/).map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
@@ -479,6 +495,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       motorSetKey: input.provenance.motorSetKey,
       motorDataKey: input.provenance.motorDataKey,
       motorDataKeys: input.provenance.motorDataKeys,
+      positionKeys: input.provenance.positionKeys,
       flownRecovery: built.flownRecovery,
       nozzleStages: motorisedStagesWithNozzle(tree, assigned).map((s) => s.name),
       ...(input.nozzleTerms ? { nozzleTerms: input.nozzleTerms } : {}),
@@ -547,12 +564,12 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
     expect(runArg()).toHaveProperty('unresolvedMotors', ['Unresolved Z999']);
   });
 
-  it('r2 leaves a delayed launch motor out of the flown label when no motor ignited', async () => {
+  it('Dec21:BX-9 names the installed motor when no motor ignited', async () => {
     const input = recorded();
     input.derived.assigned[0]![1].ignition = { event: 'launch', delay: 5 };
     Object.assign(input.built.rocket, recordingHandle(0, [{ type: 'SIM_ABORT', time: 0, cause: 'NO_MOTORS_FIRED' }]));
     await flyBuiltDesign(input);
-    expect(runArg().flightConfig).toBe('No motors');
+    expect(runArg().flightConfig).toBe('[2× H128-10, J350-14] · did not ignite');
     expect(runArg().batchMounts?.map(m => m.ignition)).toEqual(['never', 'never']);
   });
 
@@ -724,6 +741,7 @@ async function referenceLaunch(x: {
     motorDataKey: provenanceKey.motorDataKey,
     // ROUND-F adds per-mount evidence to Launch; the flight-number oracle is unchanged.
     motorDataKeys: provenanceKey.motorDataKeys,
+    positionKeys: provenanceKey.positionKeys,
     flownRecovery: built.flownRecovery,
     nozzleStages: motorisedStagesWithNozzle(tree, firing).map((s) => s.name),
     ...(x.nozzleTerms ? { nozzleTerms: x.nozzleTerms } : {}),
@@ -952,6 +970,9 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     const { built, out } = await bothWays(blank(tree, { [core]: c6, 'pod-mmt': refused }), CLASSIC);
     expect(built.motorFailures.map((f) => f.mountId)).toEqual(['pod-mmt']);
     expect(out.run.delayResolution?.mounts.map((m) => m.mountId)).toEqual([core]);
+    // Dec21:BX-1: neither record above names the refused mount, so the run keeps its place as well as its id.
+    expect(out.run.refusedMountIds).toEqual(['pod-mmt']);
+    expect(out.run.refusedMountPaths).toEqual([motorMountPaths(tree).get('pod-mmt')]);
   }, 30000);
 
   it('matches the reference report with recorded personal landing limits', async () => {
@@ -1068,6 +1089,76 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     const table = runsToTable([saved]);
     expect(table.rows[0]![table.headers.indexOf('Flight config')]).toContain(disclosure);
   }, 30000);
+
+  it('Dec21:S7c-1 records the RASAero booster exclusion on the saved Launch flight', async () => {
+    const name = '38-54 2-stage.CDX1';
+    const imported = importCdx1(new TextDecoder().decode(fixture(name)));
+    const plan = await planHeadlessImport(imported);
+    const state = { ...plan.snapshot, unmatchedRefs: plan.unmatchedRefs };
+    const excluded = state.savedConfigs[0]!;
+    const switched = planConfigSwitch(state, excluded, statedWeightTextFor(INITIAL_UNITS));
+    const { run } = await simulateDesign({ ...state, ...switched });
+    expect(run.inactiveStagesFlown).toEqual(['Booster']);
+    addRuns([run]);
+    const saved = loadRuns()[0]!;
+    expect(runConfigurationHeading(saved, 'm')).toContain('including “Booster”, which this configuration marks inactive');
+    expect(runsToCsv([saved])).toContain('which this configuration marks inactive');
+    const print = designPrintHtml({ tree: switched.tree, info: null, units: INITIAL_UNITS, radiusMode: 'diameter',
+      withMotors: true, appVersion: 'test', changedSince: [], run: saved });
+    expect(print).toContain('including “Booster”, which this configuration marks inactive');
+    expect(switched.note.group!.lines.filter(line => /I12.booster-excluded|I06.stage-activeness/.test(line.kind))
+      .map(line => line.kind)).toEqual(['I12.booster-excluded']);
+  }, 30_000);
+
+  it('Dec21:S7c-1 carries the booster exclusion into New configuration', async () => {
+    const name = '38-54 2-stage.CDX1';
+    const plan = await planHeadlessImport(importCdx1(new TextDecoder().decode(fixture(name))));
+    const state = { ...plan.snapshot, unmatchedRefs: plan.unmatchedRefs };
+    const switched = { ...state, ...planConfigSwitch(state, state.savedConfigs[0]!, statedWeightTextFor(INITIAL_UNITS)) };
+    const created = createLoadedConfig(switched)!;
+    const booster = switched.tree.components[1]!.id!;
+    expect(created.savedConfigs.at(-1)?.stageActiveness?.[booster]).toBe(false);
+    expect((await simulateDesign({ ...switched, ...created })).run.inactiveStagesFlown).toEqual(['Booster']);
+  }, 30_000);
+
+  it('Dec21:S7c-1 switches the left-out booster on when a motor is loaded into it', async () => {
+    const plan = await planHeadlessImport(importCdx1(new TextDecoder().decode(fixture('38-54 2-stage.CDX1'))));
+    const state = { ...plan.snapshot, unmatchedRefs: plan.unmatchedRefs };
+    const switched = { ...state, ...planConfigSwitch(state, state.savedConfigs[0]!, statedWeightTextFor(INITIAL_UNITS)) };
+    const booster = switched.tree.components[1]!;
+    const mount = motorMounts({ components: [booster] })[0]!.id!;
+    const motor = state.savedConfigs.map(c => c.motors[mount]).find(Boolean)!;
+    expect(switched.mountMotors[mount]).toBeUndefined();
+    const loaded = { ...switched, mountMotors: { ...switched.mountMotors, [mount]: motor } };
+    expect((await simulateDesign(loaded)).run.inactiveStagesFlown).toBeUndefined();
+    // Saved, and in a new configuration, the booster that flew is on. The untouched one stays off.
+    const saved = syncActiveConfig(loaded.savedConfigs, loaded.activeConfigId, { tree: loaded.tree, motors: loaded.mountMotors, unmatchedRefs: {} });
+    const xml = exportOrk({ name: 'Loaded', tree: loaded.tree, configs: exportConfigs(saved, loaded.tree, () => []), activeConfigId: loaded.activeConfigId });
+    expect(xml).not.toContain('active="false"');
+    expect(createLoadedConfig(loaded)!.savedConfigs.at(-1)!.stageActiveness?.[booster.id!]).toBe(true);
+    expect(exportOrk({ name: 'Untouched', tree: switched.tree, configs: exportConfigs(syncActiveConfig(switched.savedConfigs, switched.activeConfigId,
+      { tree: switched.tree, motors: switched.mountMotors, unmatchedRefs: {} }), switched.tree, () => []), activeConfigId: switched.activeConfigId }))
+      .toContain('<stage number="1" active="false"/>');
+  }, 30_000);
+
+  it('Dec21:S7c-1 writes only the excluded booster inactive and discloses it after reopening the ORK', async () => {
+    const name = '38-54 2-stage.CDX1';
+    const plan = await planHeadlessImport(importCdx1(new TextDecoder().decode(fixture(name))));
+    const state = { ...plan.snapshot, unmatchedRefs: plan.unmatchedRefs };
+    const configs = exportConfigs(state.savedConfigs, state.tree, () => []);
+    const xml = exportOrk({ name, tree: state.tree, configs, activeConfigId: state.activeConfigId });
+    const inactiveConfigs = [...xml.matchAll(/<motorconfiguration configid="([^"]+)"[^>]*>([\s\S]*?)<\/motorconfiguration>/g)]
+      .filter(([, , stages]) => stages?.includes('<stage number="1" active="false"/>')).map(([, id]) => id);
+    expect(inactiveConfigs).toEqual([state.savedConfigs[0]!.id]);
+    expect(xml.match(/active="false"/g)).toHaveLength(1);
+    const included = configs.find(c => c.id === state.activeConfigId)!;
+    expect(exportOrk({ name, tree: state.tree, configs: [included], activeConfigId: included.id })).not.toContain('active="false"');
+    const reopened = await planHeadlessImport(importOrk(xml));
+    const loaded = { ...reopened.snapshot, unmatchedRefs: reopened.unmatchedRefs };
+    const switched = planConfigSwitch(loaded, loaded.savedConfigs.find(c => c.id === inactiveConfigs[0])!, statedWeightTextFor(INITIAL_UNITS));
+    expect(switched.note.group!.lines.map(line => line.kind)).toContain('I06.stage-activeness');
+    expect((await simulateDesign({ ...loaded, ...switched })).run.inactiveStagesFlown).toEqual(['Booster']);
+  }, 30_000);
 
   it('a two-configuration .ork: the active configuration is named on the run', async () => {
     const imported = importOrk(fixture('lemiv-motors.ork'));

@@ -1,7 +1,7 @@
 import { Note } from './Note.js';
 import { catalogueDelayAdvice, validDelayResolution, type MountDelayRecord } from '../services/autoDelaySolver.js';
 import { formatDelayAverage, formatDelayBand, publishedDelayAverage, publishedDelayBand, PRINTED_AVERAGE_NOTE, PUBLISHED_DELAYS_URL } from '../services/publishedDelays.js';
-import { delayReportMotorNames, unlitMountIds } from '../services/batchLoadout.js';
+import { delayReportMotorNames, storedIgnitionDisclosures } from '../services/batchLoadout.js';
 import type { SimRun } from '../services/simReport.js';
 import { noteText } from '../services/noteField.js';
 
@@ -25,7 +25,7 @@ export function MountDelayReport({ resolution, run, mountOrder }: {
   resolution: unknown; run?: Pick<SimRun, 'batch' | 'batchMounts'>; mountOrder?: readonly string[];
 }) {
   if (!validDelayResolution(resolution)) return null;
-  const unlit = unlitMountIds(run);
+  const unlit = storedIgnitionDisclosures(run);
   // Published measurements (2026-09-08) and separately labelled printed
   // averages (2026-11-15), only at the exact catalogue motor and flown setting.
   const bands = resolution.mounts.map((m) => unlit.has(m.mountId) ? null : publishedDelayBand(m.motorIdentity, m.flownDelay));
@@ -49,7 +49,7 @@ export function MountDelayReport({ resolution, run, mountOrder }: {
           {anyPublished && <th scope="col">Published test delays</th>}</tr></thead>
         <tbody>{resolution.mounts.map((m, i) => unlit.has(m.mountId) ? <tr key={m.mountId}>
           <th scope="row">{m.mountName}</th><td>{noteText(motorNames?.get(m.mountId) ?? '—')}</td>
-          <td>—</td><td>{m.mode}</td><td>Unavailable</td><td>Unavailable</td><td>Did not ignite</td>
+          <td>—</td><td>{m.mode}</td><td>Unavailable</td><td>Unavailable</td><td>{unlit.get(m.mountId)}</td>
           {anyPublished && <td>—</td>}
         </tr> : <tr key={m.mountId}>
           <th scope="row">{m.mountName}</th><td>{noteText(motorNames?.get(m.mountId) ?? '—')}</td><td>{m.branchName ?? '—'}</td><td>{m.exception ? 'Auto (hypothetical charge)' : m.mode}</td>

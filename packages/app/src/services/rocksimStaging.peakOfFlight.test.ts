@@ -96,13 +96,16 @@ describe('Peak of Flight RockSim separation timers (121)', () => {
       (cfg.ignitions ??= {})[id] = { event: 'burnout', delay: stated };
     }
     const old = await simulateImported(imported, { presets: [] });
-    const { designFingerprint: historicalFingerprint, ...oldReport } = idFree(old.run);
-    const { designFingerprint, ...report } = idFree(out.run);
+    const { designFingerprint: historicalFingerprint, positionKeys: historicalPositions, ...oldReport } = idFree(old.run);
+    const { designFingerprint, positionKeys, ...report } = idFree(out.run);
     // Ignition settings are part of the design even when the two triggers
     // occur at the same instant for this motor and delay.
     expect(historicalFingerprint).toMatch(/^fp1:[0-9a-f]{64}$/);
     expect(designFingerprint).toMatch(/^fp1:[0-9a-f]{64}$/);
     expect(designFingerprint).not.toBe(historicalFingerprint);
+    expect(historicalPositions?.motorSetKey).toContain(':burnout:');
+    expect(positionKeys).toEqual({ ...historicalPositions,
+      motorSetKey: historicalPositions?.motorSetKey.replace(':burnout:', ':ejectioncharge:') });
     const translated = oldReport.flightOverrides?.filter(o => o.family === 'ignition' && o.flies.event === 'burnout' && o.flies.delay === stated);
     expect(translated).toHaveLength(1);
     const expectedOverrides = oldReport.flightOverrides?.map(o => o.family === 'ignition' && o.flies.event === 'burnout' && o.flies.delay === stated

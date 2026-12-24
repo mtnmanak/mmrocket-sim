@@ -1,6 +1,7 @@
+// @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OrkRocket, resetEngine } from '@online-openrocket/engine';
-import { engineTree } from '../tree/treeModel.js';
+import { engineTree, motorMounts } from '../tree/treeModel.js';
 import type { FlightTree, SavedConfig } from '../model/design.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import { prepareOrkExport, exportConfigs, exportMotorsMap, flightExportInput, type ExportHardwareCache } from './exportAssembly.js';
@@ -14,6 +15,7 @@ import { stageMotors } from './nozzleFollow.js';
 import { PHYSICS_REVISION, motorDataKeyOf, type SimRun } from './simReport.js';
 import { addExMotors, deleteExMotor, exToMotorSpec, parseEng } from './exMotors.js';
 import { acknowledge } from './warningAck.js';
+import { exportOrk, importOrk } from './orkFile.js';
 
 const motor = testMotor(true, 4);
 const tree: FlightTree = { name: 'Layers', ignitionDefaults: { a: { event: 'launch', delay: 2 } }, components: [
@@ -29,6 +31,116 @@ const treeWithBody: FlightTree = { ...tree, components: [{ ...tree.components[0]
 const config = (over: Partial<SavedConfig> = {}): SavedConfig => ({ id: 'A', name: 'A', isDefault: true, motors: { a: motor }, ...over });
 const exLibrary = () => [];
 afterEach(() => resetEngine());
+
+describe('Dec21:BX-1 ORK export after reopening', () => {
+  const file = exportOrk({ name: 'Layers', tree: {
+    ...treeWithBody, components: [{ ...treeWithBody.components[0]!, children: [
+      { ...treeWithBody.components[0]!.children![0]!, children: [
+        ...treeWithBody.components[0]!.children![0]!.children!, { type: 'launchlug', length: 0.03 },
+      ] },
+    ] }],
+  } });
+  const classic = { aeroMode: 'classic' as const, effectiveKbf: false, autoSupersonic: false };
+  const assemble = (opened = importOrk(file).tree, loaded = testMotor(true, 9), active = 'A',
+    slot = 0, launch = DEFAULT_CONDITIONS, aero: { aeroMode: 'classic'; effectiveKbf: boolean; autoSupersonic: boolean } = classic,
+    refusedMotor?: ReturnType<typeof testMotor>) => {
+    const mounts = motorMounts(opened);
+    const id = mounts[slot]!.id!;
+    const owner = config({ motors: { [id]: loaded, ...(refusedMotor ? { [mounts[1]!.id!]: refusedMotor } : {}) } });
+    const other = config({ id: 'B', motors: { [id]: testMotor(false, 3) } });
+    const mountMotors = active === 'A' ? owner.motors : other.motors;
+    const assigned = Object.entries(mountMotors);
+    const refusedMountIds = active === 'A' && refusedMotor ? [mounts[1]!.id!] : undefined;
+    const input = flightExportInput({ tree: opened, runs: [], savedConfigs: [owner, other], activeConfigId: active,
+      assigned, mountMotors, mounts, refusedMountIds, detachedOverrides: {}, hardwareDeltaKg: 0, launch, ...aero,
+      provenanceKey: provenanceKeyOf({ tree: opened, physicsKey: physicsKeyOf(opened.components), assigned,
+        refusedMountIds, hardwareDeltaKg: 0, launch, aero }) });
+    return { input, id };
+  };
+  const record = (original: ReturnType<typeof assemble>, loaded: ReturnType<typeof testMotor>, delay: number, refused?: string) => {
+    const { input, id } = original;
+    const owner = input.configurationState!('A', refused ? [refused] : undefined);
+    const resolution = testResolution([[id, loaded]], [delay]);
+    resolution.mounts[0]!.mountPath = owner.mountPaths?.get(id);
+    return { ...owner, id: 'flight', flightConfigId: 'A', conditionsKey: input.conditionsKey, aeroModel: 'classic',
+      rogersKbf: false, physicsRevision: PHYSICS_REVISION, maxAltitude: 123, delayResolution: resolution } as unknown as SimRun;
+  };
+  const write = ({ input, id }: ReturnType<typeof assemble>, run: SimRun) => {
+    const state = { ...input, runs: [run] };
+    const flown = flownAutoDelays(state);
+    const configs = exportConfigs(state.savedConfigs, input.tree as FlightTree, exLibrary, flown);
+    const xml = exportOrk({ name: 'Layers', tree: input.tree!, configs, launch: DEFAULT_CONDITIONS,
+      motors: configs.find(c => c.id === input.activeConfigId)!.motors,
+      activeConfigId: input.activeConfigId, flightData: flightDataForExport(state, flown) });
+    return { flown, motor: configs[0]!.motors[id], reopened: importOrk(xml) };
+  };
+
+  it.each([
+    { description: 'fixed', auto: false, active: 'A' },
+    { description: 'Auto', auto: true, active: 'A' },
+    { description: 'inactive Auto', auto: true, active: 'B' },
+  ])('writes a matching $description result at the current mount', ({ auto, active }) => {
+    const loaded = testMotor(auto, 9);
+    const original = assemble(undefined, loaded);
+    const current = assemble(undefined, loaded, active);
+    expect(current.id).not.toBe(original.id);
+    const delay = auto ? 6 : 9;
+    const { flown, motor, reopened } = write(current, record(original, loaded, delay));
+    expect(flown).toEqual(auto ? { A: { [current.id]: 6 } } : {});
+    expect(motor?.delay).toBe(delay);
+    expect(Object.values(reopened.configs.find(cfg => cfg.id === 'A')!.motors).map(ref => ref.statedDelay)).toEqual([delay]);
+    expect(reopened.storedSimulations?.find(sim => sim.configId === 'A')?.data.maxAltitude).toBe(123);
+  });
+
+  it('keeps refusing changed inputs and uses session keys for v0.255 runs', () => {
+    const loaded = testMotor(true, 9);
+    const original = assemble(undefined, loaded);
+    const run = record(original, loaded, 6);
+    const reopened = importOrk(file).tree;
+    const longer = structuredClone(reopened);
+    longer.components[0]!.children![0]!.length = 0.8;
+    const anotherMotor = { ...loaded, spec: { ...loaded.spec, designation: 'Another motor' } };
+    const changedCurve = { ...loaded, spec: { ...loaded.spec, thrusts: [0, 90, 0] } };
+    const changed = [
+      assemble(longer, loaded),
+      assemble(reopened, anotherMotor),
+      assemble(reopened, changedCurve),
+      assemble(reopened, testMotor(false, 9)),
+      assemble(reopened, loaded, 'A', 1),
+      assemble(reopened, loaded, 'A', 0, { ...DEFAULT_CONDITIONS, launchRodLengthM: 2 }),
+      assemble(reopened, loaded, 'A', 0, DEFAULT_CONDITIONS, { ...classic, effectiveKbf: true }),
+    ];
+    const legacy = { ...run, positionKeys: undefined };
+    for (const [current, saved] of [
+      ...changed.map(current => [current, run] as const),
+      [assemble(reopened, loaded), { ...run, physicsRevision: undefined }],
+      [assemble(reopened, loaded), legacy],
+    ] as const) {
+      expect(current.id).not.toBe(original.id);
+      const output = write(current, saved);
+      expect(output.flown).toEqual({});
+      expect(output.motor?.delay).toBe(9);
+      expect(output.reopened.storedSimulations ?? []).toEqual([]);
+    }
+    expect(write(original, legacy).reopened.storedSimulations?.[0]?.data.maxAltitude).toBe(123);
+  });
+
+  it('uses recorded paths for inactive refusals and excludes a run with an unmapped refusal', () => {
+    const loaded = testMotor(true, 9);
+    const refusedMotor = testMotor(false, 4);
+    const original = assemble(undefined, loaded, 'A', 0, undefined, classic, refusedMotor);
+    const current = assemble(undefined, loaded, 'B', 0, undefined, classic, refusedMotor);
+    const refused = motorMounts(original.input.tree!)[1]!.id!;
+    const run = { ...record(original, loaded, 6, refused), refusedMountIds: [refused] };
+    expect(write(current, run).flown).toEqual({});
+    const mountPath = original.input.configurationState!('A').mountPaths?.get(refused);
+    // What Launch records: the loadout and the delay vector leave a refused mount out (flyBuiltDesign.test).
+    const withPath: SimRun = { ...run, refusedMountPaths: [mountPath!] };
+    const output = write(current, withPath);
+    expect(output.flown).toEqual({ A: { [current.id]: 6 } });
+    expect(output.reopened.storedSimulations ?? []).toEqual([]);
+  });
+});
 
 describe('export assembly (S2-8)', () => {
   it('prepares matching fields and delay notes for Save, share and bundle from one design', () => {

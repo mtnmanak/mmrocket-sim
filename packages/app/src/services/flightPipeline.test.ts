@@ -23,6 +23,14 @@ const stage = (id: string, name: string, children: ComponentNode[]): ComponentNo
   ({ id, type: 'stage', name, children } as unknown as ComponentNode);
 
 describe('stageMotorInfo', () => {
+  it('Dec21:S7a-1 includes the physical copy count in both branch indexes', () => {
+    const tree = { components: [stage('b', 'Booster', [
+      { ...mount('m'), motorMount: true, cluster: '4-ring' },
+    ])] };
+    const assigned = [['m', motor('H128-0', true)]] as const;
+    expect(stageMotorInfo(tree, assigned, stages(tree)).Booster?.label).toBe('4× H128-0');
+    expect(stageMotorInfo(tree, assigned, stages(tree), true).b?.label).toBe('4× H128-0');
+  });
   it('retains serial-stage motor facts when the flight tree clones the listed stages', () => {
     const tree: RocketTree = { components: [
       stage('s0', 'Sustainer', [mount('m0')]),
@@ -39,7 +47,7 @@ describe('stageMotorInfo', () => {
   });
 
   it.each([
-    ['H128-0', { label: 'H128-0', highPower: true }],
+    ['H128-0', { label: '2× H128-0', highPower: true }],
     ['I600-0', { highPower: true }],
   ])('keeps agreed facts on same-name high-power strap-ons with %s', (secondLabel, expected) => {
     const tree: RocketTree = { components: [stage('s', 'Sustainer', [
@@ -124,7 +132,7 @@ describe('stageMotorInfo', () => {
     ];
     expect(stageMotorInfo(tree, assigned, stages(tree))).toEqual({
       Sustainer: { label: 'J350-P', highPower: true },
-      'Strap-on booster': { label: 'H128-0', highPower: true },
+      'Strap-on booster': { label: '2× H128-0', highPower: true },
     });
   });
 

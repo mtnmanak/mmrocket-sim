@@ -11,6 +11,7 @@ import { MOTOR_DB } from '../../app/src/services/motorDb.js';
 import { loadoutMotorNames, mountedDelayEntry } from '../../app/src/services/motorLabels.js';
 import { displayEcho, filenameEcho } from './filenameEcho.js';
 import { hasNoMotorsFiredAbort, knownUnlitIgnition } from '../../app/src/services/ignitionEvent.js';
+import { ignitionEvidence } from '../../app/src/services/flownCurves.js';
 import { AutoDelayCarrierIncompleteError } from '../../app/src/services/autoDelaySolver.js';
 import { groupText, type NoteGroup } from '../../app/src/services/importNotes.js';
 import { hasIgnitionSourceStage } from '../../app/src/tree/treeModel.js';
@@ -90,10 +91,9 @@ function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
     out.state.detachedOverrides ?? {}, out.state.mountMotors);
   const mountNames = mountNamesOf(motorMounts(state.tree), warningName, boundWarningName);
   const floor = out.timeStepFloor;
-  const ignited = new Set([...out.result.events, ...boosterBranches(out.result).flatMap(b => b.events)]
-    .filter(e => e.type === 'IGNITION' && e.motorMountId).map(e => e.motorMountId!));
+  const { ignited, inFlight } = ignitionEvidence(out.result);
   const noIgnition = ignited.size === 0 && hasNoMotorsFiredAbort(out.result.events);
-  const { maxAltitude, maxVelocity, maxMachNumber, flightTime } = out.result.summary;
+  const { maxAltitude, maxVelocity, maxMachNumber } = out.result.summary;
   const analysis = aeroAnalysis(requested, out.run.aeroModel!, out.run.rogersKbf!);
   const aborts = [
     { name: out.state.tree.name ?? 'Rocket', events: out.result.events },
@@ -128,11 +128,11 @@ function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
     apogeeM: maxAltitude,
     maxVelocityMs: maxVelocity,
     maxMach: maxMachNumber,
-    flightTimeS: flightTime,
+    flightTimeS: out.run.totalFlightTime,
     motors: noIgnition ? [] : out.flight.delayResolution.mounts.flatMap((mount) => {
       const motor = state.mountMotors[mount.mountId];
       // A flown mount with no motor entry (no known input) is left out, not a 500 after the flight.
-      if (!motor || (ignited.size > 0 ? !ignited.has(mount.mountId) : knownUnlitIgnition(motor.ignition?.event, !hasIgnitionSourceStage(state.tree, mount.mountId)))) return [];
+      if (!motor || (ignited.size > 0 ? !inFlight.has(mount.mountId) : knownUnlitIgnition(motor.ignition?.event, !hasIgnitionSourceStage(state.tree, mount.mountId)))) return [];
       const flownDelay = mount.flownDelay === 'plugged' ? Infinity : mount.flownDelay;
       const [displayName] = loadoutMotorNames([{ ...mountedDelayEntry(motor, MOTOR_DB), flownDelay }], MOTOR_DB);
       return [{

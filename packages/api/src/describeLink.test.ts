@@ -31,3 +31,16 @@ it('points an oversized-link refusal to the same app root path', async () => {
   expect(out.error.code).toBe('LINK_TOO_LARGE');
   expect(out.error.message).toContain('Use ' + appUrl + ' with the file itself.');
 });
+
+it('Dec21:S7c-1 preserves the excluded booster in the CDX1 share link', async () => {
+  const filename = '38-54 2-stage.CDX1';
+  const response = await worker.fetch(new Request(`http://local/describe?filename=${encodeURIComponent(filename)}`,
+    { method: 'POST', body: bytesOf(filename) }), {}, { waitUntil() {} });
+  expect(response.status).toBe(200);
+  const out = await response.json() as { fragment: string; notes: { export: string[] } };
+  expect(out.notes.export).toContainEqual(expect.stringContaining('Results for configurations with inactive stages are written as outdated'));
+  const xml = await decodeShareFragment(out.fragment);
+  const inactiveConfigs = [...xml.matchAll(/<motorconfiguration configid="([^"]+)"[^>]*>([\s\S]*?)<\/motorconfiguration>/g)]
+    .filter(([, , stages]) => stages?.includes('<stage number="1" active="false"/>')).map(([, id]) => id);
+  expect(inactiveConfigs).toEqual(['rasaero-sim-1']);
+});

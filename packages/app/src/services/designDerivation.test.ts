@@ -14,10 +14,11 @@ import {
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { reconcileLegacyPadMass, type PadMassText } from './padMassReconcile.js';
-import { changedSinceRun, designMatchKeyOf, physicsRevisionsFor, requiresPhysicsRevision, runMatchesDesign, shortHash, PHYSICS_REVISION, type SimRun } from './simReport.js';
+import { changedSinceRun, designMatchKeyOf, physicsRevisionsFor, previousAutoDelayRun, replayMountsForRun, requiresPhysicsRevision, runMatchesDesign, runMatchesReplayDesign, shortHash, storedSimCost, PHYSICS_REVISION, type SimRun } from './simReport.js';
 import type { HardwareMassResult } from './hardwareMass.js';
 import { withFlownNozzles } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
+import { matchingRecoveryEvents } from './recoveryFlight.js';
 
 /**
  * WHAT A LAUNCH DERIVES BEFORE IT BUILDS (2026-10-01). Each function is the
@@ -50,6 +51,73 @@ const TWO_STAGE: RocketTree = {
     ] },
   ] as ComponentNode[],
 };
+
+it('Dec21:BX-1 keeps new flights current after a reopen with fresh part IDs', () => {
+  const motor = testMotor(false, 5);
+  const key = (tree: RocketTree, id: string, loaded = motor) => provenanceKeyOf({
+    tree, physicsKey: physicsKeyOf(tree.components), assigned: [[id, loaded]],
+    hardwareDeltaKg: 0, launch: DEFAULT_CONDITIONS,
+    aero: { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false },
+  });
+  const original = key(TWO_STAGE, 'm-sus');
+  const delayResolution = testResolution([['m-sus', motor]], [5]);
+  delayResolution.mounts[0]!.mountPath = 'mp1:stage[0]/bodytube[0]/innertube[0]';
+  const run = { ...original, delayResolution, delayS: 5, physicsRevision: PHYSICS_REVISION,
+    aeroModel: 'classic', rogersKbf: false } as unknown as SimRun;
+  const reopened = structuredClone(TWO_STAGE);
+  reopened.components[0]!.id = 'fresh-stage';
+  reopened.components[0]!.children![0]!.id = 'fresh-body';
+  reopened.components[0]!.children![0]!.children![0]!.id = 'fresh-mount';
+  expect(runMatchesDesign(run, key(reopened, 'fresh-mount'))).toBe(true);
+  expect(runMatchesDesign({ ...run, positionKeys: undefined }, key(reopened, 'fresh-mount'))).toBe(false);
+  expect(runMatchesDesign({ ...run, positionKeys: undefined }, original)).toBe(true);
+  expect(runMatchesReplayDesign(run, key(reopened, 'fresh-mount'), [['fresh-mount', motor]], 'm-sus', reopened)).toBe(true);
+  expect(replayMountsForRun(run, reopened, 'm-sus').primaryMountId).toBe('fresh-mount');
+  const recovery = { ...run, recoveryEvents: [{ type: 'BURNOUT' as const, time: 1, motorMountId: 'm-sus' }] };
+  expect(matchingRecoveryEvents([recovery], original, () => undefined)).toEqual(recovery.recoveryEvents);
+  expect(matchingRecoveryEvents([recovery], key(reopened, 'fresh-mount'), () => undefined)).toBeUndefined();
+  expect(changedSinceRun(run, key(reopened, 'fresh-mount', testMotor(false, 7)))).toContain('the motor');
+  reopened.components[0]!.children![0]!.length = 0.4;
+  expect(changedSinceRun(run, key(reopened, 'fresh-mount'))).toContain('the design');
+});
+
+it('Dec21:BX-1 finds stored cost and the previous Auto delay across fresh mount IDs', () => {
+  const motor = testMotor();
+  const key = (tree: RocketTree, id: string, loaded = motor) => provenanceKeyOf({
+    tree, physicsKey: physicsKeyOf(tree.components), assigned: [[id, loaded]], hardwareDeltaKg: 0,
+    launch: DEFAULT_CONDITIONS, aero: { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false },
+  });
+  const original = key(TWO_STAGE, 'm-sus');
+  const delayResolution = testResolution([['m-sus', motor]], [5]);
+  delayResolution.mounts[0]!.mountPath = original.mountPaths!.get('m-sus');
+  const run = { ...original, delayResolution, execMs: 1300 } as unknown as SimRun;
+  const reopened = structuredClone(TWO_STAGE);
+  const stage = reopened.components[0]!;
+  stage.id = 'fresh-stage';
+  const tube = stage.children![0]!;
+  tube.id = 'fresh-body';
+  tube.children![0]!.id = 'fresh-mount';
+  const current = key(reopened, 'fresh-mount');
+  const identity = current.delayMounts[0]!.motorIdentity;
+  expect(storedSimCost([run], current, 'Two stage')).toEqual({ ms: 1300 });
+  expect(previousAutoDelayRun([run], current, 'fresh-mount', motor, identity)?.delayResolution?.mounts)
+    .toMatchObject([{ mountId: 'fresh-mount', recommendedDelay: 5 }]);
+  const editedMotor = { ...motor, spec: { ...motor.spec, length: 0.11 } };
+  const editedMotorKey = key(reopened, 'fresh-mount', editedMotor);
+  expect(storedSimCost([run], editedMotorKey, 'Two stage')).toBeNull();
+  expect(previousAutoDelayRun([run], editedMotorKey, 'fresh-mount', editedMotor, identity)).toBeUndefined();
+  const differentMotor = { ...motor, spec: { ...motor.spec, designation: 'another motor' } };
+  const differentMotorKey = key(reopened, 'fresh-mount', differentMotor);
+  expect(previousAutoDelayRun([run], differentMotorKey, 'fresh-mount', differentMotor,
+    differentMotorKey.delayMounts[0]!.motorIdentity)).toBeUndefined();
+  tube.length = 0.4;
+  const editedDesign = key(reopened, 'fresh-mount');
+  expect(storedSimCost([run], editedDesign, 'Two stage')).toBeNull();
+  expect(previousAutoDelayRun([run], editedDesign, 'fresh-mount', motor, identity)).toBeUndefined();
+  const legacy = { ...run, positionKeys: undefined };
+  expect(previousAutoDelayRun([legacy], original, 'm-sus', motor, identity)?.delayResolution).toBe(delayResolution);
+  expect(previousAutoDelayRun([legacy], current, 'fresh-mount', motor, identity)).toBeUndefined();
+});
 
 /** One stage with a core mount and a three-pod set, each pod with a mount. */
 const PODS: RocketTree = {
@@ -235,7 +303,7 @@ describe('provenanceKeyOf', () => {
     const run = { ...key(flown), aeroModel: 'classic', rogersKbf: true, physicsRevision: PHYSICS_REVISION,
       nozzleStages: ['stage'], delayResolution: testResolution(assigned, [5, 5]),
     } as unknown as SimRun;
-    const oldRun = JSON.parse(JSON.stringify({ ...run, designKey: oldDesignKey })) as SimRun;
+    const oldRun = JSON.parse(JSON.stringify({ ...run, designKey: oldDesignKey, positionKeys: undefined })) as SimRun;
     expect(changedSinceRun(run, key(flown))).toEqual([]);
     expect(changedSinceRun(oldRun, key(changed))).toEqual(['the design']);
     expect(runMatchesDesign(oldRun, key(changed))).toBe(false);
@@ -266,6 +334,7 @@ describe('provenanceKeyOf', () => {
   });
   const handMade = (tree: RocketTree, assigned: [string, MountMotor][]) => designMatchKeyOf({
     physicsKey: physicsKeyOf(tree.components), assigned, hardwareDeltaKg: 0.02, launch: DEFAULT_CONDITIONS,
+    tree, positionPhysicsKey: physicsKeyOf(tree.components, false),
     aeroMode: 'auto', effectiveKbf: false, autoSupersonic: true,
     hasNozzle: motorisedStagesWithNozzle(tree, assigned).length > 0,
     requiresPhysicsRevision: requiresPhysicsRevision(tree),

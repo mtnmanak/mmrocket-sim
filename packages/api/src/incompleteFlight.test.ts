@@ -4,9 +4,9 @@ import { referenceFile } from '../../../scripts/reference-docs.mjs';
 import { bytesOf } from './fixtures.testSupport.js';
 import { authenticatedWorker as worker } from './auth.testSupport.js';
 
-const injection = vi.hoisted(() => ({ enabled: true, boosterOnly: false, mainLanded: false,
+const injection = vi.hoisted(() => ({ enabled: true, boosterOnly: false, mainLanded: false, lateEvent: false, reportedTime: 0,
   summary: { maxAltitude: 0, maxVelocity: 0, maxMachNumber: 0, flightTime: 0 } }));
-afterEach(() => { injection.enabled = true; injection.boosterOnly = false; });
+afterEach(() => { injection.enabled = true; injection.boosterOnly = false; injection.lateEvent = false; });
 const INCOMPLETE_FILE = referenceFile('User files', 'TRF RASAero Files/SS Wild Bash 20260623v0.rkt');
 
 // Keep the real import/build/flight response shape; isolate the summary's
@@ -17,6 +17,12 @@ vi.mock('../../app/src/headless/index.js', async importOriginal => {
     const out = await real.simulateFile(...args);
     injection.mainLanded = out.result.events.some(e => e.type === 'GROUND_HIT');
     injection.summary = out.result.summary;
+    injection.reportedTime = out.run.totalFlightTime;
+    if (injection.lateEvent) {
+      const time = injection.reportedTime + 7;
+      out.result = { ...out.result, summary: { ...out.result.summary, flightTime: time },
+        events: out.result.events.map(event => event.type === 'IGNITION' ? { ...event, time } : event) };
+    }
     if (injection.enabled) out.run = { ...out.run, simWarnings: [{ key: 'INCOMPLETE_FLIGHT', priority: 'HIGH',
       message: injection.boosterOnly ? 'The booster stage\'s flight is incomplete; its landing rate is unavailable.'
         : 'The flight is incomplete; landing rate and landing drift are unavailable.' }] };
@@ -33,8 +39,17 @@ it('preserves the completed main flight numbers when only a booster warning make
   expect(injection.mainLanded).toBe(true);
   expect(result).toMatchObject({ outcome: 'incomplete', partial: true, aborts: [],
     apogeeM: injection.summary.maxAltitude, maxVelocityMs: injection.summary.maxVelocity,
-    maxMach: injection.summary.maxMachNumber, flightTimeS: injection.summary.flightTime });
+    maxMach: injection.summary.maxMachNumber, flightTimeS: injection.reportedTime });
   expect(result.warnings[0].message).toContain('booster');
+});
+
+it('Dec21:BX-8 and Dec21:S7a-b1 report the recorded duration and in-flight motors', async () => {
+  injection.enabled = false;
+  injection.lateEvent = true;
+  const response = await worker.fetch(new Request('http://local/experimental/fly?filename=late-event.ork',
+    { method: 'POST', body: bytesOf('reference.ork') }), {}, { waitUntil() {} });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ flightTimeS: injection.reportedTime, motors: [] });
 });
 
 it.each([

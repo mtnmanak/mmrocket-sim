@@ -3,9 +3,9 @@ import { noteField, noteText } from './noteField.js';
 import { configurationMotorLabel, flownMotorLabel, type MotorDbEntry } from './motorDb.js';
 import { labelCatalogue, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
 import { installedMounts } from './flightRunner.js';
-import { firingMotors, flownCurveReports } from './flownCurves.js';
+import { firingMotors, flownCurveReports, ignitionEvidence } from './flownCurves.js';
 import { recordFlightOverrides, type RecordedFlightOverride } from './flightOverrideSummary.js';
-import { activeFlightOverrides, inactiveStageNames, resolveFlightState } from './flightState.js';
+import { activeFlightOverrides, inactiveStageNames, resolveFlightState, stageActivenessWith } from './flightState.js';
 import type { FlightResult, NozzleTermOptions, OrkRocket, RocketTree } from '@online-openrocket/engine';
 import { installedMotorLabel, savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import { effectiveAero } from '../prefs/aeroChoice.js';
@@ -119,7 +119,7 @@ export interface BuiltLaunchInput<R extends BuildHandle = OrkRocket> {
   /** Captured against the own-settings tree before resolving the flight. */
   flightOverrides?: RecordedFlightOverride[];
   /** App passes its `provenanceKey` memo, the key every comparison uses; never recomputed here. */
-  provenance: Pick<DesignMatchKey, 'designKey' | 'motorSetKey' | 'motorDataKey' | 'motorDataKeys'>;
+  provenance: Pick<DesignMatchKey, 'designKey' | 'motorSetKey' | 'motorDataKey' | 'motorDataKeys' | 'positionKeys'>;
   /** App: `() => { if (stillFlown()) setAutoSupersonic(true); }`. Called after the last await. */
   onSupersonicUpgrade: () => void;
   /** App passes none, and that must not change: a Launch has no Stop. */
@@ -164,7 +164,8 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const { aeroMode, effectiveKbf } = aero;
   const flightOverrides = input.flightOverrides === undefined ? undefined : structuredClone(input.flightOverrides);
   const activeConfig = activeConfigId === null ? undefined : savedConfigs.find(c => c.id === activeConfigId);
-  const inactiveStagesFlown = inactiveStageNames(tree, activeConfig);
+  const inactiveStagesFlown = inactiveStageNames(tree, activeConfig
+    && { stageActiveness: stageActivenessWith(tree, activeConfig, Object.fromEntries(assigned)) });
   const configName = activeConfig?.name ? noteText(activeConfig.name) : activeConfig ? '' : undefined;
   const refs = input.working?.unmatchedRefs ?? activeConfig?.unmatchedRefs;
   const unresolvedMotors = (refs && Object.keys(refs).length ? Object.entries(refs)
@@ -209,9 +210,12 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   // ONE source for the motor the report names and the motor that flew. Read
   // after the flight, which has already refused a design with no motor there.
   const installed = installedMounts(assigned, refusedMountIds);
-  const firing = firingMotors(res, tree, installed);
+  const ignition = ignitionEvidence(res);
+  const firing = firingMotors(res, tree, installed, ignition);
   const firingIds = new Set(firing.map(([id]) => id));
-  const reportedId = firing.some(([id]) => id === primaryMountId) ? primaryMountId : firing[0]?.[0] ?? primaryMountId;
+  // Retain the recorded metric scope even when an ignition was on the ground.
+  const metricMotors = ignition.ignited.size > 0 ? installed.filter(([id]) => ignition.ignited.has(id)) : firing;
+  const reportedId = metricMotors.some(([id]) => id === primaryMountId) ? primaryMountId : metricMotors[0]?.[0] ?? primaryMountId;
   const primary: MountMotor = installed.find(([id]) => id === reportedId)![1];
   const reportedDelay = delayResolution.mounts.find(m => m.mountId === reportedId)?.flownDelay;
   const mountDelays = new Map(delayResolution.mounts.map(record => [record.mountId, record.flownDelay]));
@@ -233,7 +237,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const frozenMounts = installedNames ? installed.map(([id], i) => ({
     mountId: id, mountName: mountNames[id]!, role: id === reportedId ? 'candidate' as const : 'kept' as const,
     motor: installedNames[i]!, count: mountMotorCount(tree, id),
-    ...(!firingIds.has(id) ? { ignition: 'never' as const } : {}),
+    ...(!firingIds.has(id) ? { ignition: ignition.afterLanding.has(id) ? 'after-landing' as const : 'never' as const } : {}),
   })) : undefined;
   // Per-stage motor info so booster branches can be safety-checked
   // (a chuteless booster above the high-power line must warn). The branch
@@ -245,9 +249,14 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   };
   const flownFiring = firing.map(named);
   const branchMotors = stageMotorInfo(tree, flownFiring, stageList);
+  const configMotors = firing.length > 0 ? firing : installed;
+  const configLabel = () => noteText(savedConfigLabel({ ...activeConfig!, name: null, motors: Object.fromEntries(configMotors),
+    unmatched: undefined, unmatchedRefs: undefined }, tree, (motor, id) => configNames.get(id) ?? motor.label));
+  const ignitionDisclosure = !firing.length && installed.length
+    ? ignition.afterLanding.size ? ' · no ignition in flight' : ' · did not ignite'
+    : '';
   const flightConfig = configName === undefined ? (assigned.length ? 'working settings' : 'none')
-    : configName || noteText(savedConfigLabel({ ...activeConfig!, name: null, motors: Object.fromEntries(firing),
-      unmatched: undefined, unmatchedRefs: undefined }, tree, (motor, id) => configNames.get(id) ?? motor.label));
+    : configName || configLabel() + ignitionDisclosure;
   const flownModel = { aeroModel: aeroModelFor(aeroMode, usedSupersonic), rogersKbf: rogersKbfFor(effectiveKbf, usedSupersonic) };
   // The configuration identity and override tuples were captured before flight.
   let scanWindReserve: WindReserveScan | undefined;
@@ -276,7 +285,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     mountPaths,
     batchMounts: frozenMounts,
     completeMotorCount: true,
-    ...(firing.length === 0 ? { launchAllUnlit: true } : {}),
+    ...(metricMotors.length === 0 ? { launchAllUnlit: true } : {}),
     inactiveStagesFlown,
     ...(unresolvedMotors.length ? { unresolvedMotors } : {}),
     // Which of the configuration's motors did not fly: once another
@@ -313,6 +322,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     motorSetKey: provenance.motorSetKey,
     motorDataKey: provenance.motorDataKey,
     motorDataKeys: provenance.motorDataKeys,
+    positionKeys: provenance.positionKeys,
     // What the kernel was handed for each chute — so the report can state
     // the coefficient the verdict rests on, not just the device's name.
     flownRecovery: built.flownRecovery,
@@ -323,7 +333,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     // left empty bought exactly nothing and must not be named as
     // corrected. Names only: whether the term was LIVE is decided from
     // the two model stamps above, which is the rest of that gate.
-    nozzleStages: motorisedStagesWithNozzle(tree, firing).map((s) => s.name),
+    nozzleStages: motorisedStagesWithNozzle(tree, metricMotors).map((s) => s.name),
     ...(input.nozzleTerms ? { nozzleTerms: input.nozzleTerms } : {}),
     recoveryStages: stagesWithRecoveryDevice(tree),
     recoveryByStage: stageRecoveryById(tree),
