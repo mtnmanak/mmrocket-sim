@@ -1,5 +1,5 @@
 {
-  "version": "0.255",
-  "released": "2026-12-22",
-  "note": "Once every note in a Danger or Caution box is acknowledged or muted, the box goes away. Undo no longer brings back an old motor’s nozzle exit. Warnings that were false, missing or misworded are corrected. None of the 126 test designs flies differently."
+  "version": "0.256",
+  "released": "2026-12-23",
+  "note": "Opening a file again keeps its flights Current, with their charts. Component files and the printed parts list show the deployment settings that fly. Split parts for 3D printing now say which faces need supports. A partial Batch download says so. None of the 126 test designs flies differently."
 }

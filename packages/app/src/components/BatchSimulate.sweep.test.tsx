@@ -229,6 +229,7 @@ it('Dec21:S3a-10 blocks an inverted apogee window until it is corrected', async 
   type(field('Minimum apogee'), '900');
   type(field('Maximum apogee'), '600');
   expect(host.textContent).toContain('Minimum apogee must be at or below maximum apogee.');
+  expect(host.textContent).not.toContain('Until then');
   expect(primary().disabled).toBe(true);
   await start();
   expect(sweep).not.toHaveBeenCalled();
@@ -245,7 +246,7 @@ it('Dec21:S3a-10 saves by the last usable window when an edit is halfway done at
   type(field('Maximum apogee'), '600');
   await start();
   type(field('Minimum apogee'), '900');
-  expect(host.textContent).toContain('Minimum apogee must be at or below maximum apogee.');
+  expect(host.textContent).toContain('Minimum apogee must be at or below maximum apogee. Until then the results use the last window, up to 600 m.');
   await act(async () => { finish({ rows: [row('inside', 'Inside', 300), row('above', 'Above', 700)], stopped: false }); });
   expect(saved.at(-1)?.map(run => run.id)).toEqual(['inside']);
   // The table and the closing line answer by the same window as the save.

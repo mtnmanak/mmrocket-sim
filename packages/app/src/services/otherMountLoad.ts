@@ -88,26 +88,24 @@ function peers(tree: RocketTree, sourceId: string) {
   return stage === undefined ? [] : motorMounts(tree).filter(m => stages.get(m.id!) === stage);
 }
 
-/** How much wider than its bore a tube can be, both walls together (mm). A file that states only the outside diameter leaves this open. */
-const WALLS_MM = { min: 0.5, max: 5.5 };
+/** The least a tube is wider than its bore, both walls together (mm). */
+const THIN_WALLS_MM = 0.5;
 
 const outsideMm = (mount: ComponentNode): number => kernelNum(mount, 'outerRadius') * 2000;
 
-/** Are these mounts of one size? A guessed wall gives no bore, so a measured one beside it must leave a wall that tubes have. */
+/** Are these mounts of one size? Their bores say so, or a tube whose wall was guessed has the other's bore with a thinner wall. */
 function sameSize(a: ComponentNode, b: ComponentNode): boolean {
-  if (hasAssumedMotorBore(a) !== hasAssumedMotorBore(b)) {
-    const [guessed, measured] = hasAssumedMotorBore(a) ? [a, b] : [b, a];
-    const walls = outsideMm(guessed) - mountBore(measured) * 1000;
-    return walls >= WALLS_MM.min - 1e-9 && walls <= WALLS_MM.max + 1e-9;
-  }
-  // Both measured, or both with a guessed wall: like is compared with like.
   const x = Math.round(mountBore(a) * 1000), y = Math.round(mountBore(b) * 1000);
-  return diameterClass(x) === diameterClass(y) || Math.abs(x - y) <= MOUNT_TOLERANCE_MM;
+  if (diameterClass(x) === diameterClass(y) || Math.abs(x - y) <= MOUNT_TOLERANCE_MM) return true;
+  if (hasAssumedMotorBore(a) === hasAssumedMotorBore(b)) return false;
+  const [guessed, measured] = hasAssumedMotorBore(a) ? [a, b] : [b, a];
+  const bore = mountBore(measured) * 1000;
+  return bore >= mountBore(guessed) * 1000 && bore <= outsideMm(guessed) - THIN_WALLS_MM + 1e-9;
 }
 
 function boreSkipReason(mount: ComponentNode, source: ComponentNode, motorDiameterMm: number) {
   // The outside diameter still bounds what can fit when the wall is guessed.
-  const fits = hasAssumedMotorBore(mount) ? motorDiameterMm <= outsideMm(mount) - WALLS_MM.min + 1e-9
+  const fits = hasAssumedMotorBore(mount) ? motorDiameterMm <= outsideMm(mount) - THIN_WALLS_MM + 1e-9
     : fitsMount(mountBore(mount) * 1000, { diameter: motorDiameterMm });
   if (!fits) return 'narrow';
   return sameSize(mount, source) ? null : 'bore';

@@ -112,15 +112,16 @@ it.each([
   ['a Batch row whose candidates both lit on the ground', true, undefined, ['after-landing', 'after-landing'], 'Ignited after landing', 'Ignited after landing'],
   ['a Batch row with two different reasons', true, undefined, ['after-landing', 'never'], 'No ignition in flight', 'No ignition in flight'],
   ['a Batch row that names its delay motor beside another reason', true, 'a', ['never', 'after-landing'], 'Did not ignite', 'No ignition in flight'],
+  ['a Batch row whose other candidate burned', true, 'a', ['never', undefined], 'Did not ignite', 'Per-mount delays unavailable'],
 ] as const)('Dec21:S7a-b1 / Dec21:S7a-b2 / Dec21:S7f-7 gives no delay figure for %s', (_, batch, delayMountId, states, scalar, table) => {
   const legacy: SimRun = { ...run, batch, ...(batch ? { motorConfig: 'single' } : {}), delayMountId, delayS: 5, optimumDelayS: 6, delayResolution: undefined,
     batchMounts: (['Left', 'Right'] as const).map((mountName, i) => ({ mountId: i ? 'b' : 'a', mountName, motor: 'A', count: 1,
       role: batch || !i ? 'candidate' as const : 'kept' as const, ...(states[i] ? { ignition: states[i] } : {}) })) };
   expect(recordedScalarIgnition(legacy)).toBe(scalar);
-  // A motor that did not burn in flight has no optimum either: no archived figure stands beside that.
-  for (const mode of ['display', 'workbook'] as const) {
-    expect(candidateDelayText(legacy, 'rawOptimum', String, mode)).toBe(scalar);
-    expect(candidateDelayText({ ...legacy, recommendedDelayS: 7 }, 'recommendedDelay', String, mode)).toBe(scalar);
+  // A motor that did not burn in flight has no optimum either: no archived figure, and no word about a mount that burned.
+  for (const field of ['rawOptimum', 'recommendedDelay'] as const) {
+    expect(candidateDelayText({ ...legacy, recommendedDelayS: 7 }, field, String)).toBe(table);
+    expect(candidateDelayText({ ...legacy, recommendedDelayS: 7 }, field, String, 'workbook')).toBe(scalar);
   }
   const text = doc(designPrintHtml({ ...input, run: legacy })).textContent;
   expect(text).toContain(`Primary motor ejection delay: ${scalar}`);

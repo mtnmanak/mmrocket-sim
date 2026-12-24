@@ -289,12 +289,12 @@ export function candidateDelayText(run: LaunchDelayEvidence & Pick<SimRun, 'dela
   const mounts = validBatchMounts(run.batchMounts) ? run.batchMounts : null;
   const resolution = validDelayResolution(run.delayResolution) ? run.delayResolution : null;
   const scalar = field === 'rawOptimum' ? run.optimumDelayS : run.recommendedDelayS;
-  if (mode !== 'details' && field !== 'flownDelay' && !resolution
+  // The motor behind the run's one figure did not burn in flight: that figure is no archived optimum to pass on either.
+  const scalarState = mode === 'details' ? null : recordedScalarIgnition(run);
+  if (mode !== 'details' && field !== 'flownDelay' && !resolution && !scalarState
       && (run.delayResolution !== undefined || multipleRecordedDelayMounts(run))
       && typeof scalar === 'number' && Number.isFinite(scalar)) {
-    // A motor that did not burn in flight has no optimum: Results and print say only what it did, and so do the tables.
-    return recordedScalarIgnition(run)
-      ?? `Legacy summary ${field === 'rawOptimum' ? 'optimum' : 'recommendation'}: ${format(scalar)} · ${PER_MOUNT_OPTIMA_UNAVAILABLE}`;
+    return `Legacy summary ${field === 'rawOptimum' ? 'optimum' : 'recommendation'}: ${format(scalar)} · ${PER_MOUNT_OPTIMA_UNAVAILABLE}`;
   }
   let shown: readonly Pick<BatchMountRecord, 'mountId' | 'mountName' | 'ignition'>[];
   if (mounts) {
@@ -303,11 +303,12 @@ export function candidateDelayText(run: LaunchDelayEvidence & Pick<SimRun, 'dela
       return 'Ignited after landing';
     }
     shown = namedBatchMounts(mounts).filter(m => batch ? m.role === 'candidate' : m.role !== 'empty');
-    // The workbook's cell is the run's one delay, so it follows the motor behind it. The CSV and the tables name each
-    // mount, and answer for the whole row only when no candidate burned in flight and no delay record is left.
-    const state = field !== 'flownDelay' || mode === 'details' || (batch && resolution) ? null
-      : mode === 'workbook' ? recordedScalarIgnition(run)
-        : batch ? sharedIgnitionText(shown.map(m => m.ignition && delayIgnitionText(m.ignition))) : null;
+    // The workbook's cell is the run's one figure, so it follows the motor behind it. The CSV and the tables name each
+    // mount, and answer for the whole row only when none of its motors burned in flight and no delay record is left.
+    const optimum = field !== 'flownDelay';
+    const state = mode === 'workbook' ? (resolution && (batch || optimum) ? null : scalarState)
+      : mode === 'display' && !resolution && (batch || optimum)
+        ? sharedIgnitionText(shown.map(m => m.ignition && delayIgnitionText(m.ignition))) : null;
     if (state) return state;
     const hasNonFlightMount = shown.some(m => m.ignition !== undefined);
     if (batch && shown.length > 1 && !resolution) return mode === 'details' ? null : 'Per-mount delays unavailable';

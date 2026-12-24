@@ -317,12 +317,12 @@ it.each([[0.736, 18], [0.98, 24], [1.325, 29], [1.35, 29], [1.535, 35], [1.6, 38
     expect(otherMountPlan(design, { estimated: picked }, 'estimated').targets.map(t => t.id)).toEqual(['measured']);
   });
 
-it.each([[18.7, 13, 'bore'], [24.7, 18, 'bore'], [65, 54, 'bore'], [84, 75, 'bore'], [28, 29, 'narrow'], [38, 38, 'narrow']])(
+it.each([[18.7, 13, 'bore'], [18.694, 13.208, 'bore'], [24.7, 18, 'bore'], [24.89, 19.431, 'bore'], [65, 54, 'bore'], [84, 75, 'bore'], [28, 29, 'narrow'], [38, 38, 'narrow']])(
   'Dec21:S13b-4 leaves a tube %s mm across alone beside a %s mm mount (%s): the next size up, or too small for the motor', (outside, mm, reason) => {
     const estimated = { ...mount('estimated', outside / 1000 - 0.004), type: 'bodytube' as const, outerRadius: outside / 2000, thickness: 0.002, boreAssumed: true };
     const design = tree([estimated]);
     design.components[0]!.children![0] = mount('measured', mm / 1000);
-    const plan = otherMountPlan(design, { measured: { ...motor, spec: { ...motor.spec, diameter: mm / 1000 } } }, 'measured');
+    const plan = otherMountPlan(design, { measured: { ...motor, spec: { ...motor.spec, diameter: Math.floor(mm) / 1000 } } }, 'measured');
     expect(plan.targets).toEqual([]);
     expect(plan.skipped).toMatchObject([{ id: 'estimated', reason }]);
   });

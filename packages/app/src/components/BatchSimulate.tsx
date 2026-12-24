@@ -245,6 +245,10 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   if (!apogeeError) usableWindow.current = criteria;
   const inForce = useMemo<Criteria>(() => (apogeeError
     ? { ...criteria, minApogee: usableWindow.current.minApogee, maxApogee: usableWindow.current.maxApogee } : criteria), [criteria, apogeeError]);
+  const windowInForce = () => {
+    const [least, most] = [inForce.minApogee, inForce.maxApogee].map(v => (v === null ? null : `${fmtSi('altitude', prefs.units.altitude, v)} ${prefs.units.altitude}`));
+    return least && most ? `${least} to ${most}` : least ? `from ${least}` : most ? `up to ${most}` : 'without a limit';
+  };
   // Batch-local aero model. Auto is the sensible default: a candidate list
   // routinely spans subsonic to supersonic flights, and one fixed model
   // would be wrong at one end or the other.
@@ -918,7 +922,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                 onCommit={(v) => setCriteria({ ...criteria, maxApogee: v === null ? null : uiToSi('altitude', alt, v) })} />
             </label>
             <div id={apogeeErrorId} role="alert">
-              {apogeeError && <Note as="p" tier="caution">{apogeeError}</Note>}
+              {apogeeError && <Note as="p" tier="caution">{apogeeError}{(running || rows.length > 0) && ` Until then the results use the last window, ${windowInForce()}.`}</Note>}
             </div>
             <label className="motor-inline-label" title="Which physics model the batch flies. Auto is recommended: candidates often straddle Mach 1, and each motor gets the model its own flight calls for.">
               aero model

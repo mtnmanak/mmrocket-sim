@@ -5491,9 +5491,12 @@ export function App() {
         <BatchSimulate
           warningAckDesignId={warningAckDesignId}
           configurationForMount={(targetId, targetIds) => {
-            // As in a Launch of the row: a candidate in a stage that was switched off and empty switches it on.
-            const inactiveStagesFlown = inactiveStageNames(flightTree, activeLayer && { stageActiveness: stageActivenessWith(
-              flightTree, activeLayer, { ...mountMotors, ...Object.fromEntries((targetId ? [targetId] : targetIds ?? []).map(id => [id, true])) }) });
+            // As in a Launch of the row: a candidate replaces what the file names for its mount, and switches on a stage
+            // that was switched off and held no other motor.
+            const targets = targetId ? [targetId] : targetIds ?? [];
+            const layer = activeLayer && targets.reduce((c, id) => withoutStoredRef([c], c.id, id)[0]!, activeLayer);
+            const inactiveStagesFlown = inactiveStageNames(flightTree, layer && { stageActiveness: stageActivenessWith(
+              flightTree, layer, { ...mountMotors, ...Object.fromEntries(targets.map(id => [id, true])) }) });
             return {
               flightOverrides: recordFlightOverrides(tree, activeOverrides, mountMotors, targetId, targetIds, refusedMountIds),
               ...(inactiveStagesFlown.length ? { inactiveStagesFlown } : {}),

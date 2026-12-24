@@ -2946,12 +2946,15 @@ describe('the Batch simulate button', () => {
     expect(batchDialog!.overrideSummaryForMount!(undefined, [mount])?.records).toEqual(records);
   }, 30000);
 
-  it.each([[false, undefined], [true, 1]])('Dec21:S7c-1 a Batch candidate switches an empty stage on, as a Launch of the row does (stage held a motor: %s)', async (held, stagesOff) => {
+  it.each([['nothing', undefined], ['a motor', 1], ['a motor the app could not match', undefined]] as const)(
+    'Dec21:S7c-1 a Batch candidate marks its stage as a Launch of the row would (the stage held %s)', async (held, stagesOff) => {
     const { tree, mount, c6 } = await seedStarterSession();
     const stage = tree.components.find(n => n.type === 'stage')!;
-    const motors = held ? { [mount]: c6 } : {};
+    const motors = held === 'a motor' ? { [mount]: c6 } : {};
+    const refs = held === 'a motor the app could not match'
+      ? { unmatched: ['Z99'], unmatchedRefs: { [mount]: { designation: 'Z99', manufacturer: 'Unknown', diameter: 0.018, length: 0.07, delay: 5 } } } : {};
     await seedStarterSession({ edit: () => tree, over: { configLayers: 1, detachedOverrides: {}, activeConfigId: 'a', mountMotors: motors,
-      savedConfigs: [{ id: 'a', name: 'Left out', isDefault: true, motors, stageActiveness: { [stage.id!]: false } }] } });
+      savedConfigs: [{ id: 'a', name: 'Left out', isDefault: true, motors, ...refs, stageActiveness: { [stage.id!]: false } }] } });
     const host = await mountApp();
     await openTab(host, 'Motors & Configuration');
     await settle(50);

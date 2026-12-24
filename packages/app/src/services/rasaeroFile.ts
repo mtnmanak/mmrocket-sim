@@ -1887,7 +1887,11 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         let combined = cg[i];
         if (i > 0) {
           const ownStackMass = wt[i] - above;
-          if (!(ownStackMass > 0)) continue; // guarded: desktop divides by this
+          if (!(ownStackMass > 0)) { // guarded: desktop divides by this
+            skipped.push(`${stageName(i)}: its stated CG ${inTxt(cg[i])} is of the whole stack down to this stage. The stage’s own `
+              + 'cannot be worked out from it without a usable weight for the stage.');
+            continue;
+          }
           combined = cgFromCombined(above, ownStackMass, cgAbove, cg[i]);
         }
         // Desktop references a booster's override to the front of the BOOSTER,

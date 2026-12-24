@@ -258,9 +258,19 @@ describe('describeFile: dry statics on the shipped data, no flight', () => {
     // Only the refused figure is replaced: the other one may have been applied.
     expect(refused).toContain('the app keeps its own figure');
     expect(refused).not.toContain('mass and CG');
+    expect(refused).not.toContain('stated CG');
     expect(applied).toBeDefined();
     expect(applied!.match(/is used as it stands/g)).toHaveLength(1);
     expect(applied).not.toContain('Booster:');
+  }, 60_000);
+
+  it('Dec21:S3a-b3 names a stated CG that falls with the refused weight', async () => {
+    const filename = 'Complex.Two-Stage.CDX1';
+    const out = await describeFile(strToU8(strFromU8(bytes(filename))
+      .replace(/<Booster1LaunchWt>[^<]+/g, '<Booster1LaunchWt>0.5')), filename);
+    const refused = (out.notes.import?.text ?? '').split('\n').find(line => line.includes('NOT applied from the RASAero simulation'));
+    expect(refused).toMatch(/Booster: its [^:]+ is LESS than/);
+    expect(refused).toMatch(/Booster: its stated CG [^:]+ is of the whole stack down to this stage\. .* without a usable weight for the stage\./);
   }, 60_000);
 
   it('Dec21:S3a-b3 names the balance point too when one of several stages is too heavy', async () => {
