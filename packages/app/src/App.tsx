@@ -1451,7 +1451,7 @@ export function App() {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       const heldWithoutFile = hasDesignWork && heldSession() !== null
         && !(!dirty && designFile?.format === 'ork' && designFile.via !== 'opened');
-      if (leavingForOtherTab.current || !(sessionConflict || heldWithoutFile || motorChoicePending()
+      if (leavingForOtherTab.current || !(sessionConflict || heldWithoutFile || motorChoicePending() || isSavingFile()
         || ((autosavePaused || autosaveFailing) && dirty))) return;
       e.preventDefault();
       e.returnValue = '';

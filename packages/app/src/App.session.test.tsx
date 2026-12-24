@@ -1676,6 +1676,19 @@ describe('the 500-run cap is reported (audit 2026-09-22)', () => {
 describe('another tab\'s autosave is not overwritten (audit 2026-09-22)', () => {
   const CONFLICT = 'changed in another tab';
 
+  it('asks before the page is left while a file is being written', async () => {
+    const saving = vi.spyOn(fileSaving, 'isSavingFile').mockReturnValue(true);
+    await mountApp();
+    const asks = () => {
+      const leave = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(leave);
+      return leave.defaultPrevented;
+    };
+    expect(asks()).toBe(true);
+    saving.mockReturnValue(false);
+    expect(asks()).toBe(false);
+  }, 30000);
+
   it('AS1 failed Keep leaves both banners and Load other tab waits for the save (Dec21:S11-b4)', async () => {
     let host = await mountApp();
     await waitFor(starterStored, 'the starter motor to be autosaved');
