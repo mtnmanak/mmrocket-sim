@@ -1159,7 +1159,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
               {!onlyPlugged && delay === 'custom' && (
                 <>
                   <span className="inline-numfield" style={{ width: 70 }}>
-                    <NumField key={picked.motorId} value={customDelay} step={1} max={customDelayLimit} keepInvalidDraft ariaLabel="Custom delay (s)"
+                    <NumField key={`${picked.motorId}|${customDelayLimit}`} value={customDelay} step={1} max={customDelayLimit} keepInvalidDraft ariaLabel="Custom delay (s)"
                       invalid={customDelay > customDelayLimit} describedBy={customDelayHintId} onCommit={(v) => { if (v !== null) setCustomDelay(v); }} />
                   </span>
                   <small id={customDelayHintId}>Enter a delay of {customDelayLimit} s or less.</small>

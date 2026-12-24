@@ -281,7 +281,7 @@ describe('quarantined curve files', () => {
     await install({ [motorId]: [file(91, { simfileId: ' ' })] });
     const error = await tc.curveFiles(ratt()).catch((err: unknown) => err);
     expect(tcRequests).toEqual([]);
-    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(/unusable thrust curve records/);
   });
 
   it('rules out a quarantined snapshot digest and loads a usable replacement', async () => {

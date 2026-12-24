@@ -88,6 +88,24 @@ it('Dec21:S7b-5 settles the nozzle data once: a catalogue that loads halfway cha
   }
 }, 60_000);
 
+it('Dec21:S10a-b1 keeps one catalogue for the nozzle exits of a sweep', async () => {
+  await loadNozzleDb();
+  const listed = MOTOR_DB.filter(m => (publishedExitSync(m.motorId) ?? 0) > 0).slice(0, 2);
+  expect(listed).toHaveLength(2);
+  onTestFinished(() => setCatalogueOverlay(null));
+  // An update that widens both casings lands before the first exit is looked up.
+  const fetchSpec = fetchFrom(Object.fromEntries(listed.map((m, i) => [m.motorId, curve(`E${20 + 2 * i}`)])));
+  const update: typeof fetchSpec = async (...args) => {
+    setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: MOTOR_DB_DATE, liveCount: MOTOR_DB.length, added: [], removed: [], rejected: [],
+      changed: listed.map(before => ({ motorId: before.motorId, before, after: { ...before, diameter: before.diameter + 9 }, fields: ['diameter'] })) });
+    return fetchSpec(...args);
+  };
+  const { rows } = await sweep(input(rocket(), { model: 'kbf', autoDelay: false,
+    candidates: listed.map((m, i) => entry(m.motorId, 'Acme', `E${20 + 2 * i}`, '5')) }), { fetchSpec: update });
+  expect(rows).toHaveLength(2);
+  for (const row of rows) expect(row.exitM).toBeGreaterThan(0);
+}, 60_000);
+
 it('Dec21:S7b-5 records the caution when an unavailable lookup affects typed stage shares', async () => {
   const tree = rocket({ sideMount: true, deployEvent: 'apogee', nozzleExitDiameter: 0.03 });
   const args = input(tree, { candidates: [entry('a', 'Acme', 'E20', '5')], model: 'kbf', autoDelay: false,

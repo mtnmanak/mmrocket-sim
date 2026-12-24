@@ -266,7 +266,7 @@ async function db(): Promise<Map<string, NozzleEntry>> {
  * with every rebuild; the file's own `coverage` and `gaps` are counted at build
  * time, so check this sentence against them rather than quoting it.
  */
-export async function nozzleForMotorId(motorId: string | undefined): Promise<NozzleEntry | null> {
+export async function nozzleForMotorId(motorId: string | undefined, catalogue = getCatalogue()): Promise<NozzleEntry | null> {
   if (!motorId) return null;
   // An EX motor is never in AeroTech's or Loki's catalogue — but since
   // 2026-09-21 its own .rse may carry an exit diameter, and if it does that is
@@ -282,7 +282,7 @@ export async function nozzleForMotorId(motorId: string | undefined): Promise<Noz
   if (motorId.startsWith('ex:')) {
     return exNozzleEntry(getExMotor(motorId));
   }
-  return publishedEntry((await db()).get(motorId), getCatalogue());
+  return publishedEntry((await db()).get(motorId), catalogue);
 }
 
 /** The same validated provenance for live and retained mounted EX definitions. */

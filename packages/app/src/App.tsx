@@ -2630,7 +2630,7 @@ export function App() {
     onDismiss: () => setCancelledDoorNotes(previous => previous.filter(entry => entry.id !== note.id)) })),
   ...(guideNotice ? [guideNotice] : []), ...(motorLoadoutRepair ? [motorLoadoutRepair] : []), ...(catalogueNotice ? [catalogueNotice] : []),
   ...(quickPickFailure && failedQuickPickMount && tab !== 'motors' ? [{
-    id: 'quick-pick-failure', text: quickPickFailure.text, severity: 'info' as const,
+    id: 'quick-pick-failure', text: quickPickFailure.text, severity: 'warn' as const,
     onDismiss: () => setQuickPickFailure(null),
   }] : [])],
   // eslint-disable-next-line react-hooks/exhaustive-deps -- components and legacy check deliberately: a rename must not re-run this (row 513)

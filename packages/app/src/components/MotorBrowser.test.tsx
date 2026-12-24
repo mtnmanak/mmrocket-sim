@@ -364,6 +364,24 @@ it.each(['Tab', 'Enter', 'pointer'])('Dec21:S3a-12 keeps an over-limit adjustabl
   expect(h.specs[0]?.ejectionDelay).toBe(8);
 });
 
+it('Dec21:S3a-12 shows the stored delay again when an update raises the limit over a refused entry', () => {
+  const install = (delays: string) => setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: '', liveCount: 1, changed: [], removed: [], rejected: [],
+    added: [{ ...labelMotor('Q77', 'Cesaroni', 'delay-limit'), diameter: 29, delays, delayAdjustable: true, type: 'reload' as const }] });
+  install('4,6,8,10,14');
+  const h = openBrowser({ mountDiameterMm: 29 });
+  onTestFinished(() => closeBrowser(h));
+  search(h, 'Q77'); click(rowFor(h, 'Cesaroni', 'Q77')!);
+  act(() => { delaySelect(h)!.value = 'custom'; delaySelect(h)!.dispatchEvent(new Event('change', { bubbles: true })); });
+  const field = () => h.host.querySelector<HTMLInputElement>('input[aria-label="Custom delay (s)"]')!;
+  act(() => field().focus());
+  for (const value of ['1', '15']) typeInto(field(), value);
+  act(() => loadButton(h)!.focus());
+  expect(field().value).toBe('15');
+  act(() => install('4,6,8,10,16'));
+  expect(h.host.textContent).toContain('16 s or less');
+  expect(field().value).toBe('1'); // what Load would fly, not the refused 15
+});
+
 it('J4 S3a-g4 exposes every propellant filter, including lower-ranked makers', () => {
   const h = openBrowser({ mountDiameterMm: 75, filters: { showAll: true, fitsOnly: false } });
   onTestFinished(() => closeBrowser(h));

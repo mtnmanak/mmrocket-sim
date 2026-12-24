@@ -643,7 +643,7 @@ function prepareFlight(input: DesignState, aero: AeroState, handles: HandleFacto
   let state = resolved.tree === input.tree && resolved.mountMotors === input.mountMotors ? input : { ...input, ...resolved };
   const storedTree = state.tree;
   const lookup = opts.publishedExit ?? (id => id.startsWith('ex:')
-    ? nozzleForMountedEx(id, Object.values(state.mountMotors))?.exitDiameterM ?? null : publishedExitSync(id));
+    ? nozzleForMountedEx(id, Object.values(state.mountMotors))?.exitDiameterM ?? null : publishedExitSync(id, opts.motorCatalogue));
   state = { ...state, tree: withFlownNozzles(storedTree,
     stageMotors(storedTree, deriveLaunchInputs(state, aero).assigned), lookup).tree };
   let { derived, built } = buildOrThrow(state, aero, handles, opts);

@@ -829,7 +829,8 @@ export function planImport(
   // @atestani TRF #162, Eric 2026-10-06: confirmed EX matches are information,
   // counted like the other open lines but not treated as motor trouble.
   notes.push(...unconfirmedNotes(infoNotes));
-  for (const line of appliedFileDelayNotes(Object.values(nextMotors))) flagNote(notes, line);
+  const delayNotes = appliedFileDelayNotes(Object.values(nextMotors));
+  for (const line of delayNotes) flagNote(notes, line);
   const spent = reconcileAllIncludedMotors(importedTree, attachedSet(nextMotors), ctx.text);
   importedTree = spent.tree;
   appendNotes(notes, spent.notes);
@@ -905,7 +906,7 @@ export function planImport(
     // when every motor matched. Extensions also warn: omitting their behavior
     // can change the flight's numbers. Other reader notes retain their severity.
     note: { text: said(notes.join('\n')), severity: imported.newerFormat || hasSimulationExtensions(imported.tree)
-      || motorTrouble || padMassDropped || treeRepaired || spent.severity === 'warn' ? 'warn' : 'info',
+      || motorTrouble || delayNotes.some(line => line.tier === 'caution') || padMassDropped || treeRepaired || spent.severity === 'warn' ? 'warn' : 'info',
       ...(imported.expand ? { expand: true } : {}),
       group: { heading: notes[0]!, lines: tierLines(notes.slice(1), noteFlags(notes)).filter((l) => l.text !== '')
         .map(line => said(line.text) === line.text ? line : { ...line, text: said(line.text) }) } },

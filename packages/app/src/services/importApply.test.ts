@@ -155,6 +155,18 @@ it('Dec21:S1e-g2 repeats the caution on an unsold delay with a switch, while 0 s
   expect(switched(0).group.lines.filter(isCaution)).toEqual([{ kind: 'I12.unsold-delay', tier: 'caution', text: expect.stringMatching(/7 s.*0 s/) }]);
   expect(switched(6).group.lines.filter(isCaution)).toEqual([]);
   expect(switched(6).severity).toBe('info');
+  // Opening the file says it with the same weight, also when nothing else in it needs attention.
+  const opened = (ejectionDelay: number) => {
+    const ref: OrkMotorRef = { designation: 'F25W', manufacturer: 'AeroTech', diameter: 0.018, length: 0.07, delay: ejectionDelay };
+    const file: ImportedDesign = { ...imported, configs: [config('A', { mmt: ref })], motors: { mmt: ref } };
+    const row = { ...loaded, fileUnsoldDelay: 7, spec: { ...loaded.spec, ejectionDelay },
+      meta: { ...loaded.meta, delayPolicyMotor: { designation: 'F25W', manufacturerAbbrev: 'AeroTech', delays: '4,6,9' } } } as MountMotor;
+    return planImport(file, { ...resolvedAll(file), working: { mmt: { motor: row, note: '' } } }, { launch: LAUNCH, text: TEXT }).note;
+  };
+  expect(opened(0).group.lines.filter(isCaution)).toHaveLength(1);
+  expect(opened(0).severity).toBe('warn');
+  expect(opened(6).group.lines.filter(isCaution)).toEqual([]);
+  expect(opened(6).severity).toBe('info');
 });
 
 it('A30-11 carries a runtime OOP/current pair through the import plan', async () => {

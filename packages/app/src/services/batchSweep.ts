@@ -17,7 +17,7 @@ import { noteField, noteText } from './noteField.js';
 import { exNozzleEntry, loadNozzleDb, nozzleForMountedEx, nozzleForMotorId } from './nozzleDb.js';
 import { exToMotorSpec, requireListedExMotor, type ExMotor } from './exMotors.js';
 import { includedMotorFigures } from './statedLaunchWeight.js';
-import { configurationMotorLabel, displayDesignation, displayMotorManufacturer, fitsMount, flownMotorLabel, legacyMotorLabel, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
+import { configurationMotorLabel, displayDesignation, displayMotorManufacturer, fitsMount, flownMotorLabel, getCatalogue, legacyMotorLabel, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
 import { labelCatalogue, loadoutMotorNames, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
 import { keptBatchMotorLabels, mountLoadoutText, namedBatchMounts, nonFlightDelayLabels, validBatchMounts } from './batchLoadout.js';
 import { delayPolicy, policyDelayOptions } from './motorDelayPolicy.js';
@@ -821,9 +821,11 @@ async function runOwnedBatchSweep(
   const advisoryLimits = normalizeFlightAdvisories(input.advisoryLimits);
   const safetyLimits = normalizeSafetyLimits(input.safetyLimits);
   const units = { ...(input.units ?? INITIAL_UNITS) };
+  const sweepCatalogue = getCatalogue();
   const {
     fetchSpec = fetchMotorSpec,
-    nozzleFor: lookupNozzle = nozzleForMotorId,
+    // One catalogue for the whole sweep: an update that lands halfway must not withhold the exit of a listed row.
+    nozzleFor: lookupNozzle = id => nozzleForMotorId(id, sweepCatalogue),
     yieldToUi = () => new Promise<void>((r) => { setTimeout(r, 0); }),
   } = deps;
   const {
