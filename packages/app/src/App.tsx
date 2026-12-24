@@ -369,8 +369,9 @@ type FileNote = HeldNote & {
   motorAnswer?: { revision: object; provisional: ImportNote[]; confirmed: ImportNote[] };
 };
 
+/** A pick that corrected a stated launch weight, and the mounts it changed. The history entries hold the motors of both sides. */
 type MotorHistoryRevision = {
-  correction?: { previous: MotorHistoryRevision; pickedMotors: Record<string, MountMotor>; configId: string | null };
+  correction?: { previous: MotorHistoryRevision; mountIds: string[]; configId: string | null };
 };
 
 function restoreMotorEntries<T>(current: Record<string, T>, saved: Record<string, T>, ids: readonly string[]): Record<string, T> {
@@ -609,7 +610,9 @@ export function App() {
         const undoCorrection = currentRevision.correction?.previous === motorRevision ? currentRevision.correction : undefined;
         const redoCorrection = motorRevision.correction?.previous === currentRevision ? motorRevision.correction : undefined;
         const correction = undoCorrection ?? redoCorrection;
-        const mountIds = correction ? Object.keys(correction.pickedMotors) : [];
+        const mountIds = correction?.mountIds ?? [];
+        // Unloading every motor is a boundary, as for the detached settings: past it, the tree alone comes back.
+        const acrossUnload = correction !== undefined && detachedEpoch !== detachedHistoryEpoch.current;
         motorAnswerRevision.current = motorRevision;
         setFileNoteState(note => {
           if (!note?.motorAnswer) return note;
@@ -627,15 +630,16 @@ export function App() {
           const lines = [...group.lines.filter(line => !outgoing.has(line)), ...incoming];
           return { ...withFileNoteGroup(note, { ...group, lines }), motorAnswer: answer };
         });
-        restoringMotors.current = correction
-          ? restoreMotorEntries(mountMotorsRef.current, redoCorrection?.pickedMotors ?? motorState.mountMotors, mountIds)
-          : motorState.mountMotors;
-        setMountMotors(restoringMotors.current);
-        setUnmatchedRefs(correction
-          ? restoreMotorEntries(unmatchedRefsRef.current, motorState.unmatchedRefs, mountIds) : motorState.unmatchedRefs);
+        if (!acrossUnload) {
+          restoringMotors.current = correction
+            ? restoreMotorEntries(mountMotorsRef.current, motorState.mountMotors, mountIds) : motorState.mountMotors;
+          setMountMotors(restoringMotors.current);
+          setUnmatchedRefs(correction
+            ? restoreMotorEntries(unmatchedRefsRef.current, motorState.unmatchedRefs, mountIds) : motorState.unmatchedRefs);
+        }
         // Configuration names and deletions are not tree-history edits; keep
         // them when crossing a motor answer (audit 2026-10-11, S2-1).
-        setSavedConfigs(prev => prev.map(c => {
+        if (!acrossUnload) setSavedConfigs(prev => prev.map(c => {
           const old = motorState.savedConfigs.find(row => row.id === c.id);
           if (!old) return c;
           if (correction) {
@@ -1326,9 +1330,9 @@ export function App() {
   const [showExamples, setShowExamples] = useState(false);
   const [recentNote, setRecentNote] = useState<string | null>(null);
   const [exportDownloadNote, setExportDownloadNote] = useState<string | null>(null);
-  const [earlierSaveNotes, setEarlierSaveNotes] = useState<{ text: string; tier: NoteTier; saveId?: number }[]>([]);
+  const [earlierSaveNotes, setEarlierSaveNotes] = useState<{ text: string; tier: NoteTier; saveId?: number; stopped?: true }[]>([]);
   const earlierSaveNote = earlierSaveNotes[0];
-  const showEarlierSaveNote = useCallback((note: { text: string; tier: NoteTier; saveId?: number }) => {
+  const showEarlierSaveNote = useCallback((note: { text: string; tier: NoteTier; saveId?: number; stopped?: true }) => {
     setEarlierSaveNotes(previous => {
       // Recent can add evidence to a receipt already waiting in the queue.
       if (note.saveId !== undefined && previous.some(item => item.saveId === note.saveId)) {
@@ -2800,7 +2804,7 @@ export function App() {
     const nextMotors = assignMotorRecords(beforeMotors, live, targetMountId, plan);
     const correction: MotorHistoryRevision | null = fix?.note && sourceMountId === undefined ? { correction: {
       previous: motorAnswerRevision.current, configId: activeConfigId,
-      pickedMotors: Object.fromEntries(Object.entries(nextMotors).filter(([id, motor]) => motor !== ownEntry(beforeMotors, id))),
+      mountIds: Object.entries(nextMotors).flatMap(([id, motor]) => motor !== ownEntry(beforeMotors, id) ? [id] : []),
     } } : null;
     if (correction && fix) {
       commitTreeStep(fix.tree);
@@ -3696,7 +3700,8 @@ export function App() {
   };
   const exportDocumentChanged = (generation: number) => {
     if (generation === documentGeneration.current) return false;
-    showEarlierSaveNote({ text: 'The design changed while preparing the export. Try again.', tier: 'information' });
+    showEarlierSaveNote({ text: 'An earlier export was stopped because another design was opened. Nothing was written or copied.',
+      tier: 'information', stopped: true });
     return true;
   };
   const prepareCurrentOrk = async (context?: 'share' | 'bundle') => {
@@ -5680,7 +5685,7 @@ export function App() {
         </Note>
         <Note tier={earlierSaveNote?.tier ?? 'information'}
           role="status" className={`earlier-save-note ${earlierSaveNote ? 'file-note' : 'sr-only'}`}>
-          {earlierSaveNote && <>An earlier export finished: {earlierSaveNote.text}
+          {earlierSaveNote && <>{earlierSaveNote.stopped ? '' : 'An earlier export finished: '}{earlierSaveNote.text}
           {' '}<button className="file-btn" onClick={event => {
             if (earlierSaveNotes.length === 1) handoffHeaderFocus(event.currentTarget, fileMenuButton.current);
             setEarlierSaveNotes(previous => previous.slice(1));

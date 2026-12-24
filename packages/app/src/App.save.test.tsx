@@ -3243,11 +3243,11 @@ describe('lane H regressions', () => {
         expect(host.querySelector('[aria-label="Notices"]')!.textContent).toBe(notes);
         if (stage === 'clipboard' && outcome === 'failure') {
           expect(prompt).not.toHaveBeenCalled();
-          expect(host.querySelector('.earlier-save-note')?.textContent).toContain('The design changed while preparing the export.');
+          expect(host.querySelector('.earlier-save-note')?.textContent).toMatch(/^An earlier export was stopped because another design was opened\. Nothing was written or copied\./);
         }
         if (stage === 'encode' && outcome === 'success') {
           expect(writeText).not.toHaveBeenCalled();
-          expect(host.querySelector('.earlier-save-note')?.textContent).toContain('The design changed while preparing the export.');
+          expect(host.querySelector('.earlier-save-note')?.textContent).toMatch(/^An earlier export was stopped because another design was opened\. Nothing was written or copied\./);
         }
       } finally {
         release();
@@ -3560,7 +3560,7 @@ describe('lane H regressions', () => {
       expect(convert).toHaveBeenCalledOnce();
       expect(saveFile).not.toHaveBeenCalled();
       expect(host.querySelector('[aria-label="Notices"]')!.textContent).toBe(before);
-      expect(host.querySelector('.earlier-save-note')?.textContent).toContain('The design changed while preparing the export.');
+      expect(host.querySelector('.earlier-save-note')?.textContent).toMatch(/^An earlier export was stopped because another design was opened\. Nothing was written or copied\./);
       expect(host.querySelector('.design-file-name')?.textContent).toContain('Replacement.rkt');
     } finally { release(); vi.doUnmock(module); }
   }, 60000);
@@ -6857,7 +6857,7 @@ describe('Dec21 App shell regressions', () => {
     throw new Error('No bundled motor fits the starter mount');
   }
 
-  it.each([false, true])('Dec21:V259-3 puts the motor pick and stated weight correction in one history step (later pick: %s)', async laterPick => {
+  it.each(['nothing', 'later pick', 'pad mass', 'unload'])('Dec21:V259-3 puts the motor pick and stated weight correction in one history step (then: %s)', async then => {
     const picker = vi.spyOn(motorPicker, 'MotorPicker');
     const tree = defaultTree();
     const mountId = motorMounts(tree)[0]!.id!;
@@ -6874,17 +6874,47 @@ describe('Dec21 App shell regressions', () => {
     expect(picked.mountMotors?.[mountId]?.spec.designation).toBe(designation);
     expect(picked.tree.components[0]!.overrideIncludesMotor).toBeUndefined();
     expect(picked.tree.components[0]!.overrideMass).toBeLessThan(5);
-    if (laterPick) {
+    if (then === 'later pick') {
       const { motor: later } = await shippedMotor(designation);
       await act(async () => { picker.mock.lastCall![0].onSelect(later.label, later.spec, later.meta); });
       expect(snapshot().mountMotors?.[mountId]?.spec.designation).toBe(later.spec.designation);
-    }
+    } else if (then === 'pad mass') {
+      const box = host.querySelector<HTMLInputElement>('input[aria-label^="Weighed pad mass"]')!;
+      await type(box, '5100');
+      await act(async () => { box.blur(); });
+      expect(snapshot().mountMotors?.[mountId]?.padMassKg).toBeCloseTo(5.1, 9);
+    } else if (then === 'unload') await act(async () => { button(host, 'Unload').click(); });
+    const before = snapshot();
     await act(async () => { button(host, 'Undo').click(); });
     expect(snapshot().mountMotors?.[mountId]).toBeUndefined();
     expect(snapshot().tree.components[0]!.overrideMass).toBe(5);
+    // Undo and Redo are exact opposites: what was set on the motor after the pick comes back with it.
     await act(async () => { button(host, 'Redo').click(); });
-    expect(snapshot().mountMotors?.[mountId]?.spec.designation).toBe(designation);
-    expect(snapshot().tree.components[0]!.overrideMass).toBe(picked.tree.components[0]!.overrideMass);
+    expect(snapshot().mountMotors).toEqual(before.mountMotors);
+    expect(snapshot().tree.components[0]!.overrideMass).toBe(before.tree.components[0]!.overrideMass);
+    if (then === 'nothing') expect(before.mountMotors?.[mountId]?.spec.designation).toBe(designation);
+  });
+
+  it('Dec21:V259-3 leaves every mount empty when Undo crosses the pick after Unload', async () => {
+    const picker = vi.spyOn(motorPicker, 'MotorPicker');
+    const tree = defaultTree();
+    const mountId = motorMounts(tree)[0]!.id!;
+    const { motor: first } = await shippedMotor();
+    const { motor } = await shippedMotor(first.spec.designation);
+    Object.assign(tree.components[0]!, { overrideMass: 5, overrideSubcomponentsMass: true, overrideIncludesMotor: motor.spec.designation });
+    // A motor sits in the mount before the pick that corrects the stage: Undo alone would bring it back.
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [mountId]: first }, launch: DEFAULT_CONDITIONS,
+      appVersion: APP_VERSION, savedAt: Date.now() }));
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    const snapshot = () => { window.dispatchEvent(new Event('pagehide')); return storedSession()!; };
+    await act(async () => { picker.mock.lastCall![0].onSelect(motor.label, motor.spec, motor.meta); });
+    expect(snapshot().tree.components[0]!.overrideMass).toBeLessThan(5);
+    await act(async () => { button(host, 'Unload').click(); });
+    await act(async () => { button(host, 'Undo').click(); });
+    expect(snapshot().tree.components[0]!.overrideMass).toBe(5);
+    expect(Object.keys(snapshot().mountMotors ?? {})).toEqual([]);
+    expect(host.textContent).toContain('Every motor unloaded');
   });
 
   it.each(['undo', 'redo'])('round r2 restores companion-only recovery edits and clears %s correctly', async history => {

@@ -15,10 +15,10 @@ const motor = { ignition: { event: 'automatic', delay: 0 } } as MountMotor;
 
 describe('launch override summary', () => {
   it.each([
-    ['empty', 'no motor is loaded in a lower stage that can supply the charge'], ['plugged', 'the lower-stage motors are plugged'],
+    ['empty', 'no lower-stage motor that ignites can supply the charge'], ['plugged', 'the lower-stage motors are plugged'],
     ['separated', 'the lower stage separates before its charge fires'],
     ['launch separation', 'the lower stage separates before its charge fires'],
-    ['never', 'no motor is loaded in a lower stage that can supply the charge'],
+    ['never', 'no lower-stage motor that ignites can supply the charge'],
   ])('Dec21:UNLIT-SOURCE-1 reports a %s charge source in launch and recorded overrides', (scenario, why) => {
     const staged: FlightTree = { components: [
       { type: 'stage', id: 'top', children: [{ type: 'bodytube', id: 'upper', length: 0.35, outerRadius: 0.025,
