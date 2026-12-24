@@ -1048,6 +1048,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:S3c-1 checks the stored export layout against the recipe at open. Preference identity only.
     'components/FlightExportLayoutDialog.tsx': reviewedCensus.app['components/FlightExportLayoutDialog.tsx'] + 1,
     // Dec21:S3c-9 removes the ceiling disclosure comparison. NumField uses its existing bound checks.
+    // Dec21:S11-b1 retains the zero-entry fallback for older workers. No physical comparison.
+    'services/precacheGuard.ts': 1,
     // Dec21:S1e-3: "catalogue changed" gives retry advice for a publication swap.
     // It compares no physical quantity. Covered in thrustcurve.snapshotCurves.test.ts.
     'services/thrustcurve.ts': 14,

@@ -4,8 +4,8 @@ import { sessionDebugLog } from '../services/sessionDebugLog.js';
 import { Component, createRef, type ErrorInfo, type ReactNode } from 'react';
 import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { autosavedDesignFile, recoveryJsonReceipt } from '../services/autosaveBackup.js';
-import { saveFile, saveOutcomeNote } from '../services/saveFile.js';
-import { setCrashReloadHold } from '../services/swUpdate.js';
+import { afterFileSaves, isSavingFile, saveFile, saveOutcomeNote } from '../services/saveFile.js';
+import { SAVE_BEFORE_RELOAD, setCrashReloadHold } from '../services/swUpdate.js';
 import { noteText } from '../services/noteField.js';
 import {
   autosaveIsAnotherTabs, discardSession, heldSession, onSessionConflictChange, onSessionSaveStateChange, sessionPayload,
@@ -51,9 +51,9 @@ const WORKSPACE_KEY = 'online-openrocket.workspace.v1';
  */
 export class AppBoundary extends Component<
   { children: ReactNode; /** Injected by tests; the page reload otherwise. */ onReload?: () => void },
-  { error: string | null; note: string | null; confirming: boolean; held: boolean }
+  { error: string | null; note: string | null; confirming: boolean; held: boolean; waitingForSave: boolean }
 > {
-  override state = { error: null as string | null, note: null as string | null, confirming: false, held: false };
+  override state = { error: null as string | null, note: null as string | null, confirming: false, held: false, waitingForSave: false };
   private startFreshButton = createRef<HTMLButtonElement>();
   private cancelResetButton = createRef<HTMLButtonElement>();
   private downloadButton = createRef<HTMLButtonElement>();
@@ -126,6 +126,11 @@ export class AppBoundary extends Component<
   };
 
   private startFresh = () => {
+    if (isSavingFile()) {
+      this.setState({ waitingForSave: true });
+      void afterFileSaves().then(() => this.setState({ waitingForSave: false }));
+      return;
+    }
     discardSession();
     try { localStorage.removeItem(WORKSPACE_KEY); } catch { /* blocked storage: the reload shows it */ }
     (this.props.onReload ?? (() => window.location.reload()))();
@@ -143,6 +148,7 @@ export class AppBoundary extends Component<
     // the destructive button (D7 §5, X09), not only at the top of the panel.
     const resetLoses = this.state.confirming
       && (held ? !this.handedOver : !this.downloadedBackup && !othersInSlot && sessionPayload() !== null);
+    const status = this.state.waitingForSave ? [this.state.note, SAVE_BEFORE_RELOAD].filter(Boolean).join('\n') : this.state.note;
     return (
       <div className="panel hero-fallback" role="alert" style={{ margin: '24px auto' }}>
         <h2>Something went wrong</h2>
@@ -167,7 +173,7 @@ export class AppBoundary extends Component<
         <button ref={this.downloadButton} className="file-btn" onClick={() => { void this.download(); }}>
           ⬇ Download the autosaved design
         </button>
-        <p role="status" className={this.state.note ? undefined : 'sr-only'} style={{ whiteSpace: 'pre-line' }}>{this.state.note}</p>
+        <p role="status" className={status ? undefined : 'sr-only'} style={{ whiteSpace: 'pre-line' }}>{status}</p>
         <DebugLogDownload />
         {this.state.confirming ? (
           <>

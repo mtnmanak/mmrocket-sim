@@ -28,22 +28,19 @@ beforeEach(() => {
 
 describe('precacheVerdict — the decision, every branch', () => {
   const stranded = {
-    dev: false, alreadyTried: false, activeWorker: true, precacheEntries: 0, online: true,
+    dev: false, alreadyTried: false, activeWorker: true, precacheReady: false, online: true,
   };
 
   it('acts on an active worker whose precache is empty, or missing altogether', () => {
     expect(precacheVerdict(stranded)).toBe('stranded');
-    expect(precacheVerdict({ ...stranded, precacheEntries: null })).toBe('stranded');
   });
 
-  it('leaves a precache that holds anything', () => {
-    expect(precacheVerdict({ ...stranded, precacheEntries: 1 })).toBe('precache-ok');
-    expect(precacheVerdict({ ...stranded, precacheEntries: 24 })).toBe('precache-ok');
+  it('leaves a ready precache', () => {
+    expect(precacheVerdict({ ...stranded, precacheReady: true })).toBe('precache-ok');
   });
 
   it('leaves a worker still installing: a first visit fills its cache as it goes', () => {
     expect(precacheVerdict({ ...stranded, activeWorker: false })).toBe('no-worker');
-    expect(precacheVerdict({ ...stranded, activeWorker: false, precacheEntries: null })).toBe('no-worker');
   });
 
   it('never acts offline, where there is nothing to fetch the app again from', () => {
@@ -121,6 +118,50 @@ function env(over: {
   };
   return { e, seen };
 }
+
+it.each([false, null])('Dec21:S11-b1 leaves modern workers registered even with an empty cache (answer %s)', async ready => {
+  const { e, seen } = env();
+  const session = vi.spyOn(e, 'session');
+  const postMessage = vi.fn((_message, [port]: [MessagePort]) => port.postMessage({ ready }));
+  const unregister = vi.fn().mockResolvedValue(true);
+  const reg = { scope: SCOPE, active: { postMessage }, unregister } as unknown as ServiceWorkerRegistration;
+  expect(await guardPrecache(reg, e)).toBe('unknown');
+  expect(unregister).not.toHaveBeenCalled();
+  expect(session).not.toHaveBeenCalled();
+  expect(seen.server).toBe(0);
+  expect(seen.reloads).toBe(0);
+  expect(seen.opened).toEqual([]);
+});
+
+it.each(['answered before', 'answers late', 'never answers'])('hand r3 unregisters only a worker that never answers (%s)', async mode => {
+  vi.useFakeTimers();
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  // An answer arrives at once: a real port would race the fake clock.
+  vi.stubGlobal('MessageChannel', class {
+    port1 = { onmessage: undefined as ((event: { data: unknown }) => void) | undefined, close() {} };
+    port2 = { postMessage: (data: unknown) => this.port1.onmessage?.({ data }), close() {} };
+  });
+  try {
+    const { e, seen } = env();
+    let questions = 0;
+    const postMessage = vi.fn((_message, [port]: [MessagePort]) => {
+      questions++;
+      if (mode === 'answered before' ? questions === 1 : mode === 'answers late' && questions === 2) port.postMessage({ ready: false });
+    });
+    const unregister = vi.fn().mockResolvedValue(true);
+    const reg = { scope: SCOPE, active: { postMessage }, unregister } as unknown as ServiceWorkerRegistration;
+    const look = async () => {
+      const outcome = guardPrecache(reg, e);
+      await vi.advanceTimersByTimeAsync(6000);
+      return await outcome;
+    };
+    if (mode === 'answered before') expect(await look()).toBe('unknown');
+    expect(await look()).toBe(mode === 'never answers' ? 'reloaded' : 'unknown');
+    expect(questions).toBe(2);
+    expect(unregister).toHaveBeenCalledTimes(mode === 'never answers' ? 1 : 0);
+    expect(seen.reloads).toBe(mode === 'never answers' ? 1 : 0);
+  } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
+});
 
 /** A registration, with an active worker unless told otherwise. */
 function registration(active = true) {
@@ -462,6 +503,32 @@ describe('guardPrecache — unregister and reload, once, only where that heals',
     expect(unregister).toHaveBeenCalledOnce();
     expect(seen.reloads).toBe(1);
     expect(swUpdate.getSnapshot()).toMatchObject({ applying: false });
+  });
+
+  it('Dec21:S11-3 joins an outstanding unregister on repair retry and reloads only on the new click', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setReloadHold(() => true);
+    const { e, seen } = env();
+    const { reg, unregister } = registration();
+    let finish!: (value: boolean) => void;
+    unregister.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    try {
+      expect(await guardPrecache(reg, e)).toBe('held');
+      const first = swUpdate.applyUpdate();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(swUpdate.getSnapshot()).toMatchObject({ applying: false, repairFailed: true });
+      await first;
+      expect(unregister).toHaveBeenCalledOnce();
+      expect(seen.reloads).toBe(0);
+      const retry = swUpdate.applyUpdate();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(swUpdate.getSnapshot().applying).toBe(true);
+      finish(true);
+      await retry;
+      expect(unregister).toHaveBeenCalledOnce();
+      expect(seen.reloads).toBe(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it.each(['offline', 'server-silent', 'cancelled reload'])('round 3 retries deferred repair after %s', async failure => {

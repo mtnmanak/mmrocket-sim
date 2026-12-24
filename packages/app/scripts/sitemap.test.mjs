@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build, preview } from 'vite';
 import { expect, it } from 'vitest';
-import { SITEMAP_NAVIGATION, sitemapPlugin } from './sitemap.mjs';
+import { sitemapPlugin } from './sitemap.mjs';
+import { APP_NAVIGATION } from '../vite.config.ts';
 import { compileGuide } from '../../../scripts/build-user-guide.mjs';
 import { CHANGELOG, PRE_VERSIONING_NOTE } from '../src/changelog.ts';
 import { releaseNotesPlugin } from './release-notes.mjs';
@@ -12,7 +13,7 @@ import { scriptElements } from './served-headers.mjs';
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const description = 'Free rocket design and flight simulator that runs in your web browser — no install, works on Chromebooks and school computers. OpenRocket-derived physics.';
 
-it('gives every served HTML page exactly one canonical equal to its sitemap URL', () => {
+it('gives each indexable page one canonical equal to its sitemap URL', () => {
   const assets = [];
   const context = { emitFile: asset => assets.push(asset) };
   releaseNotesPlugin(CHANGELOG, PRE_VERSIONING_NOTE).generateBundle.call(context);
@@ -26,6 +27,10 @@ it('gives every served HTML page exactly one canonical equal to its sitemap URL'
   }
   const canonicalUrls = [];
   for (const [path, html] of pages) {
+    if (path === '404.html') {
+      expect(html).toContain('<meta name="robots" content="noindex">');
+      continue;
+    }
     const head = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i)?.[1] ?? '';
     const links = [...head.matchAll(/<link\b[^>]*>/gi)].map(match => match[0]);
     const canonicals = links.filter(tag => /\brel=["']canonical["']/i.test(tag));
@@ -69,10 +74,11 @@ it('compiles classroom guidance with the drafted capabilities', () => {
 it('registers the sitemap and keeps service-worker navigation away from XML', () => {
   const config = read('../vite.config.ts');
   expect(config).toMatch(/\bsitemapPlugin\(\)/);
-  expect(config).toMatch(/navigateFallbackDenylist: \[RELEASES_NAVIGATION, SITEMAP_NAVIGATION\]/);
-  expect(config).toContain("globIgnores: ['releases/**', 'sitemap.xml']");
-  for (const path of ['/sitemap.xml', '/sitemap.xml?crawler=1']) expect(SITEMAP_NAVIGATION.test(path)).toBe(true);
-  for (const path of ['/', '/sitemap.xmlx', '/sitemap.xml/other']) expect(SITEMAP_NAVIGATION.test(path)).toBe(false);
+  expect(config).toContain('navigateFallbackAllowlist: [APP_NAVIGATION]');
+  expect(config).toContain("'sitemap.xml', '404.html'");
+  for (const path of ['/sitemap.xml', '/sitemap.xml?crawler=1', '/sitemap.xml/other']) {
+    expect(APP_NAVIGATION.test(path)).toBe(false);
+  }
   // No repository-generated robots.txt: Cloudflare owns it.
   expect(existsSync(new URL('../public/robots.txt', import.meta.url))).toBe(false);
 });

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTO_APPLY_WINDOW_MS, createSwUpdateStore, isPageUntouched, setIsUntouched, otherTabsOpen, waitingWorkerVersion, swUpdate, isReloadHeld, setReloadHold } from './swUpdate.js';
 import { pageActivity } from './pageActivity.js';
+import * as fileSaving from './saveFile.js';
 
 class Worker extends EventTarget {
   state: ServiceWorkerState = 'installing';
@@ -71,6 +72,254 @@ it('S11-g2 reports a single in-flight manual check and a failed download', async
   finish();
   await Promise.all([check, repeat]);
   expect(s.store.getSnapshot()).toMatchObject({ kind: 'failed', applying: false });
+});
+
+it('Dec21:S11-3 restores retry at 20 seconds and gives a late download no reload permission', async () => {
+  vi.useFakeTimers();
+  const s = setup({ untouched: true });
+  let finish!: () => void;
+  s.reg.update.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  const first = s.store.applyUpdate();
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(s.store.getSnapshot().checking).toBe(true);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'failed', applying: false });
+  expect(s.store.getSnapshot().checking).toBeFalsy();
+  await first;
+  await s.store.applyUpdate();
+  expect(s.reg.update).toHaveBeenCalledTimes(2);
+  s.found(20_001);
+  s.ready();
+  finish();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'ready', applying: false });
+  expect(s.worker.postMessage).not.toHaveBeenCalled();
+  expect(s.reload).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('Dec21:S11-3 lets a late worker claim the page without reloading (initially controlled: %s)', async controlled => {
+  vi.useFakeTimers();
+  const s = setup({ uncontrolled: !controlled });
+  s.reg.update.mockReturnValue(new Promise(() => {}));
+  const check = s.store.applyUpdate();
+  s.found();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'downloading', applying: false });
+  expect(s.store.getSnapshot().checking).toBeFalsy();
+  await check;
+  s.ready();
+  s.reg.waiting = null;
+  s.reg.active = s.worker;
+  s.container.controller = s.worker;
+  s.changeController();
+  await s.store.recheckHeldReload();
+  expect(s.reload).not.toHaveBeenCalled();
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'ready', applying: false, reloadRequired: true });
+  await s.store.applyUpdate();
+  expect(s.reload).toHaveBeenCalledOnce();
+});
+
+it('Dec21:S11-3 drops the timed-out click authorization before another tab takes over', async () => {
+  vi.useFakeTimers();
+  const s = setup();
+  const authorize = vi.fn(() => true);
+  s.reg.update.mockReturnValue(new Promise(() => {}));
+  const check = s.store.applyUpdate(authorize);
+  await vi.advanceTimersByTimeAsync(20_000);
+  await check;
+  authorize.mockClear();
+  setReloadHold(() => true);
+  s.container.controller = new Worker();
+  s.changeController();
+  expect(authorize).not.toHaveBeenCalled();
+  expect(s.reload).not.toHaveBeenCalled();
+});
+
+it('hand r3 offers the check again when a first install fails after the limit', async () => {
+  vi.useFakeTimers();
+  const s = setup({ first: true, installing: true });
+  s.reg.update.mockReturnValue(new Promise(() => {}));
+  const check = s.store.applyUpdate();
+  await vi.advanceTimersByTimeAsync(20_000);
+  await check;
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'downloading', applying: false });
+  s.reg.installing = null;
+  s.worker.change('redundant');
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'failed', applying: false });
+  expect(s.reload).not.toHaveBeenCalled();
+});
+
+it('Dec21:S11-3 clears expired download progress on a true first claim', async () => {
+  vi.useFakeTimers();
+  const s = setup({ first: true });
+  s.reg.update.mockReturnValue(new Promise(() => {}));
+  const check = s.store.applyUpdate();
+  s.found();
+  await vi.advanceTimersByTimeAsync(20_000);
+  await check;
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'downloading', applying: false });
+  s.reg.installing = null;
+  s.reg.active = s.worker;
+  s.container.controller = s.worker;
+  s.changeController();
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'idle', applying: false });
+  expect(s.reload).not.toHaveBeenCalled();
+});
+
+it('Dec21:S11-3 records the waiting worker when an expired update settles before updatefound arrives', async () => {
+  vi.useFakeTimers();
+  const s = setup();
+  let finish!: () => void;
+  s.reg.update.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
+  const check = s.store.applyUpdate();
+  await vi.advanceTimersByTimeAsync(20_000);
+  await check;
+  s.reg.waiting = s.worker;
+  finish();
+  await vi.advanceTimersByTimeAsync(0);
+  s.reg.waiting = null;
+  s.reg.active = s.worker;
+  s.container.controller = s.worker;
+  s.changeController();
+  expect(s.reload).not.toHaveBeenCalled();
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'ready', applying: false, reloadRequired: true });
+});
+
+it('Dec21:S11-3 recognizes a worker first announced after the check times out and still reloads for a later update', async () => {
+  vi.useFakeTimers();
+  const s = setup({ uncontrolled: true });
+  let finish!: () => void;
+  s.reg.update.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
+  const check = s.store.applyUpdate();
+  await vi.advanceTimersByTimeAsync(20_000);
+  await check;
+  s.found();
+  finish();
+  s.ready();
+  s.reg.waiting = null;
+  s.reg.active = s.worker;
+  s.container.controller = s.worker;
+  s.changeController();
+  expect(s.reload).not.toHaveBeenCalled();
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'ready', reloadRequired: true });
+  s.container.controller = new Worker();
+  s.changeController();
+  expect(s.reload).toHaveBeenCalledOnce();
+});
+
+it('Dec21:S11-3 recognizes the checked worker during the gap between activation and its controller claim', async () => {
+  vi.useFakeTimers();
+  const s = setup({ uncontrolled: true });
+  s.reg.update.mockReturnValue(new Promise(() => {}));
+  const check = s.store.applyUpdate();
+  s.found();
+  s.ready();
+  s.reg.waiting = null;
+  s.reg.active = s.worker;
+  await vi.advanceTimersByTimeAsync(20_000);
+  await check;
+  s.container.controller = s.worker;
+  s.changeController();
+  expect(s.reload).not.toHaveBeenCalled();
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'ready', applying: false, reloadRequired: true });
+});
+
+it('Dec21:S11-3 settles a stopped check immediately even if the browser never answers', async () => {
+  vi.useFakeTimers();
+  const s = setup();
+  s.reg.update.mockReturnValue(new Promise(() => {}));
+  const settled = vi.fn();
+  const check = s.store.applyUpdate().then(settled);
+  expect(s.store.getSnapshot()).toMatchObject({ applying: true, checking: true });
+  s.stop();
+  expect(s.store.getSnapshot().applying).toBe(false);
+  expect(s.store.getSnapshot().checking).toBeFalsy();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(settled).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+  await check;
+});
+
+it('Dec21:S11-3 detects an activation made redundant without a statechange before the fallback', async () => {
+  vi.useFakeTimers();
+  const s = setup({ waiting: true });
+  await s.store.applyUpdate();
+  s.reg.waiting = null;
+  s.worker.state = 'redundant';
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(s.reload).not.toHaveBeenCalled();
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'failed', applying: false });
+});
+
+it('Dec21:S11-3 ends a pending check when the installing worker becomes redundant', async () => {
+  vi.useFakeTimers();
+  const s = setup();
+  s.reg.update.mockReturnValue(new Promise(() => {}));
+  const check = s.store.applyUpdate();
+  s.found();
+  s.reg.installing = null;
+  s.worker.change('redundant');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'failed', applying: false });
+  expect(s.store.getSnapshot().checking).toBeFalsy();
+  await check;
+});
+
+it('Dec21:S11-3 clears Updating when the requested worker becomes redundant during activation', async () => {
+  vi.useFakeTimers();
+  const s = setup({ waiting: true });
+  await s.store.applyUpdate();
+  expect(s.store.getSnapshot().applying).toBe(true);
+  s.reg.waiting = null;
+  s.worker.change('redundant');
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'failed', applying: false });
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(s.reload).not.toHaveBeenCalled();
+});
+
+it('Dec21:S11-3 clears Updating when an already tracked worker replaces the redundant activation target', async () => {
+  const s = setup({ waiting: true });
+  const replacement = new Worker();
+  s.reg.installing = replacement;
+  s.reg.dispatchEvent(new Event('updatefound'));
+  await s.store.applyUpdate();
+  expect(s.store.getSnapshot().applying).toBe(true);
+  s.reg.installing = null;
+  s.reg.waiting = replacement;
+  s.worker.change('redundant');
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'ready', applying: false });
+  expect(s.reload).not.toHaveBeenCalled();
+});
+
+it('Dec21:S11-3 clears Updating when an offline repair never answers and revokes its reload', async () => {
+  vi.useFakeTimers();
+  const s = setup();
+  let mayReload: (() => boolean) | undefined;
+  s.store.deferReload(authorize => {
+    mayReload = authorize;
+    return new Promise(() => {});
+  });
+  const repair = s.store.applyUpdate();
+  expect(s.store.getSnapshot().applying).toBe(true);
+  expect(mayReload?.()).toBe(true);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'ready', applying: false, reloadRequired: true, repairFailed: true });
+  expect(mayReload?.()).toBe(false);
+  await repair;
+});
+
+it('Dec21:S11-2 also holds a confirmed update reload if a write starts after activation is requested', async () => {
+  const s = setup({ waiting: true });
+  const saving = vi.spyOn(fileSaving, 'isSavingFile').mockReturnValue(false);
+  try {
+    await s.store.applyUpdate(() => true);
+    saving.mockReturnValue(true);
+    s.changeController();
+    expect(s.reload).not.toHaveBeenCalled();
+    saving.mockReturnValue(false);
+    await s.store.applyUpdate(() => true);
+    expect(s.reload).toHaveBeenCalledOnce();
+  } finally { saving.mockRestore(); }
 });
 
 it('S11-2 requires a new Reload click after the fallback was held and the import finished before takeover', async () => {
@@ -443,7 +692,9 @@ describe('native update lifecycle', () => {
     vi.useFakeTimers();
     const s = setup({ waiting: true });
     await s.store.applyUpdate();
+    expect(s.store.getSnapshot().applying).toBe(true);
     s.stop();
+    expect(s.store.getSnapshot().applying).toBe(false);
     s.changeController();
     await vi.advanceTimersByTimeAsync(5000);
     expect(s.reload).not.toHaveBeenCalled();

@@ -147,7 +147,7 @@ import { loadPresets } from './services/presets.js';
 import { componentCsv, componentTable } from './services/componentTable.js';
 import { CSV_BOM, GLB_MIME, rocketDisplayName, rocketFileStem } from './services/fileName.js';
 import { offeredDesignFileName, designFileLabel, designFileTitle, documentTitle, openedDesignFileRef, savedDesignFileRef, type DesignFileRef } from './services/designFileName.js';
-import { isSavingFile, onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote, type SaveOutcome } from './services/saveFile.js';
+import { afterFileSaves, isSavingFile, onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote, type SaveOutcome } from './services/saveFile.js';
 import { tableToXlsx, XLSX_MIME } from './services/xlsx.js';
 import { exportCdx1 } from './services/rasaeroFile.js';
 import { cdx1StageFigures } from './services/cdx1StageFigures.js';
@@ -179,7 +179,7 @@ import {
 } from './services/simStore.js';
 import { APP_VERSION } from './version.js';
 import { useVersionCheck } from './services/versionCheck.js';
-import { applyUpdate, setIsUntouched, setReloadHold, settleReloadHold, useSwUpdate } from './services/swUpdate.js';
+import { applyUpdate, SAVE_BEFORE_RELOAD, setIsUntouched, setReloadHold, settleReloadHold, useSwUpdate } from './services/swUpdate.js';
 import { pageActivity } from './services/pageActivity.js';
 import { DebugLogDownload } from './components/DebugLogDownload.js';
 import { knownUnlitIgnition } from './services/ignitionEvent.js';
@@ -412,6 +412,9 @@ export function App() {
   // version.json, plus on-demand and hourly checks on return. Never polls.
   const { state: updateState, recheck: recheckVersion } = useVersionCheck();
   const swUpdateState = useSwUpdate();
+  useEffect(() => {
+    if (swUpdateState.kind === 'downloading' || swUpdateState.kind === 'failed') recheckVersion('version-only');
+  }, [recheckVersion, swUpdateState.kind]);
   const offlineState = useOfflineStatus();
   // Mountain Man Rockets site band + footer strip, and the feedback routes
   // below. ONE call for all three: the hook fetches once per mount, so the
@@ -1505,6 +1508,13 @@ export function App() {
     designWorkNow.current = hasDesignWork;
   });
   const [confirmUpdate, setConfirmUpdate] = useState(false);
+  const [waitingForSaveToReload, setWaitingForSaveToReload] = useState(false);
+  const holdReloadForSave = () => {
+    if (!isSavingFile()) return false;
+    setWaitingForSaveToReload(true);
+    void afterFileSaves().then(() => setWaitingForSaveToReload(false));
+    return true;
+  };
   const reloadWarning = dirty
     ? 'This tab has unsaved changes: save them (.ork) if you want to keep them, then Reload.'
     : sessionConflict ? 'This tab is waiting because another tab changed the autosave. Save this design (.ork) if you want to keep it, then Reload.'
@@ -1513,11 +1523,12 @@ export function App() {
       ? 'Save this tab’s design as an .ork file and finish or cancel the pending open first. Reloading can lose this tab’s work.'
       : pendingMotorChoices.length ? 'The selected motor is still loading. Reloading now will discard this choice.' : null;
   const onApplyUpdate = (source: HTMLButtonElement, confirmed = false) => {
+    if (holdReloadForSave()) return;
     if (pendingDesignOpen || motorQuestionPending.current || pageActivity.importsInProgress() > 0) {
       setFileNote('Finish or cancel the pending open before reloading. Save this tab’s design as an .ork file first if you want to keep it.', 'warn', true, 'caution');
       return;
     }
-    if (reloadActivity.current || openModalCount() > 0 || isSavingFile() || flightWorkInProgress()) {
+    if (reloadActivity.current || openModalCount() > 0 || flightWorkInProgress()) {
       setFileNote('Finish or close the work in progress before reloading.', 'warn');
       return;
     }
@@ -2704,13 +2715,14 @@ export function App() {
     legacyPositions: () => writeTree(dismissLegacyPositions(treeRef.current)),
   }), ...cancelledDoorNotes.map(note => ({ id: `cancelled-design-action-${note.id}`, text: note.text, severity: 'warn' as const,
     onDismiss: () => setCancelledDoorNotes(previous => previous.filter(entry => entry.id !== note.id)) })),
+  ...(waitingForSaveToReload ? [{ id: 'reload-waiting-for-save', text: SAVE_BEFORE_RELOAD, severity: 'warn' as const }] : []),
   ...(guideNotice ? [guideNotice] : []), ...(motorLoadoutRepair ? [motorLoadoutRepair] : []), ...(catalogueNotice ? [catalogueNotice] : []),
   ...(quickPickFailure && failedQuickPickMount && tab !== 'motors' ? [{
     id: 'quick-pick-failure', text: quickPickFailure.text, severity: 'warn' as const,
     onDismiss: () => setQuickPickFailure(null),
   }] : [])],
   // eslint-disable-next-line react-hooks/exhaustive-deps -- components and legacy check deliberately: a rename must not re-run this (row 513)
-  [buildError, buildFailed, motorFailures, fileNoteInForce, guideNotice, setFileNote, cancelledDoorNotes, motorLoadoutRepair, catalogueNotice,
+  [buildError, buildFailed, motorFailures, fileNoteInForce, guideNotice, setFileNote, cancelledDoorNotes, waitingForSaveToReload, motorLoadoutRepair, catalogueNotice,
     restoredByOlderBuild, timeStepMigrated, timeStepMigratedFrom, padMassNote, runsCapped,
     tree.components, legacyPositionCheck, treeRef, writeTree, assigned, prefs.units.motorDimensions, quickPickFailure, failedQuickPickMount, tab]);
 
@@ -5546,6 +5558,7 @@ export function App() {
                 : "Reload this tab from the autosave, which holds the other tab's design. This tab's unsaved changes are discarded — Save .ork first to keep them."}
               onClick={() => {
                 if (motorChoicePending()) return;
+                if (holdReloadForSave()) return;
                 leavingForOtherTab.current = true;
                 window.location.reload();
               }}>

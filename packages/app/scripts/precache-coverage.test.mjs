@@ -105,6 +105,11 @@ describe('precache coverage — every built file is offline, or deliberately not
         'assets/rajdhani-latin-600-normal-CXCVEoA9.woff2', 'assets/engine-0a1b2c3d.wasm']) {
         writeFileSync(join(dist, f), '');
       }
+      expect(() => checkDist(dist)).toThrow('The build must include 404.html.');
+      writeFileSync(join(dist, '404.html'), '');
+      expect(() => checkDist(dist)).toThrow(/sw\.js.*offline copy check/);
+      writeFileSync(join(dist, 'sw.js'), SW_MIN + "\nself.addEventListener('message', event => {\n"
+        + "  const type = event.data?.type;\n  if (type !== 'MMR_PRECACHE_READY' || !event.ports[0]) return;\n});");
       expect(checkDist(dist)).toEqual(['assets/engine-0a1b2c3d.wasm']);
       rmSync(join(dist, 'sw.js'));
       expect(() => checkDist(dist)).toThrow(/no sw\.js/);

@@ -137,11 +137,19 @@ export function checkServedHeaders(html, headersText) {
   } catch (error) {
     return [...problems, error.message];
   }
-  const policies = (blocks['/*'] ?? []).filter(([name]) => name.toLowerCase() === 'content-security-policy');
-  if (policies.length !== 1) problems.push('Expected one Content-Security-Policy for /*');
-  const directives = cspDirectives(policies[0]?.[1] ?? '');
+  const policiesFor = pairs => pairs.filter(([name]) => asciiLower(name) === 'content-security-policy')
+    .flatMap(([, value]) => value.split(','));
+  const policies = Object.values(blocks).flatMap(policiesFor);
+  if (policies.length !== 1 || policiesFor(blocks['/*'] ?? []).length !== 1 || !policies[0]?.trim()) {
+    problems.push('Expected one Content-Security-Policy for /*');
+  }
   const pages = (Array.isArray(html) ? html : [html]).map(scanPageResources);
   const expected = new Set(pages.flatMap(({ hashes }) => hashes));
+  for (const policy of policies) checkPolicy(cspDirectives(policy), pages, expected, problems);
+  return problems;
+}
+
+function checkPolicy(directives, pages, expected, problems) {
   const scriptPolicy = directives.has('script-src') ? 'script-src' : 'default-src';
   const scriptElementPolicy = directives.has('script-src-elem') ? 'script-src-elem' : scriptPolicy;
   const manifestPolicy = directives.has('manifest-src') ? 'manifest-src' : 'default-src';
@@ -178,7 +186,6 @@ export function checkServedHeaders(html, headersText) {
   }
   // Vite injects the same-origin manifest link into the app page at build time.
   if (hasModule || pages.some((page) => page.hasManifest)) requireSelf(manifestPolicy, 'the PWA manifest');
-  return problems;
 }
 
 /** All emitted HTML shares the /* policy, so compare its combined hash set. */

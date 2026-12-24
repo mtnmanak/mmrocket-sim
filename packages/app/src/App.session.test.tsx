@@ -13,6 +13,7 @@ import type { DelayResolution } from './services/autoDelaySolver.js';
 import { engineTree, findNode, findParent, motorMounts, removeNode, updateNode } from './tree/treeModel.js';
 import type { SessionState } from './services/session.js';
 import * as sessionService from './services/session.js';
+import * as fileSaving from './services/saveFile.js';
 import { exportOrk, importOrk } from './services/orkFile.js';
 import { padMassSetKey } from './services/configSync.js';
 import { designFingerprint, type DesignSnapshot } from './services/dirtyState.js';
@@ -1675,7 +1676,7 @@ describe('the 500-run cap is reported (audit 2026-09-22)', () => {
 describe('another tab\'s autosave is not overwritten (audit 2026-09-22)', () => {
   const CONFLICT = 'changed in another tab';
 
-  it('AS1 failed Keep leaves both banners and Load other tab survives the page-hide flush', async () => {
+  it('AS1 failed Keep leaves both banners and Load other tab waits for the save (Dec21:S11-b4)', async () => {
     let host = await mountApp();
     await waitFor(starterStored, 'the starter motor to be autosaved');
     await settle(600);
@@ -1702,6 +1703,19 @@ describe('another tab\'s autosave is not overwritten (audit 2026-09-22)', () => 
     expect(host.querySelector('.session-conflict-alert')?.textContent).toContain(CONFLICT);
     const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
     onTestFinished(() => { reload.mockRestore(); });
+    // Dec21:S11-b4: the pending file write is the only copy of these edits.
+    const saving = vi.spyOn(fileSaving, 'isSavingFile').mockReturnValue(true);
+    let finishSave!: () => void;
+    const settled = vi.spyOn(fileSaving, 'afterFileSaves').mockReturnValue(new Promise(resolve => { finishSave = resolve; }));
+    try {
+      await act(async () => { button(host, 'Load the other tab').click(); });
+      expect(reload).not.toHaveBeenCalled();
+      expect(host.querySelector('.notice-bar')?.textContent).toContain('Wait for the save to finish before reloading.');
+      const leave = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(leave);
+      expect(leave.defaultPrevented).toBe(true);
+    } finally { saving.mockRestore(); settled.mockRestore(); await act(async () => finishSave()); }
+    expect(host.querySelector('.notice-bar')?.textContent ?? '').not.toContain('Wait for the save to finish before reloading.');
     await act(async () => { button(host, 'Load the other tab').click(); });
     expect(reload).toHaveBeenCalledOnce();
     await act(async () => { window.dispatchEvent(new Event('pagehide')); });

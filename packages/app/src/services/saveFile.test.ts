@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { downloadBlob, downloadBlobWithOutcome, downloadSettingHint, isSavingFile, onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote } from './saveFile.js';
+import { afterFileSaves, downloadBlob, downloadBlobWithOutcome, downloadSettingHint, isSavingFile, onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote } from './saveFile.js';
 
 /**
  * A tester on Windows 10 + Chrome: *"When I click on save ORK or others it
@@ -79,15 +79,21 @@ describe('saveFile — with a Save-As dialog (Chrome, Edge)', () => {
         createWritable: async () => ({ write: async () => {}, close: async () => {} }),
       });
     const first = saveFile('first', OPTS);
+    // Dec21:S11-2: the reload message can clear when all saves have settled.
+    const settled = vi.fn();
+    const wait = afterFileSaves().then(settled);
     try {
       await expect(saveFile('second', OPTS)).resolves.toMatchObject({ kind: 'saved' });
       expect(callsDuringPicker).toEqual([true]);
       expect(isSavingFile()).toBe(true);
+      expect(settled).not.toHaveBeenCalled();
     } finally {
       cancelPicker(new DOMException('The user aborted a request.', 'AbortError'));
       await expect(first).resolves.toEqual({ kind: 'cancelled' });
     }
     expect(isSavingFile()).toBe(false);
+    await wait;
+    expect(settled).toHaveBeenCalledOnce();
   });
   it('S2-1 distinguishes equal basenames and recognizes different handles for the same entry', async () => {
     const handle = (path: string) => ({ name: 'Rocket.ork',
