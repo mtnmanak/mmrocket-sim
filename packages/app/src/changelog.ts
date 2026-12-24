@@ -355,7 +355,7 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     "version": "0.244",
-    "date": "2026-12-14",
+    "date": "2026-12-15",
     "title": "Lower subsonic base drag in the Rogers Kbf, Supersonic, Hybrid and Auto models, from measured data",
     "summary": [
       "In Rogers Modified Barrowman (Kbf), Supersonic, Hybrid and Auto, the drag of the rocket’s blunt tail (and of a step down to a narrower tube) between about Mach 0.35 and Mach 1.05 is now taken from NACA and NASA base-drag measurements, which put it lower than the formula the app used before.",

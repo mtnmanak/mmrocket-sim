@@ -9,6 +9,86 @@ it('Dec21:S4a-4 names Auto-align fin sets in the canted plate instructions', () 
   expect(html().includes('<strong>🧭 Auto-align fin sets</strong> also checks whether a canted plate')).toBe(true);
 });
 
+it('Dec21:BX-16 qualifies the ignition default in both places', () => {
+  const rendered = html();
+  for (const paragraph of [
+    rendered.match(/<p>The app has to start somewhere.*?<\/p>/s)?.[0],
+    rendered.match(/<p id="glossary-ignition-event-ignition-delay"[^>]*>.*?<\/p>/s)?.[0],
+  ]) {
+    expect.soft(paragraph).toContain('burnout + 1 s');
+    expect.soft(paragraph).toMatch(/mount['’]s own setting.*configuration override/);
+  }
+  for (const entry of ['black-powder-motor', 'composite-motor', 'ejection-charge', 'hybrid-motor']) {
+    const paragraph = rendered.match(new RegExp(`<p id="glossary-${entry}"[^>]*>.*?</p>`, 's'))?.[0];
+    expect.soft(paragraph, entry).toMatch(/no ignition setting (?:is )?saved for the mount or configuration/);
+  }
+});
+
+it('Dec21:S13a-10-3 explains why the two drag curves can overlap', () => {
+  const rendered = html();
+  for (const paragraph of [
+    rendered.match(/<li>The main chart shows the .*?<\/li>/s)?.[0],
+    rendered.match(/<p id="glossary-drag-analysis-aerodynamic-sweep"[^>]*>.*?<\/p>/s)?.[0],
+  ]) expect.soft(paragraph).toContain('no stage with an exit has an exposed base');
+});
+
+it('Dec21:S13a-11-2 explains what a blank nozzle writes in every CDX1 description', () => {
+  const rendered = html();
+  const automaticExit = '.CDX1 writes the automatic exit for the loaded motors, or 0 (OFF) if there is no automatic exit, with any aerodynamics model.';
+  expect(rendered.split(automaticExit)).toHaveLength(4);
+});
+
+it('Dec21:S13a-12-2 and Dec21:S13a-13-1 separate tumbling from the large-angle warning', () => {
+  const rendered = html();
+  for (const paragraph of [
+    rendered.match(/<li><strong>Small-angle \/ attached-flow aerodynamics\.<\/strong>.*?<\/li>/s)?.[0],
+    rendered.match(/<p id="glossary-stall"[^>]*>.*?<\/p>/s)?.[0],
+    rendered.match(/<p id="glossary-tumble-tumbling"[^>]*>.*?<\/p>/s)?.[0],
+  ]) {
+    expect.soft(paragraph).toMatch(/filtered angle of attack[^.]*above 60°/);
+    expect.soft(paragraph).toMatch(/17\.5°[^.]*warning.*Separated stages/);
+    expect.soft(paragraph).not.toMatch(/unstable (?:rocket|one).*tumbl/);
+  }
+  expect(rendered.match(/<p id="glossary-tumble-tumbling"[^>]*>.*?<\/p>/s)?.[0]).toContain('nothing makes lift tumbles at once');
+});
+
+it('Dec21:S13a-12-3 names all plugged labels in the motor browser', () => {
+  const paragraph = html().match(/<p id="glossary-plugged-motor-p-delay"[^>]*>.*?<\/p>/s)?.[0];
+  expect(paragraph).toMatch(/Plugged — no ejection charge.*Custom \(plugged\).*purchase name/);
+});
+
+it('Dec21:S13a-15-3 describes the recovery copy during a motor change', () => {
+  const paragraph = html().match(/<p>The typed-exit comparison includes motors.*?<\/p>/s)?.[0];
+  expect(paragraph).toMatch(/autosave keeps the new motor.*positive exit typed for the previous motor blank.*\.ork.*share link.*\.CDX1/s);
+});
+
+it('Dec21:S13a-16-1 explains the motor link notice for an unsold catalogue delay', () => {
+  const paragraph = html().match(/<p>An unknown motor loads nothing from the link.*?<\/p>/s)?.[0];
+  expect(paragraph).toMatch(/catalogue lists.*sold with.*opening notice.*Custom simulation/);
+});
+
+it('Dec21:S13a-16-5 distinguishes the two booster recovery messages', () => {
+  const paragraph = html().match(/<p id="glossary-ballistic-descent"[^>]*>.*?<\/p>/s)?.[0];
+  expect(paragraph).toMatch(/has NO recovery device.*none is fitted.*recovery device never opened.*device is fitted/);
+});
+
+it('Dec21:S13a-17-3 points to the Flight tooltip for the selected adjustable delay', () => {
+  const paragraph = html().match(/<p id="glossary-motor-designation-common-name"[^>]*>.*?<\/p>/s)?.[0];
+  expect(paragraph).toMatch(/adjustable.*only the motor name.*Flight<\/strong> tooltip.*delay/);
+});
+
+it('Dec21:S13a-17-4 uses the same fixed-delay label in the drawing and the strip', () => {
+  const paragraph = html().match(/<p id="glossary-schematic-2d"[^>]*>.*?<\/p>/s)?.[0];
+  expect(paragraph).toContain('<code>D10-5W</code> as shown in the vitals strip');
+});
+
+it('Dec21:S13a-1-2 distinguishes mirror skipping from mixed-ring eligibility', () => {
+  const rendered = html();
+  const mirrors = rendered.match(/<p><strong>Skip mirror arrangements<\/strong> starts off.*?<\/p>/s)?.[0];
+  expect(mirrors).toContain('directly inside the same body tube');
+  expect(rendered).toContain('same body tube, inner tube or tube coupler as parent');
+});
+
 it('Dec21:S7f-2 explains which catalogue Apply uses for all mounts', () => {
   expect(html().includes('An update that arrives during <strong>Apply</strong> does not change it: every affected mount and configuration gets the catalogue you chose from.')).toBe(true);
 });

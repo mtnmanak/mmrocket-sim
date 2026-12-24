@@ -950,8 +950,13 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
             )}
             {!sweep.hasNozzle && (
               <p className="motor-db-meta" style={{ marginTop: 4 }}>
-                Set a stage <strong>nozzle exit diameter</strong> to see a distinct power-on curve
-                (motor exhaust lowers base drag during boost).
+                Set a positive stage <strong>nozzle exit diameter</strong> to show the power-on curve.
+              </p>
+            )}
+            {sweep.hasNozzle && sweep.powerOn.total.every((cd, i) => cd === sweep.powerOff.total[i]) && (
+              <p className="motor-db-meta" style={{ marginTop: 4 }}>
+                The two curves are the same here: either no stage with an exit has an exposed base that can get the reduction,
+                or the aerodynamics model is Classic Extended Barrowman, which has no nozzle effects.
               </p>
             )}
           </div>

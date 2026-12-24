@@ -78,6 +78,11 @@ it('Dec21:S8b-g8 lists the API workspace and its inclusion in root npm test', ()
   expect(root).toMatch(/npm test\s+# engine, app and API test suites/);
 });
 
+it('Dec21:S13a-16-1 describes the catalogue-only delay accepted by the motor-link reader', () => {
+  const mount = readmeLines.find(line => line.startsWith('`launchMount` names')) ?? '';
+  expect(mount).toMatch(/catalogue lists for that motor.*can be drilled to.*fixed-delay motor.*Custom simulation/);
+});
+
 it('describes recorded ignition and its no-events fallback rather than installed motors', () => {
   expect(readme).not.toContain('installed motors with counts');
   expect(readme).not.toContain('The motor list uses post-projection ignition');

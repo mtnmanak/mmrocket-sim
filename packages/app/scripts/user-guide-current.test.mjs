@@ -379,7 +379,7 @@ it('S3a-b2 r3 distinguishes refused rail-button typing from the restore clamp', 
 it('S7b-2 guide qualifies full-stage formulas and explains typed shares', () => {
   const markdown = readFileSync(SRC, 'utf8');
   expect(markdown).toContain('This full-stage formula applies while every motor burns');
-  expect(markdown).toContain('While every motor burns, the kernel subtracts the full nozzle-exit area');
+  expect(markdown).toContain('While every motor burns, the kernel subtracts up to the full nozzle-exit area from the stage’s exposed aft-most base');
   expect(markdown).toContain('The full stage exit area applies only while all motors burn');
   expect(markdown).toContain('A typed stage area is divided among all installed motor copies by their usable exit areas');
   expect(markdown).toContain('including motors that never light; if any exit is unknown');
@@ -502,8 +502,8 @@ it('J23N r4 explains CDX1 automatic-mode loss and the drag curve sentence', () =
   expect(md).toContain('preserves typed serial-stage exits and explicit 0 (OFF) for the sustainer and each booster that carries an exported RASAero engine');
   expect(md.match(/the sustainer and each booster that carries an exported RASAero engine/g)).toHaveLength(3);
   expect(md.split('A booster without an exported engine loses its nozzle exit and reopens as 0 (OFF).')).toHaveLength(4);
-  expect(md).toContain('automatic motor-following is lost on reopen');
-  expect(md).toContain('or 0 (OFF) when none is flown');
+  expect(md).toMatch(/automatic motor-following is lost on reopen/i);
+  expect(md).toContain('or 0 (OFF) if there is no automatic exit, with any aerodynamics model');
   expect(md).not.toContain('reopening may independently fill');
   expect(md).not.toContain(') and a dashed **power-on** curve appears:');
   expect(md).toContain('If you re-import an EX motor with a different nozzle while it stays mounted, its automatic exit can change after save and reopen or in a headless flight.');

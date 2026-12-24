@@ -19,7 +19,7 @@ export function nozzleExportNotes(tree: RocketTree, format: '.rkt' | '.CDX1', ex
         const reason = switchedOffWithMotor[index] ? 'this booster is switched off' : 'it has no exported engine';
         return [`${name}: .CDX1 writes 0 (OFF) for this stage because ${reason}, so any automatic exit is lost and the stage reopens with nozzle effects off. Keep an .ork copy.`];
       }
-      return [`${name}: .CDX1 writes the flown automatic exit, or 0 (OFF) when none is flown; automatic motor-following is lost on reopen. Keep an .ork copy.`];
+      return [`${name}: .CDX1 writes the automatic exit for the loaded motors, or 0 (OFF) if there is no automatic exit, with any aerodynamics model. Reopening loses automatic motor-following. Keep an .ork copy.`];
     }
     if (typeof d !== 'number' || !Number.isFinite(d) || d < 0) return [];
     if (format === '.CDX1' && s.type !== 'parallelstage') return [];

@@ -126,6 +126,11 @@ describe('nozzle file contract', () => {
     expect(notes.join(' ')).toContain('Nozzle exits stated for individual motors in the design file are not kept');
   });
 
+  it('Dec21:S13a-11-2 explains the blank CDX1 exit without implying it has to fly', () => {
+    const notes = nozzleExportNotes(applyStageNozzles(design(), { core: null }), '.CDX1');
+    expect(notes[0]).toContain('.CDX1 writes the automatic exit for the loaded motors, or 0 (OFF) if there is no automatic exit, with any aerodynamics model.');
+  });
+
   it('reports unsupported exports including OFF, keeping serial RASAero positive exits separate', () => {
     const t = applyStageNozzles(design(), { boost: 0.02, nested: 0 });
     expect(nozzleExportNotes(t, '.CDX1')).toHaveLength(2);

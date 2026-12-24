@@ -321,7 +321,7 @@ describe('lossy fix regressions', () => {
     d.motors.boost!.manufacturer = 'AeroTech';
     const supported = checkFormatLoss('cdx1', d);
     expect(supported.losses.join('\n')).not.toContain('Booster nozzle');
-    expect(supported.losses.some(n => n.startsWith('EX Booster: .CDX1 writes the flown'))).toBe(!typed);
+    expect(supported.losses.some(n => n.startsWith('EX Booster: .CDX1 writes the automatic exit for the loaded motors'))).toBe(!typed);
     expect(exportCdx1({ name: 'Supported booster', tree: d.tree, motors: d.motors }))
       .not.toContain('<Booster1NozzleDiameter>0</Booster1NozzleDiameter>');
   });

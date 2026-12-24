@@ -359,6 +359,20 @@ describe('DragPanel — sweep conditions', () => {
     expect(host.textContent?.split(note).length).toBe(multiStage && hasNozzle ? 2 : 1);
   });
 
+  it.each([
+    { curves: 'equal', factor: 1, hasNozzle: true, shown: true },
+    { curves: 'different', factor: 0.9, hasNozzle: true, shown: false },
+    { curves: 'without an exit', factor: 1, hasNozzle: false, shown: false },
+  ])('Dec21:S13a-10-3 says why the two curves are the same, only when they are ($curves)', ({ factor, hasNozzle, shown }) => {
+    const rocket = stubRocket(calls);
+    const sweep = stubSweep();
+    vi.spyOn(rocket, 'dragSweep').mockReturnValue({ ...sweep, hasNozzle,
+      powerOn: { ...sweep.powerOn, total: sweep.powerOff.total.map(cd => cd * factor) } });
+    act(() => root.render(<PrefsProvider><DragPanel rocket={rocket} open /></PrefsProvider>));
+    expect(host.textContent?.includes('The two curves are the same here')).toBe(shown);
+    expect(host.textContent).not.toContain('to see a distinct power-on curve');
+  });
+
   it('Dec21:S3b-b2 adds the same assumption to the CSV without changing its table', async () => {
     const rocket = stubRocket(calls);
     vi.spyOn(rocket, 'dragSweep').mockReturnValue({ ...stubSweep(), hasNozzle: true });
