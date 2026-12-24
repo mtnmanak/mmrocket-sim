@@ -22,9 +22,11 @@ function errorText(error: unknown): string {
   catch { return 'Unknown browser error'; }
 }
 
-/** While files are missing the app looks again, and each look asks the worker to download them: soon as long as it does, then less and less often. */
-const LOOK_WHILE_REPAIRING_MS = 5000;
-const LOOK_AGAIN_MS = [10_000, 30_000, 60_000, 300_000] as const;
+/**
+ * While files are missing the app looks again, and each look asks the worker to download them. Most downloads take a moment, some take minutes;
+ * a worker that is not downloading has just failed, so the next tries come less and less often.
+ */
+const LOOK_AGAIN_MS = { repairing: [500, 1000, 2000, 5000], waiting: [10_000, 30_000, 60_000, 300_000] };
 
 /** No stored flag: readiness belongs to this browser/container and this load. */
 export function createOfflineStatusStore() {
@@ -48,14 +50,16 @@ export function createOfflineStatusStore() {
     : ready ? readyStatus(controller, 'The complete offline copy is cached.') : downloadMissing(controller, incompleteOfflineCopy);
 
   let nextLook: ReturnType<typeof setTimeout> | undefined;
-  let looks = 0;
+  let looks = { repairing: 0, waiting: 0 };
   function publishWorker(sw: ServiceWorkerContainer, controller: ServiceWorker, ticket: number, answer: PrecacheAnswer | undefined): void {
     if (ticket !== generation || sw.controller !== controller) return;
     // No answer this time from a worker that has answered before: what is shown stays.
     if (answer) publish(workerStatus(controller, answer.ready));
     if (state.kind === 'ready' || answer?.ready === null || navigator.onLine === false) return;
-    const delay = answer?.repairing ? LOOK_WHILE_REPAIRING_MS : LOOK_AGAIN_MS[Math.min(looks++, LOOK_AGAIN_MS.length - 1)]!;
-    nextLook = setTimeout(() => { void recheck(); }, delay);
+    const phase = answer?.repairing ? 'repairing' : 'waiting';
+    if (phase === 'waiting') looks.repairing = 0;
+    const delays = LOOK_AGAIN_MS[phase];
+    nextLook = setTimeout(() => { void recheck(); }, delays[Math.min(looks[phase]++, delays.length - 1)]);
   }
 
   // registerSW has no general "controlling" callback. Its onNeedReload is an
@@ -98,9 +102,9 @@ export function createOfflineStatusStore() {
     onChecked?.(next, empty);
     publish(next);
     // A worker from before the protocol, or one that was slow with its first answer: ask once more.
-    if (silent && looks === 0) {
-      looks = 1;
-      nextLook = setTimeout(() => { void recheck(); }, LOOK_AGAIN_MS[0]);
+    if (silent && looks.waiting === 0) {
+      looks.waiting = 1;
+      nextLook = setTimeout(() => { void recheck(); }, LOOK_AGAIN_MS.waiting[0]);
     }
   }
 
@@ -127,7 +131,7 @@ export function createOfflineStatusStore() {
         });
     };
     const checkStatus = (allowLifecycleRetry: boolean) => {
-      looks = 0;
+      looks = { repairing: 0, waiting: 0 };
       return recheck((status, reg) => {
         if (status.kind === 'ready') reconnectRequested = false;
         if (!reg || repairPending || navigator.onLine === false) return;

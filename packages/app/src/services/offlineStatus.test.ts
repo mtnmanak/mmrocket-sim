@@ -79,19 +79,19 @@ function live(answer: { ready: boolean | null; repairing?: boolean } | null, onL
 }
 const MISSING = { kind: 'unavailable', reason: 'download missing' };
 
-it('Dec21:S11-b1 asks for missing files on load and looks again every five seconds while the worker downloads them', async () => {
+it('Dec21:S11-b1 asks for missing files on load and looks again while the worker downloads them, soon at first', async () => {
   const page = live({ ready: false, repairing: true });
   start();
   await settle();
   expect(page.asked).toEqual(['repair']);
   expect(store.getSnapshot()).toMatchObject(MISSING);
-  await page.pass(4999);
-  expect(page.asked).toHaveLength(1);
-  await page.pass(1);
-  expect(page.asked).toHaveLength(2);
-  // Six minutes on a slow line: the page goes on looking.
+  for (const [wait, asked] of [[499, 1], [1, 2], [1000, 3], [2000, 4], [4999, 4], [1, 5]] as const) {
+    await page.pass(wait);
+    expect(page.asked, `${wait}`).toHaveLength(asked);
+  }
+  // Six minutes on a slow line: the page goes on looking every five seconds.
   await page.pass(6 * 60_000);
-  expect(page.asked).toHaveLength(2 + 72);
+  expect(page.asked).toHaveLength(5 + 72);
   expect(store.getSnapshot()).toMatchObject(MISSING);
   page.answer = { ready: true, repairing: false };
   await page.pass(5000);
@@ -100,6 +100,21 @@ it('Dec21:S11-b1 asks for missing files on load and looks again every five secon
   await page.pass(24 * 3_600_000);
   expect(page.asked).toHaveLength(asked);
   expect(open).not.toHaveBeenCalled();
+});
+
+it('looks soon again after each new try', async () => {
+  const page = live({ ready: false, repairing: true });
+  start();
+  await page.pass(3500);
+  expect(page.asked).toHaveLength(4);
+  page.answer = { ready: false, repairing: false };
+  await page.pass(5000);
+  expect(page.asked).toHaveLength(5);
+  page.answer = { ready: false, repairing: true };
+  await page.pass(10_000);
+  expect(page.asked).toHaveLength(6);
+  await page.pass(500);
+  expect(page.asked).toHaveLength(7);
 });
 
 it.each(['pageshow', 'online'])('looks less and less often for files that cannot be had, and at once on %s', async event => {
