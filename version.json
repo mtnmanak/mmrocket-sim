@@ -1,5 +1,5 @@
 {
   "version": "0.258",
   "released": "2026-12-24",
-  "note": "Estes minis and older AeroTech names in RASAero files keep their delay. Parts that share a catalogue number find their own size. Recovery sizing leaves out what cannot go into the tube. A nozzle exit typed for a stage of mixed motor sizes is shared by casing size. The 126 test designs that fly give the same numbers."
+  "note": "Estes minis and older AeroTech names in RASAero files keep their delay. Parts that share a catalogue number find their own size. Recovery sizing says when it only estimates the bore of the tube and counts the parachutes that open with the drogue. A nozzle exit typed for a stage of mixed motor sizes is shared by casing size. The 126 test designs that fly give the same numbers."
 }
