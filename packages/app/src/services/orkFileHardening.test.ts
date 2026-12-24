@@ -155,12 +155,11 @@ describe('.ork zip reading is bounded', () => {
 
   it('refuses an entry that declares more than the cap', () => {
     const zip = zipSync({ 'rocket.ork': strToU8(orkXml(BODY_TUBE)) });
-    patchZipEntry(zip, 'rocket.ork', { originalSize: MAX_ZIP_MEMBER_BYTES + 1 });
+    patchZipEntry(zip, 'rocket.ork', { originalSize: 2 * MAX_ZIP_MEMBER_BYTES + 1 });
     // Rejected on the DECLARED size, before the allocation the reader sizes
     // from that same field — a caught Error the user can read, not an
     // out-of-memory tab that takes their open design with it.
-    expect(() => importOrk(buf(zip))).toThrow(/expands to .* MB/);
-    expect(() => importOrk(buf(zip))).toThrow(/not a rocket design/);
+    expect(() => importOrk(buf(zip))).toThrow(/expands to 128 MiB \(134,217,729 bytes\).*limit is 128 MiB/);
   });
 
   it('refuses a short member even when its declared size is within the cap', () => {
@@ -642,7 +641,7 @@ describe('an imported atmosphere is checked before it reaches the engine', () =>
     expect(r.launch?.temperatureC).toBeCloseTo(20, 9);
     expect(atmosphereNotes(r.notes)).toHaveLength(1);
     expect(atmosphereNotes(r.notes)[0]).toMatch(/10\.133 mbar \(0\.299 inHg\)/);
-    expect(atmosphereNotes(r.notes)[0]).toMatch(/standard atmosphere/);
+    expect(atmosphereNotes(r.notes)[0]).toMatch(/standard pressure.*temperature stays in use/);
   });
 
   it('refuses Celsius written into the kelvin-valued element, and says so', () => {

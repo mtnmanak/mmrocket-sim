@@ -31,6 +31,51 @@ const mark = (s: SessionState) => designFingerprint({ ...s, mountMotors: s.mount
   measured: s.measured ?? { massKg: null, cgM: null } });
 
 describe('configuration-layer migration (FC-1)', () => {
+  it('Dec21:S1d-b4 restores an older negative separation delay as zero and discloses the repair', () => {
+    const input = session();
+    input.configLayers = 1;
+    input.savedConfigs![1]!.separations!.stage!.separationDelay = -0.25;
+    const restored = sanitizeSessionFlightLayers(input);
+    expect(restored.savedConfigs![1]!.separations!.stage!.separationDelay).toBe(0);
+    expect(restored.treeRestoreNotes).toEqual([expect.stringMatching(/stage.*separation delay of -0\.25 s was set to 0 s/i)]);
+    expect(sanitizeSessionFlightLayers(restored)).toBe(restored);
+  });
+  it('reports a negative delay kept outside the configurations without calling the settings unreadable', () => {
+    const input = session();
+    input.configLayers = 1;
+    input.detachedOverrides = { separations: { stage: { separationEvent: 'burnout', separationDelay: -0.25, separationAltitude: 200 } } };
+    const restored = sanitizeSessionFlightLayers(input);
+    expect(restored.detachedOverrides!.separations!.stage!.separationDelay).toBe(0);
+    expect(restored.treeRestoreNotes).toEqual([expect.stringMatching(/separation delay of -0\.25 s was set to 0 s/i)]);
+  });
+  it('does not report a delay from settings it had to drop', () => {
+    const input = session();
+    input.configLayers = 1;
+    input.savedConfigs![1]!.separations = { stage: { separationEvent: 'burnout', separationDelay: -0.25, separationAltitude: 'bad' } } as never;
+    const restored = sanitizeSessionFlightLayers(input);
+    expect(restored.savedConfigs![1]!.separations).toEqual({});
+    expect(restored.treeRestoreNotes).toEqual([expect.stringContaining('Unreadable flight settings')]);
+  });
+  it('repairs own and per-configuration negative delays on restore with one caution per part', () => {
+    const input = session();
+    input.configLayers = 1;
+    input.tree.components[0]!.separationDelay = -0.0001;
+    input.tree.components[0]!.children![0]!.deployDelay = -0.25;
+    input.tree.ignitionDefaults = { mount: { event: 'launch', delay: -0.5 } };
+    input.savedConfigs![1]!.deployments!.chute!.deployDelay = -1;
+    input.savedConfigs![1]!.motors.mount!.ignition.delay = -2;
+    const restored = sanitizeSessionFlightLayers(input);
+    expect(restored.tree.components[0]!.separationDelay).toBe(0);
+    expect(restored.tree.components[0]!.children![0]!.deployDelay).toBe(0);
+    expect(restored.tree.ignitionDefaults!.mount!.delay).toBe(0);
+    expect(restored.savedConfigs![1]!.deployments!.chute!.deployDelay).toBe(0);
+    expect(restored.savedConfigs![1]!.motors.mount!.ignition.delay).toBe(0);
+    expect(restored.treeRestoreNotes).toEqual([
+      expect.stringMatching(/deployment delay of -0\.25 s/),
+      expect.stringMatching(/separation delay of -0\.0001 s/),
+      expect.stringMatching(/ignition delay of -0\.5 s/),
+    ]);
+  });
   it('drops the whole unknown separation tuple in layered and detached stored settings', () => {
     const input = session();
     input.configLayers = 1;

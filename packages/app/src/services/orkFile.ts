@@ -1,6 +1,7 @@
 import { canonicalEnum, ENUM_LIMITS, FIELDS, MAX_DIMENSION_M, MAX_STATED_MASS_KG, nearestFinish, supportsCustomSurfaceRoughness, surfaceFinishPresetLabel, surfaceRoughnessOf } from '../tree/schema.js';
 import { recoverAssumedBores } from './assumedBore.js';
 import { noteField } from './noteField.js';
+import { importFlightDelay } from './sessionFlightLayers.js';
 import { boundedWarningEvidence, readableWarning, restoredWarnings, storedWarnings, validStoredWarnings, storedWarningLimitNote } from './storedWarnings.js';
 import { finRootChord } from '../tree/finTab.js';
 import { readDesignProvenance, writeDesignProvenance } from './designProvenance.js';
@@ -43,7 +44,7 @@ import { foldDeployEvent } from '../tree/deployEvent.js';
 import { axialLength, positionOf } from '../tree/position.js';
 import { rocketLength } from '../tree/scaleRocket.js';
 import { MAX_FIN_POINTS, MAX_NESTING, TOO_DEEP_NESTING, TOO_MANY_FIN_POINTS, decodeXml, escapeXml, escapeXmlAttr, lookupTable, parseDecimal, replayXml, unreadableFinPoints, xmlRawText } from './xmlUtil.js';
-import { gunzipCapped, unzipMember } from './zipMember.js';
+import { oversizedFlightDataMessage, unpackDesignXml } from './orkLargeFile.js';
 import { applyPresetLinks, ORK_PRESET_KEYS, type PendingPresetLink, type Preset } from './presets.js';
 import { ORK_PRESET_IMPORT_STATE, ORK_PRESET_KEPT_ATTRIBUTE, presetImportState, presetOverrideFields } from './orkPresetState.js';
 import { includedMotorFigures, OVERRIDE_INCLUDES_MOTOR, STATED_STAGE_FIGURES } from './statedLaunchWeight.js';
@@ -400,22 +401,13 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   // Set when the bytes were not valid UTF-8 and named no other encoding (see
   // decodeXml): the first import note, once there are notes.
   let encodingNote: string | undefined;
+  let oversizedSimulations: number | undefined;
   if (typeof data === 'string') {
     xml = data;
   } else {
-    let bytes: Uint8Array = data instanceof Uint8Array ? data : new Uint8Array(data);
-    if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
-      // Same entry choice as before (an entry named *.ork, else the first) but
-      // BOUNDED: the bare `unzipSync(bytes)` this replaced inflated every
-      // member — every decal, and every crafted 1 GB run of zeros — before a
-      // byte of XML was read, and an out-of-memory tab cannot be caught by the
-      // try/catch around this call. See zipMember.ts.
-      bytes = unzipMember(bytes, '.ork', '.ork', opts?.maxInflatedBytes);
-    } else if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
-      // GZIP, which older OpenRocket releases saved and desktop 24.12 still
-      // opens: under the same cap, as a stream (zipMember.ts gunzipCapped).
-      bytes = gunzipCapped(bytes, '.ork', opts?.maxInflatedBytes);
-    }
+    const { bytes, affected } = unpackDesignXml(data instanceof Uint8Array ? data : new Uint8Array(data),
+      '.ork', '.ork', opts?.maxInflatedBytes);
+    oversizedSimulations = affected;
     ({ xml, note: encodingNote } = decodeXml(bytes));
   }
 
@@ -494,6 +486,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
 
   const ignored = new Set<string>();
   const notes: string[] = encodingNote ? [encodingNote] : [];
+  if (oversizedSimulations) cautionNote(notes, 'I03.stored-flight-size', oversizedFlightDataMessage(oversizedSimulations));
   const text = (el: XmlElement, selector: string): string | null => scalarText(el, selector, notes);
   // Format 1.10 is the newest the app understands (and the format we write).
   const newerFormat = fileVersion > 110;
@@ -719,7 +712,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   // one) flagged legacy, for App to check against the loaded motor before it
   // is applied. Never written again, only read.
   for (const el of Array.from(rocketEl.querySelectorAll(':scope > measuredpadmass'))) {
-    let v = replayXml(el, [el], NaN, raw => {
+    const v = replayXml(el, [el], NaN, raw => {
       const value = parseDecimal(raw);
       return Number.isFinite(value) && value > 0 ? value : undefined;
     }, () => invalidNumberNote(rocketEl, 'measuredpadmass', notes));
@@ -737,12 +730,12 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     if (v > MAX_STATED_MASS_KG) invalidNumberNote(rocketEl, 'measuredpadmass', notes,
       'over the limit; set to the mass limit; check the measurement before flying');
     target.padMassKg = Math.min(v, MAX_STATED_MASS_KG); // last one wins for a duplicated configid
-    if (id === null) {
-      target.padMassLegacy = true;
-      // Describe the repaired reading in the legacy move notice below.
-      v = target.padMassKg;
-      notes.push(`This file's weighed pad mass (${noticeQuantity('mass', v, units, { parenthesized: true })}) was saved by an earlier version beside the airframe figures. It now belongs to the motor it was weighed with, in configuration “${noteField(target.name ?? target.id)}”, and is checked against that motor the first time the design is built — the notice will say whether it was kept.`);
-    }
+    if (id === null) target.padMassLegacy = true;
+    else delete target.padMassLegacy;
+  }
+  for (const target of configs) {
+    if (!target.padMassLegacy || target.padMassKg === undefined) continue;
+    notes.push(`This file's weighed pad mass (${noticeQuantity('mass', target.padMassKg, units, { parenthesized: true })}) was saved by an earlier version beside the airframe figures. It now belongs to the motor it was weighed with, in configuration “${noteField(target.name ?? target.id)}”, and is checked against that motor the first time the design is built — the notice will say whether it was kept.`);
   }
 
   // Null matches any configuration, and an empty id matches unkeyed blocks.
@@ -787,6 +780,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (src.querySelector(':scope > deployaltitude')) o.deployAltitude = num(src, 'deployaltitude', o.deployAltitude, notes, ALTITUDE, { inherited: true });
         if (src.querySelector(':scope > deploydelay')) o.deployDelay = num(src, 'deploydelay', o.deployDelay, notes, undefined, { inherited: true });
       }
+      o.deployDelay = importFlightDelay(o.deployDelay, 'deployment', nameOr(node, 'Recovery device'), notes, node.id);
       const own: DeploymentTuple = { deployEvent: String(node['deployEvent'] ?? 'ejection'),
         deployAltitude: nodeNum(node, 'deployAltitude', 200), deployDelay: nodeNum(node, 'deployDelay', 0) };
       noteLowerStageDeployment(node, o.deployEvent);
@@ -814,6 +808,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (src.querySelector(':scope > deployaltitude')) d.deployAltitude = num(src, 'deployaltitude', d.deployAltitude, scratch, undefined, { inherited: true });
         if (src.querySelector(':scope > deploydelay')) d.deployDelay = num(src, 'deploydelay', d.deployDelay, scratch, undefined, { inherited: true });
       }
+      d.deployDelay = importFlightDelay(d.deployDelay!, 'deployment', nameOr(node, kind), scratch, node.id);
       return d;
     };
     const own = resolve([el]);
@@ -844,6 +839,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
           o.separationAltitude = num(src, 'separationaltitude', o.separationAltitude, notes, ALTITUDE, { inherited: true });
         }
       }
+      o.separationDelay = importFlightDelay(o.separationDelay, 'separation', nameOr(node, 'Stage'), notes, node.id);
       const own: SeparationTuple = { separationEvent: separationEventOf(String(node['separationEvent'] ?? 'ejection')) ?? 'ejection',
         separationDelay: nodeNum(node, 'separationDelay', 0), separationAltitude: nodeNum(node, 'separationAltitude', 200) };
       if (node.id && sparsify(own, o)) c.separations[node.id] = o;
@@ -883,6 +879,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     // Motor overhang (m): aft protrusion past the mount — min-diameter practice.
     const overhang = num(mountEl, 'overhang', 0, notes);
     if (overhang !== 0) node['motorOverhang'] = overhang;
+    const ignitionDelay = (delay: number) => importFlightDelay(delay, 'ignition', nameOr(node, 'Motor mount'), notes, node.id);
     const readIgnition = (src: XmlElement, base: IgnitionTuple, designation: string, bare?: XmlElement): IgnitionTuple => {
       const events = bare ? bare.tagName === 'ignitionevent' ? [bare] : [] : ':scope > ignitionevent';
       const event = replayXml(src, events, base.event, raw => knownIgnitionEvent(raw) ?? undefined,
@@ -895,7 +892,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         });
       return { event,
         delay: bare?.tagName === 'ignitionevent' ? base.delay
-          : num(src, 'ignitiondelay', base.delay, notes, undefined, { inherited: true, fields: bare ? [bare] : undefined }) };
+          : ignitionDelay(num(src, 'ignitiondelay', base.delay, notes, undefined, { inherited: true, fields: bare ? [bare] : undefined })) };
     };
     let ownIgnition: IgnitionTuple = { event: 'automatic', delay: 0 };
     const mountDesignation = text(configScoped(mountEl, 'motor') ?? mountEl, ':scope > designation') ?? nameOr(node, 'mount');
@@ -1010,7 +1007,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         // getMotorConfig reading), over the ignition captured when that motor was read.
         byId('ignitionconfiguration'); // report duplicates; their setters were replayed above
         const base = motorIgnitions.get(cfg.id) ?? ownIgnition;
-        const ignition = appIgnitions.get(cfg.id) ?? base;
+        const appIgnition = appIgnitions.get(cfg.id);
+        const ignition = appIgnition ? { ...appIgnition, delay: ignitionDelay(appIgnition.delay) } : base;
         // An unloaded mount can still own ignition parameters (audit 2026-10-11, FC-2).
         if (sparsify(ownIgnition, ignition)) (cfg.ignitions ??= {})[node.id] = ignition;
         if (!cfgMotorEl) continue; // no motor for this config here — empty
@@ -1908,6 +1906,14 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   }
   for (const node of zeroDensityParts) zeroBulkDensityNote(notes, nameOr(node, node.type), units, node.density);
   const { simEls, simEl } = simulationForConfig(doc, chosenConfigId, notes);
+  const settingsConfig = simEl && simulationConfigId(simEl);
+  if (simEl && chosenConfigId && settingsConfig && settingsConfig !== chosenConfigId
+      && simEl.querySelector(':scope > conditions')) {
+    const simName = noteField(text(simEl, ':scope > name') || 'Unnamed simulation');
+    const config = configById.get(settingsConfig);
+    const source = config ? `configuration “${configLabel(config)}”` : 'a configuration the file no longer has';
+    cautionNote(notes, 'I25.launch-source', `Launch settings came from simulation “${simName}” for ${source}. Check the site, weather and guide under Launch conditions on Motors & Configuration before flying this configuration.`);
+  }
   const readLaunch = (sim: XmlElement | undefined, messages: string[]) => readLaunchConditions(
     sim, ownFile, messages, opts?.distanceUnit, units,
   );
@@ -2296,9 +2302,15 @@ function readLaunchConditions(
         showField: altitudeUnit === undefined ? undefined : (x) => deployAltitudeText(x, altitudeUnit) }, notes);
   }
   const profileFrom = multilevel ? readWindProfile(condEl, launch, notes, launch.launchAltitudeM ?? DEFAULT_CONDITIONS.launchAltitudeM) : NaN;
-  source.windAverage = launch.windAverage ?? DEFAULT_CONDITIONS.windAverage;
-  source.windStdDev = (launch.windLevels ? launch.windStdDev : undefined) ?? (Number.isFinite(sd) ? sd : DEFAULT_CONDITIONS.windStdDev);
-  source.windLevels = launch.windLevels?.map(({ altitude, speed, direction, standardDeviation }) => ({
+  let sourceWind = launch;
+  let sourceProfileFrom = profileFrom;
+  if (multilevel && Number.isFinite(alt) && alt !== launch.launchAltitudeM) {
+    sourceWind = { windAverage: speed };
+    sourceProfileFrom = readWindProfile(condEl, sourceWind, [], alt);
+  }
+  source.windAverage = (Number.isFinite(sourceWind.windAverage) ? sourceWind.windAverage : undefined) ?? DEFAULT_CONDITIONS.windAverage;
+  source.windStdDev = (sourceWind.windLevels ? sourceWind.windStdDev : undefined) ?? (Number.isFinite(sd) ? sd : DEFAULT_CONDITIONS.windStdDev);
+  source.windLevels = sourceWind.windLevels?.map(({ altitude, speed, direction, standardDeviation }) => ({
     altitude, speed, direction, standardDeviation,
   }));
 
@@ -2360,6 +2372,16 @@ function readLaunchConditions(
   launch.longitudeDeg = Number.isFinite(lon)
     ? importLaunchValue(lon, LONGITUDE_DEG_RANGE, { what: 'launch longitude', field: 'Longitude', show: deg }, notes)
     : null;
+  if (!ourOwnFile && Math.abs(lat) > 0 && Math.abs(lat) <= Math.PI / 2) {
+    if (Math.abs(lon) <= Math.PI) {
+      cautionNote(notes, 'I25.site-radians', `The file's latitude ${deg(lat)} and longitude ${deg(lon)} look like they may be in radians (`
+        + `${deg(degreesFromRadians(lat))}, ${deg(degreesFromRadians(lon))} if so). The app kept the stored coordinates as degrees. Check Latitude (°) and Longitude (°) under Launch conditions on Motors & Configuration because the site affects the flight calculation.`);
+    } else {
+      flagNote(notes, { kind: 'I25.site-radians', tier: 'information',
+        text: `The file gives the launch latitude as ${noticeNumber(lat, 4)}°, close to the equator. Some programs store this angle in radians; that would be ${noticeNumber(degreesFromRadians(lat), 2)}°. If your site is not near the equator, correct Latitude (°) under Launch conditions on Motors & Configuration.`,
+      });
+    }
+  }
   // THE DEFAULT READS AS BLANK (review of 2026-09-23). A blank Longitude
   // flies −80.6, and the writer states that; read back as a number, every
   // save and share link turned a blank into a TYPED −80.6 — the greyed
@@ -2380,7 +2402,74 @@ function readLaunchConditions(
     launch.longitudeDeg = null;
   }
 
-  const atmEl = condEl.querySelector(':scope > atmosphere');
+  const atmospheres = Array.from(condEl.querySelectorAll(':scope > atmosphere'));
+  const atmEl = atmospheres.at(-1);
+  let tK = NaN;
+  let pPa = NaN;
+  let temperatureBlank = false;
+  let pressureBlank = false;
+  let humidity = 0;
+  let wasExtended = false;
+  let site = DEFAULT_CONDITIONS.launchAltitudeM;
+  let standardSite = site;
+  const resetWeather = () => {
+    tK = NaN;
+    pPa = NaN;
+    temperatureBlank = false;
+    pressureBlank = false;
+    humidity = 0;
+    standardSite = site;
+  };
+  // Desktop processes setters on close. A changed altitude under ISA resets
+  // the weather even between two blocks, while extended ISA keeps it.
+  const weatherNotes = atmEl?.getAttribute('model') === 'extendedisa' ? notes : [];
+  for (const block of atmospheres.length ? Array.from(condEl.children) : []) {
+    if (block.tagName === 'launchaltitude') {
+      const changedSite = num(condEl, 'launchaltitude', site, [], undefined, { fields: [block] });
+      if (changedSite !== site) {
+        site = changedSite;
+        if (!wasExtended) resetWeather();
+      }
+    } else if (block.tagName === 'atmosphere') {
+      const extended = block.getAttribute('model') === 'extendedisa';
+      if (!extended && wasExtended) {
+        resetWeather();
+      } else {
+        const temperature = num(block, 'basetemperature', NaN, weatherNotes);
+        const pressure = num(block, 'basepressure', NaN, weatherNotes);
+        const blank = block.getAttribute('blank');
+        if (Number.isFinite(temperature)) {
+          tK = temperature;
+          temperatureBlank = blank === 'temperature';
+        }
+        if (Number.isFinite(pressure)) {
+          pPa = pressure;
+          pressureBlank = blank === 'pressure';
+        }
+        humidity = replayXml(block, ':scope > baserelativehumidity', humidity, raw => {
+          const value = parseDecimal(raw);
+          return value >= 0 && value <= 1 ? value : undefined;
+        });
+      }
+      wasExtended = extended;
+    }
+  }
+  if (standardSite !== site) {
+    if (Number.isNaN(tK)) tK = isaTemperatureK(standardSite);
+    if (Number.isNaN(pPa)) pPa = isaPressurePa(standardSite);
+  }
+  const unsupported: string[] = [];
+  if (wasExtended && humidity > 0) unsupported.push('relative humidity (the app uses dry air, which can give a slightly lower apogee)');
+  if (Array.from(condEl.querySelectorAll(':scope > gravity')).at(-1)?.getAttribute('model') === 'constant') {
+    unsupported.push('constant gravity (the app varies gravity with altitude and latitude)');
+  }
+  const stepper = text(condEl, ':scope > simulationsteppermethod', notes);
+  if (stepper && stepper.toLowerCase() !== 'rk4') unsupported.push(`the “${noteField(stepper)}” stepper (the app uses RK4, which can give a different trajectory)`);
+  if (condEl.querySelector(':scope > draglookup')) unsupported.push('the drag table (the app calculates drag from the design)');
+  if (condEl.querySelector(':scope > stabilitylookup')) unsupported.push('the stability table (the app calculates stability from the design)');
+  if (simEl?.querySelector(':scope > landingdispersion')) unsupported.push('landing dispersion (the app does not calculate the spread of possible landing points)');
+  if (unsupported.length) cautionNote(notes, 'I25.newer-launch-models',
+    `The app did not use these settings from the file: ${unsupported.join('; ')}. Check the launch settings and flight results before flying.`);
   if (atmEl) {
     if (atmEl.getAttribute('model') !== 'extendedisa') {
       // ISA standard: null means "blank = standard" in LaunchConditions.
@@ -2410,37 +2499,54 @@ function readLaunchConditions(
       // flown. So fall back to the standard atmosphere HERE and SAY SO — the
       // same shape the <timestep> clamp below uses, and the same refusal
       // `measuredNum` above makes for a non-positive weighed mass.
-      const tK = num(atmEl, 'basetemperature', NaN, notes);
+      const siteAltM = launch.launchAltitudeM;
+      const isStandard = (value: number, standard: number) => Math.abs(value - standard) <= 1e-9 * Math.abs(standard);
+      // A writer-marked blank may hold a standard value outside the editable range.
+      const blankTemperature = temperatureBlank && siteAltM !== undefined && isStandard(tK, isaTemperatureK(siteAltM));
+      const blankPressure = pressureBlank && siteAltM !== undefined && isStandard(pPa, isaPressurePa(siteAltM));
+      const keptTemperature = !blankTemperature && noticeEqual(tK - 273.15,
+        Math.min(IMPORTED_TEMP_C_RANGE[1], Math.max(IMPORTED_TEMP_C_RANGE[0], tK - 273.15)));
+      const keptPressure = !blankPressure && noticeEqual(pPa / 100,
+        Math.min(IMPORTED_PRESSURE_HPA_RANGE[1], Math.max(IMPORTED_PRESSURE_HPA_RANGE[0], pPa / 100)));
       if (!Number.isNaN(tK)) {
         const c = tK - 273.15;
-        source.temperatureC = c;
-        if (noticeEqual(c, Math.min(IMPORTED_TEMP_C_RANGE[1], Math.max(IMPORTED_TEMP_C_RANGE[0], c)))) {
+        source.temperatureC = blankTemperature ? null : c;
+        if (blankTemperature) {
+          launch.temperatureC = null;
+        } else if (keptTemperature) {
           launch.temperatureC = Math.min(IMPORTED_TEMP_C_RANGE[1], Math.max(IMPORTED_TEMP_C_RANGE[0], c));
         } else {
           launch.temperatureC = null;
           cautionNote(notes, 'I25.temperature',
             `The file's launch site states ${noticeNumber(tK, 6)} K — ${noticeComparison('temperature', tK, (c < IMPORTED_TEMP_C_RANGE[0] ? IMPORTED_TEMP_C_RANGE[0] : IMPORTED_TEMP_C_RANGE[1]) + 273.15, units)[0].startsWith('just ') ? 'just outside the supported range' : noticeQuantity('temperature', tK, units)} — outside the `
             + `${noticeQuantity('temperature', IMPORTED_TEMP_C_RANGE[0] + 273.15, units)} to ${noticeQuantity('temperature', IMPORTED_TEMP_C_RANGE[1] + 273.15, units)} the Temperature `
-            + 'field accepts, so it is not a launch site this app can fly. (That element holds '
-            + 'KELVIN: a plain 20 in it is 20 K, not 20 °C.) Flying the standard atmosphere '
-            + 'instead — set the temperature under Launch conditions if you know it.');
+            + 'field accepts. That element uses kelvin. The app uses the standard temperature for the site altitude.'
+            + (keptPressure ? " The file's pressure stays in use." : '')
+            + ' Check Temperature under Launch conditions before flying.');
         }
+      } else if (atmospheres.length > 1) {
+        source.temperatureC = null;
+        launch.temperatureC = null;
       }
-      const pPa = num(atmEl, 'basepressure', NaN, notes);
       if (!Number.isNaN(pPa)) {
         const hPa = pPa / 100;
-        source.pressureHPa = hPa;
-        if (noticeEqual(hPa, Math.min(IMPORTED_PRESSURE_HPA_RANGE[1], Math.max(IMPORTED_PRESSURE_HPA_RANGE[0], hPa)))) {
+        source.pressureHPa = blankPressure ? null : hPa;
+        if (blankPressure) {
+          launch.pressureHPa = null;
+        } else if (keptPressure) {
           launch.pressureHPa = Math.min(IMPORTED_PRESSURE_HPA_RANGE[1], Math.max(IMPORTED_PRESSURE_HPA_RANGE[0], hPa));
         } else {
           launch.pressureHPa = null;
           cautionNote(notes, 'I25.pressure',
             `The file's launch site states ${noticeNumber(pPa, 6)} Pa — ${noticeComparison('pressure', pPa, (hPa < IMPORTED_PRESSURE_HPA_RANGE[0] ? IMPORTED_PRESSURE_HPA_RANGE[0] : IMPORTED_PRESSURE_HPA_RANGE[1]) * 100, units)[0].startsWith('just ') ? 'just outside the supported range' : noticeQuantity('pressure', pPa, units)} — outside the `
             + `${noticeQuantity('pressure', IMPORTED_PRESSURE_HPA_RANGE[0] * 100, units)} to ${noticeQuantity('pressure', IMPORTED_PRESSURE_HPA_RANGE[1] * 100, units)} the `
-            + 'Station pressure field accepts, so it is not a launch site this app can fly. (That '
-            + 'element holds PASCALS: sea level is 101325 in it, not 1013.25.) Flying the standard '
-            + 'atmosphere instead — set the station pressure under Launch conditions if you know it.');
+            + 'Station pressure field accepts. That element uses pascals. The app uses the standard pressure for the site altitude.'
+            + (keptTemperature ? " The file's temperature stays in use." : '')
+            + ' Check Station pressure under Launch conditions before flying.');
         }
+      } else if (atmospheres.length > 1) {
+        source.pressureHPa = null;
+        launch.pressureHPa = null;
       }
       // A BLANK THIS APP WROTE (weather design review, 2026-09-22). The format
       // is both-or-ISA, so the writer states a blank temperature or pressure
@@ -2459,25 +2565,6 @@ function readLaunchConditions(
       // hand-edited number cannot throw that number away; and only against
       // the file's own <launchaltitude> — without one, the panel's altitude
       // stays, and its standard is not the file's.
-      const blank = atmEl.getAttribute('blank');
-      const siteAltM = launch.launchAltitudeM;
-      if (typeof siteAltM === 'number') {
-        const isStd = (v: number, std: number): boolean => Math.abs(v - std) <= 1e-9 * Math.abs(std);
-        // Null tests: each field is absent, null or the value range-checked
-        // above (NaN fails the range), and isStd compares tK / pPa, not it.
-        // eslint-disable-next-line mmr/compound-number-guard -- only values that passed the range check above reach this null test
-        if (blank === 'temperature' && typeof launch.temperatureC === 'number'
-          && isStd(tK, isaTemperatureK(siteAltM))) {
-          launch.temperatureC = null;
-          source.temperatureC = null;
-        }
-        // eslint-disable-next-line mmr/compound-number-guard -- only values that passed the range check above reach this null test
-        if (blank === 'pressure' && typeof launch.pressureHPa === 'number'
-          && isStd(pPa, isaPressurePa(siteAltM))) {
-          launch.pressureHPa = null;
-          source.pressureHPa = null;
-        }
-      }
     }
   }
 
@@ -2585,7 +2672,7 @@ function readLaunchConditions(
 
   source.launchGuideAllowance = launch.launchGuideAllowance;
   source.geodeticMethod = launch.geodeticMethod;
-  return { launch, source, windFrom: relativeWindDirection(windFrom),
+  return { launch, source, windFrom: relativeWindDirection(Number.isNaN(sourceProfileFrom) ? averageFrom : sourceProfileFrom),
     rodDirection: rodDeg === undefined ? undefined : canonicalRodAimDeg(rodDeg), launchForSite };
 }
 
@@ -5283,7 +5370,8 @@ function readDeployment(el: XmlElement, node: ComponentNode, configEl: XmlElemen
       node['deployAltitude'] = num(src, 'deployaltitude', nodeNum(node, 'deployAltitude', 200), notes, ['altitude', units], { inherited: true });
     }
     if (src.querySelector(':scope > deploydelay')) {
-      node['deployDelay'] = num(src, 'deploydelay', nodeNum(node, 'deployDelay', 0), notes, undefined, { inherited: true });
+      const delay = num(src, 'deploydelay', nodeNum(node, 'deployDelay', 0), notes, undefined, { inherited: true });
+      node['deployDelay'] = importFlightDelay(delay, 'deployment', nameOr(node, 'Recovery device'), notes, node.id);
     }
   }
 }
@@ -5298,6 +5386,7 @@ function readSeparation(el: XmlElement, node: ComponentNode, configEl: XmlElemen
     if (src.querySelector(':scope > separationdelay')) delay = num(src, 'separationdelay', delay, notes, undefined, { inherited: true });
     if (src.querySelector(':scope > separationaltitude')) altitude = num(src, 'separationaltitude', altitude, notes, ['altitude', units], { inherited: true });
   }
+  delay = importFlightDelay(delay, 'separation', nameOr(node, 'Stage'), notes, node.id);
   if (event !== 'ejection') node['separationEvent'] = event;
   if (delay !== 0) node['separationDelay'] = delay;
   if (altitude !== 200) node['separationAltitude'] = altitude;

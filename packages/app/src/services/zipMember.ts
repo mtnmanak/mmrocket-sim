@@ -61,12 +61,19 @@ import { Gunzip, Inflate, strFromU8 } from 'fflate';
  */
 export const MAX_ZIP_MEMBER_BYTES = 64 * 1024 * 1024;
 
+export function inflatedSizeRefusal(size: number, limit: number, subject: string, kind = 'inflated'): InflatedFileTooLargeError {
+  const show = (bytes: number) => `${(bytes / (1024 * 1024)).toLocaleString('en-US', { maximumFractionDigits: 2 })} MiB (${bytes.toLocaleString('en-US')} bytes)`;
+  return new InflatedFileTooLargeError(limit, `${subject} ${show(size)}. The ${kind} size limit is ${show(limit)}.`, size);
+}
+
 /** Distinct from damaged XML/archives so API callers can report a size refusal. */
 export class InflatedFileTooLargeError extends Error {
   readonly maxBytes: number;
-  constructor(maxBytes: number, message: string) {
+  readonly sizeBytes?: number;
+  constructor(maxBytes: number, message: string, sizeBytes?: number) {
     super(message);
     this.maxBytes = maxBytes;
+    this.sizeBytes = sizeBytes;
     this.name = 'InflatedFileTooLargeError';
   }
 }
@@ -254,16 +261,14 @@ function isUsableEntry(f: ZipEntry): boolean {
  * of them reaches the user through App.tsx's "Could not open that … file: "
  * prefix.
  */
-export function unzipMember(bytes: Uint8Array, extension: string | readonly string[], kind: string, maxBytes = MAX_ZIP_MEMBER_BYTES): Uint8Array {
+export function unzipMember(bytes: Uint8Array, extension: string | readonly string[], kind: string,
+  maxBytes = MAX_ZIP_MEMBER_BYTES, consume?: (chunk: Uint8Array) => void): Uint8Array {
   const usable = readCentralDirectory(bytes, kind).filter(isUsableEntry);
   const extensions = typeof extension === 'string' ? [extension] : extension;
   const chosen = extensions.map(ext => usable.find(f => f.name.toLowerCase().endsWith(ext))).find(Boolean) ?? usable[0];
   if (!chosen) throw new Error(`Empty ${kind} archive`);
-  const mb = (n: number) => Math.round(n / (1024 * 1024));
   if (chosen.originalSize > maxBytes) {
-    throw new InflatedFileTooLargeError(maxBytes,
-      `“${noteField(chosen.name)}” in this archive expands to ${mb(chosen.originalSize)} MB, past the `
-      + `${mb(maxBytes)} MB this app will open — that is not a rocket design.`);
+    throw inflatedSizeRefusal(chosen.originalSize, maxBytes, `“${noteField(chosen.name)}” in this archive expands to`);
   }
   const damaged = (why: string) =>
     new Error(`Not a readable ${kind} archive — “${noteField(chosen.name)}” ${why}.`);
@@ -289,17 +294,27 @@ export function unzipMember(bytes: Uint8Array, extension: string | readonly stri
     + 'bytes its directory declares — the archive is damaged or crafted, not a rocket design.');
   if (chosen.compression === 0) {
     if (chosen.size > chosen.originalSize) throw overflow;
+    if (consume) {
+      const member = verified(bytes.subarray(start, end));
+      const step = 256 * 1024;
+      for (let p = 0; p < member.length; p += step) consume(member.subarray(p, p + step));
+      return new Uint8Array();
+    }
     return verified(bytes.slice(start, end));
   }
   if (chosen.compression !== 8) {
     throw damaged(`uses compression method ${chosen.compression}, which this app cannot read`);
   }
-  const out = new Uint8Array(chosen.originalSize);
-  const chunkBytes = inflateChunk(maxBytes);
+  const out = new Uint8Array(consume ? 0 : chosen.originalSize);
+  const chunkBytes = consume ? 4096 : inflateChunk(maxBytes);
   let total = 0;
+  let checksum = -1;
   const inflater = new Inflate((chunk) => {
-    if (total + chunk.length > out.length) throw overflow;
-    out.set(chunk, total);
+    if (total + chunk.length > chosen.originalSize) throw overflow;
+    if (consume) {
+      checksum = crcState(chunk, checksum);
+      consume(chunk);
+    } else out.set(chunk, total);
     total += chunk.length;
   });
   try {
@@ -308,12 +323,15 @@ export function unzipMember(bytes: Uint8Array, extension: string | readonly stri
       inflater.push(bytes.subarray(p, q), q === end);
     }
   } catch (err) {
-    if (err === overflow) throw err;
+    if (err === overflow || err instanceof InflatedFileTooLargeError) throw err;
     // fflate's own errors ("invalid block type", "unexpected EOF") are real
     // but terse; say which archive member they are about.
     throw damaged(`is damaged (${noteText(err instanceof Error ? err.message : String(err))})`);
   }
-  return verified(out.subarray(0, total));
+  if (!consume) return verified(out.subarray(0, total));
+  if (total !== chosen.originalSize) throw damaged('does not match its declared size');
+  if (((checksum ^ -1) >>> 0) !== chosen.crc) throw damaged('does not match its own checksum');
+  return out;
 }
 
 /** The CRC-32 table (the IEEE polynomial gzip uses), built on first use. */
@@ -321,6 +339,10 @@ let crcTable: Int32Array | null = null;
 
 /** CRC-32 of `d`, as a gzip trailer states it. fflate computes one but exports none. */
 export function crc32(d: Uint8Array): number {
+  return (crcState(d, -1) ^ -1) >>> 0;
+}
+
+function crcState(d: Uint8Array, c: number): number {
   if (!crcTable) {
     crcTable = new Int32Array(256);
     for (let n = 0; n < 256; n++) {
@@ -329,9 +351,8 @@ export function crc32(d: Uint8Array): number {
       crcTable[n] = c;
     }
   }
-  let c = -1;
   for (let i = 0; i < d.length; i++) c = crcTable[(c ^ d[i]!) & 255]! ^ (c >>> 8);
-  return (c ^ -1) >>> 0;
+  return c;
 }
 
 /** Maximum concatenated gzip members; real design files normally have one. */
@@ -385,26 +406,30 @@ function gzipHeaderEnd(bytes: Uint8Array, at: number): number {
  * after the last member, which GZIPInputStream skips when they do not begin another, are
  * refused here with the rest, because the last trailer is found by position.
  */
-export function gunzipCapped(bytes: Uint8Array, kind: string, maxBytes = MAX_ZIP_MEMBER_BYTES): Uint8Array {
+export function gunzipCapped(bytes: Uint8Array, kind: string, maxBytes = MAX_ZIP_MEMBER_BYTES,
+  consume?: (chunk: Uint8Array) => void): Uint8Array {
   const damaged = (why: string) => new Error(`Not a readable compressed ${kind} file — it is damaged (${why}).`);
-  const tooBig = new InflatedFileTooLargeError(maxBytes, `This compressed ${kind} file expands past the `
-    + `${maxBytes / (1024 * 1024)} MB this app will open — that is not a rocket design.`);
   const tooMany = new Error(`This compressed ${kind} file has more than ${MAX_GZIP_MEMBERS.toLocaleString('en-US')} gzip members, past the limit this app will open.`);
   const chunks: Uint8Array[] = [];
-  const chunkBytes = inflateChunk(maxBytes);
+  const chunkBytes = consume ? 4096 : inflateChunk(maxBytes);
   let total = 0;
+  const members = [{ at: 0, out: 0, checksum: -1 }];
   const gunzip = new Gunzip((chunk) => {
-    if (total + chunk.length > maxBytes) throw tooBig;
-    if (chunk.length) chunks.push(chunk);
+    if (total + chunk.length > maxBytes) {
+      throw inflatedSizeRefusal(total + chunk.length, maxBytes, `This compressed ${kind} file inflated to at least`);
+    }
+    const member = members.at(-1)!;
+    member.checksum = crcState(chunk, member.checksum);
+    if (consume) consume(chunk);
+    else if (chunk.length) chunks.push(chunk);
     total += chunk.length;
   });
   // Where each member starts, in the file and in the output. fflate reports
   // each one after the first as it reaches its header, by which time every
   // byte the previous member inflated to has been delivered.
-  const members = [{ at: 0, out: 0 }];
   gunzip.onmember = (at) => {
     if (members.length >= MAX_GZIP_MEMBERS) throw tooMany;
-    members.push({ at, out: total });
+    members.push({ at, out: total, checksum: -1 });
   };
   try {
     for (let p = 0; p < bytes.length;) {
@@ -428,10 +453,10 @@ export function gunzipCapped(bytes: Uint8Array, kind: string, maxBytes = MAX_ZIP
       p = q;
     }
   } catch (err) {
-    if (err === tooBig || err === tooMany) throw err;
+    if (err instanceof InflatedFileTooLargeError || err === tooMany) throw err;
     throw damaged(err instanceof Error ? err.message : String(err));
   }
-  const out = new Uint8Array(total);
+  const out = new Uint8Array(consume ? 0 : total);
   let at = 0;
   for (const c of chunks) {
     out.set(c, at);
@@ -443,8 +468,8 @@ export function gunzipCapped(bytes: Uint8Array, kind: string, maxBytes = MAX_ZIP
   for (let i = 0; i < members.length; i++) {
     const from = members[i]!;
     const end = members[i + 1]?.at ?? bytes.length;
-    const inflated = out.subarray(from.out, members[i + 1]?.out ?? total);
-    if (end - 8 < from.at + 10 || b4(bytes, end - 4) !== inflated.length || b4(bytes, end - 8) !== crc32(inflated)) {
+    const size = (members[i + 1]?.out ?? total) - from.out;
+    if (end - 8 < from.at + 10 || b4(bytes, end - 4) !== size || b4(bytes, end - 8) !== ((from.checksum ^ -1) >>> 0)) {
       throw damaged(`${members.length > 1 ? `part ${i + 1} of ${members.length} ` : ''}`
         + 'does not match its own checksum — the file is cut short or corrupted');
     }

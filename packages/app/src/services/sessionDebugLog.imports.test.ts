@@ -223,6 +223,10 @@ describe('C-H3 real import diagnostics', () => {
     'This compressed .ork file expands past the 64 MB this app will open — that is not a rocket design.',
     'This compressed .rkt file expands past the 64 MB this app will open — that is not a rocket design.',
     'This compressed .CDX1 file expands past the 64 MB this app will open — that is not a rocket design.',
+    'This compressed design file is 64 MiB (67,108,865 bytes). The compressed size limit is 64 MiB (67,108,864 bytes).',
+    'This design file expands to 65 MiB (68,157,440 bytes). The inflated size limit is 64 MiB (67,108,864 bytes). This app can read a design file this large only when it is UTF-8 text. Save it as UTF-8 if it uses UTF-16 or another encoding.',
+    'This design file expands to 65 MiB (68,157,440 bytes). The inflated size limit is 64 MiB (67,108,864 bytes). This app can read a design file this large only without a DOCTYPE or other XML markup declaration.',
+    'This design file expands to 65 MiB (68,157,440 bytes). The inflated size limit is 64 MiB (67,108,864 bytes). An XML tag exceeds the 262,144-character limit for files this large.',
     'This .ork file declares 1,001 simulations, past the 1,000 the app will open. Reduce the simulations in OpenRocket and save it again.',
     'This compressed .ork file has more than 1,000 gzip members, past the limit this app will open.',
     'This compressed .rkt file has more than 1,000 gzip members, past the limit this app will open.',
@@ -242,7 +246,7 @@ describe('C-H3 real import diagnostics', () => {
 
   it.each([
     ['oversized member', 24, 65 * 1024 * 1024,
-      'Archive member expands to 65 MB, past the 64 MB this app will open — that is not a rocket design. (file name omitted)'],
+      'Archive member expands to 65 MiB (68,157,440 bytes). The inflated size limit is 64 MiB (67,108,864 bytes). (file name omitted)'],
     ['inflation overflow', 24, 1024,
       'Archive member inflates past the 1,024 bytes its directory declares — the archive is damaged or crafted, not a rocket design. (file name omitted)'],
     ['checksum mismatch', 16, 0,

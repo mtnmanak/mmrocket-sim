@@ -246,8 +246,9 @@ describe('API boundaries with stored flights: the same refusals as main, before 
     const body = container === 'zip' ? zipSync({ 'rocket.ork': xml }) : gzipSync(xml);
     expect(body.byteLength).toBeLessThan(8 * 1024 * 1024);
     const { baseline, changed, changedDom } = await both(() => respond(body, 'inflated.ork'));
-    expect(changed).toEqual(baseline);
-    expect(changed).toEqual(TOO_LARGE('inflated.ork', 'the API inflated XML limit is 16 MiB.'));
+    expect(baseline.status).toBe(413);
+    expect(changed).toMatchObject({ status: 413, json: { error: { code: 'FILE_TOO_LARGE',
+      message: expect.stringMatching(/the API inflated XML limit is 16 MiB\. This file reaches at least [\d,]+ bytes\./) } } });
     expect(changedDom).toEqual([]);
   });
 

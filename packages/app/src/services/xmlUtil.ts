@@ -103,6 +103,11 @@ export function decodeXml(bytes: Uint8Array, checkNames?: string): { xml: string
   return decodeUtf8(bytes, checkNames);
 }
 
+/** The comment opener must be fully consumed before looking for its close. */
+export function xmlCommentClose(xml: string, open: number): number {
+  return xml.indexOf('-->', open + '<!--'.length);
+}
+
 /**
  * The WHATWG Encoding Standard's labels for windows-1252, lower case. A file
  * declaring ISO-8859-1 or US-ASCII is read as windows-1252, as browsers read

@@ -495,7 +495,7 @@ describe('simulateFile says why it did not fly', () => {
     const view = new DataView(zip.buffer);
     const end = zip.length - 22;
     const central = view.getUint32(end + 16, true);
-    view.setUint32(central + 24, MAX_ZIP_MEMBER_BYTES + 1, true);
+    view.setUint32(central + 24, 2 * MAX_ZIP_MEMBER_BYTES + 1, true);
     const err: unknown = await simulateFile(zip, 'large.ork', { presets: [], maxInflatedBytes: cap }).catch((e: unknown) => e);
     if (cap !== undefined) {
       expect(err).toBeInstanceOf(InflatedFileTooLargeError);
@@ -508,7 +508,7 @@ describe('simulateFile says why it did not fly', () => {
 
   it("'file': one byte over the limit is refused with the app’s sentence, before the importer runs", async () => {
     const err = await simulateFile(new Uint8Array(MAX_DESIGN_FILE_BYTES + 1), 'huge.ork').catch((e: unknown) => e);
-    expect(err).toMatchObject({ kind: 'file', message: 'huge.ork is 64 MB — that is not a rocket design. Nothing was opened.' });
+    expect(err).toMatchObject({ kind: 'file', message: '“huge.ork” is 67,108,865 bytes. The file size limit is 64 MiB.' });
     expect(vi.mocked(importOrk)).not.toHaveBeenCalled();
   });
 

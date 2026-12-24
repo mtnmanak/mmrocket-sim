@@ -219,5 +219,5 @@ export async function decodeShareFragment(hash: string): Promise<string> {
     // original as `cause` for whoever debugs a report of it.
     throw new Error('the compressed data is corrupt or cut short', { cause: e });
   }
-  return new TextDecoder().decode(inflated);
+  return new TextDecoder('utf-8', { fatal: true }).decode(inflated);
 }

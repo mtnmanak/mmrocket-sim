@@ -311,7 +311,8 @@ export const worker = {
       }
       const shown = filenameEcho(filename);
       if (e instanceof InflatedFileTooLargeError) {
-        return error('FILE_TOO_LARGE', `${shown}: the API inflated XML limit is 16 MiB. Use ${APP_URL} for larger files.`, 413);
+        const size = e.sizeBytes === undefined ? '' : ` This file reaches at least ${e.sizeBytes.toLocaleString('en-US')} bytes.`;
+        return error('FILE_TOO_LARGE', `${shown}: the API inflated XML limit is 16 MiB.${size} Use ${APP_URL} for larger files.`, 413);
       }
       if (e instanceof XmlBudgetExceededError) {
         return error('FILE_TOO_LARGE', `${shown}: ${e.message} Use ${APP_URL} for larger files.`, 413);

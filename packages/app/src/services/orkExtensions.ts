@@ -2,7 +2,7 @@ import { noteField } from './noteField.js';
 import type { RocketTree } from '@online-openrocket/engine';
 import { parseXml, type XmlElement } from './xmlParse.js';
 import { cautionNote } from './importNotes.js';
-import { replayXml, xmlRawText } from './xmlUtil.js';
+import { replayXml, xmlCommentClose, xmlRawText } from './xmlUtil.js';
 
 /** Shared with launch selection: configuration keys retain their whitespace. */
 function simulationScalarText(sim: XmlElement, selector: string, notes?: string[], whitespaceIsText = false): string | null {
@@ -64,7 +64,7 @@ export function extensionXmlBySimulation(xml: string): string[][] {
     const terminator = xml.startsWith('<!--', i) ? '-->'
       : xml.startsWith('<![CDATA[', i) ? ']]>' : xml.startsWith('<?', i) ? '?>' : null;
     if (terminator) {
-      const end = xml.indexOf(terminator, i + 2);
+      const end = terminator === '-->' ? xmlCommentClose(xml, i) : xml.indexOf(terminator, i + (terminator === ']]>' ? 9 : 2));
       if (end < 0) break; // The XML parser will refuse the malformed input.
       i = end + terminator.length;
       continue;

@@ -6,6 +6,7 @@ import { Window } from 'happy-dom';
 import { inlineXmlCdata, replayXml, xmlNum, xmlText } from '../src/services/xmlUtil.ts';
 import { contentFormatBytes } from '../src/services/designFile.ts';
 import { gunzipCapped, unzipMember } from '../src/services/zipMember.ts';
+import { unpackDesignXml } from '../src/services/orkLargeFile.ts';
 import { rktDelayValue, rktEjectionDelay } from '../src/services/rocksimFile.ts';
 import { matcherBoosterEnabled, simulationNumbers } from './matcher-inventory.mjs';
 import { matcherEngineName } from './matcher-engine-name.mjs';
@@ -75,8 +76,10 @@ export async function runMatcherInput(file, libraries, emit) {
     const data = readVerifiedInput(file);
     let kind = /\.rkt$/i.test(file.path) ? 'rkt' : /\.cdx1$/i.test(file.path) ? 'cdx1' : 'ork';
     try {
-      const bytes = data[0] === 0x50 && data[1] === 0x4b ? unzipMember(data, [`.${kind}`, '.ork', '.rkt', '.cdx1'], kind)
-        : data[0] === 0x1f && data[1] === 0x8b ? gunzipCapped(data, kind) : data;
+      const extensions = [`.${kind}`, '.ork', '.rkt', '.cdx1'];
+      const bytes = side === 'current' ? unpackDesignXml(data, extensions, kind).bytes
+        : data[0] === 0x50 && data[1] === 0x4b ? unzipMember(data, extensions, kind)
+          : data[0] === 0x1f && data[1] === 0x8b ? gunzipCapped(data, kind) : data;
       kind = contentFormatBytes(bytes) ?? kind;
       if (kind === 'rkt' && new TextDecoder().decode(bytes.subarray(0, 64)).includes('[[RS')) {
         let rejection;

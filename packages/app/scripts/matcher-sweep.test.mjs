@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { audit, classify, classifySweep, parseResults } from './matcher-sweep.classify.mjs';
 import { matcherBoosterEnabled, simulationNumbers } from './matcher-inventory.mjs';
 import { Window } from 'happy-dom';
+import { gzipSync } from 'fflate';
 import { mutations, replaceMutationAnchor, runMutations } from './matcher-sweep.mutate.mjs';
 import { appendFileSync, existsSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { main, resetSweepOutput, sourceHash } from './matcher-sweep.mjs';
@@ -18,11 +19,37 @@ import { matchImportedMotor, resolveDbRow } from '../src/services/motorMatch.js'
 import { G80_EQUIVALENT, MOTOR_MATCH_POLICY as P } from '../src/services/motorMatchPolicy.js';
 import { importCdx1, parseCdx1Engine } from '../src/services/rasaeroFile.js';
 import { importRkt } from '../src/services/rocksimFile.js';
+import { importOrk } from '../src/services/orkFile.js';
 import { decodeXml } from '../src/services/xmlUtil.js';
 import { planImport, planConfigSwitch, resolveImportMotors } from '../src/services/importApply.js';
 import { DEFAULT_CONDITIONS } from '../src/services/launchConditions.js';
 import { runMatcherInput } from './matcher-sweep.worker.mjs';
 import ts from 'typescript';
+
+it('ABS-IMPORT-1 inventories an oversized .ork on the current side', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'matcher-large-ork-'));
+  for (const name of ['DOMParser', 'XMLSerializer', 'localStorage', 'fetch']) vi.stubGlobal(name, undefined);
+  try {
+    const xml = '<openrocket version="1.10"><rocket><name>Large fixture</name><subcomponents><stage>'
+      + '<subcomponents><bodytube><length>0.25</length><radius>0.015</radius></bodytube></subcomponents>'
+      + '</stage></subcomponents></rocket><simulations><simulation><flightdata><databranch><datapoint>'
+      + '1,'.repeat(33 * 1024 * 1024) + '</datapoint></databranch></flightdata></simulation></simulations></openrocket>';
+    const bytes = gzipSync(new TextEncoder().encode(xml));
+    const path = join(dir, 'large.ork');
+    writeFileSync(path, bytes);
+    const lib = { importOrk, decodeXml, resolveImportMotors, planImport, planConfigSwitch, DEFAULT_CONDITIONS };
+    const results = [];
+    await runMatcherInput({ key: 'large.ork', path, sha256: createHash('sha256').update(bytes).digest('hex') },
+      { baseline: lib, current: lib }, row => results.push(row));
+    expect(results).toMatchObject([
+      { side: 'baseline', status: 'error' },
+      { side: 'current', status: 'ok', notes: expect.arrayContaining([expect.stringMatching(/stored flight data.*too large/)]) },
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 it('changes the working fingerprint when worker code, sample repair or engine exports change', () => {
   const root = mkdtempSync(join(tmpdir(), 'matcher-hash-'));

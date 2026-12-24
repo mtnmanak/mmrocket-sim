@@ -18,6 +18,7 @@ import { CLUSTER_POINTS, clusterCount, clusterOffsets } from '../tree/cluster.js
 import { resolveAssemblyRadius } from '../tree/assembly.js';
 import { countParts, MAX_DESIGN_PARTS, refusePartCount, refuseTooManyParts, sanitizeTree, TOO_MANY_PARTS_ERROR_NAME } from '../tree/sanitize.js';
 import { num as nnum, numOpt } from '../tree/nodeNum.js';
+import { importFlightDelay } from './sessionFlightLayers.js';
 import { foldDeployEvent } from '../tree/deployEvent.js';
 import { finRootChord, finTabFront } from '../tree/finTab.js';
 import { finCountOf, sharedFinPitch } from '../tree/counts.js';
@@ -2724,9 +2725,12 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     // Keep the bottom motor automatic (launch), unless it states an air start.
     // Above an unpowered bottom stage, the per-configuration pass uses launch.
     const { ejection: statedDelay, ignition } = engineDelays(engineSet);
-    const ignitionDelay = Number.isFinite(ignition) ? ignition : 0;
+    const stage = components[stageOfMount.get(mount.id) ?? stageOfSet(engineSet)];
     const isBottomStage = components.length <= 1
       || mountsIn(components[components.length - 1]?.children ?? []).some((m) => m.id === mount!.id);
+    // The bottom motor never used a negative delay, so there is nothing to report for it.
+    const ignitionDelay = !Number.isFinite(ignition) ? 0 : isBottomStage ? Math.max(0, ignition)
+      : importFlightDelay(ignition, 'ignition', nameOr(stage, 'Stage'), notes, stage?.id);
     const manufacturer = text(engineSet, ':scope > EngineMfg') ?? 'unknown';
     // RockSim's two negative <EjectionDelay> codes are sentinels, not delays —
     // See rktEjectionDelay. Resolved here, so no negative delay leaves the reader.
@@ -3513,7 +3517,8 @@ const readDeploymentEvents = (
         return value !== 0 && !(field.tagName === 'TestType' && value === 28);
       }));
     if (num(ev, 'ProEvent', 0) !== 0 || hasProCondition) diagnostics.pro.set(serial, noteField(nameOr(node, node.type)));
-    const t = rktTrigger(ev, num);
+    const t = rktTrigger(ev, num, delay => delay < 0
+      ? importFlightDelay(delay, 'deployment', nameOr(node, node.type), ownNotes(serial), node.id) : delay);
     if (t === null) continue;
     if (typeof t === 'number') {
       const serials = diagnostics.unknown.get(t) ?? new Set<string>();
@@ -3548,7 +3553,7 @@ interface RktTrigger {
  * (audit 2026-09-22 review) so the opened simulation's own list can be read
  * the same way and compared.
  */
-function rktTrigger(ev: XmlElement, num: NumReader): RktTrigger | number | null {
+function rktTrigger(ev: XmlElement, num: NumReader, deployDelay: (value: number) => number): RktTrigger | number | null {
   const type = num(ev, 'Type', 0);
   switch (type) {
     case 0:
@@ -3556,7 +3561,7 @@ function rktTrigger(ev: XmlElement, num: NumReader): RktTrigger | number | null 
     case 1:
       return { deployEvent: 'ejection' };
     case 2: {
-      const delay = num(ev, 'DeplyTime', 0);
+      const delay = deployDelay(num(ev, 'DeplyTime', 0));
       return delay > 0
         ? { deployEvent: 'ejection', deployDelay: delay }
         : { deployEvent: 'ejection' };
