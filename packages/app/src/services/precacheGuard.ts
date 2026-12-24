@@ -1,5 +1,5 @@
 import { fetchLatestVersion } from './versionCheck.js';
-import { isReloadHeld, swUpdate } from './swUpdate.js';
+import { isReloadHeld, swUpdate, trackWorkerQuestion } from './swUpdate.js';
 
 /**
  * Compatibility safeguard for workers predating the offline repair protocol.
@@ -34,12 +34,15 @@ export function precacheCacheName(scope: string): string {
   return `workbox-precache-v2-${scope}`;
 }
 
+/** While an update takes over, the old worker must stay idle: see trackWorkerQuestion. */
+export const updateTakesOver = () => swUpdate.getSnapshot().applying;
+
 // Workers that have answered the questions below. A later silence is a busy worker, never one from before the protocol.
 const answered = new WeakSet<ServiceWorker>();
 
 function askPrecache(worker: ServiceWorker, type: 'MMR_PRECACHE_READY' | 'MMR_PRECACHE_REPAIR', timeout: number): Promise<boolean | null | undefined> {
   if (typeof worker.postMessage !== 'function') return Promise.resolve(undefined);
-  return new Promise(resolve => {
+  return trackWorkerQuestion(new Promise(resolve => {
     let channel: MessageChannel | undefined;
     const finish = (ready: boolean | null | undefined) => {
       clearTimeout(timer);
@@ -59,7 +62,7 @@ function askPrecache(worker: ServiceWorker, type: 'MMR_PRECACHE_READY' | 'MMR_PR
       channel.port1.onmessageerror = () => finish(undefined);
       worker.postMessage({ type }, [channel.port2]);
     } catch { finish(undefined); }
-  });
+  }));
 }
 
 // undefined means no protocol answer; null is an explicit storage failure.
@@ -70,10 +73,11 @@ export const askPrecacheRepair = (worker: ServiceWorker) => askPrecache(worker, 
 
 export const incompleteOfflineCopy = 'Some files needed for the complete offline copy are missing or invalid.';
 
-/** Older or silent workers retain the original scope-cache count check. */
+/** Older or silent workers retain the original scope-cache count check. `ready: undefined`: no news, what is shown stays. */
 export async function inspectPrecache(worker: ServiceWorker, scope: string, caches: PrecacheGuardEnv['caches']) {
+  if (updateTakesOver()) return { ready: undefined, legacy: false } as const;
   const ready = await askPrecacheReady(worker);
-  if (ready !== undefined || answered.has(worker)) return { ready, legacy: false } as const;
+  if (ready !== undefined || answered.has(worker) || updateTakesOver()) return { ready, legacy: false } as const;
   return { ...await countPrecache(scope, caches), legacy: true } as const;
 }
 
@@ -148,12 +152,13 @@ export async function guardPrecache(
   env: PrecacheGuardEnv = browser,
 ): Promise<PrecacheGuardOutcome> {
   if (!reg) return 'no-registration';
+  if (updateTakesOver()) return 'unknown';
   const worker = reg.active;
   if (worker) {
     const ready = await askPrecacheReady(worker);
     if (worker !== reg.active) return 'unknown';
     if (ready !== undefined) return ready ? 'precache-ok' : 'unknown';
-    if (answered.has(worker)) return 'unknown';
+    if (answered.has(worker) || updateTakesOver()) return 'unknown';
   }
   let alreadyTried: boolean;
   try {
@@ -174,7 +179,7 @@ export async function guardPrecache(
   });
   if (verdict !== 'stranded') return verdict;
   // Only a worker from before the protocol is ever unregistered. Newer ones repair their own copy.
-  if (worker && await askPrecacheReady(worker, SILENT_WORKER_MS) !== undefined) return 'unknown';
+  if (worker && (await askPrecacheReady(worker, SILENT_WORKER_MS) !== undefined || updateTakesOver())) return 'unknown';
   if (!(await env.serverAnswers())) return 'server-silent';
   let unregistered = false;
   let unregistering: Promise<boolean> | undefined;

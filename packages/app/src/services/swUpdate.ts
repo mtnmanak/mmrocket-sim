@@ -63,6 +63,22 @@ export function otherTabsOpen(reg: ServiceWorkerRegistration): Promise<boolean> 
   });
 }
 
+/**
+ * Questions that this page has open with the worker in charge (services/precacheGuard.ts). A browser hands over to the new worker
+ * only when the old one is idle. A question that reaches the old one after SKIP_WAITING starts it again, and Chrome then hands over
+ * at the next navigation and loses that request: "Updating…" for six seconds and a second click (measured 24 December 2026).
+ * So the hand-over waits for open questions, and nothing is asked while `applying` stands.
+ */
+const openQuestions = new Set<Promise<unknown>>();
+export function trackWorkerQuestion<T>(question: Promise<T>): Promise<T> {
+  openQuestions.add(question);
+  const done = () => { openQuestions.delete(question); };
+  void question.then(done, done);
+  return question;
+}
+const questionsAnswered = () => Promise.allSettled([...openQuestions]);
+const QUESTION_WAIT_MS = 1000;
+
 export const AUTO_APPLY_WINDOW_MS = 5 * 60_000;
 export const SAVE_BEFORE_RELOAD = 'Wait for the save to finish before reloading.';
 const UPDATE_CHECK_MS = 20_000;
@@ -251,8 +267,13 @@ export function createSwUpdateStore() {
         if (worker.state === 'redundant') inspect(worker);
         else reloadOnce();
       }, 5000);
-      try { worker.postMessage({ type: 'SKIP_WAITING' }); }
-      catch { /* The fallback still reloads if the worker disappeared. */ }
+      const takeOver = () => {
+        if (stopped || applyingWorker !== worker) return;
+        try { worker.postMessage({ type: 'SKIP_WAITING' }); }
+        catch { /* The fallback still reloads if the worker disappeared. */ }
+      };
+      if (!openQuestions.size) takeOver();
+      else void Promise.race([questionsAnswered(), new Promise(resolve => { setTimeout(resolve, QUESTION_WAIT_MS); })]).then(takeOver);
     };
     // "A fresh open": a page applies an update by itself only within this long
     // of loading — enough for a slow download (~6 MB at ~0.2 Mbit/s), and never
@@ -264,6 +285,8 @@ export function createSwUpdateStore() {
     const autoApply = async (worker: ServiceWorker) => {
       if (manuallyChecked || !workers.get(worker)?.atLoad || !fresh() || !deps.isUntouched() || isReloadHeld()) return;
       try {
+        // A repair of the old copy can take a while on a slow line. This update brings a complete copy of its own.
+        if (openQuestions.size) await questionsAnswered();
         const others = await deps.otherTabsOpen();
         // Recheck after the worker answers: work may have started meanwhile.
         if (!stopped && !manuallyChecked && reg.waiting === worker && !others && fresh() && deps.isUntouched() && !isReloadHeld()) applyWaiting();

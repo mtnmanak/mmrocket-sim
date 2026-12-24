@@ -3,6 +3,7 @@ import type { registerSW } from 'virtual:pwa-register';
 import { createOfflineStatusStore, offlineStatusText } from './offlineStatus.js';
 import { precacheCacheName } from './precacheGuard.js';
 import * as precacheGuard from './precacheGuard.js';
+import { swUpdate } from './swUpdate.js';
 
 type Options = NonNullable<Parameters<typeof registerSW>[0]>;
 const scope = 'https://mmrsim.example/app/';
@@ -119,6 +120,24 @@ it('hand r3 keeps the request for a repair through a newer probe, and a plain re
   await answerAll(2);
   expect(repaired).toHaveBeenCalledTimes(2);
   expect(store.getSnapshot()).toMatchObject({ kind: 'ready' });
+});
+
+it('asks the old worker nothing while an update takes over, and asks again afterwards', async () => {
+  const postMessage = vi.fn(({ type }, [port]: [MessagePort]) => port.postMessage({ ready: type === 'MMR_PRECACHE_REPAIR' }));
+  const unregister = vi.fn();
+  sw.controller = { ...controller, postMessage } as unknown as ServiceWorker;
+  const applying = vi.spyOn(swUpdate, 'getSnapshot').mockReturnValue({ kind: 'ready', applying: true });
+  entries.mockResolvedValue([]);
+  start();
+  await settle();
+  expect(await precacheGuard.guardPrecache({ ...reg, active: sw.controller, unregister } as unknown as ServiceWorkerRegistration)).toBe('unknown');
+  expect(postMessage).not.toHaveBeenCalled();
+  expect(unregister).not.toHaveBeenCalled();
+  expect(store.getSnapshot().kind).toBe('unknown');
+  applying.mockRestore();
+  await store.recheck();
+  await vi.waitFor(() => expect(store.getSnapshot()).toMatchObject({ kind: 'ready' }));
+  expect(postMessage.mock.calls.map(([message]) => message.type)).toEqual(['MMR_PRECACHE_READY', 'MMR_PRECACHE_REPAIR']);
 });
 
 it('hand r3 leaves the status alone when a worker that has answered before misses one question', async () => {

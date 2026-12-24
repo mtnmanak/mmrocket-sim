@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AUTO_APPLY_WINDOW_MS, createSwUpdateStore, isPageUntouched, setIsUntouched, otherTabsOpen, waitingWorkerVersion, swUpdate, isReloadHeld, setReloadHold } from './swUpdate.js';
+import { AUTO_APPLY_WINDOW_MS, createSwUpdateStore, isPageUntouched, setIsUntouched, otherTabsOpen, waitingWorkerVersion, swUpdate, isReloadHeld, setReloadHold, trackWorkerQuestion } from './swUpdate.js';
 import { pageActivity } from './pageActivity.js';
 import * as fileSaving from './saveFile.js';
 
@@ -133,6 +133,33 @@ it('Dec21:S11-3 drops the timed-out click authorization before another tab takes
   s.changeController();
   expect(authorize).not.toHaveBeenCalled();
   expect(s.reload).not.toHaveBeenCalled();
+});
+
+it.each(['answered', 'never answered'])('hands over only when the page has no question open with the old worker (%s)', async mode => {
+  vi.useFakeTimers();
+  const s = setup({ waiting: true });
+  let answer!: () => void;
+  const question = trackWorkerQuestion(new Promise<void>(resolve => { answer = resolve; }));
+  await s.store.applyUpdate();
+  expect(s.store.getSnapshot()).toMatchObject({ applying: true });
+  await vi.advanceTimersByTimeAsync(999);
+  expect(s.worker.postMessage).not.toHaveBeenCalled();
+  if (mode === 'answered') { answer(); await question; }
+  await vi.advanceTimersByTimeAsync(mode === 'answered' ? 0 : 1);
+  expect(s.worker.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'SKIP_WAITING' });
+  answer();
+  await question;
+});
+
+it('applies an update by itself only after the questions to the old worker are answered', async () => {
+  let answer!: () => void;
+  const question = trackWorkerQuestion(new Promise<void>(resolve => { answer = resolve; }));
+  const s = setup({ waiting: true, untouched: true });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(s.otherTabsOpen).not.toHaveBeenCalled();
+  answer();
+  await question;
+  await vi.waitFor(() => expect(s.worker.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'SKIP_WAITING' }));
 });
 
 it('hand r3 offers the check again when a first install fails after the limit', async () => {

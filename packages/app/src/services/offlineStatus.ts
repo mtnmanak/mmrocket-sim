@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { registerSW } from 'virtual:pwa-register';
-import { askPrecacheReady, askPrecacheRepair, guardPrecache, incompleteOfflineCopy, inspectPrecache } from './precacheGuard.js';
+import { askPrecacheReady, askPrecacheRepair, guardPrecache, incompleteOfflineCopy, inspectPrecache, updateTakesOver } from './precacheGuard.js';
 
 type Register = typeof registerSW;
 type Registered = NonNullable<NonNullable<Parameters<Register>[0]>['onRegisteredSW']>;
@@ -56,7 +56,7 @@ export function createOfflineStatusStore() {
     if (ready) repairWanted = false;
     if (ready !== false) return;
     let repair = repairs.get(controller);
-    if (!repair && repairWanted && navigator.onLine !== false) {
+    if (!repair && repairWanted && navigator.onLine !== false && !updateTakesOver()) {
       repairWanted = false;
       repair = askPrecacheRepair(controller).finally(() => repairs.delete(controller));
       repairs.set(controller, repair);
