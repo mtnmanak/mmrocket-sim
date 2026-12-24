@@ -2747,6 +2747,11 @@ html {
   padding: 8px 10px;
 }
 
+/* Two words side by side at 320 px: at 16 px "Optimum" and "Recovery" stuck out of their cards. */
+.fly-stat .stat-label {
+  font-size: 14px;
+}
+
 .fly-stat .stat-value {
   font-size: 20px;
 }
