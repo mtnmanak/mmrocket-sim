@@ -22,7 +22,7 @@ export function TubeWrapMenu({ tree, tube }: { tree: RocketTree; tube: Component
   const [feedback, beginExport] = useExportFeedback<{ error?: string; status?: string }>(snapshot);
   let guide;
   let invalid: string | null = null;
-  try { guide = tubeWrapGeometry(tree, tube); }
+  try { guide = tubeWrapGeometry(tree, tube, prefs.units.length); }
   catch (e) { invalid = e instanceof Error ? e.message : String(e); }
   const printAdvice = `Print at 100%, with no fit to page. Measure the ruler on every page: ${noticeQuantity('length', prefs.units.length === 'in' || prefs.units.length === 'ft' ? 0.0508 : 0.05, prefs.units.length === 'in' || prefs.units.length === 'ft' ? 'in' : prefs.units.length)}.`;
 
@@ -31,7 +31,7 @@ export function TubeWrapMenu({ tree, tube }: { tree: RocketTree; tube: Component
     setBusy(true);
     const publish = beginExport({ status: 'Preparing tube wrap…' });
     try {
-      const geometry = tubeWrapGeometry(tree, tube);
+      const geometry = tubeWrapGeometry(tree, tube, prefs.units.length);
       const rocketName = rocketDisplayName(tree.name);
       const pages = tubeWrapPages(geometry, rocketName, prefs.units,
         format === 'svg-transparent' ? 'transparent' : 'white');

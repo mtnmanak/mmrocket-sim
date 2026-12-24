@@ -27,7 +27,7 @@ import {
   POSITIONABLE, presetSurfaceRoughness, supportsCustomSurfaceRoughness, SURFACE_FINISH_HELP, surfaceRoughnessOf, type FieldDef,
 } from '../tree/schema.js';
 import {
-  bodyDragReference, fairingCd, fairingDeliveredCd, fairingFrontalArea, findParent,
+  bodyDragReference, enclosingCopyCount, fairingCd, fairingDeliveredCd, fairingFrontalArea, findParent,
   mountName, nameOr, protuberanceCd, protuberanceClass, protuberanceDeliveredCd,
   protuberanceExplicitCd, protuberanceFrontalArea, suppressingAncestor, surfaceFinishes, updateNode,
 } from '../tree/treeModel.js';
@@ -60,13 +60,14 @@ const RESOLVE_SELECT: Record<string, (n: ComponentNode) => string | undefined> =
   fairingAftShape: (n) => shroudEnds(n).aft,
 };
 import { shapeUsesParameter } from '../tree/shapeProfile.js';
-import { centeringRingBore, componentLoop, componentSolid, finPrintShape, hasPrintableRevolvedVolume,
+import { centeringRingBore, componentLoop, componentSolid, finPlanformPoints, finPrintShape, hasPrintableRevolvedVolume,
   NO_PRINTABLE_VOLUME_NOTE, printableShoulderEndRadius, printableShoulderRadius, ringOuterRadius, TOUCHING_FIN_LOBES_NOTE, unusableStatedRingBore,
   UNUSABLE_RING_BORE_NOTE, type FinPrintFallback, type FinPrintShape } from '../tree/solidMesh.js';
 import { finSectionLaw, type FinSectionLaw } from '../tree/finSection.js';
 import { finSectionFlatReason } from '../tree/finChords.js';
 import { finOutlineProblem } from '../tree/finOutline.js';
 import { finRootChord, finTabClipsLength, finTabSpan } from '../tree/finTab.js';
+import { finTabCutNote } from '../services/finTabCutNote.js';
 import { massObjectParentRadius, solidContextFor } from '../tree/solidContext.js';
 import { componentDxf, DXF_CUTTABLE, DXF_MIME, dxfUnitFor, dxfUnitWord } from '../services/dxfExport.js';
 import { buildPrintPack, printOffer, SINGLE_BUTTON, ZIP_MIME } from '../services/printPack.js';
@@ -83,7 +84,7 @@ import {
   type CatalogueDifference, type Preset,
 } from '../services/presets.js';
 import { limitPatch, POSITION_LIMIT } from '../tree/sanitize.js';
-import { OVERRIDE_INCLUDES_MOTOR } from '../services/statedLaunchWeight.js';
+import { includedMotorFigures, retireIncludedMotorFigure } from '../services/statedLaunchWeight.js';
 import { FIN_TEMPLATE_DPI, finTemplatePixelSize, finTemplateSvg } from '../services/finTemplate.js';
 import { svgToImage } from '../services/schematicExport.js';
 import { rasterLimitProblem, withDpi } from '../services/rasterDpi.js';
@@ -93,7 +94,7 @@ import { FinAlignmentJigMenu } from './FinAlignmentJigMenu.js';
 import { TUBE_HOLE_ADVICE } from '../tree/tubeHoles.js';
 import { WRAP_FINS } from '../services/tubeWrapGuide.js';
 import { rocketDisplayName, safeName } from '../services/fileName.js';
-import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
+import { captureExportDownloadFallback, downloadBlob, downloadBlobWithOutcome } from '../services/saveFile.js';
 import { MOTOR_PICKER_LABEL } from '../services/motorPickerLabel.js';
 import { builtInMaterial, designMaterials, MATERIAL_UNITS, materialCaption, materialNameKey, type MaterialKind } from '../services/designMaterials.js';
 import { loadUserMaterials, materialProblem, readUserMaterials, USER_MATERIALS_BACKED_UP, USER_MATERIALS_BACKUP_FAILED, USER_MATERIALS_PARTLY_BACKED_UP, USER_MATERIALS_LIMIT, USER_MATERIALS_UNREADABLE, userMaterialKey, writeUserMaterials } from '../services/userMaterials.js';
@@ -818,7 +819,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   // All three part exports share this alert. Only the current design snapshot
   // and the newest attempt may write to it.
   const exportSnapshot = useMemo(() => ({ node, tree, units: prefs.units }), [node, tree, prefs.units]);
-  const [exportNote, beginExport] = useExportFeedback<string>(exportSnapshot);
+  const [exportNote, beginExport] = useExportFeedback<string | { caution: string }>(exportSnapshot);
   // What the limits table repaired in the last preset pick, and for WHICH
   // component — scoped like the export note above, for the same reason. The
   // picker has closed by the time the patch lands, so the panel says it.
@@ -910,13 +911,17 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
       ? 'from the parts database' : undefined;
   const diffFor = (key: string): CatalogueDifference | undefined => diffs.find((d) => d.key === key);
   const rowName = row ? `${row.manufacturer} ${row.partNo}` : `${linkMfr} ${linkPartNo ?? ''}`.trim();
-  // What Detach did, for WHICH part — scoped like the preset note above.
-  const [detachNoteFor, setDetachNoteFor] = useState<{ id: string | undefined; text: string } | null>(null);
+  // Capture the node produced by Detach. Earlier unlinked versions can have the same id.
+  const [detachNoteFor, setDetachNoteFor] = useState<{ node: ComponentNode; pending: boolean; text: string } | null>(null);
+  if (detachNoteFor && detachNoteFor.node !== node) {
+    setDetachNoteFor(detachNoteFor.pending && !linked && detachNoteFor.node.id === node.id
+      ? { ...detachNoteFor, node, pending: false } : null);
+  }
   const [railButtonNoteFor, setRailButtonNoteFor] = useState<{ values: ComponentNode; text: string } | null>(null);
   // Undo can restore different dimensions on the same selected button.
   const railButtonNote = railButtonNoteFor !== null && railButtonNoteFor.values.id === node.id
     && RAIL_BUTTON_DIMENSIONS.every(key => node[key] === railButtonNoteFor.values[key]) ? railButtonNoteFor.text : null;
-  const detachNote = detachNoteFor !== null && detachNoteFor.id === node.id ? detachNoteFor.text : null;
+  const detachNote = !linked && detachNoteFor?.node === node && !detachNoteFor.pending ? detachNoteFor.text : null;
   /**
    * Tier (c)'s Detach: the link goes, through one ordinary tree edit (so one
    * undo puts it back), every value on the part stays, and the panel says so —
@@ -927,7 +932,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     onPatch(detachPatch());
     setPresetNoteFor(null);
     setDetachNoteFor({
-      id: node.id,
+      node,
+      pending: true,
       text: `Detached from ${rowName}. This part keeps every value it has; it is no longer compared `
         + 'with the catalogue, and a file saved from here no longer names that part. Undo puts the link back.',
     });
@@ -997,6 +1003,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     ? suppressingAncestor(tree, node.id, 'overrideSubcomponentsCD', 'overrideCD') : null, [tree, node.id, node.type]);
   const deliveredProtuberanceCd = useMemo(() => (node.type as string) === 'protuberance'
     ? protuberanceDeliveredCd(tree, node) : 0, [tree, node]);
+  const dragCopies = node.type === 'fairing' || (node.type as string) === 'protuberance'
+    ? enclosingCopyCount(tree, node.id) : 1;
+  const dragCopyText = dragCopies > 1 ? ` (in all, ${dragCopies} copies)` : '';
   // The helper caches measured bodies only. Reuse an unmeasured probe here
   // until the tree changes, and defer it until the selected part needs it.
   const needsBodyReference = node.type === 'fairing' || ((node.type as string) === 'protuberance'
@@ -1073,23 +1082,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   const lenFromUi = (ui: number) => uiToSi('length', lengthSym, ui);
   const massSym = prefs.units.mass;
 
-  /**
-   * Folded into BOTH override commits below: typing a mass or a CG by hand
-   * takes this stage off the RASAero file's stated launch weight, so the mark
-   * that says "a motor's weight is still in here" has to go with it
-   * (services/statedLaunchWeight.ts; 2026-09-08, from review). Without it the
-   * reconcile fired later against the USER's own measurement — subtracting a
-   * motor from a number the file never stated, and saying the file's weight
-   * "cannot be right" about it.
-   *
-   * `undefined` rather than a delete because `updateNode` spreads a patch and
-   * cannot remove a key — the same shape the two clear-the-override commits
-   * beside it already use. Every reader tests `typeof === 'string'`, and
-   * `JSON.stringify` drops the key, so an undefined mark is an absent one.
-   */
-  const statedLaunchMark = typeof node[OVERRIDE_INCLUDES_MOTOR] === 'string'
-    ? { [OVERRIDE_INCLUDES_MOTOR]: undefined }
-    : {};
+  // Dec21:S3a-b1: the warning follows the launch figures still awaiting their motor.
+  const statedLaunch = includedMotorFigures(node);
 
   /**
    * The wording of the stated-launch-weight banner below, which depends on
@@ -1107,26 +1101,24 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   // kernel reads them: a non-finite value is none (audit row 522).
   const massOverride = numOpt(node, 'overrideMass');
   const cgOverride = numOpt(node, 'overrideCGX');
-  const statedMass = massOverride !== undefined;
-  const statedCg = cgOverride !== undefined;
+  const statedMass = statedLaunch?.massKg !== undefined;
+  const statedCg = statedLaunch?.cgM !== undefined;
   const statedLaunchCopy = statedMass && statedCg
     ? {
       lead: 'These came from the RASAero file, with the motor still in them.',
       figures: 'They are the launch mass and CG the file states for this stage, and they still include the weight of',
       load: 'and the app takes its weight back out first, and any other motor loaded on this stage clears these figures instead',
-      mine: 'both become yours',
-      enter: 'so enter what the stage weighs, and where it balances, with no motor in it',
+      enter: 'Enter what the stage weighs or where it balances with no motor in it. The other figure still includes the motor until you edit it too.',
     }
     : {
       lead: 'This came from the RASAero file, with the motor still in it.',
       figures: `It is the launch ${statedMass ? 'mass' : 'CG'} the file states for this stage, and it still includes${statedMass ? ' the weight of' : ''}`,
       // Without a weight there is nothing to divide by: that motor clears the figure like any other.
-      load: statedMass ? 'and the app takes its weight back out first, and any other motor clears this figure instead'
-        : 'or any other, and the app clears this figure, because it cannot correct it without a stated weight',
-      mine: 'it becomes yours',
+      load: statedMass ? 'and the app takes its weight back out first, and any other motor loaded on this stage clears this figure instead'
+        : 'or any other on this stage, and the app clears this figure, because it cannot correct it without a stated weight',
       enter: statedMass
-        ? 'so enter what the stage weighs with no motor in it'
-        : 'so enter where the stage balances with no motor in it',
+        ? 'To replace this figure, enter what the stage weighs with no motor in it.'
+        : 'To replace this figure, enter where the stage balances with no motor in it.',
     };
 
   // Tube-fin collision geometry: N tubes around a body of radius R touch at
@@ -1369,13 +1361,13 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
       const minimumFlightLength = 0.001;
       const otherLength = node.type === 'transition'
         ? num(node, end === 'fore' ? 'aftShoulderLength' : 'foreShoulderLength', 0) : 0;
-      const capUsesRadius = otherLength > minimumFlightLength && shoulderWall < raw
-        && node[f.key.replace('Radius', 'Capped')] === true;
-      const usesFlightRadius = shoulderWall > 0 && (length > minimumFlightLength || capUsesRadius);
       // ComponentFactory clamps shoulders before attaching the part, when an
       // automatic transition end still uses the default radius. The printable STL
       // resolves the neighbours before applying its own clamp.
       const flightLimit = node.type === 'nosecone' ? kernelNum(node, 'aftRadius') : displayTransitionEnds(node)[end];
+      const capUsesRadius = otherLength > minimumFlightLength && shoulderWall < Math.min(raw, flightLimit)
+        && node[f.key.replace('Radius', 'Capped')] === true;
+      const usesFlightRadius = shoulderWall > 0 && (length > minimumFlightLength || capUsesRadius);
       const meshLimit = length > 0 ? printableShoulderEndRadius(node, automaticShoulderEnds ?? {}, prefix) : undefined;
       const flightClamped = usesFlightRadius && raw > flightLimit && !noticeEqual(raw, flightLimit);
       const meshClamped = meshLimit !== undefined && raw - meshLimit > MESH_CLAMP_TOLERANCE_M;
@@ -1767,8 +1759,17 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   // namespace, and this panel renders on the design screen.
                   const { solidToStl, STL_MIME } = await import('../services/stlExport.js');
                   const stl = solidToStl(solid.mesh, nameOr(node, solid.label));
-                  await downloadBlob(new Blob([stl as BlobPart], { type: STL_MIME }),
+                  const outcome = await downloadBlobWithOutcome(new Blob([stl as BlobPart], { type: STL_MIME }),
                     `${safeName(node.name ?? solid.label, safeName(solid.label))}-print.stl`, 'STL 3D print', receiveFallback);
+                  if (outcome.kind !== 'cancelled' && node.type.endsWith('finset') && node.type !== 'tubefinset'
+                    && finTabClipsLength(node)) {
+                    const points = finPlanformPoints(node);
+                    const mounted = node.type === 'freeformfinset' && ctx.finMount;
+                    const rooted = points && Math.abs(points[0]![1]) <= 1e-7 && Math.abs(points.at(-1)![1]) <= 1e-7;
+                    const tab = mounted || rooted ? finTabSpan(node, finRootChord(node), ctx.tabMaxDepth) : null;
+                    const caution = finTabCutNote(node, tab, prefs.units.length);
+                    if (caution) setExportNote({ caution });
+                  }
                 }
               } catch (e) {
                 setExportNote(isChunkLoadError(e)
@@ -1795,7 +1796,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               already in place is announced unreliably. */}
           <div className="part-export-alert" role="alert">
             {exportNote && (
-              <Note as="p" tier="danger" className="print-note print-note-warn">{exportNote}</Note>
+              <Note as="p" tier={typeof exportNote === 'string' ? 'danger' : 'caution'} className="print-note print-note-warn">
+                {typeof exportNote === 'string' ? exportNote : exportNote.caution}
+              </Note>
             )}
           </div>
         </>
@@ -2149,8 +2152,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           <p className="comp-stats" style={{ marginTop: 6 }}>
             {noticeQuantity('area', protuberanceFrontalArea(node), prefs.units)} frontal
             {' × '}Cd {selectedProtuberanceCd.toFixed(3)}
-            {' = '}<strong>+{deliveredProtuberanceCd.toFixed(5)}</strong> on the
-            rocket&rsquo;s CD
+            {dragCopies > 1 ? ` × ${dragCopies} copies = ` : ' = '}
+            <strong>+{(deliveredProtuberanceCd * dragCopies).toFixed(5)}</strong> on the
+            rocket&rsquo;s CD{dragCopyText}
             {/* "at every Mach" is TRUE for the flat classes and FALSE for the
                 two streamlined ones since v0.103: those hand the kernel the area
                 ratio and it re-evaluates them against the body CD at the Mach
@@ -2225,8 +2229,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             {meshNotice && <><strong>{meshNotice}</strong><br /></>}
             {noticeQuantity('area', area, prefs.units)} frontal
             {' × '}Cd {fairingCd(node).toFixed(3)}
-            {' = '}<strong>+{deliveredFairingCd.toFixed(5)}</strong> on the
-            rocket&rsquo;s CD{followsBody ? <> at Mach {body.mach}. In flight the shroud’s drag scales with the body’s Mach curve.</> : ', at every Mach.'}
+            {dragCopies > 1 ? ` × ${dragCopies} copies = ` : ' = '}
+            <strong>+{(deliveredFairingCd * dragCopies).toFixed(5)}</strong> on the
+            rocket&rsquo;s CD{dragCopyText}{followsBody ? <> at Mach {body.mach}. In flight the shroud’s drag scales with the body’s Mach curve.</> : ', at every Mach.'}
             {crescent > 1e-12 && bodyR > 0 ? (
               <>
                 {' '}The area is measured from the <em>tube surface</em>, not from the
@@ -2364,25 +2369,14 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           Overrides (blank = calculated)
           {node.type === 'stage' ? ' — whole stage' : ''}
         </h3>
-        {/* The one state where the two fields below are NOT the user's own
-            numbers: a RASAero stage still holding the weight of a motor the
-            catalogue does not have (services/statedLaunchWeight.ts). Until
-            2026-09-08 nothing here said so and nothing here cleared the mark,
-            so a user who typed their own weighed mass over the file's figure
-            had it silently reduced by a motor's weight the next time one was
-            loaded — and the note blamed a file that never stated their number.
-            Both halves are fixed: this panel says what the figures are, and
-            typing either one takes the stage off the file's stated weight
-            (`statedLaunchMark` in the two commits below). */}
-        {typeof node[OVERRIDE_INCLUDES_MOTOR] === 'string' && node[OVERRIDE_INCLUDES_MOTOR] !== '' && (
+        {statedLaunch && (
           <Note as="p" tier="caution" className="override-inert override-stated-launch" role="note">
             <strong>{statedLaunchCopy.lead}</strong>
             {' '}{statedLaunchCopy.figures} the
-            “{node[OVERRIDE_INCLUDES_MOTOR] as string}” it names — that
+            “{noteField(statedLaunch.motor)}” it names — that
             motor matched no motor in the motor database when the file was imported, so nothing
             could take it out. Load a motor of that name {statedLaunchCopy.load}; “{MOTOR_PICKER_LABEL}” on
-            Motors &amp; Configuration imports your motor file. Type your own figure here instead and {statedLaunchCopy.mine} —{' '}
-            {statedLaunchCopy.enter}.
+            Motors &amp; Configuration imports your motor file. {statedLaunchCopy.enter}
           </Note>
         )}
         <div className="field-grid">
@@ -2400,8 +2394,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               // and ▴ committed 4.1 g (audit 2026-09-22, as `autoValue` above).
               autoValue={info ? siToUi('mass', massSym, info.mass) : undefined}
               onCommit={(v) => onPatch(v === null
-                ? { overrideMass: undefined, overrideSubcomponentsMass: undefined, ...statedLaunchMark }
-                : { ...limitPatch(node, { overrideMass: uiToSi('mass', massSym, v) }), ...statedLaunchMark })}
+                ? { overrideMass: undefined, overrideSubcomponentsMass: undefined, ...retireIncludedMotorFigure(node, 'mass') }
+                : { ...limitPatch(node, { overrideMass: uiToSi('mass', massSym, v) }), ...retireIncludedMotorFigure(node, 'mass') })}
             />
             {(() => {
               // A mass this part states against the one its catalogue row
@@ -2415,7 +2409,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               return (
                 <CatalogueChip figure={figure} label="Mass" focusId={idFor('overrideMass')}
                   tip={catalogueTip(md, figure, have !== undefined ? fig(have) : String(md.have))}
-                  onUse={() => onPatch({ ...limitCatalogue(md.patch), ...statedLaunchMark })} />
+                  onUse={() => onPatch({ ...limitCatalogue(md.patch), ...retireIncludedMotorFigure(node, 'mass') })} />
               );
             })()}
             <SubcomponentsToggle
@@ -2443,8 +2437,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               // 5000 m it stored and flew 5000 m until a reload's sanitize pass
               // cut it to 1 km (audit 2026-09-30).
               onCommit={(v) => onPatch(v === null
-                ? { overrideCGX: undefined, overrideSubcomponentsCG: undefined, ...statedLaunchMark }
-                : { ...limitPatch(node, { overrideCGX: lenFromUi(v) }), ...statedLaunchMark })}
+                ? { overrideCGX: undefined, overrideSubcomponentsCG: undefined, ...retireIncludedMotorFigure(node, 'cg') }
+                : { ...limitPatch(node, { overrideCGX: lenFromUi(v) }), ...retireIncludedMotorFigure(node, 'cg') })}
             />
             <SubcomponentsToggle
               tree={tree}

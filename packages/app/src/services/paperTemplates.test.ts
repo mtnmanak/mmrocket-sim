@@ -1,11 +1,77 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { paperTemplateGeometry, paperTemplatePages } from './paperTemplates.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS, siToUi, uiToSi } from '../prefs/units.js';
+import * as shapeProfile from '../tree/shapeProfile.js';
 
 const node = (type: string, fields = {}): ComponentNode => ({ type, name: 'Part <&>', ...fields } as ComponentNode);
 
 describe('C-A7 paper geometry', () => {
+  it('Dec21:S4b-b8 labels the endpoints drawn on a clipped zero-power transition', () => {
+    const g = paperTemplateGeometry(node('transition', {
+      shape: 'power', shapeParameter: 0, clipped: true, length: 0.1, foreRadius: 0.015, aftRadius: 0.03,
+    }), {});
+    expect(g.stations[0]).toEqual([0, 0.03]);
+    expect(g.dimensions).toContainEqual(['Fore diameter', 0.06]);
+  });
+
+  it('Dec21:S4b-b8 prints the aft diameter from the drawn profile', () => {
+    // The real sampler returns the nominal aft radius at the last station.
+    // Substitute a different endpoint to verify which input the heading uses.
+    const profile = vi.spyOn(shapeProfile, 'outerProfile').mockReturnValueOnce([[0, 0.015], [0.1, 0.032]]);
+    try {
+      const part = node('transition', { shape: 'power', length: 0.1, foreRadius: 0.015, aftRadius: 0.03 });
+      expect(paperTemplatePages(paperTemplateGeometry(part, {}), 'Rocket', INITIAL_UNITS)[0]!.svg)
+        .toContain('Aft diameter 64 mm');
+    } finally {
+      profile.mockRestore();
+    }
+  });
+
+  it('Dec21:S7d-b2 refuses a conical wrap whose outer edge collapses on paper', () => {
+    const part = node('transition', { shape: 'conical', length: 0.00001, foreRadius: 0, aftRadius: 0.03 });
+    expect(() => paperTemplateGeometry(part, {})).toThrow(/too short to draw/);
+    expect(paperTemplateGeometry({ ...part, length: 0.00003 }, {}).kind).toBe('wrap');
+  });
+  it('Dec21:S7d-b2 draws a point when the tip and its arc round to a point', () => {
+    const part = node('transition', { shape: 'conical', length: 0.1, foreRadius: 0, aftRadius: 0.03 });
+    const point = paperTemplateGeometry(part, {});
+    const nearPoint = paperTemplateGeometry({ ...part, foreRadius: 0.00000001 }, {});
+    expect(nearPoint.path).toBe(point.path);
+    expect(nearPoint.path?.match(/ A /g)).toHaveLength(1);
+  });
+
+  it.each([
+    ['rectangle', 0.00000001, 0.03, 0.03],
+    ['inner arc over half a circle', 0.001, 0.0000001, 0.025],
+  ] as const)('Dec21:S7d-b2 refuses a collapsed %s at SVG precision', (_kind, length, foreRadius, aftRadius) => {
+    const part = node('transition', { shape: 'conical', length, foreRadius, aftRadius });
+    expect(() => paperTemplateGeometry(part, {})).toThrow(/too short to draw/);
+  });
+
+  it.each([
+    [51.96152, 30.00002, 0.00002],
+    [20, 25, 0.00003],
+    [28, 5, 0.00001],
+  ])('Dec21:S7d-b2 prints a %s mm wrap with a tip that serializes as a point', (length, large, tip) => {
+    const part = node('transition', { shape: 'conical', length: length / 1000, foreRadius: tip / 1000, aftRadius: large / 1000 });
+    const g = paperTemplateGeometry(part, {});
+    expect(g.path.match(/ A /g)).toHaveLength(1);
+    const { outer, angle } = g.sector!;
+    const apexX = Math.max(0, -outer * Math.cos(angle / 2));
+    expect(g.path).toContain(` L ${(apexX * 1000).toFixed(4)} ${(g.height * 500).toFixed(4)} Z`);
+    expect(paperTemplatePages(g, 'Rocket', INITIAL_UNITS)[0]!.svg).toContain(`d="${g.path}"`);
+  });
+
+  const cones = [20, 50, 100, 200, 500].flatMap(length => [5, 12.5, 25, 50].flatMap(large =>
+    [0, 1e-6, 1e-5, 2e-5, 3e-5, 1e-4, 1e-3, 1].map(tip => ({ length, large, tip }))));
+  it.each(cones)('Dec21:S7d-b2 prints a closed wrap for $length/$large/$tip mm', ({ length, large, tip }) => {
+    const part = node('transition', { shape: 'conical', length: length / 1000, foreRadius: tip / 1000, aftRadius: large / 1000 });
+    const g = paperTemplateGeometry(part, {});
+    const pages = paperTemplatePages(g, 'Rocket', INITIAL_UNITS);
+    expect(g.path).toMatch(/^M [\d.]+ [\d.]+ A [\d.]+ [\d.]+ 0 [01] 1 [\d.]+ [\d.]+ L [\d.]+ [\d.]+(?: A [\d.]+ [\d.]+ 0 [01] 0 [\d.]+ [\d.]+)? Z$/);
+    for (const page of pages) expect(page.svg).toContain(`d="${g.path}"`);
+  });
   it.each(['centeringring', 'bulkhead'])('S13b-g8 carries the repeated %s cut quantity on the paper template', type => {
     const part = node(type, { id: 'part', outerRadius: 0.025, innerRadius: 0.01, instanceCount: 3 });
     const g = paperTemplateGeometry(part, {});

@@ -1,6 +1,7 @@
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { fmtSig, INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { finRootChord, finTabSpan } from '../tree/finTab.js';
+import { finTabCutNote } from './finTabCutNote.js';
 import { kernelNum, KERNEL_DEFAULT_FIN_POINTS } from '../tree/kernelDefaults.js';
 import { num, numOpt } from '../tree/nodeNum.js';
 import { finCutContours, type SolidContext } from '../tree/solidMesh.js';
@@ -153,10 +154,12 @@ export function finTemplateSvg(
   const dim = (mm: number) => mm !== 0 && Math.abs(mm) < 1 ? fmtSig(mm, 3, 1) : mm.toFixed(1);
   const title = `${rocketName} — ${name}`;
   const quantity = `(cut ${count})`;
+  const cutNote = finTabCutNote(node, tab, 'mm');
   const details = [
     `root ${dim(rootLenM * 1000)} mm · height ${dim(maxY)} mm`
     + `${thickness !== null ? ` · thickness ${dim(thickness)} mm` : ''}`
     + ` · ${cross} cross-section${tab ? ` · tab ${dim(tabDepthMm)} mm deep` : ''}`,
+    ...(cutNote ? [cutNote] : []),
     `Print at 100% — the ruler below must measure exactly ${noticeQuantity('length', RULER_MM / 1000, units)}.`,
   ];
 
@@ -185,7 +188,7 @@ export function finTemplateSvg(
     ? [heading] : [...wrapSvgLabel(title, contentWidth, FONT_MM), quantity];
   const labelLines = [...titleLines, ...details];
   const w = contentWidth + 2 * M;
-  const extraHeight = (titleLines.length - 1) * LABEL_STEP;
+  const extraHeight = (labelLines.length - 3) * LABEL_STEP;
   const h = maxY + belowRootMm + 34 + extraHeight + 2 * M;
   const X = (v: number) => v - minX + M;
   const Y = (v: number) => M + maxY - v; // flip: y up

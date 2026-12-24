@@ -25,6 +25,8 @@ export interface PaperTemplateGeometry {
   notes: string[];
 }
 const f = (m: number) => (m * 1000).toFixed(4);
+const ZERO_MM = f(0);
+const COLLAPSED_WRAP = 'This part is too short to draw its conical wrap at template precision, or its opening is too small. Check its dimensions before printing.';
 
 /** C-A6/C-A7: display helpers may substitute invalid radii; fabrication must not. */
 export function paperRingOuterRadius(node: ComponentNode, ctx: SolidContext): number {
@@ -100,12 +102,12 @@ export function paperTemplateGeometry(node: ComponentNode, ctx: SolidContext, un
   }
   const shape = typeof node['shape'] === 'string' ? node['shape'] : node.type === 'nosecone' ? 'ogive' : 'conical';
   const clipped = typeof node['clipped'] === 'boolean' ? node['clipped'] : undefined;
-  g.dimensions.push(['Fore diameter', 2 * fore], ['Aft diameter', 2 * aft], ['Length', length]);
   g.notes.push('Exterior surface only. Shoulders, wall thickness, seam tabs and cutting allowance are omitted.');
   if (shape !== 'conical') {
     g.kind = 'profile';
     g.notes.unshift('Sampled side profile, not a flat wrap. Curved surfaces cannot be flattened exactly.');
     const points = outerProfile(shape, numOpt(node, 'shapeParameter'), length, fore, aft, 64, undefined, clipped);
+    g.dimensions.push(['Fore diameter', 2 * points[0]![1]], ['Aft diameter', 2 * points.at(-1)![1]], ['Length', length]);
     g.stations = outerProfile(shape, numOpt(node, 'shapeParameter'), length, fore, aft, 8, undefined, clipped);
     const radius = Math.max(...points.map(p => p[1]));
     if (!Number.isFinite(radius)) throw new Error('The shape has no finite profile. Check its dimensions.');
@@ -115,6 +117,7 @@ export function paperTemplateGeometry(node: ComponentNode, ctx: SolidContext, un
     return g;
   }
   g.kind = 'wrap';
+  g.dimensions.push(['Fore diameter', 2 * fore], ['Aft diameter', 2 * aft], ['Length', length]);
   g.notes.unshift('Exact conical flat wrap of the exterior surface. Check material fit before cutting.');
   const small = Math.min(fore, aft), large = Math.max(fore, aft), delta = large - small;
   const slant = Math.hypot(length, delta);
@@ -125,20 +128,34 @@ export function paperTemplateGeometry(node: ComponentNode, ctx: SolidContext, un
   if (delta === 0 || (2 * Math.PI * delta <= precision && cylinderError <= precision)) {
     if (delta > 0) g.notes[0] = `Near-cylinder rectangular approximation: circumference and outline errors below ${noticeQuantity('length', 1e-7, units.length)}. Check material fit before cutting.`;
     g.width = 2 * Math.PI * large; g.height = length;
-    g.path = `M 0 0 H ${f(g.width)} V ${f(length)} H 0 Z`;
+    const width = f(g.width), height = f(length);
+    if (width === ZERO_MM || height === ZERO_MM) throw new Error(COLLAPSED_WRAP);
+    g.path = `M 0 0 H ${width} V ${height} H 0 Z`;
     return g;
   }
   const outer = slant * large / delta, inner = slant * small / delta;
   const angle = 2 * Math.PI * delta / slant, half = angle / 2;
   g.sector = { outer, inner, angle };
-  const left = Math.min(inner * Math.cos(half), outer * Math.cos(half));
-  const top = outer * (half >= Math.PI / 2 ? 1 : Math.sin(half));
+  const sinHalf = Math.sin(half), cosHalf = Math.cos(half);
+  const largeArc = angle > Math.PI;
+  const top = outer * (largeArc ? 1 : sinHalf);
+  const outerRadius = f(outer), innerRadius = f(inner);
+  // The inner endpoints share an x coordinate. A zero SVG radius is a line,
+  // and coincident endpoints on a small sweep can close directly to the apex.
+  const innerCollapsed = f(top + inner * sinHalf) === f(top - inner * sinHalf);
+  const pointTip = innerRadius === ZERO_MM || (!largeArc && innerCollapsed);
+  const left = Math.min(pointTip ? 0 : inner * cosHalf, outer * cosHalf);
   g.width = outer - left; g.height = 2 * top;
-  const point = (r: number, a: number) => `${f(r * Math.cos(a) - left)} ${f(r * Math.sin(a) + top)}`;
-  g.path = `M ${point(outer, -half)} A ${f(outer)} ${f(outer)} 0 ${angle > Math.PI ? 1 : 0} 1 ${point(outer, half)}`
-    + (inner > 0 ? ` L ${point(inner, half)} A ${f(inner)} ${f(inner)} 0 ${angle > Math.PI ? 1 : 0} 0 ${point(inner, -half)}`
-      : ` L ${point(0, 0)}`) + ' Z';
   if (![g.width, g.height, outer, inner].every(Number.isFinite)) throw new Error('The wrap is too large. Check the end radii.');
+  const point = (r: number, a: number) => `${f(r * Math.cos(a) - left)} ${f(r * Math.sin(a) + top)}`;
+  const outerStart = point(outer, -half), outerEnd = point(outer, half);
+  if (outerRadius === ZERO_MM || outerStart === outerEnd || (!pointTip && innerCollapsed)) {
+    throw new Error(COLLAPSED_WRAP);
+  }
+  const arcFlag = largeArc ? 1 : 0;
+  g.path = `M ${outerStart} A ${outerRadius} ${outerRadius} 0 ${arcFlag} 1 ${outerEnd}`
+    + (pointTip ? ` L ${point(0, 0)}`
+      : ` L ${point(inner, half)} A ${innerRadius} ${innerRadius} 0 ${arcFlag} 0 ${point(inner, -half)}`) + ' Z';
   return g;
 }
 

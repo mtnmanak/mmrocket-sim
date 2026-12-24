@@ -10,7 +10,7 @@ import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { createLoadedConfig, padMassSetKey, withActiveConfigTreeSynced } from './configSync.js';
 import { primaryMountOf, addStage, removeNode } from '../tree/treeModel.js';
-import { reconcileIncludedMotor } from './statedLaunchWeight.js';
+import { reconcileIncludedMotor, retireIncludedMotorFigure } from './statedLaunchWeight.js';
 import { applyStageMass, captureStageMass } from './stageMassOverrides.js';
 import { useTreeHistory, type TreeHistory } from '../hooks/useTreeHistory.js';
 
@@ -297,6 +297,21 @@ it('empty saved snapshots clear bare values; CG-only marks survive; ordinary ove
   expect(captureStageMass({ overrideMass: 0, overrideCGX: 0, overrideSubcomponentsMass: false,
     overrideSubcomponentsCG: false, overrideCD: 2 })).toEqual({ overrideMass: 0, overrideCGX: 0,
     overrideSubcomponentsMass: false, overrideSubcomponentsCG: false });
+});
+
+it('Dec21:S3a-b1 keeps a mass-only mark in an inactive configuration with a separately typed CG', async () => {
+  const a = await open(importCdx1(cdx(A, B)));
+  const stage = { ...a.tree.components[0]!, overrideMass: 3, overrideCGX: 0.8, overrideIncludesMotor: 'Z999TEST' };
+  const edited = { ...stage, ...retireIncludedMotorFigure(stage, 'cg'), overrideCGX: 0.4 };
+  const configs = a.savedConfigs.map((c, i) => ({ ...c, motors: {},
+    stageMassOverrides: { [stage.id!]: i === 0 ? {} : captureStageMass(edited) } }));
+  const xml = exportOrk({ name: 'partial mark', tree: a.tree, configs });
+  const reopened = importOrk(xml, { configId: configs[1]!.id }).tree.components[0]!;
+  expect(captureStageMass(reopened)).toMatchObject({
+    overrideMass: 3, overrideCGX: 0.4, overrideIncludesMotor: 'Z999TEST',
+    statedStageFigures: { massKg: 3 },
+  });
+  expect(captureStageMass(reopened).statedStageFigures?.cgM).toBeUndefined();
 });
 
 it('the writer takes live active edits even before sync, preserving the inactive snapshot', async () => {

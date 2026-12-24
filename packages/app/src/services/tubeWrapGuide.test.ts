@@ -161,7 +161,7 @@ describe('tube wrap geometry (SI, hand-computed)', () => {
     expect(doc.documentElement!.textContent).toContain('Fins 1 / Lug 1');
   });
 
-  it('uses the freeform root rather than overhanging tip; clamps an offset tab', () => {
+  it('Dec21:S4a-b6 uses the freeform root and explains the clipped offset tab', () => {
     const { tree, tube } = fixture([node('freeformfinset', {
       points: [[0, 0], [0.15, 0.06], [0.1, 0]], finCount: 3, thickness: 0.002,
       tabLength: 0.06, tabHeight: 0.01, tabOffsetMethod: 'top', tabOffset: -0.02,
@@ -170,6 +170,65 @@ describe('tube wrap geometry (SI, hand-computed)', () => {
     expect(g.lines[0]!.root!.start).toBeCloseTo(0.2, 10);
     expect(g.lines[0]!.slot!.start).toBeCloseTo(0.2, 10);
     expect(g.lines[0]!.slot!.end).toBeCloseTo(0.24, 10);
+    // Dec21:S4a-b6: the wrap explains why the slot is shorter than the entered tab.
+    const note = 'Fin tab: 40 mm long as drawn, 60 mm entered. It stops at the ends of the root. (Fin set)';
+    expect(g.notes).toEqual([note]);
+    const page = tubeWrapPages(g, 'Rocket', { length: 'mm', angle: '°' })[0]!;
+    const doc = new DOMParser().parseFromString(page.svg, 'image/svg+xml');
+    expect(doc.documentElement!.textContent?.replace(/\s+/g, ' ')).toContain(note);
+  });
+
+  it('Dec21:S4a-b6 groups equal clips in the chosen unit and still prints the wrap', () => {
+    const { tree, tube } = fixture(Array.from({ length: 25 }, (_, i) =>
+      fin({ id: `fin-${i}`, name: `Fins ${i}`, finCount: 1, rootChord: 0.0508, tabLength: 0.0762 })));
+    const g = tubeWrapGeometry(tree, tube, 'in');
+    const note = 'Fin tab: 2 in long as drawn, 3 in entered. It stops at the ends of the root. (25 fin sets)';
+    expect(g.notes).toEqual([note]);
+    expect(g.lines).toHaveLength(25);
+    const slot = g.lines[0]!.slot!;
+    expect(slot.end - slot.start).toBeCloseTo(0.0508, 9);
+    expect(tubeWrapPages(g, 'Rocket', { length: 'in', angle: '°' })[0]?.svg)
+      .toContain('Fin tab: 2 in long as drawn, 3 in entered.');
+  });
+
+  it.each([
+    ['many other notes', { length: 0.3, outerRadius: 0.05 }, 12],
+    ['a tube of exactly 100 pages', { length: 3.8, outerRadius: 0.135 }, 0],
+  ] as const)('Dec21:S4a-b6 leaves the clip note off the sheets when it has no room (%s)', (_name, tubeSize, canted) => {
+    const build = (tabLength: number) => {
+      const { tree, tube } = fixture([
+        ...Array.from({ length: canted }, (_, i) => fin({ id: `c${i}`, name: `Canted fin set number ${i}`, finCount: 1, cant: 0.02 })),
+        fin({ id: 'clipped', name: 'Clipped', finCount: 1, rootChord: 0.05, tabLength }),
+      ]);
+      Object.assign(tube, tubeSize);
+      return tubeWrapGeometry(tree, tube);
+    };
+    const units = { length: 'mm', angle: '°' };
+    const plain = tubeWrapPages(build(0.04), 'Rocket', units), clipped = build(0.07);
+    expect(clipped.notes.at(-1)).toContain('Fin tab: 50 mm long as drawn, 70 mm entered.');
+    const pages = tubeWrapPages(clipped, 'Rocket', units);
+    expect(pages).toHaveLength(plain.length);
+    expect(pages.some(page => page.svg.includes('Fin tab:'))).toBe(false);
+  });
+
+  it('Dec21:S4a-b6 many different clips share one line, so the wrap still prints', () => {
+    const clipped = (count: number) => fixture(Array.from({ length: count }, (_, i) =>
+      fin({ id: `fin-${i}`, name: `Fins ${i}`, finCount: 1, rootChord: 0.05, tabLength: 0.07 + i / 1000 })));
+    const three = clipped(3);
+    expect(tubeWrapGeometry(three.tree, three.tube).notes).toEqual([70, 71, 72].map((entered, i) =>
+      `Fin tab: 50 mm long as drawn, ${entered} mm entered. It stops at the ends of the root. (Fins ${i})`));
+    const many = clipped(25);
+    const g = tubeWrapGeometry(many.tree, many.tube);
+    expect(g.notes).toEqual(['The tabs of 25 fin sets are drawn shorter than entered, or not at all. Each fin template gives the lengths.']);
+    expect(g.lines.filter(line => line.slot)).toHaveLength(25);
+    expect(tubeWrapPages(g, 'Rocket', { length: 'mm', angle: '°' })[0]?.svg).toContain('The tabs of 25 fin sets are drawn shorter');
+  });
+
+  it('Dec21:S4a-b6 cleans the fin name in a single-set cut note', () => {
+    const { tree, tube } = fixture([fin({ name: 'Fins 1\u202e', rootChord: 0.05, tabLength: 0.07 })]);
+    expect(tubeWrapGeometry(tree, tube).notes).toEqual([
+      'Fin tab: 50 mm long as drawn, 70 mm entered. It stops at the ends of the root. (Fins 1[U+202E])',
+    ]);
   });
 
   it('places a closed freeform root at its actual chord instead of the repeated zero point', () => {

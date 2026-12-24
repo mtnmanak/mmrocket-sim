@@ -4,7 +4,7 @@ import type { ComponentNode, ComponentPosition, RocketTree } from '@online-openr
 import {
   classLabel, fitsMount, nearestCommonClass,
 } from '../services/motorDb.js';
-import { OVERRIDE_INCLUDES_MOTOR, STATED_STAGE_FIGURES } from '../services/statedLaunchWeight.js';
+import { includedMotorFigures, OVERRIDE_INCLUDES_MOTOR, STATED_STAGE_FIGURES } from '../services/statedLaunchWeight.js';
 import { kernelDefault, kernelNum, KERNEL_DEFAULT_FIN_POINTS } from './kernelDefaults.js';
 import { finCoordinateProblem, finOutlineProblem, kernelFinPoints, MAX_FIN_POINT_M, MAX_FIN_OUTLINE_POINTS, type FinOutlinePoint } from './finOutline.js';
 import { ancestorsOf, motorMounts, mountName, nameOr } from './treeModel.js';
@@ -728,7 +728,7 @@ function scaleNode(n: ComponentNode, k: number, notes?: string[], units?: UnitSe
   const out: ComponentNode = { ...n };
   delete out['fileMotorIds'];
   if (n['motorMount'] === true) out['fileMotorIds'] = [];
-  const marked = typeof n[OVERRIDE_INCLUDES_MOTOR] === 'string' && n[OVERRIDE_INCLUDES_MOTOR] !== '';
+  const marked = includedMotorFigures(n);
 
   // A key the part leaves to the kernel scales from the constant the kernel
   // flies for it; one with no constant is AUTOMATIC and stays absent (see the
@@ -772,7 +772,7 @@ function scaleNode(n: ComponentNode, k: number, notes?: string[], units?: UnitSe
   if (!fixed) {
     const exp = MASS_EXPONENT[type] ?? 3;
     for (const key of MASS_KEYS) {
-      if (marked && key === 'overrideMass') continue;
+      if (marked?.massKg !== undefined && key === 'overrideMass') continue;
       // A mass component with no mass flies the kernel's 10 g; an absent
       // override is no override, and has no constant.
       const v = num(n, key) ?? kernelDefault(type, key) ?? null;
@@ -783,7 +783,7 @@ function scaleNode(n: ComponentNode, k: number, notes?: string[], units?: UnitSe
     // !fixed guard: a rail button that kept its 9.7 mm size must keep the CG
     // station measured within it, or the override points outside the part.
     const cg = num(n, 'overrideCGX');
-    if (cg !== null && !marked) Object.assign(out, limitPatch(n, { overrideCGX: round(cg * k) }, notes, units));
+    if (cg !== null && marked?.cgM === undefined) Object.assign(out, limitPatch(n, { overrideCGX: round(cg * k) }, notes, units));
   }
 
   // Axial placement. startFromPosition is homogeneous of degree 1 in
@@ -843,7 +843,7 @@ export function scaleRocket(
     defaultEnds.get(n)!.add(key);
   });
   /** Stages whose overrides were the file's stated LAUNCH weight — see below. */
-  const statedLaunch: { name: string; motor: string; hadMass: boolean }[] = [];
+  const statedLaunch: { name: string; motor: string; hadMass: boolean; hadCg: boolean }[] = [];
 
   const walk = (nodes: ComponentNode[]): ComponentNode[] => nodes.map((n) => {
     const type = n.type as string;
@@ -868,10 +868,9 @@ export function scaleRocket(
     // A stage whose override is about to be DROPPED below is not a pinned mass
     // that survived the scale, so it is not counted here either — the note
     // that number drives tells the reader to go and re-weigh something.
-    const marked = typeof n[OVERRIDE_INCLUDES_MOTOR] === 'string'
-      && n[OVERRIDE_INCLUDES_MOTOR] !== '';
-    if (!FIXED_SIZE.has(type) && !marked
-      && MASS_KEYS.some((key) => (num(n, key) ?? kernelDefault(type, key) ?? 0) !== 0)) massPinned++;
+    const marked = includedMotorFigures(n);
+    if (!FIXED_SIZE.has(type) && MASS_KEYS.some((key) =>
+      (key !== 'overrideMass' || marked?.massKg === undefined) && (num(n, key) ?? kernelDefault(type, key) ?? 0) !== 0)) massPinned++;
     const scaled = scaleNode(n, k, limitNotes, units);
     if (n[STATED_STAGE_FIGURES] !== undefined) {
       delete scaled[STATED_STAGE_FIGURES];
@@ -896,14 +895,19 @@ export function scaleRocket(
     if (marked) {
       statedLaunch.push({
         name: nameOr(n, 'Stage'),
-        motor: n[OVERRIDE_INCLUDES_MOTOR] as string,
-        hadMass: num(n, 'overrideMass') !== null, // a finite one (audit row 522)
+        motor: marked.motor,
+        hadMass: marked.massKg !== undefined,
+        hadCg: marked.cgM !== undefined,
       });
       delete scaled[OVERRIDE_INCLUDES_MOTOR];
-      delete scaled['overrideMass'];
-      delete scaled['overrideSubcomponentsMass'];
-      delete scaled['overrideCGX'];
-      delete scaled['overrideSubcomponentsCG'];
+      if (marked.massKg !== undefined) {
+        delete scaled['overrideMass'];
+        delete scaled['overrideSubcomponentsMass'];
+      }
+      if (marked.cgM !== undefined) {
+        delete scaled['overrideCGX'];
+        delete scaled['overrideSubcomponentsCG'];
+      }
     }
     return n.children ? { ...scaled, children: walk(n.children) } as ComponentNode : scaled;
   });
@@ -1028,12 +1032,12 @@ export function scaleRocket(
       + ' in fixed sizes. Its length scaled.');
   }
   for (const s of statedLaunch) {
-    componentNotes.push(`“${noteField(s.name)}” lost the ${s.hadMass ? 'mass and CG' : 'CG'} the RASAero file stated for`
+    componentNotes.push(`“${noteField(s.name)}” lost the ${s.hadMass ? s.hadCg ? 'mass and CG' : 'mass' : 'CG'} the RASAero file stated for`
       + ` it. That was a LAUNCH ${s.hadMass ? 'weight' : 'CG'} with “${noteField(s.motor)}” still inside it —`
       + ' that motor matched no motor in the motor database when the file was imported, so nothing'
       + ' could take it out — and scaling it'
       + ' would have scaled that motor along with the airframe, which describes no rocket. The'
-      + ' stage is back on its computed geometry: weigh the scaled stage and type it under'
+      + ` stage is back on its computed ${s.hadMass && s.hadCg ? 'geometry' : s.hadMass ? 'mass' : 'CG'}. Measure the scaled stage and enter the result under`
       + ' Overrides.');
   }
   if (massPinned) {

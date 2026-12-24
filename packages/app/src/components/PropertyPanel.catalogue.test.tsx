@@ -9,6 +9,7 @@ import { applyPresetLinks, detachPatch, loadCustomPresets, presetPatch, saveCust
 import presetsJson from '../data/presets.json';
 import { INITIAL_UNITS, IMPERIAL_UNITS, noticeQuantity } from '../prefs/units.js';
 import { MAX_STATED_MASS_KG } from '../tree/schema.js';
+import { OVERRIDE_INCLUDES_MOTOR, STATED_STAGE_FIGURES } from '../services/statedLaunchWeight.js';
 
 /**
  * THE CONFLICT MARKER, tiers (b) and (c) — the property-panel half of the
@@ -69,8 +70,9 @@ let current: ComponentNode;
  * as `updateNode` does, and the panel re-renders with the result — so a
  * marker that clears here clears because the DESIGN changed, not the view.
  */
-function Harness({ initial }: { initial: ComponentNode }) {
-  const [node, setNode] = useState(initial);
+function Harness({ initial, beforePick }: { initial: ComponentNode; beforePick?: ComponentNode }) {
+  const [history, setHistory] = useState(beforePick ? [beforePick, initial] : [initial]);
+  const node = history.at(-1)!;
   current = node;
   const tree = {
     name: 'R',
@@ -81,17 +83,18 @@ function Harness({ initial }: { initial: ComponentNode }) {
   } as unknown as RocketTree;
   return (
     <PrefsProvider>
+      <button onClick={() => setHistory(h => h.length > 1 ? h.slice(0, -1) : h)}>Undo test edit</button>
       <PropertyPanel tree={tree} node={node} onPatch={(p) => {
         patches.push(p as Record<string, unknown>);
-        setNode((n) => ({ ...n, ...p }) as ComponentNode);
+        setHistory(h => [...h, { ...h.at(-1)!, ...p }]);
       }} />
     </PrefsProvider>
   );
 }
 
 /** Renders, then lets the lazily loaded catalogue arrive. */
-const show = async (node: ComponentNode) => {
-  await act(async () => { root.render(<Harness initial={node} />); });
+const show = async (node: ComponentNode, beforePick?: ComponentNode) => {
+  await act(async () => { root.render(<Harness initial={node} beforePick={beforePick} />); });
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 };
 
@@ -131,6 +134,19 @@ describe('the conflict marker in the property panel — tier (b), the ≠ chip',
     expect(patches.at(-1)).toEqual({ overrideMass: 0.04 });
     expect(useButtons().some(b => b.getAttribute('aria-label')?.endsWith('for Mass'))).toBe(false);
     expect(document.activeElement).toBe(host.querySelector('input[aria-label="Mass override"]'));
+  });
+  it('Dec21:S3a-b1 taking the catalogue mass retires the sole marked figure', async () => {
+    await show({ type: 'bodytube', id: 'tube', ...presetPatch('bodytube', TUBE), overrideMass: 0.02,
+      [OVERRIDE_INCLUDES_MOTOR]: 'M787',
+      [STATED_STAGE_FIGURES]: { includesMotor: true, motor: 'M787', launchKg: 0.02, massKg: 0.02 } });
+    const use = byLabel('Use catalogue value 10 g for Mass');
+    expect(use).toBeDefined();
+    click(use!);
+    expect(OVERRIDE_INCLUDES_MOTOR in patches.at(-1)!).toBe(true);
+    expect(STATED_STAGE_FIGURES in patches.at(-1)!).toBe(true);
+    expect(current[OVERRIDE_INCLUDES_MOTOR]).toBeUndefined();
+    expect(current[STATED_STAGE_FIGURES]).toBeUndefined();
+    expect(current['overrideMass']).toBeCloseTo(0.01, 9);
   });
   it('J5-M r3 clamps a rescaled catalogue cluster total to the stated mass limit', async () => {
     const row: Preset = { ...TUBE, mass: MAX_STATED_MASS_KG / 2 };
@@ -409,6 +425,19 @@ describe('the conflict marker in the property panel — tier (c), the Catalogue 
     const said = host.querySelector('[role="status"]')!;
     expect(said.textContent).toMatch(/Detached from Test Chutes TC-36/);
     expect(said.textContent).toMatch(/keeps every value/);
+  });
+
+  it('Dec21:S3a-13 hides the detach receipt on Undo through the link and back before the pick', async () => {
+    await show({ id: 'tube', type: 'bodytube', ...presetPatch('bodytube', TUBE) },
+      { id: 'tube', type: 'bodytube' });
+    click(detach()!);
+    expect(host.textContent).toContain('Detached from Test Tube');
+    click(buttons().find(b => b.textContent === 'Undo test edit')!);
+    expect(detach()).toBeDefined();
+    expect(host.textContent).not.toContain('Detached from Test Tube');
+    click(buttons().find(b => b.textContent === 'Undo test edit')!);
+    expect(detach()).toBeUndefined();
+    expect(host.textContent).not.toContain('Detached from Test Tube');
   });
 
   it('a link to a row this browser does not have is shown, and can still be detached', async () => {

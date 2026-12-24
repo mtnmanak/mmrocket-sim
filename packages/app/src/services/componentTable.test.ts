@@ -34,6 +34,32 @@ const infoFor = (id: string): ComponentInfo | null => (id === 'n' ? {
 const prefs = { units: INITIAL_UNITS, radiusMode: 'diameter' as const };
 
 describe('componentTable', () => {
+  it('Dec21:S7c-b2 identifies additive stage overrides in the existing stage row in CSV and XLSX', () => {
+    const stage = { ...tree.components[0]!, overrideMass: 0.2 };
+    const table = componentTable({ ...tree, components: [stage] }, prefs, id =>
+      id === stage.id ? { ...infoFor('n')!, mass: 0.2, sectionMass: 0.25 } : infoFor(id));
+    const sut = table.rows.filter(row => row[0] === 'Sustainer');
+    expect(sut).toHaveLength(1);
+    expect(sut[0]![table.headers.indexOf('Mass (g)')]).toBe(200);
+    expect(sut[0]![table.headers.indexOf('Mass scope')]).toBe('Stage override adds to its contents');
+    expect(componentCsv(table)).toContain('Stage override adds to its contents');
+    const workbook = unzipSync(tableToXlsx(table.headers, table.rows, 'Components'));
+    expect(strFromU8(workbook['xl/worksheets/sheet1.xml']!)).toContain('Stage override adds to its contents');
+  });
+  it.each([
+    [false, 'Stage override adds to its contents'],
+    [true, 'Override includes everything inside'],
+  ])('Dec21:S7c-b2 gives a strap-on override its own scope (replacement %s)', (overrideSubcomponentsMass, scope) => {
+    const booster: ComponentNode = { type: 'parallelstage', id: 'b1', name: 'Strap-on',
+      overrideMass: 0.2, overrideSubcomponentsMass };
+    const table = componentTable({ components: [{ type: 'stage', id: 's', children: [booster] }] }, prefs);
+    const row = table.rows.find(row => row[0] === 'Strap-on');
+    expect(row?.[table.headers.indexOf('Mass scope')]).toBe(scope);
+    const covered = componentTable({ components: [{ type: 'stage', id: 's', name: 'Weighed stage',
+      overrideMass: 0.5, overrideSubcomponentsMass: true, children: [booster] }] }, prefs);
+    const coveredRow = covered.rows.find(row => row[0] === 'Strap-on');
+    expect(coveredRow?.[covered.headers.indexOf('Mass scope')]).toBe(`Already counted in Weighed stage. ${scope}`);
+  });
   it('Dec21:S7c-b1 exports the projected flight settings and identifies the differing own settings', () => {
     const input: RocketTree = { components: [{ type: 'stage', children: [
       { type: 'parachute', id: 'p', name: 'Main', deployEvent: 'altitude', deployAltitude: 91.44 },

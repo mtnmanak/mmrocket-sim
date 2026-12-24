@@ -19,6 +19,7 @@ import { planImport, resolveImportMotors } from './importApply.js';
 import { simulateDesign } from './simulateDesign.js';
 import { parseXml } from './xmlParse.js';
 import { addExMotors, parseEng } from './exMotors.js';
+import { includedMotorFigures, retireIncludedMotorFigure } from './statedLaunchWeight.js';
 
 const xml = (more: string) => `<RASAeroDocument><RocketDesign><BodyTube><PartType>BodyTube</PartType>
   <Length>20</Length><Diameter>3</Diameter></BodyTube></RocketDesign>${more}</RASAeroDocument>`;
@@ -99,22 +100,31 @@ describe('RASAero audit regressions', () => {
     expect(losses).not.toMatch(/ejection deployment becomes apogee with no delay in the \.CDX1/);
   });
 
-  it.each([true, false])('S13a-14-2 r2 agrees on omission in the preview and writer with weight stated: %s', (stated) => {
+  it.each([
+    [true, false], [false, false], [true, true],
+  ])('S13a-14-2 / Dec21:S3a-b1 agrees on omission with weight stated %s and mass typed %s', (stated, typed) => {
     const r = importCdx1(xml(`<SimulationList><Simulation>
       <SustainerEngine>Unlisted  (KIP)</SustainerEngine><SustainerLaunchWt>10</SustainerLaunchWt>
+      ${typed ? '<SustainerCG>6</SustainerCG>' : ''}
       </Simulation></SimulationList>`));
     const motors = exportMotorsMap({ assigned: [], unmatchedRefs: r.motors, tree: r.tree,
       activeConfigId: r.chosenConfigId, exLibrary: () => [] });
     expect(Object.values(motors)).toEqual([expect.objectContaining({ cdx1Omission: 'unmatched' })]);
+    if (typed) {
+      const stage = r.tree.components[0]!;
+      Object.assign(stage, retireIncludedMotorFigure(stage, 'mass'), { overrideMass: num(stage, 'overrideMass', 0) * 1.2 });
+      expect(includedMotorFigures(stage)).toMatchObject({ includesMotor: true, cgM: expect.any(Number) });
+    }
     const cdx1Figures = stated ? { launchMassKg: num(r.tree.components[0]!, 'overrideMass', 0) } : undefined;
     const notes: string[] = [];
     const saved = exportCdx1({ ...r, motors, ...cdx1Figures, launch: DEFAULT_CONDITIONS, notes });
     const preview = checkFormatLoss('cdx1', { tree: r.tree, motors, cdx1Figures, launch: DEFAULT_CONDITIONS,
       configs: [], activeConfigId: null, flightData: {}, measured: { massKg: null, cgM: null } });
     expect(preview.refused).toBeNull();
-    expect(saved).toContain(`<SustainerLaunchWt>${stated ? '10' : '0'}</SustainerLaunchWt>`);
+    expect(saved).toContain(`<SustainerLaunchWt>${stated ? typed ? '12' : '10' : '0'}</SustainerLaunchWt>`);
     expect(saved).not.toContain('Unlisted');
-    const loss = stated ? /Unlisted.*launch weight still includes.*stage override/ : /Unlisted.*launch weight is unstated/;
+    const loss = typed ? /Unlisted.*The launch weight excludes this motor\./
+      : stated ? /Unlisted.*launch weight still includes.*stage override/ : /Unlisted.*launch weight is unstated/;
     expect(notes.find(n => loss.test(n))).toBeDefined();
     expect(preview.losses.find(n => n.includes('Unlisted'))).toEqual(notes.find(n => loss.test(n)));
   });

@@ -246,6 +246,12 @@ async function saveWithPickerOrDownload(data: BlobPart, opts: SaveOptions): Prom
  */
 export async function downloadBlob(blob: Blob, filename: string, description = 'File',
   onFallback: ExportReceipt = captureExportDownloadFallback()): Promise<void> {
+  await downloadBlobWithOutcome(blob, filename, description, onFallback);
+}
+
+/** Exports with the same fallback notice, returning the outcome to the caller. */
+export async function downloadBlobWithOutcome(blob: Blob, filename: string, description = 'File',
+  onFallback: ExportReceipt = captureExportDownloadFallback()): Promise<SaveOutcome> {
   const dot = filename.lastIndexOf('.');
   const ext = dot > 0 ? filename.slice(dot) : '';
   const out = await saveFile(blob, {
@@ -258,6 +264,7 @@ export async function downloadBlob(blob: Blob, filename: string, description = '
   if (message) {
     try { onFallback(message); } catch { /* the browser download already started */ }
   }
+  return out;
 }
 
 /** Receipt for an export that had to change its chosen destination. */

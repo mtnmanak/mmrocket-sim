@@ -3,6 +3,53 @@ import { describe, expect, it } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { finCutOutline } from '../tree/solidMesh.js';
 import { finOutline, finTemplatePixelSize, finTemplateSvg, tabOutline } from './finTemplate.js';
+import { componentDxf } from './dxfExport.js';
+import { solidContextFor } from '../tree/solidContext.js';
+import { IMPERIAL_UNITS } from '../prefs/units.js';
+
+const clippedFin: ComponentNode = {
+  type: 'trapezoidfinset', rootChord: 0.1, tipChord: 0.05, height: 0.05, tabHeight: 0.01, tabLength: 0.12,
+};
+
+it('Dec21:S4b-b10 prints the fin tab caption in millimetres with inch preferences', () => {
+  const note = 'Fin tab: 100 mm long as drawn, 120 mm entered. It stops at the ends of the root.';
+  expect(finTemplateSvg(clippedFin, 'Rocket', {}, 'transparent', IMPERIAL_UNITS)).toContain(note);
+});
+
+it('Dec21:S4b-9 writes the fin tab caption to the DXF TEXT layer in the drawing unit', () => {
+  const note = 'Fin tab: 100 mm long as drawn, 120 mm entered. It stops at the ends of the root.';
+  const entities = componentDxf(clippedFin, {}, 'Rocket', 'mm')!.text.split(/\r?\n0\r?\n/);
+  expect(entities.find(entity => entity.includes(note))).toMatch(/^TEXT\r?\n8\r?\nTEXT\r?\n/);
+  expect(componentDxf(clippedFin, {}, 'Rocket', 'in')!.text).toContain('Fin tab: 3.93701 in long as drawn, 4.72441 in entered.');
+});
+
+it('Dec21:S4b-b10 adds one line of page height for the tab caption', () => {
+  const sameContour = finTemplateSvg({ ...clippedFin, tabLength: 0.1 }, 'Rocket');
+  const height = (sheet: string) => Number(/<svg[^>]* height="([\d.]+)mm"/.exec(sheet)![1]);
+  expect(height(finTemplateSvg(clippedFin, 'Rocket')) - height(sameContour)).toBeCloseTo(5, 9);
+});
+
+it('Dec21:S4b-b10 stays quiet when the entering and drawing precision show the same tab length', () => {
+  for (const tabLength of [0.08, 0.12000002]) {
+    const fin = { ...clippedFin, rootChord: 0.12, tabLength };
+    expect(finTemplateSvg(fin, 'Rocket')).not.toContain('Fin tab:');
+    expect(componentDxf(fin, {}, 'Rocket', 'in')!.text).not.toContain('Fin tab:');
+  }
+});
+
+it('Dec21:S4b-b10 Dec21:S4b-9 report the omitted tab on a zero-radius transition', () => {
+  const fin: ComponentNode = { type: 'freeformfinset', id: 'fin', points: [[0, 0], [0.05, 0.06], [0.1, 0]],
+    position: { method: 'top', offset: 0 }, tabLength: 0.12, tabHeight: 0.01 };
+  const tree: RocketTree = { components: [{ type: 'stage', children: [{ type: 'transition', id: 'transition',
+    shape: 'conical', length: 0.1, foreRadius: 0, aftRadius: 0.025, children: [fin] }] }] };
+  const ctx = solidContextFor(tree, fin);
+  expect(ctx.tabMaxDepth).toBe(0);
+  const note = 'No fin tab is drawn: the 120 mm entered has no usable depth at the root.';
+  const svg = finTemplateSvg(fin, 'Rocket', ctx);
+  expect(svg).toContain(note);
+  expect(svg).not.toMatch(/tab [\d.]+ mm deep/);
+  expect(componentDxf(fin, ctx, 'Rocket', 'mm')!.text).toContain(note);
+});
 
 it('S13b-g8 labels the total number of fins in repeated pods', () => {
   const fin = { id: 'fin', type: 'freeformfinset', points: [[0, 0], [0.02, 0.03], [0.06, 0]], finCount: 3 } as ComponentNode;
@@ -263,7 +310,8 @@ describe('tab outline — clamped into the root like the cut files', () => {
     expect(tabOutline(node, 0.05)).toBeNull();
     const svg = finTemplateSvg(node, 'X');
     expect((svg.match(/<path /g) ?? []).length).toBe(1);
-    expect(svg).not.toContain('tab ');
+    expect(svg).not.toMatch(/tab [\d.]+ mm deep/);
+    expect(svg).toContain('No fin tab is drawn: the 20 mm entered lies off the root.');
   });
 });
 

@@ -7,11 +7,12 @@ import { PropertyPanel } from './PropertyPanel.js';
 import { TreeSchematic } from './TreeSchematic.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { makeNode } from '../tree/treeModel.js';
-import { downloadBlob, onExportDownloadFallback } from '../services/saveFile.js';
+import { downloadBlob, downloadBlobWithOutcome, onExportDownloadFallback } from '../services/saveFile.js';
 import { svgToImage } from '../services/schematicExport.js';
+import { IMPERIAL_UNITS } from '../prefs/units.js';
 
 vi.mock('../services/saveFile.js', async original => ({
-  ...(await original<typeof import('../services/saveFile.js')>()), downloadBlob: vi.fn(),
+  ...(await original<typeof import('../services/saveFile.js')>()), downloadBlob: vi.fn(), downloadBlobWithOutcome: vi.fn(),
 }));
 vi.mock('../services/schematicExport.js', async original => ({
   ...(await original<typeof import('../services/schematicExport.js')>()), svgToImage: vi.fn(),
@@ -36,6 +37,72 @@ const pick = async (label: string) => {
 };
 beforeEach(() => { localStorage.clear(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); localStorage.clear(); vi.clearAllMocks(); });
+
+it.each(['saved', 'downloaded', 'cancelled'] as const)('Dec21:S4b-9 reports the clipped tab after an STL save outcome of %s', async kind => {
+  vi.mocked(downloadBlobWithOutcome).mockResolvedValueOnce(kind === 'cancelled' ? { kind } : { kind, name: 'fin.stl' });
+  const fin = { ...makeNode('trapezoidfinset'), id: 'cut', rootChord: 0.1, tabLength: 0.12, tabHeight: 0.01 };
+  const design = { ...tree, components: [{ ...tree.components[0]!, children: [{ ...tube, children: [fin] }] }] };
+  mount(fin, design);
+  const stl = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('STL for printing'))!;
+  await act(async () => {
+    stl.click();
+    await vi.dynamicImportSettled();
+  });
+  expect(downloadBlobWithOutcome).toHaveBeenCalledOnce();
+  const note = 'Fin tab: 100 mm long as drawn, 120 mm entered. It stops at the ends of the root.';
+  if (kind === 'cancelled') expect(alertTexts()).toEqual([]);
+  else expect(alertTexts().join(' ')).toContain(note);
+});
+
+it('Dec21:S4b-9 reports an omitted STL tab in the chosen length unit', async () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: IMPERIAL_UNITS }));
+  vi.mocked(downloadBlobWithOutcome).mockResolvedValueOnce({ kind: 'downloaded', name: 'fin.stl' });
+  const fin: ComponentNode = { ...fins, points: [[0, 0], [0.05, 0.06], [0.1, 0]],
+    position: { method: 'top', offset: 0 }, tabLength: 0.127, tabHeight: 0.01 };
+  const design: RocketTree = { components: [{ ...tree.components[0]!, children: [{ type: 'transition',
+    id: 'transition', shape: 'conical', length: 0.1, foreRadius: 0, aftRadius: 0.025, children: [fin] }] }] };
+  mount(fin, design);
+  const stl = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('STL for printing'))!;
+  await act(async () => {
+    stl.click();
+    await vi.dynamicImportSettled();
+  });
+  expect(downloadBlobWithOutcome).toHaveBeenCalledOnce();
+  expect(alertTexts().join(' ')).toContain('No fin tab is drawn: the 5 in entered has no usable depth at the root.');
+});
+
+it.each(['preview', 'export'])('Dec21:S4a-b6 uses the chosen unit in the wrap %s', async surface => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: IMPERIAL_UNITS }));
+  const fin = { ...makeNode('trapezoidfinset'), id: 'clip', name: 'Test fins',
+    rootChord: 0.0508, tabLength: 0.0762, tabHeight: 0.01 };
+  const body = { ...tube, length: 0.15, outerRadius: 0.025, children: [fin] };
+  mount(body, { ...tree, components: [{ ...tree.components[0]!, children: [body] }] });
+  const note = 'Fin tab: 2 in long as drawn, 3 in entered.';
+  if (surface === 'preview') {
+    expect(host.textContent).toContain(note);
+  } else {
+    act(() => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Tube wrap'))!.click());
+    const menu = host.querySelector('[role="group"][aria-label="Tube wrap — file format"]')!;
+    const svg = [...menu.querySelectorAll('button')].find(b => b.textContent?.startsWith('SVG, white'))!;
+    await act(async () => { svg.click(); });
+    const [blob, filename] = vi.mocked(downloadBlob).mock.calls[0]!;
+    expect(filename).toMatch(/-wrap\.svg$/);
+    expect(await blob.text()).toContain(note);
+  }
+});
+
+it('Dec21:S7d-b2 clears a refused paper wrap after editing the part', () => {
+  const part: ComponentNode = { type: 'transition', id: 'cone', shape: 'conical',
+    length: 0.00001, foreRadius: 0, aftRadius: 0.03 };
+  const show = (selected: ComponentNode) => mount(selected, { ...tree,
+    components: [{ ...tree.components[0]!, children: [selected] }] });
+  show(part);
+  const paper = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Paper template'))!;
+  act(() => paper.click());
+  expect(alertTexts().join(' ')).toContain('too short to draw');
+  show({ ...part, length: 0.01 });
+  expect(alertTexts().join(' ')).not.toContain('too short to draw');
+});
 
 it.each(['centeringring', 'bulkhead'] as const)('S13b-2 labels the aggregate %s mass', type => {
   const part = { ...makeNode(type), instanceCount: 3 };

@@ -17,7 +17,7 @@ import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { simulateDesign } from './simulateDesign.js';
 import {
   includedMotorOf, namesSameMotor, OVERRIDE_INCLUDES_MOTOR, reconcileAllIncludedMotors,
-  reconcileIncludedMotor, STATED_STAGE_FIGURES,
+  reconcileIncludedMotor, retireIncludedMotorFigure, STATED_STAGE_FIGURES,
 } from './statedLaunchWeight.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -365,6 +365,19 @@ describe('the refusals — a wrong override is worse than none', () => {
     expect(repick?.tree.components[0]!.overrideMass).toBe(7);
   });
 
+  it('keeps the file’s mount when the user types the CG, so the motor may move there later', () => {
+    const tree = marked({ overrideMass: 10, [STATED_STAGE_FIGURES]: {
+      motor: 'M787', mountId: 'bt', includesMotor: true, launchKg: 10, launchCgM: 0.5, massKg: 10, cgM: 0.5,
+    } });
+    tree.components[0]!.children!.unshift({ type: 'bodytube', id: 'forward', length: 0.1 });
+    Object.assign(tree.components[0]!, retireIncludedMotorFigure(tree.components[0]!, 'cg'), { overrideCGX: 0.42 });
+    expect(tree.components[0]![STATED_STAGE_FIGURES]).toEqual({ motor: 'M787', mountId: 'bt', includesMotor: true, launchKg: 10, massKg: 10 });
+    const forward = reconcileIncludedMotor(tree, 'forward', motor(2), TEXT)!;
+    expect(forward.tree.components[0]).toMatchObject({ overrideMass: 8, overrideCGX: 0.42 });
+    const moved = reconcileIncludedMotor(forward.tree, 'bt', motor(3), TEXT)!;
+    expect(moved.tree.components[0]).toMatchObject({ overrideMass: 7, overrideCGX: 0.42 });
+  });
+
   it.each([
     ['unresolved', false], ['after another motor', true],
   ] as const)('Dec21:S7b-g2 restates the figures when the motor moves from another tube to the file’s own (%s)', (_name, wrongFirst) => {
@@ -569,6 +582,7 @@ describe('the refusals — a wrong override is worse than none', () => {
     const fix = reconcileIncludedMotor(tree, 'bt', motor(1), TEXT)!;
     expect(fix.severity).toBe('warn');
     expect(fix.note).toContain('LAUNCH CG');
+    expect(fix.note).toContain('still inside it, and the stage has no file weight to back that motor out of.');
     const st = fix.tree.components[0]!;
     expect(st['overrideCGX']).toBeUndefined();
     expect(st['overrideSubcomponentsCG']).toBeUndefined();
@@ -674,6 +688,25 @@ describe('the mark survives Save .ork — the motor may only turn up next sessio
     const st = back.tree.components.find((c) => c.type === 'stage')!;
     expect(st['overrideCGX']).toBeCloseTo(0.6, 9);
     expect(st[OVERRIDE_INCLUDES_MOTOR]).toBe('M787');
+  });
+
+  it('Dec21:S3a-b1 takes the motor and its figure from the same tag when a file repeats it', () => {
+    const typedCg: RocketTree = {
+      name: 'typed cg',
+      components: [{
+        type: 'stage', id: 'st', name: 'Sustainer', overrideMass: 10.573, overrideCGX: 0.9,
+        overrideSubcomponentsMass: true, overrideSubcomponentsCG: true, [OVERRIDE_INCLUDES_MOTOR]: 'M787',
+        [STATED_STAGE_FIGURES]: { motor: 'M787', includesMotor: true, launchKg: 10.573, massKg: 10.573 },
+        children: [{ type: 'bodytube', id: 'bt', length: 1.2, outerRadius: 0.04, thickness: 0.002 }],
+      }],
+    } as unknown as RocketTree;
+    const tag = '<overrideincludesmotor figure="mass">M787</overrideincludesmotor>';
+    const xml = exportOrk({ name: 'typed cg', tree: typedCg });
+    expect(xml).toContain(tag);
+    const twice = xml.replace(tag, '<overrideincludesmotor figure="cg">OLD</overrideincludesmotor>' + tag);
+    const st = importOrk(twice).tree.components.find((c) => c.type === 'stage')!;
+    expect(st[OVERRIDE_INCLUDES_MOTOR]).toBe('M787');
+    expect(st[STATED_STAGE_FIGURES]).toEqual({ motor: 'M787', includesMotor: true, launchKg: 10.573, massKg: 10.573 });
   });
 
   it('is still dropped when the stage carries NEITHER override', () => {
@@ -1028,6 +1061,7 @@ describe('a stage that states a CG and no usable weight', () => {
     }, TEXT)!;
     expect(fix.severity).toBe('warn');
     expect(fix.note).toContain('LAUNCH CG');
+    expect(fix.note).toContain('still inside it, and the stage has no file weight to back that motor out of.');
     const st = fix.tree.components[0]!;
     expect(st['overrideCGX']).toBeUndefined();
     expect(st['overrideSubcomponentsCG']).toBeUndefined();

@@ -216,6 +216,12 @@ export function componentTable(
       const info = infoOf(n);
       const mass = info ? uiMass(info.mass * mult) : '';
       const covers = coversSubtree(n) && (n.children ?? []).length > 0;
+      const stageMassScope = (n.type === 'stage' || n.type === 'parallelstage') && hasMassOverride(n)
+        ? n['overrideSubcomponentsMass'] === true ? 'Override includes everything inside' : 'Stage override adds to its contents'
+        : '';
+      const massScope = coveredBy
+        ? `Already counted in ${noteText(coveredBy)}${stageMassScope ? `. ${stageMassScope}` : ''}`
+        : stageMassScope || (covers ? 'Override includes everything inside' : '');
       const section = !coveredBy && info && (n.children ?? []).length > 0 ? flownSection(n, mult) : null;
       const flown = n.id ? projectedNodes.get(n.id) ?? n : n;
       const effective = flight && n !== topStage ? componentFlightTuple(flown) : null;
@@ -286,7 +292,7 @@ export function componentTable(
         surface ? material('surfaceMaterialName') : '', surface ? density('surfaceDensity') : '',
         lineMaterial, line ? density('lineDensity') : '',
         filletActive ? (filletDensity === undefined ? 'Cardboard (default)' : material('filletMaterialName') || 'Custom') : '',
-        coveredBy ? `Already counted in ${noteText(coveredBy)}` : covers ? 'Override includes everything inside' : '',
+        massScope,
         coveredBy ? mass : '',
         ...(flight ? [effective ? noteText(flight.name) : '', ownSetting] : []),
       ]);

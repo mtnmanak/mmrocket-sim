@@ -8,7 +8,7 @@ import { engineTree, findNode } from './treeModel.js';
 import { axialLength, startFromPosition } from './position.js';
 import { FIELDS, MIN_POSITIVE_DIMENSION_M } from './schema.js';
 import { sanitizeTree } from './sanitize.js';
-import { OVERRIDE_INCLUDES_MOTOR } from '../services/statedLaunchWeight.js';
+import { OVERRIDE_INCLUDES_MOTOR, retireIncludedMotorFigure } from '../services/statedLaunchWeight.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
 
 it.each([0, 0.001])('S3b-b1 bounds a four-ring mount using its scaled offset (%s m)', radialPosition => {
@@ -1666,6 +1666,7 @@ describe('scaleRocket — guardrails and reporting', () => {
     const notes = out.notes.join(' ');
     expect(notes).toContain('“Sustainer”');
     expect(notes).toContain('“M787”');
+    expect(notes).toContain('lost the mass and CG the RASAero file stated');
     expect(notes).toContain('back on its computed geometry');
     // A mass that just changed by 23 lb must not sit in a collapsed bar.
     expect(out.needsAttention).toBe(true);
@@ -1686,6 +1687,29 @@ describe('scaleRocket — guardrails and reporting', () => {
     const st = scaleRocket(t, 2).tree.components[0]!;
     expect(st['overrideMass']).toBeCloseTo(10.573 * 8, 9);
     expect(st['overrideCGX']).toBeCloseTo(1.168 * 2, 9);
+  });
+
+  it('Dec21:S3a-b1 scales a user mass normally while dropping a motor-inclusive CG', () => {
+    const launch: ComponentNode = { type: 'stage', id: 's', overrideMass: 0.4, overrideCGX: 0.1,
+      [OVERRIDE_INCLUDES_MOTOR]: 'M787', children: [{ type: 'bodytube', length: 0.5, outerRadius: 0.02 }] };
+    const edited = { ...launch, ...retireIncludedMotorFigure(launch, 'mass'), overrideMass: 0.2 };
+    const scaled = scaleRocket({ components: [edited] }, 2);
+    expect(scaled.tree.components[0]?.['overrideMass']).toBeCloseTo(1.6, 9);
+    expect(scaled.tree.components[0]?.['overrideCGX']).toBeUndefined();
+    expect(scaled.notes.join(' ')).toContain('lost the CG');
+    expect(scaled.notes.join(' ')).toContain('1 pinned mass scaled');
+  });
+
+  it('Dec21:S3a-b1 scales a typed CG while retiring the marked mass', () => {
+    const launch: ComponentNode = { id: 's', type: 'stage', overrideMass: 0.4, overrideCGX: 0.2,
+      [OVERRIDE_INCLUDES_MOTOR]: 'M787', children: [{ type: 'bodytube', length: 0.5, outerRadius: 0.02 }] };
+    const edited = { ...launch, ...retireIncludedMotorFigure(launch, 'cg'), overrideCGX: 0.15 };
+    const scaled = scaleRocket({ components: [edited] }, 2);
+    const stage = scaled.tree.components[0]!;
+    expect(stage['overrideCGX']).toBeCloseTo(0.3, 9);
+    expect('overrideMass' in stage).toBe(false);
+    expect(OVERRIDE_INCLUDES_MOTOR in stage).toBe(false);
+    expect(scaled.notes.join(' ')).toContain('lost the mass');
   });
 
   it('measures the rocket for the headline', () => {

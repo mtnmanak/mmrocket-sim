@@ -2238,14 +2238,18 @@ describe('stored-state siblings: stage-mass snapshots', () => {
     expect(xml).not.toMatch(/undefined|NaN|\[object/);
   });
 
-  it('restores valid snapshots exactly, with no note, and saves them', () => {
-    const { raw, stage, loaded } = restore(valid);
+  it.each([
+    ['mass only', valid, '<overrideincludesmotor figure="mass">C6</overrideincludesmotor>'],
+    ['both figures', { ...valid, statedStageFigures: { ...valid.statedStageFigures, launchCgM: 0.1, cgM: 0.1 } },
+      '<overrideincludesmotor>C6</overrideincludesmotor>'],
+  ] as const)('restores valid snapshots exactly, with no note, and saves them (%s)', (_figures, snapshot, tag) => {
+    const { raw, stage, loaded } = restore(snapshot);
     const stored = JSON.parse(raw) as SessionState;
     expect(loaded.savedConfigs).toStrictEqual(stored.savedConfigs);
     expect(JSON.stringify(loaded.savedConfigs)).toBe(JSON.stringify(stored.savedConfigs));
-    expect(loaded.savedConfigs![1]!.stageMassOverrides![stage]).toStrictEqual(valid);
+    expect(loaded.savedConfigs![1]!.stageMassOverrides![stage]).toStrictEqual(snapshot);
     expect(loaded.treeRestoreNotes ?? []).toEqual([]);
-    expect(saveOrk(loaded)).toContain('<overrideincludesmotor>C6</overrideincludesmotor>');
+    expect(saveOrk(loaded).match(/<overrideincludesmotor[^>]*>C6<\/overrideincludesmotor>/g)).toEqual([tag]);
   });
 });
 

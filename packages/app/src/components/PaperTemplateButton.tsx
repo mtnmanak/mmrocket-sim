@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo } from 'react';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity } from '../prefs/units.js';
@@ -8,20 +8,22 @@ import { openPrintDocument, printDocument } from '../services/printDocument.js';
 import { solidContextFor } from '../tree/solidContext.js';
 import { nameOr } from '../tree/treeModel.js';
 import { Note } from './Note.js';
+import { useExportFeedback } from '../hooks/useExportFeedback.js';
 
 export function PaperTemplateButton({ tree, node }: { tree: RocketTree; node: ComponentNode }) {
   const { prefs } = usePrefs();
-  const [error, setError] = useState<string | null>(null);
+  const snapshot = useMemo(() => ({ tree, node }), [tree, node]);
+  const [error, beginExport] = useExportFeedback<string>(snapshot);
   const curved = (node.type === 'nosecone' || node.type === 'transition')
     && (node['shape'] ?? (node.type === 'nosecone' ? 'ogive' : 'conical')) !== 'conical';
   return <>
     <button type="button" className="file-btn" style={{ marginTop: 6, width: '100%' }} onClick={() => {
+      const setError = beginExport();
       try {
         const geometry = paperTemplateGeometry(node, solidContextFor(tree, node), prefs.units, tree);
         const pages = paperTemplatePages(geometry, rocketDisplayName(tree.name), prefs.units);
         openPrintDocument(printDocument(`${nameOr(node, node.type)} — paper template`,
           `<main class="template-scroll">${pages.map(p => `<section class="template-page">${p.svg}</section>`).join('')}</main>`, true));
-        setError(null);
       } catch (e) { setError(`Could not prepare this template: ${e instanceof Error ? e.message : String(e)}`); }
     }}>Paper template (1:1)…</button>
     <Note as="p" tier="information" className="hint">Print at 100%, no fit to page. Check the ruler on every sheet: {noticeQuantity('length', prefs.units.length === 'in' || prefs.units.length === 'ft' ? 0.0508 : 0.05, prefs.units.length === 'in' || prefs.units.length === 'ft' ? 'in' : prefs.units.length)}. Larger parts use overlapping pages.</Note>

@@ -446,19 +446,39 @@ it.each([
   expect(notice).toContain(length === 0 ? 'The STL for printing export leaves out this shoulder.' : 'The STL for printing export');
 });
 
-it.each([true, false])('W4-r23 discloses simulation use for a zero-length aft shoulder with capped=%s', capped => {
+it.each([[true, 0.001, true], [false, 0.001, false], [true, 0.005, false]] as const)(
+  'Dec21:PV1-2 discloses a zero-length shoulder cap only when it adds mass (capped=%s, wall=%s)', (capped, wall, show) => {
   const tree = stageOf([{ id: 't', type: 'transition', length: 0.1, thickness: 0.001,
     foreRadius: 0.02, foreShoulderLength: 0.01, foreShoulderRadius: 0.015, foreShoulderThickness: 0.001,
-    aftRadius: 0.02, aftShoulderRadius: 0.03, aftShoulderLength: 0, aftShoulderThickness: 0.001, aftShoulderCapped: capped }]);
+    aftRadius: 0.004, aftShoulderRadius: 0.006, aftShoulderLength: 0, aftShoulderThickness: wall, aftShoulderCapped: capped }]);
   render(tree, find(tree, 't'));
   const notice = host.querySelector('[id$="aftShoulderRadius-shoulder-limit"]');
-  if (capped) {
+  if (show) {
     const text = notice?.textContent ?? '';
-    expect(text).toContain('The simulation uses a 40 mm diameter');
+    expect(text).toContain('8 mm diameter to calculate this shoulder’s mass and balance');
     expect(text).toContain('The STL for printing export leaves out this shoulder.');
   } else {
     expect(notice).toBeNull();
   }
+});
+
+it.each([
+  { type: 'protuberance', width: 0.02, height: 0.01, cdFrontal: 0.5 },
+  { type: 'fairing', width: 0.02, height: 0.01, length: 0.05 },
+])('Dec21:S3a-b5 gives the rocket-wide $type CD across enclosing copies', props => {
+  const part = { id: 'drag', ...props } as ComponentNode;
+  const body = { type: 'bodytube', length: 0.3, outerRadius: 0.03, children: [part] };
+  const show = (count: number) => {
+    render(stageOf([{ type: 'bodytube', length: 0.5, outerRadius: 0.03, children: [
+      { id: 'pod', type: 'podset', instanceCount: count, children: [body] },
+    ] }]), part);
+    return [...host.querySelectorAll('.comp-stats')].find(el => el.textContent?.includes('rocket’s CD'))!;
+  };
+  const one = Number(show(1).querySelector('strong')!.textContent);
+  expect(one).toBeGreaterThan(0);
+  const both = show(2);
+  expect(Number(both.querySelector('strong')!.textContent)).toBeCloseTo(2 * one, 4);
+  expect(both.textContent).toContain('in all, 2 copies');
 });
 
 it('S5-12 ignores inch round-trip residue at the shoulder size limit', () => {
