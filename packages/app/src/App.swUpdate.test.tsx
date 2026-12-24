@@ -12,6 +12,7 @@ import { DEFAULT_CONDITIONS } from './components/LaunchPanel.js';
 import { designFingerprint, type DesignSnapshot } from './services/dirtyState.js';
 import { guardPrecache } from './services/precacheGuard.js';
 import { saveFile } from './services/saveFile.js';
+import * as fileSaving from './services/saveFile.js';
 import { createPageActivity, pageActivity } from './services/pageActivity.js';
 import * as shareLink from './services/shareLink.js';
 import * as importApply from './services/importApply.js';
@@ -20,6 +21,32 @@ import { ReloadPageButton } from './components/ReloadPageButton.js';
 import { defaultTree } from './tree/treeModel.js';
 
 const dirtyOverride = vi.hoisted(() => ({ value: undefined as boolean | undefined }));
+
+it('Dec21:S11-b6 rechecks the deployed version on download and on failure', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+  const recheck = vi.fn();
+  vi.mocked(useVersionCheck).mockReturnValue({ state: { kind: 'current', version: APP_VERSION }, recheck, checking: false });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const render = async (kind: ReturnType<typeof useSwUpdate>['kind']) => {
+    vi.mocked(useSwUpdate).mockReturnValue({ kind, applying: false });
+    await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
+  };
+  try {
+    await render('idle');
+    expect(recheck).not.toHaveBeenCalled();
+    await render('downloading');
+    expect(recheck).toHaveBeenCalledExactlyOnceWith('version-only');
+    await render('failed');
+    expect(recheck).toHaveBeenCalledTimes(2);
+    expect(recheck).toHaveBeenLastCalledWith('version-only');
+    expect(host.querySelector('.version-check')?.textContent).not.toContain('The download did not complete');
+    vi.mocked(useVersionCheck).mockReturnValue({ state: { kind: 'stale', latest: { version: '9.9.9' } }, recheck, checking: false });
+    await render('failed');
+    expect(host.querySelector('.version-check')?.textContent).toContain('The download did not complete');
+    expect(recheck).toHaveBeenCalledTimes(2);
+  } finally { await act(async () => root.unmount()); }
+});
 
 it('S11-g2 and S11-g3 put update checking and failure feedback in the live region', async () => {
   dirtyOverride.value = true;
@@ -132,6 +159,36 @@ it('J6 holds an unattended update while a clean tab has a modal draft', async ()
     expect(update.reload).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); host.remove(); update.stop(); }
 });
+
+it('Dec21:S11-b4 holds the header update during a save and keeps the existing file notice', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+  vi.mocked(useVersionCheck).mockReturnValue({ state: { kind: 'unknown' }, recheck: vi.fn(), checking: false });
+  vi.mocked(useSwUpdate).mockReturnValue({ kind: 'ready', applying: false });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const notice = () => host.querySelector('.notice-bar')?.textContent ?? '';
+  const prior = 'Finish or cancel the pending open before reloading';
+  const wait = 'Wait for the save to finish before reloading.';
+  const click = () => act(async () => host.querySelector<HTMLButtonElement>('.version-update')!.click());
+  try {
+    await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
+    const finishOpen = pageActivity.startImport();
+    try { await click(); } finally { finishOpen(); }
+    expect(notice()).toContain(prior);
+
+    const saving = vi.spyOn(fileSaving, 'isSavingFile').mockReturnValue(true);
+    let finishSave!: () => void;
+    vi.spyOn(fileSaving, 'afterFileSaves').mockReturnValue(new Promise(resolve => { finishSave = resolve; }));
+    await click();
+    expect(applyUpdate).not.toHaveBeenCalled();
+    expect(notice()).toContain(wait);
+    expect(notice()).toContain(prior);
+    saving.mockReturnValue(false);
+    await act(async () => finishSave());
+    expect(notice()).not.toContain(wait);
+    expect(notice()).toContain(prior);
+  } finally { await act(async () => root.unmount()); }
+}, 30_000);
 
 it.each(['waiting worker', 'uncontrolled tab', 'modal after activation', 'native Open chooser'])(
   'S2-2 rechecks protected work during explicit reload (%s)', async path => {
@@ -595,7 +652,7 @@ it('renders ready, downloading, available and version-check states in one polite
     expect(button.textContent).toBe('✓ Up to date');
     button.focus();
     await act(async () => button.click());
-    expect(recheck).toHaveBeenCalledOnce();
+    expect(recheck.mock.calls).toEqual([['version-only'], ['version-only'], []]);
     vi.mocked(useVersionCheck).mockReturnValue({ state: { kind: 'checking' }, recheck, checking: true });
     await render();
     expect(region.querySelector('button')).toBe(button);

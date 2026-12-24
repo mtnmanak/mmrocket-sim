@@ -42,12 +42,8 @@ const VERSION_MAX_BYTES = 8 * 1024;
  * CORS, DNS, 404, malformed JSON, wrong shape — and never rejects, matching
  * `fetchNav`'s contract.
  *
- * The shape guard is load-bearing rather than defensive. The deploy ships no
- * 404.html, so a missing `/version.json` can come back as
- * `index.html` at HTTP 200; `npm run dev` always does that, because the file
- * is not in `public/`. Without the guard the app would parse a page of HTML,
- * fail, and — worse, if it ever half-succeeded — tell a developer their
- * up-to-date build was stale.
+ * The development server can answer a missing `/version.json` with the app
+ * HTML at HTTP 200 because the file is copied into the production build.
  */
 export async function fetchLatestVersion(signal?: AbortSignal): Promise<LatestVersion | null> {
   try {
@@ -91,11 +87,13 @@ export async function pokeServiceWorker(): Promise<void> {
 
 const HOUR_MS = 60 * 60 * 1000;
 
-export function useVersionCheck(now: () => number = Date.now): { state: UpdateState; recheck: () => void; checking: boolean } {
+export function useVersionCheck(now: () => number = Date.now): {
+  state: UpdateState; recheck: (mode?: 'version-only') => void; checking: boolean;
+} {
   const lastCheckAt = useRef(-Infinity);
   const [state, setState] = useState<UpdateState>({ kind: 'checking' });
-  const [nonce, setNonce] = useState(0);
-  const recheck = useCallback(() => setNonce((n) => n + 1), []);
+  const [probe, setProbe] = useState<{ mode: 'initial' | 'worker-and-version' | 'version-only' }>({ mode: 'initial' });
+  const recheck = useCallback((mode?: 'version-only') => setProbe({ mode: mode ?? 'worker-and-version' }), []);
 
   useEffect(() => {
     const onReturn = () => {
@@ -121,21 +119,23 @@ export function useVersionCheck(now: () => number = Date.now): { state: UpdateSt
     let cancelled = false;
     const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
     lastCheckAt.current = now();
-    setState({ kind: 'checking' });
+    // Keep an already confirmed update available until a successful probe replaces it.
+    setState(previous => previous.kind === 'stale' ? previous : { kind: 'checking' });
+    const unavailable = () => setState(previous => previous.kind === 'stale' ? previous : { kind: 'unknown' });
     const deadline = setTimeout(() => {
       cancelled = true;
       ctrl?.abort();
-      setState({ kind: 'unknown' });
+      unavailable();
     }, 10_000);
     void (async () => {
       // Ask for the worker before reading the deployed version. The download
       // controller offers activation only once that download is ready.
-      if (nonce > 0) await pokeServiceWorker();
+      if (probe.mode === 'worker-and-version') await pokeServiceWorker();
       if (cancelled) return;
       const latest = await fetchLatestVersion(ctrl?.signal);
       if (cancelled) return;
       clearTimeout(deadline);
-      if (!latest) { setState({ kind: 'unknown' }); return; }
+      if (!latest) { unavailable(); return; }
       // A build AHEAD of what version.json says is `current`, never `stale` —
       // that is a developer running a local build, or a CDN edge that has not
       // caught up yet. Telling either of them to reload would be wrong.
@@ -145,7 +145,7 @@ export function useVersionCheck(now: () => number = Date.now): { state: UpdateSt
     })();
     return () => { cancelled = true; clearTimeout(deadline); ctrl?.abort(); };
     // Recheck on demand and on a throttled return to the page; no polling.
-  }, [nonce, now]);
+  }, [now, probe]);
 
   return { state, recheck, checking: state.kind === 'checking' };
 }

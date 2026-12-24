@@ -33,8 +33,134 @@ beforeEach(() => {
   });
   registered.mockClear();
 });
-afterEach(() => { stop?.(); stop = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { stop?.(); stop = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 function start() { stop = store.start(register, registered); }
+
+it('Dec21:S11-b1 rejects a populated cache when the controlling worker is missing its shell', async () => {
+  const postMessage = vi.fn((_message, [port]: [MessagePort]) => port.postMessage({ ready: false }));
+  sw.controller = { ...controller, postMessage } as unknown as ServiceWorker;
+  entries.mockResolvedValue([new Request(`${scope}assets/new-entry.js`)]);
+  await store.recheck();
+  expect(postMessage).toHaveBeenCalledWith({ type: 'MMR_PRECACHE_READY' }, expect.any(Array));
+  expect(store.getSnapshot()).toMatchObject({ kind: 'unavailable', reason: 'download missing' });
+  expect(open).not.toHaveBeenCalled();
+});
+
+it('Dec21:S11-b1 asks the controlling worker when the install says the offline copy is ready', async () => {
+  start();
+  await settle();
+  const postMessage = vi.fn((_message, [port]: [MessagePort]) => port.postMessage({ ready: false }));
+  sw.controller = { ...controller, postMessage } as unknown as ServiceWorker;
+  options.onOfflineReady?.();
+  expect(postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'MMR_PRECACHE_READY' }, expect.any(Array));
+  await vi.waitFor(() => expect(store.getSnapshot()).toMatchObject({ kind: 'unavailable', reason: 'download missing' }));
+});
+
+it('Dec21:S11-b1 repairs on load and reconnect and publishes the returned state', async () => {
+  const win = new EventTarget();
+  const nav = { serviceWorker: sw, onLine: true };
+  vi.stubGlobal('window', win);
+  vi.stubGlobal('navigator', nav);
+  let finish!: (ready: boolean) => void;
+  const attempts = vi.fn<(reply: (ready: boolean) => void) => void>()
+    .mockImplementationOnce(reply => { finish = reply; })
+    .mockImplementationOnce(reply => reply(false))
+    .mockImplementationOnce(reply => reply(true));
+  const postMessage = vi.fn(({ type }, [port]: [MessagePort]) => {
+    if (type === 'MMR_PRECACHE_REPAIR') attempts(ready => port.postMessage({ ready }));
+    else port.postMessage({ ready: false });
+  });
+  sw.controller = { ...controller, postMessage } as unknown as ServiceWorker;
+  start();
+  await vi.waitFor(() => expect(attempts).toHaveBeenCalledTimes(1));
+  expect(store.getSnapshot()).toMatchObject({ kind: 'unavailable', reason: 'download missing' });
+  finish(false);
+  await vi.waitFor(() => expect(store.getSnapshot()).toMatchObject({ kind: 'unavailable', reason: 'download missing' }));
+  nav.onLine = false;
+  await store.recheck();
+  expect(attempts).toHaveBeenCalledTimes(1);
+  nav.onLine = true;
+  win.dispatchEvent(new Event('online'));
+  await vi.waitFor(() => expect(attempts).toHaveBeenCalledTimes(2));
+  win.dispatchEvent(new Event('online'));
+  await vi.waitFor(() => expect(store.getSnapshot()).toMatchObject({ kind: 'ready' }));
+  expect(attempts).toHaveBeenCalledTimes(3);
+  expect(open).not.toHaveBeenCalled();
+});
+
+it('hand r3 keeps the request for a repair through a newer probe, and a plain return to the tab asks for none', async () => {
+  const win = new EventTarget();
+  vi.stubGlobal('window', win);
+  vi.stubGlobal('navigator', { serviceWorker: sw, onLine: true });
+  const waiting: (() => void)[] = [];
+  const repaired = vi.fn<() => boolean>().mockReturnValueOnce(false).mockReturnValue(true);
+  const postMessage = vi.fn(({ type }, [port]: [MessagePort]) => {
+    if (type === 'MMR_PRECACHE_REPAIR') port.postMessage({ ready: repaired() });
+    else waiting.push(() => port.postMessage({ ready: false }));
+  });
+  sw.controller = { ...controller, postMessage } as unknown as ServiceWorker;
+  const answerAll = async (questions: number) => {
+    await vi.waitFor(() => expect(waiting).toHaveLength(questions));
+    waiting.splice(0).forEach(answer => answer());
+    await new Promise(resolve => setTimeout(resolve, 20));
+  };
+  start();
+  await settle();
+  win.dispatchEvent(new Event('pageshow'));
+  await answerAll(2);
+  expect(repaired).toHaveBeenCalledTimes(1);
+  expect(store.getSnapshot()).toMatchObject({ kind: 'unavailable', reason: 'download missing' });
+  win.dispatchEvent(new Event('pageshow'));
+  await answerAll(1);
+  expect(repaired).toHaveBeenCalledTimes(1);
+  win.dispatchEvent(new Event('online'));
+  await settle();
+  win.dispatchEvent(new Event('pageshow'));
+  await answerAll(2);
+  expect(repaired).toHaveBeenCalledTimes(2);
+  expect(store.getSnapshot()).toMatchObject({ kind: 'ready' });
+});
+
+it('hand r3 leaves the status alone when a worker that has answered before misses one question', async () => {
+  vi.useFakeTimers();
+  let silent = false;
+  const postMessage = vi.fn((_message, [port]: [MessagePort]) => { if (!silent) port.postMessage({ ready: true }); });
+  sw.controller = { ...controller, postMessage } as unknown as ServiceWorker;
+  await store.recheck();
+  expect(store.getSnapshot()).toMatchObject({ kind: 'ready' });
+  const shown = store.getSnapshot();
+  silent = true;
+  entries.mockResolvedValue([]);
+  const probe = store.recheck();
+  await vi.advanceTimersByTimeAsync(1000);
+  await probe;
+  expect(store.getSnapshot()).toBe(shown);
+  expect(open).not.toHaveBeenCalled();
+});
+
+it.each(['readiness', 'repair'] as const)('Dec21:S11-b1 reports explicit storage failure from %s without falling back', async which => {
+  const postMessage = vi.fn(({ type }, [port]: [MessagePort]) => {
+    port.postMessage({ ready: which === 'readiness' || type === 'MMR_PRECACHE_REPAIR' ? null : false });
+  });
+  sw.controller = { ...controller, postMessage } as unknown as ServiceWorker;
+  start();
+  await vi.waitFor(() => expect(store.getSnapshot()).toMatchObject({ kind: 'unavailable', reason: 'could not verify' }));
+  expect(postMessage.mock.calls.map(([message]) => message.type)).toEqual(which === 'readiness'
+    ? ['MMR_PRECACHE_READY'] : ['MMR_PRECACHE_READY', 'MMR_PRECACHE_REPAIR']);
+  expect(keys).not.toHaveBeenCalled();
+});
+
+it('Dec21:S11-b1 uses the install result after one second if the readiness probe gets no answer', async () => {
+  vi.useFakeTimers();
+  start();
+  await settle();
+  sw.controller = { ...controller, postMessage: vi.fn() } as unknown as ServiceWorker;
+  options.onOfflineReady?.();
+  await vi.advanceTimersByTimeAsync(999);
+  expect(store.getSnapshot().kind).toBe('unknown');
+  await vi.advanceTimersByTimeAsync(1);
+  expect(store.getSnapshot().kind).toBe('ready');
+});
 
 it('retries repair of a controlling worker’s empty precache on reconnect', async () => {
   const win = new EventTarget();

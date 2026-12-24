@@ -1,6 +1,4 @@
 /** Search-engine discovery, emitted with the date of this build. */
-export const SITEMAP_NAVIGATION = /\/sitemap\.xml(?:\?|$)/;
-
 export function sitemapPlugin() {
   return {
     name: 'sitemap',

@@ -173,8 +173,14 @@ function asDownloaded(o: SaveOutcome): { kind: 'downloaded'; name: string } {
 }
 
 let pendingSaves = 0;
+const pendingSaveWaiters = new Set<() => void>();
 export function isSavingFile(): boolean {
   return pendingSaves > 0;
+}
+
+/** Wait until the writes that can hold a reload have settled, including cancellations. */
+export function afterFileSaves(): Promise<void> {
+  return isSavingFile() ? new Promise(resolve => pendingSaveWaiters.add(resolve)) : Promise.resolve();
 }
 
 /**
@@ -188,6 +194,10 @@ export async function saveFile(data: BlobPart, opts: SaveOptions): Promise<SaveO
     return await saveWithPickerOrDownload(data, opts);
   } finally {
     pendingSaves--;
+    if (!isSavingFile()) {
+      pendingSaveWaiters.forEach(resolve => resolve());
+      pendingSaveWaiters.clear();
+    }
   }
 }
 

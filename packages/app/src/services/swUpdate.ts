@@ -64,9 +64,14 @@ export function otherTabsOpen(reg: ServiceWorkerRegistration): Promise<boolean> 
 }
 
 export const AUTO_APPLY_WINDOW_MS = 5 * 60_000;
+export const SAVE_BEFORE_RELOAD = 'Wait for the save to finish before reloading.';
+const UPDATE_CHECK_MS = 20_000;
+const REPAIR_ATTEMPT_MS = 20_000;
 
 type ReloadAuthorization = () => boolean;
 type ReloadRepair = (authorize?: ReloadAuthorization) => Promise<'retry' | 'continue' | 'held' | 'reloaded'>;
+type CheckResult = 'checked' | 'failed' | 'expired';
+type UpdateAttempt = { worker: ServiceWorker | null; pending: boolean };
 
 export function createSwUpdateStore() {
   let state: SwUpdateState = { kind: 'idle', applying: false };
@@ -86,6 +91,7 @@ export function createSwUpdateStore() {
   };
   let pendingReload: ReloadRepair | undefined;
   let repairing = false;
+  let cancelRepair: (() => void) | undefined;
   let repairFailed = false;
   let repairNeedsClick = false;
   let stop = () => {};
@@ -109,29 +115,36 @@ export function createSwUpdateStore() {
     repairing = true;
     repairFailed = false;
     publish('ready');
-    let continued = false;
+    let live = true;
+    let cancel!: () => void;
+    const cancelled = new Promise<'retry'>(resolve => {
+      cancel = () => { live = false; resolve('retry'); };
+    });
+    cancelRepair = cancel;
+    const deadline = setTimeout(cancel, REPAIR_ATTEMPT_MS);
+    let outcome: Awaited<ReturnType<ReloadRepair>>;
     try {
-      const outcome = await repair(authorize);
-      if (pendingReload === repair) {
-        if (outcome === 'continue') {
-          pendingReload = undefined;
-          continued = true;
-        } else if (authorize) {
-          repairFailed = outcome === 'retry';
-          repairNeedsClick = outcome !== 'reloaded';
-        }
-      }
-    }
+      outcome = await Promise.race([repair(() => live && pendingReload === repair
+        && (authorize ? authorize() : !isReloadHeld())), cancelled]);
+    } catch { outcome = 'retry'; }
     // A failed repair or cancelled beforeunload leaves this document alive.
     // Keep the same repair (including its unregister state) for the next click.
     finally {
-      repairing = false;
-      if (pendingReload) publish('ready');
-      else refreshUpdateState();
+      live = false;
+      clearTimeout(deadline);
     }
-    if (continued) {
-      await continueReload(authorize);
+    if (cancelRepair !== cancel) return;
+    cancelRepair = undefined;
+    repairing = false;
+    const continued = pendingReload === repair && outcome === 'continue';
+    if (continued) pendingReload = undefined;
+    else if (pendingReload === repair && (authorize || outcome === 'retry')) {
+      repairFailed = outcome === 'retry';
+      repairNeedsClick = outcome !== 'reloaded';
     }
+    if (pendingReload) publish('ready');
+    else refreshUpdateState();
+    if (continued) await continueReload(authorize);
   };
 
   function start(reg: ServiceWorkerRegistration, deps: SwUpdateDeps): () => void {
@@ -144,8 +157,12 @@ export function createSwUpdateStore() {
     let reloaded = false;
     let applying = false;
     let checking = false;
+    let manuallyChecked = false;
     let reloadInterrupted = false;
     let reloadAuthorization: ReloadAuthorization | undefined;
+    let applyingWorker: ServiceWorker | undefined;
+    let checkingAttempt: UpdateAttempt | undefined;
+    let expiredCheck: UpdateAttempt | undefined;
     let readyWorker: ServiceWorker | undefined;
     let readyVersion: string | undefined;
     let controllerSwitched = !!deps.initialController && deps.container.controller !== deps.initialController;
@@ -154,8 +171,10 @@ export function createSwUpdateStore() {
     };
     let fallback: ReturnType<typeof setTimeout> | undefined;
     let recovery: ReturnType<typeof setTimeout> | undefined;
+    let cancelCheck: ((result: 'expired' | 'failed') => void) | undefined;
     const reloadOnce = () => {
       if (stopped || reloaded || reloadInterrupted) return;
+      applyingWorker = undefined;
       if (reloadAuthorization ? !reloadAuthorization() : isReloadHeld()) {
         reloadInterrupted = reloadAuthorization !== undefined;
         reloadAuthorization = undefined;
@@ -168,7 +187,6 @@ export function createSwUpdateStore() {
       applying = true;
       clearTimeout(fallback);
       publishUpdate(state.kind);
-      deps.reload();
       // A cancelled beforeunload leaves this document and its timers alive.
       recovery = setTimeout(() => {
         reloaded = false;
@@ -176,6 +194,7 @@ export function createSwUpdateStore() {
         reloadAuthorization = undefined;
         publishUpdate(reg.waiting || controllerSwitched ? 'ready' : state.kind);
       }, 1000);
+      deps.reload();
     };
     recheckHeldReload = () => {
       if (controllerSwitched && !applying && !checking) reloadOnce();
@@ -195,24 +214,44 @@ export function createSwUpdateStore() {
     // Tracked per change, not only at load: a page that began as a first
     // visit is controlled after its first claim, and a later update must
     // still reload it.
-    let controlled = !!deps.container.controller;
+    let previousController = deps.container.controller;
     const onControllerChange = () => {
-      const wasControlled = controlled;
-      controlled = !!deps.container.controller;
-      if (wasControlled || applying || (activeAtStart && deps.container.controller && deps.container.controller !== activeAtStart)) {
+      const previous = previousController;
+      const controller = deps.container.controller;
+      previousController = controller;
+      if (controller && (previous || activeAtStart) && controller === expiredCheck?.worker) {
+        controllerSwitched = true;
+        reloadInterrupted = true;
+        publishUpdate('ready');
+        return;
+      }
+      // A different update can still make this page old after the late claim.
+      if (controller && previous && previous === expiredCheck?.worker) {
+        expiredCheck = undefined;
+        reloadInterrupted = false;
+      }
+      if (previous || applying || (activeAtStart && controller && controller !== activeAtStart)) {
         controllerSwitched = true;
         reloadOnce();
+      } else if (controller && !activeAtStart && state.kind === 'downloading') {
+        publishUpdate('idle');
       }
     };
     controllerChanged = onControllerChange;
 
     const applyWaiting = (authorize?: ReloadAuthorization) => {
-      if (!reg.waiting || applying || checking || stopped || reloadInterrupted || (authorize && !authorize())) return;
+      const worker = reg.waiting;
+      if (!worker || applying || checking || stopped || reloadInterrupted || (authorize && !authorize())) return;
+      watch(worker, false, false);
+      applyingWorker = worker;
       reloadAuthorization = authorize;
       applying = true;
       publishUpdate('ready');
-      fallback = setTimeout(reloadOnce, 5000);
-      try { reg.waiting.postMessage({ type: 'SKIP_WAITING' }); }
+      fallback = setTimeout(() => {
+        if (worker.state === 'redundant') inspect(worker);
+        else reloadOnce();
+      }, 5000);
+      try { worker.postMessage({ type: 'SKIP_WAITING' }); }
       catch { /* The fallback still reloads if the worker disappeared. */ }
     };
     // "A fresh open": a page applies an update by itself only within this long
@@ -223,11 +262,11 @@ export function createSwUpdateStore() {
       return elapsed >= 0 && elapsed <= AUTO_APPLY_WINDOW_MS;
     };
     const autoApply = async (worker: ServiceWorker) => {
-      if (!workers.get(worker)?.atLoad || !fresh() || !deps.isUntouched() || isReloadHeld()) return;
+      if (manuallyChecked || !workers.get(worker)?.atLoad || !fresh() || !deps.isUntouched() || isReloadHeld()) return;
       try {
         const others = await deps.otherTabsOpen();
         // Recheck after the worker answers: work may have started meanwhile.
-        if (!stopped && reg.waiting === worker && !others && fresh() && deps.isUntouched() && !isReloadHeld()) applyWaiting();
+        if (!stopped && !manuallyChecked && reg.waiting === worker && !others && fresh() && deps.isUntouched() && !isReloadHeld()) applyWaiting();
       } catch { /* Uncertain tab presence leaves the prompt visible. */ }
     };
     // App may mount after an existing waiting worker was inspected. One attempt
@@ -237,10 +276,34 @@ export function createSwUpdateStore() {
       if (!stopped && worker && workers.get(worker)?.waited) void autoApply(worker);
     };
     const inspect = (worker: ServiceWorker) => {
+      if (stopped) return;
+      if (worker === applyingWorker && worker.state === 'redundant') {
+        applyingWorker = undefined;
+        applying = false;
+        reloadAuthorization = undefined;
+        clearTimeout(fallback);
+        const replacement = reg.waiting === worker ? null : reg.waiting;
+        if (readyWorker !== replacement) {
+          readyWorker = undefined;
+          readyVersion = undefined;
+        }
+        if (replacement) {
+          watch(replacement, false, false);
+          inspect(replacement);
+          publishUpdate('ready');
+        } else publishUpdate(reg.installing ? 'downloading' : 'failed');
+        return;
+      }
       // An UPDATE is a new worker while an older one is active. A first
       // install (no active worker yet) is not an update and shows nothing.
       const older = reg.active ?? deps.container.controller;
-      if (stopped || applying || !older || reg.active === worker || deps.container.controller === worker) return;
+      // A click that ran out of time during a first install shows its download. When that install fails, nothing follows it.
+      if (!older && !applying && !checking && state.kind === 'downloading' && worker.state === 'redundant'
+        && (!reg.installing || reg.installing === worker)) {
+        publishUpdate('failed');
+        return;
+      }
+      if (applying || !older || reg.active === worker || deps.container.controller === worker) return;
       const tracked = workers.get(worker)!;
       if (reg.waiting === worker) {
         if (!tracked.waited) {
@@ -260,20 +323,26 @@ export function createSwUpdateStore() {
         watch(reg.waiting, false);
       } else if (worker.state === 'installing') publishUpdate('downloading');
       else if (worker.state === 'redundant' && !tracked.waited) {
-        if (!controllerSwitched && (!reg.installing || reg.installing === worker)) reloadInterrupted = false;
+        if (!controllerSwitched && (!reg.installing || reg.installing === worker)) {
+          reloadInterrupted = false;
+          cancelCheck?.('failed');
+        }
         publishUpdate('failed');
       }
     };
-    const watch = (worker: ServiceWorker, atLoad: boolean) => {
+    const watch = (worker: ServiceWorker, atLoad: boolean, inspectNow = true) => {
       if (workers.has(worker)) return;
       workers.set(worker, { atLoad, waited: false });
       worker.addEventListener('statechange', onStateChange);
-      inspect(worker);
+      if (inspectNow) inspect(worker);
     };
     function onStateChange(event: Event) { inspect(event.target as ServiceWorker); }
     const updateFound = () => {
       const elapsed = deps.now() - registeredAt;
-      if (reg.installing) watch(reg.installing, elapsed >= 0 && elapsed <= 60_000);
+      if (!reg.installing) return;
+      if (checkingAttempt) checkingAttempt.worker = reg.installing;
+      if (expiredCheck?.pending && !expiredCheck.worker) expiredCheck.worker = reg.installing;
+      watch(reg.installing, elapsed >= 0 && elapsed <= 60_000);
     };
     deps.container.addEventListener('controllerchange', onControllerChange);
     reg.addEventListener('updatefound', updateFound);
@@ -284,18 +353,47 @@ export function createSwUpdateStore() {
     apply = async authorize => {
       if (applying || checking || stopped || !authorize()) return;
       reloadInterrupted = false;
+      expiredCheck = undefined;
       if (controllerSwitched) { reloadAuthorization = authorize; reloadOnce(); return; }
       if (reg.waiting) { applyWaiting(authorize); return; }
       const priorKind = state.kind;
+      const attempt: UpdateAttempt = { worker: reg.installing, pending: true };
+      checkingAttempt = attempt;
       checking = true;
+      manuallyChecked = true;
       reloadAuthorization = authorize;
       publishUpdate(state.kind);
       // Keep the current session on failure, and say the check failed: a
       // rejected check must not fall through to the no-controller reload.
-      let checkFailed = false;
-      try { await reg.update(); } catch { checkFailed = true; }
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      const interrupted = new Promise<CheckResult>(resolve => {
+        cancelCheck = resolve;
+        deadline = setTimeout(() => resolve('expired'), UPDATE_CHECK_MS);
+      });
+      let result: CheckResult;
+      try {
+        const update = reg.update().then(() => 'checked' as const).finally(() => {
+          attempt.pending = false;
+          if (expiredCheck === attempt) attempt.worker ??= reg.installing ?? reg.waiting;
+        });
+        result = await Promise.race([update, interrupted]);
+      }
+      catch { result = 'failed'; }
+      clearTimeout(deadline);
+      cancelCheck = undefined;
+      checkingAttempt = undefined;
       if (stopped) return;
       checking = false;
+      if (result === 'expired') {
+        // Keep watching worker events. This click can no longer apply or reload.
+        reloadAuthorization = undefined;
+        attempt.worker = reg.waiting ?? reg.installing ?? attempt.worker;
+        expiredCheck = attempt;
+        if (reg.waiting) watch(reg.waiting, false);
+        publishUpdate(reg.waiting || controllerSwitched ? 'ready' : reg.installing ? 'downloading' : 'failed');
+        return;
+      }
+      const checkFailed = result === 'failed';
       if (controllerSwitched) {
         reloadOnce();
         publishUpdate('ready');
@@ -326,14 +424,20 @@ export function createSwUpdateStore() {
     stop = () => {
       stopped = true;
       pendingReload = undefined;
+      cancelRepair?.();
+      cancelRepair = undefined;
       repairing = false;
       repairFailed = false;
       repairNeedsClick = false;
       clearTimeout(fallback);
       clearTimeout(recovery);
+      cancelCheck?.('expired');
       deps.container.removeEventListener('controllerchange', onControllerChange);
       reg.removeEventListener('updatefound', updateFound);
       workers.forEach((_value, worker) => worker.removeEventListener('statechange', onStateChange));
+      applying = false;
+      checking = false;
+      publishUpdate(state.kind);
     };
     if (controllerSwitched) reloadOnce();
     return stop;
@@ -346,7 +450,7 @@ export function createSwUpdateStore() {
       apply = authorize => { if (authorize()) reload(); return Promise.resolve(); };
     },
     applyUpdate: (authorize?: ReloadAuthorization) => {
-      const canReload = () => !updateImportHeld() && (authorize?.() ?? true);
+      const canReload = () => !isSavingFile() && !updateImportHeld() && (authorize?.() ?? true);
       return pendingReload ? resumeReload(canReload) : apply(canReload);
     },
     deferReload: (repair: ReloadRepair) => {

@@ -1,15 +1,15 @@
 /// <reference types="vitest/config" />
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { lazyModulesInEntry, startupPreloadLinks } from './scripts/lazy-chunks.mjs';
-import { checkDist, duplicatePrecacheUrls } from './scripts/precache-coverage.mjs';
+import { checkDist, duplicatePrecacheUrls, precacheManifest } from './scripts/precache-coverage.mjs';
 import { checkDistHtml } from './scripts/served-headers.mjs';
-import { RELEASES_NAVIGATION, releaseNotesPlugin } from './scripts/release-notes.mjs';
-import { SITEMAP_NAVIGATION, sitemapPlugin } from './scripts/sitemap.mjs';
+import { releaseNotesPlugin } from './scripts/release-notes.mjs';
+import { sitemapPlugin } from './scripts/sitemap.mjs';
 import { CHANGELOG, PRE_VERSIONING_NOTE } from './src/changelog';
 import { XML_JS_SETUP, XML_JS_SUITES } from './scripts/xml-js-suites.mjs';
 import { assertWorkspaceLinks } from '../../scripts/check-workspace-links.mjs';
@@ -33,6 +33,87 @@ export function workerBuild(version: string) {
   };
 }
 const workerIdentity = workerBuild(APP_VERSION);
+export const APP_NAVIGATION = /^\/(?:index\.html)?(?:\?.*)?$/;
+
+// Vite emits the external module tag in this form in the built shell.
+const SHELL_MODULE = /<script\b[^>]*\s+type="module"[^>]*\s+src="([^"]+)"[^>]*>/i;
+// servedHeadersRevision() below writes this marker: a deploy that changes only _headers keeps the module's name.
+const SHELL_HEADERS = /<meta\b[^>]*\s+name="mmr-headers-revision"[^>]*\s+content="([^"]+)"[^>]*>/i;
+
+/** Use the actual Workbox revisions for this worker, even for a same-version rebuild. */
+export function workerPrecacheCheck(manifest: ReturnType<typeof precacheManifest>, shellHtml: string): string {
+  const shellModule = SHELL_MODULE.exec(shellHtml)?.[1];
+  const shellHeaders = SHELL_HEADERS.exec(shellHtml)?.[1] ?? '';
+  if (!shellModule || !manifest.some(({ url }) => url === 'index.html')) {
+    throw new Error('The offline manifest must include index.html with its startup module.');
+  }
+  return `
+{
+  const scope = self.registration.scope;
+  const cacheName = 'workbox-precache-v2-' + scope;
+  const files = ${JSON.stringify(manifest)}.map(({ url, revision }) => {
+    const address = new URL(url, scope);
+    const key = new URL(address);
+    if (revision) key.searchParams.set('__WB_REVISION__', revision);
+    return { url, address: address.href, key: key.href, page: address.pathname.toLowerCase().endsWith('.html') };
+  });
+  const wrongKind = (file, response) => !file.page
+    && response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() === 'text/html';
+  const check = async () => {
+    const present = await Promise.all(files.map(async file => {
+      const response = await caches.match(file.key, { cacheName });
+      return !!response && !wrongKind(file, response);
+    }));
+    return present.every(Boolean);
+  };
+  const inspect = async cache => (await Promise.all(files.map(async file => {
+    const response = await cache.match(file.key);
+    if (!response) return file;
+    if (!wrongKind(file, response)) return null;
+    await cache.delete(file.key);
+    return file;
+  }))).filter(Boolean);
+
+  // Take poisoned startup files out of circulation before this worker serves requests.
+  self.addEventListener('activate', event => event.waitUntil((async () => {
+    if (await caches.has(cacheName)) await inspect(await caches.open(cacheName));
+  })().catch(() => { /* Cache Storage can be unavailable. */ })));
+
+  const download = async file => {
+    try {
+      const response = await fetch(file.address, { cache: 'reload' });
+      if (!response.ok || wrongKind(file, response)) return null;
+      if (file.url === 'index.html') {
+        const text = await response.clone().text();
+        const module = ${SHELL_MODULE}.exec(text)?.[1];
+        // A page of a newer build belongs to that build's worker.
+        if (!module || new URL(module, file.address).href !== new URL(${JSON.stringify(shellModule)}, file.address).href
+          || (${SHELL_HEADERS}.exec(text)?.[1] ?? '') !== ${JSON.stringify(shellHeaders)}) return null;
+      }
+      // A fresh Response carries the bytes and headers without a redirected URL.
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers: response.headers });
+    } catch { return null; }
+  };
+  const repair = async () => {
+    const cache = await caches.open(cacheName);
+    const missing = await inspect(cache);
+    await Promise.allSettled(missing.map(async file => {
+      const response = await download(file);
+      if (response) await cache.put(file.key, response);
+    }));
+    return check();
+  };
+  let repairing;
+  self.addEventListener('message', event => {
+    const type = event.data?.type;
+    if ((type !== 'MMR_PRECACHE_READY' && type !== 'MMR_PRECACHE_REPAIR') || !event.ports[0]) return;
+    const result = type === 'MMR_PRECACHE_READY' ? check()
+      : (repairing ??= repair().finally(() => { repairing = undefined; }));
+    event.waitUntil(result.catch(() => null).then(ready => event.ports[0].postMessage({ ready })));
+  });
+}
+`;
+}
 
 /** Workbox caches the shell response with its headers. Header-only deploys must revise it too. */
 function servedHeadersRevision(): Plugin {
@@ -92,13 +173,18 @@ function precacheCoversBuild(): Plugin {
       order: 'post',
       sequential: true,
       handler() {
-        const dupes = duplicatePrecacheUrls(readFileSync(resolve(outDir, 'sw.js'), 'utf8'));
+        const worker = resolve(outDir, 'sw.js');
+        const source = readFileSync(worker, 'utf8');
+        const dupes = duplicatePrecacheUrls(source);
         if (dupes.length > 0) {
           throw new Error(`the service worker precaches ${dupes.length} URL(s) twice, which workbox `
             + `refuses as soon as the two revisions differ (no offline copy at all): ${dupes.join(', ')}. `
             + 'A file matched by workbox.globPatterns must not also be in includeAssets or the '
             + 'manifest icons (includeManifestIcons).');
         }
+        // Append to the main worker script so the browser checks this data on
+        // every update, including a rebuild with the same versioned imports.
+        appendFileSync(worker, workerPrecacheCheck(precacheManifest(source), readFileSync(resolve(outDir, 'index.html'), 'utf8')));
         const missing = checkDist(outDir);
         if (missing.length > 0) {
           throw new Error(`the service worker does not precache ${missing.length} built file(s), `
@@ -243,14 +329,12 @@ export default defineConfig({
         // work offline. svg/ico: the header logo, the icon sprite and the
         // favicons (brand checklist step 4).
         globPatterns: ['**/*.{js,css,html,png,svg,ico,woff,woff2}'],
-        // The release-notes page is NOT precached (scripts/release-notes.mjs:
-        // ~560 KB of text on every user's download), and the navigation
-        // fallback must not answer its URL with the app — without the
-        // denylist, anyone who has the app installed would get the app at
-        // /releases/ (2026-10-02).
-        globIgnores: ['releases/**', 'sitemap.xml'],
-        // With or without the slash or a query (RELEASES_NAVIGATION says why).
-        navigateFallbackDenylist: [RELEASES_NAVIGATION, SITEMAP_NAVIGATION],
+        // Keep the release notes, sitemap and the host's error page online.
+        globIgnores: ['releases/**', 'sitemap.xml', '404.html'],
+        navigateFallbackAllowlist: [APP_NAVIGATION],
+        // Workbox's precache route also maps the directory to index.html in
+        // an embedded copy, where the worker's scope may start below '/'.
+        ignoreURLParametersMatching: [/^/],
         // The main chunk is 2.68 MB (measured 2026-10-09; it carries the TeaVM kernel
         // AND the React app, so it grows with both) — well over workbox's 2 MB default.
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,

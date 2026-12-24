@@ -17,6 +17,21 @@ const blocks = parseHeaders(headersText);
 const headers = new Map(blocks['/*']);
 const csp = cspDirectives(headers.get('Content-Security-Policy'));
 
+it('Dec21:S5b-g8 rejects a comma-joined policy even when connect-src stays the same', () => {
+  const value = headers.get('Content-Security-Policy');
+  const combined = headersText.replace(value, `${value}; script-src-attr 'none', default-src 'none'`);
+  expect(checkServedHeaders(readFileSync(new URL('../index.html', import.meta.url), 'utf8'), combined))
+    .toEqual(expect.arrayContaining([expect.stringContaining('Expected one Content-Security-Policy'),
+      expect.stringContaining("Expected 'self' in default-src")]));
+});
+
+it('Dec21:S5b-g8 rejects a second policy on a separate path', () => {
+  const withSecondPath = `${headersText.trimEnd()}\n/index.html\n  Content-Security-Policy: default-src 'none'\n`;
+  expect(checkServedHeaders(html, withSecondPath))
+    .toEqual(expect.arrayContaining([expect.stringContaining('Expected one Content-Security-Policy'),
+      expect.stringContaining("Expected 'self' in default-src")]));
+});
+
 describe('row 122: served headers match the app and its deployed scripts', () => {
   it('has one path rule, exactly four headers, and respects the Pages line limit', () => {
     expect(Object.keys(blocks)).toEqual(['/*']);

@@ -2,7 +2,7 @@ import { fetchLatestVersion } from './versionCheck.js';
 import { isReloadHeld, swUpdate } from './swUpdate.js';
 
 /**
- * "REGISTRATION PRESENT, PRECACHE EMPTY" — A SAFEGUARD (board Tier 1 row 16).
+ * Compatibility safeguard for workers predating the offline repair protocol.
  *
  * Seen ONCE on the live site (2026-09-15) and not reproduced: Cache Storage
  * was empty while the service worker was still registered and controlling.
@@ -14,8 +14,7 @@ import { isReloadHeld, swUpdate } from './swUpdate.js';
  * `registration.update()` left it empty, and only unregistering restored it:
  * the next load installs a fresh worker, which fills the cache.
  *
- * With no cause known this is a guard, not a fix. On a load where an active
- * worker's precache is empty or missing, it unregisters the worker and reloads
+ * On a load where a legacy worker's cache is empty, it unregisters and reloads
  * — online only, with the server answering (nothing could be fetched again
  * otherwise, and unregistering would make an offline page worse), at most once
  * a tab session, and never in dev, which has no worker. Main.tsx runs it on
@@ -35,6 +34,60 @@ export function precacheCacheName(scope: string): string {
   return `workbox-precache-v2-${scope}`;
 }
 
+// Workers that have answered the questions below. A later silence is a busy worker, never one from before the protocol.
+const answered = new WeakSet<ServiceWorker>();
+
+function askPrecache(worker: ServiceWorker, type: 'MMR_PRECACHE_READY' | 'MMR_PRECACHE_REPAIR', timeout: number): Promise<boolean | null | undefined> {
+  if (typeof worker.postMessage !== 'function') return Promise.resolve(undefined);
+  return new Promise(resolve => {
+    let channel: MessageChannel | undefined;
+    const finish = (ready: boolean | null | undefined) => {
+      clearTimeout(timer);
+      channel?.port1.close();
+      channel?.port2.close();
+      resolve(ready);
+    };
+    const timer = setTimeout(() => finish(undefined), timeout);
+    try {
+      channel = new MessageChannel();
+      channel.port1.onmessage = (event: MessageEvent<{ ready?: unknown }>) => {
+        const ready = event.data?.ready;
+        const valid = typeof ready === 'boolean' || ready === null;
+        if (valid) answered.add(worker);
+        finish(valid ? ready : undefined);
+      };
+      channel.port1.onmessageerror = () => finish(undefined);
+      worker.postMessage({ type }, [channel.port2]);
+    } catch { finish(undefined); }
+  });
+}
+
+// undefined means no protocol answer; null is an explicit storage failure.
+export const askPrecacheReady = (worker: ServiceWorker, timeout = 1000) => askPrecache(worker, 'MMR_PRECACHE_READY', timeout);
+/** How long a worker must stay silent before it is taken away: a slow device can need more than a second to start one. */
+const SILENT_WORKER_MS = 5000;
+export const askPrecacheRepair = (worker: ServiceWorker) => askPrecache(worker, 'MMR_PRECACHE_REPAIR', 60_000);
+
+export const incompleteOfflineCopy = 'Some files needed for the complete offline copy are missing or invalid.';
+
+/** Older or silent workers retain the original scope-cache count check. */
+export async function inspectPrecache(worker: ServiceWorker, scope: string, caches: PrecacheGuardEnv['caches']) {
+  const ready = await askPrecacheReady(worker);
+  if (ready !== undefined || answered.has(worker)) return { ready, legacy: false } as const;
+  return { ...await countPrecache(scope, caches), legacy: true } as const;
+}
+
+async function countPrecache(scope: string, caches: PrecacheGuardEnv['caches']) {
+  const store = caches();
+  if (!store) throw new Error('Cache Storage is unavailable.');
+  const name = precacheCacheName(scope);
+  // open() creates a missing cache.
+  if (!(await store.keys()).includes(name)) return { ready: false, detail: 'Precache missing.' };
+  const entries = (await (await store.open(name)).keys()).length;
+  const ready = entries > 0;
+  return { ready, detail: ready ? `${entries} precache entries in ${name}.` : 'Precache empty.' };
+}
+
 /** Why the worker is left alone, or `stranded`: act, once the server answers. */
 export type PrecacheVerdict = 'dev' | 'already-tried' | 'no-worker' | 'precache-ok' | 'offline' | 'stranded';
 
@@ -45,8 +98,7 @@ export function precacheVerdict(f: {
   alreadyTried: boolean;
   /** The registration has an installed, activated worker. */
   activeWorker: boolean;
-  /** Entries in the scope's precache cache; null when that cache does not exist. */
-  precacheEntries: number | null;
+  precacheReady: boolean;
   online: boolean;
 }): PrecacheVerdict {
   if (f.dev) return 'dev';
@@ -54,7 +106,7 @@ export function precacheVerdict(f: {
   // A worker still installing fills its cache as it goes: empty or missing is
   // then the install, not a fault. Only an ACTIVE worker serves offline loads.
   if (!f.activeWorker) return 'no-worker';
-  if (f.precacheEntries !== null && f.precacheEntries > 0) return 'precache-ok';
+  if (f.precacheReady) return 'precache-ok';
   if (!f.online) return 'offline';
   return 'stranded';
 }
@@ -96,62 +148,81 @@ export async function guardPrecache(
   env: PrecacheGuardEnv = browser,
 ): Promise<PrecacheGuardOutcome> {
   if (!reg) return 'no-registration';
+  const worker = reg.active;
+  if (worker) {
+    const ready = await askPrecacheReady(worker);
+    if (worker !== reg.active) return 'unknown';
+    if (ready !== undefined) return ready ? 'precache-ok' : 'unknown';
+    if (answered.has(worker)) return 'unknown';
+  }
   let alreadyTried: boolean;
   try {
     alreadyTried = env.session().getItem(PRECACHE_GUARD_KEY) !== null;
   } catch {
     alreadyTried = true; // no flag, so "once" could not be promised
   }
-  const readEntries = async (): Promise<number | null> => {
-    const store = env.caches();
-    if (!store) throw new Error('Cache Storage unavailable');
-    const name = precacheCacheName(reg.scope);
-    // keys() first: open() CREATES the cache it is asked for.
-    return (await store.keys()).includes(name) ? (await (await store.open(name)).keys()).length : null;
+  const readReady = async (): Promise<boolean> => {
+    const { ready } = await countPrecache(reg.scope, env.caches);
+    if (reg.active && worker !== reg.active) throw new Error('Active worker changed during precache check.');
+    return ready;
   };
-  let precacheEntries: number | null;
-  try { precacheEntries = await readEntries(); }
+  let precacheReady: boolean;
+  try { precacheReady = await readReady(); }
   catch { return 'unknown'; }
   const verdict = precacheVerdict({
-    dev: env.dev, alreadyTried, activeWorker: reg.active !== null, precacheEntries, online: env.online(),
+    dev: env.dev, alreadyTried, activeWorker: reg.active !== null, precacheReady, online: env.online(),
   });
   if (verdict !== 'stranded') return verdict;
+  // Only a worker from before the protocol is ever unregistered. Newer ones repair their own copy.
+  if (worker && await askPrecacheReady(worker, SILENT_WORKER_MS) !== undefined) return 'unknown';
   if (!(await env.serverAnswers())) return 'server-silent';
   let unregistered = false;
+  let unregistering: Promise<boolean> | undefined;
   const repair = async (authorize?: () => boolean, serverChecked = false): Promise<PrecacheGuardOutcome> => {
     const blocked = () => authorize ? !authorize() : isReloadHeld();
     const wasUnregistered = unregistered;
     if (blocked()) return 'held';
     // Another tab may have installed a healthy worker while this repair waited.
-    try { if (!unregistered && (await readEntries() ?? 0) > 0) return 'precache-ok'; }
+    try { if (!unregistered && await readReady()) return 'precache-ok'; }
     catch { return 'unknown'; }
     if (!unregistered) {
       if (!env.online() || (!serverChecked && !(await env.serverAnswers()))) return 'server-silent';
       // The server query may overlap another tab activating a healthy worker.
-      try { if ((await readEntries() ?? 0) > 0) return 'precache-ok'; }
+      try { if (await readReady()) return 'precache-ok'; }
       catch { return 'unknown'; }
       if (blocked()) return 'held';
-      try {
-        // Registration and reconnect can both reach this point after a server probe.
-        if (env.session().getItem(PRECACHE_GUARD_KEY) !== null) return 'already-tried';
-        env.session().setItem(PRECACHE_GUARD_KEY, '1');
-      } catch {
-        return 'already-tried';
+      // A retry after the UI deadline can join an outstanding unregister.
+      if (!unregistered && !unregistering) {
+        try {
+          // Registration and reconnect can both reach this point after a server probe.
+          if (env.session().getItem(PRECACHE_GUARD_KEY) !== null) return 'already-tried';
+          env.session().setItem(PRECACHE_GUARD_KEY, '1');
+        } catch {
+          return 'already-tried';
+        }
+        console.warn('MMRocket Sim: the offline copy was empty while its service worker was active; '
+          + 'unregistering the worker and reloading once, so a fresh one installs.');
+        unregistering = (async () => {
+          try {
+            await reg.unregister();
+            unregistered = true;
+            return true;
+          } catch {
+            try { env.session().removeItem(PRECACHE_GUARD_KEY); } catch { /* storage can fail independently */ }
+            return false;
+          }
+        })();
       }
-      console.warn('MMRocket Sim: the offline copy was empty while its service worker was active; '
-        + 'unregistering the worker and reloading once, so a fresh one installs.');
-      try {
-        await reg.unregister();
-        unregistered = true;
-      } catch {
-        try { env.session().removeItem(PRECACHE_GUARD_KEY); } catch { /* storage can fail independently */ }
+      const pendingUnregister = unregistering;
+      if (!unregistered && pendingUnregister && !(await pendingUnregister)) {
+        if (unregistering === pendingUnregister) unregistering = undefined;
         return 'unknown';
       }
     }
     // Check for a cache refilled since the last attempt before the reload checks.
     let cacheRefilled = false;
     if (wasUnregistered) {
-      try { cacheRefilled = (await readEntries() ?? 0) > 0; }
+      try { cacheRefilled = await readReady(); }
       catch { return 'unknown'; }
     }
     // Check the origin after unregistering, including on retries after a

@@ -10,15 +10,63 @@ import { versionEarlierThan } from './session.js';
  * it must never tell an up-to-date user to reload, and it must never treat a
  * page of HTML as a version.
  *
- * That second one is not defensive coding. The deploy ships no 404.html,
- * so Cloudflare Pages can answer a missing `/version.json` with
- * `index.html` at HTTP 200 — and `npm run dev` always does, because the file
- * is not in `public/`. A `res.ok` check alone would sail straight past both.
+ * The development server can answer a missing `/version.json` with
+ * `index.html` at HTTP 200 because the file is added to the production build.
  */
 
 const jsonRes = (body: unknown, ok = true) => new Response(JSON.stringify(body), { status: ok ? 200 : 404 });
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+it('Dec21:S11-b6 reads the deployed version during a worker check without asking the worker to update again', async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonRes({ version: '0.001' }))
+    .mockResolvedValueOnce(jsonRes({ version: '9.9.9' })).mockRejectedValueOnce(new Error('offline'))
+    .mockImplementationOnce(() => new Promise(() => {}));
+  const update = vi.fn();
+  setSwRegistration({ update } as unknown as ServiceWorkerRegistration);
+  const root = createRoot(document.createElement('div'));
+  let check: ReturnType<typeof useVersionCheck>;
+  function Probe() { check = useVersionCheck(); return null; }
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    expect(check!.state.kind).toBe('current');
+    await act(async () => check!.recheck('version-only'));
+    expect(check!.state).toMatchObject({ kind: 'stale', latest: { version: '9.9.9' } });
+    await act(async () => check!.recheck('version-only'));
+    expect(check!.state.kind).toBe('stale');
+    vi.useFakeTimers();
+    await act(async () => check!.recheck('version-only'));
+    await act(async () => vi.advanceTimersByTimeAsync(10_000));
+    expect(check!.state).toMatchObject({ kind: 'stale', latest: { version: '9.9.9' } });
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(update).not.toHaveBeenCalled();
+  } finally { setSwRegistration(undefined); act(() => root.unmount()); }
+});
+
+it('Dec21:S11-b6 keeps a confirmed update on an offline return until a later check succeeds', async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  let time = 0;
+  const now = () => time;
+  const update = vi.fn().mockResolvedValue(undefined);
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonRes({ version: '9.9.9' }))
+    .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(jsonRes({ version: '0.001' }));
+  setSwRegistration({ update } as unknown as ServiceWorkerRegistration);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const root = createRoot(document.createElement('div'));
+  let check: ReturnType<typeof useVersionCheck>;
+  function Probe() { check = useVersionCheck(now); return null; }
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    time = 3_600_000;
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(update).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(check!.state).toEqual({ kind: 'stale', latest: { version: '9.9.9' } });
+    await act(async () => check!.recheck());
+    expect(check!.state).toEqual({ kind: 'current', version: '0.001' });
+  } finally { setSwRegistration(undefined); act(() => root.unmount()); }
+});
 
 it('J6 rechecks on return after the wall clock moves backwards', async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -79,7 +127,7 @@ describe('fetchLatestVersion', () => {
   });
 
   it('refuses an SPA-fallback HTML page answered at HTTP 200', async () => {
-    // What Vite's dev server and a 404-less Pages deploy actually return.
+    // What the Vite development server can return.
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('<!doctype html><title>App</title>'));
     await expect(fetchLatestVersion()).resolves.toBeNull();
   });

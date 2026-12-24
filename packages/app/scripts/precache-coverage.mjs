@@ -34,6 +34,7 @@ import ts from 'typescript';
 // releases/: the public release-notes page (scripts/release-notes.mjs) — the
 // whole changelog as one page, kept off every user's download on purpose.
 // sitemap.xml: crawler discovery with build dates; never used by the offline app.
+// 404.html: the host's error page. Let the network supply its HTTP status.
 // brand/: four vendored mmr-brand files the running app never loads — the sync
 // manifest, the JSON copy of the tokens (the app reads the CSS; chartTheme.ts,
 // Rocket3D.tsx and PlotImage.tsx import this file at BUILD time, through
@@ -42,15 +43,15 @@ import ts from 'typescript';
 // the two font licences and the icon sprite's usage note. They ship because
 // sync-brand.mjs vendors the folder whole and --verify checks every file.
 export const DELIBERATELY_UNCACHED = [
-  /^sw\.js$/, /^workbox-[0-9a-f]+\.js$/, /^version\.json$/, /^_headers$/, /^releases\//, /^sitemap\.xml$/,
+  /^sw\.js$/, /^workbox-[0-9a-f]+\.js$/, /^version\.json$/, /^_headers$/, /^releases\//, /^sitemap\.xml$/, /^404\.html$/,
   /^brand\/brand-manifest\.json$/, /^brand\/tokens\.json$/, /^brand\/fonts\/OFL-[A-Za-z]+\.txt$/, /^brand\/icons\/USAGE\.md$/,
 ];
 
 // Workbox generateSW binds its runtime to a parameter of the AMD factory.
 // Other objects can have a method with the same name, including inside the factory.
-function manifestUrls(swSource) {
+export function precacheManifest(swSource) {
   const source = ts.createSourceFile('sw.js', swSource, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
-  const urls = [];
+  const entries = [];
   function readManifest(node, binding) {
     // The minifier combines consecutive calls into a comma expression.
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken) {
@@ -64,11 +65,15 @@ function manifestUrls(swSource) {
     if (!ts.isIdentifier(receiver) || receiver.text !== binding || name.text !== 'precacheAndRoute'
       || !manifest || !ts.isArrayLiteralExpression(manifest)) return;
     for (const entry of manifest.elements) {
-      if (ts.isStringLiteral(entry)) urls.push(decodeURIComponent(entry.text));
+      if (ts.isStringLiteral(entry)) entries.push({ url: entry.text, revision: null });
       if (!ts.isObjectLiteralExpression(entry)) continue;
-      const url = entry.properties.find(prop => ts.isPropertyAssignment(prop)
-        && (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) && prop.name.text === 'url');
-      if (url && ts.isStringLiteral(url.initializer)) urls.push(decodeURIComponent(url.initializer.text));
+      const property = name => entry.properties.find(prop => ts.isPropertyAssignment(prop)
+        && (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) && prop.name.text === name)?.initializer;
+      const url = property('url');
+      const revision = property('revision');
+      if (url && ts.isStringLiteral(url)) {
+        entries.push({ url: url.text, revision: revision && ts.isStringLiteral(revision) ? revision.text : null });
+      }
     }
   }
   for (const statement of source.statements) {
@@ -86,8 +91,10 @@ function manifestUrls(swSource) {
       if (ts.isExpressionStatement(bodyStatement)) readManifest(bodyStatement.expression, binding.text);
     }
   }
-  return urls;
+  return entries;
 }
+
+const manifestUrls = swSource => precacheManifest(swSource).map(({ url }) => decodeURIComponent(url));
 
 /** The distinct URLs in a generated sw.js precache manifest. */
 export function precachedUrls(swSource) {
@@ -140,5 +147,12 @@ export function checkDist(distDir) {
   if (!files.includes('sw.js')) {
     throw new Error(`no sw.js in ${distDir} — the PWA plugin did not generate a service worker`);
   }
-  return uncachedFiles(files.sort(), readFileSync(join(distDir, 'sw.js'), 'utf8'));
+  if (!files.includes('404.html')) {
+    throw new Error('The build must include 404.html.');
+  }
+  const worker = readFileSync(join(distDir, 'sw.js'), 'utf8');
+  if (!worker.includes("type !== 'MMR_PRECACHE_READY'")) {
+    throw new Error('The built sw.js must include the offline copy check.');
+  }
+  return uncachedFiles(files.sort(), worker);
 }

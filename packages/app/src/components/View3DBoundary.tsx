@@ -11,10 +11,11 @@ export { isChunkLoadError } from '../services/lazyLoadFailure.js';
  * module script failed", Vite's preload helper "Unable to preload CSS", and a
  * `ChunkLoadError` by name. Only a real Error counts.
  *
- * Safari has a second wording, for the commoner of the two causes. A chunk a
- * newer deploy replaced is not a 404 on this host: Cloudflare Pages answers
- * any unknown path with index.html, 200 text/html (measured on the live site
- * 2026-09-23), and Safari — every iPhone and iPad browser with it — rejects
+ * Safari has a second wording, for the commoner of the two causes. Until
+ * v0.259 added a 404 page, a chunk a newer deploy replaced was not a 404 on
+ * this host: Cloudflare Pages answered any unknown path with index.html,
+ * 200 text/html (measured on the live site 2026-09-23). An address that a
+ * filter or a login page answers still looks like that, and Safari — every iPhone and iPad browser with it — rejects
  * the import with "'text/html' is not a valid JavaScript MIME type." (WebKit
  * since July 2026 adds " for module script '<url>'", which this matches too;
  * both measured in Playwright's WebKit by the late claim check). Missed,

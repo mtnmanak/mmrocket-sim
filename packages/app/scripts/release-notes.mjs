@@ -163,15 +163,6 @@ export function renderReleaseNotes(changelog, preNote) {
   ].join('\n');
 }
 
-/**
- * Where an installed app's service worker must NOT answer a navigation with
- * the app: the page's own address, with or without the trailing slash, and
- * with a query (`/releases?utm_source=forum` — Workbox matches the denylist
- * against path + query, so a bare `$` would miss it: Codex review, 2026-10-02).
- * vite.config.ts hands this to workbox.navigateFallbackDenylist.
- */
-export const RELEASES_NAVIGATION = /\/releases(?:\/|\?|$)/;
-
 /** The page's path inside the built app. */
 export const RELEASES_FILE = 'releases/index.html';
 

@@ -7,6 +7,7 @@ import { defaultTree } from '../tree/treeModel.js';
 import { DEFAULT_CONDITIONS } from './LaunchPanel.js';
 import { discardSession, saveSessionDebounced, watchOtherTabs } from '../services/session.js';
 import { saveFile } from '../services/saveFile.js';
+import * as fileSaving from '../services/saveFile.js';
 import { sessionDebugLog } from '../services/sessionDebugLog.js';
 import * as autosaveBackup from '../services/autosaveBackup.js';
 
@@ -78,6 +79,35 @@ afterEach(() => {
 });
 
 describe('AppBoundary', () => {
+  it('Dec21:S11-b3 keeps the autosave and workspace while a recovery write is pending', async () => {
+    renderCrashed();
+    vi.mocked(saveFile).mockRejectedValueOnce(new Error('blocked object URL'));
+    await act(async () => button('Download the autosaved design').click());
+    const status = () => host.querySelector('[role="status"]')?.textContent;
+    expect(status()).toContain('Recovery download failed: blocked object URL');
+    let finish!: () => void;
+    const saving = vi.spyOn(fileSaving, 'isSavingFile').mockReturnValue(true);
+    let finishSave!: () => void;
+    vi.spyOn(fileSaving, 'afterFileSaves').mockReturnValue(new Promise(resolve => { finishSave = resolve; }));
+    vi.mocked(saveFile).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => { saving.mockReturnValue(false); finishSave(); resolve({ kind: 'cancelled' }); };
+    }));
+    act(() => { button('Start fresh').click(); });
+    await act(async () => { button('Download first').click(); });
+    try {
+      act(() => { button('Delete the autosave').click(); });
+      expect(reloads).toBe(0);
+      expect(localStorage.getItem(SESSION)).not.toBeNull();
+      expect(localStorage.getItem(TAB)).toBe('results');
+      expect(status()).toContain('Wait for the save to finish before reloading.');
+      expect(status()).toContain('Recovery download failed: blocked object URL');
+    } finally { await act(async () => finish()); }
+    expect(status()).not.toContain('Wait for the save to finish');
+    expect(status()).toContain('Recovery download failed: blocked object URL');
+    act(() => { button('Delete the autosave').click(); });
+    expect(reloads).toBe(1);
+  });
+
   it('r3 keeps a failed recovery download local without claiming a backup exists', async () => {
     renderCrashed();
     vi.mocked(saveFile).mockRejectedValueOnce(new Error('blocked object URL'));

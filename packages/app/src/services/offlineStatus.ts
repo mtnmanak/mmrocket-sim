@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { registerSW } from 'virtual:pwa-register';
-import { guardPrecache, precacheCacheName } from './precacheGuard.js';
+import { askPrecacheReady, askPrecacheRepair, guardPrecache, incompleteOfflineCopy, inspectPrecache } from './precacheGuard.js';
 
 type Register = typeof registerSW;
 type Registered = NonNullable<NonNullable<Parameters<Register>[0]>['onRegisteredSW']>;
@@ -33,11 +33,44 @@ export function createOfflineStatusStore() {
     listeners.forEach((listener) => listener());
   };
   const unavailable = (reason: string, detail: string): OfflineStatus => ({ kind: 'unavailable', reason, detail });
+  const downloadMissing = (controller: ServiceWorker, detail: string) => unavailable('download missing',
+    `Service worker ${controller.state}. ${detail} Reconnect, or reopen the app with a connection.`);
+  const readyStatus = (controller: ServiceWorker, detail: string): OfflineStatus => ({
+    kind: 'ready', detail: `Service worker ${controller.state}. ${detail}`
+      + (registrationError ? ` Registration check failed: ${registrationError}` : ''),
+  });
+  const workerStatus = (controller: ServiceWorker, ready: boolean | null) => ready === null
+    ? unavailable('could not verify', 'The service worker could not read Cache Storage.')
+    : ready ? readyStatus(controller, 'The complete offline copy is cached.') : downloadMissing(controller, incompleteOfflineCopy);
+
+  const repairs = new WeakMap<ServiceWorker, ReturnType<typeof askPrecacheRepair>>();
+  // A load, an install and a reconnect ask for the repair. A newer probe (pageshow comes with every load) can overtake
+  // the one that asked, so the request stays until a repair has started or the copy is complete.
+  let repairWanted = false;
+  async function publishWorker(sw: ServiceWorkerContainer, controller: ServiceWorker, ticket: number,
+    ready: boolean | null | undefined): Promise<void> {
+    const current = () => ticket === generation && sw.controller === controller;
+    // No answer this time from a worker that has answered before: what is shown stays.
+    if (!current() || ready === undefined) return;
+    publish(workerStatus(controller, ready));
+    if (ready) repairWanted = false;
+    if (ready !== false) return;
+    let repair = repairs.get(controller);
+    if (!repair && repairWanted && navigator.onLine !== false) {
+      repairWanted = false;
+      repair = askPrecacheRepair(controller).finally(() => repairs.delete(controller));
+      repairs.set(controller, repair);
+    }
+    const repaired = await repair;
+    if (repaired !== undefined && current()) publish(workerStatus(controller, repaired));
+  }
 
   // registerSW has no general "controlling" callback. Its onNeedReload is an
   // update-only reload override; leave that alone and use controllerchange.
-  async function recheck(onChecked?: (status: OfflineStatus, empty?: ServiceWorkerRegistration) => void): Promise<void> {
+  async function recheck(onChecked?: (status: OfflineStatus, empty?: ServiceWorkerRegistration) => void,
+    repairMissing = false): Promise<void> {
     const ticket = ++generation;
+    if (repairMissing) repairWanted = true;
     let next: OfflineStatus;
     let empty: ServiceWorkerRegistration | undefined;
     try {
@@ -52,20 +85,12 @@ export function createOfflineStatusStore() {
             ? unavailable('registration failed', registrationError)
             : { kind: 'unknown' };
         } else {
-          const storage = globalThis.caches;
-          if (!storage) throw new Error('Cache Storage is unavailable.');
-          // Workbox 7's default is workbox-precache-v2-<registration.scope>.
-          // Never accept a different app's cache, and never create a missing one.
-          const name = precacheCacheName(reg.scope);
-          const present = (await storage.keys()).includes(name);
-          const entries = present ? (await (await storage.open(name)).keys()).length : 0;
+          const copy = await inspectPrecache(controller, reg.scope, () => globalThis.caches);
           // Do not publish evidence from a worker that lost control while awaiting storage.
           if (sw.controller !== controller) return;
-          next = entries > 0
-            ? { kind: 'ready', detail: `Service worker ${controller.state}; ${entries} precache entries in ${name}.`
-              + (registrationError ? ` Registration check failed: ${registrationError}` : '') }
-            : unavailable('download missing', `Service worker ${controller.state}; precache ${present ? 'empty' : 'missing'}. Reconnect, or reopen the app with a connection.`);
-          if (entries === 0) empty = reg;
+          if (!copy.legacy) return await publishWorker(sw, controller, ticket, copy.ready);
+          next = copy.ready ? readyStatus(controller, copy.detail) : downloadMissing(controller, copy.detail);
+          if (!copy.ready) empty = reg;
         }
       }
     } catch (error) {
@@ -110,7 +135,7 @@ export function createOfflineStatusStore() {
         usedLifecycleRetry = true;
         repair(reg);
       }
-    });
+    }, !allowLifecycleRetry);
     const check = () => { void checkStatus(false); };
     const reconnect = () => { reconnectRequested = true; check(); };
     let checkingLifecycle = false;
@@ -137,10 +162,19 @@ export function createOfflineStatusStore() {
         ...updateCallbacks,
         onOfflineReady: () => {
           if (stopped) return;
-          ++generation;
+          const ticket = ++generation;
           reconnectRequested = false;
+          repairWanted = true;
           registrationError = '';
-          publish({ kind: 'ready', detail: 'The service worker reported that the offline download finished. Rehearse in airplane mode before field use.' });
+          const installed = { kind: 'ready', detail: 'The service worker reported that the offline download finished. Rehearse in airplane mode before field use.' } as const;
+          const container = sw;
+          const controller = container?.controller;
+          if (!container || !controller) { publish(installed); return; }
+          void askPrecacheReady(controller).then(async ready => {
+            if (ticket !== generation || container.controller !== controller) return;
+            if (ready === undefined) publish(installed);
+            else await publishWorker(container, controller, ticket, ready);
+          });
         },
         onRegisterError: (error: unknown) => {
           if (stopped) return;
