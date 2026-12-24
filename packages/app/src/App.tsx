@@ -12,6 +12,7 @@ import { loadMotorForMount } from './services/motorLoad.js';
 import { ConfigStabilityRange } from './components/ConfigStabilityRange.js';
 import { DesignPrintReport } from './components/DesignPrintReport.js';
 import { designPrintHtml } from './services/designPrintReport.js';
+import { displayMaxDiameter } from './services/schematicExport.js';
 import { designCdOf } from './services/designCd.js';
 import { LaunchOverrideWarning } from './components/LaunchOverrideWarning.js';
 import { describeFlightOverrides, recordFlightOverrides, type FlightOverrideSummary } from './services/flightOverrideSummary.js';
@@ -4872,16 +4873,18 @@ export function App() {
   [motorFailures, tree.components]);
   const exportName = rocketDisplayName(tree.name);
   const exportInfo = built?.info ?? null;
+  const maxDiameterM = useMemo(() => exportInfo && displayMaxDiameter(flownTree, exportInfo.refDiameter), [flownTree, exportInfo]);
   const exportWithMotors = installedAssigned.length > 0;
   const viewExportData = useMemo(() => ({
     name: exportName,
     info: exportInfo,
+    maxDiameterM,
     units: prefs.units,
     withMotors: exportWithMotors,
     appVersion: APP_VERSION,
     omittedMotors,
     unresolvedMotors: unresolvedMotorNames,
-  }), [exportName, exportInfo, prefs.units, exportWithMotors, omittedMotors, unresolvedMotorNames]);
+  }), [exportName, exportInfo, maxDiameterM, prefs.units, exportWithMotors, omittedMotors, unresolvedMotorNames]);
 
   // Both drawings share the latest attempt even when one unmounts mid-encode.
   const heroExportInputs = useMemo(() => ({ tree, hiddenPartIds, motorDims, viewExportData }),
@@ -5116,7 +5119,7 @@ export function App() {
       ...unresolved.map(({ mount, identity }) => `${displayMountNames[mount.id!]!}: ${noteField(identity)} ×${mountMotorCount(tree, mount.id!)} (unresolved; omitted from build)`),
     ];
     return designPrintHtml({
-      tree, info: built?.info ?? null, units: prefs.units, radiusMode: prefs.radiusMode,
+      tree, info: built?.info ?? null, maxDiameterM, units: prefs.units, radiusMode: prefs.radiusMode,
       stabilityUnit: prefs.stabilityUnit, withMotors: installedMounts(assigned, refusedMountIds).length > 0, appVersion: APP_VERSION,
       motorFailures: [...motorFailures, ...unresolved.map(({ mount, identity }) => ({ mountId: mount.id!,
         text: `Unresolved imported motor ${noteField(identity)}: no motor curve is loaded.` }))],
@@ -5196,6 +5199,7 @@ export function App() {
       </div>
       {completeLoadout ? <DesignStats
         info={built.info}
+        maxDiameterM={maxDiameterM}
         cd={designCd}
         recovery={recovery}
         unresolvedLoadout={unresolvedLoadout}

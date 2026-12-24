@@ -1,7 +1,7 @@
 import { effectiveSafetyLimits } from '../services/safetyLimits.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Canvas } from '@react-three/fiber';
+import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { buildPieces, isShellPiece, pieceMaterial, type MotorDims, type Piece } from '../tree/pieces.js';
@@ -14,7 +14,7 @@ import { captureExportDownloadFallback } from '../services/saveFile.js';
 import { noteText } from '../services/noteField.js';
 import { useExportAttempt } from '../hooks/useExportFeedback.js';
 import { rocketFileStem } from '../services/fileName.js';
-import { shroudLengthOmissionNotice } from '../services/meshExportNotes.js';
+import { surfaceOmissionNotes } from '../services/meshExportNotes.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import {
   formatStability, hasAerodynamicForce, hasLoadedCg, shownCp, shownStability, stabilityState,
@@ -22,7 +22,6 @@ import {
 } from '../services/simReport.js';
 import { stabilityReadout } from './stabilityWording.js';
 import { ImageExportMenu, type ImageExportOptions } from './ImageExportMenu.js';
-import { Note } from './Note.js';
 import tokens from 'virtual:mmr-brand-tokens';
 
 /**
@@ -309,6 +308,16 @@ export function fitCameraToBox(
   up: THREE.Vector3 = new THREE.Vector3(0, 1, 0),
 ): { position: THREE.Vector3; target: THREE.Vector3 } {
   const target = box.getCenter(new THREE.Vector3());
+  const { back, distance } = cameraFitDistance(box, direction, fovDeg, aspect, target, margin, up);
+  return { position: target.clone().addScaledVector(back, distance), target };
+}
+
+/** Dec21:S3a-b6: the shared snapshot and live fit, around a caller-supplied target. */
+export function cameraFitDistance(
+  box: THREE.Box3, direction: THREE.Vector3, fovDeg: number, aspect: number, target: THREE.Vector3,
+  margin = FIT_MARGIN, up = new THREE.Vector3(0, 1, 0),
+): { back: THREE.Vector3; distance: number } {
+  const center = box.getCenter(new THREE.Vector3()).sub(target);
   const half = box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
 
   // Camera-space basis. `back` runs subject → camera, so the returned position
@@ -316,6 +325,7 @@ export function fitCameraToBox(
   const back = new THREE.Vector3().copy(direction).negate();
   if (!Number.isFinite(back.lengthSq()) || back.lengthSq() === 0) back.set(0, 0, 1);
   back.normalize();
+  if (!isFittableBox(box)) return { back, distance: MIN_FIT_DIST };
   const upv = new THREE.Vector3().copy(up);
   if (!Number.isFinite(upv.lengthSq()) || upv.lengthSq() === 0) upv.set(0, 1, 0);
   // Dead overhead (view parallel to `up`): the cross degenerates, and whatever
@@ -372,16 +382,43 @@ export function fitCameraToBox(
     // Corners as centre ± half, not box.min/max: an EMPTY Box3 carries
     // ±Infinity extremes but reports a (0,0,0) size, so going through `half`
     // keeps this loop finite and lets the degenerate guard below do its job.
-    rel.set(i & 1 ? half.x : -half.x, i & 2 ? half.y : -half.y, i & 4 ? half.z : -half.z);
+    rel.set(i & 1 ? half.x : -half.x, i & 2 ? half.y : -half.y, i & 4 ? half.z : -half.z).add(center);
     const u = rel.dot(right), v = rel.dot(trueUp), w = rel.dot(back);
     raw = Math.max(raw, Math.max(
       (m * Math.abs(u)) / (tanHalfFov * aspect),
       (m * Math.abs(v)) / tanHalfFov,
     ) + w);
   }
-  const dist = Number.isFinite(raw) && raw > 0 ? raw : Math.max(extent(back), MIN_FIT_DIST);
+  const distance = Number.isFinite(raw) && raw > 0 ? raw : Math.max(extent(back), MIN_FIT_DIST);
+  return { back, distance };
+}
 
-  return { position: new THREE.Vector3().copy(target).addScaledVector(back, dist), target };
+/** Dec21:S3a-14: move to the nearest padded face on the ray from the target. */
+export function cameraBoxExit(box: THREE.Box3, position: THREE.Vector3, target: THREE.Vector3, near: number): THREE.Vector3 | null {
+  if (!isFittableBox(box)) return null;
+  const padding = near + MIN_FIT_DIST;
+  const bounds = box.clone().expandByScalar(padding);
+  if (!bounds.containsPoint(position)) return null;
+  const ray = position.clone().sub(target).normalize();
+  if (ray.lengthSq() === 0) ray.z = 1;
+  let entry = -Infinity;
+  let exit = Infinity;
+  for (const axis of ['x', 'y', 'z'] as const) {
+    const d = ray[axis];
+    if (d === 0) continue;
+    const a = (bounds.min[axis] - position[axis]) / d;
+    const b = (bounds.max[axis] - position[axis]) / d;
+    entry = Math.max(entry, Math.min(a, b));
+    exit = Math.min(exit, Math.max(a, b));
+  }
+  const distance = !bounds.containsPoint(target) && -entry < exit ? entry : exit;
+  return position.clone().addScaledVector(ray, distance);
+}
+
+function KeepCameraOutside({ check }: { check: () => void }) {
+  // Run after OrbitControls' -1 update, including damping steps below its change-event threshold.
+  useFrame(check, -0.5);
+  return null;
 }
 
 /**
@@ -481,10 +518,12 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, b
 }) {
   const { prefs, editPrefs } = usePrefs();
   const markers = markerVisibility(prefs.markers3d);
-  const { pieces, totalLen, maxR, zeroLengthShrouds } = useMemo(() => buildPieces(tree, motors, hiddenIds), [tree, motors, hiddenIds]);
+  const { pieces, totalLen, maxR } = useMemo(() => buildPieces(tree, motors, hiddenIds), [tree, motors, hiddenIds]);
+  const hull = useMemo(() => piecesBounds(pieces), [pieces]);
+  const surfaceOmissions = useMemo(() => surfaceOmissionNotes(tree, hiddenIds), [tree, hiddenIds]);
   const omittedFins = useMemo(() => hasOversizedFinOutline(tree.components), [tree]);
-  const exportInput = useMemo(() => ({ pieces, exportData, omittedFins, info, markers: prefs.markers3d, stabilityUnit: prefs.stabilityUnit }),
-    [pieces, exportData, omittedFins, info, prefs.markers3d, prefs.stabilityUnit]);
+  const exportInput = useMemo(() => ({ pieces, exportData, omittedFins, surfaceOmissions, info, markers: prefs.markers3d, stabilityUnit: prefs.stabilityUnit }),
+    [pieces, exportData, omittedFins, surfaceOmissions, info, prefs.markers3d, prefs.stabilityUnit]);
   const startLocalExport = useExportAttempt(exportInput);
   const beginExport = beginExportFeedback ?? (() => {
     const current = startLocalExport();
@@ -525,7 +564,7 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, b
     // cloning also guarantees a clean projection (no inherited zoom or view
     // offset). The measured model span is independent of the camera.
     const src = st.camera as THREE.PerspectiveCamera;
-    const box = opts?.fit && src.isPerspectiveCamera ? piecesBounds(pieces) : null;
+    const box = opts?.fit && src.isPerspectiveCamera ? hull : null;
     const cam: THREE.Camera = box && isFittableBox(box)
       ? exportCamera(box, src, widthPx / outH)
       : st.camera;
@@ -558,7 +597,7 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, b
         st.gl.setPixelRatio(1);
         st.gl.setSize(widthPx, outH, false);
         st.gl.render(st.scene, cam);
-        encoding = snapshotWithHeader(el, { ...exportData, spanM: shellCrossSpan(pieces), omittedFins }, format);
+        encoding = snapshotWithHeader(el, { ...exportData, spanM: shellCrossSpan(pieces), omittedFins, surfaceOmissions: surfaceOmissions.details }, format);
       } finally {
         if (figures && figuresVisible !== undefined) figures.visible = figuresVisible;
         st.gl.setPixelRatio(pr);
@@ -584,6 +623,8 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, b
   const camDist = Math.max(totalLen * 1.1, maxR * 6, 0.25);
   const near = Math.min(0.1, camDist * 0.01);
   const far = Math.max(1000, camDist * 8);
+  const orbitTarget = useMemo(() => new THREE.Vector3(center, 0, 0), [center]);
+  const minDistance = camDist * 0.12;
   const markerR = markerRadius(totalLen, maxR);
   const gadget = markers.callout ? calloutGadget(info, maxR, totalLen, prefs.stabilityUnit, exportData?.omittedMotors) : null;
   const axis = axisMarkers(exportData?.omittedMotors?.length ? null : info);
@@ -594,6 +635,17 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, b
   // target + update() is the whole move.
   // Derive from the declared drei API, not its hoisted dependency (audit 2026-10-11, S5-1).
   const controls = useRef<React.ComponentRef<typeof OrbitControls> | null>(null);
+  const fittedDistance = useRef(0);
+  const previousAspect = useRef<number | undefined>(undefined);
+  const backedOut = useRef<{ distance: number; offset: THREE.Vector3 } | undefined>(undefined);
+  // The zoom-out limit follows everything drawn: a strap-on can be much longer than the core that sets the scale.
+  // Fit can still exceed it on a narrow canvas.
+  const zoomOut = useMemo(() => Math.max(camDist * 5,
+    isFittableBox(hull) ? hull.getBoundingSphere(new THREE.Sphere()).radius * 8 : 0), [camDist, hull]);
+  const syncMaxDistance = useCallback((distance = fittedDistance.current) => {
+    fittedDistance.current = distance;
+    if (controls.current) controls.current.maxDistance = Math.max(zoomOut, distance);
+  }, [zoomOut]);
   // Canvas and its controls can become ready after a document replacement.
   // Retry the pending centre delta on either mount; consume it only once both exist.
   const [controlsReady, setControlsReady] = useState(false);
@@ -610,6 +662,14 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, b
     controls.current = value;
     setControlsReady(value !== null);
   }, []);
+  useEffect(() => { syncMaxDistance(); }, [syncMaxDistance, controlsReady]);
+  const syncOrbitLimit = useCallback(() => {
+    const camera = r3f.current?.camera;
+    const c = controls.current;
+    if (!camera || !c) return;
+    const exit = cameraBoxExit(hull, camera.position, c.target, near);
+    if (exit) camera.position.copy(exit);
+  }, [hull, near]);
   const initialTarget = useRef<[number, number, number]>([center, 0, 0]);
   const previousCenter = useRef(center);
   const cameraCenter = useRef(center);
@@ -624,14 +684,70 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, b
     c.target.x += delta;
     c.update();
   }, [center, canvasReady, controlsReady]);
-  const jumpTo = (pos: [number, number, number]) => {
-    const st = r3f.current;
+  const jumpTo = useCallback((offset: THREE.Vector3) => {
+    const camera = r3f.current?.camera;
     const c = controls.current;
-    if (!st || !c) return;
-    st.camera.position.set(pos[0], pos[1], pos[2]);
-    c.target.set(center, 0, 0);
+    if (!(camera instanceof THREE.PerspectiveCamera) || !c) return;
+    const { back, distance } = cameraFitDistance(hull, offset.clone().negate(), camera.fov, camera.aspect, orbitTarget, FIT_MARGIN, camera.up);
+    const standOff = Math.max(offset.length(), distance, minDistance);
+    c.target.copy(orbitTarget);
+    c.minDistance = minDistance;
+    syncMaxDistance(standOff);
+    backedOut.current = undefined;
+    camera.position.copy(orbitTarget).addScaledVector(back, standOff);
     c.update();
-  };
+    syncOrbitLimit();
+  }, [hull, orbitTarget, minDistance, syncMaxDistance, syncOrbitLimit]);
+  const resetView = useCallback(() => jumpTo(new THREE.Vector3(camDist * 0.5, camDist * 0.45, camDist * 0.8)), [jumpTo, camDist]);
+  const fittedCamera = useRef<THREE.Camera | null>(null);
+  useEffect(() => {
+    const camera = r3f.current?.camera;
+    if (!canvasReady || !controlsReady || !camera || fittedCamera.current === camera || !isFittableBox(hull)) return;
+    fittedCamera.current = camera;
+    previousAspect.current = camera instanceof THREE.PerspectiveCamera ? camera.aspect : undefined;
+    resetView();
+  }, [canvasReady, controlsReady, hull, resetView]);
+  useEffect(() => { syncOrbitLimit(); }, [syncOrbitLimit, canvasReady, controlsReady]);
+  useEffect(() => {
+    const camera = r3f.current?.camera;
+    const canvas = r3f.current?.gl.domElement;
+    const c = controls.current;
+    if (!canvasReady || !controlsReady || !c || !(camera instanceof THREE.PerspectiveCamera)
+      || !(canvas instanceof HTMLCanvasElement) || !isFittableBox(hull)) return;
+    const clearAfterViewChange = () => {
+      if (backedOut.current && backedOut.current.offset.distanceToSquared(camera.position.clone().sub(c.target)) > 1e-18) {
+        backedOut.current = undefined;
+      }
+    };
+    c.addEventListener('change', clearAfterViewChange);
+    const observer = new ResizeObserver(() => {
+      const aspect = canvas.clientWidth / canvas.clientHeight;
+      const lastAspect = previousAspect.current ?? camera.aspect;
+      if (!Number.isFinite(aspect) || aspect <= 0 || aspect === lastAspect) return;
+      const offset = camera.position.clone().sub(c.target);
+      const direction = offset.clone().negate();
+      const distance = offset.length();
+      const oldFit = cameraFitDistance(hull, direction, camera.fov, lastAspect, c.target, FIT_MARGIN, camera.up).distance;
+      const newFit = cameraFitDistance(hull, direction, camera.fov, aspect, c.target, FIT_MARGIN, camera.up).distance;
+      previousAspect.current = aspect;
+      // Undo resize-only backing out while the user's point of view still matches.
+      clearAfterViewChange();
+      if (!backedOut.current && (distance + 1e-9 < oldFit || distance >= newFit)) return;
+      const preferred = backedOut.current?.distance ?? distance;
+      const next = Math.max(preferred, newFit);
+      syncMaxDistance(next);
+      backedOut.current = undefined;
+      camera.position.copy(c.target).add(offset.setLength(next));
+      c.update();
+      syncOrbitLimit();
+      if (next > preferred) backedOut.current = { distance: preferred, offset: camera.position.clone().sub(c.target) };
+    });
+    observer.observe(canvas);
+    return () => {
+      observer.disconnect();
+      c.removeEventListener('change', clearAfterViewChange);
+    };
+  }, [canvasReady, controlsReady, hull, syncMaxDistance, syncOrbitLimit]);
 
   return (
     <div className="rocket3d-wrap" style={{ position: 'relative' }}>
@@ -641,11 +757,11 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, b
           held only the Image menu, which now closes the row. */}
       <div style={{ position: 'absolute', top: 6, right: 6, zIndex: 2, display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
         <button className="file-btn" title="Reset the camera to the standard three-quarter view"
-          onClick={() => jumpTo([center + camDist * 0.5, camDist * 0.45, camDist * 0.8])}>⟲ Reset</button>
+          onClick={resetView}>⟲ Reset</button>
         <button className="file-btn" title="Straight-on side profile"
-          onClick={() => jumpTo([center, 0, camDist * 1.05])}>Side</button>
+          onClick={() => jumpTo(new THREE.Vector3(0, 0, camDist * 1.05))}>Side</button>
         <button className="file-btn" title="From behind — clusters and fin count as they really sit"
-          onClick={() => jumpTo([totalLen + camDist * 0.9, 0, 0])}>Aft</button>
+          onClick={() => jumpTo(new THREE.Vector3(center + camDist * 0.9, 0, 0))}>Aft</button>
         {/* A tester asked for the CG/CP markers to be optional — the shell is
             what he wanted to look at. This is a plain on/off; Preferences has
             the four-way (spheres and callout are independent). */}
@@ -778,12 +894,14 @@ export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, b
             camera inside the hull or fling it to where the rocket is a pixel;
             the view buttons above are the recovery path either way. */}
         <OrbitControls ref={attachControls} target={initialTarget.current} enableDamping dampingFactor={0.1}
-          minDistance={camDist * 0.12} maxDistance={camDist * 5} />
+          onChange={syncOrbitLimit} minDistance={minDistance} />
+        <KeepCameraOutside check={syncOrbitLimit} />
       </Canvas>
-      <div role="status" style={{ position: 'absolute', bottom: 8, left: 8, right: 8, zIndex: 2, maxHeight: '35%', overflowY: 'auto', pointerEvents: zeroLengthShrouds.size > 0 ? undefined : 'none' }}>
-        {zeroLengthShrouds.size > 0 && <Note as="p" tier="caution" className="hint" style={{ margin: 0 }}>
-          {Array.from(zeroLengthShrouds, shroudLengthOmissionNotice).join(' ')}
-        </Note>}
+      <div role="status" style={{ position: 'absolute', bottom: 8, left: 8, right: 8, zIndex: 2, pointerEvents: 'none' }}>
+        {surfaceOmissions.summary && <p className="hint schematic-omission-note" style={{ margin: 0, textAlign: 'center',
+          background: 'var(--surface-1)', overflowWrap: 'anywhere' }}>
+          {surfaceOmissions.summary}
+        </p>}
         {omittedFins && <p className="hint" style={{ margin: 0, textAlign: 'center', pointerEvents: 'none' }}>
           {FIN_DRAWING_OMISSION_NOTE}
         </p>}

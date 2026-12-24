@@ -1484,7 +1484,7 @@ exports[`the side view draws what it drew before the layout extraction > nose-up
       <circle cx="291.7270029673591" cy="151.67804154302672" fill="var(--accent-graphic)" r="4">
       <text dominant-baseline="central" fill="var(--accent-text)" font-size="11" font-weight="bold" transform="rotate(-90 299.7270029673591 151.67804154302672)" x="299.7270029673591" y="151.67804154302672">
         "CP"
-      <text dominant-baseline="central" fill="var(--status-good)" font-size="13" font-weight="bold" text-anchor="middle" transform="rotate(-90 372.7270029673591 151.67804154302672)" x="372.7270029673591" y="151.67804154302672">
+      <text dominant-baseline="central" fill="var(--status-good)" font-size="13" font-weight="bold" paint-order="stroke" stroke-linejoin="round" stroke-width="3" stroke="var(--surface-1)" text-anchor="middle" transform="rotate(-90 256.29673590504456 144)" x="256.29673590504456" y="144">
         "✓ 1.60 cal — ok""
 `;
 

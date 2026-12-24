@@ -53,7 +53,8 @@ interface DragState {
   /** parent-relative start at pointer-down (m) */
   relStart: number;
   /** Pointer-down station in the held viewBox. */
-  pressX: number;
+  pressClientX: number;
+  anchorX: number;
   /** ViewBox px per metre at pointer-down, including zoom. */
   pxPerMetre: number;
   frame: SchematicFrame;
@@ -178,7 +179,8 @@ export function useAxialDrag({ tree, onPatchNode, svgRef, frame, zoom }: AxialDr
       // it snapped to) and the root chord for a freeform fin, so the drag
       // starts from the station the fin is drawn at (schematicLayout.ts).
       relStart: startFromPosition(pos, axialLength(child), grip.pLen),
-      pressX: (e.clientX - rect.left) * shownFrame.w / rect.width,
+      pressClientX: e.clientX,
+      anchorX: 0,
       pxPerMetre: shownFrame.scale * zoom,
       frame: shownFrame,
     };
@@ -195,7 +197,6 @@ export function useAxialDrag({ tree, onPatchNode, svgRef, frame, zoom }: AxialDr
     const rect = svgRef.current?.getBoundingClientRect();
     if (!rect || rect.width === 0) return 'busy';
     const clientScale = d.frame.w / rect.width;
-    const dx = (e.clientX - rect.left) * clientScale - d.pressX;
     // THE THRESHOLD GATES THE MOVE, not just the click (audit 2026-09-22).
     // It used to set dragMoved and nothing else, so every pointermove of an
     // ordinary click patched the tree and the snap below ran at zero
@@ -203,11 +204,12 @@ export function useAxialDrag({ tree, onPatchNode, svgRef, frame, zoom }: AxialDr
     // tube end snapped onto it without moving at all, and each one was a
     // real edit — CG/CP moved, an undo step went, the design went unsaved.
     if (!d.active) {
-      if (Math.abs(dx) <= PAN_SLOP * clientScale) return 'busy';
+      if (Math.abs(e.clientX - d.pressClientX) <= PAN_SLOP) return 'busy';
+      d.anchorX = (d.pressClientX - rect.left) * clientScale;
       d.active = true;
       dragMoved.current = true;
     }
-    const dxModel = dx / d.pxPerMetre;
+    const dxModel = ((e.clientX - rect.left) * clientScale - d.anchorX) / d.pxPerMetre;
     // The anchor ladder, the drag start above and the commit below all use
     // axialLength — the kernel's frame — so a snapped part lands ON the
     // anchor it snapped to. `grip` is the part and parent AT THE PRESS, so the

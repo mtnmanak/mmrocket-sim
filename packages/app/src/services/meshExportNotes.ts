@@ -7,6 +7,11 @@ import { isConformal, shroudHalfWidth } from '../tree/shroud.js';
 import { kernelNum } from '../tree/kernelDefaults.js';
 import { oversizedFinOutline } from '../tree/finOutline.js';
 import { axialLength } from '../tree/position.js';
+import { hasSurfaceSize, isFinSet } from '../tree/mountAngle.js';
+import { num } from '../tree/nodeNum.js';
+import { mountRadiusOf } from '../tree/treeModel.js';
+import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
+import { hiddenPartIds } from '../tree/partVisibility.js';
 
 /** The width actually drawn/exported; the specified aerodynamic envelope stays unchanged. */
 export function shroudWidthNotice(node: ComponentNode, bodyRadius: number, units: UnitSelection = INITIAL_UNITS): string | null {
@@ -26,10 +31,96 @@ export function shroudWidthNotice(node: ComponentNode, bodyRadius: number, units
     + 'Aerodynamics still use the specified width. Check the exported dimensions before fabrication.';
 }
 
-export function shroudLengthOmissionNotice(node: ComponentNode): string | null {
-  if (node.type !== 'fairing' || axialLength(node) > 0) return null;
-  return `“${noteField(node.name || 'Camera shroud')}” has zero length and is omitted from the design views and whole-rocket mesh exports. `
-    + 'The simulation can still include its mass and drag.';
+function surfaceName(node: ComponentNode): string {
+  if (node.name) return node.name;
+  switch (node.type as string) {
+    case 'fairing': return 'Camera shroud';
+    case 'protuberance': return 'Drag bump';
+    case 'launchlug': return 'Launch lug';
+    case 'railbutton': return 'Rail button';
+    default: return 'Fin set';
+  }
+}
+
+function omissionReason(node: ComponentNode, parent?: ComponentNode): { detail: string; summary: string } | null {
+  const fin = node.type.endsWith('finset');
+  // The renderer's eligibility check decides omission. These dimensions explain it.
+  if (!fin && hasSurfaceSize(node)) return null;
+
+  let sizes: [string, number][];
+  switch (node.type) {
+    case 'launchlug':
+      sizes = [['length', axialLength(node)], ['outer diameter', 2 * kernelNum(node, 'outerRadius')]];
+      break;
+    case 'railbutton':
+      sizes = [['outer diameter', num(node, 'outerDiameter', 0.0097)], ['total height', num(node, 'totalHeight', 0.0097)]];
+      break;
+    case 'tubefinset': {
+      const bodyRadius = parent ? mountRadiusOf(parent) : 0.012;
+      const radius = tubeFinRadius(node, bodyRadius);
+      sizes = [['length', axialLength(node)], ['outer diameter', 2 * radius]];
+      if (radius > 0) sizes.push(['wall thickness', tubeFinWall(node, radius,
+        parent?.['filled'] === true ? bodyRadius : parent ? kernelNum(parent, 'thickness') : undefined)]);
+      break;
+    }
+    case 'freeformfinset':
+      sizes = [['thickness', kernelNum(node, 'thickness')]];
+      break;
+    case 'ellipticalfinset':
+      sizes = [['thickness', kernelNum(node, 'thickness')], ['height', kernelNum(node, 'height')], ['root chord', kernelNum(node, 'rootChord')]];
+      break;
+    case 'trapezoidfinset':
+      sizes = [['thickness', kernelNum(node, 'thickness')], ['height', kernelNum(node, 'height')],
+        ['root and tip chords', kernelNum(node, 'rootChord') + kernelNum(node, 'tipChord')]];
+      break;
+    default:
+      sizes = [['length', axialLength(node)], ['width', kernelNum(node, 'width')], ['height', kernelNum(node, 'height')]];
+      break;
+  }
+  const dimensions = sizes.filter(([, size]) => !(size > 0)).map(([dimension]) => dimension);
+  if (dimensions.length) {
+    if (fin && isFinSet(node, parent)) return null;
+    return { detail: `zero ${dimensions.join(', ')}`, summary: dimensions.map(d => `${d} 0`).join(', ') };
+  }
+  return node.type === 'freeformfinset' && !oversizedFinOutline(node) && !isFinSet(node, parent)
+    ? { detail: 'no area', summary: 'no area' } : null;
+}
+
+function omissionDetail(node: ComponentNode, reason: string): string {
+  const name = noteField(surfaceName(node));
+  return `“${name}” has ${reason} and is omitted from the design views, drawing exports and whole-rocket mesh exports. `
+    + 'The simulation can still include its mass and drag. Enter its measured dimensions before using an export to check its fit.';
+}
+
+export function surfaceOmissionNotice(node: ComponentNode, parent?: ComponentNode): string | null {
+  const reason = omissionReason(node, parent);
+  return reason ? omissionDetail(node, reason.detail) : null;
+}
+
+/** The live drawings and their image exports honor the same hidden parts. */
+export function surfaceOmissionNotes(tree: RocketTree, hiddenIds?: ReadonlySet<string>): { summary: string | null; details: string[] } {
+  const hidden = hiddenPartIds(tree, hiddenIds);
+  const details: string[] = [];
+  const names: string[] = [];
+  const visit = (nodes: readonly ComponentNode[], parent?: ComponentNode) => {
+    for (const node of nodes) {
+      if (node.id && hidden.has(node.id)) continue;
+      const reason = omissionReason(node, parent);
+      // A shroud on a tube of no width is skipped by every view as well. Its own notice says why.
+      const unseated = !reason && node.type === 'fairing' && parent
+        && !(shroudHalfWidth(drawnRadius(parent), kernelNum(node, 'width'), isConformal(node)) > 0)
+        ? shroudWidthNotice(node, drawnRadius(parent)) : null;
+      if (reason || unseated) {
+        details.push(reason ? omissionDetail(node, reason.detail) : unseated!);
+        if (names.length < 3) names.push(`"${noteField(surfaceName(node), 32)}" (${reason?.summary ?? 'mounting radius 0'})`);
+      }
+      visit(node.children ?? [], node);
+    }
+  };
+  visit(resolveTransitionRadii(tree).components);
+  const remaining = details.length - names.length;
+  const more = remaining > 0 ? ` and ${remaining} more` : '';
+  return { summary: names.length ? `Not drawn: ${names.join(', ')}${more}.` : null, details };
 }
 
 /** The panel and mesh-save notices share this disclosure of retained large fins. */
@@ -45,9 +136,9 @@ export function meshExportNotes(tree: RocketTree, units: UnitSelection = INITIAL
   const notes: string[] = [];
   const visit = (nodes: ComponentNode[], parent?: ComponentNode) => {
     for (const node of nodes) {
-      const omitted = finMeshOmissionNotice(node) ?? shroudLengthOmissionNotice(node);
+      const omitted = finMeshOmissionNotice(node) ?? surfaceOmissionNotice(node, parent);
       if (omitted) notes.push(omitted);
-      if (node.type === 'fairing' && parent) {
+      if (node.type === 'fairing' && parent && !omitted) {
         const note = shroudWidthNotice(node, drawnRadius(parent), units);
         if (note) notes.push(note);
       }

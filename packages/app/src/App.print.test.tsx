@@ -12,6 +12,7 @@ import { openPrintDocument } from './services/printDocument.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from './prefs/units.js';
 import type { OrkMotorRef } from './services/orkFile.js';
 import * as reportComposer from './services/designPrintReport.js';
+import * as schematicExport from './services/schematicExport.js';
 import * as simulation from './services/simulateDesign.js';
 import { flushSession } from './services/session.js';
 
@@ -62,6 +63,24 @@ it.each(['constructor', 'toString', '__proto__'])('renders an unloaded restored 
   expect(host.textContent).toContain('— no motor —');
 });
 afterEach(async () => { await act(async () => root.render(null)); localStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.resetAllMocks(); });
+
+it('Dec21:S7c-b9 passes the actual displayed diameter to the live SVG export', async () => {
+  const tree = { name: 'Submillimeter body', components: [{ type: 'stage', id: 'stage', children: [
+    { type: 'bodytube', id: 'body', length: 0.2, outerRadius: 0.00025, thickness: 0.00005 },
+  ] }] };
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, units: INITIAL_UNITS }));
+  localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ tree, launch: DEFAULT_CONDITIONS,
+    savedConfigs: [], mountMotors: {}, savedAt: Date.now(), configLayers: 1, emptyConfigVersion: 1 }));
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline (test)'); }));
+  const download = vi.spyOn(schematicExport, 'downloadImage').mockResolvedValue(undefined);
+  await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
+  const svg = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('⬇ SVG'))!;
+  await act(async () => svg.click());
+  expect(download).toHaveBeenCalledOnce();
+  const output = String(download.mock.calls[0]![0]);
+  expect(output).toContain('Length 200 mm');
+  expect(output).not.toContain('max diameter');
+});
 
 it('prints the finish comparison and reserve after Launch', async () => {
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, compareFinishes: true }));

@@ -8,7 +8,7 @@ import type { ComponentNode, RocketTree, StaticInfo } from '@online-openrocket/e
 // react-three-fiber and drei; the camera and marker helpers stay with the view.
 import { buildPieces } from '../tree/pieces.js';
 import {
-  axisMarkers, calloutGadget, exportCamera, fitCameraToBox, FIT_MARGIN, isFittableBox,
+  axisMarkers, calloutGadget, cameraBoxExit, cameraFitDistance, exportCamera, fitCameraToBox, FIT_MARGIN, isFittableBox,
   markerVisibility, piecesBounds, shellCrossSpan, SCENE_INK,
 } from './Rocket3D.js';
 
@@ -123,6 +123,24 @@ describe('fitCameraToBox — export framing', () => {
     );
   const VIEW_Z = new THREE.Vector3(0, 0, -1); // camera on +Z looking at the origin
   const dist = (f: { position: THREE.Vector3; target: THREE.Vector3 }) => f.position.distanceTo(f.target);
+
+  it('Dec21:S3a-b6 fits relative to the live target and aspect', () => {
+    const box = boxOf(0.5, 0.025, 0.025, [0.5, 0, 0]);
+    const target = new THREE.Vector3(0.4, 0, 0);
+    const fitAt = (aspect: number) => cameraFitDistance(box, VIEW_Z, FOV, aspect, target).distance;
+    expect(fitAt(1)).toBeCloseTo(FIT_MARGIN * 0.6 / TAN20 + 0.025, 10);
+    expect(fitAt(2)).toBeCloseTo(FIT_MARGIN * 0.6 / (2 * TAN20) + 0.025, 10);
+  });
+
+  it('Dec21:S3a-14 finds the ray exit even when the orbit target has panned outside the hull', () => {
+    const box = boxOf(0.15, 0.06, 0.06);
+    const target = new THREE.Vector3(0.2, 0, 0);
+    const position = new THREE.Vector3(0.1, 0, 0.05);
+    const exit = cameraBoxExit(box, position, target, 0.004)!;
+    expect(exit.x).toBeCloseTo(0.07, 10);
+    expect(exit.z).toBeCloseTo(0.065, 10);
+    expect(cameraBoxExit(box, new THREE.Vector3(0, 0, 0.066), target, 0.004)).toBeNull();
+  });
   // How much of the frame the box actually occupies, through a REAL camera:
   // the largest |NDC| any of the eight corners reaches. 1 = touching the edge,
   // 0.5 = filling half the frame. This is the only honest way to compare a

@@ -425,3 +425,11 @@ it('S13a-11-7 explains the saved-run Safe grades from independent notes', () => 
   expect(entry).toMatch(/<strong>△<\/strong>[^.]*a recorded Caution note/);
   expect(entry).toContain('Open the run to read its notes');
 });
+it('Dec21:S3a-14, S4b-8 and S7c-b9 describe the live zoom stop, shroud notices and diameter dash', () => {
+  const rendered = html();
+  expect(rendered).toContain('The camera stops before it enters the rocket.');
+  expect(rendered).toContain('zero <strong>Length (along body)</strong>, <strong>Width (across body)</strong> or <strong>Height (off the surface)</strong>');
+  expect(rendered).toContain('The side drawing, Fly, Aft and 3D name the part.');
+  const glossary = rendered.match(/<p id="glossary-reference-length-lr-reference-diameter"[^>]*>.*?<\/p>/)?.[0];
+  expect(glossary).toContain('uses a dash when no body reaches 1 mm');
+});

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, Children, forwardRef, isValidElement, StrictMode, useEffect, useImperativeHandle, type ReactNode } from 'react';
-import { Group, PerspectiveCamera, Scene } from 'three';
+import { Box3, Group, PerspectiveCamera, Scene, Vector3 } from 'three';
 import { OrbitControls as ThreeOrbitControls } from 'three-stdlib';
 import { OrbitControls } from '@react-three/drei';
 import { createRoot, type Root } from 'react-dom/client';
@@ -40,9 +40,14 @@ let canvasReady = true;
 let controlsReady = true;
 let cameraConfigured = false;
 const fakeRenderer = () => {
-  const canvas = { clientWidth: 800, clientHeight: 400, width: 1600, height: 800 };
+  const canvas = document.createElement('canvas');
+  Object.defineProperties(canvas, {
+    clientWidth: { value: 800, configurable: true }, clientHeight: { value: 400, configurable: true },
+  });
+  canvas.width = 1600;
+  canvas.height = 800;
   let ratio = 2;
-  const camera = new PerspectiveCamera();
+  const camera = new PerspectiveCamera(40, 2);
   camera.position.set(1, 1, 1);
   return {
     scene: new Scene(),
@@ -85,13 +90,24 @@ vi.mock('@react-three/fiber', async (importOriginal) => {
 let cameraControls: ThreeOrbitControls;
 vi.mock('@react-three/drei', async (importOriginal) => ({
   ...await importOriginal<typeof import('@react-three/drei')>(),
-  OrbitControls: forwardRef(({ minDistance, maxDistance, target }: { minDistance: number; maxDistance: number; target: [number, number, number] }, ref) => {
+  OrbitControls: forwardRef(({ minDistance, maxDistance, target, onChange }: {
+    minDistance: number; maxDistance?: number; target: [number, number, number]; onChange?: () => void;
+  }, ref) => {
     useImperativeHandle(ref, () => {
       cameraControls = new ThreeOrbitControls((r3fState as ReturnType<typeof fakeRenderer>).camera);
       return cameraControls;
     }, []);
-    useEffect(() => { cameraControls.minDistance = minDistance; cameraControls.maxDistance = maxDistance; }, [minDistance, maxDistance]);
+    useEffect(() => {
+      cameraControls.minDistance = minDistance;
+      if (maxDistance !== undefined) cameraControls.maxDistance = maxDistance;
+    }, [minDistance, maxDistance]);
     useEffect(() => { cameraControls.target.set(...target); }, [target]);
+    useEffect(() => {
+      if (!onChange) return;
+      const controls = cameraControls;
+      controls.addEventListener('change', onChange);
+      return () => controls.removeEventListener('change', onChange);
+    }, [onChange]);
     return null;
   }),
 }));
@@ -158,6 +174,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  vi.unstubAllGlobals();
   host.remove();
 });
 
@@ -173,6 +190,203 @@ it('S3a-b7 keeps a 100 mm tube inside the live camera clipping planes at minimum
   expect(camera.position.distanceTo(cameraControls.target)).toBeCloseTo(0.03, 8);
   expect(camera.near).toBeLessThan(0.024);
   expect(camera.far).toBeGreaterThan(0.036);
+});
+
+it('Dec21:S3a-14 stops outside the drawn hull in both Side and Aft', () => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.3, outerRadius: 0.06 }] };
+  act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} /></PrefsProvider>));
+  const camera = (r3fState as ReturnType<typeof fakeRenderer>).camera;
+  for (const [view, extent] of [['Side', 0.06], ['Aft', 0.15]] as const) {
+    act(() => [...host.querySelectorAll('button')].find(b => b.textContent === view)!.click());
+    act(() => {
+      for (let i = 0; i < 100; i++) host.querySelector('[data-r3f]')!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '+', bubbles: true }));
+    });
+    expect.soft(camera.position.distanceTo(cameraControls.target)).toBeCloseTo(extent + camera.near + 0.001, 7);
+  }
+});
+
+it('Dec21:S3a-14 preserves the 264 mm Side zoom on a 2 m rocket, including when panned to its tail', () => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 2, outerRadius: 0.027 }] };
+  act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} /></PrefsProvider>));
+  const camera = (r3fState as ReturnType<typeof fakeRenderer>).camera;
+  for (const x of [1, 2]) {
+    cameraControls.target.set(x, 0, 0);
+    camera.position.set(x, 0, 0.01);
+    cameraControls.update();
+    expect(camera.position.distanceTo(cameraControls.target)).toBeCloseTo(0.264, 8);
+  }
+});
+
+it('Dec21:S3a-14 follows the padded box through one-degree steps and a live pan at the stop', () => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.3, outerRadius: 0.06 }] };
+  act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} /></PrefsProvider>));
+  const camera = (r3fState as ReturnType<typeof fakeRenderer>).camera;
+  const padding = camera.near + 0.001;
+  let last = 0.06 + padding;
+  for (let angle = 0; angle <= 90; angle++) {
+    const rad = angle * Math.PI / 180;
+    const x = Math.sin(rad), z = Math.cos(rad);
+    camera.position.copy(cameraControls.target).addScaledVector(new Vector3(x, 0, z), 0.0432);
+    cameraControls.update();
+    const distance = camera.position.distanceTo(cameraControls.target);
+    const required = Math.min((0.15 + padding) / x, (0.06 + padding) / z);
+    expect(distance).toBeCloseTo(required, 7);
+    expect(distance / last).toBeLessThanOrEqual(Math.max(1.05, required / last + 1e-6));
+    last = distance;
+  }
+  cameraControls.target.set(0.15, 0, -0.03);
+  camera.position.set(0.15, 0, 0.06 + padding - 0.03);
+  cameraControls.update();
+  expect(camera.position.z).toBeCloseTo(0.06 + padding, 7);
+
+  cameraControls.target.x = 2;
+  camera.position.x = 2;
+  cameraControls.update();
+  expect(cameraControls.minDistance).toBeCloseTo(0.0432, 8);
+  expect(cameraControls.minDistance).toBeLessThan(cameraControls.maxDistance);
+  cameraControls.dollyOut();
+  cameraControls.update();
+  expect(camera.position.z).toBeGreaterThan(0.06 + padding);
+});
+
+it('Dec21:S3a-14 orbits a target beyond the tail without a radius jump', () => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.3, outerRadius: 0.06 }] };
+  act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} /></PrefsProvider>));
+  const { camera } = r3fState as ReturnType<typeof fakeRenderer>;
+  const bounds = new Box3(new Vector3(0, -0.06, -0.06), new Vector3(0.3, 0.06, 0.06));
+  cameraControls.target.set(0.35, 0, 0);
+  camera.position.set(0.35, 0, 0.06);
+  cameraControls.update();
+  for (let angle = 1; angle <= 360; angle++) {
+    const previous = cameraControls.getDistance();
+    cameraControls.setAzimuthalAngle(-angle * Math.PI / 180);
+    expect(Math.abs(cameraControls.getDistance() / previous - 1)).toBeLessThanOrEqual(0.05);
+    expect(bounds.containsPoint(camera.position)).toBe(false);
+  }
+});
+
+it('Dec21:S3a-14 stops zoom at the approached face when panned beyond the tail', () => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 0.3, outerRadius: 0.06 }] };
+  act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} /></PrefsProvider>));
+  const { camera } = r3fState as ReturnType<typeof fakeRenderer>;
+  const padding = camera.near + 0.001;
+  cameraControls.target.set(0.35, 0, 0);
+  camera.position.set(-0.1, 0, 0);
+  for (let i = 0; i < 20; i++) {
+    cameraControls.dollyIn();
+    cameraControls.update();
+  }
+  expect(camera.position.x).toBeCloseTo(-padding, 7);
+
+  camera.position.set(0.306, 0, 0);
+  for (let i = 0; i < 20; i++) {
+    cameraControls.dollyOut();
+    cameraControls.update();
+  }
+  expect(camera.position.x).toBeCloseTo(0.3 + padding, 7);
+});
+
+it('Dec21:S3a-b6 opens fitted in portrait and restores the wide view after resize and a finish edit', () => {
+  const { camera, gl } = r3fState as ReturnType<typeof fakeRenderer>;
+  let notifyResize: (() => void) | undefined;
+  vi.stubGlobal('ResizeObserver', class {
+    private readonly callback: () => void;
+    constructor(callback: () => void) { this.callback = callback; }
+    observe(target: Element) {
+      expect(target).toBe(gl.domElement);
+      notifyResize = this.callback;
+    }
+    disconnect() {}
+  });
+  const resize = (width: number) => {
+    camera.aspect = width / gl.domElement.clientHeight;
+    Object.defineProperty(gl.domElement, 'clientWidth', { value: width, configurable: true });
+  };
+  resize(260);
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 1, outerRadius: 0.025 }] };
+  act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} /></PrefsProvider>));
+  expect(notifyResize).toBeDefined();
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+  for (const x of [0, 1]) expect(Math.abs(new Vector3(x, 0.025, 0.025).project(camera).x)).toBeLessThan(1);
+
+  resize(800);
+  act(notifyResize!);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Side')!.click());
+  const wide = camera.position.clone();
+  resize(400);
+  act(notifyResize!);
+  expect(camera.position.z).toBeGreaterThan(1.4);
+  const edited: RocketTree = { components: [{ ...tree.components[0]!, finish: 'rough' }] };
+  act(() => root.render(<PrefsProvider><Rocket3D tree={edited} info={null} /></PrefsProvider>));
+  resize(800);
+  act(notifyResize!);
+  expect(camera.position.distanceTo(wide)).toBeCloseTo(0, 8);
+
+  resize(400);
+  act(notifyResize!);
+  cameraControls.dollyIn();
+  cameraControls.update();
+  const zoomed = camera.position.clone();
+  expect(zoomed.distanceTo(wide)).toBeGreaterThan(0.05);
+  resize(800);
+  act(notifyResize!);
+  expect(camera.position.distanceTo(zoomed)).toBeCloseTo(0, 8);
+
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Side')!.click());
+  resize(400);
+  act(notifyResize!);
+  const beforeOrbit = camera.position.clone();
+  act(() => {
+    host.querySelector('[data-r3f]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+  });
+  const orbited = camera.position.clone();
+  expect(orbited.distanceTo(beforeOrbit)).toBeGreaterThan(0.1);
+  resize(800);
+  act(notifyResize!);
+  expect(camera.position.distanceTo(orbited)).toBeCloseTo(0, 8);
+});
+
+it('Dec21:S3a-b6 preserves the fitted Side distance for a long booster after a core edit', () => {
+  const render = (length: number, booster = 1) => {
+    const tree: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', id: 'core',
+      length, outerRadius: 0.025, children: [{ type: 'parallelstage', id: 'booster', radiusMethod: 'free', radiusOffset: 0.029, children: [
+        { type: 'bodytube', length: booster, outerRadius: 0.012 },
+      ] }] }] }] };
+    act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} /></PrefsProvider>));
+  };
+  const { camera } = r3fState as ReturnType<typeof fakeRenderer>;
+  camera.aspect = 1;
+  render(0.20);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Side')!.click());
+  const fitted = cameraControls.getDistance();
+  expect(fitted).toBeGreaterThan(1.375);
+  render(0.25);
+  expect(cameraControls.minDistance).toBeCloseTo(0.033, 8);
+  cameraControls.update();
+  expect(cameraControls.getDistance()).toBeCloseTo(fitted, 8);
+  expect(cameraControls.maxDistance).toBeGreaterThanOrEqual(fitted);
+  // A longer booster needs more room, and zooming out reaches it without a preset.
+  render(0.25, 1.5);
+  const reach = cameraControls.maxDistance;
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Side')!.click());
+  expect(cameraControls.getDistance()).toBeGreaterThan(fitted);
+  expect(reach).toBeGreaterThanOrEqual(cameraControls.getDistance());
+});
+
+it('Dec21:S3a-b6 uses the live aspect for Side and preserves the wide preset', () => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', length: 1, outerRadius: 0.025 }] };
+  act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} /></PrefsProvider>));
+  const camera = (r3fState as ReturnType<typeof fakeRenderer>).camera;
+  camera.fov = 40;
+  const side = [...host.querySelectorAll('button')].find(b => b.textContent === 'Side')!;
+  camera.aspect = 1;
+  act(() => side.click());
+  expect.soft(camera.position.z).toBeGreaterThan(0.5 / Math.tan(Math.PI / 9) + 0.025);
+  camera.aspect = 2;
+  act(() => side.click());
+  expect(camera.position.z).toBeCloseTo(1.155, 8);
 });
 
 it('W3C r2 updates the mounted camera projection when the design shrinks and grows', () => {
@@ -229,32 +443,42 @@ it('S4b-2 explains an oversized fin omitted from the live 3D view without an ima
 it('H1 keeps a panned target when a part length changes', () => {
   mount(false);
   cameraControls.target.set(0.2, 0.1, 0.3);
-  const before = (r3fState as ReturnType<typeof fakeRenderer>).camera.position.clone();
+  const camera = (r3fState as ReturnType<typeof fakeRenderer>).camera;
+  camera.position.set(0.6, 0.5, 0.9);
+  const before = camera.position.clone();
   const tree = structuredClone(TREE);
   tree.components[0]!.children![0]!['length'] = 0.21;
   act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} exportData={EXPORT} /></PrefsProvider>));
   expect(cameraControls.target.x).toBeCloseTo(0.255, 12);
   expect(cameraControls.target.y).toBe(0.1);
   expect(cameraControls.target.z).toBe(0.3);
-  expect((r3fState as ReturnType<typeof fakeRenderer>).camera.position.x).toBeCloseTo(before.x + 0.055, 12);
+  expect(camera.position.x).toBeCloseTo(before.x + 0.055, 12);
 });
 
-it('discloses a zero-length camera shroud in the 3D view without selecting it', () => {
+it('shows a short 3D notice for a collapsed shroud and retains the full snapshot detail', async () => {
   const tree = structuredClone(TREE);
   tree.components[0]!.children![1]!.children = [
     { type: 'fairing', id: 'camera', name: 'Camera plate', length: 0, width: 0.025, height: 0.02 },
   ];
-  act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} /></PrefsProvider>));
-  expect(host.querySelector('[role="status"]')?.textContent).toMatch(/Camera plate.*zero length.*omitted.*mass and drag/);
+  act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} exportData={EXPORT} /></PrefsProvider>));
+  expect(host.querySelector('[role="status"]')?.textContent).toBe('Not drawn: "Camera plate" (length 0).');
+  let exporting!: Promise<void>;
+  act(() => { exporting = pick!(); });
+  const data = vi.mocked(snapshotWithHeader).mock.calls.at(-1)![1];
+  expect(data.surfaceOmissions).toEqual([expect.stringMatching(/Camera plate.*zero length.*omitted.*mass and drag/)]);
+  await act(async () => {
+    finishEncode(new Blob());
+    await exporting;
+  });
   act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} hiddenIds={new Set(['b1'])} /></PrefsProvider>));
-  expect(host.textContent).not.toContain('has zero length');
+  expect(host.textContent).not.toContain('Not drawn:');
 });
 
 it.each(['canvas', 'controls', 'both'])('H1 centres a replacement arriving before %s is ready', (delayed) => {
   canvasReady = delayed === 'controls';
   controlsReady = delayed === 'canvas';
   mount(false);
-  const before = (r3fState as ReturnType<typeof fakeRenderer>).camera.position.clone();
+  const camera = (r3fState as ReturnType<typeof fakeRenderer>).camera;
   const tree = structuredClone(TREE);
   tree.components[0]!.children![1]!['length'] = 2.3;
   const view = () => <PrefsProvider><Rocket3D tree={tree} info={null} exportData={EXPORT} /></PrefsProvider>;
@@ -263,18 +487,20 @@ it.each(['canvas', 'controls', 'both'])('H1 centres a replacement arriving befor
   controlsReady = true;
   act(() => root.render(view()));
   expect(cameraControls.target.x).toBeCloseTo(1.2, 12);
-  const expectedX = delayed === 'controls' ? before.x + 1 : 1.2 + (2.4 * 1.1) * 0.5;
-  expect((r3fState as ReturnType<typeof fakeRenderer>).camera.position.x).toBeCloseTo(expectedX, 12);
+  const expectedX = 1.2 + (2.4 * 1.1) * 0.5;
+  expect(camera.position.x).toBeCloseTo(expectedX, 12);
 });
 
 it('H1 follows the centre of a newly opened longer document without remounting', () => {
   mount(false);
-  const before = (r3fState as ReturnType<typeof fakeRenderer>).camera.position.clone();
+  const camera = (r3fState as ReturnType<typeof fakeRenderer>).camera;
+  camera.position.set(0.6, 0.5, 1.3);
+  const before = camera.position.clone();
   const tree = structuredClone(TREE);
   tree.components[0]!.children![1]!['length'] = 2.3;
   act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} exportData={EXPORT} /></PrefsProvider>));
   expect(cameraControls.target.x).toBeCloseTo(1.2, 12);
-  expect((r3fState as ReturnType<typeof fakeRenderer>).camera.position.x).toBeCloseTo(before.x + 1, 12);
+  expect(camera.position.x).toBeCloseTo(before.x + 1, 12);
 });
 
 it('S8-b1 shows only the available axis markers in the legend', () => {

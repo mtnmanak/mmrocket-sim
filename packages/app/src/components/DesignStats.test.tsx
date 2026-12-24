@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { StaticInfo } from '@online-openrocket/engine';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import type { RecoveryMass } from '../services/recoveryMass.js';
+import { displayMaxDiameter } from '../services/schematicExport.js';
 import { DesignStats } from './StatTiles.js';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -60,6 +61,18 @@ describe('DesignStats — recovery weight in the vitals strip', () => {
       .map((n) => n.textContent)
       .join('');
   };
+
+  it('Dec21:S7c-b9 shows a dash for the fallback and the number for a real 10 mm body', () => {
+    const info = { ...INFO, refDiameter: 0.01 };
+    const show = (maxDiameterM: number | null) => act(() => root.render(
+      <PrefsProvider><DesignStats info={info} maxDiameterM={maxDiameterM} /></PrefsProvider>,
+    ));
+    show(displayMaxDiameter({ components: [] }, info.refDiameter));
+    expect(value('Max diameter')).toBe('—');
+    expect(tile('Max diameter')?.querySelector('.stat-unit')).toBeNull();
+    show(displayMaxDiameter({ components: [{ type: 'bodytube', outerRadius: 0.005 }] }, info.refDiameter));
+    expect(value('Max diameter')).toBe('10');
+  });
 
   it('sits beside Mass (loaded) and is neither of the two masses already shown', () => {
     mount({ state: 'ok', mass: 8.786, multiStage: false });
