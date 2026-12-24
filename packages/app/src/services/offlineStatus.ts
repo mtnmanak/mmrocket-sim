@@ -48,20 +48,26 @@ export function createOfflineStatusStore() {
 
   const repairs = new WeakMap<ServiceWorker, ReturnType<typeof askPrecacheRepair>>();
   // A load, an install, a reconnect and a return to the tab ask for the repair. A newer probe (pageshow comes with every load) can overtake
-  // the one that asked, so the request stays until a repair has started or the copy is complete.
+  // the one that asked, so the request stays until a repair has started or the copy is complete. A running repair answers it too.
   let repairWanted = false;
   let repairEnded = -Infinity;
+  // The connection came back while a repair was running: that one may fail, so one more follows it.
+  let repairAgain = false;
   async function publishWorker(sw: ServiceWorkerContainer, controller: ServiceWorker, ticket: number,
     ready: boolean | null | undefined): Promise<void> {
     const current = () => ticket === generation && sw.controller === controller;
     // No answer this time from a worker that has answered before: what is shown stays.
     if (!current() || ready === undefined) return;
     publish(workerStatus(controller, ready));
-    if (ready) repairWanted = false;
+    if (ready) {
+      repairWanted = false;
+      repairAgain = false;
+    }
     if (ready !== false) return;
     let repair = repairs.get(controller);
     if (!repair && repairWanted && navigator.onLine !== false && !updateTakesOver()) {
       repairWanted = false;
+      repairAgain = false;
       repair = askPrecacheRepair(controller).finally(() => {
         repairs.delete(controller);
         repairEnded = Date.now();
@@ -69,7 +75,11 @@ export function createOfflineStatusStore() {
       repairs.set(controller, repair);
     }
     const repaired = await repair;
-    if (repaired !== undefined && current()) publish(workerStatus(controller, repaired));
+    if (repaired === undefined || !current()) return;
+    if (repaired === false && repairAgain) {
+      repairWanted = true;
+      await publishWorker(sw, controller, ticket, false);
+    } else publish(workerStatus(controller, repaired));
   }
 
   // registerSW has no general "controlling" callback. Its onNeedReload is an
@@ -77,7 +87,6 @@ export function createOfflineStatusStore() {
   async function recheck(onChecked?: (status: OfflineStatus, empty?: ServiceWorkerRegistration) => void,
     repairMissing = false): Promise<void> {
     const ticket = ++generation;
-    if (repairMissing || Date.now() - repairEnded >= REPAIR_PAUSE_MS) repairWanted = true;
     let next: OfflineStatus;
     let empty: ServiceWorkerRegistration | undefined;
     try {
@@ -86,6 +95,7 @@ export function createOfflineStatusStore() {
         next = unavailable('unsupported', 'Service workers are unavailable in this browser context.');
       } else {
         const controller = sw.controller;
+        if (!(controller && repairs.has(controller)) && (repairMissing || Date.now() - repairEnded >= REPAIR_PAUSE_MS)) repairWanted = true;
         const reg = controller ? await sw.getRegistration() : undefined;
         if (!controller || !reg || reg.active?.scriptURL !== controller.scriptURL) {
           next = registrationError
@@ -144,7 +154,11 @@ export function createOfflineStatusStore() {
       }
     }, !allowLifecycleRetry);
     const check = () => { void checkStatus(false); };
-    const reconnect = () => { reconnectRequested = true; check(); };
+    const reconnect = () => {
+      reconnectRequested = true;
+      repairAgain = true;
+      check();
+    };
     let checkingLifecycle = false;
     const lifecycle = () => {
       if (checkingLifecycle) return;

@@ -202,7 +202,8 @@ export async function guardPrecache(
       catch { return 'unknown'; }
       if (blocked()) return 'held';
       // An answer to another question can have arrived during the server check: this worker repairs its own copy.
-      if (worker && answered.has(worker)) return 'unknown';
+      // Or an update takes over: its worker belongs to the same registration. (A click that resumes this repair shows as applying too.)
+      if ((!authorize && updateTakesOver()) || (worker && answered.has(worker))) return 'unknown';
       // A retry after the UI deadline can join an outstanding unregister.
       if (!unregistered && !unregistering) {
         try {

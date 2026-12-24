@@ -398,6 +398,15 @@ describe('the refusals — a wrong override is worse than none', () => {
     expect(again.note).not.toContain('launch weight and CG');
   });
 
+  it('says so too when the first motor left no CG inside the stage', () => {
+    // A stage of 1 m, its launch CG 0.05 m from the front and a motor whose CG is far behind: no dry CG inside the stage.
+    const first = reconcileIncludedMotor(marked({ overrideMass: 10, overrideCGX: 0.05 }), 'bt', motor(2), TEXT)!;
+    expect(first.tree.components[0]).not.toHaveProperty('overrideCGX');
+    const again = reconcileIncludedMotor(first.tree, 'bt', motor(3), TEXT)!;
+    expect(again.tree.components[0]!.overrideMass).toBe(7);
+    expect(again.note).toContain('its mass override comes from the RASAero file’s stated launch weight with');
+  });
+
   it.each([
     ['unresolved', false], ['after another motor', true],
   ] as const)('Dec21:S7b-g2 restates the figures when the motor moves from another tube to the file’s own (%s)', (_name, wrongFirst) => {

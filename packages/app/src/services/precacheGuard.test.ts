@@ -183,6 +183,21 @@ it('never unregisters a worker whose first answer arrives while the server is as
   } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
 });
 
+it('unregisters nothing when an update takes over while the server is asked', async () => {
+  const { e, seen } = env();
+  const { reg, unregister } = registration();
+  let applying: { mockRestore: () => void } | undefined;
+  e.serverAnswers = async () => {
+    applying = vi.spyOn(swUpdate, 'getSnapshot').mockReturnValue({ kind: 'ready', applying: true });
+    return true;
+  };
+  try {
+    expect(await guardPrecache(reg, e)).toBe('unknown');
+    expect(unregister).not.toHaveBeenCalled();
+    expect(seen.reloads).toBe(0);
+  } finally { applying?.mockRestore(); }
+});
+
 it('unregisters nothing and asks nothing more when an update takes over while a silent worker is being judged', async () => {
   const { e, seen } = env();
   const postMessage = vi.fn();

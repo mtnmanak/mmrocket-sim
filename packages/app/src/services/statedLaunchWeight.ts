@@ -397,25 +397,6 @@ export function retireIncludedMotorFigure(stage: ComponentNode, figure: 'mass' |
   return { [OVERRIDE_INCLUDES_MOTOR]: undefined, [STATED_STAGE_FIGURES]: undefined };
 }
 
-/**
- * For a stage or a configuration's stage figures saved before v0.259: typing the mass or the CG took the mark off both.
- * The figure that was not typed still includes the motor, so its mark comes back. Changes the record in place.
- */
-export function remarkIncludedMotor(stage: Record<string, unknown>): void {
-  if (typeof stage[OVERRIDE_INCLUDES_MOTOR] === 'string' && stage[OVERRIDE_INCLUDES_MOTOR] !== '') return;
-  const rec = statedFiguresOf(stage as unknown as ComponentNode);
-  if (!rec?.includesMotor) return;
-  const untouched = (value: unknown, recorded: number | undefined) =>
-    typeof value === 'number' && recorded !== undefined && nearly(value, recorded);
-  const mass = untouched(stage['overrideMass'], rec.massKg);
-  const cg = untouched(stage['overrideCGX'], rec.cgM);
-  if (!mass && !cg) return;
-  stage[OVERRIDE_INCLUDES_MOTOR] = rec.motor;
-  stage[STATED_STAGE_FIGURES] = { motor: rec.motor, includesMotor: true, ...(rec.mountId ? { mountId: rec.mountId } : {}),
-    ...(mass ? { massKg: rec.massKg, launchKg: rec.launchKg } : {}),
-    ...(cg ? { cgM: rec.cgM, launchCgM: rec.launchCgM } : {}) };
-}
-
 /** A stage's stated figures, or null when it carries none (or a malformed record). */
 export function statedFiguresOf(stage: ComponentNode): StatedStageFigures | null {
   const rec = stage[STATED_STAGE_FIGURES] as unknown;
@@ -577,7 +558,7 @@ export function restateBackedOutMotor(
     tree: replaceStage(tree, index, next),
     severity,
     note: !parts.length && !cleared.length ? null
-      : `“${noteField(name)}”: ${rec.launchCgM === undefined ? 'its mass override comes from the RASAero file’s stated launch weight'
+      : `“${noteField(name)}”: ${rec.cgM === undefined && after.cgM === undefined ? 'its mass override comes from the RASAero file’s stated launch weight'
         : 'its overrides come from the RASAero file’s stated launch weight and CG'} with ${who} backed out. `
       + `The ${loaded}, so it has been backed out again, as opening the file again would do`
       + `${parts.length > 0 ? ` — ${parts.join(', and ')}` : ''}.`

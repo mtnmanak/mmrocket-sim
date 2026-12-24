@@ -2216,30 +2216,6 @@ describe('stored-state siblings: stage-mass snapshots', () => {
   const valid = { overrideMass: 0.2, overrideCGX: 0.1, overrideSubcomponentsMass: true, overrideSubcomponentsCG: false,
     overrideIncludesMotor: 'C6', statedStageFigures: { includesMotor: true, motor: 'C6', launchKg: 0.2, massKg: 0.2 } };
 
-  it('marks a launch figure again that lost its mark when the other one was typed before v0.259', () => {
-    const figures = { motor: 'M787', mountId: 'bt', includesMotor: true, launchKg: 10, massKg: 10, launchCgM: 0.5, cgM: 0.5 };
-    const typed = (fields: object) => ({ overrideMass: 10, overrideCGX: 0.5, overrideSubcomponentsMass: true, overrideSubcomponentsCG: true,
-      statedStageFigures: { ...figures }, ...fields });
-    const read = (fields: object) => {
-      const tree = defaultTree();
-      Object.assign(tree.components[0]!, typed(fields));
-      localStorage.setItem(KEY, JSON.stringify({ ...state(), tree }));
-      return loadSession()!.tree.components[0]!;
-    };
-    expect(read({ overrideCGX: 0.42 })).toMatchObject({ overrideMass: 10, overrideCGX: 0.42, overrideIncludesMotor: 'M787',
-      statedStageFigures: { motor: 'M787', mountId: 'bt', includesMotor: true, launchKg: 10, massKg: 10 } });
-    expect(read({ overrideCGX: 0.42 })['statedStageFigures']).not.toHaveProperty('cgM');
-    expect(read({ overrideMass: 9 })['statedStageFigures']).toEqual({ motor: 'M787', mountId: 'bt', includesMotor: true, launchCgM: 0.5, cgM: 0.5 });
-    // Both typed, or both cleared: nothing of the file is left to mark. Figures without the motor were backed out already.
-    expect(read({ overrideMass: 9, overrideCGX: 0.42 })).not.toHaveProperty('overrideIncludesMotor');
-    expect(read({ overrideMass: undefined, overrideCGX: undefined })).not.toHaveProperty('overrideIncludesMotor');
-    expect(read({ statedStageFigures: { ...figures, includesMotor: undefined } })).not.toHaveProperty('overrideIncludesMotor');
-    // The same in a configuration that is not active.
-    const { stage, loaded } = restore({ overrideMass: 10, overrideCGX: 0.42, overrideSubcomponentsMass: true, overrideSubcomponentsCG: true,
-      statedStageFigures: { motor: 'M787', includesMotor: true, launchKg: 10, massKg: 10 } });
-    expect(loaded.savedConfigs![1]!.stageMassOverrides![stage]).toMatchObject({ overrideIncludesMotor: 'M787', overrideCGX: 0.42 });
-  });
-
   it.each([null, 5, 'x', []].map(v => [v]))('clears an unreadable snapshot %j and saves', value => {
     const { raw, stage, loaded } = restore(value);
     expect(loaded.savedConfigs![1]!.stageMassOverrides![stage]).toEqual({});
@@ -2256,8 +2232,7 @@ describe('stored-state siblings: stage-mass snapshots', () => {
   ] as [string, unknown][])('removes an unreadable %s of %j and keeps the rest', (key, value) => {
     const { stage, loaded } = restore({ ...valid, [key]: value });
     const { [key as keyof typeof valid]: _gone, ...rest } = valid;
-    // The stored figures name the motor too, so an unreadable mark comes back from them.
-    expect(loaded.savedConfigs![1]!.stageMassOverrides![stage]).toStrictEqual(key === 'overrideIncludesMotor' ? valid : rest);
+    expect(loaded.savedConfigs![1]!.stageMassOverrides![stage]).toStrictEqual(rest);
     expect(noteKinds(loaded)).toContain('caution:G04.stage-mass-repaired');
     const xml = saveOrk(loaded);
     expect(xml).not.toMatch(/undefined|NaN|\[object/);

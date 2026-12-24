@@ -556,7 +556,7 @@ export function mainFlightIncomplete(run: SimRun): boolean {
 /** No apogee on the main flight. An older run has no events, but one that was cut off while climbing is highest at its end. */
 export function mainFlightStoppedClimbing(run: SimRun): boolean {
   return run.mainFlightEvents ? !run.mainFlightEvents.apogee
-    : mainFlightIncomplete(run) && !(run.timeToApogee < run.totalFlightTime);
+    : mainFlightIncomplete(run) && Number.isFinite(run.totalFlightTime) && run.timeToApogee >= run.totalFlightTime;
 }
 
 /** Null when the main flight stopped before its top: the stored time is then that of the last sample. */

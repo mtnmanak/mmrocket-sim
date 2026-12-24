@@ -1,4 +1,4 @@
-import { branchReach, descentVerdict, runStabilityState } from './simReport.js';
+import { branchReach, descentVerdict, mainFlightStoppedClimbing, reachedApogeeAt, runStabilityState } from './simReport.js';
 import { gradeBatchRun, type Criteria } from './batchCriteria.js';
 import { effectiveSafetyLimits, type SafetyLimits } from './safetyLimits.js';
 import { probeFlight, testMotor, testResolution } from './autoDelay.testSupport.js';
@@ -31,6 +31,21 @@ import { nozzleForMotorId, resetNozzleDbCache } from './nozzleDb.js';
 import { simulateDesign } from './simulateDesign.js';
 import { isAcknowledged } from './warningAck.js';
 import { flightNotes } from './flightNotes.js';
+
+it.each([
+  ['stopped in the climb', { mainFlightEvents: { apogee: false, landing: false } }, true],
+  ['stopped in the descent', { mainFlightEvents: { apogee: true, landing: false } }, false],
+  ['an older record, highest at its end', { timeToApogee: 5, totalFlightTime: 5 }, true],
+  ['an older record, highest before its end', { timeToApogee: 5, totalFlightTime: 9 }, false],
+  ['a record without a flight time', { timeToApogee: 15.9, totalFlightTime: NaN }, false],
+  ['a record without either time', { timeToApogee: null, totalFlightTime: null }, false],
+  ['a summary from a file', { importedSummary: true, timeToApogee: 15.9, totalFlightTime: NaN, groundHitVelocity: 5 }, false],
+] as const)('knows whether a flight has an apogee: %s', (_name, fields, stopped) => {
+  const run = { timeToApogee: 5, totalFlightTime: 9, landingRate: null,
+    simWarnings: [{ key: 'INCOMPLETE_FLIGHT', message: '', priority: 'HIGH' }], ...fields } as unknown as SimRun;
+  expect(mainFlightStoppedClimbing(run)).toBe(stopped);
+  expect(reachedApogeeAt(run)).toBe(stopped ? null : fields && 'timeToApogee' in fields ? fields.timeToApogee : 5);
+});
 
 it('Dec21:BX-8 ends the reported duration at main touchdown and preserves an unfinished duration', () => {
   const result = fakeResult();

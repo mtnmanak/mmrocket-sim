@@ -165,6 +165,32 @@ it('asks for a failed repair again on the next return to the tab, five seconds a
   expect(repairs).toHaveBeenCalledTimes(2);
 });
 
+it.each([['online', 2], ['pageshow', 1]] as const)('a repair that fails: with %s meanwhile there are %i in all', async (event, attempts) => {
+  const win = new EventTarget();
+  vi.stubGlobal('window', win);
+  vi.stubGlobal('navigator', { serviceWorker: sw, onLine: true });
+  const finish: (() => void)[] = [];
+  const postMessage = vi.fn(({ type }, [port]: [MessagePort]) => {
+    if (type === 'MMR_PRECACHE_REPAIR') finish.push(() => port.postMessage({ ready: false }));
+    else port.postMessage({ ready: false });
+  });
+  sw.controller = { ...controller, postMessage } as unknown as ServiceWorker;
+  start();
+  await vi.waitFor(() => expect(finish).toHaveLength(1));
+  win.dispatchEvent(new Event(event));
+  await settle();
+  finish[0]!();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(finish).toHaveLength(attempts);
+  // A return right after the failure does not start another one.
+  finish.at(-1)!();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  win.dispatchEvent(new Event('pageshow'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(finish).toHaveLength(attempts);
+  expect(store.getSnapshot()).toMatchObject({ kind: 'unavailable', reason: 'download missing' });
+});
+
 it('goes on asking while the app only checks for an update', async () => {
   const postMessage = vi.fn((_message, [port]: [MessagePort]) => port.postMessage({ ready: true }));
   sw.controller = { ...controller, postMessage } as unknown as ServiceWorker;

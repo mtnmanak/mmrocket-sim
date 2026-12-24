@@ -1,15 +1,3 @@
-  it('leaves Time to apogee empty for a flight that stopped on its way up', () => {
-    const cell = (run: SimRun) => {
-      const { headers, rows } = runsToTable([run]);
-      return rows[0]![headers.indexOf('Time to apogee (s)')];
-    };
-    const whole = { ...mkRun('whole'), timeToApogee: 7.5, totalFlightTime: 60, mainFlightEvents: { apogee: true, landing: true } };
-    expect(cell(whole)).toBe(7.5);
-    // Stopped after apogee: the time stands. Stopped before it: the stored time is that of the last sample.
-    expect(cell({ ...whole, mainFlightEvents: { apogee: true, landing: false } })).toBe(7.5);
-    expect(cell({ ...whole, mainFlightEvents: { apogee: false, landing: false } })).toBe('');
-  });
-
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate';
@@ -468,6 +456,18 @@ it('retains a valid stored wind profile and its source', () => {
     expect(hidden.split(csvFields)[weatherColumn]).toBe('');
     expect(hidden).not.toContain('Field');
   }
+});
+
+it('leaves Time to apogee empty for a flight that stopped on its way up', () => {
+  const cell = (run: SimRun) => {
+    const { headers, rows } = runsToTable([run]);
+    return rows[0]![headers.indexOf('Time to apogee (s)')];
+  };
+  const whole = { ...mkRun('whole'), timeToApogee: 7.5, totalFlightTime: 60, mainFlightEvents: { apogee: true, landing: true } };
+  expect(cell(whole)).toBe(7.5);
+  // Stopped after apogee: the time stands. Stopped before it: the stored time is that of the last sample.
+  expect(cell({ ...whole, mainFlightEvents: { apogee: true, landing: false } })).toBe(7.5);
+  expect(cell({ ...whole, mainFlightEvents: { apogee: false, landing: false } })).toBe('');
 });
 
 it.each([[{ apogee: true, landing: false }, true], [{}, false], ['bad', false], [{ apogee: 1, landing: true }, false], [null, false]] as [unknown, boolean][])(
