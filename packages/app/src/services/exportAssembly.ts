@@ -191,6 +191,7 @@ export function exportConfigs(
     id: c.id, name: c.name, isDefault: c.isDefault,
     ...(c.stageActiveness ? { stageActiveness: c.stageActiveness } : {}),
     ...(c.motorLoadoutRefusal ? { motorLoadoutRefusal: c.motorLoadoutRefusal } : {}),
+    ...(c.statedGuides ? { statedGuides: c.statedGuides } : {}),
     motors: orkMotorSet({ records: c.motors, refs: c.unmatchedRefs, tree, flown, configKey: c.id, exLibrary, first: 'refs',
       ignitions: { ...tree.ignitionDefaults, ...c.ignitions } }),
     ...(c.ignitions ? { ignitions: c.ignitions } : {}),

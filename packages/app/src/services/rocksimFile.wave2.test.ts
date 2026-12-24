@@ -394,6 +394,21 @@ it('N10 identifies axial span as the basis for rotating an unmarked fin set', ()
   expect(r.notes.join(' ')).toMatch(/Second.*rotated.*based on overlapping axial spans alone/);
 });
 
+it('Dec21:S1b-g4 ignores the fin marker inside the unopened design', () => {
+  const xml = file(host(fin('First') + fin('Second')))
+    .replace('</DesignInformation>', '<RocketDesign><!-- MMRocket Sim: keep fin rotations --></RocketDesign></DesignInformation>');
+  expect(importRkt(xml).notes.join(' ')).toContain('to interleave');
+});
+
+it('W1-m ignores the pod marker inside the unopened design', () => {
+  const pods = file(host(`<ExternalPod><RadialAngle>1</RadialAngle>${host(fin('Pod fin'))}</ExternalPod>`));
+  const marker = '<!-- MMRocket Sim: absolute pod angles -->';
+  const scoped = pods.replace('</DesignInformation>', `<RocketDesign>${marker}</RocketDesign></DesignInformation>`);
+  const marked = pods.replace('<RocketDesign>', `<RocketDesign>${marker}`);
+  expect(importRkt(scoped, { rktPodAngleFrame: 'local' }).notes.join(' ')).toContain('kept angles relative to the pod');
+  expect(importRkt(marked, { rktPodAngleFrame: 'local' }).notes.join(' ')).not.toContain('kept angles relative to the pod');
+});
+
 it.each([true, false])('N10 reports mixed fin overlap checks with the span match first: %s', spanFirst => {
   const span = fin('Span', spanFirst ? 0 : Math.PI / 8).replaceAll('FinSet', 'CustomFinSet');
   const outline = fin('Outline', spanFirst ? Math.PI / 8 : 0);

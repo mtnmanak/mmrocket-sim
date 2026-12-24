@@ -2080,10 +2080,11 @@ describe('.rkt staging timers', () => {
     expect(m['K250W']!.ignitionDelay).toBe(0);
   });
 
-  it('says nothing about a negative ignition delay on the motor that lights at launch', () => {
+  it('reports a negative ignition delay on the motor that lights at launch once, as its pad timer', () => {
     const opened = importRkt(staged(['-1.', '0.', '0.']));
     expect(Object.values(opened.motors).every(motor => (motor.ignitionDelay ?? 0) === 0)).toBe(true);
     expect(opened.noteTiers?.filter(note => note.kind === 'I25.ignition-delay')).toEqual([]);
+    expect(opened.notes.filter(note => note.includes('states an ignition delay of -1 s'))).toHaveLength(1);
   });
 
   it('sets a negative upper-stage ignition delay to zero and discloses the stage', () => {
@@ -2764,7 +2765,7 @@ describe('RockSim <SimulationEventList> — dual deploy actually deploys dually 
   it('names the recovery device when a negative deployment delay is set to zero', () => {
     const { r, main } = chutes(evXml(ev(12, 2, 0, -0.25)));
     expect(main).toMatchObject({ deployEvent: 'ejection', deployDelay: 0 });
-    expect(r.noteTiers?.filter(note => note.kind === 'I25.deployment-delay')).toEqual([
+    expect(r.noteTiers?.filter(note => note.kind === 'I11.deploy-delay')).toEqual([
       expect.objectContaining({ tier: 'caution', text: expect.stringMatching(/Main.*-0\.25 s/) }),
     ]);
   });
@@ -4347,6 +4348,24 @@ describe('.rkt simulations become flight configurations', () => {
     expect(r.chosenConfigId).toBe(r.configs[1]!.id);
     expect(r.notes.join(' ')).toMatch(/Simulation 1 \(“\[B4-4\]”\) in this file puts no motor on the launch stage/);
     expect(r.notes.join(' ')).toMatch(/Simulation 2 \(“\[B6-0\] \[A8-5\]”\) was opened instead/);
+    expect(r.notes.join(' ')).toContain('because it motors the launch stage'); // Dec21:S1b-3
+    expect(r.notes.join(' ')).not.toContain('would not leave the pad');
+  });
+
+  it('Dec21:S1b-3 says when a refused simulation was passed over', () => {
+    const refused = sim('Old', [{ slot: 2, code: 'B6', delay: 0 }]).replace('<EngineCount>1</EngineCount>', '<EngineCount>2</EngineCount>');
+    const r = importRkt(loadstar([refused, sim('Flyable', [{ slot: 2, code: 'B6', delay: 0 }])]));
+    expect(r.chosenConfigId).toBe(r.configs[1]!.id);
+    expect(r.notes.join(' ')).toMatch(/Simulation 1.*could not be loaded because its motor assignments were refused/);
+    expect(r.notes.join(' ')).not.toContain('puts no motor on the launch stage');
+  });
+
+  it('Dec21:S1b-3 names the refused booster assignment when only a sustainer configuration can open', () => {
+    const refused = sim('Old', [{ slot: 2, code: 'B6', delay: 0 }]).replace('<EngineCount>1</EngineCount>', '<EngineCount>2</EngineCount>');
+    const r = importRkt(loadstar([refused, sim('Sustainer only', [{ slot: 3, code: 'A8', delay: 5 }])]));
+    expect(r.chosenConfigId).toBe(r.configs[1]!.id);
+    expect(r.notes.join(' ')).toMatch(/Simulation 1 .* names a motor for Booster, but its loadout was refused/);
+    expect(r.notes.join(' ')).not.toContain('No simulation in this file puts a motor on Booster');
   });
 
   it('adds no note, and one configuration, when every simulation flies the same motors', () => {

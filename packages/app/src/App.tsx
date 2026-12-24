@@ -208,6 +208,7 @@ import { mountBore } from './tree/scaleRocket.js';
 import { hasAssumedMotorBore } from './services/assumedBore.js';
 import { designNotices, type HeldNote } from './services/notices.js';
 import { groupOf, groupText, highestTier, tierLines, noteFlags, type ImportNote, type NoteGroup } from './services/importNotes.js';
+import { isStatedGuideNote, statedGuideNotes } from './services/statedGuides.js';
 import { motorFitWarnings } from './services/motorFitWarnings.js';
 import { dismissLegacyPositions, preserveLegacyPositionCheck } from './services/legacyPositionCheck.js';
 import {
@@ -247,12 +248,12 @@ import {
 } from './services/statedLaunchWeight.js';
 import { RecoverySizingPanel } from './components/RecoverySizingPanel.js';
 import {
-  applyConfigSwitchPlan, applyImportPlan, attachedSet, configOntoTree, openShareLink, planConfigSwitch, planImport,
+  applyConfigSwitchPlan, applyImportPlan, attachedSet, configurationImportNotes, configOntoTree, openShareLink, planConfigSwitch, planImport,
   planNewDesign, resolveImportMotors, starterMotorMayLand, type ImportedDesign,
 } from './services/importApply.js';
 import { ScaleDialog } from './components/ScaleDialog.js';
 import { WeatherDialog } from './components/WeatherDialog.js';
-import { applyProposal, carryWeatherProvenance, undoApply, weatherAfterUndo, weatherDialogSource, withSigmaEstimate, type WeatherSnapshot } from './services/weatherSnapshot.js';
+import { APPLY_KEYS, applyProposal, carryWeatherProvenance, undoApply, weatherAfterUndo, weatherDialogSource, withSigmaEstimate, type WeatherSnapshot } from './services/weatherSnapshot.js';
 import { useTreeHistory } from './hooks/useTreeHistory.js';
 import { DesignNotesPanel } from './components/DesignNotesPanel.js';
 import { togglePartVisibility } from './tree/partVisibility.js';
@@ -265,7 +266,7 @@ import { useFirstRunTour } from './hooks/useFirstRunTour.js';
 import { HERO_CHIP_RESERVE, useHeroDrawer } from './hooks/useHeroDrawer.js';
 import { useWorkspaceTab } from './hooks/useWorkspaceTab.js';
 import { useExportAttempt } from './hooks/useExportFeedback.js';
-import { savedConfigLabel, type MountMotor, type SavedConfig } from './model/design.js';
+import { loadoutRefusalMessage, savedConfigLabel, type MountMotor, type SavedConfig } from './model/design.js';
 
 import './styles.css';
 
@@ -1056,10 +1057,13 @@ export function App() {
    * default) so every existing call site is unchanged.
    */
   const [fileNoteState, setFileNoteState] =
-    useState<FileNote | null>(() =>
+    useState<FileNote | null>(() => {
       // The restore's repairs, each line with its producer's tier (D7 §4).
-      restoreNotes.length ? { text: restoreNotes.join('\n'), severity: 'info',
-        group: { lines: tierLines(restoreNotes, restoreNoteTiers) } } : null);
+      const active = savedConfigs.find(config => config.id === activeConfigId);
+      const own = configurationImportNotes(active).filter(note => note.kind.startsWith('I11.'));
+      const lines = [...tierLines(restoreNotes, restoreNoteTiers), ...own, ...statedGuideNotes(active, launch.launchRodLengthM)];
+      return lines.length ? { text: lines.map(note => note.text).join('\n'), severity: 'info', group: { lines } } : null;
+    });
   const setFileNote = useCallback((text: string | null, severity: NoticeSeverity = 'info', expand?: boolean, tier?: NoteTier) => {
     setFileNoteState(text === null ? null : { text, severity, ...(expand ? { expand: true } : {}), ...(tier ? { tier } : {}) });
   }, []);
@@ -2571,6 +2575,15 @@ export function App() {
   // The legacy check changes on dismissal without changing components; a
   // Rocket name edit preserves both inputs the notice rules read from tree.
   const legacyPositionCheck = 'legacyPositionCheck' in tree ? tree.legacyPositionCheck : undefined;
+  const fileNoteWithCurrentGuide = useMemo(() => {
+    if (!fileNoteState || !activeLayer?.statedGuides) return fileNoteState;
+    if (!fileNoteState.group && fileNoteState.severity !== 'info') return fileNoteState;
+    const group = groupOf(fileNoteState);
+    const lines = group.lines.filter(line => !isStatedGuideNote(line.kind));
+    const current = statedGuideNotes(activeLayer, launch.launchRodLengthM);
+    if (lines.length === group.lines.length && current.length === 0) return fileNoteState;
+    return lines.length || current.length ? withFileNoteGroup(fileNoteState, { ...group, lines: [...lines, ...current] }) : null;
+  }, [fileNoteState, activeLayer, launch.launchRodLengthM]);
   const notices = useMemo((): Notice[] => [...designNotices({
     error: buildError,
     buildFailed,
@@ -2581,7 +2594,7 @@ export function App() {
     timeStepMigrated,
     timeStepMigratedFrom,
     padMassNote,
-    fileNote: fileNoteState,
+    fileNote: fileNoteWithCurrentGuide,
     runsCapped,
     lengthText: (m) => noticeQuantity('motorDimensions', m, prefs.units),
   }, {
@@ -2596,7 +2609,7 @@ export function App() {
     onDismiss: () => setCancelledDoorNotes(previous => previous.filter(entry => entry.id !== note.id)) })),
   ...(motorLoadoutRepair ? [motorLoadoutRepair] : []), ...(catalogueNotice ? [catalogueNotice] : [])],
   // eslint-disable-next-line react-hooks/exhaustive-deps -- components and legacy check deliberately: a rename must not re-run this (row 513)
-  [buildError, buildFailed, motorFailures, fileNoteState, setFileNote, cancelledDoorNotes, motorLoadoutRepair, catalogueNotice,
+  [buildError, buildFailed, motorFailures, fileNoteWithCurrentGuide, setFileNote, cancelledDoorNotes, motorLoadoutRepair, catalogueNotice,
     restoredByOlderBuild, timeStepMigrated, timeStepMigratedFrom, padMassNote, runsCapped,
     tree.components, legacyPositionCheck, treeRef, writeTree, assigned, prefs.units.motorDimensions]);
 
@@ -2810,7 +2823,7 @@ export function App() {
 
   const launchInProgress = simulating || reflying !== null;
   const launchReady = canLaunch && !launchInProgress;
-  const launchMotorRefusal = savedConfigs.find(c => c.id === activeConfigId)?.motorLoadoutRefusal;
+  const launchMotorRefusal = loadoutRefusalMessage(savedConfigs.find(c => c.id === activeConfigId), tree);
   const onLaunch = (options?: unknown) => {
     if (motorChoices.current.size > 0) return;
     const link = options && typeof options === 'object' && 'fromLink' in options && options.fromLink === true
@@ -3980,7 +3993,8 @@ export function App() {
       const fileImport = linkFileImports.current.get(imported);
       const filePlan = fileImport && planImport({ ...fileImport.imported, notes: imported.notes, noteTiers: imported.noteTiers, expand: imported.expand }, fileImport.resolved,
         { launch: launchRef.current, text: statedWeightText, units: prefs.units });
-      const plan = planImport(imported, resolved, { launch: launchRef.current, text: statedWeightText, units: prefs.units });
+      const previousLaunch = launchRef.current;
+      const plan = planImport(imported, resolved, { launch: previousLaunch, text: statedWeightText, units: prefs.units });
       if (filePlan) {
         // A link's injected motor is working hardware. Only motors from the
         // pre-injection file plan may receive the browser's file exceptions.
@@ -4044,9 +4058,11 @@ export function App() {
           severity: plan.note.severity, ...(plan.note.expand ? { expand: true } : {}),
           group: { ...plan.note.group, lines: [...plan.note.group.lines, ...runLines] } });
       }
-      // An opened design (a share link included) that brings launch conditions
-      // of its own has replaced the ones the weather record describes.
-      if (imported.launch) setWeather(null);
+      // The receipt describes the site and weather inputs, for the configuration actually opened.
+      const nextLaunch = plan.snapshot.launch;
+      if ([...APPLY_KEYS, 'windStdDev' as const].some(key => !Object.is(nextLaunch[key], previousLaunch[key]))
+        || stableJson(nextLaunch.windLevels) !== stableJson(previousLaunch.windLevels)
+        || stableJson(nextLaunch.windProfileSource) !== stableJson(previousLaunch.windProfileSource)) setWeather(null);
       // This design has now been through THIS build's importer, so the session
       // the next autosave writes really was parsed by the running build.
       parsedByVersion.current = APP_VERSION;
@@ -4093,7 +4109,7 @@ export function App() {
     setMotorLoadoutRepair(null);
     retireMotorChoice();
     const plan = planConfigSwitch(
-      { savedConfigs, activeConfigId, mountMotors, unmatchedRefs, tree }, requested, statedWeightText, prefs.units);
+      { savedConfigs, activeConfigId, mountMotors, unmatchedRefs, tree, launch }, requested, statedWeightText, prefs.units);
     // The history starts over from the switched design (applyConfigSwitchPlan
     // says why): the stack holds the tree alone, and one Ctrl+Z used to put the
     // previous configuration's nozzle and recovery back under these motors.
@@ -4425,7 +4441,7 @@ export function App() {
       loadedMountIds: Object.keys(snapshot.mountMotors), catalogue: getCatalogue(), units: prefs.units,
       catalogueDate: getCatalogueOverlay()?.snapshot?.generated ?? MOTOR_DB_DATE });
     const notes: LinkNote[] = plan.notes.map(n => link.problems.includes(n.text) ? { ...n, tier: 'caution' } : n);
-    const refusal = snapshot.savedConfigs.find(c => c.id === snapshot.activeConfigId)?.motorLoadoutRefusal;
+    const refusal = loadoutRefusalMessage(snapshot.savedConfigs.find(c => c.id === snapshot.activeConfigId), snapshot.tree);
     if (refusal) {
       addNotes([...(plan.kind === 'no-flight' ? notes : problems),
         { tier: 'caution', text: `The link's motor was not loaded: this configuration's motor loadout was refused. ${noteText(refusal)} No flight was run.` }]);
@@ -5490,6 +5506,7 @@ export function App() {
       {showBatch && built && mounts.length > 0 && !isStaged && (
         <BatchSimulate
           warningAckDesignId={warningAckDesignId}
+          guideNotes={statedGuideNotes(activeLayer, launch.launchRodLengthM)}
           configurationForMount={(targetId, targetIds) => {
             // As in a Launch of the row: a candidate replaces what the file names for its mount, and switches on a stage
             // that was switched off and held no other motor.

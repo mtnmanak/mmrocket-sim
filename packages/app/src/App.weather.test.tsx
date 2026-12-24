@@ -107,6 +107,29 @@ afterEach(async () => {
 });
 
 describe('applied weather across a reload and an open', () => {
+  it('Dec21:BX-22 keeps the weather source and Undo when only a RockSim guide is taken', async () => {
+    const xml = `<RockSimDocument><DesignInformation><RocketDesign><Name>Guide only</Name><StageCount>1</StageCount>
+      <Stage3Parts><BodyTube><Len>300</Len><OD>54</OD><ID>52</ID></BodyTube></Stage3Parts>
+      </RocketDesign></DesignInformation><SimulationResultsList><SimulationResults>
+      <LaunchLatitude>40</LaunchLatitude><LaunchLongitude>0</LaunchLongitude><LaunchGuideLen>2000</LaunchGuideLen>
+      </SimulationResults></SimulationResultsList></RockSimDocument>`;
+    const host = await mountApp();
+    const picker = host.querySelector<HTMLInputElement>('[aria-label="Open a design file"]')!;
+    Object.defineProperty(picker, 'files', { value: [new File([xml], 'Guide.rkt')] });
+    await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
+    const discard = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Open without saving'));
+    if (discard) await act(async () => discard.click());
+    await waitFor(() => host.querySelector('.vitals-item-name')?.textContent?.includes('Guide only') === true, 'RockSim open');
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    expect(stored()?.launch.launchRodLengthM).toBe(2);
+    expect(stored()?.weather?.place.label).toBe(SNAP.place.label);
+    const undo = [...host.querySelectorAll<HTMLButtonElement>('[data-weather="strip"] button')].find(b => b.textContent === 'Undo');
+    expect(undo).toBeDefined();
+    await act(async () => undo!.click());
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    expect(stored()?.launch).toMatchObject({ launchRodLengthM: 2, temperatureC: SNAP.before.temperatureC });
+  });
+
   it('W4-r42(a) credits independently sourced winds aloft and does not reuse only the surface weather', async () => {
     const archive = { ...SNAP, endpoint: 'archive' as const, validUnix: Date.UTC(2025, 5, 14, 21) / 1000 };
     const launch = { ...APPLIED, launchAltitudeM: 1300, windAverage: 4,

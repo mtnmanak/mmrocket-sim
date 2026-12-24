@@ -34,7 +34,7 @@ import { shroudEnds, surfaceBumpFrontalArea } from './shroud.js';
 import { clusterCount } from './cluster.js';
 import { num, numOpt, numOrNull } from './nodeNum.js';
 import { sanitizeTree } from './sanitize.js';
-import { ventLimit } from './canopyVent.js';
+import { flownCanopyVent } from './canopyVent.js';
 import { KERNEL_DEFAULT_CD, kernelNum, kernelRecoveryCd } from './kernelDefaults.js';
 import { resolveTransitionRadii } from './transitionRadii.js';
 import { boundedNozzleDiameter } from './nozzles.js';
@@ -1887,7 +1887,7 @@ export function engineTree(tree: RocketTree): RocketTree {
       // The canopy diameter (0.3 m when absent) and the widest vent it can
       // carry, 0.95 D — ONE rule with the property panel's ceiling
       // (tree/canopyVent.ts). `vent` is null unless D > 0:
-      const vent = ventLimit(n);
+      const vent = flownCanopyVent(n, dh);
       // `D > 0` IS THE DIVIDE GUARD, not a tidiness check. The 0.3 fallback
       // fires only when `diameter` is ABSENT (NaN and ±Infinity read as
       // absent); a canopy diameter STORED as a literal 0 is a real number,
@@ -1905,8 +1905,6 @@ export function engineTree(tree: RocketTree): RocketTree {
       // reads as absent (ventLimit, audit row 522) — the 0.3 m the kernel
       // itself flies for it, since JSON.stringify sends it as null.
       if (vent) {
-        const D = vent.diameter;
-        const hole = Math.min(dh, vent.maxHole);
         // A typed Cd is a finite one: a NaN reached the kernel as null, which
         // flew the automatic 0.80 unscaled by the vent (audit row 522).
         const typedCd = numOpt(n, 'cd');
@@ -1921,7 +1919,7 @@ export function engineTree(tree: RocketTree): RocketTree {
         // a default as if it were an entry. Rides along like `cdNominal` —
         // ComponentFactory reads named keys only and ignores this one.
         next = {
-          ...next, spillHoleDiameter: hole, cd: base * (1 - (hole / D) ** 2), cdNominal: base,
+          ...next, spillHoleDiameter: vent.hole, cd: base * vent.areaFraction, cdNominal: base,
           ...(typedBase ? {} : { cdAuto: true }),
         } as ComponentNode;
       } else next = { ...next, spillHoleDiameter: 0 };

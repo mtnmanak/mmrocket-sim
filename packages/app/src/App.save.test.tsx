@@ -4825,7 +4825,8 @@ describe('lane C2 save and share fidelity', () => {
     await waitFor(() => shownName(host) === 'Refused with import warning', 'refused import');
     const launch = host.querySelector<HTMLButtonElement>('.vitals-launch')!;
     await waitFor(() => !launch.disabled, 'loaded motor');
-    expect(launch.title).toBe(displayedRefusal);
+    expect(launch.title).toMatch(/^Flight configuration “.+”\. Launch refused: /);
+    expect(launch.title).toContain(displayedRefusal);
     const importText = [...host.querySelectorAll('.notice-item')]
       .find(item => item.textContent?.includes('unknown-model'))!.textContent!;
     await act(async () => { host.querySelector<HTMLButtonElement>('.notice-toggle')!.click(); });

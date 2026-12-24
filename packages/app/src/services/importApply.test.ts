@@ -37,7 +37,7 @@ const TEXT = {
 };
 
 it('explains exactly the launch fields an open retained, excluding resets', () => {
-  expect(retainedLaunchNote('rkt', DEFAULT_CONDITIONS, undefined)).toBe('From a .rkt the app reads only the launch site, and none was taken from this one — the Launch panel keeps the settings you had for the surface conditions. Check Launch conditions before flying.');
+  expect(retainedLaunchNote('rkt', DEFAULT_CONDITIONS, undefined)).toBe('The .rkt supplied neither a launch site nor a Rod length. Launch conditions keep the settings you had for the surface conditions. Check Launch conditions before flying.');
   const note = retainedLaunchNote('cdx1', { ...DEFAULT_CONDITIONS, longitudeDeg: 30 },
     { launchRodLengthM: 3, launchRodAngleDeg: 0, launchRodAimDeg: 0, launchAltitudeM: 0, temperatureC: 20, pressureHPa: null, windAverage: 0 });
   expect(note).toContain('Latitude'); expect(note).toContain('Longitude'); expect(note).toContain('Wind gusts σ');
@@ -164,7 +164,8 @@ it('protects a file loadout refusal at open and retires its displayed form', () 
   const imported: ImportedDesign = { name: 'Refused', tree: podTree(), motors: {}, notes: [], sourceFormat: 'ork',
     configs: [config('A', {}, { motorLoadoutRefusal: raw })], chosenConfigId: 'A' };
   const plan = planImport(imported, resolvedAll(imported), { launch: LAUNCH, text: TEXT });
-  expect(plan.note.group.lines.find(line => line.kind === 'I12.loadout-refused')?.text).toBe('Refused “motor”[U+200B][U+202E]');
+  expect(plan.note.group.lines.find(line => line.kind === 'I12.loadout-refused')?.text)
+    .toBe('Flight configuration “A”. Refused “motor”[U+200B][U+202E]');
   const retired = retireLoadoutNote(plan.note, plan.snapshot.savedConfigs[0]!);
   expect(retired?.text).not.toContain('Refused “motor”');
   expect(retired?.group?.lines.some(line => line.kind === 'I12.loadout-refused')).toBe(false);
@@ -454,6 +455,16 @@ describe('planImport — one plan, applied and marked', () => {
         ],
       } as ComponentNode],
     } as ComponentNode],
+  });
+  it('Dec21:S7c-2 says a stale pad weighing was restored without claiming it is live', () => {
+    const tree = twoMounts();
+    const weighed = { m1: motor('Primary'), m2: motor('Original') };
+    const motors = { m1: { ...weighed.m1, padMassKg: 1, padMassWeighedWith: padMassSetKey(tree, weighed) }, m2: motor('Replacement') };
+    const cfg = { id: 'weighed', name: 'Weighed', isDefault: false, motors };
+    const plan = planConfigSwitch({ savedConfigs: [cfg], activeConfigId: null, mountMotors: {}, unmatchedRefs: {}, tree }, cfg, TEXT);
+    expect(plan.mountMotors.m1?.padMassKg).toBe(1);
+    expect(plan.note.text).toContain('Its stored pad weighing was restored.');
+    expect(plan.note.text).not.toContain('weighed pad mass are now live');
   });
   describe('an unconfirmed motor in a cluster, and in a configuration the open does not show', () => {
     const said = 'Motor “F32”: the file names Quest, but it loaded as AeroTech F32T (24 mm, 64.4 Ns, Blue Thunder).';

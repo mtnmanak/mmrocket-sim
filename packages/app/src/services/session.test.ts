@@ -26,7 +26,9 @@ import { defaultTree, findNode, motorMounts, normalizeTree } from '../tree/treeM
 import { parseEng, validFlightSnapshot, exToDbEntry, exToMotorSpec, loadExMotorIdentities, type ExMotor } from './exMotors.js';
 import { exportConfigs, exportMotorsMap } from './exportAssembly.js';
 import { assignedMotorsOf } from './designDerivation.js';
-import { exportOrk } from './orkFile.js';
+import { exportOrk, importOrk } from './orkFile.js';
+import { configurationImportNotes } from './importApply.js';
+import { decodeShareFragment, encodeShareFragment } from './shareLink.js';
 import type { SessionState } from './session.js';
 import { MAX_STORED_WARNINGS } from './storedWarnings.js';
 import { MAX_EX_MOTOR_SAMPLES } from './exMotorLimits.js';
@@ -64,6 +66,48 @@ const state = () => ({
     pressureHPa: null,
     latitudeDeg: 45,
   } as LaunchConditions,
+});
+
+it.each([[{}], [12], [[12]]])('r3 drops malformed configuration note arrays %j and keeps the configuration', malformed => {
+  const config = { id: 'config', name: 'Still here', isDefault: true, motors: {} };
+  const corrupted = { ...config, stageMassNotes: malformed, stageMassNoteKinds: malformed };
+  localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), savedConfigs: [corrupted] }));
+  const restored = loadSession()!.savedConfigs![0]!;
+  expect(restored).toMatchObject(config);
+  expect(restored.stageMassNotes).toBeUndefined();
+  expect(restored.stageMassNoteKinds).toBeUndefined();
+  expect(configurationImportNotes(corrupted as unknown as Parameters<typeof configurationImportNotes>[0])).toEqual([]);
+  const badKinds = { ...config, stageMassNotes: ['A caution'], stageMassNoteKinds: malformed };
+  expect(configurationImportNotes(badKinds as unknown as Parameters<typeof configurationImportNotes>[0])[0]?.kind)
+    .toBe('I17.override-not-applied');
+});
+
+it.each([[{}], [[{ simulation: 1, lengthM: 100.01 }]], [[{ simulation: 1, lengthM: 0.09 }]],
+  [[{ simulation: 1, lengthM: 'Infinity' }]], [[{ simulation: 1, lengthM: '2' }]],
+  [Array.from({ length: 257 }, (_, i) => ({ simulation: i + 1, lengthM: 1 }))]])(
+  'Dec21:BX-22 drops invalid guide records on restore', statedGuides => {
+    localStorage.setItem('online-openrocket.session.v1', JSON.stringify({
+      ...state(), savedConfigs: [{ id: 'config', name: 'Still here', motors: {}, statedGuides }],
+    }));
+    expect(loadSession()!.savedConfigs![0]?.statedGuides).toBeUndefined();
+  });
+
+it('Dec21:BX-22 saves RockSim guide evidence in session recovery and the .ork in a share link', async () => {
+  const tree = defaultTree();
+  const config = { id: 'config', name: null, isDefault: true, motors: {},
+    statedGuides: [{ simulation: 1, lengthM: 100 }, { simulation: 2, lengthM: null }] };
+  localStorage.setItem('online-openrocket.session.v1', JSON.stringify({
+    ...state(), tree, savedConfigs: [config], activeConfigId: config.id, configLayers: 1,
+  }));
+  const session = loadSession()!;
+  expect(session.savedConfigs?.[0]?.statedGuides).toEqual(config.statedGuides);
+  const backup = autosavedDesignFile()!;
+  expect(backup.ork).toBe(true);
+  expect(importOrk(backup.data as string).configs[0]?.statedGuides).toEqual(config.statedGuides);
+  const xml = exportOrk({ name: 'Shared', tree, configs: exportConfigs(session.savedConfigs!, tree, () => []) });
+  const shared = importOrk(await decodeShareFragment(await encodeShareFragment(xml)));
+  expect(shared.configs[0]?.name).toBeNull();
+  expect(shared.configs[0]?.statedGuides).toEqual(config.statedGuides);
 });
 
 it.each(['save mark', 'nozzle label'])('restores a deep component tree with a %s', variant => {

@@ -57,7 +57,7 @@ import { batchRingSplits, batchRingSubset } from '../services/batchRing.js';
 import { FLIGHT_SETUP_CAUTIONS } from '../services/noteTypes.js';
 import { batchLoadoutText, batchMotorConfigLabel, candidateDelayText, LOADOUT_UNAVAILABLE, nonFlightDelayLabels, SAME_MOTOR_CONFIG_LABEL, validBatchMounts } from '../services/batchLoadout.js';
 import { knownUnlitIgnition } from '../services/ignitionEvent.js';
-import { noteFlags } from '../services/importNotes.js';
+import { noteFlags, type ImportNote } from '../services/importNotes.js';
 import { noteText } from '../services/noteField.js';
 import { batchMyCandidates, loadBatchMyMotors, ownedBatchMotorId, ownsBatchMotor, saveBatchMyMotors, toggleBatchMotor, type OwnedBatchMotor } from '../services/batchMyMotors.js';
 import { ImpulseBadge } from './MotorBrowser.js';
@@ -147,8 +147,9 @@ function batchNozzleMark(run: SimRun, exitM: BatchRow['exitM']): ReactNode {
   return exitM === null ? <div className="motor-db-meta">Stage nozzle exit unavailable</div> : null;
 }
 
-export function BatchSimulate({ configurationForMount, overrideSummaryForMount, onShowOverride, provenance = null, info, tree, mounts, initialMountId, assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, unmatchedRefs, weighed, retainedHardware, launch, weatherSnapshot, fingerprintDesign, rocketName, warningAckDesignId, onRunsChange, onOpenRun, onClose }: {
+export function BatchSimulate({ configurationForMount, overrideSummaryForMount, onShowOverride, provenance = null, guideNotes, info, tree, mounts, initialMountId, assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, unmatchedRefs, weighed, retainedHardware, launch, weatherSnapshot, fingerprintDesign, rocketName, warningAckDesignId, onRunsChange, onOpenRun, onClose }: {
   warningAckDesignId?: string;
+  guideNotes?: readonly ImportNote[];
   /** The editing tree — the batch builds its OWN engine handles from it, so
    *  the design's shared handle is never touched (no restore, no stale
    *  motors left on unassigned mounts). */
@@ -1015,6 +1016,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
         {!clusterSplit && !pairSplit && disclosure.mixedUnavailable
           && <Note as="p" tier="information">{disclosure.mixedUnavailable}</Note>}
 
+        {guideNotes?.map(note => <Note as="p" key={note.text} tier={note.tier}>{note.text}</Note>)}
         <TimeStepCaution dt={totalFlights > 0 ? launch.timeStepS : undefined} flights={totalFlights} />
 
         {/* The two alerts below are ALWAYS MOUNTED (audit 2026-09-22): an

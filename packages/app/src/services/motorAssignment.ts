@@ -2,7 +2,7 @@ import { noteField, noteText } from './noteField.js';
 import { groupText, highestTier, infoLine, withoutLines } from './importNotes.js';
 import { overrideFor } from './flightState.js';
 import type { MotorSpec, RocketTree } from '@online-openrocket/engine';
-import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
+import { loadoutRefusalEvidence, savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import { motorMounts, primaryMountOf } from '../tree/treeModel.js';
 import { adoptsRefPadMass, assignMotorRecord } from './configSync.js';
 import { loadExMotorIdentities } from './exMotors.js';
@@ -109,7 +109,10 @@ export function retireLoadoutNote(prev: HeldNote | null, repairedConfig: SavedCo
   let applied: string | undefined;
   if (refusal) {
     obsolete.add(refusal);
-    const suffix = ` ${refusal}`;
+    const suffix = ` ${loadoutRefusalEvidence(refusal)}`;
+    for (const line of prev.group?.lines ?? []) {
+      if (line.kind === 'I12.loadout-refused' && line.configuration === repairedConfig.id) obsolete.add(line.text);
+    }
     const switchRefusal = prev.group?.lines.find(line => line.kind === 'I12.loadout-refused'
       && line.text.startsWith('Flight configuration “') && line.text.endsWith(`” applied.${suffix}`));
     if (switchRefusal) {

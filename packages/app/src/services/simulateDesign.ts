@@ -8,7 +8,7 @@ import { firingMotors, flownCurveReports, ignitionEvidence } from './flownCurves
 import { recordFlightOverrides, type RecordedFlightOverride } from './flightOverrideSummary.js';
 import { activeFlightOverrides, inactiveStageNames, resolveFlightState, stageActivenessWith } from './flightState.js';
 import type { FlightResult, NozzleTermOptions, OrkRocket, RocketTree } from '@online-openrocket/engine';
-import { installedMotorLabel, savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
+import { installedMotorLabel, loadoutRefusalMessage, savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import { effectiveAero } from '../prefs/aeroChoice.js';
 import { DEFAULT_PREFS } from '../prefs/preferences.js';
 import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
@@ -157,8 +157,8 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const weatherSnapshot = structuredClone(input.weatherSnapshot ?? null);
   const launchForReport = structuredClone(launch);
   const units = { ...(input.units ?? INITIAL_UNITS) };
-  const refusal = savedConfigs.find(c => c.id === activeConfigId)?.motorLoadoutRefusal;
-  if (refusal) throw new Error(noteText(refusal));
+  const refusal = loadoutRefusalMessage(savedConfigs.find(c => c.id === activeConfigId), tree);
+  if (refusal) throw new Error(refusal);
   const { mounts, stageList, assigned, effectiveSupersonic, primaryMountId } = derived;
   const mountPaths = input.mountPaths ?? new Map([...motorMountPaths(tree)].map(([id, mountPath]) => [id, { mountPath }]));
   const catalogue = input.motorCatalogue ?? labelCatalogue();
@@ -713,8 +713,8 @@ async function simulateDesignNow(
   if (opts.minTimeStepS !== undefined && (input.launch.timeStepS ?? DEFAULT_TIME_STEP_S) < opts.minTimeStepS) {
     input = { ...input, launch: { ...input.launch, timeStepS: opts.minTimeStepS } };
   }
-  const refusal = input.savedConfigs.find(c => c.id === input.activeConfigId)?.motorLoadoutRefusal;
-  if (refusal) throw new SimulateDesignError('flight', noteText(refusal));
+  const refusal = loadoutRefusalMessage(input.savedConfigs.find(c => c.id === input.activeConfigId), input.tree);
+  if (refusal) throw new SimulateDesignError('flight', refusal);
   const aero = opts.aero ?? APP_DEFAULT_AERO;
   const prepared = prepareFlight(input, aero, handles, opts);
   const { step, storedTree, lookup } = prepared;

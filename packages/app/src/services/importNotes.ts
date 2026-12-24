@@ -35,6 +35,10 @@ export interface ImportNote {
   configuration?: string;
 }
 
+export function isStringNoteArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(note => typeof note === 'string');
+}
+
 const RANK: Record<NoteTier, number> = { information: 0, caution: 1, danger: 2 };
 
 const flags = new WeakMap<string[], ImportNote[]>();

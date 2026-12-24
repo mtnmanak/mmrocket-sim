@@ -54,6 +54,8 @@ import { deploymentTuple, exportIgnitions } from './foreignConfigLayers.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { refuseOversizedForeignXml, rocksimStageCount, rktSiblingTubePair, type RktTubeSiblings } from './foreignPartPrecount.js';
 import { readAuditMasses } from './preflightAudit.js';
+import { flownCanopyVent } from '../tree/canopyVent.js';
+import { MAX_STATED_GUIDES, rktGuideLengthText, sameRktGuideLength, usableRktGuideLength } from './statedGuides.js';
 
 export const MAX_RKT_SIMULATION_RECORDS = 4096;
 
@@ -549,8 +551,29 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const rootFallback = !documentDesign && xmlLocalName(root.tagName) === 'RockSimDocument';
   const design = documentDesign ?? (rootFallback ? root.querySelector(':scope > DesignInformation > RocketDesign') : null);
   if (!design) throw new Error('Not a RockSim design file (missing RocketDesign)');
-  const appWritten = xml.includes('<!-- MMRocket Sim: keep fin rotations -->');
-  let podAngleFrame: RktPodAngleFrame | undefined = xml.includes(RKT_ABSOLUTE_POD_ANGLES) ? 'absolute' : undefined;
+  // Dec21:S1b-g4 and W1-m. A marker belongs to the selected design or to
+  // the document around it. Comments inside other designs belong to them.
+  const hasMarker = (marker: string): boolean => {
+    if (!xml.includes(marker)) return false;
+    const value = marker.slice(4, -3);
+    const hasComment = (parent: Pick<XmlElement, 'childNodes'>) =>
+      Array.from(parent.childNodes ?? []).some(child => child.nodeType === 8 && child.nodeValue === value);
+    if (hasComment(doc)) return true;
+    for (let parent = design.parentElement; parent; parent = parent.parentElement) {
+      if (hasComment(parent)) return true;
+    }
+    const pending = [design];
+    while (pending.length) {
+      const part = pending.pop()!;
+      if (hasComment(part)) return true;
+      for (const child of Array.from(part.children)) {
+        if (xmlLocalName(child.tagName) !== 'RocketDesign') pending.push(child);
+      }
+    }
+    return false;
+  };
+  const appWritten = hasMarker('<!-- MMRocket Sim: keep fin rotations -->');
+  let podAngleFrame: RktPodAngleFrame | undefined = hasMarker(RKT_ABSOLUTE_POD_ANGLES) ? 'absolute' : undefined;
   const ambiguousPodFrame = podAngleFrame === undefined;
 
   const notes: string[] = encodingNote ? [encodingNote] : [];
@@ -619,6 +642,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   /** Parts whose <PartMfg>/<PartNo> may name a catalogue row - resolved after the tree is built. */
   const pendingLinks: PendingPresetLink[] = [];
   const recoveryCounts = new Map<ComponentNode, number>();
+  const autoRecoveryIds = new Set<string>();
+  const rejectedRecoveryDensities: { node: ComponentNode; density: number; kind: 'surface' | 'line'; shroud?: boolean }[] = [];
   const recoveryStatedMass = new Map<ComponentNode, { originalG: number; addedFabric: boolean }>();
   const readRecoveryCount = (el: XmlElement, node: ComponentNode, tag: string) => {
     const count = num(el, tag, 1);
@@ -904,6 +929,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const rawDensityType = num(el, 'DensityType', 0);
     const densityType = rawDensityType;
     const density = num(el, 'Density', NaN);
+    if (density < 0) rejectedRecoveryDensities.push({ node, density, kind });
     if (!(Number.isFinite(density) && density >= 0)) return;
     if (kind === 'line' && rawDensityType === 0) {
       cautionNote(notes, 'I04.cord-density', `“${noteField(nameOr(node, node.type))}”: the app's conversion of this cord's bulk-typed density uses thickness (or keeps the default material if thickness is unusable); desktop OpenRocket reads the density as kg/m without thickness. ${node['overrideMass'] !== undefined ? 'The active mass override is preserved; density conversion does not change that mass unless the override is removed.' : 'The cord mass can differ between the programs.'} Check cord material, mass, CG and stability before flying.`);
@@ -1519,7 +1545,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           n['packedLength'] ??= packed;
         }
         const cd = num(el, 'DragCoefficient', NaN);
-        if (Number.isFinite(cd) && cd >= 0 && cd !== 0.75) n['cd'] = cd;
+        if (cd === 0.75) autoRecoveryIds.add(n.id!);
+        else if (Number.isFinite(cd) && cd >= 0) n['cd'] = cd;
         // Zero explicitly means no lines, not the kernel's six-line default
         // (audit 2026-10-11, S1b-5); absent/unreadable counts keep that default.
         const lines = integer(el, 'ShroudLineCount', NaN, nameOr(n, 'Parachute'));
@@ -1544,6 +1571,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         // (RockSimCommonConstants.java:116, ParachuteHandler.java:100-103).
         // The arithmetic agrees — kg/mm would make those 16 lines 7.1 kg.
         const lineDensity = num(el, 'ShroudLineMassPerMM', NaN);
+        if (lineDensity < 0) rejectedRecoveryDensities.push({ node: n, density: lineDensity, kind: 'line', shroud: true });
         if (Number.isFinite(lineDensity) && lineDensity >= 0) {
           n['lineDensity'] = lineDensity;
           const lineMat = text(el, ':scope > ShroudLineMaterial');
@@ -1558,7 +1586,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         n['stripWidth'] = num(el, 'Width', 50) / LEN;
         // 0.75 is RockSim's "auto" default — keep our auto instead of pinning it.
         const cd = num(el, 'DragCoefficient', NaN);
-        if (Number.isFinite(cd) && cd >= 0 && cd !== 0.75) n['cd'] = cd;
+        if (cd === 0.75) autoRecoveryIds.add(n.id!);
+        else if (Number.isFinite(cd) && cd >= 0) n['cd'] = cd;
         readRecoveryMaterial(el, n, 'surface');
         return n;
       }
@@ -2491,6 +2520,25 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // comparison. Missing per-device fields are still filled before combining.
   for (const [node, count] of recoveryCounts) node['rktRecoveryCount'] = count;
   applyPresetLinks(pendingLinks, opts?.presets, notes);
+  const rejectedDensityNotes = new Map<string, Set<string>>();
+  for (const { node, density, kind, shroud } of rejectedRecoveryDensities) {
+    if (!liveNodes.has(node)) continue;
+    const quantity = kind === 'surface' ? 'surfaceDensity' : 'lineDensity';
+    const materialName = node[kind === 'surface' ? 'surfaceMaterialName' : 'lineMaterialName'];
+    const suppliedDensity = numOpt(node, quantity);
+    const fallback = KERNEL_DEFAULT_MATERIALS[kind];
+    const material = suppliedDensity === undefined ? `the default recovery material “${fallback.name}”`
+      : typeof materialName === 'string' && materialName ? `the catalogue material “${noteField(materialName)}”`
+        : 'the catalogue material';
+    const perCanopy = shroud && (recoveryCounts.get(node) ?? 1) > 1 ? ' per canopy' : '';
+    const explanation = `the file's ${shroud ? 'shroud-line mass' : 'Density'} ${density} is negative. The app uses ${material} (${noticeQuantity(quantity, suppliedDensity ?? fallback.density, units)}${perCanopy}). Check material, mass and recovery before flying.`;
+    const names = rejectedDensityNotes.get(explanation) ?? new Set<string>();
+    names.add(`“${noteField(nameOr(node, node.type))}”`);
+    rejectedDensityNotes.set(explanation, names);
+  }
+  for (const [explanation, names] of rejectedDensityNotes) {
+    cautionNote(notes, 'I04.recovery-density', `${[...names].join(', ')}: ${explanation}`);
+  }
   for (const node of zeroDensityParts) zeroBulkDensityNote(notes, nameOr(node, node.type), units, node.density);
   for (const node of recoveryNodes) {
     const count = recoveryCounts.get(node);
@@ -2728,7 +2776,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const stage = components[stageOfMount.get(mount.id) ?? stageOfSet(engineSet)];
     const isBottomStage = components.length <= 1
       || mountsIn(components[components.length - 1]?.children ?? []).some((m) => m.id === mount!.id);
-    // The bottom motor never used a negative delay, so there is nothing to report for it.
+    // A negative timer on the bottom motor has a line of its own with its configuration (I11.pad-ignition-delay).
     const ignitionDelay = !Number.isFinite(ignition) ? 0 : isBottomStage ? Math.max(0, ignition)
       : importFlightDelay(ignition, 'ignition', nameOr(stage, 'Stage'), notes, stage?.id);
     const manufacturer = text(engineSet, ':scope > EngineMfg') ?? 'unknown';
@@ -2763,7 +2811,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     } else if (read === 'every') {
       sentinelRefs.set(ref, { kind: every === null ? 'every-unmatched' : every.autoDelay ? 'every-auto' : 'every' });
     }
-    statedIgnition.set(ref, ignitionDelay);
+    statedIgnition.set(ref, isBottomStage && Number.isFinite(ignition) ? ignition : ignitionDelay);
     return ref;
   };
 
@@ -2786,12 +2834,20 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
    * a stage lit at launch over an unpowered one keeps its IgnitionDelay (below).
    */
   const simGroups: { number: number | null; name: string | null; sets: XmlElement[] }[] = [];
-  const siteNum = (el: XmlElement, tag: string): number => {
-    const t = text(el, `:scope > ${tag}`);
-    return t === null ? NaN : parseDecimal(t.trim());
+  const launchField = (el: XmlElement, tag: string) => {
+    const readings: { value: number; raw: string }[] = [];
+    let raw: string | undefined;
+    let unreadable: string | undefined;
+    for (const field of Array.from(el.querySelectorAll(`:scope > ${tag}`))) {
+      const text = field.textContent?.trim() ?? '';
+      if (!text && !field.children.length) continue;
+      raw = text;
+      const parsed = field.children.length ? undefined : finiteDecimal(text);
+      if (parsed === undefined) unreadable ??= noteField(text, 40) || '(blank)';
+      else readings.push({ value: parsed, raw: text });
+    }
+    return { value: readings.at(-1)?.value ?? NaN, raw, unreadable, readings };
   };
-  const siteOf = (sim: XmlElement) => ({
-    latitudeDeg: siteNum(sim, 'LaunchLatitude'), longitudeDeg: siteNum(sim, 'LaunchLongitude') });
   const inRange = (v: number, max: number): boolean => Number.isFinite(v) && v !== 0 && Math.abs(v) <= max;
   const radianLatitude = (v: number): boolean => Math.abs(v - Math.PI / 2) < 0.001;
   const poleLatitude = (v: number): boolean => Math.abs(v - 90) < 0.001;
@@ -2819,6 +2875,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   };
   /** Per configuration: the simulation it came from (file order, 1-based; null = outside any). */
   const cfgSim = new Map<OrkFlightConfig, { number: number | null; name: string | null }>();
+  const refusedBottom = new Set<OrkFlightConfig>();
   const foldedSources = new Map<OrkFlightConfig, { label: string; number: number }[]>();
   const foldedDiagnostics = new Map<OrkFlightConfig, string[]>();
   const seenSets = new Map<string, OrkFlightConfig[]>();
@@ -2828,7 +2885,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   let engineSims = 0;
   for (const g of simGroups) {
     const missing = g.sets.map(e => missingMotorCounts.get(e)).find(n => n !== undefined);
-    const source = `Simulation ${g.number ?? '(outside simulations)'}${g.name?.trim() ? ` (\u201c${noteField(g.name.trim())}\u201d)` : ''}`;
+    const source = `Simulation ${g.number ?? '(outside simulations)'}${g.name?.trim() ? ` (“${noteField(g.name.trim())}”)` : ''}`;
+    const refusalSource = g.name?.trim() ? source.replace(/\)$/, ', name in the file)') : source;
     // Check after the cluster repair moves, including body-tube and lone mounts
     // it cannot repair (audit 2026-10-11, S1b-2). Merged copies can share a
     // motor only when its code, maker and delays agree.
@@ -2848,15 +2906,15 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       .map(es => num(es, 'EngineCount', 1)).find(count => count !== 1);
     const ambiguous = g.sets.some(es => !!text(es, ':scope > EngineCode') && duplicateMountSerials.has(routingSerial(es, 'MountSerialNo') ?? ''));
     const motorLoadoutRefusal = ambiguous
-      ? `Launch refused for ${source}: duplicate component serial numbers make the motor assignments ambiguous. No motors from this configuration were loaded. Assign motors to separate mounts before flying.`
+      ? `Launch refused for ${refusalSource}: duplicate component serial numbers make the motor assignments ambiguous. No motors from this configuration were loaded. Assign motors to separate mounts before flying.`
       : unsupportedCount !== undefined
-      ? `Launch refused for ${source}: EngineCount ${unsupportedCount} cannot be assigned safely to one mount. `
+      ? `Launch refused for ${refusalSource}: EngineCount ${unsupportedCount} cannot be assigned safely to one mount. `
         + 'Assign each motor to a separate mount on Motors & Configuration. No motors from this configuration were loaded.'
       : missing === undefined ? (duplicate
-      ? `Launch refused for ${source}: the file assigns more than one motor to the same mount. `
+      ? `Launch refused for ${refusalSource}: the file assigns more than one motor to the same mount. `
         + 'Assign motors on Motors & Configuration to separate mounts. No motors from this configuration were loaded.'
       : undefined)
-      : `Launch refused for ${source}: the file names ${missing} motor${missing === 1 ? '' : 's'} for mounts that no longer exist in the design. `
+      : `Launch refused for ${refusalSource}: the file names ${missing} motor${missing === 1 ? '' : 's'} for mounts that no longer exist in the design. `
         + 'The app will not guess which tube each motor belongs in. Assign motors on Motors & Configuration to real mounts, '
         + 'or add the missing mounts and assign their motors. No motors from this configuration were loaded.';
     if (motorLoadoutRefusal) cautionNote(notes, 'I12.loadout-refused', motorLoadoutRefusal);
@@ -2962,7 +3020,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const own = simulationRecoveryNotes[g.number - 1]!;
         for (const e of tierLines(own, noteFlags(own))) {
           // Unmatched event text already names its simulation and carries its original tier record.
-          if (e.kind === 'I11.unmatched-recovery') diagnostics.push(e.text);
+          if (e.kind === 'I11.unmatched-recovery' || e.kind === 'I11.conflicting-recovery') flagNote(diagnostics, e);
           else flagNote(diagnostics, { ...e, text: `${label}: ${e.text}` });
         }
       }
@@ -2996,6 +3054,11 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     foldedSources.set(cfg, []);
     foldedDiagnostics.set(cfg, []);
     cfgSim.set(cfg, { number: g.number, name });
+    if (motorLoadoutRefusal && (g.sets.some(es => text(es, ':scope > EngineCode')
+      && stageOfSet(es) === components.length - 1)
+      || [...setsPerMount.keys()].some(mount => mount.id && stageOfMount.get(mount.id) === components.length - 1))) {
+      refusedBottom.add(cfg);
+    }
     configs.push(cfg);
     if (configs.length > MAX_ORK_CONFIGURATIONS) {
       throw new Error(`This file would open as more than ${MAX_ORK_CONFIGURATIONS} flight configurations, past the ${MAX_ORK_CONFIGURATIONS} the app will open. Reduce the simulations in RockSim and save it again.`);
@@ -3012,6 +3075,11 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       ...(every?.defaultNote ? { defaultNote: every.defaultNote } : {}) });
   }
   const stageIndex = Object.fromEntries(stageOfMount);
+  const simLabel = (c: OrkFlightConfig): string => {
+    const s = cfgSim.get(c)!;
+    const quoted = s.name ? ` (“${noteField(s.name)}”)` : '';
+    return s.number === null ? `The motors listed outside the file's simulations${quoted}` : `Simulation ${s.number}${quoted}`;
+  };
   const stagingNotes = new Map<OrkFlightConfig, string[]>();
   for (const cfg of configs) {
     const own: string[] = [];
@@ -3023,6 +3091,11 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     stagingNotes.set(cfg, own);
     for (const [id, ref] of Object.entries(cfg.motors)) {
       const ignition = { event: knownIgnitionEvent(ref.ignitionEvent) ?? 'automatic', delay: ref.ignitionDelay ?? 0 } satisfies IgnitionTuple;
+      const stated = statedIgnition.get(ref) ?? 0;
+      if (stated < 0 && ignition.event === 'automatic') {
+        const mount = findNode({ components }, id);
+        cautionNote(own, 'I11.pad-ignition-delay', `${simLabel(cfg)}: mount “${noteField(mount ? nameOr(mount, 'Motor mount') : 'Motor mount')}” states an ignition delay of ${stated} s. The app uses Automatic ignition at 0 s. Check when the motor should light before flying.`);
+      }
       if (sparsify(ignitionDefaults[id]!, ignition)) (cfg.ignitions ??= {})[id] = ignition;
       else if (cfg.ignitions) delete cfg.ignitions[id];
     }
@@ -3043,11 +3116,6 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const available = configs.filter((c) => !c.motorLoadoutRefusal && Object.keys(c.motors).length > 0);
   const flyable = available.find(motorsBottom);
   const chosen = flyable ?? available[0] ?? configs[0];
-  const simLabel = (c: OrkFlightConfig): string => {
-    const s = cfgSim.get(c)!;
-    const quoted = s.name ? ` (“${noteField(s.name)}”)` : '';
-    return s.number === null ? `The motors listed outside the file's simulations${quoted}` : `Simulation ${s.number}${quoted}`;
-  };
   const bottomName = noteField(nameOr(components[bottomIdx], 'the bottom stage'));
   /**
    * The sentence saying which simulation was opened, as it reads when `c` is
@@ -3068,18 +3136,22 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       return `${simLabel(c)} was opened with no motors loaded.`;
     }
     if (components.length > 1 && !motorsBottom(c)) {
-      return flyable
+      const refused = [...refusedBottom].map(simLabel);
+      const opening = flyable
         ? `${simLabel(c)} puts no motor on ${bottomName}, and no simulation in this file that motors `
-          + `${bottomName} has a motor there the app can load. It was opened with its lowest stage's motors `
-          + `timed from launch, so ${bottomName} flies along unpowered. Delete that stage in the Design tab to `
-          + 'fly without it, or select its mount there and pick a motor.'
-        : `No simulation in this file puts a motor on ${bottomName}. ${simLabel(c)} was opened `
-          + `with its lowest stage's motors timed from launch, so ${bottomName} flies along unpowered. Delete that `
-          + 'stage in the Design tab to fly without it, or select its mount there and pick a motor.';
+          + `${bottomName} has a motor there the app can load. It was opened`
+        : refused.length
+          ? `${refused.join('; ')} names a motor for ${bottomName}, but its loadout was refused. ${simLabel(c)} was opened`
+          : `No simulation in this file puts a motor on ${bottomName}. ${simLabel(c)} was opened`;
+      return opening + ` with its lowest stage's motors timed from launch, so ${bottomName} flies along unpowered. `
+        + 'Delete that stage in the Design tab to fly without it, or select its mount there and pick a motor.';
     }
     if (configs[0] && !motorsBottom(configs[0]) && c !== configs[0]) {
-      return `${simLabel(configs[0])} in this file puts no motor on the launch stage, so it would not `
-        + `leave the pad. ${simLabel(c)} was opened instead — switch under Flight configurations.`;
+      const reason = configs[0].motorLoadoutRefusal
+        ? 'could not be loaded because its motor assignments were refused'
+        : 'in this file puts no motor on the launch stage';
+      return `${simLabel(configs[0])} ${reason}. `
+        + `${simLabel(c)} was opened instead because it motors the launch stage. Switch under Flight configurations.`;
     }
     if (configs.length > 1) {
       return `This file stores ${engineSims} RockSim simulations with motors, in ${configs.length} `
@@ -3166,8 +3238,39 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // its own default" — the note below says what happened instead.
   const siteNoteGroups: string[][] = [];
   // Candidate coordinates are document evidence, shared by every loadout.
-  const sites = new Map(simEls.map(sim => [sim, { site: siteOf(sim), altitude: siteNum(sim, 'LaunchAltitude') }]));
+  const sites = new Map(simEls.map(sim => {
+    const latitude = launchField(sim, 'LaunchLatitude');
+    const longitude = launchField(sim, 'LaunchLongitude');
+    const elevation = launchField(sim, 'LaunchAltitude');
+    return [sim, { site: { latitudeDeg: latitude.value, longitudeDeg: longitude.value },
+      altitude: elevation.value, latitude, longitude, elevation }] as const;
+  }));
   const candidateSites = [...sites.values()].map(({ site }) => site).filter(usableSite);
+  const designGuide = launchField(design, 'LaunchGuideLength');
+  const guides = simEls.map(sim => {
+    const field = launchField(sim, 'LaunchGuideLen');
+    const last = field.readings.at(-1);
+    // Dec21:BX-22. Corroborate metres before assuming millimetres. A
+    // matching copy in this simulation takes precedence over the design.
+    const mmCopy = last && field.readings.find(reading =>
+      reading !== last && Math.abs(reading.value - last.value * LEN) <= 0.01);
+    const metreCopy = last && field.readings.some(reading =>
+      reading !== last && Math.abs(reading.value * LEN - last.value) <= 0.01);
+    const corroborated = !metreCopy && Math.abs(field.value * LEN - designGuide.value) <= 0.01;
+    const metres = mmCopy ? mmCopy.value / LEN : corroborated ? field.value : field.value / LEN;
+    return { ...field, stated: last?.raw ?? field.raw, metres: usableRktGuideLength(metres) ? metres : undefined };
+  });
+  const hasGuideFields = designGuide.raw !== undefined || guides.some(guide => guide.raw !== undefined);
+  const hasUsableGuide = guides.some(guide => guide.metres !== undefined);
+  // Recognize the minimal export shape already shipped, without changing its bytes.
+  const exportDesignFields = new Set(['Name', 'StageCount', 'Stage3Mass', 'Stage2Mass', 'Stage1Mass',
+    'Stage3CG', 'Stage2CGAlone', 'Stage1CGAlone', 'UseKnownMass', 'Stage3Parts', 'Stage2Parts', 'Stage1Parts', 'SimulationEventList']);
+  const exportSimFields = new Set(['SimulationName', 'Stage1Engines', 'Stage2Engines', 'Stage3Engines', 'SimulationEvents']);
+  const ownLaunchShape = !hasGuideFields && text(root, ':scope > FileVersion') === '4'
+    && design.querySelector(':scope > Stage1Parts') !== null && simEls.length <= 1
+    && Array.from(design.children).every(el => exportDesignFields.has(el.tagName))
+    && simEls.every(sim => sim.querySelector(':scope > Stage1Engines') !== null
+      && Array.from(sim.children).every(el => exportSimFields.has(el.tagName)));
   const readSite = (chosen: OrkFlightConfig | undefined) => {
     const notes: string[] = [];
     siteNoteGroups.push(notes);
@@ -3176,8 +3279,12 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     let launch: OrkImportResult['launch'];
     let launchSiteRefused = false;
     let longitudeCheck: OrkImportResult['longitudeCheck'];
+    const location = 'under Launch conditions on Motors & Configuration';
+    const otherConditions = 'The app reads no other launch condition from a .rkt.';
+    const launchSummary = (text: string) => flagNote(notes, { kind: 'I24.rkt-launch', tier: 'information', text });
     if (siteSim) {
-      const { site, altitude: alt } = sites.get(siteSim)!;
+      const { site, altitude: alt, latitude, longitude, elevation } = sites.get(siteSim)!;
+      const source = openedSim !== null && chosen ? simLabel(chosen) : 'Simulation 1';
       if (usableSite(site)) {
         launch = { latitudeDeg: site.latitudeDeg, longitudeDeg: site.longitudeDeg };
         if (Number.isFinite(alt)) {
@@ -3192,33 +3299,51 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           chosen ? cfgSim.get(chosen)?.name || `Simulation ${cfgSim.get(chosen)?.number ?? 1}` : 'Simulation 1',
           opts?.horizontalDistanceUnit ?? units.distance));
       } else {
-        const latRaw = text(siteSim, ':scope > LaunchLatitude');
-        const lonRaw = text(siteSim, ':scope > LaunchLongitude');
-        if (latRaw !== null || lonRaw !== null) {
+        const latRaw = latitude.raw;
+        const lonRaw = longitude.raw;
+        if (latRaw !== undefined || lonRaw !== undefined) {
           // What the file carried, as it carried it: a number as a number, an
           // unreadable one quoted, a missing one named.
-          const said = (raw: string | null, v: number, what: string): string => raw === null ? `no ${what}`
+          const said = (raw: string | undefined, v: number, what: string): string => raw === undefined ? `no ${what}`
             : Number.isFinite(v) ? `${what} ${String(v)}°` : `${what} “${noteField(raw.trim(), 40)}”`;
           // The reader names the refused site; the browser separately explains
           // the conditions it retains (retainedLaunchNote).
-          cautionNote(notes, 'I24.site-retained', `${chosen ? simLabel(chosen) : 'The file’s first simulation'} states its launch site as `
+          cautionNote(notes, 'I24.site-retained', `${source} states its launch site as `
             + `${said(latRaw, site.latitudeDeg, 'latitude')}, ${said(lonRaw, site.longitudeDeg, 'longitude')}`
             + `${Number.isFinite(alt) ? `, site altitude ${noticeQuantity('altitude', alt, units)}` : ''}; `
             + (radianLatitude(site.latitudeDeg) || poleLatitude(site.latitudeDeg)
               ? `that latitude looks unset — it is ${radianLatitude(site.latitudeDeg)
                 ? 'π/2, 90° written in radians' : '90°, the North Pole'}, a figure many RockSim files carry in `
                 + 'place of a site. The app takes a site only when its latitude and longitude are both non-zero and in '
-                + 'range and the latitude is not 90° (or π/2), and reads'
-              : 'the app takes a site only when its latitude and longitude are both non-zero and in range, and reads')
-            + ' no other launch condition from a '
-            + '.rkt. No launch site was taken from this record. Check the launch conditions before flying.');
+                + 'range and the latitude is not 90° (or π/2).'
+              : 'the app takes a site only when its latitude and longitude are both non-zero and in range.')
+            + ' No launch site was taken from this record. Check the launch conditions before flying.');
           launchSiteRefused = true;
         }
+      }
+      for (const [field, label, setting] of [[latitude, 'latitude', 'Latitude'], [longitude, 'longitude', 'Longitude'],
+        [elevation, 'site altitude', 'Site altitude']] as const) {
+        if (field.unreadable === undefined || (field !== elevation && launchSiteRefused && !Number.isFinite(field.value))) continue;
+        const kept = launch && Number.isFinite(field.value)
+          ? `uses the last readable ${label} in this record`
+          : `keeps your ${setting} setting`;
+        cautionNote(notes, 'I24.site-retained', `${source} has an unreadable ${label} (“${field.unreadable}”). The app ${kept} under Launch conditions on Motors & Configuration. Check the launch site before flying.`);
       }
       const representative = `Simulation ${openedSim ?? 1}`;
       const retainedAltitude = launch?.launchAltitudeM ?? alt;
       for (const folded of chosen ? foldedSources.get(chosen)! : []) {
         const incoming = sites.get(simEls[folded.number - 1]!)!;
+        for (const [field, label, used] of [
+          [incoming.latitude, 'latitude', launch?.latitudeDeg],
+          [incoming.longitude, 'longitude', launch?.longitudeDeg],
+          [incoming.elevation, 'site altitude', launch?.launchAltitudeM],
+        ] as const) {
+          if (field.unreadable === undefined) continue;
+          const display = used == null ? undefined : label === 'site altitude' ? noticeQuantity('altitude', used, units) : `${noticeNumber(used, 6)}°`;
+          const kept = display === undefined ? `keeps the ${label} setting`
+            : `uses ${representative}’s ${label} of ${display}`;
+          cautionNote(notes, 'I24.folded-site', `${folded.label} has an unreadable ${label} (“${field.unreadable}”). The shared configuration ${kept}.`);
+        }
         const coordinatesDiffer = String(incoming.site.latitudeDeg) !== String(site.latitudeDeg)
           || String(incoming.site.longitudeDeg) !== String(site.longitudeDeg);
         const altitudeDiffers = incoming.altitude !== alt && !Object.is(incoming.altitude, alt)
@@ -3248,6 +3373,41 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           : `took no launch site from ${representative}, which stated ${representativeSite}`;
         cautionNote(notes, 'I24.folded-site', `${folded.label} stated ${difference}. The shared configuration ${kept}. Check the launch site before flying.`);
       }
+      const guide = chosen && openedSim === null ? undefined : guides[(openedSim ?? 1) - 1];
+      const guideM = guide?.metres;
+      if (guideM !== undefined) {
+        launch = { ...launch, launchRodLengthM: guideM };
+        const different = guides.filter(other => other.metres !== undefined && !sameRktGuideLength(other.metres, guideM)).length;
+        notes.push(`${source} states a guide length of ${rktGuideLengthText(guideM)}. The app set Rod length to that value ${location}.`
+          + (different ? ` ${different} other simulation${different === 1 ? ' states' : 's state'} a different guide length.` : '')
+          + ` ${otherConditions} Check wind and Rod angle there before flying.`);
+        if (guide?.unreadable !== undefined) cautionNote(notes, 'I24.guide-length', `${source} has an unreadable guide length (“${guide.unreadable}”). The app uses the readable length in this record for Rod length ${location}.`);
+      } else if (hasGuideFields && guide && (guide.stated !== undefined || !hasUsableGuide)) {
+        const stated = guide.stated === undefined ? 'does not state a guide length'
+          : `states an unusable guide length (“${noteField(guide.stated, 40)}”)`;
+        cautionNote(notes, 'I24.guide-length', `${source} ${stated}. Check Rod length ${location} before flying.`);
+      } else if (hasGuideFields && !guide) {
+        cautionNote(notes, 'I24.guide-length', `The motors listed outside the file’s simulations have no guide length of their own. Check Rod length ${location} before flying.`);
+      }
+      for (const folded of chosen ? foldedSources.get(chosen)! : []) {
+        const incoming = guides[folded.number - 1]!;
+        if (incoming.metres === undefined && incoming.stated !== undefined) {
+          cautionNote(notes, 'I24.folded-guide', `${folded.label} states an unusable guide length (“${noteField(incoming.stated, 40)}”). Check Rod length ${location} before flying.`);
+        } else if (incoming.unreadable !== undefined) {
+          cautionNote(notes, 'I24.folded-guide', `${folded.label} has an unreadable guide length (“${incoming.unreadable}”). Check Rod length ${location} before flying.`);
+        }
+      }
+      if (guideM === undefined && launch?.latitudeDeg !== undefined) {
+        launchSummary(`${source} supplied the launch site, but no usable guide length. ${otherConditions} Check Rod length, wind and Rod angle ${location} before flying.`);
+      } else if (guideM === undefined && !ownLaunchShape) {
+        launchSummary(hasUsableGuide || candidateSites.length
+          ? 'The app reads only the launch site and the guide length from a .rkt. Neither was usable for the opened configuration.'
+          : 'The app reads only the launch site and the guide length from a .rkt, and this file states neither usable.');
+      }
+    } else if (designGuide.raw !== undefined) {
+      flagNote(notes, { kind: 'I24.guide-length', tier: 'information', text: 'The design states a guide length. The app uses a simulation’s guide length only, and this file has no simulation.' });
+    } else if (!ownLaunchShape) {
+      launchSummary('The app reads only the launch site and the guide length from a .rkt, and this file states neither usable.');
     }
     return { data: { launch, ...(launchSiteRefused ? { launchSiteRefused: true as const } : {}), longitudeCheck }, notes };
   };
@@ -3255,7 +3415,16 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   for (const config of configs) {
     const site = readSite(config);
     configLaunch[config.id] = site.data;
-    configNotes[config.id]!.push(...site.notes);
+    const simulation = cfgSim.get(config)!.number;
+    if (hasUsableGuide && simulation !== null) {
+      const folded = foldedSources.get(config)!;
+      const sources = [simulation, ...folded.map(source => source.number)];
+      config.statedGuides = sources.slice(0, MAX_STATED_GUIDES)
+        .map(number => ({ simulation: number, lengthM: guides[number - 1]!.metres ?? null }));
+      if (sources.length > MAX_STATED_GUIDES) cautionNote(site.notes, 'I24.guide-length',
+        `Only the first ${MAX_STATED_GUIDES} guide records for this configuration can be kept. Check the remaining simulations’ guide lengths before flying.`);
+    }
+    configNotes[config.id] = [...new Set([...configNotes[config.id]!, ...site.notes])];
   }
   const fallbackSite = chosen ? undefined : readSite(undefined);
   const { launch, launchSiteRefused, longitudeCheck } = chosen ? configLaunch[chosen.id]! : fallbackSite!.data;
@@ -3276,6 +3445,31 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   refuseTooManyParts(components);
   const tree: FlightTree = { ...recordCurrentPlacement(sanitizeTree({ name, components }, notes, units)),
     ...(Object.keys(ignitionDefaults).length ? { ignitionDefaults } : {}) };
+  const autoDevices = new Map<'information' | 'caution', Map<string, string[]>>();
+  for (const node of recoveryIn(tree.components)) {
+    if (!node.id || !autoRecoveryIds.has(node.id)) continue;
+    const nominal = kernelRecoveryCd(node);
+    const hole = nnum(node, 'spillHoleDiameter', 0);
+    const vent = node.type === 'parachute' && hole > 0 ? flownCanopyVent(node, hole) : null;
+    const cd = nominal * (vent?.areaFraction ?? 1);
+    const tier = Math.abs(cd - 0.75) > 0.75 * 0.2 + Number.EPSILON ? 'caution' : 'information';
+    const choice = `${noticeNumber(nominal, 4)}${vent ? ` (${noticeNumber(cd, 2)} with its spill hole)` : ''}, `
+      + (numOpt(node, 'cd') === undefined ? 'the app’s automatic value' : 'the catalogue value');
+    const byValue = autoDevices.get(tier) ?? new Map<string, string[]>();
+    const names = byValue.get(choice) ?? [];
+    names.push(`“${noteField(nameOr(node, node.type))}”`);
+    byValue.set(choice, names);
+    autoDevices.set(tier, byValue);
+  }
+  for (const [tier, byValue] of autoDevices) {
+    const devices = [...byValue].map(([choice, names]) => {
+      const shown = [...new Set(names)];
+      const count = names.length === shown.length ? '' : ` (${names.length} devices)`;
+      return `${shown.join(' and ')}${count} ${names.length > 1 ? 'fly' : 'flies'} at ${choice}.`;
+    }).join(' ');
+    flagNote(notes, { kind: 'I04.auto-recovery-cd', tier, text: 'RockSim writes 0.75 when no drag coefficient was entered. '
+      + devices + (tier === 'caution' ? ' If you entered 0.75 yourself, type it again under the part’s Drag coefficient.' : '') });
+  }
   const recoveryPinIds = new Set(recoveryNodes.filter(node => recoveryStatedMass.has(node)).map(node => node.id));
   const pinnedRecovery = recoveryIn(tree.components).filter(node => recoveryPinIds.has(node.id));
   if (pinnedRecovery.length) {
@@ -3466,8 +3660,7 @@ const writeDeploymentNotes = (
     cautionNote(notes, 'I11.unknown-trigger',
       `${unknown.length === 1 ? 'One deployment trigger uses' : 'Some deployment triggers use'} a RockSim `
       + `code this app does not recognise (${listed.join(', ')}${remaining ? ` and ${remaining} more code${remaining === 1 ? '' : 's'}` : ''}); `
-      + `${unknown.length === 1 ? 'that device keeps' : 'those devices keep'} the default trigger — `
-      + 'check the deployment settings before flying.',
+      + 'the app skips such events. Check the deployment settings before flying.',
     );
   }
 };
@@ -3484,7 +3677,21 @@ const readDeploymentEvents = (
   diagnostics = newDeploymentNotes(),
 ): Map<string, RktTrigger> => {
   const seen = new Map<string, RktTrigger>();
+  const statedTriggers = new Map<string, string>();
   const ambiguous = new Set<string>();
+  const conflicts = new Map<string, Set<string>>();
+  const describe = (t: RktTrigger) => t.deployEvent === 'altitude'
+    ? `at ${noticeQuantity('altitude', t.deployAltitude!, units)} descending`
+    : t.deployEvent === 'apogee' ? 'at apogee'
+      : `at the ejection charge${t.deployDelay ? ` + ${t.deployDelay} s` : ''}`;
+  const statedTrigger = (t: RktTrigger | number) => {
+    if (typeof t === 'number') return `unknown event type ${t}`;
+    if (t.altitudeFallback === 'missing') return 'at an unstated altitude';
+    if (t.altitudeFallback) return `at ${noticeQuantity('altitude', t.altitudeFallback.value, units)} descending`;
+    if (t.rejectedDelay !== undefined) return `at the ejection charge with a stated delay of ${t.rejectedDelay} s`;
+    return describe(t);
+  };
+  const triggerKey = (t: RktTrigger | number) => JSON.stringify(t);
   const ownNotes = (serial: string): string[] => {
     let own = diagnostics.cautions.get(serial);
     if (!own) { own = []; diagnostics.cautions.set(serial, own); }
@@ -3498,7 +3705,7 @@ const readDeploymentEvents = (
         `${source}: an active recovery event has no usable device serial, so the trigger was ignored. Check the intended deployment before flying.`);
       continue;
     }
-    if (seen.has(serial) || ambiguous.has(serial)) continue;
+    if (ambiguous.has(serial)) continue;
     const node = serialToNode.get(serial);
     if (!node) {
       cautionNote(ownNotes(serial), 'I11.unmatched-recovery', `${source}: recovery event serial “${noteField(serial)}” names no recovery device, so the trigger was ignored. Check the intended deployment before flying.`);
@@ -3510,6 +3717,18 @@ const readDeploymentEvents = (
       ambiguous.add(serial);
       continue;
     }
+    const previous = seen.get(serial);
+    const t = rktTrigger(ev, num);
+    if (previous) {
+      const sameFallback = (previous.altitudeFallback || previous.rejectedDelay !== undefined)
+        && t && typeof t !== 'number' && !t.altitudeFallback && t.rejectedDelay === undefined && describe(t) === describe(previous);
+      if (t !== null && !sameFallback && statedTriggers.get(serial) !== triggerKey(t)) {
+        const discarded = conflicts.get(serial) ?? new Set<string>();
+        discarded.add(statedTrigger(t));
+        conflicts.set(serial, discarded);
+      }
+      continue;
+    }
     const hasProCondition = Array.from(ev.children).some((field) =>
       /^Test(?:Type|Condition|Value)/.test(field.tagName)
       && (field.textContent ?? '').split(',').some((raw) => {
@@ -3517,8 +3736,6 @@ const readDeploymentEvents = (
         return value !== 0 && !(field.tagName === 'TestType' && value === 28);
       }));
     if (num(ev, 'ProEvent', 0) !== 0 || hasProCondition) diagnostics.pro.set(serial, noteField(nameOr(node, node.type)));
-    const t = rktTrigger(ev, num, delay => delay < 0
-      ? importFlightDelay(delay, 'deployment', nameOr(node, node.type), ownNotes(serial), node.id) : delay);
     if (t === null) continue;
     if (typeof t === 'number') {
       const serials = diagnostics.unknown.get(t) ?? new Set<string>();
@@ -3526,14 +3743,28 @@ const readDeploymentEvents = (
       diagnostics.unknown.set(t, serials);
       continue;
     }
+    statedTriggers.set(serial, triggerKey(t));
     if (t.deployAltitude !== undefined && t.deployAltitude > MAX_EVENT_ALTITUDE_M) {
       cautionNote(ownNotes(serial), 'I04.limits', `${noteField(nameOr(node, node.type))}: deployment altitude ${noticeQuantity('altitude', t.deployAltitude, units)} exceeds the displayable range; set to ${noticeQuantity('altitude', MAX_EVENT_ALTITUDE_M, units)}. Check the deployment before flying.`);
       t.deployAltitude = MAX_EVENT_ALTITUDE_M;
     }
     seen.set(serial, t);
-    if (t.missingAltitude || (t.deployEvent === 'apogee' && num(ev, 'Type', 0) === 5)) {
-      cautionNote(ownNotes(serial), 'I11.altitude-trigger', `${noteField(nameOr(node, node.type))} at apogee (the file asks for an altitude but names none). Check deployment before flying.`);
+    if (t.altitudeFallback) {
+      const device = noteField(nameOr(node, node.type));
+      const fallback = t.altitudeFallback === 'missing'
+        ? `${device} at apogee (the file asks for an altitude but names none).`
+        : `${device}: the file states ${noticeQuantity('altitude', t.altitudeFallback.value, units)} and needs a positive altitude. The app deploys at apogee.`;
+      cautionNote(ownNotes(serial), 'I11.altitude-trigger', `${fallback} Check deployment before flying.`);
     }
+    if (t.rejectedDelay !== undefined) {
+      cautionNote(ownNotes(serial), 'I11.deploy-delay', `${noteField(nameOr(node, node.type))}: the file states a deployment delay of ${t.rejectedDelay} s. The app deploys at the ejection charge with no added delay. Check deployment before flying.`);
+    }
+  }
+  for (const [serial, discarded] of conflicts) {
+    const node = serialToNode.get(serial)!;
+    const examples = [...discarded].slice(0, 5);
+    const more = discarded.size > examples.length ? ` and ${discarded.size - examples.length} more` : '';
+    cautionNote(ownNotes(serial), 'I11.conflicting-recovery', `${source}: “${noteField(nameOr(node, node.type))}” has conflicting recovery events. The app deploys ${describe(seen.get(serial)!)} and skips the later events (${examples.join(', ')}${more}). Check deployment before flying.`);
   }
   writeDeploymentNotes(diagnostics, notes);
   return seen;
@@ -3544,7 +3775,8 @@ interface RktTrigger {
   deployEvent: 'ejection' | 'apogee' | 'altitude';
   deployDelay?: number;
   deployAltitude?: number;
-  missingAltitude?: true;
+  altitudeFallback?: 'missing' | { value: number };
+  rejectedDelay?: number;
 }
 
 /**
@@ -3553,7 +3785,7 @@ interface RktTrigger {
  * (audit 2026-09-22 review) so the opened simulation's own list can be read
  * the same way and compared.
  */
-function rktTrigger(ev: XmlElement, num: NumReader, deployDelay: (value: number) => number): RktTrigger | number | null {
+function rktTrigger(ev: XmlElement, num: NumReader): RktTrigger | number | null {
   const type = num(ev, 'Type', 0);
   switch (type) {
     case 0:
@@ -3561,19 +3793,19 @@ function rktTrigger(ev: XmlElement, num: NumReader, deployDelay: (value: number)
     case 1:
       return { deployEvent: 'ejection' };
     case 2: {
-      const delay = deployDelay(num(ev, 'DeplyTime', 0));
+      const delay = num(ev, 'DeplyTime', 0);
       return delay > 0
         ? { deployEvent: 'ejection', deployDelay: delay }
-        : { deployEvent: 'ejection' };
+        : { deployEvent: 'ejection', ...(delay < 0 ? { rejectedDelay: delay } : {}) };
     }
     case 4:
       return { deployEvent: 'apogee' };
     case 5: {
-      const alt = num(ev, 'DeployAltitude', 0);
+      const alt = num(ev, 'DeployAltitude', NaN);
       // Altitude trigger with no altitude: apogee is the only honest reading.
       return alt > 0
         ? { deployEvent: 'altitude', deployAltitude: alt }
-        : { deployEvent: 'apogee', missingAltitude: true };
+        : { deployEvent: 'apogee', altitudeFallback: Number.isFinite(alt) ? { value: alt } : 'missing' };
     }
     default:
       return type;

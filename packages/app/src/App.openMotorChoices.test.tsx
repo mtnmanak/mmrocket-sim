@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from './App.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
+import { siToUi } from './prefs/units.js';
 import { DEFAULT_CONDITIONS } from './services/launchConditions.js';
 import type { SessionState } from './services/session.js';
 import { APP_VERSION } from './version.js';
@@ -278,6 +279,83 @@ async function answerStatedMotor() {
   return before;
 }
 
+it('Dec21:BX-22 shows the selected RockSim guide note through switches, Results and autosave', async () => {
+  const [motor] = parseEng('RktGuide 24 60 3-5 0.01 0.04 Estes\n0 0\n0.1 30\n0.5 0');
+  const row = exToDbEntry(motor!);
+  const real = await vi.importActual<typeof import('./services/importApply.js')>('./services/importApply.js');
+  vi.mocked(resolveImportMotors).mockImplementationOnce(imported => real.resolveImportMotors(imported,
+    ref => matchImportedMotor(ref, { catalogue: [row], exMotors: [],
+      fetchSpec: async (_, delay) => exToMotorSpec(motor!, delay) })));
+  const simulation = (name: string, guideMm: number, delay: number) => `<SimulationResults><SimulationName>${name}</SimulationName>
+    <LaunchGuideLen>${guideMm}</LaunchGuideLen><Stage3Engines><EngineSet><EngineCode>RktGuide</EngineCode>
+    <EngineMfg>Estes</EngineMfg><MountSerialNo>1</MountSerialNo><EjectionDelay>${delay}</EjectionDelay>
+    </EngineSet></Stage3Engines></SimulationResults>`;
+  const xml = `<RockSimDocument><DesignInformation><RocketDesign><Name>Guide choices</Name><StageCount>1</StageCount>
+    <Stage3Parts><BodyTube><Name>Mount</Name><SerialNo>1</SerialNo><OD>26</OD><ID>24</ID><Len>300</Len>
+    <IsMotorMount>1</IsMotorMount></BodyTube></Stage3Parts></RocketDesign></DesignInformation>
+    <SimulationResultsList>${simulation('Opened guide', 4572, 3)}${simulation('Short guide', 914.4, 5)}
+    </SimulationResultsList></RockSimDocument>`;
+  const chosenGuideNote = 'Simulation 2 states a guide length of 0.9144 m (3 ft)';
+  const notice = () => host.querySelector('[aria-label="Notices"]')?.textContent ?? '';
+  const choose = async (label: string, rodM = 4.572) => {
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
+    const option = [...select.options].find(candidate => candidate.textContent?.startsWith(label))!;
+    await act(async () => {
+      select.value = option.value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    act(() => { flush(); });
+    expect(stored().launch.launchRodLengthM).toBeCloseTo(rodM, 8);
+  };
+  const picker = host.querySelector<HTMLInputElement>('input[aria-label="Open a design file"]')!;
+  Object.defineProperty(picker, 'files', { configurable: true, value: [new File([xml], 'Guides.rkt')] });
+  await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
+  if (button('Open without saving')) await act(async () => button('Open without saving').click());
+  await waitFor(() => notice().includes('1 other simulation states a different guide length'));
+  await act(async () => button('Motors & Configuration').click());
+  await choose('Short guide');
+  expect(notice()).toContain(chosenGuideNote);
+  batchCapture.live = true;
+  await act(async () => button('Batch simulate motors…').click());
+  const batch = host.querySelector('[aria-label="Batch simulate motors"]')!;
+  expect([...batch.querySelectorAll('.message-caution')].map(note => note.textContent))
+    .toContainEqual(expect.stringContaining(chosenGuideNote));
+  await act(async () => button('✕ Close').click());
+  await choose('Opened guide');
+  expect(notice()).not.toContain(chosenGuideNote);
+  await choose('Short guide');
+  await act(async () => button('Results').click());
+  expect(notice()).toContain(chosenGuideNote);
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
+  expect(notice()).toContain(chosenGuideNote);
+  await act(async () => button('Motors & Configuration').click());
+  const rod = host.querySelector<HTMLInputElement>('[data-launch-field="launchRodLengthM"] input')!;
+  const rodUnit = rod.closest('.field')!.querySelector('select')!.value;
+  await act(async () => {
+    rod.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(rod, String(siToUi('length', rodUnit, 0.9144)));
+    rod.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => rod.blur());
+  act(() => { flush(); });
+  expect(stored().launch.launchRodLengthM).toBeCloseTo(0.9144, 8);
+  expect(notice()).not.toContain(chosenGuideNote);
+  await choose('Opened guide', 0.9144);
+  const openedGuideNote = 'Simulation 1 states a guide length of 4.572 m (15 ft), but Rod length is 0.9144 m (3 ft)';
+  expect(notice()).toContain(openedGuideNote);
+  // A configuration switch is not an edit of the design: it starts the history over, with a stated guide too.
+  expect(host.querySelector<HTMLButtonElement>('[data-history-button="undo"]')!.disabled).toBe(true);
+  expect(stored().launch.launchRodLengthM).toBeCloseTo(0.9144, 8);
+  await act(async () => button('+ New from loaded motors').click());
+  act(() => { flush(); });
+  expect(stored().savedConfigs).toHaveLength(3);
+  expect(stored().savedConfigs?.find(config => config.id === stored().activeConfigId)?.statedGuides)
+    .toEqual([{ simulation: 1, lengthM: 4.572 }]);
+  expect(notice()).toContain(openedGuideNote);
+}, 30_000);
+
 it('O10 applies the chosen RockSim booster to upper-stage ignition and replaces the provisional staging notice', async () => {
   const boosterText = 'F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0';
   const booster = parseEng(boosterText)[0]!;
@@ -319,7 +397,7 @@ it('O10 applies the chosen RockSim booster to upper-stage ignition and replaces 
     expect(effectiveIgnition()).toEqual({ event: 'burnout', delay: 1.1 });
     expect(notice()).toContain('set to Auto (optimal)');
     expect(notice()).toContain('after that stage\'s burnout');
-    expect(notice()).toContain('the Launch panel keeps the settings you had');
+    expect(notice()).toMatch(/launch conditions keep the settings you had/i);
 
     const input = dialog()!.querySelector<HTMLInputElement>('input[aria-label="Import motor files for Enerjet F67"]')!;
     Object.defineProperty(input, 'files', { configurable: true, value: [new File([boosterText], 'Booster.eng')] });
@@ -339,14 +417,14 @@ it('O10 applies the chosen RockSim booster to upper-stage ignition and replaces 
     expect(notice()).toContain('set to Auto (optimal)');
     expect(notice()).toContain('after that stage\'s burnout');
     expect(notice()).not.toContain('this takes 6 s');
-    expect(notice()).toContain('the Launch panel keeps the settings you had');
+    expect(notice()).toMatch(/launch conditions keep the settings you had/i);
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true })));
     flush();
     expect(effectiveIgnition()).toEqual({ event: 'ejectioncharge', delay: 1.1 });
     expect(notice()).toContain('this takes 6 s');
     expect(notice()).not.toContain('set to Auto (optimal)');
     expect(notice()).not.toContain('after that stage\'s burnout');
-    expect(notice()).toContain('the Launch panel keeps the settings you had');
+    expect(notice()).toMatch(/launch conditions keep the settings you had/i);
   } finally {
     setCatalogueOverlay(null);
   }

@@ -13,9 +13,9 @@ import { bundledDigestOwners, type RepairedMotorSpec } from './thrustcurve.js';
 import { launchFieldLabels } from './formatLoss.js';
 import type { RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, FlightTree, MountMotor, SavedConfig } from '../model/design.js';
-import { savedConfigLabel } from '../model/design.js';
+import { loadoutRefusalEvidence, loadoutRefusalMessage, savedConfigLabel } from '../model/design.js';
 import { namedBatchMounts } from './batchLoadout.js';
-import { DEFAULT_MAX_FLIGHT_TIME_S, DEFAULT_TIME_STEP_S, flownMaxFlightTimeS, type LaunchConditions } from './launchConditions.js';
+import { DEFAULT_CONDITIONS, DEFAULT_MAX_FLIGHT_TIME_S, DEFAULT_TIME_STEP_S, flownMaxFlightTimeS, type LaunchConditions } from './launchConditions.js';
 import type { NoticeSeverity } from '../components/NoticeBar.js';
 import { designFingerprint, type DesignSnapshot } from './dirtyState.js';
 import { LEGACY_PAD_MASS_KEY } from './hardwareMass.js';
@@ -35,9 +35,10 @@ import {
 import { followNozzle, installedStageMotorKey, stageMotors, type StageMotors } from './nozzleFollow.js';
 import { inactiveStageNames, resolveFlightState, sparsify } from './flightState.js';
 import { resolveRktStaging, type RktImportResult } from './rocksimFile.js';
+import { isStatedGuideNote, rktGuideLengthText, statedGuideNotes } from './statedGuides.js';
 import { inactiveStagesDisclosure } from './runConfiguration.js';
 import {
-  appendNotes, carryFlags, cautionNote, groupText, noteFlags, renameNote, tierLines, type ImportNote, type NoteGroup,
+  appendNotes, carryFlags, cautionNote, flagNote, groupText, isStringNoteArray, noteFlags, renameNote, tierLines, type ImportNote, type NoteGroup,
 } from './importNotes.js';
 import type { TreeHistory } from '../hooks/useTreeHistory.js';
 import { numOrNull } from '../tree/nodeNum.js';
@@ -74,7 +75,7 @@ import {
 /**
  * What the design importers hand the shared apply path (file open AND share
  * link). Structural subset of OrkTreeImportResult so importRkt/importCdx1
- * results fit too — a .rkt's `launch` holds its launch site at most, and a
+ * results fit too — a .rkt's `launch` can hold its site and rod length, and a
  * .CDX1's only what RASAero states; the flight-configuration fields are
  * optional.
  */
@@ -122,7 +123,7 @@ export function attachedSet(motors: Record<string, MountMotor>): Record<string, 
  * time step in its simulation options — and follows the same rule: a file that
  * names no model opens on the default Spherical Earth rather than inheriting
  * the previous design's. That is a .ork with no simulation, which carries no
- * launch conditions at all, a .rkt, which carries its launch site at most
+ * launch conditions at all, a .rkt, which can supply its site and guide length
  * (board row 80), and a .CDX1, whose launch site has no such setting. A .ork that HAS conditions always names one, because its reader
  * writes desktop's own rule for a missing `<geodeticmethod>` (flat).
  */
@@ -153,6 +154,7 @@ export function retainedLaunchNote(
   format: ImportedDesign['sourceFormat'], prev: LaunchConditions, fromFile: Partial<LaunchConditions> | undefined,
   /** The importer has already said which site the file stated and why it was not taken (ImportedDesign.launchSiteRefused). */
   siteRefusedNoted = false,
+  launchAbsenceExplained = false,
 ): string | null {
   if (format !== 'rkt' && format !== 'cdx1' && format !== 'ork') return null;
   const profileReset = prev.windLevels?.length && !fromFile?.windLevels?.length
@@ -161,16 +163,21 @@ export function retainedLaunchNote(
   const kept = (Object.keys(launchFieldLabels) as (keyof LaunchConditions)[])
     .filter(k => !reset.has(k) && k in prev && !(fromFile && k in fromFile));
   let message = '';
-  // A .rkt's own launch conditions are read for the site only (board row 80):
-  // the importer takes it, or names in its own note the site it would not take.
   if (format === 'rkt') {
-    if (!fromFile || !('latitudeDeg' in fromFile)) {
-      if (kept.length) message = siteRefusedNoted
-        ? 'The Launch panel keeps the settings you had for the surface conditions, including the launch site. Those settings will be used for the next flight.'
-        : 'From a .rkt the app reads only the launch site, and none was taken from this one — the Launch panel keeps the settings you had for the surface conditions.';
-    } else if (kept.length) {
-      const took = 'launchAltitudeM' in fromFile ? 'latitude, longitude and site altitude' : 'latitude and longitude';
-      message = `From a .rkt the app reads only the launch site (${took}) — the Launch panel keeps the settings you had for the other surface conditions.`;
+    const site = fromFile?.latitudeDeg !== undefined;
+    const guide = fromFile?.launchRodLengthM !== undefined;
+    if (kept.length && site) {
+      const fields = ['latitude', 'longitude', ...(fromFile.launchAltitudeM !== undefined ? ['site altitude'] : []),
+        ...(guide ? ['Rod length'] : [])];
+      const last = fields.pop()!;
+      const took = `${fields.join(', ')} and ${last}`;
+      message = `The .rkt supplied ${took}. Launch conditions keep the settings you had for the other surface conditions.`;
+    } else if (kept.length && guide) {
+      message = 'The .rkt supplied Rod length. Launch conditions keep the settings you had for the other surface conditions, including the launch site.';
+    } else if (kept.length && siteRefusedNoted) {
+      message = 'Launch conditions keep the settings you had for the surface conditions, including the launch site. Those settings will be used for the next flight.';
+    } else if (kept.length && !launchAbsenceExplained) {
+      message = 'The .rkt supplied neither a launch site nor a Rod length. Launch conditions keep the settings you had for the surface conditions.';
     }
   } else if (format === 'ork') {
     if (!fromFile && kept.length) message = `This .ork carries no simulation launch conditions — the Launch panel keeps the settings you had for ${kept.map(k => launchFieldLabels[k]).join(', ')}. Those settings will be used for the next flight.`;
@@ -179,6 +186,15 @@ export function retainedLaunchNote(
     message = `This .CDX1 carries no ${kept.map(k => launchFieldLabels[k]).join(', ')} — the Launch panel keeps the settings you had for those fields.`;
   }
   return (message || profileReset) ? `${message}${profileReset} Check Launch conditions before flying.`.trim() : null;
+}
+
+export function configurationImportNotes(config: SavedConfig | undefined): ImportNote[] {
+  if (!isStringNoteArray(config?.stageMassNotes)) return [];
+  const kinds = isStringNoteArray(config.stageMassNoteKinds) ? config.stageMassNoteKinds : [];
+  return config.stageMassNotes.flatMap((note, index): ImportNote[] => {
+    const kind = kinds[index] ?? 'I17.override-not-applied';
+    return isStatedGuideNote(kind) ? [] : [{ kind, tier: 'caution', text: `At file import: ${noteText(note)}` }];
+  });
 }
 
 /** Every motor an opened design names, resolved. */
@@ -489,6 +505,7 @@ export function planImport(
     launchSiteRefused: pickedLaunch.launchSiteRefused, longitudeCheck: pickedLaunch.longitudeCheck };
   const openRefs = pick ? pick.cfg.motors : imported.motors;
   const openMatches = pick ? pick.matches : resolved.working;
+  const appliedLaunch = importedLaunch(ctx.launch, imported.launch);
   const readerNotes = pick
     ? swapConfigNotes(imported.notes, imported.configNotes, imported.chosenConfigId!, pick.cfg.id, pick.skipNote)
     : imported.notes;
@@ -503,7 +520,25 @@ export function planImport(
   if (imported.newerFormat) carryFlags(notes, readerNotes.filter(n => n.startsWith('Warning: this file uses format '))
     .map(text => ({ kind: 'note', tier: 'caution', text })));
   if (pick) carryFlags(notes, [{ kind: 'I12.reader-pick-skipped', tier: 'caution', text: pick.skipNote }]);
-  const keptLaunch = ctx.headless ? null : retainedLaunchNote(imported.sourceFormat ?? 'ork', ctx.launch, imported.launch, imported.launchSiteRefused === true);
+  const parsedRkt = imported.sourceFormat === 'rkt' && !!imported.configLaunch;
+  const rktSummary = parsedRkt ? tierLines(readerNotes, imported.noteTiers).find(line => line.kind === 'I24.rkt-launch') : undefined;
+  let keptLaunch = ctx.headless ? null : retainedLaunchNote(imported.sourceFormat ?? 'ork', ctx.launch,
+    imported.launch, imported.launchSiteRefused === true, !!rktSummary);
+  if (!ctx.headless && rktSummary && !imported.launch) {
+    const kept = keptLaunch ?? 'Launch conditions keep the settings you had for the surface conditions. Check Launch conditions before flying.';
+    const index = notes.indexOf(rktSummary.text);
+    notes.splice(index, 1);
+    cautionNote(notes, 'I24.launch-retained', `${rktSummary.text} ${kept}`);
+    keptLaunch = null;
+  }
+  if (ctx.headless && parsedRkt && imported.launch?.launchRodLengthM === undefined
+    && (rktSummary || tierLines(readerNotes, imported.noteTiers).some(line => line.kind === 'I24.guide-length'))) {
+    const rod = rktGuideLengthText(appliedLaunch.launchRodLengthM);
+    const setting = appliedLaunch.launchRodLengthM === DEFAULT_CONDITIONS.launchRodLengthM
+      ? `The app flies its default Rod length of ${rod}.` : `The app flies with a Rod length of ${rod}.`;
+    if (rktSummary) notes.splice(notes.indexOf(rktSummary.text), 1);
+    flagNote(notes, { kind: 'I24.rkt-launch', tier: 'information', text: rktSummary ? `${rktSummary.text} ${setting}` : setting });
+  }
   // Load EVERY mount's motor (staged/multi-mount files included).
   //
   // Only motor PROBLEMS go in the note. The successful "Motor: C6-5 (matched
@@ -700,14 +735,24 @@ export function planImport(
         stagingTrouble = flags.some(line => line.tier === 'caution');
       }
     }
+    // Its launch-site and guide lines describe the opened simulation's launch settings, which fly in every configuration:
+    // they do not travel. The staging lines are the ones written for the motors the app found.
+    const ownNotes = (ownEntry(imported.configNotes, cfg.id) ?? []).filter(text => !staged?.previousNotes.includes(text));
+    const cautions = parsedRkt
+      ? tierLines([...ownNotes, ...(staged?.notes ?? [])], [...(imported.noteTiers ?? []), ...noteFlags(staged?.notes ?? [])])
+        .filter(line => line.tier === 'caution' && !line.kind.startsWith('I24.'))
+      : (cfg.stageMassNotes ?? []).map((text, index) => ({ text, kind: cfg.stageMassNoteKinds?.[index] ?? 'I17.override-not-applied' }));
+    const distinctCautions = [...new Map(cautions.map(line => [line.text, line])).values()];
     nextConfigs.push({
       ...(ignitions ? { ignitions } : {}),
       id: cfg.id, name: cfg.name, isDefault: cfg.isDefault, motors: cfgMotors,
       ...(cfg.motorLoadoutRefusal ? { motorLoadoutRefusal: cfg.motorLoadoutRefusal } : {}),
+      ...(cfg.statedGuides ? { statedGuides: cfg.statedGuides } : {}),
       ...(cfg.stageMassOverrides ? { stageMassOverrides: cfg.stageMassOverrides } : {}),
       // Keep the warning with the figures it describes (audit 2026-10-11, S1c-3).
-      ...(cfg.stageMassNotes?.length ? { stageMassNotes: cfg.stageMassNotes } : {}),
-      ...(cfg.stageMassNoteKinds?.length ? { stageMassNoteKinds: cfg.stageMassNoteKinds } : {}),
+      ...(distinctCautions.length ? {
+        stageMassNotes: distinctCautions.map(line => line.text), stageMassNoteKinds: distinctCautions.map(line => line.kind),
+      } : {}),
       ...(cfg.stageActiveness ? { stageActiveness: cfg.stageActiveness } : {}),
       ...(unmatched.length > 0 ? { unmatched } : {}),
       ...(Object.keys(motorLoadNotes).length > 0 ? { motorLoadNotes } : {}),
@@ -742,7 +787,8 @@ export function planImport(
   //
   for (const config of nextConfigs) {
     if (config.motorLoadoutRefusal && !notes.includes(noteText(config.motorLoadoutRefusal))) {
-      cautionNote(notes, 'I12.loadout-refused', noteText(config.motorLoadoutRefusal));
+      const refusal = loadoutRefusalMessage(config, importedTree);
+      if (refusal) cautionNote(notes, 'I12.loadout-refused', refusal, { configuration: config.id });
     }
   }
   const fitWarnings = motorFitWarnings(importedTree, Object.entries(nextMotors), ctx.units, ctx.mountName,
@@ -756,6 +802,9 @@ export function planImport(
   // audit 2026-10-11, S7c-1: retained launch settings do not need motor attention.
   // The previous design's conditions stay, off-screen (D7 I24).
   if (keptLaunch) cautionNote(notes, 'I24.launch-retained', keptLaunch);
+  for (const line of statedGuideNotes(nextConfigs.find(config => config.id === chosenId), appliedLaunch.launchRodLengthM)) {
+    flagNote(notes, line);
+  }
   // @atestani TRF #162, Eric 2026-10-06: confirmed EX matches are information,
   // counted like the other open lines but not treated as motor trouble.
   notes.push(...unconfirmedNotes(infoNotes));
@@ -817,7 +866,7 @@ export function planImport(
       tree: importedTree,
       mountMotors: nextMotors,
       unmatchedRefs: nextUnmatchedRefs,
-      launch: importedLaunch(ctx.launch, imported.launch),
+      launch: appliedLaunch,
       // Imported stages have fresh ids, so the previous design's per-stage
       // motor-length limits do not apply to any of them.
       savedConfigs: nextConfigs,
@@ -978,6 +1027,7 @@ export function planConfigSwitch(
     mountMotors: Record<string, MountMotor>;
     unmatchedRefs: Record<string, OrkMotorRef>;
     tree: RocketTree;
+    launch?: Pick<LaunchConditions, 'launchRodLengthM'>;
   },
   requested: SavedConfig,
   text: StatedWeightText,
@@ -1003,18 +1053,21 @@ export function planConfigSwitch(
   // The reconcile's own sentences ride whichever note is written, rather than
   // a second note that would overwrite the first: the mass that just
   // changed by tens of pounds belongs in the box the switch already writes.
-  const stageDisclosure = cfg.stageMassNoteKinds?.includes('I12.booster-excluded')
+  const fileNotes = configurationImportNotes(cfg);
+  const guideNotes = statedGuideNotes(cfg, state.launch?.launchRodLengthM ?? DEFAULT_CONDITIONS.launchRodLengthM);
+  const stageDisclosure = fileNotes.some(note => note.kind === 'I12.booster-excluded')
     ? '' : inactiveStagesDisclosure(inactiveStageNames(next, cfg));
   const withSpent = (lines: ImportNote[], sev: NoticeSeverity): ConfigSwitchPlan['note'] => {
     // These are the import's decisions, even if the user has since edited a
     // snapshot or resolved its motor (audit 2026-10-11, S1c-3). Preserve the
     // reader's code; older sessions only carried the I17 override notes.
     const all = [...lines, ...(stageDisclosure ? [{ kind: 'I06.stage-activeness', tier: 'caution', text: stageDisclosure } as const] : []), ...fitNotes,
-      ...(cfg.stageMassNotes ?? []).map((n, i): ImportNote => ({ kind: cfg.stageMassNoteKinds?.[i] ?? 'I17.override-not-applied', tier: 'caution', text: `At file import: ${noteText(n)}` })),
+      ...fileNotes, ...guideNotes,
       ...tierLines(spent.notes, noteFlags(spent.notes))];
     const group: NoteGroup = { lines: all };
     return { text: groupText(group), group,
-      severity: (stageDisclosure || spent.severity === 'warn' || cfg.stageMassNotes?.length || fitNotes.length) && sev === 'info' ? 'warn' as const : sev };
+      severity: (stageDisclosure || spent.severity === 'warn' || [...fileNotes, ...guideNotes].some(note => note.tier === 'caution') || fitNotes.length)
+        && sev === 'info' ? 'warn' as const : sev };
   };
   const caution = (kind: string, text: string): ImportNote => ({ kind, tier: 'caution', text });
   // The loadout exactly as App will compute it once this is written: the
@@ -1029,7 +1082,7 @@ export function planConfigSwitch(
   const receipt: ImportNote = { kind: 'config-applied', tier: 'information', text: `${applied}.` };
   let note: ConfigSwitchPlan['note'];
   if (cfg.motorLoadoutRefusal) {
-    note = withSpent([caution('I12.loadout-refused', `${receipt.text} ${noteText(cfg.motorLoadoutRefusal)}`)], 'warn');
+    note = withSpent([caution('I12.loadout-refused', `${receipt.text} ${loadoutRefusalEvidence(cfg.motorLoadoutRefusal)}`)], 'warn');
   } else if (cfg.unmatched?.length) {
     // Quiet at import time (only the applied config reports) — the debt
     // comes due when the user actually loads this preset.
@@ -1043,13 +1096,13 @@ export function planConfigSwitch(
     note = withSpent([...failures.map((t, i) => caution('I12.motor-not-loaded', i === 0 ? `${receipt.text} ${t}` : t)),
     ...unconfirmed], 'warn');
   } else {
-    // "… and weighed pad mass" only when this configuration's primary record
-    // carries one — the field under that motor shows it.
+    // Dec21:S7c-2. Restoring a weighing does not establish that the current
+    // motor set still qualifies to use it. The motor card shows that verdict.
     const primary = primaryMountOf(state.tree, Object.keys(cfg.motors));
     const pad = primary ? cfg.motors[primary]?.padMassKg : undefined;
     const hasPad = typeof pad === 'number' && Number.isFinite(pad) && pad > 0;
-    note = withSpent([{ ...receipt, text: `${applied} — its motors and recovery settings`
-      + `${hasPad ? ' and weighed pad mass' : ''} are now live.` }, ...unconfirmed],
+    note = withSpent([{ ...receipt, text: `${applied} — its motors and recovery settings are now live.`
+      + (hasPad ? ' Its stored pad weighing was restored. See Weighed pad mass on the motor card for its status.' : '') }, ...unconfirmed],
     unconfirmed.length > 0 ? 'warn' : 'info');
   }
   return {
