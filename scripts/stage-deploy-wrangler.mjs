@@ -23,19 +23,21 @@ export function deployWranglerProject(lock, overrides, pin) {
     }
     packages[path] = pkg;
 
-    function dependency(name, scope, optionalPeer = false) {
+    function dependency(name, scope) {
       for (;;) {
         const candidate = scope ? `${scope}/node_modules/${name}` : `node_modules/${name}`;
         if (Object.hasOwn(lock.packages, candidate)) return visit(candidate);
         if (!scope) break;
         scope = parentPackage(scope);
       }
-      if (!optionalPeer) throw new Error(`No locked ${name} dependency for ${path}`);
+      throw new Error(`No locked ${name} dependency for ${path}`);
     }
 
     for (const name of Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies })) dependency(name, path);
+    // An optional peer is not part of the tool: the repository may lock it for its own tests (vitest), and the job
+    // that holds the Cloudflare credential must not install it.
     for (const name of Object.keys(pkg.peerDependencies ?? {})) {
-      dependency(name, parentPackage(path), pkg.peerDependenciesMeta?.[name]?.optional);
+      if (!pkg.peerDependenciesMeta?.[name]?.optional) dependency(name, parentPackage(path));
     }
   }
 

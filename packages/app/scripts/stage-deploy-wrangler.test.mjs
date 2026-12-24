@@ -7,15 +7,19 @@ const lock = read('package-lock.json');
 const { overrides } = read('package.json');
 const version = read('packages/api/package.json').devDependencies.wrangler;
 const pin = `wrangler@${version}`;
+const undici = lock.packages['node_modules/undici'].version;
 
 it('projects the reviewed Wrangler tree and only its root overrides into a standalone npm ci project', () => {
-  const { manifest, lockfile } = deployWranglerProject(lock, { ...overrides, unrelated: { eslint: '$eslint' } }, pin);
-  expect(manifest).toEqual({ name: 'deploy-wrangler', private: true, devDependencies: { wrangler: version }, overrides: { undici: overrides.undici } });
+  // An override for a package of the tree goes with it; one for anything else does not.
+  const { manifest, lockfile } = deployWranglerProject(lock, { ...overrides, undici, unrelated: { eslint: '$eslint' } }, pin);
+  expect(manifest).toEqual({ name: 'deploy-wrangler', private: true, devDependencies: { wrangler: version }, overrides: { undici } });
   expect(lockfile.packages[''].devDependencies).toEqual(manifest.devDependencies);
-  expect(lockfile.packages['node_modules/undici'].version).toBe(overrides.undici);
+  expect(lockfile.packages['node_modules/undici']).toBe(lock.packages['node_modules/undici']);
   expect(lockfile.packages['node_modules/sharp']).toBe(lock.packages['node_modules/sharp']);
   expect(lockfile.packages['node_modules/@img/sharp-linux-x64']).toBe(lock.packages['node_modules/@img/sharp-linux-x64']);
-  expect(lockfile.packages['node_modules/vitest']).toBeUndefined();
+  // Wrangler's own packages list vitest as an optional peer; the repository locks it for the tests.
+  expect(lock.packages['node_modules/@cloudflare/workers-utils'].peerDependenciesMeta.vitest.optional).toBe(true);
+  for (const tool of ['vitest', 'vite', 'rolldown']) expect(lockfile.packages[`node_modules/${tool}`]).toBeUndefined();
   for (const [path, entry] of Object.entries(lockfile.packages)) {
     if (path) expect(entry).toBe(lock.packages[path]);
   }

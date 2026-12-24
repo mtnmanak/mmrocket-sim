@@ -51,9 +51,9 @@ full GPLv3 text is in this repository's [`LICENSE`](LICENSE) file.
 
 ## Building
 
-Requires Node 22.18 or later on the 22 line, Node 24, or Node 26 and later, as
-specified by `engines` in `package.json`. Node 22.18 enables the TypeScript type
-stripping used by scripts that import `net.ts`. The deploy runs Node 22, which
+Requires Node 22.19 or later on the 22 line, Node 24, or Node 26 and later, as
+specified by `engines` in `package.json`: Wrangler needs 22.19, and scripts that
+import `net.ts` need the TypeScript type stripping of 22.18. The deploy runs Node 22, which
 `.nvmrc` names too. The physics kernel ships as a committed build artifact
 (`packages/engine/vendor/orkengine.mjs`), so a normal build needs **no JDK**.
 

@@ -6,8 +6,8 @@
  *
  *   - Root package.json's `engines.node` never admits a Node version that a
  *     package in package-lock.json refuses. The range stays within the
- *     toolchain's requirements and starts at 22.18 on the 22 line for the
- *     type stripping used by scripts that import net.ts.
+ *     toolchain's requirements and starts at 22.19 on the 22 line: Wrangler
+ *     needs it, and scripts that import net.ts need 22.18's type stripping.
  *   - It admits the Node running this suite (CI's 22, the machines' 24) and
  *     the line .nvmrc names, and every setup-node step in .github/workflows/
  *     names that same line.
@@ -83,6 +83,6 @@ describe('engines.node — the Node versions the repo supports', () => {
 
   it('requires default TypeScript stripping on the Node 22 line for plain-Node scripts', () => {
     expect(semver.satisfies('22.17.99', ENGINES)).toBe(false);
-    expect(semver.satisfies('22.18.0', ENGINES)).toBe(true);
+    expect(semver.satisfies('22.19.0', ENGINES)).toBe(true);
   });
 });
