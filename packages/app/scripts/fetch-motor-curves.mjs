@@ -72,7 +72,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { digestMotorFile, hasSingleMotorHeader, motorHeaderMasses } from './motor-digest.mjs';
 import { sampleListProblem } from './motor-samples.mjs';
 import { hasSimFileIdentity } from './simfile-identity.mjs';
-import { hasCurveCurationMetadata, isQuarantinedCurveFile, PREFERRED_CURVE_FILES, simfileCreatedDate } from '../src/services/curveCuration.mjs';
+import { hasCurveCurationMetadata, hasTraceableCurveId, isQuarantinedCurveFile, PREFERRED_CURVE_FILES, simfileCreatedDate } from '../src/services/curveCuration.mjs';
 import { RETRYABLE_STATUSES, ThrustcurveChallengeError, ThrustcurveUnavailableError, thrustcurveFetch } from './thrustcurve-client.mjs';
 
 const API = 'https://www.thrustcurve.org/api/v1';
@@ -88,7 +88,7 @@ const preferredOwners = new Map(PREFERRED_CURVE_FILES.map(({ simfileId, motorId 
 /** Reapply local metadata and withholding after the upstream checks have run. */
 export function curateCurveBundle(bundle) {
   for (const [motorId, files] of Object.entries(bundle.curves)) {
-    const retained = files.filter(file => !isQuarantinedCurveFile(file.simfileId));
+    const retained = files.filter(file => !isQuarantinedCurveFile(file.simfileId) && hasTraceableCurveId(motorId, file.simfileId));
     for (const file of retained) {
       const fileCreated = simfileCreatedDate(file.simfileId);
       if (fileCreated === undefined) delete file.fileCreated;
@@ -125,7 +125,7 @@ export function headerMasses(file) {
  * of a newton, plus the header masses when the file states them.
  */
 export function compactFile(f) {
-  if (!hasSimFileIdentity(f)) return null;
+  if (!hasSimFileIdentity(f) || !hasTraceableCurveId(f.motorId, f.simfileId)) return null;
   const s = f.samples;
   if (!Array.isArray(s) || !s.every(p => p && Number.isFinite(p.time) && Number.isFinite(p.thrust))) return null;
   const samples = s.map((p) => [Number(p.time.toFixed(4)) || 0, Number(p.thrust.toFixed(2)) || 0]);

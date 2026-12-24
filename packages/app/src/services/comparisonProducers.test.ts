@@ -1043,6 +1043,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     app: comparisonCensus(fileURLToPath(new NodeURL('../', import.meta.url))),
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
+    // Dec21:S1e-3: "catalogue changed" gives retry advice for a publication swap.
+    // It compares no physical quantity. Covered in thrustcurve.snapshotCurves.test.ts.
+    'services/thrustcurve.ts': 14,
     // N077 r3b adds display copy and fold counts, with no physical comparisons.
     'components/NotesBlock.tsx': 2,
     'components/WarningNotes.tsx': 2,

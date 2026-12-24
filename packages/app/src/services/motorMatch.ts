@@ -185,7 +185,7 @@ export interface MotorMatchDeps {
 
 /** fetchMotorSpec in MotorMatchDeps.fetchSpec's shape. */
 export const fetchSpecByDigest = (motor: MotorDbEntry, ejectionDelay: number, digest?: string, units?: UnitSelection): Promise<MotorSpec> =>
-  fetchMotorSpec(motor, ejectionDelay, undefined, { digest, units });
+  fetchMotorSpec(motor, ejectionDelay, undefined, { digest, units, openingDesign: true });
 
 /** Curve disclosures for the catalogue row and the spec that actually loaded. */
 export async function catalogueCurveNote(ref: OrkMotorRef, row: MotorDbEntry, spec: MotorSpec, legacyRktDefaults?: boolean): Promise<string | undefined> {
@@ -338,7 +338,7 @@ async function matchImportedMotorOnce(
   deps: MotorMatchDeps,
   digestOwners: readonly string[],
 ): Promise<MotorMatchResult> {
-  const fetchSpec = deps.fetchSpec ?? ((motor, delay, digest) => fetchMotorSpec(motor, delay, undefined, { digest, units: deps.units }));
+  const fetchSpec = deps.fetchSpec ?? ((motor, delay, digest) => fetchSpecByDigest(motor, delay, digest, deps.units));
 
   // Never cast: an event none of the five reached the build verbatim, which put
   // the motor on the handle and then refused it (audit 2026-09-22). The .ork

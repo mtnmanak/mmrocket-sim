@@ -80,6 +80,21 @@ it('refuses a stale bundle that includes a quarantined file', () => {
   expect(() => planPublication({ ...input, curvesBytes: bytes(curves) })).toThrow(/Quarantined simulator file/);
 });
 
+it('Dec21:S1e-b1 refuses publication of an id-less curve for a motor with a withheld file', () => {
+  const { motorId } = QUARANTINED_CURVE_FILES[0];
+  const input = inputs({ motors: [{ motorId }] });
+  const doc = JSON.parse(input.curvesBytes);
+  doc.curves = { [motorId]: [{ ...doc.curves.a[0], simfileId: undefined }] };
+  const fetcher = vi.spyOn(globalThis, 'fetch');
+  try {
+    expect(() => planPublication({ ...input, curvesBytes: bytes(doc) })).toThrow(/simulator-file metadata/);
+  } finally {
+    const requestCount = fetcher.mock.calls.length;
+    fetcher.mockRestore();
+    expect(requestCount).toBe(0);
+  }
+});
+
 it.each(['preferred', 'fileCreated', 'dataConflicts'])('publishes a change in %s alone', field => {
   const input = inputs();
   const curves = JSON.parse(input.curvesBytes);

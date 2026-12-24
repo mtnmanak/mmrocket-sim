@@ -56,6 +56,17 @@ const countedFile = ({ simfileId, motorId }) => ({
   ...simFile, simfileId, motorId, samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 10 }],
 });
 
+it('Dec21:S1e-b1 keeps an id-less download out of a curated bundle only for the affected motor', async () => {
+  const ordinary = { motorId: 'ordinary', designation: 'C6' };
+  const rows = [quarantined, ordinary];
+  const fetchImpl = vi.fn(async () => ({ ok: true, json: async () => ({
+    results: rows.map(({ motorId }) => countedFile({ motorId })),
+  }) }));
+  const got = await fetchCurves(rows, { fetchImpl, sleep: async () => {}, log: () => {} });
+  expect(fetchImpl).toHaveBeenCalledOnce();
+  expect(Object.keys(got.curves)).toEqual([ordinary.motorId]);
+});
+
 it('validates curation IDs, ownership and separation against the shipped bundle', () => {
   const shipped = JSON.parse(readFileSync(new URL('../src/data/motorCurves.json', import.meta.url)));
   const all = [...PREFERRED_CURVE_FILES, ...QUARANTINED_CURVE_FILES];

@@ -55,14 +55,16 @@ export async function digestCurveNote(
   // The last read is usable only for this request's digest; a previous browse
   // on the same motor must not describe an unrelated curve selection.
   if (actual?.digest?.value === ref.digest && DESKTOP_DIGEST.test(ref.digest)) {
-    if (actual.digest.named === 'unusable') return unusableNote(ref.designation, actual.origin, actual.flown);
+    // Dec21:S1e-g5: the cache records identity separately from its samples.
+    const flown = actual.cachedFileInfo ? { ...actual.flown, ...actual.cachedFileInfo } : actual.flown;
+    if (actual.digest.named === 'unusable') return unusableNote(ref.designation, actual.origin, flown);
     if (actual.digest.named === 'unknown') {
       return `Motor “${noteField(ref.designation)}”: the saved desktop OR thrust curve could not be checked${actual.cacheFallback === 'offline' ? ' while offline' : ''}. `
-        + `It flies the ${CURVE_SOURCE[actual.origin]} (${describe(actual.flown)}). Check this curve before flying.`;
+        + `It flies the ${CURVE_SOURCE[actual.origin]} (${describe(flown)}). Check this curve before flying.`;
     }
     if (actual.origin !== 'bundle' && actual.digest.named === 'absent') {
       return `Motor “${noteField(ref.designation)}”: the saved desktop OR thrust curve is absent from the available files. `
-        + `It flies the app’s pick (${describe(actual.flown)}). Check this curve before flying.`;
+        + `It flies the app’s pick (${describe(flown)}). Check this curve before flying.`;
     }
     if (actual.digest.named === 'flown') {
       return actual.origin === 'cache' ? undefined : compareFiles(ref, motor, actual.flown, actual.usual);

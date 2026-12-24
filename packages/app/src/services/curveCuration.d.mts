@@ -16,5 +16,6 @@ export function makeCurveFlightRules(
   quarantined: readonly Pick<CuratedCurveFile, 'simfileId'>[],
 ): { isPreferredFlightCurve: typeof isPreferredFlightCurve; isQuarantinedCurveFile: typeof isQuarantinedCurveFile };
 export function curveQuarantineVersion(motorId: string): string;
+export function hasTraceableCurveId(motorId: string, id: unknown): boolean;
 export function simfileCreatedDate(simfileId: unknown): string | undefined;
 export function hasCurveCurationMetadata(file: { simfileId?: unknown; preferred?: unknown; fileCreated?: unknown }): boolean;

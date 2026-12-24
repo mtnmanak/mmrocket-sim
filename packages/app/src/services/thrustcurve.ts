@@ -7,7 +7,7 @@ import { deadline, NetError } from './net.js';
 import { digestMotorFile, hasSingleMotorHeader, motorHeaderMasses } from './motorDigest.js';
 import { hasSimFileIdentity } from '../../scripts/simfile-identity.mjs';
 import {
-  curveQuarantineVersion, hasCurveCurationMetadata, isPreferredFlightCurve, isQuarantinedCurveFile,
+  curveQuarantineVersion, hasCurveCurationMetadata, hasTraceableCurveId, isPreferredFlightCurve, isQuarantinedCurveFile,
 } from './curveCuration.mjs';
 import { MAX_MOTOR_THRUST_N, sampleListProblem, repairSamples, flownCurve } from '../../scripts/motor-samples.mjs';
 import { MOTOR_DB, MOTOR_DB_DATE, getCatalogueOverlay } from './motorDb.js';
@@ -353,7 +353,7 @@ export function impulseNote(motor: Pick<TcMotor, 'designation' | 'totImpulseNs'>
   const percent = Number.isInteger(Number(delta)) && Math.abs(Number(delta)) < 1e5 ? Number(delta).toFixed(1) : delta;
   return `${IMPULSE_NOTE_LEAD}${noteField(motor.designation)} integrates to ${actual} N·s, `
     + `${pct > 0 ? '+' : ''}${percent} % against the ${String(Number(ref.toPrecision(6)))} N·s it is certified for — `
-    + `expect apogee to read ${pct > 0 ? 'high' : 'low'} by roughly that much. `
+    + `expect apogee to read ${pct > 0 ? 'high' : 'low'}. The apogee error can be up to about twice as large. `
     + 'Check the selected curve against the motor\'s own .eng/.rse file before flying.';
 }
 
@@ -370,6 +370,9 @@ export function fileImpulseNs(file: TcSimFile): number {
   }
   return a;
 }
+
+// Dec21:S1e-b8: the relative tolerance only absorbs rounding in the quotient.
+const withinCurveAgreement = (ratio: number, limit: number): boolean => Math.abs(ratio - 1) <= limit * (1 + 1e-9);
 
 export function pickSampleFile(
   files: readonly TcSimFile[], motor?: TcMotor, { preferCurated = true } = {},
@@ -400,7 +403,7 @@ export function pickSampleFile(
     const ref = motor?.burnTimeS;
     if (!(typeof ref === 'number' && ref > 0)) return 1;
     const s = file.samples!;
-    return Math.abs(s[s.length - 1]!.time / ref - 1) <= BURN_AGREEMENT ? 1 : 0;
+    return withinCurveAgreement(s[s.length - 1]!.time / ref, BURN_AGREEMENT) ? 1 : 0;
   };
   // Does the file deliver the impulse the motor is CERTIFIED for? The owner's
   // ruling 2026-09-07 ("yes on the curve picker"), from his own flight: the
@@ -432,7 +435,7 @@ export function pickSampleFile(
   const impulseAgrees = ({ flownNs }: { flownNs: number }): number => {
     const ref = motor?.totImpulseNs;
     if (!(typeof ref === 'number' && ref > 0)) return 1;
-    return Math.abs(flownNs / ref - 1) <= IMPULSE_AGREEMENT ? 1 : 0;
+    return withinCurveAgreement(flownNs / ref, IMPULSE_AGREEMENT) ? 1 : 0;
   };
   // thrustcurve.org's own provenance flag: "cert" is the certification body's
   // data, everything else was uploaded by a user or a manufacturer.
@@ -609,7 +612,7 @@ async function loadBundledCurves(): Promise<Record<string, BundledSimFile[]>> {
         bundledCatalogueGenerated = bundle.catalogueGenerated;
         bundledComplete = bundle.complete === true;
         return Object.fromEntries(Object.entries(bundle.curves).flatMap(([id, files]) => {
-          const retained = files.filter(file => !isQuarantinedCurveFile(file.simfileId));
+          const retained = files.filter(file => !isQuarantinedCurveFile(file.simfileId) && hasTraceableCurveId(id, file.simfileId));
           return retained.length || !files.length ? [[id, retained]] : [];
         }));
       })
@@ -632,7 +635,7 @@ export async function requireCurveBundle(motors: readonly TcMotor[] = []): Promi
     return false;
   } catch {
     if (motors.length && motors.every(motor => motor.motorId.startsWith('ex:')
-      || readCurveCache(motor.motorId))) return true;
+      || !readCurveCache(motor.motorId).next().done)) return true;
     throw new Error(`The thrust curves bundled with the app did not load — ${CURVE_RELOAD_WARNING} Reload the app and run again.`);
   }
 }
@@ -830,7 +833,7 @@ const snapshotCurves = new Map<string, Promise<Map<string, BundledSimFile[]>>>()
 /** The parsed files read so far, before bundle-dependent eligibility, by sha. */
 const readSnapshotCurves = new Map<string, Map<string, BundledSimFile[]>>();
 /** Curves files refused for their size, sha or shape, by sha: not asked for again this session. */
-const refusedSnapshotCurves = new Set<string>();
+const refusedSnapshotCurves = new Map<string, Error>();
 /** Transient host failures back off per file, without making an integrity refusal. */
 const failedSnapshotCurves = new Map<string, { at: number; error: Error }>();
 const SNAPSHOT_RETRY_MS = 10 * 60_000;
@@ -838,12 +841,12 @@ const SNAPSHOT_RETRY_MS = 10 * 60_000;
 const plainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /** A usable file or a placeholder preserving any digest evidence from a listed record. */
-function snapshotSimFile(f: unknown): BundledSimFile {
+function snapshotSimFile(f: unknown, motorId: string): BundledSimFile {
   if (!plainObject(f)) return { samples: [] };
   const { samples, masses, preferred } = f;
   const digests = digestList(f['digests'])?.filter(d => DESKTOP_DIGEST.test(d));
   const digestOnly = (): BundledSimFile => ({ samples: [], ...(digests?.length ? { digests } : {}) });
-  if (!hasSimFileIdentity(f) || !hasCurveCurationMetadata(f)) return digestOnly();
+  if (!hasSimFileIdentity(f) || !hasTraceableCurveId(motorId, f.simfileId) || !hasCurveCurationMetadata(f)) return digestOnly();
   const { simfileId, source, format } = f;
   if (!Array.isArray(samples) || !samples.length || !samples.every((p) => Array.isArray(p) && p.length === 2
     && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return digestOnly();
@@ -865,9 +868,8 @@ function snapshotSimFile(f: unknown): BundledSimFile {
  */
 function loadSnapshotCurves(snapshot: CatalogueSnapshotRef): Promise<Map<string, BundledSimFile[]>> {
   const sha = snapshot.curves.sha256;
-  if (refusedSnapshotCurves.has(sha)) {
-    return Promise.reject(new CatalogueError('integrity', 'The catalogue\'s curves file was refused earlier.'));
-  }
+  const refusal = refusedSnapshotCurves.get(sha);
+  if (refusal) return Promise.reject(refusal);
   const failure = failedSnapshotCurves.get(sha);
   const now = Date.now();
   if (failure && now >= failure.at && now - failure.at < SNAPSHOT_RETRY_MS) return Promise.reject(failure.error);
@@ -887,7 +889,7 @@ function loadSnapshotCurves(snapshot: CatalogueSnapshotRef): Promise<Map<string,
       for (const id of Object.keys(curves)) {
         const listed = curves[id];
         const files = Array.isArray(listed) && listed.length
-          ? listed.filter(file => !plainObject(file) || !isQuarantinedCurveFile(file['simfileId'])).map(snapshotSimFile)
+          ? listed.filter(file => !plainObject(file) || !isQuarantinedCurveFile(file['simfileId'])).map(file => snapshotSimFile(file, id))
           : [{ samples: [] }];
         if (!files.length) continue;
         // Keep even unreadable records as incomplete digest evidence.
@@ -900,7 +902,7 @@ function loadSnapshotCurves(snapshot: CatalogueSnapshotRef): Promise<Map<string,
     snapshotCurves.set(sha, pending);
     pending.catch((err: unknown) => {
       snapshotCurves.delete(sha);
-      if (err instanceof CatalogueError || (err instanceof NetError && err.kind === 'too-large')) refusedSnapshotCurves.add(sha);
+      if (err instanceof CatalogueError || (err instanceof NetError && err.kind === 'too-large')) refusedSnapshotCurves.set(sha, err);
       else failedSnapshotCurves.set(sha, { at: Date.now(), error: err instanceof Error ? err : new Error(String(err)) });
     });
   }
@@ -1136,9 +1138,9 @@ export function samplesToMotorSpec(
  * Downloads with verified evidence also need `downloadIdentityChecked` to
  * serve online. Earlier downloads remain available offline as before.
  *
- * `source` (2026-11-02) binds the usual cached curve to the curves sha even
- * when no file has a digest. A newer snapshot can therefore correct that
- * curve on its next use, while the old entry remains an offline fallback.
+ * `source` binds the usual cached curve to the curves SHA even when no file
+ * has a digest. A matching publication slot confirms the pick unless it is
+ * provisional. An older snapshot entry can prove its source through its SHA.
  *
  * And since that day a loaded bundle that can fly the motor comes BEFORE the
  * entry (audit S5-3): an entry still outranks the snapshot and the network,
@@ -1165,6 +1167,7 @@ type CurveFileInfo = Pick<TcSimFile, 'simfileId' | 'format' | 'source'>;
 
 /** A cache entry as read: the curve, its checked masses, and whichever tags it carries (see the comment above). */
 interface CachedCurve {
+  stored: Record<string, unknown>;
   fileInfo?: CurveFileInfo;
   samples: TcSample[];
   masses: TcHeaderMasses | null;
@@ -1175,6 +1178,9 @@ interface CachedCurve {
   motorDigestsSource?: string;
   unusableDigests?: string[];
   source?: string;
+  /** The publication in the storage key. */
+  publication?: string;
+  provisional?: true;
 }
 
 const digestList = (v: unknown): string[] | undefined =>
@@ -1217,6 +1223,9 @@ function cachedKeys(): string[] {
 
 const liveKeys = (): string[] => cachedKeys().filter((k) => k.startsWith(CACHE_PREFIX));
 
+// Dec21:S1e-b9: publications have distinct slots within the same global cap.
+const publicationCachePrefix = (motorId: string): string => `${CACHE_PREFIX}${encodeURIComponent(motorId)}:`;
+
 /** The entry's write time; 0 for anything unstamped or unparseable, which
  *  sorts it oldest — entries written before stamping existed genuinely are. */
 function stampOf(key: string): number {
@@ -1231,11 +1240,11 @@ function stampOf(key: string): number {
 }
 
 /** Drops the oldest live entries until at most `keep` remain. */
-function evictOldest(keep: number): void {
+function evictOldest(keep: number, motorId: string): void {
   const live = liveKeys();
   if (live.length <= keep) return;
-  const stamped = live.map((key) => ({ key, t: stampOf(key) }));
-  stamped.sort((a, b) => a.t - b.t);
+  const stamped = live.map((key) => ({ key, t: stampOf(key), sibling: isMotorCacheKey(key, motorId) }));
+  stamped.sort((a, b) => Number(a.sibling) - Number(b.sibling) || a.t - b.t);
   for (const { key } of stamped.slice(0, live.length - keep)) localStorage.removeItem(key);
 }
 
@@ -1313,9 +1322,10 @@ export function completeCurveDigests(files: readonly TcSimFile[]): string[] | un
  * be a guess.
  */
 function writeCurveCache(
-  motorId: string, file: TcSimFile, origin: CachedCurveOrigin, files: readonly TcSimFile[], source: string, digests: string[],
+  motorId: string, file: TcSimFile, origin: CachedCurveOrigin, files: readonly TcSimFile[],
+  cache: CurveCacheSource, digests: string[],
 ): void {
-  const cacheKey = CACHE_PREFIX + motorId;
+  const { source, publication, provisional } = cache;
   const quarantineVersion = curveQuarantineVersion(motorId);
   const motorDigests = completeCurveDigests(files);
   const flyableDigests = new Set(files.filter(f => isSampleList(f.samples)).flatMap(fileDigests));
@@ -1324,21 +1334,30 @@ function writeCurveCache(
   const entry = JSON.stringify({
     samples: file.samples, masses: headerMasses(file), curveEvidence: CURVE_EVIDENCE_VERSION, t: Date.now(), origin, source,
     fileInfo: { simfileId: file.simfileId, format: file.format, source: file.source },
+    ...(provisional ? { provisional: true } : {}),
     ...(origin === 'download' ? { downloadIdentityChecked: true } : {}),
     ...(quarantineVersion ? { quarantineVersion } : {}),
     ...(digests.length ? { digests } : {}),
     ...(motorDigests ? { motorDigests, motorDigestsSource: digestCoverageSource(source, origin) } : {}),
     ...(unusableDigests.length ? { unusableDigests } : {}),
   });
+  storeCurveCache(motorId, entry, publication, provisional);
+}
+
+function storeCurveCache(motorId: string, entry: string, publication?: string, provisional?: boolean): void {
+  const cacheKey = publication ? publicationCachePrefix(motorId) + publication : CACHE_PREFIX + motorId;
   try {
-    if (liveKeys().length >= MAX_CACHED_CURVES + Number(localStorage.getItem(cacheKey) !== null)) evictOldest(EVICT_TO);
+    // A slower download in another tab cannot displace verified data for this publication.
+    const existing = publication && provisional ? readCurveCacheEntry(motorId, cacheKey, publication) : null;
+    if (existing?.verifiedEvidence && !existing.provisional) return;
+    if (liveKeys().length >= MAX_CACHED_CURVES + Number(localStorage.getItem(cacheKey) !== null)) evictOldest(EVICT_TO, motorId);
     localStorage.setItem(cacheKey, entry);
   } catch {
     // Quota, or no storage at all. setItem writes NOTHING on quota, so retry
     // once after a hard prune: swallowing this is how a pure-convenience
     // cache came to fill the pool the session autosave shares.
     try {
-      evictOldest(Math.floor(EVICT_TO / 2));
+      evictOldest(Math.floor(EVICT_TO / 2), motorId);
       localStorage.setItem(cacheKey, entry);
     } catch {
       // Still no room, or storage is unavailable — fly the motor uncached.
@@ -1346,25 +1365,48 @@ function writeCurveCache(
   }
 }
 
+interface CurveCacheSource {
+  source: string;
+  publication?: string;
+  provisional?: boolean;
+}
+
 /** Cache a fresh read only when it flew the motor's usual pick. */
 function cacheCurveRead(
-  motor: TcMotor, read: CurveFiles, origin: CachedCurveOrigin, evidence: readonly TcSimFile[], source: string,
+  motor: TcMotor, read: CurveFiles, origin: CachedCurveOrigin, evidence: readonly TcSimFile[], cache: CurveCacheSource,
 ): void {
   if (read.flown !== read.usual) return;
   const { usual, files } = read;
   const regularUsual = isPreferredFlightCurve(motor.motorId, usual.simfileId)
     ? pickSampleFile(files, motor, { preferCurated: false }) : usual;
   const digests = fileDigests(usual).filter(d => usual === regularUsual || pickDigestFile(files, d, motor) === usual);
-  writeCurveCache(motor.motorId, usual, origin, evidence, source, digests);
+  writeCurveCache(motor.motorId, usual, origin, evidence, cache, digests);
 }
 
 // Earlier live readers could declare a partial list complete. Snapshot coverage is unchanged.
 const digestCoverageSource = (source: string, origin: CachedCurveOrigin | undefined): string =>
   `${origin === 'snapshot' ? 'v4' : 'v5'}:${source}`;
 
-/** This browser's entry for a motor, checked, or null (none, corrupt — then dropped — or no storage). */
-function readCurveCache(motorId: string): CachedCurve | null {
-  const cacheKey = CACHE_PREFIX + motorId;
+function isMotorCacheKey(key: string, motorId: string): boolean {
+  const prefix = publicationCachePrefix(motorId);
+  return key === CACHE_PREFIX + motorId || (key.startsWith(prefix) && /^[a-f0-9]{64}$/.test(key.slice(prefix.length)));
+}
+
+/** Every usable slot for this motor, newest first, including motor-only entries. */
+function* readCurveCache(motorId: string): Generator<CachedCurve> {
+  try {
+    const prefix = publicationCachePrefix(motorId);
+    const keys = liveKeys().filter(key => isMotorCacheKey(key, motorId)).map(key => ({ key, t: stampOf(key) }));
+    keys.sort((a, b) => b.t - a.t);
+    for (const { key } of keys) {
+      const entry = readCurveCacheEntry(motorId, key, key.startsWith(prefix) ? key.slice(prefix.length) : undefined);
+      if (entry) yield entry;
+    }
+  } catch { /* storage unavailable */ }
+  return null;
+}
+
+function readCurveCacheEntry(motorId: string, cacheKey: string, publication?: string): CachedCurve | null {
   try {
     const cached = localStorage.getItem(cacheKey);
     if (!cached) return null;
@@ -1384,33 +1426,38 @@ function readCurveCache(motorId: string): CachedCurve | null {
     // the caller then flies the catalog values, which ARE checked.
     const tags = parsed as Record<string, unknown>;
     const quarantineVersion = curveQuarantineVersion(motorId);
-    if (quarantineVersion && tags['quarantineVersion'] !== quarantineVersion) {
+    const rawInfo = plainObject(tags['fileInfo']) ? tags['fileInfo'] : {};
+    const { simfileId, format, source: fileSource } = rawInfo;
+    if ((quarantineVersion && tags['quarantineVersion'] !== quarantineVersion)
+      || !hasTraceableCurveId(motorId, simfileId) || isQuarantinedCurveFile(simfileId)) {
       localStorage.removeItem(cacheKey);
       return null;
     }
     const origin = tags['origin'] === 'snapshot' || tags['origin'] === 'download' ? tags['origin'] : undefined;
     const source = typeof tags['source'] === 'string' ? tags['source'] : undefined;
     const masses = isHeaderMasses(parsed.masses) ? parsed.masses : null;
-    if (tags['curveEvidence'] !== CURVE_EVIDENCE_VERSION) return { samples: parsed.samples, masses, origin, verifiedEvidence: false };
+    if (tags['curveEvidence'] !== CURVE_EVIDENCE_VERSION) {
+      return { stored: tags, samples: parsed.samples, masses, origin, verifiedEvidence: false };
+    }
     if (origin === 'download' && tags['downloadIdentityChecked'] !== true && !isOffline()) return null;
     const digests = digestList(tags['digests']);
-    const motorDigests = digestList(tags['motorDigests']);
+    const motorDigests = Array.isArray(tags['motorDigests']) && tags['motorDigests'].length === 0 ? [] : digestList(tags['motorDigests']);
     const unusableDigests = digestList(tags['unusableDigests']);
     const motorDigestsSource = typeof tags['motorDigestsSource'] === 'string' ? tags['motorDigestsSource'] : undefined;
-    const rawInfo = plainObject(tags['fileInfo']) ? tags['fileInfo'] : {};
-    const { simfileId, format, source: fileSource } = rawInfo;
     const fileInfo = {
       ...(typeof simfileId === 'string' && simfileId ? { simfileId } : {}),
       ...(typeof format === 'string' && format ? { format } : {}),
       ...(typeof fileSource === 'string' && fileSource ? { source: fileSource } : {}),
     };
     return {
-      samples: parsed.samples, masses, verifiedEvidence: true,
+      stored: tags, samples: parsed.samples, masses, verifiedEvidence: true,
       ...(Object.keys(fileInfo).length > 0 ? { fileInfo } : {}),
       ...(origin ? { origin } : {}), ...(digests ? { digests } : {}), ...(motorDigests ? { motorDigests } : {}),
       ...(motorDigestsSource ? { motorDigestsSource } : {}),
       ...(unusableDigests ? { unusableDigests } : {}),
       ...(source ? { source } : {}),
+      ...(publication ? { publication } : {}),
+      ...(tags['provisional'] === true ? { provisional: true } : {}),
     };
   } catch {
     return null; // storage unavailable (private mode etc.) — just fetch
@@ -1491,52 +1538,40 @@ export function lastCurveFiles(motorId: string): CurveFiles | undefined {
   return rememberedReads.get(motorId);
 }
 
-/** E (audit S5-1): a curves file that was not read says nothing about the motor, and must not read as "none exists". */
-function unreadableCurvesFile(designation: string, err: unknown): Error {
-  const why = err instanceof CatalogueError || err instanceof NetError || (err instanceof Error && err.message === NO_HASH_MESSAGE)
-    ? ` ${err.message}` : '';
-  return new Error(`The curated catalogue's curves file, the only source of a curve for ${noteField(designation)}, could not be read.${why}`,
-    { cause: err });
+/** An unread curated file cannot establish whether a motor has a curve. */
+function retryCurveLoad(openingDesign?: boolean, reload = false): string {
+  if (reload) return 'Reload the page later to retry.';
+  return openingDesign ? 'Open the design again later to retry.' : 'Try again later.';
 }
 
-/**
- * ONE SOURCE FOR THE FILES A MOTOR FLIES FROM (2026-10-28, lane 18). In order:
- *
- * 1. The shipped bundle. It holds every file thrustcurve.org publishes for
- *    the catalogue it was built from, chosen by the same pickSampleFile a
- *    live response goes through, so a motor flies the same curve offline as
- *    on. It comes before this browser's cache (audit S5-3, owner 113-9b): a
- *    curve cached from the snapshot or a download no longer outlives a
- *    release that ships the motor, and the file a digest names among the
- *    bundled ones flies, else the bundle's pick (113-16e). A bundle chunk
- *    that would not load (a tab left open across an update) is not "no
- *    files": the cache and then the download stand in.
- * 2. This browser's cache, the motor's USUAL pick from an earlier read. With
- *    no digest it answers when it belongs to the active snapshot (or none is active).
- *    An older or untagged entry stands in offline or when the refresh fails.
- *    With a digest, it answers when its file carries that
- *    digest, or when the motor's files carry none that do (the usual pick is
- *    then what any read would fly); otherwise the snapshot or the download is
- *    asked for the named file first (113-16e: a warm cache flew the usual
- *    pick instead, and said nothing), and the cache stands in when they
- *    cannot answer — at once, with no request, when the browser says it is
- *    offline.
- * 3. The curated snapshot's curves file (row 110), for a motor the overlay
- *    added or a shipped motor the bundle has no curve for (D.7).
- * 4. thrustcurve.org's download.
- *
- * `bundleOnly` stops after step 1 (fetchMotorSpec's `opts`). Not for an EX
- * motor, whose curve lives in the EX library. Batch uses `cacheOnly` after
- * its bundle preflight fails, skipping the snapshot and download. Every
- * answer is kept for lastCurveFiles.
- */
+function unreadableCurvesFile(designation: string, err: unknown, curveless: boolean, openingDesign?: boolean): Error {
+  const refused = err instanceof CatalogueError || (err instanceof NetError && err.kind === 'too-large');
+  const why = refused || err instanceof NetError || (err instanceof Error && err.message === NO_HASH_MESSAGE)
+    ? ` ${err.message}` : '';
+  const file = "The curated catalogue's curves file";
+  const subject = curveless ? `${file}, the only source of a curve for ${noteField(designation)},` : file;
+  const failure = refused ? 'could not be read. The file did not pass its check.' : 'could not be read.';
+  return new Error(`${subject} ${failure}${why} ${retryCurveLoad(openingDesign, refused)}`, { cause: err });
+}
+
+interface CurvePickOptions {
+  bundleOnly?: boolean;
+  cacheOnly?: boolean;
+  digest?: string;
+  signal?: AbortSignal;
+  openingDesign?: boolean;
+}
+
+type ChooseCurve = (origin: CurveOrigin, files: TcSimFile[], evidence?: TcSimFile[]) => CurveFiles | null;
+
+/** The shipped bundle answers first. Batch cache-only and the headless bundle-only path skip the network. */
 export async function curveFiles(
   motor: TcMotor,
-  opts: { bundleOnly?: boolean; cacheOnly?: boolean; digest?: string; signal?: AbortSignal } = {},
+  opts: CurvePickOptions = {},
 ): Promise<CurveFiles> {
   const { motorId } = motor;
   if (motorId.startsWith('ex:')) throw new TypeError(`curveFiles reads catalogue curves; ${motorId} is an EX-library motor.`);
-  const { bundleOnly = false, cacheOnly = false, digest, signal } = opts;
+  const { bundleOnly = false, digest } = opts;
   // Once per page load, on the app's path only (see fetchMotorSpec's `opts`),
   // whether or not this motor reaches the cache.
   if (!bundleOnly) {
@@ -1576,8 +1611,44 @@ export async function curveFiles(
         + ' and this run does not use the network.');
   }
 
-  // 2. This browser's cache.
-  const cached = readCurveCache(motorId);
+  return remember(await pickUnbundledCurve(motor, opts, bundleFailed, chosen));
+}
+
+/**
+ * Dec21:S1e-1, S1e-b6, S1e-b9: one pick of a curve the bundle does not have, under the active publication P.
+ *
+ * The motor's stored curves are of three kinds. CONFIRMED for P: P's curated curve, or a download made after P's curated
+ * file was read and had none. P's OWN: a download made under P while that file could not be read. FROM ELSEWHERE: another
+ * publication's, or one without verified weights; it stands in when nothing newer loads and never saves a request.
+ *
+ * 1. A stored curve that the saved digest names flies, whichever publication it came from.
+ * 2. A confirmed curve flies. If the digest may name another file of the motor, the lists below are asked for it.
+ * 3. The curated file answers for an added motor and for a shipped one without a bundled curve: its curve flies.
+ * 4. It was read and has none: P's own download is confirmed, without a request.
+ * 5. It could not be read: P's own download flies with a caution, without a request.
+ * 6. Without a publication the newest curve with verified weights flies.
+ * 7. Otherwise thrustcurve.org is asked once. If that fails, the best stored curve flies with a caution.
+ */
+async function pickUnbundledCurve(
+  motor: TcMotor, { cacheOnly, digest, signal, openingDesign }: CurvePickOptions, bundleFailed: boolean, chosen: ChooseCurve,
+): Promise<CurveFiles> {
+  const { motorId } = motor;
+  const startedOn = activeSnapshot();
+  const snapshot = curveSnapshot(motorId);
+  const publication = snapshot?.curves.sha256;
+  const source = publication ?? catalogueDate();
+  const publicationChanged = () => startedOn?.id !== activeSnapshot()?.id
+    || publication !== curveSnapshot(motorId)?.curves.sha256;
+  const shipped = shippedMotorIds.has(motorId);
+
+  const entries = [...readCurveCache(motorId)];
+  const usable = entries.filter(entry => entry.verifiedEvidence);
+  const confirmed = publication ? usable.find(entry => !entry.provisional
+    && (entry.publication === publication || (entry.origin === 'snapshot' && entry.source === publication))) : undefined;
+  const own = confirmed ?? (publication ? usable.find(entry => (entry.source ?? entry.motorDigestsSource) === publication) : undefined);
+  const verified = own ?? usable[0];
+  const kept = verified ?? entries[0];
+
   const fromCache = (entry: CachedCurve, named: NamedCurve, fallback?: 'offline' | 'failed'): CurveFiles => {
     const cachedMasses = entry.masses;
     // The bundle answers first whenever it has a flyable file, so a legacy entry
@@ -1591,104 +1662,134 @@ export async function curveFiles(
     }
     const file: TcSimFile = { samples: entry.samples, ...(masses ? { bundledMasses: masses } : {}),
       ...(entry.digests ? { digests: entry.digests } : {}) };
-    return remember({ motorId, origin: 'cache', files: [file], flown: file, usual: file,
+    return { motorId, origin: 'cache', files: [file], flown: file, usual: file,
       ...(digest ? { digest: { value: digest, named } } : {}),
       ...(entry.fileInfo ? { cachedFileInfo: entry.fileInfo } : {}),
-      ...(entry.origin ? { cachedFrom: entry.origin } : {}), ...(fallback ? { cacheFallback: fallback } : {}) });
+      ...(entry.origin ? { cachedFrom: entry.origin } : {}), ...(fallback ? { cacheFallback: fallback } : {}) };
   };
+  /** The digest, against the file list stored with the entry; undefined when that list may hold another file with it. */
+  const ruledOut = (entry: CachedCurve): 'absent' | 'unusable' | undefined => {
+    if (!digest) return undefined;
+    // Not desktop's form (32 lowercase hex, its MD5): no published file has it, so nothing to ask for.
+    if (!DESKTOP_DIGEST.test(digest)) return 'absent';
+    if (entry.source === source && entry.unusableDigests?.includes(digest)) return 'unusable';
+    return entry.motorDigestsSource === digestCoverageSource(source, entry.origin)
+      && entry.motorDigests?.every(d => DESKTOP_DIGEST.test(d)) && !entry.motorDigests.includes(digest) ? 'absent' : undefined;
+  };
+  // The list of an unconfirmed download is thrustcurve.org's alone: the curated file may still hold the named one.
+  const cachedDigest = (entry: CachedCurve): NamedCurve => {
+    const known = ruledOut(entry);
+    return known === 'absent' && entry.provisional && DESKTOP_DIGEST.test(digest!) ? 'unknown' : known ?? 'unknown';
+  };
+  const settled = (entry: CachedCurve): boolean => !digest || ruledOut(entry) !== undefined;
+  const standIn = (entry: CachedCurve, reason: 'offline' | 'failed') => fromCache(entry, cachedDigest(entry), reason);
+
   if (cacheOnly) {
-    if (cached) return fromCache(cached, 'unknown', isOffline() ? 'offline' : 'failed');
+    if (kept) return fromCache(kept, 'unknown', isOffline() ? 'offline' : 'failed');
     if (curveQuarantineVersion(motorId)) throw new QuarantinedCurveError(motor);
     throw new Error(`No cached thrust curve is available for ${noteField(motor.designation)}.`);
   }
-  if (cached?.verifiedEvidence) {
-    // A failed chunk says nothing about which curves ship. Keep shipped
-    // motors local rather than issuing a download for every batch candidate.
-    if (digest && cached.digests?.includes(digest)) return fromCache(cached, 'flown');
-    if (!digest && bundleFailed && shippedMotorIds.has(motorId)) return fromCache(cached, 'unknown', 'failed');
-    const snapshot = curveSnapshot(motorId);
-    const current = !snapshot || (cached.source ?? cached.motorDigestsSource) === snapshot.curves.sha256;
-    if (!digest && current) return fromCache(cached, 'unknown');
-    // Not desktop's form (32 lowercase hex, its MD5; digestCurveNote holds
-    // the same test): no published file has it, so nothing to ask for.
-    const source = snapshot?.curves.sha256 ?? catalogueDate();
-    if (digest && DESKTOP_DIGEST.test(digest) && cached.source === source
-      && cached.unusableDigests?.includes(digest)) return fromCache(cached, 'unusable');
-    if (digest && (!DESKTOP_DIGEST.test(digest)
-      || (cached.motorDigestsSource === digestCoverageSource(source, cached.origin) && cached.motorDigests?.every(d => DESKTOP_DIGEST.test(d))
-        && !cached.motorDigests.includes(digest)))) return fromCache(cached, 'absent');
-  }
+
+  // 1.
+  const matching = digest && entries.find(entry => entry.digests?.includes(digest));
+  if (matching) return fromCache(matching, 'flown');
+  // A failed chunk says nothing about which curves ship. Keep shipped
+  // motors local rather than issuing a download for every batch candidate.
+  if (verified && !digest && bundleFailed && shipped) return standIn(verified, 'failed');
+  // 2.
+  if (confirmed && settled(confirmed)) return fromCache(confirmed, cachedDigest(confirmed));
+  if (verified && digest && !DESKTOP_DIGEST.test(digest)) return fromCache(verified, 'absent');
+  // 6.
+  if (!snapshot && verified && settled(verified)) return fromCache(verified, cachedDigest(verified));
   // The snapshot's curves file may take 120 s to give up (catalogueClient.ts).
-  if (cached && isOffline()) return fromCache(cached, 'unknown', 'offline');
+  if (kept && isOffline()) return standIn(kept, 'offline');
+
+  // The curated file never replaces a bundled curve, and a shipped motor without one is never asked for at thrustcurve.org.
+  const curveless = Boolean(snapshot && shipped && !bundleFailed && !await bundleListsMotor(motorId));
+  const added = !shipped && (getCatalogueOverlay()?.added.some(m => m.motorId === motorId) ?? false);
+  const curated = added || curveless;
+  const ready = own && settled(own) ? own : undefined;
+  let answered = false;
+  let unread: Error | undefined;
+  let unusable: Error | undefined;
+  // An unread shipped bundle, or an unread curated file, cannot establish that the requested digest is absent.
+  let evidence: TcSimFile[] = shipped && bundleFailed ? [{}] : [];
+  if (snapshot && curated) {
+    let listed: BundledSimFile[] | undefined;
+    // The shared read goes on for other callers; a pick that can fly without it waits ten seconds.
+    const limit = ready ? deadline(signal, 10_000) : undefined;
+    try {
+      listed = (await untilAborted(loadSnapshotCurves(snapshot), limit?.signal ?? signal)).get(motorId);
+      answered = true;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      unread = unreadableCurvesFile(motor.designation, err, curveless, openingDesign);
+      evidence = [{}];
+    } finally {
+      limit?.done();
+    }
+    // 3.
+    if (listed) {
+      const files = simFiles(listed);
+      const read = chosen('snapshot', files);
+      if (read) {
+        cacheCurveRead(motor, read, 'snapshot', files, { source, publication });
+        return read;
+      }
+      evidence = files;
+      unusable = new Error(`The curated catalogue lists unusable thrust curve records for ${noteField(motor.designation)}. `
+        + 'Pick another motor, or import its .eng, .rse or .txt file.');
+    }
+    // 4.
+    if (ready && answered) {
+      if (!unusable) storeCurveCache(motorId, JSON.stringify({ ...ready.stored, source, provisional: undefined }), publication);
+      return fromCache(ready, digest && evidence.some(file => fileDigests(file).includes(digest)) ? 'unusable' : ruledOut(ready) ?? 'unknown');
+    }
+    // 5.
+    const instead = ready ?? (curveless ? kept : undefined);
+    if (instead) return standIn(instead, 'failed');
+    if (curveless) throw answered && publicationChanged() ? publicationRetry(openingDesign) : unread ?? unusable ?? missingCurveError(motor);
+  } else if (ready) {
+    return fromCache(ready, cachedDigest(ready));
+  }
+
+  // 7. A publication permits another try even if this motor still uses an
+  // earlier snapshot for its curated curve and cache provenance.
+  const absenceSource = (): string => {
+    const now = activeSnapshot();
+    return now ? `${now.id}:${now.curves.sha256}` : catalogueDate();
+  };
   try {
-    return remember(await curveFilesFromNetwork(motor, { digest, signal, bundleFailed,
-      bundleEmpty: !bundleFailed && bundle.length === 0, chosen }));
+    // The builder downloads the entire shipped catalogue, not just the IDs
+    // present in `curves`. Only a complete bundle and equal dates establish that set:
+    // a newer overlay ID or mismatched bundle must retain its download path.
+    if (!bundleFailed && await knownNoAvailableCurve(motorId)) throw missingCurveError(motor);
+    if (noCurveEntries().get(motorId) === absenceSource()) {
+      throw publicationChanged() ? publicationRetry(openingDesign) : unread ?? unusable ?? missingCurveError(motor);
+    }
+    return await downloadCurveFiles(motor, {
+      signal, openingDesign, bundleFailed, chosen, evidence, unread, unusable, publicationChanged, absenceSource,
+      confirms: now => !now || !curated || (answered && now === publication),
+    });
   } catch (err) {
     // A named file the network could not give: the usual pick, from the
     // cache, stands in — never for the caller's own Stop.
-    if (!cached || signal?.aborted) throw err;
-    return fromCache(cached, 'unknown', 'failed');
+    if (!kept || signal?.aborted) throw err;
+    return standIn(kept, 'failed');
   }
 }
 
-/** curveFiles' steps 3 and 4: the curated snapshot's curves file, then thrustcurve.org. */
-async function curveFilesFromNetwork(motor: TcMotor, ctx: {
-  digest?: string; signal?: AbortSignal; bundleFailed: boolean; bundleEmpty: boolean;
-  chosen: (origin: CurveOrigin, files: TcSimFile[], evidence?: TcSimFile[]) => CurveFiles | null;
-}): Promise<CurveFiles> {
-  const { signal, bundleFailed, bundleEmpty, chosen } = ctx;
-  // The curated snapshot's curves file (row 110), for a motor the app shipped
-  // no curve for: one the overlay ADDED, or a shipped motor the bundle lacks
-  // (D.7). Never for a shipped motor the bundle has — that curve is never
-  // replaced — and never bundle-only. A shipped motor the file, READ, gives no
-  // curve for has no published curve, and thrustcurve.org is not asked; a file
-  // that could not be read says only that (audit S5-1). An added motor falls
-  // through to the download below either way.
-  const snapshot = curveSnapshot(motor.motorId);
-  let unusableSnapshot: Error | undefined;
-  const shipped = shippedMotorIds.has(motor.motorId);
-  // An unread shipped bundle cannot establish that the requested digest is absent.
-  let snapshotEvidence: TcSimFile[] = shipped && bundleFailed ? [{}] : [];
-  if (snapshot) {
-    const added = !shipped && (getCatalogueOverlay()?.added.some((m) => m.motorId === motor.motorId) ?? false);
-    const curveless = shipped && !bundleFailed && !await bundleListsMotor(motor.motorId);
-    if (added || curveless) {
-      let files: TcSimFile[] | undefined;
-      try {
-        const listed = (await untilAborted(loadSnapshotCurves(snapshot), signal)).get(motor.motorId);
-        if (listed !== undefined) files = simFiles(listed);
-      } catch (err) {
-        if (signal?.aborted) throw err;
-        if (curveless) throw unreadableCurvesFile(motor.designation, err);
-        snapshotEvidence = [{}]; // A failed read cannot establish what the curated list contains.
-      }
-      const read = files && chosen('snapshot', files);
-      if (read) {
-        cacheCurveRead(motor, read, 'snapshot', files!, snapshot.curves.sha256);
-        return read;
-      }
-      if (files) {
-        snapshotEvidence = files;
-        unusableSnapshot = new Error(`The curated catalogue lists unusable thrust curve records for ${noteField(motor.designation)}. `
-          + 'Pick another motor, or import its .eng, .rse or .txt file.');
-      }
-      if (curveless) throw unusableSnapshot ?? missingCurveError(motor);
-    }
-  }
+function publicationRetry(openingDesign?: boolean): Error {
+  return new Error(`The curated catalogue changed while the curve was loading. ${retryCurveLoad(openingDesign)}`);
+}
 
-  // The builder downloads the entire shipped catalogue, not just the IDs
-  // present in `curves`. Only a complete bundle and equal dates establish that set:
-  // a newer overlay ID or mismatched bundle must retain its download path.
-  if (!bundleFailed && bundleEmpty && await knownNoAvailableCurve(motor.motorId)) {
-    throw missingCurveError(motor);
-  }
-  const source = curveSnapshot(motor.motorId)?.curves.sha256 ?? catalogueDate();
-  // A publication permits another upstream try even if this motor still uses
-  // an earlier snapshot for its curated curve and cache provenance.
-  const currentSnapshot = activeSnapshot();
-  const absenceSource = currentSnapshot
-    ? `${currentSnapshot.id}:${currentSnapshot.curves.sha256}` : catalogueDate();
-  if (noCurveEntries().get(motor.motorId) === absenceSource) throw unusableSnapshot ?? missingCurveError(motor);
+async function downloadCurveFiles(motor: TcMotor, ctx: {
+  signal?: AbortSignal; openingDesign?: boolean; bundleFailed: boolean; chosen: ChooseCurve;
+  evidence: TcSimFile[]; unread?: Error; unusable?: Error; publicationChanged: () => boolean; absenceSource: () => string;
+  /** Whether a download that arrives under this publication needs no later look at its curated file. */
+  confirms: (publication: string | undefined) => boolean;
+}): Promise<CurveFiles> {
+  const { signal, bundleFailed, chosen, unread, unusable } = ctx;
   const limit = deadline(signal, FETCH_TIMEOUT_MS);
   let body: { results?: unknown } | null | undefined;
   try {
@@ -1768,7 +1869,7 @@ async function curveFilesFromNetwork(motor: TcMotor, ctx: {
       continue;
     }
     const { samples, data, digests } = f;
-    if (!hasSimFileIdentity(f)) {
+    if (!hasSimFileIdentity(f) || !hasTraceableCurveId(motor.motorId, f.simfileId)) {
       incomplete = true;
       continue;
     }
@@ -1781,7 +1882,12 @@ async function curveFilesFromNetwork(motor: TcMotor, ctx: {
   if (Array.isArray(listed) && listed.length > 0 && !hasRequestedFile) {
     throw new Error(`thrustcurve.org returned no files belonging to ${noteField(motor.designation)}. Try again, or import its .eng, .rse or .txt file.`);
   }
-  const evidence = [...snapshotEvidence, ...results, ...(incomplete ? [{}] : [])];
+  // Dec21:S1e-1 / Dec21:S1e-b6: the reply is as new as the publication active now, and is stored for that one. It stays
+  // provisional until that publication's curated file has been read and has no curve for the motor.
+  const publication = curveSnapshot(motor.motorId)?.curves.sha256;
+  const provisional = !ctx.confirms(publication);
+  const direct: TcSimFile[] = [...results, ...(incomplete ? [{}] : [])];
+  const evidence = [...ctx.evidence, ...direct, ...(provisional ? [{}] : [])];
   const read = chosen('download', results, evidence);
   if (!read) {
     // Report the actual problem; numeric curves can exceed the thrust
@@ -1797,15 +1903,17 @@ async function curveFilesFromNetwork(motor: TcMotor, ctx: {
       throw new Error(`thrustcurve.org returned a curve for ${noteField(motor.designation)} with missing or invalid file identity. `
         + 'Try again, or import its .eng, .rse or .txt file.');
     }
-    if (unusableSnapshot) throw unusableSnapshot;
-    // Only an explicit empty list establishes absence.
+    if (unusable) throw unusable;
+    // Only an explicit empty list establishes absence. It holds for the
+    // publication active now, whose curated file is still read first.
     if (Array.isArray(listed) && listed.length === 0) {
-      rememberNoCurve(motor.motorId, absenceSource);
-      throw missingCurveError(motor);
+      rememberNoCurve(motor.motorId, ctx.absenceSource());
+      throw ctx.publicationChanged() ? publicationRetry(ctx.openingDesign) : unread ?? missingCurveError(motor);
     }
     throw new Error(`No sample data available for ${noteField(motor.designation)}`);
   }
-  cacheCurveRead(motor, read, 'download', evidence, source);
+  // The list stored with a provisional download is the direct one: it says whether asking thrustcurve.org again can help.
+  cacheCurveRead(motor, read, 'download', provisional ? direct : evidence, { source: publication ?? catalogueDate(), publication, provisional });
   return read;
 }
 
@@ -1839,6 +1947,7 @@ export async function fetchMotorSpec(
     /** Batch may use bundled or cached samples when its bundle preflight fails. */
     cacheOnly?: boolean;
     units?: UnitSelection;
+    openingDesign?: boolean;
     /**
      * A desktop .ork's motor `<digest>` (motorMatch passes the file's own).
      * The file it names is flown instead of pickSampleFile's choice, when the
@@ -1865,7 +1974,7 @@ export async function fetchMotorSpec(
   }
 
   // The files it flies from, and which one: curveFiles has the order and why.
-  const read = await curveFiles(motor, { bundleOnly, cacheOnly: opts.cacheOnly, digest, signal });
+  const read = await curveFiles(motor, { bundleOnly, cacheOnly: opts.cacheOnly, digest, signal, openingDesign: opts.openingDesign });
   const { flown } = read;
   const masses = headerMasses(flown);
   const spec = samplesToMotorSpec(motor, flown.samples!, ejectionDelay, masses, opts.units);
