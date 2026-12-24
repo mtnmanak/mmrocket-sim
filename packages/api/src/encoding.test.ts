@@ -32,7 +32,7 @@ beforeAll(async () => {
     entrypoint: fileURLToPath(new URL('./authenticatedWorker.testSupport.ts', import.meta.url)),
     dev: { remote: false, persist: false, watch: false, inspector: false,
       server: { hostname: '127.0.0.1', port: 0 }, logLevel: 'error' },
-  };
+  } as const;
   normal = await start(options);
   await normal.ready;
   probe = await start({ ...options,
