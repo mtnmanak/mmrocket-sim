@@ -264,6 +264,9 @@ describe('weather wind profile', () => {
       expect(validWindProfileSource({ ...profile.windProfileSource, method }), String(method)).toBe(false);
     }
     expect(validWindProfileSource({ ...profile.windProfileSource, retrievedAt: 1 })).toBe(false);
+    expect(validWindProfileSource({ ...profile.windProfileSource, latitudeDeg: 40, longitudeDeg: -119 })).toBe(true);
+    expect(validWindProfileSource({ ...profile.windProfileSource, latitudeDeg: 40 })).toBe(false);
+    expect(validWindProfileSource({ ...profile.windProfileSource, latitudeDeg: 40, longitudeDeg: -181 })).toBe(false);
     for (const v of [null, {}, { kind: 'x' }, { ...profile.windProfileSource, kind: 'unknown' }, { kind: 'open-meteo', place: 1, validUnix: 1, surfaceFromDeg: 0 },
       { ...profile.windProfileSource, validUnix: NaN }, { ...profile.windProfileSource, surfaceFromDeg: Infinity }]) expect(validWindProfileSource(v)).toBe(false);
   });

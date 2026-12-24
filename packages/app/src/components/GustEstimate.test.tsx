@@ -171,9 +171,11 @@ describe('the gust-to-σ chip', () => {
 
   it('says when σ was capped at the average, and gives no convective warning at exactly 30 %', () => {
     render({ ...FIVE, windAverage: 1 }, { meanMs: 1, gustMs: 6 });
+    expect(text(), 'Dec21:S3c-b10').toContain('the uncapped estimate is 167 % of it');
     expect(text()).toContain('Capped at the average wind, the most desktop OpenRocket’s panel allows.');
     // Applied and capped: the arithmetic still adds up — the quotient, THEN the cap.
     render({ ...FIVE, windAverage: 1, windStdDev: 1 }, { meanMs: 1, gustMs: 6 }, 1);
+    expect(text()).toContain('the uncapped estimate is 167 % of it');
     expect(text()).toMatch(/\(6 m\/s \[19\.685 ft\/s\] − 1 m\/s \[3\.281 ft\/s\]\)\s+÷ 3 = 1\.667 m\/s \(5\.468 ft\/s\), capped at 1 m\/s \(3\.281 ft\/s\), taking 6 m\/s \(19\.685 ft\/s\) as the hour’s strongest 3-second gust\./);
     expect(text()).toContain('Capped at the average wind, the most desktop OpenRocket’s panel allows.');
     // Not capped (raw exactly the mean): the plain equation.

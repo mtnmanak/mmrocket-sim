@@ -80,7 +80,7 @@ export function GustEstimate({ value, onChange, onEstimate, forecastWind, estima
     <>
       {warn && (
         <>
-          {' '}That gust is far above the average (σ is {share} of it), which usually means
+          {' '}That gust is far above the average ({est.capped ? 'the uncapped estimate' : 'σ'} is {share} of it), which usually means
           thermals or showers rather than steady turbulence, and this estimate is least reliable there.
         </>
       )}

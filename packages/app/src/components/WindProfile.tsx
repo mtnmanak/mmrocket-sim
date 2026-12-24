@@ -3,9 +3,8 @@ import type { LaunchConditions } from './LaunchPanel.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { fmtAltitude, fmtSi } from '../prefs/units.js';
 import { UnitChip } from './UnitChip.js';
-import { compassPoint, formatValidTime } from '../services/openMeteo.js';
-import { noteField } from '../services/noteField.js';
-import { windProfileUsesGeoNames } from '../services/weatherSnapshot.js';
+import { compassPoint } from '../services/openMeteo.js';
+import { windProfileCreditText, windProfileUsesGeoNames } from '../services/weatherSnapshot.js';
 import {
   windProfileSummary, type RelativeWindLevel, type WindProfileConditions,
 } from '../services/windProfile.js';
@@ -51,7 +50,7 @@ export function WindProfile({ value, onChange }: { value: LaunchConditions; onCh
     <details><summary>View winds aloft</summary>
       <WindProfileTable levels={levels} surfaceFromDeg={source?.kind === 'open-meteo' ? source.surfaceFromDeg : undefined} />
       {source?.kind === 'open-meteo' && <p className="weather-small">
-        {noteField(source.place)} · {formatValidTime(source.validUnix, 'UTC', true)} ·{' '}
+        {windProfileCreditText(source)} ·{' '}
         <WeatherCredit geoNames={windProfileUsesGeoNames(source)} />
       </p>}
     </details>

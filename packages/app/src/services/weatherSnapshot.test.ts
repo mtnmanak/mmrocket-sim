@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from '../components/LaunchPanel.js';
 import {
   applyProposal, beforeOf, carrySigmaEstimate, carryWeatherProvenance, fieldProvenance, sigmaEstimateForWeather, staleness, undoApply, validWeatherSnapshot,
-  withSigmaEstimate,
+  weatherAfterUndo, weatherDialogSource, weatherReceiptText, withSigmaEstimate,
   type WeatherSnapshot,
 } from './weatherSnapshot.js';
 
@@ -134,8 +134,9 @@ describe('undoApply', () => {
   // the record, and Undo reads it like any applied field's.
   it('puts back a σ the gust chip wrote from this weather, unless it was edited since', () => {
     const s = withSigmaEstimate(snap(), 2, 0.7);
-    expect(s.sigmaEstimate).toEqual({ applied: 2, before: 0.7,
-      origin: { endpoint: 'forecast', windSpeedMs: 5, windGustMs: 11 } });
+    expect(s.sigmaEstimate).toMatchObject({ applied: 2, before: 0.7,
+      origin: { endpoint: 'forecast', windSpeedMs: 5, windGustMs: 11 },
+      source: { place: snap().place, validUnix: snap().validUnix } });
     const withSigma = { ...applied(), windStdDev: 2 };
     expect(undoApply(withSigma, s)).toEqual(HOT_PAD);
     // Edited since: the user's newer decision stays, as for any field.
@@ -180,6 +181,129 @@ describe('carrySigmaEstimate', () => {
     const own = withSigmaEstimate(snap(), 3, 2);
     expect(carrySigmaEstimate(first, own, { windStdDev: 2 }).sigmaEstimate).toEqual(own.sigmaEstimate);
   });
+});
+
+it.each([
+  ['Dec21:S7d-3', { windAverage: 5 }, ['windAverage'], 'Wind avg'],
+  ['Dec21:S7d-b6', { latitudeDeg: 40.65, longitudeDeg: -119.35 }, ['latitudeDeg', 'longitudeDeg'], 'Latitude and Longitude'],
+  ['Dec21:S7d-b6', { launchAltitudeM: 1524 }, ['launchAltitudeM'], 'Site altitude'],
+] as const)('%s keeps scalar sources through Apply, storage and Undo', (_id, applied, keys, label) => {
+  const first = snap({ applied, before: beforeOf(HOT_PAD, applied) });
+  const launch = applyProposal(HOT_PAD, applied);
+  const patch = { temperatureC: 25 };
+  const second = snap({ applied: patch, before: beforeOf(launch, patch),
+    place: { ...first.place, label: 'Another field', latitudeDeg: 42 }, validUnix: first.validUnix + 3600 });
+  const receipt = validWeatherSnapshot(JSON.parse(JSON.stringify(carryWeatherProvenance(first, second, launch))))!;
+  const changed = applyProposal(launch, patch);
+  expect(weatherReceiptText(changed, receipt)?.text).toContain(`${label} from Gerlach`);
+  expect(weatherReceiptText(changed, receipt)?.text).toMatch(/Temperature from Another field|Forecast for Another field.*Temperature/);
+  const retained = weatherAfterUndo(changed, receipt);
+  expect(retained?.place).toEqual(first.place);
+  for (const key of keys) {
+    expect(fieldProvenance(changed, receipt, key)).toEqual({ kind: 'forecast' });
+    expect(fieldProvenance(undoApply(changed, receipt), retained, key)).toEqual({ kind: 'forecast' });
+  }
+  if (!('windAverage' in applied)) {
+    const overwrite = 'launchAltitudeM' in applied ? { launchAltitudeM: 1100 } : { latitudeDeg: 42, longitudeDeg: -120 };
+    const overriding = carryWeatherProvenance(receipt,
+      { ...second, applied: overwrite, before: beforeOf(changed, overwrite) }, changed);
+    const newer = applyProposal(changed, overwrite);
+    const undoReceipt = weatherAfterUndo(newer, validWeatherSnapshot(JSON.parse(JSON.stringify(overriding)))!);
+    for (const key of keys) {
+      expect(undoReceipt?.retainedAir?.[key]?.source?.place).toEqual(first.place);
+      expect(undoApply(newer, overriding)[key]).toBe(launch[key]);
+    }
+  }
+});
+
+it.each([0, 3600])('Dec21:S7d-g1 seeds the same place across refreshes %i seconds apart', elapsed => {
+  const initial = snap({ applied: { windAverage: 5, launchAltitudeM: 1202, latitudeDeg: 40.65, longitudeDeg: -119.35 } });
+  const launch = applyProposal(HOT_PAD, initial.applied);
+  const patch = { temperatureC: 20 };
+  const refresh = snap({ applied: patch, place: { ...initial.place, label: 'Field near Gerlach' },
+    retrievedAt: '2026-09-24T09:00:00.000Z', validUnix: initial.validUnix + elapsed });
+  const receipt = carryWeatherProvenance(initial, refresh, launch);
+  const changed = applyProposal(launch, patch);
+  expect(weatherDialogSource(changed, receipt)).toMatchObject({ place: refresh.place, validUnix: elapsed ? null : initial.validUnix });
+  const text = weatherReceiptText(changed, receipt)!.text;
+  expect(text.includes('Mixed weather sources')).toBe(elapsed !== 0);
+  expect(text).not.toContain('fetched ');
+  if (elapsed) expect(text.endsWith('Site altitude, Latitude and Longitude from Gerlach, Nevada, US.')).toBe(true);
+  else {
+    // One place and one hour: named once, with everything that came from it.
+    expect(text.endsWith(' · Temperature, Wind avg, Site altitude, Latitude and Longitude')).toBe(true);
+    expect(text.match(/Gerlach/g)).toHaveLength(1);
+  }
+});
+
+it('Dec21:S7d-b6 credits a searched place whose point was typed as well', () => {
+  const searched = snap({ applied: { longitudeDeg: -119.35 } });
+  const launch = applyProposal(HOT_PAD, searched.applied);
+  const patch = { latitudeDeg: 40.65 };
+  const typed = snap({ applied: patch, place: { ...searched.place, label: '40.6500° N, 119.3500° W', method: 'coordinates' } });
+  const receipt = carryWeatherProvenance(searched, typed, launch);
+  const text = weatherReceiptText(applyProposal(launch, patch), receipt)!;
+  expect(text.geoNames).toBe(true);
+  expect(text.text).toBe('Latitude and Longitude from Gerlach, Nevada, US.');
+});
+
+it.each([false, true])('Dec21:S7d-g1 places coordinates outside weather hours (other site: %s)', otherSite => {
+  const patch = { latitudeDeg: 40.65, longitudeDeg: -119.35 };
+  const first = snap({ applied: patch });
+  const launch = applyProposal(HOT_PAD, patch);
+  const air = { temperatureC: 20 };
+  const refresh = snap({ applied: air, validUnix: first.validUnix + 3600,
+    place: otherSite ? { ...first.place, label: 'Another field', latitudeDeg: 42 } : first.place });
+  const receipt = carryWeatherProvenance(first, refresh, launch);
+  const changed = applyProposal(launch, air);
+  const text = weatherReceiptText(changed, receipt)!.text;
+  expect(text.startsWith('Mixed weather sources.')).toBe(otherSite);
+  expect(text).toMatch(otherSite ? /Latitude and Longitude from Gerlach, Nevada, US\.$/ : /^Forecast for Gerlach.* · Temperature, Latitude and Longitude$/);
+  expect(weatherDialogSource(changed, receipt)).toEqual(otherSite
+    ? null : { place: refresh.place, validUnix: refresh.validUnix, timezone: refresh.timezone });
+});
+
+it('Dec21:S7d-g1 groups an earlier air, wind, gust and profile source alongside the new altitude source', () => {
+  const first = snap();
+  first.applied = { ...first.applied, windLevels: [{ altitude: 0, speed: 5, direction: 0, standardDeviation: 0.7 }],
+    windProfileSource: { kind: 'open-meteo', place: first.place.label, validUnix: first.validUnix,
+      surfaceFromDeg: first.fetched.windFromDeg!, retrievedAt: first.retrievedAt, method: first.place.method } };
+  const original = applyProposal(HOT_PAD, first.applied);
+  const launch = editProfileSurface(original, { ...original, windStdDev: 2 });
+  const patch = { launchAltitudeM: 1524 };
+  const second = snap({ applied: patch, before: beforeOf(launch, patch), forAltitudeM: 1524,
+    place: { ...first.place, label: 'Another field', latitudeDeg: 42 }, validUnix: first.validUnix + 3600 });
+  const receipt = carryWeatherProvenance(withSigmaEstimate(first, 2, original.windStdDev, original), second, launch);
+  const changed = applyProposal(launch, patch);
+  expect(weatherReceiptText(changed, receipt)?.text)
+    .toMatch(/^Mixed weather sources\. Temperature, Station pressure, Wind avg, Wind gusts σ and Winds aloft from Gerlach.*Site altitude from Another field\.$/);
+  expect(weatherDialogSource(changed, receipt)).toBeNull();
+  expect(weatherReceiptText(changed, receipt)?.text.match(/Gerlach/g)).toHaveLength(1);
+  const undone = undoApply(changed, receipt);
+  expect(undone.windStdDev).toBe(original.windStdDev);
+  expect(weatherReceiptText(undone, weatherAfterUndo(changed, receipt))?.text).toContain('Forecast for Gerlach');
+  expect(weatherReceiptText(undone, weatherAfterUndo(changed, receipt))?.text).not.toContain('Mixed weather sources');
+});
+
+it.each([false, true])('Dec21:S7d-g1 groups edited winds aloft after refreshing the same place and hour (recorded position: %s)', position => {
+  const { place, validUnix, retrievedAt, fetched } = snap();
+  const first = snap({ applied: { windAverage: 5, windLevels: [{ altitude: 0, speed: 5, direction: 0 }],
+    windProfileSource: { kind: 'open-meteo', place: place.label, validUnix,
+      surfaceFromDeg: fetched.windFromDeg!, method: place.method, retrievedAt,
+      ...(position ? { latitudeDeg: place.latitudeDeg, longitudeDeg: place.longitudeDeg } : {}) } } });
+  const original = applyProposal(HOT_PAD, first.applied);
+  const launch = editProfileSurface(original, { ...original, windAverage: 8 });
+  const patch = { temperatureC: 20 };
+  const refresh = snap({ applied: patch, retrievedAt: '2026-09-24T09:00:00.000Z',
+    place: position ? { ...place, label: 'Site near Gerlach' } : place,
+    fetched: { ...fetched, windFromDeg: 270 } });
+  const receipt = carryWeatherProvenance(first, refresh, launch);
+  const changed = applyProposal(launch, patch);
+  const text = weatherReceiptText(changed, receipt)!.text;
+  expect(text).toContain('Temperature and Winds aloft');
+  expect(text.match(/Gerlach/g)).toHaveLength(1);
+  expect(text).not.toMatch(/Mixed weather sources|fetched /);
+  expect(weatherDialogSource(changed, receipt)?.validUnix).toBe(first.validUnix);
 });
 
 describe('staleness', () => {

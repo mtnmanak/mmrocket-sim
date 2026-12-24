@@ -5480,7 +5480,7 @@ export function App() {
       {showWeather && (
         <WeatherDialog launch={launch} flownAtmosphere={flownAtmosphere}
           initialPlace={weatherForDialog ? { ...weatherForDialog.place, timezone: weatherForDialog.timezone } : null}
-          initialHour={showWeather === 'again' && weatherForDialog
+          initialHour={showWeather === 'again' && weatherForDialog && weatherForDialog.validUnix !== null
             ? { validUnix: weatherForDialog.validUnix, timezone: weatherForDialog.timezone } : null}
           onApply={(patch, snapshot) => {
             if (renderedDocumentGeneration === documentGeneration.current) applyWeather(patch, snapshot);

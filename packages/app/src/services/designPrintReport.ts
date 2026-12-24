@@ -30,6 +30,10 @@ import { runMotorName, batchMotorConfigLabel, completeFlightMotorCount, delayRep
 import { formatDelayAverage, formatDelayBand, publishedDelayAverage, publishedDelayBand, PRINTED_AVERAGE_NOTE, PUBLISHED_DELAYS_URL } from './publishedDelays.js';
 import { rocketDisplayName } from './fileName.js';
 import { flownCd, flownCurveDisplay, formatMach, formatThrustToWeight } from './runDisplay.js';
+import { DEFAULT_CONDITIONS } from './launchConditions.js';
+import { validRunExportContext } from './runExportContext.js';
+import { weatherCreditHtml } from '../components/WeatherCredit.js';
+import { weatherReceiptText } from './weatherSnapshot.js';
 
 export interface DesignPrintInput {
   tree: RocketTree; info: DesignStaticInfo | null; units: UnitSelection;
@@ -254,7 +258,15 @@ export function designPrintHtml(input: DesignPrintInput): string {
       p(`Descent rate at landing: ${val('velocity', run.landingRate)}; impact ground speed: ${val('velocity', run.groundHitVelocity)}`),
       p(`Flight time: ${sec(run.totalFlightTime)}; landing distance: ${val('distance', run.landingDistanceM)}`),
     ];
-    body.push(`<div class="summary">${results.join('')}</div>`, '<h2>Recovery</h2>');
+    body.push(`<div class="summary">${results.join('')}</div>`);
+    const context = run.exportContext;
+    const receipt = validRunExportContext(context) ? weatherReceiptText(context.launch, context.weather, { activeOnly: true })
+      : weatherReceiptText({ ...DEFAULT_CONDITIONS, windLevels: run.windLevels, windProfileSource: run.windProfileSource }, null);
+    if (receipt) {
+      const credit = weatherCreditHtml(receipt.geoNames);
+      body.push(`<p>${e(receipt.text)} — ${credit}</p>`);
+    }
+    body.push('<h2>Recovery</h2>');
     const deployment = (d: DeploymentReport) => {
       const cd = flownCd(d, u.length, 'Unknown');
       return p(`${d.device}: opens at ${sec(d.time)}, ${val('altitude', d.altitude)}; opening speed ${val('velocity', d.velocityAtDeployment)}; descent ${val('velocity', d.descentRate)}; ground speed ${val('velocity', d.groundSpeed)}; Cd ${cd}; diameter ${val('length', d.diameter, 3)}.`);

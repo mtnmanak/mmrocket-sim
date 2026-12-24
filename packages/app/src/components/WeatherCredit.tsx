@@ -29,3 +29,11 @@ export function WeatherCredit({ geoNames }: { geoNames: boolean }) {
     </>
   );
 }
+
+/** The print report uses the same fixed credit without a React server renderer. */
+export function weatherCreditHtml(geoNames: boolean): string {
+  const { source, licence, places } = WEATHER_CREDIT;
+  const link = ({ href, text }: { href: string; text: string }) =>
+    `<a href="${href}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+  return `${link(source)} · ${link(licence)}${geoNames ? ` · Place search: ${link(places)}` : ''}`;
+}

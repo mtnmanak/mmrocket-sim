@@ -15,13 +15,12 @@ import { flightNotes } from '../services/flightNotes.js';
 import { NotesBlock } from './NotesBlock.js';
 import { previousNotes } from '../services/noteArrangement.js';
 import type { WarningAckControls } from './WarningNotes.js';
-import { noteField, noteText } from '../services/noteField.js';
+import { noteText } from '../services/noteField.js';
 import { Note } from './Note.js';
 import { rocketDisplayName } from '../services/fileName.js';
 import { ThrustBalanceNotes } from './ThrustBalanceNotes.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { sortConfigurations } from '../prefs/configurationSort.js';
-import { weatherPlaceLabel } from '../services/coordinates.js';
 import { legacyMotorLabel } from '../services/motorDb.js';
 import { nameIncludesMotorDelay } from '../services/designationText.js';
 import { fmtSi } from '../prefs/units.js';
@@ -30,8 +29,7 @@ import {
   formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges, runSafetyLimitsDisclosure, shownStability,
   type DesignStaticInfo, type SimRun,
 } from '../services/simReport.js';
-import { staleness, weatherPlaceUsesGeoNames, type WeatherSnapshot } from '../services/weatherSnapshot.js';
-import { separateWeatherReceipt } from './WeatherStrip.js';
+import { staleness, weatherReceiptText, type WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { Icon } from './Icon.js';
 import {
   hasLaunchGuides, rodLengthHelp, LaunchField, ROD_AIM_DEG_RANGE, rodAimHelp, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE, WIND_MS_RANGE,
@@ -123,7 +121,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
   const flightNoteData = run ? flightNotes(run, prefs.units) : undefined;
   const motorButton = useRef<HTMLButtonElement>(null);
   const staleWeather = weather ? staleness(launch, weather) : null;
-  const separateWeather = weather ? separateWeatherReceipt(launch, weather) : null;
+  const weatherReceipt = weatherReceiptText(launch, weather);
   const windNoteId = useId();
   const windAdvice = groundWindAdvice(launch.windAverage, prefs.units);
   const safety = effectiveSafetyLimits(info?.safetyLimits);
@@ -309,20 +307,18 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
             ? `Lug and rail-button allowance ${launch.launchGuideAllowance === false ? 'off: the full entered length is used' : 'on: enter the real rod or rail length'}. Change it under Launch conditions.`
             : rodLengthHelp(false)}</p>
           {!!launch.windLevels?.length && <p className="weather-small">Winds aloft: {windProfileSummary(launch.windLevels, prefs.units.altitude)}. Wind avg is the surface wind.</p>}
-          {(onGetWeather || weather) && (
-            <div className="fly-weather">
-              {onGetWeather && <WeatherButton onClick={onGetWeather} />}
-              {weather && (
-                <span>
-                  {separateWeather?.text ?? `${weather.endpoint === 'archive' ? 'ERA5 reanalysis' : 'Weather'} for ${noteField(weatherPlaceLabel(weather.place))}`} —{' '}
-                  <WeatherCredit geoNames={separateWeather?.geoNames ?? weatherPlaceUsesGeoNames(weather.place)} />
-                </span>
-              )}
-              {/* The status region stays mounted so the caution is announced when it appears. */}
-              <div role="status">{staleWeather && <Note tier="caution">The launch still uses weather values for a previous altitude.
-                Check Temperature and Station pressure under Launch conditions.</Note>}</div>
-            </div>
-          )}
+          <div className={onGetWeather || weatherReceipt ? 'fly-weather' : 'sr-only'}>
+            {onGetWeather && <WeatherButton onClick={onGetWeather} />}
+            {weatherReceipt && (
+              <span>
+                {weatherReceipt.text} —{' '}
+                <WeatherCredit geoNames={weatherReceipt.geoNames} />
+              </span>
+            )}
+            {/* The status region stays mounted so the caution is announced when it appears. */}
+            <div role="status">{staleWeather && <Note tier="caution">The launch still uses weather values for a previous altitude.
+              Check Temperature and Station pressure under Launch conditions.</Note>}</div>
+          </div>
 
           {canCompare && (
             <button className="fly-compare" onClick={onCompare}

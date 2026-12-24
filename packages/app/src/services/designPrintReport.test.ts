@@ -1,5 +1,9 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { WeatherCredit, weatherCreditHtml } from '../components/WeatherCredit.js';
+import printReportSource from './designPrintReport.ts?raw';
 import * as exMotors from './exMotors.js';
 import type { ComponentNode, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { designPrintHtml } from './designPrintReport.js';
@@ -19,6 +23,14 @@ import { couplerRingFitNote } from '../components/ringFit.js';
 import delayData from '../data/aerotechDelays.json';
 import { formatDelayAverage, PRINTED_AVERAGE_NOTE, PUBLISHED_DELAYS_URL } from './publishedDelays.js';
 import { resolveFlightState } from './flightState.js';
+import { DEFAULT_CONDITIONS } from './launchConditions.js';
+import { runExportContext } from './runExportContext.js';
+import { carryWeatherProvenance, type WeatherSnapshot } from './weatherSnapshot.js';
+
+it.each([false, true])('Dec21:S7d-g1 prints the same weather credit as the component (GeoNames: %s)', geoNames => {
+  expect(weatherCreditHtml(geoNames)).toBe(renderToStaticMarkup(createElement(WeatherCredit, { geoNames })));
+  expect(printReportSource).not.toContain('react-dom/server');
+});
 
 const tree: RocketTree = { name: 'Current <script>rocket</script>', components: [
   { type: 'stage', id: 'stage', children: [{ type: 'bodytube', id: 'tube', name: 'Tube', length: 0.254, outerRadius: 0.0254, materialName: 'Paper' }] },
@@ -42,6 +54,43 @@ it('Dec21:S7c-b2 identifies the additive override on the printed stage row', () 
   const rows = [...body.querySelectorAll('tbody tr')];
   expect(rows.filter(row => row.textContent?.includes('Stage override adds to its contents'))).toEqual([rows[0]]);
   expect(rows[0]?.textContent).toContain('Sustainer');
+});
+
+it('Dec21:S7d-g1 prints the same recorded weather credit as Fly', () => {
+  const launch = { ...DEFAULT_CONDITIONS, windLevels: [{ altitude: 10, speed: 4, direction: 0 }],
+    windProfileSource: { kind: 'open-meteo' as const, place: 'Gerlach, Nevada, US', method: 'search' as const,
+      validUnix: Date.UTC(2026, 8, 26, 21) / 1000, surfaceFromDeg: 294 } };
+  const body = doc(designPrintHtml({ ...input, run: { ...run, exportContext: runExportContext(launch) } }));
+  expect(body.textContent).toContain('Winds aloft: Gerlach, Nevada, US');
+  expect(body.querySelector('a[href="https://www.geonames.org/"]')?.textContent).toBe('GeoNames');
+  const legacy = doc(designPrintHtml({ ...input, run: { ...run, windLevels: launch.windLevels, windProfileSource: launch.windProfileSource } }));
+  expect(legacy.textContent).toContain('Winds aloft: Gerlach, Nevada, US');
+  expect(legacy.querySelector('a[href="https://www.geonames.org/"]')?.textContent).toBe('GeoNames');
+  expect(doc(designPrintHtml(input)).textContent).not.toContain('Weather data by Open-Meteo.com');
+});
+
+it('Dec21:S7d-g1 prints mixed sources only while their readings flew', () => {
+  const first: WeatherSnapshot = {
+    v: 1, provider: 'open-meteo', model: 'best_match', endpoint: 'forecast',
+    place: { label: 'Gerlach', latitudeDeg: 40.65, longitudeDeg: -119.35, method: 'search' },
+    grid: { latitudeDeg: null, longitudeDeg: null }, demElevationM: null, forAltitudeM: 0, timezone: 'UTC',
+    validUnix: Date.UTC(2026, 8, 26, 21) / 1000, retrievedAt: '2026-09-22T18:00:00.000Z',
+    fetched: { temperatureC: null, pressureHPa: null, windSpeedMs: 5, windGustMs: null, windFromDeg: null },
+    applied: { windAverage: 5 }, before: { windAverage: DEFAULT_CONDITIONS.windAverage },
+  };
+  const next: WeatherSnapshot = { ...first, place: { ...first.place, label: 'Another field', latitudeDeg: 42 },
+    applied: { temperatureC: 20 }, before: { temperatureC: null } };
+  const launch = { ...DEFAULT_CONDITIONS, windAverage: 5, temperatureC: 20 };
+  const weather = carryWeatherProvenance(first, next, launch);
+  const print = (settings: typeof launch) => doc(designPrintHtml({ ...input,
+    run: { ...run, exportContext: runExportContext(settings, weather) } })).textContent;
+  expect(print(launch)).toMatch(/Mixed weather sources\. Temperature from Another field.*Wind avg from Gerlach/);
+  expect(print({ ...launch, windAverage: 9, temperatureC: 25 })).not.toMatch(/Open-Meteo|Gerlach|Another field/);
+  const profile = { ...launch, windAverage: 9, temperatureC: 25, windLevels: [{ altitude: 0, speed: 9, direction: 0 }],
+    windProfileSource: { kind: 'open-meteo' as const, place: 'Gerlach', validUnix: first.validUnix,
+      method: 'search' as const, surfaceFromDeg: 294 } };
+  expect(print(profile)).toContain('Winds aloft: Gerlach');
+  expect(print(profile)).not.toContain('Another field');
 });
 
 it.each(['', '   '])('Dec21:BX-14 names a blank design Rocket in print (%j)', name => {

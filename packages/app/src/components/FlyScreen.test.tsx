@@ -367,6 +367,20 @@ describe('FlyScreen', () => {
     expect(host.textContent).toContain('Wind avg is the surface wind');
   });
 
+  it.each([
+    ['search', 'Gerlach, Nevada, US', ['https://www.geonames.org/']],
+    ['coordinates', '40.870° N, 119.060° W', []],
+  ] as const)('Dec21:S3c-b14 credits a saved %s forecast profile without a weather receipt', (method, place, placesCredit) => {
+    mount({ launch: { ...DEFAULT_CONDITIONS, windLevels: [{ altitude: 10, speed: 4, direction: 0 }],
+      windProfileSource: { kind: 'open-meteo', place, method,
+        validUnix: Date.UTC(2026, 8, 26, 21) / 1000, surfaceFromDeg: 294 } } });
+    const receipt = host.querySelector('.fly-weather')!;
+    expect(receipt?.textContent).toContain(`${place} · 9:00 PM UTC, Sat 26 Sep 2026`);
+    expect([...receipt.querySelectorAll('a')].map(a => a.getAttribute('href'))).toEqual([
+      'https://open-meteo.com/', 'https://creativecommons.org/licenses/by/4.0/', ...placesCredit,
+    ]);
+  });
+
   it('S3c-b11 announces the surface-wind caution on Fly and describes Wind avg', () => {
     mount({ launch: { ...DEFAULT_CONDITIONS, windAverage: 8.9408 } });
     const input = labelledBox(host, 'Wind avg')!;

@@ -8,7 +8,10 @@ import { parseForecast, placeFromGeo, parseGeocode, type ForecastVariant, type W
 import {
   applicable, buildProposal, defaultAltitudeChoice, densityAfter, patchOf, snapshotOf, type ProposalRow,
 } from './weatherProposal.js';
-import { validWeatherSnapshot } from './weatherSnapshot.js';
+import { applyProposal, validWeatherSnapshot } from './weatherSnapshot.js';
+import { coordinatesLabel } from './coordinates.js';
+import { exportOrk } from './orkFile.js';
+import { defaultTree } from '../tree/treeModel.js';
 
 /**
  * The review, against the answer captured for Gerlach, NV on 2026-09-22
@@ -177,7 +180,19 @@ describe('the winds-aloft Apply patch (audit 2026-10-11, S3b-5)', () => {
     });
     expect(patch).toEqual({ windAverage: 1.75, windLevels: levels,
       windProfileSource: { kind: 'open-meteo', place: 'Gerlach, Nevada, US', validUnix: SAT_2PM,
-        surfaceFromDeg: 294, method: 'search', retrievedAt: TWO().retrievedAt } });
+        surfaceFromDeg: 294, method: 'search', retrievedAt: TWO().retrievedAt,
+        latitudeDeg: Number(gerlach.latitudeDeg.toFixed(3)), longitudeDeg: Number(gerlach.longitudeDeg.toFixed(3)) } });
+  });
+
+  it('writes no more of a typed position into a saved design than its label shows', () => {
+    const typed = { ...gerlach, latitudeDeg: 40.123456, longitudeDeg: -119.654321, method: 'coordinates' as const,
+      label: coordinatesLabel(40.123456, -119.654321) };
+    // Latitude and Longitude are not ticked.
+    const patch = patchOf(proposal(), new Set(['windAverage']), { aloft: { ticked: true, place: typed, currentLevels: [] } });
+    const xml = exportOrk({ name: 'Shared', tree: defaultTree(), launch: applyProposal(DEFAULT_CONDITIONS, patch),
+      configs: [{ id: 'c', name: 'C', isDefault: true, motors: {} }], activeConfigId: 'c' });
+    expect(xml).toContain('open-meteo');
+    expect(xml).not.toMatch(/40\.1234|119\.6543/);
   });
 
   it.each(['unchecked', 'refused'] as const)('leaves the old profile alone when surface wind is %s', (why) => {

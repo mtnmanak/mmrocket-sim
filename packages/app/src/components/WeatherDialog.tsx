@@ -9,7 +9,7 @@ import { flownLongitudeDeg, type LaunchConditions } from './LaunchPanel.js';
 import { createSequencer } from '../services/latestWins.js';
 import {
   compassPoint, coordinatesLabel, DateRefusal, fetchWeather, formatValidTime, hoursOnLocalDate, isCancel,
-  isTownCentre, placeFromDevice, placeFromGeo, searchPlace, weatherErrorText, ymdInZone,
+  isTownCentre, placeFromDevice, placeFromGeo, searchPlace, usableTimeZone, weatherErrorText, ymdInZone,
   type GeoPlace, type LocalHour, type WeatherAnswer, type WeatherPlace,
 } from '../services/openMeteo.js';
 import {
@@ -213,9 +213,10 @@ export function WeatherDialog({
   const placeMatches = useRef<HTMLUListElement>(null);
   const dateField = useRef<HTMLInputElement>(null);
   const [designSite, setDesignSite] = useState(false);
-  const [date, setDate] = useState(() => (initialHour
-    ? ymdInZone(initialHour.validUnix * 1000, initialHour.timezone)
-    : initialPlace?.timezone ? ymdInZone(now(), initialPlace.timezone) : ''));
+  const [date, setDate] = useState(() => {
+    const zone = usableTimeZone(initialHour?.timezone) ?? usableTimeZone(initialPlace?.timezone);
+    return zone ? ymdInZone(initialHour ? initialHour.validUnix * 1000 : now(), zone) : '';
+  });
   // Fetch again's date is the applied weather's, chosen as surely as a typed
   // one: picking another place keeps it rather than jumping to today.
   // A REF, not state: a location fix or a search's one answer chooses its
@@ -223,7 +224,8 @@ export function WeatherDialog({
   // there was that render's — so a date typed while the request was out was
   // put back on today when the place landed (review of the audit fixes,
   // 2026-10-01). Nothing renders it; choosePlace reads it when the place lands.
-  const dateTouched = useRef(!!initialHour);
+  const dateTouched = useRef(!!initialHour && date !== '');
+  const pendingDateInstant = initialHour && !dateTouched.current ? initialHour.validUnix * 1000 : undefined;
   const [dateNote, setDateNote] = useState<string | null>(null);
   const [fetchedAnswer, setAnswer] = useState<WeatherAnswer | null>(null);
   const siteAltitudeM = padAir(launch, atmosphereModel).altitudeM;
@@ -286,7 +288,10 @@ export function WeatherDialog({
     // A chosen one is left alone rather than written back: `date` here may be
     // the starting render's, older than the box.
     if (nextDate !== undefined) setDate(nextDate);
-    else if (!dateTouched.current) setDate(p.timezone ? ymdInZone(now(), p.timezone) : '');
+    else if (!dateTouched.current) {
+      const zone = usableTimeZone(p.timezone);
+      setDate(zone && !initialHour ? ymdInZone(now(), zone) : '');
+    }
   };
 
   const runSearch = async () => {
@@ -354,8 +359,10 @@ export function WeatherDialog({
     try {
       const a = await fetchWeather({
         place: target, siteM: siteAltitudeM, date: date || (dateTouched.current ? '' : undefined),
+        dateInstantMs: pendingDateInstant,
       }, { signal, fetchImpl, now, units });
       if (!seq.current.isCurrent(id)) return;
+      if (pendingDateInstant !== undefined) dateTouched.current = true;
       setDate(a.date);
       const hs = hoursOnLocalDate(a.variants[0]?.samples ?? [], a.timezone, a.date);
       const nowUnix = now() / 1000;
@@ -526,7 +533,10 @@ export function WeatherDialog({
                 setAnswer(null);
               }} />
             </label>
-            {date === '' && !dateTouched.current && <span className="weather-small"> Fetch uses today at the selected site.</span>}
+            {date === '' && !dateTouched.current && <span className="weather-small">
+              {pendingDateInstant === undefined ? ' Fetch uses today at the selected site.' : ' Fetch uses the date of the previously applied hour.'}
+            </span>}
+            {answer?.timezone === 'UTC' && <span className="weather-small"> Date and hours shown in UTC.</span>}
             {busy === 'fetch'
               ? <button type="button" className="file-btn" onClick={cancel}>Cancel</button>
               : <button type="button" className={tier('fetch')} onClick={() => void runFetch()} disabled={busy !== null}>Fetch</button>}

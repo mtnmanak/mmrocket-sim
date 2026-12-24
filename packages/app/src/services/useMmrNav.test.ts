@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_MAX_JSON_BYTES } from './net.js';
 import {
@@ -8,10 +10,52 @@ import {
   readCachedNav,
   writeCachedNav,
   navRefreshDue,
+  useMmrNav,
   type MmrNav,
 } from './useMmrNav.js';
 
 const originalFetch = globalThis.fetch;
+
+it('Dec21:S7d-5 caps stored cooldowns at five minutes', () => {
+  localStorage.setItem('mmr-chrome:v1:refresh', JSON.stringify({ at: 1000, wait: 1e15 }));
+  expect(navRefreshDue(300_999)).toBe(false);
+  expect(navRefreshDue(301_000)).toBe(true);
+});
+
+it.each([
+  [true, 'live', 2],
+  [false, 'cache', 1],
+] as const)('Dec21:S7d-b8 mounts again after a cache write (quota error: %s)', async (quotaError, nextSource, requests) => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      if (quotaError && key === 'mmr-chrome:v1') throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      storage.set(key, value);
+    },
+  });
+  const fetch = vi.fn(async () => new Response(JSON.stringify(LIVE)));
+  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const Menu = () => useMmrNav().source;
+  const mount = async (source: string) => {
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(createElement(Menu)));
+      expect(host.textContent).toBe(source);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  };
+  try {
+    await mount('live');
+    await mount(nextSource);
+    expect(fetch).toHaveBeenCalledTimes(requests);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it('J6 caps navigation bodies and omits credentials', async () => {
   const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ...MMR_NAV_FALLBACK,

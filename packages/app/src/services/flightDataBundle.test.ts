@@ -315,7 +315,7 @@ describe('flight-data bundle', () => {
     expect(strFromU8(filesOf({ ...x, includeCoordinates: true })['run.csv']!)).toMatch(/,{9}$/);
   });
 
-  it.each(['retainedAir', 'beforeAir'] as const)('W4-r18(d) credits a searched place carried in %s', field => {
+  it.each(['retainedAir', 'beforeAir', 'sigmaEstimate'] as const)('W4-r18(d) credits a searched place carried in %s', field => {
     const x = input();
     const current: WeatherSnapshot = {
       v: 1, provider: 'open-meteo', endpoint: 'forecast', model: 'best_match',
@@ -331,11 +331,17 @@ describe('flight-data bundle', () => {
     const previous: WeatherSnapshot = {
       ...current, place: { ...current.place, method: 'search', label: 'Earlier town' }, applied: { temperatureC: 20 },
     };
-    const weather = carryWeatherProvenance(previous, current, { ...x.design.launch, temperatureC: 20 });
+    const launch = { ...x.design.launch, temperatureC: 20, windStdDev: 2 };
+    if (field === 'sigmaEstimate') {
+      previous.applied = {};
+      previous.fetched = { ...previous.fetched, windSpeedMs: 5, windGustMs: 11 };
+      previous.sigmaEstimate = { applied: 2, before: 0.7, origin: { endpoint: 'forecast', windSpeedMs: 5, windGustMs: 11 } };
+    }
+    const weather = carryWeatherProvenance(previous, current, launch);
     const bundle = { ...x, includeCoordinates: true, run: { ...run, exportContext: runExportContext(x.design.launch, weather) } };
     const files = filesOf(bundle);
-    expect(JSON.parse(strFromU8(files['launch-and-weather.json']!)).weather[field].temperatureC.source.place.label)
-      .toBe('Earlier town');
+    const stored = JSON.parse(strFromU8(files['launch-and-weather.json']!)).weather[field];
+    expect((field === 'sigmaEstimate' ? stored : stored.temperatureC).source?.place.label).toBe('Earlier town');
     expect(flightDataBundleWeatherCredit(bundle)).toEqual({ openMeteo: true, geoNames: true });
     expect(JSON.parse(strFromU8(files['manifest.json']!)).weatherCredit.places.text).toBe('GeoNames');
     expect(JSON.parse(strFromU8(filesOf(coordinatesOnly)['manifest.json']!)).weatherCredit).not.toHaveProperty('places');
@@ -345,9 +351,11 @@ describe('flight-data bundle', () => {
     // The saved run retains its raw export context after validation. A method
     // alone cannot establish that it contains any GeoNames place label.
     const unlabelled = JSON.parse(JSON.stringify(bundle));
-    unlabelled.run.exportContext.weather[field].temperatureC.source.place = { method: 'search' };
+    const saved = unlabelled.run.exportContext.weather[field];
+    const savedSource = (field === 'sigmaEstimate' ? saved : saved.temperatureC).source;
+    savedSource.place = { method: 'search' };
     expect(JSON.parse(strFromU8(filesOf(unlabelled)['manifest.json']!)).weatherCredit).not.toHaveProperty('places');
-    unlabelled.run.exportContext.weather[field].temperatureC.source.place.label = ' \t ';
+    savedSource.place.label = ' \t ';
     expect(JSON.parse(strFromU8(filesOf(unlabelled)['manifest.json']!)).weatherCredit).not.toHaveProperty('places');
 
     const host = document.createElement('div');
@@ -611,7 +619,7 @@ describe('flight-data bundle', () => {
     { includeCoordinates: false, imported: true }, { includeCoordinates: true, imported: true },
   ])('retains profile-only forecast provenance with coordinate consent $includeCoordinates (imported $imported)', ({ includeCoordinates, imported }) => {
     const windProfileSource: WindProfileSource = { kind: 'open-meteo', place: '61.234567, -149.765432',
-      method: 'search', validUnix: 1700000000, surfaceFromDeg: 20 };
+      method: 'search', validUnix: 1700000000, surfaceFromDeg: 20, latitudeDeg: 61.234567, longitudeDeg: -149.765432 };
     const appliedLaunch = { ...input().design.launch, windAverage: 4,
       windLevels: [{ altitude: 0, speed: 4, direction: 0, standardDeviation: 0 }], windProfileSource };
     const launch = imported
@@ -621,7 +629,8 @@ describe('flight-data bundle', () => {
     const x = { ...input(), includeCoordinates, design: { ...input().design, launch }, run: { ...run, exportContext: context } };
     const before = structuredClone(x);
     const files = unzipSync(buildFlightDataBundle(x).bytes);
-    const expectedSource = { ...windProfileSource, place: includeCoordinates ? windProfileSource.place : '' };
+    const { latitudeDeg, longitudeDeg, ...credit } = windProfileSource;
+    const expectedSource = includeCoordinates ? { ...credit, latitudeDeg, longitudeDeg } : { ...credit, place: '' };
     expect(JSON.parse(strFromU8(files['launch-and-weather.json']!)).launch.windProfileSource).toEqual(expectedSource);
     expect(JSON.parse(strFromU8(files['run.json']!)).exportContext.launch.windProfileSource).toEqual(expectedSource);
     // Round-trip the ordinary writer's metadata, as an imported profile will be.

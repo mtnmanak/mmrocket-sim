@@ -353,6 +353,12 @@ describe('the hours of the site’s day', () => {
 });
 
 describe('parseCoordinates', () => {
+  it.each(['40.87N119.06W', '+40.87N119.06W', '40.87N119.06W−pin'])(
+  'Dec21:S7d-g2 does not resolve a URL embedded in a Google Maps place label (%s)', prefix => {
+    const label = `${prefix}.example.com%2Fmaps%3Fq%3D1%2C2`;
+    expect(parseCoordinates(`https://www.google.com/maps/place/${label}/@40.111,-119.222,15z`))
+      .toMatchObject({ ok: false, error: expect.stringMatching(/map centre/) });
+  });
   it('S7d-b2 uses the selected Google Maps pin and refuses a place link with only a viewport', () => {
     const viewport = 'https://www.google.com/maps/place/Field/@40.111,-119.222,15z';
     expect(parseCoordinates(`${viewport}/data=!4m6!3m5!1sfield!8m2!3d40.87!4d-119.06!16sfield`))
@@ -664,6 +670,105 @@ describe('place search', () => {
   });
 });
 
+it.each([
+  ['Lat 40.123456, Lon -119.123456', 0, [40.123456, -119.123456]],
+  ['lNg: -119.123456 LATITUDE: 40.123456', 0, [40.123456, -119.123456]],
+  ['Long -119.123456; Lat: 40.123456', 0, [40.123456, -119.123456]],
+  ['Longitude: -119.123456, lat 40.123456', 0, [40.123456, -119.123456]],
+  ['Black Rock 40.123456, -119.123456', 0, null],
+  ['Lat 40.123456, Lat -119.123456', 0, null],
+  // Dec21:S7d-b4 keeps malformed degree, minute and second figures local.
+  ['40.5°30′ N, 119° W', 0, null],
+  ['40°30.5′30″ N, 119° W', 0, null],
+  ['40.5°30″ N, 119° W', 0, null],
+  ['40°30.5″30′ N, 119° W', 0, null],
+  ['40°30′31′ N, 119° W', 0, null],
+  ['40°30″31″ N, 119° W', 0, null],
+  ['Lat 40°, Lon 119°119°', 0, null],
+  ['Lat 40 E, Lon 119 N', 0, null],
+  ['40°41° N', 0, null],
+  ['40°N119°W', 0, [40, -119]],
+  ['Lat 40°52\'12"N, Lon 119°03\'36"W', 0, [40.87, -119.06]],
+  ['Lat: 40° N, Lon: 119° W', 0, [40, -119]],
+  ['GPS 40°52\'12"N 119°03\'36"W', 0, [40.87, -119.06]],
+  ['Launch site 40 52 12 N 119 03 36 W', 0, [40.87, -119.06]],
+  ['40.123456 Lat, -119.654321 Lon', 0, [40.123456, -119.654321]],
+  ['40.123456 North, 119.123456 West', 0, [40.123456, -119.123456]],
+  ['40.123456 deg N, 119.123456 deg W', 0, [40.123456, -119.123456]],
+  ['40.123456, Lon -119.123456', 0, [40.123456, -119.123456]],
+  ['Site 40.123456, -119', 0, [40.123456, -119]],
+  ['Lat 40.123456', 0, null],
+  ['Note: 40 º', 1, null],
+  ['Location 40 degrees', 1, null],
+  ['Marker 40 N 119 W', 1, null],
+  ['119° W', 0, null],
+  ['Marker 40° 52\' N', 0, null],
+  ['Marker 40 52 N 119 03 W', 0, null],
+  ['Marker 40.5 N 119 W', 0, null],
+  ['Location 40.123 119.456', 0, null],
+  ['GPS 40,123456; -119,123456', 0, [40.123456, -119.123456]],
+  ['(GPS 40.123456, -119.123456)', 0, [40.123456, -119.123456]],
+  ['Lat=40.123456, Lon=-119,654321', 0, [40.123456, -119.654321]],
+  ['Lat 40.123456, -119.654321 Lon', 0, [40.123456, -119.654321]],
+  ['Lat. 40.1, Long. -119.2', 0, null],
+  ['Lat–40.12, Lon–119.65', 0, null],
+  ['LatN40.87 LonW119.06', 0, null],
+  ['lat_40.12 lon_119.65', 0, null],
+  ['latitude is 40.12, longitude is -119.65', 0, null],
+  ['Latitude (deg): 40.12, Longitude (deg): -119.65', 0, null],
+  ['Black Rock 40.87, -119.06', 0, null],
+  ['See https://www.google.com/maps/@40.87,-119.06,15z', 0, null],
+  ['Black Rock 40,87; -119,06', 0, null],
+  ['Black Rock 40,87 -119,06', 0, null],
+  ['Pad 40.87° N 119 W', 0, null],
+  ['Black Rock 40.87° North, 119.06° West', 0, null],
+  ['Black Rock 40.87 degrees North, 119.06 degrees West', 0, null],
+  ['Black Rock 40° North, 119° West', 0, null],
+  ['40 West 4th St, Apt 2 South', 1, null],
+  ['North 5th St and East 12th Ave', 1, null],
+  ['Lat40.1', 0, null],
+  ['GPS40.1, -119.1', 0, null],
+  ['Lat/Lon 40.123456, -119.123456', 0, null],
+  ['Coordinates [40, 119, 10]', 0, null],
+  ['Lat=40.123456, Lon=-119.654321, 10', 0, null],
+  ['Long 12, Lat 5', 0, [5, 12]],
+  ['12 Long Lane, Austin', 1, null],
+  ['Long Beach', 1, null],
+  ['Area 51', 1, null],
+  ['Site 1,2', 1, null],
+  ['Hwy 1 MP 12.5 to 14.5, Big Sur', 1, null],
+  ['Lot 1,2 Block 3,4, Austin, TX', 1, null],
+  ['Route 66, Kingman', 1, null],
+  ['E 5th St, 78702', 1, null],
+  ['1234 N 500 W, Provo', 1, null],
+  ['100 S 200 E, Moab, UT', 1, null],
+  ['450 S 300 W, Salt Lake City', 1, null],
+  ['1200 E 300 N, Logan, UT 84321', 1, null],
+  ['W140 N8981 Lilly Rd, Menomonee Falls', 1, null],
+  ['1º de Mayo, Buenos Aires', 1, null],
+  ['2º Distrito', 1, null],
+  ['Calle Mayor nº 5, Madrid', 1, null],
+  ['Rua 25 de Abril, n.º 12', 1, null],
+  ['1° Maggio, Roma', 1, null],
+  ['K1N 6E5', 1, null],
+  ['L4N 1E5', 1, null],
+  ['I-5 N Exit 12 E', 1, null],
+  ['12 N Main St, Unit 4 E', 1, null],
+  ['Long 12th St', 1, null],
+  ['12 Long, Austin', 1, null],
+  ['Position 5, Texas', 1, null],
+  ['360 Degrees, Austin', 1, null],
+  ['Lat 5', 1, null],
+] as const)('Dec21:S11-1 treats %s as a position or a place name (%i requests)', async (input, requests, coords) => {
+  const f = fakeFetch(() => ({ body: fixture('geocode-none.json') }));
+  const outcome = await searchPlace(input, 'US', f);
+  expect(f.urls.map(url => new URL(url).searchParams.get('name'))).toEqual(requests ? [input] : []);
+  if (coords) expect(outcome).toMatchObject({
+    kind: 'place', place: { method: 'coordinates', latitudeDeg: coords[0], longitudeDeg: coords[1] },
+  });
+  else if (!requests) expect(outcome).toMatchObject({ kind: 'none', message: expect.stringContaining('Could not read those coordinates') });
+});
+
 describe('a device position', () => {
   it('is rounded to about 1 km before it is sent or kept', () => {
     const p = placeFromDevice(40.869712, -119.061288, 30);
@@ -690,6 +795,42 @@ describe('fetchWeather', () => {
   const route = (u: string) => (u.includes('/v1/elevation')
     ? { body: { elevation: [1202.0] } }
     : { body: fixture('forecast-gerlach-0-1202m.json') });
+
+  it.each(['Pacific/Auckland', 'Not/AZone'])('Dec21:S7d-4 plans the last site day with metadata zone %s', async zone => {
+    const site = { latitudeDeg: -36.84, longitudeDeg: 174.76, timezone: 'Not/AZone' };
+    const now = () => Date.UTC(2026, 11, 5, 11, 30);
+    const f = fakeFetch(u => u.includes('forecast_days')
+      ? { body: { timezone: zone, utc_offset_seconds: 13 * 3600 } } : route(u));
+    await expect(fetchWeather({ place: site, siteM: 0, date: '2026-12-21' }, { ...f, now }))
+      .resolves.toMatchObject({ date: '2026-12-21', endpoint: 'forecast' });
+    expect(f.urls.map(u => new URL(u).searchParams.get('end_date'))).toEqual([null, null, '2026-12-21']);
+  });
+
+  it.each(['', 'Not/AZone'])('Dec21:S7d-b3 retains the site zone when the response sends %j', async timezone => {
+    const f = fakeFetch(u => u.includes('/v1/elevation') ? route(u) : {
+      body: (fixture('forecast-gerlach-0-1202m.json') as object[]).map(v => ({ ...v, timezone })),
+    });
+    const a = await fetchWeather({ place, siteM: 0, date: '2026-09-26', today: '2026-09-22' }, f);
+    expect(a.timezone).toBe(place.timezone);
+    const hours = hoursOnLocalDate(a.variants[0]!.samples, a.timezone, a.date);
+    expect(hours.at(-1)?.label).toBe('11:00 PM PDT');
+  });
+
+  it('Dec21:S7d-b3 uses a usable zone from the second elevation', async () => {
+    const f = fakeFetch(u => u.includes('/v1/elevation') ? route(u) : {
+      body: (fixture('forecast-gerlach-0-1202m.json') as object[]).map((v, i) => ({ ...v, timezone: i ? place.timezone : '' })),
+    });
+    const a = await fetchWeather({ place: { ...place, timezone: undefined }, siteM: 0, date: '2026-09-26', today: '2026-09-22' }, f);
+    expect(a.timezone).toBe(place.timezone);
+    expect(hoursOnLocalDate(a.variants[0]!.samples, a.timezone, a.date).at(-1)?.label).toBe('11:00 PM PDT');
+  });
+
+  it('Dec21:S7d-b11 names the last date for a known site zone', async () => {
+    const f = fakeFetch(route);
+    await expect(fetchWeather({ place, siteM: 0, date: '2027-01-07', today: '2026-12-22' }, f))
+      .rejects.toMatchObject({ reason: 'too-far-ahead', message: 'Open-Meteo forecasts up to 6 January.' });
+    expect(f.urls).toEqual([]);
+  });
 
   it('S7d-b8 r2 fetches unambiguously historical dates when the forecast endpoint is down', async () => {
     const f = fakeFetch(u => u.includes('/v1/forecast') ? { status: 503, body: {} } : route(u));
