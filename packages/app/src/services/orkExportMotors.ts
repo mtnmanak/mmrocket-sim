@@ -1,8 +1,9 @@
 import type { RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, MountMotor } from '../model/design.js';
 import { motorMounts, mountsTie, primaryMountOf } from '../tree/treeModel.js';
-import type { ExMotor } from './exMotors.js';
+import type { ExMotor, ExMotorIdentity } from './exMotors.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
+import { delayOptions } from './motorDelayPolicy.js';
 import { refToExportMotor } from './motorMatch.js';
 import { mountedDelaySelection, type MountDelayContext } from './autoDelaySolver.js';
 import { manufacturerMatches, sameMotorManufacturer } from './motorDb.js';
@@ -27,7 +28,7 @@ import { lookupTable } from './xmlUtil.js';
  * parses the whole stored library (a tester's runs to 750 KB), and most
  * designs carry no EX motor.
  */
-export type ExLibrary = () => readonly Pick<ExMotor, 'motorId' | 'designation' | 'realManufacturer'>[];
+export type ExLibrary = () => readonly (ExMotorIdentity & Partial<Pick<ExMotor, 'delays'>>)[];
 
 /**
  * Each Auto mount's flown delay from one complete flight, by configuration
@@ -50,33 +51,40 @@ function flownDelay(flown: FlownAutoDelays | undefined, configKey: string, mount
   return typeof s === 'number' && Number.isFinite(s) && s >= 0 ? s : undefined;
 }
 
-/** An EX motor's library id and original manufacturer; omit an unknown manufacturer. */
-function exIdentity(mm: MountMotor, exLibrary: ExLibrary): Pick<OrkExportMotor, 'manufacturer' | 'exMotorId'> {
+/** An EX motor's saved identity and delay listing. */
+function exExportFields(mm: MountMotor, exLibrary: ExLibrary): Pick<OrkExportMotor, 'manufacturer' | 'exMotorId' | 'exDelays'> {
   const lib = exLibrary();
   // The exact library entry (meta.exMotorId, pinned at pick time) wins over
   // the designation-only find: two vendors' same-designation curves coexist
   // (motorId = slug(manufacturer+designation)), and the designation find
   // wrote whichever vendor imported first into the file.
-  const entry = (mm.spec as RepairedMotorSpec | undefined)?.exDefinition ?? (
-    mm.meta.exMotorId ? lib.find((m) => m.motorId === mm.meta.exMotorId)
-      : lib.find((m) => m.designation === mm.spec?.designation)
-  );
-  const raw = entry?.realManufacturer;
+  const definition = (mm.spec as RepairedMotorSpec | undefined)?.exDefinition;
+  const id = mm.meta.exMotorId || definition?.motorId;
+  const entry = id ? lib.find(m => m.motorId === id) : lib.find(m => m.designation === mm.spec?.designation);
+  const raw = (definition ?? entry)?.realManufacturer;
+  const mounted = mm.meta.availableDelays;
+  const storedDelays = typeof definition?.delays === 'string' ? definition.delays : undefined;
+  const exDelays = mounted?.length
+    ? mounted.map(d => Number.isFinite(d) ? String(d) : 'P').join(',')
+    // An empty list is known to be empty: the archive must not make one up from the delay in use.
+    : storedDelays || entry?.delays || (mounted || storedDelays !== undefined ? '' : undefined);
   // An .rse with no mfg attribute carries the 'EX' sentinel — a display
   // badge, not a manufacturer. Omit it from the file: no desktop motor is
   // literally named EX (the match would always fail), while omission lets
   // the designation-only description tier still find the motor.
   return { manufacturer: raw && raw !== 'EX' ? raw : undefined,
-    exMotorId: mm.meta.exMotorId ?? entry?.motorId ?? 'ex:snapshot' };
+    exMotorId: mm.meta.exMotorId ?? definition?.motorId ?? entry?.motorId ?? 'ex:snapshot',
+    ...(exDelays !== undefined ? { exDelays } : {}) };
 }
 
 /** The exact delay and Auto mode exported for this mount. */
-export function orkMotorDelay(mm: MountMotor, flownS: number | undefined, context?: MountDelayContext) {
+export function orkMotorDelay(
+  mm: MountMotor, flownS: number | undefined, context?: MountDelayContext, listed = mm.meta?.availableDelays,
+) {
   const { autoSelected, auto, legacyAuto, delay } = mountedDelaySelection(mm, context);
   const flown = auto || legacyAuto ? flownS : undefined;
-  // Until eligible Auto has flown, write a sold-plugged motor without a charge.
-  const listed = mm.meta?.availableDelays;
-  const provisional = auto && listed?.length && listed.every(d => !Number.isFinite(d)) ? Infinity : delay;
+  // Until Auto has flown, write a sold-plugged motor without a charge, also while its ignition is off (Never).
+  const provisional = (auto || autoSelected) && listed?.length && listed.every(d => !Number.isFinite(d)) ? Infinity : delay;
   // Keep the user's Auto selection if this mount can be enabled again.
   return { delay: flown ?? provisional, auto: autoSelected || flown !== undefined, fromFlight: flown !== undefined };
 }
@@ -99,7 +107,7 @@ export function toOrkMotor(
   // manufacturer literally named EX and lose the motor), and never a
   // digest — the desktop's digest is over ITS data file, which we lack.
   const ex = mm.meta?.manufacturer === 'EX';
-  const exFields = ex ? exIdentity(mm, exLibrary) : undefined;
+  const exFields = ex ? exExportFields(mm, exLibrary) : undefined;
   const designation = mm.spec?.designation ?? mm.label ?? 'Unknown EX motor';
   // A substitution can retain the file's digest/type. Desktop prefers a digest
   // even over a different maker/designation. Match the resolved row, not the
@@ -117,7 +125,8 @@ export function toOrkMotor(
     && mm.meta.orkMotorId === mm.meta.motorId && (!mm.meta.orkManufacturer || sameExMaker);
   // <type> uses desktop Motor.Type names. Retain a compatible file value
   // when its identity matches; omit it when neither source knows the type.
-  const { delay, auto, fromFlight } = orkMotorDelay(mm, flownS, context);
+  const listed = exFields?.exDelays ? delayOptions({ delays: exFields.exDelays }) : undefined;
+  const { delay, auto, fromFlight } = orkMotorDelay(mm, flownS, context, listed);
   const loadedType = ex ? undefined : mm.meta?.type === 'SU' ? 'single'
     : mm.meta?.type === 'reload' ? 'reload'
     : mm.meta?.type === 'hybrid' ? 'hybrid'
@@ -131,9 +140,7 @@ export function toOrkMotor(
   return {
     designation,
     ...(mm.meta.statedNozzleExitM === undefined ? {} : { statedNozzleExitM: mm.meta.statedNozzleExitM }),
-    ...(ex ? { exMotorSpec: mm.spec,
-      ...(mm.meta.availableDelays ? { exDelays: mm.meta.availableDelays.map(d => Number.isFinite(d) ? String(d) : 'P').join(',') } : {}),
-    } : {}),
+    ...(ex ? { exMotorSpec: mm.spec } : {}),
     // The confirmed file identity wins over the display abbreviation — but the
     // thrustcurve abbrevs (AeroTech/Cesaroni/Estes…) are registered desktop
     // alternate names, so a database-picked motor still matches.

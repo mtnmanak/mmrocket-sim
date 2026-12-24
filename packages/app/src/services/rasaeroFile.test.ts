@@ -25,6 +25,7 @@ import { MOTOR_DB, findDbMotor, hasMassData } from './motorDb.js';
 import { openDesignFile } from './designFile.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { exportOrk, importOrk } from './orkFile.js';
+import { exportRkt, importRkt, rktComponentInfo } from './rocksimFile.js';
 import { parseXml } from './xmlParse.js';
 import { motorFitWarnings } from './motorFitWarnings.js';
 import { STATED_STAGE_FIGURES, type StatedStageFigures } from './statedLaunchWeight.js';
@@ -772,6 +773,32 @@ describe('RASAero fin-can round trips', () => {
   });
   const canFixtures = readdirSync(join(here, '__fixtures__')).filter(name => /\.CDX1$/i.test(name)
     && fixture(name).includes('<FinCan>'));
+
+  it('Dec21:S13b-1 preserves a stepped fin can and its liner through .rkt and back to .CDX1', async () => {
+    const name = 'MESOS_Last_Preflight_File.CDX1';
+    const original = importCdx1(fixture(name));
+    const { OrkRocket, resetEngine } = await import('@online-openrocket/engine');
+    const { engineTree } = await import('../tree/treeModel.js');
+    resetEngine();
+    const built = OrkRocket.buildTree(engineTree(original.tree));
+    const compInfo = rktComponentInfo(original.tree, id => built.componentInfo(id));
+    const rkt = exportRkt({ name, tree: original.tree, compInfo });
+    const reopened = importRkt(rkt);
+    const parts = cdx1WrittenParts(reopened.tree);
+    expect([...parts.steppedCans]).toHaveLength(1);
+    expect([...parts.canLiners]).toHaveLength(1);
+    const actual = canFields(exportCdx1({ name, tree: reopened.tree }))!;
+    const expected = canFields(exportCdx1({ name, tree: original.tree }))!;
+    expect(actual).toEqual(expected.map(value => expect.closeTo(value, 9)));
+    const tags = /(<mmrsim-rasaero-part>)(fincan|fincanliner)(<\/mmrsim-rasaero-part>)/g;
+    for (const invalidMarker of [() => 'other', (part: string) => part === 'fincan' ? 'fincanliner' : 'fincan']) {
+      const invalid = importRkt(rkt.replaceAll(tags, (_, start: string, part: string, end: string) => start + invalidMarker(part) + end));
+      const tubes = flatten(invalid.tree.components).filter(n => n.name === 'Fin can tube' || n.name === 'Fin can liner');
+      expect(tubes.map(n => n.type).sort()).toEqual(['bodytube', 'innertube']);
+      for (const tube of tubes) expect(tube).not.toHaveProperty('rasaeroPart');
+      expect([...cdx1WrittenParts(invalid.tree).steppedCans]).toHaveLength(0);
+    }
+  });
 
   it.each(canFixtures)('keeps the fin-can fields and host fin location in %s through .ork and .CDX1', name => {
     const original = fixture(name);

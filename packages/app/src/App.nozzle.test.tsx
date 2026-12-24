@@ -18,6 +18,7 @@ import { defaultDelay } from './services/thrustcurve.js';
 import { exportOrk } from './services/orkFile.js';
 import { exportCdx1 } from './services/rasaeroFile.js';
 import type { SaveOutcome } from './services/saveFile.js';
+import { saveFile } from './services/saveFile.js';
 import type { SessionState } from './services/session.js';
 import * as sessionService from './services/session.js';
 import { PHYSICS_REVISION, type SimRun } from './services/simReport.js';
@@ -1006,6 +1007,131 @@ it('J23-N Launch waits for the nozzle database on a first blank motor load', asy
     await act(async () => { release(); await gate; });
     await waitFor(() => !host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled, 'nozzle database ready');
   } finally { release(); vi.mocked(loadNozzleDb).mockImplementation(real.loadNozzleDb); }
+}, 30000);
+
+it.each([false, true])('Dec21:S1b-b1 saves airfoil figures after the nozzle database loads (additive stage override: %s)', async additive => {
+  resetNozzleDbCache();
+  const real = await vi.importActual<typeof import('./services/nozzleDb.js')>('./services/nozzleDb.js');
+  const nozzleLoader = nozzleData.load;
+  const { default: nozzles } = await nozzleLoader();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const loader = vi.spyOn(nozzleData, 'load').mockImplementation(async () => { await gate; return nozzleLoader(); });
+  let resumeSave!: () => void;
+  const saveGate = new Promise<void>(resolve => { resumeSave = resolve; });
+  vi.mocked(loadNozzleDb).mockImplementation(async () => {
+    const db = await real.loadNozzleDb();
+    await saveGate;
+    return db;
+  });
+  vi.mocked(saveFile).mockClear();
+  const tree = defaultTree();
+  const stage = tree.components[0]!;
+  const body = stage.children!.find(n => n.type === 'bodytube')!;
+  body.children!.find(n => n.type === 'trapezoidfinset')!.crossSection = 'airfoil';
+  if (additive) Object.assign(stage, { overrideMass: 0.1, overrideSubcomponentsMass: false });
+  const curves = JSON.parse(readFileSync(join(here, 'data/motorCurves.json'), 'utf8')) as { curves: Record<string, unknown[]> };
+  const dbMotor = MOTOR_DB.find(m => m.manufacturerAbbrev === 'AeroTech' && m.diameter === 18
+    && Number.isFinite(defaultDelay(m)) && curves.curves[m.motorId]?.length
+    && nozzles.motors.some(n => n.motorId === m.motorId && Number(n.exitDiameterM) > 0))!;
+  const motor = (await loadCatalogueMotor(dbMotor.manufacturerAbbrev, dbMotor.designation, defaultDelay(dbMotor) ?? 0))!;
+  seedSession(tree, { [motorMounts(tree)[0]!.id!]: motor });
+  try {
+    const host = await mountApp();
+    expect(real.publishedExitSync(dbMotor.motorId)).toBeUndefined();
+    await act(async () => button(host, 'Save As / Export').click());
+    const before = vi.mocked(buildDesign).mock.results.at(-1)!.value;
+    const lookupCount = vi.mocked(loadNozzleDb).mock.calls.length;
+    await act(async () => button(host.querySelector('.file-menu')!, 'Save .rkt').click());
+    expect(vi.mocked(loadNozzleDb).mock.calls.length).toBeGreaterThan(lookupCount);
+    expect(saveFile).not.toHaveBeenCalled();
+    await act(async () => { release(); await real.loadNozzleDb(); });
+    expect(before).toHaveProperty('rocket');
+    if ('rocket' in before) expect(() => before.rocket.componentInfo(body.id!)).toThrow();
+    await act(async () => resumeSave());
+    await waitFor(() => host.textContent!.includes('Save .rkt anyway') || host.textContent!.includes('Save .ork instead'), 'RockSim save preview');
+    await act(async () => button(host, 'Save .rkt anyway').click());
+    const [blob, options] = vi.mocked(saveFile).mock.lastCall!;
+    expect(options.suggestedName).toMatch(/\.rkt$/);
+    const xml = await (blob as Blob).text();
+    const fins = xml.match(/<FinSet>[\s\S]*?<\/FinSet>/)?.[0] ?? '';
+    expect(Number(fins.match(/<CalcMass>([^<]+)/)?.[1])).toBeGreaterThan(0);
+    expect(Number(fins.match(/<CalcCG>([^<]+)/)?.[1])).toBeGreaterThan(0);
+    if (additive) expect(Number(xml.match(/<Stage3Mass>([^<]+)/)?.[1])).toBeGreaterThan(100);
+  } finally { release(); resumeSave(); loader.mockRestore(); vi.mocked(loadNozzleDb).mockImplementation(real.loadNozzleDb); }
+}, 30000);
+
+it('Dec21:S1b-b1 writes the rename made while Save .rkt waits for nozzle data', async () => {
+  resetNozzleDbCache();
+  const real = await vi.importActual<typeof import('./services/nozzleDb.js')>('./services/nozzleDb.js');
+  let resumeSave!: () => void;
+  const saveGate = new Promise<void>(resolve => { resumeSave = resolve; });
+  vi.mocked(loadNozzleDb).mockImplementation(async () => { await saveGate; return real.loadNozzleDb(); });
+  vi.mocked(saveFile).mockClear();
+  const tree: RocketTree = { name: 'Before save', components: [{ type: 'stage', id: 'stage', children: [
+    { type: 'bodytube', id: 'mount', motorMount: true, length: 0.3, outerRadius: 0.012, thickness: 0.001 },
+  ] }] };
+  seedSession(tree, { mount: await c6() });
+  try {
+    const host = await mountApp();
+    await act(async () => button(host, 'Save As / Export').click());
+    const lookups = vi.mocked(loadNozzleDb).mock.calls.length;
+    await act(async () => button(host.querySelector('.file-menu')!, 'Save .rkt').click());
+    expect(vi.mocked(loadNozzleDb).mock.calls.length).toBeGreaterThan(lookups);
+    expect(saveFile).not.toHaveBeenCalled();
+    await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Renamed during save');
+    expect(host.querySelector('.design-save-status')?.textContent).toBe('Unsaved changes');
+    await act(async () => { resumeSave(); await real.loadNozzleDb(); });
+    expect(host.querySelector('[role="dialog"]')?.textContent).toBeUndefined();
+    expect(saveFile).toHaveBeenCalledOnce();
+    const [blob, options] = vi.mocked(saveFile).mock.lastCall!;
+    expect.soft(options.suggestedName).toBe('Renamed_during_save.rkt');
+    expect.soft(await (blob as Blob).text()).toContain('<Name>Renamed during save</Name>');
+    expect.soft(host.querySelector('.design-file-name')?.getAttribute('title')).toMatch(/^Downloaded as Renamed_during_save\.rkt\./);
+    expect(host.querySelector('.design-save-status')?.textContent).toMatch(/^Saved as \.rkt/);
+  } finally {
+    resumeSave();
+    vi.mocked(loadNozzleDb).mockImplementation(real.loadNozzleDb);
+  }
+}, 30000);
+
+it('Dec21:S1b-b1 rechecks pending nozzle follow after Save .CDX1 starts waiting', async () => {
+  resetNozzleDbCache();
+  const real = await vi.importActual<typeof import('./services/nozzleDb.js')>('./services/nozzleDb.js');
+  let resumeSave!: () => void;
+  const saveGate = new Promise<void>(resolve => { resumeSave = resolve; });
+  vi.mocked(loadNozzleDb).mockImplementation(async () => { await saveGate; return real.loadNozzleDb(); });
+  let finishFollow!: () => void;
+  const followGate = new Promise<void>(resolve => { finishFollow = resolve; });
+  vi.mocked(nozzleForMotorId).mockImplementation(async () => { await followGate; return null; });
+  vi.mocked(saveFile).mockClear();
+  const tree = defaultTree();
+  const original = await c6();
+  const replacement = (await loadCatalogueMotor('Estes', 'A8', 3))!;
+  seedSession(tree, { [motorMounts(tree)[0]!.id!]: original });
+  try {
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    await act(async () => button(host, 'Save As / Export').click());
+    const save = button(host.querySelector('.file-menu')!, 'Save .CDX1');
+    expect(save.disabled).toBe(false);
+    const lookups = vi.mocked(loadNozzleDb).mock.calls.length;
+    await act(async () => save.click());
+    expect(vi.mocked(loadNozzleDb).mock.calls.length).toBeGreaterThan(lookups);
+    await type(input(host, 'Nozzle exit diameter for Sustainer'), '5');
+    await act(async () => { pickerProps.onSelect(replacement.label, replacement.spec, replacement.meta); });
+    await act(async () => button(host, 'Save As / Export').click());
+    expect(button(host.querySelector('.file-menu')!, 'Save .CDX1').disabled).toBe(true);
+    await act(async () => { resumeSave(); await real.loadNozzleDb(); });
+    expect.soft(host.textContent).toContain('Wait for the nozzle to update for the new motor before saving or sharing');
+    expect.soft(host.textContent).not.toContain('Save .CDX1 anyway');
+    expect(saveFile).not.toHaveBeenCalled();
+  } finally {
+    resumeSave();
+    await act(async () => finishFollow());
+    vi.mocked(loadNozzleDb).mockImplementation(real.loadNozzleDb);
+    vi.mocked(nozzleForMotorId).mockImplementation(real.nozzleForMotorId);
+  }
 }, 30000);
 
 it('KS2 r3 Launch waits for typed mixed-motor shares and reports a failed lookup', async () => {

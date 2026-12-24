@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { rocksimCorpusPath } from './rocksimCorpusPath.testSupport.mjs';
 import { referenceFile } from '../../../../scripts/reference-docs.mjs';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
-import { exportRkt, importRkt, rktComponentInfo, rktEveryDelay } from './rocksimFile.js';
+import { exportRkt, importRkt, resolveRktStaging, rktComponentInfo, rktEveryDelay, type RktPartInfo } from './rocksimFile.js';
 import { noteFlags } from './importNotes.js';
 import { autoAlignFinSets } from '../tree/finAlign.js';
 import { exportOrk, importOrk, type OrkExportMotor } from './orkFile.js';
@@ -27,8 +27,48 @@ import { checkFormatLoss } from './formatLoss.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { airfoilFinMassEstimate } from '../tree/finMassEstimate.js';
 import { IMPERIAL_UNITS } from '../prefs/units.js';
+import { addExMotors, exToMotorSpec, loadExMotorIdentities, parseEng } from './exMotors.js';
+import { toOrkMotor } from './orkExportMotors.js';
+import { loadSession } from './session.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+it.each(['trapezoidfinset', 'tubefinset'] as const)(
+  'Dec21:S1b-g3 reopens the same clock position for an extreme %s angle', type => {
+    const angle = 1_000_030 * Math.PI / 180;
+    const normal = 310 * Math.PI / 180;
+    const tree: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', children: [
+      { type, name: 'Rotated fins', rotation: angle },
+    ] }] }] };
+    const design = { name: 'Rotation', tree };
+    for (const reopened of [importRkt(exportRkt(design)), importOrk(exportOrk(design))]) {
+      const fin = flatten(reopened.tree.components).find(n => n.type === type)!;
+      expect.soft(Math.cos(Number(fin.rotation ?? 0))).toBeCloseTo(Math.cos(normal), 10);
+      expect.soft(Math.sin(Number(fin.rotation ?? 0))).toBeCloseTo(Math.sin(normal), 10);
+      expect.soft(reopened.notes.join(' ')).not.toMatch(/RadialAngle|invalid <rotation>/);
+    }
+  },
+);
+
+it.each(['trapezoidfinset', 'tubefinset'] as const)(
+  'Dec21:S1b-g3 keeps readable turns and uses the kernel clock position for a huge %s angle', type => {
+    for (const degrees of [370, 1_000_030, 1e20]) {
+      const rotation = degrees * Math.PI / 180;
+      // MathUtil.reducePi in the fin setters. The huge case has an integral quotient.
+      const kernel = rotation - Math.round(rotation / (2 * Math.PI)) * 2 * Math.PI;
+      const tree: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', children: [
+        { type, rotation },
+      ] }] }] };
+      const design = { name: 'Rotation', tree };
+      for (const reopened of [importRkt(exportRkt(design)), importOrk(exportOrk(design))]) {
+        const fin = flatten(reopened.tree.components).find(n => n.type === type)!;
+        expect(fin.rotation ?? 0).toBeCloseTo(degrees === 370 ? rotation : kernel, 9);
+        // A value the reader refuses falls back to 0, which is also what 1e20 degrees comes to.
+        expect(reopened.notes.join(' ')).not.toMatch(/RadialAngle|invalid <rotation>/);
+      }
+    }
+  },
+);
 
 it.each([
   [6, 0.5, '0.5000000000000004'],
@@ -192,8 +232,8 @@ describe('H6 r3 automatic rings in filled tapered hosts', () => {
   });
 });
 
-const rktSaveLosses = (tree: RocketTree) => checkFormatLoss('rkt', {
-  tree, motors: {}, launch: { ...DEFAULT_CONDITIONS }, configs: [], activeConfigId: null,
+const rktSaveLosses = (tree: RocketTree, compInfo?: Record<string, RktPartInfo>) => checkFormatLoss('rkt', {
+  tree, compInfo, motors: {}, launch: { ...DEFAULT_CONDITIONS }, configs: [], activeConfigId: null,
   measured: { massKg: null, cgM: null }, flightData: {},
 }).losses.join('\n');
 
@@ -600,7 +640,7 @@ describe('RockSim export → import round trip', () => {
   };
 
   it('round-trips geometry, stages, and motors', () => {
-    const xml = exportRkt(staged);
+    const xml = exportRkt({ ...staged, compInfo: { f: { mass: 0.03, cgX: 0.04 } } });
     const back = importRkt(xml);
 
     expect(back.tree.components.length).toBe(2);
@@ -1938,6 +1978,108 @@ describe('.rkt export writes a stage\'s known mass where RockSim keeps it', () =
     expect(field(xml, 'UseKnownMass')).toBe(1);
   });
 
+  it('Dec21:S1b-1 omits and names an additive stage mass when the build failed', () => {
+    const tree = { components: oneStage({ overrideMass: 0.1, overrideSubcomponentsMass: false }) };
+    const airframe = tree.components[0]!.children!.find(n => n.id === 'b')!;
+    airframe.children = [{ type: 'tubehole', id: 'drill-mark' } as unknown as ComponentNode];
+    tree.components[0]!.children = [airframe];
+    const stage = { mass: 0.1, cgX: 0, positionX: 0 };
+    const notes: string[] = [];
+    const xml = exportRkt({ name: 'P', tree, compInfo: {}, notes });
+    expect(xml).not.toMatch(/<UseKnownMass>|<Stage3Mass>/);
+    const omitted = notes.find(note => note.includes('could not be calculated'));
+    expect.soft(omitted).toMatch(/Sustainer.*Use instead of everything inside.*off.*omitted.*could not be calculated/);
+    expect(rktSaveLosses(tree)).toContain(omitted);
+    const measured = { massKg: 0.45, cgM: 0.55 };
+    const savedWithBox = exportRkt({ name: 'P', tree, compInfo: {}, measured });
+    expect(field(savedWithBox, 'Stage3Mass')).toBe(450);
+    const computed = exportRkt({ name: 'P', tree, compInfo: {
+      s0: stage,
+      b: { mass: 0.2, cgX: 0.4, positionX: 0.25 },
+    } });
+    expect(field(computed, 'Stage3Mass')).toBeCloseTo(300, 9);
+    const partialNotes: string[] = [];
+    const partial = exportRkt({ name: 'P', tree, compInfo: { s0: stage }, notes: partialNotes });
+    expect.soft(partial).not.toMatch(/<UseKnownMass>|<Stage3Mass>/);
+    expect(partialNotes).toContain(omitted);
+    expect(rktSaveLosses(tree, { s0: stage })).toContain(omitted);
+  });
+
+  it('Dec21:S1b-1 names the dropped stage balance point when a failed build supplies no figures', () => {
+    const tree = { components: oneStage({ overrideCGX: 0.6, overrideSubcomponentsCG: true }) };
+    const notes: string[] = [];
+    const xml = exportRkt({ name: 'P', tree, compInfo: {}, notes });
+    expect(xml).not.toMatch(/<UseKnownMass>|<Stage3CG>/);
+    const omitted = notes.find(note => note.includes('CG could not be calculated'));
+    expect(omitted).toMatch(/Sustainer.*CG override is omitted/);
+    expect(rktSaveLosses(tree)).toContain(omitted);
+  });
+
+  it.each(['fin', 'mass', 'cgX', 'positionX'] as const)(
+    'Dec21:S1b-1 rejects an additive stage total with missing or invalid nested figures (%s)', problem => {
+      const tree = { components: oneStage({ overrideMass: 0.1, overrideSubcomponentsMass: false }) };
+      const part = { mass: 0.05, cgX: 0.1, positionX: 0.2 };
+      const compInfo = { s0: { ...part, mass: 0.1 }, n: part, b: part, mm: part, f: { ...part } };
+      expect(field(exportRkt({ name: 'Stage', tree, compInfo }), 'Stage3Mass')).toBeCloseTo(300, 9);
+      if (problem === 'fin') {
+        const { f: _missing, ...partial } = compInfo;
+        expect(field(exportRkt({ name: 'Stage', tree, compInfo: partial }), 'Stage3Mass')).toBeUndefined();
+      } else {
+        compInfo.f[problem] = problem === 'mass' ? Infinity : NaN;
+        expect(field(exportRkt({ name: 'Stage', tree, compInfo }), 'Stage3Mass')).toBeUndefined();
+      }
+    },
+  );
+
+  it.each(['podset', 'parallelstage'] as const)(
+    'Dec21:S1b-1 omits a %s mass override when its parts do not supply a complete CG', type => {
+      const tree = { components: oneStage() };
+      const airframe = tree.components[0]!.children!.find(n => n.id === 'b')!;
+      const tube = { type: 'bodytube' as const, length: 0.1, outerRadius: 0.01 };
+      airframe.children!.push({ type, id: 'side', name: 'Side assembly', instanceCount: 1, overrideMass: 0.1,
+        children: [{ ...tube, id: 'forward' }, { ...tube, id: 'aft' }] });
+      const compInfo = { side: { mass: 0.1, cgX: 0, positionX: 0.3 },
+        forward: { mass: 0.05, cgX: 0.04, positionX: 0.3 },
+        aft: { mass: 0.05, cgX: 0.04, positionX: 0.4 } };
+      const podHeader = (xml: string) => xml.split('<ExternalPod>')[1]?.split('<AttachedParts>')[0] ?? '';
+      const complete = podHeader(exportRkt({ name: 'Assembly', tree, compInfo }));
+      expect(field(complete, 'KnownCG')).toBeCloseTo(90, 9);
+      expect(field(complete, 'UseKnownCG')).toBe(1);
+
+      const incomplete: Record<string, RktPartInfo>[] = [
+        { side: compInfo.side, forward: compInfo.forward }, { side: compInfo.side },
+      ];
+      for (const partial of incomplete) {
+        const notes: string[] = [];
+        const pod = podHeader(exportRkt({ name: 'Assembly', tree, compInfo: partial, notes }));
+        expect.soft(field(pod, 'KnownCG')).toBeUndefined();
+        expect.soft(field(pod, 'UseKnownCG')).toBe(0);
+        const omission = /Side assembly.*mass-only override is omitted because its CG could not be calculated/;
+        expect.soft(notes.join(' ')).toMatch(omission);
+        expect.soft(rktSaveLosses(tree, partial)).toMatch(omission);
+      }
+
+      // Figures that are complete but add up to nothing are not missing ones: the override goes out, at the assembly's own zero.
+      const weightless = { side: compInfo.side, forward: { ...compInfo.forward, mass: 0 }, aft: { ...compInfo.aft, mass: 0 } };
+      const notes: string[] = [];
+      const pod = podHeader(exportRkt({ name: 'Assembly', tree, compInfo: weightless, notes }));
+      expect(field(pod, 'KnownMass')).toBeCloseTo(100, 9);
+      expect([field(pod, 'KnownCG'), field(pod, 'UseKnownCG')]).toEqual([0, 1]);
+      expect(notes.join(' ')).not.toContain('override is omitted');
+    },
+  );
+
+  it('Dec21:S1b-1 names the weight the receiver uses when a covering zero booster override is omitted', async () => {
+    const tree = { components: twoStage({}, { overrideMass: 0, overrideSubcomponentsMass: true }) };
+    const { compInfo } = await kernel(tree.components);
+    const notes: string[] = [];
+    const xml = exportRkt({ name: 'Booster sample', tree, compInfo, notes });
+    expect(field(xml, 'Stage2Mass')).toBeUndefined();
+    const warning = /Booster.*zero mass override is omitted.*receiving program will fly the parts’ weight/;
+    expect(notes.join(' ')).toMatch(warning);
+    expect(rktSaveLosses(tree, compInfo)).toMatch(warning);
+  });
+
   it('writes the Measured mass & CG box of a one-stage rocket, and reads it back into the box', () => {
     const tree = { components: oneStage() };
     const both = exportRkt({ name: 'M', tree, measured: { massKg: 0.45, cgM: 0.55 } });
@@ -2000,7 +2142,10 @@ describe('.rkt export writes a stage\'s known mass where RockSim keeps it', () =
     const notes: string[] = [];
     const xml = exportRkt({ name: 'M', tree: { components: oneStage(PINNED) }, measured: box, notes });
     expect(field(xml, 'Stage3Mass')).toBeCloseTo(500, 9);
-    expect(notes).toEqual([expect.stringMatching(/^“Sustainer”: its mass and CG overrides go out as RockSim's known mass/)]);
+    expect(notes).toEqual([
+      expect.stringMatching(/^Measured mass & CG have no separate fields/),
+      expect.stringMatching(/^“Sustainer”: its mass and CG overrides go out as RockSim's known mass/),
+    ]);
   }, 60000);
 
   it('writes each stage of a two-stage rocket in its own slot, the booster\'s CG from its own front', async () => {
@@ -2268,14 +2413,18 @@ describe('.rkt ignition delays — read and written for every event RockSim can 
   });
 
   it.each([['M1350W', 'burnout'], ['M1350W-0', 'ejectioncharge']])(
-    '38-54 2-stage.CDX1: the launch-stage ignition delay for %s is ignored before the .rkt round trip', (designation, upperEvent) => {
+    '38-54 2-stage.CDX1: the launch-stage ignition delay for %s is ignored before the .rkt round trip', async (designation, upperEvent) => {
     const row = { ...labelMotor('M1350W', 'AeroTech'), delays: 'P' };
     const xml = fixture('38-54 2-stage.CDX1').replaceAll('<Booster1Engine>M1350W  (AT)', '<Booster1Engine>' + designation + '  (AT)');
     const r = importCdx1(xml, { catalogue: [row] });
     const motors = Object.fromEntries(Object.entries(r.motors).map(([id, ref]) => [id, refToExportMotor(ref)]));
     const m1350 = Object.values(r.motors).find((m) => m.designation === 'M1350W')!;
     expect([m1350.ignitionEvent, m1350.ignitionDelay]).toEqual(['automatic', 0]);
+    const { OrkRocket, resetEngine } = await import('@online-openrocket/engine');
+    resetEngine();
+    const built = OrkRocket.buildTree(engineTree(r.tree));
     const back = reread(exportRkt({ name: '38-54', tree: r.tree, motors,
+      compInfo: rktComponentInfo(r.tree, id => built.componentInfo(id)),
       overrides: r.configs.find(c => c.id === r.chosenConfigId) }));
     expect([back['M1350W']!.ignitionEvent ?? 'automatic', back['M1350W']!.ignitionDelay ?? 0]).toEqual(['automatic', 0]);
     expect([back['K627LR']!.ignitionEvent, back['K627LR']!.ignitionDelay]).toEqual([upperEvent, 22]);
@@ -2316,6 +2465,117 @@ describe('RockSim ejection-delay sentinels', () => {
     const r = importRkt(rkt([s]));
     return { delay: Object.values(r.motors)[0]!.delay, notes: r.notes.join(' ') };
   };
+
+  it('Dec21:S1b-g1 writes a flown EX Auto delay even if the catalogue twin lists no numeric delay', () => {
+    const db = MOTOR_DB.find(m => rktEveryDelay(m.designation, m.manufacturerAbbrev)?.autoDelay === true)!;
+    const opened = importRkt(rkt(['<EjectionDelay>5</EjectionDelay>']));
+    const id = Object.keys(opened.motors)[0]!;
+    const notes: string[] = [];
+    const xml = exportRkt({ name: opened.name, tree: opened.tree, notes, motors: { [id]: {
+      designation: db.designation, manufacturer: db.manufacturerAbbrev, diameter: db.diameter / 1000, length: db.length / 1000,
+      exMotorId: 'ex:test', exDelays: '5,10', delay: 7, autoDelay: true, autoDelayFrom: 'flown',
+    } } });
+    expect(xml).toContain('<EjectionDelay>7</EjectionDelay>');
+    expect(xml).toContain(`[${db.designation}-7]`);
+    expect(notes.join(' ')).toMatch(/Auto.*7 s/);
+  });
+
+  it.each([
+    { delays: '5,10', stored: 5, flown: 7, expected: 7, availableDelays: undefined },
+    { delays: 'P', stored: 0, flown: undefined, expected: Infinity, availableDelays: undefined },
+    { delays: 'P', stored: 6, flown: undefined, expected: Infinity, availableDelays: [] },
+    { delays: 'P', stored: 6, flown: 7, expected: 7, availableDelays: undefined },
+  ])('Dec21:S1b-g1 saves a restored EX listing $delays with stored delay $stored and flown delay $flown',
+    ({ delays, stored, flown, expected, availableDelays }) => {
+      const db = MOTOR_DB.find(m => rktEveryDelay(m.designation, m.manufacturerAbbrev)?.autoDelay === true)!;
+      const parsed = parseEng('Example 18 70 5 0.01 0.025 Maker\n0 0\n0.1 100\n1 0\n')[0]!;
+      const ex = { ...parsed, designation: db.designation, realManufacturer: db.manufacturerAbbrev, delays };
+      const tree: RocketTree = { components: ['m0', 'm1'].map(id => ({ type: 'stage', id: `stage-${id}`, children: [
+        { type: 'bodytube', id, length: 0.3, outerRadius: 0.025, motorMount: true },
+      ] })) };
+      const key = 'online-openrocket.session.v1';
+      localStorage.setItem(key, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS, mountMotors: { m1: {
+        spec: exToMotorSpec(ex, stored), meta: { label: ex.designation, manufacturer: 'EX', autoDelay: true, availableDelays },
+        label: ex.designation, ignition: { event: 'automatic', delay: 0 },
+      } } }));
+      try {
+        const restored = loadSession()!.mountMotors!.m1!;
+        expect(restored.meta.availableDelays).toEqual(availableDelays);
+        const booster = toOrkMotor(restored, flown, () => []);
+        const notes: string[] = [];
+        const xml = exportRkt({ name: 'EX twin', tree, notes, motors: {
+          m0: { designation: 'Upper', diameter: 0.018, length: 0.07, delay: 4, ignitionEvent: 'burnout', ignitionDelay: 9 },
+          m1: booster,
+        } });
+        expect.soft(booster.exDelays).toBe(delays);
+        expect.soft(xml).not.toContain('<EjectionDelay>-1</EjectionDelay>');
+        expect.soft(xml).toContain(`<EjectionDelay>${Number.isFinite(expected) ? expected : -2}</EjectionDelay>`);
+        expect.soft(xml).toContain(`<IgnitionDelay>${Number.isFinite(expected) ? 2 : 9}</IgnitionDelay>`);
+        expect.soft(notes.join(' ')).toMatch(Number.isFinite(expected) ? /Auto.*7 s/ : /Auto.*saved provisionally plugged/);
+        const ork = exportOrk({ name: 'EX twin', tree, motors: { m1: booster } });
+        expect(Object.values(importOrk(ork).motors)[0]?.delay).toBe(expected);
+      } finally { localStorage.removeItem(key); }
+    },
+  );
+
+  it('Dec21:S1b-g1 writes a sold-plugged EX motor plugged while its ignition is set to Never, and keeps an empty listing empty', () => {
+    const parsed = parseEng('Example 18 70 P 0.01 0.025 Maker\n0 0\n0.1 100\n1 0\n')[0]!;
+    const motor = (event: 'automatic' | 'never', delays: string) => toOrkMotor({ spec: exToMotorSpec({ ...parsed, delays }, 6), label: 'Example',
+      ignition: { event, delay: 0 }, meta: { label: 'Example', manufacturer: 'EX', autoDelay: true, availableDelays: [] } }, undefined, () => []);
+    for (const event of ['automatic', 'never'] as const) expect(motor(event, 'P').delay).toBe(Infinity);
+    const { exDefinition: _captured, ...bare } = exToMotorSpec({ ...parsed, delays: '' }, 6);
+    const unknown = toOrkMotor({ spec: bare, label: 'Example', ignition: { event: 'automatic', delay: 0 },
+      meta: { label: 'Example', manufacturer: 'EX', autoDelay: true, availableDelays: [] } }, undefined, () => []);
+    expect(unknown).toMatchObject({ exDelays: '', delay: 6 });
+  });
+
+  it.each([['5,10', false], ['P', false], ['P', true]] as const)(
+    'Dec21:S1b-g1 uses the pinned EX library listing %s (invalid snapshot listing: %s)', (delays, invalidSnapshot) => {
+      const db = MOTOR_DB.find(m => rktEveryDelay(m.designation, m.manufacturerAbbrev)?.autoDelay === true)!;
+      const parsed = parseEng('Example 18 70 5 0.01 0.025 Maker\n0 0\n0.1 100\n1 0\n')[0]!;
+      const ex = { ...parsed, designation: db.designation, realManufacturer: db.manufacturerAbbrev, delays };
+      addExMotors([ex]);
+      try {
+        const { exDefinition: snapshot, ...spec } = exToMotorSpec(ex, 6);
+        if (invalidSnapshot) Object.assign(spec, { exDefinition: { ...snapshot, delays: 6 } });
+        const motor = toOrkMotor({ spec, label: ex.designation, ignition: { event: 'automatic', delay: 0 },
+          meta: { label: ex.designation, manufacturer: 'EX', exMotorId: ex.motorId, autoDelay: true, availableDelays: [] },
+        }, undefined, loadExMotorIdentities);
+        const opened = importRkt(rkt(['<EjectionDelay>5</EjectionDelay>']));
+        const id = Object.keys(opened.motors)[0]!;
+        const args = { name: opened.name, tree: opened.tree, motors: { [id]: motor } };
+        expect.soft(motor.exDelays).toBe(delays);
+        expect.soft(exportRkt(args)).toContain(`<EjectionDelay>${delays === 'P' ? -2 : 6}</EjectionDelay>`);
+        expect(Object.values(importOrk(exportOrk(args)).motors)[0]?.delay).toBe(delays === 'P' ? Infinity : 6);
+      } finally { localStorage.removeItem('online-openrocket.ex-motors.v1'); }
+    },
+  );
+
+  it('Dec21:S1b-g2 credits the EX motor when it takes the same delay as the catalogue', () => {
+    const db = MOTOR_DB.find(m => {
+      const selection = rktEveryDelay(m.designation, m.manufacturerAbbrev);
+      return selection && Number.isFinite(selection.delay) && !selection.autoDelay && !selection.defaultNote;
+    })!;
+    const opened = importRkt(rkt(['<EjectionDelay>-1</EjectionDelay>'])
+      .replace('<EngineCode>C6</EngineCode>', `<EngineCode>${db.designation}</EngineCode>`)
+      .replace('<EngineMfg>Estes</EngineMfg>', `<EngineMfg>${db.manufacturerAbbrev}</EngineMfg>`));
+    const cfg = opened.configs[0]!;
+    const [id, ref] = Object.entries(cfg.motors)[0]!;
+    expect(opened.notes.join(' ')).toContain('the motor database lists');
+    const motor = {
+      label: db.designation, meta: { label: db.designation, exMotorId: 'ex:test' },
+      ignition: { event: 'automatic' as const, delay: 0 },
+      spec: { designation: db.designation, diameter: db.diameter / 1000, length: db.length / 1000,
+        ejectionDelay: ref.delay, cgX: 0, times: [0, 1], thrusts: [0, 0], masses: [1, 1] },
+    };
+    const staged = resolveRktStaging(opened.rktStaging!, cfg, { [id]: motor });
+    expect(staged?.notes.join(' ')).toContain('the selected EX motor lists');
+    expect(staged?.previousNotes.join(' ')).toContain('the motor database lists');
+    const reversed = resolveRktStaging(opened.rktStaging!, cfg,
+      { [id]: { ...motor, meta: { label: db.designation } } }, { [id]: motor });
+    expect(reversed?.notes.join(' ')).toContain('the motor database lists');
+    expect(reversed?.previousNotes.join(' ')).toContain('the selected EX motor lists');
+  });
   it('K4 caps distinct imported configurations after folding identical engine sets', () => {
     const sets = Array.from({ length: 256 }, (_, i) => `<EjectionDelay>${i}</EjectionDelay>`);
     expect(importRkt(rkt(sets)).configs).toHaveLength(256);
@@ -2965,14 +3225,13 @@ describe('RockSim shroud-line density (audit row 16)', () => {
     expect(back['lineMaterialName']).toBe(KERNEL_DEFAULT_MATERIALS.line.name);
   });
 
-  it('writes and reopens explicit zero line density for weightless lines', () => {
+  it.each([0, 0.013])('Dec21:S1b-b3 writes a material after a nameless line density of %s kg/m', density => {
     const xml = exportRkt({ name: 'Bare', tree: { name: 'Bare', components: [{ type: 'stage', id: 's0', children: [
-      { type: 'bodytube', id: 'b', children: [{ type: 'parachute', id: 'p', lineDensity: 0 }] }] }] } });
+      { type: 'bodytube', id: 'b', children: [{ type: 'parachute', id: 'p', lineDensity: density }] }] }] } });
     const chute = xml.split('<Parachute>')[1]!.split('</Parachute>')[0]!;
-    expect(chute).toContain('<ShroudLineMassPerMM>0</ShroudLineMassPerMM>');
-    expect(chute).not.toContain('<ShroudLineMaterial>');
+    expect(chute).toContain(`<ShroudLineMassPerMM>${density}</ShroudLineMassPerMM>\n<ShroudLineMaterial>custom</ShroudLineMaterial>`);
     const reopened = flatten(importRkt(xml).tree.components).find(n => n.type === 'parachute')!;
-    expect(reopened['lineDensity']).toBe(0);
+    expect(reopened['lineDensity']).toBe(density);
   });
 });
 
@@ -3406,6 +3665,21 @@ describe('RockSim nose cone base extension', () => {
  * App.tsx does, which is what would have caught that.
  */
 describe('RockSim export writes CalcMass/CalcCG (desktop reads them for airfoil fins)', () => {
+  it.each(['trapezoidfinset', 'ellipticalfinset', 'freeformfinset'] as const)(
+    'Dec21:S1b-b1 refuses an airfoil %s export without finite computed mass and CG', type => {
+      const tree: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', children: [
+        { type, id: 'f', name: 'Airfoil fins', crossSection: 'airfoil', points: [[0, 0], [0.03, 0.04], [0.08, 0]] },
+      ] }] }] };
+      const missingFigures: Record<string, RktPartInfo>[] = [{}, { f: { mass: 0.1, cgX: NaN } }, { f: { mass: Infinity, cgX: 0.02 } }];
+      for (const compInfo of missingFigures) {
+        const reason = checkFormatLoss('rkt', { tree, compInfo, launch: DEFAULT_CONDITIONS, motors: {},
+          configs: [], activeConfigId: null, flightData: {}, measured: { massKg: null, cgM: null } }).refused;
+        expect(reason).toMatch(/Airfoil fins.*mass and CG.*zero/);
+        expect(() => exportRkt({ name: 'C', tree, compInfo })).toThrow(reason!);
+      }
+    },
+  );
+
   /** The compInfo map App.tsx builds — every node with an id, not just overridden ones. */
   const collectCompInfo = (
     built: { componentInfo: (id: string) => { mass: number; cgX: number } },

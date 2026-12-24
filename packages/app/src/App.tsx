@@ -3726,8 +3726,9 @@ export function App() {
   // Use the latest render at the idle edge, without restarting the timer for
   // unrelated UI renders. The preview reads the current built rocket. The ref is
   // written after render, in a layout effect, so before the timer's effect.
-  const lossInputRef = useRef(lossInput);
-  useLayoutEffect(() => { lossInputRef.current = lossInput; });
+  const lossySaveInput = { lossInput, currentMark, lossyFlights, designFile, download, nozzleSaveTitle };
+  const lossInputRef = useRef(lossySaveInput);
+  useLayoutEffect(() => { lossInputRef.current = lossySaveInput; });
   useEffect(() => {
     if (!designFile || designFile.format === 'ork' || simulating || reflying !== null) return;
     const file = designFile;
@@ -3736,7 +3737,7 @@ export function App() {
       if (flightHoldsHandle.current) return;
       // A throw building the input still replaces the last report: the header
       // says the check did not finish, never a stale list or nothing at all.
-      setLiveLoss({ file, report: checkFormatLossOf(format, () => lossInputRef.current(format), Boolean(fileMachAlt?.length)) });
+      setLiveLoss({ file, report: checkFormatLossOf(format, () => lossInputRef.current.lossInput(format), Boolean(fileMachAlt?.length)) });
     }, 500);
     return () => window.clearTimeout(timer);
   }, [designFile, designSnapshot, unmatchedRefs, flightHistory, importedDocument, simulating, reflying, flightExportInput,
@@ -3765,15 +3766,19 @@ export function App() {
       return;
     }
     const saveId = ++saveCounter.current;
-    const mark = currentMark;
-    const flights = lossyFlights;
     const refresh = exportNozzlePending || (format === 'cdx1' && withFlownNozzles(flightTree, stageMotorLoadout, publishedExit).unresolved);
     if (refresh) await loadNozzleDb();
     if (generation !== documentGeneration.current) return;
+    // Nozzle readiness can rebuild the rocket and retire the previous handle.
+    const current = lossInputRef.current;
+    if (format === 'cdx1' && current.nozzleSaveTitle) {
+      documentNote(generation, current.nozzleSaveTitle, 'warn', undefined, 'caution');
+      return;
+    }
     let data: FormatLossInput;
     let report: CheckedFormatLossReport;
     try {
-      data = lossInput(format, { refresh, forSave: true });
+      data = current.lossInput(format, { refresh, forSave: true });
       report = checkFormatLossSafely(format, data);
     } catch (e) {
       // The input is the writer's own (the motor set): what cannot be
@@ -3786,25 +3791,26 @@ export function App() {
     const write = async () => {
       setLossDialog(null);
       try {
-        if (format === 'cdx1' && stageList.length > 1 && !data.cdx1Figures) throw new Error('The app could not calculate the stage weights and CGs. Fix the design before saving .CDX1.');
+        if (format === 'cdx1' && stages(data.tree).length > 1 && !data.cdx1Figures) throw new Error('The app could not calculate the stage weights and CGs. Fix the design before saving .CDX1.');
         const name = data.tree.name ?? 'My Rocket';
         const xml = format === 'rkt'
-          ? exportRkt({ name, tree, overrides: activeOverrides, motors: data.motors, measured,
+          ? exportRkt({ name, tree: data.tree, overrides: data.overrides, motors: data.motors, measured: data.measured,
             compInfo: data.compInfo ?? {},
             ...(data.distanceUnit !== undefined ? { distanceUnit: data.distanceUnit } : {}) })
-          : exportCdx1({ name, tree: data.tree, overrides: activeOverrides, motors: data.motors, launch,
+          : exportCdx1({ name, tree: data.tree, overrides: data.overrides, motors: data.motors, launch: data.launch,
             stageActiveness: data.configs.find(c => c.id === data.activeConfigId)?.stageActiveness,
             ...data.cdx1Figures,
-            ...(fileMachAlt ? { machAlt: fileMachAlt } : {}) });
-        const out = await download(xml, format === 'rkt' ? 'rkt' : 'CDX1', '', report.losses, undefined, generation, saveId);
+            ...(data.fileMachAlt ? { machAlt: [...data.fileMachAlt] } : {}) });
+        const out = await current.download(xml, format === 'rkt' ? 'rkt' : 'CDX1', '', report.losses, undefined, generation, saveId);
         if (generation === documentGeneration.current
             && (saveId > appliedSave.current || (out.kind === 'saved' && out.destination && out.destination === appliedSaveDestination.current))
             && (out.kind === 'saved' || out.kind === 'downloaded')) {
           appliedSave.current = Math.max(appliedSave.current, saveId);
           appliedSaveDestination.current = out.kind === 'saved' ? out.destination ?? null : null;
-          const file = savedDesignFileRef(out.name, out.kind, format, tree.name, designFile);
+          const file = savedDesignFileRef(out.name, out.kind, format, data.tree.name, current.designFile);
           setDesignFile(file);
-          setLossySaved({ mark, flights, format, lossCount: report.losses.length, ...(report.incomplete ? { incomplete: true } : {}) });
+          setLossySaved({ mark: current.currentMark, flights: current.lossyFlights, format, lossCount: report.losses.length,
+            ...(report.incomplete ? { incomplete: true } : {}) });
           setLiveLoss({ file, report });
         }
       } catch (e) {

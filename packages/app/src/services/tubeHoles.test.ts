@@ -20,6 +20,14 @@ const tree = (children: ComponentNode[] = []) => ({ name: 'Marked rocket', compo
 ] }] }) as RocketTree;
 
 describe('N045 fabrication-only tube holes', () => {
+  it('Dec21:S1b-g3 reopens a tube hole at its original drilling angle beyond the file limit', () => {
+    const mark = hole({ holeCount: 1, angleOffset: 1_000_030 * Math.PI / 180 });
+    const xml = exportOrk({ tree: tree([mark]), name: 'Clocked hole' });
+    const reopened = importOrk(xml);
+    const restored = reopened.tree.components[0]!.children![1]!.children![0]!;
+    expect(tubeHoleMarks(restored)[0]!.angle).toBeCloseTo(tubeHoleMarks(mark)[0]!.angle, 10);
+  });
+
   it('offers the component only on body tubes with bounded, finite defaults', () => {
     expect(allowedChildren('bodytube')).toContain('tubehole');
     expect(allowedChildren('transition')).not.toContain('tubehole');

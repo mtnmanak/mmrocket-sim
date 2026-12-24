@@ -1,7 +1,7 @@
 import { noteField } from './noteField.js';
 import { recordCurrentPlacement } from './legacyPositionCheck.js';
 import { appendNotes, cautionNote, flagNote, noteFlags, tierLines, zeroBulkDensityNote, type ImportNote } from './importNotes.js';
-import { degreesFromRadians, validClockDegrees } from './fileAngles.js';
+import { degreesFromRadians, finRotationForFile, validClockDegrees } from './fileAngles.js';
 import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelNum, kernelRecoveryCd } from '../tree/kernelDefaults.js';
 import { displayTransitionEnds, flownTransitionEnds } from '../tree/transitionRadii.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
@@ -36,12 +36,12 @@ import {
   type OrkMotorRef,
 } from './orkFile.js';
 import { applyPresetLinks, createPresetLinkResolver, type PendingPresetLink, type Preset } from './presets.js';
-import { DISPLAY_NAME, fieldLimit, interleaveRotation, MAX_EVENT_ALTITUDE_M, nearestFinish, surfaceRoughnessOf } from '../tree/schema.js';
+import { DISPLAY_NAME, fieldLimit, interleaveRotation, MAX_EVENT_ALTITUDE_M, nearestFinish, presetSurfaceRoughness, surfaceRoughnessOf } from '../tree/schema.js';
 import { evidenceGatedMotorId, findDbMotor, type MotorDbEntry } from './motorDb.js';
 import { physicalEvidenceFits, type MotorMatchContext } from './motorMatchPolicy.js';
 import { indexRocksimMotors, rocksimBurnTime, rocksimMotorEvidence, MAX_RKT_SERIAL_CHARACTERS, MAX_RKT_SERIAL_LENGTH, MAX_RKT_SERIAL_RECORDS } from './rocksimMotorEvidence.js';
 import { defaultDelay } from './thrustcurve.js';
-import { delayPolicy, fixedPluggedOnly, legacyRktDefaultDelay, revisedFixedDefault, rmsShippedDelayNote, type DelayPolicyMotor } from './motorDelayPolicy.js';
+import { delayOptions, delayPolicy, fixedPluggedOnly, legacyRktDefaultDelay, revisedFixedDefault, rmsShippedDelayNote, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import { deployAltitudeText } from '../components/recoveryContext.js';
 import { declaresDoctype, parseXml, preflightXml, xmlLocalName, XmlDoctypeRefused, type XmlElement } from './xmlParse.js';
 import { importLaunchValue } from './launchConditions.js';
@@ -234,14 +234,6 @@ const FINISH_FROM_CODE: Record<string, string> = lookupTable({
   '0': 'polished', '1': 'smooth', '2': 'normal', '3': 'unfinished',
 });
 const RKT_FINISHES = Object.values(FINISH_FROM_CODE);
-const FINISH_TO_CODE = (finish: unknown): number => {
-  switch (finish) {
-    case 'polished': case 'finishpolished': return 0;
-    case 'smooth': return 1;
-    case 'rough': case 'unfinished': return 3;
-    default: return 2;
-  }
-};
 
 /**
  * THE PACKED SIZE OF A ROCKSIM PARACHUTE, radius and length alike (m). A .rkt
@@ -426,6 +418,7 @@ export function resolveRktStaging(staging: RktStaging, cfg: OrkFlightConfig, mat
     const previous = overrideFor(baseline, id);
     return motor.spec.ejectionDelay !== (previous?.spec.ejectionDelay ?? ref.delay)
       || !!motor.meta.autoDelay !== !!(previous ? previous.meta.autoDelay : ref.autoDelay)
+      || motor.meta.exMotorId !== previous?.meta.exMotorId
       || (!previous && kindOf(id) === 'every-unmatched');
   });
   if (!emptied && !changed(matched, previouslyMatched)) return undefined;
@@ -1276,6 +1269,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (wall !== undefined) n['thickness'] = wall;
         const boreAssumed = text(el, ':scope > mmrsim-bore-assumed');
         if (boreAssumed === 'true' || boreAssumed === 'false') n['boreAssumed'] = boreAssumed === 'true';
+        const rasaeroPart = text(el, ':scope > mmrsim-rasaero-part');
+        if (rasaeroPart === (inside ? 'fincanliner' : 'fincan')) n['rasaeroPart'] = rasaeroPart;
         if (!inside && text(el, ':scope > mmrsim-filled') === 'true') {
           n['filled'] = true;
           const hollowWall = num(el, 'mmrsim-hollow-wall-mm', NaN) / LEN;
@@ -4238,6 +4233,8 @@ export function exportRkt(input: RktExportInput): string {
    * assembly's override has no parts to sit at.
    */
   const structureOf = (node: ComponentNode): { m: number; mx: number } | undefined => {
+    // The engine removes these fabrication annotations before building.
+    if ((node.type as string) === 'tubehole') return { m: 0, mx: 0 };
     let m = 0;
     let mx = 0;
     for (const kid of node.children ?? []) {
@@ -4253,15 +4250,15 @@ export function exportRkt(input: RktExportInput): string {
     m *= per;
     mx *= per;
     const info = node.id ? overrideFor(compInfo, node.id) : undefined;
-    // Not in the kernel's rocket: nothing of its own weighs there.
-    if (!info) return { m, mx };
-    if (info.positionX === undefined) return undefined;
+    // A stage total or assembly balance point needs figures from every part.
+    if (!info) return undefined;
+    if (!Number.isFinite(info.positionX) || !Number.isFinite(info.mass) || !Number.isFinite(info.cgX)) return undefined;
     const massOv = numOpt(node, 'overrideMass') !== undefined;
     const cgOv = numOpt(node, 'overrideCGX') !== undefined;
     // An assembly has no mass of its own: its override goes to its parts' centre.
     const atParts = massOv && !cgOv && (node.type === 'podset' || node.type === 'parallelstage');
     if (atParts && !(m > 0)) return undefined;
-    const x = atParts ? mx / m : info.positionX + info.cgX;
+    const x = atParts ? mx / m : info.positionX! + info.cgX;
     if (massOv && node['overrideSubcomponentsMass'] === true) { m = 0; mx = 0; }
     if (cgOv && node['overrideSubcomponentsCG'] === true) mx = m * x;
     return { m: m + info.mass, mx: mx + info.mass * x };
@@ -4282,10 +4279,11 @@ export function exportRkt(input: RktExportInput): string {
    * direction that overstates the stability margin. This app's reader skips a
    * 0, which is why its own round trip never showed it.
    */
-  const massAt = (node: ComponentNode): number | undefined => {
+  /** 'weightless' when every part has its figures and they add up to no mass: the override then sits at the assembly's own zero, as before. */
+  const massAt = (node: ComponentNode): number | 'weightless' | undefined => {
     if (numOpt(node, 'overrideMass') === undefined || numOpt(node, 'overrideCGX') !== undefined) return undefined;
     const front = node.id ? overrideFor(compInfo, node.id)?.positionX : undefined;
-    if (front === undefined) return undefined;
+    if (!Number.isFinite(front)) return undefined;
     let m = 0;
     let mx = 0;
     for (const kid of node.children ?? []) {
@@ -4294,7 +4292,7 @@ export function exportRkt(input: RktExportInput): string {
       m += s.m;
       mx += s.mx;
     }
-    return m > 0 ? mx / m - front : undefined;
+    return m > 0 ? mx / m - front! : 'weightless';
   };
 
   /**
@@ -4315,9 +4313,8 @@ export function exportRkt(input: RktExportInput): string {
    * one case structureOf's moment is read, and there the CG override places
    * the stage's mass — else 0, RockSim's own "none stated" (4 of the 67 corpus
    * files that state a mass), which leaves RockSim, desktop and this app's
-   * reader computing it. With no kernel figures the override itself goes out,
-   * desktop's value — exact for one that covers the parts, the shape every pin
-   * in the app writes.
+   * reader computing it. Without kernel figures only a mass override that
+   * covers the parts can supply the whole stage's known mass.
    */
   const stageKnown = (stage: ComponentNode): { massG: number; cgMm: number } | undefined => {
     const massOv = numOpt(stage, 'overrideMass');
@@ -4331,7 +4328,7 @@ export function exportRkt(input: RktExportInput): string {
     if (s && front !== undefined && s.m > 0) {
       return { massG: s.m * MASS, cgMm: cgMoves ? (s.mx / s.m - front) * LEN : 0 };
     }
-    if (massOv === undefined || !(massOv > 0)) return undefined;
+    if (massOv === undefined || !(massOv > 0) || stage['overrideSubcomponentsMass'] !== true) return undefined;
     return { massG: massOv * MASS, cgMm: cgMoves && cgOv !== undefined ? cgOv * LEN : 0 };
   };
 
@@ -4347,7 +4344,7 @@ export function exportRkt(input: RktExportInput): string {
        * not componentInfo's CG — a pod set's (see massAt). Read only when no CG
        * override places it.
        */
-      massAt?: number;
+      massAt?: number | 'weightless';
       /**
        * Write the part as RockSim's POINT mass: `<Xb>` on its CG and
        * `<KnownCG>` equal to that `<Xb>`. `cg` is measured from the part's own
@@ -4380,6 +4377,11 @@ export function exportRkt(input: RktExportInput): string {
     if ((node.type === 'bodytube' || node.type === 'innertube')
       && (node['boreAssumed'] === true || node['boreAssumed'] === false)) {
       emit(`<mmrsim-bore-assumed>${String(node['boreAssumed'])}</mmrsim-bore-assumed>`);
+    }
+    if (node.type === 'bodytube' && node['rasaeroPart'] === 'fincan') {
+      emit('<mmrsim-rasaero-part>fincan</mmrsim-rasaero-part>');
+    } else if (node.type === 'innertube' && node['rasaeroPart'] === 'fincanliner') {
+      emit('<mmrsim-rasaero-part>fincanliner</mmrsim-rasaero-part>');
     }
     // A point mass sits at its CG (audit 2026-09-22). RockSim reads a
     // <MassObject> as a point at <Xb>, and so does this app's importer (it pins
@@ -4419,12 +4421,15 @@ export function exportRkt(input: RktExportInput): string {
     const override = massOv !== undefined || cgOv !== undefined;
     const info = node.id ? overrideFor(compInfo, node.id) : undefined;
     const useKnown = opts?.useKnownCG ?? override;
-    const computedCG = opts?.massAt ?? info?.cgX;
+    // The assembly's own CG is zero. Only its parts can place a mass-only override.
+    const needsAssemblyCG = opts !== undefined && 'massAt' in opts && massOv !== undefined && cgOv === undefined;
+    const computedCG = needsAssemblyCG && opts.massAt !== 'weightless' ? opts.massAt : info?.cgX;
     const missingCounterpart = useKnown && !pt
       && missingRktOverrideCounterpart(massOv, cgOv, opts?.knownMass ?? info?.mass, computedCG);
-    if (missingCounterpart && node.type !== 'tubefinset' && node.type.endsWith('finset') && node['crossSection'] === 'airfoil') {
+    if (node.type !== 'tubefinset' && node.type.endsWith('finset') && node['crossSection'] === 'airfoil'
+      && (missingCounterpart || (!useKnown && (!Number.isFinite(info?.mass) || !Number.isFinite(info?.cgX))))) {
       // Without UseKnownCG, desktop pins an airfoil to CalcMass and CalcCG.
-      throw new Error(`Airfoil fin set “${noteField(nameOr(node, dfltName))}”: .rkt could not calculate both mass and CG. Desktop OpenRocket would use zero for missing values. Save as .ork to keep the override.`);
+      throw new Error(`Airfoil fin set “${noteField(nameOr(node, dfltName))}”: .rkt could not calculate both mass and CG. Desktop OpenRocket would use zero for missing values, which can overstate stability. Fix the design before saving as .rkt, or save as .ork.`);
     }
     if (missingCounterpart && massOv === 0) {
       notes?.push(`“${noteField(nameOr(node, dfltName))}”: the zero mass is saved under its own flag because the CG could not be calculated. A reader that couples mass and CG can use its computed mass instead. Check mass, CG and stability before flying.`);
@@ -4522,14 +4527,14 @@ export function exportRkt(input: RktExportInput): string {
       notes?.push(`“${noteField(nameOr(node, dfltName))}”: saving a CG-only override also pins the current computed mass on reopening. `
         + 'Later size or material edits will not change that mass until you clear the mass override. Save as .ork to keep mass computed; check mass, CG and stability before flying.');
     }
-    emit(`<KnownCG>${knownCG}</KnownCG>`);
+    if (!needsAssemblyCG || !missingCounterpart) emit(`<KnownCG>${knownCG}</KnownCG>`);
     emit(`<UseKnownCG>${useKnown && !missingCounterpart ? 1 : 0}</UseKnownCG>`);
     const roughness = surfaceRoughnessOf(node, parent ?? undefined);
-    const finish = roughness === undefined ? node['finish'] : nearestFinish(roughness, RKT_FINISHES);
+    const finish = nearestFinish(roughness ?? presetSurfaceRoughness(String(node['finish'])), RKT_FINISHES);
     if (roughness !== undefined) {
       notes?.push(`“${noteField(nameOr(node, dfltName))}”: .rkt saves the nearest RockSim surface finish preset in place of custom roughness. Save as .ork to keep the typed value.`);
     }
-    emit(`<FinishCode>${FINISH_TO_CODE(finish)}</FinishCode>`);
+    emit(`<FinishCode>${RKT_FINISHES.indexOf(finish)}</FinishCode>`);
     emit(`<SerialNo>${serial}</SerialNo>`);
     emit(`<LocationMode>${mode}</LocationMode>`);
     emit(`<Xb>${xbMm}</Xb>`);
@@ -4588,6 +4593,10 @@ export function exportRkt(input: RktExportInput): string {
   // Inherited by ordinary descendants; each pod instance replaces it with
   // its absolute angle, then restores the enclosing frame for siblings.
   let podAngle: number | null = null;
+  const writtenFinRotation = (node: ComponentNode): number => {
+    const rotation = finRotationForFile(nnum(node, 'rotation', 0));
+    return podAngle === null ? rotation : reducePi(rotation + podAngle);
+  };
   let stampedPodAngles = false;
   const emitPart = (node: ComponentNode, parent: ComponentNode | null) => {
     // common() takes `parent` for the middle-position conversion — passed on
@@ -4831,7 +4840,7 @@ export function exportRkt(input: RktExportInput): string {
         if (nnum(node, 'cant', 0) !== 0) {
           emit(`<CantAngle>${nnum(node, 'cant', 0)}</CantAngle>`);
         }
-        const rotation = podAngle === null ? nnum(node, 'rotation', 0) : reducePi(nnum(node, 'rotation', 0) + podAngle);
+        const rotation = writtenFinRotation(node);
         if (rotation !== 0) {
           emit(`<RadialAngle>${rotation}</RadialAngle>`);
         }
@@ -4878,9 +4887,7 @@ export function exportRkt(input: RktExportInput): string {
           // written whole on every pod, a pair weighed at 400 g reached RockSim,
           // desktop and this app's own re-open at 800 g. And at its parts'
           // centre, which every pod shares (massAt).
-          common(node, parent, node.type === 'podset' ? 'Pod' : 'Booster', {
-            copies: count, ...(at !== undefined ? { massAt: at } : {}),
-          });
+          common(node, parent, node.type === 'podset' ? 'Pod' : 'Booster', { copies: count, massAt: at });
           emit('<AutoCalcRadialDistance>0</AutoCalcRadialDistance>');
           emit('<AutoCalcRadialAngle>0</AutoCalcRadialAngle>');
           emit(`<Detachable>${node.type === 'parallelstage' ? 1 : 0}</Detachable>`);
@@ -4959,7 +4966,7 @@ export function exportRkt(input: RktExportInput): string {
         emit(`<OD>${tubeR * RAD}</OD>`);
         emit(`<ID>${boreForWall(tubeR, wall)}</ID>`);
         emit(`<Len>${nnum(node, 'length', 0.1) * LEN}</Len>`);
-        const rotation = podAngle === null ? nnum(node, 'rotation', 0) : reducePi(nnum(node, 'rotation', 0) + podAngle);
+        const rotation = writtenFinRotation(node);
         if (rotation !== 0) {
           emit(`<RadialAngle>${rotation}</RadialAngle>`);
         }
@@ -4988,11 +4995,8 @@ export function exportRkt(input: RktExportInput): string {
         const shroud = flownMaterial(node, 'lineDensity', 'lineMaterialName', KERNEL_DEFAULT_MATERIALS.line);
         if (shroud.density >= 0) {
           emit(`<ShroudLineMassPerMM>${shroud.density / count}</ShroudLineMassPerMM>`);
-          // A stated density without a stated name keeps writing no name.
-          if (typeof node['lineMaterialName'] === 'string' ? node['lineMaterialName'] !== ''
-            : numOpt(node, 'lineDensity') === undefined) {
-            emit(`<ShroudLineMaterial>${esc(shroud.name)}</ShroudLineMaterial>`);
-          }
+          // Desktop applies the density when it reads the material name.
+          emit(`<ShroudLineMaterial>${esc(shroud.name.trim() ? shroud.name : 'custom')}</ShroudLineMaterial>`);
         }
         emit(`<ChuteCount>${count}</ChuteCount>`);
         emit(`<SpillHoleDia>${nnum(node, 'spillHoleDiameter', 0) / Math.sqrt(count) * LEN}</SpillHoleDia>`);
@@ -5095,6 +5099,10 @@ export function exportRkt(input: RktExportInput): string {
   const known = [...fromStage];
   const boxMass = measured?.massKg;
   const boxCg = measured?.cgM;
+  if ((boxMass != null || boxCg != null) && (stagesIn.length !== 1 || fromStage[0] !== undefined
+      || !(Number.isFinite(boxMass) && boxMass! > 0) || (boxCg != null && boxCg <= 0))) {
+    notes?.push('Measured mass & CG have no separate fields in .rkt: only a positive one-stage known mass and positive CG can reopen, and a stage override takes that slot when it supplies a known mass.');
+  }
   if (stagesIn.length === 1 && !known[0] && typeof boxMass === 'number' && Number.isFinite(boxMass) && boxMass > 0) {
     known[0] = {
       massG: boxMass * MASS,
@@ -5130,7 +5138,25 @@ export function exportRkt(input: RktExportInput): string {
     const skippedText = cgSkipped
       ? ' The written stage balance point is at or ahead of the stage front. Desktop OpenRocket uses the CG it calculates from the parts instead. Check balance and stability before flying.'
       : '';
-    if (!(nnum(s, 'overrideMass', 0) > 0)) {
+    const positiveMassOverride = nnum(s, 'overrideMass', 0) > 0;
+    if (!known[i] && numOpt(s, 'overrideMass') === 0 && s['overrideSubcomponentsMass'] === true) {
+      const balanceLoss = cg !== undefined && s['overrideSubcomponentsCG'] === true;
+      notes?.push(`“${noteField(nameOr(s, `Stage ${i + 1}`))}”: the zero mass override${balanceLoss ? ' and CG override are' : ' is'} omitted. `
+        + `The receiving program will fly the parts’ weight${balanceLoss ? ' and calculate their balance point' : ''}. `
+        + 'Save as .ork to keep the override and check mass, CG and stability before flying.');
+      return;
+    }
+    if (!fromStage[i] && positiveMassOverride) {
+      notes?.push(`“${noteField(nameOr(s, `Stage ${i + 1}`))}”: with “Use instead of everything inside” off, the stage mass${cg === undefined ? ' override is' : ' and CG overrides are'} omitted because the stage’s full mass and CG could not be calculated. `
+        + 'This can change mass, balance and stability in the receiving program. Save as .ork to keep the overrides and check those figures before flying.');
+      return;
+    }
+    if (!fromStage[i] && cg !== undefined && s['overrideSubcomponentsCG'] === true) {
+      notes?.push(`“${noteField(nameOr(s, `Stage ${i + 1}`))}”: the stage CG override is omitted because the stage’s CG could not be calculated. `
+        + 'This can change balance and stability in the receiving program. Save as .ork to keep the override and check those figures before flying.');
+      return;
+    }
+    if (!positiveMassOverride) {
       notes?.push(`“${noteField(nameOr(s, `Stage ${i + 1}`))}”: Stage mass/CG overrides are not preserved as editable stage settings.`
         + ' Any computed stage weight reopens here as Measured mass & CG (multi-stage weights as a note only),'
         + ' so the reopened design flies its parts until you apply it. Save a .ork file to keep the overrides.'
@@ -5239,7 +5265,9 @@ export function exportRkt(input: RktExportInput): string {
     // Use the same value for timing arithmetic and the emitted EjectionDelay.
     // A resolved Auto may write a number; an unresolved every-delay writes -1.
     const everyDelay = (m: OrkExportMotor): boolean => m.rktEveryDelay === true
-      || (m.autoDelay === true && rktEveryDelay(m.designation, m.manufacturer ?? 'unknown')?.autoDelay === true);
+      || (m.autoDelay === true
+        && !(m.exMotorId && delayOptions({ delays: m.exDelays ?? m.exDefinition?.delays ?? '' }).length)
+        && rktEveryDelay(m.designation, m.manufacturer ?? 'unknown')?.autoDelay === true);
     const writtenEjectionDelay = (m: OrkExportMotor): number => everyDelay(m) ? RKT_EVERY_DELAY
       : Number.isFinite(m.delay) ? m.delay : RKT_PLUGGED_DELAY;
     /** The one finite, non-sentinel delay actually written on slot `i + 1`, else null. */

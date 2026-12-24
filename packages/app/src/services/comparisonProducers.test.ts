@@ -1448,7 +1448,13 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // rocksimFile.m3c.test exercises invalid, matching and conflicting records.
     // Dec21:BX-22 r3 recognizes the existing writer's XML shape and caps the
     // records kept per configuration. The live comparison now has its own census.
-    'services/rocksimFile.ts': 334,
+    // Dec21 M3D reviews EX source identity, the two typed fin-can markers,
+    // computed airfoil figure presence and stage override coverage. The
+    // RockSim/RASAero round-trip tests cover the changed branches, and the
+    // existing clock limit and known-mass slot rules retain their thresholds.
+    // Round r2 adds the checkbox label "Use instead of everything inside" to
+    // the omitted-stage note. This is a control reference, with no comparison.
+    'services/rocksimFile.ts': 338,
     'services/statedGuides.ts': 2,
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.

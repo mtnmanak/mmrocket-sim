@@ -22,7 +22,8 @@ const named = (r: ReturnType<typeof importRkt>, name: string) => all(r.tree.comp
 const save = (r: ReturnType<typeof importRkt>, notes?: string[]) => {
   resetEngine();
   const rocket = OrkRocket.buildTree(engineTree(r.tree));
-  return exportRkt({ name: r.name, tree: r.tree, notes, compInfo: rktComponentInfo(r.tree, id => rocket.componentInfo(id)) });
+  try { return exportRkt({ name: r.name, tree: r.tree, notes, compInfo: rktComponentInfo(r.tree, id => rocket.componentInfo(id)) }); }
+  finally { rocket.release(); }
 };
 const fins = (name: string, count = 2, angle = 0, tag = 'FinSet') => `<${tag}><Name>${name}</Name>
   <FinCount>${count}</FinCount><TubeCount>${count}</TubeCount><RootChord>60</RootChord><TipChord>30</TipChord>
@@ -47,7 +48,7 @@ describe('A30-8 RockSim pod child angle frames', () => {
     const legacy = importRkt(source, { rktPodAngleFrame: 'local' });
     expect(rotation(legacy)).toBeCloseTo(Math.PI / 9);
     expect(all(legacy.tree.components).find(n => n.type === 'launchlug')?.['angleOffset']).toBeCloseTo(Math.PI / 9);
-    const current = exportRkt({ name: 'Legacy', tree: legacy.tree });
+    const current = save(legacy);
     const reopened = importRkt(current, { rktPodAngleFrame: 'local' });
     expect(reopened.notes).not.toContainEqual(expect.stringMatching(/^.*angle frame.*older app exports/i));
     expect(rotation(reopened)).toBeCloseTo(Math.PI / 9);
@@ -94,7 +95,7 @@ describe('A30-8 RockSim pod child angle frames', () => {
     const fin = all(imported.tree.components).find(n => n.type.endsWith('finset'))!;
     expect(fin['rotation']).toBeCloseTo(relative, 12);
     if (crossSection) expect(fin['crossSection']).toBe(crossSection);
-    const saved = exportRkt({ name: 'Fin pod', tree: imported.tree });
+    const saved = save(imported);
     expect(Number(parseXml(saved, 'Invalid test export').querySelector(`${tag} > RadialAngle`)!.textContent))
       .toBeCloseTo(reducePi(angle + relative), 12);
   });
@@ -187,7 +188,7 @@ describe('A30-8 RockSim pod child angle frames', () => {
     const assembly = all(imported.tree.components).find(n => n.type === 'podset')!;
     assembly['instanceCount'] = 3;
     const before = structuredClone(imported.tree);
-    const saved = exportRkt({ name: 'Crossing lugs', tree: imported.tree });
+    const saved = save(imported);
     const doc = parseXml(saved, 'Invalid test export');
     const pods = Array.from(doc.querySelectorAll('ExternalPod'));
     expect(pods).toHaveLength(3);
@@ -349,7 +350,7 @@ describe('A30-8 RockSim pod child angle frames', () => {
     expect(fin['rotation']).toBeCloseTo(-1, 12);
     expect(nodes.find(n => n.type === 'launchlug')!['angleOffset']).toBeCloseTo(-1, 12);
     fin['rotation'] = 0;
-    const saved = exportRkt({ name: 'Zero relative fin', tree: imported.tree });
+    const saved = save(imported);
     expect(Number(parseXml(saved, 'Invalid test export').querySelector('FinSet > RadialAngle')!.textContent)).toBeCloseTo(1, 12);
   });
 

@@ -2,10 +2,10 @@ import type { ComponentNode, ComponentType } from '@online-openrocket/engine';
 import { CANOPY_DIAMETER_FALLBACK } from './canopyVent.js';
 import { CLUSTER_OPTIONS } from './cluster.js';
 import { lookupTable } from '../services/xmlUtil.js';
-import { num, numOpt } from './nodeNum.js';
+import { num } from './nodeNum.js';
 import { TUBE_HOLE_DEFAULTS } from './tubeHoles.js';
 import { kernelDefault, kernelNum } from './kernelDefaults.js';
-import { tubeFinRadius } from './tubefins.js';
+import { tubeFinRadius, tubeFinWall } from './tubefins.js';
 
 /**
  * Editor schema: display names, containment rules, default nodes, and the
@@ -223,11 +223,11 @@ export function customSurfaceRoughnessLimit(node: ComponentNode, parent?: Compon
   if (node.type === 'launchlug') {
     innerRadius = kernelNum(node, 'outerRadius') - kernelNum(node, 'thickness');
   } else if (node.type === 'tubefinset') {
-    const wall = numOpt(node, 'thickness');
-    if (wall !== undefined) {
-      const radius = tubeFinRadius(node, parent?.type === 'bodytube' ? kernelNum(parent, 'outerRadius') : 0);
-      innerRadius = radius - wall;
-    }
+    const host = parent?.type === 'bodytube' ? parent : undefined;
+    const hostRadius = host ? kernelNum(host, 'outerRadius') : 0;
+    const hostWall = host ? (host['filled'] === true ? hostRadius : kernelNum(host, 'thickness')) : undefined;
+    const radius = tubeFinRadius(node, hostRadius);
+    innerRadius = radius - tubeFinWall(node, radius, hostWall);
   }
   // TubeCalc only evaluates an open bore above this area (MathUtil.EPSILON).
   return innerRadius > 0 && Math.PI * innerRadius ** 2 > 1e-8
