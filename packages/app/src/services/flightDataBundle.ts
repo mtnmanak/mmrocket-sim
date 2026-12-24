@@ -39,7 +39,10 @@ export function flightDataBundleFiles(hasSeries: boolean, attachmentName?: strin
   return [
     { path: 'manifest.json', description: 'App versions, selected run, design comparison, units and file list' },
     { path: 'design.ork', description: 'Current design, motors and saved configurations, as the app writes them' },
-    { path: 'run.json', description: 'Selected saved run: recorded inputs, results, model and provenance. When present, motorDisplayName holds the label recorded for that flight, including the sold variant when known. motorDesignation remains the raw designation and delayS the flown delay.' },
+    { path: 'run.json', description: 'Selected saved run: recorded inputs, results, model and provenance. When present, motorDisplayName holds the label recorded for that flight, including the sold variant when known. motorDesignation remains the raw designation and delayS the flown delay.'
+      + ' In a Launch, motorId identifies the reported motor and mountPath identifies the installed launch mount. On a staged Launch these can belong to different mounts.'
+      + ' In Batch, motorId and motorDiameterMm describe the first Batch candidate group and mountPath identifies the first Batch candidate mount.'
+      + ' Use delayResolution.mounts for the recorded path, motor ID and count for each mount.' },
     { path: 'run.csv', description: 'Existing run-table export, one selected row; fixed flight-day columns and SI detail columns, with units in headers' },
     { path: 'launch-and-weather.json', description: 'Launch settings and applied weather receipt recorded with this run, or null if unavailable' },
     { path: 'measurements.json', description: 'Your measured values and notes; blank values are null' },
@@ -85,7 +88,7 @@ function withoutCoordinates(value: unknown): unknown {
 }
 
 export function flightDataBundleContents(input: FlightDataBundleInput): { files: Record<string, Uint8Array>; filename: string; notices: string[] } {
-  const { includeCoordinates, attachment, result } = input;
+  const { includeCoordinates, attachment, result, changedSince } = input;
   const context = validRunExportContext(input.run.exportContext) ? input.run.exportContext : null;
   const credit = flightDataBundleWeatherCredit(input);
   const { source, licence, places } = WEATHER_CREDIT;
@@ -135,7 +138,9 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
     }));
   }
   json('run.json', clean(invalid.size ? { ...jsonRun, unavailableSafetyChecks: [...invalid] } : jsonRun));
-  files['run.csv'] = strToU8(CSV_BOM + runsToCsv([run], undefined, undefined, null, { includeWeatherPlace: includeCoordinates }));
+  files['run.csv'] = strToU8(CSV_BOM + runsToCsv([run], undefined, undefined, null, {
+    includeWeatherPlace: includeCoordinates, changedSince: () => changedSince,
+  }));
   json('launch-and-weather.json', clean(context));
   for (const key of ['apogeeM', 'maxVelocityMs', 'liftoffMassKg'] as const) {
     const n = input.measurements[key];
@@ -150,7 +155,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
     exportedAt: new Date().toISOString(), appVersionAtExport: APP_VERSION,
     appVersionAtRun: appVersion ?? (validRunAppVersion(context?.appVersion) ? context.appVersion : null),
     selectedRunId: input.run.id, runTimeUnixMs: input.run.when,
-    design: 'current design at export', changedSince: input.changedSince,
+    design: 'current design at export', changedSince,
     changedSinceScope: 'simulation-relevant inputs; excludes site longitude and design presentation',
     siteLongitudeComparison: flightDataBundleLongitudeComparison(input),
     designExportNotes: [...new Set(designExportNotes)],
@@ -179,6 +184,9 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
         stabilityFloorCal: 'calibers (body diameters)',
         'flownCurves[].impulseNs': 'N·s per motor', 'flownCurves[].catalogueImpulseNs': 'N·s per motor',
         'flownCurves[].catalogueRatio': 'dimensionless, flown impulse divided by catalogue total',
+        'nozzleImpulses.pressureThrustNs': 'N·s', 'nozzleImpulses.baseReliefNs': 'N·s',
+        'nozzleImpulses.curveImpulseNs': 'N·s',
+        'nozzleImpulses.pressureThrustPercent': '% of ignited nozzle-equipped motors’ curve impulse',
         maxMach: 'dimensionless', thrustToWeightAtRod: 'dimensionless', cd: 'dimensionless', cdNominal: 'dimensionless',
         'windLevels[].altitude': 'm above launch', 'windLevels[].speed': 'm/s',
         'windLevels[].standardDeviation': 'm/s', 'windLevels[].direction': 'rad relative to surface wind',

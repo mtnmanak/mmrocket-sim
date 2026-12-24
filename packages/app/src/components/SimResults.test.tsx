@@ -2068,6 +2068,35 @@ it('S3b-2 prints motor diameter in the selected motor dimension unit', () => {
   expect(row.textContent).toContain('2.126 in (54 mm)');
 });
 
+it.each([true, undefined])('Dec21:S1d-4 identifies the first group in mixed Results details with batch=%s', batch => {
+  render(<SimRunDetails run={{ ...run(), batch, motorConfig: 'mixed 2+2', motorDiameterMm: 18 }} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  const row = [...host.querySelectorAll('tr')].find(r => r.cells[0]?.textContent === 'Motor diameter (first Batch candidate group)');
+  expect(row?.cells[1]?.textContent).toContain('18 mm');
+});
+
+it('Dec21:S1d-4 labels the diameter of the Batch candidate when another diameter is kept', () => {
+  const candidate = { mountId: 'main', mountName: 'Main', motor: 'C6', role: 'candidate', count: 1 } as const;
+  const motor = testMotor();
+  const selected = { ...run(), batch: true, motorDiameterMm: 18,
+    batchMounts: [candidate, { mountId: 'side', mountName: 'Side', motor: 'B7', role: 'kept' as const, count: 1 }],
+    delayResolution: testResolution([
+      ['main', { ...motor, spec: { ...motor.spec, designation: 'C6', diameter: 0.018 } }],
+      ['side', { ...motor, spec: { ...motor.spec, designation: 'B7', diameter: 0.013 } }],
+    ], [5, 5]),
+  };
+  render(<SimRunDetails run={selected} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  const labels = () => [...host.querySelectorAll('tr')].map(r => r.cells[0]?.textContent);
+  const row = [...host.querySelectorAll('tr')].find(r => r.cells[0]?.textContent === 'Motor diameter (Batch candidate)');
+  expect(row?.cells[1]?.textContent).toContain('18 mm');
+  const scoped = ['Manufacturer', 'Motor type', 'Propellant', 'Motor case'].map(name => `${name} (Batch candidate)`);
+  expect(labels()).toEqual(expect.arrayContaining(scoped));
+  // The candidate's own fields need no scope when it flew alone.
+  render(<SimRunDetails run={{ ...selected, batchMounts: [candidate], delayResolution: undefined }} />);
+  for (const name of scoped) expect(labels()).not.toContain(name);
+});
+
 it('uses the report opening threshold in mph role guidance', () => {
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { velocity: 'mph' } }));
   render(<SimRunDetails run={run()} />);

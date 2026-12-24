@@ -1,5 +1,5 @@
 import { DEFAULT_SAFETY_LIMITS, invalidRecordedSafetyLimits, normalizeSafetyLimits, recordedSafetyLimits, type SafetyLimitKey } from './safetyLimits.js';
-import { recordedConfiguration, runConfigurationLabel, runOverrideText, runStatus } from './runConfiguration.js';
+import { recordedConfiguration, runConfigurationLabel, runOverrideText, runStatus, runStatusFromChanges } from './runConfiguration.js';
 import { validDelayResolution } from './autoDelaySolver.js';
 import { validRunExportContext } from './runExportContext.js';
 import type { DesignMatchKey, RunGroupDelay } from './simReport.js';
@@ -18,7 +18,7 @@ import { normalizeFlightAdvisories } from '../prefs/flightAdvisories.js';
 import { DISPLAY_NAME } from '../tree/schema.js';
 import { PAD_GUST_SETTING_LABEL, relativeWindDirection, validWindLevels, validWindProfileSource } from './windProfile.js';
 import { batchLoadoutText, batchOtherMountsText, candidateDelayText, completeFlightMotorCount, flownLoadoutText, keptBatchMotorLabels,
-  launchMountCountsMatch, motorCountScope, mountLoadoutText, namedBatchMounts, oversizedBatchMounts, reportedLaunchMotor,
+  launchMountCountsMatch, motorCountScope, motorIdScope, mountLoadoutText, namedBatchMounts, oversizedBatchMounts, reportedLaunchMotor,
   runMotorName, SAME_MOTOR_CONFIG_LABEL, validBatchMounts, validBatchTargetMountIds } from './batchLoadout.js';
 import { noteField, noteText } from './noteField.js';
 import { guideExitValueSources } from './guideExitValues.js';
@@ -101,9 +101,13 @@ export function validRunAppVersion(value: unknown): value is string {
 
 const MOUNT_PATH = /^mp1:stage\[(?:0|[1-9]\d*)\](?:\/[a-z]+\[(?:0|[1-9]\d*)\])*\/(?:bodytube|innertube)\[(?:0|[1-9]\d*)\]$/;
 
-function validMotorMountPath(path: string): boolean {
-  return MOUNT_PATH.test(path) && path.slice('mp1:'.length).split('/').every(segment =>
+function validMotorMountPath(path: unknown): path is string {
+  return typeof path === 'string' && MOUNT_PATH.test(path) && path.slice('mp1:'.length).split('/').every(segment =>
     Object.hasOwn(DISPLAY_NAME, segment.slice(0, segment.indexOf('['))));
+}
+
+function validRunDesignFingerprint(value: unknown): value is string {
+  return typeof value === 'string' && /^fp1:[0-9a-fA-F]{64}$/.test(value);
 }
 
 export function recordedGroupDelays(run: SimRun): RunGroupDelay[] | undefined {
@@ -121,7 +125,7 @@ export function recordedGroupDelays(run: SimRun): RunGroupDelay[] | undefined {
     for (const mount of mounts) {
       if (!mount || typeof mount !== 'object') return;
       const { mountPath, delayS, ignited } = mount;
-      if (typeof mountPath !== 'string' || !validMotorMountPath(mountPath) || paths.has(mountPath)) return;
+      if (!validMotorMountPath(mountPath) || paths.has(mountPath)) return;
       if (ignited !== undefined && typeof ignited !== 'boolean') return;
       if (ignited === false ? delayS !== null : delayS !== 'plugged' && !(typeof delayS === 'number' && Number.isFinite(delayS) && delayS >= 0)) return;
       paths.add(mountPath);
@@ -174,6 +178,15 @@ export function loadRuns(): SimRun[] {
       }
       reconcileRunStability(r);
       if (!Number.isFinite(r.barometricApogeeM)) delete r.barometricApogeeM;
+      if (!Array.isArray(r.pluggedChargeConsequences) || !r.pluggedChargeConsequences.every(value => typeof value === 'string')) {
+        delete r.pluggedChargeConsequences;
+      }
+      const impulses = r.nozzleImpulses;
+      if (!impulses || typeof impulses !== 'object' || Array.isArray(impulses)
+        || !(['pressureThrustNs', 'baseReliefNs', 'curveImpulseNs', 'pressureThrustPercent'] as const).every(key => Object.hasOwn(impulses, key))
+        || !Object.values(impulses).every(Number.isFinite)) {
+        delete r.nozzleImpulses;
+      }
       if (r.importedSummary || !validWindAngleReserve(r.windAngleReserve)) delete r.windAngleReserve;
       if (Array.isArray(r.flownCurves)) r.flownCurves = r.flownCurves.filter(validFlownCurveReport);
       else delete r.flownCurves;
@@ -182,9 +195,11 @@ export function loadRuns(): SimRun[] {
         || !r.launchGuideDesignValues.every(key => key === 'cg' || key === 'cp' || key === 'stability')) {
         delete r.launchGuideDesignValues;
       }
-      for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'motorDisplayName', 'importedRunId', 'delayMountId', 'designFingerprint', 'motorId', 'mountPath'] as const) {
+      for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'motorDisplayName', 'importedRunId', 'delayMountId', 'motorId'] as const) {
         if (typeof r[key] !== 'string') delete r[key];
       }
+      if (!validMotorMountPath(r.mountPath)) delete r.mountPath;
+      if (!validRunDesignFingerprint(r.designFingerprint)) delete r.designFingerprint;
       if (r.motorDisplayName !== undefined && !r.motorDisplayName.trim()) delete r.motorDisplayName;
       if (r.importedSummary === true) {
         if (r.importedRunId) r.importedRunId = boundedOrkRunId(r.importedRunId);
@@ -235,7 +250,7 @@ export function loadRuns(): SimRun[] {
         for (const item of delayMounts as unknown[]) {
           if (item === null || typeof item !== 'object') continue;
           const mount = item as { mountPath?: unknown; motorId?: unknown; group?: unknown; count?: unknown };
-          if (typeof mount.mountPath !== 'string') delete mount.mountPath;
+          if (!validMotorMountPath(mount.mountPath)) delete mount.mountPath;
           if (typeof mount.motorId !== 'string') delete mount.motorId;
           if (!positiveInteger(mount.group)) delete mount.group;
           if (!positiveInteger(mount.count)) delete mount.count;
@@ -243,7 +258,7 @@ export function loadRuns(): SimRun[] {
       }
       if (validBatchMounts(r.batchMounts)) {
         for (const mount of r.batchMounts) {
-          if (typeof mount.mountPath !== 'string') delete mount.mountPath;
+          if (!validMotorMountPath(mount.mountPath)) delete mount.mountPath;
           if (!positiveInteger(mount.group)) delete mount.group;
         }
       } else if (r.batchMounts !== undefined) {
@@ -676,7 +691,7 @@ const G_MS2 = 9.80665;
  * user's selected units (with the unit in each header) when a UnitSelection
  * is passed; without one they stay SI (tests, back-compat).
  */
-function buildColumns(u?: UnitSelection, railThreshold?: number, provenance: DesignMatchKey | null = null,
+function buildColumns(u: UnitSelection | undefined, railThreshold: number | undefined, status: (run: SimRun) => string,
   spreadsheet = false, includeWeatherPlace = false, recordedRodLimits = false,
   recordedChecks?: RunTableOptions['recordedChecks'], cantedFins = false): [string, (r: SimRun) => string | number][] {
   const delayText = (r: SimRun, field: Parameters<typeof candidateDelayText>[1], format: (value: number) => string = String) =>
@@ -717,6 +732,7 @@ function buildColumns(u?: UnitSelection, railThreshold?: number, provenance: Des
     return needed?.status === 'reached' ? cv('length', measure === 'travel' ? needed.travelM : needed.railM, 3)
       : railNeededResultCell(needed, r.railProfile, sym('length', 'm'), measure);
   };
+  // Programs that import this table read a column by its exact heading, some check the first fourteen in order: never rename or move one, and add new columns only at the end.
   return [
   ['Designation', exportDesignation],
   [`Apogee (${sym('altitude', 'ft')})`, (r) => apogee(r.maxAltitude)],
@@ -869,7 +885,7 @@ function buildColumns(u?: UnitSelection, railThreshold?: number, provenance: Des
   // Append travel too, keeping all previously exported column positions stable.
   [railExportHeader('travel'), (r) => railExportCell(r, 'travel')],
   ['Overrides', (r) => runOverrideText(r, u?.altitude ?? 'm')],
-  ['Status', (r) => runStatus(r, provenance).label],
+  ['Status', status],
   [`${PAD_GUST_SETTING_LABEL} (${sym('windspeed', 'm/s')})`, (r) => cv('windspeed', r.windSigma, 1)],
   // Append to preserve existing spreadsheet column positions.
   ['Batch candidate mount', r => r.batch === true && validBatchMounts(r.batchMounts)
@@ -887,9 +903,9 @@ function buildColumns(u?: UnitSelection, railThreshold?: number, provenance: Des
       : branches.length && branches.every(b => b.safeLandingRate === true) ? true : null);
   }],
   ['Motor ID', r => typeof r.motorId === 'string' ? r.motorId : ''],
-  ['Mount path', r => typeof r.mountPath === 'string' ? r.mountPath : ''],
+  ['Mount path', r => validMotorMountPath(r.mountPath) ? r.mountPath : ''],
   ['Mount composition', mountComposition],
-  ['Design fingerprint', r => typeof r.designFingerprint === 'string' ? r.designFingerprint : ''],
+  ['Design fingerprint', r => validRunDesignFingerprint(r.designFingerprint) ? r.designFingerprint : ''],
   ['Weather place', r => includeWeatherPlace ? runWeatherPlace(r) : ''],
   ];
 }
@@ -903,7 +919,7 @@ function mountComposition(run: SimRun): string {
     count,
     ...(Number.isInteger(group) && group! > 0 ? { group } : {}),
   }));
-  return mounts.every(m => typeof m.mountPath === 'string' && Number.isInteger(m.count) && m.count! > 0)
+  return mounts.every(m => validMotorMountPath(m.mountPath) && Number.isInteger(m.count) && m.count! > 0)
     ? JSON.stringify(mounts) : '';
 }
 
@@ -987,11 +1003,12 @@ function hasRecordedRodLimit(run: SimRun): boolean {
 }
 
 export function runsToCsv(runs: SimRun[], units?: UnitSelection, railThreshold?: number,
-  provenance: DesignMatchKey | null = null, { includeWeatherPlace = false, recordedChecks, partialSweep }: RunTableOptions = {}): string {
-  const cols = buildColumns(units, railThreshold, provenance, false, includeWeatherPlace,
+  provenance: DesignMatchKey | null = null,
+  { includeWeatherPlace = false, recordedChecks, partialSweep, changedSince }: RunTableOptions & { changedSince?: (run: SimRun) => string[] | null } = {}): string {
+  const status = (run: SimRun) => (changedSince ? runStatusFromChanges(changedSince(run)) : runStatus(run, provenance)).label;
+  const cols = buildColumns(units, railThreshold, status, false, includeWeatherPlace,
     runs.some(hasRecordedRodLimit), recordedChecks, runs.some(r => r.cantedFins === true));
-  cols.push(...trailingRunColumns(units), ...safetyLimitColumns(runs, units));
-  if (partialSweep) cols.push(['Sweep status', () => partialSweep]);
+  cols.push(...endColumns(runs, units, partialSweep));
   const header = cols.map(([label]) => csvCell(label)).join(',');
   const rows = runs.map((r) => cols.map(([, f]) => csvCell(f(r))).join(','));
   return [header, ...rows].join('\n');
@@ -1002,11 +1019,23 @@ function safetyLimitColumns(runs: SimRun[], units = INITIAL_UNITS): [string, (ru
     ? [['Safety limits', run => runSafetyLimitsText(run, units)]] : [];
 }
 
+function motorIdScopeColumn(runs: SimRun[]): [string, (run: SimRun) => string][] {
+  return runs.some(motorIdScope) ? [['Motor ID scope', motorIdScope]] : [];
+}
+
+/** What both downloads end with, in one order. The scope of the identity cells is always the last column. */
+function endColumns(runs: SimRun[], units?: UnitSelection, partialSweep?: string): [string, (run: SimRun) => number | string][] {
+  return [...trailingRunColumns(units), ...safetyLimitColumns(runs, units),
+    ...(partialSweep ? [['Sweep status', () => partialSweep] as [string, () => string]] : []), ...motorIdScopeColumn(runs)];
+}
+
 function barometricRunColumn(units?: UnitSelection): [string, (run: SimRun) => number | string] {
   const unit = units?.altitude ?? 'm';
   return [`${BAROMETRIC_ALTITUDE_LABEL} (${unit})`, run => {
     const height = run.barometricApogeeM;
-    return height == null || !Number.isFinite(height) ? '' : Number(siToUi('altitude', unit, height).toPrecision(6));
+    if (height == null || !Number.isFinite(height)) return '';
+    const converted = siToUi('altitude', unit, height);
+    return Number.isFinite(converted) ? Number(converted.toPrecision(6)) : '';
   }];
 }
 
@@ -1062,7 +1091,7 @@ export function runsToTable(runs: SimRun[], units?: UnitSelection, railThreshold
   { recordedChecks, partialSweep }: RunTableOptions = {}): {
   headers: string[]; rows: (string | number)[][];
 } {
-  const cols = buildColumns(units, railThreshold, provenance, true, false,
+  const cols = buildColumns(units, railThreshold, run => runStatus(run, provenance).label, true, false,
     runs.some(hasRecordedRodLimit), recordedChecks, runs.some(r => r.cantedFins === true));
   const headers = cols.map(([label]) => label);
   const rows = runs.map(r => cols.map(([, f]) => f(r)));
@@ -1077,13 +1106,9 @@ export function runsToTable(runs: SimRun[], units?: UnitSelection, railThreshold
       rows.forEach((row, i) => row.push(values[i]!));
     }
   }
-  for (const [label, value] of [...trailingRunColumns(units), ...safetyLimitColumns(runs, units)]) {
+  for (const [label, value] of endColumns(runs, units, partialSweep)) {
     headers.push(label);
     rows.forEach((row, i) => row.push(value(runs[i]!)));
-  }
-  if (partialSweep) {
-    headers.push('Sweep status');
-    rows.forEach(row => row.push(partialSweep));
   }
   return { headers, rows };
 }
