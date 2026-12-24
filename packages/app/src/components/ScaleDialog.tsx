@@ -431,14 +431,17 @@ export function ScaleDialog({
                 <ul aria-labelledby="scale-mounts" className="comp-stats" style={{ margin: 0, paddingLeft: 18 }}>
                   {mounts.map((m) => (
                     <li key={m.id}>
-                      {m.name}: {noticeQuantity('motorDimensions', m.boreMm / 1000, prefs.units)} →{' '}
-                      <strong>{noticeQuantity('motorDimensions', m.finalBoreMm / 1000, prefs.units)}</strong>
+                      {m.name}: {m.motorFitOutsideMm !== null
+                        ? <>scaled outside diameter <strong>{noticeQuantity('motorDimensions', m.motorFitOutsideMm / 1000, prefs.units)}</strong>.
+                          The file’s bore was estimated. Measure the actual bore before building.</>
+                        : <>{noticeQuantity('motorDimensions', m.boreMm / 1000, prefs.units)} →{' '}
+                          <strong>{noticeQuantity('motorDimensions', m.finalBoreMm / 1000, prefs.units)}</strong></>}
                       {/* One discriminant, computed in previewMounts — see
                           MountPreview.verdict. Re-deriving it here from
                           onStandardClass/snappable/isAirframe is what let this
                           list and the post-apply note disagree about an
                           off-class airframe mount with the snap unticked. */}
-                      {m.verdict === 'solid'
+                      {m.verdict === 'assumed-bore' ? null : m.verdict === 'solid'
                         ? m.noBoreReason === 'wall'
                           ? <> — its wall reaches or passes its radius, so it has no bore.
                             Reduce its wall thickness to fit a motor.</>

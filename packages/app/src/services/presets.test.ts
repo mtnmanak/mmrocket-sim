@@ -1,4 +1,35 @@
 import { describe, expect, it, vi } from 'vitest';
+import { canopyCdA } from './recoverySizing.js';
+
+import { MAX_DIMENSION_M } from '../tree/schema.js';
+
+it.each([
+  ['parachute', 'Parachute', '1e155', '0.2', 'packed diameter', 'packedRadius'],
+  ['parachute', 'Parachute', '0.03', '1e155', 'packed length', 'packedLength'],
+  ['streamer', 'Streamer', '1e155', '0.2', 'packed diameter', 'packedRadius'],
+] as const)('Dec21:S7c-b8 rejects the oversized %s packed value before fitting', (type, kind, diameter, length, column, key) => {
+  const [row] = csvToPresets(`kind,manufacturer,partNo,description,savedComponent,packedDiameter,packedLength\n${kind},Mine,Large,Test,true,${diameter},${length}\n`);
+  const notes: string[] = [];
+  const patch = presetPatch(type, row!, undefined, { parentRadius: 0.02 }, { saved: true, notes });
+  expect(patch).not.toHaveProperty(key);
+  expect(patch[key === 'packedRadius' ? 'packedLength' : 'packedRadius']).toBe(key === 'packedRadius' ? 0.2 : 0.015);
+  expect(notes).toEqual([expect.stringMatching(new RegExp(`Large.*${column}.*was not applied`))]);
+});
+
+it.each([1e-160, 0.015 * Math.sqrt(0.2 / (MAX_DIMENSION_M + 1))])(
+  'Dec21:S7c-b8 keeps the stated packed size when fitting in a %s m radius exceeds the limits', parentRadius => {
+  const [row] = csvToPresets('kind,manufacturer,partNo,description,packedDiameter,packedLength\nParachute,Mine,Large,Test,0.03,0.2\n');
+  const notes: string[] = [];
+  const patch = presetPatch('parachute', row!, undefined, { parentRadius }, { notes });
+  expect(patch).toMatchObject({ packedRadius: 0.015, packedLength: 0.2 });
+  expect(notes).toEqual([expect.stringMatching(/fitting the packed size.*catalogue packed size was kept/)]);
+});
+
+it.each([[1e155, 0.8], [1, 1e308], [MAX_DIMENSION_M + 1, 0.8]])(
+  'Dec21:S7c-b8 omits an unusable picker CdA (%s m, Cd %s)', (diameter, cd) => {
+  expect(canopyCdA({ kind: 'Parachute', manufacturer: 'Mine', partNo: 'Large', description: '',
+    diameter, dragCoefficient: cd })).toBeNull();
+});
 import type { ComponentNode } from '@online-openrocket/engine';
 import {
   applyPresetLinks, componentToPreset, CATALOGUE_LINK_KEYS, catalogueDifferences, catalogueField, csvToPresets, detachPatch,

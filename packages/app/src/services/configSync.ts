@@ -227,7 +227,10 @@ export function scaleConfigStageMass(
       for (const mount of previewMounts(finalTree, 1, { assignedMotorDiameters })) {
         if (mount.motorMm === null || mount.motorStillFits) continue;
         diagnostics.needsAttention = true;
-        diagnostics.notes.push(`Configuration ${noteField(savedConfigLabel(c, finalTree))}: ${noteField(mount.name)}: the ${motorDimensionText(mount.motorMm, units)} motor no longer fits the ${motorDimensionText(mount.finalBoreMm, units)} bore. Choose another motor on Motors & Configuration before flying.`);
+        const fit = mount.motorFitOutsideMm === null
+          ? `the ${motorDimensionText(mount.finalBoreMm, units)} bore`
+          : `within the ${motorDimensionText(mount.motorFitOutsideMm, units)} outside diameter`;
+        diagnostics.notes.push(`Configuration ${noteField(savedConfigLabel(c, finalTree))}: ${noteField(mount.name)}: the ${motorDimensionText(mount.motorMm, units)} motor no longer fits ${fit}. Choose another motor on Motors & Configuration before flying.`);
       }
     }
   }

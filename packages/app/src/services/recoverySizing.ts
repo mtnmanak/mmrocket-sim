@@ -26,6 +26,7 @@ import { effectiveDeploymentDelay, sameDeployment } from './deployOverrideNote.j
 import { recoveryAssembly } from './flightAdvisories.js';
 import { noteField } from './noteField.js';
 import { hasAssumedMotorBore } from './assumedBore.js';
+import { MAX_DIMENSION_M } from '../tree/schema.js';
 
 /**
  * RECOVERY SIZING — the answer, not the arithmetic.
@@ -236,9 +237,10 @@ export function canopyCdA(p: Preset): number | null {
   // return an infinite drag area — and a non-finite hole is no hole.
   const d = nnum(p, 'diameter', NaN);
   const cd = nnum(p, 'dragCoefficient', NaN);
-  if (!(d > 0) || !(cd > 0)) return null;
+  if (!(d > 0) || d > MAX_DIMENSION_M || !(cd > 0)) return null;
   const hole = Math.min(Math.max(0, nnum(p, 'spillHoleDiameter', 0)), d * 0.95);
-  return cd * (1 - (hole / d) ** 2) * Math.PI * d * d / 4;
+  const area = cd * (1 - (hole / d) ** 2) * Math.PI * d * d / 4;
+  return Number.isFinite(area) ? area : null;
 }
 
 /** Terminal descent rate (m/s) for a mass under a given Cd.A at a given density. */

@@ -202,8 +202,10 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
   };
   const dragArea = (p: Preset): string => {
     const area = canopyCdA(p);
+    if (area === null) return '';
     // N026: square the length conversion; CdA remains Cd times the vent-adjusted area.
-    return area === null ? '' : fmtSig(area * siToUi('length', lenSym, 1) ** 2, 3, 1);
+    const displayed = area * siToUi('length', lenSym, 1) ** 2;
+    return Number.isFinite(displayed) ? fmtSig(displayed, 3, 1) : '';
   };
 
   const dim = (p: Preset): string => {
@@ -550,7 +552,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
                     }
                     const notes: string[] = [];
                     const patch = presetPatch(type, selected, node && { node, presets: all ?? [] },
-                      parentRadius !== undefined ? { parentRadius } : undefined, { saved: true, notes });
+                      parentRadius !== undefined ? { parentRadius } : undefined, { saved: true, notes, units: prefs.units });
                     if (diameterWarning) notes.push(diameterWarning);
                     if (notes.length) onApply(patch, notes); else onApply(patch);
                     onClose();

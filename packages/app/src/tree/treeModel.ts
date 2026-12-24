@@ -35,7 +35,7 @@ import { clusterCount } from './cluster.js';
 import { num, numOpt, numOrNull } from './nodeNum.js';
 import { sanitizeTree } from './sanitize.js';
 import { flownCanopyVent } from './canopyVent.js';
-import { KERNEL_DEFAULT_CD, kernelNum, kernelRecoveryCd } from './kernelDefaults.js';
+import { KERNEL_DEFAULT_CD, KERNEL_DEFAULT_FIN_POINTS, kernelNum, kernelRecoveryCd } from './kernelDefaults.js';
 import { resolveTransitionRadii } from './transitionRadii.js';
 import { boundedNozzleDiameter } from './nozzles.js';
 import { reducePi } from './mountAngle.js';
@@ -198,20 +198,25 @@ export function repairTreeShape(tree: RocketTree, notes?: string[]): RocketTree 
           if (repaired !== children) node = { ...node, children: repaired };
         }
       }
-      const points = node['points'];
-      if (node.type === 'freeformfinset' && points !== undefined
-          && (!Array.isArray(points) || !points.every((p: unknown) => Array.isArray(p)
-            && p.length === 2 && p.every((v: unknown) => typeof v === 'number' && Number.isFinite(v))))) {
-        // FreeformFinSet's kernel default, in metres; show the outline that flies.
-        node = { ...node, points: [[0, 0], [0.025, 0.05], [0.075, 0.05], [0.05, 0]] };
-        note(`Fin set “${noteField(nameOr(node, 'freeform'))}”: its outline was not used — the points were unreadable. The set keeps a default outline; redraw it in the fin editor.`);
-      } else if (node.type === 'freeformfinset' && Array.isArray(points) && points.length) {
-        const [x0, y0] = points[0] as [number, number];
-        // FreeformFinSet.setPoints translates before positioning. Repair at the
-        // load boundary so every drawing and cut shares that frame (audit 2026-10-11, S4a-2).
-        if (x0 * x0 + y0 * y0 > 1e-12) {
-          node = { ...node, points: (points as [number, number][]).map(([x, y]) => [x - x0, y - y0]) };
-          note(`Fin set “${noteField(nameOr(node, 'freeform'))}”: its points were moved to the origin to match desktop OR.`, 'I05.origin', false);
+      if (node.type === 'freeformfinset' && node['points'] !== undefined) {
+        const points = node['points'];
+        let readable = Array.isArray(points) && points.every((p: unknown) => Array.isArray(p)
+          && p.length === 2 && p.every((v: unknown) => typeof v === 'number' && Number.isFinite(v)));
+        if (readable && Array.isArray(points) && points.length) {
+          const [x0, y0] = points[0] as [number, number];
+          // FreeformFinSet.setPoints moves the first point to the origin before positioning.
+          if (x0 * x0 + y0 * y0 > 1e-12) {
+            const shifted = (points as [number, number][]).map(([x, y]) => [x - x0, y - y0]);
+            readable = shifted.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
+            if (readable) {
+              node = { ...node, points: shifted };
+              note(`Fin set “${noteField(nameOr(node, 'freeform'))}”: its points were moved to the origin to match desktop OR.`, 'I05.origin', false);
+            }
+          }
+        }
+        if (!readable) {
+          node = { ...node, points: KERNEL_DEFAULT_FIN_POINTS.map(([x, y]) => [x, y]) };
+          note(`Fin set “${noteField(nameOr(node, 'freeform'))}”: its outline was not used — the points were unreadable. The set keeps a default outline; redraw it in the fin editor.`);
         }
       }
       if (node !== value) changed = true;
