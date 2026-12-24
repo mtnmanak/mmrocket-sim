@@ -150,7 +150,7 @@ it.each([null, 7, 'bad', [], { comment: [] }, { revisions: 'bad' }, { revisions:
 
 it.each(['rkt', 'cdx1'] as const)('%s lists only populated provenance fields in the existing lossy-save report', format => {
   const input = { tree: tree(), motors: {}, launch: DEFAULT_CONDITIONS, configs: [], activeConfigId: null,
-    measured: { massKg: null, cgM: null }, flightData: {} };
+    measured: { massKg: null, cgM: null }, flightData: {}, compInfo: { f: { mass: 0.01, cgX: 0.04 } } };
   const report = checkFormatLoss(format, input);
   expect(report.refused).toBeNull();
   const line = report.losses.find(s => s.startsWith('Design notes'))!;

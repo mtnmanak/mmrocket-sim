@@ -1806,9 +1806,9 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
     } },
   { id: 'custom-surface-roughness-v12', description: 'custom surface roughness',
     affectsTree: tree => {
-      const visit = (node: ComponentNode): boolean => surfaceRoughnessOf(node) !== undefined
-        || (node.children ?? []).some(visit);
-      return tree.components.some(visit);
+      const visit = (node: ComponentNode, parent?: ComponentNode): boolean => surfaceRoughnessOf(node, parent) !== undefined
+        || (node.children ?? []).some(child => visit(child, node));
+      return tree.components.some(node => visit(node));
     } },
   { id: 'delayed-thrust-knots-v13', description: 'delayed motor thrust-curve timing',
     affectsTree: hasDelayedMotorIgnition },

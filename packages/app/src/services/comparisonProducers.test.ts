@@ -1412,7 +1412,13 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // ("…can still stop the estimate if its hole is too small for the motor").
     // Scope exemption: it states the Estimate rule and compares no quantity;
     // rocksimFile.test pins the singular and plural notes.
-    'services/rocksimFile.ts': 320,
+    // Dec21 M3D reviews EX source identity, the two typed fin-can markers,
+    // computed airfoil figure presence and stage override coverage. The
+    // RockSim/RASAero round-trip tests cover the changed branches, and the
+    // existing clock limit and known-mass slot rules retain their thresholds.
+    // Round r2 adds the checkbox label "Use instead of everything inside" to
+    // the omitted-stage note. This is a control reference, with no comparison.
+    'services/rocksimFile.ts': 324,
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.
     // formatLoss.test covers adjacent, skipped and absent lower engines. No physical threshold changed.

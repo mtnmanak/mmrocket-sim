@@ -29,7 +29,7 @@ import { asStageNodes, freshId, nameOr, nozzleStages } from '../tree/treeModel.j
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
 import { shapeIsClippable, shapeParamDefault } from '../tree/shapeProfile.js';
 import { importedFinOutlineBudget, savedFinOutlineBudget } from './importFinOutline.js';
-import { degreesFromRadians, radiansFromDegrees, validClockDegrees } from './fileAngles.js';
+import { clockAngleForFile, degreesFromRadians, finRotationForFile, radiansFromDegrees, validClockDegrees } from './fileAngles.js';
 import { applyFieldLimit, fieldLimit } from '../tree/schema.js';
 import {
   refuseTooManyParts, countParts, sanitizeTree, separationEventOf, MAX_DESIGN_PARTS, TOO_MANY_PARTS_ERROR_NAME,
@@ -3471,9 +3471,10 @@ export function exportOrk({
     const raw = nodeNum(node, key, 0);
     // Desktop clamps these two setters; write the equivalent angle the app flies.
     // Keep both legal endpoints so +180 degrees retains its canonical spelling.
-    const angle = key === 'angleOffset' && (node.type === 'launchlug' || node.type === 'railbutton')
+    const clamped = key === 'angleOffset' && (node.type === 'launchlug' || node.type === 'railbutton')
       && Math.abs(raw) > Math.PI ? reducePi(raw) : raw;
-    if (forFingerprint) return `<${tag}${attrs}>${angle}</${tag}>`;
+    if (forFingerprint) return `<${tag}${attrs}>${clamped}</${tag}>`;
+    const angle = key === 'cant' ? clamped : key === 'rotation' ? finRotationForFile(clamped) : clockAngleForFile(clamped);
     const degrees = degreesFromRadians(angle);
     const rounded = fixed ? degrees.toFixed(4) : String(degrees);
     const written = legacyAngleText || radiansFromDegrees(Number(rounded)) === angle ? rounded : String(degrees);
@@ -3624,7 +3625,7 @@ export function exportOrk({
             emit(depth + 3, `<name>${escapeXml(nameOr(hole, 'Vent / marking hole'))}</name>`);
             emit(depth + 3, `<diameter>${mark.diameter}</diameter>`);
             emit(depth + 3, `<axialposition>${mark.station}</axialposition>`);
-            emit(depth + 3, `<angle>${degreesFromRadians(n(hole, 'angleOffset', 0))}</angle>`);
+            emit(depth + 3, `<angle>${degreesFromRadians(clockAngleForFile(n(hole, 'angleOffset', 0)))}</angle>`);
             emit(depth + 3, `<count>${marks.length}</count>`);
             for (const key of ['comment', 'color']) {
               const value = hole[key];

@@ -253,19 +253,13 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       'tubecoupler', 'trapezoidfinset', 'ellipticalfinset', 'freeformfinset', 'podset', 'parallelstage',
       'launchlug', 'tubefinset', 'parachute', 'streamer'].includes(n.type) && num(n, 'overrideCGX', 1) <= 0,
     'CG overrides at or ahead of the part’s front reopen here on the computed CG');
-    parts(n => surfaceRoughnessOf(n) === undefined
+    parts(n => surfaceRoughnessOf(n, parentOf.get(n)) === undefined
       && ['rough', 'finishpolished', 'roughunfinished', 'optimum', 'mirror'].includes(String(n['finish'])),
       'Surface finish is reduced to RockSim’s nearest finish choice');
     parts(n => ['stage', 'parallelstage'].includes(n.type) && has(n, 'separationEvent', 'separationDelay', 'separationAltitude'),
       'Separation settings are not kept; the reader supplies its own separation defaults');
     parts(n => ['stage', 'parallelstage'].includes(n.type) && typeof n['overrideIncludesMotor'] === 'string' && n['overrideIncludesMotor'] !== '',
       'Stage mass includes-motor bookkeeping is not kept; the reader cannot recover the original weighing');
-    const measured = input.measured;
-    const stage = stages[0];
-    const occupied = stage && (has(stage, 'overrideMass') || (has(stage, 'overrideCGX') && stage['overrideSubcomponentsCG'] === true));
-    add((measured.massKg != null || measured.cgM != null) && (stages.length !== 1 || Boolean(occupied)
-      || !(Number.isFinite(measured.massKg) && measured.massKg! > 0) || (measured.cgM != null && measured.cgM <= 0)),
-    'Measured mass & CG have no separate fields in .rkt: only a positive one-stage known mass and positive CG can reopen, and a stage override takes that slot when it supplies a known mass.');
   } else {
     add(Boolean(input.tree.name?.includes('\n')), 'Rocket name text after the first line is not restored when this file is reopened.');
     // What the writer writes is the writer's own selection (cdx1WrittenParts),

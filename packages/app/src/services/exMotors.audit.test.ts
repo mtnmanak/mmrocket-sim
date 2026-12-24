@@ -36,10 +36,10 @@ describe('S1c-5 integration: saved identity is separate from loadable flight dat
     ]));
     expect(loadExMotors()).toEqual([good]);
     expect(loadExMotorIdentities()).toEqual([
-      { motorId: good.motorId, designation: 'E20', realManufacturer: 'Home' },
-      { motorId: 'ex:loki-e20', designation: 'E20', realManufacturer: 'Loki' },
-      { motorId: 'ex:bad-e20', designation: 'E20', realManufacturer: 'Home' },
-    ]);
+      { motorId: good.motorId, designation: 'E20', realManufacturer: 'Home', delays: good.delays },
+      { motorId: 'ex:loki-e20', designation: 'E20', realManufacturer: 'Loki', delays: good.delays },
+      { motorId: 'ex:bad-e20', designation: 'E20', realManufacturer: 'Home', delays: good.delays },
+    ]); // who made it and the delays it is sold with, and nothing that flies
   });
 
   it.each(['{', '{}', 'null'])('ignores malformed stored identity lists: %s', raw => {

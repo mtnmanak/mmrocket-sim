@@ -304,7 +304,9 @@ function validFlightSnapshotFields(v: unknown, maxMass = MAX_STATED_MASS_KG): v 
 let unstored: ExMotor[] | null = null;
 
 /** The identity fields a Save writes, checked without today's flight-data refusals. */
-export function validExMotorIdentity(v: unknown): v is Pick<ExMotor, 'motorId' | 'designation' | 'realManufacturer'> {
+export type ExMotorIdentity = Pick<ExMotor, 'motorId' | 'designation' | 'realManufacturer'>;
+
+export function validExMotorIdentity(v: unknown): v is ExMotorIdentity {
   return record(v) && typeof v['motorId'] === 'string' && v['motorId'].startsWith('ex:')
     && v['motorId'].length <= MAX_EX_MOTOR_ID_LENGTH
     && typeof v['designation'] === 'string' && !!v['designation']
@@ -324,14 +326,15 @@ export function validStoredExDefinition(v: unknown): boolean {
 }
 
 /** Save can retain a legacy maker even when its curve cannot be loaded (audit 2026-10-11, S1c-5 integration). */
-export function loadExMotorIdentities(): Pick<ExMotor, 'motorId' | 'designation' | 'realManufacturer'>[] {
+export function loadExMotorIdentities(): (ExMotorIdentity & Partial<Pick<ExMotor, 'delays'>>)[] {
   try {
     const list: unknown = unstored ?? JSON.parse(localStorage.getItem(KEY) ?? '[]');
     if (!Array.isArray(list)) return [];
     return list.flatMap((value: unknown) => {
       if (!validExMotorIdentity(value)) return [];
-      // Identity only: never expose rejected flight data to a motor loader.
-      return [{ motorId: value['motorId'], designation: value['designation'], realManufacturer: value['realManufacturer'] }];
+      // Export metadata only: never expose rejected curves to a motor loader.
+      return [{ motorId: value.motorId, designation: value.designation, realManufacturer: value.realManufacturer,
+        ...('delays' in value && typeof value.delays === 'string' ? { delays: value.delays } : {}) }];
     });
   } catch {
     return [];

@@ -310,3 +310,25 @@ it('applying a subtree preset clears custom roughness only inside the selected s
   expect(reopenedTube(result)).not.toHaveProperty('surfaceRoughness');
   expect(result.components[1]).toBe(tree.components[1]);
 });
+it.each([0.002, undefined])('Dec21:S13b-g4 uses the host bore to check stored runs for custom roughness (wall: %s)', thickness => {
+  const fin: ComponentNode = { type: 'tubefinset', finCount: 6, thickness, surfaceRoughness: 400e-6 };
+  const tree = (outerRadius: number): RocketTree => ({
+    components: [{ type: 'stage', children: [{ type: 'bodytube', outerRadius, thickness: 0.002, children: [fin] }] }],
+  });
+  const revision = 'custom-surface-roughness-v12';
+  expect(physicsRevisionsFor(tree(0.008))).toContain(revision);
+  expect(physicsRevisionsFor(tree(0.005))).not.toContain(revision);
+});
+
+it('Dec21:S13b-g4 inherits the full wall of a filled tube and keeps the in-range roughness in .ork', () => {
+  const fin: ComponentNode = { type: 'tubefinset', finCount: 6, surfaceRoughness: 400e-6 };
+  const tree = (filled: boolean): RocketTree => ({
+    components: [{ type: 'stage', children: [{ type: 'bodytube', outerRadius: 0.005, thickness: 0.002,
+      filled, children: [fin] }] }],
+  });
+  const revision = 'custom-surface-roughness-v12';
+  expect(physicsRevisionsFor(tree(true))).toContain(revision);
+  expect(deterministicOrk(tree(true))).toContain('mmr-roughness-m="0.0004"');
+  expect(physicsRevisionsFor(tree(false))).not.toContain(revision);
+  expect(deterministicOrk(tree(false))).not.toContain('mmr-roughness-m=');
+});

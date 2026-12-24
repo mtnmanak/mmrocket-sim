@@ -313,6 +313,29 @@ const input = (node?: ComponentNode): FormatLossInput => ({
   measured: { massKg: null, cgM: null }, flightData: {},
 });
 
+it.each([['mirror', 0], ['optimum', 0], ['roughunfinished', 3]])(
+  'Dec21:S1b-b4 saves named finish %s as the nearest RockSim code %i', (finish, code) => {
+    const d = input();
+    const body = d.tree.components[0]!.children![0]!;
+    body.finish = finish;
+    expect(exportRkt({ name: 'Test', tree: d.tree })).toContain(`<FinishCode>${code}</FinishCode>`);
+    expect(checkFormatLoss('rkt', d).losses.join(' ')).toContain('Surface finish is reduced');
+  },
+);
+
+it.each([0.002, undefined])('Dec21:S13b-g4 uses the current host bore for automatic tube-fin finish loss (wall: %s)', thickness => {
+  const d = input({ type: 'tubefinset', name: 'Tube fins', finCount: 6, autoRadius: true,
+    thickness, surfaceRoughness: 400e-6, finish: 'rough' });
+  const host = d.tree.components[0]!.children![0]!;
+  host.thickness = 0.002;
+  host.outerRadius = 0.008;
+  const losses = () => checkFormatLoss('rkt', d).losses.filter(n => /surface finish/i.test(n));
+  expect(losses()).toEqual([expect.stringMatching(/custom roughness/)]);
+  host.outerRadius = 0.005;
+  expect(losses()).toEqual(['Surface finish is reduced to RockSim’s nearest finish choice: “Tube fins”.']);
+  expect(exportRkt({ name: 'Test', tree: d.tree })).toMatch(/<TubeFinSet>[\s\S]*?<FinishCode>3<\/FinishCode>/);
+});
+
 it('reports a single RockSim loss for a custom surface with an unsupported fallback preset', () => {
   const data = input();
   const body = data.tree.components[0]!.children![0]!;
@@ -660,8 +683,9 @@ describe('design-specific format losses', () => {
   });
   it('keeps rounded and airfoil freeform fins writable in RockSim, and plain fin thickness in CDX1', () => {
     for (const crossSection of ['rounded', 'airfoil']) {
-      const d = input({ type: 'freeformfinset', crossSection, thickness: 0.003,
+      const d = input({ type: 'freeformfinset', id: 'fin', crossSection, thickness: 0.003,
         points: [[0, 0], [0.01, 0.03], [0.04, 0.03], [0.05, 0]] });
+      d.compInfo = { fin: { mass: 0.01, cgX: 0.02 } };
       expect(checkFormatLoss('rkt', d).refused).toBeNull();
       expect(checkFormatLoss('cdx1', d).refused).toBeNull();
       expect(line('cdx1', d, 'Materials and walls')).toBe(false);
@@ -693,17 +717,19 @@ describe('design-specific format losses', () => {
     }
     expect(line('cdx1', input({ type: 'nosecone', shape: 'haack', shapeParameter: 0.2 }), 'Nose shape parameter')).toBe(true);
   });
-  it('keeps stage loss notes independent of computed mass, including the CG-only gap', () => {
+  it('Dec21:S1b-1 keeps the CG-only stage note consistent between preview and save for available figures', () => {
     const d = input(); const s = d.tree.components[0]!;
     s.overrideCGX = 0.2; s.overrideSubcomponentsCG = true;
     const dry: string[] = [], computed: string[] = [];
     exportRkt({ name: 'Test', tree: d.tree, notes: dry, compInfo: {} });
-    exportRkt({ name: 'Test', tree: d.tree, notes: computed, compInfo: {
+    const compInfo = {
       s: { mass: 0, cgX: 0.2, positionX: 0 }, b: { mass: 1, cgX: 0.25, positionX: 0 },
-    } });
-    expect(dry).toEqual(computed);
-    expect(dry.join(' ')).toContain('Stage mass/CG overrides');
-    for (const note of computed) expect(checkFormatLoss('rkt', d).losses).toContain(note);
+    };
+    exportRkt({ name: 'Test', tree: d.tree, notes: computed, compInfo });
+    expect(dry).toEqual([expect.stringContaining('CG could not be calculated')]);
+    expect(computed).toEqual([expect.stringContaining('Stage mass/CG overrides')]);
+    expect(checkFormatLoss('rkt', d).losses).toEqual(expect.arrayContaining(dry));
+    expect(checkFormatLoss('rkt', { ...d, compInfo }).losses).toEqual(expect.arrayContaining(computed));
   });
   it.each(['rkt', 'cdx1'] as const)('%s leaves every input unchanged', format => {
     const d = input({ type: 'trapezoidfinset', filletRadius: 0.001 });
