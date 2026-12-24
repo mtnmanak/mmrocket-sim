@@ -4,6 +4,7 @@ import { gzipSync, strToU8, zipSync } from 'fflate';
 import { openDesignFile } from './designFile.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { exportOrk, importOrk } from './orkFile.js';
+import { importedLaunch } from './importApply.js';
 import { stripLargeOrkPoints } from './orkLargeFile.js';
 import { isaPressurePa } from './atmosphere.js';
 import { decodeShareFragment, encodeShareFragment } from './shareLink.js';
@@ -102,8 +103,14 @@ it('Dec21:S1a-b6 keeps the earlier site’s standard pressure when one extended 
   const altitude = '<launchaltitude>2000</launchaltitude>';
   const pressure = (weather: string) => importOrk(fixture(simulation('a', weather))).launch?.pressureHPa;
   expect(pressure(extended + altitude)).toBeCloseTo(isaPressurePa(0) / 100, 6);
-  expect(pressure(altitude + extended) ?? isaPressurePa(2000) / 100).toBeCloseTo(isaPressurePa(2000) / 100, 6);
+  expect(pressure(altitude + extended)).toBeNull(); // blank: the standard pressure at 2,000 m
 });
+
+it.each([['basetemperature', '310.15', 'pressureHPa', 900], ['basepressure', '90000', 'temperatureC', 35]] as const)(
+  'Dec21:S1a-b6 a block that states only <%s> does not keep the other value of the previous design', (tag, value, other, before) => {
+    const opened = importOrk(fixture(simulation('a', `<atmosphere model="extendedisa"><${tag}>${value}</${tag}></atmosphere>`)));
+    expect(importedLaunch({ ...DEFAULT_CONDITIONS, [other]: before }, opened.launch)[other]).toBeNull();
+  });
 
 it('ABS-IMPORT-4 reads the last gravity model in the file', () => {
   const notes = (order: string[]) => importOrk(fixture(simulation('a', order.map(model => `<gravity model="${model}"/>`).join('')))).notes.join('\n');

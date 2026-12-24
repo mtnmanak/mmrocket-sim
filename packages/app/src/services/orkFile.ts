@@ -2605,7 +2605,8 @@ function readLaunchConditions(
             + (keptPressure ? " The file's pressure stays in use." : '')
             + ' Check Temperature under Launch conditions before flying.');
         }
-      } else if (atmospheres.length > 1) {
+      } else {
+        // Not stated: the standard value of the site, never the one the previous design left in the panel.
         source.temperatureC = null;
         launch.temperatureC = null;
       }
@@ -2625,7 +2626,7 @@ function readLaunchConditions(
             + (keptTemperature ? " The file's temperature stays in use." : '')
             + ' Check Station pressure under Launch conditions before flying.');
         }
-      } else if (atmospheres.length > 1) {
+      } else {
         source.pressureHPa = null;
         launch.pressureHPa = null;
       }
