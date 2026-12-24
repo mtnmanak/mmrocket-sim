@@ -70,14 +70,14 @@ it.each(['[{"key":"Readable","message":"kept"},null]', 'broken JSON'])('keeps ac
   if (raw.startsWith('[')) expect(serialized).toContain('Readable');
 });
 
-it('marks per-configuration nozzle loss as Caution while stage overrides stay Information', () => {
+it('Dec21:BX-7 carries configuration exits while stage override notes stay Information', () => {
   const tree = defaultTree(), stage = tree.components[0]!.id!, notes: string[] = [];
   const config = { id: 'c1', name: 'Flight', isDefault: true, motors: {}, stageMassOverrides: { [stage]: { overrideMass: 0.2 } } };
   exportOrk({ name: 'Overrides', tree, configs: [config], notes });
   expect(notes.join(' ')).toContain('Per-configuration stage mass and CG');
   expect(highestTier(noteFlags(notes))).toBe('information');
   const losses: string[] = [];
-  exportOrk({ name: 'Nozzles', tree, configs: [{ ...config, nozzles: { [stage]: 0.01 } }], notes: losses });
-  expect(losses.join(' ')).toContain('Nozzle exit diameters differ');
-  expect(highestTier(noteFlags(losses))).toBe('caution');
+  const xml = exportOrk({ name: 'Nozzles', tree, configs: [{ ...config, nozzles: { [stage]: 0.01 } }], notes: losses });
+  expect(xml).toContain('<nozzleconfiguration configid="c1">0.01</nozzleconfiguration>');
+  expect(highestTier(noteFlags(losses))).toBe('information');
 });

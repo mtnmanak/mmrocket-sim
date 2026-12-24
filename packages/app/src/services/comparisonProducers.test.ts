@@ -1174,7 +1174,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1 + 2 + 4 + 2 + 2,
     // Dec21:S3a-5 says which way apogee, rod-exit speed and the stability margin read when a stage still includes the
     // RASAero motor. batchSweep.test flies the four cases and checks each direction; no limit is compared.
-    'services/batchSweep.ts': reviewedCensus.app['services/batchSweep.ts'] + 5,
+    // ORK111-EXIT adds a mirror-arrangement refusal for a stated motor exit.
+    // batchSweepMirror.test covers categorical eligibility without a numerical limit.
+    'services/batchSweep.ts': reviewedCensus.app['services/batchSweep.ts'] + 5 + 1,
     // Dec21:S3a-b3 removed the "flying it under" phrase from the assignment caution.
     'services/statedLaunchWeight.ts': reviewedCensus.app['services/statedLaunchWeight.ts'] - 1,
     // W3-r20 certifies the generated segment height and explains which fit constraint blocked a split.
@@ -1361,7 +1363,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Combined with the two RASAero part markers above (+4 from 537): 537 + 4 + 1.
     // U2c reads the roughness attribute from the successful <finish> setter.
     // surfaceRoughness.test covers duplicate setters and invalid values.
-    'services/orkFile.ts': 543,
+    // ORK111-EXIT reads the 1.11 motor field. Tests cover a complete cluster, zero and the 1.10 boundary.
+    // M3B r2 adds motor exit and speed-basis XML selectors and validation copy.
+    // These check file syntax and recorded evidence. No flight threshold or tolerance changes.
+    'services/orkFile.ts': 550,
     // The canonicalizer has two markup literals (closing the XML declaration
     // and emitting a start tag). Motor inputs now serialize in orkFile above.
     'services/designFingerprint.ts': 2,
@@ -1375,7 +1380,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // despite subtraction roundoff. otherMountLoad tests the boundary and an overage.
     // W1E r4 S5-b4 restores integer bore grouping and drops its noticeEqual call.
     // otherMountLoad.test covers rounded peers and the independent measured casing-fit boundary.
-    'services/designProvenance.ts': 6,
+    // Dec21:S1a-g5 applies one escaped-text guard to all optional native design notes.
+    'services/designProvenance.ts': 5,
     'services/orkExtensions.ts': 17,
     // IMP r4: 311 -> 312 adds "outside and inside diameters" to the wall
     // conversion notice. This names source geometry, not a comparison limit;

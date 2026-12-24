@@ -338,8 +338,9 @@ it('S5-11 tells readers to save a separate copy before removing an excluded boos
 });
 
 it('S3b-b3 gives the printed imported deployment speed its recorded-source label', () => {
-  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith("An imported summary's deployment scalar"));
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('An imported app summary that records the first opening'));
   expect(paragraph).toContain('**Stored deployment speed (basis and device unknown)**');
+  expect(paragraph).toContain('**Stored first-opening airspeed**');
 });
 
 it.each([

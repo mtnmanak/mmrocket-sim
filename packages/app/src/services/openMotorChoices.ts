@@ -8,6 +8,7 @@ import { getCatalogue, type MotorDbEntry } from './motorDb.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { catalogueCurveNote, fetchSpecByDigest, fileMotorIdentity, matchingExMotors, MOTOR_LENGTH_TOLERANCE_MM, mountMotorFromDb, namesOtherMaker, type MotorMatchDeps } from './motorMatch.js';
 import { exToDbEntry, exToMotorSpec, type ExMotor } from './exMotors.js';
+import { looseDesignation } from './designationText.js';
 import { defaultDelay } from './thrustcurve.js';
 import { canDrillToDelay, delayPolicy, fixedPluggedOnly, policyDelayOptions } from './motorDelayPolicy.js';
 import { findNode, kernelStageIdByNode, motorMounts, mountName } from '../tree/treeModel.js';
@@ -203,6 +204,10 @@ export async function applyOpenMotorChoices(
     const identity = { ...fileMotorIdentity(ref),
       orkMotorId: choice.kind === 'ex' ? sameEx ? db.motorId : '' : old?.meta.motorId ?? '' };
     if (choice.kind === 'catalogue' && namesOtherMaker(ref, db)) delete identity.orkManufacturer;
+    const ownMotor = choice.kind === 'ex' ? sameEx
+      : !namesOtherMaker(ref, db) && (!old?.meta.orkMotorId || old.meta.orkMotorId === db.motorId)
+        && (old?.meta.motorId === db.motorId || looseDesignation(ref.designation.toLowerCase()) === looseDesignation(db.designation.toLowerCase()));
+    if (!ownMotor) delete identity.statedNozzleExitM;
     const motor = mountMotorFromDb(db, spec, delay,
       old?.ignition ?? { event: knownIgnitionEvent(ref.ignitionEvent) ?? 'automatic', delay: ref.ignitionDelay ?? 0 },
       { ...identity, ...(choice.kind === 'ex' ? { exMotorId: choice.motor.motorId } : {}),

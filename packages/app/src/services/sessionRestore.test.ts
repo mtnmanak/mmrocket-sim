@@ -63,13 +63,13 @@ it('reserves acknowledged component c7 before pruning it from the reloaded desig
 it('preserves quarantined catalogue assignments as unresolved references on session restore', () => {
   const { motorId } = QUARANTINED_CURVE_FILES[0]!;
   const stored = motor('K600TR-P');
-  const selected = { ...stored, meta: { ...stored.meta, manufacturer: 'RATT', motorId } };
+  const selected = { ...stored, meta: { ...stored.meta, manufacturer: 'RATT', motorId, statedNozzleExitM: 0.008 } };
   const current = { ...selected, spec: { ...selected.spec, curveQuarantineVersion: curveQuarantineVersion(motorId) } };
   const restored = designStateFromSession(session({
     mountMotors: { core: selected }, savedConfigs: [{ id: 'other', name: 'Other', isDefault: false, motors: { core: current } }],
   }), NO_LIMIT);
   expect(restored.state.mountMotors.core).toBeUndefined();
-  expect(restored.state.unmatchedRefs.core).toMatchObject({ designation: 'K600TR-P', manufacturer: 'RATT' });
+  expect(restored.state.unmatchedRefs.core).toMatchObject({ designation: 'K600TR-P', manufacturer: 'RATT', statedNozzleExitM: 0.008 });
   expect(restored.state.savedConfigs[0]?.motors.core?.spec).toBe(current.spec);
   expect(restored.restoreNotes).toContainEqual(expect.stringContaining("another motor's data"));
 });

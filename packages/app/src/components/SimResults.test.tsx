@@ -190,6 +190,15 @@ it.each([25, 29])('S3b-b3 shows an imported deployment speed of %s m/s without o
   expect(row?.lastElementChild?.className).toBe('');
 });
 
+it('Dec21:S1a-b1 labels a recorded first opening with its air-relative basis', () => {
+  const imported = importedSummaryRuns({ name: 'Example', storedSimulations: [{ name: 'Saved', configId: null,
+    data: { firstOpeningAirspeed: 12.1, deploymentVelocity: 35.4 } }] })[0]!;
+  render(<SimRunDetails run={imported} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  expect(host.textContent).toContain('Stored first-opening airspeed');
+  expect(host.textContent).not.toContain('basis and device unknown');
+});
+
 it('S3b-g2 qualifies catalogue labels when mixed legacy Launch evidence cannot identify the reported motor', () => {
   render(<SimRunDetails run={{ ...run(), motor: '', boosterMotors: ['Ring motor'] }} />);
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
@@ -851,12 +860,13 @@ const openTable = () => act(() => {
 it('S3b-b3 qualifies stored deployment speeds in Saved simulations', () => {
   const saved = { ...run(), velocityAtDeployment: 25 };
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ runColumns: ['velocityAtDeployment'] }));
-  render(<SimHistory runs={[{ ...saved, id: 'import', importedSummary: true }, saved]} onRunsChange={() => {}} />);
+  render(<SimHistory runs={[{ ...saved, id: 'legacy', importedSummary: true, lastDeploymentGroundSpeed: undefined },
+    { ...saved, id: 'import', importedSummary: true, lastDeploymentGroundSpeed: 35, storedDeploymentBasis: undefined }, saved]} onRunsChange={() => {}} />);
   openTable();
   const column = [...host.querySelectorAll('th')].findIndex(h => h.textContent?.startsWith('First deployment speed'));
   expect(column).toBeGreaterThan(0);
   const cells = [...host.querySelectorAll('tbody tr')].map(r => r.children[column]?.textContent);
-  expect(cells).toEqual(['25.0 (imported, opening order unknown)', '25.0']);
+  expect(cells).toEqual(['25.0 (imported, basis and device unknown)', '25.0 (imported, first-opening airspeed)', '25.0']);
 });
 
 it('S7a-1 Saved simulations reports that an all-unlit Launch did not ignite', () => {

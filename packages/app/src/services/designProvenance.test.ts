@@ -30,6 +30,22 @@ const xml = (t = tree(), notes?: string[]) => exportOrk({ name: t.name!, tree: t
 const bytes = (s: string) => new TextEncoder().encode(s).buffer;
 afterEach(() => localStorage.clear());
 
+it('Dec21:S1a-g5 leaves blank designer, kit and revision text out of the file', () => {
+  const blank = '\u0002\r\u0002';
+  const tree = { ...defaultTree(), provenance: { designer: blank, kitName: blank, kitManufacturer: blank,
+    kitPartNumber: blank, revision: blank, revisions: [{ date: '2026-01-01', text: blank }] } };
+  const xml = exportOrk({ name: 'Demo', tree });
+  expect(xml).not.toMatch(/<(designer|kitname|revision|mmrsimprovenance)[ >]/);
+  expect(importOrk(xml).tree).not.toHaveProperty('provenance');
+});
+
+it('Dec21:S1a-g5 omits rocket-level design notes emptied by XML escaping', () => {
+  const source = { ...tree(), provenance: { comment: '\u0002', designer: ' \u0002 ', kitName: ' \u0002 ', revision: ' \u0002 ' } };
+  const saved = xml(source);
+  expect(saved).not.toMatch(/<comment>\s*<\/comment>|<designer>|<kitname>|<revision>/);
+  expect(importOrk(saved).notes.join(' ')).not.toContain('design note;');
+});
+
 it('ORK r2 reads the last provenance scalars without descendant text', () => {
   const open = (fields: string) => importOrk(bytes(`<openrocket version="1.10"><rocket><name>Notes</name>${fields}`
     + '<subcomponents><stage><subcomponents><bodytube><length>0.3</length></bodytube>'

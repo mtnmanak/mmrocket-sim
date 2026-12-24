@@ -380,7 +380,7 @@ describe('flight-data bundle', () => {
     expect(JSON.parse(strFromU8(files['manifest.json']!)).launchAndWeather).toBe('recorded with selected run');
   });
 
-  it('reports nozzle differences passed through the shared Save assembler', () => {
+  it('Dec21:BX-7 preserves nozzle differences passed through the shared Save assembler', () => {
     const x = input();
     const stage = x.design.tree.components[0]!;
     stage.nozzleExitDiameter = 0.01;
@@ -388,8 +388,9 @@ describe('flight-data bundle', () => {
       { id: 'A', name: 'Active', isDefault: true, motors: {}, nozzles: { [stage.id!]: 0.01 } },
       { id: 'B', name: 'Other', isDefault: false, motors: {}, nozzles: { [stage.id!]: 0.02 } },
     ], x.design.tree, () => []);
-    expect(flightDataBundleContents({ ...x, design: { ...x.design, configs, activeConfigId: 'A' } }).notices)
-      .toContain("Nozzle exit diameters differ on 1 stage in 1 saved configuration; .ork keeps each stage's current value for every configuration.");
+    const bundle = { ...x, design: { ...x.design, configs, activeConfigId: 'A' } };
+    expect(flightDataBundleContents(bundle).notices.join(' ')).not.toContain('Nozzle exit diameters differ');
+    expect(strFromU8(filesOf(bundle)['design.ork']!)).toContain('<nozzleconfiguration configid="B">0.02</nozzleconfiguration>');
   });
   it.each([
     { recorded: -149.765432, current: 10, expected: 'different' },

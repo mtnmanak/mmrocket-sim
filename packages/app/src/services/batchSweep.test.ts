@@ -458,6 +458,28 @@ it.each([false, true])('S7b-2 batch weights use published areas even for a typed
   }), id => id === 'a' ? 0.01 : 0.02).designKey);
 }, 60_000);
 
+it('ORK111-EXIT uses each mount’s stated exit for the loaded motor and a published exit for a replacement', async () => {
+  const tree = rocket({ sideMount: true, deployEvent: 'apogee' });
+  const builds = vi.spyOn(OrkRocket, 'buildTree');
+  const installed = loadedMotor('a', 'E20');
+  const kept = { ...installed, meta: { ...installed.meta, statedNozzleExitM: 0.015 } };
+  const result = await sweep(input(tree, { candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')], autoDelay: false,
+    mounts: [MOUNT, { ...MOUNT, id: 'side' }], assignedMotorIds: { mount: 'a', side: 'a' },
+    assignedMotors: { mount: installed.spec, side: kept.spec },
+    assignedMountMotors: { mount: kept, side: kept } }),
+  { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({ a: 0.011, b: 0.01 }) });
+  expect(result.rows.every(row => !row.error)).toBe(true);
+  expect(result.rows[0]?.exitM).toBeCloseTo(Math.hypot(0.015, 0.015), 12);
+  expect(result.rows[1]?.exitM).toBeCloseTo(Math.hypot(0.01, 0.015), 12);
+  const weights = builds.mock.calls.map(([t]) => motorMounts(t).map(n => n['nozzleExitWeight']));
+  expect(weights).toContainEqual([0.015 ** 2, 0.015 ** 2]);
+  expect(weights).toContainEqual([0.01 ** 2, 0.015 ** 2]);
+  const { run: launch } = await simulateDesign(designState(tree, { mount: kept, side: kept }), {
+    aero: provenanceAero, publishedExit: () => 0.011, yieldToUi: noYield,
+  });
+  expect(result.rows[0]!.run!.maxAltitude).toBeCloseTo(launch.maxAltitude, 6);
+}, 60_000);
+
 it.each([0.02, null])('S7b-2 typed batch weights include known-unlit exits (%s)', async idleExit => {
   const tree = rocket({ sideMount: true, deployEvent: 'apogee', nozzleExitDiameter: 0.03 });
   const builds = vi.spyOn(OrkRocket, 'buildTree');
@@ -3484,6 +3506,32 @@ it.each([0, 0.03])('Round 3 matching mixed loadout preserves the typed stage exi
       loadedMotor(motorId, motorId === 'a' ? 'E20' : 'E22')]))),
   id => id === 'a' ? 0.01 : 0.012).designKey);
   expect(result.rows.filter(r => r.combo)[1]!.exitM).toBeCloseTo(Math.sqrt(2 * 0.01 ** 2 + 2 * 0.012 ** 2), 12);
+}, 60_000);
+
+it('ORK111-EXIT preserves the stated exits of a loaded mixed ring and matching single-motor mounts', async () => {
+  const setup = separateRing();
+  const split = batchRingSplits(setup.tree, setup.mounts).halves!;
+  const mixedMotors = Object.fromEntries(split.mountGroups!.flatMap((group, k) => group.map((id, i) => {
+    const motor = loadedMotor(k ? 'b' : 'a', k ? 'E22' : 'E20');
+    return [id, { ...motor, meta: { ...motor.meta, statedNozzleExitM: 0.016 + 0.002 * k + 0.001 * i } }] as const;
+  })));
+  const allA = Object.fromEntries(Object.entries(mixedMotors).map(([id, mounted]) => {
+    const motor = loadedMotor('a', 'E20');
+    return [id, { ...motor, meta: { ...motor.meta, statedNozzleExitM: mounted.meta.statedNozzleExitM } }] as const;
+  }));
+  const candidates = [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')];
+  const exits = { a: 0.01, b: 0.012 };
+  for (const [motors, mixed] of [[mixedMotors, true], [allA, false]] as const) {
+    const runs = await sweep(input(setup.tree, { ...setup, candidates, autoDelay: false,
+      splits: mixed ? [split] : [], assignedMountMotors: motors, assignedMotorIds: batchMotorIds(motors),
+      assignedMotors: Object.fromEntries(Object.entries(motors).map(([id, motor]) => [id, motor.spec])) }),
+    { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles(exits) });
+    const row = mixed ? runs.rows.find(r => r.combo)! : runs.rows[0]!;
+    const expected = Math.hypot(...Object.values(motors).map(motor => motor.meta.statedNozzleExitM));
+    expect(row.error).toBeUndefined();
+    expect(row.exitM).toBeCloseTo(expected, 12);
+    if (mixed) expect(runs.rows.filter(r => r.combo)[1]?.exitM).toBeCloseTo(Math.hypot(0.01, 0.01, 0.012, 0.012), 12);
+  }
 }, 60_000);
 
 it('Round 3 weighed synchronous groups enumerate and key both arrangements independent of candidate order', async () => {

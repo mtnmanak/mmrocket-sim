@@ -166,6 +166,20 @@ describe('export assembly (S2-8)', () => {
     expect(provisionalShare.design.notes?.join(' ')).toContain('Launch, then copy the share link again');
     expect(input.snapshot.savedConfigs[0]?.motors.a?.spec.ejectionDelay).toBe(11);
   });
+  it('ORK111-EXIT carries matched and unresolved motor exits through Save .ork assembly', () => {
+    const loaded = { ...motor, meta: { ...motor.meta, statedNozzleExitM: 0.008 } };
+    const unmatchedRefs = { b: { designation: 'Unmatched', diameter: 0.024, length: 0.07, manufacturer: 'Fixture',
+      delay: Infinity, statedNozzleExitM: 0.01 } };
+    const { design } = prepareOrkExport({
+      snapshot: { tree: treeWithBody, launch: DEFAULT_CONDITIONS, activeConfigId: 'A',
+        savedConfigs: [config({ motors: { a: loaded }, unmatchedRefs })], mountMotors: { a: loaded },
+        measured: { massKg: null, cgM: null }, detachedOverrides: {} },
+      assigned: [['a', loaded]], unmatchedRefs, exLibrary, flown: {}, flightData: {},
+    });
+    const reopened = importOrk(exportOrk(design));
+    expect(Object.values(reopened.configs[0]!.motors).map(ref => ref.statedNozzleExitM)).toEqual([0.008, 0.01]);
+  });
+
   it('does not build inactive hardware for stale design, conditions or model', () => {
     const savedConfigs = [config(), config({ id: 'B', motors: { a: { ...motor, padMassKg: 0.75 } } })];
     const aero = { aeroMode: 'classic' as const, effectiveKbf: false, autoSupersonic: false };

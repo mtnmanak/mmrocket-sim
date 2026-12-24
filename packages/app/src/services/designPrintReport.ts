@@ -18,7 +18,7 @@ import { loadoutBatch, recordedConfiguration, runConfigurationHeading } from './
 import { dataHeader, EXPORT_VARS } from './schematicExport.js';
 import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, describeRunChanges, isStabilityCaution, missedDeploymentWithUnavailableSpeed, runSafetyLimitsDisclosure, withoutUnavailableSafetyComments,
   reconcileRunStability, runLabelText, runStabilityState,
-  STORED_DEPLOYMENT_SPEED_LABEL, branchEndingText,
+  storedDeploymentSpeedLabel, branchEndingText,
   type DesignStaticInfo, type DeploymentReport, type SimRun, type StabilityUnit } from './simReport.js';
 import { stabilityReadout } from '../components/stabilityWording.js';
 import { escapeXml } from './xmlUtil.js';
@@ -258,7 +258,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
       return p(`${d.device}: opens at ${sec(d.time)}, ${val('altitude', d.altitude)}; opening speed ${val('velocity', d.velocityAtDeployment)}; descent ${val('velocity', d.descentRate)}; ground speed ${val('velocity', d.groundSpeed)}; Cd ${cd}; diameter ${val('length', d.diameter, 3)}.`);
     };
     if (run.deployments?.length) body.push(...run.deployments.map(deployment));
-    else if (run.importedSummary) body.push(p(`${STORED_DEPLOYMENT_SPEED_LABEL}: ${val('velocity', run.velocityAtDeployment)}. This cannot establish a device's air-relative opening speed.`));
+    else if (run.importedSummary) body.push(p(`${storedDeploymentSpeedLabel(run)}: ${val('velocity', run.velocityAtDeployment)}.${run.storedDeploymentBasis === 'unknown' || run.lastDeploymentGroundSpeed === undefined ? " This cannot establish a device's air-relative opening speed." : ''}`));
     else body.push(p(`Recovery device details unavailable. First recorded deployment: ${val('altitude', run.altitudeAtDeployment)}; opening speed ${val('velocity', run.velocityAtDeployment)}.`));
     for (const branch of run.branches ?? []) {
       const ending = branchEndingText(branch) ?? `landing descent ${val('velocity', branch.landingRate)}`;

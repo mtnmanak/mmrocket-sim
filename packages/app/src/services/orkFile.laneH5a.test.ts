@@ -166,11 +166,13 @@ it('S1a-3 sanitizes RockSim recovery and Pro-condition summaries', () => {
 });
 it('S1a-g3 reports a total for materials emptied by pipe replacement', () => {
   const r = importOrk(file('<bodytube/>'));
-  r.tree.documentMaterials = ['|', '||'].map(name => ({ kind: 'bulk', name, density: 900 }));
+  r.tree.documentMaterials = ['|', '||', '|\u0002', '\u0002', 'Balsa'].map(name => ({ kind: 'bulk', name, density: 900 }));
   const notes: string[] = [];
-  save(r, notes);
+  const back = importOrk(save(r, notes));
   expect(notes.filter(n => n.includes('Document materials:'))).toHaveLength(1);
-  expect(notes.join(' ')).toContain('2 entries removed because replacing pipes with spaces emptied their names');
+  expect(notes.join(' ')).toContain('3 entries removed because replacing pipes with spaces emptied their names');
+  expect(back.tree.documentMaterials?.map(m => m.name).sort()).toEqual(['Balsa', 'custom']);
+  expect(back.notes.join(' ')).not.toContain('Document materials');
 });
 it.each(['\u034f', '\ufe0f', '\u{e0100}', '\u180b', '\u180f', '\u115f', '\u1160', '\u3164', '\uffa0'])('S1d-1 marks ASCII camouflage %s', ch => {
   expect(noteText(`C${ch}6`)).toContain('[U+');

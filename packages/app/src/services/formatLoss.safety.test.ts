@@ -52,16 +52,17 @@ describe('loss check safety and effective rod aim', () => {
     expect(report.losses[0]).toContain(format === 'rkt' ? '.rkt' : '.CDX1');
     expect(report.losses[0]).toContain('could not finish checking');
     expect(report.losses[0]).toContain('broken detector');
-    expect(report.losses[0]).toContain('Save .ork keeps everything');
+    expect(report.losses[0]).toContain('Save as .ork to keep the design in the app’s native format.');
     expect(report.losses[0]).toContain('parts of the design this check could not list');
     expect(report.losses[0]).not.toContain('more than this list shows');
   });
 
   it.each(['rkt', 'cdx1'] as const)('%s reports an input that cannot be built as an unfinished check', format => {
-    const report = checkFormatLossOf(format, () => { throw new Error('motor set failed'); });
+    const report = checkFormatLossOf(format, () => { throw new Error('motor set failed'); }, true);
     expect(report).toMatchObject({ format, refused: null, incomplete: true });
     expect(report.losses).toHaveLength(1);
     expect(report.losses[0]).toContain('could not finish checking');
     expect(report.losses[0]).toContain('motor set failed');
+    expect(report.losses[0]).toContain(format === 'cdx1' ? 'Save .CDX1 keeps it.' : 'Save .ork also leaves out the RASAero Mach-Alt table.');
   });
 });

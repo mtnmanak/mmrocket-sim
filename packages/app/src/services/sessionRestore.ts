@@ -41,6 +41,7 @@ function restoreCuratedMotors(motors: Record<string, MountMotor>, refs: Record<s
       digest: meta.orkDigest, motorType: meta.orkType,
       ignitionEvent: ignition.event, ignitionDelay: ignition.delay, padMassKg,
       ...(meta.autoDelay ? { autoDelay: true } : {}),
+      ...(meta.statedNozzleExitM === undefined ? {} : { statedNozzleExitM: meta.statedNozzleExitM }),
     } };
     const message = `${noteText(meta.manufacturer ?? '')} ${noteText(designation)}: the app withheld the stored thrust curve because it contains another motor's data. `
       + 'To fly this motor, import a correct curve file (.eng, .rse) as an experimental motor.';

@@ -130,6 +130,7 @@ export function toOrkMotor(
   const fileMaker = sameMotor ? mm.meta?.orkManufacturer ?? maker : maker;
   return {
     designation,
+    ...(mm.meta.statedNozzleExitM === undefined ? {} : { statedNozzleExitM: mm.meta.statedNozzleExitM }),
     ...(ex ? { exMotorSpec: mm.spec,
       ...(mm.meta.availableDelays ? { exDelays: mm.meta.availableDelays.map(d => Number.isFinite(d) ? String(d) : 'P').join(',') } : {}),
     } : {}),

@@ -11,7 +11,7 @@ import { commentAcksAlign, deploymentVerdict, openingVerdict, descentVerdict, fo
 import { flownMaxFlightTimeS, MAX_FLIGHT_TIME_S_RANGE } from './launchConditions.js';
 import { isAeroModel } from './aeroProvenance.js';
 import { batchRodExitSpeedLabel, railNeeded, railNeededResultCell, railNeededHeader } from './railNeeded.js';
-import { createWarningMergeBudget, mergeImportedWarnings, mergeStoredWarnings, sameStoredFlight, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
+import { createWarningMergeBudget, mergeImportedWarnings, mergeStoredWarnings, sameStoredFlight, summaryFingerprint, summaryOf, upgradedOpeningSpeed, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
 import { warningKeysCell } from './simWarnings.js';
 import { INITIAL_UNITS, noticeQuantity, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { normalizeFlightAdvisories } from '../prefs/flightAdvisories.js';
@@ -576,7 +576,12 @@ warningMergeBudget: WarningMergeBudget = createWarningMergeBudget()): SimRun[] {
   const updates = new Map(updatedRuns.map((run) => [run.id, run]));
   const reconciled = existing.map((run) => {
     const update = updates.get(run.id);
-    if (!update || !sameStoredFlight(run, update)) return run;
+    if (!update) return run;
+    const next = summaryOf(update);
+    const taggedSpeed = (run.importedRunId ?? run.id) === (update.importedRunId ?? update.id)
+      && summaryFingerprint(run.flightConfigId, summaryOf(run), true) === summaryFingerprint(update.flightConfigId, next, true)
+      ? upgradedOpeningSpeed(run, next) : undefined;
+    if (!taggedSpeed && !sameStoredFlight(run, update)) return run;
     const prepared = warningMergeBudget.preparedUpdates.get(run.id);
     warningMergeBudget.rowCounts.set(run.id, run.simWarnings?.length ?? 0);
     // Planning used this exact baseline. Reuse its prepaid result rather than
@@ -588,9 +593,9 @@ warningMergeBudget: WarningMergeBudget = createWarningMergeBudget()): SimRun[] {
     // A configuration identity this open verified (RES-1c), for the same id only.
     const verify = update.importedConfigVerified === true && update.flightConfigId === run.flightConfigId
       ? verifiesStoredRow(run, update.flightConfig) : null;
-    if (simWarnings === run.simWarnings && !verify) return run;
+    if (simWarnings === run.simWarnings && !verify && !taggedSpeed) return run;
     changed = true;
-    return { ...run, simWarnings, ...(simWarnings !== run.simWarnings ? { simWarningAcks: undefined } : {}), ...verify };
+    return { ...run, simWarnings, ...(simWarnings !== run.simWarnings ? { simWarningAcks: undefined } : {}), ...verify, ...taggedSpeed };
   });
   const additions = newRuns.slice(0, Math.max(0, MAX_RUNS - existing.length));
   if (!additions.length && !changed) {
@@ -900,7 +905,9 @@ function buildColumns(u: UnitSelection | undefined, railThreshold: number | unde
   ['Motor count scope', r => completeBatchCount(r) !== null ? 'installed in complete flight' : motorCountScope(r)],
   ['Guide-exit value sources', guideExitValueSources],
   ['Deployment velocity source', r => r.importedSummary && Number.isFinite(r.velocityAtDeployment)
-    ? 'Imported summary (basis and device unknown)' : ''],
+    ? r.storedDeploymentBasis === 'last-ground-speed' ? 'Imported summary (ground speed at last deployment)'
+      : r.storedDeploymentBasis !== 'unknown' && r.lastDeploymentGroundSpeed !== undefined ? 'Imported summary (first-opening airspeed)'
+        : 'Imported summary (basis and device unknown)' : ''],
   ['Reported motor', reportedLaunchMotor],
   ['First booster branch', firstBoosterBranch],
   ['All booster landings OK', r => {

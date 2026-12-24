@@ -27,6 +27,13 @@ describe('152 identical-tube mirror reduction', () => {
     return s;
   }
   const settings = { assignedMountMotors: {}, launch: DEFAULT_CONDITIONS, model: 'kbf' as const };
+  it('Dec21:BX-13 treats an omitted zero angle as the default on a symmetric ring', () => {
+    const s = setup();
+    const tube = motorMounts(s.tree).find(m => m['radialDirection'] === 0)!;
+    expect(batchMirrorReason(s.tree, s.targetMountIds, {}, settings)).toBeNull();
+    delete tube['radialDirection'];
+    expect(batchMirrorReason(s.tree, s.targetMountIds, {}, settings)).toBeNull();
+  });
   it.each([
     ['name', 'Other name'], ['color', '#abcdef'], ['comment', 'Imported tube'], ['fileMotorIds', []],
     ['boreAssumed', true], ['presetManufacturer', 'Maker'], ['presetPartNo', 'Part'],
@@ -314,7 +321,7 @@ describe('152 identical-tube mirror reduction', () => {
     ['tube mass', (s: ReturnType<typeof setup>) => { motorMounts(s.tree)[1]!['overrideMass'] = 0.1; }, 'mass override'],
     ['attached child', (s: ReturnType<typeof setup>) => { motorMounts(s.tree)[1]!.children = [{ type: 'masscomponent', id: 'child' }]; }, 'Attached parts'],
     ['angle', (s: ReturnType<typeof setup>) => { motorMounts(s.tree)[1]!['radialDirection'] = Math.PI / 2 + 1e-5; }, 'equally spaced'],
-    ['unknown angle', (s: ReturnType<typeof setup>) => { delete motorMounts(s.tree)[1]!['radialDirection']; }, 'known, equally spaced'],
+    ['omitted angle duplicating zero', (s: ReturnType<typeof setup>) => { delete motorMounts(s.tree)[1]!['radialDirection']; }, 'equally spaced'],
     ['fin count', (s: ReturnType<typeof setup>) => { s.tree.components[0]!.children![1]!.children![0]!['finCount'] = 3; }, 'fins'],
     ['fin cant', (s: ReturnType<typeof setup>) => { s.tree.components[0]!.children![1]!.children![0]!['cant'] = 0.01; }, 'fins'],
     ['fin rotation', (s: ReturnType<typeof setup>) => { s.tree.components[0]!.children![1]!.children![0]!['rotation'] = 0.1; }, 'fins'],
@@ -337,6 +344,15 @@ describe('152 identical-tube mirror reduction', () => {
     expect(batchMirrorReason(s.tree, s.targetMountIds, {}, { ...settings, model: 'hybrid',
       launch: { ...DEFAULT_CONDITIONS, windAverage: 5, launchRodAngleDeg: 5 },
     })).toContain('lengths');
+  });
+  it('ORK111-EXIT keeps distinct ring arrangements when a loaded motor has a stated nozzle exit', () => {
+    const s = setup();
+    const id = s.targetMountIds[0]!;
+    expect(batchMirrorReason(s.tree, s.targetMountIds, {}, settings)).toBeNull();
+    expect(batchMirrorReason(s.tree, s.targetMountIds, {}, { ...settings, assignedMountMotors: {
+      [id]: { label: 'Fixture', spec: curve('E20'), ignition: { event: 'launch', delay: 0 },
+        meta: { label: 'Fixture', motorId: 'a', statedNozzleExitM: 0.008 } },
+    } })).toContain('exit stated in the design file');
   });
   it.each([4, 6])('checks %s-tube configuration ignition, ignition delays and weighed hardware', n => {
     const s = setup(n);

@@ -118,6 +118,14 @@ describe('nozzle file contract', () => {
     expect(exportOrk({ name: 'Pod', tree: { name: 'Pod', components: [{ type: 'stage', children: [{ type: 'bodytube', children: [pod] }] }] } })).not.toContain('nozzleexitdiameter');
   });
 
+  it('ORK111-EXIT discloses the loss of stated motor exits in a RockSim save', () => {
+    const tree = design();
+    const notes: string[] = [];
+    exportRkt({ name: tree.name!, tree, notes,
+      motors: { cm: { designation: 'Fixture', diameter: 0.018, length: 0.07, delay: 5, statedNozzleExitM: 0.008 } } });
+    expect(notes.join(' ')).toContain('Nozzle exits stated for individual motors in the design file are not kept');
+  });
+
   it('reports unsupported exports including OFF, keeping serial RASAero positive exits separate', () => {
     const t = applyStageNozzles(design(), { boost: 0.02, nested: 0 });
     expect(nozzleExportNotes(t, '.CDX1')).toHaveLength(2);

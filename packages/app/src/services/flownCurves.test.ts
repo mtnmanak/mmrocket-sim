@@ -60,6 +60,15 @@ it('identifies an exact EX flight snapshot even when the original motor came fro
   expect(record).toMatchObject({ source: 'Recorded motor curve from a design file', impulseNs: 100, catalogueRatio: null });
 });
 
+it('ORK111-EXIT recognizes a stated exit when the motor has no published exit', () => {
+  const motor = testMotor(false, 5);
+  const meta = { ...motor.meta, motorId: 'fixture' };
+  const [unknown, stated] = flownCurveReports([['a', { ...motor, meta }],
+    ['b', { ...motor, meta: { ...meta, statedNozzleExitM: 0.008 } }]], {}, [], () => null);
+  expect(unknown?.missingPublishedExit).toBe(true);
+  expect(stated).not.toHaveProperty('missingPublishedExit');
+});
+
 it('ignores a non-string file ID carried by a stored motor spec', () => {
   const motor = testMotor(false, 5);
   const spec = { ...motor.spec, curveSource: { origin: 'bundle', file: { simfileId: { toString: null }, format: 'RASP' } } };

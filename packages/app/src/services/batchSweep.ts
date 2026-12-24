@@ -10,7 +10,7 @@ import { hasIgnitionSourceStage,
   stageRecoveryById,
   type ClusterSplit,
 } from '../tree/treeModel.js';
-import { equivalentExitDiameterM, stageMotors } from './nozzleFollow.js';
+import { equivalentExitDiameterM, mountedNozzleExit, stageMotors } from './nozzleFollow.js';
 import { nozzleLoadCaution, withFlownNozzles, withFlownNozzleWeights } from './flownNozzles.js';
 import { num, numOpt, numOrNull } from '../tree/nodeNum.js';
 import { noteField, noteText } from './noteField.js';
@@ -194,10 +194,9 @@ export function batchMirrorReason(
     return label ? `The tubes need identical ${label} settings.`
       : `The tubes differ in another setting (${noteField(key)}).`;
   }
-  const angles = ring.map(t => numOpt(t, 'radialDirection'));
-  if (angles.some(a => a === undefined)) return 'The tubes need known, equally spaced angles.';
+  const angles = ring.map(t => num(t, 'radialDirection', 0));
   const turn = 2 * Math.PI;
-  const ordered = angles.map(a => ((a! % turn) + turn) % turn).sort((a, b) => a - b);
+  const ordered = angles.map(a => ((a % turn) + turn) % turn).sort((a, b) => a - b);
   if (ordered.some((a, i) => Math.abs((ordered[(i + 1) % ids.length]! + (i === ids.length - 1 ? turn : 0)) - a - turn / ids.length) > 1e-12)) {
     return 'The tube angles must be equally spaced.';
   }
@@ -208,6 +207,9 @@ export function batchMirrorReason(
   // Every ring motor is replaced: provisionalDelay and flyLegs apply the
   // candidate's listed/no-delay/plugged policy and the global autoDelay choice,
   // independently of the loaded motor's fixed delay or per-mount Auto flag.
+  if (ids.some(id => overrideFor(settings.assignedMountMotors, id)?.meta.statedNozzleExitM !== undefined)) {
+    return 'A motor exit stated in the design file can treat one arrangement differently.';
+  }
   if (settings.weighed && ids.includes(settings.weighed.mountId)) return 'A weighed motor correction on one ring tube prevents proving symmetry.';
   const axisymmetric = new Set(['stage', 'nosecone', 'transition', 'bodytube', 'innertube', 'tubecoupler',
     'centeringring', 'bulkhead', 'engineblock', 'parachute', 'streamer', 'shockcord', 'masscomponent']);
@@ -329,8 +331,10 @@ export function batchStageExit(input: {
   candidateId: string;
   /** Motors firing on the swept mount (a cluster count), not the whole stage. */
   count: number;
-  /** This candidate's published exit, or null when the app holds none. */
+  /** This candidate's exit, or null when the app holds none. */
   ownExitM: number | null;
+  /** Individual mounts can carry different stated exits for the same motor. */
+  candidateParts?: readonly { count: number; exitDiameterM: number | null }[];
   /** The other mounts firing alongside it, already resolved. */
   otherParts: readonly { count: number; exitDiameterM: number | null }[];
   /** The exit typed under the stage, or null. */
@@ -342,7 +346,7 @@ export function batchStageExit(input: {
   if (typedStageExitM !== null && loadedIdOnTarget && candidateId === loadedIdOnTarget) {
     return typedStageExitM;
   }
-  return equivalentExitDiameterM([...(count > 0 ? [{ count, exitDiameterM: ownExitM }] : []), ...otherParts]);
+  return equivalentExitDiameterM([...(input.candidateParts ?? (count > 0 ? [{ count, exitDiameterM: ownExitM }] : [])), ...otherParts]);
 }
 
 /**
@@ -962,8 +966,18 @@ async function runOwnedBatchSweep(
     }
     return lookup;
   };
-  const mountedExitFor = (id: string | undefined, motors = Object.values(input.assignedMountMotors ?? {})) =>
+  const publishedMountedExitFor = (id: string | undefined, motors = Object.values(input.assignedMountMotors ?? {})) =>
     id?.startsWith('ex:') && !deps.nozzleFor ? nozzleForMountedEx(id, motors, lookupEx)?.exitDiameterM ?? null : exitFor(id);
+  const keptExitFor = (mountId: string, motorId: string | undefined) =>
+    mountedNozzleExit(overrideFor(input.assignedMountMotors, mountId)?.meta, () => publishedMountedExitFor(motorId));
+
+  const pickedNozzle = (mountId: string, motorId: string): Pick<MotorMeta, 'statedNozzleExitM'> => {
+    const exit = overrideFor(assignedMotorIds, mountId) === motorId
+      ? overrideFor(input.assignedMountMotors, mountId)?.meta.statedNozzleExitM : undefined;
+    return exit === undefined ? {} : { statedNozzleExitM: exit };
+  };
+  const pickedExitFor = (mountId: string, motorId: string) =>
+    mountedNozzleExit(pickedNozzle(mountId, motorId), () => publishedMountedExitFor(motorId));
 
   /*
    * The motors firing BESIDE the candidate, on the same stage. A batch refuses
@@ -978,7 +992,7 @@ async function runOwnedBatchSweep(
       && !unlitTarget(m.id))
     .map(async (m) => ({
       count: m.motorCount ?? 1,
-      exitDiameterM: (await mountedExitFor(overrideFor(assignedMotorIds, m.id))) ?? null,
+      exitDiameterM: (await keptExitFor(m.id, overrideFor(assignedMotorIds, m.id))) ?? null,
     }))) : [];
 
   /*
@@ -1006,7 +1020,7 @@ async function runOwnedBatchSweep(
     const automatic = typedStageExitM === null ? base : applyStageNozzles(base, { [stageIdOfTarget]: null });
     const loadout = stageMotors(automatic, assigned, [...refused]);
     const motorIds = new Set(loadout.flatMap(stage => stage.motors.map(m => m.motorId)));
-    const exits = new Map(await Promise.all([...motorIds].map(async id => [id, await mountedExitFor(id)] as const)));
+    const exits = new Map(await Promise.all([...motorIds].map(async id => [id, await publishedMountedExitFor(id)] as const)));
     const resolved = withFlownNozzles(automatic, loadout, id => exits.get(id) ?? null).tree;
     const stage = findNode(resolved, stageIdOfTarget);
     const exit = stage ? numOrNull(stage, 'nozzleExitDiameter') : null;
@@ -1029,7 +1043,7 @@ async function runOwnedBatchSweep(
         return [];
       }
       const motorId = picked ?? overrideFor(assignedMotorIds, id);
-      return [(async () => ({ id, exit: (await mountedExitFor(motorId)) ?? null }))()];
+      return [(async () => ({ id, exit: (await (picked ? pickedExitFor(replacedMountId ?? id, picked) : keptExitFor(id, motorId))) ?? null }))()];
     }));
     const known = parts.every(p => p.exit !== null && Number.isFinite(p.exit) && p.exit > 0);
     return new Map([...parts.map(p => [p.id, known ? p.exit! ** 2 : 1] as const),
@@ -1042,7 +1056,12 @@ async function runOwnedBatchSweep(
       candidateId: e.motorId,
       count,
       ownExitM: count > 0 && (typedStageExitM === null || e.motorId !== loadedIdOnTarget)
-        ? (await exitFor(e.motorId)) ?? null : null,
+        && !multiple && !unlitTarget(target.id) ? (await pickedExitFor(target.id, e.motorId)) ?? null : null,
+      ...(multiple && (typedStageExitM === null || e.motorId !== loadedIdOnTarget) ? {
+        candidateParts: await Promise.all(targets.filter(m => !unlitTarget(m.id)).map(async m => ({
+          count: m.motorCount, exitDiameterM: (await pickedExitFor(m.id, e.motorId)) ?? null,
+        }))),
+      } : {}),
       otherParts,
       typedStageExitM,
       loadedIdOnTarget,
@@ -1199,6 +1218,7 @@ async function runOwnedBatchSweep(
       const meta = {
         autoDelay: delaySearch.auto.has(l.entry),
         ...l.meta,
+        ...pickedNozzle(replacedMountId ?? l.mountId, l.entry.motorId),
         delayPolicyMotor: l.entry,
       };
       if (unlit) meta.autoDelay = false;
@@ -1240,7 +1260,7 @@ async function runOwnedBatchSweep(
       return id ? [id] : [];
     }));
     const reportExits = new Map(pressureThrustActive(flownModel)
-      ? await Promise.all([...ids].map(async id => [id, await mountedExitFor(id, firing.map(([, motor]) => motor))] as const)) : []);
+      ? await Promise.all([...ids].map(async id => [id, await publishedMountedExitFor(id, firing.map(([, motor]) => motor))] as const)) : []);
     let nozzleCaution: string | undefined;
     if (unavailableExits.size && pressureThrustActive(flownModel)) {
       const nozzleTree = keepTypedExit || typedStageExitM === null ? probeTree
@@ -1249,7 +1269,7 @@ async function runOwnedBatchSweep(
       const relevantIds = new Set(loadout.flatMap(stage => [...stage.motors, ...(keepTypedExit ? stage.unlitMotors ?? [] : [])]
         .map(m => m.motorId).filter(Boolean)));
       if ([...relevantIds].some(id => unavailableExits.has(id))) {
-        const exits = new Map(await Promise.all([...relevantIds].map(async id => [id, await mountedExitFor(id)] as const)));
+        const exits = new Map(await Promise.all([...relevantIds].map(async id => [id, await publishedMountedExitFor(id)] as const)));
         nozzleCaution = nozzleLoadCaution(nozzleTree, loadout, id => exits.get(id), { aeroMode, effectiveKbf: kbf });
       }
     }
@@ -1549,10 +1569,13 @@ async function runOwnedBatchSweep(
          * returns null the moment any leg is unknown — which is the honest
          * answer for a mixed combination the database only half covers.
          */
-        const comboParts = () => Promise.all(entries.map(async (e, k) => {
-          const count = groups[k]!.reduce((sum, id) => sum + (unlitTarget(id, split.tree, split.mountGroups ? id : target.id) ? 0 : mountMotorCount(split.tree, id)), 0);
-          return { count, exitDiameterM: count > 0 ? (await exitFor(e.motorId)) ?? null : null };
-        }));
+        const comboParts = () => Promise.all(groups.flatMap((ids, k) => ids.flatMap(id => {
+          const sourceId = split.mountGroups ? id : target.id;
+          if (unlitTarget(id, split.tree, sourceId)) return [];
+          return [Promise.resolve(pickedExitFor(sourceId, entries[k]!.motorId)).then(exit => ({
+            count: mountMotorCount(split.tree, id), exitDiameterM: exit ?? null,
+          }))];
+        })));
         const matchesLoaded = split.mountGroups && groups.every((ids, k) =>
           ids.every(id => overrideFor(assignedMotorIds, id) === entries[k]!.motorId));
         const exitM = !kbf ? null : matchesLoaded && typedStageExitM !== null ? typedStageExitM

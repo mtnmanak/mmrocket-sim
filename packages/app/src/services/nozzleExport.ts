@@ -2,6 +2,8 @@ import { noteField } from './noteField.js';
 import type { RocketTree } from '@online-openrocket/engine';
 import { asStageNodes, nameOr, nozzleStages } from '../tree/treeModel.js';
 
+export const STATED_MOTOR_NOZZLE_RKT_LOSS = 'Nozzle exits stated for individual motors in the design file are not kept. After reopening, automatic sizing can use only the motors’ published exits.';
+
 /** Unsupported formats must not silently lose a typed exit or durable OFF. */
 export function nozzleExportNotes(tree: RocketTree, format: '.rkt' | '.CDX1', exportedEngines: readonly (string | null)[] = []): string[] {
   const stages = asStageNodes(tree);

@@ -6,6 +6,12 @@ import {
 import { safeName } from './fileName.js';
 
 describe('design file names', () => {
+  it('Dec21:S1d-b9 discloses the Mach-Alt table omission when the design has one', () => {
+    const ref = openedDesignFileRef('test.CDX1', 'cdx1', 'Test');
+    expect(designFileTitle(ref, 'Test', true)).toContain('leaves out the RASAero Mach-Alt table');
+    expect(designFileTitle(ref, 'Test')).not.toContain('Mach-Alt');
+    expect(designFileTitle(ref, 'Test')).not.toContain('keeps the full design');
+  });
   it.each(['opened', 'saved', 'downloaded'] as const)('r3 derives blank-stem %s copy from the fallback suggestion', via => {
     const ref: DesignFileRef = { name: '  .ORK', via, format: 'ork', followsRocket: false };
     expect(offeredDesignFileName(ref, 'Rocket name', 'ork')).toBe('Rocket_name.ork');
@@ -32,7 +38,7 @@ describe('design file names', () => {
           const orkName = ref.format === 'ork' ? expectedName : `${expectedStem}.ork`;
           const following = ` Save .ork offers ${orkName}, following the rocket name.`;
           const loss = format === 'ork' || ref.via === 'opened' ? ''
-            : ` A ${format === 'rkt' ? 'RockSim' : 'RASAero II'} file does not hold everything an .ork does. Save .ork keeps the full design.`;
+            : ' .ork is the app’s native design format.';
           expect(designFileTitle(ref, rocket)).toBe(ref.via === 'opened'
             ? `Opened from ${ref.name}.${changed ? following : ' Save .ork offers this name.'}`
             : (via === 'saved' ? `Saved as ${ref.name}.`
@@ -270,7 +276,7 @@ it('migrates legacy formats and labels the format actually used', () => {
   expect(validDesignFileRef({ name: 'x.rkt', via: 'saved', format: 'zip' })).toBeNull();
   expect(designFileLabel({ name: 'x.ork', via: 'saved', format: 'rkt' })).toBe('x.ork — RockSim file');
   expect(designFileLabel({ name: 'x.CDX1', via: 'opened', format: 'cdx1' })).toBe('x.CDX1 — RASAero II file');
-  expect(designFileTitle({ name: 'x.rkt', via: 'downloaded', format: 'rkt' })).toContain('Save .ork keeps the full design');
+  expect(designFileTitle({ name: 'x.rkt', via: 'downloaded', format: 'rkt' })).toContain('.ork is the app’s native design format');
 });
 
 it('r3 review: a content-sniffed file takes the extension of the saved format; a matching one keeps its own spelling', () => {

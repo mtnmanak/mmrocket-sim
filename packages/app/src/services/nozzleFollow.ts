@@ -46,20 +46,33 @@ export interface StageMotors {
   stageId: string;
   stageName: string;
   /** In mount order. A cluster, or a mount inside a pod set, is ONE entry with `count` above 1. */
-  motors: { mountId: string; motorId: string; count: number; label: string; identity?: string }[];
+  motors: { mountId: string; motorId: string; count: number; label: string; identity?: string; statedNozzleExitM?: number }[];
   /** Installed but known not to ignite; only a typed exit total includes their shares. */
   unlitMotors?: StageMotors['motors'];
+}
+
+/** Use the exit on this mount before consulting any motor catalogue. */
+export function mountedNozzleExit<T>(
+  motor: { statedNozzleExitM?: number } | undefined, published: () => T,
+): number | T {
+  const exit = motor?.statedNozzleExitM;
+  return exit !== undefined && Number.isFinite(exit) && exit > 0 ? exit : published();
 }
 
 export const installedStageMotors = (stage: StageMotors) => [...stage.motors, ...(stage.unlitMotors ?? [])]
   .sort((a, b) => a.mountId.localeCompare(b.mountId));
 
-export const stageMotorIdentity = (m: StageMotors['motors'][number]) => [m.mountId, m.motorId, m.count, m.identity];
+const motorIdentity = (m: StageMotors['motors'][number]) => [m.mountId, m.motorId, m.count, m.identity];
+export const stageMotorIdentity = (m: StageMotors['motors'][number]) => m.statedNozzleExitM === undefined
+  ? motorIdentity(m) : [...motorIdentity(m), m.statedNozzleExitM];
 
-/** A typed exit belongs to the whole installed set, including unlit motors. */
+/**
+ * A typed exit belongs to the whole installed set, including unlit motors. An exit the design file states for one of them
+ * is not part of the set: two configurations can hold the same motor with and without one, and a switch keeps what was typed.
+ */
 export function installedStageMotorKey(stage: StageMotors): string {
   const motors = installedStageMotors(stage);
-  return motors.length ? JSON.stringify(motors.map(stageMotorIdentity)) : '';
+  return motors.length ? JSON.stringify(motors.map(motorIdentity)) : '';
 }
 
 /**
@@ -102,6 +115,7 @@ export function stageMotors(
       // Multiplicities strictly below the owning stage only.
       count: nozzleMotorCount(tree, mountId),
       label: mm.label,
+      ...(mm.meta.statedNozzleExitM === undefined ? {} : { statedNozzleExitM: mm.meta.statedNozzleExitM }),
     });
     groups.set(stageId, list);
   }
@@ -135,7 +149,7 @@ export function stageMotors(
 export function stageMotorKey(s: StageMotors, capturedNozzleKeys?: ReadonlyMap<string, string>): string {
   // A captured source key must stay fixed across a later library write
   // (audit 2026-10-11, S3c-2 integration); only uncaptured motors need a read.
-  return s.motors.map((m) => `${m.mountId}:${capturedNozzleKeys?.get(m.motorId) ?? motorNozzleKey(m.motorId)}x${m.count}${m.identity ? `:${m.identity}` : ''}`).join('|');
+  return s.motors.map((m) => `${m.mountId}:${capturedNozzleKeys?.get(m.motorId) ?? motorNozzleKey(m.motorId)}x${m.count}${m.identity ? `:${m.identity}` : ''}${m.statedNozzleExitM === undefined ? '' : `@file:${m.statedNozzleExitM}`}`).join('|');
 }
 
 /** Same-id EX re-imports can change or remove their exit (audit 2026-10-11, S3c-2). */

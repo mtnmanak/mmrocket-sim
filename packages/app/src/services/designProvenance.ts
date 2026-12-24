@@ -1,7 +1,7 @@
 import type { RocketTree } from '@online-openrocket/engine';
 import type { DesignProvenance, DesignRevision, FlightTree } from '../model/design.js';
 import type { XmlElement } from './xmlParse.js';
-import { replayXml } from './xmlUtil.js';
+import { hasXmlText, replayXml } from './xmlUtil.js';
 import { noteField } from './noteField.js';
 import { cautionNote } from './importNotes.js';
 
@@ -98,11 +98,12 @@ export function writeDesignProvenance(tree: RocketTree, emit: (xml: string) => v
   const p = cleanDesignProvenance((tree as FlightTree).provenance);
   for (const [key, tag] of Object.entries(NATIVE_FIELDS)) {
     const value = p?.[key as keyof typeof NATIVE_FIELDS];
-    if (tag === 'designtype') emit(`<designtype>${escape(value ?? 'original')}</designtype>`);
-    else if (value) emit(`<${tag}>${escape(value)}</${tag}>`);
+    const text = value ?? (tag === 'designtype' ? 'original' : '');
+    if (tag === 'comment' ? escape(text) : hasXmlText(text)) emit(`<${tag}>${escape(text)}</${tag}>`);
   }
-  const extra = { ...(p?.kitManufacturer ? { kitManufacturer: p.kitManufacturer } : {}),
-    ...(p?.kitPartNumber ? { kitPartNumber: p.kitPartNumber } : {}), ...(p?.revisions?.length ? { revisions: p.revisions } : {}) };
+  const revisions = p?.revisions?.filter(entry => hasXmlText(entry.text));
+  const extra = { ...(hasXmlText(p?.kitManufacturer) ? { kitManufacturer: p.kitManufacturer } : {}),
+    ...(hasXmlText(p?.kitPartNumber) ? { kitPartNumber: p.kitPartNumber } : {}), ...(revisions?.length ? { revisions } : {}) };
   if (Object.keys(extra).length) {
     emit(`<${PROVENANCE_TAG} version="1">${escape(JSON.stringify(extra))}</${PROVENANCE_TAG}>`);
     notes?.push('Kit manufacturer, kit part number and the dated revision log are saved for the app. Desktop OpenRocket ignores these app-specific fields and does not keep them when saving again.');
