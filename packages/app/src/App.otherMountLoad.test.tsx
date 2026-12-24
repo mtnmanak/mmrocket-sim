@@ -351,6 +351,31 @@ it('126 lists narrow, short and different-bore skips, and names every replacemen
   expect(Object.keys(stored().mountMotors!)).toEqual(['1', '2']);
 });
 
+it('Dec21:S13b-4 names an estimated tube that is too narrow at its outside diameter', async () => {
+  const row = await offlineMotor(mm => motorDb.diameterClass(mm) === 54);
+  picked = await loadMotorForMount(row, defaultDelay(row) ?? 0, { units: INITIAL_UNITS });
+  await open(tree([mount('1', 0.054), mount('2', 0.054),
+    mount('estimated', 0.03664, { type: 'bodytube', outerRadius: 0.02032, thickness: 0.002, boreAssumed: true })]));
+  await pick();
+  expect(offer()?.textContent).toContain('MMT estimated (too narrow');
+});
+
+it('Dec21:S13b-4 refreshes the estimated-bore receipt after a fitting wall edit and keeps Undo', async () => {
+  const row = await offlineMotor(mm => mm === 38);
+  picked = await loadMotorForMount(row, defaultDelay(row) ?? 0, { units: INITIAL_UNITS });
+  await open(tree([mount('1', 0.038),
+    mount('2', 0.03664, { type: 'bodytube', outerRadius: 0.02032, thickness: 0.002, boreAssumed: true })]));
+  await pick();
+  expect(offer()?.textContent).toContain('Estimated bore for MMT 2');
+  await click('Load into 1 mount');
+  expect(offer()?.textContent).toContain('Estimated bore for MMT 2');
+  await act(async () => held.history!.setTree(updateNode(held.history!.tree, '2', { thickness: 0.001 })));
+  expect(offer()?.textContent).toContain('Undo');
+  expect(offer()?.textContent).not.toContain('Estimated bore for MMT 2');
+  await click('Undo'); act(flush);
+  expect(Object.keys(stored().mountMotors!)).toEqual(['1']);
+});
+
 it.each(['single', 'other stage', 'parallel stage', 'identical'] as const)('126 offers nothing for %s', async kind => {
   const design = tree(kind === 'single' ? [mount('1')] : [mount('1'), mount('2')]);
   let motors: Record<string, MountMotor> = {};

@@ -7,7 +7,7 @@ import { FIN_DRAWING_OMISSION_NOTE } from '../tree/finOutline.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
 import { formatFlightChartLabel, type SimRun } from './simReport.js';
 import { runsToTable } from './simStore.js';
-import { candidateDelayText } from './batchLoadout.js';
+import { candidateDelayText, recordedScalarIgnition } from './batchLoadout.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import { LATE_BURNOUT_CAUTION, validDelayResolution } from './autoDelaySolver.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
@@ -104,6 +104,26 @@ it.each([[undefined, 'never', 'Did not ignite'], ['a', undefined, 'Did not ignit
     // The CSV and the tables answer for both mounts: only when neither lit is that one answer.
     expect(candidateDelayText(legacy, 'flownDelay', String)).toBe(ignition ? 'Did not ignite' : 'Per-mount delays unavailable');
   });
+
+// One answer for the run's one delay figure, on every surface that shows it (lanes M2C, M2D and M2E meet here).
+it.each([
+  ['a Launch that lost its delay record', false, 'a', ['after-landing', undefined], 'Ignited after landing', 'Left: ignited after landing; Right: unavailable'],
+  ['a stopped Launch', false, 'a', ['flight-stopped', undefined], 'Did not ignite', 'Left: did not ignite; Right: unavailable'],
+  ['a Batch row whose candidates both lit on the ground', true, undefined, ['after-landing', 'after-landing'], 'Ignited after landing', 'Ignited after landing'],
+  ['a Batch row with two different reasons', true, undefined, ['after-landing', 'never'], 'No ignition in flight', 'No ignition in flight'],
+] as const)('Dec21:S7a-b1 / Dec21:S7a-b2 / Dec21:S7f-7 gives no delay figure for %s', (_, batch, delayMountId, states, scalar, table) => {
+  const legacy: SimRun = { ...run, batch, ...(batch ? { motorConfig: 'single' } : {}), delayMountId, delayS: 5, optimumDelayS: 6, delayResolution: undefined,
+    batchMounts: (['Left', 'Right'] as const).map((mountName, i) => ({ mountId: i ? 'b' : 'a', mountName, motor: 'A', count: 1,
+      role: batch || !i ? 'candidate' as const : 'kept' as const, ...(states[i] ? { ignition: states[i] } : {}) })) };
+  expect(recordedScalarIgnition(legacy)).toBe(scalar);
+  const text = doc(designPrintHtml({ ...input, run: legacy })).textContent;
+  expect(text).toContain(`Primary motor ejection delay: ${scalar}`);
+  expect(text).not.toContain('ejection delay flown:');
+  const { headers, rows } = runsToTable([legacy]);
+  expect(rows[0]![headers.indexOf('Delay (s)')]).toBe(scalar);
+  expect(candidateDelayText(legacy, 'flownDelay', String)).toBe(table);
+  expect(formatFlightChartLabel({ ...legacy, motorDisplayName: 'A' })).not.toContain('5 s delay');
+});
 
 it('Dec21:S7f-7 checks the scalar source when the delay vector is invalid', () => {
   const resolution = testResolution([['a', testMotor()]], [7]);
@@ -392,13 +412,39 @@ it('Round 2 counts every recorded installed motor, including never ignition but 
   ];
   const selected = { ...run, batch: true, batchMounts };
   expect(doc(designPrintHtml({ ...input, run: selected })).textContent)
-    .toContain('Complete flight motor count: 5 (installed, including 3 that never ignite).');
+    .toContain('Complete flight motor count: 5 (installed, including 3 that did not ignite).');
   for (const batch of [false, 'true' as never]) {
     expect(doc(designPrintHtml({ ...input, run: { ...selected, batch } })).textContent)
-      .toContain('Complete flight motor count: 5 (installed, including 3 that never ignite).');
+      .toContain('Complete flight motor count: 5 (installed, including 3 that did not ignite).');
   }
   expect(doc(designPrintHtml({ ...input, run: { ...selected, batchMounts: [{ ...batchMounts[0]!, count: 0 }] } })).textContent)
     .toContain('Complete flight motor count: Unknown (not recorded).');
+});
+it('Dec21:BX-10 prints a stopped motor with neutral count wording and a late motor with a qualified delay', () => {
+  const delayResolution = testResolution([['a', testMotor(false, 5)], ['b', testMotor(false, 5)], ['c', testMotor(false, 5)]], [5, 5, 5]);
+  const batchMounts: NonNullable<SimRun['batchMounts']> = [
+    { mountId: 'a', mountName: 'A', role: 'candidate', motor: 'A', count: 1 },
+    { mountId: 'b', mountName: 'B', role: 'kept', motor: 'B', count: 1, ignition: 'flight-stopped' },
+    { mountId: 'c', mountName: 'C', role: 'kept', motor: 'C', count: 1, ignition: 'after-landing' },
+  ];
+  const d = doc(designPrintHtml({ ...input, run: { ...run, delayResolution, batchMounts } }));
+  expect(d.textContent).toContain('Complete flight motor count: 3 (installed, including 1 that did not ignite).');
+  const rows = d.querySelectorAll('table[aria-label="Per-mount ejection delays"] tbody tr');
+  expect(rows[2]!.querySelector('td:last-child')!.textContent).toBe('Ignited after landing');
+});
+
+it('Dec21:S3a-7 prints the per-cluster qualifier on a pod-inclusive mixed result', () => {
+  const selected = { ...run, batch: true, motorConfig: 'mixed 2+2', motorCount: 8 };
+  expect(doc(designPrintHtml({ ...input, run: selected })).textContent).toContain('mixed 2+2 per cluster');
+});
+
+it('Dec21:S7a-b2 qualifies the primary delay in print when only the late loadout evidence is usable', () => {
+  const selected: SimRun = { ...run, delayS: 7, batchMounts: [
+    { mountId: 'a', mountName: 'A', role: 'candidate', motor: 'A', count: 1, ignition: 'after-landing' },
+  ] };
+  const d = doc(designPrintHtml({ ...input, run: selected }));
+  expect(d.textContent).toContain('Primary motor ejection delay: Ignited after landing');
+  expect(d.textContent).not.toContain('Primary motor ejection delay flown: 7 s');
 });
 it.each([0.0099, 0.0101, 0.01025, 0.0103])('HF7 r2 prints the shared advice beside the ring opening for tube radius %s m', radius => {
   const ring: ComponentNode = { type: 'centeringring', id: 'ring', innerRadius: 0.01, length: 0.003 };

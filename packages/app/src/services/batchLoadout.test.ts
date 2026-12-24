@@ -120,6 +120,20 @@ describe('batch loadout evidence', () => {
     expect(candidateDelayText(run, 'rawOptimum', String)).toContain('MMT 2: 10');
     expect(candidateDelayText(run, 'recommendedDelay', String)).toContain('MMT 2: 10');
   });
+
+  it('Dec21:S7a-b2 labels after-landing delay evidence in Launch and Batch', () => {
+    const delayResolution = testResolution([['m1', testMotor()], ['m2', testMotor()]], [9, 10]);
+    const late = { ...mount(2, 'candidate', 'B', 2), ignition: 'after-landing' as const };
+    const run = { batchMounts: [mount(1, 'candidate', 'A', 2), late], delayResolution };
+    for (const batch of [true, false]) {
+      expect(candidateDelayText({ ...run, batch }, 'flownDelay', String))
+        .toBe('75mm MMT 1: 9; 75mm MMT 2: ignited after landing');
+    }
+    expect(candidateDelayText({ ...run, batch: true, delayMountId: 'm2' }, 'flownDelay', String, 'workbook'))
+      .toBe('75mm MMT 1: 9; 75mm MMT 2: ignited after landing');
+    const kept = { ...run, batch: true, batchMounts: [run.batchMounts[0]!, { ...late, role: 'kept' as const }] };
+    expect(candidateDelayText(kept, 'flownDelay', String)).toBeNull();
+  });
   it('S7a-1 keeps each lit same-motor target’s flown, optimum and recommended delay', () => {
     const delayResolution = testResolution([['m1', testMotor()], ['m2', testMotor()]], [9, 10]);
     const run = { batch: true, motorConfig: 'single', batchMounts: [mount(1, 'candidate'), mount(2, 'candidate')], delayResolution };
@@ -256,6 +270,62 @@ describe('batch loadout evidence', () => {
     expect(batchLoadoutText({ batch: true, batchMounts: 'bad' as never })).toBeNull();
     expect(batchLoadoutText({ ...run, delayResolution: { ...delayResolution, probes: -1 } })).toBeNull();
     expect(batchOtherMountsText(run)).toBe('');
+  });
+  it('Dec21:S7f-b5 keeps the recorded counts for an archived split cluster', () => {
+    const delayResolution = testResolution([['a', testMotor(false, 5)], ['b', testMotor(false, 7)]], [5, 7]);
+    delayResolution.mounts[0]!.motorIdentity = 'AeroTech/H128W';
+    delayResolution.mounts[1]!.motorIdentity = 'AeroTech/H255';
+    const run = { batch: true, motorConfig: 'mixed 2+2', motor: '2× H128W + 2× H255', delayResolution };
+    expect(batchLoadoutText(run)).toBe(run.motor);
+    expect(runConfigurationLabel(run)).toBe('Batch · 2× H128W + 2× H255');
+    expect(batchLoadoutText({ ...run, motor: '' })).toContain('motor counts per mount unavailable');
+  });
+
+  it('Dec21:S7f-b5 keeps the candidate count of an archived same-motor cluster beside a retained motor', () => {
+    const delayResolution = testResolution([['side', testMotor(false, 5)], ['a', testMotor(false, 5)]], [5, 5]);
+    Object.assign(delayResolution.mounts[0]!, { mountName: 'Side', motorIdentity: 'Fixture/G80T' });
+    Object.assign(delayResolution.mounts[1]!, { mountName: 'Cluster', motorIdentity: 'AeroTech/H128W' });
+    const run = { batch: true, motorConfig: 'single', motorCount: 4, delayResolution };
+    expect(batchLoadoutText(run)).toBe('G80T in Side; H128W ×4 in Cluster');
+    expect(batchLoadoutText({ ...run, delayMountId: 'side' })).toBe('G80T ×4 in Side; H128W in Cluster');
+    expect(batchLoadoutText({ ...run, motorCount: 1 })).toBe('G80T in Side; H128W in Cluster');
+    // Beside the same motor the label would give the retained mount a count nobody recorded.
+    const same = structuredClone(delayResolution);
+    same.mounts[0]!.motorIdentity = 'AeroTech/H128W';
+    expect(batchLoadoutText({ ...run, delayResolution: same })).toBe('H128W in Side, Cluster');
+    // With several candidate mounts the count is their total, which no single mount flew.
+    expect(batchLoadoutText({ ...run, batchTargetMountIds: ['side', 'a'] })).toBe('G80T in Side; H128W in Cluster');
+  });
+
+  it.each(['display', 'workbook'] as const)('Dec21:S7a-b2 leaves two candidates without a delay record unavailable in %s, one unlit or not', mode => {
+    const run = { batch: true, motorConfig: 'single', batchTargetMountIds: ['m1', 'm2'],
+      batchMounts: [mount(1, 'candidate', 'K1499N'), { ...mount(2, 'candidate', 'K1499N'), ignition: 'never' as const }] };
+    expect(candidateDelayText(run, 'flownDelay', String, mode)).toBe('Per-mount delays unavailable');
+  });
+
+  it('Dec21:S7f-b5 keeps the recorded counts and every retained mount in the archived label and heading', () => {
+    const delayResolution = testResolution([
+      ['side', testMotor(false, 5)], ['a', testMotor(false, 5)], ['b', testMotor(false, 7)],
+    ], [5, 5, 7]);
+    Object.assign(delayResolution.mounts[0]!, { mountName: 'Side tube', motorIdentity: 'Fixture/G80T' });
+    Object.assign(delayResolution.mounts[1]!, { mountName: 'Mount (pair A)', motorIdentity: 'AeroTech/H128W' });
+    Object.assign(delayResolution.mounts[2]!, { mountName: 'Mount (pair B)', motorIdentity: 'AeroTech/H255' });
+    const run = { rocket: 'Archive', batch: true, motorConfig: 'mixed 2+2', motor: '2× H128W + 2× H255', manufacturer: '',
+      boosterMotors: ['G80T'], delayResolution };
+    const label = '2× H128W + 2× H255; G80T in Side tube';
+    expect(formatRunLabel(run)).toBe(`Archive · ${label}`);
+    expect(runConfigurationLabel(run)).toBe(`Batch · ${label}`);
+    expect(runConfigurationHeading(run, 'm')).toBe(`Batch · Flew: ${label} · overrides: not recorded`);
+  });
+
+  it.each([undefined, {} as never])('Dec21:S7f-b5 preserves legacy text without a valid delay vector (%j)', delayResolution => {
+    const run = { rocket: 'Archive', batch: true, motorConfig: 'mixed 2+2', motor: '2× H128W + 2× H255',
+      manufacturer: 'AeroTech+Cesaroni', boosterMotors: ['G80T'], flightConfig: 'Club', flightConfigId: 'club',
+      flightOverrides: [], delayResolution };
+    expect(batchLoadoutText(run)).toBeNull();
+    expect(formatRunLabel(run)).toBe('Archive · 2× H128W + 2× H255 (AeroTech+Cesaroni) + G80T');
+    expect(runConfigurationLabel(run)).toBe('Batch · Club');
+    expect(runConfigurationHeading(run, 'm')).toBe('Batch from “Club” · overrides: none');
   });
   it('scrubs file names and motor designations before forming text', () => {
     expect(batchLoadoutText({ batch: true, batchMounts: [four[0]!, { ...mount(2), mountName: 'Left\n\u202e', motor: 'K\n1499N' }] }))

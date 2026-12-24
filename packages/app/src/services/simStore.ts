@@ -19,7 +19,7 @@ import { DISPLAY_NAME } from '../tree/schema.js';
 import { PAD_GUST_SETTING_LABEL, relativeWindDirection, validWindLevels, validWindProfileSource } from './windProfile.js';
 import { batchLoadoutText, batchOtherMountsText, candidateDelayText, completeFlightMotorCount, flownLoadoutText, keptBatchMotorLabels,
   launchMountCountsMatch, motorCountScope, motorIdScope, mountLoadoutText, namedBatchMounts, oversizedBatchMounts, reportedLaunchMotor,
-  runMotorName, SAME_MOTOR_CONFIG_LABEL, validBatchMounts, validBatchTargetMountIds } from './batchLoadout.js';
+  runMotorName, batchMotorConfigLabel, validBatchMounts, validBatchTargetMountIds } from './batchLoadout.js';
 import { noteField, noteText } from './noteField.js';
 import { guideExitValueSources } from './guideExitValues.js';
 import { validWindAngleReserve } from './windAngleReserve.js';
@@ -838,7 +838,7 @@ function buildColumns(u: UnitSelection | undefined, railThreshold: number | unde
   ['Weathercock risk', (r) => r.weathercockRisk ?? ''],
   ['Motor count', (r) => completeBatchCount(r) ?? (r.motorCount === undefined ? (r.importedSummary ? '' : 1)
     : Number.isFinite(r.motorCount) ? r.motorCount : '')],
-  ['Motor config', (r) => r.motorConfig === 'single' ? SAME_MOTOR_CONFIG_LABEL : r.motorConfig ?? ''],
+  ['Motor config', batchMotorConfigLabel],
   ['Other motors', (r) => (r.boosterMotors ?? (r.batch === true && validBatchMounts(r.batchMounts)
     ? keptBatchMotorLabels(r.batchMounts) : [])).join('; ')],
   [`First booster apogee (${sym('altitude', 'm')})`, (r) => cv('altitude', r.branches?.[0]?.apogee ?? null)],

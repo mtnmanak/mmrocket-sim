@@ -1030,6 +1030,11 @@ it('does not hide a nonfinite impulse integral as threshold roundoff', () => {
 // W1B r2: BatchSimulate 24 -> 23 removes "outside" from mount-picker guidance.
 // The rendered omission test verifies the picker copy. The change concerns
 // which mounts are included in the sweep.
+// Dec21:S3d-2 / Dec21:S3d-b5 apply the existing one-degree tolerance to tube positions
+// from any anchor tube. batchTargets.test covers the limit in every
+// tree order. Dec21:S7a-b2 compares the saved ignition and touchdown times for
+// a loadout label. Dec21:S3a-7 compares installed and per-cluster motor counts
+// for the export label. The census counts and flight tolerances stay fixed.
 // W2K S7b-b2: RecoverySizingPanel 17 -> 18 adds the higher-chute apogee
 // disclosure. recoverySizing.test covers unknown, below, equal and above the trigger.
 it('requires inventory review and a boundary case or scope exemption for new producers', () => {

@@ -56,9 +56,14 @@ export function batchRingSplits(tree: RocketTree, targets: readonly BatchMountOp
   const start = sorted.findIndex(p => p.id === targets[0]!.id);
   const ordered = [...sorted.slice(start), ...sorted.slice(0, start)];
   // Compare the entire radius range, rather than allowing two ends each half a millimetre from a reference.
-  if (ordered[0]!.radius <= 0 || Math.max(...ordered.map(p => p.radius)) - Math.min(...ordered.map(p => p.radius)) > 0.0005) return absent;
-  const angleError = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
-  if (ordered.some((p, i) => angleError(p.angle, ordered[0]!.angle + i * 2 * Math.PI / n) > Math.PI / 180 + 1e-12)) return absent;
+  if (ordered.some(p => p.radius <= 0) || Math.max(...ordered.map(p => p.radius)) - Math.min(...ordered.map(p => p.radius)) > 0.0005) return absent;
+  // Dec21:S3d-2 / Dec21:S3d-b5: any tube can anchor the evenly spaced positions.
+  const turn = 2 * Math.PI;
+  if (!sorted.some((anchor, anchorIndex) => sorted.every((p, i) => {
+    const offset = (p.angle - anchor.angle + turn) % turn;
+    const slot = (i - anchorIndex + n) % n;
+    return Math.abs(offset - slot * turn / n) <= Math.PI / 180 + 1e-12;
+  }))) return absent;
   const make = (groups: string[][]): BatchSplit => ({ tree, mountIds: groups.map(g => g[0]!),
     mountGroups: groups, groupSize: groups[0]!.length, pattern: n === 4 ? '4-ring' : '6-ring' });
   const halves = make([ordered.filter((_, i) => i % 2 === 0).map(p => p.id), ordered.filter((_, i) => i % 2 === 1).map(p => p.id)]);

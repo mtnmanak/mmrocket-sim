@@ -131,6 +131,13 @@ it('r2 ignores a charged peer that never reached its delayed ignition', () => {
     launch: DEFAULT_CONDITIONS, rocketName: 'Lit peer', execMs: 1, advisoryTree: tree, advisoryMotors: assigned,
     primaryMountId: 'a', delayResolution: testResolution(assigned, [Infinity, 5]) });
   expect(litPeer.comments).not.toContain('recovery must deploy on apogee/altitude electronics');
+  // Dec21:S7a-b2: a peer that lights after touchdown has no charge that could open anything in flight either.
+  const grounded = fakeResult();
+  grounded.events = [{ type: 'IGNITION', time: 0, motorMountId: 'a' }, { type: 'GROUND_HIT', time: 90 }, { type: 'IGNITION', time: 200, motorMountId: 'b' }];
+  const latePeer = buildSimRun({ result: grounded, info, motor: { ...motor, ejectionDelay: Infinity },
+    launch: DEFAULT_CONDITIONS, rocketName: 'Peer lit on the ground', execMs: 1, advisoryTree: tree, advisoryMotors: assigned,
+    primaryMountId: 'a', delayResolution: testResolution(assigned, [Infinity, 5]) });
+  expect(latePeer.comments).toContain('recovery must deploy on apogee/altitude electronics');
 });
 
 it('reports a device that a plugged charge left undeployed once, not also as "did not open in flight"', () => {

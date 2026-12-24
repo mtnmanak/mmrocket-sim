@@ -1,7 +1,7 @@
 import { knownNoteType, type NoteType } from './noteTypes.js';
 import { noteField, noteText } from './noteField.js';
 import { nameIncludesMotorDelay } from './designationText.js';
-import { flownLoadoutText, runMotorName, hasLegacyLaunchPeers, launchMountCountsMatch, recordedScalarDidNotIgnite, validBatchMounts } from './batchLoadout.js';
+import { flownLoadoutText, runMotorName, hasLegacyLaunchPeers, launchMountCountsMatch, recordedScalarIgnition, validBatchMounts } from './batchLoadout.js';
 import { NO_LIFTOFF_ABORT_DETAIL } from './guideExitValues.js';
 import { scanWindAngleReserve, scanWindAngleReserveAsync, type WindAngleReserve, type WindReserveRocket, type WindReserveScan } from './windAngleReserve.js';
 import { noticeEqual, INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
@@ -77,7 +77,7 @@ export interface BatchMountRecord {
   motor: string | null;
   /** Physical motors: cluster times enclosing pod multiplicity. */
   count: number;
-  ignition?: 'never' | 'after-landing';
+  ignition?: 'never' | 'flight-stopped' | 'after-landing';
 }
 
 /**
@@ -1289,7 +1289,7 @@ export function formatRunLabel(run: Pick<SimRun, 'rocket' | 'motor' | 'motorDisp
 /** A scalar delay can describe a single mount, including a cluster on that mount. */
 export function formatFlightChartLabel(run: SimRun): string {
   const title = formatRunLabel(run);
-  if (recordedScalarDidNotIgnite(run)) return title;
+  if (recordedScalarIgnition(run)) return title;
   const multipleMounts = (run.delayResolution?.mounts?.length ?? 0) > 1
     || (validBatchMounts(run.batchMounts) && run.batchMounts.filter(m => m.motor !== null).length > 1);
   if (run.motorDisplayName === undefined || run.motorConfig?.startsWith('mixed') || multipleMounts
@@ -2449,6 +2449,23 @@ function extractDeployments(
 }
 
 /** Last finite sample of a symbol-keyed series (wire NaN arrives as null). */
+function stoppedFlightBranches(result: FlightResult) {
+  const branches = [
+    { events: result.events, series: result.series, name: undefined },
+    ...boosterBranches(result),
+  ];
+  const landings = branchLandings(branches);
+  return branches.flatMap((branch, index) => {
+    const abort = branch.events?.find(e => e.type === 'SIM_ABORT');
+    return abort || !landings.has(branch) ? [{ branch, index, abort }] : [];
+  });
+}
+
+/** Apply the report's branch-stop rules before the run has been built. */
+export function flightStoppedEarly(result: FlightResult): boolean {
+  return stoppedFlightBranches(result).length > 0;
+}
+
 /**
  * A SIM_ABORT event rendered as an engine warning, so an aborted flight travels
  * through the one channel the report, the notices and the CSV already read.
@@ -2466,16 +2483,10 @@ function abortWarnings(result: FlightResult, maxFlightTimeS: number): EngineWarn
   // branch, and the kernel can abort that one alone — leaving the sustainer's
   // numbers perfectly good while the booster's truncated apogee is rendered
   // beside them as if it were a real flight. `result.events` is branch 0.
-  const branches: { name?: string; events: FlightEvent[]; series: FlightSeries }[] = [
-    { events: result.events ?? [], series: result.series },
-    ...boosterBranches(result).map((b) => ({ name: b.name, events: b.events ?? [], series: b.series })),
-  ];
   const out: EngineWarning[] = [];
-  const landings = branchLandings(branches);
-  for (const [index, b] of branches.entries()) {
-    const abort = b.events.find((e) => e.type === 'SIM_ABORT');
+  for (const { branch: b, index, abort } of stoppedFlightBranches(result)) {
     if (!abort) {
-      if (!landings.has(b)) out.push(incompleteFlightWarning(b.name, b.series.time.at(-1), index > 0, maxFlightTimeS));
+      out.push(incompleteFlightWarning(b.name, b.series.time.at(-1), index > 0, maxFlightTimeS));
       continue;
     }
     const when = Number.isFinite(abort.time) ? ` at T+${abort.time.toFixed(2)} s` : '';
@@ -3469,6 +3480,8 @@ export function buildSimRun(input: {
   const chargeStages = input.advisoryTree ? kernelStageIdByNode(input.advisoryTree) : undefined;
   const chargeStage = input.primaryMountId ? chargeStages?.get(input.primaryMountId) : undefined;
   const chargeMounts = noIgnition ? [] : input.delayResolution?.mounts.filter(m => {
+    // A motor that lit on the ground has no charge that could open anything in flight.
+    if (afterLanding.has(m.mountId)) return false;
     if (chargeStage !== undefined && chargeStages?.get(m.mountId) !== chargeStage) return false;
     const assigned = input.advisoryMotors?.find(([id]) => id === m.mountId)?.[1];
     return !assigned ? ignited.size === 0 || ignited.has(m.mountId) : !didNotIgnite(m.mountId, assigned);

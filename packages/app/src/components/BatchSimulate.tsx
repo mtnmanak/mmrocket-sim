@@ -54,7 +54,7 @@ import { captureExportDownloadFallback, downloadBlob } from '../services/saveFil
 import { batchMatchingMounts, batchMountDisclosure, batchTargetIgnition, batchTargetsDefault, type BatchUnmatchedRefs } from '../services/batchMountDisclosure.js';
 import { flightWarningCode, formatWarning, LATE_IGNITION_CODE } from '../services/simWarnings.js';
 import { batchRingSplits, batchRingSubset } from '../services/batchRing.js';
-import { batchLoadoutText, candidateDelayText, LOADOUT_UNAVAILABLE, SAME_MOTOR_CONFIG_LABEL, unlitMountIds, validBatchMounts } from '../services/batchLoadout.js';
+import { batchLoadoutText, batchMotorConfigLabel, candidateDelayText, LOADOUT_UNAVAILABLE, nonFlightDelayLabels, SAME_MOTOR_CONFIG_LABEL, validBatchMounts } from '../services/batchLoadout.js';
 import { knownUnlitIgnition } from '../services/ignitionEvent.js';
 import { noteFlags } from '../services/importNotes.js';
 import { noteText } from '../services/noteField.js';
@@ -126,12 +126,12 @@ const PAIRS_NAME = 'mixed 4+2 / 2+2+2';
 export const PLUGGED_DELAY_MARK = ' · opt., hypothetical charge';
 
 export function batchDelayCell(run: (Pick<SimRun, 'delayS'> & Parameters<typeof candidateDelayText>[0]) | undefined, optimumForPlugged?: boolean): ReactNode {
-  const unlit = unlitMountIds(run);
-  const hypothetical = run?.delayResolution?.mounts.filter(m => m.exception === 'plugged-on-charge' && !unlit.has(m.mountId));
+  const excluded = nonFlightDelayLabels(run);
+  const hypothetical = run?.delayResolution?.mounts.filter(m => m.exception === 'plugged-on-charge' && !excluded.has(m.mountId));
   return <>
     {run ? candidateDelayText(run, 'flownDelay', v => `${v}s`) ?? (Number.isFinite(run.delayS) ? `${run.delayS}s` : 'P') : '—'}
     {hypothetical?.length ? <div className="motor-db-meta">Hypothetical charge: {hypothetical.map(m => `${noteText(m.mountName)}: ${m.flownDelay}s`).join('; ')}</div>
-      : optimumForPlugged && unlit.size === 0 && <span className="motor-db-meta">{PLUGGED_DELAY_MARK}</span>}
+      : optimumForPlugged && excluded.size === 0 && <span className="motor-db-meta">{PLUGGED_DELAY_MARK}</span>}
   </>;
 }
 
@@ -660,7 +660,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   };
   const xlsxBlob = () => {
     const all = exportRuns();
-    const configs = [...new Set(all.map((r) => r.motorConfig ?? ''))].filter((c) => c.startsWith('mixed'));
+    const configs = [...new Set(all.filter(r => r.motorConfig?.startsWith('mixed')).map(batchMotorConfigLabel))];
     // Combination batches get one tab per config PLUS an everything tab.
     const sheets: Sheet[] = configs.length === 0
       ? [{ name: 'Batch', ...runsToTable(all, prefs.units, railThreshold, provenance, exportOptions) }]
@@ -670,7 +670,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
           ? [{ name: SAME_MOTOR_CONFIG_LABEL, ...runsToTable(all.filter((r) => !r.motorConfig?.startsWith('mixed')), prefs.units, railThreshold, provenance, exportOptions) }] : []),
         ...configs.map((c) => ({
           name: `Mixed ${c.replace('mixed ', '')}`,
-          ...runsToTable(all.filter((r) => r.motorConfig === c), prefs.units, railThreshold, provenance, exportOptions),
+          ...runsToTable(all.filter((r) => batchMotorConfigLabel(r) === c), prefs.units, railThreshold, provenance, exportOptions),
         })),
       ];
     return new Blob([sheetsToXlsx(sheets) as BlobPart], { type: XLSX_MIME });
@@ -1272,7 +1272,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                   const lateIgnition = ignitionWarning ? formatWarning(ignitionWarning) : undefined;
                   const commentTypes = run && commentTypesOf(run);
                   const rowCautions = run ? commentsOf(run).filter((_, i) =>
-                    commentTypes?.[i] === 'unresolved-motors' || commentTypes?.[i] === 'batch-included-motor') : [];
+                    ['unresolved-motors', 'batch-included-motor', 'nozzle-data-unavailable'].includes(commentTypes?.[i] ?? '')) : [];
                   const litTargets = hasLoadout ? run!.batchMounts!.filter(m => m.role === 'candidate' && m.ignition === undefined).length
                     : sweepSetup?.targetIds.length ?? 0;
                   const includedStages = inactiveStagesDisclosure(run?.inactiveStagesFlown);

@@ -4794,7 +4794,10 @@ export function App() {
   }) : [], [displayMountNames, mounts, showBatch, tree.components]);
   const otherMountDisplayPlan = otherMountOffer?.plan;
   const namedOtherMountPlan = otherMountDisplayPlan && {
-    targets: otherMountDisplayPlan.targets.map(target => ({ ...target, name: displayMountNames[target.id] ?? target.name })),
+    targets: otherMountDisplayPlan.targets.map(target => {
+      const mount = mounts.find(m => m.id === target.id);
+      return { ...target, name: displayMountNames[target.id] ?? target.name, boreAssumed: mount && hasAssumedMotorBore(mount) ? true as const : undefined };
+    }),
     skipped: otherMountDisplayPlan.skipped.map(target => ({ ...target, name: displayMountNames[target.id] ?? target.name })),
   };
   const assignedCount = assigned.length;

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IgnitionEvent, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { PrefsProvider, usePrefs } from '../prefs/PrefsContext.js';
 import { uiToSi } from '../prefs/units.js';
-import type { DesignMatchKey, SimRun } from '../services/simReport.js';
+import { appendRunComment, type DesignMatchKey, type SimRun } from '../services/simReport.js';
 import { MOTOR_DB, MOTOR_DB_DATE, fitsMount, getCatalogue, impulseClassesForMount, isAvailable, setCatalogueOverlay } from '../services/motorDb.js';
 import { batchLoadoutText } from '../services/batchLoadout.js';
 import { defaultBoundaryRuns, defaultOracleUnits } from '../services/defaultSafetyOracle.testSupport.js';
@@ -1183,9 +1183,10 @@ it.each(['cluster', 'separate tubes'])('S13a-9-3 discloses which passes use the 
   }
 });
 
-it('136 mixed-only rows reach exports without an empty same-motor tab, and no selected pass is refused', async () => {
+it.each([4, 8])('Dec21:S3a-7 names mixed-only tabs for %s motors and omits the empty same-motor tab', async motorCount => {
   const r = { ...row('mixed', 'two motors', 300), combo: true };
   r.run!.motorConfig = 'mixed 2+2';
+  r.run!.motorCount = motorCount;
   sweep.mockResolvedValue({ rows: [r], stopped: false });
   const fitting = MOTOR_DB.filter(m => fitsMount(24, m) && isAvailable(m));
   const maker = fitting.find(m => {
@@ -1208,7 +1209,7 @@ it('136 mixed-only rows reach exports without an empty same-motor tab, and no se
   const bytes = new Uint8Array(await vi.mocked(downloadBlob).mock.calls[0]![0].arrayBuffer());
   const workbook = strFromU8(unzipSync(bytes)['xl/workbook.xml']!);
   expect(workbook).toContain('All results');
-  expect(workbook).toContain('Mixed 2+2');
+  expect(workbook).toContain(`name="Mixed 2+2${motorCount === 8 ? ' per cluster' : ''}"`);
   expect(workbook).not.toContain('Same motor in every target');
 });
 
@@ -1765,6 +1766,17 @@ it('shows a short-rocket caution and keeps a row that meets the batch criteria',
   expect(verdict.className).toBe('stability-warn');
   expect(verdict.textContent).toContain('△ short-rocket caution');
   expect(host.textContent).toContain('1 met your criteria');
+});
+
+it('Dec21:S7b-5 shows a stored nozzle fallback caution on the Batch row', async () => {
+  const affected = row('nozzle', 'Nozzle fixture', 300);
+  const caution = 'The automatic nozzle exit could not be loaded, so the flight used none.';
+  Object.assign(affected.run!, { comments: '', commentLevels: [], commentTypes: [] });
+  appendRunComment('nozzle-data-unavailable', affected.run!, caution, 'caution');
+  sweep.mockResolvedValue({ rows: [affected], stopped: false });
+  mount();
+  await start();
+  expect(bodyRows()[0]!.querySelector('.message-caution')?.textContent ?? '').toContain(caution);
 });
 
 describe('the candidates', () => {

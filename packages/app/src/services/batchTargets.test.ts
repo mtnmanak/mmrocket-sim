@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { batchMatchingMounts, batchTargetsDefault, batchMountDisclosure } from './batchMountDisclosure.js';
-import { batchRingSplits } from './batchRing.js';
+import { batchRingSplits, batchRingSubset } from './batchRing.js';
 import { testMotor } from './autoDelay.testSupport.js';
 import type { BatchMountOption } from './batchSweep.js';
 
@@ -13,6 +13,58 @@ function ring(angles = [0, 90, 180, 270], rotation = 0): RocketTree {
       radialDirection: angle * Math.PI / 180 + rotation })) }] }] };
 }
 const options = (tree: RocketTree) => tree.components[0]!.children![0]!.children!.map(m => option(m.id!));
+
+it('Dec21:S3d-2 keeps opposite pairs when the first mount changes', () => {
+  const tree = ring([0, 90.8, 181.6, -89.2]);
+  const tubes = tree.components[0]!.children![0]!.children!;
+  expect(batchRingSplits(tree, options(tree)).halves?.mountGroups).toEqual([['m0', 'm2'], ['m1', 'm3']]);
+  tubes.push(tubes.shift()!);
+  expect(batchRingSplits(tree, options(tree)).halves?.mountGroups).toEqual([['m1', 'm3'], ['m2', 'm0']]);
+});
+
+function* treeOrders<T>(items: readonly T[]): Generator<T[]> {
+  if (!items.length) yield [];
+  for (const [i, item] of items.entries()) {
+    for (const tail of treeOrders(items.filter((_, j) => j !== i))) yield [item, ...tail];
+  }
+}
+
+it.each([
+  { angles: [0, 89.1, 180.9, 270], eligible: true },
+  { angles: [0, 90.8, 181.6, 270.8], eligible: true },
+  { angles: [0, 90.99, 180, 270], eligible: true },
+  { angles: [0, 91.01, 180, 270], eligible: false },
+  { angles: [0, 0.5, 180, 270], eligible: false },
+  { angles: [0, 61, 122, 183, 242, 301], eligible: false },
+])('Dec21:S3d-2 offers ring $angles in every tree order when eligible=$eligible', ({ angles, eligible }) => {
+  const tree = ring(angles);
+  const body = tree.components[0]!.children![0]!;
+  for (const order of treeOrders(body.children!)) {
+    body.children = order;
+    expect(batchRingSplits(tree, options(tree)).halves !== null).toBe(eligible);
+  }
+});
+
+it('Dec21:S3d-2 refuses a ring with a tube on the axis in every tree order', () => {
+  const tree = ring([0, 90, 180, 270]);
+  const body = tree.components[0]!.children![0]!;
+  // Within the half millimetre the radii may differ by, but the centre has no angle.
+  body.children!.forEach((tube, i) => { tube.radialPosition = i ? 0.0004 : 0; });
+  for (const order of treeOrders(body.children!)) {
+    body.children = order;
+    expect(batchRingSplits(tree, options(tree)).halves).toBeNull();
+  }
+});
+
+it.each([{ angles: [0, 90.8, 181.6, -89.2] }, { angles: [0, 89.1, 180.9, 270] }])('Dec21:S3d-b5 offers a ring-only subset for $angles', ({ angles }) => {
+  const tree = ring([...angles, 0]);
+  const tubes = tree.components[0]!.children![0]!.children!;
+  tubes[4]!.radialPosition = 0;
+  const subset = () => batchRingSubset(tree, options(tree), 'm1')?.map(m => m.id).sort();
+  expect(subset()).toEqual(['m0', 'm1', 'm2', 'm3']);
+  tubes.push(tubes.shift()!);
+  expect(subset()).toEqual(['m0', 'm1', 'm2', 'm3']);
+});
 
 it('124 shares stage/bore matching and defaults by motor identity alone', () => {
   const tree = ring();

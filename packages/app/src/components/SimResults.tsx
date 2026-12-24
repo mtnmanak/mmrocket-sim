@@ -1,6 +1,6 @@
 import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatSafetyLimit, formatSafetySpeedBand, invalidRecordedSafetyLimits, recordedSafetyLimits, type SafetyLimits } from '../services/safetyLimits.js';
 import { recordedConfiguration, runConfigurationHeading, runConfigurationLabel, runStatus } from '../services/runConfiguration.js';
-import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasKeptBatchMotors, missingLaunchLoadoutDelayText, motorCountScope, multipleRecordedDelayMounts, PER_MOUNT_OPTIMA_UNAVAILABLE, recordedScalarDidNotIgnite, reportedLaunchMotor, runMotorName, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
+import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasKeptBatchMotors, missingLaunchLoadoutDelayText, motorCountScope, multipleRecordedDelayMounts, PER_MOUNT_OPTIMA_UNAVAILABLE, recordedScalarIgnition, reportedLaunchMotor, runMotorName, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
 import { validDelayResolution } from '../services/autoDelaySolver.js';
 import { flownCd, flownCurveDisplay, formatMach, formatThrustToWeight } from '../services/runDisplay.js';
 import { guideExitValueLabel } from '../services/guideExitValues.js';
@@ -237,7 +237,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
   const unavailableDelay = unavailableBatchDelayText(run) ?? missingLaunchLoadoutDelayText(run);
   const validDelays = validDelayResolution(run.delayResolution);
   const invalidDelays = !validDelays && run.delayResolution !== undefined;
-  const unlitScalar = !validDelays && recordedScalarDidNotIgnite(run);
+  const scalarState = validDelays ? null : recordedScalarIgnition(run);
   const missedDeployment = missedDeploymentWithUnavailableSpeed(run);
   const visibleCheck = <T,>(value: T): T | null => stoppedEarly
     && value !== false && value !== 'caution' && value !== 'under' && value !== 'over' && value !== 'short-ok' ? null : value;
@@ -333,8 +333,8 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
       {unavailableDelay ? <p className="simdet-delay">{unavailableDelay}</p>
         : validDelays ? <MountDelayReport resolution={run.delayResolution} run={run} mountOrder={mountOrder} />
         : invalidDelays ? <p className="simdet-delay">Per-mount delays unavailable because the saved record is invalid or incomplete.</p> : null}
-      {!unavailableDelay && unlitScalar && <p className="simdet-delay">Primary motor ejection delay: Did not ignite</p>}
-      {!unavailableDelay && !unlitScalar && !validDelays && (Number.isFinite(run.optimumDelayS) || Number.isFinite(run.recommendedDelayS)) && (
+      {!unavailableDelay && scalarState && <p className="simdet-delay">Primary motor ejection delay: {scalarState}</p>}
+      {!unavailableDelay && !scalarState && !validDelays && (Number.isFinite(run.optimumDelayS) || Number.isFinite(run.recommendedDelayS)) && (
         <p className="simdet-delay">
           Legacy summary{Number.isFinite(run.optimumDelayS) && <> optimum <strong>{s(run.optimumDelayS, 1)} s</strong></>}
           {Number.isFinite(run.recommendedDelayS) && (

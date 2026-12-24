@@ -30,12 +30,13 @@ function manual(motorIdentity: string, flownDelay: number | 'plugged', mountName
   };
 }
 const resolution = (...mounts: ReturnType<typeof manual>[]) => ({ policy: DELAY_POLICY, mounts, probes: 0, elapsedMs: 0 });
-it('S7a-1 labels a mounted motor that did not ignite without printing its provisional charge', () => {
+it.each([['never', 'Did not ignite'], ['after-landing', 'Ignited after landing']] as const)(
+  'S7a-1 / Dec21:S7a-b2 qualifies a recorded %s mount without printing its provisional charge', (ignition, text) => {
   const r = resolution(manual('Home/K500', 7));
   const html = renderToStaticMarkup(<MountDelayReport resolution={r} run={{ batch: true, batchMounts: [
-    { mountId: 'Motor mount', mountName: 'Motor mount', role: 'candidate', motor: 'K500', count: 1, ignition: 'never' },
+    { mountId: 'Motor mount', mountName: 'Motor mount', role: 'candidate', motor: 'K500', count: 1, ignition },
   ] }} />);
-  expect(html).toContain('<td>Did not ignite</td>');
+  expect(html).toContain(`<td>${text}</td>`);
   expect(html).not.toContain('<td>7 s</td>');
 });
 it('ADV S13b-g8 shows valid fixed optima and explains unavailable carrier advice', () => {

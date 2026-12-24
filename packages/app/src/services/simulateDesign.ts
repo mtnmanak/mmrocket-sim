@@ -13,7 +13,7 @@ import { effectiveAero } from '../prefs/aeroChoice.js';
 import { DEFAULT_PREFS } from '../prefs/preferences.js';
 import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import type { OrkMotorRef } from './orkFile.js';
-import { isOnLaunchStage, launchMountOf, motorisedStagesWithNozzle, motorMountPaths, mountMotorCount, stageRecoveryById, stagesWithRecoveryDevice  } from '../tree/treeModel.js';
+import { hasIgnitionSourceStage, isOnLaunchStage, launchMountOf, motorisedStagesWithNozzle, motorMountPaths, mountMotorCount, stageRecoveryById, stagesWithRecoveryDevice  } from '../tree/treeModel.js';
 import { APP_VERSION } from '../version.js';
 import { LEGACY_PAD_MASS_KEY } from './hardwareMass.js';
 import { buildDesign, designSafetyInfo, KERNEL_HANDLES, type BuildHandle, type BuiltDesign, type HandleFactory } from './buildDesign.js';
@@ -28,12 +28,13 @@ import { flyFinishComparison, type FinishComparison, type FinishComparisonContro
 import { DEFAULT_TIME_STEP_S, flownMaxFlightTimeS, kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { applyLegacyPadMassStep } from './padMassReconcile.js';
 import type { HeldNote } from './notices.js';
-import { appendRunComment, buildSimRun, pressureThrustActive, type DesignMatchKey, type FreshSimRun, type RunMountPath } from './simReport.js';
+import { appendRunComment, buildSimRun, flightStoppedEarly, pressureThrustActive, type DesignMatchKey, type FreshSimRun, type RunMountPath } from './simReport.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { padMassTextFor } from './unitText.js';
 import type { WeatherSnapshot } from './weatherSnapshot.js';
 import { nozzleLoadCaution, withFlownNozzles, type PublishedExitLookup } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
+import { knownUnlitIgnition } from './ignitionEvent.js';
 import { nozzleForMountedEx, loadNozzleDb, nozzleDbFailed, publishedExitSync } from './nozzleDb.js';
 
 /**
@@ -235,10 +236,13 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     return [id, configurationMotorLabel(entry, entry.flownDelay, catalogue)] as const;
   }));
   const motorDisplayName = configNames.get(reportedId);
-  const frozenMounts = installedNames ? installed.map(([id], i) => ({
+  const stoppedEarly = flightStoppedEarly(res);
+  const frozenMounts = installedNames ? installed.map(([id, motor], i) => ({
     mountId: id, mountName: mountNames[id]!, role: id === reportedId ? 'candidate' as const : 'kept' as const,
     motor: installedNames[i]!, count: mountMotorCount(tree, id),
-    ...(!firingIds.has(id) ? { ignition: ignition.afterLanding.has(id) ? 'after-landing' as const : 'never' as const } : {}),
+    ...(!firingIds.has(id) ? { ignition: ignition.afterLanding.has(id) ? 'after-landing' as const
+      : stoppedEarly && !knownUnlitIgnition(motor.ignition.event, !hasIgnitionSourceStage(tree, id))
+        ? 'flight-stopped' as const : 'never' as const } : {}),
   })) : undefined;
   // Per-stage motor info so booster branches can be safety-checked
   // (a chuteless booster above the high-power line must warn). The branch
