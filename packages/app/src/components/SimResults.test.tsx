@@ -929,7 +929,7 @@ it.each([
   const table = host.querySelector('.motor-table')!;
   const notes = [...host.querySelectorAll('p')].filter(p => !p.closest('details'));
   const caveat = notes.find(p => p.textContent?.includes('Inputs to a structural check; no structural verdict.'));
-  const window = notes.find(p => p.textContent?.includes('Launch through apogee, stopping before recovery deployment or tumbling'));
+  const window = notes.find(p => p.textContent === 'Launch through apogee, stopping before recovery deployment or tumbling.');
   expect(caveat).toBeDefined();
   expect(window).toBeDefined();
   expect(caveat!.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -946,6 +946,18 @@ it.each([
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Default columns')!.click());
   expect(host.textContent).not.toContain('Inputs to a structural check; no structural verdict.');
   expect(host.textContent).not.toContain('Launch through apogee, stopping before recovery deployment or tumbling');
+});
+
+it('Dec21:S3c-b2 qualifies the history load window only when a displayed flight missed apogee', () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ runColumns: ['maxQ'] }));
+  const complete = { ...run(), mainFlightEvents: { apogee: true, landing: true }, loads: { maxQ: null, maxQAlpha: null } };
+  const partial = { ...complete, id: 'partial', mainFlightEvents: { apogee: false, landing: false },
+    loads: { ...complete.loads, maxQ: { value: 50, time: 1, altitude: 10, mach: 1, aoa: 0.1 } } };
+  render(<SimHistory runs={[complete, partial]} onRunsChange={() => {}} />);
+  openTable();
+  expect(host.textContent).toContain('For flights without a recorded apogee, the loads cover only the recorded part of the climb.');
+  render(<SimHistory runs={[complete]} onRunsChange={() => {}} />);
+  expect(host.textContent).not.toContain('recorded part of the climb');
 });
 
 it.each(['°', 'rad'])('uses preferred %s in the on-screen q·alpha header and value', angle => {
@@ -1384,8 +1396,8 @@ describe('SimRunDetails — the report carries its own provenance (v0.101)', () 
     render(<SimRunDetails run={r} hasSeries />);
     // "Flown at 4:58 PM" — the preposition belongs to the sentence, and the
     // seconds do not: nobody tells two flights apart by the eleventh second.
-    expect(whenOf()).toContain('Flown at ');
-    expect(whenOf()).toContain(formatRunWhenProse(r.when).replace(/^at /, ''));
+    expect(whenOf()).toContain('Flown today at ');
+    expect(whenOf()).toContain(formatRunWhenProse(r.when));
   });
 
   it('says so plainly when the run still matches the design', () => {

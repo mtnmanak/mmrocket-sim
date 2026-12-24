@@ -1,5 +1,5 @@
 import type { DesktopStoredPrediction } from '../services/orkFile.js';
-import type { SimRun } from '../services/simReport.js';
+import { mainFlightIncomplete, mainFlightStoppedClimbing, type SimRun } from '../services/simReport.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { fmtSi, type Quantity } from '../prefs/units.js';
 import { Note } from './Note.js';
@@ -40,17 +40,27 @@ export function DesktopPredictions({ predictions, configId, run }: {
     </Note>
     {matching.map((prediction, index) => {
       const app = prediction.configId !== null && run && !run.importedSummary && run.batch !== true && run.flightConfigId === prediction.configId ? run : null;
+      const incomplete = app !== null && mainFlightIncomplete(app);
+      const noApogee = app !== null && mainFlightStoppedClimbing(app);
       return <details key={index}>
         <summary>{prediction.name || `Simulation ${index + 1}`} · Desktop OpenRocket{prediction.sourceVersion ? ` ${prediction.sourceVersion}` : ' (version not recorded)'}</summary>
         <Note as="p" tier="information" className="download-caption">
           {prediction.configId === null ? 'Configuration identity was not recorded; no app comparison is available.'
             : 'The configuration ID is the same; the design, motors and launch conditions may differ.'}
         </Note>
+        {incomplete && <Note as="p" tier="caution" className="download-caption">
+          The app's flight stopped early. Its figures use only recorded samples.
+        </Note>}
+        {noApogee && <Note as="p" tier="caution" className="download-caption">
+          The app recorded no apogee. Its maximum altitude covers only the recorded part of the climb.
+        </Note>}
         <div className="comparison-table-scroll" tabIndex={0} role="region" aria-label={`Stored prediction ${prediction.name || index + 1}`}>
           <table>
-            <thead><tr><th scope="col">Summary</th><th scope="col">Desktop OpenRocket</th><th scope="col">The app{app ? ' (shown run)' : ' (no run shown)'}</th></tr></thead>
+            <thead><tr><th scope="col">Summary</th><th scope="col">Desktop OpenRocket</th><th scope="col">The app{incomplete ? ' (incomplete flight)' : app ? ' (shown run)' : ' (no run shown)'}</th></tr></thead>
             <tbody>{SUMMARY_FIELDS.map(([desktopKey, appKey, label, quantity]) => <tr key={desktopKey}>
-              <th scope="row">{label}</th><td>{format(prediction.data[desktopKey], quantity)}</td><td>{format(app?.[appKey], quantity)}</td>
+              <th scope="row">{label}{noApogee && appKey === 'maxAltitude' && ' (app: highest recorded)'}</th>
+              <td>{format(prediction.data[desktopKey], quantity)}</td>
+              <td>{format(noApogee && appKey === 'timeToApogee' ? null : app?.[appKey], quantity)}</td>
             </tr>)}</tbody>
           </table>
         </div>

@@ -46,6 +46,45 @@ it('keeps independent export layout saves by two stale tabs across reload', () =
   } finally { act(() => other.unmount()); otherHost.remove(); }
 });
 
+it.each(['selected', 'changed', 'columns', 'units', 'events', 'start', 'removed'] as const)('Dec21:S3c-1 keeps the draft tied to its original recipe after a %s change', action => {
+  const key = 'online-openrocket.prefs.v1';
+  const a = { id: 'a', name: 'Ascent', columns: [{ key: 'time', unit: 's' }, { key: 'altitude', unit: 'm' }], events: {} };
+  const b = { ...a, id: 'b', name: 'Coast' };
+  const close = vi.fn();
+  localStorage.setItem(key, JSON.stringify({ flightExportLayouts: [a, b], flightExportLayoutId: a.id }));
+  const render = (layout: typeof a | undefined) => act(() => root.render(
+    <PrefsProvider><FlightExportLayoutDialog layout={layout} onClose={close} /></PrefsProvider>,
+  ));
+  render(a);
+  const name = host.querySelector<HTMLInputElement>('[aria-label="Layout name"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'Draft');
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const edits = {
+    changed: { name: 'Changed elsewhere' },
+    columns: { columns: [a.columns[0]!] },
+    units: { columns: [{ key: 'time', unit: 's' }, { key: 'altitude', unit: 'ft' }] },
+    events: { events: { to: 'APOGEE' } },
+    start: { events: { from: 'BURNOUT' } },
+    selected: {}, removed: {},
+  };
+  const updated = action === 'removed' ? [b] : [{ ...a, ...edits[action] }, b];
+  localStorage.setItem(key, JSON.stringify({ flightExportLayouts: updated, flightExportLayoutId: b.id }));
+  render(action === 'removed' ? undefined : b);
+  click('Save layout');
+  const stored = JSON.parse(localStorage.getItem(key)!);
+  if (action === 'selected') {
+    expect(stored.flightExportLayouts).toEqual([{ ...a, name: 'Draft' }, b]);
+    expect(close).toHaveBeenCalledOnce();
+  } else {
+    expect(stored.flightExportLayouts).toEqual(updated);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(`${action === 'removed' ? 'removed' : 'changed'} in another tab`);
+    expect(name.value).toBe('Draft');
+    expect(close).not.toHaveBeenCalled();
+  }
+});
+
 it('S3c-g13 hands focus to the paired move button at either end', () => {
   const layout = { id: 'focus', name: 'Focus', columns: [{ key: 'time', unit: 's' }, { key: 'altitude', unit: 'm' }], events: {} };
   act(() => root.render(<PrefsProvider><FlightExportLayoutDialog layout={layout} onClose={() => {}} /></PrefsProvider>));

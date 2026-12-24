@@ -1,12 +1,16 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act } from 'react';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createRoot, type Root } from 'react-dom/client';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { DEFAULT_CONDITIONS, rodAimHelp, rodLengthHelp } from './LaunchPanel.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 import { FlyScreen } from './FlyScreen.js';
 import type { SimRun } from '../services/simReport.js';
+import { formatRunWhenProse } from '../services/simReport.js';
 import type { WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { addRun, loadRuns, runsToTable } from '../services/simStore.js';
 import { layoutSchematic } from '../tree/schematicLayout.js';
@@ -54,6 +58,40 @@ const RUN = {
 } as SimRun;
 
 describe('FlyScreen', () => {
+  it('Dec21:BL-7 lets the rocket column shrink and the motor button wrap a long name', () => {
+    // happy-dom does not measure layout. Lock the properties used by the phone cascade.
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8');
+    mount({ motorLabel: 'J1026CT-P', run: { ...RUN, maxVelocity: 1365 } });
+    expect(host.querySelector('.fly-motor')?.textContent).toContain('J1026CT-PChange');
+    const phoneRules = css.match(/@media \(max-width: 767px\)\s*\{([\s\S]*?)\n\}/g)
+      ?.find(block => block.includes('.fly-rocket'));
+    const narrowRules = css.match(/@media \(width < 375px\)\s*\{([\s\S]*?)\n\}/)?.[1];
+    expect(phoneRules).toMatch(/\.fly-rocket\s*\{\s*flex-basis: 138px;/);
+    expect(narrowRules).toMatch(/\.fly-rocket\s*\{[^}]*flex-basis:\s*min\(138px,\s*\d+%\)/);
+    expect(narrowRules).toMatch(/\.fly-rocket [^{]*\.roll-slider\s*\{[^}]*min-width: 0;[^}]*width: 100%;/);
+    expect(/\.fly-motor\s*\{[^}]*flex-wrap:\s*wrap/.test(css)).toBe(true);
+    expect(/\.fly-motor-name\s*\{[^}]*overflow-wrap:\s*anywhere/.test(css)).toBe(true);
+    expect(narrowRules).toMatch(/\.fly-stat \.stat-value\s*\{[^}]*font-size:\s*clamp\(/);
+    expect(css).toMatch(/\.fly-stat \.stat-value\s*\{\s*font-size: 20px;/);
+    expect(css.match(/\.fly-head\s*\{[^}]+\}/)?.[0]).not.toContain('overflow-wrap');
+    // A figure that does not fit breaks before its unit, at every width.
+    expect(host.querySelector('.fly-stat .stat-value wbr + .stat-unit')).not.toBeNull();
+    expect(css).not.toMatch(/\bwbr\s*\{/);
+  });
+
+  it('Dec21:S3c-g1 names the personal band next to the live stability badge before launch', () => {
+    mount({ run: null });
+    expect(host.textContent).not.toContain('Your stability band');
+    mount({ run: null, info: { ...INFO as object, stabilityCalibers: 0.6, stabilityFloorCal: 0.5,
+      safetyLimits: { minStaticMargin: 0.5 } } as never });
+    expect(host.querySelector('.fly-head + .download-caption')?.textContent).toBe('Your stability band 0.5–3 cal (default 1–3 cal)');
+    const badge = () => host.querySelector('.fly-stability')!.className;
+    const accepted = badge();
+    mount({ run: null, info: { ...INFO as object, stabilityCalibers: 0.6 } as never });
+    expect(badge()).not.toBe(accepted); // 0.6 cal passes only under the personal minimum
+    mount({ run: null, info: { ...INFO as object, safetyLimits: { maxStaticMargin: 4 } } as never });
+    expect(host.querySelector('.fly-head + .download-caption')?.textContent).toBe('Your stability band 1–4 cal (default 1–3 cal)');
+  });
   it('Dec21:S3a-5 carries the Batch stage-override and omitted-motor cautions with the selected flight', () => {
     const included = 'The stage weight still includes “Unlisted E20” from the RASAero file.';
     const unresolved = 'Unresolved motors were left out of this flight (“Unlisted E22”).';
@@ -434,14 +472,14 @@ describe('FlyScreen', () => {
     it('hangs no delay on a stored single-motor flight read back with an empty motor', () => {
       addRun({ ...FLOWN, id: 'empty-motor', motor: '' });
       mount({ run: loadRuns()[0], changedSince: ['the design'] });
-      expect(notes()[0]).toContain('Flown with Estes — at');
+      expect(notes()[0]).toContain('Flown with Estes — today at');
       expect(notes()[0]).not.toContain('-3');
     });
 
     it('says what flew and what changed since, and sends the user to Launch', () => {
       mount({ run: FLOWN, changedSince: ['the motor'] });
       expect(notes()).toHaveLength(1);
-      expect(notes()[0]).toMatch(/Flown with Estes C6-3 at .+ — the motor changed since\. Press Launch/);
+      expect(notes()[0]).toMatch(/Flown with Estes C6-3 today at .+ — the motor changed since\. Press Launch/);
     });
 
     it.each([
@@ -454,7 +492,7 @@ describe('FlyScreen', () => {
         const [run] = loadRuns();
         expect(run?.motorDesignation).toBe(motorDesignation);
         mount({ run, motorLabel: loadedLabel, changedSince: ['the motor'] });
-        expect(notes()[0]).toContain(`Flown with Cesaroni ${flownLabel} at `);
+        expect(notes()[0]).toContain(`Flown with Cesaroni ${flownLabel} today at `);
         expect(host.querySelector('.fly-motor-name')?.textContent).toBe(loadedLabel);
         const table = runsToTable([run!]);
         expect(table.rows[0]![table.headers.indexOf('Designation')]).toBe(motor);
@@ -465,7 +503,7 @@ describe('FlyScreen', () => {
       const [run] = loadRuns();
       expect(run).not.toHaveProperty('motorDesignation');
       mount({ run, changedSince: ['the motor'] });
-      expect(notes()[0]).toContain('Flown with Cesaroni H123-9 at ');
+      expect(notes()[0]).toContain('Flown with Cesaroni H123-9 today at ');
     });
 
     it('lists every change, the way the Results tab does', () => {
@@ -476,7 +514,7 @@ describe('FlyScreen', () => {
     it('prints a verified plugged purchase name once in the stale-run notice', () => {
       const run = { ...FLOWN, manufacturer: 'AeroTech', motor: 'I65W', motorDisplayName: 'I65W-PS', delayS: Infinity };
       mount({ run, changedSince: ['the design'] });
-      expect(notes()[0]).toContain('Flown with AeroTech I65W-PS at ');
+      expect(notes()[0]).toContain('Flown with AeroTech I65W-PS today at ');
     });
 
     it('names a plugged motor as plugged, not as an Infinity-second delay', () => {
@@ -490,7 +528,7 @@ describe('FlyScreen', () => {
       ['AeroTech', 'N1975W-PS', Infinity, 'AeroTech N1975W-PS'],
     ])('uses the shared flown motor label for %s %s', (manufacturer, motor, delayS, label) => {
       mount({ run: { ...FLOWN, manufacturer, motor, delayS }, changedSince: ['the design'] });
-      expect(notes()[0]).toContain(`Flown with ${label} at `);
+      expect(notes()[0]).toContain(`Flown with ${label} today at `);
     });
 
     it('names a Batch combination as the report header does, with no delay hung on its last leg', () => {
@@ -504,14 +542,14 @@ describe('FlyScreen', () => {
         },
         changedSince: ['the launch conditions'],
       });
-      expect(notes()[0]).toMatch(/Flown with 4× G80 \+ 2× F39 \(AT\+CTI\) at .+ — the launch conditions changed since/);
+      expect(notes()[0]).toMatch(/Flown with 4× G80 \+ 2× F39 \(AT\+CTI\) today at .+ — the launch conditions changed since/);
       expect(notes()[0]).not.toContain('F39-7');
     });
 
     it('names a stored mixed run that lacks its motor without "undefined" (closure audit of v0.194, row E)', () => {
       const { motor: _motor, ...stored } = { ...FLOWN, manufacturer: 'AT+CTI', delayS: 7, motorConfig: 'mixed 4+2' };
       mount({ run: stored as typeof FLOWN, changedSince: ['the design'] });
-      expect(notes()[0]).toMatch(/Flown with — \(AT\+CTI\) at /);
+      expect(notes()[0]).toMatch(/Flown with — \(AT\+CTI\) today at /);
       expect(notes()[0]).not.toContain('undefined');
     });
 
@@ -520,10 +558,12 @@ describe('FlyScreen', () => {
       expect(notes()[0]).toContain('Estes C6-3');
     });
 
-    it('says nothing when nothing changed, or when it cannot be told', () => {
+    it('Dec21:S3c-8 discloses an unknown design match with the recorded date and clears it when a match is known', () => {
       mount({ run: FLOWN, changedSince: [] });
       expect(notes()).toEqual([]);
       mount({ run: FLOWN, changedSince: null });
+      expect(notes()).toEqual([`Saved flight ${formatRunWhenProse(FLOWN.when)}. Design match unknown. Press Launch to fly the current design.`]);
+      mount({ run: null, changedSince: null });
       expect(notes()).toEqual([]);
     });
 

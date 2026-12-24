@@ -60,6 +60,14 @@ const mount = (id: string, flight?: DesignFlightContext) => act(() => root.rende
 ));
 const group = (label: string) => host.querySelector<HTMLElement>(`[role="group"][aria-label="${label}"]`);
 
+it('Dec21:S3c-g2 makes controls and closing quotes visible in the quoted configuration name', () => {
+  mount('booster', context({ configLabel: 'Club\u202E” field' }));
+  const text = group('Separation')?.textContent;
+  expect(text).toContain('not flown in “Club[U+202E][U+201D] field”');
+  expect(text).toContain('In “Club[U+202E][U+201D] field”: overridden');
+  expect(text).not.toContain('\u202E');
+});
+
 it('N032 Design reads deployment and separation heights using Altitude', () => {
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { altitude: 'ft', distance: 'km' } }));
   const chute = { ...node('ribbon'), deployEvent: 'altitude', deployAltitude: 152.4 };

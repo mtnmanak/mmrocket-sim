@@ -14,6 +14,36 @@ const predictions: DesktopStoredPrediction[] = [
   { name: 'Other flight', configId: 'a', data: { maxAltitude: 234 } },
 ];
 
+it('Dec21:S3c-b12 qualifies an incomplete app prediction comparison and its recorded-climb figures', () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const run = { flightConfigId: 'a', maxAltitude: 32, timeToApogee: 1,
+    mainFlightEvents: { apogee: false, landing: false }, simWarnings: [{ key: 'INCOMPLETE_FLIGHT', message: '' }] } as SimRun;
+  const render = (flight: SimRun) => act(() => root.render(<PrefsProvider>
+    <DesktopPredictions configId="a" predictions={predictions} run={flight} />
+  </PrefsProvider>));
+  const appApogeeTime = () => [...host.querySelectorAll('tbody tr')]
+    .find(row => row.querySelector('th')?.textContent === 'Time to apogee (s)')?.querySelector('td:last-child')?.textContent;
+  try {
+    render(run);
+    expect(host.querySelector('thead')?.textContent).toContain('The app (incomplete flight)');
+    expect(host.textContent).toContain('recorded part of the climb');
+    expect(host.querySelector('tbody th')?.textContent).toContain('highest recorded');
+    expect(appApogeeTime()).toBe('—');
+    render({ ...run, mainFlightEvents: { apogee: true, landing: false } } as SimRun);
+    expect(host.textContent).toContain('recorded samples');
+    expect(host.textContent).not.toContain('recorded part of the climb');
+    expect(appApogeeTime()).toBe('1.00');
+    render({ ...run, mainFlightEvents: { apogee: true, landing: true } } as SimRun);
+    expect(host.querySelector('thead')?.textContent).toContain('The app (shown run)');
+    expect(host.textContent).not.toContain('recorded samples');
+    // A run saved before the events were recorded, cut off at its highest sample.
+    render({ ...run, mainFlightEvents: undefined, landingRate: null, totalFlightTime: 1 } as SimRun);
+    expect(host.querySelector('tbody th')?.textContent).toContain('highest recorded');
+    expect(appApogeeTime()).toBe('—');
+  } finally { act(() => root.unmount()); }
+});
+
 describe('desktop prediction comparison', () => {
   it('Dec21:BX-8 explains the desktop flight time when an event occurs on the ground', () => {
     const host = document.createElement('div');

@@ -12,6 +12,7 @@ export function FlightExportLayoutDialog({ layout, onClose }: {
   onClose: () => void;
 }) {
   const { prefs, editPrefs } = usePrefs();
+  const [openedLayout] = useState(layout);
   const [name, setName] = useState(layout?.name ?? '');
   const [columns, setColumns] = useState<FlightExportLayout['columns']>(() => layout?.columns ?? catalog.map(c => ({
     key: c.key, unit: c.quantity ? prefs.units[c.quantity] : c.si,
@@ -33,20 +34,26 @@ export function FlightExportLayoutDialog({ layout, onClose }: {
   };
   const save = () => {
     if (!name.trim() || !columns.length) { setError('Enter a layout name and select at least one column.'); return; }
-    const saved = { id: layout?.id ?? configUuid(), name: name.trim(), columns, events };
+    const saved = { id: openedLayout?.id ?? configUuid(), name: name.trim(), columns, events };
     const failure = editPrefs(stored => {
       const layouts = stored.flightExportLayouts ?? [];
-      const exists = layouts.some(l => l.id === saved.id);
-      if (layout && !exists) return 'This export layout was removed in another tab.';
-      return { ...stored, flightExportLayouts: exists ? layouts.map(l => l.id === saved.id ? saved : l) : [...layouts, saved],
+      if (openedLayout) {
+        const current = layouts.find(l => l.id === openedLayout.id);
+        if (!current) return 'This export layout was removed in another tab.';
+        if (current.name !== openedLayout.name || current.events.from !== openedLayout.events.from
+          || current.events.to !== openedLayout.events.to || JSON.stringify(current.columns) !== JSON.stringify(openedLayout.columns)) {
+          return 'This export layout was changed in another tab. Reopen it to edit the latest version.';
+        }
+      }
+      return { ...stored, flightExportLayouts: openedLayout ? layouts.map(l => l.id === saved.id ? saved : l) : [...layouts, saved],
         flightExportLayoutId: saved.id };
     });
     if (failure) { setError(failure); return; }
     onClose();
   };
-  return <Modal label={layout ? 'Edit export layout' : 'New export layout'} onClose={onClose}>
+  return <Modal label={openedLayout ? 'Edit export layout' : 'New export layout'} onClose={onClose}>
     <div className="flight-export-layout-editor">
-    <h2>{layout ? 'Edit export layout' : 'New export layout'}</h2>
+    <h2>{openedLayout ? 'Edit export layout' : 'New export layout'}</h2>
     <label style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>Layout name
       <input style={{ minWidth: 0, maxWidth: '100%' }} aria-label="Layout name" value={name} onChange={e => setName(e.target.value)} /></label>
     <p className="chart-comparison-note">These choices apply to CSV and XLSX. Missing series stay blank.

@@ -300,6 +300,43 @@ it.each([undefined, 'Unmatched\u202e motor'])(
 );
 
 describe('CFG-1 comparison and summary', () => {
+  it('Dec21:S7f-b4 distinguishes identical burnout settings with and without a source', () => {
+    const host = document.createElement('div'), root = createRoot(host);
+    const staged = { components: [
+      { type: 'stage', id: 'upper', children: [{ type: 'innertube', id: 'mount', motorMount: true }] },
+      { type: 'stage', id: 'lower', children: [{ type: 'innertube', id: 'lower-mount', motorMount: true }] },
+    ] } satisfies typeof tree;
+    const tuple = { event: 'burnout' as const, delay: 2 };
+    const saved = { ...config, motors: { ...config.motors, 'lower-mount': config.motors.mount! },
+      ignitions: { mount: tuple, 'lower-mount': tuple } };
+    try {
+      act(() => root.render(<PrefsProvider><ConfigOverview tree={staged} configs={[saved]}
+        activeConfigId={saved.id} onApply={noop} onShowPart={noop} /></PrefsProvider>));
+      showGrid(host);
+      const cells = host.querySelectorAll('tbody td:nth-child(-n+3)');
+      expect(cells).toHaveLength(2);
+      expect(cells[0]?.textContent).toContain('Lower stage burnout');
+      expect(cells[1]?.textContent).toContain('Does not ignite because no lower stage supplies this event');
+    } finally { act(() => root.unmount()); }
+  });
+  it('Dec21:S3c-b9 suppresses a retained Never delay with or without a loaded motor', () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const never = { event: 'never' as const, delay: 5 };
+    try {
+      act(() => root.render(<PrefsProvider><ConfigOverview tree={tree} activeConfigId="a" onApply={noop} onShowPart={noop}
+        configs={[{ ...config, ignitions: { mount: never } }, { ...config, id: 'b', motors: {}, ignitions: { mount: never } }]} />
+      </PrefsProvider>));
+      showGrid(host);
+      const cells = [...host.querySelectorAll('tbody tr')].map(row => row.querySelector('td')?.textContent);
+      expect(cells).toHaveLength(2);
+      for (const cell of cells) {
+        expect(cell).toContain('Never');
+        expect(cell).not.toContain('delay 5 s');
+      }
+      expect(never.delay).toBe(5);
+    } finally { act(() => root.unmount()); }
+  });
   it('A25:6-4 disables applying another configuration while loading but permits active navigation', () => {
     const host = document.createElement('div'), root = createRoot(host);
     const onApply = vi.fn(), onShowPart = vi.fn();

@@ -188,6 +188,7 @@ export function loadRuns(): SimRun[] {
         delete r.nozzleImpulses;
       }
       if (r.importedSummary || !validWindAngleReserve(r.windAngleReserve)) delete r.windAngleReserve;
+      if (typeof r.mainFlightEvents?.apogee !== 'boolean' || typeof r.mainFlightEvents.landing !== 'boolean') delete r.mainFlightEvents;
       if (Array.isArray(r.flownCurves)) r.flownCurves = r.flownCurves.filter(validFlownCurveReport);
       else delete r.flownCurves;
       if (r.unweighed !== 'airframe' && r.unweighed !== 'pad') delete r.unweighed;

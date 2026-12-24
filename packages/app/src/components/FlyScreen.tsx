@@ -1,4 +1,4 @@
-import { effectiveSafetyLimits } from '../services/safetyLimits.js';
+import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatSafetyLimit, type SafetyLimits } from '../services/safetyLimits.js';
 import { savedConfigLabel, type SavedConfig } from '../model/design.js';
 import { recordedConfiguration, runConfigurationLabel } from '../services/runConfiguration.js';
 import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasLegacyLaunchPeers, runMotorName } from '../services/batchLoadout.js';
@@ -98,8 +98,8 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
   staleModel?: string | null;
   /**
    * What has changed since the shown run was flown, the model excepted (it
-   * has its own note): App's `changedSinceNonModel`. Empty or null = nothing
-   * to say, or it cannot be told.
+   * has its own note). An empty list means there are no non-model changes.
+   * Null means the recorded design and loadout could not be matched.
    *
    * Without it, a run picked in Saved simulations showed its apogee, optimum
    * delay and descent here unmarked beside a different rocket or motor — on
@@ -126,8 +126,13 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
   const separateWeather = weather ? separateWeatherReceipt(launch, weather) : null;
   const windNoteId = useId();
   const windAdvice = groundWindAdvice(launch.windAverage, prefs.units);
+  const safety = effectiveSafetyLimits(info?.safetyLimits);
   const stab = completeLoadout && info && hasAerodynamicForce(info) && hasLoadedCg(info)
-    ? stabilityGlyphClass(shownStability(info), info.stabilityFloorCal, effectiveSafetyLimits(info.safetyLimits)) : null;
+    ? stabilityGlyphClass(shownStability(info), info.stabilityFloorCal, safety) : null;
+  const personalBand = safety.minStaticMargin !== DEFAULT_SAFETY_LIMITS.minStaticMargin
+    || safety.maxStaticMargin !== DEFAULT_SAFETY_LIMITS.maxStaticMargin;
+  const band = (limits: Pick<SafetyLimits, 'minStaticMargin' | 'maxStaticMargin'>) =>
+    `${formatSafetyLimit('minStaticMargin', limits.minStaticMargin, prefs.units).replace(/ cal$/, '')}–${formatSafetyLimit('maxStaticMargin', limits.maxStaticMargin, prefs.units)}`;
   const descent = run ? (run.landingRate ?? run.groundHitVelocity) : null;
   const mountOptimum = run ? candidateDelayText(run, 'rawOptimum', v => `${v.toFixed(1)} s`) : null;
 
@@ -136,7 +141,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
       <div className="stat-label">{label}</div>
       <div className={`stat-value${opts?.muted ? ' stat-value-muted' : ''}`}>
         {value}
-        {unit && <span className="stat-unit">{unit}</span>}
+        {unit && <><wbr /><span className="stat-unit">{unit}</span></>}
       </div>
     </div>
   );
@@ -152,6 +157,8 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
           </span>
         )}
       </div>
+      {info && stab && personalBand
+        && <p className="download-caption">Your stability band {band(safety)} (default {band(DEFAULT_SAFETY_LIMITS)})</p>}
 
       <div className="fly-main">
         <div className="fly-rocket rocket-stage">
@@ -190,7 +197,11 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
               selected — press Launch to re-fly.
             </p>
           )}</div>
-          <div role="status" className={run && changedSince && changedSince.length > 0 ? undefined : 'sr-only'}>{run && changedSince && changedSince.length > 0 && (
+          <div role="status" className={run && (changedSince === null || changedSince?.length) ? undefined : 'sr-only'}>{run && (changedSince === null ? (
+            <p className="fly-stale message-tier message-caution">
+              Saved flight {formatRunWhenProse(run.when)}. Design match unknown. Press Launch to fly the current design.
+            </p>
+          ) : !!changedSince?.length && (
             // The Results tab's provenance note, phone-sized: what flew, and
             // what is different now. The motor is named because the Motor row
             // below shows the one loaded now, which may not be it.
@@ -200,7 +211,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
               {formatRunWhenProse(run.when)} — <strong>{describeRunChanges(changedSince)}</strong>.
               {' '}Press Launch to fly the current design.
             </p>
-          )}</div>
+          ))}</div>
           <NotesBlock flight={run?.id} surface="fly" controls={warningAck}
             previous={run && previousFlight ? previousNotes(previousFlight, prefs.units, run) : undefined}
             notes={[

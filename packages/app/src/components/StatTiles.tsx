@@ -10,6 +10,7 @@ import {
   formatRunStability, formatStability, hasAerodynamicForce, hasLoadedCg, runStabilityState, runStoppedEarly, shownCp, shownStability,
   normalizeStabilityFloor, stabilityDisplay, stabilityPercent, stabilityState,
   type DesignStaticInfo, type SimRun, type StabilityUnit,
+  reachedApogeeAt,
 } from '../services/simReport.js';
 import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.js';
 import { CD_REFERENCE_MACH } from '../services/designCd.js';
@@ -620,7 +621,7 @@ export const RESULT_TILE_METRICS: TileSpec[] = [
   { id: 'maxVelocity', label: 'Max velocity', render: (r, u) => ({ value: tileSi('velocity', u.vel, r.maxVelocity), quantity: 'velocity' }) },
   { id: 'maxMach', label: 'Max Mach', render: (r) => ({ value: tileFixed(r.maxMach, 2) }) },
   { id: 'maxAccel', label: 'Max accel', render: (r, u) => ({ value: tileSi('acceleration', u.acc, r.maxAcceleration), quantity: 'acceleration' }) },
-  { id: 'apogeeAt', label: 'Apogee at', render: (r) => ({ value: tileFixed(r.timeToApogee, 1), unit: 's' }) },
+  { id: 'apogeeAt', label: 'Apogee at', render: (r) => ({ value: tileFixed(reachedApogeeAt(r), 1), unit: 's' }) },
   {
     // "Landing rate" is the most-screenshotted string in the app, and from
     // v0.100 it means what a flyer means by it: the VERTICAL descent rate.

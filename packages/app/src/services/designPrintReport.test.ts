@@ -957,6 +957,15 @@ it('refuses an invalid stored delay vector without borrowing today’s assignmen
   expect(d.textContent).toContain('Primary motor ejection delay flown: 5 s');
 });
 
+it('Dec21:S3c-b12 prints no apogee for a flight that stopped while climbing', () => {
+  const text = (flown: SimRun) => doc(designPrintHtml({ ...input, run: flown })).textContent!;
+  const climbing = text({ ...run, mainFlightEvents: { apogee: false, landing: false } });
+  expect(climbing).toContain('Highest recorded altitude:');
+  expect(climbing).toContain('the flight stopped before apogee');
+  expect(climbing).not.toContain('time to apogee');
+  expect(text(run)).toContain('time to apogee: 7 s');
+});
+
 it('N032: prints heights in the Altitude unit and ground distance in Horizontal distance', () => {
   const units = { ...INITIAL_UNITS, altitude: 'ft', distance: 'km' };
   const flown = { ...run, landingDistanceM: 1500, densityAltitudeM: 152.4,

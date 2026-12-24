@@ -1043,6 +1043,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     app: comparisonCensus(fileURLToPath(new NodeURL('../', import.meta.url))),
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
+    // Dec21:S3c-b12 marks incomplete comparisons as recorded samples. No new flight threshold.
+    'components/DesktopPredictions.tsx': reviewedCensus.app['components/DesktopPredictions.tsx'] + 1,
+    // Dec21:S3c-1 checks the stored export layout against the recipe at open. Preference identity only.
+    'components/FlightExportLayoutDialog.tsx': reviewedCensus.app['components/FlightExportLayoutDialog.tsx'] + 1,
+    // Dec21:S3c-9 removes the ceiling disclosure comparison. NumField uses its existing bound checks.
     // Dec21:S1e-3: "catalogue changed" gives retry advice for a publication swap.
     // It compares no physical quantity. Covered in thrustcurve.snapshotCurves.test.ts.
     'services/thrustcurve.ts': 14,

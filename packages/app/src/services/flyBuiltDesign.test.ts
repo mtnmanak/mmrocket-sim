@@ -817,6 +817,12 @@ async function bothWays(state: DesignState, aero: AeroState, nozzleTerms?: Built
   if (!compareFinishes) expect(out.compareFinishes).toBeUndefined();
   expect(upgraded).toBe(refUpgraded);
   expect(comparable(out.run)).toStrictEqual(comparable(ref.run));
+  const mainFlightEvents = {
+    apogee: ref.res.events.some(event => event.type === 'APOGEE'),
+    landing: ref.res.events.some(event => event.type === 'GROUND_HIT'),
+  };
+  expect(out.run.mainFlightEvents).toEqual(mainFlightEvents);
+  expect(ref.run.mainFlightEvents).toEqual(mainFlightEvents);
   expect(commentAcksAlign(out.run)).toBe(true);
   if (out.run.simWarningAcks) expect(out.run.simWarningAcks).toHaveLength(out.run.simWarnings!.length);
   expect(out.run.stabilityFloorCal).toBe(b.built.info.stabilityFloorCal);

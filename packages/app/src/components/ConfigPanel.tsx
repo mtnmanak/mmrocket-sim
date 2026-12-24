@@ -86,6 +86,7 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
   const overrides = useMemo(() => activeFlightOverrides(configs, activeConfigId, detachedOverrides),
     [configs, activeConfigId, detachedOverrides]);
   const hasOverrides = Object.values(overrides).some(map => Object.keys(map ?? {}).length > 0);
+  const resetScope = active ? 'in this configuration' : 'in the working settings';
   const working = isWorkingSettings({ active: !!active, hasMotors,
     hasUnmatched: Object.keys(unmatchedRefs ?? {}).length > 0, hasOverrides });
   const summary = useMemo(() => tree ? describeFlightOverrides(tree, overrides, motors ?? active?.motors ?? {},
@@ -160,9 +161,9 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
     <p id={summaryId} className="comp-stats">{summary?.shortText ?? (active || working
       ? "Uses every part's own setting." : "No configuration: the parts' own settings, with no motors")}</p>
     {hasOverrides && <button ref={resetButton} className="file-btn" onClick={() => setResetting(true)}>
-      Reset every override in this configuration
+      Reset every override {resetScope}
     </button>}
-    {resetting && <ConfigResetConfirmation onCancel={() => { setResetting(false); resetButton.current?.focus(); }}
+    {resetting && <ConfigResetConfirmation scope={resetScope} onCancel={() => { setResetting(false); resetButton.current?.focus(); }}
       onReset={() => { setResetting(false); onResetOverrides?.(); chooser.current?.focus(); }} />}
   </section>;
 }
@@ -175,14 +176,14 @@ function configOptionValue(id: string): string {
   return !id || id === WORKING_OPTION || id.startsWith(CONFIG_OPTION_ESCAPE) ? CONFIG_OPTION_ESCAPE + id : id;
 }
 
-function ConfigResetConfirmation({ onCancel, onReset }: { onCancel: () => void; onReset: () => void }) {
+function ConfigResetConfirmation({ scope, onCancel, onReset }: { scope: string; onCancel: () => void; onReset: () => void }) {
   const cancel = useRef<HTMLButtonElement>(null);
   const descriptionId = useId();
   useEffect(() => { cancel.current?.focus(); }, []);
   return <div role="group" aria-label="Reset every override?" aria-describedby={descriptionId} onKeyDown={e => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); }
   }}>
-    <p id={descriptionId}>Reset recovery, stage separation and ignition to the parts' own settings in this configuration?</p>
+    <p id={descriptionId}>Reset recovery, stage separation and ignition to the parts' own settings {scope}?</p>
     <button className="file-btn file-btn-danger" onClick={onReset}>Confirm reset every override</button>{' '}
     <button className="file-btn" ref={cancel} onClick={onCancel}>Cancel</button>
   </div>;

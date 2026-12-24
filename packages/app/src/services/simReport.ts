@@ -539,6 +539,21 @@ export function runStoppedEarly(run: Pick<SimRun, 'simWarnings'>): boolean {
   return run.simWarnings?.some((w) => w.key === 'SIM_ABORT' || w.key === 'INCOMPLETE_FLIGHT') ?? false;
 }
 
+/** Older runs lack events; their reported landing rate can rule out a main-branch stop. */
+export function mainFlightIncomplete(run: SimRun): boolean {
+  return run.mainFlightEvents ? !run.mainFlightEvents.landing
+    : run.landingRate === null && runStoppedEarly(run);
+}
+
+/** No apogee on the main flight. An older run has no events, but one that was cut off while climbing is highest at its end. */
+export function mainFlightStoppedClimbing(run: SimRun): boolean {
+  return run.mainFlightEvents ? !run.mainFlightEvents.apogee
+    : mainFlightIncomplete(run) && !(run.timeToApogee < run.totalFlightTime);
+}
+
+/** Null when the main flight stopped before its top: the stored time is then that of the last sample. */
+export const reachedApogeeAt = (run: SimRun): number | null => mainFlightStoppedClimbing(run) ? null : run.timeToApogee;
+
 /** Report checks also emit Danger without a corresponding engine warning key. */
 export function runHasDanger(run: SimRun): boolean {
   return (run.simWarnings?.some(w => warningTier(flightWarningCode(w)) === 'danger') ?? false)
@@ -865,6 +880,8 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   cantedFins?: boolean;
   /** Sampled ascent peaks (Pa and Pa·rad); absent on older stored runs. */
   loads?: FlightLoads;
+  /** Events from the same main branch as the figures, retained without its series. */
+  mainFlightEvents?: { apogee: boolean; landing: boolean };
 
   windAvg: number;
   /** Gust setting at the pad (m/s), blended by height for a profile and frozen at launch. */
@@ -1372,7 +1389,7 @@ export function formatRunWhenProse(when: number, now: number = Date.now()): stri
   if (!Number.isFinite(when) || Number.isNaN(d.getTime())) return 'at an unknown time';
   const ref = new Date(now);
   const clock = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  if (ref.toDateString() === d.toDateString()) return `at ${clock}`;
+  if (ref.toDateString() === d.toDateString()) return `today at ${clock}`;
   const date = d.toLocaleDateString(undefined, {
     month: 'short',
     day: 'numeric',
@@ -3683,6 +3700,7 @@ export function buildSimRun(input: {
     maxRollRateRadS,
     ...(input.advisoryTree ? { cantedFins: hasRollForcing(input.advisoryTree) } : {}),
     loads: flightLoads(result),
+    mainFlightEvents: { apogee: eventTime(result, 'APOGEE') !== null, landing: tGround !== null },
     windAvg: launch.windAverage,
     windSigma: launch.windLevels?.length ? profileSurface(launch.windLevels).windStdDev : launch.windStdDev,
     ...(launch.windLevels?.length ? { windLevels: launch.windLevels.map((l) => ({ ...l })),

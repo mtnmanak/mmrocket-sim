@@ -1,6 +1,7 @@
 import type { FlightEvent, FlightResult, FlightSeries } from '@online-openrocket/engine';
 
 export const LOAD_WINDOW = 'Launch through apogee, stopping before recovery deployment or tumbling';
+export const PARTIAL_LOAD_WINDOW = 'Loads cover only the recorded part of the climb, stopping before recovery deployment or tumbling';
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 export interface LoadPeak {

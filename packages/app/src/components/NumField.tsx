@@ -37,7 +37,7 @@ const NO_TEXT: ReadonlySet<string> = new Set();
  *   nothing and just takes focus.
  */
 export function NumField({
-  value, onCommit, nullable = false, min, max, allowNegative = false,
+  value, onCommit, nullable = false, min, max: configuredMax, retainAboveMax = false, allowNegative = false,
   integer = false, step = 1, placeholder, autoValue, ariaLabel, id, invalid = false, describedBy,
   clampToMax = false, clampToBounds = false, onClamp, validate, onEditStart, onEditEnd, onEditCancel,
   keepInvalidDraft = false,
@@ -53,6 +53,8 @@ export function NumField({
   nullable?: boolean;
   min?: number;
   max?: number;
+  /** A retained value above max is the ceiling until this edit loses focus. */
+  retainAboveMax?: boolean;
   allowNegative?: boolean;
   integer?: boolean;
   step?: number;
@@ -144,6 +146,9 @@ export function NumField({
   const [ownText, setOwnText] = useState<ReadonlySet<string>>(NO_TEXT);
   const [focusSeed, setFocusSeed] = useState<{ text: string; value: number | undefined } | null>(null);
 
+  const retainedMax = focusSeed ? focusSeed.value : value;
+  const max = retainAboveMax && configuredMax !== undefined && retainedMax !== undefined
+    ? Math.max(configuredMax, retainedMax) : configuredMax;
   const lowBound = min !== undefined ? min : (allowNegative ? undefined : 0);
   /**
    * iOS's decimal pad has no minus key, so a field that takes a negative gets

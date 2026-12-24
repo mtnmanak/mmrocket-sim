@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
 import type { IgnitionEvent } from '@online-openrocket/engine';
 import type { IgnitionTuple } from '../model/design.js';
-import { describeFlownIgnition, flownIgnition } from '../services/flightOverrideSummary.js';
-import { sparsify } from '../services/flightState.js';
+import { describeFlownIgnition, ignitionOverrideFliesDifferently, unlitIgnitionReason, unlitIgnitionText } from '../services/flightOverrideSummary.js';
+import { DEFAULT_MAX_FLIGHT_TIME_S } from '../services/launchConditions.js';
 import { Note } from './Note.js';
 import { IGNITION_EVENT_LABELS } from '../services/flightOverrideText.js';
 import { defaultFlightScope, FlightScopeChoice, type FlightEditScope } from './ConfigPartEditors.js';
@@ -14,12 +14,13 @@ import { NumField } from './NumField.js';
  * the mount's own setting, or the active owner's override. A switched owner
  * starts again from its own default scope; the controls stay mounted.
  */
-export function MountIgnitionField({ mountId, mountName, ownerKey, own, override, overrideLabel, isStaged,
+export function MountIgnitionField({ mountId, mountName, ownerKey, own, override, overrideLabel, isStaged, withoutSourceStage,
   onEdit, onEditStart, onEditEnd, onEditCancel, onReset }: {
   mountId: string; mountName: string; ownerKey: string;
   own: IgnitionTuple; override: IgnitionTuple | undefined;
   /** The override scope's wording; null when no configuration or working set is active. */
   overrideLabel: string | null; isStaged: boolean;
+  withoutSourceStage: boolean;
   onEdit: (scope: FlightEditScope, tuple: IgnitionTuple, numeric: boolean) => void;
   onEditStart: () => void;
   onEditEnd: (scope: FlightEditScope, tuple: IgnitionTuple) => void;
@@ -44,15 +45,21 @@ export function MountIgnitionField({ mountId, mountName, ownerKey, own, override
   // The Launch warning's comparison (describeFlightOverrides): an override that
   // flies differently is Caution, as on the Recovery and Stages rows (D7 I10);
   // one that flies the same is said quietly (review of b9-int, finding 12).
-  const differs = !!override && sparsify(flownIgnition(own), flownIgnition(override)) !== undefined;
+  const differs = !!override && ignitionOverrideFliesDifferently(own, override, withoutSourceStage);
+  const describe = (tuple: IgnitionTuple) => {
+    const reason = unlitIgnitionReason(tuple.event, withoutSourceStage);
+    return reason ? `Does ${unlitIgnitionText(reason)}` : describeFlownIgnition(tuple);
+  };
+  // "Never" is a setting; an event that no stage supplies needs the reason.
+  const ownText = own.event === 'never' ? describeFlownIgnition(own) : describe(own);
   return <div className="mount-ignition-field">
     <label htmlFor={`ignition-${mountId}`}>Ignition</label>
     {override
       ? <Note as="p" tier={differs ? 'caution' : 'information'} className="comp-stats">
-        Ignition: <strong>overridden here</strong> — {describeFlownIgnition(override)}; own setting: {describeFlownIgnition(own)}
+        Ignition: <strong>overridden here</strong> — {describe(override)}; own setting: {ownText}
         {differs ? '.' : ' (flies the same as the own setting).'}
       </Note>
-      : <p className="comp-stats">Ignition: uses the mount's own setting — {describeFlownIgnition(own)}.</p>}
+      : <p className="comp-stats">Ignition: uses the mount's own setting — {ownText}.</p>}
     {overrideLabel !== null && <FlightScopeChoice scope={scope} overrideLabel={overrideLabel} onChange={setScope}
       legend="Ignition changes apply to" />}
     {override && <button type="button" className="file-btn" onClick={() => {
@@ -84,7 +91,9 @@ export function MountIgnitionField({ mountId, mountName, ownerKey, own, override
           onEditCancel={onEditCancel}
           onEditEnd={() => onEditEnd(scope, shown)}
           step={0.5}
-          max={60}
+          max={DEFAULT_MAX_FLIGHT_TIME_S}
+          retainAboveMax
+          clampToMax
           ariaLabel={`Ignition delay for ${mountName}`}
           onCommit={(v, editing) => {
             if (v === null) return;

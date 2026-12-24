@@ -8,6 +8,40 @@ import { FlightLoadStats } from './FlightLoadStats.js';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+it('Dec21:S3c-b2 describes flight loads from an interrupted climb as partial, even with a time of peak altitude', () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const peak = { value: 2000, time: 1, altitude: 32, mach: 0.5, aoa: 0.1 };
+  const run = { when: 0, timeToApogee: 1, loads: { maxQ: peak, maxQAlpha: { ...peak, value: 200 } },
+    mainFlightEvents: { apogee: false, landing: false }, simWarnings: [{ key: 'INCOMPLETE_FLIGHT', message: '' }] } as SimRun;
+  const render = (flight: SimRun) => act(() => root.render(<PrefsProvider><FlightLoadStats run={flight} currentDesignChanges={[]} /></PrefsProvider>));
+  try {
+    render(run);
+    expect(host.textContent).toContain('recorded part of the climb');
+    expect(host.textContent).toContain('flight stopped early');
+    expect(host.textContent).not.toContain('Launch through apogee');
+    expect(host.textContent).toContain('20 mbar at 1.000 s');
+    render({ ...run, mainFlightEvents: { apogee: true, landing: false } } as SimRun);
+    expect(host.textContent).toContain('Launch through apogee, stopping before recovery deployment or tumbling.');
+    expect(host.textContent).toContain('flight stopped early');
+    // A branch warning remains when only the booster has aborted.
+    render({ ...run, mainFlightEvents: { apogee: true, landing: true } } as SimRun);
+    expect(host.textContent).not.toContain('flight stopped early');
+    expect(host.textContent).not.toContain('recorded part of the climb');
+    // Records from before the events: cut off while climbing, cut off on the way down, and only a booster aborted.
+    const old = { ...run, mainFlightEvents: undefined, landingRate: null, totalFlightTime: 1 } as SimRun;
+    render(old);
+    expect(host.textContent).toContain('recorded part of the climb');
+    expect(host.textContent).toContain('flight stopped early');
+    render({ ...old, totalFlightTime: 4 });
+    expect(host.textContent).toContain('Launch through apogee, stopping');
+    expect(host.textContent).toContain('flight stopped early');
+    render({ ...old, totalFlightTime: 40, landingRate: 5 });
+    expect(host.textContent).toContain('Launch through apogee, stopping');
+    expect(host.textContent).not.toContain('flight stopped early');
+  } finally { act(() => root.unmount()); }
+});
+
 it.each(['°', 'rad'])('HF13 r2 treats sub-microradian numerical drift as zero in %s', angle => {
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { angle } }));
   const host = document.createElement('div'), root = createRoot(host);

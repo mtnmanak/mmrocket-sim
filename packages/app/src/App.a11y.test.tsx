@@ -10,6 +10,7 @@ import { loadCatalogueMotor } from './services/motorMatch.js';
 import { addStage, defaultTree, motorMounts } from './tree/treeModel.js';
 import { APP_VERSION } from './version.js';
 import { sessionDebugLog } from './services/sessionDebugLog.js';
+import type { SimRun } from './services/simReport.js';
 
 /**
  * App-level accessibility from the 2026-09-22 audit (rows 443, 444, 445, 453,
@@ -380,6 +381,63 @@ describe('App — accessibility, as rendered', () => {
    * words beside it — the same sentence the tooltip carries, so the two cannot
    * differ. A screen reader heard a stale apogee as current.
    */
+  it('Dec21:S2-7 discloses the date and unknown design match of an older saved flight on Design and Fly', async () => {
+    const when = new Date(2020, 3, 2, 10).getTime();
+    const date = new Date(when).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    const clock = new Date(when).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    localStorage.setItem(RUNS_KEY, JSON.stringify([{ id: 'old-batch', batch: true, when, rocket: 'Old batch',
+      motor: 'C6', maxAltitude: 122, maxVelocity: 25 }]));
+    const host = await mountApp();
+    await openTab(host, 'Results');
+    const history = [...host.querySelectorAll('h2')].find(h => h.textContent?.startsWith('Saved simulations'))!.closest('.panel')!;
+    await act(async () => history.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click());
+    const row = history.querySelector<HTMLElement>('tr.motor-row')!;
+    await act(async () => { row.click(); });
+    await openTab(host, 'Design');
+    const apogee = host.querySelector<HTMLElement>('.vitals-item-apogee')!;
+    expect(apogee.title).toContain(`Apogee of the saved flight on ${date} at ${clock}. Design match unknown.`);
+    expect(apogee.querySelector('.vitals-stale')?.textContent).toContain('design match unknown');
+    await openTab(host, 'Fly');
+    expect(host.querySelector('.fly-stale')?.textContent).toContain(`Saved flight on ${date} at ${clock}. Design match unknown.`);
+  }, 30000);
+
+  it('Dec21:S2-7 dates a matched saved run, an aero mismatch and a launch-conditions mismatch', async () => {
+    await launch(await mountApp());
+    const [run] = JSON.parse(localStorage.getItem(RUNS_KEY)!) as SimRun[];
+    const { root, host: originalHost } = mounted.pop()!;
+    await act(async () => root.unmount());
+    originalHost.remove();
+
+    const when = new Date();
+    when.setHours(6, 41, 0, 0);
+    const older = new Date(2020, 3, 2, 10);
+    localStorage.setItem(RUNS_KEY, JSON.stringify([{ ...run, when: +when, rocket: 'Matched history' },
+      { ...run, id: 'changed-launch', rocket: 'Changed conditions', when: +older, conditionsKey: 'different conditions' }]));
+    const host = await mountApp();
+    await openTab(host, 'Results');
+    const history = [...host.querySelectorAll('h2')].find(h => h.textContent?.startsWith('Saved simulations'))!.closest('.panel')!;
+    await act(async () => history.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
+    const selectRun = async (name: string) => act(async () => [...history.querySelectorAll<HTMLElement>('tr.motor-row')]
+      .find(row => row.firstElementChild?.textContent === name)!.click());
+    const title = () => host.querySelector<HTMLElement>('.vitals-item-apogee')?.title;
+    await selectRun('Matched history');
+    const saved = `Apogee of the saved flight today at ${when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+    expect(title()).toBe(saved);
+    const aero = host.querySelector<HTMLSelectElement>('select[aria-label="Aerodynamics model (this session)"]')!;
+    const previous = aero.value;
+    const changeAero = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(aero, value);
+      aero.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await changeAero('eb');
+    expect(title()).toContain(`${saved}, which was flown on Rogers Modified Barrowman (Kbf)`);
+    await changeAero(previous);
+    await selectRun('Changed conditions');
+    const date = older.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    const clock = older.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    expect(title()).toContain(`Apogee of the flight on ${date} at ${clock} — the launch conditions changed since`);
+  }, 30000);
+
   it('row 444: a stale apogee carries its reason in words, the same words as its tooltip', async () => {
     const host = await mountApp();
     await launch(host);

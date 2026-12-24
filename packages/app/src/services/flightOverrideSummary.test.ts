@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { OrkRocket, type ComponentNode, type MotorSpec } from '@online-openrocket/engine';
 import type { DeploymentTuple, FlightTree, IgnitionTuple, MountMotor } from '../model/design.js';
-import { describeFlightOverrides, recordFlightOverrides } from './flightOverrideSummary.js';
+import { describeFlightOverrides, overrideFliesDifferently, recordFlightOverrides } from './flightOverrideSummary.js';
 
 const own: DeploymentTuple = { deployEvent: 'altitude', deployAltitude: 91.44, deployDelay: 0 };
 const flown: DeploymentTuple = { ...own, deployEvent: 'ejection' };
@@ -13,6 +13,44 @@ const tree: FlightTree = { components: [{ type: 'stage', id: 'sustainer', name: 
 const motor = { ignition: { event: 'automatic', delay: 0 } } as MountMotor;
 
 describe('launch override summary', () => {
+  it('Dec21:S7f-b4 keeps identical ignition overrides separate when only one mount has a source', () => {
+    const staged = structuredClone(tree);
+    staged.components[0]!.children = [{ type: 'innertube', id: 'upper', name: 'Upper mount', motorMount: true }];
+    const tuple = { event: 'burnout' as const, delay: 2 };
+    const summary = describeFlightOverrides(staged, { ignitions: { upper: tuple, mount: tuple } },
+      { upper: motor, mount: motor }, null, 'm')!;
+    expect(summary.text).toContain('motor mount “Upper mount”: it ignites at Lower stage burnout');
+    expect(summary.text).toContain('motor mount: it does not ignite because no lower stage supplies this event');
+  });
+
+  it.each(['never', 'burnout'] as const)('Dec21:S3c-b9 omits a Launch note when %s and the override both leave the motor unlit', event => {
+    const staged = { ...tree, ignitionDefaults: { mount: { event, delay: 2 } } };
+    expect(describeFlightOverrides(staged, { ignitions: { mount: { event: 'never', delay: 5 } } },
+      { mount: motor }, 'Club', 'm')).toBeNull();
+  });
+  it.each(['burnout', 'ejectioncharge'] as const)('Dec21:S7f-b4 discloses when a %s override has no source stage', event => {
+    const tuple = { event, delay: 2 };
+    const overrides = { ignitions: { mount: tuple } };
+    const mounts = { mount: motor };
+    const withSource = structuredClone(tree);
+    withSource.components[0]!.children = [withSource.components[1]!.children!.pop()!];
+    const summary = describeFlightOverrides(tree, overrides, mounts, null, 'm')!;
+    for (const text of [summary.text, summary.shortText]) expect(text).toContain('does not ignite because no lower stage supplies this event');
+    expect(summary.records[0]?.flies).toEqual(tuple);
+    expect(describeFlightOverrides(withSource, overrides, mounts, null, 'm')?.text).toContain('ignites at Lower stage');
+  });
+
+  it('Dec21:S7f-b8 compares deployment delays at the 1 ms scheduling floor and records larger delays as entered', () => {
+    const subMs = { ...own, deployDelay: 0.0005 };
+    const floor = { ...own, deployDelay: 0.001 };
+    const later = { ...own, deployDelay: 0.0015 };
+    expect(overrideFliesDifferently(own, subMs)).toBe(false);
+    expect(overrideFliesDifferently(own, floor)).toBe(false);
+    expect(overrideFliesDifferently(own, later)).toBe(true);
+    expect(recordFlightOverrides(tree, { deployments: { a: subMs } }, {})).toEqual([]);
+    expect(recordFlightOverrides(tree, { deployments: { a: later } }, {})[0]?.flies).toEqual(later);
+    expect(subMs.deployDelay).toBe(0.0005);
+  });
   it('J4 r3 gives blank names readable fallbacks in recorded override labels', () => {
     const t = structuredClone(tree);
     t.components[1]!.name = '   ';
@@ -108,7 +146,9 @@ describe('launch override summary', () => {
     expect(describeFlightOverrides(defaults, { deployments: { a: { ...own, deployEvent, deployDelay: 2 } } }, {}, null, 'm')).not.toBeNull();
   });
   it.each(['automatic', 'launch', 'burnout', 'ejectioncharge'] as const)('LW4 retains active ignition delay for %s', event => {
-    const defaults = { ...tree, ignitionDefaults: { mount: { event, delay: 0 } } };
+    const defaults = structuredClone(tree);
+    defaults.components[0]!.children = [defaults.components[1]!.children!.pop()!];
+    defaults.ignitionDefaults = { mount: { event, delay: 0 } };
     expect(describeFlightOverrides(defaults, { ignitions: { mount: { event, delay: 2 } } }, { mount: motor }, null, 'm')).not.toBeNull();
   });
   it.each(['LAUNCH', 'EJECTION_CHARGE', 'BURNOUT', 'NEVER', ' AUTOMATIC '])('LW4 folds ignition event %s like the flight runner', event => {

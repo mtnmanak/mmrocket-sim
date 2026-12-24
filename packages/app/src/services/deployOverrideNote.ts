@@ -4,6 +4,7 @@ import { foldDeployEvent, flownDeployEvent } from '../tree/deployEvent.js';
 import type { IgnitionTuple, SeparationTuple } from '../model/design.js';
 import { INITIAL_UNITS, noticeQuantity } from '../prefs/units.js';
 import { nameOr } from '../tree/treeModel.js';
+import { knownIgnitionEvent } from './ignitionEvent.js';
 
 /**
  * A recovery device whose flight configuration OVERRIDES its own deployment
@@ -47,6 +48,7 @@ export interface DeployOverride {
 export function sameDeployment(a: DeploySetting, b: DeploySetting): boolean {
   const event = flownDeployEvent(a.deployEvent);
   if (event !== flownDeployEvent(b.deployEvent)) return false;
+  if (event === 'never') return true;
   if (Math.abs(effectiveDeploymentDelay(a.deployDelay) - effectiveDeploymentDelay(b.deployDelay)) > 1e-9) return false;
   return event !== 'altitude' || Math.abs(a.deployAltitude - b.deployAltitude) <= 1e-6;
 }
@@ -65,7 +67,7 @@ export function describeDeployment(d: DeploySetting, altitudeUnit?: string, pare
   if (event === 'altitude') {
     s += `, ${noticeQuantity('altitude', d.deployAltitude, altitudeUnit ?? INITIAL_UNITS.altitude, { digits: 3, parenthesized })}`;
   }
-  if (d.deployDelay > 1e-9) s += ` + ${Number(d.deployDelay.toFixed(2))} s`;
+  if (event !== 'never' && d.deployDelay > 1e-9) s += ` + ${Number(d.deployDelay.toFixed(2))} s`;
   return s;
 }
 
@@ -103,13 +105,14 @@ export function flightParameterOverrideNote(
       const event = tuple.separationEvent;
       return (labels.get(event) ?? event)
         + (event.startsWith('altitude') ? `, ${noticeQuantity('altitude', tuple.separationAltitude, altitudeUnit ?? INITIAL_UNITS.altitude, { digits: 3, parenthesized })}` : '')
-        + (tuple.separationDelay ? ` + ${Number(tuple.separationDelay.toFixed(2))} s` : '');
+        + (event !== 'never' && tuple.separationDelay ? ` + ${Number(tuple.separationDelay.toFixed(2))} s` : '');
     }
     const labels: Record<IgnitionTuple['event'], string> = {
       automatic: "Automatic (launch / lower stage's ejection)", burnout: 'Lower stage burnout + delay (electronics)',
       launch: 'Launch + delay (timer)', ejectioncharge: 'Lower stage ejection charge + delay', never: 'Never',
     };
-    return `${Object.hasOwn(labels, tuple.event) ? labels[tuple.event] : noteField(tuple.event)}${tuple.delay ? ` + ${Number(tuple.delay.toFixed(2))} s` : ''}`;
+    const event = knownIgnitionEvent(tuple.event);
+    return `${event ? labels[event] : noteField(tuple.event)}${event !== 'never' && tuple.delay ? ` + ${Number(tuple.delay.toFixed(2))} s` : ''}`;
   };
   const where = configName ? `Flight configuration “${noteField(configName)}”` : 'The flight configuration this file opens with';
   const component = kind === 'separation' ? 'stage' : 'mount';

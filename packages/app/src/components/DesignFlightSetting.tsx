@@ -11,6 +11,7 @@ import { overrideFor } from '../services/flightState.js';
 import { separationTuple } from '../services/flightOverrideText.js';
 import { stages } from '../tree/treeModel.js';
 import { numOrNull } from '../tree/nodeNum.js';
+import { noteField } from '../services/noteField.js';
 
 /** The tab every flight setting below is edited on (CFG-SPEC D1/D2a). */
 const CONFIG_TAB_LINK = 'Set on Motors & Configuration ▸';
@@ -61,7 +62,7 @@ export function DesignFlightSetting({ tree, node, context }: {
   const flown = override === undefined ? null : 'deployEvent' in override
     ? describeFlownDeployment(override, unit) : describeFlownSeparation(override, unit);
   const differs = override !== undefined && overrideFliesDifferently(ownTuple, override);
-  const owner = context?.configLabel != null ? `In “${context.configLabel}”` : context?.detached ? 'In the working settings' : null;
+  const owner = context?.configLabel != null ? `In “${noteField(context.configLabel)}”` : context?.detached ? 'In the working settings' : null;
   const open = context?.onOpenPart;
   return <div className="design-flight-setting" role="group" aria-label={heading}>
     <div className="design-flight-head">
