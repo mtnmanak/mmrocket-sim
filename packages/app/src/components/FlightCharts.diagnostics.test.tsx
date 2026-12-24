@@ -2,10 +2,13 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { strFromU8, unzipSync } from 'fflate';
 import type { FlightResult } from '@online-openrocket/engine';
 import type uPlot from 'uplot';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { FlightCharts } from './FlightCharts.js';
+import { PRESETS } from '../flightChartModel.js';
+import * as fileName from '../services/fileName.js';
 
 const recorded = vi.hoisted(() => [] as { options: uPlot.Options; data: uPlot.AlignedData }[]);
 vi.mock('uplot', () => ({ default: class {
@@ -414,6 +417,12 @@ it('labels the roll-rate chart a rough estimate on a canted design only (decisio
   act(() => root.render(<PrefsProvider><FlightCharts result={flight} flightName="Starter" cantedFins /></PrefsProvider>));
   act(() => button('Stability diagnostics').click());
   expect(limitOf('Roll rate ÷ pitch natural frequency')).toBe(' — Rough estimate for canted fins');
+  const panel = [...host.querySelectorAll('.charts-grid > .chart-panel')]
+    .find(el => el.querySelector('h3')?.textContent?.startsWith('Roll rate ÷ pitch natural frequency'))!;
+  expect.soft(panel.querySelector('canvas')?.getAttribute('aria-label'), 'Dec21:S3b-b5 canvas')
+    .toContain('Rough estimate for canted fins');
+  expect(panel.querySelector('button[aria-label^="Save image"]')?.getAttribute('aria-label'), 'Dec21:S3b-b5 image')
+    .toContain('Rough estimate for canted fins');
   // Only the roll-rate chart carries it.
   expect(limitOf('Pitch natural frequency')).toBeNull();
   expect(limitOf('Stability margin (cal)')).toBeNull();
@@ -423,4 +432,83 @@ it('labels the roll-rate chart a rough estimate on a canted design only (decisio
   act(() => root.render(<PrefsProvider><FlightCharts result={flight} flightName="Starter" cantedFins={false} /></PrefsProvider>));
   expect(limitOf('Roll rate ÷ pitch natural frequency')).toBeNull();
   expect(note()!.textContent).not.toContain('rough estimate');
+});
+
+it.each(['X', 'Y'])('Dec21:S2-8 qualifies a custom plot with Roll rate on the %s axis', (axis) => {
+  const flight = result();
+  const render = (cantedFins: boolean) => act(() => root.render(
+    <PrefsProvider><FlightCharts result={flight} flightName="Starter" cantedFins={cantedFins} /></PrefsProvider>,
+  ));
+  render(true);
+  change([...host.querySelectorAll('label')].find(l => l.textContent?.startsWith('Comparison chart'))!.querySelector('select')!, 'custom');
+  change(host.querySelector(`[aria-label="Custom ${axis} axis"]`)!, 'dΦ');
+  const details = host.querySelector<HTMLDetailsElement>('.comparison-panel details')!;
+  act(() => { details.open = true; details.dispatchEvent(new Event('toggle')); });
+  const titles = () => {
+    const chart = host.querySelector('.comparison-panel')!;
+    return [
+      chart.querySelector('h3')?.textContent,
+      chart.querySelector('canvas')?.getAttribute('aria-label'),
+      chart.querySelector('button[aria-label^="Save image"]')?.getAttribute('aria-label'),
+      chart.querySelector('caption')?.textContent,
+    ];
+  };
+  for (const title of titles()) expect.soft(title).toContain('Rough estimate for canted fins');
+  render(false);
+  for (const title of titles()) expect(title).not.toContain('Rough estimate for canted fins');
+});
+
+it.each(['dΦ', 'rollPitchRatio'])('Dec21:S2-8 qualifies the table caption when %s is only on the right axis', key => {
+  const preset = { id: 'right-roll', title: 'Altitude + roll', x: 'time', left: ['altitude'], right: [key] };
+  PRESETS.push(preset);
+  try {
+    act(() => root.render(<PrefsProvider><FlightCharts result={result()} flightName="Starter" cantedFins /></PrefsProvider>));
+    change([...host.querySelectorAll('label')].find(l => l.textContent?.startsWith('Comparison chart'))!.querySelector('select')!, preset.id);
+    const details = host.querySelector<HTMLDetailsElement>('.comparison-panel details')!;
+    act(() => { details.open = true; details.dispatchEvent(new Event('toggle')); });
+    expect.soft(host.querySelector('.comparison-panel h3')?.textContent).toContain('Rough estimate for canted fins');
+    expect(details.querySelector('caption')?.textContent).toContain('Rough estimate for canted fins');
+  } finally {
+    PRESETS.pop();
+  }
+});
+
+it.each(['grouped', 'layout', 'ratio'] as const)('Dec21:S3b-b5 qualifies only affected %s workbook chart titles', async kind => {
+  if (kind === 'layout') localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({
+    flightExportLayoutId: 'roll', flightExportLayouts: [{ id: 'roll', name: 'Roll', events: {},
+      columns: [{ key: 'time', unit: 's' }, { key: 'altitude', unit: 'm' }, { key: 'dΦ', unit: 'rad/s' }] }],
+  }));
+  const flight = result();
+  if (kind === 'ratio') {
+    delete flight.series['dΦ'];
+    flight.series['rollPitchRatio'] = [null, 0.5, 1, null];
+  }
+  const save = vi.spyOn(fileName, 'downloadBlob').mockResolvedValue(undefined);
+  try {
+    const exportWorkbook = async (cantedFins: boolean) => {
+      act(() => root.render(<PrefsProvider><FlightCharts result={flight} flightName="Starter"
+        cantedFins={cantedFins} onFullSeries={async () => flight} /></PrefsProvider>));
+      const button = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Flight data + charts (.xlsx)'))!;
+      await act(async () => button.click());
+      const blob = save.mock.lastCall![0] as Blob;
+      return unzipSync(new Uint8Array(await blob.arrayBuffer()));
+    };
+    const ordinary = await exportWorkbook(false);
+    const canted = await exportWorkbook(true);
+    const suffix = ' — Rough estimate for canted fins';
+    const chartTitle = kind === 'grouped' ? 'Angular rates' : kind === 'layout' ? 'dΦ — Roll rate (rad/s)' : 'rollPitchRatio';
+    expect(Object.keys(canted)).toEqual(Object.keys(ordinary));
+    const qualified = [];
+    for (const path of Object.keys(canted)) {
+      const xml = strFromU8(canted[path]!);
+      if (xml.includes(suffix)) {
+        qualified.push(path);
+        expect(xml).toContain(`${chartTitle}${suffix}`);
+      }
+      expect(xml.replace(suffix, '')).toBe(strFromU8(ordinary[path]!));
+    }
+    expect(qualified).toEqual([expect.stringMatching(/^xl\/charts\/chart\d+\.xml$/)]);
+  } finally {
+    save.mockRestore();
+  }
 });

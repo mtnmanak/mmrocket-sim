@@ -58,6 +58,15 @@ function stubRocket(calls: unknown[]): OrkRocket {
   } as unknown as OrkRocket;
 }
 
+const decimalLocale = vi.hoisted(() => ({ override: undefined as boolean | undefined }));
+vi.mock('../prefs/units.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../prefs/units.js')>();
+  return {
+    ...real,
+    readDecimal: (value: string, decimalComma = decimalLocale.override) => real.readDecimal(value, decimalComma),
+  };
+});
+
 describe('DragPanel — sweep conditions', () => {
   let host: HTMLDivElement;
   let root: Root;
@@ -83,6 +92,7 @@ describe('DragPanel — sweep conditions', () => {
     act(() => root.unmount());
     host.remove();
     localStorage.clear();
+    decimalLocale.override = undefined;
     vi.restoreAllMocks();
   });
 
@@ -337,6 +347,40 @@ describe('DragPanel — sweep conditions', () => {
     return { saved, csv: await blobs[0]!.text() };
   };
 
+  it.each([
+    { multiStage: true, hasNozzle: true },
+    { multiStage: true, hasNozzle: false },
+    { multiStage: false, hasNozzle: true },
+  ])('Dec21:S3b-b1 qualifies power-on on screen for $multiStage/$hasNozzle', ({ multiStage, hasNozzle }) => {
+    const rocket = stubRocket(calls);
+    vi.spyOn(rocket, 'dragSweep').mockReturnValue({ ...stubSweep(), hasNozzle });
+    act(() => root.render(<PrefsProvider><DragPanel rocket={rocket} open multiStage={multiStage} /></PrefsProvider>));
+    const note = 'Power-on assumes all stages are thrusting.';
+    expect(host.textContent?.split(note).length).toBe(multiStage && hasNozzle ? 2 : 1);
+  });
+
+  it('Dec21:S3b-b2 adds the same assumption to the CSV without changing its table', async () => {
+    const rocket = stubRocket(calls);
+    vi.spyOn(rocket, 'dragSweep').mockReturnValue({ ...stubSweep(), hasNozzle: true });
+    const render = (multiStage: boolean) => {
+      act(() => root.render(<PrefsProvider><DragPanel rocket={rocket} open multiStage={multiStage} /></PrefsProvider>));
+    };
+    render(false);
+    const single = (await exportCsv()).csv;
+    render(true);
+    const multi = (await exportCsv()).csv;
+    const disclosure = '# Power-on assumes all stages are thrusting.\n';
+    expect(multi).toContain(disclosure);
+    expect(multi.replace(disclosure, '')).toBe(single);
+  });
+
+  it('Dec21:S3b-b2 says nothing in the CSV of a multistage design without a nozzle exit', async () => {
+    const rocket = stubRocket(calls);
+    vi.spyOn(rocket, 'dragSweep').mockReturnValue({ ...stubSweep(), hasNozzle: false });
+    act(() => root.render(<PrefsProvider><DragPanel rocket={rocket} open multiStage /></PrefsProvider>));
+    expect((await exportCsv()).csv).not.toContain('Power-on assumes');
+  });
+
   it('describes the same sampling conditions while retaining the established CSV format', async () => {
     mount([[0, 0], [0.9, 7620], [5, 19202.4]]);
     openPanel();
@@ -458,20 +502,38 @@ describe('DragPanel — sweep conditions', () => {
     render(false);
     expect(machsSince(before)).toEqual([5]);
     expect(machSel.value).toBe('5');
-    // Back on, the range starts from 5, as it always has. A model switch is
+    // Dec21:S3b-b7: the supersonic range returns to the stored Mach 25. A model switch is
     // swept at once, without the design-edit idle delay, and only once: the
     // idle timer (DRAG_SWEEP_IDLE_MS) adds no second sweep.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       before = calls.length;
       render(true);
-      expect(machsSince(before)).toEqual([5]);
+      expect(machsSince(before)).toEqual([25]);
       act(() => { vi.advanceTimersByTime(DRAG_SWEEP_IDLE_MS); });
-      expect(machsSince(before)).toEqual([5]);
-      expect(machSel.value).toBe('5');
+      expect(machsSince(before)).toEqual([25]);
+      expect(machSel.value).toBe('25');
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('Dec21:S3b-b7 applies a cross-tab Mach choice locally without writing back from a collapsed panel', () => {
+    mount();
+    const key = 'online-openrocket.prefs.v1';
+    const incoming = JSON.stringify({ dragAnalysis: { machMax: 25, conditions: 'file' } });
+    localStorage.setItem(key, incoming);
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage, newValue: incoming })); });
+    expect(localStorage.getItem(key)).toBe(incoming);
+    openPanel();
+    const mach = host.querySelector('select')!;
+    expect(mach.value).toBe('5');
+    expect(condSelect().value).toBe('sealevel');
+    expect(calls.at(-1)).toEqual({ machMax: 5 });
+    expect(localStorage.getItem(key)).toBe(incoming);
+    setSelect(mach, '3');
+    expect(JSON.parse(localStorage.getItem(key)!).dragAnalysis.machMax).toBe(3);
+    expect(JSON.parse(localStorage.getItem(key)!).dragAnalysis.conditions).toBe('file');
   });
 
   it('S3b-9 switches to the current model sweep immediately at the same Mach ceiling', () => {
@@ -495,8 +557,8 @@ describe('DragPanel — sweep conditions', () => {
    * Design) sweeps nothing.
    */
   describe("edits to an open panel's rocket", () => {
-    const renderWith = (rocket: OrkRocket) => act(() => root.render(
-      <PrefsProvider><DragPanel rocket={rocket} open onOpenChange={() => {}} /></PrefsProvider>,
+    const renderWith = (rocket: OrkRocket, multiStage = false) => act(() => root.render(
+      <PrefsProvider><DragPanel rocket={rocket} open multiStage={multiStage} onOpenChange={() => {}} /></PrefsProvider>,
     ));
     beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
     afterEach(() => { vi.useRealTimers(); });
@@ -532,6 +594,25 @@ describe('DragPanel — sweep conditions', () => {
       expect(csv().disabled).toBe(true);
       act(() => { vi.advanceTimersByTime(DRAG_SWEEP_IDLE_MS); });
       expect(csv().disabled).toBe(false);
+    });
+
+    it('Dec21:S3b-b1 keeps the caption with the displayed power-on curve while stages change', () => {
+      const nozzledRocket = () => {
+        const rocket = stubRocket([]);
+        vi.spyOn(rocket, 'dragSweep').mockReturnValue({ ...stubSweep(), hasNozzle: true });
+        return rocket;
+      };
+      const caption = 'Power-on assumes all stages are thrusting.';
+      renderWith(nozzledRocket(), true);
+      expect(host.textContent).toContain(caption);
+      renderWith(nozzledRocket(), false);
+      expect.soft(host.textContent).toContain(caption);
+      act(() => { vi.advanceTimersByTime(DRAG_SWEEP_IDLE_MS); });
+      expect(host.textContent).not.toContain(caption);
+      renderWith(nozzledRocket(), true);
+      expect(host.textContent).not.toContain(caption);
+      act(() => { vi.advanceTimersByTime(DRAG_SWEEP_IDLE_MS); });
+      expect(host.textContent).toContain(caption);
     });
 
     it('a return to Design with the same rocket sweeps nothing', () => {
@@ -605,6 +686,41 @@ describe('DragPanel — sweep conditions', () => {
       expect(calls.length).toBe(before + 1);
       expect(lastAlt()).toBeCloseTo(3048, 6);
       expect(caption()).toMatch(/ISA at 10000 ft/);
+    });
+
+    it.each([
+      { draft: '1x', start: '' }, { draft: '10,000', start: '' },
+      { draft: '1x', start: '500' }, { draft: '10,000', start: '500' },
+    ])('Dec21:S3b-5 discards the last valid prefix of $draft on Tab from "$start" ft', ({ draft, start }) => {
+      decimalLocale.override = false;
+      mount();
+      openPanel();
+      setSelect(condSelect(), 'altitude');
+      if (start) {
+        const initial = typeFocused([start]);
+        act(() => initial.blur());
+        expect(lastAlt()).toBeCloseTo(152.4, 6);
+      }
+      const before = calls.length;
+      const input = altInput()!;
+      act(() => input.focus());
+      for (const [index, key] of [...draft].entries()) {
+        act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
+        type(input, draft.slice(0, index + 1));
+        act(() => { input.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true })); });
+      }
+      expect(input.value).toBe(draft);
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      expect(calls.length).toBe(before);
+      act(() => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+        // happy-dom does not implement Tab's default focus navigation.
+        host.querySelector<HTMLButtonElement>('button[aria-expanded]')!.focus();
+      });
+      expect(document.activeElement).not.toBe(input);
+      expect(input.value).toBe(start);
+      expect(calls.length).toBe(before);
+      expect(caption()).toContain(start ? 'ISA at 500 ft' : 'sea level');
     });
 
     it.each(['km', 'mi'])('refuses a conversion overflow in %s without sweeping on blur', (unit) => {

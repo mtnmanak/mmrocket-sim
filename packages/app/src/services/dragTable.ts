@@ -49,6 +49,9 @@ function cpAoaColumn(lengthUnit: string, aoaDeg: number): string {
   return `cp_${lengthUnit}_from_nose_aoa_${aoaDeg}deg`;
 }
 
+// Dec21:S3b-b1, Dec21:S3b-b2: the preview and exported table describe the same sweep.
+export const POWER_ON_ASSUMPTION = 'Power-on assumes all stages are thrusting.';
+
 export interface DragTableMeta {
   design: string;
   aeroModel: string;
@@ -56,6 +59,7 @@ export interface DragTableMeta {
   lengthUnit: string;
   /** The SAME sentence the chart caption prints (DragPanel's conditionsText). */
   conditions: string;
+  showPowerOnAssumption?: boolean;
   /** DragPanel's rollDependentCp for the design, when its CP depends on roll angle (m). */
   rollCp?: number | null;
   /**
@@ -131,6 +135,7 @@ export function dragTableCsv(sweep: DragSweep, meta: DragTableMeta): string {
     `# design: ${header(meta.design)}`,
     `# aero model: ${header(meta.aeroModel)}`,
     `# conditions: ${header(meta.conditions)}`,
+    ...(meta.showPowerOnAssumption ? [`# ${POWER_ON_ASSUMPTION}`] : []),
     // One more comment line ONLY for a design whose CP depends on its roll
     // angle (rollDependentCp): the cp column is one roll plane, and a file that
     // travels without the chart's caption must still say so. Every other

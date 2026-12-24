@@ -6252,6 +6252,7 @@ export function App() {
             <PanelBoundary what="The drag chart" resetKey={built}>
               <DragPanel rocket={built.rocket} supersonicModel={effectiveSupersonic || aeroMode === 'hybrid'} hybridModel={aeroMode === 'hybrid'}
                 effectiveKbf={effectiveKbf}
+                multiStage={nozzleStages(flownTree).length > 1}
                 aeroLabel={currentModelLabel({ aeroMode, effectiveKbf, autoSupersonic })}
                 designName={tree.name} fileMachAlt={fileMachAlt} unresolvedLoadout={unresolvedLoadout}
                 open={dragOpen} onOpenChange={setDragOpen} />

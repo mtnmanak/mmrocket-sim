@@ -269,3 +269,28 @@ it('S8-b1 keeps the loaded CG visible while the zero-mass airframe has no dry CG
     expect(value('CP')).toContain('600');
   } finally { act(() => root.unmount()); }
 });
+
+it.each([
+  { row: 'S3b-b8', cp: 0.57994, cna: 1, cal: 0.7994, length: 0.8, floor: 0.8, label: 'Stability (of length)', value: '9.99', unit: '%' },
+  { row: 'S3b-b8', cp: 0.59994, cna: 1, cal: 0.9994, length: 1.25, floor: 1, label: 'Stability (of length)', value: '0.999', unit: 'cal' },
+  { row: 'S3b-b8', cp: 0.5, cna: 1, cal: 0, length: 1, floor: 0.001, label: 'Stability (of length)', value: '0.00', unit: '%' },
+  { row: 'S3b-b8', cp: 0.4999, cna: 1, cal: -0.001, length: 1, floor: 1, label: 'Stability', value: '0.00', unit: 'cal' },
+  { row: 'S3b-b8', cp: 0.4999, cna: 1, cal: -0.001, length: 1, floor: 1, label: 'Stability (of length)', value: '0.0', unit: '%' },
+  { row: 'S3b-g1', cp: 0.59999, cna: 1, cal: 0.9999, length: 1, floor: 1, label: 'Stability', value: 'just under its floor', unit: undefined },
+  { row: 'S3b-g2', cp: 0, cna: 0, cal: 0, length: 1, floor: 1, label: 'Stability (of length)', value: '—', unit: undefined },
+])('Dec21:$row formats the Design stats tile at $cal cal with lift slope $cna', ({ cp, cna, cal, length, floor, label, value, unit }) => {
+  const host = document.createElement('div'); const root = createRoot(host);
+  try {
+    act(() => root.render(<PrefsProvider><DesignStats info={{
+      length, lengthAerodynamic: length, refDiameter: 0.1, mass: 1, massEmpty: 0.9, cg: 0.5, cgEmpty: 0.5,
+      cp, cna, stabilityCalibers: cal, stabilityFloorCal: floor, warnings: 0, warningTexts: [],
+      rotationalInertia: 1, longitudinalInertia: 1, rotationalInertiaEmpty: 1, longitudinalInertiaEmpty: 1,
+    }} /></PrefsProvider>));
+    const tile = [...host.querySelectorAll('.stat-tile')]
+      .find(el => el.querySelector('.stat-label')?.textContent === label)!;
+    const text = tile.querySelector('.stat-value')?.textContent;
+    expect(text).toContain(value);
+    expect(text).not.toContain(`-${value}`);
+    expect(tile.querySelector('.stat-unit')?.textContent).toBe(unit);
+  } finally { act(() => root.unmount()); }
+});

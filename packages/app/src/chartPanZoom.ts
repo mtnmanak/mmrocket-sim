@@ -167,6 +167,7 @@ export function clampWindow(min: number, max: number, dataMin: number, dataMax: 
 export function zoomWindow(
   min: number, max: number, focus: number, factor: number, dataMin: number, dataMax: number,
 ): XWindow {
+  if (factor === 1) return { min, max }; // Dec21:S2-b9: horizontal wheel movement leaves exact bounds.
   const nMin = focus - (focus - min) * factor;
   const nMax = focus + (max - focus) * factor;
   // Floating-point collapse at extreme zoom depth: hold the window rather

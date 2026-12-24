@@ -25,7 +25,7 @@ export function useRulerGuides({ svgRef, viewWidth, drawingHeight, gutX, gutY, r
 }) {
   const [guides, setGuides] = useState<Guide[]>([]);
   const nextId = useRef(1);
-  const drag = useRef<{ id: number; axis: GuideAxis; pointerId: number; fresh: boolean; left: boolean } | null>(null);
+  const drag = useRef<{ id: number; axis: GuideAxis; pointerId: number; last: number | undefined; left: boolean } | null>(null);
 
   /** The pointer in viewBox px, or null while the svg has no size. */
   const pointAt = (e: { clientX: number; clientY: number }): { x: number; y: number } | null => {
@@ -52,14 +52,14 @@ export function useRulerGuides({ svgRef, viewWidth, drawingHeight, gutX, gutY, r
     if (!p) return;
     const id = nextId.current++;
     setGuides((gs) => [...gs, { id, axis, m: pxToGuide(view, axis, axis === 'x' ? p.x : p.y) }]);
-    drag.current = { id, axis, pointerId: e.pointerId, fresh: true, left: false };
+    drag.current = { id, axis, pointerId: e.pointerId, last: p[axis], left: false };
     capture(e);
   };
 
   /** A press on an existing guide. */
   const grab = (g: Guide, e: React.PointerEvent) => {
     if (!startsGesture(e)) return;
-    drag.current = { id: g.id, axis: g.axis, pointerId: e.pointerId, fresh: false, left: true };
+    drag.current = { id: g.id, axis: g.axis, pointerId: e.pointerId, last: pointAt(e)?.[g.axis], left: true };
     capture(e);
   };
 
@@ -72,19 +72,29 @@ export function useRulerGuides({ svgRef, viewWidth, drawingHeight, gutX, gutY, r
     const p = pointAt(e);
     if (!p) return true;
     if (!onOwnRuler(d.axis, p)) d.left = true;
-    const m = pxToGuide(view, d.axis, d.axis === 'x' ? p.x : p.y);
-    setGuides((gs) => gs.map((g) => (g.id === d.id ? { ...g, m } : g)));
+    d.last = p[d.axis];
+    moveTo(d.id, pxToGuide(view, d.axis, p[d.axis]));
     return true;
   };
 
   /** Ends the drag its own pointer started. Released on its ruler after
    *  leaving it, the guide goes; a click that never left the ruler keeps it. */
-  const end = (e: { pointerId: number; clientX: number; clientY: number }) => {
+  const end = (e: { pointerId: number; clientX: number; clientY: number }, releaseView?: GuideView) => {
     const d = drag.current;
     if (!d || e.pointerId !== d.pointerId) return;
     drag.current = null;
     const p = pointAt(e);
-    if (p && d.left && onOwnRuler(d.axis, p)) setGuides((gs) => gs.filter((g) => g.id !== d.id));
+    if (!p) return;
+    const onRuler = onOwnRuler(d.axis, p);
+    if (d.left && onRuler) {
+      remove(d.id);
+      return;
+    }
+    // Dec21:S7e-b11: a release can be newer than the last move.
+    if (releaseView && p[d.axis] !== d.last
+      && (onRuler || (p.x >= gutX && p.x <= viewWidth && p.y >= gutY && p.y <= drawingHeight))) {
+      moveTo(d.id, pxToGuide(releaseView, d.axis, p[d.axis]));
+    }
   };
 
   /** A capture the browser took away ends the drag where it stands. */

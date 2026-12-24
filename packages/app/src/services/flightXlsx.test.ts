@@ -447,6 +447,23 @@ describe('flightXlsx', () => {
     expect(names).not.toContain('Velocity components');
   });
 
+  it('Dec21:S3b-b5 qualifies the roll-rate chart of every stage of a canted flight', () => {
+    const flight = stagedFlight();
+    for (const s of [flight.series, ...flight.branches!.map(b => b.series)]) {
+      s['dΦ'] = s.time.map((_, i) => i);
+      s['dθ'] = s.time.map((_, i) => i / 2);
+    }
+    const titles = (cantedFins: boolean) => Object.entries(unzipSync(flightXlsx(flight, undefined, undefined, undefined, cantedFins)))
+      .filter(([path]) => path.startsWith('xl/charts/chart')).map(([, bytes]) => strFromU8(bytes))
+      .filter(xml => xml.includes('Rough estimate for canted fins'));
+    expect(titles(false)).toEqual([]);
+    const qualified = titles(true);
+    expect(qualified).toHaveLength(2);
+    for (const stage of ['Sustainer', 'Booster']) {
+      expect(qualified.some(xml => xml.includes(`Angular rates — ${stage} — Rough estimate for canted fins`))).toBe(true);
+    }
+  });
+
   it('S7c-b9 gives an escape-shaped stage tab, legend entry and chart ranges the same name', () => {
     const flight = stagedFlight();
     flight.branches![0]!.name = 'BT-x0041_'; // the normalized name is already taken

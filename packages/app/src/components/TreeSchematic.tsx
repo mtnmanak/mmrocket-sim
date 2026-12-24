@@ -381,7 +381,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
    *  leaving, or being cancelled) must not end the first finger's drag. */
   const endDrag = (e: React.PointerEvent) => {
     axial.end(e);
-    guides.end(e);
+    guides.end(e, e.type === 'pointerup' ? guideView : undefined);
     if (pan.current?.pointerId === e.pointerId) pan.current = null;
   };
 

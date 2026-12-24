@@ -154,10 +154,11 @@ describe('measuring guides', () => {
     dragTo(ruler('x'), [300, 5], 300, 120);
     const line = host.querySelector('[data-guide="x"] line[stroke="transparent"]')!;
     const outsideX = Number(ruler('x').getAttribute('x')) / 2;
+    const before = guideLabels('x');
     // Keep the station on screen so its label reveals whether release deleted it.
     pointer(line, 'pointerdown', 300, 120);
     pointer(svgEl(), 'pointerup', outsideX, 5);
-    expect(guideLabels('x')).toHaveLength(1);
+    expect(guideLabels('x')).toEqual(before);
   });
 
   it('moving a guide does not pan the drawing', () => {
@@ -167,6 +168,33 @@ describe('measuring guides', () => {
     dragTo(line, [300, 120], 360, 140);
     expect(guideLabels('x')[0]).not.toBe(before);
     expect(host.querySelector('svg > g')!.getAttribute('transform')).toBe('translate(0 0) scale(1)');
+  });
+
+  it('Dec21:S7e-b11 uses the in-bounds release position even without a move event', () => {
+    dragTo(ruler('x'), [300, 5], noseX() + 100, 120);
+    const line = host.querySelector('[data-guide="x"] line[stroke="transparent"]')!;
+    pointer(line, 'pointerdown', noseX() + 100, 120);
+    pointer(svgEl(), 'pointerup', noseX(), 120);
+    expect(guideLabels('x')).toEqual(['0 mm']);
+    expect(Number(line.getAttribute('x1'))).toBeCloseTo(noseX(), 2);
+  });
+
+  it('Dec21:S7e-b11 keeps a guide in place on a click next to its line', () => {
+    dragTo(ruler('x'), [300, 5], noseX(), 120);
+    const line = host.querySelector('[data-guide="x"] line[stroke="transparent"]')!;
+    pointer(line, 'pointerdown', noseX() + 3, 120);
+    pointer(svgEl(), 'pointerup', noseX() + 3, 120);
+    expect(guideLabels('x')).toEqual(['0 mm']);
+  });
+
+  it('Dec21:S7e-b11 moves a horizontal guide to the released height without a move event', () => {
+    const initialY = centreY() + 20;
+    dragTo(ruler('y'), [40, 100], 200, initialY);
+    const line = host.querySelector('[data-guide="y"] line[stroke="transparent"]')!;
+    pointer(line, 'pointerdown', 200, initialY);
+    pointer(svgEl(), 'pointerup', 200, centreY());
+    expect(guideLabels('y')).toEqual(['0 mm']);
+    expect(Number(line.getAttribute('y1'))).toBeCloseTo(centreY(), 2);
   });
 
   it('a guide stays on its station when the view zooms', () => {

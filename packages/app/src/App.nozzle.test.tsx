@@ -28,6 +28,7 @@ import { flightDesignFingerprint } from './services/designFingerprint.js';
 import * as batchSweep from './services/batchSweep.js';
 import { reflyRun } from './services/flightRunner.js';
 import type { MotorPicker } from './components/MotorPicker.js';
+import type { DragPanel } from './components/DragPanel.js';
 import type { FlightCharts } from './components/FlightCharts.js';
 import type { SimHistory } from './components/SimResults.js';
 import type { BatchSimulate } from './components/BatchSimulate.js';
@@ -90,6 +91,14 @@ vi.mock('./components/MotorPicker.js', async (importOriginal) => {
 });
 let chartProps: ComponentProps<typeof FlightCharts>;
 let historyProps: ComponentProps<typeof SimHistory>;
+let dragProps: ComponentProps<typeof DragPanel> | undefined;
+vi.mock('./components/DragPanel.js', async importOriginal => {
+  const real = await importOriginal<typeof import('./components/DragPanel.js')>();
+  return { ...real, DragPanel: (props: ComponentProps<typeof DragPanel>) => {
+    dragProps = props;
+    return createElement(real.DragPanel, props);
+  } };
+});
 vi.mock('./components/FlightCharts.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./components/FlightCharts.js')>();
   return { ...real, FlightCharts: (props: ComponentProps<typeof FlightCharts>) => {
@@ -311,6 +320,7 @@ const nozzleTestMotor = (motorId: string, label: string): MountMotor => ({
 
 beforeEach(() => {
   localStorage.clear();
+  dragProps = undefined;
   localStorage.setItem('online-openrocket.workspace.v1', 'design');
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true }));
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline (test)'); }));
@@ -323,6 +333,27 @@ beforeEach(() => {
 afterEach(async () => {
   await unmountAll();
   vi.unstubAllGlobals();
+});
+
+it.each(['single', 'serial', 'parallel'] as const)('Dec21:S3b-b1 and S3b-b2 pass the %s stage layout to Drag analysis', async layout => {
+  let tree = defaultTree();
+  const booster: ComponentNode = { type: 'bodytube', id: 'drag-booster', length: 0.2,
+    outerRadius: 0.02, thickness: 0.001 };
+  if (layout === 'serial') {
+    const staged = addStage(tree);
+    tree = addChild(staged.tree, staged.newId, booster);
+  }
+  if (layout === 'parallel') {
+    const core = tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    core.children = [...(core.children ?? []), {
+      type: 'parallelstage', id: 'drag-strap', name: 'Strap-on', instanceCount: 2,
+      separationEvent: 'never', children: [booster],
+    }];
+  }
+  seedSession(tree, {});
+  await mountApp();
+  await waitFor(() => !!dragProps, 'Drag analysis to receive the design');
+  expect(dragProps?.multiStage).toBe(layout !== 'single');
 });
 
 describe('strap-on nozzle controls in App', () => {

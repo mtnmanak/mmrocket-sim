@@ -85,6 +85,23 @@ it('H1 bounds a position-method conversion at the reload limit', () => {
 });
 const PAIRS = METHODS.flatMap((from) => METHODS.filter((to) => to !== from).map((to) => [from, to] as const));
 
+it.each([
+  ['mm', 'bottom', 0.2], ['in', 'bottom', 0.2],
+  ['mm', 'middle', 0.1 - Number.EPSILON / 8], ['in', 'middle', 0.1 - Number.EPSILON / 8],
+] as const)('N1 shows zero in %s after changing from Top of parent to %s', (unit, method, offset) => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { length: unit } }));
+  let fins: ComponentNode = { id: 'p', type: 'trapezoidfinset', rootChord: 0.1,
+    position: { method: 'top', offset } };
+  mount(onTube(fins), fins);
+  pick(methodSelect(), method);
+  fins = { ...fins, position: patches.at(-1)!.position as ComponentPosition };
+  mount(onTube(fins), fins);
+  const field = host.querySelector<HTMLInputElement>('input[type="text"][aria-label="Position offset"]')!;
+  expect.soft(field.value).toBe('0');
+  act(() => field.focus());
+  expect(field.value).toBe('0');
+});
+
 /**
  * Three parts whose KERNEL length differs in kind: a planar fin set's root
  * chord (no `length` key at all), a rail button's zero (Middle and Bottom sit

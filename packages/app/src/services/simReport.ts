@@ -249,13 +249,17 @@ export function isStabilityCaution(state: StabilityState | null): boolean {
   return state === 'short-ok' || state === 'over';
 }
 
+function fixedMargin(value: number, digits: number): string {
+  return value.toFixed(digits).replace(/^-0(?=\.0+$)/, '0');
+}
+
 export function stabilityDisplay(cal: number, floorCal: number, state: StabilityState | null, limits: SafetyLimits = DEFAULT_SAFETY_LIMITS) {
   const boundary = state === 'under' ? floorCal
     : state === 'short-ok' ? limits.minStaticMargin
       : state === 'over' ? limits.maxStaticMargin : null;
-  const digits = boundary !== null && cal.toFixed(2) === boundary.toFixed(2) ? 3 : 2;
-  const value = cal.toFixed(digits);
-  const relative = boundary === null || value !== boundary.toFixed(digits) ? null
+  const digits = boundary !== null && fixedMargin(cal, 2) === fixedMargin(boundary, 2) ? 3 : 2;
+  const value = fixedMargin(cal, digits);
+  const relative = boundary === null || value !== fixedMargin(boundary, digits) ? null
     : state === 'under' ? (floorCal < limits.minStaticMargin ? 'just under its length floor' : 'just under its floor')
       : state === 'short-ok'
         ? (limits.minStaticMargin === DEFAULT_SAFETY_LIMITS.minStaticMargin ? 'just under 1 caliber' : 'just under your minimum static margin')
@@ -379,22 +383,23 @@ export function stabilityPercent(info: Pick<StaticInfo, 'cp' | 'cg' | 'length'>
 /** How the margin reads app-wide (Preferences → Display). */
 export type StabilityUnit = 'cal' | 'pct' | 'both';
 
-/**
- * The one stability string, so the vitals strip, the floating chip, the 2D and
- * 3D callouts, the Fly screen and the schematic export can never disagree
- * again. Percent was requested on the beta thread — on a very long or very
- * short airframe "two calibers" means quite different things, and the
- * percentage is the figure that stays comparable.
- */
-export function formatStability(
-  info: Pick<StaticInfo, 'cp' | 'cg' | 'length' | 'stabilityCalibers'>
+/** The design margin's boundary-aware text and unit, for separate display elements. */
+export function designStabilityReadout(
+  info: Pick<StaticInfo, 'cp' | 'cg' | 'length' | 'refDiameter' | 'stabilityCalibers'>
     & { lengthAerodynamic?: number; cpWorst?: number; stabilityCalibersWorst?: number; stabilityFloorCal?: number; safetyLimits?: Partial<SafetyLimits> },
   unit: StabilityUnit = 'cal',
-): string {
+): { value: string; unit: string } {
   const cal = shownStability(info);
   const limits = effectiveSafetyLimits(info.safetyLimits);
   const floor = normalizeStabilityFloor(info.stabilityFloorCal, limits);
-  const margin = formatStabilityValues(cal, unit === 'cal' ? null : stabilityPercent(info), unit, floor, stabilityState(cal, floor, limits), limits);
+  const pct = unit === 'cal' ? null : stabilityPercent(info);
+  const percentPerCaliber = pct === null ? null : info.refDiameter / stabilityLength(info) * 100;
+  return formatStabilityValues(cal, pct, unit, floor, stabilityState(cal, floor, limits), limits, percentPerCaliber);
+}
+
+/** Join the shared design readout for the vitals, callouts and schematic export. */
+export function formatStability(info: Parameters<typeof designStabilityReadout>[0], unit: StabilityUnit = 'cal'): string {
+  const margin = designStabilityReadout(info, unit);
   return margin.value + (margin.unit === 'cal' ? ' cal' : margin.unit);
 }
 
@@ -411,12 +416,15 @@ export function formatRunStability(
     return { value: '—', unit: '' };
   }
   const limits = effectiveSafetyLimits(run.safetyLimits);
-  return formatStabilityValues(run.launchStaticMarginCal, run.launchStaticMarginPct, unit,
-    normalizeStabilityFloor(run.stabilityFloorCal, limits), state, limits);
+  const { launchStaticMarginCal: cal, launchStaticMarginPct: pct } = run;
+  // Stored runs have the measured margins but may lack the original geometry.
+  const percentPerCaliber = pct != null && cal !== 0 ? pct / cal : null;
+  return formatStabilityValues(cal, pct, unit, normalizeStabilityFloor(run.stabilityFloorCal, limits), state, limits, percentPerCaliber);
 }
 
 function formatStabilityValues(
   cal: number, pct: number | null | undefined, unit: StabilityUnit, floor: number, state: StabilityState | null, limits: SafetyLimits,
+  percentPerCaliber: number | null,
 ): { value: string; unit: string } {
   const { value, relative } = stabilityDisplay(cal, floor, state, limits);
   if (relative) return { value: relative, unit: '' };
@@ -425,10 +433,10 @@ function formatStabilityValues(
   }
   const boundary = state === 'under' ? floor
     : state === 'short-ok' ? limits.minStaticMargin : state === 'over' ? limits.maxStaticMargin : null;
-  const pctBoundary = boundary !== null && cal !== 0 ? pct / cal * boundary : null;
-  const digits = pctBoundary !== null && pct.toFixed(1) === pctBoundary.toFixed(1) ? 2 : 1;
-  const pctText = pct.toFixed(digits);
-  if (pctBoundary !== null && pctText === pctBoundary.toFixed(digits)) {
+  const pctBoundary = boundary !== null && percentPerCaliber !== null ? boundary * percentPerCaliber : null;
+  const digits = pctBoundary !== null && fixedMargin(pct, 1) === fixedMargin(pctBoundary, 1) ? 2 : 1;
+  const pctText = fixedMargin(pct, digits);
+  if (pctBoundary !== null && pctText === fixedMargin(pctBoundary, digits)) {
     return { value, unit: 'cal' };
   }
   if (unit === 'pct') return { value: pctText, unit: '%' };

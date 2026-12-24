@@ -462,7 +462,10 @@ function EditableFinPoints({ points, onChange }: {
 
   // Coordinate table in the user's rocket-dimension unit (engine stays SI).
   const lenSym = prefs.units.length;
-  const toUi = (si: number) => Number(siToUi('length', lenSym, si).toFixed(4));
+  const toUi = (si: number) => {
+    const value = siToUi('length', lenSym, si);
+    return Math.abs(value) <= 1e-10 ? 0 : value;
+  };
   const tableStep = niceStep(siToUi('length', lenSym, 0.001));
 
   const setPoint = (i: number, axis: 0 | 1, uiValue: number) => {

@@ -200,6 +200,11 @@ describe('panelHeight', () => {
  * [40, 40.5] s became [39.25, 41.25] s, and every synced panel followed.
  */
 describe('wheelWindow — the wheel floor', () => {
+  it('Dec21:S2-b9 preserves the exact bounds on a horizontal wheel gesture', () => {
+    expect(wheelWindow(0.1, 6.6, 3, wheelZoomFactor({ deltaY: 0 }), 0, 100))
+      .toEqual({ min: 0.1, max: 6.6 });
+  });
+
   const E0 = 0;
   const E1 = 100; // floor = 100 / 50 = 2 s
 
@@ -336,6 +341,27 @@ describe('zoomPercent', () => {
     expect(zoomPercent(plot(0, 0))).toBe(100);
     expect(zoomPercent(plot(0, 10, []))).toBe(100);
     expect(zoomPercent(plot(0, 10, [4]))).toBe(100);
+  });
+});
+
+describe('panZoomPlugin — a horizontal wheel gesture', () => {
+  it('Dec21:S2-b9 leaves the event to the page and the window alone', () => {
+    const over = Object.assign(new EventTarget(), {
+      style: { touchAction: '' }, getBoundingClientRect: () => ({ left: 0 }), setPointerCapture: () => {},
+    });
+    const setScale = vi.fn();
+    (panZoomPlugin().hooks.init as (plot: unknown) => void)({
+      over, data: [[0, 100]], scales: { x: { min: 0.1, max: 6.6 } }, posToVal: () => 3, setScale,
+    });
+    const wheel = (deltaY: number) => Object.assign(new Event('wheel', { cancelable: true }), { clientX: 50, deltaX: 40, deltaY, deltaMode: 0 });
+    const sideways = wheel(0);
+    over.dispatchEvent(sideways);
+    expect(sideways.defaultPrevented).toBe(false);
+    expect(setScale).not.toHaveBeenCalled();
+    const zoom = wheel(-100);
+    over.dispatchEvent(zoom);
+    expect(zoom.defaultPrevented).toBe(true);
+    expect(setScale).toHaveBeenCalledTimes(1);
   });
 });
 
