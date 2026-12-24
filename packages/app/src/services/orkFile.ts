@@ -2018,14 +2018,16 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   let importedTree = recoverAssumedBores(sanitizeTree({ name, components, ...(provenance ? { provenance } : {}),
     ...(documentMaterials.length ? { documentMaterials } : {}) }, notes, units),
   configs.some(c => /^rasaero-sim-\d+$/.test(c.id)));
-  if (motorExitEvidence.size) {
-    const motorsInFile = [...motorExitEvidence.values()];
-    const missing = motorsInFile.filter(m => m.exit === undefined);
-    const stated = motorsInFile.length - missing.length;
-    const names = [...new Set(missing.map(m => noteField(m.designation)))];
+  const motorsInFile = [...motorExitEvidence.values()];
+  const missing = motorsInFile.filter(m => m.exit === undefined);
+  const stated = motorsInFile.length - missing.length;
+  // A file that states none needs no line: its motors fly with their published exits, as always.
+  if (stated > 0) {
+    const all = [...new Set(missing.map(m => noteField(m.designation)))];
+    const names = all.length > 6 ? `${all.slice(0, 5).join(', ')} and ${all.length - 5} other motors` : all.join(', ');
     flagNote(notes, { kind: 'I11.motor-nozzle-exits', tier: 'information',
       text: `The design file states a nozzle exit for ${stated} of ${motorsInFile.length} motor entries across flight configurations.`
-        + (names.length ? ` No exit stated for ${names.join(', ')}. The app tries their published exits. A firing motor without either exit leaves the stage total unknown, so the app uses no automatic exit for that stage until you enter one.` : '') });
+        + (names ? ` No exit stated for ${names}. The app tries their published exits. A firing motor without either exit leaves the stage total unknown, so the app uses no automatic exit for that stage until you enter one.` : '') });
   }
   if (chosen?.nozzles) importedTree = applyStageNozzles(importedTree, chosen.nozzles);
   // Desktop/current imports retain their placement origin through autosave.

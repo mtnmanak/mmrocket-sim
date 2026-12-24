@@ -823,6 +823,18 @@ describe('.ork nozzle exit diameter round-trip (RASAero power-on drag, #2)', () 
       .toEqual([[undefined, undefined], [undefined, undefined]]);
   });
 
+  it.each([[0, 8], [1, 3], [1, 8]])('ORK111-EXIT names the motors without an exit only beside one that has it (%i stated, %i not)', (stated, without) => {
+    const mount = (designation: string, exit = '') => `<innertube><motormount><motor configid="a"><designation>${designation}</designation>
+      <manufacturer>Test</manufacturer><diameter>0.018</diameter><length>0.07</length><delay>none</delay>${exit}</motor></motormount></innertube>`;
+    const line = importOrk(`<openrocket version="1.11" creator="OpenRocket 26.11"><rocket><motorconfiguration configid="a" default="true"/>
+      <subcomponents><stage><subcomponents><bodytube><length>0.4</length><radius>0.1</radius><subcomponents>
+      ${Array.from({ length: stated }, (_, i) => mount(`S${i}`, '<nozzleexitdiameter>0.01</nozzleexitdiameter>')).join('')}
+      ${Array.from({ length: without }, (_, i) => mount(`N${i + 1}`)).join('')}
+      </subcomponents></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`).notes.find(n => n.includes('states a nozzle exit for'));
+    if (!stated) expect(line).toBeUndefined();
+    else expect(line).toContain(without === 3 ? 'No exit stated for N1, N2, N3.' : 'No exit stated for N1, N2, N3, N4, N5 and 3 other motors.');
+  });
+
   it.each(['0.01', '0', '-0.01', 'unreadable', '1000.01', '1e200'])('ORK111-EXIT reads a working motor without configurations with exit %s', raw => {
     const file = `<openrocket version="1.11"><rocket><subcomponents><stage><subcomponents>
       <bodytube><length>0.4</length><radius>0.03</radius><motormount><motor><designation>Working</designation>
