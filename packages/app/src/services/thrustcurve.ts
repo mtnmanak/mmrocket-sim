@@ -1775,7 +1775,7 @@ async function pickUnbundledCurve(
       throw publicationChanged() ? publicationRetry(openingDesign) : unread ?? unusable ?? missingCurveError(motor);
     }
     return await downloadCurveFiles(motor, {
-      signal, openingDesign, bundleFailed, chosen, evidence, unread, unusable, publicationChanged, absenceSource,
+      signal, openingDesign, bundleFailed, chosen, evidence, unread, unusable, publicationChanged, absenceSource, publication,
       confirms: now => !now || !curated || (answered && now === publication),
     });
   } catch (err) {
@@ -1793,6 +1793,8 @@ function publicationRetry(openingDesign?: boolean): Error {
 async function downloadCurveFiles(motor: TcMotor, ctx: {
   signal?: AbortSignal; openingDesign?: boolean; bundleFailed: boolean; chosen: ChooseCurve;
   evidence: TcSimFile[]; unread?: Error; unusable?: Error; publicationChanged: () => boolean; absenceSource: () => string;
+  /** The publication the pick started under. */
+  publication?: string;
   /** Whether a download that arrives under this publication needs no later look at its curated file. */
   confirms: (publication: string | undefined) => boolean;
 }): Promise<CurveFiles> {
@@ -1889,12 +1891,11 @@ async function downloadCurveFiles(motor: TcMotor, ctx: {
   if (Array.isArray(listed) && listed.length > 0 && !hasRequestedFile) {
     throw new Error(`thrustcurve.org returned no files belonging to ${noteField(motor.designation)}. Try again, or import its .eng, .rse or .txt file.`);
   }
-  // Dec21:S1e-1 / Dec21:S1e-b6: the reply is as new as the publication active now, and is stored for that one. It stays
-  // provisional until that publication's curated file has been read and has no curve for the motor.
+  // Dec21:S1e-1 / Dec21:S1e-b6: the reply is as new as the publication active now. For a publication it stays
+  // provisional until that one's curated file has been read and has no curve for the motor.
   const publication = curveSnapshot(motor.motorId, getCatalogueOverlay())?.curves.sha256;
-  const provisional = !ctx.confirms(publication);
   const direct: TcSimFile[] = [...results, ...(incomplete ? [{}] : [])];
-  const evidence = [...ctx.evidence, ...direct, ...(provisional ? [{}] : [])];
+  const evidence = [...ctx.evidence, ...direct, ...(ctx.confirms(publication) ? [] : [{}])];
   const read = chosen('download', results, evidence);
   if (!read) {
     // Report the actual problem; numeric curves can exceed the thrust
@@ -1919,8 +1920,14 @@ async function downloadCurveFiles(motor: TcMotor, ctx: {
     }
     throw new Error(`No sample data available for ${noteField(motor.designation)}`);
   }
-  // The list stored with a provisional download is the direct one: it says whether asking thrustcurve.org again can help.
-  cacheCurveRead(motor, read, 'download', provisional ? direct : evidence, { source: publication ?? catalogueDate(getCatalogueOverlay()), publication, provisional });
+  // Stored for the publication active now, and for the one the pick started under, which another tab may still use. The list
+  // stored with a provisional download is the direct one: it says whether asking thrustcurve.org again can help.
+  for (const slot of new Set([ctx.publication, publication])) {
+    if (slot === undefined && publication !== undefined) continue;
+    const provisional = !ctx.confirms(slot);
+    cacheCurveRead(motor, read, 'download', provisional ? direct : [...ctx.evidence, ...direct],
+      { source: slot ?? catalogueDate(getCatalogueOverlay()), publication: slot, provisional });
+  }
   return read;
 }
 

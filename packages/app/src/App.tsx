@@ -248,8 +248,8 @@ import {
 } from './services/statedLaunchWeight.js';
 import { RecoverySizingPanel } from './components/RecoverySizingPanel.js';
 import {
-  applyConfigSwitchPlan, applyImportPlan, attachedSet, configurationImportNotes, configOntoTree, openShareLink, planConfigSwitch, planImport,
-  planNewDesign, resolveImportMotors, starterMotorMayLand, type ImportedDesign,
+  appliedFileDelayNotes, applyConfigSwitchPlan, applyImportPlan, attachedSet, configurationImportNotes, configOntoTree, isFileDelayNote, openShareLink,
+  planConfigSwitch, planImport, planNewDesign, resolveImportMotors, starterMotorMayLand, type ImportedDesign,
 } from './services/importApply.js';
 import { ScaleDialog } from './components/ScaleDialog.js';
 import { WeatherDialog } from './components/WeatherDialog.js';
@@ -2596,11 +2596,15 @@ export function App() {
     id: 'stated-guide', severity: highestTier(guideLines) === 'caution' ? 'warn' : 'info', tier: highestTier(guideLines),
     text: guideLines.map(line => line.text).join('\n'), group: { lines: guideLines }, onDismiss: () => setDismissedGuide(guideKey),
   }, [guideKey, dismissedGuide, guideLines]);
-  const fileNoteWithoutGuide = useMemo(() => {
-    if (!fileNoteState?.group?.lines.some(line => isStatedGuideNote(line.kind))) return fileNoteState;
-    const lines = fileNoteState.group.lines.filter(line => !isStatedGuideNote(line.kind));
-    return lines.length ? withFileNoteGroup(fileNoteState, { ...fileNoteState.group, lines }) : null;
-  }, [fileNoteState]);
+  // Two kinds of line leave the held receipt: the launch guide's, which has the notice above, and a file delay that no longer flies.
+  const fileNoteInForce = useMemo(() => {
+    const group = fileNoteState?.group;
+    if (!group?.lines.some(line => isStatedGuideNote(line.kind) || isFileDelayNote(line.kind))) return fileNoteState;
+    const flown = new Set(appliedFileDelayNotes(Object.values(mountMotors)).map(line => line.text));
+    const lines = group.lines.filter(line => !isStatedGuideNote(line.kind) && (!isFileDelayNote(line.kind) || flown.has(line.text)));
+    if (lines.length === group.lines.length) return fileNoteState;
+    return lines.length ? withFileNoteGroup(fileNoteState!, { ...group, lines }) : null;
+  }, [fileNoteState, mountMotors]);
   const notices = useMemo((): Notice[] => [...designNotices({
     error: buildError,
     buildFailed,
@@ -2611,7 +2615,7 @@ export function App() {
     timeStepMigrated,
     timeStepMigratedFrom,
     padMassNote,
-    fileNote: fileNoteWithoutGuide,
+    fileNote: fileNoteInForce,
     runsCapped,
     lengthText: (m) => noticeQuantity('motorDimensions', m, prefs.units),
   }, {
@@ -2630,7 +2634,7 @@ export function App() {
     onDismiss: () => setQuickPickFailure(null),
   }] : [])],
   // eslint-disable-next-line react-hooks/exhaustive-deps -- components and legacy check deliberately: a rename must not re-run this (row 513)
-  [buildError, buildFailed, motorFailures, fileNoteWithoutGuide, guideNotice, setFileNote, cancelledDoorNotes, motorLoadoutRepair, catalogueNotice,
+  [buildError, buildFailed, motorFailures, fileNoteInForce, guideNotice, setFileNote, cancelledDoorNotes, motorLoadoutRepair, catalogueNotice,
     restoredByOlderBuild, timeStepMigrated, timeStepMigratedFrom, padMassNote, runsCapped,
     tree.components, legacyPositionCheck, treeRef, writeTree, assigned, prefs.units.motorDimensions, quickPickFailure, failedQuickPickMount, tab]);
 
@@ -5680,7 +5684,7 @@ export function App() {
               const original = prev ? groupOf(prev) : { lines: [] };
               const stagingTexts = new Set(staging?.previousNotes);
               const retired = (line: ImportNote) => stagingTexts.has(line.text)
-                || (['I12.motor-unconfirmed', 'I12.listed-custom-delay', 'I12.unsold-delay'].includes(line.kind ?? '') && motorNotes.removed.has(line.text));
+                || ((line.kind === 'I12.motor-unconfirmed' || isFileDelayNote(line.kind)) && motorNotes.removed.has(line.text));
               const provisional = original.lines.filter(retired);
               const confirmed = [...motorNotes.added, ...(staging?.lines ?? [])];
               const lines = [...original.lines.filter(line => line.kind !== 'I12.motor-fit' && !retired(line)), ...confirmed, ...fitNotes,

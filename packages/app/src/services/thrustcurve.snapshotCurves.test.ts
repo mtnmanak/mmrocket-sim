@@ -722,6 +722,26 @@ describe('an added motor', () => {
       expect(underB).toMatchObject({ origin: 'snapshot', flown: { samples: snapshotSamples(file(60)) } });
     });
 
+    it('row 7: a download that ends under a newer catalogue serves a tab on the older one too', async () => {
+      let start!: () => void;
+      let finish!: (reply: Response) => void;
+      const started = new Promise<void>(resolve => { start = resolve; });
+      const held = new Promise<Response>(resolve => { finish = resolve; });
+      const a = await install({}, { added: [addedMotor], tcAnswer: () => { start(); return held; } });
+      const pending = tc.curveFiles(addedMotor);
+      await started;
+      const b = await install({ unrelated: [file(12)] }, { added: [addedMotor], revision: 3 });
+      finish(downloadResponse(addedMotor, liveFile));
+      await pending;
+      const reads = [];
+      for (const overlay of [a.overlay, b.overlay, a.overlay]) { await reload(overlay); reads.push(await tc.curveFiles(addedMotor)); }
+      expect(tcRequests).toHaveLength(1);
+      for (const read of reads) {
+        expect(read.flown.samples).toEqual(snapshotSamples(liveFile));
+        expect(read.cacheFallback).toBeUndefined();
+      }
+    });
+
     it.each([false, true])('row 7: "no curve" counts for the catalogue that is active when the answer comes (recorded by another tab: %s)', async recorded => {
       let start!: () => void;
       let finish!: (reply: Response) => void;

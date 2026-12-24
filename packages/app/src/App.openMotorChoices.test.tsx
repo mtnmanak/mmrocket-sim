@@ -552,6 +552,41 @@ it('Dec21:S1e-g3 removes the applied range line from the receipt after Leave emp
   expect(receipt() ?? '').not.toContain('Allowed delay: 6 to 13 s');
 });
 
+it('Dec21:S1e-g3 shows the applied range line only while the file’s delay flies', async () => {
+  const row = listedCustomDmsMotor;
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!;
+  Object.assign(mount, { outerRadius: 0.021, thickness: 0.001 });
+  const xml = exportOrk({ name: 'Custom delay', tree, motors: { [mount.id!]: {
+    designation: row.designation, manufacturer: row.manufacturerAbbrev, diameter: row.diameter / 1000, length: row.length / 1000, delay: 5,
+  } } });
+  const real = await vi.importActual<typeof import('./services/importApply.js')>('./services/importApply.js');
+  vi.mocked(resolveImportMotors).mockImplementationOnce(imported => real.resolveImportMotors(imported, ref =>
+    matchImportedMotor(ref, { catalogue: [row], fetchSpec: async (_, delay) => ({
+      ...testMotor(false, delay).spec, designation: row.designation, diameter: row.diameter / 1000, length: row.length / 1000,
+    }) })));
+  const picker = host.querySelector<HTMLInputElement>('input[aria-label="Open a design file"]')!;
+  Object.defineProperty(picker, 'files', { configurable: true, value: [new File([xml], 'Range.ork')] });
+  await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
+  if (button('Open without saving')) await act(async () => button('Open without saving').click());
+  const receipt = () => host.querySelector('[aria-label="Notices"]')?.textContent ?? '';
+  await waitFor(() => receipt().includes('no simulation launch conditions'));
+  const unfold = host.querySelector<HTMLButtonElement>('[aria-label="Notices"] button[aria-expanded="false"]');
+  if (unfold) await act(async () => unfold.click());
+  expect(receipt()).toContain('Allowed delay: 6 to 13 s');
+  await act(async () => button('Motors & Configuration').click());
+  const field = host.querySelector<HTMLInputElement>('input[aria-label^="Ejection delay for"]')!;
+  const type = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new Event('focusout', { bubbles: true }));
+  });
+  await type('7');
+  expect(receipt()).not.toContain('Allowed delay: 6 to 13 s');
+  await type('5');
+  expect(receipt()).toContain('Allowed delay: 6 to 13 s');
+}, 30_000);
+
 it.each(['empty', 'wide'] as const)('r7 dialog refreshes file motor ids and fit cautions for %s', async kind => {
   await open('Fit choice', '', '', 0.01);
   expect(host.querySelector('[aria-label="Notices"]')!.textContent).toContain('real rocket could not be built this way');

@@ -446,6 +446,7 @@ export function unconfirmedNotes(perMount: readonly (string | undefined)[]): str
 }
 
 /** What the file says about a motor's delay, told of the delay that flies: gone once the user sets another. */
+export const isFileDelayNote = (kind: string | undefined): boolean => kind === 'I12.unsold-delay' || kind === 'I12.listed-custom-delay';
 export function appliedFileDelayNotes(motors: readonly MountMotor[]): ImportNote[] {
   const unsold = unconfirmedNotes(motors.map(({ fileUnsoldDelay, meta, spec }) => {
     const row = meta.delayPolicyMotor;

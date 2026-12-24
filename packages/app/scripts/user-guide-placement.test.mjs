@@ -5,8 +5,8 @@ import { compileGuide } from '../../../scripts/build-user-guide.mjs';
 const html = () => [...compileGuide().ts.matchAll(/"html": (".*")/g)]
   .map((match) => JSON.parse(match[1])).join('\n');
 
-it('Dec21:S7f-2 explains which catalogue and curves Apply uses for all mounts', () => {
-  expect(html().includes('An update that arrives during <strong>Apply</strong> leaves your choices on the same catalogue and thrust curves for all affected mounts and configurations.')).toBe(true);
+it('Dec21:S7f-2 explains which catalogue Apply uses for all mounts', () => {
+  expect(html().includes('An update that arrives during <strong>Apply</strong> does not change it: every affected mount and configuration gets the catalogue you chose from.')).toBe(true);
 });
 
 it('Dec21:S1d-g2 explains dormant fillet density in the fingerprint limits', () => {
