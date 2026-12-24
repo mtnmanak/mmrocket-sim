@@ -2514,7 +2514,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // The mass already covers N devices; expose that fact before catalogue
   // comparison. Missing per-device fields are still filled before combining.
   for (const [node, count] of recoveryCounts) node['rktRecoveryCount'] = count;
-  applyPresetLinks(pendingLinks, opts?.presets, notes);
+  applyPresetLinks(pendingLinks, opts?.presets, notes, { perDeviceRecovery: true });
   const rejectedDensityNotes = new Map<string, Set<string>>();
   for (const { node, density, kind, shroud } of rejectedRecoveryDensities) {
     if (!liveNodes.has(node)) continue;

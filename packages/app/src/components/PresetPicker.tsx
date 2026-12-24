@@ -6,7 +6,7 @@ import { useRovingRows } from './useRovingRows.js';
 import type { ComponentNode, ComponentType } from '@online-openrocket/engine';
 import {
   KIND_FOR_TYPE, MAX_PRESET_CSV_BYTES, PRESET_CSV_SIZE_CAUTION, csvToPresets, loadBundledPresets, loadCustomPresets, loadPresets, materialTypeFor, presetPatch,
-  presetsToCsv, mergeCustomPresetImport, saveCustomPresets, bundledPresetLinkCheck,
+  presetsToCsv, mergeCustomPresetImport, saveCustomPresets, bundledPresetLinkCheck, customManufacturerKey,
   editCustomPresets, CUSTOM_PRESETS_BACKED_UP, CUSTOM_PRESETS_BACKUP_FAILED, CUSTOM_PRESETS_UNREADABLE, type Preset,
 } from '../services/presets.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
@@ -23,6 +23,12 @@ const ROW_CAP = 300;
 const MY_PARTS_FILTER_KEY = 'online-openrocket.preset-my-parts-only.v1';
 function loadMyPartsOnly(): boolean {
   try { return localStorage.getItem(MY_PARTS_FILTER_KEY) === 'true'; } catch { return false; }
+}
+
+function survivingManufacturer(selected: string, manufacturers: readonly string[]): string {
+  if (!selected || manufacturers.includes(selected)) return selected;
+  const key = customManufacturerKey(selected);
+  return key ? manufacturers.find(m => customManufacturerKey(m) === key) ?? '' : '';
 }
 type SortKey = 'manufacturer' | 'partNo' | 'description' | 'dimensions' | 'material'
   | 'mass' | 'packedDiameter' | 'packedLength' | 'cdA';
@@ -91,7 +97,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
 
   const [all, setAll] = useState<Preset[] | null>(null);
   const [bundledRows, setBundledRows] = useState<ReadonlySet<Preset>>(new Set());
-  const [myPartsOnly, setMyPartsOnly] = useState(loadMyPartsOnly);
+  const [{ myPartsOnly, mfr }, setView] = useState(() => ({ myPartsOnly: loadMyPartsOnly(), mfr: '' }));
   const myPartsToggle = useRef<HTMLInputElement>(null);
   const focusAfterDelete = useRef(false);
   const [deleting, setDeleting] = useState<Preset | null>(null);
@@ -102,10 +108,10 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
     }
   }, [deleting]);
   const [text, setText] = useState('');
-  const [mfr, setMfr] = useState('');
   const [noteTier, setNoteTier] = useState<NoteTier>('information');
   const [note, setNote] = useState<string | null>(null);
-  const [catalogueNote, setCatalogueNote] = useState<{ tier: NoteTier; text: string } | null>(null);
+  const [catalogueFailure, setCatalogueFailure] = useState<string | null>(null);
+  const [storageNotes, setStorageNotes] = useState<string[]>([]);
 
   useEffect(() => {
     // Same `live` flag as RecoverySizingPanel and ScaleDialog: a ~1.3 MB load
@@ -117,15 +123,17 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
         if (!live) return;
         setAll(p);
         setBundledRows(new Set(bundled));
-        if (restoreNotes.length) {
-          setCatalogueNote({ tier: 'caution', text: restoreNotes.join(' ') });
-        }
+        setStorageNotes(restoreNotes);
       })
       .catch((e: unknown) => {
         if (!live) return;
-        setCatalogueNote({ tier: 'danger', text: isChunkLoadError(e)
+        const custom = loadCustomPresets(restoreNotes);
+        setAll(custom);
+        const failure = isChunkLoadError(e)
           ? `The parts catalogue could not be downloaded. ${CHUNK_LOAD_GUIDANCE}`
-          : `Could not load presets: ${noteText(e instanceof Error ? e.message : String(e))}` });
+          : `Could not load presets: ${noteText(e instanceof Error ? e.message : String(e))}`;
+        setCatalogueFailure(failure);
+        setStorageNotes(restoreNotes);
       });
     return () => { live = false; };
   }, []);
@@ -139,6 +147,18 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
     () => [...new Set(ofKind.map((p) => p.manufacturer))].sort(),
     [ofKind],
   );
+  const replaceRows = (next: Preset[], bundled: ReadonlySet<Preset>, restoreNotes: string[]) => {
+    setAll(next);
+    setStorageNotes(restoreNotes);
+    setView(view => !view.mfr ? view : { ...view, mfr: survivingManufacturer(view.mfr, next
+      .filter(p => p.kind === kind && (!view.myPartsOnly || !bundled.has(p)))
+      .map(p => p.manufacturer)) });
+  };
+  const customReadable = !storageNotes.includes(CUSTOM_PRESETS_UNREADABLE);
+  const canExport = all !== null && customReadable && (myPartsOnly || !catalogueFailure);
+  const catalogueNote = [catalogueFailure, ...storageNotes,
+    catalogueFailure && !myPartsOnly && ofKind.length > 0 && customReadable
+      ? 'Turn on My parts only to export your stored parts.' : null].filter(Boolean).join(' ');
   const rows = useMemo(() => {
     const q = text.trim().toLowerCase();
     const filtered = ofKind.filter((p) =>
@@ -190,6 +210,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
     const v = (k: string) => numOpt(p, k);
     const d = v('outsideDiameter') ?? v('aftOutsideDiameter') ?? v('diameter');
     const len = v('length');
+    if (d === undefined && len === undefined) return '';
     // One decimal in mm, as before; three significant figures where one decimal
     // would flatten it — a fixed `toFixed(1)` printed a 24 mm tube as "⌀0.0 m"
     // (audit 2026-09-22).
@@ -199,6 +220,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
   };
 
   const exportCsv = async () => {
+    if (!canExport) return;
     setNote(null);
     const receiveOutside = captureExportDownloadFallback();
     try {
@@ -238,6 +260,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
   // then applied no density at all — the same old weight under a new label.
   const matBad = (m: { name: string; type: string; density: number } | undefined, type: string, saved: boolean) =>
     !!m && (badDensity(m.density, saved) || (!saved && !m.name.trim()) || m.type !== type);
+  const densityAdvice = 'Use a plain positive density (zero is allowed for saved components).';
 
   /** Reports every failure itself (setNote), so callers fire it with `void`. */
   const importGeneration = useRef(0);
@@ -270,10 +293,10 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
         const badMaterial = matBad(p.material, materialTypeFor(p.kind), saved);
         const badLineMaterial = matBad(p.lineMaterial, 'LINE', saved);
         if (badMaterial) {
-          firstMaterialProblem ??= `Check row ${noteField(p.partNo)}. Check materialName, materialDensity and materialType. Use SURFACE for a parachute canopy or streamer, and BULK for other parts. Use a plain positive density (zero is allowed for saved components).`;
+          firstMaterialProblem ??= `Check row ${noteField(p.partNo)}. Check materialName, materialDensity and materialType. Use SURFACE for a parachute canopy or streamer, and BULK for other parts. ${densityAdvice}`;
         }
         if (badLineMaterial) {
-          firstLineMaterialProblem ??= `Check row ${noteField(p.partNo)}. Check lineMaterialName and lineMaterialDensity.`;
+          firstLineMaterialProblem ??= `Check row ${noteField(p.partNo)}. Check lineMaterialName and lineMaterialDensity. ${densityAdvice}`;
         }
         return !badMaterial && !badLineMaterial;
       });
@@ -316,7 +339,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
       if (!next) {
         sessionDebugLog.record('import-failed', new Error('Preset storage could not be read.'));
         setNoteTier('caution');
-        setNote(`Nothing imported. ${CUSTOM_PRESETS_UNREADABLE}`);
+        setNote(`Nothing imported. ${CUSTOM_PRESETS_UNREADABLE}${droppedNote}`);
         return;
       }
       const written = saveCustomPresets(next.list);
@@ -337,18 +360,16 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
         ? `Could not store ${missing} of ${good.length} preset(s) — this browser's storage`
           + ` is full or blocked, so the new values were not saved.${droppedNote}${next.backedUp ? ` ${CUSTOM_PRESETS_BACKUP_FAILED}` : ''}`
         : `Imported ${good.length} preset(s) — stored in this browser.${droppedNote}${next.backedUp ? ` ${CUSTOM_PRESETS_BACKED_UP}` : ''}`;
-      // The reload had no catch (audit 2026-09-22): a failure was an unhandled
-      // rejection that left `all` null under the note above — and a note hides
-      // the "Loading…" line — so the dialog showed an empty table. It now keeps
-      // the list it had and says the new rows are in storage, not on screen.
-      const before = all;
-      setAll(null);
-      Promise.all([loadPresets(), loadBundledPresets()]).then(([rows, bundled]) => {
-        setAll(rows);
-        setBundledRows(new Set(bundled));
-        setCatalogueNote(previous => previous?.tier === 'danger' ? null : previous);
+      // Keep the displayed list until its replacement is ready.
+      const restoreNotes: string[] = [];
+      Promise.all([loadPresets(restoreNotes), loadBundledPresets()]).then(([rows, bundled]) => {
+        if (generation !== importGeneration.current) return;
+        const bundledSet = new Set(bundled);
+        replaceRows(rows, bundledSet, restoreNotes);
+        setBundledRows(bundledSet);
+        setCatalogueFailure(null);
       }, (err: unknown) => {
-        setAll(before);
+        if (generation !== importGeneration.current) return;
         setNoteTier('caution');
         setNote(`${imported} ${isChunkLoadError(err) ? CHUNK_LOAD_GUIDANCE
           : `The list could not be reloaded (${noteText(err instanceof Error ? err.message : String(err))}) — close and reopen the presets to see the new rows.`}`);
@@ -415,12 +436,24 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
       return;
     }
     focusAfterDelete.current = true;
-    const remaining = all?.filter((p) => bundledRows.has(p)).concat(loadCustomPresets()) ?? null;
-    setAll(remaining);
-    if (mfr && !remaining?.some((p) => p.kind === kind && p.manufacturer === mfr && (!myPartsOnly || !bundledRows.has(p)))) setMfr('');
+    const restoreNotes: string[] = [];
+    replaceRows([...bundledRows, ...loadCustomPresets(restoreNotes)], bundledRows, restoreNotes);
     setNoteTier(keep.backedUp ? 'caution' : 'information');
     setNote(`Deleted ${noteField(deleting.manufacturer)} ${noteField(deleting.partNo)} from My parts. Parts already in a design keep their values.${keep.backedUp ? ` ${CUSTOM_PRESETS_BACKED_UP}` : ''}`);
     setDeleting(null);
+  };
+
+  const currentCustomPick = (displayed: Preset): Preset | undefined => {
+    const restoreNotes: string[] = [];
+    const custom = loadCustomPresets(restoreNotes);
+    const selected = JSON.stringify(displayed);
+    const current = custom.find(row => row.kind === displayed.kind && row.manufacturer === displayed.manufacturer
+      && row.partNo === displayed.partNo && JSON.stringify(row) === selected);
+    if (current) return current;
+    replaceRows([...bundledRows, ...custom], bundledRows, restoreNotes);
+    setNoteTier('caution');
+    setNote('This My part has changed or is gone. If it is still listed, pick it again.');
+    return undefined;
   };
 
   return (
@@ -431,9 +464,9 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
         <div className="preset-picker-heading">
           <h2 style={{ flex: 1 }}>
             {kind} presets
-            <span className="motor-db-meta">{myPartsOnly ? 'My parts' : 'openrocket-database'}{all ? ` · ${ofKind.length} parts` : ''}</span>
+            <span className="motor-db-meta">{myPartsOnly || catalogueFailure ? 'My parts' : 'openrocket-database'}{all ? ` · ${ofKind.length} parts` : ''}</span>
           </h2>
-          <button className="file-btn" onClick={() => { void exportCsv(); }}
+          <button className="file-btn" disabled={!canExport} onClick={() => { void exportCsv(); }}
             title={`Export all ${rows.length} row(s) matching the search — not just the ${ROW_CAP} the table shows`}>⬇ CSV</button>
           {/* Visually hidden, NOT display:none (audit 2026-09-22): the App
               header's Open… rule (styles.css .file-btn-input) — display:none
@@ -454,8 +487,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
 
         <div className="motor-filter-row" style={{ marginBottom: 8 }}>
           <label><input ref={myPartsToggle} type="checkbox" checked={myPartsOnly} onChange={(e) => {
-            setMyPartsOnly(e.target.checked);
-            setMfr('');
+            setView({ myPartsOnly: e.target.checked, mfr: '' });
             try { localStorage.setItem(MY_PARTS_FILTER_KEY, String(e.target.checked)); } catch { /* Optional filter preference. */ }
           }} /> My parts only</label>
           {/* A placeholder is not an accessible name — a screen reader reached
@@ -466,7 +498,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
             aria-label="Search part number, description or manufacturer"
             value={text} onChange={(e) => setText(e.target.value)} />
           <select aria-label="Filter by manufacturer" value={mfr}
-            onChange={(e) => setMfr(e.target.value)} style={{ maxWidth: 220 }}>
+            onChange={(e) => setView({ myPartsOnly, mfr: e.target.value })} style={{ maxWidth: 220 }}>
             <option value="">All manufacturers</option>
             {manufacturers.map((m) => <option key={m} value={m}>{m}</option>)}
           </select>
@@ -505,14 +537,19 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
                     }
                   }}
                   {...rove(i, () => {
-                    const conflict = bundledRows.has(p) ? undefined : checkBundledPick(p);
+                    const bundled = bundledRows.has(p);
+                    const selected = bundled ? p : currentCustomPick(p);
+                    if (!selected) return;
+                    const conflict = bundled ? undefined : catalogueFailure
+                      ? 'Reload the parts catalogue before applying a My part so its part number can be checked.'
+                      : checkBundledPick(selected);
                     if (conflict) {
                       setNoteTier('caution');
                       setNote(conflict);
                       return;
                     }
                     const notes: string[] = [];
-                    const patch = presetPatch(type, p, node && { node, presets: all ?? [] },
+                    const patch = presetPatch(type, selected, node && { node, presets: all ?? [] },
                       parentRadius !== undefined ? { parentRadius } : undefined, { saved: true, notes });
                     if (diameterWarning) notes.push(diameterWarning);
                     if (notes.length) onApply(patch, notes); else onApply(patch);
@@ -538,7 +575,9 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
             </tbody>
           </table>
           {all && rows.length === 0 && (
-            <p className="placeholder" style={{ padding: 16 }}>{myPartsOnly && ofKind.length === 0 ? 'No My parts of this kind — turn off My parts only to see the catalogue.' : 'No presets match.'}</p>
+            <p className="placeholder" style={{ padding: 16 }}>{myPartsOnly && ofKind.length === 0
+              ? (catalogueFailure ? 'No My parts of this kind.' : 'No My parts of this kind — turn off My parts only to see the catalogue.')
+              : 'No presets match.'}</p>
           )}
           {rows.length > ROW_CAP && (
             <p className="motor-db-meta" style={{ padding: '6px 8px' }}>
@@ -569,7 +608,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
           {note && <Note as="p" tier={noteTier} className="motor-db-meta" style={{ marginBottom: 0 }}>{note}</Note>}
         </div>
         <div role="status">
-          {catalogueNote && <Note as="p" tier={catalogueNote.tier} className="motor-db-meta" style={{ marginBottom: 0 }}>{catalogueNote.text}</Note>}
+          {catalogueNote && <Note as="p" tier={catalogueFailure ? 'danger' : 'caution'} className="motor-db-meta" style={{ marginBottom: 0 }}>{catalogueNote}</Note>}
         </div>
       </div>
     </div>

@@ -79,7 +79,7 @@ import { elasticCordNote } from '../services/elasticCordNote.js';
 import { PresetPicker, ringDiameterWarning } from './PresetPicker.js';
 import { SaveMyPartDialog } from './SaveMyPartDialog.js';
 import {
-  catalogueDifferences, clusterCountPatch, detachPatch, isBundledPreset, KIND_FOR_TYPE, linkedPreset, loadPresets, presetPatch,
+  catalogueDifferences, clusterCountPatch, detachPatch, isBundledPreset, KIND_FOR_TYPE, linkedPresetMatch, loadPresets, presetPatch,
   type CatalogueDifference, type Preset,
 } from '../services/presets.js';
 import { limitPatch, POSITION_LIMIT } from '../tree/sanitize.js';
@@ -96,9 +96,9 @@ import { rocketDisplayName, safeName } from '../services/fileName.js';
 import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
 import { MOTOR_PICKER_LABEL } from '../services/motorPickerLabel.js';
 import { builtInMaterial, designMaterials, MATERIAL_UNITS, materialCaption, materialNameKey, type MaterialKind } from '../services/designMaterials.js';
-import { loadUserMaterials, materialProblem, USER_MATERIALS_BACKED_UP, USER_MATERIALS_BACKUP_FAILED, USER_MATERIALS_PARTLY_BACKED_UP, USER_MATERIALS_LIMIT, USER_MATERIALS_UNREADABLE, userMaterialKey, writeUserMaterials } from '../services/userMaterials.js';
+import { loadUserMaterials, materialProblem, readUserMaterials, USER_MATERIALS_BACKED_UP, USER_MATERIALS_BACKUP_FAILED, USER_MATERIALS_PARTLY_BACKED_UP, USER_MATERIALS_LIMIT, USER_MATERIALS_UNREADABLE, userMaterialKey, writeUserMaterials } from '../services/userMaterials.js';
 import { useUserMaterials } from './useUserMaterials.js';
-import { MATERIAL_STORAGE_FAILURE, MyMaterialsDialog } from './MyMaterialsDialog.js';
+import { MATERIAL_EXPORT_ADVICE, MATERIAL_STORAGE_FAILURE, MyMaterialsDialog } from './MyMaterialsDialog.js';
 
 /**
  * Schema fields are authored in "legacy" units (mm/deg/g/m/s/kg·m⁻³ — what the
@@ -460,11 +460,17 @@ function MaterialSelect({ label, list, nameKey, densityKey, node, tree, onPatch,
           const next = current.filter(m => userMaterialKey(m) !== key);
           if (next.length >= USER_MATERIALS_LIMIT) { setMessage('My materials has a limit of 500 entries. Delete an entry before saving another.'); return; }
           const written = writeUserMaterials([...next, entry]);
+          if (written === 'unreadable' || written === 'failed' || written === 'backup-write-failed') {
+            const failure = written === 'unreadable' ? USER_MATERIALS_UNREADABLE
+              : written === 'backup-write-failed' ? USER_MATERIALS_BACKUP_FAILED : MATERIAL_STORAGE_FAILURE;
+            const advice = readUserMaterials().available ? ` ${MATERIAL_EXPORT_ADVICE}` : '';
+            setMessage(failure + advice);
+            return;
+          }
           setMessage(written === 'saved' ? 'Saved in My materials.'
             : written === 'partly-backed-up' ? `Saved in My materials. ${USER_MATERIALS_PARTLY_BACKED_UP}`
-            : written === 'backed-up' ? `Saved in My materials. ${USER_MATERIALS_BACKED_UP}`
-              : written === 'unreadable' ? USER_MATERIALS_UNREADABLE : written === 'backup-write-failed' ? USER_MATERIALS_BACKUP_FAILED : MATERIAL_STORAGE_FAILURE, written === 'saved' ? 'information' : 'caution');
-          if (written === 'saved' || written === 'backed-up' || written === 'partly-backed-up') selectRef.current?.focus();
+            : `Saved in My materials. ${USER_MATERIALS_BACKED_UP}`, written === 'saved' ? 'information' : 'caution');
+          selectRef.current?.focus();
         }}>
         {saved ? saved.density === foreignDensity ? 'Saved in My materials' : 'Update in My materials' : '☆ Save to My materials'}
       </button>}
@@ -889,10 +895,11 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   // but only a read made since the picker last closed may say a row is missing.
   const catalogue = read?.presets ?? null;
   const catalogueIsCurrent = read !== null && read.after === pickerCloses;
-  const row = useMemo(
-    () => (linked && catalogue ? linkedPreset(node, catalogue) ?? null : null),
+  const match = useMemo(
+    () => (linked && catalogue ? linkedPresetMatch(node, catalogue) : undefined),
     [linked, catalogue, node],
   );
+  const row = match?.preset;
   const diffs = useMemo(() => (row ? catalogueDifferences(node, row) : []), [row, node]);
   const catalogueMaterial = row ? presetPatch(node.type, row) : null;
   const materialSource = (nameKey: string, densityKey: string) =>
@@ -1538,7 +1545,11 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             <div className="catalogue-line">
               <span>
                 Catalogue: <strong>{rowName}</strong>
-                {catalogueIsCurrent && !row && ' — not in this browser’s catalogue, so nothing here is compared with it'}
+                {catalogueIsCurrent && !row && (match
+                  ? (match.customCollision
+                    ? ' — this part number has several definitions in My parts. Give them different part numbers to tell them apart.'
+                    : ' — this part number has several sizes or shapes. Check the actual part dimensions before using catalogue values.')
+                  : ' — not in this browser’s catalogue, so nothing here is compared with it')}
               </span>
               <button type="button" className="finish-all-btn" id={idFor('detach')} onClick={event => {
                 handoffFocusAfterCommit(event.currentTarget, detach, () => document.getElementById(idFor('name')));

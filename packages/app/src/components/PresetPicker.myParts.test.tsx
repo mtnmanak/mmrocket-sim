@@ -5,7 +5,7 @@ import { afterEach, onTestFinished, beforeAll, beforeEach, describe, expect, it,
 import { PresetPicker } from './PresetPicker.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import {
-  applyPresetLinks, componentToPreset, csvToPresets, editCustomPresets, loadBundledPresets, loadCustomPresets, loadPresets, presetsToCsv, saveCustomPresets, type Preset,
+  applyPresetLinks, componentToPreset, csvToPresets, editCustomPresets, linkedPreset, loadBundledPresets, loadCustomPresets, loadPresets, presetsToCsv, saveCustomPresets, type Preset,
 } from '../services/presets.js';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { downloadBlob } from '../services/saveFile.js';
@@ -31,9 +31,9 @@ const toggle = () => host.querySelector<HTMLInputElement>('input[type="checkbox"
 const rows = () => [...host.querySelectorAll<HTMLTableRowElement>('tbody tr')];
 const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === label)!;
 const deleting = () => host.querySelector<HTMLButtonElement>('[aria-label="Delete My part: My parts M1"]')!;
-const importCsv = async (csv: string) => {
+const importCsv = async (csv: string | File) => {
   const el = host.querySelector<HTMLInputElement>('input[type="file"]')!;
-  Object.defineProperty(el, 'files', { configurable: true, value: [new File([csv], 'parts.csv')] });
+  Object.defineProperty(el, 'files', { configurable: true, value: [typeof csv === 'string' ? new File([csv], 'parts.csv') : csv] });
   await act(async () => { el.dispatchEvent(new Event('change', { bubbles: true })); });
   await flush();
 };
@@ -179,16 +179,31 @@ describe('M2.3 My parts picker', () => {
     expect(loadCustomPresets()).toEqual([stored, variant]);
     expect(host.querySelector('.message-caution')?.textContent).toContain('Imported 1 preset(s)');
   });
-  it.each([false, true])('S7c-6 r2 names the first legacy My parts definition used (own file=%s)', async (ownFile) => {
+  it('Dec21:S7c-8 links the exact My part picked from a CSV with spelling variants', async () => {
+    const first = { ...CUSTOM, partNo: 'AB-1', outsideDiameter: 0.05 };
+    const second = { ...first, partNo: 'ab-1', outsideDiameter: 0.025 };
+    await render();
+    await importCsv(presetsToCsv([first, second]));
+    act(() => rows().find(row => row.cells[1]!.textContent === second.partNo)!.click());
+    const node: ComponentNode = { type: 'bodytube', ...apply.mock.calls[0]![0] };
+    const catalogue = await loadPresets();
+    expect(node['outerRadius']).toBe(0.0125);
+    expect(linkedPreset(node, catalogue)).toEqual(second);
+    expect(linkedPreset({ ...node, outerRadius: 0.025 }, catalogue)).toEqual(second);
+    expect(applyPresetLinks([{ node, manufacturer: second.manufacturer, partNo: second.partNo }],
+      catalogue, [], { ownFile: true })).toBe(1);
+    expect(node['presetPartNo']).toBe(second.partNo);
+  });
+  it.each([false, true])('Dec21:S10b-b4 names the dimension-matched legacy My parts definition (own file=%s)', async (ownFile) => {
     const first = { ...CUSTOM, partNo: 'T1', description: 'Wide tube\u202e', outsideDiameter: 0.05 };
     const second = { ...first, description: 'Narrow tube', outsideDiameter: 0.025 };
     saveCustomPresets([first, second]);
-    const node: ComponentNode = { type: 'bodytube', name: 'Main tube' };
+    const node: ComponentNode = { type: 'bodytube', name: 'Main tube', outerRadius: 0.025 };
     const notes: string[] = [];
     expect(applyPresetLinks([{ node, manufacturer: first.manufacturer, partNo: first.partNo }],
       await loadPresets(), notes, { ownFile })).toBe(1);
-    expect(node['outerRadius']).toBe(ownFile ? undefined : 0.025);
-    expect(notes.join('\n')).toContain('Main tube uses the first My parts definition for My parts T1');
+    expect(node['outerRadius']).toBe(0.025);
+    expect(notes.join('\n')).toContain('Main tube uses the My parts definition for My parts T1');
     expect(notes.join('\n')).toContain('Wide tube[U+202E]');
     expect(notes.join('\n')).not.toContain('Narrow tube');
   });
@@ -196,17 +211,17 @@ describe('M2.3 My parts picker', () => {
     const first = { ...CUSTOM, manufacturer: 'ACME', partNo: 'BT-1', description, outsideDiameter: 0.05 };
     const second = { ...first, outsideDiameter: 0.025 };
     saveCustomPresets([{ ...CUSTOM, kind: 'LaunchLug' }, CUSTOM, first, second]);
-    const node: ComponentNode = { type: 'bodytube', name: 'Main tube' };
+    const node: ComponentNode = { type: 'bodytube', name: 'Main tube', outerRadius: 0.0125 };
     const notes: string[] = [];
     expect(applyPresetLinks([{ node, manufacturer: first.manufacturer, partNo: first.partNo }],
       await loadPresets(), notes, {})).toBe(1);
-    expect(node['outerRadius']).toBe(0.025);
-    expect(notes.join('\n')).toContain('row 3 of an unfiltered My parts CSV export in its original order');
+    expect(node['outerRadius']).toBe(0.0125);
+    expect(notes.join('\n')).toContain('row 4 of an unfiltered My parts CSV export in its original order');
     await render();
     act(() => toggle().click());
     act(() => button('⬇ CSV').click());
     const exported = csvToPresets(await vi.mocked(downloadBlob).mock.calls[0]![0].text());
-    expect(exported[1]).toMatchObject(first);
+    expect(exported[2]).toMatchObject(second);
   });
   it('S7c-7 skips unsupported kinds and reports the affected row alongside imported parts', async () => {
     await render();
@@ -361,6 +376,18 @@ describe('M2.3 My parts picker', () => {
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({ thickness: 0.003 }));
     expect(apply.mock.calls[0]![0]).not.toHaveProperty('length');
   });
+  it('Dec21:S3d-b6 refreshes a changed stored part and waits for another pick', async () => {
+    saveCustomPresets([{ ...CUSTOM, savedComponent: true, thickness: 0.001 }]);
+    await render();
+    saveCustomPresets([{ ...CUSTOM, savedComponent: true, thickness: 0.002 }]);
+    act(() => rows()[1]!.click());
+    expect(apply).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    expect(host.textContent).toMatch(/My part.*changed.*pick it again/i);
+    act(() => rows()[1]!.click());
+    expect(apply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ thickness: 0.002 }));
+    expect(close).toHaveBeenCalledOnce();
+  });
   it('shows no matches when search hides existing My parts', async () => {
     saveCustomPresets([CUSTOM]); await render(); act(() => toggle().click());
     const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
@@ -381,6 +408,43 @@ describe('M2.3 My parts picker', () => {
     expect(select.value).toBe('');
     expect(rows().map((r) => r.cells[1]!.textContent)).toEqual(['O1']);
   });
+  it.each([['Estes Industries', 'Estes'], ['Cafe\u0301', 'Café']])('Dec21:S3d-6 keeps the filter on the surviving manufacturer alias after deletion (%s)', async (oldMfr, newMfr) => {
+    saveCustomPresets([{ ...CUSTOM, manufacturer: oldMfr }, { ...CUSTOM, manufacturer: newMfr },
+      { ...CUSTOM, manufacturer: 'Other' }]);
+    await render(); act(() => toggle().click());
+    const select = host.querySelector('select')!;
+    act(() => { select.value = oldMfr; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    act(() => host.querySelector<HTMLButtonElement>(`[aria-label="Delete My part: ${oldMfr} M1"]`)!.click());
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Delete My part"] .modal-danger')!.click());
+    expect(select.value).toBe(newMfr);
+    expect(rows().map(row => row.cells[0]!.textContent)).toEqual([newMfr]);
+  });
+  it.each(['東京ロケット', '!!!'])('Dec21:S3d-6 clears a removed maker %s without selecting an unrelated one', async manufacturer => {
+    saveCustomPresets([{ ...CUSTOM, manufacturer }, { ...CUSTOM, manufacturer: 'Ракета' },
+      { ...CUSTOM, manufacturer: '---' }, { ...CUSTOM, manufacturer: 'Other' }]);
+    await render(); act(() => toggle().click());
+    const select = host.querySelector('select')!;
+    act(() => { select.value = manufacturer; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    act(() => host.querySelector<HTMLButtonElement>(`[aria-label="Delete My part: ${manufacturer} M1"]`)!.click());
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Delete My part"] .modal-danger')!.click());
+    expect(select.value).toBe('');
+    expect(rows().map(row => row.cells[0]!.textContent)).toEqual(['Ракета', '---', 'Other']);
+  });
+  it('Dec21:S3d-6 reconciles against the view selected during a pending CSV read', async () => {
+    await render(); act(() => toggle().click());
+    const csv = presetsToCsv([CUSTOM]);
+    const file = new File([csv], 'parts.csv');
+    let finish!: (value: string) => void;
+    vi.spyOn(file, 'text').mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    await importCsv(file);
+    act(() => toggle().click());
+    const select = host.querySelector('select')!;
+    act(() => { select.value = 'Factory'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => finish(csv));
+    expect(loadCustomPresets()).toEqual([CUSTOM]);
+    expect(select.value).toBe('Factory');
+    expect(rows().map(row => row.cells[1]!.textContent)).toEqual(['B1']);
+  });
   it('deletes only the exact displayed identity among legacy normalized duplicates', async () => {
     const other = { ...CUSTOM, manufacturer: 'my parts', partNo: 'M-1' };
     saveCustomPresets([CUSTOM, other]); await render();
@@ -389,11 +453,16 @@ describe('M2.3 My parts picker', () => {
     expect(loadCustomPresets()).toEqual([other]);
     expect(rows().map((r) => r.cells[1]!.textContent)).toEqual(['B1', 'M-1']);
   });
-  it.each([['My Parts', 'my parts'], ['Estes Industries', 'Estes']])('CSV import replaces normalized numbers and manufacturer aliases (%s)', async (oldMfr, newMfr) => {
+  it.each([['My Parts', 'my parts'], ['Estes Industries', 'Estes']])('Dec21:S3d-6 CSV import keeps the filter on the replacement alias (%s)', async (oldMfr, newMfr) => {
     saveCustomPresets([{ ...CUSTOM, manufacturer: oldMfr, partNo: 'T-1' }]); await render();
+    act(() => toggle().click());
+    const select = host.querySelector('select')!;
+    act(() => { select.value = oldMfr; select.dispatchEvent(new Event('change', { bubbles: true })); });
     const imported = { ...CUSTOM, manufacturer: newMfr, partNo: 'T1', description: 'Updated' };
     await importCsv(presetsToCsv([imported]));
     expect(loadCustomPresets()).toEqual([imported]);
+    expect(select.value).toBe(newMfr);
+    expect(rows().map(row => row.cells[1]!.textContent)).toEqual(['T1']);
   });
   it.each(['fresh', 'repeat'] as const)('normalizes only a linear number of identities during a %s CSV import', async (mode) => {
     const incoming = Array.from({ length: 64 }, (_, i) => ({ ...CUSTOM, partNo: `T-${i}`, description: 'Updated' }));
@@ -539,7 +608,7 @@ describe('S7-3 My parts writes keep rows they cannot read', () => {
     expect(rows().map(row => row.cells[1]!.textContent)).toEqual(['B1']);
     expect(host.querySelector('.message-caution')?.textContent).toContain('kept a copy');
   });
-  it('refuses, as before, when an earlier different copy holds the side key', async () => {
+  it('Dec21:S3d-g7 keeps skipped-row advice when the unreadable store cannot be backed up', async () => {
     saveCustomPresets([CUSTOM]); await render();
     localStorage.setItem(`${KEY}.unreadable-backup`, 'older');
     localStorage.setItem(`${KEY}.unreadable-backup` + '.2', 'second');
@@ -548,10 +617,13 @@ describe('S7-3 My parts writes keep rows they cannot read', () => {
     confirmDelete();
     expect(localStorage.getItem(KEY)).toBe('{not json');
     expect(host.textContent).toContain('Could not delete My part. Stored My parts could not be read, so the app left them unchanged.');
-    await importCsv(presetsToCsv([NEW_ROW]));
+    await importCsv('kind,manufacturer,partNo,lineMaterialName,lineMaterialDensity\n'
+      + `BodyTube,${NEW_ROW.manufacturer},${NEW_ROW.partNo},,\nParachute,My parts,BAD-SHROUD,Nylon,-1\n`);
     expect(localStorage.getItem(KEY)).toBe('{not json');
     expect(localStorage.getItem(`${KEY}.unreadable-backup`)).toBe('older');
     expect(host.textContent).toContain('Nothing imported. Stored My parts could not be read, so the app left them unchanged.');
+    expect(host.textContent).toContain('1 row(s) skipped. Check row BAD-SHROUD.');
+    expect(host.textContent).toContain('Use a plain positive density (zero is allowed for saved components).');
   });
   it('rewrites a valid list byte for byte and leaves a row repaired on read as stored', () => {
     const repairedOnRead = { ...CUSTOM, partNo: 'R1', mass: '5' };

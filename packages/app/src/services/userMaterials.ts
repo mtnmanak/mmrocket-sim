@@ -56,7 +56,7 @@ export const USER_MATERIALS_UNREADABLE = 'My materials could not be read from br
 /** Said after a write that copied an unreadable store aside (storeBackup.ts) and started a new list. */
 export const USER_MATERIALS_PARTLY_BACKED_UP = 'Invalid My materials entries were set aside in a recovery copy in this browser. The rest of the list was kept.';
 export const USER_MATERIALS_BACKED_UP = 'My materials could not be read. The app kept a copy of them in this browser and started a new list.';
-export const USER_MATERIALS_BACKUP_FAILED = 'The app kept a recovery copy of the unreadable My materials entries in this browser. Nothing new was saved; the stored list was left unchanged. Storage may be full or blocked. Export CSV to keep a copy before trying again.';
+export const USER_MATERIALS_BACKUP_FAILED = 'The app kept a recovery copy of the unreadable My materials entries in this browser. Nothing new was saved; the stored list was left unchanged. Storage may be full or blocked.';
 
 /** The stored entries the library shows: valid ones, the last of each key winning, at most the newest 500. */
 function screenUserMaterials(data: readonly unknown[]): { materials: UserMaterial[]; refused: number; overflow: number } {
@@ -73,14 +73,14 @@ function screenUserMaterials(data: readonly unknown[]): { materials: UserMateria
   return { materials: all.slice(-USER_MATERIALS_LIMIT), refused, overflow };
 }
 
-export function readUserMaterials(): { materials: UserMaterial[]; note: string } {
+export function readUserMaterials(): { materials: UserMaterial[]; note: string; available: boolean } {
   let raw: string | null;
   try { raw = localStorage.getItem(USER_MATERIALS_KEY); }
-  catch { return { materials: [], note: 'Browser storage is blocked here, so My materials is unavailable.' }; }
+  catch { return { materials: [], note: 'Browser storage is blocked here, so My materials is unavailable.', available: false }; }
   try {
-    if (raw === null) return { materials: [], note: '' };
+    if (raw === null) return { materials: [], note: '', available: true };
     const data: unknown = JSON.parse(raw);
-    if (!Array.isArray(data)) return { materials: [], note: `My materials could not be read: expected a list. ${unreadableNote(raw)}` };
+    if (!Array.isArray(data)) return { materials: [], note: `My materials could not be read: expected a list. ${unreadableNote(raw)}`, available: false };
     const { materials, refused, overflow } = screenUserMaterials(data);
     const collisions = data.filter((entry): entry is UserMaterial => !!entry && typeof entry === 'object'
       && typeof entry.name === 'string' && ['bulk', 'surface', 'line'].includes(entry.kind)
@@ -90,9 +90,9 @@ export function readUserMaterials(): { materials: UserMaterial[]; note: string }
       ? `${collisions.length} stored My materials entries (${collisionNames.map(name => noteField(name)).join(', ')}) match the built-in list; their stored density was not used. Pick the built-in material from the list instead. Their stored entries are kept for recovery.` : '';
     const note = [refused > collisions.length ? `${refused - collisions.length} ${collisions.length ? 'other ' : ''}invalid My materials entries were ignored.` : '', collisionNote,
       overflow ? `My materials has a limit of 500 entries; ${overflow} older entries were ignored.` : ''].filter(Boolean).join(' ');
-    return { materials, note };
+    return { materials, note, available: true };
   } catch {
-    return { materials: [], note: `My materials could not be read from browser storage. ${unreadableNote(raw)}` };
+    return { materials: [], note: `My materials could not be read from browser storage. ${unreadableNote(raw)}`, available: false };
   }
 }
 

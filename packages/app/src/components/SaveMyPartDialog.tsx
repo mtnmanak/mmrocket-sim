@@ -63,7 +63,9 @@ export function SaveMyPartDialog({ node, onClose, onSaved }: { node: ComponentNo
         return;
       }
       if (!saveCustomPresets(next.list)) {
-        setError(`${next.backedUp ? `${CUSTOM_PRESETS_BACKUP_FAILED} ` : ''}Could not save My part — this browser’s storage is full or blocked. Export your parts or free storage, then try again.`);
+        const recovery = next.backedUp ? `${CUSTOM_PRESETS_BACKUP_FAILED} ` : '';
+        const advice = next.backedUp ? 'Free storage, then try again.' : 'Export your parts or free storage, then try again.';
+        setError(`${recovery}Could not save My part — this browser’s storage is full or blocked. ${advice}`);
         return;
       }
       onSaved?.(`${row.manufacturer} ${row.partNo}`, next.backedUp ? CUSTOM_PRESETS_BACKED_UP : undefined);

@@ -355,6 +355,7 @@ it('a failed import save reports failure, preserves storage, and does not claim 
   storageSpy('setItem').mockImplementation(() => { throw Error('quota'); });
   await upload('kind,name,density,unit\nbulk,Mix,1000,kg/m3');
   expect(host.textContent).toContain('Storage may be full or blocked');
+  expect(host.textContent).toContain('Export CSV to keep a copy before trying again.');
   expect(host.textContent).not.toContain('1 added');
   expect(localStorage.getItem(USER_MATERIALS_KEY)).toBeNull();
 });
@@ -405,14 +406,36 @@ it.each(['{broken', '{"rows":[]}'])('copies an unreadable stored library %s asid
   expect(host.querySelector('[role="status"]')!.textContent).toContain('My materials could not be read. The app kept a copy of them in this browser and started a new list.');
   expect(host.querySelector('[role="status"] .message-caution')?.textContent).toContain('kept a copy');
 });
-it('refuses an import when an earlier different copy holds the side key', async () => {
+it('Dec21:S3d-g7 keeps rejected-row advice when unreadable My materials storage refuses an import', async () => {
   localStorage.setItem(`${USER_MATERIALS_KEY}.unreadable-backup`, 'older');
   localStorage.setItem(`${USER_MATERIALS_KEY}.unreadable-backup` + '.2', 'second');
   localStorage.setItem(`${USER_MATERIALS_KEY}.unreadable-backup` + '.3', 'third');
   localStorage.setItem(USER_MATERIALS_KEY, '{broken'); mount();
-  await upload('kind,name,density,unit\nbulk,Mix,1000,kg/m3\n');
+  await upload('kind,name,density,unit\nbulk,Mix,1000,kg/m3\nline,Thread,-1,kg/m\n');
   expect(localStorage.getItem(USER_MATERIALS_KEY)).toBe('{broken');
   expect(host.querySelector('[role="status"]')!.textContent).toContain('My materials could not be read from browser storage, so the app left them unchanged.');
+  expect(host.querySelector('[role="status"]')!.textContent).toContain('1 row(s) refused. Row 3: Density must be a finite number greater than zero');
+});
+it('Dec21:S3d-b2 enables export only after unreadable My materials storage is repaired', async () => {
+  localStorage.setItem(USER_MATERIALS_KEY, '{broken'); mount();
+  expect(button('Export CSV of My materials').disabled).toBe(true);
+  await upload('kind,name,density,unit\nbulk,Mix,1000,kg/m3\n');
+  expect(button('Export CSV of My materials').disabled).toBe(false);
+});
+it('Dec21:S3d-b2 omits export advice when a recovery copy succeeds but the My materials write fails', async () => {
+  localStorage.setItem(USER_MATERIALS_KEY, '{broken'); mount();
+  const real = localStorage.setItem;
+  onTestFinished(() => { Object.defineProperty(localStorage, 'setItem', { configurable: true, value: real }); });
+  vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+    if (key === USER_MATERIALS_KEY) throw new Error('full');
+    real.call(localStorage, key, value);
+  });
+  await upload('kind,name,density,unit\nbulk,Mix,1000,kg/m3\n');
+  expect(button('Export CSV of My materials').disabled).toBe(true);
+  const status = host.querySelector('[role="status"]')!.textContent;
+  expect(status).toContain('The app kept a recovery copy');
+  expect.soft(status).not.toContain('Export CSV');
+  expect(host.textContent).not.toContain('Export CSV to keep a copy or move your materials');
 });
 it.each([false, true])('deletes a material and preserves unreadable entries in the backup or live list (occupied backup: %s)', occupied => {
   const unreadable = { kind: 'solid', name: 'From a newer build', density: 5 };

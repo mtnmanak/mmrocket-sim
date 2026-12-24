@@ -1234,7 +1234,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // precision. Round r3 shares the caution with PropertyPanel and removes
     // the picker's separate described-diameter presence check. PresetPicker.test
     // checks both figures, and PropertyPanel.catalogue.test checks the linked action.
-    'components/PresetPicker.tsx': reviewedCensus.app['components/PresetPicker.tsx'] + 6,
+    // Dec21:S3d-b6 adds a stale My part notice. PresetPicker.myParts tests its
+    // storage check and second pick. The notice compares no measured value.
+    'components/PresetPicker.tsx': reviewedCensus.app['components/PresetPicker.tsx'] + 6 + 1,
     // W2H S7b-b6 explains the existing Auto-place clearance in the tooltip.
     // W2O O6 inserts the shared motor-picker label between two existing
     // "instead" phrases. Each JSX fragment is counted separately. This is

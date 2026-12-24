@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { PropertyPanel } from './PropertyPanel.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
-import { detachPatch, presetPatch, type Preset } from '../services/presets.js';
+import { applyPresetLinks, detachPatch, loadCustomPresets, presetPatch, saveCustomPresets, type Preset } from '../services/presets.js';
 import presetsJson from '../data/presets.json';
 import { INITIAL_UNITS, IMPERIAL_UNITS, noticeQuantity } from '../prefs/units.js';
 import { MAX_STATED_MASS_KG } from '../tree/schema.js';
@@ -417,6 +417,29 @@ describe('the conflict marker in the property panel — tier (c), the Catalogue 
     expect(useButtons()).toHaveLength(0);
     expect(detach()).toBeTruthy();
   });
+
+  it('Dec21:S10b-b4 explains a shared part number and offers no catalogue values for an unmatched size', async () => {
+    loadPresets.mockResolvedValue([CHUTE, { ...CHUTE, diameter: 1.2 }]);
+    await show(linkedChute({ diameter: 1.1 }));
+    expect(host.querySelector('.catalogue-line')!.textContent).toContain('several sizes or shapes');
+    expect(useButtons()).toHaveLength(0);
+    expect(detach()).toBeTruthy();
+  });
+
+  it('Dec21:S7c-8 identifies unresolved My parts definitions in the receipt and panel', async () => {
+    saveCustomPresets([CHUTE, { ...CHUTE, diameter: 1.2 }]);
+    const presets = loadCustomPresets();
+    const node = linkedChute({ diameter: 1.1 });
+    const notes: string[] = [];
+    applyPresetLinks([{ node, manufacturer: CHUTE.manufacturer, partNo: CHUTE.partNo }], presets, notes);
+    expect.soft(notes.join('\n')).toContain('in My parts');
+    expect.soft(notes.join('\n')).toContain('different part numbers');
+    loadPresets.mockResolvedValue(presets);
+    await show(node);
+    expect.soft(host.querySelector('.catalogue-line')!.textContent).toContain('in My parts');
+    expect(host.querySelector('.catalogue-line')!.textContent).toContain('different part numbers');
+    expect(useButtons()).toHaveLength(0);
+  });
 });
 
 /**
@@ -442,6 +465,7 @@ describe('the conflict marker in the property panel — a row added while the pa
 
   it('is found once picked: the line names it as a catalogue row, and compares with it', async () => {
     await show(linkedChute());
+    saveCustomPresets([MINE]);
     loadPresets.mockResolvedValue([...CATALOGUE, MINE]);
     await openPicker();
     const mine = [...host.querySelectorAll('tr')].find((tr) => tr.textContent?.includes('CSV-1'));
@@ -513,6 +537,7 @@ describe('a canopy picked from the catalogue', () => {
 
   it('fills its packed size at the tube’s bore, the bundle’s volume kept, with no conflict marker', async () => {
     loadPresets.mockResolvedValue([...CATALOGUE, PACKED]);
+    loadBundledPresets.mockResolvedValue([...CATALOGUE, PACKED]);
     await show({ type: 'parachute', id: 'p1', name: 'Main' } as ComponentNode);
     await pickRow('TC-PK');
     expect(current['packedRadius']).toBeCloseTo(0.049, 12);

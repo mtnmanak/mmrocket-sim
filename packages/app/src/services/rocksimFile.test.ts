@@ -12,7 +12,8 @@ import { autoAlignFinSets } from '../tree/finAlign.js';
 import { exportOrk, importOrk, type OrkExportMotor } from './orkFile.js';
 import { exportCdx1, importCdx1 } from './rasaeroFile.js';
 import { matchImportedMotor, refToExportMotor } from './motorMatch.js';
-import { loadPresets } from './presets.js';
+import { catalogueDifferences, linkedPreset, loadPresets } from './presets.js';
+import { numOpt } from '../tree/nodeNum.js';
 import { findDbMotor, MOTOR_DB } from './motorDb.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { bundledSimFiles, defaultDelay, delayOptions } from './thrustcurve.js';
@@ -2977,6 +2978,38 @@ describe('RockSim import — a part matched to its catalogue row by <PartMfg>/<P
     expect(r.notes.join(' ')).not.toMatch(/took[^;]*solid/);
     expect(r.notes.some((n) => /disagrees/.test(n) && /Nose cone: [^;]*solid/.test(n))).toBe(true);
   });
+});
+
+it('Dec21:S10b-b4 r3 fills shared Apogee 29126 fields before combining RockSim canopies', async () => {
+  const rows = (await loadPresets()).filter(p => p.manufacturer === 'Apogee' && p.partNo === '29126');
+  const baseRow = rows.find(row => Math.abs((numOpt(row, 'diameter') ?? 0) - 0.3048) < 1e-9)!;
+  const read = (count: number, presets: typeof rows) => {
+    const xml = `<RockSimDocument><DesignInformation><RocketDesign>
+      <Name>Shared recovery preset</Name><StageCount>1</StageCount>
+      <Stage3Parts><BodyTube><Name>Body</Name><Len>500</Len><OD>100</OD><ID>98</ID>
+        <AttachedParts><Parachute><Name>Chute</Name><Dia>304.8</Dia>
+          <PartMfg>Apogee</PartMfg><PartNo>29126</PartNo><ChuteCount>${count}</ChuteCount>
+        </Parachute></AttachedParts>
+      </BodyTube></Stage3Parts>
+    </RocketDesign></DesignInformation></RockSimDocument>`;
+    const { tree, notes } = importRkt(xml, { presets });
+    expect.soft(notes.join('\n')).not.toContain('several sizes or shapes');
+    return flatten(tree.components).find(node => node.type === 'parachute')!;
+  };
+  const single = read(1, rows);
+  const double = read(2, rows);
+  // The base resolver took the first (12 in) row for the shared key.
+  const base = read(2, [baseRow]);
+  const fields = ['presetManufacturer', 'presetPartNo', 'surfaceMaterialName', 'surfaceDensity',
+    'lineMaterialName', 'lineDensity', 'lineLength', 'lineCount', 'cd', 'overrideMass'];
+  const filled = (node: ComponentNode) => fields.map(key => node[key]);
+  expect.soft(filled(double)).toEqual(filled(base));
+  expect.soft(double).toMatchObject({ presetManufacturer: 'Apogee', presetPartNo: '29126', rktRecoveryCount: 2 });
+  expect.soft(single['lineLength']).toBe(baseRow['lineLength']);
+  expect.soft(single['surfaceDensity']).toBe(baseRow.material?.density);
+  expect.soft(filled({ ...double, lineDensity: kernelNum(double, 'lineDensity') / 2 })).toEqual(filled(single));
+  expect.soft(linkedPreset({ ...single, rktRecoveryCount: 2 }, rows)).toBeUndefined();
+  expect(catalogueDifferences(double, baseRow)).toEqual([]);
 });
 
 describe('RockSim <SimulationEventList> — dual deploy actually deploys dually (v0.098)', () => {
