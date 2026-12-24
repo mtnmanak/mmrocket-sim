@@ -19,6 +19,17 @@ const evidenceFixture = (edit: (xml: string) => string = xml => xml) => {
   return { index, set, mount: doc.querySelector('BodyTube')! };
 };
 
+it('Dec21:S13a-4-1 defaults only an absent EngineCount for the burnout advisory', () => {
+  const count = '<EngineCount>1</EngineCount>';
+  const absent = evidenceFixture(xml => xml.replace(count, ''));
+  expect(rocksimBurnTime(absent.set, absent.index)).toBe(2);
+  expect(rocksimMotorEvidence(absent.set, absent.index).physical).toBeUndefined();
+  for (const text of ['', 'bad', '2']) {
+    const invalid = evidenceFixture(xml => xml.replace(count, `<EngineCount>${text}</EngineCount>`));
+    expect(rocksimBurnTime(invalid.set, invalid.index)).toBeUndefined();
+  }
+});
+
 it.each([
   ['FileVersion', '3', '4'], ['StageCount', '2', '1'], ['UseKnownMass', '0', '1'],
   ['Stage3Mass', '50', '100'], ['ID', '29', '54'], ['IsMotorMount', '0', '1'],

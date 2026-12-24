@@ -610,6 +610,7 @@ function PartRow({ c, lenSym, velSym, massSym }: {
         {unverified && <> · {c.fitReason}</>}
       </div>
       {c.massExcluded && <div className="recovery-part-meta">Canopy mass unknown. This estimate excludes it, so descent may be faster.</div>}
+      {c.keepsInstalledMass && <div className="recovery-part-meta">Canopy mass unknown. This estimate uses the fitted canopy’s mass. If the replacement is heavier, descent may be faster.</div>}
       {c.packingNote && <div className="recovery-part-meta">{c.packingNote}</div>}
     </li>
   );

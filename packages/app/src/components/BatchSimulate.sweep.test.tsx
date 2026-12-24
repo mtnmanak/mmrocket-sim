@@ -201,6 +201,30 @@ const type = (input: HTMLInputElement, text: string) => act(() => {
 });
 const start = () => act(async () => { primary().click(); });
 
+it.each([
+  { status: 'completed', retained: false }, { status: 'completed', retained: true },
+  { status: 'stopped', retained: true }, { status: 'failed', retained: true },
+])('Dec21:S13a-16-2 discloses kept weighed hardware once on $status rows ($retained)', async ({ status, retained }) => {
+  const flown = ['a', 'b'].map<BatchRow>(id => ({ ...row(id, id, 300), ...(retained ? { retainedWeighing: true } : {}) }));
+  if (status === 'stopped') sweep.mockImplementation((_input, hooks) => new Promise(resolve => {
+    hooks.onRows?.(flown);
+    hooks.signal.addEventListener('abort', () => resolve({ rows: flown, stopped: true }));
+  }));
+  else if (status === 'failed') sweep.mockImplementation(async (_input, hooks) => {
+    hooks.onRows?.(flown);
+    throw new Error('Fixture failure');
+  });
+  else sweep.mockResolvedValue({ rows: flown, stopped: false });
+  mount();
+  await start();
+  if (status === 'stopped') await act(async () => { stopBtn()!.click(); });
+  expect(bodyRows()).toHaveLength(2);
+  const heading = [...host.querySelectorAll('h3')].find(h => h.textContent?.startsWith(status === 'completed' ? 'Completed sweep' : 'Stopped sweep'));
+  expect(heading).toBeDefined();
+  expect(heading?.nextElementSibling?.textContent?.includes('The kept motor carries weighed hardware.')).toBe(retained);
+  expect(host.textContent?.match(/The kept motor carries weighed hardware\./g) ?? []).toHaveLength(retained ? 1 : 0);
+});
+
 it('Dec21:S3a-b3 describes a CG-only RASAero override in setup', () => {
   mount({ tree: { ...TREE, components: [{ ...TREE.components[0]!,
     overrideCGX: 0.24, overrideIncludesMotor: 'Unlisted E20' }] } });
@@ -1805,7 +1829,7 @@ it('shows a short-rocket caution and keeps a row that meets the batch criteria',
 
 it('Dec21:S7b-5 shows a stored nozzle fallback caution on the Batch row', async () => {
   const affected = row('nozzle', 'Nozzle fixture', 300);
-  const caution = 'The automatic nozzle exit could not be loaded, so the flight used none.';
+  const caution = 'Nozzle data could not be loaded, so the flight used no automatic exit.';
   Object.assign(affected.run!, { comments: '', commentLevels: [], commentTypes: [] });
   appendRunComment('nozzle-data-unavailable', affected.run!, caution, 'caution');
   sweep.mockResolvedValue({ rows: [affected], stopped: false });

@@ -255,6 +255,8 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
   const limitQuantity = (kind: 'velocity' | 'altitude', value: number) =>
     noticeQuantity(kind, value, prefs.units, { digits: 3, otherDigits: 3, grouped: true });
   const rodLimit = safety.minRodExitVelocity;
+  const thrustLimit = safety.minThrustToWeight;
+  const thrustCheck = visibleCheck(run.safeThrustToWeight);
   const railLine = rodLimit === undefined ? null
     : railNeededLine(run.railProfile, rodLimit, len, vel, run.launchGuideReason,
       formatSafetyLimit('minRodExitVelocity', rodLimit, prefs.units));
@@ -522,7 +524,8 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
             <tbody>
               <Row label={rodLimit !== undefined && rodLimit !== DEFAULT_SAFETY_LIMITS.minRodExitVelocity
                 ? `Lift-off speed OK (${speedCheckLimit(formatSafetyLimit('minRodExitVelocity', rodLimit, prefs.units, true), '≥')})` : 'Lift-off speed OK'} {...(() => { const v = safety.minRodExitVelocity === undefined ? unavailableVerdict : verdict(visibleCheck(run.safeLiftoffSpeed)); return { value: v.text, bad: v.bad }; })()} />
-              <Row label="Thrust : weight OK" {...(() => { const v = safety.minThrustToWeight === undefined ? unavailableVerdict : verdict(visibleCheck(run.safeThrustToWeight)); return { value: v.text, bad: v.bad }; })()} />
+              <Row label={thrustLimit !== undefined && (thrustCheck === true || thrustCheck === false)
+                ? `Thrust : weight OK (${speedCheckLimit(formatSafetyLimit('minThrustToWeight', thrustLimit, prefs.units), '≥')})` : 'Thrust : weight OK'} {...(() => { const v = thrustLimit === undefined ? unavailableVerdict : verdict(thrustCheck); return { value: v.text, bad: v.bad }; })()} />
               <Row label="Safe deployment" good={safeDeployment === true} {...(() => {
                 const v = missedDeployment ? { text: missedDeployment, bad: false, warn: true }
                   : invalid.has('maxDeploymentVelocity') ? unavailableVerdict : verdict(safeDeployment);

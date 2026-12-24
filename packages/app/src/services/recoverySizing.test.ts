@@ -271,6 +271,22 @@ it('S13a-8-2 flags an empty slot’s estimate when the candidate has no mass', (
   })]);
 });
 
+it('Dec21:S13a-9-1 discloses the installed canopy mass used for an unweighed replacement', () => {
+  const candidate: Preset = { kind: 'Parachute', manufacturer: 'Home', partNo: 'Unknown mass', description: '',
+    diameter: 0.9, dragCoefficient: 0.8, packedDiameter: 0.02, packedLength: 0.05 };
+  const tree = tube(0.3, [{ diameter: 0.9, cd: 0.8, deployEvent: 'altitude' }]);
+  const options = { tree, presets: [candidate], recovery: { state: 'ok' as const, mass: 1, multiStage: false },
+    deviceMass: () => 0.02 };
+  const { main, rho } = ok(sizing(options));
+  expect(main.candidates[0]).toMatchObject({ partNo: candidate.partNo, mass: null, keepsInstalledMass: true });
+  expect(main.candidates[0]!.rate).toBeCloseTo(descentRate(1, canopyCdA(candidate)!, rho), 12);
+  expect(ok(sizing({ ...options, deviceMass: () => null })).main.candidates[0]!.keepsInstalledMass).toBeUndefined();
+  const weightless = ok(sizing({ ...options, deviceMass: () => 0 })).main.candidates[0]!;
+  expect([weightless.massExcluded, weightless.keepsInstalledMass]).toEqual([true, undefined]);
+  expect(ok(sizing({ ...options, presets: [{ ...candidate, mass: 0.02 }] }))
+    .main.candidates[0]!.keepsInstalledMass).toBeUndefined();
+});
+
 it('W3C r3 preserves a recorded last group containing only a streamer', () => {
   const tree = tube(0.3, [
     { name: 'Higher chute', diameter: 1.1, deployEvent: 'altitude', deployAltitude: 300 },

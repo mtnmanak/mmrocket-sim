@@ -61,7 +61,7 @@ it.each([false, true])('Dec21:S7b-5 missing nozzle data falls back in both passe
     expect(row.error).toBeUndefined();
     expect(row.exitM).toBeNull();
     expect(row.run?.maxAltitude).toBe(missing.rows[index]?.run?.maxAltitude);
-    expect(row.run?.comments).toContain('The automatic nozzle exit could not be loaded, so the flight used none');
+    expect(row.run?.comments).toContain('Nozzle data could not be loaded, so the flight used no automatic exit.');
     expect(missing.rows[index]?.run?.comments).not.toContain('could not be loaded');
   }
 }, 60_000);
@@ -78,7 +78,7 @@ it('Dec21:S7b-5 settles the nozzle data once: a catalogue that loads halfway cha
   const load = vi.spyOn(nozzleData, 'load').mockRejectedValueOnce(new Error('offline chunk'));
   const failed = await runBatchSweep(args, { signal: new AbortController().signal }, { fetchSpec, yieldToUi: noYield });
   expect(failed.rows.map(row => row.exitM)).toEqual([null, null]);
-  for (const row of failed.rows) expect(row.run?.comments).toContain('The automatic nozzle exit could not be loaded, so the flight used none');
+  for (const row of failed.rows) expect(row.run?.comments).toContain('Nozzle data could not be loaded, so the flight used no automatic exit.');
   // The next sweep asks again and flies both exits.
   const loaded = await runBatchSweep(args, { signal: new AbortController().signal }, { fetchSpec, yieldToUi: noYield });
   expect(load).toHaveBeenCalledTimes(2);
@@ -3058,6 +3058,8 @@ it('R9: retains legacy hardware provenance and flown mass in single and mixed ro
     expect(row.run!.launchMass).toBeCloseTo(base.info.massEmpty + 0.36, 8);
     expect(row.run!.motorSetKey).toBe(`${control.rows[index]!.run!.motorSetKey}|hw:100`);
     expect(row.run!.motorDataKey).toBe(control.rows[index]!.run!.motorDataKey);
+    expect(row.retainedWeighing, 'Dec21:S13a-16-2').toBe(true);
+    expect(control.rows[index]!.retainedWeighing).toBeUndefined();
   }
 }, 60000);
 
@@ -3743,4 +3745,86 @@ describe('targetDelaySearch: a checked plugged-only variant beside an unknown-po
   it('does not invent a charge when another lit motor has its own', () => {
     expect(targetDelaySearch([withDelay, unknownPlugged], false, true).plugged.size).toBe(0);
   });
+  it.each([
+    { groups: 2, expected: 1 },
+    { groups: 3, expected: 2 },
+    { groups: { groups: 2, ordered: true }, expected: 2 },
+    { groups: { groups: 2, ordered: true, litGroups: [true, false] }, expected: 1 },
+    { groups: { groups: 3, ordered: true, skipMirrors: true, litGroups: [false, true, true] }, expected: 2 },
+  ])('Dec21:S13a-1-1 counts $expected searches for $groups', ({ groups, expected }) => {
+    const settings = { candidates: [checkedPlugged, unknownPlugged], groups: [groups], autoDelay: false,
+      deploysOnCharge: true, othersAuto: false, includeSingles: false };
+    expect(batchSolverFlights(settings)).toBe(expected);
+    expect(batchSolverFlights({ ...settings, deploysOnCharge: false })).toBe(0);
+  });
+  it.each([
+    { groups: 2 },
+    { groups: { groups: 3, ordered: true, skipMirrors: true, litGroups: [true, true, false] } },
+  ])('Dec21:S13a-1-1 counts zero searches with two fixed plugged variants in $groups', ({ groups }) => {
+    const settings = { candidates: [checkedPlugged, { ...checkedPlugged, motorId: 'c2', designation: 'I70' }],
+      groups: [groups], autoDelay: false, deploysOnCharge: true, othersAuto: false, includeSingles: false };
+    expect(batchSolverFlights(settings)).toBe(0);
+  });
 });
+
+it('Dec21:S13a-12-4 records mixed motor types and cases in the order of the named motors', async () => {
+  const tree = clusterRocket('4-ring');
+  const candidates = [
+    { ...entry('a', 'Acme', 'E20', '5'), type: 'SU' as const },
+    { ...entry('b', 'Acme', 'E22', '5'), type: 'reload' as const, caseInfo: 'Acme 24/40' },
+  ];
+  const { rows } = await sweep(input(tree, { candidates, splits: [splitClusterTree(tree, 'mount')!],
+    autoDelay: false, includeSingles: false }),
+  { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({}) });
+  const run = rows[0]!.run!;
+  expect(run.motorDisplayName ?? run.motor).toMatch(/^2× Acme E20(?:-5)? \+ 2× Acme E22/);
+  expect(run.motorType).toBe('single-use + reload');
+  expect(run.motorCase).toBe('— + Acme 24/40');
+  const [csvHeader, csvRow] = runsToCsv([run]).split('\n').map(line => line.split(','));
+  const table = runsToTable([run]);
+  for (const [label, value] of [['Type', run.motorType], ['Case', run.motorCase]] as const) {
+    expect(csvRow?.[csvHeader!.indexOf(label)]).toBe(value);
+    expect(table.rows[0]?.[table.headers.indexOf(label)]).toBe(value);
+  }
+}, 30_000);
+
+it('Dec21:S13a-12-4 aligns Results and export columns with the tree order of three ring pairs', async () => {
+  const ring = separateRing(6);
+  const body = ring.tree.components[0]!.children![1]!;
+  const tubes = body.children!.filter(node => node.motorMount);
+  body.children = [...body.children!.filter(node => !node.motorMount), ...[0, 2, 1, 3, 4, 5].map(i => tubes[i]!)];
+  const candidates = [
+    { ...entry('a', 'Acme', 'E20', '5'), type: 'SU' as const, caseInfo: 'Case A' },
+    { ...entry('b', 'Bolt', 'E22', '5'), type: 'reload' as const, caseInfo: 'Case B' },
+    { ...entry('c', 'Crown', 'E24', '5'), type: 'hybrid' as const, caseInfo: 'Case C' },
+  ];
+  const { pairs } = batchRingSplits(ring.tree, ring.mounts);
+  expect(pairs?.mountGroups).toEqual([['ring0', 'ring3'], ['ring1', 'ring4'], ['ring2', 'ring5']]);
+  const { rows } = await sweep(input(ring.tree, { ...ring, candidates, splits: [pairs!], autoDelay: false, includeSingles: false }),
+    { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22'), c: curve('E24') }), nozzleFor: nozzles({}) });
+  const run = rows.find(({ run }) => ['E20', 'E22', 'E24'].every((name, i) =>
+    run?.batchMounts?.find(m => m.mountId === `ring${i}`)?.motor?.includes(name)))?.run;
+  expect(run).toBeDefined();
+  const heading = historyMotorLabel(run!);
+  const csv = runsToCsv([run!]);
+  const table = runsToTable([run!]);
+  const sheet = strFromU8(unzipSync(tableToXlsx(table.headers, table.rows))['xl/worksheets/sheet1.xml']!);
+  const [xlsxHeaders, xlsxRow] = [...sheet.matchAll(/<row\b.*?<\/row>/g)].map(([row]) =>
+    new Map([...row.matchAll(/<c r="([A-Z]+)\d+"[^>]*><is><t[^>]*>(.*?)<\/t><\/is><\/c>/g)].map(([, col, value]) => [col, value])));
+  const xlsxValue = (label: string) => xlsxRow!.get([...xlsxHeaders!].find(([, value]) => value === label)![0]);
+  const expected = [['E20', 'single-use', 'Case A'], ['E24', 'hybrid', 'Case C'], ['E22', 'reload', 'Case B']] as const;
+  const designation = table.headers.indexOf('Designation');
+  const type = table.headers.indexOf('Type');
+  const motorCase = table.headers.indexOf('Case');
+  expect(table.rows[0]![designation]).toBe(heading);
+  expect(xlsxValue('Designation')).toBe(heading);
+  const csvFields = csv.split('\n')[1]!.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/);
+  expect(csvFields[designation]).toBe(`"${heading}"`);
+  for (const [i, [name, kind, casing]] of expected.entries()) {
+    expect(heading.split('; ')[i]).toContain(name);
+    expect.soft(csvFields[type]?.split(' + ')[i]).toBe(kind);
+    expect.soft(csvFields[motorCase]?.split(' + ')[i]).toBe(casing);
+    expect.soft(xlsxValue('Type')?.split(' + ')[i]).toBe(kind);
+    expect.soft(xlsxValue('Case')?.split(' + ')[i]).toBe(casing);
+  }
+}, 30_000);

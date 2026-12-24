@@ -146,7 +146,7 @@ export interface MotorMeta {
 }
 
 /** Human label for the catalog motor type. */
-function motorTypeLabel(type: string | undefined): string {
+export function motorTypeLabel(type: string | undefined): string {
   return type === 'SU' ? 'single-use'
     : type === 'reload' ? 'reload'
     : type === 'hybrid' ? 'hybrid'

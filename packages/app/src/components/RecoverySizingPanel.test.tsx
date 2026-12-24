@@ -57,6 +57,7 @@ describe('RecoverySizingPanel', () => {
     recovery?: RecoveryMass;
     byStage?: RecoveryByStage;
     tree?: RocketTree;
+    deviceMass?: (node: ComponentNode) => number | null;
     launch?: Partial<LaunchConditions>;
     apogeeM?: number;
     deployments?: sizingService.RecoverySizingInput['deployments'];
@@ -73,7 +74,7 @@ describe('RecoverySizingPanel', () => {
             deployments={over.deployments}
             boosterApogees={over.boosterApogees}
             launch={{ ...DEFAULT_CONDITIONS, ...over.launch }}
-            deviceMass={() => 0.25}
+            deviceMass={over.deviceMass ?? (() => 0.25)}
           />
         </PrefsProvider>,
       );
@@ -442,6 +443,24 @@ describe('RecoverySizingPanel', () => {
     ]);
     await mount({ recovery: { state: 'ok', mass: 1, multiStage: false } });
     expect(rows(0)[0]!.textContent).toContain('Canopy mass unknown. This estimate excludes it, so descent may be faster.');
+  });
+
+  it.each([
+    { mass: 0.02, pinned: false, note: 'Canopy mass unknown. This estimate uses the fitted canopy’s mass. If the replacement is heavier, descent may be faster.' },
+    { mass: 0, pinned: false, note: 'Canopy mass unknown. This estimate excludes it, so descent may be faster.' },
+    { mass: 0.02, pinned: true, note: null },
+  ])('Dec21:S13a-9-1 describes an unweighed candidate with fitted mass $mass and pinned=$pinned', async ({ mass, pinned, note }) => {
+    vi.spyOn(presetService, 'loadPresets').mockResolvedValue([
+      { kind: 'Parachute', manufacturer: 'Home', partNo: 'Unknown mass', description: '',
+        diameter: 0.9, dragCoefficient: 0.8, packedDiameter: 0.02, packedLength: 0.05 },
+    ]);
+    const design = tree([{ diameter: 0.8, cd: 0.8, deployEvent: 'altitude', overrideMass: mass }]);
+    if (pinned) Object.assign(design.components[0]!, { overrideMass: 1, overrideSubcomponentsMass: true });
+    await mount({ tree: design, deviceMass: () => mass, recovery: { state: 'ok', mass: 1, multiStage: false } });
+    const candidate = rows(0)[0];
+    expect(candidate?.textContent).toContain('Unknown mass');
+    if (note) expect(candidate?.textContent).toContain(note);
+    else expect(candidate?.textContent).not.toContain('Canopy mass unknown');
   });
 
   /**

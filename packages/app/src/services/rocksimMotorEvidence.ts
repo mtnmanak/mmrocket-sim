@@ -14,8 +14,10 @@ const lastField = (el: XmlElement | null, tag: string): XmlElement | undefined =
 };
 const scalarText = (el: XmlElement | undefined): string | undefined =>
   el && el.children.length === 0 ? el.textContent?.trim() : undefined;
-const value = (el: XmlElement | null, tag: string): number => {
-  const raw = scalarText(lastField(el, tag));
+const value = (el: XmlElement | null, tag: string, absent = NaN): number => {
+  const field = lastField(el, tag);
+  if (!field) return absent;
+  const raw = scalarText(field);
   return raw ? parseDecimal(raw) : NaN;
 };
 
@@ -104,7 +106,7 @@ export function rocksimBurnTime(engineSet: XmlElement, index: RocksimMotorIndex)
   const sim = engineSet.closest('SimulationResults');
   const stageCount = index.stageCount;
   if (stageCount !== 1 || !sim
-    || engineSetCount(sim, index) !== 1 || value(engineSet, 'EngineCount') !== 1) return undefined;
+    || engineSetCount(sim, index) !== 1 || value(engineSet, 'EngineCount', 1) !== 1) return undefined;
   const ignition = value(engineSet, 'IgnitionDelay');
   const burn = value(sim, 'TimeToBurnout') - ignition;
   return Number.isFinite(ignition) && ignition >= 0 && Number.isFinite(burn) && burn > 0 ? burn : undefined;
