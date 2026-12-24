@@ -283,7 +283,7 @@ describe('deploy.yml — pull requests get the gate, only main deploys', () => {
     expect(child(step, 'run')?.filter(isContent).map((line) => line.trim())).toEqual([
       'asset="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"',
       'archive="$RUNNER_TEMP/$asset"',
-      'curl -fsSL --retry 3 --output "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$asset"',
+      'curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --output "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$asset"',
       'echo "$ACTIONLINT_SHA256  $archive" | sha256sum --check --strict',
       'tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint',
       'shellcheck --version',
