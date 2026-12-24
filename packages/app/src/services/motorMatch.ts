@@ -88,6 +88,7 @@ export function fileMotorIdentity(ref: OrkMotorRef): Partial<MotorMeta> {
       ? { orkManufacturer: ref.manufacturer } : {}),
     ...(ref.motorType ? { orkType: ref.motorType } : {}),
     ...(ref.digest ? { orkDigest: ref.digest } : {}),
+    ...(ref.statedNozzleExitM === undefined ? {} : { statedNozzleExitM: ref.statedNozzleExitM }),
   };
 }
 
@@ -106,6 +107,7 @@ export function refToExportMotor(ref: OrkMotorRef): OrkExportMotor {
     ...(ref.exDefinition ? { exDefinition: ref.exDefinition } : {}),
     ...(ref.exMotorMissing ? { exMotorMissing: true as const } : {}),
     designation: ref.designation,
+    ...(ref.statedNozzleExitM === undefined ? {} : { statedNozzleExitM: ref.statedNozzleExitM }),
     ...(namedMotorManufacturer(ref.manufacturer)
       ? { manufacturer: ref.manufacturer } : {}),
     ...(ref.motorType ? { type: ref.motorType } : {}),
@@ -431,7 +433,10 @@ async function matchImportedMotorOnce(
       // so a Save wrote a motor desktop cannot find. The row's own maker goes
       // out instead (App: `orkManufacturer ?? manufacturer`).
       const identity: Partial<MotorMeta> = { ...fileIdentity };
-      if (namesOtherMaker(ref, dbMatch)) delete identity.orkManufacturer;
+      if (namesOtherMaker(ref, dbMatch)) {
+        delete identity.orkManufacturer;
+        delete identity.statedNozzleExitM;
+      }
       else identity.orkMotorId = sourceMotorId;
       // Reject only proven foreign ownership. Unknown digests and equivalent
       // catalogue spellings must survive; Save/share/recovery are synchronous.

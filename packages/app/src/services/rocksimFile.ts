@@ -7,7 +7,7 @@ import { displayTransitionEnds, flownTransitionEnds } from '../tree/transitionRa
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
 import { INITIAL_UNITS, noticeEqual, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import type { ComponentNode, ComponentPosition, RocketTree } from '@online-openrocket/engine';
-import { nozzleExportNotes } from './nozzleExport.js';
+import { nozzleExportNotes, STATED_MOTOR_NOZZLE_RKT_LOSS } from './nozzleExport.js';
 import { filletExportNotes } from './filletExport.js';
 import { simulationExtensionLossNotes } from './orkExtensions.js';
 import { finCollisionFor, type FinComparisonBudget } from '../tree/finCollision.js';
@@ -3793,6 +3793,7 @@ export function exportRkt(input: RktExportInput): string {
   let { motors } = input;
   motors = exportIgnitions(tree, motors, overrides);
   notes?.push(...nozzleExportNotes(tree, '.rkt'));
+  if (notes && Object.values(motors ?? {}).some(m => m.statedNozzleExitM !== undefined)) notes.push(STATED_MOTOR_NOZZLE_RKT_LOSS);
   notes?.push(...filletExportNotes(tree, '.rkt'));
   notes?.push(...simulationExtensionLossNotes(tree, '.rkt'));
   const noteHoles = (nodes: ComponentNode[]) => {

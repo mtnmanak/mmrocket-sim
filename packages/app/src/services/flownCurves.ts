@@ -1,5 +1,6 @@
 import type { FlightResult, RocketTree } from '@online-openrocket/engine';
 import { boosterBranches } from '@online-openrocket/engine';
+import { mountedNozzleExit } from './nozzleFollow.js';
 import type { MountMotor } from '../model/design.js';
 import { hasIgnitionSourceStage } from '../tree/treeModel.js';
 import type { PublishedExitLookup } from './flownNozzles.js';
@@ -100,7 +101,7 @@ export function flownCurveReports(
       catalogueImpulseNs: hasRatio ? catalogueNs! : null,
       catalogueRatio: hasRatio ? ratio : null,
       source: sourceLabel(spec, isEx),
-      ...(motorId && publishedExit?.(motorId) === null ? { missingPublishedExit: true } : {}),
+      ...(motorId && mountedNozzleExit(mm.meta, () => publishedExit?.(motorId)) === null ? { missingPublishedExit: true } : {}),
     };
   });
 }

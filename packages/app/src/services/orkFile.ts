@@ -1,4 +1,4 @@
-import { canonicalEnum, ENUM_LIMITS, FIELDS, MAX_DIMENSION_M, MAX_STATED_MASS_KG, nearestFinish, supportsCustomSurfaceRoughness, surfaceFinishPresetLabel, surfaceRoughnessOf } from '../tree/schema.js';
+import { canonicalEnum, DISPLAY_NAME, ENUM_LIMITS, FIELDS, MAX_DIMENSION_M, MAX_STATED_MASS_KG, nearestFinish, supportsCustomSurfaceRoughness, surfaceFinishPresetLabel, surfaceRoughnessOf } from '../tree/schema.js';
 import { recoverAssumedBores } from './assumedBore.js';
 import { noteField } from './noteField.js';
 import { importFlightDelay } from './sessionFlightLayers.js';
@@ -26,7 +26,7 @@ import {
   DEFAULT_CONDITIONS, PANEL_TIME_STEP_CEILING_S, PANEL_TIME_STEP_FLOOR_S, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE, WIND_MS_RANGE,
   type LaunchConditions,
 } from './launchConditions.js';
-import { asStageNodes, freshId, nameOr, nozzleStages } from '../tree/treeModel.js';
+import { applyStageNozzles, asStageNodes, freshId, nameOr, nozzleStages, stageDefaultName } from '../tree/treeModel.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
 import { shapeIsClippable, shapeParamDefault } from '../tree/shapeProfile.js';
 import { importedFinOutlineBudget, savedFinOutlineBudget } from './importFinOutline.js';
@@ -43,7 +43,7 @@ import { reducePi } from '../tree/mountAngle.js';
 import { foldDeployEvent } from '../tree/deployEvent.js';
 import { axialLength, positionOf } from '../tree/position.js';
 import { rocketLength } from '../tree/scaleRocket.js';
-import { MAX_FIN_POINTS, MAX_NESTING, TOO_DEEP_NESTING, TOO_MANY_FIN_POINTS, decodeXml, escapeXml, escapeXmlAttr, lookupTable, parseDecimal, replayXml, unreadableFinPoints, xmlRawText } from './xmlUtil.js';
+import { MAX_FIN_POINTS, MAX_NESTING, TOO_DEEP_NESTING, TOO_MANY_FIN_POINTS, decodeXml, escapeXml, escapeXmlAttr, hasXmlText, lookupTable, parseDecimal, replayXml, unreadableFinPoints, xmlRawText } from './xmlUtil.js';
 import { oversizedFlightDataMessage, unpackDesignXml } from './orkLargeFile.js';
 import { applyPresetLinks, ORK_PRESET_KEYS, type PendingPresetLink, type Preset } from './presets.js';
 import { ORK_PRESET_IMPORT_STATE, ORK_PRESET_KEPT_ATTRIBUTE, presetImportState, presetOverrideFields } from './orkPresetState.js';
@@ -81,6 +81,7 @@ const ORK_FILLET_FALLBACK_ATTRIBUTE = 'mmrsim-fillet-fallback';
  */
 
 export interface OrkMotorRef {
+  statedNozzleExitM?: number;
   /** Stored RockSim burnout minus ignition, only for one stage and one motor. Diagnostic, never identity evidence. */
   rktBurnTimeS?: number;
   /** Explicit app-library identity; never fall back to a same-name catalogue motor. */
@@ -851,6 +852,19 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   /** `designation|text` pairs whose missing or unreadable delay is already named (resolveRef). */
   const unreadDelays = new Set<string>();
   const unreadDimensions = new Set<string>();
+  const nozzleExitsByMount = new Map<string, number>();
+  const invalidExitAction = 'the exit is left out and the published one is used when available';
+  for (const entry of Array.from(rocketEl.querySelectorAll(':scope > mmrmotornozzles > exit'))) {
+    const mount = entry.getAttribute('mountid');
+    const config = entry.getAttribute('configid');
+    const diameter = parseDecimal(entry.textContent);
+    if (mount && config && Number.isFinite(diameter) && diameter > 0 && diameter <= MAX_DIMENSION_M) {
+      nozzleExitsByMount.set(JSON.stringify([mount, config]), diameter);
+    } else {
+      invalidNumberNote(rocketEl, 'mmrmotornozzles', notes, invalidExitAction);
+    }
+  }
+  const motorExitEvidence = new Map<XmlElement, { designation: string; exit?: number }>();
   /** Each plugged motor's note: where it sits in `notes`, and how many mounts carry it. */
   const pluggedNotes = new Map<string, { at: number; mounts: number }>();
   const readMotor = (el: XmlElement, node: ComponentNode) => {
@@ -974,8 +988,23 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       }, invalidDelay);
       if (!delayFields.length) invalidDelay(null, delay);
       const { text: delayText, value: delayValue } = delay;
+      if (!motorExitEvidence.has(motorEl) && (fileVersion >= 111 || nozzleExitsByMount.size)) {
+        const config = motorEl.getAttribute('configid');
+        const mount = text(el, ':scope > id');
+        const storedExit = nozzleExitsByMount.get(JSON.stringify([mount, config]));
+        const nativeExit = fileVersion < 111 ? undefined : replayXml<number | undefined>(
+          motorEl, ':scope > nozzleexitdiameter', undefined, raw => {
+            const diameter = parseDecimal(raw);
+            return Number.isFinite(diameter) && diameter >= 0 && diameter <= MAX_DIMENSION_M ? diameter : undefined;
+          }, () => invalidNumberNote(motorEl, 'nozzleexitdiameter', notes, invalidExitAction),
+        );
+        const exit = storedExit ?? (nativeExit || undefined);
+        motorExitEvidence.set(motorEl, { designation, exit });
+      }
+      const statedNozzleExitM = motorExitEvidence.get(motorEl)?.exit;
       return {
         designation,
+        ...(statedNozzleExitM === undefined ? {} : { statedNozzleExitM }),
         ...(exMotorId !== null ? { exMotorId } : {}),
         matchContext: { source: 'ork' },
         manufacturer: text(motorEl, ':scope > manufacturer') ?? 'unknown',
@@ -1300,6 +1329,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       case 'innertube': {
         const n = base('innertube', true);
+        const boreAssumed = text(el, ':scope > mmrsim-bore-assumed');
+        if (boreAssumed === 'true' || boreAssumed === 'false') n['boreAssumed'] = boreAssumed === 'true';
         if (text(el, ':scope > rasaeropart') === 'fincanliner') n['rasaeroPart'] = 'fincanliner';
         n['length'] = num(el, 'length', 0.07, notes, LENGTH);
         n['outerRadius'] = num(el, 'outerradius', 0.0095, notes, LENGTH);
@@ -1832,6 +1863,19 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   // Stage activeness (<stage active="false">) is not applied (Stage C) —
   // warn when the chosen configuration would actually ground a stage.
   const chosen = configs.find((c) => c.id === chosenConfigId);
+  // Dec21:BX-7. A configuration can own a positive exit, explicit OFF or
+  // automatic sizing. Absent blocks retain the legacy shared-stage behaviour.
+  for (const [el, stageId] of stageIds) for (const c of configs) {
+    const block = configBlocks(el, 'nozzleconfiguration', c.id).at(-1);
+    if (!block) continue;
+    const raw = block.textContent?.trim();
+    const value = raw === 'auto' || raw === 'automatic' ? null : boundedNozzleDiameter(parseDecimal(raw));
+    if (raw !== 'auto' && raw !== 'automatic' && value === null) {
+      invalidNumberNote(el, 'nozzleconfiguration', notes, 'keeping the stage nozzle setting');
+      continue;
+    }
+    (c.nozzles ??= lookupTable({}))[stageId] = value;
+  }
   if (chosen && Object.values(chosen.stageActiveness ?? {}).some(active => !active)) {
     cautionNote(notes, 'I06.stage-activeness',
       'This configuration deactivates one or more stages — stage activeness isn’t applied here, so all stages fly in the simulation.');
@@ -1947,9 +1991,19 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   refuseTooManyParts(components);
   const provenance = readDesignProvenance(rocketEl, notes);
   const documentMaterials = readDocumentMaterials(root!, notes);
-  const importedTree = recoverAssumedBores(sanitizeTree({ name, components, ...(provenance ? { provenance } : {}),
+  let importedTree = recoverAssumedBores(sanitizeTree({ name, components, ...(provenance ? { provenance } : {}),
     ...(documentMaterials.length ? { documentMaterials } : {}) }, notes, units),
   configs.some(c => /^rasaero-sim-\d+$/.test(c.id)));
+  if (motorExitEvidence.size) {
+    const motorsInFile = [...motorExitEvidence.values()];
+    const missing = motorsInFile.filter(m => m.exit === undefined);
+    const stated = motorsInFile.length - missing.length;
+    const names = [...new Set(missing.map(m => noteField(m.designation)))];
+    flagNote(notes, { kind: 'I11.motor-nozzle-exits', tier: 'information',
+      text: `The design file states a nozzle exit for ${stated} of ${motorsInFile.length} motor entries across flight configurations.`
+        + (names.length ? ` No exit stated for ${names.join(', ')}. The app tries their published exits. A firing motor without either exit leaves the stage total unknown, so the app uses no automatic exit for that stage until you enter one.` : '') });
+  }
+  if (chosen?.nozzles) importedTree = applyStageNozzles(importedTree, chosen.nozzles);
   // Desktop/current imports retain their placement origin through autosave.
   // A clean unknown file needs no XML stamp, but its checked state must follow
   // future edits. Legacy writer versions never establish a clean origin.
@@ -1981,7 +2035,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
           ? "The cord uses three times the rocket's length (measured along the main body: side pods and parts that stick out past it are not counted). Its length and mass can differ from desktop OpenRocket. Check it against your hardware."
           : '') });
   }
-  const storedSimulations = readStoredSimulations(simEls, notes);
+  const storedSimulations = readStoredSimulations(simEls, notes, appFile);
   const desktopPredictions = readDesktopPredictions(simEls, root?.getAttribute('creator'), notes);
   // Dry saves need a simulation to carry launch conditions, not a panel row.
   // Keep configurations owning extensions too, including the untagged fallback.
@@ -1989,6 +2043,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     const c = configs.find(c => c.id === id)!;
     return Object.keys(c.deployments).length > 0 || Object.keys(c.separations).length > 0
       || Object.keys(c.ignitions ?? {}).length > 0 || hasSimulationExtensions(tree, id)
+      || storedSimulations.some(sim => sim.configId === id)
       || simEls.some(sim => simulationConfigId(sim, notes) === id && sim.querySelector(':scope > flightdata'));
   });
   // Definitions stay document-local. Only an accepted, current open persists them.
@@ -2679,6 +2734,7 @@ function readLaunchConditions(
 // ============================ EXPORT ============================
 
 export interface OrkExportMotor {
+  statedNozzleExitM?: number;
   /** Canonical flight inputs from the resolved spec, for the fingerprint only. */
   fingerprintCurve?: string;
   /** Starting delay and solver constraint for Auto, for the fingerprint only. */
@@ -2887,11 +2943,17 @@ export interface OrkExportFlightData extends AeroProvenance {
   groundHitVelocity?: number | null;
   launchRodVelocity?: number | null;
   deploymentVelocity?: number | null;
+  /** App-only first-opening airspeed. Presence identifies the desktop speed basis too. */
+  firstOpeningAirspeed?: number | null;
+  /** Historical app scalar, whose measurement basis was not stored. */
+  storedDeploymentSpeed?: number;
+  /** Keeps a desktop summary's basis when this app writes it back. */
+  desktopDeploymentSpeed?: true;
   optimumDelay?: number | null;
 }
 
 /** Attribute name on disk → field, in the desktop writer's own order. */
-const FLIGHTDATA_ATTRS: [string, Exclude<keyof OrkExportFlightData, keyof AeroProvenance | 'runId' | 'importedSummary' | 'simWarnings'>][] = [
+const FLIGHTDATA_ATTRS: [string, Exclude<keyof OrkExportFlightData, keyof AeroProvenance | 'runId' | 'importedSummary' | 'simWarnings' | 'firstOpeningAirspeed' | 'storedDeploymentSpeed' | 'desktopDeploymentSpeed'>][] = [
   ['maxaltitude', 'maxAltitude'],
   ['maxvelocity', 'maxVelocity'],
   ['maxacceleration', 'maxAcceleration'],
@@ -2910,7 +2972,7 @@ export interface DesktopStoredPrediction {
   status?: string;
   /** Creator's desktop version, not the .ork format version. */
   sourceVersion?: string;
-  data: Omit<OrkExportFlightData, keyof AeroProvenance | 'runId' | 'importedSummary' | 'simWarnings'>;
+  data: Omit<OrkExportFlightData, keyof AeroProvenance | 'runId' | 'importedSummary' | 'simWarnings' | 'firstOpeningAirspeed' | 'storedDeploymentSpeed' | 'desktopDeploymentSpeed'>;
 }
 
 export function validDesktopPredictions(value: unknown): value is DesktopStoredPrediction[] {
@@ -2963,7 +3025,7 @@ export interface OrkStoredSimulation {
 }
 
 /** Untagged files keep their existing behaviour; unknown extensions are ignored. */
-function readStoredSimulations(simEls: XmlElement[], notes: string[]): OrkStoredSimulation[] {
+function readStoredSimulations(simEls: XmlElement[], notes: string[], appFile: boolean): OrkStoredSimulation[] {
   const stored: OrkStoredSimulation[] = [];
   let repairedRunId = false;
   for (const sim of simEls) {
@@ -2973,14 +3035,31 @@ function readStoredSimulations(simEls: XmlElement[], notes: string[]): OrkStored
     const tag = model?.field;
     const aeroModel = model?.value;
     const summary = sim.querySelector(':scope > flightdata');
-    if (!isAeroModel(aeroModel) || !tag || !summary) continue;
+    if (!isAeroModel(aeroModel) || !tag) continue;
     const data: OrkExportFlightData = { aeroModel };
     const runId = tag.getAttribute('runid');
+    const opening = tag.getAttribute('firstopeningairspeed');
+    if (opening !== null) {
+      const speed = parseDecimal(opening);
+      data.firstOpeningAirspeed = Number.isFinite(speed) && nonnegative(speed) ? speed : null;
+    }
     for (const [attr, key] of FLIGHTDATA_ATTRS) {
-      const value = parseDecimal(summary.getAttribute(attr));
+      const value = parseDecimal(summary?.getAttribute(attr));
       if (Number.isFinite(value)) data[key] = value;
     }
-    if (!flightDataAttrs(data)) continue;
+    const legacySpeed = parseDecimal(tag.getAttribute('storeddeploymentspeed'));
+    if (opening === null) {
+      if (Number.isFinite(legacySpeed)) data.storedDeploymentSpeed = legacySpeed;
+      if (data.deploymentVelocity != null) {
+        if (!appFile || tag.getAttribute('deploymentbasis') === 'last-ground-speed') {
+          if (data.storedDeploymentSpeed === undefined) data.desktopDeploymentSpeed = true;
+        } else {
+          data.storedDeploymentSpeed ??= data.deploymentVelocity;
+          delete data.deploymentVelocity;
+        }
+      }
+    }
+    if (!hasSummaryData(data)) continue;
     if (runId) {
       data.runId = boundedOrkRunId(runId);
       repairedRunId ||= data.runId !== runId;
@@ -3053,6 +3132,10 @@ export function flightDataAttrs(fd: OrkExportFlightData | undefined): string | n
   return parts.length > 0 ? parts.join(' ') : null;
 }
 
+const hasSummaryData = (fd: OrkExportFlightData | undefined): boolean =>
+  Boolean(flightDataAttrs(fd)) || Number.isFinite(fd?.storedDeploymentSpeed)
+  || Number.isFinite(fd?.firstOpeningAirspeed);
+
 export function exportOrk({
   name, tree, motors, launch, configs, activeConfigId, measured, flightData,
   flightDataDefault, notes, onOmittedMotor, workingOverrides = {}, newId, forFingerprint = false, legacyAngleText = false, exLibrary,
@@ -3078,25 +3161,6 @@ export function exportOrk({
     notes?.push('Per-configuration stage mass and CG are saved as an app extension. '
       + 'The app restores them when reopening; OpenRocket desktop uses the active configuration’s '
       + 'stage overrides for every configuration. Results that used different overrides are saved as outdated.');
-  }
-  const nozzleList = nozzleStages(tree);
-  const lostNozzleStages = new Set<string>();
-  let lostNozzleConfigs = 0;
-  for (const c of configs ?? []) {
-    let differs = false;
-    for (const stage of nozzleList) {
-      if (!stage.id || !c.nozzles || !Object.hasOwn(c.nozzles, stage.id)) continue;
-      const value = stage['nozzleExitDiameter'];
-      const written = typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
-      if (c.nozzles[stage.id] === written) continue;
-      lostNozzleStages.add(stage.id);
-      differs = true;
-    }
-    if (differs) lostNozzleConfigs++;
-  }
-  if (lostNozzleConfigs && notes) {
-    cautionNote(notes, 'export-loss', `Nozzle exit diameters differ on ${lostNozzleStages.size} stage${lostNozzleStages.size === 1 ? '' : 's'}`
-      + ` in ${lostNozzleConfigs} saved configuration${lostNozzleConfigs === 1 ? '' : 's'}; .ork keeps each stage's current value for every configuration.`);
   }
   // With no stored configurations, mint one even without motors: its simulation
   // carries the launch conditions that a dry design must keep on reopen.
@@ -3147,14 +3211,20 @@ export function exportOrk({
         stageMassOverrides: c.stageMassOverrides,
         nozzles: c.nozzles,
       }))
-      : [{ ...snapshotLoadedConfig(tree, motorMap, { deployments: false, separations: false }),
+      : [{ ...snapshotLoadedConfig(tree, motorMap, { deployments: false, separations: false, nozzles: forFingerprint }),
         ...(newId ? { id: newId() } : {}), ...workingOverrides }];
   // Active = none with working inputs: mint an extra config carrying the live
   // set, unnamed (the desktop renders unnamed configs as their motor list).
+  const ownedNozzleIds = new Set((configs ?? []).flatMap(c => Object.keys(c.nozzles ?? {})));
+  // Once one configuration owns a stage's exit, nozzleXml writes the others as automatic: compare what would be written.
+  const maskedNozzle = !active && nozzleStages(tree).some(stage => stage.id && ownedNozzleIds.has(stage.id)
+    && configs?.some(c => (c.nozzles && Object.hasOwn(c.nozzles, stage.id!) ? boundedNozzleDiameter(c.nozzles[stage.id!]) : null)
+      !== boundedNozzleDiameter(stage['nozzleExitDiameter'])));
   const minted = !forFingerprint && configs && configs.length > 0 && !active && (Object.keys(motorMap).length > 0
     || configs.some(c => !!c.stageMassOverrides)
+    || maskedNozzle
     || Object.values(workingOverrides).some(map => Object.keys(map ?? {}).length > 0))
-    ? { ...snapshotLoadedConfig(tree, motorMap, { deployments: false, separations: false,
+    ? { ...snapshotLoadedConfig(tree, motorMap, { deployments: false, separations: false, nozzles: ownedNozzleIds,
       stageMass: configs.some(c => !!c.stageMassOverrides) }), ...(newId ? { id: newId() } : {}), ...workingOverrides }
     : null;
   if (minted) writeConfigs.push(minted);
@@ -3171,11 +3241,13 @@ export function exportOrk({
   const emit = (depth: number, s: string) => lines.push('  '.repeat(depth) + s);
   const configsWithUnresolvedMotors = new Set<string>();
 
+  const nameXml = (value: string | null | undefined, fallback: string) =>
+    forFingerprint || hasXmlText(value) ? escapeXml(value ?? '') : fallback;
   const material = (depth: number, node: ComponentNode, kind: 'bulk' | 'surface' | 'line' = 'bulk') => {
     if (kind === 'bulk') {
       const name = typeof node['materialName'] === 'string' ? (node['materialName'] as string) : 'custom';
       if (typeof node.density === 'number' && node.density > 0) {
-        emit(depth, `<material type="bulk" density="${node.density}">${escapeXml(name)}</material>`);
+        emit(depth, `<material type="bulk" density="${node.density}">${nameXml(name, 'custom')}</material>`);
       } else {
         emit(depth, '<material type="bulk" density="680.0" group="PaperProducts">Cardboard</material>');
       }
@@ -3184,7 +3256,7 @@ export function exportOrk({
       if (density !== undefined) {
         const name = typeof node['surfaceMaterialName'] === 'string'
           ? (node['surfaceMaterialName'] as string) : 'custom';
-        emit(depth, `<material type="surface" density="${density}">${escapeXml(name)}</material>`);
+        emit(depth, `<material type="surface" density="${density}">${nameXml(name, 'custom')}</material>`);
       } else {
         emit(depth, '<material type="surface" density="0.067" group="Fabrics">Ripstop nylon</material>');
       }
@@ -3193,7 +3265,7 @@ export function exportOrk({
       if (density !== undefined) {
         const name = typeof node['lineMaterialName'] === 'string'
           ? (node['lineMaterialName'] as string) : 'custom';
-        emit(depth, `<material type="line" density="${density}">${escapeXml(name)}</material>`);
+        emit(depth, `<material type="line" density="${density}">${nameXml(name, 'custom')}</material>`);
       } else {
         emit(depth, '<material type="line" density="0.0018" group="ThreadsLines">Elastic cord (round 2 mm, 1/16 in)</material>');
       }
@@ -3281,10 +3353,20 @@ export function exportOrk({
       + ` digest="${escapeXmlAttr(keptDigest)}"${keptDigest ? ` ${ORK_PRESET_KEPT_ATTRIBUTE}="1"` : ''}/>`);
   };
 
+  const commentXml = (depth: number, node: ComponentNode) => {
+    const comment = typeof node['comment'] === 'string' ? escapeXml(node['comment']) : '';
+    if (comment) emit(depth, `<comment>${comment}</comment>`);
+  };
+
+  const savedMountIds = new Map<string, string>();
+  const motorNozzleEntries: string[] = [];
   const header = (depth: number, node: ComponentNode, fallback: string) => {
-    emit(depth, `<name>${escapeXml(nameOr(node, fallback))}</name>`);
-    emit(depth, `<id>${uuid()}</id>`);
-    if (typeof node['comment'] === 'string' && node['comment']) emit(depth, `<comment>${escapeXml(node['comment'])}</comment>`);
+    emit(depth, `<name>${nameXml(nameOr(node, fallback), DISPLAY_NAME[node.type] ?? fallback)}</name>`);
+    const savedId = uuid();
+    emit(depth, `<id>${savedId}</id>`);
+    // The tubes that go out with a <motormount>: the flag, or a motor on a tube without it.
+    if (!forFingerprint && node.id && (node['motorMount'] === true || mountConfigs(node.id).length > 0)) savedMountIds.set(node.id, savedId);
+    commentXml(depth, node);
     presetLink(depth, node);
     overrides(depth, node, !forFingerprint || node.type !== 'parallelstage');
   };
@@ -3409,7 +3491,7 @@ export function exportOrk({
       ? ` group="${escapeXmlAttr(node['filletMaterialGroup'] as string)}"` : '';
     const matName = hasName ? node['filletMaterialName'] as string : explicitDensity !== undefined ? 'custom' : KERNEL_DEFAULT_MATERIALS.bulk.name;
     emit(depth, `<filletmaterial type="bulk" density="${density}"${group}${fallback}>`
-      + `${escapeXml(matName)}</filletmaterial>`);
+      + `${nameXml(matName, explicitDensity !== undefined ? 'custom' : KERNEL_DEFAULT_MATERIALS.bulk.name)}</filletmaterial>`);
   };
 
   let notedCustomRoughness = false;
@@ -3490,6 +3572,11 @@ export function exportOrk({
     for (const c of withMotor) {
       const m = c.motors[nodeId!]!;
       if (m.unresolvedReference) configsWithUnresolvedMotors.add(c.id);
+      const mount = savedMountIds.get(nodeId!);
+      const exit = m.statedNozzleExitM;
+      if (mount && exit !== undefined && Number.isFinite(exit) && exit > 0) {
+        motorNozzleEntries.push(`<exit mountid="${escapeXmlAttr(mount)}" configid="${escapeXmlAttr(c.id)}">${exit}</exit>`);
+      }
       emit(depth + 1, `<motor configid="${escapeXmlAttr(c.id)}"${forFingerprint && m.unresolvedReference ? ' unresolved="true"' : ''}>`);
       if (!forFingerprint && m.exMotorId !== undefined) {
         emit(depth + 2, `<${EX_MOTOR_ID_TAG}>${escapeXml(m.exMotorId)}</${EX_MOTOR_ID_TAG}>`);
@@ -3587,11 +3674,13 @@ export function exportOrk({
     const nozzle = typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
     if (!forFingerprint) {
       if (nozzle !== null) emit(depth, `<nozzleexitdiameter>${nozzle}</nozzleexitdiameter>`);
-      return;
     }
+    if (!forFingerprint && !writeConfigs.some(c => node.id && Object.hasOwn(c.nozzles ?? {}, node.id))) return;
     for (const c of writeConfigs) {
-      const exit = node.id && c.nozzles && Object.hasOwn(c.nozzles, node.id)
-        ? boundedNozzleDiameter(c.nozzles[node.id]) : nozzle;
+      const owns = node.id && c.nozzles && Object.hasOwn(c.nozzles, node.id);
+      const exit = forFingerprint
+        ? owns ? boundedNozzleDiameter(c.nozzles![node.id!]) : nozzle
+        : c.id === active?.id ? nozzle : owns ? boundedNozzleDiameter(c.nozzles![node.id!]) : null;
       emit(depth, `<nozzleconfiguration configid="${escapeXmlAttr(c.id)}">${exit ?? 'auto'}</nozzleconfiguration>`);
     }
   };
@@ -3708,7 +3797,7 @@ export function exportOrk({
             const marks = tubeHoleMarks(hole);
             const mark = marks[0]!;
             emit(depth + 2, '<hole>');
-            emit(depth + 3, `<name>${escapeXml(nameOr(hole, 'Vent / marking hole'))}</name>`);
+            emit(depth + 3, `<name>${nameXml(nameOr(hole, 'Vent / marking hole'), 'Vent / marking hole')}</name>`);
             emit(depth + 3, `<diameter>${mark.diameter}</diameter>`);
             emit(depth + 3, `<axialposition>${mark.station}</axialposition>`);
             emit(depth + 3, `<angle>${degreesFromRadians(n(hole, 'angleOffset', 0))}</angle>`);
@@ -3860,6 +3949,7 @@ export function exportOrk({
           // motor-length limit travels with the design.
           emit(depth + 1, `<maxmotorlength>${maxMotorLength}</maxmotorlength>`);
         }
+        if (!forFingerprint && typeof node['boreAssumed'] === 'boolean') emit(depth + 1, `<mmrsim-bore-assumed>${String(node['boreAssumed'])}</mmrsim-bore-assumed>`);
         if (node['motorMount'] === true || mountConfigs(node.id).length > 0) {
           motorMountXml(depth + 1, node.id, n(node, 'motorOverhang', 0));
         }
@@ -4042,7 +4132,7 @@ export function exportOrk({
         const lineDensity = numOpt(node, 'lineDensity');
         if (lineDensity !== undefined) {
           const lname = typeof node['lineMaterialName'] === 'string' ? (node['lineMaterialName'] as string) : 'custom';
-          emit(depth + 1, `<linematerial type="line" density="${lineDensity}">${escapeXml(lname)}</linematerial>`);
+          emit(depth + 1, `<linematerial type="line" density="${lineDensity}">${nameXml(lname, 'custom')}</linematerial>`);
         } else {
           emit(depth + 1, '<linematerial type="line" density="0.0018" group="ThreadsLines">Elastic cord (round 2 mm, 1/16 in)</linematerial>');
         }
@@ -4127,7 +4217,7 @@ export function exportOrk({
   emit(0, "<?xml version='1.0' encoding='utf-8'?>");
   emit(0, `<openrocket version="1.10" creator="${ORK_CREATOR}"${forFingerprint ? '' : currentPlacementStamp(tree)}>`);
   emit(1, '<rocket>');
-  emit(2, `<name>${escapeXml(name)}</name>`);
+  emit(2, `<name>${forFingerprint ? escapeXml(name) : nameXml(name, 'Rocket')}</name>`);
   emit(2, `<id>${uuid()}</id>`);
   emit(2, '<axialoffset method="absolute">0.0</axialoffset>');
   emit(2, '<position type="absolute">0.0</position>');
@@ -4217,7 +4307,7 @@ export function exportOrk({
   }
   for (const c of writeConfigs) {
     emit(2, `<motorconfiguration configid="${escapeXmlAttr(c.id)}"${c.id === defaultId ? ' default="true"' : ''}>`);
-    if (c.name !== null) emit(3, `<name>${escapeXml(c.name)}</name>`);
+    if (c.name !== null && (forFingerprint || hasXmlText(c.name))) emit(3, `<name>${escapeXml(c.name)}</name>`);
     // App extension: a reason, never a session-local mount id. Desktop ignores
     // it; ambiguous imports carry no guessed motors for desktop to fly either.
     if (c.motorLoadoutRefusal) emit(3, `<motorloadoutrefusal>${escapeXml(c.motorLoadoutRefusal)}</motorloadoutrefusal>`);
@@ -4231,9 +4321,10 @@ export function exportOrk({
   for (let i = 0; i < stageNodes.length; i++) {
     const st = stageNodes[i]!;
     emit(3, '<stage>');
-    emit(4, `<name>${escapeXml(nameOr(st, i === 0 ? 'Sustainer' : `Booster ${i}`))}</name>`);
+    const stageName = i === 0 ? 'Sustainer' : `Booster ${i}`;
+    emit(4, `<name>${nameXml(nameOr(st, stageName), stageDefaultName(i))}</name>`);
     emit(4, `<id>${uuid()}</id>`);
-    if (typeof st['comment'] === 'string' && st['comment']) emit(4, `<comment>${escapeXml(st['comment'])}</comment>`);
+    commentXml(4, st);
     // The stage's own overrides, in the desktop's element order. Emits nothing
     // when none are set, so a plain design round-trips byte-identically — but
     // without this a whole-stage Cd or weighed mass typed in the app was
@@ -4268,6 +4359,12 @@ export function exportOrk({
     emit(3, '</stage>');
   }
   emit(2, '</subcomponents>');
+  // One rocket-level extension, so desktop 24.12 does not warn on each motor.
+  if (motorNozzleEntries.length) {
+    emit(2, '<mmrmotornozzles>');
+    for (const entry of motorNozzleEntries) emit(3, entry);
+    emit(2, '</mmrmotornozzles>');
+  }
   emit(1, '</rocket>');
   if (forFingerprint) {
     emit(0, '</openrocket>');
@@ -4292,7 +4389,7 @@ export function exportOrk({
     if (!groups.length) return [{ config: c, fd }];
     const writes: SimulationWrite[] = groups.map(group => ({ config: c, group }));
     // A configuration-level summary gives no evidence tying it to a named desktop run.
-    if (flightDataAttrs(fd)) writes.push({ config: c, fd, name: fd?.importedSummary ? 'Saved app summary' : 'MMRocket Sim flight' });
+    if (hasSummaryData(fd)) writes.push({ config: c, fd, name: fd?.importedSummary ? 'Saved app summary' : 'MMRocket Sim flight' });
     return writes;
   });
   if (launch && simulationWrites.length > MAX_ORK_SIMULATIONS) {
@@ -4343,6 +4440,7 @@ export function exportOrk({
       // Imported historical summaries retain OUTDATED in desktop's loader:
       // preserving numbers does not assert they match the current design.
       const fdAttrs = flightDataAttrs(fd);
+      const hasSummary = hasSummaryData(fd);
       // The app flew all stages, so its results cannot validate an inactive-stage configuration.
       const hasInactiveStage = numberedStages.some((s) => c.stageActiveness?.[s.id!] === false);
       const differentStageMass = fdAttrs && c.id !== active?.id && stageNodes.some(st => {
@@ -4353,20 +4451,25 @@ export function exportOrk({
           || (value.overrideMass !== undefined && (value.overrideSubcomponentsMass === true) !== (st['overrideSubcomponentsMass'] === true))
           || (value.overrideCGX !== undefined && (value.overrideSubcomponentsCG === true) !== (st['overrideSubcomponentsCG'] === true));
       });
-      emit(2, `<simulation status="${fdAttrs ? fd?.importedSummary || hasInactiveStage || differentStageMass ? 'outdated' : 'uptodate' : 'notsimulated'}"${name ? ' mmrappflight="true"' : ''}>`);
+      emit(2, `<simulation status="${hasSummary ? fd?.importedSummary || hasInactiveStage || differentStageMass ? 'outdated' : 'uptodate' : 'notsimulated'}"${name ? ' mmrappflight="true"' : ''}>`);
       // The desktop's sim table shows this name — a renamed configuration
       // reads as itself; unnamed ones get the desktop's own "Simulation N".
-      emit(3, `<name>${escapeXml(group?.name ?? name ?? c.name ?? `Simulation ${i + 1}`)}</name>`);
+      emit(3, `<name>${nameXml(group?.name ?? name ?? c.name, `Simulation ${i + 1}`)}</name>`);
       emit(3, '<simulator>RK4Simulator</simulator>');
       emit(3, '<calculator>BarrowmanCalculator</calculator>');
       // Extension tag (desktop warns-and-ignores): SingleSimulationHandler
       // openElement returns null for unknown children; flightdata stays intact.
-      if (fdAttrs && isAeroModel(fd?.aeroModel)) {
+      if (hasSummary && isAeroModel(fd?.aeroModel)) {
         const kbf = typeof fd.rogersKbf === 'boolean' ? ` kbf="${String(fd.rogersKbf)}"` : '';
         const band = fd.aeroModel === 'hybrid' && validHybridBand(fd.hybridBand)
           ? ` band="${fd.hybridBand.join(' ')}"` : '';
         const runId = fd.runId ? ` runid="${escapeXmlAttr(boundedOrkRunId(fd.runId))}"` : '';
-        emit(3, `<aeromodel${kbf}${band}${runId}>${fd.aeroModel}</aeromodel>`);
+        const opening = fd.firstOpeningAirspeed === undefined ? ''
+          : ` firstopeningairspeed="${Number.isFinite(fd.firstOpeningAirspeed) ? String(fd.firstOpeningAirspeed) : 'unknown'}"`;
+        const legacy = Number.isFinite(fd.storedDeploymentSpeed) ? ` storeddeploymentspeed="${String(fd.storedDeploymentSpeed)}"` : '';
+        const desktop = fd.desktopDeploymentSpeed || Number.isFinite(fd.storedDeploymentSpeed) && Number.isFinite(fd.deploymentVelocity)
+          ? ' deploymentbasis="last-ground-speed"' : '';
+        emit(3, `<aeromodel${kbf}${band}${runId}${opening}${legacy}${desktop}>${fd.aeroModel}</aeromodel>`);
         if (fd.simWarnings !== undefined) {
           emit(3, `<simwarnings version="1">${escapeXml(JSON.stringify(restoredWarnings(fd.simWarnings)))}</simwarnings>`);
         }
@@ -4480,10 +4583,10 @@ export function exportOrk({
   const storedMaterials = cleanDocumentMaterials((tree as FlightTree).documentMaterials, notes);
   // Only preserve the document's list. Part materials remain on their parts.
   // OR substitutes spaces for pipes; deduplicate on the resulting trimmed name.
-  const normalizedMaterials = storedMaterials.map(m => ({ ...m, name: m.name.replaceAll('|', ' ') }));
-  const emptied = normalizedMaterials.filter(m => !m.name.trim()).length;
+  const normalizedMaterials = storedMaterials.map(m => ({ ...m, name: hasXmlText(m.name) ? m.name.replaceAll('|', ' ') : 'custom' }));
+  const emptied = normalizedMaterials.filter(m => !hasXmlText(m.name)).length;
   if (emptied) notes?.push(`Document materials: ${emptied} ${emptied === 1 ? 'entry' : 'entries'} removed because replacing pipes with spaces emptied their names.`);
-  const documentMaterials = cleanDocumentMaterials(normalizedMaterials);
+  const documentMaterials = cleanDocumentMaterials(normalizedMaterials.filter(m => hasXmlText(m.name)));
   if (documentMaterials.length) {
     emit(1, '<docprefs>');
     emit(2, '<docmaterials>');

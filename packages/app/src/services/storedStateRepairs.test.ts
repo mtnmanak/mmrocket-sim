@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
 import { loadSession, discardSession } from './session.js';
-import { flightDataForExport, type ImportedSummaryDocument } from './orkFlightData.js';
+import { flightDataForExport, summaryDocument, type ImportedSummaryDocument } from './orkFlightData.js';
 import { exportOrk, importOrk, type OrkExportFlightData } from './orkFile.js';
 import { loadUserMaterials, readUserMaterials, saveUserMaterials, writeUserMaterials, USER_MATERIALS_KEY } from './userMaterials.js';
 import { canBackUpUnreadableStore, unreadableBackupKey } from './storeBackup.js';
+import { testMotor } from './autoDelay.testSupport.js';
 import type { SavedConfig } from '../model/design.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 
@@ -51,7 +52,24 @@ it.each<[string, unknown]>([
 it('keeps a valid stored simulation through restore and file round-trip', () => {
   const { loaded, sim } = restoreData(data);
   expect(loaded.importedDocument!.storedSimulations).toEqual([sim]);
-  expect(importOrk(save(loaded.importedDocument!)).storedSimulations).toEqual([sim]);
+  const { deploymentVelocity, ...fields } = data;
+  const reopened = importOrk(save(loaded.importedDocument!));
+  expect(reopened.storedSimulations).toEqual([{ ...sim, data: { ...fields, storedDeploymentSpeed: deploymentVelocity } }]);
+  expect(importOrk(save(summaryDocument(reopened)!)).storedSimulations).toEqual(reopened.storedSimulations);
+});
+
+it.each([0.008, -1, 1000.01, 1e200])('ORK111-EXIT validates restored motor and reference exits (%s m)', exit => {
+  const motor = testMotor(false, 5);
+  const mountMotors = { bt: { ...motor, meta: { ...motor.meta, statedNozzleExitM: exit } } };
+  const refs = { bt: { designation: 'Unmatched', manufacturer: 'Fixture', diameter: 0.024, length: 0.07,
+    delay: 5, statedNozzleExitM: exit } };
+  localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ tree, launch: DEFAULT_CONDITIONS,
+    savedConfigs: [{ ...config, unmatchedRefs: refs }], mountMotors }));
+  const loaded = loadSession()!;
+  const expected = exit === 0.008 ? exit : undefined;
+  expect(loaded.mountMotors?.bt?.meta.statedNozzleExitM).toBe(expected);
+  expect(loaded.savedConfigs?.[0]?.unmatchedRefs?.bt?.statedNozzleExitM).toBe(expected);
+  expect(loaded.treeRestoreNotes?.join(' ')?.includes('invalid motor nozzle exit') ?? false).toBe(expected === undefined);
 });
 
 it.each(['empty', 'same', 'different', 'blocked'])('F9 materials removes invalid entries only after preserving their raw store: %s', backup => {

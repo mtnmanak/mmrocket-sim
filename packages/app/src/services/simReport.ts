@@ -88,6 +88,8 @@ export interface BatchMountRecord {
 
 /** App-side metadata about the loaded motor (engine's MotorSpec has no mfr). */
 export interface MotorMeta {
+  /** Exit diameter stated for this motor in an OpenRocket design file (m). */
+  statedNozzleExitM?: number;
   /** Catalogue evidence captured when this curve was loaded. */
   delayPolicyMotor?: import('./motorDelayPolicy.js').DelayPolicyMotor;
   label: string;
@@ -512,7 +514,11 @@ export function missedDeploymentWithUnavailableSpeed(run: Pick<SimRun, 'missedRe
     ? 'Missed deployment (caution) · opening-speed checks unavailable' : undefined;
 }
 
-export const STORED_DEPLOYMENT_SPEED_LABEL = 'Stored deployment speed (basis and device unknown)';
+export function storedDeploymentSpeedLabel(run: SimRun): string {
+  if (run.storedDeploymentBasis === 'last-ground-speed') return 'Stored ground speed at last deployment';
+  return run.storedDeploymentBasis === 'unknown' || run.lastDeploymentGroundSpeed === undefined
+    ? 'Stored deployment speed (basis and device unknown)' : 'Stored first-opening airspeed';
+}
 
 /**
  * Did the kernel stop this flight before it finished — on the main flight or
@@ -681,6 +687,7 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   maxAirspeedMs?: number | null;
   /** Imported summary only: no series, safety assessment or replay stamps. */
   importedSummary?: boolean;
+  storedDeploymentBasis?: 'last-ground-speed' | 'unknown';
   /** File-supplied identity, retained when a collision requires a new local ID. */
   importedRunId?: string;
   /** Complete flown mount vector and independent delay-policy provenance. */
@@ -2334,6 +2341,13 @@ const verticalRateAt = (
 const SETTLE_MARGIN_S = 0.2;
 
 /** Per-device deployments for ONE flight branch (drogue/main ordering). */
+function firstOpeningAirspeedAt(series: FlightSeries, time: number): number | null {
+  const mach = at(series.time, series.mach, time);
+  const sound = at(series.time, series['Vs'] ?? [], time);
+  return mach !== null && sound !== null && Number.isFinite(mach) && Number.isFinite(sound) && sound > 0
+    ? Math.abs(mach * sound) : null;
+}
+
 function extractDeployments(
   events: FlightEvent[],
   series: FlightSeries,
@@ -2394,11 +2408,8 @@ function extractDeployments(
      * rate fell to √(21.34² − w²): 20.74 m/s at 5 m/s of wind, 18.9 at 10,
      * 15.2 — the very bottom of the sizing panel's drogue band — at 15.
      */
-    const mach = at(series.time, series.mach, ev.time);
-    const sound = at(series.time, series['Vs'] ?? [], ev.time);
     const vDeploy = group === 0
-      ? (mach !== null && sound !== null && Number.isFinite(mach) && Number.isFinite(sound) && sound > 0
-        ? Math.abs(mach * sound) : vGroundRaw)
+      ? (firstOpeningAirspeedAt(series, ev.time) ?? vGroundRaw)
       : (verticalRateAt(series, ev.time) ?? vGroundRaw);
     // The instant this device's descent is settled: at the ground hit, or just
     // before the next GROUP opens. GROUND_HIT rather than the last SAMPLE: with a
@@ -3629,6 +3640,8 @@ export function buildSimRun(input: {
     launchStaticMarginPct,
     altitudeAtDeployment,
     velocityAtDeployment,
+    ...(velocityAtDeployment !== null && (!deployments[0] || firstOpeningAirspeedAt(series, deployments[0].time) === null)
+      ? { storedDeploymentBasis: 'unknown' as const } : {}),
     lastDeploymentGroundSpeed: summary.deploymentVelocity !== null && Number.isFinite(summary.deploymentVelocity)
       && summary.deploymentVelocity >= 0 ? summary.deploymentVelocity : null,
     deployments,

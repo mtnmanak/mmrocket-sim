@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NozzleField } from './NozzleField.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { nozzleForMotorId, type NozzleEntry } from '../services/nozzleDb.js';
@@ -91,7 +91,7 @@ const flush = async () => {
 const render = async (over: {
   exitDiameterM?: number | null;
   parallel?: boolean;
-  motors?: { motorId: string; count: number }[];
+  motors?: { motorId: string; count: number; statedNozzleExitM?: number }[];
   unlitMotors?: { motorId: string; count: number }[];
   motorIds?: string[];
   motorLabel?: string | null;
@@ -125,6 +125,34 @@ const render = async (over: {
 };
 
 const text = () => host.textContent ?? '';
+
+it('ORK111-EXIT shows the design file as the automatic source without asking the catalogue', async () => {
+  const nozzleFor = vi.fn(async () => null);
+  await render({ motors: [{ motorId: 'test', count: 1, statedNozzleExitM: 0.00734 }], motorLabel: 'J33N', nozzleFor });
+  expect(host.querySelector('[data-nozzle="published"]')?.textContent)
+    .toMatch(/Automatic: .*stated in the design file for “J33N”/);
+  expect(nozzleFor).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['design', "Use the design file's 7.34 mm"],
+  ['motor file', 'Use the file’s 7.34 mm'],
+  ['measurement', 'Use measured 7.34 mm'],
+  ['manufacturer', 'Use Fixture’s 7.34 mm'],
+  ['cluster', 'Use equivalent 10.38 mm'],
+])('ORK111-EXIT labels the accept button for %s', async (source, label) => {
+  const nozzleFor: typeof nozzleForMotorId = async () => ({
+    manufacturer: 'Fixture', designation: 'Demo', motorId: 'demo', drawings: [],
+    confidence: 'high', exitDiameterM: 0.00734,
+    ...(source === 'measurement' ? { exitSource: 'measured' } : {}),
+    ...(source === 'motor file' ? { fromImportedFile: true } : {}),
+  });
+  await render({ exitDiameterM: 0.02, nozzleFor, motors: [{ motorId: 'demo', count: source === 'cluster' ? 2 : 1,
+    ...(source === 'design' ? { statedNozzleExitM: 0.00734 } : {}) }] });
+  const comparison = host.querySelector('[data-nozzle="disagrees"]');
+  if (source === 'design') expect(comparison?.textContent).toContain('the design file states 7.34 mm');
+  expect(comparison?.querySelector('button')?.textContent).toBe(`${label} (${source === 'cluster' ? '0.409' : '0.289'} in)`);
+});
 
 it('credits measurements in nozzle provenance, comparisons and clustered exits', async () => {
   const fixtureId = 'fixture-measured';

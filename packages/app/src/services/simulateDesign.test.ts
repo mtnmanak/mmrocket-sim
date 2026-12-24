@@ -15,6 +15,8 @@ import {
 import { catalogueMotorMass, LEGACY_PAD_MASS_KEY } from './hardwareMass.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { loadCatalogueMotor } from './motorMatch.js';
+import { assignMotorRecord } from './configSync.js';
+import { flushSession, loadSession, saveSessionDebounced } from './session.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { comparable } from './simulate.testSupport.js';
 import { padMassTextFor } from './unitText.js';
@@ -72,6 +74,58 @@ it('S7b-2 the shared API/headless runner emits the same flight weights as the ap
   expect(motorMounts(observed.at(-1)!).map(n => n['nozzleExitWeight'])).toEqual([0.01 ** 2, 0.01 ** 2]);
   expect(JSON.stringify(result.state.tree)).not.toContain('nozzleExitWeight');
 }, 60_000);
+
+it.each(['never', 'different burns', 'published', 'unmatched', 'typed'] as const)(
+  'ORK111-EXIT passes the right areas to the flight kernel with %s', async mode => {
+    const s = await starter();
+    const mount = motorMounts(s.tree)[0]!;
+    const body = s.tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    s.tree = addChild(s.tree, body.id!, { ...mount, id: 'second' });
+    const original = s.mountMotors[mount.id!]!;
+    const first = { ...original, meta: { ...original.meta, statedNozzleExitM: 0.008 } };
+    s.mountMotors[mount.id!] = first;
+    if (mode === 'unmatched') {
+      s.unmatchedRefs = { second: { designation: 'Unmatched', manufacturer: 'Unknown', diameter: 0.018,
+        length: 0.07, delay: 0, statedNozzleExitM: 0.025 } };
+    } else {
+      s.mountMotors.second = { ...original, meta: { ...original.meta,
+        ...(mode === 'published' ? {} : { statedNozzleExitM: 0.012 }) },
+        ignition: { event: mode === 'never' ? 'never' : 'launch', delay: 0 },
+        spec: { ...original.spec, times: original.spec.times.map(t => 1.7 * t) } };
+    }
+    if (mode === 'typed') s.tree.components[0]!['nozzleExitDiameter'] = 0.02;
+    const observed: RocketTree[] = [];
+    const handles = { ...KERNEL_HANDLES, build: (tree: RocketTree) => {
+      observed.push(tree);
+      return KERNEL_HANDLES.build(tree);
+    } };
+    const out = await simulateDesign(s, { handles, aero: CLASSIC, publishedExit: () => 0.006 });
+    const flown = observed.at(-1)!;
+    const secondExit = mode === 'published' ? 0.006 : 0.012;
+    const expected = mode === 'typed' ? 0.02 : mode === 'never' || mode === 'unmatched' ? 0.008 : Math.hypot(0.008, secondExit);
+    expect(flown.components[0]!['nozzleExitDiameter']).toBeCloseTo(expected, 12);
+    expect(motorMounts(flown).map(n => n['nozzleExitWeight'])).toEqual(mode === 'unmatched'
+      ? [undefined, undefined] : [0.008 ** 2, mode === 'never' ? 0 : secondExit ** 2]);
+    expect(out.run.maxAltitude).toBeGreaterThan(0);
+  });
+
+it('ORK111-EXIT survives autosave and replacing it with the same catalogue motor makes the saved flight changed', async () => {
+  const s = await starter();
+  const id = motorMounts(s.tree)[0]!.id!;
+  const sameCatalogueMotor = s.mountMotors[id]!;
+  s.mountMotors[id] = { ...sameCatalogueMotor, meta: { ...sameCatalogueMotor.meta, statedNozzleExitM: 0.008 } };
+  saveSessionDebounced({ ...s, appVersion: APP_VERSION });
+  flushSession();
+  const restored = loadSession();
+  expect(restored?.mountMotors?.[id]?.meta.statedNozzleExitM).toBe(0.008);
+  const flown = await simulateDesign(s, { aero: CLASSIC, publishedExit: () => 0.004 });
+  expect(changedSinceRun(flown.run, flown.provenance)).toEqual([]);
+  const mountMotors = assignMotorRecord(s.mountMotors, id, sameCatalogueMotor,
+    { tree: s.tree, primaryMountId: id, droppedRef: undefined, remainingRefs: {} });
+  expect(mountMotors[id]?.meta.statedNozzleExitM).toBeUndefined();
+  const replacement = await simulateDesign({ ...s, mountMotors }, { aero: CLASSIC, publishedExit: () => 0.004 });
+  expect(changedSinceRun(flown.run, replacement.provenance)).toContain('the design');
+});
 
 it('KS2 r3 a refused unknown nozzle rebuilds the typed handle with accepted published weights', async () => {
   const tree = defaultTree();

@@ -129,7 +129,7 @@ describe('autosavedDesignFile', () => {
     s.savedConfigs = [{ id: 'B', name: 'Weighed', isDefault: false, motors: { [mount]: motor } }];
     expect(autosaveToOrk(s).xml).toContain('<delay>5</delay>');
   });
-  it('carries configuration nozzles to the recovery writer note', () => {
+  it('Dec21:BX-7 carries configuration exits through the recovery .ork', () => {
     const tree = defaultTree();
     const stage = tree.components[0]!;
     stage.nozzleExitDiameter = 0.01;
@@ -140,13 +140,15 @@ describe('autosavedDesignFile', () => {
     const session: SessionState = { tree, mountMotors: {}, savedConfigs, activeConfigId: 'A',
       launch: DEFAULT_CONDITIONS, configLayers: 1, savedAt: 1 };
     const before = structuredClone(session);
-    expect(autosaveToOrk(session).notes.join('\n')).toContain('Nozzle exit diameters differ on 1 stage in 1 saved configuration');
+    const recovery = autosaveToOrk(session);
+    expect(recovery.notes.join('\n')).not.toContain('Nozzle exit diameters differ');
+    expect(recovery.xml).toContain('<nozzleconfiguration configid="B">auto</nozzleconfiguration>');
     expect(session).toEqual(before);
     // The active row is an old snapshot; the tree is the current working value.
     session.savedConfigs![0]!.nozzles = { [stage.id!]: null };
-    expect(autosaveToOrk(session).notes.join('\n')).toContain('Nozzle exit diameters differ on 1 stage in 1 saved configuration');
+    expect(autosaveToOrk(session).xml).toContain('<nozzleconfiguration configid="A">0.01</nozzleconfiguration>');
     session.savedConfigs![1]!.nozzles = { [stage.id!]: 0.01 };
-    expect(autosaveToOrk(session).notes.join('\n')).not.toContain('Nozzle exit diameters differ');
+    expect(autosaveToOrk(session).xml).toContain('<nozzleconfiguration configid="B">0.01</nozzleconfiguration>');
   });
   it.each([false, true])('M2 notes describe live active motors instead of stale Auto motors (live Auto: %s)', liveAuto => {
     const tree = defaultTree();

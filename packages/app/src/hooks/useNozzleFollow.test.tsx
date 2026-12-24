@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
+import { withFlownNozzles } from '../services/flownNozzles.js';
 import { stageMotors, type StageMotors } from '../services/nozzleFollow.js';
 import { applyStageNozzles, motorMounts } from '../tree/treeModel.js';
 import { useNozzleFollow, type NozzleCleared, type NozzleLookup } from './useNozzleFollow.js';
@@ -640,7 +641,8 @@ describe('useNozzleFollow under the undo history', () => {
 
   interface Mini {
     h: TreeHistory;
-    setMotor: (id: string) => void;
+    setMotor: (id: string, statedNozzleExitM?: number) => void;
+    flownTree: () => RocketTree;
     cleared: Record<string, NozzleCleared>;
     pending: boolean;
   }
@@ -656,21 +658,26 @@ describe('useNozzleFollow under the undo history', () => {
     vi.useRealTimers();
   });
 
-  function mountMini(initial: RocketTree, motorId: string, opts: { wire?: boolean; look?: NozzleLookup } = {}) {
+  function mountMini(initial: RocketTree, motorId: string, opts: { wire?: boolean; look?: NozzleLookup; statedNozzleExitM?: number } = {}) {
     const out = { current: undefined as unknown as Mini };
     const restoring: { current: (t: RocketTree) => void } = { current: () => {} };
     function MiniApp() {
       const h = useTreeHistory(initial, {
         onRestore: (t) => { if (opts.wire !== false) restoring.current(t); return t; },
       });
-      const [m, setMotor] = useState(motorId);
+      const [motor, setMotor] = useState(() => ({ ...record(motorId),
+        meta: { ...record(motorId).meta, statedNozzleExitM: opts.statedNozzleExitM } }));
       const loadout = useMemo(() => {
         const ids = new Set(motorMounts(h.tree).map((n) => n.id));
-        return stageMotors(h.tree, [[MOUNT, record(m)] as const].filter(([id]) => ids.has(id)));
-      }, [h.tree, m]);
+        return stageMotors(h.tree, [[MOUNT, motor] as const].filter(([id]) => ids.has(id)));
+      }, [h.tree, motor]);
       const nf = useNozzleFollow({ loadout, treeRef: h.treeRef, writeTree: h.writeTree, lookup: opts.look ?? lookup });
       restoring.current = nf.restoring;
-      out.current = { h, setMotor, cleared: nf.cleared, pending: nf.pending };
+      out.current = { h, setMotor: (id, statedNozzleExitM) => {
+        const replacement = record(id);
+        setMotor({ ...replacement, meta: { ...replacement.meta, statedNozzleExitM } });
+      }, flownTree: () => withFlownNozzles(h.tree, loadout, id => PUBLISHED[id] ?? null).tree,
+      cleared: nf.cleared, pending: nf.pending };
       return null;
     }
     miniHost = document.createElement('div');
@@ -693,6 +700,43 @@ describe('useNozzleFollow under the undo history', () => {
   };
   const undo = async (m: { current: Mini }) => { await act(async () => { m.current.h.undo(); }); await settle(); };
   const redo = async (m: { current: Mini }) => { await act(async () => { m.current.h.redo(); }); await settle(); };
+
+  it('ORK111-EXIT follows a changed stated exit on the same motor through undo and redo', async () => {
+    const look = vi.fn(lookup);
+    const m = mountMini(withMount(undefined), 'J1', { look, statedNozzleExitM: 0.008 });
+    await settle();
+    await edit(m, t => ({ ...t, name: 'Edited' }));
+    expect(exitOf(m.current.flownTree())).toBe(0.008);
+    await swap(m, 'J1');
+    expect(exitOf(m.current.h.tree)).toBeUndefined();
+    expect(exitOf(m.current.flownTree())).toBe(0.012);
+    await undo(m);
+    expect(m.current.h.tree.name).toBe('r');
+    expect(exitOf(m.current.h.tree)).toBeUndefined();
+    expect(exitOf(m.current.flownTree())).toBe(0.012);
+    await redo(m);
+    expect(m.current.h.tree.name).toBe('Edited');
+    expect(exitOf(m.current.flownTree())).toBe(0.012);
+    look.mockClear();
+    await act(async () => { m.current.setMotor('J1', 0.008); });
+    await settle();
+    expect(look).not.toHaveBeenCalled();
+    expect(exitOf(m.current.flownTree())).toBe(0.008);
+  });
+
+  it('ORK111-EXIT keeps a typed exit while the same motor stays, whether or not its configuration states one', async () => {
+    const m = mountMini(withMount(0.025), 'J1', { statedNozzleExitM: 0.02 });
+    await settle();
+    for (const stated of [undefined, 0.02, undefined]) {
+      await act(async () => { m.current.setMotor('J1', stated); });
+      await settle();
+      expect(exitOf(m.current.h.tree)).toBe(0.025);
+      expect(exitOf(m.current.flownTree())).toBe(0.025);
+      expect(m.current.cleared).toEqual({});
+    }
+    await swap(m, 'K1');
+    expect(exitOf(m.current.h.tree)).toBeUndefined();
+  });
 
   it('S3c-2 keeps the resolved EX nozzle through re-import, deletion and undo of an earlier rename', async () => {
     const ex = { ...parseEng('G100 38 150 P 0.1 0.2 Home\n0 0\n0.5 200\n1 0')[0]!, exitDiameterM: 0.015 };

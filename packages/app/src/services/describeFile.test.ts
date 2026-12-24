@@ -1078,7 +1078,7 @@ describe('describeFile: the motor-independent fragment', () => {
     expect(out.notes.export.join(' ')).toContain('leaves out the RASAero Mach-Alt table');
   });
 
-  it('reports the committed CDX1 nozzle loss in the link and the shared .ork writer', async () => {
+  it('Dec21:BX-7 preserves the committed CDX1 exits in the link and shared .ork writer', async () => {
     const file = '38-54 2-stage.CDX1';
     const source = await opened(bytes(file), file);
     const [sustainer, booster] = source.tree.components;
@@ -1088,19 +1088,37 @@ describe('describeFile: the motor-independent fragment', () => {
       // RASAero's stated 0 now means explicit OFF, not an automatic null.
       .toEqual([0, booster!['nozzleExitDiameter'], sustainer!['nozzleExitDiameter'], booster!['nozzleExitDiameter']]);
     const out = await describeFile(bytes(file), file);
-    const note = out.notes.export.find(n => /Nozzle exit diameters differ/.test(n));
-    expect(note).toMatch(/1 stage in 2 saved configurations/);
+    expect(out.notes.export.join(' ')).not.toContain('Nozzle exit diameters differ');
     const notes: string[] = [];
     const p = motorFreeProjection(source);
-    exportOrk({ name: file, tree: p.tree, configs: p.savedConfigs, activeConfigId: p.activeConfigId, notes });
-    expect(notes).toContain(note);
+    const saved = importOrk(exportOrk({ name: file, tree: p.tree, configs: p.savedConfigs, activeConfigId: p.activeConfigId, notes }));
+    expect(notes.join(' ')).not.toContain('Nozzle exit diameters differ');
     const back = importOrk(await decodeShareFragment(out.fragment));
     expect(back.tree.components.map(s => s['nozzleExitDiameter']))
       .toEqual(source.tree.components.map(s => s['nozzleExitDiameter']));
-    expect(back.configs.every(c => c.nozzles === undefined)).toBe(true);
+    for (const reopened of [back, saved]) {
+      const boosterId = reopened.tree.components[1]!.id!;
+      expect(reopened.configs.map(c => c.nozzles?.[boosterId]))
+        .toEqual(source.savedConfigs.map(c => c.nozzles![booster!.id!]));
+    }
   }, 60_000);
 
-  it('counts nozzle loss by distinct stage and configuration, including automatic, off and parallel stages', () => {
+  it('Dec21:S7c-b4 already carries an excluded RASAero booster flag and discloses it after reopen', async () => {
+    const file = 'Complex.Two-Stage.CDX1';
+    const fixture = strToU8(strFromU8(bytes(file)).replace('<IncludeBooster1>True</IncludeBooster1>',
+      '<IncludeBooster1>False</IncludeBooster1>'));
+    const source = await opened(fixture, file);
+    const booster = source.tree.components[1]!.id!;
+    const excluded = source.savedConfigs.find(c => c.stageActiveness?.[booster] === false)!;
+    expect(excluded.stageMassNoteKinds).toContain('I12.booster-excluded');
+    const out = await describeFile(fixture, file);
+    const xml = await decodeShareFragment(out.fragment);
+    expect(xml).toContain('<stage number="1" active="false"/>');
+    const reopened = importOrk(xml, { configId: excluded.id });
+    expect(reopened.notes.join(' ')).toContain('stage activeness isn’t applied here');
+  });
+
+  it('Dec21:BX-7 writes explicit automatic and parallel-stage nozzle settings', () => {
     const tree = { components: [
       { type: 'stage', id: 's', nozzleExitDiameter: 0.02, children: [
         { type: 'parallelstage', id: 'p', nozzleExitDiameter: 0, children: [] },
@@ -1116,14 +1134,17 @@ describe('describeFile: the motor-independent fragment', () => {
       ({ id, name: id, isDefault: false, motors: {}, deployments: {}, separations: {}, nozzles });
     const write = (configs: ReturnType<typeof config>[]) => {
       const notes: string[] = [];
-      exportOrk({ name: 'Nozzles', tree, configs, notes });
-      return notes;
+      const xml = exportOrk({ name: 'Nozzles', tree, configs, notes });
+      expect(notes.join(' ')).not.toContain('Nozzle exit diameters differ');
+      return xml;
     };
-    expect(write([config('a', { s: null, p: null }), config('b', { p: 0.01, auto: 0 })]))
-      .toEqual([expect.stringMatching(/3 stages in 2 saved configurations/)]);
-    expect(write([config('one', { p: null })])).toEqual([expect.stringMatching(/1 stage in 1 saved configuration;/)]);
-    expect(write([config('same', { s: 0.02, p: 0, auto: null, nan: null, negative: null, text: null, inf: null, missing: 0.03, undefined: 0.02 }), config('absent')])).toEqual([]);
-    expect(write([])).toEqual([]);
+    const xml = write([config('a', { s: null, p: null }), config('b', { p: 0.01, auto: 0 })]);
+    expect(xml.match(/<nozzleconfiguration configid="a">auto<\/nozzleconfiguration>/g)).toHaveLength(3);
+    expect(xml).toContain('<nozzleconfiguration configid="b">auto</nozzleconfiguration>');
+    expect(xml).toContain('<nozzleconfiguration configid="b">0.01</nozzleconfiguration>');
+    expect(xml).toContain('<nozzleconfiguration configid="b">0</nozzleconfiguration>');
+    expect(write([config('absent')])).not.toContain('<nozzleconfiguration');
+    expect(write([])).not.toContain('<nozzleconfiguration');
   });
 
   const MOTOR_TAGS = ['<motor ', '<motor>', 'mmrexmotors', '<flightdata', '<databranch', 'motorloadoutrefusal', 'measuredpadmass', 'simwarnings'];
@@ -2226,7 +2247,7 @@ describe('describeFile: the motor-independent fragment', () => {
     ['Show-off.CDX1', '82744079e952547ce3592003e6304e0995ba0499f995acf0ec3498354e0f28ee'],
     ['lemiv-motors.ork', 'edfe8b44864ff3393ed329e288c6327b0826c0755d9a3a86ff575d5be9c7eabb'],
   ])(
-    '%s ordinary .ork bytes match base 186df605 outside intentional angle and stage settings', async (file, expected) => {
+    '%s ordinary .ork bytes match base 186df605 outside intentional angle, stage and nozzle settings', async (file, expected) => {
       let xml = strFromU8(unzipSync(savedOrk(await opened(bytes(file), file)))['rocket.ork']!);
       if (file === 'Show-off.CDX1') {
         for (const tag of ['<angleoffset method="relative">', '<radialdirection>']) {
@@ -2238,6 +2259,13 @@ describe('describeFile: the motor-independent fragment', () => {
         const excludedBooster = /(<motorconfiguration configid="rasaero-sim-2"[^>]*>\s*<stage number="0" active="true"\/>\s*<stage number="1" active=")false/;
         expect(xml).toMatch(excludedBooster);
         xml = xml.replace(excludedBooster, '$1true');
+        // Dec21:BX-7. Verify the added configuration values separately before comparing all other bytes.
+        const layers = xml.match(/^[ \t]*<nozzleconfiguration configid="rasaero-sim-\d+">[^<]+<\/nozzleconfiguration>\n/gm);
+        const source = await opened(bytes(file), file);
+        expect(layers?.map(line => line.trim())).toEqual(source.tree.components.flatMap(stage =>
+          source.savedConfigs.filter(c => Object.hasOwn(c.nozzles ?? {}, stage.id!)).map(c =>
+            `<nozzleconfiguration configid="${c.id}">${String(c.nozzles?.[stage.id!] ?? 'auto')}</nozzleconfiguration>`)));
+        for (const line of layers ?? []) xml = xml.replace(line, '');
       }
       let id = 0;
       const normalized = xml.replace(/<id>[^<]+<\/id>/g, () => `<id>${++id}</id>`);

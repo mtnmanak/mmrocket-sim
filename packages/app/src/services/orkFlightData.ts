@@ -11,7 +11,7 @@ import { boundedOrkRunId } from './orkSummaryRunId.js';
 import type { NoteType } from './noteTypes.js';
 import { delaysAtCurrentMounts, expectedDelayMountsOf, motorDataKeyOf, motorDataKeysMatch, runCarriesNozzleStamp, runCarriesPhysicsRevision, runComparisonKeys, runMatchesModel, type DesignMatchKey, type SimRun } from './simReport.js';
 import { lookupTable } from './xmlUtil.js';
-import { createWarningMergeBudget, mergeImportedWarnings, summaryOf, summaryFingerprint, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
+import { createWarningMergeBudget, mergeImportedWarnings, summaryOf, summaryFingerprint, upgradedOpeningSpeed, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
 export { summaryOf } from './storedRunIdentity.js';
 import { MAX_RUNS } from './simStore.js';
 
@@ -122,12 +122,24 @@ savedConfigs: readonly SavedConfig[] = []): SummaryImportPlan {
   const ids = new Map<string, string>();
   const identities = new Map<string, string>();
   const fingerprints = new Map<string, string>();
+  const legacyIdentities = new Map<string, string>();
+  const legacyFingerprints = new Map<string, string>();
+  const untaggedIdentities = new Map<string, string>();
+  const untaggedFingerprints = new Map<string, string>();
   const identity = (id: string, fingerprint: string) => JSON.stringify([id, fingerprint]);
   for (const run of existingRuns) {
-    const fingerprint = summaryFingerprint(run.flightConfigId, summaryOf(run));
+    const summary = summaryOf(run);
+    const fingerprint = summaryFingerprint(run.flightConfigId, summary);
+    const legacy = summaryFingerprint(run.flightConfigId, summary, true);
+    legacyIdentities.set(identity(run.importedRunId ?? run.id, legacy), run.id);
+    legacyFingerprints.set(legacy, run.id);
     ids.set(run.id, fingerprint);
     identities.set(identity(run.importedRunId ?? run.id, fingerprint), run.id);
     fingerprints.set(fingerprint, run.id);
+    if (summary.firstOpeningAirspeed === undefined) {
+      untaggedIdentities.set(identity(run.importedRunId ?? run.id, legacy), run.id);
+      untaggedFingerprints.set(legacy, run.id);
+    }
   }
   const simulations = imported.storedSimulations ?? [];
   const summaryIds: string[] = [];
@@ -143,18 +155,30 @@ savedConfigs: readonly SavedConfig[] = []): SummaryImportPlan {
     const duplicate = runId ? identities.get(identity(runId, fingerprint))
       ?? (ids.get(runId) === fingerprint ? runId : undefined)
       : fingerprints.get(fingerprint);
-    if (duplicate !== undefined) {
-      summaryIds.push(duplicate);
-      const previous = rows.get(duplicate)!;
-      const simWarnings = mergeImportedWarnings(duplicate, previous.simWarnings, fd.simWarnings, warningMergeBudget);
+    const legacy = summaryFingerprint(sim.configId, fd, true);
+    const byLegacyId = fd.firstOpeningAirspeed === undefined ? legacyIdentities : untaggedIdentities;
+    const byLegacyFingerprint = fd.firstOpeningAirspeed === undefined ? legacyFingerprints : untaggedFingerprints;
+    const matching = duplicate ?? (runId ? byLegacyId.get(identity(runId, legacy)) : byLegacyFingerprint.get(legacy));
+    if (matching !== undefined) {
+      summaryIds.push(matching);
+      const previous = rows.get(matching)!;
+      const simWarnings = mergeImportedWarnings(matching, previous.simWarnings, fd.simWarnings, warningMergeBudget);
       // A row stored before its configuration could be verified (RES-1b and
       // earlier, or an unnamed configuration before RES-1c) gains the identity
       // this open proves. Same fingerprint, so the same configuration id.
       const verify = verifiesStoredRow(previous, flightConfig);
-      if (simWarnings !== previous.simWarnings || verify) {
-        const enriched = { ...previous, simWarnings, ...verify };
-        rows.set(duplicate, enriched);
-        updatedRuns.set(duplicate, enriched);
+      const taggedSpeed = upgradedOpeningSpeed(previous, fd);
+      if (taggedSpeed) {
+        const sourceId = previous.importedRunId ?? previous.id;
+        untaggedIdentities.delete(identity(sourceId, legacy));
+        if (untaggedFingerprints.get(legacy) === matching) untaggedFingerprints.delete(legacy);
+        identities.set(identity(sourceId, fingerprint), matching);
+        fingerprints.set(fingerprint, matching);
+      }
+      if (simWarnings !== previous.simWarnings || verify || taggedSpeed) {
+        const enriched = { ...previous, simWarnings, ...verify, ...taggedSpeed };
+        rows.set(matching, enriched);
+        updatedRuns.set(matching, enriched);
       }
       return [];
     }
@@ -190,7 +214,11 @@ savedConfigs: readonly SavedConfig[] = []): SummaryImportPlan {
       timeToApogee: fd.timeToApogee ?? NaN, totalFlightTime: fd.flightTime ?? NaN,
       groundHitVelocity: fd.groundHitVelocity ?? NaN,
       rodExitVelocity: fd.launchRodVelocity ?? null,
-      velocityAtDeployment: fd.deploymentVelocity ?? null,
+      velocityAtDeployment: (fd.firstOpeningAirspeed === undefined ? fd.storedDeploymentSpeed ?? fd.deploymentVelocity : fd.firstOpeningAirspeed) ?? null,
+      ...(fd.desktopDeploymentSpeed ? { storedDeploymentBasis: 'last-ground-speed' as const } : {}),
+      ...(fd.firstOpeningAirspeed !== undefined ? { lastDeploymentGroundSpeed: fd.deploymentVelocity ?? null }
+        : fd.storedDeploymentSpeed !== undefined ? { storedDeploymentBasis: 'unknown' as const,
+          ...(fd.deploymentVelocity === undefined ? {} : { lastDeploymentGroundSpeed: fd.deploymentVelocity }) } : {}),
       optimumDelayS: fd.optimumDelay ?? null, recommendedDelayS: null,
       timeToBurnout: null, timeToRodDeparture: null, thrustToWeightAtRod: null,
       launchMass: null, rodExitAoa: null, launchCG: null, launchCP: null,
@@ -411,12 +439,26 @@ export function flownAutoDelays(input: FlightDataForExportInput): Record<string,
   return out;
 }
 
+function hasUnmatchedRefs(refs: FlightDataForExportInput['unmatchedRefs'], mountIds: readonly string[], assigned: (id: string) => boolean): boolean {
+  return Object.keys(refs ?? {}).some(id => mountIds.includes(id) && !assigned(id));
+}
+
 export function flightDataForExport(
-  input: FlightDataForExportInput, autoDelays = flownAutoDelays(input), notes?: string[],
+  input: FlightDataForExportInput, autoDelays = flownAutoDelays(input), notes?: string[], includeWorkingNote = true,
 ): Record<string, OrkExportFlightData> {
   const out = lookupTable<OrkExportFlightData>({});
+  let workingFlightOmitted = false;
   for (const r of input.runs) {
-    if (!r.flightConfigId || out[r.flightConfigId]) continue;
+    if (!r.flightConfigId) {
+      if (notes && includeWorkingNote && !workingFlightOmitted && !input.refusedMountIds?.length && !r.refusedMountIds?.length
+        && !hasUnmatchedRefs(input.unmatchedRefs, input.mountIds, id => input.assigned.some(([mount]) => mount === id))
+        && describedMotors(r, input, 'summary')) {
+        notes.push('This copy leaves out the flight result from Working settings. The result stays in Saved simulations. Save a flight configuration and launch it to include its result.');
+        workingFlightOmitted = true;
+      }
+      continue;
+    }
+    if (out[r.flightConfigId]) continue;
     const described = describedMotors(r, input, 'summary');
     if (!described) continue;
     const { motors, resolution } = described;
@@ -434,8 +476,8 @@ export function flightDataForExport(
     const active = r.flightConfigId === input.activeConfigId;
     const cfg = input.savedConfigs.find(c => c.id === r.flightConfigId);
     const refs = active ? input.unmatchedRefs : cfg?.unmatchedRefs;
-    if (Object.keys(refs ?? {}).some(id => input.mountIds.includes(id)
-      && !(active ? input.assigned.some(([mount]) => mount === id) : Object.hasOwn(cfg?.motors ?? {}, id)))) {
+    if (hasUnmatchedRefs(refs, input.mountIds,
+      id => active ? input.assigned.some(([mount]) => mount === id) : Object.hasOwn(cfg?.motors ?? {}, id))) {
       if (notes && !notes.includes(ORK_PARTIAL_MOTOR_FLIGHT_NOTE)) notes.push(ORK_PARTIAL_MOTOR_FLIGHT_NOTE);
       continue;
     }
@@ -451,7 +493,13 @@ export function preserveImportedFlightSummaries(
 ): Record<string, OrkExportFlightData> {
   for (const sim of document?.storedSimulations ?? []) {
     if (!sim.configId || out[sim.configId] || !configs.some((c) => c.id === sim.configId)) continue;
-    out[sim.configId] = { ...sim.data, importedSummary: true };
+    const data = { ...sim.data, importedSummary: true };
+    // A browser session may already hold an older imported app summary.
+    if (data.firstOpeningAirspeed === undefined && data.storedDeploymentSpeed === undefined && !data.desktopDeploymentSpeed && data.deploymentVelocity != null) {
+      data.storedDeploymentSpeed ??= data.deploymentVelocity;
+      delete data.deploymentVelocity;
+    }
+    out[sim.configId] = data;
   }
   return out;
 }

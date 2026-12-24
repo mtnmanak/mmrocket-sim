@@ -16,6 +16,11 @@ import type { XmlElement } from './xmlParse.js';
  */
 const XML_ILLEGAL = /[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu;
 
+/** Test XML text before escaping turns whitespace into character references. */
+export function hasXmlText(value: unknown): value is string {
+  return typeof value === 'string' && value.replace(XML_ILLEGAL, '').trim().length > 0;
+}
+
 /**
  * Text escaped for XML content (or a double-quoted attribute — but see
  * escapeXmlAttr), with the characters XML cannot carry at all REMOVED.

@@ -25,7 +25,7 @@ import {
   launchGuideExplanation, aeroModelLabel, branchEndingText, deploymentVerdict, openingVerdict, descentVerdict, formatRunLabel, formatRunStability, formatRunWhen, formatRunWhenProse, describeRunChanges,
   ROLL_RATE_MEANINGFUL_RAD_S, missedDeploymentWithUnavailableSpeed, runLabelText, runHasCaution, runHasDanger, runSafetyLimitsDisclosure, runStoppedEarly,
   isStabilityCaution, runStabilityState, WIND_BLOWS_TOWARD_DEG,
-  STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type DeploymentVerdict, type SimRun,
+  storedDeploymentSpeedLabel, type DeploymentReport, type DeploymentVerdict, type SimRun,
 } from '../services/simReport.js';
 import { clearRuns, deleteRun, restoreRun, runsToCsv, runsToTable, type RunReportPatch } from '../services/simStore.js';
 import { flightNotes } from '../services/flightNotes.js';
@@ -482,7 +482,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
                   <Row label="Altitude at deployment"
                     value={run.altitudeAtDeployment === null ? '—' : fmtSi('altitude', alt, run.altitudeAtDeployment)}
                     quantity="altitude" />
-                  <Row label={run.importedSummary ? STORED_DEPLOYMENT_SPEED_LABEL : 'Velocity at deployment'}
+                  <Row label={run.importedSummary ? storedDeploymentSpeedLabel(run) : 'Velocity at deployment'}
                     value={typeof run.velocityAtDeployment !== 'number' || !Number.isFinite(run.velocityAtDeployment) ? '—' : fmtSi('velocity', vel, Math.abs(run.velocityAtDeployment))}
                     quantity="velocity" bad={!run.importedSummary && openingVerdict(run.velocityAtDeployment, undefined, safety) === false}
                     warn={!run.importedSummary && openingVerdict(run.velocityAtDeployment, undefined, safety) === 'caution'} />

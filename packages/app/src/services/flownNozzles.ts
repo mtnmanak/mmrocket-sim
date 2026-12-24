@@ -1,7 +1,7 @@
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { numOrNull } from '../tree/nodeNum.js';
 import { applyStageNozzles, findNode, FLIGHT_NOZZLE_WEIGHT, type FlightNozzleNode } from '../tree/treeModel.js';
-import { equivalentExitDiameterM, type StageMotors } from './nozzleFollow.js';
+import { equivalentExitDiameterM, mountedNozzleExit, type StageMotors } from './nozzleFollow.js';
 import type { AeroState } from './designDerivation.js';
 import { nozzleLoadFailure } from './nozzleDb.js';
 
@@ -19,7 +19,7 @@ export function withFlownNozzleWeights<T extends RocketTree>(tree: T, weights: R
 
 const typedShareLookup = (node: ComponentNode, motors: StageMotors['motors']): boolean =>
   (numOrNull(node, 'nozzleExitDiameter') ?? 0) > 0
-  && new Set(motors.map(m => m.motorId || m.identity)).size > 1;
+  && new Set(motors.map(m => JSON.stringify([m.motorId || m.identity, m.statedNozzleExitM]))).size > 1;
 
 /** A failed catalogue chunk matters only if each motor can supply a usable exit. */
 export function nozzleLoadAffectsFlight(
@@ -34,8 +34,8 @@ export function nozzleLoadAffectsFlight(
     const typed = typedShareLookup(node, motors);
     const relevant = typed ? motors : stage.motors;
     return (typed || numOrNull(node, 'nozzleExitDiameter') === null)
-      && relevant.some(m => m.motorId && !m.motorId.startsWith('ex:'))
-      && relevant.every(m => m.motorId && (!m.motorId.startsWith('ex:') || lookup(m.motorId) != null));
+      && relevant.some(m => m.statedNozzleExitM === undefined && m.motorId && !m.motorId.startsWith('ex:'))
+      && relevant.every(m => m.statedNozzleExitM !== undefined || m.motorId && (!m.motorId.startsWith('ex:') || lookup(m.motorId) != null));
   });
 }
 
@@ -72,8 +72,9 @@ export function withFlownNozzles<T extends RocketTree>(
     const typed = numOrNull(node, 'nozzleExitDiameter') !== null;
     // Automatic sums exclude known unlit motors; a typed total can include them.
     const motors = typed ? [...stage.motors, ...(stage.unlitMotors ?? [])] : stage.motors;
-    if (motors.reduce((sum, m) => sum + (findNode(tree, m.mountId) ? m.count : 0), 0) > 1) {
-      const exits = motors.map(m => publishedExitM(m.motorId));
+    const hasStatedWithUnlit = !typed && stage.unlitMotors?.length && motors.some(m => m.statedNozzleExitM !== undefined);
+    if (hasStatedWithUnlit || motors.reduce((sum, m) => sum + (findNode(tree, m.mountId) ? m.count : 0), 0) > 1) {
+      const exits = motors.map(m => mountedNozzleExit(m, () => publishedExitM(m.motorId)));
       if (typedShareLookup(node, motors) && exits.some(d => d === undefined)) unresolved = true;
       const known = exits.every(d => d != null && Number.isFinite(d) && d > 0);
       motors.forEach((m, i) => weights.set(m.mountId, known ? exits[i]! ** 2 : 1));
@@ -82,7 +83,7 @@ export function withFlownNozzles<T extends RocketTree>(
     }
     if (typed || stage.motors.length === 0) continue;
     const exit = equivalentExitDiameterM(stage.motors.map(motor => {
-      const diameter = publishedExitM(motor.motorId);
+      const diameter = mountedNozzleExit(motor, () => publishedExitM(motor.motorId));
       if (diameter === undefined) unresolved = true;
       return { count: motor.count, exitDiameterM: diameter ?? null };
     }));

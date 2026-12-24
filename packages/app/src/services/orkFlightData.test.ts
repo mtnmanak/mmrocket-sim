@@ -4,7 +4,7 @@ import { delayMountsOf, solveAutoDelays } from './autoDelaySolver.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { mountMotorFromDb } from './motorMatch.js';
 import { describe, expect, it } from 'vitest';
-import { flightDataForExport, flownAutoDelays, importedSummaryRuns, planSummaryImport, summaryImportCounts, summaryDocument, summaryOf, type FlightDataForExportInput } from './orkFlightData.js';
+import { flightDataForExport, flownAutoDelays, importedSummaryRuns, planSummaryImport, preserveImportedFlightSummaries, summaryImportCounts, summaryDocument, summaryOf, type FlightDataForExportInput } from './orkFlightData.js';
 import { addRuns, appendImportedRuns, deleteRun, restoreRun, loadRuns, runCapNote, runsEvictedByLastWrite, runsUnsavedByLastWrite } from './simStore.js';
 import { designMatchKeyOf, motorDataKeyOf, motorSetKeyOf, PHYSICS_REVISION, physicsRevisionsMissed, runMatchesDesign, type SimRun } from './simReport.js';
 import type { MountMotor, SavedConfig } from '../model/design.js';
@@ -714,7 +714,7 @@ describe('flightDataForExport — the baseline qualifies', () => {
     ['hybrid', true, 'hybrid', false],
   ] as const)('saves/loads %s (Kbf=%s) with its aero provenance',
     (aeroModel, rogersKbf, aeroMode, autoSupersonic) => {
-      const run = { ...RUN, aeroModel, rogersKbf } as SimRun;
+      const run = { ...RUN, aeroModel, rogersKbf, lastDeploymentGroundSpeed: 35.4 } as SimRun;
       const flightData = flightDataForExport(base({
         runs: [run], model: { aeroMode, effectiveKbf: rogersKbf, autoSupersonic },
       }));
@@ -733,7 +733,8 @@ describe('flightDataForExport — the baseline qualifies', () => {
       expect(xml).toContain('<calculator>BarrowmanCalculator</calculator>');
       expect(xml).toContain('<flightdata maxaltitude="1234.5" maxvelocity="210.1"'
         + ' maxacceleration="190.2" maxmach="0.62" timetoapogee="15.9" flighttime="88.4"'
-        + ' groundhitvelocity="5.6" launchrodvelocity="19.3" deploymentvelocity="12.1" optimumdelay="7"/>');
+        + ' groundhitvelocity="5.6" launchrodvelocity="19.3" deploymentvelocity="35.4" optimumdelay="7"/>');
+      expect(xml).toContain('firstopeningairspeed="12.1"');
       expect(xml).toContain(`>${aeroModel}</aeromodel>`);
       const loaded = importOrk(xml);
       expect(loaded.chosenConfigId).toBe('c1');
@@ -745,6 +746,7 @@ describe('flightDataForExport — the baseline qualifies', () => {
       expect(importedSummaryRuns(loaded, [run])).toEqual([]);
       // A later Save goes through the actual selector, not just summaryOf.
       const summaries = importedSummaryRuns(loaded);
+      expect(summaries[0]).toMatchObject({ velocityAtDeployment: 12.1, lastDeploymentGroundSpeed: 35.4 });
       const preserved = { runs: summaries, importedDocument: summaryDocument(loaded) };
       const savedAgain = flightDataForExport(base(preserved));
       expect(savedAgain['c1']).toEqual({ ...summaryOf(run), importedSummary: true });
@@ -779,7 +781,115 @@ describe('flightDataForExport — the baseline qualifies', () => {
     expect(out['constructor']!.maxAltitude).toBe(1234.5);
   });
 
-  it('writes the ten values desktop OpenRocket stores, in its units', () => {
+  it('Dec21:S1a-b1 separates last ground speed from first-opening airspeed', () => {
+    const result = flightDataForExport(base({ runs: [{ ...RUN, lastDeploymentGroundSpeed: 35.4 }] }));
+    expect(result['c1']).toMatchObject({ deploymentVelocity: 35.4, firstOpeningAirspeed: 12.1 });
+    const older = flightDataForExport(base())['c1'];
+    expect(older).toMatchObject({ firstOpeningAirspeed: 12.1 });
+    expect(older).not.toHaveProperty('deploymentVelocity');
+  });
+
+  it.each(['old app', 'new app', 'desktop', 'without ground speed', 'without deployment'] as const)(
+    'Dec21:S1a-b1 keeps the deployment basis on reopen and resave for %s', kind => {
+      const legacy = kind === 'old app';
+      const desktop = kind === 'desktop';
+      const hasGround = kind !== 'without ground speed' && kind !== 'without deployment';
+      const opening = kind === 'without deployment' ? null : 12.1;
+      const run = { ...RUN, velocityAtDeployment: opening, lastDeploymentGroundSpeed: hasGround ? 35.4 : null };
+      const data = summaryOf(run);
+      if (legacy || desktop) {
+        delete data.firstOpeningAirspeed;
+        data.deploymentVelocity = 12.1;
+      }
+      const input = { name: 'Speed basis', tree: { components: [{ type: 'stage' as const, children: [
+        { type: 'bodytube' as const, length: 0.3, outerRadius: 0.02 },
+      ] }] }, launch: DEFAULT_CONDITIONS, configs: [{ id: 'c1', name: 'Main', isDefault: true, motors: {} }],
+      activeConfigId: 'c1' };
+      let xml = exportOrk({ ...input, flightData: { c1: data } });
+      if (desktop) xml = xml.replace(/creator="[^"]+"/, 'creator="OpenRocket 26.11"');
+      const imported = importOrk(xml);
+      expect(importedSummaryRuns(imported, [run])).toEqual([]);
+      const summaries = importedSummaryRuns(imported);
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0]?.velocityAtDeployment).toBe(opening);
+      if (opening !== null) {
+        const column = RUN_SUMMARY_COLUMNS.find(c => c.id === 'velocityAtDeployment')!;
+        expect(summaryCell(column, summaries[0]!, INITIAL_UNITS)).toContain(
+          legacy ? 'basis and device unknown' : desktop ? 'ground speed at last deployment' : 'first-opening airspeed',
+        );
+      }
+      const saved = preserveImportedFlightSummaries(summaryDocument(imported), input.configs);
+      const again = exportOrk({ ...input, flightData: saved });
+      if (legacy) {
+        expect(again).toContain('storeddeploymentspeed="12.1"');
+        expect(again).not.toContain('deploymentvelocity=');
+      } else if (desktop) {
+        expect(again).toContain('deploymentvelocity="12.1"');
+        expect(again).not.toContain('storeddeploymentspeed=');
+      } else if (!hasGround) expect(again).not.toContain('deploymentvelocity=');
+      else expect(again).toContain('deploymentvelocity="35.4"');
+      expect(importedSummaryRuns(importOrk(again), [run])).toEqual([]);
+      expect(importedSummaryRuns(importOrk(again))[0]?.velocityAtDeployment).toBe(opening);
+    });
+
+  it('Dec21:S1a-b1 preserves both speeds when the opening speed fell back to unknown basis', () => {
+    const input = { name: 'Fallback', tree: { components: [{ type: 'stage' as const, children: [
+      { type: 'bodytube' as const, length: 0.3, outerRadius: 0.02 },
+    ] }] }, launch: DEFAULT_CONDITIONS, configs: [{ id: 'c1', name: 'Main', isDefault: true, motors: {} }],
+    activeConfigId: 'c1' };
+    const data = summaryOf({ ...RUN, storedDeploymentBasis: 'unknown', lastDeploymentGroundSpeed: 35.4 });
+    const xml = exportOrk({ ...input, flightData: { c1: data } });
+    const opened = importOrk(xml);
+    const summary = importedSummaryRuns(opened)[0]!;
+    expect(opened.storedSimulations?.[0]?.data).not.toHaveProperty('desktopDeploymentSpeed');
+    expect(summary).toMatchObject({ velocityAtDeployment: 12.1, lastDeploymentGroundSpeed: 35.4, storedDeploymentBasis: 'unknown' });
+    const column = RUN_SUMMARY_COLUMNS.find(c => c.id === 'velocityAtDeployment')!;
+    expect(summaryCell(column, summary, INITIAL_UNITS)).toContain('basis and device unknown');
+    expect(xml).not.toContain('firstopeningairspeed');
+    expect(summaryOf(summary)).toMatchObject({ storedDeploymentSpeed: 12.1, deploymentVelocity: 35.4 });
+  });
+
+  it('Dec21:S1a-b1 upgrades an older browser row when opening the same tagged flight', () => {
+    const data = summaryOf({ ...RUN, lastDeploymentGroundSpeed: 35.4 });
+    const incoming = { name: 'Flight', storedSimulations: [{ name: 'Flight', configId: 'c1', data }] };
+    const old = { ...data, firstOpeningAirspeed: undefined, deploymentVelocity: undefined, storedDeploymentSpeed: 12.1 };
+    const previous = importedSummaryRuns({ ...incoming, storedSimulations: [{ ...incoming.storedSimulations[0]!, data: old }] });
+    const local = addRuns(previous);
+    try {
+      const plan = planSummaryImport(incoming, local);
+      expect(plan.runs).toEqual([]);
+      const saved = appendImportedRuns(plan.runs, plan.updatedRuns, plan.warningMergeBudget);
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toMatchObject({ id: previous[0]!.id, velocityAtDeployment: 12.1, lastDeploymentGroundSpeed: 35.4 });
+      const conflict = { ...incoming, storedSimulations: [{ ...incoming.storedSimulations[0]!, data: { ...data, deploymentVelocity: 40 } }] };
+      expect(planSummaryImport(conflict, saved).runs).toHaveLength(1);
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it('Dec21:S1a-1 discloses the omission of a matching Working settings flight', () => {
+    const notes: string[] = [];
+    const loose = { ...RUN, flightConfigId: undefined };
+    const input = base({ runs: [loose], activeConfigId: null, savedConfigs: [] });
+    expect(flightDataForExport(input, {}, notes)).toEqual({});
+    expect(notes).toEqual([expect.stringContaining('Working settings')]);
+    notes.length = 0;
+    flightDataForExport({ ...input, runs: [{ ...loose, batch: true }] }, {}, notes);
+    expect(notes).toEqual([]);
+    const omissionNotes = (over: Partial<FlightDataForExportInput>, includeWorking = true) => {
+      const notes: string[] = [];
+      flightDataForExport({ ...input, ...over }, {}, notes, includeWorking);
+      return notes;
+    };
+    expect.soft(omissionNotes({}, false), 'bundle carries the flight').toEqual([]);
+    expect.soft(omissionNotes({ refusedMountIds: ['second'] }), 'refused mount').toEqual([]);
+    expect.soft(omissionNotes({ mountIds: [...input.mountIds, 'second'],
+      unmatchedRefs: { second: { designation: 'Unknown', manufacturer: 'Unknown', diameter: 0.024, length: 0.1, delay: 0 } } }),
+    'unmatched reference').toEqual([]);
+  });
+
+  it('writes desktop summary values in its units and records the app opening speed separately', () => {
     const out = flightDataForExport(base());
     expect(out['c1']).toEqual({
       runId: 'r1',
@@ -793,7 +903,7 @@ describe('flightDataForExport — the baseline qualifies', () => {
       flightTime: 88.4,
       groundHitVelocity: 5.6,
       launchRodVelocity: 19.3,
-      deploymentVelocity: 12.1,
+      firstOpeningAirspeed: 12.1,
       optimumDelay: 7,
     });
     // The ONE mapping — `summaryOf` sat unreferenced in App.tsx while this

@@ -260,6 +260,10 @@ work: WarningMergeBudget = createWarningMergeBudget()): EngineWarning[] | undefi
 
 /** Only the evidence carried by a saved .ork summary, including its source ID. */
 export function summaryOf(r: SimRun): OrkExportFlightData {
+  const legacy = r.importedSummary && r.lastDeploymentGroundSpeed === undefined;
+  const desktop = r.storedDeploymentBasis === 'last-ground-speed';
+  const unknownBasis = legacy || r.storedDeploymentBasis === 'unknown';
+  const deploymentVelocity = desktop ? r.velocityAtDeployment : r.lastDeploymentGroundSpeed;
   return {
     runId: r.importedRunId ?? r.id,
     ...(r.simWarnings !== undefined ? { simWarnings: storedWarnings(r.simWarnings) } : {}),
@@ -271,18 +275,31 @@ export function summaryOf(r: SimRun): OrkExportFlightData {
     maxAcceleration: r.maxAcceleration, maxMach: r.maxMach,
     timeToApogee: r.timeToApogee, flightTime: r.totalFlightTime,
     groundHitVelocity: r.groundHitVelocity, launchRodVelocity: r.rodExitVelocity,
-    deploymentVelocity: r.velocityAtDeployment, optimumDelay: r.optimumDelayS,
+    ...(Number.isFinite(deploymentVelocity) ? { deploymentVelocity } : {}),
+    ...(unknownBasis && !desktop && Number.isFinite(r.velocityAtDeployment) ? { storedDeploymentSpeed: r.velocityAtDeployment! } : {}),
+    ...(desktop ? { desktopDeploymentSpeed: true as const } : {}),
+    ...(!unknownBasis && !desktop && (r.velocityAtDeployment != null || r.lastDeploymentGroundSpeed != null)
+      ? { firstOpeningAirspeed: r.velocityAtDeployment } : {}),
+    optimumDelay: r.optimumDelayS,
   };
 }
 
 /** Missing/non-finite values share the on-disk unknown value. No lossy hash. */
-export function summaryFingerprint(configId: string | null | undefined, fd: OrkExportFlightData): string {
+export function summaryFingerprint(configId: string | null | undefined, fd: OrkExportFlightData, legacyBasis = false): string {
   return JSON.stringify([
     configId ?? null, fd.aeroModel, fd.rogersKbf, fd.hybridBand ?? null,
     fd.maxAltitude, fd.maxVelocity, fd.maxAcceleration, fd.maxMach,
     fd.timeToApogee, fd.flightTime, fd.groundHitVelocity, fd.launchRodVelocity,
-    fd.deploymentVelocity, fd.optimumDelay,
+    fd.firstOpeningAirspeed === undefined ? fd.storedDeploymentSpeed ?? fd.deploymentVelocity : fd.firstOpeningAirspeed, fd.optimumDelay,
+    legacyBasis || fd.firstOpeningAirspeed === undefined && fd.storedDeploymentSpeed === undefined ? null : fd.deploymentVelocity,
   ]);
+}
+
+export function upgradedOpeningSpeed(previous: SimRun, next: OrkExportFlightData): Partial<SimRun> | undefined {
+  if (!previous.importedSummary || previous.lastDeploymentGroundSpeed !== undefined
+      || previous.storedDeploymentBasis === 'last-ground-speed' || next.firstOpeningAirspeed === undefined) return undefined;
+  return { velocityAtDeployment: next.firstOpeningAirspeed, lastDeploymentGroundSpeed: next.deploymentVelocity ?? null,
+    storedDeploymentBasis: undefined };
 }
 
 export function sameStoredFlight(a: SimRun, b: SimRun): boolean {

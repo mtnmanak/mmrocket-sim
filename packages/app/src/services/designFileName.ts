@@ -90,9 +90,10 @@ export function designFileLabel(ref: DesignFileRef | null, rocketName?: string):
   return name + (ref.format === 'rkt' ? ' — RockSim file' : ref.format === 'cdx1' ? ' — RASAero II file' : '');
 }
 
-export function designFileTitle(ref: DesignFileRef | null, rocketName?: string): string {
-  if (!ref) return 'This design has not been opened from or saved to a file in this browser. Save .ork offers the rocket name.';
-  const loss = ref.format === 'ork' ? '' : ` A ${ref.format === 'rkt' ? 'RockSim' : 'RASAero II'} file does not hold everything an .ork does. Save .ork keeps the full design.`;
+export function designFileTitle(ref: DesignFileRef | null, rocketName?: string, hasMachAlt = false): string {
+  const machAlt = hasMachAlt ? ' Save .ork leaves out the RASAero Mach-Alt table for Drag analysis. Reopen the original .CDX1 to use its table.' : '';
+  if (!ref) return 'This design has not been opened from or saved to a file in this browser. Save .ork offers the rocket name.' + machAlt;
+  const loss = (ref.format === 'ork' ? '' : ' .ork is the app’s native design format.') + machAlt;
   const stem = fileStem(ref.name);
   const changed = designFileBase(ref, rocketName) !== stem;
   const offered = offeredDesignFileName(ref, rocketName, 'ork');

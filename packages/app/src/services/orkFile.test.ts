@@ -4,13 +4,18 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { INITIAL_UNITS, noticeQuantity } from '../prefs/units.js';
-import { importedLaunch, retainedLaunchNote } from './importApply.js';
+import { configOntoTree, importedLaunch, retainedLaunchNote } from './importApply.js';
 import type { FlightTree } from '../model/design.js';
 import { preservedSimulationExtensions } from './orkExtensions.js';
 import { currentXmlParser, browserXmlParser, setXmlParser } from './xmlParse.js';
+import { withFlownNozzles } from './flownNozzles.js';
+import { stageMotors } from './nozzleFollow.js';
+import { testMotor } from './autoDelay.testSupport.js';
+import { noteFlags } from './importNotes.js';
+import { decodeShareFragment, encodeShareFragment } from './shareLink.js';
 import { BASE_DRAG_DECLARATION } from './baseDragImportNotes.js';
 import { mountBore, previewMounts, scaleRocket } from '../tree/scaleRocket.js';
-import { findNode, motorMounts } from '../tree/treeModel.js';
+import { findNode, motorMounts, nozzleStages } from '../tree/treeModel.js';
 
 it('r5 retains negative default and named configuration event heights', () => {
   const imported = importOrk(MULTI.replaceAll(/<deployaltitude>[^<]+/g, '<deployaltitude>-10')
@@ -758,6 +763,214 @@ describe('.ork pods / parallel stages round-trip (Phase 5)', () => {
 });
 
 describe('.ork nozzle exit diameter round-trip (RASAero power-on drag, #2)', () => {
+  it('Dec21:BX-7 restores owned positive, off and automatic values on each configuration', () => {
+    const tree = { components: [{ type: 'stage' as const, id: 's', nozzleExitDiameter: 0.02,
+      children: [{ type: 'bodytube' as const, length: 0.4, outerRadius: 0.03 }] }] };
+    const configs = [0.03, 0, null].map((exit, i) => ({ id: String(i), name: String(i), isDefault: i === 0,
+      motors: {}, nozzles: { s: exit } }));
+    const notes: string[] = [];
+    const xml = exportOrk({ name: 'Exits', tree, configs, activeConfigId: '0', notes });
+    expect(notes.join(' ')).not.toContain('Nozzle exit diameters differ');
+    expect(xml).toContain('<nozzleexitdiameter>0.02</nozzleexitdiameter>');
+    for (const [id, exit] of [['0', 0.02], ['1', 0], ['2', null]] as const) {
+      const back = importOrk(xml, { configId: id });
+      const stage = back.tree.components[0]!;
+      expect(back.configs.find(c => c.id === id)?.nozzles?.[stage.id!]).toBe(exit);
+      expect(stage['nozzleExitDiameter']).toBe(exit ?? undefined);
+    }
+  });
+
+  it('ORK111-EXIT restores each motor exit in its configuration after .ork save and sharing', async () => {
+    const ref = (id: string, exit: string) => `<motor configid="${id}"><designation>Test</designation>
+      <manufacturer>Test</manufacturer><diameter>0.024</diameter><length>0.07</length><delay>none</delay>${exit}</motor>`;
+    const known = '<nozzleexitdiameter>0.01</nozzleexitdiameter>';
+    const zero = '<nozzleexitdiameter>0</nozzleexitdiameter>';
+    const xml = `<openrocket version="1.11" creator="OpenRocket 26.11"><rocket>
+      <motorconfiguration configid="a" default="true"><stage number="0" active="false"/></motorconfiguration><motorconfiguration configid="b"/>
+      <subcomponents><stage><subcomponents><bodytube><length>0.4</length><radius>0.04</radius>
+      <subcomponents>
+        <innertube><clusterconfiguration>double</clusterconfiguration><motormount>
+          ${ref('a', known)}${ref('b', known)}
+        </motormount></innertube>
+        <innertube><motormount>${ref('a', known)}${ref('b', zero)}</motormount></innertube>
+      </subcomponents></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`;
+    const opened = importOrk(xml);
+    const exits = (design: ReturnType<typeof importOrk>) => design.configs.map(c =>
+      Object.values(c.motors).map(m => m.statedNozzleExitM));
+    expect(exits(opened)).toEqual([[0.01, 0.01], [0.01, undefined]]);
+    expect(opened.configs[0]?.stageActiveness?.[opened.tree.components[0]!.id!]).toBe(false);
+    expect(opened.configs[0]?.nozzles).toBeUndefined();
+    expect(opened.tree.components[0]!['nozzleExitDiameter']).toBeUndefined();
+    expect(noteFlags(opened.notes).filter(n => n.kind === 'I11.motor-nozzle-exits'))
+      .toEqual([expect.objectContaining({ tier: 'information', text: expect.stringMatching(/3 of 4.*No exit stated for Test.*no automatic exit for that stage until you enter one/) })]);
+
+    const saved = exportOrk({ name: opened.name, tree: opened.tree, configs: opened.configs,
+      activeConfigId: opened.chosenConfigId, motors: opened.motors });
+    expect(saved).toContain('<mmrmotornozzles>');
+    for (const invalid of ['-1', '1000.01', '1e200']) {
+      const recovered = importOrk(saved.replace(/(<exit [^>]+>)0\.01/, `$1${invalid}`));
+      expect(exits(recovered)[0]?.[0]).toBeUndefined();
+      expect(recovered.notes.join(' ')).toContain('the exit is left out and the published one is used');
+    }
+    expect(saved).not.toContain('<nozzleexitdiameter>');
+    const shared = await decodeShareFragment(await encodeShareFragment(saved));
+    for (const text of [saved, shared]) {
+      const back = importOrk(text, { configId: 'b' });
+      expect(exits(back)).toEqual(exits(opened));
+      expect(back.tree.components[0]!['nozzleExitDiameter']).toBeUndefined();
+    }
+    expect(exits(importOrk(xml.replace('version="1.11"', 'version="1.10"'))))
+      .toEqual([[undefined, undefined], [undefined, undefined]]);
+  });
+
+  it.each(['0.01', '0', '-0.01', 'unreadable', '1000.01', '1e200'])('ORK111-EXIT reads a working motor without configurations with exit %s', raw => {
+    const file = `<openrocket version="1.11"><rocket><subcomponents><stage><subcomponents>
+      <bodytube><length>0.4</length><radius>0.03</radius><motormount><motor><designation>Working</designation>
+      <delay>none</delay><nozzleexitdiameter>${raw}</nozzleexitdiameter></motor></motormount></bodytube>
+      </subcomponents></stage></subcomponents></rocket></openrocket>`;
+    const back = importOrk(file);
+    expect(Object.values(back.motors)[0]?.statedNozzleExitM).toBe(raw === '0.01' ? 0.01 : undefined);
+    expect(back.notes.some(n => n.includes('the exit is left out and the published one is used')))
+      .toBe(raw !== '0.01' && raw !== '0');
+    expect(back.notes.join(' ')).not.toContain('default (0 mm)');
+    expect(back.tree.components[0]!['nozzleExitDiameter']).toBeUndefined();
+  });
+
+  it.each([['stage', 'a'], ['stage', 'b'], ['parallelstage', 'a'], ['parallelstage', 'b']] as const)(
+    'Dec21:BX-7 clears inherited %s exits for an empty configuration after saving on %s', (type, active) => {
+      const booster = { type, id: 'booster', ...(active === 'a' ? { nozzleExitDiameter: 0.03175 } : {}),
+        children: [{ type: 'bodytube' as const, id: 'mount', length: 0.4, outerRadius: 0.03, motorMount: true }] };
+      const core = { type: 'stage' as const, id: 'core', children: [{ type: 'bodytube' as const, length: 0.4, outerRadius: 0.04,
+        ...(type === 'parallelstage' ? { children: [booster] } : {}) }] };
+      const tree = { components: type === 'stage' ? [core, booster] : [core] };
+      const motors = { mount: { designation: 'Test', diameter: 0.024, length: 0.07, delay: Infinity } };
+      const configs = [{ id: 'a', name: 'Loaded', isDefault: true, motors, nozzles: { booster: 0.03175 } },
+        { id: 'b', name: 'Empty', isDefault: false, motors: {} }];
+      const xml = exportOrk({ name: 'Booster exits', tree, activeConfigId: active, configs, motors: active === 'a' ? motors : {} });
+      for (const [id, expected] of [['a', 0.03175], ['b', null]] as const) {
+        const back = importOrk(xml, { configId: id });
+        const stage = nozzleStages(back.tree)[1]!;
+        expect(back.configs.find(c => c.id === id)?.nozzles?.[stage.id!]).toBe(expected);
+        expect(stage['nozzleExitDiameter']).toBe(expected ?? undefined);
+        if (id === 'b') {
+          const mountId = motorMounts(back.tree)[0]!.id!;
+          const installed = stageMotors(back.tree, [[mountId, { ...testMotor(false, 5), ignition: { event: 'launch', delay: 0 } }]]);
+          const flown = withFlownNozzles(back.tree, installed, () => 0.009).tree;
+          expect(nozzleStages(flown)[1]!['nozzleExitDiameter']).toBeCloseTo(0.009, 12);
+        }
+      }
+    });
+
+  it('Dec21:S1a-g5 uses the default names when escaping strips the name', () => {
+    const name = '\u0002\r\u0002';
+    const xml = exportOrk({ name, tree: { components: [{ type: 'stage', name, children: [{ type: 'bodytube', name }] }] } });
+    const back = importOrk(xml);
+    expect(back.name).toBe('Rocket');
+    expect(back.tree.components[0]).toMatchObject({ name: 'Sustainer', children: [{ name: 'Body tube' }] });
+    expect(back.notes.join(' ')).not.toContain('invalid <name>');
+  });
+
+  it.each(['stage', 'parallelstage'] as const)('Dec21:BX-7 saves a live %s exit whose active configuration had no entry', type => {
+    for (const exit of [0, 0.02]) {
+      const booster = { type, id: 'booster', nozzleExitDiameter: exit,
+        children: [{ type: 'bodytube' as const, id: 'mount', length: 0.4, outerRadius: 0.03, motorMount: true }] };
+      const core = { type: 'stage' as const, id: 'core', children: [{ type: 'bodytube' as const, length: 0.4, outerRadius: 0.04,
+        ...(type === 'parallelstage' ? { children: [booster] } : {}) }] };
+      const tree = { components: type === 'stage' ? [core, booster] : [core] };
+      const motors = { mount: { designation: 'Test', diameter: 0.024, length: 0.07, delay: Infinity } };
+      const configs = [{ id: 'a', name: 'A', isDefault: true, motors, nozzles: { booster: 0.03175 } },
+        { id: 'b', name: 'B', isDefault: false, motors }];
+      const opened = importOrk(exportOrk({ name: 'Exits', tree, configs, activeConfigId: 'b', motors }));
+      const flownExit = (design: FlightTree) => {
+        const mountId = motorMounts(design)[0]!.id!;
+        const assigned = [[mountId, { ...testMotor(false, 5), ignition: { event: 'launch' as const, delay: 0 } }]] as const;
+        return nozzleStages(withFlownNozzles(design, stageMotors(design, assigned), () => 0.009).tree)[1]!['nozzleExitDiameter'];
+      };
+      const [a, b] = opened.configs.map(c => ({ ...c, motors: {} }));
+      expect(opened.chosenConfigId).toBe('b');
+      expect(flownExit(opened.tree)).toBe(exit);
+      const away = configOntoTree(opened.tree, a!);
+      expect(flownExit(away)).toBe(0.03175);
+      expect(flownExit(configOntoTree(away, b!))).toBe(exit);
+    }
+  });
+
+  it('Dec21:BX-7 keeps detached working exits when saved configurations would mask them', () => {
+    const tree = { components: [{ type: 'stage' as const, id: 's', nozzleExitDiameter: 0.02,
+      children: [{ type: 'bodytube' as const, length: 0.4, outerRadius: 0.03 }] }] };
+    const configs = [{ id: 'a', name: 'A', isDefault: true, motors: {}, nozzles: { s: 0.03 } }];
+    const opened = importOrk(exportOrk({ name: 'Working', tree, configs, activeConfigId: null }));
+    expect(opened.configs).toHaveLength(2);
+    expect(opened.tree.components[0]!['nozzleExitDiameter']).toBe(0.02);
+  });
+
+  it.each([0.02, 0])('Dec21:BX-7 keeps a detached working exit of %s that only a non-default configuration owns', exit => {
+    const tree = { components: [{ type: 'stage' as const, id: 's', nozzleExitDiameter: exit,
+      children: [{ type: 'bodytube' as const, length: 0.4, outerRadius: 0.03 }] }] };
+    const configs = [{ id: 'a', name: 'A', isDefault: true, motors: {} }, { id: 'b', name: 'B', isDefault: false, motors: {}, nozzles: { s: exit } }];
+    const opened = importOrk(exportOrk({ name: 'Working', tree, configs, activeConfigId: null }));
+    expect(opened.tree.components[0]!['nozzleExitDiameter']).toBe(exit);
+    expect(opened.configs.map(c => Object.values(c.nozzles ?? {})[0])).toEqual([null, exit, exit]);
+  });
+
+  it('ORK111-EXIT keeps the stated exit of a motor on a tube that is not marked as a mount', () => {
+    const tree = { components: [{ type: 'stage' as const, id: 's', children: [
+      { type: 'bodytube' as const, id: 'tube', length: 0.4, outerRadius: 0.03 }] }] };
+    const motors = { tube: { designation: 'Test', diameter: 0.024, length: 0.07, delay: Infinity, statedNozzleExitM: 0.008 } };
+    const xml = exportOrk({ name: 'Unmarked', tree, motors, activeConfigId: 'a', configs: [{ id: 'a', name: 'A', isDefault: true, motors }] });
+    expect(Object.values(importOrk(xml).motors).map(m => m.statedNozzleExitM)).toEqual([0.008]);
+  });
+
+  it('Dec21:S1a-g5 preserves material densities and uses unnamed config and simulation defaults', () => {
+    const name = '\u0002\r\u0002';
+    const tree: FlightTree = { documentMaterials: [{ kind: 'bulk', name, density: 741 }], components: [{ type: 'stage', children: [
+      { type: 'bodytube', length: 0.4, outerRadius: 0.03, density: 725, materialName: name, children: [
+        { type: 'trapezoidfinset' as const, filletDensity: 1150, filletMaterialName: name },
+        { type: 'parachute' as const, diameter: 0.5, surfaceDensity: 0.077, surfaceMaterialName: name,
+          lineDensity: 0.0017, lineMaterialName: name },
+        { type: 'shockcord' as const, length: 0.3, lineDensity: 0.0016, lineMaterialName: name },
+      ] },
+    ] }] };
+    const configs = [{ id: 'a', name, isDefault: true, motors: {} }];
+    const xml = exportOrk({ name, tree, configs, activeConfigId: 'a', launch: DEFAULT_CONDITIONS,
+      flightData: { a: { aeroModel: 'classic', maxAltitude: 100 } } });
+    const opened = importOrk(xml);
+    expect(opened.configs[0]?.name).toBeNull();
+    expect(opened.storedSimulations?.[0]?.name).toBe('Simulation 1');
+    const [tube, fin, chute, cord] = flatten(opened.tree.components).slice(1);
+    expect(xml.match(/density="(?:725|1150|0\.077|0\.0017|0\.0016)">custom</g)).toHaveLength(5);
+    expect(tube).toMatchObject({ density: 725 });
+    expect(fin).toMatchObject({ filletDensity: 1150 });
+    expect(chute).toMatchObject({ surfaceDensity: 0.077, lineDensity: 0.0017 });
+    expect(cord).toMatchObject({ lineDensity: 0.0016 });
+    expect((opened.tree as FlightTree).documentMaterials).toEqual([{ kind: 'bulk', name: 'custom', density: 741 }]);
+    expect(opened.notes.join(' ')).not.toMatch(/invalid <(?:name|material|filletmaterial|linematerial)>/i);
+  });
+
+  it('Dec21:S1a-g5 omits empty escaped comments on components and stages', () => {
+    const tree = { components: [{ type: 'stage' as const, id: 's', comment: '\u0002', children: [
+      { type: 'bodytube' as const, comment: '\u0002', children: [
+        { type: 'innertube' as const, name: 'Mount', comment: 'Check & measure' },
+      ] },
+    ] }] };
+    const xml = exportOrk({ name: 'Comments', tree });
+    expect(xml).not.toContain('<comment></comment>');
+    const back = importOrk(xml);
+    expect(back.notes.join(' ')).not.toContain('invalid <comment>');
+    const mount = back.tree.components[0]?.children?.[0]?.children?.[0];
+    expect(mount).toMatchObject({ comment: 'Check & measure' });
+  });
+
+  it.each([true, false])('Dec21:S8b-13 keeps a stated inner tube bore marker of %s', boreAssumed => {
+    const tree = { components: [{ type: 'stage' as const, children: [{ type: 'bodytube' as const,
+      children: [{ type: 'innertube' as const, name: 'Mount', motorMount: true, boreAssumed }],
+    }] }] };
+    const xml = exportOrk({ name: 'Bore', tree });
+    expect(xml).toContain(`<mmrsim-bore-assumed>${String(boreAssumed)}</mmrsim-bore-assumed>`);
+    const tube = importOrk(xml).tree.components[0]?.children?.[0]?.children?.[0];
+    expect(tube?.['boreAssumed']).toBe(boreAssumed);
+  });
+
   const tree = {
     name: 'Nozzle',
     components: [

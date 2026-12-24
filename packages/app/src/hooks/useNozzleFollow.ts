@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { RocketTree } from '@online-openrocket/engine';
 import { exNozzleEntry, nozzleForMotorId, type NozzleEntry } from '../services/nozzleDb.js';
 import {
-  equivalentExitDiameterM, followNozzle, installedStageMotorKey, installedStageMotors, motorNozzleKey,
+  equivalentExitDiameterM, followNozzle, installedStageMotorKey, installedStageMotors, mountedNozzleExit, motorNozzleKey,
   stageMotorIdentity, stageMotorKey, type StageMotors,
 } from '../services/nozzleFollow.js';
 import { numOrNull } from '../tree/nodeNum.js';
@@ -211,6 +211,8 @@ export function useNozzleFollow(opts: {
       const looked: { s: StageMotors; entries: (Pick<NozzleEntry, 'exitDiameterM'> | null)[] }[] = [];
       for (const s of acted) {
         looked.push({ s, entries: await Promise.all(s.motors.map((m) => {
+          const stated = mountedNozzleExit(m, () => undefined);
+          if (stated !== undefined) return Promise.resolve({ exitDiameterM: stated });
           if (lookup === nozzleForMotorId && m.motorId.startsWith('ex:') && !getExMotor(m.motorId)) {
             const cached = nozzleValues.current.get(m.motorId);
             return Promise.resolve(cached && cached.key === motorKeys.get(m.motorId) ? cached.entry : null);
@@ -237,6 +239,7 @@ export function useNozzleFollow(opts: {
         if (!current || current.key !== keys.get(s.stageId) || current.installed !== installedKeys.get(s.stageId)) continue;
         // Only current answers may replace the cache, including an absent exit.
         s.motors.forEach((m, i) => {
+          if (m.statedNozzleExitM !== undefined) return;
           nozzleValues.current.set(m.motorId, { key: motorKeys.get(m.motorId)!, entry: entries[i] ?? null });
         });
         // "The motors before" is what the nozzle IN THE TREE was decided for —

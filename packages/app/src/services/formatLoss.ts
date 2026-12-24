@@ -13,7 +13,7 @@ import { DEFAULT_CONDITIONS, DEFAULT_MAX_FLIGHT_TIME_S, DEFAULT_TIME_STEP_S, flo
 import { ORK_MACH_ALT_LOSS, type MeasuredFigures, type OrkExportFlightData, type OrkExportMotor } from './orkFile.js';
 import { exportRkt, rktPackedChuteSize, rktRecoveryCount, type RktPartInfo } from './rocksimFile.js';
 import { cdx1DoubleWedgeLosesTrailingEdge, cdx1EngineSlots, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, rasaeroManufacturerAbbrev, type Cdx1LaunchFigures } from './rasaeroFile.js';
-import { nozzleExportNotes } from './nozzleExport.js';
+import { nozzleExportNotes, STATED_MOTOR_NOZZLE_RKT_LOSS } from './nozzleExport.js';
 import { windProfileSaveNotes } from './windProfile.js';
 import { designProvenanceLossNotes } from './designProvenance.js';
 import { cleanDocumentMaterials } from './documentMaterials.js';
@@ -27,6 +27,13 @@ export interface FormatLossReport {
   /** The real exporter's refusal, without translating or duplicating its rules. */
   refused: string | null;
   losses: string[];
+  hasMachAlt?: true;
+}
+
+export function nativeSaveNote(hasMachAlt: boolean, format: LossyFormat, refused = false): string {
+  return 'Save as .ork to keep the design in the app’s native format.'
+    + (!hasMachAlt ? '' : format === 'cdx1' ? ` Save .ork leaves out the RASAero Mach-Alt table.${refused ? '' : ' Save .CDX1 keeps it.'}`
+      : ' Save .ork also leaves out the RASAero Mach-Alt table.');
 }
 export interface FormatLossInput {
   tree: RocketTree;
@@ -198,6 +205,9 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
 
   if (format === 'rkt') {
     if (input.fileMachAlt?.length) losses.push(ORK_MACH_ALT_LOSS);
+    add(input.configs.some(c => Object.values(c.motors).some(m => m.meta.statedNozzleExitM !== undefined)
+        || Object.values(c.unmatchedRefs ?? {}).some(ref => ref.statedNozzleExitM !== undefined)),
+      STATED_MOTOR_NOZZLE_RKT_LOSS);
     parts(n => n.type === 'stage' && Boolean(n.name) && n.name !== stageDefaultName(stages.indexOf(n)),
       'Axial stage names are not kept');
     // A blank dimension, density, instance count or automatic radius goes out
@@ -428,16 +438,17 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
   // Editing dependencies and provenance are a single footnote, never a forest
   // of XML-field warnings. Show it only alongside a substantive loss.
   if (losses.length) losses.push('Some editing settings (how positions and automatic sizes were set, grouping and preset provenance) are saved as plain numbers or are not kept.');
-  return { format, refused, losses: [...new Set(losses)] };
+  return { format, refused, losses: [...new Set(losses)], ...(input.fileMachAlt?.length ? { hasMachAlt: true as const } : {}) };
 }
 
 /** A checkFormatLossSafely report. `incomplete` marks the one-line report of a check that did not finish: its list is not a count. */
 export interface CheckedFormatLossReport extends FormatLossReport { incomplete?: true }
 
-function unfinishedCheck(format: LossyFormat, e: unknown): CheckedFormatLossReport {
+function unfinishedCheck(format: LossyFormat, e: unknown, hasMachAlt = false): CheckedFormatLossReport {
   const reason = e instanceof Error ? e.message : String(e);
   return { format, refused: null, incomplete: true, losses: [`The app could not finish checking what this ${formatExtension(format)} file `
-    + `does not keep (${reason}), so it may lose parts of the design this check could not list. Save .ork keeps everything.`] };
+    + `does not keep (${reason}), so it may lose parts of the design this check could not list. ${nativeSaveNote(hasMachAlt, format)}`],
+    ...(hasMachAlt ? { hasMachAlt: true as const } : {}) };
 }
 
 /**
@@ -452,7 +463,7 @@ export function checkFormatLossSafely(format: LossyFormat, input: FormatLossInpu
   try {
     return checkFormatLoss(format, input);
   } catch (e) {
-    return unfinishedCheck(format, e);
+    return unfinishedCheck(format, e, Boolean(input.fileMachAlt?.length));
   }
 }
 
@@ -463,12 +474,12 @@ export function checkFormatLossSafely(format: LossyFormat, input: FormatLossInpu
  * rather than dropping the warning. Save builds its input itself, because what
  * cannot be assembled cannot be written.
  */
-export function checkFormatLossOf(format: LossyFormat, build: () => FormatLossInput): CheckedFormatLossReport {
+export function checkFormatLossOf(format: LossyFormat, build: () => FormatLossInput, hasMachAlt = false): CheckedFormatLossReport {
   let input: FormatLossInput;
   try {
     input = build();
   } catch (e) {
-    return unfinishedCheck(format, e);
+    return unfinishedCheck(format, e, hasMachAlt);
   }
   return checkFormatLossSafely(format, input);
 }

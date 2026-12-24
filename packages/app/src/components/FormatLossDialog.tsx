@@ -1,9 +1,9 @@
 import { Note } from './Note.js';
 import { Modal } from './Modal.js';
-import { formatExtension, formatPhrase, formatProgram, lossItems, type FormatLossReport } from '../services/formatLoss.js';
+import { formatExtension, formatPhrase, formatProgram, lossItems, nativeSaveNote, type CheckedFormatLossReport } from '../services/formatLoss.js';
 
 export function FormatLossDialog({ report, confirm, onSave, onSaveOrk, onClose }: {
-  report: FormatLossReport; confirm: boolean;
+  report: CheckedFormatLossReport; confirm: boolean;
   onSave: () => void; onSaveOrk: () => void; onClose: () => void;
 }) {
   const ext = formatExtension(report.format);
@@ -13,11 +13,11 @@ export function FormatLossDialog({ report, confirm, onSave, onSaveOrk, onClose }
   return <Modal label={title} onClose={onClose}>
     <h2>{title}</h2>
     <Note tier={report.refused ? 'danger' : 'caution'}>
-    {report.refused ? <p>{report.refused}</p> : <>
+    {report.refused ? <p>{report.refused}</p> : report.incomplete ? <p>{report.losses.join(' ')}</p> : <>
       <p>{formatPhrase(report.format, true)} can't store {lossItems(report.losses.length)} from this design. If you save as {ext}, these will be lost:</p>
       <ul className="format-loss-list">{report.losses.map(loss => <li key={loss}>{loss}</li>)}</ul>
-      <p>To keep everything, save as .ork.</p>
     </>}
+    {!report.incomplete && <p>{nativeSaveNote(report.hasMachAlt === true, report.format, report.refused !== null)}</p>}
     </Note>
     <div className="modal-actions">
       <button className="file-btn" onClick={onSaveOrk}>{confirm || report.refused ? 'Save .ork instead' : 'Save .ork'}</button>

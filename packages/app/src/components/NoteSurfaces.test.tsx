@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DesignConfirms } from './DesignConfirms.js';
 import { FormatLossDialog } from './FormatLossDialog.js';
+import { checkFormatLossOf } from '../services/formatLoss.js';
 import { ConfigPartEditors } from './ConfigPartEditors.js';
 import { DesignFlightSetting } from './DesignFlightSetting.js';
 import type { FlightTree } from '../model/design.js';
@@ -27,15 +28,28 @@ it.each([false, true])('lossy save/refusal has one operation block; refused=%s',
 it.each([
   ['rkt', 1, 'The RockSim file format (.rkt) can\'t store 1 item from this design. If you save as .rkt, these will be lost:'],
   ['cdx1', 2, 'The RASAero II file format (.CDX1) can\'t store 2 items from this design. If you save as .CDX1, these will be lost:'],
-] as const)('the %s loss dialog names the file format and says how to keep everything', (format, n, sentence) => {
+] as const)('the %s loss dialog names the file format and points to the native format', (format, n, sentence) => {
   const losses = ['Launch settings omitted', 'Fin fillets omitted'].slice(0, n);
-  act(() => root.render(<FormatLossDialog report={{ format, losses, refused: null }} confirm={false} onClose={noop} onSave={noop} onSaveOrk={noop} />));
+  act(() => root.render(<FormatLossDialog report={{ format, losses, refused: null, ...(format === 'cdx1' ? { hasMachAlt: true } : {}) }} confirm={false} onClose={noop} onSave={noop} onSaveOrk={noop} />));
   const program = format === 'rkt' ? 'RockSim' : 'RASAero II';
   const ext = format === 'rkt' ? '.rkt' : '.CDX1';
   expect(host.querySelector('h2')?.textContent).toBe(`What the ${program} file format (${ext}) can't store`);
   expect(host.textContent).toContain(sentence);
-  expect(host.textContent).toContain('To keep everything, save as .ork.');
+  expect(host.textContent).toContain('Save as .ork to keep the design in the app’s native format.');
+  expect(host.textContent?.includes('Save .ork leaves out the RASAero Mach-Alt table. Save .CDX1 keeps it.')).toBe(format === 'cdx1');
   expect(host.textContent).not.toContain("can't hold");
+});
+
+it.each([false, true])('Dec21:S1d-b9 explains the .ork Mach-Alt exception once (incomplete: %s)', incomplete => {
+  const report = incomplete ? checkFormatLossOf('cdx1', () => { throw new Error('unfinished'); }, true)
+    : { format: 'cdx1' as const, hasMachAlt: true as const, refused: 'Cannot save this geometry', losses: [] };
+  act(() => root.render(<FormatLossDialog report={report} confirm onClose={noop} onSave={noop} onSaveOrk={noop} />));
+  expect(host.textContent?.match(/Save as \.ork to keep the design/g)).toHaveLength(1);
+  expect(host.textContent).toContain('Save .ork leaves out the RASAero Mach-Alt table.');
+  // Not beside a refusal: that format was just refused. An unfinished check has no count and no list of losses.
+  expect(host.textContent?.includes('Save .CDX1 keeps it.')).toBe(incomplete);
+  expect(host.textContent).not.toMatch(/can't store \d|will be lost/);
+  expect(host.textContent).toContain('Save .ork instead');
 });
 
 it.each([false, true])('New keeps protected replacement quiet; unprotected=%s', unprotected => {

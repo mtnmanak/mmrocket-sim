@@ -151,7 +151,7 @@ import { isSavingFile, onCompletedSave, onExportDownloadFallback, saveFile, save
 import { tableToXlsx, XLSX_MIME } from './services/xlsx.js';
 import { exportCdx1 } from './services/rasaeroFile.js';
 import { cdx1StageFigures } from './services/cdx1StageFigures.js';
-import { checkFormatLossOf, checkFormatLossSafely, formatPhrase, lossItems, type CheckedFormatLossReport, type FormatLossInput, type FormatLossReport, type LossyFormat } from './services/formatLoss.js';
+import { checkFormatLossOf, checkFormatLossSafely, formatPhrase, lossItems, nativeSaveNote, type CheckedFormatLossReport, type FormatLossInput, type FormatLossReport, type LossyFormat } from './services/formatLoss.js';
 import { gateLossySave, lossySaveStatus, replacementLossNote, type LossySaveMark } from './services/lossySave.js';
 import {
   flushSession, heldSession, loadSession, allowSessionReplacement, sessionUnreadable, onSessionConflictChange, onSessionSaveStateChange, saveSessionDebounced,
@@ -218,7 +218,7 @@ import {
   assignedMotorsOf, currentSetKeyOf, designBuildInputOf, effectiveSupersonicOf, filePrimaryOf, hardwareDeltaKgOf,
   flightBuildKeyOf, launchPrimaryOf, legacyPadMassStepOf, mountNamesOf, physicsKeyOf, provenanceKeyOf, refusedMountIdsOf,
 } from './services/designDerivation.js';
-import { stageMotors } from './services/nozzleFollow.js';
+import { mountedNozzleExit, stageMotors } from './services/nozzleFollow.js';
 import { loadNozzleDb, nozzleDbFailed, nozzleDbRevision, publishedExitSync, subscribeNozzleDb, nozzleForMotorId, nozzleForMountedEx } from './services/nozzleDb.js';
 import { barometricRunAtmosphere } from './services/barometricAltitude.js';
 import { nozzleLoadCaution, withFlownNozzles } from './services/flownNozzles.js';
@@ -374,7 +374,7 @@ function withFileNoteGroup(note: FileNote | null, group: NoteGroup): FileNote {
 
 function motorWaitsForExportNozzle(motor: MountMotor): boolean {
   const id = motor.meta.motorId;
-  return !!id && !id.startsWith('ex:') && publishedExitSync(id) === undefined;
+  return !!id && !id.startsWith('ex:') && mountedNozzleExit(motor.meta, () => publishedExitSync(id)) === undefined;
 }
 
 /** A notice stays with this mount and configuration through delay edits. */
@@ -3486,7 +3486,7 @@ export function App() {
    * prepares configurations, live motors and delay notes together; only
    * Save applies the returned mark and synchronized configuration state.
    */
-  const prepareCurrentOrk = async (context?: 'share') => {
+  const prepareCurrentOrk = async (context?: 'share' | 'bundle') => {
     if (nozzleSaveTitle) throw new Error(nozzleSaveTitle);
     const snapshot = snapshotNow();
     // Recompute after readiness even if this closure predates the DB render.
@@ -3495,7 +3495,7 @@ export function App() {
     const flown = flownAutoDelays(exportInput);
     const flightNotes: string[] = [];
     return { ...prepareOrkExport({ snapshot, assigned, unmatchedRefs, exLibrary: loadExMotorIdentities,
-      flown, flightData: flightDataForExportPure(exportInput, flown, flightNotes), flightNotes, fileMachAlt, context }), snapshot };
+      flown, flightData: flightDataForExportPure(exportInput, flown, flightNotes, context !== 'bundle'), flightNotes, fileMachAlt, context: context === 'share' ? context : undefined }), snapshot };
   };
 
   /**
@@ -3723,7 +3723,7 @@ export function App() {
       if (flightHoldsHandle.current) return;
       // A throw building the input still replaces the last report: the header
       // says the check did not finish, never a stale list or nothing at all.
-      setLiveLoss({ file, report: checkFormatLossOf(format, () => lossInputRef.current(format)) });
+      setLiveLoss({ file, report: checkFormatLossOf(format, () => lossInputRef.current(format), Boolean(fileMachAlt?.length)) });
     }, 500);
     return () => window.clearTimeout(timer);
   }, [designFile, designSnapshot, unmatchedRefs, flightHistory, importedDocument, simulating, reflying, flightExportInput,
@@ -3737,7 +3737,7 @@ export function App() {
     if (!replacing || !designFile || designFile.format === 'ork') return null;
     // A check that cannot run still says so: the confirm never drops the paragraph silently.
     const format = designFile.format;
-    return checkFormatLossOf(format, () => lossInput(format));
+    return checkFormatLossOf(format, () => lossInput(format), Boolean(fileMachAlt?.length));
   // Keyed on what lossInput reads (through designSnapshot and the two memoized
   // export values), not on lossInput itself, which is rebuilt every render.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on lossInput's inputs, not its per-render identity
@@ -5289,7 +5289,7 @@ export function App() {
           </button>
         </div>
         <div className="design-file">
-          <span className="design-file-name" title={designFileTitle(designFile, tree.name)}>{designFileLabel(designFile, tree.name)}</span>
+          <span className="design-file-name" title={designFileTitle(designFile, tree.name, Boolean(fileMachAlt?.length))}>{designFileLabel(designFile, tree.name)}</span>
           <span className={`design-save-status${lossyStatus?.startsWith('Saved as') ? ' design-save-status-lossy' : ''}`} role="status" aria-label="Design save status" aria-live="polite">
             {lossyStatus ?? (dirty ? 'Unsaved changes' : 'No unsaved changes')}
           </span>
@@ -5297,7 +5297,7 @@ export function App() {
             <button className={`design-loss-warning message-tier message-${liveLossReport.refused ? 'danger' : 'caution'}`} onClick={() => setLossDialog({ report: liveLossReport, confirm: false })}>
               {liveLossReport.refused ? `\u26a0 This design can't be saved in ${formatPhrase(liveLossReport.format)} — save as .ork`
                 : liveLossReport.incomplete ? `\u26a0 Couldn't fully check what ${formatPhrase(liveLossReport.format)} can store`
-                : `\u26a0 ${formatPhrase(liveLossReport.format, true)} can't store ${lossItems(liveLossReport.losses.length)} from this design — save as .ork to keep everything`}
+                : `\u26a0 ${formatPhrase(liveLossReport.format, true)} can't store ${lossItems(liveLossReport.losses.length)} from this design. ${nativeSaveNote(Boolean(fileMachAlt?.length), liveLossReport.format)}`}
             </button>
           )}
         </div>
@@ -6775,7 +6775,7 @@ export function App() {
               preparingBundles.current.add(request);
               void (async () => {
                 try {
-                  const { design } = await prepareCurrentOrk();
+                  const { design } = await prepareCurrentOrk('bundle');
                   if (generation !== documentGeneration.current) return;
                   setBundleSource({
                     design,

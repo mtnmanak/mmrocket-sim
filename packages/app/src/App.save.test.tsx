@@ -731,7 +731,7 @@ it('J23N r3 CDX1 readiness cannot export or mark an earlier document after New',
   expect(host.textContent).not.toContain('Save .CDX1 anyway');
 });
 
-it('F-D-1 shows differing nozzle notes through Save, share and recovery', async () => {
+it('Dec21:BX-7 preserves different nozzle settings through Save, share and recovery', async () => {
   const tree = defaultTree();
   const stage = tree.components[0]!;
   stage.nozzleExitDiameter = 0.01;
@@ -744,17 +744,17 @@ it('F-D-1 shows differing nozzle notes through Save, share and recovery', async 
   const host = await mountApp();
   await saveAs(host, 'Save .ork');
   await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'nozzle Save');
-  expect(host.querySelector('[aria-label="Notices"]')!.textContent).toContain('Nozzle exit diameters differ');
+  expect(host.querySelector('[aria-label="Notices"]')?.textContent ?? '').not.toContain('Nozzle exit diameters differ');
   expect(vi.mocked(exportOrk).mock.calls.filter(c => !c[0].forFingerprint).at(-1)![0].configs?.[1]?.nozzles).toEqual(configs[1]!.nozzles);
   const writeText = vi.fn(async (_url: string) => {});
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
   try {
     await saveAs(host, 'Copy share link');
     await waitFor(() => writeText.mock.calls.length === 1, 'nozzle share');
-    expect(host.querySelector('[aria-label="Notices"]')!.textContent).toContain('Nozzle exit diameters differ');
+    expect(host.querySelector('[aria-label="Notices"]')?.textContent ?? '').not.toContain('Nozzle exit diameters differ');
     expect(vi.mocked(exportOrk).mock.calls.filter(c => !c[0].forFingerprint).at(-1)![0].configs?.[1]?.nozzles).toEqual(configs[1]!.nozzles);
     window.dispatchEvent(new Event('pagehide'));
-    expect(autosavedDesignFile()!.notes.join('\n')).toContain('Nozzle exit diameters differ');
+    expect(autosavedDesignFile()!.data).toContain('<nozzleconfiguration configid="B">0.02</nozzleconfiguration>');
   } finally { delete (navigator as { clipboard?: unknown }).clipboard; }
 }, 30_000);
 
@@ -829,7 +829,7 @@ it('S13a-14-2 r3 skips prefix builds for a staged CDX1 live check with no omitte
   const liveCheck = vi.spyOn(formatLoss, 'checkFormatLossOf');
   const host = await mountApp();
   await waitFor(() => liveCheck.mock.calls.length > 0, 'debounced CDX1 loss check');
-  expect(liveCheck).toHaveBeenCalledWith('cdx1', expect.any(Function));
+  expect(liveCheck).toHaveBeenCalledWith('cdx1', expect.any(Function), false);
   expect(prefixes).not.toHaveBeenCalled();
 
   await saveAs(host, 'Save .CDX1');
@@ -2416,7 +2416,7 @@ function storedSession(): SessionState | null {
 /** The starter motor has landed and been autosaved: a first visit is settled. */
 const starterStored = () => Object.keys(storedSession()?.mountMotors ?? {}).length > 0;
 
-it('Save, share and bundle use the same prepared fields and Auto-delay notes', async () => {
+it('Dec21:S1a-1 Save, share and bundle use the same fields with distinct flight omission notes', async () => {
   const tree = defaultTree();
   const mount = motorMounts(tree)[0]!.id!;
   const db = MOTOR_DB.find(m => m.diameter === 18 && m.delays?.split(',').some(d => /^\d+$/.test(d)))!;
@@ -2441,7 +2441,9 @@ it('Save, share and bundle use the same prepared fields and Auto-delay notes', a
     expect(prepare).toHaveBeenCalledTimes(3);
     const designs = prepare.mock.results.map(r => r.value.design);
     expect(designs[0]).toEqual(designs[1]);
-    expect(designs[0]).toEqual(designs[2]);
+    const note = /flight result from Working settings/;
+    expect(designs[0].notes.join(' ')).toMatch(note);
+    expect(designs[2]).toEqual({ ...designs[0], notes: designs[0].notes.filter((n: string) => !note.test(n)) });
     expect(designs[0].notes.join(' ')).toContain('Auto (optimal)');
     expect(dialog.mock.calls.at(-1)?.[0].source.design).toEqual(designs[2]);
   } finally {
@@ -3341,15 +3343,15 @@ describe('lane H regressions', () => {
     const eight = await hashBatch();
     expect(eight).not.toBe(twelve);
 
-    // Native .ork keeps the 8 mm stage value and drops the saved row's 12 mm layer.
+    // The saved row and the detached working value travel in separate configurations.
     const data = await saveAndDescribe();
     const reopened = importOrk(data);
     expect(reopened.tree.components[0]!.nozzleExitDiameter).toBe(0.008);
-    expect(reopened.configs).toHaveLength(1);
-    expect(reopened.configs[0]?.nozzles).toBeUndefined();
+    expect(reopened.configs).toHaveLength(2);
+    expect(reopened.configs[0]?.nozzles?.[reopened.tree.components[0]!.id!]).toBe(0.012);
     const described = await describeFile(data, 'saved.ork');
-    expect(host.querySelector('[aria-label="Notices"]')?.textContent).toContain('Nozzle exit diameters differ');
-    expect(described.designFingerprint).not.toBe(eight);
+    expect(host.querySelector('[aria-label="Notices"]')?.textContent ?? '').not.toContain('Nozzle exit diameters differ');
+    expect(described.designFingerprint).toBe(eight);
     expect(described.designFingerprint).not.toBe(twelve);
   }, 30000);
 
@@ -5902,10 +5904,14 @@ it('S1d-1 guards New when the first native Save overwrites a clean opened .ork w
   expect(await guarded(host)).toBe(true);
 }, 30_000);
 
-it('S1d-5 names the omitted Mach-Alt table on .ork and share receipts', async () => {
+it('S1d-5 and Dec21:S1d-b9 disclose the omitted Mach-Alt table in the filename and both receipts', async () => {
   localStorage.setItem(SESSION_KEY, JSON.stringify({ tree: defaultTree(), mountMotors: {},
-    launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(), fileMachAlt: [[0.5, 1000], [1, 1500]] }));
+    launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(), fileMachAlt: [[0.5, 1000], [1, 1500]],
+    designFile: { name: 'Table.CDX1', format: 'cdx1', via: 'opened' } }));
   const host = await mountApp();
+  expect(host.querySelector('.design-file-name')?.getAttribute('title')).toContain('leaves out the RASAero Mach-Alt table');
+  await waitFor(() => Boolean(host.querySelector('.design-loss-warning')), 'design format loss check');
+  expect(host.querySelector('.design-loss-warning')?.textContent).toContain('Save .ork leaves out the RASAero Mach-Alt table. Save .CDX1 keeps it.');
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
   try {

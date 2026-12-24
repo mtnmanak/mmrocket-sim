@@ -100,6 +100,22 @@ function offerCatalogueRow(group: Awaited<ReturnType<typeof fixture>>['groups'][
 }
 
 describe('ask at open choices', () => {
+  it('ORK111-EXIT keeps an exit when the file’s own EX motor is found and drops it on a catalogue substitute', async () => {
+    const source = { ...ref, statedNozzleExitM: 0.009 };
+    const secondEx = { ...shortFixture, motorId: `${shortFixture.motorId}-variant` };
+    const { state, groups } = await fixture(source, { m: source, n: source }, [shortFixture, secondEx]);
+    const group = groups[0]!;
+    expect(group).toBeDefined();
+    const exact = await applyOpenMotorChoices(state, 'a', groups, {
+      [group.key]: { kind: 'ex', motor: shortFixture },
+    }, fetchSpec);
+    expect(exact.mountMotors.m!.meta.statedNozzleExitM).toBe(0.009);
+    const alternate = await applyOpenMotorChoices(state, 'a', groups, {
+      [group.key]: { kind: 'catalogue', motor: group.candidates[1]! },
+    }, fetchSpec);
+    expect(alternate.mountMotors.m!.meta.statedNozzleExitM).toBeUndefined();
+  });
+
   it.each(['confirm', 'replace', 'EX alongside confirmed mounts'] as const)(
     'PREF-1 updates three-line curve disclosures on %s', async action => {
       const source = { ...ref, digest: 'c'.repeat(32), matchContext: { source: 'rocksim' as const }, rktBurnTimeS: 2 };

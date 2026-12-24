@@ -82,7 +82,12 @@ export function summaryCell(column: RunColumn, run: SimRun, units: UnitSelection
   const text = column.quantity ? fmtSi(column.quantity, units[column.quantity], value)
     : column.id === 'optimumDelayS' ? `${value.toFixed(1)}s` : roundedUnitless(value);
   if (column.id === 'maxRollRateRadS' && run.cantedFins === true) return `${text} (rough estimate for canted fins)`;
-  if (column.id === 'velocityAtDeployment' && run.importedSummary) return `${text} (imported, opening order unknown)`;
+  if (column.id === 'velocityAtDeployment' && run.importedSummary) {
+    const basis = run.storedDeploymentBasis === 'last-ground-speed' ? 'ground speed at last deployment'
+      : run.storedDeploymentBasis === 'unknown' || run.lastDeploymentGroundSpeed === undefined
+        ? 'basis and device unknown' : 'first-opening airspeed';
+    return `${text} (imported, ${basis})`;
+  }
   const source = column.guideValue ? guideExitValueSource(run, column.guideValue, value) : 'flight sample';
   let readout = text;
   if (column.guideValue === 'stability') {

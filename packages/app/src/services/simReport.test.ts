@@ -14,6 +14,7 @@ import {
   ROLL_RATE_MEANINGFUL_RAD_S, runMatchesDesign, runStoppedEarly, SAFETY, stabilityFloorCal, stabilityLength, stabilityPercent, stabilityState, storedSimCost,
   kernelGravity, physicsRevisionsMissed, physicsChangeLabels, describeRunChanges, type DesignMatchKey, type FreshSimRun, type SimRun,
 } from './simReport.js';
+import { summaryOf } from './storedRunIdentity.js';
 import { runsToCsv, runsToTable } from './simStore.js';
 import { BASE_DRAG_MARGIN_NOTE } from './baseDragImportNotes.js';
 import { comparable, idFree } from './simulate.testSupport.js';
@@ -3480,6 +3481,18 @@ describe('SimRun.velocityAtDeployment names the FIRST deployment', () => {
     expect(run.lastDeploymentGroundSpeed).toBeCloseTo(groundSpeed, 6);
     expect(run.velocityAtDeployment).toBeCloseTo(2, 1);
     expect(run.deployments[1]!.velocityAtDeployment).toBeCloseTo(19.5, 1);
+  });
+
+  it.each(['mach', 'Vs', 'event'] as const)('Dec21:S1a-b1 preserves an opening fallback with unknown basis (%s)', missing => {
+    const result = dualDeployResult(19.5, 5.5, 5);
+    result.series.Vs = result.series.time.map(() => 340);
+    result.summary.deploymentVelocity = 20;
+    if (missing === 'event') result.events = result.events.filter(event => event.type !== 'RECOVERY_DEVICE_DEPLOYMENT');
+    else result.series[missing] = [];
+    const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'DD', execMs: 1 });
+    const stored = summaryOf(run);
+    expect(stored).toMatchObject({ storedDeploymentSpeed: run.velocityAtDeployment, deploymentVelocity: 20 });
+    expect(stored).not.toHaveProperty('firstOpeningAirspeed');
   });
 
   it('does not invent a desktop-compatible deployment speed when the kernel summary is unknown', () => {

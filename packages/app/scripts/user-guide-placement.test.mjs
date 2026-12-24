@@ -5,6 +5,26 @@ import { compileGuide } from '../../../scripts/build-user-guide.mjs';
 const html = () => [...compileGuide().ts.matchAll(/"html": (".*")/g)]
   .map((match) => JSON.parse(match[1])).join('\n');
 
+it('Dec21:S1d-g2 explains dormant fillet density in the fingerprint limits', () => {
+  const limits = html().match(/<p><strong>Limits\.<\/strong> Inherited stage exits.*?<\/p>/s)?.[0];
+  expect(limits).toContain('Changing fillet material density on fins with a zero fillet radius can change the fingerprint');
+});
+
+it('ORK111-EXIT describes nozzle precedence, supported OpenRocket files and the fingerprint limit', () => {
+  const rendered = html();
+  expect.soft(rendered).toContain('A typed stage exit takes priority.');
+  expect.soft(rendered).toContain('From OpenRocket 26.11 onward, a design file can state a nozzle exit for each motor');
+  const roundTrip = rendered.match(/<p>Save, share links, flight-data bundles and recovery.*?<\/p>/s)?.[0];
+  expect.soft(roundTrip).toContain('The app keeps that motor exit in its own part of the <code>.ork</code> file, which desktop OpenRocket ignores.');
+  const limits = rendered.match(/<p><strong>Limits\.<\/strong> Inherited stage exits.*?<\/p>/s)?.[0];
+  expect(limits).toContain('A motor exit stated in a design file can change the flight while leaving the fingerprint unchanged.');
+});
+
+it('Dec21:S1d-b9 quotes the complete RockSim warning button in bold', () => {
+  const save = html().match(/<p>When <strong>Save \.rkt<\/strong> or <strong>Save \.CDX1<\/strong>.*?<\/p>/s)?.[0];
+  expect(save).toContain("<strong>⚠ The RockSim file format (.rkt) can't store 3 items from this design. Save as .ork to keep the design in the app’s native format.</strong>");
+});
+
 it('Dec21:BX-15 describes the Rocket filename fallback with room for an export prefix', () => {
   expect(html().match(/Generated filenames for that design[^.]+\./)?.[0])
     .toBe('Generated filenames for that design use <strong>Rocket</strong> as the rocket’s name.');

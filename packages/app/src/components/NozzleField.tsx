@@ -5,7 +5,7 @@ import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity, fmtSi, niceStep, siToUi, uiToSi } from '../prefs/units.js';
 import { nozzleForMotorId, type NozzleEntry } from '../services/nozzleDb.js';
 import { noteField } from '../services/noteField.js';
-import { equivalentExitDiameterM, motorNozzleKey } from '../services/nozzleFollow.js';
+import { equivalentExitDiameterM, mountedNozzleExit, motorNozzleKey } from '../services/nozzleFollow.js';
 import { exMotorRevision, subscribeExMotors } from '../services/exMotors.js';
 import { NumField } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
@@ -53,6 +53,9 @@ import { MAX_DIMENSION_M } from '../tree/schema.js';
  * "filled from AeroTech" flag would, silently, the first time a drawing was
  * re-read.
  */
+type NozzleFieldMotor = { motorId: string; count: number; label?: string; statedNozzleExitM?: number };
+type NozzleFieldEntry = NozzleEntry & { fromDesignFile?: true };
+
 export function NozzleField({
   stageName, exitDiameterM, motors: firingMotors, unlitMotors = [], motorLabel, clearedFor, onCommit,
   parallel = false, inputId: givenId, nozzleFor = nozzleForMotorId,
@@ -69,9 +72,9 @@ export function NozzleField({
    * the count is load-bearing and not decoration: four 29 mm motors are twice
    * the equivalent diameter of one.
    */
-  motors: readonly { motorId: string; count: number; label?: string }[];
+  motors: readonly NozzleFieldMotor[];
   /** Installed motors that receive a share of a typed exit but cannot ignite. */
-  unlitMotors?: readonly { motorId: string; count: number; label?: string }[];
+  unlitMotors?: readonly NozzleFieldMotor[];
   /** What to call the motor in the provenance line. */
   motorLabel: string | null;
   /**
@@ -91,11 +94,11 @@ export function NozzleField({
   const useAutomatic = exitDiameterM === null;
   const motors = !useAutomatic && hasUnlitMotors ? [...firingMotors, ...unlitMotors] : firingMotors;
   /** `entries: null` — the look-up FAILED for this loadout (below). */
-  const [lookup, setLookup] = useState<{ key: string; entries: (NozzleEntry | null)[] | null } | null>(null);
+  const [lookup, setLookup] = useState<{ key: string; entries: (NozzleFieldEntry | null)[] | null } | null>(null);
 
   // A library write need not render the parent (audit 2026-10-11, S3c-2).
   useSyncExternalStore(subscribeExMotors, exMotorRevision);
-  const key = `${useAutomatic ? 'auto' : 'typed'}:${motors.map(m => `${motorNozzleKey(m.motorId)}x${m.count}`).join(',')}`;
+  const key = `${useAutomatic ? 'auto' : 'typed'}:${motors.map(m => `${motorNozzleKey(m.motorId)}@${m.statedNozzleExitM ?? ''}x${m.count}`).join(',')}`;
   useEffect(() => {
     let live = true;
     void (async () => {
@@ -105,12 +108,19 @@ export function NozzleField({
       // With no catch here that rejection went nowhere — main.tsx's handler
       // paints only into an EMPTY root — and the field waited for an answer
       // that never came: no fill, no disagreement, no provenance, no word why.
-      const results = await Promise.allSettled(motors.map(m => m.motorId ? nozzleFor(m.motorId) : Promise.resolve(null)));
+      const results = await Promise.allSettled(motors.map(async (m): Promise<NozzleFieldEntry | null> => {
+        const stated = mountedNozzleExit(m, () => undefined);
+        if (stated !== undefined) return {
+          motorId: m.motorId, designation: m.label ?? '', manufacturer: '',
+          exitDiameterM: stated, confidence: 'high', drawings: [], fromDesignFile: true,
+        };
+        return m.motorId ? nozzleFor(m.motorId) : null;
+      }));
       // An unresolved motor or an EX motor with no local exit already rules out
       // the automatic sum, whether the remaining catalogue lookups work or fail.
       const knownMissing = motors.some((m, i) => {
         const result = results[i]!;
-        return !m.motorId || (m.motorId.startsWith('ex:') && result.status === 'fulfilled' && result.value === null);
+        return result.status === 'fulfilled' && result.value === null && (!m.motorId || m.motorId.startsWith('ex:'));
       });
       const failure = results.find(result => result.status === 'rejected');
       if (failure) console.error('The nozzle data could not be loaded:', failure.reason);
@@ -137,9 +147,9 @@ export function NozzleField({
     firingMotors.map((m, i) => ({ count: m.count, exitDiameterM: entries[i]?.exitDiameterM ?? null })),
   );
   // Single-source attribution; mixed loadouts list every contributing source.
-  const entry = entries?.find((e): e is NozzleEntry => e !== null) ?? null;
+  const entry = entries?.find((e): e is NozzleFieldEntry => e !== null) ?? null;
   const clustered = motors.length > 1 || motors.some((m) => m.count > 1);
-  const mixed = new Set(motors.map((m) => m.motorId)).size > 1;
+  const mixed = new Set(motors.map(m => JSON.stringify([m.motorId, m.statedNozzleExitM]))).size > 1;
 
   const ui = (m: number) => noticeQuantity('motorDimensions', m, prefs.units);
   // 0.05 mm: finer than any drawing states, coarse enough that a unit
@@ -155,7 +165,9 @@ export function NozzleField({
   // prevent (2026-09-21).
   const fromFile = entry?.fromImportedFile === true;
   const measured = entry?.exitSource === 'measured';
+  const fromDesignFile = entry?.fromDesignFile === true;
   const usesMotorSources = mixed || measured;
+  const statedFor = entry?.designation || motorLabel;
   const measuredMotor = measured && entry ? noteField(motorLabel || entry.designation) : '';
 
   return (
@@ -194,7 +206,7 @@ export function NozzleField({
       {mixed && published !== null && entries && (
         <ul className="comp-stats" data-nozzle="sources">
           {entries.map((source, i) => source && <li key={i}>
-            {motors[i]?.label ?? `Motor ${i + 1}`}: {motors[i]?.count} × {ui(source.exitDiameterM)} — {source.fromImportedFile
+            {motors[i]?.label ?? `Motor ${i + 1}`}: {motors[i]?.count} × {ui(source.exitDiameterM)} — {source.fromDesignFile ? 'stated in the design file' : source.fromImportedFile
               ? 'imported motor file' : source.exitSource === 'measured' ? 'nozzle measurement' : source.manufacturer}
             {source.nozzlePartNo ? `, nozzle ${source.nozzlePartNo}` : ''}
             {source.drawings.length > 0 ? `. Source: ${source.drawings[0]!}` : ''}.
@@ -206,7 +218,8 @@ export function NozzleField({
       )}
       {matches && entry && (
         <p className="comp-stats" style={{ margin: '3px 0 0' }} data-nozzle="published">
-          {exitDiameterM === null && 'Automatic: '}{ui(published)} — {clustered ? `equivalent exit from ${usesMotorSources ? 'the motor sources' : fromFile ? 'the imported motor file' : `${maker} data`}` : fromFile
+          {exitDiameterM === null && 'Automatic: '}{ui(published)} — {clustered ? `equivalent exit from ${usesMotorSources ? 'the motor sources' : fromDesignFile ? 'the design file' : fromFile ? 'the imported motor file' : `${maker} data`}` : fromDesignFile
+            ? `stated in the design file${statedFor ? ` for “${noteField(statedFor)}”` : ''}` : fromFile
             ? `from the motor file you imported${motorLabel ? ` for ${motorLabel}` : ''}`
             : measured ? `a measurement of the nozzle itself for ${measuredMotor}, not a published figure`
               : `${maker}\u2019s published figure${motorLabel ? ` for ${motorLabel}` : ''}`}
@@ -219,7 +232,7 @@ export function NozzleField({
       )}
       {differs && entry && (
         <p className="field-caution" style={{ margin: '3px 0 0' }} data-nozzle="disagrees">
-          <strong>This design says {ui(exitDiameterM)}; {clustered ? `the equivalent from the motor sources is ${ui(published)}` : fromFile
+          <strong>This design says {ui(exitDiameterM)}; {clustered ? `the equivalent from the motor sources is ${ui(published)}` : fromDesignFile ? `the design file states ${ui(published)}` : fromFile
             ? `the motor file you imported says ${ui(published)}`
             : measured ? `a measurement of the nozzle says ${ui(published)}` : `${maker} publish ${ui(published)}`}</strong>
           {!mixed && motorLabel ? ` for ${motorLabel}` : ''}
@@ -236,7 +249,7 @@ export function NozzleField({
               handoffFocusAfterCommit(event.currentTarget, () => onCommit(null), () => document.getElementById(inputId));
             }}>
             {hasUnlitMotors ? `Use automatic${automatic === null ? '' : ` (${ui(automatic)})`}`
-              : `Use ${clustered ? 'equivalent' : measured ? 'measured' : `${fromFile ? 'the file' : maker}’s`} ${ui(published)}`}
+              : `Use ${clustered ? 'equivalent' : measured ? 'measured' : fromDesignFile ? "the design file's" : `${fromFile ? 'the file' : maker}’s`} ${ui(published)}`}
           </button>
         </p>
       )}

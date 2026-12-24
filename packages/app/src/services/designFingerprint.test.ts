@@ -53,6 +53,12 @@ function fixture(prefix = '', active = 0) {
 }
 
 describe('flight design fingerprint', () => {
+  it('ORK111-EXIT keeps fp1 unchanged when only the mounted motor’s stated exit changes', async () => {
+    const { design } = fixture();
+    const before = await fingerprintOf(design);
+    design.mountMotors.mount!.meta.statedNozzleExitM = 0.013;
+    expect(await fingerprintOf(design)).toBe(before);
+  });
   it('flies an inheriting third configuration with the last applied stage settings', async () => {
     const { design, savedConfigs } = fixture();
     const c: SavedConfig = { id: 'c', name: 'C', isDefault: false, motors: savedConfigs[0]!.motors };
@@ -196,6 +202,14 @@ describe('flight design fingerprint', () => {
     Object.assign(fin, { filletRadius: 0.002, filletDensity: 700 });
     const before = await fingerprintOf(design);
     fin[key] = value;
+    expect(await fingerprintOf(design)).not.toBe(before);
+  });
+
+  it('Dec21:S1d-g2 keeps the existing sensitivity to dormant fillet density', async () => {
+    const { design, fin } = fixture();
+    Object.assign(fin, { filletRadius: 0, filletDensity: 700 });
+    const before = await fingerprintOf(design);
+    fin['filletDensity'] = 850;
     expect(await fingerprintOf(design)).not.toBe(before);
   });
 

@@ -572,11 +572,12 @@ function readSession(restoreRoot: boolean): SessionState | null {
             repairedRunId ||= id !== data.runId;
             data.runId = id;
           }
+          if (data.desktopDeploymentSpeed !== true) delete data.desktopDeploymentSpeed;
           if (!isAeroModel(data.aeroModel)) delete data.aeroModel;
           if (!validHybridBand(data.hybridBand)) delete data.hybridBand;
           if (typeof data.rogersKbf !== 'boolean') delete data.rogersKbf;
           for (const key of ['maxAltitude', 'maxVelocity', 'maxAcceleration', 'maxMach', 'timeToApogee',
-            'flightTime', 'groundHitVelocity', 'launchRodVelocity', 'deploymentVelocity', 'optimumDelay'] as const) {
+            'flightTime', 'groundHitVelocity', 'launchRodVelocity', 'deploymentVelocity', 'optimumDelay', 'firstOpeningAirspeed', 'storedDeploymentSpeed'] as const) {
             if (data[key] != null && !Number.isFinite(data[key])) delete data[key];
           }
         }
@@ -687,8 +688,18 @@ function readSession(restoreRoot: boolean): SessionState | null {
         }
       }
     };
+    const validateStatedExit = (motor: { statedNozzleExitM?: number }) => {
+      const exit = motor.statedNozzleExitM;
+      if (exit === undefined || finiteNumber(exit) && exit > 0 && exit <= MAX_DIMENSION_M) return;
+      delete motor.statedNozzleExitM;
+      const note = 'An invalid motor nozzle exit diameter was left out. The app uses the published exit when available.';
+      if (!(s.treeRestoreNotes ??= []).includes(note)) cautionNote(s.treeRestoreNotes, 'G04.nozzle-repaired', note);
+    };
     for (const set of [s.mountMotors ?? {}, ...(s.savedConfigs ?? []).map(c => c.motors)]) {
-      for (const mm of Object.values(set)) boundPadMass(mm);
+      for (const mm of Object.values(set)) {
+        boundPadMass(mm);
+        validateStatedExit(mm.meta);
+      }
     }
     // An EX motor's captured library definition (exMotors.exToMotorSpec), which
     // Save writes and compares (orkExportMotors.exIdentity, exMotorArchive): the
@@ -806,7 +817,10 @@ function readSession(restoreRoot: boolean): SessionState | null {
     }
     s = sanitizeSessionFlightLayers(s);
     for (const refs of [s.unmatchedRefs, ...(s.savedConfigs ?? []).map(c => c.unmatchedRefs)]) {
-      for (const ref of Object.values(refs ?? {})) boundPadMass(ref);
+      for (const ref of Object.values(refs ?? {})) {
+        boundPadMass(ref);
+        validateStatedExit(ref);
+      }
     }
     if (unmatchedRebuilt.size) {
       for (const i of unmatchedRebuilt) {

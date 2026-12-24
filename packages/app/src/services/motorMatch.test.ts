@@ -1167,9 +1167,11 @@ describe('matchImportedMotor against the shipped catalog', () => {
 
     it('another maker’s motor than the file names — and a Save writes the row’s maker', async () => {
       const row = dbEntry({ manufacturerAbbrev: 'AeroTech', designation: 'C6W', totImpulseNs: 10 });
-      const res = await matchImportedMotor(rkt('C6W', 'Other maker', Infinity), {
+      const res = await matchImportedMotor({ ...rkt('C6W', 'Other maker', Infinity), statedNozzleExitM: 0.008 }, {
         catalogue: [row], fetchSpec: async m => spec(m.designation, Infinity),
       });
+      // The exit belongs to the motor the file names, not to the one that loaded in its place.
+      expect(res.motor?.meta.statedNozzleExitM).toBeUndefined();
       expect(res.motor?.meta.manufacturer).toBe(row.manufacturerAbbrev);
       expect(res.openNote).toBe('Motor “C6W”: the file names Other maker, but it loaded as '
         + 'AeroTech C6W (18 mm [0.709 in], 10 Ns) — the motor the database matched to it. '
