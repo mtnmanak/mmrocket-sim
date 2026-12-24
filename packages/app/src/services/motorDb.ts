@@ -2,7 +2,7 @@ import { INITIAL_UNITS, noticeEqual, noticeQuantity, type UnitSelection } from '
 import { usableMotorMasses } from './motorMass.js';
 import type { TcMotor } from './thrustcurve.js';
 import { AEROTECH_G80T_DELAY, AEROTECH_MATRIX_LOADABLES, AEROTECH_PURCHASE_NAME_MODELS, LEGACY_AEROTECH_DELAY_POLICY, VERIFIED_FIXED_DELAY_SUFFIXES } from '../../scripts/aerotech-delay-policy.mjs';
-import { delayConstraint, delayPolicy, documentedDmsModel, fixedPluggedOnly, isCombinedG80T, isCustomMotorDelay, isSoldDelay, policyDelayOptions, type DelayPolicy, type DelayPolicyMotor } from './motorDelayPolicy.js';
+import { canDrillToDelay, delayConstraint, delayPolicy, documentedDmsModel, fixedPluggedOnly, isCombinedG80T, isCustomMotorDelay, isSoldDelay, policyDelayOptions, type DelayPolicy, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import type { CatalogueSnapshotRef } from './catalogueClient.js';
 import { lookupTable } from './xmlUtil.js';
 import { IMPULSE_PREFIX, looseDesignation as loose, prefixWithoutSplit } from './designationText.js';
@@ -351,16 +351,34 @@ function isQuestQJet(maker: string, designation: string): boolean {
   return maker === 'Quest' && Object.hasOwn(suffixes, designation) && Boolean(suffixes[designation]);
 }
 
-/** A numeric infix can name a delay the selected fixed motor does not sell. */
+/** The delay in a name such as F25-7W, when the motor it loads is neither sold with it nor adjustable to it. */
 export function unsoldInfixDelay(entry: MotorDbEntry, designation: string): number | undefined {
+  if (entry.designation.toLowerCase() === designation.toLowerCase()) return undefined;
+  const written = /^(?:HP-)?[A-O]\d+(?:\.\d+)?-(\d+(?:\.\d+)?)[A-Z]+(?:\/L)?$/i.exec(designation);
+  const delay = infixDelay(entry, designation) ?? (written ? Number(written[1]) : undefined);
+  return delay !== undefined && offeredInfixDelay(entry, designation) === undefined ? delay : undefined;
+}
+
+/** The delay in a name such as H128-10W, when the motor is sold with it or adjustable to it. */
+export function offeredInfixDelay(entry: MotorDbEntry, designation: string): number | undefined {
+  const delay = infixDelay(entry, designation);
+  return delay !== undefined && offersDelay(entry, delay) ? delay : undefined;
+}
+
+function offersDelay(entry: MotorDbEntry, delay: number): boolean {
   const policy = delayPolicy(entry);
-  if (policy.kind !== 'fixed') return undefined;
+  if (policy.kind === 'adjustable') return canDrillToDelay(entry, delay);
+  return policy.kind === 'fixed' ? isSoldDelay(policy, delay) : policyDelayOptions(entry).includes(delay);
+}
+
+/** The number in front of the propellant letters, when the rest of the name is this motor's own. */
+function infixDelay(entry: MotorDbEntry, designation: string): number | undefined {
   const parts = fixedNameParts(entry);
   const infix = /^(.+?)-(\d+(?:\.\d+)?)([a-z]+)$/i.exec(designation.replace(/\/L$/i, ''));
   if (!parts?.suffix || !infix || infix[1]!.toLowerCase() !== parts.stem.toLowerCase()
     || infix[3]!.toLowerCase() !== parts.suffix.toLowerCase()) return undefined;
   const delay = Number(infix[2]);
-  return Number.isFinite(delay) && !isSoldDelay(policy, delay) ? delay : undefined;
+  return Number.isFinite(delay) ? delay : undefined;
 }
 
 function verifiedPurchaseAliases(catalogue: readonly MotorDbEntry[], name: string, legacyRktDefaults = false) {

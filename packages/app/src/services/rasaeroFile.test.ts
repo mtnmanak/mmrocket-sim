@@ -61,6 +61,8 @@ it('Dec21:S1e-g2 reads a qualified loadable booster purchase name with one space
     designation: loadable.designation, delay: 7, statedDelay: 7,
   }));
   expect(imported.notes.join(' ')).not.toMatch(/motor entry.*could not be read/);
+  const alone = importCdx1(boosterEngineFile('F23-7FJ  (AT)'), { catalogue: [loadable] });
+  expect(Object.values(alone.motors)).toContainEqual(expect.objectContaining({ designation: loadable.designation, delay: 7, statedDelay: 7 }));
 });
 
 it('Dec21:S1e-g2 reports an unsold infix booster delay and the delay that flies', async () => {
@@ -84,6 +86,25 @@ it('Dec21:S1e-g2 reports an unsold infix booster delay and the delay that flies'
     } else expect(lines()).toEqual([]);
   }
 });
+
+const adjustable = { ...labelMotor('H128W', 'AeroTech'), commonName: 'H128', diameter: 29, type: 'reload' as const, delays: '6,8,10,12,14' };
+const listedOnly = { ...labelMotor('F21W', 'AeroTech'), commonName: 'F21', delays: '4,6,8' };
+it.each([
+  ['H128-10W', adjustable, 'adjustable', 10], ['H128-9W', adjustable, 'adjustable', 9], ['H128-3W', adjustable, 'adjustable', 0], ['H128-20W', adjustable, 'adjustable', 0],
+  ['F21-6W', listedOnly, 'unknown', 6], ['F21-5W', listedOnly, 'unknown', 0], ['F21-6T', listedOnly, 'unknown', 0],
+] as const)(
+  'Dec21:S1e-g2 reads the delay in %s, or says that 0 s flies', async (name, row, kind, delay) => {
+    const catalogue = [row];
+    expect(delayPolicy(row).kind).toBe(kind);
+    const imported = importCdx1(boosterEngineFile(name + '  (AT)'), { catalogue });
+    const booster = Object.values(imported.motors).find(ref => ref.designation.startsWith(row.commonName))!;
+    const loaded = await matchImportedMotor(booster, { catalogue, fetchSpec: async (motor, setting) => ({
+      designation: motor.designation, length: 0.07, diameter: row.diameter / 1000, cgX: 0.035,
+      times: [0, 1], thrusts: [0, 1], masses: [0.07, 0.04], ejectionDelay: setting,
+    }) });
+    expect(loaded.motor?.spec).toMatchObject({ designation: row.designation, ejectionDelay: delay });
+    expect(appliedFileDelayNotes([loaded.motor!]).map(line => line.kind)).toEqual(delay ? [] : ['I12.unsold-delay']);
+  });
 
 it('Dec21:S1e-g2 reads an unsold delay from the sold names of every maker', () => {
   const names = MOTOR_DB.flatMap(motor => {

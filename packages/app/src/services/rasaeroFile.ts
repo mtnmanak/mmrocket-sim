@@ -36,7 +36,7 @@ import { MAX_DIMENSION_M, presetSurfaceRoughness, supportsCustomSurfaceRoughness
 import {
   isaPressurePa, PAD_PRESSURE_HPA_RANGE, PAD_PRESSURE_SEA_LEVEL_MARGIN, PAD_TEMP_C_RANGE, padAir, SITE_ALTITUDE_M_RANGE,
 } from './atmosphere.js';
-import { findDbMotor, hasMassData, purchaseDelay, withoutLabelDelay, type MotorDbEntry } from './motorDb.js';
+import { findDbMotor, hasMassData, offeredInfixDelay, purchaseDelay, withoutLabelDelay, type MotorDbEntry } from './motorDb.js';
 import { delayPolicy, fixedPluggedOnly, listsOnlyPluggedDelays } from './motorDelayPolicy.js';
 import { decodeXml, escapeXml as esc, lookupTable, parseDecimal, xmlNum, xmlText as text } from './xmlUtil.js';
 import { matcherEngineName } from '../../scripts/matcher-engine-name.mjs';
@@ -487,6 +487,9 @@ export function parseCdx1Engine(s: string, catalogue?: MotorDbEntry[], legacyRkt
   // A purchase alias can supply the delay without rewriting an exact file identity.
   if (whole && purchased != null) return { designation: exact ? designation : whole.designation, manufacturer, delay: purchased,
     explicitDelay: purchased === Infinity ? 'plugged' : purchased };
+  // The same for a name that is not on a package: an adjustable H128-10W, or a loadable motor without its qualifier.
+  const infix = whole && !legacyRktDefaults ? offeredInfixDelay(whole, designation) : undefined;
+  if (infix !== undefined) return { designation: whole!.designation, manufacturer, delay: infix, explicitDelay: infix };
   if (compact) return null;
   const dm = exact && withoutLabelDelay(designation.toUpperCase()) === designation.toUpperCase() ? null : designation.match(/-([0-9]+|[pP])$/);
   if (dm) {

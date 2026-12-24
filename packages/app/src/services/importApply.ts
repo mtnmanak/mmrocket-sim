@@ -449,9 +449,8 @@ export function unconfirmedNotes(perMount: readonly (string | undefined)[]): str
 export const isFileDelayNote = (kind: string | undefined): boolean => kind === 'I12.unsold-delay' || kind === 'I12.listed-custom-delay';
 export function appliedFileDelayNotes(motors: readonly MountMotor[]): ImportNote[] {
   const unsold = unconfirmedNotes(motors.map(({ fileUnsoldDelay, meta, spec }) => {
-    const row = meta.delayPolicyMotor;
-    if (fileUnsoldDelay === undefined || !Number.isFinite(fileUnsoldDelay) || meta.autoDelay || spec.ejectionDelay !== 0 || !row) return undefined;
-    return `Motor “${noteField(meta.manufacturer ?? '')} ${noteField(row.designation)}”: the file names a ${noticeNumber(fileUnsoldDelay)} s delay, which is not sold for this motor. `
+    if (fileUnsoldDelay === undefined || !Number.isFinite(fileUnsoldDelay) || meta.autoDelay || spec.ejectionDelay !== 0) return undefined;
+    return `Motor “${noteField(meta.manufacturer ?? '')} ${noteField(meta.delayPolicyMotor?.designation ?? spec.designation)}”: the file names a ${noticeNumber(fileUnsoldDelay)} s delay, which is not sold for this motor. `
       + 'The app uses 0 s, so the ejection charge fires at burnout. Check the delay before flying.';
   })).map((text): ImportNote => ({ kind: 'I12.unsold-delay', tier: 'caution', text }));
   return [...unsold, ...unconfirmedNotes(motors.map(({ fileCustomDelay, meta, spec }) => {
