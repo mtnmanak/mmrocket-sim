@@ -201,13 +201,13 @@ describe('MESOS: the stated launch weight and the motor that was still inside it
 });
 
 describe('the import note tells the user what will happen when they load the motor', () => {
-  it('says the weight is right as it stands, and that loading the motor takes it back out', () => {
+  it('says the weight still holds the motor, and that loading the motor takes it back out', () => {
     const r = importCdx1(fixture('MESOS_Last_Preflight_File.CDX1'));
     const note = r.notes.find((n) => n.startsWith('Applied WITH the motor still included'))!;
     expect(note).toBeDefined();
     expect(note).toContain('“M787” isn’t in the motor database');
     expect(note).toContain('the stated 10573 g (23.3 lb) is used as it stands');
-    expect(note).toContain('right for the rocket as it stands here');
+    expect(note).toContain('each figure stands for the stage with that motor in it');
     expect(note).toContain('the app first takes it back out of the stage mass and CG, or clears a figure it cannot correct');
     expect(note).toContain('never counted twice');
   });

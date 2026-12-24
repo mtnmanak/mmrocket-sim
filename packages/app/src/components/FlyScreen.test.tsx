@@ -57,14 +57,13 @@ describe('FlyScreen', () => {
   it('Dec21:S3a-5 carries the Batch stage-override and omitted-motor cautions with the selected flight', () => {
     const included = 'The stage weight still includes “Unlisted E20” from the RASAero file.';
     const unresolved = 'Unresolved motors were left out of this flight (“Unlisted E22”).';
+    const nozzle = 'The nozzle data did not load, so this flight has no pressure correction.';
     mount({ run: { ...RUN, id: 'batch-stage-override', batch: true,
-      comments: `${included} | ${unresolved}`, commentLevels: ['caution', 'caution'],
-      commentTypes: ['batch-included-motor', 'unresolved-motors'] } });
-    expect(host.textContent).toContain(included);
-    expect(host.textContent).toContain(unresolved);
+      comments: `${included} | ${unresolved} | ${nozzle}`, commentLevels: ['caution', 'caution', 'caution'],
+      commentTypes: ['batch-included-motor', 'unresolved-motors', 'nozzle-data-unavailable'] } });
+    for (const text of [included, unresolved, nozzle]) expect(host.textContent).toContain(text);
     mount({ run: RUN });
-    expect(host.textContent).not.toContain(included);
-    expect(host.textContent).not.toContain(unresolved);
+    for (const text of [included, unresolved, nozzle]) expect(host.textContent).not.toContain(text);
   });
 
   it.each(['names', 'mounts'])('Dec21:S3c-7 qualifies the archived scalar with recorded peer %s', evidence => {

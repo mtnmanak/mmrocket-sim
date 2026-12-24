@@ -305,16 +305,26 @@ it('Dec21:S13b-4 offers a 38 mm motor to an estimated peer and detects a measure
   expect(otherMountShape(design, 'source', 38)).not.toBe(loaded);
 });
 
-it.each([[0.736, 18], [0.98, 24], [1.325, 29], [1.35, 29], [1.6, 38]])(
+it.each([[0.736, 18], [0.98, 24], [1.325, 29], [1.35, 29], [1.535, 35], [1.6, 38], [2.56, 62], [4.5, 111]])(
   'Dec21:S13b-4 matches an estimated %s in tube with a measured %s mm mount, whichever holds the motor', (inches, mm) => {
     // RASAero states the outside diameter; the 2 mm wall is the app's guess.
     const outerRadius = inches * 0.0254 / 2;
     const estimated = { ...mount('estimated', 2 * outerRadius - 0.004), type: 'bodytube' as const, outerRadius, thickness: 0.002, boreAssumed: true };
     const design = tree([estimated]);
     design.components[0]!.children![0] = mount('measured', mm / 1000);
-    const picked = { ...motor, spec: { ...motor.spec, diameter: mm / 1000 } };
+    const picked = { ...motor, spec: { ...motor.spec, diameter: (mm === 35 ? 29 : mm === 62 ? 54 : mm === 111 ? 98 : mm) / 1000 } };
     expect(otherMountPlan(design, { measured: picked }, 'measured').targets.map(t => t.id)).toEqual(['estimated']);
     expect(otherMountPlan(design, { estimated: picked }, 'estimated').targets.map(t => t.id)).toEqual(['measured']);
+  });
+
+it.each([[18.7, 13, 'bore'], [24.7, 18, 'bore'], [65, 54, 'bore'], [84, 75, 'bore'], [28, 29, 'narrow'], [38, 38, 'narrow']])(
+  'Dec21:S13b-4 leaves a tube %s mm across alone beside a %s mm mount (%s): the next size up, or too small for the motor', (outside, mm, reason) => {
+    const estimated = { ...mount('estimated', outside / 1000 - 0.004), type: 'bodytube' as const, outerRadius: outside / 2000, thickness: 0.002, boreAssumed: true };
+    const design = tree([estimated]);
+    design.components[0]!.children![0] = mount('measured', mm / 1000);
+    const plan = otherMountPlan(design, { measured: { ...motor, spec: { ...motor.spec, diameter: mm / 1000 } } }, 'measured');
+    expect(plan.targets).toEqual([]);
+    expect(plan.skipped).toMatchObject([{ id: 'estimated', reason }]);
   });
 
 it('Dec21:S13b-4 skips a 54 mm motor on an estimated 40.64 mm peer even when both bores are estimated', () => {

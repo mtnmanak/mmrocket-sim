@@ -180,9 +180,13 @@ describe('configuration editing', () => {
       withActiveConfigSynced([cfg('A', {}, { stageActiveness: off, ...config })], 'A', motors, {}, tree)[0]!.stageActiveness;
     expect(marks({}, { 'b-mmt': f67 })).toEqual({ s1: true, s2: true });
     expect(marks({}, { 's-mmt': f67 })).toEqual(off);
-    // The file switched the stage off with this motor, or one it names, in it: another pick does not overrule that.
+    // The file switched the stage off with this motor in it: another pick does not overrule that.
     expect(marks({ motors: { 'b-mmt': motor('F67C') } }, { 'b-mmt': f67 })).toEqual(off);
-    expect(marks({ unmatchedRefs: { 'b-mmt': ref('Missing') } }, { 'b-mmt': f67 })).toEqual(off);
+    // Nor does finding the motor it names. Picking another by hand drops the file's reference, and the stage is on.
+    const named = cfg('A', {}, { stageActiveness: off, unmatchedRefs: { 'b-mmt': ref('Missing') } });
+    expect(marks(named, { 'b-mmt': f67 })).toEqual(off);
+    expect(withActiveConfigSynced(withoutStoredRef([named], 'A', 'b-mmt'), 'A', { 'b-mmt': f67 }, {}, tree)[0]!.stageActiveness)
+      .toEqual({ s1: true, s2: true });
   });
 
   it('CFG-1 duplicates the live active configuration exactly, deep-copies all families and activates a new id', () => {

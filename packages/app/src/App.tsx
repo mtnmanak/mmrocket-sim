@@ -28,7 +28,7 @@ import { prepareOrkExport, exportMotorsMap as assembleExportMotors,
 import { OpenMotorDialog } from './components/OpenMotorDialog.js';
 import { applyOpenMotorChoices, collectOpenMotorIdentities, commitOpenMotorChoices, refreshOpenMotorFileIds, type OpenMotorIdentity, type OpenMotorState } from './services/openMotorChoices.js';
 import { activeFlightOverrides, holdsOverrides, overrideFor, resolveFlightState, resetOverride, setOverride, sparsify,
-  workingSettingsOwnOverrides, isWorkingSettings, inactiveStageNames } from './services/flightState.js';
+  workingSettingsOwnOverrides, isWorkingSettings, inactiveStageNames, stageActivenessWith } from './services/flightState.js';
 import type { ComponentFlightTuple } from './services/flightOverrideText.js';
 import { deploymentTuple } from './services/foreignConfigLayers.js';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple } from './model/design.js';
@@ -3692,7 +3692,7 @@ export function App() {
     return {
       tree: exportTree,
       storedNozzleTree: tree,
-      overrides: activeOverrides, launch, measured, configs: savedConfigs, activeConfigId,
+      overrides: activeOverrides, launch, measured, configs: liveConfigs, activeConfigId,
       motors, flightData: exportInput ? flightDataForExportPure(exportInput, flown) : flightDataNow,
       fileMachAlt,
       distanceUnit: prefs.units.altitude,
@@ -5491,7 +5491,9 @@ export function App() {
         <BatchSimulate
           warningAckDesignId={warningAckDesignId}
           configurationForMount={(targetId, targetIds) => {
-            const inactiveStagesFlown = inactiveStageNames(flightTree, activeLayer);
+            // As in a Launch of the row: a candidate in a stage that was switched off and empty switches it on.
+            const inactiveStagesFlown = inactiveStageNames(flightTree, activeLayer && { stageActiveness: stageActivenessWith(
+              flightTree, activeLayer, { ...mountMotors, ...Object.fromEntries((targetId ? [targetId] : targetIds ?? []).map(id => [id, true])) }) });
             return {
               flightOverrides: recordFlightOverrides(tree, activeOverrides, mountMotors, targetId, targetIds, refusedMountIds),
               ...(inactiveStagesFlown.length ? { inactiveStagesFlown } : {}),

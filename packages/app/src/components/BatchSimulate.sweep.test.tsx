@@ -248,6 +248,24 @@ it('Dec21:S3a-10 saves by the last usable window when an edit is halfway done at
   expect(host.textContent).toContain('Minimum apogee must be at or below maximum apogee.');
   await act(async () => { finish({ rows: [row('inside', 'Inside', 300), row('above', 'Above', 700)], stopped: false }); });
   expect(saved.at(-1)?.map(run => run.id)).toEqual(['inside']);
+  // The table and the closing line answer by the same window as the save.
+  expect(host.querySelector('.batch-finished')?.textContent).toContain('1 met your criteria');
+});
+
+it('Dec21:S3a-10 applies every other criterion as it reads now while the apogee edit is halfway done', async () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { altitude: 'm', velocity: 'm/s' } }));
+  let finish!: (result: Awaited<ReturnType<typeof sweep>>) => void;
+  sweep.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  mount();
+  type(field('Maximum apogee'), '600');
+  await start();
+  type(field('Minimum apogee'), '900');
+  type(field('Minimum rod-exit'), '40');
+  const slow = row('slow', 'Slow', 300), fast = row('fast', 'Fast', 300);
+  await act(async () => { finish({ rows: [{ ...slow, run: { ...slow.run!, rodExitVelocity: 20 } },
+    { ...fast, run: { ...fast.run!, rodExitVelocity: 45 } }], stopped: false }); });
+  expect(saved.at(-1)?.map(run => run.id)).toEqual(['fast']);
+  expect(host.querySelector('.batch-finished')?.textContent).toContain('1 met your criteria');
 });
 
 it('Dec21:S3a-g3 does not say that no motor is loaded for one the list does not know', () => {

@@ -839,6 +839,27 @@ it('S13a-14-2 r3 skips prefix builds for a staged CDX1 live check with no omitte
   expect(Number(/<SustainerLaunchWt>([^<]+)/.exec(xml)![1])).toBeGreaterThan(0);
 }, 30_000);
 
+it('Dec21:S7c-1 reads the stage marks as they stand now for the loss note', async () => {
+  const tree = defaultTree();
+  tree.components = [...asStageNodes(tree), { type: 'stage', id: 'booster', children: [
+    { type: 'bodytube', id: 'booster-tube', length: 0.4, outerRadius: 0.02, motorMount: true },
+  ] }];
+  const row = (await Promise.all(MOTOR_DB.filter(m => m.manufacturerAbbrev === 'Estes')
+    .map(async m => await bundleHasCurve(m.motorId) ? m : null))).find(m => m !== null)!;
+  const motor = (await loadCatalogueMotor(row.manufacturerAbbrev, row.designation, 0))!;
+  // The file left the empty booster out; the motor loaded since has switched it on, which no save has written back yet.
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { 'booster-tube': motor }, launch: DEFAULT_CONDITIONS,
+    appVersion: APP_VERSION, savedAt: Date.now(), configLayers: 1, activeConfigId: 'a',
+    savedConfigs: [{ id: 'a', name: 'Left out', isDefault: true, motors: {}, stageActiveness: { booster: false } }],
+    designFile: { name: 'staged.CDX1', format: 'cdx1', via: 'opened' } }));
+  const liveCheck = vi.spyOn(formatLoss, 'checkFormatLossOf');
+  await mountApp();
+  await waitFor(() => liveCheck.mock.results.length > 0, 'debounced CDX1 loss check');
+  const report = JSON.stringify(liveCheck.mock.results.at(-1)!.value);
+  expect(report).toContain('losses');
+  expect(report).not.toContain('Which stages each flight configuration switches off');
+}, 30_000);
+
 it('S1a-14 r3 keeps the first historical summary through the App Save command', async () => {
   const sims = [111, 222].map((altitude, i) => `<simulation status="outdated"><name>Recorded ${i + 1}</name>
     <conditions><configid>A</configid></conditions><flightdata maxaltitude="${altitude}"/>

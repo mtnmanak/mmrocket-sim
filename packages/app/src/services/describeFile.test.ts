@@ -255,6 +255,9 @@ describe('describeFile: dry statics on the shipped data, no flight', () => {
     const refused = lines.find(line => line.includes('NOT applied from the RASAero simulation'));
     const applied = lines.find(line => line.includes('Applied WITH the motor still included'));
     expect(refused).toContain('is LESS than');
+    // Only the refused figure is replaced: the other one may have been applied.
+    expect(refused).toContain('the app keeps its own figure');
+    expect(refused).not.toContain('mass and CG');
     expect(applied).toBeDefined();
     expect(applied!.match(/is used as it stands/g)).toHaveLength(1);
     expect(applied).not.toContain('Booster:');

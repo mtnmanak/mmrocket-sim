@@ -369,6 +369,13 @@ describe('which end a printed piece stands on, and what still needs supports (De
     expect(tip.faces).toEqual([expect.objectContaining({ kind: 'ring', sloped: false, width: expect.closeTo(0.00045, 6) })]);
   });
 
+  it.each([[10, 0.3, 1], [18, 0.3, 1], [27.4, 0.3, 1], [10, 0.29, 0], [18, 0.29, 0]])(
+    'lists a flat step at %s mm radius that is %s mm wide: %s', (inner, step, faces) => {
+      const r = inner / 1000, R = (inner + step) / 1000;
+      // A collar halfway up a solid peg that stands on its aft end.
+      expect(facesNeedingSupport([[0, 0], [0, R], [0.01, R], [0.01, r], [0.02, r], [0.02, 0]], 'aft')).toHaveLength(faces);
+    });
+
   it('finds the flat ceilings of a filled nose, which close over the axis', () => {
     const s = splitComponent(nose3in({ filled: true }), {}, H2D)!;
     // Shoulder down, the solid nose base spans the hollow shoulder: 67 mm of flat ceiling, open from below.

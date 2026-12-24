@@ -54,6 +54,7 @@ import { captureExportDownloadFallback, downloadBlob } from '../services/saveFil
 import { batchMatchingMounts, batchMountDisclosure, batchTargetIgnition, batchTargetsDefault, type BatchUnmatchedRefs } from '../services/batchMountDisclosure.js';
 import { flightWarningCode, formatWarning, LATE_IGNITION_CODE } from '../services/simWarnings.js';
 import { batchRingSplits, batchRingSubset } from '../services/batchRing.js';
+import { FLIGHT_SETUP_CAUTIONS } from '../services/noteTypes.js';
 import { batchLoadoutText, batchMotorConfigLabel, candidateDelayText, LOADOUT_UNAVAILABLE, nonFlightDelayLabels, SAME_MOTOR_CONFIG_LABEL, validBatchMounts } from '../services/batchLoadout.js';
 import { knownUnlitIgnition } from '../services/ignitionEvent.js';
 import { noteFlags } from '../services/importNotes.js';
@@ -238,6 +239,12 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const apogeeErrorId = useId();
   const apogeeError = criteria.minApogee !== null && criteria.maxApogee !== null && criteria.minApogee > criteria.maxApogee
     ? 'Minimum apogee must be at or below maximum apogee.' : null;
+  // Min above max is an edit caught halfway: no flight could pass it. Until it is finished the last usable window stays in
+  // force beside every other criterion as it reads now, for the table and for what a sweep that ends meanwhile saves.
+  const usableWindow = useRef<Pick<Criteria, 'minApogee' | 'maxApogee'>>(criteria);
+  if (!apogeeError) usableWindow.current = criteria;
+  const inForce = useMemo<Criteria>(() => (apogeeError
+    ? { ...criteria, minApogee: usableWindow.current.minApogee, maxApogee: usableWindow.current.maxApogee } : criteria), [criteria, apogeeError]);
   // Batch-local aero model. Auto is the sensible default: a candidate list
   // routinely spans subsonic to supersonic flights, and one fixed model
   // would be wrong at one end or the other.
@@ -402,8 +409,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   // into the history, read through a ref because the sweep's closure was made
   // at its start and the fields stay editable while it runs.
   const criteriaRef = useRef(criteria);
-  // Min above max is an edit caught halfway: no flight could pass it, so the last usable window decides what is saved.
-  if (!apogeeError) criteriaRef.current = criteria;
+  criteriaRef.current = inForce;
 
   // The EFFECTIVE catalogue — shipped rows plus any catalogue-check overlay
   // — and the imported EX motors, which simulate like any other; the
@@ -598,12 +604,12 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   // Graded here, against the criteria on screen (see gradeBatchRun), then
   // sorted: accepted first, then by apogee; rows that never flew go last.
   const sorted = useMemo(() => rows
-    .map((r) => ({ ...r, failed: r.run ? gradeBatchRun(r.run, criteria) : ['error'] }))
+    .map((r) => ({ ...r, failed: r.run ? gradeBatchRun(r.run, inForce) : ['error'] }))
     .sort((a, b) => {
       if (!a.run || !b.run) return (a.run ? 0 : 1) - (b.run ? 0 : 1);
       if ((a.failed.length === 0) !== (b.failed.length === 0)) return a.failed.length === 0 ? -1 : 1;
       return b.run.maxAltitude - a.run.maxAltitude;
-    }), [rows, criteria]);
+    }), [rows, inForce]);
   /** The rows the table draws — every FLOWN row still reaches the CSV and XLSX. */
   const table = useMemo(() => batchTableRows(sorted), [sorted]);
   const openRun = (run: SimRun) => { onOpenRun?.(run); onClose(); };
@@ -1271,8 +1277,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                   const ignitionWarning = run?.simWarnings?.find(w => flightWarningCode(w) === LATE_IGNITION_CODE);
                   const lateIgnition = ignitionWarning ? formatWarning(ignitionWarning) : undefined;
                   const commentTypes = run && commentTypesOf(run);
-                  const rowCautions = run ? commentsOf(run).filter((_, i) =>
-                    ['unresolved-motors', 'batch-included-motor', 'nozzle-data-unavailable'].includes(commentTypes?.[i] ?? '')) : [];
+                  const rowCautions = run ? commentsOf(run).filter((_, i) => FLIGHT_SETUP_CAUTIONS.includes(commentTypes?.[i] ?? '')) : [];
                   const litTargets = hasLoadout ? run!.batchMounts!.filter(m => m.role === 'candidate' && m.ignition === undefined).length
                     : sweepSetup?.targetIds.length ?? 0;
                   const includedStages = inactiveStagesDisclosure(run?.inactiveStagesFlown);

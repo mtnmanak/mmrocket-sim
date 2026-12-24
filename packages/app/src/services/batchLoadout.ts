@@ -212,6 +212,13 @@ export function nonFlightDelayLabels(run?: Pick<SimRun, 'batchMounts'>): Map<str
     ? run.batchMounts.flatMap(m => m.ignition === undefined ? [] : [[m.mountId, delayIgnitionText(m.ignition)]]) : []);
 }
 
+/** What mounts that all stayed out of the flight did, in one statement. null when one of them burned in flight. */
+function sharedIgnitionText(texts: readonly (string | undefined)[]): string | null {
+  const distinct = new Set(texts);
+  if (!distinct.size || distinct.has(undefined)) return null;
+  return distinct.size === 1 ? [...distinct][0]! : 'No ignition in flight';
+}
+
 /**
  * What the motor behind a run's one delay figure did, when it did not burn in flight: the figure then says nothing about
  * the flight. Where the source is not recorded, every mount it could be must have stayed out of the flight. null when it
@@ -221,9 +228,7 @@ export function recordedScalarIgnition(run: Pick<SimRun, 'batch' | 'batchMounts'
   const labels = nonFlightDelayLabels(run);
   const source = recordedPrimaryMountId(run, '');
   if (source) return labels.get(source) ?? null;
-  const states = new Set(labels.size ? run.batchMounts!.filter(m => m.role === 'candidate').map(m => labels.get(m.mountId)) : []);
-  if (!states.size || states.has(undefined)) return null;
-  return states.size === 1 ? [...states][0]! : 'No ignition in flight';
+  return sharedIgnitionText(labels.size ? run.batchMounts!.filter(m => m.role === 'candidate').map(m => labels.get(m.mountId)) : []);
 }
 
 /** Catalogue fields describe one reported motor on a mixed complete loadout. */
@@ -287,7 +292,9 @@ export function candidateDelayText(run: LaunchDelayEvidence & Pick<SimRun, 'dela
   if (mode !== 'details' && field !== 'flownDelay' && !resolution
       && (run.delayResolution !== undefined || multipleRecordedDelayMounts(run))
       && typeof scalar === 'number' && Number.isFinite(scalar)) {
-    return `Legacy summary ${field === 'rawOptimum' ? 'optimum' : 'recommendation'}: ${format(scalar)} · ${PER_MOUNT_OPTIMA_UNAVAILABLE}`;
+    // A motor that did not burn in flight has no optimum: Results and print say only what it did, and so do the tables.
+    return recordedScalarIgnition(run)
+      ?? `Legacy summary ${field === 'rawOptimum' ? 'optimum' : 'recommendation'}: ${format(scalar)} · ${PER_MOUNT_OPTIMA_UNAVAILABLE}`;
   }
   let shown: readonly Pick<BatchMountRecord, 'mountId' | 'mountName' | 'ignition'>[];
   if (mounts) {
@@ -296,11 +303,12 @@ export function candidateDelayText(run: LaunchDelayEvidence & Pick<SimRun, 'dela
       return 'Ignited after landing';
     }
     shown = namedBatchMounts(mounts).filter(m => batch ? m.role === 'candidate' : m.role !== 'empty');
-    const scalarState = field === 'flownDelay' && mode !== 'details' ? recordedScalarIgnition(run) : null;
     // The workbook's cell is the run's one delay, so it follows the motor behind it. The CSV and the tables name each
-    // mount, and say it for the row only when no candidate burned in flight and no delay record is left.
-    if (scalarState && (mode === 'workbook' ? !batch || !resolution
-      : batch && !resolution && shown.every(m => m.ignition !== undefined))) return scalarState;
+    // mount, and answer for the whole row only when no candidate burned in flight and no delay record is left.
+    const state = field !== 'flownDelay' || mode === 'details' || (batch && resolution) ? null
+      : mode === 'workbook' ? recordedScalarIgnition(run)
+        : batch ? sharedIgnitionText(shown.map(m => m.ignition && delayIgnitionText(m.ignition))) : null;
+    if (state) return state;
     const hasNonFlightMount = shown.some(m => m.ignition !== undefined);
     if (batch && shown.length > 1 && !resolution) return mode === 'details' ? null : 'Per-mount delays unavailable';
     if (!batch && shown.every(mountDidNotIgnite)) {

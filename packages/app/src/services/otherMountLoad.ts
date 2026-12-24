@@ -4,7 +4,7 @@ import { mountBore } from '../tree/scaleRocket.js';
 import { kernelStageIdByNode, motorMounts, mountName } from '../tree/treeModel.js';
 import { motorLengthLimit } from '../tree/motorLength.js';
 import { kernelNum } from '../tree/kernelDefaults.js';
-import { diameterClass, fitsMount, MOUNT_TOLERANCE_MM, nearestCommonClass } from './motorDb.js';
+import { diameterClass, fitsMount, MOUNT_TOLERANCE_MM } from './motorDb.js';
 import { hasAssumedMotorBore } from './assumedBore.js';
 import { motorIdentity } from './hardwareMass.js';
 import { canDrillToDelay, delayPolicy, fixedPluggedOnly } from './motorDelayPolicy.js';
@@ -88,24 +88,29 @@ function peers(tree: RocketTree, sourceId: string) {
   return stage === undefined ? [] : motorMounts(tree).filter(m => stages.get(m.id!) === stage);
 }
 
-/**
- * The case sizes a mount can stand for. An estimated wall leaves two readings: a thick 38 mm tube is nearest 38 by its
- * outside diameter only, a thin 29 mm airframe (34 mm outside) nearest 29 by its estimated bore only.
- */
-function boreGroupsMm(mount: ComponentNode): number[] {
-  return hasAssumedMotorBore(mount)
-    ? [nearestCommonClass(kernelNum(mount, 'outerRadius') * 2000), nearestCommonClass(mountBore(mount) * 1000)]
-    : [Math.round(mountBore(mount) * 1000)];
+/** How much wider than its bore a tube can be, both walls together (mm). A file that states only the outside diameter leaves this open. */
+const WALLS_MM = { min: 0.5, max: 5.5 };
+
+const outsideMm = (mount: ComponentNode): number => kernelNum(mount, 'outerRadius') * 2000;
+
+/** Are these mounts of one size? A guessed wall gives no bore, so a measured one beside it must leave a wall that tubes have. */
+function sameSize(a: ComponentNode, b: ComponentNode): boolean {
+  if (hasAssumedMotorBore(a) !== hasAssumedMotorBore(b)) {
+    const [guessed, measured] = hasAssumedMotorBore(a) ? [a, b] : [b, a];
+    const walls = outsideMm(guessed) - mountBore(measured) * 1000;
+    return walls >= WALLS_MM.min - 1e-9 && walls <= WALLS_MM.max + 1e-9;
+  }
+  // Both measured, or both with a guessed wall: like is compared with like.
+  const x = Math.round(mountBore(a) * 1000), y = Math.round(mountBore(b) * 1000);
+  return diameterClass(x) === diameterClass(y) || Math.abs(x - y) <= MOUNT_TOLERANCE_MM;
 }
 
-const sameBoreGroup = (a: readonly number[], b: readonly number[]): boolean => a.some(x => b.some(y =>
-  diameterClass(x) === diameterClass(y) || Math.abs(x - y) <= MOUNT_TOLERANCE_MM));
-
-function boreSkipReason(mount: ComponentNode, sourceGroupsMm: readonly number[], motorDiameterMm: number) {
-  // The outside diameter still bounds what can fit when the wall is estimated.
-  const fitDiameterMm = hasAssumedMotorBore(mount) ? kernelNum(mount, 'outerRadius') * 2000 : mountBore(mount) * 1000;
-  if (!fitsMount(fitDiameterMm, { diameter: motorDiameterMm })) return 'narrow';
-  return sameBoreGroup(boreGroupsMm(mount), sourceGroupsMm) ? null : 'bore';
+function boreSkipReason(mount: ComponentNode, source: ComponentNode, motorDiameterMm: number) {
+  // The outside diameter still bounds what can fit when the wall is guessed.
+  const fits = hasAssumedMotorBore(mount) ? motorDiameterMm <= outsideMm(mount) - WALLS_MM.min + 1e-9
+    : fitsMount(mountBore(mount) * 1000, { diameter: motorDiameterMm });
+  if (!fits) return 'narrow';
+  return sameSize(mount, source) ? null : 'bore';
 }
 
 /** Pending offers track exact bores. Loaded receipts track whether each bore still fits the pick. */
@@ -113,10 +118,9 @@ export function otherMountShape(tree: RocketTree, sourceId: string, loadedMotorD
   const stages = kernelStageIdByNode(tree);
   const mounts = peers(tree, sourceId);
   const source = mounts.find(m => m.id === sourceId);
-  const sourceBoresMm = source ? boreGroupsMm(source) : [];
   return JSON.stringify(mounts.map(m => [m.id, stages.get(m.id!), mountName(m),
-    loadedMotorDiameterMm === undefined || !source ? [mountBore(m), hasAssumedMotorBore(m), boreGroupsMm(m)]
-      : boreSkipReason(m, sourceBoresMm, loadedMotorDiameterMm) === null,
+    loadedMotorDiameterMm === undefined || !source ? [mountBore(m), hasAssumedMotorBore(m) ? outsideMm(m) : null]
+      : boreSkipReason(m, source, loadedMotorDiameterMm) === null,
     motorLengthLimit(m)]));
 }
 
@@ -128,13 +132,12 @@ export function otherMountPlan(tree: RocketTree, motors: Record<string, MountMot
   const targets: { id: string; name: string; replaces?: string; loadLabel?: string; boreAssumed?: true }[] = [];
   const skipped: { id: string; name: string; reason: 'narrow' | 'bore' | 'short'; limit?: number }[] = [];
   if (!source || !sourceMount) return { targets, skipped };
-  const sourceBores = boreGroupsMm(sourceMount);
   for (const mount of mounts) {
     const id = mount.id!;
     if (id === sourceId) continue;
     const name = names[id]!;
     const limit = motorLengthLimit(mount);
-    const boreSkip = boreSkipReason(mount, sourceBores, source.spec.diameter * 1000);
+    const boreSkip = boreSkipReason(mount, sourceMount, source.spec.diameter * 1000);
     if (boreSkip) skipped.push({ id, name, reason: boreSkip });
     else if (limit !== null && source.spec.length > limit + 1e-9) skipped.push({ id, name, reason: 'short', limit });
     else {

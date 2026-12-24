@@ -22,10 +22,11 @@ export function overrideFor<T>(overrides: OverrideMap<T>, id: string): T | undef
 /**
  * A configuration's stage marks with its working motors. Loading a motor into a stage that was switched off and held none
  * switches it on: the app flies that motor, and a file that still left the stage out would fly another rocket. A stage
- * that came switched off WITH a motor keeps its mark, because there the file says both.
+ * that came switched off WITH a motor keeps its mark, because there the file says both. A motor the file names and the
+ * app could not load counts as held until the user picks another by hand, which replaces it (withoutStoredRef).
  */
 export function stageActivenessWith(tree: RocketTree, config: Pick<SavedConfig, 'stageActiveness' | 'motors' | 'unmatchedRefs'>,
-  motors: Readonly<Record<string, MountMotor>>): Record<string, boolean> | undefined {
+  motors: Readonly<Record<string, unknown>>): Record<string, boolean> | undefined {
   const marks = config.stageActiveness;
   if (!marks || !Object.values(marks).includes(false)) return marks;
   const stageOf = kernelStageIdByNode(tree);

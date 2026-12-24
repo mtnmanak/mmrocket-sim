@@ -4752,6 +4752,8 @@ select.unit-chip:hover {
 }
 
 .motor-table-wrap {
+  /* Holds its .sr-only labels: placed against the page instead, one in a far column made the whole page scroll sideways. */
+  position: relative;
   overflow-y: auto;
   flex: 1;
   min-height: 120px;

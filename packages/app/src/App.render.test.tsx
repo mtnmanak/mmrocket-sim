@@ -382,6 +382,14 @@ describe('the header lockup', () => {
     expect(css).toMatch(/\n\.mmr-lockup-narrow\s*\{\s*display:\s*none;/);
     expect(css).toMatch(/@media \(max-width: 480px\)\s*\{\s*\.mmr-lockup-wide\s*\{\s*display:\s*none;\s*\}\s*\.mmr-lockup-narrow\s*\{\s*display:\s*inline-flex;/);
   });
+
+  it('CSS keeps the hidden labels of a wide table inside its scroll box, so the page itself never scrolls sideways', () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'styles.css'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+    // .sr-only is position: absolute, so the box that scrolls has to be the one it is placed against.
+    expect(/\n\.sr-only\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/position:\s*absolute/);
+    expect(/\n\.motor-table-wrap\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/position:\s*relative/);
+  });
 });
 
 it.each([360, 1200])('C-B20 hiding is session-only and leaves build and launch inputs unchanged at %i px', async width => {
@@ -2936,6 +2944,20 @@ describe('the Batch simulate button', () => {
     const records = batchDialog!.configurationForMount!(undefined, [mount]).flightOverrides!;
     expect(records).toContainEqual(expect.objectContaining({ family: 'ignition', flies: { event: 'launch', delay: 1 } }));
     expect(batchDialog!.overrideSummaryForMount!(undefined, [mount])?.records).toEqual(records);
+  }, 30000);
+
+  it.each([[false, undefined], [true, 1]])('Dec21:S7c-1 a Batch candidate switches an empty stage on, as a Launch of the row does (stage held a motor: %s)', async (held, stagesOff) => {
+    const { tree, mount, c6 } = await seedStarterSession();
+    const stage = tree.components.find(n => n.type === 'stage')!;
+    const motors = held ? { [mount]: c6 } : {};
+    await seedStarterSession({ edit: () => tree, over: { configLayers: 1, detachedOverrides: {}, activeConfigId: 'a', mountMotors: motors,
+      savedConfigs: [{ id: 'a', name: 'Left out', isDefault: true, motors, stageActiveness: { [stage.id!]: false } }] } });
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    await settle(50);
+    await act(async () => { batchButton(host).click(); });
+    expect(batchDialog!.configurationForMount!(mount).inactiveStagesFlown?.length).toBe(stagesOff);
+    expect(batchDialog!.configurationForMount!(undefined, [mount]).inactiveStagesFlown?.length).toBe(stagesOff);
   }, 30000);
 
   it('FC-4 passes effective recovery and ignition to Batch while defaults stay editable', async () => {

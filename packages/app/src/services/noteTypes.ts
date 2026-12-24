@@ -94,6 +94,9 @@ export const NOTE_TYPES = {
   'possible-base-drag': { label: 'Possible base-drag model' },
 } as const satisfies Record<string, NoteDefinition>;
 
+/** Cautions about what a flight was set up with: the Batch row and Fly show them beside its numbers, as Results does. */
+export const FLIGHT_SETUP_CAUTIONS: readonly string[] = ['unresolved-motors', 'batch-included-motor', 'nozzle-data-unavailable'];
+
 export type NoteType = keyof typeof NOTE_TYPES;
 export type NoteMode = 'full' | 'compact' | 'summary';
 export type NoteMute = { type: NoteType; tier: NoteTier };

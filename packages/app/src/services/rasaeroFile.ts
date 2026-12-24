@@ -1954,10 +1954,10 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   // cannot silently install a rejected weight (audit 2026-10-11, S1c-3).
   const overrideNotes = ({ skipped, motorless }: { skipped: string[]; motorless: string[] }): string[] => [
     ...(skipped.length ? ['NOT applied from the RASAero simulation, because the numbers don’t support an override '
-      + `— these stages keep the computed ${noticeQuantity('length', 0.002, units, { preserveSmall: false })}-wall mass and CG: ${skipped.join(' ')}`] : []),
-    ...(motorless.length ? ['Applied WITH the motor still included, because the file’s motor could not be loaded '
-      + `— nothing is loaded on those stages, so the figure is right for the rocket as it `
-      + `stands here: ${motorless.join(' ')} If you load that motor later — ${MOTOR_PICKER_LABEL} takes `
+      + `— the app keeps its own figure, computed with ${noticeQuantity('length', 0.002, units, { preserveSmall: false })} walls, in place of each: ${skipped.join(' ')}`] : []),
+    ...(motorless.length ? ['Applied WITH the motor still included, because the file’s motor could not be loaded. '
+      + 'Nothing is loaded on those stages, so each figure stands for the stage with that motor in it: '
+      + `${motorless.join(' ')} If you load that motor later — ${MOTOR_PICKER_LABEL} takes `
       + 'an .eng, .rse or .txt file — the app first takes it back out of the stage mass and CG, or clears a figure '
       + 'it cannot correct, so it is never counted twice.'] : []),
   ];

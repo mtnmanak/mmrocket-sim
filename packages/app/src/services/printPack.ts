@@ -140,6 +140,8 @@ const MIN_CEILING = 0.005;
 const MIN_CLOSING = 0.020;
 /** An end is fit to stand on when its base is at least this share of the other end's: a narrow neck is not. */
 const FOOT_SHARE = 0.4;
+/** Below a limit, but not by the rounding of a subtraction: 10.3 - 10 mm is a hair under 0.3. */
+const under = (value: number, limit: number): boolean => value < limit - 1e-9;
 
 /** The end of a piece that stands on the bed. Fore is the end toward the tip of the rocket. */
 export type BedEnd = 'fore' | 'aft';
@@ -201,9 +203,9 @@ export function facesNeedingSupport(loop: ReadonlyArray<[number, number]>, down:
       // A flat step climbs nowhere: a ring's outer corner turns outward, a ledge's turns into the wall below it.
       const outside = sloped ? startX > endX : (endX - lastX) * (after[3] - after[1]) - (outer - lastR) * (after[2] - after[0]) > 0;
       // An inside face that leaves no more than a small hole at the axis has closed.
-      closes ??= !outside && 2 * inner < MIN_CEILING;
+      closes ??= !outside && under(2 * inner, MIN_CEILING);
       const past = run.reduce((sum, [x, r, qx, qr]) => sum + (qr - r) - Math.abs(qx - x), 0);
-      if (past < (sloped ? MIN_OVERHANG : MIN_STEP) || (closes && 2 * outer < (sloped ? MIN_CLOSING : MIN_CEILING))) continue;
+      if (under(past, sloped ? MIN_OVERHANG : MIN_STEP) || (closes && under(2 * outer, sloped ? MIN_CLOSING : MIN_CEILING))) continue;
       out.push({
         kind: closes ? 'ceiling' : outside ? 'ring' : 'ledge',
         sloped,
