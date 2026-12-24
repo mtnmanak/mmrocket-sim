@@ -15,6 +15,7 @@ export { batchUnavailableReason } from '../services/batchCriteria.js';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { MountMotor } from '../model/design.js';
 import { flightDesignFingerprint, type FingerprintDesign } from '../services/designFingerprint.js';
+import { inactiveStagesDisclosure } from '../services/runConfiguration.js';
 import type { WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { useBackdropClose, useDialog } from './useDialog.js';
 import type { IgnitionEvent, MotorSpec, RocketTree, StaticInfo } from '@online-openrocket/engine';
@@ -1272,8 +1273,9 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                   const commentTypes = run && commentTypesOf(run);
                   const rowCautions = run ? commentsOf(run).filter((_, i) =>
                     commentTypes?.[i] === 'unresolved-motors' || commentTypes?.[i] === 'batch-included-motor') : [];
-                  const litTargets = hasLoadout ? run!.batchMounts!.filter(m => m.role === 'candidate' && m.ignition !== 'never').length
+                  const litTargets = hasLoadout ? run!.batchMounts!.filter(m => m.role === 'candidate' && m.ignition === undefined).length
                     : sweepSetup?.targetIds.length ?? 0;
+                  const includedStages = inactiveStagesDisclosure(run?.inactiveStagesFlown);
                   const rowRodLimit = effectiveSafetyLimits(run?.safetyLimits).minRodExitVelocity;
                   const rowRailThreshold = railThreshold ?? rowRodLimit;
                   const rowRailLabel = railLabel(rowRodLimit);
@@ -1318,6 +1320,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                       <MotorFitMark warnings={run?.simWarnings ?? []} units={prefs.units} />
                       {lateIgnition && <Note as="p" tier="danger">{lateIgnition.label}. {lateIgnition.detail}</Note>}
                       {rowCautions.map(({ text }) => <Note key={text} as="p" tier="caution">{text}</Note>)}
+                      {includedStages && <div className="motor-db-meta">{includedStages}</div>}
                       {run?.simWarnings?.filter(w => w.key === 'PLUGGED_CHARGE_MISSING').map(w =>
                         <Note key={w.key} as="p" tier="caution">{w.message}</Note>)}
                       {run?.pluggedChargeConsequences?.map((text, i) => <Note key={i} as="p" tier="danger">{text}</Note>)}

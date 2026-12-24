@@ -15,6 +15,20 @@ const predictions: DesktopStoredPrediction[] = [
 ];
 
 describe('desktop prediction comparison', () => {
+  it('Dec21:BX-8 explains the desktop flight time when an event occurs on the ground', () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    try {
+      act(() => root.render(<PrefsProvider><DesktopPredictions configId="a"
+        predictions={[{ name: 'Late charge', configId: 'a', data: { flightTime: 12 } }]}
+        run={{ flightConfigId: 'a', totalFlightTime: 10 } as SimRun} /></PrefsProvider>));
+      const row = [...host.querySelectorAll('tbody tr')].find(tr => tr.querySelector('th')?.textContent === 'Total flight time (s)')!;
+      expect([...row.querySelectorAll('td')].map(td => td.textContent)).toEqual(['12.00', '10.00']);
+      expect(host.textContent).toContain("Desktop OpenRocket's total flight time ends at its last recorded time");
+      expect(host.textContent).toContain('after touchdown when a charge or motor fires on the ground');
+    } finally { act(() => root.unmount()); }
+  });
+
   it('143 never compares a legacy batch row stamped with the design configuration id', () => {
     const host = document.createElement('div'), root = createRoot(host);
     try {

@@ -3484,6 +3484,27 @@ it('leaves the group delay null when a delayed start occurs after the flight cut
   expect(mounts?.filter(mount => Number.isFinite(mount.delayS))).toHaveLength(3);
 }, 60_000);
 
+it('Dec21:S7a-b1 records a post-landing Batch ignition outside flown curves and group delays', async () => {
+  const setup = separateRing();
+  const result = await sweep(input(setup.tree, { ...setup, autoDelay: false,
+    candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '7')],
+    splits: [batchRingSplits(setup.tree, setup.mounts).halves!],
+    assignedIgnitions: { ring3: { event: 'launch', delay: 1000 } },
+  }), { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({}) });
+  const mixed = result.rows.find(row => row.combo)!;
+  expect(mixed.error).toBeUndefined();
+  const run = mixed.run!;
+  const late = run.batchMounts!.find(mount => mount.mountId === 'ring3')!;
+  const expected = { mountPath: late.mountPath, delayS: null, ignited: false };
+  expect(run.groupDelays?.flatMap(group => group.mounts)).toContainEqual(expected);
+  const table = runsToTable([run]);
+  const exported = JSON.parse(String(table.rows[0]?.[table.headers.indexOf('Group delays (s)')])) as NonNullable<SimRun['groupDelays']>;
+  expect(exported.flatMap(group => group.mounts)).toContainEqual(expected);
+  expect(late.ignition).toBe('after-landing');
+  expect(run.flownCurves?.map(report => report.mount)).toEqual(expect.not.arrayContaining([late.mountName]));
+  expect(run.flownCurves).toHaveLength(3);
+}, 60_000);
+
 describe('targetDelaySearch: a checked plugged-only variant beside an unknown-policy plugged motor (closure check)', () => {
   const unknownPlugged = { motorId: 'u', designation: 'I599N-P', manufacturerAbbrev: 'AeroTech', delays: 'P', type: 'reload' } as unknown as Parameters<typeof targetDelaySearch>[0][number];
   const checkedPlugged = { ...unknownPlugged, motorId: 'c', designation: 'HP-I65W', batchDelay: Infinity };

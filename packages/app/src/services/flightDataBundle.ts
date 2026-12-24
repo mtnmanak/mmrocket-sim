@@ -179,7 +179,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
         temperatureC: 'degrees Celsius', pressureHPa: 'hPa',
         'exportContext.launch.launchRodLengthM': 'm', 'exportContext.launch.windAverage': 'm/s', 'exportContext.launch.windStdDev': 'm/s',
         appVersion: 'version string', 'groupDelays[].group': 'one-based group index',
-        'groupDelays[].mounts[].delayS': 's from burnout, "plugged" for no charge, or null if the motor did not ignite',
+        'groupDelays[].mounts[].delayS': 's from burnout, "plugged" for no charge, or null if the motor did not ignite in flight',
         launchStaticMarginCal: 'calibers (body diameters)', launchStaticMarginPct: '%',
         stabilityFloorCal: 'calibers (body diameters)',
         'flownCurves[].impulseNs': 'N·s per motor', 'flownCurves[].catalogueImpulseNs': 'N·s per motor',

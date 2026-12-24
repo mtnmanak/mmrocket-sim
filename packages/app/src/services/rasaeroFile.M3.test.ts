@@ -220,7 +220,10 @@ describe('M3 RASAero regressions', () => {
       <Booster><PartType>Booster</PartType><Length>20</Length><Diameter>3</Diameter></Booster>
       </RocketDesign><SimulationList>${sim(false)}${sim(true)}${sim(false)}</SimulationList></RASAeroDocument>`);
     expect(r.notes.join('\n')).not.toContain('would not leave the pad');
+    // Dec21:S7c-1: preserve the same stage flag that an .ork config would use.
+    const boosterId = r.tree.components[1]!.id!;
     for (const i of [0, 2]) {
+      expect(r.configs[i]!.stageActiveness).toEqual({ [boosterId]: false });
       expect(r.configs[i]!.stageMassNotes!.join('\n')).toMatch(/Booster.*unpowered.*drag and mass/);
       expect(r.configs[i]!.stageMassNotes!.join('\n')).toMatch(/copy of the design.*delete that stage/);
       expect(r.configNotes![r.configs[i]!.id]).toEqual(expect.arrayContaining([
@@ -232,6 +235,7 @@ describe('M3 RASAero regressions', () => {
       expect(r.noteTiers?.find(n => n.text === caution)?.kind).toBe('I12.booster-excluded');
     }
     expect(r.configs[1]!.stageMassNotes!.join('\n')).not.toContain('flies along unpowered');
+    expect(r.configs[1]!.stageActiveness).toBeUndefined();
     expect(r.configNotes![r.configs[1]!.id]!.join('\n')).not.toContain('flies along unpowered');
   });
 

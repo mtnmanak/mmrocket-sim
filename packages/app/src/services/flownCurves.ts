@@ -1,7 +1,9 @@
 import type { FlightResult, RocketTree } from '@online-openrocket/engine';
+import { boosterBranches } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import { hasIgnitionSourceStage } from '../tree/treeModel.js';
 import type { PublishedExitLookup } from './flownNozzles.js';
+import { branchLandings } from './flightAdvisories.js';
 import { hasNoMotorsFiredAbort, knownUnlitIgnition } from './ignitionEvent.js';
 import type { MotorDbEntry } from './motorDb.js';
 import { noteField } from './noteField.js';
@@ -30,10 +32,26 @@ export function validFlownCurveReport(raw: unknown): raw is FlownCurveReport {
 
 type MountedMotors = readonly (readonly [string, MountMotor])[];
 
-export function firingMotors(result: FlightResult, tree: RocketTree, installed: MountedMotors): MountedMotors {
-  const ids = new Set([...(result.events ?? []), ...(result.branches ?? []).flatMap(b => b.events)]
-    .filter(e => e.type === 'IGNITION' && e.motorMountId).map(e => e.motorMountId));
-  if (ids.size > 0) return installed.filter(([id]) => ids.has(id));
+export function ignitionEvidence(result: FlightResult | undefined) {
+  const branches = result ? [result, ...boosterBranches(result)] : [];
+  const landings = branchLandings(branches);
+  const ignited = new Set<string>();
+  const inFlight = new Set<string>();
+  for (const branch of branches) {
+    const landing = landings.get(branch)?.time;
+    for (const event of branch.events ?? []) {
+      if (event.type !== 'IGNITION' || !event.motorMountId) continue;
+      ignited.add(event.motorMountId);
+      if (landing === undefined || !(event.time > landing)) inFlight.add(event.motorMountId);
+    }
+  }
+  return { ignited, inFlight, afterLanding: new Set([...ignited].filter(id => !inFlight.has(id))) };
+}
+
+export function firingMotors(result: FlightResult, tree: RocketTree, installed: MountedMotors,
+  evidence = ignitionEvidence(result),
+): MountedMotors {
+  if (evidence.ignited.size > 0) return installed.filter(([id]) => evidence.inFlight.has(id));
   if (hasNoMotorsFiredAbort(result.events)) return [];
   return installed.filter(([id, mm]) => !knownUnlitIgnition(mm.ignition.event, !hasIgnitionSourceStage(tree, id)));
 }

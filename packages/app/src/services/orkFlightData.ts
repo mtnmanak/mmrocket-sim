@@ -2,13 +2,14 @@ import { ownEntry } from './ownEntry.js';
 import { orkMotorDelay } from './orkExportMotors.js';
 import type { RocketTree } from '@online-openrocket/engine';
 import { restoredWarnings, storedWarnings } from './storedWarnings.js';
-import { delayMountsOf, readDelay, resolutionMatchesPolicy, type DelayResolution } from './autoDelaySolver.js';
+import { delayMountsOf, readDelay, resolutionMatchesPolicy, validDelayResolution, type DelayResolution } from './autoDelaySolver.js';
+import { validBatchMounts } from './batchLoadout.js';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import type { OrkImportResult, OrkExportFlightData, OrkMotorRef } from './orkFile.js';
 import { ORK_PARTIAL_MOTOR_FLIGHT_NOTE } from './orkFile.js';
 import { boundedOrkRunId } from './orkSummaryRunId.js';
 import type { NoteType } from './noteTypes.js';
-import { expectedDelayMountsOf, motorDataKeyOf, motorDataKeysMatch, runCarriesNozzleStamp, runCarriesPhysicsRevision, runMatchesModel, type SimRun } from './simReport.js';
+import { delaysAtCurrentMounts, expectedDelayMountsOf, motorDataKeyOf, motorDataKeysMatch, runCarriesNozzleStamp, runCarriesPhysicsRevision, runComparisonKeys, runMatchesModel, type DesignMatchKey, type SimRun } from './simReport.js';
 import { lookupTable } from './xmlUtil.js';
 import { createWarningMergeBudget, mergeImportedWarnings, summaryOf, summaryFingerprint, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
 export { summaryOf } from './storedRunIdentity.js';
@@ -221,8 +222,8 @@ export interface FlightDataForExportInput {
   /** Stage structure shared by the configurations being exported. */
   tree?: RocketTree;
   /** FC-4: qualify against this owner's effective inputs, including null/detached. */
-  configurationState?: (id: string | null, refusedMountIds?: readonly string[]) => {
-    designKey: string; hasNozzle?: boolean; requiresPhysicsRevision?: boolean; physicsRevisions?: readonly string[];
+  configurationState?: (id: string | null, refusedMountIds?: readonly string[]) => Pick<DesignMatchKey,
+    'designKey' | 'positionKeys' | 'mountPaths' | 'hasNozzle' | 'requiresPhysicsRevision' | 'physicsRevisions'> & {
     motors: [string, MountMotor][];
     hardwareDeltaKg?: number;
     /** Deferred until design, conditions, model and revision checks pass. */
@@ -285,6 +286,23 @@ interface DescribedMotors {
   resolution: DelayResolution;
 }
 
+function refusalsAtCurrentMounts(run: SimRun, refused: readonly string[], paths: ReadonlyMap<string, string>,
+  sameSessionDesign: boolean): string[] | null {
+  const delays = validDelayResolution(run.delayResolution) ? run.delayResolution.mounts : [];
+  const loadout = validBatchMounts(run.batchMounts) ? run.batchMounts : [];
+  const ids = new Map([...paths].map(([id, path]) => [path, id]));
+  const current: string[] = [];
+  for (const id of refused) {
+    const at = run.refusedMountIds?.indexOf(id) ?? -1;
+    const path = run.refusedMountPaths?.[at] ?? loadout.find(mount => mount.mountId === id)?.mountPath
+      ?? delays.find(mount => mount.mountId === id)?.mountPath;
+    const mapped = path === undefined ? (sameSessionDesign && paths.has(id) ? id : undefined) : ids.get(path);
+    if (mapped === undefined) return null;
+    current.push(mapped);
+  }
+  return current;
+}
+
 /**
  * The motors a stored run flew, read from the configuration it names — when
  * the run still describes that configuration: this design, these conditions,
@@ -304,8 +322,20 @@ function describedMotors(r: SimRun, input: FlightDataForExportInput, evidence: '
   const cfg = r.flightConfigId ? savedConfigs.find((c) => c.id === r.flightConfigId) : undefined;
   if (r.flightConfigId ? !cfg : activeConfigId !== null) return null;
   const active = !cfg || cfg.id === activeConfigId;
-  const effective = input.configurationState?.(cfg?.id ?? null, active ? input.refusedMountIds : r.refusedMountIds);
-  if (r.designKey !== (effective?.designKey ?? designKey)) return null;
+  // Another owner's refusals come from its saved run. Resolve them before
+  // checking the effective nozzle shares and revision flags for that owner.
+  let refused = active ? input.refusedMountIds : r.refusedMountIds;
+  let effective = input.configurationState?.(cfg?.id ?? null, refused);
+  const { saved, positioned } = runComparisonKeys(r, effective ?? input);
+  const paths = positioned ? effective?.mountPaths : undefined;
+  if (positioned && !paths) return null;
+  if (!active && paths && refused?.length) {
+    const mapped = refusalsAtCurrentMounts(r, refused, paths, r.designKey === effective?.designKey);
+    if (!mapped) return null;
+    refused = mapped;
+    effective = input.configurationState?.(cfg.id, refused);
+  }
+  if (saved.designKey !== (positioned ? effective?.positionKeys?.designKey : effective?.designKey ?? designKey)) return null;
   if (r.conditionsKey !== conditionsKey) return null;
   // The model too. Without this a run the app itself marks "flown on a
   // different model" would be written into the file as that configuration's
@@ -341,18 +371,15 @@ function describedMotors(r: SimRun, input: FlightDataForExportInput, evidence: '
   const ownerDelta = active ? hardwareDeltaKg : effective?.getHardwareDeltaKg?.() ?? effective?.hardwareDeltaKg;
   if (!active && ownerDelta === undefined && typeof padMassKg === 'number' && padMassKg > 0) return null;
   const delta = ownerDelta ?? 0;
-  if (!Number.isFinite(delta) || r.motorSetKey !== motorSetKeyOf(cfgMotors, delta)) return null;
-  if (r.motorDataKey !== undefined && r.motorDataKey !== motorDataKeyOf(cfgMotors)) return null;
-  if (!motorDataKeysMatch(r.motorDataKeys, Object.fromEntries(cfgMotors.map(m => [m[0], motorDataKeyOf([m])])))) return null;
-  const resolution = r.delayResolution;
-  // The build's refusals: App's for the ACTIVE configuration, the one it
-  // built; for another, the ones its Launch recorded on the run. The motor
-  // keys above have already proved those are the motors it was refusing, and
-  // a refused Auto mount stays expected either way. A run stored before the
-  // record knows none, and stays unread beside a refused motor, as it was.
+  if (paths && cfgMotors.some(([id]) => !paths.has(id))) return null;
+  const keyedMotors: [string, MountMotor][] = paths ? cfgMotors.map(([id, motor]) => [paths.get(id)!, motor]) : cfgMotors;
+  if (!Number.isFinite(delta) || saved.motorSetKey !== motorSetKeyOf(keyedMotors, delta)) return null;
+  if (saved.motorDataKey !== undefined && saved.motorDataKey !== motorDataKeyOf(keyedMotors)) return null;
+  if (!positioned && !motorDataKeysMatch(r.motorDataKeys,
+    Object.fromEntries(cfgMotors.map(m => [m[0], motorDataKeyOf([m])])))) return null;
+  const resolution = delaysAtCurrentMounts(r, paths);
   // Unknown ignition events are refused in every configuration by the shared
   // expected-vector rule.
-  const refused = active ? input.refusedMountIds : r.refusedMountIds;
   // A restored Auto selection can still export the charge it verifiably flew.
   if (!resolutionMatchesPolicy(resolution, expectedDelayMountsOf(cfgMotors, refused, input.tree),
     { allowLegacyAuto: true })) return null;

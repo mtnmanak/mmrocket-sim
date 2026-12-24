@@ -1,9 +1,26 @@
 import { expect, it } from 'vitest';
-import { testMotor } from './autoDelay.testSupport.js';
-import { flownCurveReports } from './flownCurves.js';
+import { probeFlight, testMotor } from './autoDelay.testSupport.js';
+import { firingMotors, flownCurveReports } from './flownCurves.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
 import { exToMotorSpec, type ExMotor } from './exMotors.js';
+
+it('Dec21:S7a-b1 excludes ignition after the carrying branch landed', () => {
+  const result = probeFlight();
+  result.events = [
+    { type: 'IGNITION', time: 0, motorMountId: 'early' },
+    { type: 'GROUND_HIT', time: 10 },
+    { type: 'IGNITION', time: 12, motorMountId: 'late' },
+  ];
+  const installed = [['early', testMotor()], ['late', testMotor()]] as const;
+  expect(firingMotors(result, { components: [] }, installed).map(([id]) => id)).toEqual(['early']);
+  expect(firingMotors({ ...result, events: result.events.slice(1) }, { components: [] }, installed)).toEqual([]);
+  const detached = { ...result, branches: [{ name: 'Main', events: result.events, series: result.series },
+    { name: 'Booster', series: result.series, events: [
+      { type: 'IGNITION' as const, time: 12, motorMountId: 'late' }, { type: 'GROUND_HIT' as const, time: 15 },
+    ] }] };
+  expect(firingMotors(detached, { components: [] }, installed).map(([id]) => id)).toEqual(['early', 'late']);
+});
 
 it('integrates the selected curve at its own points and freezes the file and catalogue ratio below the old warning threshold', () => {
   const motor = testMotor(false, 5);

@@ -31,6 +31,23 @@ import { simulateDesign } from './simulateDesign.js';
 import { isAcknowledged } from './warningAck.js';
 import { flightNotes } from './flightNotes.js';
 
+it('Dec21:BX-8 ends the reported duration at main touchdown and preserves an unfinished duration', () => {
+  const result = fakeResult();
+  result.events = [{ type: 'GROUND_HIT', time: 10 }, { type: 'EJECTION_CHARGE', time: 12 }];
+  result.summary.flightTime = 12;
+  const input = { result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Flight duration', execMs: 1 };
+  const landed = buildSimRun(input);
+  expect(landed.totalFlightTime).toBe(10);
+  const { headers, rows } = runsToTable([landed]);
+  expect(rows[0]?.[headers.indexOf('Total flight time (s)')]).toBe(10);
+  result.events = [];
+  result.branches = [
+    { name: 'Main', events: [], series: result.series },
+    { name: 'Booster', events: [{ type: 'GROUND_HIT', time: 8 }], series: result.series },
+  ];
+  expect(buildSimRun(input).totalFlightTime).toBe(12);
+});
+
 it('J1 labels all frozen Launch mounts and legacy clusters in plot/report identities', () => {
   expect(formatRunLabel({ rocket: 'Rocket', motor: 'C6-5', manufacturer: 'Estes', motorCount: 3 }))
     .toBe('Rocket · 3× C6-5 (Estes)');

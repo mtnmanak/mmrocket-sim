@@ -11,6 +11,7 @@ import type { HardwareMassResult } from './hardwareMass.js';
 import type { LaunchConditions } from './launchConditions.js';
 import type { MeasuredFigures, OrkMotorRef } from './orkFile.js';
 import { reconcileLegacyPadMass, type LegacyPadMassStep, type PadMassText } from './padMassReconcile.js';
+import { STATED_STAGE_FIGURES, type StatedStageFigures } from './statedLaunchWeight.js';
 import {
   designMatchKeyOf, physicsRevisionsFor, requiresPhysicsRevision, type DesignMatchKey,
 } from './simReport.js';
@@ -106,15 +107,34 @@ export function effectiveSupersonicOf(aeroMode: AeroMode, autoSupersonic: boolea
 /** Fields shared by physics projection and identical-tube comparison. */
 export const NON_PHYSICAL_COMPONENT_KEYS: readonly string[] = ['name', 'color', 'comment', 'fileMotorIds', 'boreAssumed'];
 
+function componentPositions(components: readonly ComponentNode[]): Map<string, string> {
+  const positions = new Map<string, string>();
+  let index = 0;
+  const visit = (nodes: readonly ComponentNode[]) => {
+    for (const node of nodes) {
+      if (node.id) positions.set(node.id, String(index));
+      index++;
+      visit(node.children ?? []);
+    }
+  };
+  visit(components);
+  return positions;
+}
+
 /**
  * The physics-relevant projection of the tree: names and display colours
  * stripped at every level, so a cosmetic edit keeps the key (and the flight
  * on screen) while any physical one changes it.
  */
-export function physicsKeyOf(components: readonly ComponentNode[]): string {
+export function physicsKeyOf(components: readonly ComponentNode[], keepIds = true): string {
+  const positions = keepIds ? undefined : componentPositions(components);
   const strip = (n: ComponentNode): unknown => {
     const { children, ...rest } = Object.fromEntries(Object.entries(n)
-      .filter(([key]) => !NON_PHYSICAL_COMPONENT_KEYS.includes(key))) as ComponentNode;
+      .filter(([key]) => (keepIds || key !== 'id') && !NON_PHYSICAL_COMPONENT_KEYS.includes(key))) as ComponentNode;
+    const figures = rest[STATED_STAGE_FIGURES] as StatedStageFigures | undefined;
+    if (positions && typeof figures?.mountId === 'string') {
+      rest[STATED_STAGE_FIGURES] = { ...figures, mountId: positions.get(figures.mountId) ?? figures.mountId };
+    }
     return { ...rest, children: (children ?? []).map(strip) };
   };
   return JSON.stringify(components.map(strip));
@@ -191,6 +211,7 @@ export function designBuildInputOf(a: {
 export function provenanceKeyOf(a: {
   refusedMountIds?: readonly string[];
   physicsKey: string;
+  physicsComponents?: readonly ComponentNode[];
   tree: RocketTree;
   assigned: Assigned;
   hardwareDeltaKg: number;
@@ -198,14 +219,17 @@ export function provenanceKeyOf(a: {
   aero: AeroState;
 }): DesignMatchKey {
   const { tree, assigned } = a;
+  const sharesMatter = a.aero.aeroMode !== 'classic' || a.aero.effectiveKbf;
+  const byId = [...assigned].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   return designMatchKeyOf({
     refusedMountIds: a.refusedMountIds,
     tree,
     // Automatic magnitudes already enter physicsKey. Capture relative shares too,
     // from this flight's resolved copy, never a later library lookup. Order
     // assignments by code unit first so collating-equal IDs have a stable order.
-    physicsKey: a.physicsKey + (a.aero.aeroMode === 'classic' && !a.aero.effectiveKbf
-      ? '' : nozzleShareKeyOf(tree, [...assigned].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0), a.refusedMountIds)),
+    physicsKey: a.physicsKey + (sharesMatter ? nozzleShareKeyOf(tree, byId, a.refusedMountIds) : ''),
+    positionPhysicsKey: physicsKeyOf(a.physicsComponents ?? tree.components, false)
+      + (sharesMatter ? nozzleShareKeyOf(tree, byId, a.refusedMountIds, componentPositions(tree.components)) : ''),
     assigned,
     hardwareDeltaKg: a.hardwareDeltaKg,
     launch: a.launch,

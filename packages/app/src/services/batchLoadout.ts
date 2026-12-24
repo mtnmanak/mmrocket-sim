@@ -39,14 +39,14 @@ export function validBatchMounts(value: unknown): value is BatchMountRecord[] {
       || !['candidate', 'kept', 'empty'].includes(r.role)
       || (r.role === 'empty' ? r.motor !== null : !boundedMountText(r.motor) || !noteText(r.motor).trim())
       || !Number.isInteger(r.count) || r.count < 1 || r.count > 1000
-      || (r.ignition !== undefined && (r.ignition !== 'never' || r.role === 'empty'))) return false;
+      || (r.ignition !== undefined && (!['never', 'after-landing'].includes(r.ignition) || r.role === 'empty'))) return false;
     seen.add(r.mountId);
     return true;
   }) && value.some(m => m.role === 'candidate');
 }
 
 export function keptBatchMotorLabels(records: readonly BatchMountRecord[] | undefined): string[] {
-  return (records ?? []).flatMap(m => m.role === 'kept' && m.motor !== null && m.ignition !== 'never'
+  return (records ?? []).flatMap(m => m.role === 'kept' && m.motor !== null && m.ignition === undefined
     ? [`${m.count > 1 ? `${m.count}× ` : ''}${noteText(m.motor)}`] : []);
 }
 
@@ -91,7 +91,8 @@ export function mountLoadoutText(mounts: readonly BatchMountRecord[]): string {
   return [...groups.values()].map(group => {
     const first = group[0]!;
     if (first.motor === null) return `${group.map(m => noteText(m.mountName)).join(', ')} empty`;
-    const ignition = first.ignition === 'never' ? ' (never ignites)' : '';
+    const ignition = first.ignition === 'after-landing' ? ' (ignited after landing)'
+      : first.ignition === 'never' ? ' (never ignites)' : '';
     // With unequal counts the multiplier must stay beside its own mount.
     const unequal = group.some(m => m.count !== first.count);
     const locations = group.map((m, i) => `${unequal || (i === 0 && m.count > 1) ? `×${m.count} ` : ''}${i === 0 || unequal ? 'in ' : ''}${noteText(m.mountName)}`);
@@ -195,9 +196,14 @@ export function completeFlightMotorCount(run: Pick<SimRun, 'batch' | 'batchMount
     || validBatchMounts(run.batchMounts) || oversizedBatchMounts(run.batchMounts));
 }
 
+export function storedIgnitionDisclosures(run?: Pick<SimRun, 'batchMounts'>): Map<string, string> {
+  return new Map(validBatchMounts(run?.batchMounts)
+    ? run.batchMounts.flatMap(m => m.ignition === undefined ? []
+      : [[m.mountId, m.ignition === 'never' ? 'Did not ignite' : 'Ignited after landing']]) : []);
+}
+
 export function unlitMountIds(run?: Pick<SimRun, 'batchMounts'>): Set<string> {
-  return new Set(validBatchMounts(run?.batchMounts)
-    ? run.batchMounts.filter(m => m.ignition === 'never').map(m => m.mountId) : []);
+  return new Set(storedIgnitionDisclosures(run).keys());
 }
 
 /** An unreadable delay vector does not erase the recorded scalar source's ignition. Of several possible sources, none lit. */
@@ -233,6 +239,13 @@ export function hasLegacyLaunchPeers(run: Pick<SimRun, 'batch' | 'batchMounts' |
   return run.batch !== true && !run.motorConfig && !run.importedSummary && !!run.boosterMotors?.length && !validBatchMounts(run.batchMounts);
 }
 
+export const PER_MOUNT_OPTIMA_UNAVAILABLE = 'Per-mount optima unavailable';
+
+export function multipleRecordedDelayMounts(run: Parameters<typeof hasLegacyLaunchPeers>[0]): boolean {
+  return hasLegacyLaunchPeers(run)
+    || (validBatchMounts(run.batchMounts) && run.batchMounts.filter(mount => mount.role !== 'empty').length > 1);
+}
+
 /** Without the frozen loadout, a fixed delay cannot establish that a mount ignited. */
 export function unavailableBatchDelayText(run: Pick<SimRun, 'batch' | 'motorConfig' | 'batchMounts' | 'batchLoadoutUnavailable'>): string | null {
   return (run.batch === true || run.motorConfig?.startsWith('mixed'))
@@ -248,7 +261,8 @@ export function missingLaunchLoadoutDelayText(run: LaunchDelayEvidence): string 
 }
 
 /** Qualify recorded delays while preserving ignition evidence. */
-export function candidateDelayText(run: LaunchDelayEvidence & Pick<SimRun, 'delayResolution' | 'batchLoadoutUnavailable' | 'delayMountId'>,
+export function candidateDelayText(run: LaunchDelayEvidence & Pick<SimRun, 'delayResolution' | 'batchLoadoutUnavailable' | 'delayMountId' | 'boosterMotors'>
+  & Partial<Pick<SimRun, 'optimumDelayS' | 'recommendedDelayS'>>,
   field: 'flownDelay' | 'rawOptimum' | 'recommendedDelay', format: (value: number) => string,
   mode: 'display' | 'workbook' | 'details' = 'display'): string | null {
   const batch = run.batch === true || run.motorConfig === 'single' || Boolean(run.motorConfig?.startsWith('mixed'));
@@ -257,25 +271,35 @@ export function candidateDelayText(run: LaunchDelayEvidence & Pick<SimRun, 'dela
 
   const mounts = validBatchMounts(run.batchMounts) ? run.batchMounts : null;
   const resolution = validDelayResolution(run.delayResolution) ? run.delayResolution : null;
-  let shown: readonly { mountId: string; mountName: string; ignition?: 'never' }[];
+  const scalar = field === 'rawOptimum' ? run.optimumDelayS : run.recommendedDelayS;
+  if (mode !== 'details' && field !== 'flownDelay' && !resolution
+      && (run.delayResolution !== undefined || multipleRecordedDelayMounts(run))
+      && typeof scalar === 'number' && Number.isFinite(scalar)) {
+    return `Legacy summary ${field === 'rawOptimum' ? 'optimum' : 'recommendation'}: ${format(scalar)} · ${PER_MOUNT_OPTIMA_UNAVAILABLE}`;
+  }
+  let shown: readonly Pick<BatchMountRecord, 'mountId' | 'mountName' | 'ignition'>[];
   if (mounts) {
+    if (!batch && mode === 'workbook' && field === 'flownDelay'
+        && mounts.find(m => m.mountId === recordedPrimaryMountId(run, ''))?.ignition === 'after-landing') {
+      return 'Ignited after landing';
+    }
     shown = namedBatchMounts(mounts).filter(m => batch ? m.role === 'candidate' : m.role !== 'empty');
     // The CSV and the tables name each mount, so they say it for the row only when no candidate lit.
     if (!resolution && field === 'flownDelay' && mode !== 'details' && recordedScalarDidNotIgnite(run)
       && (mode === 'workbook' || (batch && shown.every(m => m.ignition === 'never')))) return 'Did not ignite';
     if (batch && shown.length > 1 && !resolution) return mode === 'details' ? null : 'Per-mount delays unavailable';
-    const unlit = shown.some(m => m.ignition === 'never');
+    const unlit = shown.some(m => m.ignition !== undefined);
     if (!batch && shown.every(m => m.ignition === 'never')) {
       return field === 'flownDelay' && mode !== 'details' ? 'Did not ignite' : null;
     }
     if (mode !== 'display') {
       // An unlit secondary mount belongs in the details if the primary can still supply a scalar.
       const primaryId = batch && unlit ? recordedPrimaryMountId(run, '') : '';
-      const primaryLit = shown.some(m => m.mountId === primaryId && m.ignition !== 'never');
+      const primaryLit = shown.some(m => m.mountId === primaryId && m.ignition === undefined);
       const discloseInPrimary = batch && unlit && !primaryLit;
       if ((mode === 'workbook') !== discloseInPrimary) return null;
     }
-    const hasFiringKeptMotor = batch && mounts.some(m => m.role === 'kept' && m.ignition !== 'never');
+    const hasFiringKeptMotor = batch && mounts.some(m => m.role === 'kept' && m.ignition === undefined);
     if (!unlit && (!resolution || (shown.length < 2 && !hasFiringKeptMotor))) return null;
   } else {
     const missing = missingLaunchLoadoutDelayText(run);
@@ -288,12 +312,13 @@ export function candidateDelayText(run: LaunchDelayEvidence & Pick<SimRun, 'dela
     shown = legacy;
   }
   const delays = new Map(resolution?.mounts.map(d => [d.mountId, d[field]]));
-  const values = shown.map(m => m.ignition === 'never' ? 'unlit' : delays.get(m.mountId) ?? null);
+  const values = shown.map(m => m.ignition ?? delays.get(m.mountId) ?? null);
   if (mode === 'details' && values.every(value => value === values[0])) return null;
   return shown.map((m, i) => {
     const name = noteText(m.mountName).trim() || noteText(m.mountId);
     const value = values[i];
-    return `${name}: ${value === 'unlit' ? 'did not ignite'
+    return `${name}: ${value === 'never' ? 'did not ignite'
+      : value === 'after-landing' ? 'ignited after landing'
       : value === 'plugged' ? 'P' : value == null ? 'unavailable' : format(value)}`;
   }).join('; ');
 }
@@ -330,7 +355,7 @@ export function batchLoadoutText(run: LoadoutRun): string | null {
     const only = run.batchMounts.length === 1 ? run.batchMounts[0]! : undefined;
     const maker = only?.role === 'candidate' && typeof run.manufacturer === 'string' ? noteText(run.manufacturer).trim() : '';
     const prefix = maker && !only?.motor?.startsWith(`${maker} `) ? `${maker} ` : '';
-    return severalTargets || (only && only.count > 1) || run.batchMounts.some(m => m.role !== 'candidate' || m.ignition === 'never')
+    return severalTargets || (only && only.count > 1) || run.batchMounts.some(m => m.role !== 'candidate' || m.ignition !== undefined)
       ? prefix + mountLoadoutText(namedBatchMounts(run.batchMounts)) : null;
   }
   const cached = legacyLabels.get(run);

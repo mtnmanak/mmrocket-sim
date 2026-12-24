@@ -155,7 +155,7 @@ export function flightExportInput(input: ExportFlightState, hardwareCache: Expor
         hardwareDelta ??= calculateHardwareDeltaKg();
         return hardwareDelta;
       };
-      // The design hash and revision flags do not depend on hardware delta.
+      // The design hashes, mount paths and revision flags do not depend on hardware delta.
       const state = { ...provenanceKeyOf({ tree: resolved.tree, physicsKey: physicsKeyOf(resolved.tree.components),
         assigned: motors, refusedMountIds: refusals, hardwareDeltaKg: 0, launch,
         aero: { aeroMode, effectiveKbf, autoSupersonic } }), motors, getHardwareDeltaKg };

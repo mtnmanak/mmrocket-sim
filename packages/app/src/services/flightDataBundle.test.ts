@@ -110,7 +110,10 @@ describe('flight-data bundle', () => {
     expect(Number(series[2]?.split(',').at(-1))).toBeCloseTo(90, 7);
     const groupDelays: SimRun['groupDelays'] = [
       { group: 1, mounts: [{ mountPath: 'mp1:stage[0]/bodytube[0]', delayS: 0 }] },
-      { group: 2, mounts: [{ mountPath: 'mp1:stage[0]/bodytube[1]', delayS: 'plugged' }] },
+      { group: 2, mounts: [
+        { mountPath: 'mp1:stage[0]/bodytube[1]', delayS: 'plugged' },
+        { mountPath: 'mp1:stage[0]/bodytube[2]', delayS: null, ignited: false },
+      ] },
     ];
     const exportContext = runExportContext({ ...DEFAULT_CONDITIONS, launchAltitudeM: 1100,
       launchRodLengthM: 2.5, windAverage: 3, windStdDev: 0.5 });
@@ -135,7 +138,7 @@ describe('flight-data bundle', () => {
       'exportContext.launch.launchRodLengthM': 'm', 'exportContext.launch.windAverage': 'm/s',
       'exportContext.launch.windStdDev': 'm/s', appVersion: 'version string',
       'groupDelays[].group': 'one-based group index',
-      'groupDelays[].mounts[].delayS': 's from burnout, "plugged" for no charge, or null if the motor did not ignite',
+      'groupDelays[].mounts[].delayS': 's from burnout, "plugged" for no charge, or null if the motor did not ignite in flight',
     });
   });
 

@@ -125,7 +125,7 @@ import { UnitChip } from './components/UnitChip.js';
 import { noticeQuantity, fmtSi, INITIAL_UNITS } from './prefs/units.js';
 import type { FlownAutoDelays } from './services/orkExportMotors.js';
 import { withAuto, withDelay, withPlugged } from './services/mountDelayEdits.js';
-import { delayMountsOf, validDelayResolution, resolutionMatchesPolicy } from './services/autoDelaySolver.js';
+import { delayMountsOf, resolutionMatchesPolicy } from './services/autoDelaySolver.js';
 import { adjustableDelayRange, delayConstraint, delayPolicy, fixedPluggedOnly, isCustomAdjustableDelay, policyDelayOptions, revisedFixedDefault } from './services/motorDelayPolicy.js';
 import { FixedMotorDelayPicker } from './components/FixedMotorDelayPicker.js';
 import { autoDelayCardText } from './components/MountDelayReport.js';
@@ -160,7 +160,7 @@ import {
 import {
   AERO_MODEL_CHANGED, BARROWMAN_TRANSONIC_MARGIN_NOTE, aeroModelLabel, barrowmanMach2Evidence, changedSinceRun,
   currentModelLabel, formatFlightChartLabel, formatRunWhenProse, formatStability, describeRunChanges,
-  hasAerodynamicForce, hasLoadedCg, shownStability, runMatchesDesign, runMatchesModel, runMatchesReplayDesign,
+  delaysAtCurrentMounts, hasAerodynamicForce, hasLoadedCg, previousAutoDelayRun, shownStability, replayMountsForRun, runMatchesDesign, runMatchesModel, runMatchesReplayDesign,
   runStoppedEarly, storedSimCost,
   type DesignMatchKey, type MotorMeta, type SimRun,
 } from './services/simReport.js';
@@ -1818,8 +1818,8 @@ export function App() {
   // motors, so every label the user reads — the chooser, the Launch warning,
   // the scope wording, a run's record and Batch's — comes from this list, or a
   // run flown on a D12-5 was filed under “[C6-5]” (review of b9-int, finding 1).
-  const liveConfigs = useMemo(() => withActiveConfigSynced(savedConfigs, activeConfigId, mountMotors, unmatchedRefs),
-    [savedConfigs, activeConfigId, mountMotors, unmatchedRefs]);
+  const liveConfigs = useMemo(() => withActiveConfigSynced(savedConfigs, activeConfigId, mountMotors, unmatchedRefs, tree),
+    [savedConfigs, activeConfigId, mountMotors, unmatchedRefs, tree]);
   const liveActiveLayer = liveConfigs.find(c => c.id === activeConfigId);
   const overrideConfigLabel = useMemo(() => liveActiveLayer ? savedConfigLabel(liveActiveLayer, tree) : null,
     [liveActiveLayer, tree]);
@@ -3055,7 +3055,9 @@ export function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Show charts fills the ref-backed cache before clearing reflying
   [flightHistory, provenanceKey, result, reflightCache, reflying]);
   const recoveryFlight = useMemo(() => {
-    const run = flightHistory.find(r => !r.importedSummary && runMatchesDesign(r, provenanceKey, { includeSeriesRevisions: false }));
+    // The sizing panels join saved branch and deployment evidence by session IDs.
+    const run = flightHistory.find(r => !r.importedSummary && r.designKey === provenanceKey.designKey
+      && runMatchesDesign(r, provenanceKey, { includeSeriesRevisions: false }));
     if (run && !run.refusedMountIds?.length && Number.isFinite(run.maxAltitude) && !runStoppedEarly(run)) {
       return run;
     }
@@ -3167,8 +3169,8 @@ export function App() {
       // would otherwise be silently one model behind.
       const current = { supersonic: effectiveSupersonic, kbf: effectiveKbf, hybrid: effectiveHybrid };
       const res = reflyRun(built.rocket, {
-        assigned, tree: flightTree, hardware: built.hardware, refusedMountIds, primaryMountId: recordedPrimaryMountId(run, primaryMountId),
-        delayS: run.delayS, delayResolution: run.delayResolution,
+        assigned, tree: flightTree, hardware: built.hardware, refusedMountIds,
+        ...replayMountsForRun(run, flightTree, recordedPrimaryMountId(run, primaryMountId)), delayS: run.delayS,
         motorIdentityVerified: true,
         simOptions: kernelSimOptions(replayLaunchFor(run, launch), { aeroMode: effectiveHybrid ? 'hybrid' : effectiveSupersonic ? 'supersonic' : 'classic', effectiveKbf }),
         fly: current,
@@ -3223,9 +3225,10 @@ export function App() {
       // two can differ — and a CSV that re-flew on today's model would be a
       // different flight from the plots it sits under, under the same name.
       return reflyRun(built.rocket, {
-        assigned, tree: flightTree, hardware: built.hardware, refusedMountIds, primaryMountId: recordedPrimaryMountId(lastRun, primaryMountId),
+        assigned, tree: flightTree, hardware: built.hardware, refusedMountIds,
+        ...replayMountsForRun(lastRun, flightTree, recordedPrimaryMountId(lastRun, primaryMountId)),
         // Auto delay flew the rounded optimum, recorded on the run.
-        delayS: lastRun.delayS, delayResolution: lastRun.delayResolution,
+        delayS: lastRun.delayS,
         motorIdentityVerified: true,
         simOptions: { ...kernelSimOptions(replayLaunchFor(lastRun, launch), { aeroMode: lastRun.aeroModel ?? 'classic', effectiveKbf: wasKbf }), series: 'full' },
         fly: { supersonic: wasSupersonic, kbf: wasKbf, hybrid: lastRun.aeroModel === 'hybrid' },
@@ -4609,28 +4612,22 @@ export function App() {
   }, [showMountCards, components, mounts]);
   const mountDelayHistory = useMemo(() => {
     if (!showMountCards) return null;
-    const current = flightHistory.find(r => runMatchesDesign(r, provenanceKey, { includeSeriesRevisions: false })
-      && resolutionMatchesPolicy(r.delayResolution, flownDelayMounts));
-    if (current) return { current, previous: null };
+    for (const run of flightHistory) {
+      if (!runMatchesDesign(run, provenanceKey, { includeSeriesRevisions: false })) continue;
+      const delayResolution = delaysAtCurrentMounts(run, provenanceKey.mountPaths);
+      if (resolutionMatchesPolicy(delayResolution, flownDelayMounts)) {
+        return { current: { ...run, delayResolution }, previous: null };
+      }
+    }
     // A mount's previous Auto delay belongs to this design and motor,
     // including saved batch candidates. Mount IDs alone are not unique.
     const previous = new Map(mounts.map(m => {
       const motorIdentity = flownDelayMounts.find(mount => mount.mountId === m.id)?.motorIdentity;
-      return [m.id!, flightHistory.find((r) => r.designKey === provenanceKey.designKey
-          && (typeof r.motorDataKeys === 'object' && r.motorDataKeys !== null && !Array.isArray(r.motorDataKeys)
-            ? overrideFor(r.motorDataKeys, m.id!) !== undefined
-              && overrideFor(r.motorDataKeys, m.id!) === overrideFor(provenanceKey.motorDataKeys, m.id!)
-            : r.motorDataKey === undefined || r.motorDataKey === provenanceKey.motorDataKey)
-          && validDelayResolution(r.delayResolution)
-          && r.delayResolution.mounts.some((d) => d.mountId === m.id && d.mode === 'auto'
-            // Matching fingerprints or the whole motor-set key establish the motor.
-            // Only a historical record without those needs the evidence identity.
-            && (overrideFor(r.motorDataKeys, m.id!) !== undefined
-              || r.motorDataKey !== undefined || r.motorSetKey === provenanceKey.motorSetKey
-              || d.motorIdentity === motorIdentity)))];
+      return [m.id!, previousAutoDelayRun(flightHistory, provenanceKey, m.id!,
+        overrideFor(flightState.mountMotors, m.id!), motorIdentity)];
     }));
-    return { current, previous };
-  }, [showMountCards, mounts, flightHistory, provenanceKey, flownDelayMounts]);
+    return { current: null, previous };
+  }, [showMountCards, mounts, flightHistory, provenanceKey, flownDelayMounts, flightState.mountMotors]);
   const loadedPickerMotors = useMemo(() => showMountCards
     ? catalogueLoadouts.flatMap(({ id, motors }) => Object.entries(motors).map(([mountId, motor]) => ({
         label: motor.label, manufacturer: motor.meta.manufacturer, motorId: motor.meta.motorId,
@@ -4897,7 +4894,8 @@ export function App() {
     [lastRun, provenanceKey],
   );
   const lastRunWarningAck = lastRun?.warningAckDesignId === warningAckDesignId
-    && !lastRun.batch && !lastRun.importedSummary && changedSince?.length === 0 ? warningAck : undefined;
+    && lastRun.designKey === provenanceKey.designKey && !lastRun.batch && !lastRun.importedSummary
+    && changedSince?.length === 0 ? warningAck : undefined;
   const previousFlight = lastRun && prefs.noteMode === 'compact' ? previousFlightOf(lastRun, runs) : undefined;
   // Each launch is announced once, in the render that first shows its flight, so it counts what Results shows.
   // A later unit change, mute or acknowledgement says nothing again.

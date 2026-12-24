@@ -1583,6 +1583,7 @@ it.each(['evidence identity', 'motor-set key', 'motor-data key'] as const)(
   const mount = motorMounts(session.tree)[0]!.id!;
   if (identityEvidence !== 'motor-data key') delete run.motorDataKey;
   delete run.motorDataKeys;
+  delete run.positionKeys;
   const autoMotor = { ...session.mountMotors![mount]!, meta: { ...session.mountMotors![mount]!.meta, autoDelay: true } };
   run.delayResolution = testResolution([[mount, autoMotor]], [7]);
   if (identityEvidence !== 'motor-set key') run.motorSetKey = 'another set';
@@ -1621,12 +1622,14 @@ it.each(['motorIdentity', 'motorDataKey', 'motorDataKeys'] as const)(
       // Without fingerprints, the historical fallback still needs the evidence identity.
       delete run.motorDataKey;
       delete run.motorDataKeys;
+      delete run.positionKeys;
       run.motorSetKey = 'another batch candidate set';
       run.delayResolution.mounts[0]!.motorIdentity = 'another batch candidate';
     }
     else if (key === 'motorDataKeys') run.motorDataKeys = { [mount]: 'another curve' };
     else {
       delete run.motorDataKeys; // A saved run before per-mount curve fingerprints.
+      delete run.positionKeys;
       run.motorDataKey = 'another curve';
     }
     localStorage.setItem(RUNS_KEY, JSON.stringify(saved));

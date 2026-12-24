@@ -1,11 +1,11 @@
 import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatSafetyLimit, formatSafetySpeedBand, invalidRecordedSafetyLimits, recordedSafetyLimits, type SafetyLimits } from '../services/safetyLimits.js';
 import { recordedConfiguration, runConfigurationHeading, runConfigurationLabel, runStatus } from '../services/runConfiguration.js';
-import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasKeptBatchMotors, missingLaunchLoadoutDelayText, motorCountScope, recordedScalarDidNotIgnite, reportedLaunchMotor, runMotorName, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
+import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasKeptBatchMotors, missingLaunchLoadoutDelayText, motorCountScope, multipleRecordedDelayMounts, PER_MOUNT_OPTIMA_UNAVAILABLE, recordedScalarDidNotIgnite, reportedLaunchMotor, runMotorName, separatelyScopedMotorMetadata, unavailableBatchDelayText } from '../services/batchLoadout.js';
 import { validDelayResolution } from '../services/autoDelaySolver.js';
 import { flownCd, flownCurveDisplay, formatMach, formatThrustToWeight } from '../services/runDisplay.js';
 import { guideExitValueLabel } from '../services/guideExitValues.js';
 import type { DesignMatchKey } from '../services/simReport.js';
-import { deploymentRole, openingPolicy } from '../services/simReport.js';
+import { deploymentRole, openingPolicy, runComparisonKeys } from '../services/simReport.js';
 import { normalizeFlightAdvisories } from '../prefs/flightAdvisories.js';
 import { Note } from './Note.js';
 import { WarningCode } from './WarningCode.js';
@@ -23,7 +23,7 @@ import { Modal } from './Modal.js';
 import { UnitChip } from './UnitChip.js';
 import {
   launchGuideExplanation, aeroModelLabel, branchEndingText, deploymentVerdict, openingVerdict, descentVerdict, formatRunLabel, formatRunStability, formatRunWhen, formatRunWhenProse, describeRunChanges,
-  ROLL_RATE_MEANINGFUL_RAD_S, runLabelText, runHasCaution, runHasDanger, runSafetyLimitsDisclosure, runStoppedEarly,
+  ROLL_RATE_MEANINGFUL_RAD_S, missedDeploymentWithUnavailableSpeed, runLabelText, runHasCaution, runHasDanger, runSafetyLimitsDisclosure, runStoppedEarly,
   isStabilityCaution, runStabilityState, WIND_BLOWS_TOWARD_DEG,
   STORED_DEPLOYMENT_SPEED_LABEL, type DeploymentReport, type DeploymentVerdict, type SimRun,
 } from '../services/simReport.js';
@@ -235,7 +235,10 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
   const launchStability = runStabilityState(run);
   const scopedMetadata = separatelyScopedMotorMetadata(run);
   const unavailableDelay = unavailableBatchDelayText(run) ?? missingLaunchLoadoutDelayText(run);
-  const unlitScalar = !validDelayResolution(run.delayResolution) && recordedScalarDidNotIgnite(run);
+  const validDelays = validDelayResolution(run.delayResolution);
+  const invalidDelays = !validDelays && run.delayResolution !== undefined;
+  const unlitScalar = !validDelays && recordedScalarDidNotIgnite(run);
+  const missedDeployment = missedDeploymentWithUnavailableSpeed(run);
   const visibleCheck = <T,>(value: T): T | null => stoppedEarly
     && value !== false && value !== 'caution' && value !== 'under' && value !== 'over' && value !== 'short-ok' ? null : value;
   const safeDeployment = visibleCheck(deploymentVerdict(run));
@@ -328,12 +331,13 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
           : 'Re-fly this design to download its raw flight data — time series aren’t saved with run history.'}
       </p>
       {unavailableDelay ? <p className="simdet-delay">{unavailableDelay}</p>
-        : <MountDelayReport resolution={run.delayResolution} run={run} mountOrder={mountOrder} />}
+        : validDelays ? <MountDelayReport resolution={run.delayResolution} run={run} mountOrder={mountOrder} />
+        : invalidDelays ? <p className="simdet-delay">Per-mount delays unavailable because the saved record is invalid or incomplete.</p> : null}
       {!unavailableDelay && unlitScalar && <p className="simdet-delay">Primary motor ejection delay: Did not ignite</p>}
-      {!unavailableDelay && !unlitScalar && !run.delayResolution && (run.optimumDelayS != null || run.recommendedDelayS != null) && (
+      {!unavailableDelay && !unlitScalar && !validDelays && (Number.isFinite(run.optimumDelayS) || Number.isFinite(run.recommendedDelayS)) && (
         <p className="simdet-delay">
-          Legacy summary optimum <strong>{s(run.optimumDelayS, 1)} s</strong>
-          {run.recommendedDelayS != null && (
+          Legacy summary{Number.isFinite(run.optimumDelayS) && <> optimum <strong>{s(run.optimumDelayS, 1)} s</strong></>}
+          {Number.isFinite(run.recommendedDelayS) && (
             <> · recommended (drill to fit) <strong>{run.recommendedDelayS} s</strong></>
           )}
           {' '}· flown with{' '}
@@ -341,6 +345,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
             {Number.isFinite(run.delayS) ? `${run.delayS} s`
               : run.delayS === Infinity ? 'plugged (no ejection charge)' : 'unknown delay'}
           </strong>
+          {(invalidDelays || multipleRecordedDelayMounts(run)) && <> · {PER_MOUNT_OPTIMA_UNAVAILABLE}</>}
         </p>
       )}
       {limits && <p className="simdet-comments">
@@ -518,7 +523,11 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
               <Row label={rodLimit !== undefined && rodLimit !== DEFAULT_SAFETY_LIMITS.minRodExitVelocity
                 ? `Lift-off speed OK (${speedCheckLimit(formatSafetyLimit('minRodExitVelocity', rodLimit, prefs.units, true), '≥')})` : 'Lift-off speed OK'} {...(() => { const v = safety.minRodExitVelocity === undefined ? unavailableVerdict : verdict(visibleCheck(run.safeLiftoffSpeed)); return { value: v.text, bad: v.bad }; })()} />
               <Row label="Thrust : weight OK" {...(() => { const v = safety.minThrustToWeight === undefined ? unavailableVerdict : verdict(visibleCheck(run.safeThrustToWeight)); return { value: v.text, bad: v.bad }; })()} />
-              <Row label="Safe deployment" good={safeDeployment === true} {...(() => { const v = invalid.has('maxDeploymentVelocity') ? unavailableVerdict : verdict(safeDeployment); return { value: v.text, bad: v.bad, warn: v.warn }; })()} />
+              <Row label="Safe deployment" good={safeDeployment === true} {...(() => {
+                const v = missedDeployment ? { text: missedDeployment, bad: false, warn: true }
+                  : invalid.has('maxDeploymentVelocity') ? unavailableVerdict : verdict(safeDeployment);
+                return { value: v.text, bad: v.bad, warn: v.warn };
+              })()} />
               <Row label={safety.maxLandingRate === undefined ? 'Landing rate OK' : `Landing rate OK (${speedCheckLimit(formatSafetyLimit('maxLandingRate', safety.maxLandingRate, prefs.units, true), '≤')})`} {...(() => { const v = safety.maxLandingRate === undefined ? unavailableVerdict : verdict(visibleCheck(run.safeLandingRate ?? null)); return { value: v.text, bad: v.bad }; })()} />
               <Row label="Static margin" {...(() => {
                 const st = visibleCheck(launchStability);
@@ -693,8 +702,12 @@ export function SimHistory({
     try {
       const first = runs[0]!;
       const rocket = typeof first.rocket === 'string' ? first.rocket.trim() : '';
-      const designKeys = new Set(runs.map(run => run.designKey).filter(key => typeof key === 'string' && key));
-      const sharedName = rocket && designKeys.size < 2
+      const differentDesigns = runs.some((run, index) => runs.slice(0, index).some(other => {
+        const { saved, current } = runComparisonKeys(run, other);
+        return typeof saved.designKey === 'string' && !!saved.designKey
+          && typeof current.designKey === 'string' && !!current.designKey && saved.designKey !== current.designKey;
+      }));
+      const sharedName = rocket && !differentDesigns
         && runs.every(run => typeof run.rocket === 'string' && run.rocket.trim() === rocket);
       const filename = stampedName(sharedName ? noteText(rocket) : 'history', 'run-table', format);
       if (format === 'csv') {

@@ -16,6 +16,7 @@ import { MAX_STORED_WARNINGS } from './storedWarnings.js';
 import { summaryOf } from './storedRunIdentity.js';
 import { escapeXmlAttr } from './xmlUtil.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
+import { delayMountsOf } from './autoDelaySolver.js';
 import { unreadableBackupKey } from './storeBackup.js';
 import { tableToXlsx } from './xlsx.js';
 
@@ -139,6 +140,34 @@ it('V255-TESTS round-trips branch endings, attained height and the canted-fin fl
   expect(damaged).not.toHaveProperty('cantedFins');
   expect(damaged?.branches).toEqual([branch]);
   expect(damaged?.id).toBe('damaged');
+});
+
+it('Dec21:BX-1 drops damaged position keys and does not mark another design Current', () => {
+  const positionKeys = { designKey: 'current-position', motorSetKey: 'motor-position', motorDataKey: 'curve-position' };
+  const assigned: [string, ReturnType<typeof testMotor>][] = [['mount', testMotor(false, 5)]];
+  const delayResolution = testResolution(assigned, [5]);
+  const current = { designKey: 'current-session', motorSetKey: 'same-motor', motorDataKey: 'curve-session',
+    conditionsKey: 'pad', positionKeys, delayMounts: delayMountsOf(assigned), aeroMode: 'classic', effectiveKbf: false,
+    autoSupersonic: false, hasNozzle: false } satisfies DesignMatchKey;
+  const other = mkRun('other-design', { designKey: 'other-session', motorSetKey: current.motorSetKey,
+    conditionsKey: current.conditionsKey, aeroModel: 'classic', rogersKbf: false, delayResolution,
+    positionKeys: { ...positionKeys, designKey: '' } });
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([other]));
+  expect.soft(runStatus(other, current).label).toBe('Changed');
+  const [restored] = loadRuns();
+  expect.soft(restored).not.toHaveProperty('positionKeys');
+  expect(runStatus(restored!, current).label).toBe('Changed');
+});
+
+it('Dec21:S7a-b1 exports the late reported Launch mount in both workbook delay cells', () => {
+  const saved = mkRun('late-primary', { delayMountId: 'late', batchMounts: [
+    { mountId: 'late', mountName: 'Delayed tube', motor: 'Test A', count: 1, role: 'candidate', ignition: 'after-landing' },
+    { mountId: 'live', mountName: 'Launch tube', motor: 'Test B', count: 1, role: 'kept' },
+  ], delayResolution: testResolution([['late', testMotor(false, 5)], ['live', testMotor(false, 4)]], [5, 4]) });
+  const workbook = runsToTable([saved]);
+  expect.soft(workbook.rows[0]?.[workbook.headers.indexOf('Delay (s)')]).toBe('Ignited after landing');
+  expect(workbook.rows[0]?.[workbook.headers.indexOf('Delay by mount (s)')])
+    .toBe('Delayed tube: ignited after landing; Launch tube: 4');
 });
 
 it('keeps the successful history write status when the optional fingerprint exceeds quota', () => {
@@ -1131,6 +1160,18 @@ describe('stored motor fingerprints and recovery evidence', () => {
   it('keeps a valid refusedMountIds list', () => {
     localStorage.setItem(KEY, JSON.stringify([{ ...mkRun('kept'), refusedMountIds: ['pod-mmt'] }]));
     expect(loadRuns()[0]!.refusedMountIds).toEqual(['pod-mmt']);
+  });
+
+  it('Dec21:BX-1 keeps refused mount paths only when each belongs to a refused mount', () => {
+    const path = 'mp1:stage[0]/bodytube[0]/innertube[0]';
+    const read = (refusedMountIds: unknown, refusedMountPaths: unknown) => {
+      localStorage.setItem(KEY, JSON.stringify([{ ...mkRun('kept'), refusedMountIds, refusedMountPaths }]));
+      return loadRuns()[0]!.refusedMountPaths;
+    };
+    expect(read(['pod-mmt'], [path])).toEqual([path]);
+    for (const [ids, paths] of [[['pod-mmt'], ['nope']], [['pod-mmt'], [path, path]], [['pod-mmt'], path], [undefined, [path]]]) {
+      expect(read(ids, paths)).toBeUndefined();
+    }
   });
 
   const separation = { type: 'STAGE_SEPARATION', time: 3, sourceId: 'booster' };

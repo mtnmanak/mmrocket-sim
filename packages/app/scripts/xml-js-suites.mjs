@@ -64,6 +64,8 @@ export const XML_JS_SUITES = [
   'src/services/rasaeroFile.laneAudit.test.ts',
   'src/services/rocksimFile.audit.test.ts',
   'src/services/comparisonProducers.test.ts',
+  // Dec21:BX-1: a flight matches the design it flew after the same .ork is opened again.
+  'src/services/exportAssembly.test.ts',
   // F8/F9: restored flight data survives a file round-trip through either parser.
   'src/services/storedStateRepairs.test.ts',
   'src/services/noticeBoundaries.test.ts',

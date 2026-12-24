@@ -7,7 +7,7 @@ import { restoredWarnings, storedWarnings } from './storedWarnings.js';
 import { csvCell } from './csvUtil.js';
 import { BAROMETRIC_ALTITUDE_LABEL } from './barometricAltitude.js';
 import { validFlownCurveReport } from './flownCurves.js';
-import { commentAcksAlign, deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, incompleteFlightWarning, normalizeRunCommentTypes, reconcileRunStability, runSafetyLimitsText, runStabilityState, runStoppedEarly, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
+import { commentAcksAlign, deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, hasPositionKeys, incompleteFlightWarning, missedDeploymentWithUnavailableSpeed, normalizeRunCommentTypes, reconcileRunStability, runSafetyLimitsText, runStabilityState, runStoppedEarly, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
 import { flownMaxFlightTimeS, MAX_FLIGHT_TIME_S_RANGE } from './launchConditions.js';
 import { isAeroModel } from './aeroProvenance.js';
 import { batchRodExitSpeedLabel, railNeeded, railNeededResultCell, railNeededHeader } from './railNeeded.js';
@@ -298,10 +298,13 @@ export function loadRuns(): SimRun[] {
       if (r.motorDataKeys !== undefined && (typeof r.motorDataKeys !== 'object'
         || r.motorDataKeys === null || Array.isArray(r.motorDataKeys)
         || !Object.values(r.motorDataKeys).every((v) => typeof v === 'string'))) delete r.motorDataKeys;
+      if (!hasPositionKeys(r)) delete r.positionKeys;
       // A refusal list that is not one is no list: the run then reads as it
       // did before the field, its configuration's refusals unknown.
       if (r.refusedMountIds !== undefined && (!Array.isArray(r.refusedMountIds)
         || !r.refusedMountIds.every((v) => typeof v === 'string'))) delete r.refusedMountIds;
+      if (r.refusedMountPaths !== undefined && (!Array.isArray(r.refusedMountPaths) || r.refusedMountPaths.length !== r.refusedMountIds?.length
+        || !r.refusedMountPaths.every((v) => typeof v === 'string' && validMotorMountPath(v)))) delete r.refusedMountPaths;
       // Keep only complete recovery evidence, using matchingRecoveryEvents' rules.
       const events = r.recoveryEvents;
       if (events !== undefined && (!Array.isArray(events) || !events.every((e) =>
@@ -822,7 +825,10 @@ function buildColumns(u: UnitSelection | undefined, railThreshold: number | unde
   ['Recommended delay (s)', (r) => delayText(r, 'recommendedDelay') ?? round(r.recommendedDelayS)],
   [recordedChecks?.rod ? 'Lift-off speed OK (recorded flight check)' : 'Lift-off speed OK', r => checkFlag(r, 'minRodExitVelocity', r.safeLiftoffSpeed)],
   [recordedChecks?.thrust ? 'Thrust:weight OK (recorded flight check)' : 'Thrust:weight OK', r => checkFlag(r, 'minThrustToWeight', r.safeThrustToWeight)],
-  ['Safe deployment', (r) => { const v = deploymentVerdict(r); return v === 'caution' ? 'caution' : checkFlag(r, 'maxDeploymentVelocity', v); }],
+  ['Safe deployment', (r) => {
+    const v = deploymentVerdict(r);
+    return missedDeploymentWithUnavailableSpeed(r) ?? (v === 'caution' ? 'caution' : checkFlag(r, 'maxDeploymentVelocity', v));
+  }],
   ['Static margin OK', (r) => {
     if (r.importedSummary) return '';
     const state = runStabilityState(r);

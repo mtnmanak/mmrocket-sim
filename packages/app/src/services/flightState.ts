@@ -1,5 +1,5 @@
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
-import { findNode, nameOr } from '../tree/treeModel.js';
+import { findNode, kernelStageIdByNode, nameOr } from '../tree/treeModel.js';
 import { snapshotLoadedConfig } from './configSnapshot.js';
 import { ownEntry } from './ownEntry.js';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SavedConfig,
@@ -17,6 +17,23 @@ export function sparsify<T extends FlightTuple>(defaultTuple: T, tuple: T): T | 
 
 export function overrideFor<T>(overrides: OverrideMap<T>, id: string): T | undefined {
   return ownEntry(overrides, id);
+}
+
+/**
+ * A configuration's stage marks with its working motors. Loading a motor into a stage that was switched off and held none
+ * switches it on: the app flies that motor, and a file that still left the stage out would fly another rocket. A stage
+ * that came switched off WITH a motor keeps its mark, because there the file says both.
+ */
+export function stageActivenessWith(tree: RocketTree, config: Pick<SavedConfig, 'stageActiveness' | 'motors' | 'unmatchedRefs'>,
+  motors: Readonly<Record<string, MountMotor>>): Record<string, boolean> | undefined {
+  const marks = config.stageActiveness;
+  if (!marks || !Object.values(marks).includes(false)) return marks;
+  const stageOf = kernelStageIdByNode(tree);
+  const stagesOf = (mountIds: readonly string[]) => new Set(mountIds.map(id => stageOf.get(id)));
+  const held = stagesOf([...Object.keys(config.motors), ...Object.keys(config.unmatchedRefs ?? {})]);
+  const loaded = stagesOf(Object.keys(motors));
+  const on = Object.keys(marks).filter(id => !marks[id] && loaded.has(id) && !held.has(id));
+  return on.length ? { ...marks, ...Object.fromEntries(on.map(id => [id, true])) } : marks;
 }
 
 /** Current stages which the file marks inactive but the simulator includes. */

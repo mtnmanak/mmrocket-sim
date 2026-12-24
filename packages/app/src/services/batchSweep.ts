@@ -32,7 +32,7 @@ import { overrideFor } from './flightState.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import type { DelayResolution } from './autoDelaySolver.js';
 import { flyLaunch, installedMounts, writeMountMotor } from './flightRunner.js';
-import { firingMotors, flownCurveReports } from './flownCurves.js';
+import { firingMotors, flownCurveReports, ignitionEvidence } from './flownCurves.js';
 import { flownMaxFlightTimeS, kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { NON_PHYSICAL_COMPONENT_KEYS, physicsKeyOf, provenanceKeyOf } from './designDerivation.js';
 import { CATALOGUE_LINK_KEYS } from './presets.js';
@@ -1087,8 +1087,7 @@ async function runOwnedBatchSweep(
     candidateIgnitionSourceId?: string): BatchMountRecord[] | undefined => {
     const motors: Parameters<typeof loadoutMotorNames>[0][number][] = [];
     const delayByMount = new Map(delays.map(record => [record.mountId, record.flownDelay]));
-    const ignitionIds = new Set([...(result?.events ?? []), ...(result?.branches ?? []).flatMap(b => b.events)]
-      .filter(e => e.type === 'IGNITION' && e.motorMountId).map(e => e.motorMountId));
+    const { ignited: ignitionIds, afterLanding } = ignitionEvidence(result);
     const noMotorsFired = hasNoMotorsFiredAbort(result?.events);
     const records = motorMounts(flownTree).map(m => {
       const id = m.id!;
@@ -1111,7 +1110,8 @@ async function runOwnedBatchSweep(
         role: candidate !== undefined ? 'candidate' as const : kept ? 'kept' as const : 'empty' as const,
         motor: candidate || loaded ? '' : null,
         count: mountMotorCount(flownTree, id),
-        ...((kept || candidate !== undefined) && (ignitionIds.size > 0 ? !ignitionIds.has(id) : noMotorsFired || knownUnlitIgnition(
+        ...((kept || candidate !== undefined) && afterLanding.has(id) ? { ignition: 'after-landing' as const }
+          : (kept || candidate !== undefined) && (ignitionIds.size > 0 ? !ignitionIds.has(id) : noMotorsFired || knownUnlitIgnition(
           targetIgnition(candidate !== undefined ? candidateIgnitionSourceId ?? id : id).event,
           !hasIgnitionSourceStage(flownTree, id)))
           ? { ignition: 'never' as const } : {}),
@@ -1357,8 +1357,9 @@ async function runOwnedBatchSweep(
         })), tree);
       const appliedWeighed = weighed && targetIds.includes(weighed.mountId) && isWeighedCandidate(entry, weighed);
       const carriedWeighing = appliedWeighed && f.delayResolution.mounts.some(mount => mount.mountId === weighed.mountId);
+      const physicsComponents = (kbf ? keyTree : await classicKeyTree(tree, f.assigned, entry.motorId === loadedIdOnTarget)).components;
       const provenance = provenanceKeyOf({
-        physicsKey: physicsKeyOf((kbf ? keyTree : await classicKeyTree(tree, f.assigned, entry.motorId === loadedIdOnTarget)).components),
+        physicsKey: physicsKeyOf(physicsComponents), physicsComponents,
         tree: withFlownNozzleWeights(keyTree, weights),
         // The plugged exception flew Auto, whose design-page placeholder is 0.
         assigned: f.assigned.map(([id, mm]) => [id, targetIds.includes(id) ? {
@@ -1420,6 +1421,7 @@ async function runOwnedBatchSweep(
         motorSetKey: provenance.motorSetKey,
         motorDataKey: provenance.motorDataKey,
         motorDataKeys: provenance.motorDataKeys,
+        positionKeys: provenance.positionKeys,
       });
       if (multiple) run.batchTargetMountIds = [...targetIds];
       noteSweep(run);
@@ -1567,8 +1569,9 @@ async function runOwnedBatchSweep(
           }))),
           split.tree, split.mountGroups ? undefined : target.id, splitMountNames);
         const manuf = [...new Set(entries.map((e) => e.manufacturerAbbrev))].join('+');
+        const physicsComponents = (kbf ? keyTree : await classicKeyTree(split.tree, f.assigned, matchesLoaded === true)).components;
         const provenance = provenanceKeyOf({
-          physicsKey: physicsKeyOf((kbf ? keyTree : await classicKeyTree(split.tree, f.assigned, matchesLoaded === true)).components),
+          physicsKey: physicsKeyOf(physicsComponents), physicsComponents,
           tree: withFlownNozzleWeights(keyTree, weights),
           assigned: f.assigned.map(([id, mm]) => {
             const leg = groups.findIndex(ids => ids.includes(id));
@@ -1627,6 +1630,7 @@ async function runOwnedBatchSweep(
           motorSetKey: provenance.motorSetKey,
           motorDataKey: provenance.motorDataKey,
           motorDataKeys: provenance.motorDataKeys,
+          positionKeys: provenance.positionKeys,
         });
         if (split.mountGroups) run.batchTargetMountIds = [...allSplitIds];
         // The stored designation is the combo label so saved runs read right.

@@ -31,6 +31,7 @@ import { ackSubject, type AckKey } from '../services/warningAck.js';
 import * as fileName from '../services/fileName.js';
 import * as xlsx from '../services/xlsx.js';
 import { formatWarning, warningAckOf } from '../services/simWarnings.js';
+import { physicsKeyOf, provenanceKeyOf } from '../services/designDerivation.js';
 
 it('shows the flown curve, missing exit and unweighed mass alongside the altimeter comparison', () => {
   render(<SimRunDetails run={{ ...run(), maxAltitude: 100, barometricApogeeM: 93, unweighed: 'pad',
@@ -114,6 +115,28 @@ it('S13a-9-5 exports both formats with a numeric rocket name at the history boun
   }
   expect(download.mock.calls.map(([, filename]) => filename)).toEqual(['history-run-table.csv', 'history-run-table.xlsx']);
   expect(await download.mock.calls[0]![0].text()).toContain('12345');
+});
+
+it.each([
+  ['an identical design after a reopen', 0.6, false, 'Rocket'],
+  ['a body tube length change after a reopen', 0.7, false, 'history'],
+  ['a legacy run and a reopened run', 0.6, true, 'history'],
+] as const)('Dec21:BX-1 names the run table for %s', async (_label, length, legacy, filename) => {
+  const keys = (id: string, length: number) => {
+    const tree: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', length, children: [
+      { type: 'innertube', id, motorMount: true },
+    ] }] }] };
+    return provenanceKeyOf({ tree, physicsKey: physicsKeyOf(tree.components), assigned: [[id, testMotor(false, 5)]], hardwareDeltaKg: 0,
+      launch: DEFAULT_CONDITIONS, aero: { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false } });
+  };
+  const saved = { ...run(), rocket: 'Rocket', ...keys('original', 0.6) };
+  const reopened = { ...saved, id: 'reopened', ...keys('fresh', length), ...(legacy ? { positionKeys: undefined } : {}) };
+  const download = vi.spyOn(fileName, 'downloadBlob').mockResolvedValue(undefined);
+  render(<SimHistory runs={[saved, reopened]} onRunsChange={() => {}} />);
+  for (const format of ['csv', 'xlsx']) {
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes(`Run table (.${format})`))!.click());
+  }
+  expect(download.mock.calls.map(([, name]) => name)).toEqual([`${filename}-run-table.csv`, `${filename}-run-table.xlsx`]);
 });
 
 it.each(['clear', 'clear pending', 'rename', 'retry', 'replace', 'replace pending'] as const)('S3b-g8 dismisses stale history export results after %s', async action => {
@@ -2369,6 +2392,38 @@ it('preserves a missed deployment caution when the opening checks are unavailabl
   render(<SimHistory runs={[saved]} onRunsChange={() => {}} />);
   openTable();
   expect(host.querySelector('tr.motor-row .sr-only')?.textContent).toBe('Caution (some checks unavailable)');
+  // Dec21:S3b-b6
+  render(<SimRunDetails run={saved} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  const row = [...host.querySelectorAll('tr')].find(r => r.firstElementChild?.textContent === 'Safe deployment');
+  expect(row?.textContent).toContain('Missed deployment');
+  expect(row?.textContent).toContain('opening-speed checks unavailable');
+  const verdict = 'Missed deployment (caution) · opening-speed checks unavailable';
+  const [csvHeaders, csvRow] = runsToCsv([saved]).split(/\r?\n/)
+    .map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
+  expect.soft(csvRow?.[csvHeaders!.indexOf('Safe deployment')]).toBe(verdict);
+  const { headers, rows } = runsToTable([saved]);
+  expect(rows[0]?.[headers.indexOf('Safe deployment')]).toBe(verdict);
+  const print = designPrintHtml({ tree: defaultOracleTree, info: null, units: defaultOracleUnits[0]!,
+    radiusMode: 'diameter', withMotors: true, appVersion: 'test', changedSince: [], run: saved });
+  expect(print).toContain('Missed deployment (caution) · opening-speed checks unavailable');
+});
+
+it('Dec21:S3c-b11 explains an invalid saved delay vector and keeps the scalar summary', () => {
+  const saved = { ...run(), optimumDelayS: 4.8, delayResolution: { policy: 'invalid', mounts: [] } } as unknown as SimRun;
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([saved]));
+  render(<SimRunDetails run={loadRuns()[0]!} />);
+  expect(host.textContent).toContain('Per-mount delays unavailable');
+  expect(host.textContent).toContain('Legacy summary optimum 4.8 s');
+});
+
+it('Dec21:S3c-7 qualifies legacy optimum and recommendation cells in workbook mode', () => {
+  const saved = { ...run(), boosterMotors: ['Booster motor'], optimumDelayS: 4.8, recommendedDelayS: 5 };
+  const workbook = runsToTable([saved]);
+  expect(workbook.rows[0]?.[workbook.headers.indexOf('Optimal delay (s)')])
+    .toBe('Legacy summary optimum: 4.8 · Per-mount optima unavailable');
+  expect(workbook.rows[0]?.[workbook.headers.indexOf('Recommended delay (s)')])
+    .toBe('Legacy summary recommendation: 5 · Per-mount optima unavailable');
 });
 
 it.each([

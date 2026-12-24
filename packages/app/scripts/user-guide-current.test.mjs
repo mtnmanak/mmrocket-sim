@@ -38,6 +38,23 @@ it('describes the simulation-only setting displayed for Launch and Batch results
   expect(paragraph).toContain('Launch and Batch both label a simulation-only setting, for example **F25W (Custom simulation, 7 s)**.');
 });
 
+it('Dec21:S7c-1 describes where an excluded RASAero booster is disclosed and saved', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('When a RASAero simulation excludes a booster'));
+  expect(paragraph).toContain('**+ New from loaded motors** copies the inactive mark');
+  expect(paragraph).toContain('saved-run downloads and print report identify the carried stage');
+  expect(paragraph).toContain('downloading a recovery .ork keeps the inactive mark for that configuration');
+});
+
+it('Dec21:BX-8 describes why desktop flight time can extend past touchdown', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('**Flight time / time to apogee**'));
+  expect(paragraph).toContain("Desktop OpenRocket's total flight time ends at its last recorded time");
+});
+
+it('Dec21:S7a-b1 describes group delays for motors that did not ignite in flight', () => {
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('- **Group delays (s)**'));
+  expect(paragraph).toContain('A motor that did not ignite in flight has `delayS: null` and `ignited: false`.');
+});
+
 it('describes both keyboard focus destinations for Show all', () => {
   const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('After you activate **Show all**'));
   expect(paragraph).toContain('the selected tree row, or the rocket row if no component is selected');

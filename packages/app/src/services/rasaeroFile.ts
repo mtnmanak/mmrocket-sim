@@ -1970,6 +1970,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     c.stageMassNotes = overrideNotes(result);
     for (const [i, stage] of stages.entries()) {
       if (i === 0 || (text(sim, `:scope > IncludeBooster${i}`) ?? 'false').toLowerCase() === 'true') continue;
+      if (stage.id) c.stageActiveness = { ...c.stageActiveness, [stage.id]: false };
       const note = `${noteField(nameOr(stage, `Stage ${i + 1}`))} is excluded in RASAero simulation ${simNumbers.get(c.id)!}. `
         + 'In the app it flies along unpowered, adding drag and mass, so the flight differs from RASAero. '
         + 'To match RASAero, save a separate copy of the design, then delete that stage in the Design tab of the copy. Deleting it in this design removes it from every flight configuration.';

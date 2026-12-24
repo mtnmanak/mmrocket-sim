@@ -66,6 +66,16 @@ describe('FlyScreen', () => {
     expect(host.textContent).not.toContain(included);
     expect(host.textContent).not.toContain(unresolved);
   });
+
+  it.each(['names', 'mounts'])('Dec21:S3c-7 qualifies the archived scalar with recorded peer %s', evidence => {
+    mount({ run: { ...RUN, ...(evidence === 'names' ? { boosterMotors: ['Booster motor'] } : { batchMounts: [
+      { mountId: 'a', mountName: 'Main mount', motor: 'Main motor', role: 'candidate', count: 1 },
+      { mountId: 'b', mountName: 'Booster mount', motor: 'Booster motor', role: 'kept', count: 1 },
+    ] }) } });
+    expect(host.textContent).toContain('Legacy summary optimum');
+    expect(host.textContent).toContain('4.8 s');
+    expect(host.textContent).toContain('Per-mount optima unavailable');
+  });
   it('W4-r44 hands off a configuration select that disables while the loadout is pending', () => {
     const configs = [{ id: 'pending', name: 'Pending', isDefault: false, motors: {} }];
     mount({ configs, onApplyConfig: () => mount({ configs, configurationLoading: true }) });
