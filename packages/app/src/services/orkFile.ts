@@ -12,6 +12,7 @@ import { captureStageMass, completeStageMass, replaceStageMass } from './stageMa
 import { boundedNozzleDiameter } from '../tree/nozzles.js';
 import { configUuid, MAX_ORK_CONFIGURATIONS, snapshotLoadedConfig } from './configSnapshot.js';
 import { isLoneEmptyConfig } from './emptyConfig.js';
+import { MAX_STATED_GUIDES, validStatedGuides } from './statedGuides.js';
 import { INITIAL_UNITS, noticeEqual, noticeNumber, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import type { StageMassOverride } from './stageMassOverrides.js';
 import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelDefault, kernelNum } from '../tree/kernelDefaults.js';
@@ -52,7 +53,7 @@ import {
 } from './atmosphere.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { namedMotorManufacturer } from './motorManufacturer.js';
-import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple } from '../model/design.js';
+import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple, StatedGuide } from '../model/design.js';
 import { sparsify } from './flightState.js';
 import { flownIgnition, flownSeparation } from './flightOverrideSummary.js';
 import { appendNotes, cautionNote, flagNote, noteFlags, zeroBulkDensityNote, zeroDensityStandIn, type ImportNote } from './importNotes.js';
@@ -68,6 +69,18 @@ import type { ExMotor } from './exMotors.js';
 import { checkLegacyPositions, currentPlacementStamp, legacyPositionCandidates, recordCurrentPlacement } from './legacyPositionCheck.js';
 
 const ORK_FILLET_FALLBACK_ATTRIBUTE = 'mmrsim-fillet-fallback';
+const STATED_GUIDES_ATTRIBUTE = 'mmrsim-stated-guides';
+
+function readStatedGuides(config: XmlElement): { statedGuides?: StatedGuide[] } {
+  const raw = config.querySelector(':scope > name')?.getAttribute(STATED_GUIDES_ATTRIBUTE);
+  if (!raw || raw.length > MAX_STATED_GUIDES * 64) return {};
+  try {
+    const statedGuides: unknown = JSON.parse(raw);
+    return validStatedGuides(statedGuides) && statedGuides.length ? { statedGuides } : {};
+  } catch {
+    return {};
+  }
+}
 
 /**
  * .ork import/export for full component trees (P2.5 — all 17 editor types).
@@ -161,8 +174,8 @@ export interface OrkTreeImportResult {
    * to null when the file declares the ISA standard atmosphere, and one of
    * the two is when <atmosphere blank="…"> names it and it is exactly the
    * site-altitude standard: a blank this app's writer had to state, see
-   * readLaunchConditions). A .rkt fills only the site — latitude, longitude
-   * and site altitude — and only when both coordinates are usable (importRkt).
+   * readLaunchConditions). A .rkt can supply rod length independently of
+   * its site fields, which require both coordinates to be usable (importRkt).
    */
   launch?: Partial<LaunchConditions>;
   /**
@@ -205,6 +218,7 @@ export interface OrkFlightConfig {
   ignitions?: FlightOverrides['ignitions'];
   /** Imported ambiguous motor loadout; id-free reason, retained until explicitly repaired. */
   motorLoadoutRefusal?: string;
+  statedGuides?: StatedGuide[];
   /** Per-stage mass/CG snapshots derived from each RASAero simulation. */
   stageMassOverrides?: Record<string, StageMassOverride>;
   /** Import-time refusals and unresolved-motor cautions for these stage figures. */
@@ -666,6 +680,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       isDefault: c.getAttribute('default') === 'true',
       ...(text(c, ':scope > motorloadoutrefusal')
         ? { motorLoadoutRefusal: text(c, ':scope > motorloadoutrefusal')! } : {}),
+      ...readStatedGuides(c),
       motors: {},
       deployments: {},
       separations: {},
@@ -676,6 +691,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       if (c.name !== null) previous.name = c.name;
       if (c.isDefault) previous.isDefault = true;
       if (c.motorLoadoutRefusal) previous.motorLoadoutRefusal = c.motorLoadoutRefusal;
+      if (c.statedGuides) previous.statedGuides = c.statedGuides;
       cautionNote(notes, 'I08.duplicate-config', `Duplicate flight configuration “${noteField(c.id)}” was merged; later fields replace earlier fields.`);
     } else configById.set(c.id, c);
   }
@@ -2675,6 +2691,7 @@ export interface OrkExportConfig {
   fingerprintPadMass?: { kg: number; path: string };
   ignitions?: FlightOverrides['ignitions'];
   motorLoadoutRefusal?: string;
+  statedGuides?: StatedGuide[];
   stageMassOverrides?: Record<string, StageMassOverride>;
   id: string;
   /** Preserved file flags keyed by stage node id, including parallel boosters. */
@@ -3042,6 +3059,7 @@ export function exportOrk({
     separations: Record<string, OrkSeparationOverride>;
     ignitions?: FlightOverrides['ignitions'];
     motorLoadoutRefusal?: string;
+    statedGuides?: StatedGuide[];
     stageActiveness?: Record<string, boolean>;
     stageMassOverrides?: Record<string, StageMassOverride>;
     nozzles?: Record<string, number | null>;
@@ -3057,6 +3075,7 @@ export function exportOrk({
         ignitions: c.ignitions,
         stageActiveness: c.stageActiveness,
         ...(c.motorLoadoutRefusal ? { motorLoadoutRefusal: c.motorLoadoutRefusal } : {}),
+        statedGuides: c.statedGuides,
         stageMassOverrides: c.stageMassOverrides,
         nozzles: c.nozzles,
       }))
@@ -4130,7 +4149,11 @@ export function exportOrk({
   }
   for (const c of writeConfigs) {
     emit(2, `<motorconfiguration configid="${escapeXmlAttr(c.id)}"${c.id === defaultId ? ' default="true"' : ''}>`);
-    if (c.name !== null) emit(3, `<name>${escapeXml(c.name)}</name>`);
+    // Desktop 24.12 MotorConfigurationHandler.closeElement reads only the name
+    // text, and PlainTextHandler does not inspect its attributes.
+    const guides = c.statedGuides?.length
+      ? ` ${STATED_GUIDES_ATTRIBUTE}="${escapeXmlAttr(JSON.stringify(c.statedGuides))}"` : '';
+    if (c.name !== null || guides) emit(3, `<name${guides}>${escapeXml(c.name ?? '')}</name>`);
     // App extension: a reason, never a session-local mount id. Desktop ignores
     // it; ambiguous imports carry no guessed motors for desktop to fly either.
     if (c.motorLoadoutRefusal) emit(3, `<motorloadoutrefusal>${escapeXml(c.motorLoadoutRefusal)}</motorloadoutrefusal>`);

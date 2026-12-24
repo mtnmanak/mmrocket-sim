@@ -3,7 +3,7 @@ import { mountMotorCount } from '../tree/treeModel.js';
 import type { IgnitionEvent, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import type { MotorMeta } from '../services/simReport.js';
 import type { OrkDeployOverride, OrkMotorRef, OrkSeparationOverride } from '../services/orkFile.js';
-import { cleanNoteControls, noteText } from '../services/noteField.js';
+import { cleanNoteControls, noteField, noteText } from '../services/noteField.js';
 import { configuredMountMotorLabel } from '../services/motorLabels.js';
 
 /** Complete parameter objects, not field patches (FC-SPEC decision 1). SI: m and s. */
@@ -150,11 +150,14 @@ export interface SavedConfig {
   ignitions?: Record<string, IgnitionTuple>;
   /** Unresolved imported loadout: human-readable, with no component ids. Cleared by a motor assignment. */
   motorLoadoutRefusal?: string;
+  /** Guide lengths stated by the RockSim simulations represented by this configuration. */
+  statedGuides?: StatedGuide[];
   /** Per-stage mass/CG snapshots derived from each RASAero simulation. */
   stageMassOverrides?: Record<string, StageMassOverride>;
   /** Import-time cautions shown again when applying the RASAero configuration. */
   stageMassNotes?: string[];
-  /** Producer codes parallel to stageMassNotes; absent on older sessions. */
+  /** Producer codes parallel to stageMassNotes; absent on older sessions.
+   * Keep both stored names for autosaves. They also hold configuration-specific RockSim import notes. */
   stageMassNoteKinds?: string[];
   /** File stage activeness by node id. Preserved for round trips and disclosed when ignored in simulation. */
   stageActiveness?: Record<string, boolean>;
@@ -234,4 +237,20 @@ export function savedConfigLabel(c: SavedConfig, tree?: RocketTree,
     }) : c.unmatched ?? []),
   ].filter(Boolean);
   return labels.length ? `[${labels.join(', ')}]` : 'No motors';
+}
+
+/** Name the working configuration separately from the refusal recorded at import. */
+export function loadoutRefusalMessage(config: SavedConfig | undefined, tree: RocketTree): string | undefined {
+  if (!config?.motorLoadoutRefusal) return undefined;
+  return `Flight configuration “${noteField(savedConfigLabel(config, tree))}”. ${loadoutRefusalEvidence(config.motorLoadoutRefusal)}`;
+}
+
+export interface StatedGuide {
+  simulation: number;
+  lengthM: number | null;
+}
+
+/** Older RockSim saves contain the same refusal with an undecorated simulation name. */
+export function loadoutRefusalEvidence(refusal: string): string {
+  return noteText(refusal).replace(/^(Launch refused for Simulation \d+ \(\u201c[^\u201d]+\u201d)\):/, '$1, name in the file):');
 }

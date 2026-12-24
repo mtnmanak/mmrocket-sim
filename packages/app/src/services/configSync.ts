@@ -32,6 +32,7 @@ export function createLoadedConfig(state: {
     { ...snapshotConfigFamilies(state.savedConfigs), deployments: false, separations: false,
       stageActiveness: active && stageActivenessWith(state.tree, active, state.mountMotors) });
   Object.assign(config, snapshotFlightOverrides(state.tree, state.savedConfigs, state.activeConfigId, state.detachedOverrides ?? {}, state.mountMotors));
+  if (active?.statedGuides) config.statedGuides = active.statedGuides;
   if (Object.keys(state.unmatchedRefs).length) {
     config.unmatchedRefs = state.unmatchedRefs;
     config.unmatched = Object.values(state.unmatchedRefs).map(r => r.designation);

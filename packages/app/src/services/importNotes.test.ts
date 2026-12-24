@@ -376,7 +376,7 @@ describe('the open itself (importApply.ts: motor-match, pad mass, retained condi
   it('Caution for conditions kept from the previous design (.rkt); Information for a step the file states', () => {
     const kept = planImport(design({ motors: {}, sourceFormat: 'rkt', launch: undefined }), { working: {}, configs: {} },
       { launch: { ...DEFAULT_CONDITIONS, timeStepS: 0.05 }, text });
-    expect(tierOf(kept.note.group.lines, /^From a \.rkt the app reads only the launch site/)).toBe('caution');
+    expect(tierOf(kept.note.group.lines, /^The \.rkt supplied neither a launch site nor a Rod length/)).toBe('caution');
     const stated = planImport(design({ motors: {}, launch: { timeStepS: 0.02 } }), { working: {}, configs: {} },
       { launch: { ...DEFAULT_CONDITIONS, timeStepS: 0.05 }, text });
     expect(tierOf(stated.note.group.lines, /^The simulation time step setting is now 0\.02 s/)).toBe('information');

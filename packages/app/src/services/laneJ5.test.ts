@@ -331,12 +331,14 @@ it('S7c-b8 discloses a dropped weighing on an inactive .ork configuration in the
 });
 it.each([5, 28])('S1b-g6 omits overridden design trigger note %s', type => {
   const loaded = importRkt(rkt(body, `<SimulationEventList>${event(type)}</SimulationEventList>`, `<SimulationResultsList>${sim(event(5, 152.4))}</SimulationResultsList>`));
-  expect(loaded.notes.join(' ')).not.toMatch(/names none|does not recognise/);
+  expect(loaded.noteTiers?.filter(note => loaded.notes.includes(note.text)).map(note => note.kind))
+    .not.toContain('I11.altitude-trigger');
+  expect(loaded.notes.join(' ')).not.toContain('does not recognise');
   expect(loaded.notes.join(' ')).toContain('descending');
 });
 it('S1b-g6 tiers zero-altitude substitution as caution', () => {
   const loaded = importRkt(rkt(body, `<SimulationEventList>${event(5)}</SimulationEventList>`));
-  expect(loaded.noteTiers?.some(n => n.tier === 'caution' && n.text.includes('names none'))).toBe(true);
+  expect(loaded.noteTiers?.some(n => n.tier === 'caution' && n.text.includes('states 0 m'))).toBe(true);
 });
 it('S1b-g9 bounds omitted fin attached names', () => {
   const fin = `<FinSet><Name>Fin</Name><AttachedParts>${Array.from({ length: 50 }, (_, i) => `<X><Name>Child ${i}</Name></X>`).join('')}</AttachedParts></FinSet>`;
@@ -766,7 +768,7 @@ it('r4 S1b-g6 filters cached aggregate diagnostics by serial and keeps tiers at 
   const keys = loaded.noteTiers!.map(n => JSON.stringify([n.kind, n.tier, n.text, n.part ?? null]));
   expect(new Set(keys).size).toBe(keys.length);
   const fallback = importRkt(rkt(body, `<SimulationEventList>${event(5)}</SimulationEventList>`, `<SimulationResultsList>${sim()}</SimulationResultsList>`));
-  const note = fallback.notes.find(n => n.includes('names none'))!;
+  const note = fallback.notes.find(n => n.includes('states 0 m'))!;
   expect(note).toBeDefined();
   expect(fallback.noteTiers?.some(n => n.text === note && n.tier === 'caution')).toBe(true);
 });

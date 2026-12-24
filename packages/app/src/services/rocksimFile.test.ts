@@ -4309,6 +4309,24 @@ describe('.rkt simulations become flight configurations', () => {
     expect(r.chosenConfigId).toBe(r.configs[1]!.id);
     expect(r.notes.join(' ')).toMatch(/Simulation 1 \(“\[B4-4\]”\) in this file puts no motor on the launch stage/);
     expect(r.notes.join(' ')).toMatch(/Simulation 2 \(“\[B6-0\] \[A8-5\]”\) was opened instead/);
+    expect(r.notes.join(' ')).toContain('because it motors the launch stage'); // Dec21:S1b-3
+    expect(r.notes.join(' ')).not.toContain('would not leave the pad');
+  });
+
+  it('Dec21:S1b-3 says when a refused simulation was passed over', () => {
+    const refused = sim('Old', [{ slot: 2, code: 'B6', delay: 0 }]).replace('<EngineCount>1</EngineCount>', '<EngineCount>2</EngineCount>');
+    const r = importRkt(loadstar([refused, sim('Flyable', [{ slot: 2, code: 'B6', delay: 0 }])]));
+    expect(r.chosenConfigId).toBe(r.configs[1]!.id);
+    expect(r.notes.join(' ')).toMatch(/Simulation 1.*could not be loaded because its motor assignments were refused/);
+    expect(r.notes.join(' ')).not.toContain('puts no motor on the launch stage');
+  });
+
+  it('Dec21:S1b-3 names the refused booster assignment when only a sustainer configuration can open', () => {
+    const refused = sim('Old', [{ slot: 2, code: 'B6', delay: 0 }]).replace('<EngineCount>1</EngineCount>', '<EngineCount>2</EngineCount>');
+    const r = importRkt(loadstar([refused, sim('Sustainer only', [{ slot: 3, code: 'A8', delay: 5 }])]));
+    expect(r.chosenConfigId).toBe(r.configs[1]!.id);
+    expect(r.notes.join(' ')).toMatch(/Simulation 1 .* names a motor for Booster, but its loadout was refused/);
+    expect(r.notes.join(' ')).not.toContain('No simulation in this file puts a motor on Booster');
   });
 
   it('adds no note, and one configuration, when every simulation flies the same motors', () => {

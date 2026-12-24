@@ -1188,6 +1188,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // cover the same bounds and precision without changing either floor.
     // W4-r21(c) follows the .ork reader's positive-weighing rule. The Open
     // planner test covers zero, a negative value and non-finite values.
+    // Dec21:BX-22 moved the guide comparison to statedGuides.
     'services/importApply.ts': reviewedCensus.app['services/importApply.ts'],
     // W3A S2-9 removes "exceeded" from the Auto-selected model label.
     // The flight threshold is unchanged. aeroChoice and orkAero cover the label.
@@ -1361,7 +1362,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Combined with the two RASAero part markers above (+4 from 537): 537 + 4 + 1.
     // U2c reads the roughness attribute from the successful <finish> setter.
     // surfaceRoughness.test covers duplicate setters and invalid values.
-    'services/orkFile.ts': 543,
+    // Dec21:BX-22 bounds the guide attribute before decoding it. session.test
+    // covers rejected record counts and the recovery and share-link round trips.
+    'services/orkFile.ts': 544,
     // The canonicalizer has two markup literals (closing the XML declaration
     // and emitting a start tag). Motor inputs now serialize in orkFile above.
     'services/designFingerprint.ts': 2,
@@ -1412,7 +1415,13 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // ("…can still stop the estimate if its hole is too small for the motor").
     // Scope exemption: it states the Estimate rule and compares no quantity;
     // rocksimFile.test pins the singular and plural notes.
-    'services/rocksimFile.ts': 320,
+    // Dec21 guide admission (0.1–100 m), 0.01 mm agreement, and Cd note tier
+    // (20% of 0.75). Other new matches are XML or diagnostic-copy gates.
+    // rocksimFile.m3c.test exercises invalid, matching and conflicting records.
+    // Dec21:BX-22 r3 recognizes the existing writer's XML shape and caps the
+    // records kept per configuration. The live comparison now has its own census.
+    'services/rocksimFile.ts': 334,
+    'services/statedGuides.ts': 2,
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.
     // formatLoss.test covers adjacent, skipped and absent lower engines. No physical threshold changed.
@@ -1423,7 +1432,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W2J r2 names the Motors & Configuration tab in the folded-site remedy.
     // This label is static copy and adds no numeric comparison.
     // Dec21:BX-25 adds an explanation for an unreadable engine entry.
-    'services/noteExplanations.ts': 54,
+    // Dec21:S1b-b6 and Dec21:BX-22 explain fallback values in display copy.
+    // Dec21:BX-22 r3 removes the count from the folded-site explanation. Only copy changes.
+    'services/noteExplanations.ts': 55,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     // W3H S4a-g3 reuses the unit-aware limit text for restored and edited

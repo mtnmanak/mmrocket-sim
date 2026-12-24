@@ -133,7 +133,7 @@ describe('resolved RockSim recovery configurations', () => {
     const r = importRkt(fixture('', sim(event(12, 5))));
     expect(chute(r.tree)['deployEvent']).toBe('ejection');
     expect(chute(effective(r, 0))['deployEvent']).toBe('apogee');
-    expect(r.notes.join(' ')).toContain('Main at apogee (the file asks for an altitude but names none).');
+    expect(r.notes.join(' ')).toContain('Main: the file states 0 m (0 ft) and needs a positive altitude. The app deploys at apogee.');
   });
 
   it('inherits defaults for recovery devices without source serial numbers', () => {

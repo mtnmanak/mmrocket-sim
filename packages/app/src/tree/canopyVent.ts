@@ -60,3 +60,11 @@ export function ventLimit(canopy: ComponentNode): VentLimit | null {
   const diameter = num(canopy, 'diameter', CANOPY_DIAMETER_FALLBACK);
   return diameter > 0 ? { diameter, maxHole: diameter * SPILL_HOLE_MAX_FRACTION } : null;
 }
+
+/** A usable vent's flown diameter and the remaining fraction of canopy area. */
+export function flownCanopyVent(canopy: ComponentNode, holeDiameter: number) {
+  const limit = ventLimit(canopy);
+  if (!limit) return null;
+  const hole = Math.min(holeDiameter, limit.maxHole);
+  return { hole, areaFraction: 1 - (hole / limit.diameter) ** 2 };
+}

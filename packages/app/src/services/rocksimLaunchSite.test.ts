@@ -78,10 +78,10 @@ describe('.rkt launch site (board row 80)', () => {
     expect(refused[1]).toContain('Those settings will be used for the next flight');
     expect(unset[1]).toContain('including the launch site');
     expect(unset[0]).toMatch(/latitude 1\.571°, longitude -101\.593°, site altitude 0 m \(0 ft\); that latitude looks unset .* No launch site was taken from this record\. Check the launch conditions before flying\.$/);
-    expect(refused[0]).toMatch(/states its launch site as latitude 37°, longitude 0°, site altitude 213\.4 m \(700 ft\); .* reads no other launch condition from a \.rkt\. No launch site was taken from this record\. Check the launch conditions before flying\.$/);
+    expect(refused[0]).toMatch(/states its launch site as latitude 37°, longitude 0°, site altitude 213\.4 m \(700 ft\); .* No launch site was taken from this record\. Check the launch conditions before flying\.$/);
     // A file that states no site at all still hears the open's own line.
     expect(opened(rkt([{}]))).toEqual([
-      'From a .rkt the app reads only the launch site, and none was taken from this one — the Launch panel keeps the settings you had for the surface conditions. Check Launch conditions before flying.',
+      'The app reads only the launch site and the guide length from a .rkt, and this file states neither usable. Launch conditions keep the settings you had for the surface conditions. Check Launch conditions before flying.',
     ]);
   });
 
@@ -162,7 +162,8 @@ describe('.rkt launch site (board row 80)', () => {
     const r = importRkt(rkt([{}]));
     expect(r.launch).toBeUndefined();
     expect(r.launchSiteRefused).toBeUndefined();
-    expect(r.notes.some((n) => /launch site/.test(n))).toBe(false);
+    expect(r.notes.some((n) => /states its launch site/.test(n))).toBe(false);
+    expect(r.notes.join(' ')).toContain('this file states neither usable');
   });
 
   it('takes the coordinates without an altitude when the file states none, and clamps one out of range', () => {
@@ -189,11 +190,13 @@ describe('.rkt launch site (board row 80)', () => {
     expect(note).toContain('opened simulation “Site[U+201D][U+200B]”');
   });
 
-  it('the Launch panel note says what a .rkt open kept', () => {
+  it('the Launch conditions note says what a .rkt open kept', () => {
     expect(retainedLaunchNote('rkt', DEFAULT_CONDITIONS, undefined))
-      .toBe('From a .rkt the app reads only the launch site, and none was taken from this one — the Launch panel keeps the settings you had for the surface conditions. Check Launch conditions before flying.');
+      .toBe('The .rkt supplied neither a launch site nor a Rod length. Launch conditions keep the settings you had for the surface conditions. Check Launch conditions before flying.');
     expect(retainedLaunchNote('rkt', DEFAULT_CONDITIONS, { latitudeDeg: 40.8, longitudeDeg: -119.1, launchAltitudeM: 1190 }))
-      .toBe('From a .rkt the app reads only the launch site (latitude, longitude and site altitude) — the Launch panel keeps the settings you had for the other surface conditions. Check Launch conditions before flying.');
+      .toBe('The .rkt supplied latitude, longitude and site altitude. Launch conditions keep the settings you had for the other surface conditions. Check Launch conditions before flying.');
+    expect(retainedLaunchNote('rkt', DEFAULT_CONDITIONS, { latitudeDeg: 40.8, longitudeDeg: -119.1, launchAltitudeM: 1190, launchRodLengthM: 2 }))
+      .toContain('latitude, longitude, site altitude and Rod length.');
     expect(retainedLaunchNote('rkt', DEFAULT_CONDITIONS, undefined, true)).toContain('settings you had');
   });
 
@@ -206,7 +209,8 @@ describe('.rkt launch site (board row 80)', () => {
     expect(wild.launch?.longitudeDeg).toBe(-119.112);
     expect(wild.launch?.launchAltitudeM).toBe(1189.94);
     const wm = importRkt(readFileSync(WM!, 'utf8'));
-    expect(wm.launch).toBeUndefined();
+    expect(wm.launch?.latitudeDeg).toBeUndefined();
+    expect(wm.launch?.launchRodLengthM).toBeCloseTo(2.4384, 4);
     expect(siteNote(wm.notes)).toContain('longitude 0°');
   }, 30_000);
 });

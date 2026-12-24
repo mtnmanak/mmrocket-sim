@@ -1,5 +1,6 @@
 interface ConfigContent {
   motorLoadoutRefusal?: string;
+  statedGuides?: readonly unknown[];
   id: string;
   name: string | null;
   motors: Record<string, unknown>;
@@ -20,6 +21,7 @@ export function isLoneEmptyConfig(
   const lone = configs.length === 1 ? configs[0] : undefined;
   return !!lone && !lone.name?.trim() && Object.keys(lone.motors).length === 0
     && !lone.motorLoadoutRefusal
+    && !lone.statedGuides?.length
     && Object.keys(lone.unmatchedRefs ?? {}).length === 0
     && !Object.values(lone.stageActiveness ?? {}).includes(false)
     && [lone.stageMassOverrides, lone.nozzles, lone.deployments, lone.separations, lone.ignitions]

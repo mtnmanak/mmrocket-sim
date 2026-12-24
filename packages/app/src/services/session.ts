@@ -2,7 +2,8 @@ import { MAX_MACH_ALT_ROWS } from './machAltLimits.js';
 import { captureStageMass } from './stageMassOverrides.js';
 import { importedEjectionDelay } from './ejectionDelay.js';
 import { noteField } from './noteField.js';
-import { carryFlags, cautionNote, noteFlags } from './importNotes.js';
+import { carryFlags, cautionNote, isStringNoteArray, noteFlags } from './importNotes.js';
+import { validStatedGuides } from './statedGuides.js';
 import { restoredWarnings } from './storedWarnings.js';
 import { boundedOrkRunId } from './orkSummaryRunId.js';
 import { isAeroModel, validHybridBand, type AeroProvenance } from './aeroProvenance.js';
@@ -619,6 +620,11 @@ function readSession(restoreRoot: boolean): SessionState | null {
         const notes = carryFlags([...(s.treeRestoreNotes ?? [])], noteFlags(s.treeRestoreNotes ?? []));
         cautionNote(notes, 'G04.configs-removed', 'Unreadable saved configurations were removed.');
         s.treeRestoreNotes = notes;
+      }
+      for (const c of configs) {
+        if (!isStringNoteArray(c.stageMassNotes)) delete c.stageMassNotes;
+        if (!isStringNoteArray(c.stageMassNoteKinds)) delete c.stageMassNoteKinds;
+        if (!validStatedGuides(c.statedGuides)) delete c.statedGuides;
       }
       s.savedConfigs = configs;
     }

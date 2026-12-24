@@ -142,6 +142,7 @@ export function autosaveToOrk(s: SessionState): { xml: string; notes: string[]; 
     id: c.id, name: c.name, isDefault: c.isDefault,
     ...(c.stageActiveness ? { stageActiveness: c.stageActiveness } : {}),
     ...(c.motorLoadoutRefusal ? { motorLoadoutRefusal: c.motorLoadoutRefusal } : {}),
+    ...(c.statedGuides ? { statedGuides: c.statedGuides } : {}),
     motors: motorSet(s, c.id, c.motors, c.unmatchedRefs, 'refs', c.ignitions),
     ...(c.ignitions ? { ignitions: c.ignitions } : {}),
     ...(c.deployments ? { deployments: c.deployments } : {}),

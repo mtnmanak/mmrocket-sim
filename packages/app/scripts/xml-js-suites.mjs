@@ -171,6 +171,7 @@ export const XML_JS_SUITES = [
   'src/services/rasaeroStatedFigures.test.ts',
   'src/services/recoveryMass.test.ts',
   'src/services/rocksimFile.test.ts',
+  'src/services/rocksimFile.m3c.test.ts',
   // Row 121: descent/count and staging/delay anchors use the real RockSim reader.
   'src/services/recoveryDescent.peakOfFlight.test.ts',
   'src/services/rocksimStaging.peakOfFlight.test.ts',
@@ -206,6 +207,7 @@ export const XML_JS_SUITES = [
   // carries — on its import input, which reaches parseRse via parseMotorFile.
   // App.rodAim, App.weather and App.motorLink open designs through share links.
   'src/App.session.test.tsx',
+  'src/services/session.test.ts',
   'src/App.render.test.tsx',
   // Update auto-apply guards must protect real design imports with either parser.
   'src/App.swUpdate.test.tsx',

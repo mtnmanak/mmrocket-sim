@@ -2225,8 +2225,17 @@ describe('describeFile: the motor-independent fragment', () => {
     ['Show-off.CDX1', '82744079e952547ce3592003e6304e0995ba0499f995acf0ec3498354e0f28ee'],
     ['lemiv-motors.ork', 'edfe8b44864ff3393ed329e288c6327b0826c0755d9a3a86ff575d5be9c7eabb'],
   ])(
-    '%s ordinary .ork bytes match base 186df605 outside intentional angle and stage settings', async (file, expected) => {
+    '%s ordinary .ork bytes match base 186df605 outside intentional angle, stage and guide settings', async (file, expected) => {
       let xml = strFromU8(unzipSync(savedOrk(await opened(bytes(file), file)))['rocket.ork']!);
+      if (file === 'rocksimTestRocket1.rkt') {
+        // Dec21:BX-22. Normalize the settings and evidence from the one 1828.8 mm guide.
+        expect(xml.match(/<launchrodlength>[^<]+<\/launchrodlength>/g)).toEqual(['<launchrodlength>1.8288</launchrodlength>']);
+        xml = xml.replace('<launchrodlength>1.8288</launchrodlength>', '<launchrodlength>1</launchrodlength>');
+        expect(importOrk(xml).configs[0]?.statedGuides).toEqual([{ simulation: 1, lengthM: 1.8288 }]);
+        const guideAttribute = / mmrsim-stated-guides="[^"]+"/g;
+        expect(xml.match(guideAttribute)).toHaveLength(1);
+        xml = xml.replace(/\n +<name mmrsim-stated-guides="[^"]+"><\/name>/, '').replace(guideAttribute, '');
+      }
       if (file === 'Show-off.CDX1') {
         for (const tag of ['<angleoffset method="relative">', '<radialdirection>']) {
           expect(xml).toContain(tag + '-62.21742174552633');

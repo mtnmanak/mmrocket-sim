@@ -65,8 +65,14 @@ export type XmlList = ArrayLike<XmlElement> & Iterable<XmlElement>;
  * `Element` satisfies it structurally, so tests that hand the readers a DOM
  * element of their own still type-check.
  */
+interface XmlChild {
+  readonly nodeType: number;
+  readonly nodeValue: string | null;
+}
+
 export interface XmlElement {
   readonly tagName: string;
+  readonly childNodes?: ArrayLike<XmlChild>;
   readonly children: XmlList;
   readonly parentElement: XmlElement | null;
   readonly textContent: string | null;
@@ -82,6 +88,7 @@ export interface XmlElement {
  *  produced no root element is a refusal (XmlParseError), on both paths. */
 export interface XmlDocument {
   readonly documentElement: XmlElement;
+  readonly childNodes?: ArrayLike<XmlChild>;
   querySelector(selectors: string): XmlElement | null;
   querySelectorAll(selectors: string): XmlList;
 }
