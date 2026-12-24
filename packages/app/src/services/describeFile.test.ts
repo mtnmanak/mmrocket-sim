@@ -269,8 +269,9 @@ describe('describeFile: dry statics on the shipped data, no flight', () => {
     const out = await describeFile(strToU8(strFromU8(bytes(filename))
       .replace(/<Booster1LaunchWt>[^<]+/g, '<Booster1LaunchWt>0.5')), filename);
     const refused = (out.notes.import?.text ?? '').split('\n').find(line => line.includes('NOT applied from the RASAero simulation'));
-    expect(refused).toMatch(/Booster: its [^:]+ is LESS than/);
-    expect(refused).toMatch(/Booster: its stated CG [^:]+ is of the whole stack down to this stage\. .* without usable weights for the stage and the stack above it\./);
+    expect(refused).toMatch(/Booster keeps its computed mass and CG: Its <Booster1LaunchWt> .* is LESS than .*<SustainerLaunchWt>/);
+    expect(refused).toMatch(/<Booster1CG> .* gives the CG of the whole stack down to this stage\. .* needs both launch weights/);
+    expect(refused?.match(/Booster keeps its computed/g)).toHaveLength(1);
   }, 60_000);
 
   it('Dec21:S3a-b3 names the balance point too when one of several stages is too heavy', async () => {

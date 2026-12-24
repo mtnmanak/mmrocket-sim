@@ -908,7 +908,7 @@ const cases: BoundaryCase[] = [
   { id: 'C09', run: (u,d) => {const n:ComponentNode={type:'centeringring',id:'r',outerRadius:0.02025+d,length:0.01}; return ringFitFor({components:[{type:'bodytube',id:'b',length:1,outerRadius:0.021,thickness:0.001,children:[n]}]},n,{outside:true,inside:false},u).notes[0]??'';} },
   { id: 'C10', run: (u,d) => {const f=JSON.parse(readFixture('open-meteo/forecast-blackrock-1190m.json')); return caught(()=>parseForecast({...f,elevation:1190.5+d},[1190],u));} },
   { id: 'C11', run: (u,d) => { const xml='<RASAeroDocument><RocketDesign><BodyTube><Length>30</Length><Diameter>3</Diameter></BodyTube><Booster><Length>15</Length><Diameter>3</Diameter><InsideDiameter>3</InsideDiameter><ShoulderLength>2</ShoulderLength><Location>'+ (d?30.0101:30) +'</Location></Booster></RocketDesign></RASAeroDocument>'; return importCdx1(xml,{units:u}).notes.find(n=>n.includes('starts at'))??'';} },
-  { id: 'C12', run: (u,d) => {const xml=readFixture('Complex.Two-Stage.CDX1').replace(/<Booster1LaunchWt>[^<]+</,'<Booster1LaunchWt>'+ (4.06-d) +'<');return importCdx1(xml,{units:u}).notes.find(n=>n.includes('LESS than'))?.split('Booster: its ')[1]??'';}, sign:-1 },
+  { id: 'C12', run: (u,d) => {const xml=readFixture('Complex.Two-Stage.CDX1').replace(/<Booster1LaunchWt>[^<]+</,'<Booster1LaunchWt>'+ (4.06-d) +'<');return importCdx1(xml,{units:u}).notes.find(n=>n.includes('LESS than'))?.match(/Its <Booster1LaunchWt> (.+?) stated for the stack above it/)?.[1]??'';}, sign:-1 },
   { id: 'C13', run: (u,d) => importCdx1(stageXml(20/39.37+d),{units:u}).notes.find(n=>n.includes('outside the stage'))?.split('works out to ')[1]??'' },
   { id: 'C14', run: (u,d) => reconcileIncludedMotor(marked(0.2,1),'mount',{...motor,launchMassKg:1+d},statedWeightTextFor(u))!.note!, sign:-1, at:'equal-refusal' },
   { id: 'C15', run: (u,d) => reconcileIncludedMotor(marked((0.508+d+0.408)/2),'mount',motor,statedWeightTextFor(u))!.note?.split('stage’s own CG ')[1]??'' },
@@ -1334,7 +1334,15 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:BX-24 adds the above-stage term to the refusal text. The RASAero
     // audit test checks the note with synthetic inputs.
     // Dec21:S3a-b3 names a stated CG that falls with a refused weight, "the stack above it" included: no figure is compared.
-    'services/rasaeroFile.ts': 288,
+    // Dec21:S1c-1, S1c-4, S1c-5, S1c-b2/b3/b6/b10 and S1c-g1: review
+    // XML cell names and fallback text, the first retained Mach altitude,
+    // and a second pressure display at the retained site. The M3E tests
+    // cover omitted dimensions, positive stack inputs and joint overlap.
+    // M3E r2 consolidates the duplicate CG dependency checks and uses the
+    // existing station calculation with zero as the minimum tail length.
+    // Its last two are stage-index tests: they choose the words “the motor” and “the stack
+    // above” in the line on a balance point outside its stage, and compare no figure.
+    'services/rasaeroFile.ts': 298,
     // W1G r2 adds a RASAero hardware child selector for the explicit clock-angle
     // marker. The .ork round-trip test covers absent and stated zero angles.
     // S7b-b3 adds the editor's existing 1 s maximum to import and restore.
@@ -1436,7 +1444,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // This label is static copy and adds no numeric comparison.
     // Dec21:BX-25 adds an explanation for an unreadable engine entry.
     // M3A r2 adds static explanations for negative ignition and deployment delays.
-    'services/noteExplanations.ts': 57,
+    // Dec21:S1c-5 adds static help for conflicting altitudes at one Mach.
+    'services/noteExplanations.ts': 58,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     // W3H S4a-g3 reuses the unit-aware limit text for restored and edited

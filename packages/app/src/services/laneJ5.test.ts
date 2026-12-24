@@ -405,7 +405,7 @@ it.each(suffixMotors)('r2 S1c-b1 preserves booster identity and suffix delay $de
   const suffix = motor.designation.split('-').at(-1)!;
   // The AMW case's three-plus-digit impulse is identity, not a delay.
   const stated = suffix.toUpperCase() === 'P' ? 'plugged' : suffix.length <= 2 ? Number(suffix) : undefined;
-  const delay = stated === 'plugged' ? Infinity : stated ?? 0;
+  const delay = stated === 'plugged' || (stated === undefined && motor.delays === 'P') ? Infinity : stated ?? 0;
   expect(ref.designation).toBe(motor.designation);
   expect(ref.delay).toBe(delay);
   expect(ref.statedDelay).toBe(stated);

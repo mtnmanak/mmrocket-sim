@@ -52,6 +52,16 @@ export function delayOptions(motor: Pick<TcMotor, 'delays'>): number[] {
   return sorted;
 }
 
+/** Require plug evidence in every raw entry: delayOptions drops letter-coded delays. */
+export function listsOnlyPluggedDelays(motor: Pick<TcMotor, 'delays'>): boolean {
+  return motor.delays?.split(',').every(raw => {
+    const token = raw.trim().toUpperCase();
+    if (token === 'P' || token === 'PLUGGED') return true;
+    const n = parseDecimal(token);
+    return Number.isFinite(n) && n >= PLUGGED_DELAY_CODE;
+  }) ?? false;
+}
+
 export type DelayPolicyMotor = Pick<TcMotor, 'designation'> &
   Partial<Pick<TcMotor, 'manufacturerAbbrev' | 'delayAdjustable' | 'delays' | 'diameter' | 'motorId' | 'caseInfo'>> & { type?: string };
 
