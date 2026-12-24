@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   defaultDelay, delayOptions, fileImpulseNs, headerMasses, impulseNote, samplesToMotorSpec, repairSamples, pickSampleFile,
   type TcMotor, type TcSample,
@@ -295,6 +295,38 @@ describe('pickSampleFile — choosing among thrustcurve.org sim files', () => {
     const tri = (peak: number) => [{ time: 0, thrust: 0 }, { time: 0.905, thrust: peak }, { time: 1.81, thrust: 0 }];
     const right = { format: 'RockSim', source: 'user', samples: tri(PEAK) };     // 805.5 N·s
     const hot = { format: 'RASP', source: 'cert', samples: tri(PEAK * 1.053) }; // +5.3 %
+
+    function withoutFetch<T>(read: () => T): T {
+      const fetcher = vi.spyOn(globalThis, 'fetch');
+      try {
+        const result = read();
+        expect(fetcher).toHaveBeenCalledTimes(0);
+        return result;
+      } finally {
+        fetcher.mockRestore();
+      }
+    }
+
+    it.each([97, 103, 96.999999, 103.000001])('Dec21:S1e-b8 applies the inclusive impulse gate at %s N·s', impulse => {
+      const motor = { ...J460T, burnTimeS: 2, totImpulseNs: 100 };
+      const samples = (peak: number) => [{ time: 0, thrust: 0 }, { time: 1, thrust: peak }, { time: 2, thrust: 0 }];
+      const user = { source: 'user', samples: samples(impulse) };
+      const cert = { source: 'cert', samples: samples(110) };
+      expect(withoutFetch(() => pickSampleFile([cert, user], motor))).toBe(impulse >= 97 && impulse <= 103 ? user : cert);
+    });
+
+    it.each([0.85, 1.15, 0.849999, 1.150001])('Dec21:S1e-b8 applies the inclusive burn gate at %s s', duration => {
+      const motor = { ...J460T, burnTimeS: 1, totImpulseNs: 100 };
+      const samples = (end: number) => [{ time: 0, thrust: 0 }, { time: end / 2, thrust: 200 / end }, { time: end, thrust: 0 }];
+      const user = { source: 'user', samples: samples(duration) };
+      const cert = { source: 'cert', samples: samples(1.25) };
+      expect(withoutFetch(() => pickSampleFile([cert, user], motor))).toBe(duration >= 0.85 && duration <= 1.15 ? user : cert);
+    });
+
+    it('Dec21:S1e-b5 gives the direction and possible size of the apogee error', () => {
+      expect(withoutFetch(() => impulseNote(J460T, tri(PEAK * 0.94)))).toMatch(
+        /-6\.0 %.*expect apogee to read low\. The apogee error can be up to about twice as large\./);
+    });
 
     it('measures a file the way the census did', () => {
       expect(fileImpulseNs(right)).toBeCloseTo(805.5, 6);

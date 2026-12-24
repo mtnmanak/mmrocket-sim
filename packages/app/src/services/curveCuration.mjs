@@ -110,7 +110,7 @@ export function makeCurveFlightRules(preferred, held, quarantined) {
   const preferredKeys = new Set(preferred.map(({ motorId, simfileId }) => curveKey(motorId, simfileId)));
   const quarantinedIds = new Set(quarantined.map(file => file.simfileId.toLowerCase()));
   const isQuarantinedCurveFile = (simfileId) =>
-    typeof simfileId === 'string' && quarantinedIds.has(simfileId.toLowerCase());
+    typeof simfileId === 'string' && quarantinedIds.has(simfileId.trim().toLowerCase());
   const isPreferredFlightCurve = (motorId, simfileId) => {
     if (typeof simfileId !== 'string' || isQuarantinedCurveFile(simfileId)) return false;
     const key = curveKey(motorId, simfileId);
@@ -128,6 +128,10 @@ export const curveQuarantineVersion = (motorId) => QUARANTINED_CURVE_FILES
   .map(file => file.simfileId)
   .sort()
   .join('.');
+
+// Dec21:S1e-b1: an affected motor needs an ID that can be checked against the quarantine.
+export const hasTraceableCurveId = (motorId, id) => !curveQuarantineVersion(motorId)
+  || (typeof id === 'string' && id.trim() !== '');
 
 const SIMFILE_OBJECT_ID = /^[0-9a-f]{24}$/i;
 

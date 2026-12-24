@@ -1508,6 +1508,7 @@ describe('CAT-7: a withheld thrustcurve.org file never flies from a live downloa
     expect(QUARANTINED_CURVE_FILES).toContainEqual(expect.objectContaining(
       { motorId: '5f4294d2000231000000038c', simfileId: QUARANTINED }));
     expect(isQuarantinedCurveFile(QUARANTINED.toUpperCase())).toBe(true);
+    expect(isQuarantinedCurveFile(` ${QUARANTINED} `)).toBe(true); // Dec21:S1e-b1
   });
 
   it('flies the other published file when the reply also carries the withheld one', async () => {
@@ -1523,5 +1524,24 @@ describe('CAT-7: a withheld thrustcurve.org file never flies from a live downloa
     const error = await tc.fetchMotorSpec(QUEST_C6, 3).catch((err: unknown) => err);
     expect(error).toBeInstanceOf(tc.QuarantinedCurveError);
     expect(localStorage.getItem(CACHE_KEY)).toBeNull();
+  });
+
+  it.each([undefined, ' '])('Dec21:S1e-b1 refuses a live file with unidentified simulator ID %s', async simfileId => {
+    const { QUARANTINED_CURVE_FILES } = await import('./curveCuration.mjs');
+    const { motorId } = QUARANTINED_CURVE_FILES[0]!;
+    const { MOTOR_DB } = await import('./motorDb.js');
+    const motor = MOTOR_DB.find(row => row.motorId === motorId)!;
+    vi.doMock('../data/motorCurves.json', () => { throw new Error('chunk failed'); });
+    try {
+      const tc = await freshModule();
+      const fetcher = stubDownload([{ simfileId, samples: SPIKE }], motorId);
+      const result = await tc.curveFiles(motor).catch((err: unknown) => err);
+      expect(fetcher).toHaveBeenCalledOnce();
+      expect(result).toBeInstanceOf(Error);
+      expect(result).toHaveProperty('message', expect.stringContaining('missing or invalid file identity'));
+      expect(localStorage.getItem(`tc:samples:v8:${motorId}`)).toBeNull();
+    } finally {
+      vi.doUnmock('../data/motorCurves.json');
+    }
   });
 });

@@ -32,7 +32,7 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { hasSimFileIdentity } from './simfile-identity.mjs';
 import { curveFileIdentity, curveFileMultiset, diffCurveFiles } from './curve-file-diff.mjs';
 import { projectNozzleRow } from '../src/services/nozzleProjection.mjs';
-import { hasCurveCurationMetadata, isQuarantinedCurveFile, QUARANTINED_CURVE_FILES } from '../src/services/curveCuration.mjs';
+import { hasCurveCurationMetadata, hasTraceableCurveId, isQuarantinedCurveFile, QUARANTINED_CURVE_FILES } from '../src/services/curveCuration.mjs';
 import { DEFAULT_MAX_JSON_BYTES, getBytesCapped } from '../src/services/net.ts';
 
 const THRUSTCURVE_SOURCE = 'thrustcurve.org API v1, curated by MMRocket Sim (github.com/mtnmanak/mmrocket-sim)';
@@ -159,7 +159,8 @@ export function joinCatalogueNozzles(motorsBytes, nozzles, curvesBytes) {
     const nozzle = byId.get(row.motorId);
     const files = curves && Object.hasOwn(curves, row.motorId) ? curves[row.motorId] : undefined;
     const conflicts = dataConflicts(row, Array.isArray(files)
-      ? files.filter(file => hasSimFileIdentity(file) && !isQuarantinedCurveFile(file.simfileId)) : []);
+      ? files.filter(file => hasSimFileIdentity(file) && hasTraceableCurveId(row.motorId, file.simfileId)
+        && !isQuarantinedCurveFile(file.simfileId)) : []);
     if (nozzle) count++;
     return { ...row, ...(nozzle ? { nozzle } : {}), ...(conflicts.length ? { dataConflicts: conflicts } : {}) };
   });
@@ -242,7 +243,8 @@ export function planPublication({ motorsBytes, curvesBytes, previousManifest, pr
       + 'For a partial recovery baseline, confirm withdrawal first. Run again WITHOUT --allow-partial before publishing '
       + 'to produce a complete bundle with fetch-motor-curves.mjs; then create a new publication plan.');
   }
-  if (!Object.values(curves.curves).every(files => files.every(file => hasSimFileIdentity(file) && hasCurveCurationMetadata(file)))) {
+  if (!Object.entries(curves.curves).every(([id, files]) => files.every(file => hasSimFileIdentity(file)
+    && hasTraceableCurveId(id, file.simfileId) && hasCurveCurationMetadata(file)))) {
     throw new Error('Invalid simulator-file metadata in curve bundle.');
   }
   if (Object.values(curves.curves).some(files => files.some(file => isQuarantinedCurveFile(file.simfileId)))) {
