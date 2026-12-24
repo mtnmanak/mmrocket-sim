@@ -583,7 +583,7 @@ it('S7b-2 discloses burning shares and the remaining tail-off limit in exported 
       { type: 'innertube', id: 'a', motorMount: true }, { type: 'innertube', id: 'b', motorMount: true },
     ] }] }, advisoryMotors: [['a', testMotor()], ['b', testMotor()]] });
   expect(run.comments).toContain('only the share of motors producing thrust');
-  expect(run.comments).toContain('if an exit is unknown, the typed stage area uses equal shares');
+  expect(run.comments).toContain('if an exit is unknown, the typed stage area is shared by casing area when casing sizes are known');
   expect(runsToCsv([run])).toContain('Tail-off still uses the full geometric exit');
 });
 
@@ -3833,7 +3833,8 @@ describe('the launch report says when thrust was corrected for ambient pressure'
     expect(commentsOf(saved)[0]?.text).toContain('Published exits weight each motor copy');
     expect(commentsOf(saved)).toEqual([
       { text: line(build({ nozzleStages: ['Sustainer'], aeroModel: 'supersonic' }))!
-        .replace('Usable exits weight each motor copy', 'Published exits weight each motor copy'), level: 'info' },
+        .replace('Usable exits weight each motor copy', 'Published exits weight each motor copy')
+        .replace('is shared by casing area when casing sizes are known', 'uses equal shares'), level: 'info' },
       { text: 'Another comment.', level: 'caution' },
     ]);
     expect(saved.comments).toBe(`${legacy} | Another comment.`);

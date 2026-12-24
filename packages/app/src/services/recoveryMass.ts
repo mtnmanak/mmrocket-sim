@@ -3,6 +3,7 @@ import { num } from '../tree/nodeNum.js';
 import { noticeQuantity } from '../prefs/units.js';
 import { ancestorsOf, hasSeparatingParallelStage, kernelStageIdByNode, mountMotorCount, nameOr, nozzleStages, stageIndexOf, stages } from '../tree/treeModel.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
+import { branchLandings } from './flightAdvisories.js';
 
 /**
  * RECOVERY WEIGHT — the mass that actually comes down under the recovery
@@ -203,13 +204,16 @@ export type RecoveryEvent = FlightEvent & { burningAtLandingS?: number };
  */
 export function completedRecoveryEvents(result: FlightResult): RecoveryEvent[] | undefined {
   const branches = [result, ...(result.branches ?? [])];
-  if (branches.some((b) => !b.events.some((e) => e.type === 'GROUND_HIT')
+  const landings = branchLandings(branches);
+  if (branches.some((b) => !landings.has(b)
     || b.events.some((e) => e.type === 'SIM_ABORT'))) return undefined;
   const ignitions = branches.flatMap((b) => b.events).filter((e) => e.type === 'IGNITION');
   const events = branches.flatMap((b) => {
-    const ground = b.events.find((e) => e.type === 'GROUND_HIT')!.time;
+    const ground = landings.get(b)!.time;
     return b.events.flatMap((e): RecoveryEvent[] => {
-      if (e.type === 'STAGE_SEPARATION' || (e.type === 'BURNOUT' && e.time <= ground)) return [e];
+      // Dec21:S7b-1: a separation on the ground did not split the descending stack.
+      if (e.type === 'STAGE_SEPARATION') return e.time < ground ? [e] : [];
+      if (e.type === 'BURNOUT' && e.time <= ground) return [e];
       if (e.type !== 'BURNOUT') return [];
       const id = e.motorMountId ?? e.sourceId;
       if (!id) return [e]; // Refused below, as an unidentified burnout always was.
@@ -513,14 +517,13 @@ export function recoveryMassByStage(input: RecoveryMassInput): RecoveryByStage {
     : !timeline?.burned.has(id);
   /**
    * Seconds a motor had burned when its object landed, if it was still burning
-   * then (`completedRecoveryEvents`). Saved runs are untrusted JSON: anything
-   * but a number reads as burned out, as it did before the field existed, and
-   * `motorMassAt` keeps any number between loaded and burnout mass.
+   * then (`completedRecoveryEvents`). Dec21:S7b-b12: saved runs without a
+   * positive finite elapsed burn read as burned out.
    */
   const burningAtLanding = (id: string): number | undefined => {
     const s = flightEvents?.find((e) => e.type === 'BURNOUT' && (e.motorMountId ?? e.sourceId) === id)
       ?.burningAtLandingS;
-    return typeof s === 'number' && !Number.isNaN(s) ? s : undefined;
+    return s !== undefined && Number.isFinite(s) && s > 0 ? s : undefined;
   };
   if (timeline?.unavailable) return { state: 'unavailable', reason: timeline.unavailable };
   const stayingAttached = timeline?.stayingAttached ?? new Map<ComponentNode, string>();

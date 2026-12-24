@@ -458,6 +458,23 @@ it.each([false, true])('S7b-2 batch weights use published areas even for a typed
   }), id => id === 'a' ? 0.01 : 0.02).designKey);
 }, 60_000);
 
+it('Dec21:S7b-3 Batch keeps the typed total and splits by casing area when one exit is unknown', async () => {
+  const tree = rocket({ sideMount: true, deployEvent: 'apogee', nozzleExitDiameter: 0.03 });
+  const builds = vi.spyOn(OrkRocket, 'buildTree');
+  const result = await sweep(input(tree, { candidates: [entry('a', 'Acme', 'E20', '5')], autoDelay: false,
+    mounts: [MOUNT, { ...MOUNT, id: 'side', diameterMm: 24 }], assignedMotorIds: { mount: 'a', side: 'b' },
+    assignedMotors: { side: curve('E22') } }),
+  { fetchSpec: fetchFrom({ a: { ...curve('E20'), diameter: 0.029 } }), nozzleFor: nozzles({ a: 0.01 }) });
+  const row = result.rows[0]!;
+  expect(row.error).toBeUndefined();
+  expect(row.exitM).toBe(0.03);
+  const weights = builds.mock.calls.filter(([t]) => t.components[0]?.['nozzleExitDiameter'] === 0.03)
+    .map(([t]) => motorMounts(t).map(n => n['nozzleExitWeight']));
+  expect(weights).toContainEqual([0.029 ** 2, 0.024 ** 2]);
+  expect(row.run?.commentTypes).toContain('nozzle-data-unavailable');
+  expect(row.run?.comments).toContain('no usable nozzle exit data');
+}, 60_000);
+
 it('ORK111-EXIT uses each mount’s stated exit for the loaded motor and a published exit for a replacement', async () => {
   const tree = rocket({ sideMount: true, deployEvent: 'apogee' });
   const builds = vi.spyOn(OrkRocket, 'buildTree');

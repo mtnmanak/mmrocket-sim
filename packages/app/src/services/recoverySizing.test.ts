@@ -302,10 +302,13 @@ it.each([[2, 1], [1, 2], [2, 3]])('ADV S7b-b1 counts main instances %i and compa
     diameterForRate(WILDMAN_KG, 0.8, result.rho, MAIN_BAND.target) ** 2 - 4 * otherCdA / (Math.PI * 0.8)) / mainCount), 12);
 });
 
-it('ADV S7b-b1 keeps zero remaining drag finite when companion canopies suffice', () => {
+it('ADV S7b-b1 gives the companion-only descent rate when no main size is needed', () => {
   const tree = tube(0.3, [{ diameter: 2, cd: 0.8, deployEvent: 'apogee' },
     { diameter: 1, cd: 2, deployEvent: 'apogee' }]);
-  expect(ok(sizing({ tree, recovery: { state: 'ok', mass: 0.1, multiStage: false }, presets: [] })).main.diameter).toBe(0);
+  const result = sizing({ tree, recovery: { state: 'ok', mass: 0.1, multiStage: false }, presets: [] });
+  expect(result).toMatchObject({ state: 'ok', main: { diameter: null } });
+  if (result.state !== 'ok') throw new Error('Expected recovery sizing');
+  expect(result.main.companionRate).toBeCloseTo(descentRate(0.1, 2 * Math.PI / 4, result.rho), 10);
 });
 
 describe('the catalogue this rests on', () => {
@@ -915,6 +918,47 @@ describe('dedupe — five canopies, not six spellings of one', () => {
 });
 
 describe('classifyRecoveryDevices', () => {
+  it('Dec21:S7b-6 groups settings that both fly at the minimum delay', () => {
+    const tree = tube(0.1, [
+      { diameter: 0.9, deployEvent: 'altitude', deployAltitude: 200, deployDelay: 0 },
+      { diameter: 0.4, deployEvent: 'altitude', deployAltitude: 200, deployDelay: 0.0005 },
+    ]);
+    expect(classifyRecoveryDevices(tree)).toMatchObject({ drogue: null, coDeployedMains: [{ id: 'p1' }] });
+  });
+
+  it.each([false, true])('Dec21:S7b-b3 sizes one drogue with its co-deployed companion (flown: %s)', flown => {
+    const tree = tube(0.1, [
+      { diameter: 0.9, deployEvent: 'altitude', deployAltitude: 200 },
+      { diameter: 0.4, cd: 1.5, deployEvent: 'apogee', name: 'Drogue 1' },
+      { diameter: 0.4, cd: 1.5, deployEvent: 'apogee', name: 'Drogue 2' },
+      { diameter: 0.2, cd: 1.5, deployEvent: 'launch', name: 'Earlier chute' },
+    ]);
+    const result = ok(sizing({ tree, recovery: { state: 'ok', mass: 8, multiStage: false },
+      ...(flown ? { deployments: [
+        { sourceId: 'p3', time: 1, isLanding: false },
+        { sourceId: 'p1', time: 10, isLanding: false },
+        { sourceId: 'p2', time: 10, isLanding: false },
+        { sourceId: 'p0', time: 30, isLanding: true },
+      ] } : {}) }));
+    expect(fps(descentRate(8, 1.5 * Math.PI * (result.drogue.diameter ** 2 + 0.4 ** 2) / 4, result.rho)))
+      .toBeCloseTo(60, 4);
+    expect(result.drogueCompanions).toEqual(['Drogue 2']);
+    const candidate = { kind: 'Parachute', manufacturer: 'Test', partNo: 'D', description: 'Test drogue', diameter: 0.4, dragCoefficient: 1.5 } as Preset;
+    const listed = ok(sizing({ tree, presets: [candidate], recovery: { state: 'ok', mass: 8, multiStage: false } })).drogue.candidates[0];
+    expect(listed?.rate).toBeCloseTo(descentRate(8, 2 * canopyCdA(candidate)!, result.rho), 10); // both 0.4 m canopies
+  });
+  it.each([[2, 0.65, 52.6], [3, 0.5, 48.4]])(
+    'Dec21:S7b-b3 needs no replacement size when the other drogues meet the target (%s canopies)', (count, diameter, rate) => {
+      const tree = tube(0.1, [
+        { diameter: 0.9, deployEvent: 'altitude', deployAltitude: 200 },
+        ...Array.from({ length: count }, () => ({ diameter, cd: 1.5, deployEvent: 'apogee' })),
+      ]);
+      const result = sizing({ tree, recovery: { state: 'ok', mass: 8, multiStage: false } });
+      expect(result).toMatchObject({ state: 'ok', drogue: { diameter: null } });
+      if (result.state !== 'ok') throw new Error('Expected recovery sizing');
+      expect(fps(result.drogue.companionRate!)).toBeCloseTo(rate, 1);
+    },
+  );
   it('J4 r2 S7b-b1 keeps pod and core ejection charges independent', () => {
     const t = tube(0.3, [{ diameter: 0.9, deployEvent: 'ejection' }]);
     const podChute: ComponentNode = { type: 'parachute', id: 'pod-chute', diameter: 0.4, deployEvent: 'ejection' };
@@ -1463,6 +1507,88 @@ describe('K5 packed bay fit', () => {
     const bay = tree.components[0]!.children![0]!;
     return { tree, bay, chute: bay.children![0]! };
   };
+  it.each([0.095, 0.097])('Dec21:S7b-b2 keeps a %s m bundle for an assumed wall', packedDiameter => {
+    const { tree, bay, chute } = setup();
+    Object.assign(bay, { outerRadius: 0.05, thickness: 0.002, boreAssumed: true });
+    expect(recoveryFit(tree, chute, preset({ packedDiameter }))).toMatchObject({ fits: true, known: false });
+    bay['boreAssumed'] = false;
+    expect(recoveryFit(tree, chute, preset({ packedDiameter }))).toMatchObject({ fits: packedDiameter < 0.096, known: true });
+  });
+  it.each([[0.0508, 2], [0.0665, 4]])('Dec21:S7b-b2 ranks catalogue canopies for a %s m assumed tube at %s kg', (outside, mass) => {
+    const { tree, bay } = setup();
+    Object.assign(bay, { outerRadius: outside / 2, thickness: 0.002, boreAssumed: true });
+    const { main } = ok(sizing({ tree, recovery: { state: 'ok', mass, multiStage: false } }));
+    const published = main.candidates.filter(candidate => candidate.packedDiameter !== null);
+    expect(published.length).toBeGreaterThan(0);
+    expect.soft(published.every(candidate => candidate.packedDiameter! <= outside && candidate.fit === 'unverified')).toBe(true);
+    const withinEstimate = published.map(candidate => candidate.packedDiameter! <= outside - 0.004);
+    expect(withinEstimate).toEqual([...withinEstimate].sort((a, b) => Number(b) - Number(a)));
+    if (outside === 0.0508) expect(published.map(candidate => candidate.partNo)).toContain('LP-036');
+  });
+  it('Dec21:S7b-b2 lists estimated-bore matches before closer rates with wider bundles', () => {
+    const { tree, bay } = setup();
+    Object.assign(bay, { outerRadius: 0.05, thickness: 0.002, boreAssumed: true });
+    const presets = [
+      preset({ partNo: 'A', packedDiameter: 0.098 }),
+      preset({ partNo: 'B', packedDiameter: 0.095, diameter: numOpt(preset(), 'diameter')! * 0.99 }),
+      preset({ partNo: 'C', packedDiameter: 0.101 }),
+    ];
+    const { main } = ok(sizing({ tree, presets }));
+    expect(main.candidates.map(candidate => [candidate.partNo, candidate.fit])).toEqual([['B', 'unverified'], ['A', 'unverified']]);
+  });
+
+  it.each(['bulkhead', 'innertube'] as const)('Dec21:S7b-b4 checks removal with a front bulkhead and aft %s', type => {
+    const { tree, bay, chute } = setup();
+    bay.children!.push({ type: 'bulkhead', id: 'front', length: 0.02, position: { method: 'top', offset: 0 } },
+      { type, id: 'back', length: 0.02, position: { method: 'bottom', offset: 0 } });
+    expect(recoveryFit(tree, chute, preset())).toMatchObject({
+      fits: true, known: false, reason: expect.stringContaining('which part comes out'),
+    });
+    bay.children!.pop();
+    expect(recoveryFit(tree, chute, preset())).toMatchObject({ fits: true, known: true });
+  });
+  it('Dec21:S7b-b4 checks entry past an open shoulder for each bundle', () => {
+    const { tree, bay, chute } = setup();
+    Object.assign(bay, { outerRadius: 0.05, thickness: 0.002, length: 0.5 });
+    tree.components[0]!.children!.unshift({
+      type: 'nosecone', id: 'nose', length: 0.15, aftRadius: 0.05, thickness: 0.002,
+      shoulderLength: 0.04, shoulderRadius: 0.027, shoulderThickness: 0.002,
+    });
+    bay.children!.push({ type: 'bulkhead', id: 'front', length: 0.02, position: { method: 'top', offset: 0.06 } },
+      { type: 'innertube', id: 'back', motorMount: true, length: 0.02, position: { method: 'bottom', offset: 0 } });
+    for (const [packedDiameter, packedLength] of [[0.05, 0.4], [0.094, 0.15]]) {
+      expect.soft(recoveryFit(tree, chute, preset({ packedDiameter, packedLength }))).toMatchObject({
+        fits: true, known: false, reason: expect.stringContaining('which part comes out'),
+      });
+    }
+    expect(recoveryFit(tree, chute, preset({ packedDiameter: 0.05, packedLength: 0.05 })))
+      .toMatchObject({ fits: true, known: true });
+    // With the front bulkhead out, the nose comes off and the tube is open at its full bore,
+    // whatever the shoulder's opening is and whether or not its wall is known.
+    bay.children!.splice(1, 1);
+    const wide = preset({ packedDiameter: 0.094, packedLength: 0.15 });
+    expect(recoveryFit(tree, chute, wide)).toMatchObject({ fits: true, known: true });
+    delete tree.components[0]!.children![0]!['shoulderThickness'];
+    expect(recoveryFit(tree, chute, wide)).toMatchObject({ fits: true, known: true });
+  });
+  it.each(['tubecoupler', 'centeringring'] as const)('Dec21:S7b-b4 checks an own narrow %s with a bulkhead behind', type => {
+    const { tree, bay, chute } = setup();
+    bay.children!.push({ type, id: 'front', outerRadius: 0.05, thickness: 0.025, innerRadius: 0.025,
+      length: 0.02, position: { method: 'top', offset: 0 } },
+    { type: 'bulkhead', id: 'aft', length: 0.02, position: { method: 'bottom', offset: 0 } });
+    expect(recoveryFit(tree, chute, preset({ packedDiameter: 0.07 }))).toMatchObject({
+      fits: true, known: false, reason: expect.stringContaining('which part comes out'),
+    });
+    expect(recoveryFit(tree, chute, preset({ packedDiameter: 0.05 }))).toMatchObject({ fits: true, known: true });
+  });
+  it('Dec21:S7b-b2 keeps the variant with a published size that fits the estimate', () => {
+    const { tree, bay } = setup();
+    Object.assign(bay, { outerRadius: 0.05, thickness: 0.002, boreAssumed: true });
+    const variants = [preset({ partNo: 'V-1', mass: 0.2 }), preset({ partNo: 'V-2', mass: 0.1, packedDiameter: undefined, packedLength: undefined })];
+    for (const presets of [variants, [...variants].reverse()]) {
+      expect(ok(sizing({ tree, presets })).main.candidates.map(candidate => candidate.partNo)).toEqual(['V-1']);
+    }
+  });
   it.each(['fore', 'aft'])('J4 r2 S7b-b2 uses a known %s entrance without crossing the unknown opposite shoulder', side => {
     const { tree, chute } = setup();
     const bay: ComponentNode = { type: 'transition', id: 'cavity', length: 0.3, shape: 'conical',

@@ -29,6 +29,22 @@ it('uses the geometric peak sample, leaves pressure gaps blank and needs a pad a
   expect(barometricPadAltitude(undefined)).toBeNaN();
 });
 
+it.each(['SIMULATION_END', 'SIM_ABORT'] as const)(
+  'BARO-STOP-1 withholds a fresh high at %s even after an earlier APOGEE', stop => {
+    const flight = (altitude: number[]): FlightResult => ({
+      series: { time: [0, 1, 2, 3, 4], altitude, P: altitude.map(height => isaPressurePa(height)) },
+      events: [{ type: 'APOGEE', time: 2 }, { type: stop, time: 4 }],
+    } as unknown as FlightResult);
+    expect.soft(barometricApogee(flight([0, 200, 199.98, 300, 400]))).toBeNull();
+    expect.soft(barometricApogee(flight([0, 200, 199.98, 400, 400 - 5e-7]))).toBeNull();
+    expect(barometricApogee(flight([0, 200, 199.98, 180, 150]))).toBeCloseTo(200, 7);
+    expect.soft(barometricApogee(flight([0, 200, 199.98, 400, null as unknown as number]))).toBeNull(); // a gap at the end
+    const landed = flight([0, 200, 199.98, 300, 400]);
+    landed.events!.push({ type: 'GROUND_HIT', time: 4 } as never);
+    expect(barometricApogee(landed)).toBeCloseTo(400, 7);
+  },
+);
+
 it.each([0, 1000, 2000])('matches geometric height within 0.1%% in standard air at a %i m pad', launchAltitudeM => {
   const model = { effectiveKbf: true };
   for (const height of [50, 79, 300, 1500, 10000]) {

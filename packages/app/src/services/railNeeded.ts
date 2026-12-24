@@ -18,12 +18,14 @@ export interface RailProfile {
   /** The kernel's flown guide decision; absent on older saved profiles. */
   guideKind?: FlightResult['launchGuideReason'];
   thrustEnded: boolean;
+  /** The run ended early before it covered the available guided travel. */
+  stoppedEarly?: true;
 }
 
 export type RailNeeded =
   | { status: 'reached'; travelM: number; railM: number }
   | { status: 'not-reached'; railM: number }
-  | { status: 'undetermined'; railM: number }
+  | { status: 'undetermined'; railM: number; stoppedEarly?: true }
   | { status: 'thrust-ended'; railM: number };
 
 /**
@@ -84,19 +86,27 @@ export function railProfileFromFlight(result: FlightResult, launch: LaunchCondit
   const thrustEnded = lastBurnout <= lastOnGuide && s.time.some((t) => t > lastBurnout)
     && s.thrust.every((v, i) => s.time[i]! <= lastBurnout || (Number.isFinite(v) && v <= 0))
     && !result.events.some((e) => e.type === 'IGNITION' && e.time > lastBurnout);
+  // Dec21:S7b-4: a time limit can cut off a run before the end of the guide.
+  const stoppedEarly = rod === Infinity && highWaterM < guideM
+    && result.events.some(e => e.type === 'SIMULATION_END')
+    && !result.events.some(e => e.type === 'GROUND_HIT');
   return { segments, firstPassage: true, railM, guideM, offsetM: launch.launchGuideAllowance === false ? 0 : railM - guideM,
+    ...(stoppedEarly ? { stoppedEarly: true } : {}),
     allowance: launch.launchGuideAllowance !== false, guideKind: result.launchGuideReason, thrustEnded };
 }
 
 export function railNeeded(profile: RailProfile | undefined, threshold: number): RailNeeded | undefined {
   // Saved runs predate this field; malformed persisted data is not a measurement.
   if (!profile || !Array.isArray(profile.segments) || !Number.isFinite(threshold) || threshold < 0
-    || !Number.isFinite(profile.railM) || profile.railM < 0) return undefined;
+    || !Number.isFinite(profile.railM) || profile.railM < 0
+    // Dec21:S7b-9 and Dec21:S7b-b11: validate saved flags before reading them.
+    || ('thrustEnded' in profile && typeof profile.thrustEnded !== 'boolean')
+    || typeof profile.allowance !== 'boolean'
+    || ('stoppedEarly' in profile && profile.stoppedEarly !== true)) return undefined;
   const { offsetM, railM, segments, guideM: recordedGuideM, firstPassage } = profile;
   if ('firstPassage' in profile && firstPassage !== true) return undefined;
   if (offsetM === null) return segments.length === 0 ? { status: 'undetermined', railM } : undefined;
-  // A nonzero offset exists only with the allowance on; the report reads any
-  // other value as off, so it would contradict the figure.
+  // A nonzero offset exists only with the allowance on.
   if (!Number.isFinite(offsetM) || offsetM < 0 || offsetM > railM
     || (profile.allowance !== true && offsetM !== 0)) return undefined;
   // Reconstruct the guide end for older profiles. Subtraction can round, so
@@ -135,8 +145,12 @@ export function railNeeded(profile: RailProfile | undefined, threshold: number):
       return { status: 'reached', travelM, railM: travelM + offsetM };
     }
   }
-  return { status: profile.thrustEnded ? 'thrust-ended' : 'not-reached', railM };
+  if (profile.thrustEnded) return { status: 'thrust-ended', railM };
+  if (profile.stoppedEarly) return { status: 'undetermined', railM, stoppedEarly: true };
+  return { status: 'not-reached', railM };
 }
+
+const STOPPED_EARLY = 'Cannot be determined: run stopped early on the guide';
 
 export function railNeededCell(profile: RailProfile | undefined, threshold: number, lengthUnit: string,
   measure: 'rail' | 'travel' = 'rail', speedLabel?: string): string {
@@ -146,7 +160,7 @@ export function railNeededCell(profile: RailProfile | undefined, threshold: numb
 export function railNeededResultCell(needed: RailNeeded | undefined, profile: RailProfile | undefined,
   lengthUnit: string, measure: 'rail' | 'travel' = 'rail', speedLabel?: string): string {
   if (!needed) return '';
-  if (needed.status === 'undetermined') return 'Cannot be determined: no guided travel';
+  if (needed.status === 'undetermined') return needed.stoppedEarly ? STOPPED_EARLY : 'Cannot be determined: no guided travel';
   if (needed.status === 'reached') return fmtSi('length', lengthUnit, measure === 'travel' ? needed.travelM : needed.railM, 1);
   const target = speedLabel ? ` ${speedLabel}` : '';
   const limitM = measure === 'travel' ? availableTravel(profile!) : needed.railM;
@@ -178,6 +192,9 @@ export function railNeededLine(profile: RailProfile | undefined, threshold: numb
   const needed = railNeeded(profile, threshold);
   if (!needed || !profile) return null;
   const speed = speedLabel ?? noticeQuantity('velocity', threshold, velocityUnit);
+  if (needed.status === 'undetermined' && needed.stoppedEarly) {
+    return `Required travel for ${speed} cannot be determined: the run stopped early on the guide.`;
+  }
   const length = (m: number, parenthesized = false) => noticeQuantity('length', m, lengthUnit, { parenthesized });
   const kind = profile.allowance ? profile.guideKind ?? legacyGuideKind : 'off';
   const rocketTravel = kind === 'off' || kind === 'none' || kind === 'single-button';
