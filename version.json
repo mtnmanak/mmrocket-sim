@@ -1,5 +1,5 @@
 {
-  "version": "0.257",
+  "version": "0.258",
   "released": "2026-12-24",
-  "note": "An .ork keeps the nozzle exit of every flight configuration. RockSim files bring their launch guide length. Large files from OpenRocket 26.11 open, and a nozzle exit given for one motor is flown. A negative delay in a file opens as 0 s. Of 126 test designs, only nine RockSim files fly differently: they leave their own guide."
+  "note": "Estes minis and older AeroTech names in RASAero files keep their delay. Parts that share a catalogue number find their own size. Recovery sizing leaves out what cannot go into the tube. A nozzle exit typed for a stage of mixed motor sizes is shared by casing size. The 126 test designs that fly give the same numbers."
 }
