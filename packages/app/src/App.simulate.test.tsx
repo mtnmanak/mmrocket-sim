@@ -867,14 +867,17 @@ async function fileCase(bytes: Uint8Array, name: string, aero: AeroState,
   // Spec risk 10 limits this to files whose motors all resolve from the
   // shipped bundle; on every case here a motor either does (both sides load
   // it) or is in no catalogue at all (F7's sustainer: neither side can load
-  // it), so the notes agree except for the browser's retained-panel receipt. A file whose
-  // motor App downloads and the bundle lacks would not belong in this list.
+  // it), so the notes agree except for the browser's retained-panel receipt and
+  // the place where the app shows the launch settings. A file whose motor App
+  // downloads and the bundle lacks would not belong in this list.
+  const headlessText = (text: string) => text.replaceAll(' under Launch conditions on Motors & Configuration', '');
   expect(originalImportNote?.group).toBeDefined();
   const retained = originalImportNote!.group!.lines.filter(line => line.kind === 'I24.launch-retained');
   const expectedNote = { ...originalImportNote!,
-    text: originalImportNote!.text.split('\n').filter(line => !retained.some(note => note.text === line)).join('\n'),
+    text: headlessText(originalImportNote!.text.split('\n').filter(line => !retained.some(note => note.text === line)).join('\n')),
     group: { ...originalImportNote!.group!,
-      lines: originalImportNote!.group!.lines.filter(line => line.kind !== 'I24.launch-retained') },
+      lines: originalImportNote!.group!.lines.filter(line => line.kind !== 'I24.launch-retained')
+        .map(line => ({ ...line, text: headlessText(line.text) })) },
   };
   for (const note of retained) expect(out.importNote.text).not.toContain(note.text);
   expect(out.importNote).toStrictEqual(expectedNote);

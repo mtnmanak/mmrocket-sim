@@ -363,6 +363,20 @@ it('Dec21:BX-22 shows the selected RockSim guide note through switches, Results 
   expect(notice()).toContain('Simulation 1 states a guide length of 4.572 m (15 ft), but Rod length is 6 m');
   await setRod(0.9144);
   expect(notice()).toContain(openedGuideNote);
+  // Dismissed, it is back with the next switch to that configuration.
+  await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Notices"] button[aria-label^="Dismiss"]')]
+    .find(b => b.getAttribute('aria-label')!.includes('states a guide length'))!.click());
+  expect(notice()).not.toContain(openedGuideNote);
+  await choose('Short guide', 0.9144);
+  await choose('Opened guide', 0.9144);
+  expect(notice()).toContain(openedGuideNote);
+  // The same after a Rod length that agrees in between.
+  await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Notices"] button[aria-label^="Dismiss"]')]
+    .find(b => b.getAttribute('aria-label')!.includes('states a guide length'))!.click());
+  await setRod(4.572);
+  expect(notice()).not.toContain('states a guide length of 4.572 m (15 ft), but');
+  await setRod(0.9144);
+  expect(notice()).toContain(openedGuideNote);
   // A configuration switch is not an edit of the design: it starts the history over, with a stated guide too.
   expect(host.querySelector<HTMLButtonElement>('[data-history-button="undo"]')!.disabled).toBe(true);
   expect(stored().launch.launchRodLengthM).toBeCloseTo(0.9144, 8);

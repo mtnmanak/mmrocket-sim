@@ -910,7 +910,7 @@ describe('.ork nozzle exit diameter round-trip (RASAero power-on drag, #2)', () 
     const configs = [{ id: 'a', name: 'A', isDefault: true, motors: {} }, { id: 'b', name: 'B', isDefault: false, motors: {}, nozzles: { s: exit } }];
     const opened = importOrk(exportOrk({ name: 'Working', tree, configs, activeConfigId: null }));
     expect(opened.tree.components[0]!['nozzleExitDiameter']).toBe(exit);
-    expect(opened.configs.map(c => Object.values(c.nozzles ?? {})[0])).toEqual([null, exit, exit]);
+    expect(opened.configs.map(c => Object.values(c.nozzles ?? {})[0])).toEqual([exit === 0 ? 0 : null, exit, exit]);
   });
 
   it('Dec21:BX-7 writes a configuration without an exit of its own as a switch to it would show it', () => {
@@ -922,6 +922,10 @@ describe('.ork nozzle exit diameter round-trip (RASAero power-on drag, #2)', () 
       { id: 'd', name: 'None', isDefault: false, motors: {} }];
     const back = importOrk(exportOrk({ name: 'Exits', tree, configs, activeConfigId: 'a', motors: motor('E1') }));
     expect(back.configs.map(c => Object.values(c.nozzles ?? {})[0])).toEqual([0.012, 0.012, null, null]);
+    const off = { components: [{ ...tree.components[0]!, nozzleExitDiameter: 0 }] };
+    const offConfigs = configs.map(c => c.id === 'a' ? { ...c, nozzles: { core: 0 } } : c);
+    expect(importOrk(exportOrk({ name: 'Off', tree: off, configs: offConfigs, activeConfigId: 'a', motors: motor('E1') })).configs
+      .map(c => Object.values(c.nozzles ?? {})[0])).toEqual([0, 0, 0, 0]);
   });
 
   it('writes no exit entries while every configuration is on automatic', () => {

@@ -3087,7 +3087,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       const stated = statedIgnition.get(ref) ?? 0;
       if (stated < 0 && ignition.event !== 'automatic') {
         const stage = components[stageOfMount.get(id) ?? -1];
-        importFlightDelay(stated, 'ignition', nameOr(stage, 'Stage'), own, stage?.id);
+        const number = cfgSim.get(cfg)?.number ?? null;
+        importFlightDelay(stated, 'ignition', nameOr(stage, 'Stage'), own, `${stage?.id ?? ''}:${stated}`, number === null ? undefined : `simulation ${number}`);
       }
       if (stated < 0 && ignition.event === 'automatic') {
         const mount = findNode({ components }, id);

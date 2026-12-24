@@ -3712,7 +3712,7 @@ export function exportOrk({
     }
     if (!forFingerprint && !writeConfigs.some(c => node.id && Object.hasOwn(c.nozzles ?? {}, node.id))) return;
     // Without a value of its own a configuration gets what switching to it gives (reconcileConfigTree): the exit on screen
-    // while the same motors are in this stage, automatic with others or none.
+    // while the same motors are in this stage, automatic with others or none. Off stays off with any motor.
     const mounts: string[] = [];
     const collect = (nodes: readonly ComponentNode[]) => {
       for (const kid of nodes) {
@@ -3732,7 +3732,7 @@ export function exportOrk({
       return forFingerprint
         ? owns ? boundedNozzleDiameter(c.nozzles![node.id!]) : nozzle
         : c.id === active?.id ? nozzle : owns ? boundedNozzleDiameter(c.nozzles![node.id!])
-          : live !== '[]' && motorKey(c.motors) === live ? nozzle : null;
+          : nozzle === 0 || (live !== '[]' && motorKey(c.motors) === live) ? nozzle : null;
     });
     // Automatic everywhere needs no entry, and desktop OpenRocket warns about an element it does not know.
     if (!forFingerprint && exits.every(exit => exit === null)) return;

@@ -2577,12 +2577,14 @@ export function App() {
   const legacyPositionCheck = 'legacyPositionCheck' in tree ? tree.legacyPositionCheck : undefined;
   /*
    * The launch guides that a RockSim file states, compared with the Rod length in use. A notice of its own: it follows both
-   * without waiting for another note, does not come back with each save receipt, and once dismissed it returns only when the
-   * configuration, Rod length or the design changes. The receipt of an open or a switch leaves its copy to this one.
+   * without waiting for another note, does not come back with each save receipt, and once dismissed it stays away until
+   * the configuration, Rod length or the design changes. The receipt of an open or a switch leaves its copy to this one.
    */
   const guideLines = useMemo(() => statedGuideNotes(activeLayer, launch.launchRodLengthM), [activeLayer, launch.launchRodLengthM]);
   const guideKey = guideLines.length ? JSON.stringify([warningAckDesignId, activeConfigId, guideLines.map(line => line.text)]) : null;
   const [dismissedGuide, setDismissedGuide] = useState<string | null>(null);
+  // A dismissal ends with the state it was for: the same mismatch is news again after another length or configuration.
+  if (dismissedGuide !== null && dismissedGuide !== guideKey) setDismissedGuide(null);
   const guideNotice = useMemo((): Notice | null => guideKey === null || guideKey === dismissedGuide ? null : {
     id: 'stated-guide', severity: highestTier(guideLines) === 'caution' ? 'warn' : 'info', tier: highestTier(guideLines),
     text: guideLines.map(line => line.text).join('\n'), group: { lines: guideLines }, onDismiss: () => setDismissedGuide(guideKey),
