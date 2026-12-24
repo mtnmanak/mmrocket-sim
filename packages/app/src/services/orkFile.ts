@@ -28,7 +28,7 @@ import {
   type LaunchConditions,
 } from './launchConditions.js';
 import {
-  applyStageNozzles, asStageNodes, EMPTY_DESIGN_SAVE_MESSAGE, freshId, hasStageParts, nameOr, nozzleStages, stageDefaultName,
+  applyStageNozzles, asStageNodes, EMPTY_DESIGN_SAVE_MESSAGE, freshId, hasIgnitionSourceStage, hasStageParts, nameOr, nozzleStages, stageDefaultName,
 } from '../tree/treeModel.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
 import { shapeIsClippable, shapeParamDefault } from '../tree/shapeProfile.js';
@@ -54,7 +54,7 @@ import { includedMotorFigures, OVERRIDE_INCLUDES_MOTOR, STATED_STAGE_FIGURES } f
 import {
   isaPressurePa, isaTemperatureK, PAD_PRESSURE_HPA_RANGE, PAD_TEMP_C_RANGE, padAir, SITE_ALTITUDE_M_RANGE,
 } from './atmosphere.js';
-import { knownIgnitionEvent } from './ignitionEvent.js';
+import { knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
 import { namedMotorManufacturer } from './motorManufacturer.js';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple, StatedGuide } from '../model/design.js';
 import { sparsify } from './flightState.js';
@@ -1713,8 +1713,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   const overrideNotes = [deployOverrideNote(deployOverrides, noteName, units?.altitude ?? opts?.distanceUnit)].filter((s): s is string => s !== null);
   // The deployment note lists only devices whose flown setting differs
   // (sameDeployment), so it is Caution whenever it exists (D7 I10). A stored
-  // separation/ignition tuple that flies the same as the component's own is
-  // explained quietly; only an EFFECTIVE difference is Caution.
+  // separation/ignition tuple that differs only in dormant fields needs no note
+  // when neither setting deploys, separates or ignites.
   const overrideTiers = new Map<string, NoteTier>(overrideNotes.map(t => [t, 'caution']));
   const noteParameters = (nodes: ComponentNode[]) => {
     for (const node of nodes) {
@@ -1724,16 +1724,22 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
           separationEvent: separationEventOf(String(node['separationEvent'] ?? 'ejection')) ?? 'ejection',
           separationDelay: nodeNum(node, 'separationDelay', 0), separationAltitude: nodeNum(node, 'separationAltitude', 200),
         };
-        const t = flightParameterOverrideNote('separation', nameOr(node, 'Stage'), own, separation, noteName, units?.altitude ?? opts?.distanceUnit);
-        overrideNotes.push(t);
-        overrideTiers.set(t, !sparsify(flownSeparation(own), flownSeparation(separation)) ? 'information' : 'caution');
+        const differs = sparsify(flownSeparation(own), flownSeparation(separation)) !== undefined;
+        if (differs || own.separationEvent !== 'never') {
+          const t = flightParameterOverrideNote('separation', nameOr(node, 'Stage'), own, separation, noteName, units?.altitude ?? opts?.distanceUnit);
+          overrideNotes.push(t);
+          overrideTiers.set(t, differs ? 'caution' : 'information');
+        }
       }
       const ignition = node.id ? noteConfig?.ignitions?.[node.id] : undefined;
       if (ignition) {
-        const t = flightParameterOverrideNote('ignition', nameOr(node, 'Motor mount'),
-          ignitionDefaults[node.id!]!, ignition, noteName);
-        overrideNotes.push(t);
-        overrideTiers.set(t, !sparsify(flownIgnition(ignitionDefaults[node.id!]!), flownIgnition(ignition)) ? 'information' : 'caution');
+        const own = ignitionDefaults[node.id!]!;
+        const withoutSourceStage = !hasIgnitionSourceStage({ components }, node.id!);
+        if (!(knownUnlitIgnition(own.event, withoutSourceStage) && knownUnlitIgnition(ignition.event, withoutSourceStage))) {
+          const t = flightParameterOverrideNote('ignition', nameOr(node, 'Motor mount'), own, ignition, noteName);
+          overrideNotes.push(t);
+          overrideTiers.set(t, sparsify(flownIgnition(own), flownIgnition(ignition)) ? 'caution' : 'information');
+        }
       }
       noteParameters(node.children ?? []);
     }

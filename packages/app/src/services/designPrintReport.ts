@@ -19,7 +19,8 @@ import { dataHeader, EXPORT_VARS } from './schematicExport.js';
 import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, describeRunChanges, isStabilityCaution, missedDeploymentWithUnavailableSpeed, runSafetyLimitsDisclosure, withoutUnavailableSafetyComments,
   reconcileRunStability, runLabelText, runStabilityState,
   storedDeploymentSpeedLabel, branchEndingText,
-  type DesignStaticInfo, type DeploymentReport, type SimRun, type StabilityUnit } from './simReport.js';
+  type DesignStaticInfo, type DeploymentReport, type SimRun, type StabilityUnit,
+  mainFlightStoppedClimbing } from './simReport.js';
 import { stabilityReadout } from '../components/stabilityWording.js';
 import { escapeXml } from './xmlUtil.js';
 import { printDocument } from './printDocument.js';
@@ -235,7 +236,8 @@ export function designPrintHtml(input: DesignPrintInput): string {
         p(`${run.delayS === Infinity ? 'Hypothetical motor-eject recommendation (primary motor has no ejection charge). ' : ''}Legacy summary optimum: ${sec(run.optimumDelayS)}; recommended drill-to-fit delay: ${sec(run.recommendedDelayS)}`));
     }
     const results = [
-      p(`Apogee: ${val('altitude', run.maxAltitude)}; time to apogee: ${sec(run.timeToApogee)}`),
+      p(mainFlightStoppedClimbing(run) ? `Highest recorded altitude: ${val('altitude', run.maxAltitude)}; the flight stopped before apogee`
+        : `Apogee: ${val('altitude', run.maxAltitude)}; time to apogee: ${sec(run.timeToApogee)}`),
       p(`Peak ground speed: ${val('velocity', run.maxVelocity)}; Mach: ${formatMach(run.maxMach, 'Unknown')}`),
       p(`Peak acceleration: ${val('acceleration', run.maxAcceleration)}`),
       p(`Launch mass: ${val('mass', run.launchMass)}; recovery mass: ${val('mass', run.burnoutMass)}`),

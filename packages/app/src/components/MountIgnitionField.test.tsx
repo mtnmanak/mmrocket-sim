@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRoot } from 'react-dom/client';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { IgnitionTuple } from '../model/design.js';
 import { MountIgnitionField } from './MountIgnitionField.js';
 
@@ -13,11 +13,12 @@ const noop = () => {};
 const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, '');
 
-function render(own: IgnitionTuple, override: IgnitionTuple | undefined) {
+function render(own: IgnitionTuple, override: IgnitionTuple | undefined, onEdit = noop, withoutSource = false) {
   const host = document.createElement('div');
   const root = createRoot(host);
   act(() => root.render(<MountIgnitionField mountId="m" mountName="Mount" ownerKey="a" own={own} override={override}
-    overrideLabel="Override for “A” only" isStaged={false} onEdit={noop} onEditStart={noop} onEditEnd={noop}
+    overrideLabel="Override for “A” only" isStaged={false} withoutSourceStage={withoutSource}
+    onEdit={onEdit} onEditStart={noop} onEditEnd={noop}
     onEditCancel={noop} onReset={noop} />));
   const status = [...host.querySelectorAll('p')].find(p => p.textContent?.includes('Ignition:'))!;
   return { host, status, unmount: () => act(() => root.unmount()) };
@@ -29,6 +30,84 @@ function render(own: IgnitionTuple, override: IgnitionTuple | undefined) {
  * differently from the mount's own setting, the Launch warning's comparison.
  */
 describe('the motor card’s ignition status', () => {
+  it.each([[75, 75.5], [1199.75, 1200], [1250, 1250]])('Dec21:S3c-9 increments a %s s delay without shortening it', (delay, expected) => {
+    const onEdit = vi.fn();
+    const { host, unmount } = render({ event: 'launch', delay }, undefined, onEdit);
+    try {
+      act(() => host.querySelector<HTMLButtonElement>('[aria-label="Increment"]')!.click());
+      expect(onEdit.mock.calls[0]?.[1]).toEqual({ event: 'launch', delay: expected });
+      expect(host.textContent).not.toContain('60 s');
+    } finally { unmount(); }
+  });
+  it.each([75, 1250])('Dec21:S3c-9 edits and steps a live delay starting at %s s', start => {
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    const onEdit = vi.fn();
+    function Editor() {
+      const [own, setOwn] = useState<IgnitionTuple>({ event: 'launch', delay: start });
+      return <MountIgnitionField mountId="m" mountName="Mount" ownerKey="a" own={own} isStaged={false} withoutSourceStage
+        override={undefined} overrideLabel={null} onEdit={(_scope, tuple) => { setOwn(tuple); onEdit(tuple.delay); }}
+        onEditStart={noop} onEditEnd={noop} onEditCancel={noop} onReset={noop} />;
+    }
+    try {
+      act(() => root.render(<Editor />));
+      const input = host.querySelector('input')!;
+      const key = (key: string) => {
+        act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
+      };
+      const edit = (value: string) => act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const type = (value: string) => {
+        input.select();
+        for (let digits = 1; digits <= value.length; digits++) edit(value.slice(0, digits));
+      };
+      act(() => input.focus());
+      for (const value of ['61', '75', '120', '1200']) {
+        type(value);
+        expect(onEdit).toHaveBeenLastCalledWith(Number(value));
+      }
+      edit('120');
+      edit('1201');
+      expect(onEdit).toHaveBeenLastCalledWith(start === 1250 ? 1201 : 1200);
+      type('75');
+      key('ArrowDown');
+      expect(onEdit).toHaveBeenLastCalledWith(74.5);
+      key('ArrowUp');
+      expect(onEdit).toHaveBeenLastCalledWith(75);
+      if (start === 1250) {
+        type('1250');
+        key('ArrowDown');
+        key('ArrowUp');
+        expect(onEdit).toHaveBeenLastCalledWith(1250);
+        act(() => input.blur());
+        act(() => host.querySelector<HTMLButtonElement>('[aria-label="Decrement"]')!.click());
+        act(() => input.focus());
+        key('ArrowUp');
+        expect(onEdit).toHaveBeenLastCalledWith(1249.5);
+      }
+    } finally { act(() => root.unmount()); host.remove(); }
+  });
+  it('Dec21:S3c-9 keeps and steps a long delay of an override too', () => {
+    const onEdit = vi.fn();
+    const { host, unmount } = render({ event: 'launch', delay: 2 }, { event: 'launch', delay: 75 }, onEdit);
+    try {
+      act(() => host.querySelector<HTMLButtonElement>('[aria-label="Increment"]')!.click());
+      expect(onEdit.mock.calls[0]?.slice(0, 2)).toEqual(['override', { event: 'launch', delay: 75.5 }]);
+    } finally { unmount(); }
+  });
+  it('Dec21:S7f-b4 says that an own setting without a source stage does not ignite', () => {
+    const plain = render({ event: 'burnout', delay: 2 }, undefined, noop, true);
+    expect(plain.status.textContent).toMatch(/own setting — Does not ignite because no lower stage supplies/);
+    plain.unmount();
+    const overridden = render({ event: 'burnout', delay: 2 }, { event: 'never', delay: 0 }, noop, true);
+    expect(overridden.status.textContent).toMatch(/own setting: Does not ignite because no lower stage supplies/);
+    overridden.unmount();
+    const supplied = render({ event: 'burnout', delay: 2 }, undefined, noop, false);
+    expect(supplied.status.textContent).not.toContain('Does not ignite');
+    supplied.unmount();
+  });
   it('row 142: keeps status, scope, reset and controls in separate ordered rows', () => {
     const { host, status, unmount } = render({ event: 'automatic', delay: 0 }, { event: 'launch', delay: 2 });
     try {
@@ -63,6 +142,16 @@ describe('the motor card’s ignition status', () => {
       expect(status.textContent).toContain('Caution:');
       expect(status.textContent).toContain('Ignition: overridden here — Launch + delay (timer), delay 2 s; own setting: Automatic');
       expect(status.textContent).not.toContain('flies the same');
+    } finally { unmount(); }
+  });
+
+  it.each([
+    ['never', 'Does not ignite'],
+    ['burnout', 'Does not ignite because no lower stage supplies this event'],
+  ] as const)('Dec21:S7f-b4 matches the Launch note for an unlit %s override', (event, wording) => {
+    const { status, unmount } = render({ event: 'launch', delay: 0 }, { event, delay: 5 }, noop, true);
+    try {
+      expect(status.textContent).toContain(`overridden here — ${wording}; own setting:`);
     } finally { unmount(); }
   });
 

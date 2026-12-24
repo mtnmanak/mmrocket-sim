@@ -5,7 +5,7 @@ import { validDelayResolution } from '../services/autoDelaySolver.js';
 import { flownCd, flownCurveDisplay, formatMach, formatThrustToWeight } from '../services/runDisplay.js';
 import { guideExitValueLabel } from '../services/guideExitValues.js';
 import type { DesignMatchKey } from '../services/simReport.js';
-import { deploymentRole, openingPolicy, runComparisonKeys } from '../services/simReport.js';
+import { deploymentRole, openingPolicy, runComparisonKeys, mainFlightStoppedClimbing, reachedApogeeAt } from '../services/simReport.js';
 import { normalizeFlightAdvisories } from '../prefs/flightAdvisories.js';
 import { Note } from './Note.js';
 import { WarningCode } from './WarningCode.js';
@@ -435,7 +435,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
               </tr>}
               <Row label="Time to launch guide exit" value={s(run.timeToRodDeparture, 3)} unit="s" />
               <Row label="Time to burnout" value={s(run.timeToBurnout)} unit="s" />
-              <Row label="Time to apogee" value={s(run.timeToApogee)} unit="s" />
+              <Row label="Time to apogee" value={s(reachedApogeeAt(run))} unit="s" />
               <Row label="Total flight time" value={s(run.totalFlightTime, 1)} unit="s" />
               <Row label="Aero model" value={aeroModelLabel(run.aeroModel, run.rogersKbf)} />
               {run.aeroModel === 'hybrid' && run.hybridBand && (
@@ -768,7 +768,9 @@ export function SimHistory({
           <strong>Inputs to a structural check; no structural verdict.</strong>{' '}
           This is an input to a structural loads check, not a loads check.
         </Note>
-        <p className="simdet-comments">{LOAD_WINDOW}.</p>
+        <p className="simdet-comments">{LOAD_WINDOW}.
+          {runs.some(run => run.loads && mainFlightStoppedClimbing(run)) && ' For flights without a recorded apogee, the loads cover only the recorded part of the climb.'}
+        </p>
       </>}
       {confirmClear && (
         <Modal label="Delete all saved runs" onClose={() => setConfirmClear(false)}>

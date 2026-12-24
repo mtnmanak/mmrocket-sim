@@ -14,6 +14,39 @@ it('J4 S7b-g9 rounds separation and ignition note delays', () => {
   }
 });
 
+it('Dec21:S3c-b9 omits a dormant Never delay from the import receipt', () => {
+  const never = { event: 'never' as const, delay: 5 };
+  const launch = { event: 'launch' as const, delay: 1 };
+  const receipt = flightParameterOverrideNote('ignition', 'Mount', launch, never, 'Test');
+  expect(receipt).toContain('it uses Never,');
+  expect(receipt).not.toContain('5 s');
+});
+
+it('Dec21:S3c-b9 omits dormant Never delays for deployment and separation', () => {
+  const deployment = { deployEvent: 'NEVER', deployDelay: 5, deployAltitude: 200 };
+  expect.soft(describeDeployment(deployment)).toBe('Never');
+  const separation = { separationEvent: 'never', separationDelay: 5, separationAltitude: 200 };
+  const receipt = flightParameterOverrideNote('separation', 'Booster', { ...separation, separationEvent: 'apogee' }, separation, 'Test');
+  expect(receipt).toContain('it uses Never,');
+});
+
+it.each(['never', 'burnout'])('Dec21:S3c-b9 keeps dormant overrides on import without an override note (%s)', event => {
+  const xml = lem('', '', false)
+    .replaceAll(/<deployevent>(altitude|ejection)<\/deployevent>/g, '<deployevent>never</deployevent>')
+    .replace('<deployaltitude>200.0</deployaltitude><deploydelay>0.0</deploydelay>',
+      '<deployaltitude>200.0</deployaltitude><deploydelay>5</deploydelay>')
+    .replace('</subcomponents></rocket>', `<stage><separationevent>never</separationevent>
+      <separationconfiguration configid="cfg-a"><separationevent>never</separationevent><separationdelay>5</separationdelay></separationconfiguration>
+      <subcomponents><bodytube><motormount mmrignitions='[["cfg-a","never",5]]'><ignitionevent>${event}</ignitionevent>
+      </motormount></bodytube></subcomponents></stage></subcomponents></rocket>`);
+  const opened = importOrk(xml);
+  const config = opened.configs.find(c => c.id === opened.chosenConfigId)!;
+  expect(Object.values(config.deployments)).toEqual([expect.objectContaining({ deployDelay: 5 })]);
+  expect(Object.values(config.separations)).toEqual([expect.objectContaining({ separationDelay: 5 })]);
+  expect(Object.values(config.ignitions ?? {})).toEqual([{ event: 'never', delay: 5 }]);
+  expect(opened.notes.filter(t => /overrides (?:the deployment|separation|ignition)/.test(t))).toEqual([]);
+});
+
 const effective = (r: ReturnType<typeof importOrk>) => resolveFlightState(r.tree,
   r.configs.map(c => ({ ...c, motors: {} })), r.chosenConfigId, {}, {}).tree;
 

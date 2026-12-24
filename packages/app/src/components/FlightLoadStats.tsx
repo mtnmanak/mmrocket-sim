@@ -1,6 +1,6 @@
 import type { SimRun } from '../services/simReport.js';
-import { describeRunChanges, formatRunLabel, formatRunWhenProse } from '../services/simReport.js';
-import { LOAD_WINDOW, type LoadPeak } from '../services/flightLoads.js';
+import { describeRunChanges, formatRunLabel, formatRunWhenProse, mainFlightIncomplete, mainFlightStoppedClimbing } from '../services/simReport.js';
+import { LOAD_WINDOW, PARTIAL_LOAD_WINDOW, type LoadPeak } from '../services/flightLoads.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { fmtSi, fmtSig, siToUi } from '../prefs/units.js';
 import { noteText } from '../services/noteField.js';
@@ -23,13 +23,16 @@ export function FlightLoadStats({ run, currentDesignChanges }: { run: SimRun; cu
   };
   const q = run.loads?.maxQ, qa = run.loads?.maxQAlpha;
   const unavailable = run.loads ? 'Unavailable in this flight window' : 'Unavailable — launch again';
+  const incomplete = mainFlightIncomplete(run);
+  const window = mainFlightStoppedClimbing(run) ? PARTIAL_LOAD_WINDOW : LOAD_WINDOW;
   return <div>
     <h3>Flight loads</h3>
     {/* What these numbers are NOT comes BEFORE them (D7 §5, R28): read
         afterwards, a max Q could already have passed for structural clearance. */}
     <p className="simdet-comments flight-loads-scope"><strong>Inputs to a structural check; no structural verdict.</strong>{' '}
       This is an input to a structural loads check, not a loads check.</p>
-    <p className="simdet-comments">Flown {formatRunWhenProse(run.when)}. {LOAD_WINDOW}.</p>
+    <p className="simdet-comments">Flown {formatRunWhenProse(run.when)}. {window}.</p>
+    {incomplete && currentDesignChanges !== undefined && <Note as="p" tier="caution">This flight stopped early. The figures cover only the available samples.</Note>}
     {currentDesignChanges !== undefined && <p className="simdet-comments">Recorded flight <strong>{noteText(formatRunLabel(run))}</strong>.</p>}
     {currentDesignChanges === null && <Note as="p" tier="caution">The recorded flight could not be matched to the current design and loadout.</Note>}
     {!!currentDesignChanges?.length && <Note as="p" tier="caution">

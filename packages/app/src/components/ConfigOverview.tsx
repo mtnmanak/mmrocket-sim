@@ -1,13 +1,13 @@
 import { mountNamesOf } from '../services/designDerivation.js';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentNode } from '@online-openrocket/engine';
-import { savedConfigLabel, type FlightTree, type SavedConfig } from '../model/design.js';
+import { savedConfigLabel, type FlightTree, type IgnitionTuple, type SavedConfig } from '../model/design.js';
 import { sortConfigurations } from '../prefs/configurationSort.js';
 import { motorMounts, nameOr, stages } from '../tree/treeModel.js';
 import { DISPLAY_NAME } from '../tree/schema.js';
 import { deploymentTuple } from '../services/foreignConfigLayers.js';
-import { describeIgnitionTuple, separationTuple } from '../services/flightOverrideText.js';
-import { describeFlownDeployment, describeFlownSeparation } from '../services/flightOverrideSummary.js';
+import { separationTuple } from '../services/flightOverrideText.js';
+import { describeFlownDeployment, describeFlownIgnition, describeFlownSeparation, NO_IGNITION_SOURCE, unlitOverrideReason } from '../services/flightOverrideSummary.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { overrideFor } from '../services/flightState.js';
 import { noteText } from '../services/noteField.js';
@@ -35,15 +35,17 @@ function partValue(part: Part, config: Pick<SavedConfig, 'motors' | 'deployments
   if (family === 'ignition') {
     const motor = overrideFor(config.motors, id);
     const ignition = overrideFor(config.ignitions, id);
+    const describe = (tuple: IgnitionTuple) => unlitOverrideReason(tree, id, tuple) === 'no-source'
+      ? `Does not ignite ${NO_IGNITION_SOURCE}` : describeFlownIgnition(tuple);
     if (!motor) {
       const ref = overrideFor(config.unmatchedRefs, id);
       const status = ref ? `${noteText(ref.designation)} (not loaded)` : 'No motor';
       return {
-        text: ignition ? `${status} · ${describeIgnitionTuple(ignition, 'warning')} (applies when a motor is loaded)` : status,
+        text: ignition ? `${status} · ${describe(ignition)} (applies when a motor is loaded)` : status,
         override: !!ignition,
       };
     }
-    return { text: `${motor.label} · ${describeIgnitionTuple(ignition ?? overrideFor(tree.ignitionDefaults, id) ?? motor.ignition, 'warning')}`,
+    return { text: `${motor.label} · ${describe(ignition ?? overrideFor(tree.ignitionDefaults, id) ?? motor.ignition)}`,
       override: !!ignition };
   }
   const tuple = family === 'recovery' ? overrideFor(config.deployments, id) : overrideFor(config.separations, id);

@@ -2688,6 +2688,9 @@ html {
 }
 
 .fly-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--font-display);
   font-size: 17px;
   font-weight: 700;
@@ -2767,11 +2770,20 @@ html {
   text-align: left;
 }
 
+.fly-motor {
+  flex-wrap: wrap;
+}
+
+.fly-motor > span:first-child {
+  min-width: 0;
+}
+
 .fly-motor-name {
   display: block;
   font-family: var(--font-display);
   font-size: 18px;
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .fly-go {
@@ -2876,6 +2888,25 @@ html {
 
   .fly-rocket {
     flex-basis: 138px;
+  }
+}
+
+@media (width < 375px) {
+  .fly-rocket {
+    flex-basis: min(138px, 30%);
+  }
+
+  .fly-rocket .roll-control.roll-horizontal .roll-slider {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .fly-stat .stat-value {
+    font-size: clamp(16px, 5vw, 20px);
+  }
+
+  .fly-conditions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

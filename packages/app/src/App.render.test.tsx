@@ -2308,15 +2308,15 @@ describe('FC-5 configuration editors', () => {
     await openTab(host, 'Motors & Configuration');
     expect(host.querySelector('.motors-layout')!.firstElementChild!.classList.contains('config-panel')).toBe(true);
     const chooser = host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
-    const reset = async () => {
-      await act(async () => button(host, 'Reset every override in this configuration').click());
+    const reset = async (scope: string) => {
+      await act(async () => button(host, `Reset every override ${scope}`).click());
       expect(document.activeElement?.textContent).toBe('Cancel');
       await act(async () => button(host, 'Confirm reset every override').click());
       await settle(450);
     };
     await settle(450);
     const before = structuredClone(peekSession()!);
-    await reset();
+    await reset('in this configuration');
     expect(peekSession()!.savedConfigs![0]).toMatchObject({ deployments: {}, separations: {}, ignitions: {} });
     expect(peekSession()!.savedConfigs![1]).toEqual(before.savedConfigs![1]);
     expect(peekSession()!.tree).toEqual(before.tree);
@@ -2330,7 +2330,7 @@ describe('FC-5 configuration editors', () => {
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Delete b — configuration 2"]')!.click());
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Confirm delete b — configuration 2"]')!.click());
     expect(chooser.selectedOptions[0]!.textContent).toBe('Working settings (not saved)');
-    await reset(); expect(peekSession()!.detachedOverrides).toEqual({ deployments: {}, separations: {}, ignitions: {} });
+    await reset('in the working settings'); expect(peekSession()!.detachedOverrides).toEqual({ deployments: {}, separations: {}, ignitions: {} });
     await act(async () => button(host, 'Undo').click()); await settle(450);
     expect(peekSession()!.detachedOverrides).toEqual(maps);
   }, 30000);
@@ -2671,6 +2671,16 @@ describe('CFG-2 scoped recovery, stage and ignition editors', () => {
     expect(button(host, 'Undo').disabled).toBe(true);
     expect(has(recovery) && has(stage)).toBe(true);
   }, 60_000);
+
+  it('Dec21:S7f-b4 the motor card knows that a design without a lower stage never supplies its burnout', async () => {
+    const { tree, mount } = await seedStarterSession();
+    await seedStarterSession({ edit: () => ({ ...tree, ignitionDefaults: { [mount]: { event: 'burnout', delay: 2 } } }),
+      over: { configLayers: 1 } });
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    const text = host.querySelector(`[id="cfg-mount-${mount}"]`)!.textContent!;
+    expect(text.slice(text.indexOf('Ignition:'))).toMatch(/^Ignition: uses the mount's own setting — Does not ignite because no lower stage supplies/);
+  });
 
   it('ignition: the scope pair shows only with an owner, defaults to own unless overridden, and each scope edits only its layer', async () => {
     const { tree, mount, c6 } = await seedStarterSession();

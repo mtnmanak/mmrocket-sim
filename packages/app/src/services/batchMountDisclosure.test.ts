@@ -4,6 +4,14 @@ import { labelMotor } from './motorLabels.testSupport.js';
 import * as exMotors from './exMotors.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { batchMountDisclosure } from './batchMountDisclosure.js';
+
+it('Dec21:S3c-b9 omits a dormant Never delay from the single-target sweep disclosure', () => {
+  const selected = option('a');
+  const tree = { components: [{ type: 'innertube' as const, id: 'a', motorMount: true }] };
+  const result = batchMountDisclosure(tree, [selected], selected, {}, {}, {}, { a: { event: 'never', delay: 5 } });
+  expect(result.text).toContain('keeps its own ignition setting (Never)');
+  expect(result.text).not.toContain('delay 5 s');
+});
 import type { BatchMountOption } from './batchSweep.js';
 import { testMotor } from './autoDelay.testSupport.js';
 import { batchRingSubset, batchRingSplits } from './batchRing.js';

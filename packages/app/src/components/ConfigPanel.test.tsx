@@ -432,6 +432,13 @@ describe('ConfigPanel', () => {
     expect(document.activeElement).toBe(chooser());
   });
 
+  it('Dec21:S3c-g4 names detached working settings in the reset button and prompt', () => {
+    mount({ activeConfigId: null, detachedOverrides: { ignitions: { m1: { event: 'never', delay: 0 } } } });
+    act(() => button('Reset every override in the working settings').click());
+    const prompt = host.querySelector('[aria-label="Reset every override?"]');
+    expect(prompt?.textContent).toContain("to the parts' own settings in the working settings?");
+  });
+
   it('reset confirmation cannot follow an owner switch or a same-id file replacement', () => {
     const config = { ...CONFIGS[0]!, ignitions: { m1: { event: 'never' as const, delay: 0 } } };
     for (const replaced of [false, true]) {

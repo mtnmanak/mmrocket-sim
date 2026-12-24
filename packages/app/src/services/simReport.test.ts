@@ -34,11 +34,16 @@ import { flightNotes } from './flightNotes.js';
 
 it('Dec21:BX-8 ends the reported duration at main touchdown and preserves an unfinished duration', () => {
   const result = fakeResult();
-  result.events = [{ type: 'GROUND_HIT', time: 10 }, { type: 'EJECTION_CHARGE', time: 12 }];
+  result.events = [{ type: 'APOGEE', time: 3 }, { type: 'GROUND_HIT', time: 10 }, { type: 'EJECTION_CHARGE', time: 12 }];
+  result.branches = [
+    { name: 'Main', events: result.events, series: result.series },
+    { name: 'Booster', events: [{ type: 'SIM_ABORT', time: 2 }], series: result.series },
+  ];
   result.summary.flightTime = 12;
   const input = { result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Flight duration', execMs: 1 };
   const landed = buildSimRun(input);
   expect(landed.totalFlightTime).toBe(10);
+  expect(landed).toHaveProperty('mainFlightEvents', { apogee: true, landing: true });
   const { headers, rows } = runsToTable([landed]);
   expect(rows[0]?.[headers.indexOf('Total flight time (s)')]).toBe(10);
   result.events = [];
@@ -46,7 +51,9 @@ it('Dec21:BX-8 ends the reported duration at main touchdown and preserves an unf
     { name: 'Main', events: [], series: result.series },
     { name: 'Booster', events: [{ type: 'GROUND_HIT', time: 8 }], series: result.series },
   ];
-  expect(buildSimRun(input).totalFlightTime).toBe(12);
+  const unfinished = buildSimRun(input);
+  expect(unfinished.totalFlightTime).toBe(12);
+  expect(unfinished).toHaveProperty('mainFlightEvents', { apogee: false, landing: false });
 });
 
 it('J1 labels all frozen Launch mounts and legacy clusters in plot/report identities', () => {
@@ -1993,7 +2000,7 @@ describe('stored-run provenance (2026-09-03, v0.101)', () => {
     const now = new Date(2026, 8, 3, 12, 0, 0).getTime();
     const sameDay = new Date(2026, 8, 3, 10, 42, 11).getTime();
     const other = new Date(2026, 7, 31, 10, 42, 11).getTime();
-    expect(formatRunWhenProse(sameDay, now)).toMatch(/^at /);
+    expect(formatRunWhenProse(sameDay, now)).toMatch(/^today at /);
     expect(formatRunWhenProse(sameDay, now)).not.toMatch(/:11/); // no seconds
     expect(formatRunWhenProse(other, now)).toMatch(/^on /);
     expect(formatRunWhenProse(other, now)).toMatch(/31/);

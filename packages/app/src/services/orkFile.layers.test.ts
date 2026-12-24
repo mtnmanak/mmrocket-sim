@@ -118,8 +118,9 @@ describe('FC-2 configuration layers', () => {
     const again = importOrk(xml);
     expect(Object.values(again.tree.ignitionDefaults!)).toEqual([{ event: 'burnout', delay: 4 }]);
     expect(Object.values(again.configs[1]!.ignitions!)).toEqual([{ event: 'never', delay: 4 }]);
-    expect(r.notes.join('\n')).toContain('ignition');
-    expect(r.expand).toBe(true);
+    // Both burnout delays leave this mount unlit because there is no source stage.
+    expect(r.notes.join('\n')).not.toContain('overrides ignition');
+    expect(r.expand).toBeUndefined();
     // The temporary legacy projection exports its resolved motors correctly too.
     const legacy = { tree: r.tree, configs: r.configs };
     const legacyBack = importOrk(exportOrk({ name: r.name, ...legacy, motors: r.motors, activeConfigId: r.chosenConfigId }));
@@ -160,7 +161,7 @@ describe('FC-2 configuration layers', () => {
     const stage = flat(r.tree.components).find(n => n.type === 'parallelstage')!;
     expect(stage).toMatchObject({ separationEvent: 'never', separationDelay: 4 });
     expect(r.configs[0]!.separations[stage.id!]).toEqual({ separationEvent: 'burnout', separationDelay: 1, separationAltitude: 350 });
-    expect(r.notes.join('\n')).toContain("stage's own setting (Never + 4 s)");
+    expect(r.notes.join('\n')).toContain("stage's own setting (Never)");
     expect(r.notes.join('\n')).toContain('The Stages section on Motors & Configuration shows both');
     expect(r.expand).toBe(true);
     expect(Object.values(importOrk(save(r)).configs[0]!.separations)).toEqual(Object.values(r.configs[0]!.separations));

@@ -458,6 +458,14 @@ it('retains a valid stored wind profile and its source', () => {
   }
 });
 
+it.each([[{ apogee: true, landing: false }, true], [{}, false], ['bad', false], [{ apogee: 1, landing: true }, false], [null, false]] as [unknown, boolean][])(
+  'keeps the main flight’s events only when both can be read (%j)', (events, kept) => {
+    localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([{ ...mkRun('events'), mainFlightEvents: events }]));
+    const restored = loadRuns()[0]!;
+    if (kept) expect(restored.mainFlightEvents).toEqual(events);
+    else expect(restored).not.toHaveProperty('mainFlightEvents');
+  });
+
 it('keeps recorded flight comparisons and drops malformed fields at the history boundary', () => {
   const curve = { mount: 'Mount', motor: 'C6', impulseNs: 10, catalogueImpulseNs: 10, catalogueRatio: 1, source: 'Bundle' };
   const noCatalogue = { ...curve, impulseNs: 0, catalogueImpulseNs: null, catalogueRatio: null, missingPublishedExit: true };

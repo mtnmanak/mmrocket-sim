@@ -1920,6 +1920,8 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a rocket rename does not alter kernel inputs
     [tree.components, (tree as FlightTree).ignitionDefaults, activeOverrides, mountMotors]);
   const flightTree = useMemo(() => ({ ...withoutWarningAcks(tree), components: flightState.tree.components }), [tree, flightState.tree.components]);
+  const mountsWithIgnitionSource = useMemo(() => new Set(mounts
+    .filter(mount => hasIgnitionSourceStage(flightTree, mount.id!)).map(mount => mount.id!)), [mounts, flightTree]);
   const assigned = useMemo(() => assignedMotorsOf(flightState.mountMotors, mounts), [flightState.mountMotors, mounts]);
   const nozzleRevision = useSyncExternalStore(subscribeNozzleDb, nozzleDbRevision);
   const mountedMotorRecords = useMemo(() => Object.values(mountMotors), [mountMotors]);
@@ -4913,7 +4915,7 @@ export function App() {
   const machWarningModel = machWarning ? aeroModelLabel(lastRun.aeroModel, lastRun.rogersKbf) : null;
   const fastBarrowmanAlert = machWarning && shownResult.summary.maxMachNumber > MACH_BARROWMAN_MARGIN_THRESHOLD;
 
-  // Vitals strip: apogee of the most recent flight (fresh sim or reopened run).
+  // Vitals strip: apogee of the launched or selected app flight.
   const lastApogee = shownResult?.summary.maxAltitude ?? lastRun?.maxAltitude ?? null;
   /**
    * Whether the shown flight was flown on a DIFFERENT aerodynamics model than
@@ -5010,7 +5012,9 @@ export function App() {
    * rocket's apogee at the top of the screen unmarked while the report below it
    * carried a warning banner. Any provenance gap earns the mark now.
    */
-  const apogeeStale = modelMatch === false || (changedSince?.length ?? 0) > 0;
+  const designMatchUnknown = changedSince === null;
+  const savedApogee = lastRun && (result?.runId !== lastRun.id || designMatchUnknown);
+  const apogeeLabel = savedApogee ? `Apogee of the saved flight ${formatRunWhenProse(lastRun.when)}` : 'Apogee of the most recent flight';
   /**
    * WHY the ⚠ is there, in one sentence: the strip's tooltip AND, since the ⚠
    * itself is aria-hidden, what a screen reader hears after the number (audit
@@ -5019,12 +5023,12 @@ export function App() {
    * provenance gap that is neither: say the flight may not be this design's,
    * rather than nothing.
    */
-  const apogeeStaleWhy = !apogeeStale || !lastRun ? null
+  const apogeeStaleWhy = !lastRun ? null
     : modelMatch === false
-      ? `Apogee of the most recent flight, which was flown on ${aeroModelLabel(lastRun.aeroModel, lastRun.rogersKbf)}. That is not the model now selected. Press Launch to re-fly it.`
+      ? `${apogeeLabel}, which was flown on ${aeroModelLabel(lastRun.aeroModel, lastRun.rogersKbf)}. That is not the model now selected. Press Launch to re-fly it.`
       : changedSinceNonModel.length > 0
-        ? `Apogee of a flight from ${formatRunWhenProse(lastRun.when)} — ${describeRunChanges(changedSinceNonModel)}. Press Launch to fly the current design.`
-        : `Apogee of a flight from ${formatRunWhenProse(lastRun.when)} that may not match the design as it stands. Press Launch to fly the current design.`;
+        ? `Apogee of the flight ${formatRunWhenProse(lastRun.when)} — ${describeRunChanges(changedSinceNonModel)}. Press Launch to fly the current design.`
+        : designMatchUnknown ? `${apogeeLabel}. Design match unknown. Press Launch to fly the current design.` : null;
 
   // "Try Auto & re-fly" from the supersonic-flight alert: once the session
   // override has propagated (aeroMode now 'auto') and the engine handle has
@@ -5832,7 +5836,7 @@ export function App() {
           </span>
           {lastApogee !== null && (
             <span className={`vitals-item vitals-item-apogee${apogeeStaleWhy ? ' vitals-item-stale' : ''}`}
-              title={apogeeStaleWhy ?? 'Apogee of the most recent flight'}>
+              title={apogeeStaleWhy ?? apogeeLabel}>
               <span className="vitals-label">Apogee</span>
               <span className="vitals-value">
                 {fmtSi('altitude', prefs.units.altitude, lastApogee)}&nbsp;<UnitChip quantity="altitude" />
@@ -5843,7 +5847,7 @@ export function App() {
                   <>
                     {/* "previous flight" in words beside the number (D7 §5, R04);
                         the sr-only sentence below carries the same fact. */}
-                    <span className="vitals-stale" aria-hidden="true"> ⚠ previous flight</span>
+                    <span className="vitals-stale" aria-hidden="true"> ⚠ {designMatchUnknown ? 'design match unknown' : 'previous flight'}</span>
                     <span className="sr-only">{` — warning: ${apogeeStaleWhy}`}</span>
                     <span className="sr-only vitals-compact-launch-help"> Launch is under Details in the compact summary, or on the phone Fly screen.</span>
                   </>
@@ -5942,7 +5946,7 @@ export function App() {
               ? aeroModelLabel(lastRun.aeroModel, lastRun.rogersKbf) : null}
             // The same provenance the vitals strip's ⚠ and the Results note
             // read — this screen replaces the strip on a phone.
-            changedSince={changedSinceNonModel}
+            changedSince={changedSince === null ? null : changedSinceNonModel}
             onGetWeather={() => setShowWeather('get')}
             weather={weather}
           />
@@ -6623,6 +6627,7 @@ export function App() {
                         own={overrideFor((tree as FlightTree).ignitionDefaults, m.id!) ?? overrideFor(mountMotors, m.id!)?.ignition ?? mm.ignition}
                         override={overrideFor(activeOverrides.ignitions, m.id!)}
                         overrideLabel={overrideScopeLabel} isStaged={isStaged}
+                        withoutSourceStage={!mountsWithIgnitionSource.has(m.id!)}
                         onEdit={(scope, tuple, numeric) => editIgnition(m.id!, tuple, scope, numeric)}
                         onEditStart={beginFlightEdit}
                         onEditCancel={cancelFlightEdit}

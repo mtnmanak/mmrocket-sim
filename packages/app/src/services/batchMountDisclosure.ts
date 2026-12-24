@@ -9,7 +9,7 @@ import { delayPolicy, fixedPluggedOnly } from './motorDelayPolicy.js';
 import { overrideFor } from './flightState.js';
 import { noteField, noteText } from './noteField.js';
 import type { BatchMountOption } from './batchSweep.js';
-import { describeIgnitionTuple } from './flightOverrideText.js';
+import { describeFlownIgnition } from './flightOverrideSummary.js';
 import { mountLoadoutText, namedBatchMounts } from './batchLoadout.js';
 import type { BatchMountRecord } from './simReport.js';
 import { motorIdentity } from './hardwareMass.js';
@@ -100,7 +100,7 @@ export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMou
     const tuple = batchTargetIgnition(tree, ignitions, id);
     if (knownUnlitIgnition(tuple.event, !hasIgnitionSourceStage(tree, id))) return ' (never ignites)';
     return (tuple.event === 'automatic' || tuple.event === 'launch') && tuple.delay === 0 ? ''
-      : ` (ignition: ${noteText(describeIgnitionTuple(tuple, 'warning'))})`;
+      : ` (ignition: ${noteText(describeFlownIgnition(tuple))})`;
   };
   let index = 0;
   for (const m of others) {
@@ -126,7 +126,7 @@ export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMou
     : `The sweep targets ${singleTarget ? `${count} motor positions in ` : ''}${targetText}.`];
   if (targetUnlit) sentences.push(targetIds.length > 1
     ? 'These mounts keep their own ignition settings, so no candidate motor will burn in these flights.'
-    : `${nameOf(selected.id)} keeps its own ignition setting (${noteText(describeIgnitionTuple(batchTargetIgnition(tree, ignitions, selected.id), 'warning'))}), so no candidate motor will burn in these flights.`);
+    : `${nameOf(selected.id)} keeps its own ignition setting (${noteText(describeFlownIgnition(batchTargetIgnition(tree, ignitions, selected.id)))}), so no candidate motor will burn in these flights.`);
   if (keptMounts.some(m => m.count > 1)) sentences.push(`Each flight keeps ${mountLoadoutText(keptMounts)}.`);
   else if (kept.length) sentences.push(`${and(kept.map(g => `${and(g.names)} ${g.names.length === 1 ? 'keeps' : 'keep'} ${g.motor!}`))} for every flight.`);
   if (empty) sentences.push(`${and(empty.names)} ${empty.names.length === 1 ? 'stays' : 'stay'} empty.`);
