@@ -1169,7 +1169,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Motor-selection tests retain the existing measured diameter limit.
     // Dec21:S3a-10 compares the apogee bounds, and Dec21:S3a-4 compares counts of qualifying and lit mounts.
     // BatchSimulate.sweep.test covers equal apogee bounds and a delay that qualifies only on one mount.
-    'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1 + 2 + 4 + 2,
+    // It also names the window the results keep to while that edit is inverted: the user's own two bounds, formatted once
+    // each, with no limit and no verdict. BatchSimulate.sweep.test pins the sentence.
+    'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1 + 2 + 4 + 2 + 2,
     // Dec21:S3a-5 says which way apogee, rod-exit speed and the stability margin read when a stage still includes the
     // RASAero motor. batchSweep.test flies the four cases and checks each direction; no limit is compared.
     'services/batchSweep.ts': reviewedCensus.app['services/batchSweep.ts'] + 5,
@@ -1329,7 +1331,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // rasaeroFile.test covers both flush tolerance and host length boundaries.
     // Dec21:BX-24 adds the above-stage term to the refusal text. The RASAero
     // audit test checks the note with synthetic inputs.
-    'services/rasaeroFile.ts': 287,
+    // Dec21:S3a-b3 names a stated CG that falls with a refused weight, "the stack above it" included: no figure is compared.
+    'services/rasaeroFile.ts': 288,
     // W1G r2 adds a RASAero hardware child selector for the explicit clock-angle
     // marker. The .ork round-trip test covers absent and stated zero angles.
     // S7b-b3 adds the editor's existing 1 s maximum to import and restore.
