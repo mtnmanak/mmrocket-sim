@@ -11,7 +11,8 @@ import type { DesignMatchKey, SimRun } from '../services/simReport.js';
 import { MOTOR_DB, MOTOR_DB_DATE, fitsMount, getCatalogue, impulseClassesForMount, isAvailable, setCatalogueOverlay } from '../services/motorDb.js';
 import { batchLoadoutText } from '../services/batchLoadout.js';
 import { defaultBoundaryRuns, defaultOracleUnits } from '../services/defaultSafetyOracle.testSupport.js';
-import { loadBatchMyMotors } from '../services/batchMyMotors.js';
+import { BATCH_MY_MOTORS_KEY, loadBatchMyMotors } from '../services/batchMyMotors.js';
+import { addExMotors, parseEng } from '../services/exMotors.js';
 import { noteText } from '../services/noteField.js';
 import { labelMotor } from '../services/motorLabels.testSupport.js';
 import { delayPolicy, policyDelayOptions } from '../services/motorDelayPolicy.js';
@@ -67,7 +68,7 @@ it('W1B r4 previews the typed nozzle value beside retained results', async () =>
   flown.run!.nozzleStages = ['Sustainer'];
   sweep.mockResolvedValue({ rows: [flown], stopped: false });
   mount({ tree, assignedIgnitions: { mount: { event: 'launch', delay: 2 } } });
-  expect(host.querySelector('.batch-nozzle')?.textContent).toContain('same nozzle value');
+  expect(host.querySelector('.batch-nozzle')?.textContent).toContain('Typed nozzle exit under Sustainer');
   expect(host.querySelector('.batch-nozzle')?.textContent).not.toContain('flight exactly');
   expect(host.textContent).not.toContain('Automatic ignition with zero delay');
   await start();
@@ -75,7 +76,7 @@ it('W1B r4 previews the typed nozzle value beside retained results', async () =>
   const notes = [...host.querySelectorAll('.batch-nozzle')].map(p => p.textContent);
   expect(notes).toEqual([
     expect.stringContaining('no motors are expected to ignite'),
-    expect.stringContaining('Next sweep: the matching loaded motors will use the same nozzle value'),
+    expect.stringContaining('Next sweep: Typed nozzle exit under Sustainer'),
   ]);
 });
 
@@ -152,11 +153,12 @@ const CLUSTER_TREE: RocketTree = {
 const CLUSTER_MOUNTS: BatchMountOption[] = [{ ...MOUNTS[0]!, label: '24 mm cluster', motorCount: 4 }];
 
 function mount({ strict = false, launch = DEFAULT_CONDITIONS, tree = TREE, mounts = MOUNTS, weighed, retainedHardware, provenance,
-  assignedIgnitions = {}, assignedMotors = {}, assignedAutoDelays, refusedMountIds, fingerprintDesign, warningAckDesignId, children }: {
+  assignedIgnitions = {}, assignedMotors = {}, assignedMotorIds = {}, assignedAutoDelays, refusedMountIds, fingerprintDesign, warningAckDesignId, children }: {
   strict?: boolean; launch?: LaunchConditions; tree?: RocketTree; mounts?: BatchMountOption[]; weighed?: BatchWeighed;
   retainedHardware?: Pick<BatchWeighed, 'mountId' | 'deltaKg'>; provenance?: DesignMatchKey | null;
   assignedIgnitions?: Record<string, { event: IgnitionEvent; delay: number }>;
   assignedMotors?: Record<string, MotorSpec>; assignedAutoDelays?: Record<string, boolean>; refusedMountIds?: string[];
+  assignedMotorIds?: Record<string, string>;
   fingerprintDesign?: designFingerprint.FingerprintDesign;
   warningAckDesignId?: string;
   children?: React.ReactNode;
@@ -166,7 +168,7 @@ function mount({ strict = false, launch = DEFAULT_CONDITIONS, tree = TREE, mount
       {children}
       <BatchSimulate
         tree={tree} info={{} as never} mounts={mounts} initialMountId="mount"
-        assignedMountMotors={{}} assignedMotors={assignedMotors} assignedMotorIds={{}} assignedIgnitions={assignedIgnitions}
+        assignedMountMotors={{}} assignedMotors={assignedMotors} assignedMotorIds={assignedMotorIds} assignedIgnitions={assignedIgnitions}
         assignedAutoDelays={assignedAutoDelays} refusedMountIds={refusedMountIds}
         fingerprintDesign={fingerprintDesign}
         warningAckDesignId={warningAckDesignId}
@@ -198,6 +200,230 @@ const type = (input: HTMLInputElement, text: string) => act(() => {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 });
 const start = () => act(async () => { primary().click(); });
+
+it('Dec21:S3a-b3 describes a CG-only RASAero override in setup', () => {
+  mount({ tree: { ...TREE, components: [{ ...TREE.components[0]!,
+    overrideCGX: 0.24, overrideIncludesMotor: 'Unlisted E20' }] } });
+  const preview = host.querySelector('.batch-included-motor')?.textContent;
+  expect(preview).toContain('center of gravity');
+  expect(preview).toContain('the stability margin of each flight will usually read lower than the rocket really has');
+  expect(preview).not.toContain('stage weight');
+});
+
+it('Dec21:S3a-5 shows the saved motor-inclusive caution on the flown row', async () => {
+  const flown = row('marked', 'Candidate', 300);
+  Object.assign(flown.run!, { comments: 'Stage weight still includes “Unlisted E20”.',
+    commentTypes: ['batch-included-motor'], commentLevels: ['caution'] });
+  sweep.mockResolvedValue({ rows: [flown, row('clean', 'Clean', 200)], stopped: false });
+  mount();
+  await start();
+  expect(verdictOf('Candidate')).toContain(flown.run!.comments);
+  expect(verdictOf('Clean')).not.toContain(flown.run!.comments);
+  expect(saved[0]?.find(run => run.id === 'marked')?.comments).toBe(flown.run!.comments);
+});
+
+it('Dec21:S3a-10 blocks an inverted apogee window until it is corrected', async () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { altitude: 'm' } }));
+  sweep.mockResolvedValue({ rows: [], stopped: false });
+  mount();
+  type(field('Minimum apogee'), '900');
+  type(field('Maximum apogee'), '600');
+  expect(host.textContent).toContain('Minimum apogee must be at or below maximum apogee.');
+  expect(primary().disabled).toBe(true);
+  await start();
+  expect(sweep).not.toHaveBeenCalled();
+  type(field('Maximum apogee'), '900');
+  await start();
+  expect(sweep).toHaveBeenCalledOnce();
+});
+
+it('Dec21:S3a-10 saves by the last usable window when an edit is halfway done at the finish', async () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { altitude: 'm' } }));
+  let finish!: (result: Awaited<ReturnType<typeof sweep>>) => void;
+  sweep.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  mount();
+  type(field('Maximum apogee'), '600');
+  await start();
+  type(field('Minimum apogee'), '900');
+  expect(host.textContent).toContain('Minimum apogee must be at or below maximum apogee.');
+  await act(async () => { finish({ rows: [row('inside', 'Inside', 300), row('above', 'Above', 700)], stopped: false }); });
+  expect(saved.at(-1)?.map(run => run.id)).toEqual(['inside']);
+});
+
+it('Dec21:S3a-g3 does not say that no motor is loaded for one the list does not know', () => {
+  mount({ tree: { ...TREE, components: [{ ...TREE.components[0]!, nozzleExitDiameter: 0 }] },
+    assignedMotorIds: {}, assignedMotors: { mount: testMotor().spec } });
+  const preview = host.querySelector('.batch-nozzle')?.textContent;
+  expect(preview).toContain('do not all hold the same listed motor');
+  expect(preview).not.toContain('none is loaded');
+});
+
+it('Dec21:S3a-10 shows the apogee error alongside the My motors refusal', async () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { altitude: 'm' } }));
+  mount();
+  type(field('Minimum apogee'), '900');
+  type(field('Maximum apogee'), '600');
+  act(() => checkbox('Fly only my motors').click());
+  expect(host.querySelector('.batch-refused-alert')?.textContent).toContain('No fitting motors in My motors.');
+  expect(host.textContent).toContain('Minimum apogee must be at or below maximum apogee.');
+  type(field('Maximum apogee'), '900');
+  expect(host.textContent).not.toContain('Minimum apogee must be at or below maximum apogee.');
+  expect(host.querySelector('.batch-refused-alert')?.textContent).toContain('No fitting motors in My motors.');
+  expect(primary().disabled).toBe(true);
+  await start();
+  expect(sweep).not.toHaveBeenCalled();
+});
+
+it('Dec21:S7f-b7 marks a failed My motors write and clears the caution on a successful write', () => {
+  const motor = { ...labelMotor('E20'), delays: '4,6' };
+  vi.spyOn(catalogue, 'useCatalogue').mockReturnValue([motor]);
+  mount();
+  act(() => buttons().find(b => b.textContent === 'Edit my motors')!.click());
+  const [first, second] = host.querySelectorAll<HTMLInputElement>('[aria-label="My motors"] input[type="checkbox"]');
+  const storage = localStorage;
+  vi.stubGlobal('localStorage', {
+    getItem: storage.getItem.bind(storage), removeItem: storage.removeItem.bind(storage), clear: storage.clear.bind(storage),
+    setItem: (key: string, value: string) => {
+      if (key === BATCH_MY_MOTORS_KEY) throw new Error('Storage full');
+      storage.setItem(key, value);
+    },
+  });
+  act(() => first!.click());
+  expect(first!.checked).toBe(true);
+  expect(host.textContent).toContain('My motors changes could not be saved');
+  expect(loadBatchMyMotors()).toEqual([]);
+  vi.unstubAllGlobals();
+  act(() => second!.click());
+  expect(host.textContent).not.toContain('My motors changes could not be saved');
+  expect(loadBatchMyMotors()).toHaveLength(2);
+});
+
+it('Dec21:S3a-2 hands the displayed EX definition and the start snapshot to the sweep', async () => {
+  const motor = parseEng('E60 24 70 5 0.01 0.025 Home\n0 0\n0.1 60\n1 0\n')[0]!;
+  addExMotors([motor]);
+  sweep.mockResolvedValue({ rows: [], stopped: false });
+  mount();
+  addExMotors([{ ...motor, diameter: 38 }]);
+  await start();
+  const sweepInput = sweep.mock.calls[0]![0];
+  expect(sweepInput.candidates.find(row => row.motorId === motor.motorId)?.diameter).toBe(24);
+  expect(sweepInput.exLibrary?.listed.get(motor.motorId)?.diameter).toBe(24);
+  expect(sweepInput.exLibrary?.current.get(motor.motorId)?.diameter).toBe(38);
+});
+
+it('Dec21:S3a-g3 previews a typed OFF and names the matching loaded motor', () => {
+  const motor = labelMotor('E20');
+  mount({ tree: { ...TREE, components: [{ ...TREE.components[0]!, nozzleExitDiameter: 0 }] },
+    assignedMotorIds: { mount: motor.motorId }, assignedMotors: { mount: { ...testMotor().spec, designation: motor.designation } } });
+  const preview = host.querySelector('.batch-nozzle')?.textContent;
+  expect(preview).toContain('Sustainer');
+  expect(preview).toContain(motor.designation);
+  expect(preview).toContain('Nozzle OFF (typed)');
+});
+
+it.each(['empty', 'same label, different ID'] as const)(
+  'Dec21:S3a-g3 says typed OFF applies to no row when another target is %s', other => {
+    const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0,
+      children: ['mount', 'other'].map(id => ({
+        type: 'innertube', id, name: id, motorMount: true, outerRadius: 0.013, thickness: 0.001,
+      })),
+    }] };
+    const motors = [labelMotor('E20', 'Acme', 'first'), labelMotor('E20', 'Acme', 'second')];
+    vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(motors);
+    const spec = { ...testMotor().spec, designation: 'E20' };
+    const loaded = other !== 'empty';
+    mount({ tree, mounts: [MOUNTS[0]!, { ...MOUNTS[0]!, id: 'other' }],
+      assignedMotorIds: { mount: motors[0]!.motorId, ...(loaded ? { other: motors[1]!.motorId } : {}) },
+      assignedMotors: { mount: spec, ...(loaded ? { other: spec } : {}) },
+    });
+    // The name its row carries: it tells two motors with one designation apart.
+    expect(host.querySelector('.batch-nozzle')?.textContent).toContain('rows that fly Acme E20 [first] on every target mount');
+    const all = [...host.querySelectorAll('label')].find(l => l.textContent?.includes('Use all 2 matching mounts'))!.querySelector('input')!;
+    expect(all.checked).toBe(false);
+    act(() => all.click());
+    const preview = host.querySelector('.batch-nozzle')?.textContent;
+    expect(preview).toContain('Nozzle OFF (typed)');
+    expect(preview).toContain('applies to no row because the target mounts do not all hold the same listed motor');
+    expect(preview).not.toContain('E20');
+  },
+);
+
+it('Dec21:S3a-g3 explains that a matching mixed row can use typed OFF on separate tubes', () => {
+  const ids = ['mount', 'm1', 'm2', 'm3'];
+  const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0, children: [
+    { type: 'bodytube', id: 'b', children: ids.map((id, i) => ({
+      type: 'innertube', id, motorMount: true, length: 0.2, outerRadius: 0.0125, thickness: 0.0005,
+      radialPosition: 0.025, radialDirection: i * Math.PI / 2,
+    })) },
+  ] }] };
+  const motors = [labelMotor('E20'), labelMotor('E22')];
+  vi.spyOn(catalogue, 'useCatalogue').mockReturnValue(motors);
+  mount({ tree, mounts: ids.map(id => ({ ...MOUNTS[0]!, id, label: id })),
+    assignedMotorIds: Object.fromEntries(ids.map((id, i) => [id, motors[i % 2]!.motorId])),
+    assignedMotors: Object.fromEntries(ids.map((id, i) => [id, { ...testMotor().spec, designation: motors[i % 2]!.designation }])),
+  });
+  const all = [...host.querySelectorAll('label')].find(l => l.textContent?.includes('Use all 4 matching mounts'))!.querySelector('input')!;
+  act(() => all.click());
+  expect(host.querySelector('.batch-nozzle')?.textContent).toContain('applies to no row');
+  act(() => checkbox('mixed 2+2').click());
+  expect(host.querySelector('.batch-nozzle')?.textContent)
+    .toContain('A mixed row uses it if it matches the motor on every target mount.');
+});
+
+it('Dec21:S3a-3 quotes the typed 100.4 ft/s threshold with default limits in the table and both downloads', async () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { velocity: 'ft/s', length: 'ft' } }));
+  localStorage.setItem('online-openrocket.batch-criteria.v1', JSON.stringify({ minRodExit: uiToSi('velocity', 'ft/s', 100.4) }));
+  const short = row('short', 'Short rail', 300);
+  const speed = uiToSi('velocity', 'ft/s', 100.2);
+  short.run!.railProfile = { segments: [[0, speed, 0, 3]], railM: 3, offsetM: 0, allowance: false, thrustEnded: false };
+  sweep.mockResolvedValue({ rows: [short], stopped: false });
+  mount();
+  await start();
+  const heading = 'Rail for 100.4 ft/s (ft)';
+  expect(host.textContent).toContain(heading);
+  expect(bodyRows()[0]?.cells[5]?.textContent).toContain('100.4 ft/s not reached');
+  act(() => buttons().find(b => b.textContent === '⬇ CSV')!.click());
+  act(() => buttons().find(b => b.textContent === '⬇ XLSX')!.click());
+  const csv = vi.mocked(downloadBlob).mock.calls[0]![0];
+  const xlsx = vi.mocked(downloadBlob).mock.calls[1]![0];
+  expect(await csv.text()).toContain(heading);
+  const files = unzipSync(new Uint8Array(await xlsx.arrayBuffer()));
+  expect(strFromU8(files['xl/worksheets/sheet1.xml']!)).toContain(heading);
+});
+
+it('Dec21:S3a-8 labels active and stopped downloads with the published attempted count', async () => {
+  let hooks!: BatchSweepHooks;
+  let settle!: (result: Awaited<ReturnType<typeof runBatchSweep>>) => void;
+  const published = [row('partial', 'Candidate', 300), failedRow('failed', 'Unavailable')];
+  sweep.mockImplementation((_input, options) => {
+    hooks = options;
+    return new Promise(resolve => { settle = resolve; });
+  });
+  mount();
+  const planned = candidateCount();
+  await start();
+  act(() => {
+    hooks.onRows?.(published);
+    hooks.onProgress?.({ done: 3, total: planned, current: 'Later candidate' });
+  });
+  for (const stopped of [false, true]) {
+    if (stopped) {
+      act(() => stopBtn()!.click());
+      await act(async () => { settle({ rows: published, stopped: true }); });
+    }
+    act(() => buttons().find(b => b.textContent === '⬇ CSV')!.click());
+    act(() => buttons().find(b => b.textContent === '⬇ XLSX')!.click());
+    const calls = vi.mocked(downloadBlob).mock.calls;
+    const [csv, csvName] = calls.at(-2)!;
+    const [xlsx, xlsxName] = calls.at(-1)!;
+    const status = `Partial sweep (${stopped ? 'stopped' : 'in progress'}) — 2 of ${planned} attempted`;
+    expect(csvName).toBe('batch-Sweep_bird-partial.csv');
+    expect(xlsxName).toBe('batch-Sweep_bird-partial.xlsx');
+    expect(await csv.text()).toContain(status);
+    const files = unzipSync(new Uint8Array(await xlsx.arrayBuffer()));
+    expect(strFromU8(files['xl/worksheets/sheet1.xml']!)).toContain(status);
+  }
+});
 
 it.each([
   [6.1, null],
@@ -346,6 +572,18 @@ it('S3a-1 displays staggered same-motor delays in a batch row', async () => {
   await start();
   expect(bodyRows()[0]?.children[1]?.textContent).toBe('Core: 5s; Outboard: 3s');
   expect(bodyRows()[0]?.children[7]?.textContent).toBe('Core: 5.0s; Outboard: 3.0s');
+});
+
+it('Dec21:S3a-4 names the qualifying mount when just one staggered leg gets its best sold delay', async () => {
+  const flown = row('partial-best', 'Candidate', 200);
+  flown.bestSoldDelayMounts = ['Outboard'];
+  flown.run!.batchMounts = ['Core', 'Outboard'].map(mountName => ({
+    mountId: mountName, mountName, motor: 'Candidate', count: 1, role: 'candidate',
+  }));
+  sweep.mockResolvedValue({ rows: [flown], stopped: false });
+  mount();
+  await start();
+  expect(bodyRows()[0]?.cells[1]?.textContent).toContain('Best sold delay: Outboard');
 });
 
 it('S3a-5 describes configured exits, OFF, incomplete data and inactive corrections using row evidence', async () => {
@@ -1399,10 +1637,11 @@ const BASE_BATCH_BOUNDARY_DIGESTS: Record<string, Record<string, string>> = {
     xlsxSheet: '62bd45c2e596bfd9f013428e1a4f44492f61f3232e75904a2fd32bf2b4fe0407',
   },
   'ft/s 14': {
-    headers: 'c003b66bf7efb2972833b54f6593d4e9af09d4804bc67f0b30ac695af3096a44',
-    cells: 'e446be6e9b6eb1c98396103f7886237a70828f0d09e4286fcabfe216a5e3bca0',
-    csv: '484247d54aba9a0925c97b432e6c60fc20a830f6113f894f6c8a4ee2d4ef023d',
-    xlsxSheet: 'f64a037df5331c4544764d41a5d403ed55fea520db5fae0f88930fd78b328952',
+    // Dec21:S3a-3 quotes 45.932 ft/s in the headings and unreached cells.
+    headers: 'ba9001c5103f92090a023a386ee2d71591df195c894c40167a9096448809d23f',
+    cells: '9fba5c8be36b6cb5d45aabfb16775e911a9f8a9f5b81848e6f7d9e149599cf7b',
+    csv: '0058013776d75068347ed67911fd4018a1d942746ac863b2d26ed446212a9714',
+    xlsxSheet: '19efe987f38fb20491a9b68335f94ff1fb14a3e77538de3928fe39a9844c4a86',
   },
 };
 

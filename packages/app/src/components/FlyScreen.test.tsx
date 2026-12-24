@@ -54,6 +54,18 @@ const RUN = {
 } as SimRun;
 
 describe('FlyScreen', () => {
+  it('Dec21:S3a-5 carries the Batch stage-override and omitted-motor cautions with the selected flight', () => {
+    const included = 'The stage weight still includes “Unlisted E20” from the RASAero file.';
+    const unresolved = 'Unresolved motors were left out of this flight (“Unlisted E22”).';
+    mount({ run: { ...RUN, id: 'batch-stage-override', batch: true,
+      comments: `${included} | ${unresolved}`, commentLevels: ['caution', 'caution'],
+      commentTypes: ['batch-included-motor', 'unresolved-motors'] } });
+    expect(host.textContent).toContain(included);
+    expect(host.textContent).toContain(unresolved);
+    mount({ run: RUN });
+    expect(host.textContent).not.toContain(included);
+    expect(host.textContent).not.toContain(unresolved);
+  });
   it('W4-r44 hands off a configuration select that disables while the loadout is pending', () => {
     const configs = [{ id: 'pending', name: 'Pending', isDefault: false, motors: {} }];
     mount({ configs, onApplyConfig: () => mount({ configs, configurationLoading: true }) });

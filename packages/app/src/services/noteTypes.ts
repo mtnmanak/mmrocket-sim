@@ -48,6 +48,7 @@ export const NOTE_TYPES = {
   'ground-wind': { label: 'Surface wind' },
   'recovery-missed': { label: 'Recovery device missed opening' },
   'unresolved-motors': { label: 'Unresolved motors' },
+  'batch-included-motor': { label: 'RASAero stage override includes a motor' },
   'airspeed-limit-exceeded': { label: 'Airspeed limit exceeded' },
   'airspeed-limit-unavailable': { label: 'Airspeed limit check unavailable' },
   'mach-limit-exceeded': { label: 'Mach limit exceeded' },

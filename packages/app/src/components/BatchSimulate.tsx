@@ -18,7 +18,6 @@ import { flightDesignFingerprint, type FingerprintDesign } from '../services/des
 import type { WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { useBackdropClose, useDialog } from './useDialog.js';
 import type { IgnitionEvent, MotorSpec, RocketTree, StaticInfo } from '@online-openrocket/engine';
-import { includedMotorOf } from '../services/statedLaunchWeight.js';
 import { hasIgnitionSourceStage, motorMounts,
   splitClusterPairsTree, splitClusterTree, stagesWithNozzle,
  } from '../tree/treeModel.js';
@@ -28,7 +27,7 @@ import {
 } from '../services/motorDb.js';
 import { exToDbEntry, loadExMotors } from '../services/exMotors.js';
 import { delayPolicy, fixedPluggedOnly } from '../services/motorDelayPolicy.js';
-import { mountedDelayEntry } from '../services/motorLabels.js';
+import { loadoutMotorNames, mountedDelayEntry } from '../services/motorLabels.js';
 import { commentsOf, commentTypesOf, runHasDanger, runStabilityState, type DesignMatchKey, type SimRun } from '../services/simReport.js';
 import { STABILITY_CLASS, STABILITY_GLYPH, STABILITY_WORD } from './stabilityWording.js';
 import { batchRodExitSpeedLabel, railNeededCell, railNeededHeader } from '../services/railNeeded.js';
@@ -38,7 +37,7 @@ import {
 import { XLSX_MIME } from '../services/xlsx.js';
 import { TimeStepCaution, type LaunchConditions } from './LaunchPanel.js';
 import {
-  batchCandidateKey, batchCandidateLabel, batchMirrorReason, batchMotorNames, expandBatchCandidates, batchSolverFlights, batchSplitCombination, deploysOnEjectionCharge, isWeighedCandidate, mixedComboCount, mixedGroupUsesWeighing, runBatchSweep,
+  batchCandidateKey, batchCandidateLabel, batchIncludedMotorCaution, batchMirrorReason, batchMotorNames, expandBatchCandidates, batchSolverFlights, batchSplitCombination, deploysOnEjectionCharge, isWeighedCandidate, mixedComboCount, mixedGroupUsesWeighing, runBatchSweep,
   type BatchModel, type BatchMountOption, type BatchRow, type BatchSplit, type BatchWeighed,
 } from '../services/batchSweep.js';
 import { useCatalogue } from './useCatalogue.js';
@@ -235,6 +234,9 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const nextMinimums = discloseMinimums(prefs.safetyLimits);
   const [savedRuns, setSavedRuns] = useState<Map<string, SimRun>>(new Map());
   const railThreshold = criteria.minRodExit ?? undefined;
+  const apogeeErrorId = useId();
+  const apogeeError = criteria.minApogee !== null && criteria.maxApogee !== null && criteria.minApogee > criteria.maxApogee
+    ? 'Minimum apogee must be at or below maximum apogee.' : null;
   // Batch-local aero model. Auto is the sensible default: a candidate list
   // routinely spans subsonic to supersonic flights, and one fixed model
   // would be wrong at one end or the other.
@@ -295,28 +297,22 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const [onlyMyMotors, setOnlyMyMotors] = useState(false);
   const [editMyMotors, setEditMyMotors] = useState(false);
   const [mySearch, setMySearch] = useState('');
-  const setOwned = (ids: OwnedBatchMotor[]) => { setMyMotors(ids); saveBatchMyMotors(ids); };
+  const [myMotorsUnsaved, setMyMotorsUnsaved] = useState(false);
+  const setOwned = (ids: OwnedBatchMotor[]) => {
+    setMyMotors(ids);
+    setMyMotorsUnsaved(!saveBatchMyMotors(ids));
+  };
   // Which stages carry a nozzle exit diameter — what the sweep strips, and
   // what the note under the candidates row names. Empty under Classic EB on
   // purpose: neither half of the nozzle (thrust or base drag) is live in the
   // parity model, so stripping it changes nothing there and a sentence about
   // it would describe a difference that does not exist.
   const nozzleStages = useMemo(
-    () => (batchModel === 'eb' ? [] : stagesWithNozzle(tree)), [tree, batchModel]);
+    () => (batchModel === 'eb' ? [] : stagesWithNozzle(tree, true)), [tree, batchModel]);
   // Whether the recovery waits for the motor's charge — what decides if a
   // plugged-only candidate searches for its delay, so what the estimate counts.
   const deploysOnCharge = useMemo(() => deploysOnEjectionCharge(tree), [tree]);
-  // The motor whose weight is still inside the swept stage's own mass override
-  // — a RASAero import that named a motor the catalogue does not have, whose
-  // user has not loaded it yet (services/statedLaunchWeight.ts). The design
-  // page takes that weight back out the moment a motor is assigned; the sweep
-  // cannot, because it does not know what the named motor weighs and each
-  // candidate would need a different subtraction on a rocket this dialog
-  // builds ONCE. So it is SAID rather than silently carried: every row is that
-  // one motor's weight heavy, which shifts every absolute number (apogee, rod
-  // T:W, optimum delay) while leaving the ranking roughly intact. Same
-  // treatment, and the same reason, as the stripped nozzle above.
-  const includedMotor = useMemo(() => includedMotorOf(tree, sel.id), [tree, sel.id]);
+  const includedMotor = useMemo(() => batchIncludedMotorCaution(tree, `“${MOTOR_PICKER_LABEL}”`), [tree]);
   const disclosure = useMemo(() => batchMountDisclosure(tree, mounts, sel, assignedMotors, assignedMountMotors, assignedMotorIds,
     assignedIgnitions, targetIds, refusedMountIds, includeSingles, unmatchedRefs),
   [tree, mounts, sel, assignedMotors, assignedMountMotors, assignedMotorIds, assignedIgnitions, targetIds, refusedMountIds, includeSingles, unmatchedRefs]);
@@ -338,15 +334,20 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   /** The halves box's words — on the box, and in the refusal that tells you to untick it. */
   const halvesName = clusterSplit ? `mixed ${clusterSplit.groupSize}+${clusterSplit.groupSize}` : '';
   const [rows, setRows] = useState<BatchRow[]>([]);
-  const [sweepSetup, setSweepSetup] = useState<{ targetNames: string[]; targetIds: string[]; weighed?: BatchWeighed; safetyLimits?: Partial<SafetyLimits> } | null>(null);
+  const [sweepSetup, setSweepSetup] = useState<{
+    targetNames: string[]; targetIds: string[]; planned: number; weighed?: BatchWeighed; safetyLimits?: Partial<SafetyLimits>;
+  } | null>(null);
   const sweepSafetyDisclosure = safetyLimitsText(sweepSetup?.safetyLimits, prefs.units);
   const sweepMinimums = discloseMinimums(sweepSetup?.safetyLimits);
   const sweepRodLimit = effectiveSafetyLimits(sweepSetup?.safetyLimits).minRodExitVelocity;
   const sweepRailThreshold = railThreshold ?? sweepRodLimit;
   const railLabel = (rodLimit: number) => {
+    if (railThreshold !== undefined) {
+      const label = batchRodExitSpeedLabel(railThreshold, vel);
+      if (rodLimit !== DEFAULT_SAFETY_LIMITS.minRodExitVelocity || label !== `${fmtSi('velocity', vel, railThreshold)} ${vel}`) return label;
+    }
     if (rodLimit === DEFAULT_SAFETY_LIMITS.minRodExitVelocity) return undefined;
-    return railThreshold !== undefined ? batchRodExitSpeedLabel(railThreshold, vel)
-      : formatSafetyLimit('minRodExitVelocity', rodLimit, prefs.units).split(' (', 1)[0];
+    return formatSafetyLimit('minRodExitVelocity', rodLimit, prefs.units).split(' (', 1)[0];
   };
   const [running, setRunning] = useState(false);
   const stopButton = useRef<HTMLButtonElement>(null);
@@ -400,7 +401,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   // into the history, read through a ref because the sweep's closure was made
   // at its start and the fields stay editable while it runs.
   const criteriaRef = useRef(criteria);
-  criteriaRef.current = criteria;
+  // Min above max is an edit caught halfway: no flight could pass it, so the last usable window decides what is saved.
+  if (!apogeeError) criteriaRef.current = criteria;
 
   // The EFFECTIVE catalogue — shipped rows plus any catalogue-check overlay
   // — and the imported EX motors, which simulate like any other; the
@@ -409,12 +411,29 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   // design page and the stale one here: two apogees for one motor, which is
   // the trust problem v0.135 was written to remove (audit 2026-09-22).
   const catalogue = useCatalogue();
-  const { allMotors, exLibraryCaution } = useMemo(() => {
+  const { allMotors, listedExMotors, exLibraryCaution } = useMemo(() => {
     const notes: string[] = [];
     const motors = loadExMotors(notes, prefs.units);
     const exLibraryCaution = noteFlags(notes).find(note => note.kind === 'I15.ex-library-unreadable');
-    return { allMotors: [...catalogue, ...motors.map(exToDbEntry)], exLibraryCaution };
+    return { allMotors: [...catalogue, ...motors.map(exToDbEntry)],
+      listedExMotors: new Map(motors.map(m => [m.motorId, m])), exLibraryCaution };
   }, [catalogue, prefs.units]);
+  const motorNames = useMemo(() => batchMotorNames(allMotors), [allMotors]);
+  const nozzleMotorName = useMemo(() => {
+    const motorId = assignedMotorIds[sel.id];
+    if (!nozzleStages.length || !motorId || !targetIds.every(id => assignedMotorIds[id] === motorId)) return undefined;
+    // The name its rows carry, so two motors that look alike are told apart here as there.
+    const listed = motorNames.get(motorId);
+    if (listed) return noteText(listed);
+    const mounted = assignedMountMotors[sel.id];
+    const entry = mounted ? mountedDelayEntry(mounted, allMotors)
+      : allMotors.find(motor => motor.motorId === motorId) ?? { designation: assignedMotors[sel.id]?.designation ?? 'unknown motor' };
+    return loadoutMotorNames([{ ...entry, motorId }], allMotors)[0];
+  }, [allMotors, assignedMotorIds, assignedMotors, assignedMountMotors, motorNames, nozzleStages, sel.id, targetIds]);
+  const matchingMixedNozzle = nozzleStages.length && splits.some(split => split.mountGroups?.every(group => {
+    const motorId = assignedMotorIds[group[0]!];
+    return motorId && group.every(id => assignedMotorIds[id] === motorId);
+  }));
 
   const fittingClasses = useMemo(
     () => classesFittingMount(targetDiameterMm, allMotors), [targetDiameterMm, allMotors]);
@@ -425,7 +444,6 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const impulseClasses = useMemo(() => impulseClassesForMount(targetDiameterMm, criteria.includeOOP, allMotors),
     [targetDiameterMm, criteria.includeOOP, allMotors]);
   const owned = useMemo(() => batchMyCandidates(myMotors, allMotors, targets, prefs.units), [myMotors, allMotors, targets, prefs.units]);
-  const motorNames = useMemo(() => batchMotorNames(allMotors), [allMotors]);
   const inventoryById = useMemo(() => new Map(allMotors.map(m => [m.motorId, m])), [allMotors]);
   const ownedLabels = useMemo(() => myMotors.map(entry => {
     const id = ownedBatchMotorId(entry);
@@ -506,7 +524,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     batchFingerprint.current = undefined;
     setRows([]);
     setSavedRuns(new Map());
-    setSweepSetup({ targetNames: disclosure.targetNames, targetIds, weighed, safetyLimits: prefs.safetyLimits });
+    setSweepSetup({ targetNames: disclosure.targetNames, targetIds, planned: totalFlights, weighed, safetyLimits: prefs.safetyLimits });
     const ctrl = new AbortController();
     abort.current = ctrl;
     // try/finally, so `running` can never stick. Anything that throws outside
@@ -529,6 +547,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
         advisoryLimits: prefs.flightAdvisories,
         safetyLimits: prefs.safetyLimits,
         tree, info, mounts, target: sel, candidates, splits, includeSingles: effectiveIncludeSingles,
+        exLibrary: { listed: listedExMotors, current: new Map(exLibrary.map(m => [m.motorId, m])) },
         ...(effectiveSkipMirrors ? { skipMirrors: true } : {}),
         ...(allMatching ? { targetMountIds: targetIds } : {}),
         configuration: configurationForMount?.(allMatching ? undefined : sel.id, allMatching ? targetIds : undefined),
@@ -598,13 +617,16 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   // past the cap are in neither export, so that branch is Caution.
   const capLosesRows = table.failed > BATCH_TABLE_ROWS;
 
+  // Dec21:S3a-8: count the rows this export can see, including failed attempts.
+  const partialSweep = sweepSetup && (running || finished?.stopped || failure !== null)
+    ? `Partial sweep (${running ? 'in progress' : 'stopped'}) — ${rows.length} of ${sweepSetup.planned} attempted` : undefined;
   const exportTable = async (ext: 'csv' | 'xlsx', makeBlob: () => Blob) => {
     const sequence = ++exportSequence.current.value;
     const receiveOutside = captureExportDownloadFallback();
     setExportError(null);
     setExportReceipt(null);
     try {
-      await downloadBlob(makeBlob(), `batch-${rocketFileStem(rocketName)}.${ext}`,
+      await downloadBlob(makeBlob(), `batch-${rocketFileStem(rocketName)}${partialSweep ? '-partial' : ''}.${ext}`,
         ext === 'csv' ? 'Comma-separated values' : 'Excel workbook', message => {
           if (dialogRef.current && sequence === exportSequence.current.value) setExportReceipt(message);
           else receiveOutside(message);
@@ -630,7 +652,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     return [...runsOnly].sort((a, b) => configRank(a) - configRank(b));
   };
   const recordedChecks = personalMinimumOverrides(sweepSetup?.safetyLimits);
-  const exportOptions = { recordedChecks };
+  const exportOptions = { recordedChecks, partialSweep };
   const csvBlob = () => {
     // BOM: unit headers can carry non-ASCII; Excel needs it to decode UTF-8.
     return new Blob(['﻿', runsToCsv(exportRuns(), prefs.units, railThreshold, provenance, exportOptions)], { type: 'text/csv' });
@@ -719,9 +741,10 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   // trimmed to fit.
   const pace: BatchPace = { flights: totalFlights, solverFlights, timeStepS: launch.timeStepS };
   const estimate = batchEstimate(pace);
-  const refusal = batchRefusal({
+  const sweepRefusal = batchRefusal({
     candidates: candidates.length, withoutOOP, modes: ticked, solverFlights, timeStepS: launch.timeStepS, includeSingles: effectiveIncludeSingles, myMotors: onlyMyMotors,
   });
+  const refusal = apogeeError ?? sweepRefusal;
 
   // Disarm when the proposed sweep changes, even at the same flight count.
   // Include every runBatchSweep input, the criteria and count. Identity changes
@@ -768,6 +791,9 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
             </label>
             <button className="file-btn" aria-expanded={editMyMotors} onClick={() => setEditMyMotors(!editMyMotors)}>Edit my motors</button>
             {!editMyMotors && <span className="motor-db-meta">{ownedLabels.length ? `${ownedLabels.length} ${ownedLabels.length === 1 ? 'motor' : 'motors'}: ${ownedLabels.slice(0, 5).join(', ')}` : 'No motors selected'}{myMotors.length > 5 && `, … +${myMotors.length - 5} more`}</span>}
+          </div>
+          <div role="alert">
+            {myMotorsUnsaved && <Note as="p" tier="caution">My motors changes could not be saved. They apply only while this Batch dialog stays open.</Note>}
           </div>
           {editMyMotors && <div aria-label="My motors" role="group">
             <label>Search my motors <input type="search" value={mySearch} onChange={e => setMySearch(e.target.value)} /></label>
@@ -871,6 +897,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
               <NumField id="batch-min" value={altUi(criteria.minApogee)} step={10} nullable placeholder="—"
                 min={siToUi('altitude', alt, -MAX_EVENT_ALTITUDE_M)} max={siToUi('altitude', alt, MAX_EVENT_ALTITUDE_M)}
                 ariaLabel={`Minimum apogee (${alt})`}
+                invalid={apogeeError !== null} describedBy={apogeeError ? apogeeErrorId : undefined}
                 validate={(v) => Number.isFinite(uiToSi('altitude', alt, v))}
                 onCommit={(v) => setCriteria({ ...criteria, minApogee: v === null ? null : uiToSi('altitude', alt, v) })} />
             </label>
@@ -879,9 +906,13 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
               <NumField id="batch-max" value={altUi(criteria.maxApogee)} step={10} nullable placeholder="—"
                 min={siToUi('altitude', alt, -MAX_EVENT_ALTITUDE_M)} max={siToUi('altitude', alt, MAX_EVENT_ALTITUDE_M)}
                 ariaLabel={`Maximum apogee (${alt})`}
+                invalid={apogeeError !== null} describedBy={apogeeError ? apogeeErrorId : undefined}
                 validate={(v) => Number.isFinite(uiToSi('altitude', alt, v))}
                 onCommit={(v) => setCriteria({ ...criteria, maxApogee: v === null ? null : uiToSi('altitude', alt, v) })} />
             </label>
+            <div id={apogeeErrorId} role="alert">
+              {apogeeError && <Note as="p" tier="caution">{apogeeError}</Note>}
+            </div>
             <label className="motor-inline-label" title="Which physics model the batch flies. Auto is recommended: candidates often straddle Mach 1, and each motor gets the model its own flight calls for.">
               aero model
               <select value={batchModel} disabled={running}
@@ -989,9 +1020,9 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
         {/* On screen, not in a tooltip on the disabled button: a disabled
             button shows nothing when it is clicked (the 2026-09-01b report). */}
         <div className="batch-refused-alert" role="alert">
-          {refusal && !running && (
+          {sweepRefusal && !running && (
             <Note as="p" tier="danger" className="field-caution batch-refused" style={{ margin: '6px 0 0' }}>
-              <Icon name="zap" size={13} /> {refusal}
+              <Icon name="zap" size={13} /> {sweepRefusal}
             </Note>
           )}
         </div>
@@ -1088,20 +1119,21 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
             An automatic stage exit is unavailable when a motor expected to ignite lacks usable exit data. It is also unavailable when no motors are expected to ignite on the stage.
           </p>
         )}
-        {nozzleStages.length > 0 && (
-          <p className="comp-stats batch-nozzle" style={{ margin: '4px 0 0' }}>
-            Next sweep: the matching loaded motors will use the same nozzle value you typed under {nozzleStages.map(s => noteText(s.name)).join(', ')}.
+        {nozzleStages.map(stage => (
+          <p key={stage.id} className="comp-stats batch-nozzle" style={{ margin: '4px 0 0' }}>
+            Next sweep: {stage.exitDiameterM === 0 ? 'Nozzle OFF (typed)' : 'Typed nozzle exit'} under {noteText(stage.name)}.
+            {nozzleMotorName
+              ? ` This setting applies to rows that fly ${nozzleMotorName} on every target mount.`
+              : matchingMixedNozzle
+                ? ' No same-motor row can use this setting. A mixed row uses it if it matches the motor on every target mount.'
+                : targetIds.some(id => assignedMotors[id])
+                  ? ' This setting applies to no row because the target mounts do not all hold the same listed motor.'
+                  : ' This setting applies only to rows that fly the motor loaded on every target mount, and none is loaded.'}
           </p>
-        )}
+        ))}
         {includedMotor && (
           <p className="comp-stats batch-included-motor" style={{ margin: '4px 0 0' }}>
-            {`Next sweep: Stage weight still includes the launch weight the RASAero file stated for it, `
-              + `with “${includedMotor}” still inside it — that motor is not in the database, so `
-              + 'nothing is loaded on the stage and its weight was never taken out. Every candidate '
-              + 'flies that weight ON TOP of its own candidate, so every apogee here reads low, every '
-              + 'rod speed reads low, and the optimum delays belong to a heavier rocket. Load a motor on '
-              + `the design page first using “${MOTOR_PICKER_LABEL}”, and the app `
-              + 'takes the stated weight back out before you sweep.'}
+            Next sweep: {includedMotor}
           </p>
         )}
         {progress && (
@@ -1237,8 +1269,11 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                   const stability = run ? runStabilityState(run) : null;
                   const ignitionWarning = run?.simWarnings?.find(w => flightWarningCode(w) === LATE_IGNITION_CODE);
                   const lateIgnition = ignitionWarning ? formatWarning(ignitionWarning) : undefined;
-                  const unresolvedIndex = run ? commentTypesOf(run)?.indexOf('unresolved-motors') ?? -1 : -1;
-                  const unresolved = run && unresolvedIndex >= 0 ? commentsOf(run)[unresolvedIndex]?.text : undefined;
+                  const commentTypes = run && commentTypesOf(run);
+                  const rowCautions = run ? commentsOf(run).filter((_, i) =>
+                    commentTypes?.[i] === 'unresolved-motors' || commentTypes?.[i] === 'batch-included-motor') : [];
+                  const litTargets = hasLoadout ? run!.batchMounts!.filter(m => m.role === 'candidate' && m.ignition !== 'never').length
+                    : sweepSetup?.targetIds.length ?? 0;
                   const rowRodLimit = effectiveSafetyLimits(run?.safetyLimits).minRodExitVelocity;
                   const rowRailThreshold = railThreshold ?? rowRodLimit;
                   const rowRailLabel = railLabel(rowRodLimit);
@@ -1263,7 +1298,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                     </td>
                     <td>{batchDelayCell(run, optimumForPlugged)}
                       {!!bestSoldDelayMounts?.length && <div className="motor-db-meta">
-                        Best sold delay{combo && `: ${bestSoldDelayMounts.map(noteText).join(', ')}`}
+                        Best sold delay{(combo || bestSoldDelayMounts.length < litTargets) && `: ${bestSoldDelayMounts.map(noteText).join(', ')}`}
                       </div>}
                     </td>
                     <td>{run ? fmtSi('altitude', alt, run.maxAltitude) : '—'}</td>
@@ -1282,7 +1317,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                       <ThrustBalanceMark warnings={run?.simWarnings ?? []} />
                       <MotorFitMark warnings={run?.simWarnings ?? []} units={prefs.units} />
                       {lateIgnition && <Note as="p" tier="danger">{lateIgnition.label}. {lateIgnition.detail}</Note>}
-                      {unresolved && <Note as="p" tier="caution">{unresolved}</Note>}
+                      {rowCautions.map(({ text }) => <Note key={text} as="p" tier="caution">{text}</Note>)}
                       {run?.simWarnings?.filter(w => w.key === 'PLUGGED_CHARGE_MISSING').map(w =>
                         <Note key={w.key} as="p" tier="caution">{w.message}</Note>)}
                       {run?.pluggedChargeConsequences?.map((text, i) => <Note key={i} as="p" tier="danger">{text}</Note>)}

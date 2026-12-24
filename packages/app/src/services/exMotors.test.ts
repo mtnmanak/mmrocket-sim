@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   EXIT_MAX_FRACTION_OF_CASE, EXIT_MIN_FRACTION_OF_CASE, addExMotors, exToDbEntry, exitDiameterFromRse,
-  getExMotor, impulseClassOf, loadExMotors, parseEng, parseRse, restoreExMotors, exToMotorSpec, validExMotor, validImportedExMotor,
+  getExMotor, impulseClassOf, loadExMotors, parseEng, parseRse, requireListedExMotor, restoreExMotors, exToMotorSpec, validExMotor, validImportedExMotor,
 } from './exMotors.js';
 import { defaultDelay, delayOptions, fetchMotorSpec, fileImpulseNs } from './thrustcurve.js';
 import { MAX_STATED_MASS_KG } from '../tree/schema.js';
@@ -17,6 +17,16 @@ K550W 54 410 0 0.919744 1.48736 AT
    3.38 449.371
    3.4 0.0
 `;
+
+it('Dec21:S3a-2 accepts a re-imported EX motor with a new timestamp and rejects a changed exit', () => {
+  const listed = { ...parseEng(ENG)[0]!, source: 'rse' as const, exitDiameterM: 0.02, addedAt: 1 };
+  const reimported = { ...listed, addedAt: 2 };
+  expect(requireListedExMotor(listed.designation, listed, reimported)).toBe(reimported);
+  expect(() => requireListedExMotor(listed.designation, listed, { ...reimported, exitDiameterM: 0.021 }))
+    .toThrow('changed after it was listed');
+  expect(() => requireListedExMotor(listed.designation, listed, { ...reimported, source: 'snapshot' }))
+    .toThrow('changed after it was listed');
+});
 
 it('J4 r3 does not call different slug-colliding names duplicates in one selection', () => {
   const motors = ['X+1', 'X-1'].map(name => parseEng(`${name} 29 100 5 0.05 0.1 Home\n0 0\n0.5 40\n1 0`)[0]!);

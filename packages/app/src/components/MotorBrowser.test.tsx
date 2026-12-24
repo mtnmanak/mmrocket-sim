@@ -14,7 +14,7 @@ import { labelMotor } from '../services/motorLabels.testSupport.js';
 import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, diameterClass, displayDesignation, displayMotorManufacturer, fitsMount, hasMassData, impulseLetter, isAvailable, sortMotors, type MotorDbEntry } from '../services/motorDb.js';
 import { exportOrk, importOrk } from '../services/orkFile.js';
 import { resetThrustcurveBackoffForTests } from '../services/thrustcurveTraffic.js';
-import { exToDbEntry, exToMotorSpec, loadExMotors, parseEng } from '../services/exMotors.js';
+import { addExMotors, exToDbEntry, exToMotorSpec, loadExMotors, parseEng } from '../services/exMotors.js';
 import * as thrustcurve from '../services/thrustcurve.js';
 import { catalogueFetch, daysAfter, manifestOf, publication } from '../services/catalogueFixture.testSupport.js';
 import { OVERLAY_KEY } from '../services/catalogueOverlay.js';
@@ -487,6 +487,19 @@ async function importFiles(h: Harness, files: { name: string; text: string }[]):
   act(() => { input.dispatchEvent(new Event('change', { bubbles: true })); });
   for (let i = 0; i < 20; i++) await settle(5);
 }
+
+it('Dec21:S3a-2 refuses to load a changed EX curve from a stale browser row', async () => {
+  localStorage.clear();
+  const motor = parseEng('E71 24 70 5 0.01 0.025 Home\n0 0\n0.1 71\n1 0\n')[0]!;
+  addExMotors([motor]);
+  const h = openBrowser({ mountDiameterMm: 29 });
+  onTestFinished(() => closeBrowser(h));
+  click(rowFor(h, 'Home (EX)', 'E71')!);
+  addExMotors([{ ...motor, diameter: 38 }]);
+  await act(async () => { loadButton(h)!.click(); });
+  expect(h.selected).toHaveLength(0);
+  expect(h.host.textContent).toContain('changed after it was listed');
+});
 
 it.each(['newer selection', 'close', 'unmount'])('H1 cancels a pending EX folder import on %s', async action => {
   localStorage.clear();

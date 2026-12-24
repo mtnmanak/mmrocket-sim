@@ -100,12 +100,17 @@ describe('PropertyPanel — a stage still holding the file’s stated launch wei
     expect(cgOnly).toContain('It is the launch CG the file states');
     expect(cgOnly).not.toContain('mass and CG');
     expect(cgOnly).toContain('where the stage balances');
+    expect(cgOnly).toContain('it still includes the “M787” it names');
+    expect(cgOnly).toContain('Load a motor of that name or any other, and the app clears this figure');
+    expect(cgOnly).not.toContain('takes its weight back out');
 
     mount(stage({ [OVERRIDE_INCLUDES_MOTOR]: 'M787', overrideCGX: undefined }));
     const massOnly = banner()!.textContent!;
     expect(massOnly).toContain('It is the launch mass the file states');
     expect(massOnly).not.toContain('mass and CG');
     expect(massOnly).toContain('what the stage weighs');
+    expect(massOnly).toContain('it still includes the weight of the “M787” it names');
+    expect(massOnly).toContain('takes its weight back out first, and any other motor clears this figure instead');
 
     mount(stage({ [OVERRIDE_INCLUDES_MOTOR]: 'M787' }));
     const both = banner()!.textContent!;

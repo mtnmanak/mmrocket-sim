@@ -578,8 +578,11 @@ describe('the batch dialog', () => {
     const note = host.querySelector('.batch-included-motor');
     expect(note, 'the stage-weight note').toBeTruthy();
     expect(note!.textContent).toContain('N5800-CS');
-    expect(note!.textContent).toMatch(/every apogee here reads low/);
+    expect(note!.textContent).toContain("each flight will carry that motor's weight as well as the motor it flies");
+    expect(note!.textContent).toContain('The flights will be too heavy: apogee and rod-exit speed usually read low, '
+      + 'and the stability margin usually reads higher than the rocket really has.');
     expect(note!.textContent).toContain('Browse motors / import EX (.eng, .rse, .txt)…');
+    expect(note!.textContent).toContain('takes that motor’s weight out of the stated launch weight');
   });
 
   // v0.118: the weighed pad mass rides on the one motor it was weighed with,
@@ -662,7 +665,8 @@ describe('the batch dialog', () => {
   it('describes the typed exit as a setting for the next sweep', () => {
     mount({}, { tree: NOZZLE_TREE });
     const text = host.querySelector('.batch-nozzle')?.textContent ?? '';
-    expect(text).toContain('Next sweep: the matching loaded motors will use the same nozzle value you typed under Sustainer');
+    expect(text).toContain('Next sweep: Typed nozzle exit under Sustainer');
+    expect(text).toContain('This setting applies only to rows that fly the motor loaded on every target mount, and none is loaded.');
     // The old claim must be gone, not merely softened.
     expect(text).not.toContain('reads LOWER here');
     expect(text).not.toContain("does not apply this design's nozzle");

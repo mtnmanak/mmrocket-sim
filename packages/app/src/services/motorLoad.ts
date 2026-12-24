@@ -4,12 +4,14 @@ import { isHighPower, motorLabel } from './motorDb.js';
 import type { MotorMeta } from './simReport.js';
 import { fetchMotorSpec, type TcMotor } from './thrustcurve.js';
 import { delayPolicy, motorDelayFacts, policyDelayOptions } from './motorDelayPolicy.js';
+import { exToMotorSpec, type ExMotor } from './exMotors.js';
 
 /** Shared curve choice and metadata for the Motors tab and motor links. */
 export async function loadMotorForMount(motor: TcMotor, delay: number, opts: {
-  units: UnitSelection; signal?: AbortSignal; autoDelay?: boolean;
+  units: UnitSelection; signal?: AbortSignal; autoDelay?: boolean; exDefinition?: ExMotor;
 }): Promise<{ label: string; spec: MotorSpec; meta: MotorMeta }> {
-  const spec = await fetchMotorSpec(motor, delay, opts.signal, { units: opts.units });
+  const spec = opts.exDefinition ? exToMotorSpec(opts.exDefinition, delay)
+    : await fetchMotorSpec(motor, delay, opts.signal, { units: opts.units });
   const label = motorLabel(motor, delay, { autoDelay: opts.autoDelay === true });
   return { label, spec, meta: {
     label, manufacturer: motor.manufacturerAbbrev,

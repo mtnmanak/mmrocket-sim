@@ -14,7 +14,9 @@ import { equivalentExitDiameterM, stageMotors } from './nozzleFollow.js';
 import { withFlownNozzles, withFlownNozzleWeights } from './flownNozzles.js';
 import { num, numOpt, numOrNull } from '../tree/nodeNum.js';
 import { noteField, noteText } from './noteField.js';
-import { nozzleDbFailed, nozzleForMountedEx, nozzleForMotorId } from './nozzleDb.js';
+import { exNozzleEntry, nozzleDbFailed, nozzleForMountedEx, nozzleForMotorId } from './nozzleDb.js';
+import { exToMotorSpec, requireListedExMotor, type ExMotor } from './exMotors.js';
+import { includedMotorFigures } from './statedLaunchWeight.js';
 import { configurationMotorLabel, displayDesignation, displayMotorManufacturer, fitsMount, flownMotorLabel, legacyMotorLabel, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
 import { labelCatalogue, loadoutMotorNames, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
 import { keptBatchMotorLabels, mountLoadoutText, namedBatchMounts, validBatchMounts } from './batchLoadout.js';
@@ -679,6 +681,8 @@ export interface BatchSweepInput {
   /** Opt-in target set; omission preserves the original one-mount sweep. */
   targetMountIds?: readonly string[];
   candidates: readonly BatchCandidate[];
+  /** The EX definitions behind the list, and the library captured at sweep start. */
+  exLibrary?: { listed: ReadonlyMap<string, ExMotor>; current: ReadonlyMap<string, ExMotor> };
   /** The combination splits to fly after the single-motor pass; empty for none. */
   splits: readonly BatchSplit[];
   /** Default on; off excludes every all-same loadout, even with no mixed split selected. */
@@ -705,6 +709,32 @@ export interface BatchSweepInput {
   launch: LaunchConditions;
   weatherSnapshot?: WeatherSnapshot | null;
   rocketName: string;
+}
+
+/**
+ * Dec21:S3a-5 / Dec21:S3a-b3: Batch keeps the single stage's imported overrides. The motor sits aft of the dry balance
+ * point. Its weight counted there, without its place, moves the loaded CG forward and overstates the margin (2.73 cal for
+ * a true 1.84); a stage CG that includes it moves the loaded CG aft and understates it (1.03, or 0.43 without the weight).
+ */
+export function batchIncludedMotorCaution(tree: RocketTree, pickerName?: string): string | undefined {
+  const stage = stages(tree)[0];
+  const figures = stage && includedMotorFigures(stage);
+  if (!figures || (figures.massKg === undefined && figures.cgM === undefined)) return undefined;
+  const motor = `“${noteField(figures.motor.replace(/\|/g, '/'))}”`;
+  const load = pickerName ? ` Load the named motor using ${pickerName} before you sweep. ` : '';
+  if (figures.massKg === undefined) {
+    const flight = pickerName ? 'each flight will usually read' : 'this flight usually reads';
+    const advice = pickerName ? load + 'The app clears the center-of-gravity override when there is no stated weight to correct it.' : '';
+    return `The stage's center of gravity still includes ${motor} from the RASAero file, so the stability margin of ${flight} lower than the rocket really has.${advice}`;
+  }
+  const overrides = figures.cgM === undefined ? 'stage weight still includes' : 'stage weight and center of gravity still include';
+  const flight = pickerName ? 'each flight will carry' : 'this flight carried';
+  const motorFlown = pickerName ? 'flies' : 'flew';
+  const tooHeavy = pickerName ? 'The flights will be' : 'It is';
+  const margin = figures.cgM === undefined ? 'higher' : 'lower';
+  const cgCorrection = figures.cgM === undefined ? '' : ' and corrects the stated center of gravity';
+  const advice = pickerName ? load + `The app takes that motor’s weight out of the stated launch weight${cgCorrection}. It clears any override it cannot correct.` : '';
+  return `The ${overrides} ${motor} from the RASAero file, so ${flight} that motor's weight as well as the motor it ${motorFlown}. ${tooHeavy} too heavy: apogee and rod-exit speed usually read low, and the stability margin usually reads ${margin} than the rocket really has.${advice}`;
 }
 
 export interface BatchSweepHooks {
@@ -787,7 +817,7 @@ async function runOwnedBatchSweep(
   const units = { ...(input.units ?? INITIAL_UNITS) };
   const {
     fetchSpec = fetchMotorSpec,
-    nozzleFor = nozzleForMotorId,
+    nozzleFor: lookupNozzle = nozzleForMotorId,
     yieldToUi = () => new Promise<void>((r) => { setTimeout(r, 0); }),
   } = deps;
   const {
@@ -812,6 +842,13 @@ async function runOwnedBatchSweep(
   const firingTargetCount = targets.reduce((sum, m) => sum + (unlitTarget(m.id) ? 0 : m.motorCount), 0);
   const refused = new Set((input.refusedMountIds ?? []).filter(id => !targetIds.includes(id)));
   const unresolvedMotors = [...batchUnresolvedMounts(mounts, targetIds, assignedMotors, refused, input.unmatchedRefs).values()];
+  const includedMotorCaution = batchIncludedMotorCaution(tree);
+  const exLibrary = input.exLibrary;
+  const nozzleFor: typeof nozzleForMotorId = async id =>
+    !deps.nozzleFor && exLibrary && id?.startsWith('ex:') ? exNozzleEntry(exLibrary.current.get(id)) : lookupNozzle(id);
+  const lookupEx = exLibrary ? (id: string) => exLibrary.current.get(id) : undefined;
+  const mountedExNozzle = (id: string) => nozzleForMountedEx(id, Object.values(input.assignedMountMotors ?? {}),
+    lookupEx);
   if (splits.some(split => !split.mountGroups) && retainedClusterChildMounts(tree, target.id, assignedMotors, input.refusedMountIds).length) {
     throw new Error('Mixed batches cannot keep the motors nested inside the cluster.');
   }
@@ -919,7 +956,7 @@ async function runOwnedBatchSweep(
       count: m.motorCount ?? 1,
       exitDiameterM: (await (deps.nozzleFor || !overrideFor(assignedMotorIds, m.id)?.startsWith('ex:')
         ? nozzleFor(overrideFor(assignedMotorIds, m.id))
-        : nozzleForMountedEx(overrideFor(assignedMotorIds, m.id)!, Object.values(input.assignedMountMotors ?? {}))))?.exitDiameterM ?? null,
+        : mountedExNozzle(overrideFor(assignedMotorIds, m.id)!)))?.exitDiameterM ?? null,
     }))) : [];
 
   /*
@@ -952,7 +989,7 @@ async function runOwnedBatchSweep(
       let lookup = classicExitLookups.get(id);
       if (!lookup) {
         lookup = Promise.resolve().then(() => deps.nozzleFor || !id.startsWith('ex:')
-          ? nozzleFor(id) : nozzleForMountedEx(id, Object.values(input.assignedMountMotors ?? {})))
+          ? nozzleFor(id) : mountedExNozzle(id))
           .then(row => row?.exitDiameterM ?? null, () => null);
         classicExitLookups.set(id, lookup);
       }
@@ -982,7 +1019,7 @@ async function runOwnedBatchSweep(
       const motorId = picked ?? overrideFor(assignedMotorIds, id);
       return [(async () => ({ id, exit:
         (await (deps.nozzleFor || !motorId?.startsWith('ex:') ? nozzleFor(motorId)
-          : nozzleForMountedEx(motorId, Object.values(input.assignedMountMotors ?? {}))))?.exitDiameterM ?? null }))()];
+          : mountedExNozzle(motorId)))?.exitDiameterM ?? null }))()];
     }));
     const known = parts.every(p => p.exit !== null && Number.isFinite(p.exit) && p.exit > 0);
     return new Map([...parts.map(p => [p.id, known ? p.exit! ** 2 : 1] as const),
@@ -1020,7 +1057,8 @@ async function runOwnedBatchSweep(
   const storedNames = namesFor(false);
   const designMountNames = new Map(namedBatchMounts(motorMounts(tree).map(m => ({ id: m.id!, mountName: mountName(m) })))
     .map(m => [m.id, m.mountName]));
-  const noteRefused = (run: SimRun) => {
+  const noteSweep = (run: SimRun) => {
+    if (includedMotorCaution) appendRunComment('batch-included-motor', run, includedMotorCaution, 'caution');
     if (!refused.size) return;
     const omission = `Build-refused mounts were left off this flight: ${[...refused].map(id => noteText(designMountNames.get(id) ?? id)).join(', ')}.`;
     appendRunComment('build-refused-mounts', run, omission.replace(/\|/g, '/'), 'info');
@@ -1089,7 +1127,7 @@ async function runOwnedBatchSweep(
   const reportExitLookups = new Map<string, Promise<number | null | undefined>>();
   const reportExitFor = (id: string, firing: ReturnType<typeof firingMotors>): Promise<number | null | undefined> => {
     if (id.startsWith('ex:') && !deps.nozzleFor) {
-      return Promise.resolve(nozzleForMountedEx(id, firing.map(([, motor]) => motor))?.exitDiameterM ?? null);
+      return Promise.resolve(nozzleForMountedEx(id, firing.map(([, motor]) => motor), lookupEx)?.exitDiameterM ?? null);
     }
     let lookup = reportExitLookups.get(id);
     if (!lookup) {
@@ -1251,6 +1289,14 @@ async function runOwnedBatchSweep(
   // several legs at once. A failed request becomes a row error wherever used.
   const curveCache = new Map<string, Promise<MotorSpec>>();
   const specCache = new Map<string, Promise<MotorSpec>>();
+  const loadCurve = async (entry: BatchCandidate, delay: number): Promise<MotorSpec> => {
+    // Dec21:S3a-2: a reused id can stand for a different size, delay or curve.
+    if (exLibrary && entry.motorId.startsWith('ex:')) {
+      return exToMotorSpec(requireListedExMotor(entry.designation,
+        exLibrary.listed.get(entry.motorId), exLibrary.current.get(entry.motorId)), delay);
+    }
+    return cacheOnly ? fetchMotorSpec(entry, delay, signal, { cacheOnly }) : fetchSpec(entry, delay, signal);
+  };
   const specFor = (entry: BatchCandidate): Promise<MotorSpec> => {
     const key = batchCandidateKey(entry);
     const cached = specCache.get(key);
@@ -1258,7 +1304,7 @@ async function runOwnedBatchSweep(
     const delay = provisionalDelay(entry);
     let curve = curveCache.get(entry.motorId);
     if (!curve) {
-      curve = cacheOnly ? fetchMotorSpec(entry, delay, signal, { cacheOnly }) : fetchSpec(entry, delay, signal);
+      curve = loadCurve(entry, delay);
       curveCache.set(entry.motorId, curve);
     }
     const spec = entry.batchDelay === undefined ? curve : curve.then(loaded => ({ ...loaded, ejectionDelay: delay }));
@@ -1376,7 +1422,7 @@ async function runOwnedBatchSweep(
         motorDataKeys: provenance.motorDataKeys,
       });
       if (multiple) run.batchTargetMountIds = [...targetIds];
-      noteRefused(run);
+      noteSweep(run);
       if (f.optimumForPlugged) notePluggedAtOptimum(run, 1);
       out.push({
         key, entry, label: motorDisplayName === undefined ? label : `${displayMotorManufacturer(entry)} ${motorDisplayName}`, combo: false, run, exitM,
@@ -1609,7 +1655,7 @@ async function runOwnedBatchSweep(
         const comboLabel = (field: 'label' | 'storedLabel') => [...flownCounts.values()]
           .map(e => `${e.count}× ${e[field]}`).join(' + ');
         if (knownPolicy) run.motorDisplayName = comboLabel('storedLabel');
-        noteRefused(run);
+        noteSweep(run);
         if (f.optimumForPlugged) notePluggedAtOptimum(run, entries.length);
         if (mirrors.length) {
           const storedMappings = mirrorMembers.map(member => `${arrangement(member, storedNames)} — same flight as ${arrangement(idxs, storedNames)}`);

@@ -119,7 +119,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
 }) {
   const { prefs } = usePrefs();
   const safetyDisclosure = run ? runSafetyLimitsDisclosure(run, prefs.units) : '';
-  const flightWarnings = run ? flightNotes(run, prefs.units).warnings : [];
+  const flightNoteData = run ? flightNotes(run, prefs.units) : undefined;
   const motorButton = useRef<HTMLButtonElement>(null);
   const staleWeather = weather ? staleness(launch, weather) : null;
   const separateWeather = weather ? separateWeatherReceipt(launch, weather) : null;
@@ -202,11 +202,14 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
           )}</div>
           <NotesBlock flight={run?.id} surface="fly" controls={warningAck}
             previous={run && previousFlight ? previousNotes(previousFlight, prefs.units, run) : undefined}
-            notes={flightWarnings.filter(w => w.tier !== 'information')
-              .map(w => ({
+            notes={[
+              ...(flightNoteData?.warnings ?? []).filter(w => w.tier !== 'information').map(w => ({
                 ...w, label: [w.label, w.detail].filter(Boolean).join(' '),
                 content: <><strong>{w.label}.</strong> {w.detail}</>,
-              }))} />
+              })),
+              ...(flightNoteData?.comments ?? []).filter(c => c.type === 'batch-included-motor' || c.type === 'unresolved-motors')
+                .map(c => ({ ...c, label: c.text, content: c.text })),
+            ]} />
           <div className="fly-stats">
             {stat('Apogee', run ? fmtSi('altitude', prefs.units.altitude, run.maxAltitude) : '—',
               run ? prefs.units.altitude : undefined)}

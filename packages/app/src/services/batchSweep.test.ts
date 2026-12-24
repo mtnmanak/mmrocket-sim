@@ -71,7 +71,7 @@ import { withFlownNozzles, type PublishedExitLookup } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
 import { publishedExitSync } from './nozzleDb.js';
 import nozzlesJson from '../data/nozzles.json';
-import { addExMotors, deleteExMotor, exToMotorSpec, parseEng } from './exMotors.js';
+import { addExMotors, deleteExMotor, exToDbEntry, exToMotorSpec, parseEng } from './exMotors.js';
 import { readFileSync } from 'node:fs';
 import { probeFlight } from './autoDelay.testSupport.js';
 import { canReplayDelays } from './autoDelaySolver.js';
@@ -116,6 +116,85 @@ import {
   provisionalDelay, runBatchSweep, type BatchMountOption, type BatchRow, type BatchSweepDeps, type BatchSweepInput,
 } from './batchSweep.js';
 import { clusterRocket, curve, entry, fetchFrom, input, MOUNT, noYield, nozzles, rocket, separateRing, sweep } from './batchSweep.testSupport.js';
+
+it('Dec21:S3a-5 states the direction in which a motor-inclusive figure moves the margin, apogee and rod-exit speed', async () => {
+  const empty = KERNEL_HANDLES.build(engineTree(rocket()));
+  const { massEmpty: dry, cgEmpty } = empty.staticInfo();
+  empty.release();
+  const motor = 0.07, aft = 0.65, both = (dry * cgEmpty + motor * aft) / (dry + motor);
+  const fly = async (figures: Record<string, unknown>) => {
+    const tree = rocket();
+    Object.assign(tree.components[0]!, figures);
+    const { rows } = await sweep(input(tree, { candidates: [entry('a', 'Acme', 'E20', '5')], autoDelay: false }),
+      { fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({}) });
+    return rows[0]!.run!;
+  };
+  const weight = { overrideMass: dry + motor, overrideSubcomponentsMass: true };
+  const balance = { overrideCGX: both, overrideSubcomponentsCG: true };
+  const real = await fly({});
+  const [heavy, heavyAft, aftOnly] = [await fly(weight), await fly({ ...weight, ...balance }), await fly(balance)];
+  expect(heavy.launchStaticMarginCal).toBeGreaterThan(real.launchStaticMarginCal! + 0.5);
+  expect(heavyAft.launchStaticMarginCal).toBeLessThan(real.launchStaticMarginCal! - 0.5);
+  expect(aftOnly.launchStaticMarginCal).toBeLessThan(real.launchStaticMarginCal! - 0.5);
+  for (const run of [heavy, heavyAft]) {
+    expect(run.maxAltitude).toBeLessThan(real.maxAltitude);
+    expect(run.rodExitVelocity).toBeLessThan(real.rodExitVelocity!);
+  }
+}, 60_000);
+
+it.each(['mass', 'CG', 'both', 'unmarked'] as const)(
+  'Dec21:S3a-5 / Dec21:S3a-b3 records the RASAero caveat in both sweep passes (%s)', async override => {
+    const tree = clusterRocket('4-ring', 'apogee');
+    const stage = tree.components[0]!;
+    if (override !== 'unmarked') stage.overrideIncludesMotor = 'Unknown | motor';
+    if (override === 'mass' || override === 'both') stage.overrideMass = 0.6;
+    if (override === 'CG' || override === 'both') stage.overrideCGX = 0.3;
+    const candidates = [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')];
+    const { rows } = await sweep(input(tree, { candidates, autoDelay: false, splits: [splitClusterTree(tree, 'mount')!] }),
+      { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({}) });
+    expect(rows.map(row => row.combo)).toEqual([false, false, true]);
+    for (const { run } of rows) {
+      expect(run).toBeDefined();
+      const note = commentsOf(run!).find(comment => comment.text.includes('Unknown / motor'));
+      if (override === 'unmarked') {
+        expect(note).toBeUndefined();
+      } else {
+        expect(note?.level).toBe('caution');
+        expect(note?.text.includes('weight')).toBe(override !== 'CG');
+        expect(note?.text.includes('center of gravity')).toBe(override !== 'mass');
+        expect(note?.text.includes("this flight carried that motor's weight")).toBe(override !== 'CG');
+        expect(note?.text.includes('apogee and rod-exit speed usually read low')).toBe(override !== 'CG');
+        expect(note?.text).toMatch(override === 'mass' ? /stability margin usually reads higher than the rocket really has/
+          : /stability margin .*usually reads lower than the rocket really has/);
+        expect(runsToCsv([run!])).toContain('Unknown / motor');
+        expect(runsToTable([run!]).rows[0]?.join(' ')).toContain('Unknown / motor');
+      }
+    }
+  }, 60_000);
+
+it.each(['changed', 'removed', 'unchanged'] as const)(
+  'Dec21:S3a-2 keeps EX candidates and curves in sync (%s)', async change => {
+    const motor = { ...parseEng('E60 24 70 5 0.01 0.025 Home\n0 0\n0.1 60\n1 0\n')[0]!, exitDiameterM: 0.008 };
+    const replacement = { ...motor, diameter: 38, exitDiameterM: 0.012 };
+    addExMotors([motor]);
+    onTestFinished(() => { deleteExMotor(motor.motorId); });
+    const current = change === 'removed' ? new Map() : new Map([
+      [motor.motorId, change === 'changed' ? replacement : motor],
+    ]);
+    const { rows } = await sweep(input(rocket(), { candidates: [exToDbEntry(motor)], autoDelay: false,
+      exLibrary: { listed: new Map([[motor.motorId, motor]]), current } }),
+    { yieldToUi: async () => { addExMotors([{ ...replacement, exitDiameterM: undefined }]); } });
+    expect(rows).toHaveLength(1);
+    if (change === 'unchanged') {
+      expect(rows[0]?.run?.motorDiameterMm).toBeCloseTo(24);
+      expect(rows[0]?.exitM).toBeCloseTo(motor.exitDiameterM);
+      expect(rows[0]?.run?.flownCurves).toEqual([expect.objectContaining({ motor: expect.stringContaining(motor.designation) })]);
+      expect(rows[0]?.run?.flownCurves?.[0]).not.toHaveProperty('missingPublishedExit');
+    } else {
+      expect(rows[0]?.run).toBeUndefined();
+      expect(rows[0]?.error).toContain(change === 'removed' ? 'no longer stored' : 'changed');
+    }
+  }, 60_000);
 
 it('Dec21:BX-17 records unresolved kept motors in both sweep builders and CSV', async () => {
   const tree = clusterRocket('4-ring', 'apogee');

@@ -1829,11 +1829,9 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         const unbacked = slot === 'absent'
           ? (chosen?.motors[aftTube(st)?.id ?? '']?.designation ?? unreadEngine)
           : null;
-        if (slot === 'absent' && hasWt) {
-          motorless.push(`${stageName(i)}: ${unreadEngine ? `the motor entry “${noteField(rawEngine!)}” could not be read` : `“${noteField(unbacked ?? '?')}” isn’t in the motor database`}, so `
-            + `no motor is loaded on it and the stated ${lbTxt(wt[i])} is used as it stands — `
-            + 'it still includes that motor’s weight.');
-        }
+        const asStated = (figure: string) => `${stageName(i)}: ${unreadEngine ? `the motor entry “${noteField(rawEngine!)}” could not be read` : `“${noteField(unbacked ?? '?')}” isn’t in the motor database`}, so `
+          + `no motor is loaded on it and the stated ${figure} is used as it stands — `;
+        let weightApplied = false;
 
         // ---- mass (desktop applySustainer/Booster1/Booster2MassOverride) ----
         if (hasWt) {
@@ -1866,7 +1864,11 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
               // services/statedLaunchWeight.ts, which measures the MESOS case
               // this closes (+79 % on the pad). Nothing else in the app writes
               // this key, and no stage with a catalogued motor ever carries it.
-              if (unbacked !== null) st[OVERRIDE_INCLUDES_MOTOR] = unbacked;
+              if (unbacked !== null) {
+                st[OVERRIDE_INCLUDES_MOTOR] = unbacked;
+                weightApplied = true;
+                motorless.push(`${asStated(lbTxt(wt[i]))}it still includes that motor’s weight.`);
+              }
               if (m) backedOut = true;
               massDetail[i] = `${lbTxt(wt[i])}${m ? ` − ${noteField(m.label)} ${lbTxt(m.massKg)}` : ''}`
                 + `${above > 0 ? ` − ${lbTxt(above)} above` : ''} = ${lbTxt(dry)}`;
@@ -1923,7 +1925,10 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         // Same mark, same reason as the mass above: with no motor to back out,
         // this CG override is a LAUNCH CG and still holds that motor's moment.
         // Idempotent — the mass branch usually set it already.
-        if (unbacked !== null) st[OVERRIDE_INCLUDES_MOTOR] = unbacked;
+        if (unbacked !== null) {
+          st[OVERRIDE_INCLUDES_MOTOR] = unbacked;
+          motorless.push(weightApplied ? 'Its stated CG includes that motor too.' : `${asStated(`CG of ${inTxt(cg[i])}`)}it still includes that motor.`);
+        }
         if (m) backedOut = true;
         cgDetail[i] = `CG ${inTxt(stageCg)}${i > 0 ? ' from its own front' : ''}`;
       }
@@ -1953,8 +1958,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     ...(motorless.length ? ['Applied WITH the motor still included, because the file’s motor could not be loaded '
       + `— nothing is loaded on those stages, so the figure is right for the rocket as it `
       + `stands here: ${motorless.join(' ')} If you load that motor later — ${MOTOR_PICKER_LABEL} takes `
-      + 'an .eng, .rse or .txt file — the app takes its weight back out of the stage mass and CG first, so it '
-      + 'is never counted twice.'] : []),
+      + 'an .eng, .rse or .txt file — the app first takes it back out of the stage mass and CG, or clears a figure '
+      + 'it cannot correct, so it is never counted twice.'] : []),
   ];
   const excludedStageNotes = new Set<string>();
   const stageNoteCode = (text: string) => excludedStageNotes.has(text) ? 'I12.booster-excluded' : 'I17.override-not-applied';
