@@ -919,9 +919,19 @@ export function moveNode(tree: RocketTree, id: string, dir: -1 | 1): RocketTree 
       out.splice(to, 0, n!);
       return out;
     }
-    return nodes.map((n) => (n.children ? ({ ...n, children: shift(n.children) } as ComponentNode) : n));
+    for (const [index, node] of nodes.entries()) {
+      if (!node.children) continue;
+      const children = shift(node.children);
+      if (children !== node.children) {
+        const out = [...nodes];
+        out[index] = { ...node, children } as ComponentNode;
+        return out;
+      }
+    }
+    return nodes;
   };
-  return { ...tree, components: shift(tree.components) };
+  const components = shift(tree.components);
+  return components === tree.components ? tree : { ...tree, components };
 }
 
 /**

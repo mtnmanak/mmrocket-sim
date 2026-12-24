@@ -84,7 +84,8 @@ export function NozzleField({
    * so the user is told rather than left to notice.
    */
   clearedFor?: { previousLabel: string; previousM: number } | null;
-  onCommit: (m: number | null) => void;
+  /** `oneShot`: a button chose the value, so it is an edit of its own and not part of the typing before it. */
+  onCommit: (m: number | null, oneShot?: boolean) => void;
   nozzleFor?: typeof nozzleForMotorId;
 }) {
   const { prefs } = usePrefs();
@@ -251,7 +252,7 @@ export function NozzleField({
               sentence said the file (audit 2026-09-22). */}
           <button className="file-btn" style={{ marginLeft: 4 }}
             onClick={event => {
-              handoffFocusAfterCommit(event.currentTarget, () => onCommit(null), () => document.getElementById(inputId));
+              handoffFocusAfterCommit(event.currentTarget, () => onCommit(null, true), () => document.getElementById(inputId));
             }}>
             {hasUnlitMotors ? `Use automatic${automatic === null ? '' : ` (${ui(automatic)})`}`
               : `Use ${clustered ? 'equivalent' : measured ? 'measured' : fromDesignFile ? "the design file's" : `${fromFile ? 'the file' : maker}’s`} ${ui(published)}`}

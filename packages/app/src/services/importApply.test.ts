@@ -111,6 +111,34 @@ const resolvedAll = (imported: ImportedDesign): ResolvedImportMotors => ({
     .map((c) => [c.id, Object.fromEntries(Object.entries(c.motors).map(([id, r]) => [id, motor(r.designation)]))])),
 });
 
+it('round r2 binds the opened configuration’s plugged evidence when both configurations use the same wording', () => {
+  const tree = podTree();
+  const plugged = { ...ref('Fixture motor'), delay: Infinity };
+  const otherMount = { ...motorMounts(tree)[0]!, id: 'inactive-mmt' };
+  const body = tree.components[0]!.children![0]!;
+  body.children!.push(otherMount);
+  const loaded = motor(plugged.designation);
+  loaded.spec.ejectionDelay = Infinity;
+  const text = 'Motor Fixture motor: plugged.';
+  const note = (configId: string, mountId: string) => ({
+    kind: 'I11.plugged-motor', tier: 'information' as const, text,
+    pluggedMotor: { designation: plugged.designation, configId, mounts: [{ mountId }] },
+  });
+  const imported: ImportedDesign = {
+    name: 'Plugged configurations', tree, notes: [text], chosenConfigId: 'active',
+    motors: { mmt: plugged },
+    configs: [config('inactive', { [otherMount.id]: plugged }), config('active', { mmt: plugged })],
+    noteTiers: [note('inactive', otherMount.id), note('active', 'mmt')],
+  };
+  const plan = planImport(imported, { working: { mmt: { motor: loaded, note: '' } }, configs: {} },
+    { launch: DEFAULT_CONDITIONS, text: TEXT });
+  expect(plan.note.group.lines.filter(line => line.kind === 'I11.plugged-motor')).toEqual([{
+    ...note('active', 'mmt'),
+    pluggedMotor: { ...note('active', 'mmt').pluggedMotor,
+      mounts: [{ mountId: 'mmt', identity: motorIdentity(loaded.meta, loaded.spec.designation) }] },
+  }]);
+});
+
 it('Dec21:S1e-g3 reports the file delay for the configuration actually applied', async () => {
   const row = listedCustomDmsMotor;
   const design = defaultTree();

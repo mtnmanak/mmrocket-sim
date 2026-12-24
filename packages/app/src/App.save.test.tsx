@@ -16,6 +16,7 @@ import * as bundleDialog from './components/FlightDataBundleDialog.js';
 import * as importApply from './services/importApply.js';
 import * as designConfirms from './components/DesignConfirms.js';
 import * as motorPicker from './components/MotorPicker.js';
+import * as nozzleField from './components/NozzleField.js';
 import * as noticeBar from './components/NoticeBar.js';
 import * as openMotorChoices from './services/openMotorChoices.js';
 import { DEFAULT_CONDITIONS } from './components/LaunchPanel.js';
@@ -54,7 +55,15 @@ import { openPrintDocument } from './services/printDocument.js';
 import * as recentDesigns from './services/recentDesigns.js';
 import * as designBuild from './services/buildDesign.js';
 import * as cdx1Figures from './services/cdx1StageFigures.js';
-import { isReloadHeld, startSwUpdate } from './services/swUpdate.js';
+import { isReloadHeld, isRequestedReloadHeld, startSwUpdate } from './services/swUpdate.js';
+import * as swUpdate from './services/swUpdate.js';
+import * as componentTree from './components/ComponentTree.js';
+import * as measuredMassBox from './components/MeasuredMassBox.js';
+import * as propertyPanel from './components/PropertyPanel.js';
+import * as recoverySizing from './components/RecoverySizingPanel.js';
+import * as simResults from './components/SimResults.js';
+import * as treeSchematic from './components/TreeSchematic.js';
+import * as flightRunner from './services/flightRunner.js';
 import * as addComponent from './services/addComponent.js';
 import * as treeModel from './tree/treeModel.js';
 import * as treeHistory from './hooks/useTreeHistory.js';
@@ -65,13 +74,16 @@ import * as examples from './data/exampleDesigns.js';
 import { sessionDebugLog } from './services/sessionDebugLog.js';
 import * as catalogueAutoCheck from './services/catalogueAutoCheck.js';
 import { bundleHasCurve } from './services/thrustcurve.js';
+import * as thrustcurve from './services/thrustcurve.js';
+import { openedDesignFileRef } from './services/designFileName.js';
 
 vi.mock('./services/recentDesigns.js', () => ({
   rememberRecentDesign: vi.fn(async (): Promise<string | null> => null),
   listRecentDesigns: vi.fn(async (): Promise<recentDesigns.RecentDesign[]> => []),
   recentDesignFile: vi.fn(), clearRecentDesigns: vi.fn(async () => {}),
 }));
-import { addChild, asStageNodes, defaultTree, motorMounts } from './tree/treeModel.js';
+import { addChild, asStageNodes, defaultTree, motorMounts, updateNode } from './tree/treeModel.js';
+import { positionOf } from './tree/position.js';
 import { APP_VERSION } from './version.js';
 const nozzleObserved = vi.hoisted(() => ({
   loadout: null as Parameters<typeof import('./hooks/useNozzleFollow.js')['useNozzleFollow']>[0]['loadout'] | null,
@@ -3360,7 +3372,7 @@ describe('lane H regressions', () => {
     expect(warning).toContain('Caution:');
     expect(warning).toContain("your browser's download folder instead");
     await act(async () => { button(host.querySelector('.earlier-save-note')!, 'Dismiss').click(); });
-    expect(host.querySelector('.earlier-save-note')?.textContent).toBe('');
+    expect(host.querySelector('.earlier-save-note')?.textContent).toContain('Plain.ork');
   }, 30000);
 
   it('shares fp1 across Batch after choosing None, native Save and /describe', async () => {
@@ -6788,6 +6800,1055 @@ describe('maximum motor length export losses', () => {
       await unmountAll();
       vi.mocked(saveFile).mockClear();
     }
+  }, 30000);
+});
+
+describe('Dec21 App shell regressions', () => {
+  async function quickPick(host: HTMLElement) {
+    const select = [...host.querySelectorAll('label')].find(l => l.textContent === 'Quick picks')!.control as HTMLSelectElement;
+    await act(async () => {
+      select.value = [...select.options].find(o => o.value && o.value !== select.value)!.value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    return select;
+  }
+
+  function pendingCurve() {
+    let finish!: (motor: MountMotor | null) => void;
+    const curve = new Promise<MountMotor | null>(resolve => { finish = resolve; });
+    vi.mocked(loadCatalogueMotor).mockReturnValueOnce(curve);
+    return { curve, finish };
+  }
+
+  async function shippedMotor() {
+    for (const row of MOTOR_DB) {
+      const delay = row.delays?.split(',').find(value => /^\d+$/.test(value));
+      if (!delay || !fitsMount(18, row) || row.length > 70 || !await bundleHasCurve(row.motorId)) continue;
+      const motor = await loadCatalogueMotor(row.manufacturerAbbrev, row.designation, Number(delay));
+      if (motor) return { row, motor };
+    }
+    throw new Error('No bundled motor fits the starter mount');
+  }
+
+  it.each(['undo', 'redo'])('round r2 restores companion-only recovery edits and clears %s correctly', async history => {
+    const tree = defaultTree();
+    const mountId = motorMounts(tree)[0]!.id!;
+    const { motor } = await shippedMotor();
+    const walk = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap(node => [node, ...walk(node.children ?? [])]);
+    const chute = walk(tree.components).find(node => node.type === 'parachute')!;
+    const motors = { [mountId]: motor };
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: motors, launch: DEFAULT_CONDITIONS,
+      appVersion: APP_VERSION, savedAt: Date.now(), configLayers: 1, activeConfigId: 'a',
+      savedConfigs: [{ id: 'a', name: 'A', motors, deployments: {
+        [chute.id!]: { deployEvent: 'ejection', deployAltitude: 200, deployDelay: 0 },
+      } }] }));
+    const host = await mountApp();
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+    await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Renamed rocket');
+    if (history === 'redo') await act(async () => { button(host, 'Undo').click(); });
+    now.mockReturnValue(2_000);
+    await openTab(host, 'Motors & Configuration');
+    const row = host.querySelector<HTMLElement>(`[id="cfg-part-${chute.id!}"]`)!;
+    await act(async () => { button(row, 'Edit…').click(); });
+    const select = row.querySelector<HTMLSelectElement>('.config-part-editor select')!;
+    expect(select.value).toBe('ejection');
+    await act(async () => { select.value = 'launch'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(select.value).toBe('launch');
+    if (history === 'redo') expect(button(host, 'Redo').disabled).toBe(true);
+    else {
+      await act(async () => { button(host, 'Undo').click(); });
+      expect(select.value).toBe('ejection');
+      expect(shownName(host)).toBe('Renamed rocket');
+    }
+  }, 30000);
+
+  it('round r2 times out an unsettled motor pick and ignores an answer that arrives afterwards', async () => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const initial = Object.values(storedSession()!.mountMotors!)[0]!;
+    const { motor } = await shippedMotor();
+    await openTab(host, 'Motors & Configuration');
+    vi.useFakeTimers();
+    try {
+      const { curve, finish } = pendingCurve();
+      const select = await quickPick(host);
+      expect(select.disabled).toBe(true);
+      expect(isRequestedReloadHeld()).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(19_999); });
+      expect(select.disabled).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(select.disabled).toBe(false);
+      expect(host.textContent).toContain('Check the connection and try again. If it happens again, reload the page.');
+      expect(isRequestedReloadHeld()).toBe(false);
+      await act(async () => { finish(motor); await curve; });
+      window.dispatchEvent(new Event('pagehide'));
+      expect(Object.values(storedSession()!.mountMotors!)[0]!.label).toBe(initial.label);
+    } finally { vi.useRealTimers(); }
+  }, 30000);
+
+  it.each(['undo', 'delete', 'unload', 'browser'])('round r2 ends a motor pick on %s', async action => {
+    const picker = vi.spyOn(motorPicker, 'MotorPicker');
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const tree = storedSession()!.tree;
+    const mount = motorMounts(tree)[0]!;
+    const motor = Object.values(storedSession()!.mountMotors!)[0]!;
+    await openTab(host, 'Motors & Configuration');
+    const props = picker.mock.calls.at(-1)![0];
+    let select: HTMLSelectElement | undefined;
+    if (action === 'undo') {
+      await openTab(host, 'Design');
+      await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Rename before Undo');
+      await act(async () => { props.beginSelection!('Pending'); });
+    }
+    else {
+      pendingCurve();
+      select = await quickPick(host);
+    }
+    expect(isRequestedReloadHeld()).toBe(true);
+    if (action === 'delete') {
+      await openTab(host, 'Design');
+      await act(async () => { [...host.querySelectorAll<HTMLElement>('.tree-label')].find(el => el.textContent === mount.name)!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>(`[aria-label="Delete ${mount.name}"]`)!.click(); });
+    } else if (action === 'browser') {
+      await act(async () => { props.onSelect(motor.label, motor.spec, motor.meta); });
+      expect(select?.disabled).toBe(false);
+    } else await act(async () => { button(host, action === 'undo' ? 'Undo' : 'Unload').click(); });
+    await act(async () => { button(host, 'Save As / Export').click(); });
+    expect(button(host, 'Save .ork').title).not.toContain('Wait for the selected motor');
+  }, 30000);
+
+  it('round r2 asks before updating with a pending pick and authorizes only the approved choice', async () => {
+    vi.spyOn(swUpdate, 'useSwUpdate').mockReturnValue({ kind: 'ready', applying: false });
+    const apply = vi.spyOn(swUpdate, 'applyUpdate').mockResolvedValue(undefined);
+    const recheck = vi.spyOn(swUpdate, 'settleReloadHold').mockResolvedValue(undefined);
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    await openTab(host, 'Motors & Configuration');
+    const update = () => host.querySelector<HTMLButtonElement>('.version-update')!;
+    await act(async () => { update().click(); });
+    expect(apply.mock.calls[0]![0]!()).toBe(true);
+    const first = pendingCurve();
+    await quickPick(host);
+    const leave = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leave);
+    expect.soft(leave.defaultPrevented).toBe(true);
+    expect.soft(apply.mock.calls[0]![0]!()).toBe(false);
+    await act(async () => { update().click(); });
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('.reload-confirmation')?.textContent).toContain('discard this choice');
+    await act(async () => { button(host, 'Apply update and reload anyway').click(); });
+    expect(apply.mock.calls[1]![0]!()).toBe(true);
+    recheck.mockClear();
+    await act(async () => { first.finish(null); await first.curve; });
+    expect.soft(recheck).toHaveBeenCalledOnce();
+    pendingCurve();
+    await quickPick(host);
+    expect(apply.mock.calls[1]![0]!()).toBe(false);
+  }, 30000);
+
+  it('round r2 holds loading the other tab’s design while a motor pick is pending', async () => {
+    const picker = vi.spyOn(motorPicker, 'MotorPicker');
+    const stop = sessionStore.watchOtherTabs();
+    try {
+      const host = await mountApp();
+      await waitFor(starterStored, 'starter motor');
+      await openTab(host, 'Motors & Configuration');
+      const first = pendingCurve();
+      await quickPick(host);
+      const current = storedSession()!;
+      const raw = JSON.stringify({ stamp: 'other-tab', over: current.stamp, tree: current.tree });
+      localStorage.setItem(SESSION_KEY, raw);
+      await act(async () => { window.dispatchEvent(new StorageEvent('storage', { key: SESSION_KEY, newValue: raw, storageArea: localStorage })); });
+      const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
+      const other = button(host, 'Load the other tab');
+      expect(other.disabled).toBe(true);
+      await act(async () => { first.finish(null); await first.curve; });
+      expect(other.disabled).toBe(false);
+      await act(async () => {
+        const pending = picker.mock.calls.at(-1)![0].beginSelection!('Pending motor');
+        other.click();
+        pending.settled?.();
+      });
+      expect(reload).not.toHaveBeenCalled();
+      await act(async () => { other.click(); });
+      expect(reload).toHaveBeenCalledOnce();
+    } finally { stop(); }
+  }, 30000);
+
+  it.each(['Save .ork', 'Copy share link', 'Export flight-data bundle', 'Save .CDX1'])(
+    'round r2 rechecks %s when the nozzle wait outlasts a newly started pick', async action => {
+      const host = await mountApp();
+      await waitFor(starterStored, 'starter motor');
+      if (action.includes('bundle')) {
+        await act(async () => { host.querySelector<HTMLButtonElement>('.vitals-launch')!.click(); });
+        await waitFor(() => !![...host.querySelectorAll('button')].find(b => b.textContent === action), 'bundle available');
+      }
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const lookup = vi.spyOn(nozzleDb, 'loadNozzleDb').mockImplementation(async () => { await gate; return 'ready'; });
+      if (action === 'Save .CDX1') vi.spyOn(nozzleDb, 'publishedExitSync').mockReturnValue(undefined);
+      const check = vi.spyOn(formatLoss, 'checkFormatLossSafely');
+      const prepare = vi.spyOn(exportAssembly, 'prepareOrkExport');
+      const dialog = vi.spyOn(bundleDialog, 'FlightDataBundleDialog').mockReturnValue(<></>);
+      if (action.includes('bundle')) await act(async () => { button(host, action).click(); });
+      else await saveAs(host, action, false);
+      expect(lookup).toHaveBeenCalled();
+      await openTab(host, 'Motors & Configuration');
+      const pending = pendingCurve();
+      await quickPick(host);
+      check.mockClear();
+      await act(async () => { release(); await gate; });
+      expect(prepare).not.toHaveBeenCalled();
+      expect(check).not.toHaveBeenCalled();
+      expect(dialog).not.toHaveBeenCalled();
+      expect(saveFile).not.toHaveBeenCalled();
+      expect(host.textContent).toContain('Wait for the selected motor to load before saving');
+      await act(async () => { pending.finish(null); await pending.curve; });
+    }, 30000);
+
+  it.each(['Save .ork', 'Copy share link', 'Export flight-data bundle'])(
+    'round r2 %s uses the motor that arrived during nozzle readiness', async action => {
+      const host = await mountApp();
+      await waitFor(starterStored, 'starter motor');
+      const { motor } = await shippedMotor();
+      const replacement = { ...motor, label: 'Updated loadout', spec: { ...motor.spec, ejectionDelay: 12 } };
+      if (action.includes('bundle')) {
+        await act(async () => { host.querySelector<HTMLButtonElement>('.vitals-launch')!.click(); });
+        await waitFor(() => !![...host.querySelectorAll('button')].find(b => b.textContent === action), 'bundle available');
+      }
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      vi.spyOn(nozzleDb, 'loadNozzleDb').mockImplementation(async () => { await gate; return 'ready'; });
+      const prepare = vi.spyOn(exportAssembly, 'prepareOrkExport');
+      const dialog = vi.spyOn(bundleDialog, 'FlightDataBundleDialog').mockReturnValue(<></>);
+      if (action.includes('bundle')) await act(async () => { button(host, action).click(); });
+      else await saveAs(host, action, false);
+      await openTab(host, 'Motors & Configuration');
+      const pending = pendingCurve();
+      await quickPick(host);
+      await act(async () => { pending.finish(replacement); await pending.curve; });
+      await act(async () => { release(); await gate; });
+      expect(prepare).toHaveBeenCalledOnce();
+      const [{ snapshot, assigned }] = prepare.mock.calls[0]!;
+      expect(Object.values(snapshot.mountMotors)[0]!.spec.ejectionDelay).toBe(12);
+      expect(assigned[0]![1].label).toBe('Updated loadout');
+      if (action.includes('bundle')) expect(dialog.mock.calls.at(-1)?.[0].source.changedSince).toContain('the motor');
+    }, 30000);
+
+  it('round r2 holds a lossy confirmation invoked after a pick starts', async () => {
+    const confirms = vi.spyOn(designConfirms, 'DesignConfirms');
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    await openTab(host, 'Motors & Configuration');
+    await saveAs(host, 'Save .rkt', false);
+    const props = confirms.mock.calls.at(-1)![0];
+    expect(props.lossDialog?.report.format).toBe('rkt');
+    await act(async () => { button(host, 'Cancel').click(); });
+    // A confirm handler already captured by a dialog can run against the live choice.
+    const pending = pendingCurve();
+    await quickPick(host);
+    await act(async () => { props.saveLossy('rkt', props.lossDialog!.report); pending.finish(null); });
+    expect(saveFile).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Wait for the selected motor to load before saving');
+  }, 30000);
+
+  it('round r2 refuses a native save before a queued motor edit has rendered', async () => {
+    const picker = vi.spyOn(motorPicker, 'MotorPicker');
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const { motor } = await shippedMotor();
+    await openTab(host, 'Motors & Configuration');
+    const props = picker.mock.calls.at(-1)![0];
+    let release!: () => void;
+    const gate = new Promise<'ready'>(resolve => { release = () => resolve('ready'); });
+    vi.spyOn(nozzleDb, 'loadNozzleDb').mockReturnValue(gate);
+    await saveAs(host, 'Save .ork', false);
+    await act(async () => {
+      props.beginSelection!('Queued motor');
+      props.onSelect('Queued motor', { ...motor.spec, ejectionDelay: 12 }, motor.meta);
+      release();
+      await gate;
+    });
+    expect(saveFile).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('The design changed while preparing the export. Try again.');
+    await saveAs(host, 'Save .ork');
+    expect(saveFile).toHaveBeenCalledOnce();
+    expect(Object.values(importOrk(lastSaveXml()).motors)[0]?.delay).toBe(12);
+  }, 30000);
+
+  it('round r3 refuses a native save before a queued tree edit has rendered', async () => {
+    const schematic = vi.spyOn(treeSchematic, 'TreeSchematic');
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const props = schematic.mock.calls.findLast(([entry]) => !!entry.onPatchNode)![0];
+    const fin = storedSession()!.tree.components[0]!.children!.find(node => node.type === 'bodytube')!
+      .children!.find(node => node.type === 'trapezoidfinset')!;
+    let release!: () => void;
+    const gate = new Promise<'ready'>(resolve => { release = () => resolve('ready'); });
+    vi.spyOn(nozzleDb, 'loadNozzleDb').mockReturnValue(gate);
+    await saveAs(host, 'Save .ork', false);
+    await act(async () => {
+      props.onPatchNode!(fin.id!, { position: { method: 'top', offset: 0.02 } });
+      release();
+      await gate;
+    });
+    expect(saveFile).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('The design changed while preparing the export. Try again.');
+  }, 30000);
+
+  it.each([['rkt', false], ['rkt', true], ['cdx1', false], ['cdx1', true]] as const)(
+    'round r3 refuses stale .%s export inputs (confirmation %s)', async (format, confirmed) => {
+      const picker = vi.spyOn(motorPicker, 'MotorPicker');
+      const confirms = vi.spyOn(designConfirms, 'DesignConfirms');
+      const { motor } = await shippedMotor();
+      const tree = defaultTree();
+      localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS,
+        mountMotors: { [motorMounts(tree)[0]!.id!]: motor }, appVersion: APP_VERSION, savedAt: Date.now() }));
+      vi.spyOn(nozzleDb, 'publishedExitSync').mockReturnValue(undefined);
+      const host = await mountApp();
+      await openTab(host, 'Motors & Configuration');
+      const entry = format === 'rkt' ? 'Save .rkt' : 'Save .CDX1';
+      if (confirmed) {
+        await saveAs(host, entry, false);
+        expect(confirms.mock.lastCall![0].lossDialog?.report.format).toBe(format);
+      }
+      let release!: () => void;
+      const gate = new Promise<'ready'>(resolve => { release = () => resolve('ready'); });
+      const lookup = vi.spyOn(nozzleDb, 'loadNozzleDb').mockReturnValue(gate);
+      const check = vi.spyOn(formatLoss, 'checkFormatLossSafely');
+      if (confirmed) {
+        const props = confirms.mock.lastCall![0];
+        await act(async () => { props.saveLossy(format, props.lossDialog!.report); });
+      } else await saveAs(host, entry, false);
+      expect(lookup).toHaveBeenCalled();
+      check.mockClear();
+      await act(async () => {
+        const props = picker.mock.lastCall![0];
+        props.beginSelection!('Queued motor');
+        props.onSelect(motor.label, { ...motor.spec, ejectionDelay: 12 }, motor.meta);
+        release();
+        await gate;
+      });
+      expect(saveFile).not.toHaveBeenCalled();
+      expect(check).not.toHaveBeenCalled();
+      expect(host.textContent).toContain('The design changed while preparing the export. Try again.');
+    }, 30000);
+
+  it.each(['Save .rkt', 'Save .CDX1'])('hand r3 %s rechecks a pick that is still loading after the nozzle data', async entry => {
+    const picker = vi.spyOn(motorPicker, 'MotorPicker');
+    const { motor } = await shippedMotor();
+    const tree = defaultTree();
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS,
+      mountMotors: { [motorMounts(tree)[0]!.id!]: motor }, appVersion: APP_VERSION, savedAt: Date.now() }));
+    vi.spyOn(nozzleDb, 'publishedExitSync').mockReturnValue(undefined);
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    let release!: () => void;
+    const gate = new Promise<'ready'>(resolve => { release = () => resolve('ready'); });
+    const lookup = vi.spyOn(nozzleDb, 'loadNozzleDb').mockReturnValue(gate);
+    const check = vi.spyOn(formatLoss, 'checkFormatLossSafely');
+    await saveAs(host, entry, false);
+    expect(lookup).toHaveBeenCalled();
+    check.mockClear();
+    await act(async () => {
+      picker.mock.lastCall![0].beginSelection!('Still loading');
+      release();
+      await gate;
+    });
+    expect(check).not.toHaveBeenCalled();
+    expect(saveFile).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Wait for the selected motor to load before saving');
+  }, 30000);
+
+  it('round r3 ends the pick token and releases its reload hold on App unmount', async () => {
+    const picker = vi.spyOn(motorPicker, 'MotorPicker');
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    await openTab(host, 'Motors & Configuration');
+    const begin = picker.mock.lastCall![0].beginSelection!;
+    let token!: ReturnType<typeof begin>;
+    await act(async () => { token = begin('Pending'); });
+    expect(token()).toBe(true);
+    expect(isRequestedReloadHeld()).toBe(true);
+    const ended = vi.fn();
+    expect(token.ended).toBeDefined();
+    void token.ended!.then(ended);
+    await unmountAll();
+    expect(ended).toHaveBeenCalledWith('cancelled');
+    expect(token()).toBe(false);
+    expect(isRequestedReloadHeld()).toBe(false);
+    vi.spyOn(sessionStore, 'sessionConflicted').mockReturnValue(true);
+    expect(isRequestedReloadHeld()).toBe(true);
+  }, 30000);
+
+  it('round r3 ends a Motor Browser Load motor at the pick deadline', async () => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const { motor } = await shippedMotor();
+    await openTab(host, 'Motors & Configuration');
+    await act(async () => { button(host, 'Browse motors').click(); });
+    const offered = () => host.querySelector<HTMLTableRowElement>('tbody tr[tabindex]:not([aria-disabled="true"])');
+    await waitFor(() => !!offered(), 'browser motor row');
+    await act(async () => { offered()!.click(); });
+    let finish!: (spec: MountMotor['spec']) => void;
+    const pending = new Promise<MountMotor['spec']>(resolve => { finish = resolve; });
+    const fetch = vi.spyOn(thrustcurve, 'fetchMotorSpec').mockReturnValue(pending);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { button(host, 'Load motor').click(); });
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(button(host, 'Loading').disabled).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(19_999); });
+      expect(button(host, 'Loading').disabled).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(button(host, 'Load motor').disabled).toBe(false);
+      expect(host.textContent).toContain('If it happens again, reload the page.');
+      await act(async () => { finish(motor.spec); await pending; });
+      expect(button(host, 'Load motor').disabled).toBe(false);
+    } finally { vi.useRealTimers(); }
+  }, 30000);
+
+  it.each(['Save .ork', 'Export .csv', 'Print design / flight report', 'Export flight-data bundle'])(
+    'round r2 %s checks a pick that began before the menu can rerender', async action => {
+      const picker = vi.spyOn(motorPicker, 'MotorPicker');
+      const host = await mountApp();
+      await waitFor(starterStored, 'starter motor');
+      await openTab(host, 'Motors & Configuration');
+      const props = picker.mock.calls.at(-1)![0];
+      if (action.includes('bundle')) {
+        await act(async () => { host.querySelector<HTMLButtonElement>('.vitals-launch')!.click(); });
+        await waitFor(() => !![...host.querySelectorAll('button')].find(b => b.textContent === action), 'bundle available');
+      } else await act(async () => { button(host, 'Save As / Export').click(); });
+      const entry = button(host, action);
+      const prepare = vi.spyOn(exportAssembly, 'prepareOrkExport');
+      const lookup = vi.spyOn(nozzleDb, 'loadNozzleDb');
+      const printer = vi.mocked(openPrintDocument);
+      printer.mockClear();
+      await act(async () => {
+        props.beginSelection!('Pending motor');
+        expect(entry.disabled).toBe(false);
+        entry.click();
+      });
+      expect(prepare).not.toHaveBeenCalled();
+      expect(lookup).not.toHaveBeenCalled();
+      expect(printer).not.toHaveBeenCalled();
+      expect(saveFile).not.toHaveBeenCalled();
+      expect(host.textContent).toContain('Wait for the selected motor to load before saving');
+    }, 30000);
+
+  it.each(['move', 'duplicate', 'paste', 'add part', 'add stage'])(
+    'round r2 makes %s one standalone undo step', async action => {
+      const rendered = vi.spyOn(componentTree, 'ComponentTree');
+      const host = await mountApp();
+      await waitFor(starterStored, 'starter motor');
+      const original = storedSession()!.tree;
+      const tube = original.components[0]!.children!.find(n => n.type === 'bodytube')!;
+      const fin = tube.children!.find(n => n.type === 'trapezoidfinset')!;
+      const props = () => rendered.mock.calls.at(-1)![0];
+      vi.spyOn(performance, 'now').mockReturnValue(1_000);
+      await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Rename before tree action');
+      if (action === 'paste') await act(async () => { props().onCopy(fin.id!); });
+      await act(async () => {
+        if (action === 'move') props().onMove(fin.id!, tube.children!.at(0) === fin ? 1 : -1);
+        if (action === 'duplicate') props().onDuplicate(fin.id!);
+        if (action === 'paste') props().onPaste(tube.id!);
+        if (action === 'add part') props().onAdd(tube.id!, 'parachute');
+        if (action === 'add stage') props().onAddStage();
+      });
+      expect(props().tree.components).not.toEqual(original.components);
+      await act(async () => { button(host, 'Undo').click(); });
+      expect(props().tree.components).toEqual(original.components);
+      expect(shownName(host)).toBe('Rename before tree action');
+    }, 30000);
+
+  it.each([-1, 1] as const)('round r3 skips moving past the sibling boundary (%s)', async direction => {
+    const rendered = vi.spyOn(componentTree, 'ComponentTree');
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const tree = storedSession()!.tree;
+    const children = tree.components[0]!.children!;
+    const part = direction === -1 ? children[0]! : children.at(-1)!;
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+    await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Rename before boundary move');
+    clock.mockReturnValue(1_801); // past the coalescing window: a timed commit would be a step of its own
+    await act(async () => { rendered.mock.lastCall![0].onMove(part.id!, direction); });
+    await act(async () => { button(host, 'Undo').click(); });
+    expect(shownName(host)).toBe(tree.name);
+    expect(button(host, 'Undo').disabled).toBe(true);
+  }, 30000);
+
+  it.each(['Estimate', 'Acts as motor mount', 'allowance', 'shroud', 'fin align', 'body tube mount',
+    'override scope mass', 'override scope CG', 'override scope Cd'])(
+    'round r3 gives %s its own Undo step through App', async action => {
+      let tree = defaultTree();
+      const body = tree.components[0]!.children!.find(node => node.type === 'bodytube')!;
+      const fin = body.children!.find(node => node.type === 'trapezoidfinset')!;
+      if (action.startsWith('override scope')) tree = updateNode(tree, body.id!, { overrideMass: 0.1, overrideCGX: 0.1, overrideCD: 0.4 });
+      if (action === 'allowance') tree = addChild(tree, body.id!, {
+        type: 'masscomponent', id: 'test-allowance', name: 'Build allowance', mass: 0.02, length: 0.001,
+      });
+      if (action === 'fin align') tree = addChild(tree, body.id!, { ...fin, id: 'test-fins', name: 'Second fin set' });
+      const treePanel = vi.spyOn(componentTree, 'ComponentTree');
+      const properties = vi.spyOn(propertyPanel, 'PropertyPanel');
+      const measured = vi.spyOn(measuredMassBox, 'MeasuredMassBox');
+      const confirms = vi.spyOn(designConfirms, 'DesignConfirms');
+      if (action !== 'shroud') localStorage.setItem(SESSION_KEY, JSON.stringify({
+        tree, mountMotors: {}, launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(),
+      }));
+      const host = await mountApp();
+      if (action === 'shroud') {
+        await waitFor(starterStored, 'starter motor');
+        const shroudTree: RocketTree = { name: 'Shroud fixture', components: [{ type: 'stage', children: [{ type: 'bodytube',
+          length: 0.3, outerRadius: 0.02, thickness: 0.001, children: [{ type: 'freeformfinset',
+            name: 'Camera Shroud', finCount: 1, thickness: 0.025, crossSection: 'rounded', overrideMass: 0.05,
+            points: [[0, 0], [0, 0.02], [0.08, 0.02], [0.08, 0]] }] }] }] };
+        await pick(host, new File([exportOrk({ tree: shroudTree, name: shroudTree.name! })], 'Shroud.ork'));
+        await waitFor(() => shownName(host) === shroudTree.name, 'opened shroud design');
+        await waitFor(() => !!confirms.mock.lastCall?.[0].shroudPrompt?.length, 'shroud conversion question');
+      }
+      const current = () => treePanel.mock.lastCall![0].tree;
+      const original = current().components;
+      if (action === 'Estimate' || action === 'Acts as motor mount') {
+        const mount = motorMounts(current())[0]!;
+        await act(async () => { [...host.querySelectorAll<HTMLElement>('.tree-label')].find(el => el.textContent === mount.name)!.click(); });
+      }
+      if (action === 'fin align') {
+        await act(async () => { [...host.querySelectorAll<HTMLElement>('.tree-label')].find(el => el.textContent === fin.name)!.click(); });
+      }
+      if (action === 'body tube mount' || action.startsWith('override scope')) {
+        await act(async () => { [...host.querySelectorAll<HTMLElement>('.tree-label')].find(el => el.textContent === body.name)!.click(); });
+      }
+      vi.spyOn(performance, 'now').mockReturnValue(1_000);
+      await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Rename before one-shot action');
+      await act(async () => {
+        if (action === 'Estimate') host.querySelector<HTMLButtonElement>('[aria-label^="Estimate maximum motor length"]')!.click();
+        if (action === 'Acts as motor mount') {
+          [...host.querySelectorAll('label')].find(label => label.textContent?.trim() === action)!.control!.click();
+        }
+        if (action === 'body tube mount') {
+          [...host.querySelectorAll('label')].find(label => label.textContent?.trim().startsWith('Motor mount (motor loads'))!.control!.click();
+        }
+        if (action.startsWith('override scope')) {
+          const quantity = action.split(' ').at(-1)!;
+          host.querySelector<HTMLInputElement>(`[aria-label^="Use this ${quantity} override instead of everything"]`)!.click();
+        }
+        if (action === 'allowance') measured.mock.lastCall![0].onRemove();
+        if (action === 'shroud') confirms.mock.lastCall![0].onConvertShrouds();
+        if (action === 'fin align') properties.mock.lastCall![0].onAutoAlignFins!(body.id!);
+      });
+      expect(current().components).not.toEqual(original);
+      await act(async () => { button(host, 'Undo').click(); });
+      expect(current().components).toEqual(original);
+      expect(shownName(host)).toBe('Rename before one-shot action');
+    }, 30000);
+
+  it('hand r3 gives the nozzle button its own Undo step', async () => {
+    const tree = defaultTree();
+    tree.components[0]!['nozzleExitDiameter'] = 0.02;
+    const { motor } = await shippedMotor();
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(),
+      mountMotors: { [motorMounts(tree)[0]!.id!]: { ...motor, meta: { ...motor.meta, statedNozzleExitM: 0.009 } } } }));
+    const fields = vi.spyOn(nozzleField, 'NozzleField');
+    const host = await mountApp();
+    const exit = () => fields.mock.lastCall![0].exitDiameterM;
+    vi.spyOn(performance, 'now').mockReturnValue(1_000);
+    await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Rename before the nozzle button');
+    await openTab(host, 'Motors & Configuration');
+    expect(exit()).toBe(0.02);
+    const use = () => [...host.querySelectorAll<HTMLButtonElement>('[data-nozzle="disagrees"] button')].find(b => b.textContent!.startsWith('Use '));
+    await waitFor(() => !!use(), 'the offer of the stated exit');
+    await act(async () => { use()!.click(); });
+    expect(exit()).toBeNull();
+    await act(async () => { button(host, 'Undo').click(); });
+    expect(exit()).toBe(0.02);
+    expect(shownName(host)).toBe('Rename before the nozzle button');
+  }, 30000);
+
+  it.each(['Save .ork', 'Recovery sizing', 'Warning acknowledgements'])(
+    'round r3 keeps equivalent Auto flight evidence in %s after switching to Classic', async surface => {
+      const tree = defaultTree();
+      tree.components[0]!['nozzleExitDiameter'] = 0.02;
+      const body = tree.components[0]!.children!.find(node => node.type === 'bodytube')!;
+      const mount = motorMounts(tree)[0]!;
+      const twin = 'test-second-mount';
+      const clustered = addChild(tree, body.id!, { ...mount, id: twin, name: 'Second motor mount' });
+      const { motor } = await shippedMotor();
+      const motors = {
+        [mount.id!]: { ...motor, meta: { ...motor.meta, statedNozzleExitM: 0.009, autoDelay: true } },
+        [twin]: { ...motor, meta: { ...motor.meta, statedNozzleExitM: 0.013 } },
+      };
+      const config = { id: 'test-flight', name: 'Test flight', motors };
+      localStorage.setItem(SESSION_KEY, JSON.stringify({ tree: clustered, launch: DEFAULT_CONDITIONS,
+        mountMotors: motors, activeConfigId: config.id, savedConfigs: [config], configLayers: 1,
+        appVersion: APP_VERSION, savedAt: Date.now() }));
+      localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, aeroModel: 'auto', rogersKbf: false }));
+      const recovery = vi.spyOn(recoverySizing, 'RecoverySizingPanel');
+      const details = vi.spyOn(simResults, 'SimRunDetails');
+      const exportInput = vi.spyOn(exportAssembly, 'flightExportInput');
+      const host = await mountApp();
+      const launch = host.querySelector<HTMLButtonElement>('.vitals-launch')!;
+      await waitFor(() => !launch.disabled, 'ready to fly');
+      await act(async () => { launch.click(); });
+      await waitFor(() => !!details.mock.lastCall, 'Auto flight results');
+      const { run, warningAck } = details.mock.lastCall![0];
+      expect(run).toMatchObject({ aeroModel: 'classic', rogersKbf: false });
+      expect(warningAck).toBeDefined();
+      const model = host.querySelector<HTMLSelectElement>('.vitals-aero-select')!;
+      await act(async () => {
+        model.value = 'eb';
+        model.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(exportInput.mock.lastCall![0].provenanceKey.designKey).not.toBe(run.designKey);
+      if (surface === 'Save .ork') {
+        await saveAs(host, surface);
+        const imported = importOrk(lastSaveXml());
+        expect(imported.storedSimulations?.[0]?.data.runId).toBe(run.id);
+        const flownDelay = run.delayResolution?.mounts.find(entry => entry.mountId === mount.id)?.flownDelay;
+        expect(Number.isFinite(flownDelay)).toBe(true);
+        expect(Object.values(imported.motors).map(entry => entry.delay)).toContain(flownDelay);
+        expect(host.textContent).toContain('the delay it flies on Auto');
+      } else if (surface === 'Recovery sizing') {
+        await openTab(host, 'Design');
+        expect(recovery.mock.lastCall![0].apogeeM).toBe(run.maxAltitude);
+      } else {
+        expect(details.mock.lastCall![0].warningAck).toBeDefined();
+      }
+    }, 30000);
+
+  it('Dec21:S2-1 S2-2 S2-b2 holds saves, shares and reloads until a quick pick settles', async () => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    await openTab(host, 'Motors & Configuration');
+    const motor = Object.values(storedSession()!.mountMotors!)[0]!;
+    let finish!: (motor: MountMotor | null) => void;
+    const curve = new Promise<MountMotor | null>(resolve => { finish = resolve; });
+    vi.mocked(loadCatalogueMotor).mockReturnValueOnce(curve);
+    const select = [...host.querySelectorAll('label')].find(l => l.textContent === 'Quick picks')!.control as HTMLSelectElement;
+    await act(async () => {
+      select.value = [...select.options].find(o => o.value && o.value !== select.value)!.value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    try {
+      expect.soft(isReloadHeld()).toBe(true);
+      expect.soft(isRequestedReloadHeld()).toBe(true);
+      await act(async () => { button(host, 'Save As / Export').click(); });
+      for (const label of ['Save .ork', 'Copy share link', 'Save .rkt', 'Save .CDX1', 'Export .csv', 'Export .xlsx', 'Print design / flight report']) {
+        const action = button(host, label);
+        expect.soft(action.disabled, label).toBe(true);
+        expect.soft(action.title, label).toBe('Wait for the selected motor to load before saving');
+      }
+    } finally {
+      await act(async () => { finish(motor); await curve; });
+    }
+    expect(button(host, 'Save .ork').disabled).toBe(false);
+  }, 30000);
+
+  it('Dec21:BL-1 resumes a pending starter after pagehide and keeps a subsequently unloaded mount empty', async () => {
+    const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    let finish!: (result: MountMotor | null) => void;
+    const curve = new Promise<MountMotor | null>(resolve => { finish = resolve; });
+    vi.mocked(loadCatalogueMotor).mockReturnValueOnce(curve);
+    await mountApp();
+    await unmountAll();
+    finish(null);
+    expect(storedSession()?.mountMotors).toEqual({});
+    vi.mocked(loadCatalogueMotor).mockResolvedValueOnce(motor);
+    const host = await mountApp();
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    expect(starterStored()).toBe(true);
+    await openTab(host, 'Motors & Configuration');
+    await act(async () => { button(host, 'Unload').click(); });
+    await unmountAll();
+    vi.mocked(loadCatalogueMotor).mockClear();
+    await mountApp();
+    expect(loadCatalogueMotor).not.toHaveBeenCalled();
+    expect(storedSession()?.mountMotors).toEqual({});
+  }, 30000);
+
+  it.each(['saved before landing', 'failed before reload'])('round r2 handles a starter motor %s', async scenario => {
+    const starter = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const pending = pendingCurve();
+    let host = await mountApp();
+    if (scenario === 'saved before landing') {
+      await saveAs(host, 'Save .ork');
+      expect(Object.keys(importOrk(lastSaveXml()).motors)).toHaveLength(0);
+      await act(async () => { pending.finish(starter); await pending.curve; });
+      window.dispatchEvent(new Event('pagehide'));
+      expect(storedSession()?.mountMotors).toEqual({});
+      expect(storedSession()?.pendingStarterMountId).toBeUndefined();
+    } else {
+      await act(async () => { pending.finish(null); await pending.curve; });
+      await unmountAll();
+      expect(storedSession()?.pendingStarterMountId).toBe(motorMounts(storedSession()!.tree)[0]!.id);
+      vi.mocked(loadCatalogueMotor).mockResolvedValueOnce(starter);
+      host = await mountApp();
+      await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+      expect(starterStored()).toBe(true);
+    }
+  }, 30000);
+
+  it.each(['delete', 'New'])('round r3 installs the pending starter after %s and Undo', async edit => {
+    const starter = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const pending = pendingCurve();
+    const rendered = vi.spyOn(componentTree, 'ComponentTree');
+    const host = await mountApp();
+    const currentTree = () => rendered.mock.lastCall![0].tree;
+    const mount = motorMounts(currentTree())[0]!;
+    if (edit === 'delete') await act(async () => { rendered.mock.lastCall![0].onDelete(mount.id!); });
+    else await act(async () => { button(host, '✕ New').click(); });
+    expect(motorMounts(currentTree())).toHaveLength(0);
+    await act(async () => { button(host, 'Undo').click(); });
+    expect(motorMounts(currentTree())[0]?.id).toBe(mount.id);
+    await act(async () => { pending.finish(starter); await pending.curve; });
+    window.dispatchEvent(new Event('pagehide'));
+    expect(storedSession()?.mountMotors?.[mount.id!]?.label).toBe(starter.label);
+  }, 30000);
+
+  it.each(['Save .ork', 'Save .rkt', 'Save .CDX1', 'Open'])(
+    'round r3 retires a failed starter after %s', async action => {
+      vi.mocked(loadCatalogueMotor).mockRejectedValueOnce(new Error('Curve unavailable'));
+      const host = await mountApp();
+      window.dispatchEvent(new Event('pagehide'));
+      expect(storedSession()?.pendingStarterMountId).toEqual(expect.any(String));
+      if (action === 'Open') {
+        const tree = { ...defaultTree(), name: 'Opened without a motor' };
+        await pick(host, new File([exportOrk({ name: tree.name, tree })], 'Replacement.ork'));
+        await waitFor(() => shownName(host) === tree.name, 'opened design');
+      } else {
+        await saveAs(host, action);
+        expect(saveFile).toHaveBeenCalledOnce();
+      }
+      await unmountAll();
+      expect(storedSession()?.designFile).toBeTruthy();
+      expect(storedSession()?.pendingStarterMountId).toBeUndefined();
+      vi.mocked(loadCatalogueMotor).mockClear();
+      await mountApp();
+      expect(loadCatalogueMotor).not.toHaveBeenCalled();
+    }, 30000);
+
+  it('round r3 ignores a stale starter marker on a restored named file', async () => {
+    const tree = defaultTree();
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {}, launch: DEFAULT_CONDITIONS,
+      pendingStarterMountId: motorMounts(tree)[0]!.id,
+      designFile: openedDesignFileRef('Already saved.ork', 'ork', tree.name),
+      appVersion: APP_VERSION, savedAt: Date.now() }));
+    await mountApp();
+    expect(loadCatalogueMotor).not.toHaveBeenCalled();
+  });
+
+  it.each(['drag', 'delete'])('Dec21:S7e-3 S7e-b9 undoes a fin %s without undoing the preceding rename', async edit => {
+    const schematic = vi.spyOn(treeSchematic, 'TreeSchematic');
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const tree = storedSession()!.tree;
+    const fin = tree.components[0]!.children!.find(n => n.type === 'bodytube')!.children!.find(n => n.type === 'trapezoidfinset')!;
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
+    await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Renamed rocket');
+    if (edit === 'drag') {
+      const props = schematic.mock.calls.findLast(([props]) => !!props.onPatchNode)?.[0];
+      const position = { method: 'top', offset: 0.02 } as const;
+      await act(async () => { props!.onPatchNode!(fin.id!, { position }); });
+      window.dispatchEvent(new Event('pagehide'));
+      expect(treeModel.findNode(storedSession()!.tree, fin.id!)?.position).toEqual(position);
+    } else {
+      await act(async () => { [...host.querySelectorAll<HTMLElement>('.tree-label')].find(el => el.textContent === fin.name)!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>(`[aria-label="Delete ${fin.name}"]`)!.click(); });
+    }
+    await act(async () => { button(host, 'Undo').click(); });
+    expect(shownName(host)).toBe('Renamed rocket');
+    window.dispatchEvent(new Event('pagehide'));
+    expect(treeModel.findNode(storedSession()!.tree, fin.id!)).toEqual(fin);
+  }, 30000);
+
+  it('round r2 skips an unchanged schematic release without swallowing companion edits', async () => {
+    const schematic = vi.spyOn(treeSchematic, 'TreeSchematic');
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const tree = storedSession()!.tree;
+    const fin = tree.components[0]!.children!.find(n => n.type === 'bodytube')!.children!.find(n => n.type === 'trapezoidfinset')!;
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+    await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Rename before unchanged release');
+    clock.mockReturnValue(1_801);
+    const props = schematic.mock.calls.findLast(([props]) => !!props.onPatchNode)![0];
+    await act(async () => { props.onPatchNode!(fin.id!, { position: positionOf(fin) }); });
+    await act(async () => { button(host, 'Undo').click(); });
+    expect(shownName(host)).toBe(tree.name);
+    expect(button(host, 'Undo').disabled).toBe(true);
+  }, 30000);
+
+  it('Dec21:S2-6 leaves the newest save receipt visible when the earlier write finishes last', async () => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    let finish!: (outcome: SaveOutcome) => void;
+    vi.mocked(saveFile).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await saveAs(host, 'Save .rkt');
+    vi.mocked(saveFile).mockResolvedValueOnce({ kind: 'downloaded', name: 'Newest.ork', fellBack: 'Folder write failed' });
+    await saveAs(host, 'Save .ork');
+    const receipt = () => document.querySelector('[aria-label="Notices"]')?.textContent;
+    await act(async () => { document.querySelector<HTMLButtonElement>('.notice-toggle[aria-expanded="false"]')?.click(); });
+    expect(receipt()).toContain('Newest.ork');
+    await act(async () => { finish({ kind: 'saved', name: 'Earlier.rkt' }); });
+    expect(receipt()).toContain('Newest.ork');
+    expect(host.querySelector('.earlier-save-note')?.textContent).toContain('Earlier.rkt');
+  }, 30000);
+
+  it('round r2 queues a warning, informational receipts and an older failure in order', async () => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const complete: ((outcome: SaveOutcome) => void)[] = [];
+    let fail!: (error: Error) => void;
+    vi.mocked(saveFile).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    await saveAs(host, 'Save .ork');
+    for (let i = 0; i < 3; i++) {
+      vi.mocked(saveFile).mockImplementationOnce(() => new Promise(resolve => { complete.push(resolve); }));
+      await saveAs(host, 'Save .ork');
+    }
+    vi.mocked(saveFile).mockResolvedValueOnce({ kind: 'downloaded', name: 'Newest.ork', fellBack: 'folder unavailable' });
+    await saveAs(host, 'Save .ork');
+    await act(async () => {
+      complete[0]!({ kind: 'downloaded', name: 'Warning.ork', fellBack: 'folder unavailable' });
+      complete[1]!({ kind: 'downloaded', name: 'First.ork' });
+      complete[2]!({ kind: 'downloaded', name: 'Second.ork' });
+      fail(new Error('earlier write failed'));
+    });
+    const queue = host.querySelector<HTMLElement>('.earlier-save-note')!;
+    for (const phrase of ['Warning.ork', 'First.ork', 'Second.ork', 'earlier write failed']) {
+      expect(queue.textContent).toContain(phrase);
+      await act(async () => { queue.querySelector('button')!.click(); });
+    }
+    expect(host.querySelector('[aria-label="Notices"]')?.textContent).toContain('Newest.ork');
+  }, 30000);
+
+  it.each(['Save .rkt', 'Save .CDX1'])('round r3 queues a failure from an older %s', async entry => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    let fail!: (error: Error) => void;
+    vi.mocked(saveFile).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    await saveAs(host, entry);
+    expect(saveFile).toHaveBeenCalledOnce();
+    vi.mocked(saveFile).mockResolvedValueOnce({ kind: 'downloaded', name: 'Newest.ork', fellBack: 'Newest folder failed' });
+    await saveAs(host, 'Save .ork');
+    await act(async () => { fail(new Error('Earlier format could not write')); });
+    expect(host.querySelector('.earlier-save-note')?.textContent).toContain('Earlier format could not write');
+    expect(host.querySelector('[aria-label="Notices"]')?.textContent).toContain('Newest folder failed');
+  }, 30000);
+
+  it('round r3 queues an older save’s Recent error after a newer save of the same document', async () => {
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    let finish!: (note: string) => void;
+    vi.mocked(recentDesigns.rememberRecentDesign).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    vi.mocked(saveFile).mockResolvedValueOnce({ kind: 'downloaded', name: 'Earlier.ork' });
+    await saveAs(host, 'Save .ork');
+    await waitFor(() => !!finish, 'older Recent copy in progress');
+    vi.mocked(saveFile).mockResolvedValueOnce({ kind: 'downloaded', name: 'Newest.ork' });
+    await saveAs(host, 'Save .ork');
+    await act(async () => { finish('Earlier file could not be kept in Recent.'); });
+    expect(host.querySelector('.earlier-save-note')?.textContent).toContain('Earlier file could not be kept in Recent.');
+    expect(host.querySelector('.earlier-save-note')?.textContent).toContain('Earlier.ork');
+    expect(host.querySelector('.recent-storage-note')?.textContent).toBe('');
+  }, 30000);
+
+  it('Dec21:S2-g2 drops a replay when New lands during its paint yield', async () => {
+    let host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    await act(async () => host.querySelector<HTMLButtonElement>('.vitals-launch')!.click());
+    await waitFor(() => host.textContent!.includes('Saved simulations'), 'completed flight');
+    await saveAs(host, 'Save .ork');
+    await unmountAll();
+    host = await mountApp();
+    await openTab(host, 'Results');
+    const frame: FrameRequestCallback[] = [];
+    const replay = vi.spyOn(flightRunner, 'reflyRun').mockImplementation(() => { throw new Error('Stale replay error'); });
+    const requestFrame = window.requestAnimationFrame;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frame.push(callback));
+    try {
+      const history = [...host.querySelectorAll('h2')].find(h => h.textContent?.startsWith('Saved simulations'))!.parentElement!;
+      await act(async () => button(history, 'Show').click());
+      await act(async () => button(host, '📈 Charts').click());
+      expect(frame.length).toBeGreaterThan(0);
+      await openTab(host, 'Design');
+      await act(async () => button(host, '✕ New').click());
+      expect(shownName(host)).toBe('New Rocket');
+    } finally {
+      vi.stubGlobal('requestAnimationFrame', requestFrame);
+      await act(async () => {
+        for (const callback of frame) callback(0);
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+    }
+    expect(replay).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain('Stale replay error');
+  }, 30000);
+
+  it('Dec21:S2-g3 refreshes CDX1 loss notes after a pressure-unit-only change', async () => {
+    const prefsKey = 'online-openrocket.prefs.v1';
+    localStorage.setItem(prefsKey, JSON.stringify({ tourOff: true, units: { pressure: 'mbar' } }));
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree: defaultTree(), mountMotors: {},
+      launch: { ...DEFAULT_CONDITIONS, launchAltitudeM: 0, pressureHPa: 850 },
+      designFile: { format: 'cdx1', name: 'Pressure.CDX1', via: 'opened' }, savedAt: Date.now(), appVersion: APP_VERSION }));
+    const host = await mountApp();
+    const preview = () => host.querySelector<HTMLButtonElement>('.design-loss-warning')!;
+    await waitFor(() => !!preview(), 'CDX1 loss preview');
+    await act(async () => { preview().click(); });
+    expect(host.querySelector('[role="dialog"]')?.textContent).toMatch(/Reopening in the app sets Station pressure to [\d.]+\s+mbar/);
+    await act(async () => { button(host.querySelector('[role="dialog"]')!, 'Close').click(); });
+    await act(async () => {
+      const newValue = JSON.stringify({ tourOff: true, units: { pressure: 'inHg' } });
+      localStorage.setItem(prefsKey, newValue);
+      window.dispatchEvent(new StorageEvent('storage', { key: prefsKey, newValue, storageArea: localStorage }));
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 600)); });
+    await act(async () => { preview().click(); });
+    expect(host.querySelector('[role="dialog"]')?.textContent).toMatch(/Reopening in the app sets Station pressure to [\d.]+\s+inHg/);
+  }, 30000);
+
+  it('Dec21:S2-5 closes the recovery editor when switching an imported working configuration to None', async () => {
+    const tree = { ...defaultTree(), name: 'Scope test' };
+    const mount = motorMounts(tree)[0]!.id!;
+    const { row, motor } = await shippedMotor();
+    const xml = exportOrk({ name: tree.name, tree, activeConfigId: 'working', configs: [{
+      id: 'working', name: 'Working flight', isDefault: true,
+      motors: { [mount]: { manufacturer: row.manufacturerAbbrev, designation: row.designation,
+        delay: motor.spec.ejectionDelay, diameter: row.diameter / 1000, length: row.length / 1000 } },
+      ignitions: { [mount]: { event: 'launch', delay: 0 } },
+    }] });
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    await pick(host, new File([xml], 'scope.ork'));
+    await waitFor(() => shownName(host) === tree.name, 'imported scope test design');
+    await openTab(host, 'Motors & Configuration');
+    await act(async () => { button(host, 'Edit…').click(); });
+    const chooser = host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
+    await act(async () => { chooser.value = ''; chooser.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(host.querySelector('.flight-scope')).toBeNull();
+    expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Edit…' && b.getAttribute('aria-expanded') === 'true')).toBe(false);
+  }, 30000);
+
+  it('Dec21:S2-b8 selects the transferred ignition override after deleting the working configuration', async () => {
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!.id!;
+    const { motor } = await shippedMotor();
+    const motors = { [mount]: motor };
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: motors, launch: DEFAULT_CONDITIONS,
+      appVersion: APP_VERSION, savedAt: Date.now(), configLayers: 1, activeConfigId: 'working',
+      savedConfigs: [{ id: 'working', name: 'Working flight', motors, ignitions: { [mount]: { event: 'launch', delay: 0 } } }] }));
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    const scope = () => [...host.querySelectorAll('fieldset')].find(f => f.querySelector('legend')?.textContent === 'Ignition changes apply to')!;
+    await act(async () => { scope().querySelectorAll('input')[0]!.click(); });
+    await openConfigOverview(host);
+    for (const label of ['Delete', 'Confirm delete']) {
+      await act(async () => { host.querySelector<HTMLButtonElement>(`[aria-label^="${label} Working flight"]`)!.click(); });
+    }
+    expect(scope().querySelectorAll('input')[1]!.checked).toBe(true);
+  }, 30000);
+
+  it.each(['ork', 'rkt', 'missing delay', 'unreadable delay'])('Dec21:BL-6 shows %s plugged import advice only while its loaded mount is present', async format => {
+    const tree = { ...defaultTree(), name: 'Plugged import' };
+    const { row, motor } = await shippedMotor();
+    const xml = exportOrk({ name: tree.name, tree, motors: { [motorMounts(tree)[0]!.id!]: {
+      manufacturer: row.manufacturerAbbrev, designation: row.designation, delay: Infinity, diameter: row.diameter / 1000, length: row.length / 1000,
+    } } });
+    const rkt = `<RockSimDocument><DesignInformation><RocketDesign>
+      <Name>${tree.name}</Name><StageCount>1</StageCount>
+      <Stage3Parts><BodyTube><Name>Mount</Name><OD>24.8</OD><ID>18.1</ID>
+        <Len>100</Len><IsMotorMount>1</IsMotorMount><SerialNo>7</SerialNo></BodyTube></Stage3Parts>
+      <SimulationResultsList><SimulationResults><Stage3Engines><EngineSet>
+        <EngineCode>${row.designation}</EngineCode><EngineMfg>${row.manufacturerAbbrev}</EngineMfg><IgnitionDelay>0</IgnitionDelay>
+        <MountSerialNo>7</MountSerialNo><EjectionDelay>-2</EjectionDelay></EngineSet></Stage3Engines>
+      </SimulationResults></SimulationResultsList></RocketDesign></DesignInformation></RockSimDocument>`;
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    const text = format === 'missing delay' ? xml.replace('<delay>none</delay>', '')
+      : format === 'unreadable delay' ? xml.replace('<delay>none</delay>', '<delay>unreadable</delay>')
+        : format === 'rkt' ? rkt : xml;
+    await pick(host, new File([text], format === 'rkt' ? 'plugged.rkt' : 'plugged.ork'));
+    await waitFor(() => shownName(host) === tree.name, 'plugged design opened');
+    const advice = format.endsWith('delay') ? 'If the motor has a delay, set it on Motors & Configuration.'
+      : 'make sure recovery deploys on apogee/altitude';
+    await act(async () => { document.querySelector<HTMLButtonElement>('.notice-toggle[aria-expanded="false"]')?.click(); });
+    expect(host.textContent).toContain(advice);
+    window.dispatchEvent(new Event('pagehide'));
+    const mount = motorMounts(storedSession()!.tree)[0]!;
+    await act(async () => { [...host.querySelectorAll<HTMLElement>('.tree-label')].find(el => el.textContent === mount.name)!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>(`[aria-label="Delete ${mount.name}"]`)!.click(); });
+    expect(host.textContent).not.toContain(advice);
+    await act(async () => { button(host, 'Undo').click(); });
+    await act(async () => { document.querySelector<HTMLButtonElement>('.notice-toggle[aria-expanded="false"]')?.click(); });
+    expect(host.textContent).toContain(advice);
+    const picker = vi.spyOn(motorPicker, 'MotorPicker');
+    await openTab(host, 'Motors & Configuration');
+    const plugged = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+      .find(box => box.closest('label')?.textContent?.trim() === 'plugged')!;
+    await act(async () => { plugged.click(); });
+    expect(host.textContent).not.toContain(advice);
+    await act(async () => { plugged.click(); });
+    expect(host.textContent).toContain(advice);
+    const props = picker.mock.calls.at(-1)![0];
+    await act(async () => { props.onSelect('Different plugged motor',
+      { ...motor.spec, designation: 'Fixture replacement', ejectionDelay: Infinity }, { ...motor.meta, motorId: 'replacement-motor' }); });
+    expect(host.textContent).not.toContain(advice);
+    await act(async () => { props.onSelect(motor.label, motor.spec, motor.meta); });
+    expect(host.textContent).not.toContain(advice);
+  }, 30000);
+
+  it.each(['only an inactive configuration', 'two configurations', 'a motor that matched nothing'])(
+    'hand r3 keeps the delay caution of %s until it is dismissed', async source => {
+      const tree = { ...defaultTree(), name: 'Delay caution' };
+      const mount = motorMounts(tree)[0]!.id!;
+      const { row, motor } = await shippedMotor();
+      const matched = source !== 'a motor that matched nothing';
+      const ref = { manufacturer: row.manufacturerAbbrev, designation: matched ? row.designation : 'Z9999-Unlisted',
+        diameter: row.diameter / 1000, length: row.length / 1000 };
+      const config = (id: string, delay: number, isDefault: boolean) => ({ id, name: id, isDefault,
+        motors: { [mount]: { ...ref, delay } }, ignitions: { [mount]: { event: 'launch' as const, delay: 0 } } });
+      const configs = matched ? [config('opened', motor.spec.ejectionDelay, true), config('waiting', Infinity, false)]
+        : [config('opened', Infinity, true)];
+      let xml = exportOrk({ name: tree.name, tree, motors: configs[0]!.motors, activeConfigId: 'opened', configs });
+      if (source === 'two configurations') xml = xml.replace(/<delay>[\d.]+<\/delay>/, '<delay>none</delay>');
+      const unread = source === 'two configurations' ? 2 : 1;
+      expect(xml.match(/<delay>none<\/delay>/g)).toHaveLength(unread);
+      xml = xml.replaceAll('<delay>none</delay>', '');
+      const advice = 'the file gives no ejection delay, so it is read as plugged';
+      const unfold = () => act(async () => { document.querySelector<HTMLButtonElement>('.notice-toggle[aria-expanded="false"]')?.click(); });
+      const host = await mountApp();
+      await waitFor(starterStored, 'starter motor');
+      await pick(host, new File([xml], 'delay.ork'));
+      await waitFor(() => shownName(host) === tree.name, 'the design opened');
+      await unfold();
+      expect(host.textContent).toContain(advice);
+      if (source !== 'two configurations') return;
+      // Setting the delay here leaves the other configuration's motor plugged, and nothing would say so again.
+      await openTab(host, 'Motors & Configuration');
+      const plugged = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+        .find(box => box.closest('label')?.textContent?.trim() === 'plugged')!;
+      expect(plugged.checked).toBe(true);
+      await act(async () => { plugged.click(); });
+      await unfold();
+      expect(host.textContent).toContain(advice);
+    }, 30000);
+
+  it.each(['same curve', 'same ID'])('round r3 keeps plugged EX advice after remapping a motor with the %s', async collision => {
+    const ex = parseEng('X99 18 70 P 0.01 0.024 Home\n0 0\n0.5 12\n1 0')[0]!;
+    const local = collision === 'same curve' ? { ...ex, motorId: 'ex:already-stored' }
+      : { ...ex, samples: ex.samples.map(point => ({ ...point, thrust: point.thrust * 2 })) };
+    localStorage.setItem('online-openrocket.ex-motors.v1', JSON.stringify([local]));
+    const tree = { ...defaultTree(), name: 'Plugged EX import' };
+    const xml = exportOrk({ name: tree.name, tree, motors: { [motorMounts(tree)[0]!.id!]: {
+      designation: ex.designation, manufacturer: ex.realManufacturer, exMotorId: ex.motorId,
+      exDefinition: ex, delay: Infinity, diameter: ex.diameter / 1000, length: ex.length / 1000,
+    } } });
+    const host = await mountApp();
+    await waitFor(starterStored, 'starter motor');
+    await pick(host, new File([xml], 'plugged-ex.ork'));
+    await waitFor(() => shownName(host) === tree.name, 'embedded EX motor opened');
+    window.dispatchEvent(new Event('pagehide'));
+    const installed = Object.values(storedSession()!.mountMotors!)[0]!;
+    expect(installed.meta.exMotorId).not.toBe(ex.motorId);
+    await act(async () => { host.querySelector<HTMLButtonElement>('.notice-toggle[aria-expanded="false"]')?.click(); });
+    expect(host.textContent).toContain('make sure recovery deploys on apogee/altitude');
   }, 30000);
 });
 

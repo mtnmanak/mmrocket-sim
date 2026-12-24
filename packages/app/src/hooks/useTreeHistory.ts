@@ -84,7 +84,7 @@ export interface TreeHistory {
   writeTree: (next: RocketTree) => void;
   /** A user edit: one undo step, coalesced with edits less than {@link HISTORY_COALESCE_MS} apart. */
   setTree: (next: RocketTree) => void;
-  /** A one-shot whole-tree transform (Scale): exactly one step, never merged with a neighbour. */
+  /** A completed action such as Scale or a drop: one standalone undo step. */
   commitStep: (next: RocketTree) => void;
   /** Capture a live-edit gesture; the returned cancellation restores both stacks and its starting state. */
   checkpoint: () => () => void;
@@ -243,7 +243,7 @@ export function useTreeHistory<T = undefined>(initial: RocketTree, options: Tree
     restore(next);
   }, [capture, restore]);
   /**
-   * `setTree`'s 800 ms coalescing window is right for a drag and wrong for a
+   * `setTree`'s 800 ms coalescing window is right for typing and wrong for a
    * one-shot transform: press Scale within 800 ms of typing in a field and the
    * transform would silently join that keystroke's step, so Ctrl+Z would take
    * back both — or neither, depending on the timing. Pushes unconditionally and

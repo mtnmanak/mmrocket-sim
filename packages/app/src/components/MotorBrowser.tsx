@@ -27,7 +27,7 @@ import {
   bundledFiles, defaultDelay, headerMasses, knownNoPublishedCurve, pickSampleFile,
 } from '../services/thrustcurve.js';
 import { adjustableDelayRange, delayConstraint, delayPolicy, fixedPluggedOnly, policyDelayOptions, revisedFixedDefault } from '../services/motorDelayPolicy.js';
-import { loadMotorForMount } from '../services/motorLoad.js';
+import { loadMotorForMount, MOTOR_PICK_TIMEOUT, type MotorSelection } from '../services/motorLoad.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { motorBoreLimitMm } from '../services/assumedBore.js';
 import { noticeQuantity, siToUi } from '../prefs/units.js';
@@ -217,7 +217,7 @@ export interface CatalogueReceiptMotor {
 }
 
 export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, onSelect, onClose, loadedMotors, recoveryAdviceFor, beginSelection, fileMotorIds }: {
-  beginSelection?: () => (() => boolean) & { settled?: () => void };
+  beginSelection?: () => MotorSelection;
   /** Motors carried by the opened file on this mount, even when too wide. */
   fileMotorIds?: readonly string[];
   recoveryAdviceFor?: (delay: number, auto: boolean) => string | null;
@@ -650,7 +650,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
     }
     loadAbort.current?.abort();
     pendingSelection.current?.settled?.();
-    const mayLand: (() => boolean) & { settled?: () => void } = beginSelection?.() ?? (() => true);
+    const mayLand: MotorSelection = beginSelection?.() ?? (() => true);
     pendingSelection.current = mayLand;
     const ctrl = new AbortController();
     loadAbort.current = ctrl;
@@ -672,9 +672,15 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
       const chosen = delay === 'auto' ? defaultDelay(picked) ?? 0
         : delay === 'custom' ? customDelay
         : delay;
-      const loaded = await loadMotorForMount(picked, chosen, {
+      const curve = loadMotorForMount(picked, chosen, {
         units: prefs.units, signal: ctrl.signal, autoDelay: delay === 'auto', exDefinition,
       });
+      const loaded = await (mayLand.ended ? Promise.race([curve, mayLand.ended]) : curve);
+      if (loaded === 'timeout' || loaded === 'cancelled') {
+        if (loaded === 'timeout' && !superseded()) setError(MOTOR_PICK_TIMEOUT);
+        ctrl.abort();
+        return;
+      }
       // Closed while the download was in flight: the abort above fires, but a
       // cached spec can also resolve without ever touching the network, so the
       // check is on the signal rather than on the throw.

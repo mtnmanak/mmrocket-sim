@@ -56,6 +56,8 @@ export interface SessionState {
   treeRestoreNotes?: string[];
   /** Per-mount motors (v0.009+). */
   mountMotors?: Record<string, MountMotor>;
+  /** The starter motor was still loading when this snapshot was taken. */
+  pendingStarterMountId?: string;
   /** Pending catalogue notices for the loadouts in this autosave. */
   catalogueNotices?: { configId: string | null; mountId: string; changes: CatalogueChange[] }[];
   /** Legacy single-motor fields (pre-v0.009 sessions) — migrated on load. */

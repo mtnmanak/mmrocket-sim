@@ -62,6 +62,7 @@ const linkedChute = (over: Record<string, unknown> = {}, row: Preset = CHUTE): C
 let host: HTMLDivElement;
 let root: Root;
 let patches: Record<string, unknown>[];
+let standalonePatches: Partial<ComponentNode>[];
 /** The node as the harness last rendered it — what a reload would read back. */
 let current: ComponentNode;
 
@@ -81,13 +82,15 @@ function Harness({ initial, beforePick }: { initial: ComponentNode; beforePick?:
       children: [{ id: 'b1', type: 'bodytube', length: 0.6, outerRadius: 0.05, thickness: 0.001, children: [node] }],
     }],
   } as unknown as RocketTree;
+  const patch = (p: Partial<ComponentNode>) => {
+    patches.push(p as Record<string, unknown>);
+    setHistory(h => [...h, { ...h.at(-1)!, ...p }]);
+  };
   return (
     <PrefsProvider>
       <button onClick={() => setHistory(h => h.length > 1 ? h.slice(0, -1) : h)}>Undo test edit</button>
-      <PropertyPanel tree={tree} node={node} onPatch={(p) => {
-        patches.push(p as Record<string, unknown>);
-        setHistory(h => [...h, { ...h.at(-1)!, ...p }]);
-      }} />
+      <PropertyPanel tree={tree} node={node} onPatch={patch}
+        onCommitPatch={p => { standalonePatches.push(p); patch(p); }} />
     </PrefsProvider>
   );
 }
@@ -102,9 +105,17 @@ const buttons = (): HTMLButtonElement[] => [...host.querySelectorAll('button')];
 const useButtons = () => buttons().filter((b) => (b.getAttribute('aria-label') ?? '').startsWith('Use catalogue'));
 const byLabel = (label: string) => buttons().find((b) => b.getAttribute('aria-label') === label);
 const detach = () => buttons().find((b) => b.textContent === 'Detach');
-const click = (el: HTMLElement) => act(() => { el.click(); });
+const click = (el: HTMLElement) => {
+  const before = patches.length;
+  const standaloneBefore = standalonePatches.length;
+  act(() => { el.click(); });
+  if (el.getAttribute('aria-label')?.startsWith('Use catalogue')) {
+    expect(standalonePatches.slice(standaloneBefore)).toEqual(patches.slice(before));
+  }
+};
 
 beforeEach(() => {
+  standalonePatches = [];
   localStorage.clear();
   loadPresets.mockReset();
   loadPresets.mockResolvedValue(CATALOGUE);
@@ -189,6 +200,9 @@ describe('the conflict marker in the property panel — tier (b), the ≠ chip',
       const lineUse = byLabel(`Use catalogue value ${line} for Line material`)!;
       expect(canopyUse.title).toBe(`Test Chutes TC-36 in the catalogue: ${canopy}. This part: Silk, ${noticeQuantity('surfaceDensity', 0.04, units)}.`);
       expect(lineUse.title).toBe(`Test Chutes TC-36 in the catalogue: ${line}. This part: Nylon, ${noticeQuantity('lineDensity', 0.002, units)}.`);
+      click(canopyUse);
+      click(lineUse);
+      expect(standalonePatches).toHaveLength(2);
     });
 
   it.each([true, false])('corrects the Paraline width in the line material catalogue tooltip (catalogue side %s)', async inCatalogue => {
@@ -258,8 +272,7 @@ describe('the conflict marker in the property panel — tier (b), the ≠ chip',
     const input = use.closest('.field')!.querySelector('input')!;
     use.focus();
     click(use);
-    // ONE edit through onPatch — the same commit a typed 12 makes, so one undo
-    // takes it back — and it carries the field alone.
+    expect(standalonePatches).toEqual([{ lineCount: 12 }]);
     expect(patches).toEqual([{ lineCount: 12 }]);
     expect(current['lineCount']).toBe(12);
     expect(current['presetPartNo']).toBe('TC-36'); // the link stays
@@ -268,6 +281,7 @@ describe('the conflict marker in the property panel — tier (b), the ≠ chip',
     expect(document.activeElement).toBe(input);
     expect.soft(input.value).toBe('12');
     act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); });
+    expect(standalonePatches).toHaveLength(1);
     expect(patches).toEqual([{ lineCount: 12 }, { lineCount: 13 }]);
   });
 

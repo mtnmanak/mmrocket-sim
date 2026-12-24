@@ -59,7 +59,7 @@ import { namedMotorManufacturer } from './motorManufacturer.js';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple, StatedGuide } from '../model/design.js';
 import { sparsify } from './flightState.js';
 import { flownIgnition, flownSeparation } from './flightOverrideSummary.js';
-import { appendNotes, cautionNote, flagNote, noteFlags, zeroBulkDensityNote, zeroDensityStandIn, type ImportNote } from './importNotes.js';
+import { appendNotes, cautionNote, flagNote, noteFlags, pluggedMotorText, renameNote, zeroBulkDensityNote, zeroDensityStandIn, type ImportNote, type PluggedMotorEvidence } from './importNotes.js';
 import type { NoteTier } from '../components/Note.js';
 import type { MotorMatchContext } from './motorMatchPolicy.js';
 import { isCalmWind, profileSurface, relativeWindDirection, validWindLevels, validWindProfileSource } from './windProfile.js';
@@ -875,6 +875,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   const unknownIgnitions = new Set<string>();
   /** `designation|text` pairs whose missing or unreadable delay is already named (resolveRef). */
   const unreadDelays = new Set<string>();
+  const malformedDelayEvidence = new Map<string, PluggedMotorEvidence>();
   const unreadDimensions = new Set<string>();
   const nozzleExitsByMount = new Map<string, number>();
   const invalidExitAction = 'the exit is left out and the published one is used when available';
@@ -890,7 +891,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   }
   const motorExitEvidence = new Map<XmlElement, { designation: string; exit?: number }>();
   /** Each plugged motor's note: where it sits in `notes`, and how many mounts carry it. */
-  const pluggedNotes = new Map<string, { at: number; mounts: number }>();
+  const pluggedNotes = new Map<string, { at: number; evidence: PluggedMotorEvidence }>();
   const readMotor = (el: XmlElement, node: ComponentNode) => {
     const mountEl = el.querySelector(':scope > motormount');
     if (!mountEl) return;
@@ -994,16 +995,24 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       // it, for the reason the ignition note above is: no later step says it.
       // The plugged note for the opened configuration follows as for `none`.
       const delayFields = Array.from(motorEl.querySelectorAll(':scope > delay'));
+      const malformedDelays = new Set<PluggedMotorEvidence>();
       const invalidDelay = (field: XmlElement | null, previous: { text: string | null; value: number }) => {
         const raw = field?.textContent?.trim() || null;
         const delayKey = `${designation}|${String(raw)}`; // "|null" for no <delay>, apart from a blank one
         if (!unreadDelays.has(delayKey)) {
           unreadDelays.add(delayKey);
           if (!Number.isNaN(previous.value)) invalidNumberNote(motorEl, 'delay', notes, 'keeping the previous ejection delay; check recovery before flying');
-          else cautionNote(notes, 'I11.delay-plugged', `Motor ${noteField(designation)}: ${raw === null ? 'the file gives no ejection delay'
-            : `the file's ejection delay “${noteField(raw)}” is not a number`}, so it is read as plugged (no`
-            + ' ejection charge), as desktop OpenRocket reads it. If the motor has a delay, set it on Motors & Configuration.');
+          else {
+            const evidence: PluggedMotorEvidence = { designation, mounts: [] };
+            malformedDelayEvidence.set(delayKey, evidence);
+            flagNote(notes, { kind: 'I11.delay-plugged', tier: 'caution', pluggedMotor: evidence,
+              text: `Motor ${noteField(designation)}: ${raw === null ? 'the file gives no ejection delay'
+                : `the file's ejection delay “${noteField(raw)}” is not a number`}, so it is read as plugged (no`
+                + ' ejection charge), as desktop OpenRocket reads it. If the motor has a delay, set it on Motors & Configuration.' });
+          }
         }
+        const evidence = malformedDelayEvidence.get(delayKey);
+        if (evidence && Number.isNaN(previous.value)) malformedDelays.add(evidence);
       };
       const delay = replayXml(motorEl, delayFields, { text: null as string | null, value: NaN }, raw => {
         const text = raw.trim();
@@ -1012,6 +1021,14 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       }, invalidDelay);
       if (!delayFields.length) invalidDelay(null, delay);
       const { text: delayText, value: delayValue } = delay;
+      if (node.id && Number.isNaN(delayValue)) {
+        const configId = motorEl.getAttribute('configid') || null;
+        for (const evidence of malformedDelays) {
+          if (!evidence.mounts.some(mount => mount.mountId === node.id && mount.configId === configId)) {
+            evidence.mounts.push({ mountId: node.id, configId });
+          }
+        }
+      }
       if (!motorExitEvidence.has(motorEl) && (fileVersion >= 111 || nozzleExitsByMount.size)) {
         const config = motorEl.getAttribute('configid');
         const mount = text(el, ':scope > id');
@@ -1083,22 +1100,20 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
     }
     const ref = resolveRef(motorEl, selectedIgnition || motorIgnition);
-    if (!Number.isFinite(ref.delay)) {
+    if (!Number.isFinite(ref.delay) && node.id) {
       // One note per motor, however many mounts carry it — the RockSim
       // reader's rule. A cluster built as separate mounts (PELTZER_Swarm_JR.rkt's
       // twelve E30s) opened once as .rkt gave one line, and saved as .ork and
       // reopened gave twelve identical ones (review of the seam fixes,
       // 2026-09-22). Rewritten in place, so the note keeps its position.
       const seen = pluggedNotes.get(ref.designation);
-      const mounts = (seen?.mounts ?? 0) + 1;
-      const line = `Motor ${noteField(ref.designation)}${mounts > 1 ? ` (${mounts} mounts)` : ''}: plugged (no ejection`
-        + ' charge) — make sure recovery deploys on apogee/altitude, not the ejection charge.';
       if (seen) {
-        seen.mounts = mounts;
-        notes[seen.at] = line;
+        seen.evidence.mounts.push({ mountId: node.id });
+        renameNote(notes, seen.at, pluggedMotorText(seen.evidence));
       } else {
-        pluggedNotes.set(ref.designation, { at: notes.length, mounts });
-        notes.push(line);
+        const evidence = { designation: ref.designation, mounts: [{ mountId: node.id }] };
+        pluggedNotes.set(ref.designation, { at: notes.length, evidence });
+        flagNote(notes, { kind: 'I11.plugged-motor', tier: 'information', text: pluggedMotorText(evidence), pluggedMotor: evidence });
       }
     }
     if (node.id) {

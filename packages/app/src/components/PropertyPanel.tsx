@@ -772,7 +772,7 @@ export function ScopedSurfaceFinish({ nodes, onChange }: {
   );
 }
 
-export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = true, flight, onPatch, onPatchAll, onApplyFinish, onAutoAlignFins }: {
+export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = true, flight, onPatch, onCommitPatch = onPatch, onPatchAll, onApplyFinish, onAutoAlignFins }: {
   tree: RocketTree;
   node: ComponentNode;
   /**
@@ -793,6 +793,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   /** Whether whole-rocket placement figures include every assigned motor. */
   completeLoadout?: boolean;
   onPatch: (patch: Partial<ComponentNode>) => void;
+  onCommitPatch?: (patch: Partial<ComponentNode>) => void;
   /** Applies a patch to every component carrying those fields (bulk finish). */
   onPatchAll?: (patch: Partial<ComponentNode>) => void;
   onApplyFinish?: (finish: string) => void;
@@ -851,7 +852,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
       outside: limited['outerRadius'] !== undefined, inside: limited['innerRadius'] !== undefined,
     }, prefs.units) : null;
     if (fit) notes.push(...fit.notes);
-    onPatch(limited);
+    onCommitPatch(limited);
     showPresetNote(picked, notes.join(' '));
   };
 
@@ -929,7 +930,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
    * mistaken for a part that now matches.
    */
   const detach = () => {
-    onPatch(detachPatch());
+    onCommitPatch(detachPatch());
     setPresetNoteFor(null);
     setDetachNoteFor({
       node,
@@ -956,7 +957,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   /** A canopy's or a line's material marker: the select's own edit, name and density together. */
   const materialMarker = (key: string) => {
     const d = diffFor(key);
-    return d ? { diff: d, row: rowName, onUse: () => onPatch(limitCatalogue(d.patch)) } : undefined;
+    return d ? { diff: d, row: rowName, onUse: () => onCommitPatch(limitCatalogue(d.patch)) } : undefined;
   };
   /** A length as the length boxes show one. */
   const lengthFigure = (si: number): string => `${fmtFieldValue(siToUi('length', prefs.units.length, si), prefs.fieldPrecision)} ${prefs.units.length}`;
@@ -1281,7 +1282,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
      * takes with it (a canopy's spill hole with its Cd, a material's name with
      * its density) — empty for typing, the slider and the one-shot buttons.
      */
-    const commitSi = (si: number, partner: Partial<ComponentNode> = {}) => {
+    const commitSi = (si: number, partner: Partial<ComponentNode> = {}, applyPatch = onPatch) => {
       let next = f.unit === 'count' ? Math.max(f.smin ?? 1, Math.round(si)) : si;
       if (f.unit === 'count' && maxCount !== undefined) next = Math.min(next, maxCount);
       if (f.unit !== 'count' && maxSi !== undefined) next = Math.min(next, maxSi);
@@ -1302,7 +1303,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         patch['filletMaterialName'] = undefined;
         patch['filletMaterialGroup'] = undefined;
       }
-      onPatch(f.key === 'filletRadius' ? filletMaterialPatch(node, next, patch) : patch);
+      applyPatch(f.key === 'filletRadius' ? filletMaterialPatch(node, next, patch) : patch);
     };
     // A count's display value IS its SI value (no unit, never a radius).
     const commit = (ui: number) => commitSi(f.unit === 'count' ? ui : fromDisplay(ui));
@@ -1331,7 +1332,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
       const partner = Object.fromEntries(Object.entries(diff.patch).filter(([k]) => k !== f.key));
       return (
         <CatalogueChip figure={figure} label={plainLabel(label)} tip={tip} focusId={inputId}
-          onUse={() => commitSi(want, partner)} />
+          onUse={() => commitSi(want, partner, onCommitPatch)} />
       );
     })();
 
@@ -1409,13 +1410,13 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             {fieldLabel}
             {' '}
             <button className="finish-all-btn" title={snapTargets.inlineTitle}
-              onClick={() => onPatch({ angleOffset: snapTargets.inline })}>
+              onClick={() => onCommitPatch({ angleOffset: snapTargets.inline })}>
               ▲ on a fin
             </button>
             {' '}
             {snapTargets.between !== null && (
               <button className="finish-all-btn" title={snapTargets.betweenTitle}
-                onClick={() => onPatch({ angleOffset: snapTargets.between })}>
+                onClick={() => onCommitPatch({ angleOffset: snapTargets.between })}>
                 ⟂ between fins
               </button>
             )}
@@ -1447,7 +1448,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           onCommit={(v) => {
             if (v === null) {
               const clear = { [f.key]: undefined };
-              onPatch(node.type === 'railbutton' ? limitCatalogue(clear) : clear);
+              if (node.type === 'railbutton') onCommitPatch(limitCatalogue(clear));
+              else onPatch(clear);
             } else commit(v);
           }}
         />
@@ -1460,7 +1462,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             {wall > 0 && <> A shoulder’s wall is usually the part’s wall thickness ({wallLabel}).{' '}
               <button type="button" className="finish-all-btn"
                 onClick={event => {
-                  handoffFocusAfterCommit(event.currentTarget, () => commit(toDisplay(wall)), () => document.getElementById(inputId));
+                  handoffFocusAfterCommit(event.currentTarget, () => commitSi(wall, {}, onCommitPatch), () => document.getElementById(inputId));
                 }}>Use {wallLabel}</button>
             </>}
           </p>
@@ -1578,7 +1580,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                           showPresetNote(node, warning);
                           return;
                         }
-                        onPatch(limitCatalogue(d.patch));
+                        onCommitPatch(limitCatalogue(d.patch));
                       }} />
                   </span>
                 );
@@ -1839,7 +1841,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               : !at.fits
                 ? `The button pair does not fit this tube (they want ${fwd.startsWith('just ') ? at.fwdX < at.parentStart ? 'just before this tube' : 'just inside this tube' : fwd}–${aft.startsWith('just ') ? at.aftX > at.parentEnd ? 'just after this tube' : 'just inside this tube' : aft} from the nose; this tube spans ${start}–${end}). Move the rail button to the tube that spans the CG and the aft end, or place them by hand.`
                 : `The CG is too close to the aft button, placed ${noticeQuantity('length', RAIL_BUTTON_AFT_GAP, prefs.units, { defined: { value: 1, symbol: 'in' } })} from the aft end. The gap between button centers must exceed the button's outside diameter and ${mm(RAIL_BUTTON_MIN_SPACING)}. Place them by hand.`}
-            onClick={() => onPatch(at.patch as Partial<ComponentNode>)}>
+            onClick={() => onCommitPatch(at.patch as Partial<ComponentNode>)}>
             📍 Auto-place rail buttons
           </button>
         );
@@ -1888,7 +1890,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               inputId={node.id ? `design-motor-length-${node.id}` : undefined}
               mountName={mountName(node)} value={motorLengthLimit(node)}
               room={motorRoom} noBore={noBoreReason(node)}
-              onCommit={(value) => onPatch(limitPatch(node, { maxMotorLength: value }))} /> : null;
+              onCommit={(value) => onPatch(limitPatch(node, { maxMotorLength: value }))}
+              onEstimate={(value) => onCommitPatch(limitPatch(node, { maxMotorLength: value }))} /> : null;
           }
           // Where these are edited moved to Motors & Configuration (ruling
           // D2a); the data, schema and file formats are unchanged.
@@ -1925,7 +1928,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                     // the field existed — the box says one thing and the
                     // drawing does another. See schema.FieldDef.dflt.
                     checked={node[f.key] === undefined ? f.dflt === true : node[f.key] === true}
-                    onChange={(e) => onPatch({ [f.key]: e.target.checked })}
+                    onChange={(e) => onCommitPatch({ [f.key]: e.target.checked })}
                     style={{ width: 'auto', marginRight: 6 }}
                   />
                   {f.label}
@@ -1939,7 +1942,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   return (
                     <CatalogueChip figure={word(want)} label={plainLabel(f.label)} focusId={idFor(f.key)}
                       tip={catalogueTip(bdiff, word(want), word(bdiff.have))}
-                      onUse={() => onPatch({ [f.key]: want })} />
+                      onUse={() => onCommitPatch({ [f.key]: want })} />
                   );
                 })()}
               </div>
@@ -2033,7 +2036,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   return (
                     <CatalogueChip figure={figure} label={plainLabel(f.label)} focusId={idFor(f.key)}
                       tip={catalogueTip(sdiff, figure, named(sdiff.have))}
-                      onUse={() => onPatch(limitCatalogue(sdiff.patch))} />
+                      onUse={() => onCommitPatch(limitCatalogue(sdiff.patch))} />
                   );
                 })()}
                 {f.key === 'crossSection' && <FinSectionNotes tree={tree} node={node} />}
@@ -2276,7 +2279,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             title={tab.toTube
               ? `Set the estimated tab depth for the fitted tube (${roundedLenToUi(tab.depth)} ${lengthSym})`
               : `No reachable tube at the tab. Set tab depth to the body tube wall (${roundedLenToUi(tab.depth)} ${lengthSym})`}
-            onClick={() => onPatch(tab.patch)}
+            onClick={() => onCommitPatch(tab.patch)}
           >
             {tab.toMount ? 'Fit tab to motor tube' : tab.toTube ? 'Fit tab to inner tube' : 'Fit tab to body wall'}
           </button>
@@ -2298,7 +2301,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             title={shoulder.solid
               ? 'The adjacent tube is solid (filled), so it has no bore for a shoulder to fit into.'
               : `Set the shoulder to the adjacent tube's inner ${prefs.radiusMode} (${roundedLenToUi(shown)} ${lengthSym})`}
-            onClick={() => onPatch(shoulder.patch)}
+            onClick={() => onCommitPatch(shoulder.patch)}
           >
             Fit shoulder to tube ⌀
           </button>
@@ -2328,7 +2331,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                 } else if (!e.target.checked && node.name === 'Motor Mount Tube') {
                   patch.name = DISPLAY_NAME.innertube;
                 }
-                onPatch(patch);
+                onCommitPatch(patch);
               }}
               style={{ width: 'auto', marginRight: 6 }}
             />
@@ -2355,7 +2358,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           </p>
           {['overrideMass', 'overrideCGX', 'overrideCD'].some((key) => node[key] != null) && (
             <button type="button" className="file-btn" onClick={event => {
-              handoffFocusAfterCommit(event.currentTarget, () => onPatch({
+              handoffFocusAfterCommit(event.currentTarget, () => onCommitPatch({
                 overrideMass: undefined, overrideCGX: undefined, overrideCD: undefined,
                 overrideSubcomponentsMass: undefined, overrideSubcomponentsCG: undefined, overrideSubcomponentsCD: undefined,
               }), () => document.getElementById(idFor('mass')));
@@ -2409,7 +2412,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               return (
                 <CatalogueChip figure={figure} label="Mass" focusId={idFor('overrideMass')}
                   tip={catalogueTip(md, figure, have !== undefined ? fig(have) : String(md.have))}
-                  onUse={() => onPatch({ ...limitCatalogue(md.patch), ...retireIncludedMotorFigure(node, 'mass') })} />
+                  onUse={() => onCommitPatch({ ...limitCatalogue(md.patch), ...retireIncludedMotorFigure(node, 'mass') })} />
               );
             })()}
             <SubcomponentsToggle
@@ -2418,7 +2421,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               quantity="mass"
               valueKey="overrideMass"
               flagKey="overrideSubcomponentsMass"
-              onPatch={onPatch}
+              onPatch={onCommitPatch}
               fmtValue={(v) => `${fmtSi('mass', massSym, v)} ${massSym}`}
             />
           </div>
@@ -2446,7 +2449,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               quantity="CG"
               valueKey="overrideCGX"
               flagKey="overrideSubcomponentsCG"
-              onPatch={onPatch}
+              onPatch={onCommitPatch}
               fmtValue={(v) => `${fmtSi('length', lengthSym, v, 3)} ${lengthSym} from its top`}
             />
             {/* The one case where a typed number provably changes nothing and
@@ -2467,7 +2470,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   type="button"
                   className="override-inert-fix"
                   onClick={event => {
-                    handoffFocusAfterCommit(event.currentTarget, () => onPatch({ overrideSubcomponentsCG: true }),
+                    handoffFocusAfterCommit(event.currentTarget, () => onCommitPatch({ overrideSubcomponentsCG: true }),
                       () => document.getElementById(idFor('overrideCGX')));
                   }}
                 >Use instead of everything inside</button>
@@ -2505,7 +2508,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               disabled={['innertube', 'tubecoupler', 'centeringring', 'bulkhead', 'engineblock', 'masscomponent', 'parachute', 'streamer', 'shockcord'].includes(node.type)}
               valueKey="overrideCD"
               flagKey="overrideSubcomponentsCD"
-              onPatch={onPatch}
+              onPatch={onCommitPatch}
               fmtValue={(v) => fmtSig(v, 3, 3)}
             />
             {['innertube', 'tubecoupler', 'centeringring', 'bulkhead', 'engineblock', 'masscomponent', 'parachute', 'streamer', 'shockcord'].includes(node.type) && <p className="hint">

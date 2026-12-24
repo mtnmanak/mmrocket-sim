@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { openPrintDocument } from '../services/printDocument.js';
 import { Note } from './Note.js';
 
-export function DesignPrintReport({ prepare, menu = false }: { prepare: () => string; menu?: boolean }) {
+export function DesignPrintReport({ prepare, menu = false, blockedReason }: { prepare: () => string; menu?: boolean; blockedReason?: string }) {
   const [error, setError] = useState<string | null>(null);
   return <>
-    <button type="button" className={menu ? undefined : 'file-btn'} onClick={event => {
+    <button type="button" className={menu ? undefined : 'file-btn'} disabled={!!blockedReason} title={blockedReason} onClick={event => {
       try {
         openPrintDocument(prepare());
         setError(null);

@@ -33,6 +33,21 @@ export interface ImportNote {
   part?: string;
   /** The flight configuration the line is about, when the producer knows it. */
   configuration?: string;
+  pluggedMotor?: PluggedMotorEvidence;
+}
+
+export interface PluggedMotorEvidence {
+  designation: string;
+  fileField?: string;
+  configId?: string;
+  mounts: { mountId: string; identity?: string; configId?: string | null }[];
+}
+
+export function pluggedMotorText(evidence: PluggedMotorEvidence, count = evidence.mounts.length): string {
+  const mounts = count > 1 ? ` (${count} mounts)` : '';
+  const file = evidence.fileField === undefined ? '' : `, file EjectionDelay ${evidence.fileField}`;
+  return `Motor ${noteField(evidence.designation)}${mounts}: plugged (no ejection charge${file}) — `
+    + 'make sure recovery deploys on apogee/altitude, not the ejection charge.';
 }
 
 export function isStringNoteArray(value: unknown): value is string[] {

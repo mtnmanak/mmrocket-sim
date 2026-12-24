@@ -25,13 +25,14 @@ export function noBoreText(noBore: NoBore): string {
  * physical mount, with its ⌾ Estimate (CFG-SPEC A4). The motor card shows it
  * read-only through `MotorLengthReadout`.
  */
-export function MotorLengthField({ mountName, value, onCommit, room, noBore, inputId, definition }: {
+export function MotorLengthField({ mountName, value, onCommit, onEstimate = onCommit, room, noBore, inputId, definition }: {
   definition?: ReactNode;
   mountName: string;
   /** A stable id for the input, so another tab can focus it. */
   inputId?: string;
   value: number | null;
   onCommit: (value: number | undefined) => void;
+  onEstimate?: (value: number) => void;
   /** Null when the mount's room is unknown; omitted, no Estimate is offered. */
   room?: MotorRoom | null;
   /**
@@ -58,7 +59,7 @@ export function MotorLengthField({ mountName, value, onCommit, room, noBore, inp
       {room !== undefined && <button className="file-btn" disabled={!length}
         aria-label={`Estimate maximum motor length for ${mountName}`}
         title="An estimate from the modelled parts. Check the room: wadding, baffles and packed recovery gear may reduce it."
-        onClick={() => { if (length) onCommit(Math.min(MAX_DIMENSION_M, length)); }}>⌾ Estimate</button>}
+        onClick={() => { if (length) onEstimate(Math.min(MAX_DIMENSION_M, length)); }}>⌾ Estimate</button>}
     </div>
     <p id={`${id}-help`} className="comp-stats" style={{ margin: '3px 0 0' }}>
       Blank = no limit. Longer motors are flagged in this mount’s browser and excluded from Batch candidates for this mount.

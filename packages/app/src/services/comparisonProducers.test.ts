@@ -1112,7 +1112,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // (DragPanel). simReport.threshold covers peaks 2.00 and 2.01 for both stamps; App.liveRegions
     // and DragPanel tests cover the two surfaces. The flight and its numbers are unchanged.
     // Round 2 shares the measured Mach 2 comparison with the flight report.
-    'App.tsx': reviewedCensus.app['App.tsx'] - 2 + 1 - 1,
+    // Dec21:S2-1 r2: the export can say the design changed during readiness.
+    // This compares document identity and adds no measurement threshold.
+    'App.tsx': reviewedCensus.app['App.tsx'] - 2 + 1 - 1 + 1,
     'components/DragPanel.tsx': reviewedCensus.app['components/DragPanel.tsx'] + 1,
     'components/DesignConfirms.tsx': reviewedCensus.app['components/DesignConfirms.tsx'] + 1,
     // S7d-2 displays the existing altitude comparison on Fly. App.weather
