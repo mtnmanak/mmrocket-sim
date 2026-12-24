@@ -9,7 +9,7 @@ import { motorLengthLimit } from '../tree/motorLength.js';
 import { num, numOpt } from '../tree/nodeNum.js';
 import { maxBodyDiameter, mountBore } from '../tree/scaleRocket.js';
 import { DISPLAY_NAME } from '../tree/schema.js';
-import { enclosingCopyCount, findNode, flownInstanceCount, launchMountOf, motorMountPaths, motorMounts, mountPlacementAndCount, nameOr, stageIndexOf, stages } from '../tree/treeModel.js';
+import { enclosingCopyCount, findNode, flownInstanceCount, hasParallelStage, launchMountOf, motorMountPaths, motorMounts, mountPlacementAndCount, nameOr, stageIndexOf, stages } from '../tree/treeModel.js';
 import { hasAssumedMotorBore } from './assumedBore.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import { CD_REFERENCE_MACH, designCdOf } from './designCd.js';
@@ -27,6 +27,7 @@ import { motorLinkParams, withDelayHint, type DelayHint } from './motorLink.js';
 import { aerodynamicLength, hasAerodynamicForce, SAFETY, shownCp, shownStability } from './simReport.js';
 import { APP_DEFAULT_AERO, KernelUnavailableError, refuseIfAborted, inspectDesignIdentity, SimulateDesignError, withKernel } from './simulateDesign.js';
 import { openHeadlessDesign, planHeadlessImport } from './simulateFile.js';
+import { includedMotorFigures } from './statedLaunchWeight.js';
 import type { ImportPlan } from './importApply.js';
 
 /**
@@ -504,10 +505,10 @@ function exportNotes(p: MotorFreeProjection, opened: OpenedDesign, workingUnmatc
   return [...out, ...writerNotes];
 }
 
-/** Any part whose mass override says it includes a motor the import could not back out. */
-function includesMotorMass(nodes: readonly ComponentNode[]): boolean {
-  return nodes.some(n => (typeof n['overrideIncludesMotor'] === 'string' && n['overrideIncludesMotor'] !== '')
-    || includesMotorMass(n.children ?? []));
+/** Dec21:S3a-b3: an unresolved motor can remain in just one of the two figures. */
+function includesMotorOverride(nodes: readonly ComponentNode[], figure: 'massKg' | 'cgM'): boolean {
+  return nodes.some(n => includedMotorFigures(n)?.[figure] !== undefined
+    || includesMotorOverride(n.children ?? [], figure));
 }
 
 async function describeIdentity(data: ArrayBuffer | Uint8Array, fileName: string, opts: DescribeFileOptions): Promise<Pick<DescribeFileResult, 'designFingerprint' | 'mountPath'>> {
@@ -619,8 +620,14 @@ export async function describeFile(
   if (opened.measured.massKg !== null || opened.measured.cgM !== null) {
     notes.push('The file carries a Measured mass & CG figure. As on the Design tab, the analysis reports the computed airframe; the measured figures travel in the link.');
   }
-  if (includesMotorMass(tree.components)) {
-    notes.push('A mass override in this file states that it includes a motor the import could not back out, so the dry mass and CG include that motor.');
+  const massIncludesMotor = includesMotorOverride(tree.components, 'massKg');
+  const cgIncludesMotor = includesMotorOverride(tree.components, 'cgM');
+  if (massIncludesMotor || cgIncludesMotor) {
+    // One stage too heavy also moves the balance point of a rocket with several.
+    const cgMoves = cgIncludesMotor || stages(tree).length > 1 || hasParallelStage(tree);
+    const figures = massIncludesMotor && cgMoves ? 'dry mass and center of gravity'
+      : massIncludesMotor ? 'dry mass' : 'dry center of gravity';
+    notes.push(`A motor the import could not back out still affects the reported ${figures} through a stage override.`);
   }
   notes.push(...stageReport.notes);
   const stageList = stages(tree);

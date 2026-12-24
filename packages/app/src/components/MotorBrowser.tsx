@@ -20,7 +20,7 @@ import {
   sortMotors, type CatalogueChange, type MotorDbEntry, type MotorSortKey,
 } from '../services/motorDb.js';
 import {
-  deleteExMotor, exLibraryBackupNote, exToDbEntry, loadExMotors,
+  deleteExMotor, exLibraryBackupNote, exToDbEntry, getExMotor, loadExMotors, requireListedExMotor,
 } from '../services/exMotors.js';
 import {
   bundledFiles, defaultDelay, headerMasses, knownNoPublishedCurve, pickSampleFile,
@@ -643,7 +643,12 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
       const chosen = delay === 'auto' ? defaultDelay(picked) ?? 0
         : delay === 'custom' ? customDelay
         : delay;
-      const loaded = await loadMotorForMount(picked, chosen, { units: prefs.units, signal: ctrl.signal, autoDelay: delay === 'auto' });
+      const exDefinition = picked.motorId.startsWith('ex:')
+        ? requireListedExMotor(picked.designation, exMotors.find(m => m.motorId === picked.motorId), getExMotor(picked.motorId))
+        : undefined;
+      const loaded = await loadMotorForMount(picked, chosen, {
+        units: prefs.units, signal: ctrl.signal, autoDelay: delay === 'auto', exDefinition,
+      });
       // Closed while the download was in flight: the abort above fires, but a
       // cached spec can also resolve without ever touching the network, so the
       // check is on the signal rather than on the throw.

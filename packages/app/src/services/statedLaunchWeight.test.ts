@@ -208,7 +208,7 @@ describe('the import note tells the user what will happen when they load the mot
     expect(note).toContain('“M787” isn’t in the motor database');
     expect(note).toContain('the stated 10573 g (23.3 lb) is used as it stands');
     expect(note).toContain('right for the rocket as it stands here');
-    expect(note).toContain('takes its weight back out of the stage mass and CG first');
+    expect(note).toContain('the app first takes it back out of the stage mass and CG, or clears a figure it cannot correct');
     expect(note).toContain('never counted twice');
   });
 });
@@ -359,6 +359,17 @@ describe('the refusals — a wrong override is worse than none', () => {
     expect(corrected?.tree.components[0]).toMatchObject({ overrideMass: 8, overrideSubcomponentsMass: true });
     expect(corrected?.tree.components[0]!.overrideCGX).toBeCloseTo(0.4125, 9);
   });
+
+  it('Dec21:S3a-b3 describes clearing a CG-only override on loading a different motor', () => {
+    const result = reconcileIncludedMotor(marked({ overrideMass: undefined }), 'bt', {
+      ...motor(1), designation: 'K550',
+    }, TEXT)!;
+    expect(result.tree.components[0]!.overrideCGX).toBeUndefined();
+    expect(result.note).toContain('stability margin');
+    expect(result.note).toContain('CG override has been cleared');
+    expect(result.note).toContain('measured dry center of gravity');
+    expect(result.note).not.toMatch(/weight|weighs/);
+  });
   it.each([[false, false], [false, true], [true, false]])('never restores unticked flags after rejection: mass %s CG %s', (mass, cg) => {
     const rejected = reconcileIncludedMotor(marked({ overrideMass: 10, overrideSubcomponentsMass: mass, overrideSubcomponentsCG: cg }), 'bt', motor(11), TEXT)!;
     const corrected = reconcileIncludedMotor(rejected.tree, 'bt', motor(2), TEXT);
@@ -386,7 +397,7 @@ describe('the refusals — a wrong override is worse than none', () => {
     expect(fix.note).toContain('“M787”');
     expect(fix.note).toContain('“M1297”');
     expect(fix.note).toContain(TEXT.mass(2));
-    expect(fix.note).toContain('Type what the stage weighs without a motor');
+    expect(fix.note).toContain('Enter the measured dry weight and center of gravity under Overrides');
     expect(fix.note).not.toMatch(/\bwe\b/i);
   });
 

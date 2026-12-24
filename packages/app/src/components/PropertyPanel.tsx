@@ -1101,13 +1101,17 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   const statedLaunchCopy = statedMass && statedCg
     ? {
       lead: 'These came from the RASAero file, with the motor still in them.',
-      figures: 'They are the launch mass and CG the file states for this stage, and they still include',
+      figures: 'They are the launch mass and CG the file states for this stage, and they still include the weight of',
+      load: 'and the app takes its weight back out first, and any other motor clears these figures instead',
       mine: 'both become yours',
       enter: 'so enter what the stage weighs, and where it balances, with no motor in it',
     }
     : {
       lead: 'This came from the RASAero file, with the motor still in it.',
-      figures: `It is the launch ${statedMass ? 'mass' : 'CG'} the file states for this stage, and it still includes`,
+      figures: `It is the launch ${statedMass ? 'mass' : 'CG'} the file states for this stage, and it still includes${statedMass ? ' the weight of' : ''}`,
+      // Without a weight there is nothing to divide by: that motor clears the figure like any other.
+      load: statedMass ? 'and the app takes its weight back out first, and any other motor clears this figure instead'
+        : 'or any other, and the app clears this figure, because it cannot correct it without a stated weight',
       mine: 'it becomes yours',
       enter: statedMass
         ? 'so enter what the stage weighs with no motor in it'
@@ -2358,11 +2362,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
         {typeof node[OVERRIDE_INCLUDES_MOTOR] === 'string' && node[OVERRIDE_INCLUDES_MOTOR] !== '' && (
           <Note as="p" tier="caution" className="override-inert override-stated-launch" role="note">
             <strong>{statedLaunchCopy.lead}</strong>
-            {' '}{statedLaunchCopy.figures} the weight of the
+            {' '}{statedLaunchCopy.figures} the
             “{node[OVERRIDE_INCLUDES_MOTOR] as string}” it names — that
             motor matched no motor in the motor database when the file was imported, so nothing
-            could take it out. Load a motor of that name and the app takes its weight back out
-            first, and any other motor clears these figures instead; “{MOTOR_PICKER_LABEL}” on
+            could take it out. Load a motor of that name {statedLaunchCopy.load}; “{MOTOR_PICKER_LABEL}” on
             Motors &amp; Configuration imports your motor file. Type your own figure here instead and {statedLaunchCopy.mine} —{' '}
             {statedLaunchCopy.enter}.
           </Note>

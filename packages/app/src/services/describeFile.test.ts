@@ -226,6 +226,49 @@ describe('describeFile: dry statics on the shipped data, no flight', () => {
     expect(measured.mounts[0]?.boreAssumed).toBe(false);
   });
 
+  it.each(['mass', 'CG', 'both'] as const)('Dec21:S3a-b3 describes the marked RASAero overrides in dry analysis (%s)', async kind => {
+    const filename = 'Wildman_Mach 2 this one.CDX1';
+    const body = strToU8(strFromU8(bytes(filename))
+      .replace(/<SustainerEngine>[^<]+/g, '<SustainerEngine>Z99999-NOPE  (AT)')
+      .replace(/<SustainerLaunchWt>[^<]+/g, `<SustainerLaunchWt>${kind === 'CG' ? 0 : 7.3}`)
+      .replace(/<SustainerCG>[^<]+/g, `<SustainerCG>${kind === 'mass' ? 0 : 31}`));
+    const out = await describeFile(body, filename);
+    const note = out.notes.analysis.find(text => text.includes('the import could not back out'));
+    expect(note).toBeDefined();
+    expect(note?.includes('dry mass')).toBe(kind !== 'CG');
+    expect(note?.includes('center of gravity')).toBe(kind !== 'mass');
+    if (kind === 'mass') expect(note).not.toContain('CG');
+    const applied = out.notes.import?.text ?? '';
+    expect(applied).toContain('Applied WITH the motor still included');
+    expect(applied.includes('it still includes that motor’s weight.')).toBe(kind !== 'CG');
+    expect(applied.includes('Its stated CG includes that motor too.')).toBe(kind === 'both');
+    expect(/the stated CG of [^—]+ is used as it stands — it still includes that motor\./.test(applied)).toBe(kind === 'CG');
+  }, 60_000);
+
+  it('Dec21:S3a-b3 does not call a refused stage weight used as it stands', async () => {
+    const filename = 'Complex.Two-Stage.CDX1';
+    const out = await describeFile(strToU8(strFromU8(bytes(filename))
+      .replace(/<(SustainerEngine|Booster1Engine)>[^<]+/g, '<$1>Z99999-NOPE  (AT)')
+      .replace(/<Booster1LaunchWt>[^<]+/g, '<Booster1LaunchWt>0.5')
+      .replace(/<Booster1CG>[^<]+/g, '<Booster1CG>0')), filename);
+    const lines = (out.notes.import?.text ?? '').split('\n');
+    const refused = lines.find(line => line.includes('NOT applied from the RASAero simulation'));
+    const applied = lines.find(line => line.includes('Applied WITH the motor still included'));
+    expect(refused).toContain('is LESS than');
+    expect(applied).toBeDefined();
+    expect(applied!.match(/is used as it stands/g)).toHaveLength(1);
+    expect(applied).not.toContain('Booster:');
+  }, 60_000);
+
+  it('Dec21:S3a-b3 names the balance point too when one of several stages is too heavy', async () => {
+    const filename = 'Complex.Two-Stage.CDX1';
+    const body = strToU8(strFromU8(bytes(filename))
+      .replace(/<(SustainerEngine|Booster1Engine)>[^<]+/g, '<$1>Z99999-NOPE  (AT)')
+      .replace(/<(SustainerCG|Booster1CG)>[^<]+/g, '<$1>0'));
+    const out = await describeFile(body, filename);
+    expect(out.notes.analysis.find(text => text.includes('the import could not back out'))).toContain('dry mass and center of gravity');
+  }, 60_000);
+
   it('J23-L4 counts the leading kernel warning notes separately from app analysis', async () => {
     const real = KERNEL_HANDLES.build;
     vi.spyOn(KERNEL_HANDLES, 'build').mockImplementation(engine => {

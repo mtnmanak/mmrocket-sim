@@ -613,9 +613,12 @@ export function reconcileIncludedMotor(
         ...(hasMass ? { launchKg: stated } : {}),
         ...(hasCg ? { launchCgM: numOpt(cleared, 'overrideCGX') } : {}) } satisfies StatedStageFigures;
     }
-    const what = hasMass
-      ? `the ${text.mass(stated)} the RASAero file stated for that stage is a launch weight`
-      : 'the CG the RASAero file stated for that stage is a launch CG';
+    const figures = hasMass && hasCg ? `launch weight of ${text.mass(stated)} and center of gravity`
+      : hasMass ? `launch weight of ${text.mass(stated)}` : 'launch center of gravity';
+    const weight = hasMass ? ' Keeping the launch weight would count the weight of both motors.' : '';
+    const stability = hasCg ? ' Keeping the launch center of gravity would give the flight the wrong stability margin.' : '';
+    const remedy = hasMass && hasCg ? 'the measured dry weight and center of gravity'
+      : hasMass ? 'the measured dry weight' : 'the measured dry center of gravity';
     return {
       tree: replaceStage(tree, index, bare),
       severity: 'warn',
@@ -627,12 +630,10 @@ export function reconcileIncludedMotor(
       // side there. Nor "was not in the motor database": the 20146N5800-P was
       // (second review), and the matcher cannot tell a motor the catalogue lacks
       // from one it misread — the wording motorMatch uses for the same reason.
-      note: `“${noteField(name)}”: ${what} that still holds ${who}, and the motor loaded on that stage now is `
-        + `“${noteField(motor.designation)}”. ${who} matched no motor in the motor database when the file was imported, so `
-        + `that figure still carries its weight, and flying it under “${noteField(motor.designation)}” would carry two motors’ `
-        + `weight. The stage’s ${clearedOverrides} been cleared and it is back on its computed `
-        + 'geometry. Type what the stage weighs without a motor under Overrides. A RASAero file states a launch weight '
-        + `per simulation, and this one belongs to the simulation that named ${who}.`,
+      note: `“${noteField(name)}”: the RASAero file's ${figures} still include${hasMass && hasCg ? '' : 's'} ${who}. `
+        + `${who} matched no motor in the motor database when the file was imported. The motor loaded now is `
+        + `“${noteField(motor.designation)}”.${weight}${stability} The stage’s ${clearedOverrides} been cleared `
+        + `and it is back on its computed geometry. Enter ${remedy} under Overrides if you have it.`,
     };
   }
 

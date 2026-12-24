@@ -716,8 +716,8 @@ export function clearStageNozzles(tree: RocketTree): RocketTree {
 }
 
 /**
- * Every stage carrying a nozzle exit diameter above zero, in tree order —
- * "does this design spend the pressure-thrust term, and on which stages".
+ * Configured positive nozzle exits in tree order. Batch's setup preview also
+ * opts into explicit zero to show where the typed setting turns corrections off.
  *
  * One definition because three callers ask the same question for different
  * reasons (2026-09-08): the batch dialog's note, the casing-diameter plausibility
@@ -725,13 +725,13 @@ export function clearStageNozzles(tree: RocketTree): RocketTree {
  * as the user sees them in the tree, so a caller never has to invent
  * "Stage 1".
  */
-export function stagesWithNozzle(tree: RocketTree): { id: string; name: string; exitDiameterM: number }[] {
+export function stagesWithNozzle(tree: RocketTree, includeOff = false): { id: string; name: string; exitDiameterM: number }[] {
   const out: { id: string; name: string; exitDiameterM: number }[] = [];
   let axial = 0;
   nozzleStages(tree).forEach((s, i) => {
     if (s.type === 'stage') axial++;
     const d = s['nozzleExitDiameter'];
-    if (typeof d !== 'number' || !Number.isFinite(d) || d <= 0) return;
+    if (typeof d !== 'number' || !Number.isFinite(d) || d < 0 || (!includeOff && d === 0)) return;
     out.push({ id: s.id ?? `stage-${i}`, name: nameOr(s, s.type === 'parallelstage' ? 'Strap-on' : `Stage ${axial}`), exitDiameterM: d });
   });
   return out;

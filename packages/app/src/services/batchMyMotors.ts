@@ -36,8 +36,11 @@ export function loadBatchMyMotors(): OwnedBatchMotor[] {
   } catch { return []; }
 }
 
-export function saveBatchMyMotors(entries: readonly OwnedBatchMotor[]): void {
-  try { localStorage.setItem(BATCH_MY_MOTORS_KEY, JSON.stringify(entries)); } catch { /* best-effort */ }
+export function saveBatchMyMotors(entries: readonly OwnedBatchMotor[]): boolean {
+  try {
+    localStorage.setItem(BATCH_MY_MOTORS_KEY, JSON.stringify(entries));
+    return true;
+  } catch { return false; }
 }
 
 export function ownsBatchMotor(entries: readonly OwnedBatchMotor[], candidate: BatchCandidate): boolean {

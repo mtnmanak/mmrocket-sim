@@ -1157,8 +1157,14 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/dxfExport.ts': reviewedCensus.app['services/dxfExport.ts'] + 1,
     // S8-b2 labels estimated bores and selects the narrowest measured target.
     // Motor-selection tests retain the existing measured diameter limit.
-    'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1 + 2 + 4,
-    'services/batchSweep.ts': reviewedCensus.app['services/batchSweep.ts'] + 3,
+    // Dec21:S3a-10 compares the apogee bounds, and Dec21:S3a-4 compares counts of qualifying and lit mounts.
+    // BatchSimulate.sweep.test covers equal apogee bounds and a delay that qualifies only on one mount.
+    'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1 + 2 + 4 + 2,
+    // Dec21:S3a-5 says which way apogee, rod-exit speed and the stability margin read when a stage still includes the
+    // RASAero motor. batchSweep.test flies the four cases and checks each direction; no limit is compared.
+    'services/batchSweep.ts': reviewedCensus.app['services/batchSweep.ts'] + 5,
+    // Dec21:S3a-b3 removed the "flying it under" phrase from the assignment caution.
+    'services/statedLaunchWeight.ts': reviewedCensus.app['services/statedLaunchWeight.ts'] - 1,
     // W3-r20 certifies the generated segment height and explains which fit constraint blocked a split.
     // splitSolid.test covers the piece cap, joint height and the shoulder cut window.
     'tree/splitSolid.ts': reviewedCensus.app['tree/splitSolid.ts'] + 1,
@@ -1217,7 +1223,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W4I post-cap: the STL clamp compares against MESH_CLAMP_TOLERANCE_M, not noticeEqual (one fewer).
     // U2c adds the bounded roughness field's shown range and its requested/flown notice.
     // App.surfaceFinish.test covers the absolute cap, the lug bore cap and zero.
-    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 15,
+    // Dec21:S3a-b3 tells a stage that keeps only a CG from one that keeps its weight (PropertyPanel.statedWeight).
+    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 16,
     // W4I S3b-g5 converts a spinner step to the preferred motor dimension.
     // ScaleDialog.test covers clicking and ArrowUp. Fit limits are unchanged.
     'components/ScaleDialog.tsx': reviewedCensus.app['components/ScaleDialog.tsx'] + 1,
@@ -1254,7 +1261,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // The receipt tests cover equal, near-equal, shorter and longer endpoints.
     // W4L classifies negative nozzle exits, checks numeric-name header dimensions
     // and checks retained .rse masses. exMotors.test.ts covers those boundaries.
-    'services/exMotors.ts': reviewedCensus.app['services/exMotors.ts'] + 1,
+    // Dec21:S3a-2 compares stored EX definitions for equality. Batch and MotorBrowser tests cover stale rows.
+    'services/exMotors.ts': reviewedCensus.app['services/exMotors.ts'] + 2,
     'services/importMotorFiles.ts': reviewedCensus.app['services/importMotorFiles.ts'],
     // S8-b1 replaces a header concatenation with a shared mass-availability check.
     // STAB1 round 2 applies the shared verdict to header text and warning ink.

@@ -644,6 +644,19 @@ export function getExMotor(motorId: string): ExMotor | undefined {
   return loadExMotors().find((m) => m.motorId === motorId);
 }
 
+/** Dec21:S3a-2: reject a stale picker row even if the new curve kept its id. */
+export function requireListedExMotor(designation: string, listed: ExMotor | undefined, current: ExMotor | undefined): ExMotor {
+  const name = noteField(designation);
+  if (!current) throw new Error(`Imported motor “${name}” is no longer stored. Reopen this dialog to refresh the list.`);
+  // The row and report also use the source format. Import time and the archive's
+  // original library id are storage metadata.
+  if (!listed || current.motorId !== listed.motorId || current.source !== listed.source
+    || exMotorIdentity(current) !== exMotorIdentity(listed)) {
+    throw new Error(`Imported motor “${name}” changed after it was listed. Reopen this dialog to refresh the list.`);
+  }
+  return current;
+}
+
 /** NAR impulse class letter for a total impulse (Ns). */
 export function impulseClassOf(totImpulseNs: number): string {
   if (totImpulseNs <= 0) return '?';

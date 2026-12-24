@@ -706,7 +706,7 @@ function buildColumns(u?: UnitSelection, railThreshold?: number, provenance: Des
       return `${measure === 'rail' ? 'Rail' : 'Travel'} for recorded rod-exit limit (${lengthUnit})`;
     }
     const velocityUnit = sym('velocity', 'm/s');
-    const label = railThreshold !== undefined && recordedRodLimits ? batchRodExitSpeedLabel(railThreshold, velocityUnit) : undefined;
+    const label = railThreshold !== undefined ? batchRodExitSpeedLabel(railThreshold, velocityUnit) : undefined;
     return railNeededHeader(railThreshold ?? DEFAULT_SAFETY_LIMITS.minRodExitVelocity, velocityUnit, lengthUnit, measure, label);
   };
   const railExportCell = (r: SimRun, measure: 'rail' | 'travel'): string | number => {
@@ -978,6 +978,7 @@ function flag(v: boolean | null): string {
 interface RunTableOptions {
   includeWeatherPlace?: boolean;
   recordedChecks?: { rod: boolean; thrust: boolean };
+  partialSweep?: string;
 }
 
 function hasRecordedRodLimit(run: SimRun): boolean {
@@ -986,10 +987,11 @@ function hasRecordedRodLimit(run: SimRun): boolean {
 }
 
 export function runsToCsv(runs: SimRun[], units?: UnitSelection, railThreshold?: number,
-  provenance: DesignMatchKey | null = null, { includeWeatherPlace = false, recordedChecks }: RunTableOptions = {}): string {
+  provenance: DesignMatchKey | null = null, { includeWeatherPlace = false, recordedChecks, partialSweep }: RunTableOptions = {}): string {
   const cols = buildColumns(units, railThreshold, provenance, false, includeWeatherPlace,
     runs.some(hasRecordedRodLimit), recordedChecks, runs.some(r => r.cantedFins === true));
   cols.push(...trailingRunColumns(units), ...safetyLimitColumns(runs, units));
+  if (partialSweep) cols.push(['Sweep status', () => partialSweep]);
   const header = cols.map(([label]) => csvCell(label)).join(',');
   const rows = runs.map((r) => cols.map(([, f]) => csvCell(f(r))).join(','));
   return [header, ...rows].join('\n');
@@ -1057,7 +1059,7 @@ function windProfileCell(run: SimRun): string {
  * Keep the existing numeric columns and append mount details where values differ.
  */
 export function runsToTable(runs: SimRun[], units?: UnitSelection, railThreshold?: number, provenance: DesignMatchKey | null = null,
-  { recordedChecks }: RunTableOptions = {}): {
+  { recordedChecks, partialSweep }: RunTableOptions = {}): {
   headers: string[]; rows: (string | number)[][];
 } {
   const cols = buildColumns(units, railThreshold, provenance, true, false,
@@ -1078,6 +1080,10 @@ export function runsToTable(runs: SimRun[], units?: UnitSelection, railThreshold
   for (const [label, value] of [...trailingRunColumns(units), ...safetyLimitColumns(runs, units)]) {
     headers.push(label);
     rows.forEach((row, i) => row.push(value(runs[i]!)));
+  }
+  if (partialSweep) {
+    headers.push('Sweep status');
+    rows.forEach(row => row.push(partialSweep));
   }
   return { headers, rows };
 }
