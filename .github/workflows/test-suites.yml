@@ -7,8 +7,8 @@
 # is the same on every runner, including both app projects (app and jsxml), and
 # since 2026-12-21 (CI-SHARD-1) deals them by CI seconds from
 # packages/app/scripts/shard-weights.mjs, heaviest first, to the least-loaded shard.
-# Regenerate the weights with scripts/measure-shard-weights.mjs <runId...> after a
-# heavy test file is split, renamed or grows.
+# Regenerate the weights with packages/app/scripts/measure-shard-weights.mjs
+# <runId...> after a heavy test file is split, renamed or grows.
 # Keep each workspace's shard list complete; deploy-workflow.test.mjs guards coverage.
 # npm test locally still runs everything serially. Re-measure and rebalance when a
 # shard approaches its limit; file counts alone do not predict runtime.
