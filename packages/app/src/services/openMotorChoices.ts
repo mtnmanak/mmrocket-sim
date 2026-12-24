@@ -3,14 +3,14 @@ import type { MountMotor, SavedConfig } from '../model/design.js';
 import { overrideFor } from './flightState.js';
 import { ownEntry } from './ownEntry.js';
 import { savedConfigLabel } from '../model/design.js';
-import { applyRktIgnitions, unconfirmedNotes, type ImportedDesign, type ResolvedImportMotors } from './importApply.js';
+import { appliedFileDelayNotes, applyRktIgnitions, unconfirmedNotes, type ImportedDesign, type ResolvedImportMotors } from './importApply.js';
 import { getCatalogue, type MotorDbEntry } from './motorDb.js';
 import type { OrkMotorRef } from './orkFile.js';
-import { catalogueCurveNote, fetchSpecByDigest, fileMotorIdentity, matchingExMotors, MOTOR_LENGTH_TOLERANCE_MM, mountMotorFromDb, namesOtherMaker, type MotorMatchDeps } from './motorMatch.js';
+import { catalogueCurveNote, fetchSpecByDigest, fileCustomDelay, fileMotorIdentity, fileUnsoldDelay, matchingExMotors, MOTOR_LENGTH_TOLERANCE_MM, mountMotorFromDb, namesOtherMaker, type MotorMatchDeps } from './motorMatch.js';
 import { exToDbEntry, exToMotorSpec, type ExMotor } from './exMotors.js';
 import { looseDesignation } from './designationText.js';
 import { defaultDelay } from './thrustcurve.js';
-import { canDrillToDelay, delayPolicy, fixedPluggedOnly, policyDelayOptions } from './motorDelayPolicy.js';
+import { canDrillToDelay, delayPolicy, fixedPluggedOnly, listedDmsDelayOutsideRange, policyDelayOptions } from './motorDelayPolicy.js';
 import { findNode, kernelStageIdByNode, motorMounts, mountName } from '../tree/treeModel.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { lookupTable } from './xmlUtil.js';
@@ -180,7 +180,7 @@ export async function applyOpenMotorChoices(
       // Dec21:S1e-g1: the file's own delay stays when the chosen motor can be drilled to it, listed or not.
       // An Auto mount has no delay of its own: its number is the default of the row as first read.
       return choice.kind === 'ex' || customFixed || policyDelayOptions(db).includes(previousDelay)
-        || (!old?.meta.autoDelay && canDrillToDelay(db, previousDelay)) ? previousDelay : fallback;
+        || (!old?.meta.autoDelay && (canDrillToDelay(db, previousDelay) || listedDmsDelayOutsideRange(db, previousDelay))) ? previousDelay : fallback;
     };
     let delay = delayFor();
     // The file's <digest> goes along: on the motor the file named, it is the
@@ -217,9 +217,15 @@ export async function applyOpenMotorChoices(
     // @atestani TRF #162, Eric 2026-10-06: the weighed-set key must still flag a changed loadout.
     const next = { ...old, ...motor };
     delete next.openNote;
+    delete next.fileCustomDelay;
+    delete next.fileUnsoldDelay;
     if (choice.kind === 'catalogue') {
       const openNote = await catalogueCurveNote(ref, db, spec);
       if (openNote) next.openNote = openNote;
+      const customDelay = fileCustomDelay(ref, motor);
+      if (customDelay !== undefined) next.fileCustomDelay = customDelay;
+      const unsoldDelay = fileUnsoldDelay(ref, db);
+      if (unsoldDelay !== undefined) next.fileUnsoldDelay = unsoldDelay;
     }
     Object.defineProperty(motors, mountId, { value: next, enumerable: true, writable: true, configurable: true });
   };
@@ -290,11 +296,16 @@ export async function applyOpenMotorChoices(
     .map(w => ({ kind: 'I12.motor-fit', tier: 'caution', text: w.message }));
   // The notice describes the working configuration. Count all its mounts so
   // a line still carried by an unchanged mount keeps the appropriate count.
-  const before = new Set(unconfirmedNotes(Object.values(state.mountMotors).map(m => m.openNote)));
-  const after = new Set(unconfirmedNotes(Object.values(mountMotors).map(m => m.openNote)));
-  const removed = new Set([...before].filter(text => !after.has(text)));
-  const added = [...after].filter(text => !before.has(text))
-    .map((text): ImportNote => ({ kind: 'I12.motor-unconfirmed', tier: 'caution', text }));
+  const linesFor = (set: Record<string, MountMotor>): ImportNote[] => {
+    const motors = Object.values(set);
+    return [...unconfirmedNotes(motors.map(m => m.openNote))
+      .map((text): ImportNote => ({ kind: 'I12.motor-unconfirmed', tier: 'caution', text })), ...appliedFileDelayNotes(motors)];
+  };
+  const before = new Set(linesFor(state.mountMotors).map(line => line.text));
+  const after = linesFor(mountMotors);
+  const afterTexts = new Set(after.map(line => line.text));
+  const removed = new Set([...before].filter(text => !afterTexts.has(text)));
+  const added = after.filter(line => !before.has(line.text));
   return { mountMotors, savedConfigs, unmatchedRefs, tree, fitNotes, motorNotes: { removed, added }, stagingNotes };
 }
 

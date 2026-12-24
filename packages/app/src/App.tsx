@@ -4467,7 +4467,7 @@ export function App() {
     if (plan.kind === 'no-flight') { addNotes(notes); return imported; }
     let loaded: Awaited<ReturnType<typeof loadMotorForMount>>;
     try { loaded = await loadMotorForMount(plan.motor, plan.delay, { units: prefs.units, autoDelay: plan.autoDelay, signal: openSeq.signalFor(openId) }); }
-    catch { addNotes([...problems, { tier: 'caution', text: motorLinkLoadFailure(plan.motor, plan.delay, plan.autoDelay) }]); return imported; }
+    catch (error) { addNotes([...problems, { tier: 'caution', text: motorLinkLoadFailure(plan.motor, plan.delay, plan.autoDelay, error) }]); return imported; }
     if (!openSeq.isCurrent(openId)) return imported;
     const flightNotes = plan.notes.filter(n => !link.problems.includes(n.text));
     // Settle the link's nozzle lookup before applying the design, without
@@ -5664,7 +5664,7 @@ export function App() {
               const original = prev ? groupOf(prev) : { lines: [] };
               const stagingTexts = new Set(staging?.previousNotes);
               const retired = (line: ImportNote) => stagingTexts.has(line.text)
-                || (line.kind === 'I12.motor-unconfirmed' && motorNotes.removed.has(line.text));
+                || (['I12.motor-unconfirmed', 'I12.listed-custom-delay', 'I12.unsold-delay'].includes(line.kind ?? '') && motorNotes.removed.has(line.text));
               const provisional = original.lines.filter(retired);
               const confirmed = [...motorNotes.added, ...(staging?.lines ?? [])];
               const lines = [...original.lines.filter(line => line.kind !== 'I12.motor-fit' && !retired(line)), ...confirmed, ...fitNotes,
@@ -6430,7 +6430,7 @@ export function App() {
               const adjustmentRange = adjustableDelayRange(adjustment);
               const policy = delayEntry ? delayPolicy(delayEntry) : undefined;
               const prescribedDelays = policy?.shippedDelay !== undefined && delayEntry ? policyDelayOptions(delayEntry)
-                : policy?.adjustmentSettings ?? mm?.meta.availableDelays;
+                : policy?.adjustmentSettings ?? mm?.meta.availableDelays?.filter(delay => !isCustomAdjustableDelay(adjustment, delay));
               const customAdjustment = mm && !mm.meta.autoDelay && isCustomAdjustableDelay(adjustment, mm.spec.ejectionDelay);
               const onlyPlugged = policy && fixedPluggedOnly(policy);
               const legacyPluggedAuto = onlyPlugged && mm?.meta.autoDelay === true;

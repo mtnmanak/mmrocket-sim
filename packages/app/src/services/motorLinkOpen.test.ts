@@ -4,7 +4,7 @@ import { getCatalogue, MOTOR_DB_DATE } from './motorDb.js';
 import { defaultDelay, delayOptions } from './thrustcurve.js';
 import { delayConstraint, delayPolicy, isCustomAdjustableDelay, policyDelayOptions } from './motorDelayPolicy.js';
 import { chooseLinkDelay, planMotorLink, motorLinkLoadFailure } from './motorLinkOpen.js';
-import { labelMotor } from './motorLabels.testSupport.js';
+import { labelMotor, listedCustomDmsMotor } from './motorLabels.testSupport.js';
 import { motorLinkParams, type MotorLinkParams } from './motorLink.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS, noticeQuantity } from '../prefs/units.js';
 
@@ -308,4 +308,22 @@ it('flies a 7 s F25W link hint as recorded and says it is not a sold delay; an u
   ] });
   expect(planMotorLink({ ...check, params: motorLinkParams(`#design&motor=${motorId}&delay=6`) }))
     .toMatchObject({ kind: 'fly', delay: 6, notes: [] });
+});
+
+it('Dec21:S1e-g3 keeps a listed out-of-range link delay and explains the allowed range', () => {
+  const row = listedCustomDmsMotor;
+  const check = input();
+  const plan = planMotorLink({ ...check, catalogue: [row], params: { ...check.params, motorId: row.motorId, delayHint: 5 } });
+  expect(plan).toMatchObject({ kind: 'fly', delay: 5, autoDelay: false,
+    notes: [{ tier: 'information', text: expect.stringContaining('Allowed delay: 6 to 13 s') }] });
+});
+
+it('Dec21:S1e-g4 names a listed plug outside the fixed policy as plugged', () => {
+  const row = { ...labelMotor('F25W', 'AeroTech'), delays: '4,6,9,P' };
+  const check = input();
+  const plan = planMotorLink({ ...check, catalogue: [row], params: { ...check.params, motorId: row.motorId, delayHint: 'plugged' } });
+  expect(plan).toMatchObject({ kind: 'fly', delay: Infinity,
+    notes: [{ tier: 'information', text: expect.stringContaining('plugged') }] });
+  expect(plan.notes[0]!.text).not.toContain('Infinity');
+  expect(plan.notes[0]!.text).toMatch(/recovery.*will not deploy/i);
 });

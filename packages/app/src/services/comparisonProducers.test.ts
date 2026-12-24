@@ -1195,7 +1195,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // planner test covers zero, a negative value and non-finite values.
     // Dec21:BX-22 moved the guide comparison to statedGuides.
     // v0.257 integration: one text comparison that leaves the app's places out for an API caller. No figure is compared.
-    'services/importApply.ts': reviewedCensus.app['services/importApply.ts'] + 1,
+    // Dec21:S1e-g2: the caution on an unsold delay is said only while 0 s flies. importApply.test covers 0 s and an edited delay.
+    'services/importApply.ts': reviewedCensus.app['services/importApply.ts'] + 2,
     // W3A S2-9 removes "exceeded" from the Auto-selected model label.
     // The flight threshold is unchanged. aeroChoice and orkAero cover the label.
     // W4N S13a-11-6 also recognizes old one-sided pressure copy for display.
@@ -1310,7 +1311,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // delay of a fixed motor gets a Custom-simulation note. No tolerance: delays are
     // whole listed values compared for identity; motorLinkOpen.test covers 7 s on a
     // 4/6/9 motor (kept) and an unlisted 5 s (falls back).
-    'services/motorLinkOpen.ts': 2,
+    // Dec21:S1e-b3/g3/g4 use the checked range from motorDelayPolicy for the new information line
+    // and move the retained-setting disclosure through shared delay formatting.
+    'services/motorDelayPolicy.ts': 1,
+    'services/motorLinkOpen.ts': 1,
     // S7a-4 checks the stated length for EX confirmation and rechecks changed
     // catalogue rows. openMotorChoices.test covers stale offers and EX length.
     'services/openMotorChoices.ts': 1,
@@ -1477,7 +1481,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:S1c-5 adds static help for conflicting altitudes at one Mach.
     // Dec21:S1b-b6 and Dec21:BX-22 explain fallback values in display copy.
     // Dec21:BX-22 r3 removes the count from the folded-site explanation. Only copy changes.
-    'services/noteExplanations.ts': 59,
+    // Dec21:S1e-g3 adds static help for a retained listed delay.
+    'services/noteExplanations.ts': 60,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     // W3H S4a-g3 reuses the unit-aware limit text for restored and edited

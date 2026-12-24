@@ -10,7 +10,7 @@ import { App } from './App.js';
 import * as mountAngle from './tree/mountAngle.js';
 import { testMotor, testResolution } from './services/autoDelay.testSupport.js';
 import { delayMountsOf } from './services/autoDelaySolver.js';
-import { catalogueSuffixPair, labelMotor } from './services/motorLabels.testSupport.js';
+import { catalogueSuffixPair, labelMotor, listedCustomDmsMotor } from './services/motorLabels.testSupport.js';
 import { DEFAULT_CONDITIONS, hasLaunchGuides, rodLengthHelp } from './components/LaunchPanel.js';
 import { FixedMotorDelayPicker } from './components/FixedMotorDelayPicker.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
@@ -1665,6 +1665,23 @@ describe('the delay boxes on a motor card', () => {
     expect(plugged.checked).toBe(true);
     expect(picker.selectedOptions[0]?.text).toBe('Plugged — no ejection charge');
     expect(editor()).toBeNull();
+  });
+
+  it('Dec21:S1e-b3 filters historical out-of-range prescribed delays on the mount card', async () => {
+    const tree = defaultTree();
+    const id = motorMounts(tree)[0]!.id!;
+    const { spec, ignition } = testMotor(false, 5);
+    const row = listedCustomDmsMotor;
+    const motor = motorMatch.mountMotorFromDb(row, { ...spec, designation: row.designation }, 5, ignition,
+      { availableDelays: [5, 7, 13] });
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [id]: motor },
+      launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    const card = host.querySelector<HTMLElement>(`#cfg-mount-${id}`)!;
+    expect(card.querySelector(`label[for="ejection-delay-${id}"]`)?.textContent).toContain('prescribed: 7, 13');
+    expect(card.querySelector<HTMLInputElement>(`input#ejection-delay-${id}`)?.value).toBe('5');
+    expect(card.textContent).toContain('Custom (simulation)');
   });
 
   it('shows only the documented J615ST-20A steps as prescribed on the mount', async () => {

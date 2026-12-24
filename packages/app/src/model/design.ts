@@ -138,6 +138,10 @@ export interface MountMotor {
    * none, so the sentence goes when the motor does.
    */
   openNote?: string;
+  /** The file's explicit listed delay outside the motor's documented range. */
+  fileCustomDelay?: number;
+  /** A delay in the file's motor name that this motor is not sold with. The app chose 0 s. */
+  fileUnsoldDelay?: number;
 }
 
 /**

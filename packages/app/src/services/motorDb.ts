@@ -1,7 +1,7 @@
 import { INITIAL_UNITS, noticeEqual, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { usableMotorMasses } from './motorMass.js';
 import type { TcMotor } from './thrustcurve.js';
-import { AEROTECH_G80T_DELAY, AEROTECH_MATRIX_LOADABLES, AEROTECH_PURCHASE_NAME_MODELS, VERIFIED_FIXED_DELAY_SUFFIXES } from '../../scripts/aerotech-delay-policy.mjs';
+import { AEROTECH_G80T_DELAY, AEROTECH_MATRIX_LOADABLES, AEROTECH_PURCHASE_NAME_MODELS, LEGACY_AEROTECH_DELAY_POLICY, VERIFIED_FIXED_DELAY_SUFFIXES } from '../../scripts/aerotech-delay-policy.mjs';
 import { delayConstraint, delayPolicy, documentedDmsModel, fixedPluggedOnly, isCombinedG80T, isCustomMotorDelay, isSoldDelay, policyDelayOptions, type DelayPolicy, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import type { CatalogueSnapshotRef } from './catalogueClient.js';
 import { lookupTable } from './xmlUtil.js';
@@ -345,11 +345,22 @@ const g80tPurchases: readonly (readonly [number, string])[] = [
   ...AEROTECH_G80T_DELAY.fixed,
   [AEROTECH_G80T_DELAY.settings.at(-1)!, AEROTECH_G80T_DELAY.adjustableName],
 ];
-const g80tPurchaseNames = g80tPurchases.map(([, name]) => name.toLowerCase());
 
 function isQuestQJet(maker: string, designation: string): boolean {
   const suffixes = VERIFIED_FIXED_DELAY_SUFFIXES['Quest']!;
   return maker === 'Quest' && Object.hasOwn(suffixes, designation) && Boolean(suffixes[designation]);
+}
+
+/** A numeric infix can name a delay the selected fixed motor does not sell. */
+export function unsoldInfixDelay(entry: MotorDbEntry, designation: string): number | undefined {
+  const policy = delayPolicy(entry);
+  if (policy.kind !== 'fixed') return undefined;
+  const parts = fixedNameParts(entry);
+  const infix = /^(.+?)-(\d+(?:\.\d+)?)([a-z]+)$/i.exec(designation.replace(/\/L$/i, ''));
+  if (!parts?.suffix || !infix || infix[1]!.toLowerCase() !== parts.stem.toLowerCase()
+    || infix[3]!.toLowerCase() !== parts.suffix.toLowerCase()) return undefined;
+  const delay = Number(infix[2]);
+  return Number.isFinite(delay) && !isSoldDelay(policy, delay) ? delay : undefined;
 }
 
 function verifiedPurchaseAliases(catalogue: readonly MotorDbEntry[], name: string, legacyRktDefaults = false) {
@@ -358,12 +369,16 @@ function verifiedPurchaseAliases(catalogue: readonly MotorDbEntry[], name: strin
     aliases = new Map();
     for (const row of catalogue) {
       const verified = (row.manufacturerAbbrev === 'AeroTech' && AEROTECH_PURCHASE_NAME_MODELS.has(row.designation))
-        || isQuestQJet(row.manufacturerAbbrev, row.designation);
+        || isQuestQJet(row.manufacturerAbbrev, row.designation)
+        || row.manufacturerAbbrev === 'Estes' && !!fixedNameParts(row)?.suffix;
+      const legacyFixed = row.manufacturerAbbrev === 'AeroTech' && Object.hasOwn(LEGACY_AEROTECH_DELAY_POLICY, row.designation);
       const variants = isCombinedG80T(row) ? g80tPurchases
-        : verified && delayPolicy(row).kind === 'fixed'
+        : (verified || legacyFixed) && delayPolicy(row).kind === 'fixed'
           ? policyDelayOptions(row).map(delay => [delay, flownMotorLabel(row, delay, catalogue)] as const) : [];
       for (const [delay, name] of variants) {
         if (!name) continue;
+        // Dec21:S1e-g2: add the checked legacy names with the delay before the propellant letters.
+        if (legacyFixed && !verified && !/-(?:\d+(?:\.\d+)?|P)[A-Z]+(?:\/L)?(?: \([^)]*\))?$/i.test(name)) continue;
         const label = name.toLowerCase();
         const matches = aliases.get(label) ?? new Map<MotorDbEntry, number>();
         matches.set(row, delay);
@@ -678,11 +693,34 @@ export function propellantsForMount(
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
-export function matchesMotorText(motor: MotorDbEntry, text: string): boolean {
-  return motor.designation.toLowerCase().includes(text)
-    || displayDesignation(motor.designation, motor.manufacturerAbbrev).toLowerCase().includes(text)
-    || motor.commonName.toLowerCase().includes(text)
-    || isCombinedG80T(motor) && g80tPurchaseNames.some(name => name.includes(text));
+const searchNamesByCatalogue = new WeakMap<readonly MotorDbEntry[], WeakMap<MotorDbEntry, { model: string[]; variants: string[] }>>();
+
+function searchableMotorNames(motor: MotorDbEntry, catalogue: readonly MotorDbEntry[]) {
+  let byMotor = searchNamesByCatalogue.get(catalogue);
+  if (!byMotor) {
+    byMotor = new WeakMap();
+    searchNamesByCatalogue.set(catalogue, byMotor);
+  }
+  let names = byMotor.get(motor);
+  if (!names) {
+    const model = flownMotorLabel(motor, NaN, catalogue);
+    names = {
+      model: [motor.designation, displayDesignation(motor.designation, motor.manufacturerAbbrev), motor.commonName,
+        model ?? legacyLabelBase(motor, catalogue)].map(name => name.toLowerCase()),
+      variants: policyDelayOptions(motor).map(delay => motorLabel(motor, delay, {}, catalogue).toLowerCase()),
+    };
+    byMotor.set(motor, names);
+  }
+  return names;
+}
+
+export function matchesMotorModelText(motor: MotorDbEntry, text: string, catalogue: readonly MotorDbEntry[] = getCatalogue()): boolean {
+  return searchableMotorNames(motor, catalogue).model.some(name => name.includes(text));
+}
+
+export function matchesMotorText(motor: MotorDbEntry, text: string, catalogue: readonly MotorDbEntry[] = getCatalogue()): boolean {
+  return matchesMotorModelText(motor, text, catalogue)
+    || searchableMotorNames(motor, catalogue).variants.some(name => name.includes(text));
 }
 
 export function filterMotors(filter: MotorFilter, motors: MotorDbEntry[] = getCatalogue()): MotorDbEntry[] {
@@ -703,7 +741,7 @@ export function filterMotors(filter: MotorFilter, motors: MotorDbEntry[] = getCa
     if (filter.maxLengthM != null && m.length / 1000 > filter.maxLengthM + 1e-9) return false;
     if (!inWindow(m.burnTimeS, filter.burnS)) return false;
     if (!inWindow(m.totImpulseNs, filter.impulseNs)) return false;
-    if (text && !matchesMotorText(m, text)) return false;
+    if (text && !matchesMotorText(m, text, motors)) return false;
     return true;
   });
 }
@@ -1232,6 +1270,7 @@ export function matchDbMotor(
   const prefixed = IMPULSE_PREFIX.exec(want);
   if (!prefixed) return null;
   const ns = Number(prefixed[1]);
+  if (!Number.isFinite(ns)) return null;
   const named = want.slice(prefixed[0].length);
   // A complete impulse-first identity is stronger than a contradictory maker
   // field ONLY for a unique exact-prefix, agreeing-propellant candidate.
@@ -1275,7 +1314,9 @@ function rankMatches(
   const tierOf = (m: MotorDbEntry): number => {
     const raw = m.designation.toLowerCase();
     const disp = displayDesignation(m.designation, m.manufacturerAbbrev).toLowerCase();
-    if (raw === want || disp === want || purchase?.has(m) || loose(raw) === looseWant || loose(disp) === looseWant) return 0;
+    // Shared Estes/AeroTech purchase names keep their established reading when the maker is absent.
+    const bought = purchase?.has(m) && (m.manufacturerAbbrev !== 'Estes' || makerStanding(manufacturer, 'Estes') > 0);
+    if (raw === want || disp === want || bought || loose(raw) === looseWant || loose(disp) === looseWant) return 0;
     // The file omitting the delay or propellant letter the catalog lists
     // ("I224" for "I224-15A", "h128" for "H128W") — never by cutting a number.
     if (prefixWithoutSplit(want, raw) || prefixWithoutSplit(want, disp)
@@ -1382,6 +1423,19 @@ function rankMatches(
         || Math.abs(k.m.totImpulseNs - best.m.totImpulseNs) > 0.03 * Math.max(k.m.totImpulseNs, best.m.totImpulseNs)
         || materiallyDifferentMotor(k.m, best.m)))
     .map((k) => k.m);
+  // A checked plugged purchase name can also belong to a separate single-use
+  // motor. Keep the established pick and disclose the other motor after ranking.
+  // Not from a RASAero name: its reader has already cut -P and -PS alike.
+  const plugName = /-p$/.test(want) ? want : '';
+  if (!digestPicked && best.m.type === 'reload' && plugName
+    && plugName.slice(0, -2) === displayDesignation(best.m.designation, best.m.manufacturerAbbrev).toLowerCase()) {
+    for (const row of motors) {
+      if (row === best.m || row.type !== 'SU' || row.manufacturerAbbrev !== best.m.manufacturerAbbrev
+        || !admit(row) || !rivalFitsLength(row) || rivals.includes(row)) continue;
+      if (delayPolicy(row, identity.legacyRktDefaults).pluggedName?.toLowerCase() === plugName
+        && (diameterMm === undefined || Math.abs(row.diameter - diameterMm) <= (identity.diameterToleranceMm ?? 1.5))) rivals.push(row);
+    }
+  }
   // J360SK is a historical cross-tier collision: CTI's 54 mm Skidmark has
   // named propellant; its 38 mm J360 has none in the catalogue. Capacity is
   // not identity: a 54 mm mount can carry the 38 mm motor in an adapter.
@@ -1438,6 +1492,8 @@ function materiallyDifferentMotor(a: MotorDbEntry, b: MotorDbEntry): boolean {
   return apart(a.length, b.length, 5)
     || apart(a.propWeightG, b.propWeightG, 1, 0.05)
     || apart(a.totalWeightG, b.totalWeightG, 1, 0.05)
+    || apart(a.burnTimeS, b.burnTimeS, 0, 0.1)
+    || apart(a.avgThrustN, b.avgThrustN, 0, 0.1)
     || differentLabel(a.propInfo, b.propInfo)
     || differentLabel(a.type, b.type);
 }

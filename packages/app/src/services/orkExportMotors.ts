@@ -283,7 +283,8 @@ export function orkMotorSet(input: OrkMotorSetInput): Record<string, OrkExportMo
   if (Object.values(kept).some(hasPadMass)) {
     for (const [id, m] of Object.entries(kept)) {
       if (m.exMotorId || m.unresolvedReference) continue;
-      m.manufacturer = manufacturerForWeighing(m.manufacturer, own(records, id)?.meta?.manufacturer);
+      const loaded = own(records, id);
+      m.manufacturer = manufacturerForWeighing(m.manufacturer, loaded?.meta?.manufacturer, loaded?.spec?.designation);
     }
   }
   return kept;

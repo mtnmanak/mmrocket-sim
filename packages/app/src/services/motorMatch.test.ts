@@ -6,10 +6,10 @@ import { MOTOR_MATCH_POLICY as P } from './motorMatchPolicy.js';
 import { importOrk, type OrkMotorRef } from './orkFile.js';
 import { importRkt } from './rocksimFile.js';
 import { parseCdx1Engine } from './rasaeroFile.js';
-import { AEROTECH_PURCHASE_NAME_MODELS } from '../../scripts/aerotech-delay-policy.mjs';
+import { AEROTECH_PURCHASE_NAME_MODELS, LEGACY_AEROTECH_DELAY_POLICY } from '../../scripts/aerotech-delay-policy.mjs';
 import { setXmlParser, currentXmlParser } from './xmlParse.js';
 import { jsXmlParser } from './xmlParseJs.js';
-import { labelMotor } from './motorLabels.testSupport.js';
+import { labelMotor, listedCustomDmsMotor } from './motorLabels.testSupport.js';
 import {
   baseDesignation, stripDelay, loadCatalogueMotor, matchImportedMotor, mountMotorFromDb, refToExportMotor,
   withMountCount, resolveDbRow,
@@ -53,8 +53,11 @@ it('round-trips the shipped catalogue purchase spellings through name-based impo
   const previous = currentXmlParser();
   setXmlParser(jsXmlParser);
   onTestFinished(() => setXmlParser(previous));
-  const rows = MOTOR_DB.filter(m => m.manufacturerAbbrev === 'AeroTech' && AEROTECH_PURCHASE_NAME_MODELS.has(m.designation));
-  const entries = rows.flatMap(row => namedDelayChoices(row, MOTOR_DB).map(choice => ({ row, ...choice })));
+  const rows = MOTOR_DB.filter(m => m.manufacturerAbbrev === 'AeroTech');
+  const entries = rows.flatMap(row => namedDelayChoices(row, MOTOR_DB).filter(({ label }) =>
+    AEROTECH_PURCHASE_NAME_MODELS.has(row.designation)
+    || Object.hasOwn(LEGACY_AEROTECH_DELAY_POLICY, row.designation) && /-(?:\d+|P)[A-Z]+(?:\/L)?(?: \([^)]*\))?$/i.test(label))
+    .map(choice => ({ row, ...choice })));
   expect(entries.length).toBeGreaterThanOrEqual(20);
   for (const { row, delay, label } of entries) {
     const cdx = parseCdx1Engine(`${label}  (AT)`)!;
@@ -83,6 +86,75 @@ it('round-trips the shipped catalogue purchase spellings through name-based impo
     expect(findDbMotor(eng!.designation, eng!.diameter, MOTOR_DB, eng!.realManufacturer)?.designation, label).toBe(row.designation);
     expect(delayOptions(eng!), label).toEqual([delay]);
   }
+});
+
+it.each([
+  ['F25-6W', 'F25W', 6], ['F23-7FJ', 'F23FJ', 7], ['HP-G75-4M', 'HP-G75M', 4],
+  ['E15-PW', 'E15W', Infinity], ['F52-8C', 'F52C', 8], ['F67-9C', 'F67C', 9],
+])('Dec21:S1e-g2 reads the AeroTech purchase spelling %s', (name, designation, delay) => {
+  const row = { ...labelMotor(designation, 'AeroTech'), commonName: designation.replace(/[A-Z]+$/, ''), delays: '4,6,7,8,9' };
+  const otherPropellant = designation === 'F52C' ? 'F52T' : designation === 'F67C' ? 'F67W' : undefined;
+  const catalogue = otherPropellant
+    ? [{ ...row, designation: otherPropellant, motorId: otherPropellant, totImpulseNs: 60 }, row] : [row];
+  expect(parseCdx1Engine(`${name}  (AT)`, catalogue)).toMatchObject({ designation, delay });
+  expect(parseCdx1Engine(`${name} (AT)`, catalogue)).toMatchObject({ designation, delay });
+  expect(parseCdx1Engine(`${name}  (AT)`, catalogue, true)?.delay).toBeUndefined();
+  expect(parseCdx1Engine(`${name} (AT)`, catalogue, true)).toBeNull();
+  expect(matchDbMotor(name, undefined, catalogue, 'AeroTech')).toMatchObject({ motor: row, rivals: [] });
+});
+
+it('Dec21:S1e-g2 still requires a verified purchase name for the compact RASAero form', () => {
+  const row = labelMotor('F25W', 'AeroTech');
+  expect(parseCdx1Engine('F25W (AT)', [row])).toBeNull();
+  expect(parseCdx1Engine('F25-8W (AT)', [row])).toBeNull();
+});
+
+it.each([['burn time', { burnTimeS: 2.5 }], ['average thrust', { avgThrustN: 250 }]] as const)(
+  'Dec21:S1e-b2 discloses a bare match differing only in %s', async (_field, difference) => {
+    const current = dbEntry({ manufacturerAbbrev: 'Acme', designation: 'J350W', commonName: 'J350',
+      diameter: 38, avgThrustN: 200, burnTimeS: 2, delays: '6' });
+    const old = { ...current, motorId: 'old', designation: 'J350W-OLD', availability: 'OOP', ...difference };
+    const catalogue = [current, old];
+    const file = ref({ designation: 'J350', manufacturer: 'Acme', diameter: 0.038, length: 0, delay: 6 });
+    const result = await matchImportedMotor(file, { catalogue, fetchSpec: async (m, delay) => spec(m.designation, delay) });
+    expect(result.motor?.spec.designation).toBe(current.designation);
+    expect(result.openNote).toMatch(/Another motor matches.*J350W-OLD/);
+    const exact = resolveDbRow({ ...file, designation: old.designation }, { catalogue });
+    expect(exact.dbMatch).toBe(old);
+    expect(exact.how?.rivals).toEqual([]);
+  });
+
+it('Dec21:S1e-g2 discloses the single-use plugged name without changing the reload match', async () => {
+  const reload = { ...labelMotor('K1050W', 'AeroTech'), type: 'reload' as const, diameter: 54, delays: '10,12' };
+  const single = { ...labelMotor('K1050W-SU', 'AeroTech'), diameter: 54, delays: 'P' };
+  const catalogue = [reload, single];
+  const name = flownMotorLabel(single, Infinity, catalogue)!;
+  expect(name).toBe('K1050W-P');
+  const deps = { catalogue, fetchSpec: async (m: MotorDbEntry, delay: number) => spec(m.designation, delay) };
+  const file = ref({ designation: name, manufacturer: 'AT', diameter: 0, length: 0, delay: Infinity });
+  const result = await matchImportedMotor(file, deps);
+  expect(result.motor?.spec.designation).toBe(reload.designation);
+  expect(result.openNote).toMatch(/Another motor matches.*K1050W-SU/);
+  // A RASAero name has lost the difference between -P and the reload's own -PS: no guess there.
+  for (const suffix of ['-P', '-PS']) {
+    const cdx = parseCdx1Engine('K1050W' + suffix + '  (AT)', catalogue)!;
+    const imported = await matchImportedMotor({ ...file, designation: cdx.designation,
+      matchContext: { source: 'rasaero', explicitDelay: cdx.explicitDelay } }, deps);
+    expect(imported.motor?.spec.designation).toBe(reload.designation);
+    expect(imported.openNote).toBeUndefined();
+  }
+  expect((await matchImportedMotor({ ...file, designation: reload.designation }, deps)).openNote).toBeUndefined();
+});
+
+it('Dec21:S1e-g3 records the listed out-of-range delay on the imported motor', async () => {
+  const row = listedCustomDmsMotor;
+  const fetchSpec = async (m: MotorDbEntry, delay: number) => spec(m.designation, delay);
+  const file = ref({ designation: row.designation, manufacturer: row.manufacturerAbbrev, diameter: row.diameter / 1000, length: 0 });
+  const result = await matchImportedMotor(file, { catalogue: [row], fetchSpec });
+  expect(result.motor?.spec.ejectionDelay).toBe(file.delay);
+  expect(result.motor?.label).toContain('Custom (simulation)');
+  expect(result.motor?.fileCustomDelay).toBe(5);
+  expect((await matchImportedMotor({ ...file, delay: 7 }, { catalogue: [row], fetchSpec })).motor?.fileCustomDelay).toBeUndefined();
 });
 
 it.each([false, true])('resolves every current Q-Jet purchase spelling (legacy defaults: %s)', legacyRktDefaults => {

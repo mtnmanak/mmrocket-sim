@@ -20,8 +20,10 @@ import { AERO_NAME, type AeroChoice } from '../prefs/aeroChoice.js';
 import { checkFormatLoss } from './formatLoss.js';
 import { resolveFlightState } from './flightState.js';
 import { MAX_DESIGN_PARTS } from '../tree/sanitize.js';
-import { planImport, resolveImportMotors } from './importApply.js';
-import { MOTOR_DB, findDbMotor, hasMassData } from './motorDb.js';
+import { appliedFileDelayNotes, planImport, resolveImportMotors } from './importApply.js';
+import { MOTOR_DB, findDbMotor, hasMassData, motorLabel, unsoldInfixDelay } from './motorDb.js';
+import { delayPolicy, policyDelayOptions } from './motorDelayPolicy.js';
+import { matchImportedMotor } from './motorMatch.js';
 import { openDesignFile } from './designFile.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { exportOrk, importOrk } from './orkFile.js';
@@ -32,6 +34,67 @@ import { STATED_STAGE_FIGURES, type StatedStageFigures } from './statedLaunchWei
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = (name: string) => readFileSync(join(here, '__fixtures__', name), 'utf8');
+
+it.each([
+  ['1/4A3', '1/4A3-3T', 3], ['1/2A3', '1/2A3-2T', 2], ['1/2A3', '1/2A3-4T', 4],
+  ['A3', 'A3-2T', 2], ['A3', 'A3-4T', 4], ['A3', 'A3-6T', 6],
+  ['A10', 'A10-0T', 0], ['A10', 'A10-3T', 3], ['A10', 'A10-PT', Infinity],
+])('Dec21:S1e-g2 reads an Estes %s booster named %s', (designation, name, delay) => {
+  const row = { ...labelMotor(designation, 'Estes'), diameter: 13, delays: '0,2,3,4,6,P' };
+  const imported = importCdx1(boosterEngineFile(name + '  (ES)'), { catalogue: [row] });
+  expect(Object.values(imported.motors)).toContainEqual(expect.objectContaining({
+    designation, delay, statedDelay: delay === Infinity ? 'plugged' : delay,
+  }));
+});
+
+function boosterEngineFile(name: string): string {
+  return fixture('Complex.Two-Stage.CDX1')
+    .replace(/<Booster1Engine>[^<]*<\/Booster1Engine>/g, () => '<Booster1Engine>' + name + '</Booster1Engine>')
+    .replace(/<IncludeBooster1>[^<]*<\/IncludeBooster1>/g, '<IncludeBooster1>True</IncludeBooster1>');
+}
+
+it('Dec21:S1e-g2 reads a qualified loadable booster purchase name with one space', () => {
+  const single = { ...labelMotor('F23FJ', 'AeroTech'), commonName: 'F23', delays: '4,7' };
+  const loadable = { ...single, motorId: 'loadable', designation: 'F23FJ/L' };
+  const imported = importCdx1(boosterEngineFile('F23-7FJ (Loadable) (AT)'), { catalogue: [single, loadable] });
+  expect(Object.values(imported.motors)).toContainEqual(expect.objectContaining({
+    designation: loadable.designation, delay: 7, statedDelay: 7,
+  }));
+  expect(imported.notes.join(' ')).not.toMatch(/motor entry.*could not be read/);
+});
+
+it('Dec21:S1e-g2 reports an unsold infix booster delay and the delay that flies', async () => {
+  const row = { ...labelMotor('F25W', 'AeroTech'), commonName: 'F25', delays: '4,6,7,9' };
+  const catalogue = [row];
+  for (const [name, delay] of [['F25-7W', 0], ['F25-6W', 6]] as const) {
+    const imported = importCdx1(boosterEngineFile(name + '  (AT)'), { catalogue });
+    const booster = Object.values(imported.motors).find(ref => ref.designation.startsWith('F25'))!;
+    const loaded = await matchImportedMotor(booster, { catalogue, fetchSpec: async (motor, setting) => ({
+      designation: motor.designation, length: 0.07, diameter: 0.024, cgX: 0.035,
+      times: [0, 1], thrusts: [0, 1], masses: [0.07, 0.04], ejectionDelay: setting,
+    }) });
+    expect(loaded.motor?.spec).toMatchObject({ designation: 'F25W', ejectionDelay: delay });
+    expect(loaded.openNote).toBeUndefined();
+    const lines = (setting: Partial<MountMotor['spec']> = {}) => appliedFileDelayNotes([{ ...loaded.motor!, spec: { ...loaded.motor!.spec, ...setting } }]);
+    if (delay === 0) {
+      expect(lines()).toEqual([{ kind: 'I12.unsold-delay', tier: 'caution', text: expect.stringMatching(/7 s.*not sold.*0 s.*burnout/) }]);
+      // It speaks of the delay that flies: another delay ends it, going back to 0 s brings it again.
+      expect(lines({ ejectionDelay: 6 })).toEqual([]);
+      expect(lines({ ejectionDelay: Infinity })).toEqual([]);
+    } else expect(lines()).toEqual([]);
+  }
+});
+
+it('Dec21:S1e-g2 reads an unsold delay from the sold names of every maker', () => {
+  const names = MOTOR_DB.flatMap(motor => {
+    const sold = delayPolicy(motor).kind === 'fixed' ? policyDelayOptions(motor).find(Number.isFinite) : undefined;
+    const name = sold === undefined ? null : /^(.+)-\d+(?:\.\d+)?([A-Z]+)$/.exec(motorLabel(motor, sold, {}, MOTOR_DB));
+    return name ? [{ motor, name: `${name[1]}-99${name[2]}` }] : [];
+  });
+  expect(new Set(names.map(({ motor }) => motor.manufacturerAbbrev)).size).toBeGreaterThan(1);
+  for (const { motor, name } of names) expect.soft(unsoldInfixDelay(motor, name), name).toBe(99);
+  expect(unsoldInfixDelay({ ...labelMotor('F23FJ/L', 'AeroTech'), delays: '4,7' }, 'F23-5FJ/L')).toBe(5);
+});
 
 describe('W2I CDX1 import and save regressions', () => {
   const body: ComponentNode = { type: 'bodytube', id: 'body', length: 0.5, outerRadius: 0.035 };

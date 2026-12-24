@@ -11,7 +11,7 @@ import { PrefsProvider } from './prefs/PrefsContext.js';
 import { getCatalogue, MOTOR_DB_DATE } from './services/motorDb.js';
 import { catalogueCheckSettled } from './services/catalogueAutoCheck.js';
 import { loadMotorForMount } from './services/motorLoad.js';
-import { defaultDelay } from './services/thrustcurve.js';
+import { defaultDelay, QuarantinedCurveError } from './services/thrustcurve.js';
 import { defaultTree } from './tree/treeModel.js';
 import { DEFAULT_CONDITIONS } from './components/LaunchPanel.js';
 import { APP_VERSION } from './version.js';
@@ -451,6 +451,14 @@ it('assigns to the committed active configuration even with immediate promises',
   const flown = vi.mocked(flyBuiltDesign).mock.calls[0]![0];
   expect(flown.activeConfigId).toBe('link-config');
   expect(Object.values(flown.working!.motors)[0]).toMatchObject({ meta: { motorId: motor.motorId } });
+});
+it('Dec21:S1e-4 explains a quarantined curve when opening a motor link', async () => {
+  vi.mocked(loadMotorForMount).mockRejectedValueOnce(new QuarantinedCurveError(motor));
+  await open(`&motor=${motor.motorId}`);
+  await waitFor(() => host.textContent!.includes('no flight was run'));
+  expect(host.textContent).toContain("because it contains another motor's data");
+  expect(host.textContent).toContain('import a correct curve file');
+  expect(flyBuiltDesign).not.toHaveBeenCalled();
 });
 it('merges the stated-weight reconciliation with the original import cautions', async () => {
   const tree = defaultTree();

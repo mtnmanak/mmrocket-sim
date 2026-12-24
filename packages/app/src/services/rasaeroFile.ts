@@ -472,7 +472,11 @@ function javaDoubleText(value: string | null): value is string {
 export function parseCdx1Engine(s: string, catalogue?: MotorDbEntry[], legacyRktDefaults = false): {
   designation: string; manufacturer: string; delay?: number; explicitDelay?: number | 'plugged';
 } | null {
-  const parts = matcherEngineName(s);
+  const standard = matcherEngineName(s);
+  // Dec21:S1e-g2: accept a compact AeroTech purchase name only if the catalogue confirms it.
+  const compact = !standard && !legacyRktDefaults
+    ? /^((?:HP-)?[A-O]\d+(?:\.\d+)?-(?:\d+(?:\.\d+)?|P)[A-Z]+(?:\/L)?(?: \(Loadable\))?) \((AT|AeroTech)\)$/i.exec(s.trim()) : null;
+  const parts = standard ?? (compact ? [compact[1]!, compact[2]!] as const : null);
   if (!parts) return null;
   let [designation, manufacturer] = parts;
   let delay: number | undefined;
@@ -483,6 +487,7 @@ export function parseCdx1Engine(s: string, catalogue?: MotorDbEntry[], legacyRkt
   // A purchase alias can supply the delay without rewriting an exact file identity.
   if (whole && purchased != null) return { designation: exact ? designation : whole.designation, manufacturer, delay: purchased,
     explicitDelay: purchased === Infinity ? 'plugged' : purchased };
+  if (compact) return null;
   const dm = exact && withoutLabelDelay(designation.toUpperCase()) === designation.toUpperCase() ? null : designation.match(/-([0-9]+|[pP])$/);
   if (dm) {
     if (!exact) designation = designation.slice(0, designation.lastIndexOf('-'));

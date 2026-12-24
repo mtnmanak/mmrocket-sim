@@ -171,6 +171,14 @@ it.each([
   expect(flownMotorLabel(motor, 6, [motor])).toBe(model);
 });
 
+it.each(['F115SN-12A', 'H169WS-13', 'I175WS'])('Dec21:S1e-b3 only offers allowed ordinary delays for %s', designation => {
+  const motor = row(designation, 'AeroTech', { delayAdjustable: true, delays: '5,7,13' });
+  const constraint = delayConstraint(motor);
+  expect(isCustomAdjustableDelay(constraint, 5)).toBe(true);
+  expect(policyDelayOptions(motor)).not.toContain(5);
+  expect(policyDelayOptions(motor)).toContain(7);
+});
+
 it('checks the fixed policy for catalogue rows that match the verified table', () => {
   const rows = MOTOR_DB.filter(m => m.manufacturerAbbrev === 'AeroTech' && Object.hasOwn(AEROTECH_DELAY_POLICY, m.designation));
   expect(rows.length).toBeGreaterThanOrEqual(20);

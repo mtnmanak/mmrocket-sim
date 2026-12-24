@@ -4,15 +4,15 @@ import { INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from 
 import type { MotorSpec } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import {
-  displayDesignation, motorLabel, findDbMotor, getCatalogue, isAvailable, isHighPower, manufacturerMatches, matchDbMotor, MOTOR_DB,
+  displayDesignation, motorLabel, findDbMotor, getCatalogue, isAvailable, isHighPower, manufacturerMatches, matchDbMotor, MOTOR_DB, unsoldInfixDelay,
   type DbMotorMatch, type MotorDbEntry,
 } from './motorDb.js';
 import type { OrkExportMotor, OrkMotorRef } from './orkFile.js';
 import type { MotorMeta } from './simReport.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { namedMotorManufacturer } from './motorManufacturer.js';
-import { delayPolicy, legacyRktDefaultDelay, motorDelayFacts, policyDelayOptions } from './motorDelayPolicy.js';
-import { bundledDigestOwners, knownNoPublishedCurve, defaultDelay, fetchMotorSpec, motorCurveFiles, NoPublishedCurveError, QuarantinedCurveError } from './thrustcurve.js';
+import { delayPolicy, legacyRktDefaultDelay, listedDmsDelayOutsideRange, motorDelayFacts, policyDelayOptions } from './motorDelayPolicy.js';
+import { bundledDigestOwners, knownNoPublishedCurve, defaultDelay, fetchMotorSpec, motorCurveFiles, NoPublishedCurveError, quarantinedCurveNote } from './thrustcurve.js';
 import { looseDesignation, stripDelay } from './designationText.js';
 import { rocksimCurveNote } from './rocksimCurveNote.js';
 import { digestCurveNote } from './digestCurveNote.js';
@@ -91,6 +91,19 @@ export function fileMotorIdentity(ref: OrkMotorRef): Partial<MotorMeta> {
     ...(ref.digest ? { orkDigest: ref.digest } : {}),
     ...(ref.statedNozzleExitM === undefined ? {} : { statedNozzleExitM: ref.statedNozzleExitM }),
   };
+}
+
+export function fileCustomDelay(ref: OrkMotorRef, motor: MountMotor): number | undefined {
+  const stated = ref.statedDelay ?? ref.delay;
+  const row = motor.meta.delayPolicyMotor;
+  if (ref.rktEveryDelay || ref.autoDelay || motor.meta.autoDelay || stated !== motor.spec.ejectionDelay || !row) return undefined;
+  return listedDmsDelayOutsideRange(row, stated) ? stated : undefined;
+}
+
+/** RASAero names carry the delay: one that the motor is not sold with leaves the booster at 0 s. */
+export function fileUnsoldDelay(ref: OrkMotorRef, db: MotorDbEntry): number | undefined {
+  return ref.matchContext?.source === 'rasaero' && ref.delay === 0 && ref.statedDelay === undefined
+    ? unsoldInfixDelay(db, ref.designation) : undefined;
 }
 
 /**
@@ -463,8 +476,11 @@ async function matchImportedMotorOnce(
       const matchNote = (unconfirmedMatchNote(ref, dbMatch, how, deps.units) ?? '') + exCandidatesNote;
       const curveNote = await catalogueCurveNote(ref, dbMatch, spec, deps.legacyRktDefaults);
       const openNote = [matchNote, curveNote].filter(Boolean).join('\n') || undefined;
+      const customDelay = fileCustomDelay(ref, motor);
+      const unsoldDelay = fileUnsoldDelay(ref, dbMatch);
       return {
-        motor: openNote ? { ...motor, openNote } : motor,
+        motor: { ...motor, ...(openNote ? { openNote } : {}), ...(customDelay === undefined ? {} : { fileCustomDelay: customDelay }),
+          ...(unsoldDelay === undefined ? {} : { fileUnsoldDelay: unsoldDelay }) },
         ...(namesOtherMaker(ref, dbMatch) ? {
           otherMaker: { ref, candidates: [dbMatch, ...(how?.motor.motorId === dbMatch.motorId ? how.rivals : [])] },
           otherMakerNote: matchNote,
@@ -494,8 +510,9 @@ async function matchImportedMotorOnce(
   // (audit 2026-09-30): it said "publishes none" for every one, and a user
   // went looking for a file they did not need.
   if (dbMatch) {
-    if (failure instanceof QuarantinedCurveError) {
-      return { note: `${noteText(failure.message)}${exCandidatesNote}`, missing: 'quarantined' };
+    const quarantine = quarantinedCurveNote(failure);
+    if (quarantine) {
+      return { note: `${noteText(quarantine)}${exCandidatesNote}`, missing: 'quarantined' };
     }
     if (failure instanceof NoPublishedCurveError || await knownNoPublishedCurve(dbMatch.motorId)) {
       return {

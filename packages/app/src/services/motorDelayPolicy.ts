@@ -1,5 +1,6 @@
 import { AEROTECH_ADJUSTABLE_DELAY_SETTINGS, AEROTECH_DELAY_POLICY, AEROTECH_DMS_ALIASES, AEROTECH_DMS_WITH_SIX_SECOND_MINIMUM, AEROTECH_G80T_DELAY, AEROTECH_RMS_SHIPPED_DELAYS, AEROTECH_RMS_SHIPPED_DELAY_SOURCE, LEGACY_AEROTECH_DELAY_POLICY, QUEST_FIXED_DELAY_POLICY } from '../../scripts/aerotech-delay-policy.mjs';
 import type { TcMotor } from './thrustcurve.js';
+import { noticeNumber } from '../prefs/units.js';
 import { parseDecimal } from './xmlUtil.js';
 
 const PLUGGED_DELAY_CODE = 90;
@@ -139,8 +140,7 @@ export function isCustomMotorDelay(policy: DelayPolicy | undefined, constraint: 
 }
 
 /** Only finite settings can take part in the ballistic target calculation. */
-export function delayConstraint(motor: DelayPolicyMotor): DelayConstraint | undefined {
-  const policy = delayPolicy(motor);
+export function delayConstraint(motor: DelayPolicyMotor, policy = delayPolicy(motor)): DelayConstraint | undefined {
   if (policy.kind === 'fixed' && policy.soldDelays.length) return { kind: 'fixed', soldDelays: policy.soldDelays };
   if (policy.kind !== 'adjustable') return undefined;
   const suffix = /-(\d+(?:\.\d+)?)A$/i.exec(motor.designation);
@@ -181,7 +181,20 @@ export function policyDelayOptions(motor: DelayPolicyMotor): number[] {
   const { shippedDelay } = policy;
   const options = shippedDelay === undefined ? policy.adjustmentSettings ?? policy.soldDelays
     : [...policy.soldDelays.filter(d => d >= AEROTECH_RMS_MINIMUM && d < shippedDelay), shippedDelay];
-  return [...options, ...(policy.plugged ? [Infinity] : [])];
+  const dms = documentedDmsModel(motor) ? delayConstraint(motor, policy) : undefined;
+  return [...options.filter(delay => !isCustomAdjustableDelay(dms, delay)), ...(policy.plugged ? [Infinity] : [])];
+}
+
+/** An explicit catalogue-listed DMS setting stays usable as a custom delay (Dec21:S1e-g3). */
+export function listedDmsDelayOutsideRange(motor: DelayPolicyMotor, delay: number): DelayConstraint | undefined {
+  if (!documentedDmsModel(motor) || !delayOptions(motor).includes(delay)) return undefined;
+  const constraint = delayConstraint(motor);
+  return isCustomAdjustableDelay(constraint, delay) ? constraint : undefined;
+}
+
+export function listedDmsDelayNote(motor: DelayPolicyMotor, delay: number): string | undefined {
+  const range = adjustableDelayRange(listedDmsDelayOutsideRange(motor, delay));
+  return range && `${noticeNumber(delay, 3)} s. The app uses it as Custom (simulation). ${range}. Check the motor’s instructions before using this setting on a real flight.`;
 }
 
 /** Explain a changed default only when the former catalogue setting is not sold. */
