@@ -1,9 +1,9 @@
 import { recordedSafetyLimits } from './safetyLimits.js';
-import type { ComponentInfo, ComponentNode, RocketTree } from '@online-openrocket/engine';
+import type { ComponentInfo, RocketTree } from '@online-openrocket/engine';
 import { fmtSi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { layoutSchematic, schematicFrame, type SchematicShape } from '../tree/schematicLayout.js';
-import { componentTable } from './componentTable.js';
-import { asStageNodes, motorMounts, mountName } from '../tree/treeModel.js';
+import { COMPONENT_MASS_SCOPE, COMPONENT_OWN_FLIGHT_SETTING, componentTable, type ComponentFlightSettings } from './componentTable.js';
+import { motorMounts, mountName } from '../tree/treeModel.js';
 import { solidContextFor } from '../tree/solidContext.js';
 import { FIN_DRAWING_OMISSION_NOTE, hasOversizedFinOutline, kernelFinPoints, oversizedFinOutline } from '../tree/finOutline.js';
 import { finRootChord } from '../tree/finTab.js';
@@ -18,21 +18,24 @@ import { loadoutBatch, recordedConfiguration, runConfigurationHeading } from './
 import { dataHeader, EXPORT_VARS } from './schematicExport.js';
 import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, describeRunChanges, isStabilityCaution, runSafetyLimitsDisclosure, withoutUnavailableSafetyComments,
   reconcileRunStability, runLabelText, runStabilityState,
-  SHARED_RECOVERY_NAME, STORED_DEPLOYMENT_SPEED_LABEL, branchEndingText,
+  STORED_DEPLOYMENT_SPEED_LABEL, branchEndingText,
   type DesignStaticInfo, type DeploymentReport, type SimRun, type StabilityUnit } from './simReport.js';
 import { stabilityReadout } from '../components/stabilityWording.js';
 import { escapeXml } from './xmlUtil.js';
 import { printDocument } from './printDocument.js';
 import { couplerRingFitNote } from '../components/ringFit.js';
 import { noteText } from './noteField.js';
-import { runMotorName, completeFlightMotorCount, delayReportMotorNames, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, SAME_MOTOR_CONFIG_LABEL, unavailableBatchDelayText, unlitMountIds, validBatchMounts } from './batchLoadout.js';
+import { runMotorName, completeFlightMotorCount, delayReportMotorNames, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, recordedScalarDidNotIgnite, SAME_MOTOR_CONFIG_LABEL, unavailableBatchDelayText, unlitMountIds, validBatchMounts } from './batchLoadout.js';
 import { formatDelayAverage, formatDelayBand, publishedDelayAverage, publishedDelayBand, PRINTED_AVERAGE_NOTE, PUBLISHED_DELAYS_URL } from './publishedDelays.js';
+import { rocketDisplayName } from './fileName.js';
+import { flownCd, flownCurveDisplay, formatMach, formatThrustToWeight } from './runDisplay.js';
 
 export interface DesignPrintInput {
   tree: RocketTree; info: DesignStaticInfo | null; units: UnitSelection;
   radiusMode: 'radius' | 'diameter'; stabilityUnit?: StabilityUnit;
   withMotors: boolean; appVersion: string;
   currentLoadout?: string;
+  componentFlightSettings?: ComponentFlightSettings;
   motorFailures?: readonly { mountId: string; text: string }[];
   infoFor?: (id: string) => ComponentInfo | null;
   run: SimRun | null; changedSince: readonly string[] | null;
@@ -64,19 +67,19 @@ function schematic(tree: RocketTree): string {
 /** C-A6: the selected flight never borrows figures from today's build. */
 export function designPrintHtml(input: DesignPrintInput): string {
   const { tree, info, units: u } = input;
+  const name = rocketDisplayName(tree.name);
   const run = input.run ? { ...input.run } : null;
   if (run) reconcileRunStability(run);
   const val = (q: Quantity, v: number | null | undefined, digits?: number) =>
     v === null || v === undefined || !Number.isFinite(v) ? 'Unknown' : `${fmtSi(q, u[q], v, digits)} ${u[q]}`;
   const sec = (v: number | null | undefined) => v == null || !Number.isFinite(v) ? 'Unknown' : `${Number(v.toFixed(3))} s`;
-  const table = componentTable(tree, input, input.infoFor);
-  const nodes: ComponentNode[] = [];
-  const walk = (children: ComponentNode[]) => { for (const n of children) { nodes.push(n); walk(n.children ?? []); } };
-  for (const stage of asStageNodes(tree)) walk(stage.children ?? []);
+  const table = componentTable(tree, input, input.infoFor, input.componentFlightSettings);
+  const massScopeColumn = table.headers.indexOf(COMPONENT_MASS_SCOPE);
+  const ownFlightColumn = table.headers.indexOf(COMPONENT_OWN_FLIGHT_SETTING);
   const cells = table.rows.map((row, index) => {
     const dimensions = table.dimensionColumns
       .filter(i => row[i] !== '').map(i => `${String(table.headers[i])}: ${String(row[i])}`).join('; ');
-    const n = nodes[index];
+    const n = table.nodes[index];
     const finDimensions: string[] = [];
     if (n && oversizedFinOutline(n)) {
       finDimensions.push(FIN_DRAWING_OMISSION_NOTE);
@@ -117,13 +120,20 @@ export function designPrintHtml(input: DesignPrintInput): string {
       .map(label => ({ label, value: row[table.headers.indexOf(label)] }))
       .filter(({ label, value }) => value !== '' && value !== undefined && !(label === 'Line material' && n?.type === 'shockcord'))
       .map(({ label, value }) => `${label}: ${String(value)}`);
-    return `<tr><td>${e(row[0])}<br>${e(row[1])}<br>${e(row[2])}</td><td>${[e(row[4] || 'Unknown'), ...materials.map(e)].join('<br>')}</td>
-<td>${e([dimensions, ...finDimensions, ...ringDimensions].filter(Boolean).join('; ') || 'Unknown')}${ringCaution}</td><td>${e(row[7])}</td><td>${e(row[8] === '' ? 'Unknown' : row[8])}</td></tr>`;
+    const settings = table.flightColumns.filter(i => row[i] !== '').map(i => `${String(table.headers[i])}: ${String(row[i])}`);
+    const ownSetting = row[ownFlightColumn];
+    const flightSettings = settings.length ? `<br>${e(`Setting for flight: ${settings.join('; ')}`)}` : '';
+    const mass = row[8] === '' ? row[table.coveredMassColumn] : row[8];
+    // A stage, a pod set or a strap-on is made of its parts: it has no material or size of its own to be missing.
+    const none = n && ['stage', 'parallelstage', 'podset'].includes(n.type) ? '—' : 'Unknown';
+    return `<tr><td>${e(row[0])}<br>${e(row[1])}<br>${e(row[2])}</td><td>${[e(row[4] || none), ...materials.map(e)].join('<br>')}</td>
+<td>${e([dimensions, ...finDimensions, ...ringDimensions].filter(Boolean).join('; ') || none)}${flightSettings}${ownSetting ? `<br>${e(`${COMPONENT_OWN_FLIGHT_SETTING}: ${ownSetting}`)}` : ''}${ringCaution}</td>
+<td>${e(row[7])}</td><td>${e(mass === '' ? 'Unknown' : mass)}${row[massScopeColumn] ? `<br>${e(row[massScopeColumn])}` : ''}</td></tr>`;
   }).join('');
-  const { lines: header, stability: designStability } = dataHeader({ name: tree.name ?? 'Rocket', info, units: u, stabilityUnit: input.stabilityUnit ?? 'cal', withMotors: input.withMotors,
+  const { lines: header, stability: designStability } = dataHeader({ name, info, units: u, stabilityUnit: input.stabilityUnit ?? 'cal', withMotors: input.withMotors,
     appVersion: input.appVersion, omittedFins: hasOversizedFinOutline(tree.components) });
   const failures = input.motorFailures ?? [];
-  const omitted = (id: string) => `${mountName(nodes.find(n => n.id === id))} (${id})`;
+  const omitted = (id: string) => `${mountName(table.nodes.find(n => n.id === id))} (${id})`;
   // C-A6: a partial build is valid, but cannot describe the complete assigned loadout.
   if (info && failures.length) {
     header[2] = `Dry mass ${val('mass', info.massEmpty)}; loaded mass for the complete assigned loadout: Unknown`;
@@ -133,14 +143,15 @@ export function designPrintHtml(input: DesignPrintInput): string {
   if (designStability && !failures.length) {
     headerLines[designStability.index - 1] = `<p class="${designStability.tier}">${e(header[designStability.index]!)}</p>`;
   }
-  const body = [`<main class="report"><h1>${e(tree.name ?? 'Rocket')}</h1><h2>Current design</h2>`,
+  const body = [`<main class="report"><h1>${e(name)}</h1><h2>Current design</h2>`,
     ...headerLines,
     ...(failures.length ? [note(`The current build omits motors on ${failures.map(f => omitted(f.mountId)).join('; ')}. Its mass, CG and stability do not describe the complete assigned loadout. With all assigned motors, the rocket can have more mass and less stability margin.`, 'caution')] : []),
     p(`Current configuration and motor assignments: ${noteText(input.currentLoadout ?? 'Unknown')}`),
     ...failures.map(f => note(`Motor omitted from build on ${omitted(f.mountId)}: ${f.text}`, 'caution')),
     ...(info ? [] : [note('Design summary unavailable: the current design has no completed build.', 'caution')]),
     schematic(tree), p('Schematic is fitted to the report, not a 1:1 cutting template.'),
-    '<h2>Parts in the current design</h2>', p('Mass counts all copies of each part, including all fins of a fin set; parent mass excludes children. Unknown means no computed figure is available.'),
+    '<h2>Parts in the current design</h2>', p('Mass counts all copies of each part, including all fins of a fin set. An override can include everything inside a part or stage. Skip rows marked “Already counted” when adding masses. Unknown means no computed figure is available.'),
+    ...(input.componentFlightSettings ? [p(`Deployment and separation settings for flight configuration: ${noteText(input.componentFlightSettings.name)}.`)] : []),
     `<table><thead><tr><th scope="col">Part / type / stage</th><th scope="col">Material</th><th scope="col">Dimensions</th><th scope="col">Copies</th><th scope="col">Mass (${e(u.mass)})</th></tr></thead><tbody>${cells}</tbody></table>`,
     '<h2>Selected flight / range card</h2>'];
   if (!run) body.push(p('No flight selected. Open a saved simulation or launch a flight, then print again.'));
@@ -172,6 +183,10 @@ export function designPrintHtml(input: DesignPrintInput): string {
           : 'Complete flight motor count: Unknown (not recorded).'),
       ...(loadoutBatch(run) && installed ? [] : (run.boosterMotors ?? []).map(m => p(`Other motor: ${m}`))),
       p(`Aerodynamics: ${aeroModelLabel(run.aeroModel, run.rogersKbf)}`));
+    for (const curve of Array.isArray(run.flownCurves) ? run.flownCurves : []) {
+      const { label, impulse, detail } = flownCurveDisplay(curve);
+      body.push(p(`${label} ${impulse}${detail}`));
+    }
     if (run.importedSummary) body.push(note('Imported summary. Design match and safety are unknown; only the file’s recorded predictions are shown.', 'caution'));
     else if (input.changedSince === null) body.push(note('Design match unknown. These stored results cannot establish a match with the current design.', 'caution'));
     else if (input.changedSince.length) body.push(note(`${describeRunChanges(input.changedSince, 'since this flight')}. Its results describe the earlier rocket and conditions.`, 'caution'));
@@ -208,17 +223,19 @@ export function designPrintHtml(input: DesignPrintInput): string {
       if (anyBand) body.push(p('Published test delays: the shortest and longest delay measured when that motor was fired at that delay setting in its certification tests, and how many motors were fired. The flight fires the charge at exactly the flown delay. A real charge can fire anywhere in that range, and the tests are a small sample of motors, not a guarantee: it can fire outside it too.'));
       if (anyAverage) body.push(`<p>${e(PRINTED_AVERAGE_NOTE)} Source: <a href="${e(PUBLISHED_DELAYS_URL)}" target="_blank" rel="noopener noreferrer">AeroTech’s certification documents</a>.</p>`);
     } else {
+      const unlitSource = recordedScalarDidNotIgnite(run);
       body.push(note(run.delayResolution === undefined
         ? 'Legacy scalar delay evidence. Other mounts’ delays are not recorded. The summary optimum is not established as a primary-mount charge delay.'
-        : 'Per-mount delay evidence is invalid or incomplete. Only the recorded scalar summary is shown; other mounts’ delays cannot be established. The summary optimum is not established as a primary-mount charge delay.', 'caution'),
-      p(`Primary motor ejection delay flown: ${run.delayS === Infinity ? 'plugged — no ejection charge' : sec(run.delayS)}`),
-      p(`${run.delayS === Infinity ? 'Hypothetical motor-eject recommendation (primary motor has no ejection charge). ' : ''}Legacy summary optimum: ${sec(run.optimumDelayS)}; recommended drill-to-fit delay: ${sec(run.recommendedDelayS)}`));
+        : 'Per-mount delay evidence is invalid or incomplete. Other mounts’ delays cannot be established. The summary optimum is not established as a primary-mount charge delay.', 'caution'));
+      if (unlitSource) body.push(p('Primary motor ejection delay: Did not ignite'));
+      else body.push(p(`Primary motor ejection delay flown: ${run.delayS === Infinity ? 'plugged — no ejection charge' : sec(run.delayS)}`),
+        p(`${run.delayS === Infinity ? 'Hypothetical motor-eject recommendation (primary motor has no ejection charge). ' : ''}Legacy summary optimum: ${sec(run.optimumDelayS)}; recommended drill-to-fit delay: ${sec(run.recommendedDelayS)}`));
     }
     const results = [
       p(`Apogee: ${val('altitude', run.maxAltitude)}; time to apogee: ${sec(run.timeToApogee)}`),
-      p(`Peak ground speed: ${val('velocity', run.maxVelocity)}; Mach: ${Number.isFinite(run.maxMach) ? run.maxMach : 'Unknown'}`),
+      p(`Peak ground speed: ${val('velocity', run.maxVelocity)}; Mach: ${formatMach(run.maxMach, 'Unknown')}`),
       p(`Peak acceleration: ${val('acceleration', run.maxAcceleration)}`),
-      p(`Launch mass: ${val('mass', run.launchMass)}; recovery mass: ${val('mass', run.burnoutMassSettled ? run.burnoutMass : null)}`),
+      p(`Launch mass: ${val('mass', run.launchMass)}; recovery mass: ${val('mass', run.burnoutMass)}`),
       p(`Launch CG: ${val('length', run.launchCG, 3)}; launch CP: ${val('length', run.launchCP, 3)}`),
       p(`Guide-exit value sources: ${guideExitValueSources(run)}`),
       stabilityRow,
@@ -227,15 +244,14 @@ export function designPrintHtml(input: DesignPrintInput): string {
       ...(input.windReservePending && !run.windAngleReserve
         ? [p('Wind-angle reserve: still being computed — print again in a moment to include it')] : []),
       ...(input.finishComparison ? [p(finishComparisonText(input.finishComparison, u.altitude))] : []),
-      p(`Guide exit speed: ${val('velocity', run.rodExitVelocity)}; thrust : weight: ${run.thrustToWeightAtRod ?? 'Unknown'}`),
+      p(`Guide exit speed: ${val('velocity', run.rodExitVelocity)}; thrust : weight: ${formatThrustToWeight(run.thrustToWeightAtRod, 'Unknown')}`),
       p(`Wind: ${val('windspeed', run.windAvg)}; density altitude: ${val('altitude', run.densityAltitudeM)}`),
       p(`Descent rate at landing: ${val('velocity', run.landingRate)}; impact ground speed: ${val('velocity', run.groundHitVelocity)}`),
       p(`Flight time: ${sec(run.totalFlightTime)}; landing distance: ${val('distance', run.landingDistanceM)}`),
     ];
     body.push(`<div class="summary">${results.join('')}</div>`, '<h2>Recovery</h2>');
     const deployment = (d: DeploymentReport) => {
-      const cd = d.cd != null && d.cdAutomatic && d.diameter === null ? `${d.cd.toFixed(2)} (auto)`
-        : d.cd ?? (d.cdUnavailableReason === 'shared-name' ? `unavailable (${SHARED_RECOVERY_NAME})` : 'Unknown');
+      const cd = flownCd(d, u.length, 'Unknown');
       return p(`${d.device}: opens at ${sec(d.time)}, ${val('altitude', d.altitude)}; opening speed ${val('velocity', d.velocityAtDeployment)}; descent ${val('velocity', d.descentRate)}; ground speed ${val('velocity', d.groundSpeed)}; Cd ${cd}; diameter ${val('length', d.diameter, 3)}.`);
     };
     if (run.deployments?.length) body.push(...run.deployments.map(deployment));
@@ -254,7 +270,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
     body.push(note('These are simulated predictions, not flight measurements or certification. Check the built rocket and launch conditions before flight.'));
   }
   body.push(p('MMRocket Sim uses the OpenRocket 24.12 core; GPL-3.0-or-later. mmrsim.mountainmanrockets.com'), '</main>');
-  return printDocument(`${tree.name ?? 'Rocket'} — design and flight report`, body.join('\n'));
+  return printDocument(`${name} — design and flight report`, body.join('\n'));
 }
 
 /**

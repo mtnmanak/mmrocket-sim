@@ -1,7 +1,7 @@
 import { designStateFromSession } from './sessionRestore.js';
 import type { MountMotor } from '../model/design.js';
 import { loadExMotorIdentities } from './exMotors.js';
-import { safeName } from './fileName.js';
+import { rocketDisplayName, rocketFileStem } from './fileName.js';
 import { orkMotorSet, type OrkMotorSetInput } from './orkExportMotors.js';
 import { autoDelaySaveNote, exportOrk, ORK_MACH_ALT_LOSS, type OrkExportMotor, type OrkMotorRef } from './orkFile.js';
 import { preserveImportedFlightSummaries } from './orkFlightData.js';
@@ -159,7 +159,7 @@ export function autosaveToOrk(s: SessionState): { xml: string; notes: string[]; 
   const xml = exportOrk({
     notes,
     onOmittedMotor: () => { omitted = true; },
-    name: s.tree.name ?? 'My Rocket',
+    name: rocketDisplayName(s.tree.name),
     tree: s.tree,
     // The working set's references are the SESSION's own, as a reload reads
     // them (configSync.restoreUnmatchedRefs), and the active configuration's
@@ -204,7 +204,7 @@ export function autosavedDesignFile(): AutosaveFile | null {
     if (s) {
       const { xml, notes, reopenable } = autosaveToOrk(s);
       return {
-        name: `${safeName(s.tree.name ?? 'rocket')}-autosave.ork`,
+        name: `${rocketFileStem(s.tree.name)}-autosave.ork`,
         data: xml,
         notes,
         reopenable,

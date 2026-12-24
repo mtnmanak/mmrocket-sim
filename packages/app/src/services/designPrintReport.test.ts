@@ -5,7 +5,9 @@ import type { ComponentNode, RocketTree, StaticInfo } from '@online-openrocket/e
 import { designPrintHtml } from './designPrintReport.js';
 import { FIN_DRAWING_OMISSION_NOTE } from '../tree/finOutline.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
-import type { SimRun } from './simReport.js';
+import { formatFlightChartLabel, type SimRun } from './simReport.js';
+import { runsToTable } from './simStore.js';
+import { candidateDelayText } from './batchLoadout.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import { LATE_BURNOUT_CAUTION, validDelayResolution } from './autoDelaySolver.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
@@ -16,6 +18,7 @@ import { importOrk } from './orkFile.js';
 import { couplerRingFitNote } from '../components/ringFit.js';
 import delayData from '../data/aerotechDelays.json';
 import { formatDelayAverage, PRINTED_AVERAGE_NOTE, PUBLISHED_DELAYS_URL } from './publishedDelays.js';
+import { resolveFlightState } from './flightState.js';
 
 const tree: RocketTree = { name: 'Current <script>rocket</script>', components: [
   { type: 'stage', id: 'stage', children: [{ type: 'bodytube', id: 'tube', name: 'Tube', length: 0.254, outerRadius: 0.0254, materialName: 'Paper' }] },
@@ -32,6 +35,129 @@ const run = { id: 'selected', rocket: 'Earlier design', motor: 'F40', manufactur
 const input = { tree, info, units: IMPERIAL_UNITS, radiusMode: 'diameter' as const,
   stabilityUnit: 'both' as const, withMotors: true, appVersion: 'test', run, changedSince: ['the design'], };
 function doc(html: string) { return new DOMParser().parseFromString(html, 'text/html').body; }
+
+it.each(['', '   '])('Dec21:BX-14 names a blank design Rocket in print (%j)', name => {
+  const html = designPrintHtml({ ...input, tree: { ...tree, name } });
+  expect(doc(html).querySelector('h1')?.textContent).toBe('Rocket');
+  expect(html).toContain('<title>Rocket — design and flight report');
+});
+
+it('Dec21:S7a-b10 prints a malformed restored automatic Cd as unknown', () => {
+  const deployment = { ...run.deployments![0]!, device: 'Streamer', cd: '0.09' as unknown as number,
+    cdAutomatic: true, diameter: null };
+  const body = doc(designPrintHtml({ ...input, run: { ...run, deployments: [deployment] } }));
+  expect(body.textContent).toContain('Cd Unknown');
+});
+
+it('Dec21:S7f-6 prints the recovery mass retained on a completed legacy run', () => {
+  const body = doc(designPrintHtml({ ...input, units: INITIAL_UNITS,
+    run: { ...run, burnoutMass: 0.04, burnoutMassSettled: undefined } }));
+  expect(body.textContent).toContain('recovery mass: 40.0 g');
+});
+
+it('Dec21:S7c-b1 and Dec21:S7c-3 identify the flight setting and the covered mass in print', () => {
+  const design: RocketTree = { components: [{ type: 'stage', id: 'assembly', name: 'Weighed stage',
+    overrideMass: 0.1, overrideSubcomponentsMass: true, children: [
+      { type: 'parachute', id: 'p', name: 'Main', deployEvent: 'altitude', deployAltitude: 91.44 },
+    ] }, { type: 'stage', id: 'booster', name: 'Serial booster', overrideMass: 0.2, overrideSubcomponentsMass: true,
+      separationEvent: 'ejection', separationDelay: 3, separationAltitude: 150 }] };
+  const flight = resolveFlightState(design, [], null, {
+    deployments: { p: { deployEvent: 'ejection', deployDelay: 0.5, deployAltitude: 91.44 } },
+    separations: { booster: { separationEvent: 'burnout', separationDelay: 1, separationAltitude: 150 } },
+  }, {});
+  const body = doc(designPrintHtml({ ...input, run: null, tree: design, units: INITIAL_UNITS,
+    componentFlightSettings: { tree: flight.tree, name: 'Flight B <current>' } }));
+  expect(body.textContent).toContain('Deployment and separation settings for flight configuration: Flight B <current>.');
+  const rows = [...body.querySelectorAll('tbody tr')].map(row => row.textContent);
+  expect(rows[0]).toContain('Override includes everything inside');
+  expect(rows[0]).not.toContain('Separate at');
+  expect(rows[1]).toMatch(/Main.*Setting for flight: Deploy at: .*ejection.*0\.5/s);
+  expect(rows[1]).toMatch(/Part’s own flight setting: Altitude \(descending\) 91\.44 m/);
+  expect(rows[1]).toContain('Already counted in Weighed stage');
+  const booster = rows.find(row => row?.includes('Serial booster'));
+  expect(booster).toMatch(/Setting for flight: Separate at \(lower stages\): .*motor burnout; Separation delay.*: 1Part’s own flight setting:/);
+  expect(booster).toContain('ejection charge (stored altitude 150 m), delay 3 s');
+});
+
+it('Dec21:S7c-b1 prints the separation of a lower stage without a weighed mass, and no missing material for a stage', () => {
+  const design: RocketTree = { components: [{ type: 'stage', id: 'top', name: 'Top stage', children: [] },
+    { type: 'stage', id: 'low', name: 'Lower stage', separationEvent: 'burnout', separationDelay: 1, children: [] }] };
+  const body = doc(designPrintHtml({ ...input, run: null, tree: design, units: INITIAL_UNITS,
+    componentFlightSettings: { tree: design, name: 'Flight B' } }));
+  const rows = [...body.querySelectorAll('tbody tr')];
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.textContent).toMatch(/Lower stage.*Setting for flight: Separate at \(lower stages\): .*motor burnout; Separation delay.*: 1/s);
+  expect(rows[0]!.querySelectorAll('td')[1]!.textContent).toBe('—');
+});
+
+it.each([[undefined, 'never', 'Did not ignite'], ['a', undefined, 'Did not ignite'], [undefined, undefined, '5 s']] as const)(
+  'Dec21:S7f-7 prints no flown delay where no possible source lit (source %s, second mount %s)', (delayMountId, ignition, expected) => {
+    const legacy = { ...run, batch: true, motorConfig: 'single', delayMountId, batchMounts: [
+      { mountId: 'a', mountName: 'Left', motor: 'A', role: 'candidate' as const, count: 1, ignition: 'never' as const },
+      { mountId: 'b', mountName: 'Right', motor: 'A', role: 'candidate' as const, count: 1, ...(ignition ? { ignition } : {}) },
+    ] };
+    const text = doc(designPrintHtml({ ...input, run: legacy })).textContent;
+    expect(text).toContain(expected === '5 s' ? 'Primary motor ejection delay flown: 5 s' : 'Primary motor ejection delay: Did not ignite');
+    const { headers, rows } = runsToTable([legacy]);
+    // Which of two mounts the 5 s belongs to is not recorded, so the workbook does not say.
+    expect(rows[0]![headers.indexOf('Delay (s)')]).toBe(expected === '5 s' ? 'Per-mount delays unavailable' : expected);
+    // The CSV and the tables answer for both mounts: only when neither lit is that one answer.
+    expect(candidateDelayText(legacy, 'flownDelay', String)).toBe(ignition ? 'Did not ignite' : 'Per-mount delays unavailable');
+  });
+
+it('Dec21:S7f-7 checks the scalar source when the delay vector is invalid', () => {
+  const resolution = testResolution([['a', testMotor()]], [7]);
+  resolution.mounts[0]!.recommendedDelay = 3;
+  expect(validDelayResolution(resolution)).toBe(false);
+  const batchMounts = [
+    { mountId: 'a', mountName: 'Lead', motor: 'A', role: 'candidate', count: 1, ignition: 'never' },
+    { mountId: 'b', mountName: 'Peer', motor: 'B', role: 'kept', count: 1 },
+  ] satisfies NonNullable<SimRun['batchMounts']>;
+  const recorded = { ...run, batchMounts, delayResolution: resolution };
+  const unlit = doc(designPrintHtml({ ...input, run: { ...recorded, delayMountId: 'a' } }));
+  expect(unlit.textContent).toContain('Primary motor ejection delay: Did not ignite');
+  expect(unlit.textContent).not.toContain('Primary motor ejection delay flown:');
+  const lit = doc(designPrintHtml({ ...input, run: { ...recorded, delayMountId: 'b' } }));
+  expect(lit.textContent).toContain('Primary motor ejection delay flown: 5 s');
+  const { headers, rows } = runsToTable([{ ...recorded, delayMountId: 'a' }, { ...recorded, delayMountId: 'b' }]);
+  expect(rows.map(row => row[headers.indexOf('Delay (s)')])).toEqual(['Did not ignite', 5]);
+  const chartLabel = formatFlightChartLabel({ ...recorded, batchMounts: batchMounts.slice(0, 1),
+    delayMountId: 'a', motorDisplayName: 'F40' });
+  expect(chartLabel).toContain('never ignites');
+  expect(chartLabel).not.toContain('5 s delay');
+});
+
+it.each([[6.34567, '6.3 : 1'], [NaN, 'Unknown']] as const)('Dec21:S7f-g4 formats the departure ratio (%s)', (ratio, expected) => {
+  const body = doc(designPrintHtml({ ...input, run: { ...run, thrustToWeightAtRod: ratio } }));
+  expect(body.textContent).toContain(`thrust : weight: ${expected}`);
+});
+
+it.each([[0.3456789012345678, '0.346'], [NaN, 'Unknown']] as const)('Dec21:S7f-g4 formats printed Mach (%s)', (maxMach, expected) => {
+  const body = doc(designPrintHtml({ ...input, run: { ...run, maxMach } }));
+  const speed = [...body.querySelectorAll('p')].find(p => p.textContent?.startsWith('Peak ground speed:'));
+  expect(speed?.textContent?.split('; Mach: ')[1]).toBe(expected);
+});
+
+it('Dec21:S7f-7 finds an unlit legacy scalar source without a recorded delay mount ID', () => {
+  const legacy = { ...run, batchMounts: [
+    { mountId: 'a', mountName: 'Lead', motor: 'A', role: 'candidate' as const, count: 1, ignition: 'never' as const },
+    { mountId: 'b', mountName: 'Peer', motor: 'B', role: 'kept' as const, count: 1 },
+  ] };
+  const body = doc(designPrintHtml({ ...input, run: legacy }));
+  expect(body.textContent).toContain('Primary motor ejection delay: Did not ignite');
+  expect(body.textContent).not.toContain('Primary motor ejection delay flown:');
+  const { headers, rows } = runsToTable([legacy]);
+  expect(rows[0]![headers.indexOf('Delay (s)')]).toBe('Did not ignite');
+});
+
+it('Dec21:S13b-3 prints the selected run’s recorded curve evidence', () => {
+  const flownCurves = [{ motor: 'Recorded motor', mount: 'A <script> B', impulseNs: 70,
+    catalogueImpulseNs: 80, catalogueRatio: 0.875, source: 'Recorded source', missingPublishedExit: true }] satisfies NonNullable<SimRun['flownCurves']>;
+  const body = doc(designPrintHtml({ ...input, run: { ...run, flownCurves } }));
+  expect(body.textContent).toContain('Flown curve for Recorded motor (A <script> B) 70.00 N·s · 87.5% of catalogue total (80.00 N·s) · Recorded source · No published nozzle exit');
+  expect(body.querySelector('script')).toBeNull();
+  expect(doc(designPrintHtml(input)).textContent).not.toContain('Flown curve for');
+});
 
 it('discloses the current design margin separately from the selected flight', () => {
   const limits = { minStaticMargin: 0.5, maxLandingRate: 8 };
@@ -118,7 +244,7 @@ it('explains why the printed deployment cannot give a Cd for a shared name', () 
   const body = doc(designPrintHtml({ ...input, run: { ...run, deployments: [
     { ...run.deployments![0]!, cd: null, cdUnavailableReason: 'shared-name' },
   ] } }));
-  expect(body.textContent).toContain('Cd unavailable (shared device name)');
+  expect(body.textContent).toContain('Cd Unavailable (shared device name)');
 });
 
 it.each([

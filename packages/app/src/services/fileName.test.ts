@@ -15,6 +15,7 @@ describe('safeName', () => {
     expect(safeName('Level-3 / cert packet')).toBe('Level-3_cert_packet');
     // A RUN of unsafe characters is one underscore, not one each.
     expect(safeName('a   b')).toBe('a_b');
+    expect(safeName('  Plastic  ')).toBe('Plastic'); // Dec21:BX-15
     expect(safeName('a.b.c')).toBe('a_b_c');
   });
 
@@ -47,10 +48,10 @@ describe('stampedName — the design leads, and never silently collides', () => 
   });
 
   it('falls back to "rocket" when the design has no usable name', () => {
-    expect(stampedName(undefined, 'sim', 'csv')).toBe('rocket-sim.csv');
-    expect(stampedName(null, 'sim', 'csv')).toBe('rocket-sim.csv');
-    expect(stampedName('', 'sim', 'csv')).toBe('rocket-sim.csv');
-    expect(stampedName('   ', 'sim', 'csv')).toBe('rocket-sim.csv');
+    expect(stampedName(undefined, 'sim', 'csv')).toBe('Rocket-sim.csv');
+    expect(stampedName(null, 'sim', 'csv')).toBe('Rocket-sim.csv');
+    expect(stampedName('', 'sim', 'csv')).toBe('Rocket-sim.csv');
+    expect(stampedName('   ', 'sim', 'csv')).toBe('Rocket-sim.csv');
   });
 
   it('falls back when NOTHING ASCII survives, rather than shipping "_-sim.csv"', () => {

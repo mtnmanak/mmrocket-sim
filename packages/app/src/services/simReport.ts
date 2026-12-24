@@ -1,7 +1,7 @@
 import { knownNoteType, type NoteType } from './noteTypes.js';
 import { noteField, noteText } from './noteField.js';
 import { nameIncludesMotorDelay } from './designationText.js';
-import { flownLoadoutText, runMotorName, hasLegacyLaunchPeers, launchMountCountsMatch, validBatchMounts } from './batchLoadout.js';
+import { flownLoadoutText, runMotorName, hasLegacyLaunchPeers, launchMountCountsMatch, recordedScalarDidNotIgnite, validBatchMounts } from './batchLoadout.js';
 import { NO_LIFTOFF_ABORT_DETAIL } from './guideExitValues.js';
 import { scanWindAngleReserve, scanWindAngleReserveAsync, type WindAngleReserve, type WindReserveRocket, type WindReserveScan } from './windAngleReserve.js';
 import { noticeEqual, INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
@@ -1260,7 +1260,8 @@ export function formatRunLabel(run: Pick<SimRun, 'rocket' | 'motor' | 'motorDisp
 /** A scalar delay can describe a single mount, including a cluster on that mount. */
 export function formatFlightChartLabel(run: SimRun): string {
   const title = formatRunLabel(run);
-  const multipleMounts = (run.delayResolution?.mounts.length ?? 0) > 1
+  if (recordedScalarDidNotIgnite(run)) return title;
+  const multipleMounts = (run.delayResolution?.mounts?.length ?? 0) > 1
     || (validBatchMounts(run.batchMounts) && run.batchMounts.filter(m => m.motor !== null).length > 1);
   if (run.motorDisplayName === undefined || run.motorConfig?.startsWith('mixed') || multipleMounts
     || hasLegacyLaunchPeers(run) || run.batchLoadoutUnavailable) return title;

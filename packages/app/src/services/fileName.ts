@@ -23,16 +23,21 @@
  * ONE ASCII letter or digit is enough to keep the name's own stem.
  */
 export function safeName(name: string, fallback = 'rocket'): string {
-  const s = name.replace(/[^\w-]+/g, '_');
+  const s = name.trim().replace(/[^\w-]+/g, '_');
   return /[A-Za-z0-9]/.test(s) ? s : fallback;
 }
 
-/**
- * `<design>-<base>.<ext>`, with the design sanitized and a sane fallback
- * (`safeName`'s, so a design with no usable name exports as `rocket-…`).
- */
+export function rocketDisplayName(name: string | null | undefined): string {
+  return name?.trim() || 'Rocket';
+}
+
+export function rocketFileStem(name: string | null | undefined): string {
+  return safeName(rocketDisplayName(name));
+}
+
+/** `<design>-<base>.<ext>` using the shared rocket filename stem. */
 export function stampedName(design: string | undefined | null, base: string, ext: string): string {
-  return `${safeName((design ?? '').trim())}-${base}.${ext}`;
+  return `${rocketFileStem(design)}-${base}.${ext}`;
 }
 
 // The download primitive itself lives in saveFile.ts — it is no longer a bare

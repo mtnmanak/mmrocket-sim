@@ -5,7 +5,7 @@ import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity } from '../prefs/units.js';
 import { tubeWrapGeometry, tubeWrapPages } from '../services/tubeWrapGuide.js';
 import { FIN_TEMPLATE_DPI, finTemplatePixelSize } from '../services/finTemplate.js';
-import { safeName } from '../services/fileName.js';
+import { rocketDisplayName, safeName } from '../services/fileName.js';
 import { svgToImage } from '../services/schematicExport.js';
 import { withDpi } from '../services/rasterDpi.js';
 import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
@@ -32,7 +32,8 @@ export function TubeWrapMenu({ tree, tube }: { tree: RocketTree; tube: Component
     const publish = beginExport({ status: 'Preparing tube wrap…' });
     try {
       const geometry = tubeWrapGeometry(tree, tube);
-      const pages = tubeWrapPages(geometry, tree.name ?? 'Rocket', prefs.units,
+      const rocketName = rocketDisplayName(tree.name);
+      const pages = tubeWrapPages(geometry, rocketName, prefs.units,
         format === 'svg-transparent' ? 'transparent' : 'white');
       const raster = format === 'png' || format === 'jpeg';
       const extension = raster ? format === 'png' ? 'png' : 'jpg' : 'svg';
@@ -52,7 +53,7 @@ export function TubeWrapMenu({ tree, tube }: { tree: RocketTree; tube: Component
         await downloadBlob(new Blob([Object.values(files)[0]! as BlobPart], { type: raster ? `image/${format}` : 'image/svg+xml' }),
           `${stem}.${extension}`, 'Tube marking wrap', receiveFallback);
       } else {
-        files['README.txt'] = strToU8(`${tree.name ?? 'Rocket'} — ${geometry.name}: tube wrap\n\n${printAdvice}\n`
+        files['README.txt'] = strToU8(`${rocketName} — ${geometry.name}: tube wrap\n\n${printAdvice}\n`
           + 'Pages fit both A4 and US Letter. Match the printed coordinates in the overlap, keeping the rows and columns in order.\n'
           + 'Trim at the tube outline and join its two seam edges, printed side out. The front of the tube is at the top.\n'
           + 'Solid lines mark fins; dashed lines mark lugs/buttons. Heavy ticks mark root ends or guide stations.\n'

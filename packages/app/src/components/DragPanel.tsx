@@ -19,7 +19,7 @@ import { drawMarker } from '../flightPlotEvents.js';
 import { panelHeight, panZoomPlugin, plotIsZoomed, resetPlots } from '../chartPanZoom.js';
 import { formatReadout, tooltipPlugin } from '../chartTooltip.js';
 import { chartSummary, nameChartCanvas } from '../chartSummary.js';
-import { downloadBlob, stampedName } from '../services/fileName.js';
+import { downloadBlob, rocketDisplayName, stampedName } from '../services/fileName.js';
 import { aeroModelLabel, hasAerodynamicForce, hasLoadedCg, shownCp } from '../services/simReport.js';
 import { CP_AOA_DEGREES, dragTableCsv, sweepCp, type DragTableMeta } from '../services/dragTable.js';
 import { GestureHints } from './FlightCharts.js';
@@ -905,7 +905,7 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
                 const sequence = ++exportSequence.current.value;
                 setExportError(null);
                 try { await exportCsv(sweep, {
-              design: designName || 'Rocket',
+              design: rocketDisplayName(designName),
               // Same wording as the launch report's "Aero model" row — the
               // model the sweep actually ran on, not a fixed string.
               aeroModel: aeroLabel ?? aeroModelLabel(aeroMode, kbfActive),

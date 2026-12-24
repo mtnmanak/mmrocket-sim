@@ -1,4 +1,4 @@
-import { safeName } from './fileName.js';
+import { rocketDisplayName, rocketFileStem, safeName } from './fileName.js';
 import { noteText } from './noteField.js';
 
 /** Rocket names that mean "the user never named it" (desktop default is "Rocket"). */
@@ -51,7 +51,7 @@ export function savedDesignFileRef(
   return { name, via, format,
     // A blank rocket name is offered as the generic fallback; accepting it still follows.
     followsRocket: suggestedFromRocket
-      && (matches(fileStem(name), rocketName) || fileStem(name) === safeName((rocketName ?? 'rocket').trim())) };
+      && (matches(fileStem(name), rocketName) || fileStem(name) === rocketFileStem(rocketName)) };
 }
 
 function fileStem(name: string): string {
@@ -62,7 +62,7 @@ function fileStem(name: string): string {
 export function designFileBase(ref: DesignFileRef | null, rocketName: string | undefined): string {
   const stem = ref ? fileStem(ref.name) : '';
   if (!ref || !stem.trim() || (followsRocket(ref) && !matches(stem, rocketName))) {
-    return safeName((rocketName ?? 'rocket').trim());
+    return rocketFileStem(rocketName);
   }
   return stem;
 }
@@ -111,7 +111,7 @@ export function designFileTitle(ref: DesignFileRef | null, rocketName?: string):
 
 /** The tab names the file itself until a rename changes the offer (a content-sniffed x.rkt stays x.rkt here). */
 export function documentTitle(rocketName: string | undefined, ref: DesignFileRef | null, dirty: boolean): string {
-  return `${dirty ? '*' : ''}${rocketName || 'Rocket'}${ref ? ` (${designFileBase(ref, rocketName) === fileStem(ref.name) ? ref.name : offeredDesignFileName(ref, rocketName, ref.format)})` : ''} — MMRocket Sim`;
+  return `${dirty ? '*' : ''}${rocketDisplayName(rocketName)}${ref ? ` (${designFileBase(ref, rocketName) === fileStem(ref.name) ? ref.name : offeredDesignFileName(ref, rocketName, ref.format)})` : ''} — MMRocket Sim`;
 }
 
 /** Autosave is untrusted storage; an invalid name must not reach the header or Save As. */

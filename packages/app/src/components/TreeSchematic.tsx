@@ -16,7 +16,7 @@ import {
 } from '../services/schematicExport.js';
 import { captureExportDownloadFallback } from '../services/saveFile.js';
 import { noteText } from '../services/noteField.js';
-import { safeName } from '../services/fileName.js';
+import { rocketFileStem } from '../services/fileName.js';
 import { ImageExportMenu } from './ImageExportMenu.js';
 import { RulerGuides } from './RulerGuides.js';
 import { ROLL_BAR, ROLL_COL, RollControl } from './RollControl.js';
@@ -963,7 +963,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
                   // fallback, so a design named in Cyrillic saved "_-2d.svg"
                   // (audit 2026-09-22).
                   await downloadImage(schematicSvg(svg, scale, w, h, data),
-                    `${safeName(data.name)}-2d.svg`);
+                    `${rocketFileStem(data.name)}-2d.svg`);
                 } catch (e) {
                   reportFailure(`SVG export failed: ${noteText(e instanceof Error ? e.message : String(e))}`);
                 }
@@ -981,7 +981,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
                   const data = { ...exportData, spanM: layout.projectedSpanM, omittedFins };
                   const drawing = schematicSvg(svg, scale, w, h, data);
                   await downloadImage(await svgToImage(drawing, widthPx, format),
-                    `${safeName(data.name)}-2d.${IMAGE_FORMAT_EXT[format]}`, receiveFallback);
+                    `${rocketFileStem(data.name)}-2d.${IMAGE_FORMAT_EXT[format]}`, receiveFallback);
                 } catch (e) {
                   reportFailure(`Image export failed: ${noteText(e instanceof Error ? e.message : String(e))}`
                     + ' — try a smaller width, or use ⬇ SVG.');

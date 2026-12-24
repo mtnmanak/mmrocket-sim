@@ -1107,7 +1107,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // temperature help compares times of day. Neither adds a physical test.
     // SimResults and flyBuiltDesign tests cover both weighing disclosures.
     'components/LaunchPanel.tsx': reviewedCensus.app['components/LaunchPanel.tsx'] + 1,
-    'components/SimResults.tsx': reviewedCensus.app['components/SimResults.tsx'] - 2 + 1 + 1 + 1 + 7 + 8, // SimResults.test covers tiny opening wording and mixed bands.
+    'components/SimResults.tsx': reviewedCensus.app['components/SimResults.tsx'] - 2 + 1 + 1 + 1 + 7 + 8 - 2, // Dec21:S7a-b10 moves the vent comparisons to runDisplay.
     // The appended barometric cell converts to the selected altitude unit.
     // simStore tests cover a recorded zero and an unavailable measurement.
     // STAB-2 checks the saved display data in simStore.batchColumns.test.
@@ -1235,7 +1235,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // with no measured threshold. Batch print and export cases verify both.
     // STAB1 uses the shared verdict to color the printed design and launch margin.
     // designPrintReport.test exercises both caution lines with their recorded floors.
-    'services/designPrintReport.ts': reviewedCensus.app['services/designPrintReport.ts'] + 6, // recorded-limit disclosure is shared with Results
+    // Dec21:S7c-3, Dec21:S7f-7 and Dec21:S13b-3 add parts-table and recorded-evidence wording with no measured threshold.
+    'services/designPrintReport.ts': reviewedCensus.app['services/designPrintReport.ts'] + 6 + 3,
+    // Dec21:S7a-b10 moves the existing vent comparisons into the shared formatter.
+    // The Results vent cases and corrupt Cd print case cover the same boundaries.
+    'services/runDisplay.ts': 2,
     // S8-b4 counts XML root-name syntax, with mismatched-suffix coverage.
     'services/designFile.ts': reviewedCensus.app['services/designFile.ts'] + 1,
     // S1a-12 shares one CDATA opener literal across counting and rewriting.

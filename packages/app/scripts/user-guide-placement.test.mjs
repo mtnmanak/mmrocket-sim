@@ -5,6 +5,11 @@ import { compileGuide } from '../../../scripts/build-user-guide.mjs';
 const html = () => [...compileGuide().ts.matchAll(/"html": (".*")/g)]
   .map((match) => JSON.parse(match[1])).join('\n');
 
+it('Dec21:BX-15 describes the Rocket filename fallback with room for an export prefix', () => {
+  expect(html().match(/Generated filenames for that design[^.]+\./)?.[0])
+    .toBe('Generated filenames for that design use <strong>Rocket</strong> as the rocket’s name.');
+});
+
 it('S13a-11-8 explains the case-airframe exception in the Solid glossary entry', () => {
   const entry = html().match(/<p id="glossary-solid-filled"[^>]*>.*?<\/p>/)?.[0];
   expect(entry).toContain('Motor browser fit and Scale use the tube’s outside diameter');

@@ -219,8 +219,8 @@ describe('design file names', () => {
 
   it('falls back to the sanitized rocket name only when no file stem exists', () => {
     expect(designFileBase(null, 'Rocket name')).toBe('Rocket_name');
-    expect(designFileBase(null, undefined)).toBe('rocket');
-    expect(designFileBase(null, '')).toBe('rocket');
+    expect(designFileBase(null, undefined)).toBe('Rocket');
+    expect(designFileBase(null, '')).toBe('Rocket');
     expect(designFileBase(null, '火箭')).toBe('rocket');
   });
 
@@ -306,7 +306,8 @@ it.each([
 
 it('r3 review: accepting the generic suggestion for a blank rocket name still follows a later name', () => {
   for (const blank of ['', '   ', undefined]) {
-    const saved = savedDesignFileRef('rocket.ork', 'downloaded', 'ork', blank, null);
+    expect(offeredDesignFileName(null, blank, 'ork')).toBe('Rocket.ork');
+    const saved = savedDesignFileRef('Rocket.ork', 'downloaded', 'ork', blank, null);
     expect(saved.followsRocket).toBe(true);
     expect(offeredDesignFileName(saved, 'Plastic', 'ork')).toBe('Plastic.ork');
   }

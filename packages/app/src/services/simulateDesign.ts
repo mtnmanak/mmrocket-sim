@@ -1,5 +1,6 @@
 import { normalizeSafetyLimits, type SafetyLimits } from './safetyLimits.js';
 import { noteField, noteText } from './noteField.js';
+import { rocketDisplayName } from './fileName.js';
 import { configurationMotorLabel, flownMotorLabel, type MotorDbEntry } from './motorDb.js';
 import { labelCatalogue, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
 import { installedMounts } from './flightRunner.js';
@@ -291,7 +292,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
       motorCount: installed.reduce((sum, [id]) => sum + mountMotorCount(tree, id), 0),
     },
     launch: launchForReport,
-    rocketName: tree.name ?? 'Rocket',
+    rocketName: rocketDisplayName(tree.name),
     execMs,
     stageMotorInfo: branchMotors,
     boosterMotors: flownFiring

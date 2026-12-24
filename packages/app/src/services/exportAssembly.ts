@@ -15,6 +15,7 @@ import { stableJson, type DesignSnapshot } from './dirtyState.js';
 import { withFlownNozzles, type PublishedExitLookup } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
 import { nozzleForMountedEx, publishedExitSync } from './nozzleDb.js';
+import { rocketDisplayName } from './fileName.js';
 
 /** One synchronous snapshot for Save, share and the flight-data bundle.
  * Route-specific callbacks and save bookkeeping remain with the caller. */
@@ -39,7 +40,7 @@ export function prepareOrkExport(input: {
   const notes = [...new Set([
     ...delayNotes, ...(input.flightNotes ?? []), ...(fileMachAlt?.length ? [ORK_MACH_ALT_LOSS] : []),
   ])];
-  return { ...plan, design: { name: tree.name ?? 'My Rocket', tree, motors, launch, configs,
+  return { ...plan, design: { name: rocketDisplayName(tree.name), tree, motors, launch, configs,
     activeConfigId, measured, workingOverrides: detachedOverrides, flightData, notes } };
 }
 

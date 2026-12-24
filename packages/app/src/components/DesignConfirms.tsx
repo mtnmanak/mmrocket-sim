@@ -1,4 +1,6 @@
 import { Note } from './Note.js';
+import { rocketDisplayName } from '../services/fileName.js';
+import { noteField } from '../services/noteField.js';
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { RocketTree } from '@online-openrocket/engine';
 import type { FormatLossReport, LossyFormat } from '../services/formatLoss.js';
@@ -84,6 +86,7 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
     activeQuestion.current = question as string | null;
     if (visibleQuestion) visibleQuestion.current = activeQuestion.current;
   }, [question, visibleQuestion]);
+  const rocketName = noteField(rocketDisplayName(tree.name));
   return <div ref={queueRef} style={{ display: 'contents' }}>
       {lateOpen && question === 'late-open' && (
         <Modal label="Replace the current design" onClose={() => lateOpen(false)}>
@@ -131,7 +134,7 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
           <h2>Start a new design?</h2>
           <Note tier={unprotected || replaceLoss ? 'danger' : 'information'}>
             <p className="note-para">
-              This clears “{tree.name ?? 'the current rocket'}” — all components,
+              This clears “{rocketName}” — all components,
               overrides and the current simulation. Make sure it's saved as an
               .ork file first: Ctrl+Z brings the components back, but not the
               motors, the flight configurations, the Measured mass &amp; CG, the
@@ -156,11 +159,11 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
       {question === 'motor' && children}
       {pendingOpen && question === 'open' && (
         <Modal label="Unsaved changes" onClose={dismissOpen}>
-          <h2>Save “{tree.name ?? 'the current rocket'}” first?</h2>
+          <h2>Save “{rocketName}” first?</h2>
           <Note tier="danger">
             <p className="note-para">
               Opening “{pendingOpen.name}” replaces what is on screen, and
-              “{tree.name ?? 'the current rocket'}” has changes that are not in any
+              “{rocketName}” has changes that are not in any
               file you have saved. There is one autosave slot and the new design
               takes it, so those changes would be gone — Ctrl+Z does not reach
               across a file open.
@@ -210,7 +213,7 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
           <Note tier={unprotected || replaceLoss ? 'danger' : 'information'}>
             <p className="note-para">
               This link opens “{shareOffer.name}”. Your current design
-              “{tree.name ?? 'Rocket'}” will be replaced. If you want to keep
+              “{rocketName}” will be replaced. If you want to keep
               it, save it as an .ork file first — declining simply drops the
               link. Ctrl+Z will not put it back: the undo history starts over
               from the linked design.

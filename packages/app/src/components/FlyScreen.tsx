@@ -16,6 +16,7 @@ import { previousNotes } from '../services/noteArrangement.js';
 import type { WarningAckControls } from './WarningNotes.js';
 import { noteField, noteText } from '../services/noteField.js';
 import { Note } from './Note.js';
+import { rocketDisplayName } from '../services/fileName.js';
 import { ThrustBalanceNotes } from './ThrustBalanceNotes.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { sortConfigurations } from '../prefs/configurationSort.js';
@@ -143,7 +144,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
     // Focusable like the Results <main>: where the focus lands when a flight's last note goes with it.
     <main className="fly-screen" tabIndex={-1}>
       <div className="fly-head">
-        <span className="fly-name">{tree.name || 'Rocket'}</span>
+        <span className="fly-name">{rocketDisplayName(tree.name)}</span>
         {info && stab && (
           <span className={`fly-stability ${stab.cls}`}>
             <span aria-hidden="true">{stab.glyph}</span><span className={stab.short ? undefined : 'sr-only'}>{stab.label} </span> {formatStability(info, prefs.stabilityUnit)}
