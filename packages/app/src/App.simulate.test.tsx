@@ -2292,9 +2292,12 @@ describe('the Launch button and simulateFile fly an opened file the same', () =>
     const { out } = await fileCase(fixture('Show-off.CDX1'), 'Show-off.CDX1', CLASSIC);
     // J1: the quarter-A mount does not ignite; name the motor that fired.
     expect(out.run.motor).toBe('A8');
+    expect(out.result.events.filter(e => e.type === 'SIM_ABORT')).toEqual([
+      expect.objectContaining({ cause: 'DEPLOY_UNDER_THRUST' }),
+    ]);
     // RASAero imports the sustainer plugged, but Apogee lists only 2 and 4 s.
     expect(out.run.batchMounts).toContainEqual(expect.objectContaining({
-      motor: '1/4A2 (Custom simulation, plugged)', ignition: 'never',
+      motor: '1/4A2 (Custom simulation, plugged)', ignition: 'flight-stopped',
     }));
     expect(Object.keys(out.state.mountMotors).length).toBeGreaterThan(1);
   }, 60000);

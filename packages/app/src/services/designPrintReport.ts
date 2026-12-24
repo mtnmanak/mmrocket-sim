@@ -25,7 +25,7 @@ import { escapeXml } from './xmlUtil.js';
 import { printDocument } from './printDocument.js';
 import { couplerRingFitNote } from '../components/ringFit.js';
 import { noteText } from './noteField.js';
-import { runMotorName, completeFlightMotorCount, delayReportMotorNames, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, SAME_MOTOR_CONFIG_LABEL, unavailableBatchDelayText, unlitMountIds, validBatchMounts } from './batchLoadout.js';
+import { runMotorName, batchMotorConfigLabel, completeFlightMotorCount, delayReportMotorNames, flownLoadoutText, missingLaunchLoadoutDelayText, motorCountScope, mountDidNotIgnite, nonFlightDelayLabels, recordedPrimaryMountId, unavailableBatchDelayText, validBatchMounts } from './batchLoadout.js';
 import { formatDelayAverage, formatDelayBand, publishedDelayAverage, publishedDelayBand, PRINTED_AVERAGE_NOTE, PUBLISHED_DELAYS_URL } from './publishedDelays.js';
 
 export interface DesignPrintInput {
@@ -157,8 +157,8 @@ export function designPrintHtml(input: DesignPrintInput): string {
     const countScope = run.importedSummary ? 'scope not recorded' : motorCountScope(run);
     const installed = validBatchMounts(run.batchMounts)
       ? run.batchMounts.filter(m => m.role !== 'empty') : null;
-    const unlit = installed?.filter(m => m.ignition === 'never').reduce((sum, m) => sum + m.count, 0) ?? 0;
-    const motorConfig = run.motorConfig === 'single' ? SAME_MOTOR_CONFIG_LABEL : noteText(run.motorConfig ?? '');
+    const unlit = installed?.filter(mountDidNotIgnite).reduce((sum, m) => sum + m.count, 0) ?? 0;
+    const motorConfig = batchMotorConfigLabel(run);
     const motorConfigSuffix = motorConfig ? ` (${motorConfig})` : '';
     body.push(p(flightCardHeader(run)), p(`Run ID: ${run.id}`),
       // A batch row that records its flown loadout says it once, in the heading (closure review r4).
@@ -166,7 +166,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
         : [p(`Configuration: ${noteText(recordedConfiguration(run) ?? 'Unknown')}${motorConfigSuffix}`),
           p(runConfigurationHeading(run, u.altitude))]),
       p(`Motor count (${countScope}): ${run.motorCount ?? 'Unknown'}`),
-      p(installed ? `Complete flight motor count: ${installed.reduce((sum, m) => sum + m.count, 0)} (installed, including ${unlit} that never ignite).`
+      p(installed ? `Complete flight motor count: ${installed.reduce((sum, m) => sum + m.count, 0)} (installed, including ${unlit} that did not ignite).`
         : completeFlightMotorCount(run) && Number.isFinite(run.motorCount)
           ? `Complete flight motor count: ${run.motorCount!} (installed). Mount breakdown unavailable.`
           : 'Complete flight motor count: Unknown (not recorded).'),
@@ -180,15 +180,16 @@ export function designPrintHtml(input: DesignPrintInput): string {
     if (unavailableDelay) body.push(note(unavailableDelay, 'caution'));
     else if (validDelayResolution(run.delayResolution)) {
       const motorNames = delayReportMotorNames(run.delayResolution.mounts, run, motorMounts(tree).map(m => m.id!));
-      const unlitMounts = unlitMountIds(run);
-      const bands = run.delayResolution.mounts.map(m => unlitMounts.has(m.mountId) ? null : publishedDelayBand(m.motorIdentity, m.flownDelay));
-      const averages = run.delayResolution.mounts.map((m, i) => unlitMounts.has(m.mountId) || bands[i] ? null : publishedDelayAverage(m.motorIdentity, m.flownDelay));
+      const excluded = nonFlightDelayLabels(run);
+      const bands = run.delayResolution.mounts.map(m => excluded.has(m.mountId) ? null : publishedDelayBand(m.motorIdentity, m.flownDelay));
+      const averages = run.delayResolution.mounts.map((m, i) => excluded.has(m.mountId) || bands[i] ? null : publishedDelayAverage(m.motorIdentity, m.flownDelay));
       const anyBand = bands.some(b => b !== null);
       const anyAverage = averages.some(a => a !== null);
       const anyPublished = anyBand || anyAverage;
       const rows = run.delayResolution.mounts.map((m, i) => {
         const mount = `<tr><th scope="row">${e(`${m.mountName} (${m.mountId})`)}</th><td>${e(noteText(motorNames?.get(m.mountId) ?? '—'))}</td>`;
-        if (unlitMounts.has(m.mountId)) return `${mount}<td>${e(m.motorIdentity)}</td><td>—</td><td>${e(m.mode)}</td><td>Unavailable</td><td>Unavailable</td><td>Did not ignite</td>${anyPublished ? '<td>—</td>' : ''}</tr>`;
+        const ignition = excluded.get(m.mountId);
+        if (ignition) return `${mount}<td>${e(m.motorIdentity)}</td><td>—</td><td>${e(m.mode)}</td><td>Unavailable</td><td>Unavailable</td><td>${e(ignition)}</td>${anyPublished ? '<td>—</td>' : ''}</tr>`;
         const flown = m.flownDelay === 'plugged' ? 'plugged — no ejection charge' : sec(m.flownDelay);
         const marks = (m.exception === 'plugged-on-charge' ? ' · hypothetical charge (motor sold plugged)' : '')
           + (m.mode === 'auto' && m.rawOptimum !== null && m.rawOptimum < 0 ? ' · limited by burnout' : '')
@@ -208,11 +209,14 @@ export function designPrintHtml(input: DesignPrintInput): string {
       if (anyBand) body.push(p('Published test delays: the shortest and longest delay measured when that motor was fired at that delay setting in its certification tests, and how many motors were fired. The flight fires the charge at exactly the flown delay. A real charge can fire anywhere in that range, and the tests are a small sample of motors, not a guarantee: it can fire outside it too.'));
       if (anyAverage) body.push(`<p>${e(PRINTED_AVERAGE_NOTE)} Source: <a href="${e(PUBLISHED_DELAYS_URL)}" target="_blank" rel="noopener noreferrer">AeroTech’s certification documents</a>.</p>`);
     } else {
-      body.push(note(run.delayResolution === undefined
+      const primaryId = recordedPrimaryMountId(run, '');
+      const primaryLate = installed?.some(m => m.mountId === primaryId && m.ignition === 'after-landing');
+      if (primaryLate) body.push(p('Primary motor ejection delay flown: Ignited after landing'));
+      else body.push(note(run.delayResolution === undefined
         ? 'Legacy scalar delay evidence. Other mounts’ delays are not recorded. The summary optimum is not established as a primary-mount charge delay.'
         : 'Per-mount delay evidence is invalid or incomplete. Only the recorded scalar summary is shown; other mounts’ delays cannot be established. The summary optimum is not established as a primary-mount charge delay.', 'caution'),
-      p(`Primary motor ejection delay flown: ${run.delayS === Infinity ? 'plugged — no ejection charge' : sec(run.delayS)}`),
-      p(`${run.delayS === Infinity ? 'Hypothetical motor-eject recommendation (primary motor has no ejection charge). ' : ''}Legacy summary optimum: ${sec(run.optimumDelayS)}; recommended drill-to-fit delay: ${sec(run.recommendedDelayS)}`));
+        p(`Primary motor ejection delay flown: ${run.delayS === Infinity ? 'plugged — no ejection charge' : sec(run.delayS)}`),
+        p(`${run.delayS === Infinity ? 'Hypothetical motor-eject recommendation (primary motor has no ejection charge). ' : ''}Legacy summary optimum: ${sec(run.optimumDelayS)}; recommended drill-to-fit delay: ${sec(run.recommendedDelayS)}`));
     }
     const results = [
       p(`Apogee: ${val('altitude', run.maxAltitude)}; time to apogee: ${sec(run.timeToApogee)}`),

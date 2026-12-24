@@ -41,7 +41,7 @@ it.each([INITIAL_UNITS, IMPERIAL_UNITS])('126 formats skipped motor dimensions i
 it('round 3 discloses each target delay policy in both the offer and receipt', () => {
   const host = document.createElement('div'); const root = createRoot(host);
   const motor = { ...testMotor(false, 10), label: 'K550W-10' };
-  const plan = { targets: [{ id: '2', name: 'MMT 2', replaces: 'Previous', loadLabel: 'K550W (auto delay)' },
+  const plan = { targets: [{ id: '2', name: 'MMT 2', replaces: 'Previous', loadLabel: 'K550W (auto delay)', boreAssumed: true as const },
     { id: '3', name: 'MMT 3', loadLabel: 'K550W-7' }], skipped: [] };
   for (const loaded of [false, true]) {
     act(() => root.render(<PrefsProvider><OtherMountOffer motor={motor} plan={plan} loaded={loaded}
@@ -49,6 +49,7 @@ it('round 3 discloses each target delay policy in both the offer and receipt', (
     expect(host.querySelector('p')!.textContent).not.toContain('-10');
     expect(host.textContent).toContain('K550W (auto delay)');
     expect(host.textContent).toContain('K550W-7');
+    expect(host.textContent).toContain('Estimated bore for MMT 2. Check that the motor fits the real tube before flying.');
   }
   act(() => root.unmount());
 });

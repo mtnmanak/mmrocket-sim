@@ -266,13 +266,39 @@ it('Round 2 counts every recorded installed motor, including never ignition but 
   ];
   const selected = { ...run, batch: true, batchMounts };
   expect(doc(designPrintHtml({ ...input, run: selected })).textContent)
-    .toContain('Complete flight motor count: 5 (installed, including 3 that never ignite).');
+    .toContain('Complete flight motor count: 5 (installed, including 3 that did not ignite).');
   for (const batch of [false, 'true' as never]) {
     expect(doc(designPrintHtml({ ...input, run: { ...selected, batch } })).textContent)
-      .toContain('Complete flight motor count: 5 (installed, including 3 that never ignite).');
+      .toContain('Complete flight motor count: 5 (installed, including 3 that did not ignite).');
   }
   expect(doc(designPrintHtml({ ...input, run: { ...selected, batchMounts: [{ ...batchMounts[0]!, count: 0 }] } })).textContent)
     .toContain('Complete flight motor count: Unknown (not recorded).');
+});
+it('Dec21:BX-10 prints a stopped motor with neutral count wording and a late motor with a qualified delay', () => {
+  const delayResolution = testResolution([['a', testMotor(false, 5)], ['b', testMotor(false, 5)], ['c', testMotor(false, 5)]], [5, 5, 5]);
+  const batchMounts: NonNullable<SimRun['batchMounts']> = [
+    { mountId: 'a', mountName: 'A', role: 'candidate', motor: 'A', count: 1 },
+    { mountId: 'b', mountName: 'B', role: 'kept', motor: 'B', count: 1, ignition: 'flight-stopped' },
+    { mountId: 'c', mountName: 'C', role: 'kept', motor: 'C', count: 1, ignition: 'after-landing' },
+  ];
+  const d = doc(designPrintHtml({ ...input, run: { ...run, delayResolution, batchMounts } }));
+  expect(d.textContent).toContain('Complete flight motor count: 3 (installed, including 1 that did not ignite).');
+  const rows = d.querySelectorAll('table[aria-label="Per-mount ejection delays"] tbody tr');
+  expect(rows[2]!.querySelector('td:last-child')!.textContent).toBe('Ignited after landing');
+});
+
+it('Dec21:S3a-7 prints the per-cluster qualifier on a pod-inclusive mixed result', () => {
+  const selected = { ...run, batch: true, motorConfig: 'mixed 2+2', motorCount: 8 };
+  expect(doc(designPrintHtml({ ...input, run: selected })).textContent).toContain('mixed 2+2 per cluster');
+});
+
+it('Dec21:S7a-b2 qualifies the primary delay in print when only the late loadout evidence is usable', () => {
+  const selected: SimRun = { ...run, delayS: 7, batchMounts: [
+    { mountId: 'a', mountName: 'A', role: 'candidate', motor: 'A', count: 1, ignition: 'after-landing' },
+  ] };
+  const d = doc(designPrintHtml({ ...input, run: selected }));
+  expect(d.textContent).toContain('Primary motor ejection delay flown: Ignited after landing');
+  expect(d.textContent).not.toContain('Primary motor ejection delay flown: 7 s');
 });
 it.each([0.0099, 0.0101, 0.01025, 0.0103])('HF7 r2 prints the shared advice beside the ring opening for tube radius %s m', radius => {
   const ring: ComponentNode = { type: 'centeringring', id: 'ring', innerRadius: 0.01, length: 0.003 };

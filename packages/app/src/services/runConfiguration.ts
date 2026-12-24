@@ -3,7 +3,8 @@ import { describeRecordedOverride } from './flightOverrideSummary.js';
 import { batchLoadoutText, LOADOUT_UNAVAILABLE } from './batchLoadout.js';
 import { noteField, noteText } from './noteField.js';
 
-type ConfigurationRecord = Pick<SimRun, 'flightConfig' | 'flightConfigId' | 'flightOverrides' | 'batch' | 'batchMounts' | 'delayResolution' | 'importedSummary' | 'importedConfigVerified' | 'inactiveStagesFlown' | 'batchLoadoutUnavailable'>;
+type ConfigurationRecord = Pick<SimRun, 'flightConfig' | 'flightConfigId' | 'flightOverrides' | 'batch' | 'batchMounts' | 'delayResolution' | 'importedSummary' | 'importedConfigVerified' | 'inactiveStagesFlown' | 'batchLoadoutUnavailable'>
+  & Partial<Pick<SimRun, 'motor' | 'motorDisplayName' | 'motorConfig' | 'batchTargetMountIds'>>;
 
 export function inactiveStagesDisclosure(names?: readonly string[]): string {
   if (!names?.length) return '';

@@ -547,13 +547,27 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
     expect(runArg()).toHaveProperty('unresolvedMotors', ['Unresolved Z999']);
   });
 
-  it('r2 leaves a delayed launch motor out of the flown label when no motor ignited', async () => {
+  it('Dec21:BX-10 distinguishes a delayed Launch motor from Never when the flight stopped first', async () => {
     const input = recorded();
     input.derived.assigned[0]![1].ignition = { event: 'launch', delay: 5 };
+    input.derived.assigned[1]![1].ignition = { event: 'never', delay: 0 };
     Object.assign(input.built.rocket, recordingHandle(0, [{ type: 'SIM_ABORT', time: 0, cause: 'NO_MOTORS_FIRED' }]));
     await flyBuiltDesign(input);
     expect(runArg().flightConfig).toBe('No motors');
-    expect(runArg().batchMounts?.map(m => m.ignition)).toEqual(['never', 'never']);
+    expect(runArg().batchMounts?.map(m => m.ignition)).toEqual(['flight-stopped', 'never']);
+  });
+
+  it('Dec21:BX-10 records Never for a sustainer waiting on a plugged booster when the flight landed', async () => {
+    const input = recorded();
+    const sustainer = input.derived.assigned[0]![1];
+    const booster = input.derived.assigned[1]![1];
+    sustainer.ignition = { event: 'ejectioncharge', delay: 0 };
+    booster.spec = { ...booster.spec, ejectionDelay: Infinity };
+    Object.assign(input.built.rocket, recordingHandle(0.4, [
+      { type: 'IGNITION', time: 0, motorMountId: 'm-boo' }, { type: 'GROUND_HIT', time: 5 },
+    ]));
+    await flyBuiltDesign(input);
+    expect(runArg().batchMounts?.map(m => m.ignition)).toEqual(['never', undefined]);
   });
 
   it('r2 trusts recorded ignition IDs over the configured ignition and uses that motor’s scalars', async () => {

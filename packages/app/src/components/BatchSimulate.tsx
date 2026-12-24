@@ -54,7 +54,7 @@ import { captureExportDownloadFallback, downloadBlob } from '../services/saveFil
 import { batchMatchingMounts, batchMountDisclosure, batchTargetIgnition, batchTargetsDefault, type BatchUnmatchedRefs } from '../services/batchMountDisclosure.js';
 import { flightWarningCode, formatWarning, LATE_IGNITION_CODE } from '../services/simWarnings.js';
 import { batchRingSplits, batchRingSubset } from '../services/batchRing.js';
-import { batchLoadoutText, candidateDelayText, LOADOUT_UNAVAILABLE, SAME_MOTOR_CONFIG_LABEL, unlitMountIds, validBatchMounts } from '../services/batchLoadout.js';
+import { batchLoadoutText, batchMotorConfigLabel, candidateDelayText, LOADOUT_UNAVAILABLE, nonFlightDelayLabels, SAME_MOTOR_CONFIG_LABEL, validBatchMounts } from '../services/batchLoadout.js';
 import { knownUnlitIgnition } from '../services/ignitionEvent.js';
 import { noteFlags } from '../services/importNotes.js';
 import { noteText } from '../services/noteField.js';
@@ -126,12 +126,12 @@ const PAIRS_NAME = 'mixed 4+2 / 2+2+2';
 export const PLUGGED_DELAY_MARK = ' · opt., hypothetical charge';
 
 export function batchDelayCell(run: (Pick<SimRun, 'delayS'> & Parameters<typeof candidateDelayText>[0]) | undefined, optimumForPlugged?: boolean): ReactNode {
-  const unlit = unlitMountIds(run);
-  const hypothetical = run?.delayResolution?.mounts.filter(m => m.exception === 'plugged-on-charge' && !unlit.has(m.mountId));
+  const excluded = nonFlightDelayLabels(run);
+  const hypothetical = run?.delayResolution?.mounts.filter(m => m.exception === 'plugged-on-charge' && !excluded.has(m.mountId));
   return <>
     {run ? candidateDelayText(run, 'flownDelay', v => `${v}s`) ?? (Number.isFinite(run.delayS) ? `${run.delayS}s` : 'P') : '—'}
     {hypothetical?.length ? <div className="motor-db-meta">Hypothetical charge: {hypothetical.map(m => `${noteText(m.mountName)}: ${m.flownDelay}s`).join('; ')}</div>
-      : optimumForPlugged && unlit.size === 0 && <span className="motor-db-meta">{PLUGGED_DELAY_MARK}</span>}
+      : optimumForPlugged && excluded.size === 0 && <span className="motor-db-meta">{PLUGGED_DELAY_MARK}</span>}
   </>;
 }
 
@@ -637,7 +637,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   };
   const xlsxBlob = () => {
     const all = exportRuns();
-    const configs = [...new Set(all.map((r) => r.motorConfig ?? ''))].filter((c) => c.startsWith('mixed'));
+    const configs = [...new Set(all.filter(r => r.motorConfig?.startsWith('mixed')).map(batchMotorConfigLabel))];
     // Combination batches get one tab per config PLUS an everything tab.
     const sheets: Sheet[] = configs.length === 0
       ? [{ name: 'Batch', ...runsToTable(all, prefs.units, railThreshold, provenance, exportOptions) }]
@@ -647,7 +647,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
           ? [{ name: SAME_MOTOR_CONFIG_LABEL, ...runsToTable(all.filter((r) => !r.motorConfig?.startsWith('mixed')), prefs.units, railThreshold, provenance, exportOptions) }] : []),
         ...configs.map((c) => ({
           name: `Mixed ${c.replace('mixed ', '')}`,
-          ...runsToTable(all.filter((r) => r.motorConfig === c), prefs.units, railThreshold, provenance, exportOptions),
+          ...runsToTable(all.filter((r) => batchMotorConfigLabel(r) === c), prefs.units, railThreshold, provenance, exportOptions),
         })),
       ];
     return new Blob([sheetsToXlsx(sheets) as BlobPart], { type: XLSX_MIME });
@@ -1237,8 +1237,9 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                   const stability = run ? runStabilityState(run) : null;
                   const ignitionWarning = run?.simWarnings?.find(w => flightWarningCode(w) === LATE_IGNITION_CODE);
                   const lateIgnition = ignitionWarning ? formatWarning(ignitionWarning) : undefined;
-                  const unresolvedIndex = run ? commentTypesOf(run)?.indexOf('unresolved-motors') ?? -1 : -1;
-                  const unresolved = run && unresolvedIndex >= 0 ? commentsOf(run)[unresolvedIndex]?.text : undefined;
+                  const commentTypes = run ? commentTypesOf(run) : undefined;
+                  const cautions = run && commentTypes ? commentsOf(run).filter((_, i) =>
+                    commentTypes[i] === 'unresolved-motors' || commentTypes[i] === 'nozzle-data-unavailable') : [];
                   const rowRodLimit = effectiveSafetyLimits(run?.safetyLimits).minRodExitVelocity;
                   const rowRailThreshold = railThreshold ?? rowRodLimit;
                   const rowRailLabel = railLabel(rowRodLimit);
@@ -1282,7 +1283,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                       <ThrustBalanceMark warnings={run?.simWarnings ?? []} />
                       <MotorFitMark warnings={run?.simWarnings ?? []} units={prefs.units} />
                       {lateIgnition && <Note as="p" tier="danger">{lateIgnition.label}. {lateIgnition.detail}</Note>}
-                      {unresolved && <Note as="p" tier="caution">{unresolved}</Note>}
+                      {cautions.map(({ text }) => <Note key={text} as="p" tier="caution">{text}</Note>)}
                       {run?.simWarnings?.filter(w => w.key === 'PLUGGED_CHARGE_MISSING').map(w =>
                         <Note key={w.key} as="p" tier="caution">{w.message}</Note>)}
                       {run?.pluggedChargeConsequences?.map((text, i) => <Note key={i} as="p" tier="danger">{text}</Note>)}

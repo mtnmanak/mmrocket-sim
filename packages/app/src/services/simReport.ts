@@ -76,7 +76,7 @@ export interface BatchMountRecord {
   motor: string | null;
   /** Physical motors: cluster times enclosing pod multiplicity. */
   count: number;
-  ignition?: 'never';
+  ignition?: 'never' | 'flight-stopped' | 'after-landing';
 }
 
 /**
@@ -1383,7 +1383,7 @@ export function changedSinceRun(run: SimRun, cur: DesignMatchKey | null): string
     if (!run.batch && !run.motorConfig && !run.importedSummary && validBatchMounts(run.batchMounts)) {
       // Older Launch totals counted installed motors, including Never mounts.
       const firingCount = run.batchMounts.reduce((sum, mount) =>
-        mount.role === 'empty' || mount.ignition === 'never' ? sum : sum + mount.count, 0);
+        mount.role === 'empty' || mount.ignition !== undefined ? sum : sum + mount.count, 0);
       orderOnly = firingCount === 2 && launchMountCountsMatch(run);
     } else {
       orderOnly = run.motorCount === 2 && (run.completeMotorCount === true || launchMountCountsMatch(run));
@@ -2349,6 +2349,23 @@ function extractDeployments(
 }
 
 /** Last finite sample of a symbol-keyed series (wire NaN arrives as null). */
+function stoppedFlightBranches(result: FlightResult) {
+  const branches = [
+    { events: result.events, series: result.series, name: undefined },
+    ...boosterBranches(result),
+  ];
+  const landings = branchLandings(branches);
+  return branches.flatMap((branch, index) => {
+    const abort = branch.events?.find(e => e.type === 'SIM_ABORT');
+    return abort || !landings.has(branch) ? [{ branch, index, abort }] : [];
+  });
+}
+
+/** Apply the report's branch-stop rules before the run has been built. */
+export function flightStoppedEarly(result: FlightResult): boolean {
+  return stoppedFlightBranches(result).length > 0;
+}
+
 /**
  * A SIM_ABORT event rendered as an engine warning, so an aborted flight travels
  * through the one channel the report, the notices and the CSV already read.
@@ -2366,16 +2383,10 @@ function abortWarnings(result: FlightResult, maxFlightTimeS: number): EngineWarn
   // branch, and the kernel can abort that one alone — leaving the sustainer's
   // numbers perfectly good while the booster's truncated apogee is rendered
   // beside them as if it were a real flight. `result.events` is branch 0.
-  const branches: { name?: string; events: FlightEvent[]; series: FlightSeries }[] = [
-    { events: result.events ?? [], series: result.series },
-    ...boosterBranches(result).map((b) => ({ name: b.name, events: b.events ?? [], series: b.series })),
-  ];
   const out: EngineWarning[] = [];
-  const landings = branchLandings(branches);
-  for (const [index, b] of branches.entries()) {
-    const abort = b.events.find((e) => e.type === 'SIM_ABORT');
+  for (const { branch: b, index, abort } of stoppedFlightBranches(result)) {
     if (!abort) {
-      if (!landings.has(b)) out.push(incompleteFlightWarning(b.name, b.series.time.at(-1), index > 0, maxFlightTimeS));
+      out.push(incompleteFlightWarning(b.name, b.series.time.at(-1), index > 0, maxFlightTimeS));
       continue;
     }
     const when = Number.isFinite(abort.time) ? ` at T+${abort.time.toFixed(2)} s` : '';
@@ -2977,11 +2988,12 @@ export function buildSimRun(input: {
   const groupDelays: RunGroupDelay[] = [];
   if (input.batch && input.batchGroups && delayResolution) {
     const byId = new Map(delayResolution.mounts.map(mount => [mount.mountId, mount]));
+    const afterLanding = new Set(input.batchMounts?.filter(mount => mount.ignition === 'after-landing').map(mount => mount.mountId));
     for (const [index, ids] of input.batchGroups.entries()) {
       const mounts = ids.flatMap(id => {
         const record = byId.get(id);
         if (!record?.mountPath) return [];
-        const fired = ignited.has(id);
+        const fired = ignited.has(id) && !afterLanding.has(id);
         return [{ mountPath: record.mountPath, delayS: fired ? record.flownDelay : null,
           ...(fired ? {} : { ignited: false }) }];
       });

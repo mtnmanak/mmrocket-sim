@@ -26,6 +26,7 @@ export function OtherMountOffer({ motor, plan, loaded, onLoad, onUndo, onDismiss
   const family = flownMotorLabel(mountedDelayEntry(motor, catalogue), NaN, catalogue) ?? baseLabel(motor.label);
   const count = plan.targets.length;
   const mounts = `${count} ${count === 1 ? 'mount' : 'mounts'}`;
+  const estimated = plan.targets.filter(t => t.boreAssumed).map(t => noteField(t.name));
   return <div className="other-mount-offer">
     {loaded ? <>
       <p>Loaded {noteField(family)} into {mounts}.</p>
@@ -33,7 +34,7 @@ export function OtherMountOffer({ motor, plan, loaded, onLoad, onUndo, onDismiss
       <button ref={undoButton} className="file-btn" onClick={onUndo}>Undo</button>
       <button className="file-btn" onClick={onDismiss}>Dismiss</button>
     </> : <>
-      <p>Also load {noteField(family)} into the other {mounts} in this stage that {count === 1 ? 'fits' : 'fit'} (⌀{dimension(motor.spec.diameter)})?</p>
+      <p>Also load {noteField(family)} into the other {mounts} in this stage{estimated.length ? '' : count === 1 ? ' that fits' : ' that fit'} (⌀{dimension(motor.spec.diameter)})?</p>
       <p>{plan.targets.map(t => `${noteField(t.name)}${t.replaces ? ` (replaces ${noteField(t.replaces)})` : ''}`).join(', ')}.</p>
       <p>{plan.targets.map(t => `${noteField(t.name)} will use ${noteField(t.loadLabel ?? motor.label)}`).join('; ')}.</p>
       <button className="file-btn" onClick={onLoad}>Load into {mounts}</button>
@@ -42,5 +43,6 @@ export function OtherMountOffer({ motor, plan, loaded, onLoad, onUndo, onDismiss
         ? `too narrow for ⌀${dimension(motor.spec.diameter)}` : t.reason === 'short'
           ? `too short for ${noticeQuantity('motorDimensions', motor.spec.length, prefs.units, { against: t.limit })}` : 'a different bore'})`).join(', ')}.</p>}
     </>}
+    {estimated.length > 0 && <p>Estimated bore for {estimated.join(', ')}. Check that the motor fits the real tube before flying.</p>}
   </div>;
 }

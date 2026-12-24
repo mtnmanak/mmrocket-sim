@@ -1,9 +1,11 @@
-import type { RocketTree } from '@online-openrocket/engine';
+import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import { mountBore } from '../tree/scaleRocket.js';
 import { kernelStageIdByNode, motorMounts, mountName } from '../tree/treeModel.js';
 import { motorLengthLimit } from '../tree/motorLength.js';
-import { diameterClass, fitsMount, MOUNT_TOLERANCE_MM } from './motorDb.js';
+import { kernelNum } from '../tree/kernelDefaults.js';
+import { diameterClass, fitsMount, MOUNT_TOLERANCE_MM, nearestCommonClass } from './motorDb.js';
+import { hasAssumedMotorBore } from './assumedBore.js';
 import { motorIdentity } from './hardwareMass.js';
 import { canDrillToDelay, delayPolicy, fixedPluggedOnly } from './motorDelayPolicy.js';
 import { mountedDelayEntry } from './motorLabels.js';
@@ -49,7 +51,7 @@ export function restoreOtherMountStages(tree: RocketTree, changes: ReturnType<ty
   }) };
 }
 
-/** Inherit the target's policy, including valid Custom settings on verified fixed families. */
+/** Inherit the target's delay when the new motor offers it. */
 export function otherMountMotor(fresh: MountMotor, old?: MountMotor, ref?: OrkMotorRef): MountMotor {
   const { padMassKg: _mass, padMassWeighedWith: _set, ...unweighed } = fresh;
   const next = { ...unweighed, ignition: old?.ignition ?? fresh.ignition };
@@ -58,13 +60,11 @@ export function otherMountMotor(fresh: MountMotor, old?: MountMotor, ref?: OrkMo
   if (fixedPluggedOnly(policy)) return withDelay(next, Infinity);
   if (fresh.spec.ejectionDelay === Infinity && !fresh.meta.autoDelay) return withAuto(next, false);
   if (!old && !ref) return next;
-  if (old ? old.meta.autoDelay : ref?.autoDelay) return withAuto(next, true);
+  if (old ? old.meta.autoDelay : ref?.autoDelay && !ref.rktEveryDelay) return withAuto(next, true);
   // RockSim's "every delay" states none: its number, or plugged, only stood in for a motor the app could not match.
   const delay = old ? old.spec.ejectionDelay : ref!.rktEveryDelay ? undefined : ref!.delay;
-  const options = fresh.meta.availableDelays ?? [];
+  const options = policy.kind === 'fixed' ? policy.soldDelays : fresh.meta.availableDelays ?? [];
   if (delay !== undefined) {
-    // Preserve an inherited fixed-family setting as a labelled Custom simulation.
-    if (policy.kind === 'fixed' && Number.isFinite(delay) && delay >= 0) return withDelay(next, delay);
     // Dec21:S1e-g1: an adjustable motor also keeps a delay it can be drilled to.
     if (delay === Infinity || options.includes(delay) || canDrillToDelay(entry, delay)) return withDelay(next, delay);
   }
@@ -88,13 +88,24 @@ function peers(tree: RocketTree, sourceId: string) {
   return stage === undefined ? [] : motorMounts(tree).filter(m => stages.get(m.id!) === stage);
 }
 
-function boreSkipReason(boreMm: number, sourceBoreMm: number, motorDiameterMm: number) {
-  if (!fitsMount(boreMm, { diameter: motorDiameterMm })) return 'narrow';
-  // Group peers by rounded bore while checking casing fit at the measured bore.
-  const peerBore = Math.round(boreMm), sourceBore = Math.round(sourceBoreMm);
-  if (diameterClass(peerBore) !== diameterClass(sourceBore)
-    && Math.abs(peerBore - sourceBore) > MOUNT_TOLERANCE_MM) return 'bore';
-  return null;
+/**
+ * The case sizes a mount can stand for. An estimated wall leaves two readings: a thick 38 mm tube is nearest 38 by its
+ * outside diameter only, a thin 29 mm airframe (34 mm outside) nearest 29 by its estimated bore only.
+ */
+function boreGroupsMm(mount: ComponentNode): number[] {
+  return hasAssumedMotorBore(mount)
+    ? [nearestCommonClass(kernelNum(mount, 'outerRadius') * 2000), nearestCommonClass(mountBore(mount) * 1000)]
+    : [Math.round(mountBore(mount) * 1000)];
+}
+
+const sameBoreGroup = (a: readonly number[], b: readonly number[]): boolean => a.some(x => b.some(y =>
+  diameterClass(x) === diameterClass(y) || Math.abs(x - y) <= MOUNT_TOLERANCE_MM));
+
+function boreSkipReason(mount: ComponentNode, sourceGroupsMm: readonly number[], motorDiameterMm: number) {
+  // The outside diameter still bounds what can fit when the wall is estimated.
+  const fitDiameterMm = hasAssumedMotorBore(mount) ? kernelNum(mount, 'outerRadius') * 2000 : mountBore(mount) * 1000;
+  if (!fitsMount(fitDiameterMm, { diameter: motorDiameterMm })) return 'narrow';
+  return sameBoreGroup(boreGroupsMm(mount), sourceGroupsMm) ? null : 'bore';
 }
 
 /** Pending offers track exact bores. Loaded receipts track whether each bore still fits the pick. */
@@ -102,10 +113,10 @@ export function otherMountShape(tree: RocketTree, sourceId: string, loadedMotorD
   const stages = kernelStageIdByNode(tree);
   const mounts = peers(tree, sourceId);
   const source = mounts.find(m => m.id === sourceId);
-  const sourceBoreMm = source ? mountBore(source) * 1000 : 0;
+  const sourceBoresMm = source ? boreGroupsMm(source) : [];
   return JSON.stringify(mounts.map(m => [m.id, stages.get(m.id!), mountName(m),
-    loadedMotorDiameterMm === undefined || !source ? mountBore(m)
-      : boreSkipReason(mountBore(m) * 1000, sourceBoreMm, loadedMotorDiameterMm) === null,
+    loadedMotorDiameterMm === undefined || !source ? [mountBore(m), hasAssumedMotorBore(m), boreGroupsMm(m)]
+      : boreSkipReason(m, sourceBoresMm, loadedMotorDiameterMm) === null,
     motorLengthLimit(m)]));
 }
 
@@ -114,17 +125,16 @@ export function otherMountPlan(tree: RocketTree, motors: Record<string, MountMot
   const names = mountNamesOf(motorMounts(tree));
   const mounts = peers(tree, sourceId);
   const sourceMount = mounts.find(m => m.id === sourceId);
-  const targets: { id: string; name: string; replaces?: string; loadLabel?: string }[] = [];
+  const targets: { id: string; name: string; replaces?: string; loadLabel?: string; boreAssumed?: true }[] = [];
   const skipped: { id: string; name: string; reason: 'narrow' | 'bore' | 'short'; limit?: number }[] = [];
   if (!source || !sourceMount) return { targets, skipped };
-  const sourceBore = mountBore(sourceMount) * 1000;
+  const sourceBores = boreGroupsMm(sourceMount);
   for (const mount of mounts) {
     const id = mount.id!;
     if (id === sourceId) continue;
     const name = names[id]!;
-    const bore = mountBore(mount) * 1000;
     const limit = motorLengthLimit(mount);
-    const boreSkip = boreSkipReason(bore, sourceBore, source.spec.diameter * 1000);
+    const boreSkip = boreSkipReason(mount, sourceBores, source.spec.diameter * 1000);
     if (boreSkip) skipped.push({ id, name, reason: boreSkip });
     else if (limit !== null && source.spec.length > limit + 1e-9) skipped.push({ id, name, reason: 'short', limit });
     else {
@@ -133,7 +143,8 @@ export function otherMountPlan(tree: RocketTree, motors: Record<string, MountMot
       const next = otherMountMotor(source, old, ref);
       if (old && sameMotor(old, next)) continue;
       const replaces = old?.label ?? ref?.designation;
-      targets.push({ id, name, loadLabel: next.label, ...(replaces ? { replaces } : {}) });
+      targets.push({ id, name, loadLabel: next.label, ...(replaces ? { replaces } : {}),
+        ...(hasAssumedMotorBore(mount) ? { boreAssumed: true } : {}) });
     }
   }
   return { targets, skipped };

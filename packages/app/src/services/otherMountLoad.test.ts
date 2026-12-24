@@ -162,7 +162,7 @@ it('Dec21:S1e-g1 keeps a target delay the adjustable motor can be drilled to, an
   const fixed = MOTOR_DB.find(m => { const p = delayPolicy(m); return p.kind === 'fixed' && p.soldDelays.filter(d => Number.isFinite(d)).length > 2
     && !p.soldDelays.includes(7) && delayOptions(m).length > 2; })!;
   const sold = mountMotorFromDb(fixed, { ...motor.spec, ejectionDelay: defaultDelay(fixed)! }, defaultDelay(fixed)!, motor.ignition);
-  expect(unmatched(sold, 7, false)).toBe(7);
+  expect(unmatched(sold, 7, false)).toBe(defaultDelay(fixed));
   for (const [from, own] of [[pick, defaultDelay(row)], [sold, defaultDelay(fixed)]] as const) for (const delay of [7, Infinity]) expect(unmatched(from, delay, true)).toBe(own);
 });
 
@@ -265,11 +265,64 @@ it('round 4 restores raw stage reconciliation fields without reverting children 
   expect(otherMountStagesHold({ ...after, components: [] }, changes)).toBe(false);
 });
 
-it('keeps a fixed-family inherited non-sold setting as a Custom simulation', () => {
-  const row = { ...labelMotor('F25W', 'AeroTech', 'peer-f25'), delays: '4,6,7,9', delayAdjustable: false };
-  const deck = testMotor(false, 6);
-  const fresh = mountMotorFromDb(row, { ...deck.spec, designation: 'F25W' }, 6, deck.ignition);
-  const loaded = otherMountMotor(fresh, testMotor(false, 7));
-  expect(loaded).toMatchObject({ label: 'F25W (Custom simulation, 7 s)', spec: { ejectionDelay: 7 }, meta: { autoDelay: false } });
-  expect(otherMountMotor(fresh, testMotor(false, 4))).toMatchObject({ label: 'F25-4W', spec: { ejectionDelay: 4 } });
+it('Dec21:BX-11 previews and loads the longest sold D13W delay in place of a C6-5 delay', () => {
+  const row = { ...labelMotor('D13W', 'AeroTech', 'peer-d13'), type: 'single-use', delays: '4,7,10', delayAdjustable: false };
+  const deck = testMotor(false, 7);
+  const fresh = mountMotorFromDb(row, { ...motor.spec, designation: 'D13W', ejectionDelay: 7 }, 7, deck.ignition);
+  const old = { ...testMotor(false, 5), label: 'C6-5' };
+  expect(otherMountPlan(tree([mount('peer')]), { source: fresh, peer: old }, 'source').targets)
+    .toMatchObject([{ id: 'peer', replaces: 'C6-5', loadLabel: 'D13-10W' }]);
+  expect(otherMountMotor(fresh, old)).toMatchObject({ label: 'D13-10W', spec: { ejectionDelay: 10 }, meta: { autoDelay: false } });
+  expect(otherMountMotor(fresh, testMotor(false, 4)).spec.ejectionDelay).toBe(4);
+  expect(otherMountMotor(fresh, testMotor(false, Infinity)).spec.ejectionDelay).toBe(Infinity);
+  expect(otherMountMotor(fresh, testMotor(true, 0)).meta.autoDelay).toBe(true);
+  expect(otherMountMotor(fresh).spec.ejectionDelay).toBe(7);
+  expect(fresh.spec.ejectionDelay).toBe(7);
+});
+
+it('Dec21:BX-11 uses the default for an unresolved every-delay reference even when it carries Auto', () => {
+  const fresh = { ...motor, spec: { ...motor.spec, ejectionDelay: 2 } };
+  const loaded = otherMountMotor(fresh, undefined, { designation: 'old', manufacturer: '',
+    diameter: 0.075, length: 0.3, delay: 5, autoDelay: true, rktEveryDelay: true });
+  expect(loaded.spec.ejectionDelay).toBe(7);
+  expect(loaded.meta.autoDelay).toBe(false);
+});
+
+it('Dec21:S13b-4 offers a 38 mm motor to an estimated peer and detects a measured wall', () => {
+  const estimated = { ...mount('peer', 0.03664), type: 'bodytube' as const, outerRadius: 0.02032, thickness: 0.002, boreAssumed: true };
+  const design = tree([estimated, { ...estimated, id: 'measured', thickness: 0.001, boreAssumed: false }]);
+  design.components[0]!.children![0] = { ...estimated, id: 'source' };
+  const source = { ...motor, spec: { ...motor.spec, diameter: 0.038 } };
+  const motors = { source };
+  const pending = otherMountShape(design, 'source');
+  const loaded = otherMountShape(design, 'source', 38);
+  expect(otherMountPlan(design, motors, 'source').targets).toMatchObject([
+    { id: 'peer', boreAssumed: true }, { id: 'measured' },
+  ]);
+  estimated.boreAssumed = false;
+  expect(otherMountPlan(design, motors, 'source').skipped).toMatchObject([{ id: 'peer', reason: 'narrow' }]);
+  expect(otherMountShape(design, 'source')).not.toBe(pending);
+  expect(otherMountShape(design, 'source', 38)).not.toBe(loaded);
+});
+
+it.each([[0.736, 18], [0.98, 24], [1.325, 29], [1.35, 29], [1.6, 38]])(
+  'Dec21:S13b-4 matches an estimated %s in tube with a measured %s mm mount, whichever holds the motor', (inches, mm) => {
+    // RASAero states the outside diameter; the 2 mm wall is the app's guess.
+    const outerRadius = inches * 0.0254 / 2;
+    const estimated = { ...mount('estimated', 2 * outerRadius - 0.004), type: 'bodytube' as const, outerRadius, thickness: 0.002, boreAssumed: true };
+    const design = tree([estimated]);
+    design.components[0]!.children![0] = mount('measured', mm / 1000);
+    const picked = { ...motor, spec: { ...motor.spec, diameter: mm / 1000 } };
+    expect(otherMountPlan(design, { measured: picked }, 'measured').targets.map(t => t.id)).toEqual(['estimated']);
+    expect(otherMountPlan(design, { estimated: picked }, 'estimated').targets.map(t => t.id)).toEqual(['measured']);
+  });
+
+it('Dec21:S13b-4 skips a 54 mm motor on an estimated 40.64 mm peer even when both bores are estimated', () => {
+  const estimated = { ...mount('peer', 0.03664), type: 'bodytube' as const, outerRadius: 0.02032, thickness: 0.002, boreAssumed: true };
+  const design = tree([estimated]);
+  design.components[0]!.children![0] = { ...estimated, id: 'source' };
+  const source = { ...motor, spec: { ...motor.spec, diameter: 0.054 } };
+  const plan = otherMountPlan(design, { source }, 'source');
+  expect(plan.targets).toEqual([]);
+  expect(plan.skipped).toMatchObject([{ id: 'peer', reason: 'narrow' }]);
 });
