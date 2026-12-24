@@ -47,7 +47,7 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
   /** The timers of a minute, to be run by hand: how long a download may stay silent. */
   const minutes = new Map<number, () => void>();
   let timers = 0;
-  const globals = { performance: { now: () => clock }, AbortController, Blob, URL, Request, Response, ExtendableEvent, FetchEvent, location, define, fetch,
+  const globals = { performance: { now: () => clock }, AbortController, Blob, Headers, URL, Request, Response, ExtendableEvent, FetchEvent, location, define, fetch,
     navigator: { userAgent: 'worker fixture' }, __WB_DISABLE_DEV_LOGS: true,
     setTimeout: (run: () => void, ms: number) => {
       if (ms !== 60_000) return setTimeout(run, ms);
@@ -120,13 +120,16 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
   }
   entries.delete(key(font));
   fetch.mockClear();
-  const redirected = asset();
+  const redirected = new Response('asset', { headers: { 'Content-Type': 'application/octet-stream', 'Content-Encoding': 'br', 'Content-Length': '3' } });
   Object.defineProperty(redirected, 'redirected', { value: true });
   fetch.mockResolvedValueOnce(redirected);
   expect(await Promise.all([repair(), repair()])).toEqual([{ ready: true, repairing: false }, { ready: true, repairing: false }]);
   expect(fetch).toHaveBeenCalledExactlyOnceWith(`${scope}${font}`, { cache: 'reload', signal: expect.any(AbortSignal) });
   expect(minutes.size).toBe(0);
   expect(entries.get(key(font))?.redirected).toBe(false);
+  expect(entries.get(key(font))?.headers.get('Content-Type')).toBe('application/octet-stream');
+  expect(entries.get(key(font))?.headers.has('Content-Encoding')).toBe(false);
+  expect(entries.get(key(font))?.headers.has('Content-Length')).toBe(false);
   expect(await entries.get(key(font))?.clone().text()).toBe('asset');
 
   entries.set(key(startup), page());
@@ -177,13 +180,33 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
   expect(fetch).toHaveBeenCalledOnce();
   deliver(new Response(null, { status: 503 }));
   await vi.waitFor(async () => expect(await ask()).toEqual({ ready: false, repairing: false }));
-  // A minute without a byte ends a download, before the answer and in the middle of it; each byte starts the minute again.
-  for (const started of [false, true]) {
+  // Three at a time, each with its own minute.
+  fill();
+  for (const { url } of manifest.slice(0, 5)) entries.delete(key(url));
+  clock += 5000;
+  const waiting: (() => void)[] = [];
+  fetch.mockReset().mockImplementation(request => new Promise(resolve => { waiting.push(() => { void network(request).then(resolve); }); }));
+  await ask('MMR_PRECACHE_REPAIR');
+  await vi.waitFor(() => expect(waiting).toHaveLength(3));
+  await ask();
+  expect(waiting).toHaveLength(3);
+  expect(minutes.size).toBe(3);
+  waiting[0]!();
+  await vi.waitFor(() => expect(waiting).toHaveLength(4));
+  waiting[1]!();
+  await vi.waitFor(() => expect(waiting).toHaveLength(5));
+  for (const answer of waiting.slice(2)) answer();
+  await vi.waitFor(async () => expect(await ask()).toEqual({ ready: true, repairing: false }));
+  entries.delete(key(font));
+
+  // A minute without a byte ends a download: before the answer, in the middle of it, and where a read does not end with its request.
+  // Each byte starts the minute again.
+  for (const started of [false, true, 'deaf'] as const) {
     clock += 5000;
     let feed!: ReadableStreamDefaultController<Uint8Array>;
     fetch.mockReset().mockImplementation((_request, init) => {
       const lost = (fail: (reason: unknown) => void) => init!.signal!.addEventListener('abort', () => fail(init!.signal!.reason));
-      return started ? Promise.resolve(new Response(new ReadableStream<Uint8Array>({ start(controller) { feed = controller; lost(reason => controller.error(reason)); } })))
+      return started ? Promise.resolve(new Response(new ReadableStream<Uint8Array>({ start(controller) { feed = controller; if (started !== 'deaf') lost(reason => controller.error(reason)); } })))
         : new Promise((_resolve, reject) => { lost(reject); });
     });
     await ask('MMR_PRECACHE_REPAIR');

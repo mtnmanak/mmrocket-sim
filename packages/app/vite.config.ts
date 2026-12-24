@@ -83,16 +83,19 @@ export function workerPrecacheCheck(manifest: ReturnType<typeof precacheManifest
   // so nothing else would end it.
   const download = async file => {
     const stop = new AbortController();
-    let silence;
+    let silence, reader;
     const alive = () => {
       clearTimeout(silence);
-      silence = setTimeout(() => stop.abort(), 60000);
+      silence = setTimeout(() => {
+        stop.abort();
+        reader?.cancel().catch(() => {}); // Not every browser ends a read with the request.
+      }, 60000);
     };
     try {
       alive();
       const response = await fetch(file.address, { cache: 'reload', signal: stop.signal });
       if (!response.ok || wrongKind(file, response)) return null;
-      const reader = response.body.getReader();
+      reader = response.body.getReader();
       const parts = [];
       for (;;) {
         alive();
@@ -100,6 +103,7 @@ export function workerPrecacheCheck(manifest: ReturnType<typeof precacheManifest
         if (done) break;
         parts.push(value);
       }
+      if (stop.signal.aborted) return null;
       const body = new Blob(parts);
       if (file.url === 'index.html') {
         const text = await body.text();
@@ -108,17 +112,24 @@ export function workerPrecacheCheck(manifest: ReturnType<typeof precacheManifest
         if (!module || new URL(module, file.address).href !== new URL(${JSON.stringify(shellModule)}, file.address).href
           || (${SHELL_HEADERS}.exec(text)?.[1] ?? '') !== ${JSON.stringify(shellHeaders)}) return null;
       }
-      // A fresh Response carries the bytes and headers without a redirected URL.
-      return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+      // A fresh Response carries the bytes and headers without a redirected URL. These two describe the compressed transfer, not the bytes.
+      const headers = new Headers(response.headers);
+      headers.delete('Content-Encoding');
+      headers.delete('Content-Length');
+      return new Response(body, { status: response.status, statusText: response.statusText, headers });
     } catch { return null; } finally { clearTimeout(silence); }
   };
   const repair = async () => {
     const cache = await caches.open(cacheName);
     const missing = await inspect(cache);
-    await Promise.allSettled(missing.map(async file => {
-      const response = await download(file);
-      if (response) await cache.put(file.key, response);
-    }));
+    // Three at a time: on a slow line the last of many would wait longer than the minute of silence.
+    const next = async () => {
+      for (let file = missing.shift(); file; file = missing.shift()) {
+        const response = await download(file);
+        if (response) await cache.put(file.key, response).catch(() => {}); // Full: the others may still fit.
+      }
+    };
+    await Promise.all([next(), next(), next()]);
     return check();
   };
   // No event waits for the repair: a browser hands over to a new version only when the old worker has no event left. The page asks
