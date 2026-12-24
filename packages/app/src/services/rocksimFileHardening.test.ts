@@ -92,7 +92,7 @@ describe('a zipped .rkt picks the right member, bounded', () => {
   it('refuses an entry that declares more than the cap', () => {
     const zip = zipSync({ 'design.rkt': strToU8(rktXml('')) });
     patchZipEntry(zip, 'design.rkt', { originalSize: MAX_ZIP_MEMBER_BYTES + 1 });
-    expect(() => importRkt(buf(zip))).toThrow(/expands to .* MB/);
+    expect(() => importRkt(buf(zip))).toThrow(/expands to .* MiB.*limit is 64 MiB/);
   });
 
   it('names an empty archive instead of crashing on undefined', () => {

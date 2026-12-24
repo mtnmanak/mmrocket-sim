@@ -1262,10 +1262,12 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // The Results vent cases and corrupt Cd print case cover the same boundaries.
     'services/runDisplay.ts': 2,
     // S8-b4 counts XML root-name syntax, with mismatched-suffix coverage.
-    'services/designFile.ts': reviewedCensus.app['services/designFile.ts'] + 1,
+    // Dec21 M3A changes file-size advice and preserves the XML prefix scan.
+    'services/designFile.ts': reviewedCensus.app['services/designFile.ts'] + 3,
     // S1a-12 shares one CDATA opener literal across counting and rewriting.
     // xmlUtil.test.ts covers the final UTF-8 byte limit and one byte below it.
-    'services/xmlUtil.ts': reviewedCensus.app['services/xmlUtil.ts'] - 1,
+    // M3A r2 shares the comment closer. The extra matches are XML punctuation.
+    'services/xmlUtil.ts': 17,
     // W2D: stored curve representability, fin label wrapping and branch suffixes
     // cover format or layout limits. Import copy drops "more than once" and
     // "under the same name". The EX, fin-template and flight-export regressions
@@ -1361,7 +1363,16 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Combined with the two RASAero part markers above (+4 from 537): 537 + 4 + 1.
     // U2c reads the roughness attribute from the successful <finish> setter.
     // surfaceRoughness.test covers duplicate setters and invalid values.
-    'services/orkFile.ts': 543,
+    // Dec21 M3A covers ordered weather fields, site-unit screening, source wind
+    // comparison and shared-setting notices. Flight tolerances stay unchanged.
+    // Round r2 covers the interleaved altitude setter, humidity endpoints and
+    // coordinate tiers in orkFile.laneM3A.
+    'services/orkFile.ts': 556,
+    // Comment, CDATA and tag bounds are XML syntax. orkFile.laneM3A
+    // covers the shared scanner, archive budgets and negative flight delays.
+    'services/orkLargeFile.ts': 14,
+    'services/zipMember.ts': 4,
+    'services/sessionFlightLayers.ts': 1,
     // The canonicalizer has two markup literals (closing the XML declaration
     // and emitting a start tag). Motor inputs now serialize in orkFile above.
     'services/designFingerprint.ts': 2,
@@ -1376,7 +1387,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W1E r4 S5-b4 restores integer bore grouping and drops its noticeEqual call.
     // otherMountLoad.test covers rounded peers and the independent measured casing-fit boundary.
     'services/designProvenance.ts': 6,
-    'services/orkExtensions.ts': 17,
+    // M3A r2 skips the complete comment and CDATA openers when slicing extensions.
+    'services/orkExtensions.ts': 19,
     // IMP r4: 311 -> 312 adds "outside and inside diameters" to the wall
     // conversion notice. This names source geometry, not a comparison limit;
     // importExport tests cover plate kinds, all three tube-ring kinds and ID 0.
@@ -1423,7 +1435,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W2J r2 names the Motors & Configuration tab in the folded-site remedy.
     // This label is static copy and adds no numeric comparison.
     // Dec21:BX-25 adds an explanation for an unreadable engine entry.
-    'services/noteExplanations.ts': 54,
+    // M3A r2 adds static explanations for negative ignition and deployment delays.
+    'services/noteExplanations.ts': 57,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     // W3H S4a-g3 reuses the unit-aware limit text for restored and edited
@@ -1439,7 +1452,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
   }, api: { ...reviewedCensus.api,
     // W3K adds the nozzle query occurrence cap. nozzles.test covers 200 and 201
     // occurrences, including repeated IDs. This is a request limit.
-    'index.ts': reviewedCensus.api['index.ts'] + 1,
+    // ABS-IMPORT-1 adds the size to the Worker refusal at its existing cap.
+    'index.ts': reviewedCensus.api['index.ts'] + 2,
   } });
 }, 30_000);
 // AS3 inventory review: RecentDesignsDialog 2 -> 1 removes the duplicate deferred

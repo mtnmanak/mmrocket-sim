@@ -2080,6 +2080,22 @@ describe('.rkt staging timers', () => {
     expect(m['K250W']!.ignitionDelay).toBe(0);
   });
 
+  it('says nothing about a negative ignition delay on the motor that lights at launch', () => {
+    const opened = importRkt(staged(['-1.', '0.', '0.']));
+    expect(Object.values(opened.motors).every(motor => (motor.ignitionDelay ?? 0) === 0)).toBe(true);
+    expect(opened.noteTiers?.filter(note => note.kind === 'I25.ignition-delay')).toEqual([]);
+  });
+
+  it('sets a negative upper-stage ignition delay to zero and discloses the stage', () => {
+    const opened = importRkt(staged(['0.', '-0.5', '0.']));
+    expect(Object.values(opened.motors).find(motor => motor.designation === 'K250W')).toMatchObject({
+      ignitionEvent: 'ejectioncharge', ignitionDelay: 0,
+    });
+    expect(opened.noteTiers?.filter(note => note.kind === 'I25.ignition-delay')).toEqual([
+      expect.objectContaining({ tier: 'caution', text: expect.stringContaining('-0.5 s') }),
+    ]);
+  });
+
   it('leaves the LAUNCH stage alone, so single-stage files are untouched', () => {
     const m = byDesignation(staged(['0.', '5.', '15.']));
     expect(m['L2200G']!.ignitionEvent).toBeUndefined();
@@ -2729,6 +2745,28 @@ describe('RockSim <SimulationEventList> — dual deploy actually deploys dually 
     expect(main['deployDelay']).toBe(2);
     expect(drogue['deployEvent']).toBe('ejection');
     expect(drogue['deployDelay']).toBe(0);
+  });
+
+  it('gives a negative deployment delay in the configuration it belongs to, not from another simulation', () => {
+    const reported = (design: number, simulation: number) => {
+      const { r, main } = chutes(evXml(ev(12, 2, 0, design)).replace('<Name>Body</Name>', '<Name>Body</Name><IsMotorMount>1</IsMotorMount>')
+        .replace('</RocketDesign>', `<SimulationResultsList><SimulationResults><Stage3Engines><EngineSet><EngineCode>B6</EngineCode>
+          <MountSerialNo>1</MountSerialNo></EngineSet></Stage3Engines><SimulationEventList>${ev(12, 2, 0, simulation)}</SimulationEventList>
+          </SimulationResults></SimulationResultsList></RocketDesign>`));
+      const flown = r.configs[0]!.deployments[main.id!]?.deployDelay ?? main['deployDelay'];
+      // The notes shown for the opened configuration; noteTiers also holds the other configurations' lines.
+      return [flown, r.notes.filter(note => note.includes('deployment delay of'))];
+    };
+    expect(reported(-0.25, 2)).toEqual([2, []]);
+    expect(reported(-0.25, -0.5)).toEqual([0, [expect.stringContaining('-0.5 s')]]);
+  });
+
+  it('names the recovery device when a negative deployment delay is set to zero', () => {
+    const { r, main } = chutes(evXml(ev(12, 2, 0, -0.25)));
+    expect(main).toMatchObject({ deployEvent: 'ejection', deployDelay: 0 });
+    expect(r.noteTiers?.filter(note => note.kind === 'I25.deployment-delay')).toEqual([
+      expect.objectContaining({ tier: 'caution', text: expect.stringMatching(/Main.*-0\.25 s/) }),
+    ]);
   });
 
   it("the padding slots RockSim writes (serial 0, type 0) are skipped, not mapped", () => {

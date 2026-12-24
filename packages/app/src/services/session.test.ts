@@ -508,14 +508,14 @@ describe('closure lane persisted records', () => {
     expect(recovered.ork).toBe(false);
     expect(recovered.data).toBe(raw);
   });
-  it('preserves finite signed imported unmatched references in both sets', () => {
+  it('keeps signed reference dimensions and repairs negative ignition in both sets', () => {
     const ref = { designation: 'Missing', diameter: -0.02, length: -0.1, ignitionDelay: -1 };
     localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), configLayers: 1,
       unmatchedRefs: { m: ref }, savedConfigs: [{ id: 'c', name: 'C', motors: {}, unmatchedRefs: { m: ref } }] }));
     const loaded = loadSession()!;
-    expect(loaded.unmatchedRefs?.m).toEqual(ref);
-    expect(loaded.savedConfigs?.[0]?.unmatchedRefs?.m).toEqual(ref);
-    expect(loaded.treeRestoreNotes ?? []).toEqual([]);
+    expect(loaded.unmatchedRefs?.m).toEqual({ ...ref, ignitionDelay: 0 });
+    expect(loaded.savedConfigs?.[0]?.unmatchedRefs?.m).toEqual({ ...ref, ignitionDelay: 0 });
+    expect(loaded.treeRestoreNotes).toEqual([expect.stringMatching(/ignition delay of -1 s was set to 0 s/)]);
   });
   it('revives plugged unmatched references in the working and saved configurations', () => {
     const ref = { designation: 'Missing', delay: 'Infinity' };

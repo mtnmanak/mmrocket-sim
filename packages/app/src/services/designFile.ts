@@ -7,8 +7,9 @@ import { importOrk } from './orkFile.js';
 import type { Preset } from './presets.js';
 import { importCdx1Flown } from './rasaeroFile.js';
 import { importRkt, type RktPodAngleFrame } from './rocksimFile.js';
-import { decodeXml } from './xmlUtil.js';
-import { gunzipCapped, InflatedFileTooLargeError, unzipMember } from './zipMember.js';
+import { decodeXml, xmlCommentClose } from './xmlUtil.js';
+import { InflatedFileTooLargeError } from './zipMember.js';
+import { oversizedFlightDataMessage, unpackDesignXml } from './orkLargeFile.js';
 import { xmlLocalName, XmlBudgetExceededError } from './xmlParse.js';
 import { cautionNote, noteFlags } from './importNotes.js';
 import { noteField } from './noteField.js';
@@ -38,8 +39,7 @@ export const MAX_DESIGN_FILE_BYTES = 64 * 1024 * 1024;
 /** The refusal of a file over MAX_DESIGN_FILE_BYTES, or null when its size is fine. */
 export function designFileTooLarge(byteLength: number, fileName: string): string | null {
   if (byteLength <= MAX_DESIGN_FILE_BYTES) return null;
-  return `${fileName} is ${(byteLength / (1024 * 1024)).toFixed(0)} MB — that is not `
-    + 'a rocket design. Nothing was opened.';
+  return `“${noteField(fileName, 200)}” is ${byteLength.toLocaleString('en-US')} bytes. The file size limit is 64 MiB.`;
 }
 
 class DesignReaderError extends Error {
@@ -134,7 +134,7 @@ function sniffContent(xml: string): { format: DesignFormat | null; incomplete: b
     while (at < xml.length && /\s/.test(xml[at]!)) at++;
     const endToken = xml.startsWith('<?', at) ? '?>' : xml.startsWith('<!--', at) ? '-->' : null;
     if (!endToken) break;
-    const end = xml.indexOf(endToken, at + 2);
+    const end = endToken === '-->' ? xmlCommentClose(xml, at) : xml.indexOf(endToken, at + 2);
     if (end < 0) return { format: null, incomplete: true };
     at = end + endToken.length;
   }
@@ -171,12 +171,8 @@ export async function parseDesignFile(
 ): Promise<ImportedDesign> {
   const namedFormat = designFormatOf(fileName);
   const kind = namedFormat === 'cdx1' ? '.CDX1' : `.${namedFormat}`;
-  let bytes: Uint8Array = new Uint8Array(data);
-  if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
-    bytes = unzipMember(bytes, [`.${namedFormat}`, '.ork', '.rkt', '.cdx1'], kind, opts.maxInflatedBytes);
-  } else if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
-    bytes = gunzipCapped(bytes, kind, opts.maxInflatedBytes);
-  }
+  const { bytes, affected } = unpackDesignXml(new Uint8Array(data),
+    [`.${namedFormat}`, '.ork', '.rkt', '.cdx1'], kind, opts.maxInflatedBytes);
   if ((bytes[0] === 0x50 && bytes[1] === 0x4b) || (bytes[0] === 0x1f && bytes[1] === 0x8b)) {
     throw new Error(`Not a readable ${kind} file — nested archives are not supported.`);
   }
@@ -195,6 +191,12 @@ export async function parseDesignFile(
   if (format !== namedFormat) {
     const notes: string[] = [];
     cautionNote(notes, 'I22.file-format', `“${noteField(fileName, 200)}”: its content is ${format === 'ork' ? 'OpenRocket' : format === 'rkt' ? 'RockSim' : 'RASAero'} despite its extension; it was opened with the matching reader.`);
+    imported.notes.push(...notes);
+    imported.noteTiers = [...(imported.noteTiers ?? []), ...noteFlags(notes)];
+  }
+  if (affected) {
+    const notes: string[] = [];
+    cautionNote(notes, 'I03.stored-flight-size', oversizedFlightDataMessage(affected));
     imported.notes.push(...notes);
     imported.noteTiers = [...(imported.noteTiers ?? []), ...noteFlags(notes)];
   }

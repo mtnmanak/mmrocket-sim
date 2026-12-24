@@ -61,6 +61,7 @@ export const XML_JS_SUITES = [
   'src/services/orkFile.laneN3.test.ts',
   'src/services/orkFile.laneH5a.test.ts',
   'src/services/orkFile.laneW2F.test.ts',
+  'src/services/orkFile.laneM3A.test.ts',
   'src/services/rasaeroFile.laneAudit.test.ts',
   'src/services/rocksimFile.audit.test.ts',
   'src/services/comparisonProducers.test.ts',

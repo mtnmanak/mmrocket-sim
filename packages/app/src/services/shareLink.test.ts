@@ -61,6 +61,13 @@ describe('share-link codec', () => {
     expect(await decodeShareFragment(frag)).toBe(XML);
   });
 
+  it('Dec21:S1a-7 refuses malformed UTF-8 that survived decompression', async () => {
+    const bytes = Buffer.from(XML.replace('Alpha', 'Caf!'));
+    bytes[bytes.indexOf('Caf!') + 3] = 0xc3;
+    const fragment = '#d=1.' + Buffer.from(deflateSync(bytes)).toString('base64url');
+    await expect(decodeShareFragment(fragment)).rejects.toThrow();
+  });
+
   it('produces a #d=1.<base64url> fragment that is URL-safe end to end', async () => {
     const frag = await encodeShareFragment(XML);
     expect(frag.startsWith('#d=1.')).toBe(true);

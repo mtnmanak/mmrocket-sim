@@ -51,6 +51,9 @@ const SAFE_IMPORT_MESSAGES = [
   /^Not a readable compressed (\.ork|\.rkt|\.CDX1) file — it is damaged \((part [0-9]+ of [0-9]+ )?does not match its own checksum — the file is cut short or corrupted\)\.$/,
   /^Not a readable compressed (\.ork|\.rkt|\.CDX1) file — it is damaged \(gzip header (sets reserved flags|is incomplete|checksum does not match)\)\.$/,
   /^This compressed (\.ork|\.rkt|\.CDX1) file expands past the [0-9]+ MB this app will open — that is not a rocket design\.$/,
+  /^(?:This compressed (?:\.ork|\.rkt|\.CDX1) file inflated to at least|The retained design XML has reached) [0-9,.]+ MiB \([0-9,]+ bytes\)\. The inflated size limit is [0-9,.]+ MiB \([0-9,]+ bytes\)\.$/,
+  /^This design file expands to [0-9,.]+ MiB \([0-9,]+ bytes\)\. The inflated size limit is [0-9,.]+ MiB \([0-9,]+ bytes\)\. (?:An XML tag exceeds the [0-9,]+-character limit for files this large\.|Incomplete XML tag\.|Incomplete XML in the oversized \.ork file\.|Unmatched XML tag in the oversized \.ork file\.|Too many nested XML elements in the oversized \.ork file\.|This app can read a design file this large only without a DOCTYPE or other XML markup declaration\.|This app can read a design file this large only when it is UTF-8 text\. Save it as UTF-8 if it uses UTF-16 or another encoding\.)$/,
+  /^This compressed design file is [0-9,.]+ MiB \([0-9,]+ bytes\)\. The compressed size limit is [0-9,.]+ MiB \([0-9,]+ bytes\)\.$/,
   /^This design has [0-9,]+ parts, past the [0-9,]+ the app will open\. Desktop OR has no such limit\.$/,
   /^This design has more than [0-9,]+ parts, the most the app will open\. Desktop OR has no such limit\.$/,
   /^This \.ork file declares [0-9]+ flight configurations, past the [0-9]+ the app will open\. Reduce the configurations in OpenRocket and save it again\.$/,
@@ -99,7 +102,7 @@ function diagnosticMessage(value: unknown): string {
     }
     const archive = /^(Not a readable (?:\.ork|\.rkt|\.CDX1) archive|Not a readable compressed (?:\.ork|\.rkt|\.CDX1) file) — /.exec(message);
     if (archive?.[1]) return `${name}${archive[1]} (file detail omitted)`;
-    const member = /^“[\s\S]*” in this archive (expands to [0-9]+ MB, past the [0-9]+ MB this app will open — that is not a rocket design\.|inflates past the [0-9,]+ bytes its directory declares — the archive is damaged or crafted, not a rocket design\.)$/.exec(message);
+    const member = /^“[\s\S]*” in this archive (expands to [0-9,.]+ MiB \([0-9,]+ bytes\)\. The inflated size limit is [0-9,.]+ MiB \([0-9,]+ bytes\)\.|expands to [0-9]+ MB, past the [0-9]+ MB this app will open — that is not a rocket design\.|inflates past the [0-9,]+ bytes its directory declares — the archive is damaged or crafted, not a rocket design\.)$/.exec(message);
     if (member?.[1]) return `${name}Archive member ${member[1]} (file name omitted)`;
     if (message.startsWith('This file starts with a DOCTYPE')) return `${name}XML DOCTYPE refused (file detail omitted)`;
     if (message.startsWith('Not a RASP header line:')) return `${name}Not a RASP header line (file detail omitted)`;

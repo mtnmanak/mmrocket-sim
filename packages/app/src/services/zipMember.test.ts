@@ -584,7 +584,7 @@ describe('a GZIP design file is inflated as a bounded stream', () => {
   it('refuses one byte past the cap, with words a user can read', () => {
     const bomb = join(zeroMembers(MAX_ZIP_MEMBER_BYTES / MIB), gzipSync(new Uint8Array(1)));
     expect(() => gunzipCapped(bomb, '.ork'))
-      .toThrow(/^This compressed \.ork file expands past the 64 MB this app will open — that is not a rocket design\.$/);
+      .toThrow(/inflated to at least 64 MiB \(67,108,865 bytes\).*limit is 64 MiB/);
   });
 
   it('stops at the cap WHILE inflating: nothing after it is ever decoded', () => {
@@ -596,7 +596,7 @@ describe('a GZIP design file is inflated as a bounded stream', () => {
     garbage.fill(0xff, 10, garbage.length - 8); // header kept, deflate data destroyed
     expect(() => gunzipCapped(garbage, '.ork')).toThrow(/damaged/); // the tail on its own
     const bomb = join(zeroMembers(MAX_ZIP_MEMBER_BYTES / MIB + 1), garbage);
-    expect(() => gunzipCapped(bomb, '.ork')).toThrow(/expands past the 64 MB this app will open/);
+    expect(() => gunzipCapped(bomb, '.ork')).toThrow(/inflated to at least .*limit is 64 MiB/);
   });
 
   it('stops at the cap WHILE inflating ONE member, not only between members', () => {
@@ -634,7 +634,7 @@ describe('a GZIP design file is inflated as a bounded stream', () => {
     const twoPushes = 2 * 64 * 1024;
     expect(Math.floor((twoPushes - header.length) / segment.length) * MIB).toBeGreaterThan(MAX_ZIP_MEMBER_BYTES);
     expect(bomb.length - 9).toBeGreaterThan(twoPushes); // where the 0x07 sits
-    expect(() => gunzipCapped(bomb, '.ork')).toThrow(/expands past the 64 MB this app will open/);
+    expect(() => gunzipCapped(bomb, '.ork')).toThrow(/inflated to at least .*limit is 64 MiB/);
   });
 });
 

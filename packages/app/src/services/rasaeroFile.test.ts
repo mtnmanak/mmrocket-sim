@@ -1398,6 +1398,29 @@ describe('RASAero import — supersonic airfoils, launch site, simulations', () 
     expect(booster['separationDelay']).toBe(2); // Booster1SeparationDelay
   });
 
+  it('Dec21:S1d-b4 clamps a negative booster separation delay on open', () => {
+    const xml = fixture('Complex.Two-Stage.CDX1').replace('<Booster1SeparationDelay>2</Booster1SeparationDelay>',
+      '<Booster1SeparationDelay>-0.25</Booster1SeparationDelay>');
+    const r = importCdx1(xml);
+    const booster = resolveFlightState(r.tree, r.configs.map(c => ({ ...c, motors: {} })),
+      r.chosenConfigId, {}, {}).tree.components[1]!;
+    expect(booster.separationDelay ?? 0).toBe(0);
+    expect(r.notes.join('\n')).toMatch(/booster.*separation delay.*-0\.25 s.*0 s/i);
+  });
+
+  it('clamps negative ignition delays, with a caution only for a motor that waits for the stage below', () => {
+    const xml = fixture('Complex.Two-Stage.CDX1')
+      .replace(/<SustainerIgnitionDelay>[^<]*<\/SustainerIgnitionDelay>/g, '<SustainerIgnitionDelay>-0.5</SustainerIgnitionDelay>')
+      .replace(/<Booster1IgnitionDelay>[^<]*<\/Booster1IgnitionDelay>/g, '<Booster1IgnitionDelay>-0.25</Booster1IgnitionDelay>');
+    const opened = importCdx1(xml);
+    expect(opened.noteTiers?.filter(note => note.kind === 'I25.ignition-delay')).toEqual([
+      expect.objectContaining({ tier: 'caution', text: expect.stringMatching(/Sustainer.*-0\.5 s/i) }),
+    ]); // the booster lights at launch and never used its delay
+    expect(Object.values(opened.motors).map(motor => motor.ignitionDelay)).toEqual([0, 0]);
+    const alone = importCdx1(xml.replace(/<IncludeBooster1>True/g, '<IncludeBooster1>False'));
+    expect(alone.noteTiers?.filter(note => note.kind === 'I25.ignition-delay')).toEqual([]);
+  });
+
   it('flies sustainer-only when IncludeBooster1 is False (desktop enableMotorMount parity)', () => {
     const xml = fixture('Complex.Two-Stage.CDX1')
       .replace(/<IncludeBooster1>True<\/IncludeBooster1>/g, '<IncludeBooster1>False</IncludeBooster1>');
@@ -2268,6 +2291,12 @@ describe('RASAero engine export (gated — see CDX1_ENGINE_EXPORT)', () => {
     expect(flown.components[1]!['separationDelay']).toBe(3);
     expect(flown.components[2]!['separationEvent']).toBe('burnout');
     expect(flown.components[2]!['separationDelay']).toBe(1.5);
+    const repaired = importCdx1(xml.replace('<Booster2Delay>1.5</Booster2Delay>', '<Booster2Delay>-0.5</Booster2Delay>'));
+    expect(repaired.noteTiers?.filter(note => note.kind === 'I25.separation-delay')).toEqual([
+      expect.objectContaining({ tier: 'caution', text: expect.stringMatching(/Booster 2.*-0\.5 s/i) }),
+    ]);
+    expect(resolveFlightState(repaired.tree, repaired.configs.map(c => ({ ...c, motors: {} })),
+      repaired.chosenConfigId, {}, {}).tree.components[2]?.separationDelay ?? 0).toBe(0);
   });
 
   it('writes 0 for a separation delay RASAero cannot express (non-burnout event)', () => {

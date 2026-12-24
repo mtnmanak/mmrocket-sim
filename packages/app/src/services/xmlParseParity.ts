@@ -29,7 +29,7 @@ import { importRkt, type RktImportResult } from './rocksimFile.js';
 import { importCdx1 } from './rasaeroFile.js';
 import { parseRse, type ExMotor } from './exMotors.js';
 import { decodeXml } from './xmlUtil.js';
-import { gunzipCapped, unzipMember } from './zipMember.js';
+import { unpackDesignXml } from './orkLargeFile.js';
 import {
   currentXmlParser, setXmlParser, XmlParseError, type XmlDocument, type XmlElement, type XmlParser,
 } from './xmlParse.js';
@@ -408,9 +408,7 @@ export function importFixture(name: string, bytes: Uint8Array, round: boolean): 
 /** A fixture's XML text before any importer touches it: unzipped or
  *  gunzipped as importOrk does, then decoded as every importer does. */
 export function fixtureXml(name: string, bytes: Uint8Array): string {
-  let b = bytes;
-  if (formatOf(name) === 'ork' && b[0] === 0x50 && b[1] === 0x4b) b = unzipMember(b, '.ork', '.ork');
-  else if (formatOf(name) === 'ork' && b[0] === 0x1f && b[1] === 0x8b) b = gunzipCapped(b, '.ork');
+  const b = formatOf(name) === 'ork' ? unpackDesignXml(bytes, '.ork', '.ork').bytes : bytes;
   return decodeXml(b).xml;
 }
 

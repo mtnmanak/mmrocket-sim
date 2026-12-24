@@ -3,6 +3,7 @@ import { MOTOR_PICKER_LABEL } from './motorPickerLabel.js';
 import { recordCurrentPlacement } from './legacyPositionCheck.js';
 import { MAX_MACH_ALT_ROWS } from './machAltLimits.js';
 import { cautionNote, noteFlags } from './importNotes.js';
+import { importFlightDelay } from './sessionFlightLayers.js';
 import { cleanDesignProvenance } from './designProvenance.js';
 import { GENERIC_ROCKET_NAMES } from './designFileName.js';
 import { captureStageMass } from './stageMassOverrides.js';
@@ -1492,7 +1493,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       if (stageIdx > 0 && 'include' in slot) { // include gate passed above
         separations[stage.id] = {
           separationEvent: 'burnout',
-          separationDelay: num(sim, slot.separationDelay, 0),
+          separationDelay: importFlightDelay(num(sim, slot.separationDelay, 0), 'separation', nameOr(stage, `Booster ${stageIdx}`), notes, stage.id),
           separationAltitude: 200,
         };
       }
@@ -1524,6 +1525,11 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
           p.ref.ignitionEvent = 'launch';
           p.ref.ignitionDelay = 0;
         }
+      } else {
+        // Only a motor that waits for the stage below uses its delay.
+        const above = stages[p.stageIdx]!;
+        p.ref.ignitionDelay = importFlightDelay(p.ref.ignitionDelay ?? 0, 'ignition',
+          nameOr(above, p.stageIdx === 0 ? 'Sustainer' : 'Booster 1'), notes, above.id);
       }
     }
     const cfgId = `rasaero-sim-${simIdx + 1}`;

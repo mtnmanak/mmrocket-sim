@@ -108,7 +108,7 @@ describe('designFileTooLarge', () => {
   it('refuses one byte over 64 MiB with App’s sentence, and lets 64 MiB itself through', () => {
     expect(MAX_DESIGN_FILE_BYTES).toBe(64 * 1024 * 1024);
     expect(designFileTooLarge(MAX_DESIGN_FILE_BYTES + 1, 'huge.ork'))
-      .toBe('huge.ork is 64 MB — that is not a rocket design. Nothing was opened.');
+      .toBe('“huge.ork” is 67,108,865 bytes. The file size limit is 64 MiB.');
     expect(designFileTooLarge(MAX_DESIGN_FILE_BYTES, 'big.ork')).toBeNull();
     expect(designFileTooLarge(0, 'empty.ork')).toBeNull();
   });
