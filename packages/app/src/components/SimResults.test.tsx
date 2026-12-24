@@ -2485,7 +2485,7 @@ it('preserves corrupt recorded limits and marks only the affected checks unavail
     .find(row => row.firstElementChild?.textContent === label)?.lastElementChild?.textContent;
   expect(verdict('Landing rate OK')).toBe('Checks unavailable');
   expect(verdict('Safe deployment')).toBe('Checks unavailable');
-  expect(verdict('Thrust : weight OK')).toMatch(/yes$/);
+  expect(verdict('Thrust : weight OK (≥ 5:1)')).toMatch(/yes$/);
   expect(verdict('Static margin')).toBe('Checks unavailable');
   expect(verdict('Static margin at launch guide exit')).toContain('2.10');
   expect(host.textContent).not.toContain('Preferred opening speed ≤');
@@ -2505,6 +2505,22 @@ it('preserves corrupt recorded limits and marks only the affected checks unavail
   expect(rows[0]?.[headers.indexOf('Thrust:weight OK')]).toBe('yes');
   expect(rows[0]?.[headers.indexOf('Static margin at launch guide exit (cal)')]).toBe(2.1);
   expect(rows[0]?.[headers.indexOf('Static margin OK')]).toBe('Checks unavailable');
+});
+
+it('Dec21:S13a-13-2 names the recorded threshold in the thrust-to-weight check', () => {
+  render(<SimRunDetails run={{ ...run(), thrustToWeightAtRod: 5.5, safeThrustToWeight: false,
+    safetyLimits: { minThrustToWeight: 6 } }} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  const row = [...host.querySelectorAll('tr')].find(r => r.cells[0]?.textContent === 'Thrust : weight OK (≥ 6:1)');
+  expect(row?.cells[1]?.textContent).toContain('NO');
+});
+
+it('Dec21:S13a-13-2 describes a thrust-to-weight threshold below display precision', () => {
+  render(<SimRunDetails run={{ ...run(), thrustToWeightAtRod: 5.5, safeThrustToWeight: true,
+    safetyLimits: { minThrustToWeight: 0.0001 } }} />);
+  act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
+  const row = [...host.querySelectorAll('tr')].find(r => r.cells[0]?.textContent === 'Thrust : weight OK (limit under 0.001:1)');
+  expect(row?.cells[1]?.textContent).toBe('✓ yes');
 });
 
 it('preserves default reports, exports and sizing with the Dec21:BX-27 wording', () => {
@@ -2553,7 +2569,8 @@ it('preserves default reports, exports and sizing with the Dec21:BX-27 wording',
 });
 
 const BASE_DEFAULT_DIGESTS = {
-  csvCommentsAndLabels: '8fc414b6a55f4a12088ed3254dee13eeccdd9b061b92be4c4b24a0ed7dec1adc',
+  // Dec21:S13a-13-2 includes the recorded thrust-to-weight minimum in the Results label.
+  csvCommentsAndLabels: '711a1252d9fa188b59b7cd4415ca285534b9f4b8d53ebd4a3800e558a33bcfdb',
   deploymentNote: 'e2c5a3ebad7f28e54c122ed4c0a1580f17452b85c2d40f6ee694cab0fbede0ca',
   table: '824ece0aebfc52275c9e4c8ec95a381b12b878c7a6a3b8ab84019a5633f95e90',
   // Dec21:S7c-3 and Dec21:S7f-g4 change the mass disclosure and Mach and ratio formatting in print.
@@ -2600,7 +2617,8 @@ it('pins default boundary output across surfaces with Dec21:BX-18 and Dec21:BX-2
 
 const BASE_DEFAULT_BOUNDARY_DIGESTS = {
   notes: 'a304ff33722b6576095f88d7bacc08ba009c2c0c57b1b373126ce85229a7f736',
-  checks: '0d2fa4574be8950671d46315da55aefb605f725f8e7cfb990f02dc32f73d1fa5',
+  // Dec21:S13a-13-2 includes the recorded thrust-to-weight minimum in the Results label.
+  checks: '3cdd3019247a4631201bc825f1bb59e911c8cfc166cb82e4fff3c32f00f67665',
   deploymentNote: '318216744a945d1fd167c1e71a13833d67e7d9f2d65d524bb8ff7c87796ed6c7',
   csv: '351428ea33fa2cf0abc91452fceea4517f57b273fa23cb4320f497947d04f010',
   xlsxTable: 'c465a1f5e13c95eadf2fbc3b4175fd3d7aba9ade3d95ec40d7357be49a2489f9',

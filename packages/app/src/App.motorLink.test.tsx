@@ -328,7 +328,7 @@ it('round8 nozzle chunk failure cautions and still flies', async () => {
   try {
     await open(`&motor=${m.motorId}`);
     await waitFor(() => runs().length === 1);
-    expect(host.textContent).toContain('automatic nozzle exit could not be loaded');
+    expect(host.textContent).toContain('Nozzle data could not be loaded, so the flight used no automatic exit.');
     expect(stages(vi.mocked(flyBuiltDesign).mock.calls[0]![0].tree)[0]!.nozzleExitDiameter).toBeUndefined();
   } finally {
     loader.mockRestore();

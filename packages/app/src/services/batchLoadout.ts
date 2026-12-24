@@ -91,8 +91,8 @@ export function mountNamesOf(
     .map(m => [m.id, m.mountName]));
 }
 
-/** Format already-named mounts; role subsets must never allocate names again. */
-export function mountLoadoutText(mounts: readonly BatchMountRecord[]): string {
+/** Group the frozen motor names in order of first appearance on the design. */
+export function mountLoadoutGroups(mounts: readonly BatchMountRecord[]): BatchMountRecord[][] {
   const groups = new Map<string, BatchMountRecord[]>();
   for (const m of mounts) {
     const key = JSON.stringify([m.motor, m.ignition]);
@@ -100,7 +100,12 @@ export function mountLoadoutText(mounts: readonly BatchMountRecord[]): string {
     group.push(m);
     groups.set(key, group);
   }
-  return [...groups.values()].map(group => {
+  return [...groups.values()];
+}
+
+/** Format already-named mounts; role subsets must never allocate names again. */
+export function mountLoadoutText(mounts: readonly BatchMountRecord[]): string {
+  return mountLoadoutGroups(mounts).map(group => {
     const first = group[0]!;
     if (first.motor === null) return `${group.map(m => noteText(m.mountName)).join(', ')} empty`;
     // With unequal counts the multiplier must stay beside its own mount.

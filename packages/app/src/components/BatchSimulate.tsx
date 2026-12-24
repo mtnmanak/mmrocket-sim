@@ -1260,6 +1260,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
           {sweepSafetyDisclosure && <p className="motor-db-meta">{sweepMinimums ? 'Recorded flight limits' : 'Judged against your safety limits'}: {sweepSafetyDisclosure}.</p>}
           {sweepMinimums && <p className="motor-db-meta">{sweepMinimums}</p>}
           {sweepSetup && <h3>{running ? 'Sweep in progress' : finished?.stopped || failure ? 'Stopped sweep' : 'Completed sweep'} — targets: {sweepSetup.targetNames.join(', ')}</h3>}
+          {rows.some(row => row.retainedWeighing)
+            && <p className="motor-db-meta">The kept motor carries weighed hardware.</p>}
           <div ref={resultsRegion} className="motor-table-wrap" style={{ maxHeight: 320 }} tabIndex={0} role="region" aria-label="Batch simulation results">
             <table className="motor-table">
               <thead>

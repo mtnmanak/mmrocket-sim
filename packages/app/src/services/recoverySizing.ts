@@ -903,8 +903,10 @@ export interface Candidate {
    * slot's `instances` of it — see the substitution note.
    */
   rate: number;
-  /** Empty, unpinned slot with no candidate mass to add to the estimate. */
+  /** Unpinned slot with zero fitted mass and no candidate mass to add to the estimate. */
   massExcluded?: true;
+  /** Candidate mass missing. The unpinned estimate still includes the fitted canopy's mass. */
+  keepsInstalledMass?: true;
   /**
    * 'fits' — its published packed diameter clears the bay;
    * 'unverified' — the row publishes no packed size, or the design has no tube
@@ -1369,7 +1371,9 @@ function bandAdvice(
     packedDiameter: numOrNull(best.p, 'packedDiameter'),
     packedLength: numOrNull(best.p, 'packedLength'),
     rate: best.rate,
-    ...(!device && !massPinned && presetMass(best.p) === null ? { massExcluded: true } : {}),
+    ...(currentMass === 0 && !massPinned && presetMass(best.p) === null ? { massExcluded: true } : {}),
+    ...(device && !massPinned && currentMass !== null && currentMass > 0 && presetMass(best.p) === null
+      ? { keepsInstalledMass: true } : {}),
     fit: best.known ? 'fits' : 'unverified',
     fitReason: best.reason,
     packingNote: best.packingNote,

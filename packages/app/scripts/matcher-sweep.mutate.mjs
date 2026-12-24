@@ -29,7 +29,7 @@ export const mutations = [
   ['rkt-multiple-sets', 'rocksimMotorEvidence.ts', "if (stageCount !== 1 || !sim\n    || engineSetCount(sim, index) !== 1", 'if (stageCount !== 1 || !sim\n    || false'],
   ['rkt-indexed-count', 'rocksimMotorEvidence.ts', 'index.simulationSets.get(sim)?.length ?? 0', 'index.simulationSets.get(sim)?.length ?? 1'],
   ['rkt-evidence-multiple-sets', 'rocksimMotorEvidence.ts', "useKnownMass !== 1 || !sim\n    || engineSetCount(sim, index) !== 1", 'useKnownMass !== 1 || !sim\n    || false'],
-  ['rkt-cluster', 'rocksimMotorEvidence.ts', "|| value(engineSet, 'EngineCount') !== 1) return undefined;", ') return undefined;'],
+  ['rkt-cluster', 'rocksimMotorEvidence.ts', "|| value(engineSet, 'EngineCount', 1) !== 1) return undefined;", ') return undefined;'],
   ['rkt-ignition', 'rocksimMotorEvidence.ts', "const burn = value(sim, 'TimeToBurnout') - ignition;", "const burn = value(sim, 'TimeToBurnout');"],
   ['rkt-context', 'rocksimFile.ts', "const matchContext = rocksimMotorEvidence(engineSet, motorIndex, elementByNode.get(mount) ?? null);", 'const matchContext = undefined;'],
   ['config-evidence-folding', 'rocksimFile.ts', '(kept.foldedPhysical ??= []).push(physical);', 'void physical;'],

@@ -39,7 +39,7 @@ it('KS2 r3 typed mixed mounts wait for published shares and disclose failed-load
   expect(withFlownNozzles(design, loads, () => null).unresolved).toBe(false);
   expect(nozzleLoadAffectsFlight(design, loads, () => null, aero)).toBe(true);
   expect(nozzleLoadCaution(design, loads, () => null, aero))
-    .toContain('The automatic nozzle exits could not be loaded, so typed stage areas were divided equally per motor copy');
+    .toContain('Nozzle data could not be loaded, so typed stage areas were divided equally per motor copy');
   expect(nozzleLoadCaution(design, loads, () => null, aero)).toContain('thrust and power-on drag');
   // Include never-igniting installed mounts in a typed total's lookup dependency.
   const idle = [{ ...loads[0]!, motors: loads[0]!.motors.slice(0, 1), unlitMotors: loads[0]!.motors.slice(1) }];
@@ -170,6 +170,37 @@ describe('flight-only nozzle exits', () => {
       { mountId: 'ex', motorId: 'ex:missing', count: 1, label: 'EX' }] }];
     expect(nozzleLoadAffectsFlight(tree, mixed, () => null, aero)).toBe(false);
     expect(nozzleLoadAffectsFlight(tree, mixed, id => id.startsWith('ex:') ? 0.008 : null, aero)).toBe(true);
+  });
+  it('Dec21:S13a-10-1 describes the failed lookup without claiming the motor had a usable exit', () => {
+    const aero = { aeroMode: 'classic', effectiveKbf: true } as const;
+    expect(nozzleLoadCaution(tree, loadout, () => null, aero))
+      .toBe('Nozzle data could not be loaded, so the flight used no automatic exit.');
+    expect(nozzleLoadCaution(tree, loadout, () => null, aero, false)).toBeUndefined();
+    expect(nozzleLoadCaution(tree, loadout, () => 0.02, aero)).toBeUndefined();
+  });
+  it('Dec21:S13a-10-1 names the affected stage when a second stage uses an automatic exit', () => {
+    const design: RocketTree = { components: [...tree.components, { type: 'stage', id: 'ex-stage',
+      children: [{ type: 'innertube', id: 'ex', motorMount: true }] }] };
+    const loads: StageMotors[] = [{ ...loadout[0]!, stageName: 'Sustainer' }, {
+      stageId: 'ex-stage', stageName: 'Booster', motors: [{ mountId: 'ex', motorId: 'ex:local', count: 1, label: 'EX' }],
+    }];
+    const lookup = (id: string) => id === 'ex:local' ? 0.02 : null;
+    const aero = { aeroMode: 'classic', effectiveKbf: true } as const;
+    const flown = withFlownNozzles(design, loads, lookup).tree;
+    expect(flown.components[0]!.nozzleExitDiameter).toBeUndefined();
+    expect(flown.components[1]!.nozzleExitDiameter).toBeCloseTo(0.02, 12);
+    expect(nozzleLoadCaution(design, loads, lookup, aero))
+      .toBe('Nozzle data could not be loaded, so Sustainer flew without an automatic exit.');
+  });
+  it('Dec21:S13a-10-1 names the affected automatic stage alongside a typed share warning', () => {
+    const design: RocketTree = { components: [...tree.components, { type: 'stage', id: 'typed', nozzleExitDiameter: 0.03,
+      children: ['a', 'b'].map(id => ({ type: 'innertube', id, motorMount: true })) }] };
+    const loads: StageMotors[] = [{ ...loadout[0]!, stageName: 'Sustainer' }, {
+      stageId: 'typed', stageName: 'Booster', motors: ['a', 'b'].map(mountId => ({ mountId, motorId: mountId, count: 1, label: mountId })),
+    }];
+    const aero = { aeroMode: 'classic', effectiveKbf: true } as const;
+    expect(nozzleLoadCaution(design, loads, () => null, aero))
+      .toContain('Nozzle data could not be loaded, so Sustainer flew without an automatic exit.');
   });
   it('fills only the returned tree, leaving the design blank', () => {
     const result = withFlownNozzles(tree, loadout, () => 0.02);

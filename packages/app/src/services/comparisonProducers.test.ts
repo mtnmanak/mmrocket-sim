@@ -1136,7 +1136,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // SimResults and flyBuiltDesign tests cover both weighing disclosures.
     // Dec21:S7b-10 also treats roundoff around calm as zero for the full-profile field.
     'components/LaunchPanel.tsx': reviewedCensus.app['components/LaunchPanel.tsx'] + 2,
-    'components/SimResults.tsx': reviewedCensus.app['components/SimResults.tsx'] - 2 + 1 + 1 + 1 + 7 + 8 - 2, // Dec21:S7a-b10 moves the vent comparisons to runDisplay.
+    // Dec21:S7a-b10 moves the vent comparisons to runDisplay. Dec21:S13a-13-2 displays the recorded ratio without recomputing the verdict.
+    'components/SimResults.tsx': reviewedCensus.app['components/SimResults.tsx'] - 2 + 1 + 1 + 1 + 7 + 8 - 2 + 1,
     // The appended barometric cell converts to the selected altitude unit.
     // simStore tests cover a recorded zero and an unavailable measurement.
     // STAB-2 checks the saved display data in simStore.batchColumns.test.

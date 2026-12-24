@@ -176,7 +176,7 @@ export function publishedNozzleCasingMismatch(motorId: string, catalogue = getCa
 }
 
 export const nozzleDbFailed = (): boolean => failed && byMotorId === null;
-export const nozzleLoadFailure = 'The automatic nozzle exit could not be loaded, so the flight used none — check Motors & Configuration.';
+export const nozzleLoadFailure = 'Nozzle data could not be loaded, so the flight used no automatic exit.';
 
 function toEntry(m: RawMotor): NozzleEntry | null {
   // A row with no motorId cannot become an entry, because `NozzleEntry.motorId` is the key

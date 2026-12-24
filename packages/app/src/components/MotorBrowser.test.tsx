@@ -322,6 +322,36 @@ it('J4 r2 S3a-g2 preserves an invalid delay through pointer focus before Load', 
   expect(document.activeElement).toBe(field);
 });
 
+it.each([['Backspace', ''], ['-', '-'], ['.', '.'], ['.', '-.']])(
+  'Dec21:S13a-15-1 refuses a custom delay draft %j (%j) and returns focus', async (key, draft) => {
+    const motor = { ...labelMotor('E20', 'Acme', 'draft-delay'), diameter: 24, delays: '4,6' };
+    setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: '', liveCount: 1, added: [motor], changed: [], removed: [], rejected: [] });
+    const fetchSpec = vi.spyOn(thrustcurve, 'fetchMotorSpec').mockResolvedValue(testMotor().spec);
+    onTestFinished(() => fetchSpec.mockRestore());
+    const h = openBrowser({ mountDiameterMm: 24 });
+    onTestFinished(() => closeBrowser(h));
+    search(h, 'E20'); click(rowFor(h, 'Acme', 'E20')!);
+    act(() => { delaySelect(h)!.value = 'custom'; delaySelect(h)!.dispatchEvent(new Event('change', { bubbles: true })); });
+    const field = h.host.querySelector<HTMLInputElement>('[aria-label="Custom delay (s)"]')!;
+    act(() => field.focus());
+    act(() => { field.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
+    typeInto(field, draft);
+    const button = loadButton(h)!;
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
+    act(() => { button.dispatchEvent(down); });
+    expect(down.defaultPrevented).toBe(true);
+    // Tab to the button, then activate it as the browser would on Enter.
+    act(() => {
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      button.focus();
+      button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    click(button);
+    expect(fetchSpec).not.toHaveBeenCalled();
+    expect(field.value).toBe(draft);
+    expect(document.activeElement).toBe(field);
+  });
+
 it.each(['Tab', 'Enter', 'pointer'])('Dec21:S3a-12 keeps an over-limit adjustable delay after %s', async key => {
   const motor = { ...labelMotor('H128W', 'AeroTech', 'delay-limit'), diameter: 29,
     delays: '4,6,8,10,14', type: 'reload' as const };
