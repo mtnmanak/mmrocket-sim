@@ -15,7 +15,7 @@ import type { ComponentNode } from '@online-openrocket/engine';
 import { printerFromPreset, toPrinterVolume } from '../prefs/printers.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 import { splitComponent, usableBox, type PrinterVolume } from '../tree/splitSolid.js';
-import { buildPrintPack, printOffer, printPackReadme, SINGLE_BUTTON } from './printPack.js';
+import { buildPrintPack, facesNeedingSupport, printOffer, printPackReadme, SINGLE_BUTTON, standingEnd } from './printPack.js';
 import { componentSolid } from '../tree/solidMesh.js';
 
 const node = (type: string, params: Record<string, unknown>): ComponentNode =>
@@ -335,6 +335,203 @@ describe('printOffer — refuse rather than mislead', () => {
   });
 });
 
+describe('which end a printed piece stands on, and what still needs supports (Dec21:S7c-b3)', () => {
+  const pieces = (n: ComponentNode, printer: PrinterVolume = H2D) => {
+    const s = splitComponent(n, {}, printer)!;
+    expect(s.loops.length).toBeGreaterThan(1);
+    return s.loops.map(standingEnd);
+  };
+
+  it('stands every piece of a tube on its fore end, spigot up, where nothing needs supports', () => {
+    const [fore, aft] = pieces(tube(0.5));
+    expect(fore).toEqual({ down: 'fore', faces: [] });
+    expect(aft!.faces).toEqual([]);
+    // The other way up the piece stands on its spigot, and its wall starts as a flat ring in mid-air.
+    const [ring] = facesNeedingSupport(splitComponent(tube(0.5), {}, H2D)!.loops[0]!, 'aft');
+    expect(ring).toMatchObject({ kind: 'ring', width: expect.closeTo(WALL + 0.00015, 6), height: expect.closeTo(0.01905, 6) });
+  });
+
+  it('keeps a nose cone\'s tip up, on its spigot, and turns the shoulder piece over', () => {
+    const [tip, base] = pieces(nose3in());
+    expect(tip!.down).toBe('aft');
+    expect(tip!.faces).toEqual([expect.objectContaining({ kind: 'ring', width: expect.closeTo(WALL + 0.00015, 6) })]);
+    expect(base).toEqual({ down: 'fore', faces: [] });
+    // Shoulder down, that piece would need supports under the 2.5 mm step of its own base.
+    expect(facesNeedingSupport(splitComponent(nose3in(), {}, H2D)!.loops[1]!, 'aft'))
+      .toEqual([expect.objectContaining({ kind: 'ring', width: expect.closeTo(R3IN - 0.0356, 6), height: expect.closeTo(0.0762, 6) })]);
+  });
+
+  it('lists the ring that sets the joint also where the wall is a single line wide', () => {
+    // A 0.4 mm wall with the 0.05 mm clearance of a thin CA joint: the land is 0.45 mm.
+    const s = splitComponent(nose3in({ thickness: 0.0004, shoulderThickness: 0.0004 }), {}, { ...H2D, clearance: 0.00005 })!;
+    const tip = standingEnd(s.loops[0]!);
+    expect(tip.down).toBe('aft');
+    expect(tip.faces).toEqual([expect.objectContaining({ kind: 'ring', sloped: false, width: expect.closeTo(0.00045, 6) })]);
+  });
+
+  it('finds the flat ceilings of a filled nose, which close over the axis', () => {
+    const s = splitComponent(nose3in({ filled: true }), {}, H2D)!;
+    // Shoulder down, the solid nose base spans the hollow shoulder: 67 mm of flat ceiling, open from below.
+    expect(facesNeedingSupport(s.loops[1]!, 'aft')).toContainEqual(
+      expect.objectContaining({ kind: 'ceiling', width: expect.closeTo(2 * 0.0336, 6), height: expect.closeTo(0.0762, 6) }));
+    const [tip, base] = s.loops.map(standingEnd);
+    expect(tip!.faces[0]!.width).toBeGreaterThan(0.015);
+    // Turned over, only the end of the socket hole is left.
+    expect(base!.down).toBe('fore');
+    expect(base!.faces).toEqual([expect.objectContaining({ kind: 'ceiling' })]);
+    expect(base!.faces[0]!.width).toBeLessThan(0.017);
+  });
+
+  it('stands a tail cone\'s point up: its base is the fore end', () => {
+    const [base, point] = pieces(nose3in({ flipped: true }));
+    expect(point).toEqual({ down: 'fore', faces: [] });
+    expect(base!.faces).toHaveLength(1);
+  });
+
+  it('never stands a piece on its point, however thin its spigot, nor on a neck half as wide as its other end', () => {
+    // 29 mm conical nose, 232 mm long, on a 120 mm machine: the tip piece's spigot is under 2 mm in radius.
+    const small: PrinterVolume = { x: 0.12, y: 0.12, z: 0.12 };
+    for (const filled of [true, false]) {
+      const slim = node('nosecone', { shape: 'conical', length: 0.232, aftRadius: 0.0145, thickness: filled ? 0.002 : 0.003, filled });
+      const s = splitComponent(slim, {}, small)!;
+      const tip = standingEnd(s.loops[0]!);
+      expect(tip.down).toBe('aft');
+      expect(tip.faces).toHaveLength(1);
+      expect(printPackReadme(s, 'Slim', small)).toContain('piece 1: AFT end down, standing on its spigot');
+    }
+    // A cone from 10 mm to 76.2 mm: 187 mm of it on a 10 mm foot would come off the bed.
+    const flare = node('transition', { shape: 'conical', length: 0.35, foreRadius: 0.005, aftRadius: 0.0381, thickness: WALL });
+    const first = standingEnd(splitComponent(flare, {}, { x: 0.21, y: 0.21, z: 0.22 })!.loops[0]!);
+    expect(first.down).toBe('aft');
+    expect(first.faces).toEqual([expect.objectContaining({ kind: 'ring', width: expect.closeTo(WALL + 0.00015, 6) })]);
+    // Filled, its spigot is a stub of 8 mm radius at most: the wide ring around the stub is what the supports hold up.
+    const solid = standingEnd(splitComponent({ ...flare, filled: true }, {}, { x: 0.21, y: 0.21, z: 0.22 })!.loops[0]!);
+    expect(solid.down).toBe('aft');
+    expect(solid.faces).toEqual([expect.objectContaining({ kind: 'ring', sloped: false })]);
+    expect(solid.faces[0]!.outer).toBeGreaterThan(0.02);
+    expect(solid.faces[0]!.width).toBeGreaterThan(0.01);
+    // A neck of half the other end's width or more is a foot, and needs nothing.
+    const mild = node('transition', { shape: 'conical', length: 0.35, foreRadius: 0.025, aftRadius: 0.0381, thickness: WALL, filled: true });
+    expect(standingEnd(splitComponent(mild, {}, { x: 0.21, y: 0.21, z: 0.22 })!.loops[0]!)).toEqual({ down: 'fore', faces: [] });
+  });
+
+  it.each(['conical', 'ogive', 'ellipsoid', 'parabolic', 'haack', 'power'])('stands the tip piece of a blunt or slim %s nose on its spigot, never on the point', (shape) => {
+    let seen = 0;
+    for (const filled of [true, false]) for (const flipped of [true, false]) for (const [aftRadius, length] of [[0.0762, 0.1372], [0.0381, 0.2], [0.02, 0.3]] as const) {
+      const nose = node('nosecone', { shape, shapeParameter: 0.5, length, aftRadius, thickness: 0.003, filled, flipped,
+        shoulderRadius: aftRadius - 0.003, shoulderLength: 0.038, shoulderThickness: 0.003 });
+      const s = splitComponent(nose, {}, { x: 0.18, y: 0.18, z: 0.13 });
+      if (!s || s.loops.length < 2) continue;
+      seen++;
+      // Turned round, the nose's point is the aft end of the last piece.
+      expect(standingEnd(s.loops[flipped ? s.loops.length - 1 : 0]!).down).toBe(flipped ? 'fore' : 'aft');
+    }
+    expect(seen).toBeGreaterThan(5);
+  });
+
+  it('stands a filled piece on a neck that is wide enough, not on its stub', () => {
+    // 40 mm across, against a ring of 81 mm around a 16 mm stub that would need supports and then sanding flat.
+    const part = node('transition', { shape: 'conical', filled: true, foreRadius: 0.020, aftRadius: 0.050, length: 0.25, thickness: 0.0025,
+      aftShoulderRadius: 0.0475, aftShoulderLength: 0.09, aftShoulderThickness: 0.0025 });
+    expect(standingEnd(splitComponent(part, {}, H2D)!.loops[0]!)).toEqual({ down: 'fore', faces: [] });
+  });
+
+  it('lists the inside of a capped shoulder only when it is overhead', () => {
+    const part = node('transition', { shape: 'conical', length: 0.35, foreRadius: 0.0381, aftRadius: 0.0508, thickness: WALL,
+      foreShoulderRadius: 0.0361, foreShoulderLength: 0.05, foreShoulderThickness: WALL, foreShoulderCapped: true });
+    const first = splitComponent(part, {}, H2D)!.loops[0]!;
+    expect(facesNeedingSupport(first, 'aft').map((f) => f.kind)).toContain('ceiling');
+    expect(facesNeedingSupport(first, 'fore').map((f) => f.kind)).not.toContain('ceiling');
+  });
+
+  it('counts how far a face sticks out past 45°, not its angle alone', () => {
+    const cone = (length: number): Array<[number, number]> => [[0, 0], [0, 0.05], [length, 0.02], [length, 0]];
+    expect(facesNeedingSupport(cone(0.02), 'aft')).toEqual([expect.objectContaining({ kind: 'ring', width: expect.closeTo(0.03, 9), height: expect.closeTo(0, 9) })]);
+    expect(facesNeedingSupport(cone(0.03), 'aft')).toEqual([]); // exactly 45°
+    // 48° over 2 mm (a spigot's lead-in in a boat tail) hangs 0.2 mm past the line; the same angle over 30 mm hangs 3 mm.
+    expect(facesNeedingSupport([[0, 0], [0, 0.0520], [0.1 - 0.002 / 1.11, 0.0520], [0.1, 0.05], [0.1, 0]], 'aft')).toEqual([]);
+    expect(facesNeedingSupport([[0, 0], [0, 0.08], [0.1 - 0.03 / 1.11, 0.08], [0.1, 0.05], [0.1, 0]], 'aft')).toHaveLength(1);
+  });
+
+  it('tells a ledge inside the bore from a ring outside, whichever way the profile runs', () => {
+    const shelf: Array<[number, number]> = [[0, 0.010], [0, 0.030], [0.1, 0.030], [0.1, 0.028], [0.02, 0.028], [0.02, 0.010]];
+    const want = [expect.objectContaining({ kind: 'ledge', width: expect.closeTo(0.018, 9), height: expect.closeTo(0.08, 9) })];
+    expect(facesNeedingSupport(shelf, 'aft')).toEqual(want);
+    expect(facesNeedingSupport([...shelf].reverse(), 'aft')).toEqual(want);
+    expect(facesNeedingSupport(shelf, 'fore')).toEqual([]);
+  });
+
+  it('tells inside from outside where a steep wall touches the axis or the bed', () => {
+    // A blunt solid point standing on its tip: the outside wall climbs from the axis.
+    const point: Array<[number, number]> = [[0, 0], [0, 0.05], [0.09, 0.05], [0.1, 0]];
+    expect(facesNeedingSupport(point, 'aft')).toEqual([expect.objectContaining({ kind: 'ring', sloped: true, width: expect.closeTo(0.05, 9), height: expect.closeTo(0, 9) })]);
+    // A bore that opens steeply down to the bed: its wall is inside.
+    const bell: Array<[number, number]> = [[0, 0.010], [0, 0.013], [0.02, 0.093], [0.02, 0.090]];
+    expect(facesNeedingSupport(bell, 'aft')).toEqual([expect.objectContaining({ kind: 'ledge', sloped: true, height: expect.closeTo(0, 9) })]);
+    // The same bell the other way up leans outside.
+    expect(facesNeedingSupport(bell, 'fore')).toEqual([expect.objectContaining({ kind: 'ring', sloped: true, height: expect.closeTo(0, 9) })]);
+  });
+
+  it('judges a flat step and the steep wall it runs into as two faces, and words each', () => {
+    const P: PrinterVolume = { x: 0.35, y: 0.35, z: 0.11, margin: 0.008 };
+    const part = node('transition', { shape: 'conical', foreRadius: 0.14, aftRadius: 0.04, length: 0.09, thickness: 0.003,
+      foreShoulderRadius: 0.10, foreShoulderLength: 0.05, foreShoulderThickness: 0.003 });
+    const s = splitComponent(part, {}, P)!;
+    const first = facesNeedingSupport(s.loops[0]!, 'aft');
+    expect(first).toContainEqual(expect.objectContaining({ kind: 'ring', sloped: false, width: expect.closeTo(0.00315, 4) }));
+    expect(first).toContainEqual(expect.objectContaining({ kind: 'ring', sloped: true }));
+    // An hourglass hangs over its waist whichever end is down; a cup on its narrow end hangs from the bed.
+    const hourglass: Array<[number, number]> = [[0, 0], [0, 0.05], [0.02, 0.01], [0.04, 0.05], [0.04, 0]];
+    const cup: Array<[number, number]> = [[0, 0], [0, 0.05], [0.02, 0.026], [0.02, 0]];
+    expect(standingEnd(cup)).toEqual({ down: 'fore', faces: [] });
+    const readme = printPackReadme({ ...s, loops: [hourglass, hourglass] }, 'Reducer', P);
+    expect(readme).toContain('piece 1: the outside wall where it leans out past 45°, hanging 40 mm (1.5748 in) over, 20 mm (0.7874 in) above the bed');
+    expect(facesNeedingSupport(cup, 'aft')).toEqual([expect.objectContaining({ kind: 'ring', sloped: true, height: expect.closeTo(0, 9) })]);
+    expect(printPackReadme({ ...s, loops: [hourglass, hourglass] }, 'Reducer', P, 'printer', { ...INITIAL_UNITS, angle: 'rad' }))
+      .toMatch(/leans out past 0\.785\d* rad/);
+  });
+
+  it('lists a wide ceiling that closes at a slope, as inside a blunt cone', () => {
+    const P: PrinterVolume = { x: 0.35, y: 0.35, z: 0.14, margin: 0.008 };
+    const blunt = node('nosecone', { shape: 'conical', flipped: true, length: 0.09, aftRadius: 0.12, thickness: 0.003,
+      shoulderRadius: 0.115, shoulderLength: 0.08, shoulderThickness: 0.003 });
+    const s = splitComponent(blunt, {}, P)!;
+    const last = standingEnd(s.loops[s.loops.length - 1]!);
+    expect(last.down).toBe('fore');
+    expect(last.faces).toEqual([expect.objectContaining({ kind: 'ceiling', sloped: true })]);
+    expect(last.faces[0]!.width).toBeGreaterThan(0.2);
+    expect(printPackReadme(s, 'Blunt', P)).toMatch(/piece 2: a ceiling inside it that closes at more than 45°, 2\d\d(\.\d)? mm/);
+  });
+
+  it('calls the ring around a stub thinner than a ceiling\'s hole a ring, not a ceiling', () => {
+    const stub: Array<[number, number]> = [[0, 0], [0, 0.02], [0.1, 0.02], [0.1, 0.0016], [0.112, 0.0016], [0.112, 0]];
+    expect(facesNeedingSupport(stub, 'aft')).toEqual([expect.objectContaining({ kind: 'ring', sloped: false, width: expect.closeTo(0.0184, 9) })]);
+  });
+
+  it('leaves out the self-closing inside of a nose tip and a step finer than a nozzle line', () => {
+    // The last 16 mm across inside an ellipsoid tip, then a 4 mm flat.
+    const dome: Array<[number, number]> = [[0, 0], [0, 0.030], [0.1, 0.030], [0.1, 0.028], [0.030, 0.028], [0.010, 0.008], [0.005, 0.002], [0.005, 0]];
+    expect(facesNeedingSupport(dome, 'aft')).toEqual([]);
+    const step: Array<[number, number]> = [[0, 0.010], [0, 0.03025], [0.05, 0.03025], [0.05, 0.030], [0.1, 0.030], [0.1, 0.010]];
+    expect(facesNeedingSupport(step, 'aft')).toEqual([]);
+  });
+
+  it('writes the end and the faces of every piece into the README', () => {
+    const readme = printPackReadme(splitComponent(nose3in(), {}, H2D)!, 'Nose Cone', H2D, 'Bambu H2D');
+    expect(readme).toContain('piece 1: AFT end down, standing on its spigot');
+    expect(readme).toContain('piece 2: FORE end down');
+    expect(readme).toMatch(/piece 1: a ring around the outside, 2\.15 mm \(0\.0846 in\) wide, [\d.]+ mm \([\d.]+ in\) above the bed/);
+    expect(readme).toContain('Piece 2 prints without supports.');
+    expect(readme).toMatch(/ring around a spigot is the stop that\s+sets the assembled length: clean it flat afterwards, or the joint does not close/);
+    const tubes = printPackReadme(splitComponent(tube(0.5), {}, H2D)!, 'Tube', H2D, 'Bambu H2D');
+    expect(tubes).toContain('piece 1: FORE end down, spigot up');
+    expect(tubes).toContain('no piece needs supports');
+    expect(tubes).not.toContain('NEED SUPPORTS');
+    expect(tubes).not.toContain('ring around a spigot');
+    for (const text of [readme, tubes]) expect(text).toContain('Look at the slicer\'s preview before you print.');
+  });
+});
+
 describe('the zip', () => {
   const split = splitComponent(nose3in(), {}, H2D)!;
   // buildPrintPack is async: it pulls stlExport (and with it three.js) on
@@ -386,7 +583,8 @@ describe('the zip', () => {
 
   it('the README says which way up, how to glue, and to dry-fit and test first', () => {
     const readme = strFromU8(entries['README.txt']!);
-    expect(readme).toContain('BASE DOWN, TIP UP, with NO supports');
+    expect(readme).toContain('STANDING UP, never on its side');
+    expect(readme).toContain('NEED SUPPORTS');
     expect(readme).toContain('Joint clearance is 0.15 mm (0.00591 in) per side (0.3 mm [0.0118 in] on the diameter)');
     expect(readme).toContain('30-minute epoxy');
     expect(readme).toMatch(/thin CA/);

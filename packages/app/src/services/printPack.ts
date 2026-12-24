@@ -130,6 +130,121 @@ function jointOverhead(split: ComponentSplit): number {
   return (sum - split.wholeVolume) / split.wholeVolume;
 }
 
+/** A wall that sticks out less than this past the 45° line prints without help: about one nozzle line. */
+const MIN_OVERHANG = 0.0005;
+/** A flat step hangs over its whole width at once, so it needs help sooner: the land of a single-line wall is 0.45 mm. */
+const MIN_STEP = 0.0003;
+/** A flat ceiling narrower than this across is bridged like the top of any small hole. */
+const MIN_CEILING = 0.005;
+/** A ceiling that closes at a slope, as inside a nose tip, narrows a line at a time: up to this across it holds itself. */
+const MIN_CLOSING = 0.020;
+/** An end is fit to stand on when its base is at least this share of the other end's: a narrow neck is not. */
+const FOOT_SHARE = 0.4;
+
+/** The end of a piece that stands on the bed. Fore is the end toward the tip of the rocket. */
+export type BedEnd = 'fore' | 'aft';
+
+/** One face of a standing piece with nothing under it (metres). */
+export interface SupportFace {
+  /** a ring around the outside, a ledge inside the bore, or a flat ceiling that closes over the axis */
+  kind: 'ring' | 'ledge' | 'ceiling';
+  /** true for a wall that leans past 45°, false for a flat step */
+  sloped: boolean;
+  /** how far a ring, a ledge or a wall hangs out; the diameter of a ceiling */
+  width: number;
+  /** its outer edge (radius) */
+  outer: number;
+  /** its lowest point above the bed */
+  height: number;
+  /** plan area, m^2: what one way up is weighed against the other with */
+  area: number;
+}
+
+/** A closed profile as edges in anticlockwise order, turned so that the end on the bed is at the largest x. */
+function standingEdges(loop: ReadonlyArray<[number, number]>, down: BedEnd): { bed: number; edges: Array<[number, number, number, number]> } {
+  const points = loop.map(([x, r]): [number, number] => [down === 'aft' ? x : -x, r]);
+  const area = points.reduce((sum, [x, r], i) => { const [qx, qr] = points[(i + 1) % points.length]!; return sum + x * qr - qx * r; }, 0);
+  if (area < 0) points.reverse();
+  return {
+    bed: Math.max(...points.map(([x]) => x)),
+    edges: points.map(([x, r], i): [number, number, number, number] => { const [qx, qr] = points[(i + 1) % points.length]!; return [x, r, qx, qr]; })
+      .filter(([x, r, qx, qr]) => Math.hypot(qx - x, qr - r) > 1e-9),
+  };
+}
+
+/**
+ * The faces of one revolved piece that need supports when `down` is its end on the bed: the flat steps and the walls
+ * past 45° that look at the bed, do not lie on it, and stick out past the 45° line by more than a nozzle line. Measured
+ * from the piece that is exported, because the README used to promise "NO supports" for all of them (Dec21:S7c-b3).
+ * A flat step and the steep wall it runs into are two faces: they start at different heights and are cleaned up differently.
+ *
+ * Going outward, a wall outside the piece climbs away from the bed and one inside the bore comes down to it: that tells
+ * the two apart also where they touch the axis or the bed. Everything that hangs on an inside face closing over the axis
+ * is ceiling.
+ */
+export function facesNeedingSupport(loop: ReadonlyArray<[number, number]>, down: BedEnd): SupportFace[] {
+  const { bed, edges } = standingEdges(loop, down);
+  const n = edges.length;
+  // The outward normal of an anticlockwise edge (dx, dr) is (dr, -dx); down is +x.
+  const kinds = edges.map(([x, r, qx, qr]): 'flat' | 'sloped' | '' => (qr - r <= Math.abs(qx - x) + 1e-9
+    || (bed - x < 1e-9 && bed - qx < 1e-9) ? '' : Math.abs(qx - x) < 1e-9 ? 'flat' : 'sloped'));
+  const out: SupportFace[] = [];
+  for (let i = 0; i < n; i++) {
+    if (!kinds[i] || kinds[(i + n - 1) % n]) continue;
+    let closes: boolean | undefined;
+    // One hanging stretch, taken a flat or a sloped part at a time.
+    for (let at = 0; at < n && kinds[(i + at) % n];) {
+      const kind = kinds[(i + at) % n], run: Array<[number, number, number, number]> = [];
+      while (run.length < n && kinds[(i + at) % n] === kind) run.push(edges[(i + at++) % n]!);
+      const after = edges[(i + at) % n]!, sloped = kind === 'sloped';
+      const [startX, inner] = run[0]!, [lastX, lastR, endX, outer] = run[run.length - 1]!;
+      // A flat step climbs nowhere: a ring's outer corner turns outward, a ledge's turns into the wall below it.
+      const outside = sloped ? startX > endX : (endX - lastX) * (after[3] - after[1]) - (outer - lastR) * (after[2] - after[0]) > 0;
+      // An inside face that leaves no more than a small hole at the axis has closed.
+      closes ??= !outside && 2 * inner < MIN_CEILING;
+      const past = run.reduce((sum, [x, r, qx, qr]) => sum + (qr - r) - Math.abs(qx - x), 0);
+      if (past < (sloped ? MIN_OVERHANG : MIN_STEP) || (closes && 2 * outer < (sloped ? MIN_CLOSING : MIN_CEILING))) continue;
+      out.push({
+        kind: closes ? 'ceiling' : outside ? 'ring' : 'ledge',
+        sloped,
+        width: closes ? 2 * outer : outer - inner,
+        outer,
+        height: bed - Math.max(...run.flatMap(([x, , qx]) => [x, qx])),
+        area: Math.PI * (outer * outer - inner * inner),
+      });
+    }
+  }
+  return out;
+}
+
+/** How wide the flat is that a piece stands on (its outer radius, metres); 0 where it comes to a point. */
+function footRadius(loop: ReadonlyArray<[number, number]>, down: BedEnd): number {
+  const { bed, edges } = standingEdges(loop, down);
+  return Math.max(0, ...edges.filter(([x, , qx]) => bed - x < 1e-9 && bed - qx < 1e-9).map(([, r, , qr]) => Math.max(r, qr)));
+}
+
+/**
+ * The end a piece should stand on, and the faces that still need supports there: of the ends wide enough to stand on,
+ * the one with the least to support, then the wider foot, then aft. A tube's pieces stand on their fore end, spigot up,
+ * and need none; a nose cone's tip piece has to stand on its spigot. The STL is not turned: it is written lying along the
+ * rocket's axis, as it always was.
+ *
+ * An end's base is its flat on the bed or, wider, a flat ring around it: supports carry that one. A filled part's spigot
+ * is a thin stub, and measured by the stub alone a 187 mm piece was stood on the 10 mm neck at its other end. Only a FLAT
+ * ring counts, and only around a foot: the wall of a blunt nose leans out from the bed like a ring, but it stands on a point.
+ */
+export function standingEnd(loop: ReadonlyArray<[number, number]>): { down: BedEnd; faces: SupportFace[] } {
+  const ways = (['aft', 'fore'] as const).map((down) => {
+    const faces = facesNeedingSupport(loop, down), foot = footRadius(loop, down);
+    return { down, faces, foot, base: foot > 0 ? Math.max(foot, ...faces.filter((f) => f.kind === 'ring' && !f.sloped).map((f) => f.outer)) : 0,
+      area: faces.reduce((sum, f) => sum + f.area, 0) };
+  });
+  const widest = Math.max(...ways.map((w) => w.base));
+  const [best] = ways.filter((w) => w.base >= FOOT_SHARE * widest).sort((a, b) => (Math.abs(a.area - b.area) > 1e-9 ? a.area - b.area
+    : Math.abs(a.foot - b.foot) > 1e-6 ? b.foot - a.foot : 0));
+  return { down: best!.down, faces: best!.faces };
+}
+
 /** Above this the joints are worth a sentence of their own. */
 const OVERHEAD_WORTH_SAYING = 0.10;
 
@@ -363,9 +478,9 @@ export function printPackReadme(
 
   const files = split.loops.map((loop, i) => {
     const segLen = ends[i + 1]! - ends[i]!;
-    const where = i === 0 ? 'fore (tip) end'
-      : i === n - 1 ? 'aft (base) end, with the shoulder if the part has one'
-      : 'middle section';
+    const where = i === 0 ? 'the fore end, toward the tip of the rocket'
+      : i === n - 1 ? 'the aft end, toward the motor'
+      : 'a middle section';
     // Only the pieces that GROW a spigot print taller than their own length —
     // the aft piece carries the socket, which is a hole, not height.
     const why = i < n - 1 ? ' (the segment plus its spigot)' : '';
@@ -373,6 +488,25 @@ export function printPackReadme(
       + `      piece ${i + 1} of ${n} — ${where}.\n`
       + `      ${dim(segLen)} of the finished part; prints ${dim(span(loop))} tall${why}.`;
   }).join('\n');
+
+  const standing = split.loops.map(standingEnd);
+  const bedEnds = standing.map(({ down }, i) => `    piece ${i + 1}: ${down === 'fore'
+    ? `FORE end down${i < n - 1 ? ', spigot up' : ''}` : `AFT end down${i < n - 1 ? ', standing on its spigot' : ''}`}`).join('\n');
+  const steep = noticeQuantity('angle', Math.PI / 4, units);
+  const face = (f: SupportFace): string => {
+    if (f.kind === 'ceiling') return `a ${f.sloped ? `ceiling inside it that closes at more than ${steep}` : 'flat ceiling inside it'}, ${dim(f.width)} across`;
+    if (f.sloped) return `the ${f.kind === 'ring' ? 'outside wall where it leans out' : 'inside wall where it leans in'} past ${steep}, hanging ${dim(f.width, 2)} over`;
+    return `a ${f.kind === 'ring' ? 'ring around the outside' : 'ledge inside it'}, ${dim(f.width, 2)} wide`;
+  };
+  const list = standing.flatMap(({ faces }, i) => faces.map((f) =>
+    `    piece ${i + 1}: ${face(f)}, ${f.height < 1e-6 ? 'from the bed up' : `${dim(f.height)} above the bed`}`));
+  const clean = standing.flatMap(({ faces }, i) => (faces.length ? [] : [i + 1]));
+  const onSpigot = standing.some(({ down, faces }, i) => i < n - 1 && down === 'aft' && faces.some((f) => f.kind === 'ring' && !f.sloped));
+  const supports = list.length === 0 ? '  Standing like that, no piece needs supports.' : `  Standing like that, these faces have nothing under them and NEED SUPPORTS:
+${list.join('\n')}
+  Turn supports on for these faces. Without them the face sags.${onSpigot ? ` The ring around a spigot is the stop that
+  sets the assembled length: clean it flat afterwards, or the joint does not close.` : ''}${clean.length === 0 ? '' : `
+  ${clean.length === 1 ? 'Piece' : 'Pieces'} ${clean.join(', ')} ${clean.length === 1 ? 'prints' : 'print'} without supports.`}`;
 
   return `${partName} — printed in ${n} pieces
 Made by MMRocket Sim. STL coordinates are millimetres.
@@ -385,12 +519,18 @@ ${files}
   are what set the length, so gluing neither adds nor loses millimetres.
 ${cost}
 ORIENTATION
-  Print every piece BASE DOWN, TIP UP, with NO supports. That is the orientation the
-  parts were cut for: each one stands on the flat face the cut made (or on the part's
-  own base), the walls stay inside the ~${noticeQuantity('angle', Math.PI / 4, units)} overhang every slicer can bridge, and the
-  layer lines end up ACROSS the joint rather than along it — which is the direction an
-  ejection charge loads a nose or a coupler. Laying a piece on its side fits more on
-  the bed and gives you a part that delaminates along the axis.
+  Print every piece STANDING UP, never on its side. The printed lines then run AROUND the
+  wall, which is the way ejection pressure stretches it. Laying a piece on its side fits
+  more on the bed and gives you a part that can split along its length, between the layers.
+
+  In the STL files every piece lies on its side. Stand it on the end named here (most
+  slicers have a "lay flat" or "place on face" tool for it). Fore is the end toward the tip of the rocket.
+${bedEnds}
+
+SUPPORTS
+${supports}
+  This is worked out from the shape: a wall that leans out by up to ${steep} holds itself.
+  Look at the slicer's preview before you print.
 
 MATERIAL — the mistake that ruins the fit
   Print every segment in the SAME MATERIAL on the SAME PRINTER, ideally back to back.
