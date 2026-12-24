@@ -6,6 +6,13 @@ import { fetchMotorSpec, type TcMotor } from './thrustcurve.js';
 import { delayPolicy, motorDelayFacts, policyDelayOptions } from './motorDelayPolicy.js';
 import { exToMotorSpec, type ExMotor } from './exMotors.js';
 
+export type MotorSelection = (() => boolean) & {
+  settled?: () => void;
+  ended?: Promise<'cancelled' | 'timeout'>;
+};
+
+export const MOTOR_PICK_TIMEOUT = 'The motor curve did not load. Check the connection and try again. If it happens again, reload the page.';
+
 /** Shared curve choice and metadata for the Motors tab and motor links. */
 export async function loadMotorForMount(motor: TcMotor, delay: number, opts: {
   units: UnitSelection; signal?: AbortSignal; autoDelay?: boolean; exDefinition?: ExMotor;

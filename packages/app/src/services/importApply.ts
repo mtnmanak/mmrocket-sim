@@ -18,7 +18,7 @@ import { namedBatchMounts } from './batchLoadout.js';
 import { DEFAULT_CONDITIONS, DEFAULT_MAX_FLIGHT_TIME_S, DEFAULT_TIME_STEP_S, flownMaxFlightTimeS, type LaunchConditions } from './launchConditions.js';
 import type { NoticeSeverity } from '../components/NoticeBar.js';
 import { designFingerprint, type DesignSnapshot } from './dirtyState.js';
-import { LEGACY_PAD_MASS_KEY } from './hardwareMass.js';
+import { LEGACY_PAD_MASS_KEY, motorIdentity } from './hardwareMass.js';
 import type { Sequencer } from './latestWins.js';
 import { throwIfAborted } from './abortSignal.js';
 import { matchImportedMotor, resolveDbRow, withMountCount, type MotorMatchResult } from './motorMatch.js';
@@ -530,7 +530,9 @@ export function planImport(
   // The readers' own records (services/importNotes.ts), and the re-pick's
   // lead: the configuration the reader chose cannot leave the pad, so
   // another was opened — a source choice not followed (D7 I12).
-  carryFlags(notes, imported.noteTiers ?? []);
+  const openedConfigId = pick?.cfg.id ?? imported.chosenConfigId;
+  carryFlags(notes, (imported.noteTiers ?? []).filter(line =>
+    line.pluggedMotor?.configId === undefined || line.pluggedMotor.configId === openedConfigId));
   if (!pickedLaunch && imported.launchForSite) imported = {
     ...imported, launch: { ...imported.launch, ...imported.launchForSite(ctx.launch.launchAltitudeM, notes) },
   };
@@ -908,11 +910,36 @@ export function planImport(
       || motorTrouble || delayNotes.some(line => line.tier === 'caution') || padMassDropped || treeRepaired || spent.severity === 'warn' ? 'warn' : 'info',
       ...(imported.expand ? { expand: true } : {}),
       group: { heading: notes[0]!, lines: tierLines(notes.slice(1), noteFlags(notes)).filter((l) => l.text !== '')
-        .map(line => said(line.text) === line.text ? line : { ...line, text: said(line.text) }) } },
+        .map(line => {
+          const text = said(line.text);
+          const { pluggedMotor, ...entry } = line;
+          if (ctx.headless || !pluggedMotor) return { ...entry, text };
+          const mounts = pluggedMotor.mounts.filter(mount => {
+            if (mount.configId === undefined) return true;
+            if (openedConfigId != null) return mount.configId === openedConfigId;
+            const ref = ownEntry(openRefs, mount.mountId);
+            return ref?.designation === pluggedMotor.designation && ref.statedDelay === undefined;
+          });
+          // Only a loaded motor can settle the question about its delay. A caution that also names another
+          // configuration, or a motor that matched nothing, stays as it was read (v0.258).
+          if (line.kind === 'I11.delay-plugged' && (mounts.length < pluggedMotor.mounts.length
+            || mounts.some(({ mountId }) => !ownEntry(nextMotors, mountId)))) return { ...entry, text };
+          return bindPluggedMotorNote({ ...entry, text, pluggedMotor: { ...pluggedMotor, mounts } }, nextMotors);
+        }) } },
     // Hand-rolled shrouds (1-fin freeform sets named like "Camera Shroud")
     // get an offer to become the native fairing component (2026-08-05e).
     shrouds: findShroudCandidates(importedTree),
   };
+}
+
+/** Bind each source mount to the resolved motor, whose designation can differ from the file's. */
+export function bindPluggedMotorNote(line: ImportNote, motors: Readonly<Record<string, MountMotor>>): ImportNote {
+  if (!line.pluggedMotor) return line;
+  const mounts = line.pluggedMotor.mounts.map(({ mountId }) => {
+    const motor = ownEntry(motors, mountId);
+    return { mountId, identity: motor && motorIdentity(motor.meta, motor.spec.designation) };
+  });
+  return { ...line, pluggedMotor: { ...line.pluggedMotor, mounts } };
 }
 
 /** The mark an open takes: the fingerprint of exactly what the plan writes. */
@@ -976,6 +1003,12 @@ export function applyImportPlan(plan: ImportPlan, sinks: ImportSinks): void {
     };
     plan.snapshot = { ...plan.snapshot, mountMotors: set(plan.snapshot.mountMotors, plan.unmatchedRefs),
       savedConfigs: plan.snapshot.savedConfigs.map(c => ({ ...c, motors: set(c.motors, c.unmatchedRefs) })) };
+    plan.note = { ...plan.note, group: { ...plan.note.group, lines: plan.note.group.lines.map(line => {
+      if (!line.pluggedMotor) return line;
+      return { ...line, pluggedMotor: { ...line.pluggedMotor, mounts: line.pluggedMotor.mounts.map(mount => ({
+        ...mount, identity: mount.identity === undefined ? undefined : ids.get(mount.identity) ?? mount.identity,
+      })) } };
+    }) } };
     for (const mount of motorMounts(plan.snapshot.tree)) {
       const choices = mount['fileMotorIds'];
       if (Array.isArray(choices)) plan.snapshot.tree = updateNode(plan.snapshot.tree, mount.id!, {
@@ -1193,7 +1226,7 @@ export async function openShareLink(hash: string, deps: {
 export function starterMotorMayLand(
   live: RocketTree, mountId: string, motors: Record<string, MountMotor>,
 ): boolean {
-  return Object.keys(motors).length === 0 && findNode(live, mountId) !== null;
+  return Object.keys(motors).length === 0 && motorMounts(live).some(mount => mount.id === mountId);
 }
 
 /** App's writers a configuration switch goes through. */

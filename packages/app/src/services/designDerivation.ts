@@ -13,7 +13,7 @@ import type { MeasuredFigures, OrkMotorRef } from './orkFile.js';
 import { reconcileLegacyPadMass, type LegacyPadMassStep, type PadMassText } from './padMassReconcile.js';
 import { STATED_STAGE_FIGURES, type StatedStageFigures } from './statedLaunchWeight.js';
 import {
-  designMatchKeyOf, physicsRevisionsFor, requiresPhysicsRevision, type DesignMatchKey,
+  designMatchKeyOf, physicsRevisionsFor, requiresPhysicsRevision, shortHash, type DesignMatchKey,
 } from './simReport.js';
 
 export { mountNamesOf } from './batchLoadout.js';
@@ -221,15 +221,17 @@ export function provenanceKeyOf(a: {
   const { tree, assigned } = a;
   const sharesMatter = a.aero.aeroMode !== 'classic' || a.aero.effectiveKbf;
   const byId = [...assigned].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-  return designMatchKeyOf({
+  const shares = nozzleShareKeyOf(tree, byId, a.refusedMountIds);
+  const positionedShares = shares ? nozzleShareKeyOf(tree, byId, a.refusedMountIds, componentPositions(tree.components)) : '';
+  const positionPhysicsKey = physicsKeyOf(a.physicsComponents ?? tree.components, false);
+  const key = designMatchKeyOf({
     refusedMountIds: a.refusedMountIds,
     tree,
     // Automatic magnitudes already enter physicsKey. Capture relative shares too,
     // from this flight's resolved copy, never a later library lookup. Order
     // assignments by code unit first so collating-equal IDs have a stable order.
-    physicsKey: a.physicsKey + (sharesMatter ? nozzleShareKeyOf(tree, byId, a.refusedMountIds) : ''),
-    positionPhysicsKey: physicsKeyOf(a.physicsComponents ?? tree.components, false)
-      + (sharesMatter ? nozzleShareKeyOf(tree, byId, a.refusedMountIds, componentPositions(tree.components)) : ''),
+    physicsKey: a.physicsKey + (sharesMatter ? shares : ''),
+    positionPhysicsKey: positionPhysicsKey + (sharesMatter ? positionedShares : ''),
     assigned,
     hardwareDeltaKg: a.hardwareDeltaKg,
     launch: a.launch,
@@ -243,6 +245,16 @@ export function provenanceKeyOf(a: {
     requiresPhysicsRevision: requiresPhysicsRevision(tree),
     physicsRevisions: physicsRevisionsFor(tree, assigned, a.refusedMountIds),
   });
+  // Dec21:S2-3: Keep the hashes written by v0.258 and expose both share
+  // policies for comparison against the model that actually flew.
+  if (shares) {
+    key.nozzleShareDesignKeys = {
+      stampedWithShares: sharesMatter,
+      other: shortHash(a.physicsKey + (sharesMatter ? '' : shares)),
+      positionedOther: shortHash(positionPhysicsKey + (sharesMatter ? '' : positionedShares)),
+    };
+  }
+  return key;
 }
 
 /** Everything a Launch derives before the build, for a caller with no React. */

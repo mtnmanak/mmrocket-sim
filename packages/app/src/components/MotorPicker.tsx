@@ -5,6 +5,7 @@ import { usePrefs } from '../prefs/PrefsContext.js';
 import { useCatalogue } from './useCatalogue.js';
 import type { MotorMeta } from '../services/simReport.js';
 import { loadCatalogueMotor } from '../services/motorMatch.js';
+import { MOTOR_PICK_TIMEOUT, type MotorSelection } from '../services/motorLoad.js';
 import { findDbMotor, fitsMount } from '../services/motorDb.js';
 import { MOTOR_PICKER_LABEL } from '../services/motorPickerLabel.js';
 import { handoffFocus } from './useFocusHandoff.js';
@@ -57,7 +58,7 @@ export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, sel
   selectedLabel: string;
   onSelect: (label: string, spec: MotorSpec, meta: MotorMeta) => void;
   /** App owns the choice across tab remounts and retires it on unload/open. */
-  beginSelection?: (label?: string) => (() => boolean) & { settled?: () => void };
+  beginSelection?: (label?: string) => MotorSelection;
   onQuickPickFailure?: (text: string) => void;
   quickPickFailure?: string;
   /** Every motor loaded in the design, so a catalogue check can name the ones it changed. */
@@ -110,11 +111,14 @@ export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, sel
 
   const pick = async (p: { mfr: string; des: string; delay: number }): Promise<void> => {
     const mine = ++latest.current;
-    const mayLand: (() => boolean) & { settled?: () => void } = beginSelection?.(pickLabel(p)) ?? (() => true);
+    const mayLand: MotorSelection = beginSelection?.(pickLabel(p)) ?? (() => true);
     setProblem(null);
     setLoading(pickLabel(p));
     try {
-      const m = await loadCatalogueMotor(p.mfr, p.des, p.delay, { units: prefs.units });
+      const curve = loadCatalogueMotor(p.mfr, p.des, p.delay, { units: prefs.units });
+      const m = await (mayLand.ended ? Promise.race([curve, mayLand.ended]) : curve);
+      if (m === 'timeout' && mine === latest.current) (onQuickPickFailure ?? setProblem)(MOTOR_PICK_TIMEOUT);
+      if (m === 'timeout' || m === 'cancelled') return;
       if (mine !== latest.current || !mayLand()) return;
       if (!m) throw new Error(`${pickLabel(p)} is not in the motor database.`);
       onSelect(m.label, m.spec, m.meta);

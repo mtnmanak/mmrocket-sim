@@ -8,6 +8,8 @@ import { browserXmlParser } from './xmlParse.js';
 import { jsXmlParser } from './xmlParseJs.js';
 import { domDump, fixtureXml, formatOf, goldenRun, importFixture } from './xmlParseParity.js';
 import { setXmlParser } from './xmlParse.js';
+import { exportOrk } from './orkFile.js';
+import { defaultTree, motorMounts } from '../tree/treeModel.js';
 import { importerKey, importerKeyFiles, importVerdict, KEY_EXCLUDED } from '../../scripts/xml-golden-key.mjs';
 
 /**
@@ -52,6 +54,23 @@ const names = readdirSync(FIXTURES, { withFileTypes: true })
 const fixtures = names.map((name) => ({ name, bytes: new Uint8Array(readFileSync(join(FIXTURES, name))) }));
 
 describe('the fixture set', () => {
+  it('round r2 normalizes plugged note mount IDs with the corresponding component', () => {
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!;
+    const xml = exportOrk({ name: 'Plugged fixture', tree, motors: { [mount.id!]: {
+      manufacturer: 'Fixture', designation: 'D12', delay: Infinity, diameter: 0.018, length: 0.07,
+    } } });
+    const bytes = new TextEncoder().encode(xml);
+    const first = importFixture('plugged.ork', bytes, false);
+    const second = importFixture('plugged.ork', bytes, false);
+    expect(first).toBe(second);
+    const parsed = JSON.parse(first);
+    const mountId = Object.keys(parsed.motors)[0];
+    expect(mountId).toMatch(/^#\d+$/);
+    expect(parsed.noteTiers.find((note: { kind: string }) => note.kind === 'I11.plugged-motor')
+      .pluggedMotor.mounts).toEqual([{ mountId }]);
+  });
+
   it('keeps an ID-shaped rocket and component name literal across imports', () => {
     const bytes = (name: string) => new TextEncoder().encode(
       `<openrocket version="1.10"><rocket><name>${name}</name><subcomponents><stage><subcomponents><bodytube><name>${name}</name><length>0.2</length><radius>0.02</radius></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`,

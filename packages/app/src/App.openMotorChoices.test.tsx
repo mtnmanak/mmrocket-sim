@@ -401,7 +401,7 @@ it('Dec21:BX-22 shows the selected RockSim guide note through switches, Results 
   expect(notice()).toContain(openedGuideNote);
 }, 30_000);
 
-it('O10 applies the chosen RockSim booster to upper-stage ignition and replaces the provisional staging notice', async () => {
+it.each(['EX', 'empty'])('O10 applies the RockSim booster answer (%s) and keeps the plugged upper-stage advice', async answer => {
   const boosterText = 'F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0';
   const booster = parseEng(boosterText)[0]!;
   const rival = { ...exToDbEntry(booster), motorId: 'rkt-auto-booster', manufacturerAbbrev: 'AeroTech', delays: '' };
@@ -418,7 +418,7 @@ it('O10 applies the chosen RockSim booster to upper-stage ignition and replaces 
     <Stage3Parts>${body(3, 'Upper')}</Stage3Parts><Stage2Parts>${body(2, 'Booster')}</Stage2Parts><Stage1Parts/>
     <SimulationResultsList><SimulationResults>
       <Stage3Engines><EngineSet><EngineCode>G51</EngineCode><EngineMfg>AeroTech</EngineMfg>
-        <MountSerialNo>3</MountSerialNo><EjectionDelay>3</EjectionDelay><IgnitionDelay>1.1</IgnitionDelay></EngineSet></Stage3Engines>
+        <MountSerialNo>3</MountSerialNo><EjectionDelay>-2</EjectionDelay><IgnitionDelay>1.1</IgnitionDelay></EngineSet></Stage3Engines>
       <Stage2Engines><EngineSet><EngineCode>F67</EngineCode><EngineMfg>Enerjet</EngineMfg>
         <MountSerialNo>2</MountSerialNo><EjectionDelay>-1</EjectionDelay><IgnitionDelay>0</IgnitionDelay></EngineSet></Stage2Engines>
     </SimulationResults></SimulationResultsList></RocketDesign></DesignInformation></RockSimDocument>`;
@@ -442,8 +442,24 @@ it('O10 applies the chosen RockSim booster to upper-stage ignition and replaces 
     expect(effectiveIgnition()).toEqual({ event: 'burnout', delay: 1.1 });
     expect(notice()).toContain('set to Auto (optimal)');
     expect(notice()).toContain('after that stage\'s burnout');
+    expect(notice()).toContain('Motor G51: plugged');
     expect(notice()).toMatch(/launch conditions keep the settings you had/i);
 
+    if (answer === 'empty') {
+      const empty = [...dialog()!.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+        .find(input => input.closest('label')?.textContent?.match(/empty/i))!;
+      await act(async () => empty.click());
+      await act(async () => button('Apply').click());
+      await waitFor(() => !dialog());
+      flush();
+      expect(Object.keys(stored().mountMotors!)).toEqual([upperId]);
+      expect(notice()).toContain('Motor G51: plugged');
+      await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true })));
+      flush();
+      expect(Object.keys(stored().mountMotors!)).toHaveLength(2);
+      expect(notice()).toContain('Motor G51: plugged');
+      return;
+    }
     const input = dialog()!.querySelector<HTMLInputElement>('input[aria-label="Import motor files for Enerjet F67"]')!;
     Object.defineProperty(input, 'files', { configurable: true, value: [new File([boosterText], 'Booster.eng')] });
     await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
@@ -455,6 +471,7 @@ it('O10 applies the chosen RockSim booster to upper-stage ignition and replaces 
     expect(stored().mountMotors?.[upperId]?.ignition).toEqual({ event: 'ejectioncharge', delay: 1.1 });
     expect(notice()).toContain('this takes 6 s');
     expect(notice()).not.toContain('set to Auto (optimal)');
+    expect(notice()).toContain('Motor G51: plugged');
     expect(effectiveIgnition()).toEqual({ event: 'ejectioncharge', delay: 1.1 });
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true })));
     flush();
@@ -462,17 +479,66 @@ it('O10 applies the chosen RockSim booster to upper-stage ignition and replaces 
     expect(notice()).toContain('set to Auto (optimal)');
     expect(notice()).toContain('after that stage\'s burnout');
     expect(notice()).not.toContain('this takes 6 s');
+    expect(notice()).toContain('Motor G51: plugged');
     expect(notice()).toMatch(/launch conditions keep the settings you had/i);
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true })));
     flush();
     expect(effectiveIgnition()).toEqual({ event: 'ejectioncharge', delay: 1.1 });
     expect(notice()).toContain('this takes 6 s');
     expect(notice()).not.toContain('set to Auto (optimal)');
+    expect(notice()).toContain('Motor G51: plugged');
     expect(notice()).not.toContain('after that stage\'s burnout');
     expect(notice()).toMatch(/launch conditions keep the settings you had/i);
   } finally {
     setCatalogueOverlay(null);
   }
+}, 30_000);
+
+it('round r2 follows the chosen plugged motor through an Open answer, Undo and Redo', async () => {
+  const ex = parseEng('F67 28.6 127 9 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0')[0]!;
+  const provisional = { ...exToDbEntry(ex), motorId: 'fixture-first-maker', manufacturerAbbrev: 'AeroTech' };
+  const alternate = { ...provisional, motorId: 'fixture-second-maker', manufacturerAbbrev: 'Fixture' };
+  const real = await vi.importActual<typeof import('./services/importApply.js')>('./services/importApply.js');
+  vi.mocked(resolveImportMotors).mockImplementationOnce(async imported => {
+    const resolved = await real.resolveImportMotors(imported, ref => matchImportedMotor(ref, {
+      catalogue: [provisional], exMotors: [],
+      fetchSpec: async (_, delay) => exToMotorSpec(ex, delay),
+    }));
+    for (const matches of [resolved.working, ...Object.values(resolved.configResults ?? {})]) {
+      for (const match of Object.values(matches)) match.otherMaker?.candidates.push(alternate);
+    }
+    return resolved;
+  });
+  const load = vi.spyOn(motorMatch, 'fetchSpecByDigest').mockImplementation(async (_row, delay) => exToMotorSpec(ex, delay));
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!;
+  Object.assign(mount, { outerRadius: 0.016, thickness: 0.001 });
+  const xml = exportOrk({ name: 'Plugged motor choice', tree, motors: { [mount.id!]: {
+    designation: ex.designation, manufacturer: 'Enerjet', diameter: 0.0286, length: 0.127, delay: Infinity,
+  } } });
+  const picker = host.querySelector<HTMLInputElement>('input[aria-label="Open a design file"]')!;
+  Object.defineProperty(picker, 'files', { configurable: true, value: [new File([xml], 'Plugged.ork')] });
+  const dialog = () => host.querySelector('[aria-label="Choose motors for this file"]');
+  const receipt = () => host.querySelector('[aria-label="Notices"]')?.textContent;
+  try {
+    await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
+    if (button('Open without saving')) await act(async () => button('Open without saving').click());
+    await waitFor(() => !!dialog());
+    expect(receipt()).toContain('Motor F67: plugged');
+    const option = [...dialog()!.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+      .find(input => input.closest('label')?.textContent?.includes('Fixture'))!;
+    await act(async () => option.click());
+    await act(async () => button('Apply').click());
+    await waitFor(() => !dialog());
+    for (const [key, maker] of [['apply', 'Fixture'], ['undo', 'AeroTech'], ['redo', 'Fixture']]) {
+      if (key !== 'apply') await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'z', ctrlKey: true, shiftKey: key === 'redo',
+      })));
+      flush();
+      expect(Object.values(stored().mountMotors!)[0]!.meta.manufacturer).toBe(maker);
+      expect(receipt()).toContain('Motor F67: plugged');
+    }
+  } finally { load.mockRestore(); }
 }, 30_000);
 
 it('S11-2 holds an explicit reload during the open-time motor question and its pending answer', async () => {

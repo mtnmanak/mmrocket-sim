@@ -68,6 +68,8 @@ The starter design is a complete, flyable rocket called **My Rocket** — a nose
 
 **2. Check your launch conditions (optional).** Beside the Motors panel is the **Launch conditions** panel. The defaults are sensible: a 1-meter launch rod, pointed straight up, no wind, standard sea-level atmosphere. You can leave every field alone for now.
 
+While a motor you picked is loading, design saves, share links, component tables, the flight-data bundle and print reports wait for it. If the curve still hasn’t loaded after 20 seconds, the app ends the pick and you can try again. If it happens again, reload the page. If you choose to reload while the pick is loading, confirm to discard that choice. The autosaved starter design tries its starter motor again on reload if it was still loading or failed to load. Saving the design or opening a file stops that retry.
+
 **3. Press Launch.** Hit the **Launch** button — at the bottom of the Launch conditions panel, or the **Launch** button in the vitals strip at the top (open **Details** in compact phone mode). The phone **Fly** screen also has its own **Launch** button. Launch waits while a motor you just picked is loading. The simulation runs in a fraction of a second and the app switches to the **Results** workspace with your numbers.
 
 That's it — you've flown a rocket.
@@ -158,6 +160,8 @@ A button that cannot apply is left off rather than greyed out: a stage has no **
 **The tree works from the keyboard.** ↑ and ↓ move the selection, Home and End jump to the ends of the tree, Enter or Space selects, and Tab reaches the buttons on the selected row. Choosing a part from an **Add** menu returns focus to the new part in the tree, ready for arrow navigation. Ctrl+Z takes back anything here that changed the design — a move, a duplicate, a cut, a paste or a delete. **Copy** changes nothing, so there is nothing to undo.
 
 If **Undo** removes the selected part, selection moves to its nearest surviving parent, or a remaining stage if no parent survives. **Redo** selects the part again when it returns.
+
+Dragging a part in the 2D view or using a tree action such as **Delete** takes one undo step. Undo that step to keep earlier edits, such as a change to **Rocket name**.
 
 When a focused **Undo** or **Redo** button reaches the end of its history, focus moves to the other button beside it.
 
@@ -1662,6 +1666,8 @@ For new flights, the recorded opening speed in a high-speed deployment warning a
 
 ## Saved runs and CSV
 
+Changing only the aerodynamics model keeps flight-data downloads available for a reproducible flight. The download uses the model that flew, including that model's treatment of unequal nozzle shares.
+
 The **Safe** cell names its verdict for screen readers: **Passed checks**, **Caution**, **Failed checks**, or **Checks unavailable** for imported summaries. Drogue descent above the recorded preferred rate through the caution ceiling is amber in the report and the Safe cell for sustainer and booster recovery. The defaults are 70 and 90 ft/s. The run-table **Deployments** column, which lists the sustainer's devices, marks it **(caution)**, and **(!)** above the caution ceiling. Landing descent uses the flight’s separate landing target (default 20 ft/s).
 
 Saved runs flown before v0.192 on Rogers Kbf, Auto (when it chose Rogers Kbf or Supersonic), Supersonic or Hybrid need a new **Launch** for current charts and .ork flight-data export. Runs from v0.187–v0.191 carry no atmosphere stamp, so the app cannot tell they already flew that atmosphere; the report names the atmosphere physics change for those runs too. Classic Extended Barrowman is unaffected. Historical report numbers remain in the saved run. This atmosphere check preserves matching flown Auto delays in saves, exports, share links and autosave, and matching separation and burnout evidence for Recovery weight and Recovery sizing; all other matching checks still apply.
@@ -1922,6 +1928,8 @@ In the preview choose **Print / Save as PDF**, then the browser's **Save as PDF*
 Finally, save your work, move it between tools, and use the app with no network.
 
 ## File formats
+
+The open receipt shows a plugged-motor reminder while the named motor is still loaded on its mount with no ejection charge. If you undo deleting that mount, the reminder returns. The .CDX1 loss preview uses your current **Pressure** unit.
 
 When a `.ork` file omits some launch conditions, the Launch panel keeps your previous settings for those fields; the import note names them. Check them before flying. A missing or unknown atmosphere model uses ISA, with a caution, rather than the file's stated temperature and pressure.
 
@@ -2200,6 +2208,8 @@ Open **Preferences** to switch between the one-click **Metric defaults** and **I
 New site-altitude clamp notes in .ork, .rkt and .CDX1 imports quote the file's original value in its file unit, then show the field's accepted bounds and imported height in **Altitude**. New longitude-check notes use **Horizontal distance**'s unit family: km for metric choices, mi for imperial choices. The app keeps the file's coordinates and the same site-altitude bounds in SI.
 
 ## Installing, offline, and saving your work
+
+When two design saves overlap, the newer save keeps its receipt. An earlier save that finishes later reports under **An earlier export finished**.
 
 If `.ork` export leaves out an imported motor, the save receipt names it and the app keeps protecting unsaved changes. The `.ork`, `.rkt`, share link and recovery `.ork` receipts also say when they leave out a RASAero Mach-Alt table. Save .rkt also lists the omission before you confirm. Keep the original `.CDX1` to use the table in Drag analysis. Clearing an unresolved reference to a motor from an opened file counts as an unsaved edit.
 

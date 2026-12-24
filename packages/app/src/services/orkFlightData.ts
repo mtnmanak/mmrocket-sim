@@ -9,7 +9,7 @@ import type { OrkImportResult, OrkExportFlightData, OrkMotorRef } from './orkFil
 import { ORK_PARTIAL_MOTOR_FLIGHT_NOTE } from './orkFile.js';
 import { boundedOrkRunId } from './orkSummaryRunId.js';
 import type { NoteType } from './noteTypes.js';
-import { delaysAtCurrentMounts, expectedDelayMountsOf, motorDataKeyOf, motorDataKeysMatch, runCarriesNozzleStamp, runCarriesPhysicsRevision, runComparisonKeys, runMatchesModel, type DesignMatchKey, type SimRun } from './simReport.js';
+import { delaysAtCurrentMounts, expectedDelayMountsOf, motorDataKeyOf, motorDataKeysMatch, runCarriesNozzleStamp, runCarriesPhysicsRevision, runComparisonKeys, runMatchesModel, runMatchesSessionDesignKey, type DesignMatchKey, type SimRun } from './simReport.js';
 import { lookupTable } from './xmlUtil.js';
 import { createWarningMergeBudget, mergeImportedWarnings, summaryOf, summaryFingerprint, upgradedOpeningSpeed, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
 export { summaryOf } from './storedRunIdentity.js';
@@ -251,7 +251,7 @@ export interface FlightDataForExportInput {
   tree?: RocketTree;
   /** FC-4: qualify against this owner's effective inputs, including null/detached. */
   configurationState?: (id: string | null, refusedMountIds?: readonly string[]) => Pick<DesignMatchKey,
-    'designKey' | 'positionKeys' | 'mountPaths' | 'hasNozzle' | 'requiresPhysicsRevision' | 'physicsRevisions'> & {
+    'designKey' | 'positionKeys' | 'nozzleShareDesignKeys' | 'mountPaths' | 'hasNozzle' | 'requiresPhysicsRevision' | 'physicsRevisions'> & {
     motors: [string, MountMotor][];
     hardwareDeltaKg?: number;
     /** Deferred until design, conditions, model and revision checks pass. */
@@ -344,7 +344,7 @@ function describedMotors(r: SimRun, input: FlightDataForExportInput, evidence: '
   // with the design configuration's id. Never reuse them as that flight.
   if (r.batch === true) return null;
   const {
-    savedConfigs, activeConfigId, assigned, mountIds, designKey, conditionsKey, model, hasNozzle,
+    savedConfigs, activeConfigId, assigned, mountIds, conditionsKey, model, hasNozzle,
     motorSetKeyOf, hardwareDeltaKg,
   } = input;
   const cfg = r.flightConfigId ? savedConfigs.find((c) => c.id === r.flightConfigId) : undefined;
@@ -354,16 +354,17 @@ function describedMotors(r: SimRun, input: FlightDataForExportInput, evidence: '
   // checking the effective nozzle shares and revision flags for that owner.
   let refused = active ? input.refusedMountIds : r.refusedMountIds;
   let effective = input.configurationState?.(cfg?.id ?? null, refused);
-  const { saved, positioned } = runComparisonKeys(r, effective ?? input);
+  const { positioned } = runComparisonKeys(r, effective ?? input);
   const paths = positioned ? effective?.mountPaths : undefined;
   if (positioned && !paths) return null;
   if (!active && paths && refused?.length) {
-    const mapped = refusalsAtCurrentMounts(r, refused, paths, r.designKey === effective?.designKey);
+    const mapped = refusalsAtCurrentMounts(r, refused, paths, runMatchesSessionDesignKey(r, effective ?? input));
     if (!mapped) return null;
     refused = mapped;
     effective = input.configurationState?.(cfg.id, refused);
   }
-  if (saved.designKey !== (positioned ? effective?.positionKeys?.designKey : effective?.designKey ?? designKey)) return null;
+  const { saved, current } = runComparisonKeys(r, effective ?? input);
+  if (saved.designKey !== current.designKey) return null;
   if (r.conditionsKey !== conditionsKey) return null;
   // The model too. Without this a run the app itself marks "flown on a
   // different model" would be written into the file as that configuration's

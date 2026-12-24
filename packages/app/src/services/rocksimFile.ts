@@ -1,6 +1,6 @@
 import { noteField } from './noteField.js';
 import { recordCurrentPlacement } from './legacyPositionCheck.js';
-import { appendNotes, cautionNote, flagNote, noteFlags, tierLines, zeroBulkDensityNote, type ImportNote } from './importNotes.js';
+import { appendNotes, cautionNote, flagNote, noteFlags, pluggedMotorText, tierLines, zeroBulkDensityNote, type ImportNote } from './importNotes.js';
 import { degreesFromRadians, finRotationForFile, validClockDegrees } from './fileAngles.js';
 import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelNum, kernelRecoveryCd } from '../tree/kernelDefaults.js';
 import { displayTransitionEnds, flownTransitionEnds } from '../tree/transitionRadii.js';
@@ -345,7 +345,7 @@ function sentinelNotesFor(c: OrkFlightConfig, sentinelFor: (id: string) => RktDe
   matched?: Readonly<Record<string, MountMotor>>, legacyDefaults = false): string[] {
   const out: string[] = [];
   const sentinelNotes = new Map<string, {
-    ref: OrkMotorRef; kind: RktDelayKind; delay: number; source: string; field: string; mounts: number; defaultNote?: string;
+    ref: OrkMotorRef; kind: RktDelayKind; delay: number; source: string; field: string; mountIds: string[]; defaultNote?: string;
   }>();
   for (const [id, ref] of Object.entries(c.motors)) {
     const final = ref.rktEveryDelay ? overrideFor(matched, id) : undefined;
@@ -361,15 +361,16 @@ function sentinelNotesFor(c: OrkFlightConfig, sentinelFor: (id: string) => RktDe
         : sentinel?.kind !== 'plugged' ? sentinel?.defaultNote : undefined;
     const key = `${kind}|${ref.manufacturer}|${ref.designation}|${delay}|${source}|${field}|${defaultNote ?? ''}`;
     const seen = sentinelNotes.get(key);
-    if (seen) seen.mounts++;
-    else sentinelNotes.set(key, { ref, kind, delay, source, field, mounts: 1, defaultNote });
+    if (seen) seen.mountIds.push(id);
+    else sentinelNotes.set(key, { ref, kind, delay, source, field, mountIds: [id], defaultNote });
   }
-  for (const { ref, kind, delay, source, field, mounts, defaultNote } of sentinelNotes.values()) {
+  for (const { ref, kind, delay, source, field, mountIds, defaultNote } of sentinelNotes.values()) {
+    const mounts = mountIds.length;
     const motor = `Motor ${noteField(ref.designation)}${mounts > 1 ? ` (${mounts} mounts)` : ''}`;
     const asks = `${motor}: the file asks for RockSim's “every delay” run (EjectionDelay −1), `;
     if (kind === 'plugged') {
-      out.push(`${motor}: plugged (no ejection charge, file EjectionDelay ${field}) — `
-        + 'make sure recovery deploys on apogee/altitude, not the ejection charge.');
+      const evidence = { designation: ref.designation, fileField: field, configId: c.id, mounts: mountIds.map(mountId => ({ mountId })) };
+      flagNote(out, { kind: 'I11.plugged-motor', tier: 'information', text: pluggedMotorText(evidence), pluggedMotor: evidence });
     } else if (kind === 'every') {
       // What the REFERENCE takes, never "loaded": 80 catalogue motors have no
       // thrust curve anywhere, and for those the matcher loads nothing and says
@@ -437,7 +438,7 @@ export function resolveRktStaging(staging: RktStaging, cfg: OrkFlightConfig, mat
 function uniqueNoteRecords(records: ImportNote[]): ImportNote[] {
   const seen = new Set<string>();
   return records.filter(r => {
-    const key = JSON.stringify([r.kind, r.tier, r.text, r.part ?? null]);
+    const key = JSON.stringify([r.kind, r.tier, r.text, r.part ?? null, r.pluggedMotor?.configId ?? null]);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -3201,9 +3202,12 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // order they always came: which simulation, its recovery, its sentinels.
   const configNotes: Record<string, string[]> = {};
   const configSources: Record<string, string> = {};
+  const delayNoteGroups: string[][] = [];
   for (const c of configs) {
     const folded = foldedSources.get(c)!.map(s => s.label);
-    configNotes[c.id] = [openedNoteFor(c), ...recoveryNotesFor(c), ...sentinelNotesFor(c, id => sentinelRefs.get(c.motors[id]!)), ...stagingNotes.get(c)!, ...foldedDiagnostics.get(c)!,
+    const delayNotes = sentinelNotesFor(c, id => sentinelRefs.get(c.motors[id]!));
+    delayNoteGroups.push(delayNotes);
+    configNotes[c.id] = [openedNoteFor(c), ...recoveryNotesFor(c), ...delayNotes, ...stagingNotes.get(c)!, ...foldedDiagnostics.get(c)!,
       ...(folded.length ? [`Also represents ${folded.join('; ')}: the motors, ignition and recovery settings agree.`] : [])]
       .filter((n): n is string => n !== null);
     configSources[c.id] = [simLabel(c), ...folded].join('; ');
@@ -3511,7 +3515,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     notes,
     // Every producer's record: the opened configuration's lines and every
     // other configuration's (configNotes), which planImport may swap in.
-    noteTiers: uniqueNoteRecords([notes, designRecoveryNotes, ...inheritedRecoveryNotes, ...simulationRecoveryNotes, ...siteNoteGroups, ...stagingNotes.values(), ...foldedDiagnostics.values()].flatMap(noteFlags)),
+    noteTiers: uniqueNoteRecords([notes, designRecoveryNotes, ...inheritedRecoveryNotes, ...simulationRecoveryNotes, ...siteNoteGroups, ...delayNoteGroups, ...stagingNotes.values(), ...foldedDiagnostics.values()].flatMap(noteFlags)),
     ...(measured ? { measured } : {}),
     ...(launch ? { launch } : {}),
     ...(launchSiteRefused ? { launchSiteRefused: true as const } : {}),

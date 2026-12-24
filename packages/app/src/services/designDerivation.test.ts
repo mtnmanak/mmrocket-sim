@@ -19,6 +19,8 @@ import type { HardwareMassResult } from './hardwareMass.js';
 import { withFlownNozzles } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
 import { matchingRecoveryEvents } from './recoveryFlight.js';
+import { DEFAULT_PREFS } from '../prefs/preferences.js';
+import { effectiveAero } from '../prefs/aeroChoice.js';
 
 /**
  * WHAT A LAUNCH DERIVES BEFORE IT BUILDS (2026-10-01). Each function is the
@@ -219,6 +221,73 @@ describe('currentSetKeyOf', () => {
 });
 
 describe('provenanceKeyOf', () => {
+  it.each([false, true])('round r2 understands Auto’s Classic stamp and requires real Kbf share evidence (positional %s)', positioned => {
+    const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.03,
+      children: ['a', 'b'].map(id => ({ type: 'innertube', id, motorMount: true })) }] };
+    const assigned: [string, MountMotor][] = ['a', 'b'].map(id => [id, {
+      ...testMotor(true, 5), meta: { label: id, motorId: id, autoDelay: true },
+    }]);
+    const key = (aero: AeroState, otherExit = 0.02) => {
+      const flown = withFlownNozzles(tree, stageMotors(tree, assigned), id => id === 'a' ? 0.01 : otherExit).tree;
+      return provenanceKeyOf({ tree: flown, assigned, physicsKey: physicsKeyOf(flown.components),
+        hardwareDeltaKg: 0, launch: DEFAULT_CONDITIONS, aero });
+    };
+    const storedPreference = { ...DEFAULT_PREFS, aeroModel: 'auto' as const, rogersKbf: false };
+    const auto = { ...effectiveAero(storedPreference, null), autoSupersonic: false };
+    const classic = { ...AERO, effectiveKbf: false };
+    const stored = key(auto);
+    const current = key(classic);
+    const runFor = (stamp: ReturnType<typeof key>, rogersKbf: boolean) => ({
+      designKey: stamp.designKey, positionKeys: positioned ? stamp.positionKeys : undefined,
+      conditionsKey: stamp.conditionsKey, motorSetKey: stamp.motorSetKey, motorDataKey: stamp.motorDataKey,
+      aeroModel: 'classic', rogersKbf, physicsRevision: PHYSICS_REVISION, nozzleStages: ['s'],
+      delayResolution: testResolution(assigned, [5, 5]),
+    } as unknown as SimRun);
+    const storedClassic = runFor(stored, false);
+    expect(stored.designKey).not.toBe(current.designKey);
+    expect(changedSinceRun(storedClassic, current) ?? []).not.toContain('the design');
+    expect(changedSinceRun(runFor(current, false), stored) ?? []).not.toContain('the design');
+    expect(previousAutoDelayRun([storedClassic], current, 'a', assigned[0]![1],
+      current.delayMounts[0]!.motorIdentity)).toBeDefined();
+    const kbfEqual = runFor(key(AERO, 0.01), true);
+    expect(changedSinceRun(kbfEqual, current)).toContain('the design');
+    expect(previousAutoDelayRun([kbfEqual], current, 'a', assigned[0]![1],
+      current.delayMounts[0]!.motorIdentity)).toBeUndefined();
+    // Recovery sizing reads the flight's own burnouts and separations through the same comparison.
+    const recoveryEvents = [{ type: 'BURNOUT', time: 1, sourceId: 'a', motorMountId: 'a' }];
+    const evidence = (run: SimRun) => ({ ...run, id: 'flown', when: 1, recoveryEvents }) as unknown as SimRun;
+    expect(matchingRecoveryEvents([evidence(storedClassic)], current, () => undefined)).toEqual(recoveryEvents);
+    expect(matchingRecoveryEvents([evidence(runFor(current, false))], stored, () => undefined)).toBeUndefined();
+    expect(matchingRecoveryEvents([evidence(kbfEqual)], current, () => undefined)).toBeUndefined();
+  });
+
+  it.each([false, true])('Dec21:S2-3 compares the stored v0.258 key on the flown model (Kbf %s)', wasKbf => {
+    const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.03,
+      children: ['a', 'b'].map(id => ({ type: 'innertube', id, motorMount: true })) }] };
+    const assigned: [string, MountMotor][] = ['a', 'b'].map(id => [id, {
+      ...testMotor(false, 5), meta: { label: id, motorId: id },
+    }]);
+    const flown = withFlownNozzles(tree, stageMotors(tree, assigned), id => id === 'a' ? 0.01 : 0.02).tree;
+    const input = { tree: flown, assigned, physicsKey: physicsKeyOf(flown.components),
+      hardwareDeltaKg: 0, launch: DEFAULT_CONDITIONS };
+    const from = provenanceKeyOf({ ...input, aero: { ...AERO, effectiveKbf: wasKbf } });
+    const current = provenanceKeyOf({ ...input, aero: { ...AERO, effectiveKbf: !wasKbf } });
+    // A run as v0.258 stored it: these hashes were written down from that version's own code (0a8b03a1), never from today's.
+    const recorded = wasKbf ? { designKey: 'q47ps8', positionKey: 'uq1wok' } : { designKey: 'xikqzr', positionKey: '125504u' };
+    const run = { designKey: recorded.designKey,
+      positionKeys: { designKey: recorded.positionKey, motorDataKey: '1o6ph8i',
+        motorSetKey: 'mp1:stage[0]/innertube[0]:/test:5:automatic:0|mp1:stage[0]/innertube[1]:/test:5:automatic:0' },
+      conditionsKey: 'latitudeDeg=28.61|launchAltitudeM=0|launchRodAngleDeg=0|launchRodLengthM=1|pressureHPa=|temperatureC=|windAverage=0|windStdDev=0',
+      motorSetKey: 'a:/test:5:automatic:0|b:/test:5:automatic:0', motorDataKey: '15xam66', aeroModel: 'classic', rogersKbf: wasKbf,
+      physicsRevision: PHYSICS_REVISION, nozzleStages: ['stage'], delayS: 5,
+      delayResolution: testResolution(assigned, [5, 5]),
+    } as unknown as SimRun;
+    expect(from).toMatchObject({ designKey: run.designKey, positionKeys: run.positionKeys, conditionsKey: run.conditionsKey,
+      motorSetKey: run.motorSetKey, motorDataKey: run.motorDataKey });
+    expect(from.designKey).not.toBe(current.designKey);
+    expect(changedSinceRun(run, current)).toEqual(['the aerodynamics model']);
+    expect(runMatchesReplayDesign(run, { ...current, effectiveKbf: wasKbf }, assigned, 'a', flown)).toBe(true);
+  });
   it('KS2 r3 captures changing published shares without invalidating homogeneous clustered flights', () => {
     const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.03,
       children: ['a', 'b'].map(id => ({ type: 'innertube', id, motorMount: true, cluster: '3-ring' })) }] };

@@ -1113,6 +1113,8 @@ export interface DesignMatchKey {
   motorDataKey: string;
   motorDataKeys?: Record<string, string>;
   positionKeys?: RunPositionKeys;
+  /** Comparison-only hashes for the other nozzle-share policy. */
+  nozzleShareDesignKeys?: { stampedWithShares: boolean; other: string; positionedOther: string };
   mountPaths?: ReadonlyMap<string, string>;
   conditionsKey: string;
   aeroMode: 'classic' | 'supersonic' | 'auto' | 'hybrid';
@@ -1426,6 +1428,8 @@ export function replayMountsForRun(run: SimRun, tree: RocketTree, recordedPrimar
 }
 
 type ComparisonKeys = Pick<SimRun, 'designKey' | 'motorSetKey' | 'motorDataKey' | 'positionKeys'>;
+type ComparisonRun = ComparisonKeys & Pick<SimRun, 'aeroModel' | 'rogersKbf'>;
+type ShareComparisonKeys = ComparisonKeys & Pick<DesignMatchKey, 'nozzleShareDesignKeys'>;
 
 export function hasPositionKeys(keys: ComparisonKeys): keys is ComparisonKeys & { positionKeys: RunPositionKeys } {
   return typeof keys.positionKeys?.designKey === 'string' && keys.positionKeys.designKey !== ''
@@ -1433,12 +1437,29 @@ export function hasPositionKeys(keys: ComparisonKeys): keys is ComparisonKeys & 
     && typeof keys.positionKeys.motorDataKey === 'string' && keys.positionKeys.motorDataKey !== '';
 }
 
+function comparableDesignKey(run: ComparisonRun, cur: ShareComparisonKeys, positioned: boolean): string | undefined {
+  const current = positioned ? cur.positionKeys!.designKey : cur.designKey;
+  const saved = positioned ? run.positionKeys!.designKey : run.designKey;
+  const shares = cur.nozzleShareDesignKeys;
+  if (!shares || !run.aeroModel) return current;
+  const other = positioned ? shares.positionedOther : shares.other;
+  if (run.aeroModel !== 'classic' || run.rogersKbf) return shares.stampedWithShares ? current : other;
+  // v0.258 stamped the selected mode's key even when Auto flew Classic.
+  return saved === other ? other : current;
+}
+
+/** Evidence that addresses mount or stage IDs must still belong to those IDs. */
+export function runMatchesSessionDesignKey(run: ComparisonRun, cur: ShareComparisonKeys): boolean {
+  return !!run.designKey && run.designKey === comparableDesignKey(run, cur, false);
+}
+
 /** Compare in the same key space, including when one record predates position keys. */
-export function runComparisonKeys<T extends ComparisonKeys>(run: ComparisonKeys, cur: T) {
-  if (hasPositionKeys(run) && hasPositionKeys(cur)) {
-    return { saved: run.positionKeys, current: cur.positionKeys, positioned: true };
-  }
-  return { saved: run, current: cur, positioned: false };
+export function runComparisonKeys<T extends ShareComparisonKeys>(run: ComparisonRun, cur: T) {
+  const positioned = hasPositionKeys(run) && hasPositionKeys(cur);
+  const saved = positioned ? run.positionKeys! : run;
+  const current = positioned ? cur.positionKeys! : cur;
+  const designKey = comparableDesignKey(run, cur, positioned);
+  return { saved, positioned, current: designKey === current.designKey ? current : { ...current, designKey } };
 }
 
 /** A previous Auto hint belongs to this design and this mount's motor. */
@@ -1448,7 +1469,7 @@ export function previousAutoDelayRun(runs: readonly SimRun[], cur: DesignMatchKe
   for (const run of runs) {
     const { saved, current, positioned } = runComparisonKeys(run, cur);
     if (saved.designKey !== current.designKey) continue;
-    const reopened = positioned && run.designKey !== cur.designKey;
+    const reopened = positioned && !runMatchesSessionDesignKey(run, cur);
     const delayResolution = delaysAtCurrentMounts(run, positioned ? cur.mountPaths : undefined);
     if (!validDelayResolution(delayResolution)) continue;
     const mount = delayResolution.mounts.find(d => d.mountId === mountId && d.mode === 'auto');

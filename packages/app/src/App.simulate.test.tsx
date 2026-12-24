@@ -877,7 +877,7 @@ async function fileCase(bytes: Uint8Array, name: string, aero: AeroState,
     text: headlessText(originalImportNote!.text.split('\n').filter(line => !retained.some(note => note.text === line)).join('\n')),
     group: { ...originalImportNote!.group!,
       lines: originalImportNote!.group!.lines.filter(line => line.kind !== 'I24.launch-retained')
-        .map(line => ({ ...line, text: headlessText(line.text) })) },
+        .map(({ pluggedMotor: _evidence, ...line }) => ({ ...line, text: headlessText(line.text) })) },
   };
   for (const note of retained) expect(out.importNote.text).not.toContain(note.text);
   expect(out.importNote).toStrictEqual(expectedNote);

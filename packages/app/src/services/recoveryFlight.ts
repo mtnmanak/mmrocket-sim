@@ -1,6 +1,6 @@
 import type { FlightResult } from '@online-openrocket/engine';
 import { completedRecoveryEvents, type RecoveryEvent } from './recoveryMass.js';
-import { runMatchesDesign, type DesignMatchKey, type SimRun } from './simReport.js';
+import { runMatchesDesign, runMatchesSessionDesignKey, type DesignMatchKey, type SimRun } from './simReport.js';
 
 /** Use the latest matching flight, never an older successful flight over a newer failed one. */
 export function matchingRecoveryEvents(
@@ -10,7 +10,7 @@ export function matchingRecoveryEvents(
   // Keep recorded separations/burnouts across atmosphere-only and series-only revisions;
   // all design, model, motor, delay, nozzle and tree-revision checks still apply.
   // Recovery events address session mount and stage IDs.
-  const matching = runs.filter((r) => !r.importedSummary && r.designKey === key.designKey
+  const matching = runs.filter((r) => !r.importedSummary && runMatchesSessionDesignKey(r, key)
     && runMatchesDesign(r, key, { includeModelRevisions: false, includeSeriesRevisions: false }));
   const run = matching.filter((r) => Number.isFinite(r.when))
     .reduce<SimRun | undefined>((latest, r) => !latest || r.when > latest.when ? r : latest, undefined) ?? matching[0];

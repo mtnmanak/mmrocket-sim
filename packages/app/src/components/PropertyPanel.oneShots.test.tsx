@@ -86,6 +86,36 @@ const stageOf = (children: Record<string, unknown>[]): RocketTree => ({
   components: [{ id: 's1', type: 'stage', children }],
 } as unknown as RocketTree);
 
+it.each([
+  [{ type: 'nosecone', id: 'part', shoulderLength: 0.02, thickness: 0.002 }, /^Use 2/],
+  [{ type: 'fairing', id: 'part', mass: 0.03, overrideMass: 0 }, /^Clear stored overrides$/],
+  [{ type: 'stage', id: 'part', overrideCGX: 0.2 }, /^Use instead of everything inside$/],
+] as const)('round r2 gives the %j one-shot a standalone commit', (node, label) => {
+  const standalone: Partial<ComponentNode>[] = [];
+  const component = node as ComponentNode;
+  const tree = node.type === 'stage' ? { components: [component] } : stageOf([node]);
+  render(tree, component, { onCommitPatch: (patch: Partial<ComponentNode>) => standalone.push(patch) });
+  const action = button(label);
+  expect(action).not.toBeNull();
+  act(() => action!.click());
+  expect(patches).toEqual([]);
+  expect(standalone).toHaveLength(1);
+});
+
+it('round r2 clears rail-button geometry in one standalone commit', () => {
+  const node = { type: 'railbutton', id: 'part', screwHeight: 0.001 } as ComponentNode;
+  const tree = stageOf([{ type: 'bodytube', length: 0.2, outerRadius: 0.025, children: [node] }]);
+  const standalone: Partial<ComponentNode>[] = [];
+  render(tree, node, { onCommitPatch: (patch: Partial<ComponentNode>) => standalone.push(patch) });
+  const height = [...host.querySelectorAll<HTMLInputElement>('input')].find(el => el.getAttribute('aria-label')?.startsWith('Screw-head height'))!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(height, '');
+    height.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(patches).toEqual([]);
+  expect(standalone).toEqual([{ screwHeight: undefined }]);
+});
+
 const find = (tree: RocketTree, id: string): ComponentNode => {
   const walk = (ns: ComponentNode[]): ComponentNode | null => {
     for (const n of ns) {
