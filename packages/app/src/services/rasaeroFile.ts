@@ -1541,7 +1541,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       if (stageIdx > 0 && 'include' in slot) { // include gate passed above
         separations[stage.id] = {
           separationEvent: 'burnout',
-          separationDelay: importFlightDelay(num(sim, slot.separationDelay, 0), 'separation', nameOr(stage, `Booster ${stageIdx}`), notes, stage.id),
+          separationDelay: importFlightDelay(num(sim, slot.separationDelay, 0), 'separation', nameOr(stage, `Booster ${stageIdx}`), notes,
+            `${stage.id}:${num(sim, slot.separationDelay, 0)}`, sims.length > 1 ? `simulation ${simIdx + 1}` : undefined),
           separationAltitude: 200,
         };
       }
@@ -1577,7 +1578,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         // Only a motor that waits for the stage below uses its delay.
         const above = stages[p.stageIdx]!;
         p.ref.ignitionDelay = importFlightDelay(p.ref.ignitionDelay ?? 0, 'ignition',
-          nameOr(above, p.stageIdx === 0 ? 'Sustainer' : 'Booster 1'), notes, above.id);
+          nameOr(above, p.stageIdx === 0 ? 'Sustainer' : 'Booster 1'), notes,
+          `${String(above.id)}:${p.ref.ignitionDelay ?? 0}`, sims.length > 1 ? `simulation ${simIdx + 1}` : undefined); // each value once
       }
     }
     const cfgId = `rasaero-sim-${simIdx + 1}`;
@@ -3001,7 +3003,9 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
       ? ' The motor above it would stay unlit on reopening, because it waits for the burnout of this stage.' : '';
     if (slot.excludedMotors?.length) {
       const motorNames = new Intl.ListFormat('en').format(slot.excludedMotors.map(m => noteField(m.designation)));
-      const timing = unlit || (slot.excludedLoadedMotor && above.engine && !lowerEngine ? ' The motor above it then lights at launch.' : '');
+      const aboveDelay = above.motor?.ignitionDelay ?? 0;
+      const lights = slot.excludedLoadedMotor && above.engine && !lowerEngine && !(aboveEvent === 'launch' && aboveDelay === 0);
+      const timing = unlit || (lights ? ` The motor above it then lights at launch${aboveDelay !== 0 ? `, without its ${aboveDelay} s delay` : ''}.` : '');
       notes?.push(`“${noteField(nameOr(stage, `Stage ${i + 1}`))}” is switched off in this configuration, so RASAero flies without it. `
         + (slot.excludedLoadedMotor ? "The app's own flights include it. " : '')
         + `Its ${slot.excludedMotors.length === 1 ? 'motor' : 'motors'} (${motorNames}) and its separation setting do not come back when this file is opened again.${timing} `

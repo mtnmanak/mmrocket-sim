@@ -176,8 +176,9 @@ export function retainedLaunchNote(
       message = 'The .rkt supplied Rod length. Launch conditions keep the settings you had for the other surface conditions, including the launch site.';
     } else if (kept.length && siteRefusedNoted) {
       message = 'Launch conditions keep the settings you had for the surface conditions, including the launch site. Those settings will be used for the next flight.';
-    } else if (kept.length && !launchAbsenceExplained) {
-      message = 'The .rkt supplied neither a launch site nor a Rod length. Launch conditions keep the settings you had for the surface conditions.';
+    } else if (kept.length) {
+      message = (launchAbsenceExplained ? '' : 'The .rkt supplied neither a launch site nor a Rod length. ')
+        + 'Launch conditions keep the settings you had for the surface conditions.';
     }
   } else if (format === 'ork') {
     if (!fromFile && kept.length) message = `This .ork carries no simulation launch conditions — the Launch panel keeps the settings you had for ${kept.map(k => launchFieldLabels[k]).join(', ')}. Those settings will be used for the next flight.`;
@@ -526,10 +527,9 @@ export function planImport(
   let keptLaunch = ctx.headless ? null : retainedLaunchNote(imported.sourceFormat ?? 'ork', ctx.launch,
     imported.launch, imported.launchSiteRefused === true, !!rktSummary);
   if (!ctx.headless && rktSummary && !imported.launch) {
-    const kept = keptLaunch ?? 'Launch conditions keep the settings you had for the surface conditions. Check Launch conditions before flying.';
     const index = notes.indexOf(rktSummary.text);
     notes.splice(index, 1);
-    cautionNote(notes, 'I24.launch-retained', `${rktSummary.text} ${kept}`);
+    cautionNote(notes, 'I24.launch-retained', keptLaunch === null ? rktSummary.text : `${rktSummary.text} ${keptLaunch}`);
     keptLaunch = null;
   }
   if (ctx.headless && parsedRkt && imported.launch?.launchRodLengthM === undefined
@@ -743,7 +743,9 @@ export function planImport(
       ? tierLines([...ownNotes, ...(staged?.notes ?? [])], [...(imported.noteTiers ?? []), ...noteFlags(staged?.notes ?? [])])
         .filter(line => line.tier === 'caution' && !line.kind.startsWith('I24.'))
       : (cfg.stageMassNotes ?? []).map((text, index) => ({ text, kind: cfg.stageMassNoteKinds?.[index] ?? 'I17.override-not-applied' }));
-    const distinctCautions = [...new Map(cautions.map(line => [line.text, line])).values()];
+    // Once each, also when a folded simulation says the same thing under its own name.
+    const distinctCautions = [...new Map(cautions.map(line => [line.text, line])).values()]
+      .filter(line => !cautions.some(other => other.text !== line.text && line.text.endsWith(`: ${other.text}`)));
     nextConfigs.push({
       ...(ignitions ? { ignitions } : {}),
       id: cfg.id, name: cfg.name, isDefault: cfg.isDefault, motors: cfgMotors,
@@ -861,6 +863,8 @@ export function planImport(
   // WITHOUT the numbers must clear the previous rocket's, or the box would
   // report the new design's gap against someone else's scale.
   const measured: MeasuredFigures = imported.measured ?? { massKg: null, cgM: null };
+  // A caller without a browser has no tabs: keep what a line says and leave out where the app shows it.
+  const said = (text: string) => ctx.headless ? text.replaceAll(' under Launch conditions on Motors & Configuration', '') : text;
   return {
     ...(imported.embeddedExMotors ? { embeddedExMotors: imported.embeddedExMotors } : {}),
     snapshot: {
@@ -881,10 +885,11 @@ export function planImport(
     // A newer format can lose settings on save, so expose its warning even
     // when every motor matched. Extensions also warn: omitting their behavior
     // can change the flight's numbers. Other reader notes retain their severity.
-    note: { text: notes.join('\n'), severity: imported.newerFormat || hasSimulationExtensions(imported.tree)
+    note: { text: said(notes.join('\n')), severity: imported.newerFormat || hasSimulationExtensions(imported.tree)
       || motorTrouble || padMassDropped || treeRepaired || spent.severity === 'warn' ? 'warn' : 'info',
       ...(imported.expand ? { expand: true } : {}),
-      group: { heading: notes[0]!, lines: tierLines(notes.slice(1), noteFlags(notes)).filter((l) => l.text !== '') } },
+      group: { heading: notes[0]!, lines: tierLines(notes.slice(1), noteFlags(notes)).filter((l) => l.text !== '')
+        .map(line => said(line.text) === line.text ? line : { ...line, text: said(line.text) }) } },
     // Hand-rolled shrouds (1-fin freeform sets named like "Camera Shroud")
     // get an offer to become the native fairing component (2026-08-05e).
     shrouds: findShroudCandidates(importedTree),

@@ -217,6 +217,20 @@ describe('lossy fix regressions', () => {
     expect(preview().join(' ')).not.toContain('because it has no exported engine');
   });
 
+  it.each([['launch', 5, 'then lights at launch, without its 5 s delay.'], ['burnout', 0, 'then lights at launch.'], ['launch', 0, null]] as const)(
+    'says what a switched-off booster changes for the motor above it (%s + %s s)', (ignitionEvent, ignitionDelay, said) => {
+      const d = input();
+      const motor = { designation: 'G80', manufacturer: 'AeroTech', diameter: 0.029, length: 0.1, delay: 5 };
+      d.motors.b = { ...motor, ignitionEvent, ignitionDelay };
+      d.tree.components.push({ type: 'stage', id: 'lower', name: 'Booster', children: [{ type: 'bodytube', id: 'boost', length: 0.3, outerRadius: 0.03 }] });
+      d.motors.boost = motor;
+      const stageActiveness = { lower: false };
+      d.configs = [{ id: 'a', name: 'Test', isDefault: true, motors: {}, stageActiveness }];
+      d.activeConfigId = 'a';
+      const line = checkFormatLoss('cdx1', d).losses.find(note => note.includes('is switched off in this configuration'))!;
+      if (said) expect(line).toContain(`The motor above it ${said}`); else expect(line).not.toContain('The motor above it');
+    });
+
   it.each([
     { off: [1], count: 2, launchIndex: 0 },
     { off: [1, 2], count: 3, launchIndex: 0 },
@@ -263,7 +277,7 @@ describe('lossy fix regressions', () => {
     const motors = Object.values(reopened.motors);
     expect(motors.map(m => m.designation)).toEqual(['G80', ...[1, 2].filter(i => i < count && !off.includes(i)).map(i => `H${100 + i}`)]);
     expect(motors.at(-1)).toMatchObject({ ignitionEvent: launchIndex === count - 1 ? 'automatic' : 'launch', ignitionDelay: 0 });
-    if (launchIndex < count - 1) expect(preview.join(' ')).toContain('The motor above it then lights at launch.');
+    if (launchIndex < count - 1) expect(preview.join(' ')).toContain('The motor above it then lights at launch, without its 5 s delay.');
     expect(preview.join(' ')).not.toContain(`Motor “${motors.at(-1)!.designation}”: ignition trigger/timing is not kept`);
     expect(preview.join(' ')).not.toContain(`Motor “${motors.at(-1)!.designation}” reopens at launch because there is no exported lower engine`);
     for (const i of off) delete d.motors[`motor${i}`];

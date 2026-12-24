@@ -345,6 +345,24 @@ it('Dec21:BX-22 shows the selected RockSim guide note through switches, Results 
   await choose('Opened guide', 0.9144);
   const openedGuideNote = 'Simulation 1 states a guide length of 4.572 m (15 ft), but Rod length is 0.9144 m (3 ft)';
   expect(notice()).toContain(openedGuideNote);
+  const setRod = async (metres: number) => {
+    const field = host.querySelector<HTMLInputElement>('[data-launch-field="launchRodLengthM"] input')!;
+    const unit = field.closest('.field')!.querySelector('select')!.value;
+    await act(async () => {
+      field.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, String(siToUi('length', unit, metres)));
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => field.blur());
+    act(() => { flush(); });
+  };
+  await setRod(4.572);
+  expect(notice()).not.toContain('states a guide length of 4.572 m (15 ft), but');
+  for (const button of [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Notices"] button[aria-label^="Dismiss"]')]) await act(async () => button.click());
+  await setRod(6);
+  expect(notice()).toContain('Simulation 1 states a guide length of 4.572 m (15 ft), but Rod length is 6 m');
+  await setRod(0.9144);
+  expect(notice()).toContain(openedGuideNote);
   // A configuration switch is not an edit of the design: it starts the history over, with a stated guide too.
   expect(host.querySelector<HTMLButtonElement>('[data-history-button="undo"]')!.disabled).toBe(true);
   expect(stored().launch.launchRodLengthM).toBeCloseTo(0.9144, 8);

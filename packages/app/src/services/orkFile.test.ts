@@ -913,6 +913,25 @@ describe('.ork nozzle exit diameter round-trip (RASAero power-on drag, #2)', () 
     expect(opened.configs.map(c => Object.values(c.nozzles ?? {})[0])).toEqual([null, exit, exit]);
   });
 
+  it('Dec21:BX-7 writes a configuration without an exit of its own as a switch to it would show it', () => {
+    const mount = (id: string) => ({ type: 'bodytube' as const, id, length: 0.4, outerRadius: 0.03, motorMount: true });
+    const tree = { components: [{ type: 'stage' as const, id: 'core', nozzleExitDiameter: 0.012, children: [mount('m')] }] };
+    const motor = (designation: string) => ({ m: { designation, manufacturer: 'Test', diameter: 0.024, length: 0.07, delay: Infinity } });
+    const configs = [{ id: 'a', name: 'Owner', isDefault: true, motors: motor('E1'), nozzles: { core: 0.012 } },
+      { id: 'b', name: 'Same motor', isDefault: false, motors: motor('E1') }, { id: 'c', name: 'Another', isDefault: false, motors: motor('E2') },
+      { id: 'd', name: 'None', isDefault: false, motors: {} }];
+    const back = importOrk(exportOrk({ name: 'Exits', tree, configs, activeConfigId: 'a', motors: motor('E1') }));
+    expect(back.configs.map(c => Object.values(c.nozzles ?? {})[0])).toEqual([0.012, 0.012, null, null]);
+  });
+
+  it('writes no exit entries while every configuration is on automatic', () => {
+    const tree = { components: [{ type: 'stage' as const, id: 'core', children: [{ type: 'bodytube' as const, id: 'm', length: 0.4, outerRadius: 0.03 }] }] };
+    const configs = ['a', 'b'].map(id => ({ id, name: id, isDefault: id === 'a', motors: {}, nozzles: { core: null } }));
+    const save = (nozzles: Record<string, number | null>) => exportOrk({ name: 'Automatic', tree, activeConfigId: 'a', configs: [configs[0]!, { ...configs[1]!, nozzles }] });
+    expect(save({ core: null })).not.toContain('<nozzleconfiguration');
+    expect(save({ core: 0 })).toContain('<nozzleconfiguration configid="a">auto</nozzleconfiguration>');
+  });
+
   it('ORK111-EXIT keeps the stated exit of a motor on a tube that is not marked as a mount', () => {
     const tree = { components: [{ type: 'stage' as const, id: 's', children: [
       { type: 'bodytube' as const, id: 'tube', length: 0.4, outerRadius: 0.03 }] }] };

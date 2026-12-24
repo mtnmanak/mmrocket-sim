@@ -74,6 +74,12 @@ import { checkLegacyPositions, currentPlacementStamp, legacyPositionCandidates, 
 const ORK_FILLET_FALLBACK_ATTRIBUTE = 'mmrsim-fillet-fallback';
 const STATED_GUIDES_ATTRIBUTE = 'mmrsim-stated-guides';
 
+/** The writer gives a configuration without a name an empty <name> to carry its stated guides: nothing is wrong with it. */
+const namelessGuideCarrier = (config: XmlElement): boolean => {
+  const name = config.querySelector(':scope > name');
+  return name !== null && name.getAttribute(STATED_GUIDES_ATTRIBUTE) !== null && !(name.textContent ?? '').trim();
+};
+
 function readStatedGuides(config: XmlElement): { statedGuides?: StatedGuide[] } {
   const raw = config.querySelector(':scope > name')?.getAttribute(STATED_GUIDES_ATTRIBUTE);
   if (!raw || raw.length > MAX_STATED_GUIDES * 64) return {};
@@ -672,7 +678,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   for (const c of configEls
     .map((c) => ({
       id: c.getAttribute('configid') ?? '',
-      name: text(c, ':scope > name'),
+      name: namelessGuideCarrier(c) ? null : text(c, ':scope > name'),
       isDefault: c.getAttribute('default') === 'true',
       ...(text(c, ':scope > motorloadoutrefusal')
         ? { motorLoadoutRefusal: text(c, ':scope > motorloadoutrefusal')! } : {}),
@@ -3705,13 +3711,34 @@ export function exportOrk({
       if (nozzle !== null) emit(depth, `<nozzleexitdiameter>${nozzle}</nozzleexitdiameter>`);
     }
     if (!forFingerprint && !writeConfigs.some(c => node.id && Object.hasOwn(c.nozzles ?? {}, node.id))) return;
-    for (const c of writeConfigs) {
+    // Without a value of its own a configuration gets what switching to it gives (reconcileConfigTree): the exit on screen
+    // while the same motors are in this stage, automatic with others or none.
+    const mounts: string[] = [];
+    const collect = (nodes: readonly ComponentNode[]) => {
+      for (const kid of nodes) {
+        if (kid.type === 'parallelstage') continue; // a stage with an exit of its own
+        if (kid.id) mounts.push(kid.id);
+        collect(kid.children ?? []);
+      }
+    };
+    collect(node.children ?? []);
+    const motorKey = (motors: Readonly<Record<string, OrkExportMotor>>) => JSON.stringify(mounts.flatMap(id => {
+      const motor = Object.hasOwn(motors, id) ? motors[id] : undefined;
+      return motor ? [[id, motor.designation, motor.manufacturer ?? '', motor.exMotorId ?? '']] : [];
+    }));
+    const live = motorKey(motorMap);
+    const exits = writeConfigs.map((c): number | null => {
       const owns = node.id && c.nozzles && Object.hasOwn(c.nozzles, node.id);
-      const exit = forFingerprint
+      return forFingerprint
         ? owns ? boundedNozzleDiameter(c.nozzles![node.id!]) : nozzle
-        : c.id === active?.id ? nozzle : owns ? boundedNozzleDiameter(c.nozzles![node.id!]) : null;
-      emit(depth, `<nozzleconfiguration configid="${escapeXmlAttr(c.id)}">${exit ?? 'auto'}</nozzleconfiguration>`);
-    }
+        : c.id === active?.id ? nozzle : owns ? boundedNozzleDiameter(c.nozzles![node.id!])
+          : live !== '[]' && motorKey(c.motors) === live ? nozzle : null;
+    });
+    // Automatic everywhere needs no entry, and desktop OpenRocket warns about an element it does not know.
+    if (!forFingerprint && exits.every(exit => exit === null)) return;
+    writeConfigs.forEach((c, i) => {
+      emit(depth, `<nozzleconfiguration configid="${escapeXmlAttr(c.id)}">${exits[i] ?? 'auto'}</nozzleconfiguration>`);
+    });
   };
 
   const stageMassXml = (depth: number, node: ComponentNode) => {

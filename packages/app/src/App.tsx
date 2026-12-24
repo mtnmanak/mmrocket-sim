@@ -1061,7 +1061,7 @@ export function App() {
       // The restore's repairs, each line with its producer's tier (D7 §4).
       const active = savedConfigs.find(config => config.id === activeConfigId);
       const own = configurationImportNotes(active).filter(note => note.kind.startsWith('I11.'));
-      const lines = [...tierLines(restoreNotes, restoreNoteTiers), ...own, ...statedGuideNotes(active, launch.launchRodLengthM)];
+      const lines = [...tierLines(restoreNotes, restoreNoteTiers), ...own];
       return lines.length ? { text: lines.map(note => note.text).join('\n'), severity: 'info', group: { lines } } : null;
     });
   const setFileNote = useCallback((text: string | null, severity: NoticeSeverity = 'info', expand?: boolean, tier?: NoteTier) => {
@@ -2575,15 +2575,23 @@ export function App() {
   // The legacy check changes on dismissal without changing components; a
   // Rocket name edit preserves both inputs the notice rules read from tree.
   const legacyPositionCheck = 'legacyPositionCheck' in tree ? tree.legacyPositionCheck : undefined;
-  const fileNoteWithCurrentGuide = useMemo(() => {
-    if (!fileNoteState || !activeLayer?.statedGuides) return fileNoteState;
-    if (!fileNoteState.group && fileNoteState.severity !== 'info') return fileNoteState;
-    const group = groupOf(fileNoteState);
-    const lines = group.lines.filter(line => !isStatedGuideNote(line.kind));
-    const current = statedGuideNotes(activeLayer, launch.launchRodLengthM);
-    if (lines.length === group.lines.length && current.length === 0) return fileNoteState;
-    return lines.length || current.length ? withFileNoteGroup(fileNoteState, { ...group, lines: [...lines, ...current] }) : null;
-  }, [fileNoteState, activeLayer, launch.launchRodLengthM]);
+  /*
+   * The launch guides that a RockSim file states, compared with the Rod length in use. A notice of its own: it follows both
+   * without waiting for another note, does not come back with each save receipt, and once dismissed it returns only when the
+   * configuration, Rod length or the design changes. The receipt of an open or a switch leaves its copy to this one.
+   */
+  const guideLines = useMemo(() => statedGuideNotes(activeLayer, launch.launchRodLengthM), [activeLayer, launch.launchRodLengthM]);
+  const guideKey = guideLines.length ? JSON.stringify([warningAckDesignId, activeConfigId, guideLines.map(line => line.text)]) : null;
+  const [dismissedGuide, setDismissedGuide] = useState<string | null>(null);
+  const guideNotice = useMemo((): Notice | null => guideKey === null || guideKey === dismissedGuide ? null : {
+    id: 'stated-guide', severity: highestTier(guideLines) === 'caution' ? 'warn' : 'info', tier: highestTier(guideLines),
+    text: guideLines.map(line => line.text).join('\n'), group: { lines: guideLines }, onDismiss: () => setDismissedGuide(guideKey),
+  }, [guideKey, dismissedGuide, guideLines]);
+  const fileNoteWithoutGuide = useMemo(() => {
+    if (!fileNoteState?.group?.lines.some(line => isStatedGuideNote(line.kind))) return fileNoteState;
+    const lines = fileNoteState.group.lines.filter(line => !isStatedGuideNote(line.kind));
+    return lines.length ? withFileNoteGroup(fileNoteState, { ...fileNoteState.group, lines }) : null;
+  }, [fileNoteState]);
   const notices = useMemo((): Notice[] => [...designNotices({
     error: buildError,
     buildFailed,
@@ -2594,7 +2602,7 @@ export function App() {
     timeStepMigrated,
     timeStepMigratedFrom,
     padMassNote,
-    fileNote: fileNoteWithCurrentGuide,
+    fileNote: fileNoteWithoutGuide,
     runsCapped,
     lengthText: (m) => noticeQuantity('motorDimensions', m, prefs.units),
   }, {
@@ -2607,9 +2615,9 @@ export function App() {
     legacyPositions: () => writeTree(dismissLegacyPositions(treeRef.current)),
   }), ...cancelledDoorNotes.map(note => ({ id: `cancelled-design-action-${note.id}`, text: note.text, severity: 'warn' as const,
     onDismiss: () => setCancelledDoorNotes(previous => previous.filter(entry => entry.id !== note.id)) })),
-  ...(motorLoadoutRepair ? [motorLoadoutRepair] : []), ...(catalogueNotice ? [catalogueNotice] : [])],
+  ...(guideNotice ? [guideNotice] : []), ...(motorLoadoutRepair ? [motorLoadoutRepair] : []), ...(catalogueNotice ? [catalogueNotice] : [])],
   // eslint-disable-next-line react-hooks/exhaustive-deps -- components and legacy check deliberately: a rename must not re-run this (row 513)
-  [buildError, buildFailed, motorFailures, fileNoteWithCurrentGuide, setFileNote, cancelledDoorNotes, motorLoadoutRepair, catalogueNotice,
+  [buildError, buildFailed, motorFailures, fileNoteWithoutGuide, guideNotice, setFileNote, cancelledDoorNotes, motorLoadoutRepair, catalogueNotice,
     restoredByOlderBuild, timeStepMigrated, timeStepMigratedFrom, padMassNote, runsCapped,
     tree.components, legacyPositionCheck, treeRef, writeTree, assigned, prefs.units.motorDimensions]);
 

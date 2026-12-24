@@ -1191,7 +1191,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W4-r21(c) follows the .ork reader's positive-weighing rule. The Open
     // planner test covers zero, a negative value and non-finite values.
     // Dec21:BX-22 moved the guide comparison to statedGuides.
-    'services/importApply.ts': reviewedCensus.app['services/importApply.ts'],
+    // v0.257 integration: one text comparison that leaves the app's places out for an API caller. No figure is compared.
+    'services/importApply.ts': reviewedCensus.app['services/importApply.ts'] + 1,
     // W3A S2-9 removes "exceeded" from the Auto-selected model label.
     // The flight threshold is unchanged. aeroChoice and orkAero cover the label.
     // W4N S13a-11-6 also recognizes old one-sided pressure copy for display.
@@ -1385,7 +1386,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // These check file syntax and recorded evidence. No flight threshold or tolerance changes.
     // Dec21:BX-22 bounds the guide attribute before decoding it. session.test
     // covers rejected record counts and the recovery and share-link round trips.
-    'services/orkFile.ts': 564,
+    'services/orkFile.ts': 565,
     // Comment, CDATA and tag bounds are XML syntax. orkFile.laneM3A
     // covers the shared scanner, archive budgets and negative flight delays.
     'services/orkLargeFile.ts': 14,
@@ -1454,7 +1455,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // existing clock limit and known-mass slot rules retain their thresholds.
     // Round r2 adds the checkbox label "Use instead of everything inside" to
     // the omitted-stage note. This is a control reference, with no comparison.
-    'services/rocksimFile.ts': 338,
+    'services/rocksimFile.ts': 337,
     'services/statedGuides.ts': 2,
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.

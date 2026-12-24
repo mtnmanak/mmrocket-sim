@@ -2232,6 +2232,20 @@ describe('.rkt staging timers', () => {
     expect(opened.notes.filter(note => note.includes('states an ignition delay of -1 s'))).toHaveLength(1);
   });
 
+  it('reports a negative upper-stage delay with the simulation that states it', () => {
+    const xml = staged(['0.', '0.', '0.']);
+    const sim = /<SimulationResults>[\s\S]*?<\/SimulationResults>/.exec(xml)![0];
+    const second = sim.replace('<IgnitionDelay>0.</IgnitionDelay><MountSerialNo>2</MountSerialNo>', '<IgnitionDelay>-1.5</IgnitionDelay><MountSerialNo>2</MountSerialNo>');
+    expect(second).not.toBe(sim);
+    const opened = importRkt(xml.replace(sim, sim + second));
+    expect(opened.configs).toHaveLength(2);
+    const about = (lines: string[]) => lines.filter(line => line.includes('ignition delay of'));
+    expect(about(opened.notes)).toEqual([]);
+    expect(opened.configs.map(c => about(opened.configNotes![c.id]!).length)).toEqual([0, 1]);
+    expect(about(opened.configNotes![opened.configs[1]!.id]!)[0]).toContain('-1.5 s was set to 0 s');
+    for (const c of opened.configs) expect(Object.values(c.motors).every(m => (m.ignitionDelay ?? 0) === 0)).toBe(true);
+  });
+
   it('sets a negative upper-stage ignition delay to zero and discloses the stage', () => {
     const opened = importRkt(staged(['0.', '-0.5', '0.']));
     expect(Object.values(opened.motors).find(motor => motor.designation === 'K250W')).toMatchObject({

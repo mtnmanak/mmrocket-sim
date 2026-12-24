@@ -60,6 +60,34 @@ it('Dec21:BX-22 gives one line per stated guide length, whichever way it differs
   expect(statedGuideNotes(undefined, 2)).toEqual([]);
 });
 
+it('a saved .ork with stated guides on configurations without a name reopens without a word about their names', () => {
+  const r = importRkt(addSimulation(file('', guide('2000') + motor()), guide('1500') + motor().replace('A8', 'B6')));
+  const configs = r.configs.map(c => ({ ...c, name: null }));
+  const saved = exportOrk({ name: 'Saved', tree: r.tree, configs, activeConfigId: r.chosenConfigId, launch: DEFAULT_CONDITIONS });
+  const back = importOrk(saved);
+  expect(back.configs.map(c => [c.name, c.statedGuides?.[0]?.lengthM])).toEqual([[null, 2], [null, 1.5]]);
+  expect(back.notes.join('\n')).not.toMatch(/invalid <name>|motorconfiguration/);
+  // An empty name that carries nothing is still a damaged one.
+  expect(importOrk(saved.replace(/ mmrsim-stated-guides="[^"]*"/, '')).notes.join('\n')).toContain('invalid <name>');
+});
+
+it('says that the settings stay beside the loss of the previous winds aloft', () => {
+  const plan = planImport(importRkt(file('', '<LaunchGuideLen>unknown</LaunchGuideLen>' + motor())), { working: {}, configs: {} },
+    { launch: { ...DEFAULT_CONDITIONS, launchRodLengthM: 6, windLevels: [{ altitude: 0, speed: 5, direction: 0 }, { altitude: 1000, speed: 9, direction: 0 }] },
+      text: { mass: String, length: String } });
+  expect(plan.note.text).toMatch(/Launch conditions keep the settings you had .*winds aloft were removed/);
+});
+
+it('gives an API caller the launch lines without the places where the app shows them', () => {
+  const site = (altitude: string) => `<LaunchLatitude>40</LaunchLatitude><LaunchLongitude>-110</LaunchLongitude><LaunchAltitude>${altitude}</LaunchAltitude>`;
+  const r = importRkt(addSimulation(file('', site('abc') + guide('2000') + motor()), guide('1500') + motor()));
+  const lines = (headless: boolean) => planImport(r, { working: {}, configs: {} },
+    { launch: DEFAULT_CONDITIONS, text: { mass: String, length: String }, headless }).note;
+  expect(lines(false).text).toContain('Motors & Configuration');
+  for (const text of [lines(true).text, ...lines(true).group.lines.map(line => line.text)]) expect(text).not.toMatch(/Motors & Configuration|your /);
+  expect(lines(true).text).toMatch(/The app set Rod length to that value\./);
+});
+
 it('Dec21:BX-22 names a folded simulation’s unusable guide length', () => {
   const { notes } = importRkt(addSimulation(file('', guide('2000') + motor()), guide('0') + motor()));
   expect(notes.join('\n')).toMatch(/Simulation 2 .*states an unusable guide length \(“0”\)/);
@@ -277,7 +305,7 @@ it.each([
     const r = read(`<LaunchLatitude>40</LaunchLatitude><LaunchLongitude>-110</LaunchLongitude><LaunchAltitude>${value}</LaunchAltitude>`);
     expect(r.launch?.launchAltitudeM).toBe(altitude);
     expect(r.notes.join(' ')).toContain(altitude === undefined ? '1189,94' : 'unknown');
-    expect(r.notes.join(' ')).toMatch(altitude === undefined ? /keeps your Site altitude/ : /last readable site altitude/);
+    expect(r.notes.join(' ')).toMatch(altitude === undefined ? /keeps the Site altitude that Launch conditions already have/ : /last readable site altitude/);
     expect(importedLaunch({ ...DEFAULT_CONDITIONS, launchAltitudeM: 410 }, r.launch).launchAltitudeM).toBe(altitude ?? 410);
   });
 

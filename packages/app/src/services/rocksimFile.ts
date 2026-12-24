@@ -2768,12 +2768,10 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     // Keep the bottom motor automatic (launch), unless it states an air start.
     // Above an unpowered bottom stage, the per-configuration pass uses launch.
     const { ejection: statedDelay, ignition } = engineDelays(engineSet);
-    const stage = components[stageOfMount.get(mount.id) ?? stageOfSet(engineSet)];
     const isBottomStage = components.length <= 1
       || mountsIn(components[components.length - 1]?.children ?? []).some((m) => m.id === mount!.id);
-    // A negative timer on the bottom motor has a line of its own with its configuration (I11.pad-ignition-delay).
-    const ignitionDelay = !Number.isFinite(ignition) ? 0 : isBottomStage ? Math.max(0, ignition)
-      : importFlightDelay(ignition, 'ignition', nameOr(stage, 'Stage'), notes, stage?.id);
+    // A negative timer is reported with the configuration whose simulation states it (below, where the staging is settled).
+    const ignitionDelay = Number.isFinite(ignition) ? Math.max(0, ignition) : 0;
     const manufacturer = text(engineSet, ':scope > EngineMfg') ?? 'unknown';
     // RockSim's two negative <EjectionDelay> codes are sentinels, not delays —
     // See rktEjectionDelay. Resolved here, so no negative delay leaves the reader.
@@ -2806,7 +2804,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     } else if (read === 'every') {
       sentinelRefs.set(ref, { kind: every === null ? 'every-unmatched' : every.autoDelay ? 'every-auto' : 'every' });
     }
-    statedIgnition.set(ref, isBottomStage && Number.isFinite(ignition) ? ignition : ignitionDelay);
+    statedIgnition.set(ref, Number.isFinite(ignition) ? ignition : 0);
     return ref;
   };
 
@@ -3087,6 +3085,10 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     for (const [id, ref] of Object.entries(cfg.motors)) {
       const ignition = { event: knownIgnitionEvent(ref.ignitionEvent) ?? 'automatic', delay: ref.ignitionDelay ?? 0 } satisfies IgnitionTuple;
       const stated = statedIgnition.get(ref) ?? 0;
+      if (stated < 0 && ignition.event !== 'automatic') {
+        const stage = components[stageOfMount.get(id) ?? -1];
+        importFlightDelay(stated, 'ignition', nameOr(stage, 'Stage'), own, stage?.id);
+      }
       if (stated < 0 && ignition.event === 'automatic') {
         const mount = findNode({ components }, id);
         cautionNote(own, 'I11.pad-ignition-delay', `${simLabel(cfg)}: mount “${noteField(mount ? nameOr(mount, 'Motor mount') : 'Motor mount')}” states an ignition delay of ${stated} s. The app uses Automatic ignition at 0 s. Check when the motor should light before flying.`);
@@ -3321,8 +3323,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (field.unreadable === undefined || (field !== elevation && launchSiteRefused && !Number.isFinite(field.value))) continue;
         const kept = launch && Number.isFinite(field.value)
           ? `uses the last readable ${label} in this record`
-          : `keeps your ${setting} setting`;
-        cautionNote(notes, 'I24.site-retained', `${source} has an unreadable ${label} (“${field.unreadable}”). The app ${kept} under Launch conditions on Motors & Configuration. Check the launch site before flying.`);
+          : `keeps the ${setting} that Launch conditions already have`;
+        cautionNote(notes, 'I24.site-retained', `${source} has an unreadable ${label} (“${field.unreadable}”). The app ${kept}. Check the launch site before flying.`);
       }
       const representative = `Simulation ${openedSim ?? 1}`;
       const retainedAltitude = launch?.launchAltitudeM ?? alt;
@@ -3375,7 +3377,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const different = guides.filter(other => other.metres !== undefined && !sameRktGuideLength(other.metres, guideM)).length;
         notes.push(`${source} states a guide length of ${rktGuideLengthText(guideM)}. The app set Rod length to that value ${location}.`
           + (different ? ` ${different} other simulation${different === 1 ? ' states' : 's state'} a different guide length.` : '')
-          + ` ${otherConditions} Check wind and Rod angle there before flying.`);
+          + ` ${otherConditions} Check wind and Rod angle before flying.`);
         if (guide?.unreadable !== undefined) cautionNote(notes, 'I24.guide-length', `${source} has an unreadable guide length (“${guide.unreadable}”). The app uses the readable length in this record for Rod length ${location}.`);
       } else if (hasGuideFields && guide && (guide.stated !== undefined || !hasUsableGuide)) {
         const stated = guide.stated === undefined ? 'does not state a guide length'

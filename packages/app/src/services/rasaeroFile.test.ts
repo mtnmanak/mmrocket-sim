@@ -1435,6 +1435,16 @@ describe('RASAero import — supersonic airfoils, launch site, simulations', () 
     expect(r.notes.join('\n')).toMatch(/booster.*separation delay.*-0\.25 s.*0 s/i);
   });
 
+  it('reports a negative delay with the simulation that states it, each value of its own', () => {
+    const two = fixture('Complex.Two-Stage.CDX1'); const sim = /<Simulation>[\s\S]*?<\/Simulation>/.exec(two)![0];
+    const stating = (delay: string) => sim.replace(/<SustainerIgnitionDelay>[^<]*</, `<SustainerIgnitionDelay>${delay}<`);
+    const opened = importCdx1(two.replace(/<SimulationList>[\s\S]*<\/SimulationList>/, `<SimulationList>${stating('2')}${stating('-0.5')}${stating('-3')}</SimulationList>`));
+    expect(opened.notes.filter(note => note.includes('ignition delay of'))).toEqual([
+      expect.stringContaining('simulation 2\'s ignition delay of -0.5 s was set to 0 s'),
+      expect.stringContaining('simulation 3\'s ignition delay of -3 s was set to 0 s'),
+    ]);
+  });
+
   it('clamps negative ignition delays, with a caution only for a motor that waits for the stage below', () => {
     const xml = fixture('Complex.Two-Stage.CDX1')
       .replace(/<SustainerIgnitionDelay>[^<]*<\/SustainerIgnitionDelay>/g, '<SustainerIgnitionDelay>-0.5</SustainerIgnitionDelay>')
