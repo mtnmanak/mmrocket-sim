@@ -71,7 +71,16 @@ export interface ExMotor {
   addedAt: number;
   /** Exact loaded data when it differs from the original source definition. */
   flightSnapshot?: ExFlightSnapshot;
+  /**
+   * Set when the curve came out of a design file's own `thrustcurves/` folder
+   * (OpenRocket 26.11), not from a motor file the user imported. Such a motor
+   * flies and is saved like any other EX motor, but it stays out of the user's
+   * library. Read it through isDesignFileMotor: stored data can hold anything.
+   */
+  origin?: 'design-file';
 }
+
+export const isDesignFileMotor = (ex: { origin?: unknown } | null | undefined): boolean => ex?.origin === 'design-file';
 
 /**
  * The plausible band for a stated nozzle exit, as a fraction of the motor’s
