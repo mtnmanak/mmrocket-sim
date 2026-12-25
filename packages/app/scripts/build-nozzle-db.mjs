@@ -70,14 +70,14 @@ import { referenceDir } from '../../../scripts/reference-docs.mjs';
 import { atomicWriteFileSync } from './atomic-write.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // The unit conversion, the store-page reader, the LIST OF MATERIAL row readers,
-// the measured merge and the source-file list live in nozzle-db-helpers.mjs,
-// where nozzle-db.test.mjs pins them. What composes them into rows is below.
+// and the measured merge live in nozzle-db-helpers.mjs, where nozzle-db.test.mjs
+// pins them. What composes them into rows is below.
 import {
-  basePartNo, equivalent, exitFromDescription, inToM, medusaOpening, mergeMeasured, nozzleRow,
+  ASSEMBLY_FOLDER, basePartNo, equivalent, exitFromDescription, inToM, medusaOpening, mergeMeasured, nozzleRow,
   decimalMeasurement, readSpecPage, round6, throatFromDescription,
 } from './nozzle-db-helpers.mjs';
 
@@ -337,6 +337,8 @@ function resolvePart(partNo, assemblies, { specByPart, drawingByPart }) {
     'spec-page': exact ? [documentDate(exact)] : [],
     'drawing-title': drawing ? [documentDate(drawing)] : [],
     'drawing-dash-table': baseDrawing ? [documentDate(baseDrawing)] : [],
+    'assembly-description': assemblies.filter(({ row }) => exitFromDescription(row.desc) === exitIn)
+      .map(({ asm }) => nozzleDocumentDates(asm).sourceDate),
     'base-spec-page': baseSpec ? [documentDate(baseSpec)] : [],
     medusa: [exact?.multi ? exact : baseSpec].filter(Boolean).map(documentDate),
   };
@@ -683,10 +685,20 @@ export function instructionSheetAssemblies(raw, entries) {
  */
 export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages = [] } = {}) {
   const specByPart = new Map();
+  const specValues = ({ odIn, throatIn, exitIn, multi, weightG }) => JSON.stringify({ odIn, throatIn, exitIn, multi, weightG });
   for (const page of raw.specPages) {
     if (page.readOn != null) requireSourceDate(`${page.file} capture date`, page.readOn);
     if (!page.productCode) continue;
-    specByPart.set(page.productCode.toUpperCase(), { ...readSpecPage(page), readOn: page.readOn });
+    const code = page.productCode.toUpperCase();
+    const reading = { ...readSpecPage(page), readOn: page.readOn };
+    const previous = specByPart.get(code);
+    if (previous) {
+      if (specValues(previous) !== specValues(reading)) {
+        throw new BuildRefused([`${code}: ${previous.file} and ${page.file} give different specs. Review the captures and keep the correct one.`]);
+      }
+      continue;
+    }
+    specByPart.set(code, reading);
   }
   // Pages read live go through the same reader, and never over a saved page.
   const pageProblems = [];
@@ -734,19 +746,6 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
   const perDrawing = [];
   const unresolved = [];
 
-  // A SHEET AT A FAMILY ROOT HAS NO CASE FOLDER, so it has no casing size to
-  // filter the catalogue join by — which would let a same-named motor of another
-  // size win. None exists today; the build refuses rather than guesses if one
-  // ever appears (2026-09-13, from review).
-  const rootLevel = raw.assemblies.filter((a) => a.atFamilyRoot).map((a) => a.file);
-  if (rootLevel.length > 0) {
-    throw new BuildRefused([
-      'These drawings sit at a document-family root, so their casing size cannot be read:',
-      ...rootLevel.map((f) => `  ${f}`),
-      'Put each in a casing-size subfolder, or give findMotor another way to get the diameter.',
-    ]);
-  }
-
   // What SHEET_CATALOGUE_JOINS and INSTRUCTION_SHEET_NOZZLES fail on, reported
   // together after the loop.
   const joinProblems = [];
@@ -761,6 +760,15 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
 
   for (const asm of raw.assemblies) {
     const folder = asm.caseFolder;
+    // A DMS folder gives the diameter in mm. A reload kit or transcribed
+    // instruction gives its case family, which can also break catalogue ties.
+    const isDms = asm.docFamily === 'dms';
+    const sizeInMm = /^(\d+)\s*mm\b/i.exec(folder)?.[1];
+    const caseDiameter = isDms ? undefined : /^RMS(?:\s*&\s*LMS|-RC)?[-\s](\d{2,3})[-/ ]/i.exec(folder)?.[1];
+    const diameterFromFolder = Number(sizeInMm ?? caseDiameter) || null;
+    if (asm.atFamilyRoot || diameterFromFolder === null) {
+      throw new BuildRefused([`${asm.file}: casing size is missing. Put it in a folder named for the casing size directly under the document family.`]);
+    }
     const { row, why } = nozzleRow(asm);
     if (!row) {
       unresolved.push({ file: asm.file, why });
@@ -778,7 +786,7 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
     // Stripped here rather than in the extractor, which stays deliberately dumb.
     row.desc = row.desc.replace(/^REV\.\s*'[A-Z]'\s*/i, '');
     const part = row.part.toUpperCase();
-    const entry = { asm, folder, row, part };
+    const entry = { asm, folder, row, part, isDms, diameterFromFolder };
     if (!assembliesByPart.has(part)) assembliesByPart.set(part, []);
     assembliesByPart.get(part).push(entry);
     perDrawing.push(entry);
@@ -809,21 +817,21 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
   const unmatched = [];
   /** Sheets whose stated throat contradicts the mould their part number names. */
   const contradicted = [];
-  for (const { asm, folder, row, part } of perDrawing) {
+  for (const { asm, folder, row, part, isDms, diameterFromFolder } of perDrawing) {
     const p = parts.get(part);
-    const isDms = asm.docFamily === 'dms';
-    // A reloadable folder is a case family ("RMS-29-180 High Power"); a DMS
-    // folder is just the casing size ("29mm", "152mm"). Both give a diameter,
-    // which is all this is for, but only the first can tie-break the catalogue
-    // join — a DMS motor has no reload case for `caseInfo` to agree with.
-    const diameterFromFolder = isDms
-      ? Number(/^(\d+)\s*mm/i.exec(folder)?.[1]) || null
-      : Number(/(\d\d)[-/ ]/.exec(folder.replace(/RMS\s*&\s*LMS/i, 'RMS'))?.[1]) || null;
     const join = joins.get(documentKey(asm.docFamily, asm.file));
     if (join) joined.add(join);
     const found = join
       ? joinByEvidence(aerotech, join, asm, diameterFromFolder, folder, isDms, joinProblems)
       : findMotor(aerotech, asm.designationFromFile, diameterFromFolder, folder, isDms);
+    if (!isDms && found?.entry.type === 'SU') {
+      const isLms = /^RMS\s*&\s*LMS\b/i.test(folder)
+        && /\bLMS Assembly\.pdf$/i.test(asm.file)
+        && asm.lmsTitleDesignations?.includes(asm.designationFromFile);
+      if (!isLms) {
+        throw new BuildRefused([`${asm.file}: reload drawing matched single-use motor ${found.entry.designation}. Check the drawing and catalogue entry before rebuilding.`]);
+      }
+    }
     // A transcribed line exists only to reach its motor, in the case its own sheet names.
     if (asm.docFamily === 'instructions' && !found) {
       instructionProblems.push(`${asm.file}: ${asm.designationFromFile} reaches no catalogue motor`);
@@ -1090,9 +1098,10 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
         // and pointing at the base part's store page (which says 0.900 in) would
         // send a reader to a number that contradicts the row.
         ...(exitSource === 'medusa-open-throats'
-          ? { medusaGeometry: p.provenance.baseSpecPage ?? p.provenance.specPage }
+          ? { medusaGeometry: exitDates[0]?.source }
           : { exitFrom: unstatedExitNote ? undefined : exitSource === 'assembly-description' ? asm.file
             : exitSource === 'drawing-title' || exitSource === 'drawing-dash-table' ? p.provenance.drawing
+              : exitSource === 'base-spec-page' ? exitDates[0]?.source
               : p.provenance.specPage ?? p.provenance.baseSpecPage ?? p.provenance.drawing ?? asm.file }),
         matchedVia: found?.via,
         caseAgrees: found ? found.caseAgrees : undefined,
@@ -1236,17 +1245,18 @@ export function oneRowPerMotor(rows, assemblies) {
     const key = r.motorId ?? `raw:${r.caseFamily}/${r.designation}`;
     if (!grouped.has(key)) grouped.set(key, []);
     grouped.get(key).push(r);
-    const file = r.provenance.assemblyDrawing;
-    if (!familiesByPath.has(file)) familiesByPath.set(file, new Set());
-    familiesByPath.get(file).add(r.docFamily ?? 'reloadable');
   }
-  const drawingRef = (row) => {
-    const file = row.provenance.assemblyDrawing;
-    return familiesByPath.get(file).size > 1 ? `${row.docFamily ?? 'reloadable'}/${file}` : file;
-  };
-
+  for (const { file, docFamily = 'reloadable' } of assemblies) {
+    if (!familiesByPath.has(file)) familiesByPath.set(file, new Set());
+    familiesByPath.get(file).add(docFamily);
+  }
   const motorRows = [];
   for (const group of grouped.values()) {
+    const mixedFamilies = new Set(group.map(row => row.docFamily ?? 'reloadable')).size > 1;
+    const drawingRef = (row) => {
+      const file = row.provenance.assemblyDrawing;
+      return mixedFamilies || familiesByPath.get(file)?.size > 1 ? `${row.docFamily ?? 'reloadable'}/${file}` : file;
+    };
     const drawings = group.map(drawingRef).sort();
     // A SHEET WITH NO EXIT IS NOT A SECOND NOZZLE. (2026-09-08, from review.)
     // `undefined` counted as a distinct member of this Set, so a group holding
@@ -1278,6 +1288,12 @@ export function oneRowPerMotor(rows, assemblies) {
         || (a.docFamily ?? 'reloadable').localeCompare(b.docFamily ?? 'reloadable', 'en');
     });
     const [pick] = ranked;
+    // Source should lead with the selected drawing when the first citation
+    // describes a different exit or part.
+    const firstDrawingRow = group.find(row => drawingRef(row) === drawings[0]);
+    if (firstDrawingRow.exitDiameterM !== pick.exitDiameterM || firstDrawingRow.nozzlePartNo !== pick.nozzlePartNo) {
+      drawings.unshift(...drawings.splice(drawings.indexOf(drawingRef(pick)), 1));
+    }
 
     const { assemblyDrawing, medusaGeometry, ...prov } = pick.provenance;
     if (pick.exitSource === 'medusa-open-throats') {
@@ -1303,7 +1319,10 @@ export function oneRowPerMotor(rows, assemblies) {
     const throats = [...new Set(group.map((r) => r.throatDiameterIn).filter((v) => v !== undefined))]
       .sort((a, b) => a - b);
     const throatToleranceIn = 0.002;
-    const distinct = throats.filter((t, i) => i === 0 || t - throats[i - 1] > throatToleranceIn);
+    const distinct = [];
+    for (const throat of throats) {
+      if (distinct.length === 0 || throat - distinct.at(-1) > throatToleranceIn) distinct.push(throat);
+    }
     if (distinct.length > 1) out.throatVariants = distinct;
 
     if (exits.length > 1) {
@@ -1345,14 +1364,14 @@ export function oneRowPerMotor(rows, assemblies) {
       // different numbers. The note is now written FROM the list it describes,
       // so they cannot disagree.
       //
-      // Deduped at all because several delay variants of the same motor show the
-      // same alternative part, and listing it three times reads like three
-      // nozzles.
+      // Preserve the order of distinct options while using the highest-ranked
+      // sheet for each option's citation and throat.
+      const sameOption = (a, b) => a.nozzlePartNo === b.nozzlePartNo && a.exitDiameterM === b.exitDiameterM;
       out.alternatives = group
         .filter((r) => r.exitDiameterM !== undefined && r.exitDiameterM !== pick.exitDiameterM)
-        .filter((r, i, xs) => xs.findIndex((y) => y.nozzlePartNo === r.nozzlePartNo
-          && y.exitDiameterM === r.exitDiameterM) === i)
-        .map((r) => {
+        .filter((r, i, xs) => xs.findIndex(y => sameOption(r, y)) === i)
+        .map((option) => {
+          const r = ranked.find(candidate => sameOption(candidate, option));
           dates.push(...rowDates(r));
           publishedThroats.push(r.throatDiameterIn);
           return {
@@ -1362,11 +1381,12 @@ export function oneRowPerMotor(rows, assemblies) {
             throatDiameterM: r.throatDiameterM,
             assemblyDrawing: drawingRef(r),
             lomDescription: r.provenance.lomDescription,
-            // Only multiple open exits produce a combined-area diameter.
-            ...(r.medusa?.openOuterThroats > 0 ? { medusa: r.medusa } : {}),
+            // Preserve a centre-only reading when the count was assumed.
+            ...(r.medusa && (r.medusa.openOuterThroats > 0 || r.medusa.outerCountAssumed) ? { medusa: r.medusa } : {}),
           };
         });
-      const others = out.alternatives.map((a) => `${a.nozzlePartNo} ${a.exitDiameterIn} in`);
+      const others = out.alternatives.map((a) => `${a.nozzlePartNo} ${a.exitDiameterIn} in`
+        + (a.medusa?.outerCountAssumed ? ' (assumed to have only its centre throat open)' : ''));
       // APPEND, NEVER ASSIGN (2026-09-14, from review) — a LATENT fix, and the record of what
       // it is and is not matters, because the review that prompted it got the mechanism wrong.
       //
@@ -2506,6 +2526,22 @@ export function buildNozzleDb({
   const lokiRowlessNotes = LOKI
     .filter(m => !lokiRowIds.has(m.motorId) && Object.hasOwn(lokiRowlessReasons, m.designation))
     .map(m => `${m.designation}: ${lokiRowlessReasons[m.designation]}`).sort().join(' ');
+  const coveredIds = new Set(motorRows.map(m => m.motorId).filter(Boolean));
+  const missingMotors = [...AEROTECH, ...LOKI].filter(m => !coveredIds.has(m.motorId));
+  const groupUncovered = (labelCase) => {
+    const by = new Map();
+    for (const m of missingMotors) {
+      const key = `${m.manufacturerAbbrev} ${m.diameter} mm ${labelCase(m)}`;
+      if (!by.has(key)) by.set(key, []);
+      by.get(key).push(m.designation);
+    }
+    return Object.fromEntries([...by.entries()]
+      .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], 'en'))
+      .map(([k, v]) => [k, v.sort()]));
+  };
+  const singleUseLabel = 'single-use (no reload case)';
+  const uncoveredReport = groupUncovered(m => m.caseInfo || (m.type === 'SU' ? singleUseLabel
+    : m.type ? `${m.type} (case unknown)` : 'case and motor type unknown'));
   const db = {
     generated: sourceDate,
     source: 'Blocks with exitSource "measured" use Mountain Man Rockets\' own caliper measurements, and all other blocks use manufacturer documents from AeroTech / RCS Rocket Motor Components and Loki Research.',
@@ -2615,19 +2651,8 @@ export function buildNozzleDb({
     // checking "does this cover the 98 mm motors?" could not see them and the
     // "every 98 mm motor" claim went unchallenged. A motor's casing size is the
     // first thing anyone asks this list about, so it is in the heading.
-    uncovered: (() => {
-      const have = new Set(motorRows.filter((m) => m.motorId).map((m) => m.motorId));
-      const by = new Map();
-      for (const m of [...AEROTECH, ...LOKI]) {
-        if (have.has(m.motorId)) continue;
-        const key = `${m.manufacturerAbbrev} ${m.diameter} mm ${m.caseInfo || 'single-use (no reload case)'}`;
-        if (!by.has(key)) by.set(key, []);
-        by.get(key).push(m.designation);
-      }
-      return Object.fromEntries([...by.entries()]
-        .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], 'en'))
-        .map(([k, v]) => [k, v.sort()]));
-    })(),
+    // Preserve the existing serialized headings until the snapshot can change.
+    uncovered: groupUncovered(m => m.caseInfo || singleUseLabel),
     measured,
     crossCheck: {
       note: 'Tripoli certification letters that print a measured throat and exit. All are 1997-2001 tests on 98 mm motors, predating AeroTech\'s 2003 "REDESIGNED FOR NET MOLDED EXIT/THROAT" revision, so the throats corroborate this database and the exits describe the older hardware. Comparison only — never an input.',
@@ -2673,13 +2698,13 @@ export function buildNozzleDb({
     nozzles: partRows,
     motors: motorRows,
   };
-  return { db, certCheck, contradicted, unresolved, unmatched, lokiSheetVsTable };
+  return { db, certCheck, contradicted, unresolved, unmatched, lokiSheetVsTable, uncoveredReport };
 }
 
 // ------------------------------------------------------------------ report
 
 /** The run report, from buildNozzleDb's result. */
-export function printReport({ db, certCheck, contradicted, unresolved, unmatched, lokiSheetVsTable }, { outPath, report }) {
+export function printReport({ db, certCheck, contradicted, unresolved, unmatched, lokiSheetVsTable, uncoveredReport }, { outPath, report }) {
   const motorRows = db.motors;
   const partRows = db.nozzles;
   const c = db.counts;
@@ -2716,7 +2741,7 @@ export function printReport({ db, certCheck, contradicted, unresolved, unmatched
   }
   const noExitRows = motorRows.filter((m) => m.exitDiameterM === undefined).length;
   if (noExitRows) console.log(`  with NO exit diameter           ${noExitRows} (see motor or part notes for reasons)`);
-  console.log(`  two nozzle options published    ${c.motorsWithTwoNozzleOptions}`);
+  console.log(`  motors with alternative exits   ${c.motorsWithTwoNozzleOptions}`);
   for (const m of motorRows.filter((x) => x.exitAmbiguous)) {
     console.log(`    ${m.designation.padEnd(11)} ${m.nozzlePartNo} ${m.exitDiameterIn} in`
       + ` vs ${m.alternatives.map((a) => `${a.nozzlePartNo} ${a.exitDiameterIn} in`).join(', ')}`);
@@ -2767,7 +2792,8 @@ AeroTech DMS single-use: ${c.dmsDrawings} sheets read`);
   console.log(`    with an exit diameter         ${c.dmsRowsWithExit}`);
   console.log(`    IN PRODUCTION, with an exit   ${c.dmsInProductionWithExit}`);
 
-  const uncoveredTotal = Object.values(db.uncovered).reduce((a, v) => a + v.length, 0);
+  const uncoveredGroups = Object.entries(uncoveredReport);
+  const uncoveredTotal = uncoveredGroups.reduce((a, [, v]) => a + v.length, 0);
   // `uncovered` has held BOTH makers since v0.127, so this label was wrong too —
   // it printed 80 under an "AeroTech" heading when AeroTech's own count is 76
   // (2026-09-13, from review). Same shape as the percentage above: a figure that
@@ -2779,7 +2805,7 @@ AeroTech DMS single-use: ${c.dmsDrawings} sheets read`);
   // two lines up describes, reintroduced one line below it. The key's first token IS the
   // manufacturer, so group by it and let a new maker appear on its own line.
   const uncoveredByMaker = new Map();
-  for (const [k, v] of Object.entries(db.uncovered)) {
+  for (const [k, v] of uncoveredGroups) {
     const maker = k.split(/[\s/]/)[0];
     uncoveredByMaker.set(maker, (uncoveredByMaker.get(maker) ?? 0) + v.length);
   }
@@ -2788,10 +2814,12 @@ AeroTech DMS single-use: ${c.dmsDrawings} sheets read`);
     .map(([maker, n]) => `${maker} ${n}`).join(', ');
   console.log(`
 Motors with no nozzle row  ${uncoveredTotal} (${uncoveredBreakdown})`);
-  for (const [k, v] of Object.entries(db.uncovered).slice(0, 6)) {
-    console.log(`  ${k.padEnd(28)} ${String(v.length).padStart(3)}  ${v.slice(0, 6).join(' ')}${v.length > 6 ? ' ...' : ''}`);
+  const visibleGroups = report ? uncoveredGroups : uncoveredGroups.slice(0, 6);
+  for (const [k, v] of visibleGroups) {
+    const visibleMotors = report ? v : v.slice(0, 6);
+    console.log(`  ${k.padEnd(28)} ${String(v.length).padStart(3)}  ${visibleMotors.join(' ')}${visibleMotors.length < v.length ? ' ...' : ''}`);
   }
-  const rest = Object.entries(db.uncovered).slice(6);
+  const rest = uncoveredGroups.slice(visibleGroups.length);
   if (rest.length) console.log(`  ${'(and)'.padEnd(28)} ${String(rest.reduce((a, [, v]) => a + v.length, 0)).padStart(3)}  across ${rest.length} more cases`);
 
   console.log(`\nWrote ${motorRows.length} motors and ${partRows.length} nozzle parts to ${outPath}`);
@@ -2816,6 +2844,36 @@ const flagIn = (argv, name) => {
   return i >= 0 ? argv[i + 1] : undefined;
 };
 
+function verifyPublishedAssemblyDrawings(raw, published) {
+  const extracted = new Set(raw.assemblies.filter(asm => nozzleRow(asm).row)
+    .map(({ docFamily, file }) => documentKey(docFamily, file)));
+  const missing = new Set();
+  for (const { docFamily, provenance } of published.motors) {
+    for (const citation of provenance?.assemblyDrawings ?? []) {
+      if (!/\.pdf$/i.test(citation)) continue;
+      // A qualified citation carries its own family. Older, unqualified
+      // assembly citations inherit the motor row's family.
+      const [prefix, ...rest] = citation.split('/');
+      const qualified = Object.hasOwn(ASSEMBLY_FOLDER, prefix);
+      const family = qualified ? prefix : docFamily;
+      if (family !== 'reloadable' && family !== 'dms') continue;
+      const file = qualified ? rest.join('/') : citation;
+      if (!extracted.has(documentKey(family, file))) missing.add(`${ASSEMBLY_FOLDER[family]}/${file}`);
+    }
+  }
+  const nozzleFiles = new Set([...raw.specPages.filter(page => page.productCode && page.summary), ...raw.nozzleDrawings]
+    .map(({ file }) => file));
+  for (const { provenance } of published.nozzles ?? []) {
+    for (const file of [provenance?.specPage, provenance?.baseSpecPage, provenance?.drawing]) {
+      if (file?.startsWith('Nozzles/') && !nozzleFiles.has(file)) missing.add(file);
+    }
+  }
+  if (missing.size) {
+    throw new BuildRefused([...missing].sort().map(file =>
+      `${file}: a published source is missing or has no readable nozzle data. Restore a readable copy to the RCS document set before rebuilding.`));
+  }
+}
+
 /**
  * Extract, compose, and only then write. Returns the process exit code: 0
  * written; 1 no document set, or a build that refused (nothing written).
@@ -2832,6 +2890,7 @@ export function main({
   lokiSheets = LOKI_SHEETS,
   lokiHashes = LOKI_SHEET_HASHES,
   outPath = OUT,
+  publishedPath = OUT,
   motorsPath = MOTORS,
   python,
   extract = (dir, instructionFiles = []) => JSON.parse(execFileSync(python ?? resolveSetting({
@@ -2850,12 +2909,24 @@ export function main({
     return 1;
   }
   lokiSource ||= referenceDir('Loki Data', { repoRoot: join(here, '..', '..', '..') });
-  // The extractor reads an instruction sheet only when it is named here.
-  const raw = extract(source, INSTRUCTION_SHEET_NOZZLES.map((e) => e.file));
-  const motorsDb = JSON.parse(readFileSync(motorsPath, 'utf8'));
+  if (!lokiSource || !statSync(lokiSource, { throwIfNoEntry: false })?.isDirectory()) {
+    console.error(`No Loki document set at ${lokiSource ?? 'Loki Data'}. Pass --loki "<folder>" or set LOKI_DATA.`);
+    return 1;
+  }
   let built;
   try {
     verifyLokiSources(lokiSource, lokiSheets, lokiHashes);
+    // The extractor reads an instruction sheet only when it is named here.
+    const raw = extract(source, INSTRUCTION_SHEET_NOZZLES.map((e) => e.file));
+    let published;
+    try {
+      published = JSON.parse(readFileSync(publishedPath, 'utf8'));
+    } catch (err) {
+      const reason = err.message.replace(/[\r\n]+/g, ' ');
+      throw new BuildRefused([`${publishedPath} cannot be read (${reason}): restore it from git and run again.`]);
+    }
+    verifyPublishedAssemblyDrawings(raw, published);
+    const motorsDb = JSON.parse(readFileSync(motorsPath, 'utf8'));
     built = buildNozzleDb({ raw, motorsDb, lokiSheets });
   } catch (err) {
     if (!(err instanceof BuildRefused)) throw err;

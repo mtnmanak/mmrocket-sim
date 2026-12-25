@@ -115,7 +115,7 @@ LOM_ROW = re.compile(r'^(\d+)\s+([A-Z0-9][A-Z0-9\-./()]*)\s+(.+?)\s+(\d+)$')
 def cluster_rows(words, ytol):
     """Group words by the running centre line, in visual order."""
     cur, cur_y = [], None
-    for w in sorted(words, key=lambda w: w[1]):
+    for w in sorted(words, key=lambda w: w[1] + w[3]):
         centre = (w[1] + w[3]) / 2
         if cur_y is None or abs(centre - cur_y) <= ytol:
             cur.append(w)
@@ -184,15 +184,19 @@ PRODUCT_CODE = re.compile(r'Product Code:\s*([A-Za-z0-9][A-Za-z0-9\-]*)')
 # the drawings dimension the part with leader lines, so these are only ever used
 # to CONFIRM a number a labelled source already gave.
 CALLOUT = re.compile(r'(?<![\d.])(\d{0,2}\.\d{2,3})(?![\d])')
-MEASUREMENT_END = r'(?![\w.,+\-]|\s*/\s*[+-]?[\d.,])'
-# Match a whole labelled token before validating it, including malformed fractions and exponents.
-MEASUREMENT_TOKEN = r'(?<![\w.,+\-])([+-]?[\d.,]+(?:[eE][+-]?[\d.,]*)?(?:\s*/\s*[+-]?[\d.,]+)*)'
-FRACTION_PREFIX = re.compile(r'\d[.,]*\s*/\s*$')
-DECIMAL = re.compile(r'[+-]?(?:\d+(?:\.\d+)?|\.\d+)')
+with open(os.path.join(os.path.dirname(__file__), 'nozzle-measurement.json'), encoding='utf8') as grammar_file:
+    MEASUREMENT = json.load(grammar_file)
+
+# Read the whole labelled token before validating it, including malformed fractions and exponents.
+FRACTION_TAIL = MEASUREMENT['fractionTail'].replace('{slash}', MEASUREMENT['slash'])
+MEASUREMENT_END = rf"(?!{MEASUREMENT['adjacent']}|{FRACTION_TAIL})"
+NUMBER_TOKEN = rf"({MEASUREMENT['numberLike']}(?:{FRACTION_TAIL})*)"
+MEASUREMENT_TOKEN = rf"(?<!{MEASUREMENT['adjacent']}){NUMBER_TOKEN}"
+FRACTION_PREFIX = re.compile(MEASUREMENT['fractionPrefix'].replace('{slash}', MEASUREMENT['slash']) + r'$')
+DECIMAL = re.compile(MEASUREMENT['decimal'])
 NOZZLE_PART = re.compile(r'(?:0\d{4}|ISP[\dA-Z-]+|Q-[\dA-Z]+)(?:-[\dA-Z]+)?')
 DASH_PART = re.compile(r'(?:0\d{4}|ISP[\dA-Z-]+)-[\w()]+')
-DASH_DECIMAL = r'[+-]?\d*\.\d+'
-DASH_THROAT = re.compile(r'^NOZZLE\s+DRILLED\s+(' + DASH_DECIMAL + ')' + MEASUREMENT_END)
+DASH_THROAT = re.compile(r'^NOZZLE\s+DRILLED\s+' + NUMBER_TOKEN + MEASUREMENT_END)
 DASH_EXIT = re.compile(MEASUREMENT_TOKEN + r'"?\s*(?:EXIT|De)\b', re.I)
 TITLE_DIMENSION = re.compile(MEASUREMENT_TOKEN + r'"\s*(EXIT|THROAT)\b', re.I)
 # AeroTech's own statement of the rule this database rests on.
@@ -206,6 +210,28 @@ def measurement_matches(pattern, text, start=0):
             yield match
 
 
+def dash_descriptions(lines, parts, centre):
+    """Pair a dash part with its nearest nozzle description to the right."""
+    candidates = []
+    for part_index, part in enumerate(parts):
+        for line_index, line in enumerate(lines):
+            cells = [w for w in line if w[0] >= part[2]]
+            if not cells or cells[0][4] != 'NOZZLE':
+                continue
+            offset = abs(centre(cells[0]) - centre(part))
+            if offset <= 6.5:
+                candidates.append((offset, part_index, line_index, cells))
+    # Claim aligned cells first so an offset in one row cannot steal a
+    # description already aligned with the next part.
+    used_parts, used_lines = set(), set()
+    for _, part_index, line_index, cells in sorted(candidates):
+        if part_index in used_parts or line_index in used_lines:
+            continue
+        used_parts.add(part_index)
+        used_lines.add(line_index)
+        yield part_index, cells
+
+
 def nozzle_geometry(doc):
     """Read the title above SCALE and the dash table's same-row cells separately."""
     result = {'dashRows': []}
@@ -215,16 +241,36 @@ def nozzle_geometry(doc):
         table_y = [centre(row[0]) for row in lom_word_rows(words) or []
                    if LOM_ROW.fullmatch(' '.join(w[4] for w in row))]
         dash_parts = sorted((w for w in words if DASH_PART.fullmatch(w[4])), key=centre)
-        for part in dash_parts:
-            cells = sorted((w for w in words if w[0] >= part[2] and abs(centre(w) - centre(part)) < 2),
-                           key=lambda w: w[0])
+        lines = [sorted(row, key=lambda w: w[0]) for row in cluster_rows(words, 2.0)]
+        # A drilled description belongs to the table even when its offset is
+        # too large to assign it to a specific dash part.
+        for index, line in enumerate(lines):
+            start = next((a for a, b in zip(line, line[1:]) if a[4] == 'NOZZLE' and b[4] == 'DRILLED'
+                          and any(part[2] <= a[0] for part in dash_parts)), None)
+            if start is None:
+                continue
+            table_y.append(centre(start))
+            # An ITEM number may follow the description on its line.
+            description = [w for w in line if w[0] >= start[0]]
+            if description[-1][4].isdecimal():
+                description.pop()
+            if description[-1][4].endswith(','):
+                # The rest of a wrapped description starts near its left edge,
+                # within one row pitch below it.
+                continuation = next((w for following in lines[index + 1:] for w in following
+                                     if abs(w[0] - start[0]) <= 10 and centre(w) - centre(start) <= 12), None)
+                if continuation is not None:
+                    table_y.append(centre(continuation))
+        for part_index, cells in sorted(dash_descriptions(lines, dash_parts, centre)):
+            part = dash_parts[part_index]
             description = ' '.join(w[4] for w in cells)
+            table_y.append(centre(cells[0]))
             throat = DASH_THROAT.match(description)
-            if throat:
-                table_y.append(centre(part))
-                exit_d = next(measurement_matches(DASH_EXIT, description, throat.end()), None)
+            if throat and DECIMAL.fullmatch(throat[1]):
+                exit_d = next((m for m in measurement_matches(DASH_EXIT, description, throat.end())
+                               if DECIMAL.fullmatch(m[1])), None)
                 row = [part[4], throat[1]]
-                if exit_d and re.fullmatch(DASH_DECIMAL, exit_d[1]):
+                if exit_d:
                     row.append(exit_d[1])
                 result['dashRows'].append(row)
         for scale in (w for w in words if w[4] == 'SCALE'):
@@ -243,7 +289,8 @@ def nozzle_geometry(doc):
             # This cell may contain a title for a part identified only by filename.
             if len(parts) == 1:
                 result['titlePartNo'] = parts[0]
-            title_text = ' '.join(w[4] for w in sorted(title, key=lambda w: (round(centre(w) / 3), w[0])))
+            title_text = ' '.join(w[4] for line in cluster_rows(title, 3.0)
+                                  for w in sorted(line, key=lambda w: w[0]))
             for match in measurement_matches(TITLE_DIMENSION, title_text):
                 number, kind = match.groups()
                 if DECIMAL.fullmatch(number):
@@ -299,6 +346,7 @@ REV_NOZZLE = re.compile(r'NOZZLE', re.I)
 # A designation as a title block prints one: "K1100T-L", "C3.4-PT",
 # "HP-G138T-14A", "M1340W-PS-PS".
 DESIGNATION = r'((?:HP-)?[A-O]\d+(?:\.\d+)?[A-Z]*(?:-[A-Z0-9]+)*)'
+LMS_TITLE = re.compile(r'S/U\s+' + DESIGNATION + r'\s+LOADABLE MOTOR SYSTEM\b')
 TITLE_BLOCKS = (
     re.compile(DESIGNATION + r'\s+(?:DMS\S*\s+)?MOTOR\s+ASSEMBLY'),
     re.compile(r'MOTOR\s+WITH\s+(?:\d+-GRAIN\s+)?' + DESIGNATION),
@@ -392,13 +440,8 @@ def main(root, instruction_files=()):
             # sheet says K1800ST-P, and so does thrustcurve.org), so the stem is
             # reported separately rather than counted as a failure to corroborate.
             stem = re.sub(r'-(?:S|M|L|X|P|PS|\d+A)$', '', designation)
-            # caseFolder is the FIRST PATH SEGMENT, which is only a folder when the
-            # PDF is nested. Every sheet in both families is today, but nothing
-            # enforced it, and a sheet dropped at a family root would yield
-            # caseFolder "H550ST-14A.pdf" — which reaches shipped data as a
-            # caseFamily and makes the .mjs read no diameter, dropping the +/-1.5 mm
-            # filter that keeps a same-named motor of another size out of the join
-            # (2026-09-13, from review). Flagged rather than guessed at.
+            # caseFolder is the first path segment of a nested sheet. The
+            # builder refuses sheets with no casing size before joining them.
             nested = '/' in rel
             out['assemblies'].append({
                 'file': rel,
@@ -410,6 +453,7 @@ def main(root, instruction_files=()):
                 'designationOnSheet': squash(designation) in squash(text),
                 'designationStemOnSheet': squash(stem) in squash(text),
                 'titleBlockDesignations': title_block_designations(text),
+                'lmsTitleDesignations': LMS_TITLE.findall(text),
                 'revisions': revisions(text),
                 'lomRows': rows,
             })
@@ -458,10 +502,10 @@ def main(root, instruction_files=()):
     cert_root = os.path.join(root, 'Cert Docs')
     for path in sorted(glob.glob(os.path.join(cert_root, '**', '*.pdf'), recursive=True)):
         text = page_text(fitz.open(path))
-        decimal = r'(\d+(?:\.\d+)?|\.\d+)' + MEASUREMENT_END
+        decimal = '(' + MEASUREMENT['decimal'] + ')' + MEASUREMENT_END
         throat = re.search(r'Nozzle Throat Diameter \(in\):\s*' + decimal, text)
         exit_d = re.search(r'Nozzle Exit Cone Diameter \(in\):\s*' + decimal, text)
-        if not (throat and exit_d):
+        if not (throat and exit_d and all(0 < float(m[1]) < float('inf') for m in (throat, exit_d))):
             continue
         tested = re.search(r'Test Date:\s*([\d/]+)', text)
         until = re.search(r'Certified Until:\s*([\d/]+)', text)
