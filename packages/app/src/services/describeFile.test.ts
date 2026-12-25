@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { act, createElement, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { OrkRocket, type ComponentNode } from '@online-openrocket/engine';
+import { OrkRocket, type ComponentNode, type RocketTree } from '@online-openrocket/engine';
 import { flightDesignFingerprint } from './designFingerprint.js';
 import { prepareOrkExport } from './exportAssembly.js';
 import { applyConfigSwitchPlan, planConfigSwitch } from './importApply.js';
@@ -225,6 +225,23 @@ describe('describeFile: dry statics on the shipped data, no flight', () => {
     expect(rasaero.mounts.every(m => m.boreAssumed === true)).toBe(true);
     const measured = await describeFile(bytes('reference.ork'), 'reference.ork');
     expect(measured.mounts[0]?.boreAssumed).toBe(false);
+  });
+
+  it('Dec21:S5a-g4 reports assumed and measured bores independently in one .ork', async () => {
+    const tree: RocketTree = { components: [{ type: 'stage', children: [{
+      type: 'bodytube', length: 0.4, outerRadius: 0.03, children: [
+        { type: 'innertube', id: 'assumed', name: 'Assumed', length: 0.1, outerRadius: 0.01, thickness: 0.001,
+          motorMount: true, boreAssumed: true },
+        { type: 'innertube', id: 'measured', name: 'Measured', length: 0.1, outerRadius: 0.01, thickness: 0.001,
+          motorMount: true, boreAssumed: false },
+      ],
+    }] }] };
+    const out = await describeFile(ork(exportOrk({ name: 'Mixed bores', tree })), 'mixed-bores.ork');
+    expect(out.mounts).toHaveLength(2);
+    expect(out.mounts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'Assumed', boreAssumed: true }),
+      expect.objectContaining({ name: 'Measured', boreAssumed: false }),
+    ]));
   });
 
   it.each(['mass', 'CG', 'both'] as const)('Dec21:S3a-b3 describes the marked RASAero overrides in dry analysis (%s)', async kind => {

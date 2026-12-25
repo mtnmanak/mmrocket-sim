@@ -11,9 +11,11 @@ import { KERNEL_HANDLES } from '../../app/src/services/buildDesign.js';
 import { motorFreeOrk, motorFreeProjection } from '../../app/src/services/describeFile.js';
 import { motorLinkParams } from '../../app/src/services/motorLink.js';
 import { exportOrk, importOrk } from '../../app/src/services/orkFile.js';
-import { isAvailable, MOTOR_DB, namedDelayChoices, type MotorDbEntry } from '../../app/src/services/motorDb.js';
+import * as motorDb from '../../app/src/services/motorDb.js';
+import { isAvailable, MOTOR_DB, namedDelayChoices } from '../../app/src/services/motorDb.js';
 import { delayOptions } from '../../app/src/services/motorDelayPolicy.js';
-import { bundleHasCurve, bundledOnlyFetchSpec } from '../../app/src/services/thrustcurve.js';
+import * as thrustcurve from '../../app/src/services/thrustcurve.js';
+import { labelMotor } from '../../app/src/services/motorLabels.testSupport.js';
 import { withKernel } from '../../app/src/services/simulateDesign.js';
 import { openHeadlessDesign, planHeadlessImport } from '../../app/src/services/simulateFile.js';
 import { engineTree } from '../../app/src/tree/treeModel.js';
@@ -169,16 +171,41 @@ it.each(['', '&aero=eb'])('returns HTTP 200 and null fingerprints when the desig
   } finally { digest.mockRestore(); }
 });
 
-function longestListed(designation: string) {
-  const row = MOTOR_DB.find(motor => motor.manufacturerAbbrev === 'AeroTech' && motor.designation === designation);
-  return row && delayOptions(row).filter(Number.isFinite).at(-1);
+// Dec21:S5a-4 and Dec21:S5a-5: own the names that exercise legacy matching,
+// and use synthetic dimensions, delays and curves to exercise the full handler.
+const legacyMotors = new Map(([
+  ['E18W', 24, 70, '4,7'], ['E6', 24, 80, '3,6'], ['H128W', 29, 120, '6,10'],
+  ['F62FJ', 29, 85, '6,10'], ['D13W', 18, 70, '4,7'], ['K1499N', 75, 300, 'P'],
+  ['J90W', 54, 260, '10'], ['I170G', 54, 160, '6,10'], ['J180T', 54, 200, '10'],
+  ['I215R', 54, 150, '8,12'], ['G80T', 29, 100, '7,10,14'],
+] as const).map(([designation, diameter, length, delays]) => {
+  const totalWeightG = diameter * length / 20;
+  const motor = { ...labelMotor(designation, 'AeroTech', `fixture-${designation}`),
+    commonName: designation === 'G80T' ? 'G80' : designation, diameter, length, delays,
+    totalWeightG, propWeightG: totalWeightG * 0.4 };
+  return [motor.designation, motor] as const;
+}));
+
+function legacySpec(motor: thrustcurve.TcMotor, delay: number) {
+  const loadedKg = motor.totalWeightG / 1000;
+  const dryKg = (motor.totalWeightG - motor.propWeightG) / 1000;
+  return { designation: motor.designation, diameter: motor.diameter / 1000, length: motor.length / 1000,
+    cgX: motor.length / 2000, ejectionDelay: delay, times: [0, 0.1, 2], thrusts: [0, 40, 0],
+    masses: [loadedKg, loadedKg, dryKg] };
+}
+
+function withLegacyMotors(test: () => Promise<void>) {
+  return async () => {
+    const catalogue = vi.spyOn(motorDb, 'MOTOR_DB', 'get').mockReturnValue([...legacyMotors.values()]);
+    const curves = vi.spyOn(thrustcurve, 'bundledOnlyFetchSpec').mockImplementation(async (motor, delay) => legacySpec(motor, delay));
+    try { await test(); } finally { curves.mockRestore(); catalogue.mockRestore(); }
+  };
 }
 
 for (const [sustainer, booster] of [['E18W', 'E6'], ['H128W', 'E6'], ['E18W', 'F62-10FJ']] as const) {
-  const upperDelay = longestListed(sustainer);
   const purchaseAlias = booster === 'F62-10FJ';
-  const lowerDelay = longestListed(purchaseAlias ? 'F62FJ' : booster);
-  it.skipIf(upperDelay === undefined || lowerDelay === undefined)(`preserves legacy /describe every-delay staging with ${sustainer} and ${booster}`, async () => {
+  const upperDelay = sustainer === 'E18W' ? 7 : 10;
+  it(`Dec21:S5a-5 preserves legacy /describe every-delay staging with ${sustainer} and ${booster}`, withLegacyMotors(async () => {
     const body = (serial: number, length = 300) => `<BodyTube><SerialNo>${serial}</SerialNo>
       <OD>40</OD><ID>38</ID><Len>${length}</Len><IsMotorMount>1</IsMotorMount></BodyTube>`;
     const engine = (serial: number, designation: string) => `<EngineSet><EngineCode>${designation}</EngineCode>
@@ -207,7 +234,7 @@ for (const [sustainer, booster] of [['E18W', 'E6'], ['H128W', 'E6'], ['E18W', 'F
       const plan = await planHeadlessImport(opened, { network: 'forbid' });
       expect(Object.values(plan.snapshot.mountMotors).map(m => m.spec.designation)).toContain('F62FJ');
     } else {
-      expect(lines.find(line => line.includes(`Motor ${booster}:`))).toContain(`this takes ${lowerDelay} s`);
+      expect(lines.find(line => line.includes(`Motor ${booster}:`))).toContain('this takes 6 s');
     }
     expect(out.notes.import.text).not.toContain('shipped delay in AeroTech');
     const reopened = importOrk(await decodeShareFragment(out.fragment));
@@ -215,7 +242,7 @@ for (const [sustainer, booster] of [['E18W', 'E6'], ['H128W', 'E6'], ['E18W', 'F
     const ignition = reopened.configs.find(config => config.isDefault)?.ignitions?.[upperMount]
       ?? reopened.tree.ignitionDefaults?.[upperMount];
     expect(ignition).toEqual({ event: purchaseAlias ? 'burnout' : 'ejectioncharge', delay: 0 });
-  });
+  }));
 }
 
 async function describeLegacyFixture(name: string, body: string | Uint8Array,
@@ -249,17 +276,13 @@ it('carries the sold delay from current Q-Jet CDX1 purchase names through /descr
 }, 60_000);
 
 it('keeps the legacy RockSim every-delay default through /describe for a bare Q-Jet name', async () => {
-  const row = MOTOR_DB.find(m => m.manufacturerAbbrev === 'Quest' && m.commonName === 'B4' && isAvailable(m))!;
+  const row = MOTOR_DB.find(m => m.manufacturerAbbrev === 'Quest' && isAvailable(m)
+    && delayOptions(m).filter(Number.isFinite).length >= 2);
+  if (!row) throw new Error('The bare Q-Jet /describe test requires an available Quest motor with at least two finite delays.');
   const longest = delayOptions(row).filter(Number.isFinite).at(-1)!;
   const out = await describeLegacyFixture('q-jet.rkt', rktWithMotor(row.designation, 'Quest', -1), null);
   expect(out.notes.import.text).toContain(`this takes ${longest} s`);
 });
-
-const parityMotors = new Map<string, MotorDbEntry>();
-for (const designation of ['J90W', 'I170G', 'J180T', 'I215R', 'G80T', 'D13W', 'K1499N', 'F62FJ']) {
-  const row = MOTOR_DB.find(motor => motor.manufacturerAbbrev === 'AeroTech' && motor.designation === designation);
-  if (row && await bundleHasCurve(row.motorId)) parityMotors.set(designation, row);
-}
 
 const shortRkt = (designation: string, delay: number) => `<RockSimDocument><DesignInformation><RocketDesign><StageCount>1</StageCount>
   <Stage3Parts><BodyTube><SerialNo>1</SerialNo><OD>80</OD><ID>76</ID><Len>20</Len><IsMotorMount>1</IsMotorMount></BodyTube></Stage3Parts>
@@ -267,21 +290,21 @@ const shortRkt = (designation: string, delay: number) => `<RockSimDocument><Desi
   <EngineCode>${designation}</EngineCode><EngineMfg>AeroTech</EngineMfg><MountSerialNo>1</MountSerialNo><EjectionDelay>${delay}</EjectionDelay>
   </EngineSet></Stage3Engines></SimulationResults></SimulationResultsList></RocketDesign></DesignInformation></RockSimDocument>`;
 
-it.skipIf(!parityMotors.has('F62FJ'))('matches 3292127f for an explicit-delay RockSim purchase alias', async () => {
+it('Dec21:S5a-4 matches 3292127f for an explicit-delay RockSim purchase alias', withLegacyMotors(async () => {
   const out = await describeLegacyFixture('F62-10FJ.rkt', shortRkt('F62-10FJ', 10), 10);
   expect(out.notes.import.text).toContain('F62-10FJ\u201d matched no motor in the motor database');
-});
+}));
 
 for (const [designation, delay, label] of [
   ['D13W', 7, 'D13W-7'], ['K1499N', -2, 'K1499N-P'], ['I170G', 0, 'I170G-0'],
 ] as const) {
   const hint = delay === -2 ? 'plugged' : delay;
-  const row = parityMotors.get(designation);
-  it.skipIf(!row)(`matches 3292127f for the RockSim ${designation} fit warning`, async () => {
+  const row = legacyMotors.get(designation)!;
+  it(`Dec21:S5a-4 matches 3292127f for the RockSim ${designation} fit warning`, withLegacyMotors(async () => {
     const out = await describeLegacyFixture(`${designation}.rkt`, shortRkt(designation, delay), hint);
     expect(out.notes.import.text).toContain(`${label}: Motor length`);
-  });
-  it.skipIf(!row)(`matches 3292127f for the OpenRocket ${designation} fit warning`, async () => {
+  }));
+  it(`Dec21:S5a-4 matches 3292127f for the OpenRocket ${designation} fit warning`, withLegacyMotors(async () => {
     const xml = strFromU8(unzipSync(bytesOf('reference.ork'))['rocket.ork']!)
       .replace('<length>0.07</length>\n                <radialposition>', '<length>0.02</length>\n                <radialposition>')
       .replace('<outerradius>0.0095</outerradius>', '<outerradius>0.0385</outerradius>')
@@ -289,15 +312,14 @@ for (const [designation, delay, label] of [
       .replace('<length>0.3</length>', '<length>0.02</length>')
       .replace(/<motor configid="([^"]+)">[\s\S]*?<\/motor>/, (_, id: string) =>
         `<motor configid="${id}"><manufacturer>AeroTech</manufacturer><designation>${designation}</designation>`
-        + `<diameter>${row!.diameter / 1000}</diameter><length>${row!.length / 1000}</length><delay>${delay === -2 ? 'none' : delay}</delay></motor>`);
+        + `<diameter>${row.diameter / 1000}</diameter><length>${row.length / 1000}</length><delay>${delay === -2 ? 'none' : delay}</delay></motor>`);
     const out = await describeLegacyFixture(`${designation}.ork`, orkOf(xml), hint);
     expect(out.notes.import.text).toContain(`${label}: Motor length`);
-  });
+  }));
 }
 
 // The launch weights are inputs in Complex.Two-Stage.CDX1 (sustainer and
-// cumulative stack, in lb). The motor terms come from the currently bundled
-// curves, just as they did in 3292127f.
+// cumulative stack, in lb). The motor terms come from the owned fixture curves.
 const lbPerKg = 2.20462262;
 for (const [name, original, alias, openedSim, firstMotors] of [
   ['F62-booster', 'I170G', 'F62-10FJ', 2, ['J90W', null]],
@@ -308,9 +330,7 @@ for (const [name, original, alias, openedSim, firstMotors] of [
     { launchLb: [4.06, 5.64 - 4.06], motors: firstMotors },
     { launchLb: [3.97, 5.54 - 3.97], motors: ['J180T', 'I215R'] },
   ];
-  const required = simulations.flatMap(sim => sim.motors);
-  if (alias === 'F62-10FJ') required.push('F62FJ');
-  it.skipIf(required.some(motor => motor !== null && !parityMotors.has(motor)))(`matches 3292127f for the RASAero ${name} alias`, async () => {
+  it(`Dec21:S5a-4 matches 3292127f for the RASAero ${name} alias`, withLegacyMotors(async () => {
     const xml = strFromU8(bytesOf('Complex.Two-Stage.CDX1')).replace(`${original}  (AT)`, `${alias}  (AT)`);
     const out = await describeLegacyFixture(`${name}.CDX1`, xml, null);
     const note = out.notes.import.text;
@@ -333,8 +353,8 @@ for (const [name, original, alias, openedSim, firstMotors] of [
     expect(stageIds).toHaveLength(2);
     for (const [i, { launchLb, motors }] of simulations.entries()) {
       const overrides = saved.configs.find(config => config.id === `rasaero-sim-${i + 1}`)?.stageMassOverrides;
-      const dryMasses = await Promise.all(motors.map(async (motor, stage) => {
-        const motorMass = motor === null ? 0 : (await bundledOnlyFetchSpec(parityMotors.get(motor)!, 0)).masses[0]!;
+      const dryMasses = motors.map((motor, stage) => {
+        const motorMass = motor === null ? 0 : legacyMotors.get(motor)!.totalWeightG / 1000;
         const dryMass = launchLb[stage]! / lbPerKg - motorMass;
         const override = overrides?.[stageIds[stage]!];
         expect(override?.overrideIncludesMotor).toBe(motor === null ? 'F62-10FJ' : undefined);
@@ -343,10 +363,10 @@ for (const [name, original, alias, openedSim, firstMotors] of [
         close(override?.overrideMass ?? null, dryMass);
         if (i + 1 === openedSim) close(out.stages[stage]!.dryMassKg, dryMass);
         return dryMass;
-      }));
+      });
       if (i + 1 === openedSim) close(out.analysis.dryMassKg, dryMasses.reduce((sum, mass) => sum + mass, 0));
     }
-  });
+  }));
 }
 
 it('OWNER-3 serializes an unavailable mount station and its analysis note through /describe', async () => {

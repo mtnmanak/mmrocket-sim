@@ -76,7 +76,9 @@ describe('N022 roll-plane diagnostics', () => {
     expect(a.margin).toEqual([null, null]);
     expect(a.worstAngle).toBeNull();
     d.worstCP = cp(0, 0);
-    expect(rollPlaneAnalysis(d, { cg: NaN, mass: 1, refDiameter: 0.1, length: 1 }).worstAngle).toBeNull();
+    const missingCg = rollPlaneAnalysis(d, { cg: NaN, mass: 1, refDiameter: 0.1, length: 1 });
+    expect(missingCg.worstAngle).toBeNull();
+    expect(missingCg.margin, 'Dec21:S5a-27 missing loaded CG').toEqual([null, null]);
   });
 
   it('S8-b1 retains CP by roll plane without a margin at zero mass', () => {

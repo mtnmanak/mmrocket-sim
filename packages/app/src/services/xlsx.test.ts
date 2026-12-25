@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate';
 import { sheetsToXlsx, tableToXlsx, type ChartSpec } from './xlsx.js';
 
@@ -92,14 +92,26 @@ describe("sheet names follow all of Excel's rules", () => {
   };
   const A28 = 'A'.repeat(28);
 
-  it('ends on a clash with a name already shaped like its own suffix', () => {
+  it('Dec21:S5a-20 resolves a clash with a name already shaped like its own suffix', () => {
     // The old loop re-suffixed its own output — `name.slice(0, 28) + '_' +
     // (i + 1)` — which for this name IS this name: two stage tabs called
     // `AAAA…(28)_2` hung the flight-data export for good (measured at the old
     // code: still running when killed at 20 s).
-    const t0 = performance.now();
-    const names = tabNames([`${A28}_2`, `${A28}_2`, `${A28}_2`]);
-    expect(performance.now() - t0).toBeLessThan(1000);
+    const has = Set.prototype.has;
+    const base = A28.toLowerCase();
+    let probes = 0;
+    const spy = vi.spyOn(Set.prototype, 'has').mockImplementation(function (this: Set<unknown>, name: unknown) {
+      if (typeof name === 'string' && name.startsWith(base) && ++probes > 100) {
+        throw new Error('XLSX sheet-name allocation exceeded 100 collision probes.');
+      }
+      return has.call(this, name);
+    });
+    let names: string[];
+    try {
+      names = tabNames([`${A28}_2`, `${A28}_2`, `${A28}_2`]);
+    } finally {
+      spy.mockRestore();
+    }
     expect(names).toEqual([`${A28}_2`, `${A28}__2`, `${A28}__3`]);
     expect(names.every((n) => n.length <= 31)).toBe(true);
   });

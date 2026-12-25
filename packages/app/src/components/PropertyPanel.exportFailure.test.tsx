@@ -85,6 +85,17 @@ const noExportNote = () => {
 };
 
 describe('PropertyPanel — an export that throws says so', () => {
+  it.each([
+    ['trapezoidfinset', true], ['ellipticalfinset', true], ['freeformfinset', true], ['tubefinset', false],
+  ] as const)('Dec21:S3a-17 offers the Fin template on %s: %s', (type, available) => {
+    const fin: ComponentNode = { type, id: 'f', name: 'Fins', height: 0.03, rootChord: 0.06,
+      length: 0.06, points: [[0, 0], [0.02, 0.03], [0.06, 0]] };
+    const t: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', length: 0.2, outerRadius: 0.02, children: [fin] }] }] };
+    act(() => root.render(<PrefsProvider><PropertyPanel tree={t} node={fin} onPatch={() => {}} /></PrefsProvider>));
+    const templates = [...host.querySelectorAll('button')].filter(button => button.textContent?.includes('Fin template'));
+    expect(templates).toHaveLength(available ? 1 : 0);
+  });
+
   it('r3 reports an SVG template download failure locally', async () => {
     const fin: ComponentNode = { type: 'freeformfinset', id: 'f', name: 'Fins', points: [[0, 0], [0.02, 0.03], [0.06, 0]] };
     const t: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', length: 0.2, outerRadius: 0.02, children: [fin] }] }] };

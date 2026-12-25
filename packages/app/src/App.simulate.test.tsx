@@ -20,7 +20,8 @@ import { exToMotorSpec, parseEng } from './services/exMotors.js';
 import { catalogueMotorMass, LEGACY_PAD_MASS_KEY } from './services/hardwareMass.js';
 import { headlessNoteText, importMark, type ImportedDesign } from './services/importApply.js';
 import { DEFAULT_CONDITIONS } from './services/launchConditions.js';
-import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './services/motorDb.js';
+import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay, type MotorDbEntry } from './services/motorDb.js';
+import { delayPolicy } from './services/motorDelayPolicy.js';
 import { loadCatalogueMotor, mountMotorFromDb } from './services/motorMatch.js';
 import { withAuto } from './services/mountDelayEdits.js';
 import { labelMotor } from './services/motorLabels.testSupport.js';
@@ -2241,10 +2242,13 @@ function referenceWith(extra: string): Uint8Array {
 /** A v0.116-style bare <measuredpadmass> (no configid): opened keyed 'legacy'. */
 const referenceWithLegacyPadMass = (kg: number) => referenceWith(`<measuredpadmass>${kg}</measuredpadmass>`);
 
-const f5Motors = await Promise.all(['J90W', 'I170G', 'J180T', 'I215R'].map(async designation => {
-  const row = MOTOR_DB.find(motor => motor.designation === designation && motor.manufacturerAbbrev === 'AeroTech');
-  return row !== undefined && await bundleHasCurve(row.motorId);
-}));
+async function stagedCaseMotor(predicate: (motor: MotorDbEntry) => boolean, stage: string) {
+  for (const row of MOTOR_DB) {
+    if (row.manufacturerAbbrev === 'AeroTech' && row.type === 'reload' && row.diameter >= 53 && row.diameter <= 54.5
+      && delayPolicy(row).soldDelays.some(delay => delay > 0) && predicate(row) && await bundleHasCurve(row.motorId)) return row;
+  }
+  throw new Error(`The two-stage CDX1 test requires a bundled AeroTech 54 mm reload that fits its ${stage}.`);
+}
 
 describe('the Launch button and simulateFile fly an opened file the same', () => {
   // Headless isolation must not change App's own Open/Launch (2026-10-01).
@@ -2311,16 +2315,24 @@ describe('the Launch button and simulateFile fly an opened file the same', () =>
     expect(mountMotorFromDb(row, { ...spec, designation: row.designation }, 0, ignition, {}, [row]).label).toBe(boosterLabel);
   });
 
-  it.skipIf(!f5Motors.every(Boolean))('F5: a two-stage .CDX1 that names itself generically — named after its file', async () => {
-    const { app, out } = await fileCase(fixture('Complex.Two-Stage.CDX1'), 'My_Test_Rocket.CDX1', CLASSIC);
+  it('Dec21:S5a-g3 names a generic two-stage CDX1 after its file and discloses its booster', async () => {
+    const sustainer = await stagedCaseMotor(row => row.length <= 250 && row.totImpulseNs >= 650, 'sustainer');
+    const booster = await stagedCaseMotor(row => row.length <= 160 && row.avgThrustN >= 150 && row.totImpulseNs >= 300
+      && delayPolicy(row).kind === 'adjustable', 'booster');
+    const xml = new TextDecoder().decode(fixture('Complex.Two-Stage.CDX1'))
+      .replace(/(?:J90W|J180T) {2}\(AT\)/g, `${sustainer.designation}  (AT)`)
+      .replace(/(?:I170G|I215R) {2}\(AT\)/g, `${booster.designation}  (AT)`);
+    const { app, out } = await fileCase(new TextEncoder().encode(xml), 'My_Test_Rocket.CDX1', CLASSIC);
     expect(out.run.rocket).toBe('My Test Rocket');
-    expect(out.run.motor).toBe('J90W');
+    expect(out.run.motor).toBe(sustainer.designation);
+    expect(out.importNote.text).toContain('Applied from simulation 1');
     // The 11 December RMS-54/426 ruling and DLY-r6 make the CDX1's 0 s import a Custom setting.
+    const label = `${booster.designation} — Custom (simulation), 0 s`;
     for (const run of [app.out.run, out.run]) {
       expect(run.branches).toEqual([expect.objectContaining({
-        name: 'Booster', motorLabel: boosterLabel, recoveryFitted: false, deployments: [],
+        name: 'Booster', motorLabel: label, recoveryFitted: false, deployments: [],
       })]);
-      expect(run.boosterMotors).toEqual([boosterLabel]);
+      expect(run.boosterMotors).toEqual([label]);
       expect(run.comments).toContain('Booster has NO recovery device');
     }
   }, 60000);

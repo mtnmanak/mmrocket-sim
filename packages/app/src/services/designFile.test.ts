@@ -12,7 +12,7 @@ import type { ImportedDesign } from './importApply.js';
 import { exportCdx1 } from './rasaeroFile.js';
 import { exportOrk } from './orkFile.js';
 import { resolveFlightState } from './flightState.js';
-import { gzipSync, zipSync } from 'fflate';
+import { gzipSync, unzipSync, zipSync } from 'fflate';
 import { designFileBase, openedDesignFileRef } from './designFileName.js';
 import { currentXmlParser, setXmlParser } from './xmlParse.js';
 import { jsXmlParser } from './xmlParseJs.js';
@@ -490,6 +490,23 @@ describe('a zipped .CDX1 opens as desktop opens it', () => {
     expect(fromZip.sourceFormat).toBe('cdx1');
     expect(fromZip.tree.components.length).toBeGreaterThan(0);
     expect(withoutIds(fromZip)).toEqual(withoutIds(plain));
+  });
+
+  it.each(['ork', 'rkt'])('Dec21:S1a-8 chooses the matching design in a ZIP with %s first', async (first) => {
+    const ork = fixture('reference.ork');
+    const rkt = fixture('rocksimTestRocket1.rkt');
+    const orkMember = unzipSync(new Uint8Array(ork))['rocket.ork']!;
+    const rktMember = new Uint8Array(rkt);
+    const data = zipped(first === 'ork'
+      ? { 'a.ork': orkMember, 'b.rkt': rktMember }
+      : { 'b.rkt': rktMember, 'a.ork': orkMember });
+    const asOrk = await parseDesignFile(data, 'design.ork', { presets: [] });
+    const asRkt = await parseDesignFile(data, 'design.rkt', { presets: [] });
+    expect(asOrk.sourceFormat).toBe('ork');
+    expect(asRkt.sourceFormat).toBe('rkt');
+    expect(asOrk.name).toBe((await parseDesignFile(ork, 'design.ork', { presets: [] })).name);
+    expect(asRkt.name).toBe((await parseDesignFile(rkt, 'design.rkt', { presets: [] })).name);
+    expect(asOrk.name).not.toBe(asRkt.name);
   });
 
   it('takes the .CDX1 member, not a macOS sidecar that sorts ahead of it', async () => {

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { Shape } from 'three';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { assemblyInstanceCount, finCountOf, lineInstanceCount } from './counts.js';
 import { buildPieces } from './pieces.js';
@@ -62,11 +63,15 @@ describe('the drawings never show more than the kernel flies', () => {
     }), /^fin\d/)).toBe(8);
   });
 
-  it('a .rkt TubeCount of 100,000 draws 8 tubes, quickly (it took 19.3 s)', () => {
-    const t0 = performance.now();
-    const n = keysOf(onBody({ id: 't1', type: 'tubefinset', finCount: 100_000, length: 0.1, thickness: 0.0005 }), /^tubefin/);
-    expect(n).toBe(8);
-    expect(performance.now() - t0).toBeLessThan(2000);
+  it('Dec21:S5a-22 caps a tube count of 100,000 before building tube profiles', () => {
+    const profiles = vi.spyOn(Shape.prototype, 'absarc');
+    try {
+      const n = keysOf(onBody({ id: 't1', type: 'tubefinset', finCount: 100_000, length: 0.1, thickness: 0.0005 }), /^tubefin/);
+      expect(n).toBe(8);
+      expect(profiles).toHaveBeenCalledTimes(8);
+    } finally {
+      profiles.mockRestore();
+    }
   });
 
   it('a lug instancecount of 20,000 draws 64 lugs (it produced 2.0 M vertices)', () => {

@@ -270,6 +270,9 @@ it('round8 malformed cautions survive a refusal', async () => {
   expect(host.textContent).toContain('was ignored');
   expect(host.textContent).toContain("configuration's motor loadout was refused");
   expect(loadMotorForMount).not.toHaveBeenCalled();
+  const refusal = vi.mocked(applyImportPlan).mock.calls.at(-1)![0].note.group.lines
+    .find(note => note.text.includes("configuration's motor loadout was refused"));
+  expect(refusal?.tier, 'Dec21:S5a-30 refusal tier').toBe('caution');
   expect(vi.mocked(applyImportPlan).mock.calls.at(-1)![0].snapshot.mountMotors).toEqual({});
 });
 it('S13a-10-4 keeps both no-flight notes on a mountless link with an active refusal', async () => {

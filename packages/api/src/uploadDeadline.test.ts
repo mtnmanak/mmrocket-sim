@@ -47,7 +47,7 @@ it('clears the upload timer after success and reader failure', async () => {
     const reservation = new body.BodyReservation();
     const stream = new ReadableStream<Uint8Array>({ start(c) { if (failure) c.error(new Error('Lost client.')); else c.close(); } });
     try {
-      const read = body.readBody(new Request('http://local', { method: 'POST', body: stream, duplex: 'half' } as RequestInit), reservation, performance.now() + 30);
+      const read = body.readBody(new Request('http://local', { method: 'POST', body: stream, duplex: 'half' } as RequestInit), reservation);
       if (failure) await expect(read).rejects.toThrow('Lost client.');
       else await read;
     } finally { reservation.release(); }
@@ -62,20 +62,26 @@ it('refuses an expired absolute deadline even when the whole body is buffered', 
       performance.now() - 1)).rejects.toBeInstanceOf(body.BodyTimeout);
   } finally { reservation.release(); }
 });
-it.each(['cap', 'budget'])('does not let hanging cancellation strand bytes on a %s refusal', async kind => {
+it.each(['cap', 'budget'])('Dec21:S5a-15 settles a %s refusal even when cancellation stays pending', async kind => {
+  vi.useFakeTimers();
   const reservation = new body.BodyReservation();
   const other = new body.BodyReservation();
+  const cancel = vi.fn(() => new Promise<void>(() => {}));
   if (kind === 'budget') other.reserve(body.MAX_IN_FLIGHT_BODY_BYTES);
   const stream = new ReadableStream<Uint8Array>({
     start(c) { c.enqueue(new Uint8Array(kind === 'cap' ? body.MAX_API_BODY_BYTES + 1 : 1)); },
-    cancel() { return new Promise(() => {}); },
+    cancel,
   });
   try {
+    let refused: unknown;
     const result = body.readBody(new Request('http://local', { method: 'POST', body: stream, duplex: 'half' } as RequestInit),
-      reservation, performance.now() + 20);
-    await expect(Promise.race([result, new Promise((_, reject) => setTimeout(() => reject(new Error('Refusal hung.')), 80))]))
-      .rejects.toBeInstanceOf(kind === 'cap' ? body.BodyTooLarge : body.ServerBusy);
-  } finally { reservation.release(); other.release(); }
+      reservation);
+    void result.catch(error => { refused = error; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(refused).toBeInstanceOf(kind === 'cap' ? body.BodyTooLarge : body.ServerBusy);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { reservation.release(); other.release(); vi.useRealTimers(); }
 });
 
 it('times out a stalled reader even when no further bytes arrive', async () => {

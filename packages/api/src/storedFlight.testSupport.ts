@@ -164,8 +164,8 @@ export function xmlStats(xml: string): { chars: number; utf8Bytes: number; eleme
  *  - `extension`: a stored flight whose sample branch holds an <extension/>, so the
  *    gate keeps the whole branch, `points` datapoints included;
  *  - `rows`: the same rows directly under <simulation> as <x> elements;
- *  - `attributes`: elements of 999 empty attributes (1,000 nodes each), `points`
- *    nodes in all, for the node budget;
+ *  - `attributes`: elements of up to 999 empty attributes, `points` additional
+ *    nodes in all including whitespace, for the node budget;
  *  - `text`: `points` code units of datapoint text in 16 kept elements, for a text budget.
  * `samples` is the stored flight the gate omits.
  */
@@ -176,11 +176,12 @@ export function keptShapeXml(shape: KeptShape, points: number, columns = TYPES.l
     return storedFlightXml({ simulations: [{ points, branchTail: '        <extension extensionid="kept"/>\n' }] }, columns);
   }
   const content: string[] = [];
+  const singleAttribute = shape === 'attributes' && points % 1_001 === 1;
   if (shape === 'rows') for (let i = 0; i < points; i++) content.push(`      <x>${row(i, columns)}</x>\n`);
   else if (shape === 'attributes') {
     const pad = (attributes: number) => '      <x' + Array.from({ length: attributes }, (_, i) => ` a${i}=""`).join('') + '/>\n';
     // Each element and its trailing newline text: 1,001 nodes for 999 attributes.
-    for (let left = points; left > 0; left -= 1_001) content.push(pad(Math.max(0, Math.min(999, left - 2))));
+    for (let left = points; left > 1; left -= 1_001) content.push(pad(Math.min(999, left - 2)));
   } else {
     const parts = 16;
     let text = '';
@@ -188,5 +189,7 @@ export function keptShapeXml(shape: KeptShape, points: number, columns = TYPES.l
     const each = Math.ceil(points / parts);
     for (let p = 0; p < parts; p++) content.push(`      <x>${text.slice(p * each, Math.min(points, (p + 1) * each))}</x>\n`);
   }
-  return storedFlightXml({ simulations: [{ points: 0, after: content.join('') }] }, Math.min(columns, TYPES.length));
+  const xml = storedFlightXml({ simulations: [{ points: 0, after: content.join('') }] }, Math.min(columns, TYPES.length));
+  // Dec21:S8a-b7: a remainder of one fits on an existing element without adding any text nodes.
+  return singleAttribute ? xml.replace('<simulation status=', '<simulation budgetpad="" status=') : xml;
 }

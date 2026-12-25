@@ -9,7 +9,7 @@ import { MOTOR_DB, MOTOR_DB_DATE, getCatalogue, setCatalogueOverlay, type MotorD
 import { savedConfigLabel } from '../model/design.js';
 import { matchImportedMotor, mountMotorFromDb, resolveDbRow, type MotorMatchResult } from './motorMatch.js';
 import { parseEng } from './exMotors.js';
-import { listedCustomDmsMotor } from './motorLabels.testSupport.js';
+import { labelMotor, listedCustomDmsMotor } from './motorLabels.testSupport.js';
 import { exportOrk, importOrk, type OrkFlightConfig, type OrkMotorRef } from './orkFile.js';
 import { adoptsRefPadMass, padMassSetKey } from './configSync.js';
 import { toOrkMotor } from './orkExportMotors.js';
@@ -1148,15 +1148,22 @@ it.each([undefined, {}])('opening a file without guide allowance resets a previo
   expect(importedLaunch({ ...DEFAULT_CONDITIONS, launchGuideAllowance: false }, fileLaunch).launchGuideAllowance).not.toBe(false);
 });
 
-const f67w = MOTOR_DB.find(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === 'F67W');
-it.skipIf(!f67w)('refreshes a saved F67W custom delay label when applying a configuration', () => {
-  const old = motor(f67w!.designation, f67w!.motorId);
+it('Dec21:S5a-g3 refreshes a saved F67W custom delay label when applying a configuration', () => {
+  const f67w = { ...labelMotor('F67W', 'AeroTech', 'fixture-f67w'), delays: '4,6,9' };
+  const old = motor(f67w.designation, f67w.motorId);
   old.label = 'F67-10';
   old.meta.label = 'F67-10';
   const config: SavedConfig = { id: 'old', name: null, isDefault: true, motors: { m1: old } };
-  const plan = planConfigSwitch({ tree: { name: 'empty', components: [] }, savedConfigs: [config], activeConfigId: null,
-    mountMotors: {}, unmatchedRefs: {} }, config, TEXT);
-  expect(plan.mountMotors['m1']?.label).toBe('F67W (Custom simulation, 10 s)');
-  expect(plan.mountMotors['m1']?.spec).toBe(old.spec);
-  expect(savedConfigLabel(plan.savedConfigs[0]!)).toBe('[F67W (Custom simulation, 10 s)]');
+  const removed = MOTOR_DB.filter(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === f67w.designation).map(m => m.motorId);
+  setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(), liveCount: MOTOR_DB.length + 1 - removed.length,
+    added: [f67w], changed: [], removed, rejected: [] });
+  try {
+    const plan = planConfigSwitch({ tree: { name: 'empty', components: [] }, savedConfigs: [config], activeConfigId: null,
+      mountMotors: {}, unmatchedRefs: {} }, config, TEXT);
+    expect(plan.mountMotors['m1']?.label).toBe('F67W (Custom simulation, 10 s)');
+    expect(plan.mountMotors['m1']?.spec).toBe(old.spec);
+    expect(savedConfigLabel(plan.savedConfigs[0]!)).toBe('[F67W (Custom simulation, 10 s)]');
+  } finally {
+    setCatalogueOverlay(null);
+  }
 });

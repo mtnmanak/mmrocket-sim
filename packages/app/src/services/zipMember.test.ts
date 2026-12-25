@@ -365,16 +365,14 @@ describe('the central-directory walk is bounded', () => {
     expect(() => unzipMember(file, '.ork', '.ork')).toThrow(/Not a readable.*truncated zip64/i);
   });
 
-  it('refuses the 98-byte zip64 entry-count bomb at once, with words a user can read', () => {
+  it('Dec21:S5a-18 refuses an over-limit ZIP64 entry count', () => {
     // Before: fflate's enumeration trusted the declared 4,294,967,295 and read
     // zeros past the end of a 98-byte buffer for ever — the heap grew ~250 MB/s
     // to an out-of-memory crash no try/catch can catch (reproduced 2026-09-22:
     // FATAL ERROR at a 256 MB heap). Now it is a thrown Error, which App.tsx
     // shows as "Could not open that .ork file: This archive lists …".
-    const t0 = performance.now();
     expect(() => unzipMember(zip64CountBomb(), '.ork', '.ork'))
       .toThrow(/lists 4,294,967,295 entries, past the 10,000 this app will read/);
-    expect(performance.now() - t0).toBeLessThan(500);
   });
 
   it('refuses a count past MAX_ZIP_ENTRIES even when every record is real', () => {

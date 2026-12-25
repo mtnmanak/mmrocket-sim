@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { DECIMAL } from '../prefs/decimal.js';
 import { zipSync } from 'fflate';
 import { decodeXml, escapeXml, escapeXmlAttr, inlineXmlCdata, parseDecimal, replayXml, xmlNum, xmlRawText, xmlText } from './xmlUtil.js';
 import { InflatedFileTooLargeError } from './zipMember.js';
@@ -264,12 +265,18 @@ describe('parseDecimal', () => {
     }
   });
 
-  it('stays linear on a long run of digits with one bad character', () => {
-    // The grammar is unambiguous, so this cannot backtrack quadratically.
+  it('Dec21:S5a-19 rejects a long malformed decimal in one unambiguous grammar check', () => {
+    // The regex engine does not expose backtracking counts. Pin the grammar
+    // whose repeated digit runs are separated by required delimiters.
+    expect(DECIMAL.source).toBe(String.raw`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$`);
     const s = `${'1'.repeat(2_000_000)}x`;
-    const t0 = performance.now();
-    expect(parseDecimal(s)).toBeNaN();
-    expect(performance.now() - t0).toBeLessThan(1000);
+    const scan = vi.spyOn(DECIMAL, 'exec');
+    try {
+      expect(parseDecimal(s)).toBeNaN();
+      expect(scan).toHaveBeenCalledExactlyOnceWith(s);
+    } finally {
+      scan.mockRestore();
+    }
   });
 });
 

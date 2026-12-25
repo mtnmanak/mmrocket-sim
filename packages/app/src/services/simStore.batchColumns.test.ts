@@ -86,6 +86,23 @@ it('keeps the Batch workbook scalar only when the recorded primary ignited', () 
   expect(rows.map(r => r[headers.indexOf('Delay by mount (s)')])).toEqual(['', 'MMT 1: did not ignite; MMT 2: 3']);
 });
 
+it('Dec21:S5a-28 exports both mount states for a mixed-ignition Launch', () => {
+  const run = row('mixed-ignition', {
+    batchMounts: [mounts[0]!, { ...mounts[1]!, ignition: 'never' }],
+    delayMountId: 'a',
+    delayResolution: testResolution([['a', testMotor(false, 5)], ['b', testMotor(false, 3)]], [5, 3]),
+  });
+  const qualified = 'MMT 1: 5; MMT 2: did not ignite';
+  const [csvHeaders, csvValues] = runsToCsv([run]).split('\n').map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
+  expect(csvValues![csvHeaders!.indexOf('Delay (s)')]).toBe(qualified);
+  const { headers, rows } = runsToTable([run]);
+  expect(rows[0]![headers.indexOf('Delay (s)')]).toBe(5);
+  expect(rows[0]![headers.indexOf('Delay by mount (s)')]).toBe(qualified);
+  const sheet = strFromU8(unzipSync(tableToXlsx(headers, rows))['xl/worksheets/sheet1.xml']!);
+  expect(sheet).toMatch(/<c r="L2" s="\d+"><v>5<\/v><\/c>/);
+  expect(sheet).toContain(`>${qualified}<`);
+});
+
 it.each([
   ['65 mounts', Array.from({ length: 65 }, (_, i) => ({ ...mounts[i === 0 ? 0 : 1]!, mountId: `m${i}` }))],
   ['oversized name', [mounts[0]!, { ...mounts[1]!, mountName: 'b'.repeat(1025) }]],

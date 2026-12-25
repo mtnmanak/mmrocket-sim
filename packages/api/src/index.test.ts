@@ -1,7 +1,6 @@
 import { gzipSync, strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { referenceFile } from '../../../scripts/reference-docs.mjs';
+import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { unstable_startWorker } from 'wrangler';
 import {
@@ -17,7 +16,7 @@ import { importOrk } from '../../app/src/services/orkFile.js';
 import { decodeShareFragment } from '../../app/src/services/shareLink.js';
 import { hasIgnitionSourceStage } from '../../app/src/tree/treeModel.js';
 import {
-  autoBody, bytesOf, clusterBody, missingCurveBody, rktWithMotor, secondaryBody, stampOf, timeStepBody, unbundledDigestCase,
+  autoBody, bytesOf, clusterBody, missingCurveBody, rktWithMotor, secondaryBody, stampOf, timeCappedDescentBody, timeStepBody, unbundledDigestCase,
 } from './fixtures.testSupport.js';
 import { SNAPSHOT_ADDED } from './snapshotOverlay.testSupport.js';
 import { API_XML_LIMITS } from './xmlLimits.js';
@@ -48,7 +47,6 @@ interface FlightResponse {
   timing: { basis: string; parseMs: number; flyMs: number; totalMs: number };
 }
 const FIXTURES = ['reference.ork', 'TubeFins2.rkt', 'Show-off.CDX1'] as const;
-const INCOMPLETE_FILE = referenceFile('User files', 'TRF RASAero Files/SS Wild Bash 20260623v0.rkt');
 let normal: LocalWorker | undefined;
 let trapped: LocalWorker | undefined;
 let overlay: LocalWorker | undefined;
@@ -108,16 +106,17 @@ describe('S1 in real workerd', () => {
     expect(response.status).toBe(413);
     expect(await response.json()).toMatchObject({ error: { code: 'FILE_TOO_LARGE' } });
   }, 30_000);
-  it.skipIf(!INCOMPLETE_FILE || !existsSync(INCOMPLETE_FILE))('marks a time-capped descent incomplete without inventing an abort event', async () => {
-    const response = await normal!.fetch('http://local/experimental/fly?filename=slow-descent.rkt',
-      { method: 'POST', body: new Uint8Array(readFileSync(INCOMPLETE_FILE!)) });
+  it('Dec21:S5a-2 marks a time-capped descent incomplete without inventing an abort event', async () => {
+    const response = await normal!.fetch('http://local/experimental/fly?filename=slow-descent.ork',
+      { method: 'POST', body: timeCappedDescentBody() });
     expect(response.status, await response.clone().text()).toBe(200);
     const result = await response.json() as FlightResponse;
+    expect(result.flightTimeS).toBeCloseTo(1200, 0);
     expect(result.warnings.some(w => /flight is incomplete/.test(w.message))).toBe(true);
     expect(result.aborts).toEqual([]);
     expect(result.outcome).toBe('incomplete');
     expect(result.partial).toBe(true);
-  }, 180_000); // The same long flight as in incompleteFlight.test.ts.
+  }, 180_000);
   it('returns 503 with retry guidance when a dead holder poisons the kernel', async () => {
     const response = await trapped!.fetch('http://local/__test/dead-kernel',
       { method: 'POST', body: bytesOf('reference.ork') });

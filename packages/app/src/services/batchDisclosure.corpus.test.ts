@@ -39,14 +39,17 @@ function ownedDesign(root: string | null, name = '8 in Goblin 4 x 75mm v2.ork'):
 }
 const file = corpus ? ownedDesign(corpus) : undefined;
 const goblinRkt = corpus ? ownedDesign(corpus, '8 in Goblin 4 x 75mm v2.rkt') : undefined;
-async function bundledMotor(designation: string): Promise<MotorDbEntry | undefined> {
+async function bundledMotor(designation: string): Promise<MotorDbEntry> {
   const row = MOTOR_DB.find(m => m.designation === designation && m.manufacturerAbbrev === 'AeroTech');
-  return row && await bundleHasCurve(row.motorId) ? row : undefined;
+  if (!row || !await bundleHasCurve(row.motorId)) {
+    throw new Error(`The Goblin corpus tests require the AeroTech ${designation} motor and its bundled curve.`);
+  }
+  return row;
 }
-const [m1780, k1499, k828] = file || goblinRkt
-  ? await Promise.all(['M1780NT', 'K1499N', 'K828FJ'].map(bundledMotor)) : [];
+const [m1780, k1499] = file || goblinRkt
+  ? await Promise.all(['M1780NT', 'K1499N', ...(file ? ['K828FJ'] : [])].map(bundledMotor)) : [];
 
-it.skipIf(!file || !m1780 || !k1499)('discloses the owner’s four separate mounts on two real batch candidates', async () => {
+it.skipIf(!file)('discloses the owner’s four separate mounts on two real batch candidates', async () => {
   const loaded = importOrk(new Uint8Array(readFileSync(file!)));
   const tree = loaded.tree;
   const resolved = await Promise.all(Object.entries(loaded.motors).map(async ([id, ref]) => {
@@ -163,7 +166,7 @@ it.skipIf(!corpus || !existsSync(corpus))('124/125 measures target-set eligibili
 }, 120_000);
 
 for (const [format, designFile] of [['ork', file], ['rkt', goblinRkt]] as const) {
-it.skipIf(!designFile || !m1780 || !k1499)(`124/125 owner Goblin ${format} all-mount batch matches ordinary Launch; off preserves the one-mount loadout`, async () => {
+it.skipIf(!designFile)(`124/125 owner Goblin ${format} all-mount batch matches ordinary Launch; off preserves the one-mount loadout`, async () => {
   const bytes = new Uint8Array(readFileSync(designFile!));
   const loaded = format === 'ork' ? importOrk(bytes) : importRkt(bytes);
   const tree = loaded.tree;
@@ -225,7 +228,7 @@ it.skipIf(!designFile || !m1780 || !k1499)(`124/125 owner Goblin ${format} all-m
 }, 120_000);
 }
 
-it.skipIf(!file || !m1780 || !k1499 || !k828)('Round 2 owner empty targets match ordinary Launch with configuration or own ignition', async () => {
+it.skipIf(!file)('Round 2 owner empty targets match ordinary Launch with configuration or own ignition', async () => {
   const loaded = importOrk(new Uint8Array(readFileSync(file!)));
   const config = loaded.configs.find(c => c.id === 'rocksim-sim-3')!;
   expect(config).toBeDefined();
@@ -274,7 +277,7 @@ it.skipIf(!file || !m1780 || !k1499 || !k828)('Round 2 owner empty targets match
   }
 }, 120000);
 
-it.skipIf(!file || !k1499 || !k828).each([0, 0.09])('Round 3 owner mixed configuration matches Launch at stage exit %s m', async exit => {
+it.skipIf(!file).each([0, 0.09])('Round 3 owner mixed configuration matches Launch at stage exit %s m', async exit => {
   const loaded = importOrk(new Uint8Array(readFileSync(file!)));
   const config = loaded.configs.find(c => c.id === 'rocksim-sim-3')!;
   const resolved = Object.fromEntries(await Promise.all(Object.entries(config.motors).map(async ([id, ref]) => {

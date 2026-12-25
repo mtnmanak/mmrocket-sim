@@ -530,6 +530,15 @@ it('S1b-b7 distinguishes nearby latitudes in a folded-site caution', () => {
   expect(r.notes.join(' ')).toMatch(/Simulation 2.*latitude 40\.0000002°.*Simulation 1.*latitude 40\.0000001°/);
 });
 
+it('Dec21:S5a-24 distinguishes nearby longitudes in a folded-site caution', () => {
+  const site = (lon: number) => `<LaunchLatitude>40</LaunchLatitude><LaunchLongitude>${lon}</LaunchLongitude><LaunchAltitude>100</LaunchAltitude>`;
+  const r = importRkt(file(host('', '<SerialNo>7</SerialNo><IsMotorMount>1</IsMotorMount>'),
+    sim(motor('7'), site(-100.0000001)) + sim(motor('7'), site(-100.0000002))));
+  expect(r.configs).toHaveLength(1);
+  expect(r.launch?.longitudeDeg).toBe(-100.0000001);
+  expect(r.notes.join(' ')).toMatch(/Simulation 2.*longitude -100\.0000002°.*Simulation 1.*longitude -100\.0000001°/);
+});
+
 it('S1b-b7 treats signed zero altitudes as equal when simulations fold', () => {
   const site = (alt: string) => `<LaunchLatitude>40</LaunchLatitude><LaunchLongitude>-100</LaunchLongitude><LaunchAltitude>${alt}</LaunchAltitude>`;
   const r = importRkt(file(host('', '<SerialNo>7</SerialNo><IsMotorMount>1</IsMotorMount>'),
@@ -548,8 +557,19 @@ it.each([
     sim(motor('7'), site(kept)) + sim(motor('7'), site(incoming))), { units: { ...INITIAL_UNITS, altitude: 'm' } });
   expect(r.configs).toHaveLength(1);
   expect(r.launch?.launchAltitudeM).toBe(kept);
-  expect(r.noteTiers).toContainEqual(expect.objectContaining({ kind: 'I24.folded-site',
+  // Dec21:S5a-23: the folded site needs the Caution tier.
+  expect(r.noteTiers).toContainEqual(expect.objectContaining({ kind: 'I24.folded-site', tier: 'caution',
     text: `Simulation 2 stated a slightly ${direction} site altitude. The shared configuration kept Simulation 1’s site altitude 100 m (328.1 ft). Check the launch site before flying.`,
+  }));
+});
+
+it('Dec21:S5a-23 keeps an unreadable folded site field at Caution', () => {
+  const site = (lon: string) => `<LaunchLatitude>40</LaunchLatitude><LaunchLongitude>${lon}</LaunchLongitude><LaunchAltitude>100</LaunchAltitude>`;
+  const r = importRkt(file(host('', '<SerialNo>7</SerialNo><IsMotorMount>1</IsMotorMount>'),
+    sim(motor('7'), site('-100')) + sim(motor('7'), site('unknown'))));
+  expect(r.configs).toHaveLength(1);
+  expect(r.noteTiers).toContainEqual(expect.objectContaining({ kind: 'I24.folded-site', tier: 'caution',
+    text: expect.stringContaining('Simulation 2 has an unreadable longitude'),
   }));
 });
 

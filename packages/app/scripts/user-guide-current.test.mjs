@@ -801,6 +801,14 @@ describe('the motor-catalogue corrections the guide states', () => {
     expect(() => compileGuide({ markdown: doc, corrections: [] })).toThrow(/\{\{MOTOR_CORRECTIONS\}\} renders nothing/);
   });
 });
+it('Dec21:S1b-6 documents the exact RockSim every-delay sentinel in both places', () => {
+  const lines = readFileSync(SRC, 'utf8').split('\n');
+  const rkt = lines.find(line => line.startsWith('| **.rkt** (RockSim)'));
+  expect(rkt).toContain('a finite negative delay other than exactly −1');
+  expect(rkt).toContain('run (exactly −1)');
+  expect(lines.find(line => line.startsWith('**Negative motor ejection delays.**'))).toContain('exactly −1 means every delay.');
+});
+
 it('W4N distinguishes the RockSim card delay from the time after burnout', () => {
   const row = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('| **.rkt** (RockSim)'));
   expect(row).toContain('Ignition occurs 8 s after lower-stage burnout.');

@@ -1262,8 +1262,9 @@ describe('a v0.117 session\'s weighed pad mass', () => {
     expect(host.textContent).not.toContain(`weighed with ${identity} on`);
   }, 30_000);
 
-  it.skipIf(!catalogueSuffixPair)('Round 7 distinguishes shipped suffix weighed evidence from the current base motor', async () => {
-    const [base, suffixed] = catalogueSuffixPair!;
+  it('Dec21:S5a-g3 distinguishes shipped suffix weighed evidence from the current base motor', async () => {
+    if (!catalogueSuffixPair) throw new Error('Weighed motor evidence requires a shipped same-maker base and suffix pair.');
+    const [base, suffixed] = catalogueSuffixPair;
     const mm = testMotor(false, 5);
     const tree = defaultTree();
     const id = motorMounts(tree)[0]!.id!;
