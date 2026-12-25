@@ -20,6 +20,13 @@
 html {
   scrollbar-gutter: stable;
   scroll-padding-top: var(--workspace-bar-h);
+  scroll-padding-bottom: var(--notice-h);
+}
+
+@media screen and (max-width: 767px) {
+  html:has(.workspace-tabs) {
+    scroll-padding-bottom: calc(76px + env(safe-area-inset-bottom) + var(--notice-h));
+  }
 }
 
 /* Palette roles. Since brand v1 (mmr-brand 1.0.2, approved table in
@@ -297,7 +304,7 @@ html {
 }
 
 @media print {
-  html { scroll-padding-top: 0; }
+  html { scroll-padding-top: 0; scroll-padding-bottom: 0; }
   .workspace-bar-sticky { position: static; }
 }
 
@@ -563,7 +570,7 @@ html {
 .launch-override-compact .file-btn { padding: 2px 4px; }
 .batch-launch-group { min-width: 0; max-width: 100%; }
 
-.workspace-bar .workspace-summary-toggle { display: none; }
+.workspace-bar .workspace-summary-toggle:where(:not(:focus)) { display: none; }
 .workspace-bar .vitals-compact-launch-help { display: none; }
 .vitals-aero-compact { display: none; }
 .results-compact-launch-help { display: none; }

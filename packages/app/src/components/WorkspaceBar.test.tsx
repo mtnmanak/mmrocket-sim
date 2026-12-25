@@ -251,6 +251,38 @@ it('F150 keeps Off unchanged even when the extra compact key is saved', () => {
   expect(host.querySelector('.workspace-summary-toggle')).not.toBeNull();
 });
 
+it('Dec21:BL-2 reserves the measured notice height and the phone tabs for scrolling on screen', () => {
+  expect(css).toMatch(/html\s*\{[^}]*scroll-padding-bottom: var\(--notice-h\)/);
+  expect(css).toMatch(/@media screen and \(max-width: 767px\)\s*\{\s*html:has\(\.workspace-tabs\)\s*\{[^}]*scroll-padding-bottom: calc\(76px \+ env\(safe-area-inset-bottom\) \+ var\(--notice-h\)\)/);
+  expect(css).toMatch(/@media print\s*\{\s*html\s*\{[^}]*scroll-padding-top: 0;[^}]*scroll-padding-bottom: 0/);
+});
+
+it('Dec21:S3d-b8 hands focus to the workspace tab when a short viewport hides Details', () => {
+  expect(css).toContain('.workspace-summary-toggle:where(:not(:focus))');
+  Object.assign(phone, { matches: true });
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ stickyWorkspaceBar: true, compactWorkspaceBar: true }));
+  mount();
+  host.querySelector<HTMLButtonElement>('.workspace-summary-toggle')!.focus();
+  Object.assign(tall, { matches: false });
+  tall.dispatchEvent(new Event('change'));
+  expect(document.activeElement).toBe(host.querySelector('nav button'));
+});
+
+it('Dec21:S3d-b8 hands focus to the current tab when a wider viewport hides Details', () => {
+  Object.assign(phone, { matches: true });
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ stickyWorkspaceBar: true, compactWorkspaceBar: true }));
+  act(() => root.render(<PrefsProvider><WorkspaceBar>
+    <div className="vitals-strip">Rocket readings</div>
+    <nav aria-label="Workspace"><button>Design</button><button aria-current="page">Results</button></nav>
+  </WorkspaceBar></PrefsProvider>));
+  const toggle = host.querySelector<HTMLButtonElement>('.workspace-summary-toggle')!;
+  toggle.focus();
+  expect(document.activeElement).toBe(toggle);
+  Object.assign(phone, { matches: false });
+  phone.dispatchEvent(new Event('change'));
+  expect(document.activeElement).toBe(host.querySelector('nav button[aria-current="page"]'));
+});
+
 it('F150 r2 preserves summary and navigation state when switching On and compact', () => {
   mount();
   enable(true);

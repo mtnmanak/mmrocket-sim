@@ -1,4 +1,5 @@
 import { couplerRingFitNote, ringFitFor } from './ringFit.js';
+import { isComposingKey } from '../services/keyboardComposition.js';
 import { GlossaryHelp } from './GlossaryHelp.js';
 import { componentTerm, fieldTerm } from '../tree/glossaryTerms.js';
 import { Note, type NoteTier } from './Note.js';
@@ -440,7 +441,9 @@ function MaterialSelect({ label, list, nameKey, densityKey, node, tree, onPatch,
           // Only Enter keeps focus here (its field unmounts under it). A blur is the user leaving, even to blank space
           // or, in Safari, to a button: moving focus to the select then let a stray arrow key change the material.
           onBlur={() => { if (!restoringNameFocus.current) commitName(false); }}
-          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commitName(true); } }} />
+          onKeyDown={e => {
+            if (e.key === 'Enter' && !isComposingKey(e.nativeEvent)) { e.preventDefault(); commitName(true); }
+          }} />
         <p id={`${id}-hint`} className="prefs-hint">{kind === 'bulk'
           ? `Typing a ${label === 'Fillet material' ? 'fillet density' : 'density'} afterwards removes the name; set the density first.`
           : `The name applies to this part's current density, ${noticeQuantity(kind === 'surface' ? 'surfaceDensity' : 'lineDensity', foreignDensity ?? KERNEL_DEFAULT_MATERIALS[kind].density, prefs.units)}; to change a canopy or line density, edit a saved entry in My materials, then pick it again from this list.`}</p>

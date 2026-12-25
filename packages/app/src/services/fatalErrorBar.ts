@@ -16,6 +16,13 @@ function shortMessage(reason: unknown): string {
   } catch { return 'Unknown error'; }
 }
 
+function revealIfOffscreen(bar: HTMLElement): void {
+  const bounds = bar.getBoundingClientRect();
+  if (bounds.top < 0 || bounds.bottom > window.innerHeight) {
+    bar.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }
+}
+
 /** Independent of React so an error in rendering or startup cannot remove the bar. */
 export function installFatalErrorBar(options: FatalErrorBarOptions = {}): (() => void) & { report: (reason: unknown) => void } {
   let bar: HTMLElement | null = null;
@@ -39,8 +46,11 @@ export function installFatalErrorBar(options: FatalErrorBarOptions = {}): (() =>
     // Safari and Chromium's two benign observer-loop messages (W3-DIAG).
     if (/^ResizeObserver loop (?:limit exceeded|completed with undelivered notifications\.?)$/.test(message)) return;
     if (bar) {
-      const text = bar.querySelector('[role="alert"]')!;
-      text.lastChild!.textContent = message;
+      const text = bar.querySelector('[role="alert"]')!.lastChild!;
+      if (text.textContent !== message) {
+        text.textContent = message;
+        revealIfOffscreen(bar);
+      }
       return;
     }
     returnFocus = document.activeElement as HTMLElement | null;
@@ -97,10 +107,7 @@ export function installFatalErrorBar(options: FatalErrorBarOptions = {}): (() =>
     notifyDialogs();
     dismiss.focus({ preventScroll: true });
     // W3-DIAG: a normal-flow bar above a scrolled page must still be seen.
-    const bounds = current.getBoundingClientRect();
-    if (bounds.top < 0 || bounds.bottom > window.innerHeight) {
-      current.scrollIntoView({ block: 'start', behavior: 'instant' });
-    }
+    revealIfOffscreen(current);
   };
   const onError = (event: ErrorEvent) => report(event.error ?? event.message);
   const onRejection = (event: PromiseRejectionEvent) => report(event.reason);

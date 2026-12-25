@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { isComposingKey } from '../services/keyboardComposition.js';
 import { savedConfigLabel, type SavedConfig, type FlightTree, type FlightOverrides, type MountMotor } from '../model/design.js';
 import { MAX_CONFIG_NAME_LENGTH, MAX_ORK_CONFIGURATIONS } from '../services/configSnapshot.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
@@ -207,7 +208,7 @@ function ConfigNameEditor({ config, label, onCommit, onClose }: {
     style={{ width: '100%', minWidth: 0, boxSizing: 'border-box' }}
     aria-label={`Rename ${label}`} title={`Up to ${MAX_CONFIG_NAME_LENGTH} characters; leave blank to label by motor set.`}
     onBlur={() => finish(true, false)} onKeyDown={(e) => {
-      if (e.nativeEvent.isComposing) return;
+      if (isComposingKey(e.nativeEvent)) return;
       if (e.key === 'Enter' || e.key === 'Escape') {
         e.preventDefault(); e.stopPropagation(); finish(e.key === 'Enter', true);
       }

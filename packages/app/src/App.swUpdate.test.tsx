@@ -302,7 +302,7 @@ it.each(['before tracking', 'before offer commit'])('r2 protects a clean restore
   } finally { await act(async () => root.unmount()); host.remove(); s.stop(); window.history.replaceState(null, '', '/'); }
 });
 
-it.each(['held reload', 'waiting worker', 'stale version'].flatMap(mode => [false, true].map(late => [mode, late] as const)))('r3 warns before activating an update from a clean held tab (%s, late hold %s)', async (mode, late) => {
+it.each(['held reload', 'waiting worker', 'stale version'].flatMap(mode => [false, true].map(late => [mode, late] as const)))('Dec21:BL-8 warns and focuses Keep working before updating a held tab (%s, late hold %s)', async (mode, late) => {
   restoreUserDesign();
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
   dirtyOverride.value = false;
@@ -320,12 +320,18 @@ it.each(['held reload', 'waiting worker', 'stale version'].flatMap(mode => [fals
     const leave = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(leave);
     expect(leave.defaultPrevented).toBe(true);
+    button.focus();
     await act(async () => button.click());
     expect(confirm).not.toHaveBeenCalled();
     expect(applyUpdate).not.toHaveBeenCalled();
     expect(host.textContent).toContain('before applying the update');
     const keep = [...host.querySelectorAll('button')].find(b => b.textContent === 'Keep working')!;
-    keep.focus();
+    // Dec21:BL-8
+    expect(document.activeElement).toBe(keep);
+    expect(keep.nextElementSibling?.textContent).toBe('Apply update and reload anyway');
+    button.focus();
+    await act(async () => button.click());
+    expect(document.activeElement).toBe(keep);
     await act(async () => keep.click());
     expect(document.activeElement === button).toBe(true);
     expect(applyUpdate).not.toHaveBeenCalled();

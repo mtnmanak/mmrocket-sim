@@ -491,7 +491,9 @@ export function WeatherDialog({
             </div>
           </div>
         )}</div>
-        <p className={note ? 'weather-note' : 'sr-only'} role="status">{note}</p>
+        <p className={note ? 'weather-note' : 'sr-only'} role="status">
+          {places ? `${places.length} places found. Choose a place.` : note}
+        </p>
 
         {places && (
           <ul ref={placeMatches} className="weather-places" aria-label="Places found">
@@ -629,6 +631,7 @@ export function WeatherDialog({
             <WeatherSkyInfo sample={proposal.sample} distanceUnit={units.distance} altitudeUnit={units.altitude} />
           </>)}
         <div role="status" className={proposal && answer && place && checkLongitude ? undefined : 'sr-only'}>
+            {proposal && !checkLongitude && 'Weather is ready to review.'}
             {proposal && answer && place && checkLongitude && (
               <div className="weather-note">
                 <strong>Check the longitude’s sign.</strong> Open-Meteo puts{' '}

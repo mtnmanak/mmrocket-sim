@@ -498,9 +498,20 @@ describe('Preferences → 3D printing', () => {
     mount();
     const hint = [...host.querySelectorAll('p.prefs-hint')]
       .map((p) => p.textContent ?? '').find((t) => t.includes('kept clear'))!;
-    expect(hint).toContain('8 mm is kept clear at both edges of the bed in X and Y');
+    expect(hint).toMatch(/8 mm.*is kept clear at both edges of the bed in X and Y/);
     expect(hint).toContain('at the top of Z');
     expect(hint).not.toContain('every axis');
+  });
+
+  it('Dec21:S4b-11 gives printer guidance in the selected length unit using the stored margin', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ units: { length: 'in' }, printer: {
+      preset: 'custom', x: 0.25, y: 0.25, z: 0.25, margin: 0.0127, clearance: 0.00015,
+    } }));
+    mount();
+    const hint = [...host.querySelectorAll('p.prefs-hint')].find(p => p.textContent?.includes('kept clear'))!;
+    expect(hint.textContent).toMatch(/0\.5 in.*is kept clear/);
+    expect(hint.textContent).toMatch(/0\.00591 in.*suits FDM/);
+    expect(hint.textContent).toMatch(/0\.00197 in.*only/);
   });
 
   /**
@@ -853,6 +864,34 @@ it('announces an unfocused spinner refusal without marking the committed value i
   expect(margin.value).toBe(original);
   expect(margin.hasAttribute('aria-invalid')).toBe(false);
   expect(field.querySelector<HTMLButtonElement>('[aria-label="Reset minimum static margin"]')?.disabled).toBe(true);
+});
+
+it('Dec21:S3d-3 refuses excessive speed drafts and falls back for an excessive stored speed', () => {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ units: { velocity: 'm/s' }, safetyLimits: { maxLandingRate: 100001 } }));
+  mount();
+  const landing = axis('Maximum landing rate')!;
+  expect(landing.value).toBe('6.1');
+  act(() => landing.focus());
+  type(landing, '100000');
+  expect(stored().safetyLimits?.maxLandingRate).toBe(100000);
+  type(landing, '100001');
+  expect(landing.getAttribute('aria-invalid')).toBe('true');
+  expect(stored().safetyLimits?.maxLandingRate).toBe(100000);
+});
+
+it('Dec21:S3d-4 moves focus when either safety-limit reset disables itself', () => {
+  mount();
+  const landing = axis('Maximum landing rate')!;
+  const reset = host.querySelector<HTMLButtonElement>('[aria-label="Reset maximum landing rate"]')!;
+  const resetAll = [...host.querySelectorAll('button')].find(button => button.textContent === 'Reset all to defaults')!;
+  type(landing, '12');
+  act(() => { reset.focus(); reset.click(); });
+  expect(reset.disabled).toBe(true);
+  expect(document.activeElement).toBe(landing);
+  type(landing, '12');
+  act(() => { resetAll.focus(); resetAll.click(); });
+  expect(resetAll.disabled).toBe(true);
+  expect(document.activeElement?.textContent).toBe('Safety limits');
 });
 
 it('clears a refused edit on Enter and stores the displayed default as no override', () => {

@@ -29,6 +29,29 @@ const type = (el: HTMLInputElement, value: string) => act(() => {
 });
 const mount = () => act(() => root.render(<PrefsProvider><MyMaterialsDialog onClose={() => root.render(null)} /></PrefsProvider>));
 
+it.each([
+  ['g/cm³', 'kg/m³', '2', '2000', 2000],
+  ['g/cm³', 'kg/m³', '1.234567', '1234.567', 1234.567],
+  ['kg/m³', 'g/cm³', '1234.567', '1.235', 1234.567],
+] as const)('Dec21:S3c-3 keeps the SI density when changing %s to %s (draft %s)', (from, to, draft, shown, density) => {
+  const key = 'online-openrocket.prefs.v1';
+  localStorage.setItem(key, JSON.stringify({ units: { density: from } }));
+  saveUserMaterials([{ kind: 'bulk', name: 'Mix', density: 2000 }]);
+  mount();
+  click(button('Edit bulk material Mix'));
+  type(input('Material name'), 'Renamed');
+  type(input(`Density (${from})`), draft);
+  const newValue = JSON.stringify({ units: { density: to } });
+  act(() => {
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
+  });
+  expect(input(`Density (${to})`).value).toBe(shown);
+  act(() => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(loadUserMaterials()[0]?.name).toBe('Renamed');
+  expect(loadUserMaterials()[0]?.density).toBeCloseTo(density, 8);
+});
+
 it.each([['oz/in³', 900, '0.52', '0.520233006121'], ['lb/ft³', 140, '8.74', '8.73991446645']])('S3c-b1 rounds conversion noise in %s without changing a name-only edit', (unit, density, shown, seeded) => {
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { density: unit } }));
   saveUserMaterials([{ kind: 'bulk', name: 'Mix', density }]); mount();

@@ -88,6 +88,76 @@ it('refuses measurements whose conversion overflows SI rather than exporting nul
     expect(saveFile).not.toHaveBeenCalled();
   } finally { localStorage.removeItem('online-openrocket.prefs.v1'); }
 });
+
+it.each([['16', '0.454', 0.45359237], ['unreadable', 'unreadable', null]] as const)(
+  'Dec21:S3c-4 converts measurement drafts on live unit changes and exports their original SI values (mass %s)', async (massDraft, shownMass, massKg) => {
+    const key = 'online-openrocket.prefs.v1';
+    localStorage.setItem(key, JSON.stringify({ ...DEFAULT_PREFS, units: IMPERIAL_UNITS }));
+    const field = (label: string) => [...host.querySelectorAll('label')].find(l => l.textContent === label)!.control as HTMLInputElement;
+    try {
+      act(() => root.render(<PrefsProvider><FlightDataBundleDialog source={source()} onClose={() => {}} /></PrefsProvider>));
+      fill(field('Measured apogee above launch (ft)'), '100.123456');
+      fill(field('Measured max velocity (ft/s)'), '10');
+      fill(field('As-flown liftoff mass, motor in (oz)'), massDraft);
+      const newValue = JSON.stringify({ ...DEFAULT_PREFS, units: { ...IMPERIAL_UNITS, altitude: 'm', velocity: 'm/s', mass: 'kg' } });
+      act(() => {
+        localStorage.setItem(key, newValue);
+        window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
+      });
+      expect(field('Measured apogee above launch (m)').value).toBe('30.518');
+      expect(field('Measured max velocity (m/s)').value).toBe('3.048');
+      const mass = field('As-flown liftoff mass, motor in (kg)');
+      expect(mass.value).toBe(shownMass);
+      if (massKg === null) fill(mass, '');
+      await click('Download ZIP');
+      const files = unzipSync(new Uint8Array(await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).arrayBuffer()));
+      const measurements = JSON.parse(strFromU8(files['measurements.json']!));
+      expect(measurements.apogeeM).toBeCloseTo(100.123456 * 0.3048, 9);
+      expect(measurements.maxVelocityMs).toBeCloseTo(3.048, 9);
+      if (massKg === null) expect(measurements.liftoffMassKg).toBeNull();
+      else expect(measurements.liftoffMassKg).toBeCloseTo(massKg, 9);
+    } finally { localStorage.removeItem(key); }
+  });
+
+it.each([
+  ['altitude', 'Measured apogee above launch', 'm', 'ft', '1e308', 'apogeeM'],
+  ['velocity', 'Measured max velocity', 'm/s', 'ft/s', '1e308', 'maxVelocityMs'],
+  ['mass', 'As-flown liftoff mass, motor in', 'kg', 'g', '1e306', 'liftoffMassKg'],
+] as const)('Dec21:S3c-4 blocks %s ZIP export when the displayed unit overflows and recovers on switching back',
+  async (quantity, label, from, to, draft, measurement) => {
+    const key = 'online-openrocket.prefs.v1';
+    const setUnit = (unit: string) => act(() => {
+      const newValue = JSON.stringify({ ...DEFAULT_PREFS, units: { ...DEFAULT_PREFS.units, [quantity]: unit } });
+      localStorage.setItem(key, newValue);
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
+    });
+    const field = (unit: string) => [...host.querySelectorAll('label')].find(l => l.textContent === `${label} (${unit})`)!.control as HTMLInputElement;
+    try {
+      setUnit(from);
+      act(() => root.render(<PrefsProvider><FlightDataBundleDialog source={source()} onClose={() => {}} /></PrefsProvider>));
+      fill(field(from), draft);
+      expect(field(from).getAttribute('aria-invalid')).toBe('false');
+
+      setUnit(to);
+      await click('Download ZIP');
+      expect(saveFile).not.toHaveBeenCalled();
+      const invalid = field(to);
+      expect(invalid.getAttribute('aria-invalid')).toBe('true');
+      expect(document.getElementById(invalid.getAttribute('aria-describedby')!)?.textContent).toContain('too large to show in the current unit');
+      const alert = host.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain('too large to show in the current unit');
+      expect(document.activeElement).toBe(invalid);
+
+      setUnit(from);
+      expect(field(from)).toBe(invalid);
+      expect(field(from).value).toBe(draft);
+      expect(field(from).getAttribute('aria-invalid')).toBe('false');
+      expect(alert?.textContent).toBe('');
+      await click('Download ZIP');
+      const files = unzipSync(new Uint8Array(await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).arrayBuffer()));
+      expect(JSON.parse(strFromU8(files['measurements.json']!))[measurement]).toBe(Number(draft));
+    } finally { localStorage.removeItem(key); }
+  });
 it('W4-r24 keeps focus in the dialog and updates an established status region while reading an attachment', async () => {
   act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
   const regions = new Set(host.querySelectorAll('[role="status"]'));
@@ -234,6 +304,20 @@ it('explains ambiguous separators at the field and after a refused download', as
   expect(document.activeElement).toBe(mass);
 });
 
+it('Dec21:S3c-4 clears a refused measurement alert when the field is edited', async () => {
+  act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+  const apogee = [...host.querySelectorAll('label')].find(l => l.textContent?.startsWith('Measured apogee'))!.control as HTMLInputElement;
+  const alert = host.querySelector('[role=alert]')!;
+  fill(apogee, 'abc');
+  await click('Download ZIP');
+  expect(alert.textContent).toContain('Enter zero or a positive number');
+  fill(apogee, '300');
+  expect(alert.textContent).toBe('');
+  fill(apogee, '300x');
+  expect(alert.textContent).toBe('');
+  expect(apogee.getAttribute('aria-describedby')).toBe('bundle-number-error');
+});
+
 it('reads only the chosen attachment, previews it, and lets the flyer leave it out', async () => {
   act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
   const input = host.querySelector<HTMLInputElement>('input[type=file]')!;
@@ -248,6 +332,9 @@ it('reads only the chosen attachment, previews it, and lets the flyer leave it o
   expect(host.textContent).not.toContain('attachment/flight.log');
   Object.defineProperty(input, 'files', { value: [{ name: 'large.log', size: 26 * 1024 * 1024 }], configurable: true });
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(host.querySelector('[role=alert]')!.textContent).toContain('no larger than 25 MiB');
+  // Dec21:S3c-4: editing a measurement clears a refused measurement only, not this message.
+  fill([...host.querySelectorAll('label')].find(l => l.textContent?.startsWith('Measured apogee'))!.control as HTMLInputElement, '300');
   expect(host.querySelector('[role=alert]')!.textContent).toContain('no larger than 25 MiB');
   Object.defineProperty(input, 'files', { value: [{ name: 'unreadable.log', size: 1, arrayBuffer: () => Promise.reject(new Error('read failed')) }], configurable: true });
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });

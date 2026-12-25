@@ -282,7 +282,7 @@ describe('FirstRunTour', () => {
     expect(host.querySelector('.tour-ring')).toBeFalsy();
   });
 
-  it('F150 r3 follows Details/Less without a resize or scroll event', async () => {
+  it('Dec21:S3c-b15 names Details when Launch is hidden and follows Details/Less without a resize', async () => {
     anchors.querySelector('[data-tour="launch"]')!.remove();
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ stickyWorkspaceBar: true, compactWorkspaceBar: true }));
     const observers: { notify: () => void; targets: Set<Element>; disconnect: ReturnType<typeof vi.fn> }[] = [];
@@ -307,6 +307,8 @@ describe('FirstRunTour', () => {
     for (let i = 0; i < 4; i++) act(() => { (host.querySelector('.tour-next') as HTMLButtonElement).click(); });
     await settle();
     expect(host.querySelector('.tour-ring')).toBeNull();
+    expect(host.querySelector('.tour-body')?.textContent).toContain('Details');
+    expect(host.querySelector('.tour-body')?.textContent).toContain('switch to Fly');
     // happy-dom has no layout notifications: deliver the browser's ResizeObserver
     // notification only to observers of the target or the changing summary strip.
     const notify = () => {

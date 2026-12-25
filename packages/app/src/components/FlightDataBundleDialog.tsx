@@ -6,36 +6,31 @@ import { WeatherCredit } from './WeatherCredit.js';
 import { handoffFocus, handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { formatRunLabel, describeRunChanges } from '../services/simReport.js';
 import { flightDataBundleContents, flightDataBundleFiles, flightDataBundleLongitudeComparison, flightDataBundleWeatherCredit, type FlightDataBundleInput } from '../services/flightDataBundle.js';
-import { readDecimal, uiToSi } from '../prefs/units.js';
+import { readDecimal, siToUi, uiToSi } from '../prefs/units.js';
+import { displayUnitDraft, type UnitDraft } from '../prefs/unitDraft.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { captureExportDownloadFallback, exportDownloadFallbackNote, saveFile } from '../services/saveFile.js';
 
 export type FlightDataBundleSource = Omit<FlightDataBundleInput, 'includeCoordinates' | 'measurements' | 'attachment'>;
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
-const NUMBER_ERROR = 'Enter zero or a positive number (1.5 or 1,5), without thousands separators, or leave it blank.';
-const numeric = (v: string) => {
-  const n = readDecimal(v);
-  return n !== null && n >= 0 ? n : null;
+const MEASUREMENT_ERROR = Symbol('measurement error');
+const MEASUREMENT_ERRORS = {
+  'bundle-number-error': 'Enter zero or a positive number (1.5 or 1,5), without thousands separators, or leave it blank.',
+  'bundle-unit-range-error': 'This value is too large to show in the current unit. Switch back to the unit you typed it in, enter a smaller value, or leave it blank.',
 };
-const invalid = (v: string) => {
-  if (v.trim() === '') return false;
-  const n = readDecimal(v);
-  return n === null || n < 0;
-};
-
 export function FlightDataBundleDialog({ source, onClose }: { source: FlightDataBundleSource; onClose: () => void }) {
   const { prefs } = usePrefs();
   const units = prefs.units;
   const [includeCoordinates, setIncludeCoordinates] = useState(false);
   const [altimeterType, setAltimeterType] = useState('');
   const [notes, setNotes] = useState('');
-  const [apogee, setApogee] = useState('');
-  const [velocity, setVelocity] = useState('');
-  const [mass, setMass] = useState('');
+  const [apogee, setApogee] = useState<UnitDraft>({ text: '', unit: units.altitude });
+  const [velocity, setVelocity] = useState<UnitDraft>({ text: '', unit: units.velocity });
+  const [mass, setMass] = useState<UnitDraft>({ text: '', unit: units.mass });
   const [attachment, setAttachment] = useState<FlightDataBundleInput['attachment']>();
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string | typeof MEASUREMENT_ERROR>('');
   const [status, setStatus] = useState('');
   const readId = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -54,28 +49,40 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
   const previewText = useMemo(() => Object.fromEntries(Object.entries(basePreview.files ?? {})
     .filter(([path]) => !path.startsWith('attachment/'))
     .map(([path, bytes]) => [path, strFromU8(bytes)])), [basePreview]);
-  const inSi = (quantity: 'altitude' | 'velocity' | 'mass', value: string) => {
-    const n = numeric(value);
-    return n === null ? null : uiToSi(quantity, units[quantity], n);
+  const measurement = (quantity: 'altitude' | 'velocity' | 'mass', label: string,
+    draft: UnitDraft, setDraft: (next: UnitDraft) => void) => {
+    const unit = units[quantity];
+    const n = readDecimal(draft.text);
+    const si = n === null ? null : uiToSi(quantity, draft.unit, n);
+    let errorId: keyof typeof MEASUREMENT_ERRORS | undefined;
+    if (draft.text.trim() !== '' && (n === null || n < 0 || !Number.isFinite(si))) errorId = 'bundle-number-error';
+    else if (draft.unit !== unit && si !== null && !Number.isFinite(siToUi(quantity, unit, si))) errorId = 'bundle-unit-range-error';
+    return {
+      quantity, label: `${label} (${unit})`, si: n === null || n < 0 ? null : si,
+      value: displayUnitDraft(quantity, draft, unit, si, prefs.fieldPrecision),
+      errorId,
+      set: (text: string) => {
+        setError(e => e === MEASUREMENT_ERROR ? '' : e);
+        setDraft({ text, unit });
+      },
+    };
   };
+  const measuredApogee = measurement('altitude', 'Measured apogee above launch', apogee, setApogee);
+  const measuredVelocity = measurement('velocity', 'Measured max velocity', velocity, setVelocity);
+  const measuredMass = measurement('mass', 'As-flown liftoff mass, motor in', mass, setMass);
+  const fields = [measuredApogee, measuredVelocity, measuredMass];
+  const firstErrorId = fields.find(f => f.errorId)?.errorId;
+  const alertText = error === MEASUREMENT_ERROR ? firstErrorId && MEASUREMENT_ERRORS[firstErrorId] : error;
   const files: Record<string, Uint8Array> | null = basePreview.files && { ...basePreview.files,
-    'measurements.json': strToU8(JSON.stringify({ altimeterType, apogeeM: inSi('altitude', apogee),
-      maxVelocityMs: inSi('velocity', velocity), liftoffMassKg: inSi('mass', mass), notes }, null, 2) + '\n'),
+    'measurements.json': strToU8(JSON.stringify({ altimeterType, apogeeM: measuredApogee.si,
+      maxVelocityMs: measuredVelocity.si, liftoffMassKg: measuredMass.si, notes }, null, 2) + '\n'),
   };
   const preview = { ...basePreview, files };
-  const fields = [
-    { label: `Measured apogee above launch (${units.altitude})`, value: apogee, set: setApogee,
-      invalid: invalid(apogee) || !Number.isFinite(inSi('altitude', apogee) ?? 0) },
-    { label: `Measured max velocity (${units.velocity})`, value: velocity, set: setVelocity,
-      invalid: invalid(velocity) || !Number.isFinite(inSi('velocity', velocity) ?? 0) },
-    { label: `As-flown liftoff mass, motor in (${units.mass})`, value: mass, set: setMass,
-      invalid: invalid(mass) || !Number.isFinite(inSi('mass', mass) ?? 0) },
-  ];
   const download = async (form: HTMLFormElement) => {
     if (saving.current || reading) return;
     setError(''); setStatus('');
-    if (fields.some(f => f.invalid)) {
-      setError(NUMBER_ERROR);
+    if (firstErrorId) {
+      setError(MEASUREMENT_ERROR);
       firstInvalid.current?.focus();
       return;
     }
@@ -124,11 +131,11 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
           <legend>What you measured (optional)</legend>
           <p>Leave unknown values blank. These values do not change the design or simulation.</p>
           <label>Altimeter type / model<input value={altimeterType} onChange={e => setAltimeterType(e.target.value)} /></label>
-          {fields.map((f, i) => <label key={f.label}>{f.label}<input type="text" inputMode="decimal" value={f.value}
-            ref={el => { if (f.invalid && !fields.slice(0, i).some(p => p.invalid)) firstInvalid.current = el; }}
-            aria-invalid={f.invalid} aria-describedby={f.invalid ? 'bundle-number-error' : undefined}
+          {fields.map((f, i) => <label key={f.quantity}>{f.label}<input type="text" inputMode="decimal" value={f.value}
+            ref={el => { if (f.errorId && !fields.slice(0, i).some(p => p.errorId)) firstInvalid.current = el; }}
+            aria-invalid={!!f.errorId} aria-describedby={f.errorId}
             onChange={e => f.set(e.target.value)} /></label>)}
-          {fields.some(f => f.invalid) && <p id="bundle-number-error">{NUMBER_ERROR}</p>}
+          {Object.entries(MEASUREMENT_ERRORS).map(([id, message]) => fields.some(f => f.errorId === id) && <p key={id} id={id}>{message}</p>)}
           <label>Notes<textarea className="resize-none" rows={5} value={notes} onChange={e => setNotes(e.target.value)} /></label>
           <label>Data-log file (optional, up to 25 MiB)<input ref={fileInput} type="file" disabled={reading} onChange={e => { void (async () => {
             const input = e.currentTarget;
@@ -174,7 +181,7 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
             ? strFromU8(preview.files![f.path]!) : previewText[f.path]}</pre>}
         </details>) : <Note tier="information" as="p">Preview unavailable: {preview.error}</Note>}
         {/* Always mounted (audit 2026-09-22): an alert inserted with its text already in place is announced unreliably. */}
-        <div className="bundle-alert" role="alert">{error && <Note tier="information" as="p">{error}</Note>}</div>
+        <div className="bundle-alert" role="alert">{alertText && <Note tier="information" as="p">{alertText}</Note>}</div>
         <p role="status">{status}</p>
         <div className="modal-actions">
           <button ref={closeButton} type="button" className="file-btn" onClick={onClose}>Close</button>

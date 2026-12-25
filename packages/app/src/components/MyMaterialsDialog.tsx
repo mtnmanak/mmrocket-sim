@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom';
 import { Modal } from './Modal.js';
 import { Note, type NoteTier } from './Note.js';
 import { fmtFieldValue, readDecimal, siToUi, uiToSi } from '../prefs/units.js';
+import { displayUnitDraft, type UnitDraft } from '../prefs/unitDraft.js';
 import { useUserMaterials } from './useUserMaterials.js';
 import { MATERIAL_UNITS, type MaterialKind } from '../services/designMaterials.js';
 import {
@@ -20,14 +21,14 @@ export const MATERIAL_EXPORT_ADVICE = 'Export CSV to keep a copy before trying a
 export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
   const { materials, note, available } = useUserMaterials();
   const { prefs } = usePrefs();
-  const densitySeed = (m: UserMaterial) => String(m.kind === 'bulk'
-    ? Number(siToUi('density', prefs.units.density, m.density).toPrecision(12)) : m.density);
+  const densitySeed = (m: UserMaterial, unit: string) => String(m.kind === 'bulk'
+    ? Number(siToUi('density', unit, m.density).toPrecision(12)) : m.density);
   const [message, setMessageText] = useState('');
   const setMessage = (text: string, tier: NoteTier = 'caution') => { setMessageText(text); setMessageTier(tier); };
   const [messageTier, setMessageTier] = useState<NoteTier>('information');
   const [densityError, setDensityError] = useState('');
   const densityField = useRef<HTMLInputElement>(null);
-  const [editing, setEditing] = useState<{ key: string; original: UserMaterial; draft: UserMaterial; density: string } | null>(null);
+  const [editing, setEditing] = useState<{ key: string; original: UserMaterial; draft: UserMaterial; density: UnitDraft } | null>(null);
   const [deleting, setDeleting] = useState<UserMaterial | null>(null);
   const [reading, setReading] = useState(false);
   const alive = useRef(true);
@@ -123,13 +124,19 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
         <ul style={{ paddingLeft: 20 }}>
           {materials.filter(m => m.kind === kind).map(m => {
             const key = userMaterialKey(m);
+            const densityUnit = kind === 'bulk' ? prefs.units.density : MATERIAL_UNITS[kind];
+            const edit = editing?.key === key ? editing : null;
+            let densitySi: number | null = null;
+            if (edit) {
+              const { text, unit } = edit.density;
+              const typedDensity = readDecimal(text);
+              densitySi = text.trim() === densitySeed(edit.original, unit) ? edit.original.density
+                : kind === 'bulk' && typedDensity !== null ? uiToSi('density', unit, typedDensity) : typedDensity;
+            }
             return <li key={key} style={{ marginBottom: 12 }}>
-              {editing?.key === key ? <form onSubmit={e => {
+              {edit ? <form onSubmit={e => {
                 e.preventDefault();
-                const unchanged = editing.density.trim() === densitySeed(editing.draft);
-                const density = unchanged
-                  ? readDecimal(editing.density, false) : readDecimal(editing.density);
-                const draft = { ...editing.draft, density: unchanged ? editing.draft.density : density === null ? NaN : kind === 'bulk' ? uiToSi('density', prefs.units.density, density) : density };
+                const draft = { ...edit.draft, density: densitySi ?? NaN };
                 const fieldUnits = kind === 'bulk' ? prefs.units : { ...prefs.units, density: 'kg/m³' };
                 const problem = materialProblem(draft, fieldUnits);
                 if (problem) {
@@ -145,7 +152,7 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
                 if (!saved) {
                   setMessage('This material is no longer in My materials. Close the editor and check the library.'); return;
                 }
-                if (saved.name !== editing.original.name || saved.density !== editing.original.density) {
+                if (saved.name !== edit.original.name || saved.density !== edit.original.density) {
                   setMessage('This material changed in another tab. Cancel this edit and open the material again before saving.'); return;
                 }
                 const nextKey = userMaterialKey(draft);
@@ -158,12 +165,13 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
                 }
               }}>
                 <div className="field"><label htmlFor={`${uid}-name`}>Material name</label>
-                  <input id={`${uid}-name`} maxLength={80} value={editing.draft.name}
-                    onChange={e => setEditing({ ...editing, draft: { ...editing.draft, name: e.target.value } })} /></div>
-                <div className="field"><label htmlFor={`${uid}-density`}>Density ({kind === 'bulk' ? prefs.units.density : MATERIAL_UNITS[kind]})</label>
-                  <input ref={densityField} id={`${uid}-density`} inputMode="decimal" value={editing.density}
+                  <input id={`${uid}-name`} maxLength={80} value={edit.draft.name}
+                    onChange={e => setEditing({ ...edit, draft: { ...edit.draft, name: e.target.value } })} /></div>
+                <div className="field"><label htmlFor={`${uid}-density`}>Density ({densityUnit})</label>
+                  <input ref={densityField} id={`${uid}-density`} inputMode="decimal"
+                    value={displayUnitDraft('density', edit.density, densityUnit, densitySi, prefs.fieldPrecision)}
                     aria-invalid={densityError ? true : undefined} aria-describedby={densityError ? `${uid}-density-error` : undefined}
-                    onChange={e => { setDensityError(''); setEditing({ ...editing, density: e.target.value }); }} />
+                    onChange={e => { setDensityError(''); setEditing({ ...edit, density: { text: e.target.value, unit: densityUnit } }); }} />
                   {densityError && <p id={`${uid}-density-error`}>{densityError}</p>}</div>
                 <button className="file-btn" type="submit">Save material</button>{' '}
                 <button className="file-btn" type="button" onClick={() => { focusAfterEdit.current = key; setEditing(null); }}>Cancel</button>
@@ -172,7 +180,12 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
                 <button className="file-btn" type="button" aria-label={`Edit ${kind} material ${m.name}`} ref={el => {
                   if (el) editButtons.current.set(key, el);
                   else editButtons.current.delete(key);
-                }} onClick={() => { focusEditName.current = true; setDensityError(''); setEditing({ key, original: m, draft: m, density: densitySeed(m) }); setMessage(''); }}>Edit</button>{' '}
+                }} onClick={() => {
+                  focusEditName.current = true;
+                  setDensityError('');
+                  setEditing({ key, original: m, draft: m, density: { text: densitySeed(m, densityUnit), unit: densityUnit } });
+                  setMessage('');
+                }}>Edit</button>{' '}
                 <button className="file-btn" type="button" aria-label={`Delete ${kind} material ${m.name}`} onClick={() => { setMessage(''); setDeleting(m); }}>Delete</button>
               </>}
             </li>;

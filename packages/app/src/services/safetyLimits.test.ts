@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatSafetyLimit, nonDefaultSafetyLimits, normalizeSafetyLimits, recordedSafetyLimits, safetyLimitFromField, safetyLimitPairError } from './safetyLimits.js';
+import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatSafetyLimit, nonDefaultSafetyLimits, normalizeSafetyLimits, recordedSafetyLimits, SAFETY_LIMIT_FIELDS, SAFETY_LIMIT_KEYS, safetyLimitFromField, safetyLimitPairError, validSafetyLimit } from './safetyLimits.js';
 import { IMPERIAL_UNITS, METRIC_UNITS, uiToSi } from '../prefs/units.js';
 import { PREFERRED_OPENING_SPEED_MS, MAX_CAUTION_OPENING_SPEED_MS } from './recoveryLimits.js';
 import { SAFETY } from './simReport.js';
@@ -28,6 +28,13 @@ it('keeps shared data validation for snapshots read from storage', () => {
     maxDeploymentVelocity: 200, warnDeploymentVelocity: 10, warnDrogueDescentRate: 40 }))
     .toEqual({ warnDrogueDescentRate: 40 });
 });
+
+it.each(SAFETY_LIMIT_KEYS.filter(key => SAFETY_LIMIT_FIELDS[key].unit === 'velocity'))(
+  'Dec21:S3d-3 caps %s at 100,000 m/s', key => {
+    expect(validSafetyLimit(key, 100_000)).toBe(true);
+    expect(validSafetyLimit(key, 100_001)).toBe(false);
+  },
+);
 
 it('projects only fields changed from the defaults', () => {
   expect(nonDefaultSafetyLimits(effectiveSafetyLimits({ maxLandingRate: 7, minStaticMargin: 0 })))

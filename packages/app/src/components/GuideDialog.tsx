@@ -1,4 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isComposingKey } from '../services/keyboardComposition.js';
 import { useBackdropClose, useDialog } from './useDialog.js';
 import { GUIDE_SECTIONS } from '../data/userGuide.js';
 import { APP_VERSION } from '../version.js';
@@ -91,7 +92,7 @@ export function GuideDialog({ onClose, initialAnchor }: { onClose: () => void; i
             onCompositionStart={() => { composing.current = true; clearTimeout(timer.current); }}
             onCompositionEnd={(e) => { composing.current = false; changeQuery(e.currentTarget.value); }}
             onKeyDown={(e) => {
-              if (e.key !== 'Enter' || e.nativeEvent.isComposing || composing.current) return;
+              if (e.key !== 'Enter' || isComposingKey(e.nativeEvent) || composing.current) return;
               e.preventDefault();
               step(e.shiftKey ? -1 : 1);
             }} />

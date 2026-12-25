@@ -93,6 +93,20 @@ const key = (k: string) => {
     input().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
   });
 };
+
+it.each([{ isComposing: true }, { keyCode: 229 }])('Dec21:S3d-b9 leaves numeric editing keys to the IME (%j)', flags => {
+  render({ value: 12, step: 1, onEditCancel: () => { throw new Error('IME cancelled the edit'); } });
+  focus();
+  for (const k of ['ArrowUp', 'ArrowDown', 'Enter', 'Escape']) {
+    const event = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...flags });
+    act(() => { input().dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(false);
+    expect(focused()).toBe(true);
+    expect(commits).toEqual([]);
+  }
+  key('ArrowUp');
+  expect(commits).toEqual([13]);
+});
 /** A spinner click. ▴/▾ preventDefault their mousedown, so this never focuses. */
 const click = (btn: HTMLButtonElement) => act(() => {
   btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));

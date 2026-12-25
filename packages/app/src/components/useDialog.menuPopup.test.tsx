@@ -109,6 +109,23 @@ const press = (key: string) => {
 };
 
 describe('useMenuPopup', () => {
+  it.each([{ isComposing: true }, { keyCode: 229 }])('Dec21:S3d-b9 leaves a popup open when Escape cancels text composition (%j)', flags => {
+    act(() => root.render(<Harness />));
+    const trigger = container.querySelector<HTMLButtonElement>('#trigger')!;
+    trigger.focus();
+    act(() => trigger.click());
+    const field = container.querySelector<HTMLInputElement>('#elsewhere')!;
+    field.focus();
+    const event = new KeyboardEvent('keydown', { key: 'Escape', ...flags, bubbles: true, cancelable: true });
+    act(() => { field.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(false);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(field);
+    press('Escape');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it('Escape closes the popup and puts focus back on the trigger', () => {
     act(() => root.render(<Harness />));
     const trigger = container.querySelector<HTMLButtonElement>('#trigger')!;

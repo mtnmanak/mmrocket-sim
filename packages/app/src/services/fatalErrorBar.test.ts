@@ -35,6 +35,44 @@ it('reports rejection reasons including objects without suppressing browser repo
   expect(event.defaultPrevented).toBe(false);
 });
 
+it('Dec21:S7d-b7 reveals a different offscreen error once and keeps focus in the app', () => {
+  const reveal = vi.spyOn(HTMLElement.prototype, 'scrollIntoView');
+  stop = installFatalErrorBar();
+  error('First failure');
+  const current = bar()!;
+  const active = root.appendChild(document.createElement('button'));
+  active.focus();
+  vi.spyOn(current, 'getBoundingClientRect').mockReturnValue({
+    top: -200, bottom: -40, left: 0, right: 360, width: 360, height: 160,
+    x: 0, y: -200, toJSON: () => ({}),
+  });
+  reveal.mockClear();
+  error('First failure');
+  expect(reveal).not.toHaveBeenCalled();
+  error('Second failure');
+  error('Second failure');
+  expect(reveal).toHaveBeenCalledExactlyOnceWith({ block: 'start', behavior: 'instant' });
+  expect(bar()).toBe(current);
+  expect(current.querySelector('[role="alert"]')?.textContent).toContain('Second failure');
+  expect(document.activeElement).toBe(active);
+});
+
+it('Dec21:S7d-b7 keeps the viewport in place when the visible error changes', () => {
+  vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(640);
+  const reveal = vi.spyOn(HTMLElement.prototype, 'scrollIntoView');
+  stop = installFatalErrorBar();
+  error('First failure');
+  const current = bar()!;
+  vi.spyOn(current, 'getBoundingClientRect').mockReturnValue({
+    top: 20, bottom: 180, left: 0, right: 360, width: 360, height: 160,
+    x: 0, y: 20, toJSON: () => ({}),
+  });
+  reveal.mockClear();
+  error('Second failure');
+  expect(current.querySelector('[role="alert"]')?.textContent).toContain('Second failure');
+  expect(reveal).not.toHaveBeenCalled();
+});
+
 it.each(['error', 'unhandledrejection'])('reveals an offscreen fatal bar for %s on a scrolled phone page', channel => {
   // happy-dom has no layout: model the normal-flow bar above a 1,200 px scroll.
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
