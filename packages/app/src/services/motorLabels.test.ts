@@ -13,7 +13,8 @@ import { nameIncludesMotorDelay, stripDelay } from './designationText.js';
 import { delayPolicy, motorDelayFacts } from './motorDelayPolicy.js';
 
 it('OR2611-EXIT-1 identifies historical file and library motors when no definition is available', () => {
-  expect(motorEntryForIdentity('ex:file-fixture', [])).toMatchObject({ designation: 'motor from a design file' });
+  expect(motorEntryForIdentity(`ex:file-${'1'.repeat(32)}-fixture`, [])).toMatchObject({ designation: 'motor from a design file' });
+  expect(motorEntryForIdentity('ex:file-fixture', [])).toMatchObject({ designation: 'experimental motor (no longer in your library)' });
   expect(motorEntryForIdentity('ex:missing-fixture', [])).toMatchObject({ designation: 'experimental motor (no longer in your library)' });
 });
 

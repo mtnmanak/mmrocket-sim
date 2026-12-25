@@ -88,6 +88,34 @@ it('OR2611-EXIT-1 uses the weighing identity for a catalogue pick over a referen
   expect(plan.exitNote).toBeUndefined();
 });
 
+it('round 2 #7 takes a catalogue exit across delay suffixes while leaving pad mass strict', () => {
+  const { spec } = exPick('AeroTech', 250, 'K455NW');
+  const catalogue = { ...picked, spec, meta: { ...picked.meta, manufacturer: 'AeroTech' } };
+  const plan = planMotorAssignment({ ...input(), ...catalogue,
+    refs: { a: { ...motorRef, designation: 'K455NW-17', padMassKg: 2 } } });
+  expect(plan.fresh.meta.statedNozzleExitM).toBe(statedExit);
+  expect(plan.padMassNote).toContain('Re-weigh');
+});
+
+it('round 2 #7 trusts a matching EX id without maker or case metadata', () => {
+  const pick = exPick();
+  const plan = planMotorAssignment({ ...input(), ...pick,
+    refs: { a: { ...motorRef, exMotorId: pick.meta.exMotorId, manufacturer: '', length: 0 } } });
+  expect(plan.fresh.meta.statedNozzleExitM).toBe(statedExit);
+});
+
+it.each(['EX', 'Unknown', 'Custom', '   '])('round 2 #8, #22 neither claims a difference nor names placeholder maker %j', manufacturer => {
+  const plan = planMotorAssignment({ ...input(), ...exPick(), refs: { a: { ...motorRef, manufacturer } } });
+  expect(plan.fresh.meta.statedNozzleExitM).toBeUndefined();
+  expect(plan.exitNote).toBe('The file states a nozzle exit of 7.34 mm for J33N. '
+    + 'The app could not confirm that the motor you loaded is the same one, so that exit is not used.');
+});
+
+it('round 2 #8 cannot claim that the case differs when its length was not supplied', () => {
+  const plan = planMotorAssignment({ ...input(), ...exPick('Kuhns'), refs: { a: { ...motorRef, length: 0 } } });
+  expect(plan.exitNote).toContain('could not confirm');
+});
+
 describe('motor assignment plan (S2-8)', () => {
   it.each(['constructor', 'toString'])('does not adopt an inherited motor reference for %s', targetMountId => {
     const plan = planMotorAssignment({ ...input(), targetMountId, refs: {} });

@@ -12,9 +12,9 @@ import { MOTOR_DB } from '../../app/src/services/motorDb.js';
 import { loadoutMotorNames, mountedDelayEntry } from '../../app/src/services/motorLabels.js';
 import { knownUnlitIgnition } from '../../app/src/services/ignitionEvent.js';
 import { branchLandings } from '../../app/src/services/flightAdvisories.js';
-import { importOrk } from '../../app/src/services/orkFile.js';
+import { exportOrk, importOrk } from '../../app/src/services/orkFile.js';
 import { decodeShareFragment } from '../../app/src/services/shareLink.js';
-import { hasIgnitionSourceStage } from '../../app/src/tree/treeModel.js';
+import { addChild, defaultTree, findParent, hasIgnitionSourceStage } from '../../app/src/tree/treeModel.js';
 import {
   autoBody, bytesOf, clusterBody, missingCurveBody, rktWithMotor, secondaryBody, stampOf, timeCappedDescentBody, timeStepBody, unbundledDigestCase,
 } from './fixtures.testSupport.js';
@@ -85,6 +85,37 @@ afterAll(async () => {
 });
 
 describe('S1 in real workerd', () => {
+  it.each([false, true])('round 2 #18 serves a design-file curve on both routes (second curve over limits: %s)', async oversized => {
+    let tree = defaultTree();
+    const mount = motorMounts(tree)[0]!;
+    const digest = '1'.repeat(32);
+    const extra = '2'.repeat(32);
+    const ref = { designation: 'ZQ77N', manufacturer: 'Fixture Works', diameter: 0.018, length: 0.07, delay: 5, digest };
+    const motors = { [mount.id!]: ref };
+    const curve = '<engine code="X77" dia="18" len="70" initWt="25" propWt="10"><data>'
+      + '<eng-data t="0" f="0"/><eng-data t="0.1" f="100"/><eng-data t="1" f="0"/></data></engine>';
+    const members = { [`thrustcurves/${digest}.rse`]: strToU8(curve) };
+    if (oversized) {
+      const parent = findParent(tree, mount.id!);
+      if (!parent || parent === 'stage') throw new Error('Expected a body tube around the fixture mount');
+      tree = addChild(tree, parent.id!, { ...mount, id: 'extra-mount', name: 'Extra mount' });
+      motors['extra-mount'] = { ...ref, designation: 'ZQ88N', digest: extra };
+      members[`thrustcurves/${extra}.rse`] = strToU8(curve.replace('</data>', '<eng-data/>'.repeat(MAX_ELEMENTS) + '</data>'));
+    }
+    const xml = exportOrk({ name: 'File curve fixture', tree, motors });
+    const bytes = zipSync({ 'rocket.ork': strToU8(xml), ...members });
+    for (const route of ['describe', 'experimental/fly']) {
+      const response = await normal!.fetch(`http://local/${route}?filename=curves.ork`, { method: 'POST', body: bytes });
+      const data = await response.text();
+      expect(response.status, data).toBe(200);
+      const result = JSON.parse(data);
+      expect(result.notes.import.text).toContain('Thrust curve taken from the design file');
+      if (oversized) expect(result.notes.import.text).toMatch(/ZQ88N.*could not be used:.*XML.*limit/);
+      if (route === 'describe') expect(result.designFingerprint).toMatch(/^fp/);
+      else expect(result.motors).toMatchObject([{ designation: 'ZQ77N' }]);
+    }
+  });
+
   it.each([[-1, 7], [10, 10]])('flies the RockSim E15W setting %s at %s s through the API', async (setting, delayS) => {
     const response = await normal!.fetch('http://local/experimental/fly?filename=recorded.rkt',
       { method: 'POST', body: rktWithMotor('E15W', 'AeroTech', setting) });

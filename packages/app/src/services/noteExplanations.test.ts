@@ -3,6 +3,12 @@ import { expect, it } from 'vitest';
 import { explanationFor, importNoteCode, NOTE_EXPLANATIONS, staticWarningCode } from './noteExplanations.js';
 import { WARNING_LABEL } from './simWarnings.js';
 
+it('round 2 #16 explains how to recover a design-file motor with a fit warning', () => {
+  const { remedy } = explanationFor('I12.motor-fit');
+  expect(remedy).toContain('open the design again');
+  expect(remedy).not.toContain('remains available in the browser');
+});
+
 it('IMP explains converted structural densities and the positive paired-main altitude', () => {
   const density = explanationFor('I03.nonbulk-material').meaning;
   expect(density).toContain('converted to bulk density');

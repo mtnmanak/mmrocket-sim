@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   EXIT_MAX_FRACTION_OF_CASE, EXIT_MIN_FRACTION_OF_CASE, addExMotors, exToDbEntry, exitDiameterFromRse,
-  getExMotor, impulseClassOf, loadExMotors, parseEng, parseRse, requireListedExMotor, restoreExMotors, exToMotorSpec, validExMotor, validImportedExMotor, type ExMotor,
+  getExMotor, impulseClassOf, loadExMotorExportLibrary, loadExMotors, parseEng, parseRse, requireListedExMotor, restoreExMotors, exToMotorSpec, validExMotor, validImportedExMotor, type ExMotor,
 } from './exMotors.js';
 import { defaultDelay, delayOptions, fetchMotorSpec, fileImpulseNs } from './thrustcurve.js';
 import { MAX_STATED_MASS_KG } from '../tree/schema.js';
@@ -17,6 +17,18 @@ K550W 54 410 0 0.919744 1.48736 AT
    3.38 449.371
    3.4 0.0
 `;
+
+it('round 2 #11 reads a previously saved design-file motor as an ordinary library motor', () => {
+  const own = { ...parseEng(ENG)[0]!, origin: 'design-file' };
+  const key = 'online-openrocket.ex-motors.v1';
+  localStorage.setItem(key, JSON.stringify([own]));
+  try {
+    expect(getExMotor(own.motorId)).not.toHaveProperty('origin');
+    expect(loadExMotorExportLibrary()[0]).not.toHaveProperty('origin');
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
 
 it('Dec21:S3a-2 accepts a re-imported EX motor with a new timestamp and rejects a changed exit', () => {
   const listed = { ...parseEng(ENG)[0]!, source: 'rse' as const, exitDiameterM: 0.02, addedAt: 1 };

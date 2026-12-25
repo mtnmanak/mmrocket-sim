@@ -5,6 +5,7 @@ import type { RepairedMotorSpec } from './thrustcurve.js';
 import { delayOptions } from './motorDelayPolicy.js';
 import type { OrkExportMotor } from './orkFile.js';
 import { escapeXml } from './xmlUtil.js';
+import { designFileMotorIdPrefix } from './exMotors.js';
 import { MAX_EMBEDDED_EX_MOTORS, MAX_EX_MOTOR_SAMPLES } from './exMotorLimits.js';
 import type { XmlElement } from './xmlParse.js';
 
@@ -19,10 +20,11 @@ export const EX_MOTOR_NOTES_TAG = 'mmrexmotornotes';
 export { validExMotor as validArchivedExMotor, validFlightSnapshot } from './exMotors.js';
 
 /** Deterministic bounded name; full identity comparison handles hash collisions. */
-function snapshotId(identity: string): string {
+function snapshotId(identity: string, motor: ExMotor): string {
   let hash = 2166136261;
   for (let i = 0; i < identity.length; i++) hash = Math.imul(hash ^ identity.charCodeAt(i), 16777619);
-  return `ex:snapshot-${(hash >>> 0).toString(16)}`;
+  const prefix = isDesignFileMotor(motor) ? designFileMotorIdPrefix(motor.motorId) : undefined;
+  return `${prefix ?? 'ex:'}snapshot-${(hash >>> 0).toString(16)}`;
 }
 
 /** Save loaded data even when its browser library changed or disappeared. */
@@ -133,8 +135,8 @@ export function archiveExMotors(
     // Name all versions of a shared library id by content, so rearranging the
     // configurations cannot swap which snapshot owns the original id.
     let id = motor.flightSnapshot || versions.get(motor.motorId)!.size > 1
-      ? snapshotId(identity) : boundedExId(motor.motorId);
-    if (definitions.has(id)) id = snapshotId(identity);
+      ? snapshotId(identity, motor) : boundedExId(motor.motorId);
+    if (definitions.has(id)) id = snapshotId(identity, motor);
     const base = id;
     for (let n = 2; definitions.has(id); n++) id = boundedExId(base, `~${n}`);
     const definition = { ...motor, motorId: id,

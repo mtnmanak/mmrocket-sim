@@ -6,7 +6,7 @@ import type { RepairedMotorSpec } from './thrustcurve.js';
 import { delayOptions } from './motorDelayPolicy.js';
 import { refToExportMotor } from './motorMatch.js';
 import { mountedDelaySelection, type MountDelayContext } from './autoDelaySolver.js';
-import { manufacturerMatches, sameMotorManufacturer } from './motorDb.js';
+import { manufacturerMatches, sameExManufacturer, sameMotorManufacturer } from './motorDb.js';
 import type { OrkExportMotor, OrkMotorRef } from './orkFile.js';
 import { lookupTable } from './xmlUtil.js';
 
@@ -132,7 +132,8 @@ export function toOrkMotor(
   // Open and the chooser bind an EX ID only when it matches the file's motor.
   // An unconfirmed legacy EX record cannot retain the file's type either.
   const sameExMaker = !!mm.meta?.orkManufacturer && !!exFields?.manufacturer
-    && manufacturerMatches(mm.meta.orkManufacturer, exFields.manufacturer);
+    && (sameExManufacturer(mm.meta.orkManufacturer, exFields.manufacturer)
+      || manufacturerMatches(mm.meta.orkManufacturer, exFields.manufacturer));
   const sameExMotor = ex && mm.meta.orkMotorId !== undefined
     && mm.meta.orkMotorId === mm.meta.motorId && (!mm.meta.orkManufacturer || sameExMaker);
   const keepsDigest = sameMotor || (sameExMotor && isDesignFileMotor((mm.spec as RepairedMotorSpec | undefined)?.exDefinition));

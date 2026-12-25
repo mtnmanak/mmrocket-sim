@@ -1,5 +1,5 @@
 import type { MountMotor, SavedConfig } from '../model/design.js';
-import { getExMotor, type ExMotor } from './exMotors.js';
+import { designFileMotorIdPrefix, getExMotor, type ExMotor } from './exMotors.js';
 import { applyOverlay, configurationMotorLabel, displayMotorManufacturer, getCatalogue, isCatalogueOverlayInitialized, isHighPower, flownMotorLabel, legacyLabelBase, motorLabel, withoutLabelDelay } from './motorDb.js';
 import { loadStoredOverlay } from './catalogueOverlay.js';
 import { stripDelay } from './designationText.js';
@@ -164,7 +164,7 @@ export function motorEntryForIdentity(identity: string, catalogue = labelCatalog
   if (motor) return motor;
   if (identity.startsWith('ex:')) {
     const ex = getExMotor(identity);
-    const fallback = identity.startsWith('ex:file-') ? 'motor from a design file' : 'experimental motor (no longer in your library)';
+    const fallback = designFileMotorIdPrefix(identity) ? 'motor from a design file' : 'experimental motor (no longer in your library)';
     return { ...exLabelEntry(ex, fallback), motorId: identity };
   }
   if (/^[a-f0-9]{24}$/i.test(identity)) return { designation: 'unknown motor', motorId: identity };

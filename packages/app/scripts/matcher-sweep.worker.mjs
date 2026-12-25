@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { Window } from 'happy-dom';
 import { inlineXmlCdata, replayXml, xmlNum, xmlText } from '../src/services/xmlUtil.ts';
-import { contentFormatBytes } from '../src/services/designFile.ts';
+import { contentFormatBytes, parseDesignFile } from '../src/services/designFile.ts';
 import { gunzipCapped, unzipMember } from '../src/services/zipMember.ts';
 import { unpackDesignXml } from '../src/services/orkLargeFile.ts';
 import { rktDelayValue, rktEjectionDelay } from '../src/services/rocksimFile.ts';
@@ -138,7 +138,9 @@ export async function runMatcherInput(file, libraries, emit) {
           });
       const input = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
       const motorAssignments = new Map();
-      const imported = kind === 'rkt' ? lib.importRkt(input, { motorAssignments }) : kind === 'ork' ? lib.importOrk(input) : lib.importCdx1(input);
+      const imported = kind === 'rkt' ? lib.importRkt(input, { motorAssignments })
+        : kind === 'ork' ? side === 'current' ? await parseDesignFile(input, file.path, { presets: [] }) : lib.importOrk(input)
+          : lib.importCdx1(input);
       const refs = [];
       const results = new Map();
       const cachedMatch = async ref => {
@@ -146,19 +148,22 @@ export async function runMatcherInput(file, libraries, emit) {
         if (!results.has(key)) results.set(key, await lib.matchImportedMotor(ref));
         return results.get(key);
       };
+      const resolved = await lib.resolveImportMotors(imported, cachedMatch);
       for (const [ci, cfg] of (imported.configs ?? []).entries()) {
-        for (const [ri, ref] of Object.values(cfg.motors).entries()) {
+        for (const [ri, [nodeId, ref]] of Object.entries(cfg.motors).entries()) {
           const owners = ref.digest && ref.exMotorId === undefined && lib.bundledDigestOwners
             ? await lib.bundledDigestOwners(ref.digest) : [];
           let how = lib.resolveDbRow ? lib.resolveDbRow(ref, {}, owners).how
             : lib.matchDbMotor(ref.designation, ref.diameter > 0 ? ref.diameter * 1000 : undefined,
               undefined, ref.manufacturer, ref.matchContext);
-          const result = await cachedMatch(ref);
+          const result = (cfg.id === imported.chosenConfigId ? resolved.working[nodeId] : resolved.configResults?.[cfg.id]?.[nodeId])
+            ?? await cachedMatch(ref);
           if (how?.curveEquivalent && result.motor?.meta.motorId === how.curveEquivalent.motorId) {
             how = { motor: how.curveEquivalent, tier: how.tier, rivals: [], reason: G80_EQUIVALENT };
           }
           refs.push({ config: cfg.id, configOrdinal: ci, motorOrdinal: ri, mountId: ref.mountId, ref: { ...ref, mountId: undefined }, id: result.motor?.meta.motorId ?? how?.motor.motorId ?? null,
-            designation: lib.MOTOR_DB.find(m => m.motorId === result.motor?.meta.motorId)?.designation ?? how?.motor.designation,
+            designation: result.motor?.meta.exMotorId ? result.motor.spec.designation
+              : lib.MOTOR_DB.find(m => m.motorId === result.motor?.meta.motorId)?.designation ?? how?.motor.designation,
             tier: how?.tier, rivals: how?.rivals.map(m => m.motorId), reason: how?.reason,
             loaded: !!result.motor, missing: result.missing, note: result.openNote ?? result.note });
         }
@@ -192,7 +197,6 @@ export async function runMatcherInput(file, libraries, emit) {
         if (r.resolved.length) r.reconciliation = config === r.config ? 'direct' : 'folded duplicate simulation';
         else if (!r.unresolved) r.excluded = 'unattached or importer-discarded; review file notes';
       }
-      const resolved = await lib.resolveImportMotors(imported, cachedMatch);
       const textUnits = { mass: kg => `${kg} kg`, length: m => `${m} m` };
       const plan = lib.planImport(imported, resolved, { launch: { ...lib.DEFAULT_CONDITIONS }, text: textUnits });
       const switches = plan.snapshot.savedConfigs.map(c => ({ config: c.id,

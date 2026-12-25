@@ -286,12 +286,21 @@ export function zipMembers(bytes: Uint8Array, exactNames: ReadonlySet<string>, k
       results.set(name, new Error(`“${noteField(name)}” occurs twice in this archive.`));
       continue;
     }
-    if (entry.originalSize <= maxPerMember && entry.originalSize > remaining) {
+    if (entry.size > entry.originalSize + 1024) {
+      results.set(name, new Error(`“${noteField(name)}” has too many compressed bytes for its declared inflated size.`));
+      continue;
+    }
+    const charged = Math.max(entry.size, entry.originalSize);
+    if (charged > maxPerMember) {
+      results.set(name, inflatedSizeRefusal(charged, maxPerMember, `“${noteField(name)}” in this archive requires`));
+      continue;
+    }
+    if (charged > remaining) {
       results.set(name, new Error(`“${noteField(name)}” exceeds the archive's combined ${maxTotal / (1024 * 1024)} MiB limit for these members.`));
       continue;
     }
     // Charge accepted declarations even if the stream or checksum later fails.
-    if (entry.originalSize <= maxPerMember) remaining -= entry.originalSize;
+    remaining -= charged;
     try {
       results.set(name, inflateEntry(bytes, entry, kind, maxPerMember));
     } catch (error) {

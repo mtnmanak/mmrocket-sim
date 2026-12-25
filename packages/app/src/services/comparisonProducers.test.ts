@@ -1471,7 +1471,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/orkLargeFile.ts': 14,
     // OR2611-6: ZIP attachment budgets and the file-curve size, count and provenance notes.
     'services/zipMember.ts': 5,
-    'services/fileMotorCurve.ts': 3,
+    'services/fileMotorCurve.ts': 4, // Round 2 #4 counts curve points before matching another reference.
     'services/sessionFlightLayers.ts': 1,
     // The canonicalizer has two markup literals (closing the XML declaration
     // and emitting a start tag). Motor inputs now serialize in orkFile above.

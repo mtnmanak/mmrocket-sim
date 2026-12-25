@@ -24,6 +24,17 @@ it('OR2611-EXIT-1 archives identical design-file and library curves with their o
   expect(read.get(ids.get(mounted[1]!)!)).toMatchObject({ origin: 'design-file', samples: fromFile.samples });
 });
 
+it('round 2 #13 keeps file-motor ids recognizable across archive collisions', () => {
+  const prefix = `ex:file-${'a'.repeat(32)}-`;
+  const file = { ...goodMotor(), motorId: `${prefix}fixture`, source: 'rse' as const, origin: 'design-file' as const };
+  const version = { ...file, samples: file.samples.map(p => ({ ...p, thrust: p.thrust * 2 })) };
+  const mounts = [file, version].map(ex => ({ designation: ex.designation, manufacturer: ex.realManufacturer,
+    diameter: 0.018, length: 0.07, delay: 0, exMotorId: ex.motorId, exMotorSpec: exToMotorSpec(ex, 0) }));
+  const { ids } = archiveExMotors(mounts, [], () => []);
+  expect(new Set(ids.values()).size).toBe(2);
+  expect([...ids.values()].every(id => id?.startsWith(prefix))).toBe(true);
+});
+
 it.each(['non-finite', 'samples', 'definition', 'null'] as const)('keeps good siblings beside %s damage', kind => {
   const good = { ...goodMotor(), motorId: 'ex:good' };
   const bad = { ...goodMotor(), designation: 'Bad', motorId: 'ex:bad' };

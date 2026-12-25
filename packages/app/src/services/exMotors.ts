@@ -354,7 +354,7 @@ function readExLibrary(includeCurves: boolean): ExLibraryEntry[] {
     if (!Array.isArray(list)) return [];
     return list.flatMap((value: unknown) => {
       if (!validExMotorIdentity(value)) return [];
-      if (includeCurves && validExMotor(value)) return [value];
+      if (includeCurves && validExMotor(value)) return [libraryMotor(value)];
       // Export metadata only: never expose rejected curves to a motor loader.
       return [{ motorId: value.motorId, designation: value.designation, realManufacturer: value.realManufacturer,
         ...('delays' in value && typeof value.delays === 'string' ? { delays: value.delays } : {}) }];
@@ -362,6 +362,16 @@ function readExLibrary(includeCurves: boolean): ExLibraryEntry[] {
   } catch {
     return [];
   }
+}
+
+export function designFileMotorIdPrefix(id: string): string | undefined {
+  return /^ex:file-[0-9a-f]{32}-/.exec(id)?.[0];
+}
+
+function libraryMotor(motor: ExMotor): ExMotor {
+  if (!Object.hasOwn(motor, 'origin')) return motor;
+  const { origin: _origin, ...ordinary } = motor;
+  return ordinary;
 }
 
 let pendingIdRepairs = 0;
@@ -465,7 +475,7 @@ export function loadExMotors(notes?: string[], units: UnitSelection = INITIAL_UN
         } else {
           firstById.set(value.motorId, value);
         }
-        valid.push(repairStoredExMotor(entry, notes));
+        valid.push(repairStoredExMotor(libraryMotor(entry), notes));
         continue;
       }
       // The browser reports these once on opening; routine library lookups
@@ -570,7 +580,8 @@ function refusedStoredEntries(ids: ReadonlySet<string>): { kept: unknown[]; back
  */
 let exhaustedStorage: Storage | undefined;
 let exhaustedCacheSize: number | undefined;
-function persist(motors: ExMotor[], removed: readonly string[] = []): ExLibraryWrite {
+function persist(entries: ExMotor[], removed: readonly string[] = []): ExLibraryWrite {
+  const motors = entries.map(libraryMotor);
   const stored = refusedStoredEntries(new Set([...motors.map(m => m.motorId), ...removed]));
   if (stored === null) {
     unstored = motors;
@@ -1188,7 +1199,8 @@ function rseConstantCgM(data: XmlElement[], keptIndices: number[], lengthMm: num
  * no thrust data is skipped and named (audit 2026-09-22), not allowed to sink
  * every other motor in the file; only a file with nothing usable is refused.
  */
-export function parseRse(text: string, notes?: string[], units: UnitSelection = INITIAL_UNITS): ExMotor[] {
+export function parseRse(text: string, notes?: string[], units: UnitSelection = INITIAL_UNITS,
+  { designFile = false }: { designFile?: boolean } = {}): ExMotor[] {
   // Through the parser seam (xmlParse.ts); same message as before it.
   const doc = parseXml(text, 'Not valid XML (.rse)');
   const engines: XmlElement[] = [];
@@ -1204,6 +1216,7 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
     }
   }
   if (engines.length === 0) throw new Error('No <engine> entries in .rse file');
+  if (designFile && engines.length !== 1) throw new Error('The curve member must contain exactly one motor');
   if (engines.length > MAX_EX_IMPORT_MOTORS) throw new Error(EX_MOTOR_COUNT_NOTE);
 
   const motors: ExMotor[] = [];
@@ -1218,22 +1231,23 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
       return Number.isFinite(v) ? v : fb;
     };
     const name = attr('code') || 'EX motor';
+    const failurePrefix = designFile ? '' : `Motor ${noteField(name)}: `;
     // OpenRocket throws "Initial mass missing" on this; a file without it would
     // otherwise import as a 0 g motor and fly.
     if (!(numAttr('initWt') > 0)) {
-      skipped.push(`Motor ${noteField(name)}: initial mass (initWt) missing or zero`);
+      skipped.push(`${failurePrefix}initial mass (initWt) missing or zero`);
       continue;
     }
     // …and "Propellant mass missing" on this one: a motor with no propellant, or
     // more than it weighs loaded, cannot burn down to a real mass.
     const propellant = el.getAttribute('propWt');
     if (!Number.isFinite(parseDecimal(propellant))) {
-      skipped.push(`Motor ${noteField(name)}: propellant mass (propWt) ${propellant === null ? 'missing' : `“${noteField(propellant)}” is not a finite number`}`);
+      skipped.push(`${failurePrefix}propellant mass (propWt) ${propellant === null ? 'missing' : `“${noteField(propellant)}” is not a finite number`}`);
       continue;
     }
     const massWrong = massProblem(numAttr('propWt'), numAttr('initWt'), units);
     if (massWrong) {
-      skipped.push(`Motor ${noteField(name)}: ${massWrong}`);
+      skipped.push(`${failurePrefix}${massWrong}`);
       continue;
     }
     const totalWeightG = numAttr('initWt');
@@ -1242,21 +1256,21 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
     // too: a 0 mm motor was offered for every mount (diameterClass(0) is 0,
     // and 0 fits any bore), and a 0 mm long one put its CG at its top face.
     if (numAttr('dia') / 1000 > MAX_DIMENSION_M || numAttr('len') / 1000 > MAX_DIMENSION_M) {
-      skipped.push(`Motor ${noteField(name)}: motor size is beyond the numbers the simulator can handle; this motor was not loaded`);
+      skipped.push(`${failurePrefix}motor size is beyond the numbers the simulator can handle; this motor was not loaded`);
       continue;
     }
     const dimension = (['dia', 'len'] as const).find((a) => !(numAttr(a, NaN) > 0));
     if (dimension) {
-      skipped.push(`Motor ${noteField(name)}: ${dimension === 'dia' ? 'diameter' : 'length'} (${dimension}) missing or not a positive number`);
+      skipped.push(`${failurePrefix}${dimension === 'dia' ? 'diameter' : 'length'} (${dimension}) missing or not a positive number`);
       continue;
     }
     const mfr = attr('mfg') || 'EX';
     if (el.querySelectorAll(':scope > data').length > 1) {
-      skipped.push(`Motor ${noteField(name)}: multiple data elements`);
+      skipped.push(`${failurePrefix}multiple data elements`);
       continue;
     }
     const data = Array.from(el.querySelectorAll(':scope > data > eng-data'));
-    if (data.length > MAX_EX_MOTOR_SAMPLES) { skipped.push(`Motor ${noteField(name)}: ${EX_SAMPLE_LIMIT_NOTE}`); continue; }
+    if (data.length > MAX_EX_MOTOR_SAMPLES) { skipped.push(`${failurePrefix}${EX_SAMPLE_LIMIT_NOTE}`); continue; }
     // Every point's time and thrust, or the motor is skipped with the point
     // named. Desktop refuses the file ("Illegal motor data point encountered");
     // a point read as 0 — `Number(null)` — put a zero-thrust dip in the curve,
@@ -1268,7 +1282,7 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
     const bad = data.findIndex((d) => unread(d, 't') !== null || unread(d, 'f') !== null);
     if (bad >= 0) {
       const why = [unread(data[bad]!, 't'), unread(data[bad]!, 'f')].filter((w) => w !== null).join(', ');
-      skipped.push(`Motor ${noteField(name)}: data point ${bad + 1} of ${data.length} cannot be read (${why})`);
+      skipped.push(`${failurePrefix}data point ${bad + 1} of ${data.length} cannot be read (${why})`);
       continue;
     }
     const samples = data.map((d) => ({
@@ -1276,28 +1290,28 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
       thrust: parseDecimal(d.getAttribute('f')),
     }));
     if (samples.some(s => s.thrust > MAX_MOTOR_THRUST_N)) {
-      skipped.push(`Motor ${noteField(name)}: a data point exceeds the maximum thrust of 10,000,000 N`);
+      skipped.push(`${failurePrefix}a data point exceeds the maximum thrust of 10,000,000 N`);
       continue;
     }
     // Match the RASP refusal before storing an unflyable curve (audit 2026-10-11, S1c-4).
     const negative = samples.findIndex(s => s.time < 0 || s.thrust < 0);
     if (negative >= 0) {
       const point = samples[negative]!;
-      skipped.push(`Motor ${noteField(name)}: data point ${negative + 1} has negative time or thrust (${point.time}, ${point.thrust})`);
+      skipped.push(`${failurePrefix}data point ${negative + 1} has negative time or thrust (${point.time}, ${point.thrust})`);
       continue;
     }
     if (samples.length < 2) {
-      skipped.push(`Motor ${noteField(name)}: no thrust data`);
+      skipped.push(`${failurePrefix}no thrust data`);
       continue;
     }
     const curve = flownCurve(samples).samples;
-    if (curve.length > MAX_EX_MOTOR_SAMPLES) { skipped.push(`Motor ${noteField(name)}: ${EX_SAMPLE_LIMIT_NOTE}`); continue; }
+    if (curve.length > MAX_EX_MOTOR_SAMPLES) { skipped.push(`${failurePrefix}${EX_SAMPLE_LIMIT_NOTE}`); continue; }
     if (!Number.isFinite(totals(curve).impulse)) {
-      skipped.push(`Motor ${noteField(name)}: integrated impulse is not finite`);
+      skipped.push(`${failurePrefix}integrated impulse is not finite`);
       continue;
     }
     if (!hasDistinctThrustPoints(samples, curve)) {
-      skipped.push(`Motor ${noteField(name)}: fewer than two distinct thrust points or no positive thrust; this motor cannot launch a rocket`);
+      skipped.push(`${failurePrefix}fewer than two distinct thrust points or no positive thrust; this motor cannot launch a rocket`);
       continue;
     }
     const manualMass = rseManual(el, 'auto-calc-mass');
@@ -1305,7 +1319,7 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
     const keptIndices = manualMass || manualCg ? repairSamples(samples).keptIndices : [];
     const massPoints = manualMass ? keptIndices.map(i => data[i]!) : data;
     if (massPoints.some(d => parseDecimal(d.getAttribute('m')) / 1000 > MAX_STATED_MASS_KG)) {
-      skipped.push(`Motor ${noteField(name)}: point mass is beyond the numbers the simulator can handle; this motor was not loaded`);
+      skipped.push(`${failurePrefix}point mass is beyond the numbers the simulator can handle; this motor was not loaded`);
       continue;
     }
     noteBurnoutRepair(name, samples.reduce((end, point) => Math.max(end, point.time), 0), curve.at(-1)!.time, notes);
@@ -1316,7 +1330,7 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
     // that does not is a real 5 mm exit on an 18 mm Klima B2. throatDia is
     // deliberately NOT read: no line of this app or its kernel uses a throat.
     const exitText = el.getAttribute('exitDia')?.trim();
-    const exit = exitDiameterFromRse(exitText ? parseDecimal(exitText) : null, numAttr('dia'), units);
+    const exit = designFile ? undefined : exitDiameterFromRse(exitText ? parseDecimal(exitText) : null, numAttr('dia'), units);
     // Said, not just dropped (audit 2026-09-22): the v0.137 notes and the guide
     // promise an out-of-band exit "is ignored with a note", and without one an
     // inches-denominated file lost its exit with nothing to say why.

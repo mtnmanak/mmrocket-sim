@@ -48,9 +48,9 @@ const motor = (
 
 const noLibrary = () => [];
 
-it('OR2611-EXIT-1 keeps the embedded motor across Save, Share, session and recovery', async () => {
+it.each(['Fixture', 'ロケット'])('OR2611-EXIT-1 keeps the embedded motor from %s across Save, Share, session and recovery', async maker => {
   const tree = defaultTree(), id = motorMounts(tree)[0]!.id!;
-  const ex = { ...parseEng('X77 18 70 5 0.01 0.025 Fixture\n0 0\n0.1 60\n0.8 0')[0]!,
+  const ex = { ...parseEng(`X77 18 70 5 0.01 0.025 ${maker}\n0 0\n0.1 60\n0.8 0`)[0]!,
     source: 'rse' as const, origin: 'design-file' as const, motorId: 'ex:file-fixture', addedAt: 0 };
   const digest = 'a'.repeat(32);
   const delay = 5;

@@ -2804,6 +2804,7 @@ export function App() {
     // Pure decisions; keep the live reads and React effect order here (audit 2026-10-11, S2-8).
     const plan = planMotorAssignment({ tree: live, targetMountId, label, spec, meta,
       refs: unmatchedRefsRef.current, replaced, savedConfigs, activeConfigId, massText, statedWeightText,
+      fromOtherMount: sourceMountId !== undefined,
       exitText: m => noticeQuantity('motorDimensions', m, prefs.units) });
     if (sourceMountId !== undefined) {
       plan.fresh = otherMountMotor(plan.fresh, replaced, plan.droppedRef);
@@ -4128,7 +4129,7 @@ export function App() {
     return resolveImportMotors(imported, (ref, resolveRow) => matchImportedMotor(ref, {
       units: prefs.units, resolveRow,
       fetchSpec: (motor, delay, digest) => fetchMotorSpec(motor, delay, signal, { digest, units: prefs.units, openingDesign: true }),
-    }), signal);
+    }), signal, { units: prefs.units });
   };
 
   /**

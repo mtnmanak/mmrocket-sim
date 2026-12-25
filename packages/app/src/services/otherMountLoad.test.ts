@@ -65,6 +65,13 @@ it('126 compares catalogue/EX identity, flown spec and delay, independently of o
   expect(otherMountPlan(design, { source: motor, target: { ...target, spec: { ...target.spec, ejectionDelay: 7 } } }, 'source').targets).toEqual([]);
 });
 
+it('round 2 #6 previews each peer with its own exit and includes an empty peer', () => {
+  const design = tree([mount('mounted'), mount('empty')]);
+  const source = { ...motor, meta: { ...motor.meta, manufacturer: 'AeroTech', statedNozzleExitM: 0.00734 } };
+  const mounted = { ...source, meta: { ...source.meta, statedNozzleExitM: 0.009 } };
+  expect(otherMountPlan(design, { source, mounted }, 'source').targets.map(t => t.id)).toEqual(['empty']);
+});
+
 it('126 keeps ignition and Auto, without carrying source weighing or changing the flown curve', () => {
   const old = { ...motor, ignition: { event: 'never' as const, delay: 3 }, meta: { ...motor.meta, autoDelay: true } };
   const fresh = otherMountMotor(motor, old);

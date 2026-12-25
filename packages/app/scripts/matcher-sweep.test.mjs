@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { audit, classify, classifySweep, parseResults } from './matcher-sweep.classify.mjs';
 import { matcherBoosterEnabled } from './matcher-inventory.mjs';
 import { Window } from 'happy-dom';
-import { gzipSync } from 'fflate';
+import { gzipSync, strToU8, zipSync } from 'fflate';
 import { mutations, replaceMutationAnchor, runMutations } from './matcher-sweep.mutate.mjs';
 import { appendFileSync, existsSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { main, resetSweepOutput, sourceHash } from './matcher-sweep.mjs';
@@ -19,12 +19,44 @@ import { matchImportedMotor, resolveDbRow } from '../src/services/motorMatch.js'
 import { G80_EQUIVALENT, MOTOR_MATCH_POLICY as P } from '../src/services/motorMatchPolicy.js';
 import { importCdx1, parseCdx1Engine } from '../src/services/rasaeroFile.js';
 import { importRkt } from '../src/services/rocksimFile.js';
-import { importOrk } from '../src/services/orkFile.js';
+import { exportOrk, importOrk } from '../src/services/orkFile.js';
+import { defaultTree, motorMounts } from '../src/tree/treeModel.js';
 import { decodeXml } from '../src/services/xmlUtil.js';
 import { planImport, planConfigSwitch, resolveImportMotors } from '../src/services/importApply.js';
 import { DEFAULT_CONDITIONS } from '../src/services/launchConditions.js';
 import { runMatcherInput } from './matcher-sweep.worker.mjs';
 import ts from 'typescript';
+
+it('round 2 #19 reports the final match when the curve comes from the .ork', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'matcher-file-curve-'));
+  for (const name of ['DOMParser', 'XMLSerializer', 'localStorage', 'fetch']) vi.stubGlobal(name, undefined);
+  try {
+    const tree = defaultTree();
+    const digest = '3'.repeat(32);
+    const motors = { [motorMounts(tree)[0].id]: {
+      designation: 'ZQ77N', manufacturer: 'Fixture Works', diameter: 0.018, length: 0.07, delay: 5, digest,
+    } };
+    const xml = exportOrk({ name: 'File curve fixture', tree, motors, activeConfigId: 'flight',
+      configs: [{ id: 'flight', name: 'Flight', isDefault: true, motors }] });
+    const curve = '<engine code="X77" dia="18" len="70" initWt="25" propWt="10"><data>'
+      + '<eng-data t="0" f="0"/><eng-data t="0.1" f="100"/><eng-data t="1" f="0"/></data></engine>';
+    const bytes = zipSync({ 'rocket.ork': strToU8(xml), [`thrustcurves/${digest}.rse`]: strToU8(curve) });
+    const path = join(dir, 'curve.ork');
+    writeFileSync(path, bytes);
+    const lib = { importOrk, decodeXml, matchImportedMotor, matchDbMotor, resolveDbRow, MOTOR_DB,
+      resolveImportMotors, planImport, planConfigSwitch, DEFAULT_CONDITIONS };
+    const rows = [];
+    await runMatcherInput({ key: 'curve.ork', path, sha256: createHash('sha256').update(bytes).digest('hex') },
+      { baseline: lib, current: lib }, row => rows.push(row));
+    expect(rows).toMatchObject([
+      { side: 'baseline', status: 'ok', refs: [{ loaded: false }] },
+      { side: 'current', status: 'ok', refs: [{ loaded: true, designation: 'ZQ77N', id: expect.stringMatching(/^ex:file-/) }] },
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 it('ABS-IMPORT-1 inventories an oversized .ork on the current side', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'matcher-large-ork-'));
@@ -279,7 +311,9 @@ it.each(['length', 'baseline', 'digest'])('census metadata describes the importe
   expect(loop).toContain('refs.push(');
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
   const refs = [];
-  await new AsyncFunction('lib', 'imported', 'cachedMatch', 'refs', 'G80_EQUIVALENT', loop)(lib, { configs: [{ id: 'one', motors: { mount: ref } }] }, cachedMatch, refs, G80_EQUIVALENT);
+  await new AsyncFunction('lib', 'imported', 'cachedMatch', 'refs', 'G80_EQUIVALENT', 'resolved', loop)(lib,
+    { chosenConfigId: 'one', configs: [{ id: 'one', motors: { mount: ref } }] }, cachedMatch, refs, G80_EQUIVALENT,
+    { working: { mount: await cachedMatch(ref) } });
   expect(refs).toHaveLength(1);
   expect(refs[0].id).toBe(evidence === 'length' ? 'short' : 'long');
   if (evidence === 'length') {
@@ -310,8 +344,9 @@ it.each([true, false])('records the G80 substitution reason only after a success
   const loop = worker.slice(worker.indexOf('      for (const [ci, cfg]'), worker.indexOf('      const referenceIndex'));
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
   const refs = [];
-  await new AsyncFunction('lib', 'imported', 'cachedMatch', 'refs', 'G80_EQUIVALENT', loop)(lib,
-    { configs: [{ id: 'one', motors: { mount: ref } }] }, cachedMatch, refs, G80_EQUIVALENT);
+  await new AsyncFunction('lib', 'imported', 'cachedMatch', 'refs', 'G80_EQUIVALENT', 'resolved', loop)(lib,
+    { chosenConfigId: 'one', configs: [{ id: 'one', motors: { mount: ref } }] }, cachedMatch, refs, G80_EQUIVALENT,
+    { working: { mount: await cachedMatch(ref) } });
   expect(refs[0].id).toBe(loaded ? target.motorId : original.motorId);
   expect(refs[0].reason).toBe(loaded ? G80_EQUIVALENT : how.reason);
   expect(refs[0].loaded).toBe(loaded);

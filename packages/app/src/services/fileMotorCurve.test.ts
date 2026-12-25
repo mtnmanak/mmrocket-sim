@@ -7,7 +7,7 @@ import { API_XML_LIMITS } from '../../../api/src/xmlLimits.js';
 import { curveQuarantineVersion } from './curveCuration.mjs';
 import { parseDesignFile } from './designFile.js';
 import { describeFile } from './describeFile.js';
-import { loadExMotors, parseEng } from './exMotors.js';
+import { loadExMotors, parseEng, parseRse } from './exMotors.js';
 import { withFlownNozzles } from './flownNozzles.js';
 import { applyImportPlan, importMark, planConfigSwitch, planImport, resolveImportMotors, type ImportSinks } from './importApply.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
@@ -67,6 +67,86 @@ function configurations(motors: OrkExportMotor[]) {
 const parse = (data: ArrayBuffer) => parseDesignFile(data, 'fixture.ork', { presets: [] });
 const onlyMotor = (motors: Awaited<ReturnType<typeof planHeadlessImport>>['snapshot']['mountMotors']) =>
   Object.values(motors)[0];
+
+it.each([true, false])('round 2 #1, #2, #5 parses a shared member once (valid: %s) and releases the archive members', async valid => {
+  const xml = configurations([unknownMotor, { ...unknownMotor, designation: 'ZQ334N' }]);
+  const contents = valid ? curve() : curve().replace('initWt="25"', '').replace('code="I32N"', `code="${'z'.repeat(500)}"`);
+  const imported = await parse(archive(xml, { [member()]: strToU8(contents) }));
+  const parser = vi.fn(createJsXmlParser());
+  const prior = currentXmlParser();
+  setXmlParser(parser);
+  try {
+    const plan = await planHeadlessImport(imported);
+    expect(parser).toHaveBeenCalledTimes(1);
+    expect(imported.fileCurves).toBeUndefined();
+    if (!valid) {
+      expect(plan.note.text).toContain('could not be used: initial mass');
+      expect(plan.note.text).not.toContain('zzzz');
+    }
+  } finally {
+    setXmlParser(prior);
+  }
+});
+
+it('round 2 #2 bounds a long shared parser refusal before display', async () => {
+  const contents = curve().replace('propWt="10"', `propWt="${'z'.repeat(700)}"`);
+  const xml = configurations([unknownMotor, { ...unknownMotor, designation: 'ZQ334N' }]);
+  const plan = await planHeadlessImport(await parse(archive(xml, { [member()]: strToU8(contents) })));
+  for (const cfg of plan.snapshot.savedConfigs) {
+    const note = Object.values(cfg.motorLoadNotes ?? {})[0]!;
+    const reason = note.split('could not be used: ')[1]!;
+    expect(reason).toMatch(/^propellant mass/);
+    expect(reason.replace('[U+201C]', '“').length).toBeLessThanOrEqual(301);
+  }
+});
+
+it.each([false, true])('round 2 #4 stops assigning file curves at 100,000 flown points (from an app save: %s)', async saved => {
+  const samples = Array.from({ length: 1000 }, (_, i) => `<eng-data t="${i / 1000}" f="${i > 0 && i < 999 ? 30 : 0}"/>`).join('');
+  const contents = curve().replace(/<data>[\s\S]*<\/data>/, `<data>${samples}</data>`);
+  const exDefinition = saved ? { ...parseRse(contents)[0]!, designation: unknownMotor.designation,
+    motorId: `ex:file-${digest}-fixture`, origin: 'design-file' as const } : undefined;
+  const ref = exDefinition ? { ...unknownMotor, exMotorId: exDefinition.motorId, exDefinition } : unknownMotor;
+  const xml = configurations(Array.from({ length: 101 }, () => ref));
+  const plan = await planHeadlessImport(await parse(archive(xml, saved ? {} : { [member()]: strToU8(contents) })));
+  expect(plan.snapshot.savedConfigs.filter(cfg => onlyMotor(cfg.motors))).toHaveLength(100);
+  expect(Object.values(plan.snapshot.savedConfigs[100]!.motorLoadNotes ?? {})[0]).toContain('could not be used:');
+});
+
+it.each(['K600', 'K600 TR'])('round 2 #9 blocks a makerless reference to the withheld %s curve', async designation => {
+  const row = MOTOR_DB.find(m => curveQuarantineVersion(m.motorId))!;
+  const motor = { ...unknownMotor, designation, manufacturer: undefined,
+    diameter: (row.diameter + 10) / 1000, length: row.length / 1000 };
+  const attached = strToU8(curve({ maker: row.manufacturerAbbrev, diameter: row.diameter + 10, length: row.length }));
+  const plan = await planHeadlessImport(await parse(archive(design(motor), { [member()]: attached })),
+    { match: async () => ({ missing: 'database', note: 'No match' }) });
+  expect(onlyMotor(plan.snapshot.mountMotors)).toBeUndefined();
+  expect(plan.note.text).not.toContain('could not be used');
+});
+
+it.each(['Unknown', 'Custom', '   ', ''])('round 2 #20, #22 preserves file identity with placeholder maker %j', async maker => {
+  const plan = await planHeadlessImport(await parse(archive(design({ ...unknownMotor, manufacturer: undefined, type: 'single' }),
+    { [member()]: strToU8(curve({ maker })) })));
+  expect(onlyMotor(plan.snapshot.mountMotors)?.meta).toMatchObject({ statedNozzleExitM: unknownMotor.statedNozzleExitM, orkDigest: digest, orkType: 'single' });
+  expect(plan.note.text).toContain('motor database: ZQ333N (');
+});
+
+it('round 2 #14 shows parser cautions once under the reference name and omits RSE exit advice', async () => {
+  const contents = curve().replace('exitDia="5"', 'exitDia="99" auto-calc-cg="0"')
+    .replace(/<eng-data t="([^"]+)"/g, '<eng-data cg="$1" t="$1"');
+  const xml = configurations([unknownMotor, unknownMotor]);
+  const plan = await planHeadlessImport(await parse(archive(xml, { [member()]: strToU8(contents) })));
+  const caution = onlyMotor(plan.snapshot.mountMotors)?.openNote ?? '';
+  expect(caution).toMatch(/ZQ333N.*manual CG varies/);
+  expect(caution).not.toMatch(/I32N|nozzle exit/);
+  expect(plan.note.text.split('manual CG varies')).toHaveLength(2);
+});
+
+it('round 2 #15 reports differing curves of the same designation', async () => {
+  const alt = '2'.repeat(32);
+  const plan = await planHeadlessImport(await parse(archive(configurations([unknownMotor, { ...unknownMotor, digest: alt }]),
+    { [member()]: fixtureBytes, [member(alt)]: strToU8(curve({ thrust: 27 })) })));
+  expect(plan.note.text).toMatch(/ZQ333N \(30 N·s.*ZQ333N \(27 N·s/);
+});
 
 it('2 preserves the catalogue snapshot, notes, references and fingerprint with a different file curve', async () => {
   const xml = design(knownMotor);
@@ -147,7 +227,7 @@ it('5 uses a file curve for a known unpublished curve but preserves a temporary 
   const motor = { ...unknownMotor, designation: row.designation, manufacturer: row.manufacturerAbbrev,
     diameter: row.diameter / 1000, length: row.length / 1000 };
   const parsed = await parse(archive(design(motor), { [member()]: strToU8(curve({ diameter: row.diameter, length: row.length })) }));
-  const loaded = await planHeadlessImport(parsed);
+  const loaded = await planHeadlessImport({ ...parsed });
   expect(onlyMotor(loaded.snapshot.mountMotors)?.meta.exMotorId).toMatch(/^ex:file-/);
   const failed = { note: 'Temporary load failure.' };
   const result = await resolveImportMotors(parsed, async () => failed);
@@ -185,8 +265,8 @@ it('7 compares the flown figures of the one library match and uses the file when
   const eng = (thrust: number) => parseEng(`ZQ333N 18 70 3-5 0.010 0.025 Fixture maker\n0.1 ${thrust}\n1 ${thrust}\n1.1 0`)[0]!;
   const own = eng(30);
   const weaker = { ...eng(27), motorId: 'ex:weaker' };
-  const parsed = await parse(archive(configurations([knownMotor, unknownMotor]), { [member()]: fixtureBytes }));
   for (const library of [[own], [weaker], [own, weaker]]) {
+    const parsed = await parse(archive(configurations([knownMotor, unknownMotor]), { [member()]: fixtureBytes }));
     const resolved = await resolveImportMotors(parsed, (ref, resolveRow) => matchImportedMotor(ref,
       { resolveRow, exMotors: library, fetchSpec: bundledOnlyFetchSpec }));
     const plan = planImport(parsed, resolved, ctx);
@@ -204,6 +284,29 @@ it('7 compares the flown figures of the one library match and uses the file when
       } else expect(applied.note.text).not.toContain('different curve');
     }
   }
+});
+
+it.each([
+  ['impulse', '0.010 0.025', '0.1 27\n1 27\n1.1 0', /27 N·s/],
+  ['burn time', '0.010 0.025', '0.2 15\n2 15\n2.2 0', /2.2 s/],
+  ['flown loaded mass', '0.010 0.0251', '0.1 30\n1 30\n1.1 0', /0.875 oz.*loaded/],
+  ['propellant mass', '0.008 0.025', '0.1 30\n1 30\n1.1 0', /0.282 oz.*propellant/],
+] as const)('round 2 #10, #21 describes a difference in %s in a single note', async (difference, masses, samples, shown) => {
+  const own = parseEng(`ZQ333N 18 70 3-5 ${masses} Fixture maker\n${samples}`)[0]!;
+  const manualMassCurve = curve().replace('exitDia="5"', 'auto-calc-mass="0"').replace('f="0"/>', 'f="0" m="24.8"/>')
+    .replace('t="0.1" f="30"/>', 't="0.1" f="30" m="23"/>')
+    .replace('t="1" f="30"/>', 't="1" f="30" m="16"/>').replace('t="1.1" f="0"/>', 't="1.1" f="0" m="15"/>');
+  const imported = await parse(archive(design(unknownMotor), {
+    [member()]: difference === 'flown loaded mass' ? strToU8(manualMassCurve) : fixtureBytes,
+  }));
+  const result = await resolveImportMotors(imported, (ref, resolveRow) => matchImportedMotor(ref,
+    { resolveRow, exMotors: [own], fetchSpec: bundledOnlyFetchSpec }), undefined, { units: { ...INITIAL_UNITS, mass: 'oz' } });
+  const plan = planImport(imported, result, ctx);
+  const note = onlyMotor(plan.snapshot.mountMotors)?.openNote ?? '';
+  expect(note).toMatch(/your imported motor flies/);
+  expect(note).toMatch(shown);
+  expect(note).toMatch(/oz \[[\d.]+ g\] loaded/);
+  expect(plan.note.text).not.toContain('loaded as your imported EX motor');
 });
 
 it('8 reports one information line for motors only in other configurations and flies those curves on apply', async () => {
@@ -315,7 +418,7 @@ it('12 does not put design-file motors in the library at open or after save and 
 it('17 keeps the mount exit and gives stage overrides priority while discarding the RSE exit', async () => {
   const data = archive(design(unknownMotor), { [member()]: fixtureBytes });
   const parsed = await parse(data);
-  const headless = await planHeadlessImport(parsed);
+  const headless = await planHeadlessImport({ ...parsed });
   const browser = planImport(parsed, await resolveImportMotors(parsed, offline), ctx);
   for (const plan of [headless, browser]) {
     const { tree, mountMotors } = plan.snapshot;

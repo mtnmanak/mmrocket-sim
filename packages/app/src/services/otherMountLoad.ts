@@ -14,6 +14,7 @@ import { stableJson } from './dirtyState.js';
 import { overrideFor } from './flightState.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { mountNamesOf } from './designDerivation.js';
+import { assignmentExit } from './motorAssignment.js';
 
 // All fields reconcileIncludedMotor/restateBackedOutMotor can write or delete.
 // Keep raw bookkeeping too: captureStageMass intentionally discards stale marks,
@@ -77,6 +78,7 @@ export function otherMountMotor(fresh: MountMotor, old?: MountMotor, ref?: OrkMo
 function sameMotor(a: MountMotor, b: MountMotor): boolean {
   return motorIdentity(a.meta, a.spec.designation) === motorIdentity(b.meta, b.spec.designation)
     && a.meta.motorId === b.meta.motorId
+    && a.meta.statedNozzleExitM === b.meta.statedNozzleExitM
     && !!a.meta.autoDelay === !!b.meta.autoDelay
     && stableJson({ ...a.spec, ...(a.meta.autoDelay ? { ejectionDelay: null } : {}) })
       === stableJson({ ...b.spec, ...(b.meta.autoDelay ? { ejectionDelay: null } : {}) });
@@ -142,7 +144,9 @@ export function otherMountPlan(tree: RocketTree, motors: Record<string, MountMot
     else {
       const old = overrideFor(motors, id);
       const ref = overrideFor(refs, id);
-      const next = otherMountMotor(source, old, ref);
+      const fresh = { ...source };
+      assignmentExit(ref, old, fresh, undefined, true);
+      const next = otherMountMotor(fresh, old, ref);
       if (old && sameMotor(old, next)) continue;
       const replaces = old?.label ?? ref?.designation;
       targets.push({ id, name, loadLabel: next.label, ...(replaces ? { replaces } : {}),

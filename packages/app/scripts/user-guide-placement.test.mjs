@@ -5,6 +5,17 @@ import { compileGuide } from '../../../scripts/build-user-guide.mjs';
 const html = () => [...compileGuide().ts.matchAll(/"html": (".*")/g)]
   .map((match) => JSON.parse(match[1])).join('\n');
 
+it('round 2 #17 explains 26.11 motor curves at import and hand-loaded exits with nozzle settings', () => {
+  const paragraphs = html().split('</p>');
+  const newer = paragraphs.findIndex(p => p.includes('<strong>Newer OpenRocket files.</strong>'));
+  expect(newer).toBeGreaterThanOrEqual(0);
+  expect(paragraphs[newer + 1]).toContain('My motors');
+  expect(paragraphs[newer + 2]).toMatch(/v0\.262 or earlier.*original 26\.11 file/);
+  const exits = paragraphs.find(p => p.includes('Zero or missing per-motor exits'));
+  expect(exits).toContain('load a motor by hand');
+  expect(exits).toContain('maker and case size');
+});
+
 it('Dec21:S5b-1 and Dec21:S5b-2 link to the shipped license files', () => {
   const rendered = html();
   for (const name of ['LICENSE.txt', 'THIRD-PARTY-NOTICES.txt']) {

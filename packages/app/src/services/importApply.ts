@@ -9,7 +9,7 @@ import { knownIgnitionEvent } from './ignitionEvent.js';
 import { hasSimulationExtensions } from './orkExtensions.js';
 import { restoreConfigLabels } from './motorLabels.js';
 import { isDesignFileMotor, loadExMotorIdentities, restoreExMotors, type ExMotor } from './exMotors.js';
-import { fileCurveNote, withFileCurve, type FileMotorCurves } from './fileMotorCurve.js';
+import { fileCurveNote, fileCurveResolver, type FileMotorCurves } from './fileMotorCurve.js';
 import { bundledDigestOwners, type RepairedMotorSpec } from './thrustcurve.js';
 import { launchFieldLabels } from './formatLoss.js';
 import type { RocketTree } from '@online-openrocket/engine';
@@ -91,6 +91,7 @@ export type ImportedDesign = Pick<OrkTreeImportResult, 'name' | 'hasRocketName' 
     /** The file's own rocket name before the file door applies a display-name fallback. */
     fileRocketName?: string;
     /** The bounded, raw curve members referenced by a zipped .ork. */
+    /** Raw members owned by the pending open. resolveImportMotors consumes them. */
     fileCurves?: FileMotorCurves;
     /** In-memory prepared share import: reuse exact catalogue IDs and curves, never designation-match again. */
     resolvedMotors?: ResolvedImportMotors; machAlt?: [number, number][]; sourceFormat?: 'ork' | 'rkt' | 'cdx1' };
@@ -232,7 +233,7 @@ export async function resolveImportMotors(
   match: (ref: OrkMotorRef, resolveRow: typeof resolveDbRow) => Promise<MotorMatchResult> =
     (ref, resolveRow) => matchImportedMotor(ref, { resolveRow }),
   signal?: AbortSignal,
-  { legacyRktDefaults }: { legacyRktDefaults?: boolean } = {},
+  { legacyRktDefaults, units }: { legacyRktDefaults?: boolean; units?: UnitSelection } = {},
 ): Promise<ResolvedImportMotors> {
   let catalogue = getCatalogue();
   const owners = new Map<string, readonly string[]>();
@@ -260,21 +261,28 @@ export async function resolveImportMotors(
     return JSON.stringify(resolveRow(ref, { legacyRktDefaults },
       ref.digest ? owners.get(ref.digest) : undefined));
   };
-  const matches: { ref: OrkMotorRef; before: string | undefined; apply: (result: MotorMatchResult) => void }[] = [];
-  const applyMatch = async (ref: OrkMotorRef, apply: (result: MotorMatchResult) => void) => {
+  const withFileCurve = fileCurveResolver(imported.fileCurves, units);
+  delete imported.fileCurves;
+  const matches: { ref: OrkMotorRef; before: string | undefined; apply: (result: MotorMatchResult) => void; result?: MotorMatchResult }[] = [];
+  const applyMatch = async (entry: typeof matches[number]) => {
+    const { ref, apply } = entry;
     throwIfAborted(signal);
-    const matched = await match(ref, resolveRow);
-    throwIfAborted(signal);
-    const result = imported.fileCurves?.size ? await withFileCurve(imported.fileCurves, ref, matched) : matched;
+    const result = await withFileCurve(ref, async () => {
+      const matched = await match(ref, resolveRow);
+      throwIfAborted(signal);
+      return matched;
+    }, entry.result);
     throwIfAborted(signal);
     apply(result);
+    entry.result = result;
   };
   const resolve = async (ref: OrkMotorRef, apply: (result: MotorMatchResult) => void) => {
     throwIfAborted(signal);
     if (ref.exMotorId === undefined && ref.digest && !owners.has(ref.digest)) owners.set(ref.digest, await bundledDigestOwners(ref.digest));
     const before = ref.exMotorId === undefined ? row(ref) : undefined;
-    await applyMatch(ref, apply);
-    if (ref.exMotorId === undefined) matches.push({ ref, before, apply });
+    const entry = { ref, before, apply };
+    await applyMatch(entry);
+    if (ref.exMotorId === undefined) matches.push(entry);
   };
   const working: Record<string, MotorMatchResult> = lookupTable({});
   for (const [nodeId, ref] of Object.entries(imported.motors)) {
@@ -301,7 +309,7 @@ export async function resolveImportMotors(
       const now = row(entry.ref);
       if (now === entry.before) continue;
       entry.before = now;
-      await applyMatch(entry.ref, entry.apply);
+      await applyMatch(entry);
     }
   }
   return { working, configs, configResults };
@@ -873,13 +881,13 @@ export function planImport(
   const fileDefinitions = [nextMotors, ...nextConfigs.map(config => config.motors)]
     .flatMap(motors => Object.values(motors).flatMap(({ spec }) => {
       const ex = (spec as RepairedMotorSpec).exDefinition;
-      return ex && isDesignFileMotor(ex) ? [ex] : [];
+      return ex && isDesignFileMotor(ex) ? [{ ex, spec }] : [];
     }));
   const fileNote = fileCurveNote(fileDefinitions, ctx.units ?? INITIAL_UNITS);
   if (fileNote) flagNote(notes, { kind: 'I12.file-curve', tier: 'information', text: fileNote });
   const embedded = [...(imported.embeddedExMotors ?? [])];
   const embeddedIds = new Set(embedded.map(ex => ex.motorId));
-  for (const ex of fileDefinitions) {
+  for (const { ex } of fileDefinitions) {
     if (embeddedIds.has(ex.motorId)) continue;
     embeddedIds.add(ex.motorId);
     embedded.push(ex);

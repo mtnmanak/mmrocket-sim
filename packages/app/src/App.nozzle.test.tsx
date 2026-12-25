@@ -32,7 +32,7 @@ import type { DragPanel } from './components/DragPanel.js';
 import type { FlightCharts } from './components/FlightCharts.js';
 import type { SimHistory } from './components/SimResults.js';
 import type { BatchSimulate } from './components/BatchSimulate.js';
-import { addChild, addStage, defaultTree, findNode, motorMounts } from './tree/treeModel.js';
+import { addChild, addStage, defaultTree, findNode, findParent, motorMounts } from './tree/treeModel.js';
 import { APP_VERSION } from './version.js';
 import { addExMotors, deleteExMotor, exToMotorSpec, parseEng } from './services/exMotors.js';
 import { nozzleData } from './services/nozzleData.js';
@@ -375,6 +375,44 @@ it.each(['unmatched', 'mounted', 'mismatch'] as const)('OR2611-EXIT-1 loads thro
     expect(automatic).toContain('stated in the design file');
   }
 }, 30000);
+
+it('round 2 #6 uses each destination exit when loading the same motor into other mounts', async () => {
+  const ex = parseEng('J33N 18 70 5 0.01 0.025 AeroTech\n0 0\n0.1 100\n1 0\n')[0]!;
+  addExMotors([ex]);
+  const base = defaultTree();
+  const source = motorMounts(base)[0]!;
+  const parent = findParent(base, source.id!);
+  if (!parent || parent === 'stage') throw new Error('Expected a body tube around the fixture mount');
+  const tree = addChild(addChild(base, parent.id!, { ...source, id: 'other-exit', name: 'Other exit' }),
+    parent.id!, { ...source, id: 'empty-mount', name: 'Empty mount' });
+  const ref = { designation: ex.designation, manufacturer: ex.realManufacturer, diameter: 0.018, length: 0.07, delay: 5 };
+  seedSession(tree, {}, { unmatchedRefs: {
+    [source.id!]: { ...ref, statedNozzleExitM: 0.00734 },
+    'other-exit': { ...ref, statedNozzleExitM: 0.009 },
+  } });
+  const host = await mountApp();
+  await openTab(host, 'Motors & Configuration');
+  await act(async () => button(host, 'Browse motors / import EX').click());
+  const browser = host.querySelector<HTMLElement>('[aria-label="Motor database"]')!;
+  await type(input(browser, 'Search motor designation'), ex.designation);
+  const row = () => [...browser.querySelectorAll<HTMLTableRowElement>('tbody tr')].find(r => r.textContent?.includes(ex.designation));
+  await waitFor(() => !!row(), 'the library motor');
+  await act(async () => row()!.click());
+  await act(async () => button(browser, 'Load motor').click());
+  await waitFor(() => [...host.querySelectorAll('button')].some(b => b.textContent?.startsWith('Load into ')), 'the bulk load offer');
+  const load = [...host.querySelectorAll('button')].find(b => b.textContent?.startsWith('Load into '))!;
+  const save = vi.spyOn(sessionService, 'saveSessionDebounced');
+  try {
+    await act(async () => load.click());
+    await waitFor(() => save.mock.calls.some(([state]) => !!state.mountMotors?.['empty-mount']), 'autosave with all three motors');
+    const motors = save.mock.calls.find(([state]) => state.mountMotors?.['empty-mount'])![0].mountMotors!;
+    expect(motors[source.id!]?.meta.statedNozzleExitM).toBe(0.00734);
+    expect(motors['other-exit']?.meta.statedNozzleExitM).toBe(0.009);
+    expect(motors['empty-mount']?.meta.statedNozzleExitM).toBeUndefined();
+  } finally {
+    save.mockRestore();
+  }
+});
 
 it.each([0.009, 0])('OR2611-EXIT-1 flies the stage override %s over the file motor exit', async exit => {
   const ex = { ...parseEng('X77 18 70 5 0.01 0.025 Fixture\n0 0\n0.1 100\n1 0\n')[0]!,

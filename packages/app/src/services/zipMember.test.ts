@@ -15,6 +15,40 @@ const u32 = (d: Uint8Array, at: number, v: number): void =>
 const u16 = (d: Uint8Array, at: number, v: number): void =>
   new DataView(d.buffer, d.byteOffset, d.byteLength).setUint16(at, v, true);
 
+it('round 2 #3 refuses inflated-size padding without trying to inflate it', () => {
+  let seed = 1;
+  const data = Uint8Array.from({ length: 4096 }, () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed >>> 24;
+  });
+  const bytes = zipSync({ 'curve.rse': data });
+  const directory = bytes.length - 22 - 46 - 'curve.rse'.length;
+  expect(new DataView(bytes.buffer).getUint32(directory + 20, true)).toBeGreaterThan(1025);
+  u32(bytes, directory + 24, 1);
+  const inflated = vi.spyOn(Inflate.prototype, 'push');
+  try {
+    const result = zipMembers(bytes, new Set(['curve.rse']), '.ork', 1024 * 1024, 4 * 1024 * 1024);
+    expect(inflated).not.toHaveBeenCalled();
+    expect(result.get('curve.rse')).toMatchObject({ message: expect.stringContaining('too many compressed bytes') });
+  } finally {
+    inflated.mockRestore();
+  }
+});
+
+it('round 2 #3 charges compressed bytes before inflating members', () => {
+  const data = Uint8Array.from({ length: 150 }, (_, i) => i & 255);
+  const bytes = zipSync({ a: data, b: data });
+  const inflated = vi.spyOn(Inflate.prototype, 'push');
+  try {
+    const result = zipMembers(bytes, new Set(['a', 'b']), '.ork', 200, 300);
+    expect(inflated).toHaveBeenCalledTimes(1);
+    expect(result.get('a')).toEqual(data);
+    expect(result.get('b')).toMatchObject({ message: expect.stringContaining('combined') });
+  } finally {
+    inflated.mockRestore();
+  }
+});
+
 it('10 walks a 10,000-entry directory once for multiple exact names', () => {
   const contents = strToU8('payload');
   const entries = Object.fromEntries(Array.from({ length: MAX_ZIP_ENTRIES }, (_, i) => [`entry-${i}`, contents]));
