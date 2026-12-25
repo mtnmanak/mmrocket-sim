@@ -6,7 +6,10 @@ import { mkdirSync } from 'node:fs';
 import { atomicWriteFileSync as writeFileSync } from './atomic-write.mjs';
 import { pathToFileURL } from 'node:url';
 const root = process.cwd().replaceAll('\\', '/');
-if (!process.env.MATCHER_BASELINE) {
+if (process.argv.length !== 2) {
+  console.error('Usage: node packages/app/scripts/matcher-sweep.variants.mjs. No flags.');
+  process.exitCode = 4;
+} else if (!process.env.MATCHER_BASELINE) {
   const baseline = resolveMatcherCommit('01d6bee');
   const p = spawnSync(process.execPath, ['--max-old-space-size=1536', '--no-warnings', '--experimental-loader', './packages/app/scripts/matcher-sweep.loader.mjs', './packages/app/scripts/matcher-sweep.variants.mjs'],
     { env: { ...process.env, MATCHER_BASELINE: baseline, MATCHER_CACHE: `${root}/.matcher-sweep/variant-cache` }, stdio: 'inherit' });

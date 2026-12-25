@@ -118,7 +118,9 @@ export function classifySweep(out) {
 
 if (isMain(import.meta.url)) {
   const out = process.argv[2];
-  if (!out) throw new Error('Usage: node packages/app/scripts/matcher-sweep.classify.mjs OUTPUT_DIRECTORY');
+  if (!out?.trim() || out.startsWith('-') || process.argv.length !== 3) {
+    throw new Error('Usage: node packages/app/scripts/matcher-sweep.classify.mjs OUTPUT_DIRECTORY. No flags.');
+  }
   const report = classifySweep(out);
   writeFileSync(`${out}/classification.json`, JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ ...report, planChanges: report.planChanges.length, changes: report.changes.length, e31: report.e31.length, excluded: report.excluded.length, unsupportedFiles: report.unsupportedFiles.length, unmatchedImporterRefs: report.unmatchedImporterRefs.length }, null, 2));

@@ -12,7 +12,7 @@
  *
  * Plain Node ESM, no dependencies (uses global fetch, Node >= 18).
  *
- * Usage: node packages/app/scripts/fetch-component-presets.mjs [--allow-partial]
+ * Usage: node packages/app/scripts/fetch-component-presets.mjs [--allow-partial] [--allow-loss]
  *
  * ⚠ THIS SCRIPT OVERWRITES presets.json WHOLESALE, and it is only the FIRST of
  * several steps: every later step re-applies data this one wipes (the RockSim
@@ -39,10 +39,11 @@ import { isMain } from '../../../scripts/is-main.mjs';
 import { atomicWriteFileSync } from './atomic-write.mjs';
 import { mkdirSync, readdirSync, readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { openrocketSrcRoot } from '../../../scripts/openrocket-src.mjs';
 import { markupAttributes, markupTagEnd } from '../../../scripts/markup-scan.mjs';
 import { dirname, join } from 'node:path';
-import { mfrDisplay, presetKey, spellingConflicts, presetOrder } from './manufacturers.mjs';
+import { mfrDisplay, mfrKey, presetKey, spellingConflicts, presetOrder } from './manufacturers.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUT_PATH = join(__dirname, '..', 'src', 'data', 'presets.json');
@@ -167,12 +168,12 @@ export const DENSITY_UNITS = {
 // Component child elements that are lengths (converted with LENGTH_UNITS
 // when a Unit attribute is present; unitless values are assumed SI already).
 const LENGTH_FIELDS = new Set([
-  'InsideDiameter', 'OutsideDiameter', 'Length', 'Diameter', 'Thickness',
+  'InsideDiameter', 'OutsideDiameter', 'InnerDiameter', 'OuterDiameter', 'Length', 'Diameter', 'Thickness',
   'AftOuterDiameter', 'AftShoulderDiameter', 'AftShoulderLength',
   'ForeOuterDiameter', 'ForeShoulderDiameter', 'ForeShoulderLength',
   // Names actually used in the openrocket-database .orc files:
   'AftOutsideDiameter', 'ForeOutsideDiameter', 'ShoulderDiameter', 'ShoulderLength',
-  'Width', 'LineLength', 'Height', 'BaseHeight', 'FlangeHeight',
+  'Width', 'LineLength', 'PackedLength', 'PackedDiameter', 'SpillHoleDiameter', 'Height', 'BaseHeight', 'FlangeHeight',
   'ScrewHeight', 'ScrewMass', // ScrewMass handled as mass below; kept out of lengths at runtime
 ]);
 LENGTH_FIELDS.delete('ScrewMass');
@@ -457,6 +458,15 @@ export function parseOrc(xml, fileName, globalMaterials) {
   const materialsOnly = ['generic_materials.orc', 'materials.orc'].includes(fileName.replace(/^desktop:/, ''))
     && materials.size > 0;
   const componentsBlock = extractBlock(xml, 'Components');
+  let seenComponents = false;
+  for (const tag of xmlTags(xml)) {
+    if (tag.closing || tag.tag.toLowerCase() !== 'components') continue;
+    if (seenComponents) {
+      warnings.push(`${fileName}: multiple <Components> sections`);
+      return { presets, skippedComponents, warnings, skippedFiles: 1 };
+    }
+    seenComponents = true;
+  }
   if (componentsBlock === null) {
     warnings.push(`${fileName}: no <Components> section found`);
     return { presets, skippedComponents, warnings, skippedFiles: materialsOnly ? 0 : 1 };
@@ -474,8 +484,16 @@ export function parseOrc(xml, fileName, globalMaterials) {
     try {
       const preset = { kind, manufacturer: '', partNo: '', description: '' };
       const dims = {};
+      const conflicts = [];
       let material = null;
       let lineMaterial = null;
+      const setMeasurement = (tag, value) => {
+        const key = camel(tag);
+        if (Object.hasOwn(dims, key) && dims[key] !== value) {
+          conflicts.push(`conflicting <${tag}> values ${dims[key]} and ${value} (SI); using the last`);
+        }
+        dims[key] = value;
+      };
 
       for (const el of fields) {
         const tag = el.tag;
@@ -501,7 +519,8 @@ export function parseOrc(xml, fileName, globalMaterials) {
           const blankNutMass = kind === 'RailButton' && tag === 'NutMass' && el.text === '';
           const v = blankNutMass ? 0 : numericToken(el.text);
           if (!Number.isFinite(v)) throw new Error(`bad ${tag} "${el.text}"`);
-          dims[camel(tag)] = round(convertMass(v, unit, ctx));
+          if (v < 0) throw new Error(`${tag} must be nonnegative`);
+          setMeasurement(tag, round(convertMass(v, unit, ctx)));
         } else if (BOOL_FIELDS.has(tag)) {
           dims[camel(tag)] = /^true$/i.test(el.text);
         } else if (STRING_FIELDS.has(tag)) {
@@ -513,7 +532,8 @@ export function parseOrc(xml, fileName, globalMaterials) {
         } else if (LENGTH_FIELDS.has(tag)) {
           const v = numericToken(el.text);
           if (!Number.isFinite(v)) throw new Error(`bad ${tag} "${el.text}"`);
-          dims[camel(tag)] = round(convertLength(v, unit, ctx));
+          if (v < 0) throw new Error(`${tag} must be nonnegative`);
+          setMeasurement(tag, round(convertLength(v, unit, ctx)));
         } else {
           // Unknown field: keep it rather than lose data. Numbers with a
           // Unit attribute are treated as lengths; bare numbers/strings pass
@@ -531,6 +551,7 @@ export function parseOrc(xml, fileName, globalMaterials) {
         }
       }
 
+      for (const conflict of conflicts) warnings.push(`${fileName}: ${kind} "${preset.partNo}": ${conflict}`);
       if (!preset.manufacturer || !preset.partNo) throw new Error('missing Manufacturer or PartNumber');
       const required = MINIMUM_GEOMETRY.get(kind);
       if (!required) throw new Error('unsupported component kind');
@@ -620,14 +641,15 @@ export async function fetchWithRetry(url, {
 /**
  * Fetch, parse, decide, and only then write. Resolves to the process exit code:
  * 0 written; 1 a manufacturer spelling conflict (nothing written); 2 a partial
- * catalogue refused (nothing written) unless `allowPartial`.
+ * catalogue refused (nothing written) unless the corresponding override is set.
  */
 export async function main({
   outPath = OUT_PATH,
   fetchImpl = fetch,
   sleep = pause,
   desktopDir = desktopComponentsDir(),
-  allowPartial = process.argv.includes('--allow-partial'),
+  allowPartial = false,
+  allowLoss = false,
 } = {}) {
   const net = { fetchImpl, sleep };
   console.log(`Listing ${API_URL} ...`);
@@ -814,13 +836,27 @@ export async function main({
 
   // These counts describe the raw refresh, before catalogue curation.
   const sources = {
-    github: { available: true, parsed: githubParsed, retained: githubParsed },
-    desktop: { available: desktopAvailable, parsed: desktopParsed, retained: allPresets.length - githubParsed },
+    github: { available: true, parsed: githubParsed, retained: githubParsed, files: orcFiles.map(file => file.name).sort() },
+    desktop: { available: desktopAvailable, parsed: desktopParsed, retained: allPresets.length - githubParsed,
+      files: localFiles.map(file => file.name.slice('desktop:'.length)) },
   };
   const source = [
     sources.github.retained && 'github.com/openrocket/openrocket-database',
     sources.desktop.retained && 'OpenRocket 24.12 datafiles/components/internal',
   ].filter(Boolean).join(' + ');
+  if (existsSync(outPath)) {
+    let losses;
+    try {
+      losses = catalogueLosses(JSON.parse(readFileSync(outPath, 'utf8')), sources, allPresets);
+    } catch (error) {
+      losses = [`The previous catalogue cannot be compared: ${error.message}`];
+    }
+    for (const loss of losses) console.warn(loss);
+    if (losses.length && !allowLoss) {
+      console.error('Nothing was written. Review the catalogue losses and pass --allow-loss to accept them.');
+      return 2;
+    }
+  }
   const out = {
     generated: new Date().toISOString().slice(0, 10),
     source,
@@ -835,9 +871,51 @@ export async function main({
   return 0;
 }
 
+function catalogueLosses(previous, sources, presets) {
+  const losses = [];
+  for (const [name, source] of Object.entries(sources)) {
+    const previousSource = previous.sources?.[name];
+    const legacyName = name === 'github' ? 'github.com/openrocket/openrocket-database' : 'OpenRocket 24.12 datafiles/components/internal';
+    if ((previousSource?.parsed > 0 || previous.source?.includes(legacyName)) && !source.parsed) {
+      losses.push(`Previously present source is missing: ${name}`);
+    }
+    for (const file of previousSource?.files ?? []) {
+      if (!source.files.includes(file)) losses.push(`Previously listed source is missing: ${name}/${file}`);
+    }
+  }
+  const currentKeys = new Set(presets.map(presetKey));
+  const makers = new Map();
+  for (const row of previous.presets ?? []) {
+    // The previous file may already include the later RockSim, CW and Fruity Chutes merges.
+    if (row.source && row.source !== 'desktop-24.12') continue;
+    const key = mfrKey(row.manufacturer);
+    const maker = makers.get(key) ?? { name: row.manufacturer, count: 0, gone: 0 };
+    maker.count++;
+    if (!currentKeys.has(presetKey(row))) maker.gone++;
+    makers.set(key, maker);
+  }
+  for (const maker of makers.values()) {
+    if (maker.gone * 100 > maker.count * 5) losses.push(`${maker.name}: lost ${maker.gone} of ${maker.count} component presets`);
+  }
+  return losses;
+}
+
 if (isMain(import.meta.url)) {
-  main().then((code) => { process.exitCode = code; }, (err) => {
-    console.error(err);
-    process.exit(1);
-  });
+  let flags;
+  try {
+    ({ values: flags } = parseArgs({ options: {
+      'allow-partial': { type: 'boolean' }, 'allow-loss': { type: 'boolean' },
+    } }));
+  } catch (error) {
+    console.error(`${error.message}\nOptions: --allow-partial, --allow-loss`);
+    process.exitCode = 4;
+  }
+  if (flags) {
+    main({ allowPartial: flags['allow-partial'], allowLoss: flags['allow-loss'] }).then(code => {
+      process.exitCode = code;
+    }, error => {
+      console.error(error);
+      process.exitCode = 1;
+    });
+  }
 }

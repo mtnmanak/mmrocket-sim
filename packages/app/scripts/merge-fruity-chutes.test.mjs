@@ -194,4 +194,19 @@ describe('mergeFruityChutes', () => {
     expect(row.altPartNos).toEqual(['legacy']);
     expect(mergeFruityChutes(db, data)).toMatchObject({ changes: [], added: [] });
   });
+
+  it.each([
+    ['diameterM', 0, /diameter/], ['diameterM', Infinity, /diameter/],
+    ['diameterIn', 0, /diameter/i], ['weightOz', 0, /weight/i],
+    ['gores', undefined, /gores/], ['gores', 0, /gores/], ['gores', 2.5, /gores/],
+    ['lineLengthM', -1, /line length/], ['lineLengthM', null, /line length/],
+  ])('Dec21:S10b-5 and S10b-g3 reject invalid %s (%s) before mutation', (field, value, diagnostic) => {
+    const [first, second] = MODELS.models;
+    const db = shippedPresets();
+    const before = structuredClone(db);
+    expect(() => mergeFruityChutes(db, { models: [
+      { ...first, massKg: first.massKg * 2 }, { ...second, [field]: value },
+    ] })).toThrow(diagnostic);
+    expect(db).toEqual(before);
+  });
 });

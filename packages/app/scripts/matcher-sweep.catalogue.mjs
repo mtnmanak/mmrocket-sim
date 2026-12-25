@@ -8,10 +8,10 @@ export function catalogueSweepExitCode(baseline, changedPicks, resolveCommit = r
   return changedPicks.length && resolveCommit(baseline) === '43ce77d7dedf4ec55d2372b018d8dd3ee62c4f53' ? 1 : 0;
 }
 
-export function catalogueRivalCensus(before, after) {
+function catalogueLookups(library) {
   const lookups = new Map();
-  for (const row of after.MOTOR_DB) {
-    for (const designation of [row.commonName, row.designation, after.displayDesignation(row.designation, row.manufacturerAbbrev)]) {
+  for (const row of library.MOTOR_DB) {
+    for (const designation of [row.commonName, row.designation, library.displayDesignation(row.designation, row.manufacturerAbbrev)]) {
       for (const maker of [row.manufacturerAbbrev, undefined]) {
         for (const diameter of [undefined, row.diameter]) {
           for (const lengthMm of [undefined, ...(Number.isFinite(row.length) && row.length > 0 ? [row.length] : [])]) {
@@ -22,16 +22,23 @@ export function catalogueRivalCensus(before, after) {
       }
     }
   }
+  return lookups;
+}
+
+export function catalogueRivalCensus(before, after) {
+  const lookups = catalogueLookups(after);
+  const combined = new Map([...catalogueLookups(before), ...lookups]);
   const keyOf = lookup => JSON.stringify([lookup.maker ?? null, lookup.designation.toLowerCase()]);
   const gained = [], changedPicks = [], scopes = {};
-  for (const lookup of lookups.values()) {
-    const scope = `${lookup.maker === undefined ? 'makerless' : 'named'}/${lookup.lengthMm === undefined ? 'no-length' : 'with-length'}`;
-    const counts = scopes[scope] ??= { lookups: 0, lookupsGainingRivals: 0, keys: new Set() };
-    counts.lookups++;
+  for (const [key, lookup] of combined) {
     const match = lib => lib.matchDbMotor(lookup.designation, lookup.diameter, lib.MOTOR_DB, lookup.maker,
       undefined, undefined, undefined, lookup.lengthMm === undefined ? {} : { lengthMm: lookup.lengthMm });
     const b = match(before), a = match(after);
     if (b?.motor.motorId !== a?.motor.motorId) changedPicks.push({ lookup, before: b?.motor.motorId ?? null, after: a?.motor.motorId ?? null });
+    if (!lookups.has(key)) continue;
+    const scope = `${lookup.maker === undefined ? 'makerless' : 'named'}/${lookup.lengthMm === undefined ? 'no-length' : 'with-length'}`;
+    const counts = scopes[scope] ??= { lookups: 0, lookupsGainingRivals: 0, keys: new Set() };
+    counts.lookups++;
     const added = a?.rivals.filter(r => !b?.rivals.some(old => old.motorId === r.motorId)) ?? [];
     if (added.length) {
       counts.lookupsGainingRivals++;

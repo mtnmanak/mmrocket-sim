@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { audit, classify, classifySweep, parseResults } from './matcher-sweep.classify.mjs';
-import { matcherBoosterEnabled, simulationNumbers } from './matcher-inventory.mjs';
+import { matcherBoosterEnabled } from './matcher-inventory.mjs';
 import { Window } from 'happy-dom';
 import { gzipSync } from 'fflate';
 import { mutations, replaceMutationAnchor, runMutations } from './matcher-sweep.mutate.mjs';
-import { appendFileSync, existsSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { main, resetSweepOutput, sourceHash } from './matcher-sweep.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -84,9 +84,33 @@ it('rejects an unknown baseline option before creating a sweep output directory'
     if (run.error) throw run.error;
     expect(run.status).toBe(1);
     expect(run.stderr).toMatch(/Unknown option '--basline'/);
+    expect(run.stderr).toContain('--baseline <ref>');
     expect(existsSync(out)).toBe(false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+it.each([
+  ['matcher-sweep.catalogue-run', 4],
+  ['matcher-sweep.classify', 1],
+  ['matcher-sweep.variants', 4],
+  ['matcher-sweep.worker', 4],
+  ['matcher-sweep.mutate', 1],
+])('%s refuses unknown flags before doing work', (name, status) => {
+  const script = fileURLToPath(new URL(`./${name}.mjs`, import.meta.url));
+  const loader = name === 'matcher-sweep.worker'
+    ? ['--experimental-loader', new URL('./matcher-sweep.loader.mjs', import.meta.url).href]
+    : [];
+  const cwd = mkdtempSync(join(tmpdir(), 'matcher-options-'));
+  try {
+    const run = spawnSync(process.execPath, [...loader, script, '--not-a-flag'], {
+      cwd, encoding: 'utf8', timeout: 20_000, env: { ...process.env, MATCHER_OUT: join(cwd, 'results') },
+    });
+    if (run.error) throw run.error;
+    expect(run.status, run.stderr).toBe(status);
+    expect(run.stdout + run.stderr).toContain('No flags.');
+    expect(readdirSync(cwd)).toEqual([]);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+}, 30_000);
 
 it.each(['packages/app/scripts/work-output', 'packages/app'])('rejects overlapping --out %s before writing', out => {
   const root = mkdtempSync(join(tmpdir(), 'matcher-cli-'));
@@ -138,6 +162,37 @@ describe('matcher sweep launcher and classifier', () => {
     expect(() => run(2, worker, destination)).toThrow(/--out overlaps a hashed source tree/);
     expect(existsSync(join(cwd, destination))).toBe(false);
     expect(worker).not.toHaveBeenCalled();
+  }));
+
+  it.each(['abc', '0', '-1', '1.5'])('Dec21:S10b-g12 preserves a previous sweep with --limit=%s', limit => withSweep(({ cwd, out }) => {
+    const result = join(out, 'complete.json');
+    writeFileSync(result, 'previous');
+    const spawn = vi.fn(() => ({ status: 0 }));
+    expect(() => main(['--manifest', 'files.tsv', '--out', 'out', `--limit=${limit}`],
+      { cwd, spawn, resolveCommit: () => 'baseline', freeMemory: () => Infinity })).toThrow(/limit.*positive integer/i);
+    expect(readFileSync(result, 'utf8')).toBe('previous');
+    expect(spawn).not.toHaveBeenCalled();
+  }));
+
+  it('Dec21:S10b-16 refuses a required fixture key pointing to another design', () => withSweep(({ cwd }) => {
+    const other = join(cwd, 'another.rkt');
+    writeFileSync(other, 'another design');
+    const fixture = join(cwd, 'packages/app/src/services/__fixtures__/first-sim-unloadable.rkt');
+    writeFileSync(join(cwd, 'files.tsv'), `fx:first-sim-unloadable.rkt\t${fixture}\nfx:first-sim-unloadable.rkt\t${other}\n`);
+    const spawn = vi.fn(() => ({ status: 0 }));
+    expect(() => main(['--manifest', 'files.tsv', '--out', 'out'],
+      { cwd, spawn, resolveCommit: () => 'baseline', freeMemory: () => Infinity })).toThrow(/fixture.*first-sim-unloadable/i);
+    expect(spawn).not.toHaveBeenCalled();
+  }));
+
+  it('accepts a bare option terminator after the matcher sweep options', () => withSweep(({ cwd, out, appendResults }) => {
+    const spawn = vi.fn((_exe, _args, { env }) => {
+      appendResults(env);
+      return { status: 0 };
+    });
+    main(['--manifest', 'files.tsv', '--out', 'out', '--'],
+      { cwd, spawn, resolveCommit: () => 'baseline', freeMemory: () => Infinity });
+    expect(classifySweep(out)).toMatchObject({ pass: true, files: 2 });
   }));
 
   it('resets reused output in main and classifies only the completed metadata and results', () => withSweep(({ run, out, appendResults }) => {
@@ -270,7 +325,64 @@ it('catalogue census has a maintained runner with its command and population', (
   expect(runner).toContain('...catalogueRivalCensus(before, after)');
   expect(runner).toContain('process.exitCode = catalogueSweepExitCode(report.baseline, report.changedPicks)');
   expect(runner).toContain("process.argv[2] ?? join(tmpdir(), 'catalogue-rivals.json')");
+  // Dec21:S10b-g13 exercises the wiring to the interrupted-write guard in atomic-write.test.mjs.
+  expect(runner).toMatch(/atomicWriteFileSync\(output,/);
   expect(runner).not.toContain('.lane/');
+});
+
+it('Dec21:S10b-2 rejects a census report path that would replace its catalogue', () => {
+  const script = fileURLToPath(new URL('./matcher-sweep.catalogue-run.mjs', import.meta.url));
+  const run = spawnSync(process.execPath, [script, 'packages/app/src/data/../data/motors.json'],
+    { encoding: 'utf8', timeout: 20_000 });
+  if (run.error) throw run.error;
+  expect(run.status, run.stderr).toBe(4);
+  expect(run.stderr).toContain('report-file other than motors.json');
+});
+
+it('Dec21:S10b-2 rejects a census report path through a catalogue directory junction', () => {
+  const script = fileURLToPath(new URL('./matcher-sweep.catalogue-run.mjs', import.meta.url));
+  const cwd = mkdtempSync(join(tmpdir(), 'matcher-catalogue-'));
+  try {
+    const data = join(cwd, 'packages/app/src/data');
+    const catalogue = join(data, 'motors.json');
+    const alias = join(cwd, 'alias');
+    mkdirSync(data, { recursive: true });
+    writeFileSync(catalogue, 'original catalogue bytes\n');
+    symlinkSync(data, alias, 'junction');
+    const run = spawnSync(process.execPath, [script, join(alias, 'motors.json')],
+      { cwd, encoding: 'utf8', timeout: 20_000 });
+    if (run.error) throw run.error;
+    expect(run.status, run.stderr).toBe(4);
+    expect(run.stderr).toContain('report-file other than motors.json');
+    expect(readFileSync(catalogue, 'utf8')).toBe('original catalogue bytes\n');
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+it('Dec21:S10b-b10 refuses to publish a census if the catalogue changed after loading', () => {
+  const script = fileURLToPath(new URL('./matcher-sweep.catalogue-run.mjs', import.meta.url));
+  const dataUrl = code => `data:text/javascript,${encodeURIComponent(code)}`;
+  const loader = dataUrl(`
+    export async function resolve(specifier, context, next) {
+      if (!context.parentURL?.endsWith('/matcher-sweep.catalogue-run.mjs')) return next(specifier, context);
+      let code;
+      if (specifier === 'node:fs') {
+        code = 'export const readFileSync = () => String(globalThis.catalogueChanged); export const writeFileSync = () => { throw new Error("unexpected direct write"); };';
+      } else if (specifier === './atomic-write.mjs') {
+        code = 'export const atomicWriteFileSync = () => { throw new Error("unexpected atomic write"); };';
+      } else if (specifier === './matcher-sweep.revision.mjs') {
+        code = 'export const resolveMatcherCommit = () => "baseline";';
+      } else if (specifier.endsWith('/motorDb.ts')) {
+        code = 'globalThis.catalogueChanged = true; export const MOTOR_DB = [];';
+      }
+      return code ? { url: 'data:text/javascript,' + encodeURIComponent(code), shortCircuit: true } : next(specifier, context);
+    }
+  `);
+  const run = spawnSync(process.execPath, [
+    '--import', dataUrl(`import { register } from 'node:module'; register(${JSON.stringify(loader)});`), script,
+  ], { encoding: 'utf8', timeout: 20_000 });
+  if (run.error) throw run.error;
+  expect(run.status).toBe(1);
+  expect(run.stderr).toContain('Motor catalogue changed during the census');
 });
 
 it('fails changed picks for both spellings of the unchanged-picks baseline', () => {
@@ -342,6 +454,22 @@ it('catalogue census includes makerless length lookups and counts keys separatel
   expect(result.changedPicks).toEqual([]);
 });
 
+it('Dec21:S10b-b9 checks removed baseline-only picks without growing the current census', async () => {
+  const { catalogueRivalCensus } = await import('./matcher-sweep.catalogue.mjs');
+  const row = { ...MOTOR_DB[0], commonName: 'KEEP', designation: 'KEEP' };
+  const removed = { ...row, commonName: 'REMOVED', designation: 'REMOVED', motorId: 'removed' };
+  const lib = MOTOR_DB => ({ MOTOR_DB, displayDesignation: name => name, matchDbMotor(name) {
+    const motor = MOTOR_DB.find(row => row.designation === name);
+    return motor && { motor, rivals: [] };
+  } });
+  const after = lib([row]);
+  const result = catalogueRivalCensus(lib([row, removed]), after);
+  const same = catalogueRivalCensus(after, after);
+  expect(result.lookups).toBe(same.lookups);
+  expect(result.scopes).toEqual(same.scopes);
+  expect(result.changedPicks).toContainEqual(expect.objectContaining({ before: 'removed', after: null }));
+});
+
 it('refuses corpus bytes changed after manifest creation or between baseline and current reads', () => {
   const dir = mkdtempSync(join(tmpdir(), 'matcher-input-'));
   try {
@@ -369,10 +497,8 @@ it('handles stray boosters outside a simulation without an inventory error', asy
       + '<Booster2Engine>G80</Booster2Engine><SimulationList><Simulation>'
       + '<IncludeBooster1>true</IncludeBooster1><Booster1Engine>G80</Booster1Engine>'
       + '</Simulation></SimulationList></RASAero>', 'text/xml');
-    const owners = new WeakMap();
-    simulationNumbers(doc, 'Simulation', owners);
     const engines = [...doc.querySelectorAll('Booster1Engine, Booster2Engine')];
-    expect(engines.map(el => matcherBoosterEnabled(el, owners.get(el)))).toEqual([false, false, true]);
+    expect(engines.map(el => matcherBoosterEnabled(el, el.closest('Simulation') ?? undefined))).toEqual([false, false, true]);
   } finally { await win.happyDOM.close(); }
 });
 
@@ -383,7 +509,8 @@ it('reconciles exact CDX1 suffixes and individual RockSim mount assignments', as
     expect(exact).toBeDefined();
     const design = readFileSync(new URL('../src/services/__fixtures__/vb38-dragstudy02.CDX1', import.meta.url), 'utf8');
     const cdx = design.replace(/<SustainerEngine>[^<]*<\/SustainerEngine>/,
-      `<SustainerEngine>${exact.designation}  (QU)</SustainerEngine>`);
+      `<SustainerEngine>${exact.designation}  (QU)</SustainerEngine>`)
+      .replace('<SimulationList>', '<Notes><Simulation><SustainerEngine>ignored</SustainerEngine></Simulation></Notes><SimulationList>');
     const mount = serial => `<BodyTube><Name>Mount ${serial}</Name><SerialNo>${serial}</SerialNo><OD>26</OD><ID>24</ID><Len>400</Len><IsMotorMount>1</IsMotorMount></BodyTube>`;
     const engine = (serial, delay) => `<EngineSet><EngineCount>1</EngineCount><EngineCode>W4F-Synthetic</EngineCode><EngineMfg>Unknown</EngineMfg><MountSerialNo>${serial}</MountSerialNo><EjectionDelay>${delay}</EjectionDelay></EngineSet>`;
     const simulation = `<SimulationResults><Unknown>${engine(9, 3)}</Unknown><Stage3Engines>${engine(7, 3)}${engine(8, 5)}</Stage3Engines></SimulationResults>`;
@@ -408,7 +535,11 @@ it('reconciles exact CDX1 suffixes and individual RockSim mount assignments', as
         row => results.push(row));
     }
     const suffix = results.find(row => row.key === 'suffix.cdx1' && row.side === 'current');
-    expect.soft(suffix).toMatchObject({ status: 'ok', raw: [{ designation: exact.designation, resolved: [0] }] });
+    // Dec21:S10b-b8: only SimulationList children count toward the importer's ordinals.
+    expect.soft(suffix).toMatchObject({ status: 'ok', raw: [
+      { original: 'ignored', resolved: [], excluded: expect.stringContaining('ineligible') },
+      { designation: exact.designation, config: 'rasaero-sim-1', resolved: [0] },
+    ] });
     const pair = results.filter(row => row.key === 'mounts.rkt');
     for (const mounts of pair) {
       expect.soft(mounts).toMatchObject({ status: 'ok', raw: [

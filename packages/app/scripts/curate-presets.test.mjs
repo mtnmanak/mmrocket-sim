@@ -10,6 +10,13 @@ const unwanted = [
   ['BalsaMachining', '20140', 'PNC-3.00'], ['Public Missiles', 'FNC-11.4HRPN', 'Fiberglass nose cone'],
 ].map(([manufacturer, partNo, description]) => ({ kind: 'NoseCone', manufacturer, partNo, description, source: 'rocksim' }));
 
+it.each(['OLD', 'BT-2+'])('Dec21:S10b-7 rejects alias-only collisions with source %s', partNo => {
+  const row = { kind: 'BodyTube', manufacturer: 'Estes', partNo };
+  const holder = { ...row, partNo: 'OTHER', altPartNos: ['bt2+'] };
+  const rule = { key: presetKey({ ...row, partNo: 'OLD' }), action: 'rename', to: 'BT-2+' };
+  expect(planCurations([row, holder], [rule])[0]).toMatchObject({ status: 'error', detail: expect.stringContaining('already taken') });
+});
+
 it.each(unwanted)('curates the re-listed nose $manufacturer $partNo $description', row => {
   const plan = planCurations(unwanted, CURATIONS.filter(c => unwanted.some(p => presetKey(p) === c.key)));
   expect(plan.filter(p => p.status === 'error')).toEqual([]);

@@ -364,6 +364,61 @@ describe('main', () => {
     + `${tubeDiameters}<Length Unit="mm">100</Length></BodyTube>`;
   const components = rows => `<OpenRocketComponent><Components>${rows.join('')}</Components></OpenRocketComponent>`;
   const orc = part => components([tube(part)]);
+
+  it('Dec21:S10b-b1 refuses two component sections', () => {
+    const xml = `<OpenRocketComponent><Components>${tube('A')}</Components><Components>${tube('B')}</Components></OpenRocketComponent>`;
+    expect(parseOrc(xml, 'duplicate.orc', new Map())).toMatchObject({
+      presets: [], skippedFiles: 1, warnings: [expect.stringMatching(/multiple.*Components/i)],
+    });
+  });
+
+  it('Dec21:S10b-8 warns on conflicting dimensions or mass, but not descriptions or equal SI values', () => {
+    const xml = orc('A').replace('</BodyTube>', '<Description>a</Description><Description>b</Description>'
+      + '<Length Unit="m">0.1</Length><Length Unit="mm">200</Length><Mass>0</Mass><Mass>0.001</Mass></BodyTube>');
+    const result = parseOrc(xml, 'repeated.orc', new Map());
+    expect(result.presets[0]).toMatchObject({ length: 0.2, mass: 0.001, description: 'b' });
+    expect(result.warnings.filter(w => w.includes('conflicting'))).toEqual([
+      expect.stringMatching(/A.*Length/), expect.stringMatching(/A.*Mass/),
+    ]);
+  });
+
+  it.each(['PackedLength', 'SpillHoleDiameter'])('Dec21:S10b-8 names the part when %s values precede PartNumber', tag => {
+    const xml = components([`<Parachute><${tag} Unit="mm">40</${tag}>`
+      + `<${tag} Unit="mm">50</${tag}><Manufacturer>Test</Manufacturer>`
+      + '<PartNumber>PACK-1</PartNumber><Diameter>0.4</Diameter></Parachute>']);
+    const result = parseOrc(xml, 'packed.orc', new Map());
+    const key = tag[0].toLowerCase() + tag.slice(1);
+    expect(result.presets).toMatchObject([{ [key]: 0.05 }]);
+    expect(result.warnings).toEqual([expect.stringContaining(`"PACK-1": conflicting <${tag}>`)]);
+  });
+
+  it.each(['PackedLength', 'PackedDiameter', 'SpillHoleDiameter'])('Dec21:S10b-g5 validates optional ORC %s as a length', tag => {
+    const xml = value => components([part('Parachute', `<Diameter>0.4</Diameter><${tag} Unit="mm">${value}</${tag}>`)]);
+    expect(parseOrc(xml(-1), 'packed.orc', new Map())).toMatchObject({
+      presets: [], skippedComponents: 1, warnings: [expect.stringContaining(`${tag} must be nonnegative`)],
+    });
+    const key = tag[0].toLowerCase() + tag.slice(1);
+    expect(parseOrc(xml(50), 'packed.orc', new Map())).toMatchObject({ warnings: [], presets: [{ [key]: 0.05 }] });
+  });
+
+  it.each(['Mass', 'ScrewMass', 'NutMass'])('Dec21:S10b-b6 rejects negative %s and accepts zero', tag => {
+    const xml = value => components([part('RailButton', `<Height>1</Height><OuterDiameter>1</OuterDiameter><${tag}>${value}</${tag}>`)]);
+    expect(parseOrc(xml(-1), 'mass.orc', new Map())).toMatchObject({ presets: [], skippedComponents: 1 });
+    expect(parseOrc(xml(0), 'mass.orc', new Map()).presets[0][tag[0].toLowerCase() + tag.slice(1)]).toBe(0);
+  });
+
+  it('Dec21:S10b-g5 skips an ORC row with a negative optional length', () => {
+    const xml = orc('A').replace('</BodyTube>', '<Thickness Unit="mm">-1</Thickness></BodyTube>');
+    expect(parseOrc(xml, 'thickness.orc', new Map())).toMatchObject({
+      presets: [], skippedComponents: 1, warnings: [expect.stringContaining('Thickness must be nonnegative')],
+    });
+  });
+
+  it('Dec21:S10b-g4 recognizes both rail-button diameter tags and rejects a malformed bare bore', () => {
+    const xml = bore => components([part('RailButton', `<Height>1</Height><OuterDiameter>2</OuterDiameter><InnerDiameter>${bore}</InnerDiameter>`)]);
+    expect(parseOrc(xml(1), 'button.orc', new Map())).toMatchObject({ warnings: [], presets: [{ outerDiameter: 2, innerDiameter: 1 }] });
+    expect(parseOrc(xml('1junk'), 'button.orc', new Map())).toMatchObject({ presets: [], skippedComponents: 1 });
+  });
   const materials = '<Materials><Material UnitsOfMeasure="kg/m3"><Name>Delrin</Name>'
     + '<Density>1420</Density><Type>BULK</Type></Material></Materials>';
   const part = (kind, geometry) => `<${kind}><Manufacturer>Test</Manufacturer><PartNumber>P</PartNumber>`
@@ -423,6 +478,78 @@ describe('main', () => {
     }
   }
 
+  it('Dec21:S10b-b1 refuses to write a refresh containing two Components sections', async () => {
+    const bad = `<OpenRocketComponent><Components>${tube('A')}</Components><Components>${tube('B')}</Components></OpenRocketComponent>`;
+    expect(await run({ fetchImpl: github({ files: { 'good.orc': orc('GOOD'), 'bad.orc': bad } }) }))
+      .toEqual({ code: 2, written: null });
+  });
+
+  it.each([undefined, true])('Dec21:S10b-3 handles a damaged prior catalogue with allowLoss=%s', async allowLoss => {
+    const dir = mkdtempSync(join(tmpdir(), 'presets-damaged-'));
+    const outPath = join(dir, 'presets.json');
+    const before = Buffer.from('{"presets":[');
+    const fetchImpl = github({ files: { 'a.orc': orc('A') } });
+    try {
+      writeFileSync(outPath, before);
+      const code = await main({ outPath, desktopDir: '', fetchImpl, allowLoss });
+      if (allowLoss) {
+        expect(code).toBe(0);
+        expect(JSON.parse(readFileSync(outPath, 'utf8')).count).toBe(1);
+      } else {
+        expect(code).toBe(2);
+        expect(readFileSync(outPath)).toEqual(before);
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('Dec21:S10b-3 refuses loss of the desktop feed when its rows were all duplicates', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'presets-feed-'));
+    const outPath = join(dir, 'presets.json');
+    const fetchImpl = github({ files: { 'a.orc': orc('DUP') } });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      writeFileSync(join(dir, 'duplicate.orc'), orc('DUP'));
+      expect(await main({ outPath, desktopDir: dir, fetchImpl })).toBe(0);
+      const before = readFileSync(outPath, 'utf8');
+      expect(JSON.parse(before).sources.desktop).toMatchObject({ parsed: 1, retained: 0 });
+      expect(await main({ outPath, desktopDir: '', fetchImpl })).toBe(2);
+      expect(warn).toHaveBeenCalledWith('Previously present source is missing: desktop');
+      expect(readFileSync(outPath, 'utf8')).toBe(before);
+    } finally {
+      warn.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['listed source', 'maker rows', 'legacy catalogue', 'five percent', 'replaced parts'])('Dec21:S10b-3 checks loss of %s', async scenario => {
+    const dir = mkdtempSync(join(tmpdir(), 'presets-loss-'));
+    const outPath = join(dir, 'presets.json');
+    const refresh = (files, allowLoss = false) => main({ outPath, desktopDir: '', fetchImpl: github({ files }), allowLoss });
+    const parts = Array.from({ length: 20 }, (_, i) => tube(`P${i}`));
+    const other = tube('OTHER').replace('Estes', 'Another Maker');
+    try {
+      expect(await refresh({ 'main.orc': components(parts), 'second.orc': components([other]) })).toBe(0);
+      if (scenario === 'legacy catalogue') {
+        const legacy = JSON.parse(readFileSync(outPath, 'utf8'));
+        delete legacy.sources;
+        writeFileSync(outPath, JSON.stringify(legacy));
+      }
+      const before = readFileSync(outPath, 'utf8');
+      const kept = parts.slice(scenario === 'five percent' ? 1 : 2);
+      if (scenario === 'replaced parts') kept.push(tube('NEW-1'), tube('NEW-2'));
+      const files = scenario === 'listed source'
+        ? { 'main.orc': components([...parts, other]) }
+        : { 'main.orc': components(kept), 'second.orc': components([other]) };
+      if (scenario === 'five percent') {
+        expect(await refresh(files)).toBe(0);
+      } else {
+        expect(await refresh(files)).toBe(2);
+        expect(readFileSync(outPath, 'utf8')).toBe(before);
+        expect(await refresh(files, true)).toBe(0);
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it.each([null, 42, [], {}, { type: 'file', name: null }, { type: 'file', name: 'a.orc', download_url: null }].map(entry => [entry]))(
     'refuses a malformed listing entry before requesting files: %j', async entry => {
       let requests = 0;
@@ -439,8 +566,8 @@ describe('main', () => {
     expect(written.presets.map((p) => p.partNo)).toEqual(['BT-20', 'BT-5']);
     expect(written.presets[0].length).toBe(0.1);
     expect(written.source).toBe('github.com/openrocket/openrocket-database');
-    expect(written.sources).toEqual({ github: { available: true, parsed: 2, retained: 2 },
-      desktop: { available: false, parsed: 0, retained: 0 } });
+    expect(written.sources).toEqual({ github: { available: true, parsed: 2, retained: 2, files: ['a.orc', 'b.orc'] },
+      desktop: { available: false, parsed: 0, retained: 0, files: [] } });
   });
 
   it.each([
@@ -485,7 +612,7 @@ describe('main', () => {
       expect(railButtons.map(p => p.partNo)).toEqual(partNos);
       expect(railButtons.map(p => p.nutMass)).toEqual([0, 0, 0, 0, 0, 0.001025, 0.001025, 0.001025]);
       expect(railButtons.every(p => !Object.hasOwn(p, 'dragCoefficient'))).toBe(true);
-      expect(written.sources.desktop).toEqual({ available: true, parsed: 8, retained: 8 });
+      expect(written.sources.desktop).toEqual({ available: true, parsed: 8, retained: 8, files: ['RailButton_Database.orc'] });
     } finally { rmSync(desktopDir, { recursive: true, force: true }); }
   });
 
@@ -506,7 +633,7 @@ describe('main', () => {
       expect(code).toBe(0);
       expect(written.count).toBe(50);
       expect(written.source).toBe('github.com/openrocket/openrocket-database');
-      expect(written.sources.desktop).toEqual({ available: true, parsed: 50, retained: 0 });
+      expect(written.sources.desktop).toEqual({ available: true, parsed: 50, retained: 0, files: ['desktop.orc'] });
     } finally { rmSync(desktopDir, { recursive: true, force: true }); }
   });
 
@@ -531,7 +658,7 @@ describe('main', () => {
       const { code, written } = await run({ desktopDir, fetchImpl: github() });
       expect(code).toBe(0);
       expect(written.source).toBe('github.com/openrocket/openrocket-database + OpenRocket 24.12 datafiles/components/internal');
-      expect(written.sources.desktop).toEqual({ available: true, parsed: 1, retained: 1 });
+      expect(written.sources.desktop).toEqual({ available: true, parsed: 1, retained: 1, files: ['desktop.orc'] });
     } finally { rmSync(desktopDir, { recursive: true, force: true }); }
   });
 

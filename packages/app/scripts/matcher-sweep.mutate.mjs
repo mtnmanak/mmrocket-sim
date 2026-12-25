@@ -71,7 +71,7 @@ export function runMutations(names = [], {
   // A misspelled or retired name would otherwise run nothing and exit 0.
   const unknown = names.filter((name) => !mutations.some(([known]) => known === name));
   if (unknown.length) {
-    log(`unknown mutant name: ${unknown.join(', ')}`);
+    log(`unknown mutant name: ${unknown.join(', ')}. Known names: ${mutations.map(([name]) => name).join(', ')}. No flags.`);
     return 1;
   }
   try {

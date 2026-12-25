@@ -54,6 +54,7 @@
 
 import { isMain } from '../../../scripts/is-main.mjs';
 import { atomicWriteFileSync } from './atomic-write.mjs';
+import { parseArgs } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -97,16 +98,18 @@ export function parseCsv(file) {
   const text = fs.readFileSync(file, 'latin1');
   return text
     .split(/\r?\n/)
-    .filter((l) => l.trim().length > 0)
-    .map((line) =>
-      line.split(',').map((f) => {
+    .map((line, index) => ({ line, lineNo: index + 1 }))
+    .filter(({ line }) => line.trim().length > 0)
+    .map(({ line, lineNo }) => ({
+      lineNo,
+      cells: line.split(',').map((f) => {
         let s = f.trim();
         if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
           s = s.slice(1, -1).replace(/""/g, '"');
         }
         return s.trim();
       }),
-    );
+    }));
 }
 
 export const num = (s) => {
@@ -239,40 +242,40 @@ export const FILES = [
   {
     file: 'Body_tubeDATA.CSV', kind: 'BodyTube',
     // Mfg, Part, Desc, Units, ID, OD, Length, Material, Engine, MassUnits, Mass
-    parse: (r, f) => ({
+    parse: (r, f, invalidMassUnit) => ({
       insideDiameter: dim(r[4], f), outsideDiameter: dim(r[5], f), length: dim(r[6], f),
-      material: mapMaterial(r[7], BULK_MAP, 'BULK'), mass: massOf(r[10], r[9]),
+      material: mapMaterial(r[7], BULK_MAP, 'BULK'), mass: massOf(r[10], r[9], invalidMassUnit),
     }),
   },
   {
     file: 'BulkheadDATA.CSV', kind: 'BulkHead',
     // Mfg, Part, Desc, Units, ID, OD, Length, Material, CG, CG Units, Mass, Autosize
-    parse: (r, f) => ({
+    parse: (r, f, invalidMassUnit) => ({
       outsideDiameter: dim(r[5], f), length: dim(r[6], f),
-      material: mapMaterial(r[7], BULK_MAP, 'BULK'), mass: massOf(r[10], r[9]),
+      material: mapMaterial(r[7], BULK_MAP, 'BULK'), mass: massOf(r[10], r[9], invalidMassUnit),
     }),
   },
   {
     file: 'CRDATA.CSV', kind: 'CenteringRing',
     // Mfg, Part, Desc, Units, ID, OD, Length, Material, CG, MassUnits, Mass, AutoSize
-    parse: (r, f) => ({
+    parse: (r, f, invalidMassUnit) => ({
       insideDiameter: dim(r[4], f), outsideDiameter: dim(r[5], f), length: dim(r[6], f),
-      material: mapMaterial(r[7], BULK_MAP, 'BULK'), mass: massOf(r[10], r[9]),
+      material: mapMaterial(r[7], BULK_MAP, 'BULK'), mass: massOf(r[10], r[9], invalidMassUnit),
     }),
   },
   {
     file: 'EBDATA.CSV', kind: 'EngineBlock',
-    parse: (r, f) => ({
+    parse: (r, f, invalidMassUnit) => ({
       insideDiameter: dim(r[4], f), outsideDiameter: dim(r[5], f), length: dim(r[6], f),
-      material: mapMaterial(r[7], BULK_MAP, 'BULK'), mass: massOf(r[10], r[9]),
+      material: mapMaterial(r[7], BULK_MAP, 'BULK'), mass: massOf(r[10], r[9], invalidMassUnit),
     }),
   },
   {
     file: 'LaunchLugDATA.CSV', kind: 'LaunchLug',
     // Mfg, Part, Desc, Units, ID, OD, Length, Material, CG Loc, MassUnits, Mass
-    parse: (r, f) => ({
+    parse: (r, f, invalidMassUnit) => ({
       insideDiameter: dim(r[4], f), outsideDiameter: dim(r[5], f), length: dim(r[6], f),
-      material: mapMaterial(r[7], BULK_MAP, 'BULK'), mass: massOf(r[10], r[9]),
+      material: mapMaterial(r[7], BULK_MAP, 'BULK'), mass: massOf(r[10], r[9], invalidMassUnit),
     }),
   },
   {
@@ -280,21 +283,21 @@ export const FILES = [
     // Header says "Mass Units,CG,Mass" but the data is actually CG, unit
     // string (always "g"), Mass — verified against ARR couplers whose CG cell
     // is half the row's length.
-    parse: (r, f) => ({
+    parse: (r, f, invalidMassUnit) => ({
       insideDiameter: dim(r[4], f), outsideDiameter: dim(r[5], f), length: dim(r[6], f),
-      material: mapMaterial(r[7], BULK_MAP, 'BULK'), mass: massOf(r[10], r[9]),
+      material: mapMaterial(r[7], BULK_MAP, 'BULK'), mass: massOf(r[10], r[9], invalidMassUnit),
     }),
   },
   {
     file: 'NoseconeDATA.CSV', kind: 'NoseCone',
     // Mfg, Part, Desc, Units, Length, Outer Dia, L/D, Insert Length, Insert OD,
     // Thickness, Shape, Config, Material, CG Loc, Mass Units, Mass, Base Ext
-    parse: (r, f) => {
+    parse: (r, f, invalidMassUnit) => {
       const p = {
         length: dim(r[4], f), outsideDiameter: dim(r[5], f),
         shoulderLength: dim(r[7], f), shoulderDiameter: dim(r[8], f),
         shape: mapShape(r[10]),
-        material: mapMaterial(r[12], BULK_MAP, 'BULK'), mass: massOf(r[15], r[14]),
+        material: mapMaterial(r[12], BULK_MAP, 'BULK'), mass: massOf(r[15], r[14], invalidMassUnit),
       };
       const th = dim(r[9], f);
       if (th === undefined || th === 0) p.filled = true; else p.thickness = th;
@@ -306,14 +309,14 @@ export const FILES = [
     // Mfg, Part, Desc, Units, Front Insert Len, Front Insert OD, Front OD,
     // Length, Rear OD, Core Dia, Rear Insert Len, Rear Insert OD, Thickness,
     // Config, Material, CG Loc, Mass Units, Mass, Shape, ...
-    parse: (r, f) => {
+    parse: (r, f, invalidMassUnit) => {
       const p = {
         foreShoulderLength: dim(r[4], f), foreShoulderDiameter: dim(r[5], f),
         foreOutsideDiameter: dim(r[6], f), length: dim(r[7], f),
         aftOutsideDiameter: dim(r[8], f),
         aftShoulderLength: dim(r[10], f), aftShoulderDiameter: dim(r[11], f),
         shape: mapShape(r[18]),
-        material: mapMaterial(r[14], BULK_MAP, 'BULK'), mass: massOf(r[17], r[16]),
+        material: mapMaterial(r[14], BULK_MAP, 'BULK'), mass: massOf(r[17], r[16], invalidMassUnit),
       };
       const th = dim(r[12], f);
       if (th === undefined || th === 0) p.filled = true; else p.thickness = th;
@@ -324,24 +327,24 @@ export const FILES = [
     file: 'ParachuteDATA.CSV', kind: 'Parachute',
     // Mfg, Part, Desc, Units, n sides, OD, ID, Shroud Count, Shroud Len,
     // Shroud Material, Chute Thickness, Chute Material, Mass Units, Mass, CG, Cd
-    parse: (r, f) => ({
+    parse: (r, f, invalidMassUnit) => ({
       sides: num(r[4]) || undefined,
       diameter: dim(r[5], f),
       lineCount: num(r[7]) || undefined,
       lineLength: dim(r[8], f),
       lineMaterial: mapMaterial(r[9], LINE_MAP, 'LINE'),
       material: mapMaterial(r[11], SURFACE_MAP, 'SURFACE'),
-      mass: massOf(r[13], r[12]),
+      mass: massOf(r[13], r[12], invalidMassUnit),
     }),
   },
   {
     file: 'StreamerDATA.CSV', kind: 'Streamer',
     // Mfg, Part, Desc, Units, Length, Width, Thickness, Count, Material
     // (+ optional trailing CG, mass-unit string, Mass on 12-column rows)
-    parse: (r, f) => ({
+    parse: (r, f, invalidMassUnit) => ({
       length: dim(r[4], f), width: dim(r[5], f), thickness: dim(r[6], f) || undefined,
       material: mapMaterial(r[8], SURFACE_MAP, 'SURFACE'),
-      mass: r.length >= 12 ? massOf(r[11], r[10]) : undefined,
+      mass: r.length >= 12 ? massOf(r[11], r[10], invalidMassUnit) : undefined,
     }),
   },
 ];
@@ -378,8 +381,7 @@ const DATA_HEADERS = {
   Streamer: ['length', 'width', 'thickness', null, 'material'],
 };
 
-function validHeader([header, ...rows], kind) {
-  if (!header) return false;
+function validHeader(header, rows, kind) {
   const labels = header.map(s => s.toLowerCase().replace(/\./g, '').replace(/^massunits$/, 'mass units'));
   const [manufacturer, part, desc, units, ...data] = labels;
   const expected = DATA_HEADERS[kind] ?? ['id', 'od', 'length', 'material'];
@@ -389,7 +391,7 @@ function validHeader([header, ...rows], kind) {
   if (!identifiersValid || !expected.every((name, i) => name === null || data[i] === name)) return false;
   if (kind === 'Streamer') {
     // The legacy export repeats Material over CG and leaves its optional mass pair unnamed.
-    if (!labels[10] && !labels[11]) return labels[9] === 'material' || rows.every(row => row.length < 12);
+    if (!labels[10] && !labels[11]) return labels[9] === 'material' || rows.every(row => row.cells.length < 12);
     return labels[10] === 'mass units' && labels[11] === 'mass';
   }
   if (Object.hasOwn(DATA_HEADERS, kind)) return true;
@@ -415,17 +417,28 @@ function descriptionKeyed(preset, description) {
 // Per-row helpers bound to the row's length factor.
 export function dim(cell, factor) {
   const v = num(cell);
-  if (v === undefined) return undefined;
+  if (v === undefined || v < 0) return undefined;
   const m = round7(v * factor);
   return m === 0 ? undefined : m;
 }
 
-export function massOf(massCell, unitCell) {
+export function massOf(massCell, unitCell, invalidUnit = () => {}) {
   const v = num(massCell);
-  if (v === undefined || v === 0) return undefined;
+  if (v === undefined || v <= 0) return undefined;
   const f = massFactor(unitCell);
-  if (f === null) return undefined;
+  if (f === null) {
+    invalidUnit(`invalid mass unit ${JSON.stringify(unitCell ?? '')} for listed mass ${v}`);
+    return undefined;
+  }
   return round7(v * f);
+}
+
+function canonicalOutput(file) {
+  const absolute = path.resolve(file);
+  // Resolve existing junctions/symlinks, including the parent of a new report.
+  return fs.existsSync(absolute) ? fs.realpathSync(absolute)
+    : path.join(fs.existsSync(path.dirname(absolute)) ? fs.realpathSync(path.dirname(absolute)) : path.dirname(absolute),
+      path.basename(absolute));
 }
 
 const close = (a, b, tol = 0.02) =>
@@ -448,14 +461,27 @@ const compatibleProfile = (kind, a, b) => !PROFILE_KINDS.has(kind)
  */
 export function main({
   argv = process.argv,
-  csvDir = argv.includes('--csv-dir') ? argv[argv.indexOf('--csv-dir') + 1] : (process.env.ROCKSIM_PARTS_DIR ?? ''),
+  csvDir,
   presetsPath = PRESETS_PATH,
-  dryRun = argv.includes('--dry-run'),
-  jsonOut = argv.includes('--json') ? argv[argv.indexOf('--json') + 1] : undefined,
+  dryRun,
+  jsonOut,
 } = {}) {
-  for (const [i, flag] of argv.entries()) {
-    if (['--csv-dir', '--json'].includes(flag)
-      && (!argv[i + 1] || argv[i + 1].startsWith('--'))) throw new Error(`${flag} requires a value`);
+  try {
+    const { values, tokens } = parseArgs({ args: argv.slice(2), tokens: true,
+      options: { 'csv-dir': { type: 'string' }, json: { type: 'string' }, 'dry-run': { type: 'boolean' } } });
+    for (const token of tokens) {
+      if (token.value !== undefined && !token.value.trim()) throw new Error(`--${token.name} requires a value`);
+    }
+    csvDir ??= values['csv-dir'] ?? process.env.ROCKSIM_PARTS_DIR ?? '';
+    dryRun ??= values['dry-run'] ?? false;
+    jsonOut ??= values.json;
+  } catch (error) {
+    console.error(`${error.message}\nOptions: --csv-dir <path>, --dry-run, --json <path>`);
+    return 4;
+  }
+  if (jsonOut && !path.relative(canonicalOutput(presetsPath), canonicalOutput(jsonOut))) {
+    console.error('--json must name a file other than the catalogue. Options: --csv-dir <path>, --dry-run, --json <path>');
+    return 4;
   }
   unmappedMaterials.clear();
   const db = JSON.parse(fs.readFileSync(presetsPath, 'utf8'));
@@ -506,8 +532,8 @@ need this to regenerate it.`);
       console.error(`${spec.file}: required RockSim CSV is missing from ${csvDir}. Nothing was written.`);
       return 1;
     }
-    const rows = parseCsv(file);
-    if (rows.length < 2 || !validHeader(rows, spec.kind)) {
+    const [header, ...rows] = parseCsv(file);
+    if (!rows.length || !validHeader(header.cells, rows, spec.kind)) {
       console.error(`${spec.file}: expected a RockSim header and data rows. Nothing was written.`);
       return 1;
     }
@@ -516,8 +542,8 @@ need this to regenerate it.`);
     const dims = PRIMARY_DIMS[spec.kind];
     const shoulders = SHOULDER_DIMS[spec.kind] ?? [];
 
-    for (let i = 1; i < rows.length; i++) {
-      const r = rows[i];
+    for (const { cells: r, lineNo } of rows) {
+      const location = `${spec.file} line ${lineNo}`;
       const manufacturer = (r[0] ?? '').trim();
       // Some rows (ProLine CRs, Madcow fiberglass couplers/cones) have no part
       // number but a perfectly good description — the description IS the
@@ -533,27 +559,37 @@ need this to regenerate it.`);
       const factor = lengthFactor(r[3]);
       if (partNo.toLowerCase() === 'test') {
         stats.skipped++;
-        report.badRows.push(`${spec.file} line ${i + 1}: ${manufacturer} "${partNo}" (test row in source data)`);
+        report.badRows.push(`${location}: ${manufacturer} "${partNo}" (test row in source data)`);
         continue;
       }
       if (!manufacturer || !partNo || r.length < 7 || factor === null) {
         stats.skipped++;
-        report.badRows.push(`${spec.file} line ${i + 1}: ${JSON.stringify(r.slice(0, 4))} (missing mfg/partNo or bad units)`);
+        report.badRows.push(`${location}: ${JSON.stringify(r.slice(0, 4))} (missing mfg/partNo or bad units)`);
         continue;
       }
       if (spec.kind === 'LaunchLug' && /\brail\s+buttons?\b/i.test(description)) {
         stats.skipped++;
-        report.badRows.push(`${spec.file} line ${i + 1}: ${manufacturer} ${partNo} (rail button, no matching preset kind)`);
+        report.badRows.push(`${location}: ${manufacturer} ${partNo} (rail button, no matching preset kind)`);
         continue;
       }
-      const fields = spec.parse(r, factor);
+      const negativeIndex = r.findIndex((cell, index) => index >= 4 && num(cell) < 0);
+      if (negativeIndex !== -1) {
+        stats.skipped++;
+        report.badRows.push(`${location}: ${manufacturer} ${partNo} (negative value in column ${negativeIndex + 1})`);
+        continue;
+      }
+      const fields = spec.parse(r, factor, message => {
+        const diagnostic = `${location}: ${message}`;
+        report.badRows.push(diagnostic);
+        console.warn(diagnostic);
+      });
       const { insideDiameter = 0, outsideDiameter, length } = fields;
       const usable = spec.kind === 'LaunchLug'
-        ? length > 0 && outsideDiameter > 0 && insideDiameter >= 0 && insideDiameter < outsideDiameter
+        ? length > 0 && outsideDiameter > 0 && insideDiameter < outsideDiameter
         : dims.some(d => typeof fields[d] === 'number' && fields[d] > 0);
       if (!usable) {
         stats.skipped++;
-        report.badRows.push(`${spec.file} line ${i + 1}: ${manufacturer} ${partNo} (no usable dimensions)`);
+        report.badRows.push(`${location}: ${manufacturer} ${partNo} (no usable dimensions)`);
         continue;
       }
       stats.parsed++;

@@ -301,7 +301,7 @@ describe('row 122: served headers match the app and its deployed scripts', () =>
 
   it('renders the complete release notes without scripts, including hostile text', () => {
     expect(renderReleaseNotes(CHANGELOG, PRE_VERSIONING_NOTE)).not.toMatch(/<script\b/i);
-    expect(renderReleaseNotes([{ version: '1.0', date: '', title: '<script>alert(1)</script>', items: ['<script>bad()</script>'] }], '<script>hostilePreNote()</script>'))
+    expect(renderReleaseNotes([{ version: '1.0', date: '2024-02-29', title: '<script>alert(1)</script>', items: ['<script>bad()</script>'] }], '<script>hostilePreNote()</script>'))
       .not.toMatch(/<script\b/i);
   });
 });

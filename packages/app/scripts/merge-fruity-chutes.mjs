@@ -43,6 +43,7 @@ import { atomicWriteFileSync } from './atomic-write.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { mfrKey, presetKey } from './manufacturers.mjs';
 import { PARTS_RECOVERY_CORRECTIONS } from './apply-preset-corrections.mjs';
 
@@ -119,6 +120,21 @@ export function mergeFruityChutes(db, data) {
   for (const m of data.models) {
     if (!Number.isFinite(m.massKg) || m.massKg <= 0) {
       throw new Error(`${m.sku}: published mass must be finite and positive (kg)`);
+    }
+    if (!Number.isFinite(m.diameterM) || m.diameterM <= 0) {
+      throw new Error(`${m.sku}: published diameter must be finite and positive (m)`);
+    }
+    if (!Number.isFinite(m.diameterIn) || m.diameterIn <= 0) {
+      throw new Error(`${m.sku}: published diameter must be finite and positive (in)`);
+    }
+    if (!Number.isFinite(m.weightOz) || m.weightOz <= 0) {
+      throw new Error(`${m.sku}: published weight must be finite and positive (oz)`);
+    }
+    if (!Number.isInteger(m.gores) || m.gores <= 0) {
+      throw new Error(`${m.sku}: published gores must be a positive integer`);
+    }
+    if (m.lineLengthM !== undefined && (!Number.isFinite(m.lineLengthM) || m.lineLengthM <= 0)) {
+      throw new Error(`${m.sku}: published line length must be finite and positive (m)`);
     }
   }
   const rows = db.presets;
@@ -210,8 +226,14 @@ export function mergeFruityChutes(db, data) {
   return { changes, added, models: data.models.length };
 }
 
-if (isMain(import.meta.url)) {
-  const write = process.argv.includes('--write');
+function main() {
+  let write;
+  try {
+    ({ values: { write } } = parseArgs({ options: { write: { type: 'boolean' } } }));
+  } catch (error) {
+    console.error(`${error.message}\nOptions: --write`);
+    return 4;
+  }
   const db = JSON.parse(readFileSync(DB_PATH, 'utf8'));
   const data = JSON.parse(readFileSync(DATA_PATH, 'utf8'));
   const { changes, added, models } = mergeFruityChutes(db, data);
@@ -221,8 +243,10 @@ if (isMain(import.meta.url)) {
     console.log(`  update ${c.partNo.padEnd(12)} (${c.sku})  ${parts.join(' | ')}`);
   }
   for (const a of added) console.log(`  add    ${a.partNo.padEnd(12)}  ${a.after.description}  [materials from ${a.kin}]`);
-  if (!write) { console.log('\nReport only. Re-run with --write to apply.'); process.exit(0); }
+  if (!write) { console.log('\nReport only. Re-run with --write to apply.'); return 0; }
   db.count = db.presets.length;
   atomicWriteFileSync(DB_PATH, `${JSON.stringify(db, null, 1)}\n`);
   console.log(`\nWrote ${DB_PATH} (${db.count} rows)`);
 }
+
+if (isMain(import.meta.url)) process.exitCode = main();

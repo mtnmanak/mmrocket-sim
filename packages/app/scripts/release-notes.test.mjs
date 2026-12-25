@@ -60,7 +60,7 @@ describe('the release-notes page', () => {
 
   it('refuses an empty changelog and a version that appears twice', () => {
     expect(() => renderReleaseNotes([], '')).toThrow(/empty/);
-    const e = { version: '1.0', date: 'd', title: 't', items: [] };
+    const e = { version: '1.0', date: '2024-02-29', title: 't', items: [] };
     expect(() => renderReleaseNotes([e, e], '')).toThrow(/twice/);
   });
 
@@ -69,7 +69,17 @@ describe('the release-notes page', () => {
   });
 
   it.each(['0', '0.1000', '0.197.1', '1.0'])('accepts numeric version segments %s', (version) => {
-    expect(renderReleaseNotes([{ version, items: [] }], '')).toContain(`id="v${version}"`);
+    expect(renderReleaseNotes([{ version, date: '2024-02-29', items: [] }], '')).toContain(`id="v${version}"`);
+  });
+
+  it.each(['2026-02-31', '2025-02-29', '2026-00-01', '2026-1-01'])('Dec21:S10b-17 rejects %s', date => {
+    expect(() => renderReleaseNotes([{ version: '1.0', date, items: [] }], '')).toThrow(/invalid release date/);
+  });
+
+  it('Dec21:S10b-17 refuses a valid date that disagrees with version.json at build time', () => {
+    const entry = { ...CHANGELOG[0], date: '2000-01-01' };
+    const plugin = releaseNotesPlugin([entry], PRE_VERSIONING_NOTE);
+    expect(() => plugin.generateBundle.call({ emitFile() {} })).toThrow(/version.json.*released/);
   });
 
   it('is plain HTML with no script, and links back to the app and its source', () => {
@@ -216,11 +226,11 @@ describe('summary leads and full notes', () => {
   });
 
   it.each([null, 'text', {}, [], [''], ['   '], [7], ['ok', null]])('rejects invalid summary %j', (summary) => {
-    expect(() => renderReleaseNotes([{ version: '0.197', items: [], summary }], '')).toThrow(/summary/);
+    expect(() => renderReleaseNotes([{ version: '0.197', date: '2024-02-29', items: [], summary }], '')).toThrow(/summary/);
   });
 
   it('keeps old releases without summaries and describes the two views accurately', () => {
-    const html = renderReleaseNotes([{ version: '0.196', title: 'Old', date: 'd', items: ['Old item'] }], '');
+    const html = renderReleaseNotes([{ version: '0.196', title: 'Old', date: '2024-02-29', items: ['Old item'] }], '');
     expect(html).toContain('<li>Old item</li>');
     expect(html).not.toContain('In short');
     expect(html).not.toContain('Full notes</p>');

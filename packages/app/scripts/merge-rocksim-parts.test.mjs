@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -43,6 +43,8 @@ describe('the unit tables', () => {
     expect(dim('18.7', MM)).toBe(0.0187);
     expect(dim('0', IN)).toBeUndefined();
     expect(dim('?', IN)).toBeUndefined();
+    expect(dim('-0.4', IN)).toBeUndefined(); // Dec21:S10b-g5
+    expect(massOf('-5', 'g')).toBeUndefined();
     expect(massOf('5', '2')).toBe(0.005);
     expect(massOf('0.13', '0')).toBe(round7(0.13 * OZ));
     for (const m of ['0', '', '?']) expect(massOf(m, '2'), `mass "${m}"`).toBeUndefined();
@@ -86,7 +88,7 @@ describe('main, on synthetic CSVs', () => {
     'TransitionDATA.CSV': ['Front Insert Len,Front Insert OD,Front OD,Length,Rear OD,Core Dia.,Rear Insert Len,Rear Insert OD,Thickness,Config,Material,CG Loc,Mass Units,Mass,Shape',
       '0,0,0,2,10,3,0,0,0,0,,,,,,conical'],
     'ParachuteDATA.CSV': ['n sides,OD,ID,Shroud Count,Shroud Len,Shroud Material,Chute Thickness,Chute Material,Mass Units,Mass',
-      '0,8,18,0,8,24,,,,,2,5'],
+      '0,8,18,0,8,24,,,,2,5'],
     'StreamerDATA.CSV': ['Length,Width,Thickness,Count,Material', '0,20,2,0.01,1,Mylar'],
   };
 
@@ -113,6 +115,65 @@ describe('main, on synthetic CSVs', () => {
   }
   const bt205 = { kind: 'BodyTube', manufacturer: 'Estes', partNo: 'BT205', insideDiameter: 0.018034,
     outsideDiameter: 0.0186944, length: 0.4572 };
+
+  it('Dec21:S10b-9 reports an invalid unit only for positive mass', () => {
+    const w = world(['', 'Example,A,a,0,1,1.1,4,Paper,,grm,5', 'Example,B,b,0,1,1.1,5,Paper,,grm,0'], []);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(w.run()).toBe(0);
+      expect(warn.mock.calls.filter(([message]) => message.includes('grm'))).toEqual([[expect.stringContaining('grm')]]);
+      expect(w.report().badRows).toEqual(['Body_tubeDATA.CSV line 3: invalid mass unit "grm" for listed mass 5']);
+      expect(w.presets()[0]).not.toHaveProperty('mass');
+    } finally {
+      warn.mockRestore();
+      rmSync(w.dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([['--dry-run'], ['--dryrun'], ['--json=']])('Dec21:S10b-2 and S10b-g10 protect catalogue bytes with %s', flag => {
+    const w = world([], []);
+    const presetsPath = join(w.dir, 'presets.json');
+    const before = readFileSync(presetsPath, 'utf8');
+    try {
+      const argv = flag === '--dry-run' ? [flag, '--json', presetsPath] : [flag];
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        expect(main({ argv: ['node', 'script', ...argv], csvDir: w.dir, presetsPath })).toBe(4);
+        if (flag === '--dryrun') expect(error).toHaveBeenCalledWith(expect.stringContaining("Unknown option '--dryrun'"));
+      } finally { error.mockRestore(); }
+      expect(readFileSync(presetsPath, 'utf8')).toBe(before);
+    } finally { rmSync(w.dir, { recursive: true, force: true }); }
+  });
+
+  it('Dec21:S10b-2 protects catalogue bytes through a directory junction', () => {
+    const w = world([], []);
+    const presetsPath = join(w.dir, 'presets.json');
+    const before = readFileSync(presetsPath, 'utf8');
+    const alias = join(w.dir, 'alias');
+    try {
+      symlinkSync(w.dir, alias, 'junction');
+      const argv = ['node', 'script', '--dry-run', '--json', join(alias, 'presets.json')];
+      expect(main({ argv, csvDir: w.dir, presetsPath })).toBe(4);
+      expect(readFileSync(presetsPath, 'utf8')).toBe(before);
+    } finally { rmSync(w.dir, { recursive: true, force: true }); }
+  });
+
+  it.each([
+    ['NoseconeDATA.CSV', '0,10,2,5,0,0,-1,conical,,,,,'],
+    ['TransitionDATA.CSV', '0,0,0,2,10,3,0,0,0,-1,,,,,,conical'],
+    ['Body_tubeDATA.CSV', '0,-1,1.1,4,Paper,,2,5'],
+  ])('Dec21:S10b-g5 skips a negative measurement in %s', (file, cells) => {
+    const w = world([], []);
+    try {
+      csv(w.dir, file, [
+        `Example,NEGATIVE,negative dimension,${cells}`,
+        `Fixture Company,Fixture Part,fixture,${fixtures[file]?.[1] ?? tube}`,
+      ]);
+      expect(w.run()).toBe(0);
+      expect(w.presets()).toEqual([]);
+      expect(w.report().badRows).toContainEqual(expect.stringContaining(`${file} line 2: Example NEGATIVE (negative value`));
+    } finally { rmSync(w.dir, { recursive: true, force: true }); }
+  });
 
   it('maps textual parabolic to the same ellipsoid as RockSim code 2', () => {
     expect(mapShape('parabolic')).toBe('ELLIPSOID');
