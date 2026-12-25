@@ -150,7 +150,7 @@ it('nozzle consumer rejects nonexistent profile Python before running extraction
   write({ tools: { python: stale } });
   vi.stubEnv('PYTHON', '');
   const { main } = await import('./build-nozzle-db.mjs');
-  const consume = () => main({ argv: [], source: dir, lokiSource: dir, lokiSheets: [] });
+  const consume = () => main({ argv: [], source: dir, lokiSource: dir, lokiSheets: [], sheetExits: [] });
   for (const detail of ['tools.python', stale, profilePath]) expect(consume).toThrow(detail);
 });
 
@@ -219,7 +219,7 @@ it.each(['flag', 'env', 'profile', 'default'])('nozzle extraction selects Python
     cp.execFileSync = command => { throw new Error('SELECTED:' + command); };
     syncBuiltinESMExports();
     const { main } = await import(${JSON.stringify(new URL('./build-nozzle-db.mjs', import.meta.url).href)});
-    try { main({ argv: [], source: ${JSON.stringify(dir)}, lokiSource: ${JSON.stringify(dir)}, lokiSheets: [],
+    try { main({ argv: [], source: ${JSON.stringify(dir)}, lokiSource: ${JSON.stringify(dir)}, lokiSheets: [], sheetExits: [],
       ${source === 'flag' ? "python: 'injected-python'," : ''} }); }
     catch (error) { console.log(error.message); }`;
   const result = spawnSync(process.execPath, ['--input-type=module', '--eval', code], {
