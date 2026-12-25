@@ -33,6 +33,7 @@ describe('the bundled motor catalogue', () => {
 
   it(`is less than ${MAX_AGE_DAYS} days old — run \`npm run motors:refresh\` if this fails`, () => {
     const ageDays = (Date.now() - Date.parse(motors.generated)) / 86_400_000;
+    expect(ageDays, `motors.json generated ${motors.generated} is in the future`).toBeGreaterThanOrEqual(0);
     expect(ageDays, `motors.json generated ${motors.generated}, ${Math.floor(ageDays)} days ago`)
       .toBeLessThan(MAX_AGE_DAYS);
   });

@@ -38,15 +38,15 @@
  *   npm run trf:bbcode -- "docs/TRF Blurbs/TRF Blurb - 2026-08-27 v0.072-v0.075.txt"
  *
  * Writes "<same name> BBCODE.txt" beside the input, checks tag balance, and checks the length.
- * On ANY failure nothing is written AND a stale BBCODE.txt from an earlier run is moved aside
- * to "<same name> BBCODE.OUTDATED.txt" — see quarantineStale() for why that matters.
+ * On a caught publish failure the tool attempts to remove every new output and names any it cannot remove.
+ * Stale output is moved to .OUTDATED.txt names first. See quarantineStale() for why that matters.
+ * A hard kill between final renames can leave a partial new set.
  *
  * The CLI lives in main() behind an entry-point guard so the helpers above can be imported
  * and unit-tested; importing this module must never run the CLI or call process.exit.
  */
 import { isMain } from './is-main.mjs';
-import { existsSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
-import { atomicWriteFileSync as writeFileSync } from '../packages/app/scripts/atomic-write.mjs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 /**
@@ -396,7 +396,10 @@ export function existingPartPaths(src) {
   const dir = dirname(src) || '.';
   const re = new RegExp('^' + escapeRe(stem) + ' BBCODE \\(\\d+ of \\d+\\)\\.txt$', 'i');
   let names;
-  try { names = readdirSync(dir); } catch { return []; }
+  try { names = readdirSync(dir); } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return [];
+  }
   return names.filter((f) => re.test(f)).map((f) => join(dir, f));
 }
 
@@ -408,16 +411,27 @@ function quarantineStale(dst) {
   return stale;
 }
 
-function fail(message, dst) {
-  console.error(message);
-  const stale = dst && quarantineStale(dst);
-  if (stale) {
-    console.error(
-      `\nA BBCode file from an earlier run was beside it and would still have pasted cleanly.\n`
-      + `Moved aside to: ${stale}\n`
-      + `Fix the .txt and re-run — the .txt is the source of truth.`);
+function publishPosts(paths, parts) {
+  const stage = mkdtempSync(join(dirname(paths[0]), '.bbcode-'));
+  const staged = paths.map(path => join(stage, basename(path)));
+  const published = [];
+  try {
+    parts.forEach((part, i) => writeFileSync(staged[i], part, 'utf8'));
+    paths.forEach((path, i) => {
+      renameSync(staged[i], path);
+      published.push(path);
+    });
+  } catch (error) {
+    const left = published.filter(path => {
+      try { rmSync(path, { force: true }); return false; }
+      catch { return true; }
+    });
+    if (left.length) throw new Error(`${error.message}\nDo not post; could not remove:\n  ${left.join('\n  ')}`, { cause: error });
+    throw error;
+  } finally {
+    try { rmSync(stage, { recursive: true, force: true }); }
+    catch (error) { console.error(`Could not remove the temporary folder ${stage}: ${error.message}`); }
   }
-  process.exit(1);
 }
 
 function main(argv) {
@@ -436,64 +450,49 @@ function main(argv) {
     console.error(`NOT FOUND: ${src}\nPass the path to the edited plain-text blurb.`);
     process.exit(1);
   }
-
   const dst = bbcodePathFor(src);
-  const bb = toBBCode(readFileSync(src, 'utf8'));
-
-  // Tags first: a split of malformed BBCode is malformed twice over.
-  const problems = checkTags(bb);
-  if (problems.length) {
-    fail('TAG PROBLEMS (nothing written):\n  ' + problems.join('\n  '), dst);
-  }
-
   let parts;
+  let paths;
   try {
+    const stuck = [];
+    for (const path of [dst, ...existingPartPaths(src)]) {
+      try {
+        const stale = quarantineStale(path);
+        if (stale) console.log(`Moved aside to: ${stale}`);
+      } catch (error) { stuck.push(`${path}: ${error.message}`); }
+    }
+    if (stuck.length) throw new Error('Do not post; could not move aside:\n  ' + stuck.join('\n  '));
+    const bb = toBBCode(readFileSync(src, 'utf8'));
+    if (!bb.trim()) throw new Error('The draft has no postable text.');
+    const problems = checkTags(bb);
+    if (problems.length) throw new Error('TAG PROBLEMS:\n  ' + problems.join('\n  '));
+
     parts = splitBBCode(bb);
-  } catch (e) {
-    fail(`TOO LONG AND CANNOT BE SPLIT: ${e.message}\nNothing was written.`, dst);
+    if (parts.length === 1 && postLength(bb) <= TRF_POST_LIMIT) parts = [bb];
+    const over = partsOverLimit(parts);
+    if (over.length) {
+      throw new Error('SPLIT PRODUCED AN UNPOSTABLE PART:\n  '
+        + over.map(p => `part ${p.n} of ${parts.length}: ${p.len} characters`).join('\n  '));
+    }
+    paths = parts.length === 1 ? [dst] : parts.map((_, i) => bbcodePartPathFor(src, i + 1, parts.length));
+    publishPosts(paths, parts);
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
     return;
   }
 
-  // The one job this script has is never to write a file TRF will refuse, and until now
-  // nothing checked: the summary printed "each inside TRF's 10000-char limit" as a constant
-  // string, so a splitter bug shipped with exit code 0 and a reassuring message.
-  const over = partsOverLimit(parts);
-  if (over.length) {
-    fail(
-      'SPLIT PRODUCED AN UNPOSTABLE PART (nothing written):\n  '
-      + over.map((p) => `part ${p.n} of ${parts.length}: ${p.len} characters, `
-        + `${p.len - TRF_POST_LIMIT} over the limit`).join('\n  ')
-      + '\nThat is a bug in splitBBCode, not in the draft — the draft did not do anything '
-      + 'wrong.', dst);
-    return;
-  }
-
-  if (parts.length === 1) {
-    // A multi-part set from an earlier, longer draft must not survive beside it.
-    for (const stale of existingPartPaths(src)) quarantineStale(stale);
-    writeFileSync(dst, bb, 'utf8');
-    console.log(`wrote ${dst} (${postLength(bb)} chars as TRF counts them, ${Buffer.byteLength(bb)} bytes)`);
-    console.log(`tags balanced; fits TRF's ${TRF_POST_LIMIT}-char limit - ${TRF_POST_LIMIT - postLength(bb)} to spare.`);
-    return;
-  }
-
-  // Likewise a single-file BBCode from an earlier, shorter draft, and any part file from an
-  // earlier split that this one will NOT overwrite (a 4-part set becoming a 2-part set).
-  quarantineStale(dst);
-  const willWrite = new Set(
-    parts.map((_, i) => basename(bbcodePartPathFor(src, i + 1, parts.length))));
-  for (const stale of existingPartPaths(src)) {
-    if (!willWrite.has(basename(stale))) quarantineStale(stale);
-  }
   parts.forEach((part, i) => {
-    const path = bbcodePartPathFor(src, i + 1, parts.length);
-    writeFileSync(path, part, 'utf8');
-    console.log(`wrote ${path} (${postLength(part)} chars as TRF counts them, `
+    console.log(`wrote ${paths[i]} (${postLength(part)} chars as TRF counts them, `
       + `${Buffer.byteLength(part)} bytes)`);
   });
   // One measure for every number printed in a run. This total used to be `bb.length`, so it
   // was smaller than the sum of the parts printed two lines above it.
   const total = parts.reduce((n, part) => n + postLength(part), 0);
+  if (parts.length === 1) {
+    console.log(`tags balanced; fits TRF's ${TRF_POST_LIMIT}-char limit - ${TRF_POST_LIMIT - total} to spare.`);
+    return;
+  }
   console.log(
     `tags balanced; ${total} chars as TRF counts them, split into ${parts.length} posts, `
     + `each verified inside TRF's ${TRF_POST_LIMIT}-char limit. Post them in order - the `

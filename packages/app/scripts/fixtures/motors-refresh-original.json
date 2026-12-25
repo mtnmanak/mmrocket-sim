@@ -2,7 +2,7 @@
   "publish": {
     "header": [
       "needs: refresh",
-      "if: needs.refresh.outputs.open-pr == 'true'",
+      "if: github.repository == 'mtnmanak/mmrocket-sim' && github.ref == 'refs/heads/main' && needs.refresh.result == 'success'",
       "runs-on: ubuntu-24.04",
       "timeout-minutes: 10",
       "permissions:",
@@ -29,12 +29,97 @@
         ]
       },
       {
+        "name": "Check the shared refresh branch",
+        "run": [
+          "ref=\"refs/heads/$BRANCH\"",
+          "closed_run=$(gh pr list --base main --head \"$BRANCH\" --state closed --json comments,isCrossRepository \\",
+          "--jq '[[.[] | select(.isCrossRepository | not)][0].comments[]? | select(.author.login == \"github-actions\" or .author.login == \"github-actions[bot]\") | .body | capture(\"^Refresh run (?<run>[0-9]+) found no catalogue or curve changes against main\\\\.\") | .run | tonumber] | max // 0')",
+          "if [[ \"$closed_run\" -gt \"$GITHUB_RUN_NUMBER\" ]]; then",
+          "echo 'A newer refresh already closed the proposal. Dispatch a new refresh from main.' >&2",
+          "exit 1",
+          "fi",
+          "remote_ref=$(git ls-remote --refs origin \"$ref\")",
+          "remote_head=${remote_ref%%[[:space:]]*}",
+          "head=${remote_head:-$(gh pr list --base main --head \"$BRANCH\" --state all --json headRefOid,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].headRefOid // empty')}",
+          "if [ -n \"$head\" ]; then",
+          "commit=$(gh api \"repos/$GITHUB_REPOSITORY/commits/$head\")",
+          "published_run=$(jq -r '.commit.message | split(\"\\n\") | map(select(test(\"^Refresh-Run-Number: [0-9]+$\"))) | last // \"\" | sub(\"^Refresh-Run-Number: \"; \"\")' <<< \"$commit\")",
+          "published_base=$(gh api \"repos/$GITHUB_REPOSITORY/compare/main...$head\" --jq '.merge_base_commit.sha')",
+          "relation=$(gh api \"repos/$GITHUB_REPOSITORY/compare/$published_base...$GITHUB_SHA\" --jq '.status')",
+          "if [[ \"$relation\" != ahead && \"$relation\" != identical ]] ||",
+          "[[ -n \"$published_run\" && \"$published_run\" -gt \"$GITHUB_RUN_NUMBER\" ]]; then",
+          "echo 'A newer refresh already owns this branch. Dispatch a new refresh from main.' >&2",
+          "exit 1",
+          "fi",
+          "fi",
+          "echo \"head=$remote_head\" >> \"$GITHUB_OUTPUT\""
+        ],
+        "if": null,
+        "envKeys": [
+          "GH_TOKEN"
+        ],
+        "configuration": [
+          "name: Check the shared refresh branch",
+          "id: branch",
+          "env:",
+          "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
+          "run: |",
+          "ref=\"refs/heads/$BRANCH\"",
+          "closed_run=$(gh pr list --base main --head \"$BRANCH\" --state closed --json comments,isCrossRepository \\",
+          "--jq '[[.[] | select(.isCrossRepository | not)][0].comments[]? | select(.author.login == \"github-actions\" or .author.login == \"github-actions[bot]\") | .body | capture(\"^Refresh run (?<run>[0-9]+) found no catalogue or curve changes against main\\\\.\") | .run | tonumber] | max // 0')",
+          "if [[ \"$closed_run\" -gt \"$GITHUB_RUN_NUMBER\" ]]; then",
+          "echo 'A newer refresh already closed the proposal. Dispatch a new refresh from main.' >&2",
+          "exit 1",
+          "fi",
+          "remote_ref=$(git ls-remote --refs origin \"$ref\")",
+          "remote_head=${remote_ref%%[[:space:]]*}",
+          "head=${remote_head:-$(gh pr list --base main --head \"$BRANCH\" --state all --json headRefOid,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].headRefOid // empty')}",
+          "if [ -n \"$head\" ]; then",
+          "commit=$(gh api \"repos/$GITHUB_REPOSITORY/commits/$head\")",
+          "published_run=$(jq -r '.commit.message | split(\"\\n\") | map(select(test(\"^Refresh-Run-Number: [0-9]+$\"))) | last // \"\" | sub(\"^Refresh-Run-Number: \"; \"\")' <<< \"$commit\")",
+          "published_base=$(gh api \"repos/$GITHUB_REPOSITORY/compare/main...$head\" --jq '.merge_base_commit.sha')",
+          "relation=$(gh api \"repos/$GITHUB_REPOSITORY/compare/$published_base...$GITHUB_SHA\" --jq '.status')",
+          "if [[ \"$relation\" != ahead && \"$relation\" != identical ]] ||",
+          "[[ -n \"$published_run\" && \"$published_run\" -gt \"$GITHUB_RUN_NUMBER\" ]]; then",
+          "echo 'A newer refresh already owns this branch. Dispatch a new refresh from main.' >&2",
+          "exit 1",
+          "fi",
+          "fi",
+          "echo \"head=$remote_head\" >> \"$GITHUB_OUTPUT\""
+        ]
+      },
+      {
+        "name": "Close a superseded pull request",
+        "run": [
+          "n=$(gh pr list --base main --head \"$BRANCH\" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')",
+          "if [ -n \"$n\" ]; then",
+          "gh pr close \"$n\" --comment \"Refresh run $GITHUB_RUN_NUMBER found no catalogue or curve changes against main. This proposal is superseded.\"",
+          "fi"
+        ],
+        "if": "needs.refresh.outputs.open-pr == 'false'",
+        "envKeys": [
+          "GH_TOKEN"
+        ],
+        "configuration": [
+          "name: Close a superseded pull request",
+          "if: needs.refresh.outputs.open-pr == 'false'",
+          "env:",
+          "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
+          "run: |",
+          "n=$(gh pr list --base main --head \"$BRANCH\" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')",
+          "if [ -n \"$n\" ]; then",
+          "gh pr close \"$n\" --comment \"Refresh run $GITHUB_RUN_NUMBER found no catalogue or curve changes against main. This proposal is superseded.\"",
+          "fi"
+        ]
+      },
+      {
         "name": null,
         "run": null,
-        "if": null,
+        "if": "needs.refresh.outputs.open-pr == 'true'",
         "envKeys": [],
         "configuration": [
           "uses: actions/download-artifact@<pin>",
+          "if: needs.refresh.outputs.open-pr == 'true'",
           "with:",
           "name: motors-refresh",
           "path: ${{ runner.temp }}/refresh"
@@ -48,27 +133,30 @@
           "git config user.name 'github-actions[bot]'",
           "git config user.email '41898282+github-actions[bot]@users.noreply.github.com'",
           "git add -- \"$DATA/motors.json\" \"$DATA/motorCurves.json\" \"$DATA/userGuide.ts\"",
-          "git commit -F \"$RUNNER_TEMP/refresh/commit-msg.txt\"",
-          "git push --force \\",
+          "git commit -F \"$RUNNER_TEMP/refresh/commit-msg.txt\" --trailer \"Refresh-Run-Number: $GITHUB_RUN_NUMBER\"",
+          "git push --force-with-lease=\"refs/heads/$BRANCH:$EXPECTED_HEAD\" \\",
           "\"https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git\" \\",
           "\"HEAD:refs/heads/$BRANCH\""
         ],
-        "if": null,
+        "if": "needs.refresh.outputs.open-pr == 'true'",
         "envKeys": [
-          "GH_TOKEN"
+          "GH_TOKEN",
+          "EXPECTED_HEAD"
         ],
         "configuration": [
           "name: Commit onto the refresh branch",
+          "if: needs.refresh.outputs.open-pr == 'true'",
           "env:",
           "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
+          "EXPECTED_HEAD: ${{ steps.branch.outputs.head }}",
           "run: |",
           "cp \"$RUNNER_TEMP/refresh/motors.json\" \"$RUNNER_TEMP/refresh/motorCurves.json\" \\",
           "\"$RUNNER_TEMP/refresh/userGuide.ts\" \"$DATA/\"",
           "git config user.name 'github-actions[bot]'",
           "git config user.email '41898282+github-actions[bot]@users.noreply.github.com'",
           "git add -- \"$DATA/motors.json\" \"$DATA/motorCurves.json\" \"$DATA/userGuide.ts\"",
-          "git commit -F \"$RUNNER_TEMP/refresh/commit-msg.txt\"",
-          "git push --force \\",
+          "git commit -F \"$RUNNER_TEMP/refresh/commit-msg.txt\" --trailer \"Refresh-Run-Number: $GITHUB_RUN_NUMBER\"",
+          "git push --force-with-lease=\"refs/heads/$BRANCH:$EXPECTED_HEAD\" \\",
           "\"https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git\" \\",
           "\"HEAD:refs/heads/$BRANCH\""
         ]
@@ -76,7 +164,7 @@
       {
         "name": "Open or update the pull request",
         "run": [
-          "n=$(gh pr list --head \"$BRANCH\" --state open --json number --jq '.[0].number // empty')",
+          "n=$(gh pr list --base main --head \"$BRANCH\" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')",
           "if [ -z \"$n\" ]; then",
           "n=$(gh pr create --base main --head \"$BRANCH\" \\",
           "--title \"$(cat \"$RUNNER_TEMP/refresh/pr-title.txt\")\" \\",
@@ -90,16 +178,17 @@
           "fi",
           "gh pr edit \"$n\" --add-assignee mtnmanak || echo \"(could not assign; PR is open regardless)\""
         ],
-        "if": null,
+        "if": "needs.refresh.outputs.open-pr == 'true'",
         "envKeys": [
           "GH_TOKEN"
         ],
         "configuration": [
           "name: Open or update the pull request",
+          "if: needs.refresh.outputs.open-pr == 'true'",
           "env:",
           "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
           "run: |",
-          "n=$(gh pr list --head \"$BRANCH\" --state open --json number --jq '.[0].number // empty')",
+          "n=$(gh pr list --base main --head \"$BRANCH\" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')",
           "if [ -z \"$n\" ]; then",
           "n=$(gh pr create --base main --head \"$BRANCH\" \\",
           "--title \"$(cat \"$RUNNER_TEMP/refresh/pr-title.txt\")\" \\",
@@ -119,7 +208,7 @@
   "refresh": {
     "header": [
       "needs: week",
-      "if: github.repository == 'mtnmanak/mmrocket-sim' && needs.week.outputs.run == 'true'",
+      "if: github.repository == 'mtnmanak/mmrocket-sim' && github.ref == 'refs/heads/main' && needs.week.outputs.run == 'true'",
       "runs-on: ubuntu-24.04",
       "timeout-minutes: 90",
       "permissions:",
@@ -214,7 +303,9 @@
         "name": "Deploy gate on the refreshed data — tests",
         "run": "npm test",
         "if": null,
-        "envKeys": ["REQUIRE_STABILITY_WORKER"],
+        "envKeys": [
+          "REQUIRE_STABILITY_WORKER"
+        ],
         "configuration": [
           "name: Deploy gate on the refreshed data — tests",
           "env:",

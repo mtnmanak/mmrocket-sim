@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { classifyRun, smallestOldSpace, PROBE, measureOptions, generationOptions, summarizeRuns, type MemoryRun } from '../scripts/import-memory.mjs';
+import { bundle, classifyRun, smallestOldSpace, PROBE, measureOptions, generationOptions, summarizeRuns, type MemoryRun } from '../scripts/import-memory.mjs';
 import { build } from 'esbuild';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +13,10 @@ const script = fileURLToPath(new URL('../scripts/import-memory.mjs', import.meta
 const dataUrl = (source: string) => 'data:text/javascript,' + encodeURIComponent(source);
 
 describe('import-memory CLI value options', () => {
+  it('Dec21:S8a-6 rejects repeated options', () => {
+    expect(() => measureOptions(['--baseline', '.', '--shape', 'rows', '--shape', 'samples']))
+      .toThrow('Repeated measurement argument: --shape');
+  });
   it.each([[], ['Infinity'], ['-1'], ['1.5'], ['1', '0'], ['1', 'Infinity'], ['1', '52', 'out', 'typo']])(
     'rejects invalid generation domains before creating scratch files: %j', (...args) => {
       expect(() => generationOptions(args)).toThrow('gen');
@@ -94,6 +98,28 @@ describe('import-memory CLI value options', () => {
     expect(child.stderr).toContain(diagnostic);
     expect(child.stdout).toBe('');
   });
+});
+
+it('Dec21:S8a-b5 uses the measured checkout engine even without workspace links', async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'import-memory-engine-'));
+  try {
+    const checkout = join(scratch, 'measured');
+    const engine = join(checkout, 'packages', 'engine');
+    mkdirSync(engine, { recursive: true });
+    writeFileSync(join(engine, 'package.json'), JSON.stringify({ main: './index.mjs', type: 'module' }));
+    const entry = join(checkout, 'probe.mjs');
+    const output = join(scratch, 'bundle.mjs');
+    writeFileSync(entry, "import * as engine from '@online-openrocket/engine'; export { engine };");
+    await expect(bundle(entry, output, checkout)).rejects.toThrow('Build the engine in the measured checkout first');
+    writeFileSync(join(engine, 'index.mjs'), "export const marker = 'measured-engine-marker';");
+    await bundle(entry, output, checkout);
+    expect(readFileSync(output, 'utf8')).toContain('measured-engine-marker');
+    writeFileSync(join(scratch, 'outside.mjs'), "export const marker = 'outside-engine-marker';");
+    writeFileSync(join(engine, 'package.json'), JSON.stringify({ main: '../../../outside.mjs', type: 'module' }));
+    await expect(bundle(entry, output, checkout)).rejects.toThrow('outside the measured checkout');
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });
 
 it('loads the generator bundle and writes one datapoint with all 52 declared types', () => {

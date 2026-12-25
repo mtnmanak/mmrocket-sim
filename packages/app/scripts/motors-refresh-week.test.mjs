@@ -61,7 +61,7 @@ describe('motors-refresh.yml: one refresh a week', () => {
     expect(jobAt('week')).toBeLessThan(jobAt('refresh'));
     const job = content(WEEK);
     expect(job.slice(0, 7)).toEqual([
-      "if: github.repository == 'mtnmanak/mmrocket-sim'",
+      "if: github.repository == 'mtnmanak/mmrocket-sim' && github.ref == 'refs/heads/main'",
       'runs-on: ubuntu-24.04',
       'timeout-minutes: 5',
       'permissions:',
@@ -89,7 +89,7 @@ describe('motors-refresh.yml: one refresh a week', () => {
   it('gates the refresh job (and so the publish job) on the week check', () => {
     expect(content(REFRESH).slice(0, 2)).toEqual([
       'needs: week',
-      "if: github.repository == 'mtnmanak/mmrocket-sim' && needs.week.outputs.run == 'true'",
+      "if: github.repository == 'mtnmanak/mmrocket-sim' && github.ref == 'refs/heads/main' && needs.week.outputs.run == 'true'",
     ]);
   });
 });

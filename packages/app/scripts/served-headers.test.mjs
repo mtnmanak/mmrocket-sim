@@ -80,7 +80,10 @@ describe('row 122: served headers match the app and its deployed scripts', () =>
     expect(csp.get('object-src')).toEqual(["'none'"]);
     expect(csp.get('img-src')).toEqual(["'self'", 'data:', 'blob:']);
     expect(csp.get('style-src')).toEqual(["'self'", "'unsafe-inline'"]);
-    expect(csp.has('form-action')).toBe(false);
+    expect([...csp.keys()].sort()).toEqual([
+      'base-uri', 'connect-src', 'default-src', 'font-src', 'frame-ancestors',
+      'img-src', 'object-src', 'script-src', 'style-src', 'worker-src',
+    ]);
   });
 
   it('reports added or changed inline scripts, removed scripts, and deleted hashes', () => {
@@ -217,6 +220,13 @@ describe('row 122: served headers match the app and its deployed scripts', () =>
   const withDirectives = (directives) => headersText.replace('; style-src', `; ${directives}; style-src`);
 
   it.each([
+    ['inline style override', withDirectives("style-src-elem 'self'"), [
+      'Expected inline styles to be allowed by style-src-elem',
+    ], html.replace('</head>', '<style>body{margin:0}</style></head>')],
+    ['Dec21:S11-4 stylesheet override', withDirectives("style-src-elem 'none'"), [
+      "Expected 'self' in style-src-elem for stylesheets",
+    ]],
+    ['Dec21:S11-b7 sandbox override', withDirectives('sandbox'), ['Unexpected CSP directive: sandbox']],
     ['manifest-src', withDirectives("manifest-src 'none'"), [expect.stringContaining('manifest-src')]],
     ['script-src without self', headersText.replace("script-src 'self' ", 'script-src '), [
       "Expected 'self' in script-src for the app entry module",

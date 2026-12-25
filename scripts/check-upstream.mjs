@@ -143,6 +143,7 @@ function stoppedService(err) {
 /** Services that stopped this run → the section they stopped in; and the closing summary's lines. */
 const stops = new Map();
 const unrun = [];
+const optionalSkips = [];
 const stopIn = (service, section) => { if (!stops.has(service)) stops.set(service, section); };
 
 async function request(url, read, signal, init = {}) {
@@ -348,9 +349,16 @@ async function checkMaterials() {
   try {
     const { openrocketSrcRoot } = await import('./openrocket-src.mjs');
     src = openrocketSrcRoot();
-    if (!src) throw new Error('unset');
-  } catch {
-    say('  skip  no reference checkout configured on this machine (openrocketSource in ~/.machine/machine.json or OPENROCKET_SRC) — not a verdict');
+  } catch (error) {
+    const reason = 'reference checkout configuration: ' + error.message;
+    say(`  skip  ${reason} — not a verdict`);
+    optionalSkips.push(`3. OpenRocket 24.12 built-in materials — skipped: ${reason}`);
+    return;
+  }
+  if (!src) {
+    const reason = 'no reference checkout configured on this machine (openrocketSource in ~/.machine/machine.json or OPENROCKET_SRC)';
+    say(`  skip  ${reason} — not a verdict`);
+    optionalSkips.push(`3. OpenRocket 24.12 built-in materials — skipped: ${reason}`);
     return;
   }
   const file = `${src}/core/src/main/java/info/openrocket/core/database/Databases.java`;
@@ -359,6 +367,7 @@ async function checkMaterials() {
     java = readFileSync(file, 'utf8');
   } catch {
     say(`  skip  ${file} not readable — not a verdict`);
+    optionalSkips.push(`3. OpenRocket 24.12 built-in materials — skipped: ${file} not readable`);
     return;
   }
   for (const [name, expect] of ELASTIC_CORD) {
@@ -435,7 +444,9 @@ export async function checkThrustCurve(getJson = json, getPublishedBytes = readP
   // curve bundle together.
   checked++;
   const generated = snapshot.generated;
-  const ageDays = generated ? Math.floor((Date.now() - Date.parse(generated)) / 86_400_000) : NaN;
+  const stamp = /^\d{4}-\d{2}-\d{2}$/.test(generated ?? '') ? Date.parse(generated) : NaN;
+  const validDate = Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0, 10) === generated;
+  const ageDays = validDate ? Math.floor((Date.now() - stamp) / 86_400_000) : NaN;
   let publishedCheck = null;
   if (ageDays > CATALOGUE_MAX_AGE_DAYS) {
     try {
@@ -446,6 +457,9 @@ export async function checkThrustCurve(getJson = json, getPublishedBytes = readP
   if (!Number.isFinite(ageDays)) {
     flag('motors.json carries no readable `generated` date — cannot judge its age. Run `npm run motors:refresh`.');
     notes.push('motor catalogue date unreadable');
+  } else if (ageDays < 0) {
+    flag(`motors.json was generated ${generated}, after today UTC. Run \`npm run motors:refresh\` with the correct clock.`);
+    notes.push('motor catalogue date is in the future');
   } else if (publishedCheck) {
     say(`  ok   motors.json checked ${publishedCheck}, unchanged; data generated ${generated}; ${bundled} motors`);
   } else if (ageDays > CATALOGUE_MAX_AGE_DAYS) {
@@ -594,19 +608,16 @@ export async function checkMotorCorrections(getJson = json) {
  *     — because that is the figure release notes quote, and v0.120's said
  *     "every 98 mm motor" while four in-production 98 mm motors had no row.
  */
-function checkNozzles() {
+function checkNozzles(readData = readFileSync) {
   say('');
   say('5. The nozzle database against the bundled catalogue');
   const dataDir = join(here, '..', 'packages', 'app', 'src', 'data');
-  let nozzles;
-  let snapshot;
-  try {
-    nozzles = JSON.parse(readFileSync(join(dataDir, 'nozzles.json'), 'utf8'));
-    snapshot = JSON.parse(readFileSync(join(dataDir, 'motors.json'), 'utf8'));
-  } catch {
-    say('  skip  nozzles.json or motors.json is missing or unreadable — not a verdict');
-    return;
-  }
+  const read = name => {
+    try { return JSON.parse(readData(join(dataDir, name), 'utf8')); }
+    catch (error) { throw new Error(`${name} is missing or unreadable: ${error.message}`, { cause: error }); }
+  };
+  const nozzles = read('nozzles.json');
+  const snapshot = read('motors.json');
   const byId = new Map(snapshot.motors.map((m) => [m.motorId, m]));
   const joined = nozzles.motors.filter((r) => r.motorId);
   if (nozzles.catalogueGenerated !== snapshot.generated) {
@@ -639,25 +650,30 @@ function checkNozzles() {
   const byRow = new Map(joined.map((r) => [r.motorId, r]));
   const stated = nozzles.coverage?.byManufacturer ?? {};
   const off = [];
+  const empty = { inProduction: 0, withNozzleRow: 0, withExitDiameter: 0, missing: [] };
   for (const maker of Object.keys(stated)) {
     const now = new Map();
     for (const m of snapshot.motors) {
       if (m.manufacturerAbbrev !== maker || m.availability === 'OOP') continue;
       const mm = String(m.diameter);
-      if (!now.has(mm)) now.set(mm, { inProduction: 0, withNozzleRow: 0, withExitDiameter: 0 });
+      if (!now.has(mm)) now.set(mm, { ...empty, missing: [] });
       const e = now.get(mm);
       e.inProduction++;
       const row = byRow.get(m.motorId);
       if (row) {
         e.withNozzleRow++;
         if (row.exitDiameterM !== undefined) e.withExitDiameter++;
-      }
+      } else e.missing.push(m.designation);
     }
     const said = stated[maker].byCasingDiameterMm ?? {};
-    for (const [mm, e] of now) {
-      const s = said[mm];
-      if (!s || s.inProduction !== e.inProduction || s.withNozzleRow !== e.withNozzleRow
-        || s.withExitDiameter !== e.withExitDiameter) off.push([maker, mm, e, s]);
+    for (const mm of new Set([...now.keys(), ...Object.keys(said)])) {
+      const e = now.get(mm) ?? empty;
+      const s = said[mm] ?? empty;
+      if (s.inProduction !== e.inProduction || s.withNozzleRow !== e.withNozzleRow
+        || s.withExitDiameter !== e.withExitDiameter
+        || JSON.stringify([...(s.missing ?? [])].sort()) !== JSON.stringify(e.missing.sort())) {
+        off.push([maker, mm, e, s]);
+      }
     }
   }
   if (!off.length) {
@@ -672,8 +688,9 @@ function checkNozzles() {
   } else {
     for (const [maker, mm, e, s] of off) {
       flag(`nozzles.json coverage for ${maker} ${mm} mm says `
-        + `${s ? `${s.withNozzleRow} rows / ${s.withExitDiameter} exits of ${s.inProduction}` : 'nothing'}, `
-        + `the catalogue now gives ${e.withNozzleRow} / ${e.withExitDiameter} of ${e.inProduction}.`);
+        + `${s.withNozzleRow} rows / ${s.withExitDiameter} exits of ${s.inProduction} `
+        + `(no row for: ${s.missing?.join(' ') || 'none'}), the catalogue now gives `
+        + `${e.withNozzleRow} / ${e.withExitDiameter} of ${e.inProduction} (no row for: ${e.missing.join(' ') || 'none'}).`);
     }
     notes.push('nozzle coverage figures are stale — regenerate before quoting one in a release note');
   }
@@ -723,7 +740,7 @@ export function aerotechDocumentLinks(html, base) {
     at = end + 1;
     const tag = page.slice(start, at);
     if (!/^<a(?=[\s/>]|$)/i.test(tag)) continue;
-    const match = [...markupAttributes(tag.slice(2, -1).replace(/\/\s*$/, ''), true)]
+    const match = [...markupAttributes(tag.slice(2, -1), true)]
       .find(([name]) => name.toLowerCase() === 'href');
     if (!match) continue;
     const href = match[1].replace(/&amp;/gi, '&').replace(/&#(\d+);/g, (_all, n) => String.fromCodePoint(Number(n)));
@@ -901,6 +918,10 @@ export function openMeteoHourlyProblems(body, elevationM) {
         out.push(`hourly.${k} does not match hourly.time`);
       }
     }
+    if (!['temperature_2m', 'surface_pressure', 'wind_speed_10m']
+      .some(key => Array.isArray(item.hourly[key]) && item.hourly[key].some(Number.isFinite))) {
+      out.push('no usable surface weather data');
+    }
   }
   return out;
 }
@@ -958,6 +979,7 @@ export async function main(checks = DEFAULT_CHECKS, advisories = checkAdvisories
   failedHosts.clear();
   stops.clear();
   unrun.length = 0;
+  optionalSkips.length = 0;
   let status;
   try {
     say('Upstream vigilance check — READ ONLY, nothing here is written to the repo.');
@@ -989,7 +1011,8 @@ export async function main(checks = DEFAULT_CHECKS, advisories = checkAdvisories
       for (const line of unrun) say(`  ${line}`);
       for (const n of notes) say(`  - ${n}`);
     } else if (moved === 0) {
-      say(`All ${checked} watched value(s) in sections 1–6 are where this repo expects them.`);
+      say(optionalSkips.length ? `${checked} watched value(s) checked; none moved.`
+        : `All ${checked} watched value(s) in sections 1–6 are where this repo expects them.`);
       status = 0;
     } else {
       say(`${moved} of ${checked} watched value(s) MOVED:`);
@@ -999,6 +1022,7 @@ export async function main(checks = DEFAULT_CHECKS, advisories = checkAdvisories
         + 'or packages/app/scripts/motor-corrections.mjs (motors), or re-read the AeroTech delay sources.');
       status = 1;
     }
+    for (const line of optionalSkips) say(`  ${line}`);
     if (coverageNotes.length) {
       say('');
       say('Coverage notes:');

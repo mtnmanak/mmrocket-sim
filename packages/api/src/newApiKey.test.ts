@@ -71,9 +71,28 @@ it('strips one PowerShell UTF-8 BOM before hashing', () => {
   }
 });
 
+it('Dec21:S8a-4 refuses the same credential under another name without echoing it', () => {
+  const other = TEST_KEYS.replace('test:', 'other:');
+  const result = runFixed(['test', '--hash', other], { input: TEST_KEY });
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe('');
+  expect(result.stderr).toContain('already registered under another name');
+  expect(result.stderr).not.toContain(TEST_KEY);
+});
+
+it('Dec21:S8a-4 refuses a generated key that is already registered without printing it', () => {
+  const key = Buffer.alloc(32, 42).toString('base64url');
+  const digest = createHash('sha256').update(key).digest('hex');
+  const result = runFixed(['test', 'other:' + digest]);
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe('');
+  expect(result.stderr).toContain('already registered under another name');
+  expect(result.stderr).not.toContain(key);
+});
+
 it('prints all existing keys and the new hash on one pasteable secret line', () => {
   const existing = 'older:' + 'a'.repeat(64);
-  const other = TEST_KEYS.replace('test:', 'other:');
+  const other = 'other:' + 'b'.repeat(64);
   const result = runFixed(['test', '--hash', existing, other], { input: TEST_KEY });
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toBe(existing + ',' + other + ',' + TEST_KEYS + '\n');

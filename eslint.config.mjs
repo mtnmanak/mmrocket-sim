@@ -199,6 +199,17 @@ const JS_XML_PARSER_RESTRICTION = {
     + 'through services/xmlParse.ts. A non-browser ENTRY installs it with setXmlParser(jsXmlParser); '
     + 'nothing the app ships may import it, its packages, or the test-only parity cases.',
 };
+const TEST_SUPPORT_DYNAMIC_IMPORT = restrictDynamicImport(
+  /(?:^|\/)[^/]*\.testSupport(?:\.[^/]*)?$/i, TEST_SUPPORT_RESTRICTION.message);
+const JS_XML_PARSER_DYNAMIC_IMPORT = restrictDynamicImport(
+  /^(?:saxes|@xmldom\/[^/]+|css-select)(?:\/|$)|(?:^|\/)(?:xmlParse(?:Js|Parity)(?:\.[^/]*)?$|headless(?:\.[^/]*)?(?:\/|$))/i,
+  JS_XML_PARSER_RESTRICTION.message);
+const BROWSER_GLOBAL_RESTRICTIONS = ['error',
+  ...['process', 'Buffer', 'require', '__dirname', '__filename', 'global', 'setImmediate']
+    .map((name) => ({ name, message: `${name} is Node-only: it does not exist in the browser this source ships to.` })),
+  { name: 'isNaN', message: 'Global isNaN coerces its argument. Use Number.isNaN, or num/numOrNull (tree/nodeNum.ts).' },
+  { name: 'isFinite', message: "Global isFinite coerces its argument (isFinite('') is true). Use Number.isFinite." },
+];
 
 export default tseslint.config(
   {
@@ -393,12 +404,7 @@ export default tseslint.config(
       // number reader here is Number.isFinite by design (tree/nodeNum.ts).
       // 0 hits in shipped source (2026-09-22, audit Step A); the tests block below
       // turns it off, because tests DO run under Node.
-      'no-restricted-globals': ['error',
-        ...['process', 'Buffer', 'require', '__dirname', '__filename', 'global', 'setImmediate']
-          .map((name) => ({ name, message: `${name} is Node-only: it does not exist in the browser this source ships to.` })),
-        { name: 'isNaN', message: 'Global isNaN coerces its argument. Use Number.isNaN, or num/numOrNull (tree/nodeNum.ts).' },
-        { name: 'isFinite', message: "Global isFinite coerces its argument (isFinite('') is true). Use Number.isFinite." },
-      ],
+      'no-restricted-globals': BROWSER_GLOBAL_RESTRICTIONS,
       // The rest of Step A, each measured at 0 hits in shipped source the same
       // day, so each is a pure ratchet. The one test-side hit is no-new-func in
       // src/tree/cluster.test.ts, which evaluates the carved Java source's own
@@ -499,11 +505,21 @@ export default tseslint.config(
   },
 
   {
-    files: ['packages/app/src/**/*.{js,mjs}'],
+    files: ['packages/{api,app,engine}/src/**/*.{js,mjs}'],
     ignores: ['**/*.test.*', '**/*.testSupport.*'],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [NODE_BUILTIN_IMPORT] }],
-      'no-restricted-syntax': ['error', NODE_BUILTIN_DYNAMIC_IMPORT],
+      'no-restricted-imports': ['error', { patterns: [NODE_BUILTIN_IMPORT, TEST_SUPPORT_RESTRICTION] }],
+      'no-restricted-syntax': ['error', NODE_BUILTIN_DYNAMIC_IMPORT, NAMED_EXPORT_RESTRICTION, TEST_SUPPORT_DYNAMIC_IMPORT],
+    },
+  },
+  {
+    files: ['packages/app/src/**/*.{js,mjs}'],
+    ignores: ['**/*.test.*', '**/*.testSupport.*', 'packages/app/src/headless/**'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [NODE_BUILTIN_IMPORT, TEST_SUPPORT_RESTRICTION, JS_XML_PARSER_RESTRICTION] }],
+      'no-restricted-syntax': ['error', NODE_BUILTIN_DYNAMIC_IMPORT, NAMED_EXPORT_RESTRICTION,
+        TEST_SUPPORT_DYNAMIC_IMPORT, JS_XML_PARSER_DYNAMIC_IMPORT],
+      'no-restricted-globals': BROWSER_GLOBAL_RESTRICTIONS,
     },
   },
 
@@ -703,14 +719,14 @@ export default tseslint.config(
       'packages/app/scripts/motor-samples.mjs',
       'packages/app/scripts/simfile-identity.mjs',
       'packages/app/scripts/matcher-engine-name.mjs',
+      'packages/app/scripts/aerotech-delay-policy.mjs',
     ],
     rules: {
       'no-console': 'error',
+      'no-restricted-globals': BROWSER_GLOBAL_RESTRICTIONS,
       'no-restricted-syntax': ['error', NAMED_EXPORT_RESTRICTION,
         { ...NODE_BUILTIN_DYNAMIC_IMPORT, message: DUAL_USE_NODE_BUILTIN_MESSAGE },
-        restrictDynamicImport(/(?:^|\/)[^/]*\.testSupport(?:\.[^/]*)?$/i, TEST_SUPPORT_RESTRICTION.message),
-        restrictDynamicImport(/^(?:saxes|@xmldom\/[^/]+|css-select)(?:\/|$)|(?:^|\/)(?:xmlParse(?:Js|Parity)(?:\.[^/]*)?$|headless(?:\.[^/]*)?(?:\/|$))/i,
-          JS_XML_PARSER_RESTRICTION.message),
+        TEST_SUPPORT_DYNAMIC_IMPORT, JS_XML_PARSER_DYNAMIC_IMPORT,
       ],
       'no-restricted-imports': ['error', {
         patterns: [

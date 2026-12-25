@@ -43,6 +43,7 @@ import ts from 'typescript';
 // the two font licences and the icon sprite's usage note. They ship because
 // sync-brand.mjs vendors the folder whole and --verify checks every file.
 export const DELIBERATELY_UNCACHED = [
+  /^(?:LICENSE|THIRD-PARTY-NOTICES)\.txt$/,
   /^sw\.js$/, /^workbox-[0-9a-f]+\.js$/, /^version\.json$/, /^_headers$/, /^releases\//, /^sitemap\.xml$/, /^404\.html$/,
   /^brand\/brand-manifest\.json$/, /^brand\/tokens\.json$/, /^brand\/fonts\/OFL-[A-Za-z]+\.txt$/, /^brand\/icons\/USAGE\.md$/,
 ];
@@ -147,8 +148,17 @@ export function checkDist(distDir) {
   if (!files.includes('sw.js')) {
     throw new Error(`no sw.js in ${distDir} — the PWA plugin did not generate a service worker`);
   }
-  if (!files.includes('404.html')) {
-    throw new Error('The build must include 404.html.');
+  for (const file of ['404.html', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt']) {
+    if (!files.includes(file)) throw new Error(`The build must include ${file}.`);
+  }
+  const notices = readFileSync(join(distDir, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
+  const workboxNotices = new Set(Array.from(notices.matchAll(/^(workbox-[\w-]+) \S+ — /gm), ([, name]) => name));
+  for (const file of files.filter(name => /^workbox-[0-9a-f]+\.js$/.test(name))) {
+    const runtime = readFileSync(join(distDir, file), 'utf8');
+    for (const [, module] of runtime.matchAll(/workbox:([\w-]+):\d+[\w.+-]*/g)) {
+      const name = `workbox-${module}`;
+      if (!workboxNotices.has(name)) throw new Error(`THIRD-PARTY-NOTICES.txt must include ${name}.`);
+    }
   }
   const worker = readFileSync(join(distDir, 'sw.js'), 'utf8');
   if (!worker.includes("type !== 'MMR_PRECACHE_READY'")) {

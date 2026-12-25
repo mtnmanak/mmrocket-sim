@@ -106,6 +106,14 @@ it('uses JAVA_HOME > profile jdk17 > newest portable directory > named error', (
   expect(() => findJavaHome(options)).toThrow('Missing jdk17');
 });
 
+it('Dec21:S5b-13 orders portable JDK versions numerically', () => {
+  const home = dir;
+  for (const name of ['jdk-17.0.9', 'jdk-17.0.17+9', 'jdk-17.0.17+10']) {
+    mkdirSync(join(home, '.online-openrocket', name), { recursive: true });
+  }
+  expect(findJavaHome({ env: {}, home })).toBe(join(home, '.online-openrocket', 'jdk-17.0.17+10'));
+});
+
 it('ignores a nonexistent JAVA_HOME for both profile and portable fallback', () => {
   env.JAVA_HOME = join(dir, 'missing-java');
   write({ jdk17: dir });

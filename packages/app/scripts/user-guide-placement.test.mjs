@@ -5,6 +5,13 @@ import { compileGuide } from '../../../scripts/build-user-guide.mjs';
 const html = () => [...compileGuide().ts.matchAll(/"html": (".*")/g)]
   .map((match) => JSON.parse(match[1])).join('\n');
 
+it('Dec21:S5b-1 and Dec21:S5b-2 link to the shipped license files', () => {
+  const rendered = html();
+  for (const name of ['LICENSE.txt', 'THIRD-PARTY-NOTICES.txt']) {
+    expect(rendered).toContain(`href="https://mmrsim.mountainmanrockets.com/${name}"`);
+  }
+});
+
 it('Dec21:S4a-4 names Auto-align fin sets in the canted plate instructions', () => {
   expect(html().includes('<strong>🧭 Auto-align fin sets</strong> also checks whether a canted plate')).toBe(true);
 });
