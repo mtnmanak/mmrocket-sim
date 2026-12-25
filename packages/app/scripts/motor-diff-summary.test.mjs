@@ -354,6 +354,17 @@ describe('renderMarkdown', () => {
     expect(changedBody).toContain('availability regular → OOP');
   });
 
+  it('Dec21:S10c-14 and Dec21:S10c-g11 describe availability as changed and include curve changes', () => {
+    expect(changedBody.split('\n').find(line => line.includes('CHANGELOG line')))
+      .toContain('(+1 new, -1 withdrawn, 1 changed). 1 motor had curve-bundle changes.');
+  });
+
+  it('Dec21:S10c-5 names both local regeneration steps in the merge checklist', () => {
+    const checklist = changedBody.split('### Before merging')[1];
+    expect(checklist).toContain('build-nozzle-db.mjs');
+    expect(checklist).toContain('extract-aerotech-delays.py');
+  });
+
   it.each([
     [{ digests: ['a-new-digest'] }, 'digests'],
     [{ samples: [[0, 4]] }, 'thrust samples'],

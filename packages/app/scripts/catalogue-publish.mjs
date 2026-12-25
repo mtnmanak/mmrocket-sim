@@ -32,6 +32,8 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { hasSimFileIdentity } from './simfile-identity.mjs';
 import { curveFileIdentity, curveFileMultiset, diffCurveFiles } from './curve-file-diff.mjs';
 import { projectNozzleRow } from '../src/services/nozzleProjection.mjs';
+import { catalogueIdsMatch } from './fetch-motor-db.mjs';
+import { noteField } from '../src/services/noteField.ts';
 import { hasCurveCurationMetadata, hasTraceableCurveId, isQuarantinedCurveFile, QUARANTINED_CURVE_FILES } from '../src/services/curveCuration.mjs';
 import { DEFAULT_MAX_JSON_BYTES, getBytesCapped } from '../src/services/net.ts';
 
@@ -97,10 +99,11 @@ export function unorderedCurveContentHash(bytes) {
   return contentHash(jsonBytes({ ...doc, curves }));
 }
 
-// Only these root fields are run-specific in catalogueDocument/curvesDocument.
+// Root generation dates and refresh bookkeeping do not trigger publication.
 // A motor's updatedOn and the nested nozzleData dates are source data.
 export function contentHash(bytes) {
-  const { generated: _generated, catalogueGenerated: _catalogueGenerated, ...content } = JSON.parse(Buffer.from(bytes).toString('utf8'));
+  const { generated: _generated, catalogueGenerated: _catalogueGenerated, catalogueIdSha256: _catalogueIdSha256,
+    advertisedSimulatorFiles: _advertisedSimulatorFiles, ...content } = JSON.parse(Buffer.from(bytes).toString('utf8'));
   return hash(JSON.stringify(canonical(content)));
 }
 
@@ -133,6 +136,11 @@ function dataConflicts(row, files) {
   return conflicts;
 }
 
+export function nozzleCasingDiffers(motor, nozzle) {
+  return Number.isFinite(motor?.diameter) && Number.isFinite(nozzle?.casingDiameterMm)
+    && motor.diameter !== nozzle.casingDiameterMm;
+}
+
 /** Attach public nozzle data and known record/curve conflicts before planning. */
 export function joinCatalogueNozzles(motorsBytes, nozzles, curvesBytes) {
   checkSnapshotSize('motors', motorsBytes);
@@ -155,8 +163,14 @@ export function joinCatalogueNozzles(motorsBytes, nozzles, curvesBytes) {
   }
   const curves = curvesBytes === undefined ? {} : JSON.parse(Buffer.from(curvesBytes).toString('utf8'))?.curves;
   let count = 0;
+  const nozzleDiameterConflicts = [];
   const rows = motors.motors.map(row => {
-    const nozzle = byId.get(row.motorId);
+    let nozzle = byId.get(row.motorId);
+    if (nozzleCasingDiffers(row, nozzle)) {
+      const name = noteField(`${row.manufacturerAbbrev ?? row.manufacturer ?? ''} ${row.designation ?? ''} (${row.motorId})`.trim(), 160);
+      nozzleDiameterConflicts.push(`${name} lists ${row.diameter} mm with a ${nozzle.casingDiameterMm} mm nozzle casing`);
+      nozzle = undefined;
+    }
     const files = curves && Object.hasOwn(curves, row.motorId) ? curves[row.motorId] : undefined;
     const conflicts = dataConflicts(row, Array.isArray(files)
       ? files.filter(file => hasSimFileIdentity(file) && hasTraceableCurveId(row.motorId, file.simfileId)
@@ -164,11 +178,16 @@ export function joinCatalogueNozzles(motorsBytes, nozzles, curvesBytes) {
     if (nozzle) count++;
     return { ...row, ...(nozzle ? { nozzle } : {}), ...(conflicts.length ? { dataConflicts: conflicts } : {}) };
   });
+  // A single mismatch can be withheld and reviewed. Multiple mismatches suggest a stale join.
+  if (nozzleDiameterConflicts.length > 1) {
+    throw new Error(`${nozzleDiameterConflicts.length} nozzle casing diameter conflicts; rebuild the nozzle database:\n`
+      + nozzleDiameterConflicts.join('\n'));
+  }
   return { motorsBytes: Buffer.from(JSON.stringify({ ...motors,
     source: `${motors.source ?? THRUSTCURVE_SOURCE}; ${NOZZLE_SOURCE}`,
     ...(Array.isArray(motors.fields) ? { fields: [...motors.fields, 'nozzle', 'dataConflicts'] } : {}),
     nozzleData: { generated, catalogueGenerated, source, rule, count }, motors: rows,
-  })), unusedNozzleRows };
+  })), unusedNozzleRows, nozzleDiameterConflicts };
 }
 
 /** Freeze the two builtin-only fetchers' output before npm can execute dependencies. */
@@ -254,6 +273,7 @@ export function planPublication({ motorsBytes, curvesBytes, previousManifest, pr
     throw new Error('Invalid catalogue delayAdjustable. Expected a boolean when supplied.');
   }
   const ids = new Set(motors.motors.map((m) => m.motorId));
+  if (!catalogueIdsMatch(motors, curves)) throw new Error('Pair mismatch: catalogue motor IDs differ from the curve bundle stamp');
   if (Object.keys(curves.curves).some((id) => !ids.has(id))) throw new Error('Pair mismatch: curve motor id absent from catalogue rows');
   const motorsHash = hash(motorsBytes), curvesHash = hash(curvesBytes);
   const current = previousManifest?.snapshots.find((s) => s.id === previousManifest.current);
@@ -358,7 +378,7 @@ export function publicationSummary(plan, { motorsBytes, curvesBytes, previousMot
     if (!previous) continue;
     const beforeDoc = JSON.parse(Buffer.from(previous)), afterDoc = JSON.parse(Buffer.from(next));
     const keys = new Set([...Object.keys(beforeDoc), ...Object.keys(afterDoc)]);
-    const roots = [...keys].filter((key) => !['generated', 'catalogueGenerated', payload].includes(key)
+    const roots = [...keys].filter((key) => !['generated', 'catalogueGenerated', 'catalogueIdSha256', 'advertisedSimulatorFiles', payload].includes(key)
       && !isDeepStrictEqual(beforeDoc[key], afterDoc[key]));
     if (roots.length) otherContent.push(`${kind} root fields: ${roots.join(', ')}`);
     const order = (doc) => kind === 'motors' ? doc.motors.map((row) => row.motorId)
@@ -386,10 +406,11 @@ export function publicationSummary(plan, { motorsBytes, curvesBytes, previousMot
     `Motors: ${entry.motors.count} (${entry.motors.bytes} bytes).`,
     `Curves: ${entry.curves.motors} motors, ${entry.curves.files} files (${entry.curves.bytes} bytes).`];
   if (nozzleJoin) {
-    const { rawMotorsBytes, unusedNozzleRows } = nozzleJoin;
+    const { rawMotorsBytes, unusedNozzleRows, nozzleDiameterConflicts = [] } = nozzleJoin;
     lines.push(`Frozen input sha256: motors ${hash(rawMotorsBytes)}; curves ${hash(curvesBytes)}.`,
       `Joined candidate sha256: motors ${hash(motorsBytes)}.`,
       `Nozzle data: ${nozzleData.count} catalogue rows joined. ${unusedNozzleRows} keyed nozzle row${unusedNozzleRows === 1 ? '' : 's'} had no catalogue match. Motors input: ${rawMotorsBytes.length} bytes before the join, ${motorsBytes.length} after.`);
+    for (const conflict of nozzleDiameterConflicts) lines.push(`Nozzle withheld: ${conflict}.`);
   } else {
     lines.push(`Input sha256: motors ${hash(motorsBytes)}; curves ${hash(curvesBytes)}.`);
   }
@@ -552,11 +573,16 @@ export async function uploadPublication(dir, {
       const manifestBytes = jsonBytes(manifest), file = join(temp, 'checked-manifest.json');
       if (manifestBytes.length > DEFAULT_MAX_JSON_BYTES) throw new Error('Checked manifest exceeds 256 KiB');
       writeFileSync(file, manifestBytes);
-      const put = await aws('put-object', 'manifest.json', ['--body', file, '--content-type', CONTENT_TYPE,
-        '--cache-control', MANIFEST_CACHE, '--if-match', initial.etag]);
-      if (!success(put)) {
-        const latest = await getLive();
-        if (!latest.bytes || hash(latest.bytes) !== hash(manifestBytes)) throw failure('Checked manifest conditional PUT failed', put);
+      let failed;
+      try {
+        const put = await aws('put-object', 'manifest.json', ['--body', file, '--content-type', CONTENT_TYPE,
+          '--cache-control', MANIFEST_CACHE, '--if-match', initial.etag]);
+        if (!success(put)) failed = failure('Checked manifest conditional PUT failed', put);
+      } catch (error) { failed = error; }
+      if (failed) {
+        let latest;
+        try { latest = await getLive(); } catch { throw failed; }
+        if (!latest.bytes || hash(latest.bytes) !== hash(manifestBytes)) throw failed;
       }
       receipt(manifestBytes, live.current);
       return 'checked';
@@ -700,6 +726,7 @@ export async function main(argv = process.argv.slice(2), { env = process.env, st
       freeze: ['motors', 'curves', 'out'], upload: ['plan'], verify: ['base', 'plan'], 'fetch-previous': ['base', 'out'] };
     if (!Object.hasOwn(allowed, command)) throw new Error('Expected fetch-previous, freeze, plan, upload, or verify subcommand');
     const { values } = parseArgs({ args, options: Object.fromEntries(allowed[command].map((k) => [k, { type: 'string' }])) });
+    for (const [key, value] of Object.entries(values)) if (!value.trim()) throw new Error(`--${key} requires a value`);
     const required = command === 'plan' ? ['motors', 'curves', 'previous', 'out', 'source-run-id', 'fetched-at'] : allowed[command];
     for (const key of required) if (!values[key]) throw new Error(`Missing --${key}`);
     if (command === 'upload') {
@@ -756,7 +783,7 @@ export async function main(argv = process.argv.slice(2), { env = process.env, st
       if (source.error || source.status !== 0) throw new Error(`Cannot read committed nozzle snapshot at ${commit}:${NOZZLE_PATH}`);
       let nozzles;
       try { nozzles = JSON.parse(source.stdout); } catch { throw new Error('Invalid JSON in committed nozzle snapshot'); }
-      const { motorsBytes, unusedNozzleRows } = joinCatalogueNozzles(rawMotorsBytes, nozzles, curvesBytes);
+      const { motorsBytes, unusedNozzleRows, nozzleDiameterConflicts } = joinCatalogueNozzles(rawMotorsBytes, nozzles, curvesBytes);
       const previousBytes = {}, unavailable = [];
       if (previousManifest) {
         const current = previousManifest.snapshots.find((s) => s.id === previousManifest.current);
@@ -788,7 +815,7 @@ export async function main(argv = process.argv.slice(2), { env = process.env, st
       const plan = planPublication({ motorsBytes, curvesBytes, previousManifest, previousManifestBytes, previousMotorsBytes, previousCurvesBytes,
         previousSnapshotUnavailable: unavailable.length > 0, commit, sourceRunId: values['source-run-id'], fetchedAt: values['fetched-at'], sourceAttempt: values['source-attempt'] });
       const summary = publicationSummary(plan, { motorsBytes, curvesBytes, previousMotorsBytes, previousCurvesBytes,
-        unavailable, hasPrevious: !!previousManifest, nozzleJoin: { rawMotorsBytes, unusedNozzleRows } });
+        unavailable, hasPrevious: !!previousManifest, nozzleJoin: { rawMotorsBytes, unusedNozzleRows, nozzleDiameterConflicts } });
       stagePublication(plan, values.out);
       if (values.summary) writeFileSync(values.summary, summary);
       else stderr(summary);

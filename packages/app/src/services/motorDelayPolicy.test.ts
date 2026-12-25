@@ -6,6 +6,18 @@ import { loadoutMotorNames } from './motorLabels.js';
 import { defaultDelay } from './thrustcurve.js';
 import { AEROTECH_DELAY_POLICY, AEROTECH_RMS_SHIPPED_DELAYS, VERIFIED_FIXED_DELAY_SUFFIXES } from '../../scripts/aerotech-delay-policy.mjs';
 
+it('Dec21:S10c-g7 gives every shipped AeroTech hobby-case reload a reviewed fixed delay policy', () => {
+  const hobbyCases = /^RMS(?:[- ](?:18\/20|24\/40|24\/60|29\/40-120)$|[- ]R\/C(?:[- ]|$))/i;
+  const highPowerStyle = /^HP-|-\d+(?:\.\d+)?A$/i;
+  const rows = MOTOR_DB.filter(m => m.manufacturerAbbrev === 'AeroTech' && m.type === 'reload'
+    && hobbyCases.test(m.caseInfo?.trim() ?? '') && !highPowerStyle.test(m.designation));
+  expect(rows.length).toBeGreaterThan(0);
+  const missing = rows.filter(m => !Object.hasOwn(AEROTECH_DELAY_POLICY, m.designation) || delayPolicy(m).kind !== 'fixed')
+    .map(m => `${m.designation} (${m.caseInfo})`);
+  expect(missing, 'Add the manufacturer-verified entries in packages/app/scripts/aerotech-delay-policy.mjs, then run '
+    + '`node ../../node_modules/vitest/vitest.mjs run src/services/motorDelayPolicy.test.ts --project app` from packages/app.').toEqual([]);
+});
+
 function row(designation: string, manufacturerAbbrev = 'AeroTech', options: Partial<MotorDbEntry> = {}): MotorDbEntry {
   return {
     motorId: designation, designation, manufacturerAbbrev, commonName: designation, impulseClass: 'F',

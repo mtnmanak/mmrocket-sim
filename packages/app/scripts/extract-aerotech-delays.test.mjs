@@ -105,6 +105,7 @@ function run(docs, transcriptions = { documents: [], unread: [] }, averageDisput
     return `    @{ Case = '${folder}'; Name = '${rel.slice(rel.lastIndexOf('/') + 1, -4)}'; Url = 'https://example.invalid/${i}.pdf' }`;
   });
   writeFileSync(join(certDocs, 'Download-CertDocs.ps1'), `$Docs = @(\n${entries.join('\n')}\n)\n`);
+  if (options.missingLetter) rmSync(join(certDocs, options.missingLetter));
   writeFileSync(join(dir, 'motors.json'), JSON.stringify({
     generated: '2026-10-11',
     motors: [{ motorId: 'id-e99w', manufacturerAbbrev: 'AeroTech', designation: 'E99W', type: hardwareType }],
@@ -128,10 +129,11 @@ m.AVERAGE_DISPUTED = {tuple(e[:2]): set(e[2]) for e in json.loads(sys.argv.pop(1
 m.DISPUTED = {path: set(nominals) for path, nominals in json.loads(sys.argv.pop(1)).items()}
 sys.exit(m.main(sys.argv[1:]))`;
   const res = spawnSync(python, ['-c', bootstrap, JSON.stringify(averageDisputed), JSON.stringify(options.disputed ?? {}),
-    '--source', dir, '--motors', join(dir, 'motors.json'),
-    '--join', join(dir, 'join.json'), '--average-join', join(dir, 'average-join.json'),
-    '--transcriptions', join(dir, 'transcriptions.json'), '--out', out,
-    '--watch-out', join(dir, 'watch.json'), ...(options.inventory ? ['--text-average-inventory'] : [])],
+    '--source', dir, ...(options.inventory ? ['--text-average-inventory', ...(options.inventoryArgs ?? [])] : [
+      '--motors', join(dir, 'motors.json'), '--join', join(dir, 'join.json'),
+      '--average-join', join(dir, 'average-join.json'), '--transcriptions', join(dir, 'transcriptions.json'),
+      '--out', out, '--watch-out', options.aliasOutputs ? out : join(dir, 'watch.json'),
+    ])],
     // Synthetic sources replace both hand-join tables.
   { encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
   return { ...res, json: existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : null,
@@ -154,6 +156,122 @@ const traLetter = (pairs = '4 sec= 4.50 sec, 7 sec=7.00 sec') => [
   delayLine(pairs),
   [[72, 'Sincerely,']],
 ];
+
+describe.skipIf(!hasPyMuPDF)('Dec21 certification table refusals', { timeout: 30_000 }, () => {
+  const narPath = 'NAR/Test Single-Use/E99W.pdf';
+  const four = [[72, '1'], [140, 'E99-4W'], [260, '1.50'], [320, '4.50']];
+
+  it.each([
+    ['Dec21:S10c-9 plugged horizontal heading', [
+      [[72, 'Delay Time(sec.)'], [200, '4'], [250, 'Plugged'], [310, '7']],
+      [[72, 'Delay(sec.)'], [200, '4.50'], [310, '7.00']],
+    ], /summary settings \[7\] s missing/],
+    ['Dec21:S10c-g6 unmeasured vertical row', [
+      [[72, 'Delay Time'], [200, 'Measured Delay'], [320, 'Initial Mass']],
+      [[72, '4'], [200, 'N.A.'], [320, '35.0']],
+      [[72, '7'], [200, '7.00'], [320, '35.0']],
+    ], /summary settings \[7\] s missing/],
+    ['Dec21:S10c-b12 duplicate vertical nominal', [
+      [[72, 'Delay Time'], [200, 'Measured Delay'], [320, 'Initial Mass']],
+      [[72, '4'], [200, '4.90'], [320, '35.0']],
+      [[72, '4'], [200, '4.50'], [320, '35.0']],
+    ], /average summary repeats nominal 4 s/],
+    ['Dec21:S10c-b12 duplicate horizontal nominal', [
+      [[72, 'Delay Time(sec.)'], [200, '4'], [250, '4']],
+      [[72, 'Delay(sec.)'], [200, '4.90'], [250, '4.50']],
+    ], /average summary repeats nominal 4 s/],
+  ])('refuses %s', (_case, averages, message) => {
+    const result = run({ [narPath]: report({ averages, motors: [four], summary: [] }) });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(narPath);
+    expect(result.stderr).toMatch(message);
+    expect(result.json).toBeNull();
+  });
+
+  it.each([
+    ['Dec21:S10c-10 duplicate Actual nominal', [[[72, '4'], [100, '2.5 to 5.5'], [200, '4.50']]], /Actual delay summary repeats nominal 4 s/],
+    ['Dec21:S10c-g6 malformed Actual nominal', [[[72, '?'], [100, '2.5 to 5.5'], [200, '4.50']]], /malformed nominal beside Actual/],
+    ['Dec21:S10c-g6 malformed final nominal without a range', [[[72, '?'], [200, '4.50']]], /malformed nominal beside Actual/],
+    ['Dec21:S10c-g6 malformed nominal before a decimal range', [
+      [[72, '?'], [200, '4.50']],
+      [[72, '5.5 to 8.5'], [140, '7'], [200, '7.00']],
+    ], /malformed nominal beside Actual/],
+  ])('refuses %s', (_case, tail, message) => {
+    const result = run({ [narPath]: report({ averages: [], motors: [four], summary: [
+      [[72, 'Range'], [140, 'Indicated'], [200, 'Actual'], [240, 'Actual']],
+      [[72, '4'], [100, '2.5 to 5.5'], [200, '4.50'], [240, '4.10']],
+      ...tail,
+    ] }) });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(narPath);
+    expect(result.stderr).toMatch(message);
+    expect(result.json).toBeNull();
+  });
+
+  it('Dec21:S10c-g6 accepts prose below the Actual table', () => {
+    const result = run({ [narPath]: [...report(), [[175, 'Refer to section 21 for details.']]] });
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it('Dec21:S10c-g6 leaves a bare number under the next heading out of the delay column', () => {
+    const rows = [
+      [[72, 'Delay Time'], [200, 'Measured Delay'], [285, 'Initial Propellant Mass in Grams']],
+      [[72, '10'], [285, '12.4']],
+    ];
+    const result = run({ [textPath]: rows }, undefined, [], 'SU', { inventory: true });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).documents[textPath].averages).toEqual({});
+  });
+
+  it.each([false, true])('Dec21:S10c-9 checks numbers beside Plugged in average-only inventory (stray: %s)', stray => {
+    const rows = [
+      [[72, 'Delay Time(sec.)'], [200, '4'], [250, 'Plugged'], [310, '7']],
+      [[72, 'Delay(sec.)'], [200, '4.50'], ...(stray ? [[250, '9.99']] : []), [310, '7.00']],
+    ];
+    const result = run({ [textPath]: rows }, undefined, [], 'SU', { inventory: true });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).documents[textPath].averages).toEqual(stray ? {} : { 4: 4.5, 7: 7 });
+  });
+
+  it.each([false, true])('Dec21:S10c-11 refuses a missing inventoried delay PDF (inventory: %s)', inventory => {
+    const result = run({ [narPath]: report() }, undefined, [], 'SU', { inventory, missingLetter: narPath });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('certification PDFs missing');
+    expect(result.stderr).toContain(narPath);
+  });
+
+  it.each(['--motors', '--transcriptions'])('Dec21:S10c-g9 refuses %s in text-average inventory mode', option => {
+    const result = run({ [textPath]: narSummary() }, undefined, [], 'SU', {
+      inventory: true, inventoryArgs: [option, 'unused.json'],
+    });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toMatch(/--text-average-inventory cannot be combined/);
+  });
+
+  it('Dec21:S10c-b11 refuses a NAR motor table cut off before Average', () => {
+    const result = run({ [narPath]: report({ averages: [], motors: [four], end: [], summary: [] }) });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(narPath);
+    expect(result.stderr).toMatch(/no Average\/Avg ending/);
+  });
+
+  it('Dec21:S10c-8 refuses a TMT delay table cut off before Casing Temp.', () => {
+    const result = run({ [letterPath]: [
+      [[72, 'Number of Motors Tested'], [350, '6']],
+      [[72, 'Delay Time Data'], [230, '4 s'], [350, '4.4, 4.5, 4.6 s']],
+    ] });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(letterPath);
+    expect(result.stderr).toMatch(/no Casing Temp\. ending/);
+  });
+
+  it('Dec21:S10c-b10 refuses an aliased watch output before generating either file', () => {
+    const result = run({ [narPath]: report() }, undefined, [], 'SU', { aliasOutputs: true });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toMatch(/aliases an input or another output/);
+    expect(result.json).toBeNull();
+  });
+});
 
 describe.skipIf(!hasPyMuPDF)('text-layer printed averages', { timeout: 30_000 }, () => {
   it.each([[textPath, narSummary], [letterPath, traLetter]])('reads %s by coordinates, separately from samples', (path, make) => {

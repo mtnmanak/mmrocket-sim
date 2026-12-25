@@ -1,30 +1,52 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { contentHash, freezeInputs, joinCatalogueNozzles, main, planPublication, publicationSummary, readPublication, stagePublication,
+import { fileURLToPath } from 'node:url';
+import { contentHash, freezeInputs, joinCatalogueNozzles, main, nozzleCasingDiffers, planPublication, publicationSummary, readPublication, stagePublication,
   uploadPublication, validateCheckUpdate, validateInputs, validatePreviousManifest, verifyPublication } from './catalogue-publish.mjs';
 import { QUARANTINED_CURVE_FILES } from '../src/services/curveCuration.mjs';
-import { FULL_FIELDS } from './fetch-motor-db.mjs';
+import { catalogueIdHash, FULL_FIELDS } from './fetch-motor-db.mjs';
 import { expectReviewedNozzleFields } from './nozzle-census.testSupport.ts';
 import { MOTORS_MAX_BYTES, CURVES_MAX_BYTES, validateCatalogueManifest } from '../src/services/catalogueClient.ts';
 
-it('reports the record and curve contradictions in the shipped pair', () => {
-  const motors = readFileSync(new URL('../src/data/motors.json', import.meta.url));
-  const curves = readFileSync(new URL('../src/data/motorCurves.json', import.meta.url));
-  const nozzles = JSON.parse(readFileSync(new URL('../src/data/nozzles.json', import.meta.url)));
-  const joined = JSON.parse(joinCatalogueNozzles(motors, nozzles, curves).motorsBytes);
-  const flagged = code => joined.motors.filter(row => row.dataConflicts?.some(conflict => conflict.code === code));
-  const names = code => flagged(code).map(row => `${row.manufacturerAbbrev} ${row.designation}`);
-  expect(names('AVG_ABOVE_MAX')).toEqual(['AeroTech F62T', 'AeroTech G75J', 'Cesaroni 650J270-13A', 'Contrail I747-HP']);
-  expect(names('CURVE_PEAK_ABOVE_MAX')).toEqual(['Contrail I747-HP']);
-  expect(flagged('CURVE_PEAK_ABOVE_MAX')[0].dataConflicts.filter(c => c.code === 'CURVE_PEAK_ABOVE_MAX')
-    .map(c => c.simfileId).sort()).toEqual(['5f4294d20002e900000004ae', '6ab5579584e29c0002a65eb2']);
-  expect(names('CURVE_QUARANTINED')).toEqual(['RATT K600TR-P']);
-  expect(flagged('CURVE_QUARANTINED')[0].dataConflicts[0]).toMatchObject({
-    simfileId: QUARANTINED_CURVE_FILES[0].simfileId, text: expect.stringContaining("another motor's data"),
-  });
+it('Dec21:S10c-b5 detects a resized nozzle casing only when both diameters are known', () => {
+  expect(nozzleCasingDiffers({ diameter: 38 }, { casingDiameterMm: 54 })).toBe(true);
+  expect(nozzleCasingDiffers({ diameter: 38 }, { casingDiameterMm: 38 })).toBe(false);
+  expect(nozzleCasingDiffers({ diameter: 38 }, {})).toBe(false);
+});
+
+it.each([
+  ['catalogue-publish', ['freeze', '--motors= ', '--curves=unused.json', '--out=unused-out'], 1, /--motors requires a value/],
+  ['digest-census', ['--dropbox', 'unused', '--no-dropbox', '--list', 'unused-census-list.txt'], 1, /Use only one of --dropbox and --no-dropbox/],
+  ['motor-diff-summary', ['--before= ', '--after=unused'], 2, /--before requires a value/],
+  ['cdFromFlight', ['unused.csv', '--csv', ' '], 1, /R9:.*--csv was given with no value/],
+])('Dec21:S10c-g9 %s refuses invalid options before opening inputs', (script, args, exitCode, message) => {
+  const path = fileURLToPath(new URL(`./${script}.mjs`, import.meta.url));
+  const result = spawnSync(process.execPath, [path, ...args], { encoding: 'utf8' });
+  expect(result.status, result.stderr).toBe(exitCode);
+  expect(result.stderr).toMatch(message);
+  expect(result.stdout).toBe('');
+});
+
+it('Dec21:S10a-7 flags contradictions on fixtures and clears them when the source is fixed', () => {
+  const row = { motorId: 'a', avgThrustN: 10, maxThrustN: 8 };
+  const original = inputs({ motors: [row], force: 25 });
+  const flags = ({ motorsBytes, curvesBytes }) =>
+    JSON.parse(joinCatalogueNozzles(motorsBytes, nozzleSnapshot, curvesBytes).motorsBytes).motors[0].dataConflicts;
+  expect(flags(original)).toEqual([
+    expect.objectContaining({ code: 'AVG_ABOVE_MAX' }),
+    expect.objectContaining({ code: 'CURVE_PEAK_ABOVE_MAX', simfileId: 'file-a' }),
+  ]);
+  expect(flags(inputs({ motors: [{ ...row, maxThrustN: 12 }], force: 24 }))).toBeUndefined();
+  expect(flags(inputs({ motors: [{ ...row, avgThrustN: 8 }], force: 24 }))).toBeUndefined();
+  for (const { motorId, simfileId } of QUARANTINED_CURVE_FILES) {
+    expect(flags(inputs({ motors: [{ motorId }] }))).toEqual([
+      expect.objectContaining({ code: 'CURVE_QUARANTINED', simfileId }),
+    ]);
+  }
 });
 
 const bundledDate = JSON.parse(readFileSync(new URL('../src/data/motors.json', import.meta.url))).generated;
@@ -45,6 +67,22 @@ const committedNozzles = (data = nozzleSnapshot) => ({ status: 0, stdout: JSON.s
 const readTestNozzles = () => committedNozzles();
 const joinedInput = input => ({ ...input, ...joinCatalogueNozzles(input.motorsBytes, nozzleSnapshot) });
 const env = { CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), AWS_ACCESS_KEY_ID: 'secret-id', AWS_SECRET_ACCESS_KEY: 'secret-key' };
+
+it('Dec21:S10a-3 withholds and names a same-ID nozzle with a different casing diameter', () => {
+  const input = inputs({ motors: [{ motorId: 'a', designation: 'F1', manufacturer: 'Maker', manufacturerAbbrev: 'Maker', diameter: 38 }] });
+  const nozzles = { ...nozzleSnapshot, motors: [{ motorId: 'a', casingDiameterMm: 54 }] };
+  const renamed = joinCatalogueNozzles(input.motorsBytes, { ...nozzles, motors: [{ motorId: 'a', manufacturer: 'Other', casingDiameterMm: 38 }] });
+  expect(JSON.parse(renamed.motorsBytes).motors[0].nozzle).toMatchObject({ casingDiameterMm: 38 });
+  const joined = joinCatalogueNozzles(input.motorsBytes, nozzles);
+  expect(JSON.parse(joined.motorsBytes).motors[0]).not.toHaveProperty('nozzle');
+  const plan = planPublication({ ...input, ...joined });
+  expect(publicationSummary(plan, { ...input, ...joined,
+    nozzleJoin: { ...joined, rawMotorsBytes: input.motorsBytes } })).toMatch(/Maker F1.*38 mm.*54 mm/);
+  const second = { ...nozzles, motors: [...nozzles.motors, { motorId: 'b', casingDiameterMm: 54 }] };
+  const twoMotors = inputs({ motors: [{ motorId: 'a', diameter: 38 }, { motorId: 'b', diameter: 38 }] });
+  expect(() => joinCatalogueNozzles(twoMotors.motorsBytes, second)).toThrow(/2.*casing diameter/i);
+});
+
 function inputs({ fetchedAt = '2026-10-25T00:00:00.000Z', sourceRunId = '123', generated = '2026-10-22', motors = [{ motorId: 'a', designation: 'F1', manufacturer: 'Maker' }], force = 1 } = {}) {
   return { motorsBytes: bytes({ generated, source: 'thrustcurve.org API v1', count: motors.length, fields: FULL_FIELDS, motors }),
     curvesBytes: bytes({ generated, catalogueGenerated: generated, complete: true, motors: 1, files: 1,
@@ -179,6 +217,29 @@ describe('CAT-CHECKED', () => {
       previousMotorsBytes: priorInput.motorsBytes, previousCurvesBytes: priorInput.curvesBytes };
     return { live, next, plan: planPublication(next), now: `${checkedDay(8)}T00:00:00Z` };
   }
+  it('Dec21:S10c-b5 does not list refresh bookkeeping as changed content for the approver', () => {
+    const { next } = fixture();
+    const motors = JSON.parse(next.motorsBytes), curves = JSON.parse(next.curvesBytes);
+    const catalogueIdSha256 = catalogueIdHash(motors.motors);
+    const input = { ...next, motorsBytes: bytes({ ...motors, catalogueIdSha256, advertisedSimulatorFiles: { a: 1 } }),
+      curvesBytes: bytes({ ...curves, catalogueIdSha256 }) };
+    const plan = planPublication(input);
+    expect(plan.changed).toBe(false);
+    expect(publicationSummary(plan, { ...input, hasPrevious: true })).toContain('Other content changes: none identified.');
+  });
+  it('Dec21:S10a-g14 preserves the checked PUT failure when its confirmation GET fails', async () => {
+    const { live, plan, now } = fixture();
+    let failed = false;
+    const b = bucket([['manifest.json', bytes(live)]], ({ operation }) => {
+      if (operation === 'put-object') {
+        failed = true;
+        return { status: 1, stderr: 'original checked PUT diagnostic' };
+      }
+      if (failed && operation === 'get-object') return { status: 1, stderr: 'confirmation GET diagnostic' };
+    });
+    await expect(uploadPublication(staged(plan), { env, now, runCommand: b.runCommand }))
+      .rejects.toThrow('original checked PUT diagnostic');
+  });
   it('records a no-change check in one conditional manifest PUT and verifies without snapshots', async () => {
     const { live, plan, now } = fixture();
     expect(plan.changed).toBe(false);
@@ -365,6 +426,22 @@ it('explains how to recover an incomplete bundle before publication', () => {
 });
 
 describe('planPublication and contentHash', () => {
+  it('Dec21:S10c-b5 refuses a stamped catalogue paired with a different bundle stamp', () => {
+    const input = inputs();
+    const motors = JSON.parse(input.motorsBytes);
+    const curves = JSON.parse(input.curvesBytes);
+    expect(() => planPublication({ ...input,
+      motorsBytes: bytes({ ...motors, catalogueIdSha256: catalogueIdHash(motors.motors) }),
+      curvesBytes: bytes({ ...curves, catalogueIdSha256: catalogueIdHash([{ motorId: 'different' }]) }),
+    })).toThrow(/Pair mismatch/);
+  });
+
+  it.each(['catalogueIdSha256', 'advertisedSimulatorFiles'])('Dec21:S10c-b5 excludes root %s from publication content', field => {
+    const base = { generated: 'fixture date', motors: [{ motorId: 'a' }] };
+    const bookkeeping = { catalogueIdSha256: 'a'.repeat(64), advertisedSimulatorFiles: { a: 1 } };
+    expect(contentHash(bytes({ ...base, [field]: bookkeeping[field] }))).toBe(contentHash(bytes(base)));
+  });
+
   function curveInputs(filesByMotor) {
     const input = inputs({ motors: Object.keys(filesByMotor).map(motorId => ({ motorId, designation: 'F1' })) });
     const curves = JSON.parse(input.curvesBytes);
@@ -576,7 +653,7 @@ describe('planPublication and contentHash', () => {
     }
   });
 
-  it('K14: excludes ONLY root run dates, retaining every other root field and nested dates', () => {
+  it('K14: excludes root run dates, retaining other content fields and nested dates', () => {
     const doc = { generated: 'old', catalogueGenerated: 'old', source: 'src', fields: ['x'], count: 1,
       complete: true, files: 1, future: 'keep', motors: [{ generated: 'nested' }] };
     expect(contentHash(bytes(doc))).toBe(contentHash(bytes({ ...doc, generated: 'new', catalogueGenerated: 'new' })));
@@ -1183,8 +1260,10 @@ describe('CLI main (all external dependencies faked)', () => {
     const nozzles = JSON.parse(readFileSync(new URL('../src/data/nozzles.json', import.meta.url)));
     expectReviewedNozzleFields(nozzles.motors);
     const originals = JSON.parse(motorsBytes).motors;
-    const ids = new Set(originals.map(row => row.motorId));
-    const expected = new Map(nozzles.motors.filter(row => row.motorId && ids.has(row.motorId))
+    const byId = new Map(originals.map(row => [row.motorId, row]));
+    const matching = nozzles.motors.filter(row => row.motorId && byId.has(row.motorId));
+    const conflicts = matching.filter(row => byId.get(row.motorId).diameter !== row.casingDiameterMm);
+    const expected = new Map(matching.filter(row => byId.get(row.motorId).diameter === row.casingDiameterMm)
       .map(({ motorId, provenance: _provenance, alternatives, ...row }) => [motorId, { ...row,
         ...(alternatives ? { alternatives: alternatives.map(({ assemblyDrawing: _drawing, ...alternative }) => alternative) } : {}),
       }]));
@@ -1192,7 +1271,8 @@ describe('CLI main (all external dependencies faked)', () => {
     const joined = joinCatalogueNozzles(motorsBytes, nozzles);
     const { nozzleData, motors } = JSON.parse(joined.motorsBytes);
     expect(nozzleData.count).toBe(expected.size);
-    expect(joined.unusedNozzleRows).toBe(nozzles.motors.filter(row => row.motorId && !ids.has(row.motorId)).length);
+    expect(joined.unusedNozzleRows).toBe(nozzles.motors.filter(row => row.motorId && !byId.has(row.motorId)).length);
+    expect(joined.nozzleDiameterConflicts).toHaveLength(conflicts.length);
     expect(joined.motorsBytes.length).toBeLessThanOrEqual(MOTORS_MAX_BYTES);
     expect(motors.map(({ dataConflicts: _conflicts, ...row }) => row)).toEqual(originals.map(row => expected.has(row.motorId) ? { ...row, nozzle: expected.get(row.motorId) } : row));
   });

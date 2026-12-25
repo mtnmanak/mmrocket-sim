@@ -40,8 +40,13 @@ vi.mock('node:fs', async (importOriginal) => {
   return { ...real, writeFileSync: (path, ...args) => {
     if (path === '/virtual-device/stdout') return;
     if (String(path).startsWith('/virtual-device/')) throw new Error('EACCES: device directory');
+    if (String(path).includes('injected-write-failure.csv') && args[0] !== 'old') {
+      real.writeFileSync(path, 'partial');
+      throw new Error('ENOSPC: fixture');
+    }
     return real.writeFileSync(path, ...args);
-  } };
+  }, lstatSync: (path, ...args) => String(path) === '/virtual-device/stdout'
+    ? { isFile: () => false } : real.lstatSync(path, ...args) };
 });
 import {
   ATM_PA,
@@ -70,6 +75,7 @@ import {
   parseCsv,
   parseArgs,
   prepare,
+  seriesToCsv,
   solve,
 } from './cdFromFlight.mjs';
 
@@ -505,9 +511,9 @@ describe('audit input and disclosure regressions', () => {
       expect(JSON.parse(logs[0]).lowRate).toBe(true);
       expect(warnings[0]).toMatch(/^warning: 25\.0 Hz from launch through apogee\./);
       const [header, ...samples] = readFileSync(csv, 'utf8').trimEnd().split('\n');
-      expect(header).toMatch(/,launch_to_apogee_rate_hz,low_rate,rate_caution$/);
+      expect(header).toMatch(/,launch_to_apogee_rate_hz,low_rate,rate_caution,window_end_source$/);
       expect(samples.length).toBeGreaterThan(0);
-      for (const row of samples) expect(row).toMatch(/,25,true,Coarse sampling can bias Cd low\.$/);
+      for (const row of samples) expect(row).toMatch(/,25,true,Coarse sampling can bias Cd low\.,integrated velocity zero-crossing$/);
     } finally {
       console.log = log; console.error = error;
       rmSync(dir, { recursive: true, force: true });
@@ -521,6 +527,74 @@ const synthOpts = (fx, extra = {}) => ({
   massKg: fx.massKg,
   diameterM: fx.diameterM,
   ...extra,
+});
+
+it('Dec21:S10c-b3 prints the measured sensitivity without a fixed combined estimate', () => {
+  const fx = synthFlight();
+  const printed = [fx.massKg, fx.massKg * 2].map(massKg => {
+    const summary = analyse(synthOpts(fx, { siteElevationM: 0, massKg }));
+    const report = formatReport(summary);
+    const percent = Math.abs(summary.sensitivity.massPct).toFixed(2);
+    expect(report.split('\n').find(line => line.includes('burnout mass +-'))).toContain(`+-${percent} %`);
+    expect(report).not.toMatch(/Combined realistic budget|derivation in the module docblock/);
+    return percent;
+  });
+  expect(printed[0]).not.toBe(printed[1]);
+});
+
+it('Dec21:S10c-b7 refuses a truncated altitude plateau unless given a known endpoint', () => {
+  const fx = synthFlight();
+  const rows = fx.baroCsv.trimEnd().split('\n').filter((row, index) => !index || Number(row.split(',')[0]) <= 8);
+  const previous = rows.at(-2).split(',');
+  const last = rows.at(-1).split(',');
+  last[2] = previous[2];
+  rows[rows.length - 1] = last.join(',');
+  const opts = synthOpts(fx, { baroText: rows.join('\n'), padTempC: 15 });
+  expect(() => analyse(opts)).toThrow(/R6:.*confirmed apogee/);
+  expect(analyse({ ...opts, apogeeS: 7.9 }).apogeeSource).toContain('--apogee-s');
+});
+
+it('Dec21:S10c-b8 names the end-of-trace cadence endpoint in standalone CSV', () => {
+  const fx = synthFlight();
+  const accelText = fx.accelCsv.split('\n').filter((row, index) => !index || Number(row.split(',')[0]) <= 8).join('\n');
+  const summary = analyse(synthOpts(fx, { accelText, siteElevationM: 0 }));
+  expect(summary.apogeeSource).toMatch(/^end of trace/);
+  expect(seriesToCsv(summary).trimEnd().split('\n').at(-1)).toMatch(/,end of trace \(velocity never crossed zero\)$/);
+  expect(formatReport(summary)).toContain('launch through end of trace');
+});
+
+it('Dec21:S10c-b8 names the end of trace in the rate-floor refusal', () => {
+  const fx = synthFlight({ rateHz: 5, baroRateHz: 5, padS: 20 });
+  const accelText = fx.accelCsv.trimEnd().split('\n').filter((row, i) => !i || Number(row.split(',')[0]) <= 8).join('\n');
+  const opts = synthOpts(fx, { accelText, siteElevationM: 0, burnoutS: 5 });
+  expect(() => analyse(opts)).toThrow(/^R6:(?!.*apogee).*launch through end of trace.*below the 10 Hz floor/);
+});
+
+it.each(['', ' '])('Dec21:S10c-b17 rejects an empty settle value %j before reading the input', value => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect(main(['node', 'cdFromFlight.mjs', 'unused.csv', '--settle-s', value])).toBe(1);
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(/R9:.*settle-s.*no value/));
+  } finally { error.mockRestore(); }
+});
+
+it('Dec21:S10c-15 leaves an ordinary CSV untouched after a partial write', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'flight-csv-atomic-'));
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const fx = synthFlight();
+    const accel = join(dir, 'flight.csv'), csv = join(dir, 'injected-write-failure.csv');
+    writeFileSync(accel, fx.accelCsv);
+    writeFileSync(csv, 'old');
+    expect(main(['node', 'cdFromFlight.mjs', accel, '--mass-kg', String(fx.massKg),
+      '--diameter-m', String(fx.diameterM), '--site-elevation-m', '0', '--csv', csv])).toBe(1);
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(/ENOSPC/));
+    expect(readFileSync(csv, 'utf8')).toBe('old');
+    expect(readdirSync(dir).sort()).toEqual(['flight.csv', 'injected-write-failure.csv']);
+  } finally {
+    error.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 it('bases the rate floor and warning on launch through apogee even with a fast recovery tail', () => {

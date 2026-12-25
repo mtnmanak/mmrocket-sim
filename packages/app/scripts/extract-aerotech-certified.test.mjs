@@ -197,7 +197,7 @@ let dir;
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined; });
 
 /** A Cert Docs folder holding `letters` (folder/name.pdf -> lines) and a blank page at every transcribed path. */
-function run(letters, changedScan = false) {
+function run(letters, changedScan = false, missingLetter, outInCertDocs = false) {
   dir = mkdtempSync(join(tmpdir(), 'tmt-letters-'));
   const tra = join(dir, 'Cert Docs', 'TRA');
   const spec = Object.fromEntries([
@@ -213,7 +213,8 @@ function run(letters, changedScan = false) {
     return `    @{ Case = 'TRA\\${folder}'; Name = '${rel.slice(folder.length + 1, -4)}'; Url = 'https://example.invalid/${i}.pdf' }`;
   });
   writeFileSync(join(dir, 'Cert Docs', 'Download-CertDocs.ps1'), `$Drawings = @(\n${entries.join('\n')}\n)\n`);
-  const out = join(dir, 'out.json');
+  if (missingLetter) rmSync(join(tra, missingLetter));
+  const out = outInCertDocs ? join(dir, 'Cert Docs', 'out.json') : join(dir, 'out.json');
   // Synthetic scans stand in for reviewed bytes. Keep the production hash manifest immutable.
   const driver = `import importlib.util, hashlib, os, sys\nsys.path.insert(0, os.path.dirname(sys.argv[1]))\nspec = importlib.util.spec_from_file_location('certified', sys.argv[1])\nm = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(m)\nroot = os.path.join(sys.argv[2], 'Cert Docs', 'TRA')\nm.OLDER_SCAN_HASHES = {}
 m.TRANSCRIBED_HASHES = {p: hashlib.sha256(open(os.path.join(root, p), 'rb').read()).hexdigest() for p in m.TRANSCRIBED}\nif sys.argv[4] == 'changed':\n    p = os.path.join(root, next(iter(m.TRANSCRIBED)))\n    with open(p, 'ab') as f: f.write(b'\\n% revised scan bytes\\n')\nsys.argv = [sys.argv[1], '--source', sys.argv[2], '--out', sys.argv[3]]\nsys.exit(m.main(sys.argv[1:]))\n`;
@@ -224,6 +225,19 @@ m.TRANSCRIBED_HASHES = {p: hashlib.sha256(open(os.path.join(root, p), 'rb').read
 // Each case spawns Python twice (build the PDFs, then extract); under a full-suite
 // load that has run past Vitest's 5 s default on the desktop (2026-10-10, twice).
 describe.skipIf(!hasPyMuPDF)('extract-aerotech-certified.py reads a letter by position and unit', { timeout: 30_000 }, () => {
+  it('Dec21:S10c-b10 refuses --out inside Cert Docs', () => {
+    const result = run({ 'Test/X99T.pdf': letter() }, false, undefined, true);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('--out must be outside the certification documents');
+    expect(result.json).toBeNull();
+  });
+  it('Dec21:S10c-11 refuses a missing text letter named by the downloader inventory', () => {
+    const missing = 'Test/Missing.pdf';
+    const result = run({ [missing]: letter() }, false, missing);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/certification PDFs missing.*Test\/Missing\.pdf/);
+    expect(result.json).toBeNull();
+  });
   it('refuses changed image-only bytes at a transcribed path', () => {
     const { status, stdout, stderr, json } = run({}, true);
     expect(status).not.toBe(0);

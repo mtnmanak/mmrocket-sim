@@ -4,7 +4,7 @@
  *
  * Usage: node packages/app/scripts/fetch-motor-db.mjs [--full-out <path>]
  * The opt-in publication superset comes from the same checked API rows; the
- * bundled 18-field output is unchanged.
+ * bundled motor rows keep the same fields.
  *
  * Iterates manufacturers from the metadata endpoint and pages each one via
  * impulse-class subdivision if a query hits the request cap, so the bundle
@@ -37,6 +37,7 @@
  */
 import { isMain } from '../../../scripts/is-main.mjs';
 import { atomicWriteFileSync } from './atomic-write.mjs';
+import { createHash } from 'node:crypto';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +45,7 @@ import { parseArgs } from 'node:util';
 import { applyMotorCorrections } from './motor-corrections.mjs';
 import { manufacturerAbbreviations } from './thrustcurve-api-shapes.mjs';
 import { thrustcurveFetch } from './thrustcurve-client.mjs';
+import { noteField } from '../src/services/noteField.ts';
 
 const API = 'https://www.thrustcurve.org/api/v1';
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'data', 'motors.json');
@@ -61,6 +63,17 @@ export const FULL_FIELDS = [...FIELDS,
 ];
 
 const project = (row, fields) => Object.fromEntries(fields.map((f) => [f, row[f]]));
+
+export function catalogueIdHash(motors) {
+  return createHash('sha256').update(JSON.stringify(motors.map(motor => motor.motorId).sort())).digest('hex');
+}
+
+export function catalogueIdsMatch(catalogue, bundle) {
+  if (catalogue.catalogueIdSha256 === undefined && bundle.catalogueIdSha256 === undefined) return true;
+  if (!Array.isArray(catalogue.motors)) return false;
+  const hash = catalogueIdHash(catalogue.motors);
+  return catalogue.catalogueIdSha256 === hash && bundle.catalogueIdSha256 === hash;
+}
 
 /**
  * thrustcurve.org is volunteer-run, so every request this project makes names
@@ -171,6 +184,19 @@ export function catalogueDocument(motors, today) {
   };
 }
 
+function requiredFieldProblem(row) {
+  for (const field of ['manufacturerAbbrev', 'designation', 'commonName']) {
+    if (typeof row[field] !== 'string' || !row[field].trim()) return field;
+  }
+  for (const field of ['diameter', 'length', 'totImpulseNs', 'burnTimeS']) {
+    if (!Number.isFinite(row[field]) || row[field] <= 0) return field;
+  }
+  if (row.diameter > 300) return 'diameter';
+  if (row.length > 3000) return 'length';
+  if (row.dataFiles !== undefined && (!Number.isInteger(row.dataFiles) || row.dataFiles < 0)) return 'dataFiles';
+  return null;
+}
+
 /** Resolve aliases even if the output and some of its parents do not exist yet. */
 function canonicalOutput(path) {
   try { return realpathSync.native(path); }
@@ -188,12 +214,13 @@ const outputKey = (path) => {
 
 /** Fetch, check, and only then write. Resolves to the process exit code. */
 export async function main({ outPath = OUT, fullOutPath, fetchImpl = thrustcurveFetch, log } = {}) {
+  if (fullOutPath !== undefined && !fullOutPath.trim()) throw new Error('--full-out requires a nonempty path');
   if (fullOutPath && outputKey(fullOutPath) === outputKey(outPath)) {
     throw new Error('--full-out must differ from the bundled output path');
   }
   let motors;
   try {
-    motors = await fetchCatalogue({ fetchImpl, log, fields: fullOutPath ? FULL_FIELDS : FIELDS });
+    motors = await fetchCatalogue({ fetchImpl, log, fields: FULL_FIELDS });
   } catch (err) {
     console.error(`${err.message}\nNothing was written; ${outPath} is as it was.`);
     return 1;
@@ -215,19 +242,32 @@ export async function main({ outPath = OUT, fullOutPath, fetchImpl = thrustcurve
       + `came back under a new motorId, move the entry to that id. Nothing was written; ${outPath} is as it was.`);
     return 1;
   }
+  const invalid = corrected.motors.flatMap(row => {
+    const field = requiredFieldProblem(row);
+    return field ? [`${noteField(`${row.manufacturerAbbrev} ${row.designation} (${row.motorId})`)}: invalid or missing ${field}`] : [];
+  });
+  if (invalid.length) {
+    console.error(`${invalid.join('\n')}\nNothing was written; ${outPath} is as it was.`);
+    return 1;
+  }
   for (const s of corrected.applied) console.log(`corrected ${s} (motor-corrections.mjs)`);
   for (const s of corrected.already) console.log(`thrustcurve.org now gives ${s} itself: retire that entry from motor-corrections.mjs`);
   const today = new Date().toISOString().slice(0, 10);
   const appRows = corrected.motors.map((m) => project(m, FIELDS));
-  atomicWriteFileSync(outPath, JSON.stringify(catalogueDocument(appRows, today)));
+  const catalogueIdSha256 = catalogueIdHash(appRows);
+  const advertisedSimulatorFiles = Object.fromEntries(corrected.motors
+    .filter(row => row.dataFiles > 0).map(row => [row.motorId, row.dataFiles]));
   if (fullOutPath) {
     mkdirSync(dirname(fullOutPath), { recursive: true });
     const { motors: fullRows, ...metadata } = catalogueDocument(corrected.motors, today);
     atomicWriteFileSync(fullOutPath, JSON.stringify({
-      ...metadata, fields: FULL_FIELDS, motors: fullRows,
+      ...metadata, catalogueIdSha256, fields: FULL_FIELDS, motors: fullRows,
     }));
     console.log(`Wrote ${corrected.motors.length} full rows to ${fullOutPath}`);
   }
+  atomicWriteFileSync(outPath, JSON.stringify({
+    ...catalogueDocument(appRows, today), catalogueIdSha256, advertisedSimulatorFiles,
+  }));
   console.log(`\nWrote ${corrected.motors.length} motors to ${outPath}`);
   return 0;
 }
@@ -235,6 +275,7 @@ export async function main({ outPath = OUT, fullOutPath, fetchImpl = thrustcurve
 /** Keep CLI parsing injectable so a flag regression is tested without a fetch. */
 export async function cli(argv = process.argv.slice(2), runMain = main) {
   const { values } = parseArgs({ args: argv, options: { 'full-out': { type: 'string' } } });
+  if (values['full-out'] !== undefined && !values['full-out'].trim()) throw new Error('--full-out requires a nonempty path');
   return runMain({ fullOutPath: values['full-out'] });
 }
 if (isMain(import.meta.url)) process.exitCode = await cli();

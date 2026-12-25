@@ -13,6 +13,7 @@ import { CORRECTIONS, MATERIAL_CORRECTIONS, UPSTREAM_WATCH } from './apply-prese
 import { createThrustcurveFetch, ThrustcurveChallengeError, ThrustcurveUnavailableError } from './thrustcurve-client.mjs';
 import * as thrustcurveClient from './thrustcurve-client.mjs';
 import { parseOrc } from './fetch-component-presets.mjs';
+import { catalogueIdHash } from './fetch-motor-db.mjs';
 
 const noPublishedCatalogue = async () => { throw new Error('offline catalogue fixture'); };
 
@@ -302,21 +303,32 @@ it.each([
   ['date', 'motor catalogue date unreadable'],
   ['future', 'motor catalogue date is in the future'],
   ['curves', 'curve bundle missing or unreadable'],
+  ['date mismatch', 'curve bundle out of step with the catalogue'],
+  ['ID mismatch', 'curve bundle out of step with the catalogue'],
   ['metadata', 'motor metadata shape changed'],
   ['manufacturers', 'motor metadata has no manufacturers'],
 ])('includes the closing summary for an unreadable or empty %s', async (kind, note) => {
   const generated = kind === 'date' ? 'unreadable'
     : new Date(Date.now() + (kind === 'future' ? 86_400_000 : 0)).toISOString().slice(0, 10);
+  const stamp = catalogueIdHash([]);
   const readData = path => {
-    if (path.endsWith('motors.json')) return JSON.stringify({ generated, motors: [] });
+    if (path.endsWith('motors.json')) {
+      return JSON.stringify({ generated, motors: [], catalogueIdSha256: stamp });
+    }
     if (kind === 'curves') throw new Error('missing curve bundle');
-    return JSON.stringify({ catalogueGenerated: generated, motors: 0, files: 0 });
+    return JSON.stringify({
+      catalogueGenerated: kind === 'date mismatch' ? '2000-01-01' : generated,
+      catalogueIdSha256: kind === 'ID mismatch' ? catalogueIdHash([{ motorId: 'another' }]) : stamp,
+      motors: 0, files: 0,
+    });
   };
   const getJson = async url => url.includes('search.json') ? { matches: 0 }
     : kind === 'metadata' ? {} : { manufacturers: [] };
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   expect(await main([() => checkThrustCurve(getJson, noPublishedCatalogue, readData)], () => {})).toBe(1);
   const output = log.mock.calls.flat().join('\n');
+  if (kind === 'date mismatch') expect(output).toContain('a half refresh');
+  if (kind === 'ID mismatch') expect(output).toContain('built for different motor IDs');
   expect(output.slice(output.lastIndexOf('MOVED:'))).toContain(`\n  - ${note}`);
   expect(unexpectedFetch).not.toHaveBeenCalled();
 });

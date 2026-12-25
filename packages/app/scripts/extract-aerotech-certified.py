@@ -696,6 +696,9 @@ def read_all(source):
     missing = sorted(set(OLDER_SCAN_HASHES) - seen_older)
     if missing:
         raise SystemExit(f'These reviewed older scans are missing from {root}: {missing}')
+    missing = sorted(rel for rel in urls if not os.path.isfile(os.path.join(root, rel)))
+    if missing:
+        raise SystemExit(f'{root}: certification PDFs missing from Download-CertDocs.ps1 inventory: {missing}')
     return {
         'source': 'Tripoli Motor Testing certification letters for AeroTech (RCS Rocket Motor Components) motors',
         'publishedOn': PUBLISHED_ON,
@@ -710,14 +713,20 @@ def read_all(source):
 
 
 def main(argv):
-    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0], allow_abbrev=False)
     ap.add_argument('--source', default=os.environ.get('RCS_SCHEMATICS') or
                     reference_dir('RCS Schematics', os.path.join(HERE, '..', '..', '..')))
     ap.add_argument('--out', default=DEFAULT_OUT)
     ap.add_argument('--check', action='store_true')
     args = ap.parse_args(argv)
-    if not args.source:
+    if not args.source or not args.source.strip():
         ap.error('No RCS document set found; pass --source or set RCS_SCHEMATICS or MMRSIM_REFERENCE_ROOT')
+    if not args.out.strip():
+        ap.error('--out requires a nonempty value')
+    cert_docs = os.path.normcase(os.path.realpath(os.path.join(args.source, 'Cert Docs')))
+    target = os.path.normcase(os.path.realpath(args.out))
+    if target == cert_docs or target.startswith(cert_docs + os.sep):
+        ap.error('--out must be outside the certification documents')
     text = json.dumps(read_all(args.source), ensure_ascii=False, indent=2) + '\n'
     if args.check:
         with open(args.out, encoding='utf-8') as fh:
