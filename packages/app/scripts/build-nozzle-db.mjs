@@ -683,7 +683,42 @@ export function instructionSheetAssemblies(raw, entries) {
  * the case its sheet names, or a live page a saved one covers or that states no
  * exit.
  */
-export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages = [] } = {}) {
+/**
+ * EXITS A SHEET SHOWS IN ITS DRAWING, NOT IN ITS TEXT (the owner's ruling, 2026-12-25).
+ *
+ * Until then a number that only the drawing carries was recorded and not used.
+ * That left K76WN-P blank although its sheet dimensions the exit, and four 29 mm
+ * motors blank although their sheets draw it at full scale. The owner asked for
+ * all five to be published.
+ *
+ * Each entry was read by eye and checked a second way that does not depend on the
+ * reading:
+ * - K76WN-P: the sheet dimensions the exit, 0.625 in. The 01650 drawing gives the
+ *   whole nozzle (0.313 in throat, 1.744 in long, 30 degree cone, 0.812 in exit);
+ *   cut to the 1.395 in this sheet states, that cone ends at 0.6249 in.
+ * - G72DM, G75M, G80T and G125T share the moulded case 01912. Their sheets are
+ *   drawn 1 / 1. At 1,200 dpi the exit ring of the end view measures 0.4375 in on
+ *   all four, and the throat ring agrees with the drill size each sheet states
+ *   within 0.004 in. 0.438 in is also the exit of part 01500, AeroTech's separate
+ *   nozzle of the same class.
+ *
+ * An entry fills only a row that has no exit, and names the part it was read for.
+ */
+export const SHEET_DRAWN_EXITS = [
+  {
+    motors: ['K76WN-P'], partNo: '01650-M', exitIn: 0.625, confidence: 'high', readOn: '2026-12-25',
+    note: 'The sheet cuts nozzle 01650 to 1.395 in and dimensions the exit after the cut, 0.625 in. The full nozzle would exit at 0.812 in. The cone in the 01650 drawing gives the same 0.625 in at that length.',
+  },
+  {
+    motors: ['G72DM-14A', 'G75M-13A', 'G80T-14A', 'G125T-14A'], partNo: '01912', exitIn: 0.438, confidence: 'medium', readOn: '2026-12-25',
+    note: 'The sheet states no exit for this moulded case, but it is drawn at full scale: the exit measures 0.438 in on it.',
+  },
+];
+
+export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages = [], sheetExits = [] } = {}) {
+  const drawnExits = new Map(sheetExits.flatMap(e => e.motors.map(m => [m, e])));
+  const usedDrawnExits = new Set();
+  const drawnExitProblems = [];
   const specByPart = new Map();
   const specValues = ({ odIn, throatIn, exitIn, multi, weightG }) => JSON.stringify({ odIn, throatIn, exitIn, multi, weightG });
   for (const page of raw.specPages) {
@@ -1020,6 +1055,24 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
      * impossible, so this is not a choice between two stories. It is still only
      * "medium": the number is inferred from the bore rather than printed.
      */
+    const drawnExit = drawnExits.get(asm.designationFromFile);
+    let drawnNote;
+    if (drawnExit) {
+      usedDrawnExits.add(asm.designationFromFile);
+      if (drawnExit.partNo !== part) drawnExitProblems.push(`${asm.designationFromFile}: the entry was read for part ${drawnExit.partNo}, but the sheet names ${part}`);
+      else if (exitIn !== undefined) drawnExitProblems.push(`${asm.designationFromFile}: the documents' text already gives an exit of ${exitIn} in`);
+      else if (!(drawnExit.exitIn > (throatEquivIn ?? 0))) drawnExitProblems.push(`${asm.designationFromFile}: the drawn exit of ${drawnExit.exitIn} in is not wider than the throat`);
+      else {
+        exitIn = drawnExit.exitIn;
+        exitSource = 'assembly-drawing';
+        exitConfidence = drawnExit.confidence;
+        exitDates = [{ source: `${asm.file} drawing`, date: drawnExit.readOn }];
+        exitConfidenceDates = [];
+        cutNote = undefined;
+        drawnNote = drawnExit.note;
+      }
+    }
+
     const mouldedExitIn = exitIn;
     if (exitIn !== undefined && throatEquivIn !== undefined && throatEquivIn > exitIn + 1e-6) {
       exitIn = throatEquivIn;
@@ -1081,6 +1134,7 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
           unstatedExitNote,
           contradictedNote ?? null,
           cutNote ?? null,
+          drawnNote ?? null,
         ].filter(Boolean);
         return notes.length ? { confidenceNote: notes.join(' ') } : {};
       })(),
@@ -1099,7 +1153,7 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
         // send a reader to a number that contradicts the row.
         ...(exitSource === 'medusa-open-throats'
           ? { medusaGeometry: exitDates[0]?.source }
-          : { exitFrom: unstatedExitNote ? undefined : exitSource === 'assembly-description' ? asm.file
+          : { exitFrom: unstatedExitNote ? undefined : exitSource === 'assembly-description' || exitSource === 'assembly-drawing' ? asm.file
             : exitSource === 'drawing-title' || exitSource === 'drawing-dash-table' ? p.provenance.drawing
               : exitSource === 'base-spec-page' ? exitDates[0]?.source
               : p.provenance.specPage ?? p.provenance.baseSpecPage ?? p.provenance.drawing ?? asm.file }),
@@ -1128,6 +1182,10 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
     joinProblems.push(present.has(documentKey(j.docFamily, j.file))
       ? `${j.docFamily} ${j.file}: the sheet names no nozzle, so the entry joins nothing`
       : `${j.docFamily} ${j.file}: no such sheet in this document set — delete the entry, or correct its file`);
+  }
+  for (const m of drawnExits.keys()) if (!usedDrawnExits.has(m)) drawnExitProblems.push(`${m}: named in SHEET_DRAWN_EXITS but has no sheet`);
+  if (drawnExitProblems.length > 0) {
+    throw new BuildRefused(['An exit in SHEET_DRAWN_EXITS does not hold:', ...drawnExitProblems.map((p) => `  ${p}`)]);
   }
   if (joinProblems.length > 0 || instructionProblems.length > 0) {
     throw new BuildRefused([
@@ -1459,29 +1517,17 @@ export function oneRowPerMotor(rows, assemblies) {
  * answer. That rule is why `exitOnDrawing` exists on parts and why the Tripoli
  * letters are compared and not used.
  *
- * THE ONE WORTH ACTING ON ONE DAY is K76WN-P's exit: it publishes nothing
- * today, and its own sheet appears to dimension one. That is a decision for the
- * owner — reading exits off callouts would be a new source with a new error
- * mode — so it is written here rather than taken. I40N-P was the other until
- * 2026-10-01, when part 01600's own store page turned out to state the same
- * 0.289 in its sheet's callout shows (STORE_PAGES_READ_LIVE): a labelled
- * source, so the callout became corroboration, as K62N-P's is.
+ * TWO WERE ACTED ON LATER. I40N-P: on 2026-10-01 part 01600's own store page
+ * turned out to state the same 0.289 in its sheet's callout shows
+ * (STORE_PAGES_READ_LIVE), so the callout became corroboration, as K62N-P's is.
+ * K76WN-P: its sheet dimensions the exit, and the owner ruled on 2026-12-25 that
+ * such exits are published (SHEET_DRAWN_EXITS). That question had waited here,
+ * in a comment, since September; a question for the owner belongs on the board.
  */
 /** How many DMS exits that 2026-09-13 pass read back: a fixed fact about one day. */
 const DMS_EXITS_READ_BACK_2026_09_13 = 41;
 
 const DMS_SHEET_OBSERVATIONS = [
-  {
-    motors: ['K76WN-P'],
-    field: 'exit',
-    published: null,
-    onSheet: 0.625,
-    note: 'This row deliberately publishes NO exit: its description says the 01650 nozzle was "CUT TO '
-      + '1.395 in LONG", and a bell cut shorter exits narrower than the mould\'s 0.812 in by an amount the '
-      + 'text does not give. The drawing appears to dimension the answer - 0.625 in, twice - which both '
-      + 'confirms the reasoning (0.625 < 0.812) and offers the real number. Still a callout, so still not '
-      + 'taken.',
-  },
   {
     motors: ['I40N-P'],
     field: 'exitSource',
@@ -1536,7 +1582,7 @@ const NO_EXIT_NOTES = {
   // absence with a stated reason, not a gap waiting to be filled. 01600 was a
   // second until 2026-10-01, when its own store page turned out to state its
   // exit (STORE_PAGES_READ_LIVE): that absence was a page this set never saved.
-  '01912': 'Not a nozzle part at all: the 29 mm DMS moulded case has its nozzle MOULDED INTO THE CASE, and the sheet gives only the throat it is drilled to. There is no nozzle drawing or store page to take an exit from, because there is no separate part.',
+  '01912': 'Not a nozzle part at all: the 29 mm DMS moulded case has its nozzle MOULDED INTO THE CASE, and the sheet gives only the throat it is drilled to. There is no nozzle drawing or store page to take an exit from, because there is no separate part. The exits of the motors that use it are read off their own full-scale sheets (SHEET_DRAWN_EXITS).',
 };
 
 /**
@@ -2178,6 +2224,7 @@ export function buildNozzleDb({
   raw, motorsDb,
   lokiSheets = LOKI_SHEETS, lokiReloadList = LOKI_RELOAD_LIST, observations = DMS_SHEET_OBSERVATIONS, measured = MEASURED_NOZZLES,
   sheetJoins = SHEET_CATALOGUE_JOINS, instructionRows = INSTRUCTION_SHEET_NOZZLES, storePages = STORE_PAGES_READ_LIVE,
+  sheetExits = SHEET_DRAWN_EXITS,
 }) {
   requireSourceDate('AeroTech RCS download', RCS_DOWNLOAD_DATE);
   requireSourceDate('Loki Tech Info', LOKI_TECH_INFO_READ_ON);
@@ -2189,7 +2236,7 @@ export function buildNozzleDb({
   // own family. Every count of DRAWINGS below still reads `raw`, the extractor's.
   const instructionAssemblies = instructionSheetAssemblies(raw, instructionRows);
   const read = { ...raw, assemblies: [...raw.assemblies, ...instructionAssemblies] };
-  const { parts, perDrawing, rows, unresolved, unmatched, contradicted } = aerotechDrawingRows(read, AEROTECH, { sheetJoins, storePages });
+  const { parts, perDrawing, rows, unresolved, unmatched, contradicted } = aerotechDrawingRows(read, AEROTECH, { sheetJoins, storePages, sheetExits });
   /**
    * EVERY DMS ROW IS OF A SINGLE-USE MOTOR, asserted rather than assumed.
    *

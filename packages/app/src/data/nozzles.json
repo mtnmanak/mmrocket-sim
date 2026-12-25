@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-10",
+ "generated": "2026-12-25",
  "source": "Blocks with exitSource \"measured\" use Mountain Man Rockets' own caliper measurements, and all other blocks use manufacturer documents from AeroTech / RCS Rocket Motor Components and Loki Research.",
  "sourceNote": "docs/RCS Schematics and docs/Loki Data (both LOCAL-ONLY, gitignored). Regenerate with packages/app/scripts/build-nozzle-db.mjs.",
  "catalogueGenerated": "2026-12-21",
@@ -12,9 +12,9 @@
   "distinctNozzleParts": 115,
   "partsWithExitDiameter": 93,
   "partsResolvedPerMotor": 20,
-  "motorsWithExit": 293,
+  "motorsWithExit": 298,
   "motorsMatchedToCatalogue": 293,
-  "motorsLoadableWithExit": 286,
+  "motorsLoadableWithExit": 291,
   "aerotechMatched": 235,
   "lokiMatched": 58,
   "aerotechMatchedInProduction": 233,
@@ -26,8 +26,8 @@
   "reloadableDrawings": 324,
   "dmsDrawings": 51,
   "dmsRows": 49,
-  "dmsRowsWithExit": 44,
-  "dmsInProductionWithExit": 38,
+  "dmsRowsWithExit": 49,
+  "dmsInProductionWithExit": 43,
   "lokiSheetsRead": 21,
   "lokiMotorsOnASheet": 43,
   "lokiRows": 58,
@@ -40,7 +40,7 @@
  "gaps": {
   "Loki": "Loki's Tech Info page gives exit diameters by casing and nozzle-number band. The kit's instruction sheet or Loki's Reload Kits list can identify a motor's nozzle. A standard exit for a single-use nozzle is low confidence. Caliper readings are recorded in measured. 57 of 60 catalogued Loki motors carry an exit. Exit still unknown for H500-LW, N3800-LW, N5500LW. See the motor notes for throat-only rows and uncovered for motors with no row. H500-LW: The catalogue lists the motor as out of production with no case stated. N5500LW: Loki lists its 98 mm hardware as Historical Information Only — Not In Production and publishes no exit band above 76 mm.",
   "Cesaroni": "No published nozzle exit diameter found in the 2026-10-01 re-check. Four 2001 Tripoli throat readings are recorded in crossCheck.tripoliCesaroni for comparison only (owner ruling 2026-10-02); three identify catalogue motors, two OOP, and 133G69-A is unmatched. None supplies an exit or affects pressure thrust or power-on drag. Current exits still require measurements or Cesaroni in writing.",
-  "AeroTechSingleUse": "AeroTech publish an assembly drawing for RELOADABLE motors, because the drawing is the reload kit's parts list — that is the \"Motor Assembly Drawings\" folder. SINCE 2026-09-13 THE SINGLE-USE DMS LINE IS READ TOO, from \"DMS Motor Designs\": 51 sheets, 29 mm to 152 mm, in the identical LIST OF MATERIAL format and naming the same nozzle part families, which is worth 38 more motors with a published exit. That folder was FOUND on 2026-09-08 and left unread for five days behind a deferral (\"adding a document family is a decision rather than a fix\") that was recorded here and never actually put to the owner — he asked why on 2026-09-13 and there was no good answer. STILL NOT COVERED: 37 in-production AeroTech motors have no row here, because no document this build reads joins a nozzle to them. By the catalogue's own type (`coverage.byManufacturer.AeroTech.missingByType`): reload kits 8 (F62FJ, F63R, H130W, H550ST, I180W, J550ST-14, L2775ST-PS, M1305M); single-use 29, 26 of them 29 mm or smaller and 3 larger (I350R, N3120X-PS, O6000W). Every one is named in `uncovered` too. Until 2026-10-01 this sentence was written by hand and called them all the older single-use line, with neither a reload kit nor a DMS sheet; that day 12 of the 40 were reload kits or DMS motors."
+  "AeroTechSingleUse": "AeroTech publish an assembly drawing for RELOADABLE motors, because the drawing is the reload kit's parts list — that is the \"Motor Assembly Drawings\" folder. SINCE 2026-09-13 THE SINGLE-USE DMS LINE IS READ TOO, from \"DMS Motor Designs\": 51 sheets, 29 mm to 152 mm, in the identical LIST OF MATERIAL format and naming the same nozzle part families, which is worth 43 more motors with a published exit. That folder was FOUND on 2026-09-08 and left unread for five days behind a deferral (\"adding a document family is a decision rather than a fix\") that was recorded here and never actually put to the owner — he asked why on 2026-09-13 and there was no good answer. STILL NOT COVERED: 37 in-production AeroTech motors have no row here, because no document this build reads joins a nozzle to them. By the catalogue's own type (`coverage.byManufacturer.AeroTech.missingByType`): reload kits 8 (F62FJ, F63R, H130W, H550ST, I180W, J550ST-14, L2775ST-PS, M1305M); single-use 29, 26 of them 29 mm or smaller and 3 larger (I350R, N3120X-PS, O6000W). Every one is named in `uncovered` too. Until 2026-10-01 this sentence was written by hand and called them all the older single-use line, with neither a reload kit nor a DMS sheet; that day 12 of the 40 were reload kits or DMS motors."
  },
  "coverage": {
   "note": "What this file covers, per MANUFACTURER and then per motor CASING DIAMETER, counted from motors.json at build time rather than written down. A hand-written coverage claim is exactly how \"every 98 mm motor\" reached a release note while four in-production 98 mm motors had no row here (M1305M, M1340W, N1975W-PS, O5500X-PS). \"inProduction\" is the rows this catalogue does not mark OOP; \"withNozzleRow\" is how many have a row here and \"withExitDiameter\" how many of those carry the number the app actually needs — they differ where a row exists with no exit (an aerospike, or a Loki motor larger than Loki's published exit table). Every motor short of a row is named, and named again in `uncovered`; \"missingByType\" names the same motors by the catalogue's own type (\"SU\", \"reload\", \"hybrid\") and then by casing diameter.",
@@ -73,7 +73,7 @@
      "29": {
       "inProduction": 60,
       "withNozzleRow": 41,
-      "withExitDiameter": 37,
+      "withExitDiameter": 41,
       "missing": [
        "E24C",
        "F115SN-12A",
@@ -116,7 +116,7 @@
      "54": {
       "inProduction": 53,
       "withNozzleRow": 52,
-      "withExitDiameter": 50,
+      "withExitDiameter": 51,
       "missing": [
        "J550ST-14"
       ]
@@ -634,17 +634,8 @@
    ]
   },
   "dmsSheetObservations": {
-   "note": "The 41 DMS rows that carried an EXIT on 2026-09-13 were read back from their own PDFs that day by readers other than the code that built them, and each of those exits was then attacked by a second reader told to refute it. NONE was refuted. (There are 49 DMS rows in the published-source baseline, 44 with an exit: the 3 added since were not part of that pass, and the rest publish no exit.) These are the differences between what the drawings show and what the published-source baseline records, kept as a comparison — a drawing callout is an unlabelled number and is never an input here.",
+   "note": "The 41 DMS rows that carried an EXIT on 2026-09-13 were read back from their own PDFs that day by readers other than the code that built them, and each of those exits was then attacked by a second reader told to refute it. NONE was refuted. (There are 49 DMS rows in the published-source baseline, 49 with an exit: the 8 added since were not part of that pass, and the rest publish no exit.) These are the differences between what the drawings show and what the published-source baseline records, kept as a comparison — a drawing callout is an unlabelled number and is never an input here.",
    "rows": [
-    {
-     "motors": [
-      "K76WN-P"
-     ],
-     "field": "exit",
-     "published": null,
-     "onSheet": 0.625,
-     "note": "This row deliberately publishes NO exit: its description says the 01650 nozzle was \"CUT TO 1.395 in LONG\", and a bell cut shorter exits narrower than the mould's 0.812 in by an amount the text does not give. The drawing appears to dimension the answer - 0.625 in, twice - which both confirms the reasoning (0.625 < 0.812) and offers the real number. Still a callout, so still not taken."
-    },
     {
      "motors": [
       "I40N-P"
@@ -3174,7 +3165,7 @@
     "dashNumberRuleStatedOnDrawing": false
    },
    "usedByDrawings": 4,
-   "note": "Not a nozzle part at all: the 29 mm DMS moulded case has its nozzle MOULDED INTO THE CASE, and the sheet gives only the throat it is drilled to. There is no nozzle drawing or store page to take an exit from, because there is no separate part. Affects G125T-14A, G72DM-14A, G75M-13A, G80T-14A."
+   "note": "Not a nozzle part at all: the 29 mm DMS moulded case has its nozzle MOULDED INTO THE CASE, and the sheet gives only the throat it is drilled to. There is no nozzle drawing or store page to take an exit from, because there is no separate part. The exits of the motors that use it are read off their own full-scale sheets (SHEET_DRAWN_EXITS). Affects G125T-14A, G72DM-14A, G75M-13A, G80T-14A."
   },
   {
    "partNo": "EDMGN",
@@ -4240,10 +4231,13 @@
    "docFamily": "dms",
    "casingDiameterMm": 29,
    "nozzlePartNo": "01912",
+   "exitDiameterM": 0.011125,
+   "exitDiameterIn": 0.438,
    "throatDiameterM": 0.005944,
    "throatDiameterIn": 0.234,
-   "exitSource": "none",
-   "exitConfidence": "none",
+   "exitSource": "assembly-drawing",
+   "exitConfidence": "medium",
+   "confidenceNote": "The sheet states no exit for this moulded case, but it is drawn at full scale: the exit measures 0.438 in on it.",
    "provenance": {
     "lomDescription": "'G' MOLDED CASE (NOZZLE DRILLED .234\")",
     "designationOnSheet": "exact",
@@ -4580,10 +4574,13 @@
    "docFamily": "dms",
    "casingDiameterMm": 29,
    "nozzlePartNo": "01912",
+   "exitDiameterM": 0.011125,
+   "exitDiameterIn": 0.438,
    "throatDiameterM": 0.003937,
    "throatDiameterIn": 0.155,
-   "exitSource": "none",
-   "exitConfidence": "none",
+   "exitSource": "assembly-drawing",
+   "exitConfidence": "medium",
+   "confidenceNote": "The sheet states no exit for this moulded case, but it is drawn at full scale: the exit measures 0.438 in on it.",
    "provenance": {
     "lomDescription": "'G' MOLDED CASE (NOZZLE AS MOLDED .155\")",
     "designationOnSheet": "exact",
@@ -4634,10 +4631,13 @@
    "docFamily": "dms",
    "casingDiameterMm": 29,
    "nozzlePartNo": "01912",
+   "exitDiameterM": 0.011125,
+   "exitDiameterIn": 0.438,
    "throatDiameterM": 0.004572,
    "throatDiameterIn": 0.18,
-   "exitSource": "none",
-   "exitConfidence": "none",
+   "exitSource": "assembly-drawing",
+   "exitConfidence": "medium",
+   "confidenceNote": "The sheet states no exit for this moulded case, but it is drawn at full scale: the exit measures 0.438 in on it.",
    "provenance": {
     "lomDescription": "'G' MOLDED CASE (NOZZLE DRILLED .180\")",
     "designationOnSheet": "exact",
@@ -4751,10 +4751,13 @@
    "docFamily": "dms",
    "casingDiameterMm": 29,
    "nozzlePartNo": "01912",
+   "exitDiameterM": 0.011125,
+   "exitDiameterIn": 0.438,
    "throatDiameterM": 0.005613,
    "throatDiameterIn": 0.221,
-   "exitSource": "none",
-   "exitConfidence": "none",
+   "exitSource": "assembly-drawing",
+   "exitConfidence": "medium",
+   "confidenceNote": "The sheet states no exit for this moulded case, but it is drawn at full scale: the exit measures 0.438 in on it.",
    "provenance": {
     "lomDescription": "'G' MOLDED CASE (NOZZLE DRILLED .221\")",
     "designationOnSheet": "exact",
@@ -8607,15 +8610,17 @@
    "docFamily": "dms",
    "casingDiameterMm": 54,
    "nozzlePartNo": "01650-M",
+   "exitDiameterM": 0.015875,
+   "exitDiameterIn": 0.625,
    "throatDiameterM": 0.00795,
    "throatDiameterIn": 0.313,
-   "exitSource": "none",
-   "exitConfidence": "none",
-   "confidenceNote": "This sheet says the nozzle was CUT TO 1.395\" LONG — the moulded 01650 exit of 0.812 in is the FULL bell's, and a bell cut shorter exits narrower than that by an amount the sheet does not give. Published as unknown rather than as a number that would be too large, since an overstated exit adds thrust the motor does not make.",
+   "exitSource": "assembly-drawing",
+   "exitConfidence": "high",
+   "confidenceNote": "The sheet cuts nozzle 01650 to 1.395 in and dimensions the exit after the cut, 0.625 in. The full nozzle would exit at 0.812 in. The cone in the 01650 drawing gives the same 0.625 in at that length.",
    "provenance": {
     "lomDescription": "54MM HYBRID NOZZLE .313\" DT CUT TO 1.395\" LONG",
     "designationOnSheet": "exact",
-    "exitFrom": "Nozzles/54mm Nozzle, 0.313_ Throat.mhtml",
+    "exitFrom": "54mm/K76WN-P.pdf",
     "matchedVia": "K76WN-P",
     "caseAgrees": false,
     "assemblyDrawings": [

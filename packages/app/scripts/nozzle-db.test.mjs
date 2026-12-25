@@ -204,6 +204,8 @@ const CASING_SLOP_MM = 0.5;
  */
 const EXIT_SOURCES = new Set(['spec-page', 'base-spec-page', 'drawing-title', 'drawing-dash-table', 'assembly-description',
   'medusa-open-throats', 'medusa', 'throat-bored-through', 'none',
+  // An exit the motor's own sheet shows in its drawing (SHEET_DRAWN_EXITS).
+  'assembly-drawing',
   // Loki: the motor's instruction sheet, the Reload Kits list, or the
   // published "Commercial Nozzle throat" column for the case.
   'loki-sheet', 'loki-reload-list', 'loki-case-table',
@@ -224,7 +226,7 @@ function unlabelledExits(rowSet) {
  * exit, and there is no published part for it to be tied to.
  */
 const OWN_EXIT_SOURCES = new Set(['medusa-open-throats', 'throat-bored-through', 'assembly-description',
-  'base-spec-page', 'none', 'loki-sheet', 'loki-reload-list', 'loki-case-table', 'measured']);
+  'base-spec-page', 'none', 'loki-sheet', 'loki-reload-list', 'loki-case-table', 'measured', 'assembly-drawing']);
 
 function exitsOffTheirPart(rowSet) {
   const byPart = new Map(parts.map((p) => [p.partNo, p]));
@@ -723,7 +725,7 @@ describe('the historical Cesaroni throats', () => {
   const built = buildNozzleDb({
     raw: { assemblies: [], nozzleDrawings: [], specPages: [], certNozzles: [] },
     motorsDb: catalogue, mtimeMs: () => Date.UTC(2026, 9, 1),
-    lokiSheets: [], lokiReloadList: [], observations: [], measured: [], sheetJoins: [], instructionRows: [], storePages: [],
+    lokiSheets: [], lokiReloadList: [], observations: [], measured: [], sheetJoins: [], instructionRows: [], storePages: [], sheetExits: [],
   }).db;
   const comparisons = [
     ['builder output', built.crossCheck.tripoliCesaroni],

@@ -174,7 +174,7 @@ const lokiOf = (db) => db.motors.filter((m) => m.manufacturerAbbrev === 'Loki');
 /** The full composition on the synthetic set, without the shipped tables that name real motors. */
 const build = async (over = {}) => (await builder()).buildNozzleDb({
   raw: RAW(), motorsDb: CATALOGUE(),
-  lokiSheets: [], lokiReloadList: [], observations: [], measured: [], sheetJoins: [], instructionRows: [], storePages: [],
+  lokiSheets: [], lokiReloadList: [], observations: [], measured: [], sheetJoins: [], instructionRows: [], storePages: [], sheetExits: [],
   ...over,
 });
 
@@ -1321,7 +1321,8 @@ describe('buildNozzleDb, the whole composition', () => {
     try { await build({ observations: undefined }); } catch (e) { err = e; }
     expect(err).toBeInstanceOf(BuildRefused);
     expect(err.lines[0]).toBe('DMS_SHEET_OBSERVATIONS does not describe the rows this build produced:');
-    expect(err.lines).toContain('  K76WN-P: named in DMS_SHEET_OBSERVATIONS but has no row');
+    expect(err.lines).toContain('  I40N-P: named in DMS_SHEET_OBSERVATIONS but has no row');
+    await expect(build({ sheetExits: undefined })).rejects.toThrow(BuildRefused);
   });
 
   it('checks DMS observations against the published row even when a measurement replaces it', async () => {
@@ -1399,6 +1400,37 @@ describe('buildNozzleDb, the whole composition', () => {
     // The one that holds is written into the file as it stands.
     const { db } = await build({ observations: [holds] });
     expect(db.crossCheck.dmsSheetObservations.rows).toEqual([holds]);
+  });
+
+  it('publishes an exit that only the sheet\'s drawing shows, and refuses an entry that does not hold', async () => {
+    const { BuildRefused } = await builder();
+    const cut = () => {
+      const raw = RAW();
+      const sheet = raw.assemblies.find(a => a.file === M_SHEET);
+      sheet.lomRows.find(r => r.part === '01880-4').desc += ' CUT TO 1.395" LONG';
+      return raw;
+    };
+    const blank = await build({ raw: cut() });
+    expect(blank.db.motors.find(m => m.motorId === 'at-m1000')).toMatchObject({ exitSource: 'none', confidenceNote: expect.stringContaining('CUT TO') });
+
+    const entry = { motors: ['M1000W-L'], partNo: '01880-4', exitIn: 1.5, confidence: 'high', readOn: '2026-12-25', note: 'Read off the drawing.' };
+    const { db } = await build({ raw: cut(), sheetExits: [entry] });
+    expect(db.motors.find(m => m.motorId === 'at-m1000')).toMatchObject({
+      exitDiameterIn: 1.5, exitDiameterM: round6(inToM(1.5)), exitSource: 'assembly-drawing', exitConfidence: 'high',
+      confidenceNote: 'Read off the drawing.', provenance: { exitFrom: M_SHEET },
+    });
+    expect(db.generated).toBe('2026-12-25');
+
+    for (const [raw, bad, why] of [
+      [cut(), { ...entry, partNo: '01880' }, /was read for part 01880, but the sheet names 01880-4/],
+      [RAW(), entry, /text already gives an exit of 1.75 in/],
+      [cut(), { ...entry, exitIn: 1.1 }, /is not wider than the throat/],
+      [cut(), { ...entry, motors: ['M1000W-L', 'X9Z-P'] }, /X9Z-P: named in SHEET_DRAWN_EXITS but has no sheet/],
+    ]) {
+      const err = await build({ raw, sheetExits: [bad] }).then(() => undefined, e => e);
+      expect(err).toBeInstanceOf(BuildRefused);
+      expect(err.lines.join('\n')).toMatch(why);
+    }
   });
 
   it('merges a measured nozzle into a motor with no row, and refuses one that would replace a row', async () => {

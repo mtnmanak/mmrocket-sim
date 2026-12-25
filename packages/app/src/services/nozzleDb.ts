@@ -186,11 +186,10 @@ function toEntry(m: RawMotor): NozzleEntry | null {
   // of being cast away. This is the check the old `motorId: string` lie was hiding.
   if (typeof m.motorId !== 'string' || !m.motorId) return null;
   const d = m.exitDiameterM;
-  // A motor row can exist with no usable exit. SEVEN do in the shipped file (2026-10-01):
-  // six AeroTech rows (see nozzleForMotorId) and Loki's N3800-LW, whose throat is known
-  // and whose exit Loki do not publish above 76 mm. (It said "one does" until 2026-09-14,
-  // then TEN until v0.133 gave the I65W-PS its exit, then NINE until part 01600's store
-  // page gave the I40N-P and J33N-P theirs — the count moves with every rebuild.)
+  // A motor row can exist with no usable exit: the J615ST aerospike, which has no
+  // exit plane, and Loki's N3800-LW, whose exit Loki does not publish. The count moves
+  // with every rebuild (seven until 25 December 2026, when five exits were read off
+  // AeroTech's own sheets).
   // Returning it would fill the field with nothing, which is the one outcome
   // worse than leaving it blank.
   if (typeof d !== 'number' || !Number.isFinite(d) || d <= 0) return null;
@@ -256,13 +255,9 @@ async function db(): Promise<Map<string, NozzleEntry>> {
  * against a dated catalogue snapshot. An id that has no row simply has nothing
  * published. Counted off the shipped file on 2026-10-01 (its `coverage`, summed
  * per maker — `withExitDiameter`, never `withNozzleRow`): 226 of AeroTech's 272
- * in-production motors have a figure, and 54 of Loki's 58. SIX AeroTech rows
- * exist with no number on purpose: the J615ST aerospike (no exit plane at all),
- * four 29 mm DMS motors whose nozzle is moulded into the case, and one whose
- * sheet says the nozzle was cut shorter than its mould. (This said NINE, counting
- * the I65W-PS Medusa, until v0.133 read its exit off part 01700-1, and EIGHT,
- * counting two on machined part 01600, until its store page's exit was read on
- * 2026-10-01.) Cesaroni publish nothing anyone has found. These figures move
+ * in-production motors have a figure, and 54 of Loki's 58. Since 25
+ * December 2026 ONE AeroTech row has no number, on purpose: the J615ST aerospike,
+ * which has no exit plane. Cesaroni publish nothing anyone has found. These figures move
  * with every rebuild; the file's own `coverage` and `gaps` are counted at build
  * time, so check this sentence against them rather than quoting it.
  */
