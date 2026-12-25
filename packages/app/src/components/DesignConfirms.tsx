@@ -96,8 +96,8 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
             and clears its undo history.
           </Note>
           <div className="modal-actions">
-            <button className="file-btn modal-danger" onClick={() => lateOpen(true)}>Continue opening</button>
             <button className="file-btn" onClick={() => lateOpen(false)}>Keep my design</button>
+            <button className="file-btn modal-danger" onClick={() => lateOpen(true)}>Continue opening</button>
           </div>
         </Modal>
       )}

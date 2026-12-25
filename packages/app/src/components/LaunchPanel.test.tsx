@@ -1108,7 +1108,7 @@ describe('applied weather in the Launch panel', () => {
     expect(provenance('windAverage')).toBe('reanalysis');
     expect(host.querySelector('.gust-estimate button')?.textContent).toBe('Estimate from reanalysis gust');
     expect(host.querySelector('[data-direction="weather"]')?.getAttribute('transform')).toBe('rotate(294 50 50)');
-    expect(host.querySelector('[data-weather="stale"]')?.textContent).toMatch(/^These came from the forecast for /);
+    expect(host.querySelector('[data-weather="stale"]')?.textContent).toMatch(/Caution: These came from the forecast for /);
     const windOnly = carryWeatherProvenance(earlier, later, APPLIED);
     renderWeather({ ...APPLIED, temperatureC: null, pressureHPa: null, launchAltitudeM: 1524 }, windOnly);
     expect(host.querySelector('[data-weather-slot="stale"]')?.textContent).toBe('');
@@ -1237,7 +1237,7 @@ describe('applied weather in the Launch panel', () => {
     expect(host.querySelector('[data-weather="stale"]')).toBeNull();
   });
 
-  it('keeps inline text-only status nodes stable and actions in visual order', () => {
+  it('Dec21:S3d-b13 keeps stable text-only status nodes and announces the stale-weather tier', () => {
     renderWeather(DEFAULT_CONDITIONS, null);
     const status = host.querySelector('[data-weather="status"]')!;
     expect(status).not.toBeNull();
@@ -1264,11 +1264,15 @@ describe('applied weather in the Launch panel', () => {
     expect(staleStatus.textContent).toBe('');
     renderWeather({ ...APPLIED, launchAltitudeM: 1524 }, SNAP);
     stable();
-    expect(staleStatus.textContent).toContain('Site altitude is now 1,524 m (5,000 ft).');
+    expect(staleStatus.textContent).toMatch(/Caution: .*Site altitude is now 1,524 m \(5,000 ft\)\./);
     const stale = host.querySelector('[data-weather="stale"]')!;
-    expect(stale.textContent).toMatch(/^These came from.*Fetch again/);
+    expect(stale.textContent).toMatch(/Caution: These came from.*Fetch again/);
+    expect(wrapper.textContent?.match(/Caution:/g)).toHaveLength(1);
     expect(btn('Undo')!.compareDocumentPosition(stale) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(status.textContent).not.toMatch(/Undo|Dismiss|Fetch again|Clear both|Open-Meteo|GeoNames/);
+    const retainedAir = carryWeatherProvenance(SNAP, { ...SNAP, applied: { windAverage: APPLIED.windAverage } }, APPLIED);
+    renderWeather({ ...APPLIED, launchAltitudeM: 1524 }, retainedAir);
+    expect(staleStatus.textContent).toContain('Caution: The launch still uses weather values for a previous altitude.');
     renderWeather(APPLIED, null);
     stable();
     expect(wrapper.textContent).toBe('');
@@ -1290,7 +1294,7 @@ describe('applied weather in the Launch panel', () => {
   it('says so when the Site altitude moves under the applied air, and offers both fixes', () => {
     renderWeather({ ...APPLIED, launchAltitudeM: 1524 }, SNAP);
     const stale = host.querySelector('[data-weather="stale"]')!;
-    expect(stale.textContent).toMatch(/^These came from the forecast for 1,202 m \(3,943\.6 ft\); Site altitude is now 1,524 m \(5,000 ft\)\./);
+    expect(stale.textContent).toMatch(/Caution: These came from the forecast for 1,202 m \(3,943\.6 ft\); Site altitude is now 1,524 m \(5,000 ft\)\./);
     // D7 §5, L12: the affected fields say it beside their own numbers; the wind does not.
     expect(provenance('temperatureC')).toBe('forecast for the previous altitude, 1,202 m (3,943.6 ft)');
     expect(provenance('pressureHPa')).toBe('forecast for the previous altitude, 1,202 m (3,943.6 ft)');
@@ -1340,7 +1344,7 @@ describe('applied weather in the Launch panel', () => {
     renderWeather({ ...APPLIED, temperatureC: 30, launchAltitudeM: 1524 }, ERA5);
     expect(provenance('temperatureC')).toBe('edited — reanalysis said 23.3 °C (73.9 °F)');
     expect(host.querySelector('[data-weather="stale"]')!.textContent)
-      .toMatch(/^These came from the reanalysis for 1,202 m \(3,943\.6 ft\);/);
+      .toMatch(/Caution: These came from the reanalysis for 1,202 m \(3,943\.6 ft\);/);
     expect(host.querySelector('[data-weather="strip"]')!.textContent).not.toMatch(/forecast/i);
   });
 

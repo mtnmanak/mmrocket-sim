@@ -641,6 +641,21 @@ it('commits on a blur to nowhere without moving focus into the material select',
   expect(focus).not.toHaveBeenCalled();
   expect(patches).toEqual([{ materialName: 'My foam' }]);
 });
+it.each([{ isComposing: true }, { keyCode: 229 }])('Dec21:S3d-b9 keeps composing Enter in the custom material name field (%o)', (signal) => {
+  show(tube('t'));
+  const field = input('Material name');
+  act(() => field.focus());
+  type(field, 'My foam');
+  const event = new KeyboardEvent('keydown', { key: 'Enter', ...signal, bubbles: true, cancelable: true });
+  act(() => { field.dispatchEvent(event); });
+  expect(event.defaultPrevented).toBe(false);
+  expect(patches).toEqual([]);
+  expect(document.activeElement).toBe(field);
+  act(() => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+  expect(patches).toEqual([{ materialName: 'My foam' }]);
+  expect(document.activeElement).toBe(select());
+});
+
 it.each(['Balsa', 'Custom', 'x'.repeat(81)])('keeps keyboard focus in a refused name on Enter (%s)', value => {
   show(tube('t')); const field = input('Material name');
   act(() => field.focus()); type(field, value);

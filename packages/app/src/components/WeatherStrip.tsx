@@ -1,6 +1,6 @@
 import { flushSync } from 'react-dom';
 import { noticeQuantity } from '../prefs/units.js';
-import { Note } from './Note.js';
+import { NoteLabel, noteClass } from './Note.js';
 import { useOnline } from '../hooks/useOnline.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import type { LaunchConditions } from './LaunchPanel.js';
@@ -45,7 +45,7 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
     panel?.querySelector<HTMLInputElement>('[data-launch-field="launchAltitudeM"] input')?.focus();
   };
   return (
-    <Note tier={stale ? 'caution' : 'information'} className={weather ? 'weather-strip' : undefined} data-weather={weather ? 'strip' : undefined}>
+    <div className={weather ? `weather-strip ${noteClass(stale ? 'caution' : 'information')}`.trimEnd() : undefined} data-weather={weather ? 'strip' : undefined}>
       <span role="status" data-weather="status">
         {receipt?.text}
       </span>
@@ -67,6 +67,7 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
       </>}
       <div className={stale ? 'weather-stale' : undefined} data-weather={stale ? 'stale' : undefined} data-weather-slot="stale">
         <span role="status">{stale && weather && <>
+          <NoteLabel tier="caution" />
           {weather.retainedAir?.temperatureC || weather.retainedAir?.pressureHPa ? <>The launch still uses weather values for a previous altitude. Check the notes by Temperature and Station pressure. Site altitude is
           now {alt(stale.nowAltitudeM)}.</> : <>These came from the {sourceWord(weather.endpoint)} for {alt(stale.forAltitudeM)}; Site altitude is
           now {alt(stale.nowAltitudeM)}.</>}
@@ -84,7 +85,7 @@ export function WeatherStrip({ weather, launch, onUndo, onDismiss, onFetchAgain,
           </button>
         </>}
       </div>
-    </Note>
+    </div>
   );
 }
 

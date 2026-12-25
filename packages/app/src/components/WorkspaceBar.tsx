@@ -1,6 +1,7 @@
 import { Children, cloneElement, isValidElement, useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { AERO_NAME, type AeroChoice } from '../prefs/aeroChoice.js';
+import { handoffFocus } from './useFocusHandoff.js';
 
 /** The collapsed reading names its model without adding a control to the line. */
 export function CompactAeroMarker({ choice, preference, autoSupersonic }: {
@@ -28,15 +29,22 @@ export function WorkspaceBar({ children }: { children: ReactNode }) {
   const measure = useCallback(() => {
     const band = ref.current;
     if (!band) return;
-    const target = window.matchMedia('(max-width: 767px)').matches
-      ? band.querySelector('.vitals-strip') : band;
+    const phone = window.matchMedia('(max-width: 767px)').matches;
+    const tall = window.matchMedia('(min-height: 700px)').matches;
+    const target = phone ? band.querySelector('.vitals-strip') : band;
+    const focused = document.activeElement;
+    // The toggle stays rendered long enough to hand off its focus.
+    if ((!phone || !tall) && focused?.matches('.workspace-summary-toggle') && band.contains(focused)) {
+      handoffFocus(focused, band.querySelector<HTMLButtonElement>('nav button[aria-current="page"]'),
+        band.querySelector<HTMLButtonElement>('nav button:not(.tab-fly)'));
+    }
     if (observerRef.current && target !== observed.current) {
       if (observed.current) observerRef.current.unobserve(observed.current);
       if (target) observerRef.current.observe(target);
       observed.current = target;
     }
     document.documentElement.style.setProperty('--workspace-bar-h',
-      `${enabled && window.matchMedia('(min-height: 700px)').matches && !window.matchMedia('print').matches
+      `${enabled && tall && !window.matchMedia('print').matches
         ? target?.getBoundingClientRect().height ?? 0 : 0}px`);
   }, [enabled]);
 

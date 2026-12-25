@@ -303,7 +303,7 @@ describe('ConfigPanel', () => {
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Sort configurations');
   });
 
-  it('renames with Enter/blur, trims, clears to unnamed, and Escape preserves the old name', () => {
+  it('Dec21:S3d-b9 renames with Enter/blur, leaves composing keys to the IME, and cancels with Escape', () => {
     const renamed = vi.fn();
     function Harness() {
       const [configs, setConfigs] = useState([CONFIGS[0]!]);
@@ -316,7 +316,15 @@ describe('ConfigPanel', () => {
     expect(document.activeElement).toBe(host.querySelector('input'));
     expect(host.querySelector('input')!.maxLength).toBe(100);
     expect(host.querySelector('input')!.title).toContain('100');
-    edit('  Club field  '); key('Enter');
+    const draft = edit('  Club field  ');
+    for (const signal of [{ keyCode: 229 }, { isComposing: true }]) for (const k of ['Enter', 'Escape']) {
+      const event = new KeyboardEvent('keydown', { key: k, ...signal, cancelable: true, bubbles: true });
+      act(() => { draft.dispatchEvent(event); });
+      expect(event.defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(draft);
+      expect(renamed).not.toHaveBeenCalled();
+    }
+    key('Enter');
     expect(chooser().selectedOptions[0]!.textContent).toContain('Club field');
     expect(renamed).toHaveBeenCalledTimes(1);
     click('Rename Club field — configuration 1'); edit('cancelled'); key('Escape');

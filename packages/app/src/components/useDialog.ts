@@ -2,6 +2,7 @@ import {
   useCallback, useEffect, useRef, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { FATAL_ERROR_BAR_CHANGE } from '../services/fatalErrorBar.js';
+import { isComposingKey } from '../services/keyboardComposition.js';
 
 /**
  * Shared modal behaviour for every `role="dialog"` overlay in the app.
@@ -169,6 +170,7 @@ export function useDialog<T extends HTMLElement = HTMLDivElement>(
       if (stack[stack.length - 1] !== id) return; // an inner dialog owns the key
       const el = ref.current;
       if (e.key === 'Escape') {
+        if (isComposingKey(e)) return;
         e.stopPropagation();
         e.preventDefault();
         onCloseRef.current();
@@ -255,7 +257,7 @@ export function useBackdropClose(onClose: () => void) {
 const openPopups: { scope: HTMLElement; close: () => void }[] = [];
 
 function onPopupEscape(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || e.defaultPrevented || openModalCount() > 0) return;
+  if (e.key !== 'Escape' || isComposingKey(e) || e.defaultPrevented || openModalCount() > 0) return;
   const focused = document.activeElement;
   const popup = openPopups.find(({ scope }) => scope.contains(focused)) ?? openPopups[0];
   if (!popup) return;

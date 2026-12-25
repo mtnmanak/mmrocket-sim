@@ -170,7 +170,7 @@ describe('SiteBand — the rendered band', () => {
       .toEqual(MMR_NAV_FALLBACK.nav.map((n) => n.label));
   });
 
-  it('renders a duplicate menu url twice — §1 forbids filtering, keys are by index', () => {
+  it('renders a duplicate menu url twice — §1 forbids filtering', () => {
     const nav: MmrNav = {
       ...LIVE_NAV,
       nav: [
@@ -305,6 +305,28 @@ describe('SiteBand — the rendered band', () => {
 });
 
 describe('useMmrNav — fallback, then cache, then live', () => {
+  it.each([
+    ['Dec21:S3d-b10', '.mmr-band-nav a'],
+    ['Dec21:S3d-b11', '.mmr-band-footer-links a'],
+  ])('%s keeps focus on the same destination when live links move', async (_row, selector) => {
+    const fallback = MMR_NAV_FALLBACK;
+    const updated: MmrNav = { ...fallback, menuVersion: LIVE_NAV.menuVersion,
+      nav: [...fallback.nav].reverse(),
+      footer: { ...fallback.footer!, links: [...fallback.footer!.links].reverse() },
+    };
+    let respond!: (response: Response) => void;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { respond = resolve; })));
+    act(() => root.render(<Harness />));
+    const link = host.querySelector<HTMLAnchorElement>(selector)!;
+    const { href, textContent, target } = link;
+    link.focus();
+    await act(async () => respond(new Response(JSON.stringify(updated))));
+    expect(band()!.getAttribute('data-mmr-source')).toBe('live');
+    expect([...host.querySelectorAll(selector)].at(-1)).toBe(link);
+    expect(document.activeElement).toBe(link);
+    expect(link).toMatchObject({ href, textContent, target });
+  });
+
   it('paints the baked fallback synchronously when there is no cache (MUST 2)', () => {
     stubPendingFetch();
     act(() => root.render(<Harness />));

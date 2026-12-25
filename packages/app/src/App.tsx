@@ -73,7 +73,7 @@ import { limitPatch } from './tree/sanitize.js';
 import { MotorPicker } from './components/MotorPicker.js';
 import { pluggedMotorPickAdvice, zeroDelayRecoveryAdvice } from './services/flightAdvisories.js';
 import { openModalCount, useMenuPopup } from './components/useDialog.js';
-import { handoffFocus, handoffFocusAfterCommit } from './components/useFocusHandoff.js';
+import { handoffFocus, handoffFocusAfterCommit, useFocusHandoff } from './components/useFocusHandoff.js';
 import { NumField } from './components/NumField.js';
 import { PropertyPanel, ScopedSurfaceFinish } from './components/PropertyPanel.js';
 import { PreflightAudit } from './components/PreflightAudit.js';
@@ -1549,6 +1549,7 @@ export function App() {
     designWorkNow.current = hasDesignWork;
   });
   const [confirmUpdate, setConfirmUpdate] = useState(false);
+  const updateFocus = useFocusHandoff<'keep-working'>();
   const [waitingForSaveToReload, setWaitingForSaveToReload] = useState(false);
   const holdReloadForSave = () => {
     if (!isSavingFile()) return false;
@@ -1589,6 +1590,8 @@ export function App() {
     // Decide before SKIP_WAITING changes the worker for every tab. A cancelled
     // beforeunload after activation is too late to keep this build's chunks.
     if (!confirmed && (motorChoicePending() || dirty || sessionConflicted() || (hasDesignWork && heldSession() !== null))) {
+      if (confirmUpdate) updateQuestion.current?.querySelector('button')?.focus();
+      else updateFocus.handTo('keep-working');
       setConfirmUpdate(true);
       return;
     }
@@ -5338,12 +5341,12 @@ export function App() {
                   Save this tab’s design as an .ork file before applying the update.
                   Reloading can lose this tab’s work because the tabs share one autosave.{' '}
                 </>}
-                <button className="file-btn" onClick={e => onApplyUpdate(e.currentTarget, true)}>Apply update and reload anyway</button>{' '}
-                <button className="file-btn" onClick={e => {
+                <button ref={updateFocus.refFor('keep-working')} className="file-btn" onClick={e => {
                   const update = e.currentTarget.closest('.version-check')?.querySelector<HTMLButtonElement>('button.version-update:not(:disabled)');
                   handoffFocus(e.currentTarget, update, versionBadgeButton.current);
                   setConfirmUpdate(false);
-                }}>Keep working</button>
+                }}>Keep working</button>{' '}
+                <button className="file-btn" onClick={e => onApplyUpdate(e.currentTarget, true)}>Apply update and reload anyway</button>
               </span>}
               {swUpdateState.repairFailed && <span>Couldn’t repair the offline copy. Check your connection and try again. </span>}
               {swUpdateState.checking ? (

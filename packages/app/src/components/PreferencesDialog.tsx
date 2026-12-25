@@ -19,7 +19,7 @@ import {
   presetMatching, printerFromPreset, type PrinterPrefs,
 } from '../prefs/printers.js';
 import {
-  IMPERIAL_UNITS, METRIC_UNITS, QUANTITY_LABEL, UNITS, niceStep, siToUi, uiToSi,
+  IMPERIAL_UNITS, METRIC_UNITS, QUANTITY_LABEL, UNITS, niceStep, noticeQuantity, siToUi, uiToSi,
   type Quantity,
 } from '../prefs/units.js';
 
@@ -343,7 +343,7 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
           Advice never blocks Launch.
         </p>
 
-        <h3 className="prefs-section">Safety limits</h3>
+        <h3 className="prefs-section" id={idFor('safety-heading')} tabIndex={-1}>Safety limits</h3>
         <p className="prefs-hint" id={idFor('safety-help')}>
           These change the app's verdicts, not the physics. Each flight records the limits it was judged against.
         </p>
@@ -368,16 +368,18 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
               <span className="prefs-hint" id={idFor(`${key}-default`)}>Default {formatSafetyLimit(key, DEFAULT_SAFETY_LIMITS[key], prefs.units)}</span>
               <button type="button" className="file-btn" aria-label={`Reset ${label.toLowerCase()}`}
                 disabled={prefs.safetyLimits?.[key] === undefined && !invalid}
-                onClick={() => updateSafety(key, DEFAULT_SAFETY_LIMITS[key])}>Reset</button>
+                onClick={event => handoffFocusAfterCommit(event.currentTarget,
+                  () => updateSafety(key, DEFAULT_SAFETY_LIMITS[key]),
+                  () => document.getElementById(idFor(key)))}>Reset</button>
               <p className={error ? 'prefs-hint stability-bad' : 'sr-only'} role="alert" id={errorId}>{error}</p>
             </div>;
           })}
         </div>
         <button type="button" className="file-btn" disabled={!prefs.safetyLimits && !safetyError?.editing}
-          onClick={() => {
+          onClick={event => handoffFocusAfterCommit(event.currentTarget, () => {
             setSafetyError(undefined);
             editPrefs(latest => ({ ...latest, safetyLimits: undefined }));
-          }}>Reset all to defaults</button>
+          }, () => document.getElementById(idFor('safety-heading')))}>Reset all to defaults</button>
 
         <h3 className="prefs-section">Aerodynamics</h3>
         {/* ONE pulldown, four explicit choices (2026-08-05c #9 — the separate
@@ -518,11 +520,12 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
           part against it and says so — and when a part is too tall, it offers to export it
           as numbered segments with a glued spigot instead of one unprintable file. It never
           splits silently: the piece count is in the button and in the file names.
-          {' '}<strong>{(DEFAULT_PRINT_MARGIN * 1000).toFixed(0)} mm</strong> is kept clear at
+          {' '}<strong>{noticeQuantity('length', printer?.margin ?? DEFAULT_PRINT_MARGIN, lengthSym)}</strong> is kept clear at
           both edges of the bed in X and Y (room for a brim) and at the top of Z (gantry
           clearance) — the part stands on the bed, so nothing comes off the bottom of Z.
           {' '}<strong>Joint clearance</strong> is the gap per side between a spigot and its
-          socket — 0.15&nbsp;mm suits FDM and 30-minute epoxy; drop it toward 0.05&nbsp;mm only
+          socket. {noticeQuantity('length', DEFAULT_PRINT_CLEARANCE, lengthSym)} suits FDM and 30-minute epoxy.
+          Drop it toward {noticeQuantity('length', 0.00005, lengthSym)} only
           if you glue with thin CA, which seizes in a wider gap. Print every segment of a part
           in the <strong>same material on the same printer</strong>: PLA shrinks about 0.3% and
           ASA/ABS 0.6–0.8%, which only cancels out when both halves shrink alike.

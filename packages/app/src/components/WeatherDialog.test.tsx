@@ -316,6 +316,7 @@ describe('the design-site longitude check', () => {
     expect(warning).toBeDefined();
     expect(warning.closest('.weather-review')).not.toBeNull();
     expect(regions.has(warning.closest('[role="status"]')!)).toBe(true);
+    expect(warning.closest('[role="status"]')!.textContent).not.toContain('Weather is ready to review.');
   });
   it('uses only the chosen site’s existing fetch and shows hemispheres in the review', async () => {
     await reviewLem();
@@ -574,8 +575,9 @@ it('N005 weather review and gust note keep four-decimal wind digits', async () =
 describe('the highlighted button follows the next step (issues-2026-10-13a.md)', () => {
   const lit = () => [...host.querySelectorAll('button.file-btn-primary')].map((b) => b.textContent?.trim());
 
-  it('lights Search, then Fetch once a place is picked, then Apply once there is weather to apply', async () => {
+  it('Dec21:BL-3 announces matches and review in mounted statuses while lighting the next step', async () => {
     render();
+    const statuses = [...host.querySelectorAll('[role="status"]')];
     // Before anything is typed: Search is the step, though it cannot be pressed yet.
     expect(lit()).toEqual(['Search']);
     expect(button('Apply')!.disabled).toBe(true);
@@ -585,6 +587,8 @@ describe('the highlighted button follows the next step (issues-2026-10-13a.md)',
     await click(button('Search'));
     // A list to pick from: no place is chosen yet, so Search stays lit and Apply does not.
     expect(button(/^Gerlach, Nevada, US/)).toBeTruthy();
+    const searchStatus = statuses.find(region => /^\d+ places found/.test(region.textContent ?? ''));
+    expect(searchStatus?.textContent).toBe(`${q('.weather-places')!.querySelectorAll('li').length} places found. Choose a place.`);
     expect(lit()).toEqual(['Search']);
     const match = button(/^Gerlach, Nevada, US/)!;
     match.focus();
@@ -594,10 +598,14 @@ describe('the highlighted button follows the next step (issues-2026-10-13a.md)',
     typeInto(q('input[type="date"]'), '2026-09-26');
     await click(button('Fetch'));
     expect(q('.weather-review')).toBeTruthy();
+    expect(searchStatus?.textContent).toBe('');
+    const reviewStatus = statuses.find(region => region.textContent === 'Weather is ready to review.');
+    expect(reviewStatus).toBeDefined();
     expect(lit()).toEqual(['Apply']);
     expect(button('Apply')!.disabled).toBe(false);
     // A new date throws the answer away: Fetch is the step again.
     typeInto(q('input[type="date"]'), '2026-09-27');
+    expect(reviewStatus?.textContent).toBe('');
     expect(lit()).toEqual(['Fetch']);
   });
 

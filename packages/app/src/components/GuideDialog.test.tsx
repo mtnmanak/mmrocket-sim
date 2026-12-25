@@ -155,6 +155,33 @@ describe('GuideDialog search and glossary navigation', () => {
     expect(status()).toBe(count);
   });
 
+  it.each([{ isComposing: true }, { keyCode: 229 }])('Dec21:S3d-b9 yields composing Escape to the IME (%j)', flags => {
+    const close = vi.fn();
+    act(() => root.render(<GuideDialog onClose={close} />));
+    const escape = (options: KeyboardEventInit) => {
+      const event = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, bubbles: true, ...options });
+      act(() => { searchInput().dispatchEvent(event); });
+      return event;
+    };
+    expect(escape(flags).defaultPrevented).toBe(false);
+    expect(close).not.toHaveBeenCalled();
+    expect(escape({}).defaultPrevented).toBe(true);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('Dec21:S3d-b9 does not advance guide search on Enter with IME key code 229', () => {
+    open();
+    typeSearch('apogee');
+    settleSearch();
+    const firstMatch = status();
+    const event = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, cancelable: true, bubbles: true });
+    act(() => { searchInput().dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(false);
+    expect(status()).toBe(firstMatch);
+    enterSearch();
+    expect(status()).toMatch(/^2 of /);
+  });
+
   it('finds section titles and keeps highlighting after contents navigation', () => {
     open();
     typeSearch('Glossary');

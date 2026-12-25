@@ -1,6 +1,16 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Icon } from './Icon.js';
-import type { MmrNav, MmrNavSource } from '../services/useMmrNav.js';
+import type { MmrNav, MmrNavLink, MmrNavSource } from '../services/useMmrNav.js';
+
+function keyedLinks(links: MmrNavLink[]) {
+  const occurrences = new Map<string, number>();
+  return links.map(link => {
+    const identity = JSON.stringify([link.url, link.label]);
+    const occurrence = occurrences.get(identity) ?? 0;
+    occurrences.set(identity, occurrence + 1);
+    return { link, key: `${identity}:${occurrence}` };
+  });
+}
 
 /**
  * The Mountain Man Rockets site band (spec §2, `docs/chrome-spec.md` in the
@@ -127,15 +137,8 @@ function BandBody({ nav, source }: { nav: MmrNav; source: MmrNavSource }) {
         {nav.site.shortName ?? nav.site.name}
       </a>
       <nav className="mmr-band-nav" aria-label="Mountain Man Rockets site menu">
-        {/* Keyed by INDEX, not by url. Nothing in the contract or the site's
-            generator promises distinct URLs, and spec §1 obliges us to render
-            every entry unfiltered — so a duplicate is something we must show,
-            not something we may collapse. Duplicate React keys warn and can
-            reconcile a label against the wrong href during the
-            fallback → live swap. The list never reorders client-side (it is
-            replaced wholesale, once), so index keys cost nothing here. */}
-        {nav.nav.map((item, i) => (
-          <a key={i} href={item.url} target="_top">{item.label}</a>
+        {keyedLinks(nav.nav).map(({ link, key }) => (
+          <a key={key} href={link.url} target="_top">{link.label}</a>
         ))}
       </nav>
       {nav.search && <BandSearch search={nav.search} />}
@@ -196,10 +199,8 @@ function BandFooterBody({ nav }: { nav: MmrNav }) {
     <div className="mmr-band-footer">
       <span className="mmr-band-footer-line">{nav.footer.line}</span>
       <span className="mmr-band-footer-links">
-        {/* Index keys, for the same reason as the menu above: the contract
-            does not promise distinct URLs and we may not filter duplicates. */}
-        {nav.footer.links.map((l, i) => (
-          <a key={i} href={l.url} {...footerLinkTarget(l.url)}>{l.label}</a>
+        {keyedLinks(nav.footer.links).map(({ link, key }) => (
+          <a key={key} href={link.url} {...footerLinkTarget(link.url)}>{link.label}</a>
         ))}
       </span>
     </div>

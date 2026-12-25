@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { isComposingKey } from '../services/keyboardComposition.js';
 import { fmtFieldValue, readDecimal } from '../prefs/units.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 
@@ -347,6 +348,7 @@ export function NumField({
           if (!cancelled.current) onEditEnd?.();
         }}
         onKeyDown={(e) => {
+          if (isComposingKey(e.nativeEvent)) return;
           if (e.key === 'ArrowUp') { e.preventDefault(); stepBy(1); }
           else if (e.key === 'ArrowDown') { e.preventDefault(); stepBy(-1); }
           else if (e.key === 'Enter') (e.target as HTMLInputElement).blur();

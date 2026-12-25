@@ -1150,7 +1150,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'components/useDialog.ts': 4,
     // W2O O2 replaces the old "Save location changed" fragment with the shared
     // filename receipt. FlightDataBundleDialog.test covers the local status.
-    'components/FlightDataBundleDialog.tsx': reviewedCensus.app['components/FlightDataBundleDialog.tsx'] - 1,
+    // Dec21:S3c-4 also counts the display conversion, its error ID and range copy.
+    // The bundle tests cover overflow and recovery for altitude, velocity and mass.
+    'components/FlightDataBundleDialog.tsx': reviewedCensus.app['components/FlightDataBundleDialog.tsx'] - 1 + 4,
     // W2A S3c-g1 applies the existing dimension limit at the motor-length editor.
     // MotorLengthField.test covers oversized metric, imperial and exponent input.
     'components/MotorLengthField.tsx': reviewedCensus.app['components/MotorLengthField.tsx'] + 1,
@@ -1165,7 +1167,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W3E bounds preference inputs, with stored and typed regressions in
     // flightAdvisories, printers and PreferencesDialog. Recovery adds limit
     // status text and a part-limit note lookup, neither with a new numeric threshold.
-    'components/PreferencesDialog.tsx': reviewedCensus.app['components/PreferencesDialog.tsx'] + 1 + 3,
+    // Dec21:S4b-11 formats the current bed margin and both clearance examples.
+    // PreferencesDialog.test covers the saved bed margin and the imperial examples.
+    'components/PreferencesDialog.tsx': reviewedCensus.app['components/PreferencesDialog.tsx'] + 1 + 3 + 3,
+    // Dec21:S3c-3/S3c-4 formats drafts without changing the SI value saved by either dialog.
+    'prefs/unitDraft.ts': 1,
     'services/autosaveBackup.ts': 2,
     // W4M S7c-5 compares CSV cell counts before mapping. The mixed-width
     // regression keeps a shorter row and rejects both overflowing records.

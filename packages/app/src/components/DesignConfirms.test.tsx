@@ -12,6 +12,32 @@ let host: HTMLDivElement;
 beforeEach(() => { host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
+it.each([
+  ['late open', ['Keep my design', 'Continue opening']],
+  ['New', ['Save .ork first', 'Discard & start new', 'Cancel']],
+  ['Open', ['Save .ork, then open', 'Open without saving', 'Cancel']],
+  ['link', ['Save mine first', 'Open “Linked”', 'Keep my design']],
+] as const)('Dec21:S3c-b1 uses the expected action order and initial focus for %s', (kind, actions) => {
+  const lateOpen = vi.fn();
+  const show = (ready: boolean) => <><input aria-label="Rocket name" />
+    <DesignConfirms lateOpen={ready && kind === 'late open' ? lateOpen : null} tree={{ name: 'Current', components: [] }}
+      lossDialog={null} setLossDialog={() => {}} saveLossy={() => {}}
+      confirmNew={ready && kind === 'New'} setConfirmNew={() => {}} replaceLoss={null} startNewDesign={() => {}}
+      onSaveOrk={async () => ({ kind: 'cancelled' })}
+      pendingOpen={ready && kind === 'Open' ? new File([], 'Next.ork') : null}
+      setPendingOpen={() => {}} prepareOpenOrk={() => async () => {}}
+      shareOffer={ready && kind === 'link' ? { name: 'Linked', tree: { components: [] }, motors: {}, notes: [] } : null}
+      setShareOffer={() => {}} applyImported={async () => {}}
+      shroudPrompt={null} setShroudPrompt={() => {}} hasOpenMotorQuestion={false} onConvertShrouds={() => {}} />
+  </>;
+  act(() => root.render(show(false)));
+  host.querySelector('input')!.focus();
+  act(() => root.render(show(true)));
+  const buttons = [...host.querySelectorAll('[role="dialog"] .modal-actions button')];
+  expect(buttons.map(button => button.textContent?.trim())).toEqual(actions);
+  expect(document.activeElement).toBe(buttons[0]);
+});
+
 it.each(['New', 'Open', 'link', 'Examples', 'Recent', 'Scale', 'bundle', 'unlisted dialog'].flatMap(door => ['motor', 'shroud', 'replacement'].map(kind => ({ door, kind }))))(
   'AS2 defers a late $kind question until the $door confirmation closes', ({ door, kind }) => {
     const chooser = !['New', 'Open', 'link'].includes(door);

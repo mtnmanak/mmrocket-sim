@@ -87,6 +87,7 @@ export type SafetyLimitKey = keyof SafetyLimits;
 export const SAFETY_LIMIT_KEYS = Object.keys(SAFETY_LIMIT_FIELDS) as SafetyLimitKey[];
 
 const RELATIVE_TOLERANCE = 1e-9;
+const MAX_SAFETY_SPEED_MS = 100_000;
 
 const PAIRS = [
   { low: 'maxDeploymentVelocity', high: 'warnDeploymentVelocity', strict: false,
@@ -98,7 +99,9 @@ const PAIRS = [
 ] as const;
 
 export function validSafetyLimit(key: SafetyLimitKey, value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && (SAFETY_LIMIT_FIELDS[key].unit === 'cal' || value > 0);
+  const { unit } = SAFETY_LIMIT_FIELDS[key];
+  return typeof value === 'number' && Number.isFinite(value)
+    && (unit === 'cal' || value > 0) && (unit !== 'velocity' || value <= MAX_SAFETY_SPEED_MS);
 }
 
 export function effectiveSafetyLimits(partial?: Partial<SafetyLimits>): SafetyLimits {

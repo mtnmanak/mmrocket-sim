@@ -44,7 +44,7 @@ const STEPS: TourStep[] = [
   },
   {
     target: 'launch', title: 'Fly it',
-    body: 'Launch runs the full flight simulation — it works from any tab.',
+    body: 'Launch runs the full flight simulation from any tab. If your phone summary is collapsed, open Details for Launch, or switch to Fly.',
   },
   {
     target: 'results-panel', tab: 'results', title: 'Read the flight',
