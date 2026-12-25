@@ -7,7 +7,7 @@ import { noticeNumber } from '../prefs/units.js';
 import { infoLine } from './importNotes.js';
 import { XmlBudgetExceededError } from './xmlParse.js';
 import { MOTOR_DB } from './motorDb.js';
-import { matchImportedMotor, type MotorMatchResult } from './motorMatch.js';
+import { matchImportedMotor, type MotorMatchResult, type resolveDbRow } from './motorMatch.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { loadBundledPresets, type Preset } from './presets.js';
 import {
@@ -166,21 +166,21 @@ export async function planHeadlessImport(
   // 'allow' is the app's own curve path with the caller's signal on the
   // download (fetchMotorSpec's third argument); nothing else about it changes.
   // Browser-local EX entries are not shipped inputs (audit 2026-10-11, S7a-6).
-  const match = opts.match ?? (opts.network === 'allow'
-    ? (ref: OrkMotorRef) => matchImportedMotor(ref, {
-      units: opts.units, legacyRktDefaults,
+  const match = opts.network === 'allow'
+    ? (ref: OrkMotorRef, resolveRow: typeof resolveDbRow) => matchImportedMotor(ref, {
+      units: opts.units, legacyRktDefaults, resolveRow,
       fetchSpec: (m, d, digest) => fetchMotorSpec(m, d, signal, { digest, units: opts.units }),
     })
-    : (ref: OrkMotorRef) => matchImportedMotor(ref, { catalogue: MOTOR_DB, units: opts.units, legacyRktDefaults,
-      fetchSpec: (m, d, digest) => bundledOnlyFetchSpec(m, d, digest, opts.units), exMotors: [] }));
+    : (ref: OrkMotorRef, resolveRow: typeof resolveDbRow) => matchImportedMotor(ref, { catalogue: MOTOR_DB, units: opts.units, legacyRktDefaults, resolveRow,
+      fetchSpec: (m, d, digest) => bundledOnlyFetchSpec(m, d, digest, opts.units), exMotors: [] });
   // The awaits of an open: every motor the file names, resolved — none after a
   // cancel. A download the cancel cut short is reported by the matcher as an
   // unloaded motor; the kernel lock (simulateDesign's withKernel) then refuses
   // the aborted caller before anything is built, so it still ends as the
   // cancel it was, not as a design with a motor missing.
-  const resolved = await resolveImportMotors(imported, (ref) => {
+  const resolved = await resolveImportMotors(imported, (ref, resolveRow) => {
     refuseIfAborted(signal);
-    return match(ref);
+    return opts.match ? opts.match(ref) : match(ref, resolveRow);
   }, undefined, { legacyRktDefaults });
   // What goes on screen, decided as App decides it: the file's conditions
   // merged onto the panel's, the configuration to open, the import note.

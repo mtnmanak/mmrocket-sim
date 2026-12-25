@@ -235,7 +235,10 @@ function collectSharedAxisFrame(roots: ComponentNode[], compare: () => boolean) 
 
 /** The frame CONTAINING the given node: the inline stack, or its assembly. */
 export function frameContaining(tree: RocketTree, id: string): ComponentNode[] | null {
-  tree = resolveTransitionRadii(tree);
+  return frameContainingResolved(resolveTransitionRadii(tree), id);
+}
+
+export function frameContainingResolved(tree: RocketTree, id: string): ComponentNode[] | null {
   const frames: ComponentNode[][] = [tree.components];
   while (frames.length) {
     const roots = frames.pop()!;

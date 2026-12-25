@@ -2,7 +2,7 @@ import type { EngineWarning, RocketTree } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import { INITIAL_UNITS, noticeEqual, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { motorLengthLimit } from '../tree/motorLength.js';
-import { measureMotorRoom } from '../tree/motorRoom.js';
+import { motorRoomMeasurer } from '../tree/motorRoom.js';
 import { mountBore } from '../tree/scaleRocket.js';
 import { hasAssumedMotorBore } from './assumedBore.js';
 import { findNode, motorMounts, mountName, updateNode } from '../tree/treeModel.js';
@@ -47,6 +47,7 @@ export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [s
 ): EngineWarning[] {
   const warnings: (EngineWarning & { motorFit: FitEvidence })[] = [];
   let names: Record<string, string> | undefined;
+  let measureRoom: ReturnType<typeof motorRoomMeasurer> | undefined;
   for (const [id, motor] of motors) {
     const mount = findNode(tree, id);
     if (!mount) continue;
@@ -60,7 +61,7 @@ export function motorFitWarnings(tree: RocketTree, motors: readonly (readonly [s
         sources: [{ ...(opts?.includeMountId ? { id } : {}), name: mountLabel }, { name: motorLabel }] });
     };
     const limit = motorLengthLimit(mount);
-    const estimate = limit === null ? measureMotorRoom(tree, id, motor.spec.diameter) : null;
+    const estimate = limit === null ? (measureRoom ??= motorRoomMeasurer(tree))(id, motor.spec.diameter) : null;
     const room = limit ?? estimate?.lengthM;
     if (room !== undefined && motor.spec.length > room + 1e-9) {
       if (estimate) {

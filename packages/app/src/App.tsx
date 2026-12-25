@@ -4123,8 +4123,8 @@ export function App() {
 
   const resolveOpenMotors = (imported: ImportedDesign, openId: number) => {
     const signal = openSeq.signalFor(openId);
-    return resolveImportMotors(imported, ref => matchImportedMotor(ref, {
-      units: prefs.units,
+    return resolveImportMotors(imported, (ref, resolveRow) => matchImportedMotor(ref, {
+      units: prefs.units, resolveRow,
       fetchSpec: (motor, delay, digest) => fetchMotorSpec(motor, delay, signal, { digest, units: prefs.units, openingDesign: true }),
     }), signal);
   };

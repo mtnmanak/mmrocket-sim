@@ -905,6 +905,7 @@ const MANUFACTURER_ALIASES: Record<string, string> = lookupTable({
 });
 
 const normName = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+const longestMakerAlias = Math.max(...Object.keys(MANUFACTURER_ALIASES).map(alias => alias.length));
 
 const exMakerKey = (name: string): string => name.normalize('NFC').toLowerCase().replace(/[\p{White_Space}\p{P}]/gu, '');
 
@@ -936,34 +937,36 @@ export function sameExManufacturer(a: string, b: string): boolean {
  * it whether the row a reference loaded is the maker the file names.
  */
 export function manufacturerMatches(fileName: string | undefined, abbrev: string, designation?: string): boolean {
-  return makerStanding(fileName, abbrev) > 0 || matchesAeroTechQJet(fileName, abbrev, designation);
+  const name = normName(fileName ?? '');
+  return makerStanding(name, normName(abbrev)) > 0 || matchesAeroTechQJet(name, abbrev, designation);
 }
 
 // Older files name AeroTech for Q-Jets now catalogued under Quest.
-function matchesAeroTechQJet(fileName: string | undefined, abbrev: string, designation?: string): boolean {
-  return designation !== undefined && isQuestQJet(abbrev, designation) && makerStanding(fileName, 'AeroTech') === 2;
+function matchesAeroTechQJet(name: string, abbrev: string, designation?: string): boolean {
+  return designation !== undefined && isQuestQJet(abbrev, designation) && makerStanding(name, 'aerotech') === 2;
 }
 
 /** A weighing needs an unambiguous maker, even if the file matcher can rank several. */
 export function sameMotorManufacturer(fileName: string, abbrev: string, designation?: string): boolean {
-  const matchedMaker = matchesAeroTechQJet(fileName, abbrev, designation) ? 'AeroTech' : abbrev;
-  const maker = normName(matchedMaker);
-  if (maker && normName(fileName) === maker) return true;
-  const matchesOther = (other: string) => normName(other) !== maker && makerStanding(fileName, other) > 0;
+  const name = normName(fileName);
+  const maker = matchesAeroTechQJet(name, abbrev, designation) ? 'aerotech' : normName(abbrev);
+  if (maker && name === maker) return true;
+  const matchesOther = (other: string) => other !== maker && makerStanding(name, other) > 0;
   // The documented merged makers compete even if a live snapshot lacks one.
-  return makerStanding(fileName, matchedMaker) === 2
+  return makerStanding(name, maker) === 2
     && !MAKER_FAMILIES.some(family => family.some(matchesOther))
-    && !getCatalogue().some(m => matchesOther(m.manufacturerAbbrev));
+    && ![...new Set(getCatalogue().map(m => m.manufacturerAbbrev))].some(m => matchesOther(normName(m)));
 }
 
 /** A file spelling can leave more than one maker possible even with a ranked match. */
 export function ambiguousMotorManufacturer(fileName: string): boolean {
   const name = normName(fileName);
-  const makers = new Set([...MAKER_FAMILIES.flat(), ...getCatalogue().map(m => normName(m.manufacturerAbbrev))]);
+  const abbrevs = new Set(getCatalogue().map(m => m.manufacturerAbbrev));
+  const makers = new Set([...MAKER_FAMILIES.flat(), ...Array.from(abbrevs, normName)]);
   if (makers.has(name)) return false;
   let matches = 0;
   for (const maker of makers) {
-    if (makerStanding(fileName, maker) > 0 && ++matches > 1) return true;
+    if (makerStanding(name, maker) > 0 && ++matches > 1) return true;
   }
   return false;
 }
@@ -976,15 +979,13 @@ export function ambiguousMotorManufacturer(fileName: string): boolean {
  * where the family alone took KBA's on catalogue order (third review of the
  * audit).
  */
-function makerStanding(fileName: string | undefined, abbrev: string): 0 | 1 | 2 {
-  if (!fileName) return 0;
-  const a = normName(fileName);
+function makerStanding(a: string, b: string): 0 | 1 | 2 {
   // 'unknown' is our own reader's fallback and 'custom' our old writer's —
   // sentinels, not manufacturers, and they must never steer a match.
   if (!a || a === 'unknown' || a === 'custom') return 0;
-  const b = normName(abbrev);
   if (!b) return 0;
-  const pairs = (x: string): boolean => a === x || a.startsWith(x) || x.startsWith(a) || MANUFACTURER_ALIASES[a] === x;
+  const alias = a.length <= longestMakerAlias ? MANUFACTURER_ALIASES[a] : undefined;
+  const pairs = (x: string): boolean => a.startsWith(x) || x.startsWith(a) || alias === x;
   if (pairs(b)) return 2;
   return MAKER_FAMILIES.find((f) => f.includes(b))?.some((o) => o !== b && pairs(o)) ? 1 : 0;
 }
@@ -1103,6 +1104,13 @@ function namesAnyPropellant(named: string, motors: MotorDbEntry[]): boolean {
 /** A delay token: “14a”, “7”, “p” (plugged). */
 const isDelayToken = (t: string): boolean => t === 'p' || /^\d+[a-z]?$/.test(t);
 
+function leftoverName(rest: string): string {
+  const glued = rest !== '' && !SEPARATORS.test(rest.charAt(0));
+  return rest.split(SEPARATORS)
+    .filter((t, i) => t !== '' && !isDelayToken(t) && !(/^[sml]$/.test(t) && !(glued && i === 0)))
+    .join('');
+}
+
 /**
  * What a file's designation adds after the part of it that is this row's
  * catalogue designation (“h128w” in “h128w-14a”): only a delay; the row's own
@@ -1115,11 +1123,7 @@ const isDelayToken = (t: string): boolean => t === 'p' || /^\d+[a-z]?$/.test(t);
  * S/M/L delays count as delays only after a separator — glued, “J280SS” would
  * read Kosdon's J280S as a J280S at an S delay.
  */
-function readLeftover(rest: string, m: MotorDbEntry, motors: MotorDbEntry[]): 'delay' | 'agrees' | 'contradicts' | 'unread' {
-  const glued = rest !== '' && !SEPARATORS.test(rest.charAt(0));
-  const named = rest.split(SEPARATORS)
-    .filter((t, i) => t !== '' && !isDelayToken(t) && !(/^[sml]$/.test(t) && !(glued && i === 0)))
-    .join('');
+function readLeftover(named: string, m: MotorDbEntry, motors: MotorDbEntry[]): 'delay' | 'agrees' | 'contradicts' | 'unread' {
   if (named === '') return 'delay';
   const prop = m.propInfo ?? '';
   // “white” agrees with AeroTech's White Lightning: a spelled-out word the
@@ -1325,7 +1329,28 @@ function rankMatches(
   identity: MotorMatchIdentity = {},
   versionCatalogue: MotorDbEntry[] = motors,
 ): DbMotorMatch | null {
+  const name = normName(manufacturer ?? '');
+  const standings = new Map<string, number>();
+  const standing = (abbrev: string): number => {
+    let value = standings.get(abbrev);
+    if (value === undefined) {
+      value = makerStanding(name, normName(abbrev));
+      standings.set(abbrev, value);
+    }
+    return value;
+  };
   const looseWant = loose(want);
+  // A long spelling can still match via separators, delay tokens or a recognized
+  // prefix. Parse the suffix once at each offset shared by catalogue rows.
+  const leftovers = new Map<number, string>();
+  const leftoverAt = (offset: number, row: MotorDbEntry) => {
+    let named = leftovers.get(offset);
+    if (named === undefined) {
+      named = leftoverName(want.slice(offset));
+      leftovers.set(offset, named);
+    }
+    return readLeftover(named, row, motors);
+  };
   const purchase = verifiedPurchaseAliases(versionCatalogue, want, identity.legacyRktDefaults);
   // A catalogue designation begins the reference. One with no digit in it —
   // Quest's “MICRO_MAXX_II” — is still a whole designation, so it may begin
@@ -1346,7 +1371,7 @@ function rankMatches(
     const raw = m.designation.toLowerCase();
     const disp = displayDesignation(m.designation, m.manufacturerAbbrev).toLowerCase();
     // Shared Estes/AeroTech purchase names keep their established reading when the maker is absent.
-    const bought = purchase?.has(m) && (m.manufacturerAbbrev !== 'Estes' || makerStanding(manufacturer, 'Estes') > 0);
+    const bought = purchase?.has(m) && (m.manufacturerAbbrev !== 'Estes' || standing('Estes') > 0);
     if (raw === want || disp === want || bought || loose(raw) === looseWant || loose(disp) === looseWant) return 0;
     // The file omitting the delay or propellant letter the catalog lists
     // ("I224" for "I224-15A", "h128" for "H128W") — never by cutting a number.
@@ -1354,11 +1379,11 @@ function rankMatches(
       || m.commonName.toLowerCase() === want) return 1;
     // The file writing more than the catalog: read what it adds.
     const stem = [disp, raw].filter((d) => begins(d) || gluesOwnPropellant(d, m)).sort((a, b) => b.length - a.length)[0];
-    const left = stem === undefined ? null : readLeftover(want.slice(stem.length), m, motors);
+    const left = stem === undefined ? null : leftoverAt(stem.length, m);
     if (left === 'delay' || left === 'agrees') return 1;
     const common = m.commonName.toLowerCase();
     const afterCommon = common !== '' && prefixWithoutSplit(common, want)
-      ? readLeftover(want.slice(common.length), m, motors) : null;
+      ? leftoverAt(common.length, m) : null;
     // The common name and a delay — “I150-1”, “H42-1”, “D10-3” — as firm as
     // the common name alone. Before the second review of the audit only a
     // designation could take a delay, so these matched nothing unless the digit
@@ -1373,14 +1398,13 @@ function rankMatches(
     // Only ever taken for the file's own maker's rows (below).
     return afterCommon === 'unread' ? 4 : -1;
   };
-  const standing = (m: MotorDbEntry): number => makerStanding(manufacturer, m.manufacturerAbbrev);
   const claims = motors.some((m) => {
     const common = m.commonName.toLowerCase();
-    return standing(m) > 0 && common !== '' && (common === want || prefixWithoutSplit(common, want));
+    return standing(m.manufacturerAbbrev) > 0 && common !== '' && (common === want || prefixWithoutSplit(common, want));
   });
   const scored = motors
     .filter((m) => (diameterMm === undefined || Math.abs(m.diameter - diameterMm) <= (identity.diameterToleranceMm ?? 1.5)) && admit(m))
-    .map((m) => { const s = standing(m); return { m, tier: tierOf(m), maker: s > 0, direct: s }; })
+    .map((m) => { const s = standing(m.manufacturerAbbrev); return { m, tier: tierOf(m), maker: s > 0, direct: s }; })
     .filter(({ m, tier, maker }) => tier >= 0 && (tier < 4 || maker)
       // Capacity disambiguates the reviewed J360SK collision. A global filter
       // would remove correctly named F31-CL from space_ferry_1.rkt (stored
@@ -1428,7 +1452,7 @@ function rankMatches(
   // digests establish no unique identity and leave the usual ranking intact.
   const owners = keyed.filter(k => k.tier === best.tier && k.maker === best.maker && k.delay === best.delay
     && k.named === best.named && k.direct === best.direct
-    && manufacturerMatches(k.m.manufacturerAbbrev, best.m.manufacturerAbbrev) && identity.digestOwners?.includes(k.m.motorId));
+    && identity.digestOwners?.includes(k.m.motorId) && manufacturerMatches(k.m.manufacturerAbbrev, best.m.manufacturerAbbrev));
   if (owners.length === 1) best = owners[0]!;
   const digestPicked = owners.length === 1;
   // Length is a preference among rows tied on the identity rank keys.

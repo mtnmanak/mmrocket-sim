@@ -116,6 +116,12 @@ export function solidContextFor(tree: RocketTree, node: ComponentNode, purpose: 
   return ctx;
 }
 
+/** The fabrication bore alone, for callers that already resolved transition radii. */
+export function resolvedParentBore(tree: RocketTree, node: ComponentNode): number | undefined {
+  const chain = node.id ? ancestry(tree, node.id) : null;
+  return chain ? boreAt(chain, 0, node) : undefined;
+}
+
 /**
  * The radius a parachute, streamer or shock cord sizes its packed bundle to
  * when its radius is AUTOMATIC: `MassObject.getMaxParentRadius` over this

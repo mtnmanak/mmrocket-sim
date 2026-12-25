@@ -2,7 +2,7 @@ import { noteField, noteText } from './noteField.js';
 import { MOTOR_PICKER_LABEL } from './motorPickerLabel.js';
 import { motorFitWarnings, refreshFileMotorIds } from './motorFitWarnings.js';
 import { lookupTable } from './xmlUtil.js';
-import { noticeEqual, noticeNumber, type UnitSelection } from '../prefs/units.js';
+import { INITIAL_UNITS, noticeEqual, noticeNumber, type UnitSelection } from '../prefs/units.js';
 import { applyStageMass, pruneStageMass } from './stageMassOverrides.js';
 import { ownEntry } from './ownEntry.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
@@ -226,20 +226,40 @@ export interface ResolvedImportMotors {
  */
 export async function resolveImportMotors(
   imported: ImportedDesign,
-  match: (ref: OrkMotorRef) => Promise<MotorMatchResult> = matchImportedMotor,
+  match: (ref: OrkMotorRef, resolveRow: typeof resolveDbRow) => Promise<MotorMatchResult> =
+    (ref, resolveRow) => matchImportedMotor(ref, { resolveRow }),
   signal?: AbortSignal,
   { legacyRktDefaults }: { legacyRktDefaults?: boolean } = {},
 ): Promise<ResolvedImportMotors> {
   let catalogue = getCatalogue();
   const owners = new Map<string, readonly string[]>();
+  const rows = new WeakMap<ReturnType<typeof getCatalogue>, Map<string, ReturnType<typeof resolveDbRow>>>();
+  const resolveRow: typeof resolveDbRow = (ref, deps = {}, digestOwners = []) => {
+    if (deps.findDb) return resolveDbRow(ref, deps, digestOwners);
+    const catalogue = deps.catalogue ?? getCatalogue();
+    let matches = rows.get(catalogue);
+    if (!matches) rows.set(catalogue, matches = new Map());
+    const context = ref.matchContext;
+    // Only the catalogue decision is shared. The curve, delay, ignition and
+    // saved or displayed evidence are still handled for each reference.
+    const key = JSON.stringify([ref.designation, ref.manufacturer, String(ref.diameter), String(ref.length),
+      ref.digest, digestOwners, context?.source, String(context?.mountBoreMm), String(context?.explicitDelay),
+      context?.physical, context?.foldedPhysical, deps.legacyRktDefaults ?? false, deps.units ?? INITIAL_UNITS]);
+    let resolution = matches.get(key);
+    if (!resolution) {
+      resolution = resolveDbRow(ref, { ...deps, catalogue }, digestOwners);
+      matches.set(key, resolution);
+    }
+    return resolution;
+  };
   const row = (ref: OrkMotorRef) => {
-    return JSON.stringify(resolveDbRow(ref, { legacyRktDefaults },
+    return JSON.stringify(resolveRow(ref, { legacyRktDefaults },
       ref.digest ? owners.get(ref.digest) : undefined));
   };
   const matches: { ref: OrkMotorRef; before: string | undefined; apply: (result: MotorMatchResult) => void }[] = [];
   const applyMatch = async (ref: OrkMotorRef, apply: (result: MotorMatchResult) => void) => {
     throwIfAborted(signal);
-    const result = await match(ref);
+    const result = await match(ref, resolveRow);
     throwIfAborted(signal);
     apply(result);
   };

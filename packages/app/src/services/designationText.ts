@@ -21,7 +21,7 @@
  * “MICRO_MAXX_II”, begin a file's “MICRO_MAXX_II-1” — see its `stem`.)
  */
 export function prefixWithoutSplit(short: string, long: string): boolean {
-  if (!/\d/.test(short) || !long.startsWith(short)) return false;
+  if (!long.startsWith(short) || !/\d/.test(short)) return false;
   return !(/\d/.test(short.charAt(short.length - 1)) && /\d/.test(long.charAt(short.length)));
 }
 

@@ -5,11 +5,11 @@ import { isAssembly } from './assembly.js';
 import { clusterOffsets } from './cluster.js';
 import { assemblyInstanceCount, lineInstanceCount } from './counts.js';
 import { kernelNum } from './kernelDefaults.js';
-import { frameContaining } from './mountAngle.js';
+import { frameContainingResolved } from './mountAngle.js';
 import { num, numOpt } from './nodeNum.js';
 import { absoluteStations, axialLength, type AbsoluteStation } from './position.js';
 import { mountBore } from './scaleRocket.js';
-import { solidContextFor } from './solidContext.js';
+import { resolvedParentBore } from './solidContext.js';
 import { profileRadius } from './shapeProfile.js';
 import { isTailCone, noseEnds } from './tailCone.js';
 import { resolveTransitionRadii } from './transitionRadii.js';
@@ -184,8 +184,8 @@ interface SectionPoint { y: number; z: number }
  * mirrors for the aft and 3D views. Every other part is coaxial with what it
  * sits in: the bridge gives a ring, block or bulkhead no radial offset.
  */
-function axisCentres(tree: RocketTree, node: ComponentNode): SectionPoint[] {
-  const outward = [node, ...ancestorsOf(tree, node.id ?? '')];
+function axisCentres(node: ComponentNode, ancestors: readonly ComponentNode[]): SectionPoint[] {
+  const outward = [node, ...ancestors];
   const root = outward.findIndex((n) => CHAIN.has(n.type) || isAssembly(n.type) || n.type === 'stage');
   let points: SectionPoint[] = [{ y: 0, z: 0 }];
   for (const n of outward.slice(0, root < 0 ? outward.length : root).reverse()) {
@@ -204,7 +204,7 @@ function axisCentres(tree: RocketTree, node: ComponentNode): SectionPoint[] {
 
 function stopRadii(tree: RocketTree, stop: ComponentNode): { outer: number; inner: number } | undefined {
   // If no radius is stated, size the part to the bore it sits in, as for STL and DXF.
-  const outer = numOpt(stop, 'outerRadius') ?? solidContextFor(tree, stop).parentInnerRadius;
+  const outer = numOpt(stop, 'outerRadius') ?? resolvedParentBore(tree, stop);
   if (outer === undefined) return undefined;
   const inner = stop.type === 'engineblock'
     ? Math.max(outer - num(stop, 'thickness', 0.00095), 0) // the bridge's default wall
@@ -239,19 +239,26 @@ function stopRadii(tree: RocketTree, stop: ComponentNode): { outer: number; inne
  * transition is.
  */
 function inTheWay(
-  tree: RocketTree, mount: ComponentNode, stop: ComponentNode,
-  motor: { centres: SectionPoint[]; r: number }, overlapsMount: boolean, radii: ReturnType<typeof stopRadii>,
+  mount: ComponentNode, stop: ComponentNode,
+  motor: { centres: SectionPoint[]; r: number }, overlapsMount: boolean, geometry: StopGeometry,
 ): boolean {
+  const { radii } = geometry;
   if (!radii) return true;
   const { outer, inner } = radii;
-  const intersects = outer > inner + RADIAL_TOLERANCE_M && axisCentres(tree, stop).some((s) => motor.centres.some((m) => {
+  const intersects = outer > inner + RADIAL_TOLERANCE_M && geometry.centres.some((s) => motor.centres.some((m) => {
     const d = Math.hypot(m.y - s.y, m.z - s.z);
     return d - motor.r < outer && d + motor.r > inner;
   }));
   // Preserve the in-mount stop rule. A holed bulkhead or a stop wholly outside
   // the mount can clear the case regardless of where it sits in the tree.
   return intersects || (overlapsMount && stop.type !== 'centeringring'
-    && ancestorsOf(tree, stop.id ?? '').some((a) => a.id === mount.id));
+    && geometry.ancestors.some((a) => a.id === mount.id));
+}
+
+interface StopGeometry {
+  radii: ReturnType<typeof stopRadii>;
+  centres: SectionPoint[];
+  ancestors: ComponentNode[];
 }
 
 export function estimateMotorRoom(tree: RocketTree, mountId: string): MotorRoom | null {
@@ -261,7 +268,51 @@ export function estimateMotorRoom(tree: RocketTree, mountId: string): MotorRoom 
 
 /** Fit advisories need to distinguish a known zero clearance from an unavailable estimate. */
 export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiameterM?: number): MotorRoom | null {
-  tree = resolveTransitionRadii(tree);
+  return motorRoomMeasurer(tree)(mountId, loadedDiameterM);
+}
+
+/** Reuse the same geometry for measurements made on one tree. */
+export function motorRoomMeasurer(source: RocketTree): (mountId: string, loadedDiameterM?: number) => MotorRoom | null {
+  const tree = resolveTransitionRadii(source);
+  // The frame and the blocker bore used to resolve the measurement snapshot
+  // again. Preserve that second pass for automatic ends that depend on it.
+  const resolved = tree === source ? tree : resolveTransitionRadii(tree);
+  const stages = new Map<ComponentNode, Map<string, AbsoluteStation>>();
+  const stageStations = (stage: ComponentNode) => {
+    let stations = stages.get(stage);
+    if (!stations) stages.set(stage, stations = stationsInStage(stage));
+    return stations;
+  };
+  // Legacy flat trees have one unwrapped nose-to-tail chain.
+  const flat: ComponentNode = { type: 'stage', children: tree.components.filter(c => c.type !== 'stage') };
+  const stops = new Map<ComponentNode, StopGeometry>();
+  const blockerGeometry = (stop: ComponentNode): StopGeometry => {
+    let geometry = stops.get(stop);
+    if (!geometry) {
+      const radii = stopRadii(resolved, stop);
+      let ancestors: ComponentNode[] | undefined;
+      let centres: SectionPoint[] | undefined;
+      geometry = {
+        radii,
+        get ancestors() {
+          ancestors ??= ancestorsOf(tree, stop.id ?? '');
+          return ancestors;
+        },
+        get centres() {
+          centres ??= axisCentres(stop, this.ancestors);
+          return centres;
+        },
+      };
+      stops.set(stop, geometry);
+    }
+    return geometry;
+  };
+  return (mountId, loadedDiameterM) => measureRoom(tree, resolved, mountId, loadedDiameterM, stageStations, flat, blockerGeometry);
+}
+
+function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, loadedDiameterM: number | undefined,
+  stageStations: (stage: ComponentNode) => Map<string, AbsoluteStation>, flat: ComponentNode,
+  blockerGeometry: (stop: ComponentNode) => StopGeometry): MotorRoom | null {
   const mount = findNode(tree, mountId);
   if (!mount) return null;
   if (!(axialLength(mount) > 0)) return null;
@@ -271,17 +322,11 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
   let stations: Map<string, AbsoluteStation> | null = null;
   for (const c of tree.components ?? []) {
     if (c.type !== 'stage') continue;
-    const s = stationsInStage(c);
+    const s = stageStations(c);
     if (s.has(mountId)) { stations = s; break; }
   }
   if (!stations) {
-    // A legacy flat tree has no stage wrappers: the component list is itself
-    // one nose-to-tail chain, which is how the schematic reads it too.
-    const flat = {
-      type: 'stage',
-      children: (tree.components ?? []).filter((c) => c.type !== 'stage'),
-    } as ComponentNode;
-    const s = stationsInStage(flat);
+    const s = stageStations(flat);
     if (s.has(mountId)) stations = s;
   }
   if (!stations) return null;
@@ -290,12 +335,13 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
   if (!mine) return null;
   const mountAft = mine.end;
   const motorAft = mountAft + num(mount, 'motorOverhang', 0);
-  const mountAncestors = new Set(ancestorsOf(tree, mountId).map(n => n.id));
+  const ancestors = ancestorsOf(tree, mountId);
+  const mountAncestors = new Set(ancestors.map(n => n.id));
 
   // The mount's own airframe: the core's inline stack, or the pod set or
   // strap-on it sits in — nothing in another frame can be in its way.
-  const frame = new Set((frameContaining(tree, mountId) ?? []).map((n) => n.id));
-  const assembly = ancestorsOf(tree, mountId).find((a) => isAssembly(a.type));
+  const frame = new Set((frameContainingResolved(resolved, mountId) ?? []).map((n) => n.id));
+  const assembly = ancestors.find((a) => isAssembly(a.type));
 
   // The forward limit, as a station. With nothing in the way at all it is the
   // front of the mount's airframe: the stage's own fore end (0), or the pod
@@ -311,7 +357,7 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
   if (!(mountRadius > 0)) return null;
   const loadedRadius = loadedDiameterM !== undefined && Number.isFinite(loadedDiameterM) && loadedDiameterM > 0
     ? loadedDiameterM / 2 : undefined;
-  const centres = axisCentres(tree, mount);
+  const centres = axisCentres(mount, ancestors);
   const offset = Math.max(...centres.map(m => Math.hypot(m.y, m.z)));
   const exposedMotor = { centres, r: loadedRadius ?? mountRadius };
   const exposedReach = offset + exposedMotor.r;
@@ -471,7 +517,8 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
       // from the seated motor, including one spanning its aft face.
       const count = bulkhead ? lineInstanceCount(node) : 1;
       const separation = num(node, 'instanceSeparation', 0);
-      const radii = stopRadii(tree, node);
+      const geometry = blockerGeometry(node);
+      const { radii } = geometry;
       for (let i = 0; i < count; i++) {
         const shift = i * separation;
         const face = end + shift;
@@ -483,7 +530,7 @@ export function measureMotorRoom(tree: RocketTree, mountId: string, loadedDiamet
         // The aft face meets the case first, even on a plate straddling the rim.
         const section = face >= mountAft - STATION_TOLERANCE_M ? exposedMotor : forwardMotor;
         const overlapsMount = Math.min(face, mountAft) - Math.max(fore, mine.start) > STATION_TOLERANCE_M;
-        if (!inTheWay(tree, mount, node, section, overlapsMount, radii)) continue;
+        if (!inTheWay(mount, node, section, overlapsMount, geometry)) continue;
         contact = Math.max(contact, face);
       }
     } else {

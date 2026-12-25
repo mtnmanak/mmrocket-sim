@@ -183,6 +183,8 @@ export interface MotorMatchDeps {
   units?: UnitSelection;
   legacyRktDefaults?: boolean;
   findDb?: typeof findDbMotor;
+  /** An import can share catalogue lookups while building each motor separately. */
+  resolveRow?: typeof resolveDbRow;
   /** Keep match tiers, rivals and curve-equivalence policy on the chosen rows (2026-10-01). */
   catalogue?: MotorDbEntry[];
   /** Positive bundled-curve ownership, injectable without a network or a fixed catalogue. */
@@ -322,9 +324,10 @@ export async function matchImportedMotor(
   // pre-check row. Only the live catalogue moves; a caller's own does not,
   // and an embedded EX reference never looks at the catalogue at all.
   const live = deps.catalogue || ref.exMotorId !== undefined ? null : getCatalogue();
-  const before = live && JSON.stringify(resolveDbRow(ref, deps, digestOwners));
+  const resolveRow = deps.resolveRow ?? resolveDbRow;
+  const before = live && JSON.stringify(resolveRow(ref, deps, digestOwners));
   const first = await matchImportedMotorOnce(ref, deps, digestOwners);
-  if (!live || getCatalogue() === live || JSON.stringify(resolveDbRow(ref, deps, digestOwners)) === before) return first;
+  if (!live || getCatalogue() === live || JSON.stringify(resolveRow(ref, deps, digestOwners)) === before) return first;
   return matchImportedMotorOnce(ref, deps, digestOwners);
 }
 
@@ -388,7 +391,7 @@ async function matchImportedMotorOnce(
     }
   }
 
-  const resolved = resolveDbRow(ref, deps, digestOwners);
+  const resolved = (deps.resolveRow ?? resolveDbRow)(ref, deps, digestOwners);
   if (resolved.conflict) {
     return { note: `Motor ${noteField(ref.designation, 160)}: folded simulations supply motor mass and burn-time evidence that does not agree on a motor. No motor was loaded; check the original simulations and choose the motor.`, missing: 'database' };
   }

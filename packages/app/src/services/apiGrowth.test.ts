@@ -6,12 +6,18 @@ import { jsXmlParser } from './xmlParseJs.js';
 import { importOrk } from './orkFile.js';
 import { importRkt } from './rocksimFile.js';
 import { describeFile } from './describeFile.js';
-import { planImport } from './importApply.js';
+import { planImport, resolveImportMotors } from './importApply.js';
+import { diffCatalogue } from './catalogueOverlay.js';
+import * as motorDb from './motorDb.js';
+import { matchImportedMotor } from './motorMatch.js';
+import { motorFitWarnings } from './motorFitWarnings.js';
+import { planHeadlessImport } from './simulateFile.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { asymmetricThrustWarnings } from './asymmetricThrust.js';
 import { pluggedChargeFlightAdvice } from './flightAdvisories.js';
 import { probeFlight, testMotor } from './autoDelay.testSupport.js';
 import * as radii from '../tree/transitionRadii.js';
+import * as position from '../tree/position.js';
 import * as treeModel from '../tree/treeModel.js';
 
 const parser = currentXmlParser();
@@ -273,9 +279,112 @@ it.each([40, 120, 400])('reuses plugged-charge reachability for %i targets in on
   expect(observed.reads()).toBeLessThan(15 * size * size);
 });
 
+function roomTree(size: number, mixed = false) {
+  const mounts = times(size, i => ({ ...mount(`mount-${i}`), axialMethod: 'bottom', axialOffset: 0 }));
+  const stops = times<ComponentNode>(size, i => ({ type: 'bulkhead', id: `stop-${i}`, length: 0.001,
+    axialMethod: 'bottom', axialOffset: 0.12 + i / 1000, ...(mixed && i % 2 ? { outerRadius: 0.02 } : {}) }));
+  const tree: RocketTree = { components: [{ type: 'stage', id: 'stage', children: [
+    { type: 'bodytube', id: 'body', length: 1, outerRadius: 0.15, thickness: 0.002, children: [...mounts, ...stops] },
+    { type: 'transition', id: 'transition', length: 0.2, aftRadius: 0.1 },
+  ] }] };
+  const motors = mounts.map(({ id }) => [id!, testMotor(false, 4)] as const);
+  return { tree, motors };
+}
+
+function motorImport(size: number, varied = false) {
+  const row = motorDb.MOTOR_DB.find(motor => motor.manufacturerAbbrev === 'Estes' && motor.commonName === 'C6')!;
+  const maker = (i: number) => varied ? ['Estes Industries', '', 'Unknown maker', row.manufacturerAbbrev][i % 4] : row.manufacturerAbbrev;
+  let serial = 0;
+  const xml = mountFile(2, Math.ceil(size / 2)).replace(/<designation>Test motor<\/designation>/g, () => {
+    const i = ++serial;
+    return `<designation>${varied && i % 5 === 0 ? 'Unmatched motor' : row.designation}</designation>`
+      + `<manufacturer>${maker(i)}</manufacturer><diameter>${row.diameter / 1000}</diameter>`
+      + `<length>${(row.length + (varied ? i % 3 : 0)) / 1000}</length><delay>${i % 2 ? 3 : 5}</delay>`;
+  });
+  return importOrk(xml);
+}
+
+it.each([255, 256, 2000])('P2-1 normalizes each maker spelling once at %i characters', size => {
+  const maker = 'Estes'.padEnd(size, 'é');
+  const lower = String.prototype.toLowerCase;
+  let fileReads = 0;
+  let catalogueReads = 0;
+  const restore = observeMethod(String.prototype, 'toLowerCase', function (this: string) {
+    if (this === maker) fileReads++;
+    if (this === 'Estes') catalogueReads++;
+    return lower.call(this);
+  });
+  const rows = motorDb.MOTOR_DB.filter(motor => motor.manufacturerAbbrev === 'Estes');
+  let match;
+  try { match = motorDb.matchDbMotor('C6', undefined, rows, maker); }
+  finally { restore(); }
+  console.info('P2-1', size, fileReads, catalogueReads);
+  expect(match?.motor.manufacturerAbbrev).toBe('Estes');
+  expect([fileReads, catalogueReads]).toEqual([1, 1]);
+});
+
+it('P2-1 keeps long designations that reduce to an existing spelling', () => {
+  const row = motorDb.MOTOR_DB.find(m => m.manufacturerAbbrev === 'Estes' && /^[A-Z]\d+$/.test(m.designation))!;
+  const designation = row.designation.replace(/^(\D)(\d)/, `$1${'-'.repeat(257)}$2`);
+  expect(designation.length).toBeGreaterThan(256);
+  expect(motorDb.matchDbMotor(designation, row.diameter, motorDb.MOTOR_DB, row.manufacturerAbbrev)?.motor.motorId).toBe(row.motorId);
+});
+
+it.each([10, 20, 40])('P2-2 shares radius and station snapshots across %i mounts and blockers', size => {
+  const { tree, motors } = roomTree(size);
+  const resolve = vi.spyOn(radii, 'resolveTransitionRadii');
+  const stations = vi.spyOn(position, 'absoluteStations');
+  let calls: number[];
+  try {
+    motorFitWarnings(tree, motors);
+    calls = [resolve.mock.calls.length, stations.mock.calls.length];
+  } finally { resolve.mockRestore(); stations.mockRestore(); }
+  console.info('P2-2', size, ...calls);
+  expect(calls).toEqual([2, 1]);
+});
+
+it.each([8, 16, 32])('P2-3 looks up the catalogue row once across %i import references', async size => {
+  const imported = motorImport(size);
+  const match = vi.spyOn(motorDb, 'matchDbMotor');
+  let calls: number;
+  try {
+    await planHeadlessImport(imported);
+    calls = match.mock.calls.length;
+  } finally { match.mockRestore(); }
+  console.info('P2-3', size, calls);
+  expect(calls).toBe(1);
+});
+
+it('P2-3 rechecks a catalogue row that changes during an import and in the next import', async () => {
+  const imported = motorImport(4);
+  const ref = Object.values(imported.motors)[0]!;
+  const row = motorDb.matchDbMotor(ref.designation, ref.diameter * 1000, motorDb.MOTOR_DB, ref.manufacturer)!.motor;
+  const changed = { ...row, length: row.length + 1 };
+  const overlay = diffCatalogue(motorDb.MOTOR_DB, motorDb.MOTOR_DB.map(m => m.motorId === row.motorId ? changed : m));
+  const prior = motorDb.getCatalogueOverlay();
+  let installed = false;
+  const resolve = () => resolveImportMotors(imported, (ref, resolveRow) => matchImportedMotor(ref, {
+    resolveRow, exMotors: [], fetchSpec: async m => {
+      if (!installed) {
+        installed = true;
+        motorDb.setCatalogueOverlay({ ...overlay, baseGenerated: motorDb.MOTOR_DB_DATE,
+          fetchedAt: new Date().toISOString(), liveCount: motorDb.MOTOR_DB.length, rejected: [] });
+      }
+      return { ...testMotor(false).spec, length: m.length / 1000 };
+    },
+  }));
+  try {
+    const first = await resolve();
+    expect(Object.values(first.working).map(r => r.motor?.spec.length)).toEqual([changed.length / 1000, changed.length / 1000]);
+    motorDb.setCatalogueOverlay(null);
+    const second = await resolve();
+    expect(Object.values(second.working).map(r => r.motor?.spec.length)).toEqual([row.length / 1000, row.length / 1000]);
+  } finally { motorDb.setCatalogueOverlay(prior); }
+});
+
 if (process.env['API_GROWTH_COMPARE']) {
   it('compares old and new outputs on generated and shipped designs', async () => {
-    const fixtures = { radiusFile, mountFile, rocksimFile, stagedFlight, detachedFlight, chargeFlight };
+    const fixtures = { radiusFile, mountFile, rocksimFile, stagedFlight, detachedFlight, chargeFlight, roomTree, motorImport };
     const [load] = Object.values(import.meta.glob<{ compareGrowthOutputs: (inputs: typeof fixtures) => Promise<void> }>(
       '../../../../.lane/growth-equivalence.mjs',
     ));
