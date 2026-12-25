@@ -30,8 +30,8 @@ import { Gunzip, Inflate, strFromU8 } from 'fflate';
  *    MAX_ZIP_ENTRIES or cannot fit in the file at all (every record is at
  *    least CD_RECORD_BYTES long), and every record is bounds- and
  *    signature-checked as it is read.
- *  - EXACTLY ONE entry is ever inflated: the member the importer will actually
- *    read. Real .ork files carry megabytes of decals beside a small rocket.ork
+ *  - only the design member and explicitly requested, bounded attachments
+ *    are inflated. Real .ork files carry megabytes of decals beside a small rocket.ork
  *    (ninja_4in_54mm-MMT.ork: 4.5 MB of PNG/JPG against 32 KB of XML), and a
  *    crafted one can park a bomb beside a small valid rocket.ork.
  *  - that entry is refused on its declared `originalSize` BEFORE anything is
@@ -267,6 +267,42 @@ export function unzipMember(bytes: Uint8Array, extension: string | readonly stri
   const extensions = typeof extension === 'string' ? [extension] : extension;
   const chosen = extensions.map(ext => usable.find(f => f.name.toLowerCase().endsWith(ext))).find(Boolean) ?? usable[0];
   if (!chosen) throw new Error(`Empty ${kind} archive`);
+  return inflateEntry(bytes, chosen, kind, maxBytes, consume);
+}
+
+/** Read exact member names, with an independent result for each present member. */
+export function zipMembers(bytes: Uint8Array, exactNames: ReadonlySet<string>, kind: string,
+  maxPerMember: number, maxTotal: number): Map<string, Uint8Array | Error> {
+  const results = new Map<string, Uint8Array | Error>();
+  if (!exactNames.size) return results;
+  const selected = new Map<string, ZipEntry | null>();
+  for (const entry of readCentralDirectory(bytes, kind)) {
+    if (!exactNames.has(entry.name)) continue;
+    selected.set(entry.name, selected.has(entry.name) ? null : entry);
+  }
+  let remaining = maxTotal;
+  for (const [name, entry] of selected) {
+    if (!entry) {
+      results.set(name, new Error(`“${noteField(name)}” occurs twice in this archive.`));
+      continue;
+    }
+    if (entry.originalSize <= maxPerMember && entry.originalSize > remaining) {
+      results.set(name, new Error(`“${noteField(name)}” exceeds the archive's combined ${maxTotal / (1024 * 1024)} MiB limit for these members.`));
+      continue;
+    }
+    // Charge accepted declarations even if the stream or checksum later fails.
+    if (entry.originalSize <= maxPerMember) remaining -= entry.originalSize;
+    try {
+      results.set(name, inflateEntry(bytes, entry, kind, maxPerMember));
+    } catch (error) {
+      results.set(name, error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+  return results;
+}
+
+function inflateEntry(bytes: Uint8Array, chosen: ZipEntry, kind: string,
+  maxBytes: number, consume?: (chunk: Uint8Array) => void): Uint8Array {
   if (chosen.originalSize > maxBytes) {
     throw inflatedSizeRefusal(chosen.originalSize, maxBytes, `“${noteField(chosen.name)}” in this archive expands to`);
   }

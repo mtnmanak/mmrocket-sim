@@ -1,6 +1,6 @@
 import { Deflate, Gunzip, Inflate, Zip, ZipDeflate, gunzipSync, gzipSync, strToU8, unzipSync, zipSync } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
-import { InflatedFileTooLargeError, gunzipCapped, MAX_ZIP_ENTRIES, MAX_ZIP_MEMBER_BYTES, unzipMember } from './zipMember.js';
+import { InflatedFileTooLargeError, gunzipCapped, MAX_ZIP_ENTRIES, MAX_ZIP_MEMBER_BYTES, unzipMember, zipMembers } from './zipMember.js';
 
 /**
  * The zip reader both design importers share, attacked directly. The import-
@@ -14,6 +14,16 @@ const u32 = (d: Uint8Array, at: number, v: number): void =>
   new DataView(d.buffer, d.byteOffset, d.byteLength).setUint32(at, v, true);
 const u16 = (d: Uint8Array, at: number, v: number): void =>
   new DataView(d.buffer, d.byteOffset, d.byteLength).setUint16(at, v, true);
+
+it('10 walks a 10,000-entry directory once for multiple exact names', () => {
+  const contents = strToU8('payload');
+  const entries = Object.fromEntries(Array.from({ length: MAX_ZIP_ENTRIES }, (_, i) => [`entry-${i}`, contents]));
+  const zip = zipSync(entries, { level: 0 });
+  const directoryNameRead = vi.spyOn(zip, 'subarray');
+  const results = zipMembers(zip, new Set(['entry-1', 'entry-9999', 'missing']), '.ork', 32, 64);
+  expect(results).toEqual(new Map([['entry-1', contents], ['entry-9999', contents]]));
+  expect(directoryNameRead).toHaveBeenCalledTimes(MAX_ZIP_ENTRIES);
+});
 
 it.each([
   { cap: 16 * 1024 * 1024, pushBytes: 4096, maxPushes: 800 },

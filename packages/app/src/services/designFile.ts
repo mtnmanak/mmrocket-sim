@@ -15,6 +15,7 @@ import { cautionNote, noteFlags } from './importNotes.js';
 import { noteField } from './noteField.js';
 import { CHUNK_LOAD_GUIDANCE, isChunkLoadError } from './lazyLoadFailure.js';
 import { GENERIC_ROCKET_NAMES } from './designFileName.js';
+import { readFileCurves } from './fileMotorCurve.js';
 
 /**
  * THE FILE DOOR — what App's Open… does to a design file before any motor is
@@ -29,8 +30,8 @@ import { GENERIC_ROCKET_NAMES } from './designFileName.js';
  * The largest design file either door reads. Mirrors shareLink.ts's
  * MAX_FRAGMENT_CHARS: refuse absurd input at the door rather than discovering
  * it during a decompress. A .ork is a zip and gets traded in the beta thread
- * and by email; zipMember.ts walks its directory with bounds and inflates only
- * the one member it reads, capped, but every byte of the file is in memory
+ * and by email; zipMember.ts walks its directory with bounds and caps the
+ * members it reads, but every byte of the file is in memory
  * before it can look. The largest real design on hand is 4.46 MB, so 64 MiB
  * refuses a hostile file without ever refusing a genuine one.
  */
@@ -171,7 +172,8 @@ export async function parseDesignFile(
 ): Promise<ImportedDesign> {
   const namedFormat = designFormatOf(fileName);
   const kind = namedFormat === 'cdx1' ? '.CDX1' : `.${namedFormat}`;
-  const { bytes, affected } = unpackDesignXml(new Uint8Array(data),
+  const upload = new Uint8Array(data);
+  const { bytes, affected } = unpackDesignXml(upload,
     [`.${namedFormat}`, '.ork', '.rkt', '.cdx1'], kind, opts.maxInflatedBytes);
   if ((bytes[0] === 0x50 && bytes[1] === 0x4b) || (bytes[0] === 0x1f && bytes[1] === 0x8b)) {
     throw new Error(`Not a readable ${kind} file — nested archives are not supported.`);
@@ -187,6 +189,11 @@ export async function parseDesignFile(
     }
     if (format !== namedFormat) throw new DesignReaderError(format, err);
     throw err;
+  }
+  if (format === 'ork' && upload[0] === 0x50 && upload[1] === 0x4b) {
+    imported.fileCurves = readFileCurves(upload, [
+      ...Object.values(imported.motors), ...(imported.configs ?? []).flatMap(config => Object.values(config.motors)),
+    ]);
   }
   if (format !== namedFormat) {
     const notes: string[] = [];

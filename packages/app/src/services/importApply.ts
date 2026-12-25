@@ -8,7 +8,8 @@ import { ownEntry } from './ownEntry.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { hasSimulationExtensions } from './orkExtensions.js';
 import { restoreConfigLabels } from './motorLabels.js';
-import { loadExMotorIdentities, restoreExMotors, type ExMotor } from './exMotors.js';
+import { isDesignFileMotor, loadExMotorIdentities, restoreExMotors, type ExMotor } from './exMotors.js';
+import { fileCurveNote, withFileCurve, type FileMotorCurves } from './fileMotorCurve.js';
 import { bundledDigestOwners, type RepairedMotorSpec } from './thrustcurve.js';
 import { launchFieldLabels } from './formatLoss.js';
 import type { RocketTree } from '@online-openrocket/engine';
@@ -89,6 +90,8 @@ export type ImportedDesign = Pick<OrkTreeImportResult, 'name' | 'hasRocketName' 
   & {
     /** The file's own rocket name before the file door applies a display-name fallback. */
     fileRocketName?: string;
+    /** The bounded, raw curve members referenced by a zipped .ork. */
+    fileCurves?: FileMotorCurves;
     /** In-memory prepared share import: reuse exact catalogue IDs and curves, never designation-match again. */
     resolvedMotors?: ResolvedImportMotors; machAlt?: [number, number][]; sourceFormat?: 'ork' | 'rkt' | 'cdx1' };
 
@@ -260,7 +263,9 @@ export async function resolveImportMotors(
   const matches: { ref: OrkMotorRef; before: string | undefined; apply: (result: MotorMatchResult) => void }[] = [];
   const applyMatch = async (ref: OrkMotorRef, apply: (result: MotorMatchResult) => void) => {
     throwIfAborted(signal);
-    const result = await match(ref, resolveRow);
+    const matched = await match(ref, resolveRow);
+    throwIfAborted(signal);
+    const result = imported.fileCurves?.size ? await withFileCurve(imported.fileCurves, ref, matched) : matched;
     throwIfAborted(signal);
     apply(result);
   };
@@ -865,6 +870,20 @@ export function planImport(
   // @atestani TRF #162, Eric 2026-10-06: confirmed EX matches are information,
   // counted like the other open lines but not treated as motor trouble.
   notes.push(...unconfirmedNotes(infoNotes));
+  const fileDefinitions = [nextMotors, ...nextConfigs.map(config => config.motors)]
+    .flatMap(motors => Object.values(motors).flatMap(({ spec }) => {
+      const ex = (spec as RepairedMotorSpec).exDefinition;
+      return ex && isDesignFileMotor(ex) ? [ex] : [];
+    }));
+  const fileNote = fileCurveNote(fileDefinitions, ctx.units ?? INITIAL_UNITS);
+  if (fileNote) flagNote(notes, { kind: 'I12.file-curve', tier: 'information', text: fileNote });
+  const embedded = [...(imported.embeddedExMotors ?? [])];
+  const embeddedIds = new Set(embedded.map(ex => ex.motorId));
+  for (const ex of fileDefinitions) {
+    if (embeddedIds.has(ex.motorId)) continue;
+    embeddedIds.add(ex.motorId);
+    embedded.push(ex);
+  }
   const delayNotes = appliedFileDelayNotes(Object.values(nextMotors));
   for (const line of delayNotes) flagNote(notes, line);
   const spent = reconcileAllIncludedMotors(importedTree, attachedSet(nextMotors), ctx.text);
@@ -921,7 +940,7 @@ export function planImport(
   const measured: MeasuredFigures = imported.measured ?? { massKg: null, cgM: null };
   const said = (text: string) => ctx.headless ? headlessNoteText(text) : text;
   return {
-    ...(imported.embeddedExMotors ? { embeddedExMotors: imported.embeddedExMotors } : {}),
+    ...(embedded.length || imported.embeddedExMotors ? { embeddedExMotors: embedded } : {}),
     snapshot: {
       tree: importedTree,
       mountMotors: nextMotors,
@@ -1087,9 +1106,10 @@ export interface ImportSinks {
 export function applyImportPlan(plan: ImportPlan, sinks: ImportSinks): void {
   // This synchronous edge is reached only after acceptance and App's final
   // current-open check. Parsers, previews and headless simulations never call it.
-  if (plan.embeddedExMotors?.length) {
+  const libraryDefinitions = plan.embeddedExMotors?.filter(ex => !isDesignFileMotor(ex));
+  if (libraryDefinitions?.length) {
     const notes: string[] = [];
-    const ids = restoreExMotors(plan.embeddedExMotors, notes);
+    const ids = restoreExMotors(libraryDefinitions, notes);
     const remap = (motor: MountMotor): MountMotor => {
       const old = motor.meta.exMotorId;
       const id = old && ids.get(old);
