@@ -24,22 +24,27 @@ it.each(['ejectioncharge', 'automatic'] as const)('Dec21:S13a-17-1 keeps the bur
 it('Dec21:UNLIT-SOURCE-1 follows a chain: a middle motor that stays dark gives the top one no charge', () => {
   const mount = (id: string) => ({ type: 'bodytube' as const, id, motorMount: true });
   const tree: RocketTree = { components: [
-    { type: 'stage', id: 'top', children: [mount('burnout'), mount('charge')] },
+    { type: 'stage', id: 'top', children: [mount('own'), mount('charge')] },
     { type: 'stage', id: 'middle', children: [mount('mid')] },
     { type: 'stage', id: 'lower', children: [mount('booster')] },
   ] };
   const motors = (boosterDelay: number) => {
     const loaded = testMotor(false, 5);
-    return [['burnout', { ...loaded, meta: { ...loaded.meta, motorId: 'burnout-motor' }, ignition: { event: 'burnout', delay: 0 } }],
+    return [['own', { ...loaded, meta: { ...loaded.meta, motorId: 'own-motor' }, ignition: { event: 'launch', delay: 0 } }],
       ['charge', { ...loaded, meta: { ...loaded.meta, motorId: 'charge-motor' }, ignition: { event: 'automatic', delay: 0 } }],
       ['mid', { ...loaded, ignition: { event: 'automatic', delay: 0 } }], ['booster', testMotor(false, boosterDelay)]] as const;
   };
   expect(missingIgnitionCharge(tree, 'mid', 'automatic', motors(Infinity))).toBe('plugged');
   expect(missingIgnitionCharge(tree, 'charge', 'automatic', motors(Infinity))).toBe('empty');
   expect(missingIgnitionCharge(tree, 'charge', 'automatic', motors(5))).toBeUndefined();
+  // A plugged booster burns out like any other; a middle motor that never lights does not.
+  expect(missingIgnitionCharge(tree, 'mid', 'burnout', motors(Infinity))).toBeUndefined();
+  expect(missingIgnitionCharge(tree, 'charge', 'burnout', motors(Infinity))).toBe('no-burnout');
+  expect(missingIgnitionCharge(tree, 'charge', 'burnout', motors(5))).toBeUndefined();
+  expect(missingIgnitionCharge(tree, 'mid', 'burnout', [])).toBe('no-burnout');
   const loadout = stageMotors(tree, motors(Infinity));
   expect(loadout[0]?.unlitMotors?.map(m => m.mountId)).toEqual(['charge']);
-  const projected = withFlownNozzles(tree, loadout, id => id === 'burnout-motor' ? 0.02 : null);
+  const projected = withFlownNozzles(tree, loadout, id => id === 'own-motor' ? 0.02 : null);
   expect(projected.tree.components[0]!.nozzleExitDiameter).toBeCloseTo(0.02, 8);
 });
 

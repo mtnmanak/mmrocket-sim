@@ -2408,14 +2408,14 @@ function hasEmptyStage(nodes: readonly ComponentNode[]): boolean {
     || hasEmptyStage(node.children ?? []));
 }
 
-export type MissingCharge = 'empty' | 'plugged' | 'separated';
+export type MissingCharge = 'empty' | 'plugged' | 'separated' | 'no-burnout';
 
-/** Dec21:UNLIT-SOURCE-1. Only rules that establish a missing charge before flight. */
+/** Dec21:UNLIT-SOURCE-1. Only rules that establish before the flight that the charge, or the burnout, never comes. */
 export function missingIgnitionCharge(tree: FlightTree, id: string, raw: string | undefined,
   motors: readonly (readonly [string, MountMotor])[], overrides?: Pick<SavedConfig, 'ignitions' | 'separations'>,
   seen: readonly string[] = []): MissingCharge | undefined {
   const event = knownIgnitionEvent(raw ?? 'automatic');
-  if (event !== 'automatic' && event !== 'ejectioncharge') return undefined;
+  if (event !== 'automatic' && event !== 'ejectioncharge' && event !== 'burnout') return undefined;
   // Two stages with one id (a damaged design) can make a stage its own source.
   if (seen.includes(id)) return undefined;
   const { stages: sources, owners } = ignitionSourceStages(tree, id);
@@ -2425,7 +2425,7 @@ export function missingIgnitionCharge(tree: FlightTree, id: string, raw: string 
   const serial = stages(tree);
   const at = serial.findIndex(stage => stage.id === owners.get(id));
   if (event === 'automatic' && (at < 0 || !serial.slice(at + 1).some(stage => stage.children?.length))) return undefined;
-  let reason: MissingCharge = 'empty';
+  let reason: MissingCharge = event === 'burnout' ? 'no-burnout' : 'empty';
   for (const source of sources) {
     const separation = source.id ? ownEntry(overrides?.separations, source.id) : undefined;
     const trigger = (separation?.separationEvent ?? String(source['separationEvent'] ?? '')).toLowerCase().replaceAll('_', '');
@@ -2438,7 +2438,8 @@ export function missingIgnitionCharge(tree: FlightTree, id: string, raw: string 
       if (knownUnlitIgnition(ignition?.event, !hasIgnitionSourceStage(tree, mount))) continue;
       // A source that waits for such a charge itself gives none.
       if (missingIgnitionCharge(tree, mount, ignition?.event, motors, overrides, [...seen, id])) continue;
-      if (motor.meta?.autoDelay) return undefined;
+      // A motor that lights burns out, plugged or not. A separation before that is not judged here.
+      if (event === 'burnout' || motor.meta?.autoDelay) return undefined;
       if (motor.spec?.ejectionDelay === Infinity) {
         if (reason === 'empty') reason = 'plugged';
         continue;

@@ -47,9 +47,12 @@ describe('launch override summary', () => {
   it('Dec21:S7f-b4 keeps identical ignition overrides separate when only one mount has a source', () => {
     const staged = structuredClone(tree);
     staged.components[0]!.children = [{ type: 'innertube', id: 'upper', name: 'Upper mount', motorMount: true }];
+    // The second motor below lights at launch, so there is a burnout to wait for.
+    staged.components[1]!.children!.push({ type: 'innertube', id: 'booster', name: 'Booster mount', motorMount: true });
+    staged.ignitionDefaults = { ...staged.ignitionDefaults, booster: { event: 'launch', delay: 0 } };
     const tuple = { event: 'burnout' as const, delay: 2 };
     const summary = describeFlightOverrides(staged, { ignitions: { upper: tuple, mount: tuple } },
-      { upper: motor, mount: motor }, null, 'm')!;
+      { upper: motor, mount: motor, booster: motor }, null, 'm')!;
     expect(summary.text).toContain('motor mount “Upper mount”: it ignites at Lower stage burnout');
     expect(summary.text).toContain('motor mount: it does not ignite because no lower stage supplies this event');
   });

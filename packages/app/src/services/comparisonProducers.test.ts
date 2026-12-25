@@ -1325,7 +1325,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // cover format or layout limits. Import copy drops "more than once" and
     // "under the same name". The EX, fin-template and flight-export regressions
     // cover those paths without changing any measured safety threshold.
-    'services/finTemplate.ts': reviewedCensus.app['services/finTemplate.ts'] + 1,
+    // v0.260 names the three reasons why a fin gets no cut file; dxfExport.test.ts covers each.
+    'services/finTemplate.ts': reviewedCensus.app['services/finTemplate.ts'] + 2,
     // Dec21:S4b-9, Dec21:S4b-b10 and Dec21:S4a-b6 label the existing cut span.
     // Dec21:S7d-b2 checks whether rounded SVG endpoints collapse an arc.
     // The fin, wrap and paper tests cover output precision only.
@@ -1452,7 +1453,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:S3a-b1 consolidates the XML mark for single-figure provenance.
     // PropertyPanel.statedWeight covers reopening and loading the named motor.
     // Dec21:STATED-PICK-1 checks optional launch metadata against existing representation bounds.
-    'services/orkFile.ts': 563,
+    'services/orkFile.ts': 564,
     // Comment, CDATA and tag bounds are XML syntax. orkFile.laneM3A
     // covers the shared scanner, archive budgets and negative flight delays.
     'services/orkLargeFile.ts': 14,

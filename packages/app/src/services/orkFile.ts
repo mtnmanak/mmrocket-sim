@@ -1717,7 +1717,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (snapshot.statedStageFigures) target[STATED_STAGE_FIGURES] = snapshot.statedStageFigures;
       } catch { /* Optional metadata cannot prevent the design from opening. */ }
     };
-    readFigures(stageEl, stage);
+    const stageNameEl = stageEl.querySelector(':scope > name');
+    if (stageNameEl) readFigures(stageNameEl, stage);
     // App extension: a COMPLETE snapshot per stage/configuration, so an
     // empty block clears bare overrides. Desktop keeps the bare active values.
     for (const c of configs) {
@@ -3451,7 +3452,8 @@ export function exportOrk({
     savedMountIds.set(id, saved);
     return saved;
   };
-  // Dec21:STATED-PICK-1: desktop ignores this attribute on the known stage element.
+  // Dec21:STATED-PICK-1. On <name>, not on <stage>: desktop warns about an attribute that it does not know on a component
+  // element, and says nothing about one on a plain text element (PlainTextHandler).
   const statedStageAttribute = (stage: ComponentNode, value?: StageMassOverride) => {
     if (forFingerprint) return '';
     const figures = (value ?? captureStageMass(stage)).statedStageFigures;
@@ -4453,9 +4455,9 @@ export function exportOrk({
   emit(2, '<subcomponents>');
   for (let i = 0; i < stageNodes.length; i++) {
     const st = stageNodes[i]!;
-    emit(3, `<stage${statedStageAttribute(st)}>`);
+    emit(3, '<stage>');
     const stageName = i === 0 ? 'Sustainer' : `Booster ${i}`;
-    emit(4, `<name>${nameXml(nameOr(st, stageName), stageDefaultName(i))}</name>`);
+    emit(4, `<name${statedStageAttribute(st)}>${nameXml(nameOr(st, stageName), stageDefaultName(i))}</name>`);
     emit(4, `<id>${uuid()}</id>`);
     commentXml(4, st);
     // The stage's own overrides, in the desktop's element order. Emits nothing

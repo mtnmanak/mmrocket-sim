@@ -95,6 +95,7 @@ const CHARGE_REASON: Record<MissingCharge, string> = {
   empty: 'because no lower-stage motor that ignites can supply the charge',
   plugged: 'because the lower-stage motors are plugged',
   separated: 'because the lower stage separates before its charge fires',
+  'no-burnout': 'because no lower-stage motor ignites, so there is no burnout to wait for',
 };
 
 export function unlitIgnitionText(reason: UnlitReason): string {

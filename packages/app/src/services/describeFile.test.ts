@@ -2311,6 +2311,8 @@ describe('describeFile: the motor-independent fragment', () => {
         // Dec21:STATED-PICK-1. Check the saved evidence before normalizing the base digest.
         const figuresAttribute = / mmrsim-stated-stage-figures="[^"]+"/g;
         expect(xml).toMatch(figuresAttribute);
+        // Desktop warns about an attribute it does not know on a component element, but not on a text element.
+        expect(xml).not.toMatch(/<(?:stage|rocket) [^>]*mmrsim-stated-stage-figures/);
         const launchFigures = (stage: ComponentNode) => {
           const figures = captureStageMass(stage).statedStageFigures;
           return figures && !figures.includesMotor ? { launchKg: figures.launchKg, launchCgM: figures.launchCgM } : undefined;
