@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { OrkRocket, resetEngine, type ComponentNode, type RocketTree } from '@online-openrocket/engine';
 import {
-  explainBuildFailure, limitPatch, partBlockingBuild, sanitizeTree, separationEventOrDefault, treeProblems,
+  combinedFinOutlineProblem, explainBuildFailure, limitPatch, partBlockingBuild, sanitizeTree, separationEventOrDefault, treeProblems,
 } from './sanitize.js';
+import { MAX_FIN_OUTLINE_POINTS } from './finOutline.js';
 import { defaultTree, engineTree, normalizeTree } from './treeModel.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
 import { siToUi } from '../prefs/units.js';
@@ -15,6 +16,18 @@ it('Dec21:S4a-g3 replaces a restored outline when translation overflows', () => 
   expect(kid(restored)['points']).toEqual(KERNEL_DEFAULT_FIN_POINTS);
   expect(notes).toEqual([expect.stringMatching(/Bad fin.*points were unreadable.*default outline/)]);
   expect(tierLines(notes, noteFlags(notes))[0]?.tier).toBe('caution');
+});
+
+it('Dec21:S4a-12 and Dec21:S4a-b7 name the largest outlines first and count repeated names', () => {
+  const points = Array.from({ length: MAX_FIN_OUTLINE_POINTS }, () => [0, 0]);
+  const dense = Array.from({ length: 4 }, (_, i): ComponentNode =>
+    ({ type: 'freeformfinset', name: `Dense ${i + 1}`, points }));
+  const small: ComponentNode = { type: 'freeformfinset', name: 'Small fin', points: [[0, 0], [0.01, 0.02], [0.03, 0]] };
+  const problem = (children: ComponentNode[]) =>
+    combinedFinOutlineProblem({ components: [{ type: 'bodytube', children }] });
+  expect.soft(problem([...dense, small])).toMatch(/simplifying these fin sets: “Dense 1”$/);
+  const copies = dense.slice(0, 3).map(fin => ({ ...fin, name: 'Fins (copy)' }));
+  expect(problem([...copies, ...dense])).toMatch(/simplifying these fin sets: “Fins \(copy\)” \(3 sets\)$/);
 });
 
 it('S3a-b2 stores and edits the rail-button height the kernel flies', () => {

@@ -21,6 +21,7 @@ import { noseEnds } from './tailCone.js';
 import { axialLength, axialStart } from './position.js';
 import { displayTransitionEnds, resolveTransitionRadii } from './transitionRadii.js';
 import { hiddenPartIds } from './partVisibility.js';
+import { combinedFinOutlineProblem } from './sanitize.js';
 import { hasSurfaceSize } from './mountAngle.js';
 import {
   cantRootY, cantMesh, filletMesh, finGeometry, onRoot, planformReach, rootRuns, shapedFin,
@@ -153,6 +154,10 @@ export type MotorDims = Record<string, { length: number; diameter: number; label
 export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: ReadonlySet<string>): {
   pieces: Piece[]; totalLen: number; maxR: number;
 } {
+  const outlineProblem = combinedFinOutlineProblem(tree, hiddenIds);
+  if (outlineProblem) throw new Error(`${outlineProblem}.`);
+  const validOutlines = new Map<ComponentNode, boolean>();
+  const seated = new Set<ComponentNode>();
   if (motors) motors = lookupTable(motors);
   const hidden = hiddenPartIds(tree, hiddenIds);
   tree = resolveTransitionRadii(tree);
@@ -253,7 +258,14 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
     // triangles against a sound 228. `finOutlineProblem` is the same check both
     // importers and the fin editor already run — this path inherited none of it
     // (2026-09-08 audit).
-    if (child.type === 'freeformfinset' && finOutlineProblem(ffPoints) !== null) return;
+    if (child.type === 'freeformfinset') {
+      let valid = validOutlines.get(child);
+      if (valid === undefined) {
+        valid = finOutlineProblem(ffPoints) === null;
+        validOutlines.set(child, valid);
+      }
+      if (!valid) return;
+    }
     const mounted = child.type === 'freeformfinset' ? finOnMount(ffPoints, start - pStart, mount) : null;
     const r0 = mounted ? mounted.r0 : mount.radiusAt(start - pStart);
 
@@ -273,7 +285,13 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
       // a curved body between two points that clear it, or past the mount's
       // end, where the kernel raises nothing. Each loop is closed here, so its
       // last edge is tested too.
-      if (mounted.lobes.some((l) => finOutlineIntersection([...l, l[0]!]) !== null)) return;
+      if (!seated.has(child)) {
+        if (mounted.lobes.some((l) => finOutlineIntersection([...l, l[0]!]) !== null)) {
+          validOutlines.set(child, false);
+          return;
+        }
+        seated.add(child);
+      }
       loops = mounted.lobes;
     } else if (child.type === 'ellipticalfinset') {
       // A TRUE half-ellipse: x as cos and y as sin over the SAME parameter.

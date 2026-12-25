@@ -70,6 +70,22 @@ it('explains a restored over-limit outline immediately', () => {
   expect(host.querySelector('.fin-points-alert[role="alert"]')?.textContent).toContain('2500 mm (98.425 in) coordinate limit');
 });
 
+it('Dec21:S3b-8 focuses full coordinates in metres without changing any untouched point', () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { length: 'm' } }));
+  const points: FinPoint[] = [[0, 0], [0.000049, 0.03042], [0.045, 0.00000049], [0.05, 4.9e-11], [0.060, 0]];
+  renderStateful(points);
+  for (const input of host.querySelectorAll<HTMLInputElement>('input')) {
+    act(() => { input.focus(); input.click(); });
+    if (input.getAttribute('aria-label') === 'Point 2 x') expect(input.value).toBe('0.000049');
+    if (input.getAttribute('aria-label') === 'Point 3 y') expect(Number(input.value)).toBe(0.00000049);
+    if (input.getAttribute('aria-label') === 'Point 4 y') expect(input.value).toBe('0');
+  }
+  act(() => (document.activeElement as HTMLElement).blur());
+  act(() => root.render(null));
+  expect(committed).toEqual([]);
+  expect(points).toEqual([[0, 0], [0.000049, 0.03042], [0.045, 0.00000049], [0.05, 4.9e-11], [0.060, 0]]);
+});
+
 it('N1 focuses near-zero freeform coordinates as plain zero', () => {
   render([[0, 0], [1e-14, 0.03], [0.02, -1e-14], GOOD[3]!]);
   for (const label of ['Point 2 x', 'Point 3 y']) {

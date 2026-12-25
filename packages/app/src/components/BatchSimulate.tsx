@@ -13,6 +13,7 @@ import {
 // App retains this re-export until its owning lane updates the import (audit 2026-10-11, S3a-7).
 export { batchUnavailableReason } from '../services/batchCriteria.js';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useSettledStatus } from './useSettledStatus.js';
 import type { MountMotor } from '../model/design.js';
 import { flightDesignFingerprint, type FingerprintDesign } from '../services/designFingerprint.js';
 import { inactiveStagesDisclosure } from '../services/runConfiguration.js';
@@ -524,6 +525,10 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
       });
     });
   }, [editMyMotors, targetDiameterMm, mySearch, allMotors, motorNames]);
+  const myMotorMatches = editableMotors.length;
+  const myMotorStatus = useSettledStatus(!editMyMotors ? '' : myMotorMatches === 0
+    ? 'No motors match this search.'
+    : `${myMotorMatches} ${myMotorMatches === 1 ? 'motor matches' : 'motors match'}.`, mySearch);
   // The candidates, through the maker chips that apply here (batchCandidates).
   const { candidates: normalCandidates, tooLongCount, tooWideCount, appliedMakers } = useMemo(() => {
     const selected = batchCandidates(criteria, { diameterMm: targetDiameterMm, maxMotorLengthM }, allMotors);
@@ -532,6 +537,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     return { ...selected, candidates, tooWideCount: broad.candidates.filter(m => !fitsMount(targetDiameterMm, m)).length };
   }, [criteria, mountDiameterMm, targetDiameterMm, maxMotorLengthM, allMotors]);
   const candidates = onlyMyMotors ? owned.candidates : normalCandidates;
+  const candidateStatus = useSettledStatus(
+    `${candidates.length} candidate ${candidates.length === 1 ? 'motor' : 'motors'}.`);
   // What unticking "include OOP" would leave — the same filters, run again —
   // so the refusal offers it only when it is enough.
   const withoutOOP = useMemo(() => (criteria.includeOOP && !onlyMyMotors
@@ -848,6 +855,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
           <div role="alert">
             {myMotorsUnsaved && <Note as="p" tier="caution">My motors changes could not be saved. They apply only while this Batch dialog stays open.</Note>}
           </div>
+          <div className="sr-only" role="status"><span ref={myMotorStatus} /></div>
           {editMyMotors && <div aria-label="My motors" role="group">
             <label>Search my motors <input type="search" value={mySearch} onChange={e => setMySearch(e.target.value)} /></label>
             <button className="file-btn" disabled={running} onClick={() => setOwned([])}>Clear list</button>
@@ -1084,6 +1092,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
           )}
         </div>
 
+        <div className="sr-only" role="status"><span ref={candidateStatus} /></div>
         <div className="motor-load-row">
           <span style={{ flex: 1 }} className="motor-db-meta">
             {candidates.length} candidate motors

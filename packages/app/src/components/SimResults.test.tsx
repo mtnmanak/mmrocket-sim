@@ -33,6 +33,15 @@ import * as xlsx from '../services/xlsx.js';
 import { formatWarning, warningAckOf } from '../services/simWarnings.js';
 import { physicsKeyOf, provenanceKeyOf } from '../services/designDerivation.js';
 
+it('Dec21:S3a-b10 exposes the current report on its saved-flight table row', () => {
+  const selected = { ...run(), id: 'current' };
+  const other = { ...run(), id: 'other' };
+  render(<SimHistory runs={[other, selected]} selectedId={selected.id} onRunsChange={() => {}} onSelect={() => {}} />);
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click());
+  expect(host.querySelector('tr[aria-current="true"]')).toBe(host.querySelector('tr.motor-row-picked'));
+  expect(host.querySelectorAll('tr[aria-current="true"]')).toHaveLength(1);
+});
+
 it('shows the flown curve, missing exit and unweighed mass alongside the altimeter comparison', () => {
   render(<SimRunDetails run={{ ...run(), maxAltitude: 100, barometricApogeeM: 93, unweighed: 'pad',
     flownCurves: [{ mount: 'Centre mount', motor: 'C6', impulseNs: 9.6, catalogueImpulseNs: 10, catalogueRatio: 0.96,

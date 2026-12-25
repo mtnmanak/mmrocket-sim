@@ -178,6 +178,61 @@ describe('the batch dialog', () => {
       label: `MMT ${i + 1}`, diameterMm, motorCount: 1 }));
     return { tree, mounts };
   };
+  it('Dec21:BL-4 announces the filtered Batch candidate count', () => {
+    vi.useFakeTimers();
+    try {
+      mount();
+      const statuses = [...host.querySelectorAll('[role="status"]')];
+      act(() => { vi.advanceTimersByTime(300); });
+      const status = statuses.find(region => /candidate motors/.test(region.textContent ?? ''));
+      expect(status?.textContent).toMatch(/^\d+ candidate motors/);
+      const before = status!.textContent;
+      const filter = host.querySelector<HTMLButtonElement>('[aria-label="Manufacturers"] button[aria-pressed]');
+      expect(filter).not.toBeNull();
+      act(() => filter!.click());
+      expect(status!.textContent).toBe(before);
+      act(() => { vi.advanceTimersByTime(300); });
+      expect(status!.textContent).not.toBe(before);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('Dec21:BL-4 announces settled matches in Edit my motors separately from Batch candidates', () => {
+    vi.spyOn(catalogue, 'useCatalogue').mockReturnValue([labelMotor('E25'), labelMotor('E30')]);
+    vi.useFakeTimers();
+    try {
+      mount();
+      const statuses = [...host.querySelectorAll('[role="status"]')];
+      const edit = [...host.querySelectorAll('button')].find(button => button.textContent === 'Edit my motors')!;
+      act(() => edit.click());
+      const panel = host.querySelector('[role="group"][aria-label="My motors"]')!;
+      const region = panel.previousElementSibling;
+      expect(statuses).toContain(region);
+      expect(region?.textContent).toBe('');
+      const search = panel.querySelector<HTMLInputElement>('input[type="search"]')!;
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      const type = (value: string) => act(() => {
+        setValue.call(search, value);
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      act(() => { vi.advanceTimersByTime(300); });
+      expect(region?.textContent).toBe('2 motors match.');
+      const candidates = statuses.find(status => status.textContent === '2 candidate motors.');
+      expect(candidates).toBeDefined();
+
+      type('E2');
+      act(() => { vi.advanceTimersByTime(200); });
+      type('E25');
+      act(() => { vi.advanceTimersByTime(100); });
+      expect(region?.textContent).toBe('2 motors match.');
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(region?.textContent).toBe('1 motor matches.');
+      type('no-such-motor');
+      act(() => { vi.advanceTimersByTime(300); });
+      expect(region?.textContent).toBe('No motors match this search.');
+      expect(candidates?.textContent).toBe('2 candidate motors.');
+    } finally { vi.useRealTimers(); }
+  });
+
   it('S1c-12 shows an unreadable EX library caution by the candidate count', () => {
     const key = 'online-openrocket.ex-motors.v1';
     const unreadable = '{}';

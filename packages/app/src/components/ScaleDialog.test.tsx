@@ -9,6 +9,7 @@ import { PrefsProvider } from '../prefs/PrefsContext.js';
 import type { ScaleResult } from '../tree/scaleRocket.js';
 import { findNode } from '../tree/treeModel.js';
 import * as scaleModel from '../tree/scaleRocket.js';
+import * as finOutline from '../tree/finOutline.js';
 
 /**
  * The dialog's own job is the FACTOR ↔ TARGET DIAMETER link — the pair desktop
@@ -137,6 +138,38 @@ const type = (el: HTMLInputElement, value: string) => {
 };
 
 const text = () => host.textContent ?? '';
+
+it('Dec21:S4a-b7 scans the original fin once while previewing successive factors', async () => {
+  const design = tree();
+  design.components[0]!.children![1]!.children!.push({
+    type: 'freeformfinset', name: 'Preview fin', points: [[0, 0], [0.02, 0.03], [0.06, 0]],
+  });
+  const scan = vi.spyOn(finOutline, 'finOutlineProblem');
+  try {
+    await render({}, design);
+    type(numberInputs()[0]!, '2');
+    type(numberInputs()[0]!, '3');
+    const tipXs = scan.mock.calls.map(([points]) => points?.[1]?.[0]);
+    expect(tipXs.filter(x => x === 0.02)).toEqual([0.02]);
+    expect(tipXs).toEqual(expect.arrayContaining([0.04, 0.06]));
+  } finally { scan.mockRestore(); }
+});
+
+it('Dec21:S4a-b7 refuses an over-budget preview before scanning those outlines', async () => {
+  const design = tree();
+  const points = Array.from({ length: 5000 }, (_, i) =>
+    [i / 4999, i === 4999 ? 0 : Math.sin(Math.PI * i / 4999) / 10]);
+  design.components[0]!.children![1]!.children!.push(...Array.from({ length: 5 }, (_, i): ComponentNode =>
+    ({ type: 'freeformfinset', name: `Preview fin ${i + 1}`, points })));
+  const scan = vi.spyOn(finOutline, 'finOutlineProblem').mockReturnValue(null);
+  try {
+    await render({}, design);
+    type(numberInputs()[0]!, '2');
+    expect(applyButton().disabled).toBe(true);
+    expect(text()).toMatch(/combined fin outline limit.*Preview fin 1/);
+    expect(scan).not.toHaveBeenCalled();
+  } finally { scan.mockRestore(); }
+});
 const applyButton = (): HTMLButtonElement => [...host.querySelectorAll('button')]
   .find((b) => b.textContent?.includes('Scale to'))!;
 

@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { buildPieces, type Piece } from './pieces.js';
 import { MAX_FIN_OUTLINE_POINTS } from './finOutline.js';
+import * as finOutline from './finOutline.js';
 import { outerProfile, profileRadius } from './shapeProfile.js';
 
 /**
@@ -15,6 +16,44 @@ import { outerProfile, profileRadius } from './shapeProfile.js';
  */
 
 const BODY_R = 0.024;
+
+it('Dec21:S4a-12 guards the shared 3D and mesh builder before checking dense outlines', () => {
+  const points = Array.from({ length: MAX_FIN_OUTLINE_POINTS }, (_, i) => [i / 50000, i % 2 / 100]);
+  const fins = Array.from({ length: 5 }, (_, i): ComponentNode =>
+    ({ id: `dense-${i}`, type: 'freeformfinset', name: `Dense set ${i + 1}`, points }));
+  const design: RocketTree = { components: [{ type: 'bodytube', outerRadius: BODY_R, length: 0.2, children: fins }] };
+  const scan = vi.spyOn(finOutline, 'finOutlineProblem').mockReturnValue('skip extrusion');
+  try {
+    expect(() => buildPieces(design)).toThrow(/combined fin outline limit.*Dense set 1/);
+    expect(scan).not.toHaveBeenCalled();
+    const staged = buildPieces(design, undefined, new Set(['dense-4']));
+    expect(scan).toHaveBeenCalledTimes(4);
+    staged.pieces.forEach(piece => piece.geometry.dispose());
+  } finally { scan.mockRestore(); }
+});
+
+it('Dec21:S4a-12 validates a source outline once across five pod instances in each mesh build', () => {
+  const design = withChildren([{ type: 'podset', instanceCount: 5, radiusMethod: 'free', radiusOffset: 0.08,
+    children: [{ type: 'bodytube', length: 0.2, outerRadius: 0.015, children: [{
+      type: 'freeformfinset', finCount: 1, points: [[0, 0], [0.02, 0.03], [0.05, 0]],
+    }] }],
+  }]);
+  const scan = vi.spyOn(finOutline, 'finOutlineProblem');
+  const seated = vi.spyOn(finOutline, 'finOutlineIntersection');
+  try {
+    for (let build = 1; build <= 2; build++) {
+      const result = buildPieces(design);
+      try {
+        expect(result.pieces.filter(piece => piece.key.startsWith('fin'))).toHaveLength(5);
+        expect(scan).toHaveBeenCalledTimes(build);
+        expect(seated).toHaveBeenCalledTimes(build);
+      } finally { result.pieces.forEach(piece => piece.geometry.dispose()); }
+    }
+  } finally {
+    scan.mockRestore();
+    seated.mockRestore();
+  }
+});
 
 it('includes a wide shroud’s outer corners in the scene radius', () => {
   const result = buildPieces({ components: [{ type: 'bodytube', outerRadius: 0.027, length: 0.2,

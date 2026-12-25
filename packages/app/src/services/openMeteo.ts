@@ -1172,6 +1172,9 @@ async function cachedWithTime<T>(url: string, load: () => Promise<T>, now: () =>
   if (hit && nowMs >= hit.at && nowMs - hit.at < CACHE_TTL_MS) return { at: hit.at, value: hit.value as T };
   const value = await load();
   const at = now();
+  for (const [key, entry] of answers) {
+    if (at - entry.at >= CACHE_TTL_MS) answers.delete(key);
+  }
   answers.set(url, { at, value });
   return { at, value };
 }

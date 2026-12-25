@@ -1809,7 +1809,7 @@ describe('MotorBrowser — load and import results reach a screen reader (audit 
     h = openBrowser({ mountDiameterMm: 54 });
     const regions = h.host.querySelectorAll('.motor-browser > [role="status"], .motor-import-notes > [role="status"], .motor-import-notes > [role="alert"]');
     expect(Array.from(regions).map((r) => [r.getAttribute('role'), r.textContent]))
-      .toEqual([['status', ''], ['status', ''], ['status', ''], ['alert', '']]);
+      .toEqual([['status', ''], ['status', ''], ['status', ''], ['status', ''], ['alert', '']]);
   });
 
   it('a shipped Estes G80 reports no sample data without a request', async () => {
@@ -1896,6 +1896,64 @@ describe('MotorBrowser — the table is ONE tab stop, walked with the arrows (au
     el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
   });
   const stops = (h: Harness) => bodyRows(h).filter((tr) => tr.tabIndex === 0);
+
+  it('Dec21:BL-4 and Dec21:S3a-b10 announce settled results and keyboard picks in one status', () => {
+    vi.useFakeTimers();
+    try {
+      h = openBrowser({ mountDiameterMm: 29 });
+      const statuses = [...h.host.querySelectorAll('[role="status"]')];
+      expect(statuses.every(region => !region.textContent?.includes('motors match'))).toBe(true);
+      act(() => { vi.advanceTimersByTime(300); });
+      const region = statuses.find(status => /motors match/.test(status.textContent ?? ''));
+      expect.soft(region).toBeDefined();
+      expect(region?.getAttribute('aria-atomic')).toBe('false');
+      const rows = bodyRows(h);
+      const simple = (tr: HTMLTableRowElement) => !tr.hasAttribute('aria-disabled') && tr.cells[0]?.childElementCount === 0;
+      const adjacent = rows.findIndex((tr, i) => simple(tr) && rows[i + 1] && simple(rows[i + 1]!));
+      expect(adjacent).toBeGreaterThanOrEqual(0);
+      const first = rows[adjacent]!;
+      const second = rows[adjacent + 1]!;
+      const pickedName = (row: HTMLTableRowElement) => `${row.cells[1]!.textContent} ${row.cells[0]!.textContent?.trim()}`;
+      act(() => first.focus());
+      key(first, 'Enter');
+      expect.soft(region?.textContent ?? '').toContain(`Selected motor: ${pickedName(first)}`);
+      key(first, 'ArrowDown');
+      expect(document.activeElement).toBe(second);
+      expect.soft(region?.textContent ?? '').toContain(`Selected motor: ${pickedName(first)}`);
+      key(second, 'Enter');
+      expect(document.activeElement).toBe(second);
+      expect.soft(first.getAttribute('aria-current')).toBeNull();
+      expect.soft(second.getAttribute('aria-current')).toBe('true');
+      expect.soft(region?.textContent ?? '').toContain(`Selected motor: ${pickedName(second)}`);
+
+      const initial = region?.textContent;
+      const query = first.cells[0]!.textContent!.trim();
+      search(h, 'no-such-designation');
+      act(() => { vi.advanceTimersByTime(200); });
+      search(h, query);
+      act(() => { vi.advanceTimersByTime(100); });
+      expect(region?.textContent).toBe(initial);
+      act(() => { vi.advanceTimersByTime(200); });
+      expect.soft(region?.textContent ?? '').toMatch(/\d+ motors? match/);
+      expect.soft(region?.textContent).not.toBe(initial);
+
+      search(h, '');
+      act(() => { vi.advanceTimersByTime(300); });
+      expect(region?.textContent).toBe(initial);
+      const chips = [...h.host.querySelectorAll<HTMLButtonElement>('[aria-label="Impulse classes"] button[aria-pressed]')];
+      expect(chips.length).toBeGreaterThan(1);
+      const chip = chips[0]!;
+      const count = chip.querySelector('.motor-chip-count')!.textContent;
+      act(() => chip.click());
+      act(() => { vi.advanceTimersByTime(300); });
+      expect(region?.textContent).toContain(`${count} ${count === '1' ? 'motor matches' : 'motors match'}`);
+      expect(region?.textContent).not.toBe(initial);
+      search(h, 'no-such-designation');
+      act(() => { vi.advanceTimersByTime(300); });
+      expect.soft(region?.textContent ?? '').toContain('No motors match these filters.');
+      expect.soft(region?.textContent ?? '').toContain(`Selected motor: ${pickedName(second)}`);
+    } finally { vi.useRealTimers(); }
+  });
 
   it('makes exactly one row tabbable, where every row used to be', () => {
     // 29 mm offers hundreds of rows; each was a Tab press before Load.

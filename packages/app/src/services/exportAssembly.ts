@@ -8,7 +8,7 @@ import { resolveFlightState } from './flightState.js';
 import { configOntoTree, planOrkSave } from './importApply.js';
 import { autoDelaySaveNote, ORK_MACH_ALT_LOSS, type OrkExportConfig, type OrkExportMotor, type OrkMotorRef, type OrkTreeExportInput } from './orkFile.js';
 import type { FlightDataForExportInput } from './orkFlightData.js';
-import { orkMotorSet, type ExLibrary, type FlownAutoDelays } from './orkExportMotors.js';
+import { memoizeExLibrary, orkMotorSet, type ExLibrary, type FlownAutoDelays } from './orkExportMotors.js';
 import { motorSetKeyOf, type DesignMatchKey } from './simReport.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import { stableJson, type DesignSnapshot } from './dirtyState.js';
@@ -33,8 +33,9 @@ export function prepareOrkExport(input: {
   const { snapshot, assigned, unmatchedRefs, exLibrary, flown, flightData, fileMachAlt, context } = input;
   const { tree, activeConfigId, launch, measured, detachedOverrides } = snapshot;
   const plan = planOrkSave(snapshot, unmatchedRefs);
-  const motors = exportMotorsMap({ assigned, unmatchedRefs, tree, activeConfigId, exLibrary }, flown);
-  const configs = exportConfigs(plan.savedConfigs, tree, exLibrary, flown);
+  const lookupExLibrary = memoizeExLibrary(exLibrary);
+  const motors = exportMotorsMap({ assigned, unmatchedRefs, tree, activeConfigId, exLibrary: lookupExLibrary }, flown);
+  const configs = exportConfigs(plan.savedConfigs, tree, lookupExLibrary, flown);
   const delayNotes = [...Object.values(motors), ...configs.flatMap(c => Object.values(c.motors))]
     .map(m => autoDelaySaveNote(m, '.ork', context)).filter((n): n is string => n !== null);
   const notes = [...new Set([
@@ -187,12 +188,13 @@ export function flightExportInput(input: ExportFlightState, hardwareCache: Expor
 export function exportConfigs(
   configs: readonly SavedConfig[], tree: FlightTree, exLibrary: ExLibrary, flown: FlownAutoDelays = {},
 ): OrkExportConfig[] {
+  const lookupExLibrary = memoizeExLibrary(exLibrary);
   return configs.map((c) => ({
     id: c.id, name: c.name, isDefault: c.isDefault,
     ...(c.stageActiveness ? { stageActiveness: c.stageActiveness } : {}),
     ...(c.motorLoadoutRefusal ? { motorLoadoutRefusal: c.motorLoadoutRefusal } : {}),
     ...(c.statedGuides ? { statedGuides: c.statedGuides } : {}),
-    motors: orkMotorSet({ records: c.motors, refs: c.unmatchedRefs, tree, flown, configKey: c.id, exLibrary, first: 'refs',
+    motors: orkMotorSet({ records: c.motors, refs: c.unmatchedRefs, tree, flown, configKey: c.id, exLibrary: lookupExLibrary, first: 'refs',
       ignitions: { ...tree.ignitionDefaults, ...c.ignitions } }),
     ...(c.ignitions ? { ignitions: c.ignitions } : {}),
     ...(c.deployments ? { deployments: c.deployments } : {}),

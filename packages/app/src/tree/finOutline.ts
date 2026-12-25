@@ -49,6 +49,18 @@ export { MAX_FIN_POINT_M } from './schema.js';
 /** Same point ceiling as the file readers; retained data is never truncated. */
 export const MAX_FIN_OUTLINE_POINTS = 5000;
 
+/** Four maximum-size outlines, measured as candidate edge pairs. */
+export function finOutlineWorkBudget() {
+  const pairs = (points: number) => points * (points - 1) / 2;
+  let remaining = 4 * pairs(MAX_FIN_OUTLINE_POINTS);
+  return (pointCount: number): boolean => {
+    const work = pairs(pointCount);
+    if (work > remaining) return false;
+    remaining -= work;
+    return true;
+  };
+}
+
 export function oversizedFinOutline(node: ComponentNode): boolean {
   return node.type === 'freeformfinset' && Array.isArray(node['points'])
     && node['points'].length > MAX_FIN_OUTLINE_POINTS;

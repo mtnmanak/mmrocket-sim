@@ -30,6 +30,15 @@ import { lookupTable } from './xmlUtil.js';
  */
 export type ExLibrary = () => readonly ExLibraryEntry[];
 
+/** One lazy lookup for an entire export, from the first legacy motor that needs it. */
+export function memoizeExLibrary(load: ExLibrary): ExLibrary {
+  let library: ReturnType<ExLibrary> | undefined;
+  return () => {
+    library ??= load();
+    return library;
+  };
+}
+
 /**
  * Each Auto mount's flown delay from one complete flight, by configuration
  * id ('' for a design with none active) and mount id — orkFlightData's
@@ -53,23 +62,24 @@ function flownDelay(flown: FlownAutoDelays | undefined, configKey: string, mount
 
 /** An EX motor's saved identity and delay listing. */
 function exExportFields(mm: MountMotor, exLibrary: ExLibrary): Pick<OrkExportMotor, 'manufacturer' | 'exMotorId' | 'exDelays'> {
-  const lib = exLibrary();
+  const definition = (mm.spec as RepairedMotorSpec | undefined)?.exDefinition;
+  const mounted = mm.meta.availableDelays;
+  const listedDelays = mounted?.length ? mounted.map(d => Number.isFinite(d) ? String(d) : 'P').join(',') : undefined;
+  const storedDelays = typeof definition?.delays === 'string' ? definition.delays : undefined;
+  // A captured identity and its available delays are sufficient. Retain the
+  // legacy fallback for an embedded definition with no recorded delay listing.
+  const lib = definition && (listedDelays !== undefined || storedDelays) ? [] : exLibrary();
   // The exact library entry (meta.exMotorId, pinned at pick time) wins over
   // the designation-only find: two vendors' same-designation curves coexist
   // (motorId = slug(manufacturer+designation)), and the designation find
   // wrote whichever vendor imported first into the file.
-  const definition = (mm.spec as RepairedMotorSpec | undefined)?.exDefinition;
   const id = mm.meta.exMotorId || definition?.motorId;
-  const match = id && !definition ? legacyExLibraryMatch(lib, id, mm.spec, mm.meta.availableDelays) : undefined;
+  const match = id && !definition ? legacyExLibraryMatch(lib, id, mm.spec, mounted) : undefined;
   const entry = id ? (match ? match.entry : lib.find(m => m.motorId === id))
     : lib.find(m => m.designation === mm.spec?.designation);
   const raw = (definition ?? entry)?.realManufacturer;
-  const mounted = mm.meta.availableDelays;
-  const storedDelays = typeof definition?.delays === 'string' ? definition.delays : undefined;
-  const exDelays = mounted?.length
-    ? mounted.map(d => Number.isFinite(d) ? String(d) : 'P').join(',')
-    // An empty list is known to be empty: the archive must not make one up from the delay in use.
-    : storedDelays || (match?.ambiguous ? undefined : entry?.delays) || (mounted || storedDelays !== undefined ? '' : undefined);
+  const exDelays = listedDelays ?? (storedDelays || (match?.ambiguous ? undefined : entry?.delays)
+    || (mounted || storedDelays !== undefined ? '' : undefined));
   // An .rse with no mfg attribute carries the 'EX' sentinel — a display
   // badge, not a manufacturer. Omit it from the file: no desktop motor is
   // literally named EX (the match would always fail), while omission lets
@@ -256,6 +266,7 @@ export interface OrkMotorSetInput {
  */
 export function orkMotorSet(input: OrkMotorSetInput): Record<string, OrkExportMotor> {
   const { records, refs, tree, flown, configKey, exLibrary, first } = input;
+  const lookupExLibrary = memoizeExLibrary(exLibrary);
   const motors = lookupTable<OrkExportMotor>({});
   // Motors the import could not resolve ride back out VERBATIM on any mount
   // that still has nothing on it. Without this the file the user saved came
@@ -275,7 +286,7 @@ export function orkMotorSet(input: OrkMotorSetInput): Record<string, OrkExportMo
   for (const [id, mm] of Object.entries(records)) {
     if (!mountIds.has(id)) continue;
     const ignitionEvent = own(input.ignitions, id)?.event;
-    motors[id] = toOrkMotor(mm, flownDelay(flown, configKey, id), exLibrary, false, { tree, mountId: id, ignitionEvent });
+    motors[id] = toOrkMotor(mm, flownDelay(flown, configKey, id), lookupExLibrary, false, { tree, mountId: id, ignitionEvent });
   }
   if (first !== 'refs') addRefs();
   const kept = padMassOnPrimaryOnly(motors, tree);

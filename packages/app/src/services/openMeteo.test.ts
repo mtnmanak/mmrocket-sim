@@ -967,6 +967,35 @@ describe('fetchWeather', () => {
     expect(refreshed.retrievedAt).toBe(new Date(Date.UTC(2026, 8, 22, 20, 10, 1)).toISOString());
   });
 
+  it('Dec21:S7d-6 evicts expired URLs on a new answer and reuses a fresh answer offline', async () => {
+    const start = Date.UTC(2026, 8, 22, 20);
+    let now = start;
+    const f = fakeFetch(url => {
+      if (url.includes('/v1/elevation')) return route(url);
+      const elevations = new URL(url).searchParams.get('elevation')!.split(',').map(Number);
+      const captured = fixture('forecast-gerlach-0-1202m.json') as { elevation: number }[];
+      return { body: captured.map((variant, i) => ({ ...variant, elevation: elevations[i] })) };
+    });
+    const q = { place, siteM: 0, date: '2026-09-26', today: '2026-09-22' };
+    const request = (siteM: number, fetchImpl = f.fetchImpl) => fetchWeather({ ...q, siteM }, { fetchImpl, now: () => now });
+    await request(0);
+    const expired = f.urls[1]!;
+    now = start + 5 * 60_000;
+    const fresh = await request(100);
+    const freshUrl = f.urls[2]!;
+    now = start + 11 * 60_000;
+    const remove = vi.spyOn(Map.prototype, 'delete');
+    try {
+      await request(200);
+      expect(remove).toHaveBeenCalledWith(expired);
+      expect(remove).not.toHaveBeenCalledWith(freshUrl);
+      // Refreshing the shared terrain request above leaves both fresh URLs usable.
+      const offline = vi.fn<typeof fetch>().mockRejectedValue(new Error('offline'));
+      await expect(request(100, offline)).resolves.toMatchObject({ retrievedAt: fresh.retrievedAt, variants: fresh.variants });
+      expect(offline).not.toHaveBeenCalled();
+    } finally { remove.mockRestore(); }
+  });
+
   // The ERA5 archive is another host and another dataset; read here from a
   // real archive answer, with the real terrain answer for the same place.
   it('asks the ERA5 archive for a date more than 92 days back, and reads its answer', async () => {

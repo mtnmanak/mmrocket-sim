@@ -3,6 +3,7 @@ import { CSV_APOSTROPHE_HELP, CSV_DECIMAL_HELP } from '../services/csvUtil.js';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useBackdropClose, useDialog } from './useDialog.js';
 import { useRovingRows } from './useRovingRows.js';
+import { useSettledStatus } from './useSettledStatus.js';
 import type { ComponentNode, ComponentType } from '@online-openrocket/engine';
 import {
   KIND_FOR_TYPE, MAX_PRESET_CSV_BYTES, PRESET_CSV_SIZE_CAUTION, csvToPresets, loadBundledPresets, loadCustomPresets, loadPresets, materialTypeFor, presetPatch,
@@ -394,6 +395,11 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
    * through a narrower search.
    */
   const shownRows = rows.slice(0, ROW_CAP);
+  const empty = myPartsOnly && ofKind.length === 0
+    ? (catalogueFailure ? 'No My parts of this kind.' : 'No My parts of this kind — turn off My parts only to see the catalogue.')
+    : 'No presets match.';
+  const resultStatus = useSettledStatus(!all ? '' : rows.length === 0 ? empty
+    : `${rows.length} ${rows.length === 1 ? 'preset matches' : 'presets match'}.`, text);
   const { bodyRef, rove } = useRovingRows(shownRows);
   // Each row is described by this, not given role="button" (which would cost
   // the cells their column headers) or an "Apply …" label (which would replace
@@ -577,9 +583,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
             </tbody>
           </table>
           {all && rows.length === 0 && (
-            <p className="placeholder" style={{ padding: 16 }}>{myPartsOnly && ofKind.length === 0
-              ? (catalogueFailure ? 'No My parts of this kind.' : 'No My parts of this kind — turn off My parts only to see the catalogue.')
-              : 'No presets match.'}</p>
+            <p className="placeholder" style={{ padding: 16 }}>{empty}</p>
           )}
           {rows.length > ROW_CAP && (
             <p className="motor-db-meta" style={{ padding: '6px 8px' }}>
@@ -612,6 +616,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
         <div role="status">
           {catalogueNote && <Note as="p" tier={catalogueFailure ? 'danger' : 'caution'} className="motor-db-meta" style={{ marginBottom: 0 }}>{catalogueNote}</Note>}
         </div>
+        <div className="sr-only" role="status"><span ref={resultStatus} /></div>
       </div>
     </div>
   );

@@ -57,6 +57,35 @@ const refusal = (fn: () => unknown): Error => {
 };
 
 describe('foreign-format pre-count (board Tier 2 part-cap early refusal)', () => {
+  it.each([
+    ['Dec21:S1c-8', '<Recovery/>', '<LaunchLugDiameter>0</LaunchLugDiameter>', ''],
+    ['Dec21:S1d-8', '<Recovery/>', '', '<FinCan/><BoatTail/><Booster/>'],
+  ])('%s rejects an oversized retained airframe before parsing optional geometry', (_id, recovery, hardware, geometry) => {
+    const xml = cdxOf(2101).replace('</BodyTube>', `${hardware}</BodyTube>`)
+      .replace('</RocketDesign>', `${geometry}</RocketDesign>`)
+      .replace('</RASAeroDocument>', `${recovery}</RASAeroDocument>`);
+    const parser = currentXmlParser();
+    const spy = vi.fn(parser);
+    setXmlParser(spy);
+    try {
+      expect.soft(refusal(() => importCdx1(xml)).message).toMatch(/at least 2,101 parts/);
+      expect(spy).not.toHaveBeenCalled();
+    } finally { setXmlParser(parser); }
+  });
+
+  it('Dec21:S1d-8 counts the first direct fin on each retained tube and transition before parsing Recovery', () => {
+    const tube = '<BodyTube><PartType>BodyTube</PartType><Length>2</Length><Diameter>3</Diameter><Fin/><Fin/></BodyTube>';
+    const transition = '<Transition><PartType>Transition</PartType><Length>2</Length><Diameter>3</Diameter><Fin/></Transition>';
+    const xml = `<RASAeroDocument><RocketDesign>${tube.repeat(999)}${transition}</RocketDesign><Recovery/></RASAeroDocument>`;
+    const parser = currentXmlParser();
+    const spy = vi.fn(parser);
+    setXmlParser(spy);
+    try {
+      expect.soft(refusal(() => importCdx1(xml)).message).toMatch(/at least 2,001 parts/);
+      expect(spy.mock.calls.length).toBe(0);
+    } finally { setXmlParser(parser); }
+  });
+
   it.each([['.rkt', importRkt, rktOf], ['.CDX1', importCdx1, cdxOf]] as const)(
     '%s keeps the exact count when the pre-count finishes', (_format, read, input) => {
       expect(refusal(() => read(input(2101))).message).toBe(SENTENCE('2,101'));
@@ -185,11 +214,11 @@ describe('foreign-format pre-count (board Tier 2 part-cap early refusal)', () =>
   }, 30_000);
 
   it.each([
-    ['<RailGuideDiameter>0.2</RailGuideDiameter><RailGuideHeight>0.3</RailGuideHeight>', '2,002'],
-    ['<LaunchShoeArea>0.1</LaunchShoeArea>', '2,002'],
-    ['<RailGuideDiameter>0.2</RailGuideDiameter><RailGuideHeight>0.3</RailGuideHeight><LaunchShoeArea>0.1</LaunchShoeArea>', '2,003'],
+    ['<RailGuideDiameter>0.2</RailGuideDiameter><RailGuideHeight>0.3</RailGuideHeight>', '2,001'],
+    ['<LaunchShoeArea>0.1</LaunchShoeArea>', '2,001'],
+    ['<RailGuideDiameter>0.2</RailGuideDiameter><RailGuideHeight>0.3</RailGuideHeight><LaunchShoeArea>0.1</LaunchShoeArea>', '2,002'],
   ])('RASAero includes synthesized hardware in the refusal count (%s)', (hardware, count) => {
-    const xml = cdxOf(2001).replace('</BodyTube>', `${hardware}</BodyTube>`);
+    const xml = cdxOf(2000).replace('</BodyTube>', `${hardware}</BodyTube>`);
     expect(refusal(() => importCdx1(xml)).message).toBe(SENTENCE(count));
   }, 30_000);
 
@@ -237,6 +266,7 @@ describe('foreign-format pre-count (board Tier 2 part-cap early refusal)', () =>
         '<?xml version="1.0"?>',
         '\uFEFF<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
         "<?xml version = '1.0'\nencoding = 'utf-8' standalone = 'no' ?>",
+        '<!---->', // Dec21:S1c-b9
         '<!-- a ]]> is legal in a comment -->',
         '<!-- a valid astral character: 🚀 -->',
       ])('still refuses valid prolog %s before the parser', prolog => {

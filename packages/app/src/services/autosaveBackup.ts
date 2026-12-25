@@ -2,7 +2,7 @@ import { designStateFromSession } from './sessionRestore.js';
 import type { MountMotor } from '../model/design.js';
 import { loadExMotorExportLibrary } from './exMotors.js';
 import { rocketDisplayName, rocketFileStem } from './fileName.js';
-import { orkMotorSet, type OrkMotorSetInput } from './orkExportMotors.js';
+import { memoizeExLibrary, orkMotorSet, type ExLibrary, type OrkMotorSetInput } from './orkExportMotors.js';
 import { autoDelaySaveNote, exportOrk, ORK_MACH_ALT_LOSS, type OrkExportMotor, type OrkMotorRef } from './orkFile.js';
 import { preserveImportedFlightSummaries } from './orkFlightData.js';
 import { flushSession, heldSession, peekSession, sessionPayload, type SessionState } from './session.js';
@@ -98,9 +98,10 @@ function motorSet(
   refs: Record<string, OrkMotorRef> | undefined,
   first: OrkMotorSetInput['first'],
   configIgnitions: OrkMotorSetInput['ignitions'],
+  exLibrary: ExLibrary,
 ): Record<string, OrkExportMotor> {
   return orkMotorSet({
-    records: motors ?? {}, refs, tree: s.tree, flown: s.flownAutoDelays, configKey, exLibrary: loadExMotorExportLibrary, first,
+    records: motors ?? {}, refs, tree: s.tree, flown: s.flownAutoDelays, configKey, exLibrary, first,
     ignitions: { ...s.tree.ignitionDefaults, ...configIgnitions },
   });
 }
@@ -139,15 +140,16 @@ export function autosaveToOrk(s: SessionState): { xml: string; notes: string[]; 
   // without expanding instances or substituting the starter design.
   if (!restored.refused) s = { ...restored.session!, ...restored.state };
   const active = s.savedConfigs?.find((c) => c.id === s.activeConfigId);
+  const exLibrary = memoizeExLibrary(loadExMotorExportLibrary);
   const motors = motorSet(s, s.activeConfigId ?? '', s.mountMotors, s.unmatchedRefs ?? active?.unmatchedRefs, 'records',
-    (active ?? s.detachedOverrides)?.ignitions);
+    (active ?? s.detachedOverrides)?.ignitions, exLibrary);
   const configs = syncActiveConfig(s.savedConfigs ?? [], s.activeConfigId ?? null,
     { tree: s.tree, motors: s.mountMotors ?? {}, unmatchedRefs: s.unmatchedRefs ?? active?.unmatchedRefs ?? {} }).map((c) => ({
     id: c.id, name: c.name, isDefault: c.isDefault,
     ...(c.stageActiveness ? { stageActiveness: c.stageActiveness } : {}),
     ...(c.motorLoadoutRefusal ? { motorLoadoutRefusal: c.motorLoadoutRefusal } : {}),
     ...(c.statedGuides ? { statedGuides: c.statedGuides } : {}),
-    motors: motorSet(s, c.id, c.motors, c.unmatchedRefs, 'refs', c.ignitions),
+    motors: motorSet(s, c.id, c.motors, c.unmatchedRefs, 'refs', c.ignitions, exLibrary),
     ...(c.ignitions ? { ignitions: c.ignitions } : {}),
     ...(c.deployments ? { deployments: c.deployments } : {}),
     ...(c.separations ? { separations: c.separations } : {}),
