@@ -1930,6 +1930,8 @@ describe('MotorBrowser — the table is ONE tab stop, walked with the arrows (au
     key(row, 'Enter');
     expect(h.host.querySelector('.motor-load-row')!.textContent).toMatch(/Estes C6/);
     expect(stops(h)).toEqual([rowFor(h, 'Estes', 'C6')]);
+    // Dec21:S3b-9: the current row follows the pick independently of tab order.
+    expect(h.host.querySelector('tbody tr[aria-current="true"]')).toBe(row);
   });
 });
 

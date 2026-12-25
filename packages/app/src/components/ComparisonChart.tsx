@@ -57,6 +57,8 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
   const [tableOpen, setTableOpen] = useState(false);
   const [page, setPage] = useState(0);
   const phase = preset.x !== 'time';
+  const timeEvents = phase ? undefined : events;
+  const timeEventSelection = phase ? undefined : selectedEvents;
   const altitude = useMemo(() => catalog.find(d => d.key === preset.x)
     ?? { key: preset.x, title: preset.x, unit: 'unit unknown', color: '' }, [catalog, preset.x]);
   const members = useMemo(() => comparisonMembers(preset, catalog), [preset, catalog]);
@@ -198,7 +200,7 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
         if (phase) setZoom({ zoomed: plotIsZoomed(u), percent: zoomPercent(u) });
         else notify.current(plotIsZoomed(u), zoomPercent(u));
       }), tooltipPlugin(prepared ? (si, idx, label) => `${label}; ${phaseLabel(si, idx)}` : undefined),
-      ...(!phase ? [eventPlugin(events, selectedEvents, ink)] : []), deviceDashPlugin(), legendSamplePlugin()],
+      ...(timeEvents && timeEventSelection ? [eventPlugin(timeEvents, timeEventSelection, ink)] : []), deviceDashPlugin(), legendSamplePlugin()],
     };
     const plot = new uPlot(opts, data, el);
     plotRef.current = plot;
@@ -220,12 +222,12 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
       plotRef.current = null;
       plot.destroy();
     };
-  }, [available, phase, series, values, prepared, members, directions, altitude, preset, prefs.units, daylight, resolvedTheme, expanded, plots, events, selectedEvents]);
+  }, [available, phase, series, values, prepared, members, directions, altitude, preset, prefs.units, daylight, resolvedTheme, expanded, plots, timeEvents, timeEventSelection]);
 
   useEffect(() => {
     if (plotRef.current && ref.current) emphasizeSeries(plotRef.current,
       prepared ? prepared.values.map(() => members[0]!.key) : members.map((d) => d.key), emphasis, ref.current);
-  }, [emphasis, available, phase, series, values, prepared, members, altitude, preset, prefs.units, daylight, resolvedTheme, expanded, events, selectedEvents]);
+  }, [emphasis, available, phase, series, values, prepared, members, altitude, preset, prefs.units, daylight, resolvedTheme, expanded, timeEvents, timeEventSelection]);
 
   const legendEntries: LegendEntry[] = prepared
     ? prepared.values.map((group) => ({ label: `${labelled(members[0]!)} - ${group.direction}`, color: members[0]!.color,

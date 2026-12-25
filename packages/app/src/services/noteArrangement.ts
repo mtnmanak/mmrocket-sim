@@ -124,6 +124,7 @@ export function flightDangerAlert(
   const matchesPrevious = previous && unchangedNotes(notes, previousNotes(previous, units, run));
   const visible = new Set(shown);
   const labels: string[] = [];
+  let newDangers = 0;
   let unchanged = 0;
   let cautions = 0;
   let information = 0;
@@ -132,7 +133,8 @@ export function flightDangerAlert(
     const repeated = !!matchesPrevious?.has(index);
     // A HIGH simulator warning is named too, whatever its tier: it is never folded either.
     if (note.tier === 'danger' ? !(repeated && comparableDanger(note)) : note.high && !repeated) {
-      const label = (note.kind === 'warning' ? note.label : note.text).trimEnd();
+      if (note.tier === 'danger' && ++newDangers > 1) continue;
+      const label = (note.tier !== 'danger' && note.kind === 'warning' ? note.label : note.text).trimEnd();
       labels.push(/[.!?]$/.test(label) ? label : `${label}.`);
     } else if (note.tier === 'danger') unchanged++;
     else if (note.tier === 'caution') cautions++;
@@ -149,6 +151,7 @@ export function flightDangerAlert(
   ];
   return [
     ...(labels.length ? labels : ['No new dangers.']),
+    ...countPhrase(Math.max(0, newDangers - 1), 'more danger.', 'more dangers.'),
     ...(counts ? [`${labels.length ? 'Also ' : ''}${counts}.`] : []),
     ...(folded.length ? [`${folded.join(', ')}.`] : []),
   ].join(' ');

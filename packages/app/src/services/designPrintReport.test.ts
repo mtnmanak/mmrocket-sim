@@ -281,6 +281,16 @@ it.each([[0.79, true], [0.81, true], [1.2, false]] as const)('prints the Hybrid 
     expect(body.textContent).toMatch(/apogee with smoother finish 1,?000 ft · no rougher finish/);
   });
 
+it('Dec21:S7a-g4 prints the reserve help in radians', () => {
+  const body = doc(designPrintHtml({ ...input, units: { ...INITIAL_UNITS, angle: 'rad' },
+    run: { ...run, aeroModel: 'classic', windAngleReserve: {
+      exitAngleRad: 0, marginCal: 1.2, zeroAngleRad: Math.PI / 12, zeroCrosswindMs: 10, zeroStatus: 'crossing',
+    } } }));
+  const help = [...body.querySelectorAll('p')].find(paragraph => paragraph.textContent?.includes('Dahlquist'))?.textContent;
+  expect(help).toContain('above 0.349 rad');
+  expect(help).not.toContain('20°');
+});
+
 it('prints the frozen purchase name for the selected run', () => {
   const body = doc(designPrintHtml({ ...input, run: { ...run, motor: 'F25W', motorDisplayName: 'F25-6W', manufacturer: 'AeroTech', delayS: 6 } }));
   expect(body.textContent).toContain('Earlier design');

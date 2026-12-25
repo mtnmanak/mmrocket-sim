@@ -980,11 +980,24 @@ it.each(['new design', 'launch conditions'])('clears the pending impulse band af
   }
 }, 60000);
 
-it.each(['complete', 'model rebuild', 'new Launch', 'design change', 'unmount', 'csv', 'xlsx', 'bundle', 'delete', 'row absent', 'quota'] as const)(
+it.each(['complete', 'unavailable', 'partial', 'cp-gap', 'model rebuild', 'new Launch', 'design change', 'unmount', 'csv', 'xlsx', 'bundle', 'delete', 'row absent', 'quota'] as const)(
   'defers reserve diagnostics until after the first result (%s)', async outcome => {
   prefs(CLASSIC);
+  const partialStatus = outcome === 'cp-gap' ? 'cp-gap' : outcome === 'partial' ? 'unavailable' : null;
+  const failureCase = outcome === 'unavailable' || partialStatus !== null;
+  if (failureCase) {
+    const tree = defaultTree();
+    const ex = parseEng('C6 18 70 5 0.010 0.025 EX\n0 0\n0.1 12\n0.3 6\n1.8 5\n2 0')[0]!;
+    const motor: MountMotor = { label: 'Test motor', spec: exToMotorSpec(ex, 5),
+      meta: { label: 'Test motor', exMotorId: ex.motorId }, ignition: { event: 'automatic', delay: 0 } };
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [motorMounts(tree)[0]!.id!]: motor },
+      launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, activeConfigId: null, savedConfigs: [],
+      savedAt: 1, appVersion: APP_VERSION }));
+  }
   const host = await mountApp();
-  await waitFor(starterStored, 'the starter motor to land');
+  const status = () => host.querySelector('[role="status"][aria-label="Wind-angle reserve"]');
+  const reserveStatus = status();
+  await waitFor(starterStored, 'a motor assignment to be stored');
   const frame = vi.spyOn(globalThis, 'requestAnimationFrame');
   const fly = vi.mocked(flyBuiltDesign);
   const original = fly.getMockImplementation()!;
@@ -1019,7 +1032,11 @@ it.each(['complete', 'model rebuild', 'new Launch', 'design change', 'unmount', 
     const out = await original(input);
     frame.mockImplementationOnce(callback => { paint = callback; return 0; });
     if (!out.scanWindReserve) return out;
-    scan.mockImplementation(out.scanWindReserve);
+    if (outcome === 'unavailable') scan.mockRejectedValue(new Error('Reserve scan failed'));
+    else if (partialStatus) scan.mockResolvedValue({ exitAngleRad: 0.05, marginCal: 1.5,
+      zeroAngleRad: null, zeroCrosswindMs: null, zeroStatus: partialStatus,
+      ...(partialStatus === 'cp-gap' ? { zeroBracketRad: [0.17, 0.35] } : {}) });
+    else scan.mockImplementation(out.scanWindReserve);
     return { ...out, scanWindReserve: scan };
   });
   try {
@@ -1030,6 +1047,12 @@ it.each(['complete', 'model rebuild', 'new Launch', 'design change', 'unmount', 
     expect(first.windAngleReserve).toBeUndefined();
     expect(host.textContent).toContain('A barometric altimeter would read');
     expect(host.textContent).toContain('Computing the wind-angle reserve…');
+    if (outcome === 'complete' || failureCase) {
+      // Dec21:S3b-b13: the same live region is mounted before the update.
+      expect(reserveStatus).not.toBeNull();
+      expect(status()).toBe(reserveStatus);
+      expect(status()?.textContent).toBe('Calculating the wind-angle reserve');
+    }
     expect(diagnostics).not.toHaveBeenCalled();
     if (outcome === 'csv' || outcome === 'xlsx') {
       await click(`Run table (.${outcome})`);
@@ -1091,12 +1114,27 @@ it.each(['complete', 'model rebuild', 'new Launch', 'design change', 'unmount', 
       await unmountAll();
     }
     await act(async () => { (resume ?? paint)!(performance.now()); });
-    if (outcome !== 'new Launch' && outcome !== 'design change' && outcome !== 'unmount') {
+    if (outcome === 'unavailable') {
+      await waitFor(() => status()?.textContent === 'Wind-angle reserve unavailable', 'the failed reserve announcement');
+      expect(status()).toBe(reserveStatus);
+      expect(writtenRuns()[0]?.windAngleReserve).toBeUndefined();
+      expect(host.textContent).not.toContain('Computing the wind-angle reserve…');
+    } else if (partialStatus) {
+      await waitFor(() => writtenRuns()[0]?.windAngleReserve?.zeroStatus === partialStatus, 'the partial reserve to save');
+      expect(status()).toBe(reserveStatus);
+      expect(status()?.textContent).toBe('Zero-margin angle unavailable');
+      expect(host.textContent).toContain('Wind-angle reserve at guide exit');
+      expect(host.textContent).not.toContain('Computing the wind-angle reserve…');
+    } else if (outcome !== 'new Launch' && outcome !== 'design change' && outcome !== 'unmount') {
       await waitFor(() => host.textContent?.includes('Wind-angle reserve at guide exit') === true, 'the reserve to display');
       expect(scan).toHaveBeenCalledExactlyOnceWith({ signal: expect.any(AbortSignal), isCurrent: expect.any(Function), yieldToUi: expect.any(Function) });
       expect(diagnostics).toHaveBeenCalled();
       expect(writtenRuns().map(r => r.id)).toEqual(outcome === 'delete' || outcome === 'row absent' ? [] : [first.id]);
       expect(host.textContent).not.toContain('Computing the wind-angle reserve…');
+      if (outcome === 'complete') {
+        expect(status()).toBe(reserveStatus);
+        expect(status()?.textContent).toBe('Wind-angle reserve ready');
+      }
       if (outcome === 'quota') {
         expect(writtenRuns()[0]?.windAngleReserve).toBeUndefined();
         expect(host.querySelector('.runs-quota-alert')?.textContent).toContain('Run history is no longer being saved');
@@ -1864,6 +1902,28 @@ it.each([
     expect(panel.textContent).toContain(batch ? 'The app (no run shown)' : 'The app (shown run)');
   } finally { sweep.mockRestore(); }
 }, 60_000);
+
+it('Dec21:S3c-b13 closes desktop prediction disclosures when opening a different file in Results', async () => {
+  const desktopFile = (name: string) => new File([
+    `<openrocket version="1.10" creator="OpenRocket 24.12"><rocket><name>${name}</name>
+      <subcomponents><stage><name>Stage</name><subcomponents><bodytube><name>Body</name>
+      <length>0.3</length><radius>0.025</radius><thickness>0.001</thickness></bodytube>
+      </subcomponents></stage></subcomponents></rocket><simulations><simulation status="outdated">
+      <name>${name} prediction</name><flightdata maxaltitude="123"/></simulation></simulations></openrocket>`,
+  ], `${name}.ork`);
+  const host = await mountApp();
+  await pick(host, desktopFile('First design'));
+  await waitFor(() => shownName(host) === 'First design', 'first desktop design to open');
+  await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Results')!.click());
+  const prediction = () => host.querySelector<HTMLDetailsElement>('.desktop-predictions details');
+  expect(prediction()?.querySelector('summary')?.textContent).toContain('First design prediction');
+  prediction()!.open = true;
+
+  await pick(host, desktopFile('Second design'));
+  await waitFor(() => prediction()?.querySelector('summary')?.textContent?.includes('Second design prediction') === true,
+    'replacement prediction in Results');
+  expect(prediction()?.open).toBe(false);
+});
 
 it('141/143 opens a saved mixed row in Results and bundles that exact flown loadout', async () => {
   prefs(CLASSIC);

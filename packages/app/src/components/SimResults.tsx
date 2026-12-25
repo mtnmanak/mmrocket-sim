@@ -302,7 +302,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
         <p className="comp-stats">{windReserveText(run.windAngleReserve, prefs.units)} {windReserveLimits(prefs.units)}</p>
         <details className="comp-stats">
           <summary>About the wind-angle reserve</summary>
-          <p>{windReserveHelp(windReserveUsesKbf(run), run)}</p>
+          <p>{windReserveHelp(windReserveUsesKbf(run), run, prefs.units)}</p>
         </details>
       </>}
       {finishComparison && <p className="comp-stats">{finishComparisonText(finishComparison, alt)}</p>}
@@ -874,6 +874,7 @@ export function SimHistory({
                   <tr
                     key={r.id}
                     className={`motor-row ${selectedId === r.id ? 'motor-row-picked' : ''}`}
+                    aria-current={selectedId === r.id ? 'true' : undefined}
                     title="Click to open this run in the launch report"
                     {...(onSelect ? clickable(() => onSelect(r)) : {})}
                   >

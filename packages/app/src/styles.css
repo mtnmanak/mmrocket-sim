@@ -2244,7 +2244,8 @@ html {
   cursor: default;
 }
 
-.chart-keyboard-controls:not(:focus-within) .chart-keyboard-help {
+.chart-keyboard-controls:not(:focus-within) .chart-keyboard-help,
+.chart-keyboard-controls:not(:focus-within) .chart-series-controls {
   display: none;
 }
 

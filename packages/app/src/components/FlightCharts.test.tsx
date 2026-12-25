@@ -129,6 +129,29 @@ afterEach(() => {
 });
 
 describe('FlightCharts — the Flight plots block', () => {
+  it.each(['Edit layout', 'Remove layout', 'New layout'])('Dec21:S3d-b7 handles external deletion with focus on %s', label => {
+    const key = 'online-openrocket.prefs.v1';
+    localStorage.setItem(key, JSON.stringify({ flightExportLayoutId: 'ascent', flightExportLayouts: [
+      { id: 'ascent', name: 'Ascent', columns: [{ key: 'altitude', unit: 'm' }], events: {} },
+    ] }));
+    mount(() => Promise.resolve(fakeResult()));
+    const chooser = host.querySelector<HTMLSelectElement>('[aria-label="Export layout"]')!;
+    expect(chooser.value).toBe('ascent');
+    const action = labelled(label)!;
+    act(() => action.focus());
+    act(() => { action.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null })); });
+    expect(document.activeElement).toBe(action);
+    act(() => {
+      const newValue = JSON.stringify({ flightExportLayouts: [] });
+      localStorage.setItem(key, newValue);
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
+    });
+    expect(chooser.value).toBe('');
+    expect(labelled('Edit layout')).toBeUndefined();
+    expect(labelled('Remove layout')).toBeUndefined();
+    expect(document.activeElement).toBe(label === 'New layout' ? action : chooser);
+  });
+
   it('S3b-g9 / S3c-13 returns focus to Export layout after removing the selected layout', () => {
     const recipe = { columns: [{ key: 'altitude', unit: 'm' }], events: {} };
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({

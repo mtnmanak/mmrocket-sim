@@ -1,6 +1,7 @@
 import type uPlot from 'uplot';
 import type { FlightEvent } from '@online-openrocket/engine';
 import type { ChartInk } from './chartTheme.js';
+import { noteText } from './services/noteField.js';
 
 export const PLOT_EVENTS = [
   ['LAUNCH', 'Launch'], ['BURNOUT', 'Burnout'], ['APOGEE', 'Apogee'],
@@ -12,7 +13,7 @@ export function eventMarkers(events: FlightEvent[], selected: readonly string[])
   return events.flatMap(e => {
     const name = PLOT_EVENTS.find(([type]) => type === e.type)?.[1];
     return name && selected.includes(e.type) && Number.isFinite(e.time)
-      ? [{ time: e.time, label: name + (e.source ? `: ${e.source}` : '') }] : [];
+      ? [{ time: e.time, label: name + (e.source ? `: ${noteText(e.source)}` : '') }] : [];
   }).sort((a, b) => a.time - b.time);
 }
 
@@ -65,13 +66,35 @@ export function eventPlugin(events: FlightEvent[], selected: readonly string[],
     ctx.save();
     ctx.strokeStyle = ink.reference; ctx.fillStyle = ink.reference; ctx.lineWidth = ratio;
     ctx.font = markerFont(ink.font, ratio); ctx.setLineDash([]);
+    const groups: { lastX: number; numbers: number[] }[] = [];
     markers.forEach((e, i) => {
       if (e.time < u.scales['x']!.min! || e.time > u.scales['x']!.max!) return;
       const x = u.valToPos(e.time, 'x', true);
-      drawMarker(ctx, x, bbox.top, bbox.height, ratio);
-      // Clear of the cap (half its width is 3.5 px): the label starts 5 px right.
-      ctx.fillText(String(i + 1), Math.min(x + 5 * ratio, bbox.left + bbox.width - 12 * ratio), bbox.top + (12 + (i % 3) * 14) * ratio);
+      const last = groups.at(-1);
+      if (last?.lastX !== x) drawMarker(ctx, x, bbox.top, bbox.height, ratio);
+      if (last && Math.abs(x - last.lastX) < 6 * ratio) {
+        last.lastX = x;
+        last.numbers.push(i + 1);
+      } else {
+        groups.push({ lastX: x, numbers: [i + 1] });
+      }
     });
+    const right = bbox.left + bbox.width;
+    const grouped = groups.some(group => group.numbers.length > 1);
+    const rowEnd = [-Infinity, -Infinity, -Infinity];
+    for (const { lastX, numbers } of groups) {
+      // Clear of the cap (half its width is 3.5 px): the label starts 5 px right.
+      const label = numbers.join(', ');
+      const width = numbers.length === 1 ? 12 * ratio : Math.min(ctx.measureText(label).width, bbox.width);
+      const left = Math.min(lastX + 5 * ratio, right - width);
+      const preferredRow = (numbers[0]! - 1) % 3;
+      const freeRow = grouped && left < rowEnd[preferredRow]! ? rowEnd.findIndex(end => left >= end) : preferredRow;
+      const row = freeRow < 0 ? preferredRow : freeRow;
+      rowEnd[row] = left + width;
+      const y = bbox.top + (12 + row * 14) * ratio;
+      if (numbers.length === 1) ctx.fillText(label, left, y);
+      else ctx.fillText(label, left, y, width);
+    }
     ctx.restore();
   } } };
 }

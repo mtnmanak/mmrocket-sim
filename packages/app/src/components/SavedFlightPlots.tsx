@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { MAX_FLIGHT_PLOTS, type SavedFlightPlot } from '../prefs/flightPlots.js';
 import { Note } from './Note.js';
@@ -25,6 +25,22 @@ export function SavedFlightPlots({ current, onApply }: { current: Layout; onAppl
     focusUndo.current = false;
   }, [deleted]);
   const selected = plots.find(p => p.id === chosen);
+  const focusedAction = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    const action = focusedAction.current;
+    if (selected || !action?.disabled) return;
+    focusedAction.current = null;
+    if (chosen && (document.activeElement === action || document.activeElement === document.body)) selector.current?.focus();
+  }, [selected, chosen]);
+  const actionFocus = {
+    onFocus: (event: FocusEvent<HTMLButtonElement>) => { focusedAction.current = event.currentTarget; },
+    onBlur: (event: FocusEvent<HTMLButtonElement>) => {
+      // A tab switch keeps activeElement. Disabling the button can blur it before the layout effect.
+      if (event.relatedTarget || (document.activeElement !== event.currentTarget && !event.currentTarget.disabled)) {
+        focusedAction.current = null;
+      }
+    },
+  };
   const write = (update: (latest: SavedFlightPlot[]) => SavedFlightPlot[] | string) => {
     const failure = editPrefs(stored => {
       const next = update(stored.flightPlots ?? []);
@@ -47,12 +63,12 @@ export function SavedFlightPlots({ current, onApply }: { current: Layout; onAppl
           {plots.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
       </label>
-      <button className="chart-btn" disabled={!selected} onClick={() => {
+      <button className="chart-btn" disabled={!selected} {...actionFocus} onClick={() => {
         if (selected) { onApply({ panels: [...selected.panels], comparison: selected.comparison,
           ...(selected.custom ? { custom: { ...selected.custom } } : {}),
           ...(selected.events ? { events: [...selected.events] } : {}) }); setStatus(`Applied ${selected.name}.`); }
       }}>Apply</button>
-      <button className="chart-btn" disabled={!selected} onClick={() => {
+      <button className="chart-btn" disabled={!selected} {...actionFocus} onClick={() => {
         if (!selected) return;
         const title = name.trim();
         if (!title) { setError('Enter a name for these plots.'); return; }
@@ -62,7 +78,7 @@ export function SavedFlightPlots({ current, onApply }: { current: Layout; onAppl
           return latest.map(p => p.id === chosen ? { ...p, name: title } : p);
         })) setStatus(`Renamed to ${title}.`);
       }}>Rename</button>
-      <button className="chart-btn" disabled={!selected} onClick={event => {
+      <button className="chart-btn" disabled={!selected} {...actionFocus} onClick={event => {
         if (!selected) return;
         const removed: { entry?: { plot: SavedFlightPlot; index: number } } = {};
         if (!write(latest => {
