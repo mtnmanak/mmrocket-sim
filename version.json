@@ -1,5 +1,5 @@
 {
-  "version": "0.261",
-  "released": "2026-12-24",
-  "note": "Fly now also shows a low rod-exit speed, a low thrust-to-weight ratio and an under-stable launch as Dangers, and Batch names the check behind “⚠ danger”. Dialogs, pickers and charts work better with a keyboard and a screen reader. A density or a measured value that you have typed but not saved keeps its size when another tab changes the unit. The site now carries the license texts of the app and of the packages inside it. The 126 test designs that fly give the same numbers."
+  "version": "0.262",
+  "released": "2026-12-25",
+  "note": "Flights with many motor tubes are calculated much faster: in a test, two stages with ten motor tubes each took about 1 second instead of 25. Fly now also shows the Dangers about the recovery: landing speed, opening speed and descent under the drogue. The optimum delay of a flight with a fixed delay is corrected for designs with an in-line pod and a nozzle exit whose parachute opens before apogee. The 126 test designs that fly give the same flight figures."
 }

@@ -40,6 +40,25 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.262",
+    "date": "2026-12-25",
+    "title": "Faster flights with many motor tubes, recovery Dangers on Fly",
+    "summary": [
+      "Flights with many motor tubes are calculated much faster. In a test, 40 tubes with a motor each took about 1 second instead of 5, and two stages with ten each about 1 second instead of 25. Ordinary rockets take about as long as before.",
+      "Fly now also shows the Dangers about the recovery: landing speed, opening speed and descent under the drogue.",
+      "Files with very many motor tubes, configurations or motor entries open faster.",
+      "The optimum delay shown for a fixed delay was slightly wrong for a design with an in-line pod and a nozzle exit when a parachute opened before apogee.",
+      "The 126 test designs that fly give the same flight figures as v0.261."
+    ],
+    "items": [
+      "FLIGHTS WITH MANY MOTOR TUBES. At every event of a flight, the simulation wrote the whole list of coming events as text, for a log that nobody reads. With one motor and an ordinary thrust curve that costs almost nothing, but the list grows with every motor tube that lights and with every point of its thrust curve. A cluster in one motor tube part counts once. That text is no longer written. In a test on one computer, a flight with 40 motor tubes took 0.9 seconds instead of 5.1, with 80 tubes 1.4 instead of 16, and with two stages of ten tubes each 0.9 instead of 25. A single motor whose thrust curve has 1,000 points took 1.0 seconds instead of 7.3. The results were identical.",
+      "RECOVERY DANGERS ON FLY. Since v0.261, Fly has shown a low rod-exit speed, a low thrust-to-weight ratio and an under-stable launch as Dangers. The three about the recovery were still missing there: the landing speed, the speed at which a parachute or streamer opens, and the descent under the drogue. When one of them is a Danger, Fly now shows it too, with the same words as Results. A Danger that you acknowledged is folded there, as on Results.",
+      "LARGE FILES. While a file opened, some work was repeated for every motor tube, configuration or motor entry, although the answer was the same each time. That work is now shared. In a test, a file with 7 motor tubes, 256 flight configurations and about 1,900 other parts was read in 1.5 seconds instead of 8. A very long manufacturer name is prepared once per search, not again for every motor in the list. In the comparisons, the app picked the same motors and gave the same notes about the files. 140 tester files took about as long as before.",
+      "OPTIMUM DELAY WITH AN IN-LINE POD. When a parachute or streamer opens before apogee, the simulation flies the rocket a second time without recovery to find the best delay. For a stage with an in-line pod and a nozzle exit diameter, that second flight left out the lower base drag while the motor burns. On the test rocket the optimum delay was 0.05 seconds off. This concerned flights with a fixed delay or a plugged motor, in every aerodynamics model except Classic. Auto delay uses its own calculation, and the flight you see was not affected.",
+      "WHAT DOES NOT CHANGE. 148 tester and example files were opened with v0.261 and with this release, and the 126 that fly as they open were flown. All 126 give identical figures: apogee, top speed, launch mass, stability margin in calibers, guide-exit speed, landing speed and flight time. Motor, nozzle and preset data are the same."
+    ]
+  },
+  {
     "version": "0.261",
     "date": "2026-12-24",
     "title": "Dangers named on Fly and in Batch, better keyboard and screen-reader use, license texts on the site",
