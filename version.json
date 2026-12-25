@@ -1,5 +1,5 @@
 {
   "version": "0.262",
   "released": "2026-12-25",
-  "note": "Flights with many motor tubes are calculated much faster: in a test, two stages with ten motor tubes each took about 1 second instead of 25. Fly now also shows the Dangers about the recovery: landing speed, opening speed and descent under the drogue. The optimum delay of a flight with a fixed delay is corrected for designs with an in-line pod and a nozzle exit whose parachute opens before apogee. The 126 test designs that fly give the same flight figures."
+  "note": "Flights with many motor tubes are calculated much faster: in a test, two stages with ten motor tubes each took about 1 second instead of 25. Fly now also shows the Dangers about the recovery: landing speed, opening speed and descent under the drogue. The optimum delay of a flight with a fixed delay is corrected for designs with an in-line pod and a nozzle exit whose parachute opens before apogee (not in Classic). The 126 test designs that fly give the same flight figures."
 }
