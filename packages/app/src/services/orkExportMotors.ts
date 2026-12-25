@@ -1,7 +1,7 @@
 import type { RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, MountMotor } from '../model/design.js';
 import { motorMounts, mountsTie, primaryMountOf } from '../tree/treeModel.js';
-import { legacyExLibraryMatch, type ExLibraryEntry } from './exMotors.js';
+import { isDesignFileMotor, legacyExLibraryMatch, type ExLibraryEntry } from './exMotors.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
 import { delayOptions } from './motorDelayPolicy.js';
 import { refToExportMotor } from './motorMatch.js';
@@ -116,8 +116,8 @@ export function toOrkMotor(
 ): OrkExportMotor {
   // EX motors: the file gets the REAL manufacturer from the imported
   // .eng/.rse, never the "EX" browser badge (the desktop would hunt for a
-  // manufacturer literally named EX and lose the motor), and never a
-  // digest — the desktop's digest is over ITS data file, which we lack.
+  // manufacturer literally named EX and lose the motor). Only design-file
+  // EX curves have a digest from the same desktop motor to carry forward.
   const ex = mm.meta?.manufacturer === 'EX';
   const exFields = ex ? exExportFields(mm, exLibrary) : undefined;
   const designation = mm.spec?.designation ?? mm.label ?? 'Unknown EX motor';
@@ -135,6 +135,7 @@ export function toOrkMotor(
     && manufacturerMatches(mm.meta.orkManufacturer, exFields.manufacturer);
   const sameExMotor = ex && mm.meta.orkMotorId !== undefined
     && mm.meta.orkMotorId === mm.meta.motorId && (!mm.meta.orkManufacturer || sameExMaker);
+  const keepsDigest = sameMotor || (sameExMotor && isDesignFileMotor((mm.spec as RepairedMotorSpec | undefined)?.exDefinition));
   // <type> uses desktop Motor.Type names. Retain a compatible file value
   // when its identity matches; omit it when neither source knows the type.
   const listed = exFields?.exDelays ? delayOptions({ delays: exFields.exDelays }) : undefined;
@@ -160,7 +161,7 @@ export function toOrkMotor(
     ...((sameMotor || sameExMotor) && mm.meta?.cdx1SourceManufacturer
       ? { cdx1SourceManufacturer: mm.meta.cdx1SourceManufacturer } : {}),
     ...(type ? { type } : {}),
-    ...(sameMotor && mm.meta?.orkDigest ? { digest: mm.meta.orkDigest } : {}),
+    ...(keepsDigest && mm.meta?.orkDigest ? { digest: mm.meta.orkDigest } : {}),
     diameter: mm.spec?.diameter ?? 0,
     length: mm.spec?.length ?? 0,
     delay,

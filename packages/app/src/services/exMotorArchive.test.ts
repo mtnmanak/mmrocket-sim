@@ -2,12 +2,27 @@ import { expect, it } from 'vitest';
 import { archiveExMotors, readArchivedExMotors } from './exMotorArchive.js';
 import { jsXmlParser } from './xmlParseJs.js';
 import { escapeXml } from './xmlUtil.js';
-import { parseEng } from './exMotors.js';
+import { exToMotorSpec, parseEng } from './exMotors.js';
 import { MAX_EX_MOTOR_SAMPLES, MAX_EMBEDDED_EX_MOTORS } from './exMotorLimits.js';
 import { MAX_EX_ARCHIVE_BYTES } from './exMotorArchive.js';
 
 const goodMotor = () => parseEng('T1 18 70 0 0.01 0.02 Test\n0 0\n0.1 2\n1 0')[0]!;
 const archive = (raw: string, version = '1') => jsXmlParser(`<rocket><mmrexmotors version="${version}">${escapeXml(raw)}</mmrexmotors></rocket>`).documentElement;
+
+it('OR2611-EXIT-1 archives identical design-file and library curves with their own origins', () => {
+  const owned = goodMotor();
+  const fromFile = { ...owned, motorId: 'ex:file-fixture', source: 'rse' as const, origin: 'design-file' as const };
+  const mounted = [owned, fromFile].map(ex => ({ designation: ex.designation, manufacturer: ex.realManufacturer,
+    diameter: 0.018, length: 0.07, delay: 0, exMotorId: ex.motorId, exMotorSpec: exToMotorSpec(ex, 0) }));
+  const notes: string[] = [];
+  const changed = { ...fromFile, samples: fromFile.samples.map(s => ({ ...s, thrust: s.thrust * 2 })) };
+  const { ids, json } = archiveExMotors(mounted, notes, () => [owned, changed]);
+  expect(notes.join('\n')).not.toContain('library definition');
+  const read = readArchivedExMotors(archive(json!), notes);
+  expect(read.size).toBe(2);
+  expect(read.get(ids.get(mounted[0]!)!)).not.toHaveProperty('origin');
+  expect(read.get(ids.get(mounted[1]!)!)).toMatchObject({ origin: 'design-file', samples: fromFile.samples });
+});
 
 it.each(['non-finite', 'samples', 'definition', 'null'] as const)('keeps good siblings beside %s damage', kind => {
   const good = { ...goodMotor(), motorId: 'ex:good' };

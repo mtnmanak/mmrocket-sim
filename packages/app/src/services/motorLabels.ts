@@ -164,7 +164,8 @@ export function motorEntryForIdentity(identity: string, catalogue = labelCatalog
   if (motor) return motor;
   if (identity.startsWith('ex:')) {
     const ex = getExMotor(identity);
-    return { ...exLabelEntry(ex, 'experimental motor (no longer in your library)'), motorId: identity };
+    const fallback = identity.startsWith('ex:file-') ? 'motor from a design file' : 'experimental motor (no longer in your library)';
+    return { ...exLabelEntry(ex, fallback), motorId: identity };
   }
   if (/^[a-f0-9]{24}$/i.test(identity)) return { designation: 'unknown motor', motorId: identity };
   const slash = identity.indexOf('/');

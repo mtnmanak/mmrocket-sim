@@ -2799,16 +2799,17 @@ export function App() {
     // flush, where the second would rebuild the whole tree from a snapshot
     // taken before the first. See the note on `treeRef`.
     const live = treeRef.current;
+    const beforeMotors = mountMotorsRef.current;
+    const replaced = overrideFor(beforeMotors, targetMountId);
     // Pure decisions; keep the live reads and React effect order here (audit 2026-10-11, S2-8).
     const plan = planMotorAssignment({ tree: live, targetMountId, label, spec, meta,
-      refs: unmatchedRefsRef.current, savedConfigs, activeConfigId, massText, statedWeightText });
+      refs: unmatchedRefsRef.current, replaced, savedConfigs, activeConfigId, massText, statedWeightText,
+      exitText: m => noticeQuantity('motorDimensions', m, prefs.units) });
     if (sourceMountId !== undefined) {
-      const old = overrideFor(mountMotorsRef.current, targetMountId);
-      plan.fresh = otherMountMotor(plan.fresh, old, plan.droppedRef);
+      plan.fresh = otherMountMotor(plan.fresh, replaced, plan.droppedRef);
     }
     // Dec21:V259-3: capture the old loadout before assigning the motor.
     const fix = plan.reconciliation;
-    const beforeMotors = mountMotorsRef.current;
     const nextMotors = assignMotorRecords(beforeMotors, live, targetMountId, plan);
     const correction: MotorHistoryRevision | null = fix?.note && sourceMountId === undefined ? { correction: {
       previous: motorAnswerRevision.current, configId: activeConfigId,
@@ -2837,8 +2838,9 @@ export function App() {
       setFileNoteState(prev => retireLoadoutNote(prev, repairedConfig));
       setMotorLoadoutRepair({ ...repairNotice, onDismiss: () => setMotorLoadoutRepair(null) });
     }
-    if (plan.padMassNote !== undefined) {
-      setFileNote(plan.padMassNote, 'info', undefined, plan.padMassTier);
+    if (plan.exitNote || plan.padMassNote) {
+      setFileNote([plan.padMassNote, plan.exitNote].filter(Boolean).join(' '), plan.exitNote ? 'warn' : 'info', undefined,
+        plan.exitNote ? 'caution' : plan.padMassTier);
     }
     setUnmatchedRefs((prev) => {
       if (!Object.hasOwn(prev, targetMountId)) return prev;

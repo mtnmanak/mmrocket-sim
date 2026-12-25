@@ -9,6 +9,7 @@ import { hasNoMotorsFiredAbort, knownUnlitIgnition } from './ignitionEvent.js';
 import type { MotorDbEntry } from './motorDb.js';
 import { noteField } from './noteField.js';
 import { fileImpulseNs, type RepairedMotorSpec } from './thrustcurve.js';
+import { isDesignFileMotor } from './exMotors.js';
 
 export interface FlownCurveReport {
   mount: string;
@@ -65,6 +66,7 @@ const SOURCE_LABELS: Record<NonNullable<RepairedMotorSpec['curveSource']>['origi
 };
 
 function sourceLabel(spec: RepairedMotorSpec, isEx: boolean): string {
+  if (isDesignFileMotor(spec.exDefinition)) return 'Thrust curve stored in the design file';
   if (spec.exDefinition?.flightSnapshot || spec.exDefinition?.source === 'snapshot') return 'Recorded motor curve from a design file';
   if (spec.exDefinition?.source === 'eng') return 'Imported .eng curve';
   if (spec.exDefinition?.source === 'rse') return 'Imported .rse curve';

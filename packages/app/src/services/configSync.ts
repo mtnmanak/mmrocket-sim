@@ -310,7 +310,7 @@ export function stripRefPadMass(refs: Record<string, OrkMotorRef>): Record<strin
 
 const sameDesignation = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
-function matchesWeighedMotor(ref: OrkMotorRef, { spec, meta }: MountMotor): boolean {
+export function matchesWeighedMotor(ref: OrkMotorRef, { spec, meta }: MountMotor): boolean {
   if (!sameDesignation(ref.designation, spec.designation)) return false;
   if (ref.exMotorId !== undefined || meta.exMotorId !== undefined) {
     if (!ref.exMotorId?.trim() || ref.exMotorId !== meta.exMotorId) return false;

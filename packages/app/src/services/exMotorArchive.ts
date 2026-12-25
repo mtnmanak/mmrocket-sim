@@ -1,6 +1,6 @@
 import { noteField, noteText } from './noteField.js';
 import { cautionNote } from './importNotes.js';
-import { validExMotor as validArchivedExMotor, validExMotorFields, exMotorBeyondLimits, validFlightSnapshot, exMotorFlightProblem, repairFlightSnapshot, repairStoredExMotor, boundedExId, exMotorIdentity, exToMotorSpec, flightIdentity, legacyExLibraryMatch, loadExMotors, type ExMotor, type ExFlightSnapshot } from './exMotors.js';
+import { validExMotor as validArchivedExMotor, validExMotorFields, exMotorBeyondLimits, validFlightSnapshot, exMotorFlightProblem, repairFlightSnapshot, repairStoredExMotor, boundedExId, exMotorIdentity, exToMotorSpec, flightIdentity, isDesignFileMotor, legacyExLibraryMatch, loadExMotors, type ExMotor, type ExFlightSnapshot } from './exMotors.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
 import { delayOptions } from './motorDelayPolicy.js';
 import type { OrkExportMotor } from './orkFile.js';
@@ -50,7 +50,9 @@ export function archiveExMotors(
     const captured = validArchivedExMotor(rawCaptured) ? repairStoredExMotor(rawCaptured, capturedNotes) : rawCaptured;
     const spec = loadedSpec && repairFlightSnapshot(loadedSpec, notes, validArchivedExMotor(captured) ? captured : undefined);
     const delays = ref.exDelays === undefined ? undefined : delayOptions({ delays: ref.exDelays });
-    const match = legacyExLibraryMatch(library, ref.exMotorId ?? '', spec ?? { diameter: ref.diameter, length: ref.length }, delays);
+    const fromDesignFile = isDesignFileMotor(captured);
+    const match = legacyExLibraryMatch(fromDesignFile ? [] : library, ref.exMotorId ?? '',
+      spec ?? { diameter: ref.diameter, length: ref.length }, delays);
     const current = match.entry;
     if (!captured && !ref.exMotorMissing && match.ambiguous) {
       const fallback = spec ? 'The loaded flight data was kept.' : 'The first library definition was used.';
@@ -93,7 +95,7 @@ export function archiveExMotors(
           source: 'snapshot', addedAt: 0, ...original, flightSnapshot };
       }
       const savedData = motor.flightSnapshot ? 'the loaded snapshot' : 'its captured source definition';
-      if (!librarySource && !match.ambiguous) notes.push(`EX motor ${name}: its library definition is missing or invalid; saved ${savedData}.`);
+      if (!fromDesignFile && !librarySource && !match.ambiguous) notes.push(`EX motor ${name}: its library definition is missing or invalid; saved ${savedData}.`);
       else if (librarySource && (currentIdentity !== loadedIdentity
         || (captured && exMotorIdentity(librarySource) !== exMotorIdentity(captured)))) {
         notes.push(`EX motor ${name}: its library definition changed; saved ${savedData}.`);
@@ -115,7 +117,8 @@ export function archiveExMotors(
       || flightIdentity(exToMotorSpec(captured, ref.delay)) === flightIdentity(spec))) {
       for (const note of capturedNotes) if (!notes.includes(note)) notes.push(note);
     }
-    const identity = exMotorIdentity(motor);
+    // Keep both saved definitions when the same curve also belongs to My motors.
+    const identity = (isDesignFileMotor(motor) ? 'design-file:' : '') + exMotorIdentity(motor);
     candidates.push({ ref, motor, identity });
   }
   const versions = new Map<string, Set<string>>();

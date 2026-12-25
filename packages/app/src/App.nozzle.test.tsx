@@ -335,6 +335,63 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it.each(['unmatched', 'mounted', 'mismatch'] as const)('OR2611-EXIT-1 loads through the browser over a %s motor', async source => {
+  const ex = parseEng('J33N 18 70 5 0.01 0.025 AeroTech\n0 0\n0.1 100\n1 0\n')[0]!;
+  const maker = source === 'mismatch' ? 'Kuhns' : 'AT';
+  addExMotors([{ ...ex, realManufacturer: maker }]);
+  const tree = defaultTree();
+  const id = motorMounts(tree)[0]!.id!;
+  const ref = { designation: ex.designation, manufacturer: ex.realManufacturer, diameter: 0.018, length: 0.07,
+    delay: 5, statedNozzleExitM: 0.00734, ...(source === 'mismatch' ? { padMassKg: 0.15 } : {}) };
+  if (source === 'mounted') {
+    const fileMotor = { ...ex, source: 'rse' as const, origin: 'design-file' as const, motorId: 'ex:file-fixture' };
+    seedSession(tree, { [id]: { label: ex.designation, spec: exToMotorSpec(fileMotor, 5),
+      meta: { label: ex.designation, manufacturer: 'EX', exMotorId: fileMotor.motorId, motorId: fileMotor.motorId,
+        statedNozzleExitM: ref.statedNozzleExitM }, ignition: { event: 'automatic', delay: 0 } } });
+  } else {
+    seedSession(tree, {}, { unmatchedRefs: { [id]: ref } });
+  }
+  const host = await mountApp();
+  await openTab(host, 'Motors & Configuration');
+  await act(async () => button(host, 'Browse motors / import EX').click());
+  const browser = host.querySelector<HTMLElement>('[aria-label="Motor database"]')!;
+  expect(browser).not.toBeNull();
+  await type(input(browser, 'Search motor designation'), ex.designation);
+  const motorRow = () => [...browser.querySelectorAll<HTMLTableRowElement>('tbody tr')]
+    .find(row => row.cells[0]?.textContent === ex.designation && row.cells[1]?.textContent === `${maker} (EX)`);
+  await waitFor(() => !!motorRow(), 'the hand-loaded motor in the browser');
+  await act(async () => motorRow()!.click());
+  await act(async () => button(browser, 'Load motor').click());
+  await waitFor(() => !host.querySelector('[aria-label="Motor database"]'), 'the motor browser to close');
+  const shownExit = host.querySelector('[data-nozzle="published"]');
+  if (source === 'mismatch') {
+    expect(shownExit).toBeNull();
+    const caution = host.querySelector('[aria-label="Notices"] .notice-item.notice-warn .notice-text')?.textContent;
+    expect(caution).toContain('The file states a nozzle exit of 7.34 mm (0.289 in) for the AeroTech J33N.');
+    expect(caution).toContain('Re-weigh with Kuhns J33N');
+  } else {
+    const automatic = shownExit?.textContent ?? '';
+    expect(automatic).toContain('7.34 mm');
+    expect(automatic).toContain('stated in the design file');
+  }
+}, 30000);
+
+it.each([0.009, 0])('OR2611-EXIT-1 flies the stage override %s over the file motor exit', async exit => {
+  const ex = { ...parseEng('X77 18 70 5 0.01 0.025 Fixture\n0 0\n0.1 100\n1 0\n')[0]!,
+    source: 'rse' as const, origin: 'design-file' as const, motorId: 'ex:file-fixture' };
+  const tree = withNozzle(defaultTree(), exit);
+  const id = motorMounts(tree)[0]!.id!;
+  seedSession(tree, { [id]: { label: ex.designation, spec: exToMotorSpec(ex, 5),
+    meta: { label: ex.designation, manufacturer: 'EX', exMotorId: ex.motorId, motorId: ex.motorId, statedNozzleExitM: 0.00734 },
+    ignition: { event: 'automatic', delay: 0 } } });
+  const host = await mountApp();
+  await openTab(host, 'Motors & Configuration');
+  expect(Number(input(host, 'Nozzle exit diameter for Sustainer').value)).toBe(exit * 1000);
+  await launch(host);
+  expect(vi.mocked(buildDesign).mock.calls.at(-1)![0].tree.components[0]!.nozzleExitDiameter).toBe(exit);
+  expect(storedRuns().at(-1)!.nozzleStages ?? []).toEqual(exit === 0 ? [] : [tree.components[0]!.name]);
+}, 30000);
+
 it.each(['single', 'serial', 'parallel'] as const)('Dec21:S3b-b1 and S3b-b2 pass the %s stage layout to Drag analysis', async layout => {
   let tree = defaultTree();
   const booster: ComponentNode = { type: 'bodytube', id: 'drag-booster', length: 0.2,

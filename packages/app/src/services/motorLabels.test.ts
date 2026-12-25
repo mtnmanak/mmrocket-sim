@@ -3,6 +3,7 @@ import { displayMotorManufacturer } from './motorDb.js';
 import { exToDbEntry, exToMotorSpec, parseEng } from './exMotors.js';
 import { mountMotorFromDb } from './motorMatch.js';
 import { restoreMotorLabels, motorTooltip, loadoutMotorNames, motorEntryForIdentity, designationForMotorIdentity, mountedDelayEntry, mountedMotorName } from './motorLabels.js';
+
 import { batchMotorNames, candidateIdentity } from './batchSweep.js';
 import { orkMotorDelay } from './orkExportMotors.js';
 import { catalogueSuffixPair, labelMotor } from './motorLabels.testSupport.js';
@@ -10,6 +11,11 @@ import { testMotor } from './autoDelay.testSupport.js';
 import { changedMotorsInDesign, diffCatalogue } from './catalogueOverlay.js';
 import { nameIncludesMotorDelay, stripDelay } from './designationText.js';
 import { delayPolicy, motorDelayFacts } from './motorDelayPolicy.js';
+
+it('OR2611-EXIT-1 identifies historical file and library motors when no definition is available', () => {
+  expect(motorEntryForIdentity('ex:file-fixture', [])).toMatchObject({ designation: 'motor from a design file' });
+  expect(motorEntryForIdentity('ex:missing-fixture', [])).toMatchObject({ designation: 'experimental motor (no longer in your library)' });
+});
 
 function delayFixture(designation: string, delay: number, { autoDelay = false, type = 'reload', caseInfo, delays = '4,6,8,10' }:
   { autoDelay?: boolean; type?: string; caseInfo?: string; delays?: string } = {}) {

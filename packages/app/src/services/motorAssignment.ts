@@ -4,7 +4,7 @@ import { overrideFor } from './flightState.js';
 import type { MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { loadoutRefusalEvidence, savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import { motorMounts, primaryMountOf } from '../tree/treeModel.js';
-import { adoptsRefPadMass, assignMotorRecord } from './configSync.js';
+import { adoptsRefPadMass, assignMotorRecord, matchesWeighedMotor } from './configSync.js';
 import { loadExMotorIdentities } from './exMotors.js';
 import { ignitionDefaultFor } from './ignitionDefault.js';
 import { attachedOf } from './importApply.js';
@@ -14,6 +14,11 @@ import type { OrkMotorRef } from './orkFile.js';
 import type { MotorMeta } from './simReport.js';
 import { reconcileIncludedMotor, type StatedWeightText } from './statedLaunchWeight.js';
 import { mountedMotorName } from './motorLabels.js';
+import { manufacturerMatches, sameExManufacturer } from './motorDb.js';
+import { namedMotorManufacturer } from './motorManufacturer.js';
+import { baseDesignation, MOTOR_LENGTH_TOLERANCE_MM } from './motorMatch.js';
+import { mountedNozzleExit } from './nozzleFollow.js';
+import type { RepairedMotorSpec } from './thrustcurve.js';
 
 interface MotorAssignmentInput {
   tree: RocketTree;
@@ -21,11 +26,51 @@ interface MotorAssignmentInput {
   label: string;
   spec: MotorSpec;
   meta: MotorMeta;
+  replaced?: MountMotor;
   refs: Record<string, OrkMotorRef>;
   savedConfigs: readonly SavedConfig[];
   activeConfigId: string | null;
   massText: (kg: number) => string;
+  exitText: (m: number) => string;
   statedWeightText: StatedWeightText;
+}
+
+function exMaker({ spec, meta }: MountMotor): string | undefined {
+  const maker = (spec as RepairedMotorSpec).exDefinition?.realManufacturer;
+  return maker ?? loadExMotorIdentities().find(ex => ex.motorId === meta.exMotorId)?.realManufacturer;
+}
+
+function matchesExExit(source: Pick<OrkMotorRef, 'diameter' | 'length'>, manufacturer: string | undefined, fresh: MountMotor): boolean {
+  const maker = namedMotorManufacturer(manufacturer);
+  const pickedMaker = namedMotorManufacturer(exMaker(fresh));
+  const { designation, diameter, length } = fresh.spec;
+  return !!maker && !!pickedMaker && maker !== 'EX' && pickedMaker !== 'EX'
+    && (sameExManufacturer(maker, pickedMaker) || manufacturerMatches(maker, pickedMaker, designation)
+      || manufacturerMatches(pickedMaker, maker, designation))
+    && source.diameter > 0 && source.length > 0 && diameter > 0 && length > 0
+    && Math.abs(source.diameter * 1000 - diameter * 1000) <= 0.5
+    && Math.abs(source.length * 1000 - length * 1000) <= MOTOR_LENGTH_TOLERANCE_MM;
+}
+
+/** OR2611-EXIT-1: the dropped reference owns the exit, or an EX pick can inherit it from the motor on this mount. */
+function assignmentExit(droppedRef: OrkMotorRef | undefined, replaced: MountMotor | undefined, fresh: MountMotor,
+  exitText: MotorAssignmentInput['exitText']): string | undefined {
+  const isEx = fresh.meta.exMotorId !== undefined;
+  const previous = !droppedRef && isEx && fresh.meta.statedNozzleExitM === undefined ? replaced : undefined;
+  const exit = mountedNozzleExit(droppedRef ?? previous?.meta, () => undefined);
+  if (exit == null) return;
+  const source = droppedRef ?? previous?.spec;
+  if (!source || baseDesignation(source.designation) !== baseDesignation(fresh.spec.designation)) return;
+  const manufacturer = droppedRef
+    ? namedMotorManufacturer(droppedRef.manufacturer) ?? droppedRef.exDefinition?.realManufacturer
+    : previous?.meta.orkManufacturer ?? (previous?.meta.exMotorId ? exMaker(previous) : previous?.meta.manufacturer);
+  if (isEx ? matchesExExit(source, manufacturer, fresh) : droppedRef && matchesWeighedMotor(droppedRef, fresh)) {
+    fresh.meta = { ...fresh.meta, statedNozzleExitM: exit };
+    return;
+  }
+  const motor = manufacturer ? `the ${noteField(manufacturer)} ${noteField(source.designation)}` : noteField(source.designation);
+  return `The file states a nozzle exit of ${exitText(exit)} for ${motor}.`
+    + ' The motor you loaded differs in maker or case size, so that exit is not used.';
 }
 
 /**
@@ -39,6 +84,7 @@ export function planMotorAssignment(input: MotorAssignmentInput) {
   const fresh: MountMotor = { label, spec, meta,
     ignition: ignitionDefaultFor(tree, { mountId: targetMountId, propellant: meta.propellant }) };
   const droppedRef = overrideFor(refs, targetMountId);
+  const exitNote = assignmentExit(droppedRef, input.replaced, fresh, input.exitText);
   const { [targetMountId]: _dropped, ...remainingRefs } = refs;
   const repairedConfig = savedConfigs.find(c => c.id === activeConfigId && c.motorLoadoutRefusal);
   const repairNotice = repairedConfig ? {
@@ -80,7 +126,7 @@ export function planMotorAssignment(input: MotorAssignmentInput) {
     padMassTier = 'caution';
   }
   const reconciliation = reconcileIncludedMotor(tree, targetMountId, attachedOf(spec), statedWeightText);
-  return { fresh, droppedRef, remainingRefs, repairedConfig, repairNotice, padMassNote, padMassTier,
+  return { fresh, droppedRef, remainingRefs, repairedConfig, repairNotice, padMassNote, padMassTier, exitNote,
     reconciliation,
     // The reconcile's own severity is its line's tier, the rule
     // reconcileAllIncludedMotors applies on the open and a switch (D7 I17).

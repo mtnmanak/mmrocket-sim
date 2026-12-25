@@ -6,6 +6,7 @@ import { testMotor } from './autoDelay.testSupport.js';
 import { assignMotorRecords, planMotorAssignment, retireLoadoutNote } from './motorAssignment.js';
 import { padMassSetKey } from './configSync.js';
 import { infoLine } from './importNotes.js';
+import { exToMotorSpec, parseEng } from './exMotors.js';
 
 const tree: RocketTree = { components: [
   { type: 'stage', id: 'upper', children: [{ type: 'innertube', id: 'a', motorMount: true }] },
@@ -18,7 +19,74 @@ const ref: OrkMotorRef = { mountId: 'a', designation: 'test', manufacturer: 'Tes
 const configs: SavedConfig[] = [{ id: 'A', name: 'Imported', isDefault: true, motors: {}, motorLoadoutRefusal: 'ambiguous' }];
 const input = () => ({ tree, targetMountId: 'a', label: picked.label, spec: picked.spec,
   meta: { ...picked.meta, propellant: 'APCP' }, refs: { a: ref }, savedConfigs: configs, activeConfigId: 'A',
-  massText: (kg: number) => `${kg} kg`, statedWeightText: { mass: (kg: number) => `${kg} kg`, length: (m: number) => `${m} m` } });
+  massText: (kg: number) => `${kg} kg`, exitText: (m: number) => `${m * 1000} mm`,
+  statedWeightText: { mass: (kg: number) => `${kg} kg`, length: (m: number) => `${m} m` } });
+
+const statedExit = 0.00734;
+const motorRef: OrkMotorRef = { designation: 'J33N', manufacturer: 'AeroTech', diameter: 0.054,
+  length: 0.25, delay: 5, statedNozzleExitM: statedExit };
+
+function exPick(maker = 'AeroTech', lengthMm = 250, name = 'J33N') {
+  const ex = parseEng(`${name} 54 ${lengthMm} 5 0.2 0.647 ${maker}\n0 0\n1 30\n2 0`)[0]!;
+  return { ...picked, label: name, spec: exToMotorSpec(ex, 5),
+    meta: { label: name, manufacturer: 'EX', motorId: ex.motorId, exMotorId: ex.motorId } };
+}
+
+it.each(['AeroTech', 'AT'])('OR2611-EXIT-1 carries the unmatched exit when hand-loading %s', maker => {
+  const pick = exPick(maker);
+  const plan = planMotorAssignment({ ...input(), ...pick, refs: { a: motorRef } });
+  expect(plan.fresh.meta.statedNozzleExitM).toBe(statedExit);
+  expect(plan.exitNote).toBeUndefined();
+  expect(pick.meta).not.toHaveProperty('statedNozzleExitM');
+});
+
+it.each([exPick('Kuhns'), exPick('AeroTech', 270)])('OR2611-EXIT-1 cautions on a same-name mismatch', pick => {
+  const plan = planMotorAssignment({ ...input(), ...pick, refs: { a: { ...motorRef, padMassKg: 2 } } });
+  expect(plan.fresh.meta.statedNozzleExitM).toBeUndefined();
+  expect(plan.exitNote).toBe('The file states a nozzle exit of 7.34 mm for the AeroTech J33N. '
+    + 'The motor you loaded differs in maker or case size, so that exit is not used.');
+  expect(plan.padMassTier).toBe('caution');
+  expect(plan.padMassNote).toContain('Re-weigh');
+});
+
+it('OR2611-EXIT-1 skips the exit and the caution for another designation or an unknown exit', () => {
+  for (const plan of [
+    planMotorAssignment({ ...input(), ...exPick('AeroTech', 250, 'J99X'), refs: { a: motorRef } }),
+    planMotorAssignment({ ...input(), ...exPick(), refs: { a: { ...motorRef, statedNozzleExitM: 0 } } }),
+  ]) {
+    expect(plan.fresh.meta.statedNozzleExitM).toBeUndefined();
+    expect(plan.exitNote).toBeUndefined();
+  }
+});
+
+it('OR2611-EXIT-1 carries a mounted file exit only for a matching EX replacement', () => {
+  const original = exPick();
+  const ex = { ...original.spec.exDefinition!, motorId: 'ex:file-fixture', origin: 'design-file' as const };
+  const replaced = { ...original, spec: exToMotorSpec(ex, 5),
+    meta: { ...original.meta, motorId: ex.motorId, exMotorId: ex.motorId, statedNozzleExitM: statedExit } };
+  const state = { ...input(), refs: {}, replaced };
+  const own = exPick('AT');
+  expect(planMotorAssignment({ ...state, ...own }).fresh.meta.statedNozzleExitM).toBe(statedExit);
+  const wrong = planMotorAssignment({ ...state, ...exPick('Kuhns') });
+  expect(wrong.fresh.meta.statedNozzleExitM).toBeUndefined();
+  expect(wrong.exitNote).toContain('differs in maker or case size');
+  expect(planMotorAssignment({ ...state, ...exPick('AeroTech', 270) }).fresh.meta.statedNozzleExitM).toBeUndefined();
+  expect(planMotorAssignment({ ...state, ...own, meta: { ...own.meta, statedNozzleExitM: 0.008 } })
+    .fresh.meta.statedNozzleExitM).toBe(0.008);
+  expect(planMotorAssignment({ ...state, ...own, refs: { a: { ...motorRef, statedNozzleExitM: undefined } } })
+    .fresh.meta.statedNozzleExitM).toBeUndefined();
+});
+
+it('OR2611-EXIT-1 uses the weighing identity for a catalogue pick over a reference only', () => {
+  const { spec } = exPick();
+  const catalogue = { ...picked, spec, meta: { ...picked.meta, manufacturer: 'AeroTech' } };
+  expect(planMotorAssignment({ ...input(), ...catalogue, refs: { a: motorRef } }).fresh.meta.statedNozzleExitM)
+    .toBe(statedExit);
+  const replaced = { ...catalogue, meta: { ...catalogue.meta, statedNozzleExitM: statedExit } };
+  const plan = planMotorAssignment({ ...input(), ...catalogue, refs: {}, replaced });
+  expect(plan.fresh.meta.statedNozzleExitM).toBeUndefined();
+  expect(plan.exitNote).toBeUndefined();
+});
 
 describe('motor assignment plan (S2-8)', () => {
   it.each(['constructor', 'toString'])('does not adopt an inherited motor reference for %s', targetMountId => {

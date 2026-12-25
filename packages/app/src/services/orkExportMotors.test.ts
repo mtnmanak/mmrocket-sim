@@ -23,6 +23,10 @@ import { planImport, resolveImportMotors } from './importApply.js';
 import { exToDbEntry, exToMotorSpec, loadExMotorExportLibrary, loadExMotors, parseEng } from './exMotors.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { testMotor } from './autoDelay.testSupport.js';
+import { flushSession, loadSession, saveSessionDebounced } from './session.js';
+import { simulateDesign } from './simulateDesign.js';
+import { flightDesignFingerprint } from './designFingerprint.js';
+import { flownCurveDisplay } from './runDisplay.js';
 
 /**
  * THE .ork EXPORT MAPPING FOR MOTORS, ON ITS OWN (audit 2026-09-30, item 23).
@@ -42,7 +46,74 @@ const motor = (
   ...(over.padMassKg !== undefined ? { padMassKg: over.padMassKg } : {}),
 }) as unknown as MountMotor;
 
-const noLibrary: ExLibrary = () => [];
+const noLibrary = () => [];
+
+it('OR2611-EXIT-1 keeps the embedded motor across Save, Share, session and recovery', async () => {
+  const tree = defaultTree(), id = motorMounts(tree)[0]!.id!;
+  const ex = { ...parseEng('X77 18 70 5 0.01 0.025 Fixture\n0 0\n0.1 60\n0.8 0')[0]!,
+    source: 'rse' as const, origin: 'design-file' as const, motorId: 'ex:file-fixture', addedAt: 0 };
+  const digest = 'a'.repeat(32);
+  const delay = 5;
+  const statedNozzleExitM = 0.00734;
+  const fields = { designation: ex.designation, manufacturer: ex.realManufacturer,
+    diameter: 0.018, length: 0.07, delay, digest, statedNozzleExitM, exMotorId: ex.motorId };
+  const open = async (xml: string) => {
+    const imported = importOrk(xml);
+    const resolved = await resolveImportMotors(imported, ref => matchImportedMotor(ref, { catalogue: [], exMotors: [] }));
+    return planImport(imported, resolved, { launch: DEFAULT_CONDITIONS, text: { mass: String, length: String } }).snapshot;
+  };
+  const original = await open(exportOrk({ name: tree.name!, tree, launch: DEFAULT_CONDITIONS,
+    motors: { [id]: { ...fields, exDefinition: ex } }, exLibrary: noLibrary }));
+  const [mountId, mounted] = Object.entries(original.mountMotors)[0]!;
+  const aero = { aeroMode: 'classic' as const, effectiveKbf: true, autoSupersonic: false };
+  const fly = (snapshot: typeof original) => simulateDesign(snapshot, { aero, publishedExit: () => null, motorCatalogue: [] });
+  const baseline = await fly(original);
+  expect(baseline.run.maxAltitude).toBeGreaterThan(0);
+  const fingerprint = await flightDesignFingerprint(original);
+  expect(fingerprint).toMatch(/^fp1:/);
+
+  const notes: string[] = [];
+  const record = toOrkMotor(mounted, undefined, noLibrary);
+  expect(record.digest).toBe(digest);
+  const mismatched = { ...mounted, meta: { ...mounted.meta, orkMotorId: 'another-motor' } };
+  expect(toOrkMotor(mismatched, undefined, noLibrary).digest).toBeUndefined();
+  const ordinary = { ...ex, origin: undefined, motorId: 'ex:own-fixture' };
+  const ordinaryMount = { ...mounted, spec: exToMotorSpec(ordinary, delay),
+    meta: { ...mounted.meta, exMotorId: ordinary.motorId, motorId: ordinary.motorId, orkMotorId: ordinary.motorId } };
+  expect(toOrkMotor(ordinaryMount, undefined, noLibrary).digest).toBeUndefined();
+  const xml = exportOrk({ name: original.tree.name!, tree: original.tree, launch: original.launch,
+    activeConfigId: original.activeConfigId, configs: exportConfigs(original.savedConfigs, original.tree, noLibrary),
+    motors: { [mountId]: record }, notes, exLibrary: noLibrary });
+  expect(xml).toMatch(/<openrocket version="1\.10"/);
+  expect(xml).toContain(`<digest>${digest}</digest>`);
+  expect(notes.join('\n')).toContain('Used EX motors are embedded for the app.');
+  expect(notes.join('\n')).not.toContain('library definition');
+
+  const sessionKey = 'online-openrocket.session.v1';
+  saveSessionDebounced(original);
+  flushSession();
+  try {
+    const session = loadSession()!;
+    expect(session.mountMotors?.[mountId]).toMatchObject({ spec: { exDefinition: { origin: 'design-file' }, ejectionDelay: delay },
+      meta: { statedNozzleExitM, orkDigest: digest } });
+    const recovery = autosaveToOrk(session);
+    expect(recovery.notes.join('\n')).not.toContain('library definition');
+    for (const payload of [xml, await decodeShareFragment(await encodeShareFragment(xml)), recovery.xml]) {
+      expect(Object.values(importOrk(payload).motors)[0]).toMatchObject({ digest, delay, statedNozzleExitM,
+        exDefinition: { origin: 'design-file', samples: ex.samples } });
+      const reopened = await open(payload);
+      expect(await flightDesignFingerprint(reopened)).toBe(fingerprint);
+      const flown = await fly(reopened);
+      expect(flown.run.maxAltitude).toBeCloseTo(baseline.run.maxAltitude, 8);
+      // Results and print both read the frozen flown report through flownCurveDisplay.
+      for (const run of [baseline.run, flown.run]) {
+        expect(flownCurveDisplay(run.flownCurves![0]!).detail).toContain('Thrust curve stored in the design file');
+      }
+    }
+  } finally {
+    localStorage.removeItem(sessionKey);
+  }
+});
 
 it.each([false, true])('V257-3 saves the matching shared-ID variant after first twin deleted=%s', async deleted => {
   const first = parseEng('X99 18 70 6 0.02 0.05 Home\n0 0\n0.5 25\n1 0')[0]!;

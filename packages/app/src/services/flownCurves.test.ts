@@ -3,7 +3,16 @@ import { probeFlight, testMotor } from './autoDelay.testSupport.js';
 import { firingMotors, flownCurveReports } from './flownCurves.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
-import { exToMotorSpec, type ExMotor } from './exMotors.js';
+import { exToMotorSpec, parseEng, type ExMotor } from './exMotors.js';
+
+it('OR2611-EXIT-1 labels a design-file curve separately from an imported .rse', () => {
+  const ex = { ...parseEng('X77 18 70 5 0.01 0.025 Fixture\n0 0\n0.1 60\n0.8 0')[0]!, source: 'rse' as const };
+  const fromFile = { ...ex, motorId: 'ex:file-fixture', origin: 'design-file' as const };
+  const motor = testMotor(false, 5);
+  const reports = flownCurveReports([['file', { ...motor, spec: exToMotorSpec(fromFile, 5) }],
+    ['library', { ...motor, spec: exToMotorSpec(ex, 5) }]], {}, []);
+  expect(reports.map(report => report.source)).toEqual(['Thrust curve stored in the design file', 'Imported .rse curve']);
+});
 
 it('Dec21:S7a-b1 excludes ignition after the carrying branch landed', () => {
   const result = probeFlight();

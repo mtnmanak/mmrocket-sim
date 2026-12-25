@@ -1121,7 +1121,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:S2-1 r2: the export can say the design changed during readiness.
     // This compares document identity and adds no measurement threshold.
     // Dec21:V257-2 and V259-1 report replaced-document exports and changes during Save, then open. Identity checks only.
-    'App.tsx': reviewedCensus.app['App.tsx'] - 2 + 1 - 1 + 1 + 1,
+    // OR2611-EXIT-1 formats the rejected file exit in the selected motor units. App.nozzle exercises the caution.
+    'App.tsx': reviewedCensus.app['App.tsx'] - 2 + 1 - 1 + 1 + 1 + 1,
     'components/DragPanel.tsx': reviewedCensus.app['components/DragPanel.tsx'] + 1,
     'components/DesignConfirms.tsx': reviewedCensus.app['components/DesignConfirms.tsx'] + 1,
     // S7d-2 displays the existing altitude comparison on Fly. App.weather
