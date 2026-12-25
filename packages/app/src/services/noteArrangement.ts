@@ -125,7 +125,7 @@ export function flightDangerAlert(
   const visible = new Set(shown);
   const labels: string[] = [];
   let newDangers = 0;
-  const further = new Set<string>();
+  const further = new Map<string, number>();
   let unnamed = 0;
   let unchanged = 0;
   let cautions = 0;
@@ -139,8 +139,10 @@ export function flightDangerAlert(
       // checks failed must be heard, not only how many.
       if (note.tier === 'danger' && ++newDangers > 1) {
         const name = note.kind === 'warning' ? note.label : note.type && NOTE_TYPES[note.type].label;
-        if (name) further.add(name.trimEnd().replace(/[.!?]$/, ''));
-        else unnamed++;
+        if (name) {
+          const short = name.trimEnd().replace(/[.!?]$/, '');
+          further.set(short, (further.get(short) ?? 0) + 1);
+        } else unnamed++;
         continue;
       }
       const label = (note.tier !== 'danger' && note.kind === 'warning' ? note.label : note.text).trimEnd();
@@ -154,14 +156,15 @@ export function flightDangerAlert(
     ...countPhrase(cautions, 'caution', 'cautions'),
     ...countPhrase(information, 'note', 'notes'),
   ]);
+  const names = further.size ? `: ${[...Array.from(further, ([name, count]) => count > 1 ? `${name} (${count})` : name),
+    ...countPhrase(unnamed, 'other')].join(', ')}` : '';
   const folded = [
     ...countPhrase(Object.values(folds.acknowledged).flat().length, 'acknowledged'),
     ...countPhrase(Object.values(folds.muted).flat().length, 'muted'),
   ];
   return [
     ...(labels.length ? labels : ['No new dangers.']),
-    ...(newDangers > 1 ? [`${countPhrase(newDangers - 1, 'more danger', 'more dangers')[0]}${
-      further.size ? `: ${[...further, ...(unnamed ? [`${unnamed} other`] : [])].join(', ')}` : ''}.`] : []),
+    ...countPhrase(Math.max(0, newDangers - 1), `more danger${names}.`, `more dangers${names}.`),
     ...(counts ? [`${labels.length ? 'Also ' : ''}${counts}.`] : []),
     ...(folded.length ? [`${folded.join(', ')}.`] : []),
   ].join(' ');

@@ -296,6 +296,11 @@ describe('flight Danger alert', () => {
     expect(first).toContain('3 more dangers: Low rod-exit speed, Recovery opening speed, 1 other.');
   });
 
+  it('names two further Dangers of one kind once, with their number', () => {
+    expect(alert(alertRun([hardDanger, opening(28), opening(29)])))
+      .toBe(`${NOTE_TYPES[hardDanger.type].label}. 2 more dangers: Recovery opening speed (2).`);
+  });
+
   it('counts the additional Dangers on the first flight of a newly opened design', () => {
     const saved = alertRun([hardDanger, opening(28)]);
     const foreign = alertRun([hardDanger, opening(28)], { id: 'foreign', when: 1, warningAckDesignId: 'file-before-open' });

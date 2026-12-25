@@ -6,6 +6,7 @@ import { schematicSvg, snapshotWithHeader, svgToImage } from './schematicExport.
 it('Dec21:S3a-15 exports titles and drawing ink without live selection controls', () => {
   const live = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   live.innerHTML = '<g><path tabindex="0" role="button" aria-label="Select Airframe" fill="var(--surface-1)" style="cursor: pointer"><title>Airframe</title></path><path role="button" aria-label="Select Nose &amp; cone" style="cursor: grab"/></g>';
+  live.querySelectorAll('path')[1]!.setAttribute('aria-label', `Select Nose${String.fromCharCode(2)} & cone`);
   const exported = schematicSvg(live, 100, 400, 150,
     { name: 'Drawing', info: null, units: INITIAL_UNITS, withMotors: false, appVersion: '0.0' });
   expect(exported.match(/<title>[^<]*<\/title>/g)).toEqual(['<title>Airframe</title>', '<title>Nose &amp; cone</title>']);

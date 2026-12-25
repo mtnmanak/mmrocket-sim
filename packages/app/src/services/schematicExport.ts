@@ -3,7 +3,7 @@ import { effectiveSafetyLimits, safetyLimitsText } from './safetyLimits.js';
 import { fmtSi, type UnitSelection } from '../prefs/units.js';
 import { FIN_DRAWING_OMISSION_NOTE } from '../tree/finOutline.js';
 import { maxBodyDiameter } from '../tree/scaleRocket.js';
-import { escapeXml } from './xmlUtil.js';
+import { escapeXml, stripXmlIllegal } from './xmlUtil.js';
 import { wrapSvgLabel } from './svgLabels.js';
 import { formatStability, hasAerodynamicForce, hasLoadedCg, isStabilityCaution, shownCp, shownStability, stabilityState, type DesignStaticInfo, type StabilityUnit } from './simReport.js';
 import { stabilityReadout } from '../components/stabilityWording.js';
@@ -222,7 +222,7 @@ export function schematicSvg(
     }
     if (node.localName === 'style') node.textContent = bakeExportColors(node.textContent ?? '');
   }
-  const serialized = new XMLSerializer().serializeToString(clone);
+  const serialized = stripXmlIllegal(new XMLSerializer().serializeToString(clone));
   // The wrapper svg re-declares size/viewBox; keep only the content.
   const inner = serialized.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
 

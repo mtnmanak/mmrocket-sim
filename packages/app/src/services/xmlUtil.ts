@@ -16,9 +16,14 @@ import type { XmlElement } from './xmlParse.js';
  */
 const XML_ILLEGAL = /[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu;
 
+/** Text or markup without the characters that no XML file can carry (see escapeXml). */
+export function stripXmlIllegal(s: string): string {
+  return s.replace(XML_ILLEGAL, '');
+}
+
 /** Test XML text before escaping turns whitespace into character references. */
 export function hasXmlText(value: unknown): value is string {
-  return typeof value === 'string' && value.replace(XML_ILLEGAL, '').trim().length > 0;
+  return typeof value === 'string' && stripXmlIllegal(value).trim().length > 0;
 }
 
 /**
@@ -39,7 +44,7 @@ export function hasXmlText(value: unknown): value is string {
  * no longer matched. A reference is not normalised, so the CR survives.
  */
 export function escapeXml(s: string): string {
-  return s.replace(XML_ILLEGAL, '')
+  return stripXmlIllegal(s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
     .replace(/\r/g, '&#13;');
 }
