@@ -528,7 +528,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const myMotorMatches = editableMotors.length;
   const myMotorStatus = useSettledStatus(!editMyMotors ? '' : myMotorMatches === 0
     ? 'No motors match this search.'
-    : `${myMotorMatches} ${myMotorMatches === 1 ? 'motor matches' : 'motors match'}.`, mySearch);
+    : `${myMotorMatches} ${myMotorMatches === 1 ? 'entry matches' : 'entries match'}.`, mySearch);
   // The candidates, through the maker chips that apply here (batchCandidates).
   const { candidates: normalCandidates, tooLongCount, tooWideCount, appliedMakers } = useMemo(() => {
     const selected = batchCandidates(criteria, { diameterMm: targetDiameterMm, maxMotorLengthM }, allMotors);

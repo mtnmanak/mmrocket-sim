@@ -651,7 +651,7 @@ describe('eslint.config.mjs — a lint from the repo root reaches what CI’s do
     // last, so the `--max-warnings 0` in `npm run lint -- --max-warnings 0`
     // reaches it and not the build.
     const { scripts } = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));
-    expect(scripts.lint).toBe('node scripts/check-workspace-links.mjs && npm run build -w @online-openrocket/engine && eslint . --max-warnings 0');
+    expect(scripts.lint).toBe('node scripts/check-workspace-links.mjs && npm run build -w @online-openrocket/engine && node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js . --max-warnings 0');
   });
 });
 

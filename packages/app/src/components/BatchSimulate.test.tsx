@@ -215,7 +215,7 @@ describe('the batch dialog', () => {
         search.dispatchEvent(new Event('input', { bubbles: true }));
       });
       act(() => { vi.advanceTimersByTime(300); });
-      expect(region?.textContent).toBe('2 motors match.');
+      expect(region?.textContent).toBe('2 entries match.');
       const candidates = statuses.find(status => status.textContent === '2 candidate motors.');
       expect(candidates).toBeDefined();
 
@@ -223,9 +223,9 @@ describe('the batch dialog', () => {
       act(() => { vi.advanceTimersByTime(200); });
       type('E25');
       act(() => { vi.advanceTimersByTime(100); });
-      expect(region?.textContent).toBe('2 motors match.');
+      expect(region?.textContent).toBe('2 entries match.');
       act(() => { vi.advanceTimersByTime(200); });
-      expect(region?.textContent).toBe('1 motor matches.');
+      expect(region?.textContent).toBe('1 entry matches.');
       type('no-such-motor');
       act(() => { vi.advanceTimersByTime(300); });
       expect(region?.textContent).toBe('No motors match this search.');
