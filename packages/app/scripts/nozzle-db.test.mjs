@@ -4,11 +4,54 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findDbMotor, MOTOR_DB } from '../src/services/motorDb.ts';
 import { aerotechDrawingRows, buildNozzleDb, lokiMotorRows } from './build-nozzle-db.mjs';
+import measurementCases from './nozzle-measurement.test.json' with { type: 'json' };
 import {
   ASSEMBLY_FOLDER, IN_PER_M as BUILD_IN_PER_M, basePartNo, equivalent, exitFromDescription, inToM,
   medusaOpening, mergeMeasured, nozzleRow, readSpecPage, round6 as buildRound6, sourceDocuments,
   throatFromDescription,
 } from './nozzle-db-helpers.mjs';
+
+it.each(measurementCases)('Dec21:S10a-g1 reads only a whole supported dimension: %s', (token, expected) => {
+  expect(readSpecPage({ summary: `${token}" diameter exit` }).exitIn).toBe(expected ?? undefined);
+  expect(exitFromDescription(`${token}" EXIT`)).toBe(expected ?? undefined);
+  expect(throatFromDescription(`NOZZLE DRILLED TO ${token}"`)).toBe(expected ?? undefined);
+});
+
+it.each(['/', '⁄', '∕'])('Dec21:S10a-g1 reads the explicit centre and outer openings separated by %s', slash => {
+  expect(medusaOpening(`1 X .228C ${slash} 2 x .228M`)).toEqual({
+    centerThroatIn: 0.228, outerCount: 2, outerThroatIn: 0.228,
+  });
+  expect(medusaOpening(`1 X .228C ${slash} unreadable`)).toBeNull();
+});
+
+it('Dec21:S10a-g5 reads a count before a sentence period and rejects malformed counts', () => {
+  const read = count => readSpecPage({ summary: '0.192" diameter center throat '
+    + `0.500" diameter center exit 0.375" diameter outer exits x ${count}` }).multi;
+  expect(read('6.')).toMatchObject({ outerCount: 6 });
+  for (const malformed of ['6.0', '6..', '6. / 2', '6/2', '6.1']) expect(read(malformed)).toBeUndefined();
+});
+
+it('Dec21:S10a-g6 distinguishes a Medusa casing designation from an unreadable count', () => {
+  expect(medusaOpening('NOZZLE (54/1706 MEDUSA) DRILLED .266"')).toEqual({
+    centerThroatIn: 0.266, outerCount: 0, outerCountAssumed: true,
+  });
+  expect(medusaOpening('NOZZLE 54MM DRILLED .266"')).toEqual({
+    centerThroatIn: 0.266, outerCount: 0, outerCountAssumed: true,
+  });
+  for (const opening of ['1 ⁄ 2 M', '2? M', '2?M', '1/2 OPEN', '1 ⁄ 2 OPEN']) {
+    expect.soft(medusaOpening(`NOZZLE (54/1706 MEDUSA) ${opening} DRILLED .266"`), opening).toBeNull();
+  }
+});
+
+it.each(['54/1706', 'RMS-54/1706', '54⁄1706', '54∕1706'])('Dec21:S10a-g6 reads the spaced opening count for %s', casing => {
+  expect.soft(medusaOpening(`NOZZLE (${casing} MEDUSA) 4 M DRILLED .266"`)).toEqual({
+    outerCount: 4, outerThroatIn: 0.266,
+  });
+  expect.soft(medusaOpening(`NOZZLE (${casing} MEDUSA) 7 M DRILLED .266"`)).toBeNull();
+  expect.soft(medusaOpening(`NOZZLE (${casing} MEDUSA) DRILLED .266"`)).toEqual({
+    centerThroatIn: 0.266, outerCount: 0, outerCountAssumed: true,
+  });
+});
 
 it.each(['.', '1.2.3', '0', '-1', '0,25', '.2e-3', '1/2', '1 / 2', '9'.repeat(400)])('omits invalid nozzle dimensions and weight: %s', token => {
   const spec = readSpecPage({ summary: `${token}" diameter exit Weight = ${token} grams` });
@@ -1330,7 +1373,7 @@ describe('build-nozzle-db\'s conversions and readers', () => {
     expect(page('Throat diameter: 0.13" Exit diameter: 0.25"')).toMatchObject({ throatIn: 0.13, exitIn: 0.25 });
   });
 
-  it('dates the file from every document family it read, each joined to its own folder', () => {
+  it('Dec21:S10a-g18 lists source paths under their document-family folders', () => {
     const raw = {
       assemblies: [{ file: 'RMS-38/H.pdf', docFamily: 'reloadable' }, { file: '29mm/D.pdf', docFamily: 'dms' },
         // A reload kit's instruction sheet whose parts list the builder transcribes.

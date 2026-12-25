@@ -16,11 +16,11 @@
  * conversion, the store-page reader, the readers that turn an assembly
  * drawing's LIST OF MATERIAL nozzle row into a throat, an exit and a Medusa's
  * open throats (and the equivalent diameter those combine to), the merge of
- * hand-measured nozzles into the motor rows, and which files a build read.
- * build-nozzle-db.mjs imports all of it, so there is still one copy of each,
- * and nozzle-db.test.mjs pins it. Nothing here touches the filesystem or the
- * network.
+ * hand-measured nozzles into the motor rows. The sourceDocuments helper lists
+ * paths for its inventory test. The builder dates the database from the
+ * evidence that contributes to published rows. These helpers do no I/O.
  */
+import measurement from './nozzle-measurement.json' with { type: 'json' };
 
 /** 1 / 0.0254 to fifteen significant figures: the inch is DEFINED as 25.4 mm. */
 export const IN_PER_M = 39.3700787401575;
@@ -36,12 +36,14 @@ function positiveFinite(token) {
 // Capture decimal-looking tokens whole, including unsupported fractions,
 // separators and exponents. A quote or label between numbers delimits them,
 // as in .844" I.D. /1.75" EXIT. Spaces around a numeric slash do not.
-const fractionTail = String.raw`\s*\/\s*[+-]?[\d.,]+`;
-const tokenStart = String.raw`(?<![\w.,+\-])(?<!\d[.,]*\s*\/\s*)`;
-const numberToken = String.raw`([+-]?[\d.,]+(?:[eE][+-]?[\d.,]*)?(?:${fractionTail})*)`;
-const tokenEnd = String.raw`(?![\w.,+\-]|${fractionTail})`;
-const slashConnectedNumbers = new RegExp(String.raw`\d[.,]*${fractionTail}`);
-const decimal = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+const { adjacent, numberLike, slash } = measurement;
+const fractionTail = measurement.fractionTail.replace('{slash}', slash);
+const fractionPrefix = measurement.fractionPrefix.replace('{slash}', slash);
+const tokenStart = `(?<!${adjacent})(?<!${fractionPrefix})`;
+const numberToken = `(${numberLike}(?:${fractionTail})*)`;
+const tokenEnd = `(?!${adjacent}|${fractionTail})`;
+const slashConnectedNumbers = new RegExp(String.raw`[0-9][.,]*${fractionTail}`);
+const decimal = new RegExp(`^${measurement.decimal}$`);
 
 export function decimalMeasurement(token) {
   return decimal.test(token ?? '') ? positiveFinite(token) : undefined;
@@ -76,7 +78,7 @@ export function readSpecPage(page) {
   const outerThroat = before('diameter (?:plugged )?outer throats?\\s*x\\b');
   const outerExitRow = new RegExp(`${tokenStart}${numberToken}"\\s*diameter outer exits?\\s*x\\s*${numberToken}${tokenEnd}`, 'i').exec(s);
   const outerExit = decimalMeasurement(outerExitRow?.[1]);
-  const outerCount = countOpenings(outerExitRow?.[2], 1);
+  const outerCount = countOpenings(outerExitRow?.[2]?.replace(/\.$/, ''), 1);
   const multi = centerThroat !== undefined && centerExit !== undefined
     && outerExit !== undefined && outerCount !== undefined
     ? { centerThroatIn: centerThroat, centerExitIn: centerExit, outerThroatIn: outerThroat, outerExitIn: outerExit, outerCount }
@@ -212,13 +214,13 @@ export function exitFromDescription(desc) {
  */
 export function medusaOpening(desc) {
   let m = new RegExp(String.raw`${tokenStart}1C\s*${numberToken}"?\s*\+\s*${numberToken}M\s*${numberToken}${tokenEnd}`, 'i').exec(desc)
-    ?? new RegExp(String.raw`${tokenStart}1\s*x\s*${numberToken}"?C?\s*\/\s*${numberToken}\s*x\s*${numberToken}(?:"?M\b|${tokenEnd})`, 'i').exec(desc);
+    ?? new RegExp(String.raw`${tokenStart}1\s*x\s*${numberToken}"?C?\s*${slash}\s*${numberToken}\s*x\s*${numberToken}(?:"?M\b|${tokenEnd})`, 'i').exec(desc);
   if (m) {
     const centerThroatIn = decimalMeasurement(m[1]), outerCount = countOpenings(m[2]), outerThroatIn = decimalMeasurement(m[3]);
     return centerThroatIn !== undefined && outerThroatIn !== undefined && outerCount !== undefined
       ? { centerThroatIn, outerCount, outerThroatIn } : null;
   }
-  m = new RegExp(String.raw`${tokenStart}1\s*x\s*${numberToken}"?C\b(\s*\/)?`, 'i').exec(desc);
+  m = new RegExp(String.raw`${tokenStart}1\s*x\s*${numberToken}"?C\b(\s*${slash})?`, 'i').exec(desc);
   if (m) {
     const centerThroatIn = decimalMeasurement(m[1]);
     return centerThroatIn === undefined || m[2] ? null : { centerThroatIn, outerCount: 0 };
@@ -226,13 +228,15 @@ export function medusaOpening(desc) {
   // No `\.?` in front of the capture: the descriptions write ".242" with no
   // leading zero, and a separate optional dot ate it, turning 0.242 in into
   // 242 in and a 12 m throat (caught 2026-09-08 by the report's own numbers).
-  m = new RegExp(String.raw`${tokenStart}${numberToken}M\s*DRILLED\b\s*${numberToken}${tokenEnd}`, 'i').exec(desc);
+  m = new RegExp(String.raw`${tokenStart}${numberToken}\s*M\s*DRILLED\b\s*${numberToken}${tokenEnd}`, 'i').exec(desc);
   if (m) {
     const outerCount = countOpenings(m[1]), outerThroatIn = decimalMeasurement(m[2]);
     return outerThroatIn !== undefined && outerCount !== undefined ? { outerCount, outerThroatIn } : null;
   }
   // A failed explicit count must not turn into an assumed centre-only opening.
-  if (slashConnectedNumbers.test(desc)) return null;
+  const casing = new RegExp(String.raw`\(\s*(?:RMS\s*-\s*)?\d{2,3}\s*${slash}\s*\d+\s+MEDUSA\s*\)`, 'i');
+  const withoutCase = desc.replace(casing, '');
+  if (/(?:\b|\d)M\s*DRILLED\b/i.test(withoutCase) || slashConnectedNumbers.test(withoutCase)) return null;
   const t = throatFromDescription(desc);
   if (t !== undefined) return { centerThroatIn: t, outerCount: 0, outerCountAssumed: true };
   return null;
@@ -387,9 +391,9 @@ export function mergeMeasured(measured, catalogueMotors, publishedRows) {
 /**
  * Where each AeroTech document family sits under `docs/RCS Schematics`. The
  * extractor gives an assembly's `file` relative to ITS family's folder and
- * every other group's relative to the set root (see extract-nozzle-pdfs.py),
- * so a date computed from these paths has to join each one to the right
- * folder. `instructions` since 2026-10-01: a reload kit's instruction sheet
+ * the nozzle and certification paths relative to the set root. The builder
+ * uses the family folder when reporting a missing cited assembly.
+ * `instructions` since 2026-10-01: a reload kit's instruction sheet
  * whose parts list build-nozzle-db.mjs transcribes (INSTRUCTION_SHEET_NOZZLES).
  */
 export const ASSEMBLY_FOLDER = {
@@ -400,8 +404,8 @@ export const ASSEMBLY_FOLDER = {
 
 /**
  * Every source document a build read, as `{ root, file }` — `root` 'rcs' for
- * the AeroTech set and 'loki' for `docs/Loki Data` — so the caller can stat
- * them for the file's `generated` date.
+ * the AeroTech set and 'loki' for `docs/Loki Data`. The helper's test checks
+ * these paths. The builder derives `generated` from recorded evidence dates.
  *
  * Before 2026-09-22 the date was taken over the AeroTech set alone and joined
  * EVERY assembly to "Motor Assembly Drawings": the 51 DMS sheets (read since
