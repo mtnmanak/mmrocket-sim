@@ -115,7 +115,7 @@ export function finTemplateSvg(
   const rootLenM = finRootChord(node);
   const cutContours = finCutContours(node, ctx);
   if (!cutContours?.length) throw new Error('This fin set has no usable outline.');
-  if (finCutRefused(cutContours)) throw new Error(FIN_CUT_OUTLINE_NOTE);
+  if (finCutRefused(cutContours, node)) throw new Error(FIN_CUT_OUTLINE_NOTE);
   const cutOutline = cutContours.flat();
   // The cut contour merges a tab only across root-line endpoints. Read its
   // normalized endpoints so closed freeform lists follow the same rule.

@@ -785,6 +785,9 @@ it.each([
   ['The set keeps a default outline; redraw it in the fin editor.', 'The set keeps a default outline; correct the fin outline in the design.'],
   ['Sustainer OFF from the Design tab, because simulation 1 has no positive exit.', 'Sustainer OFF from the RASAero design settings, because simulation 1 has no positive exit.'],
   ['Check the staging on Motors & Configuration before flying.', 'Check the staging before flying.'],
+  ['Check the ignition setting on Motors & Configuration before flying.', 'Check the ignition setting before flying.'],
+  ['It sits in the wake of the shroud. Set "Angle around body" to about 60° to clear this check.',
+    'It sits in the wake of the shroud. Turn it to an angle around the body of about 60° to clear this check.'],
   ['Assign motors on Motors & Configuration to separate mounts.', 'Assign motors to separate mounts.'],
   // Names from a file, printed without quotes.
   ['Embedded EX motor the Design tab was not loaded.', 'Embedded EX motor the Design tab was not loaded.'],

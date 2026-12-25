@@ -26,7 +26,7 @@ import { outerProfile } from './shapeProfile.js';
 import { displayTransitionEnds } from './transitionRadii.js';
 import { tubeFinRadius, tubeFinWall } from './tubefins.js';
 import { finRootChord, finTabSpan } from './finTab.js';
-import { MAX_FIN_OUTLINE_POINTS } from './finOutline.js';
+import { finOutlineIntersection, MAX_FIN_OUTLINE_POINTS, type FinOutlinePoint } from './finOutline.js';
 import { isTailCone, noseEnds } from './tailCone.js';
 import { finOnMount, type MountedFin, type MountSurface } from './finRoot.js';
 import {
@@ -1225,14 +1225,19 @@ function crossesAtPoint(before: Pt, v: Pt, after: Pt, a: Pt, b: Pt): boolean {
   return side(v) === 0 && along > 0 && along < dx * dx + dy * dy && side(before) * side(after) < 0;
 }
 
+/** The simulator refuses an outline whose edges cross or touch. It is not cut or printed either: at a touch the fin falls apart. */
+function outlineMeetsItself(node: ComponentNode): boolean {
+  const points = node.type === 'freeformfinset' ? node['points'] : undefined;
+  return Array.isArray(points) && points.length <= MAX_FIN_OUTLINE_POINTS && finOutlineIntersection(points as FinOutlinePoint[]) !== null;
+}
+
 /**
- * Reject missing or crossed cut contours and contours that enclose no area
- * after the same clean-up extrudePolygon runs. (extrudePolygon's
- * own test is three's ear-clipper, loaded on demand; a crossing that only
- * touches can still fail it at export, where the panel's export note says so.)
+ * Reject an outline that meets itself, missing or crossed cut contours (seating
+ * on a cone can cross a sound outline) and contours that enclose no area after
+ * the same clean-up extrudePolygon runs.
  */
-export function finCutRefused(contours: Pt[][] | null): boolean {
-  if (!contours?.length) return true;
+export function finCutRefused(contours: Pt[][] | null, node: ComponentNode): boolean {
+  if (!contours?.length || outlineMeetsItself(node)) return true;
   return contours.some((c) => {
     const loop = dropCollinear(collapseLoop(c.map(([x, y]) => [x, y] as Pt)));
     if (loop.length < 3 || !enclosesArea(loop)) return true;
@@ -1266,7 +1271,7 @@ export function finPrintShape(node: ComponentNode, ctx: SolidContext = {}): FinP
   }
   if (!(kernelNum(node, 'thickness') > 0)) return { kind: 'refused', reason: 'thickness' };
   const contours = finCutContours(node, ctx);
-  if (finCutRefused(contours)) return { kind: 'refused' };
+  if (finCutRefused(contours, node)) return { kind: 'refused' };
   if (contours && touchingFinLobes(contours)) return { kind: 'refused', reason: 'touching-lobes' };
   return shapedFinFor(node, ctx).shape;
 }
@@ -1546,7 +1551,7 @@ export async function componentSolid(
     case 'ellipticalfinset':
     case 'freeformfinset': {
       const contours = finCutContours(node, ctx);
-      if (!contours?.length || touchingFinLobes(contours)) return null;
+      if (!contours?.length || finCutRefused(contours, node) || touchingFinLobes(contours)) return null;
       const meshes = await Promise.all(contours.map(outline => extrudePolygon(outline, kernelNum(node, 'thickness'))));
       // extrudePolygon returns EMPTY rather than an open shell when the
       // planform cannot be triangulated (edges that cross, a zero-height

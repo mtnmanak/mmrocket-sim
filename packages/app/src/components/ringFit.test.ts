@@ -45,7 +45,7 @@ it('Dec21:S4b-b2 formats the shortfall for a direct or coupler-held tube in the 
   tube['outerRadius'] = 0.0105;
   expect(couplerRingFitNote(tree, ring, IMPERIAL_UNITS)).toContain(noticeQuantity('length', 0.001, IMPERIAL_UNITS)); // beyond it
   ring['innerRadius'] = 5e-10;
-  expect(couplerRingFitNote(tree, ring)).toBeUndefined(); // the exports assume a bore here
+  expect(couplerRingFitNote(tree, ring)).toMatch(/^This ring has no hole, and a tube crosses it\./); // no tool cuts half a nanometre
 });
 
 describe('Round 5 certain-or-silent catalogue fit', () => {

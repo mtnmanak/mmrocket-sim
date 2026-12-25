@@ -27,14 +27,12 @@ export function couplerRingFitNote(tree: RocketTree, node: ComponentNode, units:
   node = parent.children?.find(child => child.id === node.id) ?? node;
   const inside = numOpt(node, 'innerRadius');
   if (inside === undefined) return undefined;
-  // The exports do not cut a hole this small: they assume a bore and say so.
-  if (inside !== 0 && inside <= 1e-9) return undefined;
   const ctx = solidContextFor(tree, node);
   // Only report a fit against a bore the export can actually cut.
   if (centeringRingBore(node, ctx, ringOuterRadius(node, ctx).r) !== inside) return undefined;
   const required = ctx.mountRequiredRadius ?? 0;
   if (required <= inside + 1e-9) return undefined;
-  if (inside === 0) return 'This ring has no hole, and a tube crosses it. Check the tube and hole dimensions before cutting or printing.';
+  if (inside <= 1e-9) return 'This ring has no hole, and a tube crosses it. Check the tube and hole dimensions before cutting or printing.';
   return `The stated hole is ${noticeQuantity('length', 2 * (required - inside), units)} smaller in diameter than the opening the tube needs at its current position. The tube cannot pass through the stated hole. Exports keep that hole size. Check the tube and hole dimensions before cutting or printing.`;
 }
 

@@ -44,9 +44,13 @@ it('Dec21:W4-r40 and Dec21:S8b-g1 document the keys of a real describe response'
         expect(documented, `${label} in example`).toHaveProperty(key);
         checkKeys(value, documented[key], child);
       }
+    } else if (actual !== null && documented !== null) {
+      expect(typeof documented, `${path.join('.')} in example`).toBe(typeof actual);
     }
   }
-  checkKeys(await response.json(), JSON.parse(example));
+  const documentedAnswer = JSON.parse(example);
+  checkKeys(await response.json(), documentedAnswer);
+  expect(documentedAnswer.mounts.map(mount => mount.key)).toContain(documentedAnswer.launchMount);
   expect(readme).toMatch(/fit warning is advisory/);
   expect(readme).toContain('An existing motor assignment in the active configuration');
   expect(readme).not.toContain('the Motors tab');

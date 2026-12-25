@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
-import type { SolidContext } from '../tree/solidMesh.js';
+import { componentSolid, finPrintShape, type SolidContext } from '../tree/solidMesh.js';
 import { finOutline, finTemplateSvg, tabOutline } from './finTemplate.js';
 import { profileMount } from '../tree/finRoot.js';
 import { componentDxf, DXF_CUTTABLE, DXF_MIME } from './dxfExport.js';
@@ -50,15 +50,23 @@ it.each([
   { points: [[0, 0], [0, 0.04], [0.08, 0.04], [0.07, 0.06], [0.05, 0.04], [0.1, 0]], ctx: {} },
   { points: [[0, 0], [0.02, 0.005], [0.12, 0.005], [0.1, 0]],
     ctx: { finMount: profileMount('conical', undefined, 0.12, 0.038, 0.05), finFront: 0.02 } },
-])('Dec21:S4b-b1 refuses a crossed cut contour in DXF and SVG', ({ points, ctx }) => {
-  const fin = node('freeformfinset', { points, thickness: 0.003, crossSection: 'airfoil' });
-  expect.soft(componentDxf(fin, ctx, 'Rocket')).toBeNull();
-  expect(() => finTemplateSvg(fin, 'Rocket', ctx)).toThrow(/crosses itself/);
+  // A touch, as the simulator sees it too: a point on another edge (twice), and a point that is used twice.
+  { points: [[0, 0], [0.02, 0.04], [0.03, 0.03], [0.01, 0.02], [0.05, 0]], ctx: {} },
+  { points: [[0, 0], [0, 0.04], [0.08, 0.04], [0.07, 0.02], [0.05, 0.04], [0.03, 0.02], [0.1, 0]], ctx: {} },
+  { points: [[0, 0], [0, 0.04], [0.04, 0.02], [0.08, 0.04], [0.08, 0], [0.04, 0.02], [0.1, 0]], ctx: {} },
+])('Dec21:S4b-b1 refuses a contour that crosses or touches itself in DXF, SVG and STL (%#)', async ({ points, ctx }) => {
+  for (const crossSection of ['airfoil', 'square']) {
+    const fin = node('freeformfinset', { points, thickness: 0.003, crossSection });
+    expect.soft(componentDxf(fin, ctx, 'Rocket')).toBeNull();
+    expect.soft(() => finTemplateSvg(fin, 'Rocket', ctx)).toThrow(/crosses itself/);
+    expect.soft(finPrintShape(fin, ctx)).toEqual({ kind: 'refused' });
+    expect.soft(await componentSolid(fin, ctx)).toBeNull();
+  }
 });
 
 it.each([
-  { what: 'touches its own edge at a point and turns back', points: [[0, 0], [0, 0.04], [0.08, 0.04], [0.07, 0.02], [0.05, 0.04], [0.03, 0.02], [0.1, 0]] },
   { what: 'has a point on the root line', points: [[0, 0], [0.02, 0.04], [0.08, 0.04], [0.1, 0], [0.05, 0]] },
+  { what: 'comes back to the root line between two lobes', points: [[0, 0], [0.02, 0.04], [0.04, 0], [0.06, 0.04], [0.08, 0]] },
 ])('Dec21:S4b-b1 still cuts an outline that $what', ({ points }) => {
   expect(componentDxf(node('freeformfinset', { points, thickness: 0.003 }), {}, 'Rocket')).not.toBeNull();
 });

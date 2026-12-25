@@ -162,7 +162,7 @@ function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
       flight: [
         ...warnings.filter(warning => warning.key === 'PLUGGED_CHARGE_MISSING')
           .map(warning => ({ level: 'caution' as const, text: warning.message })),
-        ...commentsOf(out.run).map(entry => ({ ...noteStrings({ ...entry, text: '' }), text: warningEcho(headlessNoteText(entry.text)) })),
+        ...commentsOf(out.run).map(entry => ({ ...noteStrings({ ...entry, text: '' }), text: warningEcho(entry.text, { format: headlessNoteText }) })),
       ] },
     analysis: { ...analysis, physicsRevision: out.run.physicsRevision },
   };

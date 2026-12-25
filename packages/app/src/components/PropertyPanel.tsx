@@ -776,6 +776,9 @@ export function ScopedSurfaceFinish({ nodes, onChange }: {
   );
 }
 
+/** The note of a preset pick goes when a value it can speak about is edited. */
+const PRESET_NOTE_KEYS = ['outerRadius', 'innerRadius', 'presetPartNo', 'packedLength', 'packedRadius'] as const;
+
 export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = true, flight, onPatch, onCommitPatch = onPatch, onPatchAll, onApplyFinish, onAutoAlignFins }: {
   tree: RocketTree;
   node: ComponentNode;
@@ -829,17 +832,15 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   // component — scoped like the export note above, for the same reason. The
   // picker has closed by the time the patch lands, so the panel says it.
   const [presetNoteFor, setPresetNoteFor] = useState<{
-    id: string | undefined; text: string; values: Pick<ComponentNode, 'outerRadius' | 'innerRadius' | 'presetPartNo'>;
+    id: string | undefined; text: string; values: Record<string, unknown>;
   } | null>(null);
   // Undo or a later edit can replace this part without changing its id.
   const presetNote = presetNoteFor !== null && presetNoteFor.id === node.id
-    && node['outerRadius'] === presetNoteFor.values['outerRadius']
-    && node['innerRadius'] === presetNoteFor.values['innerRadius']
-    && node['presetPartNo'] === presetNoteFor.values['presetPartNo'] ? presetNoteFor.text : null;
+    && PRESET_NOTE_KEYS.every(key => node[key] === presetNoteFor.values[key]) ? presetNoteFor.text : null;
   useEffect(() => { setPresetNoteFor(null); }, [node.id]);
   const showPresetNote = (part: ComponentNode, text: string) => {
     setPresetNoteFor(text ? { id: node.id, text,
-      values: { outerRadius: part['outerRadius'], innerRadius: part['innerRadius'], presetPartNo: part['presetPartNo'] } } : null);
+      values: Object.fromEntries(PRESET_NOTE_KEYS.map(key => [key, part[key]])) } : null);
   };
   /**
    * A preset pick, held to the limits table on its way in (seam review of audit

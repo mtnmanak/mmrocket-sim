@@ -988,13 +988,14 @@ const headlessRewording = new Map([
   [`choose “Import .eng/.rse/.txt” in “${MOTOR_PICKER_LABEL}”, then select the imported motor under EX`, 'import its .eng/.rse/.txt curve, then assign that motor'],
   [`${MOTOR_PICKER_LABEL} takes an .eng, .rse or .txt file`, 'you can import an .eng, .rse or .txt curve'],
   [' (Preferences → Aerodynamics)', ''],
+  [' Set "Angle around body" to about ', ' Turn it to an angle around the body of about '],
   ['Preferences → Aerodynamics offers the Supersonic model — switching ', 'Use `aero=supersonic` to try the Supersonic model. Switching '],
   [' in the Measured mass & CG box', ''],
   ['type it under the top motor on Motors & Configuration', 'record it as the weighed pad mass for the top motor'],
   ['type it under it on Motors & Configuration', 'record it as the weighed pad mass for that motor'],
   ['type it under that motor on Motors & Configuration', 'record it as the weighed pad mass for that motor'],
   [' on Motors & Configuration, and the line there says what it carries.', '.'],
-  ...['again', 'it', 'motor', 'motors', 'mount', 'one', 'settings', 'staging', 'them']
+  ...['again', 'it', 'motor', 'motors', 'mount', 'one', 'setting', 'settings', 'staging', 'them']
     .map((word): [string, string] => [` ${word} on Motors & Configuration`, ` ${word}`]),
 ]);
 // A quoted file value can contain the same words. Match it as a whole before looking inside it.

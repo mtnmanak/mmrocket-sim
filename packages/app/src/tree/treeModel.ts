@@ -2403,15 +2403,28 @@ function ignitionSourceStages(tree: RocketTree, id: string) {
   return { stages: sources, lower, owners };
 }
 
+function hasEmptyStage(nodes: readonly ComponentNode[]): boolean {
+  return nodes.some(node => ((node.type === 'stage' || node.type === 'parallelstage') && !node.children?.length)
+    || hasEmptyStage(node.children ?? []));
+}
+
 export type MissingCharge = 'empty' | 'plugged' | 'separated';
 
 /** Dec21:UNLIT-SOURCE-1. Only rules that establish a missing charge before flight. */
 export function missingIgnitionCharge(tree: FlightTree, id: string, raw: string | undefined,
-  motors: readonly (readonly [string, MountMotor])[], overrides?: Pick<SavedConfig, 'ignitions' | 'separations'>): MissingCharge | undefined {
+  motors: readonly (readonly [string, MountMotor])[], overrides?: Pick<SavedConfig, 'ignitions' | 'separations'>,
+  seen: readonly string[] = []): MissingCharge | undefined {
   const event = knownIgnitionEvent(raw ?? 'automatic');
   if (event !== 'automatic' && event !== 'ejectioncharge') return undefined;
-  const { stages: sources, lower, owners } = ignitionSourceStages(tree, id);
-  if (!sources.length || (event === 'automatic' && !lower)) return undefined;
+  // Two stages with one id (a damaged design) can make a stage its own source.
+  if (seen.includes(id)) return undefined;
+  const { stages: sources, owners } = ignitionSourceStages(tree, id);
+  if (!sources.length) return undefined;
+  // The kernel leaves a stage without parts out (FlightConfiguration.isStageActive): the lowest stage with parts
+  // is the launch stage, where Automatic means launch. So a stage just added below changes nothing.
+  const serial = stages(tree);
+  const at = serial.findIndex(stage => stage.id === owners.get(id));
+  if (event === 'automatic' && (at < 0 || !serial.slice(at + 1).some(stage => stage.children?.length))) return undefined;
   let reason: MissingCharge = 'empty';
   for (const source of sources) {
     const separation = source.id ? ownEntry(overrides?.separations, source.id) : undefined;
@@ -2423,8 +2436,8 @@ export function missingIgnitionCharge(tree: FlightTree, id: string, raw: string 
       const ignition = overrides ? ownEntry(overrides.ignitions, mount)
         ?? ownEntry(tree.ignitionDefaults, mount) ?? motor.ignition : motor.ignition;
       if (knownUnlitIgnition(ignition?.event, !hasIgnitionSourceStage(tree, mount))) continue;
-      // A source that waits for such a charge itself gives none. The walk ends: a source lies below or outside its stage.
-      if (missingIgnitionCharge(tree, mount, ignition?.event, motors, overrides)) continue;
+      // A source that waits for such a charge itself gives none.
+      if (missingIgnitionCharge(tree, mount, ignition?.event, motors, overrides, [...seen, id])) continue;
       if (motor.meta?.autoDelay) return undefined;
       if (motor.spec?.ejectionDelay === Infinity) {
         if (reason === 'empty') reason = 'plugged';
@@ -2434,6 +2447,8 @@ export function missingIgnitionCharge(tree: FlightTree, id: string, raw: string 
       // Before burnout, the earliest possible charge also includes the burn.
       const burn = trigger === 'burnout' ? 0 : motor.spec?.times?.at(-1) ?? 0;
       if (!['launch', 'ignition', 'burnout'].includes(trigger) || !(delay < (motor.spec?.ejectionDelay ?? 0) + burn)) return undefined;
+      // The kernel skips a separation next to a stage without parts, and the charge then arrives.
+      if (hasEmptyStage(tree.components)) return undefined;
       reason = 'separated';
     }
   }

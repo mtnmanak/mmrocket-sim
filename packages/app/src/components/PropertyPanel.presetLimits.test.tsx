@@ -121,7 +121,7 @@ describe('PropertyPanel - pick-only fit', () => {
     f.setRing(before); f.render();
     expect(host.querySelector('.message-caution')).toBeNull();
   });
-  it.each(['outerRadius', 'innerRadius', 'presetPartNo'] as const)('hides fit advice after a later edit of %s', key => {
+  it.each(['outerRadius', 'innerRadius', 'presetPartNo', 'packedLength', 'packedRadius'] as const)('hides fit advice after a later edit of %s', key => {
     const f = fixture(); f.render(); applyPick(); f.render();
     expect(host.querySelector('.message-caution')).not.toBeNull();
     f.setRing({ [key]: key === 'presetPartNo' ? 'Other' : 0.015 }); f.render();

@@ -43,6 +43,35 @@ it('Dec21:UNLIT-SOURCE-1 follows a chain: a middle motor that stays dark gives t
   expect(projected.tree.components[0]!.nozzleExitDiameter).toBeCloseTo(0.02, 8);
 });
 
+it('Dec21:UNLIT-SOURCE-1 ignores a stage without parts, as the kernel does', () => {
+  const mount = (id: string) => ({ type: 'bodytube' as const, id, motorMount: true });
+  const motor = { ...testMotor(false, 5), ignition: { event: 'automatic' as const, delay: 0 } };
+  // "+ Add stage": the new lowest stage is still empty, so the stage above it is the launch stage.
+  const added: RocketTree = { components: [{ type: 'stage', id: 'upper', children: [mount('top')] }, { type: 'stage', id: 'new', children: [] }] };
+  expect(missingIgnitionCharge(added, 'top', 'automatic', [['top', motor]])).toBeUndefined();
+  expect(stageMotors(added, [['top', { ...motor, meta: { ...motor.meta, motorId: 'm' } }]])[0]?.motors.map(m => m.mountId)).toEqual(['top']);
+  // Set to wait for a charge, it still waits for ever.
+  expect(missingIgnitionCharge(added, 'top', 'ejectioncharge', [['top', motor]])).toBe('empty');
+  // An empty stage between two others: the charge of the lowest one never reaches the top.
+  const gap: RocketTree = { components: [added.components[0]!, { type: 'stage', id: 'gap', children: [] }, { type: 'stage', id: 'lower', children: [mount('booster')] }] };
+  expect(missingIgnitionCharge(gap, 'top', 'automatic', [['top', motor], ['booster', motor]])).toBe('empty');
+  // Next to an empty strap-on the kernel skips the early separation, and the charge arrives.
+  const lower = { type: 'stage' as const, id: 'lower', separationEvent: 'burnout', separationDelay: 0, children: [mount('booster')] };
+  const strap = (children: RocketTree['components']): RocketTree => ({ components: [
+    { type: 'stage', id: 'upper', children: [mount('top'), { type: 'parallelstage', id: 'strap', children }] }, lower] });
+  expect(missingIgnitionCharge(strap([]), 'top', 'automatic', [['top', motor], ['booster', motor]])).toBeUndefined();
+  expect(missingIgnitionCharge(strap([{ type: 'bodytube', id: 'part' }]), 'top', 'automatic', [['top', motor], ['booster', motor]])).toBe('separated');
+});
+
+it('Dec21:UNLIT-SOURCE-1 ends on a damaged design whose stages share an id', () => {
+  const mount = (id: string) => ({ type: 'bodytube' as const, id, motorMount: true });
+  const motor = { ...testMotor(false, 5), ignition: { event: 'ejectioncharge' as const, delay: 0 } };
+  for (const components of [
+    [{ type: 'stage' as const, id: 's', children: [mount('a')] }, { type: 'stage' as const, id: 's', children: [mount('b')] }],
+    [{ type: 'stage' as const, id: 's', children: [{ type: 'parallelstage' as const, id: 's', children: [mount('a')] }, mount('b')] }],
+  ]) for (const id of ['a', 'b']) expect(() => missingIgnitionCharge({ components }, id, 'ejectioncharge', [['a', motor], ['b', motor]])).not.toThrow();
+});
+
 it('Dec21:UNLIT-SOURCE-1 skips a never-igniting source and accepts a source without curve times', () => {
   const tree: RocketTree = { components: [
     { type: 'stage', id: 'upper', children: [{ type: 'bodytube', id: 'charge', motorMount: true }] },
