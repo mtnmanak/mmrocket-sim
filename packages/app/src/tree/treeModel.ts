@@ -2386,10 +2386,8 @@ export function hasIgnitionSourceStage(tree: RocketTree, id: string): boolean {
   return ignitionSourceStages(tree, id).stages.length > 0;
 }
 
-function ignitionSourceStages(tree: RocketTree, id: string) {
-  const owners = kernelStageIdByNode(tree);
+function ignitionSourceStages(tree: RocketTree, id: string, owners = kernelStageIdByNode(tree), serial = stages(tree)) {
   const owner = owners.get(id);
-  const serial = stages(tree);
   const index = owner ? serial.findIndex(stage => stage.id === owner) : -1;
   const lower = index < 0 ? undefined : serial[index + 1];
   const sources = lower ? [lower] : [];
@@ -2410,19 +2408,78 @@ function hasEmptyStage(nodes: readonly ComponentNode[]): boolean {
 
 export type MissingCharge = 'empty' | 'plugged' | 'separated' | 'no-burnout';
 
-/** Dec21:UNLIT-SOURCE-1. Only rules that establish before the flight that the charge, or the burnout, never comes. */
+/**
+ * One reading of a design for `missingIgnitionCharge`: who owns which mount, which stages can light which, and the
+ * answers found so far. A stage asks the stage below, which asks the one below it. Without the answers kept here,
+ * a design with several motors in each of many stages was judged again along every path down the rocket: 0.8 s for
+ * 3 mounts in each of 12 stages, and nine times that for every two stages more. It holds for one tree, one motor
+ * list and one set of overrides.
+ */
+export interface IgnitionChargeContext {
+  readonly tree: FlightTree;
+  readonly motors: readonly (readonly [string, MountMotor])[];
+  readonly overrides: Pick<SavedConfig, 'ignitions' | 'separations'> | undefined;
+  readonly owners: Map<string, string>;
+  readonly serial: ComponentNode[];
+  readonly sources: Map<string | undefined, ComponentNode[]>;
+  readonly emptyStage: boolean;
+  readonly answers: Map<string, MissingCharge | undefined>;
+  readonly open: Set<string>;
+}
+
+export function ignitionChargeContext(tree: FlightTree, motors: readonly (readonly [string, MountMotor])[],
+  overrides?: Pick<SavedConfig, 'ignitions' | 'separations'>): IgnitionChargeContext {
+  return { tree, motors, overrides, owners: kernelStageIdByNode(tree), serial: stages(tree), sources: new Map(),
+    emptyStage: hasEmptyStage(tree.components), answers: new Map(), open: new Set() };
+}
+
+/**
+ * Dec21:UNLIT-SOURCE-1. Only rules that establish before the flight that the charge, or the burnout, never comes.
+ * A caller that asks about several mounts of one design passes one `ignitionChargeContext` for all of them.
+ */
 export function missingIgnitionCharge(tree: FlightTree, id: string, raw: string | undefined,
   motors: readonly (readonly [string, MountMotor])[], overrides?: Pick<SavedConfig, 'ignitions' | 'separations'>,
-  seen: readonly string[] = []): MissingCharge | undefined {
+  shared?: IgnitionChargeContext): MissingCharge | undefined {
+  // A shared reading counts only for the design, the motors and the overrides it was made for.
+  const context = shared && shared.tree === tree && shared.motors === motors && shared.overrides === overrides
+    ? shared : ignitionChargeContext(tree, motors, overrides);
+  return missingCharge(context, id, raw);
+}
+
+function missingCharge(context: IgnitionChargeContext, id: string, raw: string | undefined): MissingCharge | undefined {
   const event = knownIgnitionEvent(raw ?? 'automatic');
   if (event !== 'automatic' && event !== 'ejectioncharge' && event !== 'burnout') return undefined;
   // Two stages with one id (a damaged design) can make a stage its own source.
-  if (seen.includes(id)) return undefined;
-  const { stages: sources, owners } = ignitionSourceStages(tree, id);
+  if (context.open.has(id)) return undefined;
+  const key = `${event}\n${id}`;
+  if (context.answers.has(key)) return context.answers.get(key);
+  context.open.add(id);
+  try {
+    const answer = judgeMissingCharge(context, id, event);
+    context.answers.set(key, answer);
+    return answer;
+  } finally {
+    context.open.delete(id);
+  }
+}
+
+function ignitionSourcesOf(context: IgnitionChargeContext, id: string): ComponentNode[] {
+  const owner = context.owners.get(id);
+  let sources = context.sources.get(owner);
+  if (!sources) {
+    sources = ignitionSourceStages(context.tree, id, context.owners, context.serial).stages;
+    context.sources.set(owner, sources);
+  }
+  return sources;
+}
+
+function judgeMissingCharge(context: IgnitionChargeContext, id: string,
+  event: 'automatic' | 'ejectioncharge' | 'burnout'): MissingCharge | undefined {
+  const { tree, motors, overrides, owners, serial } = context;
+  const sources = ignitionSourcesOf(context, id);
   if (!sources.length) return undefined;
   // The kernel leaves a stage without parts out (FlightConfiguration.isStageActive): the lowest stage with parts
   // is the launch stage, where Automatic means launch. So a stage just added below changes nothing.
-  const serial = stages(tree);
   const at = serial.findIndex(stage => stage.id === owners.get(id));
   if (event === 'automatic' && (at < 0 || !serial.slice(at + 1).some(stage => stage.children?.length))) return undefined;
   let reason: MissingCharge = event === 'burnout' ? 'no-burnout' : 'empty';
@@ -2435,9 +2492,9 @@ export function missingIgnitionCharge(tree: FlightTree, id: string, raw: string 
       // Without an override map the caller has already projected the loadout.
       const ignition = overrides ? ownEntry(overrides.ignitions, mount)
         ?? ownEntry(tree.ignitionDefaults, mount) ?? motor.ignition : motor.ignition;
-      if (knownUnlitIgnition(ignition?.event, !hasIgnitionSourceStage(tree, mount))) continue;
+      if (knownUnlitIgnition(ignition?.event, !ignitionSourcesOf(context, mount).length)) continue;
       // A source that waits for such a charge itself gives none.
-      if (missingIgnitionCharge(tree, mount, ignition?.event, motors, overrides, [...seen, id])) continue;
+      if (missingCharge(context, mount, ignition?.event)) continue;
       // A motor that lights burns out, plugged or not. A separation before that is not judged here.
       if (event === 'burnout' || motor.meta?.autoDelay) return undefined;
       if (motor.spec?.ejectionDelay === Infinity) {
@@ -2449,7 +2506,7 @@ export function missingIgnitionCharge(tree: FlightTree, id: string, raw: string 
       const burn = trigger === 'burnout' ? 0 : motor.spec?.times?.at(-1) ?? 0;
       if (!['launch', 'ignition', 'burnout'].includes(trigger) || !(delay < (motor.spec?.ejectionDelay ?? 0) + burn)) return undefined;
       // The kernel skips a separation next to a stage without parts, and the charge then arrives.
-      if (hasEmptyStage(tree.components)) return undefined;
+      if (context.emptyStage) return undefined;
       reason = 'separated';
     }
   }

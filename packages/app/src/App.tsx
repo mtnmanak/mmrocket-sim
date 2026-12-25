@@ -188,7 +188,7 @@ import { sessionDebugLog } from './services/sessionDebugLog.js';
 import { offlineStatusText, useOfflineStatus } from './services/offlineStatus.js';
 import { hasIgnitionSourceStage,
   addChild, addStage, nozzleStages, nozzleEditableStageIds, applyStageNozzles, autoDelayBox, cloneSubtree, duplicateNode, findNode,
-  hasParallelStage, missingIgnitionCharge, motorMountPaths, motorMounts, moveNode,
+  hasParallelStage, ignitionChargeContext, missingIgnitionCharge, motorMountPaths, motorMounts, moveNode,
   isPristineDefault, mountCountNote, mountMotorCount, mountName, nameOr, removeNode, stageIndexOf, stages,
   suppressingAncestor, updateAllNodes, updateNode, updateSubtreeNodes,
  } from './tree/treeModel.js';
@@ -2313,6 +2313,8 @@ export function App() {
   const recoveryLoadoutIssue = unresolvedLoadout ?? (completeLoadout ? null : 'motor omitted from build');
   const installedAssigned = useMemo(() => installedMounts(assigned, refusedMountIds), [assigned, refusedMountIds]);
   const flyThrustWarnings = useMemo(() => asymmetricThrustWarnings(flightTree, installedAssigned), [flightTree, installedAssigned]);
+  // One reading of the design answers every motor card that asks whether its charge or burnout ever comes.
+  const ignitionCharges = useMemo(() => ignitionChargeContext(flightTree, installedAssigned), [flightTree, installedAssigned]);
   const stageMotorLoadout = useMemo(() => stageMotors(flightTree, installedAssigned, refusedMountIds),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- names and notes do not change the motor loadout
     [flightTree.components, (flightTree as FlightTree).ignitionDefaults, installedAssigned, refusedMountIds]);
@@ -6871,7 +6873,7 @@ export function App() {
                         override={overrideFor(activeOverrides.ignitions, m.id!)}
                         overrideLabel={overrideScopeLabel} isStaged={isStaged}
                         withoutSourceStage={!mountsWithIgnitionSource.has(m.id!)}
-                        missingCharge={event => missingIgnitionCharge(flightTree, m.id!, event, installedAssigned)}
+                        missingCharge={event => missingIgnitionCharge(flightTree, m.id!, event, installedAssigned, undefined, ignitionCharges)}
                         onEdit={(scope, tuple, numeric) => editIgnition(m.id!, tuple, scope, numeric)}
                         onEditStart={beginFlightEdit}
                         onEditCancel={cancelFlightEdit}

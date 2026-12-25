@@ -1,6 +1,6 @@
 import type { RocketTree } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
-import { hasIgnitionSourceStage, kernelStageIdByNode, missingIgnitionCharge, nameOr, nozzleMotorCount, nozzleStages } from '../tree/treeModel.js';
+import { hasIgnitionSourceStage, ignitionChargeContext, kernelStageIdByNode, missingIgnitionCharge, nameOr, nozzleMotorCount, nozzleStages } from '../tree/treeModel.js';
 import { knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
 import { getExMotor, motorWithinRepresentabilityLimits } from './exMotors.js';
 
@@ -98,6 +98,8 @@ export function stageMotors(
   const unlitByStage = new Map<string, StageMotors['motors']>();
   const installed = assigned.filter(([id, mm]) => !refusedMountIds.includes(id)
     && (!mm.ignition || knownIgnitionEvent(mm.ignition.event) !== null) && motorWithinRepresentabilityLimits(mm.spec));
+  // One reading of the design answers for all its mounts (treeModel.ts, IgnitionChargeContext).
+  const charges = requireIgnitionCharge ? ignitionChargeContext(tree, installed) : undefined;
   for (const [mountId, mm] of installed) {
     const stageId = stageOfNode.get(mountId);
     if (stageId === undefined) continue;
@@ -109,7 +111,7 @@ export function stageMotors(
     // can publish an exit of its own, so it has to be in this list to do it.
     const motorId = mm.meta.motorId ?? mm.meta.exMotorId;
     const unlit = knownUnlitIgnition(mm.ignition?.event, !hasIgnitionSourceStage(tree, mountId))
-      || (requireIgnitionCharge && missingIgnitionCharge(tree, mountId, mm.ignition?.event, installed));
+      || (requireIgnitionCharge && missingIgnitionCharge(tree, mountId, mm.ignition?.event, installed, undefined, charges));
     const groups = unlit ? unlitByStage : byStage;
     const list = groups.get(stageId) ?? [];
     list.push({

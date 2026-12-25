@@ -1,7 +1,7 @@
 import { noteField } from './noteField.js';
 import type { ComponentNode } from '@online-openrocket/engine';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, MountMotor, SavedConfig, SeparationTuple } from '../model/design.js';
-import { hasIgnitionSourceStage, missingIgnitionCharge, motorMounts, nameOr, stages, type MissingCharge } from '../tree/treeModel.js';
+import { hasIgnitionSourceStage, ignitionChargeContext, missingIgnitionCharge, motorMounts, nameOr, stages, type MissingCharge } from '../tree/treeModel.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import { effectiveDeploymentDelay } from './deployOverrideNote.js';
 import { deploymentTuple } from './foreignConfigLayers.js';
@@ -131,6 +131,7 @@ export function describeFlightOverrides(
   const sourceMotors = Object.entries(motors).filter(([id]) => mountIds.has(id) && !refusedMountIds.includes(id));
   const topStage = stages(tree)[0];
   let first: FlightOverrideSummary['first'] | undefined;
+  let charges: ReturnType<typeof ignitionChargeContext> | undefined;
   const add = (node: ComponentNode, family: OverrideFamily, kind: string, flown: string, own: string, unlit?: UnlitReason) => {
     first ??= { id: node.id!, family };
     const key = JSON.stringify([family, kind, flown, own, unlit]);
@@ -168,7 +169,7 @@ export function describeFlightOverrides(
         const own = overrideFor(tree.ignitionDefaults, id) ?? motor?.ignition ?? { event: 'automatic' as const, delay: 0 };
         const withoutSourceStage = !!tuple && !hasIgnitionSourceStage(tree, id);
         if (tuple && ignitionOverrideFliesDifferently(own, tuple, withoutSourceStage)) {
-          const unlit = missingIgnitionCharge(tree, id, tuple.event, sourceMotors, overrides);
+          const unlit = missingIgnitionCharge(tree, id, tuple.event, sourceMotors, overrides, charges ??= ignitionChargeContext(tree, sourceMotors, overrides));
           records.push({ family: 'ignition', kind: 'motor mount', partName: nameOr(node, 'motor mount'),
             flies: { ...tuple }, own: { ...own }, ...(unlit ? { unlit } : {}) });
           add(node, 'ignition', 'motor mount', describeFlownIgnition(tuple), describeFlownIgnition(own),

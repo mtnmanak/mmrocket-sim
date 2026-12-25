@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import type { MotorSpec, RocketTree } from '@online-openrocket/engine';
-import { missingIgnitionCharge, motorisedStagesWithNozzle } from '../tree/treeModel.js';
+import type { MountMotor } from '../model/design.js';
+import { ignitionChargeContext, missingIgnitionCharge, motorisedStagesWithNozzle } from '../tree/treeModel.js';
 import { stageMotors } from './nozzleFollow.js';
 import { withFlownNozzles } from './flownNozzles.js';
 import { testMotor } from './autoDelay.testSupport.js';
@@ -75,6 +76,54 @@ it('Dec21:UNLIT-SOURCE-1 ends on a damaged design whose stages share an id', () 
     [{ type: 'stage' as const, id: 's', children: [mount('a')] }, { type: 'stage' as const, id: 's', children: [mount('b')] }],
     [{ type: 'stage' as const, id: 's', children: [{ type: 'parallelstage' as const, id: 's', children: [mount('a')] }, mount('b')] }],
   ]) for (const id of ['a', 'b']) expect(() => missingIgnitionCharge({ components }, id, 'ejectioncharge', [['a', motor], ['b', motor]])).not.toThrow();
+});
+
+// A stage asks the stage below, which asks the one below it. Each mount is judged once for a design: the work grows
+// with the number of mounts, not with the number of paths down the rocket (3 mounts in each of 12 stages took 0.8 s,
+// and nine times that for every two stages more). The tests count readings of a motor's ignition, not milliseconds.
+function deepChain(depth: number, perStage: number, event: 'ejectioncharge' | 'burnout' | 'automatic', limit: number) {
+  const count = { readings: 0 };
+  const plugged = testMotor(false, Infinity);
+  const motors: [string, MountMotor][] = [];
+  const components = Array.from({ length: depth }, (_, stage) => ({ type: 'stage' as const, id: `stage${stage}`, children: [
+    { type: 'bodytube' as const, id: `tube${stage}`, children: Array.from({ length: perStage }, (_, at) => {
+      const id = `mount${stage}-${at}`;
+      motors.push([id, { ...plugged, meta: { ...plugged.meta, motorId: `motor${stage}-${at}` }, get ignition() {
+        if (++count.readings > limit) throw new Error(`the check repeats its work: more than ${limit} readings of an ignition setting`);
+        return { event, delay: 0 };
+      } } as MountMotor]);
+      return { type: 'innertube' as const, id, motorMount: true };
+    }) }] }));
+  return { tree: { components } as RocketTree, motors, count };
+}
+
+it.each([
+  ['ejectioncharge', 'empty'], ['burnout', 'no-burnout'], ['automatic', 'empty'],
+] as const)('Dec24:CHAIN-COST-1 judges each mount of 40 stages once when every motor waits on %s', (event, answer) => {
+  const depth = 40, perStage = 3;
+  const { tree, motors, count } = deepChain(depth, perStage, event, 100_000);
+  expect(missingIgnitionCharge(tree, 'mount0-0', event, motors)).toBe(answer);
+  // One mount is asked; each mount below reads the motors of the stage under it once.
+  expect(count.readings).toBeLessThanOrEqual(depth * perStage * perStage);
+});
+
+it('Dec24:CHAIN-COST-1 answers for all mounts of a design from one reading', () => {
+  const depth = 40, perStage = 3, mounts = depth * perStage;
+  const { tree, motors, count } = deepChain(depth, perStage, 'ejectioncharge', 100_000);
+  const loadout = stageMotors(tree, motors);
+  expect(loadout.reduce((sum, stage) => sum + (stage.unlitMotors?.length ?? 0), 0)).toBe(mounts);
+  expect(loadout.reduce((sum, stage) => sum + stage.motors.length, 0)).toBe(0);
+  expect(count.readings).toBeLessThanOrEqual(20 * mounts);
+  // The shared reading gives the answers of a question asked alone, and is used only for the design it was made for.
+  const shared = ignitionChargeContext(tree, motors);
+  // In a design of one stage the same mount id has no stage below it; the long design's reading would say "no-burnout".
+  const other = deepChain(1, 1, 'burnout', 1_000);
+  for (const [id] of motors.slice(0, 12)) {
+    expect(missingIgnitionCharge(tree, id, 'ejectioncharge', motors, undefined, shared))
+      .toBe(missingIgnitionCharge(tree, id, 'ejectioncharge', motors));
+  }
+  expect(missingIgnitionCharge(tree, 'mount0-0', 'burnout', motors, undefined, shared)).toBe('no-burnout');
+  expect(missingIgnitionCharge(other.tree, 'mount0-0', 'burnout', other.motors, undefined, shared)).toBeUndefined();
 });
 
 it('Dec21:UNLIT-SOURCE-1 skips a never-igniting source and accepts a source without curve times', () => {
