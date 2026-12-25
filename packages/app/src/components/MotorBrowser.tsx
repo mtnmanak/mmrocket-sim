@@ -1073,7 +1073,6 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                     className={`motor-row ${picked?.motorId === m.motorId ? 'motor-row-picked' : ''} ${flagged ? 'motor-row-long' : ''} ${noMass ? 'motor-row-nomass' : ''}`}
                     aria-current={picked?.motorId === m.motorId ? 'true' : undefined}
                     aria-disabled={noMass || undefined}
-                    aria-current={picked?.motorId === m.motorId || undefined}
                     {...rove(i, () => { if (!noMass) setPicked(m); })}
                     title={noMass
                       ? 'thrustcurve.org publishes no usable weight for this motor, so it cannot be simulated. Import its motor file to fly it.'
