@@ -44,6 +44,22 @@ describe('launch override summary', () => {
     expect(summary.text).toContain(`does not ignite because ${why}`);
     expect(describeRecordedOverride(summary.records[0]!, 'flies', 'm')).toBe(`Does not ignite because ${why}`);
   });
+  it('Dec24:CHAIN-COST-1 answers for every overridden mount of a long rocket from one reading', () => {
+    // 40 stages with 3 plugged motors each, every mount overridden to wait for the charge below. The count is of
+    // looks into the override list, not of milliseconds: one reading asks each mount once.
+    const depth = 40, perStage = 3, mounts = depth * perStage;
+    const plugged = { ...testMotor(false, Infinity), ignition: { event: 'launch' as const, delay: 0 } } as MountMotor;
+    const ids = Array.from({ length: depth }, (_, stage) => Array.from({ length: perStage }, (_, at) => `m${stage}-${at}`));
+    const long: FlightTree = { components: ids.map((row, stage) => ({ type: 'stage', id: `s${stage}`, name: `Stage ${stage}`,
+      children: [{ type: 'bodytube', id: `t${stage}`, children: row.map(id => ({ type: 'innertube', id, name: id, motorMount: true })) }] })) };
+    let looks = 0;
+    const ignitions = new Proxy(Object.fromEntries(ids.flat().map(id => [id, { event: 'ejectioncharge' as const, delay: 0 }])), {
+      get: (target, key, receiver) => { looks++; return Reflect.get(target, key, receiver) as unknown; } });
+    const summary = describeFlightOverrides(long, { ignitions }, Object.fromEntries(ids.flat().map(id => [id, plugged])), null, 'm')!;
+    // Every mount but the three of the launch stage, which have no stage below them, waits for a charge that never comes.
+    expect(summary.records.filter(record => record.family === 'ignition' && record.unlit === 'empty')).toHaveLength(mounts - perStage);
+    expect(looks).toBeLessThanOrEqual(20 * mounts);
+  });
   it('Dec21:S7f-b4 keeps identical ignition overrides separate when only one mount has a source', () => {
     const staged = structuredClone(tree);
     staged.components[0]!.children = [{ type: 'innertube', id: 'upper', name: 'Upper mount', motorMount: true }];

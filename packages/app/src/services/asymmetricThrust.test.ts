@@ -289,6 +289,31 @@ describe('row 127 thrust balance', () => {
       .toContain('Motor curves project');
     expect(warnings.find(w => w.key === 'ASYMMETRIC_THRUST_LONE')?.message).not.toContain('burns alone');
   });
+  it('Dec24:CHAIN-COST-1 judges a pending ignition once for each mount of a long rocket', () => {
+    // 20 stages with 3 motors each. The launch stage lights, the stage above it waits 100 s after that burnout, and
+    // the flight lands at 10 s: nothing above ever lights. The count is of readings of a burn time, not of time.
+    const depth = 20, perStage = 3, mounts = depth * perStage;
+    let readings = 0;
+    const motor = (event: 'launch' | 'burnout', delay: number): MountMotor => {
+      const base = balanceMotor();
+      return { ...base, ignition: { event, delay }, spec: { ...base.spec, get times() {
+        if (++readings > 100_000) throw new Error('the check repeats its work: more than 100,000 readings of a burn time');
+        return base.spec.times;
+      } } };
+    };
+    const tree: RocketTree = { name: 'Long', components: Array.from({ length: depth }, (_, stage) => ({
+      type: 'stage' as const, id: `s${stage}`, name: `Stage ${stage}`, children: [{ type: 'bodytube' as const, id: `t${stage}`,
+        length: 0.3, outerRadius: 0.15, thickness: 0.002, children: Array.from({ length: perStage }, (_, at) => ({
+          type: 'innertube' as const, id: `m${stage}-${at}`, name: `Mount ${stage}-${at}`, motorMount: true, length: 0.2,
+          outerRadius: 0.02, radialPosition: 0.06, radialDirection: 2 * Math.PI * at / perStage })) }] })) };
+    const flights = Array.from({ length: depth }, (_, stage) => Array.from({ length: perStage }, (_, at): [string, MountMotor] =>
+      [`m${stage}-${at}`, stage === depth - 1 ? motor('launch', 0) : motor('burnout', stage === depth - 2 ? 100 : 0)])).flat();
+    const result = { series: { time: [0, 10] }, events: [
+      ...Array.from({ length: perStage }, (_, at) => ({ type: 'IGNITION', time: 0, motorMountId: `m${depth - 1}-${at}` })),
+      { type: 'GROUND_HIT', time: 10 }] } as unknown as FlightResult;
+    expect(() => asymmetricThrustWarnings(tree, flights, result)).not.toThrow();
+    expect(readings).toBeLessThanOrEqual(50 * mounts);
+  });
   it('S7a-g4 does not schedule a delayed ignition after a recorded landing', () => {
     const delayed = { ...balanceMotor(), ignition: { event: 'launch' as const, delay: 3 } };
     const result = { series: { time: [0, 1] }, events: [{ type: 'GROUND_HIT', time: 1 }] } as unknown as FlightResult;

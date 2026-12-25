@@ -189,7 +189,17 @@ export function asymmetricThrustWarnings(
       unresolved: result !== undefined && data === undefined };
   };
   const boundaries = new Map([...installed.keys()].map(id => [id, flightBoundary(stageOf.get(id), id)]));
+  // A pending ignition asks the mounts of the stage below, which ask the stage below them. Each mount is judged once:
+  // without the answers kept here, three motors in each of 20 stages took 3 to the power of 18 steps after a flight.
+  const endedAnswers = new Map<string, boolean>();
   const endedBeforeIgnition = (id: string): boolean => {
+    const known = endedAnswers.get(id);
+    if (known !== undefined) return known;
+    const answer = judgeEndedBeforeIgnition(id);
+    endedAnswers.set(id, answer);
+    return answer;
+  };
+  const judgeEndedBeforeIgnition = (id: string): boolean => {
     const motor = installed.get(id)!, event = trigger(id);
     const { end } = boundaries.get(id)!;
     if (event === 'launch') return motor.ignition.delay > end;

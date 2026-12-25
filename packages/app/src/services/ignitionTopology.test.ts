@@ -126,6 +126,50 @@ it('Dec24:CHAIN-COST-1 answers for all mounts of a design from one reading', () 
   expect(missingIgnitionCharge(other.tree, 'mount0-0', 'burnout', other.motors, undefined, shared)).toBeUndefined();
 });
 
+it('Dec24:CHAIN-COST-1 uses a shared reading only for its own tree, its own motors and its own overrides', () => {
+  const mount = (id: string) => ({ type: 'bodytube' as const, id, motorMount: true });
+  const tree: RocketTree = { components: [
+    { type: 'stage', id: 'top', children: [mount('upper')] }, { type: 'stage', id: 'lower', children: [mount('booster')] }] };
+  const lit = { ...testMotor(false, 5), ignition: { event: 'launch' as const, delay: 0 } };
+  const motors = [['upper', lit], ['booster', lit]] as const;
+  const shared = ignitionChargeContext(tree, motors);
+  const ask = (list: Parameters<typeof missingIgnitionCharge>[3] = motors, overrides?: Parameters<typeof missingIgnitionCharge>[4]) =>
+    missingIgnitionCharge(tree, 'upper', 'ejectioncharge', list, overrides, shared);
+  expect(ask()).toBeUndefined();
+  // Each of the three changed alone gives its own answer, not the one of the shared reading.
+  expect(ask([['upper', lit]])).toBe('empty');
+  expect(ask(motors, { ignitions: { booster: { event: 'never', delay: 0 } }, separations: {} })).toBe('empty');
+  expect(missingIgnitionCharge({ components: [tree.components[0]!] }, 'upper', 'ejectioncharge', motors, undefined, shared)).toBeUndefined();
+  expect(missingIgnitionCharge({ components: [tree.components[0]!, { type: 'stage', id: 'lower', children: [] }] },
+    'upper', 'ejectioncharge', motors, undefined, shared)).toBe('empty');
+});
+
+it('Dec24:CHAIN-COST-1 looks only at the motors of the stages that can light a mount', () => {
+  // One carrier with 30 mounts and 30 strap-ons under a top stage: every question has 31 source stages.
+  const each = 30;
+  const mount = (id: string) => ({ type: 'innertube' as const, id, motorMount: true });
+  const plugged = { ...testMotor(false, Infinity), ignition: { event: 'ejectioncharge' as const, delay: 0 } };
+  const tree: RocketTree = { components: [
+    { type: 'stage', id: 'top', children: [{ type: 'bodytube', id: 'tube', children: Array.from({ length: each }, (_, at) => mount(`top${at}`)) }] },
+    { type: 'stage', id: 'carrier', children: [{ type: 'bodytube', id: 'core', children: [
+      ...Array.from({ length: each }, (_, at) => mount(`core${at}`)),
+      ...Array.from({ length: each }, (_, at) => ({ type: 'parallelstage' as const, id: `strap${at}`, children: [mount(`side${at}`)] })),
+    ] }] },
+  ] };
+  const list: [string, MountMotor][] = ['top', 'core', 'side'].flatMap(kind =>
+    Array.from({ length: each }, (_, at): [string, MountMotor] => [`${kind}${at}`, plugged as MountMotor]));
+  let rows = 0;
+  const motors = new Proxy(list, { get: (target, key, receiver) => {
+    if (typeof key === 'string' && /^\d+$/.test(key)) rows++;
+    return Reflect.get(target, key, receiver) as unknown;
+  } });
+  const shared = ignitionChargeContext(tree, motors);
+  for (const [id] of list) expect(missingIgnitionCharge(tree, id, 'ejectioncharge', motors, undefined, shared), id)
+    .toBe(id.startsWith('side') ? undefined : 'empty');
+  // The list is read once, when the reading is made. Before, every question read it once for each source stage.
+  expect(rows).toBeLessThanOrEqual(2 * list.length);
+});
+
 it('Dec21:UNLIT-SOURCE-1 skips a never-igniting source and accepts a source without curve times', () => {
   const tree: RocketTree = { components: [
     { type: 'stage', id: 'upper', children: [{ type: 'bodytube', id: 'charge', motorMount: true }] },

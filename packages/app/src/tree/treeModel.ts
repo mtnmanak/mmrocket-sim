@@ -2412,14 +2412,17 @@ export type MissingCharge = 'empty' | 'plugged' | 'separated' | 'no-burnout';
  * One reading of a design for `missingIgnitionCharge`: who owns which mount, which stages can light which, and the
  * answers found so far. A stage asks the stage below, which asks the one below it. Without the answers kept here,
  * a design with several motors in each of many stages was judged again along every path down the rocket: 0.8 s for
- * 3 mounts in each of 12 stages, and nine times that for every two stages more. It holds for one tree, one motor
- * list and one set of overrides.
+ * 3 mounts in each of 12 stages, and nine times that for every two stages more. The motors are sorted by stage
+ * once, so a question looks at the motors of the stages that can light it and at no others. A reading holds for
+ * one tree, one motor list and one set of overrides.
  */
 export interface IgnitionChargeContext {
   readonly tree: FlightTree;
   readonly motors: readonly (readonly [string, MountMotor])[];
   readonly overrides: Pick<SavedConfig, 'ignitions' | 'separations'> | undefined;
   readonly owners: Map<string, string>;
+  /** The motors of each stage, in the order of the list: a stage is asked about its own motors only. */
+  readonly byStage: Map<string, (readonly [string, MountMotor])[]>;
   readonly serial: ComponentNode[];
   readonly sources: Map<string | undefined, ComponentNode[]>;
   readonly emptyStage: boolean;
@@ -2429,7 +2432,16 @@ export interface IgnitionChargeContext {
 
 export function ignitionChargeContext(tree: FlightTree, motors: readonly (readonly [string, MountMotor])[],
   overrides?: Pick<SavedConfig, 'ignitions' | 'separations'>): IgnitionChargeContext {
-  return { tree, motors, overrides, owners: kernelStageIdByNode(tree), serial: stages(tree), sources: new Map(),
+  const owners = kernelStageIdByNode(tree);
+  const byStage = new Map<string, (readonly [string, MountMotor])[]>();
+  for (const entry of motors) {
+    const owner = owners.get(entry[0]);
+    if (!owner) continue;
+    const list = byStage.get(owner);
+    if (list) list.push(entry);
+    else byStage.set(owner, [entry]);
+  }
+  return { tree, motors, overrides, owners, byStage, serial: stages(tree), sources: new Map(),
     emptyStage: hasEmptyStage(tree.components), answers: new Map(), open: new Set() };
 }
 
@@ -2475,7 +2487,7 @@ function ignitionSourcesOf(context: IgnitionChargeContext, id: string): Componen
 
 function judgeMissingCharge(context: IgnitionChargeContext, id: string,
   event: 'automatic' | 'ejectioncharge' | 'burnout'): MissingCharge | undefined {
-  const { tree, motors, overrides, owners, serial } = context;
+  const { tree, overrides, owners, serial } = context;
   const sources = ignitionSourcesOf(context, id);
   if (!sources.length) return undefined;
   // The kernel leaves a stage without parts out (FlightConfiguration.isStageActive): the lowest stage with parts
@@ -2487,8 +2499,7 @@ function judgeMissingCharge(context: IgnitionChargeContext, id: string,
     const separation = source.id ? ownEntry(overrides?.separations, source.id) : undefined;
     const trigger = (separation?.separationEvent ?? String(source['separationEvent'] ?? '')).toLowerCase().replaceAll('_', '');
     const delay = separation?.separationDelay ?? num(source, 'separationDelay', 0);
-    for (const [mount, motor] of motors) {
-      if (owners.get(mount) !== source.id || !source.id) continue;
+    for (const [mount, motor] of source.id ? context.byStage.get(source.id) ?? [] : []) {
       // Without an override map the caller has already projected the loadout.
       const ignition = overrides ? ownEntry(overrides.ignitions, mount)
         ?? ownEntry(tree.ignitionDefaults, mount) ?? motor.ignition : motor.ignition;
