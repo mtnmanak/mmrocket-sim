@@ -260,4 +260,4 @@ it('finds the same best delay for an in-line boat-tail pod and its plain twin', 
     const podded = [body(deploy, [pod({ method: 'top', offset: 0.3 }, [tail()])])];
     expect(Math.abs(bestDelay(podded, delay) - expected), name).toBeLessThan(1e-6);
   }
-});
+}, 30_000); // six flights: 1 to 2 s here, over 5 s on a loaded CI runner
