@@ -1,5 +1,5 @@
 {
-  "version": "0.262",
+  "version": "0.263",
   "released": "2026-12-25",
-  "note": "Flights with many motor tubes are calculated much faster: in a test, two stages with ten motor tubes each took about 1 second instead of 25. Fly now also shows the Dangers about the recovery: landing speed, opening speed and descent under the drogue. The optimum delay of a flight with a fixed delay is corrected for designs with an in-line pod and a nozzle exit whose parachute opens before apogee (not in Classic). The 126 test designs that fly give the same flight figures."
+  "note": "Five AeroTech motors now have a nozzle exit in the app: K76WN, G72DM, G75M, G80T and G125T. With the nozzle exit left blank, the app corrects their thrust for the air pressure and lowers the base drag while they burn. It matters most for the K76WN: a test rocket flew 8 % higher. The four G motors changed the apogee by less than 0.4 %."
 }

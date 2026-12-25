@@ -40,6 +40,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.263",
+    "date": "2026-12-25",
+    "title": "Nozzle exits for five AeroTech motors",
+    "summary": [
+      "The AeroTech K76WN, G72DM, G75M, G80T and G125T now have a nozzle exit in the app. Before, it was blank.",
+      "With the stage’s Nozzle exit diameter left blank, their thrust is now corrected for the air pressure and the base drag is lower while they burn, as with other motors that have a known exit. This applies to every aerodynamics model except Classic.",
+      "It matters most for the K76WN: on a test rocket the apogee went up by 8 %. With the G80T and G125T it went up by less than 0.4 %."
+    ],
+    "items": [
+      "FIVE NOZZLE EXITS. AeroTech’s drawings for these single-use motors do not give the exit in their parts list, so the app had none. The drawings show it, though. The K76WN sheet marks it: 0.625 in (15.88 mm), after the nozzle is cut to 1.395 in. The full nozzle would have 0.812 in, which is too large for this motor. The sheets of the G72DM, G75M, G80T and G125T are drawn at full scale, and the exit measures 0.438 in (11.13 mm) on all four; they share one molded case. These four are marked as read at lower confidence, because the figure is measured on a drawing and not printed.",
+      "WHAT FLIES DIFFERENTLY. Only stages with one of these motors whose Nozzle exit diameter is blank, and only when every other motor that fires on the stage has a known exit too. In a test, a 63 mm rocket with the K76WN went from 3,342 to 3,607 m, and a 40 mm rocket from 882 to 884 m with the G80T and from 812 to 813 m with the G125T. To fly as before, set Nozzle exit diameter to 0. A diameter that you typed stays as it is.",
+      "WHAT DOES NOT CHANGE. 148 tester and example files were opened with v0.262 and with this release, and the 126 that fly as they open were flown. None of them flies one of these motors, and all give identical figures. The other nozzle exits are the same as before.",
+      "KNOWN LIMITS. The nozzle in your own motor is the reference. If you measure another exit, type it in."
+    ]
+  },
+  {
     "version": "0.262",
     "date": "2026-12-25",
     "title": "Faster flights with many motor tubes, recovery Dangers on Fly",
