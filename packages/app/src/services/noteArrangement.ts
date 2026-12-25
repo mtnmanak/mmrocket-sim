@@ -1,6 +1,6 @@
 import type { UnitSelection } from '../prefs/units.js';
 import { flightNotes, type FlightNote } from './flightNotes.js';
-import { canMuteNote, noteClass, NOTE_TIER_RANK, type NoteMode, type NoteMute } from './noteTypes.js';
+import { canMuteNote, noteClass, NOTE_TIER_RANK, NOTE_TYPES, type NoteMode, type NoteMute } from './noteTypes.js';
 import { recordedSafetyLimits, SAFETY_LIMIT_KEYS } from './safetyLimits.js';
 import { listAnd, type SimRun } from './simReport.js';
 import { isAcknowledged, type AckKey } from './warningAck.js';
@@ -125,6 +125,8 @@ export function flightDangerAlert(
   const visible = new Set(shown);
   const labels: string[] = [];
   let newDangers = 0;
+  const further = new Set<string>();
+  let unnamed = 0;
   let unchanged = 0;
   let cautions = 0;
   let information = 0;
@@ -133,7 +135,14 @@ export function flightDangerAlert(
     const repeated = !!matchesPrevious?.has(index);
     // A HIGH simulator warning is named too, whatever its tier: it is never folded either.
     if (note.tier === 'danger' ? !(repeated && comparableDanger(note)) : note.high && !repeated) {
-      if (note.tier === 'danger' && ++newDangers > 1) continue;
+      // The first new Danger in full, every further one by its short name: which
+      // checks failed must be heard, not only how many.
+      if (note.tier === 'danger' && ++newDangers > 1) {
+        const name = note.kind === 'warning' ? note.label : note.type && NOTE_TYPES[note.type].label;
+        if (name) further.add(name.trimEnd().replace(/[.!?]$/, ''));
+        else unnamed++;
+        continue;
+      }
       const label = (note.tier !== 'danger' && note.kind === 'warning' ? note.label : note.text).trimEnd();
       labels.push(/[.!?]$/.test(label) ? label : `${label}.`);
     } else if (note.tier === 'danger') unchanged++;
@@ -151,7 +160,8 @@ export function flightDangerAlert(
   ];
   return [
     ...(labels.length ? labels : ['No new dangers.']),
-    ...countPhrase(Math.max(0, newDangers - 1), 'more danger.', 'more dangers.'),
+    ...(newDangers > 1 ? [`${countPhrase(newDangers - 1, 'more danger', 'more dangers')[0]}${
+      further.size ? `: ${[...further, ...(unnamed ? [`${unnamed} other`] : [])].join(', ')}` : ''}.`] : []),
     ...(counts ? [`${labels.length ? 'Also ' : ''}${counts}.`] : []),
     ...(folded.length ? [`${folded.join(', ')}.`] : []),
   ].join(' ');

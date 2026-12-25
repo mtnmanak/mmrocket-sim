@@ -22,10 +22,12 @@ it('Dec21:S4a-12 and Dec21:S4a-b7 name the largest outlines first and count repe
   const points = Array.from({ length: MAX_FIN_OUTLINE_POINTS }, () => [0, 0]);
   const dense = Array.from({ length: 4 }, (_, i): ComponentNode =>
     ({ type: 'freeformfinset', name: `Dense ${i + 1}`, points }));
-  const small: ComponentNode = { type: 'freeformfinset', name: 'Small fin', points: [[0, 0], [0.01, 0.02], [0.03, 0]] };
+  const small: ComponentNode = { type: 'freeformfinset', name: 'Small fin', points: points.slice(0, 11) };
   const problem = (children: ComponentNode[]) =>
     combinedFinOutlineProblem({ components: [{ type: 'bodytube', children }] });
   expect.soft(problem([...dense, small])).toMatch(/simplifying these fin sets: “Dense 1”$/);
+  // Up to 10 points are free: the importers' 4-point stand-in must not refuse the design.
+  expect.soft(problem([...dense, { ...small, points: points.slice(0, 10) }])).toBeNull();
   const copies = dense.slice(0, 3).map(fin => ({ ...fin, name: 'Fins (copy)' }));
   expect(problem([...copies, ...dense])).toMatch(/simplifying these fin sets: “Fins \(copy\)” \(3 sets\)$/);
 });

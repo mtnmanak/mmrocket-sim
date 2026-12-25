@@ -5,10 +5,10 @@ import { schematicSvg, snapshotWithHeader, svgToImage } from './schematicExport.
 
 it('Dec21:S3a-15 exports titles and drawing ink without live selection controls', () => {
   const live = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  live.innerHTML = '<g><path tabindex="0" role="button" aria-label="Select Airframe" fill="var(--surface-1)" style="cursor: pointer"><title>Airframe</title></path><path style="cursor: grab"/></g>';
+  live.innerHTML = '<g><path tabindex="0" role="button" aria-label="Select Airframe" fill="var(--surface-1)" style="cursor: pointer"><title>Airframe</title></path><path role="button" aria-label="Select Nose &amp; cone" style="cursor: grab"/></g>';
   const exported = schematicSvg(live, 100, 400, 150,
     { name: 'Drawing', info: null, units: INITIAL_UNITS, withMotors: false, appVersion: '0.0' });
-  expect(exported).toContain('<title>Airframe</title>');
+  expect(exported.match(/<title>[^<]*<\/title>/g)).toEqual(['<title>Airframe</title>', '<title>Nose &amp; cone</title>']);
   expect(exported).not.toMatch(/tabindex|role="button"|aria-label="Select|var\(--surface-1\)|cursor/);
   expect(live.querySelector('[role="button"][tabindex="0"][aria-label="Select Airframe"]')).not.toBeNull();
   expect([...live.querySelectorAll('path')].map(path => path.style.cursor)).toEqual(['pointer', 'grab']);

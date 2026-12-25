@@ -131,7 +131,8 @@ it.each([4, 5])('Dec21:S4a-12 gates combined outline work before building (%s de
   const points = Array.from({ length: 5000 }, (_, i) =>
     [i / 4999, i === 4999 ? 0 : Math.sin(Math.PI * i / 4999) / 10]);
   const fins = Array.from({ length: count }, (_, i) => ({ type: 'freeformfinset' as const, name: `Outline ${i + 1}`, points }));
-  input.tree.components[0]!.children!.push(...fins);
+  // The importers put a 4-point outline in place of one beyond their budget: it must not refuse the build.
+  input.tree.components[0]!.children!.push(...fins, { type: 'freeformfinset', name: 'Replaced', points: [[0, 0], [0.02, 0.03], [0.05, 0.03], [0.05, 0]] });
   const { handles, calls } = recordingFactory();
   const result = buildDesign(input, handles);
   if (count === 5) {

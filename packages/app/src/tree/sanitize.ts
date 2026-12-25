@@ -603,7 +603,9 @@ export function combinedFinOutlineProblem(tree: RocketTree, hiddenIds?: Readonly
     for (const node of nodes) {
       if (node.id && hiddenIds?.has(node.id)) continue;
       if (node.type === 'freeformfinset' && Array.isArray(node['points'])
-        && node['points'].length <= MAX_FIN_OUTLINE_POINTS) {
+        // A few points cost nothing, and the importers put a 4-point outline in
+        // place of one beyond their budget: that file must still build.
+        && node['points'].length > 10 && node['points'].length <= MAX_FIN_OUTLINE_POINTS) {
         outlines.push({ node, pointCount: node['points'].length });
       }
       visit(node.children ?? []);

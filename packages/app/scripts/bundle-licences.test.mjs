@@ -19,6 +19,7 @@ it('Dec21:S5b-1 and Dec21:S5b-2 emit the GPL and the notices for rendered module
       [join(root, 'node_modules', 'unused', 'index.js')]: { renderedLength: 0 },
       [fileURLToPath(import.meta.url)]: { renderedLength: 1 },
       '/@vite-plugin-pwa/virtual:pwa-register': { renderedLength: 1 },
+      '\0@oxc-project+runtime@9.8.7/helpers/x.js': { renderedLength: 1 },
     } };
     const files = new Map();
     const { plugin, workerPlugin } = bundleLicences();
@@ -37,6 +38,7 @@ it('Dec21:S5b-1 and Dec21:S5b-2 emit the GPL and the notices for rendered module
     expect(notices).toContain('@example/rendered 1.0.0 — MIT\n\nFixture permission text');
     expect(notices).toContain('@example/worker-only 1.0.0 — MIT\n\nWorker permission text');
     expect(notices).toContain('vite-plugin-pwa ');
+    expect(notices).toContain('@oxc-project/runtime 9.8.7 — MIT\n\nSources:');
     expect(notices).toContain('@trickfilm400/rollup-plugin-off-main-thread ');
     const gradle = readFileSync(new URL('../../../engine-java/build.gradle', import.meta.url), 'utf8');
     const teaVM = gradle.match(/id 'org\.teavm' version '([^']+)'/)[1];

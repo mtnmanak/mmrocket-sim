@@ -13,7 +13,7 @@ const virtualRuntime = new Map([
   ['vite', 'vite'],
   ['rolldown', 'rolldown'],
 ]);
-const oxcVersion = '0.160.0';
+const oxcPrefix = '@oxc-project+runtime@';
 
 function packageDirectory(id) {
   return id.replace(/^\0/, '').replaceAll('\\', '/').split('?')[0]
@@ -76,7 +76,7 @@ export function bundleLicences() {
         const licence = readFileSync(rootLicence);
         const packages = new Set();
         const ids = new Set([...renderedIds(bundle), ...Object.keys(bundle).flatMap(name => workers.get(name) ?? [])]);
-        let oxc = false;
+        let oxcVersion = null;
         for (const id of ids) {
           const dir = packageDirectory(id);
           if (dir) {
@@ -94,9 +94,9 @@ export function bundleLicences() {
               packages.add(dirname(requireFromApp.resolve(`${name}/package.json`)));
               continue;
             }
-            if (prefix.startsWith('@oxc-project+runtime@')) {
-              if (prefix !== `@oxc-project+runtime@${oxcVersion}`) throw new Error(`Missing licence text for ${prefix}`);
-              oxc = true;
+            if (prefix.startsWith(oxcPrefix)) {
+              // Its version moves with Vite in most dependency updates; the licence text does not.
+              oxcVersion = prefix.slice(oxcPrefix.length);
               continue;
             }
             if (id === '\0virtual:mmr-brand-tokens') continue;
@@ -130,8 +130,8 @@ export function bundleLicences() {
           this.warn(message);
           throw new Error(message);
         }
-        if (oxc) {
-          const grants = readFileSync(new URL('./licences/oxc-runtime-0.160.0.txt', import.meta.url), 'utf8').trimEnd();
+        if (oxcVersion) {
+          const grants = readFileSync(new URL('./licences/oxc-runtime.txt', import.meta.url), 'utf8').trimEnd();
           thirdParty.push(`@oxc-project/runtime ${oxcVersion} — MIT\n\n${grants}`);
         }
         const notices = [

@@ -684,7 +684,7 @@ it('keeps legacy comments visible and announces only the unacknowledged Danger n
   const [landing, ...others] = flightNotes(saved, units.INITIAL_UNITS).comments.map(note => note.text);
   expect(flightDangerAlert(saved, units.INITIAL_UNITS, [], [])).toContain(landing);
   expect(flightDangerAlert(saved, units.INITIAL_UNITS, [saved.commentAcks![0]!], []))
-    .toBe(`${others[0]} 1 more danger. 1 acknowledged.`);
+    .toBe(`${others[0]} 1 more danger: Landing rate. 1 acknowledged.`);
   const legacy = { ...saved, commentAcks: undefined, commentTypes: undefined };
   render(<SimRunDetails run={legacy} warningAck={{ acks: [saved.commentAcks![0]!], onChange: () => {} }} />);
   expect(host.querySelector('.flight-notes')?.textContent).toContain(landing);

@@ -205,7 +205,16 @@ export function schematicSvg(
     node.removeAttribute('tabindex');
     if (node.getAttribute('role') === 'button') {
       node.removeAttribute('role');
-      if (node.getAttribute('aria-label')?.startsWith('Select ')) node.removeAttribute('aria-label');
+      const label = node.getAttribute('aria-label');
+      if (label?.startsWith('Select ')) {
+        node.removeAttribute('aria-label');
+        // The layout titles only the internal parts; the others keep their name here.
+        if (![...node.children].some(child => child.localName === 'title')) {
+          const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+          title.textContent = label.slice('Select '.length);
+          node.prepend(title);
+        }
+      }
     }
     for (const attr of node.attributes) {
       const value = exportSvgAttribute(attr.name, attr.value);

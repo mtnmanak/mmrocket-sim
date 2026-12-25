@@ -203,6 +203,7 @@ function compactChangelog(): Plugin {
  */
 function precacheCoversBuild(): Plugin {
   let outDir = '';
+  let written = false;
   return {
     name: 'precache-covers-build',
     apply: 'build',
@@ -210,10 +211,15 @@ function precacheCoversBuild(): Plugin {
     configResolved(config) {
       outDir = resolve(config.root, config.build.outDir);
     },
+    buildStart() { written = false; },
+    writeBundle() { written = true; },
     closeBundle: {
       order: 'post',
       sequential: true,
       handler() {
+        // A build that failed earlier has no files to check: a complaint here
+        // about a missing index.html would hide the real reason.
+        if (!written) return;
         const worker = resolve(outDir, 'sw.js');
         const source = readFileSync(worker, 'utf8');
         const dupes = duplicatePrecacheUrls(source);

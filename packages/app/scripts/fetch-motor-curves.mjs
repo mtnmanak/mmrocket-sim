@@ -370,7 +370,8 @@ export async function fetchCurves(motors, {
         }
         if (missing.length) {
           problems.push(`${missing.length} held simulator file(s) missing: `
-            + missing.map(file => noteField(file.simfileId)).join(', '));
+            + missing.map(file => noteField(file.simfileId)).join(', ')
+            + '. If upstream withdrew or replaced them, refresh locally with --allow-partial, then without it, and bring the result to main');
         }
         const changedSamples = held.filter(file => {
           const fresh = byId.get(file.simfileId);
