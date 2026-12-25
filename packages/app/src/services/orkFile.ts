@@ -510,8 +510,21 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
 
   const ignored = new Set<string>();
   const notes: string[] = encodingNote ? [encodingNote] : [];
+  // Most note producers append directly. Index new entries when a scalar
+  // setter needs membership, and account for the one in-place rename below.
+  const noteCounts = new Map<string, number>();
+  let indexedNotes = 0;
+  const addNoteCount = (note: string, change: number) => {
+    const count = (noteCounts.get(note) ?? 0) + change;
+    if (count === 0) noteCounts.delete(note);
+    else noteCounts.set(note, count);
+  };
+  const hasNote = (note: string) => {
+    while (indexedNotes < notes.length) addNoteCount(notes[indexedNotes++]!, 1);
+    return noteCounts.has(note);
+  };
   if (oversizedSimulations) cautionNote(notes, 'I03.stored-flight-size', oversizedFlightDataMessage(oversizedSimulations));
-  const text = (el: XmlElement, selector: string): string | null => scalarText(el, selector, notes);
+  const text = (el: XmlElement, selector: string): string | null => scalarText(el, selector, notes, null, undefined, hasNote);
   // Format 1.10 is the newest the app understands (and the format we write).
   const newerFormat = fileVersion > 110;
   if (newerFormat) {
@@ -766,8 +779,23 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
 
   // Null matches any configuration, and an empty id matches unkeyed blocks.
   const duplicateBlocks = new WeakMap<XmlElement, Set<string>>();
+  const blocksByElement = new WeakMap<XmlElement, Map<string, Map<string | null, XmlElement[]>>>();
   const configBlocks = (el: XmlElement, tag: string, id: string | null): XmlElement[] => {
-    const blocks = Array.from(el.children).filter(c => c.tagName === tag && (id === null || (c.getAttribute('configid') ?? '') === id));
+    let byTag = blocksByElement.get(el);
+    if (!byTag) {
+      byTag = new Map();
+      for (const child of Array.from(el.children)) {
+        let byId = byTag.get(child.tagName);
+        if (!byId) byTag.set(child.tagName, byId = new Map());
+        for (const key of [null, child.getAttribute('configid') ?? '']) {
+          let list = byId.get(key);
+          if (!list) byId.set(key, list = []);
+          list.push(child);
+        }
+      }
+      blocksByElement.set(el, byTag);
+    }
+    const blocks = byTag.get(tag)?.get(id) ?? [];
     const key = JSON.stringify([tag, id]);
     const seen = duplicateBlocks.get(el) ?? new Set<string>();
     if (blocks.length > 1 && !seen.has(key)) {
@@ -857,7 +885,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       const o: SeparationTuple = { separationEvent: 'ejection', separationDelay: 0, separationAltitude: 200 };
       // Like deployment, a partial block inherits each bare field (audit 2026-10-11, S1a-1).
       for (const src of [el, ...blocks]) {
-        o.separationEvent = scalarText(src, ':scope > separationevent', notes, o.separationEvent)!;
+        o.separationEvent = scalarText(src, ':scope > separationevent', notes, o.separationEvent, undefined, hasNote)!;
         if (src.querySelector(':scope > separationdelay')) {
           o.separationDelay = num(src, 'separationdelay', o.separationDelay, notes, undefined, { inherited: true });
         }
@@ -877,6 +905,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   /** `designation|text` pairs whose missing or unreadable delay is already named (resolveRef). */
   const unreadDelays = new Set<string>();
   const malformedDelayEvidence = new Map<string, PluggedMotorEvidence>();
+  const recordedDelayMounts = new Map<PluggedMotorEvidence, Set<string>>();
   const unreadDimensions = new Set<string>();
   const nozzleExitsByMount = new Map<string, number>();
   const invalidExitAction = 'the exit is left out and the published one is used when available';
@@ -1027,10 +1056,13 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       const { text: delayText, value: delayValue } = delay;
       if (node.id && Number.isNaN(delayValue)) {
         const configId = motorEl.getAttribute('configid') || null;
+        const key = JSON.stringify([node.id, configId]);
         for (const evidence of malformedDelays) {
-          if (!evidence.mounts.some(mount => mount.mountId === node.id && mount.configId === configId)) {
-            evidence.mounts.push({ mountId: node.id, configId });
-          }
+          let seen = recordedDelayMounts.get(evidence);
+          if (!seen) recordedDelayMounts.set(evidence, seen = new Set());
+          if (seen.has(key)) continue;
+          seen.add(key);
+          evidence.mounts.push({ mountId: node.id, configId });
         }
       }
       if (!motorExitEvidence.has(motorEl) && (fileVersion >= 111 || nozzleExitsByMount.size)) {
@@ -1113,7 +1145,12 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       const seen = pluggedNotes.get(ref.designation);
       if (seen) {
         seen.evidence.mounts.push({ mountId: node.id });
-        renameNote(notes, seen.at, pluggedMotorText(seen.evidence));
+        const updated = pluggedMotorText(seen.evidence);
+        if (seen.at < indexedNotes) {
+          addNoteCount(notes[seen.at]!, -1);
+          addNoteCount(updated, 1);
+        }
+        renameNote(notes, seen.at, updated);
       } else {
         const evidence = { designation: ref.designation, mounts: [{ mountId: node.id }] };
         pluggedNotes.set(ref.designation, { at: notes.length, evidence });
@@ -5304,7 +5341,7 @@ const EXACT_SCALAR_ENUMS = new Set(['clusterconfiguration', 'fairingshape', 'fai
 
 /** All importer text reads use the same replay as numeric and atomic setters. */
 function scalarText(el: XmlElement, selector: string, notes?: string[], fallback: string | null = null,
-  onValid?: (field: XmlElement) => void): string | null {
+  onValid?: (field: XmlElement) => void, hasNote?: (note: string) => boolean): string | null {
   const tag = selector.split('>').at(-1)!.trim();
   const key = SCALAR_ENUM_KEYS[tag];
   const values = SCALAR_ENUMS[tag] ?? (key ? ENUM_LIMITS[el.tagName]?.[key]?.values
@@ -5334,7 +5371,7 @@ function scalarText(el: XmlElement, selector: string, notes?: string[], fallback
         + `nor desktop OpenRocket knows. It opens on ${opensOn}; Geodetic calculations, in the Launch panel, changes it.`;
     }
     if (tag === 'ignitionevent') note = `Motor ${noteField(numberOwner(el))}: the file's ignition event “${noteField(raw)}” is not one OpenRocket knows, so it ${previous === null ? 'lights on Automatic' : 'keeps its previous ignition event'}. Desktop OpenRocket ignores it too, with a warning.`;
-    if (!notes.includes(note)) cautionNote(notes, tag === 'ignitionevent' ? 'I11.ignition-event'
+    if (!(hasNote?.(note) ?? notes.includes(note))) cautionNote(notes, tag === 'ignitionevent' ? 'I11.ignition-event'
       : tag === 'separationevent' ? 'I21.separation-event' : tag === 'geodeticmethod' ? 'I24.geodetic-unknown'
         : tag === 'crosssection' && previous === null ? 'I04.limits' : 'I04.enum', note);
   });

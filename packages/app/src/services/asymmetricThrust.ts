@@ -1,4 +1,4 @@
-import type { ComponentNode, EngineWarning, FlightResult, MotorSpec, RocketTree } from '@online-openrocket/engine';
+import type { ComponentNode, EngineWarning, FlightEvent, FlightResult, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { boosterBranches } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import { aftLayout } from '../tree/aftLayout.js';
@@ -157,30 +157,58 @@ export function asymmetricThrustWarnings(
     }).map(source => [stageKeys.get(stageOf.get(source)), source]);
     return JSON.stringify([stageKeys.get(owner), trigger(id), sources]);
   };
-  const recordedIgnition = (id: string) => events.filter(e => e.type === 'IGNITION'
-    && e.motorMountId === id && Number.isFinite(e.time)).map(e => e.time);
+  const ignitions = new Map<string, number[]>();
+  const ignitionTimes = new Map<string, number>();
+  const burnouts = new Map<string, number>();
+  const charges = new Map<string, number>();
+  const earliestSeparation = new Map<string, number>();
+  const separationSources = new Set<string | undefined>();
+  const recordEarliest = (times: Map<string, number>, id: string, time: number) => {
+    times.set(id, Math.min(times.get(id) ?? Infinity, time));
+  };
+  for (const event of events) {
+    const { type, motorMountId, sourceId, time } = event;
+    if (type === 'STAGE_SEPARATION') separationSources.add(sourceId);
+    if (!Number.isFinite(time)) continue;
+    if (type === 'STAGE_SEPARATION' && sourceId !== undefined) recordEarliest(earliestSeparation, sourceId, time);
+    if (motorMountId === undefined) continue;
+    if (type === 'BURNOUT') recordEarliest(burnouts, motorMountId, time);
+    if (type === 'EJECTION_CHARGE') recordEarliest(charges, motorMountId, time);
+    if (type === 'IGNITION') {
+      recordEarliest(ignitionTimes, motorMountId, time);
+      const times = ignitions.get(motorMountId) ?? [];
+      times.push(time);
+      ignitions.set(motorMountId, times);
+    }
+  }
   // The first separation on a detached branch created it. Later separations
   // create child branches, even if the stages have the same name.
   const boosters = result ? boosterBranches(result) : [];
   const landings = branchLandings(result ? [result, ...boosters] : []);
-  const detached = boosters.map(branch => ({
-    branch, sourceId: branch.events.find(e => e.type === 'STAGE_SEPARATION')?.sourceId,
-  }));
-  const unidentifiedBranch = detached.some(b => b.sourceId === undefined);
-  const separationSources = new Set(events.filter(e => e.type === 'STAGE_SEPARATION').map(e => e.sourceId));
+  const detached = new Map<string, typeof boosters[number] | undefined>();
+  let unidentifiedBranch = false;
+  for (const branch of boosters) {
+    const sourceId = branch.events.find(e => e.type === 'STAGE_SEPARATION')?.sourceId;
+    if (sourceId === undefined) unidentifiedBranch = true;
+    else detached.set(sourceId, detached.has(sourceId) ? undefined : branch);
+  }
   const carryingBranch = (stage: ComponentNode | undefined) => {
     for (let owner = stage; owner && owner !== serial[0]; owner = parent.get(owner)) {
-      const matches = owner.id === undefined ? [] : detached.filter(b => b.sourceId === owner.id);
-      if (matches.length === 1) return matches[0]!.branch;
-      if (matches.length || unidentifiedBranch || separationSources.has(owner.id)) return undefined;
+      if (owner.id !== undefined && detached.has(owner.id)) return detached.get(owner.id);
+      if (unidentifiedBranch || separationSources.has(owner.id)) return undefined;
     }
     return result;
   };
+  const stopByBranch = new Map<readonly FlightEvent[], FlightEvent | undefined>();
   const flightBoundary = (stage: ComponentNode | undefined, id?: string) => {
     const probe = id === undefined ? undefined : result?.delayProbe?.branches.find(b => b.mountIds.includes(id));
     const carrier = carryingBranch(stage);
     const data = probe ?? carrier;
-    const stop = data?.events?.find(e => (e.type === 'GROUND_HIT' || e.type === 'SIM_ABORT') && Number.isFinite(e.time));
+    const trace = data?.events;
+    if (trace && !stopByBranch.has(trace)) {
+      stopByBranch.set(trace, trace.find(e => (e.type === 'GROUND_HIT' || e.type === 'SIM_ABORT') && Number.isFinite(e.time)));
+    }
+    const stop = trace && stopByBranch.get(trace);
     const landing = carrier && landings.get(carrier);
     const inheritedLanding = landing?.inherited ? landing.time : undefined;
     const end = inheritedLanding ?? stop?.time ?? data?.series?.time?.at(-1)
@@ -210,16 +238,13 @@ export function asymmetricThrustWarnings(
     for (const [source, lower] of installed) {
       const lowerStage = stageOf.get(source);
       if (!lowerStage || parent.get(lowerStage) !== owner) continue;
-      const eventType = event === 'burnout' ? 'BURNOUT' : 'EJECTION_CHARGE';
-      const recorded = events.filter(e => e.type === eventType && e.motorMountId === source
-        && Number.isFinite(e.time)).map(e => e.time);
-      if (recorded.length) { times.push(...recorded); continue; }
+      const recorded = (event === 'burnout' ? burnouts : charges).get(source);
+      if (recorded !== undefined) { times.push(recorded); continue; }
       const burn = lower.spec.times.at(-1);
       const delay = event === 'burnout' ? 0 : lower.spec.ejectionDelay;
       if (burn === undefined || !Number.isFinite(delay)) continue;
-      const ignition = recordedIgnition(source);
-      if (!ignition.length && trigger(source) === 'launch') ignition.push(lower.ignition.delay);
-      if (ignition.length) times.push(Math.min(...ignition) + burn + delay);
+      const ignition = ignitionTimes.get(source) ?? (trigger(source) === 'launch' ? lower.ignition.delay : undefined);
+      if (ignition !== undefined) times.push(ignition + burn + delay);
       // A pending middle-stage ignition leaves its own burnout/ejection
       // pending too. Infinity marks an unchecked future trigger, not a
       // predicted absolute time; an earlier known trigger still takes priority.
@@ -232,23 +257,21 @@ export function asymmetricThrustWarnings(
   aftLayout(tree, 0, dimensions, undefined, (id, y, z) => {
     const motor = installed.get(id)!;
     const { end, landed, aborted } = boundaries.get(id)!;
-    const recorded = recordedIgnition(id).filter(time => !landed || time <= end);
+    const recorded = (ignitions.get(id) ?? []).filter(time => !landed || time <= end);
     const launchClock = trigger(id) === 'launch';
     // A pending stage trigger can still warrant unknown-timing advice. A
     // launch-clock ignition after a recorded landing contributes no burn.
     if (result && !recorded.length && (landed && launchClock || !aborted && !endedBeforeIgnition(id))) return;
     const ignition = recorded.length ? Math.min(...recorded)
       : launchClock && (!result || motor.ignition.delay > end) ? motor.ignition.delay : null;
-    const carryingStages = new Set<string>();
+    let separation = Infinity;
     // A parent strap-on takes every nested assembly with it when it separates.
     // Serial stages already have independent balance groups below.
     for (let owner = stageOf.get(id); owner?.type === 'parallelstage'; owner = parent.get(owner)) {
-      if (owner.id) carryingStages.add(owner.id);
+      if (owner.id) separation = Math.min(separation, earliestSeparation.get(owner.id) ?? Infinity);
     }
-    const separations = events.filter(e => e.type === 'STAGE_SEPARATION'
-      && e.sourceId !== undefined && carryingStages.has(e.sourceId) && Number.isFinite(e.time)).map(e => e.time);
     allSites.push({ mountId: id, name: Object.hasOwn(mountNames, id) ? mountNames[id]! : mountName(findNode(tree, id)), y, z, spec: motor.spec, ignition,
-      ...(separations.length ? { separation: Math.min(...separations) } : {}) });
+      ...(separation === Infinity ? {} : { separation }) });
   });
   // One serial stage and all of its parallel stages share a whole-burn grid,
   // peak and radius. A separated strap-on stops contributing at separation.

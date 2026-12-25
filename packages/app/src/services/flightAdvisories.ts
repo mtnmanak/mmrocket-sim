@@ -203,6 +203,15 @@ export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly Cha
   // The kernel writes each parent branch before its detached branches. Save
   // the parent's current lower boundary before splitting it at a separation.
   const endAtSeparation = new Map<number, number | undefined>();
+  type ChargeEvent = 'BURNOUT' | 'EJECTION_CHARGE';
+  const chargeKey = (kind: ChargeTarget['kind'], scope: string, type: ChargeEvent) => JSON.stringify([kind, scope, type]);
+  const candidateEvents = new Map<string, ((target: ChargeTarget, requireTrigger: boolean) => boolean)[]>();
+  const deployed = new Set<string>();
+  const ignited = new Set<string>();
+  const separated = new Set<string>();
+  const unnamedSeparations = new Set<string>();
+  let anyUnnamedSeparation = false;
+  let firstSeparatedRank = Infinity;
   const branches = [result, ...boosterBranches(result)].map(({ events }, index) => {
     const cuts = events.flatMap((event, i) => event.type === 'STAGE_SEPARATION'
       ? [{ event, i, stage: stageOrder.get(event.sourceId ?? '') }] : []);
@@ -255,28 +264,55 @@ export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly Cha
     };
     return { events, carries, autoUsesCharge, aborted: events.some(event => event.type === 'SIM_ABORT') };
   });
-  const reaches = (target: ChargeTarget, type: 'BURNOUT' | 'EJECTION_CHARGE', requireTrigger = true) =>
-    branches.some(({ events, carries, autoUsesCharge, aborted }) => (type !== 'BURNOUT' || !aborted) && events.some((event, i) => {
-      const id = event.motorMountId;
-      if (event.type !== type || id === undefined || (type === 'BURNOUT' && !plugged.has(id))
-        || sourceScope(id, target.kind) !== target.scope) return false;
-      const shared = carries(id, target.id, event, i);
-      return requireTrigger ? shared === true && autoUsesCharge(target, event, i) : shared !== false;
-    }));
+  for (const { events, carries, autoUsesCharge, aborted } of branches) {
+    for (const [i, event] of events.entries()) {
+      const { type, sourceId, motorMountId } = event;
+      if (type === 'RECOVERY_DEVICE_DEPLOYMENT' && sourceId !== undefined) deployed.add(sourceId);
+      if (type === 'IGNITION' && motorMountId !== undefined) ignited.add(motorMountId);
+      if (type === 'STAGE_SEPARATION') {
+        if (sourceId !== undefined) separated.add(sourceId);
+        if (!sourceId) {
+          if (event.source) unnamedSeparations.add(noteField(event.source));
+          else anyUnnamedSeparation = true;
+        }
+        firstSeparatedRank = Math.min(firstSeparatedRank, stageOrder.get(sourceId ?? '') ?? Infinity);
+      }
+      if (motorMountId === undefined || !(type === 'EJECTION_CHARGE'
+        || (type === 'BURNOUT' && !aborted && plugged.has(motorMountId)))) continue;
+      for (const kind of ['recovery', 'separation', 'ignition'] as const) {
+        const scope = sourceScope(motorMountId, kind);
+        if (scope === undefined) continue;
+        const key = chargeKey(kind, scope, type);
+        const candidates = candidateEvents.get(key) ?? [];
+        candidates.push((target, requireTrigger) => {
+          const shared = carries(motorMountId, target.id, event, i);
+          return requireTrigger ? shared === true && autoUsesCharge(target, event, i) : shared !== false;
+        });
+        candidateEvents.set(key, candidates);
+      }
+    }
+  }
+  const reachAnswers = new Map<string, boolean>();
+  const reaches = (target: ChargeTarget, type: ChargeEvent, requireTrigger = true) => {
+    const key = chargeKey(target.kind, target.scope, type);
+    // At a given source scope, carrier ownership depends on the target's
+    // stage and automatic setting. Its name and individual part ID do not enter it.
+    const answerKey = JSON.stringify([key, stageOf(target.id), !!target.automatic, requireTrigger]);
+    let answer = reachAnswers.get(answerKey);
+    if (answer === undefined) {
+      answer = candidateEvents.get(key)?.some(check => check(target, requireTrigger)) ?? false;
+      reachAnswers.set(answerKey, answer);
+    }
+    return answer;
+  };
   // "It stayed attached" is only known once the whole flight is in: a recording that stops early can still have a
   // charge to come, and a stage dropped above this one takes it along (the kernel cuts every higher stage number).
   const landed = result.events.some(event => event.type === 'GROUND_HIT');
-  const takenAlong = (target: ChargeTarget) => branches.some(({ events }) => events.some(event =>
-    event.type === 'STAGE_SEPARATION' && event.sourceId !== target.id
-    && (stageOrder.get(event.sourceId ?? '') ?? Infinity) < stageOrder.get(target.id)!));
   const affected = targets.filter(target => {
-    if (target.kind === 'separation' && (!landed || takenAlong(target))) return false;
-    const acted = branches.some(({ events }) => events.some(e => {
-      if (target.kind === 'separation') return e.type === 'STAGE_SEPARATION'
-        && (e.sourceId === target.id || (!e.sourceId && (!e.source || noteField(e.source) === target.name)));
-      return target.kind === 'recovery' ? e.type === 'RECOVERY_DEVICE_DEPLOYMENT' && e.sourceId === target.id
-        : e.type === 'IGNITION' && e.motorMountId === target.id;
-    }));
+    if (target.kind === 'separation' && (!landed || firstSeparatedRank < stageOrder.get(target.id)!)) return false;
+    const acted = target.kind === 'separation'
+      ? separated.has(target.id) || anyUnnamedSeparation || unnamedSeparations.has(target.name)
+      : target.kind === 'recovery' ? deployed.has(target.id) : ignited.has(target.id);
     // The missed action is observed, so it is reported whenever a plugged burnout could have been its trigger (a branch
     // known to exclude the target never counts). Naming the plug as the cause needs affirmative ownership, below.
     return !acted && reaches(target, 'BURNOUT', false) && !reaches(target, 'EJECTION_CHARGE');

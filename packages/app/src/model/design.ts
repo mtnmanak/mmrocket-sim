@@ -228,9 +228,9 @@ export function installedMotorLabel(label: string, count: number): string {
  * would read as "No motors".
  */
 export function savedConfigLabel(c: SavedConfig, tree?: RocketTree,
-  labelFor: (motor: MountMotor, id: string) => string = configuredMountMotorLabel): string {
+  labelFor: (motor: MountMotor, id: string) => string = configuredMountMotorLabel,
+  count: (id: string) => number = id => tree ? mountMotorCount(tree, id) : 1): string {
   if (c.name) return c.name;
-  const count = (id: string) => tree ? mountMotorCount(tree, id) : 1;
   const refs = Object.entries(c.unmatchedRefs ?? {});
   const labels = [
     ...Object.entries(c.motors).map(([id, m]) => installedMotorLabel(labelFor(m, id), count(id))),
@@ -244,9 +244,9 @@ export function savedConfigLabel(c: SavedConfig, tree?: RocketTree,
 }
 
 /** Name the working configuration separately from the refusal recorded at import. */
-export function loadoutRefusalMessage(config: SavedConfig | undefined, tree: RocketTree): string | undefined {
+export function loadoutRefusalMessage(config: SavedConfig | undefined, tree: RocketTree, count?: (id: string) => number): string | undefined {
   if (!config?.motorLoadoutRefusal) return undefined;
-  return `Flight configuration “${noteField(savedConfigLabel(config, tree))}”. ${loadoutRefusalEvidence(config.motorLoadoutRefusal)}`;
+  return `Flight configuration “${noteField(savedConfigLabel(config, tree, undefined, count))}”. ${loadoutRefusalEvidence(config.motorLoadoutRefusal)}`;
 }
 
 export interface StatedGuide {

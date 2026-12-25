@@ -105,12 +105,13 @@ export function deleteConfig(savedConfigs: SavedConfig[], activeConfigId: string
  */
 export function padMassSetKey(
   tree: RocketTree, motors: Record<string, MountMotor>, refs: Record<string, OrkMotorRef> = {},
+  countMount: (id: string) => number = id => mountMotorCount(tree, id),
 ): string {
   return motorSetIdentity([
     ...Object.entries(motors).map(([id, mm]) =>
-      [id, motorIdentity(mm.meta, mm.spec.designation), mountMotorCount(tree, id)] as const),
+      [id, motorIdentity(mm.meta, mm.spec.designation), countMount(id)] as const),
     ...Object.entries(refs).map(([id, ref]) =>
-      [id, `unmatched:${ref.designation}`, mountMotorCount(tree, id)] as const),
+      [id, `unmatched:${ref.designation}`, countMount(id)] as const),
   ]);
 }
 

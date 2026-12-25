@@ -45,7 +45,8 @@ import type { TreeHistory } from '../hooks/useTreeHistory.js';
 import { numOrNull } from '../tree/nodeNum.js';
 import { findShroudCandidates, type ShroudCandidate } from '../tree/shroudConvert.js';
 import {
-  applyStageNozzles, asStageNodes, emptyTree, findNode, motorMounts, mountName, mountsIn, normalizeTree, primaryMountOf, updateNode,
+  applyStageNozzles, asStageNodes, emptyTree, findNode, motorMounts, mountMotorCount, mountName, mountsIn, normalizeTree,
+  primaryMountOf, primaryMountSelector, updateNode,
 } from '../tree/treeModel.js';
 
 /**
@@ -618,6 +619,17 @@ export function planImport(
     }
   }
   const nextConfigs: SavedConfig[] = [];
+  let selectPrimary: ReturnType<typeof primaryMountSelector> | undefined;
+  const countMounts = (tree: RocketTree) => {
+    const counts = new Map<string, number>();
+    return (id: string) => {
+      let count = counts.get(id);
+      if (count === undefined) counts.set(id, count = mountMotorCount(tree, id));
+      return count;
+    };
+  };
+  const normalizedCount = countMounts(importedTree);
+  const sourceCount = countMounts(imported.tree);
   let padMassTrouble = false;
   // A weighing lost from ANY configuration is a Caution the receipt must show
   // as a warning (W2E S7c-b8); only the selected one is motor trouble.
@@ -698,7 +710,8 @@ export function planImport(
     // object is replaced in both places, never mutated. Any configuration
     // without a primary loses the value and is named in the open receipt.
     if (validPadMass) {
-      const primary = primaryMountOf(importedTree, Object.keys(cfg.motors));
+      selectPrimary ??= primaryMountSelector(importedTree);
+      const primary = selectPrimary(Object.keys(cfg.motors));
       if (weighingMismatch) {
         if (cfg.id === chosenId) padMassTrouble = true;
         padMassDropped = true;
@@ -715,7 +728,7 @@ export function planImport(
         // is keyed by too, or an imported pad mass would read 'stale-set' the
         // moment it is opened (on any design whose mount sits inside a pod
         // set, before the two copies were made one).
-        const key = cfg.padMassLegacy ? LEGACY_PAD_MASS_KEY : padMassSetKey(importedTree, cfgMotors, cfgUnmatchedRefs);
+        const key = cfg.padMassLegacy ? LEGACY_PAD_MASS_KEY : padMassSetKey(importedTree, cfgMotors, cfgUnmatchedRefs, normalizedCount);
         if (cfgMotors[primary]) {
           cfgMotors[primary] = { ...cfgMotors[primary], padMassKg, padMassWeighedWith: key };
         } else if (cfgUnmatchedRefs[primary]) {
@@ -795,7 +808,8 @@ export function planImport(
     const index = notes.indexOf(entry.text);
     if (config && index !== -1) {
       // Reworded in place; the line keeps its producer's tier.
-      renameNote(notes, index, entry.text.replace(`“${entry.label}”`, () => `“${noteField(savedConfigLabel(config, imported.tree))}”`));
+      renameNote(notes, index, entry.text.replace(`“${entry.label}”`, () =>
+        `“${noteField(savedConfigLabel(config, imported.tree, undefined, sourceCount))}”`));
     }
   }
   // A stage whose stated launch weight still holds an unidentified motor's
@@ -809,7 +823,7 @@ export function planImport(
   //
   for (const config of nextConfigs) {
     if (config.motorLoadoutRefusal && !notes.includes(noteText(config.motorLoadoutRefusal))) {
-      const refusal = loadoutRefusalMessage(config, importedTree);
+      const refusal = loadoutRefusalMessage(config, importedTree, normalizedCount);
       if (refusal) cautionNote(notes, 'I12.loadout-refused', refusal, { configuration: config.id });
     }
   }

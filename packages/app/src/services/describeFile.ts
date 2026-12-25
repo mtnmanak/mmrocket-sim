@@ -7,7 +7,8 @@ import { flownDeployEvent, type DeployEvent } from '../tree/deployEvent.js';
 import { kernelNum } from '../tree/kernelDefaults.js';
 import { motorLengthLimit } from '../tree/motorLength.js';
 import { num, numOpt } from '../tree/nodeNum.js';
-import { maxBodyDiameter, mountBore } from '../tree/scaleRocket.js';
+import { maxResolvedBodyDiameter, mountBore } from '../tree/scaleRocket.js';
+import { resolveTransitionRadii } from '../tree/transitionRadii.js';
 import { DISPLAY_NAME } from '../tree/schema.js';
 import { enclosingCopyCount, findNode, flownInstanceCount, hasParallelStage, launchMountOf, motorMountPaths, motorMounts, mountPlacementAndCount, nameOr, stageIndexOf, stages } from '../tree/treeModel.js';
 import { hasAssumedMotorBore } from './assumedBore.js';
@@ -229,6 +230,7 @@ function describeStages(tree: RocketTree, rocket: OrkRocket, info: StaticInfo) {
   const owners = new Map<ComponentNode, DescribedStage>();
   const entries: DescribedStage[] = [];
   const missingExtents = new Map<string, DescribedStage>();
+  let diameterTree: RocketTree | undefined;
   const groups = stages(tree).map((stage, stageIndex) => {
     const bodyIds = new Map<DescribedStage, Set<string>>();
     const add = (node: ComponentNode, kind: DescribedStage['kind'], name: string, count: number): DescribedStage => {
@@ -292,7 +294,8 @@ function describeStages(tree: RocketTree, rocket: OrkRocket, info: StaticInfo) {
         entry.foreM = fore;
         entry.lengthM = aft - fore;
       }
-      entry.maxDiameterM = maxBodyDiameter(tree, node => !!node.id && ids.has(node.id));
+      diameterTree ??= resolveTransitionRadii(tree);
+      entry.maxDiameterM = maxResolvedBodyDiameter(diameterTree, node => !!node.id && ids.has(node.id));
     }
     return { stage, core, strapOns, merged, mergeOverrides };
   });

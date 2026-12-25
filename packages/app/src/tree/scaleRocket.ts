@@ -238,6 +238,11 @@ export interface ScaleOptions {
 
 /** Greatest body diameter (m). A body selection still resolves radii against the whole tree. */
 export function maxBodyDiameter(tree: RocketTree, include?: (node: ComponentNode) => boolean): number {
+  return maxResolvedBodyDiameter(resolveTransitionRadii(tree), include);
+}
+
+/** Measure a tree whose automatic transition radii have already been resolved. */
+export function maxResolvedBodyDiameter(tree: RocketTree, include?: (node: ComponentNode) => boolean): number {
   let r = 0;
   const walk = (nodes: ComponentNode[]) => {
     for (const n of nodes) {
@@ -255,7 +260,7 @@ export function maxBodyDiameter(tree: RocketTree, include?: (node: ComponentNode
       walk(n.children ?? []);
     }
   };
-  walk(resolveTransitionRadii(tree).components);
+  walk(tree.components);
   return r * 2;
 }
 

@@ -319,6 +319,26 @@ export function primaryMountOf(tree: RocketTree, mountIds: readonly string[]): s
     ?? null;
 }
 
+/** Reuse the stage and assembly ranks when selecting primaries for many loadouts of one tree. */
+export function primaryMountSelector(tree: RocketTree): (mountIds: readonly string[]) => string | null {
+  const ranks = new Map<string, number>();
+  const visit = (node: ComponentNode, stage: number, rank: number) => {
+    if (node.id !== undefined && !ranks.has(node.id)) ranks.set(node.id, stage * 3 + rank);
+    const childRank = node.type === 'parallelstage' ? 2 : node.type === 'podset' ? Math.max(1, rank) : rank;
+    for (const child of node.children ?? []) visit(child, stage, childRank);
+  };
+  tree.components.forEach((node, stage) => visit(node, stage, 0));
+  return mountIds => {
+    let best: string | null = null;
+    let bestRank = Infinity;
+    for (const id of mountIds) {
+      const rank = ranks.get(id);
+      if (rank !== undefined && rank < bestRank) { best = id; bestRank = rank; }
+    }
+    return best;
+  };
+}
+
 /** The motor-link mount: bottom-most stage with a mount, then core, pod, strap-on; ties keep given order. */
 export function launchMountOf(tree: RocketTree, mountIds: Iterable<string>): string | null {
   const inTree = [...mountIds].filter((id) => stageIndexOf(tree, id) !== -1);

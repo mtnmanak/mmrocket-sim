@@ -2118,6 +2118,35 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     });
   };
   const simSets = simEls.map(sim => placeEngineSets(simulationSets.get(sim)!));
+  // Keep the effective loadout indexed by node. Cluster repair changes the
+  // destination, while groupLoadouts still needs each set's original node.
+  const simulationBySet = new Map<XmlElement, { simulation: number; order: number; assignment: { node: ComponentNode } }>();
+  const loadsByNode = new Map<ComponentNode, Map<number, Set<XmlElement>>>();
+  const loadsOn = (node: ComponentNode, simulation: number) => {
+    let bySimulation = loadsByNode.get(node);
+    if (!bySimulation) loadsByNode.set(node, bySimulation = new Map());
+    let loads = bySimulation.get(simulation);
+    if (!loads) bySimulation.set(simulation, loads = new Set());
+    return loads;
+  };
+  simSets.forEach((sets, i) => {
+    for (const [order, assignment] of sets.entries()) {
+      const { el, node } = assignment;
+      simulationBySet.set(el, { simulation: i, order, assignment });
+      loadsOn(movedSets.get(el) ?? node, i).add(el);
+    }
+  });
+  const moveIndexedSet = (el: XmlElement, from: ComponentNode, to: ComponentNode) => {
+    const simulation = simulationBySet.get(el)?.simulation;
+    if (simulation === undefined || from === to) return;
+    loadsOn(from, simulation).delete(el);
+    loadsOn(to, simulation).add(el);
+  };
+  const repairSet = (el: XmlElement, to: ComponentNode) => {
+    const from = movedSets.get(el) ?? simulationBySet.get(el)?.assignment.node;
+    if (from) moveIndexedSet(el, from, to);
+    movedSets.set(el, to);
+  };
   const looseByMount = new Map<ComponentNode, XmlElement[]>();
   // Each surviving node accounts for this many source copies after regrouping.
   const mountCopiesRead = new Map<ComponentNode, number>();
@@ -2224,8 +2253,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       .sort(([a], [b]) => a.localeCompare(b)));
     const recovery = node.type === 'parachute' || node.type === 'streamer'
       ? [deploymentFor(node), ...simulationRecovery.map((sim) => deploymentFor(node, sim))] : [];
-    const loads = simSets.map((sets) => sets.filter((s) => (movedSets.get(s.el) ?? s.node) === node)
-      .map((s) => setKey(s.el)).sort());
+    const bySimulation = loadsByNode.get(node);
+    const loads = simSets.map((_, i) => [...bySimulation?.get(i) ?? []]
+      .sort((a, b) => simulationBySet.get(a)!.order - simulationBySet.get(b)!.order).map(setKey).sort());
     return [fields, radialByNode.get(node) ?? null, recovery, recoveryCounts.get(node) ?? 1, loads,
       presetKey(node),
       (node.children ?? []).map(subtreeValue)];
@@ -2233,8 +2263,11 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const remapSubtree = (from: ComponentNode, to: ComponentNode): void => {
     mountCopiesRead.set(to, (mountCopiesRead.get(to) ?? 1) + (mountCopiesRead.get(from) ?? 1));
     for (const [serial, node] of mountSerialToNode) if (node === from) mountSerialToNode.set(serial, to);
-    for (const sets of simSets) for (const set of sets) if (set.node === from) set.node = to;
-    for (const [el, node] of movedSets) if (node === from) movedSets.set(el, to);
+    for (const sets of simSets) for (const set of sets) if (set.node === from) {
+      if (!movedSets.has(set.el)) moveIndexedSet(set.el, from, to);
+      set.node = to;
+    }
+    for (const [el, node] of movedSets) if (node === from) repairSet(el, to);
     const loose = looseByMount.get(from);
     if (loose) {
       looseByMount.set(to, [...looseByMount.get(to) ?? [], ...loose]);
@@ -2286,14 +2319,14 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         }
         const loads = groupLoadouts(g);
         if (loads.differ) {
-          for (const [el, to] of loads.moves) movedSets.set(el, to);
+          for (const [el, to] of loads.moves) repairSet(el, to);
           notes.push(`${g.length} identical ${kind} in “${where}” carry different motors in the file's simulations, `
             + 'so each stays a mount of its own, where the file puts it — merged into one cluster, a '
             + 'simulation would fly one of those motors in every tube.');
           continue;
         }
         // Repair candidates are deliberately broader than merge candidates.
-        for (const [el, to] of loads.moves) movedSets.set(el, to);
+        for (const [el, to] of loads.moves) repairSet(el, to);
         const differentOverhang = g.some((t) =>
           Math.abs(nnum2(t, 'motorOverhang') - nnum2(g[0]!, 'motorOverhang')) > 1e-9);
         const childrenKey = (t: ComponentNode): string => comparisonJson((t.children ?? []).map(subtreeValue));
@@ -2332,7 +2365,6 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           return cg === undefined ? null : Math.round(cg * 1e4); // to 0.1 mm
         }));
         if ((weighedTubes.length > 0 && weighedTubes.length < g.length) || balance.size > 1) {
-          for (const [el, to] of loads.moves) movedSets.set(el, to);
           notes.push(`${g.length} identical ${kind} in “${where}” are weighed differently in the file, so each `
             + 'stays a part of its own, where the file puts it — a cluster carries one mass and one balance '
             + 'point for all its tubes.');
@@ -2342,7 +2374,6 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const m = g.some(t => nnum(t, 'outerRadius', 0.0095) <= 0) ? null
           : matchCluster(g.map((t) => radialByNode.get(t) ?? { y: 0, z: 0 }), tubeR);
         if (!m) {
-          for (const [el, to] of loads.moves) movedSets.set(el, to);
           notes.push(`${g.length} identical off-axis ${kind} in “${where}” don't fit a known cluster pattern — imported as separate tubes, each where the file puts it.`);
           continue;
         }
