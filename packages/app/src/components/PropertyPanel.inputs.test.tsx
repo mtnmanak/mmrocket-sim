@@ -682,18 +682,19 @@ describe('PropertyPanel — sliders', () => {
     expect((patches.at(-1)!['position'] as { offset: number }).offset).toBe(0);
   });
 
-  it('S3a-3 clamps after snapping to an extreme sibling anchor', () => {
-    const mount = { id: 'm', type: 'innertube', length: 0.07,
-      position: { method: 'top', offset: 999 } } as ComponentNode;
-    const sibling = { id: 'anchor', type: 'innertube', length: 10,
-      position: { method: 'middle', offset: 265 } } as ComponentNode;
-    const tree = treeOf(tube('A', { length: 1500, children: [mount, sibling] }));
-    show(tree, mount);
-    pointer(sliderNamed('Position offset'), 'pointerdown');
-    slideTo(sliderNamed('Position offset'), 999900);
-    pointer(sliderNamed('Position offset'), 'pointerup');
-    expect((patches.at(-1)!['position'] as { offset: number }).offset).toBe(1000);
-  });
+  it.each([[999, 265, 1000], [-999, -1756, -1000]])(
+    'Dec21:S5a-32 clamps from %s after snapping to an extreme sibling anchor at middle offset %s', (start, anchor, limit) => {
+      const mount = { id: 'm', type: 'innertube', length: 0.07,
+        position: { method: 'top', offset: start } } as ComponentNode;
+      const sibling = { id: 'anchor', type: 'innertube', length: 10,
+        position: { method: 'middle', offset: anchor } } as ComponentNode;
+      const tree = treeOf(tube('A', { length: 1500, children: [mount, sibling] }));
+      show(tree, mount);
+      pointer(sliderNamed('Position offset'), 'pointerdown');
+      slideTo(sliderNamed('Position offset'), Math.sign(start) * 999900);
+      pointer(sliderNamed('Position offset'), 'pointerup');
+      expect((patches.at(-1)!['position'] as { offset: number }).offset).toBe(limit);
+    });
 
   it('S3a-2 names the fin population in override accessible names', () => {
     const fin = { id: 'fin', type: 'freeformfinset', finCount: 3, points: [[0, 0], [0.03, 0.04], [0.06, 0]] } as ComponentNode;

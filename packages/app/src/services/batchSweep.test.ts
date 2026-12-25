@@ -1827,21 +1827,21 @@ it('r2 hands the built recovery snapshot to both Batch report producers', async 
   }
 }, 30000);
 
-const verifiedGliderWithCurve = MOTOR_DB.find((m) => m.manufacturerAbbrev === 'AeroTech' && m.designation === 'F13-RCT');
+const verifiedGlider = entry('fixture-verified-glider', 'AeroTech', 'F13-RCT', 'P');
+const gliderCurve = curve('F13-RCT');
 
-it.skipIf(!verifiedGliderWithCurve)('Batch builds the switched recovery tree and keeps the verified F13-RCT plugged', async () => {
+it('Dec21:S5a-3 builds the switched recovery tree and keeps the verified F13-RCT plugged', async () => {
   const config = (deployEvent: string, deployAltitude = 200) => ({
     motors: {}, deployments: { chute: { deployEvent, deployAltitude, deployDelay: 0 } }, separations: {},
   });
   const base = rocket();
   const ejection = resolveFlightState(base, [], null, config('ejection'), {}).tree;
   const back = resolveFlightState(base, [], null, config('altitude', 50), {}).tree;
-  const f13 = verifiedGliderWithCurve!;
   for (const [tree, charge] of [[ejection, true], [back, false]] as const) {
     expect(deploysOnEjectionCharge(tree)).toBe(charge);
-    const inp = input(tree, { candidates: [f13], autoDelay: false });
+    const inp = input(tree, { candidates: [verifiedGlider], autoDelay: false });
     const build = vi.spyOn(OrkRocket, 'buildTree');
-    const result = await sweep(inp, { fetchSpec: fetchMotorSpec, nozzleFor: nozzles({}) });
+    const result = await sweep(inp, { fetchSpec: fetchFrom({ [verifiedGlider.motorId]: gliderCurve }), nozzleFor: nozzles({}) });
     expect(result.rows[0]!.error).toBeUndefined();
     expect(result.rows[0]!.optimumForPlugged).toBeUndefined();
     expect(result.rows[0]!.run!.delayS).toBe(Infinity);
@@ -2119,9 +2119,8 @@ describe('the sweep, flown on the real kernel', () => {
   /**
    * AUDIT 2026-09-22, MEASURED THERE ON THE F13-RCT: with "optimal delay per
    * motor" unticked a plugged-only motor flew `?? 0`, deploying at burnout —
-   * 32.6 % low, graded "too low" and ranked last. This flies the real
-   * bundled, offline curve with an unverified policy to exercise the legacy
-   * hypothetical charge. The verified F13-RCT policy keeps its real charge absent.
+   * 32.6 % low, graded "too low" and ranked last. The two regression cases
+   * use an owned curve with verified and unverified plugged-only policies.
    */
 
   it('F13-RCT has a verified plugged-only policy', () => {
@@ -2130,13 +2129,11 @@ describe('the sweep, flown on the real kernel', () => {
     expect(fixedPluggedOnly(delayPolicy(fixture))).toBe(true);
   });
 
-  it.skipIf(!verifiedGliderWithCurve)('flies a plugged-only motor at its optimum, marked, when the recovery waits for the charge — never at 0', async () => {
-    const f13 = verifiedGliderWithCurve!;
-    const tree = rocket();
-    const legacy = { ...f13, motorId: 'unverified-glider', manufacturerAbbrev: 'Fixture', designation: 'F13 fixture',
-      delays: 'P', delayAdjustable: false };
-    const deps = { fetchSpec: async (_motor, delay) => ({ ...await fetchMotorSpec(f13, delay),
-      designation: legacy.designation }), nozzleFor: nozzles({}) } satisfies Partial<BatchSweepDeps>;
+  it('Dec21:S5a-3 flies a plugged-only motor at its marked optimum when recovery waits for the charge', async () => {
+    const tree = rocket({ deployEvent: 'ejection' });
+    const legacy = entry('unverified-glider', 'Fixture', 'F13 fixture', 'P');
+    const deps = { fetchSpec: fetchFrom({ [legacy.motorId]: { ...gliderCurve, designation: legacy.designation } }),
+      nozzleFor: nozzles({}) } satisfies Partial<BatchSweepDeps>;
     const { rows } = await sweep(input(tree, { candidates: [legacy], autoDelay: false }), deps);
     const row = rows[0]!;
     expect(row.error).toBeUndefined();
@@ -2154,7 +2151,7 @@ describe('the sweep, flown on the real kernel', () => {
     // What the old `?? 0` flew, on the same airframe.
     const r = OrkRocket.buildTree(engineTree(tree));
     r.setRogersModifiedBarrowman(true);
-    r.setMotorById('mount', await fetchMotorSpec(f13, 0));
+    r.setMotorById('mount', { ...gliderCurve, ejectionDelay: 0 });
     const atBurnout = r.simulate({ launchRodLength: 1 }).summary.maxAltitude;
     expect(row.run!.maxAltitude).toBeGreaterThan(atBurnout * 1.3);
 

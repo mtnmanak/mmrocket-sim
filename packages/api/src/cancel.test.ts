@@ -3,6 +3,7 @@ import { build } from 'esbuild';
 import { Miniflare, Log, LogLevel, convertV4MiniflareOptions } from 'miniflare';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { autoBody, bytesOf } from './fixtures.testSupport.js';
 import { boosterBranches } from '@online-openrocket/engine';
 import { jsXmlParser, setXmlParser, simulateFile } from '../../app/src/headless/index.js';
@@ -34,25 +35,49 @@ const relay = `export default { async fetch(request, env, ctx) {
   }
 } };`;
 
+const measuredWorker = `
+import worker from './authenticatedWorker.testSupport.ts';
+import { reservedBodyBytes } from './body.ts';
+export default { fetch(request, env, ctx) {
+  if (new URL(request.url).pathname === '/__test/reserved') return Response.json(reservedBodyBytes());
+  return worker.fetch(request, env, ctx);
+} };`;
+
 // Direct service dispatch, without Wrangler's HTTP proxy. The relay aborts an upstream
 // subrequest after observing upload consumption, keeping the upload open until abort.
 // This is a relay smoke test, not evidence of mid-lock cancellation.
-it('a relay abort signal after upload consumption leaves later direct dispatches usable', async () => {
+it('Dec21:S8a-5 returns bytes after a client disconnect and leaves dispatch usable after a relay abort', async () => {
   const toml = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
   const compatibilityDate = toml.match(/^compatibility_date\s*=\s*"([^"]+)"/m)![1]!;
-  const bundle = await build({ entryPoints: [fileURLToPath(new URL('./authenticatedWorker.testSupport.ts', import.meta.url))],
+  const bundle = await build({ stdin: { contents: measuredWorker, resolveDir: fileURLToPath(new URL('.', import.meta.url)) },
     bundle: true, write: false, format: 'esm', platform: 'browser', conditions: ['browser'],
     mainFields: ['browser', 'module', 'main'], logLevel: 'silent' });
   const mf = new Miniflare(convertV4MiniflareOptions({ log: new Log(LogLevel.ERROR), cf: false,
     workers: [
-      { name: 'relay', modules: true, script: relay, compatibilityDate, serviceBindings: { TARGET: 'target' } },
       { name: 'target', modules: true, script: bundle.outputFiles[0]!.text, compatibilityDate },
+      { name: 'relay', modules: true, script: relay, compatibilityDate, serviceBindings: { TARGET: 'target' } },
     ] }));
   try {
-    await mf.ready;
-    const response = await mf.dispatchFetch('http://local/cancel', { method: 'POST', body: await autoBody() });
+    const address = await mf.ready;
+    // Dec21:S8a-5: wait for the target to account for a real client upload
+    // before disconnecting, then require that isolate to return the bytes.
+    const reserved = async () => (await mf.dispatchFetch('http://local/__test/reserved')).json();
+    expect(await reserved()).toBe(0);
+    const upload = request(new URL('/experimental/fly?filename=disconnect.ork', address), {
+      method: 'POST', headers: { 'transfer-encoding': 'chunked' },
+    });
+    upload.on('error', () => {}); // Destroying the client intentionally resets the socket.
+    try {
+      upload.write(Buffer.alloc(128 * 1024));
+      await vi.waitFor(async () => expect(await reserved()).toBeGreaterThan(64 * 1024), { timeout: 10_000 });
+    } finally { upload.destroy(); }
+    // Both waits together stay below the 30 s upload deadline, which would also return the bytes.
+    await vi.waitFor(async () => expect(await reserved()).toBe(0), { timeout: 15_000 });
+    const relayWorker = await mf.getWorker('relay');
+    const response = await relayWorker.fetch('http://local/cancel', { method: 'POST', body: Uint8Array.from(await autoBody()) });
     expect(await response.json()).toEqual({ cancelled: true });
-    const subsequent = await mf.dispatchFetch('http://local/experimental/fly?filename=reference.ork',
+    // Through the relay's service binding, as the aborted request went.
+    const subsequent = await relayWorker.fetch('http://local/experimental/fly?filename=reference.ork',
       { method: 'POST', body: bytesOf('reference.ork'), signal: AbortSignal.timeout(5000) });
     expect(subsequent.status, await subsequent.clone().text()).toBe(200);
     setXmlParser(jsXmlParser);

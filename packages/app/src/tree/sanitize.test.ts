@@ -112,7 +112,7 @@ it.each(['rounded', 'airfoil'])('keeps an origin-only %s outline informational a
 });
 import {
   FIELDS, fieldLimit, KERNEL_MAX_FINS, MAX_ASSEMBLY_INSTANCES, MAX_DIMENSION_M,
-  MAX_SHROUD_LINES, MIN_POSITIVE_DIMENSION_M, MAX_BULK_DENSITY, type EditorComponentType,
+  MAX_SHROUD_LINES, MIN_POSITIVE_DIMENSION_M, MAX_BULK_DENSITY, MAX_OVERRIDE_CD, type EditorComponentType,
 } from './schema.js';
 
 /**
@@ -254,6 +254,15 @@ describe('sanitizeTree — bulk density', () => {
     expect(fieldLimit('parachute', 'surfaceDensity')!.hmax!).toBeGreaterThan(MAX_BULK_DENSITY);
     expect(fieldLimit('shockcord', 'lineDensity')!.hmax!).toBeGreaterThan(MAX_BULK_DENSITY);
   });
+});
+
+it.each([-1, 1])('Dec21:S3a-g6 clamps a loaded fin drag override in direction %s', sign => {
+  const notes: string[] = [];
+  const fixed = sanitizeTree(rocket([{ id: 'f1', type: 'trapezoidfinset', name: 'Fins',
+    rootChord: 0.05, height: 0.03, overrideCD: sign * 1e308 }]), notes);
+  expect(kid(fixed)['overrideCD']).toBe(sign * MAX_OVERRIDE_CD);
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).toMatch(/Fins.*Cd override/i);
 });
 
 describe('sanitizeTree — counts', () => {

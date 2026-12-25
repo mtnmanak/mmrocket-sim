@@ -1,13 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { existsSync, readFileSync } from 'node:fs';
-import { referenceFile } from '../../../scripts/reference-docs.mjs';
-import { bytesOf } from './fixtures.testSupport.js';
+import { bytesOf, timeCappedDescentBody } from './fixtures.testSupport.js';
 import { authenticatedWorker as worker } from './auth.testSupport.js';
 
 const injection = vi.hoisted(() => ({ enabled: true, boosterOnly: false, mainLanded: false, lateEvent: false, reportedTime: 0,
   summary: { maxAltitude: 0, maxVelocity: 0, maxMachNumber: 0, flightTime: 0 } }));
 afterEach(() => { injection.enabled = true; injection.boosterOnly = false; injection.lateEvent = false; });
-const INCOMPLETE_FILE = referenceFile('User files', 'TRF RASAero Files/SS Wild Bash 20260623v0.rkt');
 
 // Keep the real import/build/flight response shape; isolate the summary's
 // warning contract from kernel timing and local-only corpus availability.
@@ -77,19 +74,20 @@ it('honors incomplete-flight warnings without inventing an abort event', async (
   expect(result.partial).toBe(true);
 });
 
-it.skipIf(!INCOMPLETE_FILE || !existsSync(INCOMPLETE_FILE))('reports the real time-capped tester flight as incomplete at its last sample', async () => {
+it('Dec21:S5a-2 reports a real 1,200 s cutoff at the last sample', async () => {
   injection.enabled = false;
-  const response = await worker.fetch(new Request('http://local/experimental/fly?filename=slow-descent.rkt',
-    { method: 'POST', body: new Uint8Array(readFileSync(INCOMPLETE_FILE!)) }), {}, { waitUntil() {} });
+  const response = await worker.fetch(new Request('http://local/experimental/fly?filename=slow-descent.ork',
+    { method: 'POST', body: Uint8Array.from(timeCappedDescentBody()) }), {}, { waitUntil() {} });
   expect(response.status, await response.clone().text()).toBe(200);
   const result = await response.json() as {
     warnings: { key: string; message: string }[]; aborts: unknown[]; outcome: string; partial: boolean; flightTimeS: number;
   };
   expect(result.aborts).toEqual([]);
+  expect(result.flightTimeS).toBeCloseTo(1200, 0);
   expect(result.outcome).toBe('incomplete');
   expect(result.partial).toBe(true);
   const warning = result.warnings.find(w => w.key === 'INCOMPLETE_FLIGHT')!;
   const quotedTime = Number(/T\+(\d+\.\d+) s/.exec(warning.message)![1]);
   // The note rounds the same last sample to hundredths; no fixed kernel float.
   expect(Math.abs(quotedTime - result.flightTimeS)).toBeLessThanOrEqual(0.005);
-}, 180_000); // A long flight: over 30 s alone, twice that beside the app suites.
+}, 180_000);

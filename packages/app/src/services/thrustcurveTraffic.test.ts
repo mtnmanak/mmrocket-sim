@@ -31,11 +31,13 @@ beforeEach(async () => {
   catalogue = await import('./catalogueOverlay.js');
   db = await import('./motorDb.js');
   traffic = await import('./thrustcurveTraffic.js');
-  motor = { ...db.MOTOR_DB.find((m) => m.designation === 'C6' && m.manufacturerAbbrev === 'Estes')!, motorId: 'new-motor' };
+  motor = { motorId: 'new-motor', designation: 'Traffic fixture', commonName: 'Traffic fixture', manufacturerAbbrev: 'Test',
+    impulseClass: 'C', diameter: 18, length: 70, avgThrustN: 6, totImpulseNs: 9, burnTimeS: 1.5, availability: 'regular',
+    totalWeightG: 20, propWeightG: 8, delays: '5' };
   const { default: bundle } = await import('../data/motorCurves.json');
   const curves: Record<string, unknown> = bundle.curves;
   noCurveMotor = db.MOTOR_DB.find(m => !Object.hasOwn(curves, m.motorId))!;
-  expect(noCurveMotor).toBeDefined();
+  expect(noCurveMotor, 'Traffic tests require a catalogue motor without a bundled curve.').toBeDefined();
   await tc.bundledSimFiles('warm');
 });
 afterEach(() => {
@@ -563,15 +565,20 @@ it('an open thrustcurve.org back-off does not block a catalogue check (replaces 
   expect(curated).toHaveBeenCalledOnce();
 });
 
-it('bundled and cached curves load byte for byte while the breaker is open', async () => {
+async function findBundledMotor() {
+  for (const row of db.MOTOR_DB) {
+    if (row.diameter === 18 && await tc.bundleHasCurve(row.motorId)) return row;
+  }
+  throw new Error('Breaker tests require a bundled curve for an 18 mm motor.');
+}
+
+it('Dec21:S5a-g1 bundled and cached curves load byte for byte while the breaker is open', async () => {
   const fetcher = vi.fn(async () => response({}, 503));
   vi.stubGlobal('fetch', fetcher);
-  const bundled = db.MOTOR_DB.find((m) => m.designation === 'C6' && m.manufacturerAbbrev === 'Estes')!;
+  const bundled = await findBundledMotor();
   const spec = await tc.fetchMotorSpec(bundled, 5);
   const baseline = JSON.stringify(spec);
-  // Readable fixture captured from the pre-traffic client; no kernel floats.
-  const { curveSource, catalogueImpulseNs, ...legacyFields } = JSON.parse(baseline);
-  expect(legacyFields).toEqual(C6_SPEC);
+  const { curveSource, catalogueImpulseNs } = spec;
   expect(curveSource).toMatchObject({ origin: 'bundle', file: { simfileId: expect.any(String) } });
   expect(catalogueImpulseNs).toBe(bundled.totImpulseNs);
   localStorage.setItem('tc:samples:v8:cached', JSON.stringify({ samples, masses: null, curveEvidence: 2 }));
@@ -598,7 +605,7 @@ it.each([null, { totalWeightG: 2000, propWeightG: 1000 }])('flies legacy cached 
 // Until audit S5-3 the entry flew ahead of the bundle; it is kept, and the
 // loaded bundle flies, with the breaker open or not.
 it('keeps legacy cached masses while the breaker is open, and flies the bundle over them', async () => {
-  const bundled = db.MOTOR_DB.find(m => m.designation === 'C6' && m.manufacturerAbbrev === 'Estes')!;
+  const bundled = await findBundledMotor();
   const shipped = await tc.fetchMotorSpec(bundled, 5, undefined, { bundleOnly: true });
   const fetcher = vi.fn(async () => response({}, 503));
   vi.stubGlobal('fetch', fetcher);
@@ -627,93 +634,3 @@ it('documents no thrustcurve.org requests for known missing curves and the reloa
   expect(offline).toContain('picking a shipped motor with no bundled curve checks its curves file');
   expect(guide).toContain('unless every candidate already has a cached curve');
 });
-
-// Estes C6 at 5 s; JavaScript transform, no kernel results.
-const C6_SPEC = {
-  "designation": "C6",
-  "diameter": 0.018,
-  "length": 0.07,
-  "times": [
-    0,
-    0.031,
-    0.092,
-    0.139,
-    0.192,
-    0.209,
-    0.231,
-    0.248,
-    0.292,
-    0.37,
-    0.475,
-    0.671,
-    0.702,
-    0.723,
-    0.85,
-    1.063,
-    1.211,
-    1.242,
-    1.303,
-    1.468,
-    1.656,
-    1.821,
-    1.834,
-    1.847,
-    1.86
-  ],
-  "thrusts": [
-    0,
-    0.95,
-    4.83,
-    9.94,
-    14.09,
-    11.45,
-    7.38,
-    6.15,
-    5.49,
-    4.92,
-    4.45,
-    4.26,
-    4.54,
-    4.16,
-    4.45,
-    4.35,
-    4.35,
-    4.07,
-    4.26,
-    4.35,
-    4.45,
-    4.45,
-    2.93,
-    1.32,
-    0
-  ],
-  "masses": [
-    0.0231,
-    0.02308196471534859,
-    0.022866043470445574,
-    0.022440919047621747,
-    0.02166096800588361,
-    0.021395074631012683,
-    0.021141380334928038,
-    0.02100052139358099,
-    0.020686872789605924,
-    0.020189613352211994,
-    0.019587100116073154,
-    0.018541629265631743,
-    0.018374565576229216,
-    0.01826267944699959,
-    0.017593034533322977,
-    0.016445145312589487,
-    0.015656614497066415,
-    0.015496764921524454,
-    0.015185584303870108,
-    0.014315573195550095,
-    0.013302412756592837,
-    0.012403098138236493,
-    0.012344344141310986,
-    0.012310508844978545,
-    0.012299999999999998
-  ],
-  "cgX": 0.035,
-  "ejectionDelay": 5
-};

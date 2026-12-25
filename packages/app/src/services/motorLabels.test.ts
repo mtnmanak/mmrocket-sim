@@ -119,8 +119,9 @@ describe('Round 5 readable motor names', () => {
     expect(designationForMotorIdentity(motors[1]!.motorId, motors)).toBe(b);
     expect(designationForMotorIdentity(`Acme/${b}`, motors)).toBe(b);
   });
-  it.skipIf(!catalogueSuffixPair)('Round 7 preserves a structurally selected shipped suffix pair', () => {
-    const motors = [...catalogueSuffixPair!];
+  it('Dec21:S5a-g3 preserves a structurally selected shipped suffix pair', () => {
+    if (!catalogueSuffixPair) throw new Error('Motor label integration requires a shipped same-maker base and suffix pair.');
+    const motors = [...catalogueSuffixPair];
     expect(loadoutMotorNames(motors)).toEqual(motors.map(m => `${m.manufacturerAbbrev} ${m.designation}`));
     expect(designationForMotorIdentity(motors[1]!.motorId)).toBe(motors[1]!.designation);
   });

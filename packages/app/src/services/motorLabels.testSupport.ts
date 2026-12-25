@@ -12,7 +12,7 @@ export const listedCustomDmsMotor = {
   ...labelMotor('I175WS', 'AeroTech'), commonName: 'I175', diameter: 38, delayAdjustable: true, delays: '5,7,13',
 };
 
-/** Integration evidence is optional: find any same-maker base/suffix pair. */
+/** Find any same-maker base/suffix pair required by the integration tests. */
 export const catalogueSuffixPair = (() => {
   for (const base of MOTOR_DB) {
     if (withoutLabelDelay(base.designation) !== base.designation) continue;

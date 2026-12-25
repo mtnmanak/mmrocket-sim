@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { strFromU8, unzipSync } from 'fflate';
-import { keptShapeXml, storedFlightXml } from './storedFlight.testSupport.js';
+import { keptShapeXml, storedFlightXml, xmlStats } from './storedFlight.testSupport.js';
 
 const script = fileURLToPath(new URL('../scripts/import-memory.mjs', import.meta.url));
 const dataUrl = (source: string) => 'data:text/javascript,' + encodeURIComponent(source);
@@ -55,6 +55,10 @@ describe('import-memory CLI value options', () => {
       .map(match => match[1]).join('');
     expect(text(53)).toHaveLength(points);
     expect(text(53)).not.toBe(text(52));
+  });
+  it.each([1, 2, 1000, 1001, 1002, 1003, 2003])('Dec21:S8a-b7 adds exactly %s counted XML nodes', points => {
+    const baseline = xmlStats(keptShapeXml('attributes', 0)).nodes;
+    expect(xmlStats(keptShapeXml('attributes', points)).nodes - baseline).toBe(points);
   });
   it('rejects an oversized sample branch in storedFlightXml', () => {
     expect(() => storedFlightXml({ simulations: [{ points: 1 }] }, 53)).toThrow(RangeError);

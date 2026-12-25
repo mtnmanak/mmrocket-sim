@@ -1377,6 +1377,13 @@ describe('K1 matching flight recovery', () => {
   const input = () => ({ tree: twoStage(), info: { mass: 0.342, massEmpty: 0.3 },
     motors: [['m1', { spec: C6() }], ['m2', { spec: C6() }]] as const,
     sectionMass: (id: string) => id === 's1' ? 0.2 : 0.1 });
+  it.each(['', '   '])('Dec21:S7b-11 gives a blank booster name %j a Stage 2 recovery heading', name => {
+    const i = input();
+    Object.assign(i.tree.components[1]!, { name, separationEvent: 'ejection' });
+    expect(recoveryMassByStage(i)).toMatchObject({
+      state: 'ok', groups: [expect.anything(), { stageIds: ['s2'], stageNames: ['Stage 2'] }],
+    });
+  });
   it.each([
     ['', 'booster', 'Booster'],
     ['   ', 'booster', 'Booster'],

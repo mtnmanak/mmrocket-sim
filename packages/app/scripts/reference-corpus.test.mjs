@@ -29,8 +29,6 @@ const manifest = {
     'scripts/extract-aerotech-delays.test.mjs': 'src/data/aerotechDelays.json',
   },
   api: {
-    'src/incompleteFlight.test.ts': 'reports the real time-capped tester flight',
-    'src/index.test.ts': 'marks a time-capped descent incomplete',
     'src/xmlBudget.test.ts': 'accepts the largest measured real',
   },
 };

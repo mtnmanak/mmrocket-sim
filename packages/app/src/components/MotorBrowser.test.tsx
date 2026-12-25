@@ -2181,8 +2181,14 @@ describe('MotorBrowser designation labels', () => {
     ['F67W', 'F67-9W', 'F67W (Custom simulation, 8 s)', 'F67W (Custom simulation, plugged)'],
   ] as const)('loads %s with its propellant letter and selected delay', async (designation, selected, manual, noCharge) => {
     const fetch = forbidNetwork();
-    const motor = MOTOR_DB.find(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === designation)!;
-    expect(await thrustcurve.bundleHasCurve(motor.motorId)).toBe(true);
+    // Dec21:S5a-g3: own the pair that exercises the label and the selected delay.
+    const motor = { ...labelMotor(designation, 'AeroTech', `picker-${designation}`), diameter: 29, delays: '4,6,9' };
+    const removed = MOTOR_DB.filter(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === designation).map(m => m.motorId);
+    setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: '', liveCount: MOTOR_DB.length + 1 - removed.length,
+      added: [motor], changed: [], removed, rejected: [] });
+    const curve = vi.spyOn(thrustcurve, 'fetchMotorSpec').mockImplementation(async (row, delay) =>
+      ({ ...testMotor(false, delay).spec, designation: row.designation }));
+    onTestFinished(() => { curve.mockRestore(); });
     const h = openBrowser({ mountDiameterMm: 29 });
     onTestFinished(() => closeBrowser(h));
     search(h, designation);

@@ -937,7 +937,8 @@ it('Dec21:S7c-1 reads the stage marks as they stand now for the loss note', asyn
 }, 30_000);
 
 it('Dec21:S1a-5 and Dec21:S1a-b3 count omitted summaries through the App Save command', async () => {
-  const sims = [111, 222].map((altitude, i) => `<simulation status="outdated"><name>Recorded ${i + 1}</name>
+  // Dec21:S5a-g6: the first row wins even when the second has a lower apogee.
+  const sims = [222, 111].map((altitude, i) => `<simulation status="outdated"><name>Recorded ${i + 1}</name>
     <conditions><configid>A</configid></conditions><flightdata maxaltitude="${altitude}"/>
     <aeromodel runid="recorded-${i + 1}">classic</aeromodel></simulation>`).join('');
   const desktop = '<simulation status="uptodate"><name>Desktop flight</name><conditions><configid>A</configid></conditions>'
@@ -955,7 +956,7 @@ it('Dec21:S1a-5 and Dec21:S1a-b3 count omitted summaries through the App Save co
   await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'historical simulation to save');
   const saved = await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text();
   expect(importOrk(saved).storedSimulations).toEqual([
-    expect.objectContaining({ configId: 'A', status: 'outdated', data: expect.objectContaining({ runId: 'recorded-1', maxAltitude: 111 }) }),
+    expect.objectContaining({ configId: 'A', status: 'outdated', data: expect.objectContaining({ runId: 'recorded-1', maxAltitude: 222 }) }),
   ]);
   await waitFor(() => Boolean(host.textContent?.includes(
     'The file you opened held 1 stored prediction of desktop OpenRocket. This copy does not; run the simulations again in desktop OR if you need them, or keep the original file if you still have it. This copy leaves out 1 additional app flight summary. Keep the original .ork, if you still have it, to retain it.',
@@ -3169,9 +3170,11 @@ describe('lane H regressions', () => {
       const module = ext === 'obj' ? './services/objExport.js' : ext === 'glb' ? './services/gltfExport.js' : './services/stlExport.js';
       let release!: () => void;
       const gate = new Promise<void>(resolve => { release = resolve; });
-      let loading = false;
+      let started!: () => void;
+      const loading = new Promise<void>(resolve => { started = resolve; });
       vi.doMock(module, async () => {
-        loading = true; await gate;
+        started();
+        await gate;
         return Object.defineProperty({}, ext === 'obj' ? 'rocketToObj' : ext === 'glb' ? 'rocketToGlb' : 'piecesToStl', {
           get() { throw new TypeError('Failed to fetch dynamically imported module'); },
         });
@@ -3184,7 +3187,7 @@ describe('lane H regressions', () => {
         const host = await mountApp();
         await waitFor(starterStored, 'starter motor');
         await saveAs(host, `Export .${ext}`);
-        await waitFor(() => loading, 'chunk load', 30000);
+        await loading; // Dec21:S5a-14: wait for the import factory to enter.
         if (replace === 'Open') {
           await pick(host, new File([fixture(RKT)], 'Replacement.rkt'));
           await waitFor(() => shownName(host) === RKT_NAME, 'replacement');
@@ -3528,14 +3531,15 @@ describe('lane H regressions', () => {
     expect(receipt.textContent).toBe('');
   }, 30000);
 
-  it.each(['obj', 'glb', 'stl'] as const)('Dec21:V257-2 cancels a delayed %s export after opening another design', async ext => {
+  it.each(['obj', 'glb', 'stl'] as const)('Dec21:V257-2 / Dec21:S5a-14 cancels a delayed %s export after opening another design', async ext => {
     const module = ext === 'obj' ? './services/objExport.js' : ext === 'glb' ? './services/gltfExport.js' : './services/stlExport.js';
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    let loading = false;
-    const convert = vi.fn((_tree: RocketTree, _name: string) => ext === 'obj' ? 'geometry' : new Uint8Array([1, 2, 3]));
+    let started!: () => void;
+    const loading = new Promise<void>(resolve => { started = resolve; });
+    const convert = vi.fn((_geometry: unknown, _name: string) => ext === 'obj' ? 'geometry' : new Uint8Array([1, 2, 3]));
     vi.doMock(module, async () => {
-      loading = true;
+      started();
       await gate;
       return ext === 'obj' ? { rocketToObj: convert }
         : ext === 'glb' ? { rocketToGlb: async (tree: RocketTree, name: string) => convert(tree, name) } : { piecesToStl: convert };
@@ -3546,8 +3550,7 @@ describe('lane H regressions', () => {
       const host = await mountApp();
       await waitFor(starterStored, 'starter motor');
       await saveAs(host, `Export .${ext}`);
-      // The chunk's first import can take well over 8 s when the whole suite runs at once.
-      await waitFor(() => loading, 'chunk load', 30000);
+      await loading;
       expect(saveFile).not.toHaveBeenCalled();
       await pick(host, new File([fixture(RKT)], 'Replacement.rkt'));
       await waitFor(() => shownName(host) === RKT_NAME, 'opened design');
@@ -7776,7 +7779,7 @@ describe('Dec21 App shell regressions', () => {
     expect(host.textContent).not.toContain('Stale replay error');
   }, 30000);
 
-  it('Dec21:S2-g3 refreshes CDX1 loss notes after a pressure-unit-only change', async () => {
+  it('Dec21:S2-g3 / Dec21:S2-g8 refreshes CDX1 loss notes after a pressure-unit-only change', async () => {
     const prefsKey = 'online-openrocket.prefs.v1';
     localStorage.setItem(prefsKey, JSON.stringify({ tourOff: true, units: { pressure: 'mbar' } }));
     localStorage.setItem(SESSION_KEY, JSON.stringify({ tree: defaultTree(), mountMotors: {},
@@ -7788,11 +7791,20 @@ describe('Dec21 App shell regressions', () => {
     await act(async () => { preview().click(); });
     expect(host.querySelector('[role="dialog"]')?.textContent).toMatch(/Reopening in the app sets Station pressure to [\d.]+\s+mbar/);
     await act(async () => { button(host.querySelector('[role="dialog"]')!, 'Close').click(); });
+    await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Edited pressure design');
+    // The name edit starts its own 500 ms refresh of the notes. Let it run first,
+    // so that the unit change below has to refresh them by itself (Dec21:S2-g3).
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 600)); });
+    await act(async () => { button(host, '✕ New').click(); });
+    const confirmation = () => host.querySelector('[aria-label="Start a new design"]');
+    expect(confirmation()?.textContent).toMatch(/Reopening in the app sets Station pressure to [\d.]+\s+mbar/);
     await act(async () => {
       const newValue = JSON.stringify({ tourOff: true, units: { pressure: 'inHg' } });
       localStorage.setItem(prefsKey, newValue);
       window.dispatchEvent(new StorageEvent('storage', { key: prefsKey, newValue, storageArea: localStorage }));
     });
+    expect(confirmation()?.textContent).toMatch(/Reopening in the app sets Station pressure to [\d.]+\s+inHg/);
+    await act(async () => { button(confirmation()!, 'Cancel').click(); });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 600)); });
     await act(async () => { preview().click(); });
     expect(host.querySelector('[role="dialog"]')?.textContent).toMatch(/Reopening in the app sets Station pressure to [\d.]+\s+inHg/);

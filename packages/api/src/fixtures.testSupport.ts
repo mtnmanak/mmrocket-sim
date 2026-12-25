@@ -30,6 +30,24 @@ export async function missingCurveBody() {
 }
 const referenceXml = () => strFromU8(unzipSync(bytesOf('reference.ork'))['rocket.ork']!);
 export const orkOf = (xml: string) => zipSync({ 'rocket.ork': strToU8(xml) });
+
+/** Dec21:S5a-2 synthetic slow descent, constructed from the tracked airframe. */
+export function timeCappedDescentBody() {
+  const motor = {
+    motorId: 'ex:time-cap', designation: 'Time-cap fixture', realManufacturer: 'Test', diameter: 18, length: 70,
+    totalWeightG: 40, propWeightG: 15, delays: 'P', source: 'eng', addedAt: 0,
+    samples: [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 36 }, { time: 1.6, thrust: 36 }, { time: 1.7, thrust: 0 }],
+  };
+  return orkOf(referenceXml()
+    .replace('<rocket>', `<rocket><mmrexmotors version="1">${JSON.stringify([motor])}</mmrexmotors>`)
+    .replace('<designation>C6</designation>', '<designation>Time-cap fixture</designation><mmrexmotorid>ex:time-cap</mmrexmotorid>')
+    .replace('<simulations>', '<simulations><simulation><conditions><windaverage>0.1</windaverage>'
+      + '<windturbulence>0</windturbulence><launchrodangle>0.1</launchrodangle></conditions></simulation>')
+    .replace(/<parachute>[\s\S]*?<\/parachute>/, chute => chute
+      .replace('<parachute>', '<parachute><massoverridden>true</massoverridden><overridemass>0.003</overridemass>')
+      .replace('<deployevent>ejection', '<deployevent>apogee')
+      .replace('<diameter>0.3</diameter>', '<diameter>1.8</diameter>')));
+}
 /**
  * reference.ork with its C6's fixture digest replaced by a desktop-shaped one
  * (32 lowercase hex) that no bundled file carries, and the open's sentence for
