@@ -3,7 +3,7 @@ import { savedConfigLabel, type SavedConfig } from '../model/design.js';
 import { recordedConfiguration, runConfigurationLabel } from '../services/runConfiguration.js';
 import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasLegacyLaunchPeers, runMotorName } from '../services/batchLoadout.js';
 import { noSavedConfigurationsText } from '../services/flightState.js';
-import { FLIGHT_SETUP_CAUTIONS, noteClass } from '../services/noteTypes.js';
+import { FLIGHT_SETUP_CAUTIONS } from '../services/noteTypes.js';
 import { LaunchOverrideWarning, type LaunchOverrideProps } from './LaunchOverrideWarning.js';
 import { GroundWindNote } from './GroundWindNote.js';
 import { useId, useMemo, useRef } from 'react';
@@ -225,7 +225,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
                 content: <><strong>{w.label}.</strong> {w.detail}</>,
               })),
               ...(flightNoteData?.comments ?? []).filter(c => FLIGHT_SETUP_CAUTIONS.includes(c.type ?? '')
-                || (c.tier === 'danger' && noteClass(c.type) !== 'advice' && !warningTexts.has(c.text)))
+                || (c.tier === 'danger' && !warningTexts.has(c.text)))
                 .map(c => ({ ...c, label: c.text, content: c.text })),
             ]} />
           <div className="fly-stats">

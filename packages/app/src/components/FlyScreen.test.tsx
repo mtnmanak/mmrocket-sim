@@ -88,7 +88,7 @@ describe('FlyScreen', () => {
       .toEqual(['Alpha', 'Bravo', 'Zulu']);
   });
 
-  it('Dec21:S3c-5 shows hard report Dangers alongside the simulator warnings once', () => {
+  it('Dec21:S3c-5 / FLY-ADVICE-1 shows every report Danger alongside the simulator warnings once', () => {
     const hard = 'Rod-exit speed below the limit can make the rocket leave the guide unstable.';
     const advisory = 'The recovery device opens above the preferred speed.';
     const duplicate = 'The flight stopped early — the results are incomplete — The motor burned out without lifting the rocket.';
@@ -97,11 +97,26 @@ describe('FlyScreen', () => {
       commentLevels: ['warning', 'warning', 'warning'], commentTypes: ['rod-exit-low', 'opening-speed', 'SIM_ABORT'],
       simWarnings: [{ key: 'SIM_ABORT', message: 'The motor burned out without lifting the rocket.' }] } });
     expect(host.textContent).toContain(hard);
-    expect(host.textContent).not.toContain(advisory);
+    expect(host.textContent).toContain(advisory);
     expect(host.textContent!.match(/The motor burned out without lifting the rocket\./g)).toHaveLength(1);
     mount({ run: RUN });
     expect(host.textContent).not.toContain(hard);
   });
+  it('FLY-ADVICE-1 folds an acknowledged recovery Danger and leaves its Caution on Results', () => {
+    const landing = 'Landing under Main at 9 m/s, above your landing target.';
+    const caution = 'The drogue descent is a little fast.';
+    const ack = { type: 'landing-rate', subject: [['id', 'main']], value: 9, tier: 'danger' } as const;
+    const run = { ...RUN, id: 'landing', comments: [landing, caution].join(' | '), commentLevels: ['warning', 'caution'],
+      commentTypes: ['landing-rate', 'drogue-descent'], commentAcks: [ack, null] } as unknown as SimRun;
+    mount({ run, warningAck: { acks: [], onChange: () => {} } });
+    expect(host.textContent).toContain(landing);
+    expect(host.textContent).not.toContain(caution);
+    expect(host.querySelector('button[data-ack-index]')?.textContent).toBe('Acknowledge');
+    mount({ run, warningAck: { acks: [ack], onChange: () => {} } });
+    expect(host.textContent).toContain('1 acknowledged danger');
+    expect(host.querySelector('button[data-ack-index]')?.textContent).toBe('Un-acknowledge');
+  });
+
   it('Dec21:BL-7 lets the rocket column shrink and the motor button wrap a long name', () => {
     // happy-dom does not measure layout. Lock the properties used by the phone cascade.
     const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8');
