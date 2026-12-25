@@ -23,7 +23,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
-import { existsSync, readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { FREEZE_STEP, INPUT_ARTIFACT, REFRESH_JOB, SEAL_STEP, UPLOAD_STEP, SOURCE_REPO, SOURCE_WORKFLOW_FILE, SOURCE_WORKFLOW_NAME } from './catalogue-source.mjs';
 
 const workflow = (name) => readFileSync(new URL(`../../../.github/workflows/${name}`, import.meta.url), 'utf8')
@@ -33,6 +36,134 @@ const REFRESH = workflow('motors-refresh.yml');
 const CATALOGUE = workflow('catalogue-publish.yml');
 const SUITES = workflow('test-suites.yml');
 const API_DEPLOY = workflow('api-deploy.yml');
+
+it('Dec21:S5b-3 limits every refresh job to canonical main', () => {
+  for (const job of ['week', 'refresh', 'publish']) {
+    expect(value(path(REFRESH, 'jobs', job), 'if')).toContain("github.ref == 'refs/heads/main'");
+  }
+});
+
+it('Dec21:S5b-b1 checks the published refresh run before the shared ref or PR is changed', () => {
+  const publish = path(REFRESH, 'jobs', 'publish').join('\n');
+  const guard = publish.indexOf('"$published_run" -gt "$GITHUB_RUN_NUMBER"');
+  expect(guard).toBeGreaterThan(0);
+  expect(guard).toBeLessThan(publish.indexOf('git push --force-with-lease'));
+  expect(guard).toBeLessThan(publish.indexOf('gh pr close'));
+});
+
+function findBash() {
+  if (process.platform !== 'win32') return 'bash';
+  const candidates = [];
+  try {
+    const exec = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim();
+    candidates.push(resolve(exec, '../../../bin/bash.exe'), resolve(exec, '../../../../bin/bash.exe'));
+  } catch { /* no git on PATH */ }
+  candidates.push('C:/Program Files/Git/bin/bash.exe');
+  return candidates.find(candidate => existsSync(candidate)) ?? null;
+}
+
+const BASH = findBash();
+
+function runRefreshBranchGuard(branchPresent, forkFirst = false) {
+  const step = steps(REFRESH, 'publish').find(step => value(step, 'id') === 'branch');
+  const script = child(step, 'run').map(line => line.slice(10)).join('\n');
+  const dir = mkdtempSync(join(tmpdir(), 'refresh-branch-'));
+  const output = join(dir, 'out').replaceAll('\\', '/');
+  const head = 'a'.repeat(40);
+  const base = 'b'.repeat(40);
+  const parent = 'c'.repeat(40);
+  const dispatch = 'd'.repeat(40);
+  const fork = 'e'.repeat(40);
+  const commit = JSON.stringify({ commit: { message: branchPresent ? 'Hand edit' : 'Refresh\n\nRefresh-Run-Number: 50' },
+    parents: [{ sha: parent }] });
+  const forkCommit = JSON.stringify({ commit: { message: 'Refresh\n\nRefresh-Run-Number: 99' } });
+  try {
+    const stubs = `
+      git() {
+        case "$*" in
+          'ls-remote --refs origin refs/heads/chore/motors-refresh')
+            ${branchPresent ? `printf '%s\\t%s\\n' '${head}' 'refs/heads/chore/motors-refresh'` : ':'} ;;
+          *) echo "unexpected git call: $*" >&2; return 7 ;;
+        esac
+      }
+      gh() {
+        case "$*" in
+          'pr list --base main --head chore/motors-refresh --state closed --json comments,isCrossRepository --jq '*) echo 0 ;;
+          'pr list --base main --head chore/motors-refresh --state all --json headRefOid,isCrossRepository --jq [.[] | select(.isCrossRepository | not)][0].headRefOid // empty')
+            ${branchPresent ? 'return 7' : `echo '${head}'`} ;;
+          # The old query would take the fork when it appears first.
+          'pr list --base main --head chore/motors-refresh --state all --limit 1 --json headRefOid --jq .[0].headRefOid // empty')
+            ${forkFirst ? `echo '${fork}'` : 'return 7'} ;;
+          'api repos/mtnmanak/mmrocket-sim/commits/${head}') printf '%s\\n' '${commit}' ;;
+          'api repos/mtnmanak/mmrocket-sim/commits/${fork}') printf '%s\\n' '${forkCommit}' ;;
+          'api repos/mtnmanak/mmrocket-sim/compare/main...${head} --jq .merge_base_commit.sha') echo '${base}' ;;
+          'api repos/mtnmanak/mmrocket-sim/compare/main...${fork} --jq .merge_base_commit.sha') echo '${base}' ;;
+          'api repos/mtnmanak/mmrocket-sim/compare/${base}...${dispatch} --jq .status') echo ahead ;;
+          'api repos/mtnmanak/mmrocket-sim/compare/${parent}...${dispatch} --jq .status')
+            echo '${branchPresent ? 'diverged' : 'ahead'}' ;;
+          *) echo "unexpected gh call: $*" >&2; return 7 ;;
+        esac
+      }
+      jq() {
+        local input
+        IFS= read -r input
+        case "$*:$input" in
+          '-er .parents[0].sha:'*) echo '${parent}' ;;
+          '-r .commit.message | split('*':${commit}')
+            ${branchPresent ? 'echo' : 'echo 50'} ;;
+          '-r .commit.message | split('*':${forkCommit}') echo 99 ;;
+          *) echo "unexpected jq call: $*" >&2; return 7 ;;
+        esac
+      }
+    `;
+    const result = spawnSync(BASH, ['--noprofile', '--norc', '-eo', 'pipefail', '-c', `${stubs}\n${script}`], {
+      env: { ...process.env, BRANCH: 'chore/motors-refresh', GITHUB_OUTPUT: output,
+        GITHUB_REPOSITORY: 'mtnmanak/mmrocket-sim', GITHUB_SHA: dispatch, GITHUB_RUN_NUMBER: branchPresent || forkFirst ? '51' : '49' },
+      encoding: 'utf8',
+    });
+    return { ...result, output: existsSync(output) ? readFileSync(output, 'utf8') : '' };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe.skipIf(!BASH)('motors-refresh.yml publish branch guard, run under bash', () => {
+  it('Dec21:S5b-b1 refuses an older run after the newer proposal branch is deleted', () => {
+    const result = runRefreshBranchGuard(false);
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain('A newer refresh already owns this branch');
+    expect(result.output).toBe('');
+  });
+
+  it('Dec21:S5b-b1 accepts a newer run when a hand edit follows the published commit', () => {
+    const result = runRefreshBranchGuard(true);
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output).toBe(`head=${'a'.repeat(40)}\n`);
+  });
+
+  it('Dec21:S10c-b2 ignores a fork proposal with a higher run number', () => {
+    const result = runRefreshBranchGuard(false, true);
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output).toBe('head=\n');
+  });
+});
+
+it('Dec21:S10c-b2 closes an open proposal after a successful no-change refresh', () => {
+  const publish = path(REFRESH, 'jobs', 'publish');
+  expect(value(publish, 'if')).toContain("needs.refresh.result == 'success'");
+  expect(publish.join('\n')).toContain('gh pr close "$n" --comment');
+  expect(publish.join('\n')).toContain("needs.refresh.outputs.open-pr == 'false'");
+});
+
+it('Dec21:S5b-b2 checks catalogue ancestry before planning', () => {
+  const plan = path(CATALOGUE, 'jobs', 'plan').join('\n');
+  const guard = plan.indexOf('catalogue-source.mjs ancestry');
+  expect(guard).toBeGreaterThan(0);
+  expect(guard).toBeLessThan(plan.indexOf('catalogue-publish.mjs plan'));
+});
 
 const indentOf = (l) => l.length - l.trimStart().length;
 const isContent = (l) => l.trim() !== '' && !l.trim().startsWith('#');
@@ -1015,7 +1146,7 @@ describe('catalogue workflow isolation and approval boundary', () => {
       expect(list.indexOf(seal[0])).toBeLessThan(list.findIndex((s) => value(s, 'run') === 'npm ci'));
       expect(value(refresh, 'name')).toBe(SOURCE_WORKFLOW_NAME);
       expect(value(path(catalogue, 'on', 'workflow_run'), 'workflows')).toBe(`[${SOURCE_WORKFLOW_NAME}]`);
-      expect(value(job, 'if')).toBe(`github.repository == '${SOURCE_REPO}' && needs.week.outputs.run == 'true'`);
+      expect(value(job, 'if')).toBe(`github.repository == '${SOURCE_REPO}' && github.ref == 'refs/heads/main' && needs.week.outputs.run == 'true'`);
       expect(child(path(catalogue, 'jobs', 'plan'), 'if').join(' ')).toContain(`github.repository == '${SOURCE_REPO}'`);
     };
     expect(existsSync(new URL(`../../../.github/workflows/${SOURCE_WORKFLOW_FILE}`, import.meta.url))).toBe(true);

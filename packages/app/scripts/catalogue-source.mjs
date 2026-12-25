@@ -9,6 +9,7 @@
  */
 import { isMain } from '../../../scripts/is-main.mjs';
 import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -141,21 +142,38 @@ export function approvalErrorNotice(stderrText) {
 const scrub = (message, env) => [env.GH_TOKEN, env.GITHUB_TOKEN]
   .filter(Boolean).reduce((s, secret) => s.split(secret).join('[REDACTED]'), String(message));
 
+export function assertSourceAncestry(commit, previous, git = spawnSync) {
+  if (previous === undefined) return;
+  const live = previous.snapshots.find(snapshot => snapshot.id === previous.current)?.commit;
+  if (![live, commit].every(sha => /^[0-9a-f]{40}$/.test(sha ?? ''))) {
+    throw new Error('Cannot establish catalogue source ancestry without both commit IDs.');
+  }
+  const result = git('git', ['merge-base', '--is-ancestor', live, commit], { encoding: 'utf8' });
+  if (result.status !== 0) {
+    throw new Error('Refresh source does not descend from the live catalogue source. Dispatch a new refresh from main.');
+  }
+}
+
 export function main(argv = process.argv.slice(2), {
   stdout = (s) => process.stdout.write(s), stderr = (s) => process.stderr.write(s), env = process.env,
 } = {}) {
   let values;
   try {
     const [command, ...args] = argv;
-    ({ values } = parseArgs({ args, options: Object.fromEntries(['run', 'jobs', 'artifacts', 'out', 'summary', 'error'].map((key) => [key, { type: 'string' }])) }));
+    ({ values } = parseArgs({ args, options: Object.fromEntries(
+      ['run', 'jobs', 'artifacts', 'out', 'summary', 'error', 'commit', 'previous'].map((key) => [key, { type: 'string' }])) }));
     if (command === 'approval-error') { stdout(approvalErrorNotice(readFileSync(values.error, 'utf8'))); return 0; }
+    if (command === 'ancestry') {
+      assertSourceAncestry(values.commit, values.previous === 'none' ? undefined : JSON.parse(readFileSync(values.previous, 'utf8')));
+      return 0;
+    }
     const run = JSON.parse(readFileSync(values.run, 'utf8'));
     if (command === 'approval') { stdout(approvalNotice(run)); return 0; }
     if (command === 'attempts') {
       stdout(`${Array.from({ length: countAttempts(run) }, (_, i) => i + 1).join('\n')}\n`);
       return 0;
     }
-    if (command !== 'select') throw new Error('Expected approval, approval-error, attempts or select');
+    if (command !== 'select') throw new Error('Expected ancestry, approval, approval-error, attempts or select');
     const attempts = readdirSync(values.jobs).map((file) => ({ attempt: Number(file.replace(/\.json$/, '')),
       pages: JSON.parse(readFileSync(join(values.jobs, file), 'utf8')) }));
     const result = selectSource({ run, attempts, artifacts: JSON.parse(readFileSync(values.artifacts, 'utf8')) });

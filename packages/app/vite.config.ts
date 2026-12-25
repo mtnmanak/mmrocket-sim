@@ -8,6 +8,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { lazyModulesInEntry, startupPreloadLinks } from './scripts/lazy-chunks.mjs';
 import { checkDist, duplicatePrecacheUrls, precacheManifest } from './scripts/precache-coverage.mjs';
 import { checkDistHtml } from './scripts/served-headers.mjs';
+import { bundleLicences } from './scripts/bundle-licences.mjs';
 import { releaseNotesPlugin } from './scripts/release-notes.mjs';
 import { sitemapPlugin } from './scripts/sitemap.mjs';
 import { CHANGELOG, PRE_VERSIONING_NOTE } from './src/changelog';
@@ -33,6 +34,7 @@ export function workerBuild(version: string) {
   };
 }
 const workerIdentity = workerBuild(APP_VERSION);
+const licences = bundleLicences();
 export const APP_NAVIGATION = /^\/(?:index\.html)?(?:\?.*)?$/;
 
 // Vite emits the external module tag in this form in the built shell.
@@ -315,6 +317,7 @@ export default defineConfig({
     brandTokensModule(),
     workerIdentity.plugin,
     servedHeadersRevision(),
+    licences.plugin,
     // PWA/offline: remote launch sites (Black Rock…) have no internet, so the
     // ENTIRE build precaches — 27 files, about 7.6 MB at v0.168 (precacheCoversBuild, the
     // last plugin, fails the build if one is left out): the engine, the parts
@@ -369,7 +372,7 @@ export default defineConfig({
         // favicons (brand checklist step 4).
         globPatterns: ['**/*.{js,css,html,png,svg,ico,woff,woff2}'],
         // Keep the release notes, sitemap and the host's error page online.
-        globIgnores: ['releases/**', 'sitemap.xml', '404.html'],
+        globIgnores: ['releases/**', 'sitemap.xml', '404.html', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt'],
         navigateFallbackAllowlist: [APP_NAVIGATION],
         // Workbox's precache route also maps the directory to index.html in
         // an embedded copy, where the worker's scope may start below '/'.
@@ -388,7 +391,7 @@ export default defineConfig({
   // A worker bundle runs its own plugin list: the brand tokens module must be
   // there too, or a worker that ever reaches chartTheme fails to resolve it.
   worker: {
-    plugins: () => [brandTokensModule()],
+    plugins: () => [brandTokensModule(), licences.workerPlugin()],
   },
   base: './',
   // Runtime floor: Object.hasOwn, Array.at, structuredClone and crypto.randomUUID. The entry

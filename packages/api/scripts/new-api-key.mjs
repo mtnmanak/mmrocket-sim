@@ -22,15 +22,18 @@ if (!name || !/^[a-z0-9-]{1,32}$/.test(name) || existing.some(entry => !/^[a-z0-
     }
   } else {
     key = randomBytes(32).toString('base64url');
-    // The key and the steps go to stderr, so stdout is only the secret line and pipes straight into
-    // `npx wrangler secret put API_KEYS` (an interactive paste once created a secret named after the line).
-    console.error('Key (shown once): ' + key);
   }
   if (!process.exitCode) {
     const retained = existing.filter(entry => !entry.startsWith(name + ':'));
+    const digest = createHash('sha256').update(key).digest('hex');
+    if (retained.some(entry => entry.split(':')[1] === digest)) {
+      console.error('This credential is already registered under another name.');
+      process.exit(1);
+    }
     if (retained.length !== existing.length) console.error('Replaced the existing ' + name + ' entry.');
-    console.log([...retained, name + ':' + createHash('sha256').update(key).digest('hex')].join(','));
+    console.log([...retained, name + ':' + digest].join(','));
     if (!args.includes('--hash')) {
+      console.error('Key (shown once): ' + key);
       console.error('stdout holds only the secret line. Pipe it, do not paste it, from packages/api:');
       console.error('  node scripts/new-api-key.mjs ' + name + ' <existing name:hash entries> | npx wrangler secret put API_KEYS');
       console.error('Pass every existing entry, or the new secret revokes those keys.');

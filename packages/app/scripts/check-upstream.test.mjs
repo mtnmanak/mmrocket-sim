@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   checkMotorCorrections, checkOpenMeteoShape, checkThrustCurve, checkOpenMeteoTerms, main, motorCorrectionVerdicts, OPEN_METEO_HOURLY_UNITS,
-  openMeteoHourlyProblems, DEFAULT_CHECKS, checkCorrections, checkHead, checkWatch,
+  openMeteoHourlyProblems, DEFAULT_CHECKS, checkCorrections, checkHead, checkWatch, aerotechDocumentLinks,
 } from '../../../scripts/check-upstream.mjs';
 import {
   auditFix, checkAdvisories, npmAdvisories, runtimeNodes, wranglerAdvisories, wranglerPins,
@@ -15,6 +15,43 @@ import * as thrustcurveClient from './thrustcurve-client.mjs';
 import { parseOrc } from './fetch-component-presets.mjs';
 
 const noPublishedCatalogue = async () => { throw new Error('offline catalogue fixture'); };
+
+it.each(['missing', 'invalid'])('Dec21:S5b-8 names %s nozzle data in the incomplete verdict', async kind => {
+  const check = DEFAULT_CHECKS.find(fn => fn.name === 'checkNozzles');
+  const read = path => {
+    if (path.endsWith('nozzles.json') && kind === 'missing') throw new Error('file missing');
+    return '{';
+  };
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  expect(await main([Object.assign(() => check(read), { section: check.section })], () => {})).toBe(2);
+  expect(log.mock.calls.flat().join('\n')).toContain(check.section + ' — could not run');
+  expect(error.mock.calls.flat().join('\n')).toContain('nozzles.json is missing or unreadable');
+});
+
+it.each([
+  ['S5b-9', [{ designation: 'A', availability: 'OOP' }]],
+  ['S5b-b5', [{ designation: 'A', availability: 'OOP' }, { designation: 'B', availability: 'available' }]],
+])('Dec21:%s detects stale nozzle coverage', async (_row, entries) => {
+  const check = DEFAULT_CHECKS.find(fn => fn.name === 'checkNozzles');
+  const motors = entries.map(entry => ({ ...entry, manufacturerAbbrev: 'Loki', diameter: 98 }));
+  const nozzles = { motors: [], coverage: { byManufacturer: { Loki: { byCasingDiameterMm: {
+    98: { inProduction: 1, withNozzleRow: 0, withExitDiameter: 0, missing: ['A'] },
+  } } } } };
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  expect(await main([() => check(path => JSON.stringify(path.endsWith('nozzles.json') ? nozzles : { motors }))], () => {})).toBe(1);
+  const message = log.mock.calls.flat().join('\n');
+  expect(message).toContain('coverage for Loki 98 mm');
+  if (entries.length === 2) {
+    expect(message).toContain('(no row for: A), the catalogue now gives');
+    expect(message).toContain('(no row for: B).');
+  }
+});
+
+it('Dec21:S5b-b12 keeps the trailing slash of an unquoted href', () => {
+  expect(aerotechDocumentLinks('<a href=one.pdf/>Other</a><a href=two.pdf>Valid</a>', 'https://example.com/'))
+    .toEqual(['https://example.com/two.pdf']);
+});
 const offlineSection4 = () => Object.assign(() => checkThrustCurve(undefined, noPublishedCatalogue), checkThrustCurve);
 
 const { unexpectedFetch } = vi.hoisted(() => {
@@ -87,16 +124,22 @@ it.each([
   }
 });
 
-it('r4 names the machine profile when the material reference checkout is unconfigured', async () => {
-  vi.doMock('../../../scripts/openrocket-src.mjs', () => ({ openrocketSrcRoot: () => null }));
+it.each([
+  ['unconfigured', () => null,
+    'no reference checkout configured on this machine (openrocketSource in ~/.machine/machine.json or OPENROCKET_SRC)'],
+  ['misconfigured', () => { throw new Error('path does not exist'); }, 'reference checkout configuration: path does not exist'],
+  ['unreadable', () => 'missing-fixture-checkout',
+    'missing-fixture-checkout/core/src/main/java/info/openrocket/core/database/Databases.java not readable'],
+])('Dec21:S5b-b6 names the %s materials reference in the closing summary', async (_case, openrocketSrcRoot, reason) => {
+  vi.doMock('../../../scripts/openrocket-src.mjs', () => ({ openrocketSrcRoot }));
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   try {
     const check = DEFAULT_CHECKS.find(fn => fn.name === 'checkMaterials');
-    await check();
+    expect(await main([check], () => {})).toBe(0);
     const output = log.mock.calls.flat().join('\n');
-    expect(output).toContain('openrocketSource in ~/.machine/machine.json');
-    expect(output).toContain('OPENROCKET_SRC');
     expect(output).toContain('not a verdict');
+    expect(log.mock.calls.at(-1)?.[0]).toBe('  3. OpenRocket 24.12 built-in materials — skipped: ' + reason);
+    expect(output).not.toMatch(/\bAll \d+ watched/);
   } finally {
     vi.doUnmock('../../../scripts/openrocket-src.mjs');
   }
@@ -257,11 +300,13 @@ it('includes a closing summary note when a watched upstream material disappears'
 
 it.each([
   ['date', 'motor catalogue date unreadable'],
+  ['future', 'motor catalogue date is in the future'],
   ['curves', 'curve bundle missing or unreadable'],
   ['metadata', 'motor metadata shape changed'],
   ['manufacturers', 'motor metadata has no manufacturers'],
 ])('includes the closing summary for an unreadable or empty %s', async (kind, note) => {
-  const generated = kind === 'date' ? 'unreadable' : new Date().toISOString().slice(0, 10);
+  const generated = kind === 'date' ? 'unreadable'
+    : new Date(Date.now() + (kind === 'future' ? 86_400_000 : 0)).toISOString().slice(0, 10);
   const readData = path => {
     if (path.endsWith('motors.json')) return JSON.stringify({ generated, motors: [] });
     if (kind === 'curves') throw new Error('missing curve bundle');
@@ -576,6 +621,14 @@ describe('Open-Meteo answer shape (section 6b)', () => {
     expect(openMeteoHourlyProblems(ragged, 1190)).toEqual(['hourly.wind_gusts_10m does not match hourly.time']);
     expect(openMeteoHourlyProblems({}, 1190)).toEqual(['no hourly / hourly_units']);
     expect(openMeteoHourlyProblems(body, 1500)).toEqual(['elevation 1190 for 1500 m asked']);
+  });
+
+  it('Dec21:S5b-b7 refuses a response with no usable surface data', () => {
+    const body = fx('archive-blackrock-2025-06-14');
+    for (const key of ['temperature_2m', 'surface_pressure', 'wind_speed_10m']) body.hourly[key].fill(null);
+    expect(openMeteoHourlyProblems(body, 1190)).toEqual(['no usable surface weather data']);
+    body.hourly.wind_speed_10m[0] = 0;
+    expect(openMeteoHourlyProblems(body, 1190)).toEqual([]);
   });
 
   it.each([8.64e12 + 1, -8.64e12 - 1])('S7d-7 r3 reports hourly timestamp %s outside the JavaScript calendar', unix => {

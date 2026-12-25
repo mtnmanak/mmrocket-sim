@@ -10,7 +10,9 @@
  * limit and BBCode tag balance — were pinned by nothing at all: the CLI body ran at module
  * top level, so importing the helpers called process.exit(1) before a test could run.
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -490,6 +492,166 @@ describe('isHeadingLine', () => {
 });
 
 describe('the guards around writing', () => {
+  const script = fileURLToPath(new URL('../../../scripts/bbcode-from-blurb.mjs', import.meta.url));
+  const runWithHook = (src, body) => {
+    const hook = `
+      import fs from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      ${body}
+      syncBuiltinESMExports();
+    `;
+    return spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(hook), script, src], { encoding: 'utf8' });
+  };
+
+  it('Dec21:S5b-11 reports a missing draft and preserves its prior output', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bbcode-missing-'));
+    try {
+      const src = join(dir, 'draft.txt');
+      const single = bbcodePathFor(src);
+      writeFileSync(single, 'old output', 'utf8');
+      const result = spawnSync(process.execPath, [script, src], { encoding: 'utf8' });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`NOT FOUND: ${src}`);
+      expect(readFileSync(single, 'utf8')).toBe('old output');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Dec21:S5b-11 moves other old posts aside when one is stuck', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bbcode-stuck-'));
+    try {
+      const src = join(dir, 'draft.txt');
+      const single = bbcodePathFor(src);
+      const part = bbcodePartPathFor(src, 1, 2);
+      writeFileSync(src, 'new draft', 'utf8');
+      for (const path of [single, part]) writeFileSync(path, 'old output', 'utf8');
+      const result = runWithHook(src, `
+        const rename = fs.renameSync;
+        fs.renameSync = (from, to) => {
+          if (from === ${JSON.stringify(single)}) throw Error('simulated stuck output');
+          rename(from, to);
+        };
+      `);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${single}: simulated stuck output`);
+      expect(existsSync(part)).toBe(false);
+      expect(readFileSync(part.replace(/\.txt$/, '.OUTDATED.txt'), 'utf8')).toBe('old output');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['S5b-11', 'x'.repeat(TRF_POST_LIMIT + 1), 'longer than a post'],
+    ['S5b-b11', '  \n', 'no postable text'],
+  ])('Dec21:%s rejects the draft and quarantines all old outputs', (_row, draft, error) => {
+    const dir = mkdtempSync(join(tmpdir(), 'bbcode-reject-'));
+    try {
+      const src = join(dir, 'draft.txt');
+      const single = bbcodePathFor(src);
+      const oldParts = [single, bbcodePartPathFor(src, 1, 2), bbcodePartPathFor(src, 2, 2)];
+      for (const old of oldParts) writeFileSync(old, 'old output', 'utf8');
+      writeFileSync(src, draft, 'utf8');
+      const result = spawnSync(process.execPath, [script, src], { encoding: 'utf8' });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(error);
+      expect(result.stdout).not.toMatch(/^(?:wrote |tags balanced)/m);
+      expect(existsSync(single)).toBe(false);
+      expect(existingPartPaths(src)).toEqual([]);
+      for (const old of oldParts) {
+        expect(readFileSync(old.replace(/\.txt$/, '.OUTDATED.txt'), 'utf8')).toBe('old output');
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Dec21:S5b-12 preserves the exact bytes of an ordinary single post', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bbcode-single-'));
+    try {
+      const src = join(dir, 'draft.txt');
+      writeFileSync(src, 'Hello\n', 'utf8');
+      const result = spawnSync(process.execPath, [script, src], { encoding: 'utf8' });
+      expect(result.status, result.stderr).toBe(0);
+      expect(readFileSync(bbcodePathFor(src))).toEqual(Buffer.from('Hello\n', 'utf8'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Dec21:S5b-12 validates every byte written at the single-post limit', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bbcode-boundary-'));
+    try {
+      const src = join(dir, 'draft.txt');
+      writeFileSync(src, 'x'.repeat(TRF_POST_LIMIT) + '\n', 'utf8');
+      const result = spawnSync(process.execPath, [script, src], { encoding: 'utf8' });
+      expect(result.status, result.stderr).toBe(0);
+      expect(existsSync(bbcodePathFor(src))).toBe(true);
+      expect(postLength(readFileSync(bbcodePathFor(src), 'utf8'))).toBe(TRF_POST_LIMIT);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['second', 2, false],
+    ['second', 2, true],
+    ['third', 3, true],
+  ])('Dec21:S5b-b10 handles a failed %s rename (%i parts, stuck first rollback: %s)', (ordinal, count, stuck) => {
+    const dir = mkdtempSync(join(tmpdir(), 'bbcode-publish-'));
+    try {
+      const src = join(dir, 'draft.txt');
+      const parts = Array.from({ length: count }, (_, i) => bbcodePartPathFor(src, i + 1, count));
+      for (const path of parts) writeFileSync(path, 'old', 'utf8');
+      writeFileSync(src, ['a', 'b', 'c'].slice(0, count).map(letter => letter.repeat(6000)).join('\n\n'), 'utf8');
+      const result = runWithHook(src, `
+        const rename = fs.renameSync;
+        const remove = fs.rmSync;
+        fs.renameSync = (from, to) => {
+          if (to === ${JSON.stringify(parts.at(-1))}) throw Error('simulated ${ordinal} rename failure');
+          rename(from, to);
+        };
+        fs.rmSync = (path, options) => {
+          if (${stuck} && path === ${JSON.stringify(parts[0])}) throw Error('simulated rollback failure');
+          remove(path, options);
+        };
+      `);
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toContain(`simulated ${ordinal} rename failure`);
+      expect(existingPartPaths(src)).toEqual(stuck ? parts.slice(0, 1) : []);
+      if (stuck) expect(result.stderr).toContain(parts[0]);
+      for (const path of parts) {
+        expect(readFileSync(path.replace(/\.txt$/, '.OUTDATED.txt'), 'utf8')).toBe('old');
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Dec21:S5b-b10 reports stage cleanup failure after publishing both parts', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bbcode-cleanup-'));
+    try {
+      const src = join(dir, 'draft.txt');
+      const parts = [1, 2].map(n => bbcodePartPathFor(src, n, 2));
+      writeFileSync(src, 'a'.repeat(6000) + '\n\n' + 'b'.repeat(6000), 'utf8');
+      const result = runWithHook(src, `
+        const remove = fs.rmSync;
+        fs.rmSync = (path, options) => {
+          if (path.includes('.bbcode-')) throw Error('simulated stage cleanup failure');
+          remove(path, options);
+        };
+      `);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain('simulated stage cleanup failure');
+      for (const path of parts) {
+        expect(existsSync(path)).toBe(true);
+        expect(result.stdout).toContain(`wrote ${path}`);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it('names any part TRF would refuse', () => {
     expect(partsOverLimit(['short', 'also short'])).toEqual([]);
     expect(partsOverLimit(['x'.repeat(TRF_POST_LIMIT + 1), 'ok']))

@@ -27,23 +27,24 @@ const SRC = join(APP, 'src');
 const walk = (d: string, out: string[] = []): string[] => {
   for (const n of readdirSync(d)) {
     const p = join(d, n);
-    if (statSync(p).isDirectory()) { if (n !== '__fixtures__') walk(p, out); } else if (/\.(ts|tsx|mjs)$/.test(n)) out.push(p);
+    if (statSync(p).isDirectory()) { if (n !== '__fixtures__') walk(p, out); } else if (/\.(ts|tsx|m?js)$/.test(n)) out.push(p);
   }
   return out;
 };
 const rel = (p: string) => relative(APP, p).replace(/\\/g, '/');
-const browserScripts = ['manufacturers', 'motor-corrections', 'motor-digest', 'motor-samples', 'simfile-identity', 'matcher-engine-name']
+const browserScripts = ['manufacturers', 'motor-corrections', 'motor-digest', 'motor-samples', 'simfile-identity',
+  'matcher-engine-name', 'aerotech-delay-policy']
   .map(name => join(APP, 'scripts', name + '.mjs'));
 const all = [...walk(SRC), ...browserScripts];
-const isTest = (p: string) => /\.test\.(tsx?|mjs)$/.test(p);
+const isTest = (p: string) => /\.test\.(tsx?|m?js)$/.test(p);
 /** Comments out, so a sentence about DOMParser or a package is not a use. */
 const code = (p: string) => readFileSync(p, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 
 const NODE_SIDE = new Set(['src/services/xmlParseJs.ts', XML_JS_SETUP, 'src/services/xmlParseParity.ts', 'src/headless/index.ts']);
 // A package may be named bare or by a subpath ('@xmldom/xmldom/lib/dom-parser.js').
 // All three quotes count: import(`./services/xmlParseJs.js`) loads it too.
-const FORBIDDEN = /(?:from\s+|import\s*\(\s*|import\s+)['"`](?:(?:saxes|@xmldom\/xmldom|css-select)(?:\/[^'"`]*)?|[./]*(?:[\w-]+\/)*(?:xmlParse(?:Js|Parity)(?:\.[cm]?[jt]s)?|headless(?:\.[cm]?[jt]s|\/[^'"`]*)?))['"`]/;
-const NODE_SPECIFIER = /(?:from\s+|import\s*\(\s*|import\s+)['"`]node:[^'"`]+['"`]/;
+const FORBIDDEN = /(?:from\s+|import\s*(?:\(\s*)+|import\s+)['"`](?:(?:saxes|@xmldom\/xmldom|css-select)(?:\/[^'"`]*)?|[./]*(?:[\w-]+\/)*(?:xmlParse(?:Js|Parity)(?:\.[cm]?[jt]s)?|headless(?:\.[cm]?[jt]s|\/[^'"`]*)?))['"`]/;
+const NODE_SPECIFIER = /(?:from\s+|import\s*(?:\(\s*)+|import\s+)['"`]node:[^'"`]+['"`]/;
 
 /**
  * Does a test file reach an importer? Three ways it can (verify-step2 finding 2,
@@ -92,6 +93,7 @@ describe('the XML parser seam', () => {
       'scripts/motor-samples.mjs',
       'scripts/simfile-identity.mjs',
       'scripts/matcher-engine-name.mjs',
+      'scripts/aerotech-delay-policy.mjs',
     ]));
     expect(FORBIDDEN.test("import { jsXmlParser } from './xmlParseJs.js';")).toBe(true);
     expect(FORBIDDEN.test("const m = await import('./services/xmlParseJs.js');")).toBe(true);
@@ -103,6 +105,7 @@ describe('the XML parser seam', () => {
     // wanted the quote straight after the package name).
     expect(FORBIDDEN.test("export const lazyX = () => import('@xmldom/xmldom/lib/dom-parser.js');")).toBe(true);
     expect(FORBIDDEN.test("const s = await import('saxes/saxes.js');")).toBe(true);
+    expect(FORBIDDEN.test("const s = await import(('saxes'));")).toBe(true);
     expect(FORBIDDEN.test("import { selectAll } from 'css-select/dist/index.js';")).toBe(true);
     expect(FORBIDDEN.test("import x from 'css-selector-parser';")).toBe(false);
     // what counts as reaching an importer

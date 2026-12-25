@@ -16,6 +16,7 @@
  * DOM, sized by `--points` (datapoints, nodes or text code units).
  *
  * A <tree> is a checkout root (for the baseline, `git worktree add <dir> <sha>`).
+ * In that worktree, first run `npm ci` and `npm run build -w @online-openrocket/engine`.
  * Each tree's packages/api/src/index.ts is bundled with esbuild (ESM, minified,
  * the Worker's browser/workerd conditions) and imported by a probe, so the
  * Worker's module-scope parser install is the one measured. `import` runs
@@ -39,9 +40,9 @@
  */
 import { isMain } from '../../../scripts/is-main.mjs';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import types from '../src/storedFlightTypes.json' with { type: 'json' };
@@ -51,10 +52,28 @@ const repo = resolve(here, '../../..');
 /** The CLI's scratch directory, made when the CLI runs: importing this module has no side effects. */
 let work;
 
-async function bundle(entry, outfile, root) {
+export async function bundle(entry, outfile, root) {
   await build({ entryPoints: [entry], outfile, bundle: true, format: 'esm', platform: 'node', minify: true,
     conditions: ['workerd', 'worker', 'browser'], mainFields: ['browser', 'module', 'main'],
-    nodePaths: [join(repo, 'node_modules'), join(root, 'node_modules')], logLevel: 'error', charset: 'ascii',
+    nodePaths: [join(root, 'node_modules'), join(repo, 'node_modules')], logLevel: 'error', charset: 'ascii',
+    plugins: [{
+      name: 'measured-workspace-engine',
+      setup(plugin) {
+        plugin.onResolve({ filter: /^@online-openrocket\/engine$/ }, () => {
+          const engine = join(root, 'packages', 'engine');
+          const pkg = JSON.parse(readFileSync(join(engine, 'package.json'), 'utf8'));
+          const entry = resolve(engine, pkg.exports?.['.']?.import ?? pkg.main);
+          let path;
+          try { path = realpathSync(entry); }
+          catch (error) { throw new Error(`Build the engine in the measured checkout first: ${entry}`, { cause: error }); }
+          const local = relative(join(realpathSync(root), 'packages', 'engine'), path);
+          if (isAbsolute(local) || local === '..' || local.startsWith('..' + sep)) {
+            throw new Error(`Engine entry is outside the measured checkout: ${path}`);
+          }
+          return { path };
+        });
+      },
+    }],
     banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" } });
   return outfile;
 }
@@ -192,7 +211,8 @@ export function measureOptions(argv) {
     const flag = argv[i], value = argv[i + 1];
     if (!flags.has(flag)) throw new Error(`Unexpected measurement argument: ${flag}`);
     if (value === undefined || value.startsWith('--')) throw new Error(`${flag} requires a value`);
-    if (!options.has(flag)) options.set(flag, value);
+    if (options.has(flag)) throw new Error(`Repeated measurement argument: ${flag}`);
+    options.set(flag, value);
   }
   const baseline = options.get('--baseline');
   if (baseline === undefined) throw new Error('--baseline requires a value');

@@ -289,6 +289,11 @@ non-Classic default). The switch's code, its variants and the evidence below sta
   Hybrid and Supersonic. The lane's Gradle wrapper could not create its lock
   directory. The before/after golden comparison, generated artifact and
   JVM/TeaVM differential result are pending the integration build.
+- **Dec21:KL1-4 closure (2026-12-14):** e4df54cc preserved all 548 baseline
+  golden rows byte for byte and appended two roughness rows. The merged
+  artifact in 035da9f7 passed the 554-row JVM/TeaVM differential. Its
+  hasCustomSurfaceRoughness, SurfaceRoughness and surfaceRoughness counts
+  are 5, 24 and 4 respectively.
 
 ## Round 2 row 11: thrust-curve knots use the simulation clock
 
@@ -311,6 +316,10 @@ non-Classic default). The switch's code, its variants and the evidence below sta
   This also leaves the follow-up recorded-ignition change awaiting a golden and
   rebuilt-artifact comparison. The previous ledger entry records 548 baseline
   rows from Claude's build.
+- **Dec21:KL1-2 closure (2026-12-14):** 04e40eaf rebuilt the kernel. Only
+  flight.staging.auto.b0 and flight.staging.timed.b0 changed among the 548
+  baseline golden rows, both in the last digits. The merged rebuild in
+  035da9f7 passed difftest (554 rows, exit 0).
 
 ## Round 2 row 14 and decision 11: independent nozzle terms and flight impulse
 
@@ -337,6 +346,12 @@ non-Classic default). The switch's code, its variants and the evidence below sta
   Gradle could not create its lock directory. Artifact grep returned no hits
   for `setPressureThrustEnabled` or `setNozzleBaseReliefEnabled` in the
   retained build. The regenerated artifact and mutation checks are pending.
+- **Dec21:KL1-2 and Dec21:KL1-3 closure (2026-12-14):** 04e40eaf rebuilt
+  the artifact with 11 setPressureThrustEnabled and 16
+  setNozzleBaseReliefEnabled matches. Four flight.nozzleImpulse rows were
+  appended. Existing rows were byte-identical except for the two staged rows
+  from the knot fix above. The merged 035da9f7 rebuild retained the symbols and
+  passed difftest (exit 0). Final mutations of the shipped switches are unrecorded.
 
 ## In-line pod base exposure (Tier 0 row 193(a), 2026-12-13)
 
@@ -408,6 +423,11 @@ non-Classic default). The switch's code, its variants and the evidence below sta
 
 ## Two-edge fin thickness-wave sweep relief — SHIPPED v0.235, on by default (fix/aero235)
 
+- **Dec21:KL1-1:** v0.234 (64efc80c, 2026-12-10) and v0.235 (186df605,
+  2026-12-11) both ended at physics revision v10. The v0.244 revision
+  body-base-law-a-v14 also makes earlier non-Classic saved runs with design
+  provenance stale, covering the v0.235 base and fin-sweep changes.
+
 - **v0.235:** both switches below on by default (BarrowmanCalculator's fields, which
   it copies into each FinSetCalc it creates, FinSetCalc's own fields, and OrkEngine's
   RocketCtx), setters kept for `score.mjs --no-sweep-wave --no-kbf-section-sweep`;
@@ -473,6 +493,9 @@ non-Classic default). The switch's code, its variants and the evidence below sta
   BurningNozzleShareTest and RadiusRingInstancesTest, exact mutation recipes,
   corpus candidates and build steps are in `.lane/REPORT.md`. This entry does
   not certify the kernel build or a release gate.
+- **Dec21:KL1-5 closure (2026-11-29, f71697ab):** the rebuilt KS2 r2 artifact
+  passed the 470-row differential with zero existing golden rows changed.
+  All 11 recorded r2 kernel mutations were killed and restored.
 
 - **Round 2:** revision provenance counts two accepted loaded mounts rather
   than motor copies (one mount's copies burn together). Typed totals use
@@ -525,6 +548,10 @@ non-Classic default). The switch's code, its variants and the evidence below sta
   153 within tolerance. These are supplied orchestrator results, not a delegate
   rerun. The r3 scalar fallback/cache hardening needs another rebuild and its
   mutation checks. See .lane/REPORT.md for outstanding gates and measurements.
+- **Dec21:KL1-5 closure (2026-11-29, 78507ea5 and 25062965):** the KS1 r3
+  rebuild recorded 470 golden rows with zero existing rows changed. The
+  differential passed with 317 bit-identical and 153 within tolerance. The
+  register records four r3 kernel mutations after the rebuild.
 
 ## Generated override reference area after separation (J7-K1, 2026-11-26)
 
@@ -556,6 +583,9 @@ non-Classic default). The switch's code, its variants and the evidence below sta
   at own radius; full-series engine/app tests check both sides of separation,
   the narrower booster, Hybrid/Kbf and desktop controls. No round 2 build/golden,
   kernel mutation or corpus result is claimed here; see `.lane/REPORT.md`.
+- **Dec21:KL1-5 follow-up:** J7-K1 r2 (6446d57c, 2026-11-27) was rebuilt
+  and passed its 468-row differential. The release register records the same
+  result for the shipped artifact.
 - **Notes consequence:** post-separation flight numbers change when a generated
   carrier remains on a branch whose reference diameter changes. No static/panel
   or export formula changes. Corpus populations and before/after apogees must be
@@ -2533,6 +2563,9 @@ components (centering rings, bulkheads, tube couplers) — which is exactly the
   or rebuilt high-flight comparison is claimed. The earlier KTODO flight deltas
   are historical prototype measurements, not evidence for this exact source.
   The orchestrator must rebuild and run those integration gates before use.
+- **Dec21:KL1-5 closure (2026-10-13, 5361abec):** the rebuilt K10 artifact
+  passed the 464-row differential, with 312 bit-identical and 152 within
+  tolerance. The register records a scored 10-flight comparison.
 - **Divergence from upstream 24.12:** intentional for corrected-model instances;
   Classic's public interpolated conditions remain bit-identical in the sampled
   standard and custom profiles. See `.b10/REPORT.md` for exact commands and limits.
@@ -2766,6 +2799,9 @@ aerodynamic model.
   roll cross terms/rotation, and (d), the single-mount false centroid. The old E1
   measurements below remain historical evidence. Closure awaits the rebuilt gate;
   no runtime verification is claimed here.
+- **Dec21:KL1-5 closure (2026-09-30, df5ea60f):** the rebuilt true-CG roll
+  inertia artifact passed 25 engine tests and the 413-row differential.
+  Kernel mutation results are unrecorded.
 - **Limits/decision for Eric:** the transverse scalar is still an approximation.
   Choosing an azimuthal average (Iyy+Izz)/2 versus a full tensor/dynamics treatment
   is a separate, explicit decision. RadiusRingComponent axial-line transverse

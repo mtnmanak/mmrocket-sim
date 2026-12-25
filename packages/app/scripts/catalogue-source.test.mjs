@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { INPUT_ARTIFACT, REFRESH_JOB, SEAL_STEP, approvalErrorNotice, approvalNotice, main, selectSource } from './catalogue-source.mjs';
+import { INPUT_ARTIFACT, REFRESH_JOB, SEAL_STEP, approvalErrorNotice, approvalNotice, assertSourceAncestry, main, selectSource } from './catalogue-source.mjs';
 import { planPublication } from './catalogue-publish.mjs';
 
 const fixture = () => JSON.parse(readFileSync(new URL('./fixtures/catalogue-source.json', import.meta.url), 'utf8'));
@@ -12,6 +13,33 @@ const dirs = [];
 afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 describe('GitHub REST source eligibility', () => {
+  it('Dec21:S5b-b2 refuses an older checkout even with its newer artifact time', () => {
+    const data = fixture();
+    const source = selectSource(data);
+    const current = 'f'.repeat(40);
+    const live = { current: 'current', snapshots: [{ id: 'current', commit: current, fetchedAt: '2026-10-18T00:00:00Z' }] };
+    expect(Date.parse(source.fetched_at)).toBeGreaterThan(Date.parse(live.snapshots[0].fetchedAt));
+    const git = vi.fn().mockReturnValue({ status: 1 });
+    expect(() => assertSourceAncestry(source.commit, live, git)).toThrow('does not descend');
+    expect(git).toHaveBeenCalledWith('git', ['merge-base', '--is-ancestor', current, source.commit], { encoding: 'utf8' });
+    git.mockReturnValue({ status: 0 });
+    expect(() => assertSourceAncestry(source.commit, live, git)).not.toThrow();
+  });
+
+  it('Dec21:S5b-b2 checks the previous source when invoked as the ancestry command', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'catalogue-ancestry-'));
+    dirs.push(dir);
+    const previous = join(dir, 'previous.json');
+    writeFileSync(previous, JSON.stringify({ current: 'live', snapshots: [{ id: 'live', commit: 'f'.repeat(40) }] }));
+    const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const stderr = vi.fn();
+    const args = ['ancestry', '--commit', commit, '--previous'];
+    expect(main([...args, previous], { stderr })).toBe(1);
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('does not descend'));
+    stderr.mockClear();
+    expect(main([...args, 'none'], { stderr })).toBe(0);
+    expect(stderr).not.toHaveBeenCalled();
+  });
   it('T2: retains artifact creation and producing attempt when only the old run PR job is re-run', () => {
     const data = fixture();
     const source = selectSource(data);

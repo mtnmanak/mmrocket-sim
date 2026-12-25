@@ -70,6 +70,27 @@ const GLOBALS = ['no-restricted-globals'];
 const COMPOUND_READER = 'mmr/compound-number-guard';
 const READER = ['no-restricted-syntax', COMPOUND_READER];
 
+it.each(['src/services/curveCuration.mjs', 'src/services/nozzleProjection.mjs', 'scripts/aerotech-delay-policy.mjs'])(
+  'Dec21:SL-1 SL-2 SL-g3 guards browser module %s', async path => {
+    const rules = await rulesFor(`packages/app/${path}`, ['no-restricted-imports', 'no-restricted-syntax']);
+    expect(lint([
+      "import 'node:path';", "import './x.testSupport.mjs';", "void import('./x.testSupport.mjs');",
+      "void import(('saxes'));", 'export default 0;',
+    ].join('\n'), rules)).toEqual([
+      'no-restricted-imports@1', 'no-restricted-imports@2', 'no-restricted-syntax@3',
+      'no-restricted-syntax@4', 'no-restricted-syntax@5',
+    ]);
+  },
+);
+
+it.each(['simfile-identity', 'matcher-engine-name', 'motor-samples', 'manufacturers', 'motor-corrections', 'motor-digest'])(
+  'Dec21:SL-g2 refuses Node and coercing globals in %s', async name => {
+    const rules = await rulesFor(`packages/app/scripts/${name}.mjs`, GLOBALS);
+    expect(lint("Buffer.alloc(0);\nvoid process.env;\nvoid isNaN('');", rules))
+      .toEqual(['no-restricted-globals@1', 'no-restricted-globals@2', 'no-restricted-globals@3']);
+  },
+);
+
 it.each(['src/releaseLinks.mjs', 'scripts/manufacturers.mjs', 'scripts/motor-corrections.mjs',
   'scripts/motor-digest.mjs', 'scripts/motor-samples.mjs', 'scripts/simfile-identity.mjs', 'scripts/matcher-engine-name.mjs'])('keeps %s safe to ship to browsers', async (path) => {
   const ruleNames = ['no-restricted-imports', 'no-console'];
@@ -79,6 +100,11 @@ it.each(['src/releaseLinks.mjs', 'scripts/manufacturers.mjs', 'scripts/motor-cor
       .toEqual(['no-restricted-imports@1']);
   }
   expect(lint('console.log(1);', rules)).toEqual(['no-console@1']);
+});
+
+it.each(['curveCuration', 'nozzleProjection'])('Dec21:SL-g3 blocks static XML imports in %s', async name => {
+  const rules = await rulesFor(`packages/app/src/services/${name}.mjs`, ['no-restricted-imports']);
+  expect(lint("import 'saxes';", rules)).toEqual(['no-restricted-imports@1']);
 });
 
 it.each(['src/releaseLinks.mjs', 'scripts/manufacturers.mjs', 'scripts/motor-corrections.mjs',
@@ -100,6 +126,13 @@ it.each(['src/releaseLinks.mjs', 'scripts/manufacturers.mjs', 'scripts/motor-cor
 });
 
 const BUILTIN_RULES = ['no-restricted-imports', 'no-restricted-syntax'];
+it.each(['packages/api/src/shipped-helper.mjs', 'packages/engine/src/shipped-helper.mjs'])(
+  'Dec21:SL-2 refuses test-support imports in %s', async file => {
+    const rules = await rulesFor(file, ['no-restricted-imports']);
+    expect(lint("import './x.testSupport.mjs';", rules)).toEqual(['no-restricted-imports@1']);
+  },
+);
+
 const BUILTIN_IMPORTS = [
   "import { readFile } from 'node:fs/promises';",
   "export { readFileSync } from 'fs';",
@@ -117,6 +150,8 @@ const BUILTIN_IMPORTS = [
 it.each([
   'packages/api/src/index.ts',
   'packages/engine/src/index.ts',
+  'packages/api/src/shipped-helper.mjs',
+  'packages/engine/src/shipped-helper.mjs',
   'packages/app/src/App.tsx',
   'packages/app/src/services/simulateFile.ts',
   'packages/app/src/headless/index.ts',

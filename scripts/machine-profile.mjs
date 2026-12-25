@@ -39,7 +39,7 @@ function portableJavaHome(home) {
   if (!existsSync(root)) return undefined;
   const jdks = readdirSync(root, { withFileTypes: true })
     .filter(entry => entry.name.startsWith('jdk-17') && statSync(join(root, entry.name), { throwIfNoEntry: false })?.isDirectory())
-    .map(entry => entry.name).sort();
+    .map(entry => entry.name).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   return jdks.length ? join(root, jdks.at(-1)) : undefined;
 }
 

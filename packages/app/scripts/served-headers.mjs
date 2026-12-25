@@ -82,7 +82,7 @@ function* scanPageElements(text) {
       body = text.slice(tags.lastIndex, endTag.index).replace(/\r\n?/g, '\n');
       tags.lastIndex = end + 1;
     }
-    if (name !== 'script' && name !== 'link') continue;
+    if (!['script', 'link', 'style'].includes(name)) continue;
     const attrs = new Map();
     for (const [, key, doubleQuoted, singleQuoted, bare] of text.slice(attrsStart, attrsEnd).matchAll(attributes)) {
       const attribute = asciiLower(key);
@@ -103,11 +103,16 @@ function scanPageResources(html) {
   const hashes = [];
   let hasModule = false;
   let hasManifest = false;
+  let hasStylesheet = false;
+  let hasInlineStyle = false;
   for (const { name, attrs, body } of scanPageElements(html)) {
     if (name === 'link') {
-      if (attrs.get('href') && asciiLower(attrs.get('rel') ?? '').split(/[\t\n\f\r ]+/).includes('manifest')) {
-        hasManifest = true;
-      }
+      if (!attrs.get('href')) continue;
+      const rel = asciiLower(attrs.get('rel') ?? '').split(/[\t\n\f\r ]+/);
+      hasManifest ||= rel.includes('manifest');
+      hasStylesheet ||= rel.includes('stylesheet');
+    } else if (name === 'style') {
+      hasInlineStyle = true;
     } else {
       const type = asciiLower(attrs.get('type') ?? '');
       if (attrs.has('src')) {
@@ -117,7 +122,7 @@ function scanPageResources(html) {
       }
     }
   }
-  return { hashes, hasModule, hasManifest };
+  return { hashes, hasModule, hasManifest, hasStylesheet, hasInlineStyle };
 }
 
 /** Hash UTF-8 script text after the browser's HTML newline preprocessing. */
@@ -149,10 +154,20 @@ export function checkServedHeaders(html, headersText) {
   return problems;
 }
 
+const allowedDirectives = new Set([
+  'default-src', 'base-uri', 'object-src', 'frame-ancestors', 'script-src', 'script-src-elem',
+  'style-src', 'style-src-elem', 'font-src', 'img-src', 'worker-src', 'connect-src', 'manifest-src',
+]);
+
 function checkPolicy(directives, pages, expected, problems) {
+  for (const name of directives.keys()) {
+    if (!allowedDirectives.has(name)) problems.push(`Unexpected CSP directive: ${name}`);
+  }
   const scriptPolicy = directives.has('script-src') ? 'script-src' : 'default-src';
   const scriptElementPolicy = directives.has('script-src-elem') ? 'script-src-elem' : scriptPolicy;
   const manifestPolicy = directives.has('manifest-src') ? 'manifest-src' : 'default-src';
+  const stylePolicy = directives.has('style-src-elem') ? 'style-src-elem'
+    : directives.has('style-src') ? 'style-src' : 'default-src';
   const names = new Set([scriptPolicy, scriptElementPolicy]);
   for (const name of names) {
     const scripts = directives.get(name) ?? [];
@@ -186,6 +201,14 @@ function checkPolicy(directives, pages, expected, problems) {
   }
   // Vite injects the same-origin manifest link into the app page at build time.
   if (hasModule || pages.some((page) => page.hasManifest)) requireSelf(manifestPolicy, 'the PWA manifest');
+  if (pages.some(page => page.hasStylesheet)) requireSelf(stylePolicy, 'stylesheets');
+  if (pages.some(page => page.hasInlineStyle)) {
+    const sources = directives.get(stylePolicy);
+    if (sources && (!sources.some(source => asciiLower(source) === "'unsafe-inline'")
+      || sources.some(source => /^'(?:nonce-|sha(?:256|384|512)-)/i.test(source)))) {
+      problems.push(`Expected inline styles to be allowed by ${stylePolicy}`);
+    }
+  }
 }
 
 /** All emitted HTML shares the /* policy, so compare its combined hash set. */

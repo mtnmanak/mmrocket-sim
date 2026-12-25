@@ -107,12 +107,32 @@ describe('precache coverage — every built file is offline, or deliberately not
       }
       expect(() => checkDist(dist)).toThrow('The build must include 404.html.');
       writeFileSync(join(dist, '404.html'), '');
+      expect(() => checkDist(dist)).toThrow('The build must include LICENSE.txt.');
+      writeFileSync(join(dist, 'LICENSE.txt'), '');
+      expect(() => checkDist(dist)).toThrow('The build must include THIRD-PARTY-NOTICES.txt.');
+      writeFileSync(join(dist, 'THIRD-PARTY-NOTICES.txt'), '');
       expect(() => checkDist(dist)).toThrow(/sw\.js.*offline copy check/);
       writeFileSync(join(dist, 'sw.js'), SW_MIN + "\nself.addEventListener('message', event => {\n"
         + "  const type = event.data?.type;\n  if (type !== 'MMR_PRECACHE_READY' || !event.ports[0]) return;\n});");
       expect(checkDist(dist)).toEqual(['assets/engine-0a1b2c3d.wasm']);
       rmSync(join(dist, 'sw.js'));
       expect(() => checkDist(dist)).toThrow(/no sw\.js/);
+    } finally {
+      rmSync(dist, { recursive: true, force: true });
+    }
+  });
+
+  it('Dec21:S5b-2 requires a notice for each rendered Workbox module', () => {
+    const dist = mkdtempSync(join(tmpdir(), 'precache-licences-'));
+    try {
+      for (const file of ['index.html', '404.html', 'LICENSE.txt']) writeFileSync(join(dist, file), '');
+      writeFileSync(join(dist, 'sw.js'), SW_MIN + "\nif (type !== 'MMR_PRECACHE_READY') {}");
+      writeFileSync(join(dist, 'workbox-9c191d2f.js'), 'try{self["workbox:expiration:7.4.0"]&&_()}catch(e){}');
+      const notices = join(dist, 'THIRD-PARTY-NOTICES.txt');
+      writeFileSync(notices, 'workbox-expiration-extra 7.4.0 — MIT\n\nLicence text\n');
+      expect(() => checkDist(dist)).toThrow('THIRD-PARTY-NOTICES.txt must include workbox-expiration.');
+      writeFileSync(notices, 'workbox-expiration 7.4.0 — MIT\n\nLicence text\n');
+      expect(checkDist(dist)).toEqual([]);
     } finally {
       rmSync(dist, { recursive: true, force: true });
     }
