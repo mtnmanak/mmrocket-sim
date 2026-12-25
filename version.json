@@ -1,5 +1,5 @@
 {
-  "version": "0.260",
+  "version": "0.261",
   "released": "2026-12-24",
-  "note": "The 3D view and the side drawing show the whole rocket, and the drawings name the outside parts that they leave out. Fin templates and DXF files refuse an outline that crosses or touches itself. The app says when a hole is too small for its tube, when a part’s roughness or density is not the one that flies, and when an upper motor waits for a charge or a burnout that never comes. The user guide was checked against the app. The 126 test designs that fly give the same numbers."
+  "note": "Fly now also shows a low rod-exit speed, a low thrust-to-weight ratio and an under-stable launch as Dangers, and Batch names the check behind “⚠ danger”. Dialogs, pickers and charts work better with a keyboard and a screen reader. A density or a measured value that you have typed but not saved keeps its size when another tab changes the unit. The site now carries the license texts of the app and of the packages inside it. The 126 test designs that fly give the same numbers."
 }

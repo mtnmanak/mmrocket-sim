@@ -40,6 +40,33 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.261",
+    "date": "2026-12-24",
+    "title": "Dangers named on Fly and in Batch, better keyboard and screen-reader use, license texts on the site",
+    "summary": [
+      "Fly now also shows a rod-exit speed or a thrust-to-weight ratio below its limit, and an under-stable launch, as Dangers. Before, these sentences were only on Results.",
+      "A Batch row marked “⚠ danger” names the check when the row did not say it already, for example “Landing rate”.",
+      "Many dialogs, pickers and charts work better with a keyboard and a screen reader. When a file that was still opening asks what to do, the first button now keeps your design.",
+      "A material density or a measured value for the flight-data ZIP that you have typed but not saved keeps its size when another tab changes the unit.",
+      "The app’s site now carries the text of the GNU General Public License and the license notices of the packages inside the app; the guide links to both.",
+      "The 126 test designs that fly give the same flight figures as v0.260."
+    ],
+    "items": [
+      "DANGERS ON FLY. The notes on Fly showed the Dangers that come from the simulator itself, but not those that the app finds in the flight afterwards: a rod-exit speed or a thrust-to-weight ratio below its limit, or an under-stable launch. Nothing there pointed to Results. Fly now shows them with the same words as Results. The Dangers about the recovery (landing speed, opening speed and drogue descent) are still shown on Results only.",
+      "DANGERS IN BATCH. When a motor made the rocket land too fast or open its parachute too fast, the verdict said only “⚠ danger”; the reason was in the CSV and XLSX files. The verdict now names the check, for example “Landing rate” or “Recovery opening speed”. Click the name to read the full sentence. What the verdict already said is not repeated. The columns and headings of the files are unchanged.",
+      "EVENTS ON TIME CHARTS. When several events lay close together, for example four parachutes at the same moment, their numbers were printed over each other. Neighboring events less than 6 pixels apart now share one label with all their numbers, such as “3, 4”. The lines stay at the recorded times, and the key below the chart still lists every event.",
+      "CHARTS WITH THE KEYBOARD. In Drag analysis, a click on the legend shows or hides a line of the chart. Now this works without a mouse: move to Explore chart with Tab, then on to a button for each line.",
+      "WHEN A FILE IS STILL OPENING. If you edit the current design while another file is still loading, the app asks what to do when the file is ready. The first button, which has the focus, was the one that replaces your design, so an Enter meant for a field could discard your edits. Now the first button keeps your design. The question before an app update now starts on “Keep working”, and Tab goes on to the other answer.",
+      "FOCUS. With a notice open, Tab could move to a field that was hidden behind the notice or behind the tabs of a phone. The page now scrolls far enough. After Clear filters in Batch and after a Reset in Safety limits, the focus was lost because the button became inactive; it now moves to a field nearby or to the heading. While you compose text, as for Japanese or Chinese, Escape no longer closes the dialog, and Enter no longer saves a material’s name too early.",
+      "SCREEN READERS. The motor browser, the preset picker and Batch say how many entries match once you pause, also when none does, and the motor browser says which motor you picked. The weather dialog says how many places it found when there are several, and when the weather is ready to review. The wind-angle reserve says when it starts, when it is ready and when a part of it could not be found. After a launch the first new Danger is read in full, followed by the short names of the others. The saved run that you are looking at is marked as current.",
+      "UNITS WHILE YOU TYPE. A bulk density in My materials, or a measured value in the dialog for the flight-data ZIP, that you had typed but not saved kept its digits when another tab changed the unit. 2 g/cm³ could become 2 kg/m³. The value is now shown in the new unit and keeps its size. The help for the wind-angle reserve uses degrees or radians as you chose, and the hint about the printer’s joint clearance also gives inches.",
+      "FREEFORM FINS WITH VERY MANY POINTS. The app already limited how much checking the fin outlines of a file may cause, but not that of copies made in the app: in a test, checking 16 sets of 4,000 points took almost 2 seconds at every change of the factor in Scale rocket. The same limit now holds for the simulation, Scale rocket, the 3D view and the 3D files of the whole rocket, and the message names the largest fin sets to simplify first. Your outlines stay as they are. No design in the test files comes near the limit; their largest outline has 5 points.",
+      "SMALLER POINTS. A drawing saved as SVG no longer has invisible buttons and a hand cursor on its parts; the names of the parts stay. A Safety limit speed above 100,000 m/s is refused. Opening another file closes the boxes with stored desktop results that were open for the file before. When a second, different error arrives, the page scrolls to the error bar if it is out of view.",
+      "LICENSES. MMRocket Sim is free software under the GNU General Public License. The app linked to its source code, but the site had no copy of the license itself and no list of the notices of the packages inside the app. Both are there now, at mmrsim.mountainmanrockets.com/LICENSE.txt and mmrsim.mountainmanrockets.com/THIRD-PARTY-NOTICES.txt, and the guide links to them.",
+      "WHAT DOES NOT CHANGE. 148 tester and example files were opened with v0.260 and with this release, and the 126 that fly as they open were flown. All 126 give identical figures: apogee, top speed, launch mass, stability margin in calibers, guide-exit speed, landing speed and flight time. Motor, nozzle and preset data are the same."
+    ]
+  },
+  {
     "version": "0.260",
     "date": "2026-12-24",
     "title": "Drawings that show the whole rocket, stricter templates and printed parts, hints on entered values that are not used, a corrected guide",
