@@ -702,23 +702,45 @@ export function instructionSheetAssemblies(raw, entries) {
  *   within 0.004 in. 0.438 in is also the exit of part 01500, AeroTech's separate
  *   nozzle of the same class.
  *
- * An entry fills only a row that has no exit, and names the part it was read for.
+ * An entry fills only a row that has no exit. It is tied to the exact PDF it was read
+ * from (path and SHA-256, verifySheetExits): a revised sheet stops the build until
+ * somebody has read it again.
  */
+const MOLDED_CASE_NOTE = 'The sheet states no exit for this moulded case, but it is drawn at full scale: the exit measures 0.438 in on it.';
 export const SHEET_DRAWN_EXITS = [
   {
-    motors: ['K76WN-P'], partNo: '01650-M', exitIn: 0.625, confidence: 'high', readOn: '2026-12-25',
+    motor: 'K76WN-P', file: '54mm/K76WN-P.pdf', sha256: 'c4c99bc039cafbca979a51eedb3283077207f2ed6d73802fcc1709148c50f191',
+    partNo: '01650-M', exitIn: 0.625, confidence: 'high', readOn: '2026-12-25',
     note: 'The sheet cuts nozzle 01650 to 1.395 in and dimensions the exit after the cut, 0.625 in. The full nozzle would exit at 0.812 in. The cone in the 01650 drawing gives the same 0.625 in at that length.',
   },
-  {
-    motors: ['G72DM-14A', 'G75M-13A', 'G80T-14A', 'G125T-14A'], partNo: '01912', exitIn: 0.438, confidence: 'medium', readOn: '2026-12-25',
-    note: 'The sheet states no exit for this moulded case, but it is drawn at full scale: the exit measures 0.438 in on it.',
-  },
+  ...[
+    ['G72DM-14A', 'cb4eb5654e0295aea2f468c7043d093625f64c7ecd79a6c215c23ee228674db9'],
+    ['G75M-13A', '8fe85a8b1faa4836ea9769842682cf6489427ea12773a34a836802f521cb63b8'],
+    ['G80T-14A', '898b561288dcf5e37d721f85091158c9cc3aa4585988eec38d998ed5e4347688'],
+    ['G125T-14A', '89cd823ef1022d61d4f9c89303646e2e44d41c0dd402835ea83a3bf190104021'],
+  ].map(([motor, sha256]) => ({
+    motor, file: `29mm/${motor}.pdf`, sha256, partNo: '01912', exitIn: 0.438, confidence: 'medium', readOn: '2026-12-25', note: MOLDED_CASE_NOTE,
+  })),
 ];
 
+/** The bytes of every sheet in SHEET_DRAWN_EXITS, as LOKI_SHEET_HASHES does for Loki's. */
+export function verifySheetExits(source, entries = SHEET_DRAWN_EXITS) {
+  for (const { motor, file, sha256 } of entries) {
+    let bytes;
+    try { bytes = readFileSync(join(source, ASSEMBLY_FOLDER.dms, file)); } catch {
+      throw new BuildRefused([`The sheet an exit was read from is missing: ${file} (${motor}). Restore it or review the entry in SHEET_DRAWN_EXITS.`]);
+    }
+    if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
+      throw new BuildRefused([`The sheet an exit was read from has changed: ${file} (${motor}). Read the exit again, then update the entry and its hash together.`]);
+    }
+  }
+}
+
 export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages = [], sheetExits = [] } = {}) {
-  const drawnExits = new Map(sheetExits.flatMap(e => e.motors.map(m => [m, e])));
+  const drawnExits = new Map(sheetExits.map(e => [e.motor, e]));
   const usedDrawnExits = new Set();
-  const drawnExitProblems = [];
+  const drawnExitProblems = sheetExits.filter((e, i) => sheetExits.findIndex(o => o.motor === e.motor) !== i)
+    .map(e => `${e.motor}: named more than once`);
   const specByPart = new Map();
   const specValues = ({ odIn, throatIn, exitIn, multi, weightG }) => JSON.stringify({ odIn, throatIn, exitIn, multi, weightG });
   for (const page of raw.specPages) {
@@ -1059,9 +1081,11 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
     let drawnNote;
     if (drawnExit) {
       usedDrawnExits.add(asm.designationFromFile);
-      if (drawnExit.partNo !== part) drawnExitProblems.push(`${asm.designationFromFile}: the entry was read for part ${drawnExit.partNo}, but the sheet names ${part}`);
+      if (documentKey(asm.docFamily, asm.file) !== documentKey('dms', drawnExit.file)) drawnExitProblems.push(`${asm.designationFromFile}: the entry was read from ${drawnExit.file}, but this sheet is ${asm.docFamily} ${asm.file}`);
+      else if (!found) drawnExitProblems.push(`${asm.designationFromFile}: the sheet matches no catalogue motor, so nothing could fly this exit`);
+      else if (drawnExit.partNo !== part) drawnExitProblems.push(`${asm.designationFromFile}: the entry was read for part ${drawnExit.partNo}, but the sheet names ${part}`);
       else if (exitIn !== undefined) drawnExitProblems.push(`${asm.designationFromFile}: the documents' text already gives an exit of ${exitIn} in`);
-      else if (!(drawnExit.exitIn > (throatEquivIn ?? 0))) drawnExitProblems.push(`${asm.designationFromFile}: the drawn exit of ${drawnExit.exitIn} in is not wider than the throat`);
+      else if (!Number.isFinite(drawnExit.exitIn) || !(drawnExit.exitIn > (throatEquivIn ?? 0))) drawnExitProblems.push(`${asm.designationFromFile}: the drawn exit of ${drawnExit.exitIn} in is not wider than the throat`);
       else {
         exitIn = drawnExit.exitIn;
         exitSource = 'assembly-drawing';
@@ -2732,8 +2756,8 @@ export function buildNozzleDb({
             + `DMS rows in the published-source baseline, ${withExit} with an exit: `
             + (since >= 0 ? `the ${since} added since were not part of that pass` : `${-since} fewer than that pass read back`)
             + `, and the rest publish no exit.) These are the differences between what the drawings show and what `
-            + `the published-source baseline records, kept as a comparison — a drawing callout is an unlabelled number and is never an `
-            + `input here.`;
+            + `the published-source baseline records, kept as a comparison. The exits that are taken from a sheet's drawing are listed in SHEET_DRAWN_EXITS in the builder, `
+            + `each with a second check; nothing in this table is an input.`;
         })(),
         rows: observations,
       },
@@ -2936,6 +2960,7 @@ export function main({
   report = argv.includes('--report'),
   lokiSheets = LOKI_SHEETS,
   lokiHashes = LOKI_SHEET_HASHES,
+  sheetExits = SHEET_DRAWN_EXITS,
   outPath = OUT,
   publishedPath = OUT,
   motorsPath = MOTORS,
@@ -2964,6 +2989,7 @@ export function main({
   try {
     verifyLokiSources(lokiSource, lokiSheets, lokiHashes);
     // The extractor reads an instruction sheet only when it is named here.
+    verifySheetExits(source, sheetExits);
     const raw = extract(source, INSTRUCTION_SHEET_NOZZLES.map((e) => e.file));
     let published;
     try {
@@ -2974,7 +3000,7 @@ export function main({
     }
     verifyPublishedAssemblyDrawings(raw, published);
     const motorsDb = JSON.parse(readFileSync(motorsPath, 'utf8'));
-    built = buildNozzleDb({ raw, motorsDb, lokiSheets });
+    built = buildNozzleDb({ raw, motorsDb, lokiSheets, sheetExits });
   } catch (err) {
     if (!(err instanceof BuildRefused)) throw err;
     for (const line of err.lines) console.error(line);

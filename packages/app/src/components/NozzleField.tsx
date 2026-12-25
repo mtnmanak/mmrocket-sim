@@ -226,7 +226,7 @@ export function NozzleField({
             ? `stated in the design file${statedFor ? ` for “${noteField(statedFor)}”` : ''}` : fromFile
             ? `from the motor file you imported${motorLabel ? ` for ${motorLabel}` : ''}`
             : measured ? `a measurement of the nozzle itself for ${measuredMotor}, not a published figure`
-              : `${maker}\u2019s published figure${motorLabel ? ` for ${motorLabel}` : ''}`}
+              : `${entry.exitSource === 'assembly-drawing' ? `read from ${maker}\u2019s drawing` : `${maker}\u2019s published figure`}${motorLabel ? ` for ${motorLabel}` : ''}`}
           {!mixed && entry.nozzlePartNo ? `, nozzle ${entry.nozzlePartNo}` : ''}.
           {clustered && !mixed && ` One motor's exit: ${ui(entry.exitDiameterM)}.`}
           {clustered && ` Exit areas summed over the ${motors.reduce((n, m) => n + m.count, 0)} ${hasUnlitMotors ? exitDiameterM === null ? 'motors that can ignite' : 'installed motors' : 'motors'} ${parallel ? 'in one strap-on' : 'in this stage'}.`}

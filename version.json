@@ -1,5 +1,5 @@
 {
   "version": "0.263",
   "released": "2026-12-25",
-  "note": "Five AeroTech motors now have a nozzle exit in the app: K76WN, G72DM, G75M, G80T and G125T. With the nozzle exit left blank, the app corrects their thrust for the air pressure and lowers the base drag while they burn. It matters most for the K76WN: a test rocket flew 8 % higher. The four G motors changed the apogee by less than 0.4 %."
+  "note": "Five AeroTech motors now have a nozzle exit in the app: K76WN, G72DM, G75M, G80T and G125T. With the stage’s nozzle exit left blank, the app corrects their thrust for the air pressure and lowers the base drag while they burn (not in Classic). It matters most for the K76WN: on a test rocket the apogee went up by 8 %. On a test rocket with one of the G motors it went up by less than 0.4 %."
 }

@@ -1402,35 +1402,52 @@ describe('buildNozzleDb, the whole composition', () => {
     expect(db.crossCheck.dmsSheetObservations.rows).toEqual([holds]);
   });
 
-  it('publishes an exit that only the sheet\'s drawing shows, and refuses an entry that does not hold', async () => {
-    const { BuildRefused } = await builder();
-    const cut = () => {
+  describe('an exit that only the sheet\'s drawing shows', () => {
+    const SHEET = '98mm/M1000W-L.pdf';
+    /** The synthetic M1000W as a single-use motor whose sheet cuts its nozzle shorter. */
+    const cut = (desc = 'NOZZLE (98MM) (1.219" DT DRILLED) CUT TO 1.395" LONG', over = {}) => {
       const raw = RAW();
-      const sheet = raw.assemblies.find(a => a.file === M_SHEET);
-      sheet.lomRows.find(r => r.part === '01880-4').desc += ' CUT TO 1.395" LONG';
+      raw.assemblies = raw.assemblies.filter(a => a.file !== M_SHEET);
+      raw.assemblies.push({ ...assembly(SHEET, [{ part: '01880-4', desc }]), docFamily: 'dms', designationFromFile: 'M1000W-L', ...over });
       return raw;
     };
-    const blank = await build({ raw: cut() });
-    expect(blank.db.motors.find(m => m.motorId === 'at-m1000')).toMatchObject({ exitSource: 'none', confidenceNote: expect.stringContaining('CUT TO') });
+    const motorsDb = (over = {}) => {
+      const db = CATALOGUE();
+      Object.assign(db.motors.find(m => m.motorId === 'at-m1000'), { type: 'SU', caseInfo: null, ...over });
+      return db;
+    };
+    const entry = { motor: 'M1000W-L', file: SHEET, partNo: '01880-4', exitIn: 1.5, confidence: 'high', readOn: '2026-12-25', note: 'Read off the drawing.' };
 
-    const entry = { motors: ['M1000W-L'], partNo: '01880-4', exitIn: 1.5, confidence: 'high', readOn: '2026-12-25', note: 'Read off the drawing.' };
-    const { db } = await build({ raw: cut(), sheetExits: [entry] });
-    expect(db.motors.find(m => m.motorId === 'at-m1000')).toMatchObject({
-      exitDiameterIn: 1.5, exitDiameterM: round6(inToM(1.5)), exitSource: 'assembly-drawing', exitConfidence: 'high',
-      confidenceNote: 'Read off the drawing.', provenance: { exitFrom: M_SHEET },
+    it('is published with its source, and the row is blank without it', async () => {
+      const blank = await build({ raw: cut(), motorsDb: motorsDb() });
+      expect(blank.db.motors.find(m => m.motorId === 'at-m1000')).toMatchObject({ exitSource: 'none', confidenceNote: expect.stringContaining('CUT TO') });
+      const { db } = await build({ raw: cut(), motorsDb: motorsDb(), sheetExits: [entry] });
+      expect(db.motors.find(m => m.motorId === 'at-m1000')).toMatchObject({
+        exitDiameterIn: 1.5, exitDiameterM: round6(inToM(1.5)), exitSource: 'assembly-drawing', exitConfidence: 'high',
+        confidenceNote: 'Read off the drawing.', provenance: { exitFrom: SHEET },
+      });
+      expect(db.generated).toBe('2026-12-25');
     });
-    expect(db.generated).toBe('2026-12-25');
 
-    for (const [raw, bad, why] of [
-      [cut(), { ...entry, partNo: '01880' }, /was read for part 01880, but the sheet names 01880-4/],
-      [RAW(), entry, /text already gives an exit of 1.75 in/],
-      [cut(), { ...entry, exitIn: 1.1 }, /is not wider than the throat/],
-      [cut(), { ...entry, motors: ['M1000W-L', 'X9Z-P'] }, /X9Z-P: named in SHEET_DRAWN_EXITS but has no sheet/],
-    ]) {
-      const err = await build({ raw, sheetExits: [bad] }).then(() => undefined, e => e);
+    it.each([
+      ['another part', cut(), { ...entry, partNo: '01880' }, /was read for part 01880, but the sheet names 01880-4/],
+      ['an exit in the text', cut('NOZZLE (98MM) (1.219" DT DRILLED)'), entry, /text already gives an exit of 1.75 in/],
+      ['an exit no wider than the throat', cut(), { ...entry, exitIn: 1.1 }, /is not wider than the throat/],
+      ['an infinite exit', cut(), { ...entry, exitIn: Infinity }, /is not wider than the throat/],
+      ['another sheet of that name', cut(undefined, { file: '75mm/M1000W-L.pdf' }), entry, /was read from 98mm\/M1000W-L.pdf, but this sheet is dms 75mm/],
+      ['no such sheet', cut(), { ...entry, motor: 'X9Z-P' }, /X9Z-P: named in SHEET_DRAWN_EXITS but has no sheet/],
+    ])('is refused for %s', async (_why, raw, bad, message) => {
+      const { BuildRefused } = await builder();
+      const err = await build({ raw, motorsDb: motorsDb(), sheetExits: [bad] }).then(() => undefined, e => e);
       expect(err).toBeInstanceOf(BuildRefused);
-      expect(err.lines.join('\n')).toMatch(why);
-    }
+      expect(err.lines.join('\n')).toMatch(message);
+    });
+
+    it('is refused twice for one motor, and for a sheet that reaches no catalogue motor', async () => {
+      const lines = over => build({ raw: cut(), motorsDb: motorsDb(), sheetExits: [entry], ...over }).then(() => '', e => e.lines.join('\n'));
+      expect(await lines({ sheetExits: [entry, { ...entry, exitIn: 1.6 }] })).toContain('M1000W-L: named more than once');
+      expect(await lines({ motorsDb: motorsDb({ designation: 'M9999W', commonName: 'M9999' }) })).toContain('matches no catalogue motor');
+    });
   });
 
   it('merges a measured nozzle into a motor with no row, and refuses one that would replace a row', async () => {
@@ -1869,7 +1886,7 @@ describe('main', () => {
     const stop = new Error('stop after discovering the source');
     const extract = vi.fn(() => { throw stop; });
     const check = (argv, expected) => {
-      expect(() => main({ argv, extract, lokiSheets: [] })).toThrow(stop);
+      expect(() => main({ argv, extract, lokiSheets: [], sheetExits: [] })).toThrow(stop);
       expect(extract.mock.lastCall[0]).toBe(expected);
     };
     check(['--source', roots.flag], roots.flag);
@@ -1887,7 +1904,7 @@ describe('main', () => {
     vi.stubEnv('RCS_SCHEMATICS', '');
     vi.stubEnv('LOKI_DATA', '');
     const stop = new Error('stop before reading data');
-    expect(() => main({ argv: [], extract: () => { throw stop; }, lokiSheets: [] })).toThrow(stop);
+    expect(() => main({ argv: [], extract: () => { throw stop; }, lokiSheets: [], sheetExits: [] })).toThrow(stop);
     expect(resolve.mock.calls).toEqual([
       ['RCS Schematics', { repoRoot: join(here, '..', '..', '..') }],
       ['Loki Data', { repoRoot: join(here, '..', '..', '..') }],
@@ -1901,7 +1918,7 @@ describe('main', () => {
     writeFileSync(motorsPath, JSON.stringify(CATALOGUE()));
     const extract = vi.fn(() => RAW());
     // The shipped instruction-sheet entry names a sheet this synthetic set never read.
-    expect(main({ argv: [], source: dir, lokiSource: dir, outPath, motorsPath, extract, lokiSheets: [],
+    expect(main({ argv: [], source: dir, lokiSource: dir, outPath, motorsPath, extract, lokiSheets: [], sheetExits: [],
       publishedPath: motorsPath })).toBe(1);
     expect(existsSync(outPath)).toBe(false);
     // The extractor is handed the instruction sheets the builder transcribes, and only those.
@@ -1926,7 +1943,7 @@ describe('main', () => {
     writeFileSync(motorsPath, JSON.stringify(CATALOGUE()));
     writeFileSync(outPath, 'previous output');
     expect(main({ argv: [], source: dir, lokiSource: dir, outPath, publishedPath, motorsPath,
-      extract: () => raw, lokiSheets: [] })).toBe(1);
+      extract: () => raw, lokiSheets: [], sheetExits: [] })).toBe(1);
     expect(errors).toEqual([expect.stringContaining(`Motor Assembly Drawings/${file}: a published source is missing or has no readable nozzle data.`)]);
     const { readFileSync } = await import('node:fs');
     expect(readFileSync(outPath, 'utf8')).toBe('previous output');
@@ -1950,7 +1967,7 @@ describe('main', () => {
     }));
     writeFileSync(motorsPath, JSON.stringify(CATALOGUE()));
     expect(main({ argv: [], source: dir, lokiSource: dir, outPath, publishedPath, motorsPath,
-      extract: () => raw, lokiSheets: [] })).toBe(1);
+      extract: () => raw, lokiSheets: [], sheetExits: [] })).toBe(1);
     expect(errors).toEqual([expect.stringContaining(`${file}: a published source is missing or has no readable nozzle data.`)]);
     expect(existsSync(outPath)).toBe(false);
   });
@@ -1961,7 +1978,7 @@ describe('main', () => {
     const publishedPath = join(dir, 'published.json');
     writeFileSync(publishedPath, '{"motors":[');
     expect(main({ argv: [], source: dir, lokiSource: dir, outPath, publishedPath,
-      extract: () => RAW(), lokiSheets: [] })).toBe(1);
+      extract: () => RAW(), lokiSheets: [], sheetExits: [] })).toBe(1);
     expect(errors).toEqual([expect.stringMatching(/cannot be read .*restore it from git and run again\./)]);
     expect(errors[0]).toContain(publishedPath);
     expect(existsSync(outPath)).toBe(false);
@@ -1972,7 +1989,7 @@ describe('main', () => {
     const extract = vi.fn();
     const lokiSource = join(dir, 'Loki source');
     if (kind === 'file') writeFileSync(lokiSource, '');
-    expect(main({ argv: ['--loki', lokiSource], source: dir, extract, lokiSheets: [] })).toBe(1);
+    expect(main({ argv: ['--loki', lokiSource], source: dir, extract, lokiSheets: [], sheetExits: [] })).toBe(1);
     expect(extract).not.toHaveBeenCalled();
     expect(errors).toEqual([expect.stringContaining(lokiSource)]);
     expect(errors[0]).toMatch(/--loki.*LOKI_DATA/);
@@ -1989,10 +2006,29 @@ describe('main', () => {
     if (change !== 'missing') writeFileSync(join(dir, file), change === 'replaced' ? '%PDF revised image-only scan' : baseline);
     const lokiHashes = change === 'unrecorded' ? {} : { [file]: createHash('sha256').update(baseline).digest('hex') };
     expect(main({ argv: [], source: dir, lokiSource: dir, outPath, motorsPath,
-      extract: () => RAW(), lokiSheets: [{ file, rows: [['H90', 16, 0.250]] }], lokiHashes })).toBe(1);
+      extract: () => RAW(), lokiSheets: [{ file, rows: [['H90', 16, 0.250]] }], lokiHashes, sheetExits: [] })).toBe(1);
     expect(errors.join('\n')).toMatch(/Loki transcription source.*(changed|missing|unrecorded)/);
     const { readFileSync } = await import('node:fs');
     expect(readFileSync(outPath, 'utf8')).toBe('previous bytes');
+  });
+
+  it('stops when a sheet an exit was read from has changed or is gone', async () => {
+    const { main, verifySheetExits, SHEET_DRAWN_EXITS } = await builder();
+    const outPath = join(dir, 'nozzles.json');
+    const folder = join(dir, 'DMS Motor Designs', '98mm');
+    mkdirSync(folder, { recursive: true });
+    const sheetExits = [{ motor: 'M1000W-L', file: '98mm/M1000W-L.pdf', sha256: createHash('sha256').update('first issue').digest('hex') }];
+    const run = () => { errors.length = 0; return main({ argv: [], source: dir, lokiSource: dir, outPath, extract: () => RAW(), lokiSheets: [], sheetExits }); };
+    expect(run()).toBe(1);
+    expect(errors.join('\n')).toMatch(/is missing: 98mm\/M1000W-L.pdf \(M1000W-L\)/);
+    writeFileSync(join(folder, 'M1000W-L.pdf'), 'revision B');
+    expect(run()).toBe(1);
+    expect(errors.join('\n')).toMatch(/has changed: 98mm\/M1000W-L.pdf \(M1000W-L\). Read the exit again/);
+    writeFileSync(join(folder, 'M1000W-L.pdf'), 'first issue');
+    expect(() => verifySheetExits(dir, sheetExits)).not.toThrow();
+    expect(existsSync(outPath)).toBe(false);
+    expect(SHEET_DRAWN_EXITS.map(e => e.motor).sort()).toEqual(['G125T-14A', 'G72DM-14A', 'G75M-13A', 'G80T-14A', 'K76WN-P']);
+    expect(SHEET_DRAWN_EXITS.every(e => /^[0-9a-f]{64}$/.test(e.sha256))).toBe(true);
   });
 
   it('accepts unchanged Loki source bytes before checking the sheet readings', async () => {

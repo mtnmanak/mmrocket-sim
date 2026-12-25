@@ -634,7 +634,7 @@
    ]
   },
   "dmsSheetObservations": {
-   "note": "The 41 DMS rows that carried an EXIT on 2026-09-13 were read back from their own PDFs that day by readers other than the code that built them, and each of those exits was then attacked by a second reader told to refute it. NONE was refuted. (There are 49 DMS rows in the published-source baseline, 49 with an exit: the 8 added since were not part of that pass, and the rest publish no exit.) These are the differences between what the drawings show and what the published-source baseline records, kept as a comparison — a drawing callout is an unlabelled number and is never an input here.",
+   "note": "The 41 DMS rows that carried an EXIT on 2026-09-13 were read back from their own PDFs that day by readers other than the code that built them, and each of those exits was then attacked by a second reader told to refute it. NONE was refuted. (There are 49 DMS rows in the published-source baseline, 49 with an exit: the 8 added since were not part of that pass, and the rest publish no exit.) These are the differences between what the drawings show and what the published-source baseline records, kept as a comparison. The exits that are taken from a sheet's drawing are listed in SHEET_DRAWN_EXITS in the builder, each with a second check; nothing in this table is an input.",
    "rows": [
     {
      "motors": [
