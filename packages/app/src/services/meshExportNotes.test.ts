@@ -66,6 +66,22 @@ it('Dec21:S4b-8 names a freeform fin omitted because its outline has no area', (
   expect(meshExportNotes(restored)).toEqual([]);
 });
 
+it('says where the 3D view leaves out a sound fin whose edge runs through a curved body', () => {
+  const at = (height: number): RocketTree => ({ components: [{ type: 'stage', id: 's', children: [
+    { type: 'transition', id: 't', length: 0.16, foreRadius: 0.03, aftRadius: 0.06, shape: 'ogive', children: [
+      { type: 'freeformfinset', id: 'f', name: 'Low fins', finCount: 3, thickness: 0.003, position: { method: 'bottom', offset: 0 },
+        points: [[0, 0], [0.0768, height], [0.1307, height], [0.1493, 0]] }] }] }] });
+  for (const [height, drawn] of [[0.0215, false], [0.06, true]] as const) {
+    const tree = at(height);
+    expect(buildPieces(tree).pieces.some(piece => piece.key.includes('f'))).toBe(drawn);
+    expect(surfaceOmissionNotes(tree, undefined, true).summary)
+      .toBe(drawn ? null : 'Not drawn: "Low fins" (an edge runs through the body).');
+    expect(meshExportNotes(tree).join()).toMatch(drawn ? /^$/ : /^“Low fins”: where it sits on the body, an edge of this fin runs through the body\./);
+    // The side and Aft views draw it, so they stay silent.
+    expect(surfaceOmissionNotes(tree)).toEqual({ summary: null, details: [] });
+  }
+});
+
 it('Dec21:S4b-8 names just the diameter when a tube fin has zero outer diameter', () => {
   const tree: RocketTree = { components: [{ type: 'bodytube', outerRadius: 0.012, children: [
     { type: 'tubefinset', name: 'Tail tubes', length: 0.05, outerRadius: 0, thickness: 0.001 },

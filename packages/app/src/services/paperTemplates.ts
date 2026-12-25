@@ -55,7 +55,7 @@ export function paperRingDimensions(node: ComponentNode, ctx: SolidContext): { o
       + 'holes, so it prints no template with one centred opening. Lay the holes out by hand.');
   }
   const statedBore = node['innerRadius'] != null;
-  const bore = statedBore ? numOpt(node, 'innerRadius') : centeringRingBore(node, ctx, outer);
+  const bore = centeringRingBore(node, ctx, outer);
   if (bore == null || !Number.isFinite(bore) || bore < 0 || bore >= outer || (!statedBore && bore === 0)) {
     throw new Error('The ring bore is unknown or does not fit inside the ring. Check its ID and the overlapping motor mount.');
   }

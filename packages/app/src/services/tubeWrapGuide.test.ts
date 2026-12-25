@@ -27,6 +27,11 @@ it.each(['rounded', 'airfoil'].flatMap(crossSection => [
   expect(tubeWrapGeometry(tree, tube).lines).toEqual([]);
 });
 
+it('says that a fin set without thickness has no lines on the wrap', () => {
+  const { tree, tube } = fixture([fin({ thickness: 0 })]);
+  expect(tubeWrapGeometry(tree, tube).notes).toEqual(['Fins has no positive thickness: its lines are left out.']);
+});
+
 it.each([6.283185, -1e-6])('keeps a near-seam fin mark after a zero-angle lug at %s rad', rotation => {
   const { tree, tube } = fixture([node('launchlug', { name: 'Lug', angleOffset: 0 }), fin({ rotation, finCount: 1 })]);
   const pages = tubeWrapPages(tubeWrapGeometry(tree, tube), 'R', { length: 'mm', angle: 'deg' });

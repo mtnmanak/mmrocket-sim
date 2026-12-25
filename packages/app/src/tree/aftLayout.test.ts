@@ -11,6 +11,17 @@ it.each([5_001, 140_001])('omits a retained %i-point fin from the aft view', len
   expect(points).toHaveLength(length);
 });
 
+it('draws the parts on a tube of radius 0, as the side view and the 3D view do', () => {
+  const layout = aftLayout({ components: [{ type: 'bodytube', id: 'carrier', length: 0.1, outerRadius: 0, children: [
+    { type: 'trapezoidfinset', id: 'fins', finCount: 3, rootChord: 0.05, tipChord: 0.03, height: 0.04, thickness: 0.003 },
+    { type: 'launchlug', id: 'lug', length: 0.03, outerRadius: 0.003 },
+  ] }] }, 0);
+  const keys = Object.values(layout).filter(Array.isArray).flat().map((shape: { key?: string }) => shape.key ?? '');
+  expect(keys.filter(key => key.startsWith('fins'))).toHaveLength(3);
+  expect(keys.some(key => key.startsWith('lug'))).toBe(true);
+  expect(keys.some(key => key === 'carrier')).toBe(false);
+});
+
 it('uses zero bore for an automatic coupler inside a filled body', () => {
   const layout = aftLayout({ components: [{ type: 'bodytube', id: 'body', length: 0.3,
     outerRadius: 0.03, thickness: 0.001, filled: true, children: [

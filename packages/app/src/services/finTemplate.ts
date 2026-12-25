@@ -4,7 +4,7 @@ import { finRootChord, finTabSpan } from '../tree/finTab.js';
 import { finTabCutNote } from './finTabCutNote.js';
 import { kernelNum, KERNEL_DEFAULT_FIN_POINTS } from '../tree/kernelDefaults.js';
 import { num, numOpt } from '../tree/nodeNum.js';
-import { finCutContours, finCutRefused, type SolidContext } from '../tree/solidMesh.js';
+import { finCutContours, finCutRefusal, type SolidContext } from '../tree/solidMesh.js';
 import { escapeXml as esc } from './xmlUtil.js';
 import { wrapSvgLabel } from './svgLabels.js';
 import { enclosingCopyCount, nameOr } from '../tree/treeModel.js';
@@ -88,6 +88,18 @@ export function tabOutline(
 export type FinTemplateBackground = 'white' | 'transparent';
 
 export const FIN_CUT_OUTLINE_NOTE = 'This fin outline crosses itself or encloses no area — fix the fin points before exporting.';
+export const FIN_NO_AREA_NOTE = 'This fin has no area. Set its height and root chord above zero before exporting.';
+export const FIN_SEATED_NOTE = 'Where this fin sits on the body, one of its edges runs through the body, so there is no clean outline to cut. '
+  + 'Move that edge clear of the body before exporting.';
+
+/** Why this fin set gets no STL, DXF or template, in the words of what the user can change; null when it gets one. */
+export function finCutNote(node: ComponentNode, ctx: SolidContext): string | null {
+  if (node.type !== 'trapezoidfinset' && node.type !== 'ellipticalfinset' && node.type !== 'freeformfinset') return null;
+  const refusal = finCutRefusal(finCutContours(node, ctx), node);
+  if (!refusal) return null;
+  return refusal === 'seated' ? FIN_SEATED_NOTE
+    : refusal === 'area' && node.type !== 'freeformfinset' ? FIN_NO_AREA_NOTE : FIN_CUT_OUTLINE_NOTE;
+}
 
 /**
  * `ctx` is the exporters' own context (tree/solidContext.ts) — the template
@@ -114,8 +126,9 @@ export function finTemplateSvg(
   // the dashed root line, and the printed "root NN.N mm" caption.
   const rootLenM = finRootChord(node);
   const cutContours = finCutContours(node, ctx);
+  const refusal = finCutNote(node, ctx);
+  if (refusal) throw new Error(refusal);
   if (!cutContours?.length) throw new Error('This fin set has no usable outline.');
-  if (finCutRefused(cutContours, node)) throw new Error(FIN_CUT_OUTLINE_NOTE);
   const cutOutline = cutContours.flat();
   // The cut contour merges a tab only across root-line endpoints. Read its
   // normalized endpoints so closed freeform lists follow the same rule.

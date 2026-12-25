@@ -650,7 +650,7 @@ export type FinPrintShape =
   /** `tab`: whether the printed fin carries a tab (it stays flat at full stock) */
   | { kind: 'shaped'; law: FinSectionLaw; minEdge: number; tab: boolean }
   | { kind: 'fallback'; law: FinSectionLaw; reason: FinPrintFallback }
-  | { kind: 'refused'; reason?: 'touching-lobes' | 'thickness' };
+  | { kind: 'refused'; reason?: 'touching-lobes' | 'thickness' | 'area' | 'seated' };
 
 export const TOUCHING_FIN_LOBES_NOTE = 'Two regions of this fin only touch at an edge in the STL. '
   + 'Connect them with a region of the fin or make them separate parts before printing.';
@@ -1225,34 +1225,47 @@ function crossesAtPoint(before: Pt, v: Pt, after: Pt, a: Pt, b: Pt): boolean {
   return side(v) === 0 && along > 0 && along < dx * dx + dy * dy && side(before) * side(after) < 0;
 }
 
-/** The simulator refuses an outline whose edges cross or touch. It is not cut or printed either: at a touch the fin falls apart. */
+/**
+ * The simulator refuses an outline whose edges cross or touch. It is not cut or printed either: at a touch the fin
+ * falls apart. A point stored twice in a row is no touch; the cut drops it (collapseLoop).
+ */
 function outlineMeetsItself(node: ComponentNode): boolean {
   const points = node.type === 'freeformfinset' ? node['points'] : undefined;
-  return Array.isArray(points) && points.length <= MAX_FIN_OUTLINE_POINTS && finOutlineIntersection(points as FinOutlinePoint[]) !== null;
+  return Array.isArray(points) && points.length <= MAX_FIN_OUTLINE_POINTS
+    && finOutlineIntersection(collapseLoop(points as Pt[]) as FinOutlinePoint[]) !== null;
 }
 
 /**
- * Reject an outline that meets itself, missing or crossed cut contours (seating
- * on a cone can cross a sound outline) and contours that enclose no area after
- * the same clean-up extrudePolygon runs.
+ * Why no cut or print is written, or null: the outline as entered (`outline`), a planform without area (`area`; a
+ * tab alone is no fin), or the outline as seated on the body (`seated`: a straight edge can run through a curved
+ * body). The contours get the same clean-up extrudePolygon runs.
  */
+export function finCutRefusal(contours: Pt[][] | null, node: ComponentNode): 'outline' | 'area' | 'seated' | null {
+  const planform = finPlanformPoints(node);
+  if (!planform || !enclosesArea(collapseLoop(planform))) return 'area';
+  if (outlineMeetsItself(node)) return 'outline';
+  if (contours?.length && !contours.some(cutLoopUnusable)) return null;
+  return node.type === 'freeformfinset' && contours ? 'seated' : 'outline';
+}
+
 export function finCutRefused(contours: Pt[][] | null, node: ComponentNode): boolean {
-  if (!contours?.length || outlineMeetsItself(node)) return true;
-  return contours.some((c) => {
-    const loop = dropCollinear(collapseLoop(c.map(([x, y]) => [x, y] as Pt)));
-    if (loop.length < 3 || !enclosesArea(loop)) return true;
-    const n = loop.length;
-    for (let i = 0; i < n; i++) {
-      for (let j = i + 2; j < n; j++) {
-        if (i === 0 && j === n - 1) continue; // neighbours across the wrap
-        if (properCross(loop[i]!, loop[(i + 1) % n]!, loop[j]!, loop[(j + 1) % n]!)) return true;
-      }
-      for (let j = i + 1; j < i + n - 1; j++) {
-        if (crossesAtPoint(loop[(i + n - 1) % n]!, loop[i]!, loop[(i + 1) % n]!, loop[j % n]!, loop[(j + 1) % n]!)) return true;
-      }
+  return finCutRefusal(contours, node) !== null;
+}
+
+function cutLoopUnusable(c: Pt[]): boolean {
+  const loop = dropCollinear(collapseLoop(c.map(([x, y]) => [x, y] as Pt)));
+  if (loop.length < 3 || !enclosesArea(loop)) return true;
+  const n = loop.length;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue; // neighbours across the wrap
+      if (properCross(loop[i]!, loop[(i + 1) % n]!, loop[j]!, loop[(j + 1) % n]!)) return true;
     }
-    return false;
-  });
+    for (let j = i + 1; j < i + n - 1; j++) {
+      if (crossesAtPoint(loop[(i + n - 1) % n]!, loop[i]!, loop[(i + 1) % n]!, loop[j % n]!, loop[(j + 1) % n]!)) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -1271,7 +1284,8 @@ export function finPrintShape(node: ComponentNode, ctx: SolidContext = {}): FinP
   }
   if (!(kernelNum(node, 'thickness') > 0)) return { kind: 'refused', reason: 'thickness' };
   const contours = finCutContours(node, ctx);
-  if (finCutRefused(contours, node)) return { kind: 'refused' };
+  const refusal = finCutRefusal(contours, node);
+  if (refusal) return refusal === 'outline' ? { kind: 'refused' } : { kind: 'refused', reason: refusal };
   if (contours && touchingFinLobes(contours)) return { kind: 'refused', reason: 'touching-lobes' };
   return shapedFinFor(node, ctx).shape;
 }
@@ -1346,6 +1360,7 @@ export function centeringRingBore(node: ComponentNode, ctx: SolidContext, R: num
   if (ctx.mountLayoutUnresolved) return null;
   if (own !== undefined) {
     if (unusableStatedRingBore(node, ctx)) return null;
+    if (own <= EPS) return 0; // a rounding remainder: no tool cuts it
     return own < R - EPS ? own : undefined;
   }
   return ctx.mountOuterRadius;
@@ -1461,7 +1476,7 @@ export function componentLoop(
       const bore = centeringRingBore(node, ctx, R);
       if (bore === null) return null;
       const size = assumed ? { sizeAssumed: true } : {};
-      if (typeof bore === 'number' && (bore > EPS || (bore === 0 && numOpt(node, 'innerRadius') === 0)) && bore < R - EPS) {
+      if (typeof bore === 'number' && (bore > EPS || (bore === 0 && numOpt(node, 'innerRadius') !== undefined)) && bore < R - EPS) {
         return {
           loop: ringLoop(R, bore, L), label: `Centering ring${assumed ? ' (assumed size)' : ''}`,
           bodySpan: [0, L], wall: R - bore, ...size,

@@ -360,8 +360,9 @@ export function aftLayout(
             });
           }
         }
-        walkChildren(n, r, cy, cz, x, len, mount, frameRoll);
       }
+      // A tube of radius 0 (a carrier for fins) has no circle; the parts on it are drawn, as in the other views.
+      walkChildren(n, r, cy, cz, x, len, mount, frameRoll);
       x += len;
     }
     return x;

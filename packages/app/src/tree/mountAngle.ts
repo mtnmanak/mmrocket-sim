@@ -20,7 +20,7 @@ import { lookupTable } from '../services/xmlUtil.js';
 import { enclosesArea } from './polygon.js';
 import { finOnMount, flatMount, profileMount } from './finRoot.js';
 import { finPlanformPoints } from './finPlanform.js';
-import { oversizedFinOutline } from './finOutline.js';
+import { finOutlineIntersection, finOutlineProblem, oversizedFinOutline } from './finOutline.js';
 import { tubeFinRadius, tubeFinWall } from './tubefins.js';
 import { noseEnds } from './tailCone.js';
 import { isConformal, shroudHalfWidth } from './shroud.js';
@@ -71,6 +71,16 @@ function mountedOutline(n: ComponentNode, parent: ComponentNode | undefined, poi
     mount.radiusAt = x => x === 0 ? ends.fore : x === length ? ends.aft : radiusAt(x);
   }
   return finOnMount(points, front, mount);
+}
+
+/**
+ * A sound outline can cross its own root where it sits: a straight edge runs through a curved body. The 3D pieces
+ * (tree/pieces.ts) leave such a fin out, while the side and Aft views draw it.
+ */
+export function finSeatCrosses(n: ComponentNode, parent?: ComponentNode): boolean {
+  const points = n.type === 'freeformfinset' ? freeformPoints(n) : null;
+  return points !== null && finOutlineProblem(points.map(([x, y]) => [x, y])) === null
+    && mountedOutline(n, parent, points).lobes.some(l => finOutlineIntersection([...l, l[0]!]) !== null);
 }
 
 export const isFinSet = (n: ComponentNode, parent?: ComponentNode, options?: { nominalMountEnds: boolean }): boolean => {

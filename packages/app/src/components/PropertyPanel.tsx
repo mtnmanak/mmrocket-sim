@@ -86,7 +86,7 @@ import {
 } from '../services/presets.js';
 import { limitPatch, POSITION_LIMIT } from '../tree/sanitize.js';
 import { includedMotorFigures, retireIncludedMotorFigure } from '../services/statedLaunchWeight.js';
-import { FIN_CUT_OUTLINE_NOTE, FIN_TEMPLATE_DPI, finTemplatePixelSize, finTemplateSvg } from '../services/finTemplate.js';
+import { FIN_NO_AREA_NOTE, FIN_SEATED_NOTE, finCutNote, FIN_TEMPLATE_DPI, finTemplatePixelSize, finTemplateSvg } from '../services/finTemplate.js';
 import { svgToImage } from '../services/schematicExport.js';
 import { rasterLimitProblem, withDpi } from '../services/rasterDpi.js';
 import { FinTemplateMenu, type FinTemplateFormat } from './FinTemplateMenu.js';
@@ -643,6 +643,8 @@ function FinPrintScope({ node, lengthSym, shape, tab }: {
     if (omitted) return <p className="hint fin-print-scope">{omitted}</p>;
     if (shape.reason === 'thickness') return <p className="hint fin-print-scope">{FIN_STL_THICKNESS_NOTE}</p>;
     if (shape.reason === 'touching-lobes') return <p className="hint fin-print-scope">{TOUCHING_FIN_LOBES_NOTE}</p>;
+    if (shape.reason === 'seated') return <p className="hint fin-print-scope">{FIN_SEATED_NOTE}</p>;
+    if (shape.reason === 'area' && node.type !== 'freeformfinset') return <p className="hint fin-print-scope">{FIN_NO_AREA_NOTE}</p>;
     return (
       <p className="hint fin-print-scope">
         <strong>This fin cannot be exported as an STL</strong>: its outline crosses itself or encloses no area, so
@@ -818,8 +820,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
    */
   const uid = useId();
   const idFor = (key: string) => `${uid}-${key}`;
-  const [roughnessNotice, setRoughnessNotice] = useState('');
-  useEffect(() => { setRoughnessNotice(''); }, [node.id]);
+  // Shown only while the part still holds the value it speaks about (Undo, a later edit).
+  const [roughnessNotice, setRoughnessNotice] = useState<{ text: string; value: number } | null>(null);
+  useEffect(() => { setRoughnessNotice(null); }, [node.id]);
   const [showPresets, setShowPresets] = useState(false);
   const [saveMyPart, setSaveMyPart] = useState(false);
   const [savedPartNote, setSavedPartNote] = useState<string | null>(null);
@@ -1627,9 +1630,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           try {
             svg = finTemplateSvg(node, rocketDisplayName(tree.name), solidContextFor(tree, node),
               format === 'svg-transparent' ? 'transparent' : 'white', prefs.units, tree);
-          } catch (e) {
-            setExportNote(e instanceof Error && e.message === FIN_CUT_OUTLINE_NOTE ? FIN_CUT_OUTLINE_NOTE
-              : 'Could not export this fin template. Check the outline in the fin editor before exporting.');
+          } catch {
+            setExportNote(finCutNote(node, solidContextFor(tree, node))
+              ?? 'Could not export this fin template. Check the outline in the fin editor before exporting.');
             return;
           }
           const stem = `${safeName(node.name ?? 'fin', 'fin')}-template`;
@@ -1702,9 +1705,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                       : "No DXF: a tube held in a coupler is wider than this ring's hole. The tube cannot pass through it. Check the tube and hole dimensions before cutting."
                     : offAxisRingNote
                   : noParentBore ? noBoreNote
-                  : node.type.endsWith('finset')
-                  ? FIN_CUT_OUTLINE_NOTE
-                  : 'Nothing to cut for this component.');
+                  : finCutNote(node, ctx) ?? 'Nothing to cut for this component.');
                 return;
               }
               await downloadBlob(new Blob([dxf.text], { type: DXF_MIME }),
@@ -1770,9 +1771,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                       : loop && !hasPrintableRevolvedVolume(loop.loop) ? NO_PRINTABLE_VOLUME_NOTE
                       : fin.kind === 'refused' && fin.reason === 'thickness' ? FIN_STL_THICKNESS_NOTE
                       : fin.kind === 'refused' && fin.reason === 'touching-lobes' ? TOUCHING_FIN_LOBES_NOTE
-                      : node.type.endsWith('finset') && node.type !== 'tubefinset'
-                      ? FIN_CUT_OUTLINE_NOTE
-                      : 'Nothing to export for this component.');
+                      : finCutNote(node, ctx) ?? 'Nothing to export for this component.');
                     return;
                   }
                   // Loaded on click: stlExport imports the whole three.js
@@ -2041,9 +2040,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                     step={1} placeholder="Use preset" clampToBounds
                     describedBy={roughnessOverLimit ? `${idFor('roughness-limit')} ${idFor('roughness-fallback')}` : idFor('roughness-limit')}
                     autoValue={presetSurfaceRoughness(String(node['finish'] ?? FINISH.dflt)) / METRES_PER_MICROMETRE}
-                    onClamp={(requested, flown) => setRoughnessNotice(`Entered ${requested} µm. The app uses ${Number(flown.toPrecision(12))} µm instead.`)}
+                    onClamp={(requested, flown) => setRoughnessNotice({ value: Math.min(maxRoughness, flown * METRES_PER_MICROMETRE),
+                      text: `Entered ${requested} µm. The app uses ${Number(flown.toPrecision(12))} µm instead.` })}
                     onCommit={(value) => {
-                      setRoughnessNotice('');
+                      setRoughnessNotice(null);
                       if (value === null) onPatch({ surfaceRoughness: undefined });
                       else {
                         const surfaceRoughness = Math.min(maxRoughness, value * METRES_PER_MICROMETRE);
@@ -2054,7 +2054,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   {roughnessOverLimit && <p className="hint" id={idFor('roughness-fallback')}>
                     Custom roughness {surfaceRoughnessLabel(storedRoughness)} is not used: with this bore the limit is {surfaceRoughnessLabel(maxRoughness)}. The part flies {surfaceFinishPresetLabel(node)}.
                   </p>}
-                  <div role="status">{roughness !== undefined && roughnessNotice && <Note as="p" tier="caution">{roughnessNotice}</Note>}</div>
+                  <div role="status">{roughnessNotice && storedRoughness === roughnessNotice.value && <Note as="p" tier="caution">{roughnessNotice.text}</Note>}</div>
                 </div>}
                 {sdiff && typeof sdiff.want === 'string' && (() => {
                   // A catalogue shape comes with its default parameter, as a

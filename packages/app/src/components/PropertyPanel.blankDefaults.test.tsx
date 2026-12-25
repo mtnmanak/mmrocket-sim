@@ -111,6 +111,24 @@ describe('PropertyPanel — a blank that flies one known value', () => {
     expect(patches.at(-1)).toEqual({ lineCount: 5 });
   });
 
+  it('drops the notice about a limited roughness when Undo brings the old value back', () => {
+    const part = { ...makeNode('bodytube' as never), surfaceRoughness: 100e-6 } as ComponentNode;
+    show(part);
+    const field = inputStarting('Custom roughness');
+    act(() => {
+      field.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '900');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => field.blur());
+    const limited = Object.assign({}, part, ...patches) as ComponentNode;
+    expect(limited['surfaceRoughness']).toBeCloseTo(500e-6, 12);
+    show(limited);
+    expect(host.textContent).toContain('Entered 900 µm. The app uses 500 µm instead.');
+    show(part);
+    expect(host.textContent).not.toContain('Entered 900 µm');
+  });
+
   it('a parachute saved with no canopy diameter shows the 0.3 m the kernel flies, and steps from it', () => {
     // ComponentFactory :426 dbl(node, "diameter", 0.3). The box was empty with
     // no placeholder and ▴ committed nothing, while the kernel flew 0.3 m and

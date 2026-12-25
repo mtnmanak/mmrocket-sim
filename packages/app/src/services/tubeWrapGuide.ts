@@ -59,7 +59,10 @@ export function tubeWrapGeometry(tree: RocketTree, tube: ComponentNode, lengthUn
     }
     const isFin = WRAP_FINS.has(child.type);
     if (!isFin && child.type !== 'launchlug' && child.type !== 'railbutton') continue;
-    if (isFin ? !isFinSet(child, tube) : !hasSurfaceSize(child)) continue;
+    if (isFin ? !isFinSet(child, tube) : !hasSurfaceSize(child)) {
+      if (isFin && !(kernelNum(child, 'thickness') > 0)) notes.push(`${noteField(nameOr(child, 'Fin set'))} has no positive thickness: its lines are left out.`);
+      continue;
+    }
     if (child.type === 'freeformfinset' && child['points'] == null) {
       child = { ...child, points: KERNEL_DEFAULT_FIN_POINTS.map(p => [...p]) };
     }
@@ -71,10 +74,9 @@ export function tubeWrapGeometry(tree: RocketTree, tube: ComponentNode, lengthUn
     if (cant) notes.push(`${noteField(nameOr(child, 'Fin set'))} has cant: lines show the reference angles; slot outlines are omitted. Check the fitted fin before cutting.`);
     const tab = isFin && !cant && tube['filled'] !== true ? finTabSpan(child, rootLength, radius) : null;
     const thickness = isFin ? kernelNum(child, 'thickness') : 0;
-    if (tab && !(thickness > 0)) notes.push(`${noteField(nameOr(child, 'Fin set'))} has no positive thickness: slot outlines are omitted.`);
-    const slot = tab && thickness > 0
+    const slot = tab
       ? { start: start + tab.x0, end: start + tab.x1, width: thickness } : null;
-    const cutNote = isFin && !cant && tube['filled'] !== true && thickness > 0
+    const cutNote = isFin && !cant && tube['filled'] !== true
       ? finTabCutNote(child, tab, lengthUnit) : undefined;
     if (cutNote) {
       const group = cuts.get(cutNote);

@@ -7,7 +7,7 @@ import { isConformal, shroudHalfWidth } from '../tree/shroud.js';
 import { kernelNum } from '../tree/kernelDefaults.js';
 import { oversizedFinOutline } from '../tree/finOutline.js';
 import { axialLength } from '../tree/position.js';
-import { hasSurfaceSize, isFinSet } from '../tree/mountAngle.js';
+import { finSeatCrosses, hasSurfaceSize, isFinSet } from '../tree/mountAngle.js';
 import { num } from '../tree/nodeNum.js';
 import { mountRadiusOf } from '../tree/treeModel.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
@@ -94,11 +94,18 @@ function omissionDetail(node: ComponentNode, reason: string): string {
 
 export function surfaceOmissionNotice(node: ComponentNode, parent?: ComponentNode): string | null {
   const reason = omissionReason(node, parent);
-  return reason ? omissionDetail(node, reason.detail) : null;
+  if (reason) return omissionDetail(node, reason.detail);
+  return finSeatCrosses(node, parent) ? seatedOmissionDetail(node) : null;
 }
 
-/** The live drawings and their image exports honor the same hidden parts. */
-export function surfaceOmissionNotes(tree: RocketTree, hiddenIds?: ReadonlySet<string>): { summary: string | null; details: string[] } {
+/** Only the 3D view and the meshes leave this one out. */
+function seatedOmissionDetail(node: ComponentNode): string {
+  return `“${noteField(surfaceName(node))}”: where it sits on the body, an edge of this fin runs through the body. `
+    + 'The 3D view and whole-rocket mesh exports leave these fins out. The simulation includes them. Move that edge clear of the body.';
+}
+
+/** The live drawings and their image exports honor the same hidden parts. `view3d`: the 3D view leaves more out. */
+export function surfaceOmissionNotes(tree: RocketTree, hiddenIds?: ReadonlySet<string>, view3d = false): { summary: string | null; details: string[] } {
   const hidden = hiddenPartIds(tree, hiddenIds);
   const details: string[] = [];
   const names: string[] = [];
@@ -110,9 +117,12 @@ export function surfaceOmissionNotes(tree: RocketTree, hiddenIds?: ReadonlySet<s
       const unseated = !reason && node.type === 'fairing' && parent
         && !(shroudHalfWidth(drawnRadius(parent), kernelNum(node, 'width'), isConformal(node)) > 0)
         ? shroudWidthNotice(node, drawnRadius(parent)) : null;
-      if (reason || unseated) {
-        details.push(reason ? omissionDetail(node, reason.detail) : unseated!);
-        if (names.length < 3) names.push(`"${noteField(surfaceName(node), 32)}" (${reason?.summary ?? 'mounting radius 0'})`);
+      const seated = view3d && !reason && finSeatCrosses(node, parent);
+      if (reason || unseated || seated) {
+        details.push(reason ? omissionDetail(node, reason.detail) : unseated ?? seatedOmissionDetail(node));
+        if (names.length < 3) {
+          names.push(`"${noteField(surfaceName(node), 32)}" (${reason?.summary ?? (unseated ? 'mounting radius 0' : 'an edge runs through the body')})`);
+        }
       }
       visit(node.children ?? [], node);
     }

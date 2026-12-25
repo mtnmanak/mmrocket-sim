@@ -8,8 +8,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
-import { componentSolid, finPrintShape, type SolidContext } from '../tree/solidMesh.js';
-import { finOutline, finTemplateSvg, tabOutline } from './finTemplate.js';
+import { componentLoop, componentSolid, finPrintShape, type SolidContext } from '../tree/solidMesh.js';
+import { paperTemplateGeometry } from './paperTemplates.js';
+import { FIN_CUT_OUTLINE_NOTE, FIN_NO_AREA_NOTE, FIN_SEATED_NOTE, finOutline, finTemplateSvg, tabOutline } from './finTemplate.js';
 import { profileMount } from '../tree/finRoot.js';
 import { componentDxf, DXF_CUTTABLE, DXF_MIME } from './dxfExport.js';
 
@@ -54,18 +55,50 @@ it.each([
   { points: [[0, 0], [0.02, 0.04], [0.03, 0.03], [0.01, 0.02], [0.05, 0]], ctx: {} },
   { points: [[0, 0], [0, 0.04], [0.08, 0.04], [0.07, 0.02], [0.05, 0.04], [0.03, 0.02], [0.1, 0]], ctx: {} },
   { points: [[0, 0], [0, 0.04], [0.04, 0.02], [0.08, 0.04], [0.08, 0], [0.04, 0.02], [0.1, 0]], ctx: {} },
+  // Back along its own edge: the triangulation alone would have printed this one.
+  { points: [[0, 0], [0.09, 0.03], [0.03, 0.01], [0.1, 0]], ctx: {} },
+  { points: [[0, 0], [0.003, 0.01], [0.1, 0.014], [0.032, 0.006], [0.057, 0.031], [0.042, 0]], ctx: {} },
 ])('Dec21:S4b-b1 refuses a contour that crosses or touches itself in DXF, SVG and STL (%#)', async ({ points, ctx }) => {
   for (const crossSection of ['airfoil', 'square']) {
     const fin = node('freeformfinset', { points, thickness: 0.003, crossSection });
     expect.soft(componentDxf(fin, ctx, 'Rocket')).toBeNull();
-    expect.soft(() => finTemplateSvg(fin, 'Rocket', ctx)).toThrow(/crosses itself/);
-    expect.soft(finPrintShape(fin, ctx)).toEqual({ kind: 'refused' });
+    // The first two are sound as entered; they cross where they sit on the cone.
+    const seated = 'finMount' in ctx;
+    expect.soft(() => finTemplateSvg(fin, 'Rocket', ctx)).toThrow(seated ? FIN_SEATED_NOTE : FIN_CUT_OUTLINE_NOTE);
+    expect.soft(finPrintShape(fin, ctx)).toEqual(seated ? { kind: 'refused', reason: 'seated' } : { kind: 'refused' });
     expect.soft(await componentSolid(fin, ctx)).toBeNull();
   }
 });
 
 it.each([
+  node('trapezoidfinset', { rootChord: 0.06, tipChord: 0.04, sweep: 0.01, height: 0 }),
+  node('ellipticalfinset', { rootChord: 0.06, height: 0 }),
+  node('ellipticalfinset', { rootChord: 0, height: 0.03 }),
+])('does not write the tab alone for a fin without area (%#)', async part => {
+  for (const tab of [{}, { tabHeight: 0.01, tabLength: 0.03 }]) {
+    const fin = { ...part, ...tab, thickness: 0.003 };
+    expect.soft(componentDxf(fin, {}, 'Rocket')).toBeNull();
+    expect.soft(() => finTemplateSvg(fin, 'Rocket')).toThrow(FIN_NO_AREA_NOTE);
+    expect.soft(finPrintShape(fin)).toEqual({ kind: 'refused', reason: 'area' });
+    expect.soft(await componentSolid(fin, {})).toBeNull();
+  }
+});
+
+it('takes a stated hole of a rounding remainder for no hole, in the DXF, the STL and the paper template', () => {
+  const ctx = { mountOuterRadius: 0.0145 };
+  const texts = [0, 1e-10].map(innerRadius => {
+    const ring = node('centeringring', { outerRadius: 0.029, innerRadius, length: 0.003 });
+    expect.soft(componentLoop(ring, ctx)?.boreAssumed).toBeUndefined();
+    expect.soft(paperTemplateGeometry(ring, ctx).circles).toEqual([0.029]); // the outside only
+    return componentDxf(ring, ctx, 'Rocket')?.text;
+  });
+  expect(texts[0]).toBeTruthy();
+  expect(texts[1]).toBe(texts[0]);
+});
+
+it.each([
   { what: 'has a point on the root line', points: [[0, 0], [0.02, 0.04], [0.08, 0.04], [0.1, 0], [0.05, 0]] },
+  { what: 'holds one point twice in a row', points: [[0, 0], [0.01, 0.018], [0.06, 0.034], [0.06, 0.034], [0.1, 0]] },
   { what: 'comes back to the root line between two lobes', points: [[0, 0], [0.02, 0.04], [0.04, 0], [0.06, 0.04], [0.08, 0]] },
 ])('Dec21:S4b-b1 still cuts an outline that $what', ({ points }) => {
   expect(componentDxf(node('freeformfinset', { points, thickness: 0.003 }), {}, 'Rocket')).not.toBeNull();
