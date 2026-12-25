@@ -1,5 +1,5 @@
 {
-  "version": "0.259",
+  "version": "0.260",
   "released": "2026-12-24",
-  "note": "The app’s reload buttons no longer cut off a file that is still being saved, and saving is held back while a motor is still loading. The offline copy checks its files and tries to download missing ones again. RASAero files with strap-ons or a typed balance point keep their stated weights. Coordinates for the weather can be typed in more notations. The 126 test designs that fly give the same numbers."
+  "note": "The 3D view and the side drawing show the whole rocket, and the drawings name the outside parts that they leave out. Fin templates and DXF files refuse an outline that crosses or touches itself. The app says when a hole is too small for its tube, when a part’s roughness or density is not the one that flies, and when an upper motor waits for a charge or a burnout that never comes. The user guide was checked against the app. The 126 test designs that fly give the same numbers."
 }
