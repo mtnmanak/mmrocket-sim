@@ -323,19 +323,28 @@ describe('CFG-1 comparison and summary', () => {
     const host = document.createElement('div'), root = createRoot(host);
     const staged = { components: [
       { type: 'stage', id: 'upper', children: [{ type: 'innertube', id: 'mount', motorMount: true }] },
-      { type: 'stage', id: 'lower', children: [{ type: 'innertube', id: 'lower-mount', motorMount: true }] },
+      // The booster lights at launch, so the upper motor has a burnout to wait for.
+      { type: 'stage', id: 'lower', children: [{ type: 'innertube', id: 'lower-mount', motorMount: true },
+        { type: 'innertube', id: 'booster', motorMount: true }] },
     ] } satisfies typeof tree;
     const tuple = { event: 'burnout' as const, delay: 2 };
-    const saved = { ...config, motors: { ...config.motors, 'lower-mount': config.motors.mount! },
-      ignitions: { mount: tuple, 'lower-mount': tuple } };
+    const saved = { ...config, motors: { ...config.motors, 'lower-mount': config.motors.mount!, booster: config.motors.mount! },
+      ignitions: { mount: tuple, 'lower-mount': tuple, booster: { event: 'launch' as const, delay: 0 } } };
     try {
       act(() => root.render(<PrefsProvider><ConfigOverview tree={staged} configs={[saved]}
         activeConfigId={saved.id} onApply={noop} onShowPart={noop} /></PrefsProvider>));
       showGrid(host);
-      const cells = host.querySelectorAll('tbody td:nth-child(-n+3)');
-      expect(cells).toHaveLength(2);
+      const cells = host.querySelectorAll('tbody td:nth-child(-n+4)');
+      expect(cells).toHaveLength(3);
       expect(cells[0]?.textContent).toContain('Lower stage burnout');
       expect(cells[1]?.textContent).toContain('Does not ignite because no lower stage supplies this event');
+      expect(cells[2]?.textContent).not.toContain('Does not ignite');
+      // Without the booster's motor nothing below lights, and the upper motor waits for a burnout that never comes.
+      const motors = Object.fromEntries(Object.entries(saved.motors).filter(([id]) => id !== 'booster'));
+      act(() => root.render(<PrefsProvider><ConfigOverview tree={staged} configs={[{ ...saved, motors }]}
+        activeConfigId={saved.id} onApply={noop} onShowPart={noop} /></PrefsProvider>));
+      expect(host.querySelectorAll('tbody td:nth-child(-n+4)')[0]?.textContent)
+        .toContain('Does not ignite because no lower-stage motor ignites, so there is no burnout to wait for');
     } finally { act(() => root.unmount()); }
   });
   it('Dec21:S3c-b9 suppresses a retained Never delay with or without a loaded motor', () => {

@@ -577,7 +577,9 @@ describe('ask at open choices', () => {
     { nozzles: { other: 0.02 }, initialExit: undefined, label: 'absent stage key keeps automatic exit blank' },
     { nozzles: { other: 0.02 }, initialExit: 0, label: 'absent stage key preserves whole-rocket OFF' },
   ])('C1 round 2: $label after choosing and switching', async ({ nozzles, initialExit }) => {
-    const { state, groups } = await fixture();
+    // The file's motor lights at launch here. With the fixture's burnout trigger it would wait for a burnout that
+    // the empty stage below never gives, and a motor that stays dark gets no automatic exit (ignitionTopology.test.ts).
+    const { state, groups } = await fixture({ ...ref, ignitionEvent: 'launch', ignitionDelay: 0 });
     const tree: RocketTree = { components: [
       { type: 'stage', id: 's', nozzleExitDiameter: initialExit, children: [
         { type: 'innertube', id: 'm', motorMount: true, length: 0.2, outerRadius: 0.015, thickness: 0.001 },
