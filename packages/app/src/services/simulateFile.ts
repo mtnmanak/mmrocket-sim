@@ -178,7 +178,7 @@ export async function planHeadlessImport(
   // unloaded motor; the kernel lock (simulateDesign's withKernel) then refuses
   // the aborted caller before anything is built, so it still ends as the
   // cancel it was, not as a design with a motor missing.
-  const resolved = await resolveImportMotors(imported, (ref, resolveRow) => {
+  const resolved = await resolveImportMotors({ ...imported }, (ref, resolveRow) => {
     refuseIfAborted(signal);
     return opts.match ? opts.match(ref) : match(ref, resolveRow);
   }, undefined, { legacyRktDefaults });

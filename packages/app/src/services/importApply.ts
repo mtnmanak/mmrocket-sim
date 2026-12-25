@@ -90,8 +90,7 @@ export type ImportedDesign = Pick<OrkTreeImportResult, 'name' | 'hasRocketName' 
   & {
     /** The file's own rocket name before the file door applies a display-name fallback. */
     fileRocketName?: string;
-    /** The bounded, raw curve members referenced by a zipped .ork. */
-    /** Raw members owned by the pending open. resolveImportMotors consumes them. */
+    /** Bounded, raw curve members from a zipped .ork, released from this object by resolveImportMotors. */
     fileCurves?: FileMotorCurves;
     /** In-memory prepared share import: reuse exact catalogue IDs and curves, never designation-match again. */
     resolvedMotors?: ResolvedImportMotors; machAlt?: [number, number][]; sourceFormat?: 'ork' | 'rkt' | 'cdx1' };

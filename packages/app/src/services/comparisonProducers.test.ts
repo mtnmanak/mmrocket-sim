@@ -1356,7 +1356,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W4L classifies negative nozzle exits, checks numeric-name header dimensions
     // and checks retained .rse masses. exMotors.test.ts covers those boundaries.
     // Dec21:S3a-2 compares stored EX definitions for equality. Batch and MotorBrowser tests cover stale rows.
-    'services/exMotors.ts': reviewedCensus.app['services/exMotors.ts'] + 2,
+    'services/exMotors.ts': reviewedCensus.app['services/exMotors.ts'] + 3, // Round 3 #9 spells out time and thrust in curve refusals.
     'services/importMotorFiles.ts': reviewedCensus.app['services/importMotorFiles.ts'],
     // S8-b1 replaces a header concatenation with a shared mass-availability check.
     // STAB1 round 2 applies the shared verdict to header text and warning ink.
@@ -1471,7 +1471,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/orkLargeFile.ts': 14,
     // OR2611-6: ZIP attachment budgets and the file-curve size, count and provenance notes.
     'services/zipMember.ts': 5,
-    'services/fileMotorCurve.ts': 4, // Round 2 #4 counts curve points before matching another reference.
+    'services/fileMotorCurve.ts': 2, // Round 3 #6 budgets attached points only. App archives keep their existing limits.
     'services/sessionFlightLayers.ts': 1,
     // The canonicalizer has two markup literals (closing the XML declaration
     // and emitting a start tag). Motor inputs now serialize in orkFile above.

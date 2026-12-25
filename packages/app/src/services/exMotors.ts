@@ -1202,7 +1202,7 @@ function rseConstantCgM(data: XmlElement[], keptIndices: number[], lengthMm: num
 export function parseRse(text: string, notes?: string[], units: UnitSelection = INITIAL_UNITS,
   { designFile = false }: { designFile?: boolean } = {}): ExMotor[] {
   // Through the parser seam (xmlParse.ts); same message as before it.
-  const doc = parseXml(text, 'Not valid XML (.rse)');
+  const doc = parseXml(text, designFile ? 'the curve is not valid XML' : 'Not valid XML (.rse)');
   const engines: XmlElement[] = [];
   const pending = doc.documentElement ? [doc.documentElement] : [];
   while (pending.length) {
@@ -1215,8 +1215,8 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
       for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]!);
     }
   }
-  if (engines.length === 0) throw new Error('No <engine> entries in .rse file');
-  if (designFile && engines.length !== 1) throw new Error('The curve member must contain exactly one motor');
+  if (engines.length === 0) throw new Error(designFile ? 'the stored curve contains no motor' : 'No <engine> entries in .rse file');
+  if (designFile && engines.length !== 1) throw new Error('the stored curve must contain exactly one motor');
   if (engines.length > MAX_EX_IMPORT_MOTORS) throw new Error(EX_MOTOR_COUNT_NOTE);
 
   const motors: ExMotor[] = [];
@@ -1235,14 +1235,15 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
     // OpenRocket throws "Initial mass missing" on this; a file without it would
     // otherwise import as a 0 g motor and fly.
     if (!(numAttr('initWt') > 0)) {
-      skipped.push(`${failurePrefix}initial mass (initWt) missing or zero`);
+      skipped.push(`${failurePrefix}${designFile ? 'initial mass' : 'initial mass (initWt)'} missing or zero`);
       continue;
     }
     // …and "Propellant mass missing" on this one: a motor with no propellant, or
     // more than it weighs loaded, cannot burn down to a real mass.
     const propellant = el.getAttribute('propWt');
     if (!Number.isFinite(parseDecimal(propellant))) {
-      skipped.push(`${failurePrefix}propellant mass (propWt) ${propellant === null ? 'missing' : `“${noteField(propellant)}” is not a finite number`}`);
+      const label = designFile ? 'propellant mass' : 'propellant mass (propWt)';
+      skipped.push(`${failurePrefix}${label} ${propellant === null ? 'missing' : `“${noteField(propellant)}” is not a finite number`}`);
       continue;
     }
     const massWrong = massProblem(numAttr('propWt'), numAttr('initWt'), units);
@@ -1261,12 +1262,13 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
     }
     const dimension = (['dia', 'len'] as const).find((a) => !(numAttr(a, NaN) > 0));
     if (dimension) {
-      skipped.push(`${failurePrefix}${dimension === 'dia' ? 'diameter' : 'length'} (${dimension}) missing or not a positive number`);
+      const label = dimension === 'dia' ? 'diameter' : 'length';
+      skipped.push(`${failurePrefix}${label}${designFile ? '' : ` (${dimension})`} missing or not a positive number`);
       continue;
     }
     const mfr = attr('mfg') || 'EX';
     if (el.querySelectorAll(':scope > data').length > 1) {
-      skipped.push(`${failurePrefix}multiple data elements`);
+      skipped.push(`${failurePrefix}${designFile ? 'the motor has more than one set of thrust data' : 'multiple data elements'}`);
       continue;
     }
     const data = Array.from(el.querySelectorAll(':scope > data > eng-data'));
@@ -1277,7 +1279,8 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
     // and one dropped joined its neighbours with a straight line, unsaid.
     const unread = (d: XmlElement, a: 't' | 'f'): string | null => {
       const raw = d.getAttribute(a);
-      return Number.isFinite(parseDecimal(raw)) ? null : raw === null ? `no ${a}` : `${a}=“${noteField(raw, 20)}”`;
+      const label = designFile ? (a === 't' ? 'time' : 'thrust') : a;
+      return Number.isFinite(parseDecimal(raw)) ? null : raw === null ? `no ${label}` : `${label}=“${noteField(raw, 20)}”`;
     };
     const bad = data.findIndex((d) => unread(d, 't') !== null || unread(d, 'f') !== null);
     if (bad >= 0) {

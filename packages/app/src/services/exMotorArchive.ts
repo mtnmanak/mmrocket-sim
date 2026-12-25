@@ -119,7 +119,7 @@ export function archiveExMotors(
       || flightIdentity(exToMotorSpec(captured, ref.delay)) === flightIdentity(spec))) {
       for (const note of capturedNotes) if (!notes.includes(note)) notes.push(note);
     }
-    // Keep both saved definitions when the same curve also belongs to My motors.
+    // Keep both saved definitions when the same curve also belongs to the EX library.
     const identity = (isDesignFileMotor(motor) ? 'design-file:' : '') + exMotorIdentity(motor);
     candidates.push({ ref, motor, identity });
   }
