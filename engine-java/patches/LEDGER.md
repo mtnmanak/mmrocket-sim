@@ -4,17 +4,17 @@
 
 - **`simulation/BasicEventSimulationEngine.java`, handleEvents.** Upstream (24.12, the same line) builds
   `"Remaining EventQueue = " + getEventQueue().toString()` for every event, for a trace log. No build of ours prints it, but
-  the text was still made. A cluster queues one event per thrust-curve point and motor, so the cost grew with the square
-  of the queue, and faster with several stages. The line is gone; no other statement changed. API flights of
-  generated files (Node 24, laptop, wall time, old -> new, responses identical): 40 motors 5.1 -> 0.9 s, 80 motors
+  the text was still made. A flight queues one event per thrust-curve point and motor mount (a cluster in one mount counts
+  once), so the cost grew with the square of the queue, and faster with several stages. The line is gone; no other statement changed. API flights of
+  generated files (Node 24, laptop, wall time, old -> new, responses identical; each motor in its own mount): 40 motors 5.1 -> 0.9 s, 80 motors
   16.0 -> 1.4 s, one motor with 1,000 curve points 7.3 -> 1.0 s, two stages of 10 motors 24.8 -> 0.9 s; two stages of 50
   over 170 s -> 6.0 s. `packages/engine/src/kernelEventQueue.test.ts` holds the line out of the artifact.
 - **`aerodynamics/BarrowmanCalculator.java`, the in-line-pod base index (audit row KL2-1).** The index holds component
-  objects but was kept by modification ID alone. When a charge fires before apogee, `computeCoastTime` flies a
+  objects but was kept by modification ID alone. When a recovery device opens before apogee (ejection charge, or a delay from launch), `computeCoastTime` flies a
   `copyWithOriginalID()` copy with the same calculator, and the copy keeps the IDs: every identity test failed and no
-  base got the nozzle credit. The index now also remembers its rocket. Only `summary.optimumDelay` moves, and only for a
-  design with an in-line pod, a nozzle exit, a model that gives the credit (not Classic) and a charge before apogee
-  (0.05 s on the test rocket). `inlinePodBase.test.ts`, *finds the same best delay for an in-line boat-tail pod and its
+  base of a stage with an in-line pod got the nozzle credit. The index now also remembers its rocket. Only `summary.optimumDelay` moves, and only for a
+  design with an in-line pod, a nozzle exit, a model that gives the credit (not Classic) and a deployment before
+  apogee (0.05 s on the test rocket). `inlinePodBase.test.ts`, *finds the same best delay for an in-line boat-tail pod and its
   plain twin*, fails on the old kernel.
 - **Checks.** TeaVM GoldenMain: all 554 lines identical before and after. `difftest.mjs`: the same 2 lines as before the
   change (flight.nozzleImpulse.default / reliefOff, board DIFFTEST-IMPULSE), the same digits on the old and the new
