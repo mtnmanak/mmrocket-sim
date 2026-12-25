@@ -460,14 +460,14 @@ describe('an outline the STL path refuses says so, never "flat prism" (N062 revi
     type: 'freeformfinset', thickness: T, points, position: { method: 'bottom', offset: 0 }, ...extra } as ComponentNode);
 
   it.each([
-    ['crosses itself', [[0, 0], [0.1, 0.04], [0.02, 0.02], [0.08, 0]]],
-    ['a bow tie', [[0, 0], [0.05, 0.03], [0, 0.03], [0.05, 0]]],
-    ['lies along its root (no area)', [[0, 0], [0.02, 0], [0.05, 0]]],
-  ])('%s: refused, for every section, and componentSolid agrees', async (_n, points) => {
+    ['crosses itself', [[0, 0], [0.1, 0.04], [0.02, 0.02], [0.08, 0]], { kind: 'refused' }],
+    ['a bow tie', [[0, 0], [0.05, 0.03], [0, 0.03], [0.05, 0]], { kind: 'refused' }],
+    ['lies along its root (no area)', [[0, 0], [0.02, 0], [0.05, 0]], { kind: 'refused', reason: 'area' }],
+  ])('%s: refused, for every section, and componentSolid agrees', async (_n, points, refused) => {
     for (const section of ['square', 'rounded', 'airfoil']) {
       for (const ctx of [{}, tubeCtx(free(points))]) {
         const node = free(points, { crossSection: section });
-        expect(finPrintShape(node, ctx)).toEqual({ kind: 'refused' });
+        expect(finPrintShape(node, ctx)).toEqual(refused);
         expect(await componentSolid(node, ctx)).toBeNull();
       }
     }

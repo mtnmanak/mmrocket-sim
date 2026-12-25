@@ -95,7 +95,7 @@ export const FIN_SEATED_NOTE = 'Where this fin sits on the body, one of its edge
 /** Why this fin set gets no STL, DXF or template, in the words of what the user can change; null when it gets one. */
 export function finCutNote(node: ComponentNode, ctx: SolidContext): string | null {
   if (node.type !== 'trapezoidfinset' && node.type !== 'ellipticalfinset' && node.type !== 'freeformfinset') return null;
-  const refusal = finCutRefusal(finCutContours(node, ctx), node);
+  const refusal = finCutRefusal(finCutContours(node, ctx), node, ctx);
   if (!refusal) return null;
   return refusal === 'seated' ? FIN_SEATED_NOTE
     : refusal === 'area' && node.type !== 'freeformfinset' ? FIN_NO_AREA_NOTE : FIN_CUT_OUTLINE_NOTE;

@@ -84,6 +84,25 @@ it.each([
   }
 });
 
+it('cuts and prints a strake drawn flat along its root line where it fills the gap down to a boat tail, and nowhere else', async () => {
+  const on = (foreRadius: number, aftRadius: number) => ({ finMount: profileMount('conical', undefined, 0.1, foreRadius, aftRadius), finFront: 0 });
+  for (const tab of [{}, { tabHeight: 0.005, tabLength: 0.04 }]) {
+    const fin = node('freeformfinset', { points: [[0, 0], [0.06, 0], [0.1, 0]], thickness: 0.003, ...tab });
+    const tail = on(0.027, 0.019);
+    expect.soft(componentDxf(fin, tail, 'Rocket')).not.toBeNull();
+    expect.soft(finTemplateSvg(fin, 'Rocket', tail)).toContain('<path d=');
+    expect.soft(finPrintShape(fin, tail).kind).not.toBe('refused');
+    expect.soft((await componentSolid(fin, tail))?.mesh.triangles.length).toBeGreaterThan(0);
+    // On a tube, on a flare and without a body there is nothing between the line and the surface: only the tab, if any.
+    for (const ctx of [{}, on(0.027, 0.027), on(0.019, 0.027)]) {
+      expect.soft(componentDxf(fin, ctx, 'Rocket')).toBeNull();
+      expect.soft(() => finTemplateSvg(fin, 'Rocket', ctx)).toThrow(FIN_CUT_OUTLINE_NOTE);
+      expect.soft(finPrintShape(fin, ctx)).toEqual({ kind: 'refused', reason: 'area' });
+      expect.soft(await componentSolid(fin, ctx)).toBeNull();
+    }
+  }
+});
+
 it('takes a stated hole of a rounding remainder for no hole, in the DXF, the STL and the paper template', () => {
   const ctx = { mountOuterRadius: 0.0145 };
   const texts = [0, 1e-10].map(innerRadius => {

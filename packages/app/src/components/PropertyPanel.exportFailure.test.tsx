@@ -186,7 +186,7 @@ describe('PropertyPanel — an export that throws says so', () => {
     };
     exportSvg();
     expect(exportNote()?.textContent)
-      .toBe('⛔ Danger: Could not export this fin template. Check the outline in the fin editor before exporting.');
+      .toBe('⛔ Danger: This fin outline crosses itself or encloses no area — fix the fin points before exporting.');
     expect(exportRegion()!.querySelector(':scope > .message-danger')).not.toBeNull();
     expect(downloadBlob).not.toHaveBeenCalled();
     fin['points'] = [[0, 0], [0.025, 0.05], [0.075, 0.05], [0.05, 0]];

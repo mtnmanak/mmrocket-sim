@@ -1235,21 +1235,26 @@ function outlineMeetsItself(node: ComponentNode): boolean {
     && finOutlineIntersection(collapseLoop(points as Pt[]) as FinOutlinePoint[]) !== null;
 }
 
+const hasArea = (loop: Pt[]): boolean => enclosesArea(collapseLoop(loop));
+
 /**
- * Why no cut or print is written, or null: the outline as entered (`outline`), a planform without area (`area`; a
- * tab alone is no fin), or the outline as seated on the body (`seated`: a straight edge can run through a curved
- * body). The contours get the same clean-up extrudePolygon runs.
+ * Why no cut or print is written, or null: the outline as entered (`outline`), a fin without area (`area`; a tab
+ * alone is no fin), or the outline as seated on the body (`seated`: a straight edge can run through a curved body).
+ * The contours get the same clean-up extrudePolygon runs.
+ *
+ * The area is asked for twice: a strake drawn flat along its root line has none as entered, and still fills the gap
+ * between that line and a boat tail. The crossing comes first, because the two halves of a bow tie add up to no area.
  */
-export function finCutRefusal(contours: Pt[][] | null, node: ComponentNode): 'outline' | 'area' | 'seated' | null {
-  const planform = finPlanformPoints(node);
-  if (!planform || !enclosesArea(collapseLoop(planform))) return 'area';
+export function finCutRefusal(contours: Pt[][] | null, node: ComponentNode, ctx: SolidContext): 'outline' | 'area' | 'seated' | null {
   if (outlineMeetsItself(node)) return 'outline';
+  const planform = finPlanformPoints(node);
+  if (!planform || (!hasArea(planform) && !finCutContours({ ...node, tabHeight: 0 }, ctx)?.some(hasArea))) return 'area';
   if (contours?.length && !contours.some(cutLoopUnusable)) return null;
   return node.type === 'freeformfinset' && contours ? 'seated' : 'outline';
 }
 
-export function finCutRefused(contours: Pt[][] | null, node: ComponentNode): boolean {
-  return finCutRefusal(contours, node) !== null;
+export function finCutRefused(contours: Pt[][] | null, node: ComponentNode, ctx: SolidContext): boolean {
+  return finCutRefusal(contours, node, ctx) !== null;
 }
 
 function cutLoopUnusable(c: Pt[]): boolean {
@@ -1284,7 +1289,7 @@ export function finPrintShape(node: ComponentNode, ctx: SolidContext = {}): FinP
   }
   if (!(kernelNum(node, 'thickness') > 0)) return { kind: 'refused', reason: 'thickness' };
   const contours = finCutContours(node, ctx);
-  const refusal = finCutRefusal(contours, node);
+  const refusal = finCutRefusal(contours, node, ctx);
   if (refusal) return refusal === 'outline' ? { kind: 'refused' } : { kind: 'refused', reason: refusal };
   if (contours && touchingFinLobes(contours)) return { kind: 'refused', reason: 'touching-lobes' };
   return shapedFinFor(node, ctx).shape;
@@ -1566,7 +1571,7 @@ export async function componentSolid(
     case 'ellipticalfinset':
     case 'freeformfinset': {
       const contours = finCutContours(node, ctx);
-      if (!contours?.length || finCutRefused(contours, node) || touchingFinLobes(contours)) return null;
+      if (!contours?.length || finCutRefused(contours, node, ctx) || touchingFinLobes(contours)) return null;
       const meshes = await Promise.all(contours.map(outline => extrudePolygon(outline, kernelNum(node, 'thickness'))));
       // extrudePolygon returns EMPTY rather than an open shell when the
       // planform cannot be triangulated (edges that cross, a zero-height

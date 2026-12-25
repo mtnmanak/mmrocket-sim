@@ -320,7 +320,7 @@ function partProfile(node: ComponentNode, ctx: SolidContext, rocketName: string,
       const raw = finCutContours(node, ctx);
       if (!raw?.length) return null;
       const contours = raw.map(collapseLoop);
-      if (finCutRefused(contours, node)) return null;
+      if (finCutRefused(contours, node, ctx)) return null;
       // Separate seated lobes need separate closed cuts (audit 2026-10-11, S4b-1).
       const polygons = contours.map(outline => outline.map(([x, y]) => ({ x, y })));
       const pts = polygons.flat();
