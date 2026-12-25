@@ -198,6 +198,27 @@ const importCsv = async (text: string) => {
 
 const text = () => host.textContent ?? '';
 
+it('Dec21:BL-4 announces a preset search after typing pauses', async () => {
+  vi.useFakeTimers();
+  try {
+    await render();
+    await importCsv(CSV);
+    const statuses = [...host.querySelectorAll('[role="status"]')];
+    act(() => { vi.advanceTimersByTime(300); });
+    const status = statuses.find(region => region.textContent === '1 preset matches.');
+    expect(status).toBeDefined();
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      set.call(search, 'no such part');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(status!.textContent).toBe('1 preset matches.');
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(status!.textContent).toBe('No presets match.');
+  } finally { vi.useRealTimers(); }
+});
+
 it('S3c-4 verifies imported padded material names against normalized storage', async () => {
   await render();
   await importCsv(CSV.replace('Cardboard', ' Cardboard '));

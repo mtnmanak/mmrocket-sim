@@ -6,6 +6,7 @@ import { addChild, defaultTree, motorMounts } from '../tree/treeModel.js';
 import { MAX_DESIGN_PARTS } from '../tree/sanitize.js';
 import { DEFAULT_CONDITIONS } from '../components/LaunchPanel.js';
 import { autoDelayConfigKey, autoDelayHardwareKey, autosavedDesignFile, autosaveToOrk } from './autosaveBackup.js';
+import * as exMotors from './exMotors.js';
 import { importOrk } from './orkFile.js';
 import * as orkFile from './orkFile.js';
 import { discardSession, saveSessionDebounced, type SessionState } from './session.js';
@@ -67,6 +68,23 @@ describe('autoDelayConfigKey', () => {
 });
 
 describe('autosavedDesignFile', () => {
+  it('Dec21:S1a-b8 shares one EX library lookup across saved configurations in a recovery export', () => {
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!.id!;
+    const ex = exMotors.parseEng('X99 18 70 5 0.020 0.040 ACME\n 0 0\n 0.1 99\n 1 0')[0]!;
+    const { exDefinition: _embedded, ...legacy } = exMotors.exToMotorSpec(ex, 5);
+    const motor: MountMotor = { ...c6(), label: 'X99-5', spec: legacy,
+      meta: { label: 'X99-5', manufacturer: 'EX', exMotorId: ex.motorId } };
+    const savedConfigs = ['A', 'B', 'C'].map(id => ({ id, name: id, isDefault: id === 'A', motors: { [mount]: motor } }));
+    const session: SessionState = { tree, mountMotors: { [mount]: motor }, launch: DEFAULT_CONDITIONS,
+      activeConfigId: 'A', savedConfigs, configLayers: 1, savedAt: 1 };
+    const load = vi.spyOn(exMotors, 'loadExMotorExportLibrary').mockReturnValue([ex]);
+    try {
+      autosaveToOrk(session);
+      expect(load).toHaveBeenCalledOnce();
+    } finally { load.mockRestore(); }
+  });
+
   it('keeps browser-only warning acknowledgements and their design ID out of raw downloads', () => {
     const writer = vi.spyOn(orkFile, 'exportOrk').mockImplementationOnce(() => { throw new Error('test fallback'); });
     const tree = defaultTree();

@@ -126,6 +126,24 @@ it.each([5000, 5001])('A25:7-2 enforces the stored-outline budget before invokin
   }
 });
 
+it.each([4, 5])('Dec21:S4a-12 gates combined outline work before building (%s dense sets)', count => {
+  const { input } = starter({ event: 'automatic', delay: 0 }, null);
+  const points = Array.from({ length: 5000 }, (_, i) =>
+    [i / 4999, i === 4999 ? 0 : Math.sin(Math.PI * i / 4999) / 10]);
+  const fins = Array.from({ length: count }, (_, i) => ({ type: 'freeformfinset' as const, name: `Outline ${i + 1}`, points }));
+  input.tree.components[0]!.children!.push(...fins);
+  const { handles, calls } = recordingFactory();
+  const result = buildDesign(input, handles);
+  if (count === 5) {
+    expect(result).toHaveProperty('error', expect.stringMatching(/combined fin outline limit.*Outline 1/));
+    expect(calls).toEqual([]);
+  } else {
+    expect(result).not.toHaveProperty('error');
+    expect(calls).toContainEqual(['build']);
+  }
+  expect(fins.map(fin => fin.points.length)).toEqual(Array(count).fill(5000));
+});
+
 it.each([null, 0.05])('J23 discloses loaded motor length and bore, limit %s', limit => {
   const { input } = starter({ event: 'automatic', delay: 0 }, null);
   const node = motorMounts(input.tree)[0]!;

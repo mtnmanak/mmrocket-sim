@@ -6,6 +6,7 @@ import { OrbitControls } from '@react-three/drei';
 import type { RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { buildPieces, isShellPiece, pieceMaterial, type MotorDims, type Piece } from '../tree/pieces.js';
 import { FIN_DRAWING_OMISSION_NOTE, hasOversizedFinOutline } from '../tree/finOutline.js';
+import { combinedFinOutlineProblem } from '../tree/sanitize.js';
 import {
   downloadImage, IMAGE_FORMAT_EXT, snapshotWithHeader,
   type ExportData, type ImageFormat,
@@ -503,7 +504,13 @@ function CalloutLabel({ text, color, position, height, gap, place = 'right' }: {
   );
 }
 
-export function Rocket3D({ tree, info, motors, hiddenIds, exportData, onError, beginExportFeedback }: {
+export function Rocket3D(props: Parameters<typeof Rocket3DScene>[0]) {
+  const { tree, hiddenIds } = props;
+  const outlineProblem = useMemo(() => combinedFinOutlineProblem(tree, hiddenIds), [tree, hiddenIds]);
+  return outlineProblem ? <p className="hero-fallback">{outlineProblem}.</p> : <Rocket3DScene {...props} />;
+}
+
+function Rocket3DScene({ tree, info, motors, hiddenIds, exportData, onError, beginExportFeedback }: {
   hiddenIds?: ReadonlySet<string>;
   tree: RocketTree;
   info: DesignStaticInfo | null;

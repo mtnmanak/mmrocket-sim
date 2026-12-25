@@ -195,6 +195,18 @@ export function schematicSvg(
   clone.querySelectorAll('[data-guides], [data-caliper], [data-hover-overlay]').forEach(node => node.remove());
 
   for (const node of clone.querySelectorAll('*')) {
+    // Only a shape that carries a cursor is touched: a change through the
+    // style object rewrites the whole attribute, and the other shapes keep
+    // theirs byte for byte (TreeSchematic.test.tsx, Dec21:S7c-10).
+    if (/(^|;)\s*cursor\s*:/i.test(node.getAttribute('style') ?? '')) {
+      (node as SVGElement).style.removeProperty('cursor');
+      if (!node.getAttribute('style')?.trim()) node.removeAttribute('style');
+    }
+    node.removeAttribute('tabindex');
+    if (node.getAttribute('role') === 'button') {
+      node.removeAttribute('role');
+      if (node.getAttribute('aria-label')?.startsWith('Select ')) node.removeAttribute('aria-label');
+    }
     for (const attr of node.attributes) {
       const value = exportSvgAttribute(attr.name, attr.value);
       if (value !== attr.value) attr.value = value;

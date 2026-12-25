@@ -9,7 +9,7 @@ import { noticeComparison, noticeQuantity, fmtSig, niceStep, siToUi, uiToSi } fr
 import { loadPresets, type Preset } from '../services/presets.js';
 import { COMMON_CLASSES, classLabel } from '../services/motorDb.js';
 import {
-  maxBodyDiameter, mountBoreLimitMm, previewMounts, rocketLength, scaleRocket, scaledFinProblems,
+  maxBodyDiameter, mountBoreLimitMm, prepareScaledFinProblems, previewMounts, rocketLength, scaleRocket,
   type MountChoice, type MountPreview, type ScaleResult,
 } from '../tree/scaleRocket.js';
 import { lookupTable } from '../services/xmlUtil.js';
@@ -253,7 +253,8 @@ export function ScaleDialog({
    * catalogue could set any factor at all, and Apply took it.
    */
   const factorInRange = Number.isFinite(factor) && factor >= FACTOR_MIN && factor <= FACTOR_MAX;
-  const finProblems = useMemo(() => factorInRange ? scaledFinProblems(tree, factor, prefs.units) : [], [tree, factor, factorInRange, prefs.units]);
+  const checkScaledFins = useMemo(() => prepareScaledFinProblems(tree, prefs.units), [tree, prefs.units]);
+  const finProblems = useMemo(() => factorInRange ? checkScaledFins(factor) : [], [checkScaledFins, factor, factorInRange]);
   const usable = factorInRange && factor !== 1 && baseD > 0 && !mounts.some(overflows) && finProblems.length === 0;
 
   return (

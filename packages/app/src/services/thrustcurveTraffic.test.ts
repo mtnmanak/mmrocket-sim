@@ -13,7 +13,9 @@ let db: typeof import('./motorDb.js');
 let traffic: typeof import('./thrustcurveTraffic.js');
 let motor: TcMotor;
 let noCurveMotor: TcMotor;
-const KEY = 'online-openrocket.no-curve.v2';
+const LEGACY_KEY = 'online-openrocket.no-curve.v2';
+const KEY = 'online-openrocket.no-curve.v3';
+const receiptKey = (id: string, source = db.MOTOR_DB_DATE) => `${source}|${id}`;
 const samples = [{ time: 0, thrust: 0 }, { time: 0.1, thrust: 12 }, { time: 1, thrust: 0 }];
 // Catalogue refreshes must preserve the ordering these retry cases exercise.
 const daysAfter = (date: string, days: number): string => new Date(Date.parse(date) + days * 86_400_000).toISOString();
@@ -107,14 +109,14 @@ it.each([undefined, '60', '600'])('retains the active 429 reason with Retry-Afte
 it.each(['garbage', '2026-02-31'])('a corrupt persisted overlay date (%s) preserves the shipped-date negative cache', async fetchedAt => {
   localStorage.setItem(catalogue.OVERLAY_KEY, JSON.stringify({ baseGenerated: db.MOTOR_DB_DATE, fetchedAt,
     liveCount: 0, added: [], changed: [], removed: [], rejected: [] }));
-  localStorage.setItem(KEY, JSON.stringify({ retained: db.MOTOR_DB_DATE }));
+  localStorage.setItem(LEGACY_KEY, JSON.stringify({ retained: db.MOTOR_DB_DATE }));
   catalogue.restoreCatalogueOverlay();
   const fetcher = vi.fn(async () => response({ results: [] }));
   vi.stubGlobal('fetch', fetcher);
   await miss(tc.fetchMotorSpec(motor, 5));
   await miss(tc.fetchMotorSpec(motor, 5));
   expect(fetcher).toHaveBeenCalledOnce();
-  expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ retained: db.MOTOR_DB_DATE, [motor.motorId]: db.MOTOR_DB_DATE });
+  expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ [receiptKey('retained')]: db.MOTOR_DB_DATE, [receiptKey(motor.motorId)]: db.MOTOR_DB_DATE });
 });
 
 // Under a legacy (pre-row-110) overlay; a curated snapshot keys on its own date (thrustcurve.snapshotCurves.test.ts, D.7).
@@ -122,7 +124,7 @@ it('remembers empty answers across module reloads, and retries once a legacy ove
   const fetcher = vi.fn(async () => response({ results: [] }));
   vi.stubGlobal('fetch', fetcher);
   expect(await miss(tc.fetchMotorSpec(motor, 5))).toBeInstanceOf(tc.NoPublishedCurveError);
-  expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ [motor.motorId]: db.MOTOR_DB_DATE });
+  expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ [receiptKey(motor.motorId)]: db.MOTOR_DB_DATE });
   vi.resetModules();
   tc = await import('./thrustcurve.js');
   expect(await miss(tc.fetchMotorSpec(motor, 5))).toBeInstanceOf(tc.NoPublishedCurveError);
@@ -135,6 +137,34 @@ it('remembers empty answers across module reloads, and retries once a legacy ove
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
+it('Dec21:S1e-5 keeps receipts for the same motor under two publications', async () => {
+  const fetcher = vi.fn(async () => response({ results: [] }));
+  vi.stubGlobal('fetch', fetcher);
+  const select = (days: number) => db.setCatalogueOverlay({
+    baseGenerated: db.MOTOR_DB_DATE, fetchedAt: legacyDate(days),
+    liveCount: 1, added: [], changed: [], removed: [], rejected: [],
+  });
+  for (const publication of [1, 2, 1, 2]) {
+    select(publication);
+    await miss(tc.fetchMotorSpec(motor, 5));
+  }
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('Dec21:S1e-5 keeps dated legacy receipts beside an undated receipt', async () => {
+  const undated = { ...motor, motorId: 'legacy-undated' };
+  localStorage.setItem(LEGACY_KEY, JSON.stringify({ [motor.motorId]: db.MOTOR_DB_DATE, [undated.motorId]: null }));
+  const fetcher = vi.fn(async () => response({ results: [] }));
+  vi.stubGlobal('fetch', fetcher);
+  await miss(tc.fetchMotorSpec(motor, 5));
+  expect(fetcher).not.toHaveBeenCalled();
+  await miss(tc.fetchMotorSpec(undated, 5));
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({
+    [receiptKey(motor.motorId)]: db.MOTOR_DB_DATE, [receiptKey(undated.motorId)]: db.MOTOR_DB_DATE,
+  });
+});
+
 it.each(['', 'garbage', '2026-02-31'])('an invalid overlay date (%s) still remembers an empty answer', async (fetchedAt) => {
   db.setCatalogueOverlay({ baseGenerated: db.MOTOR_DB_DATE, fetchedAt,
     liveCount: 0, added: [], changed: [], removed: [], rejected: [] });
@@ -143,7 +173,7 @@ it.each(['', 'garbage', '2026-02-31'])('an invalid overlay date (%s) still remem
   await miss(tc.fetchMotorSpec(motor, 5));
   await miss(tc.fetchMotorSpec(motor, 5));
   expect(fetcher).toHaveBeenCalledOnce();
-  expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ [motor.motorId]: db.MOTOR_DB_DATE });
+  expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ [receiptKey(motor.motorId)]: db.MOTOR_DB_DATE });
 });
 
 // A legacy overlay only: under a curated snapshot the snapshot's curves file answers instead, with no
@@ -220,7 +250,16 @@ it('S1c-7 does not treat a legacy negative cache entry as evidence of absence', 
 it.each([
   '', '{', '[]', '{"new-motor":5}', '{"new-motor":"garbage"}', '{"new-motor":"2026-02-31"}', '{"new-motor":"2026-10-09","bad":false}',
 ])('drops a corrupt negative cache (%s) and still downloads', async (raw) => {
-  localStorage.setItem(KEY, raw);
+  localStorage.setItem(LEGACY_KEY, raw);
+  const fetcher = vi.fn(async () => response({ results: [{ motorId: motor.motorId, format: 'RASP', source: 'cert', samples }] }));
+  vi.stubGlobal('fetch', fetcher);
+  await tc.fetchMotorSpec(motor, 5);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(localStorage.getItem(LEGACY_KEY)).toBeNull();
+});
+
+it('Dec21:S1e-5 drops a v3 receipt whose key disagrees with its publication and still downloads', async () => {
+  localStorage.setItem(KEY, JSON.stringify({ [`wrong|${motor.motorId}`]: db.MOTOR_DB_DATE }));
   const fetcher = vi.fn(async () => response({ results: [{ motorId: motor.motorId, format: 'RASP', source: 'cert', samples }] }));
   vi.stubGlobal('fetch', fetcher);
   await tc.fetchMotorSpec(motor, 5);
@@ -229,21 +268,22 @@ it.each([
 });
 
 it('caps the negative cache at 2,000 entries, evicting the oldest learned entry', async () => {
-  localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`old-${i}`, db.MOTOR_DB_DATE]))));
+  localStorage.setItem(LEGACY_KEY, JSON.stringify(Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`old-${i}`, legacyDate(1)]))));
   vi.stubGlobal('fetch', vi.fn(async () => response({ results: [] })));
   await miss(tc.fetchMotorSpec(motor, 5));
   const stored = JSON.parse(localStorage.getItem(KEY)!) as Record<string, string>;
   expect(Object.keys(stored)).toHaveLength(2000);
-  expect(stored['old-0']).toBeUndefined();
-  expect(stored[motor.motorId]).toBe(db.MOTOR_DB_DATE);
+  expect(stored[receiptKey('old-0', legacyDate(1))]).toBeUndefined();
+  expect(stored[receiptKey('old-1', legacyDate(1))]).toBe(legacyDate(1));
+  expect(stored[receiptKey(motor.motorId)]).toBe(db.MOTOR_DB_DATE);
 });
 
 it('drops an over-limit negative store and tolerates unavailable storage', async () => {
-  localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(Array.from({ length: 2001 }, (_, i) => [`old-${i}`, db.MOTOR_DB_DATE]))));
+  localStorage.setItem(LEGACY_KEY, JSON.stringify(Object.fromEntries(Array.from({ length: 2001 }, (_, i) => [`old-${i}`, db.MOTOR_DB_DATE]))));
   const fetcher = vi.fn(async () => response({ results: [] }));
   vi.stubGlobal('fetch', fetcher);
   await miss(tc.fetchMotorSpec(motor, 5));
-  expect(Object.keys(JSON.parse(localStorage.getItem(KEY)!) as object)).toEqual([motor.motorId]);
+  expect(Object.keys(JSON.parse(localStorage.getItem(KEY)!) as object)).toEqual([receiptKey(motor.motorId)]);
   vi.stubGlobal('localStorage', { getItem: () => { throw new Error('disabled'); }, removeItem: () => { throw new Error('disabled'); } });
   expect(await miss(tc.fetchMotorSpec(motor, 5))).toBeInstanceOf(tc.NoPublishedCurveError);
   expect(fetcher).toHaveBeenCalledTimes(2);
@@ -281,7 +321,7 @@ it('an imported EX motor bypasses the negative cache and breaker', async () => {
   const { addExMotors, parseEng, exToDbEntry, exToMotorSpec } = await import('./exMotors.js');
   const imported = parseEng('C6 18 70 3-5 0.012 0.021 Home\n0 0\n0.1 12\n1 0\n')[0]!;
   addExMotors([imported]);
-  localStorage.setItem(KEY, JSON.stringify({ [imported.motorId]: db.MOTOR_DB_DATE }));
+  localStorage.setItem(KEY, JSON.stringify({ [receiptKey(imported.motorId)]: db.MOTOR_DB_DATE }));
   const fetcher = vi.fn(async () => response({}, 503));
   vi.stubGlobal('fetch', fetcher);
   await miss(tc.fetchMotorSpec(motor, 5));

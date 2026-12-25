@@ -6,7 +6,7 @@ import { sanitizeDocumentMaterials } from '../services/documentMaterials.js';
 import { ORK_PRESET_IMPORT_STATE, presetImportState } from '../services/orkPresetState.js';
 import { KERNEL_DEFAULT_FIN_POINTS } from './kernelDefaults.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
-import { finCoordinateProblem, finOutlineProblem, kernelFinPoints, MAX_FIN_POINT_M, MAX_FIN_OUTLINE_POINTS, type FinOutlinePoint } from './finOutline.js';
+import { finCoordinateProblem, finOutlineProblem, finOutlineWorkBudget, kernelFinPoints, MAX_FIN_POINT_M, MAX_FIN_OUTLINE_POINTS, type FinOutlinePoint } from './finOutline.js';
 import { TUBE_HOLE_DEFAULTS } from './tubeHoles.js';
 import { num, numOpt } from './nodeNum.js';
 import { clusterCount } from './cluster.js';
@@ -445,10 +445,10 @@ export function refuseTooManyParts(nodes: readonly ComponentNode[]): void {
 }
 
 /** The same refusal for a proven count made before allocating the design tree. */
-export function refusePartCount(parts: number): void {
+export function refusePartCount(parts: number, qualifier: '' | 'at least ' = ''): void {
   if (parts <= MAX_DESIGN_PARTS) return;
   // Worded like the importers' flight-configuration limit: the count, the limit, and that desktop OR has none.
-  const err = new Error(`This design has ${parts.toLocaleString('en-US')} parts, past the `
+  const err = new Error(`This design has ${qualifier}${parts.toLocaleString('en-US')} parts, past the `
     + `${MAX_DESIGN_PARTS.toLocaleString('en-US')} the app will open. Desktop OR has no such limit.`);
   err.name = TOO_MANY_PARTS_ERROR_NAME;
   throw err;
@@ -596,6 +596,37 @@ export function oversizedFinProblems(tree: RocketTree): string[] {
   return problems;
 }
 
+/** The sets beyond the shared quadratic-work budget. Individual caps are separate. */
+export function combinedFinOutlineProblem(tree: RocketTree, hiddenIds?: ReadonlySet<string>): string | null {
+  const outlines: { node: ComponentNode; pointCount: number }[] = [];
+  const visit = (nodes: ComponentNode[]) => {
+    for (const node of nodes) {
+      if (node.id && hiddenIds?.has(node.id)) continue;
+      if (node.type === 'freeformfinset' && Array.isArray(node['points'])
+        && node['points'].length <= MAX_FIN_OUTLINE_POINTS) {
+        outlines.push({ node, pointCount: node['points'].length });
+      }
+      visit(node.children ?? []);
+    }
+  };
+  visit(tree.components);
+  const reserve = finOutlineWorkBudget();
+  if (outlines.every(({ pointCount }) => reserve(pointCount))) return null;
+
+  // Keep the smallest outlines first so the fewest sets need attention.
+  outlines.sort((a, b) => b.pointCount - a.pointCount);
+  const retain = finOutlineWorkBudget();
+  let excessCount = outlines.length;
+  while (excessCount > 0 && retain(outlines[excessCount - 1]!.pointCount)) excessCount--;
+  const byName = new Map<string, number>();
+  for (const { node } of outlines.slice(0, excessCount)) {
+    const name = partName(node);
+    byName.set(name, (byName.get(name) ?? 0) + 1);
+  }
+  const names = Array.from(byName, ([name, count]) => count === 1 ? name : `${name} (${count} sets)`);
+  return `This design exceeds the combined fin outline limit. The outlines are kept for editing. Start by simplifying these fin sets: ${names.join(', ')}`;
+}
+
 /**
  * Everything in `tree` the kernel is known to refuse or that is outside a hard
  * limit, one sentence per problem, naming the part and the field — the
@@ -603,6 +634,8 @@ export function oversizedFinProblems(tree: RocketTree): string[] {
  * editor and the importers already use. Pure: nothing is repaired.
  */
 export function treeProblems(tree: RocketTree, units: UnitSelection = INITIAL_UNITS): string[] {
+  const combined = combinedFinOutlineProblem(tree);
+  if (combined) return [...oversizedFinProblems(tree), combined];
   const found: Finding[] = [];
   const outlines: string[] = [];
   const visit = (nodes: ComponentNode[], parent?: ComponentNode) => {

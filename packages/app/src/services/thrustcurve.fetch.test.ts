@@ -220,7 +220,7 @@ it('does not cache another motor\'s files as no published curve and retries the 
   const tc = await freshModule();
   const fetcher = stubDownload([{ motorId: 'some-other-motor', samples: GOOD_SAMPLES }]);
   await expect(tc.fetchMotorSpec(QUEST_C6, 3)).rejects.not.toBeInstanceOf(tc.NoPublishedCurveError);
-  expect(localStorage.getItem('online-openrocket.no-curve.v2') ?? '').not.toContain(QUEST_C6.motorId);
+  expect(localStorage.getItem('online-openrocket.no-curve.v3') ?? '').not.toContain(QUEST_C6.motorId);
   fetcher.mockResolvedValue(okResponse({ results: [{ motorId: QUEST_C6.motorId, format: 'RASP', source: 'cert', samples: GOOD_SAMPLES }] }));
   await expect(tc.fetchMotorSpec(QUEST_C6, 3)).resolves.toBeDefined();
   expect(fetcher).toHaveBeenCalledTimes(2);
@@ -233,7 +233,7 @@ it.each([undefined, {}, [GOOD_SAMPLES[0]!]])('S1c-7 treats an incomplete publish
   const error = await tc.fetchMotorSpec(QUEST_C6, 3).catch((err: unknown) => err);
   expect(error).not.toBeInstanceOf(tc.NoPublishedCurveError);
   expect(error).toMatchObject({ message: expect.stringContaining('cannot be simulated') });
-  expect(localStorage.getItem('online-openrocket.no-curve.v2') ?? '').not.toContain(QUEST_C6.motorId);
+  expect(localStorage.getItem('online-openrocket.no-curve.v3') ?? '').not.toContain(QUEST_C6.motorId);
   fetcher.mockResolvedValue(okResponse({ results: [{ motorId: QUEST_C6.motorId, format: 'RASP', source: 'cert', samples: GOOD_SAMPLES }] }));
   await expect(tc.fetchMotorSpec(QUEST_C6, 3)).resolves.toBeDefined();
   expect(fetcher).toHaveBeenCalledTimes(2);
@@ -676,7 +676,7 @@ describe('a damaged curve from thrustcurve.org never reaches the kernel as NaN',
     vi.stubGlobal('fetch', vi.fn(async () => okResponse({ results: [null, 7, 'x'] })));
     await expect(tc.fetchMotorSpec(QUEST_C6, 5)).rejects.toThrow(/no files belonging to C6/);
     // …and a sound file beside the junk is still found on a fresh attempt.
-    localStorage.removeItem('online-openrocket.no-curve.v2');
+    localStorage.removeItem('online-openrocket.no-curve.v3');
     const fetcher = vi.fn(async () => okResponse({ results: [null, { motorId: QUEST_C6.motorId, format: 'RASP', source: 'cert', samples: GOOD_SAMPLES }] }));
     vi.stubGlobal('fetch', fetcher);
     const spec = await tc.fetchMotorSpec(QUEST_C6, 5);

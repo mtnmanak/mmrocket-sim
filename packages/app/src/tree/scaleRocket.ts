@@ -13,6 +13,7 @@ import { lookupTable } from '../services/xmlUtil.js';
 import { TUBE_HOLE_DEFAULTS } from './tubeHoles.js';
 import { limitPatch } from './sanitize.js';
 import { MAX_DIMENSION_M } from './schema.js';
+import { combinedFinOutlineProblem } from './sanitize.js';
 import { clusterOffsets } from './cluster.js';
 import { resolveTransitionRadii } from './transitionRadii.js';
 import { profileRadius } from './shapeProfile.js';
@@ -689,36 +690,41 @@ const round = (x: number, places = 12): number => {
 
 /** Refuse newly introduced freeform failures or silent clamps. */
 export function scaledFinProblems(tree: RocketTree, factor: number, units: UnitSelection = INITIAL_UNITS): string[] {
-  const problems: string[] = [];
+  return prepareScaledFinProblems(tree, units)(factor);
+}
+
+/** The Scale dialog can reuse each original's validation while the factor changes. */
+export function prepareScaledFinProblems(tree: RocketTree, units: UnitSelection = INITIAL_UNITS): (factor: number) => string[] {
+  const combined = combinedFinOutlineProblem(tree);
+  if (combined) return () => [`${combined}.`];
+  const simulatorProblem = (points: FinOutlinePoint[]) => {
+    const [x0, y0] = points[0] ?? [0, 0];
+    const relative = points.map(([x, y]): FinOutlinePoint => [x - x0, y - y0]);
+    return kernelFinPoints(relative).some(([x, y], i) => x !== relative[i]![0] || y !== relative[i]![1])
+      ? `The simulator would change this outline at its ${noticeQuantity('length', MAX_FIN_POINT_M, units)} limit.` : null;
+  };
+  // Retained large outlines still get the linear dimension/snap checks.
+  const outlineProblem = (points: FinOutlinePoint[]) => points.length > MAX_FIN_OUTLINE_POINTS
+    ? finCoordinateProblem(points, units) : finOutlineProblem(points, units);
+  const fins: { node: ComponentNode; snapped: boolean; valid: boolean }[] = [];
   const visit = (nodes: ComponentNode[]) => {
     for (const n of nodes) {
       if (n.type === 'freeformfinset') {
-        const simulatorProblem = (points: FinOutlinePoint[]) => {
-          const [x0, y0] = points[0] ?? [0, 0];
-          const relative = points.map(([x, y]): FinOutlinePoint => [x - x0, y - y0]);
-          return kernelFinPoints(relative).some(([x, y], i) => x !== relative[i]![0] || y !== relative[i]![1])
-            ? `The simulator would change this outline at its ${noticeQuantity('length', MAX_FIN_POINT_M, units)} limit.` : null;
-        };
-        const problem = (points: FinOutlinePoint[]) => {
-          // Retained large outlines still get the linear dimension/snap checks.
-          const invalid = points.length > MAX_FIN_OUTLINE_POINTS
-            ? finCoordinateProblem(points, units) : finOutlineProblem(points, units);
-          if (invalid) return invalid;
-          return simulatorProblem(points);
-        };
         const original = scaleNode(n, 1)['points'] as FinOutlinePoint[];
-        const before = problem(original);
-        const scaled = scaleNode(n, factor)['points'] as FinOutlinePoint[];
-        const why = finCoordinateProblem(scaled, units)
-          ?? (simulatorProblem(original) ? null : simulatorProblem(scaled))
-          ?? (before ? null : problem(scaled));
-        if (why) problems.push(`Fin set “${noteField(nameOr(n, 'Freeform fins'))}”: ${why} Choose a smaller factor or edit the outline.`);
+        const snapped = simulatorProblem(original) !== null;
+        fins.push({ node: n, snapped, valid: !snapped && !outlineProblem(original) });
       }
       visit(n.children ?? []);
     }
   };
   visit(tree.components);
-  return problems;
+  return factor => fins.flatMap(({ node, snapped, valid }) => {
+    const scaled = scaleNode(node, factor)['points'] as FinOutlinePoint[];
+    const why = finCoordinateProblem(scaled, units)
+      ?? (snapped ? null : simulatorProblem(scaled))
+      ?? (valid && factor !== 1 ? outlineProblem(scaled) : null);
+    return why ? [`Fin set “${noteField(nameOr(node, 'Freeform fins'))}”: ${why} Choose a smaller factor or edit the outline.`] : [];
+  });
 }
 
 /** Scales one node's own fields. Children are handled by the caller. */

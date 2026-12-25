@@ -150,6 +150,25 @@ const TREE = {
 
 const EXPORT = { name: 'Test rocket' } as never;
 
+it('Dec21:S4a-12 shows the outline limit without mounting 3D and recovers when a set is hidden', () => {
+  const tree = structuredClone(TREE);
+  const body = tree.components[0]!.children![1]!;
+  body.children = Array.from({ length: 5 }, (_, i): ComponentNode => ({
+    type: 'freeformfinset', id: `dense-${i}`, name: `Dense set ${i + 1}`,
+    points: Array.from({ length: 5000 }, () => [0, 0]),
+  }));
+  const display = (hiddenIds?: ReadonlySet<string>) => act(() => root.render(
+    <PrefsProvider><Rocket3D tree={tree} info={null} hiddenIds={hiddenIds} /></PrefsProvider>,
+  ));
+  const canvas = () => host.querySelector('[aria-label^="3D view of the rocket"]');
+  display();
+  expect(host.textContent).toMatch(/combined fin outline limit.*Dense set 1/);
+  expect(canvas()).toBeNull();
+  display(new Set(['dense-4']));
+  expect(host.textContent).not.toContain('combined fin outline limit');
+  expect(canvas()).not.toBeNull();
+});
+
 let host: HTMLDivElement;
 let root: Root;
 const mount = (strict: boolean) => {

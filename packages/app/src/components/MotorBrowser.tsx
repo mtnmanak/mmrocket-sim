@@ -6,6 +6,7 @@ import {
 } from 'react';
 import { useBackdropClose, useDialog } from './useDialog.js';
 import { useRovingRows } from './useRovingRows.js';
+import { useSettledStatus } from './useSettledStatus.js';
 import { useCatalogue, useCatalogueOverlay } from './useCatalogue.js';
 import { useOnline } from '../hooks/useOnline.js';
 import { handoffFocus, handoffFocusAfterCommit } from './useFocusHandoff.js';
@@ -712,6 +713,11 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
    * passing over a row should not. Shared with PresetPicker since the
    * 2026-09-30 audit found the same 300-stop table there (useRovingRows).
    */
+  const matchCount = rows.length;
+  const matchMessage = matchCount === 0 ? 'No motors match these filters.'
+    : `${matchCount} ${matchCount === 1 ? 'motor matches' : 'motors match'}.`;
+  const announcedMatches = useSettledStatus(matchMessage, text);
+  const pickedName = picked && `${displayMotorManufacturer(picked)} ${displayDesignation(picked.designation, picked.manufacturerAbbrev)}`;
   const shownRows = rows.filter((motor, index) => index < ROW_CAP || fileMotorIds?.includes(motor.motorId));
   const { bodyRef: tbodyRef, rove } = useRovingRows(shownRows.map((m) => m.motorId), picked?.motorId);
 
@@ -1066,6 +1072,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                     key={m.motorId}
                     className={`motor-row ${picked?.motorId === m.motorId ? 'motor-row-picked' : ''} ${flagged ? 'motor-row-long' : ''} ${noMass ? 'motor-row-nomass' : ''}`}
                     aria-disabled={noMass || undefined}
+                    aria-current={picked?.motorId === m.motorId || undefined}
                     {...rove(i, () => { if (!noMass) setPicked(m); })}
                     title={noMass
                       ? 'thrustcurve.org publishes no usable weight for this motor, so it cannot be simulated. Import its motor file to fly it.'
@@ -1087,7 +1094,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
             </tbody>
           </table>
           {rows.length === 0 && (
-            <p className="placeholder" style={{ padding: 16 }}>No motors match these filters.</p>
+            <p className="placeholder" style={{ padding: 16 }}>{matchMessage}</p>
           )}
           {rows.length > ROW_CAP && (
             <p className="motor-db-meta" style={{ padding: '6px 8px' }}>
@@ -1100,7 +1107,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
           {picked ? (
             <>
               <span style={{ flex: 1 }}>
-              <strong>{displayMotorManufacturer(picked)} {displayDesignation(picked.designation, picked.manufacturerAbbrev)}</strong>
+              <strong>{pickedName}</strong>
                 {picked.motorId.startsWith('ex:') && (
                   <>
                     {' '}
@@ -1183,9 +1190,13 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
             </>
           ) : (
             <span className="motor-db-meta" style={{ flex: 1 }}>
-              {rows.length} motors match — click a row, then load it.
+              {matchCount > 0 ? `${matchMessage} Choose a row, then load it.` : null}
             </span>
           )}
+        </div>
+        <div className="sr-only" role="status" aria-atomic="false">
+          <span ref={announcedMatches} />
+          <span>{pickedName ? ` Selected motor: ${noteText(pickedName)}.` : ''}</span>
         </div>
         {/* Live regions, ALWAYS mounted (audit 2026-09-22). These were plain
             <p>s, so a Load that failed offline and an import's result or its

@@ -23,7 +23,7 @@ let bundled: MotorDbEntry;
 let addedMotor: MotorDbEntry;
 let tcRequests: string[];
 let catalogueRequests: string[];
-const NO_CURVE_KEY = 'online-openrocket.no-curve.v2';
+const NO_CURVE_KEY = 'online-openrocket.no-curve.v3';
 const file = (peak: number, over: Record<string, unknown> = {}) => ({
   simfileId: `sf-${peak}`, source: 'cert', format: 'RASP',
   samples: [[0, 0], [0.1, peak], [0.5, peak / 2], [1, 0]], masses: { totalWeightG: 30, propWeightG: 12 }, ...over,
@@ -521,7 +521,9 @@ describe('an added motor', () => {
       expect(tcRequests).toHaveLength(1);
       expect(catalogueRequests).toHaveLength(2);
       expect(err.message).toMatch(/catalogue changed.*Open the design again later/);
-      expect(Object.keys(JSON.parse(receipt!))).toEqual([addedMotor.motorId]); // blocks a second download, not the curated file
+      const receipts = Object.keys(JSON.parse(receipt!));
+      expect(receipts).toHaveLength(1);
+      expect(receipts[0]?.endsWith(`|${addedMotor.motorId}`)).toBe(true); // blocks a second download, not the curated file
       expect(recovered.origin).toBe('snapshot');
     });
 
@@ -751,7 +753,8 @@ describe('an added motor', () => {
       const pending = miss(tc.curveFiles(addedMotor));
       await started;
       const b = await install({ unrelated: [file(12)] }, { added: [addedMotor], revision: 3 });
-      if (recorded) localStorage.setItem(NO_CURVE_KEY, JSON.stringify({ [addedMotor.motorId]: `${b.pub.id}:${b.pub.entry.curves.sha256}` }));
+      const source = `${b.pub.id}:${b.pub.entry.curves.sha256}`;
+      if (recorded) localStorage.setItem(NO_CURVE_KEY, JSON.stringify({ [`${source}|${addedMotor.motorId}`]: source }));
       finish(new Response(a.pub.curvesBytes as Uint8Array<ArrayBuffer>));
       const first = await pending;
       const second = await miss(tc.curveFiles(addedMotor));
@@ -855,6 +858,21 @@ describe('an added motor', () => {
     expect((await matchImportedMotor(ref, { findDb: () => addedMotor })).note).toBe(result.note);
     expect((await miss(tc.fetchMotorSpec(addedMotor, 5))).message).toMatch(/could not be read.*Try again later/);
     expect(tcRequests).toHaveLength(1);
+  });
+
+  it('Dec21:S7d-6 evicts expired transient failures when a different snapshot fails', async () => {
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    const unavailable = () => new Response('offline', { status: 503 });
+    const first = await install({ [addedMotor.motorId]: [file(40)] }, { added: [addedMotor], curvesAnswer: unavailable });
+    await miss(tc.fetchMotorSpec(addedMotor, 5));
+    clock.mockReturnValue(start + 11 * 60_000);
+    const remove = vi.spyOn(Map.prototype, 'delete');
+    try {
+      await install({ [addedMotor.motorId]: [file(41)] }, { added: [addedMotor], revision: 3, curvesAnswer: unavailable });
+      await miss(tc.fetchMotorSpec(addedMotor, 5));
+      expect(remove).toHaveBeenCalledWith(first.pub.entry.curves.sha256);
+    } finally { remove.mockRestore(); clock.mockRestore(); }
   });
   it('S7c-b2 loads a retained motor for the first time from its previous snapshot after restore', async () => {
     const { checkForCatalogueUpdates, restoreCatalogueOverlay } = await import('./catalogueOverlay.js');
@@ -1442,18 +1460,20 @@ describe('D.7: the no-curve date does not churn under a snapshot', () => {
       expect(await miss(tc.fetchMotorSpec(curveless, 5))).toBeInstanceOf(tc.NoPublishedCurveError);
     }
     expect(tcRequests).toHaveLength(1);
-    expect(JSON.parse(localStorage.getItem(NO_CURVE_KEY)!)).toEqual({
-      [addedMotor.motorId]: `${overlay.snapshot!.id}:${overlay.snapshot!.curves.sha256}`,
-    });
+    const source = `${overlay.snapshot!.id}:${overlay.snapshot!.curves.sha256}`;
+    expect(JSON.parse(localStorage.getItem(NO_CURVE_KEY)!)).toEqual({ [`${source}|${addedMotor.motorId}`]: source });
   });
 
-  it('a NEWER snapshot allows one more try (positive control)', async () => {
-    await install({}, { added: [addedMotor] });
+  it('Dec21:S1e-5 a newer snapshot allows another try and the older tab keeps its receipt', async () => {
+    const { overlay } = await install({}, { added: [addedMotor] });
     await miss(tc.fetchMotorSpec(addedMotor, 5));
     await install({}, { added: [addedMotor], generated: daysAfter(db.MOTOR_DB_DATE, 3) });
     for (let attempt = 0; attempt < 2; attempt++) {
       await expect(tc.fetchMotorSpec(addedMotor, 5)).rejects.toBeInstanceOf(tc.NoPublishedCurveError);
     }
+    expect(tcRequests).toHaveLength(2);
+    db.setCatalogueOverlay(overlay);
+    await expect(tc.fetchMotorSpec(addedMotor, 5)).rejects.toBeInstanceOf(tc.NoPublishedCurveError);
     expect(tcRequests).toHaveLength(2);
   });
 
@@ -1596,7 +1616,7 @@ describe('C: a snapshot older than the build is never active (audit S5-2)', () =
       expect(overlay.added.map(m => m.motorId)).toEqual([addedMotor.motorId]);
       expect(await miss(tc.fetchMotorSpec(curveless, 5))).toBeInstanceOf(tc.NoPublishedCurveError);
       await miss(tc.fetchMotorSpec(addedMotor, 5));
-      dates.push((JSON.parse(localStorage.getItem(NO_CURVE_KEY)!) as Record<string, string>)[addedMotor.motorId]!);
+      dates.push((JSON.parse(localStorage.getItem(NO_CURVE_KEY)!) as Record<string, string>)[`${db.MOTOR_DB_DATE}|${addedMotor.motorId}`]!);
       now += 7 * 3_600_000;
     }
     expect(fetchImpl).toHaveBeenCalledTimes(2);

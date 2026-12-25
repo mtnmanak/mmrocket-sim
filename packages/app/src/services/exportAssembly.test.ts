@@ -32,6 +32,46 @@ const config = (over: Partial<SavedConfig> = {}): SavedConfig => ({ id: 'A', nam
 const exLibrary = () => [];
 afterEach(() => resetEngine());
 
+it('Dec21:S1a-b8 skips the identity library for captured motors and reads it once for legacy copies', () => {
+  const ex = parseEng('X99 18 70 5 0.020 0.040 ACME\n 0 0\n 0.1 99\n 1 0')[0]!;
+  const { exDefinition: _embedded, ...legacy } = exToMotorSpec(ex, 5);
+  const lib = vi.fn(() => [{ ...ex, delays: '9' }]);
+  const copies = (captured: boolean) => Array.from({ length: 50 }, (_, i) => config({
+    id: `copy-${i}`, motors: { a: { ...motor, spec: captured ? exToMotorSpec(ex, 5) : legacy,
+      meta: { ...motor.meta, manufacturer: 'EX', exMotorId: ex.motorId, availableDelays: undefined } } },
+  }));
+  const embedded = exportConfigs(copies(true), tree, lib);
+  expect(lib).not.toHaveBeenCalled();
+  expect(embedded.map(c => c.motors.a?.exDelays)).toEqual(Array(50).fill('5'));
+  const resolved = exportConfigs(copies(false), tree, lib);
+  expect(lib).toHaveBeenCalledOnce();
+  expect(resolved.map(c => c.motors.a?.exDelays)).toEqual(Array(50).fill('9'));
+  lib.mockClear();
+  const savedConfigs = copies(false);
+  const active = savedConfigs[0]!;
+  const { design } = prepareOrkExport({
+    snapshot: { tree, launch: DEFAULT_CONDITIONS, activeConfigId: active.id, savedConfigs, mountMotors: active.motors,
+      measured: { massKg: null, cgM: null }, detachedOverrides: {} },
+    assigned: Object.entries(active.motors), unmatchedRefs: {}, exLibrary: lib, flown: {}, flightData: {},
+  });
+  expect(lib).toHaveBeenCalledOnce();
+  expect(design.motors?.a?.exDelays).toBe('9');
+  expect(design.configs?.map(c => c.motors.a?.exDelays)).toEqual(Array(50).fill('9'));
+});
+
+it('Dec21:S1a-b8 looks up delays when the captured EX delay string is empty', () => {
+  const ex = parseEng('X99 18 70 5 0.020 0.040 ACME\n 0 0\n 0.1 99\n 1 0')[0]!;
+  const spec = exToMotorSpec({ ...ex, delays: '' }, 5);
+  expect(spec.exDefinition?.delays).toBe('');
+  const lib = vi.fn(() => [{ ...ex, delays: 'P' }]);
+  const owner = config({ motors: { a: { ...motor, spec,
+    meta: { ...motor.meta, manufacturer: 'EX', exMotorId: ex.motorId, availableDelays: undefined },
+  } } });
+  const [exported] = exportConfigs([owner], tree, lib);
+  expect(exported?.motors.a?.exDelays).toBe('P');
+  expect(lib).toHaveBeenCalledOnce();
+});
+
 describe('Dec21:BX-1 ORK export after reopening', () => {
   const file = exportOrk({ name: 'Layers', tree: {
     ...treeWithBody, components: [{ ...treeWithBody.components[0]!, children: [

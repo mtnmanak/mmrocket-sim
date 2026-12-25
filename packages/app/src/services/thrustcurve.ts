@@ -645,8 +645,10 @@ export async function requireCurveBundle(motors: readonly TcMotor[] = []): Promi
   }
 }
 
-// v1 also remembered incomplete file records, which cannot establish absence.
-const NO_CURVE_KEY = 'online-openrocket.no-curve.v2';
+// v1 remembered incomplete or undated evidence, which cannot establish absence.
+// Keep v2 readable for migration and isolate v3 from writes by older tabs.
+const LEGACY_NO_CURVE_KEY = 'online-openrocket.no-curve.v2';
+const NO_CURVE_KEY = 'online-openrocket.no-curve.v3';
 const MAX_NO_CURVES = 2000;
 export function validCatalogueDate(date: unknown): date is string {
   return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z)?$/.test(date)
@@ -692,32 +694,47 @@ const catalogueDate = (overlay: CatalogueOverlay | null): string => {
   return isThrustcurvePull(overlay) && validCatalogueDate(fetchedAt) ? fetchedAt : MOTOR_DB_DATE;
 };
 
+const noCurveReceiptKey = (motorId: string, source: string): string => `${source}|${motorId}`;
+
 function noCurveEntries(): Map<string, string> {
+  let storageKey = NO_CURVE_KEY;
   try {
-    const raw = localStorage.getItem(NO_CURVE_KEY);
+    let raw = localStorage.getItem(storageKey);
+    if (raw === null) {
+      storageKey = LEGACY_NO_CURVE_KEY;
+      raw = localStorage.getItem(storageKey);
+    }
     if (raw === null) return new Map();
     if (raw.length > 1_000_000) throw new Error('oversize');
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a map');
     const entries = Object.entries(parsed);
-    if (entries.length > MAX_NO_CURVES || entries.some(([id, source]) => !id || id.length > 200
-      || !(validCatalogueDate(source) || (typeof source === 'string'
+    if (entries.length > MAX_NO_CURVES) throw new Error('too many receipts');
+    const legacy = storageKey === LEGACY_NO_CURVE_KEY;
+    const receipts = new Map<string, string>();
+    for (const [key, source] of entries) {
+      if (legacy && (source === null || source === '')) continue; // No publication to attest to.
+      if (!(validCatalogueDate(source) || (typeof source === 'string'
         && /^\d{4}-\d{2}-\d{2}(?:\.[2-9]|\.[1-9]\d+)?:[0-9a-f]{64}$/.test(source)
-        && validCatalogueDate(source.slice(0, 10)))))) {
-      throw new Error('invalid entries');
+        && validCatalogueDate(source.slice(0, 10))))) throw new Error('invalid receipt source');
+      const id = legacy ? key : key.slice(source.length + 1);
+      const receipt = noCurveReceiptKey(id, source);
+      if (!id || id.length > 200 || (!legacy && key !== receipt)) throw new Error('invalid receipt key');
+      receipts.set(receipt, source);
     }
-    return new Map(entries as [string, string][]);
+    return receipts;
   } catch {
-    try { localStorage.removeItem(NO_CURVE_KEY); } catch { /* storage unavailable */ }
+    try { localStorage.removeItem(storageKey); } catch { /* storage unavailable */ }
     return new Map();
   }
 }
 
 function rememberNoCurve(motorId: string, source: string): void {
   try {
-    const entries = new Map([...noCurveEntries()].filter(([, learned]) => learned === source));
-    entries.delete(motorId);
-    entries.set(motorId, source);
+    const entries = noCurveEntries();
+    const receipt = noCurveReceiptKey(motorId, source);
+    entries.delete(receipt);
+    entries.set(receipt, source);
     while (entries.size > MAX_NO_CURVES) entries.delete(entries.keys().next().value!);
     localStorage.setItem(NO_CURVE_KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch { /* best-effort cache, never discard a user's EX files */ }
@@ -907,7 +924,13 @@ function loadSnapshotCurves(snapshot: CatalogueSnapshotRef): Promise<Map<string,
     pending.catch((err: unknown) => {
       snapshotCurves.delete(sha);
       if (err instanceof CatalogueError || (err instanceof NetError && err.kind === 'too-large')) refusedSnapshotCurves.set(sha, err);
-      else failedSnapshotCurves.set(sha, { at: Date.now(), error: err instanceof Error ? err : new Error(String(err)) });
+      else {
+        const at = Date.now();
+        for (const [key, failure] of failedSnapshotCurves) {
+          if (at - failure.at >= SNAPSHOT_RETRY_MS) failedSnapshotCurves.delete(key);
+        }
+        failedSnapshotCurves.set(sha, { at, error: err instanceof Error ? err : new Error(String(err)) });
+      }
     });
   }
   return pending.then(async parsed => {
@@ -1771,7 +1794,7 @@ async function pickUnbundledCurve(
     // present in `curves`. Only a complete bundle and equal dates establish that set:
     // a newer overlay ID or mismatched bundle must retain its download path.
     if (!bundleFailed && await knownNoAvailableCurve(motorId, overlay)) throw missingCurveError(motor);
-    if (noCurveEntries().get(motorId) === absenceSource()) {
+    if (noCurveEntries().has(noCurveReceiptKey(motorId, absenceSource()))) {
       throw publicationChanged() ? publicationRetry(openingDesign) : unread ?? unusable ?? missingCurveError(motor);
     }
     return await downloadCurveFiles(motor, {

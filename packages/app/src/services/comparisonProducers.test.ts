@@ -1053,6 +1053,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:S1e-3: "catalogue changed" gives retry advice for a publication swap.
     // It compares no physical quantity. Covered in thrustcurve.snapshotCurves.test.ts.
     'services/thrustcurve.ts': 14,
+    // Dec21:S1c-b9 distinguishes an empty comment body from malformed trailing hyphens.
+    // designPartLimit.test covers both parsers and both cases. No part threshold changed.
+    'services/foreignPartPrecount.ts': reviewedCensus.app['services/foreignPartPrecount.ts'] + 1,
     // N077 r3b adds display copy and fold counts, with no physical comparisons.
     'components/NotesBlock.tsx': 2,
     'components/WarningNotes.tsx': 2,
@@ -1540,7 +1543,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // rail-button dimensions. numericFieldRules.test pins both paths at the bounds.
     // U2c reports rejected custom roughness and the preset used on restore and import.
     // The restore and bulk cases in surfaceRoughness.test cover both producers.
-    'tree/sanitize.ts': reviewedCensus.app['tree/sanitize.ts'] + 4,
+    // Dec21:S4a-12 adds the import outline work budget before building. buildDesign.test
+    // and pieces.test cover the boundary and the first excess outline. No flight threshold changed.
+    'tree/sanitize.ts': reviewedCensus.app['tree/sanitize.ts'] + 4 + 2,
     // Dec21:S1c-b4 adds shared empty-design save copy. No physical comparison.
     'tree/treeModel.ts': reviewedCensus.app['tree/treeModel.ts'] + 2,
     // UI r2: small-alpha display precision belongs only to Flight loads.

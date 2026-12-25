@@ -31,7 +31,7 @@ function plainElements(xml: string, documentTag: string): ElementCount | undefin
     if (open < 0) break;
     if (xml.startsWith('<!--', open)) {
       const close = xml.indexOf('-->', open + 4);
-      if (close < 0 || xml[close - 1] === '-' || xml.slice(open + 4, close).includes('--')) return;
+      if (close < 0 || (close > open + 4 && xml[close - 1] === '-') || xml.slice(open + 4, close).includes('--')) return;
       at = close + 3;
       continue;
     }
@@ -163,23 +163,27 @@ function rocksimCount(root: ElementCount): number | undefined {
   return Math.max(count + fins - retainedFins, count + (canRegroup ? 0 : extensions));
 }
 
-/** Flat RASAero chains with no conditional/synthesised extra parts. */
+/** The direct airframe survives optional recovery, hardware and generated geometry. */
 function rasaeroCount(root: ElementCount): number | undefined {
   if (root.tag !== 'RASAeroDocument') return;
   const design = child(root, 'RocketDesign');
-  if (!design || child(root, 'Recovery')) return;
+  if (!design) return;
+  let exact = !child(root, 'Recovery');
   let count = 1;
+  let fins = 0;
   for (const el of design.children) {
-    if (['Booster', 'FinCan', 'BoatTail'].includes(el.tag)) return;
+    if (['Booster', 'FinCan', 'BoatTail'].includes(el.tag)) exact = false;
     if (!['NoseCone', 'BodyTube', 'Transition'].includes(el.tag)) continue;
     count++;
     if (el.tag === 'NoseCone') continue;
-    if (child(el, 'Fin')) count++; // readFin takes only the FIRST direct child.
+    if (child(el, 'Fin')) fins++; // readFin takes only the FIRST direct child.
     if (el.tag === 'BodyTube' && el.children.some(c =>
       ['Protuberance', 'LaunchLugDiameter', 'LaunchLugLength', 'RailGuideDiameter', 'RailGuideHeight', 'LaunchShoeArea']
-        .includes(c.tag))) return;
+        .includes(c.tag))) exact = false;
   }
-  return count;
+  if (exact) return count + fins;
+  refusePartCount(count + fins, 'at least ');
+  return undefined;
 }
 
 export function refuseOversizedForeignXml(xml: string, format: 'rkt' | 'cdx1'): boolean {

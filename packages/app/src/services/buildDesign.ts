@@ -10,7 +10,7 @@ import { railInterferenceFindings, wakeShadowFindings } from '../tree/mountAngle
 import { kernelNum } from '../tree/kernelDefaults.js';
 import { numOpt } from '../tree/nodeNum.js';
 import { tubeFinWall } from '../tree/tubefins.js';
-import { prepareBuildFailure, oversizedFinProblems } from '../tree/sanitize.js';
+import { combinedFinOutlineProblem, prepareBuildFailure, oversizedFinProblems } from '../tree/sanitize.js';
 import { engineTree, flownRecoveryDevices, type FlownRecoveryDevice } from '../tree/treeModel.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { writeMountMotor, type FlightHandle } from './flightRunner.js';
@@ -203,6 +203,8 @@ function buildWithRefusals<R extends BuildHandle>(
 ): DesignBuild<R> {
   const { tree, assigned, kbf, supersonic, measuredDryMassKg, primaryMountId, currentSetKey } = input;
   const oversized = oversizedFinProblems(tree);
+  const combined = combinedFinOutlineProblem(tree);
+  if (combined) oversized.push(combined);
   if (oversized.length) return { error: `This design could not be built. ${oversized.join('; ')}.` };
   try {
     handles.reset();
