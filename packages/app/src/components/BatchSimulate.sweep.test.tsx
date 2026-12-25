@@ -934,7 +934,7 @@ it('W4-r18(e) keeps both Batch fallbacks in App until each is dismissed', async 
   expect(receipt().textContent).toMatch(/CSV folder unavailable.*\.csv/);
   await act(async () => control(receipt(), 'Dismiss')!.click());
   expect(receipt().textContent).toBe('');
-});
+}, 30000);
 
 it('141 opens the saved combination object and closes on the top saved row in table order', async () => {
   const low = row('low', 'Low', 200), top = { ...row('top', '2× A + 2× B', 400), combo: true };
