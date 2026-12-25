@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileDigests as appFileDigests, headerMasses as appHeaderMasses, isSampleList } from '../src/services/thrustcurve.ts';
 import { usableMotorMasses } from '../src/services/motorMass.ts';
-import { BATCH, addDigests, addDigestsMain, compactFile, curvesDocument, downloadRawFiles, fetchCurves, headerMasses, main, rawDigests, recurate } from './fetch-motor-curves.mjs';
+import { BATCH, addDigests, addDigestsMain, cli, compactFile, curvesDocument, downloadRawFiles, fetchCurves, headerMasses, main, rawDigests, recurate } from './fetch-motor-curves.mjs';
 import { hasCurveCurationMetadata, PREFERRED_CURVE_FILES, QUARANTINED_CURVE_FILES } from '../src/services/curveCuration.mjs';
 import { digestMotorFile, hasSingleMotorHeader } from './motor-digest.mjs';
 import { ThrustcurveChallengeError, ThrustcurveUnavailableError } from './thrustcurve-client.mjs';
+import { catalogueIdHash } from './fetch-motor-db.mjs';
 
 /**
  * fetch-motor-curves.mjs against a stand-in for thrustcurve.org — never the
@@ -499,7 +500,7 @@ describe('compactFile', () => {
     const bundle = JSON.parse(JSON.stringify({ curves: { m: [{ ...held, fileCreated: '2020-08-23', preferred: true }] } }));
     expect(held.digests).toHaveLength(1);
     expect(bundle.curves.m[0].samples).toEqual(rounded.map(p => [p.time || 0, p.thrust || 0]));
-    expect(addDigests(bundle, [file])).toEqual({ added: 1, changed: 0, missing: 0 });
+    expect(addDigests(bundle, [file])).toEqual({ added: 0, changed: 0, missing: 0, replaced: 0, unverifiable: [] });
     expect(bundle.curves.m[0].digests).toEqual(held.digests);
   });
   it.each([
@@ -582,7 +583,8 @@ describe("desktop OpenRocket's digest, stored per file", () => {
       c: [{ ...held, simfileId: 'gone', digests: ['stale'] }],
     } };
     const revised = { ...raw, simfileId: 'revised', samples: [{ time: 0.1, thrust: 6 }, { time: 0.8, thrust: 0 }] };
-    expect(addDigests(bundle, [{ ...raw, motorId: 'a' }, { ...revised, motorId: 'b' }])).toEqual({ added: 1, changed: 1, missing: 1 });
+    expect(addDigests(bundle, [{ ...raw, motorId: 'a' }, { ...revised, motorId: 'b' }]))
+      .toEqual({ added: 1, changed: 1, missing: 1, replaced: 0, unverifiable: [] });
     expect(bundle.curves.a[0].digests).toEqual(['4f0059c416964ba2528c83551e6a6839']);
     expect(bundle.curves.b[0].digests).toBeUndefined();
     expect(bundle.curves.c[0].digests).toBeUndefined();
@@ -695,6 +697,18 @@ describe('main', () => {
     }
   });
 
+  it('Dec21:S10c-5 reminds a local refresh to regenerate nozzle and delay data', async () => {
+    const w = run(1);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await w.go()).toBe(0);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/build-nozzle-db\.mjs.*extract-aerotech-delays\.py/));
+    } finally {
+      log.mockRestore();
+      rmSync(w.dir, { recursive: true, force: true });
+    }
+  });
+
   it('writes NOTHING and exits 1 when a batch fails', async () => {
     const w = run(BATCH * 2 + 3, { failBatch: 1 });
     try {
@@ -727,6 +741,187 @@ describe('ci-3: a 200 batch with no usable file for motors that had curves', () 
     return { ok: true, status: 200, json: async () => ({ results: pick(motorIds) }) };
   };
   const bundleOf = (ids) => ({ generated: '2026-09-21', complete: true, curves: Object.fromEntries(ids.map((id) => [id, [compactFile(sample(id))]])) });
+
+  it.each([true, false])('Dec21:S10c-b4 retries a new advertised motor alone (curve arrives: %s)', async arrives => {
+    const w = prepared(2, bundleOf(['m0']));
+    const lines = [];
+    try {
+      const db = JSON.parse(readFileSync(w.dbPath, 'utf8'));
+      writeFileSync(w.dbPath, JSON.stringify({ ...db, advertisedSimulatorFiles: { m1: 2 } }));
+      const requested = [];
+      const fetchImpl = answer(ids => {
+        requested.push(ids);
+        if (ids.includes('m0')) return [sample('m0')];
+        return arrives ? [sample('m1')] : [];
+      });
+      expect(await main({ ...w, fetchImpl, sleep: noSleep, log: line => lines.push(line) })).toBe(0);
+      const doc = JSON.parse(readFileSync(w.outPath, 'utf8'));
+      expect(doc.complete).toBe(true);
+      expect(Object.keys(doc.curves)).toEqual(arrives ? ['m0', 'm1'] : ['m0']);
+      expect(requested).toEqual([['m0', 'm1'], ['m1']]);
+      expect(lines.filter(line => /Test F1.*2 advertised simulator files/.test(line))).toHaveLength(arrives ? 0 : 1);
+    } finally {
+      rmSync(w.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Dec21:S10c-b4 warns without failing when one usable file arrives out of two advertised', async () => {
+    const lines = [];
+    const result = await fetchCurves([{ motorId: 'm1', manufacturerAbbrev: 'Test', designation: 'F1', dataFiles: 2 }], {
+      fetchImpl: answer(() => [sample('m1')]), sleep: noSleep, log: line => lines.push(line),
+    });
+    expect(result.failed).toEqual([]);
+    expect(curvesDocument(result, '2026-09-21', '2026-09-22').complete).toBe(true);
+    expect(lines).toContain('  WARNING Test F1: download.json returned fewer simulator files than the 2 listed\n');
+  });
+
+  it.each([['all returned', 1, 0], ['one omitted', 2, 1]])(
+    'Dec21:S10c-b4 counts unusable returned files before deciding whether advertised files are missing (%s)',
+    async (_case, advertised, exit) => {
+      const w = prepared(2, bundleOf(['m0']));
+      const lines = [];
+      try {
+        const db = JSON.parse(readFileSync(w.dbPath, 'utf8'));
+        writeFileSync(w.dbPath, JSON.stringify({ ...db, advertisedSimulatorFiles: { m1: advertised } }));
+        const fetchImpl = answer(() => [sample('m0'), { ...sample('m1'), samples: [] }]);
+        const refresh = allowPartial => main({ ...w, fetchImpl, sleep: noSleep, log: line => lines.push(line), allowPartial });
+        expect(await refresh(false)).toBe(exit);
+        if (exit === 0) {
+          expect(await refresh(true)).toBe(0);
+          expect(await refresh(false)).toBe(0);
+          expect(JSON.parse(readFileSync(w.outPath, 'utf8')).complete).toBe(true);
+          expect(lines.join('')).toMatch(/WARNING Test F1: no usable curve/);
+        }
+      } finally { rmSync(w.dir, { recursive: true, force: true }); }
+    });
+
+  it.each(['writer', 'validation'])('Dec21:S10c-b5 covers catalogue ID stamp %s in main', async kind => {
+    const w = prepared(1);
+    try {
+      const db = JSON.parse(readFileSync(w.dbPath, 'utf8'));
+      const stamp = catalogueIdHash(db.motors);
+      writeFileSync(w.dbPath, JSON.stringify({ ...db, catalogueIdSha256: kind === 'writer' ? stamp : 'a'.repeat(64) }));
+      const fetchImpl = vi.fn(answer(() => [sample('m0')]));
+      const run = () => main({ ...w, fetchImpl, sleep: noSleep, log: quiet });
+      if (kind === 'validation') {
+        await expect(run()).rejects.toThrow(/invalid motor ID stamp/);
+        expect(fetchImpl).not.toHaveBeenCalled();
+        expect(existsSync(w.outPath)).toBe(false);
+      } else {
+        expect(await run()).toBe(0);
+        expect(JSON.parse(readFileSync(w.outPath, 'utf8')).catalogueIdSha256).toBe(stamp);
+      }
+    } finally { rmSync(w.dir, { recursive: true, force: true }); }
+  });
+
+  it('Dec21:S10c-3 refuses a rejected held file even when its motor still has a valid sibling', async () => {
+    const own = { ...sample('m0'), data: b64('C6 18 70 3 .0125 .025 Estes\n0 0\n1 10\n') };
+    const sibling = { ...own, simfileId: 'another-file' };
+    const w = prepared(1, { curves: { m0: [compactFile(own), compactFile(sibling)] } });
+    try {
+      const before = readFileSync(w.outPath, 'utf8');
+      const rejected = { ...own, samples: own.samples.slice(0, 1) };
+      const fetchImpl = answer(() => [rejected, sibling]);
+      expect(() => addDigests(JSON.parse(before), [rejected, sibling])).toThrow(/unusable samples for held simulator file/);
+      expect(await addDigestsMain({ ...w, fetchImpl, sleep: noSleep, log: quiet })).toBe(1);
+      expect(readFileSync(w.outPath, 'utf8')).toBe(before);
+    } finally {
+      rmSync(w.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Dec21:S10c-3 refuses a usable sample prefix under the unchanged raw digest in both writers', async () => {
+    const own = { ...sample('m0'), data: b64('C6 18 70 3 .0125 .025 Estes\n0 0\n0.5 10\n1 0\n'),
+      samples: [{ time: 0, thrust: 0 }, { time: 0.5, thrust: 10 }, { time: 1, thrust: 0 }] };
+    const sibling = { ...sample('m0'), simfileId: 'another-file' };
+    const w = prepared(1, { curves: { m0: [compactFile(own), compactFile(sibling)] } });
+    const log = vi.spyOn(console, 'log').mockImplementation(quiet);
+    try {
+      const before = readFileSync(w.outPath, 'utf8');
+      const prefix = { ...own, samples: own.samples.slice(0, 2) };
+      expect(compactFile(own).digests).toHaveLength(1);
+      expect(compactFile(prefix).digests).toEqual(compactFile(own).digests);
+      const options = { ...w, fetchImpl: answer(() => [prefix, sibling]), sleep: noSleep, log: quiet };
+      expect(await main(options)).toBe(1);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/Test F0: samples changed under an unchanged raw file: f-m0/));
+      expect(readFileSync(w.outPath, 'utf8')).toBe(before);
+      expect(await addDigestsMain(options)).toBe(1);
+      expect(readFileSync(w.outPath, 'utf8')).toBe(before);
+    } finally {
+      log.mockRestore();
+      rmSync(w.dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['S10a-7 replacement', own => ({ ...own, simfileId: 'replacement' }), /held simulator file\(s\) missing: f-m0/],
+    ['S10c-3 unusable samples', own => ({ ...own, samples: own.samples.slice(0, 1) }), /unusable samples for held simulator file f-m0/],
+    ['S10c-b1 unusable raw evidence', own => ({ ...own, data: b64('C6 18 70 3 .0125 .025 Estes\n') }), /lost usable raw digest evidence: f-m0/],
+  ])('Dec21:%s permits confirmed withdrawal and then a complete normal refresh', async (_case, change, diagnostic) => {
+    const own = { ...sample('m0'), data: b64('C6 18 70 3 .0125 .025 Estes\n0 0\n1 10\n') };
+    const sibling = { ...sample('m0'), simfileId: 'another-file' };
+    const w = prepared(1, { curves: { m0: [compactFile(own), compactFile(sibling)] } });
+    const log = vi.spyOn(console, 'log').mockImplementation(quiet);
+    try {
+      const before = readFileSync(w.outPath, 'utf8');
+      const refresh = allowPartial => main({ ...w, fetchImpl: answer(() => [change(own), sibling]),
+        sleep: noSleep, log: quiet, allowPartial });
+      expect(await refresh(false)).toBe(1);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`Test F0:.*${diagnostic.source}`)));
+      expect(readFileSync(w.outPath, 'utf8')).toBe(before);
+      expect(await refresh(true)).toBe(0);
+      expect(JSON.parse(readFileSync(w.outPath, 'utf8')).complete).toBeUndefined();
+      expect(await refresh(false)).toBe(0);
+      const complete = JSON.parse(readFileSync(w.outPath, 'utf8'));
+      expect(complete.complete).toBe(true);
+      expect(complete.curves.m0).toEqual([change(own), sibling].map(compactFile).filter(Boolean));
+    } finally {
+      log.mockRestore();
+      rmSync(w.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Dec21:S10c-b1 and Dec21:S10c-2 report kept and replaced digests in backfill output', async () => {
+    const own = { ...sample('m0'), data: b64('C6 18 70 3 .0125 .025 Estes\n0 0\n1 10\n') };
+    const sibling = { ...own, simfileId: 'another-file' };
+    const w = prepared(1, { curves: { m0: [compactFile(own), { ...compactFile(sibling), digests: ['a'.repeat(32)] }] } });
+    const log = vi.spyOn(console, 'log').mockImplementation(quiet);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(quiet);
+    try {
+      const fetchImpl = answer(() => [{ ...own, data: b64('C6 18 70 3 .0125 .025 Estes\n') }, sibling]);
+      expect(await addDigestsMain({ ...w, fetchImpl, sleep: noSleep, log: quiet })).toBe(0);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('1 replaced'));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Kept digest for Test F0/f-m0'));
+    } finally {
+      log.mockRestore();
+      warn.mockRestore();
+      rmSync(w.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Dec21:S10c-b1 and Dec21:S10c-2 preserve an unverifiable digest and count a replacement separately', () => {
+    const own = { ...sample('m0'), data: b64('C6 18 70 3 .0125 .025 Estes\n0 0\n1 10\n') };
+    const sibling = { ...own, simfileId: 'another-file' };
+    const held = compactFile(own);
+    const bundle = { curves: { m0: [held, { ...compactFile(sibling), digests: ['a'.repeat(32)] }] } };
+    const old = held.digests;
+    expect(addDigests(bundle, [{ ...own, data: b64('C6 18 70 3 .0125 .025 Estes\n') }, sibling]))
+      .toMatchObject({ added: 0, replaced: 1, unverifiable: [{ motorId: 'm0', simfileId: 'f-m0' }] });
+    expect(bundle.curves.m0[0].digests).toEqual(old);
+  });
+
+  it('Dec21:S10c-b1 refuses to refresh away a held digest when raw evidence is truncated', async () => {
+    const own = { ...sample('m0'), data: b64('C6 18 70 3 .0125 .025 Estes\n0 0\n1 10\n') };
+    const w = prepared(1, { curves: { m0: [compactFile(own)] } });
+    try {
+      const before = readFileSync(w.outPath, 'utf8');
+      const fetchImpl = answer(() => [{ ...own, data: b64('C6 18 70 3 .0125 .025 Estes\n') }]);
+      expect(await main({ dbPath: w.dbPath, outPath: w.outPath, fetchImpl, sleep: noSleep, log: quiet })).toBe(1);
+      expect(readFileSync(w.outPath, 'utf8')).toBe(before);
+    } finally {
+      rmSync(w.dir, { recursive: true, force: true });
+    }
+  });
 
   function prepared(n, previous) {
     const dir = mkdtempSync(join(tmpdir(), 'motor-curves-'));
@@ -969,6 +1164,14 @@ describe('ci-3: a 200 batch with no usable file for motors that had curves', () 
     expect(only.failed).toEqual([]);
   });
 });
+
+it.each([['--re-curate'], ['unexpected'], ['--recurate', '--add-digests'], ['--allow-partial', '--add-digests']])(
+  'Dec21:S10c-g9 refuses %j before dispatch', async (...argv) => {
+    const actions = { main: vi.fn(), recurate: vi.fn(), addDigestsMain: vi.fn() };
+    await expect(cli(argv, actions)).rejects.toThrow();
+    for (const action of Object.values(actions)) expect(action).not.toHaveBeenCalled();
+  },
+);
 
 describe('curvesDocument', () => {
   it('counts the motors it holds and records the catalogue it was keyed to', () => {

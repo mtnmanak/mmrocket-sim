@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CAP, FIELDS, FULL_FIELDS, cli, catalogueDocument, fetchCatalogue, main } from './fetch-motor-db.mjs';
+import { CAP, FIELDS, FULL_FIELDS, cli, catalogueDocument, catalogueIdHash, fetchCatalogue, main } from './fetch-motor-db.mjs';
 import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
 import { contentHash } from './catalogue-publish.mjs';
 import { isHighPower } from '../src/services/motorDb.ts';
@@ -17,16 +17,17 @@ import { isHighPower } from '../src/services/motorDb.ts';
  */
 
 const CLASSES = ['F', 'G', 'H'];
+const required = { commonName: 'Fixture', diameter: 38, length: 100, totImpulseNs: 100, burnTimeS: 1 };
 
 /** A synthetic catalogue: one small maker, and one over the request cap. */
 function catalogue() {
   const motors = [];
   for (let i = 0; i < 3; i++) {
-    motors.push({ motorId: `s${i}`, manufacturerAbbrev: 'Small', designation: `F${i}0`, impulseClass: 'F', avgThrustN: 30, extra: 'x' });
+    motors.push({ ...required, motorId: `s${i}`, manufacturerAbbrev: 'Small', designation: `F${i}0`, impulseClass: 'F', avgThrustN: 30, extra: 'x' });
   }
   for (let i = 0; i < CAP + 20; i++) {
     const ic = CLASSES[i % 3];
-    motors.push({ motorId: `b${i}`, manufacturerAbbrev: 'Big', designation: `${ic}${100 + i}`, impulseClass: ic, avgThrustN: 100 });
+    motors.push({ ...required, motorId: `b${i}`, manufacturerAbbrev: 'Big', designation: `${ic}${100 + i}`, impulseClass: ic, avgThrustN: 100 });
   }
   return motors;
 }
@@ -66,7 +67,7 @@ const quiet = () => {};
  * must carry them, as the real one does.
  */
 const correctedRows = () => MOTOR_CORRECTIONS.map((c) => ({
-  motorId: c.motorId, manufacturerAbbrev: 'Small', designation: c.designation, impulseClass: 'J', avgThrustN: 180,
+  ...required, motorId: c.motorId, manufacturerAbbrev: 'Small', designation: c.designation, impulseClass: 'J', avgThrustN: 180,
   ...Object.fromEntries(Object.entries(c.fields).map(([field, { bad }]) => [field, bad])),
 }));
 
@@ -227,16 +228,53 @@ describe('main', () => {
         }
       }
       expect(withFull.calls.map((c) => c.url)).toEqual(without.calls.map((c) => c.url));
-      // Independent reconstruction of the old projection/document, including key order.
+      // Check both the projection and the refresh metadata shared with the curve fetch.
       const expectedRows = motors.map((m) => {
         const correction = MOTOR_CORRECTIONS.find((c) => c.motorId === m.motorId);
         const corrected = { ...m, ...Object.fromEntries(Object.entries(correction?.fields ?? {}).map(([f, c]) => [f, c.good])) };
         return Object.fromEntries(FIELDS.map((f) => [f, corrected[f]]));
       }).sort((a, b) => String(a.manufacturerAbbrev).localeCompare(String(b.manufacturerAbbrev), 'en')
         || String(a.designation).localeCompare(String(b.designation), 'en'));
-      expect(baseline).toBe(JSON.stringify({ generated: '2026-10-22', source: 'thrustcurve.org API v1', count: motors.length, motors: expectedRows }));
+      expect(app).toEqual(JSON.parse(JSON.stringify({ generated: '2026-10-22', source: 'thrustcurve.org API v1',
+        count: motors.length, motors: expectedRows, catalogueIdSha256: catalogueIdHash(expectedRows),
+        advertisedSimulatorFiles: Object.fromEntries(motors.map(m => [m.motorId, 2])) })));
+      expect(full.catalogueIdSha256).toBe(app.catalogueIdSha256);
     } finally {
       vi.useRealTimers();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Dec21:S10c-4 leaves both outputs in place when a corrected row lacks burn time', async () => {
+    const dir = tmp();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const motors = [...catalogue(), ...correctedRows()];
+      delete motors[0].burnTimeS;
+      motors[0].designation += '\u202e';
+      const outPath = join(dir, 'app.json'), fullOutPath = join(dir, 'full.json');
+      writeFileSync(outPath, 'old app');
+      writeFileSync(fullOutPath, 'old full');
+      expect(await main({ outPath, fullOutPath, fetchImpl: fakeApi({ motors }).fetchImpl, log: quiet })).toBe(1);
+      expect(error).toHaveBeenCalledWith(expect.stringMatching(/Small F00\[U\+202E\].*burnTimeS/));
+      expect(readFileSync(outPath, 'utf8')).toBe('old app');
+      expect(readFileSync(fullOutPath, 'utf8')).toBe('old full');
+    } finally {
+      error.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Dec21:S10c-b9 leaves the bundled output in place when the full export cannot replace its destination', async () => {
+    const dir = tmp();
+    try {
+      const outPath = join(dir, 'app.json'), fullOutPath = join(dir, 'full');
+      mkdirSync(fullOutPath);
+      writeFileSync(outPath, 'old app');
+      const motors = [...catalogue(), ...correctedRows()];
+      await expect(main({ outPath, fullOutPath, fetchImpl: fakeApi({ motors }).fetchImpl, log: quiet })).rejects.toThrow();
+      expect(readFileSync(outPath, 'utf8')).toBe('old app');
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -355,6 +393,15 @@ describe('catalogueDocument', () => {
 
 
 describe('fetch CLI full-out parsing', () => {
+  it.each(['', '  '])('Dec21:S10c-g10 refuses an empty full output %j before main', async (value) => {
+    const runMain = vi.fn();
+    await expect(cli(['--full-out', value], runMain)).rejects.toThrow(/full-out/);
+    expect(runMain).not.toHaveBeenCalled();
+    const fetchImpl = vi.fn();
+    await expect(main({ fullOutPath: value, fetchImpl })).rejects.toThrow(/full-out requires a nonempty path/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('passes --full-out through to main and refuses a missing value before main', async () => {
     const runMain = vi.fn().mockResolvedValue(17);
     expect(await cli(['--full-out', 'output/full.json'], runMain)).toBe(17);

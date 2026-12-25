@@ -32,6 +32,14 @@ function harness(answers, { sleepElapsed = (ms) => ms, ...options } = {}) {
 
 const challenge = { status: 403, headers: { 'cf-mitigated': 'challenge' }, body: '<title>Just a moment...</title>' };
 
+it('Dec21:S10c-b16 preserves the last status when a retry sleep overruns the budget', async () => {
+  const { client, sent } = harness([{ status: 503, headers: { 'retry-after': '1' } }],
+    { intervalMs: 0, retryBudgetMs: 1200, sleepElapsed: () => 1500 });
+  expect((await client('https://example.invalid/first')).status).toBe(503);
+  await expect(client('https://example.invalid/second')).rejects.toMatchObject({ status: 503 });
+  expect(sent).toHaveLength(1);
+});
+
 it('does not latch a configuration failure as a transport outage', async () => {
   vi.stubEnv('THRUSTCURVE_INTERVAL_MS', 'fast');
   try {

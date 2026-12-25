@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { catalogueIdHash, catalogueIdsMatch } from './fetch-motor-db.mjs';
 
 /**
  * The backstop on the bundled motor catalogue's age, and the tie between the
@@ -40,6 +41,17 @@ describe('the bundled motor catalogue', () => {
   it('is the catalogue the curve bundle was built from — never refresh one without the other', () => {
     expect(curves.catalogueGenerated, 'motorCurves.json catalogueGenerated vs motors.json generated')
       .toBe(motors.generated);
+    expect(catalogueIdsMatch(motors, curves), 'Catalogue IDs differ from the curve bundle. Run npm run motors:refresh.').toBe(true);
+  });
+
+  it('Dec21:S10c-b5 distinguishes successive catalogues generated on the same day', () => {
+    const rows = [{ motorId: 'original' }];
+    const old = { motors: rows, catalogueIdSha256: catalogueIdHash(rows) };
+    const added = [...rows, { motorId: 'new' }];
+    const next = { motors: added, catalogueIdSha256: catalogueIdHash(added) };
+    expect(catalogueIdsMatch(old, old)).toBe(true);
+    expect(catalogueIdsMatch(next, old)).toBe(false);
+    expect(catalogueIdsMatch(next, {})).toBe(false);
   });
 
   it('has a curve for nearly every motor, and the bundle knows which ones it lacks', () => {

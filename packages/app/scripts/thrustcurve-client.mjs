@@ -362,7 +362,7 @@ export function createThrustcurveFetch({
       retrySpent += Math.max(0, now() - started);
       const ms = retryAfterMs(res.headers?.get?.('retry-after'), wallNow())
         ?? Math.min(30_000 * 2 ** attempt, MAX_RETRY_WAIT_MS);
-      if (attempt >= retries || retrySpent + ms > retryBudgetMs) {
+      if (attempt >= retries || retrySpent + ms >= retryBudgetMs) {
         unavailable = { url: String(url), status: res.status };
         return res;
       }
@@ -371,6 +371,10 @@ export function createThrustcurveFetch({
       await res.body?.cancel?.().catch?.(() => {});
       await sleep(ms);
       retrySpent += Math.max(ms, now() - waiting);
+      if (retrySpent >= retryBudgetMs) {
+        unavailable = { url: String(url), status: res.status };
+        return res;
+      }
     }
   }
 

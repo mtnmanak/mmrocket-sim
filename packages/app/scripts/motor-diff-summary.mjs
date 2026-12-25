@@ -60,6 +60,7 @@ import { isMain } from '../../../scripts/is-main.mjs';
 import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { atomicWriteFileSync as writeFileSync } from './atomic-write.mjs';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 import { FIELDS } from './fetch-motor-db.mjs';
 import { diffCurveFiles } from './curve-file-diff.mjs';
 
@@ -573,6 +574,7 @@ export function renderMarkdown(summary, { maxRows = MAX_ROWS, budget = BODY_BUDG
   if (summary.openPr) {
     tail.push('### Before merging');
     tail.push('');
+    tail.push('- [ ] Regenerate nozzle and AeroTech delay data locally with `build-nozzle-db.mjs` and `extract-aerotech-delays.py`. Review the resulting joins.');
     if (summary.changed) {
       tail.push('- [ ] The changed rows above are plausible — an impulse or mass that jumped by'
         + ' an order of magnitude is upstream data trouble, not a certification.');
@@ -583,7 +585,7 @@ export function renderMarkdown(summary, { maxRows = MAX_ROWS, budget = BODY_BUDG
       const catalogueChanged = c.added.length || c.removed.length || c.changed.length;
       const releaseLine = catalogueChanged
         ? `Motor catalogue refreshed to ${date} — ${plural(c.counts.after, 'motor')} (+${c.added.length} new, `
-          + `-${c.removed.length} withdrawn, ${c.changed.length} corrected).${curveCount ? ` ${curveLine}` : ''}`
+          + `-${c.removed.length} withdrawn, ${c.changed.length} changed).${curveCount ? ` ${curveLine}` : ''}`
         : `Motor curve bundle refreshed to ${asDate(summary.curves.generated)} — ${curveLine}`;
       tail.push(`- [ ] CHANGELOG line, ready to paste: \`${releaseLine}\``);
     } else {
@@ -664,14 +666,20 @@ function loadSide(label, dir) {
 }
 
 function main(argv) {
-  for (const [i, flag] of argv.entries()) {
-    if (['--before', '--after', '--markdown', '--title', '--commit-message', '--github-output'].includes(flag)
-      && (!argv[i + 1] || argv[i + 1].startsWith('--'))) cannotRun(`${flag} requires a value`);
+  const flags = ['before', 'after', 'markdown', 'title', 'commit-message', 'github-output'];
+  for (const [index, flag] of argv.entries()) {
+    if (flag.startsWith('--') && flags.includes(flag.slice(2))
+      && (!argv[index + 1]?.trim() || argv[index + 1].startsWith('--'))) cannotRun(`${flag} requires a value`);
   }
-  const arg = (flag) => {
-    const i = argv.indexOf(flag);
-    return i > 0 && i + 1 < argv.length ? argv[i + 1] : undefined;
-  };
+  let options;
+  try {
+    ({ values: options } = parseArgs({ args: argv.slice(2),
+      options: Object.fromEntries(flags.map(flag => [flag, { type: 'string' }])) }));
+  } catch (error) {
+    cannotRun(error.message);
+  }
+  for (const [flag, value] of Object.entries(options)) if (!value.trim()) cannotRun(`--${flag} requires a value`);
+  const arg = (flag) => options[flag.slice(2)];
   const before = loadSide('before', arg('--before'));
   const after = loadSide('after', arg('--after'));
 

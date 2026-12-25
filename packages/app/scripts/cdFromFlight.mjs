@@ -78,7 +78,8 @@
  * test at all. Same guard, same reason.)
  */
 import { isMain } from '../../../scripts/is-main.mjs';
-import { readFileSync, writeFileSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, statSync, lstatSync } from 'node:fs';
+import { atomicWriteFileSync } from './atomic-write.mjs';
 import { basename } from 'node:path';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1220,7 +1221,7 @@ export function solve(prepared, options) {
     apogee = detectApogee(baro.t, v, { tBurnout, altitude: baro.altitudeM });
     const { peak } = apogee;
     let after = peak + 1;
-    while (after < baro.t.length && baro.t[after] === apogee.t) after++;
+    while (after < baro.t.length && !(baro.t[after] > apogee.t && baro.altitudeM[after] < baro.altitudeM[peak])) after++;
     if (peak <= 0 || after >= baro.t.length || !baro.t.subarray(0, peak).some(time => time < apogee.t)) {
       fail('R6', `${baro.label} does not cover a confirmed apogee; supply altitude readings before and after the peak, or pass --apogee-s with a known time.`);
     }
@@ -1250,7 +1251,8 @@ export function solve(prepared, options) {
     const roundedRate = rateHz.toFixed(1);
     // At 10 Hz the 1 ns interval allowance is about 0.0000001 Hz.
     const displayedRate = roundedRate === MIN_RATE_HZ.toFixed(1) ? Number(rateHz.toFixed(7)) : roundedRate;
-    fail('R6', `the launch-through-apogee median sample interval is ${dt.toFixed(4)} s (${displayedRate} Hz), below `
+    fail('R6', `the median sample interval from launch through ${windowEndLabel(apogee.source)} is `
+      + `${dt.toFixed(4)} s (${displayedRate} Hz), below `
       + `the ${MIN_RATE_HZ} Hz floor. Measured by decimating a real 500 Hz flight, the whole `
       + 'extraction already moves 1.8 % at 50 Hz, and by 10 Hz a single sample spans 25 m of a '
       + 'coast whose density is changing under it. Use the high-rate log.');
@@ -1450,6 +1452,7 @@ export function analyse(options) {
 const f = (x, d = 3) => (Number.isFinite(x) ? x.toFixed(d) : '—');
 const sci = (x, d = 3) => (Number.isFinite(x) ? x.toExponential(d) : '');
 const LOW_RATE_CAUTION = 'Coarse sampling can bias Cd low.';
+const windowEndLabel = source => source.startsWith('end of trace') ? 'end of trace' : 'apogee';
 
 /** The human-readable report. --json emits `summary` itself, from the same fields. */
 export function formatReport(s) {
@@ -1459,7 +1462,7 @@ export function formatReport(s) {
   for (const warning of s.baroFlagWarnings ?? []) L.push(`[WARNING: ${warning}]`);
   L.push('='.repeat(72));
   L.push(`accelerometer   ${s.label} (${s.rows} rows)`);
-  L.push(`                launch through apogee: ${f(s.rateHz, 1)} Hz, dt ${f(s.dt, 4)} s`);
+  L.push(`                launch through ${windowEndLabel(s.apogeeSource)}: ${f(s.rateHz, 1)} Hz, dt ${f(s.dt, 4)} s`);
   L.push(`                burnout detection used the full log rate of ${f(s.burnoutDetectionRateHz, 1)} Hz`);
   L.push(`                axial channel "${s.accelColumnName}", clock "${s.timeColumnName}"`);
   if (s.baroLabel) L.push(`baro companion  ${s.baroLabel}`);
@@ -1521,20 +1524,15 @@ export function formatReport(s) {
     row(`burnout mass +-${(sn.massDeltaKg * 1000).toFixed(0)} g `, `+-${f(Math.abs(sn.massPct), 2)} %`);
     row(`diameter +${sn.diamDeltaIn.toFixed(2)} in `, `${f(sn.diamPct, 2)} %`);
     row(`accel scale x${sn.scaleK} `, sn.scalePct == null ? 'n/a' : `${f(sn.scalePct, 2)} %`);
-    // No docs/ path in the PRINTED report: docs/ is gitignored, local to Eric's
-    // two machines, and absent from the public repo — and this report is the
-    // artefact most likely to be pasted somewhere else. The citation stays in
-    // the module docblock, where the provenance rule wants it.
-    L.push('  Combined realistic budget +-8-10 % — derivation in the module docblock.');
     L.push('  Bring flight-derived Cd into the harness informational, not gating.');
   }
   return L.join('\n');
 }
 
 /** The per-sample series, for --csv. Same numbers as the table, one row each. */
-export function seriesToCsv({ series, rateHz, lowRate }) {
+export function seriesToCsv({ series, rateHz, lowRate, apogeeSource }) {
   const head = 't_s,mach,cd,reynolds,velocity_ms,density_kg_m3,temperature_k,pressure_pa,'
-    + 'altitude_m,axial_g,launch_to_apogee_rate_hz,low_rate,rate_caution';
+    + 'altitude_m,axial_g,launch_to_apogee_rate_hz,low_rate,rate_caution,window_end_source';
   const rate = Number(rateHz.toFixed(6));
   const lines = [head];
   for (const s of series) {
@@ -1543,7 +1541,7 @@ export function seriesToCsv({ series, rateHz, lowRate }) {
       s.reynolds == null ? '' : s.reynolds.toFixed(0),
       s.velocityMs.toFixed(4), s.densityKgM3.toFixed(6), s.temperatureK.toFixed(3),
       s.pressurePa.toFixed(1), s.altitudeM.toFixed(2), s.aAxG.toFixed(5),
-      rate, lowRate, lowRate ? LOW_RATE_CAUTION : '',
+      rate, lowRate, lowRate ? LOW_RATE_CAUTION : '', apogeeSource,
     ].join(','));
   }
   return `${lines.join('\n')}\n`;
@@ -1618,6 +1616,7 @@ function numFlag(args, name) {
     fail('R9', `--${name} was given with no value. It takes a number; a bare flag would be read `
       + 'as 1 (of whatever unit this is) and reported as though you had passed it.');
   }
+  if (!args[name].trim()) fail('R9', `--${name} was given with no value.`);
   const v = Number(args[name]);
   if (!Number.isFinite(v)) fail('R9', `--${name} "${args[name]}" is not a number.`);
   return v;
@@ -1630,9 +1629,15 @@ export function main(argv) {
       console.log(USAGE);
       return args.help ? 0 : 1;
     }
-    for (const name of ['baro', 'accel-scale', 'mach-band', 'altitude-unit', 'accel-column', 'time-column', 'csv']) {
-      if (args[name] !== undefined && typeof args[name] !== 'string') fail('R9', `--${name} was given with no value.`);
+    if (args._.length !== 1 || !args._[0].trim() || args._[0].startsWith('-')) {
+      fail('R9', 'Supply exactly one accelerometer CSV path and use --baro for a companion log.');
     }
+    for (const name of ['baro', 'accel-scale', 'mach-band', 'altitude-unit', 'accel-column', 'time-column', 'csv']) {
+      if (args[name] !== undefined && (typeof args[name] !== 'string' || !args[name].trim())) {
+        fail('R9', `--${name} was given with no value.`);
+      }
+    }
+    if (args['diameter-in'] !== undefined && args['diameter-m'] !== undefined) fail('R9', 'Use only one diameter option.');
     const diameterIn = numFlag(args, 'diameter-in');
     const machBandRaw = typeof args['mach-band'] === 'string'
       ? args['mach-band'].split(',').map(s => s.trim() ? Number(s) : NaN) : null;
@@ -1659,7 +1664,7 @@ export function main(argv) {
     const summary = analyse(options);
 
     if (summary.lowRate) {
-      console.error(`warning: ${summary.rateHz.toFixed(1)} Hz from launch through apogee. Measured by decimating a real `
+      console.error(`warning: ${summary.rateHz.toFixed(1)} Hz from launch through ${windowEndLabel(summary.apogeeSource)}. Measured by decimating a real `
         + '500 Hz flight, the whole extraction reads about 2 % LOW on Cd by 50 Hz (0.2258 at '
         + '500 Hz, 0.2248 at 100 Hz, 0.2218 at 50 Hz); the number below is stamped LOW RATE for '
         + 'that reason.');
@@ -1675,7 +1680,9 @@ export function main(argv) {
           }
         }
       }
-      writeFileSync(args.csv, seriesToCsv(summary));
+      const entry = lstatSync(args.csv, { throwIfNoEntry: false });
+      const write = !entry || entry.isFile() ? atomicWriteFileSync : writeFileSync;
+      write(args.csv, seriesToCsv(summary));
       console.error(`wrote ${args.csv} (${summary.series.length} samples)`);
     }
     if (args.json) {

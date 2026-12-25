@@ -94,6 +94,7 @@ import os
 import re
 import sys
 from atomic_write import atomic_write
+from pathlib import Path
 from reference_docs import reference_dir
 from urllib.parse import quote
 
@@ -377,6 +378,8 @@ def tmt_delays(rows, where):
             if nominal in out:
                 raise SystemExit(f'{where}: nominal {nominal} s twice')
             out[nominal] = [float(t) for t in re.findall(r'\d*\.\d+|\d+', m.group(1))]
+        else:
+            raise SystemExit(f'{where}: Delay Time Data table has no Casing Temp. ending')
     return out
 
 
@@ -437,26 +440,42 @@ def nar_tables(rows, where):
                     raise SystemExit(f'{where}: {under[0][2]!r} under the Delay heading')
                 fired.append((nominal, measured))
             i += 1
+        if i == len(rows):
+            raise SystemExit(f'{where}: per-motor delay table has no Average/Avg ending')
         tables.append(fired)
     return tables
 
 
-def nar_averages(rows):
+def horizontal_delay_heads(row):
+    return [w for w in row if w[2].isdigit() or w[2].lower() in PLUGGED]
+
+
+def nar_averages(rows, where):
     """{nominal: average measured delay} from a NAR report's summary block, in its three layouts; {} when it has none."""
     out = {}
+
+    def add(nominal, value):
+        if nominal in out:
+            raise SystemExit(f'{where}: average summary repeats nominal {nominal} s')
+        out[nominal] = value
+
     plain = [cells(r) for r in rows]
     for i, c in enumerate(plain):
         # "Delay Time(sec.) | 4 | 7 | 10" ... "Delay(sec.) | 4.69 | 6.75 | 10.26"
         # "Delay Time (sec) | 4 | 7" ... "Avg. Measured Delay | 4.34 | 7.16"
-        if re.match(r'^Delay Time ?\(sec\.?\)$', c[0]) and len(c) > 1 and all(t.isdigit() for t in c[1:]):
-            heads = [w for w in rows[i] if w[2].isdigit()]
+        if re.match(r'^Delay Time ?\(sec\.?\)$', c[0]) and len(c) > 1:
+            heads = horizontal_delay_heads(rows[i])
+            if c[1:] != [w[2] for w in heads]:
+                continue
             for d, average_row in zip(plain[i + 1:i + 4], rows[i + 1:i + 4]):
                 if d[0] in ('Delay(sec.)', 'Avg. Measured Delay'):
                     values = after_row_label(average_row)
                     for head, (lo, hi) in zip(heads, column_bounds(heads)):
+                        if not head[2].isdigit():
+                            continue
                         words = [w for w in values if lo <= (w[0] + w[1]) / 2 < hi]
                         if len(words) == 1 and num(words[0][2]) is not None:
-                            out[int(head[2])] = float(words[0][2])
+                            add(int(head[2]), float(words[0][2]))
                     break
         # "Delay Time | Measured Delay | Initial Mass ..." then "4 | 3.65 | 48.5 g"
         if c[:2] == ['Delay Time', 'Measured Delay']:
@@ -474,11 +493,11 @@ def nar_averages(rows):
                 if not nominal[0].isdigit():
                     break
                 measured = [w[2] for w in row if m_lo <= (w[0] + w[1]) / 2 < m_hi]
-                if not measured or (len(measured) == 1 and measured[0].lower() in ('n/a', *PLUGGED)):
+                if not measured or (len(measured) == 1 and measured[0].lower() in ('n/a', 'n.a.', *PLUGGED)):
                     continue
                 if len(measured) != 1 or num(measured[0]) is None:
                     break
-                out[int(nominal[0])] = float(measured[0])
+                add(int(nominal[0]), float(measured[0]))
     return out
 
 
@@ -505,10 +524,10 @@ def column_bounds(heads):
     return bounds
 
 
-def aligned_numbers(heads, row, count=None):
-    """Read one number per column, optionally only the first count columns."""
+def aligned_numbers(bounds, row):
+    """Read one number per supplied column."""
     out = []
-    for lo, hi in column_bounds(heads)[:count]:
+    for lo, hi in bounds:
         words = [w for w in row if lo <= (w[0] + w[1]) / 2 < hi]
         if len(words) != 1 or num(words[0][2]) is None:
             return None
@@ -526,20 +545,24 @@ def nar_text_averages(rows, positions=None):
     for i, row in enumerate(rows):
         c = cells(row)
         if re.match(r'^Delay Time ?\(sec\.?\)$', c[0]):
-            heads = [w for w in row if w[2].isdigit()]
-            if not heads:
+            heads = horizontal_delay_heads(row)
+            numeric = [(column, head, bounds) for column, (head, bounds)
+                       in enumerate(zip(heads, column_bounds(heads)), 1) if head[2].isdigit()]
+            if not numeric:
                 return {}, 'NAR summary has no nominal columns'
             candidates = [r for r in rows[i + 1:i + 4]
                           if cells(r)[0] in ('Delay(sec.)', 'Avg. Measured Delay')]
             if len(candidates) != 1:
                 return {}, 'NAR summary has no unique average row'
-            values = aligned_numbers(heads, after_row_label(candidates[0]))
+            values = aligned_numbers([bounds for _, _, bounds in numeric], after_row_label(candidates[0]))
             if values is None:
                 return {}, 'NAR summary has a blank or ambiguous average column'
             printed = [num(t) for t in cells(candidates[0])[1:]]
+            if len(numeric) != len(heads):
+                printed = [v for v in printed if v is not None]
             if printed != values or c[1:] != [head[2] for head in heads]:
                 return {}, 'NAR summary cells disagree with coordinate columns'
-            for column, (head, value) in enumerate(zip(heads, values), 1):
+            for (column, head, _bounds), value in zip(numeric, values):
                 n = int(head[2])
                 if n in out:
                     return {}, 'NAR summary repeats a nominal'
@@ -568,6 +591,8 @@ def nar_text_averages(rows, positions=None):
             lo, hi = column_bounds(heads)[0]
             lo = max(lo, heads[0][0] - CELL_GAP_PT / 2)
             m_lo, m_hi = column_bounds(heads)[1]
+            if len(heads) == 3:
+                m_hi = min(m_hi, heads[2][0])
             last_read = i
             for row_idx, r in enumerate(rows[i + 1:], i + 1):
                 nominal_words = [w for w in r if lo <= (w[0] + w[1]) / 2 < hi]
@@ -602,7 +627,7 @@ def nar_text_averages(rows, positions=None):
                                 and r_words and num(min(r_words)[2]) is not None):
                             return {}, 'NAR summary has an incomplete row'
                     break
-                values = aligned_numbers(heads, [w for w in r if (w[0] + w[1]) / 2 >= lo], count=2)
+                values = aligned_numbers([(lo, hi), (m_lo, m_hi)], r)
                 if values is None or not values[0].is_integer() or int(values[0]) in out:
                     return {}, 'NAR summary has a blank, duplicate or ambiguous value'
                 out[int(values[0])] = values[1]
@@ -702,6 +727,7 @@ def text_averages(path):
 def text_average_inventory(source):
     """Enumerate ALL formerly 'none' documents, including rejection reasons."""
     cert_docs = os.path.join(source, 'Cert Docs')
+    checked_download_urls(cert_docs)
     inventory = {}
     for body in ('NAR', 'TRA'):
         root = os.path.join(cert_docs, body)
@@ -738,30 +764,39 @@ def inventory_summary(inventory, eligible_only=False):
 def nar_repeats(rows, where):
     """{nominal: [measured, ...]} from columns explicitly headed "Actual"."""
     out = {}
+
+    def nominal_index(tokens):
+        # The allowable range may precede or follow the nominal.
+        return 3 if len(tokens) >= 3 and tokens[1].lower() == 'to' else 0
+
     for i, row in enumerate(rows):
         actual = [bounds for w, bounds in zip(row, column_bounds(row)) if w[2].lower() == 'actual']
         if not actual:
             continue
         for r in rows[i + 1:i + 8]:
             toks = [w[2] for w in r]
-            # The allowable range may precede or follow the nominal. Its
-            # first three words are "a to b" when it precedes the nominal.
-            nominal_index = 3 if len(toks) >= 3 and toks[1].lower() == 'to' else 0
-            nominal_text = toks[nominal_index] if nominal_index < len(toks) else ''
+            column = nominal_index(toks)
+            nominal_text = toks[column] if column < len(toks) else ''
             if nominal_text.lower() in PLUGGED:
                 continue
             nominal = num(nominal_text)
             if nominal is None or not nominal.is_integer() or num(toks[0]) is None:
+                spans = cell_spans(r)
+                if any(lo <= (l + r2) / 2 < hi and num(text) is not None
+                       for lo, hi in actual for l, r2, text in spans):
+                    raise SystemExit(f'{where}: malformed nominal beside Actual delay cells: {toks!r}')
                 break
             readings = []
             for lo, hi in actual:
-                words = [w for w in r[nominal_index + 1:] if lo <= (w[0] + w[1]) / 2 < hi]
+                words = [w for w in r[column + 1:] if lo <= (w[0] + w[1]) / 2 < hi]
                 if not words:
                     continue  # Some firings have no reading in the repeat table either.
                 if len(words) != 1 or num(words[0][2]) is None:
                     raise SystemExit(f'{where}: unreadable Actual delay cell: {[w[2] for w in words]}')
                 readings.append(float(words[0][2]))
             if readings:
+                if int(nominal) in out:
+                    raise SystemExit(f'{where}: Actual delay summary repeats nominal {int(nominal)} s')
                 out[int(nominal)] = readings
     return out
 
@@ -777,7 +812,7 @@ def checked_against_itself(by_nominal, rows, where):
 
     Returns (delays, the number of nominals a second print confirmed).
     """
-    averages, repeats = nar_averages(rows), nar_repeats(rows, where)
+    averages, repeats = nar_averages(rows, where), nar_repeats(rows, where)
     # Only numeric summaries assert a measured setting. Plugged or wholly
     # unmeasured rows assert none, and reviewed disputes are checked below.
     missing = (averages.keys() | repeats.keys()) - by_nominal.keys()
@@ -816,6 +851,15 @@ def download_urls(cert_docs):
             case, name, url = m.groups()
             safe = re.sub(r'[\\/:*?"<>|]', '-', name) + '.pdf'
             urls[f'{case.replace(chr(92), "/")}/{safe}'] = quote(url, safe=':/%')
+    return urls
+
+
+def checked_download_urls(cert_docs):
+    urls = download_urls(cert_docs)
+    missing = sorted(rel for rel in urls if rel.startswith(('NAR/', 'TRA/'))
+                     and not os.path.isfile(os.path.join(cert_docs, rel)))
+    if missing:
+        raise SystemExit(f'{cert_docs}: certification PDFs missing from Download-CertDocs.ps1 inventory: {missing}')
     return urls
 
 
@@ -955,7 +999,7 @@ def read_all(source, motors_path, join=None, transcriptions=DEFAULT_TRANSCRIPTIO
         if rel in join and tuple(join[rel]) != target:
             raise SystemExit(f'{rel}: transcription conflicts with JOIN')
         join[rel] = target
-    urls = download_urls(cert_docs)
+    urls = checked_download_urls(cert_docs)
     with open(motors_path, encoding='utf-8') as fh:
         catalogue = json.load(fh)
     by_name = {}
@@ -1108,13 +1152,13 @@ def join_averages(printed, by_name, measured, urls, joins, disputed, forms=None)
 
 
 def main(argv):
-    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0], allow_abbrev=False)
     ap.add_argument('--source', default=os.environ.get('RCS_SCHEMATICS') or
                     reference_dir('RCS Schematics', os.path.join(HERE, '..', '..', '..')))
-    ap.add_argument('--motors', default=DEFAULT_MOTORS)
-    ap.add_argument('--out', default=DEFAULT_OUT)
+    ap.add_argument('--motors')
+    ap.add_argument('--out')
     ap.add_argument('--check', action='store_true')
-    ap.add_argument('--transcriptions', default=DEFAULT_TRANSCRIPTIONS)
+    ap.add_argument('--transcriptions')
     ap.add_argument('--watch-out', help='also generate/check the published-source watch snapshot')
     # extract-aerotech-delays.test.mjs's synthetic documents are not the real ones.
     ap.add_argument('--join', help='a JSON file replacing JOIN: {document: [manufacturer, designation] or null}')
@@ -1122,6 +1166,29 @@ def main(argv):
     ap.add_argument('--text-average-inventory', action='store_true',
                     help='print every formerly none document and coordinate-read counts; no writes or joins')
     args = ap.parse_args(argv)
+    for flag, value in vars(args).items():
+        if isinstance(value, str) and not value.strip():
+            ap.error(f'--{flag.replace("_", "-")} requires a nonempty value')
+    if not args.source:
+        ap.error('No RCS document set found; pass --source or set RCS_SCHEMATICS or MMRSIM_REFERENCE_ROOT')
+    if args.text_average_inventory:
+        if args.check or args.out or args.watch_out or args.join or args.average_join or args.motors or args.transcriptions:
+            ap.error('--text-average-inventory cannot be combined with --motors, --transcriptions, output, check or join options')
+        print(json.dumps(inventory_summary(text_average_inventory(args.source)), ensure_ascii=False, indent=2))
+        return 0
+    args.out = args.out or DEFAULT_OUT
+    args.motors = args.motors or DEFAULT_MOTORS
+    args.transcriptions = args.transcriptions or DEFAULT_TRANSCRIPTIONS
+    cert_root = Path(args.source, 'Cert Docs').resolve()
+    inputs = [Path(path).resolve() for path in (args.motors, args.transcriptions, args.join, args.average_join) if path]
+    for output in (args.out, args.watch_out):
+        if output is None:
+            continue
+        target = Path(output).resolve()
+        if target.is_relative_to(cert_root) or any(target == other or
+                (target.exists() and other.exists() and target.samefile(other)) for other in inputs):
+            ap.error(f'Output path aliases an input or another output: {output}')
+        inputs.append(target)
     join = None
     if args.join:
         with open(args.join, encoding='utf-8') as fh:
@@ -1130,11 +1197,6 @@ def main(argv):
     if args.average_join:
         with open(args.average_join, encoding='utf-8') as fh:
             average_join = json.load(fh)
-    if not args.source:
-        ap.error('No RCS document set found; pass --source or set RCS_SCHEMATICS or MMRSIM_REFERENCE_ROOT')
-    if args.text_average_inventory:
-        print(json.dumps(inventory_summary(text_average_inventory(args.source)), ensure_ascii=False, indent=2))
-        return 0
     data, withheld = read_all(args.source, args.motors, join, args.transcriptions, average_join)
     outputs = {args.out: json.dumps(data, ensure_ascii=False, indent=2) + '\n'}
     if args.watch_out:

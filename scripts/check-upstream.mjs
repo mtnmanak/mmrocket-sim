@@ -101,6 +101,9 @@ import { childElements, convertLength, convertMass, elementBlocks, numericToken,
 
 import { CORRECTIONS, UPSTREAM_WATCH } from '../packages/app/scripts/apply-preset-corrections.mjs';
 import { MOTOR_CORRECTIONS } from '../packages/app/scripts/motor-corrections.mjs';
+import { catalogueIdsMatch } from '../packages/app/scripts/fetch-motor-db.mjs';
+import { nozzleCasingDiffers } from '../packages/app/scripts/catalogue-publish.mjs';
+import { noteField } from '../packages/app/src/services/noteField.ts';
 import { manufacturerAbbreviations } from '../packages/app/scripts/thrustcurve-api-shapes.mjs';
 import { RETRYABLE_STATUSES, ThrustcurveChallengeError, ThrustcurveUnavailableError, thrustcurveFetch } from '../packages/app/scripts/thrustcurve-client.mjs';
 import { getBytesCapped } from '../packages/app/src/services/net.ts';
@@ -495,6 +498,9 @@ export async function checkThrustCurve(getJson = json, getPublishedBytes = readP
   } else if (curves.catalogueGenerated !== generated) {
     flag(`motorCurves.json was built from the catalogue generated ${curves.catalogueGenerated}, but motors.json is generated ${generated} — a half refresh. Run \`npm run motors:refresh\` (both scripts) to realign them.`);
     notes.push('curve bundle out of step with the catalogue');
+  } else if (!catalogueIdsMatch(snapshot, curves)) {
+    flag('motorCurves.json was built for different motor IDs than motors.json. Run `npm run motors:refresh` to realign them.');
+    notes.push('curve bundle out of step with the catalogue');
   } else {
     say(`  ok   motorCurves.json built from this catalogue: ${curves.motors} of ${bundled} motors carry a curve (${curves.files} files)`);
   }
@@ -618,15 +624,20 @@ function checkNozzles() {
   const gone = joined.filter((r) => !byId.has(r.motorId));
   const renamed = joined.filter((r) => byId.has(r.motorId)
     && byId.get(r.motorId).designation !== r.catalogDesignation);
-  if (!gone.length && !renamed.length) {
-    say(`  ok   all ${joined.length} joined rows still name a motor this catalogue has, under the same name`);
+  const resized = joined.filter(r => nozzleCasingDiffers(byId.get(r.motorId), r));
+  if (!gone.length && !renamed.length && !resized.length) {
+    say(`  ok   all ${joined.length} joined rows still name a motor this catalogue has, with the same name and diameter`);
   } else {
     for (const r of gone) flag(`nozzles.json ${r.designation}: motorId ${r.motorId} is GONE from the catalogue.`);
     for (const r of renamed) {
       flag(`nozzles.json ${r.designation}: the catalogue now calls ${r.motorId} `
         + `"${byId.get(r.motorId).designation}", the row says "${r.catalogDesignation}".`);
     }
-    notes.push(`${gone.length + renamed.length} nozzle row(s) drifted against the catalogue — regenerate `
+    for (const r of resized) {
+      const motor = byId.get(r.motorId);
+      flag(`nozzles.json ${noteField(String(r.designation))}: catalogue lists ${motor.diameter} mm, nozzle casing lists ${r.casingDiameterMm} mm.`);
+    }
+    notes.push(`${new Set([...gone, ...renamed, ...resized]).size} nozzle row(s) drifted against the catalogue — regenerate `
       + 'with `node packages/app/scripts/build-nozzle-db.mjs` on the machine holding docs/RCS Schematics');
   }
 

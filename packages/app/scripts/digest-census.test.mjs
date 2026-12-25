@@ -19,12 +19,31 @@ vi.stubGlobal('fetch', async () => { throw new Error('global fetch called'); });
 
 const DEFAULT_OUT = join(tmpdir(), 'mmrsim-digest-census');
 const hadDefaultOut = existsSync(DEFAULT_OUT);
-const { cachedRawFiles, localDesignPaths, uniqueByPath } = await import('./digest-census.mjs');
+const { cachedRawFiles, localDesignPaths, uniqueByPath, main, writeCensusManifest } = await import('./digest-census.mjs');
 
 const dirs = [];
 afterEach(() => {
   vi.unstubAllEnvs();
   dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true }));
+});
+
+it.each(['absent.ork', '.'])('Dec21:S10c-b14 rejects an explicit non-file %s before creating output', async (entry) => {
+  const dir = mkdtempSync(join(tmpdir(), 'digest-list-')); dirs.push(dir);
+  const list = join(dir, 'list.txt'), out = join(dir, 'out');
+  const invalid = join(dir, entry);
+  writeFileSync(list, invalid);
+  await expect(main(['--list', list, '--no-dropbox', '--out', out])).rejects.toThrow(invalid);
+  expect(existsSync(out)).toBe(false);
+});
+
+it('Dec21:S10c-b15 keeps two runs separate under a shared raw cache', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'digest-manifest-')); dirs.push(dir);
+  const raw = join(dir, 'raw-test.json');
+  const one = writeCensusManifest(dir, [{ path: 'one.ork' }], raw);
+  const two = writeCensusManifest(dir, [{ path: 'two.ork' }], raw);
+  expect(one.results).not.toBe(two.results);
+  expect(JSON.parse(readFileSync(one.manifest, 'utf8'))).toEqual({ files: [{ path: 'one.ork' }], raw, results: one.results });
+  expect(JSON.parse(readFileSync(two.manifest, 'utf8'))).toEqual({ files: [{ path: 'two.ork' }], raw, results: two.results });
 });
 
 it('finds relocated static designs and living docs, counting overlapping paths once', () => {

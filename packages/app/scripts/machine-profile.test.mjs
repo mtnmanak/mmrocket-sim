@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { hostname, tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -183,7 +183,10 @@ it.each(['profile-list', 'absent-list', 'foreign-list', 'stale-list', 'profile-w
     import { syncBuiltinESMExports } from 'node:module';
     const read = fs.readFileSync;
     fs.readFileSync = (path, ...args) => String(path).endsWith('motorCurves.json') ? ${JSON.stringify(JSON.stringify(bundle))} : read(path, ...args);
-    cp.spawnSync = () => ({ status: 0 });
+    cp.spawnSync = (_command, _args, options) => {
+      console.log('MANIFEST=' + options.env.DIGEST_CENSUS);
+      return { status: 0 };
+    };
     syncBuiltinESMExports();
     const { main } = await import(${JSON.stringify(new URL('./digest-census.mjs', import.meta.url).href)});
     process.exitCode = await main(${JSON.stringify(argv)});`;
@@ -191,7 +194,10 @@ it.each(['profile-list', 'absent-list', 'foreign-list', 'stale-list', 'profile-w
     encoding: 'utf8', env: { ...process.env, ...env },
   });
   expect(result.status, result.stderr).toBe(0);
-  const manifest = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8'));
+  const manifestPath = result.stdout.match(/^MANIFEST=(.+)$/m)[1];
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  expect(basename(dirname(manifestPath))).toMatch(/^run-/);
+  expect(dirname(manifest.results)).toBe(dirname(manifestPath));
   expect(manifest.files.filter(file => file.corpus === 'dropbox')).toEqual([
     { path: design, corpus: 'dropbox', sha256: createHash('sha256').update(readFileSync(design)).digest('hex') },
   ]);
@@ -259,5 +265,5 @@ it.each([['--no-dropbox'], ['--list', 'missing-list'], ['--dropbox', '.'],
   // Stop before walking inputs, downloading, or writing any census output.
   const out = join(dir, 'output');
   writeFileSync(out, 'block output creation');
-  await expect(census(['--out', out, ...args])).rejects.toThrow(/EEXIST/);
+  await expect(census(['--out', out, ...args])).rejects.toThrow(args.includes('--list') ? /ENOENT.*missing-list/ : /EEXIST/);
 });

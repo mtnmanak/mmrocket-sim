@@ -25,14 +25,15 @@
  * caches it in DIR (default: the OS temp folder, never the repository). Then
  * it runs the census itself as a vitest file
  * (src/services/motorDigest.census.test.ts), which imports each design with
- * the app's own importer and matcher and writes DIR/results.json.
+ * the app's own importer and matcher and writes results.json in a run-specific
+ * subdirectory of DIR.
  */
 import { isMain } from '../../../scripts/is-main.mjs';
 import { resolveSetting } from '../../../scripts/machine-profile.mjs';
 import { REFERENCE_FOLDERS, referenceDir } from '../../../scripts/reference-docs.mjs';
 import { atomicWriteFileSync } from './atomic-write.mjs';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -61,6 +62,8 @@ function walk(dir, found = []) {
   return found;
 }
 
+const pathKey = (path, platform) => platform === 'win32' ? resolve(path).toLowerCase() : resolve(path);
+
 /**
  * Keep each file once, the first entry winning (docs before Dropbox): a relocated static folder can sit inside the
  * Dropbox root that the census also walks. Windows paths compare case-insensitively.
@@ -68,7 +71,7 @@ function walk(dir, found = []) {
 export function uniqueByPath(entries, platform = process.platform) {
   const seen = new Set();
   return entries.filter((entry) => {
-    const key = platform === 'win32' ? resolve(entry.path).toLowerCase() : resolve(entry.path);
+    const key = pathKey(entry.path, platform);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -137,6 +140,21 @@ export async function cachedRawFiles(bundle, out, { download = downloadRawFiles,
   return rawPath;
 }
 
+export function listedDesignPaths(list, base) {
+  return readFileSync(list, 'utf8').split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+    const path = resolve(base, line);
+    if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error(`--list entry is not a file: ${path}`);
+    return { path, corpus: 'dropbox' };
+  });
+}
+
+export function writeCensusManifest(out, files, raw) {
+  const runDir = mkdtempSync(join(out, 'run-'));
+  const manifest = join(runDir, 'manifest.json'), results = join(runDir, 'results.json');
+  atomicWriteFileSync(manifest, JSON.stringify({ files, raw, results }));
+  return { manifest, results };
+}
+
 export async function main(argv = process.argv.slice(2)) {
   const options = { out: { type: 'string' }, dropbox: { type: 'string' }, list: { type: 'string' }, 'no-dropbox': { type: 'boolean' } };
   for (const [i, flag] of argv.entries()) {
@@ -144,6 +162,10 @@ export async function main(argv = process.argv.slice(2)) {
       && (!argv[i + 1] || argv[i + 1].startsWith('--'))) throw new Error(`${flag} requires a value`);
   }
   const { values } = parseArgs({ args: argv, options });
+  for (const [flag, value] of Object.entries(values)) {
+    if (typeof value === 'string' && !value.trim()) throw new Error(`--${flag} requires a value`);
+  }
+  if (values.dropbox && values['no-dropbox']) throw new Error('Use only one of --dropbox and --no-dropbox');
   const out = resolve(values.out ?? join(tmpdir(), 'mmrsim-digest-census'));
   const list = values.list;
   let dropbox = null;
@@ -156,29 +178,29 @@ export async function main(argv = process.argv.slice(2)) {
       dropbox = resolveSetting({ ...settings, required: true }).value;
     }
   }
+  const listed = list ? listedDesignPaths(list, dropbox ?? '.') : [];
   mkdirSync(out, { recursive: true });
-
   const paths = localDesignPaths().map((p) => ({ path: p, corpus: 'docs' }));
   if (list) {
-    for (const line of readFileSync(list, 'utf8').split(/\r?\n/)) {
-      if (line.trim()) paths.push({ path: resolve(dropbox ?? '.', line.trim()), corpus: 'dropbox' });
-    }
+    paths.push(...listed);
   } else if (dropbox && existsSync(dropbox)) {
     paths.push(...walk(dropbox).map((p) => ({ path: p, corpus: 'dropbox' })));
   }
+  // Keep explicit paths through to the read, which reports a concurrent removal.
+  const explicit = new Set(listed.map(f => pathKey(f.path, process.platform)));
   const files = uniqueByPath(paths)
-    .filter((f) => statSync(f.path, { throwIfNoEntry: false })?.isFile())
+    .filter(f => explicit.has(pathKey(f.path, process.platform)) || statSync(f.path, { throwIfNoEntry: false })?.isFile())
     .map((f) => ({ ...f, sha256: createHash('sha256').update(readFileSync(f.path)).digest('hex') }));
   console.log(`${files.length} .ork files (${new Set(files.map((f) => f.sha256)).size} distinct by content)`);
 
   const rawPath = await cachedRawFiles(JSON.parse(readFileSync(CURVES, 'utf8')), out);
 
-  const manifest = join(out, 'manifest.json');
-  atomicWriteFileSync(manifest, JSON.stringify({ files, raw: rawPath, results: join(out, 'results.json') }));
+  const { manifest, results } = writeCensusManifest(out, files, rawPath);
   const vitest = join(ROOT, 'node_modules', 'vitest', 'vitest.mjs');
   const run = spawnSync(process.execPath, [vitest, 'run', 'src/services/motorDigest.census.test.ts', '--project', 'app'], {
     cwd: APP, stdio: 'inherit', env: { ...process.env, DIGEST_CENSUS: manifest },
   });
+  if (run.status === 0) console.log(`Census results: ${results}`);
   return run.status ?? 1;
 }
 

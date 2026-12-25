@@ -14,7 +14,7 @@ export function joinCatalogueNozzles(motorsBytes: Uint8Array, nozzles: {
   source: string;
   rule: string;
   motors: readonly ({ motorId?: string } & Record<string, unknown>)[];
-}, curvesBytes?: Uint8Array): { motorsBytes: Uint8Array; unusedNozzleRows: number };
+}, curvesBytes?: Uint8Array): { motorsBytes: Uint8Array; unusedNozzleRows: number; nozzleDiameterConflicts: string[] };
 
 export function planPublication(input: {
   motorsBytes: Uint8Array;
