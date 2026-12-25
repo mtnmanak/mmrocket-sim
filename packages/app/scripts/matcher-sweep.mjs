@@ -20,7 +20,7 @@ function containsPath(dir, path) {
 }
 
 // The output need not exist yet, but an existing parent may be a link or junction.
-function resolveFromExistingParent(path) {
+export function resolveFromExistingParent(path) {
   if (existsSync(path)) return realpathSync(path);
   const parent = dirname(path);
   return parent === path ? path : resolve(resolveFromExistingParent(parent), basename(path));
@@ -54,19 +54,37 @@ export function resetSweepOutput(out, meta) {
   writeFileSync(`${out}/batches.jsonl`, '');
 }
 
+const options = Object.fromEntries(['manifest', 'baseline', 'out', 'batch', 'limit']
+  .map(name => [name, { type: 'string' }]));
+const usage = 'Options: --manifest <file>, --baseline <ref>, --out <directory>, --batch <1..12>, --limit <positive integer>';
+
+function sweepArgs(argv) {
+  for (const [index, arg] of argv.entries()) {
+    if (arg.startsWith('--') && Object.hasOwn(options, arg.slice(2))
+      && (!argv[index + 1]?.trim() || argv[index + 1].startsWith('--'))) {
+      throw new Error(`${arg} requires a value`);
+    }
+  }
+  const { values, tokens } = parseArgs({ args: argv, options, tokens: true });
+  for (const token of tokens) {
+    if (token.value !== undefined && !token.value.trim()) throw new Error(`--${token.name} requires a value`);
+  }
+  if (!values.manifest) throw new Error('--manifest required');
+  const batch = Number(values.batch ?? 6);
+  if (!Number.isInteger(batch) || batch < 1 || batch > 12) throw new Error('--batch must be 1..12');
+  const limit = values.limit === undefined ? undefined : Number(values.limit);
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
+    throw new Error('--limit must be a positive integer');
+  }
+  return { ...values, batch, limit };
+}
+
 export function main(argv = process.argv.slice(2), {
   cwd = process.cwd(), resolveCommit = resolveMatcherCommit, spawn = spawnSync, freeMemory = freemem,
 } = {}) {
-  const names = ['manifest', 'baseline', 'out', 'batch', 'limit'];
-  for (const [i, flag] of argv.entries()) {
-    if (names.some(name => flag === `--${name}`) && (!argv[i + 1] || argv[i + 1].startsWith('--'))) {
-      throw new Error(`${flag} requires a value`);
-    }
-  }
-  const { values: args } = parseArgs({ args: argv, options: Object.fromEntries(
-    names.map(name => [name, { type: 'string' }]),
-  ) });
-  if (!args.manifest) throw new Error('--manifest required');
+  let args;
+  try { args = sweepArgs(argv); }
+  catch (error) { throw new Error(`${error.message}\n${usage}`, { cause: error }); }
   const root = resolve(cwd).replaceAll('\\', '/');
   const out = resolve(root, args.out ?? '.matcher-sweep');
   const resolvedOut = resolveFromExistingParent(out);
@@ -84,19 +102,30 @@ export function main(argv = process.argv.slice(2), {
   if (freeMemory() < 18 * 2 ** 30) throw new Error('Need 18 GiB free (2 GiB child, 16 GiB reserve)');
   const baseline = resolveCommit(args.baseline ?? '01d6bee');
   const manifest = readFileSync(resolve(root, args.manifest), 'utf8');
-  const files = manifest.trim().split(/\r?\n/).map(line => { const [key, path] = line.split('\t'); return { key, path: path.replace('{ROOT}', root) }; });
-  if (!files.some(f => f.key === 'fx:first-sim-unloadable.rkt')) files.push({ key: 'fx:first-sim-unloadable.rkt', path: `${root}/packages/app/src/services/__fixtures__/first-sim-unloadable.rkt` });
-  for (const name of readdirSync(resolve(root, 'packages/app/src/services/__fixtures__')).filter(p => /\.(rkt|ork|cdx1)$/i.test(p))) {
-    if (!files.some(f => f.key === `fx:${name}`)) throw new Error(`Manifest omits fixture ${name}`);
+  const files = manifest.trim().split(/\r?\n/).map(line => {
+    const [key, path] = line.split('\t');
+    if (!key || !path) throw new Error('Expected a fixture or corpus key and path on each manifest line');
+    return { key, path: path.replace('{ROOT}', root) };
+  });
+  const fixtureDir = resolve(root, 'packages/app/src/services/__fixtures__');
+  if (!files.some(f => f.key === 'fx:first-sim-unloadable.rkt')) {
+    files.push({ key: 'fx:first-sim-unloadable.rkt', path: resolve(fixtureDir, 'first-sim-unloadable.rkt') });
   }
-  const selected = args.limit ? files.slice(0, Number(args.limit)) : files;
+  for (const name of readdirSync(fixtureDir).filter(p => /\.(rkt|ork|cdx1)$/i.test(p))) {
+    const entries = files.filter(f => f.key === `fx:${name}`);
+    if (!entries.length) throw new Error(`Manifest omits fixture ${name}`);
+    const expected = resolve(fixtureDir, name);
+    if (entries.some(f => relative(expected, resolve(root, f.path)))) {
+      throw new Error(`Manifest fixture ${name} must name its tracked path`);
+    }
+  }
+  const selected = files.slice(0, args.limit ?? files.length);
   // Read every input before starting: a missing file cannot silently shrink the denominator.
   for (const f of selected) f.sha256 = sha(readFileSync(resolve(root, f.path)));
   const meta = { baseline, node: process.version, currentSourcesSha256: sourceHash(root), manifest: args.manifest, manifestSha256: sha(manifest), expectedFiles: files.length,
     selectedFiles: selected.length, uniqueFileHashes: new Set(selected.map(f => f.sha256)).size,
     catalogueSha256: sha(readFileSync(resolve(root, 'packages/app/src/data/motors.json'))), curvesSha256: sha(readFileSync(resolve(root, 'packages/app/src/data/motorCurves.json'))) };
-  const batch = Number(args.batch ?? 6);
-  if (!Number.isInteger(batch) || batch < 1 || batch > 12) throw new Error('batch must be 1..12');
+  const { batch } = args;
   resetSweepOutput(out, meta);
   const assertStableSources = () => {
     if (sourceHash(root) !== meta.currentSourcesSha256) throw new Error('Working sources changed during sweep; rerun against stable sources');

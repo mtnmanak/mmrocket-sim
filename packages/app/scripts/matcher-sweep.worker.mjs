@@ -8,7 +8,7 @@ import { contentFormatBytes } from '../src/services/designFile.ts';
 import { gunzipCapped, unzipMember } from '../src/services/zipMember.ts';
 import { unpackDesignXml } from '../src/services/orkLargeFile.ts';
 import { rktDelayValue, rktEjectionDelay } from '../src/services/rocksimFile.ts';
-import { matcherBoosterEnabled, simulationNumbers } from './matcher-inventory.mjs';
+import { matcherBoosterEnabled } from './matcher-inventory.mjs';
 import { matcherEngineName } from './matcher-engine-name.mjs';
 import { readVerifiedInput } from './matcher-sweep.input.mjs';
 import { resolveMatcherCommit } from './matcher-sweep.revision.mjs';
@@ -105,8 +105,9 @@ export async function runMatcherInput(file, libraries, emit) {
         continue;
       }
       const text = (el, tag) => el.querySelector(`:scope > ${tag}`)?.textContent?.trim() ?? '';
-      const simOwners = new WeakMap();
-      const simNumbers = kind === 'cdx1' ? simulationNumbers(doc, 'Simulation', simOwners) : undefined;
+      const simNumbers = kind === 'cdx1'
+        ? new Map(Array.from(doc.querySelectorAll('SimulationList > Simulation'), (sim, i) => [sim, i + 1]))
+        : undefined;
       const rockSimRecord = kind === 'rkt' ? rockSimRecords(doc) : undefined;
       const raw = kind === 'rkt' ? [...doc.querySelectorAll('EngineSet')].map((el, ordinal) => {
         const { number, eligible, stage } = rockSimRecord(el);
@@ -125,13 +126,15 @@ export async function runMatcherInput(file, libraries, emit) {
       })
         : kind === 'ork' ? [...doc.querySelectorAll('motormount > motor')].map((el, ordinal) => ({ ordinal, designation: text(el, 'designation'), manufacturer: text(el, 'manufacturer'), config: el.getAttribute('configid') }))
           : [...doc.querySelectorAll('SustainerEngine, Booster1Engine, Booster2Engine')].map((el, ordinal) => {
-            const s = simOwners.get(el);
+            const s = el.parentElement;
+            const number = simNumbers.get(s);
             const name = el.textContent.trim();
             const engine = libraries.current.parseCdx1Engine(name);
             const enabled = matcherBoosterEnabled(el, s);
             return { ordinal, designation: engine?.designation, manufacturer: engine?.manufacturer, original: name,
-              config: `rasaero-sim-${simNumbers.get(el) ?? 0}`, slot: el.tagName,
-              excluded: !enabled ? 'disabled booster' : name.includes('NoThrust') || !name ? 'empty/NoThrust' : !engine ? 'unreadable engine string' : undefined };
+              config: `rasaero-sim-${number ?? 0}`, slot: el.tagName,
+              excluded: number === undefined ? 'ineligible RASAero simulation or engine wrapper'
+                : !enabled ? 'disabled booster' : name.includes('NoThrust') || !name ? 'empty/NoThrust' : !engine ? 'unreadable engine string' : undefined };
           });
       const input = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
       const motorAssignments = new Map();
@@ -201,6 +204,10 @@ export async function runMatcherInput(file, libraries, emit) {
 }
 
 if (isMain(import.meta.url)) {
+  if (process.argv.length !== 2) {
+    console.error('Usage: matcher-sweep.worker.mjs (invoked by matcher-sweep.mjs). No flags.');
+    process.exit(4);
+  }
   const root = process.cwd().replaceAll('\\', '/');
   const emit = row => appendFileSync(process.env.MATCHER_OUT, JSON.stringify(row) + '\n');
   writeFileSync(`${process.env.MATCHER_OUT}.pid`, String(process.pid));

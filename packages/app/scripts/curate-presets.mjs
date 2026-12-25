@@ -46,6 +46,7 @@ import { atomicWriteFileSync } from './atomic-write.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { presetKey, presetOrder } from './manufacturers.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -294,6 +295,10 @@ const matches = (p, c) => {
   return true;
 };
 
+function holdsKey(row, key) {
+  return presetKey(row) === key || row.altPartNos?.some(partNo => presetKey({ ...row, partNo }) === key);
+}
+
 /**
  * The plan for `curations` (the table above unless a test passes its own)
  * against `rows`: each entry `todo` with the row's index, `already`, or
@@ -325,7 +330,7 @@ export function planCurations(rows, curations = CURATIONS) {
         // Done only if the renamed row is ALONE on its number: a rename that
         // already landed on an occupied one (Quest PNC35N, until 2026-09-22) is
         // a collision sitting in the data, not a finished curation.
-        const shared = rows.find((p) => p !== done && presetKey(p) === presetKey(done));
+        const shared = rows.find((p) => p !== done && holdsKey(p, presetKey(done)));
         if (shared) {
           plan.push({
             c, status: 'error',
@@ -398,7 +403,7 @@ export function planCurations(rows, curations = CURATIONS) {
     if (finalRenames.get(index) !== entry || drops.has(index)) continue;
     const row = rows[index];
     const target = presetKey({ ...row, partNo: c.to });
-    const taken = rows.find((p, i) => i !== index && presetKey(p) === target) ?? reserved.get(target);
+    const taken = rows.find((p, i) => i !== index && holdsKey(p, target)) ?? reserved.get(target);
     if (taken) {
       entry.status = 'error';
       entry.detail = `the target ${c.to} is already taken by "${taken.description}" `
@@ -431,6 +436,13 @@ export function applyCurationPlan(rows, plan) {
 }
 
 function main() {
+  let write;
+  try {
+    ({ values: { write } } = parseArgs({ options: { write: { type: 'boolean' } } }));
+  } catch (error) {
+    console.error(`${error.message}\nOptions: --write`);
+    return 4;
+  }
   const raw = readFileSync(DB_PATH, 'utf8');
   const db = JSON.parse(raw);
   if (JSON.stringify(JSON.parse(raw), null, 1) + '\n' !== raw) {
@@ -460,7 +472,7 @@ function main() {
     + `${todo.filter((t) => t.c.action === 'describe').length} description(s); `
     + `${plan.length - todo.length} already in place.`);
 
-  if (!process.argv.includes('--write')) { console.log('\n(report only — pass --write to apply)'); return; }
+  if (!write) { console.log('\n(report only — pass --write to apply)'); return; }
   if (!todo.length) { console.log('\ndatabase unchanged.'); return; }
 
   db.presets = applyCurationPlan(db.presets, plan);
@@ -470,4 +482,4 @@ function main() {
   console.log(`\ndatabase updated — ${db.presets.length} rows remain.`);
 }
 
-if (isMain(import.meta.url)) main();
+if (isMain(import.meta.url)) process.exitCode = main();

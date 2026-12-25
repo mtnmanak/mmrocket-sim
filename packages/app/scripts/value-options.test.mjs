@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 // Invalid arguments must be rejected before corpus reads, downloads or writes.
@@ -37,6 +38,9 @@ for (const [script, flags] of commands) {
         if (script === 'motor-diff-summary') {
           await expect(load[script]()).rejects.toThrow('exit requested');
           expect(exit).toHaveBeenCalledWith(2);
+        } else if (script === 'merge-rocksim-parts') {
+          await load[script]();
+          expect(process.exitCode).toBe(4);
         } else {
           await expect(load[script]()).rejects.toThrow(`${flag} requires a value`);
         }
@@ -44,3 +48,22 @@ for (const [script, flags] of commands) {
     }
   }
 }
+
+it.each([
+  ['fetch-component-presets', ['--allow-partial', '--allow-loss']],
+  ['merge-fruity-chutes', ['--write']],
+  ['curate-presets', ['--write']],
+])('Dec21:S10b-g10 rejects an unknown %s option', (name, flags) => {
+  const script = fileURLToPath(new URL(`./${name}.mjs`, import.meta.url));
+  const preload = 'data:text/javascript,' + encodeURIComponent(`
+    globalThis.fetch = () => { throw new Error('unexpected network access'); };
+    globalThis.setTimeout = callback => setImmediate(callback);
+  `);
+  const startup = name === 'fetch-component-presets' ? ['--import', preload] : [];
+  const run = spawnSync(process.execPath, [...startup, script, '--not-a-flag'],
+    { encoding: 'utf8', timeout: 20_000 });
+  if (run.error) throw run.error;
+  expect(run.status, run.stderr).toBe(4);
+  expect(run.stderr).toContain("Unknown option '--not-a-flag'");
+  for (const flag of flags) expect(run.stderr).toContain(flag);
+}, 30_000);

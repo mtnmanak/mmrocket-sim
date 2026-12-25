@@ -23,6 +23,7 @@
  * changelog entry can become markup.
  */
 
+import { readFileSync } from 'node:fs';
 import { releaseAnchor } from '../src/releaseLinks.mjs';
 export { RELEASES_URL, releaseAnchor } from '../src/releaseLinks.mjs';
 
@@ -102,6 +103,11 @@ export function renderReleaseNotes(changelog, preNote) {
     if (!/^\d+(\.\d+)*$/.test(e.version) || e.version.trim() !== e.version) {
       throw new Error(`release notes: invalid version ${JSON.stringify(e.version)}; expected dot-separated integers`);
     }
+    const date = new Date(`${e.date}T00:00:00Z`);
+    if (typeof e.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(e.date)
+      || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== e.date) {
+      throw new Error(`release notes: invalid release date ${JSON.stringify(e.date)} for v${e.version}`);
+    }
     if (e.summary !== undefined && (!Array.isArray(e.summary) || e.summary.length === 0
       || e.summary.some((line) => typeof line !== 'string' || line.trim().length === 0))) {
       throw new Error('release notes: summary must be a non-empty array of non-empty strings');
@@ -177,7 +183,12 @@ export function releaseNotesPlugin(changelog, preNote) {
     name: 'release-notes-page',
     apply: 'build',
     generateBundle() {
-      this.emitFile({ type: 'asset', fileName: RELEASES_FILE, source: renderReleaseNotes(changelog, preNote) });
+      const source = renderReleaseNotes(changelog, preNote);
+      const { released } = JSON.parse(readFileSync(new URL('../../../version.json', import.meta.url), 'utf8'));
+      if (changelog[0].date !== released) {
+        throw new Error(`release notes: latest changelog date ${changelog[0].date} disagrees with version.json released (${released})`);
+      }
+      this.emitFile({ type: 'asset', fileName: RELEASES_FILE, source });
     },
   };
 }
