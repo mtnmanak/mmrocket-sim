@@ -69,6 +69,9 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	private Map<RocketComponent, RocketComponentCalc> calcMap = null;
 	private InlinePodBaseIndex inlinePodBaseIndex = null;
 	private ModID inlinePodBaseModID = null;
+	// The index holds component objects, so it belongs to one copy of the rocket.
+	// A copy made with copyWithOriginalID() keeps the modification IDs (KL2-1).
+	private Rocket inlinePodBaseRocket = null;
 
 	private double cacheDiameter = -1;
 	private double cacheLength = -1;
@@ -1703,7 +1706,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 
 		// Force analysis can reuse calcMap across an edit without calling checkCache.
 		Rocket rocket = configuration.getRocket();
-		if (inlinePodBaseModID != rocket.getAerodynamicModID()) {
+		if (inlinePodBaseRocket != rocket || inlinePodBaseModID != rocket.getAerodynamicModID()) {
 			rebuildInlinePodBaseIndex(rocket);
 		}
 		
@@ -1931,6 +1934,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	private void rebuildInlinePodBaseIndex(Rocket rocket) {
 		inlinePodBaseIndex = buildInlinePodBaseIndex(rocket);
 		inlinePodBaseModID = rocket.getAerodynamicModID();
+		inlinePodBaseRocket = rocket;
 	}
 
 	private static double effectiveAftRadius(SymmetricComponent component) {
@@ -2501,6 +2505,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		calcMap = null;
 		inlinePodBaseIndex = null;
 		inlinePodBaseModID = null;
+		inlinePodBaseRocket = null;
 		bodyReferenceProbe = null;
 		fullBodyReference = Double.NaN;
 		normalizedBodyScales.clear();

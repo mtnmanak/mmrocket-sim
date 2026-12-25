@@ -346,7 +346,9 @@ public class BasicEventSimulationEngine implements SimulationEngine {
 		log.trace("HandleEvents: current branch = " + currentStatus.getFlightDataBranch().getName());
 		for (event = nextEvent(); event != null; event = nextEvent()) {
 			log.trace("Obtained event from queue:  " + event.toString());
-			log.trace("Remaining EventQueue = " + currentStatus.getEventQueue().toString());
+			// PERF PATCH (2026-12-25, patches/LEDGER.md): upstream traces the whole
+			// remaining queue here. The text was built for every event even though
+			// nothing prints it, so its cost grew with the square of the queue.
 
 			// Check for motor ignition events, add ignition events to queue
 			for (MotorClusterState state : currentStatus.getActiveMotors() ){

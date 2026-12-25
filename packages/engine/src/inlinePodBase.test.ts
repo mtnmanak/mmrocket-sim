@@ -217,3 +217,43 @@ it('exposes the recessed tail only after stage separation in flight', () => {
     rocket.release();
   }
 });
+
+// KL2-1 (docs/AUDIT.md): when the charge fires before apogee, the kernel flies a
+// copy of the rocket to find the best delay. The copy keeps the original's
+// modification IDs, so it used the original's in-line pod index and its base
+// got no nozzle credit.
+it('finds the same best delay for an in-line boat-tail pod and its plain twin', () => {
+  const flightFins: ComponentNode = {
+    type: 'trapezoidfinset', finCount: 3, rootChord: 0.05, tipChord: 0.03, sweep: 0.02,
+    height: 0.025, thickness: 0.003, crossSection: 'airfoil',
+  };
+  const tail = (): ComponentNode => ({ ...transition(0.035, FLIGHT_R, FLIGHT_TAIL_R), thickness: 0.0003 });
+  const body = (attachments: ComponentNode[] = []): ComponentNode => ({
+    ...tube(0.3, FLIGHT_R, [flightFins,
+      { type: 'innertube', id: 'mount', length: 0.07, outerRadius: 0.0095, thickness: 0.0005,
+        motorMount: true, position: { method: 'bottom', offset: 0 } },
+      { type: 'parachute', diameter: 0.3, cd: 0.8, deployEvent: 'ejection', deployDelay: 0 },
+      ...attachments]),
+    thickness: 0.0003, density: 950,
+  });
+  const bestDelay = (parts: ComponentNode[], ejectionDelay: number) => {
+    const rocket = OrkRocket.buildTree({ components: [
+      { ...stage([nose(FLIGHT_R, 0.07), ...parts]), nozzleExitDiameter: 0.016 },
+    ] });
+    try {
+      rocket.setRogersModifiedBarrowman(true);
+      rocket.setMotorById('mount', { ...motor, ejectionDelay });
+      return rocket.simulate({ launchRodLength: 1, randomSeed: 7 }).summary.optimumDelay!;
+    } finally {
+      rocket.release();
+    }
+  };
+  const podded = [body([pod({ method: 'top', offset: 0.3 }, [tail()])])];
+  const plain = [body(), tail()];
+  // Late charge: no copy is flown. Early charge: it is.
+  for (const delay of [30, 1]) {
+    const expected = bestDelay(plain, delay);
+    expect(expected).toBeGreaterThan(1);
+    expect(Math.abs(bestDelay(podded, delay) - expected), `charge after ${delay} s`).toBeLessThan(1e-6);
+  }
+});
