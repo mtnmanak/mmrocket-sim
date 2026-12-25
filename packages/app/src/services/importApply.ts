@@ -240,10 +240,11 @@ export async function resolveImportMotors(
     let matches = rows.get(catalogue);
     if (!matches) rows.set(catalogue, matches = new Map());
     const context = ref.matchContext;
+    // Everything resolveDbRow reads; it knows a digest only by its owners.
     // Only the catalogue decision is shared. The curve, delay, ignition and
     // saved or displayed evidence are still handled for each reference.
     const key = JSON.stringify([ref.designation, ref.manufacturer, String(ref.diameter), String(ref.length),
-      ref.digest, digestOwners, context?.source, String(context?.mountBoreMm), String(context?.explicitDelay),
+      digestOwners, context?.source, String(context?.mountBoreMm), String(context?.explicitDelay),
       context?.physical, context?.foldedPhysical, deps.legacyRktDefaults ?? false, deps.units ?? INITIAL_UNITS]);
     let resolution = matches.get(key);
     if (!resolution) {

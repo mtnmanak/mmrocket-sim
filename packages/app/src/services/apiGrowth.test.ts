@@ -18,6 +18,7 @@ import { pluggedChargeFlightAdvice } from './flightAdvisories.js';
 import { probeFlight, testMotor } from './autoDelay.testSupport.js';
 import * as radii from '../tree/transitionRadii.js';
 import * as position from '../tree/position.js';
+import * as solidContext from '../tree/solidContext.js';
 import * as treeModel from '../tree/treeModel.js';
 
 const parser = currentXmlParser();
@@ -280,14 +281,15 @@ it.each([40, 120, 400])('reuses plugged-charge reachability for %i targets in on
 });
 
 function roomTree(size: number, mixed = false) {
-  const mounts = times(size, i => ({ ...mount(`mount-${i}`), axialMethod: 'bottom', axialOffset: 0 }));
+  const mounts = times<ComponentNode>(size, i => ({ ...mount(`mount-${i}`), position: { method: 'bottom', offset: 0 } }));
   const stops = times<ComponentNode>(size, i => ({ type: 'bulkhead', id: `stop-${i}`, length: 0.001,
-    axialMethod: 'bottom', axialOffset: 0.12 + i / 1000, ...(mixed && i % 2 ? { outerRadius: 0.02 } : {}) }));
+    position: { method: 'bottom', offset: -0.12 - i / 1000 }, ...(mixed && i % 2 ? { outerRadius: 0.02 } : {}) }));
   const tree: RocketTree = { components: [{ type: 'stage', id: 'stage', children: [
     { type: 'bodytube', id: 'body', length: 1, outerRadius: 0.15, thickness: 0.002, children: [...mounts, ...stops] },
     { type: 'transition', id: 'transition', length: 0.2, aftRadius: 0.1 },
   ] }] };
-  const motors = mounts.map(({ id }) => [id!, testMotor(false, 4)] as const);
+  const motor = testMotor(false, 4);
+  const motors = mounts.map(({ id }) => [id!, { ...motor, spec: { ...motor.spec, length: 0.2 } }] as const);
   return { tree, motors };
 }
 
@@ -334,24 +336,37 @@ it.each([10, 20, 40])('P2-2 shares radius and station snapshots across %i mounts
   const { tree, motors } = roomTree(size);
   const resolve = vi.spyOn(radii, 'resolveTransitionRadii');
   const stations = vi.spyOn(position, 'absoluteStations');
+  const bores = vi.spyOn(solidContext, 'resolvedParentBore');
   let calls: number[];
+  let warnings;
   try {
-    motorFitWarnings(tree, motors);
-    calls = [resolve.mock.calls.length, stations.mock.calls.length];
-  } finally { resolve.mockRestore(); stations.mockRestore(); }
+    warnings = motorFitWarnings(tree, motors);
+    calls = [resolve.mock.calls.length, stations.mock.calls.length, bores.mock.calls.length];
+  } finally { resolve.mockRestore(); stations.mockRestore(); bores.mockRestore(); }
   console.info('P2-2', size, ...calls);
-  expect(calls).toEqual([2, 1]);
+  // The nearest bulkhead ends 0.12 m from the tube's end, short of the 0.2 m motor.
+  expect(warnings).toHaveLength(size);
+  const { limitM } = (warnings[0] as unknown as { motorFit: { limitM: number } }).motorFit;
+  expect(limitM).toBeCloseTo(0.12, 9);
+  // One bore per bulkhead, not one per mount and bulkhead.
+  expect(calls).toEqual([2, 1, size]);
 });
 
-it.each([8, 16, 32])('P2-3 looks up the catalogue row once across %i import references', async size => {
+it.each([8, 16, 32].flatMap(size => (['headless', 'app'] as const).map(route => ({ size, route }))))('P2-3 looks up the catalogue row once across $size import references ($route)', async ({ size, route }) => {
   const imported = motorImport(size);
+  // Each reference has a digest of its own that no shipped curve owns.
+  if (route === 'app') Object.values(imported.motors).forEach((ref, i) => { ref.digest = `unknown-${i}`; });
   const match = vi.spyOn(motorDb, 'matchDbMotor');
   let calls: number;
   try {
-    await planHeadlessImport(imported);
+    if (route === 'headless') await planHeadlessImport(imported);
+    // The app's own open also checks whether the live catalogue changed meanwhile.
+    else await resolveImportMotors(imported, (ref, resolveRow) => matchImportedMotor(ref, {
+      resolveRow, exMotors: [], fetchSpec: async m => ({ ...testMotor(false).spec, length: m.length / 1000 }),
+    }));
     calls = match.mock.calls.length;
   } finally { match.mockRestore(); }
-  console.info('P2-3', size, calls);
+  console.info('P2-3', route, size, calls);
   expect(calls).toBe(1);
 });
 
