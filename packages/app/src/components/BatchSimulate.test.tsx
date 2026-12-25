@@ -457,6 +457,7 @@ describe('the batch dialog', () => {
       { ...labelMotor('D15'), diameter: 18, impulseClass: 'D' },
       { ...labelMotor('F30', 'Beta'), impulseClass: 'F' },
       { ...labelMotor('E30'), availability: 'OOP' },
+      ...['E31', 'E32', 'E33', 'E34'].map(name => ({ ...labelMotor(name, 'Aardvark'), availability: 'OOP' })),
     ]);
     mount();
 
@@ -489,7 +490,13 @@ describe('the batch dialog', () => {
       expect(count()).toContain('3 candidate motors');
       expect(clearFiltersButton().disabled).toBe(true);
     };
-    act(() => clearFiltersButton().click());
+    const clear = clearFiltersButton();
+    const firstMaker = host.querySelector('[aria-label="Manufacturers"] button[aria-pressed]');
+    expect(firstMaker?.textContent).toContain('Aardvark');
+    act(() => { clear.focus(); clear.click(); });
+    // Dec21:S3a-g2: the OOP-only maker disappears as Clear disables.
+    expect(firstMaker?.isConnected).toBe(false);
+    expect(document.activeElement).toBe(checkbox('include OOP'));
     expectCleared();
     expect(JSON.parse(localStorage.getItem(key)!)).toEqual({
       ...acceptance, manufacturers: [], classes: [], impulse: [], includeOOP: false,

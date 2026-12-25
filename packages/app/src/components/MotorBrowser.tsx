@@ -1065,6 +1065,7 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
                   <tr
                     key={m.motorId}
                     className={`motor-row ${picked?.motorId === m.motorId ? 'motor-row-picked' : ''} ${flagged ? 'motor-row-long' : ''} ${noMass ? 'motor-row-nomass' : ''}`}
+                    aria-current={picked?.motorId === m.motorId ? 'true' : undefined}
                     aria-disabled={noMass || undefined}
                     {...rove(i, () => { if (!noMass) setPicked(m); })}
                     title={noMass

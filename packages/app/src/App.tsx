@@ -998,7 +998,10 @@ export function App() {
   const [finishComparison, setFinishComparison] = useState<{ runId: string; value: FinishComparison } | null>(null);
   const bandRequest = useRef({ id: 0 });
   const finishComparisonAbort = useRef<AbortController | null>(null);
-  const [windReserveRunId, setWindReserveRunId] = useState<string | null>(null);
+  const [windReserveScan, setWindReserveScan] = useState<{
+    runId: string; status: 'pending' | 'ready' | 'unavailable' | 'zero-unavailable';
+  } | null>(null);
+  const windReserveRunId = windReserveScan?.status === 'pending' ? windReserveScan.runId : null;
   const windReserveAbort = useRef<AbortController | null>(null);
   // File summaries are read-only inspections, never the current flight.
   const [inspectedSummary, setInspectedSummary] = useState<SimRun | null>(null);
@@ -2457,7 +2460,7 @@ export function App() {
     const sequence = bandRequest.current;
     setImpulseComparison(null);
     setFinishComparison(null);
-    setWindReserveRunId(null);
+    setWindReserveScan(null);
     return () => {
       sequence.id++;
       finishComparisonAbort.current?.abort();
@@ -2958,7 +2961,7 @@ export function App() {
     windReserveAbort.current?.abort();
     setImpulseComparison(null);
     setFinishComparison(null);
-    setWindReserveRunId(null);
+    setWindReserveScan(null);
     const launchStampEpoch = stampEpoch.current;
     flightHoldsHandle.current = true;
     const releaseFlightBuild = holdFlightBuild();
@@ -3089,13 +3092,14 @@ export function App() {
           const controller = new AbortController();
           const { signal } = controller;
           windReserveAbort.current = controller;
-          setWindReserveRunId(run.id);
+          setWindReserveScan({ runId: run.id, status: 'pending' });
           const releaseReserve = holdFlightBuild();
           const finishReserve = () => {
             if (windReserveAbort.current === controller) windReserveAbort.current = null;
             releaseReserve();
           };
           signal.addEventListener('abort', finishReserve, { once: true });
+          let status: 'ready' | 'unavailable' | 'zero-unavailable' = 'unavailable';
           void afterPaint().then(async () => {
             if (signal.aborted || !isCurrent()) return;
             const windAngleReserve = await scanWindReserve({ signal, isCurrent, yieldToUi: afterPaint });
@@ -3104,13 +3108,19 @@ export function App() {
               const outcome = patchStoredRunReport(run.id, patch);
               if (outcome === 'storage refused') setRunsWriteFailure(runHistoryWriteFailure());
               patchVisibleRun(patch, outcome === 'written');
+              const undetermined = windAngleReserve.zeroStatus === 'unavailable' || windAngleReserve.zeroStatus === 'cp-gap';
+              if (!undetermined) status = 'ready';
+              else if (windAngleReserve.marginCal !== null) status = 'zero-unavailable';
             }
           }).catch(() => {
             // The primary flight remains available if the optional scan fails.
           }).finally(() => {
             signal.removeEventListener('abort', finishReserve);
             if (!signal.aborted) finishReserve();
-            setWindReserveRunId(current => current === run.id ? null : current);
+            const currentFlight = !signal.aborted && isCurrent();
+            setWindReserveScan(current => current?.runId === run.id
+              ? currentFlight ? { runId: run.id, status } : null
+              : current);
           });
         }
         if (compareFinishes) {
@@ -6987,7 +6997,7 @@ export function App() {
               run can be deleted — keeps working instead of the app going down. */}
           <PanelBoundary what="The desktop stored predictions" resetKey={importedDocument}>
             <DesignPrintReport prepare={preparePrintReport} blockedReason={pendingMotorSaveTitle} />
-            <DesktopPredictions predictions={importedDocument?.desktopPredictions}
+            <DesktopPredictions key={renderedDocumentGeneration} predictions={importedDocument?.desktopPredictions}
               configId={(reportRun?.batch !== true ? reportRun?.flightConfigId : undefined) ?? activeConfigId} run={reportRun} />
           </PanelBoundary>
           {reportRun && <div className="panel">
@@ -7178,6 +7188,12 @@ export function App() {
           already exists — see resultsMainRef. */}
       <div className="sr-only" role="status" aria-live="polite" aria-label="Launch outcome">
         {flightSaid.text && <span key={flightSaid.seq}>{flightSaid.text}</span>}
+      </div>
+      <div className="sr-only" role="status" aria-label="Wind-angle reserve">
+        {windReserveScan?.status === 'pending' ? 'Calculating the wind-angle reserve'
+          : windReserveScan?.status === 'ready' ? 'Wind-angle reserve ready'
+            : windReserveScan?.status === 'zero-unavailable' ? 'Zero-margin angle unavailable'
+              : windReserveScan?.status === 'unavailable' ? 'Wind-angle reserve unavailable' : ''}
       </div>
     </div>
   );

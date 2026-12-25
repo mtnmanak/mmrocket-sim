@@ -2,6 +2,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventPlugin } from '../flightPlotEvents.js';
+import { eventCaptions, PlotEventKey } from './PlotEventKey.js';
 import type uPlot from 'uplot';
 import type { FlightResult, FlightSeries } from '@online-openrocket/engine';
 import { FlightCharts } from './FlightCharts.js';
@@ -78,7 +80,74 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
 
+function eventDrawing(events: FlightResult['events'], selected: readonly string[]) {
+  const ctx = { save() {}, restore() {}, beginPath() {}, closePath() {}, moveTo() {}, lineTo() {},
+    stroke: vi.fn(), fill() {}, setLineDash() {}, fillText: vi.fn(),
+    measureText: (label: string) => ({ width: label.length * 7.2 }) };
+  const draw = eventPlugin(events, selected, { reference: '#123456', font: '12px monospace' }).hooks!.draw;
+  if (typeof draw !== 'function') throw new Error('Missing event draw hook');
+  return { ctx, drawAt: (valToPos: (time: number) => number) => draw({
+    ctx, bbox: { left: 0, top: 0, width: 200, height: 100 }, scales: { x: { min: 0, max: 4 } }, valToPos,
+  } as unknown as uPlot) };
+}
+
 describe('flight comparisons wiring', () => {
+  it.each([0, 0.02])('Dec21:S2-10 groups deployments spaced %s s apart only at the crowded scale', spacing => {
+    const sources = ['Main', 'Drogue', 'Backup', 'Spare'];
+    const events = sources.map((source, i) => ({ type: 'RECOVERY_DEVICE_DEPLOYMENT', source, time: 2 + i * spacing }));
+    const selected = ['RECOVERY_DEVICE_DEPLOYMENT'];
+    const { ctx, drawAt } = eventDrawing(events, selected);
+    drawAt(t => (t - 2) * 50 + 100);
+    expect(ctx.stroke).toHaveBeenCalledTimes(spacing ? 4 : 1);
+    expect(ctx.fillText).toHaveBeenCalledWith('1, 2, 3, 4', expect.any(Number), expect.any(Number), expect.any(Number));
+    if (spacing) {
+      ctx.stroke.mockClear(); ctx.fillText.mockClear();
+      drawAt(t => (t - 2) * 350 + 100);
+      expect(ctx.stroke).toHaveBeenCalledTimes(4);
+      expect(ctx.fillText.mock.calls.map(([label]) => label)).toEqual(['1', '2', '3', '4']);
+    }
+    const captions = eventCaptions(events, selected);
+    expect(captions).toEqual(sources.map((source, i) => `${i + 1}: Deployment: ${source} at ${2 + i * spacing} s`));
+    act(() => root.render(<PlotEventKey events={events} selected={selected} />));
+    expect(host.querySelector('p.plot-event-key[aria-label="Flight event key"]')?.textContent).toBe(captions.join(' · '));
+  });
+  it('Dec21:S2-10 places overlapping grouped and single labels on different rows', () => {
+    const type = 'RECOVERY_DEVICE_DEPLOYMENT';
+    const events = [1, 1, 1, 2].map(time => ({ type, time }));
+    const { ctx, drawAt } = eventDrawing(events, [type]);
+    drawAt(time => 80 + time * 20);
+    expect(ctx.fillText.mock.calls.map(([label]) => label)).toEqual(['1, 2, 3', '4']);
+    const groupedY = ctx.fillText.mock.calls[0]?.[2];
+    const singleY = ctx.fillText.mock.calls[1]?.[2];
+    expect(groupedY).not.toBe(singleY);
+  });
+  it('Dec21:S2-10 draws two labels at exactly 6 pixels of separation', () => {
+    const type = 'RECOVERY_DEVICE_DEPLOYMENT';
+    const events = [1, 2].map(time => ({ type, time }));
+    const { ctx, drawAt } = eventDrawing(events, [type]);
+    drawAt(time => 94 + time * 6);
+    expect(ctx.fillText.mock.calls.map(([label]) => label)).toEqual(['1', '2']);
+  });
+  it('Dec21:S2-10 keeps curly quotes in event names and marks invisible characters', () => {
+    const events = [{ type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 2, source: 'Main “36in”\u200B' }];
+    const selected = ['RECOVERY_DEVICE_DEPLOYMENT'];
+    expect(eventCaptions(events, selected)).toEqual(['1: Deployment: Main “36in”[U+200B] at 2 s']);
+  });
+  it('Dec21:S3b-10 hides the series buttons and help under the same focus condition', () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8');
+    const sharedRule = /\.chart-keyboard-controls:not\(:focus-within\) \.chart-keyboard-help,\s*\.chart-keyboard-controls:not\(:focus-within\) \.chart-series-controls\s*\{\s*display: none;/;
+    expect(sharedRule.test(css)).toBe(true);
+  });
+  it('Dec21:S3c-11 keeps the phase plot when changing time events', () => {
+    const flight = { ...result(), events: [{ type: 'APOGEE', time: 2 }] } as FlightResult;
+    render(flight);
+    select('Comparison chart', 'phase');
+    const phase = overlay();
+    expect(phase).toBeDefined();
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Show event: Apogee"]')!.click());
+    expect(overlay()).toBe(phase);
+    expect(phase.dead).toBe(false);
+  });
   it('W4-r24 moves focus only when the samples pager reaches an endpoint', () => {
     const flight = result();
     const samples = Array.from({ length: 201 }, (_, i) => i);
@@ -153,17 +222,18 @@ describe('flight comparisons wiring', () => {
       { name: 'Booster', series: data(), events: [{ type: 'BURNOUT', time: 0.5 }] }];
     render(flight); select('Comparison chart', 'altitude-velocity');
     const drawnTimes = (plot: Plot) => {
+      const pixelsPerSecond = 40;
       const ctx = { save() {}, restore() {}, beginPath() {}, moveTo: vi.fn(), lineTo: vi.fn(), stroke() {}, setLineDash() {}, fillText() {},
         closePath() {}, fill() {} };
       for (const plugin of plot.opts.plugins ?? []) {
         const draw = plugin.hooks?.draw;
         if (typeof draw === 'function') draw({ ...plot, ctx, bbox: { left: 0, top: 0, width: 200, height: 100 },
-          valToPos: (t: number) => t } as unknown as uPlot);
+          valToPos: (t: number) => t * pixelsPerSecond } as unknown as uPlot);
       }
       // Each marker's hairline: a moveTo with a lineTo straight down from it
       // (its cap's moveTo, half a cap to the left, has none).
       return ctx.moveTo.mock.calls.filter(([x, y]) => ctx.lineTo.mock.calls.some(([lx, ly]) => lx === x && ly !== y))
-        .map(call => call[0]);
+        .map(([x]) => x / pixelsPerSecond);
     };
     for (const plot of timePlots()) expect(drawnTimes(plot)).toEqual([0, 2]);
     expect(host.querySelectorAll('[aria-label="Flight event key"]')).toHaveLength(4);

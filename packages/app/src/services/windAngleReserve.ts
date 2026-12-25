@@ -3,14 +3,19 @@ import { APP_HYBRID_BAND, type AeroProvenance } from './aeroProvenance.js';
 import { fmtSi, type UnitSelection } from '../prefs/units.js';
 
 const DEG = Math.PI / 180;
+const TRUSTED_ANGLE_RAD = 20 * DEG;
 const MAX_ANGLE_RAD = 28 * DEG;
 // Midpoints catch a dip that recovers before the next 5° anchor.
 const SEARCH_ANGLES_RAD = [0, 2.5, 5, 7.5, 10, 12.5, 15, 17.5, 20, 22.5, 25, 26.5, 28].map(d => d * DEG);
 const ANGLE_TOLERANCE_RAD = 0.1 * DEG;
 
+function limitAngle(radians: number, units?: UnitSelection): string {
+  return units?.angle === 'rad' ? `${fmtSi('angle', 'rad', radians, 3)} rad` : `${fmtSi('angle', '°', radians, 0)}°`;
+}
+
 export function windReserveLimits(units?: UnitSelection): string {
-  const trusted = units?.angle === 'rad' ? `${fmtSi('angle', 'rad', 20 * DEG, 3)} rad` : '20°';
-  const limit = units?.angle === 'rad' ? `${fmtSi('angle', 'rad', MAX_ANGLE_RAD, 3)} rad` : '28°';
+  const trusted = limitAngle(TRUSTED_ANGLE_RAD, units);
+  const limit = limitAngle(MAX_ANGLE_RAD, units);
   return `Trusted to ${trusted}, indicative to about ${limit}. Beyond ${limit} is beyond the model’s range.`;
 }
 
@@ -171,8 +176,9 @@ export function windReserveUsesKbf(run: WindReserveRun): boolean {
   return run.aeroModel === 'classic' && run.rogersKbf === true;
 }
 
-export function windReserveHelp(rogersKbf: boolean, run?: WindReserveRun): string {
-  const help = `${windReserveLimits()} The estimate uses the most-forward center of pressure over all roll angles, the loaded center of gravity and Mach at guide exit. The equivalent crosswind is perpendicular to the guide at the flown exit speed. Gusts and wind along the guide change the angle. The center-of-pressure calculation changes above 20°.`;
+export function windReserveHelp(rogersKbf: boolean, run?: WindReserveRun, units?: UnitSelection): string {
+  const trusted = limitAngle(TRUSTED_ANGLE_RAD, units);
+  const help = `${windReserveLimits(units)} The estimate uses the most-forward center of pressure over all roll angles, the loaded center of gravity and Mach at guide exit. The equivalent crosswind is perpendicular to the guide at the flown exit speed. Gusts and wind along the guide change the angle. The center-of-pressure calculation changes above ${trusted}.`;
   const supersonic = run?.aeroModel === 'supersonic' || run?.aeroModel === 'auto-supersonic'
     || (run?.aeroModel === 'hybrid' && (run.windAngleReserve?.exitMach ?? -Infinity) >= (run.hybridBand ?? APP_HYBRID_BAND)[1]);
   if (supersonic) {
@@ -180,7 +186,7 @@ export function windReserveHelp(rogersKbf: boolean, run?: WindReserveRun): strin
     // Dahlquist Fig. 1, Mach 0.05 in the model, at 9.9° and 17.2°.
     return help + ' Supersonic showed about 0.10 to 0.18 caliber more margin than Dahlquist’s low-speed tunnel measurements on the Alpha II fixture (Mach 0.05). Allow for possible overestimation at guide exit.';
   }
-  return help + ' Dahlquist’s hobby-scale wind-tunnel data put the Classic estimate within about ±0.15 caliber through 20° on rockets of ordinary proportions.'
+  return help + ` Dahlquist’s hobby-scale wind-tunnel data put the Classic estimate within about ±0.15 caliber through ${trusted} on rockets of ordinary proportions.`
     + (rogersKbf ? ' Allow 0.3 caliber under Rogers Kbf. On the one fixture checked, its zero-angle center of pressure sat about 0.14 caliber farther aft and it showed 0.2 to 0.3 caliber more margin than the rocket had.' : '');
 }
 

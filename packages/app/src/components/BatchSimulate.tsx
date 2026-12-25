@@ -29,7 +29,7 @@ import {
 import { acknowledgeExMotorIdRepair, exToDbEntry, loadExMotors } from '../services/exMotors.js';
 import { delayPolicy, fixedPluggedOnly } from '../services/motorDelayPolicy.js';
 import { loadoutMotorNames, mountedDelayEntry } from '../services/motorLabels.js';
-import { commentsOf, commentTypesOf, runHasDanger, runStabilityState, type DesignMatchKey, type SimRun } from '../services/simReport.js';
+import { commentChecksOf, commentsOf, commentTypesOf, runHasDanger, runStabilityState, withoutUnavailableSafetyComments, type DesignMatchKey, type SimRun } from '../services/simReport.js';
 import { STABILITY_CLASS, STABILITY_GLYPH, STABILITY_WORD } from './stabilityWording.js';
 import { batchRodExitSpeedLabel, railNeededCell, railNeededHeader } from '../services/railNeeded.js';
 import {
@@ -45,7 +45,7 @@ import { useCatalogue } from './useCatalogue.js';
 import { aeroOptionLabel, usePrefs } from '../prefs/PrefsContext.js';
 import { Icon } from './Icon.js';
 import { Modal } from './Modal.js';
-import { fmtSi, noticeQuantity, siToUi, uiToSi } from '../prefs/units.js';
+import { fmtSi, noticeQuantity, siToUi, uiToSi, type UnitSelection } from '../prefs/units.js';
 import { NumField } from './NumField.js';
 import { MAX_EVENT_ALTITUDE_M } from '../tree/schema.js';
 import { UnitChip } from './UnitChip.js';
@@ -54,7 +54,8 @@ import { captureExportDownloadFallback, downloadBlob } from '../services/saveFil
 import { batchMatchingMounts, batchMountDisclosure, batchTargetIgnition, batchTargetsDefault, type BatchUnmatchedRefs } from '../services/batchMountDisclosure.js';
 import { flightWarningCode, formatWarning, LATE_IGNITION_CODE } from '../services/simWarnings.js';
 import { batchRingSplits, batchRingSubset } from '../services/batchRing.js';
-import { FLIGHT_SETUP_CAUTIONS } from '../services/noteTypes.js';
+import { FLIGHT_SETUP_CAUTIONS, NOTE_TYPES } from '../services/noteTypes.js';
+import { flightNotes } from '../services/flightNotes.js';
 import { batchLoadoutText, batchMotorConfigLabel, candidateDelayText, LOADOUT_UNAVAILABLE, nonFlightDelayLabels, SAME_MOTOR_CONFIG_LABEL, validBatchMounts } from '../services/batchLoadout.js';
 import { knownUnlitIgnition } from '../services/ignitionEvent.js';
 import { noteFlags, type ImportNote } from '../services/importNotes.js';
@@ -145,6 +146,37 @@ function batchNozzleMark(run: SimRun, exitM: BatchRow['exitM']): ReactNode {
   if (run.nozzleStages?.length) return <span className="motor-db-meta"> · nozzle</span>;
   if (exitM === 0) return <div className="motor-db-meta">Nozzle OFF (typed)</div>;
   return exitM === null ? <div className="motor-db-meta">Stage nozzle exit unavailable</div> : null;
+}
+
+function batchDangerDetails(run: SimRun, units: UnitSelection, failed: string[], stability: ReturnType<typeof runStabilityState>) {
+  const available = withoutUnavailableSafetyComments(run);
+  const checks = commentChecksOf(available);
+  const { warnings, comments } = flightNotes(available, units);
+  const details = new Map<string, { label: string | null; text: string }>();
+  const add = (label: string | null, value: string) => {
+    const text = noteText(value);
+    if (text && !details.has(text)) details.set(text, { label, text });
+  };
+  for (const warning of warnings) {
+    if (warning.tier !== 'danger' || warning.code === 'ASYMMETRIC_THRUST_DANGER' || warning.code === LATE_IGNITION_CODE) continue;
+    if (['SIM_ABORT', 'INCOMPLETE_FLIGHT'].includes(warning.code)) {
+      if (warning.detail) add(null, warning.detail);
+    } else {
+      add(warning.type ? NOTE_TYPES[warning.type].label : 'Flight warning', warning.text);
+    }
+  }
+  for (const [index, comment] of comments.entries()) {
+    if (comment.tier !== 'danger') continue;
+    const check = checks?.[index];
+    const type = comment.type ?? (check === 'minRodExitVelocity' ? 'rod-exit-low'
+      : check === 'minThrustToWeight' ? 'thrust-to-weight-low' : undefined);
+    if ((type === 'rod-exit-low' && failed.includes('rod-exit velocity'))
+      || (type === 'thrust-to-weight-low' && failed.includes('thrust:weight'))
+      || (type === 'static-margin-under' && stability === 'under')
+      || run.pluggedChargeConsequences?.some(text => text.replaceAll('|', '/') === comment.text)) continue;
+    add(type ? NOTE_TYPES[type].label : 'Flight check', comment.text);
+  }
+  return [...details.values()];
 }
 
 export function BatchSimulate({ configurationForMount, overrideSummaryForMount, onShowOverride, provenance = null, guideNotes, info, tree, mounts, initialMountId, assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, unmatchedRefs, weighed, retainedHardware, launch, weatherSnapshot, fingerprintDesign, rocketName, warningAckDesignId, onRunsChange, onOpenRun, onClose }: {
@@ -364,6 +396,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   };
   const [running, setRunning] = useState(false);
   const stopButton = useRef<HTMLButtonElement>(null);
+  const includeOopFilter = useRef<HTMLInputElement>(null);
   const simulateButton = useRef<HTMLButtonElement>(null);
   const resultsRegion = useRef<HTMLDivElement>(null);
   const moveFocusToStop = useRef(false);
@@ -887,7 +920,10 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
             <button type="button" className="file-btn"
               disabled={criteria.manufacturers.length === 0 && criteria.classes.length === 0
                 && criteria.impulse.length === 0 && criteria.includeOOP === DEFAULT_CRITERIA.includeOOP}
-              onClick={() => setCriteria({ ...criteria, manufacturers: [], classes: [], impulse: [], includeOOP: DEFAULT_CRITERIA.includeOOP })}>
+              onClick={event => {
+                handoffFocus(event.currentTarget, includeOopFilter.current);
+                setCriteria({ ...criteria, manufacturers: [], classes: [], impulse: [], includeOOP: DEFAULT_CRITERIA.includeOOP });
+              }}>
               Clear filters
             </button>
           </div>
@@ -1013,7 +1049,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
               optimal delay per motor
             </label>
             <label className="motor-inline-label">
-              <input type="checkbox" checked={criteria.includeOOP} disabled={running || onlyMyMotors} style={{ width: 'auto' }}
+              <input ref={includeOopFilter} type="checkbox" checked={criteria.includeOOP} disabled={running || onlyMyMotors} style={{ width: 'auto' }}
                 onChange={(e) => setCriteria({ ...criteria, includeOOP: e.target.checked })} />
               include OOP
             </label>
@@ -1294,6 +1330,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                   const lateIgnition = ignitionWarning ? formatWarning(ignitionWarning) : undefined;
                   const commentTypes = run && commentTypesOf(run);
                   const rowCautions = run ? commentsOf(run).filter((_, i) => FLIGHT_SETUP_CAUTIONS.includes(commentTypes?.[i] ?? '')) : [];
+                  const hasDanger = run && runHasDanger(run);
+                  const rowDangers = run && (hasDanger || failed.includes('danger')) ? batchDangerDetails(run, prefs.units, failed, stability) : [];
                   const litTargets = hasLoadout ? run!.batchMounts!.filter(m => m.role === 'candidate' && m.ignition === undefined).length
                     : sweepSetup?.targetIds.length ?? 0;
                   const includedStages = inactiveStagesDisclosure(run?.inactiveStagesFlown);
@@ -1334,7 +1372,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                     <td className={failed.length ? 'stability-bad' : stability ? STABILITY_CLASS[stability] : 'stability-good'}>
                       {!run ? `error: ${error?.trim() || 'No failure details were reported.'}`
                         : failed.includes('danger') ? `⚠ ${failed.join(', ')}` : failed.length ? `✗ ${failed.join(', ')}` : '✓ accepted'}
-                      {run && !failed.includes('danger') && runHasDanger(run) && <span className="stability-bad"> · ⚠ danger</span>}
+                      {hasDanger && !failed.includes('danger') && <span className="stability-bad"> · ⚠ danger</span>}
                       {stability && stability !== 'ok'
                         && <span className={STABILITY_CLASS[stability]}> · {STABILITY_GLYPH[stability]} {STABILITY_WORD[stability]}</span>}
                       <ThrustBalanceMark warnings={run?.simWarnings ?? []} />
@@ -1345,6 +1383,10 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                       {run?.simWarnings?.filter(w => w.key === 'PLUGGED_CHARGE_MISSING').map(w =>
                         <Note key={w.key} as="p" tier="caution">{w.message}</Note>)}
                       {run?.pluggedChargeConsequences?.map((text, i) => <Note key={i} as="p" tier="danger">{text}</Note>)}
+                      {rowDangers.map(({ label, text }) => label ? <details key={text}>
+                        <summary>{label}</summary>
+                        <p>{text}</p>
+                      </details> : <p key={text}>{text}</p>)}
                     </td>
                   </tr>
                   );

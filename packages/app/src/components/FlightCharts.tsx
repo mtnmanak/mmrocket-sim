@@ -1,6 +1,6 @@
 import { Note } from './Note.js';
 import { describeRunChanges } from '../services/simReport.js';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { boosterBranches, type FlightResult, type FlightSeries } from '@online-openrocket/engine';
@@ -285,12 +285,21 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
   const layoutLabels = useMemo(() => exportLayoutLabels(prefs.flightExportLayouts ?? []), [prefs.flightExportLayouts]);
   const exportLayoutLabel = exportLayout ? layoutLabels.get(exportLayout.id) ?? exportLayout.name : '';
   const exportLayoutChooser = useRef<HTMLSelectElement>(null);
-  const restoreExportLayoutFocus = useRef(false);
+  const focusedExportLayoutAction = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
-    if (!restoreExportLayoutFocus.current) return;
-    restoreExportLayoutFocus.current = false;
-    exportLayoutChooser.current?.focus();
+    const action = focusedExportLayoutAction.current;
+    if (exportLayout || !action) return;
+    focusedExportLayoutAction.current = null;
+    if (document.activeElement === action || document.activeElement === document.body) exportLayoutChooser.current?.focus();
   }, [exportLayout]);
+  const exportLayoutActionFocus = {
+    onFocus: (event: FocusEvent<HTMLButtonElement>) => { focusedExportLayoutAction.current = event.currentTarget; },
+    onBlur: (event: FocusEvent<HTMLButtonElement>) => {
+      if (event.relatedTarget || (document.activeElement !== event.currentTarget && event.currentTarget.isConnected)) {
+        focusedExportLayoutAction.current = null;
+      }
+    },
+  };
   const [layoutEditor, setLayoutEditor] = useState<null | 'new' | 'edit'>(null);
   const [comparison, setComparison] = useState('');
   const [custom, setCustom] = useState({ x: 'time', y: 'altitude' });
@@ -487,9 +496,8 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
         <button className="file-btn" onClick={() => editPrefs(latest => ({ ...latest, flightExportLayoutId: undefined }))}>{FULL_EXPORT_LABEL}</button>
         <button className="file-btn" onClick={() => setLayoutEditor('new')}>New layout</button>
         {exportLayout && <>
-          <button className="file-btn" onClick={() => setLayoutEditor('edit')}>Edit layout</button>
-          <button className="file-btn" onClick={e => {
-            restoreExportLayoutFocus.current = document.activeElement === e.currentTarget;
+          <button className="file-btn" {...exportLayoutActionFocus} onClick={() => setLayoutEditor('edit')}>Edit layout</button>
+          <button className="file-btn" {...exportLayoutActionFocus} onClick={() => {
             editPrefs(stored => ({
               ...stored,
               flightExportLayoutId: stored.flightExportLayoutId === exportLayout.id ? undefined : stored.flightExportLayoutId,

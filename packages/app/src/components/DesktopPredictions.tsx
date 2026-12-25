@@ -24,7 +24,8 @@ export function DesktopPredictions({ predictions, configId, run }: {
   run?: SimRun | null;
 }) {
   const { prefs } = usePrefs();
-  const matching = predictions?.filter(p => p.status !== 'external' && (p.configId === null || p.configId === configId)) ?? [];
+  const matching = predictions?.map((prediction, sourceIndex) => ({ prediction, sourceIndex }))
+    .filter(({ prediction }) => prediction.status !== 'external' && (prediction.configId === null || prediction.configId === configId)) ?? [];
   if (!matching.length) return null;
   const format = (value: unknown, quantity: Quantity | null) => {
     if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
@@ -38,11 +39,11 @@ export function DesktopPredictions({ predictions, configId, run }: {
       {' '}Last deployment ground speed compares the final deployment in each simulation, rather than the first opening speed in the app's recovery report. Older app runs without this recorded value show —.
       {' '}Optimal delay from last burnout compares the time from the last motor burnout to apogee with recovery disabled. It can differ from the primary mount's Auto delay, which starts at that mount's burnout. Older app runs without the separately recorded value show —.
     </Note>
-    {matching.map((prediction, index) => {
+    {matching.map(({ prediction, sourceIndex }, index) => {
       const app = prediction.configId !== null && run && !run.importedSummary && run.batch !== true && run.flightConfigId === prediction.configId ? run : null;
       const incomplete = app !== null && mainFlightIncomplete(app);
       const noApogee = app !== null && mainFlightStoppedClimbing(app);
-      return <details key={index}>
+      return <details key={sourceIndex}>
         <summary>{prediction.name || `Simulation ${index + 1}`} · Desktop OpenRocket{prediction.sourceVersion ? ` ${prediction.sourceVersion}` : ' (version not recorded)'}</summary>
         <Note as="p" tier="information" className="download-caption">
           {prediction.configId === null ? 'Configuration identity was not recorded; no app comparison is available.'

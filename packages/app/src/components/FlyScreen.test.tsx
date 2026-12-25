@@ -15,11 +15,21 @@ import type { WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { addRun, loadRuns, runsToTable } from '../services/simStore.js';
 import { layoutSchematic } from '../tree/schematicLayout.js';
 import { testMotor, testResolution } from '../services/autoDelay.testSupport.js';
+import { savedConfigLabel } from '../model/design.js';
+import { sortConfigurations } from '../prefs/configurationSort.js';
 
 // The real layout, counted: how often the drawing walks the design.
 vi.mock('../tree/schematicLayout.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../tree/schematicLayout.js')>();
   return { ...real, layoutSchematic: vi.fn(real.layoutSchematic) };
+});
+vi.mock('../model/design.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../model/design.js')>();
+  return { ...real, savedConfigLabel: vi.fn(real.savedConfigLabel) };
+});
+vi.mock('../prefs/configurationSort.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../prefs/configurationSort.js')>();
+  return { ...real, sortConfigurations: vi.fn(real.sortConfigurations) };
 });
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -58,6 +68,40 @@ const RUN = {
 } as SimRun;
 
 describe('FlyScreen', () => {
+  it('Dec21:S3c-g5 reuses configuration labels and sort order after a launch-field edit', () => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ configurationSort: 'name' }));
+    const configs = ['Zulu', 'Alpha', 'Bravo'].map(name => ({ id: name, name, motors: {}, isDefault: false }));
+    const labels = vi.mocked(savedConfigLabel);
+    const sort = vi.mocked(sortConfigurations);
+    labels.mockClear();
+    sort.mockClear();
+    mount({ configs });
+    const calls = labels.mock.calls.length;
+    const sortCalls = sort.mock.calls.length;
+    expect(calls).toBeGreaterThan(0);
+    expect(sortCalls).toBeGreaterThan(0);
+    mount({ configs, launch: { ...DEFAULT_CONDITIONS, windAverage: 6 } });
+    expect(labels).toHaveBeenCalledTimes(calls);
+    expect(sort).toHaveBeenCalledTimes(sortCalls);
+    expect(calls).toBe(configs.length);
+    expect([...host.querySelectorAll('option[value^="config:"]')].map(option => option.textContent))
+      .toEqual(['Alpha', 'Bravo', 'Zulu']);
+  });
+
+  it('Dec21:S3c-5 shows hard report Dangers alongside the simulator warnings once', () => {
+    const hard = 'Rod-exit speed below the limit can make the rocket leave the guide unstable.';
+    const advisory = 'The recovery device opens above the preferred speed.';
+    const duplicate = 'The flight stopped early — the results are incomplete — The motor burned out without lifting the rocket.';
+    mount({ run: { ...RUN, rodExitVelocity: 10, safeLiftoffSpeed: false,
+      comments: [hard, advisory, duplicate].join(' | '),
+      commentLevels: ['warning', 'warning', 'warning'], commentTypes: ['rod-exit-low', 'opening-speed', 'SIM_ABORT'],
+      simWarnings: [{ key: 'SIM_ABORT', message: 'The motor burned out without lifting the rocket.' }] } });
+    expect(host.textContent).toContain(hard);
+    expect(host.textContent).not.toContain(advisory);
+    expect(host.textContent!.match(/The motor burned out without lifting the rocket\./g)).toHaveLength(1);
+    mount({ run: RUN });
+    expect(host.textContent).not.toContain(hard);
+  });
   it('Dec21:BL-7 lets the rocket column shrink and the motor button wrap a long name', () => {
     // happy-dom does not measure layout. Lock the properties used by the phone cascade.
     const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8');

@@ -45,6 +45,23 @@ it('Dec21:S3c-b12 qualifies an incomplete app prediction comparison and its reco
 });
 
 describe('desktop prediction comparison', () => {
+  it('Dec21:S3c-b13 keeps a legacy disclosure open when the configuration changes', () => {
+    const host = document.createElement('div'), root = createRoot(host);
+    const all = [...predictions, { name: 'Legacy', configId: null, data: {} }];
+    const render = (configId: string) => act(() => root.render(<PrefsProvider>
+      <DesktopPredictions configId={configId} predictions={all} />
+    </PrefsProvider>));
+    const details = (name: string) => [...host.querySelectorAll('details')]
+      .find(el => el.querySelector('summary')?.textContent?.startsWith(name))!;
+    try {
+      render('a');
+      details('First').open = true;
+      details('Legacy').open = true;
+      render('b');
+      expect(details('Legacy').open).toBe(true);
+      expect(details('Second').open).toBe(false);
+    } finally { act(() => root.unmount()); }
+  });
   it('Dec21:BX-8 explains the desktop flight time when an event occurs on the ground', () => {
     const host = document.createElement('div');
     const root = createRoot(host);

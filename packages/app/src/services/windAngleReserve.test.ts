@@ -41,6 +41,13 @@ it('includes the allowance only for Rogers Kbf', () => {
   expect(windReserveHelp(false)).not.toMatch(/Rogers Kbf|0.3 caliber/);
 });
 
+it('Dec21:S7a-g4 uses radians for all three references to the trusted limit in the help', () => {
+  const help = windReserveHelp(false, undefined, { ...INITIAL_UNITS, angle: 'rad' });
+  expect(help.match(/0\.349 rad/g)).toHaveLength(3);
+  expect(help).toContain('0.489 rad');
+  expect(help).not.toContain('°');
+});
+
 it('keeps the report available if the diagnostics query fails', () => {
   const rocket = diagnostic(() => 1);
   rocket.aeroDiagnostics.mockImplementationOnce(() => { throw new Error('Unavailable'); });

@@ -1,6 +1,6 @@
 import { Note } from './Note.js';
 import { ISA_RADIUS_M, ISA_TOP_M, usesGeopotentialIsa } from '../services/atmosphere.js';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { noteText } from '../services/noteField.js';
 import { MACH_BARROWMAN_MARGIN_THRESHOLD } from '../services/machProbe.js';
 import uPlot from 'uplot';
@@ -106,6 +106,8 @@ function LineChart({ x, lines, title, xLabel, yLabel, height = 190, lockLegend =
   const ref = useRef<HTMLDivElement>(null);
   const localPlotRef = useRef<uPlot | null>(null);
   const chart = plotRef ?? localPlotRef;
+  const seriesToggle = !lockLegend && lines.length > 1;
+  const [, refreshSeriesControls] = useReducer((revision: number) => revision + 1, 0);
   const { prefs, resolvedTheme, daylight } = usePrefs();
   const angleUnit = prefs.units.angle;
   // Read through a ref in the plugin closure so a new callback identity per
@@ -146,6 +148,9 @@ function LineChart({ x, lines, title, xLabel, yLabel, height = 190, lockLegend =
       scales: { x: { time: false } },
       legend: { live: true },
       plugins: [panZoomPlugin(undefined, (u) => onZoomChangeRef.current?.(plotIsZoomed(u))), tooltipPlugin(), deviceDashPlugin(), legendSamplePlugin(),
+        ...(seriesToggle ? [{ hooks: { setSeries: (_u: uPlot, _index: number | null, change: uPlot.Series) => {
+          if (change.show !== undefined) refreshSeriesControls();
+        } } }] : []),
         { hooks: { draw: (u) => {
           if (markerAngle === null || markerAngle < u.scales['x']!.min! || markerAngle > u.scales['x']!.max!) return;
           const ctx = u.ctx;
@@ -190,6 +195,7 @@ function LineChart({ x, lines, title, xLabel, yLabel, height = 190, lockLegend =
     }
     nameChartCanvas(el, summaryRef.current);
     chart.current = plot;
+    if (seriesToggle) refreshSeriesControls();
     const obs = new ResizeObserver(() => plot.setSize({ width: el.clientWidth, height: chartH() }));
     obs.observe(el);
     return () => {
@@ -201,10 +207,10 @@ function LineChart({ x, lines, title, xLabel, yLabel, height = 190, lockLegend =
       chart.current = null;
       plot.destroy();
     };
-  }, [x, lines, xLabel, yLabel, height, lockLegend, resolvedTheme, daylight, expanded, chart, worstAngle, rollPlane, angleUnit]);
+  }, [x, lines, xLabel, yLabel, height, lockLegend, resolvedTheme, daylight, expanded, chart, worstAngle, rollPlane, angleUnit, seriesToggle]);
 
   return <>
-    <ChartKeyboardControls title={title} plotRef={chart} formatX={n => `${xLabel} ${formatReadout(n)}`} />
+    <ChartKeyboardControls title={title} plotRef={chart} seriesToggle={seriesToggle} formatX={n => `${xLabel} ${formatReadout(n)}`} />
     <div ref={ref} role="region" aria-label={title} tabIndex={-1} className={lockLegend ? 'chart-legend-locked' : undefined} />
   </>;
 }

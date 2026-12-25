@@ -422,10 +422,19 @@ it('W4-r27 distinguishes hidden Drag lines from a sample with no recorded values
   await press('Home');
   expect(status()).toContain('0.4');
   const cd = live()[0]!;
+  // Dec21:S3b-10: the explorer and pointer legend share the plot's visibility.
+  const line = [...explore.parentElement!.querySelectorAll<HTMLButtonElement>('[aria-pressed]')];
+  expect(line.map(b => b.textContent)).toEqual(cd.series.slice(1).map(s => s.label));
+  expect(line.map(b => b.getAttribute('aria-pressed'))).toEqual(['true', 'true']);
+  await act(async () => line[0]!.click());
+  expect(cd.series[1]!.show).toBe(false);
+  expect(line[0]!.getAttribute('aria-pressed')).toBe('false');
+  await act(async () => line[0]!.click());
   await act(async () => {
     for (const legend of cd.root.querySelectorAll<HTMLElement>('.u-series .u-label')) legend.click();
   });
   expect(cd.series.slice(1).map(s => s.show)).toEqual([false, false]);
+  expect(line.map(b => b.getAttribute('aria-pressed'))).toEqual(['false', 'false']);
   await press('Home');
   expect(status()).toContain('No visible values at this sample.');
   await press('End');

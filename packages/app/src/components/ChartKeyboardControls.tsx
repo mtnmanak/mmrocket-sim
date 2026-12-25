@@ -3,12 +3,13 @@ import type uPlot from 'uplot';
 import { panWindow, xDataExtent, zoomWindow, type XWindow } from '../chartPanZoom.js';
 import { formatReadout } from '../chartTooltip.js';
 
-export function ChartKeyboardControls({ title, plotRef, peers, formatX, cursorSampleIndex }: {
+export function ChartKeyboardControls({ title, plotRef, peers, formatX, cursorSampleIndex, seriesToggle }: {
   title: string;
   plotRef: RefObject<uPlot>;
   peers?: Set<uPlot>;
   formatX: (x: number) => string;
   cursorSampleIndex?: MutableRefObject<number | null>;
+  seriesToggle?: boolean;
 }) {
   const helpId = useId();
   const [readout, setReadout] = useState('');
@@ -48,7 +49,7 @@ export function ChartKeyboardControls({ title, plotRef, peers, formatX, cursorSa
 
     let anchor: { value: number; scale: string } | undefined;
     let hasRecordedValue = false;
-    const values = plot.series.slice(1).flatMap((series, i) => {
+    const values = (plot.series?.slice(1) ?? []).flatMap((series, i) => {
       const value = plot.data[i + 1]?.[index];
       if (value == null || !Number.isFinite(value)) return [];
       hasRecordedValue = true;
@@ -73,6 +74,7 @@ export function ChartKeyboardControls({ title, plotRef, peers, formatX, cursorSa
     });
   };
 
+  const series = seriesToggle ? plotRef.current?.series?.slice(1) : undefined;
   return <div className="chart-keyboard-controls">
     <button type="button" className="chart-btn" aria-label={`Explore chart: ${title}`} aria-describedby={helpId}
       onClick={() => explore()}
@@ -85,7 +87,18 @@ export function ChartKeyboardControls({ title, plotRef, peers, formatX, cursorSa
       }}>Explore chart</button>
     {' '}<span className="chart-keyboard-help comp-stats" id={helpId}>
       + or − zoom. Shift + left or right pans. Left or right reads samples. Home or End jumps to the first or last sample.
+      {series && ' Tab to the series buttons to show or hide lines.'}
     </span>
+    {series && <div className="chart-series-controls">
+      {series.map(({ label, show }, index) => <button key={index} type="button" className="chart-btn" aria-pressed={show !== false}
+        onClick={() => {
+          const plot = plotRef.current;
+          const line = plot?.series?.[index + 1];
+          if (plot && line) plot.setSeries(index + 1, { show: line.show === false });
+        }}>
+        {typeof label === 'string' ? label : label?.textContent}
+      </button>)}
+    </div>}
     <div role="status" className="comp-stats">{readout}</div>
   </div>;
 }

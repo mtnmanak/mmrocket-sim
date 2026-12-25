@@ -71,6 +71,42 @@ it('W4I merge: Delete moves focus once, to Undo delete, and only when it held fo
   expect(document.activeElement).toBe(outside);
   outside.remove();
 });
+it.each(['Apply', 'Rename', 'Delete', 'Save current plots'])('Dec21:S3d-b7 handles external deletion with focus on %s', label => {
+  render(); name('Coast'); click('Save current plots');
+  const focused = [...host.querySelectorAll('button')].find(button => button.textContent === label)!;
+  const key = 'online-openrocket.prefs.v1';
+  act(() => focused.focus());
+  act(() => { focused.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null })); });
+  expect(document.activeElement).toBe(focused);
+  act(() => {
+    const newValue = JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), flightPlots: [] });
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
+  });
+  expect(host.querySelectorAll('option')).toHaveLength(1);
+  expect(document.activeElement).toBe(label === 'Save current plots' ? focused : host.querySelector('select'));
+});
+
+it('Dec21:S3d-b7 leaves focus on the page after Delete, Undo and external deletion', () => {
+  render(); name('Coast'); click('Save current plots');
+  const selector = host.querySelector('select')!;
+  act(() => [...host.querySelectorAll('button')].find(button => button.textContent === 'Delete')!.focus());
+  click('Delete');
+  click('Undo delete');
+  expect(document.activeElement).toBe(selector);
+  act(() => selector.blur());
+  expect(document.activeElement).toBe(document.body);
+
+  const key = 'online-openrocket.prefs.v1';
+  act(() => {
+    const newValue = JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), flightPlots: [] });
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
+  });
+  expect(selector.options).toHaveLength(1);
+  expect(document.activeElement).toBe(document.body);
+});
+
 it.each(['randomUUID', 'crypto'])('saves distinct layouts, reloads and applies them without %s', missing => {
   vi.stubGlobal('crypto', missing === 'crypto' ? undefined : { getRandomValues: crypto.getRandomValues.bind(crypto) });
   render(); name('Coast'); click('Save current plots');

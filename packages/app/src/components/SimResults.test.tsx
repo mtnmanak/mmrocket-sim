@@ -62,6 +62,17 @@ it.each([
   expect(host.textContent).toContain('apogee with no smoother finish · rougher finish');
 });
 
+it('Dec21:S7a-g4 shows the Results reserve help in radians', () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { ...units.INITIAL_UNITS, angle: 'rad' } }));
+  render(<SimRunDetails run={{ ...run(), aeroModel: 'classic', windAngleReserve: {
+    exitAngleRad: 0, marginCal: 1.2, zeroAngleRad: Math.PI / 12, zeroCrosswindMs: 10, zeroStatus: 'crossing',
+  } }} />);
+  const summary = [...host.querySelectorAll('summary')].find(item => item.textContent === 'About the wind-angle reserve');
+  const help = summary?.parentElement?.querySelector('p')?.textContent;
+  expect(help).toContain('above 0.349 rad');
+  expect(help).not.toContain('20°');
+});
+
 it('keeps unavailable curve facts and an unavailable band explicit', () => {
   render(<SimRunDetails run={{ ...run(), unweighed: 'airframe',
     flownCurves: [{ mount: 'Centre mount', motor: 'C6', impulseNs: 9.6, catalogueImpulseNs: null, catalogueRatio: null,
@@ -664,7 +675,7 @@ it('keeps legacy comments visible and announces only the unacknowledged Danger n
   const [landing, ...others] = flightNotes(saved, units.INITIAL_UNITS).comments.map(note => note.text);
   expect(flightDangerAlert(saved, units.INITIAL_UNITS, [], [])).toContain(landing);
   expect(flightDangerAlert(saved, units.INITIAL_UNITS, [saved.commentAcks![0]!], []))
-    .toBe([...others, '1 acknowledged.'].join(' '));
+    .toBe(`${others[0]} 1 more danger. 1 acknowledged.`);
   const legacy = { ...saved, commentAcks: undefined, commentTypes: undefined };
   render(<SimRunDetails run={legacy} warningAck={{ acks: [saved.commentAcks![0]!], onChange: () => {} }} />);
   expect(host.querySelector('.flight-notes')?.textContent).toContain(landing);
@@ -1685,6 +1696,21 @@ describe('SimHistory — the run table names its data', () => {
       .find((b) => (b.textContent ?? '').includes('Charts')) as HTMLButtonElement;
     act(() => { btn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(selected).toEqual([]);
+  });
+  it('Dec21:S3b-9 exposes the report supplying the numbers as the current history row', () => {
+    function History() {
+      const [selectedId, select] = useState('a');
+      return <SimHistory runs={[{ ...run(), id: 'a', rocket: 'Alpha' }, { ...run(), id: 'b', rocket: 'Bravo' }]}
+        onRunsChange={() => {}} selectedId={selectedId} onSelect={flight => select(flight.id)} />;
+    }
+    render(<History />);
+    openTable();
+    const rows = [...host.querySelectorAll('tbody tr')];
+    expect(rows.find(row => row.getAttribute('aria-current') === 'true')?.textContent).toContain('Alpha');
+    const bravo = rows.find(row => row.textContent?.includes('Bravo'))!;
+    act(() => { bravo.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    expect(host.querySelector('tbody tr[aria-current="true"]')).toBe(bravo);
+    expect(host.querySelectorAll('tbody tr[aria-current="true"]')).toHaveLength(1);
   });
 });
 

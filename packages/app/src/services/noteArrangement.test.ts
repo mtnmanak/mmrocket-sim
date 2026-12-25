@@ -261,10 +261,17 @@ it('shows reworded notes when limits change and keeps text matches and normalize
 });
 
 describe('flight Danger alert', () => {
+  it('Dec21:S3b-3 speaks the cause of the first new Danger and counts the rest', () => {
+    const message = 'The motor burned out without lifting the rocket.';
+    const saved = alertRun([{ ...hardDanger, text: 'Low rod-exit speed.' }], {
+      simWarnings: [{ key: 'SIM_ABORT', message, priority: 'HIGH' }],
+    });
+    expect(alert(saved)).toBe(`The flight stopped early — the results are incomplete — ${message} 1 more danger.`);
+  });
   it.each([
     [1, '1 unchanged danger, 1 caution and 1 note', '1 acknowledged, 1 muted.'],
     [2, '2 unchanged dangers, 2 cautions and 2 notes', '2 acknowledged, 2 muted.'],
-  ] as const)('speaks only new Danger labels, then the visible and folded counts (%s each)', (count, visible, folded) => {
+  ] as const)('speaks the first new Danger, then the remaining, visible and folded counts (%s each)', (count, visible, folded) => {
     const acknowledged: AckKey = { ...key, type: 'ground-wind' };
     const prior = alertRun(Array.from({ length: count }, () => hardDanger));
     const saved = alertRun([...Array.from({ length: count }, () => [
@@ -275,24 +282,24 @@ describe('flight Danger alert', () => {
       { type: 'delay-offset', level: 'caution' },
     ] as const).flat(), opening(28), opening(29)]);
     expect(flightDangerAlert(saved, INITIAL_UNITS, [acknowledged], [{ type: 'delay-offset', tier: 'caution' }], prior))
-      .toBe(`${opening(28).text}. ${opening(29).text}. Also ${visible}. ${folded}`);
+      .toBe(`${opening(28).text}. 1 more danger. Also ${visible}. ${folded}`);
   });
 
   it('counts every unchanged hard Danger but repeats unknown and unmeasured Dangers', () => {
     const unknown = { type: null, level: 'warning', text: 'Unrecognised Danger.' } as const;
     const unmeasured = { ...opening(28), ack: { ...opening(28).ack, value: undefined } };
     const saved = alertRun([hardDanger, unknown, unmeasured], { simWarnings: [{ key: 'NO_RECOVERY_DEVICE', message: '' }] });
-    expect(alert(saved, saved)).toBe(`${unknown.text} ${unmeasured.text}. Also 2 unchanged dangers.`);
+    expect(alert(saved, saved)).toBe(`${unknown.text} 1 more danger. Also 2 unchanged dangers.`);
     const first = alert(saved);
     const label = flightNotes(saved, INITIAL_UNITS).warnings[0]!.label;
     expect(first).toContain(`${label}.`);
-    expect(first).toContain(`${NOTE_TYPES[hardDanger.type].label}.`);
+    expect(first).toContain('3 more dangers.');
   });
 
-  it('announces all Dangers on the first flight of a newly opened design', () => {
+  it('counts the additional Dangers on the first flight of a newly opened design', () => {
     const saved = alertRun([hardDanger, opening(28)]);
     const foreign = alertRun([hardDanger, opening(28)], { id: 'foreign', when: 1, warningAckDesignId: 'file-before-open' });
-    const expected = `${NOTE_TYPES[hardDanger.type].label}. ${opening(28).text}.`;
+    const expected = `${NOTE_TYPES[hardDanger.type].label}. 1 more danger.`;
     expect(alert(saved)).toBe(expected);
     expect(alert(saved, previousFlightOf(saved, [saved, foreign]))).toBe(expected);
   });

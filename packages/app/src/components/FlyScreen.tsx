@@ -3,10 +3,10 @@ import { savedConfigLabel, type SavedConfig } from '../model/design.js';
 import { recordedConfiguration, runConfigurationLabel } from '../services/runConfiguration.js';
 import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasLegacyLaunchPeers, runMotorName } from '../services/batchLoadout.js';
 import { noSavedConfigurationsText } from '../services/flightState.js';
-import { FLIGHT_SETUP_CAUTIONS } from '../services/noteTypes.js';
+import { FLIGHT_SETUP_CAUTIONS, noteClass } from '../services/noteTypes.js';
 import { LaunchOverrideWarning, type LaunchOverrideProps } from './LaunchOverrideWarning.js';
 import { GroundWindNote } from './GroundWindNote.js';
-import { useId, useRef } from 'react';
+import { useId, useMemo, useRef } from 'react';
 import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { groundWindAdvice } from '../services/flightAdvisories.js';
 import { windProfileSummary } from '../services/windProfile.js';
@@ -41,6 +41,8 @@ import { WeatherCredit } from './WeatherCredit.js';
 import { stabilityGlyphClass } from './StatTiles.js';
 import { TreeSchematic } from './TreeSchematic.js';
 
+const NO_CONFIGS: SavedConfig[] = [];
+
 /**
  * The phone home screen (S4, batch 08-21c): launch-centered, per the owner's
  * working-backwards steer — the field workflow is "confirm stability, check
@@ -50,7 +52,7 @@ import { TreeSchematic } from './TreeSchematic.js';
  */
 export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onLaunchChange,
   onLaunch, simulating, overrideSummary, onShowOverride, recovery, unresolvedLoadout, canLaunch, launchPendingLabel, onChangeMotor, onCompare, canCompare,
-  staleModel, changedSince, onGetWeather, weather, configs = [], activeConfigId = null,
+  staleModel, changedSince, onGetWeather, weather, configs = NO_CONFIGS, activeConfigId = null,
    hasWorkingSettings = false, onApplyConfig, onClearConfig, thrustWarnings = [], configurationLoading = false,
    completeLoadout = true, warningAck, previousFlight }: LaunchOverrideProps & {
   warningAck?: WarningAckControls;
@@ -120,6 +122,10 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
   const { prefs } = usePrefs();
   const safetyDisclosure = run ? runSafetyLimitsDisclosure(run, prefs.units) : '';
   const flightNoteData = run ? flightNotes(run, prefs.units) : undefined;
+  const warningTexts = new Set(flightNoteData?.warnings.filter(w => w.tier === 'danger').map(w => w.text));
+  const configLabels = useMemo(() => new Map(configs.map(c => [c, savedConfigLabel(c, tree)])), [configs, tree]);
+  const sortedConfigs = useMemo(() => sortConfigurations(configs, prefs.configurationSort, c => configLabels.get(c)!),
+    [configs, prefs.configurationSort, configLabels]);
   const motorButton = useRef<HTMLButtonElement>(null);
   const staleWeather = weather ? staleness(launch, weather) : null;
   const weatherReceipt = weatherReceiptText(launch, weather);
@@ -218,7 +224,8 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
                 ...w, label: [w.label, w.detail].filter(Boolean).join(' '),
                 content: <><strong>{w.label}.</strong> {w.detail}</>,
               })),
-              ...(flightNoteData?.comments ?? []).filter(c => FLIGHT_SETUP_CAUTIONS.includes(c.type ?? ''))
+              ...(flightNoteData?.comments ?? []).filter(c => FLIGHT_SETUP_CAUTIONS.includes(c.type ?? '')
+                || (c.tier === 'danger' && noteClass(c.type) !== 'advice' && !warningTexts.has(c.text)))
                 .map(c => ({ ...c, label: c.text, content: c.text })),
             ]} />
           <div className="fly-stats">
@@ -265,8 +272,8 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
                 const commit = config ? () => onApplyConfig?.(config) : value === 'none' ? onClearConfig : undefined;
                 if (commit) handoffFocusAfterCommit(e.currentTarget, commit, () => motorButton.current);
               }}>
-              {sortConfigurations(configs, prefs.configurationSort, c => savedConfigLabel(c, tree)).map(c => <option key={c.id} value={`config:${c.id}`}>
-                {savedConfigLabel(c, tree)}{c.isDefault ? ' — file default' : ''}
+              {sortedConfigs.map(c => <option key={c.id} value={`config:${c.id}`}>
+                {configLabels.get(c)}{c.isDefault ? ' — file default' : ''}
               </option>)}
               {hasWorkingSettings && !configs.some(c => c.id === activeConfigId)
                 && <option value="working" disabled>Working settings (not saved)</option>}
