@@ -26,6 +26,7 @@ import { resolveFlightState } from './flightState.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { runExportContext } from './runExportContext.js';
 import { carryWeatherProvenance, type WeatherSnapshot } from './weatherSnapshot.js';
+import * as transitionRadii from '../tree/transitionRadii.js';
 
 it.each([false, true])('Dec21:S7d-g1 prints the same weather credit as the component (GeoNames: %s)', geoNames => {
   expect(weatherCreditHtml(geoNames)).toBe(renderToStaticMarkup(createElement(WeatherCredit, { geoNames })));
@@ -47,6 +48,25 @@ const run = { id: 'selected', rocket: 'Earlier design', motor: 'F40', manufactur
 const input = { tree, info, units: IMPERIAL_UNITS, radiusMode: 'diameter' as const,
   stabilityUnit: 'both' as const, withMotors: true, appVersion: 'test', run, changedSince: ['the design'], };
 function doc(html: string) { return new DOMParser().parseFromString(html, 'text/html').body; }
+
+it('reuses transition radii for ring dimensions and print fit advice', () => {
+  const rings: ComponentNode[] = Array.from({ length: 32 }, (_, i) => ({
+    type: 'centeringring', id: `ring-${i}`, length: 0.003, innerRadius: 0.005,
+  }));
+  const tree: RocketTree = { components: [{ type: 'stage', children: [
+    { type: 'bodytube', length: 0.3, outerRadius: 0.025 },
+    { type: 'transition', id: 'transition', length: 0.1, aftRadius: 0.03, children: rings },
+  ] }] };
+  const resolve = vi.spyOn(transitionRadii, 'resolveTransitionRadii');
+  try {
+    const html = designPrintHtml({ ...input, tree, run: null });
+    expect(html.match(/Opening diameter:/g)).toHaveLength(32);
+    // Three other report calculations also resolve radii once each.
+    expect(resolve).toHaveBeenCalledTimes(4);
+  } finally {
+    resolve.mockRestore();
+  }
+});
 
 it.each([undefined, 0.00025, 0.0005, 0.005])('Dec21:S7c-b9 prints max diameter only for a qualifying airframe (%s m radius)', outerRadius => {
   const tree: RocketTree = { components: outerRadius === undefined ? [] : [{ type: 'bodytube', outerRadius }] };

@@ -4,7 +4,7 @@ import { groupText, highestTier, infoLine, withoutLines } from './importNotes.js
 import { overrideFor } from './flightState.js';
 import type { MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { loadoutRefusalEvidence, savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
-import { motorMounts, primaryMountOf } from '../tree/treeModel.js';
+import { motorMounts, primaryMountSelector } from '../tree/treeModel.js';
 import { adoptsRefPadMass, assignMotorRecord } from './configSync.js';
 import { loadExMotorIdentities } from './exMotors.js';
 import { ignitionDefaultFor } from './ignitionDefault.js';
@@ -157,8 +157,9 @@ export function assignMotorRecords(
 ): Record<string, MountMotor> {
   return assignMotorRecord(prev, targetMountId, plan.fresh, {
     tree,
-    primaryMountId: primaryMountOf(tree, motorMounts(tree)
-      .map((m) => m.id).filter((id): id is string => typeof id === 'string' && Object.hasOwn(prev, id))),
+    // Only a dropped reference can satisfy a sentinel on the old primary.
+    primaryMountId: plan.droppedRef ? primaryMountSelector(tree)(motorMounts(tree)
+      .map((m) => m.id).filter((id): id is string => typeof id === 'string' && Object.hasOwn(prev, id))) : null,
     droppedRef: plan.droppedRef,
     remainingRefs: plan.remainingRefs,
   });

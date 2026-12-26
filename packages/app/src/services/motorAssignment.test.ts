@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RocketTree } from '@online-openrocket/engine';
-import type { SavedConfig } from '../model/design.js';
+import type { MountMotor, SavedConfig } from '../model/design.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { testMotor } from './autoDelay.testSupport.js';
 import { assignMotorRecords, planMotorAssignment, retireLoadoutNote } from './motorAssignment.js';
@@ -14,6 +14,18 @@ const tree: RocketTree = { components: [
 ] };
 const pickedMotor = testMotor(false, 5);
 const picked = { ...pickedMotor, meta: { ...pickedMotor.meta, manufacturer: 'Test' } };
+
+it('does not rank loaded mounts when a peer assignment drops no file reference', () => {
+  const mounts = Array.from({ length: 32 }, (_, i) => ({ type: 'innertube' as const, id: `mount-${i}`, motorMount: true }));
+  let visits = 0;
+  const tree: RocketTree = { components: [{ type: 'stage', get children() { visits++; return mounts; } }] };
+  let motors: Record<string, MountMotor> = { [mounts[0]!.id]: picked };
+  for (const mount of mounts.slice(1)) {
+    motors = assignMotorRecords(motors, tree, mount.id, { fresh: picked, droppedRef: undefined, remainingRefs: {} });
+  }
+  expect(Object.keys(motors)).toEqual(mounts.map(mount => mount.id));
+  expect(visits).toBe(0);
+});
 const ref: OrkMotorRef = { mountId: 'a', designation: 'test', manufacturer: 'Test',
   diameter: 0.029, length: 0.1, delay: 5, padMassKg: 2 };
 const configs: SavedConfig[] = [{ id: 'A', name: 'Imported', isDefault: true, motors: {}, motorLoadoutRefusal: 'ambiguous' }];

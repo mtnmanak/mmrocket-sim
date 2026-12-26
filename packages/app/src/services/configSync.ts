@@ -16,7 +16,7 @@ import { stableJson } from './dirtyState.js';
 import {
   LEGACY_PAD_MASS_KEY, motorIdentity, motorSetIdentity, parseSetIdentity, rekeyUnmatched,
 } from './hardwareMass.js';
-import { findNode, motorMounts, mountMotorCount, primaryMountOf } from '../tree/treeModel.js';
+import { cachedMountMotorCount, findNode, motorMounts, mountMotorCount, primaryMountOf } from '../tree/treeModel.js';
 
 /** Create is a copy of the working set, never a write-back into its old owner. */
 export function createLoadedConfig(state: {
@@ -220,18 +220,22 @@ export function scaleConfigStageMass(
   scaledTree?: RocketTree,
   units: UnitSelection = INITIAL_UNITS,
 ): SavedConfig[] {
+  const count = diagnostics ? cachedMountMotorCount(tree) : undefined;
   if (diagnostics) {
     const finalTree = scaledTree ?? scaleRocket(tree, factor, { units }).tree;
+    const finalCount = finalTree === tree ? count : cachedMountMotorCount(finalTree);
     for (const c of configs) {
       if (c.id === activeId || !Object.keys(c.motors).length) continue;
       const assignedMotorDiameters = Object.fromEntries(Object.entries(c.motors).map(([id, m]) => [id, m.spec.diameter]));
+      let label: string | undefined;
       for (const mount of previewMounts(finalTree, 1, { assignedMotorDiameters })) {
         if (mount.motorMm === null || mount.motorStillFits) continue;
         diagnostics.needsAttention = true;
         const fit = mount.motorFitOutsideMm === null
           ? `the ${motorDimensionText(mount.finalBoreMm, units)} bore`
           : `within the ${motorDimensionText(mount.motorFitOutsideMm, units)} outside diameter`;
-        diagnostics.notes.push(`Configuration ${noteField(savedConfigLabel(c, finalTree))}: ${noteField(mount.name)}: the ${motorDimensionText(mount.motorMm, units)} motor no longer fits ${fit}. Choose another motor on Motors & Configuration before flying.`);
+        label ??= noteField(savedConfigLabel(c, finalTree, undefined, finalCount));
+        diagnostics.notes.push(`Configuration ${label}: ${noteField(mount.name)}: the ${motorDimensionText(mount.motorMm, units)} motor no longer fits ${fit}. Choose another motor on Motors & Configuration before flying.`);
       }
     }
   }
@@ -242,7 +246,10 @@ export function scaleConfigStageMass(
         name: findNode(tree, id)?.name, ...values })) }, factor, { units });
     if (diagnostics && c.id !== activeId) {
       const notes = snapshots.componentNotes ?? [];
-      diagnostics.notes.push(...notes.map(note => `Configuration ${noteField(savedConfigLabel(c, tree))}: ${note}`));
+      if (notes.length) {
+        const label = noteField(savedConfigLabel(c, tree, undefined, count));
+        diagnostics.notes.push(...notes.map(note => `Configuration ${label}: ${note}`));
+      }
       diagnostics.needsAttention ||= snapshots.needsAttention || notes.some(note => note.includes('re-weigh'));
     }
     return { ...c, stageMassOverrides: Object.fromEntries(snapshots.tree.components.map(s =>

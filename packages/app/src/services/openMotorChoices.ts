@@ -12,7 +12,7 @@ import { exToDbEntry, exToMotorSpec, type ExMotor } from './exMotors.js';
 import { looseDesignation } from './designationText.js';
 import { defaultDelay } from './thrustcurve.js';
 import { canDrillToDelay, delayPolicy, fixedPluggedOnly, listedDmsDelayOutsideRange, policyDelayOptions } from './motorDelayPolicy.js';
-import { findNode, kernelStageIdByNode, motorMounts, mountName } from '../tree/treeModel.js';
+import { cachedMountMotorCount, findNode, kernelStageIdByNode, motorMounts, mountName } from '../tree/treeModel.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { lookupTable } from './xmlUtil.js';
 import type { DesignSnapshot } from './dirtyState.js';
@@ -59,16 +59,26 @@ export type OpenMotorState = Pick<DesignSnapshot, 'mountMotors' | 'savedConfigs'
 /** Answers establish file origin only at the locations named by the file question. */
 export function refreshOpenMotorFileIds(tree: DesignSnapshot['tree'], state: OpenMotorState,
   activeConfigId: string | null, groups: OpenMotorIdentity[]): DesignSnapshot['tree'] {
-  const changedMounts = new Set(groups.flatMap(g => g.locations.map(l => l.mountId)));
+  const changedMounts = new Set<string>();
+  const answered = new Map<string | null, Set<string>>();
+  for (const group of groups) for (const { configId, mountId } of group.locations) {
+    changedMounts.add(mountId);
+    let mounts = answered.get(configId);
+    if (!mounts) answered.set(configId, mounts = new Set());
+    mounts.add(mountId);
+  }
+  const previousIds = new Map([...changedMounts].map(id => {
+    const ids = findNode(tree, id)?.['fileMotorIds'];
+    return [id, new Set(Array.isArray(ids) ? ids : [])];
+  }));
   const sets = [{ configId: activeConfigId, motors: state.mountMotors },
     ...state.savedConfigs.map(c => ({ configId: c.id, motors: c.motors }))];
   const fileSets = sets.map(({ configId, motors }) => Object.fromEntries(Object.entries(motors).filter(([mountId, motor]) => {
     if (!changedMounts.has(mountId)) return false;
-    const previous = findNode(tree, mountId)?.['fileMotorIds'];
     // Keep other known file choices on this mount, but do not promote an
     // unrelated working/link motor just because it shares the answered mount.
-    return (Array.isArray(previous) && previous.includes(motor.meta.motorId ?? motor.meta.exMotorId))
-      || groups.some(g => g.locations.some(l => l.configId === configId && l.mountId === mountId));
+    return previousIds.get(mountId)!.has(motor.meta.motorId ?? motor.meta.exMotorId)
+      || answered.get(configId)?.has(mountId);
   })));
   return refreshFileMotorIds(tree, fileSets, false, changedMounts);
 }
@@ -83,10 +93,17 @@ const identityKey = (ref: OrkMotorRef, candidates: readonly MotorDbEntry[]) => J
 export function collectOpenMotorIdentities(
   imported: ImportedDesign, resolved: ResolvedImportMotors, snapshot: DesignSnapshot,
 ): OpenMotorIdentity[] {
-  const groups = new Map<string, OpenMotorIdentity>();
+  const groups = new Map<string, { identity: OpenMotorIdentity; labels: Set<string> }>();
   const sets: { configId: string | null; motors: Record<string, OrkMotorRef> }[] = (imported.configs ?? []).map(c => ({ configId: c.id, motors: c.motors }));
   if (!imported.chosenConfigId) sets.push({ configId: null, motors: imported.motors });
   const mounts = motorMounts(snapshot.tree);
+  const mountNumbers = new Map<string | undefined, number>();
+  mounts.forEach((mount, index) => {
+    if (!mountNumbers.has(mount.id)) mountNumbers.set(mount.id, index + 1);
+  });
+  const mountLabels = new Map<string, string>();
+  const configLabels = new Map<string | null, string>();
+  const count = cachedMountMotorCount(snapshot.tree);
   for (const set of sets) {
     for (const [mountId, ref] of Object.entries(set.motors)) {
       const result = set.configId === (imported.chosenConfigId ?? null)
@@ -100,19 +117,30 @@ export function collectOpenMotorIdentities(
       const key = identityKey(ref, candidates);
       let group = groups.get(key);
       if (!group) {
-        group = { key, ref, candidates: [...candidates], locations: [], carriedBy: [] };
+        group = { identity: { key, ref, candidates: [...candidates], locations: [], carriedBy: [] }, labels: new Set() };
         groups.set(key, group);
       }
-      group.locations.push({ configId: set.configId, mountId, ref, candidates, makerNote: result.otherMakerNote });
-      const config = snapshot.savedConfigs.find(c => c.id === set.configId);
-      const number = mounts.findIndex(m => m.id === mountId) + 1;
-      const mount = noteText(mountName(findNode(snapshot.tree, mountId)));
-      const configuration = config ? noteText(savedConfigLabel(config, snapshot.tree)) : 'Loaded motors';
-      const label = `${mount}${number ? ` (mount ${number})` : ''} — ${configuration}`;
-      if (!group.carriedBy.includes(label)) group.carriedBy.push(label);
+      group.identity.locations.push({ configId: set.configId, mountId, ref, candidates, makerNote: result.otherMakerNote });
+      let configuration = configLabels.get(set.configId);
+      if (configuration === undefined) {
+        const config = snapshot.savedConfigs.find(c => c.id === set.configId);
+        configuration = config ? noteText(savedConfigLabel(config, snapshot.tree, undefined, count)) : 'Loaded motors';
+        configLabels.set(set.configId, configuration);
+      }
+      let mount = mountLabels.get(mountId);
+      if (mount === undefined) {
+        const number = mountNumbers.get(mountId);
+        mount = `${noteText(mountName(findNode(snapshot.tree, mountId)))}${number ? ` (mount ${number})` : ''}`;
+        mountLabels.set(mountId, mount);
+      }
+      const label = `${mount} — ${configuration}`;
+      if (!group.labels.has(label)) {
+        group.labels.add(label);
+        group.identity.carriedBy.push(label);
+      }
     }
   }
-  return [...groups.values()];
+  return [...groups.values()].map(({ identity }) => identity);
 }
 
 export async function applyOpenMotorChoices(

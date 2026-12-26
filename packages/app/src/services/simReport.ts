@@ -1443,8 +1443,9 @@ export const AERO_MODEL_CHANGED = 'the aerodynamics model';
 function runMatchesDelayPolicy(run: SimRun, cur: DesignMatchKey): boolean | null {
   const r = delaysAtCurrentMounts(run, cur.mountPaths);
   if (!validDelayResolution(r) || !cur.delayMounts
-    || r.mounts.length !== cur.delayMounts.length
-    || !cur.delayMounts.every((m) => r.mounts.some((flown) => flown.mountId === m.mountId))) return null;
+    || r.mounts.length !== cur.delayMounts.length) return null;
+  const recordedIds = new Set(r.mounts.map(m => m.mountId));
+  if (!cur.delayMounts.every(m => recordedIds.has(m.mountId))) return null;
   return resolutionMatchesPolicy(r, cur.delayMounts);
 }
 
@@ -1506,31 +1507,50 @@ export function runComparisonKeys<T extends ShareComparisonKeys>(run: Comparison
 export function previousAutoDelayRun(runs: readonly SimRun[], cur: DesignMatchKey, mountId: string,
   motor: MountMotor | undefined, motorIdentity: string | undefined,
 ): SimRun | undefined {
+  return previousAutoDelayRuns(runs, cur, new Map([[mountId, { motor, motorIdentity }]])).get(mountId);
+}
+
+/** Find the first applicable Auto run for each requested mount in history order. */
+export function previousAutoDelayRuns(runs: readonly SimRun[], cur: DesignMatchKey,
+  mounts: ReadonlyMap<string, { motor: MountMotor | undefined; motorIdentity: string | undefined }>,
+): Map<string, SimRun> {
+  const previous = new Map<string, SimRun>();
   for (const run of runs) {
+    if (previous.size === mounts.size) break;
     const { saved, current, positioned } = runComparisonKeys(run, cur);
     if (saved.designKey !== current.designKey) continue;
     const reopened = positioned && !runMatchesSessionDesignKey(run, cur);
     const delayResolution = delaysAtCurrentMounts(run, positioned ? cur.mountPaths : undefined);
     if (!validDelayResolution(delayResolution)) continue;
-    const mount = delayResolution.mounts.find(d => d.mountId === mountId && d.mode === 'auto');
-    if (!mount || (reopened && saved.motorSetKey !== current.motorSetKey && mount.motorIdentity !== motorIdentity)) continue;
-    const path = reopened ? cur.mountPaths?.get(mountId) : undefined;
-    const recordedId = reopened
-      ? (path && run.delayResolution?.mounts.find(d => d.mountPath === path)?.mountId)
-      : mountId;
-    if (!recordedId) continue;
-    if (run.motorDataKeys && typeof run.motorDataKeys === 'object' && !Array.isArray(run.motorDataKeys)) {
-      const key = ownEntry(run.motorDataKeys, recordedId);
-      // The fingerprint itself includes the mount ID. Use the recorded ID for
-      // the current curve at the same path so the hashes are comparable.
-      const currentKey = reopened && motor ? motorDataKeyOf([[recordedId, motor]]) : ownEntry(cur.motorDataKeys, mountId);
-      if (key === undefined || key !== currentKey) continue;
-    } else if (saved.motorDataKey !== undefined
-      ? saved.motorDataKey !== current.motorDataKey
-      : saved.motorSetKey !== current.motorSetKey && mount.motorIdentity !== motorIdentity) continue;
-    return { ...run, delayResolution };
+    const idsByPath = new Map<string, string>();
+    if (reopened) for (const { mountId, mountPath } of run.delayResolution?.mounts ?? []) {
+      if (mountPath && !idsByPath.has(mountPath)) idsByPath.set(mountPath, mountId);
+    }
+    let matchedRun: SimRun | undefined;
+    for (const mount of delayResolution.mounts) {
+      const { mountId } = mount;
+      if (mount.mode !== 'auto' || previous.has(mountId)) continue;
+      const requested = mounts.get(mountId);
+      if (!requested) continue;
+      const { motor, motorIdentity } = requested;
+      if (reopened && saved.motorSetKey !== current.motorSetKey && mount.motorIdentity !== motorIdentity) continue;
+      const path = reopened ? cur.mountPaths?.get(mountId) : undefined;
+      const recordedId = reopened ? (path && idsByPath.get(path)) : mountId;
+      if (!recordedId) continue;
+      if (run.motorDataKeys && typeof run.motorDataKeys === 'object' && !Array.isArray(run.motorDataKeys)) {
+        const key = ownEntry(run.motorDataKeys, recordedId);
+        // The fingerprint itself includes the mount ID. Use the recorded ID for
+        // the current curve at the same path so the hashes are comparable.
+        const currentKey = reopened && motor ? motorDataKeyOf([[recordedId, motor]]) : ownEntry(cur.motorDataKeys, mountId);
+        if (key === undefined || key !== currentKey) continue;
+      } else if (saved.motorDataKey !== undefined
+        ? saved.motorDataKey !== current.motorDataKey
+        : saved.motorSetKey !== current.motorSetKey && mount.motorIdentity !== motorIdentity) continue;
+      matchedRun ??= { ...run, delayResolution };
+      previous.set(mountId, matchedRun);
+    }
   }
-  return undefined;
+  return previous;
 }
 
 /** Available per-mount fingerprints remain motor evidence, independent of delay policy. */

@@ -19,10 +19,11 @@ import { defaultTree, motorMounts } from '../tree/treeModel.js';
 import { exToDbEntry, parseEng, type ExMotor } from './exMotors.js';
 import { planConfigSwitch, resolveImportMotors, type ImportedDesign } from './importApply.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
-import { applyOpenMotorChoices, collectOpenMotorIdentities, commitOpenMotorChoices, type OpenMotorState } from './openMotorChoices.js';
+import { applyOpenMotorChoices, collectOpenMotorIdentities, commitOpenMotorChoices, refreshOpenMotorFileIds, type OpenMotorState } from './openMotorChoices.js';
 import { importRkt } from './rocksimFile.js';
 import { labelMotor, listedCustomDmsMotor } from './motorLabels.testSupport.js';
 import * as thrustcurve from './thrustcurve.js';
+import * as design from '../model/design.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const fetchSpec = vi.fn<typeof fetchSpecByDigest>(async (row, delay) => ({
@@ -104,7 +105,7 @@ it.each(['alternate', 'empty', 'empty with an unmatched mount'] as const)('W2-a 
   expect(next.stagingNotes?.previousNotes.join(' ')).toContain('different delays');
 });
 
-async function fixture(source = ref, working = { m: source, n: source }, exMotors: ExMotor[] = []) {
+async function fixture(source = ref, working: Record<string, typeof ref> = { m: source, n: source }, exMotors: ExMotor[] = []) {
   const imported: ImportedDesign = {
     name: 'Two mounts', tree: { components: [] }, notes: ['Keep this unrelated warning.'],
     chosenConfigId: 'a', motors: working,
@@ -129,6 +130,39 @@ function offerCatalogueRow(group: Awaited<ReturnType<typeof fixture>>['groups'][
   return { ...group, candidates: [...group.candidates, row],
     locations: group.locations.map(location => ({ ...location, candidates: [...location.candidates ?? [], row] })) };
 }
+
+it('formats each maker question configuration once and preserves carrier order', async () => {
+  const motors = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`mount-${i}`, ref]));
+  const { imported, resolved, snapshot } = await fixture(ref, motors, [shortFixture,
+    { ...shortFixture, motorId: `${shortFixture.motorId}-variant` }]);
+  snapshot.tree = { components: [{ type: 'stage', children: Object.keys(motors).map((id, i) => ({
+    type: 'innertube', id, name: `Tube ${i}`, motorMount: true,
+  })) }] };
+  const label = vi.spyOn(design, 'savedConfigLabel');
+  try {
+    const group = collectOpenMotorIdentities(imported, resolved, snapshot)[0]!;
+    expect(group.carriedBy.slice(0, 32)).toEqual(Object.keys(motors).map((_, i) => `Tube ${i} (mount ${i + 1}) — First`));
+    expect(label).toHaveBeenCalledTimes(2);
+  } finally {
+    label.mockRestore();
+  }
+});
+
+it('indexes answered maker locations before refreshing file motor IDs', async () => {
+  const { state } = await fixture();
+  const mounts = Array.from({ length: 32 }, (_, i) => ({
+    type: 'innertube' as const, id: `mount-${i}`, motorMount: true, outerRadius: 0.01, thickness: 0.001,
+  }));
+  const tree: RocketTree = { components: [{ type: 'stage', children: mounts }] };
+  const chosen = state.mountMotors.m!;
+  const mountMotors = Object.fromEntries(mounts.map(m => [m.id, chosen]));
+  let reads = 0;
+  const locations = mounts.map(m => ({ get configId() { reads++; return null; }, mountId: m.id, ref }));
+  const result = refreshOpenMotorFileIds(tree, { ...state, mountMotors, savedConfigs: [] }, null,
+    [{ key: 'question', ref, candidates: catalogue, carriedBy: [], locations }]);
+  expect(result.components[0]!.children!.map(m => m['fileMotorIds'])).toEqual(mounts.map(() => [chosen.meta.motorId]));
+  expect(reads).toBe(32);
+});
 
 describe('ask at open choices', () => {
   it('ORK111-EXIT keeps an exit when the file’s own EX motor is found and drops it on a catalogue substitute', async () => {
