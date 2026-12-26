@@ -80,7 +80,7 @@ type ParsedCurve = { ex: ExMotor; cautions: string[]; points: number; figures: F
 function shortReason(message: string): string {
   const text = Array.from(noteText(message.trim().replace(/\.$/, '')));
   if (text.length <= REASON_LIMIT) return text.join('');
-  const cut = text.slice(0, REASON_LIMIT).join('').replace(/\[U\+[0-9A-F]*$/, '');
+  const cut = text.slice(0, REASON_LIMIT).join('').replace(/\[(?:U(?:\+[0-9A-F]*)?)?$/, '');
   return `${cut}…${cut.split('“').length > cut.split('”').length ? '”' : ''}`;
 }
 

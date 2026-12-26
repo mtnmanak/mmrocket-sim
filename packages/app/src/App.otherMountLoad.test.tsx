@@ -630,6 +630,7 @@ it.each([2, 12])('round 4 Undo restores RASAero mass, CG and bookkeeping after a
   const before = stored();
   expect(before.tree.components[0]!.overrideMass).toBeCloseTo(9);
   await click('Load into 1 mount'); act(flush);
+  expect(document.body.textContent).toMatch(/launch weight/i);
   const loaded = stored().tree.components[0]!;
   if (mass === 2) {
     expect(loaded.overrideMass).toBeCloseTo(8);

@@ -6,6 +6,7 @@ import { mountMotorFromDb } from './motorMatch.js';
 import { otherMountMotor, otherMountPlan, otherMountShape, otherMountStageChanges, otherMountStagesHold,
   restoreOtherMounts, restoreOtherMountStages } from './otherMountLoad.js';
 import { fitsMount, MOTOR_DB } from './motorDb.js';
+import { assignmentExit } from './motorAssignment.js';
 import { delayPolicy, delayConstraint, delayOptions } from './motorDelayPolicy.js';
 import { defaultDelay } from './thrustcurve.js';
 
@@ -51,6 +52,20 @@ it('126 uses browser diameter fit, source bore class, and the exact mount length
   expect(plan.skipped).toEqual([{ id: 'short', name: 'short', reason: 'short', limit: motor.spec.length - 1e-8 },
     { id: 'narrow', name: 'narrow', reason: 'narrow' }, { id: 'other bore', name: 'other bore', reason: 'bore' },
     { id: 'zero', name: 'zero', reason: 'short', limit: 0 }]);
+});
+
+it.each(['KBA', 'Kosdon'])('round 4 keeps the exit of the same %s motor and offers nothing in its place', maker => {
+  const row = MOTOR_DB.find(r => r.manufacturerAbbrev === maker && Number.isFinite(defaultDelay(r)))!;
+  const delay = defaultDelay(row)!;
+  const loaded = mountMotorFromDb(row, { ...motor.spec, designation: row.designation, diameter: row.diameter / 1000, length: row.length / 1000,
+    ejectionDelay: delay }, delay, motor.ignition);
+  const target = { ...loaded, meta: { ...loaded.meta, orkManufacturer: 'Kosdon by AeroTech', statedNozzleExitM: 0.011 } };
+  const design = tree([mount('target', row.diameter / 1000)]);
+  design.components[0]!.children![0] = mount('source', row.diameter / 1000);
+  expect(otherMountPlan(design, { source: loaded, target }, 'source').targets).toEqual([]);
+  const fresh = { ...loaded };
+  expect(assignmentExit(undefined, target, fresh, String, true)).toBeUndefined();
+  expect(fresh.meta.statedNozzleExitM).toBe(0.011);
 });
 
 it('126 compares catalogue/EX identity, flown spec and delay, independently of object key order', () => {

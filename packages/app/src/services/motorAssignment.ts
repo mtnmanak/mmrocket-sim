@@ -64,6 +64,11 @@ export function assignmentExit(droppedRef: OrkMotorRef | undefined, replaced: Mo
     fresh.meta = { ...fresh.meta, statedNozzleExitM: exit };
     return;
   }
+  // One catalogue row on both mounts, whatever the file calls its maker ("Kosdon by AeroTech" names two).
+  if (fromOtherMount && !isEx && previous?.meta.motorId !== undefined && previous.meta.motorId === fresh.meta.motorId) {
+    fresh.meta = { ...fresh.meta, statedNozzleExitM: exit };
+    return;
+  }
   if (baseDesignation(source.designation) !== baseDesignation(designation)) return;
   const maker = droppedRef
     ? displayNamedMotorManufacturer(droppedRef.manufacturer) ?? displayNamedMotorManufacturer(droppedRef.exDefinition?.realManufacturer)

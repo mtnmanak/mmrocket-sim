@@ -369,11 +369,15 @@ it('round 4 names the motor in each parser caution and uses plain words for mass
 });
 
 it('round 4 cuts a long reason outside an escape marker and closes its quotation', async () => {
-  const contents = curve({ code: 'x' }).replace('t="0.1"', `t="${'a'.repeat(5)}"`);
-  const long = curve().replace('</engine>', `</${'z'.repeat(400)}>`);
-  for (const [text, end] of [[contents, /time=“aaaaa”\)\.$/], [long, /not valid XML\.$/]] as const) {
-    const plan = await planHeadlessImport(await parse(archive(design(unknownMotor), { [member()]: strToU8(text) })));
-    expect(plan.note.group.lines.find(line => line.kind === 'I12.motor-not-loaded')?.text).toMatch(end);
+  // Each quotation mark becomes a marker of eight characters, so the eight lead-ins cut one at every place.
+  for (const lead of ['', 'a', 'ab', 'abc', 'abcd', 'abcde', 'abcdef', 'abcdefg']) {
+    const contents = curve().replace('propWt="10"', `propWt="${lead}${'“'.repeat(40)}"`);
+    const plan = await planHeadlessImport(await parse(archive(design(unknownMotor), { [member()]: strToU8(contents) })));
+    const text = plan.note.group.lines.find(line => line.kind === 'I12.motor-not-loaded')?.text ?? '';
+    const reason = text.split('could not be used: ')[1]!;
+    expect(reason).toMatch(/^propellant mass “.*…”?\.$/);
+    expect(reason).not.toMatch(/\[(?!U\+201C\])/);
+    expect(reason.split('“')).toHaveLength(reason.split('”').length);
   }
 });
 
