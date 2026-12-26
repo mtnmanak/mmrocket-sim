@@ -1471,8 +1471,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/orkLargeFile.ts': 14,
     // OR2611-6: ZIP attachment budgets and the file-curve size, count and provenance notes.
     'services/zipMember.ts': 5,
-    'services/exMotorArchive.ts': reviewedCensus.app['services/exMotorArchive.ts'] + 1, // v0.265 names a stored motor whose data outgrows its curve; a refusal note, no measured pair.
-    'services/exMotorLimits.ts': reviewedCensus.app['services/exMotorLimits.ts'] + 1, // v0.265 text limit of 1,024 characters; a refusal note, no measured pair.
+    'services/exMotorArchive.ts': reviewedCensus.app['services/exMotorArchive.ts'] + 1, // v0.264 names a stored motor whose data outgrows its curve; a refusal note, no measured pair.
+    'services/exMotorLimits.ts': reviewedCensus.app['services/exMotorLimits.ts'] + 1, // v0.264 text limit of 1,024 characters; a refusal note, no measured pair.
     'services/fileMotorCurve.ts': 2, // Round 3 #6 budgets attached points only. App archives keep their existing limits.
     'services/sessionFlightLayers.ts': 1,
     // The canonicalizer has two markup literals (closing the XML declaration

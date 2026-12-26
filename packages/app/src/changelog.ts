@@ -40,20 +40,6 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
-    "version": "0.265",
-    "date": "2026-12-25",
-    "title": "A limit for the motors stored in design files",
-    "summary": [
-      "A motor stored inside an .ork is now left out when its name, maker or delay list is longer than 1,024 characters, and a note says so.",
-      "A small crafted file could otherwise keep the app busy for a minute or use up its memory.",
-      "Real motors have at most a few dozen characters there, so no real design is affected."
-    ],
-    "items": [
-      "A LIMIT FOR STORED MOTORS. An .ork can hold the data of its own motors: the thrust curves of an OpenRocket 26.11 file, or your imported motors when you save from the app. The app copies that data for every flight configuration that uses the motor. A crafted file of 4 kB with a very long delay list kept the app busy for more than 40 seconds, and one with a very long maker name used more than 1 GB of memory. Such a motor is now left out, the rest of the design opens, and a note gives the reason. A motor that holds far more data than its thrust curve needs is left out as well.",
-      "WHO IS AFFECTED. No real design that I know of. The longest of these texts in 292 motor files and OpenRocket 26.11 curves has 30 characters."
-    ]
-  },
-  {
     "version": "0.264",
     "date": "2026-12-25",
     "title": "Motors from the thrust curves in OpenRocket 26.11 files",
@@ -61,7 +47,8 @@ export const CHANGELOG: ChangelogEntry[] = [
       "A design from OpenRocket 26.11 carries the thrust curves of its motors. When the app has no curve of its own for one of those motors, it now flies the one from the file. A note names these motors and says that the app has not checked their curves.",
       "Motors that the app already has a curve for fly as before. If you imported the motor yourself, yours flies, and a caution tells you when the file's curve is different.",
       "If you opened or saved such a design with v0.263 or earlier, open the original 26.11 file again to get its curves.",
-      "When you load a motor by hand that the app could not load, it keeps the nozzle exit that the file states for it, if name, maker and case size agree. Before, that exit was lost without a word."
+      "When you load a motor by hand that the app could not load, it keeps the nozzle exit that the file states for it, if name, maker and case size agree. Before, that exit was lost without a word.",
+      "A motor stored inside an .ork is left out, with a note, when its name, maker or delay list is longer than 1,024 characters. A small crafted file could otherwise keep the app busy for a minute. Real motors have at most a few dozen characters there."
     ],
     "items": [
       "CURVES FROM THE DESIGN FILE. OpenRocket 26.11 stores the thrust curve of each motor inside the .ork file. The app now uses that curve when it has no such motor, when it has the motor but no published curve for it, or when the only match is another maker's motor. In one two-stage design, the upper motor used to be missing and only the booster flew, to 3,814 m; now both stages fly, to 14,359 m. Two of the examples that come with OpenRocket 26.11, Simulation extensions and Simulation scripting, could not be flown at all because of their only motor. They now reach 2,359 and 2,358 m.",
@@ -71,7 +58,9 @@ export const CHANGELOG: ChangelogEntry[] = [
       "NOZZLE EXIT OF A MOTOR LOADED BY HAND. OpenRocket 26.11 files can state a nozzle exit for each motor. If the app could not load the motor and you load it yourself, its exit now stays, provided that name, maker and case size agree. If the name agrees but the rest does not, or can't be confirmed, a caution says that the exit is not used. When you load one motor into several mounts at once, the app checks this for each mount and names every mount whose exit is not used.",
       "MOTOR WEIGHTS. ThrustCurve has new weights for 24 small Jambol and Ultra motors, from the 1/2A0.6 to the F50. The app's motor data now has them. ThrustCurve has no thrust curves for these motors, so no flight changes.",
       "WHAT DOES NOT CHANGE. 148 tester and example files were opened with v0.263 and with this release, and the 126 that fly as they open were flown. All gave the same notes and the same figures.",
-      "KNOWN LIMITS. A curve in the file must hold exactly one motor of the case size that the design states. A single curve can be at most 1 MiB, all curves that the app reads from one file at most 4 MiB. Motors whose curve the app withholds because it is known to be wrong stay empty, also when the file carries a curve for them."
+      "KNOWN LIMITS. A curve in the file must hold exactly one motor of the case size that the design states. A single curve can be at most 1 MiB, all curves that the app reads from one file at most 4 MiB. Motors whose curve the app withholds because it is known to be wrong stay empty, also when the file carries a curve for them.",
+      "A LIMIT FOR STORED MOTORS. An .ork can hold the data of its own motors: the thrust curves of an OpenRocket 26.11 file, or your imported motors when you save from the app. The app copies that data for every flight configuration that uses the motor. A crafted file of 4 kB with a very long delay list kept the app busy for more than 40 seconds, and one with a very long maker name used more than 1 GB of memory. Such a motor is now left out, the rest of the design opens, and a note gives the reason. A motor that holds far more data than its thrust curve needs is left out as well.",
+      "WHO IS AFFECTED. No real design that I know of. The longest of these texts in 292 motor files and OpenRocket 26.11 curves has 30 characters."
     ]
   },
   {
