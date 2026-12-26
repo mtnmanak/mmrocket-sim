@@ -250,7 +250,7 @@ import {
 } from './services/statedLaunchWeight.js';
 import { RecoverySizingPanel } from './components/RecoverySizingPanel.js';
 import {
-  appliedFileDelayNotes, applyConfigSwitchPlan, applyImportPlan, attachedSet, configurationImportNotes, configOntoTree, isFileDelayNote, openShareLink,
+  appliedFileDelayNotes, applyConfigSwitchPlan, applyImportPlan, attachedSet, configurationImportNotes, configOntoTree, isFileDelayNote, isMotorOpenCaution, openShareLink,
   bindPluggedMotorNote, planConfigSwitch, planImport, planNewDesign, resolveImportMotors, starterMotorMayLand, type ImportedDesign,
 } from './services/importApply.js';
 import { ScaleDialog } from './components/ScaleDialog.js';
@@ -5955,7 +5955,7 @@ export function App() {
               const original = prev ? groupOf(prev) : { lines: [] };
               const stagingTexts = new Set(staging?.previousNotes);
               const retired = (line: ImportNote) => line.pluggedMotor !== undefined || stagingTexts.has(line.text)
-                || ((line.kind === 'I12.motor-unconfirmed' || isFileDelayNote(line.kind)) && motorNotes.removed.has(line.text));
+                || ((isMotorOpenCaution(line.kind) || isFileDelayNote(line.kind)) && motorNotes.removed.has(line.text));
               const provisional = original.lines.filter(retired);
               const confirmed = [...motorNotes.added, ...(staging?.lines ?? []),
                 ...provisional.filter(line => line.pluggedMotor && !stagingTexts.has(line.text))]

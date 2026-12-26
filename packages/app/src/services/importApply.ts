@@ -508,6 +508,10 @@ export function unconfirmedNotes(perMount: readonly (string | undefined)[]): str
   return [...counts].map(([n, mounts]) => withMountCount(n, mounts));
 }
 
+/** The codes that motorOpenCautions gives: App retires these lines when an answered motor question replaces them. */
+export const isMotorOpenCaution = (kind: string | undefined): boolean =>
+  kind === 'I12.motor-unconfirmed' || kind === 'I11.motor-nozzle-exit-too-wide';
+
 export function motorOpenCautions(perMount: readonly (string | undefined)[]): ImportNote[] {
   // Match the sentence carried by saved motors, including a mount count and any following file-curve cautions.
   const wideExit = /^Motor \u201c[^\u201d]*\u201d(?: \(\d+ mounts\))?: the file states a [\d.e+-]+ mm nozzle exit, but the case is [\d.e+-]+ mm wide\. The app ignored this exit\./;

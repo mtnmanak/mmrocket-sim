@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { URL as NodeURL } from 'node:url';
 import { act, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +19,7 @@ import { toOrkMotor } from './orkExportMotors.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { defaultTree, motorMounts } from '../tree/treeModel.js';
 import { exToDbEntry, parseEng, type ExMotor } from './exMotors.js';
-import { planConfigSwitch, resolveImportMotors, type ImportedDesign } from './importApply.js';
+import { isMotorOpenCaution, motorOpenCautions, planConfigSwitch, resolveImportMotors, type ImportedDesign } from './importApply.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { applyOpenMotorChoices, collectOpenMotorIdentities, commitOpenMotorChoices, refreshOpenMotorFileIds, type OpenMotorState } from './openMotorChoices.js';
 import { importRkt } from './rocksimFile.js';
@@ -83,6 +85,14 @@ it('codes a too-wide nozzle exit once when the same motor is chosen for two moun
     kind: 'I11.motor-nozzle-exit-too-wide', tier: 'caution',
     text: expect.stringContaining('Motor “F67C” (2 mounts): the file states a 31 mm nozzle exit'),
   }]);
+});
+
+it('App retires every caution that a loaded motor brings when an answer replaces it', () => {
+  const lines = motorOpenCautions(['Motor “A”: the file states a 40 mm nozzle exit, but the case is 29 mm wide. The app ignored this exit.', 'Any other caution.']);
+  expect(lines.map(line => line.kind)).toEqual(['I11.motor-nozzle-exit-too-wide', 'I12.motor-unconfirmed']);
+  expect(lines.every(line => isMotorOpenCaution(line.kind))).toBe(true);
+  const app = readFileSync(new NodeURL('../App.tsx', import.meta.url), 'utf8');
+  expect(app).toContain('((isMotorOpenCaution(line.kind) || isFileDelayNote(line.kind)) && motorNotes.removed.has(line.text))');
 });
 
 it.each(['alternate', 'empty', 'empty with an unmatched mount'] as const)('W2-a stages a clustered RockSim booster from the confirmed %s choice', async choice => {
