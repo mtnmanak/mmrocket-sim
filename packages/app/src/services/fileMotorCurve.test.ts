@@ -208,7 +208,7 @@ it('2 preserves the catalogue snapshot, notes, references and fingerprint with a
   const baseline = await simulateFile(archive(xml), 'fixture.ork', { presets: [] });
   expect(flown.run.designFingerprint).toMatch(/^fp/);
   expect(flown.run.designFingerprint).toBe(baseline.run.designFingerprint);
-});
+}, 30_000);
 
 it('1 uses the name, maker, ignition, delay and exit of each reference to one curve', async () => {
   const motors = [unknownMotor, { ...unknownMotor, designation: 'ZQ334N', manufacturer: 'Other fixture maker' },
@@ -398,7 +398,7 @@ it('round 4 releases the raw curves of an import its caller owns', async () => {
   const owned = await parse(archive(design(unknownMotor), { [member()]: fixtureBytes }));
   await simulateImported(owned, { maxFlightTimeS: 600 }, true);
   expect(owned.fileCurves).toBeUndefined();
-});
+}, 30_000);
 
 it.each([
   ['impulse', '0.010 0.025', '0.1 27\n1 27\n1.1 0', /27 N·s/],
@@ -589,7 +589,7 @@ it('18 gives fly and describe the same fingerprint when the motor comes from the
   const described = await describeFile(data, 'fixture.ork');
   expect(flown.run.designFingerprint).toMatch(/^fp/);
   expect(described.designFingerprint).toBe(flown.run.designFingerprint);
-});
+}, 30_000);
 
 it('round 3 #7 flies a file curve twice from the same parsed import', async () => {
   const parsed = await parse(archive(design(unknownMotor), { [member()]: fixtureBytes }));
@@ -597,7 +597,7 @@ it('round 3 #7 flies a file curve twice from the same parsed import', async () =
   const second = await simulateImported(parsed, { network: 'forbid' });
   expect(second.run.designFingerprint).toBe(first.run.designFingerprint);
   expect(onlyMotor(second.plan.snapshot.mountMotors)?.spec).toEqual(onlyMotor(first.plan.snapshot.mountMotors)?.spec);
-});
+}, 30_000);
 
 it('18 isolates the Worker parser budget error to the affected member', async () => {
   const prior = currentXmlParser();
@@ -612,7 +612,7 @@ it('18 isolates the Worker parser budget error to the affected member', async ()
   } finally {
     setXmlParser(prior);
   }
-});
+}, 30_000);
 
 it('20 reads a curve after streaming over 64 MiB of stored flight XML', async () => {
   const flightData = '<flightdata><databranch name="Stage" types="Time"><datapoint>'

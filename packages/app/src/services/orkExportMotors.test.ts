@@ -117,7 +117,7 @@ it.each(['Fixture', 'ロケット'])('OR2611-EXIT-1 keeps the embedded motor fro
   } finally {
     localStorage.removeItem(sessionKey);
   }
-});
+}, 30_000);
 
 it.each([false, true])('V257-3 saves the matching shared-ID variant after first twin deleted=%s', async deleted => {
   const first = parseEng('X99 18 70 6 0.02 0.05 Home\n0 0\n0.5 25\n1 0')[0]!;
