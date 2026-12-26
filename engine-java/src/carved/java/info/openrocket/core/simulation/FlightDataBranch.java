@@ -60,6 +60,22 @@ public class FlightDataBranch extends DataBranch<FlightDataType> {
 		return baseReliefImpulse;
 	}
 
+	// PATCH C25 (round 2 row 25): SP-8039 tail-off diagnostics, counted per stage evaluation
+	// in AbstractSimulationStepper.applyThrustState (several per RK4 step). All zero, and
+	// never written, with the research switch off. Like the impulse totals, a new
+	// separated branch starts at zero.
+	private final long[] tailoffCounts = new long[TAILOFF_COUNT_NAMES.length];
+	public static final String[] TAILOFF_COUNT_NAMES = { "stageEvaluations", "faded", "clampHits",
+			"closingRamp", "missingThroatStages", "epsAtMostOne", "flightSeparatedOnly", "reliefFaded" };
+
+	void addTailoffCount(int index) {
+		tailoffCounts[index]++;
+	}
+
+	public long getTailoffCount(int index) {
+		return tailoffCounts[index];
+	}
+
 	public double getNozzledCurveImpulse() {
 		return nozzledCurveImpulse;
 	}
@@ -322,6 +338,7 @@ public class FlightDataBranch extends DataBranch<FlightDataType> {
 		clone.baseReliefImpulse = baseReliefImpulse;
 		clone.nozzledCurveImpulse = nozzledCurveImpulse;
 		clone.nozzleTermsEvaluated = nozzleTermsEvaluated;
+		System.arraycopy(tailoffCounts, 0, clone.tailoffCounts, 0, tailoffCounts.length);
 		clone.modID = modID;
 		return clone;
 	}

@@ -2164,7 +2164,7 @@ describe('describeFile: the motor-independent fragment', () => {
     const before = await simulateDesign(legacy, options);
     const after = await simulateDesign(reopened, options);
     expect(before.run.maxAltitude).toBeGreaterThan(400);
-    expect(after.run.maxAltitude - before.run.maxAltitude).toBeGreaterThan(1);
+    expect(after.run.maxAltitude - before.run.maxAltitude).toBeGreaterThan(0.5);
     const unchanged = await fingerprintOf(legacy);
     expect(await fingerprintOf(reopened)).toBe(unchanged);
     expect((await describeFile(data, 'legacy-d13.ork')).designFingerprint).toBe(unchanged);

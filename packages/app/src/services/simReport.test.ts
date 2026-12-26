@@ -335,7 +335,7 @@ it('S7b-2 describes burning shares and tail-off for single and multiple motors',
     rocketName: 'Multiple', execMs: 1, nozzleStages: ['Stage'], aeroModel: 'classic', rogersKbf: true,
     delayResolution: testResolution([['a', testMotor(false, 5)], ['b', testMotor(false, 5)]], [5, 5]) });
   expect(multi.comments).toContain('only the share of motors producing thrust');
-  expect(multi.comments).toContain('Tail-off still uses the full geometric exit');
+  expect(multi.comments).not.toMatch(/fade out|until burnout/);
 });
 
 it('S3a-5 describes a Batch exit as configured when no motor ignited', () => {
@@ -606,7 +606,20 @@ it('S7b-2 discloses burning shares and the remaining tail-off limit in exported 
     ] }] }, advisoryMotors: [['a', testMotor()], ['b', testMotor()]] });
   expect(run.comments).toContain('only the share of motors producing thrust');
   expect(run.comments).toContain('if an exit is unknown, the typed stage area is shared by casing area when casing sizes are known');
-  expect(runsToCsv([run])).toContain('Tail-off still uses the full geometric exit');
+  expect(runsToCsv([run])).toContain('if an exit is unknown');
+});
+
+it.each([
+  [{ stageEvaluations: 9, missingThroatStages: 0 }, true, false],
+  [{ stageEvaluations: 9, missingThroatStages: 9 }, false, true],
+  [{ stageEvaluations: 9, missingThroatStages: 4 }, true, true],
+])('row 203 says what the nozzle correction did at the end of the burn (%o)', (counted, fades, stays) => {
+  const flight = fakeResult();
+  const counts = { faded: 0, clampHits: 0, closingRamp: 0, epsAtMostOne: 0, flightSeparatedOnly: 0, reliefFaded: 0, ...counted };
+  const run = buildSimRun({ result: { ...flight, summary: { ...flight.summary, pressureThrustTailoff: counts } }, info, motor,
+    launch: DEFAULT_CONDITIONS, rocketName: 'Fade', execMs: 1, nozzleStages: ['Stage'], aeroModel: 'classic', rogersKbf: true });
+  expect(run.comments?.includes('both effects fade out with it and end at zero at burnout')).toBe(fades);
+  expect(run.comments?.includes('keeps both effects in full until burnout, which can overstate thrust and apogee')).toBe(stays);
 });
 
 it('J6 formats an uncoercible stored timestamp without constructing a Date', () => {
@@ -3845,8 +3858,7 @@ describe('the launch report says when thrust was corrected for ambient pressure'
       + "curve: nothing at a sea-level pad, more with height. Set the stage's Nozzle exit diameter to zero, or "
       + 'fly Classic Extended Barrowman, to fly the published curve. A blank nozzle field stays automatic.'
       + ' Pressure thrust and power-on base-drag relief use only the share of motors producing thrust at that instant. '
-      + 'Published exits weight each motor copy, including non-igniting copies in a typed total; if an exit is unknown, the typed stage area uses equal shares. '
-      + 'Tail-off still uses the full geometric exit of each burning motor and can overstate thrust and apogee.';
+      + 'Published exits weight each motor copy, including non-igniting copies in a typed total; if an exit is unknown, the typed stage area uses equal shares. ';
     const saved: Pick<SimRun, 'comments' | 'commentLevels'> = {
       comments: `${legacy} | Another comment.`, commentLevels: ['info', 'caution'],
     };

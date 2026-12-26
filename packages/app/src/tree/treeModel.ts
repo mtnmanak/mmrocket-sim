@@ -1704,7 +1704,15 @@ export { KERNEL_DEFAULT_CD };
 
 // Symbols survive flight-copy spreads but cannot arrive from JSON or leave in a save/share link.
 export const FLIGHT_NOZZLE_WEIGHT = Symbol('flightNozzleWeight');
-export type FlightNozzleNode = ComponentNode & { [FLIGHT_NOZZLE_WEIGHT]?: number };
+// C25 (round 2 row 25): a motor copy's published throat and exit (m), for the SP-8039 tail-off
+// research switch. Set by withFlownNozzles for automatic catalogue exits only.
+export const FLIGHT_NOZZLE_THROAT = Symbol('flightNozzleThroat');
+export const FLIGHT_NOZZLE_COPY_EXIT = Symbol('flightNozzleCopyExit');
+export type FlightNozzleNode = ComponentNode & {
+  [FLIGHT_NOZZLE_WEIGHT]?: number;
+  [FLIGHT_NOZZLE_THROAT]?: number;
+  [FLIGHT_NOZZLE_COPY_EXIT]?: number;
+};
 
 export function engineTree(tree: RocketTree): RocketTree {
   // Reusable document materials are metadata, never kernel input.
@@ -1911,6 +1919,18 @@ export function engineTree(tree: RocketTree): RocketTree {
       delete next['nozzleExitWeight'];
       const weight = (n as FlightNozzleNode)[FLIGHT_NOZZLE_WEIGHT];
       if (weight !== undefined) next['nozzleExitWeight'] = weight;
+    }
+    // C25: the same rule for the throat pair: never from a file, only from the flight copy.
+    if ('nozzleThroatDiameter' in next || 'nozzleCopyExitDiameter' in next || FLIGHT_NOZZLE_THROAT in next) {
+      next = { ...next };
+      delete next['nozzleThroatDiameter'];
+      delete next['nozzleCopyExitDiameter'];
+      const throat = (n as FlightNozzleNode)[FLIGHT_NOZZLE_THROAT];
+      const copyExit = (n as FlightNozzleNode)[FLIGHT_NOZZLE_COPY_EXIT];
+      if (throat !== undefined && copyExit !== undefined) {
+        next['nozzleThroatDiameter'] = throat;
+        next['nozzleCopyExitDiameter'] = copyExit;
+      }
     }
     if (n.type === 'launchlug' || n.type === 'railbutton') {
       next = { ...next, angleOffset: reducePi(num(n, 'angleOffset', 0)) };

@@ -11,6 +11,7 @@ import info.openrocket.core.aerodynamics.BarrowmanCalculator;
 import info.openrocket.core.aerodynamics.BarrowmanCalculator.BodyBaseCandidate;
 import info.openrocket.core.aerodynamics.BarrowmanCalculator.PitchDampingCandidate;
 import info.openrocket.core.aerodynamics.BarrowmanCalculator.BoatTailCandidate;
+import info.openrocket.core.aerodynamics.BarrowmanCalculator.PressureThrustTailoff;
 import info.openrocket.core.aerodynamics.FlightConditions;
 import info.openrocket.core.document.Simulation;
 import info.openrocket.core.logging.SimulationAbort;
@@ -645,6 +646,62 @@ public final class OrkEngine {
         return "off".equals(candidate) ? BoatTailCandidate.OFF : BoatTailCandidate.valueOf(candidate);
     }
 
+    /** Round 2 row 25 (C25) research switch: "off" (the default, shipped term) | "sp8039" |
+     * "sp8039-g118" | "sp8039-g125" | "sp8039-e092" | "sp8039-e098" | "sp8039-r95" (relief upper
+     * bound) | "cut" (the bracket) | round 3 (C25 candidate B): "sep-linear" (psi 0.40) and its psi
+     * sensitivity arms "sep-linear-p30", "sep-linear-p50". */
+    @JSExport
+    public static void setPressureThrustTailoff(int rocketHandle, String tailoff) {
+        ((RocketCtx) get(rocketHandle)).pressureThrustTailoff = parsePressureThrustTailoff(tailoff);
+    }
+
+    private static PressureThrustTailoff parsePressureThrustTailoff(String tailoff) {
+        if ("off".equals(tailoff)) return PressureThrustTailoff.OFF;
+        if ("sp8039".equals(tailoff)) return PressureThrustTailoff.SP8039;
+        if ("sp8039-g118".equals(tailoff)) return PressureThrustTailoff.SP8039_G118;
+        if ("sp8039-g125".equals(tailoff)) return PressureThrustTailoff.SP8039_G125;
+        if ("sp8039-e092".equals(tailoff)) return PressureThrustTailoff.SP8039_E092;
+        if ("sp8039-e098".equals(tailoff)) return PressureThrustTailoff.SP8039_E098;
+        if ("sp8039-r95".equals(tailoff)) return PressureThrustTailoff.SP8039_R95;
+        if ("cut".equals(tailoff)) return PressureThrustTailoff.CUT;
+        if ("sep-linear".equals(tailoff)) return PressureThrustTailoff.SEP_LINEAR;
+        if ("sep-linear-p30".equals(tailoff)) return PressureThrustTailoff.SEP_LINEAR_P30;
+        if ("sep-linear-p50".equals(tailoff)) return PressureThrustTailoff.SEP_LINEAR_P50;
+        throw new IllegalArgumentException("Unknown pressureThrustTailoff: " + tailoff);
+    }
+
+    /**
+     * C25 equation probe for the engine tests (E1-E3): the kernel's own SP-8039 arithmetic for
+     * one motor copy, no flight. Returns JSON {eps, onsetExitToAmbient, chokeRatio, fade,
+     * relief, reason, clamped, chamberPressure, sepThrustStand, sepThrustFlight}; the last two
+     * (round 3, the SEP_LINEAR arms' F_sep,stand and F_sep,flight in N) are null for the other arms.
+     */
+    @JSExport
+    public static String probePressureThrustTailoff(String tailoff, double throatDiameter,
+            double exitDiameter, double copyThrust, double ambientPressure) {
+        PressureThrustTailoff mode = parsePressureThrustTailoff(tailoff);
+        if (mode == PressureThrustTailoff.OFF) {
+            throw new IllegalArgumentException("probe needs a tail-off value other than off");
+        }
+        info.openrocket.core.simulation.AbstractSimulationStepper.NozzleTailoff model =
+                new info.openrocket.core.simulation.AbstractSimulationStepper.NozzleTailoff(
+                        mode.gamma, mode.eta, mode.isCut(), mode.isReliefUpperBound(), mode.psi);
+        double[] c = model.mountConstants(throatDiameter, exitDiameter);
+        double f = model.fade(c, copyThrust, ambientPressure);
+        StringBuilder sb = new StringBuilder("{");
+        num(sb, "eps", c[2]).append(',');
+        num(sb, "onsetExitToAmbient", c[2] > 1.0 + 1e-9 ? model.onsetExitToAmbient(c) : Double.NaN).append(',');
+        num(sb, "chokeRatio", model.chokeRatio()).append(',');
+        num(sb, "fade", f).append(',');
+        num(sb, "relief", model.lastRelief).append(',');
+        num(sb, "reason", model.lastReason).append(',');
+        sb.append("\"clamped\":").append(model.lastClamped).append(',');
+        num(sb, "chamberPressure", model.lastChamberPressure).append(',');
+        num(sb, "sepThrustStand", model.lastSepThrustStand).append(',');
+        num(sb, "sepThrustFlight", model.lastSepThrustFlight);
+        return sb.append('}').toString();
+    }
+
     // OR #2731: both flight air and Mach-alt Reynolds matching follow the
     // same non-Classic boundary as the aerodynamic calculator.
     private static boolean geopotentialIsa(RocketCtx ctx) {
@@ -668,6 +725,7 @@ public final class OrkEngine {
         calc.setBodyBaseCandidate(ctx.bodyBaseCandidate);
         calc.setPitchDampingCandidate(ctx.pitchDampingCandidate);
         calc.setBoatTailCandidate(ctx.boatTailCandidate);
+        calc.setPressureThrustTailoff(ctx.pressureThrustTailoff);
         return calc;
     }
 
@@ -926,6 +984,9 @@ public final class OrkEngine {
         double machMax = JsonLite.dbl(o, "machMax", 3.0);
         double machStep = JsonLite.dbl(o, "machStep", 0.05);
         double aoa = Math.toRadians(JsonLite.dbl(o, "aoaDeg", 0));
+        // C25 round 2 research/test hook: the base relief's own tail-off factor applied to every
+        // power-on stage (BarrowmanCalculator reads it on both relief paths). Absent: no factor.
+        double reliefFade = JsonLite.dbl(o, "nozzleReliefFade", Double.NaN);
         if (machStep <= 0) {
             machStep = 0.05;
         }
@@ -1028,6 +1089,11 @@ public final class OrkEngine {
             on.setMach(mach);
             on.setAOA(aoa);
             on.setThrustingStages(new java.util.HashSet<>(allStages));
+            if (Double.isFinite(reliefFade)) {
+                java.util.Map<Integer, Double> reliefs = new java.util.HashMap<>();
+                for (Integer stageNumber : allStages) reliefs.put(stageNumber, reliefFade);
+                on.setStageReliefFades(reliefs);
+            }
             AerodynamicForces fOn = calc.getAerodynamicForces(config, on, warnings);
             onTotal[i] = fOn.getCD();
             onFric[i] = fOn.getFrictionCD();
@@ -1225,6 +1291,10 @@ public final class OrkEngine {
         if (boatTailCandidate != null) {
             aeroCalc.setBoatTailCandidate(parseBoatTailCandidate(boatTailCandidate));
         }
+        String pressureThrustTailoff = JsonLite.str(o, "pressureThrustTailoff", null);
+        if (pressureThrustTailoff != null) {
+            aeroCalc.setPressureThrustTailoff(parsePressureThrustTailoff(pressureThrustTailoff));
+        }
         int randomSeed = (int) JsonLite.dbl(o, "randomSeed", 42);
         conditions.setWindModel(windModelFor(o, randomSeed));
         conditions.setAerodynamicCalculator(aeroCalc);
@@ -1418,6 +1488,8 @@ public final class OrkEngine {
         PitchDampingCandidate pitchDampingCandidate = PitchDampingCandidate.ARM_LINEAR1;
         // C18 (Eric, 2026-12-15): A16 is the default; "off" flies the pre-C18 base law.
         BoatTailCandidate boatTailCandidate = BoatTailCandidate.A16;
+        // C25 (round 2 row 25): research switch, OFF by default (the shipped term).
+        PressureThrustTailoff pressureThrustTailoff = PressureThrustTailoff.SEP_LINEAR;
         double hybridLow = BarrowmanCalculator.M_LOW;
         double hybridHigh = BarrowmanCalculator.M_HIGH;
 
@@ -1488,6 +1560,24 @@ public final class OrkEngine {
         num(sb, "pressureThrustPercent", curveImpulse > 0 ? 100 * pressureImpulse / curveImpulse : 0).append(',');
         num(sb, "baseReliefNs", reliefImpulse).append(',');
         num(sb, "curveImpulseNs", curveImpulse).append('}');
+        // C25: SP-8039 tail-off diagnostics, summed over branches; emitted only when the research
+        // switch counted anything, so a switch-off flight's JSON is unchanged.
+        long[] tailoff = new long[FlightDataBranch.TAILOFF_COUNT_NAMES.length];
+        boolean anyTailoff = false;
+        for (int i = 0; i < data.getBranchCount(); i++) {
+            for (int j = 0; j < tailoff.length; j++) {
+                tailoff[j] += data.getBranch(i).getTailoffCount(j);
+                anyTailoff |= tailoff[j] != 0;
+            }
+        }
+        if (anyTailoff) {
+            sb.append(",\"pressureThrustTailoff\":{");
+            for (int j = 0; j < tailoff.length; j++) {
+                if (j > 0) sb.append(',');
+                sb.append('"').append(FlightDataBranch.TAILOFF_COUNT_NAMES[j]).append("\":").append(tailoff[j]);
+            }
+            sb.append('}');
+        }
         sb.append("},\"warnings\":");
         appendWarnings(sb, warnings, ctx);
         sb.append(",\"warningTexts\":");

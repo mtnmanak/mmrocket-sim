@@ -2,7 +2,7 @@ import type { UnitSelection } from '../prefs/units.js';
 import { installedMounts } from './flightRunner.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, FlightTree, MountMotor, SavedConfig } from '../model/design.js';
-import { FLIGHT_NOZZLE_WEIGHT, type FlightNozzleNode, motorisedStagesWithNozzle, motorMounts, primaryMountOf, stages } from '../tree/treeModel.js';
+import { FLIGHT_NOZZLE_COPY_EXIT, FLIGHT_NOZZLE_THROAT, FLIGHT_NOZZLE_WEIGHT, type FlightNozzleNode, motorisedStagesWithNozzle, motorMounts, primaryMountOf, stages } from '../tree/treeModel.js';
 import { nozzleShareKeyOf } from './revisionNozzle.js';
 import type { BuiltDesign, DesignBuildInput } from './buildDesign.js';
 import { padMassSetKey } from './configSync.js';
@@ -147,7 +147,8 @@ export function physicsKeyOf(components: readonly ComponentNode[], keepIds = tru
 /** Handle identity also includes transient weights, which are never saved with the design. */
 export function flightBuildKeyOf(components: readonly ComponentNode[]): string {
   const weights = (nodes: readonly ComponentNode[]): unknown[] => nodes.map(n => [
-    n.id, (n as FlightNozzleNode)[FLIGHT_NOZZLE_WEIGHT], weights(n.children ?? []),
+    n.id, (n as FlightNozzleNode)[FLIGHT_NOZZLE_WEIGHT], (n as FlightNozzleNode)[FLIGHT_NOZZLE_THROAT],
+    (n as FlightNozzleNode)[FLIGHT_NOZZLE_COPY_EXIT], weights(n.children ?? []),
   ]);
   return physicsKeyOf(components) + JSON.stringify(weights(components));
 }

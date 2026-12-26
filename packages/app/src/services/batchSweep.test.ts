@@ -515,6 +515,28 @@ it('ORK111-EXIT uses each mount’s stated exit for the loaded motor and a publi
   expect(result.rows[0]!.run!.maxAltitude).toBeCloseTo(launch.maxAltitude, 6);
 }, 60_000);
 
+it.each([
+  ['automatic', undefined, undefined], ['typed', 0.03, undefined], ['stated in the design file', undefined, 0.015],
+] as const)('row 203: a Batch row fades like the same Launch, exit %s', async (_, typedExit, statedNozzleExitM) => {
+  const tree = rocket({ sideMount: true, deployEvent: 'apogee', ...(typedExit ? { nozzleExitDiameter: typedExit } : {}) });
+  const installed = loadedMotor('a', 'E20');
+  const kept = { ...installed, meta: { ...installed.meta, ...(statedNozzleExitM ? { statedNozzleExitM } : {}) } };
+  const args = input(tree, { candidates: [entry('a', 'Acme', 'E20', '5')], autoDelay: false,
+    mounts: [MOUNT, { ...MOUNT, id: 'side' }], assignedMotorIds: { mount: 'a', side: 'a' },
+    assignedMotors: { mount: installed.spec, side: kept.spec }, assignedMountMotors: { mount: kept, side: kept } });
+  const db = nozzles({ a: 0.02 });
+  const throat = async (id: string | undefined) => { const row = await db(id); return row && { ...row, throatDiameterM: 0.004 }; };
+  const [faded, stepped] = [await sweep(args, { fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: throat }),
+    await sweep(args, { fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: db })];
+  const options = { aero: provenanceAero, publishedExit: () => 0.02, yieldToUi: noYield };
+  const launch = await simulateDesign(designState(tree, { mount: kept, side: kept }), { ...options, publishedThroat: () => 0.004 });
+  expect(faded.rows[0]?.error).toBeUndefined();
+  expect(faded.rows[0]!.run!.maxAltitude).toBeCloseTo(launch.run.maxAltitude, 9);
+  expect(faded.rows[0]!.run!.maxAltitude).not.toBeCloseTo(stepped.rows[0]!.run!.maxAltitude, 3);
+  expect(launch.run.comments).toContain('both effects fade out with it');
+  expect(stepped.rows[0]!.run!.comments).toContain('keeps both effects in full until burnout');
+}, 60_000);
+
 it.each([0.02, null])('S7b-2 typed batch weights include known-unlit exits (%s)', async idleExit => {
   const tree = rocket({ sideMount: true, deployEvent: 'apogee', nozzleExitDiameter: 0.03 });
   const builds = vi.spyOn(OrkRocket, 'buildTree');

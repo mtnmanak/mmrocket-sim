@@ -41,7 +41,7 @@ import { densityAltitudeM, padFieldsAsFlown, usesGeopotentialIsa, type Atmospher
 import { hasNoMotorsFiredAbort, knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
 import { flightLoads, type FlightLoads } from './flightLoads.js';
 import { affectsRollInertia, hasRecoveryRadialOffset, hasRollForcing } from './revisionInertia.js';
-import { affectsBurningNozzles, affectsPodsOnlyBase, affectsStrapOnNozzle } from './revisionNozzle.js';
+import { affectsBurningNozzles, affectsNozzleFade, affectsPodsOnlyBase, affectsStrapOnNozzle } from './revisionNozzle.js';
 import { affectsSupersonicBoatTail, boatTailRunReached, usesSupersonicBoatTail } from './revisionBoatTail.js';
 import { completedRecoveryEvents, type RecoveryEvent } from './recoveryMass.js';
 import { branchLandings, flightLimitAdvice, groundWindAdvice, peakAirspeed, pluggedChargeFlightAdvice, zeroDelayRecoveryAdvice } from './flightAdvisories.js';
@@ -1041,6 +1041,20 @@ export type CommentLevel = 'info' | 'caution' | 'warning';
 /** What `SimRun.comments` is joined on — see commentsOf(). */
 const COMMENT_SEP = ' | ';
 
+/** What the end of the burn did, from the kernel's own counts of this flight. */
+function nozzleFadeText(counts: FlightResult['summary']['pressureThrustTailoff']): string {
+  if (!counts) return '';
+  const text = [];
+  if (counts.stageEvaluations > counts.missingThroatStages) {
+    text.push('When the thrust gets too low to fill the nozzle, both effects fade out with it and end at zero at burnout.');
+  }
+  if (counts.missingThroatStages > 0) {
+    text.push('A stage that fires a motor without a published nozzle throat, such as an imported one, keeps both effects in full until burnout, '
+      + 'which can overstate thrust and apogee.');
+  }
+  return text.join(' ');
+}
+
 const PRESSURE_THRUST_COMMENT_PREFIX = 'Thrust was corrected for ambient pressure: ';
 const PRESSURE_THRUST_EXPLANATION = 'published curve is adjusted while the motor burns, as in RASAero. The correction can raise '
   + 'thrust below standard sea-level pressure or lower it above standard sea-level pressure. '
@@ -1883,6 +1897,10 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
   // geometry (a superset: see affectsSupersonicBoatTail) and by the run's recorded peak Mach.
   { id: 'boat-tail-base-a16-v16', description: 'boat-tail base drag',
     affectsTree: affectsSupersonicBoatTail, affectsModel: usesSupersonicBoatTail, affectsRun: boatTailRunReached },
+  // v0.265 (Tier 0 row 203): pressure thrust and base-drag relief fade with the motor's thrust
+  // instead of stopping in one step at burnout. Every model except Classic.
+  { id: 'nozzle-fade-v17', description: 'nozzle thrust at the end of the burn',
+    affectsTree: affectsNozzleFade, affectsModel: usesGeopotentialIsa },
 ];
 export const PHYSICS_REVISION = PHYSICS_REVISIONS[PHYSICS_REVISIONS.length - 1]!.id;
 
@@ -3386,7 +3404,7 @@ export function buildSimRun(input: {
       + 'fly Classic Extended Barrowman, to fly the published curve. A blank nozzle field stays automatic.'
       + ' Pressure thrust and power-on base-drag relief use only the share of motors producing thrust at that instant. '
       + 'Usable exits weight each motor copy, including non-igniting copies in a typed total; if an exit is unknown, the typed stage area is shared by casing area when casing sizes are known. '
-      + 'Tail-off still uses the full geometric exit of each burning motor and can overstate thrust and apogee.');
+      + nozzleFadeText(summary.pressureThrustTailoff));
   }
   if (nozzleImpulses) {
     const { pressureThrustNs, pressureThrustPercent, baseReliefNs } = nozzleImpulses;

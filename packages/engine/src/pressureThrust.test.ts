@@ -169,8 +169,9 @@ describe('independent flight nozzle terms', () => {
     expect(noExit.summary.nozzleImpulses).toEqual({
       pressureThrustNs: 0, pressureThrustPercent: 0, baseReliefNs: 0, curveImpulseNs: 0,
     });
-    expect({ ...bothOff, summary: { ...bothOff.summary, nozzleImpulses: noExit.summary.nozzleImpulses } })
-      .toStrictEqual(noExit);
+    // The fade counts its stages also while both terms are off.
+    expect({ ...bothOff, summary: { ...bothOff.summary, nozzleImpulses: noExit.summary.nozzleImpulses, pressureThrustTailoff: undefined } })
+      .toEqual(noExit);
     expect(rocket.simulate({ ...pad, pressureThrustEnabled: true, nozzleBaseReliefEnabled: true }))
       .toStrictEqual(defaults);
   }, 60000);

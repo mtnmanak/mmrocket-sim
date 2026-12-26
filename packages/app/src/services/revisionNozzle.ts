@@ -52,6 +52,17 @@ export function affectsBurningNozzles(tree: RocketTree, installedMountIds?: Read
   });
 }
 
+/**
+ * Tier 0 row 203: a stage with a flown exit whose motor the nozzle database can know. An imported
+ * motor has no published throat, so its flight did not change.
+ */
+export function affectsNozzleFade(tree: RocketTree, installed?: ReadonlyMap<string, MountMotor>): boolean {
+  const fades = (nodes: ComponentNode[]): boolean => nodes.some(n => n.type !== 'stage' && n.type !== 'parallelstage'
+    && ((isMount(n) && !!n.id && (!installed || (installed.has(n.id) && !installed.get(n.id)!.meta.exMotorId)))
+      || fades(n.children ?? [])));
+  return nozzleStages(tree).some(stage => (numOrNull(stage, 'nozzleExitDiameter') ?? 0) > 0 && fades(stage.children ?? []));
+}
+
 /** Conservative tree-only predicate; does not await motors or published exits. */
 export function affectsStrapOnNozzle(tree: RocketTree): boolean {
   const ownsMount = (nodes: ComponentNode[]): boolean => nodes.some((n) =>
