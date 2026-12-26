@@ -2,7 +2,8 @@ import { INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/unit
 import type { MotorSpec } from '@online-openrocket/engine';
 import { curveQuarantineVersion } from './curveCuration.mjs';
 import { looseDesignation } from './designationText.js';
-import { boundedExId, exToDbEntry, exToMotorSpec, parseRse, type ExMotor } from './exMotors.js';
+import { EX_TEXT_LIMIT_NOTE } from './exMotorLimits.js';
+import { boundedExId, exMotorTextTooLong, exToDbEntry, exToMotorSpec, parseRse, type ExMotor } from './exMotors.js';
 import { displayNamedMotorManufacturer, namedMotorManufacturer } from './motorManufacturer.js';
 import { manufacturerMatches, MOTOR_DB } from './motorDb.js';
 import { baseDesignation, matchImportedMotor, MOTOR_LENGTH_TOLERANCE_MM, type MotorMatchResult } from './motorMatch.js';
@@ -95,6 +96,7 @@ function parseMember(member: Uint8Array | Error, units: UnitSelection): ParsedCu
     }
     const notes: string[] = [];
     const ex = parseRse(decodeXml(member).xml, notes, units, { designFile: true })[0]!;
+    if (exMotorTextTooLong(ex)) return { reason: EX_TEXT_LIMIT_NOTE };
     const prefix = `${noteField(ex.designation)}: `;
     const cautions = [...new Set(notes.map(note => shortReason(note.startsWith(prefix) ? note.slice(prefix.length) : note)))];
     const spec = exToMotorSpec(ex, Infinity);

@@ -9,7 +9,7 @@ import { backUpUnreadableStore } from './storeBackup.js';
 import { parseXml, type XmlElement } from './xmlParse.js';
 import { usableMotorMasses } from './motorMass.js';
 import { delayOptions } from './motorDelayPolicy.js';
-import { EX_MOTOR_COUNT_NOTE, EX_SAMPLE_LIMIT_NOTE, MAX_EX_IMPORT_MOTORS, MAX_EX_MOTOR_SAMPLES } from './exMotorLimits.js';
+import { EX_MOTOR_COUNT_NOTE, EX_SAMPLE_LIMIT_NOTE, MAX_EX_IMPORT_MOTORS, MAX_EX_MOTOR_SAMPLES, MAX_EX_TEXT_LENGTH } from './exMotorLimits.js';
 import type { MotorSpec } from '@online-openrocket/engine';
 
 /** Delay belongs to each mount; this is the exact curve the design loaded. */
@@ -209,6 +209,23 @@ export function exMotorBeyondLimits(v: unknown): boolean {
     || (record(snap) && Array.isArray(snap['thrusts']) && snap['thrusts'].some((f: unknown) => over(f, MAX_MOTOR_THRUST_N)))
     || (record(snap) && (over(snap['diameter'], MAX_DIMENSION_M) || over(snap['length'], MAX_DIMENSION_M)
       || (Array.isArray(snap['masses']) && snap['masses'].some((m: unknown) => over(m, MAX_STATED_MASS_KG)))));
+}
+
+/**
+ * Every mount and configuration that uses a design's own motor copies its definition,
+ * so its text is bounded before that: a few kilobytes of ZIP could otherwise cost
+ * minutes. exMotorBulkTooLarge bounds whatever else a stored definition holds.
+ */
+export function exMotorTextTooLong(v: Partial<Record<keyof ExMotor, unknown>>): boolean {
+  return [v.designation, v.realManufacturer, v.delays].some(text => typeof text === 'string' && text.length > MAX_EX_TEXT_LENGTH);
+}
+
+export function exMotorBulkTooLarge(v: unknown): boolean {
+  if (!record(v)) return false;
+  const count = (list: unknown) => Array.isArray(list) ? list.length : 0;
+  const snap = v['flightSnapshot'];
+  const points = count(v['samples']) + (record(snap) ? count(snap['times']) : 0);
+  return JSON.stringify(v).length > 16_384 + 256 * points;
 }
 
 /** A stored source at the raw limit may gain an origin when loaded, as in v0.227. */

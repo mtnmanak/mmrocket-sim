@@ -79,6 +79,30 @@ it('refuses every sharer of an id, even when one sharer is malformed', () => {
   }
 });
 
+it.each([
+  ['designation', { designation: 'x'.repeat(1025) }, 'delay list is longer than 1,024 characters'],
+  ['maker', { realManufacturer: 'x'.repeat(1025) }, 'delay list is longer than 1,024 characters'],
+  ['delay list', { delays: '5,'.repeat(513) }, 'delay list is longer than 1,024 characters'],
+  ['unknown field', { comment: 'x'.repeat(20_000) }, 'far more data than its thrust curve needs'],
+] as const)('refuses an embedded motor with an oversized %s before any mount copies it', (_, extra, reason) => {
+  const notes: string[] = [];
+  const good = { ...goodMotor(), motorId: 'ex:good', delays: '5,'.repeat(512), comment: 'kept' };
+  const read = readArchivedExMotors(archive(JSON.stringify([{ ...goodMotor(), motorId: 'ex:bad', ...extra }, good])), notes);
+  expect([...read.keys()]).toEqual(['ex:good']);
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).toContain(reason);
+});
+
+it('keeps an embedded motor with the largest curve and long decimals', () => {
+  const samples = Array.from({ length: 2000 }, (_, i) => ({ time: i / 1999, thrust: i > 0 && i < 1999 ? 30 + Math.sin(i) : 0 }));
+  const ex = { ...goodMotor(), samples, sampleMassesKg: samples.map((_, i) => 0.02 - 0.01 * i / 1999) };
+  const spec = exToMotorSpec(ex, 0);
+  const { exDefinition: _definition, ...flightSnapshot } = spec as typeof spec & { exDefinition?: unknown };
+  const notes: string[] = [];
+  expect(readArchivedExMotors(archive(JSON.stringify([{ ...ex, flightSnapshot }])), notes).size).toBe(1);
+  expect(notes).toEqual([]);
+});
+
 it('retains whole-archive refusal for archive-level damage', () => {
   for (const raw of ['{', '{}', JSON.stringify(Array.from({ length: MAX_EMBEDDED_EX_MOTORS + 1 }, goodMotor)), ' '.repeat(MAX_EX_ARCHIVE_BYTES + 1)]) {
     const notes: string[] = [];

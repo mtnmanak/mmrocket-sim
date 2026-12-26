@@ -1,12 +1,12 @@
 import { noteField, noteText } from './noteField.js';
 import { cautionNote } from './importNotes.js';
-import { validExMotor as validArchivedExMotor, validExMotorFields, exMotorBeyondLimits, validFlightSnapshot, exMotorFlightProblem, repairFlightSnapshot, repairStoredExMotor, boundedExId, exMotorIdentity, exToMotorSpec, flightIdentity, isDesignFileMotor, legacyExLibraryMatch, loadExMotors, type ExMotor, type ExFlightSnapshot } from './exMotors.js';
+import { validExMotor as validArchivedExMotor, validExMotorFields, exMotorBeyondLimits, exMotorBulkTooLarge, exMotorTextTooLong, validFlightSnapshot, exMotorFlightProblem, repairFlightSnapshot, repairStoredExMotor, boundedExId, exMotorIdentity, exToMotorSpec, flightIdentity, isDesignFileMotor, legacyExLibraryMatch, loadExMotors, type ExMotor, type ExFlightSnapshot } from './exMotors.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
 import { delayOptions } from './motorDelayPolicy.js';
 import type { OrkExportMotor } from './orkFile.js';
 import { escapeXml } from './xmlUtil.js';
 import { designFileMotorIdPrefix } from './exMotors.js';
-import { MAX_EMBEDDED_EX_MOTORS, MAX_EX_MOTOR_SAMPLES } from './exMotorLimits.js';
+import { EX_TEXT_LIMIT_NOTE, MAX_EMBEDDED_EX_MOTORS, MAX_EX_MOTOR_SAMPLES } from './exMotorLimits.js';
 import type { XmlElement } from './xmlParse.js';
 
 export const EX_MOTORS_TAG = 'mmrexmotors';
@@ -182,6 +182,8 @@ export function readArchivedExMotors(rocket: XmlElement, notes: string[]): Map<s
       const beyond = !duplicate && exMotorBeyondLimits(m);
       const reason = duplicate ? 'shared library id; the mount cannot identify which motor it means'
         : exMotorBeyondLimits(m) ? 'its mass, size or thrust is beyond the numbers the simulator can handle'
+        : m && exMotorTextTooLong(m) ? EX_TEXT_LIMIT_NOTE
+        : exMotorBulkTooLarge(m) ? 'its definition holds far more data than its thrust curve needs'
         : !validExMotorFields(m) ? `invalid definition, non-finite value, or over ${MAX_EX_MOTOR_SAMPLES} samples per motor`
         : !validArchivedExMotor(m) ? exMotorFlightProblem(m) : null;
       if (reason) {
