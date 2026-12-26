@@ -7,7 +7,7 @@ import { G0, ISA_SEA_LEVEL } from '@online-openrocket/engine';
 import { mfrKey } from '../../scripts/manufacturers.mjs';
 import type { LaunchConditions } from './launchConditions.js';
 import { mountBore } from '../tree/scaleRocket.js';
-import { absoluteStations, axialLength, positionOf, startFromPosition } from '../tree/position.js';
+import { absoluteStations, axialLength, positionOf, startFromPosition, type AbsoluteStation } from '../tree/position.js';
 import { profileRadius } from '../tree/shapeProfile.js';
 import { noseEnds } from '../tree/tailCone.js';
 import { CANOPY_DIAMETER_FALLBACK, ventLimit } from '../tree/canopyVent.js';
@@ -561,23 +561,48 @@ export function recoveryFit(
   tree: RocketTree, device: ComponentNode | null, preset: Preset,
   scope: readonly ComponentNode[] = sustainerScope(tree),
 ): RecoveryFit {
-  const bays = recoveryBays(tree, device, scope);
-  if (!bays.length) return { fits: true, known: false, reason: 'No recovery bay is modelled.' };
-  let unverified: RecoveryFit | undefined;
-  let exclusion: RecoveryFit | undefined;
-  for (const bay of bays) {
-    const fit = recoveryFitInBay(tree, device, preset, scope, bay);
-    if (fit.known && fit.fits) return fit;
-    if (!fit.known) {
-      if (!unverified || (unverified.beyondEstimatedBore && !fit.beyondEstimatedBore)) unverified = fit;
-    } else exclusion ??= fit;
-  }
-  return (unverified ?? exclusion)!;
+  return recoveryFitFor(tree, device, scope)(preset);
+}
+
+/** The candidate canopies for a device share the same bays and station geometry. */
+function recoveryFitFor(tree: RocketTree, device: ComponentNode | null, scope: readonly ComponentNode[]) {
+  let bays: ComponentNode[] | undefined;
+  let geometry: { stations: ReturnType<typeof absoluteStations>; tapers: AbsoluteStation[] } | undefined;
+  const stationGeometry = () => {
+    if (!geometry) {
+      const stations = absoluteStations(tree);
+      const tapers = [...stations.values()].filter(({ node }) => node.type === 'nosecone' || node.type === 'transition');
+      geometry = { stations, tapers };
+    }
+    return geometry;
+  };
+  const stages = new Map<string, number>();
+  const stageOf = (id: string) => {
+    let stage = stages.get(id);
+    if (stage === undefined) stages.set(id, stage = stageIndexOf(tree, id));
+    return stage;
+  };
+  return (preset: Preset): RecoveryFit => {
+    bays ??= recoveryBays(tree, device, scope);
+    if (!bays.length) return { fits: true, known: false, reason: 'No recovery bay is modelled.' };
+    let unverified: RecoveryFit | undefined;
+    let exclusion: RecoveryFit | undefined;
+    for (const bay of bays) {
+      const fit = recoveryFitInBay(tree, device, preset, scope, bay, stationGeometry, stageOf);
+      if (fit.known && fit.fits) return fit;
+      if (!fit.known) {
+        if (!unverified || (unverified.beyondEstimatedBore && !fit.beyondEstimatedBore)) unverified = fit;
+      } else exclusion ??= fit;
+    }
+    return (unverified ?? exclusion)!;
+  };
 }
 
 function recoveryFitInBay(
   tree: RocketTree, device: ComponentNode | null, preset: Preset,
   scope: readonly ComponentNode[], bay: ComponentNode,
+  stationGeometry: () => { stations: ReturnType<typeof absoluteStations>; tapers: AbsoluteStation[] },
+  stageOf: (id: string) => number,
 ): RecoveryFit {
   let checked = false;
   let beyondEstimatedBore = false;
@@ -624,9 +649,9 @@ function recoveryFitInBay(
   const aftExtension = shoulderLength('aft');
   let bayMin = -foreExtension;
   const bayMax = bayLength + aftExtension;
-  const stations = absoluteStations(tree);
+  const { stations, tapers } = stationGeometry();
   const bayStart = bay.id ? stations.get(bay.id)?.start : undefined;
-  const bayStage = stageIndexOf(tree, bay.id ?? '');
+  const bayStage = stageOf(bay.id ?? '');
   const lineage = (node: ComponentNode): ComponentNode[] => {
     const result: ComponentNode[] = [];
     let current: ComponentNode | null = node;
@@ -656,11 +681,10 @@ function recoveryFitInBay(
   let forwardCavity: { part: ComponentNode; start: number; shoulderEnd: number;
     boreAt: ((x: number) => number) | null; opening: number | null; unknownWall: boolean } | undefined;
   if (bay.type === 'bodytube' && bayStart !== undefined) {
-    for (const station of stations.values()) {
+    for (const station of tapers) {
       const part = station.node;
-      if (!sameColumn(part) || stageIndexOf(tree, part.id ?? '') !== bayStage
-        || (part.type !== 'nosecone' && part.type !== 'transition')
-        || Math.abs(station.end - bayStart) > 1e-9 || part['filled'] === true) continue;
+      if (Math.abs(station.end - bayStart) > 1e-9 || part['filled'] === true
+        || !sameColumn(part) || stageOf(part.id ?? '') !== bayStage) continue;
       const isNose = part.type === 'nosecone';
       if (isNose && part['flipped'] === true) continue;
       const prefix = isNose ? 'shoulder' : 'aftShoulder';
@@ -719,7 +743,7 @@ function recoveryFitInBay(
         if (child.type === 'tubecoupler' && child['filled'] !== true) {
           const assumed = !!assumedPackingWall(tree, child);
           openings.push([a, b, assumed ? null : packingBore(tree, child), assumed,
-            stageIndexOf(tree, child.id ?? '') !== bayStage, ownsPackingPart(child)]);
+            stageOf(child.id ?? '') !== bayStage, ownsPackingPart(child)]);
         } else {
           addObstacle(a, b, child);
         }
@@ -749,7 +773,7 @@ function recoveryFitInBay(
         const outer = base === null ? r : Math.min(r, base);
         openings.push([start, end,
           Math.max(0, 2 * (outer - nnum(child, `${prefix}Thickness`, 0))), wallUnknown(child, prefix),
-          stageIndexOf(tree, child.id ?? '') !== bayStage, false]);
+          stageOf(child.id ?? '') !== bayStage, false]);
       };
       shoulder(a - fore, a, 'fore');
       shoulder(b, b + aft, 'aft');
@@ -1455,14 +1479,14 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
   };
   const mainAdvice = bandAdvice('main', mainBand, {
     massKg: recovery.mass, rho, boreM, device: main, otherDevice: drogue,
-    fitFor: (p) => recoveryFit(tree, main, p, scope),
+    fitFor: recoveryFitFor(tree, main, scope),
     currentMass: main ? deviceMass(main) : 0,
     massPinned: slotMassPinned(tree, main, scope), instances: deviceInstances(tree, main), canopies,
     otherCdA: companionCdA([...(coDeployedMains ?? []), ...(earlierCanopies ?? [])]),
   });
   const drogueAdvice = bandAdvice('drogue', drogueBand, {
     massKg: recovery.mass, rho, boreM: drogueBoreM, device: drogue, otherDevice: main,
-    fitFor: (p) => recoveryFit(tree, drogue, p, scope),
+    fitFor: recoveryFitFor(tree, drogue, scope),
     currentMass: drogue ? deviceMass(drogue) : 0,
     massPinned: slotMassPinned(tree, drogue, scope), instances: deviceInstances(tree, drogue), canopies,
     otherCdA: companionCdA(coDeployedDrogues ?? []),

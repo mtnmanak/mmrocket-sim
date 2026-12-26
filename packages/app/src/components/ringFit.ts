@@ -19,15 +19,16 @@ interface RingFitComparison {
 export { RING_FIT_TOLERANCE };
 
 /** Persistent fit advice for a stated bore. */
-export function couplerRingFitNote(tree: RocketTree, node: ComponentNode, units: UnitSelection = INITIAL_UNITS): string | undefined {
+export function couplerRingFitNote(tree: RocketTree, node: ComponentNode, units: UnitSelection = INITIAL_UNITS,
+  prepared?: { positioned: RocketTree; resolveRadii: () => RocketTree }): string | undefined {
   if (node.type !== 'centeringring' || !node.id) return undefined;
-  tree = resolveAbsolutePositions(tree);
+  tree = prepared?.positioned ?? resolveAbsolutePositions(tree);
   const parent = findParent(tree, node.id);
   if (!parent || parent === 'stage') return undefined;
   node = parent.children?.find(child => child.id === node.id) ?? node;
   const inside = numOpt(node, 'innerRadius');
   if (inside === undefined) return undefined;
-  const ctx = solidContextFor(tree, node);
+  const ctx = solidContextFor(tree, node, 'fabrication', prepared?.resolveRadii());
   // Only report a fit against a bore the export can actually cut.
   const cut = centeringRingBore(node, ctx, ringOuterRadius(node, ctx).r);
   if (cut === null || cut === undefined) return undefined;

@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as treeModel from '../tree/treeModel.js';
+import * as position from '../tree/position.js';
 import type { ComponentNode, ComponentType, RocketTree } from '@online-openrocket/engine';
 import presetsJson from '../data/presets.json';
 import type { Preset } from './presets.js';
@@ -16,6 +18,27 @@ import { sustainerScope } from './recoveryMass.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { setXmlParser } from './xmlParse.js';
 import { jsXmlParser } from './xmlParseJs.js';
+
+it('does not look up stage membership of unrelated short recovery bays', () => {
+  const bays: ComponentNode[] = Array.from({ length: 32 }, (_, i) => ({
+    type: 'bodytube', id: `bay-${i}`, outerRadius: 0.027, thickness: 0.001, length: 0.01,
+  }));
+  const tree: RocketTree = { components: [{ type: 'stage', id: 'stage', children: bays }] };
+  const preset: Preset = { kind: 'Parachute', manufacturer: 'Home', partNo: 'P', description: '',
+    packedDiameter: 0.04, packedLength: 0.1 };
+  const stage = vi.spyOn(treeModel, 'stageIndexOf');
+  const stations = vi.spyOn(position, 'absoluteStations');
+  try {
+    expect(recoveryFit(tree, null, preset)).toEqual({
+      fits: false, known: true, checked: true, reason: 'The packed length exceeds the bay length.',
+    });
+    expect(stage).toHaveBeenCalledTimes(32);
+    expect(stations).toHaveBeenCalledTimes(1);
+  } finally {
+    stations.mockRestore();
+    stage.mockRestore();
+  }
+});
 
 it.each<ComponentType>(['nosecone', 'transition'])('J4 S7b-b2 keeps a blank %s shoulder-wall verdict after saving and reopening', type => {
   const chute: ComponentNode = { type: 'parachute', id: 'chute' };

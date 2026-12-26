@@ -502,6 +502,16 @@ export function mountMotorCount(tree: RocketTree, mountId: string): number {
   return mountPlacementAndCount(tree, mountId).count;
 }
 
+/** Share counts across the loadouts of one operation on a fixed tree. */
+export function cachedMountMotorCount(tree: RocketTree): (id: string) => number {
+  const counts = new Map<string, number>();
+  return id => {
+    let count = counts.get(id);
+    if (count === undefined) counts.set(id, count = mountMotorCount(tree, id));
+    return count;
+  };
+}
+
 /** Multiplicities along a mount's path. A single pod or strap-on still sets its flag. */
 export function mountPlacementAndCount(tree: RocketTree, mountId: string) {
   const placement = {

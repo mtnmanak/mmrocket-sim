@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as design from '../model/design.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import type { MountMotor, SavedConfig } from '../model/design.js';
 import type { OrkMotorRef } from './orkFile.js';
@@ -19,6 +20,37 @@ import { planConfigSwitch, planImport, resolveImportMotors } from './importApply
 import { scaleConfigStageMass } from './configSync.js';
 import { scaleRocket } from '../tree/scaleRocket.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS } from '../prefs/units.js';
+
+it('formats scale diagnostics once per configuration and tree', () => {
+  const mounts: ComponentNode[] = Array.from({ length: 32 }, (_, i) => ({
+    type: 'innertube', id: `mount-${i}`, name: `Mount ${i}`, motorMount: true,
+    outerRadius: 0.02, thickness: 0.001, length: 0.2,
+  }));
+  const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [
+    { type: 'bodytube', outerRadius: 0.05, length: 0.4, children: mounts },
+  ] }] };
+  const wide = motor('Test');
+  const config: SavedConfig = { ...cfg('B', Object.fromEntries(mounts.map(m => [m.id!, {
+    ...wide, spec: { ...wide.spec, diameter: 0.035 },
+  }]))), name: null };
+  const label = vi.spyOn(design, 'savedConfigLabel');
+  try {
+    const fit = { notes: [] as string[], needsAttention: false };
+    scaleConfigStageMass([config], null, tree, 0.8, fit);
+    expect(fit.notes.filter(note => note.includes('no longer fits'))).toHaveLength(32);
+    expect.soft(label).toHaveBeenCalledTimes(1);
+
+    label.mockClear();
+    const mass = { notes: [] as string[], needsAttention: false };
+    const weighed = { ...config, stageMassOverrides: { s: { overrideCGX: 15, overrideMass: 0.5 } } };
+    scaleConfigStageMass([weighed], null, tree, 100, mass);
+    expect(mass.notes).toHaveLength(2);
+    expect(mass.notes.some(note => note.includes('re-weigh'))).toBe(true);
+    expect.soft(label).toHaveBeenCalledTimes(1);
+  } finally {
+    label.mockRestore();
+  }
+});
 
 it.each([[1.05, false], [0.98, true]] as const)(
   'Dec21:S13b-g1 checks the inactive motor against an assumed-bore tube’s scaled outside diameter (%s ×)',

@@ -61,9 +61,9 @@ export function ringOuterRadius(node: ComponentNode, ctx: SolidContext): { r: nu
  * File mode preserves the kernel's radius-minus-wall sizing in filled tapered
  * hosts; the default fabrication mode refuses stock inside those solid hosts.
  */
-export function solidContextFor(tree: RocketTree, node: ComponentNode, purpose: 'fabrication' | 'file' | 'catalogue' = 'fabrication'): SolidContext {
+export function solidContextFor(tree: RocketTree, node: ComponentNode, purpose: 'fabrication' | 'file' | 'catalogue' = 'fabrication',
+  resolvedTree = resolveTransitionRadii(tree)): SolidContext {
   const ctx: SolidContext = {};
-  tree = resolveTransitionRadii(tree);
   if (node.type === 'transition' && node.id) {
     const find = (nodes: ComponentNode[]): ComponentNode | undefined => {
       for (const n of nodes) {
@@ -73,13 +73,13 @@ export function solidContextFor(tree: RocketTree, node: ComponentNode, purpose: 
       }
       return undefined;
     };
-    const resolved = find(tree.components);
+    const resolved = find(resolvedTree.components);
     if (resolved) {
       ctx.foreRadius = numOpt(resolved, 'foreRadius');
       ctx.aftRadius = numOpt(resolved, 'aftRadius');
     }
   }
-  const chain = node.id ? ancestry(tree, node.id) : null;
+  const chain = node.id ? ancestry(resolvedTree, node.id) : null;
   const parent = chain?.[0];
   if (!parent) return ctx;
   if (parent.type === 'bodytube') {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canReplayDelays, delayMountsOf, LATE_BURNOUT_CAUTION, resolutionMatches, resolutionMatchesPolicy, solveAutoDelays, validDelayResolution } from './autoDelaySolver.js';
-import { probeFlight, testMotor } from './autoDelay.testSupport.js';
+import { probeFlight, testMotor, testResolution } from './autoDelay.testSupport.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { mountMotorFromDb } from './motorMatch.js';
 import { defaultDelay } from './thrustcurve.js';
@@ -15,6 +15,18 @@ function policyMotor(designation: string, delays: string, auto: boolean, delay: 
 
 const mounts = () => delayMountsOf([['a', testMotor()], ['b', testMotor()]], { a: 'Core', b: 'Booster MMT' });
 const solve = (probe = () => probeFlight()) => solveAutoDelays({ mounts: mounts(), probe, budget: { probes: 0 }, yieldToUi: async () => {} });
+
+it('indexes saved delay-policy evidence by mount', () => {
+  const assigned: [string, ReturnType<typeof testMotor>][] = Array.from({ length: 32 }, (_, i) => [`mount-${i}`, testMotor(false, 5)]);
+  const expected = delayMountsOf(assigned);
+  const resolution = testResolution(assigned, assigned.map(() => 5));
+  let reads = 0;
+  resolution.mounts = resolution.mounts.map(({ mountId, ...row }) => ({
+    ...row, get mountId() { reads++; return mountId; },
+  }));
+  expect(resolutionMatchesPolicy(resolution, expected)).toBe(true);
+  expect(reads).toBe(160);
+});
 
 it.each([
   ['D13W', '4,7,10', 8, 7, 'D13-7W'],

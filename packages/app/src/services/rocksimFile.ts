@@ -3,7 +3,7 @@ import { recordCurrentPlacement } from './legacyPositionCheck.js';
 import { appendNotes, cautionNote, flagNote, noteFlags, pluggedMotorText, tierLines, zeroBulkDensityNote, type ImportNote } from './importNotes.js';
 import { degreesFromRadians, finRotationForFile, validClockDegrees } from './fileAngles.js';
 import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelNum, kernelRecoveryCd } from '../tree/kernelDefaults.js';
-import { displayTransitionEnds, flownTransitionEnds } from '../tree/transitionRadii.js';
+import { displayTransitionEnds, flownTransitionEnds, resolveTransitionRadii } from '../tree/transitionRadii.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
 import { INITIAL_UNITS, noticeEqual, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import type { ComponentNode, ComponentPosition, RocketTree } from '@online-openrocket/engine';
@@ -4079,6 +4079,7 @@ export function exportRkt(input: RktExportInput): string {
     ...(n.children ? { children: ringNodes(n.children) } : {}),
   }));
   const ringTree = { ...tree, components: ringNodes(tree.components) };
+  let resolvedRings: RocketTree | undefined;
   let serial = 0;
   let baseExtensions = 0;
   /** node id → RockSim SerialNo (links motors back to mounts). */
@@ -4785,7 +4786,8 @@ export function exportRkt(input: RktExportInput): string {
         // instead.
         // Filled tapered hosts still return radius minus wall in the kernel;
         // fabrication refuses them, but that refusal must not zero file OD.
-        const ctx = solidContextFor(ringTree, node, 'file');
+        resolvedRings ??= resolveTransitionRadii(ringTree);
+        const ctx = solidContextFor(ringTree, node, 'file', resolvedRings);
         const solidHost = parent?.type === 'bodytube' && parent['filled'] === true;
         // A tube that states no radius or wall flies the kernel's (a body
         // tube's 12 mm with its 0.3 mm wall), which the context leaves

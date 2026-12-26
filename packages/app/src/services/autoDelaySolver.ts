@@ -188,8 +188,10 @@ export function validDelayResolution(value: unknown): value is DelayResolution {
 export function resolutionMatchesPolicy(r: unknown, mounts: readonly DelayMount[],
   { allowLegacyAuto = false }: { allowLegacyAuto?: boolean } = {}): r is DelayResolution {
   const policy = policyVersionFor(mounts);
-  return validDelayResolution(r) && r.mounts.length === mounts.length && mounts.every((m) => {
-    const flown = r.mounts.find((x) => x.mountId === m.mountId);
+  if (!validDelayResolution(r) || r.mounts.length !== mounts.length) return false;
+  const recorded = new Map(r.mounts.map(m => [m.mountId, m]));
+  return mounts.every((m) => {
+    const flown = recorded.get(m.mountId);
     if (flown?.mode === 'auto') {
       // An unconstrained v1 target uses the same rounding as v3 even if
       // another mount now has a checked policy and advances the vector version.
@@ -218,8 +220,9 @@ function policyVersionFor(mounts: readonly DelayMount[]): DelayResolution['polic
 
 /** Standalone evidence needs identity too when no run provenance has been checked. */
 export function resolutionMatches(r: unknown, mounts: readonly DelayMount[]): r is DelayResolution {
-  return resolutionMatchesPolicy(r, mounts)
-    && mounts.every(m => r.mounts.find(x => x.mountId === m.mountId)!.motorIdentity === m.motorIdentity);
+  if (!resolutionMatchesPolicy(r, mounts)) return false;
+  const identities = new Map(r.mounts.map(m => [m.mountId, m.motorIdentity]));
+  return mounts.every(m => identities.get(m.mountId) === m.motorIdentity);
 }
 
 /**

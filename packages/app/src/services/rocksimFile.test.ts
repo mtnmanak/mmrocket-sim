@@ -2,11 +2,30 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as transitionRadii from '../tree/transitionRadii.js';
 import { rocksimCorpusPath } from './rocksimCorpusPath.testSupport.mjs';
 import { referenceFile } from '../../../../scripts/reference-docs.mjs';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { exportRkt, importRkt, resolveRktStaging, rktComponentInfo, rktEveryDelay, type RktPartInfo } from './rocksimFile.js';
+
+it.each([false, true])('resolves automatic ring hosts once per RockSim pass (dry run: %s)', dryRun => {
+  const rings: ComponentNode[] = Array.from({ length: 32 }, (_, i) => ({
+    type: 'centeringring', id: `ring-${i}`, length: 0.003,
+  }));
+  const tree: RocketTree = { components: [{ type: 'stage', children: [
+    { type: 'bodytube', length: 0.3, outerRadius: 0.025 },
+    { type: 'transition', length: 0.1, aftRadius: 0.03, children: rings },
+  ] }] };
+  const resolve = vi.spyOn(transitionRadii, 'resolveTransitionRadii');
+  try {
+    const xml = exportRkt({ name: 'Rings', tree, notes: [], dryRun });
+    if (!dryRun) expect(xml.match(/<Ring>/g)).toHaveLength(32);
+    expect(resolve).toHaveBeenCalledTimes(1);
+  } finally {
+    resolve.mockRestore();
+  }
+});
 import { noteFlags } from './importNotes.js';
 import { autoAlignFinSets } from '../tree/finAlign.js';
 import { exportOrk, importOrk, type OrkExportMotor } from './orkFile.js';

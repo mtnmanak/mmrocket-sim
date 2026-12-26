@@ -161,7 +161,7 @@ import {
 import {
   AERO_MODEL_CHANGED, BARROWMAN_TRANSONIC_MARGIN_NOTE, aeroModelLabel, barrowmanMach2Evidence, changedSinceRun,
   currentModelLabel, formatFlightChartLabel, formatRunWhenProse, formatStability, describeRunChanges,
-  delaysAtCurrentMounts, hasAerodynamicForce, hasLoadedCg, mainFlightStoppedClimbing, previousAutoDelayRun, shownStability, replayMountsForRun, runMatchesDesign, runMatchesModel, runMatchesReplayDesign, runMatchesSessionDesignKey,
+  delaysAtCurrentMounts, hasAerodynamicForce, hasLoadedCg, mainFlightStoppedClimbing, previousAutoDelayRuns, shownStability, replayMountsForRun, runMatchesDesign, runMatchesModel, runMatchesReplayDesign, runMatchesSessionDesignKey,
   runStoppedEarly, storedSimCost,
   type DesignMatchKey, type MotorMeta, type SimRun,
 } from './services/simReport.js';
@@ -4918,11 +4918,10 @@ export function App() {
     }
     // A mount's previous Auto delay belongs to this design and motor,
     // including saved batch candidates. Mount IDs alone are not unique.
-    const previous = new Map(mounts.map(m => {
-      const motorIdentity = flownDelayMounts.find(mount => mount.mountId === m.id)?.motorIdentity;
-      return [m.id!, previousAutoDelayRun(flightHistory, provenanceKey, m.id!,
-        overrideFor(flightState.mountMotors, m.id!), motorIdentity)];
-    }));
+    const identities = new Map(flownDelayMounts.map(mount => [mount.mountId, mount.motorIdentity]));
+    const previous = previousAutoDelayRuns(flightHistory, provenanceKey, new Map(mounts.map(m => [m.id!, {
+      motor: overrideFor(flightState.mountMotors, m.id!), motorIdentity: identities.get(m.id!),
+    }])));
     return { current: null, previous };
   }, [showMountCards, mounts, flightHistory, provenanceKey, flownDelayMounts, flightState.mountMotors]);
   const loadedPickerMotors = useMemo(() => showMountCards

@@ -5,6 +5,8 @@ import { layoutSchematic, schematicFrame, type SchematicShape } from '../tree/sc
 import { COMPONENT_MASS_SCOPE, COMPONENT_OWN_FLIGHT_SETTING, componentTable, type ComponentFlightSettings } from './componentTable.js';
 import { motorMounts, mountName } from '../tree/treeModel.js';
 import { solidContextFor } from '../tree/solidContext.js';
+import { resolveAbsolutePositions } from '../tree/position.js';
+import { resolveTransitionRadii } from '../tree/transitionRadii.js';
 import { FIN_DRAWING_OMISSION_NOTE, hasOversizedFinOutline, kernelFinPoints, oversizedFinOutline } from '../tree/finOutline.js';
 import { finRootChord } from '../tree/finTab.js';
 import { finOutline } from './finTemplate.js';
@@ -84,6 +86,8 @@ export function designPrintHtml(input: DesignPrintInput): string {
   const table = componentTable(tree, input, input.infoFor, input.componentFlightSettings);
   const massScopeColumn = table.headers.indexOf(COMPONENT_MASS_SCOPE);
   const ownFlightColumn = table.headers.indexOf(COMPONENT_OWN_FLIGHT_SETTING);
+  let resolvedRings: RocketTree | undefined;
+  let positionedRings: Parameters<typeof couplerRingFitNote>[3];
   const cells = table.rows.map((row, index) => {
     const dimensions = table.dimensionColumns
       .filter(i => row[i] !== '').map(i => `${String(table.headers[i])}: ${String(row[i])}`).join('; ');
@@ -110,13 +114,24 @@ export function designPrintHtml(input: DesignPrintInput): string {
     let ringCaution = '';
     if (n && (n.type === 'centeringring' || n.type === 'bulkhead')) {
       try {
-        const ctx = solidContextFor(tree, n);
+        resolvedRings ??= resolveTransitionRadii(tree);
+        const ctx = solidContextFor(tree, n, 'fabrication', resolvedRings);
         const outer = paperRingOuterRadius(n, ctx);
         ringDimensions.push(`Outside diameter: ${val('length', 2 * outer, 3)}`);
         const { bore } = paperRingDimensions(n, ctx);
         if (bore !== undefined) ringDimensions.push(`Opening diameter: ${val('length', 2 * bore, 3)}`);
-        const advice = couplerRingFitNote(tree, n, u);
-        if (advice) ringCaution = note(advice, 'caution');
+        if (n.type === 'centeringring' && n.id) {
+          if (!positionedRings) {
+            const positioned = resolveAbsolutePositions(tree);
+            let resolved = positioned === tree ? resolvedRings : undefined;
+            positionedRings = { positioned, resolveRadii: () => {
+              resolved ??= resolveTransitionRadii(positioned);
+              return resolved;
+            } };
+          }
+          const advice = couplerRingFitNote(tree, n, u, positionedRings);
+          if (advice) ringCaution = note(advice, 'caution');
+        }
       } catch (error) {
         if (!ringDimensions.length) ringDimensions.push('Outside diameter: Unknown');
         if (n.type === 'centeringring') ringDimensions.push('Opening diameter: Unknown');

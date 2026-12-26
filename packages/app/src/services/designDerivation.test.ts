@@ -14,7 +14,7 @@ import {
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { reconcileLegacyPadMass, type PadMassText } from './padMassReconcile.js';
-import { changedSinceRun, designMatchKeyOf, physicsRevisionsFor, previousAutoDelayRun, replayMountsForRun, requiresPhysicsRevision, runMatchesDesign, runMatchesReplayDesign, shortHash, storedSimCost, PHYSICS_REVISION, type SimRun } from './simReport.js';
+import { changedSinceRun, designMatchKeyOf, physicsRevisionsFor, previousAutoDelayRun, previousAutoDelayRuns, replayMountsForRun, requiresPhysicsRevision, runMatchesDesign, runMatchesReplayDesign, shortHash, storedSimCost, PHYSICS_REVISION, type SimRun } from './simReport.js';
 import type { HardwareMassResult } from './hardwareMass.js';
 import { withFlownNozzles } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
@@ -53,6 +53,30 @@ const TWO_STAGE: RocketTree = {
     ] },
   ] as ComponentNode[],
 };
+
+it('reads each applicable delay vector once for the Motors history cards', () => {
+  const motor = testMotor();
+  const assigned: [string, MountMotor][] = Array.from({ length: 32 }, (_, i) => [`mount-${i}`, motor]);
+  const tree: RocketTree = { components: [{ type: 'stage', children: assigned.map(([id]) => ({
+    type: 'innertube', id, motorMount: true,
+  })) }] };
+  const current = provenanceKeyOf({
+    tree, physicsKey: physicsKeyOf(tree.components), assigned, hardwareDeltaKg: 0, launch: DEFAULT_CONDITIONS,
+    aero: { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false },
+  });
+  const resolution = testResolution(assigned, assigned.map(() => 5));
+  let reads = 0;
+  const run = { ...current, id: 'newest', positionKeys: undefined,
+    get delayResolution() { reads++; return resolution; },
+  } as unknown as SimRun;
+  const older = { ...run, id: 'older' };
+  reads = 0;
+  const hints = previousAutoDelayRuns([run, older], current, new Map(current.delayMounts.map(({ mountId, motorIdentity }) => [
+    mountId, { motor, motorIdentity },
+  ])));
+  expect([...hints.values()].map(hint => hint?.id)).toEqual(assigned.map(() => 'newest'));
+  expect(reads).toBe(2);
+});
 
 it('Dec21:BX-1 keeps new flights current after a reopen with fresh part IDs', () => {
   const motor = testMotor(false, 5);
