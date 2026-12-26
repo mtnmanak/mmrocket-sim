@@ -40,6 +40,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.265",
+    "date": "2026-12-25",
+    "title": "A limit for the motors stored in design files",
+    "summary": [
+      "A motor stored inside an .ork is now left out when its name, maker or delay list is longer than 1,024 characters, and a note says so.",
+      "A small crafted file could otherwise keep the app busy for a minute or use up its memory.",
+      "Real motors have at most a few dozen characters there, so no real design is affected."
+    ],
+    "items": [
+      "A LIMIT FOR STORED MOTORS. An .ork can hold the data of its own motors: the thrust curves of an OpenRocket 26.11 file, or your imported motors when you save from the app. The app copies that data for every flight configuration that uses the motor. A crafted file of 4 kB with a very long delay list kept the app busy for more than 40 seconds, and one with a very long maker name used more than 1 GB of memory. Such a motor is now left out, the rest of the design opens, and a note gives the reason. A motor that holds far more data than its thrust curve needs is left out as well.",
+      "WHO IS AFFECTED. No real design that I know of. The longest of these texts in 292 motor files and OpenRocket 26.11 curves has 30 characters."
+    ]
+  },
+  {
     "version": "0.264",
     "date": "2026-12-25",
     "title": "Motors from the thrust curves in OpenRocket 26.11 files",

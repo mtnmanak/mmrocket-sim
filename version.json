@@ -1,5 +1,5 @@
 {
-  "version": "0.264",
+  "version": "0.265",
   "released": "2026-12-25",
-  "note": "A design from OpenRocket 26.11 carries the thrust curves of its motors. When the app has no curve of its own for one of those motors, it now flies the one from the file and says so. If you opened or saved such a design with v0.263 or earlier, open the original 26.11 file again. When you load a missing motor by hand, it also keeps the nozzle exit that the file states for it, if name, maker and case size agree."
+  "note": "A limit for design files: a motor stored inside an .ork whose name, maker or delay list is longer than 1,024 characters is left out, with a note. A small crafted file could otherwise keep the app busy for a minute. Real motors have at most a few dozen characters there, so nothing else changes."
 }
