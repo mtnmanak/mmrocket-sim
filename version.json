@@ -1,5 +1,5 @@
 {
   "version": "0.265",
   "released": "2026-12-26",
-  "note": "Nozzle corrections now fade out as the motor's thrust falls, instead of stopping in one step at burnout. Flights in every model except Classic can come out lower: usually by less than 1 %, more for slow motors flown high and for a typed nozzle exit that is too large. Press Launch again on designs with a nozzle exit."
+  "note": "Nozzle corrections now fade out as the motor's thrust falls, instead of stopping in one step at burnout. Flights in every model except Classic can come out lower: usually by less than 1 %, more for slow motors flown high and for a typed nozzle exit that is too large. Saved flights that this can change are marked: press Launch again on them."
 }

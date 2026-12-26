@@ -533,7 +533,7 @@ it.each([
   expect(faded.rows[0]?.error).toBeUndefined();
   expect(faded.rows[0]!.run!.maxAltitude).toBeCloseTo(launch.run.maxAltitude, 9);
   expect(faded.rows[0]!.run!.maxAltitude).not.toBeCloseTo(stepped.rows[0]!.run!.maxAltitude, 3);
-  expect(launch.run.comments).toContain('both effects fade out with it');
+  expect(launch.run.comments).toContain('the correction fades out with it');
   expect(stepped.rows[0]!.run!.comments).toContain('A motor without a published nozzle throat');
 }, 60_000);
 
@@ -551,7 +551,7 @@ it('row 203: cluster and mixed Batch rows fade, and lost nozzle data is said for
     return row && { ...row, throatDiameterM: id === 'a' ? 0.004 : 0.003 };
   } });
   expect(rows.map(row => row.combo)).toEqual([false, false, true]);
-  for (const row of rows) expect(row.run!.comments).toContain('both effects fade out with it');
+  for (const row of rows) expect(row.run!.comments).toContain('the correction fades out with it');
   const flown = builds.mock.calls.map(([t]) => motorMounts(t).map(n => [n['nozzleThroatDiameter'] as number | undefined, Number(n['nozzleCopyExitDiameter'])] as const))
     .filter(mounts => mounts.every(([throat]) => throat !== undefined));
   // The loaded candidate flies the typed 40 mm: four equal copies of 20 mm. The mixed row flies two copies of each motor.

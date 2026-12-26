@@ -1045,7 +1045,7 @@ const COMMENT_SEP = ' | ';
 function nozzleFadeText(counts: FlightResult['summary']['pressureThrustTailoff']): string {
   if (!counts) return '';
   const text = [];
-  if (counts.faded > 0 || counts.reliefFaded > 0) text.push('When the thrust gets too low to fill the nozzle, both effects fade out with it.');
+  if (counts.faded > 0 || counts.reliefFaded > 0) text.push('When the thrust gets too low to fill the nozzle, the correction fades out with it.');
   if (counts.missingThroatStages > 0) {
     text.push('A motor without a published nozzle throat, such as an imported one, keeps both effects in full until burnout, '
       + 'which can overstate thrust and apogee.');

@@ -619,7 +619,7 @@ it.each([
     flightSeparatedOnly: 0, reliefFaded: 0, ...counted };
   const { comments = '' } = buildSimRun({ result: { ...flight, summary: { ...flight.summary, pressureThrustTailoff: counts } }, info, motor,
     launch: DEFAULT_CONDITIONS, rocketName: 'Fade', execMs: 1, nozzleStages: ['Stage'], aeroModel: 'classic', rogersKbf: true });
-  expect(['both effects fade out with it', 'A motor without a published nozzle throat',
+  expect(['the correction fades out with it', 'A motor without a published nozzle throat',
     'A motor whose nozzle exit is no wider than its throat'].map(text => comments.includes(text))).toEqual(said);
 });
 
