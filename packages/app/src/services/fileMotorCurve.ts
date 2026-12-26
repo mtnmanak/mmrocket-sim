@@ -190,7 +190,7 @@ export function fileCurveResolver(curves: FileMotorCurves | undefined, units: Un
         const own = figures(ownDefinition, ownMotor.spec);
         const file = base.figures;
         if (own.every((value, i) => withinFileTolerance(value, file[i]!))) return result;
-        const openNote = `Motor “${noteField(ref.designation)}”: your imported motor flies (${describeApart(own, [file], units)}). `
+        const openNote = (result.openNote ? `${result.openNote}\n` : '') + `Motor “${noteField(ref.designation)}”: your imported motor flies (${describeApart(own, [file], units)}). `
           + `This file carries a different curve for it (${describeApart(file, [own], units)}). `
           + 'To fly the file’s curve, remove yours from the EX library and open the file again.';
         return { ...result, infoNote: undefined, openNote, motor: { ...ownMotor, openNote } };

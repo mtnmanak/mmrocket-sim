@@ -105,6 +105,15 @@ it('keeps the note that the design flies its own desktop curve, and checks a sta
   } finally { note.mockRestore(); }
 });
 
+it('keeps the note on a too wide exit beside the note on the reader’s own motor', async () => {
+  const imported = await parse(archive(design(unknownMotor), { [member()]: strToU8(curve({ thrust: 40 })) }));
+  for (const ref of Object.values(imported.motors)) { ref.diameter = 0; ref.statedNozzleExitM = 0.05; }
+  const own = parseRse(`<engine-database><engine-list>${curve()}</engine-list></engine-database>`)[0]!;
+  const result = Object.values((await resolveImportMotors(imported, (ref, resolveRow) => matchImportedMotor(ref, { resolveRow, exMotors: [{ ...own, designation: 'ZQ333N' }] }))).working)[0]!;
+  expect(result.openNote).toContain('your imported motor flies');
+  expect(result.openNote).toContain('states a 50 mm nozzle exit');
+});
+
 it('checks a stated exit against the case of a motor that flies the curve from the file', async () => {
   const imported = await parse(archive(design(unknownMotor), { [member()]: strToU8(curve()) }));
   for (const ref of Object.values(imported.motors)) { ref.diameter = 0; ref.statedNozzleExitM = 0.05; }

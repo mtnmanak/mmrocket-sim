@@ -52,24 +52,24 @@ export function assignmentExit(droppedRef: OrkMotorRef | undefined, replaced: Mo
   const isEx = fresh.meta.exMotorId !== undefined;
   const previous = !droppedRef && (isEx || fromOtherMount) && fresh.meta.statedNozzleExitM === undefined ? replaced : undefined;
   const exit = mountedNozzleExit(droppedRef ?? previous?.meta, () => undefined);
-  if (exit == null || tooWideExitNote('', exit, fresh.spec.diameter)) return;
+  if (exit == null) return;
   const source = droppedRef ?? previous?.spec;
   if (!source) return;
+  const adopt = (): string | undefined => {
+    const wide = tooWideExitNote(fresh.spec.designation, exit, fresh.spec.diameter);
+    if (wide) return exitText && wide;
+    fresh.meta = { ...fresh.meta, statedNozzleExitM: exit };
+    return undefined;
+  };
   const sourceExId = droppedRef?.exMotorId ?? previous?.meta.exMotorId;
   const { designation, diameter, length } = fresh.spec;
   const sizesKnown = source.diameter > 0 && source.length > 0 && diameter > 0 && length > 0;
   const sameSize = sizesKnown && Math.abs(source.diameter * 1000 - diameter * 1000) <= 0.5
     && Math.abs(source.length * 1000 - length * 1000) <= MOTOR_LENGTH_TOLERANCE_MM;
   // An import can replace a library motor's case under the same id.
-  if (sourceExId?.trim() && sourceExId === fresh.meta.exMotorId && (sameSize || !sizesKnown)) {
-    fresh.meta = { ...fresh.meta, statedNozzleExitM: exit };
-    return;
-  }
+  if (sourceExId?.trim() && sourceExId === fresh.meta.exMotorId && (sameSize || !sizesKnown)) return adopt();
   // One catalogue row on both mounts, whatever the file calls its maker ("Kosdon by AeroTech" names two).
-  if (fromOtherMount && !isEx && previous?.meta.motorId !== undefined && previous.meta.motorId === fresh.meta.motorId) {
-    fresh.meta = { ...fresh.meta, statedNozzleExitM: exit };
-    return;
-  }
+  if (fromOtherMount && !isEx && previous?.meta.motorId !== undefined && previous.meta.motorId === fresh.meta.motorId) return adopt();
   if (baseDesignation(source.designation) !== baseDesignation(designation)) return;
   const maker = droppedRef
     ? displayNamedMotorManufacturer(droppedRef.manufacturer) ?? displayNamedMotorManufacturer(droppedRef.exDefinition?.realManufacturer)
@@ -81,10 +81,7 @@ export function assignmentExit(droppedRef: OrkMotorRef | undefined, replaced: Mo
     ? sameExManufacturer(maker, pickedMaker) || manufacturerMatches(maker, pickedMaker, designation)
       || manufacturerMatches(pickedMaker, maker, designation)
     : sameMotorManufacturer(maker, pickedMaker, designation));
-  if (sameSize && sameMaker && (isEx || sourceExId === undefined)) {
-    fresh.meta = { ...fresh.meta, statedNozzleExitM: exit };
-    return;
-  }
+  if (sameSize && sameMaker && (isEx || sourceExId === undefined)) return adopt();
   if (!exitText) return;
   const motor = maker ? `the ${noteField(maker)} ${noteField(source.designation)}` : noteField(source.designation);
   const reason = makersKnown && sizesKnown && (!sameMaker || !sameSize)

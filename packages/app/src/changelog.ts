@@ -44,7 +44,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     "date": "2026-12-26",
     "title": "Nozzle exits and motor curves from design files",
     "summary": [
-      "Batch now flies an imported motor with the nozzle exit that the design file states for it, as it does when you load that motor by hand.",
+      "Batch now flies an imported motor with the nozzle exit that the design file states for it, as the app does when you load that motor by hand.",
       "A nozzle exit in a design file that is wider than the motor's case is ignored, and a note says so.",
       "For OpenRocket 26.11 files, the note about a motor's saved thrust curve now compares that curve with the one the app flies."
     ],

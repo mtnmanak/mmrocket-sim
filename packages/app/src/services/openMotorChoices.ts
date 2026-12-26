@@ -1,4 +1,5 @@
 import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
+import { tooWideExitNote } from './exitWidth.js';
 import type { MountMotor, SavedConfig } from '../model/design.js';
 import { overrideFor } from './flightState.js';
 import { ownEntry } from './ownEntry.js';
@@ -200,6 +201,8 @@ export async function applyOpenMotorChoices(
       : !namesOtherMaker(ref, db) && (!old?.meta.orkMotorId || old.meta.orkMotorId === db.motorId)
         && (old?.meta.motorId === db.motorId || looseDesignation(ref.designation.toLowerCase()) === looseDesignation(db.designation.toLowerCase()));
     if (!ownMotor) delete identity.statedNozzleExitM;
+    const wideNote = tooWideExitNote(ref.designation, identity.statedNozzleExitM, spec.diameter);
+    if (wideNote) delete identity.statedNozzleExitM;
     const motor = mountMotorFromDb(db, spec, delay,
       old?.ignition ?? { event: knownIgnitionEvent(ref.ignitionEvent) ?? 'automatic', delay: ref.ignitionDelay ?? 0 },
       { ...identity, ...(choice.kind === 'ex' ? { exMotorId: choice.motor.motorId } : {}),
@@ -219,6 +222,7 @@ export async function applyOpenMotorChoices(
       const unsoldDelay = fileUnsoldDelay(ref, db);
       if (unsoldDelay !== undefined) next.fileUnsoldDelay = unsoldDelay;
     }
+    if (wideNote) next.openNote = [next.openNote, wideNote].filter(Boolean).join('\n');
     Object.defineProperty(motors, mountId, { value: next, enumerable: true, writable: true, configurable: true });
   };
   const emptiedByConfig = new Map<string, Set<string>>();
