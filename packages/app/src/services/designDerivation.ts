@@ -262,8 +262,9 @@ export function provenanceKeyOf(a: {
       positionedOther: shortHash(positionPhysicsKey + (sharesMatter ? '' : positionedShares)),
     };
   }
-  if (nozzleDbFailed() && (sharesMatter && shares.includes(NO_NOZZLE_DATA)
-    || nozzleLoadAffectsFlight(tree, stageMotors(tree, byId, a.refusedMountIds), publishedExitSync, a.aero))) key.nozzleDataMissing = true;
+  // An automatic exit enters the design key in every model, Classic included, although Classic does not fly it.
+  if (nozzleDbFailed() && (sharesMatter && shares.includes(NO_NOZZLE_DATA) || nozzleLoadAffectsFlight(tree,
+    stageMotors(tree, byId, a.refusedMountIds), publishedExitSync, { aeroMode: 'classic', effectiveKbf: true }))) key.nozzleDataMissing = true;
   return key;
 }
 

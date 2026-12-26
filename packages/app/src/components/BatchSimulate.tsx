@@ -374,8 +374,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     ...(pairMode && pairSplit ? [pairSplit] : []),
   ];
   const mirrorReason = useMemo(() => batchMirrorReason(tree, targetIds, assignedIgnitions,
-    { assignedMountMotors, assignedAutoDelays, weighed, launch, model: batchModel }),
-  [tree, targetIds, assignedIgnitions, assignedMountMotors, assignedAutoDelays, weighed, launch, batchModel]);
+    { assignedMountMotors, assignedAutoDelays, unmatchedRefs, weighed, launch, model: batchModel }),
+  [tree, targetIds, assignedIgnitions, assignedMountMotors, assignedAutoDelays, unmatchedRefs, weighed, launch, batchModel]);
   const effectiveSkipMirrors = skipMirrors && mirrorReason === null;
   /** The halves box's words — on the box, and in the refusal that tells you to untick it. */
   const halvesName = clusterSplit ? `mixed ${clusterSplit.groupSize}+${clusterSplit.groupSize}` : '';

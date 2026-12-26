@@ -67,12 +67,15 @@ it.each(['typed', 'stated', 'automatic'])('NOZZLE-FAIL-NOTE-1 names the missing 
   try {
     expect(await loadNozzleDb()).toBe('failed');
     const missing = state(false);
-    expect(describeRunChanges(changedSinceRun(before, missing)!)).toBe('the design, or only its nozzle data (the app could not load it), changed since');
+    expect(describeRunChanges(changedSinceRun(before, missing)!)).toBe('the design (or only its nozzle data, which the app could not load) changed since');
     const now = run(missing);
     // null: this short record has no delay policy, so nothing differs but the match stays unproven.
     expect(changedSinceRun(now, missing)).toBeNull();
     expect(changedSinceRun(now, state(false, 0.6))).toHaveLength(1);
-    expect(state(false, 0.5, 'classic').nozzleDataMissing).toBeUndefined();
+    expect(describeRunChanges([...changedSinceRun(before, missing)!, 'the motor', 'the launch conditions'])).not.toContain(',,');
+    // Classic: a typed exit needs no nozzle data, the other two put the published exit or nothing in the key.
+    const classic = state(false, 0.5, 'classic');
+    expect(classic.nozzleDataMissing ?? false).toBe(kind === 'automatic');
   } finally {
     load.mockRestore();
     resetNozzleDbCache();

@@ -2115,7 +2115,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     const all = [...new Set(missing.map(m => noteField(m.designation)))];
     const names = all.length > 6 ? `${all.slice(0, 5).join(', ')} and ${all.length - 5} other motors` : all.join(', ');
     flagNote(notes, { kind: 'I11.motor-nozzle-exits', tier: 'information',
-      text: `The design file states a nozzle exit for ${stated} of ${motorsInFile.length} motor entries across flight configurations.`
+      text: `The design file states a ${motorsInFile.some(m => m.tooWide) ? 'usable ' : ''}nozzle exit for ${stated} of ${motorsInFile.length} motor entries across flight configurations.`
         + (names ? ` No exit stated for ${names}. The app tries their published exits. A firing motor without either exit leaves the stage total unknown, so the app uses no automatic exit for that stage until you enter one.` : '') });
   }
   if (chosen?.nozzles) importedTree = applyStageNozzles(importedTree, chosen.nozzles);

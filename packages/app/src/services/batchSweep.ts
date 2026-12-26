@@ -130,7 +130,7 @@ export function batchSplitCombination(split: BatchSplit, { canIgnite, skipMirror
 export function batchMirrorReason(
   tree: RocketTree, ids: readonly string[],
   ignitions: BatchSweepInput['assignedIgnitions'],
-  settings: Pick<BatchSweepInput, 'assignedMountMotors' | 'assignedAutoDelays' | 'weighed' | 'launch' | 'model'>,
+  settings: Pick<BatchSweepInput, 'assignedMountMotors' | 'assignedAutoDelays' | 'unmatchedRefs' | 'weighed' | 'launch' | 'model'>,
 ): string | null {
   if (![4, 6].includes(ids.length) || new Set(ids).size !== ids.length) return 'Select four or six separate ring tubes.';
   const nodes = new Map<string, { node: ComponentNode; parent?: ComponentNode }>();
@@ -210,7 +210,8 @@ export function batchMirrorReason(
   // Every ring motor is replaced: provisionalDelay and flyLegs apply the
   // candidate's listed/no-delay/plugged policy and the global autoDelay choice,
   // independently of the loaded motor's fixed delay or per-mount Auto flag.
-  if (ids.some(id => overrideFor(settings.assignedMountMotors, id)?.meta.statedNozzleExitM !== undefined)) {
+  if (ids.some(id => overrideFor(settings.assignedMountMotors, id)?.meta.statedNozzleExitM !== undefined
+    || overrideFor(settings.unmatchedRefs, id)?.statedNozzleExitM !== undefined)) {
     return 'A motor exit stated in the design file can treat one arrangement differently.';
   }
   if (settings.weighed && ids.includes(settings.weighed.mountId)) return 'A weighed motor correction on one ring tube prevents proving symmetry.';

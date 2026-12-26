@@ -353,6 +353,9 @@ describe('152 identical-tube mirror reduction', () => {
       [id]: { label: 'Fixture', spec: curve('E20'), ignition: { event: 'launch', delay: 0 },
         meta: { label: 'Fixture', motorId: 'a', statedNozzleExitM: 0.008 } },
     } })).toContain('exit stated in the design file');
+    const unmatched = (statedNozzleExitM?: number) => ({ ...settings, unmatchedRefs: { [id]: { designation: 'E20', statedNozzleExitM } } });
+    expect(batchMirrorReason(s.tree, s.targetMountIds, {}, unmatched(0.02))).toContain('exit stated in the design file');
+    expect(batchMirrorReason(s.tree, s.targetMountIds, {}, unmatched())).toBeNull();
   });
   it.each([4, 6])('checks %s-tube configuration ignition, ignition delays and weighed hardware', n => {
     const s = setup(n);

@@ -1570,7 +1570,7 @@ function compareRun(
   // A key the run does not carry cannot be compared — but one that IS carried
   // and differs is a real mismatch worth naming, so a partial run still reports.
   if (saved.designKey && saved.designKey !== current.designKey) changed.push(cur.nozzleDataMissing
-    ? 'the design, or only its nozzle data (the app could not load it),' : 'the design');
+    ? 'the design (or only its nozzle data, which the app could not load)' : 'the design');
   if (saved.motorSetKey && saved.motorSetKey !== current.motorSetKey) {
     // The motor-set key ends in a `|hw:<0.1 g>` term when a weighed pad mass
     // carries hardware (motorSetKeyOf, above). Split it off before comparing:
