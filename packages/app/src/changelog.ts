@@ -40,6 +40,27 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.264",
+    "date": "2026-12-25",
+    "title": "Motors from the thrust curves in OpenRocket 26.11 files",
+    "summary": [
+      "A design from OpenRocket 26.11 carries the thrust curves of its motors. When the app has no curve of its own for one of those motors, it now flies the one from the file. A note names these motors and says that the app has not checked their curves.",
+      "Motors that the app already has a curve for fly as before. If you imported the motor yourself, yours flies, and a caution tells you when the file's curve is different.",
+      "If you opened or saved such a design with v0.263 or earlier, open the original 26.11 file again to get its curves.",
+      "When you load a motor by hand that the app could not load, it keeps the nozzle exit that the file states for it, if name, maker and case size agree. Before, that exit was lost without a word."
+    ],
+    "items": [
+      "CURVES FROM THE DESIGN FILE. OpenRocket 26.11 stores the thrust curve of each motor inside the .ork file. The app now uses that curve when it has no such motor, when it has the motor but no published curve for it, or when the only match is another maker's motor. In one two-stage design, the upper motor used to be missing and only the booster flew, to 3,814 m; now both stages fly, to 14,359 m. Two of the examples that come with OpenRocket 26.11, Simulation extensions and Simulation scripting, could not be flown at all because of their only motor. They now reach 2,359 and 2,358 m.",
+      "WHAT THE APP TELLS YOU. When you open the file, one note names the motors that use a curve from it, with total impulse, burn time and loaded weight, also those in other flight configurations. If there are more than six, it names five and counts the rest. Results and a printed flight report say “Thrust curve stored in the design file” for such a motor once it has flown. The app has not checked these curves, so compare them with the motor that you intend to fly. If a curve in the file can't be used and the mount stays empty, the note for that flight configuration gives the reason.",
+      "YOUR OWN IMPORTED MOTOR COMES FIRST. If the app's database does not have the motor from that maker and your EX library has exactly one that matches, yours flies, as before. When its impulse, burn time, loaded weight or propellant differs by more than 1 % from the curve in the file, a caution shows both. To fly the file's curve, remove your motor from the EX library and open the original file again. Motors from a design file are not added to your EX library.",
+      "SAVING AND SHARING. Save .ork, share links and the autosave keep these curves for the app. Desktop OpenRocket does not read them from a file that the app saved, so keep the original 26.11 file.",
+      "NOZZLE EXIT OF A MOTOR LOADED BY HAND. OpenRocket 26.11 files can state a nozzle exit for each motor. If the app could not load the motor and you load it yourself, its exit now stays, provided that name, maker and case size agree. If the name agrees but the rest does not, or can't be confirmed, a caution says that the exit is not used. When you load one motor into several mounts at once, the app checks this for each mount and names every mount whose exit is not used.",
+      "MOTOR WEIGHTS. ThrustCurve has new weights for 24 small Jambol and Ultra motors, from the 1/2A0.6 to the F50. The app's motor data now has them. ThrustCurve has no thrust curves for these motors, so no flight changes.",
+      "WHAT DOES NOT CHANGE. 148 tester and example files were opened with v0.263 and with this release, and the 126 that fly as they open were flown. All gave the same notes and the same figures.",
+      "KNOWN LIMITS. A curve in the file must hold exactly one motor of the case size that the design states. A single curve can be at most 1 MiB, all curves that the app reads from one file at most 4 MiB. Motors whose curve the app withholds because it is known to be wrong stay empty, also when the file carries a curve for them."
+    ]
+  },
+  {
     "version": "0.263",
     "date": "2026-12-25",
     "title": "Nozzle exits for five AeroTech motors",

@@ -1,5 +1,5 @@
 {
-  "version": "0.263",
+  "version": "0.264",
   "released": "2026-12-25",
-  "note": "Five AeroTech motors now have a nozzle exit in the app: K76WN, G72DM, G75M, G80T and G125T. With the stage’s nozzle exit left blank, the app corrects their thrust for the air pressure and lowers the base drag while they burn (not in Classic). It matters most for the K76WN: on a test rocket the apogee went up by 8 %. On a test rocket with one of the G motors it went up by less than 0.4 %."
+  "note": "A design from OpenRocket 26.11 carries the thrust curves of its motors. When the app has no curve of its own for one of those motors, it now flies the one from the file and says so. If you opened or saved such a design with v0.263 or earlier, open the original 26.11 file again. When you load a missing motor by hand, it also keeps the nozzle exit that the file states for it, if name, maker and case size agree."
 }
