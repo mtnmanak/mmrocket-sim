@@ -77,6 +77,10 @@ it.each(['Fixture', 'ロケット'])('OR2611-EXIT-1 keeps the embedded motor fro
   expect(record.digest).toBe(digest);
   const mismatched = { ...mounted, meta: { ...mounted.meta, orkMotorId: 'another-motor' } };
   expect(toOrkMotor(mismatched, undefined, noLibrary).digest).toBeUndefined();
+  // Round 4: "EX" in the design file is a stand-in, as Unknown is, and not another maker.
+  const standIn = { ...mounted, meta: { ...mounted.meta, orkManufacturer: 'EX', orkType: 'single' } };
+  expect(toOrkMotor(standIn, undefined, noLibrary)).toMatchObject({ digest, type: 'single' });
+  expect(toOrkMotor({ ...standIn, meta: { ...standIn.meta, orkManufacturer: 'Kuhns' } }, undefined, noLibrary).digest).toBeUndefined();
   const ordinary = { ...ex, origin: undefined, motorId: 'ex:own-fixture' };
   const ordinaryMount = { ...mounted, spec: exToMotorSpec(ordinary, delay),
     meta: { ...mounted.meta, exMotorId: ordinary.motorId, motorId: ordinary.motorId, orkMotorId: ordinary.motorId } };

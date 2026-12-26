@@ -414,6 +414,34 @@ it('round 2 #6 uses each destination exit when loading the same motor into other
   }
 });
 
+it('round 4 tells every mount’s unused exit when one motor is loaded into several mounts', async () => {
+  const ex = parseEng('J33N 18 70 5 0.01 0.025 Kuhns\n0 0\n0.1 100\n1 0\n')[0]!;
+  addExMotors([ex]);
+  const base = defaultTree();
+  const source = motorMounts(base)[0]!;
+  const parent = findParent(base, source.id!);
+  if (!parent || parent === 'stage') throw new Error('Expected a body tube around the fixture mount');
+  const tree = addChild(addChild(base, parent.id!, { ...source, id: 'mount-b', name: 'Mount B' }),
+    parent.id!, { ...source, id: 'mount-c', name: 'Mount C' });
+  const ref = { designation: ex.designation, manufacturer: 'AeroTech', diameter: 0.018, length: 0.07, delay: 5 };
+  seedSession(tree, {}, { unmatchedRefs: {
+    'mount-b': { ...ref, statedNozzleExitM: 0.00734 }, 'mount-c': { ...ref, statedNozzleExitM: 0.009 },
+  } });
+  const host = await mountApp();
+  await openTab(host, 'Motors & Configuration');
+  await act(async () => button(host, 'Browse motors / import EX').click());
+  const browser = host.querySelector<HTMLElement>('[aria-label="Motor database"]')!;
+  await type(input(browser, 'Search motor designation'), ex.designation);
+  const row = () => [...browser.querySelectorAll<HTMLTableRowElement>('tbody tr')].find(r => r.textContent?.includes(ex.designation));
+  await waitFor(() => !!row(), 'the library motor');
+  await act(async () => row()!.click());
+  await act(async () => button(browser, 'Load motor').click());
+  const offer = () => [...host.querySelectorAll('button')].find(b => b.textContent?.startsWith('Load into '));
+  await waitFor(() => !!offer(), 'the bulk load offer');
+  await act(async () => offer()!.click());
+  await waitFor(() => /Mount B[^]*7\.34 mm[^]*Mount C[^]*9 mm/.test(document.body.textContent ?? ''), 'a caution for each mount');
+});
+
 it.each([0.009, 0])('OR2611-EXIT-1 flies the stage override %s over the file motor exit', async exit => {
   const ex = { ...parseEng('X77 18 70 5 0.01 0.025 Fixture\n0 0\n0.1 100\n1 0\n')[0]!,
     source: 'rse' as const, origin: 'design-file' as const, motorId: 'ex:file-fixture' };

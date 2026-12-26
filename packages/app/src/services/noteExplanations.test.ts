@@ -5,7 +5,7 @@ import { WARNING_LABEL } from './simWarnings.js';
 
 it('round 2 #16 explains how to recover a design-file motor with a fit warning', () => {
   const { remedy } = explanationFor('I12.motor-fit');
-  expect(remedy).toContain('open the design again');
+  expect(remedy).toContain('open the original design file again');
   expect(remedy).not.toContain('remains available in the browser');
 });
 

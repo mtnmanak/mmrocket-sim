@@ -209,7 +209,7 @@ import { convertShrouds, type ShroudCandidate } from './tree/shroudConvert.js';
 import { mountBore } from './tree/scaleRocket.js';
 import { hasAssumedMotorBore } from './services/assumedBore.js';
 import { designNotices, type HeldNote } from './services/notices.js';
-import { groupOf, groupText, highestTier, tierLines, noteFlags, pluggedMotorText, type ImportNote, type NoteGroup } from './services/importNotes.js';
+import { groupOf, groupText, highestTier, infoLine, tierLines, noteFlags, pluggedMotorText, type ImportNote, type NoteGroup } from './services/importNotes.js';
 import { isStatedGuideNote, statedGuideNotes } from './services/statedGuides.js';
 import { motorFitWarnings } from './services/motorFitWarnings.js';
 import { dismissLegacyPositions, preserveLegacyPositionCheck } from './services/legacyPositionCheck.js';
@@ -2790,7 +2790,7 @@ export function App() {
     tree.components, legacyPositionCheck, treeRef, writeTree, assigned, prefs.units.motorDimensions, quickPickFailure, failedQuickPickMount, tab]);
 
   /** Assigns a motor to a mount, with the propellant-aware ignition default. */
-  const assignMotor = (targetMountId: string, label: string, spec: MotorSpec, meta: MotorMeta, sourceMountId?: string) => {
+  const assignMotor = (targetMountId: string, label: string, spec: MotorSpec, meta: MotorMeta, sourceMountId?: string, bulkNotes?: ImportNote[]) => {
     retireMotorChoice(targetMountId);
     // THE LIVE TREE, not this render's (2026-09-08, from review). Both motor
     // pickers call `onSelect` only after an AWAITED thrust-curve fetch, so the
@@ -2840,8 +2840,10 @@ export function App() {
       setMotorLoadoutRepair({ ...repairNotice, onDismiss: () => setMotorLoadoutRepair(null) });
     }
     if (plan.exitNote || plan.padMassNote) {
-      setFileNote([plan.padMassNote, plan.exitNote].filter(Boolean).join(' '), plan.exitNote ? 'warn' : 'info', undefined,
-        plan.exitNote ? 'caution' : plan.padMassTier);
+      const text = [plan.padMassNote, plan.exitNote].filter(Boolean).join(' ');
+      const tier = plan.exitNote ? 'caution' : plan.padMassTier;
+      if (bulkNotes) bulkNotes.push({ ...infoLine(text), tier: tier ?? 'information' });
+      else setFileNote(text, plan.exitNote ? 'warn' : 'info', undefined, tier);
     }
     setUnmatchedRefs((prev) => {
       if (!Object.hasOwn(prev, targetMountId)) return prev;
@@ -2868,7 +2870,8 @@ export function App() {
             motorAnswer: { revision: correction, provisional: [], confirmed } });
         } else {
           commitTreeStep(fix.tree);
-          setFileNote(fix.note, fix.severity, undefined, plan.reconciliationTier);
+          if (bulkNotes) bulkNotes.push({ ...infoLine(fix.note), tier: plan.reconciliationTier ?? 'information' });
+          else setFileNote(fix.note, fix.severity, undefined, plan.reconciliationTier);
         }
       } else {
         // A STALE mark and nothing else: both overrides were already cleared by
@@ -2905,7 +2908,15 @@ export function App() {
     const before = { motors: mountMotorsRef.current, refs: unmatchedRefsRef.current, configs: savedConfigs,
       fileNote: fileNoteState, repairNotice: motorLoadoutRepair, catalogueChanges };
     const beforeTree = treeRef.current;
-    for (const target of plan.targets) assignMotor(target.id, source.label, source.spec, source.meta, sourceId);
+    // One line per mount and note: each load used to replace the note of the mount before it.
+    const lines = plan.targets.flatMap(target => {
+      const notes: ImportNote[] = [];
+      assignMotor(target.id, source.label, source.spec, source.meta, sourceId, notes);
+      return notes.map(note => ({ ...note, text: `${noteField(target.name)}: ${note.text}` }));
+    });
+    if (lines.length) {
+      setGroupNote(lines.map(line => line.text).join('\n'), highestTier(lines) === 'information' ? 'info' : 'warn', undefined, { lines });
+    }
     const loadedMotorDiameterMm = source.spec.diameter * 1000;
     setOtherMountOffer({ ...otherMountOffer, before, loadedMotorDiameterMm,
       shape: otherMountShape(treeRef.current, sourceId, loadedMotorDiameterMm),

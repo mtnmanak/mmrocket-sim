@@ -1132,16 +1132,17 @@ export function parseEng(text: string, notes?: string[], units: UnitSelection = 
  * number, is named in `notes` and flies the model.
  */
 function rseSampleMassesKg(
-  data: XmlElement[], name: string, keptIndices: number[], initG: number, propG: number, notes?: string[], units: UnitSelection = INITIAL_UNITS,
+  data: XmlElement[], name: string, keptIndices: number[], initG: number, propG: number, notes?: string[], units: UnitSelection = INITIAL_UNITS, designFile = false,
 ): number[] | undefined {
   const raws = data.map(point => point.getAttribute('m'));
   const masses = raws.map(parseDecimal);
   const bad = keptIndices.find(i => !(Number.isFinite(masses[i]) && masses[i]! >= 0));
   if (bad !== undefined) {
     const raw = raws[bad]!;
-    const said = raws.every(rawMass => rawMass === null) ? 'no point has an m'
+    const label = designFile ? 'mass' : 'm';
+    const said = raws.every(rawMass => rawMass === null) ? `no point has ${designFile ? 'a mass' : 'an m'}`
       : `point ${bad + 1} of ${masses.length} has `
-        + (raw === null ? 'no m' : raw.trim() === '' ? 'a blank m' : `m=“${noteField(raw, 20)}”`);
+        + (raw === null ? `no ${label}` : raw.trim() === '' ? `a blank ${label}` : `${label}=“${noteField(raw, 20)}”`);
     notes?.push(`${noteField(name)}: its per-point masses could not be used (${said}), so burn-off is spread in proportion `
       + 'to impulse instead.');
     return undefined;
@@ -1243,7 +1244,7 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
     const propellant = el.getAttribute('propWt');
     if (!Number.isFinite(parseDecimal(propellant))) {
       const label = designFile ? 'propellant mass' : 'propellant mass (propWt)';
-      skipped.push(`${failurePrefix}${label} ${propellant === null ? 'missing' : `“${noteField(propellant)}” is not a finite number`}`);
+      skipped.push(`${failurePrefix}${label} ${propellant === null ? 'missing' : `“${noteField(propellant, designFile ? 40 : undefined)}” is not a finite number`}`);
       continue;
     }
     const massWrong = massProblem(numAttr('propWt'), numAttr('initWt'), units);
@@ -1350,7 +1351,7 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
       propWeightG,
       delays: attr('delays').split(',').map((s) => s.trim()).filter(Boolean).join(','),
       samples,
-      sampleMassesKg: manualMass ? rseSampleMassesKg(data, name, keptIndices, totalWeightG, propWeightG, notes, units) : undefined,
+      sampleMassesKg: manualMass ? rseSampleMassesKg(data, name, keptIndices, totalWeightG, propWeightG, notes, units, designFile) : undefined,
       ...(cgXM !== undefined ? { cgXM } : {}),
       ...(exit && 'exitDiameterM' in exit ? { exitDiameterM: exit.exitDiameterM } : {}),
       source: 'rse' as const,

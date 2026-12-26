@@ -6,6 +6,7 @@ import type { RepairedMotorSpec } from './thrustcurve.js';
 import { delayOptions } from './motorDelayPolicy.js';
 import { refToExportMotor } from './motorMatch.js';
 import { mountedDelaySelection, type MountDelayContext } from './autoDelaySolver.js';
+import { displayNamedMotorManufacturer } from './motorManufacturer.js';
 import { manufacturerMatches, sameExManufacturer, sameMotorManufacturer } from './motorDb.js';
 import type { OrkExportMotor, OrkMotorRef } from './orkFile.js';
 import { lookupTable } from './xmlUtil.js';
@@ -135,7 +136,7 @@ export function toOrkMotor(
     && (sameExManufacturer(mm.meta.orkManufacturer, exFields.manufacturer)
       || manufacturerMatches(mm.meta.orkManufacturer, exFields.manufacturer));
   const sameExMotor = ex && mm.meta.orkMotorId !== undefined
-    && mm.meta.orkMotorId === mm.meta.motorId && (!mm.meta.orkManufacturer || sameExMaker);
+    && mm.meta.orkMotorId === mm.meta.motorId && (!displayNamedMotorManufacturer(mm.meta.orkManufacturer) || sameExMaker);
   const keepsDigest = sameMotor || (sameExMotor && isDesignFileMotor((mm.spec as RepairedMotorSpec | undefined)?.exDefinition));
   // <type> uses desktop Motor.Type names. Retain a compatible file value
   // when its identity matches; omit it when neither source knows the type.

@@ -9,6 +9,7 @@ import { baseDesignation, matchImportedMotor, MOTOR_LENGTH_TOLERANCE_MM, type Mo
 import { noteField, noteText } from './noteField.js';
 import type { OrkMotorRef } from './orkFile.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
+import { XmlDoctypeRefused } from './xmlParse.js';
 import { decodeXml } from './xmlUtil.js';
 import { zipMembers } from './zipMember.js';
 
@@ -18,6 +19,10 @@ const memberName = (digest: string) => `thrustcurves/${digest}.rse`;
 const MIB = 1024 * 1024;
 const MAX_CURVE_POINTS = 100_000;
 const withheldRows = MOTOR_DB.filter(row => curveQuarantineVersion(row.motorId));
+const REASON_LIMIT = 300;
+const FIGURE_DIGITS = 9;
+// Built from a string: the Worker bundle must stay ASCII, and a regex literal keeps its raw characters.
+const STORED_MEMBER = new RegExp('“thrustcurves/[0-9a-f]{32}[.]rse”');
 
 export function readFileCurves(bytes: Uint8Array, refs: Iterable<OrkMotorRef>): FileMotorCurves {
   const names = new Map<string, string>();
@@ -41,26 +46,49 @@ function curveDefinition(ex: ExMotor, ref: OrkMotorRef, digest: string): ExMotor
     motorId: boundedExId(`ex:file-${digest}-${slug}`), addedAt: 0, origin: 'design-file' };
 }
 
-const figures = (ex: ExMotor, spec: MotorSpec) => {
-  const { totImpulseNs, burnTimeS, propWeightG } = exToDbEntry(ex);
-  return [totImpulseNs, burnTimeS, spec.masses[0]!, propWeightG / 1000] as const;
+type Figures = readonly [impulseNs: number, burnTimeS: number, loadedKg: number, propellantKg: number];
+
+/** Impulse, burn time, loaded mass and propellant as flown, without floating-point residue. */
+const figures = (ex: ExMotor, spec: MotorSpec): Figures => {
+  const { totImpulseNs, burnTimeS } = exToDbEntry(ex);
+  const round = (value: number) => Number(value.toPrecision(FIGURE_DIGITS));
+  const loadedKg = spec.masses[0]!;
+  return [round(totImpulseNs), round(burnTimeS), round(loadedKg), round(loadedKg - spec.masses.at(-1)!)];
 };
 
-function describeFigures([impulse, burnTime, loadedKg, propellantKg]: ReturnType<typeof figures>, units: UnitSelection, includePropellant = false, exact = false): string {
-  const number = (value: number) => exact ? value : Number(value.toPrecision(4));
-  const mass = (kg: number) => exact ? `${kg} kg` : noticeQuantity('mass', kg, units, { parenthesized: true });
+function describeFigures([impulse, burnTime, loadedKg, propellantKg]: Figures, units: UnitSelection,
+  { propellant = false, digits = 4, exactMass = false } = {}): string {
+  const number = (value: number) => Number(value.toPrecision(digits));
+  const mass = (kg: number) => exactMass ? `${Number((kg * 1000).toPrecision(FIGURE_DIGITS))} g`
+    : noticeQuantity('mass', kg, units, { parenthesized: true });
   return `${number(impulse)} N·s, ${number(burnTime)} s, `
-    + `${mass(loadedKg)} loaded` + (includePropellant ? `, ${mass(propellantKg)} propellant` : '');
+    + `${mass(loadedKg)} loaded` + (propellant ? `, ${mass(propellantKg)} propellant` : '');
 }
 
-type ParsedCurve = { ex: ExMotor; cautions: string[]; points: number; figures: ReturnType<typeof figures> } | { reason: string };
-const shortReason = (message: string) => Array.from(noteText(message.trim().replace(/\.$/, ''))).slice(0, 300).join('');
+/** All four figures, with as many digits as it takes to tell them from the others. */
+function describeApart(values: Figures, others: readonly Figures[], units: UnitSelection): string {
+  for (let digits = 4; digits <= FIGURE_DIGITS; digits++) {
+    const text = describeFigures(values, units, { propellant: true, digits });
+    if (others.every(other => describeFigures(other, units, { propellant: true, digits }) !== text)) return text;
+  }
+  return describeFigures(values, units, { propellant: true, digits: FIGURE_DIGITS, exactMass: true });
+}
+
+type ParsedCurve = { ex: ExMotor; cautions: string[]; points: number; figures: Figures } | { reason: string };
+
+/** One reason without its full stop. A cut one never ends inside an escape marker or an open quotation. */
+function shortReason(message: string): string {
+  const text = Array.from(noteText(message.trim().replace(/\.$/, '')));
+  if (text.length <= REASON_LIMIT) return text.join('');
+  const cut = text.slice(0, REASON_LIMIT).join('').replace(/\[U\+[0-9A-F]*$/, '');
+  return `${cut}…${cut.split('“').length > cut.split('”').length ? '”' : ''}`;
+}
 
 function parseMember(member: Uint8Array | Error, units: UnitSelection): ParsedCurve {
   try {
     if (member instanceof Error) {
-      const message = member.message.replace(/^Not a readable \.ork archive — /, '')
-        .replace(/“thrustcurves\/[0-9a-f]{32}\.rse”/, 'the stored curve')
+      const message = member.message.replace('Not a readable .ork archive — ', '')
+        .replace(STORED_MEMBER, 'the stored curve')
         .replace('for these members', 'for stored curves')
         .replace(' — the archive is damaged or crafted, not a rocket design', '');
       return { reason: shortReason(message) };
@@ -72,17 +100,22 @@ function parseMember(member: Uint8Array | Error, units: UnitSelection): ParsedCu
     const spec = exToMotorSpec(ex, Infinity);
     return { ex, cautions, points: Math.max(ex.samples.length, spec.times.length), figures: figures(ex, spec) };
   } catch (error) {
+    // Its own advice, to delete a line, is about the design file and not about the curve inside it.
+    if (error instanceof XmlDoctypeRefused) return { reason: 'the stored curve starts with a DOCTYPE line, which the app does not read' };
     return { reason: shortReason(error instanceof Error ? error.message : String(error)) };
   }
 }
 
-function withheld(designation: string, maker: string | null): boolean {
+/** Is this a motor whose curve the app withholds? `makers`: what the design and its curve state, stand-ins included. */
+function withheld(designation: string, makers: readonly (string | undefined)[]): boolean {
   const base = looseDesignation(baseDesignation(designation));
+  const named = makers.map(displayNamedMotorManufacturer).filter(maker => maker !== null);
   return withheldRows.some(row => {
-    const fullName = looseDesignation(baseDesignation(row.designation));
-    if (maker === null) return fullName === base;
-    return (fullName === base || looseDesignation(baseDesignation(row.commonName)) === base)
-      && manufacturerMatches(maker, row.manufacturerAbbrev, row.designation);
+    const fullName = looseDesignation(baseDesignation(row.designation)) === base;
+    if (!fullName && looseDesignation(baseDesignation(row.commonName)) !== base) return false;
+    if (named.some(maker => manufacturerMatches(maker, row.manufacturerAbbrev, row.designation))) return true;
+    // No maker the catalogue knows ("N/A", "None"): the full designation decides.
+    return fullName && !named.some(maker => MOTOR_DB.some(other => manufacturerMatches(maker, other.manufacturerAbbrev)));
   });
 }
 
@@ -118,9 +151,7 @@ export function fileCurveResolver(curves: FileMotorCurves | undefined, units: Un
       base = parseMember(member, units);
       parsed.set(digest, base);
     }
-    const maker = displayNamedMotorManufacturer(ref.manufacturer)
-      ?? ('ex' in base ? displayNamedMotorManufacturer(base.ex.realManufacturer) : null);
-    if (withheld(ref.designation, maker)) return result;
+    if (withheld(ref.designation, [ref.manufacturer, 'ex' in base ? base.ex.realManufacturer : undefined])) return result;
     if ('reason' in base) return refused(result, base.reason);
 
     try {
@@ -131,11 +162,8 @@ export function fileCurveResolver(curves: FileMotorCurves | undefined, units: Un
         const own = figures(ownDefinition, ownMotor.spec);
         const file = base.figures;
         if (own.every((value, i) => Math.abs(value - file[i]!) <= file[i]! * 0.01)) return result;
-        const ownText = describeFigures(own, units, true);
-        const fileText = describeFigures(file, units, true);
-        const exact = ownText === fileText;
-        const openNote = `Motor “${noteField(ref.designation)}”: your imported motor flies (${exact ? describeFigures(own, units, true, true) : ownText}). `
-          + `This file carries a different curve for it (${exact ? describeFigures(file, units, true, true) : fileText}). `
+        const openNote = `Motor “${noteField(ref.designation)}”: your imported motor flies (${describeApart(own, [file], units)}). `
+          + `This file carries a different curve for it (${describeApart(file, [own], units)}). `
           + 'To fly the file’s curve, remove yours from the EX library and open the file again.';
         return { ...result, infoNote: undefined, openNote, motor: { ...ownMotor, openNote } };
       }
@@ -143,8 +171,8 @@ export function fileCurveResolver(curves: FileMotorCurves | undefined, units: Un
       const loaded = await matchImportedMotor({ ...ref, exMotorId: ex.motorId, exDefinition: ex });
       if (!loaded.motor) return refused(result, shortReason(loaded.note));
       if (!base.cautions.length) return charge(loaded, base.points);
-      const cautions = `Motor “${noteField(ref.designation, 160)}”: ${base.cautions.join('. ')}.`;
-      const openNote = [loaded.openNote, cautions].filter(Boolean).join(' ');
+      const openNote = [loaded.openNote, ...base.cautions.map(caution => `Motor “${noteField(ref.designation, 160)}”: ${caution}.`)]
+        .filter(Boolean).join(' ');
       return charge({ ...loaded, openNote, motor: { ...loaded.motor, openNote } }, base.points);
     } catch (error) {
       return refused(result, shortReason(error instanceof Error ? error.message : String(error)));
@@ -154,7 +182,7 @@ export function fileCurveResolver(curves: FileMotorCurves | undefined, units: Un
 
 export function fileCurveNote(definitions: Iterable<{ ex: ExMotor; spec: MotorSpec }>, units: UnitSelection): string | undefined {
   const names = new Set<string>();
-  const entries: { name: string; values: ReturnType<typeof figures>; description: string }[] = [];
+  const entries: { name: string; values: Figures; description: string }[] = [];
   for (const { ex, spec } of definitions) {
     const maker = displayNamedMotorManufacturer(ex.realManufacturer);
     const values = figures(ex, spec);
@@ -171,9 +199,7 @@ export function fileCurveNote(definitions: Iterable<{ ex: ExMotor; spec: MotorSp
   const descriptions = visible.map(entry => {
     const sameDisplay = visible.filter(other => other.name === entry.name && other.description === entry.description);
     if (sameDisplay.length === 1) return `${entry.name} (${entry.description})`;
-    const withPropellant = describeFigures(entry.values, units, true);
-    const exact = sameDisplay.some(other => other !== entry && describeFigures(other.values, units, true) === withPropellant);
-    return `${entry.name} (${exact ? describeFigures(entry.values, units, true, true) : withPropellant})`;
+    return `${entry.name} (${describeApart(entry.values, sameDisplay.filter(other => other !== entry).map(other => other.values), units)})`;
   });
   const list = names.size > 6 ? `${descriptions.join(', ')} and ${names.size - 5} others` : descriptions.join(', ');
   const plural = names.size !== 1;

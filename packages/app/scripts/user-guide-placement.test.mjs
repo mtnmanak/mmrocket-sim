@@ -12,7 +12,7 @@ it('round 2 #17 explains 26.11 motor curves at import and hand-loaded exits with
   expect(paragraphs[newer + 1]).toContain('EX library');
   expect(paragraphs[newer + 1]).toContain('<strong>Remove this imported motor</strong>');
   expect(paragraphs[newer + 2]).toContain('EX library');
-  expect(paragraphs[newer + 2]).toMatch(/v0\.262 or earlier.*original 26\.11 file/);
+  expect(paragraphs[newer + 2]).toMatch(/v0\.263 or earlier.*original 26\.11 file/);
   const exits = paragraphs.find(p => p.includes('Zero or missing per-motor exits'));
   expect(exits).toContain('load a motor by hand');
   expect(exits).toContain('maker and case size');

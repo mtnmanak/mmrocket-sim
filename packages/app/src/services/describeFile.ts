@@ -520,7 +520,7 @@ async function describeIdentity(data: ArrayBuffer | Uint8Array, fileName: string
     // Keep the legacy import for the public link and statics. Identity follows App Open.
     const options = { network: 'forbid', maxInflatedBytes: opts.maxInflatedBytes, signal: opts.signal,
       designName: opts.designName, mountName: opts.mountName, boundNumberedMountName: opts.boundNumberedMountName } as const;
-    const plan = await planHeadlessImport(await openHeadlessDesign(data, fileName, options), options);
+    const plan = await planHeadlessImport(await openHeadlessDesign(data, fileName, options), options, true);
     const { design, mountPath } = await inspectDesignIdentity(plan.snapshot, {
       signal: opts.signal, kernelDeadHolderMs: opts.kernelDeadHolderMs,
       publishedExit: id => id.startsWith('ex:')
@@ -559,7 +559,7 @@ export async function describeFile(
     legacyRktDefaults: true,
   });
   const plan = await planHeadlessImport(imported, { network: 'forbid', signal: opts.signal,
-    mountName: opts.mountName, boundNumberedMountName: opts.boundNumberedMountName, legacyRktDefaults: true });
+    mountName: opts.mountName, boundNumberedMountName: opts.boundNumberedMountName, legacyRktDefaults: true }, true);
   const opened = plan.snapshot;
   // The configuration the open selected, projected as a flight would read it,
   // with NO motor set: the same deployments/separations/ignitions, the same mass.

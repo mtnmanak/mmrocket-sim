@@ -99,7 +99,7 @@ it('round 2 #2 bounds a long shared parser refusal before display', async () => 
     expect(reason).toMatch(/^propellant mass/);
     expect(note).not.toContain('[U+201');
     expect(reason).toContain('“🚀');
-    expect(Array.from(reason)).toHaveLength(301);
+    expect(reason).toMatch(/” is not a finite number\.$/);
   }
 });
 
@@ -133,6 +133,9 @@ it.each([
   ['full designation without its delay', undefined, 'Unknown', true],
   ['common name', undefined, 'Custom', false],
   ['common name', 'EX', 'RATT Works', true],
+  ['full designation', 'N/A', '', true],
+  ['common name', 'N/A', 'RATT Works', true],
+  ['common name', 'N/A', 'None', false],
 ] as const)('round 3 #3 checks the withheld %s (design maker: %s, curve maker: %s)', async (name, maker, curveMaker, blocked) => {
   const row = MOTOR_DB.find(m => curveQuarantineVersion(m.motorId))!;
   const designation = name === 'common name' ? row.commonName
@@ -175,7 +178,8 @@ it('round 2 #15 reports differing curves of the same designation', async () => {
 
 it.each([
   [curve({ thrust: 0.6 }), curve({ thrust: 0.64 }), /0\.6 N·s/, /0\.64 N·s/],
-  [curve({ thrust: 30.001 }), curve({ thrust: 30.002 }), /30\.001\d* N·s/, /30\.002\d* N·s/],
+  [curve({ thrust: 30.001 }), curve({ thrust: 30.002 }), /^30\.001 N·s.* g \[/, /^30\.002 N·s.* g \[/],
+  [curve(), curve().replace('propWt="10"', 'propWt="10.0001"'), /, 10 g propellant$/, /, 10\.0001 g propellant$/],
   [curve(), curve().replace('propWt="10"', 'propWt="11"'), /propellant/, /propellant/],
 ] as const)('round 3 #2 prints distinguishable figures for two file curves of one name (%#)', async (first, second, firstShown, secondShown) => {
   const alt = '2'.repeat(32);
@@ -326,6 +330,72 @@ it('7 compares the flown figures of the one library match and uses the file when
   }
 });
 
+it('round 4 lists one physical curve once when only floating-point residue differs', async () => {
+  const alt = '2'.repeat(32);
+  const extra = curve({ thrust: 33.3 }).replace('<eng-data t="1" ', '<eng-data t="0.2" f="33.3"/><eng-data t="1" ');
+  const plan = await planHeadlessImport(await parse(archive(configurations([unknownMotor, { ...unknownMotor, digest: alt }]),
+    { [member()]: strToU8(curve({ thrust: 33.3 })), [member(alt)]: strToU8(extra) })));
+  expect(plan.note.text).toContain('Thrust curve taken from the design file: Fixture maker ZQ333N (33.3 N·s, 1.1 s,');
+});
+
+const manualMasses = (masses: readonly number[]) => {
+  let i = 0;
+  return curve().replace('exitDia="5"', 'exitDia="5" auto-calc-mass="0"').replace(/<eng-data /g, () => `<eng-data m="${masses[i++]}" `);
+};
+
+it('round 4 compares the propellant that burns, not the header', async () => {
+  const own = parseEng('ZQ333N 18 70 3-5 0.010 0.025 Fixture maker\n0.1 30\n1 30\n1.1 0')[0]!;
+  const imported = await parse(archive(design(unknownMotor), { [member()]: strToU8(manualMasses([25, 24, 22, 21])) }));
+  const plan = planImport(imported, await resolveImportMotors(imported, (ref, resolveRow) => matchImportedMotor(ref,
+    { resolveRow, exMotors: [own], fetchSpec: bundledOnlyFetchSpec })), ctx);
+  expect(plan.note.text).toMatch(/your imported motor flies \([^)]*10 g \[[^\]]+\] propellant\).*different curve for it \([^)]*4 g \[[^\]]+\] propellant\)/);
+});
+
+it('round 4 says nothing about a file curve of the wrong size when the own motor flies', async () => {
+  const own = parseEng('ZQ333N 18 70 3-5 0.010 0.025 Fixture maker\n0.1 30\n1 30\n1.1 0')[0]!;
+  const imported = await parse(archive(design(unknownMotor), { [member()]: strToU8(curve({ length: 90, thrust: 20 })) }));
+  const plan = planImport(imported, await resolveImportMotors(imported, (ref, resolveRow) => matchImportedMotor(ref,
+    { resolveRow, exMotors: [own], fetchSpec: bundledOnlyFetchSpec })), ctx);
+  expect(onlyMotor(plan.snapshot.mountMotors)?.meta.exMotorId).toBe(own.motorId);
+  expect(plan.note.text).not.toMatch(/different curve|could not be used/);
+});
+
+it('round 4 names the motor in each parser caution and uses plain words for masses', async () => {
+  const contents = curve().replace('exitDia="5"', 'auto-calc-mass="0" auto-calc-cg="0"');
+  const plan = await planHeadlessImport(await parse(archive(design(unknownMotor), { [member()]: strToU8(contents) })));
+  const note = onlyMotor(plan.snapshot.mountMotors)?.openNote ?? '';
+  expect(note.split('Motor “ZQ333N”: its ')).toHaveLength(3);
+  expect(note).toContain('(no point has a mass)');
+});
+
+it('round 4 cuts a long reason outside an escape marker and closes its quotation', async () => {
+  const contents = curve({ code: 'x' }).replace('t="0.1"', `t="${'a'.repeat(5)}"`);
+  const long = curve().replace('</engine>', `</${'z'.repeat(400)}>`);
+  for (const [text, end] of [[contents, /time=“aaaaa”\)\.$/], [long, /not valid XML\.$/]] as const) {
+    const plan = await planHeadlessImport(await parse(archive(design(unknownMotor), { [member()]: strToU8(text) })));
+    expect(plan.note.group.lines.find(line => line.kind === 'I12.motor-not-loaded')?.text).toMatch(end);
+  }
+});
+
+it.each([
+  [{ units: { ...INITIAL_UNITS, mass: 'oz' as const } }, /3\.49 oz \[99 g\]/],
+  [{}, /99 g \[3\.49 oz\]/],
+])('round 4 writes a headless refusal in the caller’s units (%#)', async (opts, shown) => {
+  const parsed = await parse(archive(design(unknownMotor), { [member()]: strToU8(curve().replace('propWt="10"', 'propWt="99"')) }));
+  expect((await planHeadlessImport(parsed, opts)).note.text).toMatch(shown);
+});
+
+it('round 4 releases the raw curves of an import its caller owns', async () => {
+  const parsed = await parse(archive(design(unknownMotor), { [member()]: fixtureBytes }));
+  await planHeadlessImport(parsed);
+  expect(parsed.fileCurves?.size).toBe(1);
+  await planHeadlessImport(parsed, {}, true);
+  expect(parsed.fileCurves).toBeUndefined();
+  const owned = await parse(archive(design(unknownMotor), { [member()]: fixtureBytes }));
+  await simulateImported(owned, { maxFlightTimeS: 600 }, true);
+  expect(owned.fileCurves).toBeUndefined();
+});
+
 it.each([
   ['impulse', '0.010 0.025', '0.1 27\n1 27\n1.1 0', /27 N·s/],
   ['burn time', '0.010 0.025', '0.2 15\n2 15\n2.2 0', /2.2 s/],
@@ -392,8 +462,9 @@ it.each([
   ['no engine', () => strToU8('<engine-database/>'), 'the stored curve contains no motor'],
   ['two engines', () => strToU8(`<engine-database>${curve()}${curve()}</engine-database>`), 'exactly one motor'],
   ['wrong size', () => strToU8(curve({ length: 76 })), 'case size in the curve differs'],
+  ['wrong diameter', () => strToU8(curve({ diameter: 19 })), 'case size in the curve differs'],
   ['too large', () => new Uint8Array(mib + 1), 'size limit is 1 MiB'],
-  ['DOCTYPE', () => strToU8(`<!DOCTYPE engine>${curve()}`), 'DOCTYPE'],
+  ['DOCTYPE', () => strToU8(`<!DOCTYPE engine>${curve()}`), 'the stored curve starts with a DOCTYPE line, which the app does not read'],
   ['bad CRC', () => fixtureBytes, 'does not match its own checksum'],
   ['duplicate', () => fixtureBytes, 'occurs twice'],
 ] as const)('9 isolates a %s member and keeps the other configuration’s curve', async (kind, contents, reason) => {

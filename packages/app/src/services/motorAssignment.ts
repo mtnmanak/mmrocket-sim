@@ -55,11 +55,15 @@ export function assignmentExit(droppedRef: OrkMotorRef | undefined, replaced: Mo
   const source = droppedRef ?? previous?.spec;
   if (!source) return;
   const sourceExId = droppedRef?.exMotorId ?? previous?.meta.exMotorId;
-  if (sourceExId?.trim() && sourceExId === fresh.meta.exMotorId) {
+  const { designation, diameter, length } = fresh.spec;
+  const sizesKnown = source.diameter > 0 && source.length > 0 && diameter > 0 && length > 0;
+  const sameSize = sizesKnown && Math.abs(source.diameter * 1000 - diameter * 1000) <= 0.5
+    && Math.abs(source.length * 1000 - length * 1000) <= MOTOR_LENGTH_TOLERANCE_MM;
+  // An import can replace a library motor's case under the same id.
+  if (sourceExId?.trim() && sourceExId === fresh.meta.exMotorId && (sameSize || !sizesKnown)) {
     fresh.meta = { ...fresh.meta, statedNozzleExitM: exit };
     return;
   }
-  const { designation, diameter, length } = fresh.spec;
   if (baseDesignation(source.designation) !== baseDesignation(designation)) return;
   const maker = droppedRef
     ? displayNamedMotorManufacturer(droppedRef.manufacturer) ?? displayNamedMotorManufacturer(droppedRef.exDefinition?.realManufacturer)
@@ -67,9 +71,6 @@ export function assignmentExit(droppedRef: OrkMotorRef | undefined, replaced: Mo
       ?? displayNamedMotorManufacturer(previous?.meta.exMotorId ? exMaker(previous) : previous?.meta.manufacturer);
   const pickedMaker = displayNamedMotorManufacturer(isEx ? exMaker(fresh) : fresh.meta.manufacturer);
   const makersKnown = !!maker && !!pickedMaker;
-  const sizesKnown = source.diameter > 0 && source.length > 0 && diameter > 0 && length > 0;
-  const sameSize = sizesKnown && Math.abs(source.diameter * 1000 - diameter * 1000) <= 0.5
-    && Math.abs(source.length * 1000 - length * 1000) <= MOTOR_LENGTH_TOLERANCE_MM;
   const sameMaker = makersKnown && (isEx
     ? sameExManufacturer(maker, pickedMaker) || manufacturerMatches(maker, pickedMaker, designation)
       || manufacturerMatches(pickedMaker, maker, designation)

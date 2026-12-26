@@ -146,7 +146,7 @@ export async function simulateFile(
   const started = now();
   const imported = await openHeadlessDesign(data, fileName, opts);
   const parsed = now();
-  const out = await simulateImported(imported, opts);
+  const out = await simulateImported(imported, opts, true);
   const finished = now();
   return { ...out, timing: { parseMs: parsed - started, flyMs: finished - parsed, totalMs: finished - started } };
 }
@@ -161,6 +161,8 @@ export async function planHeadlessImport(
   imported: ImportedDesign,
   opts: Pick<SimulateFileOptions, 'signal' | 'match' | 'network' | 'units' | 'launch' | 'mountName' | 'boundNumberedMountName' | 'minTimeStepS'>
     & { hostSetsMaxFlightTime?: boolean; legacyRktDefaults?: boolean } = {},
+  /** The caller uses this import once: its raw curve members are released before the flight. */
+  ownsImport = false,
 ): Promise<ImportPlan> {
   const { signal, legacyRktDefaults } = opts;
   // 'allow' is the app's own curve path with the caller's signal on the
@@ -178,10 +180,10 @@ export async function planHeadlessImport(
   // unloaded motor; the kernel lock (simulateDesign's withKernel) then refuses
   // the aborted caller before anything is built, so it still ends as the
   // cancel it was, not as a design with a motor missing.
-  const resolved = await resolveImportMotors({ ...imported }, (ref, resolveRow) => {
+  const resolved = await resolveImportMotors(ownsImport ? imported : { ...imported }, (ref, resolveRow) => {
     refuseIfAborted(signal);
     return opts.match ? opts.match(ref) : match(ref, resolveRow);
-  }, undefined, { legacyRktDefaults });
+  }, undefined, { legacyRktDefaults, units: opts.units });
   // What goes on screen, decided as App decides it: the file's conditions
   // merged onto the panel's, the configuration to open, the import note.
   return planImport(imported, resolved, {
@@ -197,7 +199,7 @@ export async function planHeadlessImport(
  * Launch. `simulateFile` is `openDesignFile` + this.
  */
 export async function simulateImported(
-  imported: ImportedDesign, opts: SimulateFileOptions = {},
+  imported: ImportedDesign, opts: SimulateFileOptions = {}, ownsImport = false,
 ): Promise<SimulateFileResult> {
   const limit = opts.maxFlightTimeS === undefined ? undefined : flownMaxFlightTimeS(opts);
   if (limit !== undefined) {
@@ -205,10 +207,12 @@ export async function simulateImported(
     // its edit instructions do not describe this operation.
     const clamps = new Set(imported.noteTiers?.filter(line => line.kind === 'I25.clamped'
       && line.text.includes('Maximum flight time field')).map(line => line.text));
-    imported = { ...imported, notes: imported.notes.filter(text => !clamps.has(text)),
-      noteTiers: imported.noteTiers?.filter(line => !clamps.has(line.text)) };
+    const { notes, noteTiers } = imported;
+    const shown = { notes: notes.filter(text => !clamps.has(text)), noteTiers: noteTiers?.filter(line => !clamps.has(line.text)) };
+    // An owned import is changed in place: a copy would leave its raw curves held by the original.
+    imported = ownsImport ? Object.assign(imported, shown) : { ...imported, ...shown };
   }
-  const plan = await planHeadlessImport(imported, { ...opts, hostSetsMaxFlightTime: limit !== undefined });
+  const plan = await planHeadlessImport(imported, { ...opts, hostSetsMaxFlightTime: limit !== undefined }, ownsImport);
   const { tree, mountMotors, launch, measured, savedConfigs, activeConfigId, detachedOverrides } = plan.snapshot;
   // The plan may choose a different configuration and replace the file's launch settings.
   const appStepS = launch.timeStepS ?? DEFAULT_TIME_STEP_S;

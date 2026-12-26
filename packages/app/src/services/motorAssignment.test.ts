@@ -104,6 +104,26 @@ it('round 2 #7 trusts a matching EX id without maker or case metadata', () => {
   expect(plan.fresh.meta.statedNozzleExitM).toBe(statedExit);
 });
 
+it('round 4 compares the case diameter, also under the same EX id', () => {
+  const pick = exPick();
+  const narrow = { ...pick, spec: { ...pick.spec, diameter: 0.038 } };
+  for (const refs of [{ a: motorRef }, { a: { ...motorRef, exMotorId: pick.meta.exMotorId } }]) {
+    const plan = planMotorAssignment({ ...input(), ...narrow, refs });
+    expect(plan.fresh.meta.statedNozzleExitM).toBeUndefined();
+    expect(plan.exitNote).toContain('differs in maker or case size');
+  }
+  const unknown = planMotorAssignment({ ...input(), ...pick, refs: { a: { ...motorRef, diameter: 0 } } });
+  expect(unknown.exitNote).toContain('could not confirm');
+});
+
+it('round 4 gives a catalogue motor no exit from a reference to an EX motor', () => {
+  const { spec } = exPick();
+  const plan = planMotorAssignment({ ...input(), ...picked, spec, meta: { ...picked.meta, manufacturer: 'AeroTech' },
+    refs: { a: { ...motorRef, exMotorId: 'ex:j33n' } } });
+  expect(plan.fresh.meta.statedNozzleExitM).toBeUndefined();
+  expect(plan.exitNote).toContain('could not confirm');
+});
+
 it.each(['EX', 'Unknown', 'Custom', '   '])('round 2 #8, #22 neither claims a difference nor names placeholder maker %j', manufacturer => {
   const plan = planMotorAssignment({ ...input(), ...exPick(), refs: { a: { ...motorRef, manufacturer } } });
   expect(plan.fresh.meta.statedNozzleExitM).toBeUndefined();
