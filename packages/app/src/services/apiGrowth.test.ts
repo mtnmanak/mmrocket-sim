@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { ComponentNode, FlightEvent, RocketTree } from '@online-openrocket/engine';
 import { strToU8, zipSync } from 'fflate';
+import { once } from 'node:events';
+import { MessageChannel } from 'node:worker_threads';
 import { currentXmlParser, setXmlParser } from './xmlParse.js';
 import { jsXmlParser } from './xmlParseJs.js';
 import { importOrk } from './orkFile.js';
@@ -20,6 +22,12 @@ import * as radii from '../tree/transitionRadii.js';
 import * as position from '../tree/position.js';
 import * as solidContext from '../tree/solidContext.js';
 import * as treeModel from '../tree/treeModel.js';
+import { orkMotorSet } from './orkExportMotors.js';
+import { escapeXml } from './xmlUtil.js';
+import * as exMotors from './exMotors.js';
+import { flightDesignFingerprint } from './designFingerprint.js';
+import { fileCurveNote } from './fileMotorCurve.js';
+import { INITIAL_UNITS } from '../prefs/units.js';
 
 const parser = currentXmlParser();
 beforeAll(() => setXmlParser(jsXmlParser));
@@ -395,6 +403,117 @@ it('P2-3 rechecks a catalogue row that changes during an import and in the next 
     const second = await resolve();
     expect(Object.values(second.working).map(r => r.motor?.spec.length)).toEqual([row.length / 1000, row.length / 1000]);
   } finally { motorDb.setCatalogueOverlay(prior); }
+});
+
+function embeddedCurveFile(points: number, count: number) {
+  const id = 'ex:growth';
+  const samples = times(points, i => ({ time: i / 100_000, thrust: i === 0 || i === points - 1 ? 0 : 30 }));
+  const archive = { motorId: id, designation: 'EX30', realManufacturer: 'Test', diameter: 29, length: 100,
+    totalWeightG: 100, propWeightG: 30, delays: '3,5', addedAt: 0, source: 'eng', samples };
+  const motors = times(count, i => `<motor configid="${configId(i)}"><designation>EX30</designation><manufacturer>Test</manufacturer>`
+    + `<diameter>0.029</diameter><length>0.1</length><delay>${i % 2 ? 5 : 3}</delay><mmrexmotorid>${id}</mmrexmotorid></motor>`).join('');
+  return ork(`<innertube><id>motor</id><length>0.1</length><outerradius>0.016</outerradius><thickness>0.001</thickness>`
+    + `<motormount><ismotormount>true</ismotormount>${motors}</motormount></innertube>`,
+  configs(count) + `<mmrexmotors version="1">${escapeXml(JSON.stringify([archive]))}</mmrexmotors>`);
+}
+
+it('arch68 shares embedded curves across configurations with different delays', async () => {
+  const points = 512;
+  const imported = importOrk(embeddedCurveFile(points, 12));
+  const opened = await planHeadlessImport(imported);
+  const specs = opened.snapshot.savedConfigs.map(config => Object.values(config.motors)[0]!.spec);
+  expect(specs).toHaveLength(12);
+  expect(specs.slice(0, 2).map(spec => spec.ejectionDelay)).toEqual([3, 5]);
+  expect(specs[0]!.times).toHaveLength(points);
+  expect(new Set(specs).size).toBe(12);
+  const unique = new Set(specs.map(spec => spec.times));
+  console.info('arch68 embedded curve arrays', unique.size);
+  expect(unique.size).toBe(1);
+  expect(new Set(specs.map(spec => spec.thrusts)).size).toBe(1);
+  expect(new Set(specs.map(spec => spec.masses)).size).toBe(1);
+  const originals = specs.map(spec => exMotors.exToMotorSpec(imported.embeddedExMotors![0]!, spec.ejectionDelay));
+  const clone = structuredClone(specs);
+  expect(clone).toEqual(originals);
+  expect(JSON.stringify(specs)).toBe(JSON.stringify(originals));
+  const { port1, port2 } = new MessageChannel();
+  try {
+    const received = once(port2, 'message');
+    port1.postMessage(specs);
+    expect((await received)[0]).toEqual(originals);
+  } finally { port1.close(); port2.close(); }
+});
+
+it('arch68 computes curve summaries and fingerprint text once per shared curve', async () => {
+  const { snapshot } = await planHeadlessImport(importOrk(embeddedCurveFile(512, 12)));
+  const specs = snapshot.savedConfigs.map(config => Object.values(config.motors)[0]!.spec as ReturnType<typeof exMotors.exToMotorSpec>);
+  const definitions = specs.map(spec => ({ ex: spec.exDefinition!, spec }));
+  const note = fileCurveNote(definitions, INITIAL_UNITS);
+  const totals = vi.spyOn(exMotors, 'exToDbEntry');
+  const identities = vi.spyOn(exMotors, 'flightIdentity');
+  try {
+    expect(fileCurveNote(definitions, INITIAL_UNITS)).toBe(note);
+    expect(await flightDesignFingerprint(snapshot)).toMatch(/^fp1:/);
+    console.info('arch68 summaries and curve identities', totals.mock.calls.length, identities.mock.calls.length);
+    expect([totals.mock.calls.length, identities.mock.calls.length]).toEqual([1, 1]);
+  } finally { totals.mockRestore(); identities.mockRestore(); }
+});
+
+it('arch68 reads the XML owner name once per containing motor mount', () => {
+  const count = 128;
+  const mounts = 8;
+  const file = mountFile(mounts, count).replaceAll('<designation>Test motor</designation>', '<diameter>bad</diameter><delay>5</delay>')
+    .replaceAll('<motormount>', '<motormount><name>Earlier</name><name>Mount owner</name><name><unused/></name>');
+  const proto = Object.getPrototypeOf(jsXmlParser('<sample/>').documentElement) as ReturnType<typeof jsXmlParser>['documentElement'];
+  const original = proto.querySelectorAll;
+  let scans = 0;
+  proto.querySelectorAll = function (selector) {
+    if (this.tagName === 'motormount' && selector === ':scope > name') scans++;
+    return original.call(this, selector);
+  };
+  try {
+    const notes = importOrk(file).notes.filter(note => note.includes('<diameter>'));
+    expect(notes).toHaveLength(1);
+    expect(notes.every(note => note.startsWith('“Mount owner”'))).toBe(true);
+  } finally { proto.querySelectorAll = original; }
+  console.info('arch68 mount owner lookups', scans);
+  expect(scans).toBeLessThanOrEqual(2 * mounts);
+});
+
+it('arch68 selects a weighed export mount without walking the parts per reference', () => {
+  const imported = importOrk(mountFile(80, 1, false, 1500));
+  let reads = 0;
+  const visit = (node: ComponentNode): ComponentNode => ({ ...node, get id() { reads++; return node.id; },
+    children: node.children?.map(visit) });
+  const tree = { ...imported.tree, components: imported.tree.components.map(visit) };
+  const ids = Object.keys(imported.motors);
+  const refs = { ...imported.motors, [ids.at(-1)!]: { ...imported.motors[ids.at(-1)!]!, padMassKg: 1 } };
+  const output = orkMotorSet({ tree, mountIds: new Set(ids), refs, records: {}, configKey: '', exLibrary: () => [], first: 'refs' });
+  const ranked = treeModel.primaryMountOf(tree, [...ids].reverse());
+  console.info('arch68 primary mount part id reads', reads);
+  expect(ranked).toBe(ids.at(-1));
+  expect(Object.entries(output).filter(([, motor]) => motor.padMassKg === 1).map(([id]) => id)).toEqual([ids.at(-1)]);
+  expect(reads).toBeLessThan(3400);
+});
+
+it('arch68 scans the shipped digest table once for distinct references', async () => {
+  const imported = motorImport(16);
+  const refs = [...Object.values(imported.motors), ...imported.configs.flatMap(config =>
+    config.id === imported.chosenConfigId ? [] : Object.values(config.motors))];
+  let index = 0;
+  for (const ref of refs) ref.digest = `unknown-${index++}`;
+  expect(refs).toHaveLength(16);
+  const entries = Object.entries;
+  let scanned = 0;
+  const restore = observeMethod(Object, 'entries', ((value: object) => {
+    const list = entries(value);
+    if (list.length > 100 && Array.isArray(list[0]?.[1]) && 'simfileId' in (list[0]?.[1]?.[0] ?? {})) scanned++;
+    return list;
+  }) as typeof Object.entries);
+  try { await planHeadlessImport(imported); }
+  finally { restore(); }
+  console.info('arch68 digest table enumerations', scanned);
+  expect(scanned).toBeLessThanOrEqual(2); // bundle curation plus one index
+  expect(scanned).toBeGreaterThan(0);
 });
 
 if (process.env['API_GROWTH_COMPARE']) {

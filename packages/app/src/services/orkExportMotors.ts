@@ -1,6 +1,6 @@
 import type { RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, MountMotor } from '../model/design.js';
-import { motorMounts, mountsTie, primaryMountOf } from '../tree/treeModel.js';
+import { motorMounts, primaryMountSelector } from '../tree/treeModel.js';
 import { isDesignFileMotor, legacyExLibraryMatch, type ExLibraryEntry } from './exMotors.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
 import { delayOptions } from './motorDelayPolicy.js';
@@ -211,10 +211,16 @@ function manufacturerForWeighing(fileMaker: string | undefined, maker: string | 
 function padMassOnPrimaryOnly(
   motors: Record<string, OrkExportMotor>, tree: RocketTree,
 ): Record<string, OrkExportMotor> {
-  const primary = primaryMountOf(tree, Object.keys(motors));
   const carries = (m: OrkExportMotor | undefined): boolean => m !== undefined && 'padMassKg' in m;
-  const keeper = primary === null || carries(motors[primary]) ? primary
-    : Object.keys(motors).find((id) => mountsTie(tree, id, primary) && carries(motors[id])) ?? primary;
+  const ids = Object.keys(motors);
+  const withMass = ids.filter(id => carries(motors[id]));
+  if (withMass.length === 0) return motors;
+  const selectPrimary = primaryMountSelector(tree);
+  const primary = selectPrimary(ids);
+  const candidate = selectPrimary(withMass);
+  // A weighed candidate can only win against the primary by being first in a tie.
+  const keeper = primary !== null && candidate !== null && selectPrimary([candidate, primary]) === candidate
+    ? candidate : primary;
   const out = lookupTable<OrkExportMotor>({});
   for (const [id, m] of Object.entries(motors)) {
     if (id !== keeper && 'padMassKg' in m) {

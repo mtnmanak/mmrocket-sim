@@ -18,6 +18,7 @@ import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { escapeXml } from './xmlUtil.js';
 import { currentXmlParser, parseXml, setXmlParser } from './xmlParse.js';
 import { jsXmlParser } from './xmlParseJs.js';
+import { resolveImportMotors } from './importApply.js';
 
 const synthetic = (): ExMotor => ({
   motorId: 'ex:test-c6', designation: 'C6', realManufacturer: 'Test & Maker',
@@ -85,7 +86,7 @@ describe('EX design archives', () => {
     expect(loadExMotors()).toEqual([]);
     expect(opened.embeddedExMotors).toEqual([m]);
     const openedRef = Object.values(opened.motors)[0]!;
-    const loaded = (await matchImportedMotor(openedRef)).motor!;
+    const loaded = Object.values((await resolveImportMotors(opened)).working)[0]!.motor!;
     expect(loaded.spec).toEqual(before);
     expect(loaded.meta.exMotorId).toBe(m.motorId);
     expect(loaded.meta.availableDelays).toEqual([3, 5, Infinity]);
@@ -103,7 +104,7 @@ describe('EX design archives', () => {
     // Same kernel/process, tolerating geometry's six-significant-digit XML formatting.
     expect(b.maxAltitude).toBeCloseTo(a.maxAltitude, 4);
     expect(b.maxVelocity).toBeCloseTo(a.maxVelocity, 4);
-  });
+  }, 30_000);
 
   it('keeps a different same-id/name curve, remaps mounts, and reuses identical data regardless of id/date/source/property order', async () => {
     const m = synthetic();

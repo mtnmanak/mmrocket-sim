@@ -767,6 +767,34 @@ export async function bundledDigestOwners(digest: string): Promise<string[]> {
   }
 }
 
+/** Reverse lookup for one import, preserving the bundle's motor order. */
+export function bundledDigestOwnerLookup(): typeof bundledDigestOwners {
+  let source: Awaited<ReturnType<typeof loadBundledCurves>> | undefined;
+  let owners = new Map<string, string[]>();
+  return async digest => {
+    try {
+      const curves = await loadBundledCurves();
+      if (curves !== source) {
+        const next = new Map<string, string[]>();
+        for (const [id, files] of Object.entries(curves)) {
+          for (const file of files) {
+            for (const value of file.digests ?? []) {
+              const ids = next.get(value);
+              if (!ids) next.set(value, [id]);
+              else if (ids.at(-1) !== id) ids.push(id);
+            }
+          }
+        }
+        owners = next;
+        source = curves;
+      }
+      return owners.get(digest) ?? [];
+    } catch {
+      return [];
+    }
+  };
+}
+
 /**
  * Does the bundle carry a curve for this motor? true or false once it has
  * loaded; null when it could not be loaded at all, which says nothing about
