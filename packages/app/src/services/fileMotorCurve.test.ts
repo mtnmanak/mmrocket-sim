@@ -1,11 +1,13 @@
 // @vitest-environment happy-dom
 import { strToU8, Zip, ZipPassThrough, zipSync } from 'fflate';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { MotorSpec } from '@online-openrocket/engine';
 import { motorMounts, defaultTree, updateNode } from '../tree/treeModel.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 import { API_XML_LIMITS } from '../../../api/src/xmlLimits.js';
 import { curveQuarantineVersion } from './curveCuration.mjs';
 import { stripDelay } from './designationText.js';
+import * as digestCurveNotes from './digestCurveNote.js';
 import { parseDesignFile } from './designFile.js';
 import { describeFile } from './describeFile.js';
 import { loadExMotors, parseEng, parseRse } from './exMotors.js';
@@ -86,6 +88,22 @@ it.each([[30.15, 1.105, undefined], [33, 1.1, 'total impulse'], [30, 1.2, 'burn 
     else expect(result.openNote).toBeUndefined();
   },
 );
+
+it('keeps the note that the design flies its own desktop curve, and checks a stated exit against the loaded case', async () => {
+  const imported = await parse(archive(design(knownMotor), { [member()]: strToU8(curve({ diameter: known.diameter, length: known.length })) }));
+  for (const ref of Object.values(imported.motors)) ref.statedNozzleExitM = 0.5;
+  const spec: MotorSpec = { designation: known.designation, diameter: known.diameter / 1000, length: known.length / 1000, ejectionDelay: 0,
+    times: [0, 0.1, 1, 1.1], thrusts: [0, 30, 30, 0], masses: [0.025, 0.02, 0.017, 0.015], cgX: 0.035 };
+  const own = 'Motor “X”: flown with the thrust curve this design was saved with in desktop OR (a), not the curve the app picks (b).';
+  const note = vi.spyOn(digestCurveNotes, 'digestCurveNote').mockResolvedValue(own);
+  try {
+    const result = Object.values((await resolveImportMotors(imported, (ref, resolveRow) => matchImportedMotor(ref, {
+      resolveRow, exMotors: [], fetchSpec: async () => spec }))).working)[0]!;
+    expect(result.openNote).toContain(own);
+    expect(result.openNote).toContain('states a 500 mm nozzle exit');
+    expect(result.motor?.meta.statedNozzleExitM).toBeUndefined();
+  } finally { note.mockRestore(); }
+});
 
 it.each([true, false])('round 2 #1, #2, #5 parses a shared member once (valid: %s) and releases the archive members', async valid => {
   const xml = configurations([unknownMotor, { ...unknownMotor, designation: 'ZQ334N' }]);

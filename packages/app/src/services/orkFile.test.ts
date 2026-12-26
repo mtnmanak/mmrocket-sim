@@ -859,7 +859,7 @@ describe('.ork nozzle exit diameter round-trip (RASAero power-on drag, #2)', () 
     const { notes } = importOrk(`<openrocket version="1.11"><rocket>${['a', 'b', 'c'].map(id => `<motorconfiguration configid="${id}"/>`).join('')}
       <subcomponents><stage><subcomponents><bodytube><length>0.4</length><radius>0.03</radius><motormount>
       ${motor('a', 'Wide', '0.0315')}${motor('b', 'Wide', '0.0315')}${motor('c', 'Good', '0.01')}</motormount></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`);
-    expect(notes.filter(n => n.includes('Motor Wide: the file states a 31.5 mm nozzle exit'))).toHaveLength(1);
+    expect(notes.filter(n => n.includes('Motor “Wide”: the file states a 31.5 mm nozzle exit'))).toHaveLength(1);
     expect(notes.some(n => n.includes('states a usable nozzle exit for 1 of 3'))).toBe(true);
     expect(notes.join(' ')).not.toContain('No exit stated for Wide');
   });

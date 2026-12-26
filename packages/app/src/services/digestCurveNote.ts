@@ -21,11 +21,14 @@ const unusableNote = (designation: string, origin: CurveFiles['origin'], flown: 
   `Motor “${noteField(designation)}”: the saved desktop OR thrust curve was found but could not be simulated. `
   + `It flies the ${CURVE_SOURCE[origin]} (${describe(flown)}). Check this curve before flying.`;
 
+/** The design's own desktop curve flies, and it is not the app's usual pick. */
+export const FLOWN_SAVED_CURVE = 'flown with the thrust curve this design was saved with in desktop OR';
+
 function compareFiles(
   ref: OrkMotorRef, motor: TcMotor, named: TcSimFile | null, usual: TcSimFile | null,
 ): string | undefined {
   if (!named || !usual || named === usual || fliesTheSame(named, usual)) return undefined;
-  return `Motor “${noteField(ref.designation)}”: flown with the thrust curve this design was saved with in desktop OR `
+  return `Motor “${noteField(ref.designation)}”: ${FLOWN_SAVED_CURVE} `
     + `(${describe(named)}), `
     + `not the curve the app picks for the ${noteField(motor.manufacturerAbbrev)} ${noteField(motor.designation)} `
     + `(${describe(usual)}). Picking the motor again in “${MOTOR_PICKER_LABEL}” flies the app’s pick.`;

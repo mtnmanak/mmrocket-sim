@@ -1001,8 +1001,9 @@ async function runOwnedBatchSweep(
   const pickedNozzle = (mountId: string, { entry, spec }: NozzlePick): Pick<MotorMeta, 'statedNozzleExitM'> => {
     const replaced = overrideFor(input.assignedMountMotors, mountId);
     const { motorId, manufacturerAbbrev, designation } = entry;
-    const kept = overrideFor(assignedMotorIds, mountId) === motorId ? replaced?.meta.statedNozzleExitM : undefined;
+    const kept = overrideFor(assignedMotorIds, mountId) === motorId && !motorId.startsWith('ex:') ? replaced?.meta.statedNozzleExitM : undefined;
     if (kept !== undefined) return { statedNozzleExitM: kept };
+    // An imported motor can be replaced by another size under the same id: the hand-load rule below checks it.
     // The reference of a motor that the app could not match states its exit too.
     const dropped = overrideFor(input.unmatchedRefs, mountId);
     const droppedRef = dropped?.statedNozzleExitM === undefined ? undefined : dropped as OrkMotorRef;

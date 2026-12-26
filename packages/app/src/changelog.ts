@@ -40,6 +40,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.266",
+    "date": "2026-12-26",
+    "title": "Nozzle exits and motor curves from design files",
+    "summary": [
+      "Batch now flies an imported motor with the nozzle exit that the design file states for it, as a motor loaded by hand does.",
+      "A nozzle exit in a design file that is wider than the motor's case is ignored, and a note says so.",
+      "For OpenRocket 26.11 files, the note about a motor's saved thrust curve now compares that curve with the one the app flies."
+    ],
+    "items": [
+      "BATCH AND STATED NOZZLE EXITS. An OpenRocket 26.11 file can state a nozzle exit for each motor. When you load a motor by hand and it is the one that the file names (same name, maker and case size), the app keeps that exit. Batch did that only for the very motor that was mounted. It now follows the same rule for your imported motors, and also for a motor in the file that the app could not match. Those Batch flights can change; with a 7.34 mm exit on a J33N the apogee was 1.2 % higher.",
+      "\"SKIP MIRROR ARRANGEMENTS\" is not available when one tube of the ring has such an exit, because the arrangements can then fly differently.",
+      "EXITS THAT CANNOT BE REAL. The app took any exit up to 1,000 m from a design file, so a wrong unit in the file could change a flight a lot without a word. An exit wider than the motor's case is now ignored. The note names the motor, the stated exit and the case size, and the app flies as if the file stated no exit. No motor in the app's nozzle data has an exit that wide.",
+      "SAVED CURVES IN 26.11 FILES. When a catalogue motor's saved curve was not among the app's files, the note said only that. The file carries the curve, so the app now compares the two and speaks only when total impulse or burn time differ by more than 1 %. The motor flies with the app's curve, as before.",
+      "WHEN THE NOZZLE DATA CANNOT BE LOADED, a saved flight could say that the design had changed. It now says that the design, or only its nozzle data, has changed.",
+      "GUIDE. The section on nozzle exits now gives the size of the thrust correction with the fade of v0.265. For the example design it is 1.7 N at the thrust peak, not 2.91 N on the pad."
+    ]
+  },
+  {
     "version": "0.265",
     "date": "2026-12-26",
     "title": "Nozzle corrections fade at the end of the burn",

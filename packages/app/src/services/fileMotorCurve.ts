@@ -71,7 +71,7 @@ function catalogueDifference(ref: OrkMotorRef, spec: MotorSpec, file: Figures): 
   };
   const differences = [describeDifference(0, 'total impulse', 'N·s'), describeDifference(1, 'burn time', 's')].filter(Boolean);
   return differences.length
-    ? `Motor ${noteField(ref.designation)}: the app flies a curve with a different ${differences.join(' and ')}.`
+    ? `Motor “${noteField(ref.designation)}”: the app flies a curve with a different ${differences.join(' and ')}.`
     : undefined;
 }
 

@@ -1,4 +1,5 @@
 import { canonicalEnum, DISPLAY_NAME, ENUM_LIMITS, FIELDS, MAX_DIMENSION_M, MAX_STATED_MASS_KG, nearestFinish, supportsCustomSurfaceRoughness, surfaceFinishPresetLabel, surfaceRoughnessOf } from '../tree/schema.js';
+import { tooWideExitNote } from './exitWidth.js';
 import { recoverAssumedBores } from './assumedBore.js';
 import { noteField } from './noteField.js';
 import { importFlightDelay } from './sessionFlightLayers.js';
@@ -1078,17 +1079,14 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
           }, () => invalidNumberNote(motorEl, 'nozzleexitdiameter', notes, invalidExitAction),
         );
         let exit = storedExit ?? (nativeExit || undefined);
-        // Allow half a micrometre for rounding of serialized lengths.
-        const tooWide = exit !== undefined && caseDiameter > 0 && exit - caseDiameter > 0.0000005;
-        if (exit !== undefined && tooWide) {
-          const mm = (metres: number) => Number((metres * 1000).toPrecision(10));
-          const note = `Motor ${noteField(designation)}: the file states a ${mm(exit)} mm nozzle exit for a ${mm(caseDiameter)} mm case. The app ignored this exit.`;
+        const wide = tooWideExitNote(designation, exit, caseDiameter);
+        if (wide) {
           // Once per motor, however many configurations use it.
-          if (!tooWideNoted.has(note)) cautionNote(notes, 'I11.motor-nozzle-exit-too-wide', note);
-          tooWideNoted.add(note);
+          if (!tooWideNoted.has(wide)) cautionNote(notes, 'I11.motor-nozzle-exit-too-wide', wide);
+          tooWideNoted.add(wide);
           exit = undefined;
         }
-        motorExitEvidence.set(motorEl, { designation, exit, tooWide });
+        motorExitEvidence.set(motorEl, { designation, exit, tooWide: !!wide });
       }
       const statedNozzleExitM = motorExitEvidence.get(motorEl)?.exit;
       return {

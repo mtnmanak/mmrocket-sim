@@ -15,7 +15,8 @@ import { delayPolicy, legacyRktDefaultDelay, listedDmsDelayOutsideRange, motorDe
 import { bundledDigestOwners, knownNoPublishedCurve, defaultDelay, fetchMotorSpec, motorCurveFiles, NoPublishedCurveError, quarantinedCurveNote } from './thrustcurve.js';
 import { looseDesignation, stripDelay } from './designationText.js';
 import { rocksimCurveNote } from './rocksimCurveNote.js';
-import { digestCurveNote } from './digestCurveNote.js';
+import { digestCurveNote, FLOWN_SAVED_CURVE } from './digestCurveNote.js';
+import { tooWideExitNote } from './exitWidth.js';
 import { E31_CONFLICT, G80_EQUIVALENT, isE31Conflict } from './motorMatchPolicy.js';
 import { exToDbEntry, exToMotorSpec, loadExMotors, type ExMotor } from './exMotors.js';
 
@@ -464,6 +465,9 @@ async function matchImportedMotorOnce(
         delete identity.statedNozzleExitM;
       }
       else identity.orkMotorId = sourceMotorId;
+      // The file may leave out the case size or state another one: check against the motor that loaded.
+      const wideNote = tooWideExitNote(ref.designation, identity.statedNozzleExitM, spec.diameter);
+      if (wideNote) delete identity.statedNozzleExitM;
       // Reject only proven foreign ownership. Unknown digests and equivalent
       // catalogue spellings must survive; Save/share/recovery are synchronous.
       if (identity.orkDigest) {
@@ -486,8 +490,10 @@ async function matchImportedMotorOnce(
       const motor = mountMotorFromDb(dbMatch, spec, matchedDelay, ignition,
         autoDelay ? { ...identity, autoDelay: true } : identity, deps.catalogue, deps.legacyRktDefaults);
       const matchNote = (unconfirmedMatchNote(ref, dbMatch, how, deps.units) ?? '') + exCandidatesNote;
-      const [rocksimNote, digestNote] = await catalogueCurveNotes(ref, dbMatch, spec, deps.legacyRktDefaults);
-      const openNote = [matchNote, rocksimNote, digestNote].filter(Boolean).join('\n') || undefined;
+      const [rocksimNote, curveNote] = await catalogueCurveNotes(ref, dbMatch, spec, deps.legacyRktDefaults);
+      // A stored curve can replace every sentence but the one that says the design's own curve flies.
+      const digestNote = curveNote?.includes(FLOWN_SAVED_CURVE) ? undefined : curveNote;
+      const openNote = [matchNote, wideNote, rocksimNote, curveNote].filter(Boolean).join('\n') || undefined;
       const customDelay = fileCustomDelay(ref, motor);
       const unsoldDelay = fileUnsoldDelay(ref, dbMatch);
       return {
