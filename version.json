@@ -1,5 +1,5 @@
 {
-  "version": "0.266",
+  "version": "0.267",
   "released": "2026-12-26",
-  "note": "Small fixes for nozzle exits and motor curves from design files, in Batch and when a file opens."
+  "note": "Correction: a motor with a nozzle extension can have an exit wider than its case. Type it on Motors & Configuration."
 }

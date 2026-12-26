@@ -265,6 +265,7 @@ export const XML_JS_SUITES = [
 export const XML_JS_EXCLUDED = {
   'src/App.catalogueCheck.test.tsx': 'mocks the Open reader to let two designs reuse a mount ID when checking notice retirement.',
   'src/services/headless.node.test.ts': 'installs the JS parser explicitly to test the public headless path in plain Node without browser globals',
+  'src/services/exitWidth.node.test.ts': 'installs the JS parser explicitly to fly a stated nozzle exit through the headless path in plain Node',
   'src/services/simulateFile.series.test.ts': 'installs the JS parser explicitly in plain Node to test the public headless series options',
   'src/services/uiBounds.tester.test.ts': 'optionally measures numeric bounds in local tester files; the headless '
     + 'import and parser parity are covered by the committed fixtures above',

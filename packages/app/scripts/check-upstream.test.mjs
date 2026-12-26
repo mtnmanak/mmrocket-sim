@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  checkMotorCorrections, checkOpenMeteoShape, checkThrustCurve, checkOpenMeteoTerms, main, motorCorrectionVerdicts, OPEN_METEO_HOURLY_UNITS,
+  checkMotorCorrections, checkNozzleSource, checkOpenMeteoShape, checkThrustCurve, checkOpenMeteoTerms, main, motorCorrectionVerdicts, OPEN_METEO_HOURLY_UNITS,
   openMeteoHourlyProblems, DEFAULT_CHECKS, checkCorrections, checkHead, checkWatch, aerotechDocumentLinks,
 } from '../../../scripts/check-upstream.mjs';
 import {
@@ -47,6 +47,45 @@ it.each([
     expect(message).toContain('(no row for: A), the catalogue now gives');
     expect(message).toContain('(no row for: B).');
   }
+});
+
+it('NOZZLE-SOURCE-1 flags a nozzle size that differs from thrustcurve.org and only notes one-sided values', async () => {
+  const rows = [
+    { motorId: 'a', designation: 'J510W', manufacturer: 'AeroTech', exitDiameterM: 0.017475, throatDiameterM: 0.009525 },
+    { motorId: 'b', designation: 'K76WN', manufacturer: 'AeroTech', exitDiameterM: 0.01588, throatDiameterM: 0.0075 },
+    { motorId: 'c', designation: 'X1', manufacturer: 'AeroTech', throatDiameterM: 0.0075 },
+  ];
+  const live = [
+    { motorId: 'a', designation: 'J510W', nozzleExitDiameter: 17.48, nozzleThroatDiameter: 9.53 },
+    { motorId: 'b', designation: 'K76WN', nozzleExitDiameter: 20.62, nozzleThroatDiameter: 7.5 },
+    { motorId: 'c', designation: 'X1' }, { motorId: 'd', designation: 'X2', nozzleExitDiameter: 5 },
+  ];
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const run = (results, matches = results.length) => main([() => checkNozzleSource(async () => ({ matches, results }), () => JSON.stringify({ motors: rows }))], () => {});
+  expect(await run(live)).toBe(1);
+  const said = log.mock.calls.flat().join('\n');
+  expect(said).toContain('AeroTech K76WN: thrustcurve.org gives a 20.62 mm nozzle exit, nozzles.json 15.88 mm.');
+  expect(said).toContain('all 2 nozzle throats that both publish are the same');
+  expect(said).toContain('nozzle exit on only thrustcurve.org: X2');
+  expect(said).toContain('nozzle throat on only this app: X1');
+  expect(await run(live.map(m => (m.motorId === 'b' ? { ...m, nozzleExitDiameter: 15.88 } : m)))).toBe(0);
+  log.mockClear();
+  rows[1].alternatives = [{ exitDiameterM: 0.0123 }];
+  expect(await run(live)).toBe(1);
+  log.mockClear();
+  rows[1].alternatives = [{ exitDiameterM: 0.02062 }];
+  expect(await run(live)).toBe(0);
+  expect(log.mock.calls.flat().join('\n')).toContain("the exit of the motor's other published nozzle: K76WN");
+  log.mockClear();
+  expect(await run(live.filter(m => m.motorId !== 'b').map(m => (m.motorId === 'c' ? { ...m, nozzleThroatDiameter: 7.5 } : m)))).toBe(0);
+  expect(log.mock.calls.flat().join('\n')).toContain('nozzle exit on only this app: K76WN');
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  expect(await run([])).toBe(2);
+  expect(await run(live, 306)).toBe(2);
+  expect(await run(live.slice(0, 1))).toBe(2);
+  expect(await run(live.map(m => (m.motorId === 'b' ? { ...m, nozzleExitDiameter: '15.88' } : m)))).toBe(2);
+  expect(await run(live.map(({ motorId, designation }) => ({ motorId, designation, exitMm: 5 })))).toBe(2);
+  expect(await run(live.map(m => ({ ...m, motorId: 'new-' + m.motorId })))).toBe(2);
 });
 
 it('Dec21:S5b-b12 keeps the trailing slash of an unquoted href', () => {
@@ -780,7 +819,7 @@ describe('a stop on one service skips only the checks that need it', () => {
       expect(result.asked).toHaveLength(required === 'metadata' ? 2 : 3);
       if (required === 'metadata') expect(summary(result.out)).toContain('4b. thrustcurve.org rows this app corrects — skipped');
     }
-    for (const check of checks.filter(check => ![checkThrustCurve.section, checkMotorCorrections.section].includes(check.section))) {
+    for (const check of checks.filter(check => check.section !== checkThrustCurve.section && !check.needs.includes('thrustcurve.org'))) {
       expect(check).toHaveBeenCalledTimes(4);
     }
   });
@@ -825,7 +864,7 @@ describe('a stop on one service skips only the checks that need it', () => {
     expect(requiredFailure.status).toBe(2);
     expect(requiredFailure.asked).toHaveLength(2);
     expect(summary(requiredFailure.out)).toContain('4b. thrustcurve.org rows this app corrects — skipped');
-    for (const check of checks.filter(check => ![checkThrustCurve.section, checkMotorCorrections.section].includes(check.section))) {
+    for (const check of checks.filter(check => check.section !== checkThrustCurve.section && !check.needs.includes('thrustcurve.org'))) {
       expect(check).toHaveBeenCalledTimes(3);
     }
   });
@@ -873,12 +912,12 @@ describe('a stop on one service skips only the checks that need it', () => {
     const source = readFileSync(new URL('../../../scripts/check-upstream.mjs', import.meta.url), 'utf8');
     const module = await import('../../../scripts/check-upstream.mjs');
     const checks = module.DEFAULT_CHECKS;
-    expect(checks).toHaveLength(10);
+    expect(checks).toHaveLength(11);
     for (const check of checks) {
       expect(source).toContain(`say('${check.section}`);
       expect(Array.isArray(check.needs)).toBe(true);
     }
-    expect(checks.filter((c) => c.needs.includes('thrustcurve.org')).map((c) => c.section.split(' ')[0])).toEqual(['4b.']);
+    expect(checks.filter((c) => c.needs.includes('thrustcurve.org')).map((c) => c.section.split(' ')[0])).toEqual(['4b.', '5a.']);
     expect(checks.filter((c) => c.needs.includes('GitHub')).map((c) => c.section.split(' ')[0])).toEqual(['1.', '2.', '3.']);
   });
 });

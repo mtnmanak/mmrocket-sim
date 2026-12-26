@@ -1056,6 +1056,7 @@ const headlessRewording = new Map([
   ['type it under it on Motors & Configuration', 'record it as the weighed pad mass for that motor'],
   ['type it under that motor on Motors & Configuration', 'record it as the weighed pad mass for that motor'],
   [' on Motors & Configuration, and the line there says what it carries.', '.'],
+  ['type the stage’s nozzle exit on Motors & Configuration', 'set the stage’s nozzle exit diameter in the design'],
   ...['again', 'it', 'motor', 'motors', 'mount', 'one', 'setting', 'settings', 'staging', 'them']
     .map((word): [string, string] => [` ${word} on Motors & Configuration`, ` ${word}`]),
 ]);

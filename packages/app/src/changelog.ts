@@ -40,6 +40,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.267",
+    "date": "2026-12-26",
+    "title": "A correction about nozzle extensions",
+    "summary": [
+      "Correction to v0.266: it called a nozzle exit wider than the motor’s case impossible. That is wrong, because a motor with a nozzle extension can have one.",
+      "If your motor has a nozzle extension, type the stage’s nozzle exit on Motors & Configuration. As before, the app uses an exit that you type in every aerodynamics model except Classic.",
+      "The app still ignores such an exit when a design file states it for a motor, because a wrong unit in the file is a likely cause. The note now says what to do."
+    ],
+    "items": [
+      "A CORRECTION TO v0.266. That release began to ignore a nozzle exit in a design file that is wider than the motor’s case, and its release notes and help text called such an exit impossible. It is not: a nozzle extension can be wider than the motor. The app still leaves such an exit out, because a wrong unit, or a diameter written as twice its value, can make a flight much too high. The note now adds what to do if the motor has a nozzle extension: type the stage’s nozzle exit on Motors & Configuration. For a cluster, that is the one exit with the same area as all its nozzles together. No flight changes with this release.",
+      "WHY IT MATTERS. On a 41 mm test rocket with an AeroTech J510W (38 mm case), a typed exit of 40 mm raises the apogee from 4,550 to 4,715 m, 3.6 %, from a pad at 1,200 m, and from 5,810 to 6,265 m, 7.8 %, from a pad at 4,000 m.",
+      "THE WARNING ABOUT A TYPED EXIT wider than the motor said that a nozzle cannot be wider than its motor. It now says that only a nozzle extension can be. The guide says the same. It also no longer says that ThrustCurve has no nozzle exits: it has them now, but the app still uses its own nozzle data."
+    ]
+  },
+  {
     "version": "0.266",
     "date": "2026-12-26",
     "title": "Nozzle exits and motor curves from design files",

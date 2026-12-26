@@ -235,6 +235,7 @@ describe('nozzleOversizeText', () => {
     const w = nozzleOversize(design(60), [['mount', mm(29)]])[0]!;
     const text = nozzleOversizeText(w, mmText);
     expect(text).toContain('Sustainer: the nozzle exit diameter is 60 mm, wider than the 29 mm casing');
+    expect(text).toContain('only a nozzle extension can be wider than the motor it comes out of');
     expect(text).toContain('adjusts thrust for ambient pressure and reduces base drag');
     expect(text).toContain('can distort the apogee estimate');
     // CFG-3 (A4): its one editor is on Motors & Configuration now.

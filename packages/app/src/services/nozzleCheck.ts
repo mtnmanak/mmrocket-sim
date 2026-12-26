@@ -18,6 +18,7 @@ import { kernelStageIdByNode, nozzleMotorCount, stagesWithNozzle } from '../tree
  * Chuck's own notes say 0.20 in
  * (docs/research/thrust-with-altitude-2026-09-08.md, Risks). Eric ruled the
  * check in on 2026-09-08: warn when the exit is wider than the motor casing.
+ * A nozzle extension can be wider and right (26 December 2026), so it stays a warning.
  *
  * WHY THE CASING AREAS ARE SUMMED, not compared one at a time. The field is
  * defined as the SINGLE EQUIVALENT nozzle with the exit AREAS added
@@ -26,8 +27,8 @@ import { kernelStageIdByNode, nozzleMotorCount, stagesWithNozzle } from '../tree
  * 34.6 mm, which is wider than any one casing and entirely correct. Comparing
  * against a single casing would fire on every honest cluster. The bound is
  * therefore sqrt(sum of count x casing^2) over every motor loaded in the stage:
- * the exit plane cannot be wider than the motors it comes out of, however many
- * there are.
+ * without a nozzle extension, the exit plane cannot be wider than the motors it
+ * comes out of, however many there are.
  *
  * Silent when nothing is typed and silent when no motor is loaded - a stage
  * with a nozzle and no motor is a design in progress, not a mistake.
@@ -126,7 +127,7 @@ export function nozzleOversizeText(w: NozzleOversize, len: (m: number) => string
     ? `the ${len(w.casingEquivalentM)} its ${w.motorCount} motors add up to (exit areas summed, as the field expects)`
     : `the ${len(w.casingEquivalentM)} casing of the motor loaded in it`;
   return `${noteField(w.stageName)}: the nozzle exit diameter is ${len(w.exitDiameterM)}, wider than ${bound}`
-    + ' — a nozzle cannot be wider than the motor it comes out of. Its exit area adjusts thrust for'
+    + ' — only a nozzle extension can be wider than the motor it comes out of. Its exit area adjusts thrust for'
     + ' ambient pressure and reduces base drag while the motor burns. An oversized exit can distort the apogee estimate.'
     + ' Check it beside the stage’s motors on Motors & Configuration, where it is edited.';
 }

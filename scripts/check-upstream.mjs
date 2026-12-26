@@ -52,6 +52,9 @@
  *     rather than failing a test nobody on CI can clear (2026-09-08, from
  *     review; nozzle-db.test.mjs reports the same thing and explains the
  *     split). Local files only — no network in this section.
+ * 5a. The same database against ThrustCurve's own nozzle exits and throats
+ *     (theirs since December 2026). Both sides read the same drawings, so a
+ *     difference means that one of the two was corrected: find out which.
  * 5b. AeroTech's certification index links and the bytes of the PDFs behind
  *     shipped delay bands or withheld scan candidates (b10 DELAY). An index
  *     change or an in-place PDF replacement needs a fresh read, never an
@@ -707,6 +710,59 @@ function checkNozzles(readData = readFileSync) {
   }
 }
 
+/** ThrustCurve states nozzle sizes in mm with two decimals. */
+const NOZZLE_ROUNDING_MM = 0.0051;
+
+/**
+ * 5a. Exits and throats that this app and thrustcurve.org both publish, by motorId.
+ * A value on one side only is a note: neither side promises to be complete.
+ */
+export async function checkNozzleSource(getJson = json, readData = readFileSync) {
+  say('');
+  say('5a. Nozzle exits and throats against thrustcurve.org');
+  const ours = JSON.parse(readData(join(here, '..', 'packages', 'app', 'src', 'data', 'nozzles.json'), 'utf8')).motors.filter(r => r.motorId);
+  if (!ours.length) throw new Error('nozzles.json names no motor');
+  for (const maker of new Set(ours.map(r => r.manufacturer))) {
+    const qs = new URLSearchParams({ manufacturer: maker, availability: 'all', maxResults: '5000' });
+    const body = await getJson(`${TC_API}/search.json?${qs}`);
+    if (!body || !Array.isArray(body.results) || !body.results.length || !body.results.every(m => m && typeof m === 'object'
+      && typeof m.motorId === 'string' && m.motorId.length > 0)) throw new Error('nozzle search: invalid response shape');
+    if (body.matches !== body.results.length) throw new Error(`nozzle search: ${maker} returned ${body.results.length} of ${body.matches} matches`);
+    const rows = new Map(ours.filter(r => r.manufacturer === maker).map(r => [r.motorId, r]));
+    for (const [what, theirKey, ourKey] of [['exit', 'nozzleExitDiameter', 'exitDiameterM'], ['throat', 'nozzleThroatDiameter', 'throatDiameterM']]) {
+      checked++;
+      let same = 0, different = 0;
+      const other = [];
+      const oneSide = { 'only thrustcurve.org': [], 'only this app': [] };
+      for (const motor of body.results) {
+        const size = motor[theirKey] ?? 0;
+        if (typeof size !== 'number' || !(size >= 0 && size < 1000)) throw new Error(`nozzle search: ${theirKey} is ${JSON.stringify(size)}, not a size in mm`);
+        const theirs = size || undefined;
+        const row = rows.get(motor.motorId), metres = row?.[ourKey];
+        const mine = metres === undefined ? undefined : metres * 1000;
+        if (theirs === undefined && mine === undefined) continue;
+        const name = noteField(String(motor.designation));
+        if (mine === undefined) oneSide['only thrustcurve.org'].push(name);
+        else if (theirs === undefined) oneSide['only this app'].push(name);
+        else if (Math.abs(theirs - mine) <= NOZZLE_ROUNDING_MM) same++;
+        else if (row.alternatives?.some(a => Math.abs(theirs - a[ourKey] * 1000) <= NOZZLE_ROUNDING_MM)) other.push(name);
+        else {
+          different++;
+          flag(`${maker} ${name}: thrustcurve.org gives a ${theirs} mm nozzle ${what}, nozzles.json ${Number(mine.toFixed(3))} mm.`);
+        }
+      }
+      const listed = new Set(body.results.map(m => m.motorId));
+      for (const [id, row] of rows) if (row[ourKey] !== undefined && !listed.has(id)) oneSide['only this app'].push(noteField(String(row.designation)));
+      const compared = same + different + other.length, expected = [...rows.values()].filter(row => row[ourKey] !== undefined).length;
+      if (!compared || compared < expected / 2) throw new Error(`only ${compared} of ${expected} ${maker} nozzle ${what}s could be compared: thrustcurve.org may have renamed the field or its motor ids`);
+      if (other.length) say(`  note ${maker}: thrustcurve.org gives the ${what} of the motor's other published nozzle: ${other.join(', ')}`);
+      if (different) notes.push(`${different} ${maker} nozzle ${what}(s) differ from thrustcurve.org — check the maker's drawing, then correct the side that is wrong`);
+      else if (same) say(`  ok   ${maker}: all ${same} nozzle ${what}s that both publish are the same`);
+      for (const [side, names] of Object.entries(oneSide)) if (names.length) say(`  note ${maker} nozzle ${what} on ${side}: ${names.join(', ')}`);
+    }
+  }
+}
+
 /** Certification PDF hrefs; labels, whitespace and unrelated page markup are not data drift. */
 function stripHtmlSpans(html, textOnly = false) {
   const chunks = [];
@@ -976,6 +1032,7 @@ export const DEFAULT_CHECKS = [
   [checkThrustCurve, '4. ThrustCurve API and the bundled motor catalogue', []],
   [checkMotorCorrections, '4b. thrustcurve.org rows this app corrects', ['thrustcurve.org']],
   [checkNozzles, '5. The nozzle database against the bundled catalogue', []],
+  [checkNozzleSource, '5a. Nozzle exits and throats against thrustcurve.org', ['thrustcurve.org']],
   [checkAerotechDelays, '5b. AeroTech published delay documents', []],
   [checkOpenMeteoTerms, '6. Open-Meteo’s terms', ['Open-Meteo']],
   [checkOpenMeteoShape, '6b. Open-Meteo’s answers', ['Open-Meteo']],

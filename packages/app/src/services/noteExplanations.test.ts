@@ -98,6 +98,12 @@ it('scopes INCOMPLETE_FLIGHT to the stage it names: a booster cut off airborne l
   expect(remedy).not.toContain('so landing rate and landing drift are unavailable');
 });
 
+it('explains a too wide nozzle exit without calling a nozzle extension impossible', () => {
+  const { meaning, remedy } = explanationFor('I11.motor-nozzle-exit-too-wide');
+  expect(meaning).toContain('right only for a motor with a nozzle extension');
+  expect(remedy).toContain('For a cluster, type the one exit');
+});
+
 it('explains every import note code emitted by services', () => {
   const codes = new Set<string>();
   for (const file of readdirSync(new URL('.', import.meta.url), { recursive: true, encoding: 'utf8' })) {

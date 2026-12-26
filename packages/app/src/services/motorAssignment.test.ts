@@ -52,7 +52,8 @@ it.each([exPick('Kuhns'), exPick('AeroTech', 270)])('OR2611-EXIT-1 cautions on a
 it('says why an exit wider than the loaded case is not used, for the same motor and for another case size', () => {
   const same = planMotorAssignment({ ...input(), ...exPick(), refs: { a: { ...motorRef, statedNozzleExitM: 0.06 } } });
   expect(same.fresh.meta.statedNozzleExitM).toBeUndefined();
-  expect(same.exitNote).toBe('Motor “J33N”: the file states a 60 mm nozzle exit, but the case is 54 mm wide. The app ignored this exit.');
+  expect(same.exitNote).toBe('Motor “J33N”: the file states a 60 mm nozzle exit, but the case is 54 mm wide. The app ignored this exit. '
+    + 'If the motor has a nozzle extension, type the stage’s nozzle exit on Motors & Configuration.');
   const wider = planMotorAssignment({ ...input(), ...exPick(), refs: { a: { ...motorRef, diameter: 0.075, statedNozzleExitM: 0.06 } } });
   expect(wider.exitNote).toContain('differs in maker or case size');
 });
