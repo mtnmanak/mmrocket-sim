@@ -1,5 +1,5 @@
 {
-  "version": "0.267",
+  "version": "0.268",
   "released": "2026-12-26",
-  "note": "Correction: a motor with a nozzle extension can have an exit wider than its case. Type it on Motors & Configuration."
+  "note": "Very large designs open, save and print faster. No flight number changes."
 }

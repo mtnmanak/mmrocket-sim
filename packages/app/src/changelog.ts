@@ -40,6 +40,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.268",
+    "date": "2026-12-26",
+    "title": "Faster with very large designs",
+    "summary": [
+      "Very large designs open, save and print faster. No flight number changes.",
+      "For OpenRocket 26.11 files, the note about a motor’s saved thrust curve now also speaks when the peak thrust differs by more than 10 %.",
+      "The count of nozzle exits that a design file states is right now when one of them is wider than its motor."
+    ],
+    "items": [
+      "LONG THRUST CURVES. A design can carry its own imported motors. When many flight configurations use one with a very long curve, the app kept a copy for each of them. They now share one. Reading a test file with 100,000 curve points and 50 configurations took 16.4 s of processor time and 3.6 GB of memory; it takes 3.5 s and 1.5 GB now. Ordinary designs open as fast as before.",
+      "OTHER WORK THAT GREW TOO FAST. Saving a RockSim file, the print report, Scale, “Load into the other mounts”, the question about a motor’s maker, parachute sizing and the list of saved runs worked out the same values again for every part, mount or run. Each now does that once. Only very large designs are noticeably faster.",
+      "SAVED CURVES IN 26.11 FILES. When the app flies its own curve for a motor and the file carries another one, the note named differences in total impulse and burn time above 1 %. It now also names the peak thrust when that differs by more than 10 %.",
+      "NOZZLE EXITS IN A DESIGN FILE. The import note counted a stated exit as “usable” before the app had checked it against the motor that loads. It now counts the exits that the file states, and a separate note names each one that the app left out. The help for that note is about the nozzle exit now, not about choosing a motor.",
+      "CHECKED on 148 design files, 126 of them flown: no flight number and no note changed against v0.267."
+    ]
+  },
+  {
     "version": "0.267",
     "date": "2026-12-26",
     "title": "A correction about nozzle extensions",

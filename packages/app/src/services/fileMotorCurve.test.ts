@@ -89,7 +89,7 @@ it.each([[30.15, 1.105, undefined], [33, 1.1, 'total impulse'], [30, 1.2, 'burn 
   },
 );
 
-it.each([33, 40])('compares a %s N stored peak at equal impulse and burn time', async peak => {
+it.each([33, 33.33, 40])('compares a %s N stored peak at equal impulse and burn time', async peak => {
   const embedded = curve({ diameter: known.diameter, length: known.length, thrust: 60 - peak })
     .replace(`<eng-data t="0.1" f="${60 - peak}"`, `<eng-data t="0.1" f="${peak}"`);
   const imported = await parse(archive(design(knownMotor), { [member()]: strToU8(embedded) }));

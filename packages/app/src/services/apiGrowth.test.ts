@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import type { RepairedMotorSpec } from './thrustcurve.js';
 import type { ComponentNode, FlightEvent, RocketTree } from '@online-openrocket/engine';
 import { strToU8, zipSync } from 'fflate';
 import { once } from 'node:events';
@@ -431,6 +432,9 @@ it('arch68 shares embedded curves across configurations with different delays', 
   expect(unique.size).toBe(1);
   expect(new Set(specs.map(spec => spec.thrusts)).size).toBe(1);
   expect(new Set(specs.map(spec => spec.masses)).size).toBe(1);
+  // Shared data must refuse a write: one configuration may not change another's motor.
+  const shared = [specs[0]!.times, specs[0]!.thrusts, specs[0]!.masses, (specs[0] as RepairedMotorSpec).exDefinition!.samples];
+  expect(shared.map(Object.isFrozen)).toEqual([true, true, true, true]);
   const originals = specs.map(spec => exMotors.exToMotorSpec(imported.embeddedExMotors![0]!, spec.ejectionDelay));
   const clone = structuredClone(specs);
   expect(clone).toEqual(originals);

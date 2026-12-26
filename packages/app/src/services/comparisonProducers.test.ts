@@ -1467,7 +1467,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // PropertyPanel.statedWeight covers reopening and loading the named motor.
     // Dec21:STATED-PICK-1 checks optional launch metadata against existing representation bounds.
     // EXIT-BOUND-1 compares file-stated exit and case diameters in mm. orkFile.test covers rejection and rounding.
-    'services/orkFile.ts': 564,
+    // NOZZLE-FAIL-2: the exit count no longer calls stated exits usable. A count of entries, no measured pair.
+    'services/orkFile.ts': 563,
     // Comment, CDATA and tag bounds are XML syntax. orkFile.laneM3A
     // covers the shared scanner, archive budgets and negative flight delays.
     'services/orkLargeFile.ts': 14,
@@ -1476,6 +1477,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/exMotorArchive.ts': reviewedCensus.app['services/exMotorArchive.ts'] + 1, // v0.264 names a stored motor whose data outgrows its curve; a refusal note, no measured pair.
     'services/exMotorLimits.ts': reviewedCensus.app['services/exMotorLimits.ts'] + 1, // v0.264 text limit of 1,024 characters; a refusal note, no measured pair.
     // DIGEST-NOTE-1 compares measured impulse and burn time at the existing 1% tolerance. fileMotorCurve.test covers silence and both differences.
+    // The peak thrust speaks above 10%, so its two figures at four digits always differ on screen.
     'services/fileMotorCurve.ts': 2, // Round 3 #6 budgets attached points only. App archives keep their existing limits.
     'services/sessionFlightLayers.ts': 1,
     // The canonicalizer has two markup literals (closing the XML declaration

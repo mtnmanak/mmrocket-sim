@@ -17,7 +17,6 @@ import { useSettledStatus } from './useSettledStatus.js';
 import type { MountMotor } from '../model/design.js';
 import { flightDesignFingerprint, type FingerprintDesign } from '../services/designFingerprint.js';
 import { inactiveStagesDisclosure } from '../services/runConfiguration.js';
-import { overrideFor } from '../services/flightState.js';
 import type { WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { useBackdropClose, useDialog } from './useDialog.js';
 import type { IgnitionEvent, MotorSpec, RocketTree, StaticInfo } from '@online-openrocket/engine';
@@ -488,8 +487,6 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     const motorId = assignedMotorIds[group[0]!];
     return motorId && group.every(id => assignedMotorIds[id] === motorId);
   }));
-  const matchingFileNozzle = Object.keys(assignedMotors).length === 0
-    && targetIds.every(id => overrideFor(unmatchedRefs, id)?.statedNozzleExitM !== undefined);
 
   const fittingClasses = useMemo(
     () => classesFittingMount(targetDiameterMm, allMotors), [targetDiameterMm, allMotors]);
@@ -1195,11 +1192,9 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
               ? ` This setting applies to rows that fly ${nozzleMotorName} on every target mount.`
               : matchingMixedNozzle
                 ? ' No same-motor row can use this setting. A mixed row uses it if it matches the motor on every target mount.'
-                : matchingFileNozzle
-                  ? ' This setting applies to rows that match the file’s motor and its stated exit on every target mount.'
-                  : targetIds.some(id => assignedMotors[id])
-                    ? ' This setting applies to no row because the target mounts do not all hold the same listed motor.'
-                    : ' This setting applies only to rows that fly the motor loaded on every target mount, and none is loaded.'}
+                : targetIds.some(id => assignedMotors[id])
+                  ? ' This setting applies to no row because the target mounts do not all hold the same listed motor.'
+                  : ' This setting applies only to rows that fly the motor loaded on every target mount, and none is loaded.'}
           </p>
         ))}
         {includedMotor && (

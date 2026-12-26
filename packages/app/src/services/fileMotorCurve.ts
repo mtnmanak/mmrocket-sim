@@ -61,7 +61,8 @@ const withinFileTolerance = (flown: number, file: number): boolean => Math.abs(f
 function catalogueDifference(ref: OrkMotorRef, spec: MotorSpec, file: Figures, peakThrustN: number): string | undefined {
   const samples = spec.times.map((time, i) => ({ time, thrust: spec.thrusts[i]! }));
   const describeDifference = (actual: number, expected: number, label: string, unit: string, tolerance = 0.01) => {
-    return !(Math.abs(actual - expected) <= expected * tolerance)
+    // The last factor keeps a difference of exactly the tolerance silent despite rounding.
+    return !(Math.abs(actual - expected) <= expected * tolerance * (1 + 1e-9))
       ? `${label} (${Number(actual.toPrecision(4))} ${unit} in the app, ${Number(expected.toPrecision(4))} ${unit} in the file)`
       : undefined;
   };
@@ -71,7 +72,7 @@ function catalogueDifference(ref: OrkMotorRef, spec: MotorSpec, file: Figures, p
     describeDifference(spec.thrusts.reduce((peak, thrust) => Math.max(peak, thrust), 0), peakThrustN, 'peak thrust', 'N', 0.10),
   ].filter(Boolean);
   return differences.length
-    ? `Motor “${noteField(ref.designation)}”: the app flies a curve with a different ${differences.join(' and ')}.`
+    ? `Motor “${noteField(ref.designation)}”: the app flies a curve with a different ${differences.length > 2 ? `${differences.slice(0, -1).join(', ')} and ${differences.at(-1)}` : differences.join(' and ')}.`
     : undefined;
 }
 
