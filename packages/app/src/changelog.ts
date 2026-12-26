@@ -40,6 +40,28 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.265",
+    "date": "2026-12-26",
+    "title": "Nozzle corrections fade at the end of the burn",
+    "summary": [
+      "With a nozzle exit set or looked up, the app corrects the thrust for the outside pressure and lowers the base drag while the motor burns. Both corrections now fade out as the thrust falls. Before, they stayed in full and stopped in one step at burnout, which no flight log shows.",
+      "Flights can come out lower, in every model except Classic. Of 126 tester and example designs, 57 moved: 39 of them by less than 1 %, 9 by more than 5 %, and none higher.",
+      "Slow motors flown high lose the most, such as the AeroTech K250W in a two-stage rocket, and so do designs with a typed nozzle exit that is larger than the motor's real one.",
+      "Saved flights that this changes are marked. Press Launch again on them.",
+      "Imported motors, and motors that fly from a curve in the design file, have no known nozzle throat, so they still keep the old step."
+    ],
+    "items": [
+      "WHAT CHANGED. The published thrust curve is a sea-level number. In thin air a motor pushes harder, by the exit area times the pressure difference, and its exhaust lowers the base drag. Near the end of the burn the chamber pressure falls, the exhaust no longer fills the nozzle, and both effects shrink. The app now follows that: below a certain thrust, both corrections fall in proportion to the thrust and reach zero at burnout. The limit is where the pressure at the nozzle exit would drop below 40 % of the outside pressure, a textbook rule (Summerfield), not a number fitted to flights.",
+      "WHY. In six flight logs with Blue Raven accelerometers the thrust runs out without the large step that the app showed. In the newest one, a K550W sustainer, the largest drop at burnout is 6.5 N, where the app had 47.6 N.",
+      "WHICH FLIGHTS MOVE. All models except Classic, on stages with a nozzle exit, whether it is automatic, typed or stated in the design file, and a motor whose nozzle throat is published: most AeroTech and Loki motors. Tester designs: Mach2 6,833 to 6,692 m, WM_4_Extreme 4,743 to 4,668 m, LEM-IV 1,304 to 1,302 m. A two-stage K250W flight to 20 km comes out 10.6 % lower. Over 865 comparisons with measured flights the average error stays the same, 11.0 %.",
+      "CHECK A TYPED NOZZLE EXIT. Some of the biggest drops, up to 22.5 %, are in designs that state a much larger exit than the motor has: 0.45 in on a G12ST, whose nozzle has 0.25 in, and 69.5 mm on an N1000W, whose nozzle has 44.45 mm. Before, such an exit raised the apogee a lot. Clear the field to use the published exit, or type the measured one.",
+      "NOT MEASURED YET. The flight logs show how the thrust ends. They do not show yet how strong the correction is in the main burn of a slow motor that never fills its nozzle on a test stand, like the K250W. There the new correction may still be too strong.",
+      "WHAT KEEPS THE OLD STEP. A motor without a published throat: imported motors, motors that fly from a curve in the design file, and makers whose nozzles the app does not know. Also a nozzle whose exit is no wider than its throat, such as the G69N. Results says which case applies. At very low outside pressure, above roughly 10 to 20 km depending on the motor, the base-drag part can still stop in one step.",
+      "SAVED FLIGHTS. A saved flight that this changes is marked as flown with older physics. Its Auto delay and charts need a new Launch. To compare, fly the design in Classic Extended Barrowman, which uses neither correction, or set Nozzle exit diameter to 0.",
+      "ALSO. The Loki N3800-LW, whose nozzle exit is not published, now fades too when you type its exit."
+    ]
+  },
+  {
     "version": "0.264",
     "date": "2026-12-25",
     "title": "Motors from the thrust curves in OpenRocket 26.11 files",
