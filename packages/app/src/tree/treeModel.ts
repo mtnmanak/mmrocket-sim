@@ -313,17 +313,19 @@ export function stageIndexOf(tree: RocketTree, id: string): number {
  * the behaviour the guide states.
  */
 export function primaryMountOf(tree: RocketTree, mountIds: readonly string[]): string | null {
-  const inTree = mountIds.filter((id) => stageIndexOf(tree, id) !== -1);
-  // Array.prototype.sort is stable, so equal keys keep the given order.
-  return inTree.sort((a, b) => stageIndexOf(tree, a) - stageIndexOf(tree, b) || mountRank(tree, a) - mountRank(tree, b))[0]
-    ?? null;
+  if (mountIds.length < 2) {
+    const id = mountIds[0];
+    return id !== undefined && stageIndexOf(tree, id) !== -1 ? id : null;
+  }
+  return primaryMountSelector(tree)(mountIds);
 }
 
 /** Reuse the stage and assembly ranks when selecting primaries for many loadouts of one tree. */
 export function primaryMountSelector(tree: RocketTree): (mountIds: readonly string[]) => string | null {
   const ranks = new Map<string, number>();
   const visit = (node: ComponentNode, stage: number, rank: number) => {
-    if (node.id !== undefined && !ranks.has(node.id)) ranks.set(node.id, stage * 3 + rank);
+    const { id } = node;
+    if (id !== undefined && !ranks.has(id)) ranks.set(id, stage * 3 + rank);
     const childRank = node.type === 'parallelstage' ? 2 : node.type === 'podset' ? Math.max(1, rank) : rank;
     for (const child of node.children ?? []) visit(child, stage, childRank);
   };

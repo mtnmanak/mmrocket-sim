@@ -192,6 +192,7 @@ export interface MotorMatchDeps {
   catalogue?: MotorDbEntry[];
   /** Positive bundled-curve ownership, injectable without a network or a fixed catalogue. */
   digestOwners?: typeof bundledDigestOwners;
+  embeddedMotor?: (ex: ExMotor, delay: number) => { db: MotorDbEntry; spec: ReturnType<typeof exToMotorSpec> };
   exMotors?: ExMotor[];
   /**
    * `digest` is the file's own motor `<digest>`, when it has one: the curve
@@ -390,8 +391,8 @@ async function matchImportedMotorOnce(
     const ex = ref.exMotorMissing ? undefined : ref.exDefinition;
     if (!ex) return { note: `EX motor ${noteField(ref.designation)}: its embedded definition is missing or refused; re-import the original .eng, .rse or .txt.`, missing: 'curve' };
     try {
-      const db = exToDbEntry(ex);
-      const spec = exToMotorSpec(ex, ref.delay);
+      const { db, spec } = deps.embeddedMotor?.(ex, ref.delay)
+        ?? { db: exToDbEntry(ex), spec: exToMotorSpec(ex, ref.delay) };
       // An explicit embedded ID already selected the snapshot. The library's
       // length check only applies when choosing a candidate for a reference.
       const maker = namedMaker(ref) ?? namedMotorManufacturer(ex.realManufacturer);

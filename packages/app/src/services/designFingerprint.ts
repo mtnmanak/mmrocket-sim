@@ -2,7 +2,7 @@ import type { MountMotor, SavedConfig } from '../model/design.js';
 import { foldDeployEvent } from '../tree/deployEvent.js';
 import { num } from '../tree/nodeNum.js';
 import { boundedNozzleDiameter } from '../tree/nozzles.js';
-import { findNode, motorMountPaths, nozzleStages, primaryMountOf } from '../tree/treeModel.js';
+import { findNode, motorMountPaths, nozzleStages, primaryMountSelector } from '../tree/treeModel.js';
 import { mountedDelaySelection } from './autoDelaySolver.js';
 import { syncActiveConfig } from './configSync.js';
 import { currentSetKeyOf, type DesignState } from './designDerivation.js';
@@ -85,9 +85,11 @@ function designXml(design: FingerprintDesign, exMotors: readonly ExMotor[], refu
   // The editor's build verdict applies to the working loadout only.
   const previousLoadout = new Map(stageMotors(working.tree, Object.entries(working.mountMotors)
     .filter(([id]) => mountIds.has(id)), refusedMountIds).map(stage => [stage.stageId, installedStageMotorKey(stage)]));
+  const selectPrimary = primaryMountSelector(tree);
+  const curveIdentities = new Map<number[], { spec: MountMotor['spec']; identity: string }>();
   const configs = source.map((config): OrkExportConfig => {
     const assigned = Object.entries(config.motors).filter(([id]) => mountIds.has(id));
-    const primary = primaryMountOf(tree, assigned.map(([id]) => id));
+    const primary = selectPrimary(assigned.map(([id]) => id));
     const current = currentSetKeyOf(tree, assigned);
     const records = Object.fromEntries(assigned.map(([id, mm]): [string, MountMotor] => {
       const key = effectiveWeighedWith(mm.padMassWeighedWith);
@@ -103,7 +105,15 @@ function designXml(design: FingerprintDesign, exMotors: readonly ExMotor[], refu
     for (const [id, motor] of Object.entries(motors)) {
       const record = ownEntry(records, id);
       if (!record) continue;
-      motor.fingerprintCurve = flightIdentity(record.spec);
+      const { spec } = record;
+      let curve = curveIdentities.get(spec.times);
+      if (!curve || curve.spec.thrusts !== spec.thrusts || curve.spec.masses !== spec.masses
+        || curve.spec.designation !== spec.designation || curve.spec.diameter !== spec.diameter
+        || curve.spec.length !== spec.length || curve.spec.cgX !== spec.cgX) {
+        curve = { spec, identity: flightIdentity(spec) };
+        curveIdentities.set(spec.times, curve);
+      }
+      motor.fingerprintCurve = curve.identity;
       if (motor.autoDelay) {
         // The probe starts from the mounted delay, which can drive staging.
         motor.fingerprintAuto = JSON.stringify([String(record.spec.ejectionDelay), mountedDelaySelection(record).constraint ?? null]);

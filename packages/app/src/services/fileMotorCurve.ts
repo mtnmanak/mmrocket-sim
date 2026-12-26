@@ -50,8 +50,7 @@ function curveDefinition(ex: ExMotor, ref: OrkMotorRef, digest: string): ExMotor
 type Figures = readonly [impulseNs: number, burnTimeS: number, loadedKg: number, propellantKg: number];
 
 /** Impulse, burn time, loaded mass and propellant as flown, without floating-point residue. */
-const figures = (ex: ExMotor, spec: MotorSpec): Figures => {
-  const { totImpulseNs, burnTimeS } = exToDbEntry(ex);
+const figures = (ex: ExMotor, spec: MotorSpec, { totImpulseNs, burnTimeS } = exToDbEntry(ex)): Figures => {
   const round = (value: number) => Number(value.toPrecision(FIGURE_DIGITS));
   const loadedKg = spec.masses[0]!;
   return [round(totImpulseNs), round(burnTimeS), round(loadedKg), round(loadedKg - spec.masses.at(-1)!)];
@@ -210,10 +209,13 @@ export function fileCurveResolver(curves: FileMotorCurves | undefined, units: Un
 
 export function fileCurveNote(definitions: Iterable<{ ex: ExMotor; spec: MotorSpec }>, units: UnitSelection): string | undefined {
   const names = new Set<string>();
+  const rows = new Map<ExMotor, ReturnType<typeof exToDbEntry>>();
   const entries: { name: string; values: Figures; description: string }[] = [];
   for (const { ex, spec } of definitions) {
     const maker = displayNamedMotorManufacturer(ex.realManufacturer);
-    const values = figures(ex, spec);
+    let row = rows.get(ex);
+    if (!row) rows.set(ex, row = exToDbEntry(ex));
+    const values = figures(ex, spec, row);
     const key = JSON.stringify([maker, ex.designation, values]);
     if (names.has(key)) continue;
     names.add(key);

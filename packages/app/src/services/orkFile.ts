@@ -511,6 +511,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
 
   const ignored = new Set<string>();
   const notes: string[] = encodingNote ? [encodingNote] : [];
+  numberOwners.set(notes, { names: new WeakMap(), owners: new WeakMap() });
   // Most note producers append directly. Index new entries when a scalar
   // setter needs membership, and account for the one in-place rename below.
   const noteCounts = new Map<string, number>();
@@ -2186,6 +2187,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       else ref.exMotorMissing = true;
     }
   }
+  numberOwners.delete(notes);
   return {
     name, hasRocketName: !!fileRocketName?.trim(), tree, motors, newerFormat, configs: emptyDefault ? [] : configs,
     ...(overrideNotes.length ? { expand: true } : {}),
@@ -5230,7 +5232,7 @@ function noteInvalidNumber(notes: string[], note: string): void {
 
 /** Match num's diagnostics for values dropped outside it (audit 2026-10-11, S1a-3/S1a-4). */
 function invalidNumberNote(el: XmlElement, tag: string, notes: string[], action = 'the value was not used'): void {
-  const label = numberOwner(el);
+  const label = numberOwner(el, notes);
   const note = `“${noteField(label)}”: invalid <${tag}> value; ${action}.`;
   noteInvalidNumber(notes, note);
 }
@@ -5367,11 +5369,12 @@ function scalarText(el: XmlElement, selector: string, notes?: string[], fallback
   }, (field, previous) => {
     if (!notes) return;
     const raw = field.textContent?.trim() ?? '';
-    let note = `“${noteField(numberOwner(el))}”: invalid <${tag}> value “${noteField(raw)}”; keeping the previous or default setting. Check the imported settings before flying.`;
-    if (tag === 'separationevent') note = `“${noteField(['stage', 'parallelstage', 'boosterset', 'separationconfiguration'].includes(numberOwner(el)) ? 'Stage' : numberOwner(el))}”: unknown separation event “${noteField(raw)}” was ignored; the stage's event was kept (${noteField(previous ?? 'ejection')}). Check separation before flying.`;
-    if (tag === 'clusterconfiguration') note = `Motor mount “${noteField(numberOwner(el))}”: cluster pattern “${noteField(raw)}” is not one this app knows, so the mount keeps its previous pattern or a single tube.`;
-    if (tag === 'airfoilsection' && previous === null) note = `“${noteField(numberOwner(el))}”: supersonic airfoil section “${noteField(raw)}” is not one the simulation knows — it now uses the classic cross-section drag.`;
-    if (tag === 'crosssection' && previous === null) note = `“${noteField(numberOwner(el))}”: Cross section “${noteField(raw)}” is not one the simulation knows — it now uses a square cross-section, which is what the simulation was already using.`;
+    const owner = numberOwner(el, notes);
+    let note = `“${noteField(owner)}”: invalid <${tag}> value “${noteField(raw)}”; keeping the previous or default setting. Check the imported settings before flying.`;
+    if (tag === 'separationevent') note = `“${noteField(['stage', 'parallelstage', 'boosterset', 'separationconfiguration'].includes(owner) ? 'Stage' : owner)}”: unknown separation event “${noteField(raw)}” was ignored; the stage's event was kept (${noteField(previous ?? 'ejection')}). Check separation before flying.`;
+    if (tag === 'clusterconfiguration') note = `Motor mount “${noteField(owner)}”: cluster pattern “${noteField(raw)}” is not one this app knows, so the mount keeps its previous pattern or a single tube.`;
+    if (tag === 'airfoilsection' && previous === null) note = `“${noteField(owner)}”: supersonic airfoil section “${noteField(raw)}” is not one the simulation knows — it now uses the classic cross-section drag.`;
+    if (tag === 'crosssection' && previous === null) note = `“${noteField(owner)}”: Cross section “${noteField(raw)}” is not one the simulation knows — it now uses a square cross-section, which is what the simulation was already using.`;
     if (tag === 'geodeticmethod') {
       let root = el;
       while (root.parentElement) root = root.parentElement;
@@ -5380,7 +5383,7 @@ function scalarText(el: XmlElement, selector: string, notes?: string[], fallback
       note = `This design's simulation names the geodetic model “${noteField(raw)}”, which neither this app `
         + `nor desktop OpenRocket knows. It opens on ${opensOn}; Geodetic calculations, in the Launch panel, changes it.`;
     }
-    if (tag === 'ignitionevent') note = `Motor ${noteField(numberOwner(el))}: the file's ignition event “${noteField(raw)}” is not one OpenRocket knows, so it ${previous === null ? 'lights on Automatic' : 'keeps its previous ignition event'}. Desktop OpenRocket ignores it too, with a warning.`;
+    if (tag === 'ignitionevent') note = `Motor ${noteField(owner)}: the file's ignition event “${noteField(raw)}” is not one OpenRocket knows, so it ${previous === null ? 'lights on Automatic' : 'keeps its previous ignition event'}. Desktop OpenRocket ignores it too, with a warning.`;
     if (!(hasNote?.(note) ?? notes.includes(note))) cautionNote(notes, tag === 'ignitionevent' ? 'I11.ignition-event'
       : tag === 'separationevent' ? 'I21.separation-event' : tag === 'geodeticmethod' ? 'I24.geodetic-unknown'
         : tag === 'crosssection' && previous === null ? 'I04.limits' : 'I04.enum', note);
@@ -5394,7 +5397,7 @@ function text(el: XmlElement, selector: string, notes?: string[]): string | null
 
 function rawText(el: XmlElement, selector: string, notes: string[]): string | null {
   return xmlRawText(el, selector, field => {
-    const note = `“${noteField(numberOwner(el))}”: invalid <${noteField(field.tagName)}> value; keeping the previous or default text.`;
+    const note = `“${noteField(numberOwner(el, notes))}”: invalid <${noteField(field.tagName)}> value; keeping the previous or default text.`;
     if (!notes.includes(note)) cautionNote(notes, 'I04.enum', note);
   }, selector === ':scope > comment');
 }
@@ -5428,7 +5431,7 @@ function readMaterial(el: XmlElement, kind: 'bulk' | 'surface' | 'line', notes?:
     if (!notes) return;
     if ((field.getAttribute('type') ?? kind) !== kind) {
       const specification = field.tagName === 'filletmaterial' ? 'fillet material type' : 'material type';
-      const note = `“${noteField(numberOwner(el))}”: ${specification} “${noteField(field.getAttribute('type') ?? '')}” on “${noteField(field.textContent ?? '')}” is not ${kind} and was ignored. The previous or default material is used instead and will be saved; check ${kind === 'bulk' ? 'part' : 'recovery'} mass before flying.`;
+      const note = `“${noteField(numberOwner(el, notes))}”: ${specification} “${noteField(field.getAttribute('type') ?? '')}” on “${noteField(field.textContent ?? '')}” is not ${kind} and was ignored. The previous or default material is used instead and will be saved; check ${kind === 'bulk' ? 'part' : 'recovery'} mass before flying.`;
       if (!notes.includes(note)) cautionNote(notes, 'I21.material-type', note);
     } else invalidNumberNote(el, `${field.tagName} density`, notes, previous ? 'keeping the previous material' : invalidAction);
   });
@@ -5598,19 +5601,36 @@ function automaticDimensionNumber(raw: string): number {
   return tokens.length <= 2 ? parseDecimal(tokens.at(-1)) : NaN;
 }
 
+// Keyed by the import's note sink so helpers can share lookups for one parsed document.
+const numberOwners = new WeakMap<string[], { names: WeakMap<XmlElement, string | null>; owners: WeakMap<XmlElement, string> }>();
+
 /** Configuration blocks belong to their immediate component; motors name their designation. */
-function numberOwner(el: XmlElement): string {
-  const own = text(el, ':scope > name') ?? text(el, ':scope > designation');
-  if (own) return own;
+function numberOwner(el: XmlElement, notes: string[]): string {
+  const index = numberOwners.get(notes);
+  const cached = index?.owners.get(el);
+  if (cached !== undefined) return cached;
+  const nameOf = (node: XmlElement): string | null => {
+    let name = index?.names.get(node);
+    if (name === undefined) {
+      name = text(node, ':scope > name');
+      index?.names.set(node, name);
+    }
+    return name;
+  };
+  const own = nameOf(el) ?? text(el, ':scope > designation');
+  let owner = own || el.tagName;
   const blocks = ['motor', 'deploymentconfiguration', 'separationconfiguration', 'ignitionconfiguration', 'motormount', 'stagemassconfiguration'];
-  if (blocks.includes(el.tagName)) {
+  if (!own && blocks.includes(el.tagName)) {
     for (let parent = el.parentElement; parent; parent = parent.parentElement) {
-      const name = text(parent, ':scope > name');
-      if (name) return name;
-      if (!blocks.includes(parent.tagName)) return parent.tagName;
+      const name = nameOf(parent);
+      if (name || !blocks.includes(parent.tagName)) {
+        owner = name || parent.tagName;
+        break;
+      }
     }
   }
-  return el.tagName;
+  index?.owners.set(el, owner);
+  return owner;
 }
 
 /**

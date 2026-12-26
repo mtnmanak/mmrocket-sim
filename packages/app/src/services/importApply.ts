@@ -8,9 +8,9 @@ import { ownEntry } from './ownEntry.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { hasSimulationExtensions } from './orkExtensions.js';
 import { restoreConfigLabels } from './motorLabels.js';
-import { isDesignFileMotor, loadExMotorIdentities, restoreExMotors, type ExMotor } from './exMotors.js';
+import { exToDbEntry, exToMotorSpec, isDesignFileMotor, loadExMotorIdentities, restoreExMotors, type ExMotor } from './exMotors.js';
 import { fileCurveNote, fileCurveResolver, type FileMotorCurves } from './fileMotorCurve.js';
-import { bundledDigestOwners, type RepairedMotorSpec } from './thrustcurve.js';
+import { bundledDigestOwnerLookup, type RepairedMotorSpec } from './thrustcurve.js';
 import { launchFieldLabels } from './formatLoss.js';
 import type { RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, FlightTree, MountMotor, SavedConfig } from '../model/design.js';
@@ -22,7 +22,7 @@ import { designFingerprint, type DesignSnapshot } from './dirtyState.js';
 import { LEGACY_PAD_MASS_KEY, motorIdentity } from './hardwareMass.js';
 import type { Sequencer } from './latestWins.js';
 import { throwIfAborted } from './abortSignal.js';
-import { matchImportedMotor, resolveDbRow, withMountCount, type MotorMatchResult } from './motorMatch.js';
+import { matchImportedMotor, resolveDbRow, withMountCount, type MotorMatchDeps, type MotorMatchResult } from './motorMatch.js';
 import { listedDmsDelayNote } from './motorDelayPolicy.js';
 import { ambiguousMotorManufacturer, getCatalogue, manufacturerMatches, sameMotorManufacturer } from './motorDb.js';
 import {
@@ -222,6 +222,8 @@ export interface ResolvedImportMotors {
   configResults?: Record<string, Record<string, MotorMatchResult>>;
 }
 
+export type ImportMotorLookups = Required<Pick<MotorMatchDeps, 'digestOwners' | 'embeddedMotor'>>;
+
 /**
  * The awaits of an open, and nothing else: every reference the file names,
  * matched in the order the file lists them (the applied set first, then each
@@ -229,13 +231,40 @@ export interface ResolvedImportMotors {
  */
 export async function resolveImportMotors(
   imported: ImportedDesign,
-  match: (ref: OrkMotorRef, resolveRow: typeof resolveDbRow) => Promise<MotorMatchResult> =
-    (ref, resolveRow) => matchImportedMotor(ref, { resolveRow }),
+  match: (ref: OrkMotorRef, resolveRow: typeof resolveDbRow, lookups: ImportMotorLookups) => Promise<MotorMatchResult> =
+    (ref, resolveRow, lookups) => matchImportedMotor(ref, { resolveRow, ...lookups }),
   signal?: AbortSignal,
   { legacyRktDefaults, units }: { legacyRktDefaults?: boolean; units?: UnitSelection } = {},
 ): Promise<ResolvedImportMotors> {
   let catalogue = getCatalogue();
   const owners = new Map<string, readonly string[]>();
+  const digestOwners = bundledDigestOwnerLookup();
+  const embedded = new Map<ExMotor, ReturnType<ImportMotorLookups['embeddedMotor']>>();
+  const lookups: ImportMotorLookups = { digestOwners, embeddedMotor: (ex, delay) => {
+    let prepared = embedded.get(ex);
+    if (!prepared) {
+      const db = exToDbEntry(ex);
+      const spec = exToMotorSpec(ex, delay);
+      // Keep the same captured definition. The delay and outer spec belong to each mount.
+      Object.freeze(spec.times);
+      Object.freeze(spec.thrusts);
+      Object.freeze(spec.masses);
+      const definition = spec.exDefinition!;
+      definition.samples.forEach(Object.freeze);
+      Object.freeze(definition.samples);
+      if (definition.sampleMassesKg) Object.freeze(definition.sampleMassesKg);
+      if (definition.flightSnapshot) {
+        Object.freeze(definition.flightSnapshot.times);
+        Object.freeze(definition.flightSnapshot.thrusts);
+        Object.freeze(definition.flightSnapshot.masses);
+        Object.freeze(definition.flightSnapshot);
+      }
+      Object.freeze(definition);
+      prepared = { db, spec };
+      embedded.set(ex, prepared);
+    }
+    return { db: prepared.db, spec: { ...prepared.spec, ejectionDelay: delay } };
+  } };
   const rows = new WeakMap<ReturnType<typeof getCatalogue>, Map<string, ReturnType<typeof resolveDbRow>>>();
   const resolveRow: typeof resolveDbRow = (ref, deps = {}, digestOwners = []) => {
     if (deps.findDb) return resolveDbRow(ref, deps, digestOwners);
@@ -267,7 +296,7 @@ export async function resolveImportMotors(
     const { ref, apply } = entry;
     throwIfAborted(signal);
     const result = await withFileCurve(ref, async () => {
-      const matched = await match(ref, resolveRow);
+      const matched = await match(ref, resolveRow, lookups);
       throwIfAborted(signal);
       return matched;
     }, entry.result);
@@ -277,7 +306,7 @@ export async function resolveImportMotors(
   };
   const resolve = async (ref: OrkMotorRef, apply: (result: MotorMatchResult) => void) => {
     throwIfAborted(signal);
-    if (ref.exMotorId === undefined && ref.digest && !owners.has(ref.digest)) owners.set(ref.digest, await bundledDigestOwners(ref.digest));
+    if (ref.exMotorId === undefined && ref.digest && !owners.has(ref.digest)) owners.set(ref.digest, await digestOwners(ref.digest));
     const before = ref.exMotorId === undefined ? row(ref) : undefined;
     const entry = { ref, before, apply };
     await applyMatch(entry);
