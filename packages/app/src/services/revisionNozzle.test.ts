@@ -7,7 +7,9 @@ import { withFlownNozzles } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
 import { loadNozzleDb, resetNozzleDbCache } from './nozzleDb.js';
 import { nozzleData } from './nozzleData.js';
-import { physicsRevisionsFor } from './simReport.js';
+import { changedSinceRun, describeRunChanges, physicsRevisionsFor, type SimRun } from './simReport.js';
+import { physicsKeyOf, provenanceKeyOf } from './designDerivation.js';
+import { DEFAULT_CONDITIONS } from './launchConditions.js';
 
 const tree = (...children: ComponentNode[]): RocketTree => ({
   name: 'Revision', components: [{ type: 'stage', children }],
@@ -40,6 +42,37 @@ it('row 203 keys a flight apart when failed nozzle data kept it from fading', as
     expect(await loadNozzleDb()).toBe('failed');
     expect(nozzleShareKeyOf(t, assigned)).toContain('no-nozzle-data');
     expect(nozzleShareKeyOf(t, [['m', { ...testMotor(), meta: { ...testMotor().meta, motorId: 'ex:own', exMotorId: 'ex:own' } }]])).toBe('');
+  } finally {
+    load.mockRestore();
+    resetNozzleDbCache();
+  }
+});
+
+it.each(['typed', 'stated', 'automatic'])('NOZZLE-FAIL-NOTE-1 names the missing nozzle data and keeps a flight made without it valid: %s exit', async kind => {
+  const t = tree({ ...mount, id: 'm' });
+  Object.assign(t.components[0]!, { id: 'stage', ...(kind === 'typed' ? { nozzleExitDiameter: 0.01 } : {}) });
+  const base = testMotor();
+  const assigned: [string, MountMotor][] = [['m', { ...base, meta: { ...base.meta, motorId: 'catalogue', ...(kind === 'stated' ? { statedNozzleExitM: 0.01 } : {}) } }]];
+  const state = (loaded: boolean, length = 0.5, aeroMode: 'supersonic' | 'classic' = 'supersonic') => {
+    const design = structuredClone(t); design.components[0]!['length'] = length;
+    const flown = withFlownNozzles(design, stageMotors(design, assigned), () => loaded ? 0.01 : null, () => loaded ? 0.004 : null).tree;
+    return provenanceKeyOf({ tree: flown, assigned, physicsKey: physicsKeyOf(flown.components), hardwareDeltaKg: 0, launch: DEFAULT_CONDITIONS,
+      aero: { aeroMode, effectiveKbf: aeroMode !== 'classic', autoSupersonic: false } });
+  };
+  const run = (key: ReturnType<typeof state>) => ({ ...key, aeroModel: 'supersonic', rogersKbf: true, nozzleStages: ['stage'],
+    physicsRevision: 'nozzle-fade-v17' }) as unknown as SimRun;
+  resetNozzleDbCache();
+  const before = run(state(true));
+  const load = vi.spyOn(nozzleData, 'load').mockRejectedValue(new Error('offline'));
+  try {
+    expect(await loadNozzleDb()).toBe('failed');
+    const missing = state(false);
+    expect(describeRunChanges(changedSinceRun(before, missing)!)).toBe('the design, or only its nozzle data (the app could not load it), changed since');
+    const now = run(missing);
+    // null: this short record has no delay policy, so nothing differs but the match stays unproven.
+    expect(changedSinceRun(now, missing)).toBeNull();
+    expect(changedSinceRun(now, state(false, 0.6))).toHaveLength(1);
+    expect(state(false, 0.5, 'classic').nozzleDataMissing).toBeUndefined();
   } finally {
     load.mockRestore();
     resetNozzleDbCache();

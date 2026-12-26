@@ -3,7 +3,10 @@ import { installedMounts } from './flightRunner.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, FlightTree, MountMotor, SavedConfig } from '../model/design.js';
 import { FLIGHT_NOZZLE_COPY_EXIT, FLIGHT_NOZZLE_THROAT, FLIGHT_NOZZLE_WEIGHT, type FlightNozzleNode, motorisedStagesWithNozzle, motorMounts, primaryMountOf, stages } from '../tree/treeModel.js';
-import { nozzleShareKeyOf } from './revisionNozzle.js';
+import { nozzleLoadAffectsFlight } from './flownNozzles.js';
+import { nozzleDbFailed, publishedExitSync } from './nozzleDb.js';
+import { stageMotors } from './nozzleFollow.js';
+import { NO_NOZZLE_DATA, nozzleShareKeyOf } from './revisionNozzle.js';
 import type { BuiltDesign, DesignBuildInput } from './buildDesign.js';
 import { padMassSetKey } from './configSync.js';
 import type { AeroMode } from './flightPipeline.js';
@@ -259,6 +262,8 @@ export function provenanceKeyOf(a: {
       positionedOther: shortHash(positionPhysicsKey + (sharesMatter ? '' : positionedShares)),
     };
   }
+  if (nozzleDbFailed() && (sharesMatter && shares.includes(NO_NOZZLE_DATA)
+    || nozzleLoadAffectsFlight(tree, stageMotors(tree, byId, a.refusedMountIds), publishedExitSync, a.aero))) key.nozzleDataMissing = true;
   return key;
 }
 

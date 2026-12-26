@@ -5,6 +5,9 @@ import type { MountMotor } from '../model/design.js';
 import { stageMotors } from './nozzleFollow.js';
 import { nozzleDbFailed } from './nozzleDb.js';
 
+/** Part of the design key while a catalogue motor's throat cannot be looked up. */
+export const NO_NOZZLE_DATA = 'no-nozzle-data';
+
 /** Capture nonuniform splits and version the older ambiguous key for mixed lit/unlit stages. */
 export function nozzleShareKeyOf(
   tree: RocketTree, assigned: readonly (readonly [string, MountMotor])[], refusedMountIds?: readonly string[],
@@ -16,7 +19,7 @@ export function nozzleShareKeyOf(
     if (diameter == null || diameter <= 0) return [];
     // Without the nozzle data this flight could not fade at the end of the burn; with it, the same design would.
     const noThroats = nozzleDbFailed() && stage.motors.some(m => m.motorId && !m.motorId.startsWith('ex:'))
-      ? [[positions?.get(stage.stageId) ?? stage.stageId, 'no-nozzle-data']] : [];
+      ? [[positions?.get(stage.stageId) ?? stage.stageId, NO_NOZZLE_DATA]] : [];
     // Sorted by mount id: the key, and the first part it normalises by, must not
     // depend on assignment order (unlitMotors keep insertion order).
     const unlit = stage.unlitMotors ?? [];

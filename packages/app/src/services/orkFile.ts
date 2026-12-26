@@ -919,7 +919,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       invalidNumberNote(rocketEl, 'mmrmotornozzles', notes, invalidExitAction);
     }
   }
-  const motorExitEvidence = new Map<XmlElement, { designation: string; exit?: number }>();
+  const motorExitEvidence = new Map<XmlElement, { designation: string; exit?: number; tooWide?: boolean }>();
+  const tooWideNoted = new Set<string>();
   /** Each plugged motor's note: where it sits in `notes`, and how many mounts carry it. */
   const pluggedNotes = new Map<string, { at: number; evidence: PluggedMotorEvidence }>();
   const importedMountIds = new Map<string, string>();
@@ -1065,6 +1066,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
           evidence.mounts.push({ mountId: node.id, configId });
         }
       }
+      const caseDiameter = num(motorEl, 'diameter', 0, notes, MOTOR_DIMENSIONS, { valid: positive });
       if (!motorExitEvidence.has(motorEl) && (fileVersion >= 111 || nozzleExitsByMount.size)) {
         const config = motorEl.getAttribute('configid');
         const mount = text(el, ':scope > id');
@@ -1075,8 +1077,18 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
             return Number.isFinite(diameter) && diameter >= 0 && diameter <= MAX_DIMENSION_M ? diameter : undefined;
           }, () => invalidNumberNote(motorEl, 'nozzleexitdiameter', notes, invalidExitAction),
         );
-        const exit = storedExit ?? (nativeExit || undefined);
-        motorExitEvidence.set(motorEl, { designation, exit });
+        let exit = storedExit ?? (nativeExit || undefined);
+        // Allow half a micrometre for rounding of serialized lengths.
+        const tooWide = exit !== undefined && caseDiameter > 0 && exit - caseDiameter > 0.0000005;
+        if (exit !== undefined && tooWide) {
+          const mm = (metres: number) => Number((metres * 1000).toPrecision(10));
+          const note = `Motor ${noteField(designation)}: the file states a ${mm(exit)} mm nozzle exit for a ${mm(caseDiameter)} mm case. The app ignored this exit.`;
+          // Once per motor, however many configurations use it.
+          if (!tooWideNoted.has(note)) cautionNote(notes, 'I11.motor-nozzle-exit-too-wide', note);
+          tooWideNoted.add(note);
+          exit = undefined;
+        }
+        motorExitEvidence.set(motorEl, { designation, exit, tooWide });
       }
       const statedNozzleExitM = motorExitEvidence.get(motorEl)?.exit;
       return {
@@ -1085,7 +1097,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         ...(exMotorId !== null ? { exMotorId } : {}),
         matchContext: { source: 'ork' },
         manufacturer: text(motorEl, ':scope > manufacturer') ?? 'unknown',
-        diameter: num(motorEl, 'diameter', 0, notes, MOTOR_DIMENSIONS, { valid: positive }),
+        diameter: caseDiameter,
         length: num(motorEl, 'length', 0, notes, MOTOR_DIMENSIONS, { valid: positive }),
         // A decimal that overflows (1e999) is Infinity: plugged, as desktop's
         // parseDouble makes it.
@@ -2096,8 +2108,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     ...(documentMaterials.length ? { documentMaterials } : {}) }, notes, units),
   configs.some(c => /^rasaero-sim-\d+$/.test(c.id)));
   const motorsInFile = [...motorExitEvidence.values()];
-  const missing = motorsInFile.filter(m => m.exit === undefined);
-  const stated = motorsInFile.length - missing.length;
+  const missing = motorsInFile.filter(m => m.exit === undefined && !m.tooWide);
+  const stated = motorsInFile.filter(m => m.exit !== undefined).length;
   // A file that states none needs no line: its motors fly with their published exits, as always.
   if (stated > 0) {
     const all = [...new Set(missing.map(m => noteField(m.designation)))];

@@ -9,7 +9,7 @@ import { manufacturerMatches, MOTOR_DB } from './motorDb.js';
 import { baseDesignation, matchImportedMotor, MOTOR_LENGTH_TOLERANCE_MM, type MotorMatchResult } from './motorMatch.js';
 import { noteField, noteText } from './noteField.js';
 import type { OrkMotorRef } from './orkFile.js';
-import type { RepairedMotorSpec } from './thrustcurve.js';
+import { fileImpulseNs, type RepairedMotorSpec } from './thrustcurve.js';
 import { XmlDoctypeRefused } from './xmlParse.js';
 import { decodeXml } from './xmlUtil.js';
 import { zipMembers } from './zipMember.js';
@@ -56,6 +56,24 @@ const figures = (ex: ExMotor, spec: MotorSpec): Figures => {
   const loadedKg = spec.masses[0]!;
   return [round(totImpulseNs), round(burnTimeS), round(loadedKg), round(loadedKg - spec.masses.at(-1)!)];
 };
+
+const withinFileTolerance = (flown: number, file: number): boolean => Math.abs(flown - file) <= file * 0.01;
+
+function catalogueDifference(ref: OrkMotorRef, spec: MotorSpec, file: Figures): string | undefined {
+  const samples = spec.times.map((time, i) => ({ time, thrust: spec.thrusts[i]! }));
+  const flown = [fileImpulseNs({ samples }), spec.times.at(-1) ?? 0];
+  const describeDifference = (index: number, label: string, unit: string) => {
+    const expected = file[index]!;
+    const actual = flown[index]!;
+    return !withinFileTolerance(actual, expected)
+      ? `${label} (${Number(actual.toPrecision(4))} ${unit} in the app, ${Number(expected.toPrecision(4))} ${unit} in the file)`
+      : undefined;
+  };
+  const differences = [describeDifference(0, 'total impulse', 'N·s'), describeDifference(1, 'burn time', 's')].filter(Boolean);
+  return differences.length
+    ? `Motor ${noteField(ref.designation)}: the app flies a curve with a different ${differences.join(' and ')}.`
+    : undefined;
+}
 
 function describeFigures([impulse, burnTime, loadedKg, propellantKg]: Figures, units: UnitSelection,
   { propellant = false, digits = 4, exactMass = false } = {}): string {
@@ -147,7 +165,8 @@ export function fileCurveResolver(curves: FileMotorCurves | undefined, units: Un
     const member = curves?.get(digest);
     if (!member || result.missing === 'quarantined') return result;
     const ownMotor = result.motor?.meta.exMotorId ? result.motor : undefined;
-    if (!ownMotor && !(result.motor && result.otherMaker) && result.missing !== 'database' && result.missing !== 'curve') return result;
+    const catalogueMotor = !ownMotor && !result.otherMaker ? result.motor : undefined;
+    if (!ownMotor && !result.motor && result.missing !== 'database' && result.missing !== 'curve') return result;
     let base = parsed.get(digest);
     if (!base) {
       base = parseMember(member, units);
@@ -158,12 +177,19 @@ export function fileCurveResolver(curves: FileMotorCurves | undefined, units: Un
 
     try {
       const ex = curveDefinition(base.ex, ref, digest);
+      if (catalogueMotor) {
+        const { digestNote, openNote: priorNote, ...rest } = result;
+        const otherNotes = priorNote?.split('\n').filter(note => note !== digestNote) ?? [];
+        const difference = catalogueDifference(ref, catalogueMotor.spec, base.figures);
+        const openNote = [...otherNotes, difference].filter(Boolean).join('\n') || undefined;
+        return { ...rest, openNote, motor: { ...catalogueMotor, openNote } };
+      }
       if (ownMotor) {
         const ownDefinition = (ownMotor.spec as RepairedMotorSpec).exDefinition;
         if (!ownDefinition) return result;
         const own = figures(ownDefinition, ownMotor.spec);
         const file = base.figures;
-        if (own.every((value, i) => Math.abs(value - file[i]!) <= file[i]! * 0.01)) return result;
+        if (own.every((value, i) => withinFileTolerance(value, file[i]!))) return result;
         const openNote = `Motor “${noteField(ref.designation)}”: your imported motor flies (${describeApart(own, [file], units)}). `
           + `This file carries a different curve for it (${describeApart(file, [own], units)}). `
           + 'To fly the file’s curve, remove yours from the EX library and open the file again.';

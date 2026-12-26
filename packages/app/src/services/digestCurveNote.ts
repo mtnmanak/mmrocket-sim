@@ -32,7 +32,9 @@ function compareFiles(
 }
 
 /**
- * The open's sentence on a desktop design's motor `<digest>`, which names the
+ * The digest-based sentence. The archive reader replaces this when it can
+ * compare the stored curve with the curve the app flies.
+ * The desktop design's motor `<digest>` names the
  * thrust-curve data file desktop loaded (thrustcurve.ts pickDigestFile).
  * - The digest names a bundled file that flies differently from the app's own
  *   pick (including a curated correction): the note says which file the design

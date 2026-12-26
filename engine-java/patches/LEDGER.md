@@ -1820,10 +1820,11 @@ no bridge export, no TypeScript method. The nozzle already reaches the stage
   real over-expanded nozzle separates and thrust floors near zero, so the clamp is the
   physical answer as well as the safe one, and it can only bite where the total was already
   negative.
-- **Tail-off caveat, recorded rather than modelled:** the full geometric exit area assumes a
-  full-flowing nozzle; during tail-off the flow separates and `A_e·ΔP` overstates. RASAero
-  applies the full term whenever the motor burns and reproducing RASAero is the point. Round 2 row 25 (C25) adds a
-  research switch, default off, that fades this term and the base relief together (see that entry).
+- **Tail-off:** the full geometric exit area assumes a full-flowing nozzle. As the flow separates,
+  `A_e·ΔP` overstates the term. The C25 switch
+  defaults to `sep-linear` since v0.265 (Tier 0 row 203), fading pressure thrust and base relief
+  near burnout where the exit is wider than a published throat. The `off` research setting
+  keeps the old step at ignition and burnout, as in RASAero.
 - **Consequence for the UI, which the changelog must carry:** the stored `thrust` series
   (`TYPE_THRUST_FORCE`, and `TYPE_THRUST_WEIGHT_RATIO` with it, hence thrust:weight at rod
   departure) now sits ABOVE the catalogue curve by `A_e·ΔP` in every plot.

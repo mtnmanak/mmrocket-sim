@@ -16,7 +16,7 @@ import { motorIdentity } from './hardwareMass.js';
 import { batchRingSplits, batchRingSubset } from './batchRing.js';
 import type { OrkMotorRef } from './orkFile.js';
 
-export type BatchUnmatchedRefs = Readonly<Record<string, Pick<OrkMotorRef, 'designation'>>>;
+export type BatchUnmatchedRefs = Readonly<Record<string, Pick<OrkMotorRef, 'designation'> & Partial<OrkMotorRef>>>;
 
 /** A replaced, loaded or build-refused mount has a different reason for its loadout. */
 export function batchUnresolvedMounts(mounts: readonly BatchMountOption[], targetIds: readonly string[],

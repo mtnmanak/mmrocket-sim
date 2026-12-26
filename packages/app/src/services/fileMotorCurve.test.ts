@@ -10,7 +10,7 @@ import { parseDesignFile } from './designFile.js';
 import { describeFile } from './describeFile.js';
 import { loadExMotors, parseEng, parseRse } from './exMotors.js';
 import { withFlownNozzles } from './flownNozzles.js';
-import { applyImportPlan, importMark, planConfigSwitch, planImport, resolveImportMotors, type ImportSinks } from './importApply.js';
+import { applyImportPlan, planConfigSwitch, planImport, resolveImportMotors, type ImportSinks } from './importApply.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './motorDb.js';
 import { matchImportedMotor, type resolveDbRow } from './motorMatch.js';
@@ -68,6 +68,24 @@ function configurations(motors: OrkExportMotor[]) {
 const parse = (data: ArrayBuffer) => parseDesignFile(data, 'fixture.ork', { presets: [] });
 const onlyMotor = (motors: Awaited<ReturnType<typeof planHeadlessImport>>['snapshot']['mountMotors']) =>
   Object.values(motors)[0];
+
+it.each([[30.15, 1.105, undefined], [33, 1.1, 'total impulse'], [30, 1.2, 'burn time']] as const)(
+  'compares a stored curve to the actual catalogue flight (%s N, %s s)', async (thrust, end, difference) => {
+    const embedded = curve({ diameter: known.diameter, length: known.length, thrust }).replace('t="1.1"', `t="${end}"`);
+    const imported = await parse(archive(design(knownMotor), { [member()]: strToU8(embedded) }));
+    const match = (ref: OrkMotorRef, resolveRow: typeof resolveDbRow) => matchImportedMotor(ref, {
+      resolveRow, exMotors: [], fetchSpec: async (row, delay) => ({
+        designation: row.designation, diameter: row.diameter / 1000, length: row.length / 1000, ejectionDelay: delay,
+        times: [0, 0.1, 1, 1.1], thrusts: [0, 30, 30, 0], masses: [0.025, 0.02, 0.017, 0.015], cgX: 0.035,
+      }),
+    });
+    const result = Object.values((await resolveImportMotors(imported, match)).working)[0]!;
+    expect(result.motor?.meta.motorId).toBe(known.motorId);
+    expect(result.openNote ?? '').not.toContain('bundled curves');
+    if (difference) expect(result.openNote).toContain(difference);
+    else expect(result.openNote).toBeUndefined();
+  },
+);
 
 it.each([true, false])('round 2 #1, #2, #5 parses a shared member once (valid: %s) and releases the archive members', async valid => {
   const xml = configurations([unknownMotor, { ...unknownMotor, designation: 'ZQ334N' }]);
@@ -192,18 +210,22 @@ it.each([
   expect(figures[0]).not.toBe(figures[1]);
 });
 
-it('2 preserves the catalogue snapshot, notes, references and fingerprint with a different file curve', async () => {
+it('2 preserves the catalogue flight and replaces the digest caution with the measured curve difference', async () => {
   const xml = design(knownMotor);
   const plain = await parse(archive(xml));
   const zipped = await parse(archive(xml, { [member()]: strToU8(curve({ diameter: known.diameter, length: known.length })) }));
   const before = await planHeadlessImport({ ...zipped, fileCurves: undefined });
   const after = await planHeadlessImport(zipped);
   expect(onlyMotor(before.snapshot.mountMotors)?.meta.motorId).toBe(known.motorId);
-  expect(onlyMotor(after.snapshot.mountMotors)).toEqual(onlyMotor(before.snapshot.mountMotors));
+  const { openNote: beforeNote, ...beforeMotor } = onlyMotor(before.snapshot.mountMotors)!;
+  const { openNote: afterNote, ...afterMotor } = onlyMotor(after.snapshot.mountMotors)!;
+  expect(afterMotor).toEqual(beforeMotor);
+  expect(beforeNote).toContain('bundled curves');
+  expect(afterNote).toContain('total impulse');
   expect(Object.values(zipped.motors).map(({ mountId: _id, ...ref }) => ref))
     .toEqual(Object.values(plain.motors).map(({ mountId: _id, ...ref }) => ref));
-  expect(after.note).toEqual(before.note);
-  expect(importMark(after)).toBe(importMark(before));
+  expect(after.note.text).toContain(afterNote);
+  expect(after.note.text).not.toContain('bundled curves');
   const flown = await simulateFile(archive(xml, { [member()]: fixtureBytes }), 'fixture.ork', { presets: [] });
   const baseline = await simulateFile(archive(xml), 'fixture.ork', { presets: [] });
   expect(flown.run.designFingerprint).toMatch(/^fp/);

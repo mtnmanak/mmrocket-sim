@@ -521,14 +521,11 @@ public class RK4SimulationStepper extends AbstractSimulationStepper {
 	 * <ul>
 	 * <li><b>Tail-off.</b> The full geometric exit area assumes a full-flowing
 	 * nozzle. During tail-off the flow separates and {@code A_e * dP} overstates.
-	 * RASAero applies the full term whenever the motor burns, and reproducing RASAero
-	 * is the point. The term and the base relief therefore switch on and off in one
-	 * step at ignition and burnout. Round 2 row 25 (C25) adds a RESEARCH switch,
-	 * BarrowmanCalculator.PressureThrustTailoff, default OFF: the NASA SP-8039 fade of
-	 * this term by the stage factor g of AbstractSimulationStepper.NozzleTailoff (and,
-	 * since round 2, of the base relief by its own flight-state factor), both reaching 0
-	 * with the curve thrust; it acts only on stages whose motors carry a published throat
-	 * (automatic catalogue exits).</li>
+	 * Since v0.265, BarrowmanCalculator.PressureThrustTailoff defaults to the
+	 * separation-pressure linear fade (sep-linear). It fades pressure thrust and
+	 * base relief near burnout where a published throat is available and the exit
+	 * is wider than the throat. The OFF research setting keeps the old step at
+	 * ignition and burnout, as in RASAero.</li>
 	 * </ul>
 	 *
 	 * @param status          the current simulation status

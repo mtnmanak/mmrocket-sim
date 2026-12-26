@@ -176,6 +176,8 @@ export interface MotorMatchResult {
    * belongs to says it again.
    */
   openNote?: string;
+  /** Digest-only disclosure, superseded if the design archive has the curve. */
+  digestNote?: string;
 }
 
 /** Injection points, so the network and the catalog can be stubbed in tests. */
@@ -202,13 +204,16 @@ export interface MotorMatchDeps {
 export const fetchSpecByDigest = (motor: MotorDbEntry, ejectionDelay: number, digest?: string, units?: UnitSelection,
   overlay?: CatalogueOverlay | null): Promise<MotorSpec> => fetchMotorSpec(motor, ejectionDelay, undefined, { digest, units, overlay, openingDesign: true });
 
-/** Curve disclosures for the catalogue row and the spec that actually loaded. */
-export async function catalogueCurveNote(ref: OrkMotorRef, row: MotorDbEntry, spec: MotorSpec, legacyRktDefaults?: boolean): Promise<string | undefined> {
-  const notes = await Promise.all([
+function catalogueCurveNotes(ref: OrkMotorRef, row: MotorDbEntry, spec: MotorSpec, legacyRktDefaults?: boolean) {
+  return Promise.all([
     rocksimCurveNote(ref, row, spec, undefined, legacyRktDefaults),
     digestCurveNote(ref, row, undefined, motorCurveFiles(spec)),
   ]);
-  return notes.filter(Boolean).join('\n') || undefined;
+}
+
+/** Curve disclosures for the catalogue row and the spec that actually loaded. */
+export async function catalogueCurveNote(ref: OrkMotorRef, row: MotorDbEntry, spec: MotorSpec, legacyRktDefaults?: boolean): Promise<string | undefined> {
+  return (await catalogueCurveNotes(ref, row, spec, legacyRktDefaults)).filter(Boolean).join('\n') || undefined;
 }
 
 /**
@@ -481,8 +486,8 @@ async function matchImportedMotorOnce(
       const motor = mountMotorFromDb(dbMatch, spec, matchedDelay, ignition,
         autoDelay ? { ...identity, autoDelay: true } : identity, deps.catalogue, deps.legacyRktDefaults);
       const matchNote = (unconfirmedMatchNote(ref, dbMatch, how, deps.units) ?? '') + exCandidatesNote;
-      const curveNote = await catalogueCurveNote(ref, dbMatch, spec, deps.legacyRktDefaults);
-      const openNote = [matchNote, curveNote].filter(Boolean).join('\n') || undefined;
+      const [rocksimNote, digestNote] = await catalogueCurveNotes(ref, dbMatch, spec, deps.legacyRktDefaults);
+      const openNote = [matchNote, rocksimNote, digestNote].filter(Boolean).join('\n') || undefined;
       const customDelay = fileCustomDelay(ref, motor);
       const unsoldDelay = fileUnsoldDelay(ref, dbMatch);
       return {
@@ -494,6 +499,7 @@ async function matchImportedMotorOnce(
         } : {}),
         note: `Motor: ${noteField(dbMatch.manufacturerAbbrev)} ${noteField(motor.label)} (loaded from the motor database).`,
         ...(openNote ? { openNote } : {}),
+        ...(digestNote ? { digestNote } : {}),
       };
     } catch (err) {
       // No curve to be had this time — reported below, never substituted.

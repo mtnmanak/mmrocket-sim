@@ -1019,7 +1019,7 @@ export class OrkRocket {
     ork.setBoatTailCandidate(this.handle, candidate);
   }
 
-  /** Select the row 25 (C25) tail-off research switch. Defaults to 'off', the shipped term. */
+  /** Select the C25 tail-off law. Defaults to 'sep-linear' since v0.265. Use 'off' for the old step in research runs. */
   setPressureThrustTailoff(tailoff: PressureThrustTailoff): void {
     ork.setPressureThrustTailoff(this.handle, tailoff);
   }

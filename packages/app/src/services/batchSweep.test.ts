@@ -515,6 +515,22 @@ it('ORK111-EXIT uses each mount’s stated exit for the loaded motor and a publi
   expect(result.rows[0]!.run!.maxAltitude).toBeCloseTo(launch.maxAltitude, 6);
 }, 60_000);
 
+it.each(['mounted motor', 'reference the app could not match'])('keeps the exit the design file states for an imported motor: %s', async from => {
+  const tree = rocket({ deployEvent: 'apogee' });
+  const old = loadedMotor('ex:file', 'E20');
+  const ex = (maker: string) => ({ ...curve('E20'), exDefinition: { realManufacturer: maker } });
+  const args = input(tree, { candidates: [entry('ex:own', 'Acme', 'E20', '5'), entry('ex:other', 'Other', 'E20', '5'), entry('cat', 'Acme', 'E20', '5')], autoDelay: false,
+    ...(from === 'mounted motor' ? {
+      assignedMountMotors: { mount: { ...old, meta: { ...old.meta, exMotorId: 'ex:file', orkManufacturer: 'Acme', statedNozzleExitM: 0.015 } } },
+      assignedMotors: { mount: old.spec }, assignedMotorIds: { mount: 'ex:file' },
+    } : { unmatchedRefs: { mount: { designation: 'E20', manufacturer: 'Acme', diameter: old.spec.diameter, length: old.spec.length, statedNozzleExitM: 0.015 } } }) });
+  const { rows } = await sweep(args, { fetchSpec: fetchFrom({ 'ex:own': ex('Acme'), 'ex:other': ex('Other'), cat: curve('E20') } as Parameters<typeof fetchFrom>[0]),
+    nozzleFor: nozzles({ 'ex:own': 0.01, 'ex:other': 0.011, cat: 0.012 }) });
+  expect(rows.map(row => row.error)).toEqual([undefined, undefined, undefined]);
+  // By hand, a catalogue motor takes the exit of an unmatched reference but not that of the motor it replaces.
+  expect(rows.map(row => row.exitM)).toEqual([0.015, 0.011, from === 'mounted motor' ? 0.012 : 0.015]);
+}, 30_000);
+
 it.each([
   ['automatic', undefined, undefined], ['typed', 0.03, undefined], ['stated in the design file', undefined, 0.015],
 ] as const)('row 203: a Batch row fades like the same Launch, exit %s', async (_, typedExit, statedNozzleExitM) => {

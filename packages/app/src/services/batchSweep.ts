@@ -29,7 +29,9 @@ import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/fligh
 import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import { aeroModelFor, rogersKbfFor, type AeroMode } from './flightPipeline.js';
 import type { MountMotor } from '../model/design.js';
+import type { OrkMotorRef } from './orkFile.js';
 import { overrideFor } from './flightState.js';
+import { assignmentExit } from './motorAssignment.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import type { DelayResolution } from './autoDelaySolver.js';
 import { flyLaunch, installedMounts, writeMountMotor } from './flightRunner.js';
@@ -994,13 +996,25 @@ async function runOwnedBatchSweep(
   const keptExitFor = (mountId: string, motorId: string | undefined) =>
     mountedNozzleExit(overrideFor(input.assignedMountMotors, mountId)?.meta, () => publishedMountedExitFor(motorId));
 
-  const pickedNozzle = (mountId: string, motorId: string): Pick<MotorMeta, 'statedNozzleExitM'> => {
-    const exit = overrideFor(assignedMotorIds, mountId) === motorId
-      ? overrideFor(input.assignedMountMotors, mountId)?.meta.statedNozzleExitM : undefined;
-    return exit === undefined ? {} : { statedNozzleExitM: exit };
+  type NozzlePick = { entry: BatchCandidate; spec: MotorSpec };
+  const pickedNozzle = (mountId: string, { entry, spec }: NozzlePick): Pick<MotorMeta, 'statedNozzleExitM'> => {
+    const replaced = overrideFor(input.assignedMountMotors, mountId);
+    const { motorId, manufacturerAbbrev, designation } = entry;
+    const kept = overrideFor(assignedMotorIds, mountId) === motorId ? replaced?.meta.statedNozzleExitM : undefined;
+    if (kept !== undefined) return { statedNozzleExitM: kept };
+    // The reference of a motor that the app could not match states its exit too.
+    const dropped = overrideFor(input.unmatchedRefs, mountId);
+    const droppedRef = dropped?.statedNozzleExitM === undefined ? undefined : dropped as OrkMotorRef;
+    if (!droppedRef && replaced?.meta.statedNozzleExitM === undefined) return {};
+    // The same rule as a load by hand (motorAssignment.ts).
+    const fresh: MountMotor = { spec, label: designation, ignition: replaced?.ignition ?? { event: 'automatic', delay: 0 },
+      meta: { label: designation, motorId, manufacturer: manufacturerAbbrev,
+        ...(motorId.startsWith('ex:') ? { exMotorId: motorId } : {}) } };
+    assignmentExit(droppedRef, replaced, fresh);
+    return fresh.meta.statedNozzleExitM === undefined ? {} : { statedNozzleExitM: fresh.meta.statedNozzleExitM };
   };
-  const pickedExitFor = (mountId: string, motorId: string) =>
-    mountedNozzleExit(pickedNozzle(mountId, motorId), () => publishedMountedExitFor(motorId));
+  const pickedExitFor = (mountId: string, pick: NozzlePick) =>
+    mountedNozzleExit(pickedNozzle(mountId, pick), () => publishedMountedExitFor(pick.entry.motorId));
 
   /*
    * The motors firing BESIDE the candidate, on the same stage. A batch refuses
@@ -1052,7 +1066,7 @@ async function runOwnedBatchSweep(
   };
 
   // The area alone cannot key a mixed-loadout handle: the same sum can have different per-mount shares.
-  const weightsFor = async (base: RocketTree, picks: ReadonlyMap<string, { motorId: string; diameter: number }>, typed: boolean,
+  const weightsFor = async (base: RocketTree, picks: ReadonlyMap<string, NozzlePick>, typed: boolean,
     replacedMountId?: string): Promise<ReadonlyMap<string, number>> => {
     if (!kbf) return new Map();
     const excluded: string[] = [];
@@ -1066,9 +1080,9 @@ async function runOwnedBatchSweep(
         return [];
       }
       const motorId = overrideFor(assignedMotorIds, id);
-      const caseDiameterM = picked?.diameter ?? overrideFor(assignedMotors, id)?.diameter;
+      const caseDiameterM = picked?.spec.diameter ?? overrideFor(assignedMotors, id)?.diameter;
       return [(async () => ({ id, caseDiameterM,
-        exit: (await (picked ? pickedExitFor(replacedMountId ?? id, picked.motorId) : keptExitFor(id, motorId))) ?? null }))()];
+        exit: (await (picked ? pickedExitFor(replacedMountId ?? id, picked) : keptExitFor(id, motorId))) ?? null }))()];
     }));
     const weights = nozzleShareWeights(parts, typed);
     return new Map([...parts.map((p, i) => [p.id, weights[i]!] as const),
@@ -1077,26 +1091,26 @@ async function runOwnedBatchSweep(
 
   /** The throats behind the tail-off fade, for the exit and the shares this candidate flies (withFlownNozzles). */
   const throatsFor = async (base: RocketTree, exitM: number | null, weights: ReadonlyMap<string, number>,
-    picks: ReadonlyMap<string, { motorId: string }>, replacedMountId?: string): Promise<FlownThroats> => {
+    picks: ReadonlyMap<string, NozzlePick>, replacedMountId?: string): Promise<FlownThroats> => {
     if (!kbf || exitM === null || !(exitM > 0)) return new Map();
     return flownThroats(exitM, await Promise.all([...weights].map(async ([mountId, share]) => {
       const picked = picks.get(mountId);
       const fires = share > 0 && !unlitTarget(mountId, base, picked ? replacedMountId ?? mountId : mountId);
       return { mountId, share, count: mountMotorCount(base, mountId),
-        throatM: fires ? await throatFor(picked?.motorId ?? overrideFor(assignedMotorIds, mountId)) : null };
+        throatM: fires ? await throatFor(picked?.entry.motorId ?? overrideFor(assignedMotorIds, mountId)) : null };
     })));
   };
 
   /** The equivalent stage exit this candidate should fly, or null for none. */
-  const exitForCandidate = async (e: MotorDbEntry, count: number): Promise<number | null> =>
+  const exitForCandidate = async (e: BatchCandidate, spec: MotorSpec, count: number): Promise<number | null> =>
     kbf ? batchStageExit({
       candidateId: e.motorId,
       count,
       ownExitM: count > 0 && (typedStageExitM === null || e.motorId !== loadedIdOnTarget)
-        && !multiple && !unlitTarget(target.id) ? (await pickedExitFor(target.id, e.motorId)) ?? null : null,
+        && !multiple && !unlitTarget(target.id) ? (await pickedExitFor(target.id, { entry: e, spec })) ?? null : null,
       ...(multiple && (typedStageExitM === null || e.motorId !== loadedIdOnTarget) ? {
         candidateParts: await Promise.all(targets.filter(m => !unlitTarget(m.id)).map(async m => ({
-          count: m.motorCount, exitDiameterM: (await pickedExitFor(m.id, e.motorId)) ?? null,
+          count: m.motorCount, exitDiameterM: (await pickedExitFor(m.id, { entry: e, spec })) ?? null,
         }))),
       } : {}),
       otherParts,
@@ -1255,7 +1269,7 @@ async function runOwnedBatchSweep(
       const meta = {
         autoDelay: delaySearch.auto.has(l.entry),
         ...l.meta,
-        ...pickedNozzle(replacedMountId ?? l.mountId, l.entry.motorId),
+        ...pickedNozzle(replacedMountId ?? l.mountId, l),
         delayPolicyMotor: l.entry,
       };
       if (unlit) meta.autoDelay = false;
@@ -1407,10 +1421,10 @@ async function runOwnedBatchSweep(
       // This candidate's own stage nozzle, and the handle carrying it. Null
       // for a motor with no published exit — about two thirds of a 54 mm
       // sweep — which gets the nozzle-free handle and today's numbers.
-      const exitM = await exitForCandidate(entry, firingTargetCount);
+      const exitM = await exitForCandidate(entry, spec, firingTargetCount);
       const keyTree = kbf && stageIdOfTarget !== '' && (exitM !== null || typedStageExitM !== null)
         ? applyStageNozzles(tree, { [stageIdOfTarget]: exitM }) : tree;
-      const picks = new Map(targets.map(m => [m.id, { motorId: entry.motorId, diameter: spec.diameter }]));
+      const picks = new Map(targets.map(m => [m.id, { entry, spec }]));
       const weights = await weightsFor(sweepTree, picks, entry.motorId === loadedIdOnTarget && typedStageExitM !== null);
       const throats = await throatsFor(sweepTree, exitM, weights, picks);
       const { rocket, flownRecovery } = sweepHandle(exitM, weights, throats);
@@ -1612,7 +1626,7 @@ async function runOwnedBatchSweep(
         const comboParts = () => Promise.all(groups.flatMap((ids, k) => ids.flatMap(id => {
           const sourceId = split.mountGroups ? id : target.id;
           if (unlitTarget(id, split.tree, sourceId)) return [];
-          return [Promise.resolve(pickedExitFor(sourceId, entries[k]!.motorId)).then(exit => ({
+          return [Promise.resolve(pickedExitFor(sourceId, { entry: entries[k]!, spec: specs[k]! })).then(exit => ({
             count: mountMotorCount(split.tree, id), exitDiameterM: exit ?? null,
           }))];
         })));
@@ -1627,7 +1641,7 @@ async function runOwnedBatchSweep(
         // not exist in `tree`, and the replaced cluster mount's motor is not
         // aboard the shared Launch runner's probe.
         const appliedWeighed = split.mountGroups?.some((ids, k) => mixedGroupUsesWeighing(entries[k]!, ids, weighed)) ?? false;
-        const picks = new Map(groups.flatMap((ids, k) => ids.map(id => [id, { motorId: entries[k]!.motorId, diameter: specs[k]!.diameter }] as const)));
+        const picks = new Map(groups.flatMap((ids, k) => ids.map(id => [id, { entry: entries[k]!, spec: specs[k]! }] as const)));
         const weights = await weightsFor(split.tree, picks,
           !!matchesLoaded && typedStageExitM !== null, split.mountGroups ? undefined : target.id);
         const { rocket, flownRecovery } = comboHandle(exitM, weights,

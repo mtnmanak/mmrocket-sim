@@ -835,6 +835,35 @@ describe('.ork nozzle exit diameter round-trip (RASAero power-on drag, #2)', () 
     else expect(line).toContain(without === 3 ? 'No exit stated for N1, N2, N3.' : 'No exit stated for N1, N2, N3, N4, N5 and 3 other motors.');
   });
 
+  it('ignores an exit wider than its motor case and keeps the stage equivalent', () => {
+    const xml = `<openrocket version="1.11"><rocket><subcomponents><stage><nozzleexitdiameter>0.04</nozzleexitdiameter><subcomponents>
+      <bodytube><length>0.4</length><radius>0.03</radius><motormount><motor><designation>Wide E20</designation>
+      <diameter>0.024</diameter><length>0.07</length><delay>none</delay><nozzleexitdiameter>0.0315</nozzleexitdiameter>
+      </motor></motormount></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`;
+    const opened = importOrk(xml);
+    expect(Object.values(opened.motors)[0]?.statedNozzleExitM).toBeUndefined();
+    expect(opened.notes.join(' ')).toMatch(/Wide E20.*31\.5 mm.*24 mm.*ignored/);
+    expect(opened.tree.components[0]!['nozzleExitDiameter']).toBe(0.04);
+    const rounded = importOrk(xml.replace('0.0315', '0.0240004'));
+    expect(Object.values(rounded.motors)[0]?.statedNozzleExitM).toBe(0.0240004);
+    const saved = exportOrk({ name: rounded.name, tree: rounded.tree, motors: rounded.motors });
+    expect(saved).toContain('<mmrmotornozzles>');
+    const reopened = importOrk(saved.replace('0.0240004', '0.0315'));
+    expect(Object.values(reopened.motors)[0]?.statedNozzleExitM).toBeUndefined();
+    expect(reopened.notes.join(' ')).toMatch(/Wide E20.*31\.5 mm.*24 mm.*ignored/);
+  });
+
+  it('names a too wide exit once and does not call it unstated', () => {
+    const motor = (id: string, name: string, exit: string) => `<motor configid="${id}"><designation>${name}</designation><manufacturer>Test</manufacturer>
+      <diameter>0.024</diameter><length>0.07</length><delay>none</delay><nozzleexitdiameter>${exit}</nozzleexitdiameter></motor>`;
+    const { notes } = importOrk(`<openrocket version="1.11"><rocket>${['a', 'b', 'c'].map(id => `<motorconfiguration configid="${id}"/>`).join('')}
+      <subcomponents><stage><subcomponents><bodytube><length>0.4</length><radius>0.03</radius><motormount>
+      ${motor('a', 'Wide', '0.0315')}${motor('b', 'Wide', '0.0315')}${motor('c', 'Good', '0.01')}</motormount></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`);
+    expect(notes.filter(n => n.includes('Motor Wide: the file states a 31.5 mm nozzle exit'))).toHaveLength(1);
+    expect(notes.some(n => n.includes('states a nozzle exit for 1 of 3'))).toBe(true);
+    expect(notes.join(' ')).not.toContain('No exit stated for Wide');
+  });
+
   it.each(['0.01', '0', '-0.01', 'unreadable', '1000.01', '1e200'])('ORK111-EXIT reads a working motor without configurations with exit %s', raw => {
     const file = `<openrocket version="1.11"><rocket><subcomponents><stage><subcomponents>
       <bodytube><length>0.4</length><radius>0.03</radius><motormount><motor><designation>Working</designation>
