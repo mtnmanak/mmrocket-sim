@@ -25,7 +25,7 @@ import type { ComponentProps } from 'react';
 import type { MotorPicker } from './components/MotorPicker.js';
 import { OVERRIDE_INCLUDES_MOTOR } from './services/statedLaunchWeight.js';
 import { applyImportPlan, planImport } from './services/importApply.js';
-import { saveSessionDebounced } from './services/session.js';
+import { flushSession, saveSessionDebounced } from './services/session.js';
 import * as saveFiles from './services/saveFile.js';
 import type { useMotorLinkFlight } from './hooks/useMotorLinkFlight.js';
 vi.mock('./services/session.js', async original => {
@@ -199,6 +199,9 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
+  // The debounced autosave outlives the unmount. Write it now, before the next test clears the storage: landing
+  // later, it gave that test this one's session (CI, v0.265).
+  flushSession();
   host?.remove(); window.history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
   vi.useRealTimers();
