@@ -1561,7 +1561,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:S1b-b6 and Dec21:BX-22 explain fallback values in display copy.
     // Dec21:BX-22 r3 removes the count from the folded-site explanation. Only copy changes.
     // Dec21:S1e-g3 adds static help for a retained listed delay.
-    'services/noteExplanations.ts': 61,
+    // EXIT-BOUND-1: + 1 explains an exit wider than its motor case; help text, no measured pair.
+    'services/noteExplanations.ts': 61 + 1,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     // W3H S4a-g3 reuses the unit-aware limit text for restored and edited
