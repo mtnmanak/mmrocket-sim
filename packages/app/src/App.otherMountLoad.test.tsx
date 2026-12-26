@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushTestAutosave } from './appTestAutosave.js';
 import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -186,7 +187,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline test'); }));
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
-afterEach(async () => { act(flush); await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); flushTestAutosave(); vi.unstubAllGlobals(); });
 
 it('126 offers the other three mounts after a pick, loads once and undoes only those three', async () => {
   await open();

@@ -1004,6 +1004,41 @@ it('J10 a single-target sweep retains its typed nozzle exit', async () => {
   expect(rows[0]!.run!.nozzleStages).toEqual(['Sustainer']);
 }, 60_000);
 
+it.each([0.01, 0])('flies the typed stage exit %s m when loading an unresolved motor with a stated exit', async typed => {
+  const tree = rocket({ nozzleExitDiameter: typed, deployEvent: 'apogee' });
+  const candidate = entry('unresolved', 'Acme', 'E20', '5');
+  const loaded = loadedMotor(candidate.motorId, candidate.designation);
+  const { rows } = await sweep(input(tree, { candidates: [candidate], autoDelay: false,
+    unmatchedRefs: { mount: { designation: candidate.designation, manufacturer: 'Acme',
+      diameter: loaded.spec.diameter, length: loaded.spec.length, statedNozzleExitM: 0.015 } },
+  }), { fetchSpec: fetchFrom({ [candidate.motorId]: loaded.spec }), nozzleFor: nozzles({ [candidate.motorId]: 0.008 }) });
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.error).toBeUndefined();
+  expect(rows[0]?.exitM).toBe(typed);
+  const { run: launch } = await simulateDesign(designState(tree, { mount: {
+    ...loaded, meta: { ...loaded.meta, statedNozzleExitM: 0.015 },
+  } }), { aero: provenanceAero, publishedExit: () => 0.008, yieldToUi: noYield });
+  expect(rows[0]!.run!.maxAltitude).toBeCloseTo(launch.maxAltitude, 6);
+}, 30_000);
+
+it('flies the typed exit in the mixed ring arrangement matching the unresolved motors', async () => {
+  const setup = separateRing();
+  setup.tree.components[0]!.nozzleExitDiameter = 0.028;
+  const split = batchRingSplits(setup.tree, setup.mounts).halves!;
+  const a = curve('E20'), b = curve('E22');
+  const unmatchedRefs = Object.fromEntries(split.mountGroups!.flatMap((group, k) => group.map(id => {
+    const { designation, diameter, length } = k ? b : a;
+    return [id, { designation, diameter, length, manufacturer: 'Acme', statedNozzleExitM: 0.015 }] as const;
+  })));
+  const { rows } = await sweep(input(setup.tree, { ...setup, autoDelay: false, splits: [split], unmatchedRefs,
+    candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')],
+  }), { fetchSpec: fetchFrom({ a, b }), nozzleFor: nozzles({ a: 0.01, b: 0.012 }) });
+  const mixed = rows.filter(row => row.combo);
+  expect(mixed.map(row => row.error)).toEqual([undefined, undefined]);
+  expect(mixed[0]?.exitM).toBe(0.028);
+  expect(mixed[1]?.exitM).toBeCloseTo(Math.hypot(0.01, 0.01, 0.012, 0.012), 12);
+}, 30_000);
+
 it('143 records flown loadouts for single and combination rows without claiming the design configuration', async () => {
   const tree = clusterRocket('4-ring', 'apogee');
   const candidates = [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')];

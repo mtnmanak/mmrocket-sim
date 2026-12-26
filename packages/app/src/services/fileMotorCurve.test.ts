@@ -89,6 +89,40 @@ it.each([[30.15, 1.105, undefined], [33, 1.1, 'total impulse'], [30, 1.2, 'burn 
   },
 );
 
+it.each([33, 40])('compares a %s N stored peak at equal impulse and burn time', async peak => {
+  const embedded = curve({ diameter: known.diameter, length: known.length, thrust: 60 - peak })
+    .replace(`<eng-data t="0.1" f="${60 - peak}"`, `<eng-data t="0.1" f="${peak}"`);
+  const imported = await parse(archive(design(knownMotor), { [member()]: strToU8(embedded) }));
+  const result = Object.values((await resolveImportMotors(imported, (ref, resolveRow) => matchImportedMotor(ref, {
+    resolveRow, exMotors: [], fetchSpec: async (row, delay) => ({
+      designation: row.designation, diameter: row.diameter / 1000, length: row.length / 1000, ejectionDelay: delay,
+      times: [0, 0.1, 1, 1.1], thrusts: [0, 30, 30, 0], masses: [0.025, 0.02, 0.017, 0.015], cgX: 0.035,
+    }),
+  }))).working)[0]!;
+  expect(result.motor?.meta.motorId).toBe(known.motorId);
+  expect(result.openNote).toBe(peak === 40
+    ? 'Motor “C6”: the app flies a curve with a different peak thrust (30 N in the app, 40 N in the file).'
+    : undefined);
+});
+
+it('codes a nozzle exit rejected by the loaded case at open and on switch', async () => {
+  const tooWide = { ...knownMotor, diameter: 0.032, statedNozzleExitM: 0.025 };
+  const parsed = await parse(archive(configurations([tooWide, tooWide, { ...knownMotor, statedNozzleExitM: 0.05 }])));
+  const resolved = await resolveImportMotors(parsed, (ref, resolveRow) => matchImportedMotor(ref, {
+    resolveRow, exMotors: [], fetchSpec: bundledOnlyFetchSpec, findDb: () => known,
+  }));
+  const plan = planImport(parsed, resolved, ctx);
+  expect(plan.note.group.lines.filter(line => line.kind === 'I11.motor-nozzle-exits').map(line => line.text))
+    .toEqual(['The design file states a nozzle exit for 3 of 3 motor entries across flight configurations.']);
+  expect(onlyMotor(plan.snapshot.mountMotors)?.meta.statedNozzleExitM).toBeUndefined();
+  const switched = planConfigSwitch({ ...plan.snapshot, unmatchedRefs: plan.unmatchedRefs }, plan.snapshot.savedConfigs[1]!, ctx.text);
+  const wideLines = [plan.note, switched.note].map(note => note.group.lines.filter(line => line.text.includes('states a 25 mm nozzle exit')));
+  expect(wideLines.map(lines => lines.map(line => [line.kind, line.tier]))).toEqual([
+    [['I11.motor-nozzle-exit-too-wide', 'caution']], [['I11.motor-nozzle-exit-too-wide', 'caution']],
+  ]);
+  expect(wideLines[0]![0]?.text).toBe(wideLines[1]![0]?.text);
+});
+
 it('keeps the note that the design flies its own desktop curve, and checks a stated exit against the loaded case', async () => {
   const imported = await parse(archive(design(knownMotor), { [member()]: strToU8(curve({ diameter: known.diameter, length: known.length })) }));
   for (const ref of Object.values(imported.motors)) ref.statedNozzleExitM = 0.5;

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushTestAutosave } from './appTestAutosave.js';
 import { act, createElement, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -36,6 +37,7 @@ afterEach(() => {
   if (root) act(() => root!.unmount());
   root = undefined;
   host?.remove();
+  flushTestAutosave();
   vi.unstubAllGlobals();
   localStorage.clear();
 });

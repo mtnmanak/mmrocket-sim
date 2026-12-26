@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushTestAutosave } from './appTestAutosave.js';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { readFileSync } from 'node:fs';
@@ -49,7 +50,7 @@ beforeEach(async () => {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => { root.render(<PrefsProvider><App /></PrefsProvider>); });
 });
-afterEach(async () => { flush(); await act(async () => { root.unmount(); }); host.remove(); vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); flushTestAutosave(); vi.unstubAllGlobals(); });
 
 async function choose() {
   await click('Examples…');

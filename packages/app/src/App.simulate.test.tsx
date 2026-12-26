@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushTestAutosave } from './appTestAutosave.js';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest';
 import { act, StrictMode } from 'react';
 import { strFromU8, unzipSync } from 'fflate';
@@ -605,6 +606,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await unmountAll();
+  flushTestAutosave();
   setCatalogueOverlay(null);
   vi.unstubAllGlobals();
 });

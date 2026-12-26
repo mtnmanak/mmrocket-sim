@@ -1052,6 +1052,11 @@ async function runOwnedBatchSweep(
   })();
   const loadedIdOnTarget = targets.every(m => overrideFor(assignedMotorIds, m.id) === overrideFor(assignedMotorIds, target.id))
     ? overrideFor(assignedMotorIds, target.id) : undefined;
+  // A first hand load keeps the typed stage setting. Match the unresolved
+  // motor with the same assignment rule before crediting it with that setting.
+  const canUseUnmatchedExit = kbf && typedStageExitM !== null && Object.keys(assignedMotors).length === 0;
+  const matchesUnloadedRef = (mountId: string, pick: NozzlePick) =>
+    pickedNozzle(mountId, pick).statedNozzleExitM !== undefined;
 
   /** Match Launch's resolved design key while keeping Classic EB's flight nozzle-free. */
   const classicKeyTree = async (base: RocketTree, assigned: readonly [string, MountMotor][], keepTyped: boolean) => {
@@ -1423,11 +1428,13 @@ async function runOwnedBatchSweep(
       // This candidate's own stage nozzle, and the handle carrying it. Null
       // for a motor with no published exit — about two thirds of a 54 mm
       // sweep — which gets the nozzle-free handle and today's numbers.
-      const exitM = await exitForCandidate(entry, spec, firingTargetCount);
+      const matchesUnmatched = canUseUnmatchedExit && targets.every(m => matchesUnloadedRef(m.id, { entry, spec }));
+      const exitM = matchesUnmatched ? typedStageExitM : await exitForCandidate(entry, spec, firingTargetCount);
+      const keepTypedExit = typedStageExitM !== null && (entry.motorId === loadedIdOnTarget || matchesUnmatched);
       const keyTree = kbf && stageIdOfTarget !== '' && (exitM !== null || typedStageExitM !== null)
         ? applyStageNozzles(tree, { [stageIdOfTarget]: exitM }) : tree;
       const picks = new Map(targets.map(m => [m.id, { entry, spec }]));
-      const weights = await weightsFor(sweepTree, picks, entry.motorId === loadedIdOnTarget && typedStageExitM !== null);
+      const weights = await weightsFor(sweepTree, picks, keepTypedExit);
       const throats = await throatsFor(sweepTree, exitM, weights, picks);
       const { rocket, flownRecovery } = sweepHandle(exitM, weights, throats);
       const f = await flyLegs(rocket,
@@ -1442,7 +1449,7 @@ async function runOwnedBatchSweep(
             ...(entry.motorId.startsWith('ex:') ? { exMotorId: entry.motorId } : {}),
           },
           noListedDelay: listsNoDelay(entry),
-        })), tree, undefined, designMountNames, entry.motorId === loadedIdOnTarget && typedStageExitM !== null);
+        })), tree, undefined, designMountNames, keepTypedExit);
       const appliedWeighed = weighed && targetIds.includes(weighed.mountId) && isWeighedCandidate(entry, weighed);
       const carriedWeighing = appliedWeighed && f.delayResolution.mounts.some(mount => mount.mountId === weighed.mountId);
       const physicsComponents = (kbf ? keyTree : await classicKeyTree(tree, f.assigned, entry.motorId === loadedIdOnTarget)).components;
@@ -1634,7 +1641,10 @@ async function runOwnedBatchSweep(
         })));
         const matchesLoaded = split.mountGroups && groups.every((ids, k) =>
           ids.every(id => overrideFor(assignedMotorIds, id) === entries[k]!.motorId));
-        const exitM = !kbf ? null : matchesLoaded && typedStageExitM !== null ? typedStageExitM
+        const keepTypedExit = typedStageExitM !== null && (matchesLoaded === true
+          || (canUseUnmatchedExit && groups.every((ids, k) => ids.every(id =>
+            matchesUnloadedRef(split.mountGroups ? id : target.id, { entry: entries[k]!, spec: specs[k]! })))));
+        const exitM = !kbf ? null : keepTypedExit ? typedStageExitM
           : equivalentExitDiameterM([...(await comboParts()).filter(p => p.count > 0), ...otherParts]);
         // Group mount ids are temporary flight machinery, not a design edit.
         const keyTree = kbf && stageIdOfTarget !== '' && (exitM !== null || typedStageExitM !== null)
@@ -1644,8 +1654,7 @@ async function runOwnedBatchSweep(
         // aboard the shared Launch runner's probe.
         const appliedWeighed = split.mountGroups?.some((ids, k) => mixedGroupUsesWeighing(entries[k]!, ids, weighed)) ?? false;
         const picks = new Map(groups.flatMap((ids, k) => ids.map(id => [id, { entry: entries[k]!, spec: specs[k]! }] as const)));
-        const weights = await weightsFor(split.tree, picks,
-          !!matchesLoaded && typedStageExitM !== null, split.mountGroups ? undefined : target.id);
+        const weights = await weightsFor(split.tree, picks, keepTypedExit, split.mountGroups ? undefined : target.id);
         const { rocket, flownRecovery } = comboHandle(exitM, weights,
           await throatsFor(split.tree, exitM, weights, picks, split.mountGroups ? undefined : target.id));
         const f = await flyLegs(rocket,
@@ -1661,7 +1670,7 @@ async function runOwnedBatchSweep(
             },
             noListedDelay: listsNoDelay(entries[k]!),
           }))),
-          split.tree, split.mountGroups ? undefined : target.id, splitMountNames, !!matchesLoaded && typedStageExitM !== null);
+          split.tree, split.mountGroups ? undefined : target.id, splitMountNames, keepTypedExit);
         const manuf = [...new Set(entries.map((e) => e.manufacturerAbbrev))].join('+');
         const physicsComponents = (kbf ? keyTree : await classicKeyTree(split.tree, f.assigned, matchesLoaded === true)).components;
         const provenance = provenanceKeyOf({

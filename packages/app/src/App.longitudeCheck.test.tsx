@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushTestAutosave } from './appTestAutosave.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -46,13 +47,13 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  window.dispatchEvent(new Event('pagehide'));
   if (mounted) {
     const { root, host } = mounted;
     await act(async () => { root.unmount(); });
     host.remove();
     mounted = undefined;
   }
+  flushTestAutosave();
   vi.unstubAllGlobals();
 });
 

@@ -70,6 +70,20 @@ it('Dec21:S1e-g3 retires the file delay line when the user leaves the mount empt
   expect([...next.motorNotes.removed]).toContainEqual(expect.stringMatching(/I175WS.*5 s.*Allowed delay: 6 to 13 s/));
 });
 
+it('codes a too-wide nozzle exit once when the same motor is chosen for two mounts', async () => {
+  const reference = { ...ref, manufacturer: classic.manufacturerAbbrev, designation: classic.designation,
+    diameter: 0.032, statedNozzleExitM: 0.031 };
+  const state = { tree: { components: [] }, mountMotors: {}, savedConfigs: [], unmatchedRefs: { m: reference, n: reference } };
+  const group = { key: 'motor', ref: reference, candidates: [classic], carriedBy: [],
+    locations: ['m', 'n'].map(mountId => ({ configId: null, mountId, ref: reference })) };
+  const next = await applyOpenMotorChoices(state, null, [group], { motor: { kind: 'catalogue', motor: classic } }, fetchSpec);
+  expect(Object.values(next.mountMotors).map(motor => motor.meta.statedNozzleExitM)).toEqual([undefined, undefined]);
+  expect(next.motorNotes.added.filter(line => line.text.includes('31 mm nozzle exit'))).toEqual([{
+    kind: 'I11.motor-nozzle-exit-too-wide', tier: 'caution',
+    text: expect.stringContaining('Motor “F67C” (2 mounts): the file states a 31 mm nozzle exit'),
+  }]);
+});
+
 it.each(['alternate', 'empty', 'empty with an unmatched mount'] as const)('W2-a stages a clustered RockSim booster from the confirmed %s choice', async choice => {
   const body = (serial: number) => `<BodyTube><SerialNo>${serial}</SerialNo>
     <OD>40</OD><ID>38</ID><Len>300</Len><IsMotorMount>1</IsMotorMount></BodyTube>`;

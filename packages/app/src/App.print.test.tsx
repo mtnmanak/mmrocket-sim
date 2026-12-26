@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushTestAutosave } from './appTestAutosave.js';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -62,7 +63,7 @@ it.each(['constructor', 'toString', '__proto__'])('renders an unloaded restored 
   await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
   expect(host.textContent).toContain('— no motor —');
 });
-afterEach(async () => { await act(async () => root.render(null)); localStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.resetAllMocks(); });
+afterEach(async () => { await act(async () => root.render(null)); flushTestAutosave(); localStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.resetAllMocks(); });
 
 it('Dec21:S7c-b9 passes the actual displayed diameter to the live SVG export', async () => {
   const tree = { name: 'Submillimeter body', components: [{ type: 'stage', id: 'stage', children: [

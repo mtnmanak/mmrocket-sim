@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushTestAutosave } from './appTestAutosave.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -442,7 +443,7 @@ it('round 3 startup settlement retries waiting-worker auto-apply', async () => {
     expect(worker.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
   } finally { await act(async () => root.unmount()); host.remove(); stop(); }
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); localStorage.clear(); });
+afterEach(() => { flushTestAutosave(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); localStorage.clear(); });
 
 function pendingTakeover(switched = true) {
   const old = {} as ServiceWorker;

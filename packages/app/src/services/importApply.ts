@@ -479,6 +479,16 @@ export function unconfirmedNotes(perMount: readonly (string | undefined)[]): str
   return [...counts].map(([n, mounts]) => withMountCount(n, mounts));
 }
 
+export function motorOpenCautions(perMount: readonly (string | undefined)[]): ImportNote[] {
+  // Match the sentence carried by saved motors, including a mount count and any following file-curve cautions.
+  const wideExit = /^Motor \u201c[^\u201d]*\u201d(?: \(\d+ mounts\))?: the file states a [\d.e+-]+ mm nozzle exit, but the case is [\d.e+-]+ mm wide\. The app ignored this exit\./;
+  return unconfirmedNotes(perMount).map(text => ({
+    kind: wideExit.test(text) ? 'I11.motor-nozzle-exit-too-wide' : 'I12.motor-unconfirmed',
+    tier: 'caution',
+    text,
+  }));
+}
+
 /** What the file says about a motor's delay, told of the delay that flies: gone once the user sets another. */
 export const isFileDelayNote = (kind: string | undefined): boolean => kind === 'I12.unsold-delay' || kind === 'I12.listed-custom-delay';
 export function appliedFileDelayNotes(motors: readonly MountMotor[]): ImportNote[] {
@@ -626,8 +636,8 @@ export function planImport(
     else { openNotes.push(openNote); infoNotes.push(infoNote); }
   }
   // Loaded but not what the file confirmed — substituted (D7 I12).
-  const unconfirmed = unconfirmedNotes(openNotes);
-  for (const t of unconfirmed) cautionNote(notes, 'I12.motor-unconfirmed', t);
+  const unconfirmed = motorOpenCautions(openNotes);
+  for (const line of unconfirmed) flagNote(notes, line);
   // Stage B: every configuration in the file becomes a ready-to-apply
   // preset, matched in the same pass. Only the APPLIED config's notes
   // surface — a preset's failures are reported if/when it is applied.
@@ -1274,7 +1284,7 @@ export function planConfigSwitch(
   // applied (second review of audit 2026-09-23): the open says it only for the
   // configuration it shows, so a switch loaded the rest in silence.
   const appliedMotors = Object.entries(cfg.motors).filter(([id]) => mountIds.has(id)).map(([, m]) => m);
-  const unconfirmed = unconfirmedNotes(appliedMotors.map(m => m.openNote)).map(t => caution('I12.motor-unconfirmed', t));
+  const unconfirmed = motorOpenCautions(appliedMotors.map(m => m.openNote));
   const applied = `Flight configuration “${noteField(savedConfigLabel(cfg, state.tree))}” applied`;
   const receipt: ImportNote = { kind: 'config-applied', tier: 'information', text: `${applied}.` };
   let note: ConfigSwitchPlan['note'];

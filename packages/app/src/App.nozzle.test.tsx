@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushTestAutosave } from './appTestAutosave.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement, type ComponentProps } from 'react';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
@@ -332,6 +333,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await unmountAll();
+  flushTestAutosave();
   vi.unstubAllGlobals();
 });
 

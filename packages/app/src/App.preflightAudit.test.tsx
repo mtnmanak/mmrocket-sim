@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushTestAutosave } from './appTestAutosave.js';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,8 +39,8 @@ beforeEach(() => {
   vi.mocked(buildDesign).mockClear(); vi.mocked(readAuditMasses).mockClear();
 });
 afterEach(async () => {
-  window.dispatchEvent(new Event('pagehide'));
-  await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals();
+  await act(async () => root.unmount()); host.remove();
+  flushTestAutosave(); vi.unstubAllGlobals();
 });
 const stored = () => {
   window.dispatchEvent(new Event('pagehide'));

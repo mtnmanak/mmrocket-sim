@@ -25,7 +25,8 @@ import type { ComponentProps } from 'react';
 import type { MotorPicker } from './components/MotorPicker.js';
 import { OVERRIDE_INCLUDES_MOTOR } from './services/statedLaunchWeight.js';
 import { applyImportPlan, planImport } from './services/importApply.js';
-import { flushSession, saveSessionDebounced } from './services/session.js';
+import { flushTestAutosave } from './appTestAutosave.js';
+import { saveSessionDebounced } from './services/session.js';
 import * as saveFiles from './services/saveFile.js';
 import type { useMotorLinkFlight } from './hooks/useMotorLinkFlight.js';
 vi.mock('./services/session.js', async original => {
@@ -199,12 +200,20 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
-  // The debounced autosave outlives the unmount. Write it now, before the next test clears the storage: landing
-  // later, it gave that test this one's session (CI, v0.265).
-  flushSession();
+  flushTestAutosave();
   host?.remove(); window.history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+it('leaves no autosave scheduled across a storage clear', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  saveSessionDebounced({ tree: defaultTree(), mountMotors: {}, launch: DEFAULT_CONDITIONS });
+  expect(vi.getTimerCount()).toBe(1);
+  flushTestAutosave();
+  expect(vi.getTimerCount()).toBe(0);
+  localStorage.clear();
+  vi.runAllTimers();
+  expect(localStorage.getItem('online-openrocket.session.v1')).toBeNull();
 });
 it('opens, assigns the requested offered delay, flies once and shows results', async () => {
   await open(`&motor=${motor.motorId}&delay=${delay}`);

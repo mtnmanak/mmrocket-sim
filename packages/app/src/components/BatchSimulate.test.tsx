@@ -146,6 +146,7 @@ describe('the batch dialog', () => {
       assignedAutoDelays?: Record<string, boolean>;
       refusedMountIds?: string[];
       assignedIgnitions?: Record<string, { event: IgnitionEvent; delay: number }>;
+      unmatchedRefs?: React.ComponentProps<typeof BatchSimulate>['unmatchedRefs'];
     } = {}) {
     act(() => root.render(
       <PrefsProvider>
@@ -157,6 +158,7 @@ describe('the batch dialog', () => {
           assignedMountMotors={{}} assignedMotors={extra.assignedMotors ?? {}} assignedMotorIds={{}}
           assignedIgnitions={extra.assignedIgnitions ?? {}}
           assignedAutoDelays={extra.assignedAutoDelays}
+          unmatchedRefs={extra.unmatchedRefs}
           refusedMountIds={extra.refusedMountIds}
           weighed={extra.weighed}
           launch={{ ...DEFAULT_CONDITIONS, ...launchOver }}
@@ -748,6 +750,12 @@ describe('the batch dialog', () => {
     // The old claim must be gone, not merely softened.
     expect(text).not.toContain('reads LOWER here');
     expect(text).not.toContain("does not apply this design's nozzle");
+  });
+
+  it('previews a typed exit for candidates matching an unresolved motor with its own exit', () => {
+    mount({}, { tree: NOZZLE_TREE, unmatchedRefs: { mount: { designation: 'E20', statedNozzleExitM: 0.015 } } });
+    expect(host.querySelector('.batch-nozzle')?.textContent)
+      .toContain('This setting applies to rows that match the file’s motor and its stated exit on every target mount.');
   });
 
   it('is silent under Classic EB, where neither half of the nozzle is live', () => {

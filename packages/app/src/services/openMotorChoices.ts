@@ -4,7 +4,7 @@ import type { MountMotor, SavedConfig } from '../model/design.js';
 import { overrideFor } from './flightState.js';
 import { ownEntry } from './ownEntry.js';
 import { savedConfigLabel } from '../model/design.js';
-import { appliedFileDelayNotes, applyRktIgnitions, unconfirmedNotes, type ImportedDesign, type ResolvedImportMotors } from './importApply.js';
+import { appliedFileDelayNotes, applyRktIgnitions, motorOpenCautions, type ImportedDesign, type ResolvedImportMotors } from './importApply.js';
 import { getCatalogue, getCatalogueOverlay, type MotorDbEntry } from './motorDb.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { catalogueCurveNote, fetchSpecByDigest, fileCustomDelay, fileMotorIdentity, fileUnsoldDelay, matchingExMotors, MOTOR_LENGTH_TOLERANCE_MM, mountMotorFromDb, namesOtherMaker, type MotorMatchDeps } from './motorMatch.js';
@@ -294,8 +294,7 @@ export async function applyOpenMotorChoices(
   // a line still carried by an unchanged mount keeps the appropriate count.
   const linesFor = (set: Record<string, MountMotor>): ImportNote[] => {
     const motors = Object.values(set);
-    return [...unconfirmedNotes(motors.map(m => m.openNote))
-      .map((text): ImportNote => ({ kind: 'I12.motor-unconfirmed', tier: 'caution', text })), ...appliedFileDelayNotes(motors)];
+    return [...motorOpenCautions(motors.map(m => m.openNote)), ...appliedFileDelayNotes(motors)];
   };
   const before = new Set(linesFor(state.mountMotors).map(line => line.text));
   const after = linesFor(mountMotors);

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushTestAutosave } from './appTestAutosave.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -12,7 +13,7 @@ vi.mock('./services/offlineStatus.js', async (importOriginal) => ({
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
+afterEach(() => { flushTestAutosave(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 it('keeps offline readiness in the existing polite version readout, independently of update checks', async () => {
   localStorage.clear();

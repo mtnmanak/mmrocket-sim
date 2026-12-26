@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushTestAutosave } from './appTestAutosave.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { readFileSync } from 'node:fs';
@@ -274,6 +275,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await unmountAll();
+  flushTestAutosave();
   setCatalogueOverlay(null);
   vi.unstubAllGlobals();
 });

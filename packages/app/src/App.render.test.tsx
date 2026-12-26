@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushTestAutosave } from './appTestAutosave.js';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -330,6 +331,7 @@ it('N009 marks only schematic stages as 2D as the viewer and tab change', async 
 
 afterEach(async () => {
   await unmountAll();
+  flushTestAutosave();
   discardCatalogueOverlay();
   vi.unstubAllGlobals();
   vi.useRealTimers();

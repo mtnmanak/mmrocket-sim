@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushTestAutosave } from '../appTestAutosave.js';
 import { createHash } from 'node:crypto';
 import { StrictMode, act } from 'react';
 import { strFromU8, unzipSync } from 'fflate';
@@ -133,6 +134,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  flushTestAutosave();
   localStorage.clear();
   setCatalogueOverlay(null);
   vi.restoreAllMocks();

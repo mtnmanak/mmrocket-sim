@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { flushTestAutosave } from './appTestAutosave.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, startTransition, StrictMode, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -4644,6 +4645,7 @@ describe('C-A2 and C-B8 file workflow', () => {
 
 afterEach(async () => {
   await unmountAll();
+  flushTestAutosave();
   nozzleObserved.loadout = null;
   vi.restoreAllMocks();
   vi.useRealTimers();

@@ -59,17 +59,18 @@ const figures = (ex: ExMotor, spec: MotorSpec): Figures => {
 
 const withinFileTolerance = (flown: number, file: number): boolean => Math.abs(flown - file) <= file * 0.01;
 
-function catalogueDifference(ref: OrkMotorRef, spec: MotorSpec, file: Figures): string | undefined {
+function catalogueDifference(ref: OrkMotorRef, spec: MotorSpec, file: Figures, peakThrustN: number): string | undefined {
   const samples = spec.times.map((time, i) => ({ time, thrust: spec.thrusts[i]! }));
-  const flown = [fileImpulseNs({ samples }), spec.times.at(-1) ?? 0];
-  const describeDifference = (index: number, label: string, unit: string) => {
-    const expected = file[index]!;
-    const actual = flown[index]!;
-    return !withinFileTolerance(actual, expected)
+  const describeDifference = (actual: number, expected: number, label: string, unit: string, tolerance = 0.01) => {
+    return !(Math.abs(actual - expected) <= expected * tolerance)
       ? `${label} (${Number(actual.toPrecision(4))} ${unit} in the app, ${Number(expected.toPrecision(4))} ${unit} in the file)`
       : undefined;
   };
-  const differences = [describeDifference(0, 'total impulse', 'N·s'), describeDifference(1, 'burn time', 's')].filter(Boolean);
+  const differences = [
+    describeDifference(fileImpulseNs({ samples }), file[0], 'total impulse', 'N·s'),
+    describeDifference(spec.times.at(-1) ?? 0, file[1], 'burn time', 's'),
+    describeDifference(spec.thrusts.reduce((peak, thrust) => Math.max(peak, thrust), 0), peakThrustN, 'peak thrust', 'N', 0.10),
+  ].filter(Boolean);
   return differences.length
     ? `Motor “${noteField(ref.designation)}”: the app flies a curve with a different ${differences.join(' and ')}.`
     : undefined;
@@ -180,7 +181,7 @@ export function fileCurveResolver(curves: FileMotorCurves | undefined, units: Un
       if (catalogueMotor) {
         const { digestNote, openNote: priorNote, ...rest } = result;
         const otherNotes = priorNote?.split('\n').filter(note => note !== digestNote) ?? [];
-        const difference = catalogueDifference(ref, catalogueMotor.spec, base.figures);
+        const difference = catalogueDifference(ref, catalogueMotor.spec, base.figures, exToDbEntry(ex).maxThrustN ?? 0);
         const openNote = [...otherNotes, difference].filter(Boolean).join('\n') || undefined;
         return { ...rest, openNote, motor: { ...catalogueMotor, openNote } };
       }
