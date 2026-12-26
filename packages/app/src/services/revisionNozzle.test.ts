@@ -1,15 +1,50 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
-import { affectsBurningNozzles, affectsPodsOnlyBase, affectsStrapOnNozzle, nozzleShareKeyOf } from './revisionNozzle.js';
+import { affectsBurningNozzles, affectsNozzleFade, affectsPodsOnlyBase, affectsStrapOnNozzle, nozzleShareKeyOf } from './revisionNozzle.js';
 import type { MountMotor } from '../model/design.js';
 import { testMotor } from './autoDelay.testSupport.js';
 import { withFlownNozzles } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
+import { loadNozzleDb, resetNozzleDbCache } from './nozzleDb.js';
+import { nozzleData } from './nozzleData.js';
+import { physicsRevisionsFor } from './simReport.js';
 
 const tree = (...children: ComponentNode[]): RocketTree => ({
   name: 'Revision', components: [{ type: 'stage', children }],
 });
 const mount: ComponentNode = { type: 'innertube', motorMount: true };
+
+it.each([
+  ['a published throat', 0.004, true], ['no published throat', null, false], ['an exit as wide as the throat', 0.01, false],
+] as const)('row 203 marks saved flights as changed only where the correction fades: %s', (_, throatM, marked) => {
+  const throat = () => throatM;
+  const t = tree({ ...mount, id: 'm' });
+  Object.assign(t.components[0]!, { id: 'stage', nozzleExitDiameter: 0.01 });
+  const motor = { ...testMotor(), meta: { ...testMotor().meta, motorId: 'catalogue' } };
+  const assigned: [string, MountMotor][] = [['m', motor]];
+  const flown = withFlownNozzles(t, stageMotors(t, assigned), () => 0.01, throat).tree;
+  expect(affectsNozzleFade(flown)).toBe(marked);
+  expect(physicsRevisionsFor(flown, assigned).includes('nozzle-fade-v17')).toBe(marked);
+  const never: [string, MountMotor][] = [['m', { ...motor, ignition: { event: 'never', delay: 0 } }]];
+  expect(affectsNozzleFade(withFlownNozzles(t, stageMotors(t, never), () => 0.01, throat).tree)).toBe(false);
+});
+
+it('row 203 keys a flight apart when failed nozzle data kept it from fading', async () => {
+  const t = tree({ ...mount, id: 'm' });
+  Object.assign(t.components[0]!, { id: 'stage', nozzleExitDiameter: 0.01 });
+  const assigned: [string, MountMotor][] = [['m', { ...testMotor(), meta: { ...testMotor().meta, motorId: 'catalogue' } }]];
+  const load = vi.spyOn(nozzleData, 'load').mockRejectedValue(new Error('offline'));
+  try {
+    resetNozzleDbCache();
+    expect(nozzleShareKeyOf(t, assigned)).toBe('');
+    expect(await loadNozzleDb()).toBe('failed');
+    expect(nozzleShareKeyOf(t, assigned)).toContain('no-nozzle-data');
+    expect(nozzleShareKeyOf(t, [['m', { ...testMotor(), meta: { ...testMotor().meta, motorId: 'ex:own', exMotorId: 'ex:own' } }]])).toBe('');
+  } finally {
+    load.mockRestore();
+    resetNozzleDbCache();
+  }
+});
 
 describe('nozzle revision predicates (tree only)', () => {
   it('S7b-g10 counts only the installed mounts belonging to the stage with the positive exit', () => {

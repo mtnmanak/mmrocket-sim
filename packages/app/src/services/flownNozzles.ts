@@ -89,12 +89,12 @@ export function nozzleLoadCaution(
   // The exit flies, but without its throat the correction cannot fade at the end of the burn.
   const fadeLost = catalogueFailed ? loadout.filter(stage => {
     const node = findNode(tree, stage.stageId);
-    if (!node || affected.includes(stage) || !stage.motors.some(m => m.motorId && !m.motorId.startsWith('ex:'))) return false;
+    if (!node || !stage.motors.some(m => m.motorId && !m.motorId.startsWith('ex:'))) return false;
     const typed = numOrNull(node, 'nozzleExitDiameter');
     return typed === null ? automaticStageExit(stage, lookup) !== null : typed > 0;
   }) : [];
-  const fadeNote = fadeLost.length ? `Nozzle data could not be loaded, so the nozzle correction for `
-    + `${fadeLost.map(stage => noteText(stage.stageName)).join(', ')} stayed in full until burnout, which can overstate thrust and apogee.` : undefined;
+  const fadeNote = fadeLost.length ? 'Nozzle data could not be loaded, so the app could not look up the nozzle throats for '
+    + `${fadeLost.map(stage => noteText(stage.stageName)).join(', ')}. The nozzle correction stayed in full until burnout there, which can overstate thrust and apogee.` : undefined;
   const automaticNote = !automaticFailures.length ? undefined : typedFailures.length || hasAutomaticExit
     ? `Nozzle data could not be loaded, so ${automaticFailures.map(stage => noteText(stage.stageName)).join(', ')} flew without an automatic exit.`
     : nozzleLoadFailure;
@@ -118,23 +118,23 @@ const usableDiameter = (d: number | null | undefined): d is number =>
   typeof d === 'number' && Number.isFinite(d) && d > 0;
 
 /** One firing mount's nozzle for the tail-off fade: published throat, and its part of the flown stage exit. */
-export type FlownThroats = ReadonlyMap<string, { throatM: number; exitM: number }>;
+export type FlownThroats = ReadonlyMap<string, { throatM: number | null; exitM: number }>;
 
 /**
  * Tier 0 row 203 (Eric, 25 Dec 2026): the nozzle terms fade as a motor's thrust runs out, and the fade needs
  * its throat. The exit is the one that flies: the stage's exit area, typed or automatic, split among the
  * installed copies by the same shares as the burning area. A motor without a published throat (imported, or
- * not in the nozzle database) gets no entry, and the kernel then keeps its whole stage at full size until burnout.
+ * not in the nozzle database) keeps its own part at full size until its burnout.
  */
 export function flownThroats(
   stageExitM: number | null, parts: readonly { mountId: string; count: number; share: number; throatM: number | null | undefined }[],
 ): FlownThroats {
-  const throats = new Map<string, { throatM: number; exitM: number }>();
+  const throats = new Map<string, { throatM: number | null; exitM: number }>();
   const total = parts.reduce((sum, p) => sum + p.count * p.share, 0);
   if (!usableDiameter(stageExitM) || !(total > 0)) return throats;
   for (const p of parts) {
     const exitM = stageExitM * Math.sqrt(p.share / total);
-    if (usableDiameter(exitM) && usableDiameter(p.throatM)) throats.set(p.mountId, { throatM: p.throatM, exitM });
+    if (usableDiameter(exitM)) throats.set(p.mountId, { throatM: usableDiameter(p.throatM) ? p.throatM : null, exitM });
   }
   return throats;
 }
@@ -145,7 +145,8 @@ export function withFlownNozzleThroats<T extends RocketTree>(tree: T, throats: F
   const walk = (nodes: ComponentNode[]): ComponentNode[] => nodes.map(n => {
     const t = n.id ? throats.get(n.id) : undefined;
     return { ...n,
-      ...(t ? { [FLIGHT_NOZZLE_THROAT]: t.throatM, [FLIGHT_NOZZLE_COPY_EXIT]: t.exitM } : {}),
+      ...(t ? { [FLIGHT_NOZZLE_COPY_EXIT]: t.exitM } : {}),
+      ...(t && t.throatM !== null ? { [FLIGHT_NOZZLE_THROAT]: t.throatM } : {}),
       ...(n.children ? { children: walk(n.children) } : {}),
     } as FlightNozzleNode;
   });
@@ -184,17 +185,18 @@ export function withFlownNozzles<T extends RocketTree>(
     if (exit !== null) updates[stage.stageId] = exit;
   }
   const flown = withFlownNozzleWeights(Object.keys(updates).length ? applyStageNozzles(tree, updates) as T : tree, weights);
-  const throats = new Map<string, { throatM: number; exitM: number }>();
+  const throats = new Map<string, { throatM: number | null; exitM: number }>();
   for (const stage of loadout) {
     const node = findNode(flown, stage.stageId);
-    if (!node) continue;
+    if (!node || !stage.motors.length) continue;
     // Without weights one copy fires alone, or every firing copy has the same share.
     const weighted = [...stage.motors, ...(stage.unlitMotors ?? [])].some(m => weights.has(m.mountId));
     const parts = [...stage.motors, ...(weighted ? stage.unlitMotors ?? [] : [])].filter(m => findNode(flown, m.mountId));
     const stageExit = numOrNull(node, 'nozzleExitDiameter');
     if (!usableDiameter(stageExit)) continue;
     const nozzles = parts.map(m => {
-      const throatM = m.motorId ? publishedThroatM(m.motorId) : null;
+      // A motor that never lights takes its share of a typed area, and needs no throat.
+      const throatM = m.motorId && stage.motors.includes(m) ? publishedThroatM(m.motorId) : null;
       if (throatM === undefined) unresolved = true;
       return { mountId: m.mountId, count: m.count, share: weighted ? weights.get(m.mountId) ?? 0 : 1, throatM };
     });

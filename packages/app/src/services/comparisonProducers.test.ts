@@ -1259,7 +1259,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // simReport.test covers both, and both fail with the change reverted.
     // Dec21:M2E: report-only use of recorded touchdown and missed deployment.
     // simReport and SimResults exercise the evidence present and unavailable.
-    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13 + 4 + 1 + 3 + 2 + 20 + 4 + 9 + 2 + 6 + 2 + 8 + 1,
+    // Row 203: + 1 says when an exit is no wider than its throat; words from the kernel's count, no measured pair.
+    'services/simReport.ts': reviewedCensus.app['services/simReport.ts'] + 13 + 4 + 1 + 3 + 2 + 20 + 4 + 9 + 2 + 6 + 2 + 8 + 1 + 1,
     // W2E S7c-3: remove the receipt-only approximate-equality check. The floor
     // now uses the same strict comparison as the kernel path. laneJ5 verifies
     // the selected site's snapshot, kernel settings and both host receipts.

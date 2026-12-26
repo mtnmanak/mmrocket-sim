@@ -210,8 +210,10 @@ describe('flight-only nozzle exits', () => {
   });
   it.each([0, 0.03])('keeps a stored value of %s, including durable OFF', value => {
     const stored = { components: [{ ...tree.components[0]!, nozzleExitDiameter: value }] };
-    expect(withFlownNozzles(stored, loadout, () => undefined, () => null)).toEqual({ tree: stored, unresolved: false });
-    expect(withFlownNozzles(stored, loadout, () => 0.02, () => null).tree).toBe(stored);
+    const flown = withFlownNozzles(stored, loadout, () => undefined, () => null);
+    expect(flown.unresolved).toBe(false);
+    expect(JSON.stringify(flown.tree)).toBe(JSON.stringify(stored));
+    if (value === 0) expect(flown.tree).toBe(stored);
   });
   it('keeps identity when there is no motor or no published exit', () => {
     expect(withFlownNozzles(tree, [], () => 0.02).tree).toBe(tree);
@@ -268,7 +270,8 @@ describe('row 203: each motor copy flies with its published throat and its part 
     const [first, second] = nozzles(flown);
     expect(first![0]).toBe(0.008);
     expect(first![1]).toBeCloseTo(0.02, 12);
-    expect(second).toEqual([undefined, undefined]);
+    expect(second![0]).toBeUndefined();
+    expect(second![1]).toBeCloseTo(0.01, 12);
     expect(JSON.stringify(flown)).not.toMatch(/nozzleThroatDiameter|nozzleCopyExitDiameter/);
     expect(exportOrk({ tree: flown, name: 'Flight copy' })).not.toMatch(/nozzleThroat|nozzleCopyExit|flightNozzle/);
     expect(nozzles(JSON.parse(JSON.stringify(flown)))[0]).toEqual([undefined, undefined]);
@@ -311,10 +314,22 @@ describe('row 203: each motor copy flies with its published throat and its part 
     const design: RocketTree = { components: [{ ...tree.components[0]!, nozzleExitDiameter: 0.025 }] };
     const aero = { aeroMode: 'hybrid' as const, effectiveKbf: true };
     expect(nozzleLoadCaution(design, loadout, () => null, aero))
-      .toBe('Nozzle data could not be loaded, so the nozzle correction for Stage stayed in full until burnout, which can overstate thrust and apogee.');
+      .toBe('Nozzle data could not be loaded, so the app could not look up the nozzle throats for Stage. '
+        + 'The nozzle correction stayed in full until burnout there, which can overstate thrust and apogee.');
     expect(nozzleLoadCaution(design, loadout, () => null, aero, false)).toBeUndefined();
     const imported = [{ ...loadout[0]!, motors: [{ ...loadout[0]!.motors[0]!, motorId: 'ex:own' }] }];
     expect(nozzleLoadCaution(design, imported, () => null, aero)).toBeUndefined();
+  });
+
+  it('neither waits for nor marks a motor that never lights', () => {
+    const asked: string[] = [];
+    const ask = (id: string) => { asked.push(id); return id === 'motor' ? 0.008 : undefined; };
+    const unlit = { mountId: 'n', motorId: 'idle', count: 3, label: 'Idle' };
+    const flown = withFlownNozzles(typedAt(0.03), [{ ...loadout[0]!, unlitMotors: [unlit] }], () => 0.02, ask);
+    expect(flown.unresolved).toBe(false);
+    expect(nozzles(flown.tree).map(n => n[0])).toEqual([0.008, undefined]);
+    expect(withFlownNozzles(typedAt(0.03), [{ ...loadout[0]!, motors: [], unlitMotors: [unlit] }], () => 0.02, ask).unresolved).toBe(false);
+    expect(asked).toEqual(['motor']);
   });
 
   it('never takes a throat from a file', () => {

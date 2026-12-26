@@ -41,7 +41,7 @@ it('marks delayed and sourced staged ignition as stale even in Classic', () => {
   const revision = 'delayed-thrust-knots-v13';
   // C17, C12 and C18 appended the body-base, damping and boat-tail revisions after v13 (model-scoped:
   // Classic never reaches them).
-  expect(PHYSICS_REVISION).toBe('boat-tail-base-a16-v16');
+  expect(PHYSICS_REVISION).toBe('nozzle-fade-v17');
 
   expect(physicsRevisionsFor(single, [onPad])).not.toContain(revision);
   expect(physicsRevisionsFor(single, [delayed])).toContain(revision);
@@ -306,7 +306,7 @@ describe('ordered physics revision history', () => {
 describe('in-line pod base drag provenance', () => {
   it('stamps new runs and flags older Classic runs with a one-copy coaxial or free zero-offset pod', () => {
     const id = 'inline-pod-base-drag-v11';
-    expect(PHYSICS_REVISION).toBe('boat-tail-base-a16-v16');
+    expect(PHYSICS_REVISION).toBe('nozzle-fade-v17');
     const old = { physicsRevision: 'radius-ring-instances-v10' };
     for (const instanceCount of [undefined, 1, 2]) {
       for (const radiusMethod of [undefined, 'coaxial', 'free', 'relative', 'surface']) {

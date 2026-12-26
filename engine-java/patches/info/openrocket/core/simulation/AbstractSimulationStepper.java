@@ -173,14 +173,16 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 	 * this returns before any arithmetic and the conditions carry no factor at all (both
 	 * read 1.0 everywhere).
 	 * <p>
-	 * Per burning motor copy with a published throat and copy exit (both set by the app only
-	 * for automatic catalogue exits), f and r come from {@link NozzleTailoff#fade} (r is
+	 * Per burning motor copy with a published throat and copy exit (set by the app from the
+	 * nozzle database and the stage's flown exit), f and r come from {@link NozzleTailoff#fade} (r is
 	 * {@link NozzleTailoff#lastRelief}); the stage's g and R are the exit-area-weighted means
 	 * over its burning motors, sum(copies d_e^2 f) / sum(copies d_e^2) and likewise for r, so
 	 * the term is the shipped A_e dP x share x g and the credited exit A_e x share x R. A
-	 * stage with any burning motor lacking a throat keeps g = R = 1 (typed and imported
-	 * exits: no throat, no chamber pressure, no fade). A stage whose every motor returns
-	 * exactly 1 gets no entry, so the main burn is bit-identical with the switch on.
+	 * motor without a throat (imported ones: no chamber pressure, no fade) enters with
+	 * f = r = 1, so the others fade beside it and nothing jumps when it burns out (v0.265).
+	 * Without its copy exit there is no area to weigh it by: the stage then keeps g = R = 1.
+	 * A stage whose every motor returns exactly 1 gets no entry, so the main burn is
+	 * bit-identical with the step ("off").
 	 */
 	private static void applyNozzleTailoff(SimulationStatus status, FlightConditions conditions,
 			java.util.Set<Integer> thrusting) {
@@ -209,8 +211,8 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 		NozzleTailoff model = state.model;
 		FlightDataBranch branch = status.getFlightDataBranch();
 		double time = status.getSimulationTime();
-		// [sum copies*d_e^2, sum copies*d_e^2*f, missing throat, any f != 1,
-		//  sum copies*d_e^2*r, any r != 1]
+		// [sum copies*d_e^2, sum copies*d_e^2*f, missing copy exit, any f != 1,
+		//  sum copies*d_e^2*r, any r != 1, missing throat]
 		java.util.Map<Integer, double[]> stages = null;
 		for (MotorClusterState m : status.getActiveMotors()) {
 			double thrust = m.getThrust(time);
@@ -228,7 +230,7 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 			}
 			double[] sums = stages.get(stage.getStageNumber());
 			if (sums == null) {
-				sums = new double[6];
+				sums = new double[7];
 				stages.put(stage.getStageNumber(), sums);
 			}
 			if (sums[2] != 0.0) {
@@ -236,11 +238,19 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 			}
 			double throat = mount.getNozzleThroatDiameter();
 			double exit = mount.getNozzleCopyExitDiameter();
-			if (!(throat > 0.0 && exit > 0.0 && Double.isFinite(throat) && Double.isFinite(exit))) {
+			if (!(exit > 0.0 && Double.isFinite(exit))) {
 				sums[2] = 1.0;
 				continue;
 			}
 			int copies = mount.getComponentLocations().length;
+			if (!(throat > 0.0 && Double.isFinite(throat))) {
+				double full = copies * (exit * exit);
+				sums[0] += full;
+				sums[1] += full;
+				sums[4] += full;
+				sums[6] = 1.0;
+				continue;
+			}
 			double[] constants = state.constants(mount, throat, exit);
 			double f = model.fade(constants, thrust / copies, ambient);
 			double r = model.lastRelief;
@@ -268,7 +278,7 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 			double[] sums = entry.getValue();
 			if (branch != null) {
 				branch.addTailoffCount(0);
-				if (sums[2] != 0.0) branch.addTailoffCount(4);
+				if (sums[2] != 0.0 || sums[6] != 0.0) branch.addTailoffCount(4);
 			}
 			if (sums[2] != 0.0 || !(sums[0] > 0.0)) {
 				continue;

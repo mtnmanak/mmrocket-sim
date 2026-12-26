@@ -588,7 +588,7 @@ public class RK4SimulationStepper extends AbstractSimulationStepper {
 			store.nozzleTermsEvaluated = true;
 			double share = store.flightConditions.getStageBurningShare(stageNumber);
 			if (share != 1.0) term *= share;
-			// C25 (round 2 row 25, research switch): the SP-8039 tail-off fade, set per stage by
+			// C25: the tail-off fade, set per stage by
 			// applyThrustState. Exactly 1.0, so no arithmetic, with the switch off and through
 			// the main burn with it on.
 			double fade = store.flightConditions.getStageNozzleFade(stageNumber);

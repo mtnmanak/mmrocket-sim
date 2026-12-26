@@ -610,16 +610,17 @@ it('S7b-2 discloses burning shares and the remaining tail-off limit in exported 
 });
 
 it.each([
-  [{ stageEvaluations: 9, missingThroatStages: 0 }, true, false],
-  [{ stageEvaluations: 9, missingThroatStages: 9 }, false, true],
-  [{ stageEvaluations: 9, missingThroatStages: 4 }, true, true],
-])('row 203 says what the nozzle correction did at the end of the burn (%o)', (counted, fades, stays) => {
+  [{ faded: 4 }, [true, false, false]], [{ reliefFaded: 4 }, [true, false, false]],
+  [{ missingThroatStages: 9 }, [false, true, false]], [{ faded: 4, missingThroatStages: 4 }, [true, true, false]],
+  [{ epsAtMostOne: 9 }, [false, false, true]], [{}, [false, false, false]],
+] as const)('row 203 says what the nozzle correction did at the end of the burn (%o)', (counted, said) => {
   const flight = fakeResult();
-  const counts = { faded: 0, clampHits: 0, closingRamp: 0, epsAtMostOne: 0, flightSeparatedOnly: 0, reliefFaded: 0, ...counted };
-  const run = buildSimRun({ result: { ...flight, summary: { ...flight.summary, pressureThrustTailoff: counts } }, info, motor,
+  const counts = { stageEvaluations: 9, faded: 0, clampHits: 0, closingRamp: 0, missingThroatStages: 0, epsAtMostOne: 0,
+    flightSeparatedOnly: 0, reliefFaded: 0, ...counted };
+  const { comments = '' } = buildSimRun({ result: { ...flight, summary: { ...flight.summary, pressureThrustTailoff: counts } }, info, motor,
     launch: DEFAULT_CONDITIONS, rocketName: 'Fade', execMs: 1, nozzleStages: ['Stage'], aeroModel: 'classic', rogersKbf: true });
-  expect(run.comments?.includes('both effects fade out with it and end at zero at burnout')).toBe(fades);
-  expect(run.comments?.includes('keeps both effects in full until burnout, which can overstate thrust and apogee')).toBe(stays);
+  expect(['both effects fade out with it', 'A motor without a published nozzle throat',
+    'A motor whose nozzle exit is no wider than its throat'].map(text => comments.includes(text))).toEqual(said);
 });
 
 it('J6 formats an uncoercible stored timestamp without constructing a Date', () => {

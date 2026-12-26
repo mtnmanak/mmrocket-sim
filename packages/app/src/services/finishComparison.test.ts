@@ -2,6 +2,7 @@
 import { OrkRocket, type ComponentNode, type RocketTree } from '@online-openrocket/engine';
 import { expect, it, vi } from 'vitest';
 import { probeFlight, testMotor, testResolution } from './autoDelay.testSupport.js';
+import { engineTree, FLIGHT_NOZZLE_COPY_EXIT, FLIGHT_NOZZLE_THROAT } from '../tree/treeModel.js';
 import { importOrk } from './orkFile.js';
 import type { LaunchFlight, ReflyInput } from './flightRunner.js';
 import { finishComparisonText, flyFinishComparison, nextFinishTree } from './finishComparison.js';
@@ -29,6 +30,15 @@ it('steps custom roughness from its actual value and leaves the flown design int
   expect(smoother?.[1]?.children?.[0]).toEqual(fin);
   expect(rougher?.[1]?.children?.[0]).toEqual({ ...fin, finish: 'finishpolished' });
   expect(design.components[0]?.children?.[0]).toEqual(nose);
+});
+
+it('row 203 keeps the nozzle throats of the flown design', () => {
+  const nozzle = { [FLIGHT_NOZZLE_THROAT]: 0.004, [FLIGHT_NOZZLE_COPY_EXIT]: 0.01 };
+  const design = tree({ type: 'bodytube', finish: 'normal', children: [{ type: 'innertube', motorMount: true, ...nozzle } as ComponentNode] });
+  for (const direction of ['smoother', 'rougher'] as const) {
+    expect(engineTree(nextFinishTree(design, direction)!).components[0]!.children![0]!.children![0])
+      .toMatchObject({ nozzleThroatDiameter: 0.004, nozzleCopyExitDiameter: 0.01 });
+  }
 });
 
 it('steps an imported decimal roughness equal to the 20 µm preset to its neighbors', () => {

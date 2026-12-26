@@ -535,6 +535,47 @@ describe('C25 round 2 flights: the relief factor and the cluster weighting reach
     expect(on.summary.pressureThrustTailoff!.reliefFaded).toBeLessThan(on.summary.pressureThrustTailoff!.faded);
   }, 120000);
 
+  it('row 203: a motor without a throat keeps its own part in full, and the others fade beside it', () => {
+    const tree = rocketTree(true);
+    const holder = tree.components[0]!.children![1]!;
+    const { nozzleThroatDiameter: _throat, ...plain } = holder.children!.find(n => n.id === 'mount')!;
+    holder.children!.push({ ...plain, id: 'unknown' } as ComponentNode);
+    const rocket = OrkRocket.buildTree(tree);
+    for (const id of ['mount', 'unknown']) rocket.setMotorById(id, TAIL_MOTOR);
+    rocket.setRogersModifiedBarrowman(true);
+    const flight = rocket.simulate({ launchRodLength: 1.5, series: 'full', launchAltitude: 1500, maxTime: 4 });
+    const ae = Math.PI * (tree.components[0]!['nozzleExitDiameter'] as number / 2) ** 2;
+    let faded = 0;
+    flight.series.time.forEach((t, i) => {
+      const curve = curveAt(t), ambient = flight.series['P']![i] as number;
+      if (!(curve > 0)) return;
+      const { fade } = k480Probe('sep-linear', curve, ambient);
+      expect((flight.series.thrust[i]! - 2 * curve) / (ae * (P_REF - ambient)), `t ${t}`).toBeCloseTo((fade + 1) / 2, 6);
+      if (fade < 1) faded++;
+    });
+    expect(faded).toBeGreaterThan(5);
+    expect(flight.summary.pressureThrustTailoff!.missingThroatStages).toBe(flight.summary.pressureThrustTailoff!.stageEvaluations);
+  }, 60000);
+
+  it.each([['known first', true], ['unknown first', false]])('row 203: a motor without a throat and without its part of the exit keeps the whole stage in full (%s)', (_, knownFirst) => {
+    const fly = (tailoff: PressureThrustTailoff) => {
+      const tree = rocketTree(true);
+      const holder = tree.components[0]!.children![1]!;
+      const known = holder.children!.find(n => n.id === 'mount')!;
+      const { nozzleThroatDiameter: _t, nozzleCopyExitDiameter: _e, ...plain } = known;
+      const unknown = { ...plain, id: 'unknown' } as ComponentNode;
+      holder.children = [...holder.children!.filter(n => n.id !== 'mount'), ...(knownFirst ? [known, unknown] : [unknown, known])];
+      const rocket = OrkRocket.buildTree(tree);
+      for (const id of ['mount', 'unknown']) rocket.setMotorById(id, TAIL_MOTOR);
+      rocket.setRogersModifiedBarrowman(true);
+      return rocket.simulate({ launchRodLength: 1.5, launchAltitude: 1500, maxTime: 4, pressureThrustTailoff: tailoff });
+    };
+    const mixed = fly('sep-linear'), off = fly('off');
+    expect(mixed.summary.maxAltitude).toBe(off.summary.maxAltitude);
+    expect(mixed.summary.nozzleImpulses).toEqual(off.summary.nozzleImpulses);
+    expect(mixed.summary.pressureThrustTailoff!.missingThroatStages).toBe(mixed.summary.pressureThrustTailoff!.stageEvaluations);
+  }, 60000);
+
   it('a cluster (core + two pod copies, different nozzles): both factors are the copies x d_e^2 weighted means', () => {
     const pod = nozzleRows.find(m => m.exitDiameterM! >= 0.018 && m.exitDiameterM! <= 0.026
       && (m.exitDiameterM! / m.throatDiameterM!) ** 2 > 3 && (m.exitDiameterM! / m.throatDiameterM!) ** 2 < 8)!;

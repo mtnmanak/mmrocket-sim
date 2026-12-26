@@ -1,8 +1,9 @@
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
-import { findNode, FLIGHT_NOZZLE_WEIGHT, type FlightNozzleNode, nozzleStages } from '../tree/treeModel.js';
+import { findNode, FLIGHT_NOZZLE_COPY_EXIT, FLIGHT_NOZZLE_THROAT, FLIGHT_NOZZLE_WEIGHT, type FlightNozzleNode, nozzleStages } from '../tree/treeModel.js';
 import { numOrNull } from '../tree/nodeNum.js';
 import type { MountMotor } from '../model/design.js';
 import { stageMotors } from './nozzleFollow.js';
+import { nozzleDbFailed } from './nozzleDb.js';
 
 /** Capture nonuniform splits and version the older ambiguous key for mixed lit/unlit stages. */
 export function nozzleShareKeyOf(
@@ -13,6 +14,9 @@ export function nozzleShareKeyOf(
     const node = findNode(tree, stage.stageId);
     const diameter = node && numOrNull(node, 'nozzleExitDiameter');
     if (diameter == null || diameter <= 0) return [];
+    // Without the nozzle data this flight could not fade at the end of the burn; with it, the same design would.
+    const noThroats = nozzleDbFailed() && stage.motors.some(m => m.motorId && !m.motorId.startsWith('ex:'))
+      ? [[positions?.get(stage.stageId) ?? stage.stageId, 'no-nozzle-data']] : [];
     // Sorted by mount id: the key, and the first part it normalises by, must not
     // depend on assignment order (unlitMotors keep insertion order).
     const unlit = stage.unlitMotors ?? [];
@@ -23,12 +27,12 @@ export function nozzleShareKeyOf(
     // One firing copy can use the legacy gate, which still differs from the
     // old equal-weight typed share when another motor never ignites.
     if (parts.some(p => p.weight === undefined)) {
-      return mixedIgnition ? [[positions?.get(stage.stageId) ?? stage.stageId, 'legacy-unlit-share-v2']] : [];
+      return mixedIgnition ? [...noThroats, [positions?.get(stage.stageId) ?? stage.stageId, 'legacy-unlit-share-v2']] : noThroats;
     }
     const first = parts.find(p => p.weight! > 0)?.weight;
-    if (!first) return [];
-    if (!mixedIgnition && parts.every(p => p.weight === first)) return [];
-    return [[positions?.get(stage.stageId) ?? stage.stageId, parts.map(p => [p.id, p.weight! / first]), ...(mixedIgnition ? ['unlit-share-v2'] : [])]];
+    if (!first) return noThroats;
+    if (!mixedIgnition && parts.every(p => p.weight === first)) return noThroats;
+    return [...noThroats, [positions?.get(stage.stageId) ?? stage.stageId, parts.map(p => [p.id, p.weight! / first]), ...(mixedIgnition ? ['unlit-share-v2'] : [])]];
   });
   return shares.length ? JSON.stringify(shares) : '';
 }
@@ -53,14 +57,15 @@ export function affectsBurningNozzles(tree: RocketTree, installedMountIds?: Read
 }
 
 /**
- * Tier 0 row 203: a stage with a flown exit whose motor the nozzle database can know. An imported
- * motor has no published throat, so its flight did not change.
+ * Tier 0 row 203: a firing motor whose nozzle flares from its published throat (withFlownNozzles marks it on
+ * the flight copy). Every other motor still keeps the full correction until burnout, so its flights did not change.
  */
-export function affectsNozzleFade(tree: RocketTree, installed?: ReadonlyMap<string, MountMotor>): boolean {
-  const fades = (nodes: ComponentNode[]): boolean => nodes.some(n => n.type !== 'stage' && n.type !== 'parallelstage'
-    && ((isMount(n) && !!n.id && (!installed || (installed.has(n.id) && !installed.get(n.id)!.meta.exMotorId)))
-      || fades(n.children ?? [])));
-  return nozzleStages(tree).some(stage => (numOrNull(stage, 'nozzleExitDiameter') ?? 0) > 0 && fades(stage.children ?? []));
+export function affectsNozzleFade(tree: RocketTree): boolean {
+  const fades = (nodes: readonly ComponentNode[]): boolean => nodes.some(n => {
+    const { [FLIGHT_NOZZLE_THROAT]: throat, [FLIGHT_NOZZLE_COPY_EXIT]: exit } = n as FlightNozzleNode;
+    return (throat !== undefined && exit !== undefined && exit > throat) || fades(n.children ?? []);
+  });
+  return fades(tree.components);
 }
 
 /** Conservative tree-only predicate; does not await motors or published exits. */

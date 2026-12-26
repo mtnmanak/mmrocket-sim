@@ -3339,13 +3339,14 @@ export function App() {
    */
   const canShowCharts = useCallback((run: SimRun): boolean => {
     if (run.importedSummary) return false;
-    if (!currentMatchKey || !built || !primaryMountId) return false;
+    // Before the nozzle data arrives this build cannot fade at the end of the burn, and the run did.
+    if (!currentMatchKey || !built || !primaryMountId || nozzleDbPending) return false;
     if (reflightCache.has(run.id)) return false;
     // The mounts the run FLEW, as reflyRun will see them — a refused motor
     // was never in its delay vector (flightRunner.installedMounts).
     return runMatchesReplayDesign(run, currentMatchKey, installedAssigned,
       recordedPrimaryMountId(run, primaryMountId), flightTree, replayDelayMounts);
-  }, [currentMatchKey, built, primaryMountId, reflightCache, installedAssigned, flightTree, replayDelayMounts]);
+  }, [currentMatchKey, built, primaryMountId, nozzleDbPending, reflightCache, installedAssigned, flightTree, replayDelayMounts]);
 
   /**
    * The newest stored run this design could still reproduce — what the
@@ -3436,6 +3437,7 @@ export function App() {
     if (!built || !primaryMountId || !lastRun) {
       throw new Error('no flight in memory — press Launch first');
     }
+    if (nozzleDbPending) throw new Error('the nozzle data is still loading — try again in a moment.');
     // Downloads restore the flown aero model, but must still prove every other
     // provenance term (including kernel revisions) before replaying a stored ID.
     const wasSupersonic = lastRun.aeroModel === 'supersonic'
@@ -3473,7 +3475,7 @@ export function App() {
       releaseFlightBuild();
       postFlightHandleHolds.current -= 1;
     }
-  }, [built, primaryMountId, lastRun, assigned, refusedMountIds, flightTree, launch, effectiveSupersonic, effectiveKbf, effectiveHybrid, provenanceKey, flightHoldsHandle, installedAssigned, replayDelayMounts, holdFlightBuild]);
+  }, [built, primaryMountId, lastRun, assigned, refusedMountIds, flightTree, launch, effectiveSupersonic, effectiveKbf, effectiveHybrid, provenanceKey, flightHoldsHandle, installedAssigned, replayDelayMounts, holdFlightBuild, nozzleDbPending]);
 
   // ---- design file I/O (.ork native, .rkt RockSim) ----
   /**

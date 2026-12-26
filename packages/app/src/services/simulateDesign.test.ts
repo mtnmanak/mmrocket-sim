@@ -26,7 +26,7 @@ import {
   APP_DEFAULT_AERO, flyBuiltDesign, simulateDesign, SimulateDesignError, withKernel,
 } from './simulateDesign.js';
 import { nozzleData } from './nozzleData.js';
-import { resetNozzleDbCache } from './nozzleDb.js';
+import { loadNozzleDb, resetNozzleDbCache } from './nozzleDb.js';
 
 /**
  * THE HEADLESS LAUNCH, on the real kernel (2026-10-01). What simulateDesign
@@ -680,3 +680,20 @@ it('flies and stamps Hybrid through the transonic band without an Auto upgrade',
   expect(out.flight.usedSupersonic).toBe(false);
   expect(out.provenance.aeroMode).toBe('hybrid');
 }, 30000);
+
+it.each([undefined, 0.006])('row 203: a Launch takes the published throat by itself (typed exit %s)', async typedExit => {
+  expect(await loadNozzleDb()).toBe('ready');
+  const motor = (await loadCatalogueMotor('AeroTech', 'D13', 10))!;
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!;
+  if (typedExit) tree.components[0]!.nozzleExitDiameter = typedExit;
+  const state = { tree, mountMotors: { [mount.id!]: motor }, launch: { ...DEFAULT_CONDITIONS, launchAltitudeM: 1500 }, measured: { massKg: null },
+    savedConfigs: [], activeConfigId: null } as unknown as DesignState;
+  const options = { aero: { ...effectiveAero(DEFAULT_PREFS, 'kbf'), autoSupersonic: false }, yieldToUi: () => Promise.resolve() };
+  const flown = await simulateDesign(state, options);
+  const stepped = await simulateDesign(state, { ...options, publishedThroat: () => null });
+  expect(flown.result.summary.pressureThrustTailoff).toMatchObject({ missingThroatStages: 0 });
+  expect(flown.result.summary.pressureThrustTailoff!.faded).toBeGreaterThan(0);
+  expect(stepped.result.summary.pressureThrustTailoff!.faded).toBe(0);
+  expect(flown.run.maxAltitude).toBeLessThan(stepped.run.maxAltitude);
+}, 30_000);

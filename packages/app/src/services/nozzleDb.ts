@@ -136,6 +136,8 @@ interface RawDb {
 }
 
 let byMotorId: Map<string, NozzleEntry> | null = null;
+/** Every published throat, also of a row without a usable exit: a typed exit can fly with it. */
+let throatById = new Map<string, { motorId: string; throatM: number; casingDiameterMm?: number }>();
 let loading: Promise<'ready' | 'failed'> | null = null;
 let failed = false;
 let revision = 0;
@@ -168,7 +170,7 @@ export function publishedExitSync(motorId: string, catalogue = getCatalogue()): 
 }
 
 // Dec21:S10a-b1: the published figure was joined to a specific casing size.
-function casingMismatch(entry: NozzleEntry | undefined, catalogue: readonly MotorDbEntry[]): boolean {
+function casingMismatch(entry: Pick<NozzleEntry, 'motorId' | 'casingDiameterMm'> | undefined, catalogue: readonly MotorDbEntry[]): boolean {
   if (entry?.casingDiameterMm === undefined) return false;
   const active = catalogue.find(m => m.motorId === entry.motorId);
   return active !== undefined && Math.abs(active.diameter - entry.casingDiameterMm) > 1.5;
@@ -188,7 +190,9 @@ export function publishedNozzleCasingMismatch(motorId: string, catalogue = getCa
  */
 export function publishedThroatSync(motorId: string, catalogue = getCatalogue()): number | null | undefined {
   if (!motorId || motorId.startsWith('ex:')) return null;
-  return byMotorId ? publishedEntry(byMotorId.get(motorId), catalogue)?.throatDiameterM ?? null : failed ? null : undefined;
+  if (!byMotorId) return failed ? null : undefined;
+  const row = throatById.get(motorId);
+  return row && !casingMismatch(row, catalogue) ? row.throatM : null;
 }
 
 export const nozzleDbFailed = (): boolean => failed && byMotorId === null;
@@ -246,6 +250,7 @@ async function db(): Promise<Map<string, NozzleEntry>> {
     const mod = await nozzleData.load();
     const raw = mod.default as unknown as RawDb;
     const map = new Map<string, NozzleEntry>();
+    const throats: typeof throatById = new Map();
     for (const m of raw.motors ?? []) {
       // A ROW WITH NO motorId CANNOT BE LOOKED UP, so it must not be inserted.
       // Shipped rows have a drawing and an exit but matched no catalogue motor
@@ -257,8 +262,13 @@ async function db(): Promise<Map<string, NozzleEntry>> {
       if (typeof m.motorId !== 'string' || !m.motorId) continue;
       const e = toEntry(m);
       if (e) map.set(e.motorId, e);
+      const throatM = m.throatDiameterM;
+      if (typeof throatM === 'number' && Number.isFinite(throatM) && throatM > 0) {
+        throats.set(m.motorId, { motorId: m.motorId, throatM, casingDiameterMm: m.casingDiameterMm });
+      }
     }
     byMotorId = map;
+    throatById = throats;
     failed = false;
     notify();
   }
@@ -323,6 +333,7 @@ export function exNozzleEntry(ex: ExMotor | undefined): NozzleEntry | null {
 /** Test seam — the module-level cache would otherwise leak between cases. */
 export function resetNozzleDbCache(): void {
   byMotorId = null;
+  throatById = new Map();
   loading = null;
   failed = false;
   notify();

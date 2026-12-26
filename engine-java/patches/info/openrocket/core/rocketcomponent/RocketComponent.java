@@ -260,7 +260,7 @@ public abstract class RocketComponent implements ChangeSource, Cloneable, Iterab
 	}
 
 	// PATCH C25 (round 2 row 25): the motor copy's published throat and exit diameters (m),
-	// bridge-only flight inputs for the SP-8039 tail-off fade research switch. NaN (the
+	// bridge-only flight inputs for the tail-off fade. NaN (the
 	// default, and every mount the app did not resolve from the catalogue) means no throat:
 	// the fade leaves that stage's nozzle terms unchanged.
 	private double nozzleThroatDiameter = Double.NaN;

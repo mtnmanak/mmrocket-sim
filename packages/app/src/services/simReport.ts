@@ -1045,13 +1045,12 @@ const COMMENT_SEP = ' | ';
 function nozzleFadeText(counts: FlightResult['summary']['pressureThrustTailoff']): string {
   if (!counts) return '';
   const text = [];
-  if (counts.stageEvaluations > counts.missingThroatStages) {
-    text.push('When the thrust gets too low to fill the nozzle, both effects fade out with it and end at zero at burnout.');
-  }
+  if (counts.faded > 0 || counts.reliefFaded > 0) text.push('When the thrust gets too low to fill the nozzle, both effects fade out with it.');
   if (counts.missingThroatStages > 0) {
-    text.push('A stage that fires a motor without a published nozzle throat, such as an imported one, keeps both effects in full until burnout, '
+    text.push('A motor without a published nozzle throat, such as an imported one, keeps both effects in full until burnout, '
       + 'which can overstate thrust and apogee.');
   }
+  if (counts.epsAtMostOne > 0) text.push('A motor whose nozzle exit is no wider than its throat keeps both effects in full until burnout.');
   return text.join(' ');
 }
 

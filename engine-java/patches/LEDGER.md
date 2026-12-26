@@ -228,6 +228,17 @@
 - **Equation tests (E1-E3), continuity and identities.** `packages/engine/src/pressureThrustTailoff.test.ts`; the
   references are computed in the test from the reader's forms (calc-k480.mjs), never hard-coded. Detail: the C25 lane
   report.
+- **SHIPPED as the default in v0.265 (Tier 0 row 203; Eric, 25 Dec 2026: "go ahead with the gradual fade").** `SEP_LINEAR`
+  (psi 0.40) is the default of `BarrowmanCalculator` and of the bridge; `OFF` (the step shipped until v0.264) and all other
+  values stay as research arms. Classic ignores it. The app gives the throat to every catalogue motor on a stage whose exit
+  flies, automatic, typed or stated in the design file (`withFlownNozzles`, Batch: `throatsFor`); the copy exit is the stage's
+  area split by the burning shares, and every copy gets it. A motor without a throat (imported) enters the stage's means with
+  f = r = 1 (counted in `missingThroatStages`): in December it switched the fade off for its whole stage, which made the
+  correction jump when it burned out before a catalogue motor beside it. An exit no wider than the throat also keeps f = r = 1
+  (`epsAtMostOne`). At very low ambient pressure (F_sep,flight not positive: below 4 to 23 kPa by motor) the relief keeps r = 1
+  to burnout, so its step stays there.
+  Evidence: no thrust step on 1326, 1319, 131, 333, 340 and BadaBoom at Seymour (28 Feb 2026: largest 30 ms drop 6.5 N against
+  47.6 N); the size in the main burn of motors separated on the stand (K250W, K270W) is not measured.
 - **Limits.** The separated-flow correlation is extrapolated below P_c/P_a = 10 (SP-8039 Fig. 14 plots no lower) and was
   built on large conical nozzles; hobby-nozzle validity is unmeasured; the primary source (Kalt and Badal 1965) is not in
   the library. No thrust-against-altitude anchor exists. The closing rule is a continuity device, not a measured law.

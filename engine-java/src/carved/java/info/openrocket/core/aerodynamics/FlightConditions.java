@@ -88,7 +88,7 @@ public class FlightConditions implements Cloneable, ChangeSource, Monitorable {
 	 * PATCH (round 2 row 25, C25; see engine-java/patches/LEDGER.md): per stage, the
 	 * SP-8039 tail-off fade g of the pressure-thrust term, set with the shares by
 	 * AbstractSimulationStepper.applyThrustState. Absent means 1.0, which is every
-	 * stage when the research switch is off, so the off path reads only 1.0.
+	 * stage when the fade is "off", so that path reads only 1.0.
 	 */
 	private java.util.Map<Integer, Double> stageNozzleFades = new java.util.HashMap<>();
 	/**
@@ -461,7 +461,7 @@ public class FlightConditions implements Cloneable, ChangeSource, Monitorable {
 
 	/**
 	 * PATCH C25: the tail-off fade g in [0, 1] of the stage's pressure-thrust term; exactly 1.0
-	 * when the research switch is off, before separation is reached and for any stage
+	 * when the fade is "off", before separation is reached and for any stage
 	 * the fade does not cover (no throat, typed or imported exits).
 	 */
 	public double getStageNozzleFade(int stageNumber) {
@@ -475,7 +475,7 @@ public class FlightConditions implements Cloneable, ChangeSource, Monitorable {
 
 	/**
 	 * PATCH C25 round 2: the base relief's own flight-state factor in [0, 1]; exactly 1.0
-	 * when the research switch is off, while the flight nozzle flows full and for any stage
+	 * when the fade is "off", while the flight nozzle flows full and for any stage
 	 * the fade does not cover (no throat, typed or imported exits).
 	 */
 	public double getStageReliefFade(int stageNumber) {

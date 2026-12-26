@@ -534,7 +534,31 @@ it.each([
   expect(faded.rows[0]!.run!.maxAltitude).toBeCloseTo(launch.run.maxAltitude, 9);
   expect(faded.rows[0]!.run!.maxAltitude).not.toBeCloseTo(stepped.rows[0]!.run!.maxAltitude, 3);
   expect(launch.run.comments).toContain('both effects fade out with it');
-  expect(stepped.rows[0]!.run!.comments).toContain('keeps both effects in full until burnout');
+  expect(stepped.rows[0]!.run!.comments).toContain('A motor without a published nozzle throat');
+}, 60_000);
+
+it('row 203: cluster and mixed Batch rows fade, and lost nozzle data is said for a typed exit', async () => {
+  const tree = clusterRocket('4-ring', 'apogee');
+  tree.components[0]!.nozzleExitDiameter = 0.04;
+  const builds = vi.spyOn(OrkRocket, 'buildTree');
+  const args = input(tree, { target: { ...MOUNT, motorCount: 4, diameterMm: 24 }, mounts: [{ ...MOUNT, motorCount: 4, diameterMm: 24 }],
+    candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')], autoDelay: false,
+    splits: [splitClusterTree(tree, 'mount')!], assignedMotorIds: { mount: 'a' } });
+  const fetchSpec = fetchFrom({ a: curve('E20'), b: curve('E22') });
+  const db = nozzles({ a: 0.02, b: 0.01 });
+  const { rows } = await sweep(args, { fetchSpec, nozzleFor: async id => {
+    const row = await db(id);
+    return row && { ...row, throatDiameterM: id === 'a' ? 0.004 : 0.003 };
+  } });
+  expect(rows.map(row => row.combo)).toEqual([false, false, true]);
+  for (const row of rows) expect(row.run!.comments).toContain('both effects fade out with it');
+  const flown = builds.mock.calls.map(([t]) => motorMounts(t).map(n => [n['nozzleThroatDiameter'] as number | undefined, Number(n['nozzleCopyExitDiameter'])] as const))
+    .filter(mounts => mounts.every(([throat]) => throat !== undefined));
+  // The loaded candidate flies the typed 40 mm: four equal copies of 20 mm. The mixed row flies two copies of each motor.
+  expect(flown.some(m => m.length === 1 && m[0]![0] === 0.004 && Math.abs(m[0]![1] - 0.02) < 1e-12)).toBe(true);
+  expect(flown.some(m => m.length === 2 && Math.abs(m[0]![1] - 0.02) < 1e-12 && Math.abs(m[1]![1] - 0.01) < 1e-12)).toBe(true);
+  const lost = await sweep(args, { fetchSpec, nozzleFor: async () => { throw new Error('chunk unavailable'); } });
+  expect(lost.rows[0]!.run!.comments).toContain('could not look up the nozzle throats for');
 }, 60_000);
 
 it.each([0.02, null])('S7b-2 typed batch weights include known-unlit exits (%s)', async idleExit => {

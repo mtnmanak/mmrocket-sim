@@ -646,9 +646,9 @@ public final class OrkEngine {
         return "off".equals(candidate) ? BoatTailCandidate.OFF : BoatTailCandidate.valueOf(candidate);
     }
 
-    /** Round 2 row 25 (C25) research switch: "off" (the default, shipped term) | "sp8039" |
+    /** How the nozzle terms fade in tail-off (C25). Default "sep-linear" (Tier 0 row 203). Research arms: "off" (the step until v0.264) | "sp8039" |
      * "sp8039-g118" | "sp8039-g125" | "sp8039-e092" | "sp8039-e098" | "sp8039-r95" (relief upper
-     * bound) | "cut" (the bracket) | round 3 (C25 candidate B): "sep-linear" (psi 0.40) and its psi
+     * bound) | "cut" (the bracket) and, of "sep-linear" (psi 0.40), the psi
      * sensitivity arms "sep-linear-p30", "sep-linear-p50". */
     @JSExport
     public static void setPressureThrustTailoff(int rocketHandle, String tailoff) {
@@ -1488,7 +1488,7 @@ public final class OrkEngine {
         PitchDampingCandidate pitchDampingCandidate = PitchDampingCandidate.ARM_LINEAR1;
         // C18 (Eric, 2026-12-15): A16 is the default; "off" flies the pre-C18 base law.
         BoatTailCandidate boatTailCandidate = BoatTailCandidate.A16;
-        // C25 (round 2 row 25): research switch, OFF by default (the shipped term).
+        // C25: the tail-off fade, SEP_LINEAR by default since v0.265 (Tier 0 row 203).
         PressureThrustTailoff pressureThrustTailoff = PressureThrustTailoff.SEP_LINEAR;
         double hybridLow = BarrowmanCalculator.M_LOW;
         double hybridHigh = BarrowmanCalculator.M_HIGH;

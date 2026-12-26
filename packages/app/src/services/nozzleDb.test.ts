@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadNozzleDb, nozzleDbRevision, nozzleForMotorId, nozzleForMountedEx, publishedExitSync, resetNozzleDbCache, subscribeNozzleDb } from './nozzleDb.js';
+import { loadNozzleDb, nozzleDbRevision, nozzleForMotorId, nozzleForMountedEx, publishedExitSync, publishedThroatSync, resetNozzleDbCache, subscribeNozzleDb } from './nozzleDb.js';
 import { addExMotors, deleteExMotor, exToMotorSpec, parseEng } from './exMotors.js';
 import nozzles from '../data/nozzles.json';
 import { nozzleData } from './nozzleData.js';
@@ -274,4 +274,14 @@ describe('the shipped nozzle data itself', () => {
     expect(sum('AeroTech', 'withExitDiameter') + sum('Loki', 'withExitDiameter'))
       .toBeLessThanOrEqual(counts.motorsLoadableWithExit);
   });
+});
+
+it('row 203 has the throat of a motor whose exit is not published, and none for an imported or unknown one', async () => {
+  resetNozzleDbCache();
+  expect(publishedThroatSync('5f4294d200023100000002f2')).toBeUndefined();
+  expect(await loadNozzleDb()).toBe('ready');
+  expect(publishedThroatSync('5f4294d200023100000002f2')).toBeCloseTo(0.0254, 9); // Loki N3800-LW
+  expect(publishedExitSync('5f4294d200023100000002f2')).toBeNull();
+  expect(publishedThroatSync('ex:own')).toBeNull();
+  expect(publishedThroatSync('nothing')).toBeNull();
 });

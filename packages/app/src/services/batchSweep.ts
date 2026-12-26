@@ -15,7 +15,7 @@ import { flownThroats, nozzleLoadCaution, nozzleShareWeights, withFlownNozzles, 
   type FlownThroats } from './flownNozzles.js';
 import { num, numOpt, numOrNull } from '../tree/nodeNum.js';
 import { noteField, noteText } from './noteField.js';
-import { exNozzleEntry, loadNozzleDb, nozzleForMountedEx, nozzleForMotorId } from './nozzleDb.js';
+import { exNozzleEntry, loadNozzleDb, nozzleForMountedEx, nozzleForMotorId, publishedThroatSync } from './nozzleDb.js';
 import { exToMotorSpec, requireListedExMotor, type ExMotor } from './exMotors.js';
 import { includedMotorFigures } from './statedLaunchWeight.js';
 import { configurationMotorLabel, displayDesignation, displayMotorManufacturer, fitsMount, flownMotorLabel, getCatalogue, legacyMotorLabel, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
@@ -976,13 +976,15 @@ async function runOwnedBatchSweep(
   const throatLookups = new Map<string, Promise<number | null>>();
   const throatFor = (id: string | undefined): Promise<number | null> => {
     if (!id || id.startsWith('ex:')) return Promise.resolve(null);
-    if (!nozzlesLoaded) {
+    const lost = () => {
       unavailableExits.add(id);
-      return Promise.resolve(null);
-    }
+      return null;
+    };
+    if (!nozzlesLoaded) return Promise.resolve(lost());
     let lookup = throatLookups.get(id);
     if (!lookup) {
-      lookup = Promise.resolve().then(() => nozzleFor(id)).then(row => row?.throatDiameterM ?? null, () => null);
+      lookup = deps.nozzleFor ? Promise.resolve().then(() => nozzleFor(id)).then(row => row?.throatDiameterM ?? null, lost)
+        : Promise.resolve(publishedThroatSync(id, sweepCatalogue) ?? null);
       throatLookups.set(id, lookup);
     }
     return lookup;
@@ -1075,12 +1077,14 @@ async function runOwnedBatchSweep(
 
   /** The throats behind the tail-off fade, for the exit and the shares this candidate flies (withFlownNozzles). */
   const throatsFor = async (base: RocketTree, exitM: number | null, weights: ReadonlyMap<string, number>,
-    picks: ReadonlyMap<string, { motorId: string }>): Promise<FlownThroats> => {
-    if (!kbf || exitM === null) return new Map();
-    return flownThroats(exitM, await Promise.all([...weights].map(async ([mountId, share]) => ({
-      mountId, share, count: mountMotorCount(base, mountId),
-      throatM: await throatFor(picks.get(mountId)?.motorId ?? overrideFor(assignedMotorIds, mountId)),
-    }))));
+    picks: ReadonlyMap<string, { motorId: string }>, replacedMountId?: string): Promise<FlownThroats> => {
+    if (!kbf || exitM === null || !(exitM > 0)) return new Map();
+    return flownThroats(exitM, await Promise.all([...weights].map(async ([mountId, share]) => {
+      const picked = picks.get(mountId);
+      const fires = share > 0 && !unlitTarget(mountId, base, picked ? replacedMountId ?? mountId : mountId);
+      return { mountId, share, count: mountMotorCount(base, mountId),
+        throatM: fires ? await throatFor(picked?.motorId ?? overrideFor(assignedMotorIds, mountId)) : null };
+    })));
   };
 
   /** The equivalent stage exit this candidate should fly, or null for none. */
@@ -1408,7 +1412,8 @@ async function runOwnedBatchSweep(
         ? applyStageNozzles(tree, { [stageIdOfTarget]: exitM }) : tree;
       const picks = new Map(targets.map(m => [m.id, { motorId: entry.motorId, diameter: spec.diameter }]));
       const weights = await weightsFor(sweepTree, picks, entry.motorId === loadedIdOnTarget && typedStageExitM !== null);
-      const { rocket, flownRecovery } = sweepHandle(exitM, weights, await throatsFor(sweepTree, exitM, weights, picks));
+      const throats = await throatsFor(sweepTree, exitM, weights, picks);
+      const { rocket, flownRecovery } = sweepHandle(exitM, weights, throats);
       const f = await flyLegs(rocket,
         targets.map(m => ({
           mountId: m.id,
@@ -1427,7 +1432,7 @@ async function runOwnedBatchSweep(
       const physicsComponents = (kbf ? keyTree : await classicKeyTree(tree, f.assigned, entry.motorId === loadedIdOnTarget)).components;
       const provenance = provenanceKeyOf({
         physicsKey: physicsKeyOf(physicsComponents), physicsComponents,
-        tree: withFlownNozzleWeights(keyTree, weights),
+        tree: withFlownNozzleThroats(withFlownNozzleWeights(keyTree, weights), throats),
         // The plugged exception flew Auto, whose design-page placeholder is 0.
         assigned: f.assigned.map(([id, mm]) => [id, targetIds.includes(id) ? {
           ...mm, spec: f.optimumForPlugged && mm.meta.autoDelay ? { ...spec, ejectionDelay: provisionalDelay(entry) } : spec,
@@ -1625,7 +1630,8 @@ async function runOwnedBatchSweep(
         const picks = new Map(groups.flatMap((ids, k) => ids.map(id => [id, { motorId: entries[k]!.motorId, diameter: specs[k]!.diameter }] as const)));
         const weights = await weightsFor(split.tree, picks,
           !!matchesLoaded && typedStageExitM !== null, split.mountGroups ? undefined : target.id);
-        const { rocket, flownRecovery } = comboHandle(exitM, weights, await throatsFor(split.tree, exitM, weights, picks));
+        const { rocket, flownRecovery } = comboHandle(exitM, weights,
+          await throatsFor(split.tree, exitM, weights, picks, split.mountGroups ? undefined : target.id));
         const f = await flyLegs(rocket,
           groups.flatMap((ids, k) => ids.map(id => ({
             mountId: id,

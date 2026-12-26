@@ -5178,7 +5178,7 @@ iocs_AbstractSimulationStepper_applyThrustState = ($status, $conditions) => {
     iocs_AbstractSimulationStepper_applyNozzleTailoff($status, $conditions, $thrusting);
 },
 iocs_AbstractSimulationStepper_applyNozzleTailoff = ($status, $conditions, $thrusting) => {
-    let $aero, $barrowman, $mode, $atmosphere, $ambient, $state, $model, $branch, $time, $stages, var$14, $m, $thrust, $mount, $stage, $sums, var$20, $throat, $exit, $copies, $constants, var$25, $f, $r, $w, $fades, $reliefs, $entry;
+    let $aero, $barrowman, $mode, $atmosphere, $ambient, $state, $model, $branch, $time, $stages, var$14, $m, $thrust, $mount, $stage, $sums, var$20, $throat, $exit, $copies, $constants, var$25, $f, $r, $w, $full, $fades, $reliefs, $entry;
     iocs_AbstractSimulationStepper_$callClinit();
     if ($thrusting.$isEmpty())
         return;
@@ -5222,7 +5222,7 @@ iocs_AbstractSimulationStepper_applyNozzleTailoff = ($status, $conditions, $thru
             $stages = ju_HashMap__init_();
         $sums = $stages.$get(jl_Integer_valueOf($stage.$getStageNumber()));
         if ($sums === null) {
-            $sums = $rt_createDoubleArray(6);
+            $sums = $rt_createDoubleArray(7);
             $stages.$put(jl_Integer_valueOf($stage.$getStageNumber()), $sums);
         }
         var$20 = $sums.data;
@@ -5230,34 +5230,42 @@ iocs_AbstractSimulationStepper_applyNozzleTailoff = ($status, $conditions, $thru
             continue;
         $throat = iocr_RocketComponent_getNozzleThroatDiameter($mount);
         $exit = iocr_RocketComponent_getNozzleCopyExitDiameter($mount);
-        if ($throat > 0.0 && $exit > 0.0 && (isFinite($throat) ? 1 : 0) && (isFinite($exit) ? 1 : 0)) {
+        if ($exit > 0.0 && (isFinite($exit) ? 1 : 0)) {
             $copies = ($mount.$getComponentLocations()).data.length;
-            $constants = iocs_AbstractSimulationStepper$TailoffState_constants($state, $mount, $throat, $exit);
-            var$25 = $copies;
-            $f = iocs_AbstractSimulationStepper$NozzleTailoff_fade($model, $constants, $thrust / var$25, $ambient);
-            $r = $model.$lastRelief;
-            if ($branch !== null) {
-                if ($model.$lastReason == 4)
-                    $branch.$addTailoffCount(5);
-                if ($model.$lastReason == 3)
-                    $branch.$addTailoffCount(3);
-                if ($model.$lastReason == 1)
-                    $branch.$addTailoffCount(6);
-                if ($model.$lastClamped)
-                    $branch.$addTailoffCount(2);
+            if ($throat > 0.0 && (isFinite($throat) ? 1 : 0)) {
+                $constants = iocs_AbstractSimulationStepper$TailoffState_constants($state, $mount, $throat, $exit);
+                var$25 = $copies;
+                $f = iocs_AbstractSimulationStepper$NozzleTailoff_fade($model, $constants, $thrust / var$25, $ambient);
+                $r = $model.$lastRelief;
+                if ($branch !== null) {
+                    if ($model.$lastReason == 4)
+                        $branch.$addTailoffCount(5);
+                    if ($model.$lastReason == 3)
+                        $branch.$addTailoffCount(3);
+                    if ($model.$lastReason == 1)
+                        $branch.$addTailoffCount(6);
+                    if ($model.$lastClamped)
+                        $branch.$addTailoffCount(2);
+                    if ($f !== 1.0)
+                        $branch.$addTailoffCount(1);
+                    if ($r !== 1.0)
+                        $branch.$addTailoffCount(7);
+                }
+                $w = var$25 * $exit * $exit;
+                var$20[0] = var$20[0] + $w;
+                var$20[1] = var$20[1] + $w * $f;
                 if ($f !== 1.0)
-                    $branch.$addTailoffCount(1);
+                    var$20[3] = 1.0;
+                var$20[4] = var$20[4] + $w * $r;
                 if ($r !== 1.0)
-                    $branch.$addTailoffCount(7);
+                    var$20[5] = 1.0;
+                continue;
             }
-            $w = var$25 * $exit * $exit;
-            var$20[0] = var$20[0] + $w;
-            var$20[1] = var$20[1] + $w * $f;
-            if ($f !== 1.0)
-                var$20[3] = 1.0;
-            var$20[4] = var$20[4] + $w * $r;
-            if ($r !== 1.0)
-                var$20[5] = 1.0;
+            $full = $copies * $exit * $exit;
+            var$20[0] = var$20[0] + $full;
+            var$20[1] = var$20[1] + $full;
+            var$20[4] = var$20[4] + $full;
+            var$20[6] = 1.0;
             continue;
         }
         var$20[2] = 1.0;
@@ -5273,7 +5281,7 @@ iocs_AbstractSimulationStepper_applyNozzleTailoff = ($status, $conditions, $thru
         if ($branch !== null) {
             var$20 = $sums.data;
             $branch.$addTailoffCount(0);
-            if (var$20[2] !== 0.0)
+            if (!(var$20[2] === 0.0 && var$20[6] === 0.0))
                 $branch.$addTailoffCount(4);
         }
         var$20 = $sums.data;
@@ -55647,9 +55655,10 @@ a_ComponentFactory_create = $node => {
     if (var$3) {
         $throat = a_JsonLite_dbl($node, $rt_s(2144), NaN);
         $copyExit = a_JsonLite_dbl($node, $rt_s(2145), NaN);
-        if ((isFinite($throat) ? 1 : 0) && $throat > 0.0 && $throat <= 1.0 && (isFinite($copyExit) ? 1 : 0) && $copyExit > 0.0 && $copyExit <= 1.0) {
-            iocr_RocketComponent_setNozzleThroatDiameter($c, $throat);
+        if ((isFinite($copyExit) ? 1 : 0) && $copyExit > 0.0 && $copyExit <= 1.0) {
             iocr_RocketComponent_setNozzleCopyExitDiameter($c, $copyExit);
+            if ((isFinite($throat) ? 1 : 0) && $throat > 0.0 && $throat <= 1.0)
+                iocr_RocketComponent_setNozzleThroatDiameter($c, $throat);
         }
     }
     $position = a_JsonLite_obj($node, $rt_s(2146));
