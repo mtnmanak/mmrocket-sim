@@ -105,6 +105,15 @@ it('keeps the note that the design flies its own desktop curve, and checks a sta
   } finally { note.mockRestore(); }
 });
 
+it('checks a stated exit against the case of a motor that flies the curve from the file', async () => {
+  const imported = await parse(archive(design(unknownMotor), { [member()]: strToU8(curve()) }));
+  for (const ref of Object.values(imported.motors)) { ref.diameter = 0; ref.statedNozzleExitM = 0.05; }
+  const result = Object.values((await resolveImportMotors(imported, offline)).working)[0]!;
+  expect(result.motor?.spec.diameter).toBeCloseTo(0.018, 9);
+  expect(result.motor?.meta.statedNozzleExitM).toBeUndefined();
+  expect(result.openNote).toContain('states a 50 mm nozzle exit, but the case is 18 mm wide');
+});
+
 it.each([true, false])('round 2 #1, #2, #5 parses a shared member once (valid: %s) and releases the archive members', async valid => {
   const xml = configurations([unknownMotor, { ...unknownMotor, designation: 'ZQ334N' }]);
   const contents = valid ? curve() : curve().replace('initWt="25"', '').replace('code="I32N"', `code="${'z'.repeat(500)}"`);

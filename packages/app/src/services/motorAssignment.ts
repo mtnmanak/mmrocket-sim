@@ -1,4 +1,5 @@
 import { noteField, noteText } from './noteField.js';
+import { tooWideExitNote } from './exitWidth.js';
 import { groupText, highestTier, infoLine, withoutLines } from './importNotes.js';
 import { overrideFor } from './flightState.js';
 import type { MotorSpec, RocketTree } from '@online-openrocket/engine';
@@ -51,7 +52,7 @@ export function assignmentExit(droppedRef: OrkMotorRef | undefined, replaced: Mo
   const isEx = fresh.meta.exMotorId !== undefined;
   const previous = !droppedRef && (isEx || fromOtherMount) && fresh.meta.statedNozzleExitM === undefined ? replaced : undefined;
   const exit = mountedNozzleExit(droppedRef ?? previous?.meta, () => undefined);
-  if (exit == null) return;
+  if (exit == null || tooWideExitNote('', exit, fresh.spec.diameter)) return;
   const source = droppedRef ?? previous?.spec;
   if (!source) return;
   const sourceExId = droppedRef?.exMotorId ?? previous?.meta.exMotorId;
