@@ -72,7 +72,7 @@ function catalogueDifference(ref: OrkMotorRef, spec: MotorSpec, file: Figures, p
     describeDifference(spec.thrusts.reduce((peak, thrust) => Math.max(peak, thrust), 0), peakThrustN, 'peak thrust', 'N', 0.10),
   ].filter(Boolean);
   return differences.length
-    ? `Motor “${noteField(ref.designation)}”: the app flies a curve with a different ${differences.length > 2 ? `${differences.slice(0, -1).join(', ')} and ${differences.at(-1)}` : differences.join(' and ')}.`
+    ? `Motor “${noteField(ref.designation)}”: the app flies a curve with a different ${differences.length > 2 ? `${differences.slice(0, 2).join(', ')} and ${differences.slice(2).join()}` : differences.join(' and ')}.`
     : undefined;
 }
 
