@@ -193,6 +193,17 @@ it.each(['__proto__', 'constructor', 'toString'])('keeps every own id while clea
   expect(withActiveConfigTreeSynced(configs, 'c', tree)[0]!.nozzles![id]).toBe(0.02);
 });
 
+it('Dec21:A0922:34 Scale does not give a configuration the exit of a replacement motor', () => {
+  const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.018, children: [
+    { type: 'bodytube', outerRadius: 0.03, length: 0.4, children: [
+      { type: 'innertube', id: 'mount', motorMount: true, outerRadius: 0.02, thickness: 0.001, length: 0.2 }] }] }] };
+  const own = { mount: motor('Own') };
+  const configs = [{ ...cfg('A', own), nozzles: { s: 0.012 } }];
+  const scaled = (motors: Record<string, MountMotor>) => scaleConfigStageMass(configs, 'A', tree, 2, undefined, undefined, undefined, motors)[0]!.nozzles;
+  expect(scaled({ mount: motor('Replacement') })).toEqual({ s: 0.012 });
+  expect(scaled(own)).toEqual({ s: 0.018 });
+});
+
 describe('configuration editing', () => {
   it('retains owned __proto__ entries while updating configuration mass and nozzle maps', () => {
     const tree: RocketTree = { components: [{ type: 'stage', id: '__proto__', overrideMass: 2, nozzleExitDiameter: 0.02 }] };
@@ -365,10 +376,11 @@ describe('configuration editing', () => {
   });
 
   it.each(['nozzles', 'deployments', 'separations'] as const)(
-    'unowned %s stay design-wide through Create, Apply A, edit, Apply C, Apply A', (family) => {
+    'unowned %s stay design-wide through Create, Apply A, edit, Apply C, Apply A (starting blank for nozzles)', (family) => {
       for (const empty of [undefined, {}]) {
         let state: DesignSnapshot & { unmatchedRefs: Record<string, OrkMotorRef> } = working();
         state.savedConfigs[0]![family] = empty;
+        if (family === 'nozzles') state.tree.components.forEach(stage => { delete stage['nozzleExitDiameter']; });
         state = { ...state, ...createLoadedConfig(state)! };
         const createdId = state.activeConfigId!;
         const apply = (id: string) => {
@@ -407,7 +419,7 @@ describe('configuration editing', () => {
           type: 'parachute', id: newId, deployEvent: 'apogee', deployAltitude: 200,
         });
         else state.tree.components.push({ type: 'stage', id: newId, children: [],
-          separationEvent: 'burnout', separationDelay: 1, nozzleExitDiameter: 0.012,
+          separationEvent: 'burnout', separationDelay: 1,
           overrideMass: 2, overrideCGX: 0.4 });
         state = { ...state, ...createLoadedConfig(state)! };
         const createdId = state.activeConfigId!;
@@ -431,6 +443,18 @@ describe('configuration editing', () => {
         expect(state.savedConfigs.every(c => !Object.hasOwn(c[family] ?? {}, newId))).toBe(true);
       }
     });
+
+  it('Dec21:A0922:34 captures only stated or owned stage exits in New, including strap-ons and OFF', () => {
+    const state = working();
+    state.savedConfigs[0]!.nozzles = { removed: 0.005 };
+    state.tree.components[1]!.children!.push(
+      { type: 'parallelstage', id: 'strap-on', nozzleExitDiameter: 0.009 },
+      { type: 'parallelstage', id: 'blank' },
+    );
+    const created = createLoadedConfig(state)!;
+    expect(created.savedConfigs[0]!.nozzles).toEqual({ removed: 0.005 });
+    expect(created.savedConfigs[1]!.nozzles).toEqual({ s1: 0.012, s2: 0, 'strap-on': 0.009 });
+  });
 
   it.each(['nozzles', 'deployments', 'separations'] as const)(
     'Create retains nozzle ownership but snapshots effective sparse flight tuples for %s', (family) => {

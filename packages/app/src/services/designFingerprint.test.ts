@@ -128,6 +128,22 @@ describe('flight design fingerprint', () => {
     expect(await fingerprintOf({ ...none, ...entries })).toBe(await fingerprintOf(none));
   });
 
+  it.each([[undefined, 2], [0, 2], [0.01, 3]] as const)('Dec21:A0922:34 fingerprints None with exit %s as %s rows', async (exit, rows) => {
+    const { design } = fixture();
+    const [a, b] = design.savedConfigs.map(({ stageMassOverrides: _mass, deployments: _deployments, ignitions: _ignitions, ...row }) => row);
+    const savedConfigs = [{ ...a!, nozzles: { stage: exit ?? 0.01 } },
+      { ...b!, nozzles: { stage: exit === 0 ? 0.02 : null } }];
+    const digest = vi.spyOn(crypto.subtle, 'digest');
+    try {
+      await fingerprintOf({ ...design, savedConfigs, activeConfigId: null, mountMotors: {},
+        tree: { ...design.tree, components: [{ ...design.tree.components[0]!, nozzleExitDiameter: exit }] } });
+      const canonical = new TextDecoder().decode(digest.mock.calls[0]![1]);
+      expect(canonical.match(/<motorconfiguration>/g)).toHaveLength(rows);
+    } finally {
+      digest.mockRestore();
+    }
+  });
+
   it('renumbers components and their configuration references, and sorts keys canonically', async () => {
     const first = fixture();
     const second = fixture('fresh-');

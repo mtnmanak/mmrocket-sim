@@ -16,7 +16,41 @@ import { stableJson } from './dirtyState.js';
 import {
   LEGACY_PAD_MASS_KEY, motorIdentity, motorSetIdentity, parseSetIdentity, rekeyUnmatched,
 } from './hardwareMass.js';
-import { cachedMountMotorCount, findNode, motorMounts, mountMotorCount, primaryMountOf } from '../tree/treeModel.js';
+import { cachedMountMotorCount, findNode, kernelStageIdByNode, motorMounts, mountMotorCount, primaryMountOf } from '../tree/treeModel.js';
+
+/** Whether the motors loaded in a stage are the ones this configuration stores for it. A delay does not count. */
+function sameStageMotors(config: SavedConfig, tree: RocketTree, motors: Record<string, MountMotor>, stageId: string): boolean {
+  const stageOf = kernelStageIdByNode(tree);
+  const identity = (motor: MountMotor | undefined) => motor && (motor.meta.motorId
+    ?? motorIdentity(motor.meta, motor.spec.designation));
+  return motorMounts(tree).every(m => !m.id || stageOf.get(m.id) !== stageId
+    || identity(overrideFor(config.motors, m.id)) === identity(overrideFor(motors, m.id)));
+}
+
+/**
+ * Keep a saved stage's exit with its stored motors until the working set is synced or copied.
+ * `madeByTyping`: the entry did not exist before the user typed in the box, so clearing the box removes it.
+ * An entry that was there before stays as an explicit automatic.
+ */
+export function editedConfigNozzles(config: SavedConfig, configs: readonly SavedConfig[], tree: RocketTree,
+  motors: Record<string, MountMotor>, stageId: string, exit: number | null, madeByTyping: boolean): SavedConfig['nozzles'] {
+  const sameMotors = sameStageMotors(config, tree, motors, stageId);
+  const stored = overrideFor(config.nozzles, stageId);
+  // The first write freezes the value from before the edit. Later keystrokes
+  // find that entry and leave it with the original motors.
+  if (!sameMotors && stored !== undefined) return config.nozzles;
+  const before = findNode(tree, stageId);
+  const value = sameMotors ? exit : boundedNozzleDiameter(before?.['nozzleExitDiameter']);
+  if (value === null && (sameMotors || exit === null)
+      && !configs.some(c => c.id !== config.id && overrideFor(c.nozzles, stageId) !== undefined)) {
+    if (stored === undefined) return config.nozzles;
+    if (madeByTyping) {
+      const { [stageId]: _dropped, ...remaining } = config.nozzles!;
+      return Object.keys(remaining).length ? remaining : undefined;
+    }
+  }
+  return stored === value ? config.nozzles : { ...config.nozzles, [stageId]: value };
+}
 
 /** Create is a copy of the working set, never a write-back into its old owner. */
 export function createLoadedConfig(state: {
@@ -29,7 +63,7 @@ export function createLoadedConfig(state: {
   const existing = completeStageMass(state.savedConfigs, state.tree);
   const active = state.savedConfigs.find(c => c.id === state.activeConfigId);
   const config = snapshotLoadedConfig(state.tree, state.mountMotors,
-    { ...snapshotConfigFamilies(state.savedConfigs), deployments: false, separations: false,
+    { ...snapshotConfigFamilies(state.savedConfigs, state.tree), deployments: false, separations: false,
       stageActiveness: active && stageActivenessWith(state.tree, active, state.mountMotors) });
   Object.assign(config, snapshotFlightOverrides(state.tree, state.savedConfigs, state.activeConfigId, state.detachedOverrides ?? {}, state.mountMotors));
   if (active?.statedGuides) config.statedGuides = active.statedGuides;
@@ -219,6 +253,7 @@ export function scaleConfigStageMass(
   diagnostics?: { notes: string[]; needsAttention: boolean },
   scaledTree?: RocketTree,
   units: UnitSelection = INITIAL_UNITS,
+  motors?: Record<string, MountMotor>,
 ): SavedConfig[] {
   const count = diagnostics ? cachedMountMotorCount(tree) : undefined;
   if (diagnostics) {
@@ -239,7 +274,11 @@ export function scaleConfigStageMass(
       }
     }
   }
-  return withActiveConfigTreeSynced(configs, activeId, tree).map(c => {
+  return withActiveConfigTreeSynced(configs, activeId, tree).map(synced => {
+    // The working exit of a replacement motor is not this configuration's: its motors are not written back here.
+    const saved = motors && synced.id === activeId ? configs.find(row => row.id === activeId) : undefined;
+    const c = saved?.nozzles && saved.nozzles !== synced.nozzles ? { ...synced, nozzles: Object.fromEntries(Object.entries(saved.nozzles)
+      .map(([id, exit]) => [id, sameStageMotors(saved, tree, motors!, id) ? overrideFor(synced.nozzles, id) ?? null : exit])) } : synced;
     if (!c.stageMassOverrides) return c;
     const snapshots = scaleRocket({ name: tree.name, components:
       Object.entries(c.stageMassOverrides).map(([id, values]) => ({ type: 'stage', id,

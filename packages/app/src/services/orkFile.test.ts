@@ -969,6 +969,19 @@ describe('.ork nozzle exit diameter round-trip (RASAero power-on drag, #2)', () 
       .map(c => Object.values(c.nozzles ?? {})[0])).toEqual([0, 0, 0, 0]);
   });
 
+  it.each([undefined, 0])('Dec21:A0922:34 saves None without an extra row for working exit %s', exit => {
+    const tree = { components: [{ type: 'stage' as const, id: 'core', nozzleExitDiameter: exit, children: [
+      { type: 'bodytube' as const, id: 'mount', length: 0.4, outerRadius: 0.03, motorMount: true },
+    ] }] };
+    const motors = { mount: { designation: 'Test', diameter: 0.024, length: 0.07, delay: 5 } };
+    const stored = exit ?? 0.012;
+    const configs = [{ id: 'a', name: 'A', isDefault: true, motors, nozzles: { core: stored } },
+      { id: 'b', name: 'B', isDefault: false, motors: {} }];
+    const back = importOrk(exportOrk({ name: 'None selected', tree, configs, activeConfigId: null }));
+    expect(back.configs.map(c => c.id)).toEqual(['a', 'b']);
+    expect(back.tree.components[0]!['nozzleExitDiameter']).toBe(stored);
+  });
+
   it('writes no exit entries while every configuration is on automatic', () => {
     const tree = { components: [{ type: 'stage' as const, id: 'core', children: [{ type: 'bodytube' as const, id: 'm', length: 0.4, outerRadius: 0.03 }] }] };
     const configs = ['a', 'b'].map(id => ({ id, name: id, isDefault: id === 'a', motors: {}, nozzles: { core: null } }));
