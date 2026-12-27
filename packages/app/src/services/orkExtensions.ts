@@ -2,6 +2,7 @@ import { noteField } from './noteField.js';
 import type { RocketTree } from '@online-openrocket/engine';
 import { parseXml, type XmlElement } from './xmlParse.js';
 import { cautionNote } from './importNotes.js';
+import { validConfigId } from './configSnapshot.js';
 import { replayXml, xmlCommentClose, xmlRawText } from './xmlUtil.js';
 
 /** Shared with launch selection: configuration keys retain their whitespace. */
@@ -209,7 +210,7 @@ export function preservedSimulationExtensions(tree: RocketTree): readonly Extens
   if (!Array.isArray(groups)) throw new Error('Stored simulation extensions are invalid; the file was not saved.');
   let total = 0;
   for (const group of groups) {
-    if (!group || (group.configId !== null && typeof group.configId !== 'string')
+    if (!group || (group.configId !== null && !validConfigId(group.configId))
       || (group.name !== null && typeof group.name !== 'string') || !Array.isArray(group.xml)
       || (group.defaultSimulation !== undefined && group.defaultSimulation !== true)) {
       throw new Error('Stored simulation extensions are invalid; the file was not saved.');

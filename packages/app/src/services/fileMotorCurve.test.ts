@@ -11,6 +11,7 @@ import * as digestCurveNotes from './digestCurveNote.js';
 import { parseDesignFile } from './designFile.js';
 import { describeFile } from './describeFile.js';
 import { loadExMotors, parseEng, parseRse } from './exMotors.js';
+import { fileCurveResolver } from './fileMotorCurve.js';
 import { withFlownNozzles } from './flownNozzles.js';
 import { applyImportPlan, planConfigSwitch, planImport, resolveImportMotors, type ImportSinks } from './importApply.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
@@ -155,6 +156,14 @@ it('checks a stated exit against the case of a motor that flies the curve from t
   expect(result.motor?.spec.diameter).toBeCloseTo(0.018, 9);
   expect(result.motor?.meta.statedNozzleExitM).toBeUndefined();
   expect(result.openNote).toContain('states a 50 mm nozzle exit, but the case is 18 mm wide');
+});
+
+it('Dec26:S1c-g1 refuses a file curve when the design motor reference has oversized text', async () => {
+  const resolve = fileCurveResolver(new Map([[digest, fixtureBytes]]));
+  const ref: OrkMotorRef = { ...unknownMotor, manufacturer: 'x'.repeat(1025), digest };
+  const result = await resolve(ref, async () => ({ missing: 'database', note: 'Motor unavailable.' }));
+  expect(result.motor).toBeUndefined();
+  expect(result.note).toContain('The thrust curve stored in this file could not be used: its name, maker or delay list is longer than 1,024 characters.');
 });
 
 it.each([true, false])('round 2 #1, #2, #5 parses a shared member once (valid: %s) and releases the archive members', async valid => {

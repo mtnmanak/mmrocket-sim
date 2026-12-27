@@ -6,6 +6,7 @@ import { carryFlags, cautionNote, isStringNoteArray, noteFlags } from './importN
 import { validStatedGuides } from './statedGuides.js';
 import { restoredWarnings } from './storedWarnings.js';
 import { boundedOrkRunId } from './orkSummaryRunId.js';
+import { validConfigId } from './configSnapshot.js';
 import { isAeroModel, validHybridBand, type AeroProvenance } from './aeroProvenance.js';
 import { sanitizeDesignProvenance } from './designProvenance.js';
 import { sanitizeDocumentMaterials } from './documentMaterials.js';
@@ -15,7 +16,7 @@ import type { FlightTree, FlightOverrides, MountMotor, SavedConfig } from '../mo
 import { savedConfigLabel } from '../model/design.js';
 import { shortHash, type MotorMeta } from './simReport.js';
 import { APP_VERSION } from '../version.js';
-import { fmtStepS, MIN_IMPORTED_TIME_STEP_S, oversizedTimeStepText, validDesktopPredictions, type MeasuredFigures, type OrkMotorRef } from './orkFile.js';
+import { fmtStepS, MIN_IMPORTED_TIME_STEP_S, oversizedTimeStepText, validDesktopPrediction, type MeasuredFigures, type OrkMotorRef } from './orkFile.js';
 import { noticeEqual } from '../prefs/units.js';
 import { validWeatherSnapshot, type WeatherSnapshot } from './weatherSnapshot.js';
 import { validWindLevels, validWindProfileSource } from './windProfile.js';
@@ -26,7 +27,7 @@ import { validLossySaveMark, type LossySaveMark } from './lossySave.js';
 import { designFingerprint, previousDesignFingerprint } from './dirtyState.js';
 import { sanitizeSessionFlightLayers } from './sessionFlightLayers.js';
 import { boundedNozzleDiameter } from '../tree/nozzles.js';
-import { repairFlightSnapshot, massesDoNotRise, validExMotor, validStoredExDefinition, motorWithinRepresentabilityLimits } from './exMotors.js';
+import { knownExMotorFields, repairFlightSnapshot, massesDoNotRise, validExMotor, validStoredExDefinition, motorWithinRepresentabilityLimits } from './exMotors.js';
 import { MAX_DIMENSION_M, MAX_STATED_MASS_KG } from '../tree/schema.js';
 import { repairTreeShape } from '../tree/treeModel.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
@@ -374,7 +375,7 @@ function validFlownAutoDelays(v: unknown): Record<string, Record<string, number>
   if (!isTable(v)) return undefined;
   const out = lookupTable<Record<string, number>>({});
   for (const [configId, delays] of Object.entries(v)) {
-    if (!isTable(delays)) continue;
+    if (!validConfigId(configId) || !isTable(delays)) continue;
     const entries = Object.entries(delays);
     if (entries.length > 0 && entries.every(([, d]) => typeof d === 'number' && Number.isFinite(d) && d >= 0)) {
       out[configId] = lookupTable(Object.fromEntries(entries) as Record<string, number>);
@@ -563,9 +564,17 @@ function readSession(restoreRoot: boolean): SessionState | null {
       } else {
         const raw = s.importedDocument.storedSimulations;
         const readable = Array.isArray(raw) ? raw.filter(sim => isTable(sim)
-          && typeof sim.name === 'string' && (sim.configId === null || typeof sim.configId === 'string')
+          && typeof sim.name === 'string' && (sim.configId === null || validConfigId(sim.configId))
           && (sim.status === undefined || typeof sim.status === 'string') && isTable(sim.data)) : [];
-        if (!Array.isArray(raw) || readable.length !== raw.length) {
+        const predictions = s.importedDocument.desktopPredictions;
+        const readablePredictions = Array.isArray(predictions) ? predictions.filter(validDesktopPrediction) : [];
+        const removedPredictions = predictions !== undefined
+          && (!Array.isArray(predictions) || readablePredictions.length !== predictions.length);
+        if (removedPredictions) {
+          if (readablePredictions.length) s.importedDocument.desktopPredictions = readablePredictions;
+          else delete s.importedDocument.desktopPredictions;
+        }
+        if (!Array.isArray(raw) || readable.length !== raw.length || removedPredictions) {
           cautionNote(s.treeRestoreNotes ??= [], 'G04.simulations-removed', 'Unreadable imported simulation records were removed.');
         }
         let repairedRunId = false;
@@ -594,8 +603,6 @@ function readSession(restoreRoot: boolean): SessionState | null {
         s.importedDocument.storedSimulations = readable;
       }
     }
-    if (s.importedDocument?.desktopPredictions !== undefined
-      && !validDesktopPredictions(s.importedDocument.desktopPredictions)) delete s.importedDocument.desktopPredictions;
     if (!isTable(s.tree) || !Array.isArray(s.tree.components)
         || (s.tree.components.length > 0 && !s.tree.components.some(c => isTable(c) && typeof c.type === 'string'))) {
       // A recovery download must keep the original bytes, not export a substitute.
@@ -617,7 +624,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
     // (audit 2026-10-11, S1d-2).
     if (s.savedConfigs !== undefined) {
       const configs = Array.isArray(s.savedConfigs) ? s.savedConfigs.filter(c =>
-        isTable(c) && typeof c.id === 'string' && isTable(c.motors)
+        isTable(c) && validConfigId(c.id) && isTable(c.motors)
         && (c.name == null || typeof c.name === 'string')
         && (c.motorLoadoutRefusal === undefined || typeof c.motorLoadoutRefusal === 'string')
         && (c.motorLoadNotes === undefined || (isTable(c.motorLoadNotes)
@@ -737,6 +744,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
       }
       if (spec && (spec.exDefinition !== undefined || exSpecs.has(spec))) {
         const header = validExMotor(spec.exDefinition) ? spec.exDefinition : undefined;
+        if (header) spec.exDefinition = knownExMotorFields(header);
         const finiteMasses = Array.isArray(spec.masses)
           && spec.masses.every((m: unknown) => typeof m === 'number' && Number.isFinite(m));
         if (finiteMasses && (spec.masses.every(m => m >= 0)
@@ -849,7 +857,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
     // configuration and no mount, and lost the legacy motor or threw. A cleared
     // choice is the working settings; a removed mount id puts the legacy motor
     // on the first mount, as a session that stored none.
-    if (s.activeConfigId != null && typeof s.activeConfigId !== 'string') {
+    if (s.activeConfigId != null && !validConfigId(s.activeConfigId)) {
       s.activeConfigId = null;
       cautionNote(s.treeRestoreNotes ??= [], 'G04.active-config-reset', 'An unreadable flight configuration choice was cleared.');
     }

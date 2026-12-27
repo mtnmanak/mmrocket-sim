@@ -1360,7 +1360,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W4L classifies negative nozzle exits, checks numeric-name header dimensions
     // and checks retained .rse masses. exMotors.test.ts covers those boundaries.
     // Dec21:S3a-2 compares stored EX definitions for equality. Batch and MotorBrowser tests cover stale rows.
-    'services/exMotors.ts': reviewedCensus.app['services/exMotors.ts'] + 3, // Round 3 #9 spells out time and thrust in curve refusals.
+    // Dec26:S1c-g1 adds length refusals for the loaded motor name, motor ID and library ID.
+    'services/exMotors.ts': reviewedCensus.app['services/exMotors.ts'] + 6,
     'services/importMotorFiles.ts': reviewedCensus.app['services/importMotorFiles.ts'],
     // S8-b1 replaces a header concatenation with a shared mass-availability check.
     // STAB1 round 2 applies the shared verdict to header text and warning ink.
@@ -1479,13 +1480,15 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // EXIT-BOUND-1 compares file-stated exit and case diameters in mm. orkFile.test covers rejection and rounding.
     // NOZZLE-FAIL-2: the exit count no longer calls stated exits usable. A count of entries, no measured pair.
     // CDX1-STAGE-1: + 1, the ">" of the selector that reads the mark on <name>. No figure compared.
-    'services/orkFile.ts': 564,
+    'services/orkFile.ts': 568, // Dec26:S1a-2 and Dec26:S1c-g1 add ID length refusals and selector syntax.
     // Comment, CDATA and tag bounds are XML syntax. orkFile.laneM3A
     // covers the shared scanner, archive budgets and negative flight delays.
     'services/orkLargeFile.ts': 14,
     // OR2611-6: ZIP attachment budgets and the file-curve size, count and provenance notes.
-    'services/zipMember.ts': 5,
-    'services/exMotorArchive.ts': reviewedCensus.app['services/exMotorArchive.ts'] + 1, // v0.264 names a stored motor whose data outgrows its curve; a refusal note, no measured pair.
+    'services/zipMember.ts': 6, // Dec26:S1a-g1 adds a directory-work refusal.
+    // Dec26:S1c-g1 limits opens to 128 Mi characters of stored motor text, or the host limit,
+    // counting the text once per mount and configuration using it.
+    'services/exMotorArchive.ts': reviewedCensus.app['services/exMotorArchive.ts'] + 1,
     'services/exMotorLimits.ts': reviewedCensus.app['services/exMotorLimits.ts'] + 1, // v0.264 text limit of 1,024 characters; a refusal note, no measured pair.
     // DIGEST-NOTE-1 compares measured impulse and burn time at the existing 1% tolerance. fileMotorCurve.test covers silence and both differences.
     // The peak thrust speaks above 10%, so its two figures at four digits always differ on screen.

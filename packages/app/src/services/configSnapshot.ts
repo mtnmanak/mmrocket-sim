@@ -8,6 +8,11 @@ import { nozzleStages } from '../tree/treeModel.js';
 import { ownEntry } from './ownEntry.js';
 
 export const MAX_ORK_CONFIGURATIONS = 256;
+
+/** Dec26:S1a-2: identifiers travel through file, session and export keys. */
+export const MAX_CONFIG_ID_LENGTH = 1024;
+export const validConfigId = (id: unknown): id is string =>
+  typeof id === 'string' && id.length <= MAX_CONFIG_ID_LENGTH;
 export const MAX_CONFIG_NAME_LENGTH = 100;
 
 type SnapshotNodes = boolean | ReadonlySet<string>;

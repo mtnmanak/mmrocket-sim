@@ -337,6 +337,13 @@ describe('opaque desktop simulation extensions', () => {
     }
   });
 
+  it('Dec26:S1a-2 refuses an oversized owner ID on a stored simulation extension', () => {
+    const opened = importOrk(fixture());
+    const [stored] = preservedSimulationExtensions(opened.tree);
+    stored!.configId = 'x'.repeat(1025);
+    expect(() => preservedSimulationExtensions(opened.tree)).toThrow(/stored simulation extensions are invalid/i);
+  });
+
   it.each([['.rkt', exportRkt], ['.CDX1', exportCdx1]] as const)('reports %s extension loss', (format, writer) => {
     const opened = importOrk(fixture());
     const notes: string[] = [];

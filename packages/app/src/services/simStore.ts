@@ -24,6 +24,7 @@ import { noteField, noteText } from './noteField.js';
 import { guideExitValueSources } from './guideExitValues.js';
 import { validWindAngleReserve } from './windAngleReserve.js';
 import { boundedOrkRunId } from './orkSummaryRunId.js';
+import { validConfigId } from './configSnapshot.js';
 import { unreadableStoreBackupResult, hasUnreadableBackup, unreadableBackupCount, unreadableBackupKey } from './storeBackup.js';
 
 /**
@@ -206,6 +207,7 @@ export function loadRuns(): SimRun[] {
       for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'motorDisplayName', 'importedRunId', 'delayMountId', 'motorId'] as const) {
         if (typeof r[key] !== 'string') delete r[key];
       }
+      if (!validConfigId(r.flightConfigId)) delete r.flightConfigId;
       if (!validMotorMountPath(r.mountPath)) delete r.mountPath;
       if (!validRunDesignFingerprint(r.designFingerprint)) delete r.designFingerprint;
       if (r.motorDisplayName !== undefined && !r.motorDisplayName.trim()) delete r.motorDisplayName;

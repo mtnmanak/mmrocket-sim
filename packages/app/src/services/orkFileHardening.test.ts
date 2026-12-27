@@ -11,7 +11,7 @@ import { DEFAULT_CONDITIONS } from '../components/LaunchPanel.js';
 import { isaPressurePa, isaTemperatureK } from './atmosphere.js';
 import { kernelSimOptions } from './launchConditions.js';
 import { exportOrk, importOrk, MAX_ORK_CONFIGURATIONS, type OrkExportConfig, type OrkExportMotor } from './orkFile.js';
-import { MAX_FIN_POINTS, TOO_MANY_FIN_POINTS, unreadableFinPoints } from './xmlUtil.js';
+import { escapeXml, MAX_FIN_POINTS, TOO_MANY_FIN_POINTS, unreadableFinPoints } from './xmlUtil.js';
 import { KERNEL_DEFAULT_FIN_POINTS } from '../tree/kernelDefaults.js';
 import { scaleRocket } from '../tree/scaleRocket.js';
 import { normalizeTree } from '../tree/treeModel.js';
@@ -49,6 +49,85 @@ const orkXml = (body: string, extra = ''): string =>
 
 const BODY_TUBE = '<bodytube><name>Tube</name><length>0.3</length>'
   + '<radius>0.025</radius><thickness>0.001</thickness></bodytube>';
+
+it.each([
+  'motorconfiguration', 'motor', 'ignitionconfiguration', 'deploymentconfiguration',
+  'separationconfiguration', 'nozzleconfiguration', 'stagemassconfiguration', 'measuredpadmass', 'exit', 'simulation',
+])('Dec26:S1a-2 validates the length of a configuration ID in %s', tag => {
+  const xml = (id: string) => tag === 'simulation'
+    ? orkXml(BODY_TUBE, `<simulations><simulation><conditions><configid>${id}</configid></conditions></simulation></simulations>`)
+    : orkXml(BODY_TUBE).replace('</rocket>', `<${tag} configid="${id}"/></rocket>`);
+  expect(() => importOrk(xml('x'.repeat(1024)))).not.toThrow();
+  expect(() => importOrk(xml('x'.repeat(1025)))).toThrow(/flight configuration ID.*1,024 characters/i);
+});
+
+it('Dec26:S1a-2 does not serialize configuration keys for missing or single motor blocks', () => {
+  const id = 'regular-configuration';
+  const xml = orkXml(BODY_TUBE.replace('</bodytube>', `<motormount><motor configid="${id}">`
+    + '<manufacturer>Test</manufacturer><designation>T1</designation><delay>none</delay></motor></motormount></bodytube>'))
+    .replace('</rocket>', `<motorconfiguration configid="${id}"/></rocket>`);
+  const stringify = vi.spyOn(JSON, 'stringify');
+  try {
+    const design = importOrk(xml);
+    expect(design.configs?.[0]?.id).toBe(id);
+    const keys = stringify.mock.calls.filter(([value]) => Array.isArray(value) && value[1] === id
+      && (value[0] === 'motor' || value[0] === 'ignitionconfiguration'));
+    expect(keys).toHaveLength(0);
+  } finally { stringify.mockRestore(); }
+});
+
+it('Dec26:S1a-2 refuses to export an oversized flight configuration ID', () => {
+  const { name, tree } = importOrk(orkXml(BODY_TUBE));
+  const id = 'x'.repeat(1024);
+  const save = (configId: string) => exportOrk({
+    name, tree, configs: [{ id: configId, name: 'Test', isDefault: true, motors: {} }],
+  });
+  expect(importOrk(save(id)).configs[0]?.id).toBe(id);
+  expect(() => save(id + 'x')).toThrow(/flight configuration ID.*1,024 characters.*could not be saved/i);
+});
+
+it('Dec26:S1a-2 bounds the configuration ID passed to the importer', () => {
+  const id = 'x'.repeat(1024);
+  const xml = orkXml(BODY_TUBE);
+  expect(() => importOrk(xml, { configId: id })).not.toThrow();
+  expect(() => importOrk(xml, { configId: id + 'x' })).toThrow(/flight configuration ID.*1,024 characters/i);
+});
+
+it('Dec26:S1c-g1 charges a shared embedded curve for each configuration that uses it', () => {
+  const config = (id: number) => `<motorconfiguration configid="c${id}"/>`;
+  const motor = (id: number) => `<motor configid="c${id}"><manufacturer>Test</manufacturer><designation>T1</designation>`
+    + '<diameter>0.018</diameter><length>0.07</length><delay>none</delay><mmrexmotorid>ex:test-t1</mmrexmotorid></motor>';
+  const samples = Array.from({ length: 1_000 }, (_, i) => ({ time: i / 1_000, thrust: i === 0 ? 0 : 1 }));
+  const definition = { motorId: 'ex:test-t1', designation: 'T1', realManufacturer: 'Test', diameter: 18,
+    length: 70, totalWeightG: 20, propWeightG: 10, delays: 'P', samples, source: 'eng', addedAt: 0 };
+  const archive = `<mmrexmotors version="1">${escapeXml(JSON.stringify([definition]))}</mmrexmotors>`;
+  const xml = (count: number) => {
+    const ids = Array.from({ length: count }, (_, i) => i);
+    return orkXml(BODY_TUBE.replace('</bodytube>', `<motormount>${ids.map(motor).join('')}</motormount></bodytube>`))
+      .replace('</rocket>', `${ids.map(config).join('')}${archive}</rocket>`);
+  };
+  expect(importOrk(xml(1)).embeddedExMotors?.[0]?.samples).toEqual(samples);
+  // 256 configurations and the working set share one curve: opened, saved and opened again.
+  const full = importOrk(xml(256));
+  expect(full.configs).toHaveLength(256);
+  const [ref] = Object.values(full.motors);
+  const saved = exportOrk({ name: 'T', tree: full.tree, configs: full.configs!.map(c => ({ ...c, motors: Object.fromEntries(Object.entries(c.motors)
+    .map(([id, m]) => [id, { ...m, delay: Infinity }])) })), activeConfigId: full.configs![0]!.id });
+  expect(importOrk(saved).embeddedExMotors?.[0]?.samples).toEqual(samples);
+  expect(ref?.exDefinition?.samples).toEqual(samples);
+  // The API accepts smaller files and passes a smaller limit: the same design is refused there before any use of the curve.
+  expect(() => importOrk(xml(256), { maxInflatedBytes: 1_000_000 })).toThrow(/too large to open.*limit of 1,000,000 characters/);
+  expect(() => importOrk(xml(8), { maxInflatedBytes: 1_000_000 })).not.toThrow();
+}, 30_000);
+
+it('Dec26:S1c-g1 keeps a motor with an oversized embedded ID explicitly unresolved', () => {
+  const xml = orkXml(BODY_TUBE.replace('</bodytube>', '<motormount><motor><manufacturer>Test</manufacturer>'
+    + `<designation>T1</designation><delay>none</delay><mmrexmotorid>${'x'.repeat(1025)}</mmrexmotorid>`
+    + '</motor></motormount></bodytube>'));
+  const result = importOrk(xml);
+  expect(Object.values(result.motors)).toEqual([expect.objectContaining({ exMotorId: '', exMotorMissing: true })]);
+  expect(result.notes.join(' ')).toContain('EX motor ID is longer than 1,024 characters');
+});
 
 it.each(['\n', '\r\n  ', '\uFEFF  '])('preflights the same normalized .ork XML with prefix %j', prefix => {
   const parser = currentXmlParser();

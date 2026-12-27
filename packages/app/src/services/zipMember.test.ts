@@ -319,6 +319,31 @@ function zip64Archive(name: string, data: Uint8Array, compressed: Uint8Array, me
 }
 
 describe('the central-directory walk is bounded', () => {
+  // Substitute only the initial field budget (the second length read). The
+  // directory scan and bounds checks still see the archive's actual length.
+  function withFieldBudget(zip: Uint8Array, budget: number): Uint8Array {
+    const length = zip.length;
+    let reads = 0;
+    Object.defineProperty(zip, 'length', { get: () => ++reads === 2 ? budget : length });
+    return zip;
+  }
+
+  it('Dec26:S1a-g1 charges name bytes before reading the directory name', () => {
+    const name = 'rocket.ork';
+    const zip = withFieldBudget(zipSync({ [name]: new Uint8Array() }), name.length - 1);
+    const reads = vi.spyOn(zip, 'subarray');
+    expect(() => unzipMember(zip, '.ork', '.ork')).toThrow(/bytes of directory fields/);
+    expect(reads).not.toHaveBeenCalled();
+  });
+
+  it('Dec26:S1a-g1 charges ZIP64 extra-field headers and sizes before reading names', () => {
+    const data = strToU8('fixture');
+    const zip = withFieldBudget(zip64Archive('x', data, data, 0), 4 + 24 - 1);
+    const reads = vi.spyOn(zip, 'subarray');
+    expect(() => unzipMember(zip, 'x', '.ork')).toThrow(/bytes of directory fields/);
+    expect(reads).not.toHaveBeenCalled();
+  });
+
   it.each(['wrong comment length', 'invalid directory bounds', 'empty directory', 'overstated entry count'] as const)(
     'S1a-b7 ignores a ZIP end record in a comment with %s', reason => {
       const data = strToU8('<openrocket/>');
@@ -372,7 +397,35 @@ describe('the central-directory walk is bounded', () => {
     u16(withComment, commentEndRecord + 10, 1);
     u32(withComment, commentEndRecord + 12, commentEndRecord - directoryOffset);
     u32(withComment, commentEndRecord + 16, directoryOffset);
+    const centralStart = centralRecord(zip, first ? extraName : 'rocket.ork');
+    const names = vi.spyOn(withComment, 'subarray');
     expect(unzipMember(withComment, '.ork', '.ork')).toEqual(design);
+    // Dec26:S1a-g1: only the two names in the validated directory are read.
+    expect(names.mock.calls.filter(([start]) => start! >= centralStart)).toHaveLength(2);
+  });
+
+  it('Dec26:S1a-g1 shares the record budget across directory candidates and keeps the first error', () => {
+    const archive = zipSync(Object.fromEntries(Array.from({ length: MAX_ZIP_ENTRIES }, (_, i) => [
+      `entry-${i}.ork`, new Uint8Array(),
+    ])), { level: 0 });
+    const offset = new DataView(archive.buffer).getUint32(archive.length - 6, true);
+    const comment = (candidates: number) => {
+      const bytes = new Uint8Array(archive.length + 22 * candidates);
+      bytes.set(archive);
+      u16(bytes, archive.length - 2, 22 * candidates);
+      for (let i = 0; i < candidates; i++) {
+        const at = archive.length + 22 * i;
+        u32(bytes, at, 0x06054b50);
+        u16(bytes, at + 8, MAX_ZIP_ENTRIES);
+        u16(bytes, at + 10, MAX_ZIP_ENTRIES);
+        u32(bytes, at + 12, at - offset);
+        u32(bytes, at + 16, offset);
+        u16(bytes, at + 20, bytes.length - at - 22);
+      }
+      return bytes;
+    };
+    expect(unzipMember(comment(1), '.ork', '.ork')).toHaveLength(0);
+    expect(() => unzipMember(comment(2), '.ork', '.ork')).toThrow(/invalid bounds.*20,000 record checks/);
   });
 
   it.each([
