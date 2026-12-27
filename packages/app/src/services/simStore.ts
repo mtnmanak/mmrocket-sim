@@ -352,14 +352,16 @@ export function loadRuns(): SimRun[] {
         if (typeof d.device !== 'string') d.device = '';
         if (d.role !== undefined && !['main', 'drogue', 'unknown'].includes(d.role)) d.role = 'unknown';
       }
-      // Dec21:A1028:13 (audit S6-1). Pre-v0.193 runs can report the last
-      // airborne sample, up to one recovery step before the flight limit.
-      // A recorded landing (event or ground-hit speed) takes precedence.
+      // Audit S6-1: a flight whose time reached the limit, with no landing recorded, was cut off.
+      // Dec21:A1028:13. Pre-v0.193 runs can report the last airborne sample,
+      // up to one recovery step before the flight limit; later runs carry the warning,
+      // and a recorded landing event speaks against it there.
       // Stored booster branches have no end time for this inference.
       const flightLimit = flownMaxFlightTimeS(r);
-      if (!r.importedSummary && !r.mainFlightEvents?.landing && !Number.isFinite(r.groundHitVelocity)
-        && Number.isFinite(r.totalFlightTime) && r.totalFlightTime >= flightLimit - RECOVERY_STEP_S
-        && !runStoppedEarly(r) && !recordsIncompleteFlight(r.appVersion) && !recordsIncompleteFlight(r.exportContext?.appVersion)) {
+      const lastSampleGapS = r.mainFlightEvents?.landing || recordsIncompleteFlight(r.appVersion)
+        || recordsIncompleteFlight(r.exportContext?.appVersion) ? 1e-6 : RECOVERY_STEP_S;
+      if (!r.importedSummary && !Number.isFinite(r.groundHitVelocity)
+        && Number.isFinite(r.totalFlightTime) && r.totalFlightTime >= flightLimit - lastSampleGapS && !runStoppedEarly(r)) {
         r.simWarnings = restoredWarnings([incompleteFlightWarning(undefined, r.totalFlightTime, false, flightLimit), ...(r.simWarnings ?? [])]);
         delete r.simWarningAcks;
         Object.assign(r, { landingRate: null, safeLandingRate: null, landingDistanceM: null, landingBearingDeg: null });

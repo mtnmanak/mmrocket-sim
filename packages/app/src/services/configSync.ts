@@ -31,6 +31,8 @@ function sameStageMotors(config: SavedConfig, tree: RocketTree, motors: Record<s
  * A design from a file or an older autosave can state an exit on the stage without saying whose it is.
  * It belongs to the configuration that is open, with that configuration's motors; without an owner,
  * choosing another motor set or None would lose it. 0 stays shared: it applies to every motor.
+ * With a replacement motor loaded the exit is that motor's: the configuration keeps automatic for its own,
+ * and a switch stores the motor and its exit together, as after typing (editedConfigNozzles).
  */
 export function ownStatedNozzles(configs: SavedConfig[], activeId: string | null, tree: RocketTree,
   motors: Record<string, MountMotor>): SavedConfig[] {
@@ -41,7 +43,7 @@ export function ownStatedNozzles(configs: SavedConfig[], activeId: string | null
     const exit = boundedNozzleDiameter(stage['nozzleExitDiameter']);
     return stage.id && exit && overrideFor(active.nozzles, stage.id) === undefined
       && motorMounts(tree).some(m => m.id && stageOf.get(m.id) === stage.id && overrideFor(active.motors, m.id))
-      && sameStageMotors(active, tree, motors, stage.id) ? [[stage.id, exit] as const] : [];
+      ? [[stage.id, sameStageMotors(active, tree, motors, stage.id) ? exit : null] as const] : [];
   });
   return added.length ? configs.map(c => c === active ? { ...c, nozzles: { ...c.nozzles, ...Object.fromEntries(added) } } : c) : configs;
 }

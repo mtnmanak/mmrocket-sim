@@ -202,9 +202,14 @@ it('Dec21:A0922:34 a stated exit goes to the open configuration only with its ow
   const nozzles = (c = configs, id: string | null = 'A', exit: number | undefined = 0.012, motors: Record<string, MountMotor> = own) =>
     ownStatedNozzles(c, id, stage(exit), motors).map(row => row.nozzles);
   expect(nozzles()).toEqual([{ s: 0.012 }, undefined]);
-  // None, a blank exit, 0 (which every motor shares), a replacement motor, no motor, and an entry of its own.
+  // None, a blank exit, 0 (which every motor shares), no motor, and an entry of its own.
   for (const same of [ownStatedNozzles(configs, null, stage(0.012), own), ownStatedNozzles(configs, 'A', stage(undefined), own),
-    ownStatedNozzles(configs, 'A', stage(0), own), ownStatedNozzles(configs, 'A', stage(0.012), { mount: motor('Replacement') })]) expect(same).toBe(configs);
+    ownStatedNozzles(configs, 'A', stage(0), own)]) expect(same).toBe(configs);
+  // The exit of a replacement motor: A's own motor stays automatic, and leaving A stores the replacement with its exit.
+  const replacement = { mount: motor('Replacement') };
+  expect(nozzles(configs, 'A', 0.009, replacement)).toEqual([{ s: null }, undefined]);
+  const left = syncActiveConfig(ownStatedNozzles(configs, 'A', stage(0.009), replacement), 'A', { motors: replacement, unmatchedRefs: {}, tree: stage(0.009) });
+  expect([left[0]!.motors.mount!.label, left[0]!.nozzles]).toEqual([replacement.mount.label, { s: 0.009 }]);
   expect(nozzles([cfg('A', {})], 'A', 0.012, {})).toEqual([undefined]);
   expect(nozzles([{ ...cfg('A', own), nozzles: { s: null } }])).toEqual([{ s: null }]);
 });
