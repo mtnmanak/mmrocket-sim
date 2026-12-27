@@ -28,7 +28,7 @@ import { flyFinishComparison, type FinishComparison, type FinishComparisonContro
 import { DEFAULT_TIME_STEP_S, flownMaxFlightTimeS, kernelSimOptions, type LaunchConditions } from './launchConditions.js';
 import { applyLegacyPadMassStep } from './padMassReconcile.js';
 import type { HeldNote } from './notices.js';
-import { appendRunComment, buildSimRun, flightStoppedEarly, pressureThrustActive, type DesignMatchKey, type FreshSimRun, type RunMountPath } from './simReport.js';
+import { appendRunComment, buildSimRun, flightStoppedEarly, pressureThrustActive, recordedPositionKeys, type DesignMatchKey, type FreshSimRun, type RunMountPath } from './simReport.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { padMassTextFor } from './unitText.js';
 import type { WeatherSnapshot } from './weatherSnapshot.js';
@@ -121,7 +121,7 @@ export interface BuiltLaunchInput<R extends BuildHandle = OrkRocket> {
   /** Captured against the own-settings tree before resolving the flight. */
   flightOverrides?: RecordedFlightOverride[];
   /** App passes its `provenanceKey` memo, the key every comparison uses; never recomputed here. */
-  provenance: Pick<DesignMatchKey, 'designKey' | 'motorSetKey' | 'motorDataKey' | 'motorDataKeys' | 'positionKeys'>;
+  provenance: Pick<DesignMatchKey, 'designKey' | 'motorSetKey' | 'motorDataKey' | 'motorDataKeys' | 'positionKeys' | 'fileKey'>;
   /** App: `() => { if (stillFlown()) setAutoSupersonic(true); }`. Called after the last await. */
   onSupersonicUpgrade: () => void;
   /** App passes none, and that must not change: a Launch has no Stop. */
@@ -327,7 +327,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     motorSetKey: provenance.motorSetKey,
     motorDataKey: provenance.motorDataKey,
     motorDataKeys: provenance.motorDataKeys,
-    positionKeys: provenance.positionKeys,
+    positionKeys: recordedPositionKeys(provenance),
     // What the kernel was handed for each chute — so the report can state
     // the coefficient the verdict rests on, not just the device's name.
     flownRecovery: built.flownRecovery,

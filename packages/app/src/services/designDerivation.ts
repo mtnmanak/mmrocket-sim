@@ -4,6 +4,7 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, FlightTree, MountMotor, SavedConfig } from '../model/design.js';
 import { FLIGHT_NOZZLE_COPY_EXIT, FLIGHT_NOZZLE_THROAT, FLIGHT_NOZZLE_WEIGHT, type FlightNozzleNode, motorisedStagesWithNozzle, motorMounts, primaryMountOf, stages } from '../tree/treeModel.js';
 import { nozzleLoadAffectsFlight } from './flownNozzles.js';
+import { flownFileKey } from './flownFileKey.js';
 import { nozzleDbFailed, publishedExitSync } from './nozzleDb.js';
 import { stageMotors } from './nozzleFollow.js';
 import { NO_NOZZLE_DATA, nozzleShareKeyOf } from './revisionNozzle.js';
@@ -253,6 +254,8 @@ export function provenanceKeyOf(a: {
     requiresPhysicsRevision: requiresPhysicsRevision(tree),
     physicsRevisions: physicsRevisionsFor(tree, assigned, a.refusedMountIds),
   });
+  let fileKey: { value: string | undefined } | undefined;
+  key.fileKey = () => (fileKey ??= { value: flownFileKey(tree, sharesMatter ? positionedShares : '') }).value;
   // Dec21:S2-3: Keep the hashes written by v0.258 and expose both share
   // policies for comparison against the model that actually flew.
   if (shares) {

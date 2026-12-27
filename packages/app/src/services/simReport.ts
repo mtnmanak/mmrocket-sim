@@ -1133,6 +1133,8 @@ interface RunPositionKeys {
   designKey: string;
   motorSetKey: string;
   motorDataKey: string;
+  /** The flown design in the words of a saved file (flownFileKey.ts): the same after Save .ork and opening it again. From v0.274 on. */
+  fileKey?: string;
 }
 
 export interface DesignMatchKey {
@@ -1148,6 +1150,8 @@ export interface DesignMatchKey {
   /** Comparison-only hashes for the other nozzle-share policy. */
   nozzleShareDesignKeys?: { stampedWithShares: boolean; other: string; positionedOther: string };
   mountPaths?: ReadonlyMap<string, string>;
+  /** Made on demand, once: only a run whose design key differs asks for it. */
+  fileKey?: () => string | undefined;
   conditionsKey: string;
   aeroMode: 'classic' | 'supersonic' | 'auto' | 'hybrid';
   effectiveKbf: boolean;
@@ -1486,6 +1490,12 @@ export function runMatchesSessionDesignKey(run: ComparisonRun, cur: ShareCompari
   return !!run.designKey && run.designKey === comparableDesignKey(run, cur, false);
 }
 
+/** What a run stores of its position keys: the file key with them. */
+export function recordedPositionKeys(key: Pick<DesignMatchKey, 'positionKeys' | 'fileKey'>): RunPositionKeys | undefined {
+  const fileKey = key.positionKeys && key.fileKey?.();
+  return key.positionKeys && fileKey ? { ...key.positionKeys, fileKey } : key.positionKeys;
+}
+
 /** Compare in the same key space, including when one record predates position keys. */
 export function runComparisonKeys<T extends ShareComparisonKeys>(run: ComparisonRun, cur: T) {
   const positioned = hasPositionKeys(run) && hasPositionKeys(cur);
@@ -1581,7 +1591,9 @@ function compareRun(
   const changed: string[] = [];
   // A key the run does not carry cannot be compared — but one that IS carried
   // and differs is a real mismatch worth naming, so a partial run still reports.
-  if (saved.designKey && saved.designKey !== current.designKey) changed.push(cur.nozzleDataMissing
+  const fileKey = positioned ? run.positionKeys?.fileKey : undefined;
+  const sameDesign = saved.designKey === current.designKey || (fileKey !== undefined && fileKey === cur.fileKey?.());
+  if (saved.designKey && !sameDesign) changed.push(cur.nozzleDataMissing
     ? 'the design (or only its nozzle data, which the app could not load)' : 'the design');
   if (saved.motorSetKey && saved.motorSetKey !== current.motorSetKey) {
     // The motor-set key ends in a `|hw:<0.1 g>` term when a weighed pad mass
@@ -1602,7 +1614,7 @@ function compareRun(
   }
   const delayMatch = recordedDelaysMatch || runMatchesDelayPolicy(run, cur);
   if (delayMatch === false && !changed.includes('the motor')) changed.push('the motor delay policy');
-  if (run.conditionsKey && run.conditionsKey !== cur.conditionsKey) {
+  if (run.conditionsKey && !sameConditions(run.conditionsKey, cur.conditionsKey)) {
     changed.push('the launch conditions');
   }
   // The model is part of "does this still describe my rocket". Leaving it out
@@ -2155,6 +2167,32 @@ export function conditionsKeyOf(launch: LaunchConditions): string {
     .filter((k) => l[k] != null || REQUIRED_CONDITION_KEYS.has(k))
     .sort();
   return keys.map((k) => `${k}=${String(l[k] ?? '')}`).join('|');
+}
+
+/**
+ * Do two condition keys name the same conditions? A saved file states the default time step, which a design may leave open, and a
+ * temperature or a pressure comes back from its other unit with another last digit (Dec26:BX26-1: 78 of 128 designs after a save).
+ * The keys themselves stay as they are, because every stored run carries one.
+ */
+export function sameConditions(saved: string, current: string): boolean {
+  if (saved === current) return true;
+  const read = (key: string): Map<string, string> => {
+    const fields = new Map(key.split('|').map(part => { const at = part.indexOf('='); return [part.slice(0, at), part.slice(at + 1)] as const; }));
+    if (Number(fields.get('timeStepS')) === DEFAULT_TIME_STEP_S) fields.delete('timeStepS');
+    return fields;
+  };
+  const a = read(saved), b = read(current);
+  return a.size === b.size && [...a].every(([field, text]) => { const other = b.get(field); return other !== undefined && sameNumbers(text, other); });
+}
+
+/** The same text, or the same list of numbers up to their last digits. A blank is not a zero. */
+function sameNumbers(a: string, b: string): boolean {
+  if (a === b) return true;
+  const x = a.match(/[^[\],]+/g) ?? [], y = b.match(/[^[\],]+/g) ?? [];
+  return x.length > 0 && a.replace(/[^[\],]+/g, '') === b.replace(/[^[\],]+/g, '') && x.every((text, i) => {
+    const p = Number(text), q = Number(y[i]);
+    return text === y[i] || (Number.isFinite(p) && Number.isFinite(q) && Math.abs(p - q) <= 1e-9 * Math.max(1, Math.abs(p)));
+  });
 }
 
 /**

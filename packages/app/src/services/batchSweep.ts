@@ -24,7 +24,7 @@ import { batchLoadoutText, keptBatchMotorLabels, mountLoadoutGroups, mountLoadou
 import { delayPolicy, policyDelayOptions } from './motorDelayPolicy.js';
 import { defaultDelay, fetchMotorSpec, requireCurveBundle, type TcMotor } from './thrustcurve.js';
 import { motorIdentity, shiftMotorMass } from './hardwareMass.js';
-import { appendRunComment, buildSimRun, flightStoppedEarly, motorTypeLabel, pressureThrustActive, type BatchMountRecord, type MotorMeta, type RunMountPath, type SimRun } from './simReport.js';
+import { appendRunComment, buildSimRun, flightStoppedEarly, motorTypeLabel, pressureThrustActive, recordedPositionKeys, type BatchMountRecord, type MotorMeta, type RunMountPath, type SimRun } from './simReport.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import { aeroModelFor, rogersKbfFor, type AeroMode } from './flightPipeline.js';
@@ -1509,7 +1509,7 @@ async function runOwnedBatchSweep(
         motorSetKey: provenance.motorSetKey,
         motorDataKey: provenance.motorDataKey,
         motorDataKeys: provenance.motorDataKeys,
-        positionKeys: provenance.positionKeys,
+        positionKeys: recordedPositionKeys(provenance),
       });
       if (multiple) run.batchTargetMountIds = [...targetIds];
       noteSweep(run);
@@ -1724,7 +1724,7 @@ async function runOwnedBatchSweep(
           motorSetKey: provenance.motorSetKey,
           motorDataKey: provenance.motorDataKey,
           motorDataKeys: provenance.motorDataKeys,
-          positionKeys: provenance.positionKeys,
+          positionKeys: recordedPositionKeys(provenance),
         });
         if (split.mountGroups) run.batchTargetMountIds = [...allSplitIds];
         // The stored designation is the combo label so saved runs read right.
