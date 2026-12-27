@@ -303,7 +303,7 @@ export function designStateFromSession(
   const migrated = migrateConfigLayers(session ? normalizedSession : { ...normalizedSession, configLayers: 1, detachedOverrides: {} });
   if (migrated.note) flagNote(restoreNotes, { kind: 'I10.layer-migration', tier: migrated.noteTier ?? 'information', text: migrated.note });
   // After the migration: an autosave from before the settings layers keeps each ignition on its motor.
-  if (session && session.cdx1StagingVersion !== 1) for (const old of cdx1StagingNotes(migrated.state.tree, migrated.state.savedConfigs ?? [], false)) cautionNote(restoreNotes, 'I11.rasaero-staging', old);
+  if (session) for (const old of cdx1StagingNotes(migrated.state.tree, migrated.state.savedConfigs ?? [], session.cdx1StagingVersion === 1)) cautionNote(restoreNotes, 'I11.rasaero-staging', old);
   return {
     state: { ...normalized, tree: migrated.state.tree, savedConfigs: migrated.state.savedConfigs,
       mountMotors: migrated.state.mountMotors, activeConfigId: migrated.state.activeConfigId,

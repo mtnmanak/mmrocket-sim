@@ -32,11 +32,11 @@ const coversWeight = (node: ComponentNode): boolean => node['overrideSubcomponen
 const isTube = (part: ComponentNode): boolean => part.type === 'innertube';
 /** A centering ring whose bore follows the inner tubes beside it. */
 const fitsTube = (part: ComponentNode): boolean => part.type === 'centeringring' && numOpt(part, 'innerRadius') === undefined;
-/** That hole's radius, as the kernel sizes it: the widest inner tube beside the ring that shares some of its length (CenteringRing.getInnerRadius). */
+/** That hole's radius, as the kernel sizes it: the widest inner tube beside the ring that shares some of its length, up to the ring's rim (CenteringRing.getInnerRadius). */
 const bore = (ring: ComponentNode, beside: readonly ComponentNode[], length: number): number => {
   const span = (part: ComponentNode): [number, number] => { const own = axialLength(part), start = startFromPosition(positionOf(part), own, length); return [start, start + own]; };
   const [front, aft] = span(ring);
-  return Math.max(0, ...beside.filter(isTube).filter(tube => { const [from, to] = span(tube); return aft >= from && front <= to; }).map(tube => numOpt(tube, 'outerRadius') ?? 0));
+  return Math.min(numOpt(ring, 'outerRadius') ?? Infinity, Math.max(0, ...beside.filter(isTube).filter(tube => { const [from, to] = span(tube); return aft >= from && front <= to; }).map(tube => numOpt(tube, 'outerRadius') ?? 0)));
 };
 const RINGS: ReadonlySet<string> = new Set(['centeringring', 'bulkhead', 'tubecoupler', 'engineblock']);
 
@@ -83,7 +83,7 @@ export function liftMassComponentParts(tree: RocketTree, notes?: string[]): Rock
       const automatic = covered ? [] : [
         ...(coversWeight(from) ? [] : inner.filter((part, i) => (RINGS.has(part.type) && numOpt(part, 'outerRadius') === undefined)
           || (fitsTube(part) && bore(part, inner, holderLength) !== bore(parts[i]!, out, length)))),
-        ...(inner.some(isTube) ? siblings.filter(part => fitsTube(part) && bore(part, siblings, length) !== bore(part, out, length)) : [])];
+        ...(inner.some(isTube) ? siblings.filter(part => fitsTube(part) && bore(part, siblings, length) !== bore(part, [...siblings, ...parts], length)) : [])];
       flagNote(notes!, { kind: 'I05.mass-component-parts', tier: automatic.length ? 'caution' : 'information',
         text: `Mass component “${noteField(partName(from))}” holds other parts, which OpenRocket allows from 26.11 on. The app lists them right behind it, each at its own place in the rocket: ${named(inner)}.`
           + (coversWeight(from) ? ' Its total weight covers them, so they carry none of their own.' : '')

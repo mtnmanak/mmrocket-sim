@@ -20,6 +20,7 @@ import { AERO_NAME, type AeroChoice } from '../prefs/aeroChoice.js';
 import { checkFormatLoss } from './formatLoss.js';
 import { resolveFlightState } from './flightState.js';
 import { simulateFile } from './simulateFile.js';
+import { noteFlags } from './importNotes.js';
 import { MAX_DESIGN_PARTS } from '../tree/sanitize.js';
 import { appliedFileDelayNotes, planImport, resolveImportMotors } from './importApply.js';
 import { MOTOR_DB, findDbMotor, hasMassData, motorLabel, unsoldInfixDelay } from './motorDb.js';
@@ -1911,7 +1912,8 @@ describe('RASAero export', () => {
     expect(head.stated).toBeCloseTo(10, 4);
     expect(head.back.launch!.launchRodAimDeg).toBe(0);
     expect(head.back.notes.join(' ')).not.toContain('tailwind');
-    expect(wind(180, 0).stated).toBeCloseTo(10, 4); // a vertical rod has no direction
+    expect(wind(180, 0).stated).toBeCloseTo(-10, 4); // a vertical rail flies the same either way; the file keeps its sign
+    expect(wind(180, 0).back.launch!.launchRodAimDeg).toBe(180);
     expect(wind(180, 5, 0).stated).toBe(0);
   });
 
@@ -3108,6 +3110,11 @@ describe('RASAero import — unreadable numbers are reported, not swallowed', ()
       <MachAlt>${rows}</MachAlt></RASAeroDocument>`).machAlt?.map(([mach]) => mach);
     expect(table('<Item>0, 0</Item><Item>0,42, 1000</Item><Item>1,05, 2500,5</Item>')).toEqual([0, 0.42, 1.05]);
     expect(table('<Item>0, 0</Item><Item>0.42, 1000</Item><Item>1.05, 2500.5</Item>')).toEqual([0, 0.42, 1.05]);
+    // A row with three columns is dropped, so it does not decide how "1,500" is read either.
+    const odd = importCdx1(`<RASAeroDocument><RocketDesign><BodyTube><Length>1,500</Length><Diameter>2</Diameter></BodyTube></RocketDesign>
+      <MachAlt><Item>0,42, 1000,5, 2000</Item></MachAlt></RASAeroDocument>`);
+    expect(odd.notes.join('\n')).toContain('1,500');
+    expect(odd.notes).not.toContain(commaNote);
   });
 
   it('still imports tolerantly, so the substituted number is visible in the design', () => {
@@ -4437,13 +4444,28 @@ describe('RASAero staging delays: ignition counts from separation', () => {
     for (const config of r.configs) expect(Object.values(config.motors)[0]!.ignitionDelay).toBe(after);
     expect(Object.values(r.configs[0]!.separations)).toEqual([{ separationEvent: 'burnout', separationDelay: separation, separationAltitude: 200 }]);
     expect(counted(r)).toHaveLength(separation > 0 ? 1 : 0);
-    if (separation > 0) expect(counted(r)[0]).toContain(`lights ${after} s after burnout in simulation 1 (${separation} s to separation and ${ignition} s more)`);
+    if (separation > 0) expect(counted(r)[0]).toContain(`“Sustainer” lights ${after} s after burnout${r.configs.length > 1 ? ' in simulations 1 and 2' : ''} (${separation} s to separation and ${ignition} s more).`);
   });
 
   it('adds each stage its own separation delay in a three-stage file', () => {
     // ThreeCarbYen-2018, as its author saved it: 0.9 s and 20.6 s for the sustainer, 0.9 s and 6.5 s for booster 1; then 5 and 7.4, 1 and 8.1.
     const delays = importCdx1(fixture('ThreeCarbYen-2018.CDX1')).configs.map(c => Object.values(c.motors).map(m => Number(m.ignitionDelay!.toFixed(6))));
     expect(delays.slice(0, 2)).toEqual([[21.5, 7.4, 0], [12.4, 9.1, 0]]);
+    // The note names both upper motors of both simulations.
+    const [note] = counted(importCdx1(fixture('ThreeCarbYen-2018.CDX1')));
+    for (const times of ['21.5 s after burnout in simulation 1 (0.9 s to separation and 20.6 s more)', '7.4 s after burnout in simulation 1 (0.9 s to separation and 6.5 s more)',
+      '12.4 s after burnout in simulation 2 (5 s to separation and 7.4 s more)', '9.1 s after burnout in simulation 2 (1 s to separation and 8.1 s more)']) expect(note).toContain(times);
+  });
+
+  it('a staged file that the app wrote up to v0.271, or desktop OR 24.12, gets a caution; one written since and RASAero’s own do not', () => {
+    const now = save({ separationEvent: 'burnout', separationDelay: 2 }, { b0: { ignitionEvent: 'burnout', ignitionDelay: 5 } });
+    expect(now).toContain('<CP>0</CP>');
+    expect(now).not.toContain('<CD>');
+    const warned = (xml: string) => { const r = importCdx1(xml); return noteFlags(r.notes).filter(f => f.kind === 'I11.rasaero-old-writer').map(f => f.tier); };
+    expect(warned(now)).toEqual([]);
+    expect(warned(now.replace('<CP>0</CP>', '<CD>0</CD>'))).toEqual(['caution']);
+    expect(warned(now.replace('<CP>0</CP>', '<CD>0</CD>').replace(/<Booster1SeparationDelay>[^<]*/, '<Booster1SeparationDelay>0'))).toEqual([]);
+    expect(warned(staged({ Booster1SeparationDelay: 2 }))).toEqual([]);
   });
 
   const read = (xml: string) => ['Booster1SeparationDelay', 'SustainerIgnitionDelay'].map(tag => Number(new RegExp(`<${tag}>([^<]*)<`).exec(xml)![1]));

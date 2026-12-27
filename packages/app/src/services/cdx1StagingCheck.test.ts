@@ -39,7 +39,7 @@ describe('designs an older version opened from a RASAero file (CDX1-STAGE-1)', (
   it.each([[2, 0], [2, 0.5], [0.25, 0]])('separation %s s, ignition %s s after burnout: named on every opening until it is corrected', (separation, ignition) => {
     const line = `${EARLY}“Sustainer” ${ignition} s after burnout, the stage below it separates ${separation} s after burnout. `
       + 'RASAero counts the ignition delay from the separation; the app took it as counted from burnout until v0.271. '
-      + 'Open the .CDX1 file again, or add the separation delay to the ignition delay of that motor on Motors & Configuration.';
+      + 'Open the .CDX1 file again, or add the separation delay to the ignition delay of that motor on Motors & Configuration, and check every configuration.';
     const first = savedByOld(old(separation, ignition));
     expect(said(first.notes)).toEqual([line]);
     expect(headlessNoteText(line)).toBe(line.replace(' on Motors & Configuration', '')); // the API names no page of the app
@@ -83,6 +83,11 @@ describe('designs an older version opened from a RASAero file (CDX1-STAGE-1)', (
     const r = old(2, 0), notes = (change: (c: Opened['configs'][number]) => object, tree = r.tree) => cdx1StagingNotes(tree, r.configs.map(c => ({ ...c, ...change(c) })), false);
     expect(notes(() => ({}))).toHaveLength(1);
     expect(notes(c => ({ id: `my-${c.id}` }))).toEqual([]);
+    // Copies beside an original: named while they are wrong for certain, otherwise nothing is known about them.
+    const copies = (r2: Opened) => [{ ...r2.configs[0]!, motors: {} }, ...r2.configs.map(c => ({ ...c, id: `copy of ${c.id}` }))];
+    expect(cdx1StagingNotes(r.tree, copies(r), false)).toHaveLength(1);
+    const later = old(0.9, 20);
+    expect(cdx1StagingNotes(later.tree, copies(later), false)).toEqual([]);
     expect(notes(c => ({ ignitions: Object.fromEntries(Object.keys(c.motors).map(id => [id, { event: 'ejectioncharge', delay: 0 }])) }))).toEqual([]);
     expect(notes(c => ({ separations: Object.fromEntries(Object.entries(c.separations!).map(([id, s]) => [id, { ...s, separationEvent: 'ejection' }])) }))).toEqual([]);
     expect(notes(() => ({ motors: {} }))).toEqual([]);
@@ -91,20 +96,32 @@ describe('designs an older version opened from a RASAero file (CDX1-STAGE-1)', (
     expect(said(importOrk(own).notes)).toEqual([]);
   });
 
-  it('an older autosave is named on restore, one written since is not', () => {
+  it('a motor in a strap-on is not the motor of the stage that carries it', () => {
+    const r = old(2, 0), [top, bottom] = Object.keys(r.configs[0]!.motors) as [string, string], lower = r.tree.components[1]!;
+    const tree = { ...r.tree, components: [r.tree.components[0]!, { ...lower, children: [...lower.children!, { type: 'bodytube' as const, id: 'core', length: 0.2, outerRadius: 0.03, thickness: 0.001, children: [
+      { type: 'parallelstage' as const, id: 'strap', children: [{ type: 'bodytube' as const, id: 'strapTube', length: 0.2, outerRadius: 0.02, thickness: 0.001, motorMount: true }] }] }] }] };
+    const motors = (id: string) => r.configs.map(c => ({ ...c, motors: { [top]: c.motors[top]!, [id]: c.motors[bottom]! } }));
+    expect(cdx1StagingNotes(tree, motors(bottom), true)).toHaveLength(1);
+    expect(cdx1StagingNotes(tree, motors('strapTube'), true)).toEqual([]);
+  });
+
+  it('an autosave is named by the same rule: every time while it is wrong for certain, otherwise once', () => {
     const r = old(2, 0), restore = (extra?: Partial<SessionState>) => designStateFromSession(session(r, extra), { legacyMaxMotorLengthM: null }).restoreNotes;
     expect(said(restore())).toHaveLength(1);
-    expect(said(restore({ cdx1StagingVersion: 1 }))).toEqual([]);
+    expect(said(restore({ cdx1StagingVersion: 1 }))).toHaveLength(1);
+    const maybe = session(old(0.9, 20)), reopen = (extra: Partial<SessionState>) => said(designStateFromSession({ ...maybe, ...extra }, { legacyMaxMotorLengthM: null }).restoreNotes);
+    expect(reopen({})).toHaveLength(1);
+    expect(reopen({ cdx1StagingVersion: 1 })).toEqual([]);
     // From before the settings layers (configLayers), when each motor carried its own ignition.
     const { ignitionDefaults: _defaults, ...oldTree } = r.tree;
     const unlayered = r.configs.map(({ motors, ignitions: _ignitions, ...c }) => ({ ...c, motors: {}, unmatchedRefs: motors })) as unknown as SavedConfig[];
     expect(said(restore({ tree: oldTree, savedConfigs: unlayered }))).toHaveLength(1);
     // As the app writes it and reads it back.
-    const { savedAt: _at, ...design } = session(r);
+    const { savedAt: _at, ...design } = maybe;
     saveSessionDebounced(design);
     flushSession();
     const loaded = loadSession()!;
-    expect(loaded.savedConfigs).toHaveLength(r.configs.length);
+    expect(loaded.savedConfigs).toHaveLength(maybe.savedConfigs!.length);
     expect(said(designStateFromSession(loaded, { legacyMaxMotorLengthM: null }).restoreNotes)).toEqual([]);
   });
 

@@ -439,8 +439,8 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       const event = String(stage['separationEvent'] ?? 'ejection');
       const delay = num(stage, 'separationDelay', 0);
       const engine = Boolean(exportedEngines[i]);
-      // A refused save writes no staging: nothing to compare with.
-      if (staging[i] && (event !== (engine ? 'burnout' : 'ejection') || (!engine && delay !== 0)))
+      // A refused save writes no file, so it states no separation.
+      if (refused === null && staging[i] && (event !== (engine ? 'burnout' : 'ejection') || (!engine && delay !== 0)))
         losses.push(`Separation ${named(stage)}: ${engine ? `${event} separation becomes burnout with ${noticeNumber(staging[i].seconds)} s delay`
           : 'reopens on ejection with 0 s delay because this stage has no exported engine'}.`
           + (delay !== 0 && (!staging[i].stated || !engine) ? ` The ${delay} s delay is not kept.` : ''));

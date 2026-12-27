@@ -139,6 +139,13 @@ describe('parts inside a mass component (OpenRocket 26.11)', () => {
     expect(checked([ring('Outside', { position: at('top', 0.2) }), holder([tube('Motor')])])).toMatchObject({ rings: undefined, tiers: ['information'] });
     // A wider tube beside it already.
     expect(checked([ring('Outside', { position: at('top', 0.104) }), { ...tube('Wide'), outerRadius: 0.008, position: at('top', 0.1) } as ComponentNode, holder([tube('Motor')])])).toMatchObject({ rings: undefined });
+    // Both tubes wider than the ring: its hole ends at its rim, before and after.
+    expect(checked([ring('Outside', { position: at('top', 0.104), outerRadius: 0.005 }), { ...tube('Wide'), outerRadius: 0.008, position: at('top', 0.1) } as ComponentNode,
+      holder([{ ...tube('Motor'), outerRadius: 0.009 } as ComponentNode])])).toMatchObject({ rings: undefined });
+    // Two holders with a tube each, one of them beside the ring: only that one names it.
+    const notes: string[] = [];
+    normalizeTree(tree([ring('Outside', { position: at('top', 0.104) }), holder([tube('Motor')]), mass('Far', 0, at('top', 0.2), [tube('Other')])]), notes);
+    expect(notes.map(note => [/“(\w+)” holds/.exec(note)?.[1], note.includes('Check the diameter and weight of “Outside”')])).toEqual([['Payload', true], ['Far', false]]);
     // Two mass components: the ring of one and the tube of the other stand side by side now.
     expect(checked([holder([ring('Moved')]), mass('Other', 0, at('top', 0.1), [tube('Motor')])])).toMatchObject({ rings: '“Moved”' });
   });

@@ -2152,7 +2152,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       text: `The file sets automatic recovery lengths (OpenRocket 26.11). The app uses fixed lengths now: ${resolved.join('; ')}. `
         + 'They will not follow later changes to the canopy or rocket. Saving .ork writes these numbers. '
         + (Array.from(autoRecoveryLengths.values()).includes('cordLength')
-          ? "The cord uses three times the rocket's length (measured along the main body: side pods and parts that stick out past it are not counted). Its length and mass can differ from desktop OpenRocket. Check it against your hardware."
+          ? "The cord uses three times the rocket's length (measured along the main body: side pods and parts that stick out past it are not counted). Its length and mass can differ from OpenRocket 26.11. Check it against your hardware."
           : '') });
   }
   const storedSimulations = readStoredSimulations(simEls, notes, appFile);

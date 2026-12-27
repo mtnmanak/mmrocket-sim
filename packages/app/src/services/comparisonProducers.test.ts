@@ -1428,10 +1428,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // above” in the line on a balance point outside its stage, and compare no figure.
     // Dec21:S1d-b5 names the motor “above” a stage .CDX1 leaves out: the word, no figure.
     // formatLoss.test covers every way a middle stage can be left out.
-    // CDX1-STAGE-1 and OR2611-9: + 6. The import note prints the two delays and their sum and names a tailwind; the save names a time
-    // from the charge, an ignition set before the separation, and when a motor that stays unlit here lights in the file.
-    // rasaeroFile.test covers ignition before, at and after separation, separation before, at and after the charge, and a flight of each.
-    'services/rasaeroFile.ts': 306,
+    // CDX1-STAGE-1 and OR2611-9: + 8. The import note prints both delays and their sum for every upper motor and names a tailwind; the save
+    // names a time from the charge, an ignition set before the separation, and when a motor that stays unlit here lights in the
+    // file; two are the "<" of a tag and the ">" of a selector that tell who wrote a file. rasaeroFile.test covers ignition before,
+    // at and after separation, separation before, at and after the charge, and a flight of each.
+    'services/rasaeroFile.ts': 308,
     // CDX1-STAGE-1: in a design an older version opened, a separation delay above zero, and the ignition before or after it.
     // cdx1StagingCheck.test covers separation at 0 s, ignition before it, exactly at it and after it. No flight changed.
     'services/cdx1StagingCheck.ts': 7,
@@ -1578,8 +1579,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:S1e-g3 adds static help for a retained listed delay.
     // EXIT-BOUND-1: + 1 explains an exit wider than its motor case; help text, no measured pair.
     // OR2611-2: + 1 explains parts moved out of a mass component; OR2611-7: + 1 the polygon canopy. Help text, no measured pair.
-    // CDX1-STAGE-1: + 2, meaning and remedy for the staging delay of an older import. Help text, no measured pair.
-    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 2,
+    // CDX1-STAGE-1: + 3, meaning and remedy for the staging delay of an older import and of an older .CDX1. Help text, no measured pair.
+    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 3,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     // W3H S4a-g3 reuses the unit-aware limit text for restored and edited

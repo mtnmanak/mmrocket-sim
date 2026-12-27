@@ -15,7 +15,7 @@ import { deployAltitudeText } from '../components/recoveryContext.js';
 import { retainBaseDragDeclaration } from './baseDragImportNotes.js';
 import type { ComponentNode, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import {
-  flownRodAimDeg, importLaunchValue, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE, WIND_MS_RANGE, type LaunchConditions,
+  canonicalRodAimDeg, flownRodAimDeg, importLaunchValue, ROD_ANGLE_DEG_RANGE, ROD_LENGTH_M_RANGE, WIND_MS_RANGE, type LaunchConditions,
 } from './launchConditions.js';
 import { asStageNodes, EMPTY_DESIGN_SAVE_MESSAGE, flownInstanceCount, freshId, mountMotorCount, mountsIn, nameOr, protuberanceFrontalArea } from '../tree/treeModel.js';
 import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelNum, kernelRecoveryCd } from '../tree/kernelDefaults.js';
@@ -362,6 +362,11 @@ export type MachAltTable = [number, number][];
  * not tidiness — the engine's interpolator walks the rows assuming each Mach
  * appears once and ascending. First row wins for a repeated Mach.
  */
+/** The two columns of a Mach-Alt row. RASAero parts them with a comma and a space ("0.42, 1000"), so a decimal comma stands apart ("0,42, 1000"). */
+function machAltFields(raw: string): string[] | undefined {
+  return [raw.split(/,\s+/), raw.split(',')].find(fields => fields.length === 2);
+}
+
 function readMachAltTable(el: XmlElement | null, notes: string[], units: UnitSelection, comma: boolean): MachAltTable | undefined {
   if (!el) return undefined;
   const byMach = new Map<number, number>();
@@ -370,10 +375,8 @@ function readMachAltTable(el: XmlElement | null, notes: string[], units: UnitSel
   for (const item of Array.from(el.querySelectorAll(':scope > Item'))) {
     const raw = item.textContent ?? '';
     if (!raw.trim()) continue;
-    // RASAero parts the columns with a comma and a space ("0.42, 1000"), so a decimal comma stands apart ("0,42, 1000").
-    const spaced = raw.split(/,\s+/);
-    const fields = spaced.length === 2 ? spaced : raw.split(',');
-    if (fields.length !== 2) { dropped++; continue; }
+    const fields = machAltFields(raw);
+    if (!fields) { dropped++; continue; }
     const [machStr, altStr] = fields;
     // Decimal only, as xmlNum: `Number` read "0x10" as Mach 16 and a blank
     // field (", 4750") as Mach 0 (audit 2026-09-22).
@@ -588,7 +591,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     for (const child of Array.from(el.children)) open.push(child);
     if (el.children.length) continue;
     const raw = el.textContent ?? '';
-    for (const field of tag === 'Item' ? raw.split(/,\s+/) : [raw]) {
+    for (const field of tag === 'Item' ? machAltFields(raw) ?? [] : [raw]) {
       const mark = /^\s*[-+]?\d*([.,])\d+(?:[eE][-+]?\d+)?\s*$/.exec(field)?.[1];
       if (mark === '.') written.point++;
       else if (mark) { written.comma++; written.sure ||= !/^\s*[-+]?[1-9]\d{0,2},\d{3}\s*$/.test(field); }
@@ -1528,7 +1531,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   function boosterIncluded(sim: XmlElement, n: number): boolean {
     return (text(sim, `:scope > IncludeBooster${n}`) ?? 'false').toLowerCase() === 'true';
   }
-  let separationCounted: string | undefined;
+  /** Each upper motor that waits for a late separation, with the simulations it stands in. */
+  const separationCounted = new Map<string, number[]>();
   for (const [simIdx, sim] of sims.entries()) {
     const cfgMotors: Record<string, OrkMotorRef> = {};
     const separations: Record<string, SeparationTuple> = {};
@@ -1634,9 +1638,10 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         // 2 s to separation and 0 s to ignition lit the sustainer inside the booster (CDX1-STAGE-1).
         const separation = separations[stages[p.stageIdx + 1]?.id ?? '']?.separationDelay ?? 0;
         p.ref.ignitionDelay = ownDelay + separation;
-        if (separation > 0) separationCounted ??= `RASAero counts an upper stage’s ignition delay from the separation of the stage below it. The app counts it from that stage’s burnout, `
-          + `so it shows and flies the sum: “${noteField(nameOr(above, 'Sustainer'))}” lights ${noticeNumber(ownDelay + separation)} s after burnout`
-          + `${sims.length > 1 ? ` in simulation ${simIdx + 1}` : ''} (${noticeNumber(separation)} s to separation and ${noticeNumber(ownDelay)} s more).`;
+        if (separation > 0) {
+          const times = `“${noteField(nameOr(above, p.stageIdx === 0 ? 'Sustainer' : `Stage ${p.stageIdx + 1}`))}” lights ${noticeNumber(ownDelay + separation)} s after burnout| (${noticeNumber(separation)} s to separation and ${noticeNumber(ownDelay)} s more)`;
+          separationCounted.set(times, [...separationCounted.get(times) ?? [], simIdx + 1]);
+        }
       }
     }
     const cfgId = `rasaero-sim-${simIdx + 1}`;
@@ -1661,7 +1666,17 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       throw new Error(`This file would open as more than ${MAX_ORK_CONFIGURATIONS} flight configurations, past the ${MAX_ORK_CONFIGURATIONS} the app will open. Reduce the simulations in RASAero and save it again.`);
     }
   }
-  if (separationCounted) notes.push(separationCounted);
+  if (separationCounted.size) {
+    const lines = [...separationCounted].map(([times, inSims]) => times.replace('|', sims.length < 2 ? '' : ` in simulation${inSims.length > 1 ? 's' : ''} ${new Intl.ListFormat('en').format(inSims.map(String))}`));
+    notes.push('RASAero counts an upper stage’s ignition delay from the separation of the stage below it. The app counts it from that stage’s burnout, '
+      + `so it shows and flies the sum: ${lines.slice(0, 6).join('; ')}${lines.length > 6 ? `; and ${lines.length - 6} more` : ''}.`);
+    // RASAero writes <CP> into its design, desktop OR 24.12 and the app up to v0.271 wrote <CD>. Both passed the design's own delay on,
+    // counted from burnout. Such a file is still read as RASAero reads it: made from a RASAero file, its delays are RASAero's own.
+    const states = (tag: string) => design.querySelector(`:scope > ${tag}`) !== null;
+    if (states('CD') && !states('CP')) cautionNote(notes, 'I11.rasaero-old-writer',
+      'The app (up to v0.271) or desktop OpenRocket wrote this .CDX1 file, not RASAero. They gave the ignition delay of an upper motor as counted from burnout. '
+      + 'If the file was made from a design of your own, that motor lights too late here and in RASAero: open the design itself and save the .CDX1 again, or correct the ignition delay on Motors & Configuration.');
+  }
   // Which configuration to open. The first engine-carrying simulation is the
   // natural choice, but a RASAero file's first <Simulation> is often a
   // sustainer-only study — `<IncludeBooster1>False</IncludeBooster1>`, or a
@@ -2420,7 +2435,8 @@ type Cdx1RodAim = Pick<LaunchConditions, 'launchRodAimDeg' | 'launchRodAngleDeg'
 
 /** RASAero's one way to state a rail that leans away from the wind: a negative wind speed (Users Manual p. 78). A calm has no sign. */
 function cdx1Tailwind(launch: Cdx1RodAim): boolean {
-  return (launch.windAverage ?? 0) > 0 && Math.abs(flownRodAimDeg(launch) ?? 0) > 90;
+  const aim = launch.launchRodAimDeg;
+  return (launch.windAverage ?? 0) > 0 && typeof aim === 'number' && Number.isFinite(aim) && Math.abs(canonicalRodAimDeg(aim)) > 90;
 }
 
 /** Tree order chooses the two recovery devices the format can carry. */
@@ -3712,7 +3728,7 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
   if (surfaceNote) notes?.push(surfaceNote);
   if (hasCustom) notes?.push(`Custom surface roughness is saved as a single RASAero surface preset for the whole rocket (${surface}). Save as .ork to keep per-part values.`);
   emit(`<Surface>${surface}</Surface>`);
-  emit('<CD>0</CD>');
+  emit('<CP>0</CP>'); // RASAero's own field. <CD> stood here up to v0.271, as in desktop OR 24.12, and the reader tells those files by it.
   emit('<ModifiedBarrowman>False</ModifiedBarrowman>');
   emit('<Turbulence>False</Turbulence>');
   // THE NOZZLE EXIT DIAMETER, which this exporter used to write as six zeros.
