@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { parse } from 'postcss';
 import { BROWSER_REQUIREMENTS, browserRequirementMessage, INSECURE_CONTEXT_REQUIREMENTS, supportsBrowserRuntime } from './browserSupport.js';
 
@@ -157,4 +157,12 @@ it('keeps Results launch guidance and the flight bundle width without :has', () 
   expect(help('compact')).toBe('none');
   expect(declarations('.modal-card.flight-bundle-dialog')['max-width']).toBe('760px');
   expect(declarations('.modal-card.flight-bundle-dialog').width).toBe('min(760px, 100%)');
+});
+
+it('ships no regular expression with a lookbehind, which Safari before 16.4 refuses while the app loads', () => {
+  const root = join(import.meta.dirname, '..');
+  const shipped = readdirSync(root, { recursive: true, encoding: 'utf8' })
+    .filter(file => /\.(?:tsx?|mjs|js)$/.test(file) && !/\.test\.|testSupport|\.d\.m?ts$/.test(file));
+  expect(shipped.length).toBeGreaterThan(400);
+  expect(shipped.filter(file => /\(\?<[=!]/.test(readFileSync(join(root, file), 'utf8')))).toEqual([]);
 });
