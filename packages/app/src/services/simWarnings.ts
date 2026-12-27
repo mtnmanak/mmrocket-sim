@@ -54,6 +54,7 @@ export const WARNING_LABEL: Record<string, string> = lookupTable({
   MOTOR_TOO_LONG: 'Motor longer than available room',
   MOTOR_TOO_WIDE: 'Motor wider than mount',
   PLUGGED_CHARGE_MISSING: 'Missing motor ejection charge',
+  STAGE_SEPARATION_TRIGGER_MISSING: 'Missing stage separation trigger',
   ASYMMETRIC_THRUST_LONE: 'Off-axis lone burn',
   ASYMMETRIC_THRUST_DANGER: 'Unbalanced thrust',
   ASYMMETRIC_THRUST_CAUTION: 'Unbalanced thrust',
@@ -62,7 +63,7 @@ export const WARNING_LABEL: Record<string, string> = lookupTable({
   NO_RECOVERY_DEVICE: 'No recovery device — the rocket can hit the ground at high speed',
   RECOVERY_LAUNCH_ROD: 'Recovery device deployed while still on the launch guide',
   // BasicEventSimulationEngine measures total ground speed. The report checks
-  // the first opening on airspeed and later openings on descent when available.
+  // each opening on airspeed when available.
   RECOVERY_HIGH_SPEED: HIGH_SPEED_DEPLOYMENT,
   HighSpeedDeployment: HIGH_SPEED_DEPLOYMENT,
   LargeAOA: 'Large angle of attack — the rocket flew notably sideways to its path',
@@ -208,7 +209,7 @@ function highSpeedDeployment(units: UnitSelection, limits: Partial<SafetyLimits>
     };
     advice = `It prefers ${limit(low, preferred, 'preferred limit')} or less and cautions up to ${limit(high, upper, 'caution ceiling')}.`;
   }
-  return `Recovery device opened faster than the simulator’s fixed ${noticeQuantity('velocity', 20, units, { digits: units.velocity === 'ft/s' ? 1 : undefined, otherDigits: units.velocity === 'm/s' ? 1 : undefined, defined: { value: 20, symbol: 'm/s' } })} over the ground. The report uses airspeed for the first opening when available (ground speed otherwise) and descent rate for later openings (ground speed when that rate is unavailable). ${advice} Ground speed at opening`;
+  return `Recovery device opened faster than the simulator’s fixed ${noticeQuantity('velocity', 20, units, { digits: units.velocity === 'ft/s' ? 1 : undefined, otherDigits: units.velocity === 'm/s' ? 1 : undefined, defined: { value: 20, symbol: 'm/s' } })} over the ground. The report uses airspeed at each opening when available. Without it, the first opening uses ground speed and later openings fall back to vertical speed, then ground speed. ${advice} Ground speed at opening`;
 }
 
 function warningLabel(key: string, units: UnitSelection, limits?: Partial<SafetyLimits>): string | undefined {
@@ -221,7 +222,7 @@ function warningLabel(key: string, units: UnitSelection, limits?: Partial<Safety
 /** D7: classify stable event keys, never priority or translated English. The
  * fixed 20 m/s deployment flag is not the report's upper opening limit. */
 export function warningTier(key: string): NoteTier {
-  if (['MOTOR_TOO_LONG', 'MOTOR_TOO_WIDE', 'PLUGGED_CHARGE_MISSING', 'ASYMMETRIC_THRUST_LONE'].includes(key)) return 'caution';
+  if (['MOTOR_TOO_LONG', 'MOTOR_TOO_WIDE', 'PLUGGED_CHARGE_MISSING', 'STAGE_SEPARATION_TRIGGER_MISSING', 'ASYMMETRIC_THRUST_LONE'].includes(key)) return 'caution';
   if (key === 'ASYMMETRIC_THRUST_DANGER') return 'danger';
   if (key === 'ASYMMETRIC_THRUST_CAUTION' || key === 'ASYMMETRIC_THRUST_UNKNOWN') return 'caution';
   if (['NO_RECOVERY_DEVICE', 'RECOVERY_LAUNCH_ROD', 'TUMBLE_UNDER_THRUST', 'SIM_ABORT', 'INCOMPLETE_FLIGHT', LATE_IGNITION_CODE].includes(key)) return 'danger';

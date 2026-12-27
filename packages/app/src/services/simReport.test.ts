@@ -296,6 +296,92 @@ it('preserves absent simulation warnings when a missed ignition has no confirmed
   expect(run.simWarnings).toBeUndefined();
 });
 
+it.each([
+  ['automatic', 0], ['automatic', 0.001], ['ejectioncharge', 0], ['ejectioncharge', 0.001],
+] as const)('Dec21:BX26-3 reports a missed %s ignition at separation delay %s', (event, delay) => {
+  const staged: RocketTree = { components: [
+    { type: 'stage', id: 'upper', children: [
+      { type: 'innertube', id: 'sustainer', name: 'Upper motor', motorMount: true },
+    ] },
+    { type: 'stage', id: 'lower', name: 'Booster', separationEvent: 'burnout', children: [
+      { type: 'innertube', id: 'booster', motorMount: true },
+      { type: 'parachute', id: 'booster-chute', name: 'Booster chute', deployEvent: 'ejection' },
+    ] },
+  ] };
+  const result = fakeResult();
+  result.events = [{ type: 'IGNITION', time: 0, motorMountId: 'booster' },
+    { type: 'BURNOUT', time: 2, motorMountId: 'booster' },
+    { type: 'STAGE_SEPARATION', time: 2 + delay, sourceId: 'lower' }, { type: 'GROUND_HIT', time: 11 }];
+  const report = () => buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Test', execMs: 1,
+    advisoryTree: staged, advisoryMotors: [['booster', testMotor(false, Infinity)],
+      ['sustainer', { ...testMotor(false, 3), ignition: { event, delay: 0 } }]] });
+  const run = report();
+  expect(flightNotes(run, INITIAL_UNITS).comments).toContainEqual(expect.objectContaining({
+    tier: 'danger', text: expect.stringMatching(/Upper motor.*did not ignite/),
+  }));
+  const cause = run.simWarnings?.find(w => w.key === 'PLUGGED_CHARGE_MISSING')?.message;
+  expect(cause).toContain('Booster chute');
+  expect(cause?.includes('Upper motor')).toBe(delay > 0);
+  expect(run.pluggedChargeConsequences?.some(text => text.includes('did not separate'))).toBe(false);
+  result.events.splice(2, 0, { type: 'IGNITION', time: 2, motorMountId: 'sustainer' },
+    { type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 2, sourceId: 'booster-chute' });
+  expect(report().pluggedChargeConsequences).toBeUndefined();
+});
+
+it.each(['ignition', 'burnout', 'ejection'] as const)('Dec21:BX26-2 reports an attached stage waiting for %s only after landing', separationEvent => {
+  const tree: RocketTree = { components: [
+    { type: 'stage', id: 'upper', children: [{ type: 'innertube', id: 'main', motorMount: true }] },
+    { type: 'stage', id: 'booster', name: 'Booster', separationEvent, children: [
+      { type: 'innertube', id: 'lower', motorMount: true },
+      { type: 'parachute', id: 'other', name: 'Electronic backup', deployEvent: 'altitude' },
+    ] },
+  ] };
+  const result = fakeResult();
+  const lit = { type: 'IGNITION', time: 0, motorMountId: 'main' }, landed = { type: 'GROUND_HIT', time: 11 };
+  const assigned: [string, MountMotor][] = [['main', { ...testMotor(false, 3), ignition: { event: 'launch', delay: 0 } }]];
+  const report = () => buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Test', execMs: 1,
+    advisoryTree: tree, advisoryMotors: assigned, flownRecovery: flownRecoveryDevices(tree) });
+  const missing = () => report().simWarnings?.find(w => w.key === 'STAGE_SEPARATION_TRIGGER_MISSING');
+  result.events = [lit, landed];
+  const run = report();
+  expect(missing()?.message).toContain('no motor is loaded in that stage');
+  expect(flightNotes(run, INITIAL_UNITS).comments).toContainEqual(expect.objectContaining({
+    tier: 'danger', text: expect.stringMatching(/“Booster” did not separate.*remained attached/),
+  }));
+  expect(commentsOf(run).filter(note => note.text.includes('did not open in flight')).map(note => note.text))
+    .toEqual([expect.stringContaining('Electronic backup')]);
+  assigned.push(['lower', { ...testMotor(false, 3), ignition: { event: 'never', delay: 0 } }]);
+  expect(missing()?.message).toContain('its motors never ignite');
+  result.events = [lit];
+  expect(missing()).toBeUndefined();
+  result.events = [{ type: 'SIM_ABORT', time: 0, cause: 'NO_MOTORS_FIRED' }];
+  expect(missing()).toBeUndefined();
+  result.events = [lit, { type: 'STAGE_SEPARATION', time: 2, sourceId: 'booster' }, landed];
+  expect(missing()).toBeUndefined();
+});
+
+it('Dec21:S4a-b5 reports the observed separation that cuts off burnout ignition', () => {
+  const tree: RocketTree = { components: [
+    { type: 'stage', id: 'upper', children: [{ type: 'innertube', id: 'upper-mount', name: 'Airstart mount', motorMount: true }] },
+    { type: 'stage', id: 'booster', separationEvent: 'launch', separationDelay: 1, children: [
+      { type: 'innertube', id: 'booster-mount', motorMount: true },
+    ] },
+  ] };
+  const result = fakeResult();
+  const report = () => buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Test', execMs: 1,
+    advisoryTree: tree, advisoryMotors: [
+      ['booster-mount', testMotor(false, 3)], ['upper-mount', { ...testMotor(false, 3), ignition: { event: 'burnout', delay: 0 } }],
+    ] });
+  const notes = () => flightNotes(report(), INITIAL_UNITS).comments.filter(note => note.type === 'burnout-ignition-cut-off');
+  const split = { type: 'STAGE_SEPARATION', time: 1, sourceId: 'booster' };
+  result.events = [{ type: 'IGNITION', time: 0, motorMountId: 'booster-mount' }, split, { type: 'GROUND_HIT', time: 11 }];
+  expect(notes()).toEqual([expect.objectContaining({ tier: 'danger', text: expect.stringMatching(/Airstart mount.*before its motor burnout/) })]);
+  result.events.splice(1, 1);
+  expect(notes()).toEqual([]);
+  result.events.splice(1, 0, split, { type: 'IGNITION', time: 2, motorMountId: 'upper-mount' });
+  expect(notes()).toEqual([]);
+});
+
 it.each(['burnout', 'ejectioncharge'] as const)('r2 omits zero-delay advice for an unlit launch-stage %s mount', event => {
   const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [
     { type: 'innertube', id: 'a', motorMount: true }, { type: 'parachute', deployEvent: 'ejection' },
@@ -3461,6 +3547,31 @@ describe('WIND IS NOT AN OPENING SHOCK (services-rest-1)', () => {
     expect(run.comments).not.toMatch(/hard opening/);
   });
 
+  it.each([0, 28])('Dec21:S7a-b3 uses measured airspeed when lateral airspeed at the main is %s m/s', sideways => {
+    const descent = sideways === 0 ? 20.8 : 10;
+    const sound = 340;
+    const wind = 5;
+    const result = dualDeployResult(descent, 4, wind);
+    const opening = result.events.find(event => event.source === 'Main')!;
+    if (sideways) opening.time = 7.5;
+    const atMain = result.series.time.indexOf(opening.time);
+    result.series['Vz'] = result.series.time.map(() => -descent);
+    result.series['Vs'] = result.series.time.map(() => sound);
+    result.series.mach[atMain] = Math.hypot(descent, sideways) / sound;
+    result.series.velocity[atMain] = Math.hypot(descent, wind - sideways);
+    const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'DD', execMs: 1 });
+    const main = run.deployments[1]!;
+    expect(main.velocityAtDeployment).toBeCloseTo(Math.hypot(descent, sideways), 3);
+    expect(main.openingSpeedBasis).toBe('airspeed');
+    expect(main.openingOk).toBe(sideways === 0);
+    if (sideways) {
+      expect(run.comments).toMatch(/Main opens.*hard opening/);
+      expect(run.comments).not.toContain('The opening check uses');
+      expect(run.comments).toContain('over the ground');
+    }
+    expect(commentsOf(run).find(note => note.text.startsWith('Main opens'))?.text ?? '').not.toContain('wind drift');
+  });
+
   it('the allowed drogue rate no longer shrinks as the wind rises', () => {
     // Before: the effective ceiling was sqrt(21.34^2 - w^2) — 20.74 m/s at 5 m/s
     // of wind, 18.9 at 10, 15.2 (the very bottom of the sizing panel's drogue band) at 15.
@@ -3475,7 +3586,17 @@ describe('WIND IS NOT AN OPENING SHOCK (services-rest-1)', () => {
     expect(run.deployments[1]!.openingOk).toBe(false);
     expect(run.safeDeployment).toBe(false);
     expect(run.comments).toMatch(/Main opens at 30 m\/s \(98 ft\/s\)/);
+    expect(run.comments).toContain('The opening check uses the vertical speed fallback.');
     expect(run.comments).toMatch(/over the ground/);
+  });
+
+  it('labels a hard first opening judged on ground speed', () => {
+    const result = dualDeployResult(20.8, 4, 5);
+    const opening = result.events.find(event => event.source === 'Drogue')!;
+    result.series.velocity[result.series.time.indexOf(opening.time)] = 30;
+    const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'DD', execMs: 1 });
+    expect(run.deployments[0]!.openingSpeedBasis).toBe('ground');
+    expect(run.comments).toMatch(/Drogue opens.*The opening check uses the ground speed fallback\./);
   });
 
   it('the FIRST device is still judged on ground speed — nothing has slowed it to the wind yet', () => {

@@ -2126,6 +2126,18 @@ it('S3a-g7 keeps recovery tables reachable and preserves the quoted vented Cd ce
 });
 
 it.each([
+  ['airspeed', ''], ['vertical', ' (vertical speed fallback)'], ['ground', ' (ground speed fallback)'],
+] as const)('Dec21:S7a-b3 shows the expected Opens at cell for %s', (openingSpeedBasis, suffix) => {
+  const saved = run();
+  saved.deployments = [{ ...preV099Deployment, openingSpeedBasis }];
+  render(<SimRunDetails run={saved} />);
+  const recovery = host.querySelector('[aria-label="Recovery deployments"]')!;
+  const opensAt = [...recovery.querySelectorAll('th')].find(header => header.textContent?.startsWith('Opens at'))!;
+  const cell = recovery.querySelector<HTMLTableRowElement>('tbody tr')?.cells[opensAt.cellIndex];
+  expect(cell?.textContent).toBe(`4.20${suffix}`);
+});
+
+it.each([
   ['in', '4.81 in [122.174 mm]'],
   ['mm', '122.174 mm'],
 ] as const)('S3b-15 and S3b-g6 display vent diameter in %s with field precision', (length, vent) => {
@@ -2562,8 +2574,13 @@ it('preserves default reports, exports and sizing with the Dec21:BX-27 wording',
   const flight = fakeResult();
   const landing = units.uiToSi('velocity', 'ft/s', 22);
   flight.series['Vz'] = flight.series.time.map((_, index) => index === flight.series.time.length - 1 ? -landing : 0);
+  const soundSpeed = 256;
+  const openingIndex = flight.series.time.indexOf(7);
+  flight.series['Vs'] = flight.series.time.map(() => soundSpeed);
+  flight.series.mach[openingIndex] = flight.series.velocity[openingIndex]! / soundSpeed;
   flight.summary.groundHitVelocity = landing;
   const legacy = flownAtBaseVersion({ ...run(flight), id: 'default-fixture', when: 0 });
+  expect(legacy.deployments?.[0]?.openingSpeedBasis).toBe('airspeed');
   render(<SimRunDetails run={legacy} />);
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
   const labels = [...host.querySelectorAll('tr')].flatMap(row => {

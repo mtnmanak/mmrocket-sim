@@ -1,7 +1,7 @@
 import { knownNoteType, type NoteType } from './noteTypes.js';
 import { noteField, noteText } from './noteField.js';
 import { nameIncludesMotorDelay } from './designationText.js';
-import { flownLoadoutText, runMotorName, hasLegacyLaunchPeers, launchMountCountsMatch, recordedScalarIgnition, validBatchMounts } from './batchLoadout.js';
+import { flownLoadoutText, mountNamesOf, runMotorName, hasLegacyLaunchPeers, launchMountCountsMatch, recordedScalarIgnition, validBatchMounts } from './batchLoadout.js';
 import { NO_LIFTOFF_ABORT_DETAIL } from './guideExitValues.js';
 import { scanWindAngleReserve, scanWindAngleReserveAsync, type WindAngleReserve, type WindReserveRocket, type WindReserveScan } from './windAngleReserve.js';
 import { noticeEqual, INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
@@ -44,7 +44,7 @@ import { affectsRollInertia, hasRecoveryRadialOffset, hasRollForcing } from './r
 import { affectsBurningNozzles, affectsNozzleFade, affectsPodsOnlyBase, affectsStrapOnNozzle } from './revisionNozzle.js';
 import { affectsSupersonicBoatTail, boatTailRunReached, usesSupersonicBoatTail } from './revisionBoatTail.js';
 import { completedRecoveryEvents, type RecoveryEvent } from './recoveryMass.js';
-import { branchLandings, flightLimitAdvice, groundWindAdvice, peakAirspeed, pluggedChargeFlightAdvice, zeroDelayRecoveryAdvice } from './flightAdvisories.js';
+import { BURNOUT_CUTOFF, branchLandings, flightLimitAdvice, groundWindAdvice, ignitionCutOffBySeparation, peakAirspeed, pluggedChargeFlightAdvice, zeroDelayRecoveryAdvice } from './flightAdvisories.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { cachedCurveFallbackNote } from './thrustcurve.js';
 import { BASE_DRAG_MARGIN_NOTE } from './baseDragImportNotes.js';
@@ -586,20 +586,12 @@ export interface DeploymentReport {
   sourceId?: string;
   time: number;
   altitude: number | null;
-  /**
-   * Speed when this device opened (opening shock) — the AIRSPEED the canopy
-   * met, so the opening-shock limit is judged on the same quantity it is
-   * written about. The first group uses Mach times local sound speed when
-   * available, with ground speed as fallback. For every device after it the
-   * rocket has been descending under the previous canopy, where drag relaxes
-   * the horizontal component to the wind within a fraction of a second
-   * (AbstractEulerStepper.java:196,214) — the ground speed there is
-   * √(v_z² + w²) and the vertical rate is the airspeed. See
-   * `groundSpeedAtDeployment` for the figure this replaced.
-   */
+  /** Airspeed at opening, or the fallback identified by openingSpeedBasis. */
   velocityAtDeployment: number | null;
+  openingSpeedBasis?: 'airspeed' | 'vertical' | 'ground';
   /**
-   * Speed over the ground at the same instant — opening speed plus wind drift.
+   * Speed over the ground at opening. Wind changes the velocity vector, so
+   * this speed can be higher or lower than the speed through the air.
    * Kept beside `velocityAtDeployment` for the same reason `groundSpeed` sits
    * beside `descentRate`: it is a real number a reader can see elsewhere, and
    * it must not look like a contradiction. Absent on runs stored before this
@@ -2439,11 +2431,19 @@ export function recoveryDeploymentGroups(events: readonly { time: number }[]) {
 }
 
 /** Per-device deployments for ONE flight branch (drogue/main ordering). */
-function firstOpeningAirspeedAt(series: FlightSeries, time: number): number | null {
+function openingAirspeedAt(series: FlightSeries, time: number): number | null {
   const mach = at(series.time, series.mach, time);
   const sound = at(series.time, series['Vs'] ?? [], time);
-  return mach !== null && sound !== null && Number.isFinite(mach) && Number.isFinite(sound) && sound > 0
-    ? Math.abs(mach * sound) : null;
+  if (mach === null || sound === null || mach < 0 || sound <= 0) return null;
+  const speed = mach * sound;
+  return Number.isFinite(speed) ? speed : null;
+}
+
+/** Airspeed is the default. Label only the fallbacks. */
+export function deploymentSpeedBasisLabel(d: DeploymentReport): string | undefined {
+  if (d.openingSpeedBasis === 'vertical') return 'vertical speed fallback';
+  if (d.openingSpeedBasis === 'ground') return 'ground speed fallback';
+  return undefined;
 }
 
 function extractDeployments(
@@ -2470,8 +2470,8 @@ function extractDeployments(
    * 64 m/s (210 ft/s) in free fall, flagged "drogue descent too fast", on a
    * rocket that came down under both canopies. So devices are grouped by
    * time: every device in the last group is a landing device, each group's
-   * descent is read once, before the NEXT group opens, and only the first
-   * group's opening uses measured airspeed, with ground speed as fallback.
+   * descent is read once, before the NEXT group opens. Every device is
+   * graded on the airspeed at its opening when it is available.
    */
   const { groupOf, groupStart } = recoveryDeploymentGroups(deployEvents);
   const lastGroup = groupStart.length - 1;
@@ -2480,29 +2480,17 @@ function extractDeployments(
     const group = groupOf[i]!;
     const isLanding = group === lastGroup;
     const vGroundRaw = at(series.time, series.velocity, ev.time);
-    const groundSpeedAtDeployment = vGroundRaw === null ? null : Math.abs(vGroundRaw);
-    /**
-     * WIND IS NOT AN OPENING SHOCK — the same misattribution v0.100 removed
-     * from the descent rate, two lines below and left unfixed here.
-     *
-     * `series.velocity` is TYPE_VELOCITY_TOTAL, speed over the GROUND. For the
-     * FIRST device the rocket is still flying its own trajectory, so Mach
-     * times local sound speed measures the air meeting it. For every device AFTER it the rocket has spent the
-     * whole previous descent under canopy, where drag has relaxed its
-     * horizontal velocity to the wind — so the ground speed is √(v_z² + w²)
-     * and the wind was being charged against `limits.maxDeploymentVelocity`.
-     *
-     * Measured consequence: with the owner's reference 5 m/s wind, a drogue
-     * descending at 20.8 m/s — INSIDE the app's own preferred drogue rate,
-     * which tops out at 21.34 — made the main report √(20.8²+5²) = 21.39 and
-     * fail, painting a red "hard opening" and a failed "Safe deployment" on a
-     * main that met the air at 20.8 m/s (68 ft/s). The effective allowed drogue
-     * rate fell to √(21.34² − w²): 20.74 m/s at 5 m/s of wind, 18.9 at 10,
-     * 15.2 — the very bottom of the sizing panel's drogue band — at 15.
-     */
-    const vDeploy = group === 0
-      ? (firstOpeningAirspeedAt(series, ev.time) ?? vGroundRaw)
-      : (verticalRateAt(series, ev.time) ?? vGroundRaw);
+    const groundSpeedAtDeployment = vGroundRaw === null || !Number.isFinite(vGroundRaw) ? null : Math.abs(vGroundRaw);
+    // Dec21:S7a-b3. Mach uses the full air-relative velocity under canopy too
+    // (AbstractEulerStepper). A settled drogue drifts with the wind and meets
+    // the air at its vertical rate. A main opening sooner can still see side
+    // flow, which a vertical reading alone can miss. Keep the previous
+    // fallbacks for telemetry without usable Mach or sound speed.
+    const airspeed = openingAirspeedAt(series, ev.time);
+    const vertical = airspeed === null && group > 0 ? verticalRateAt(series, ev.time) : null;
+    const vDeploy = airspeed ?? vertical ?? groundSpeedAtDeployment;
+    const openingSpeedBasis = airspeed !== null ? 'airspeed' : vertical !== null ? 'vertical'
+      : groundSpeedAtDeployment !== null ? 'ground' : undefined;
     // The instant this device's descent is settled: at the ground hit, or just
     // before the next GROUP opens. GROUND_HIT rather than the last SAMPLE: with a
     // device still queued at impact the kernel stores one extra all-zero sample
@@ -2530,6 +2518,7 @@ function extractDeployments(
       time: ev.time,
       altitude: at(series.time, series.altitude, ev.time),
       velocityAtDeployment: vDeploy,
+      ...(openingSpeedBasis ? { openingSpeedBasis } : {}),
       groundSpeedAtDeployment,
       descentRate,
       groundSpeed,
@@ -3374,6 +3363,17 @@ export function buildSimRun(input: {
   const chargeWarnings: EngineWarning[] = pluggedCharge?.cause
     ? [{ key: 'PLUGGED_CHARGE_MISSING', priority: 'NORMAL', message: pluggedCharge.cause }] : [];
   if (pluggedCharge) for (const consequence of pluggedCharge.consequences) say(consequence.type, consequence.text, 'warning');
+  for (const stage of pluggedCharge?.missingStageTriggers ?? []) {
+    chargeWarnings.push({ key: 'STAGE_SEPARATION_TRIGGER_MISSING', priority: 'NORMAL', message: stage.caution });
+    say('plugged-separation-consequence', stage.danger, 'warning');
+  }
+  if (input.advisoryTree && tGround !== null && !result.events.some(e => e.type === 'SIM_ABORT')) {
+    const cutOff = ignitionCutOffBySeparation(input.advisoryTree, installedMounts(input.advisoryMotors ?? [], input.refusedMountIds), result.events)
+      .filter(id => !ignited.has(id));
+    const names = cutOff.length ? input.advisoryMountNames ?? mountNamesOf(motorMounts(input.advisoryTree), noteField) : {};
+    for (const id of cutOff) say('burnout-ignition-cut-off', `The motor in “${noteField(ownEntry(names, id) ?? 'Motor mount')}” did not ignite. `
+      + `${BURNOUT_CUTOFF} The rocket carried that motor unburned. Check the ignition and separation settings.`, 'warning');
+  }
   if (input.advisoryTree) for (const [id, mm] of input.advisoryMotors ?? []) {
     if (didNotIgnite(id, mm) || input.refusedMountIds?.includes(id)) continue;
     const flown = input.delayResolution?.mounts.find(m => m.mountId === id)?.flownDelay;
@@ -3521,26 +3521,21 @@ export function buildSimRun(input: {
       fast ? 'warning' : 'caution', rate);
     }
   };
+  const sayOpening = (d: DeploymentReport, prefix = '') => {
+    if (d.openingOk !== false && d.openingOk !== 'caution') return;
+    const opening = Math.abs(d.velocityAtDeployment!);
+    const personalOpening = custom('maxDeploymentVelocity') || custom('warnDeploymentVelocity');
+    const ground = d.groundSpeedAtDeployment;
+    const over = ground != null && Math.abs(ground - opening) > 0.1
+      ? ` It is moving ${personalOpening ? formatCustomSafetySpeed(ground, units.velocity) : speed(ground)} over the ground.` : '';
+    const basis = deploymentSpeedBasisLabel(d);
+    const hard = d.openingOk === false;
+    sayDevice('opening-speed', d, (who, many) => `${prefix}${who} ${many ? 'open' : 'opens'} ${openingText(opening, hard)}`
+      + (basis ? ` The opening check uses the ${basis}.` : '')
+      + over + ` ${openingPolicy(deploymentRole(d), limits).expectation} These speed limits do not rate your recovery hardware.`, hard ? 'warning' : 'caution', opening);
+  };
   for (const d of deployments) {
-    if (d.openingOk === false || d.openingOk === 'caution') {
-      // Names the ground speed too when the two differ, for the reason the
-      // landing sentence below does: both figures are on screen in the
-      // deployment table, and a sentence quoting only one reads as a
-      // contradiction of the other.
-      const air = Math.abs(d.velocityAtDeployment!);
-      // With a personal opening bound the airspeed prints at the limits'
-      // precision; the ground speed must too, or it can print below it.
-      const personalOpening = custom('maxDeploymentVelocity') || custom('warnDeploymentVelocity');
-      const over = d.groundSpeedAtDeployment != null && d.groundSpeedAtDeployment - air > 0.1
-        ? ` It is moving ${personalOpening ? formatCustomSafetySpeed(d.groundSpeedAtDeployment, units.velocity) : speed(d.groundSpeedAtDeployment)} over the ground, the rest of that being wind drift.`
-        : '';
-      // Three tiers since 2026-09-07: preferred to 70 ft/s, caution to 90,
-      // warning above. The sentence says which it is rather than leaving the
-      // reader to compare two numbers.
-      const hard = d.openingOk === false;
-      sayDevice('opening-speed', d, (who, many) => `${who} ${many ? 'open' : 'opens'} ${openingText(air, hard)}`
-        + over + ` ${openingPolicy(deploymentRole(d), limits).expectation} These speed limits do not rate your recovery hardware.`, hard ? 'warning' : 'caution', air);
-    }
+    sayOpening(d);
     sayDrogueDescent(d);
     if (d.descentOk === false && d.isLanding) {
       // The app's strongest claim about a design has to carry its own
@@ -3641,14 +3636,7 @@ export function buildSimRun(input: {
     }
     for (const d of b.deployments) {
       sayDrogueDescent(d, `${noteField(b.name)}: `);
-      if (d.openingOk === false || d.openingOk === 'caution') {
-        // Same three tiers as the sustainer's own devices, above.
-        const v = Math.abs(d.velocityAtDeployment!);
-        const hard = d.openingOk === false;
-        sayDevice('opening-speed', d, (who, many) => `${noteField(b.name)}: ${who} ${many ? 'open' : 'opens'} ${openingText(v, hard)}`
-          + ` ${openingPolicy(deploymentRole(d), limits).expectation} These speed limits do not rate your recovery hardware.`,
-        hard ? 'warning' : 'caution', v);
-      }
+      sayOpening(d, `${noteField(b.name)}: `);
     }
     flushDevices(b);
   }
@@ -3732,7 +3720,7 @@ export function buildSimRun(input: {
     launchStaticMarginPct,
     altitudeAtDeployment,
     velocityAtDeployment,
-    ...(velocityAtDeployment !== null && (!deployments[0] || firstOpeningAirspeedAt(series, deployments[0].time) === null)
+    ...(velocityAtDeployment !== null && deployments[0]?.openingSpeedBasis !== 'airspeed'
       ? { storedDeploymentBasis: 'unknown' as const } : {}),
     lastDeploymentGroundSpeed: summary.deploymentVelocity !== null && Number.isFinite(summary.deploymentVelocity)
       && summary.deploymentVelocity >= 0 ? summary.deploymentVelocity : null,
@@ -3763,7 +3751,7 @@ export function buildSimRun(input: {
     ...(result.warnings !== undefined || chargeWarnings.length > 0 || stopWarnings.length > 0 || thrustWarnings.length > 0 || fitWarnings.length > 0
       ? { simWarnings: warnings }
       : {}),
-    ...(pluggedCharge ? { pluggedChargeConsequences: pluggedCharge.consequences.map(note => note.text) } : {}),
+    ...(pluggedCharge?.consequences.length ? { pluggedChargeConsequences: pluggedCharge.consequences.map(note => note.text) } : {}),
     landingDistanceM: drift.distanceM,
     landingBearingDeg: drift.bearingDeg,
     maxRollRateRadS,

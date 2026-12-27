@@ -6,11 +6,11 @@ import type { MountMotor } from '../model/design.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { INITIAL_UNITS, noticeEqual, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
-import { hasIgnitionSourceStage, motorMounts, nameOr, stages } from '../tree/treeModel.js';
+import { hasIgnitionSourceStage, ignitionChargeContext, missingIgnitionCharge, motorMounts, nameOr, stages } from '../tree/treeModel.js';
 import { separationEventOrDefault } from '../tree/sanitize.js';
 import type { DelayResolution } from './autoDelaySolver.js';
 import { mountNamesOf } from './batchLoadout.js';
-import { knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
+import { hasNoMotorsFiredAbort, knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
 
 /** Read landings in branch order so a branch can inherit its parent's touchdown. */
 export function branchLandings<T extends { events?: readonly FlightEvent[] }>(branches: readonly T[]) {
@@ -101,6 +101,19 @@ export function zeroDelayRecoveryAdvice(
 
 type ChargeMotor = readonly [string, MountMotor];
 type ChargeTarget = { id: string; name: string; kind: 'recovery' | 'ignition' | 'separation'; scope: string; automatic?: boolean };
+type MotorSeparation = { id: string; name: string; trigger: 'ignition' | 'burnout' | 'ejection' };
+type SeparationCause = 'empty' | 'unlit' | 'plugged';
+
+const SEPARATION_TRIGGER: Record<MotorSeparation['trigger'], string> = {
+  ignition: 'its own motor ignition', burnout: 'its own motor burnout', ejection: 'its own motor ejection charge',
+};
+const SEPARATION_CAUSE: Record<SeparationCause, string> = {
+  empty: 'no motor is loaded in that stage', unlit: 'its motors never ignite', plugged: 'its motors that can ignite are plugged',
+};
+
+export function stageSeparationCause(trigger: MotorSeparation['trigger'], cause: SeparationCause): string {
+  return `waits for ${SEPARATION_TRIGGER[trigger]}, but ${SEPARATION_CAUSE[cause]}.`;
+}
 
 /** Recovery uses the nearest assembly. Ignition uses the source stage's upper stage. */
 function chargeDependencies(tree: RocketTree, motors: readonly ChargeMotor[], names?: Record<string, string>) {
@@ -109,11 +122,16 @@ function chargeDependencies(tree: RocketTree, motors: readonly ChargeMotor[], na
   const upperStages = new Map<string, string>();
   const owners = new Map<string, { stage: string; assembly: string }>();
   const targets: ChargeTarget[] = [];
+  const separations: MotorSeparation[] = [];
   // Dec21:BX-2: the kernel skips stage zero and compares the charge source's
   // stage number with the separating stage's, including for parallel stages.
   const addSeparation = (node: ComponentNode, id: string) => {
-    if (separationEventOrDefault(String(node['separationEvent'] ?? '')) === 'ejection') {
-      targets.push({ id, name: noteField(nameOr(node, 'Stage')), kind: 'separation', scope: id });
+    if (!node.children?.length) return;
+    const trigger = separationEventOrDefault(String(node['separationEvent'] ?? ''));
+    if (trigger === 'ignition' || trigger === 'burnout' || trigger === 'ejection') {
+      const name = noteField(nameOr(node, 'Stage'));
+      separations.push({ id, name, trigger });
+      if (trigger === 'ejection') targets.push({ id, name, kind: 'separation', scope: id });
     }
   };
   const walk = (nodes: ComponentNode[], stage: string, assembly: string): void => {
@@ -159,7 +177,7 @@ function chargeDependencies(tree: RocketTree, motors: readonly ChargeMotor[], na
     if (kind === 'recovery') return owner?.assembly;
     return kind === 'separation' ? owner?.stage : owner && upperStages.get(owner.stage);
   };
-  return { targets, sourceScope, owners, stageOrder, core };
+  return { targets, separations, sourceScope, owners, stageOrder, core };
 }
 
 export function pluggedMotorPickAdvice(tree: RocketTree, id: string, motors: readonly ChargeMotor[]): string | null {
@@ -174,30 +192,62 @@ export function pluggedMotorPickAdvice(tree: RocketTree, id: string, motors: rea
     + (separation ? ` “${separation.name}” will not separate by itself unless another motor in that stage fires a charge. Check the separation setting before flying.` : '');
 }
 
-/** Preflight can tell when no assigned motor can supply the stage's charge. */
-export function pluggedSeparationStages(tree: RocketTree, motors: readonly ChargeMotor[]): string[] {
-  if (!motors.some(([, motor]) => !motor.meta.autoDelay && motor.spec.ejectionDelay === Infinity)) return [];
-  const { targets, sourceScope } = chargeDependencies(tree, motors);
-  const supplying = new Set<string | undefined>();
-  const plugged = new Set<string | undefined>();
-  for (const [id, motor] of motors) {
-    if (knownUnlitIgnition(motor.ignition.event, !hasIgnitionSourceStage(tree, id))) continue;
-    (motor.meta.autoDelay || motor.spec.ejectionDelay !== Infinity ? supplying : plugged).add(sourceScope(id, 'separation'));
+/** Dec21:BX26-2. One finding for a stage whose own motor event cannot happen. */
+export function missingSeparationTriggers(tree: RocketTree, motors: readonly ChargeMotor[]) {
+  if (!motors.length) return [];
+  return separationTriggerFailures(tree, motors, chargeDependencies(tree, motors).separations);
+}
+
+function separationTriggerFailures(tree: RocketTree, motors: readonly ChargeMotor[], separations: readonly MotorSeparation[]) {
+  if (!separations.length) return [];
+  const context = ignitionChargeContext(tree, motors);
+  return separations.flatMap(stage => {
+    const assigned = context.byStage.get(stage.id) ?? [];
+    const canLight = assigned.filter(([id, motor]) => !knownUnlitIgnition(motor.ignition.event, !hasIgnitionSourceStage(tree, id))
+      && !missingIgnitionCharge(tree, id, motor.ignition.event, motors, undefined, context));
+    const cause: SeparationCause | undefined = !assigned.length ? 'empty' : !canLight.length ? 'unlit'
+      : stage.trigger === 'ejection' && canLight.every(([, motor]) => !motor.meta.autoDelay && motor.spec.ejectionDelay === Infinity)
+        ? 'plugged' : undefined;
+    return cause ? [{ ...stage, cause }] : [];
+  });
+}
+
+export const BURNOUT_CUTOFF = 'The lower stage separates before its motor burnout can trigger ignition.';
+
+/** Dec21:S4a-b5. On a completed flight require evidence of the cut as well. */
+export function ignitionCutOffBySeparation(tree: RocketTree, motors: readonly ChargeMotor[], events?: readonly FlightEvent[]) {
+  if (!motors.some(([, motor]) => knownIgnitionEvent(motor.ignition.event) === 'burnout')) return [];
+  const ignitions = new Map<string, number>();
+  const separations = new Map<string, number>();
+  for (const event of events ?? []) {
+    if (!Number.isFinite(event.time)) continue;
+    if (event.type === 'IGNITION' && event.motorMountId !== undefined && !ignitions.has(event.motorMountId)) {
+      ignitions.set(event.motorMountId, event.time);
+    }
+    if (event.type === 'STAGE_SEPARATION' && event.sourceId !== undefined && !separations.has(event.sourceId)) {
+      separations.set(event.sourceId, event.time);
+    }
   }
-  return targets.flatMap(target => target.kind === 'separation' && plugged.has(target.scope)
-    && !supplying.has(target.scope) ? [target.id] : []);
+  if (events && separations.size === 0) return [];
+  const context = ignitionChargeContext(tree, motors, undefined, events ? { ignitions, separations } : undefined);
+  return motors.flatMap(([id, motor]) => {
+    if (knownIgnitionEvent(motor.ignition.event) !== 'burnout'
+        || missingIgnitionCharge(tree, id, 'burnout', motors, undefined, context) !== 'separated') return [];
+    return [id];
+  });
 }
 
 export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly ChargeMotor[],
   result: FlightResult, delayResolution?: DelayResolution, names?: Record<string, string>,
-): { cause: string | null; consequences: { type: NoteType; text: string }[]; recoveryIds: string[] } | null {
+): { cause: string | null; consequences: { type: NoteType; text: string }[]; recoveryIds: string[];
+  missingStageTriggers: { caution: string; danger: string }[] } | null {
+  if (hasNoMotorsFiredAbort(result.events)) return null;
   const flownDelays = new Map(delayResolution?.mounts.map(m => [m.mountId, m.flownDelay]));
   const plugged = new Set(motors.filter(([id, motor]) =>
     flownDelays.has(id) ? flownDelays.get(id) === 'plugged' : !motor.meta.autoDelay && motor.spec.ejectionDelay === Infinity,
   ).map(([id]) => id));
-  if (!plugged.size) return null;
-
-  const { targets, sourceScope, owners, stageOrder, core } = chargeDependencies(tree, motors, names);
+  const { targets, separations, sourceScope, owners, stageOrder, core } = chargeDependencies(tree, motors, names);
+  if (!plugged.size && !separations.length) return null;
   const stageOf = (id: string) => stageOrder.get(owners.get(id)?.stage ?? '');
   const coreRanks = core.flatMap(stage => stage.id ? [stageOrder.get(stage.id)!] : []).reverse();
   // The kernel writes each parent branch before its detached branches. Save
@@ -208,6 +258,7 @@ export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly Cha
   const candidateEvents = new Map<string, ((target: ChargeTarget, requireTrigger: boolean) => boolean)[]>();
   const deployed = new Set<string>();
   const ignited = new Set<string>();
+  const litStages = new Set<string>();
   const separated = new Set<string>();
   const unnamedSeparations = new Set<string>();
   let anyUnnamedSeparation = false;
@@ -258,6 +309,9 @@ export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly Cha
         if (cut.event.time === event.time && cut.i > i && (event.type === 'EJECTION_CHARGE'
           || (cut.stage !== undefined && a >= cut.stage && b >= cut.stage))) continue;
         if (cut.stage === undefined) known = false;
+        // Dec21:BX26-3. A hypothetical charge at burnout could be on either
+        // side of a simultaneous split when the source leaves the target behind.
+        else if (event.type === 'BURNOUT' && cut.event.time === event.time && a >= cut.stage && b < cut.stage) known = false;
         else if (a >= cut.stage || b >= cut.stage) return false;
       }
       return known ? true : undefined;
@@ -269,6 +323,8 @@ export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly Cha
       const { type, sourceId, motorMountId } = event;
       if (type === 'RECOVERY_DEVICE_DEPLOYMENT' && sourceId !== undefined) deployed.add(sourceId);
       if (type === 'IGNITION' && motorMountId !== undefined) ignited.add(motorMountId);
+      const motorStage = motorMountId === undefined ? undefined : owners.get(motorMountId)?.stage;
+      if (motorStage && (type === 'IGNITION' || type === 'BURNOUT')) litStages.add(motorStage);
       if (type === 'STAGE_SEPARATION') {
         if (sourceId !== undefined) separated.add(sourceId);
         if (!sourceId) {
@@ -308,16 +364,25 @@ export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly Cha
   // "It stayed attached" is only known once the whole flight is in: a recording that stops early can still have a
   // charge to come, and a stage dropped above this one takes it along (the kernel cuts every higher stage number).
   const landed = result.events.some(event => event.type === 'GROUND_HIT');
+  const recordedSeparation = (target: { id: string; name: string }) => separated.has(target.id)
+    || anyUnnamedSeparation || unnamedSeparations.has(target.name);
+  const stayedAttached = (target: { id: string; name: string }) => landed && firstSeparatedRank >= stageOrder.get(target.id)!
+    && !recordedSeparation(target);
   const affected = targets.filter(target => {
-    if (target.kind === 'separation' && (!landed || firstSeparatedRank < stageOrder.get(target.id)!)) return false;
-    const acted = target.kind === 'separation'
-      ? separated.has(target.id) || anyUnnamedSeparation || unnamedSeparations.has(target.name)
-      : target.kind === 'recovery' ? deployed.has(target.id) : ignited.has(target.id);
+    const missed = target.kind === 'separation' ? stayedAttached(target)
+      : target.kind === 'recovery' ? !deployed.has(target.id) : !ignited.has(target.id);
     // The missed action is observed, so it is reported whenever a plugged burnout could have been its trigger (a branch
     // known to exclude the target never counts). Naming the plug as the cause needs affirmative ownership, below.
-    return !acted && reaches(target, 'BURNOUT', false) && !reaches(target, 'EJECTION_CHARGE');
+    return missed && reaches(target, 'BURNOUT', false) && !reaches(target, 'EJECTION_CHARGE');
   });
-  if (!affected.length) return null;
+  const missingStageTriggers = separations.length && landed && !branches[0]?.aborted
+    ? separationTriggerFailures(tree, motors, separations).flatMap(stage => {
+      // A recorded ignition (or evidence of a burn) takes precedence over the static prediction.
+      if (stage.cause === 'plugged' || litStages.has(stage.id) || !stayedAttached(stage)) return [];
+      return [{ caution: `“${stage.name}” ${stageSeparationCause(stage.trigger, stage.cause)} Check the separation setting.`,
+        danger: `“${stage.name}” did not separate. It remained attached, adding weight and drag.` }];
+    }) : [];
+  if (!affected.length && !missingStageTriggers.length) return null;
   const attributed = affected.filter(target => reaches(target, 'BURNOUT'));
   return {
     cause: attributed.length ? `Plugged motors produced no ejection charge for ${attributed.map(target => `“${target.name}”`).join(', ')}.` : null,
@@ -329,6 +394,7 @@ export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly Cha
     // The devices reported as not deployed: the report's generic "did not open in flight" caution skips them,
     // so one missed device is not reported twice (v0.227 corpus check: 38-54 2-stage.ork, goblin-256.ork).
     recoveryIds: affected.flatMap(target => target.kind === 'recovery' ? [target.id] : []),
+    missingStageTriggers,
   };
 }
 

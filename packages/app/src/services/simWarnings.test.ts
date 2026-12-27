@@ -90,7 +90,8 @@ describe('formatWarning', () => {
 
   it.each(['HighSpeedDeployment', 'RECOVERY_HIGH_SPEED'])('r2 formats the later-opening speed fallback for %s', key => {
     const { label } = formatWarning({ key, message: 'Kernel flag' });
-    expect(label).toContain('descent rate for later openings (ground speed when that rate is unavailable)');
+    expect(label).toContain('uses airspeed at each opening when available');
+    expect(label).toContain('later openings fall back to vertical speed, then ground speed');
   });
 
   it('non-HIGH priorities (and absent priority) are not styled as failures', () => {

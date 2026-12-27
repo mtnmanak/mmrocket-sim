@@ -669,6 +669,14 @@ it.each([[60, ''], [75, ' (caution)'], [95, ' (!)']] as const)('S3b-1 exports dr
 });
 
 
+it.each([['airspeed', ''], ['vertical', ' (vertical speed fallback)'], ['ground', ' (ground speed fallback)']] as const)(
+  'Dec21:S7a-b3 names a fallback opening speed in the export, and only that: %s', (openingSpeedBasis, suffix) => {
+    const d = { device: 'Main', time: 1, velocityAtDeployment: 5, openingSpeedBasis, descentRate: 6,
+      isLanding: true, descentOk: true } as NonNullable<SimRun['deployments']>[number];
+    const { headers, rows } = runsToTable([mkRun('basis', { deployments: [d] })]);
+    expect(rows[0]![headers.indexOf('Deployments')]).toMatch(new RegExp(`^Main@1\\.0s opens 5 m/s \\(16 ft/s\\)${suffix.replace(/[()]/g, '\\$&')} descent `));
+  });
+
 it('bounds saved and restored warnings, preserving abort and HIGH evidence', () => {
   localStorage.clear();
   const warnings = Array.from({ length: MAX_STORED_WARNINGS + 1 }, () => ({ key: 'Joint', message: 'Gap' }));

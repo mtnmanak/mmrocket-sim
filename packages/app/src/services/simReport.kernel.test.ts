@@ -45,6 +45,35 @@ const tree = (withChute: boolean): RocketTree => ({
   ],
 });
 
+it('Dec21:S7a-b3 uses the measured vertical airspeed of a settled drogue in 5 m/s wind', async () => {
+  const { OrkRocket } = await import('@online-openrocket/engine');
+  const design = tree(false);
+  design.components[1]!.children!.push(
+    { type: 'parachute', id: 'drogue', name: 'Drogue', diameter: 0.12, cd: 0.8, deployEvent: 'apogee' },
+    { type: 'parachute', id: 'main', name: 'Main', diameter: 0.3, cd: 0.8, deployEvent: 'altitude', deployAltitude: 30 },
+  );
+  const rocket = OrkRocket.buildTree(design);
+  const launch = { ...DEFAULT_CONDITIONS, windAverage: 5, windStdDev: 0 };
+  try {
+    rocket.setMotorById('mount', C6);
+    const result = rocket.simulate({ ...kernelSimOptions(launch), series: 'summary' });
+    const run = buildSimRun({ result, info: rocket.staticInfo(), motor: C6, launch, rocketName: 'Dual deployment', execMs: 0 });
+    const [drogue, main] = run.deployments;
+    expect(main?.device).toBe('Main');
+    expect(main?.openingSpeedBasis).toBe('airspeed');
+    const sample = result.series.time.indexOf(main!.time);
+    expect(sample).toBeGreaterThan(0);
+    const vertical = Math.abs(result.series['Vz']![sample]!);
+    expect(main!.time - drogue!.time).toBeGreaterThan(2);
+    // After the drogue has settled, unresolved lateral airspeed contributes
+    // less than 0.05 m/s to the opening speed. Ground speed still adds drift.
+    expect(Math.abs(main!.velocityAtDeployment! - vertical)).toBeLessThan(0.05);
+    expect(main!.groundSpeedAtDeployment).toBeGreaterThan(main!.velocityAtDeployment! + 0.1);
+  } finally {
+    rocket.release();
+  }
+});
+
 it('uses the coarse effective guide crossing when the first CP sample is still in range', async () => {
   const { OrkRocket } = await import('@online-openrocket/engine');
   const rocket = OrkRocket.buildTree(tree(true));

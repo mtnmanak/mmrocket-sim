@@ -7,7 +7,7 @@ import { restoredWarnings, storedWarnings } from './storedWarnings.js';
 import { csvCell } from './csvUtil.js';
 import { BAROMETRIC_ALTITUDE_LABEL } from './barometricAltitude.js';
 import { validFlownCurveReport } from './flownCurves.js';
-import { commentAcksAlign, deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, hasPositionKeys, incompleteFlightWarning, missedDeploymentWithUnavailableSpeed, normalizeRunCommentTypes, reachedApogeeAt, reconcileRunStability, runSafetyLimitsText, runStabilityState, runStoppedEarly, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
+import { commentAcksAlign, deploymentSpeedBasisLabel, deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, hasPositionKeys, incompleteFlightWarning, missedDeploymentWithUnavailableSpeed, normalizeRunCommentTypes, reachedApogeeAt, reconcileRunStability, runSafetyLimitsText, runStabilityState, runStoppedEarly, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
 import { flownMaxFlightTimeS, MAX_FLIGHT_TIME_S_RANGE } from './launchConditions.js';
 import { isAeroModel } from './aeroProvenance.js';
 import { batchRodExitSpeedLabel, railNeeded, railNeededResultCell, railNeededHeader } from './railNeeded.js';
@@ -815,7 +815,8 @@ function buildColumns(u: UnitSelection | undefined, railThreshold: number | unde
           : safety.maxDrogueDescentRate === undefined || safety.warnDrogueDescentRate === undefined);
       const verdict = opening === false || descent === false ? ' (!)'
         : opening === 'caution' || descent === 'caution' ? ' (caution)' : '';
-      return `${d.device}@${Number.isFinite(d.time) ? `${d.time.toFixed(1)}s` : '?'} opens ${Number.isFinite(d.velocityAtDeployment) ? noticeQuantity('velocity', d.velocityAtDeployment!, u ?? INITIAL_UNITS) : '?'} descent ${Number.isFinite(d.descentRate) ? noticeQuantity('velocity', d.descentRate!, u ?? INITIAL_UNITS) : '?'}${verdict}${invalid ? ' (Checks unavailable)' : ''}`;
+      const basis = deploymentSpeedBasisLabel(d);
+      return `${d.device}@${Number.isFinite(d.time) ? `${d.time.toFixed(1)}s` : '?'} opens ${Number.isFinite(d.velocityAtDeployment) ? noticeQuantity('velocity', d.velocityAtDeployment!, u ?? INITIAL_UNITS) : '?'}${basis ? ` (${basis})` : ''} descent ${Number.isFinite(d.descentRate) ? noticeQuantity('velocity', d.descentRate!, u ?? INITIAL_UNITS) : '?'}${verdict}${invalid ? ' (Checks unavailable)' : ''}`;
     })
     .join('; ');
   }],

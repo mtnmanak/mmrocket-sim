@@ -50,8 +50,11 @@ export function defaultBoundaryRuns(units: UnitSelection) {
     values[field] = value;
     const { landing, opening, drogue, rodExit, thrustToWeight, margin } = values;
     const time = [0, 0.2, 2, 7, 7.5, 29.8, 30, 30.5, 90];
+    const velocity = [0, rodExit, 100, opening, drogue, drogue, drogue, landing, landing];
     const mainAltitude = landing * 60;
     const apogee = mainAltitude + drogue * 23;
+    // A power of two keeps the Mach round trip exact at the verdict thresholds.
+    const soundSpeed = 256;
     const result = {
       summary: {
         maxAltitude: apogee, maxVelocity: 100, maxAcceleration: 120, maxMachNumber: 0.3, timeToApogee: 7,
@@ -65,11 +68,12 @@ export function defaultBoundaryRuns(units: UnitSelection) {
       ],
       series: {
         time, altitude: [0, 3, 100, apogee, apogee - drogue * 0.5, mainAltitude + drogue * 0.2, mainAltitude, mainAltitude - landing * 0.5, 0],
-        velocity: [0, rodExit, 100, opening, drogue, drogue, drogue, landing, landing],
+        velocity,
         Vz: [0, rodExit, 100, 0, -drogue, -drogue, -drogue, -landing, -landing],
         acceleration: [0, 120, 30, -9.8, -9.8, -9.8, -9.8, -9.8, 0],
         mass: time.map(() => 0.5), g: time.map(() => 10), thrust: [0, thrustToWeight * 5, 0, 0, 0, 0, 0, 0, 0],
-        aoa: time.map(() => 0), drag: time.map(() => 0), mach: time.map(() => 0),
+        aoa: time.map(() => 0), drag: time.map(() => 0),
+        mach: velocity.map(speed => speed / soundSpeed), Vs: time.map(() => soundSpeed),
         stability: time.map(() => margin), cpLocation: time.map(() => 0.26 + margin * 0.048), cgLocation: time.map(() => 0.26),
       },
       effectiveLaunchRodLength: 0,

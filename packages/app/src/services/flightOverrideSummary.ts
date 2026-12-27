@@ -94,7 +94,7 @@ const NO_IGNITION_SOURCE = 'because no lower stage supplies this event';
 const CHARGE_REASON: Record<MissingCharge, string> = {
   empty: 'because no lower-stage motor that ignites can supply the charge',
   plugged: 'because the lower-stage motors are plugged',
-  separated: 'because the lower stage separates before its charge fires',
+  separated: 'because the lower stage separates before the event that would light it',
   'no-burnout': 'because no lower-stage motor ignites, so there is no burnout to wait for',
 };
 

@@ -46,6 +46,41 @@ it('Dec21:BX-2 flags separation only when the stage has no available charge', ()
   expect(pluggedMotorPickAdvice(tree, 'plug', motors)).not.toContain('separate by itself');
 });
 
+it.each(['ignition', 'burnout', 'ejection'] as const)('Dec21:BX26-2 warns when a %s separation has no firing motor', separationEvent => {
+  const booster: ComponentNode = { type: 'parallelstage', id: 'lower', name: 'Straps', separationEvent,
+    children: [part({ id: 'booster', motorMount: true })] };
+  const tree = design(part({ id: 'core', motorMount: true, children: [booster] }), { separationEvent });
+  const motors: [string, MountMotor][] = [['core', testMotor(false, 5)]];
+  expect(preflightAudit(tree, {}).findings.filter(f => f.kind === 'missing-separation-trigger')).toEqual([]);
+  const findings = () => preflightAudit(tree, {}, [], INITIAL_UNITS, motors).findings
+    .filter(f => f.part.id === 'lower' || f.part.id === 'stage' && /separat/.test(f.reason));
+  expect(findings()).toEqual([expect.objectContaining({ part: { id: 'lower', name: 'Straps' }, tier: 'caution',
+    reason: expect.stringContaining('no motor is loaded in that stage') })]);
+  motors.push(['booster', { ...testMotor(false, 5), ignition: { event: 'never', delay: 0 } }]);
+  expect(findings()).toEqual([expect.objectContaining({ reason: expect.stringContaining('never ignite') })]);
+  motors.pop();
+  for (const independent of ['launch', 'apogee', 'altitudeascending', 'upperignition', 'never']) {
+    booster['separationEvent'] = independent;
+    expect(findings()).toEqual([]);
+  }
+  booster['separationEvent'] = separationEvent;
+  booster.children = [];
+  expect(findings()).toEqual([]);
+});
+
+it('Dec21:S4a-b5 flags the motor whose burnout trigger the lower stage carries away', () => {
+  const lower: ComponentNode = { type: 'stage', id: 'lower', separationEvent: 'launch', separationDelay: 0.1,
+    children: [part({ id: 'booster', motorMount: true })] };
+  const tree: RocketTree = { components: [{ type: 'stage', id: 'upper', children: [part({ id: 'dark', name: 'Sustainer mount', motorMount: true })] }, lower] };
+  const motors: [string, MountMotor][] = [['booster', { ...testMotor(false, Infinity), ignition: { event: 'launch', delay: 0 } }],
+    ['dark', { ...testMotor(false, 5), ignition: { event: 'burnout', delay: 0 } }]];
+  const findings = () => preflightAudit(tree, {}, [], INITIAL_UNITS, motors).findings.filter(f => f.kind === 'burnout-ignition-cut-off');
+  expect(findings()).toEqual([expect.objectContaining({ tier: 'caution', part: { id: 'dark', name: 'Sustainer mount' },
+    reason: expect.stringContaining('This motor will stay unburned.') })]);
+  lower['separationEvent'] = 'burnout';
+  expect(findings()).toEqual([]);
+});
+
 it.each([false, true])('S4a-2 releases the audit diagnostic after a failed read=%s', failedRead => {
   const tree = design(part({ overrideMass: 2 }));
   const live = OrkRocket.buildTree(engineTree(tree));
