@@ -1493,7 +1493,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/sessionFlightLayers.ts': 1,
     // The canonicalizer has two markup literals (closing the XML declaration
     // and emitting a start tag). Motor inputs now serialize in orkFile above.
-    'services/designFingerprint.ts': 2,
+    // Dec26:BX26-1 moved it out of designFingerprint.ts, so that the key of the saved file reads the same text.
+    'services/canonicalOrk.ts': 2,
     // S1d-b6 compares the restored step with the Launch panel minimum.
     'services/session.ts': 15,
     'services/importFinOutline.ts': 2,

@@ -5,6 +5,7 @@ import type { MountMotor } from '../model/design.js';
 import {
   motorisedStagesWithNozzle, motorMounts, primaryMountOf, stages,
 } from '../tree/treeModel.js';
+import { kernelNum } from '../tree/kernelDefaults.js';
 import { padMassSetKey } from './configSync.js';
 import {
   assignedMotorsOf, currentSetKeyOf, deriveLaunchInputs, designBuildInputOf, effectiveSupersonicOf, filePrimaryOf,
@@ -14,7 +15,7 @@ import {
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { reconcileLegacyPadMass, type PadMassText } from './padMassReconcile.js';
-import { changedSinceRun, designMatchKeyOf, physicsRevisionsFor, previousAutoDelayRun, previousAutoDelayRuns, replayMountsForRun, requiresPhysicsRevision, runMatchesDesign, runMatchesReplayDesign, shortHash, storedSimCost, PHYSICS_REVISION, type SimRun } from './simReport.js';
+import { changedSinceRun, designMatchKeyOf, physicsRevisionsFor, previousAutoDelayRun, previousAutoDelayRuns, recordedPositionKeys, replayMountsForRun, requiresPhysicsRevision, runMatchesDesign, runMatchesReplayDesign, shortHash, storedSimCost, PHYSICS_REVISION, type SimRun } from './simReport.js';
 import type { HardwareMassResult } from './hardwareMass.js';
 import { withFlownNozzles } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
@@ -285,6 +286,64 @@ describe('provenanceKeyOf', () => {
     expect(matchingRecoveryEvents([evidence(kbfEqual)], current, () => undefined)).toBeUndefined();
   });
 
+  /** The same design with the figures stated that the first tree leaves open, as its own saved file states them. */
+  const reopenedOf = (tree: RocketTree): RocketTree => {
+    const next = structuredClone(tree);
+    const visit = (nodes: ComponentNode[]) => { for (const n of nodes) {
+      n.id = `fresh-${n.id}`;
+      if (n.type === 'innertube') Object.assign(n, { thickness: kernelNum(n, 'thickness') });
+      visit(n.children ?? []);
+    } };
+    visit(next.components);
+    return next;
+  };
+
+  it.each([
+    ['Classic', false, true, ['the aerodynamics model']],
+    ['Kbf', true, false, ['the aerodynamics model']],
+  ] as const)('Dec26:BX26-1 names only the model for a %s flight of the same design opened from its file', (_what, wasKbf, isKbf, expected) => {
+    const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.03,
+      children: ['a', 'b'].map(id => ({ type: 'innertube', id, motorMount: true })) }] };
+    const loaded: [string, MountMotor][] = ['a', 'b'].map(id => [id, { ...testMotor(false, 5), meta: { label: id, motorId: id } }]);
+    const key = (design: RocketTree, prefix: string, effectiveKbf: boolean, otherExit = 0.02) => {
+      const assigned = loaded.map(([id, m]): [string, MountMotor] => [prefix + id, m]);
+      const flown = withFlownNozzles(design, stageMotors(design, assigned), id => id === 'a' ? 0.01 : otherExit).tree;
+      return { assigned, key: provenanceKeyOf({ tree: flown, assigned, physicsKey: physicsKeyOf(flown.components),
+        hardwareDeltaKg: 0, launch: DEFAULT_CONDITIONS, aero: { ...AERO, effectiveKbf } }) };
+    };
+    const flight = key(tree, '', wasKbf);
+    const delayResolution = testResolution(flight.assigned, [5, 5]);
+    for (const mount of delayResolution.mounts) mount.mountPath = flight.key.mountPaths!.get(mount.mountId);
+    const run = { ...flight.key, positionKeys: recordedPositionKeys(flight.key), delayResolution, aeroModel: 'classic', rogersKbf: wasKbf,
+      physicsRevision: PHYSICS_REVISION, nozzleStages: ['stage'] } as unknown as SimRun;
+    const now = key(reopenedOf(tree), 'fresh-', isKbf).key;
+    expect(now.positionKeys!.designKey).not.toBe(run.positionKeys!.designKey);
+    expect(now.nozzleShareDesignKeys!.positionedOther).not.toBe(run.positionKeys!.designKey);
+    expect(changedSinceRun(run, now)).toEqual(expected);
+    // Another ratio between the two nozzles is another design for the model that uses it, and only for that one.
+    const otherShares = key(reopenedOf(tree), 'fresh-', isKbf, 0.04).key;
+    if (wasKbf) expect(changedSinceRun(run, otherShares)).toContain('the design');
+    else expect(changedSinceRun(run, otherShares)).toEqual(expected);
+  });
+
+  it('Dec26:BX26-1 finds the previous Auto delay and the stored time of a design opened from its file', () => {
+    const loaded = testMotor();
+    const key = (tree: RocketTree, id: string) => provenanceKeyOf({
+      tree, physicsKey: physicsKeyOf(tree.components), assigned: [[id, loaded]], hardwareDeltaKg: 0, launch: DEFAULT_CONDITIONS, aero: AERO,
+    });
+    const original = key(TWO_STAGE, 'm-sus');
+    const delayResolution = testResolution([['m-sus', loaded]], [5]);
+    delayResolution.mounts[0]!.mountPath = original.mountPaths!.get('m-sus');
+    const run = { ...original, positionKeys: recordedPositionKeys(original), delayResolution, execMs: 1300 } as unknown as SimRun;
+    const now = key(reopenedOf(TWO_STAGE), 'fresh-m-sus');
+    const identity = now.delayMounts[0]!.motorIdentity;
+    expect(storedSimCost([run], now, 'Two stage')).toEqual({ ms: 1300 });
+    expect(previousAutoDelayRun([run], now, 'fresh-m-sus', loaded, identity)?.delayResolution?.mounts).toMatchObject([{ mountId: 'fresh-m-sus', recommendedDelay: 5 }]);
+    const before = { ...run, positionKeys: original.positionKeys } as SimRun;
+    expect(storedSimCost([before], now, 'Two stage')).toBeNull();
+    expect(previousAutoDelayRun([before], now, 'fresh-m-sus', loaded, identity)).toBeUndefined();
+  });
+
   it.each([false, true])('Dec21:S2-3 compares the stored v0.258 key on the flown model (Kbf %s)', wasKbf => {
     const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.03,
       children: ['a', 'b'].map(id => ({ type: 'innertube', id, motorMount: true })) }] };
@@ -438,9 +497,15 @@ describe('provenanceKeyOf', () => {
     aero: { aeroMode: 'auto', effectiveKbf: false, autoSupersonic: true },
   });
 
+  /** Without the key of the saved file, which is made on demand (Dec26:BX26-1). */
+  const plain = ({ fileKey, ...key }: ReturnType<typeof of>) => {
+    expect(fileKey).toBeTypeOf('function');
+    return key;
+  };
+
   it('is designMatchKeyOf, hand-assembled, with no nozzle', () => {
     const assigned: [string, MountMotor][] = [['m-sus', motor('C6')]];
-    expect(of(TWO_STAGE, assigned)).toStrictEqual(handMade(TWO_STAGE, assigned));
+    expect(plain(of(TWO_STAGE, assigned))).toStrictEqual(handMade(TWO_STAGE, assigned));
     expect(of(TWO_STAGE, assigned).hasNozzle).toBe(false);
   });
 
@@ -454,9 +519,9 @@ describe('provenanceKeyOf', () => {
   it('a nozzle on a MOTORISED stage counts; one on a stage with no motor does not', () => {
     const assigned: [string, MountMotor][] = [['m-sus', motor('C6')]];
     expect(of(withNozzle('sus'), assigned).hasNozzle).toBe(true);
-    expect(of(withNozzle('sus'), assigned)).toStrictEqual(handMade(withNozzle('sus'), assigned));
+    expect(plain(of(withNozzle('sus'), assigned))).toStrictEqual(handMade(withNozzle('sus'), assigned));
     expect(of(withNozzle('boo'), assigned).hasNozzle).toBe(false);
-    expect(of(withNozzle('boo'), assigned)).toStrictEqual(handMade(withNozzle('boo'), assigned));
+    expect(plain(of(withNozzle('boo'), assigned))).toStrictEqual(handMade(withNozzle('boo'), assigned));
   });
 });
 

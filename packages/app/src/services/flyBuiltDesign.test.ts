@@ -30,7 +30,7 @@ import { DEFAULT_CONDITIONS, flownMaxFlightTimeS, kernelSimOptions, type LaunchC
 import { loadCatalogueMotor } from './motorMatch.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { designPrintHtml } from './designPrintReport.js';
-import { buildSimRun, commentAcksAlign, commentsOf, formatFlightChartLabel, formatRunLabel, runStabilityState, type DesignMatchKey, type FreshSimRun } from './simReport.js';
+import { buildSimRun, commentAcksAlign, commentsOf, formatFlightChartLabel, formatRunLabel, recordedPositionKeys, runStabilityState, type DesignMatchKey, type FreshSimRun } from './simReport.js';
 import { flownCurveReports } from './flownCurves.js';
 import { comparable } from './simulate.testSupport.js';
 import { flyBuiltDesign, simulateDesign, type BuiltLaunchInput } from './simulateDesign.js';
@@ -505,7 +505,8 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       motorSetKey: input.provenance.motorSetKey,
       motorDataKey: input.provenance.motorDataKey,
       motorDataKeys: input.provenance.motorDataKeys,
-      positionKeys: input.provenance.positionKeys,
+      // Dec26:BX26-1 stores the key of the saved file beside the others.
+      positionKeys: recordedPositionKeys(input.provenance),
       flownRecovery: built.flownRecovery,
       nozzleStages: motorisedStagesWithNozzle(tree, assigned).map((s) => s.name),
       ...(input.nozzleTerms ? { nozzleTerms: input.nozzleTerms } : {}),
@@ -765,7 +766,8 @@ async function referenceLaunch(x: {
     motorDataKey: provenanceKey.motorDataKey,
     // ROUND-F adds per-mount evidence to Launch; the flight-number oracle is unchanged.
     motorDataKeys: provenanceKey.motorDataKeys,
-    positionKeys: provenanceKey.positionKeys,
+    // Dec26:BX26-1 adds the key of the saved file; no flight number moves.
+    positionKeys: recordedPositionKeys(provenanceKey),
     flownRecovery: built.flownRecovery,
     nozzleStages: motorisedStagesWithNozzle(tree, firing).map((s) => s.name),
     ...(x.nozzleTerms ? { nozzleTerms: x.nozzleTerms } : {}),

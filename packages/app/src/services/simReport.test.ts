@@ -6,7 +6,7 @@ import { delayMountsOf, solveAutoDelays } from './autoDelaySolver.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, FlightResult, FlightSeries, NozzleTermOptions, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import {
-  aerodynamicLength, appendRunComment, launchGuideExplanation, buildSimRun, reconcileRunStability, commentAcksAlign, commentLevelsAlign, commentTypesOf, withoutUnavailableSafetyComments, commentsOf, conditionsKeyOf, extractLandingDrift, extractMaxRollRate,
+  aerodynamicLength, appendRunComment, launchGuideExplanation, buildSimRun, reconcileRunStability, commentAcksAlign, commentLevelsAlign, commentTypesOf, withoutUnavailableSafetyComments, commentsOf, conditionsKeyOf, sameConditions, extractLandingDrift, extractMaxRollRate,
   formatRunLabel, formatStability, openingVerdict, deploymentVerdict, deploymentRole, openingPolicy,
   recommendDelay, PHYSICS_REVISION,
   AERO_MODEL_CHANGED, changedSinceRun, formatRunWhen, formatRunWhenProse, listAnd,
@@ -19,6 +19,7 @@ import { runsToCsv, runsToTable } from './simStore.js';
 import { BASE_DRAG_MARGIN_NOTE } from './baseDragImportNotes.js';
 import { comparable, idFree } from './simulate.testSupport.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from '../components/LaunchPanel.js';
+import { DEFAULT_TIME_STEP_S } from './launchConditions.js';
 import { defaultTree, engineTree, flownRecoveryDevices, motorMounts, stages } from '../tree/treeModel.js';
 import { stageMotorInfo } from './flightPipeline.js';
 import type { MountMotor } from '../model/design.js';
@@ -3688,6 +3689,29 @@ describe('SimRun.velocityAtDeployment names the FIRST deployment', () => {
     });
     expect(run.deployments).toHaveLength(0);
     expect(run.velocityAtDeployment).toBeCloseTo(4.2);
+  });
+});
+
+describe('Dec26:BX26-1 sameConditions — a saved file states the same conditions in other digits', () => {
+  const key = (launch: Partial<LaunchConditions>) => conditionsKeyOf({ ...DEFAULT_CONDITIONS, ...launch });
+  const levels = (speed: number): LaunchConditions['windLevels'] => [
+    { altitude: 0, speed: 2.2351962949386213, direction: Math.PI / 2, standardDeviation: 0 },
+    { altitude: 304.8, speed, direction: Math.PI, standardDeviation: 0.3 },
+  ];
+  it.each<[string, Partial<LaunchConditions>, Partial<LaunchConditions>, boolean]>([
+    ['the default time step, stated', {}, { timeStepS: DEFAULT_TIME_STEP_S }, true],
+    ['another time step', {}, { timeStepS: DEFAULT_TIME_STEP_S / 2 }, false],
+    ['the last digit of a temperature and a pressure', { temperatureC: 26.666666666666668, pressureHPa: 1012.5032796154828 },
+      { temperatureC: 26.666666666666686, pressureHPa: 1012.5032796154829 }, true],
+    ['a tenth of a degree', { temperatureC: 26.6 }, { temperatureC: 26.7 }, false],
+    ['no temperature against 0 °C', { temperatureC: null }, { temperatureC: 0 }, false],
+    ['winds aloft in their last digits', { windLevels: levels(5) }, { windLevels: levels(5.000000000000001) }, true],
+    ['another wind aloft', { windLevels: levels(5) }, { windLevels: levels(5.1) }, false],
+    ['one level less', { windLevels: levels(5) }, { windLevels: levels(5)!.slice(0, 1) }, false],
+    ['winds aloft against none', { windLevels: levels(5) }, {}, false],
+  ])('%s', (_what, a, b, same) => {
+    expect(sameConditions(key(a), key(b))).toBe(same);
+    expect(sameConditions(key(b), key(a))).toBe(same);
   });
 });
 

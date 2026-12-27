@@ -2624,6 +2624,9 @@ it('K7: Batch row carries provenance keys (motorDataKey, designKey, motorSetKey)
   expect(run.designKey).toBe(cur.designKey);
   expect(run.motorSetKey).toBe(cur.motorSetKey);
   expect(run.motorDataKeys).toEqual(cur.motorDataKeys);
+  // Dec26:BX26-1: a batch row carries the key of the saved file as well.
+  expect(run.positionKeys?.fileKey).toBe(cur.fileKey!());
+  expect(run.positionKeys?.fileKey).toBeDefined();
   expect(runMatchesDesign(run, cur)).toBe(true);
 
   // 3. A changed curve makes runMatchesDesign false for it

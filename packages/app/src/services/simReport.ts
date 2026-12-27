@@ -1095,13 +1095,13 @@ export type FreshSimRun = SimRun & {
  * default, and the caution scales from that.
  */
 export function storedSimCost(
-  runs: readonly SimRun[], design: Pick<DesignMatchKey, 'designKey' | 'motorSetKey' | 'motorDataKey' | 'positionKeys'>, rocketName: string,
+  runs: readonly SimRun[], design: Pick<DesignMatchKey, 'designKey' | 'motorSetKey' | 'motorDataKey' | 'positionKeys' | 'fileKey'>, rocketName: string,
 ): { ms: number; timeStepS?: number } | null {
   const r = runs.find(run => {
     if (!Number.isFinite(run.execMs) || run.execMs <= 0) return false;
     const { saved, current } = runComparisonKeys(run, design);
     if (saved.designKey === undefined) return run.conditionsKey === undefined && run.rocket === rocketName;
-    return saved.designKey === current.designKey && saved.motorSetKey === current.motorSetKey
+    return sameFlownDesign(run, design) && saved.motorSetKey === current.motorSetKey
       && (saved.motorDataKey === undefined || saved.motorDataKey === current.motorDataKey);
   });
   if (!r) return null;
@@ -1150,8 +1150,8 @@ export interface DesignMatchKey {
   /** Comparison-only hashes for the other nozzle-share policy. */
   nozzleShareDesignKeys?: { stampedWithShares: boolean; other: string; positionedOther: string };
   mountPaths?: ReadonlyMap<string, string>;
-  /** Made on demand, once: only a run whose design key differs asks for it. */
-  fileKey?: () => string | undefined;
+  /** Made on demand, once: only a run whose design key differs asks for it. With or without the nozzle shares; as the selected model flies by default. */
+  fileKey?: (withShares?: boolean) => string | undefined;
   conditionsKey: string;
   aeroMode: 'classic' | 'supersonic' | 'auto' | 'hybrid';
   effectiveKbf: boolean;
@@ -1505,6 +1505,18 @@ export function runComparisonKeys<T extends ShareComparisonKeys>(run: Comparison
   return { saved, positioned, current: designKey === current.designKey ? current : { ...current, designKey } };
 }
 
+/**
+ * Did this run fly this design? By the key of the tree in memory or, once the design was saved and opened again, by the text of its
+ * file (Dec26:BX26-1). Both follow the nozzle-share policy of the model that flew; a Classic run may carry either (comparableDesignKey).
+ */
+function sameFlownDesign(run: ComparisonRun, cur: ShareComparisonKeys & Pick<DesignMatchKey, 'fileKey'>): boolean {
+  const { saved, current, positioned } = runComparisonKeys(run, cur);
+  if (saved.designKey === current.designKey) return true;
+  const file = positioned ? run.positionKeys?.fileKey : undefined;
+  if (file === undefined || !cur.fileKey) return false;
+  return file === cur.fileKey(true) || ((run.aeroModel ?? 'classic') === 'classic' && !run.rogersKbf && file === cur.fileKey(false));
+}
+
 /** A previous Auto hint belongs to this design and this mount's motor. */
 export function previousAutoDelayRun(runs: readonly SimRun[], cur: DesignMatchKey, mountId: string,
   motor: MountMotor | undefined, motorIdentity: string | undefined,
@@ -1520,7 +1532,7 @@ export function previousAutoDelayRuns(runs: readonly SimRun[], cur: DesignMatchK
   for (const run of runs) {
     if (previous.size === mounts.size) break;
     const { saved, current, positioned } = runComparisonKeys(run, cur);
-    if (saved.designKey !== current.designKey) continue;
+    if (!sameFlownDesign(run, cur)) continue;
     const reopened = positioned && !runMatchesSessionDesignKey(run, cur);
     const delayResolution = delaysAtCurrentMounts(run, positioned ? cur.mountPaths : undefined);
     if (!validDelayResolution(delayResolution)) continue;
@@ -1591,9 +1603,7 @@ function compareRun(
   const changed: string[] = [];
   // A key the run does not carry cannot be compared — but one that IS carried
   // and differs is a real mismatch worth naming, so a partial run still reports.
-  const fileKey = positioned ? run.positionKeys?.fileKey : undefined;
-  const sameDesign = saved.designKey === current.designKey || (fileKey !== undefined && fileKey === cur.fileKey?.());
-  if (saved.designKey && !sameDesign) changed.push(cur.nozzleDataMissing
+  if (saved.designKey && !sameFlownDesign(run, cur)) changed.push(cur.nozzleDataMissing
     ? 'the design (or only its nozzle data, which the app could not load)' : 'the design');
   if (saved.motorSetKey && saved.motorSetKey !== current.motorSetKey) {
     // The motor-set key ends in a `|hw:<0.1 g>` term when a weighed pad mass
