@@ -135,7 +135,7 @@ describe('N6 RASAero import regressions', () => {
     const note = r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text;
     // Hostile text: the line break is dropped and the bidi control shown as a visible marker (lane N2's note rules).
     if (altitude.includes('&')) {
-      expect(note).toContain('desktop OpenRocket cannot import');
+      expect(note).toContain('desktop OpenRocket 24.12 cannot import');
       expect(note).toContain('750[U+202E]');
     } else expect(note).toContain(`Altitude2 value “${altitude}” ft`);
     expect(note).not.toMatch(/[\n\u202e]/u);

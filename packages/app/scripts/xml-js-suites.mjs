@@ -88,6 +88,9 @@ export const XML_JS_SUITES = [
   'src/services/recoverySizing.import.test.ts',
   // M3: desktop document materials and share-link restores use both parsers.
   'src/services/documentMaterials.test.ts',
+  // OR2611-2, OR2611-4: designs of OpenRocket 26.11 open the same under both parsers.
+  'src/tree/massComponentParts.test.ts',
+  'src/services/openrocket2611.corpus.test.ts',
   // M1: custom materials named in the panel survive both file formats.
   'src/components/PropertyPanel.materials.test.tsx',
   // N028: the preflight check reads designs opened through importOrk.

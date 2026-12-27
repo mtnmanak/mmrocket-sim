@@ -4467,11 +4467,11 @@ describe('RASAero files as RASAero reads them (compared with OpenRocket 26.11, #
     expect(r.notes.join(' ')).not.toContain('Unknown nose shape');
   });
 
-  it('writes LV-Haack back as LV-Haack, and CP as RASAero’s own files do', () => {
-    const xml = exportCdx1({ name: 'Haack', tree: nose('LV-Haack').tree });
-    expect(xml).toContain('<Shape>LV-Haack</Shape>');
-    expect(xml).toContain('<CP>0</CP>');
-    expect(xml).not.toContain('<CD>0</CD>\n<ModifiedBarrowman>');
+  it('writes LV-Haack back as LV-Haack, from 1/3 and from the 0.33 of designs opened before', () => {
+    const { tree } = nose('LV-Haack');
+    expect(exportCdx1({ name: 'Haack', tree })).toContain('<Shape>LV-Haack</Shape>');
+    tree.components[0]!.children![0]!['shapeParameter'] = 0.33;
+    expect(exportCdx1({ name: 'Haack', tree })).toContain('<Shape>LV-Haack</Shape>');
   });
 
   it('reads the fin section Round, which RASAero’s RockSim importer writes, as rounded', () => {

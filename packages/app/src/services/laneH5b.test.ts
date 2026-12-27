@@ -53,12 +53,12 @@ describe('H5b import fidelity', () => {
     const fields = (recoverySlot(1) + recoverySlot(2)).replace(new RegExp(`<${field}>[^<]*</${field}>`), '');
     const r = importCdx1(cdx(body, `<Recovery>${fields}</Recovery>`));
     expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text).toContain(`${field} (“(missing)”`);
-    expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text).toContain('desktop OpenRocket cannot import');
+    expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text).toContain('desktop OpenRocket 24.12 cannot import');
   });
   it.each(['<DeviceType2>Drogue</DeviceType2>', '<Size2/>', '<Size2/><Size2>36</Size2>'])('HF4 r4 checks duplicate desktop recovery fields %s', extra => {
     const r = importCdx1(cdx(body, `<Recovery>${recoverySlot(1)}${recoverySlot(2)}${extra}</Recovery>`));
     const notes = r.noteTiers?.filter(n => n.kind === 'I04.recovery-event').map(n => n.text).join(' ');
-    if (extra.includes('Size')) expect(notes).toContain('desktop OpenRocket cannot import');
+    if (extra.includes('Size')) expect(notes).toContain('desktop OpenRocket 24.12 cannot import');
     else expect(notes).not.toContain('use an Altitude event');
     // Shared scalar reads now take the last device: unknown Drogue omits slot 2, as desktop does.
     expect(all(r.tree.components).filter(n => n.type === 'parachute')).toHaveLength(extra.includes('DeviceType') ? 1 : 2);
@@ -74,7 +74,7 @@ describe('H5b import fidelity', () => {
         if (slot === 1 && field === 'Event') fields = fields.replace('<Altitude2>500</Altitude2>', '');
         const r = importCdx1(cdx(body, `<Recovery>${fields}</Recovery>`));
         const notes = r.noteTiers?.filter(n => n.kind === 'I04.recovery-event').map(n => n.text).join(' ');
-        expect(notes).not.toContain('desktop OpenRocket cannot import');
+        expect(notes).not.toContain('desktop OpenRocket 24.12 cannot import');
         expect(notes?.includes('use an Altitude event')).toBe(field === 'DeviceType' && slot === 1);
         const expectedCount = field !== 'DeviceType' && replacement.endsWith('/>') ? (slot === 1 ? 0 : 1) : 2;
         expect(all(r.tree.components).filter(n => n.type === 'parachute').map(n => n['deployEvent']))
@@ -87,7 +87,7 @@ describe('H5b import fidelity', () => {
     const r = importCdx1(cdx(body, `<Recovery>${fields}</Recovery>`));
     const notes = r.noteTiers?.filter(n => n.kind === 'I04.recovery-event').map(n => n.text).join(' ');
     expect(notes).toContain(`Altitude${slot}`);
-    expect(notes).toContain('desktop OpenRocket cannot import');
+    expect(notes).toContain('desktop OpenRocket 24.12 cannot import');
     expect(notes).not.toContain('use an Altitude event');
   });
   it('HF4 r2 sibling parity notes require exact desktop strings and successful file import', () => {
@@ -113,7 +113,7 @@ describe('H5b import fidelity', () => {
         const r = importCdx1(cdx(body, `<Recovery>${fields}</Recovery>`));
         const notes = r.noteTiers?.filter(n => n.kind === 'I04.recovery-event').map(n => n.text).join(' ');
         expect(notes?.includes('RASAero itself and desktop OR use an Altitude event')).toBe(field === 'DeviceType' && slot === 1);
-        expect(notes).not.toContain('desktop OpenRocket cannot import');
+        expect(notes).not.toContain('desktop OpenRocket 24.12 cannot import');
         const expectedCount = field !== 'DeviceType' && replacement.endsWith('/>') ? (slot === 1 ? 0 : 1) : 2;
         expect(all(r.tree.components).filter(n => n.type === 'parachute')).toHaveLength(expectedCount);
       }
@@ -133,14 +133,14 @@ describe('H5b import fidelity', () => {
     const r = importCdx1(cdx(body, `<Recovery>${fields}</Recovery>`));
     const notes = r.noteTiers?.filter(n => n.kind === 'I04.recovery-event').map(n => n.text).join(' ');
     expect(notes).toContain(`DeviceType${slot}`);
-    expect(notes).toContain('desktop OpenRocket cannot import');
+    expect(notes).toContain('desktop OpenRocket 24.12 cannot import');
     expect(notes).not.toContain('use an Altitude event');
     expect(all(r.tree.components).filter(n => n.type === 'parachute').map(n => n['deployEvent'])).toEqual(['apogee', 'altitude']);
   });
   it.each(['Size', 'CD', 'Altitude'])('HF4 discloses empty %s2 in a disabled slot', field => {
     const r = importCdx1(cdx(body, `<Recovery>${recoverySlot(1)}<Event2>false</Event2><${field}2/></Recovery>`));
     expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text).toContain(`${field}2`);
-    expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text).toContain('desktop OpenRocket cannot import');
+    expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text).toContain('desktop OpenRocket 24.12 cannot import');
     expect(all(r.tree.components).filter(n => n.type === 'parachute')).toHaveLength(1);
   });
   it.each(['Altitude', 'Size', 'CD'])('HF4 checks raw %s in either slot for Java-incompatible whitespace', field => {
@@ -150,7 +150,7 @@ describe('H5b import fidelity', () => {
         const r = importCdx1(cdx(body, `<Recovery>${fields}</Recovery>`));
         const notes = r.noteTiers?.filter(n => n.kind === 'I04.recovery-event').map(n => n.text).join(' ');
         expect(notes).toContain(`${field}${slot}`);
-        expect(notes).toContain('desktop OpenRocket cannot import');
+        expect(notes).toContain('desktop OpenRocket 24.12 cannot import');
         expect(notes).not.toContain('use an Altitude event');
         expect(all(r.tree.components).filter(n => n.type === 'parachute').map(n => n['deployEvent'])).toEqual(['apogee', 'altitude']);
       }
@@ -194,7 +194,7 @@ describe('H5b import fidelity', () => {
   });
   it.each(['', '0x10', 'bad'])('discloses unreadable single-slot altitude %j', value => {
     const r = importCdx1(cdx(body, `<Recovery><Event1>true</Event1><EventType1>Altitude</EventType1><Altitude1>${value}</Altitude1></Recovery>`));
-    expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text).toContain('desktop OpenRocket cannot import');
+    expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text).toContain('desktop OpenRocket 24.12 cannot import');
   });
   it.each(['Infinity', '1d', '1f', '0x1.0p4'])('recognizes Java altitude spelling %s', value => {
     const r = importCdx1(cdx(body, `<Recovery>${recoverySlot(1)}${recoverySlot(2).replace('<Altitude2>500</Altitude2>', `<Altitude2>${value}</Altitude2>`)}</Recovery>`));
@@ -204,7 +204,7 @@ describe('H5b import fidelity', () => {
     // The old regex trim (/^[\x00-\x20]+|[\x00-\x20]+$/g) took ~20 s here: quadratic in the run.
     const value = `1${' '.repeat(300_000)}x`;
     const r = importCdx1(cdx(body, `<Recovery><Event1>true</Event1><EventType1>Apogee</EventType1><Altitude1>500</Altitude1><Size1>36</Size1><CD1>0.8</CD1><Event2>true</Event2><EventType2>Apogee</EventType2><Size2>36</Size2><CD2>0.8</CD2><Altitude2>${value}</Altitude2></Recovery>`));
-    expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text).toContain('desktop OpenRocket cannot import');
+    expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text).toContain('desktop OpenRocket 24.12 cannot import');
   });
   it.each(['NoseCone', 'Transition', 'FinSet'])('discloses unsupported %s geometry', tag => {
     const part = `<${tag}><ShapeCode>9</ShapeCode></${tag}>`;
@@ -231,7 +231,7 @@ describe('H5b import fidelity', () => {
   it.each(['', '<Altitude2>bad</Altitude2>'])('explains invalid paired-apogee altitude: %s', altitude => {
     const slots = [1, 2].map(i => `<Event${i}>true</Event${i}><EventType${i}>Apogee</EventType${i}><DeviceType${i}>Parachute</DeviceType${i}><Size${i}>36</Size${i}>`).join('');
     const r = importCdx1(cdx(body, `<Recovery>${slots}${altitude}</Recovery>`));
-    expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text).toContain('desktop OpenRocket cannot import');
+    expect(r.noteTiers?.find(n => n.kind === 'I04.recovery-event')?.text).toContain('desktop OpenRocket 24.12 cannot import');
   });
   it.each(['0.5', '5e-324'])('derives a finite lug angle from repaired negative tube dimensions (lug %s)', diameter => {
     const r = importCdx1(cdx(body.replace('<Diameter>3', '<Diameter>-2').replace('</BodyTube>', `<LaunchLugDiameter>${diameter}</LaunchLugDiameter><LaunchLugLength>1</LaunchLugLength></BodyTube>`)));

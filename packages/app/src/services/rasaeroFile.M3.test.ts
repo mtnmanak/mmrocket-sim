@@ -239,14 +239,17 @@ describe('M3 RASAero regressions', () => {
     expect(r.configNotes![r.configs[1]!.id]!.join('\n')).not.toContain('flies along unpowered');
   });
 
-  it('shows the caution for an excluded middle booster even when the bottom stage is powered', () => {
+  it('keeps the middle booster in the stack when the bottom one is included, and names every booster that is left out', () => {
     const body = (tag: string) => `<${tag}><PartType>${tag}</PartType><Length>20</Length><Diameter>3</Diameter></${tag}>`;
-    const r = importCdx1(`<RASAeroDocument><RocketDesign>${body('BodyTube')}${body('Booster')}${body('Booster')}
+    const xml = `<RASAeroDocument><RocketDesign>${body('BodyTube')}${body('Booster')}${body('Booster')}
       </RocketDesign><SimulationList><Simulation><SustainerEngine>J350W  (AT)</SustainerEngine>
       <IncludeBooster1>False</IncludeBooster1><IncludeBooster2>True</IncludeBooster2>
-      <Booster2Engine>K550W  (AT)</Booster2Engine></Simulation></SimulationList></RASAeroDocument>`);
-    expect(r.notes.join('\n')).toContain('Booster is excluded in RASAero simulation 1');
-    expect(r.configs[0]!.stageMassNotes!.filter(n => n.includes('excluded'))).toHaveLength(1);
+      <Booster2Engine>K550W  (AT)</Booster2Engine></Simulation></SimulationList></RASAeroDocument>`;
+    const r = importCdx1(xml);
+    // RASAero has no stack of sustainer and booster 2 alone, so booster 2's box keeps booster 1 too.
+    expect(r.notes.join('\n')).not.toContain('is excluded in RASAero simulation');
+    const alone = importCdx1(xml.replace('<IncludeBooster2>True', '<IncludeBooster2>False'));
+    expect(alone.configs[0]!.stageMassNotes!.filter(n => n.includes('excluded'))).toHaveLength(2);
   });
 });
 

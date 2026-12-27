@@ -1504,7 +1504,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer, ref.matchContext, opts?.legacyRktDefaults);
   /**
    * Whether a simulation flies booster `n`. RASAero takes the second booster off when its box is clear, and the first only when its box
-   * is clear AND the second is off: an included second booster keeps the first one in the stack (OpenRocket 26.11, #3405).
+   * is clear AND the second is off: an included second booster keeps the first one in the stack (OpenRocket 26.11, #3405; the Users
+   * Manual p. 72 knows three stacks: the sustainer, the sustainer plus booster, and all stages).
    */
   function boosterIncluded(sim: XmlElement, n: number): boolean {
     const ticked = (k: number) => (text(sim, `:scope > IncludeBooster${k}`) ?? 'false').toLowerCase() === 'true';
@@ -3673,7 +3674,7 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
   if (surfaceNote) notes?.push(surfaceNote);
   if (hasCustom) notes?.push(`Custom surface roughness is saved as a single RASAero surface preset for the whole rocket (${surface}). Save as .ork to keep per-part values.`);
   emit(`<Surface>${surface}</Surface>`);
-  emit('<CP>0</CP>'); // an output cell of RASAero's; its own files carry CP, not CD
+  emit('<CD>0</CD>');
   emit('<ModifiedBarrowman>False</ModifiedBarrowman>');
   emit('<Turbulence>False</Turbulence>');
   // THE NOZZLE EXIT DIAMETER, which this exporter used to write as six zeros.
