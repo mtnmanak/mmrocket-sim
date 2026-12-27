@@ -151,6 +151,10 @@ export function checkDist(distDir) {
   for (const file of ['404.html', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt']) {
     if (!files.includes(file)) throw new Error(`The build must include ${file}.`);
   }
+  // Safari before 16.4 refuses a regular expression with a lookbehind. One that is built while the app loads
+  // stops the whole app there (v0.259 to v0.268), and no other browser shows it.
+  const lookbehind = files.filter(file => /\.(?:js|html)$/.test(file) && /\(\?<[=!]/.test(readFileSync(join(distDir, file), 'utf8')));
+  if (lookbehind.length > 0) throw new Error(`A regular expression with a lookbehind stops the app in Safari before 16.4: ${lookbehind.join(', ')}.`);
   const notices = readFileSync(join(distDir, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
   const workboxNotices = new Set(Array.from(notices.matchAll(/^(workbox-[\w-]+) \S+ — /gm), ([, name]) => name));
   for (const file of files.filter(name => /^workbox-[0-9a-f]+\.js$/.test(name))) {

@@ -613,6 +613,7 @@ const AXIS_LABELS = new RegExp(`\\b(?:${AXIS})\\b`, 'gi');
 const LEADING_POSITION = new RegExp(`^(?:${POSITION_LABEL})\\b\\s*[:=]?\\s*`, 'i');
 const LEADING_SITE = /^(?:launch\s+)?site\b\s*[:=]?\s*(?=.*(?:[.,]\d{3,}|[°º˚]|\d\s*[NSEW]\b))/i;
 // No lookbehind in this file: Safari before 16.4 refuses the pattern while the app loads, and the app does not start.
+// \p{Cs}: Safari 15.4 also tries a match inside a surrogate pair, where half of a rare letter would count as no letter.
 const DEGREE_WORD = /(\d)\s*(?:deg|degrees)\b/gi;
 const HEMISPHERE_WORD = /(^|[^a-z])(north|south|east|west)\b/gi;
 
@@ -875,16 +876,16 @@ const POSITION_DEGREES = /\d\s*°(?!\s*(?!(?:lat|latitude|lon|long|lng|longitude
 const POSITION_MINUTES = /\d\s*°\s*\d+(?:[.,]\d+)?\s*['′’]/;
 // A degree figure with only punctuation or hemispheres is a partial position.
 const BARE_DEGREES = /^[\d\s.,;:+°'"′″’”/-]*$/;
-const POSITION_HEMISPHERES = /(^|[^\p{L}])(?:north|south|east|west|[nsew])(?!\p{L})/giu;
+const POSITION_HEMISPHERES = /(^|[^\p{L}\p{Cs}])(?:north|south|east|west|[nsew])(?!\p{L})/giu;
 // Axis labels can run directly into a hemisphere and number.
-const LATITUDE_INDICATOR = /(?:^|[^\p{L}])lat(?:itude)?(?:(?!\p{L})|(?=[NS][\s\d]))/iu;
-const LONGITUDE_INDICATOR = /(?:^|[^\p{L}])(?:lon(?:g(?:itude)?)?|lng)(?:(?!\p{L})|(?=[EW][\s\d]))/iu;
+const LATITUDE_INDICATOR = /(?:^|[^\p{L}\p{Cs}])lat(?:itude)?(?:(?!\p{L})|(?=[NS][\s\d]))/iu;
+const LONGITUDE_INDICATOR = /(?:^|[^\p{L}\p{Cs}])(?:lon(?:g(?:itude)?)?|lng)(?:(?!\p{L})|(?=[EW][\s\d]))/iu;
 // One label next to a fraction or a marked degree figure is enough. (Escaped sign: a tagged template reaches the API's ASCII bundle as written.)
 const LABELLED_FRACTION_OR_DEGREE = new RegExp(
-  String.raw`(?:^|[^\p{L}])${LABEL}[\s.:=]*(?:[NSEW](?=[\s\d.+-]))?\s*[-+]?(?:\d*[.,]\d+|\d+\s*\u00b0)|(?:\d[.,]\d+|\d\s*\u00b0)\s*(?:[NSEW]\s*)?[:=]?\s*${LABEL}(?!\p{L})`, 'iu',
+  String.raw`(?:^|[^\p{L}\p{Cs}])${LABEL}[\s.:=]*(?:[NSEW](?=[\s\d.+-]))?\s*[-+]?(?:\d*[.,]\d+|\d+\s*\u00b0)|(?:\d[.,]\d+|\d\s*\u00b0)\s*(?:[NSEW]\s*)?[:=]?\s*${LABEL}(?!\p{L})`, 'iu',
 );
 // General position labels also identify whole-number pairs without other words.
-const POSITION_INDICATOR = new RegExp(String.raw`(?:^|[^\p{L}])(?:${POSITION_LABEL})(?!\p{L})`, 'iu');
+const POSITION_INDICATOR = new RegExp(String.raw`(?:^|[^\p{L}\p{Cs}])(?:${POSITION_LABEL})(?!\p{L})`, 'iu');
 const POSITION_WORDS = /gps|coordinates|coords?|position|north|south|east|west/giu;
 // Whole numbers with compass letters are also used in street addresses.
 const HEMISPHERE_NUMBER = String.raw`\d+(?:[.,]\d+)?`;
@@ -893,7 +894,7 @@ const HEMISPHERE_FRACTION = String.raw`\d+[.,]\d+`;
 const HEMISPHERE_DMS = String.raw`\d{1,3}(?:\s+[0-5]?\d(?:\s+[0-5]?\d(?:[.,]\d+)?)?|(?:-[0-5]?\d-|:[0-5]?\d:)[0-5]?\d(?:[.,]\d+)?)`;
 /** `before`: what may stand in front of a number that comes before its hemisphere. */
 function hemisphereFigure(hemisphere: string, number: string, before = ''): RegExp {
-  return new RegExp(String.raw`(?:^|[^\p{L}])(?:${hemisphere})\s*${number}|${before}${number}\s*\u00b0?\s*(?:${hemisphere})(?!\p{L})`, 'iu');
+  return new RegExp(String.raw`(?:^|[^\p{L}\p{Cs}])(?:${hemisphere})\s*${number}|${before}${number}\s*\u00b0?\s*(?:${hemisphere})(?!\p{L})`, 'iu');
 }
 const NS_NUMBER = hemisphereFigure('north|south|[ns]', HEMISPHERE_NUMBER);
 const EW_NUMBER = hemisphereFigure('east|west|[ew]', HEMISPHERE_NUMBER);
@@ -911,7 +912,7 @@ const PRECISE_DECIMAL = /[.,]\d{3,}$/;
 function hasPositionIndicators(text: string): boolean {
   text = text.replace(/[()[\]_]/g, ' ').replace(/[–−]/g, '-').replace(/[º˚]/g, '°')
     .replace(/(\d)\s*deg(?:rees?)?\b/gi, '$1°')
-    .replace(/(^|[^\p{L}])(north|south|east|west)(?!\p{L})/giu, (_, before: string, word: string) => before + word[0]!);
+    .replace(/(^|[^\p{L}\p{Cs}])(north|south|east|west)(?!\p{L})/giu, (_, before: string, word: string) => before + word[0]!);
   if ((text.includes('°') && BARE_DEGREES.test(text.replace(POSITION_HEMISPHERES, '$1')))
     || [...text.matchAll(POSITION_DEGREES)].length >= 2 || POSITION_MINUTES.test(text)) return true;
 

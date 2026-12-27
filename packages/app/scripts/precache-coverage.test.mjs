@@ -137,4 +137,20 @@ describe('precache coverage — every built file is offline, or deliberately not
       rmSync(dist, { recursive: true, force: true });
     }
   });
+
+  it.each(['(?<=\\d)', '(?<![a-z])'])('refuses a built file with the lookbehind %s', pattern => {
+    const dist = mkdtempSync(join(tmpdir(), 'precache-lookbehind-'));
+    try {
+      for (const file of ['index.html', '404.html', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt']) writeFileSync(join(dist, file), '');
+      writeFileSync(join(dist, 'sw.js'), SW_MIN + "\nif (type !== 'MMR_PRECACHE_READY') {}");
+      mkdirSync(join(dist, 'assets'));
+      const chunk = join(dist, 'assets', 'index-C7tKBouI.js');
+      writeFileSync(chunk, 'const named = /(?<year>\\d{4})/;');
+      expect(checkDist(dist)).toEqual([]);
+      writeFileSync(chunk, `RegExp(\`${pattern}x\`)`);
+      expect(() => checkDist(dist)).toThrow('Safari before 16.4: assets/index-C7tKBouI.js.');
+    } finally {
+      rmSync(dist, { recursive: true, force: true });
+    }
+  });
 });
