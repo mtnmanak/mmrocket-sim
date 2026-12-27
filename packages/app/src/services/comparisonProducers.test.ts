@@ -1323,7 +1323,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // openMeteo.test covers unsupported supplied, metadata and response zones.
     // Dec21:S11-1 counts input tokens and degree marks at the geocoding boundary.
     // The place search table covers the resulting requests and corrections.
-    'services/openMeteo.ts': reviewedCensus.app['services/openMeteo.ts'] - 1 + 3,
+    // S7d-1 (Safari 15.4): three of the counted signs were the lookbehinds of regular expressions. No comparison changed.
+    'services/openMeteo.ts': reviewedCensus.app['services/openMeteo.ts'] - 1 + 3 - 3,
     // Dec21:S7a-b10 moves the existing vent comparisons into the shared formatter.
     // The Results vent cases and corrupt Cd print case cover the same boundaries.
     'services/runDisplay.ts': 2,
