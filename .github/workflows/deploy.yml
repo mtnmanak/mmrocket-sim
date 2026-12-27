@@ -23,7 +23,8 @@
 #   build   holds no secret and a read-only token. It runs version pairing -> npm ci ->
 #           Wrangler smoke -> typecheck -> lint -> build -> copy version.json, and uploads dist/.
 #   test    runs the suite in parallel shards, also with no secret and a read-only token.
-#           Build and test must both pass before deploy can publish.
+#   oldest-browser  starts that dist/ in WebKit 15.4 and flies once, without secrets.
+#           Build, test and oldest-browser must all pass before deploy can publish.
 #   deploy  downloads that dist/ (the artifact is digest-checked), installs only
 #           the pinned Wrangler and its locked dependency tree without secrets,
 #           then provides the Cloudflare credentials to the local CLI.
@@ -223,6 +224,44 @@ jobs:
     permissions:
       contents: read
 
+  # Starts the built app in the oldest Safari engine it names (WebKit 15.4) and
+  # flies once. v0.259 to v0.268 passed every other check here and did not
+  # start in Safari 15.4 to 16.3. That WebKit ships only with the 2022
+  # Playwright, so it runs in that version's own image, pinned by digest: the
+  # current runner no longer has the libraries it needs. The container gets the
+  # checkout read-only, no secret and no network beyond its own loopback.
+  oldest-browser:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-dist
+          path: packages/app/dist
+
+      # No manifest in the repository: this Playwright has known faults in its
+      # download code, which nothing here runs. --before fixes its dependencies.
+      - name: Install the Playwright of April 2022
+        working-directory: scripts/oldest-browser
+        run: npm install --prefix . --no-save --no-package-lock --ignore-scripts --no-audit --before=2022-04-02 playwright-core@1.20.2
+
+      - name: Start the app in WebKit 15.4 and fly once
+        run: >-
+          docker run --rm --network none --volume "$GITHUB_WORKSPACE:/repo:ro" --workdir /repo/scripts/oldest-browser
+          mcr.microsoft.com/playwright:v1.20.2-focal@sha256:3b87a01bcfa24caaa53bea1fe315fe282fd175d83041475081526c30efe10f54
+          node start-and-fly.mjs ../../packages/app/dist
+
   preflight:
     needs: [build, test]
     # A push to main, or "Run workflow" from main — never a pull request. A
@@ -244,7 +283,7 @@ jobs:
           fi
 
   deploy:
-    needs: [build, test, preflight]
+    needs: [build, test, oldest-browser, preflight]
     # A failed-job rerun can reuse successful preflight. The final tip check runs again.
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.preflight.result == 'success'
     concurrency:

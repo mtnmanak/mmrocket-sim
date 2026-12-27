@@ -704,6 +704,12 @@ export default tseslint.config(
   },
 
   {
+    // Runs in Node and hands functions to a browser page.
+    files: ['scripts/oldest-browser/start-and-fly.mjs'],
+    languageOptions: { globals: { ...globals.node, document: 'readonly' } },
+  },
+
+  {
     // Imported directly by sw.js: worker globals, without DOM or Node globals.
     files: ['packages/app/public/sw-update-protocol-*.js'],
     languageOptions: { globals: { ...globals.serviceworker } },

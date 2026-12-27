@@ -253,6 +253,7 @@ function isolatedPagesWorkflow(text) {
   const jobs = properties(root.find(field => field.name === 'jobs')?.text ?? '', 2);
   const build = jobs.find(field => field.name === 'build')?.text ?? '';
   if (!build || secret.test(build) || /^ {4}environment:/m.test(build)) return false;
+  if (jobs.some(field => field.name !== 'deploy' && secret.test(field.text))) return false;
   const deploy = jobs.find(field => field.name === 'deploy')?.text ?? '';
   const fields = properties(deploy, 4);
   if (fields.some(field => field.name !== 'steps' && secret.test(field.text))) return false;
@@ -287,8 +288,8 @@ it('isolates Pages build and npm installers from secrets', () => {
   for (const reference of ['secrets.X', "secrets['X']", 'secrets["X"]', 'toJSON(secrets)']) {
     for (const quote of ['', "'", '"']) {
       const env = `${quote}env${quote} :\n      TOKEN: \u0024{{ ${reference} }}`;
-      for (const name of ['build', 'deploy']) {
-        expect.soft(isolatedPagesWorkflow(text.replace(`  ${name}:`, `  ${name}:\n    ${env}`)), `${name} ${env}`).toBe(false);
+      for (const name of ['build', 'oldest-browser', 'preflight', 'deploy']) {
+        expect.soft(isolatedPagesWorkflow(text.replace(`\n  ${name}:`, `\n  ${name}:\n    ${env}`)), `${name} ${env}`).toBe(false);
       }
       expect.soft(isolatedPagesWorkflow(`${quote}env${quote}:\n  TOKEN: \u0024{{ ${reference} }}\n${text}`)).toBe(false);
       expect.soft(isolatedPagesWorkflow(`${text}\n${quote}env${quote}:\n  TOKEN: \u0024{{ ${reference} }}\n`)).toBe(false);
@@ -538,7 +539,7 @@ it.each(productionJobs)('lets $writer reuse successful preflight on retry', ({ w
   const expectedCondition = api
     ? `${job === 'delete' ? "inputs.action == 'delete'" : apiDeployAction} && github.ref == 'refs/heads/main'`
     : "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'";
-  expect(value(write, 'needs')).toBe(job === 'delete' ? 'preflight' : '[build, test, preflight]');
+  expect(value(write, 'needs')).toBe(job === 'delete' ? 'preflight' : api ? '[build, test, preflight]' : '[build, test, oldest-browser, preflight]');
   // A delete dispatch skips build and test. The delete job's only dependency is preflight, but GitHub's implicit
   // success() also fails on a skipped ancestor, so without an explicit status function the delete would skip and the
   // run would end green with nothing deleted (W4A round-3 review). The deploy writers' ancestors all run.
@@ -840,16 +841,16 @@ describe('test-suites.yml — the sharded suite', () => {
       expect(value(test, 'if')).toBeUndefined();
       expect(child(test, 'secrets')).toBeNull();
       expect(child(test, 'permissions')?.filter(isContent).map((l) => l.trim())).toEqual(['contents: read']);
-      expect(value(path(lines, 'jobs', 'deploy'), 'needs')).toBe('[build, test, preflight]');
+      expect(value(path(lines, 'jobs', 'deploy'), 'needs')).toBe('[build, test, oldest-browser, preflight]');
       expect(runs(lines, 'build')).not.toContain('npm test');
     };
     assertGate(DEPLOY);
     for (const [from, to] of [['uses: ./.github/workflows/test-suites.yml', 'uses: ./wrong.yml'],
-      ['  test:', '  test:\n    if: false'], ['needs: [build, test, preflight]', 'needs: [build, preflight]'],
+      ['  test:', '  test:\n    if: false'], ['needs: [build, test, oldest-browser, preflight]', 'needs: [build, oldest-browser, preflight]'],
       ['  test:', '  test:\n    secrets: inherit'],
       ...['"secrets":', "'secrets' :", 'secrets :'].map((key) => ['  test:', `  test:\n    ${key} inherit`]),
       ['contents: read', 'contents: write'],
-      ['needs: [build, test, preflight]', 'needs: [test, preflight]'], ['run: npm run build', 'run: npm test']]) {
+      ['needs: [build, test, oldest-browser, preflight]', 'needs: [test, oldest-browser, preflight]'], ['run: npm run build', 'run: npm test']]) {
       expect(() => assertGate(replace(DEPLOY, from, to)), from).toThrow();
     }
   });
@@ -888,6 +889,31 @@ it('pins Pages and API deploy actions and keeps runner images together', () => {
   const lockstep = deploy => expect(new Set([...images(deploy), ...images(API_DEPLOY)]).size).toBe(1);
   lockstep(DEPLOY);
   expect(() => lockstep(DEPLOY.map(l => l.replaceAll('ubuntu-24.04', 'ubuntu-26.04')))).toThrow();
+});
+
+it('starts the built app in WebKit 15.4 before every deploy', () => {
+  const assertStart = (lines) => {
+    const job = path(lines, 'jobs', 'oldest-browser');
+    expect(value(job, 'needs')).toBe('build');
+    // A condition or continue-on-error would let deploy go on without the check.
+    expect(job.filter(isContent).join('\n')).not.toMatch(/^\s*(?:- )?(?:if|continue-on-error):/m);
+    const list = steps(lines, 'oldest-browser');
+    const artifact = list.find(step => value(step, 'uses')?.startsWith('actions/download-artifact@'));
+    expect(value(child(artifact, 'with'), 'name')).toBe('app-dist');
+    const command = list.at(-1).filter(isContent).map(line => line.trim()).join(' ');
+    // Playwright 1.20.2 is the version that carries WebKit 15.4; the digest keeps the image the one that was tested.
+    expect(command).toMatch(/docker run --rm --network none .*mcr\.microsoft\.com\/playwright:v1\.20\.2-focal@sha256:[a-f0-9]{64} node start-and-fly\.mjs \.\.\/\.\.\/packages\/app\/dist$/);
+    expect(value(path(lines, 'jobs', 'deploy'), 'needs')).toContain('oldest-browser');
+  };
+  assertStart(DEPLOY);
+  expect(DEPLOY.join('\n')).toMatch(/--ignore-scripts --no-audit --before=2022-04-02 playwright-core@1\.20\.2$/m);
+  for (const [from, to] of [['  oldest-browser:', '  oldest-browser:\n    if: false'], ['  oldest-browser:', '  oldest-browser:\n    continue-on-error: true'],
+    ['node start-and-fly.mjs ../../packages/app/dist', 'node start-and-fly.mjs ../../packages/app/dist || true'],
+    ['needs: [build, test, oldest-browser, preflight]', 'needs: [build, test, preflight]'], [/@sha256:[a-f0-9]{64}/, '']]) {
+    const changed = DEPLOY.join('\n').replace(from, to);
+    expect(changed, String(from)).not.toBe(DEPLOY.join('\n'));
+    expect(() => assertStart(changed.split('\n')), String(from)).toThrow();
+  }
 });
 
 it('builds the stability worker immediately before a required artifact test', () => {
