@@ -4,6 +4,7 @@ import { num } from '../tree/nodeNum.js';
 import { boundedNozzleDiameter } from '../tree/nozzles.js';
 import { findNode, motorMountPaths, nozzleStages, primaryMountSelector } from '../tree/treeModel.js';
 import { mountedDelaySelection } from './autoDelaySolver.js';
+import { hasMaskedWorkingNozzle } from './configSnapshot.js';
 import { syncActiveConfig } from './configSync.js';
 import { currentSetKeyOf, type DesignState } from './designDerivation.js';
 import { flightIdentity, type ExMotor } from './exMotors.js';
@@ -33,15 +34,7 @@ function designXml(design: FingerprintDesign, exMotors: readonly ExMotor[], refu
   const exLibrary = () => exMotors;
   const source: SavedConfig[] = [...synced];
   let workingId = activeConfigId;
-  const hasMaskedExit = activeConfigId === null && nozzleStages(tree).some(stage => {
-    const { id } = stage;
-    if (!id) return false;
-    const live = boundedNozzleDiameter(stage['nozzleExitDiameter']);
-    return source.some(config => {
-      const saved = ownEntry(config.nozzles, id);
-      return saved !== undefined && boundedNozzleDiameter(saved) !== live;
-    });
-  });
+  const hasMaskedExit = activeConfigId === null && hasMaskedWorkingNozzle(tree, source);
   // When every saved row overrides a default, only the None row can carry it.
   const hasMaskedIgnition = activeConfigId === null && Object.keys(source[0]?.ignitions ?? {}).some(id => {
     if (!mountIds.has(id)) return false;

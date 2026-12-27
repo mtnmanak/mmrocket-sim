@@ -4,22 +4,44 @@ import { num } from '../tree/nodeNum.js';
 import { captureTreeStageMass } from './stageMassOverrides.js';
 import { lookupTable } from './xmlUtil.js';
 import { boundedNozzleDiameter } from '../tree/nozzles.js';
+import { nozzleStages } from '../tree/treeModel.js';
+import { ownEntry } from './ownEntry.js';
 
 export const MAX_ORK_CONFIGURATIONS = 256;
 export const MAX_CONFIG_NAME_LENGTH = 100;
 
 type SnapshotNodes = boolean | ReadonlySet<string>;
 
-/** Do not give Create ownership of settings imported configurations leave on the tree. */
-export function snapshotConfigFamilies(configs: readonly SavedConfig[]) {
+/** Preserve existing ownership and capture stated nozzle exits on newly saved configurations. */
+export function snapshotConfigFamilies(configs: readonly SavedConfig[], tree: RocketTree) {
   const owns = (family: 'deployments' | 'separations' | 'nozzles'): SnapshotNodes => {
     if (configs.length === 0) return true;
     const ids = new Set(configs.flatMap(c => Object.keys(c[family] ?? {})));
     return ids.size > 0 ? ids : false;
   };
+  const ownedNozzles = owns('nozzles');
+  const statedNozzles = nozzleStages(tree)
+    .flatMap(stage => stage.id && boundedNozzleDiameter(stage['nozzleExitDiameter']) !== null ? [stage.id] : []);
   return { deployments: owns('deployments'), separations: owns('separations'),
     // Match completeStageMass: even an empty snapshot map owns every live stage.
-    nozzles: owns('nozzles'), stageMass: configs.some(c => !!c.stageMassOverrides) };
+    nozzles: ownedNozzles === true ? true : new Set([...(ownedNozzles || []), ...statedNozzles]),
+    stageMass: configs.some(c => !!c.stageMassOverrides) };
+}
+
+/** A distinct detached nozzle value may need a working configuration in the file. */
+export function hasMaskedWorkingNozzle(tree: RocketTree, configs: readonly {
+  motors: object; unmatchedRefs?: object; nozzles?: Record<string, number | null>;
+}[], includeUnowned = false): boolean {
+  const hasSavedMotors = configs.some(c => Object.keys(c.motors).length || Object.keys(c.unmatchedRefs ?? {}).length);
+  return nozzleStages(tree).some(stage => {
+    if (!stage.id) return false;
+    const live = boundedNozzleDiameter(stage['nozzleExitDiameter']);
+    const saved = configs.map(c => ownEntry(c.nozzles, stage.id!));
+    if (!saved.some(exit => exit !== undefined)) return false;
+    // Dec21:A0922:34. Unloading can leave the exit blank or carry explicit OFF.
+    if (hasSavedMotors && (live === null || (live === 0 && saved.includes(0)))) return false;
+    return saved.some(exit => (includeUnowned || exit !== undefined) && boundedNozzleDiameter(exit) !== live);
+  });
 }
 
 const includesNode = (nodes: SnapshotNodes | undefined, id: string) =>

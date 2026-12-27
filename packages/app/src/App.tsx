@@ -194,6 +194,7 @@ import { hasIgnitionSourceStage,
  } from './tree/treeModel.js';
 import { positionOf } from './tree/position.js';
 import { num, numOpt, numOrNull } from './tree/nodeNum.js';
+import { boundedNozzleDiameter } from './tree/nozzles.js';
 import {
   flightDataForExport as flightDataForExportPure, flownAutoDelays, planSummaryImport, summaryImportCounts, summaryDocument,
 } from './services/orkFlightData.js';
@@ -243,7 +244,7 @@ import {
 import {
   migrateLegacyPadMass, stripPadMass, scaleConfigStageMass,
   stripRefPadMass, syncActiveConfig, withoutStoredRef, withActiveConfigTreeSynced, withActiveConfigSynced,
-  createLoadedConfig, duplicateActiveConfig, renameConfig, deleteConfig,
+  createLoadedConfig, duplicateActiveConfig, renameConfig, deleteConfig, editedConfigNozzles,
 } from './services/configSync.js';
 import {
   reconcileAllIncludedMotors, OVERRIDE_INCLUDES_MOTOR, STATED_STAGE_FIGURES,
@@ -542,6 +543,8 @@ export function App() {
   // tree undo (especially after Apply None) must not undo saved configuration edits.
   const scaleRevision = useRef<object>({});
   const layerRevision = useRef<object>({});
+  /** Nozzle exits that typing added to a configuration: clearing the box removes only these. Stage ids are new on every open. */
+  const typedExitEntries = useRef(new Set<string>());
   // None clears a detached working set permanently, without resetting tree history.
   const detachedHistoryEpoch = useRef<object>({});
   const flightEdit = useRef<{ owner: 'default' | 'detached' | { configId: string }; committed: boolean;
@@ -602,7 +605,12 @@ export function App() {
         }
         setSavedConfigs(prev => prev.map(c => {
           const old = configs.find(row => row.id === c.id);
-          return old ? { ...c, deployments: old.deployments, separations: old.separations, ignitions: old.ignitions } : c;
+          if (!old) return c;
+          // Dec21:A0922:34. Restore the stored exit, which can differ from the
+          // tree when a replacement motor is loaded. None leaves its old row alone.
+          const nozzles = c.id === activeConfigId && c.id === priorActiveId && detachedEpoch === detachedHistoryEpoch.current
+            ? motorState.savedConfigs.find(row => row.id === c.id)?.nozzles : c.nozzles;
+          return { ...c, deployments: old.deployments, separations: old.separations, ignitions: old.ignitions, nozzles };
         }));
       }
       // React has not installed these motors when onRestore runs (audit 2026-10-11, S2-3).
@@ -3619,12 +3627,10 @@ export function App() {
   useEffect(() => {
     if (autosavePaused) return;
     // A positive exit from the previous motor clears to automatic regardless of
-    // lookup outcome. Keep that exit out of the recovery tree and its active layer.
+    // lookup outcome. Clear it on the recovery tree but keep the saved exit
+    // with the old motors so New can still copy just the working set.
     const workingTree = pendingExitClears ? applyStageNozzles(designSnapshot.tree, pendingExitClears) : designSnapshot.tree;
-    const working = workingTree === designSnapshot.tree ? designSnapshot : {
-      ...designSnapshot, tree: workingTree,
-      savedConfigs: withActiveConfigTreeSynced(designSnapshot.savedConfigs, designSnapshot.activeConfigId, workingTree),
-    };
+    const working = workingTree === designSnapshot.tree ? designSnapshot : { ...designSnapshot, tree: workingTree };
     const prior = lastAutosaveDelays.current;
     let delays = flownForAutosave;
     let delayModels: SessionState['flownAutoDelayModels'];
@@ -5837,7 +5843,7 @@ export function App() {
           })()}
           onApply={(res) => {
             const configDiagnostics = { notes: [] as string[], needsAttention: false };
-            const scaledConfigs = scaleConfigStageMass(savedConfigs, activeConfigId, tree, res.factor, configDiagnostics, res.tree, prefs.units);
+            const scaledConfigs = scaleConfigStageMass(savedConfigs, activeConfigId, tree, res.factor, configDiagnostics, res.tree, prefs.units, mountMotors);
             commitTreeStep(res.tree);
             scaleRevision.current = {};
             // A measured mass describes the rocket that was weighed. After a
@@ -6787,11 +6793,25 @@ export function App() {
                           clearedFor={overrideFor(nozzleCleared, nozzleStage.id!) ?? null}
                           numericEdit={numericTreeEdit}
                           onCommit={(m, oneShot, editing = false) => {
-                            const next = applyStageNozzles(treeRef.current, { [nozzleStage.id!]: m });
+                            const stageId = nozzleStage.id!;
+                            const before = treeRef.current;
+                            const next = applyStageNozzles(before, { [stageId]: m });
                             // Re-entering the same exit can change its ownership.
                             const edited = next === treeRef.current && nozzleFollowPending ? { ...next } : next;
                             if (!writeNumericTree(edited, editing, oneShot ? commitTreeStep : setTree)) return false;
-                            recordManualExit(nozzleStage.id!, edited);
+                            recordManualExit(stageId, edited);
+                            if (activeLayer) {
+                              const key = `${activeLayer.id}|${stageId}`;
+                              const madeByTyping = overrideFor(activeLayer.nozzles, stageId) === undefined || typedExitEntries.current.has(key);
+                              const nozzles = editedConfigNozzles(activeLayer, savedConfigs, before,
+                                mountMotorsRef.current, stageId, boundedNozzleDiameter(m), madeByTyping);
+                              if (madeByTyping && overrideFor(nozzles, stageId) !== undefined) typedExitEntries.current.add(key);
+                              else typedExitEntries.current.delete(key);
+                              if (nozzles !== activeLayer.nozzles) {
+                                layerRevision.current = {};
+                                setSavedConfigs(prev => prev.map(c => c.id === activeLayer.id ? { ...c, nozzles } : c));
+                              }
+                            }
                             return true;
                           }}
                         />

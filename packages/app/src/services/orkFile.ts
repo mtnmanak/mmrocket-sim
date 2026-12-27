@@ -12,7 +12,7 @@ import { extensionXmlBySimulation, hasSimulationExtensions, preserveSimulationEx
 import { tubeHoleMarks } from '../tree/tubeHoles.js';
 import { captureStageMass, completeStageMass, replaceStageMass } from './stageMassOverrides.js';
 import { boundedNozzleDiameter } from '../tree/nozzles.js';
-import { configUuid, MAX_ORK_CONFIGURATIONS, snapshotLoadedConfig } from './configSnapshot.js';
+import { configUuid, hasMaskedWorkingNozzle, MAX_ORK_CONFIGURATIONS, snapshotLoadedConfig } from './configSnapshot.js';
 import { isLoneEmptyConfig } from './emptyConfig.js';
 import { MAX_STATED_GUIDES, validStatedGuides } from './statedGuides.js';
 import { INITIAL_UNITS, noticeEqual, noticeNumber, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
@@ -29,7 +29,7 @@ import {
   type LaunchConditions,
 } from './launchConditions.js';
 import {
-  applyStageNozzles, asStageNodes, EMPTY_DESIGN_SAVE_MESSAGE, freshId, hasIgnitionSourceStage, hasStageParts, nameOr, nozzleStages, stageDefaultName,
+  applyStageNozzles, asStageNodes, EMPTY_DESIGN_SAVE_MESSAGE, freshId, hasIgnitionSourceStage, hasStageParts, nameOr, stageDefaultName,
 } from '../tree/treeModel.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
 import { shapeIsClippable, shapeParamDefault } from '../tree/shapeProfile.js';
@@ -3358,13 +3358,9 @@ export function exportOrk({
   // Active = none with working inputs: mint an extra config carrying the live
   // set, unnamed (the desktop renders unnamed configs as their motor list).
   const ownedNozzleIds = new Set((configs ?? []).flatMap(c => Object.keys(c.nozzles ?? {})));
-  // Once one configuration owns a stage's exit, nozzleXml writes the others as automatic: compare what would be written.
-  const maskedNozzle = !active && nozzleStages(tree).some(stage => stage.id && ownedNozzleIds.has(stage.id)
-    && configs?.some(c => (c.nozzles && Object.hasOwn(c.nozzles, stage.id!) ? boundedNozzleDiameter(c.nozzles[stage.id!]) : null)
-      !== boundedNozzleDiameter(stage['nozzleExitDiameter'])));
   const minted = !forFingerprint && configs && configs.length > 0 && !active && (Object.keys(motorMap).length > 0
     || configs.some(c => !!c.stageMassOverrides)
-    || maskedNozzle
+    || hasMaskedWorkingNozzle(tree, configs, true)
     || Object.values(workingOverrides).some(map => Object.keys(map ?? {}).length > 0))
     ? { ...snapshotLoadedConfig(tree, motorMap, { deployments: false, separations: false, nozzles: ownedNozzleIds,
       stageMass: configs.some(c => !!c.stageMassOverrides) }), ...(newId ? { id: newId() } : {}), ...workingOverrides }

@@ -16,7 +16,10 @@ import { fmtSi } from './prefs/units.js';
 import { loadCatalogueMotor } from './services/motorMatch.js';
 import { MOTOR_DB } from './services/motorDb.js';
 import { defaultDelay } from './services/thrustcurve.js';
-import { exportOrk } from './services/orkFile.js';
+import { exportOrk, importOrk } from './services/orkFile.js';
+import { autosavedDesignFile } from './services/autosaveBackup.js';
+import { designFingerprint } from './services/dirtyState.js';
+import { decodeShareFragment } from './services/shareLink.js';
 import { exportCdx1 } from './services/rasaeroFile.js';
 import type { SaveOutcome } from './services/saveFile.js';
 import { saveFile } from './services/saveFile.js';
@@ -75,6 +78,7 @@ vi.mock('./services/rasaeroFile.js', async importOriginal => {
 // Capture the real component callbacks to test their own refusal boundaries,
 // including a stale caller that bypasses the disabled/absent button.
 let pickerProps: ComponentProps<typeof MotorPicker>;
+const pickersByMount = new Map<string, ComponentProps<typeof MotorPicker>>();
 let batchProps: ComponentProps<typeof BatchSimulate>;
 vi.mock('./components/BatchSimulate.js', async importOriginal => {
   const real = await importOriginal<typeof import('./components/BatchSimulate.js')>();
@@ -87,6 +91,7 @@ vi.mock('./components/MotorPicker.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./components/MotorPicker.js')>();
   return { ...real, MotorPicker: (props: ComponentProps<typeof MotorPicker>) => {
     pickerProps = props;
+    if (props.primaryControlId) pickersByMount.set(props.primaryControlId, props);
     return createElement(real.MotorPicker, props);
   } };
 });
@@ -321,6 +326,7 @@ const nozzleTestMotor = (motorId: string, label: string): MountMotor => ({
 
 beforeEach(() => {
   localStorage.clear();
+  pickersByMount.clear();
   dragProps = undefined;
   localStorage.setItem('online-openrocket.workspace.v1', 'design');
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true }));
@@ -596,6 +602,434 @@ describe('a flight-configuration switch in App', () => {
     expect(host.querySelector('[data-nozzle="cleared"]')).toBeNull();
     window.dispatchEvent(new Event('pagehide'));
     expect(storedSession().tree.components[0]!['nozzleExitDiameter']).toBeCloseTo(0.0254, 6);
+  }, 30000);
+});
+
+describe('Dec21:A0922:34 nozzle ownership on configurations without snapshots', () => {
+  const field = (host: HTMLElement) => input(host, 'Nozzle exit diameter for Sustainer');
+  const chooser = (host: HTMLElement) => host.querySelector<HTMLSelectElement>('.config-bar select[aria-label="Flight configuration"]')!;
+  const status = (host: HTMLElement) => host.querySelector('[aria-label="Design save status"]')?.textContent;
+  const readSession = () => {
+    window.dispatchEvent(new Event('pagehide'));
+    return storedSession();
+  };
+  const select = async (host: HTMLElement, id: string) => {
+    await waitFor(() => !chooser(host).disabled, 'configuration chooser');
+    await choose(chooser(host), id);
+    await waitFor(() => !chooser(host).disabled && chooser(host).value === id, 'configuration applied');
+  };
+  const open = async (host: HTMLElement, xml: string, name: string, filename = `${name}.ork`) => {
+    const picker = input(host, 'Open a design file');
+    Object.defineProperty(picker, 'files', { configurable: true, value: [new File([xml], filename)] });
+    await act(async () => { picker.dispatchEvent(new Event('change', { bubbles: true })); });
+    const discard = [...host.querySelectorAll('button')].find(b => b.textContent === 'Open without saving');
+    if (discard) await act(async () => discard.click());
+    await waitFor(() => shownName(host) === name, 'design opened');
+    await openTab(host, 'Motors & Configuration');
+    await waitFor(() => !chooser(host).disabled, 'configuration chooser');
+  };
+  const fileAction = async (host: HTMLElement, label: string) => {
+    await act(async () => button(host, 'Save As / Export').click());
+    await act(async () => button(host.querySelector('.file-menu')!, label).click());
+  };
+  const load = async ({ published = false, sameMotor = false, noMotorOnB = false, statedExit, strapOn = false }: {
+    published?: boolean; sameMotor?: boolean; noMotorOnB?: boolean; statedExit?: number; strapOn?: boolean;
+  } = {}) => {
+    await loadNozzleDb();
+    const curves = JSON.parse(readFileSync(join(here, 'data/motorCurves.json'), 'utf8')) as { curves: Record<string, unknown[]> };
+    const candidates = MOTOR_DB.filter(m => m.diameter === 18 && m.length <= 72 && m.avgThrustN >= 5
+      && curves.curves[m.motorId]?.length && Number.isFinite(defaultDelay(m)));
+    const a = candidates.find(m => publishedExitSync(m.motorId) == null)!;
+    const b = sameMotor ? a : candidates.find(m => m !== a && (publishedExitSync(m.motorId) != null) === published)!;
+    const tree = statedExit === undefined ? defaultTree() : withNozzle(defaultTree(), statedExit);
+    const mainMount = motorMounts(tree)[0]!.id!;
+    if (strapOn) {
+      const body = tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+      (body.children ??= []).push({ type: 'parallelstage', id: 'strap-on', name: 'Strap-on', instanceCount: 2, children: [
+        { type: 'bodytube', id: 'strap-body', length: 0.2, outerRadius: 0.02, thickness: 0.001, children: [
+          { type: 'innertube', id: 'strap-mount', motorMount: true, length: 0.1, outerRadius: 0.01, thickness: 0.0005 },
+        ] },
+      ] });
+    }
+    const record = (m: typeof a) => ({ designation: m.designation, manufacturer: m.manufacturerAbbrev,
+      diameter: m.diameter / 1000, length: m.length / 1000, delay: defaultDelay(m)! });
+    const motors = (m: typeof a) => strapOn
+      ? { [mainMount]: record(a), 'strap-mount': record(m) }
+      : { [mainMount]: record(m) };
+    const name = 'Two saved motor sets';
+    const xml = exportOrk({ name, tree, motors: motors(a), activeConfigId: 'A',
+      configs: [{ id: 'A', name: 'A', isDefault: true, motors: motors(a) },
+        { id: 'B', name: 'B', isDefault: false, motors: noMotorOnB ? {} : motors(b) }] });
+    // Use an empty working motor set while the fixture opens.
+    seedSession(defaultTree(), {}, { activeConfigId: null });
+    const host = await mountApp();
+    await open(host, xml, name);
+    return { host, publishedM: publishedExitSync(b.motorId), stage: readSession().tree.components[0]!.id! };
+  };
+
+  const lastSavedOrk = () => vi.mocked(exportOrk).mock.results.filter((_, i) =>
+    !vi.mocked(exportOrk).mock.calls[i]![0].forFingerprint).at(-1)!.value as string;
+
+  const replaceSustainerMotor = async (host: HTMLElement, replacement?: MountMotor) => {
+    const previous = readSession();
+    const stage = previous.tree.components[0]!;
+    const mount = motorMounts({ components: [stage] }).find(m => previous.mountMotors?.[m.id!])!;
+    const old = previous.mountMotors![mount.id!]!;
+    // The .CDX1 fixture already provides another motor of the right size on B.
+    const other = replacement ?? previous.savedConfigs!.find(c => c.id !== previous.activeConfigId)!.motors[mount.id!]!;
+    expect(other.spec.designation).not.toBe(old.spec.designation);
+    await act(async () => pickersByMount.get(`cfg-mount-${mount.id!}-motor`)!.onSelect(other.label, other.spec, other.meta));
+    await waitFor(() => !chooser(host).disabled && readSession().mountMotors?.[mount.id!]?.spec.designation === other.spec.designation,
+      'the new motor and nozzle lookup');
+    return { mountId: mount.id!, old: old.spec.designation, replacement: other.spec.designation };
+  };
+
+  it.each(['.ork', '.rkt', '.CDX1 blank', '.CDX1 stated'])('Round 2 keeps the old exit through New with a replacement motor from %s', async format => {
+    const replacement = (await loadCatalogueMotor('Estes', 'A8', 3))!;
+    let host: HTMLElement;
+    if (format === '.ork') {
+      // OFF carries over on the motor change. The old row must keep that zero,
+      // even when more than one keystroke replaces it with a different value.
+      ({ host } = await load({ statedExit: 0 }));
+    } else {
+      seedSession(defaultTree(), {}, { activeConfigId: null });
+      host = await mountApp();
+      if (format === '.rkt') {
+        const motor = await c6();
+        const xml = `<RockSimDocument><DesignInformation><RocketDesign><Name>RockSim nozzle</Name><StageCount>1</StageCount>
+          <Stage3Parts><BodyTube><Name>Mount</Name><SerialNo>1</SerialNo><OD>22</OD><ID>18</ID><Len>300</Len>
+          <IsMotorMount>1</IsMotorMount></BodyTube></Stage3Parts></RocketDesign></DesignInformation>
+          <SimulationResultsList><SimulationResults><SimulationName>A</SimulationName><Stage3Engines><EngineSet>
+          <EngineCode>${motor.spec.designation}</EngineCode><EngineMfg>${motor.meta.manufacturer}</EngineMfg><MountSerialNo>1</MountSerialNo>
+          <EjectionDelay>${motor.spec.ejectionDelay}</EjectionDelay></EngineSet></Stage3Engines></SimulationResults></SimulationResultsList></RockSimDocument>`;
+        await open(host, xml, 'RockSim nozzle', 'RockSim nozzle.rkt');
+      } else {
+        const xml = readFileSync(join(here, 'services/__fixtures__/Complex.Two-Stage.CDX1'), 'utf8')
+          .replace(/<(Sustainer|Booster[12])Nozzle(?:Diameter)?>0<\/\1Nozzle(?:Diameter)?>/g, '')
+          .replace('</SustainerEngine>', `</SustainerEngine>${format === '.CDX1 stated' ? '<SustainerNozzleDiameter>0.5</SustainerNozzleDiameter>' : ''}`);
+        await open(host, xml, 'Complex.Two-Stage', 'Complex.Two-Stage.CDX1');
+      }
+    }
+    const initial = readSession();
+    const a = initial.activeConfigId!;
+    const stage = initial.tree.components[0]!.id!;
+    const original = initial.savedConfigs!.find(c => c.id === a)!;
+    const oldExit = format === '.ork' ? 0 : original.nozzles?.[stage] ?? null;
+    if (format === '.CDX1 stated') expect(oldExit).toBeCloseTo(0.0127, 6);
+    const motor = await replaceSustainerMotor(host, format.startsWith('.CDX1') ? undefined : replacement);
+    const before = field(host).value;
+    await act(async () => field(host).focus());
+    await type(field(host), '1');
+    await type(field(host), '18');
+    await act(async () => field(host).blur());
+    expect(status(host)).toBe('Unsaved changes');
+    await act(async () => button(host, '↩ Undo').click());
+    expect(field(host).value).toBe(before);
+    expect(readSession().savedConfigs!.find(c => c.id === a)!.nozzles).toEqual(original.nozzles);
+    expect(status(host)).toBe('Unsaved changes'); // the replacement motor is still loaded
+    await act(async () => button(host, 'Redo').click());
+    expect(field(host).value).toBe('18');
+    expect(status(host)).toBe('Unsaved changes');
+    await act(async () => button(host.querySelector('.config-panel')!, 'New from loaded motors').click());
+    const created = chooser(host).value;
+    expect(created).not.toBe(a);
+    const rows = readSession().savedConfigs!;
+    const savedExit = rows.find(c => c.id === a)!.nozzles?.[stage];
+    if (oldExit === null) expect.soft(savedExit).toBeNull();
+    else expect.soft(savedExit).toBeCloseTo(oldExit, 12);
+    expect(rows.find(c => c.id === created)!.nozzles?.[stage]).toBeCloseTo(0.018, 12);
+    expect(rows.find(c => c.id === created)!.motors[motor.mountId]!.spec.designation).toBe(motor.replacement);
+    await select(host, a);
+    expect(readSession().mountMotors![motor.mountId]!.spec.designation).toBe(motor.old);
+    if (oldExit === null) expect(field(host).value).toBe('');
+    else expect(Number(field(host).value)).toBeCloseTo(oldExit * 1000, 2);
+  }, 30000);
+
+  it.each([false, true])('Round 2 keeps an exit typed for A when making New (replacement = %s)', async swap => {
+    const { host, stage } = await load();
+    await type(field(host), '12');
+    await act(async () => button(host, '↩ Undo').click());
+    expect(status(host)).toBe('No unsaved changes');
+    await act(async () => button(host, 'Redo').click());
+    expect(status(host)).toBe('Unsaved changes');
+    if (swap) await replaceSustainerMotor(host);
+    await act(async () => button(host.querySelector('.config-panel')!, 'New from loaded motors').click());
+    const rows = readSession().savedConfigs!;
+    expect(rows.find(c => c.id === 'A')!.nozzles?.[stage]).toBe(0.012);
+    expect(rows.find(c => c.id === chooser(host).value)!.nozzles?.[stage]).toBe(swap ? null : 0.012);
+    await select(host, 'A');
+    expect(field(host).value).toBe('12');
+  }, 30000);
+
+  it('Round 2 still syncs a replacement motor and its typed exit together when switching', async () => {
+    const { host, stage } = await load();
+    const motor = await replaceSustainerMotor(host);
+    await type(field(host), '18');
+    await select(host, 'B');
+    const a = readSession().savedConfigs!.find(c => c.id === 'A')!;
+    expect(a.motors[motor.mountId]!.spec.designation).toBe(motor.replacement);
+    expect(a.nozzles?.[stage]).toBeCloseTo(0.018, 12);
+    await select(host, 'A');
+    expect(field(host).value).toBe('18');
+  }, 30000);
+
+  it('Round 2 autosaves the pending working motor separately from the saved exit', async () => {
+    const { host, stage } = await load();
+    await type(field(host), '12');
+    const next = (await loadCatalogueMotor('Estes', 'A8', 3))!;
+    const initial = readSession();
+    const mount = Object.keys(initial.mountMotors!)[0]!;
+    expect(initial.mountMotors![mount]!.spec.designation).not.toBe(next.spec.designation);
+    const lookup = vi.mocked(nozzleForMotorId);
+    const actual = lookup.getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    lookup.mockImplementation(async (...args) => {
+      await gate;
+      return actual(...args);
+    });
+    try {
+      await act(async () => pickersByMount.get(`cfg-mount-${mount}-motor`)!.onSelect(next.label, next.spec, next.meta));
+      expect(chooser(host).disabled).toBe(true);
+      const pending = readSession();
+      expect(pending.mountMotors![mount]!.spec.designation).toBe(next.spec.designation);
+      expect(pending.tree.components[0]!['nozzleExitDiameter']).toBeUndefined();
+      expect(pending.savedConfigs!.find(c => c.id === 'A')!.nozzles?.[stage]).toBe(0.012);
+      const backup = importOrk(autosavedDesignFile()!.data, { configId: 'A' });
+      expect(Object.values(backup.motors)[0]!.designation).toBe(next.spec.designation);
+      expect(backup.tree.components[0]!['nozzleExitDiameter']).toBeUndefined();
+    } finally {
+      lookup.mockImplementation(actual);
+      await act(async () => { release(); await gate; });
+    }
+  }, 30000);
+
+  it.each(['12', ' ', 'x'])('Round 2 leaves a shared stage clean after typing %j and clearing it', async draft => {
+    const { host } = await load();
+    await act(async () => field(host).focus());
+    await type(field(host), draft);
+    await type(field(host), '');
+    await act(async () => field(host).blur());
+    expect(field(host).value).toBe('');
+    expect(readSession().savedConfigs!.find(c => c.id === 'A')!.nozzles).toBeUndefined();
+    expect(status(host)).toBe('No unsaved changes');
+  }, 30000);
+
+  it.each(['9', ' ', 'x'])('keeps an automatic exit that was there before typing %j and clearing it', async draft => {
+    const tree = defaultTree();
+    const stage = tree.components[0]!.id!;
+    seedSession(tree, { [motorMounts(tree)[0]!.id!]: await c6() }, { activeConfigId: null });
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    const addNew = async () => { await act(async () => button(host.querySelector('.config-panel')!, 'New from loaded motors').click()); return chooser(host).value; };
+    const first = await addNew();
+    const exits = () => readSession().savedConfigs!.find(c => c.id === first)!.nozzles;
+    expect(exits()).toEqual({ [stage]: null });
+    await act(async () => field(host).focus());
+    await type(field(host), draft);
+    await type(field(host), '');
+    await act(async () => field(host).blur());
+    expect(exits()).toEqual({ [stage]: null });
+    // Another configuration with the same motor cannot lend it an exit.
+    await addNew();
+    await type(field(host), '7');
+    await select(host, first);
+    expect(field(host).value).toBe('');
+  }, 30000);
+
+  it('Round 2 saves a positive exit typed under None even if A owns that number', async () => {
+    const { host, stage } = await load();
+    await type(field(host), '9');
+    await select(host, 'B');
+    await type(field(host), '7');
+    await type(field(host), ''); // explicit automatic, since A owns the stage
+    expect(readSession().savedConfigs!.find(c => c.id === 'B')!.nozzles?.[stage]).toBeNull();
+    await select(host, '');
+    await type(field(host), '9');
+    await fileAction(host, 'Save .ork');
+    const saved = importOrk(lastSavedOrk());
+    expect(saved.configs).toHaveLength(3);
+    expect(saved.tree.components[0]!['nozzleExitDiameter']).toBeCloseTo(0.009, 12);
+  }, 30000);
+
+  it.each(['same motor', 'other motor', 'no motor'])('saves an unowned row under None as choosing it after None shows it (%s)', async mode => {
+    const { host } = await load({ sameMotor: mode === 'same motor', noMotorOnB: mode === 'no motor' });
+    await type(field(host), '12');
+    await select(host, 'B');
+    const expected = mode === 'same motor' ? 0.012 : undefined;
+    expect(field(host).value).toBe(expected === undefined ? '' : '12');
+    await select(host, 'A');
+    await select(host, '');
+    await fileAction(host, 'Save .ork');
+    const reopened = importOrk(lastSavedOrk(), { configId: 'B' });
+    expect(reopened.configs.map(c => c.id)).toEqual(['A', 'B']);
+    await select(host, 'B');
+    expect(field(host).value).toBe('');
+    expect(reopened.tree.components[0]!['nozzleExitDiameter']).toBeUndefined();
+  }, 30000);
+
+  it('Round 2 keeps the saved exit when Undo after None restores the earlier tree', async () => {
+    const { host } = await load();
+    await type(field(host), '12');
+    await select(host, '');
+    await act(async () => button(host, '↩ Undo').click());
+    await select(host, 'A');
+    expect(field(host).value).toBe('12');
+  }, 30000);
+
+  it.each([true, false])('keeps the typed exit on A with a published exit on B = %s', async published => {
+    const { host, publishedM, stage } = await load({ published });
+    await type(field(host), '44.5');
+    await select(host, 'B');
+    expect(field(host).value).toBe('');
+    expect(field(host).placeholder).toBe(publishedM == null ? 'automatic' : fmtSi('motorDimensions', 'mm', publishedM));
+    expect(!!host.querySelector('[data-nozzle="cleared"]')).toBe(!published);
+    expect(readSession().savedConfigs!.find(c => c.id === 'B')!.nozzles).toBeUndefined();
+    await launch(host);
+    expect(storedRuns().at(-1)!.nozzleStages ?? []).toEqual(published ? ['Sustainer'] : []);
+    await openTab(host, 'Motors & Configuration');
+    await select(host, 'A');
+    expect(field(host).value).toBe('44.5');
+    expect(readSession().savedConfigs!.find(c => c.id === 'A')!.nozzles).toEqual({ [stage]: 0.0445 });
+  }, 30000);
+
+  it('returns to the strap-on exit independently of the sustainer', async () => {
+    const { host, stage } = await load({ strapOn: true });
+    const booster = () => input(host, 'Nozzle exit diameter for Strap-on');
+    await type(booster(), '12');
+    await select(host, 'B');
+    expect(booster().value).toBe('');
+    await select(host, 'A');
+    expect(booster().value).toBe('12');
+    expect(field(host).value).toBe('');
+    const saved = readSession();
+    const nozzleMap = saved.savedConfigs!.find(c => c.id === 'A')!.nozzles!;
+    expect(Object.values(nozzleMap)).toEqual([0.012]);
+    expect(Object.hasOwn(nozzleMap, stage)).toBe(false);
+  }, 30000);
+
+  it.each([{ typed: '44.5', sameMotor: true }, { typed: '0', sameMotor: false }])(
+    'still shows $typed on B (same motor = $sameMotor) without giving B an entry', async ({ typed, sameMotor }) => {
+      const { host, stage } = await load({ sameMotor });
+      await type(field(host), typed);
+      await select(host, 'B');
+      expect(field(host).value).toBe(typed);
+      expect(host.querySelector('[data-nozzle="cleared"]')).toBeNull();
+      await select(host, 'A');
+      expect(field(host).value).toBe(typed);
+      expect(readSession().savedConfigs!.map(c => c.nozzles)).toEqual([{ [stage]: Number(typed) / 1000 }, undefined]);
+    }, 30000);
+
+  it('keeps A through None, autosave/reload, share, and save/reopen without writing an extra empty configuration', async () => {
+    let { host, stage } = await load();
+    await type(field(host), '44.5');
+    await select(host, '');
+    await select(host, 'A');
+    expect.soft(field(host).value).toBe('44.5');
+    await select(host, '');
+    const check = (xml: string) => {
+      const back = importOrk(xml, { configId: 'A' });
+      expect(back.configs.map(c => c.id)).toEqual(['A', 'B']);
+      expect.soft(back.tree.components[0]!.nozzleExitDiameter).toBe(0.0445);
+    };
+    const lastXml = () => vi.mocked(exportOrk).mock.results.filter((_, i) =>
+      !vi.mocked(exportOrk).mock.calls[i]![0].forFingerprint).at(-1)!.value as string;
+    await fileAction(host, 'Save .ork');
+    check(lastXml());
+    check(autosavedDesignFile()!.data);
+    await unmountAll();
+    host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    await select(host, 'A');
+    expect.soft(field(host).value).toBe('44.5');
+    expect.soft(readSession().savedConfigs!.find(c => c.id === 'A')!.nozzles).toEqual({ [stage]: 0.0445 });
+    const writeText = vi.fn<(url: string) => Promise<void>>().mockResolvedValue(undefined);
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      await fileAction(host, 'Copy share link');
+      await waitFor(() => writeText.mock.calls.length === 1, 'copied link');
+      check(await decodeShareFragment(new URL(writeText.mock.calls[0]![0]).hash));
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+    await fileAction(host, 'Save .ork');
+    check(lastXml());
+    await open(host, lastXml().replace('<name>Two saved motor sets</name>', '<name>Reopened motor sets</name>'), 'Reopened motor sets');
+    expect(field(host).value).toBe('44.5');
+    await select(host, 'B');
+    await select(host, 'A');
+    expect(field(host).value).toBe('44.5');
+  }, 30000);
+
+  it.each(['New from loaded motors', 'Duplicate'] as const)(
+    'keeps the nozzle in %s after switching to another motor', async action => {
+      // New acquires a stated stage exit with no saved owner. Duplicate copies
+      // the exit the user just entered on A.
+      const { host, stage } = await load(action === 'Duplicate' ? {} : { statedExit: 0 });
+      const typed = action === 'Duplicate' ? '44.5' : '0';
+      if (action === 'Duplicate') await type(field(host), typed);
+      await act(async () => button(host.querySelector('.config-panel')!, action).click());
+      const id = chooser(host).value;
+      expect(id).not.toBe('A');
+      expect.soft(readSession().savedConfigs!.find(c => c.id === id)!.nozzles).toEqual({ [stage]: Number(typed) / 1000 });
+      await select(host, 'B');
+      if (action === 'New from loaded motors') {
+        await type(field(host), '');
+        expect(field(host).value).toBe('');
+      }
+      await select(host, id);
+      expect(field(host).value).toBe(typed);
+    }, 30000);
+
+  it('restores the tree and the original mark on Undo, then saves the exit again on Redo', async () => {
+    const { host, stage } = await load();
+    const initial = readSession();
+    const mark = initial.savedMark;
+    const blankOwned = initial.savedConfigs!.map(c => c.id === 'A' ? { ...c, nozzles: { [stage]: null } } : c);
+    const snapshot = { ...initial, mountMotors: initial.mountMotors ?? {}, savedConfigs: initial.savedConfigs!,
+      activeConfigId: 'A', measured: initial.measured ?? { massKg: null, cgM: null } };
+    expect(designFingerprint({ ...snapshot, savedConfigs: blankOwned })).not.toBe(designFingerprint(snapshot));
+    expect(status(host)).toBe('No unsaved changes');
+    await act(async () => { field(host).focus(); field(host).blur(); });
+    expect(readSession().savedConfigs!.find(c => c.id === 'A')!.nozzles).toBeUndefined();
+    expect(status(host)).toBe('No unsaved changes');
+    await type(field(host), '44.5');
+    expect(status(host)).toBe('Unsaved changes');
+    await act(async () => button(host, '↩ Undo').click());
+    expect(field(host).value).toBe('');
+    expect(status(host)).toBe('No unsaved changes');
+    expect(readSession().savedMark).toBe(mark);
+    await act(async () => button(host, 'Redo').click());
+    expect(field(host).value).toBe('44.5');
+    expect.soft(readSession().savedConfigs!.find(c => c.id === 'A')!.nozzles).toEqual({ [stage]: 0.0445 });
+    await act(async () => button(host, '↩ Undo').click());
+    await select(host, 'B');
+    await select(host, 'A');
+    expect(field(host).value).toBe('');
+    expect(status(host)).toBe('No unsaved changes');
+  }, 30000);
+
+  it('owns a retyped automatic value and keeps ownership in step with a refused or emptied draft', async () => {
+    const { host, publishedM, stage } = await load({ published: true });
+    await select(host, 'B');
+    const edit = field(host);
+    await act(async () => edit.focus());
+    await type(edit, String(publishedM! * 1000));
+    await act(async () => edit.blur());
+    const exit = readSession().tree.components[0]!.nozzleExitDiameter as number;
+    expect(exit).toBeCloseTo(publishedM!, 12);
+    expect.soft(readSession().savedConfigs!.find(c => c.id === 'B')!.nozzles).toEqual({ [stage]: exit });
+    await act(async () => edit.focus());
+    await type(edit, '44.5');
+    await type(edit, '44.5999999mm9');
+    await act(async () => edit.blur());
+    expect(Number(edit.value)).toBeCloseTo(exit * 1000, 2);
+    expect.soft(readSession().savedConfigs!.find(c => c.id === 'B')!.nozzles).toEqual({ [stage]: exit });
+    await type(edit, '');
+    expect(readSession().tree.components[0]!.nozzleExitDiameter).toBeUndefined();
+    expect(readSession().savedConfigs!.find(c => c.id === 'B')!.nozzles).toBeUndefined();
   }, 30000);
 });
 
