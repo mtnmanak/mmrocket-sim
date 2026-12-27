@@ -23,7 +23,7 @@ export { validExMotor as validArchivedExMotor, validFlightSnapshot } from './exM
  * Dec26:S1c-g1: how much motor data one opened design may spread over its mounts and configurations, in characters of the
  * motor's stored text, counted once for every use. Both fingerprints and the autosave write the data that often. A browser tab
  * runs out of memory at about this size. The densest real motor file on hand (24,328 points, 0.85 million characters) fits 150
- * times. Only opening is limited: a design that the app holds can always be saved.
+ * times. Only opening is limited: a design that the app holds can always be saved, with a note when the file would be too large to open.
  */
 export const MAX_EMBEDDED_MOTOR_TEXT = 128 * 1024 * 1024;
 
@@ -195,6 +195,15 @@ export function archiveExMotors(
     definitions.set(id, definition);
     identities.set(identity, id);
     ids.set(ref, id);
+  }
+  try {
+    const charge = embeddedMotorUseBudget();
+    for (const ref of exRefs) {
+      const definition = definitions.get(ids.get(ref) ?? '');
+      if (definition) charge(definition);
+    }
+  } catch {
+    cautionNote(notes, 'export-loss', `The motors stored in this design are too large for the app to open the saved file again: counted for every mount and flight configuration that uses them, they pass the limit of ${MAX_EMBEDDED_MOTOR_TEXT.toLocaleString('en-US')} characters. Remove configurations you do not need, or use a motor file with fewer thrust points, and save again.`);
   }
   return { json: definitions.size ? JSON.stringify([...definitions.values()]) : null, ids };
 }

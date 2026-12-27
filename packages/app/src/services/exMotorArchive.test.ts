@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { archiveExMotors, embeddedMotorUseBudget, readArchivedExMotors } from './exMotorArchive.js';
+import { archiveExMotors, embeddedMotorUseBudget, MAX_EMBEDDED_MOTOR_TEXT, readArchivedExMotors } from './exMotorArchive.js';
 import { jsXmlParser } from './xmlParseJs.js';
 import { escapeXml } from './xmlUtil.js';
 import { exToMotorSpec, parseEng } from './exMotors.js';
@@ -149,6 +149,21 @@ it('Dec26:S1c-g1 counts the stored text of a motor once for every use, up to the
   const open = embeddedMotorUseBudget();
   expect(() => { for (let use = 0; use < 100; use++) open(dense); }).not.toThrow();
 });
+
+it('Dec26:S1c-g1 saves a design whose motor data the app could not open again, and says so', () => {
+  const dense = { ...goodMotor(), samples: Array.from({ length: 24_328 }, (_, i) => ({ time: (i + 1) / 10_000, thrust: 1000.1234 + i })) };
+  const ref = { designation: dense.designation, manufacturer: dense.realManufacturer, diameter: 0.018, length: 0.07, delay: 0,
+    exMotorId: dense.motorId, exMotorSpec: exToMotorSpec(dense, 0) };
+  const size = JSON.stringify(dense).length, fits = Math.floor(MAX_EMBEDDED_MOTOR_TEXT / size) - 1;
+  const save = (uses: number) => {
+    const notes: string[] = [];
+    const { json } = archiveExMotors(Array<typeof ref>(uses).fill(ref), notes, () => [dense]);
+    expect(JSON.parse(json!)).toHaveLength(1);
+    return notes.join(' ');
+  };
+  expect(save(fits)).not.toContain('too large for the app to open');
+  expect(save(fits + 3)).toContain('too large for the app to open the saved file again');
+}, 30_000);
 
 it('keeps an embedded motor with the largest curve and long decimals', () => {
   const samples = Array.from({ length: 2000 }, (_, i) => ({ time: i / 1999, thrust: i > 0 && i < 1999 ? 30 + Math.sin(i) : 0 }));

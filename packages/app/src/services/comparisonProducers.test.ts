@@ -1488,7 +1488,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/zipMember.ts': 6, // Dec26:S1a-g1 adds a directory-work refusal.
     // Dec26:S1c-g1 limits opens to 128 Mi characters of stored motor text, or the host limit,
     // counting the text once per mount and configuration using it.
-    'services/exMotorArchive.ts': reviewedCensus.app['services/exMotorArchive.ts'] + 1,
+    'services/exMotorArchive.ts': reviewedCensus.app['services/exMotorArchive.ts'] + 2, // Dec26:S1c-g1: the limit on opening and the note on saving. Characters of stored text, no measured pair.
     'services/exMotorLimits.ts': reviewedCensus.app['services/exMotorLimits.ts'] + 1, // v0.264 text limit of 1,024 characters; a refusal note, no measured pair.
     // DIGEST-NOTE-1 compares measured impulse and burn time at the existing 1% tolerance. fileMotorCurve.test covers silence and both differences.
     // The peak thrust speaks above 10%, so its two figures at four digits always differ on screen.

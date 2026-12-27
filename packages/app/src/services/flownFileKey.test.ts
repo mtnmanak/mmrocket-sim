@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
+import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { autosaveToOrk } from './autosaveBackup.js';
+import { flownFileKeys } from './flownFileKey.js';
 import type { SessionState } from './session.js';
 import { changedSinceRun, runMatchesDesign, type DesignMatchKey, type SimRun } from './simReport.js';
 import { simulateFile, type SimulateFileResult } from './simulateFile.js';
@@ -33,7 +35,7 @@ it.each([
   const xml = savedOrk(first);
   const second = await flyXml(xml);
   expect(second.run.maxAltitude).toBe(first.run.maxAltitude);
-  expect(first.run.positionKeys?.fileKey).toMatch(/^[0-9a-z]+$/);
+  expect(first.run.positionKeys?.fileKey).toMatch(/^[0-9a-z]+-[0-9a-z]+$/);
   // The keys of the two trees differ: the file states what the first tree left open. Only the text of the file is the same.
   expect(second.run.positionKeys?.designKey).not.toBe(first.run.positionKeys?.designKey);
   expect(changedSinceRun(first.run, current(second))).toEqual([]);
@@ -58,8 +60,36 @@ it.each([
   }
 }, 60_000);
 
-it('Dec26:BX26-1 a design that cannot be written as a file is compared by its design key alone', async () => {
-  const { flownFileKeys } = await import('./flownFileKey.js');
+const withPayload = (mass: number, onRead = () => {}): RocketTree => {
+  const components = [{ type: 'stage', id: 's', children: [
+    { type: 'nosecone', id: 'nose', length: 0.11, aftRadius: 0.025 },
+    { type: 'bodytube', id: 'tube', outerRadius: 0.025, length: 0.5, motorMount: true, children: [
+      { type: 'masscomponent', id: 'payload', mass },
+      { type: 'freeformfinset', id: 'f', crossSection: 'rounded', points: [[0, 0], [0.025, 0.04], [0.065, 0.04], [0.09, 0]] },
+    ] },
+  ] }] as unknown as ComponentNode[];
+  return { get components() { onRead(); return components; } } as RocketTree;
+};
+
+it('Dec26:BX26-1 the key tells two payload masses apart whose 32-bit sums are equal', () => {
+  // Found by trying 900,000 masses: with the short sum of the design key both of these designs had the file key oi4zlx.
+  const [light, heavy] = [0.422789, 0.639192].map(mass => flownFileKeys(withPayload(mass), '')(false)!);
+  expect(light!.split('-')[0]).toBe(heavy!.split('-')[0]);
+  expect(light).not.toBe(heavy);
+});
+
+it('Dec26:BX26-1 the text of the file is made once, however many flights ask for the key', () => {
+  let reads = 0;
+  const key = flownFileKeys(withPayload(0.4, () => { reads++; }), '[["s",[["a",1],["b",2]]]]');
+  expect(reads).toBe(0);
+  const first = [key(true), key(false)];
+  expect(first[0]).not.toBe(first[1]);
+  const once = reads;
+  for (let flight = 0; flight < 500; flight++) expect([key(true), key(false)]).toEqual(first);
+  expect(reads).toBe(once);
+});
+
+it('Dec26:BX26-1 a design that cannot be written as a file is compared by its design key alone', () => {
   const unwritable = { components: [{ type: 'stage', id: 's', get children(): never { throw new Error('unreadable'); } }] };
   const key = flownFileKeys(unwritable as never, 'shares');
   expect(key(true)).toBeUndefined();

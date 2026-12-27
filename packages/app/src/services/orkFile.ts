@@ -2213,11 +2213,12 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   }
   const remapped = new Set<OrkMotorRef>();
   const chargeEmbeddedMotor = embeddedMotorUseBudget(opts?.maxInflatedBytes);
-  for (const refs of [motors, ...configs.map(c => c.motors)]) {
+  for (const [i, refs] of [motors, ...configs.map(c => c.motors)].entries()) {
     for (const ref of Object.values(refs)) {
       if (ref.exMotorId === undefined) continue;
       const definition = exIds.get(ref.exMotorId);
-      if (definition) chargeEmbeddedMotor(definition);
+      // The working motors repeat one configuration, so they count only in a file without any: archiveExMotors counts the same uses.
+      if (definition && (i > 0 || !configs.length)) chargeEmbeddedMotor(definition);
       if (remapped.has(ref)) continue;
       remapped.add(ref);
       if (definition) ref.exDefinition = definition;

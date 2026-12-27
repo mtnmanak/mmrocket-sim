@@ -1,7 +1,6 @@
 import type { RocketTree } from '@online-openrocket/engine';
 import { canonicalOrk } from './canonicalOrk.js';
 import { exportOrk } from './orkFile.js';
-import { shortHash } from './simReport.js';
 
 /**
  * THE DESIGN AS FLOWN, IN THE WORDS OF A SAVED FILE (Dec26:BX26-1).
@@ -15,16 +14,29 @@ import { shortHash } from './simReport.js';
  * Made on demand, once per design. Undefined where the writer refuses the design; the run is then compared by its design key alone.
  */
 export function flownFileKeys(flown: RocketTree, nozzleShares: string): (withShares: boolean) => string | undefined {
-  let text: string | undefined;
-  let made = false;
+  let keys: { plain: string; shared: string } | null | undefined;
   return withShares => {
-    if (!made) {
-      made = true;
+    if (keys === undefined) {
       try {
         let id = 0;
-        text = canonicalOrk(exportOrk({ name: '', tree: flown, newId: () => String(++id), forFingerprint: true }));
-      } catch { /* A design that cannot be written has no file to compare with. */ }
+        const text = canonicalOrk(exportOrk({ name: '', tree: flown, newId: () => String(++id), forFingerprint: true }));
+        const plain = fileHash(text);
+        keys = { plain, shared: nozzleShares ? fileHash(text + nozzleShares) : plain };
+      } catch { keys = null; /* A design that cannot be written has no file to compare with. */ }
     }
-    return text === undefined ? undefined : shortHash(text + (withShares ? nozzleShares : ''));
+    return withShares ? keys?.shared : keys?.plain;
   };
+}
+
+/** 64 bits, two unlike sums. The 32 of the design key are enough to tell two designs apart, but here an equal key clears a flight. */
+function fileHash(text: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x9e3779b9;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x85ebca6b);
+    b ^= b >>> 13;
+  }
+  return `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
 }
