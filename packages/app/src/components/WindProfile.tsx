@@ -54,6 +54,6 @@ export function WindProfile({ value, onChange }: { value: LaunchConditions; onCh
         <WeatherCredit geoNames={windProfileUsesGeoNames(source)} />
       </p>}
     </details>
-    <p className="weather-small">Wind avg is the surface wind and scales the profile’s speeds. Wind gusts σ scales the level settings. If levels straddle the pad, the field shows their settings blended by height. The flight blends the wind vectors, including their directions.</p>
+    <p className="weather-small">Wind avg is the surface wind and scales the profile’s speeds. With a calm pad it changes the wind at the pad only. Wind gusts σ scales the level settings. If levels straddle the pad, the field shows their settings blended by height. The flight blends the wind vectors, including their directions.</p>
   </div>;
 }

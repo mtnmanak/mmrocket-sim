@@ -409,8 +409,9 @@ export function NumField<T>({
           let callerRefused = refusedByCaller;
           if (typed && !refusedByCaller && !cancelled.current && end !== '' && !isIncomplete(end) && parse(end) === null
             && (prefix === null || digitsAfter || prefix !== edit.current.accepted)) {
-            // Digits corrected in front of a unit ("450mm" to "456mm") were never offered on their own.
-            const corrected = keepInvalidDraft || digitsAfter || prefix === null ? null : parse(leading!);
+            // Digits corrected in front of a unit ("450mm" to "456mm") were never offered on their own. A pasted
+            // "2 in" is not taken: nothing here reads units, and it would store 2 of the box's own.
+            const corrected = !edit.current.before || keepInvalidDraft || digitsAfter || prefix === null ? null : parse(leading!);
             if (corrected === null) refusedNumber = true;
             else if (commit(corrected, true, prefix)) lastTyped.current = { text: String(prefix), value: corrected };
             else callerRefused = true;
