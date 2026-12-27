@@ -202,3 +202,41 @@ it.each(['burnout', 'ejectioncharge'] as const)('r3 routes %s from parallel boos
   expect(stageMotors(tree, withLaunchingBooster).find(s => s.stageId === 'core')?.motors.map(m => m.mountId)).toEqual(['cm']);
   expect(motorisedStagesWithNozzle(tree, assigned).map(s => s.name)).toEqual(['Stage 1']);
 });
+
+it.each(['launch', 'ignition'] as const)('Dec21:S4a-b5 / Dec21:S13a-15-1 excludes a burnout cut off by %s separation', separationEvent => {
+  const mount = (id: string) => ({ type: 'bodytube' as const, id, motorMount: true });
+  const loaded = testMotor(false, Infinity);
+  const burn = loaded.spec.times.at(-1)!;
+  const ignitionDelay = 0.25;
+  const cutoff = separationEvent === 'launch' ? ignitionDelay + burn : burn;
+  const lower = { type: 'stage' as const, id: 'lower', separationEvent: String(separationEvent), separationDelay: cutoff - 0.1, children: [mount('booster')] };
+  const tree: RocketTree = { components: [
+    { type: 'stage', id: 'upper', children: [mount('live'), mount('dark')] }, lower,
+  ] };
+  const motors = [
+    ['live', { ...loaded, meta: { ...loaded.meta, motorId: 'known-exit' }, ignition: { event: 'launch', delay: 0 } }],
+    ['dark', { ...loaded, meta: { ...loaded.meta, motorId: 'unknown-exit' }, ignition: { event: 'burnout', delay: 0 } }],
+    ['booster', { ...loaded, ignition: { event: 'launch', delay: ignitionDelay } }],
+  ] as const;
+  const exitOf = (id: string) => id === 'known-exit' ? 0.02 : null;
+  expect.soft(missingIgnitionCharge(tree, 'dark', 'burnout', motors)).toBe('separated');
+  const loadout = stageMotors(tree, motors);
+  expect.soft(loadout[0]?.unlitMotors?.map(m => m.mountId)).toEqual(['dark']);
+  expect(withFlownNozzles(tree, loadout, exitOf).tree.components[0]!.nozzleExitDiameter).toBeCloseTo(0.02, 8);
+  lower.separationDelay = cutoff;
+  expect(missingIgnitionCharge(tree, 'dark', 'burnout', motors)).toBeUndefined();
+  lower.separationEvent = 'burnout';
+  expect(missingIgnitionCharge(tree, 'dark', 'burnout', motors)).toBeUndefined();
+});
+
+it('Dec21:S4a-b5 uses the first of two launch-clock ignitions to start a stage’s separation delay', () => {
+  const mount = (id: string) => ({ type: 'innertube' as const, id, motorMount: true });
+  const tree: RocketTree = { components: [
+    { type: 'stage', id: 'upper', children: [mount('upper-mount')] },
+    { type: 'stage', id: 'lower', separationEvent: 'ignition', separationDelay: 1.5, children: [mount('first'), mount('second')] },
+  ] };
+  const first = testMotor(false, 5); // Burnout at 2 s.
+  const second = { ...first, ignition: { event: 'launch' as const, delay: 1 },
+    spec: { ...first.spec, times: [0, 0.5, 1] } }; // Burnout at 2 s too.
+  expect(missingIgnitionCharge(tree, 'upper-mount', 'burnout', [['first', first], ['second', second]])).toBe('separated');
+});

@@ -21,7 +21,7 @@ import { dataHeader, displayMaxDiameter, exportSvgAttribute } from './schematicE
 import { surfaceOmissionNotes } from './meshExportNotes.js';
 import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, describeRunChanges, isStabilityCaution, missedDeploymentWithUnavailableSpeed, runSafetyLimitsDisclosure, withoutUnavailableSafetyComments,
   reconcileRunStability, runLabelText, runStabilityState,
-  storedDeploymentSpeedLabel, branchEndingText,
+  storedDeploymentSpeedLabel, branchEndingText, deploymentSpeedBasisLabel,
   type DesignStaticInfo, type DeploymentReport, type SimRun, type StabilityUnit,
   mainFlightStoppedClimbing } from './simReport.js';
 import { stabilityReadout } from '../components/stabilityWording.js';
@@ -288,7 +288,8 @@ export function designPrintHtml(input: DesignPrintInput): string {
     body.push('<h2>Recovery</h2>');
     const deployment = (d: DeploymentReport) => {
       const cd = flownCd(d, u.length, 'Unknown');
-      return p(`${d.device}: opens at ${sec(d.time)}, ${val('altitude', d.altitude)}; opening speed ${val('velocity', d.velocityAtDeployment)}; descent ${val('velocity', d.descentRate)}; ground speed ${val('velocity', d.groundSpeed)}; Cd ${cd}; diameter ${val('length', d.diameter, 3)}.`);
+      const basis = deploymentSpeedBasisLabel(d);
+      return p(`${d.device}: opens at ${sec(d.time)}, ${val('altitude', d.altitude)}; opening speed ${val('velocity', d.velocityAtDeployment)}${basis ? ` (${basis})` : ''}; descent ${val('velocity', d.descentRate)}; ground speed ${val('velocity', d.groundSpeed)}; Cd ${cd}; diameter ${val('length', d.diameter, 3)}.`);
     };
     if (run.deployments?.length) body.push(...run.deployments.map(deployment));
     else if (run.importedSummary) body.push(p(`${storedDeploymentSpeedLabel(run)}: ${val('velocity', run.velocityAtDeployment)}.${run.storedDeploymentBasis === 'unknown' || run.lastDeploymentGroundSpeed === undefined ? " This cannot establish a device's air-relative opening speed." : ''}`));

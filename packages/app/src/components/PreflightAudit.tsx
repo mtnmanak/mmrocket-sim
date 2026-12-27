@@ -43,8 +43,10 @@ export function PreflightAudit({ result, onSelectPart }: {
         They do not check whether electronics, an ejection charge, every separated stage, or a real recovery system will work.</p>
       <p>Motor-fit cautions compare loaded motor dimensions with the mount bore and its maximum length, or estimated room when no maximum is set.
         Check the real clearance; the simulation does not model a motor hitting internal parts.</p>
-      <p>A stage set to separate on its own motor’s ejection charge is flagged when its assigned motors that can ignite are all plugged.
-        A charge from a motor that waits for another event counts as available, even if that event never comes.</p>
+      <p>With a motor loaded in the design, a stage set to separate on its own motor’s ignition, burnout or ejection charge is flagged when
+        no motor is loaded in it or its motors can never ignite. A stage that waits for the charge is also flagged when its motors that can ignite are all plugged.
+        A motor waiting for a burnout is flagged when the lower stage is set to separate before that burnout.
+        A motor waiting for any other event counts as able to ignite, even if that event never comes in the flight.</p>
     </details>
   </section>;
 }

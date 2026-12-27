@@ -160,7 +160,7 @@ function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
       import: importNoteForModel(out.importNote, requested, analysis.aeroFlown),
       padMass: out.padMassNote && { ...out.padMassNote, text: headlessNoteText(out.padMassNote.text) } }),
       flight: [
-        ...warnings.filter(warning => warning.key === 'PLUGGED_CHARGE_MISSING')
+        ...warnings.filter(warning => warning.key === 'PLUGGED_CHARGE_MISSING' || warning.key === 'STAGE_SEPARATION_TRIGGER_MISSING')
           .map(warning => ({ level: 'caution' as const, text: warning.message })),
         ...commentsOf(out.run).map(entry => ({ ...noteStrings({ ...entry, text: '' }), text: warningEcho(entry.text, { format: headlessNoteText }) })),
       ] },
@@ -294,8 +294,8 @@ export const worker = {
       // low rod-exit thrust:weight using the same WGS84 model at pad latitude and
       // interpolated height rather than reading the kernel's per-step g (which also
       // follows the rocket's drifting latitude); the difference is at rounding level.
-      // Summary carries local sound speed (Vs): the shared report grades the
-      // first opening on Mach * Vs, with ground speed for older missing series.
+      // Summary carries local sound speed (Vs). The shared report grades every
+      // opening on Mach * Vs when available, with fallbacks for missing samples.
       const flight = kernelJob(() => simulateFile(data, filename, {
         aero,
         network: 'forbid', reportSeries: 'summary', yieldToUi: () => Promise.resolve(), computeDesignFingerprint: false,

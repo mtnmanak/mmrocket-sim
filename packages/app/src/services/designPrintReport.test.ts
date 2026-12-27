@@ -387,6 +387,15 @@ it.each([
   expect(body.querySelector('[aria-label="Per-mount ejection delays"]')).toBeNull();
 });
 
+it.each([['airspeed', ''], ['vertical', ' (vertical speed fallback)'], ['ground', ' (ground speed fallback)']] as const)(
+  'Dec21:S7a-b3 names a fallback opening speed in print, and only that: %s', (openingSpeedBasis, suffix) => {
+    const text = doc(designPrintHtml({ ...input, run: { ...run, deployments: [{ ...run.deployments![0]!, openingSpeedBasis }] } })).textContent!;
+    const at = text.slice(text.indexOf('opening speed '));
+    const figure = at.slice(0, at.indexOf(';'));
+    if (suffix) expect(figure.endsWith(suffix)).toBe(true);
+    else expect(figure).not.toMatch(/fallback|airspeed/);
+  });
+
 it('S13b-g7 prints the count scope for a multiple-mount candidate', () => {
   const body = doc(designPrintHtml({ ...input, run: {
     ...run, batch: true, batchTargetMountIds: ['a', 'b', 'c', 'd'], motorCount: 4,

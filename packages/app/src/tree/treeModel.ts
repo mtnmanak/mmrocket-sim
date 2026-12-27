@@ -2457,6 +2457,10 @@ function hasEmptyStage(nodes: readonly ComponentNode[]): boolean {
 }
 
 export type MissingCharge = 'empty' | 'plugged' | 'separated' | 'no-burnout';
+interface ObservedIgnitionClock {
+  ignitions: ReadonlyMap<string, number>;
+  separations: ReadonlyMap<string, number>;
+}
 
 /**
  * One reading of a design for `missingIgnitionCharge`: who owns which mount, which stages can light which, and the
@@ -2470,6 +2474,7 @@ export interface IgnitionChargeContext {
   readonly tree: FlightTree;
   readonly motors: readonly (readonly [string, MountMotor])[];
   readonly overrides: Pick<SavedConfig, 'ignitions' | 'separations'> | undefined;
+  readonly observed: ObservedIgnitionClock | undefined;
   readonly owners: Map<string, string>;
   /** The motors of each stage, in the order of the list: a stage is asked about its own motors only. */
   readonly byStage: Map<string, (readonly [string, MountMotor])[]>;
@@ -2481,7 +2486,7 @@ export interface IgnitionChargeContext {
 }
 
 export function ignitionChargeContext(tree: FlightTree, motors: readonly (readonly [string, MountMotor])[],
-  overrides?: Pick<SavedConfig, 'ignitions' | 'separations'>): IgnitionChargeContext {
+  overrides?: Pick<SavedConfig, 'ignitions' | 'separations'>, observed?: ObservedIgnitionClock): IgnitionChargeContext {
   const owners = kernelStageIdByNode(tree);
   const byStage = new Map<string, (readonly [string, MountMotor])[]>();
   for (const entry of motors) {
@@ -2491,12 +2496,12 @@ export function ignitionChargeContext(tree: FlightTree, motors: readonly (readon
     if (list) list.push(entry);
     else byStage.set(owner, [entry]);
   }
-  return { tree, motors, overrides, owners, byStage, serial: stages(tree), sources: new Map(),
+  return { tree, motors, overrides, observed, owners, byStage, serial: stages(tree), sources: new Map(),
     emptyStage: hasEmptyStage(tree.components), answers: new Map(), open: new Set() };
 }
 
 /**
- * Dec21:UNLIT-SOURCE-1. Only rules that establish before the flight that the charge, or the burnout, never comes.
+ * Dec21:UNLIT-SOURCE-1. Only rules that establish that the charge or burnout will never reach this mount.
  * A caller that asks about several mounts of one design passes one `ignitionChargeContext` for all of them.
  */
 export function missingIgnitionCharge(tree: FlightTree, id: string, raw: string | undefined,
@@ -2535,9 +2540,21 @@ function ignitionSourcesOf(context: IgnitionChargeContext, id: string): Componen
   return sources;
 }
 
+function sourceIgnition(context: IgnitionChargeContext, id: string, motor: MountMotor) {
+  // Without an override map the caller has already projected the loadout.
+  return context.overrides ? ownEntry(context.overrides.ignitions, id)
+    ?? ownEntry(context.tree.ignitionDefaults, id) ?? motor.ignition : motor.ignition;
+}
+
+function launchIgnitionTime(ignition: MountMotor['ignition'] | undefined, automaticUsesLaunch: boolean): number | undefined {
+  const event = knownIgnitionEvent(ignition?.event);
+  if (event === 'launch' || (event === 'automatic' && automaticUsesLaunch)) return ignition?.delay;
+  return undefined;
+}
+
 function judgeMissingCharge(context: IgnitionChargeContext, id: string,
   event: 'automatic' | 'ejectioncharge' | 'burnout'): MissingCharge | undefined {
-  const { tree, overrides, owners, serial } = context;
+  const { overrides, owners, serial, observed } = context;
   const sources = ignitionSourcesOf(context, id);
   if (!sources.length) return undefined;
   // The kernel leaves a stage without parts out (FlightConfiguration.isStageActive): the lowest stage with parts
@@ -2549,15 +2566,32 @@ function judgeMissingCharge(context: IgnitionChargeContext, id: string,
     const separation = source.id ? ownEntry(overrides?.separations, source.id) : undefined;
     const trigger = (separation?.separationEvent ?? String(source['separationEvent'] ?? '')).toLowerCase().replaceAll('_', '');
     const delay = separation?.separationDelay ?? num(source, 'separationDelay', 0);
-    for (const [mount, motor] of source.id ? context.byStage.get(source.id) ?? [] : []) {
-      // Without an override map the caller has already projected the loadout.
-      const ignition = overrides ? ownEntry(overrides.ignitions, mount)
-        ?? ownEntry(tree.ignitionDefaults, mount) ?? motor.ignition : motor.ignition;
+    const sourceMotors = source.id ? context.byStage.get(source.id) ?? [] : [];
+    const automaticUsesLaunch = source.type === 'parallelstage' || source === serial.at(-1);
+    const firstIgnition = event === 'burnout' && trigger === 'ignition' && !observed
+      ? sourceMotors.reduce((earliest, [mount, motor]) => {
+        const time = launchIgnitionTime(sourceIgnition(context, mount, motor), automaticUsesLaunch);
+        return time !== undefined && Number.isFinite(time) ? Math.min(earliest, time) : earliest;
+      }, Infinity) : 0;
+    for (const [mount, motor] of sourceMotors) {
+      const ignition = sourceIgnition(context, mount, motor);
       if (knownUnlitIgnition(ignition?.event, !ignitionSourcesOf(context, mount).length)) continue;
       // A source that waits for such a charge itself gives none.
       if (missingCharge(context, mount, ignition?.event)) continue;
-      // A motor that lights burns out, plugged or not. A separation before that is not judged here.
-      if (event === 'burnout' || motor.meta?.autoDelay) return undefined;
+      if (event === 'burnout') {
+        // Dec21:S4a-b5 / Dec21:S13a-15-1. The launch clock and the motor's own
+        // ignition clock give a definite cutoff. A simultaneous burnout can
+        // still trigger ignition, including when burnout queues the cut itself.
+        if ((!observed && context.emptyStage) || (trigger !== 'launch' && trigger !== 'ignition')) return undefined;
+        const burn = motor.spec?.times?.at(-1);
+        const ignitionTime = observed?.ignitions.get(mount) ?? launchIgnitionTime(ignition, automaticUsesLaunch);
+        if (burn === undefined || !Number.isFinite(burn) || ignitionTime === undefined || !Number.isFinite(ignitionTime)) return undefined;
+        const separationTime = observed ? observed.separations.get(source.id!) : firstIgnition + delay;
+        if (separationTime === undefined || !Number.isFinite(separationTime) || !(separationTime < ignitionTime + burn)) return undefined;
+        reason = 'separated';
+        continue;
+      }
+      if (motor.meta?.autoDelay) return undefined;
       if (motor.spec?.ejectionDelay === Infinity) {
         if (reason === 'empty') reason = 'plugged';
         continue;

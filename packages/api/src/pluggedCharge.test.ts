@@ -21,6 +21,25 @@ it('BH-2 projects the plugged cause as a Caution apart from the deployment Dange
   ]));
 }, 60_000);
 
+it('Dec21:BX26-2 includes the missing separation trigger in the API flight cautions', async () => {
+  const build = simReport.buildSimRun;
+  const cause = '“Booster” waits for its own motor burnout, but no motor is loaded in that stage. Check the separation setting.';
+  const spy = vi.spyOn(simReport, 'buildSimRun').mockImplementation(input => {
+    const run = build(input);
+    run.simWarnings = [...run.simWarnings ?? [], { key: 'STAGE_SEPARATION_TRIGGER_MISSING', priority: 'NORMAL', message: cause }];
+    return run;
+  });
+  try {
+    const response = await worker.fetch(new Request('https://local/experimental/fly?filename=staged.ork',
+      { method: 'POST', body: bytesOf('reference.ork') }), {}, { waitUntil() {} });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const out = await response.json() as { notes: { flight: { level: string; text: string }[] } };
+    expect(out.notes.flight).toContainEqual({ level: 'caution', text: expect.stringMatching(/Booster.*no motor is loaded in that stage/) });
+  } finally {
+    spy.mockRestore();
+  }
+}, 60_000);
+
 it('keeps the flight response bytes identical with and without report type evidence', async () => {
   const xml = strFromU8(unzipSync(bytesOf('reference.ork'))['rocket.ork']!)
     .replace(/<delay>[^<]+<\/delay>/, '<delay>none</delay>');

@@ -83,7 +83,7 @@ it('pins the complete hard and advice lists by producer ID', () => {
   expect(classified('hard')).toEqual([
     'ASYMMETRIC_THRUST_DANGER', 'IGNITION_AFTER_LANDING', 'INCOMPLETE_FLIGHT', 'NO_RECOVERY_DEVICE', 'RECOVERY_LAUNCH_ROD',
     'SIM_ABORT', 'TUMBLE_UNDER_THRUST', 'booster-no-recovery', 'booster-recovery-never-opened',
-    'plugged-ignition-consequence', 'plugged-recovery-consequence', 'plugged-separation-consequence', 'rod-exit-low', 'static-margin-under', 'thrust-to-weight-low',
+    'burnout-ignition-cut-off', 'plugged-ignition-consequence', 'plugged-recovery-consequence', 'plugged-separation-consequence', 'rod-exit-low', 'static-margin-under', 'thrust-to-weight-low',
   ].sort());
   expect(classified('advice')).toEqual(['drogue-descent', 'landing-rate', 'opening-speed']);
 });

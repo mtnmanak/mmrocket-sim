@@ -5,7 +5,7 @@ import { validDelayResolution } from '../services/autoDelaySolver.js';
 import { flownCd, flownCurveDisplay, formatMach, formatThrustToWeight } from '../services/runDisplay.js';
 import { guideExitValueLabel } from '../services/guideExitValues.js';
 import type { DesignMatchKey } from '../services/simReport.js';
-import { deploymentRole, openingPolicy, runComparisonKeys, mainFlightStoppedClimbing, reachedApogeeAt } from '../services/simReport.js';
+import { deploymentRole, deploymentSpeedBasisLabel, openingPolicy, runComparisonKeys, mainFlightStoppedClimbing, reachedApogeeAt } from '../services/simReport.js';
 import { normalizeFlightAdvisories } from '../prefs/flightAdvisories.js';
 import { Note } from './Note.js';
 import { WarningCode } from './WarningCode.js';
@@ -170,6 +170,7 @@ function DeploymentTable({ deployments, alt, vel, safety }: {
         {deployments.map((d, i) => {
           const problems: string[] = [];
           const opening = openingVerdict(d.velocityAtDeployment, deploymentRole(d), safety);
+          const basis = deploymentSpeedBasisLabel(d);
           const descent = descentVerdict(d, safety);
           const unavailable = safety.maxDeploymentVelocity === undefined || safety.warnDeploymentVelocity === undefined
             || (d.isLanding ? safety.maxLandingRate === undefined
@@ -187,6 +188,7 @@ function DeploymentTable({ deployments, alt, vel, safety }: {
               <td>{typeof d.altitude !== 'number' || !Number.isFinite(d.altitude) ? '\u2014' : fmtSi('altitude', alt, d.altitude)}</td>
               <td className={opening === false ? 'stability-bad' : opening === 'caution' ? 'stability-warn' : undefined}>
                 {typeof d.velocityAtDeployment !== 'number' || !Number.isFinite(d.velocityAtDeployment) ? '\u2014' : fmtSi('velocity', vel, Math.abs(d.velocityAtDeployment))}
+                {basis && <> ({basis})</>}
               </td>
               <td>{flownCd(d, prefs.units.length)}</td>
               <td className={descent === false ? 'stability-bad' : descent === 'caution' ? 'stability-warn' : undefined}>

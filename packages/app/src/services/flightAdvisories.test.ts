@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FlightResult, RocketTree } from '@online-openrocket/engine';
-import { groundWindAdvice, zeroDelayRecoveryAdvice, peakAirspeed, flightLimitAdvice, pluggedChargeFlightAdvice } from './flightAdvisories.js';
+import { groundWindAdvice, ignitionCutOffBySeparation, zeroDelayRecoveryAdvice, peakAirspeed, flightLimitAdvice, pluggedChargeFlightAdvice } from './flightAdvisories.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
 import { probeFlight, testMotor } from './autoDelay.testSupport.js';
 import { motorFitWarnings } from './motorFitWarnings.js';
@@ -35,6 +35,22 @@ const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [
   { type: 'parachute', id: 'chute', name: 'Main', deployEvent: 'ejection' },
   { type: 'podset', id: 'pod', children: [{ type: 'innertube', id: 'pod-mount' }] },
 ] }] };
+
+it('Dec21:S4a-b5 uses recorded ignition and separation times for a motor that lights off the pad', () => {
+  const staged: RocketTree = { components: [
+    { type: 'stage', id: 'upper', children: [{ type: 'innertube', id: 'a', motorMount: true }] },
+    { type: 'stage', id: 'middle', separationEvent: 'ignition', separationDelay: 1,
+      children: [{ type: 'innertube', id: 'b', motorMount: true }] },
+    { type: 'stage', id: 'lower', children: [{ type: 'innertube', id: 'c', motorMount: true }] },
+  ] };
+  const loaded = testMotor(false, 3);
+  const motors = [['a', { ...loaded, ignition: { event: 'burnout', delay: 0 } }], ['b', loaded], ['c', loaded]] as const;
+  const events = [{ type: 'IGNITION', time: 5, motorMountId: 'b' }, { type: 'STAGE_SEPARATION', time: 6, sourceId: 'middle' }];
+  expect(ignitionCutOffBySeparation(staged, motors)).toEqual([]);
+  expect(ignitionCutOffBySeparation(staged, motors, events)).toEqual(['a']);
+  events[1]!.time = 7;
+  expect(ignitionCutOffBySeparation(staged, motors, events)).toEqual([]);
+});
 
 it('bounds duplicate long upper-stage names in plugged-charge advice', () => {
   const invisible = '\u034f'.repeat(20_000);
