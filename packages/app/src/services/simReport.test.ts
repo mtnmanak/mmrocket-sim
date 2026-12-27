@@ -3567,7 +3567,8 @@ describe('WIND IS NOT AN OPENING SHOCK (services-rest-1)', () => {
     if (sideways) {
       expect(run.comments).toMatch(/Main opens.*hard opening/);
       expect(run.comments).not.toContain('The opening check uses');
-      expect(run.comments).toContain('over the ground');
+      // The rocket moves slower over the ground (25 m/s) than through the air here: nothing to explain.
+      expect(run.comments).not.toContain('over the ground');
     }
     expect(commentsOf(run).find(note => note.text.startsWith('Main opens'))?.text ?? '').not.toContain('wind drift');
   });

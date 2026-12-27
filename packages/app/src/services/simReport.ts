@@ -3526,7 +3526,7 @@ export function buildSimRun(input: {
     const opening = Math.abs(d.velocityAtDeployment!);
     const personalOpening = custom('maxDeploymentVelocity') || custom('warnDeploymentVelocity');
     const ground = d.groundSpeedAtDeployment;
-    const over = ground != null && Math.abs(ground - opening) > 0.1
+    const over = ground != null && ground - opening > 0.1
       ? ` It is moving ${personalOpening ? formatCustomSafetySpeed(ground, units.velocity) : speed(ground)} over the ground.` : '';
     const basis = deploymentSpeedBasisLabel(d);
     const hard = d.openingOk === false;
