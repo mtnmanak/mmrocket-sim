@@ -65,6 +65,9 @@ const isHeader = (l) => /^\s*- .+\(v0\.\d{3}\)\s*$/i.test(l);
 /** A bullet line, at any indent: captures the indent and the text after `- `. */
 const ITEM = /^(\s*)- (.*)$/;
 
+/** A table row, `| a | b |`. The first row of a run is the heading row. */
+const TABLE_ROW = /^\s*\|(.+)\|\s*$/;
+
 /** `**bold**` is the only inline markup the blurbs use. */
 const bold = (s) => s.replace(/\*\*(.+?)\*\*/g, '[B]$1[/B]');
 
@@ -119,7 +122,18 @@ export function toBBCode(text) {
       open.pop();
     }
   };
+  let inTable = false;
   for (const line of lines) {
+    const row = TABLE_ROW.exec(line);
+    if (row) {
+      closeTo(null);
+      const tag = inTable ? 'TD' : 'TH';
+      if (!inTable) out.push('[TABLE]');
+      inTable = true;
+      out.push('[TR]' + row[1].split('|').map((cell) => `[${tag}]${bold(cell.trim())}[/${tag}]`).join('') + '[/TR]');
+      continue;
+    }
+    if (inTable) { out.push('[/TABLE]'); inTable = false; }
     const m = ITEM.exec(line);
     if (m && !isHeader(line)) {
       // Contiguous `- ` lines become ONE list; a blank line or prose closes it. An
@@ -139,6 +153,7 @@ export function toBBCode(text) {
     out.push(bold(line));
   }
   closeTo(null);
+  if (inTable) out.push('[/TABLE]');
   return dropBlanksAroundLists(out).join('\n');
 }
 
@@ -150,8 +165,14 @@ export function checkTags(bb) {
     [/\[LIST\]/g, /\[\/LIST\]/g, 'LIST', '/LIST'],
     [/\[B\]/g, /\[\/B\]/g, 'B', '/B'],
     [/\[URL\]/g, /\[\/URL\]/g, 'URL', '/URL'],
+    ...['TABLE', 'TR', 'TH', 'TD'].map((t) => [new RegExp(`\\[${t}\\]`, 'g'), new RegExp(`\\[/${t}\\]`, 'g'), t, `/${t}`]),
   ]) {
     if (n(open) !== n(close)) problems.push(`[${o}] ${n(open)} vs [${c}] ${n(close)}`);
+  }
+  // Rows of different lengths shift every figure after the gap under the wrong heading.
+  for (const table of bb.match(/\[TABLE\][\s\S]*?\[\/TABLE\]/g) || []) {
+    const widths = new Set(table.split('\n').filter((l) => l.startsWith('[TR]')).map((l) => (l.match(/\[T[HD]\]/g) || []).length));
+    if (widths.size > 1) problems.push('a table has rows with different numbers of cells');
   }
   if (/\*\*/.test(bb)) problems.push('leftover ** (markdown bold that did not convert)');
   // Leading whitespace allowed deliberately: anchoring this at column 0 made it dead code,

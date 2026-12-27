@@ -751,3 +751,29 @@ describe('a blurb-shaped document', () => {
       .replace(/^\*\*(.+)\*\*$/, '[B]$1[/B]')));
   });
 });
+
+describe('tables', () => {
+  const draft = 'Before:\n\n| Step | A |\n| no exits | 96,300 ft |\n| **both** | **+14,930 ft** |\n\n- after\n';
+
+  it('turns | rows into a forum table with a heading row', () => {
+    const bb = toBBCode(draft);
+    expect(bb).toContain('[TABLE]\n[TR][TH]Step[/TH][TH]A[/TH][/TR]\n[TR][TD]no exits[/TD][TD]96,300 ft[/TD][/TR]\n'
+      + '[TR][TD][B]both[/B][/TD][TD][B]+14,930 ft[/B][/TD][/TR]\n[/TABLE]');
+    expect(checkTags(bb)).toEqual([]);
+    expect(toBBCode('| a |\n| 1 |')).toMatch(/\[\/TABLE\]$/);
+    expect(toBBCode('a | b, and | alone')).toBe('a | b, and | alone');
+  });
+
+  it('refuses a table whose rows have different numbers of cells', () => {
+    expect(checkTags(toBBCode('| a | b |\n| 1 |'))).toEqual(['a table has rows with different numbers of cells']);
+  });
+
+  it('is never cut in two by a split', () => {
+    const table = ['| Step | Height |', ...Array.from({ length: 40 }, (_, i) => `| step ${i} | ${i}00 ft |`)].join('\n');
+    const text = `${'A long paragraph. '.repeat(480)}\n\n${table}\n\n${'Another long paragraph. '.repeat(200)}`;
+    const parts = splitBBCode(toBBCode(text));
+    expect(parts.length).toBeGreaterThan(1);
+    for (const p of parts) expect(checkTags(p)).toEqual([]);
+    expect(parts.filter((p) => p.includes('[TABLE]'))).toHaveLength(1);
+  });
+});
