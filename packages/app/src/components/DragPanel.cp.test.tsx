@@ -367,7 +367,7 @@ describe('the Drag table (.csv), byte for byte', () => {
     expect(blobs).toHaveLength(1);
     expect(blobs[0]!.type).toBe('text/csv');
     const csv = await blobs[0]!.text();
-    expect(saved).toBe('Big_Bertha_Mk_2_rev_B-drag-table.csv');
+    expect(saved).toMatch(/^Big_Bertha_Mk_2_rev_B-drag-table-\d{4}-\d\d-\d\d_\d{4}\.csv$/);
     expect(csv).toBe([
       `# MMRocket Sim ${APP_VERSION}`,
       '# design: Big "Bertha" Mk 2; rev B',

@@ -47,6 +47,15 @@ export function fileTime(at: Date): string {
 }
 
 /**
+ * `<design>-<base>-<date>_<time>.<ext>`, for what is exported again and again from one design: flight data, the drag table, batch
+ * results, the flight-data bundle (Eric, 27 December 2026, Tier 0 row 220). A design file, a template or a print keeps a steady name.
+ * The rocket gets 120 characters at most, so that the whole name stays within the 255 that a file system takes.
+ */
+export function timedName(design: string | undefined | null, base: string, ext: string, at: Date = new Date(), ending = ''): string {
+  return `${rocketFileStem(design).slice(0, 120)}-${base}-${fileTime(at)}${ending}.${ext}`;
+}
+
+/**
  * The run table's name: its rocket and the moment of the export (Eric, 27 December 2026: "history-run-table" says neither).
  * The table holds every saved flight. With several rocket names in it the open design leads, or else the table's first row, and
  * the name counts the others. "history" is left only where no run states a rocket. The rocket gets 120 characters at most, so that

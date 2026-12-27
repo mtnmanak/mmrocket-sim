@@ -6,7 +6,7 @@ import { reconcileRunStability, withoutUnavailableSafetyComments, type Deploymen
 import { recordedGroupDelays, runsToCsv, validRunAppVersion } from './simStore.js';
 import { flightDataCsv } from './flightDataCsv.js';
 import { barometricRunAtmosphere } from './barometricAltitude.js';
-import { CSV_BOM, stampedName } from './fileName.js';
+import { CSV_BOM, timedName } from './fileName.js';
 import { validRunExportContext } from './runExportContext.js';
 import { WEATHER_CREDIT, weatherUsesGeoNames, windProfileUsesGeoNames } from './weatherSnapshot.js';
 import { flownLongitudeDeg } from './launchConditions.js';
@@ -201,7 +201,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
     attachment: attachment ? { path: attachmentPath(attachment.name), originalName: attachment.name, bytes: attachment.bytes.byteLength } : null,
     files: flightDataBundleFiles(!!result, attachment?.name),
   });
-  return { files, filename: stampedName(input.design.name, 'flight-data-bundle', 'zip'), notices: [...new Set(designExportNotes)] };
+  return { files, filename: timedName(input.design.name, 'flight-data-bundle', 'zip'), notices: [...new Set(designExportNotes)] };
 }
 
 export function buildFlightDataBundle(input: FlightDataBundleInput): { bytes: Uint8Array; filename: string } {

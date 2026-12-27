@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CSV_BOM, GLB_MIME, fileTime, runTableName, safeName, stampedName } from './fileName.js';
+import { CSV_BOM, GLB_MIME, fileTime, runTableName, safeName, stampedName, timedName } from './fileName.js';
 
 /**
  * The download-filename convention had no test of any kind: `safeName`,
@@ -66,6 +66,20 @@ describe('stampedName — the design leads, and never silently collides', () => 
 
   it('trims the design name before sanitising it', () => {
     expect(stampedName('  WM Goblin  ', 'sim', 'csv')).toBe('WM_Goblin-sim.csv');
+  });
+});
+
+describe('timedName — an export that is made again and again from one design (Tier 0 row 220)', () => {
+  const at = new Date(2026, 0, 5, 7, 8, 59);
+  it('names the rocket, what the file holds and the local minute', () => {
+    expect(timedName('Falcon 98', 'flight-data', 'csv', at)).toBe('Falcon_98-flight-data-2026-01-05_0708.csv');
+    expect(timedName(undefined, 'drag-table', 'csv', at)).toBe('Rocket-drag-table-2026-01-05_0708.csv');
+    expect(timedName('Falcon 98', 'batch', 'xlsx', at, '-partial')).toBe('Falcon_98-batch-2026-01-05_0708-partial.xlsx');
+  });
+  it('takes the present minute by default and stays within what a file system accepts', () => {
+    const before = fileTime(new Date()), name = timedName('x'.repeat(400), 'flight-data-bundle', 'zip'), after = fileTime(new Date());
+    expect([before, after]).toContain(/bundle-(.*)\.zip$/.exec(name)![1]);
+    expect(name.length).toBeLessThanOrEqual(200);
   });
 });
 

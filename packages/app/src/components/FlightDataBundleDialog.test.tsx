@@ -223,7 +223,7 @@ it('previews exact members, defaults coordinates off and exports the selected ro
   expect(host.querySelectorAll('details')).toHaveLength(6);
   await click('Download ZIP');
   const [blob, options] = vi.mocked(saveFile).mock.calls[0]!;
-  expect(options.suggestedName).toBe('Test-flight-data-bundle.zip');
+  expect(options.suggestedName).toMatch(/^Test-flight-data-bundle-\d{4}-\d\d-\d\d_\d{4}\.zip$/);
   const files = unzipSync(new Uint8Array(await (blob as Blob).arrayBuffer()));
   expect(Object.values(files).map(f => strFromU8(f)).join('\n')).not.toContain('61.234567');
   expect(JSON.parse(strFromU8(files['run.json']!)).id).toBe('chosen');

@@ -462,8 +462,8 @@ it('Dec21:S3a-8 labels active and stopped downloads with the published attempted
     const [csv, csvName] = calls.at(-2)!;
     const [xlsx, xlsxName] = calls.at(-1)!;
     const status = `Partial sweep (${stopped ? 'stopped' : 'in progress'}) — 2 of ${planned} attempted`;
-    expect(csvName).toBe('batch-Sweep_bird-partial.csv');
-    expect(xlsxName).toBe('batch-Sweep_bird-partial.xlsx');
+    expect(csvName).toMatch(/^Sweep_bird-batch-\d{4}-\d\d-\d\d_\d{4}-partial\.csv$/);
+    expect(xlsxName).toMatch(/^Sweep_bird-batch-\d{4}-\d\d-\d\d_\d{4}-partial\.xlsx$/);
     expect(await csv.text()).toContain(status);
     const files = unzipSync(new Uint8Array(await xlsx.arrayBuffer()));
     expect(strFromU8(files['xl/worksheets/sheet1.xml']!)).toContain(status);

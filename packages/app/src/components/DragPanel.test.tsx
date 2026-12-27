@@ -403,7 +403,7 @@ describe('DragPanel — sweep conditions', () => {
     // The design name is stamped into the filename: the code comment above
     // exportCsv records a bare drag-analysis.csv being posted to a forum under
     // the wrong model's name.
-    expect(saved).toBe('Test_rocket-drag-table.csv');
+    expect(saved).toMatch(/^Test_rocket-drag-table-\d{4}-\d\d-\d\d_\d{4}\.csv$/);
     const line = csv.split('\n').find((l) => l.startsWith('# conditions:'))!;
     // The CSV keeps its established units and ASCII typography; the screen
     // adds counterparts for the same physical sampling conditions.
@@ -436,7 +436,7 @@ describe('DragPanel — sweep conditions', () => {
     mount(undefined, '   ');
     openPanel();
     const { csv, saved } = await exportCsv();
-    expect(saved).toBe('Rocket-drag-table.csv');
+    expect(saved).toMatch(/^Rocket-drag-table-\d{4}-\d\d-\d\d_\d{4}\.csv$/);
     expect(csv.split('\n')[1]).toBe('# design: Rocket');
   });
 

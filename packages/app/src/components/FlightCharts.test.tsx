@@ -312,7 +312,7 @@ describe('FlightCharts — the Flight plots block', () => {
     expect(full).toHaveBeenCalledTimes(2);
     // A bare `flight-data.csv` says nothing about which rocket produced it,
     // and the old pair collided by base name with the deleted subset export.
-    expect(saved).toEqual(['Big_Dog_4in-flight-data.csv', 'Big_Dog_4in-flight-data.xlsx']);
+    expect(saved).toEqual([expect.stringMatching(/^Big_Dog_4in-flight-data-\d{4}-\d\d-\d\d_\d{4}\.csv$/), expect.stringMatching(/^Big_Dog_4in-flight-data-\d{4}-\d\d-\d\d_\d{4}\.xlsx$/)]);
   });
 
   it('re-flying is stated, and a failure is shown rather than swallowed', async () => {

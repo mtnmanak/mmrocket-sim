@@ -19,7 +19,7 @@ import { drawMarker } from '../flightPlotEvents.js';
 import { panelHeight, panZoomPlugin, plotIsZoomed, resetPlots } from '../chartPanZoom.js';
 import { formatReadout, tooltipPlugin } from '../chartTooltip.js';
 import { chartSummary, nameChartCanvas } from '../chartSummary.js';
-import { downloadBlob, rocketDisplayName, stampedName } from '../services/fileName.js';
+import { downloadBlob, rocketDisplayName, timedName } from '../services/fileName.js';
 import { aeroModelLabel, hasAerodynamicForce, hasLoadedCg, shownCp } from '../services/simReport.js';
 import { CP_AOA_DEGREES, POWER_ON_ASSUMPTION, dragTableCsv, sweepCp, type DragTableMeta } from '../services/dragTable.js';
 import { GestureHints } from './FlightCharts.js';
@@ -447,7 +447,7 @@ function rollDependentCp(info: StaticInfo): number | null {
 /** Downloads the Drag table (.csv): the text is services/dragTable.ts's. */
 async function exportCsv(sweep: DragSweep, meta: DragTableMeta) {
   await downloadBlob(new Blob([dragTableCsv(sweep, meta)], { type: 'text/csv' }),
-    stampedName(meta.design, 'drag-table', 'csv'));
+    timedName(meta.design, 'drag-table', 'csv'));
 }
 
 type DragChartId = 'cd' | 'cp' | 'cna' | 'breakdown';

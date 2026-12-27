@@ -50,7 +50,7 @@ import { fmtSi, noticeQuantity, siToUi, uiToSi, type UnitSelection } from '../pr
 import { NumField } from './NumField.js';
 import { MAX_EVENT_ALTITUDE_M } from '../tree/schema.js';
 import { UnitChip } from './UnitChip.js';
-import { rocketFileStem } from '../services/fileName.js';
+import { timedName } from '../services/fileName.js';
 import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
 import { batchMatchingMounts, batchMountDisclosure, batchTargetIgnition, batchTargetsDefault, type BatchUnmatchedRefs } from '../services/batchMountDisclosure.js';
 import { flightWarningCode, formatWarning, LATE_IGNITION_CODE } from '../services/simWarnings.js';
@@ -686,7 +686,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     setExportError(null);
     setExportReceipt(null);
     try {
-      await downloadBlob(makeBlob(), `batch-${rocketFileStem(rocketName)}${partialSweep ? '-partial' : ''}.${ext}`,
+      await downloadBlob(makeBlob(), timedName(rocketName, 'batch', ext, new Date(), partialSweep ? '-partial' : ''),
         ext === 'csv' ? 'Comma-separated values' : 'Excel workbook', message => {
           if (dialogRef.current && sequence === exportSequence.current.value) setExportReceipt(message);
           else receiveOutside(message);

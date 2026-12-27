@@ -23,7 +23,7 @@ import { flightDataCsv } from '../services/flightDataCsv.js';
 import type { BarometricAtmosphere } from '../services/barometricAltitude.js';
 import { exportLayoutLabels, FULL_EXPORT_LABEL } from '../services/flightExportLayouts.js';
 import { flightXlsx } from '../services/flightXlsx.js';
-import { CSV_BOM, downloadBlob, stampedName } from '../services/fileName.js';
+import { CSV_BOM, downloadBlob, timedName } from '../services/fileName.js';
 import { captureExportDownloadFallback } from '../services/saveFile.js';
 import { XLSX_MIME } from '../services/xlsx.js';
 import { FlightExportLayoutDialog } from './FlightExportLayoutDialog.js';
@@ -433,7 +433,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
       const blob = kind === 'csv'
         ? new Blob([CSV_BOM, flightDataCsv(full, prefs.units, exportLayout, atmosphere)], { type: 'text/csv;charset=utf-8' })
         : new Blob([flightXlsx(full, prefs.units, exportLayout, atmosphere, cantedFins) as BlobPart], { type: XLSX_MIME });
-      await downloadBlob(blob, stampedName(designName, 'flight-data', kind), 'File', receiveFallback);
+      await downloadBlob(blob, timedName(designName, 'flight-data', kind), 'File', receiveFallback);
     } catch (e) {
       if (mounted.current && currentResult.current === result) setExportError(e instanceof Error ? e.message : String(e));
     } finally {

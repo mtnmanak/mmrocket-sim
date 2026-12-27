@@ -398,8 +398,10 @@ it.each(['header', 'Fly'] as const)('O2 keeps both Batch fallback filenames afte
     const clickDialog = (label: string) => act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === label)!.click());
     await clickDialog('⬇ CSV');
     await clickDialog('⬇ XLSX');
-    const csv = 'batch-Batch_receipts.csv', xlsx = 'batch-Batch_receipts.xlsx';
-    expect([...pending.keys()]).toEqual([csv, xlsx]);
+    const [csv, xlsx] = [...pending.keys()] as [string, string];
+    expect(csv).toMatch(/^Batch_receipts-batch-\d{4}-\d\d-\d\d_\d{4}\.csv$/);
+    expect(xlsx).toMatch(/^Batch_receipts-batch-\d{4}-\d\d-\d\d_\d{4}\.xlsx$/);
+    expect(pending.size).toBe(2);
     await clickDialog('✕ Close');
     expect(host.querySelector(dialogSelector)).toBeNull();
     const exportButton = host.querySelector<HTMLButtonElement>('.file-menu-wrap > button')!;
