@@ -214,6 +214,36 @@ describe('PropertyPanel — override "Use instead of everything inside" flags', 
     expect(note!.closest('.field')?.querySelector('input[aria-label="Mass override"]')).not.toBeNull();
   });
 
+  it('S3d-g3 shows a hidden character in the name of the overriding part as a code', () => {
+    // A body tube inside a stage whose mass override covers everything.
+    const tree = {
+      name: 'R',
+      components: [{
+        id: 's1', type: 'stage', name: 'Sus\u202Etainer',
+        overrideMass: 2, overrideSubcomponentsMass: true,
+        children: [{ id: 'b1', type: 'bodytube', length: 0.3, outerRadius: 0.012, thickness: 0.0005 }],
+      }],
+    } as unknown as RocketTree;
+    const tube = (tree.components[0]!.children as ComponentNode[])[0]!;
+    act(() => root.render(
+      <PrefsProvider>
+        <PropertyPanel tree={tree} node={tube} onPatch={(p) => patches.push(p)} />
+      </PrefsProvider>,
+    ));
+    const note = host.querySelector('.override-suppressed');
+    expect(note).toBeTruthy();
+    expect(note!.textContent).toContain('Sus[U+202E]tainer');
+    expect(note!.textContent).toContain('mass');
+    // It has to name the control the user must untick, by its shipped label.
+    expect(note!.textContent).toContain('Use instead of everything inside');
+    // Only the suppressed quantity says so — CG and Cd are unaffected.
+    expect(host.querySelectorAll('.override-suppressed')).toHaveLength(1);
+    // D7 §5, P01: it states the figure that flies in this field's place,
+    // inside the field it qualifies.
+    expect(note!.textContent).toContain('flying: its mass 2000 g');
+    expect(note!.closest('.field')?.querySelector('input[aria-label="Mass override"]')).not.toBeNull();
+  });
+
   it('a bare subcomponents flag with no value suppresses nothing', () => {
     // A .ork can carry <overridesubcomponentsmass>true</overridesubcomponentsmass>
     // with no <overridemass>; the kernel needs BOTH to suppress, so we must too.

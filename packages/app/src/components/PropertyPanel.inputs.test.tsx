@@ -6,6 +6,8 @@ import type { ComponentInfo, ComponentNode, RocketTree } from '@online-openrocke
 import { PropertyPanel } from './PropertyPanel.js';
 import { PrefsProvider, usePrefs } from '../prefs/PrefsContext.js';
 import { exportOrk, importOrk } from '../services/orkFile.js';
+import { finRootChord, finTabFront } from '../tree/finTab.js';
+import { MAX_DIMENSION_M } from '../tree/schema.js';
 import { updateSubtreeNodes } from '../tree/treeModel.js';
 
 /**
@@ -522,7 +524,7 @@ describe('PropertyPanel — an unset select shows what the design flies', () => 
     el.dispatchEvent(new Event('change', { bubbles: true }));
   });
 
-  it('a fin tab with no method shows Middle, and Front of fin is reachable', () => {
+  it('Dec21:A0930:35 shows Middle for an unset reference and keeps the tab front when choosing Front', () => {
     // Audit 2026-09-22: it showed "Front of fin" (options[0]) for a tab every
     // reader placed mid-fin, and choosing Front of fin fired no change.
     const fins = { id: 'f', type: 'trapezoidfinset', finCount: 3, rootChord: 0.05,
@@ -532,7 +534,55 @@ describe('PropertyPanel — an unset select shows what the design flies', () => 
     const method = selectNamed('Tab offset from');
     expect(method.value).toBe('middle');
     pick(method, 'top');
+    expect(patches).toHaveLength(1);
+    expect(patches[0]).toMatchObject({ tabOffsetMethod: 'top' });
+    expect(Number.isFinite(patches[0]?.tabOffset)).toBe(true);
+    const chord = finRootChord(fins);
+    expect(finTabFront({ ...fins, ...patches[0] }, chord)).toBeCloseTo(finTabFront(fins, chord), 12);
+  });
+
+  it.each([
+    ['freeform with an overhanging tip', { type: 'freeformfinset', points: [[0, 0], [0.02, 0.04], [0.09, 0.04], [0.06, 0], [0, 0]] }, 'bottom'],
+    ['elliptical with an offset beyond the slider', { type: 'ellipticalfinset', rootChord: 0.25, tabOffsetMethod: 'top' }, 'bottom'],
+    ['tab longer than the root', { tabLength: 0.09, tabOffsetMethod: 'bottom' }, 'middle'],
+  ] as const)('Dec21:A0930:35 keeps the stated front for %s', (_label, fields, next) => {
+    const fins: ComponentNode = { id: 'f', type: 'trapezoidfinset', rootChord: 0.05,
+      tabHeight: 0.005, tabLength: 0.02, tabOffset: 0.01, ...fields };
+    show(treeOf(tube('A', { children: [fins] })), fins);
+    pick(selectNamed('Tab offset from'), next);
+    expect(patches).toHaveLength(1);
+    expect(patches[0]).toMatchObject({ tabOffsetMethod: next });
+    expect(Number.isFinite(patches[0]?.tabOffset)).toBe(true);
+    const chord = finRootChord(fins);
+    expect(finTabFront({ ...fins, ...patches[0] }, chord)).toBeCloseTo(finTabFront(fins, chord), 12);
+  });
+
+  it('Dec21:A0930:35 changes the reference and the offset as one finished edit, so one Undo takes it back', () => {
+    const fins: ComponentNode = { id: 'f', type: 'trapezoidfinset', rootChord: 0.05, tabHeight: 0.005, tabLength: 0.02 };
+    const committed: object[] = [];
+    show(treeOf(tube('A', { children: [fins] })), fins, undefined, { onCommitPatch: p => { committed.push(p); } });
+    const before = patches.length;
+    pick(selectNamed('Tab offset from'), 'top');
+    expect(patches).toHaveLength(before);
+    expect(committed).toEqual([{ tabOffsetMethod: 'top', tabOffset: expect.closeTo(0.015, 12) }]);
+  });
+
+  it.each([['length', { tabLength: 0 }], ['depth', { tabHeight: 0 }], ['either', { tabLength: 0, tabHeight: 0 }]] as const)('without a tab (no %s) only the reference changes', (_label, fields) => {
+    const fins: ComponentNode = { id: 'f', type: 'trapezoidfinset', rootChord: 0.05, tabHeight: 0.005, tabLength: 0.02, ...fields };
+    show(treeOf(tube('A', { children: [fins] })), fins);
+    pick(selectNamed('Tab offset from'), 'top');
     expect(patches).toEqual([{ tabOffsetMethod: 'top' }]);
+  });
+
+  it('Dec21:A0930:35 disables a reference whose offset would exceed the typed field limit', () => {
+    const fins: ComponentNode = { id: 'f', type: 'trapezoidfinset', rootChord: 0.05,
+      tabLength: 0.02, tabHeight: 0.005, tabOffsetMethod: 'top', tabOffset: -MAX_DIMENSION_M };
+    show(treeOf(tube('A', { children: [fins] })), fins);
+    const method = selectNamed('Tab offset from');
+    expect(method.value).toBe('top');
+    expect(method.querySelector<HTMLOptionElement>('option[value="bottom"]')?.disabled).toBe(true);
+    pick(method, 'bottom');
+    expect(patches).toEqual([]);
   });
 
   it('a camera shroud with no end shapes shows half-round at both ends, as shroudEnds reads it', () => {
