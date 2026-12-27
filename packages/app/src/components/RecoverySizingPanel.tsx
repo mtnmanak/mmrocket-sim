@@ -597,7 +597,8 @@ function PartRow({ c, lenSym, velSym, massSym }: {
         {c.mass !== null && <> · {fmtSi('mass', massSym, c.mass)} {massSym}</>}
         {' · '}
         {c.packedDiameter !== null || c.packedLength !== null
-          ? <>packs {half(c.packedDiameter)} × {half(c.packedLength)} {lenSym}{unverified && ' ‡'}</>
+          ? <>packs {half(c.packedDiameter)} × {half(c.packedLength)} {lenSym}
+              {unverified && <span className="recovery-mark" aria-hidden="true"> ‡</span>}</>
           : (
             <>
               packed size unpublished

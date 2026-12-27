@@ -492,6 +492,10 @@ describe('RecoverySizingPanel', () => {
       expect(meta('Both')).toMatch(/packs 1\.57 × 3\.94 in$/);
       expect(meta('Wide')).toMatch(/packs 1\.77 × \?unpublished in ‡ · Packed length is unpublished\.$/);
       expect(meta('Long')).toMatch(/packs \?unpublished × 3\.94 in ‡ · Packed diameter is unpublished\.$/);
+      // A0922:155: hidden beside a published half as well, or it is read as "double dagger".
+      const marks = [...host.querySelectorAll('.recovery-part-meta .recovery-mark')].filter(m => m.textContent?.includes('‡'));
+      expect(marks).toHaveLength(3);
+      expect(marks.every(m => m.getAttribute('aria-hidden') === 'true')).toBe(true);
       expect(meta('None')).toMatch(/ · packed size unpublished‡ · Packed length is unpublished\.$/);
       expect(footnote()).toContain('‡ has unverified fit');
       // The "?" is for the eye; a screen reader hears "unpublished".

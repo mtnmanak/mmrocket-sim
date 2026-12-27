@@ -435,7 +435,7 @@ export default tseslint.config(
 
       // A number read off a node, a catalogue row or a file through
       // `typeof x[k] === 'number'` (LONE_TYPEOF_NUMBER and
-      // UNREFUSED_TYPEOF_NUMBER, top of file). `typeof NaN` is 'number', so
+      // compoundNumberGuard, top of file). `typeof NaN` is 'number', so
       // the test passes a NaN or an infinite field on as a number — into a
       // saved .ork/.rkt, a cut file, the kernel document engineTree builds, a
       // recommendation, a view — where the kernel itself reads it as ABSENT
@@ -466,7 +466,7 @@ export default tseslint.config(
       // shipped source were exactly this defect, converted by hand in row 522
       // (PropertyPanel 5, buildAllowance 2, treeModel 2, and componentTable,
       // presets, recoverySizing, ScaleDialog, solidContext and solidMesh) —
-      // a revert of any of them passed lint. UNREFUSED_TYPEOF_NUMBER reports
+      // a revert of any of them passed lint. compoundNumberGuard reports
       // all 15 on main's source; on row 522's own tree it found 31 more
       // typeof tests on 24 lines. Converted, as design numbers (12 lines):
       // rocksimFile's base-extension fold, where a NaN override still split

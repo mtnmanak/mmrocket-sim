@@ -323,15 +323,15 @@ jobs:
       # `npx vitest run scripts/motor-db-age.test.mjs` and that was not
       # enough. motor-db-age.test.mjs is not the only test that reads the SHIPPED
       # motor data, and it is the LOOSEST of the ones that do:
-      #   - packages/app/src/services/motorCurves.test.ts:79 needs curve coverage
-      #     > 0.90, where motor-db-age.test.mjs:53 needs only > 0.85. A refresh
+      #   - packages/app/src/services/motorCurves.test.ts needs curve coverage
+      #     > 0.90, where motor-db-age.test.mjs needs only > 0.85. A refresh
       #     landing between the two passes here and fails on main.
-      #   - motorCurves.test.ts:80 caps motors-without-a-curve at an ABSOLUTE 120,
+      #   - motorCurves.test.ts caps motors-without-a-curve at an ABSOLUTE 120,
       #     which a growing catalogue walks into on its own.
-      #   - catalogueOverlay.test.ts:101 and :160 do
+      #   - catalogueOverlay.test.ts and others do
       #     `MOTOR_DB.find(… 'Estes' … 'C6')!` — a non-null assertion that becomes
       #     a TypeError if that row is ever renamed or withdrawn upstream.
-      #   - motorDb.test.ts:10 and :101, motorDbIntegrity.test.ts's 25 % unusable
+      #   - motorDb.test.ts and motorDbIntegrity.test.ts's 25 % unusable
       #     ceiling: all assertions about real upstream data that upstream can move.
       # Enumerating those files here would just be a fourth list to drift. Running
       # the gate itself is drift-proof and stays true as tests are added.

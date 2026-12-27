@@ -35,7 +35,7 @@
  *   node packages/app/scripts/merge-fruity-chutes.mjs          # report only
  *   node packages/app/scripts/merge-fruity-chutes.mjs --write  # apply
  *
- * Run it after merge-cw-tubes.mjs and before apply-preset-corrections.mjs.
+ * PIPELINE ORDER: CLAUDE.md, "REGENERATION ORDER" (the one copy).
  * IDEMPOTENT: a second run reports 0 changes.
  */
 import { isMain } from '../../../scripts/is-main.mjs';

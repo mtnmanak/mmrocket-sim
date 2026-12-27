@@ -2,8 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { exportOrk } from './orkFile.js';
-import { importCdx1 } from './rasaeroFile.js';
-import { importRkt } from './rocksimFile.js';
+import { exportCdx1, importCdx1 } from './rasaeroFile.js';
+import { exportRkt, importRkt } from './rocksimFile.js';
 import {
   MAX_FIN_POINTS, MAX_NESTING, TOO_DEEP_NESTING, TOO_MANY_FIN_POINTS, lookupTable, unreadableFinPoints,
 } from './xmlUtil.js';
@@ -36,6 +36,22 @@ describe('lookupTable — a prototype key cannot masquerade as a value', () => {
     expect(safe['__proto__']).toBeUndefined();
     expect(safe['toString']).toBeUndefined();
     expect(safe['ogive']).toBe('ogive');
+  });
+});
+
+describe('export — a prototype key on a part is not a value either (A0908:5)', () => {
+  it.each(['constructor', '__proto__', 'toString'])('%s writes the default finish and shape', key => {
+    const { tree } = importCdx1(cdx1());
+    const nose = tree.components[0]!.children![0]!;
+    delete nose['finish'];
+    const plain = { cdx1: exportCdx1({ name: 'Key', tree }), rkt: exportRkt({ name: 'Key', tree }) };
+    nose['finish'] = key;
+    expect(exportCdx1({ name: 'Key', tree })).toBe(plain.cdx1);
+    expect(exportRkt({ name: 'Key', tree })).toBe(plain.rkt);
+    nose['shape'] = key;
+    expect(exportRkt({ name: 'Key', tree })).not.toMatch(/native code|\[object|>undefined<|NaN/);
+    // RASAero takes five nose shapes and no default: the export says so.
+    expect(() => exportCdx1({ name: 'Key', tree })).toThrow(`RASAero has no "${key}" nose shape`);
   });
 });
 

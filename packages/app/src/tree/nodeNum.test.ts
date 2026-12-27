@@ -94,6 +94,18 @@ describe('buildPieces emits only finite vertices from degenerate input', () => {
     expect(allFinite(withNose({ aftRadius: Infinity }))).toBe(true);
   });
 
+  // A0908:8 asked for zero, negative and NaN; the negative half was never pinned.
+  it.each([
+    ['nosecone', { length: -0.1 }], ['nosecone', { aftRadius: -0.02 }], ['bodytube', { length: -0.3 }], ['bodytube', { outerRadius: -0.02 }],
+    ['bodytube', { thickness: -0.001 }], ['transition', { foreRadius: -0.02, aftRadius: -0.01 }],
+  ] as [string, Record<string, number>][])('draws finite vertices for a negative dimension: %s %j', (type, patch) => {
+    const base = { type, id: 'p', length: 0.1, outerRadius: 0.024, foreRadius: 0.024, aftRadius: 0.012, thickness: 0.002, shape: 'ogive' };
+    const fins = ['length', 'height', 'rootChord'].map((key, i) => ({ type: 'trapezoidfinset', id: `f${i}`, finCount: 3,
+      rootChord: 0.05, tipChord: 0.03, height: 0.03, sweep: 0.01, thickness: 0.003, [key]: -0.02 }));
+    const tree = { name: 't', components: [{ type: 'stage', id: 's', children: [{ ...base, ...patch, children: type === 'bodytube' ? fins : [] }] }] } as unknown as RocketTree;
+    expect(allFinite(tree)).toBe(true);
+  });
+
   it('survives a malformed freeform fin point list', () => {
     // `points` is read through a cast, not through `num`, so it needed its own
     // row check — solidMesh's finCutOutline already had one and returned null
