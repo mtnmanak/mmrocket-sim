@@ -67,12 +67,18 @@ const ALLOWED: { file: string; pattern: Pattern; snippet: string; reason: string
     reason: TAB + ', a failed build included; a mounted block never changes its surface.' })),
   ...[
     "{tab === 'motors' && ( … <div className=\"zero-delay-recovery\"",
+    "{tab === 'motors' && ( … <div id={delayRefusalId}",
     "{tab === 'motors' && ( … <div className=\"unmatched-pad-mass-status\"",
     "{tab === 'motors' && ( … <div className=\"other-mount-offer-status\"",
     "{tab === 'results' && ( … <div role=\"alert\" className={machWarning ? 'mach-warn-alert'",
     "{tab === 'results' && ( … <div role=\"status\" className={!inspectedSummary && lastRun",
     "{tab === 'results' && ( … <div role=\"alert\" className={runsWriteFailure || historyRecovery ? 'runs-quota-alert'",
   ].map((snippet) => ({ file: 'App.tsx', pattern: 'nested' as const, snippet, reason: TAB + '.' })),
+  {
+    file: 'components/LaunchPanel.tsx', pattern: 'and',
+    snippet: 'field === \'launchAltitudeM\' && <span id={`${uid}-refused`}',
+    reason: 'Site altitude mounts the empty region with its input. Its text arrives on a refused edit.',
+  },
   {
     file: 'components/PropertyPanel.tsx', pattern: 'nested',
     snippet: "{node.type === 'railbutton' && (() => { … <div role=\"status\">",

@@ -1035,6 +1035,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
                   value={siToUi('length', lenUnit, prefs.rulerOffset2dM ?? 0)} allowNegative
                   min={siToUi('length', lenUnit, -MAX_DIMENSION_M)} max={siToUi('length', lenUnit, MAX_DIMENSION_M)}
                   step={1} validate={(v) => Number.isFinite(uiToSi('length', lenUnit, v))}
+                  restore={{ value: prefs.rulerOffset2dM, apply: rulerOffset2dM => editPrefs(latest => ({ ...latest, rulerOffset2dM })) }}
                   onCommit={(v) => {
                     if (v === null) return;
                     const offsetM = uiToSi('length', lenUnit, v);

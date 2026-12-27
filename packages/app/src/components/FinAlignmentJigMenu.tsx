@@ -59,6 +59,7 @@ export function FinAlignmentJigMenu({ tree, tube, fin }: { tree: RocketTree; tub
       <label htmlFor={id}>Slot clearance <UnitChip quantity="length" /></label>
       <NumField id={id} ariaLabel={`Slot clearance (${unit})`} describedBy={`${id}-help`}
         value={siToUi('length', unit, clearance)} min={0} max={siToUi('length', unit, 0.01)}
+        restore={{ value: clearance, apply: setClearance }}
         step={siToUi('length', unit, 0.0001)} onCommit={v => { if (v !== null) setClearance(uiToSi('length', unit, v)); }} />
       <p id={`${id}-help`} className="hint">Slot width = fin thickness + total clearance across both sides. This setting is only for the jig and is not saved with the design.</p>
     </div>

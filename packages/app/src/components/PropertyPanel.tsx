@@ -21,7 +21,7 @@ import { MAX_OVERRIDE_CD } from '../tree/schema.js';
 import { useExportFeedback } from '../hooks/useExportFeedback.js';
 import type { ComponentInfo, ComponentNode, ComponentPosition, RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { FinPointsEditor, type FinPoint } from './FinPointsEditor.js';
-import { NumField } from './NumField.js';
+import { NumField, type NumFieldTransaction } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
 import {
   applyFieldLimit, blankValue, customSurfaceRoughnessLimit, DISPLAY_NAME, FIELDS, FINISH, MAX_BULK_DENSITY, MAX_RECOVERY_DENSITY, METRES_PER_MICROMETRE, nearestFinish,
@@ -34,7 +34,7 @@ import {
   protuberanceExplicitCd, protuberanceFrontalArea, suppressingAncestor, surfaceFinishes, updateNode,
 } from '../tree/treeModel.js';
 import { anchorStarts, axialLength, offsetForStart, positionOf, snapStart, startFromPosition } from '../tree/position.js';
-import { effectiveRailButtonHeights, filletMaterialPatch, numericFieldRules, RAIL_BUTTON_DIMENSIONS, railButtonCoupledBounds, railButtonDimensionEdit } from '../tree/numericFieldRules.js';
+import { effectiveRailButtonHeights, filletMaterialPatch, numericFieldRules, RAIL_BUTTON_COUPLED_FIELDS, RAIL_BUTTON_DIMENSIONS, railButtonCoupledBounds, railButtonDimensionEdit } from '../tree/numericFieldRules.js';
 import { finSnapAngles } from '../tree/mountAngle.js';
 import { shroudEnds } from '../tree/shroud.js';
 import { drawnRadius } from '../tree/schematicLayout.js';
@@ -175,7 +175,7 @@ function CdBlockedNotice({ blocker, replaces }: { blocker: ComponentNode; replac
  * over — left the slider on a stale range until the next complete drag, and a
  * unit switch meanwhile left a millimetre range on an inch slider (1000 in).
  */
-function ValueSlider({ value, min, max, step, onChange, ariaLabel }: {
+function ValueSlider({ value, min, max, step, onChange, ariaLabel, dragEdit }: {
   value: number;
   min: number;
   max: number;
@@ -186,6 +186,7 @@ function ValueSlider({ value, min, max, step, onChange, ariaLabel }: {
    * snap a DRAG without trapping the arrow keys at every snap point.
    */
   onChange: (ui: number, pointer: boolean) => void;
+  dragEdit?: Pick<NumFieldTransaction, 'onEditStart' | 'onEditEnd'>;
   /**
    * REQUIRED, even though the type says otherwise for the one caller that has
    * no field label. A `<label>` names ONE control, and each `.field` label is
@@ -198,10 +199,13 @@ function ValueSlider({ value, min, max, step, onChange, ariaLabel }: {
   ariaLabel?: string;
 }) {
   /** Set while a pointer holds the handle: the range it froze, and the props it froze from. */
-  const [held, setHeld] = useState<{ min: number; max: number; ofMin: number; ofMax: number } | null>(null);
+  const [held, setHeld] = useState<{ min: number; max: number; ofMin: number; ofMax: number; started?: boolean } | null>(null);
   const live = { min: Math.min(min, value), max: Math.max(max, value) };
   const range = held !== null && held.ofMin === min && held.ofMax === max ? held : live;
-  const release = () => setHeld(null);
+  const release = () => {
+    if (held?.started) dragEdit?.onEditEnd();
+    setHeld(null);
+  };
   return (
     <input
       type="range"
@@ -215,7 +219,14 @@ function ValueSlider({ value, min, max, step, onChange, ariaLabel }: {
       onPointerUp={release}
       onPointerCancel={release}
       onLostPointerCapture={release}
-      onChange={(e) => onChange(Number(e.target.value), held !== null)}
+      onChange={(e) => {
+        // The preceding field's blur may still be pending at pointerdown.
+        if (held && !held.started && dragEdit) {
+          dragEdit.onEditStart();
+          setHeld({ ...held, started: true });
+        }
+        onChange(Number(e.target.value), held !== null);
+      }}
     />
   );
 }
@@ -784,7 +795,9 @@ export function ScopedSurfaceFinish({ nodes, onChange }: {
 /** The note of a preset pick goes when a value it can speak about is edited. */
 const PRESET_NOTE_KEYS = ['outerRadius', 'innerRadius', 'presetPartNo', 'packedLength', 'packedRadius'] as const;
 
-export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = true, flight, onPatch, onCommitPatch = onPatch, onPatchAll, onApplyFinish, onAutoAlignFins }: {
+export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = true, flight, onPatch, onCommitPatch = onPatch,
+  numericEdit, onNumericEditBefore, onNumericPatch = (patch, _editing, discrete) => (discrete ? onCommitPatch : onPatch)(patch),
+  onPatchAll, onApplyFinish, onAutoAlignFins }: {
   tree: RocketTree;
   node: ComponentNode;
   /**
@@ -806,6 +819,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   completeLoadout?: boolean;
   onPatch: (patch: Partial<ComponentNode>) => void;
   onCommitPatch?: (patch: Partial<ComponentNode>) => void;
+  numericEdit?: NumFieldTransaction;
+  onNumericEditBefore?: (keys: readonly string[]) => Partial<ComponentNode> | undefined;
+  onNumericPatch?: (patch: Partial<ComponentNode>, editing: boolean, discrete?: boolean) => void | boolean;
   /** Applies a patch to every component carrying those fields (bulk finish). */
   onPatchAll?: (patch: Partial<ComponentNode>) => void;
   onApplyFinish?: (finish: string) => void;
@@ -960,9 +976,14 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
    * held to the limits table a typed value meets — and a vent to its canopy,
    * the ceiling the spill-hole box applies (tree/canopyVent.ts).
    */
-  const limitCatalogue = (patch: Partial<ComponentNode>): Partial<ComponentNode> => {
+  const numericEditBefore = (editing: boolean, keys: readonly string[]) => editing ? onNumericEditBefore?.(keys) : undefined;
+  const limitCatalogue = (patch: Partial<ComponentNode>, editing = false): Partial<ComponentNode> => {
     const notes: string[] | undefined = node.type === 'railbutton' && railButtonDimensionEdit(patch) ? [] : undefined;
-    const out = limitPatch(node, patch, notes, prefs.units);
+    const coupled = notes ? RAIL_BUTTON_COUPLED_FIELDS
+      : node.type === 'parachute' && 'diameter' in patch ? ['spillHoleDiameter'] : undefined;
+    // Reapply the limit to the original companion after every new value.
+    const before = coupled && numericEditBefore(editing, coupled);
+    const out = limitPatch(node, before ? { ...before, ...patch } : patch, notes, prefs.units);
     const next = { ...node, ...out };
     if (notes) setRailButtonNoteFor(notes.length ? { values: next, text: notes.join(' ') } : null);
     const vent = next['spillHoleDiameter'];
@@ -1299,7 +1320,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
      * takes with it (a canopy's spill hole with its Cd, a material's name with
      * its density) — empty for typing, the slider and the one-shot buttons.
      */
-    const commitSi = (si: number, partner: Partial<ComponentNode> = {}, applyPatch = onPatch) => {
+    const commitSi = (si: number, partner: Partial<ComponentNode> = {},
+      applyPatch: (patch: Partial<ComponentNode>) => void | boolean = onPatch, editing = false) => {
       let next = f.unit === 'count' ? Math.max(f.smin ?? 1, Math.round(si)) : si;
       if (f.unit === 'count' && maxCount !== undefined) next = Math.min(next, maxCount);
       if (f.unit !== 'count' && maxSi !== undefined) next = Math.min(next, maxSi);
@@ -1312,18 +1334,25 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
       // saved .ork said density="Infinity" (claim check of the v0.141 notes).
       // NumField's validate check also flags the refused draft (register:
       // "Typed one key at a time, an overflowing density...").
-      if (!Number.isFinite(next) || ((f.key === 'density' || f.key === 'filletDensity') && next <= 0)) return;
-      const patch: Partial<ComponentNode> = limitCatalogue({ ...partner, [f.key]: next });
+      if (!Number.isFinite(next) || ((f.key === 'density' || f.key === 'filletDensity') && next <= 0)) return false;
+      const patch: Partial<ComponentNode> = limitCatalogue({ ...partner, [f.key]: next }, editing);
       // A hand-typed density is no longer the named material's density.
       if (f.key === 'density' && !('materialName' in partner)) patch['materialName'] = undefined;
       if (f.key === 'filletDensity') {
         patch['filletMaterialName'] = undefined;
         patch['filletMaterialGroup'] = undefined;
       }
-      applyPatch(f.key === 'filletRadius' ? filletMaterialPatch(node, next, patch) : patch);
+      if (f.key === 'filletRadius') {
+        const before = numericEditBefore(editing, ['filletRadius', 'filletDensity', 'filletMaterialName']);
+        return applyPatch({ ...before, ...filletMaterialPatch({ ...node, ...before }, next, patch) });
+      }
+      return applyPatch(patch);
     };
     // A count's display value IS its SI value (no unit, never a radius).
-    const commit = (ui: number) => commitSi(f.unit === 'count' ? ui : fromDisplay(ui));
+    const commit = (ui: number, editing: boolean) => commitSi(f.unit === 'count' ? ui : fromDisplay(ui), {},
+      patch => onNumericPatch(patch, editing), editing);
+    const dragEdit = (node.type === 'parachute' && f.key === 'diameter') || f.key === 'filletRadius'
+      || (node.type === 'railbutton' && railButtonDimensionEdit({ [f.key]: undefined })) ? numericEdit : undefined;
 
     // The conflict marker on this field (tier b), when its catalogue row says otherwise.
     const diff = diffFor(f.key);
@@ -1447,6 +1476,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           </div>
         ) : fieldLabel}
         <NumField
+          {...numericEdit}
           id={inputId}
           ariaLabel={fieldName}
           describedBy={describedBy}
@@ -1469,12 +1499,13 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           // other, an emptied box commits nothing and reverts on blur
           // (FieldDef.optional).
           nullable={f.optional === true}
-          onCommit={(v) => {
+          onCommit={(v, editing) => {
             if (v === null) {
               const clear = { [f.key]: undefined };
-              if (node.type === 'railbutton') onCommitPatch(limitCatalogue(clear));
-              else onPatch(clear);
-            } else commit(v);
+              const rail = node.type === 'railbutton';
+              return onNumericPatch(rail ? limitCatalogue(clear, editing) : clear, editing, rail);
+            }
+            return commit(v, editing);
           }}
         />
         {catalogueChip}
@@ -1502,7 +1533,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               maxUi ?? Infinity,
             )}
             step={step}
-            onChange={commit}
+            dragEdit={dragEdit}
+            onChange={(ui, pointer) => commit(ui, pointer && dragEdit !== undefined)}
           />
         )}
       </div>
@@ -1915,7 +1947,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               inputId={node.id ? `design-motor-length-${node.id}` : undefined}
               mountName={mountName(node)} value={motorLengthLimit(node)}
               room={motorRoom} noBore={noBoreReason(node)}
-              onCommit={(value) => onPatch(limitPatch(node, { maxMotorLength: value }))}
+              numericEdit={numericEdit}
+              onCommit={(value, editing) => onNumericPatch(limitPatch(node, { maxMotorLength: value }), editing === true)}
               onEstimate={(value) => onCommitPatch(limitPatch(node, { maxMotorLength: value }))} /> : null;
           }
           // Where these are edited moved to Motors & Configuration (ruling
@@ -2039,19 +2072,18 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                 {isFinish && supportsCustomSurfaceRoughness(node.type) && <div>
                   <label htmlFor={idFor('surfaceRoughness')}>Custom roughness (µm)</label>
                   <NumField id={idFor('surfaceRoughness')} value={roughness === undefined ? undefined : roughness / METRES_PER_MICROMETRE}
+                    {...numericEdit}
                     ariaLabel="Custom roughness (µm)" nullable min={0} max={maxRoughness / METRES_PER_MICROMETRE}
                     step={1} placeholder="Use preset" clampToBounds
                     describedBy={roughnessOverLimit ? `${idFor('roughness-limit')} ${idFor('roughness-fallback')}` : idFor('roughness-limit')}
                     autoValue={presetSurfaceRoughness(String(node['finish'] ?? FINISH.dflt)) / METRES_PER_MICROMETRE}
                     onClamp={(requested, flown) => setRoughnessNotice({ value: Math.min(maxRoughness, flown * METRES_PER_MICROMETRE),
                       text: `Entered ${requested} µm. The app uses ${Number(flown.toPrecision(12))} µm instead.` })}
-                    onCommit={(value) => {
+                    onCommit={(value, editing) => {
                       setRoughnessNotice(null);
-                      if (value === null) onPatch({ surfaceRoughness: undefined });
-                      else {
-                        const surfaceRoughness = Math.min(maxRoughness, value * METRES_PER_MICROMETRE);
-                        onPatch({ surfaceRoughness, finish: nearestFinish(surfaceRoughness) });
-                      }
+                      if (value === null) return onNumericPatch({ surfaceRoughness: undefined, ...numericEditBefore(editing, ['finish']) }, editing);
+                      const surfaceRoughness = Math.min(maxRoughness, value * METRES_PER_MICROMETRE);
+                      return onNumericPatch({ surfaceRoughness, finish: nearestFinish(surfaceRoughness) }, editing);
                     }} />
                   <span id={idFor('roughness-limit')} className="hint">Range 0 to {Number((maxRoughness / METRES_PER_MICROMETRE).toPrecision(12))} µm.</span>
                   {roughnessOverLimit && <p className="hint" id={idFor('roughness-fallback')}>
@@ -2125,15 +2157,16 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                     {' '}<UnitChip quantity="length" />
                   </label>{definition('innerDiameter', 'Inner diameter')}</div>
                   <NumField
+                    {...numericEdit}
                     id={idFor('innerDiameter')}
                     ariaLabel={node.type === 'nosecone' ? 'Base inner diameter' : 'Inner diameter'}
                     value={siToUi(idQuantity, idSym, innerSi)}
                     step={niceStep(siToUi(idQuantity, idSym, 0.001))}
                     max={siToUi(idQuantity, idSym, outerR * 2)}
-                    onCommit={(v) => {
+                    onCommit={(v, editing) => {
                       if (v === null) return;
                       const idSi = uiToSi(idQuantity, idSym, v);
-                      onPatch(limitPatch(node, { thickness: Math.max(0, outerR - idSi / 2) }));
+                      return onNumericPatch(limitPatch(node, { thickness: Math.max(0, outerR - idSi / 2) }), editing);
                     }}
                   />
                 </div>
@@ -2344,7 +2377,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
       {node.type === 'freeformfinset' && (
         <FinPointsEditor
           points={(node['points'] as FinPoint[] | undefined) ?? []}
-          onChange={(points) => onPatch({ points })}
+          numericEdit={numericEdit}
+          onChange={(points, editing) => editing === undefined ? onPatch({ points }) : onNumericPatch({ points }, editing)}
         />
       )}
 
@@ -2419,6 +2453,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           <div className="field">
             <div className="field-label-help"><label htmlFor={idFor('overrideMass')}>Mass{node.type.endsWith('finset') ? ' (all fins combined)' : ''} <UnitChip quantity="mass" /></label>{definition('overrideMass', 'Mass override')}</div>
             <NumField
+              {...numericEdit}
               id={idFor('overrideMass')}
               ariaLabel={`Mass override${node.type.endsWith('finset') ? ' (all fins combined)' : ''}`}
               value={massOverride !== undefined ? siToUi('mass', massSym, massOverride) : undefined}
@@ -2429,9 +2464,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               // placeholder's rounding of it: in kg a 4.5 g part reads "0.004",
               // and ▴ committed 4.1 g (audit 2026-09-22, as `autoValue` above).
               autoValue={info ? siToUi('mass', massSym, info.mass) : undefined}
-              onCommit={(v) => onPatch(v === null
+              onCommit={(v, editing) => onNumericPatch(v === null
                 ? { overrideMass: undefined, overrideSubcomponentsMass: undefined, ...retireIncludedMotorFigure(node, 'mass') }
-                : { ...limitPatch(node, { overrideMass: uiToSi('mass', massSym, v) }), ...retireIncludedMotorFigure(node, 'mass') })}
+                : { ...limitPatch(node, { overrideMass: uiToSi('mass', massSym, v) }), ...retireIncludedMotorFigure(node, 'mass'),
+                  ...numericEditBefore(editing, ['overrideSubcomponentsMass']) }, editing)}
             />
             {(() => {
               // A mass this part states against the one its catalogue row
@@ -2461,6 +2497,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           <div className="field">
             <div className="field-label-help"><label htmlFor={idFor('overrideCGX')}>CG from component top <UnitChip quantity="length" /></label>{definition('overrideCGX', 'CG override')}</div>
             <NumField
+              {...numericEdit}
               id={idFor('overrideCGX')}
               ariaLabel="CG override, from component top"
               value={cgOverride !== undefined ? lenToUi(cgOverride) : undefined}
@@ -2472,9 +2509,10 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               // Through the limits table, as a schema field's commit is: typed
               // 5000 m it stored and flew 5000 m until a reload's sanitize pass
               // cut it to 1 km (audit 2026-09-30).
-              onCommit={(v) => onPatch(v === null
+              onCommit={(v, editing) => onNumericPatch(v === null
                 ? { overrideCGX: undefined, overrideSubcomponentsCG: undefined, ...retireIncludedMotorFigure(node, 'cg') }
-                : { ...limitPatch(node, { overrideCGX: lenFromUi(v) }), ...retireIncludedMotorFigure(node, 'cg') })}
+                : { ...limitPatch(node, { overrideCGX: lenFromUi(v) }), ...retireIncludedMotorFigure(node, 'cg'),
+                  ...numericEditBefore(editing, ['overrideSubcomponentsCG']) }, editing)}
             />
             <SubcomponentsToggle
               tree={tree}
@@ -2522,6 +2560,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             <fieldset disabled={['innertube', 'tubecoupler', 'centeringring', 'bulkhead', 'engineblock', 'masscomponent', 'parachute', 'streamer', 'shockcord'].includes(node.type)}
               style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <NumField
+              {...numericEdit}
               id={idFor('overrideCD')}
               ariaLabel={`Drag coefficient (Cd) override${node.type.endsWith('finset') ? ' — per fin' : ''}`}
               value={numOpt(node, 'overrideCD')}
@@ -2529,9 +2568,9 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
               max={MAX_OVERRIDE_CD}
               nullable
               placeholder="auto"
-              onCommit={(v) => onPatch(v === null
+              onCommit={(v, editing) => onNumericPatch(v === null
                 ? { overrideCD: undefined, overrideSubcomponentsCD: undefined }
-                : limitPatch(node, { overrideCD: v }))}
+                : { ...limitPatch(node, { overrideCD: v }), ...numericEditBefore(editing, ['overrideSubcomponentsCD']) }, editing)}
             />
             </fieldset>
             <SubcomponentsToggle
@@ -2628,14 +2667,15 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             <div className="field">
               <div className="field-label-help"><label htmlFor={idFor('positionOffset')}>Offset <UnitChip quantity="length" /></label>{definition('positionOffset', 'Offset')}</div>
               <NumField
+                {...numericEdit}
                 id={idFor('positionOffset')}
                 ariaLabel="Position offset"
                 value={lenToUi(pos.offset)}
                 step={niceStep(siToUi('length', lengthSym, 0.001))}
                 allowNegative
-                onCommit={(v) => {
+                onCommit={(v, editing) => {
                   // The load boundary's ±1 km, as the CG override above.
-                  if (v !== null) onPatch({ position: { ...pos, offset: applyFieldLimit(POSITION_LIMIT, lenFromUi(v)) } });
+                  if (v !== null) return onNumericPatch({ position: { ...pos, offset: applyFieldLimit(POSITION_LIMIT, lenFromUi(v)) } }, editing);
                 }}
               />
               <ValueSlider

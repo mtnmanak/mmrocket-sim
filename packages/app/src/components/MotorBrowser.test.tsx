@@ -379,10 +379,10 @@ it.each(['Tab', 'Enter', 'pointer'])('Dec21:S3a-12 keeps an over-limit adjustabl
     act(() => loadButton(h)!.focus());
     const stepper = field.parentElement!.parentElement!;
     click(stepper.querySelector<HTMLButtonElement>('[aria-label="Increment"]')!);
-    expect(field.value).toBe('2');
+    expect(field.value).toBe('7');
     expect(field.getAttribute('aria-invalid')).not.toBe('true');
     click(stepper.querySelector<HTMLButtonElement>('[aria-label="Decrement"]')!);
-    expect(field.value).toBe('1');
+    expect(field.value).toBe('6');
   }
   typeInto(field, '');
   act(() => { loadButton(h)!.focus(); });
@@ -409,7 +409,7 @@ it('Dec21:S3a-12 shows the stored delay again when an update raises the limit ov
   expect(field().value).toBe('15');
   act(() => install('4,6,8,10,16'));
   expect(h.host.textContent).toContain('16 s or less');
-  expect(field().value).toBe('1'); // what Load would fly, not the refused 15
+  expect(field().value).toBe('6'); // The delay the editor held before typing 15.
 });
 
 it('J4 S3a-g4 exposes every propellant filter, including lower-ranked makers', () => {

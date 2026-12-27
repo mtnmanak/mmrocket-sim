@@ -31,9 +31,9 @@ import { noteText } from '../services/noteField.js';
  * now there. Putting the set back re-applies it. The arithmetic and every
  * refusal live in services/hardwareMass.ts; nothing is decided here.
  */
-export function MotorPadMass({
+export function MotorPadMass<T>({
   mountId, motorLabel, mountName, multiMotor, valueKg, legacyPending, onChange,
-  computedPadMassKg, flownPadMassKg, hardware, nameOfMount, describeIdentity, identityKey,
+  computedPadMassKg, flownPadMassKg, hardware, nameOfMount, describeIdentity, identityKey, restore, editContext, onEditStart,
 }: {
   mountId: string;
   /** The picker's label with its delay suffix stripped (App's baseLabel: "J460T", not "J460T-10"). */
@@ -57,6 +57,9 @@ export function MotorPadMass({
   legacyPending: boolean;
   /** SI kg; null = cleared. */
   onChange: (kg: number | null) => void;
+  restore?: { value: T; apply: (previous: T) => void };
+  editContext?: string;
+  onEditStart?: () => void;
   /** App's memo: massEmpty + Σ catalogue motors, the whole rocket (kg). Null when unknown. */
   computedPadMassKg: number | null;
   /** Loaded mass of the completed build, including any applied hardware. */
@@ -110,10 +113,16 @@ export function MotorPadMass({
           in for, so that is wanted. */}
       <NumField
         key={identityKey ?? motorLabel}
+        editContext={editContext}
         id={id}
         max={siToUi('mass', massSym, MAX_STATED_MASS_KG)}
         clampToMax
         value={shown === null ? undefined : siToUi('mass', massSym, shown)}
+        onEditStart={onEditStart}
+        restore={{ value: { recorded: restore, shown }, apply: before => {
+          if (restore && before.recorded) restore.apply(before.recorded.value);
+          else onChange(before.shown);
+        } }}
         onCommit={(v) => onChange(v === null ? null : uiToSi('mass', massSym, v))}
         nullable
         step={niceStep(siToUi('mass', massSym, 0.005))}

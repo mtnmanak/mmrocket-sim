@@ -1392,6 +1392,23 @@ describe('a session\'s pad mass saved under a pod picked first', () => {
   }, 30000);
 });
 
+it('Dec21:S3b-b3 restores the motor pad mass and its original weighed-with key after a refused draft', async () => {
+  const padMassKg = 0.234567890123456;
+  const padMassWeighedWith = 'original-weighed-set';
+  const { mount } = await seedStarterSession({ motor: { ...displayFixtureMotor(), padMassKg, padMassWeighedWith } });
+  const host = await mountApp();
+  await openTab(host, 'Motors & Configuration');
+  const field = host.querySelector<HTMLInputElement>(`input[id="pad-mass-${mount}"]`)!;
+  await act(async () => field.focus());
+  await type(field, '0');
+  window.dispatchEvent(new Event('pagehide'));
+  expect(peekSession()!.mountMotors![mount]!.padMassKg).toBeUndefined();
+  await type(field, '-');
+  await act(async () => field.blur());
+  window.dispatchEvent(new Event('pagehide'));
+  expect(peekSession()!.mountMotors![mount]).toMatchObject({ padMassKg, padMassWeighedWith });
+});
+
 /**
  * THE AUTO DELAY BOX IS ON EVERY MOUNT'S CARD (v0.144). Each mount's Auto
  * delay is its own carrier branch's (autoDelaySolver), so every loaded mount's
@@ -1668,6 +1685,61 @@ describe('the delay boxes on a motor card', () => {
     expect(plugged.checked).toBe(true);
     expect(picker.selectedOptions[0]?.text).toBe('Plugged — no ejection charge');
     expect(editor()).toBeNull();
+  });
+
+  it.each([
+    { named: true, auto: true }, { named: true, auto: false }, { named: false, auto: false },
+  ])('Dec21:S3b-b2/b3 restores refused delay and retires the notice (named $named, Auto $auto)', async ({ named, auto }) => {
+    const tree = defaultTree();
+    const id = motorMounts(tree)[0]!.id!;
+    const { spec, ignition } = testMotor(auto, 6);
+    const row = named
+      ? { ...labelMotor('G80T', 'AeroTech', 'g80t-refused-delay'), delays: '6,7,8,9,10,11,12,13,14' }
+      : listedCustomDmsMotor;
+    const motor = motorMatch.mountMotorFromDb(row, { ...spec, designation: row.designation }, 6, ignition, { autoDelay: auto });
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [id]: motor },
+      launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    const card = host.querySelector<HTMLElement>(`#cfg-mount-${id}`)!;
+    const picker = card.querySelector<HTMLSelectElement>(`select#ejection-delay-${id}`);
+    const choose = (value: string) => act(async () => {
+      picker!.value = value;
+      picker!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    if (named && !auto) await choose('6');
+    if (named) await choose('custom');
+    const field = card.querySelector<HTMLInputElement>(named
+      ? '[aria-label^="Custom delay (s)"]' : '[aria-label^="Ejection delay for"]')!;
+    const step = (label: string) => act(async () => field.closest('.numfield')!
+      .querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click());
+    if (!named) { await step('Increment'); await step('Decrement'); }
+    await act(async () => field.focus());
+    await type(field, '7');
+    window.dispatchEvent(new Event('pagehide'));
+    expect(peekSession()!.mountMotors![id]!.spec.ejectionDelay).toBe(7);
+    await type(field, '75');
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    const notice = card.querySelector(`[id="ejection-delay-refused-${id}"][role="status"]`)!;
+    expect(notice.textContent).toBe('');
+    await act(async () => field.blur());
+    window.dispatchEvent(new Event('pagehide'));
+    const saved = peekSession()!.mountMotors![id]!;
+    expect(saved.spec.ejectionDelay).toBe(6);
+    expect(saved.meta.autoDelay).toBe(auto);
+    expect(saved.label).toBe(motor.label);
+    expect(saved.meta.label).toBe(motor.meta.label);
+    expect(notice.textContent).toContain('The previous setting was restored.');
+    if (named) expect(picker?.value).toBe(auto ? 'auto' : '6');
+    else expect(field.value).toBe('6');
+    if (named) await choose('10');
+    else await step('Increment');
+    expect(notice.textContent).toBe('');
+    if (named) await choose('6');
+    else await step('Decrement');
+    window.dispatchEvent(new Event('pagehide'));
+    expect(peekSession()!.mountMotors![id]!.spec.ejectionDelay).toBe(6);
+    expect(notice.textContent).toBe('');
   });
 
   it('Dec21:S1e-b3 filters historical out-of-range prescribed delays on the mount card', async () => {
@@ -3532,6 +3604,186 @@ describe('the single-stage Ignition choices (review of v0.169)', () => {
     const values = [...host.querySelectorAll<HTMLOptionElement>('.mount-card select[id^="ignition-"] option')].map((o) => o.value);
     expect(values).toEqual(['automatic', 'launch', 'never']);
   }, 30000);
+});
+
+async function selectNumericPart(part: ComponentNode & { id: string; name: string }, length = 'mm') {
+  const tree = defaultTree();
+  const stage = tree.components[0]!;
+  const body = stage.children!.find(node => node.type === 'bodytube')!;
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { length, mass: 'g' } }));
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree: addChild(tree, (part.type === 'bodytube' ? stage : body).id!, part),
+    launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
+  const host = await mountApp();
+  const row = [...host.querySelectorAll<HTMLElement>('[role="treeitem"]')].find(item => item.textContent?.includes(part.name))!;
+  await act(async () => row.click());
+  const box = (label: string, type = 'text') => host.querySelector<HTMLInputElement>(`input[type="${type}"][aria-label="${label}"]`)!;
+  return { host, body, box, part: () => findNode(latestSchematic!.tree, part.id)! };
+}
+
+it.each([false, true])('Dec21:S3b-b4 restores a refused fin edit (intervening tree write: %s)', async intervening => {
+  const points = [[0, 0], [0.02, 0.03], [0.045, 0.03], [0.06, 0]];
+  const fin = { ...makeNode('freeformfinset'), id: 'refused-fin', name: 'Test freeform', points };
+  const { host, body, part } = await selectNumericPart(fin);
+  const name = host.querySelector<HTMLInputElement>('.design-props input[id$="-name"]')!;
+  await type(name, 'Renamed freeform');
+  const height = host.querySelector<HTMLInputElement>('input[aria-label="Point 2 y"]')!;
+  await act(async () => height.focus());
+  for (const prefix of ['2', '26', '260']) await type(height, prefix);
+  expect(part()['points']).toEqual([[0, 0], [0.02, 0.26], [0.045, 0.03], [0.06, 0]]);
+  if (intervening) await act(async () => latestSchematic!.onPatchNode!(body.id!, { name: 'Updated body' }));
+  await type(height, '2600');
+  await act(async () => height.blur());
+  window.dispatchEvent(new Event('pagehide'));
+  expect(findNode(peekSession()!.tree, fin.id)?.['points']).toEqual(points);
+  expect(host.querySelector('.fin-points-alert')?.textContent).toContain('The previous coordinate was restored.');
+  expect(name.value).toBe('Renamed freeform');
+  if (intervening) {
+    expect(findNode(peekSession()!.tree, body.id!)?.name).toBe('Updated body');
+    return;
+  }
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-history-button="undo"]')!.click());
+  expect(name.value).toBe(fin.name);
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-history-button="redo"]')!.click());
+  expect(name.value).toBe('Renamed freeform');
+});
+
+it('Dec21:S3b-b4 keeps the clamped Design Offset when the user adds a suffix', async () => {
+  const { box, part } = await selectNumericPart({ ...makeNode('trapezoidfinset'), id: 'clamped-fin-offset', name: 'Offset fin',
+    position: { method: 'bottom', offset: 0.025 } }, 'm');
+  const offset = box('Position offset');
+  await act(async () => offset.focus());
+  for (const prefix of ['1', '10', '100', '1001']) await type(offset, prefix);
+  expect(part().position?.offset).toBe(1000);
+  await type(offset, '1001x');
+  await act(async () => offset.blur());
+  expect(part().position?.offset).toBe(1000);
+});
+
+describe('A1003:54 coupled Design dimensions', () => {
+  const undo = async (host: HTMLElement) => {
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-history-button="undo"]')!.click());
+  };
+
+  const canopy = { type: 'parachute', id: 'coupled-canopy', name: 'Test canopy',
+    diameter: 0.5, spillHoleDiameter: 0.1 } satisfies ComponentNode;
+  const diameter = 'Canopy diameter (mm)';
+  const increment = (field: HTMLInputElement) => act(async () => field.closest('.numfield')!
+    .querySelector<HTMLButtonElement>('[aria-label="Increment"]')!.click());
+
+  it('num270 keeps timed Undo steps across one focus and clears Redo on a new edit', async () => {
+    const { host, box, part } = await selectNumericPart(canopy);
+    const field = box(diameter);
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    try {
+      await act(async () => field.focus());
+      await type(field, '450');
+      clock.mockReturnValue(2000);
+      await type(field, '480');
+      for (const time of [3000, 4000]) {
+        clock.mockReturnValue(time);
+        await increment(field);
+      }
+      expect(part()['diameter']).toBeCloseTo(0.5, 12);
+      for (const mm of [490, 480, 450, 500]) {
+        await undo(host);
+        expect(part()['diameter']).toBeCloseTo(mm / 1000, 12);
+      }
+      const redo = host.querySelector<HTMLButtonElement>('[data-history-button="redo"]')!;
+      expect(redo.disabled).toBe(false);
+      await type(field, '470');
+      expect(redo.disabled).toBe(true);
+    } finally { clock.mockRestore(); }
+  });
+
+  it.each(['450mm', '450x', '45 g', '550x'])('num270 keeps the accepted number before a suffix (%s)', async draft => {
+    const { box, part } = await selectNumericPart(canopy);
+    const mass = draft === '45 g';
+    const field = box(mass ? 'Mass override' : diameter);
+    await act(async () => field.focus());
+    if (draft === '550x') {
+      for (let i = 0; i < 5; i++) await increment(field);
+      expect(field.value).toBe('550');
+    } else await type(field, String(parseInt(draft, 10)));
+    await type(field, draft);
+    await act(async () => field.blur());
+    expect(part()[mass ? 'overrideMass' : 'diameter']).toBeCloseTo(parseInt(draft, 10) / 1000, 12);
+  });
+
+  it.each([true, false])('caps the hole as each diameter digit arrives (finish at 600 mm: %s)', async full => {
+    const { host, box, part } = await selectNumericPart(canopy);
+    const field = box(diameter);
+    await act(async () => field.focus());
+    await type(field, '6');
+    expect(part()['spillHoleDiameter']).toBeCloseTo(0.0057, 12);
+    await type(field, '60');
+    expect(part()['spillHoleDiameter']).toBeCloseTo(0.057, 12);
+    if (full) await type(field, '600');
+    await act(async () => field.blur());
+    window.dispatchEvent(new Event('pagehide'));
+    const saved = findNode(peekSession()!.tree, canopy.id)!;
+    expect(saved['diameter']).toBeCloseTo(full ? 0.6 : 0.06, 12);
+    expect(saved['spillHoleDiameter']).toBeCloseTo(full ? 0.1 : 0.057, 12);
+    await undo(host);
+    expect(part()).toMatchObject({ diameter: 0.5, spillHoleDiameter: 0.1 });
+  });
+
+  it('restores the hole when a diameter drag comes back up and groups the drag into one Undo', async () => {
+    const { host, box, part } = await selectNumericPart(canopy);
+    const slider = box(diameter, 'range');
+    await act(async () => { slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
+    await type(slider, '60');
+    expect(part()['spillHoleDiameter']).toBeCloseTo(0.057, 12);
+    await type(slider, '600');
+    await act(async () => { slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); });
+    expect(part()['spillHoleDiameter']).toBeCloseTo(0.1, 12);
+    await undo(host);
+    expect(part()).toMatchObject({ diameter: 0.5, spillHoleDiameter: 0.1 });
+  });
+
+  const rail = { ...makeNode('railbutton'), totalHeight: 0.012, baseHeight: 0.006, flangeHeight: 0.005, outerDiameter: 0.01, innerDiameter: 0.008 };
+  it.each([
+    { node: rail, label: 'Total height (mm)', prefix: '6', final: '16', interim: { baseHeight: 0.004, flangeHeight: 0.002 },
+      restored: { baseHeight: 0.006, flangeHeight: 0.005 } },
+    { node: rail, label: 'Outer diameter (mm)', prefix: '1', final: '12', interim: { innerDiameter: 0.001 },
+      restored: { innerDiameter: 0.008 } },
+    { node: { ...makeNode('trapezoidfinset'), filletRadius: 0, filletDensity: undefined, filletMaterialName: undefined },
+      label: 'Fillet radius (mm)', prefix: '1', final: '0', interim: { filletDensity: expect.any(Number) },
+      restored: { filletDensity: undefined, filletMaterialName: undefined } },
+    { node: { ...makeNode('launchlug'), finish: 'normal' }, label: 'Custom roughness (µm)', prefix: '0', final: '',
+      interim: { finish: expect.not.stringMatching(/^normal$/) }, restored: { finish: 'normal' }, absent: 'surfaceRoughness' },
+  ])('A1003:54 $label restores its coupled settings', async ({ node, label, prefix, final, interim, restored, absent }) => {
+    const { box, part } = await selectNumericPart({ ...node, id: 'coupled-part', name: 'Test coupled part' });
+    const field = box(label);
+    await act(async () => field.focus());
+    await type(field, prefix);
+    expect(part()).toMatchObject(interim);
+    await type(field, final);
+    await act(async () => field.blur());
+    expect(part()).toMatchObject(restored);
+    if (absent) expect(part()[absent]).toBeUndefined();
+  });
+
+  it.each([
+    ['Mass override', 'overrideMass', 'overrideSubcomponentsMass'],
+    ['CG override, from component top', 'overrideCGX', 'overrideSubcomponentsCG'],
+    ['Drag coefficient (Cd) override', 'overrideCD', 'overrideSubcomponentsCD'],
+  ])('A1003:54 retyping %s keeps its subcomponents setting', async (label, key, flag) => {
+    const { box, part } = await selectNumericPart({ ...makeNode('bodytube'), id: 'coupled-override', name: 'Test override tube',
+      children: [makeNode('launchlug')], [key]: 0.02, [flag]: true });
+    const field = box(label);
+    await act(async () => field.focus());
+    await type(field, '');
+    expect(part()[flag]).toBeUndefined();
+    await type(field, '0.1');
+    await act(async () => field.blur());
+    expect(part()[flag]).toBe(true);
+    await act(async () => field.focus());
+    await type(field, '');
+    await act(async () => field.blur());
+    expect(part()[key]).toBeUndefined();
+    expect(part()[flag]).toBeUndefined();
+  });
+
 });
 
 /**

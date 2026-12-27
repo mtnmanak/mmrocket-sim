@@ -2,7 +2,7 @@ import type { AtmosphereModel } from '../services/atmosphere.js';
 import { effectiveAero } from '../prefs/aeroChoice.js';
 import { LaunchOverrideWarning, type LaunchOverrideProps } from './LaunchOverrideWarning.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
-import { useId } from 'react';
+import { useId, useRef, useState } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { INITIAL_UNITS, type UnitSelection, noticeQuantity, fmtAltitude, fmtSi, niceStep, siToUi, uiToSi, type Quantity } from '../prefs/units.js';
 import {
@@ -63,12 +63,13 @@ const FIELD_SPEC: Partial<Record<keyof LaunchConditions, { quantity: Quantity; s
  * validation for its four field-side conditions instead of a copy.
  */
 export function LaunchField({
-  label, field, value, onChange, stepStored, min, max, nullable = false, autoStored, absentStored, help, provenance, describedBy,
+  label, field, value, onChange, onRestoreField, stepStored, min, max, nullable = false, autoStored, absentStored, help, provenance, describedBy,
 }: {
   label: string;
   field: keyof LaunchConditions;
   value: LaunchConditions;
   onChange: (v: LaunchConditions) => void;
+  onRestoreField?: (v: LaunchConditions, field: keyof LaunchConditions) => void;
   stepStored: number;
   min?: number;
   max?: number;
@@ -130,7 +131,12 @@ export function LaunchField({
   const helpId = `${uid}-help`;
   const inputId = `${uid}-input`;
   const profileNoteId = `${uid}-profile`;
+  const [restoredLaunch, setRestoredLaunch] = useState<LaunchConditions | null>(null);
+  if (restoredLaunch && restoredLaunch !== value) setRestoredLaunch(null);
+  const altitudeRefused = field === 'launchAltitudeM' && restoredLaunch === value;
   const fullProfile = field === 'windAverage' && windProfileNeedsRoomForPad(value);
+  const windField = field === 'windAverage' || field === 'windStdDev';
+  const windEdit = useRef<{ before: LaunchConditions; last: LaunchConditions }>();
   const spec = FIELD_SPEC[field];
   const symbol = spec ? prefs.units[spec.quantity] : null;
   /**
@@ -177,7 +183,8 @@ export function LaunchField({
       {help ? <span id={helpId} className="sr-only">{help}</span> : null}
       <NumField
         id={inputId}
-        describedBy={[help ? helpId : undefined, describedBy, fullProfile ? profileNoteId : undefined].filter(Boolean).join(' ') || undefined}
+        describedBy={[help ? helpId : undefined, describedBy, fullProfile ? profileNoteId : undefined,
+          altitudeRefused ? `${uid}-refused` : undefined].filter(Boolean).join(' ') || undefined}
         // `== null`, not `=== null`: an OPTIONAL field is absent (undefined)
         // from every session saved before it existed, and absent reads as
         // blank — or, for a non-nullable one given `absentStored` (Rod aim),
@@ -210,14 +217,43 @@ export function LaunchField({
         // committed the field's own -60 C floor, and a typed value IS flown.
         autoValue={autoStored !== undefined ? toUi(autoStored) : undefined}
         validate={fullProfile ? ui => Math.abs(fromUi(ui) - value.windAverage) <= 1e-9 : undefined}
-        onCommit={(ui) => {
-          if (fullProfile) return;
-          if (ui === null && !nullable) return;
-          const next = { ...value, [field]: ui === null ? null : fromUi(ui) };
+        onEditStart={() => { windEdit.current = undefined; setRestoredLaunch(null); }}
+        restore={{ value: { launch: value, onRestoreField }, apply: ({ launch: before, onRestoreField: restoreField }) => {
+          if (windEdit.current) {
+            if (windEdit.current.last !== value) return;
+            before = windEdit.current.before;
+          }
+          const next = { ...value, [field]: before[field] };
+          if (!Object.hasOwn(before, field)) Reflect.deleteProperty(next, field);
+          if (field === 'pressureHPa' || field === 'launchAltitudeM') {
+            if (before.cdx1PressureConversion) next.cdx1PressureConversion = before.cdx1PressureConversion;
+            else delete next.cdx1PressureConversion;
+          }
+          if (windField) {
+            if (before.windLevels) next.windLevels = before.windLevels;
+            else delete next.windLevels;
+          }
+          if (field === 'launchAltitudeM') setRestoredLaunch(next);
+          if (restoreField) restoreField(next, field);
+          else onChange(next);
+        } }}
+        onCommit={(ui, editing, typing) => {
+          if (fullProfile || (ui === null && !nullable)) return false;
+          const liveWindEdit = windField && editing && typing;
+          const before = liveWindEdit && windEdit.current?.last === value ? windEdit.current.before : value;
+          const next = { ...before, [field]: ui === null ? null : fromUi(ui) };
           if (field === 'pressureHPa' || field === 'launchAltitudeM') delete next.cdx1PressureConversion;
-          onChange(ui === null ? next : editProfileSurface(value, next));
+          const edited = windField ? editProfileSurface(before, next) : next;
+          if (edited === before) return false;
+          windEdit.current = liveWindEdit ? { before, last: edited } : undefined;
+          onChange(edited);
+          return true;
         }}
       />
+      {field === 'launchAltitudeM' && <span id={`${uid}-refused`} role="status"
+        className={altitudeRefused ? 'field-provenance' : 'sr-only'}>
+        {altitudeRefused && 'Site altitude entry refused. The previous altitude was restored.'}
+      </span>}
       {fullProfile && <span id={profileNoteId} className="field-provenance">
         The wind profile is full. Clear the winds aloft under Launch conditions, or remove a level from the profile in its source file and open it again.
       </span>}
@@ -504,13 +540,14 @@ function PadPressureCaution({ value, atmosphereModel }: { value: LaunchCondition
 }
 
 export function LaunchPanel({
-  value, flownAtmosphere, onChange, onLaunch, overrideSummary, onShowOverride, simulating, canLaunch, lastRun, weather, onGetWeather, onWeatherFetchAgain, onWeatherUndo,
+  value, flownAtmosphere, onChange, onRestoreField, onLaunch, overrideSummary, onShowOverride, simulating, canLaunch, lastRun, weather, onGetWeather, onWeatherFetchAgain, onWeatherUndo,
   onWeatherDismiss, onWeatherSigma, hasLaunchGuide = false, longitudeReview, onLongitudeReview, launchPendingLabel,
 }: LaunchOverrideProps & {
   value: LaunchConditions;
   flownAtmosphere?: AtmosphereModel;
   hasLaunchGuide?: boolean;
   onChange: (v: LaunchConditions) => void;
+  onRestoreField?: (v: LaunchConditions, field: keyof LaunchConditions) => void;
   onLaunch: () => void;
   simulating: boolean;
   /**
@@ -580,7 +617,7 @@ export function LaunchPanel({
   const siteM = padAir(value, atmosphereModel).altitudeM;
   const numField = (label: string, key: keyof LaunchConditions, stepStored: number,
       min?: number, max?: number, nullable = false, help?: string, autoStored?: number, absentStored?: number) => (
-    <LaunchField label={label} field={key} value={value} onChange={onChange}
+    <LaunchField label={label} field={key} value={value} onChange={onChange} onRestoreField={onRestoreField}
       stepStored={stepStored} min={min} max={max} nullable={nullable}
       autoStored={autoStored} absentStored={absentStored} help={help}
       describedBy={key === 'windAverage' && windAdvice ? windNoteId : undefined}

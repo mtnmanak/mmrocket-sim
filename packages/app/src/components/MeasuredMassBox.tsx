@@ -111,6 +111,7 @@ export function MeasuredMassBox({
             validate={(v) => uiToSi('mass', massSym, v) > 0}
             clampToMax
             value={massKg === null ? undefined : siToUi('mass', massSym, massKg)}
+            restore={{ value: massKg, apply: massKg => onChange({ ...measured, massKg }) }}
             onCommit={(v) => onChange({
               ...measured,
               massKg: v === null ? null : uiToSi('mass', massSym, v),
@@ -131,6 +132,7 @@ export function MeasuredMassBox({
             validate={(v) => uiToSi('length', lenSym, v) > 0}
             clampToMax
             value={cgM === null ? undefined : siToUi('length', lenSym, cgM)}
+            restore={{ value: cgM, apply: cgM => onChange({ ...measured, cgM }) }}
             onCommit={(v) => onChange({
               ...measured,
               cgM: v === null ? null : Math.min(MAX_DIMENSION_M, uiToSi('length', lenSym, v)),

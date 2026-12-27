@@ -949,6 +949,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
               <NumField id="batch-rod" value={velUi(criteria.minRodExit)} step={1} nullable placeholder="—"
                 max={siToUi('velocity', vel, MAX_CRITERIA_VELOCITY_MS)}
                 ariaLabel={`Minimum rod-exit velocity (${vel})`}
+                restore={{ value: criteria.minRodExit, apply: minRodExit => setCriteria({ ...criteria, minRodExit }) }}
                 onCommit={(v) => setCriteria({ ...criteria, minRodExit: v === null ? null : uiToSi('velocity', vel, v) })} />
             </label>
             <label className="motor-inline-label">
@@ -963,6 +964,10 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                 ariaLabel={`Minimum apogee (${alt})`}
                 invalid={apogeeError !== null} describedBy={apogeeError ? apogeeErrorId : undefined}
                 validate={(v) => Number.isFinite(uiToSi('altitude', alt, v))}
+                restore={{ value: { minApogee: criteria.minApogee, window: usableWindow.current }, apply: before => {
+                  usableWindow.current = before.window;
+                  setCriteria({ ...criteria, minApogee: before.minApogee });
+                } }}
                 onCommit={(v) => setCriteria({ ...criteria, minApogee: v === null ? null : uiToSi('altitude', alt, v) })} />
             </label>
             <label className="motor-inline-label" htmlFor="batch-max">
@@ -972,6 +977,10 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                 ariaLabel={`Maximum apogee (${alt})`}
                 invalid={apogeeError !== null} describedBy={apogeeError ? apogeeErrorId : undefined}
                 validate={(v) => Number.isFinite(uiToSi('altitude', alt, v))}
+                restore={{ value: { maxApogee: criteria.maxApogee, window: usableWindow.current }, apply: before => {
+                  usableWindow.current = before.window;
+                  setCriteria({ ...criteria, maxApogee: before.maxApogee });
+                } }}
                 onCommit={(v) => setCriteria({ ...criteria, maxApogee: v === null ? null : uiToSi('altitude', alt, v) })} />
             </label>
             <div id={apogeeErrorId} role="alert">

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NumField } from './NumField.js';
@@ -43,7 +43,7 @@ const element = () => (
     onCommit={(v) => {
       commits.push(v);
       // Already inside the act() that dispatched the event.
-      if (controlled && v !== null) { current = { ...current, value: v }; root.render(element()); }
+      if (controlled) { current = { ...current, value: v ?? undefined }; root.render(element()); }
     }}
     {...current}
   />
@@ -93,6 +93,108 @@ const key = (k: string) => {
     input().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
   });
 };
+
+const finishDraft = (...values: string[]) => {
+  values.forEach(type);
+  blur();
+};
+
+it.each(['75', '75x', '-', '.', ''])('Dec21:S3b-b3 rolls back a live prefix on Enter before ending the edit (%j)', end => {
+  const valuesAtEnd: (number | undefined)[] = [];
+  render({ value: 6, max: 60, onEditEnd: () => valuesAtEnd.push(current.value) }, { controlled: true });
+  type('7');
+  expect(current.value).toBe(7);
+  type(end);
+  key('Enter');
+  expect(commits).toEqual([7, 6]);
+  expect(valuesAtEnd).toEqual([6]);
+  expect(input().value).toBe('6');
+});
+
+it.each([
+  [['450', '450mm', '456mm'], 456], [['12.5', '12.5.'], 12.5], [['480mm'], 480], [['500 mm'], 500], [['450mm', '999mm'], 500], [['450', '45', ''], 500],
+] as [string[], number][])('Dec21:S3b-b3 keeps the number in front of a suffix (%j)', (drafts, stored) => {
+  render({ value: 500, max: 600 }, { controlled: true });
+  finishDraft(...drafts);
+  expect(current.value).toBe(stored);
+  expect(input().value).toBe(String(stored));
+  expect(input().getAttribute('aria-invalid')).toBeNull();
+});
+
+it('Dec21:S3b-b3 restores a blank nullable field and preserves an outside update', () => {
+  render({ value: undefined, nullable: true, max: 60 }, { controlled: true });
+  finishDraft('7', '75');
+  expect(commits).toEqual([7, null]);
+  expect(input().value).toBe('');
+
+  type('7');
+  rerender({ value: 32 });
+  finishDraft('75');
+  expect(input().value).toBe('32');
+});
+
+it('Dec21:S3b-b3 keeps a focused arrow step before refused typing', () => {
+  render({ value: 6, max: 60 }, { controlled: true });
+  key('ArrowUp');
+  finishDraft('8', '85');
+  expect(commits).toEqual([7, 8, 7]);
+});
+
+it('Dec21:S3b-b3 never sends null to a non-nullable field with no starting number', () => {
+  render({ value: undefined, max: 60 }, { controlled: true });
+  finishDraft('7', '75');
+  expect(commits).toEqual([7]);
+});
+
+it('Dec21:S3b-b3 starts a fresh transaction if typing resumes after an outside edit', () => {
+  let checkpoint: number | undefined;
+  const rolledBack: (number | undefined)[] = [];
+  render({ value: 6, max: 60, onEditStart: () => { checkpoint = current.value; },
+    onEditRollback: () => {
+      rolledBack.push(checkpoint);
+      current = { ...current, value: checkpoint };
+      root.render(element());
+      return true;
+    } }, { controlled: true });
+  type('7');
+  rerender({ value: 32 });
+  finishDraft('8', '85');
+  expect(rolledBack).toEqual([32]);
+  expect(commits).toEqual([7, 8]);
+});
+
+it.each(['onEditRollback', 'onEditCancel'] as const)('Dec21:S3b-b4 falls through when %s cannot restore', handler => {
+  const restored: unknown[] = [];
+  render({ value: 6, max: 60, [handler]: () => false,
+    restore: { value: 'original', apply: before => restored.push(before) } }, { controlled: true });
+  finishDraft('7', '75');
+  expect(restored).toEqual(['original']);
+  expect(commits).toEqual([7]);
+
+  render({ value: 6, max: 60, [handler]: () => false }, { controlled: true });
+  finishDraft('7', '75');
+  expect(commits).toEqual([7, 6]);
+});
+
+it('Dec21:S3b-b3 discards the old rollback value across a unit switch', () => {
+  let switchUnit!: () => void;
+  function Field() {
+    const { prefs, editPrefs } = usePrefs();
+    const [si, setSi] = useState(0.06);
+    const unit = prefs.units.length;
+    switchUnit = () => { editPrefs(latest => ({ ...latest, units: { ...latest.units, length: 'cm' } })); };
+    return <NumField value={siToUi('length', unit, si)} max={siToUi('length', unit, 0.06)}
+      restore={{ value: si, apply: setSi }}
+      onCommit={v => { if (v !== null) setSi(uiToSi('length', unit, v)); }} />;
+  }
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { length: 'mm' } }));
+  act(() => root.render(<PrefsProvider><Field /></PrefsProvider>));
+  type('7');
+  type('75');
+  act(switchUnit);
+  blur();
+  expect(input().value).toBe('0.7');
+});
 
 it.each([{ isComposing: true }, { keyCode: 229 }])('Dec21:S3d-b9 leaves numeric editing keys to the IME (%j)', flags => {
   render({ value: 12, step: 1, onEditCancel: () => { throw new Error('IME cancelled the edit'); } });

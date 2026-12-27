@@ -1,10 +1,17 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { isComposingKey } from '../services/keyboardComposition.js';
 import { fmtFieldValue, readDecimal } from '../prefs/units.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 
 /** An unfocused field has written no text of its own (`ownText`). */
 const NO_TEXT: ReadonlySet<string> = new Set();
+
+export interface NumFieldTransaction {
+  /** Transaction boundaries around live commits. */
+  onEditStart: () => void;
+  onEditEnd: () => void;
+  onEditRollback: () => boolean;
+}
 
 /**
  * Numeric input that lets the user TYPE anything mid-edit (including "-",
@@ -22,8 +29,11 @@ const NO_TEXT: ReadonlySet<string> = new Set();
  *   A single comma is a decimal separator ("1,5" is 1.5) — see `readDecimal`
  *   in prefs/units. Text the field wrote itself is read as it was written
  *   (see `ownText`).
- * - Blur/Enter reformats from the last committed value; an invalid draft is
- *   simply discarded (the previous value survives).
+ * - Blur/Enter keeps an accepted number followed by extra text, including
+ *   an accepted clamp or step. A refused number (with or without a suffix)
+ *   or incomplete draft rolls back to before typing, including a preceding
+ *   step. A caller's transaction rolls back to focus. A blank is incomplete
+ *   unless nullable. A retained invalid draft stays visible after blur.
  * - Unfocused, the box always shows `value`. The draft exists only while the
  *   input has focus, so a spinner click — which never focuses it — cannot
  *   leave one behind for the next component, an undo or a unit switch.
@@ -37,20 +47,28 @@ const NO_TEXT: ReadonlySet<string> = new Set();
  *   the value or the auto value; a blank field with none of those commits
  *   nothing and just takes focus.
  */
-export function NumField({
+export function NumField<T>({
   value, onCommit, nullable = false, min, max: configuredMax, retainAboveMax = false, allowNegative = false,
   integer = false, step = 1, placeholder, autoValue, ariaLabel, id, invalid = false, describedBy,
   clampToMax = false, clampToBounds = false, onClamp, validate, onEditStart, onEditEnd, onEditCancel,
-  keepInvalidDraft = false,
+  keepInvalidDraft = false, restore, onRefusedBlur, editContext, onEditRollback,
 }: {
   value: number | undefined;
-  /** Called with each valid value; editing is false for an unfocused spinner. */
-  onCommit: (v: number | null, editing: boolean) => void;
+  /** Return false to refuse the value. Typing distinguishes draft changes from steps. */
+  onCommit: (v: number | null, editing: boolean, typing: boolean) => unknown;
   /** Optional transaction boundaries; valid prefixes still commit live. */
   onEditStart?: () => void;
   onEditEnd?: () => void;
-  /** Optional transaction rollback on Escape; ordinary live-commit fields keep their existing behavior. */
-  onEditCancel?: () => void;
+  /** Optional transaction rollback on Escape or when the finished draft is refused. */
+  onEditCancel?: () => void | boolean;
+  /** Roll back an edit transaction on refusal while leaving Escape handling to the caller. */
+  onEditRollback?: (stored: T | undefined) => boolean;
+  /** Capture the stored value before typing and restore it without a unit round trip or commit side effects. */
+  restore?: { value: T; apply: (previous: T) => void };
+  /** Called after a refusal on blur for callers that already explain refusals. */
+  onRefusedBlur?: (restored: boolean, refusedByCaller: boolean) => void;
+  /** Identity of the record being edited when a field can outlive that record. */
+  editContext?: string | null;
   nullable?: boolean;
   min?: number;
   max?: number;
@@ -132,6 +150,14 @@ export function NumField({
   const live = focused || keepInvalidDraft ? draft : null;
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelled = useRef(false);
+  const edit = useRef<{
+    before?: { display: number | undefined; stored: { value: T } | undefined } | null;
+    justCommitted?: boolean;
+    accepted?: number | null;
+    typed?: boolean;
+  }>({});
+  const seen = useRef({ value, editContext });
+  const [refusedByCaller, setRefusedByCaller] = useState(false);
   /**
    * The text this field put in the box itself since it took focus — the value
    * as it was displayed, the focus draft that spells it out, each focused
@@ -146,6 +172,16 @@ export function NumField({
    */
   const [ownText, setOwnText] = useState<ReadonlySet<string>>(NO_TEXT);
   const [focusSeed, setFocusSeed] = useState<{ text: string; value: number | undefined } | null>(null);
+  useLayoutEffect(() => {
+    const previous = seen.current;
+    seen.current = { value, editContext };
+    const { justCommitted } = edit.current;
+    edit.current.justCommitted = false;
+    if (focused && (previous.editContext !== editContext || (!justCommitted && !Object.is(value, previous.value)))) {
+      edit.current.before = null;
+      edit.current.accepted = undefined;
+    }
+  });
 
   const retainedMax = focusSeed ? focusSeed.value : value;
   const max = retainAboveMax && configuredMax !== undefined && retainedMax !== undefined
@@ -159,12 +195,14 @@ export function NumField({
    */
   const inputMode = lowBound === undefined || lowBound < 0 ? 'text' : 'decimal';
 
+  const read = (s: string) => ownText.has(s.trim()) ? readDecimal(s, false) : readDecimal(s);
+
   /** `capped` false skips max, and also min for clampToBounds. */
   const parse = (s: string, capped = true): number | null => {
     // "1,5" is 1.5; "10,000" is refused rather than read as 10 (readDecimal) —
     // unless this field wrote the text itself, which reads as written (ownText).
     const t = s.trim();
-    let v = ownText.has(t) ? readDecimal(t, false) : readDecimal(s);
+    let v = read(s);
     if (v === null) return null;
     // The text this field remembered for a draft it snapped to this exact
     // bound (see change()) stays that bound's alias even after the displayed
@@ -223,15 +261,30 @@ export function NumField({
   };
 
   const shown = live !== null ? live : fmtDisplay(value);
-  const draftInvalid = live !== null && (keepInvalidDraft || (live.trim() !== '' && !isIncomplete(live.trim())))
-    && parse(live) === null;
+  const draftInvalid = live !== null && (refusedByCaller
+    || ((keepInvalidDraft || (live.trim() !== '' && !isIncomplete(live.trim()))) && parse(live) === null));
+
+  const commit = (next: number | null, typing: boolean, entered = next): boolean => {
+    if (focused && edit.current.before === null) {
+      // Rebase an interrupted transaction before the next commit.
+      edit.current.before = undefined;
+      onEditStart?.();
+    }
+    const before = { display: value, stored: restore };
+    if (onCommit(next, focused, typing) === false) return false;
+    if (focused) {
+      edit.current.justCommitted = true;
+      edit.current.accepted = entered;
+      if (typing || onEditCancel || onEditRollback) edit.current.before ??= before;
+      else edit.current.before = undefined;
+    }
+    return true;
+  };
 
   const change = (s: string) => {
     setDraft(s);
-    if (s.trim() === '') {
-      if (nullable) onCommit(null, focused);
-      return;
-    }
+    setRefusedByCaller(false);
+    edit.current.typed = true;
     const v = parse(s);
     if (v !== null) {
       // Canonical, not literal: "1,625" typed in a decimal-comma locale is
@@ -243,21 +296,21 @@ export function NumField({
       // as the TYPED number with the exact bound as its value: refocus shows
       // the alias, which snaps again, never the bound's float noise, and never
       // a 12-digit rounding that can fall just outside the bound.
-      const t = s.trim();
-      const raw = ownText.has(t) ? readDecimal(t, false) : readDecimal(s);
-      lastTyped.current = { text: String(raw !== null && raw !== v ? raw : v), value: v };
-      onCommit(v, focused);
-    }
-    else if (clampToBounds) {
+      const raw = read(s) ?? v;
+      lastTyped.current = { text: String(raw), value: v };
+      setRefusedByCaller(!commit(v, true, raw));
+    } else if (!s.trim()) {
+      if (nullable) setRefusedByCaller(!commit(null, true));
+    } else if (clampToBounds || (clampToMax && max !== undefined)) {
       const requested = parse(s, false);
       if (requested !== null) {
         const bounded = Math.min(max ?? Infinity, Math.max(lowBound ?? -Infinity, requested));
-        lastTyped.current = null;
-        onCommit(bounded, focused);
-        onClamp?.(requested, bounded);
+        if (clampToBounds) lastTyped.current = null;
+        const accepted = commit(bounded, true, read(s) ?? requested);
+        setRefusedByCaller(!accepted);
+        if (clampToBounds && accepted) onClamp?.(requested, bounded);
       }
     }
-    else if (clampToMax && max !== undefined && parse(s, false) !== null) onCommit(max, focused);
   };
 
   /**
@@ -309,12 +362,13 @@ export function NumField({
     // Focused, the draft follows the step so the box shows it and a second
     // step works off it. Unfocused, the parent's re-render with the committed
     // value is what the box shows — see `focused` above.
+    setRefusedByCaller(!commit(next, false));
+    edit.current.typed = false;
     if (focused) {
       const text = next === lowBound && !Number.isInteger(next) ? fmtDisplay(next) : String(next);
       setOwnText((prev) => new Set(prev).add(text));
       setDraft(text);
     } else if (keepInvalidDraft) setDraft(null);
-    onCommit(next, focused);
   };
 
   return (
@@ -332,8 +386,11 @@ export function NumField({
         aria-describedby={describedBy}
         onFocus={() => {
           cancelled.current = false;
-          onEditStart?.();
           const seed = keepInvalidDraft && draftInvalid ? draft! : fmtEdit(value);
+          // The number in the box is accepted already: a unit typed after it refuses nothing.
+          edit.current = { accepted: readDecimal(seed, false) ?? undefined };
+          setRefusedByCaller(false);
+          onEditStart?.();
           setFocused(true);
           setFocusSeed({ text: seed, value });
           setOwnText(new Set([fmtDisplay(value), seed]));
@@ -341,11 +398,43 @@ export function NumField({
         }}
         onChange={(e) => change(e.target.value)}
         onBlur={() => {
+          const { typed } = edit.current;
+          const end = draft?.trim() ?? '';
+          // "12.5." and "12.5 in" lead with 12.5.
+          const leading = end.match(/^[+-]?(?:\d[\d.,]*|[.,]\d[\d.,]*)(?:[eE][+-]?\d+)?/)?.[0].replace(/[.,]+$/, '');
+          const prefix = leading === undefined ? null : read(leading);
+          let refusedNumber = false;
+          if (typed && !refusedByCaller && !cancelled.current && leading !== undefined && parse(end) === null
+            && (prefix === null || prefix !== edit.current.accepted)) {
+            // Digits corrected in front of a suffix ("450mm" to "456mm") were never offered on their own.
+            const corrected = keepInvalidDraft ? null : parse(leading);
+            refusedNumber = corrected === null || !commit(corrected, true, prefix);
+            if (!refusedNumber) lastTyped.current = { text: leading, value: corrected! };
+          }
+          const { before } = edit.current;
+          const refused = typed && (refusedByCaller || refusedNumber || (end === '' ? !nullable : isIncomplete(end)));
+          let restored = false;
+          let rolledBackTransaction = false;
+          if (!cancelled.current && refused && before) {
+            rolledBackTransaction = onEditRollback?.(before.stored?.value) ?? (onEditCancel !== undefined && onEditCancel() !== false);
+            restored = rolledBackTransaction;
+            if (!restored && restore && before.stored) {
+              restore.apply(before.stored.value);
+              restored = true;
+            } else if (!restored && !Object.is(value, before.display) && (before.display !== undefined || nullable)) {
+              restored = onCommit(before.display ?? null, true, false) !== false;
+            }
+            if (restored) lastTyped.current = null;
+          }
+          if (!cancelled.current && refused) onRefusedBlur?.(restored, refusedByCaller);
           setFocused(false);
-          if (!keepInvalidDraft || !draftInvalid || cancelled.current) setDraft(null);
+          if (!keepInvalidDraft || !draftInvalid || cancelled.current) {
+            setDraft(null);
+            setRefusedByCaller(false);
+          }
           setOwnText(NO_TEXT);
           setFocusSeed(null);
-          if (!cancelled.current) onEditEnd?.();
+          if (!cancelled.current && !rolledBackTransaction) onEditEnd?.();
         }}
         onKeyDown={(e) => {
           if (isComposingKey(e.nativeEvent)) return;

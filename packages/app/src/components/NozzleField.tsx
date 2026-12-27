@@ -7,7 +7,7 @@ import { nozzleForMotorId, publishedNozzleCasingMismatch, type NozzleEntry } fro
 import { noteField } from '../services/noteField.js';
 import { equivalentExitDiameterM, mountedNozzleExit, motorNozzleKey } from '../services/nozzleFollow.js';
 import { exMotorRevision, subscribeExMotors } from '../services/exMotors.js';
-import { NumField } from './NumField.js';
+import { NumField, type NumFieldTransaction } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
 import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { MAX_DIMENSION_M } from '../tree/schema.js';
@@ -58,7 +58,7 @@ type NozzleFieldEntry = NozzleEntry & { fromDesignFile?: true };
 
 export function NozzleField({
   stageName, exitDiameterM, motors: firingMotors, unlitMotors = [], motorLabel, clearedFor, onCommit,
-  parallel = false, inputId: givenId, nozzleFor = nozzleForMotorId,
+  parallel = false, inputId: givenId, nozzleFor = nozzleForMotorId, numericEdit,
 }: {
   stageName: string;
   /** A stable id for the input (`cfg-nozzle-<stageId>`), so Design's read-only line can focus it. */
@@ -84,7 +84,8 @@ export function NozzleField({
    */
   clearedFor?: { previousLabel: string; previousM: number } | null;
   /** `oneShot`: a button chose the value, so it is an edit of its own and not part of the typing before it. */
-  onCommit: (m: number | null, oneShot?: boolean) => void;
+  onCommit: (m: number | null, oneShot?: boolean, editing?: boolean) => void;
+  numericEdit?: NumFieldTransaction;
   nozzleFor?: typeof nozzleForMotorId;
 }) {
   const { prefs } = usePrefs();
@@ -183,6 +184,7 @@ export function NozzleField({
           Nozzle exit diameter <UnitChip quantity="motorDimensions" />
         </label>
         <NumField
+          {...numericEdit}
           id={inputId}
           describedBy={`${inputId}-help`}
           ariaLabel={`Nozzle exit diameter for ${stageName} (${sym})`}
@@ -195,7 +197,11 @@ export function NozzleField({
           clampToMax
           nullable
           placeholder={published !== null ? fmtSi('motorDimensions', sym, published) : 'automatic'}
-          onCommit={(v) => onCommit(v === null ? null : uiToSi('motorDimensions', sym, v))}
+          restore={{ value: exitDiameterM, apply: before => onCommit(before) }}
+          onCommit={(v, editing) => {
+            const metres = v === null ? null : uiToSi('motorDimensions', sym, v);
+            return editing && numericEdit ? onCommit(metres, false, true) : onCommit(metres);
+          }}
         />
       </div>
       <p className="comp-stats" id={`${inputId}-help`} style={{ margin: '3px 0 0' }}>
