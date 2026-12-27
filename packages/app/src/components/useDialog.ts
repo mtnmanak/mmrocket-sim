@@ -107,6 +107,12 @@ function focusableWithin(node: HTMLElement, backwards = false): HTMLElement[] {
   });
 }
 
+/** The control a dialog marks for its first focus, else its first control. */
+function initialFocusWithin(node: HTMLElement): HTMLElement {
+  const stops = focusableWithin(node);
+  return stops.find(stop => stop.hasAttribute('data-dialog-initial-focus')) ?? stops[0] ?? node;
+}
+
 export function useDialog<T extends HTMLElement = HTMLDivElement>(
   onClose: () => void,
 ) {
@@ -153,15 +159,14 @@ export function useDialog<T extends HTMLElement = HTMLDivElement>(
       } else if (suspended) {
         restoreOverlay();
         if (node && stack[stack.length - 1] === id) {
-          (resumeFocus?.isConnected ? resumeFocus : focusableWithin(node)[0] ?? node).focus();
+          (resumeFocus?.isConnected ? resumeFocus : initialFocusWithin(node)).focus();
         }
       }
     };
     document.addEventListener(FATAL_ERROR_BAR_CHANGE, onFatalErrorBarChange);
     onFatalErrorBarChange();
     if (node && !suspended) {
-      const first = focusableWithin(node)[0];
-      (first ?? node).focus?.();
+      initialFocusWithin(node).focus?.();
     }
     notifyDialogs();
 
@@ -217,7 +222,7 @@ export function useDialog<T extends HTMLElement = HTMLDivElement>(
           previouslyFocused.focus();
         } else {
           const outer = dialogs.get(stack[stack.length - 1]!);
-          if (outer) (focusableWithin(outer)[0] ?? outer).focus();
+          if (outer) initialFocusWithin(outer).focus();
         }
       }
       notifyDialogs();

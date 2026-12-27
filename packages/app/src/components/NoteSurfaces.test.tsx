@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DesignConfirms } from './DesignConfirms.js';
 import { FormatLossDialog } from './FormatLossDialog.js';
+import { FATAL_ERROR_BAR_CHANGE } from '../services/fatalErrorBar.js';
 import { checkFormatLossOf } from '../services/formatLoss.js';
 import { ConfigPartEditors } from './ConfigPartEditors.js';
 import { DesignFlightSetting } from './DesignFlightSetting.js';
@@ -17,6 +18,45 @@ let root: Root;
 beforeEach(() => { host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 const noop = () => {};
+
+it.each([['rkt', '.rkt'], ['cdx1', '.CDX1']] as const)('Dec21:A0922:142 exposes the %s losses to keyboard users', (format, ext) => {
+  const close = vi.fn();
+  act(() => root.render(<FormatLossDialog report={{ format, losses: ['Launch settings omitted', 'Fin fillets omitted'], refused: null }}
+    confirm onClose={close} onSave={noop} onSaveOrk={noop} />));
+  const dialog = host.querySelector('[role="dialog"]')!;
+  const region = dialog.querySelector<HTMLElement>('[role="region"][aria-label="Items lost on save"]')!;
+  expect(region).not.toBeNull();
+  expect([...region.querySelectorAll('li')].map(item => item.textContent)).toEqual(['Launch settings omitted', 'Fin fillets omitted']);
+  expect(region.tabIndex).toBe(0);
+  const buttons = [...dialog.querySelectorAll('button')];
+  expect(buttons.map(button => button.textContent)).toEqual(['Save .ork instead', `Save ${ext} anyway`, 'Cancel']);
+  expect(document.activeElement).toBe(buttons[0]);
+
+  const tabTrapped = (shiftKey = false) => !document.activeElement!.dispatchEvent(new KeyboardEvent('keydown',
+    { key: 'Tab', shiftKey, bubbles: true, cancelable: true }));
+  buttons[2]!.focus();
+  expect(tabTrapped()).toBe(true);
+  expect(document.activeElement).toBe(region);
+  expect(tabTrapped()).toBe(false);
+  expect(tabTrapped(true)).toBe(true);
+  expect(document.activeElement).toBe(buttons[2]);
+  buttons[0]!.focus();
+  expect(tabTrapped(true)).toBe(false);
+  region.focus();
+  expect(document.activeElement).toBe(region);
+  region.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('Dec21:A0922:142 a loss dialog that waited behind the error bar focuses its save button, not the list', () => {
+  const bar = document.createElement('div');
+  bar.className = 'fatal-error-bar';
+  document.body.append(bar);
+  act(() => root.render(<FormatLossDialog report={{ format: 'rkt', losses: ['Launch settings omitted'], refused: null }}
+    confirm onClose={noop} onSave={noop} onSaveOrk={noop} />));
+  act(() => { bar.remove(); document.dispatchEvent(new Event(FATAL_ERROR_BAR_CHANGE)); });
+  expect(document.activeElement?.textContent).toBe('Save .ork instead');
+});
 
 it.each([false, true])('lossy save/refusal has one operation block; refused=%s', refused => {
   act(() => root.render(<FormatLossDialog report={{ format: 'rkt', losses: ['Launch settings omitted'], refused: refused ? 'Cannot save this geometry' : null }}

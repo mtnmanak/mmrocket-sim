@@ -22,6 +22,23 @@ describe('PreflightAudit part navigation', () => {
   });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
+  it('Dec21:A1118:p12 uses the part type when a name is only spaces', () => {
+    const tree: RocketTree = { components: [{ type: 'parachute', id: 'p', name: '   ', deployEvent: 'never' }] };
+    act(() => root.render(<PreflightAudit result={preflightAudit(tree, {})} onSelectPart={vi.fn()} />));
+    expect(host.querySelector('.preflight-findings strong')?.textContent).toBe('Parachute');
+    expect(host.querySelector('.preflight-select')?.textContent?.trim()).toBe('Select “Parachute”');
+  });
+
+  it('Dec21:S3d-g3 keeps file text inside the preflight label and button delimiters', () => {
+    const name = 'Main\u202E\u0001\u200B”';
+    const tree: RocketTree = { components: [{ type: 'parachute', id: 'p', name, deployEvent: 'never', overrideMass: 0.01 }] };
+    act(() => root.render(<PreflightAudit result={preflightAudit(tree, {})} onSelectPart={vi.fn()} />));
+    const shown = 'Main[U+202E][U+200B][U+201D]';
+    expect(host.querySelector('.preflight-findings strong')?.textContent).toBe(shown);
+    expect(host.querySelector('.preflight-select')?.textContent?.trim()).toBe(`Select “${shown}”`);
+    expect(host.textContent).toContain(`the app could not compare ${shown}.`);
+  });
+
   it.each([
     ['parachute', 'surfaceDensity', 0.067, Math.PI * 0.15 ** 2 * 0.067 + 6 * 0.3 * 0.0003, 6 * 0.3 * 0.0003],
     ['parachute', 'lineDensity', 0.0003, Math.PI * 0.15 ** 2 * 0.067 + 6 * 0.3 * 0.0003, Math.PI * 0.15 ** 2 * 0.067],

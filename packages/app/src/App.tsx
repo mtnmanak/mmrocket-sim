@@ -6596,7 +6596,7 @@ export function App() {
                   kind: 'warning' as const, type, tier: 'information' as const, high: false, text, label: text, railFit: true,
                   content: <>{text}{' '}{parts.filter(p => p.id).map(p => (
                     <button key={p.id} type="button" className="finish-all-btn"
-                      onClick={() => setSelectedId(p.id)}>Select “{p.name}”</button>
+                      onClick={() => setSelectedId(p.id)}>Select “{noteField(p.name)}”</button>
                   ))}</>,
                 })),
               ]} />;

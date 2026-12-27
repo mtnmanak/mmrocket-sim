@@ -45,9 +45,12 @@ const CONTAINERS = new Set(['stage', 'podset', 'parallelstage']);
 // N028: engineTree replaces stored overrides on these carriers with their own mass fields.
 const IGNORED_MASS_OVERRIDES = new Set(['fairing', 'protuberance']);
 const recoveryDevice = (node: ComponentNode) => node.type === 'parachute' || node.type === 'streamer';
-const namedPart = (node: ComponentNode): AuditPart => ({
-  id: node.id!, name: node.name || DISPLAY_NAME[node.type] || node.type,
-});
+function namedPart(node: ComponentNode): AuditPart {
+  // Dec21:A1118:p12 / Dec21:S3d-g3. All preflight captions share this file-text boundary.
+  const fallback = DISPLAY_NAME[node.type] || node.type;
+  const name = noteField(nameOr(node, fallback));
+  return { id: node.id!, name: name.trim() ? name : noteField(fallback) };
+}
 function allParts(tree: RocketTree): ComponentNode[] {
   const out: ComponentNode[] = [];
   const visit = (nodes: ComponentNode[]) => {
@@ -157,12 +160,12 @@ export function preflightAudit(
   const cutOffIgnitions = new Set(ignitionCutOffBySeparation(tree, motors));
   for (const node of parts) {
     const missingTrigger = node.id ? missingTriggers.get(node.id) : undefined;
-    if (missingTrigger) add({ ...node, name: noteField(namedPart(node).name) }, {
+    if (missingTrigger) add(node, {
       kind: missingTrigger.cause === 'plugged' ? 'plugged-separation' : 'missing-separation-trigger', tier: 'caution',
       reason: `This stage ${stageSeparationCause(missingTrigger.trigger, missingTrigger.cause)} `
         + 'It will not separate by itself, and it adds weight and drag while it stays attached. Check the separation setting before flying.',
     });
-    if (node.id && cutOffIgnitions.has(node.id)) add({ ...node, name: noteField(namedPart(node).name) }, {
+    if (node.id && cutOffIgnitions.has(node.id)) add(node, {
       kind: 'burnout-ignition-cut-off', tier: 'caution',
       reason: `${BURNOUT_CUTOFF} This motor will stay unburned. Check the ignition and separation settings before flying.`,
     });
@@ -171,7 +174,7 @@ export function preflightAudit(
       const ancestor = suppressingAncestor(tree, node.id, 'overrideSubcomponentsMass', 'overrideMass');
       if (ancestor) {
         add(node, { kind: 'covered-mass', tier: 'information', target: 'mass-note',
-          reason: `A mass override is also set on ${noteField(namedPart(ancestor).name)}. View the existing mass note in Overrides for this part.` });
+          reason: `A mass override is also set on ${namedPart(ancestor).name}. View the existing mass note in Overrides for this part.` });
       } else if (comparableMass(tree, node)) {
         const computed = masses[node.id];
         if (computed == null || !Number.isFinite(computed) || computed <= 0) {

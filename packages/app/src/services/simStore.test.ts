@@ -1774,9 +1774,30 @@ describe('stored runs: a flight the time limit cut off (audit S6-1)', () => {
     expect(table.rows[0]![table.headers.findIndex(h => h.startsWith('Landing rate ('))]).toBe('');
     expect(table.rows[0]![table.headers.findIndex(h => h.startsWith('Landing distance ('))]).toBe('');
   });
+  it('Dec21:A1028:13 repairs a run that names no app version', () => {
+    localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([airborne({ totalFlightTime: 1199.9 })]));
+    expect(runStoppedEarly(loadRuns()[0]!)).toBe(true);
+  });
+  it.each([[1199.9, 1200], [29.5, 30]])('Dec21:A1028:13 repairs a last sample at %s s for a %s s limit', (time, limit) => {
+    localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([
+      airborne({ totalFlightTime: time, maxFlightTimeS: limit, appVersion: '0.192' }),
+    ]));
+    const [run] = loadRuns();
+    expect(runStoppedEarly(run!)).toBe(true);
+    expect(run!.simWarnings).toEqual([incompleteFlightWarning(undefined, time, false, limit)]);
+    expect([run!.landingRate, run!.safeLandingRate, run!.landingDistanceM, run!.landingBearingDeg]).toEqual([null, null, null, null]);
+    expect(gradeBatchRun(run!, NO_CRITERIA)).toContain('flight stopped early');
+  });
   it.each([
     ['landed', mkRun('landed', { comments: '', totalFlightTime: 95.5, landingRate: 4.2, safeLandingRate: true, simWarnings: [] })],
     ['landed at the time limit', airborne({ groundHitVelocity: 6 })],
+    ['landed one sample before the limit', airborne({ totalFlightTime: 1199.9, groundHitVelocity: 0 })],
+    ['landing event one sample before the limit, impact speed unavailable', airborne({ totalFlightTime: 1199.9, mainFlightEvents: { apogee: true, landing: true } })],
+    ['landing event at the limit, impact speed unavailable', airborne({ mainFlightEvents: { apogee: true, landing: true } })],
+    ['v0.193 run', airborne({ appVersion: '0.193' })],
+    ['run with a newer export context', airborne({ exportContext: runExportContext(DEFAULT_CONDITIONS) })],
+    ['ended more than a step before the limit', airborne({ totalFlightTime: 1199.49 })],
+    ['ended at 1100 s', airborne({ totalFlightTime: 1100 })],
     ['landed before later queued events', airborne({ groundHitVelocity: 0, totalFlightTime: 1300 })],
     ['already stopped early', airborne({ simWarnings: [{ key: 'SIM_ABORT', priority: 'HIGH', message: 'Stopped.' }] })],
     ['already incomplete', airborne({ simWarnings: [{ key: 'INCOMPLETE_FLIGHT', priority: 'HIGH', message: 'Ended.' }] })],

@@ -24,7 +24,7 @@ import { FinPointsEditor, type FinPoint } from './FinPointsEditor.js';
 import { NumField, type NumFieldTransaction } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
 import {
-  applyFieldLimit, blankValue, customSurfaceRoughnessLimit, DISPLAY_NAME, FIELDS, FINISH, MAX_BULK_DENSITY, MAX_RECOVERY_DENSITY, METRES_PER_MICROMETRE, nearestFinish,
+  applyFieldLimit, blankValue, customSurfaceRoughnessLimit, DISPLAY_NAME, fieldLimit, FIELDS, FINISH, MAX_BULK_DENSITY, MAX_RECOVERY_DENSITY, METRES_PER_MICROMETRE, nearestFinish,
   POSITIONABLE, presetSurfaceRoughness, supportsCustomSurfaceRoughness, SURFACE_FINISH_HELP, surfaceFinishPresetLabel,
   surfaceRoughnessLabel, surfaceRoughnessOf, type FieldDef,
 } from '../tree/schema.js';
@@ -68,7 +68,7 @@ import { centeringRingBore, componentLoop, componentSolid, finPlanformPoints, fi
 import { finSectionLaw, type FinSectionLaw } from '../tree/finSection.js';
 import { finSectionFlatReason } from '../tree/finChords.js';
 import { finOutlineProblem } from '../tree/finOutline.js';
-import { finRootChord, finTabClipsLength, finTabSpan } from '../tree/finTab.js';
+import { finRootChord, finTabClipsLength, finTabFront, finTabSpan } from '../tree/finTab.js';
 import { finTabCutNote } from '../services/finTabCutNote.js';
 import { massObjectParentRadius, solidContextFor } from '../tree/solidContext.js';
 import { componentDxf, DXF_CUTTABLE, DXF_MIME, dxfUnitFor, dxfUnitWord } from '../services/dxfExport.js';
@@ -142,7 +142,7 @@ const RAILBUTTON_DEFAULTS: Record<string, number> = {
  * above this one" / "a part above").
  */
 const blockerName = (n: ComponentNode): string =>
-  nameOr(n, DISPLAY_NAME[n.type] || 'a part above this one');
+  noteField(nameOr(n, DISPLAY_NAME[n.type] || 'a part above this one'));
 
 /**
  * "Your drag number is not reaching the flight" — shared by the protuberance
@@ -2015,6 +2015,19 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             const maxRoughness = isFinish ? customSurfaceRoughnessLimit(node, roughnessParent) : 0;
             const storedRoughness = numOpt(node, 'surfaceRoughness');
             const roughnessOverLimit = storedRoughness !== undefined && storedRoughness > maxRoughness;
+            const tabOffsets = f.key === 'tabOffsetMethod' && num(node, 'tabHeight', 0) > 0 && num(node, 'tabLength', 0) > 0 ? (() => {
+              // Dec21:A0930:35. Subtract each reference's zero-offset station
+              // from the current front. An unrepresentable choice would move the tab.
+              // Without a tab there is no place to keep: only the reference changes.
+              const chord = finRootChord(node);
+              const front = finTabFront(node, chord);
+              const limit = fieldLimit(node.type, 'tabOffset')!;
+              return new Map(f.options!.map(([method]) => {
+                const offset = front - finTabFront({ ...node, tabOffsetMethod: method, tabOffset: 0 }, chord);
+                return [method, Number.isFinite(offset) && offset === applyFieldLimit(limit, offset) ? offset : undefined] as const;
+              }));
+            })() : undefined;
+            const selectValue = roughness !== undefined ? 'custom' : String(RESOLVE_SELECT[f.key]?.(node) ?? node[f.key] ?? f.dflt ?? f.options[0]![0]);
             return (
               <Fragment key={f.key}>
               <div className="field">
@@ -2050,13 +2063,20 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   // whatever `shroudEnds` migrates it to — which is the same
                   // function the drawing, the physics and the writer use. The
                   // resolver exists so there is still exactly one declaration.
-                  value={roughness !== undefined ? 'custom' : String(RESOLVE_SELECT[f.key]?.(node) ?? node[f.key] ?? f.dflt ?? f.options[0]![0])}
-                  onChange={(e) => onPatch(f.key === 'shape'
-                    ? { shape: e.target.value, shapeParameter: undefined }
-                    // Before the lazy catalogue arrives (or if it fails), keep the existing total.
-                    : f.key === 'cluster' && node.type === 'innertube'
-                      ? limitPatch(node, clusterCountPatch(node, e.target.value, catalogue))
-                      : isFinish ? { finish: e.target.value, surfaceRoughness: undefined } : { [f.key]: e.target.value })}
+                  value={selectValue}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    if (tabOffsets) {
+                      const offset = tabOffsets.get(next);
+                      if (next !== selectValue && offset !== undefined) onCommitPatch({ tabOffsetMethod: next, tabOffset: offset });
+                      return;
+                    }
+                    onPatch(f.key === 'shape' ? { shape: next, shapeParameter: undefined }
+                      // Before the lazy catalogue arrives (or if it fails), keep the existing total.
+                      : f.key === 'cluster' && node.type === 'innertube'
+                        ? limitPatch(node, clusterCountPatch(node, next, catalogue))
+                        : isFinish ? { finish: next, surfaceRoughness: undefined } : { [f.key]: next });
+                  }}
                 >
                   {f.key === 'radiusMethod' && restoredRadial && (
                     <option value={String(node['radiusMethod'])} disabled>
@@ -2065,7 +2085,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                   )}
                   {roughness !== undefined && <option value="custom" disabled>Custom</option>}
                   {f.options.map(([v, l]) => (
-                    <option key={v} value={v}>{l}</option>
+                    <option key={v} value={v} disabled={tabOffsets !== undefined && v !== selectValue && tabOffsets.get(v) === undefined}>{l}</option>
                   ))}
                 </select>
                 {isFinish && <p className="hint" id={idFor('finish-help')}>{SURFACE_FINISH_HELP}</p>}

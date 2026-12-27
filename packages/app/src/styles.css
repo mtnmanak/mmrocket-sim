@@ -956,7 +956,9 @@ html {
   cursor: pointer;
   white-space: normal;
 }
-.format-loss-list { max-height: 45vh; overflow-y: auto; padding-left: 1.5em; }
+.format-loss-list { max-height: 45vh; overflow-y: auto; margin-block: 1em; }
+.format-loss-list ul { margin: 0; padding-left: 1.5em; }
+.format-loss-list:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .format-loss-list li + li { margin-top: 0.5em; }
 .design-save-status {
   flex-shrink: 0;
