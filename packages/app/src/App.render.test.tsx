@@ -3711,20 +3711,27 @@ describe('A1003:54 coupled Design dimensions', () => {
 
   it.each([true, false])('caps the hole as each diameter digit arrives (finish at 600 mm: %s)', async full => {
     const { host, box, part } = await selectNumericPart(canopy);
-    const field = box(diameter);
-    await act(async () => field.focus());
-    await type(field, '6');
-    expect(part()['spillHoleDiameter']).toBeCloseTo(0.0057, 12);
-    await type(field, '60');
-    expect(part()['spillHoleDiameter']).toBeCloseTo(0.057, 12);
-    if (full) await type(field, '600');
-    await act(async () => field.blur());
-    window.dispatchEvent(new Event('pagehide'));
-    const saved = findNode(peekSession()!.tree, canopy.id)!;
-    expect(saved['diameter']).toBeCloseTo(full ? 0.6 : 0.06, 12);
-    expect(saved['spillHoleDiameter']).toBeCloseTo(full ? 0.1 : 0.057, 12);
-    await undo(host);
-    expect(part()).toMatchObject({ diameter: 0.5, spillHoleDiameter: 0.1 });
+    // One typing session: a slow machine must not split it into several Undo steps.
+    let now = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      const field = box(diameter);
+      await act(async () => field.focus());
+      await type(field, '6');
+      expect(part()['spillHoleDiameter']).toBeCloseTo(0.0057, 12);
+      now += 100;
+      await type(field, '60');
+      expect(part()['spillHoleDiameter']).toBeCloseTo(0.057, 12);
+      now += 100;
+      if (full) await type(field, '600');
+      await act(async () => field.blur());
+      window.dispatchEvent(new Event('pagehide'));
+      const saved = findNode(peekSession()!.tree, canopy.id)!;
+      expect(saved['diameter']).toBeCloseTo(full ? 0.6 : 0.06, 12);
+      expect(saved['spillHoleDiameter']).toBeCloseTo(full ? 0.1 : 0.057, 12);
+      await undo(host);
+      expect(part()).toMatchObject({ diameter: 0.5, spillHoleDiameter: 0.1 });
+    } finally { clock.mockRestore(); }
   });
 
   it('restores the hole when a diameter drag comes back up and groups the drag into one Undo', async () => {
