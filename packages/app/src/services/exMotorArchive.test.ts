@@ -1,5 +1,5 @@
-import { expect, it } from 'vitest';
-import { archiveExMotors, readArchivedExMotors } from './exMotorArchive.js';
+import { expect, it, vi } from 'vitest';
+import { archiveExMotors, embeddedMotorUseBudget, readArchivedExMotors } from './exMotorArchive.js';
 import { jsXmlParser } from './xmlParseJs.js';
 import { escapeXml } from './xmlUtil.js';
 import { exToMotorSpec, parseEng } from './exMotors.js';
@@ -8,6 +8,32 @@ import { MAX_EX_ARCHIVE_BYTES } from './exMotorArchive.js';
 
 const goodMotor = () => parseEng('T1 18 70 0 0.01 0.02 Test\n0 0\n0.1 2\n1 0')[0]!;
 const archive = (raw: string, version = '1') => jsXmlParser(`<rocket><mmrexmotors version="${version}">${escapeXml(raw)}</mmrexmotors></rocket>`).documentElement;
+const loadedSnapshot = (ex = goodMotor()) => {
+  const { designation, diameter, length, times, thrusts, masses, cgX } = exToMotorSpec(ex, 0);
+  return { designation, diameter, length, times, thrusts, masses, cgX };
+};
+
+it('Dec26:S1c-g1 saves the design with a refusal note for oversized motor text', () => {
+  const ex = { ...goodMotor(), libraryMotorId: 'x'.repeat(1025) };
+  const ref = { designation: ex.designation, manufacturer: ex.realManufacturer, diameter: 0.018,
+    length: 0.07, delay: 0, exMotorId: ex.motorId };
+  const notes: string[] = [];
+  const { json, ids } = archiveExMotors([ref], notes, () => [ex]);
+  expect(ids.get(ref)).toBeNull();
+  expect(json).toBeNull();
+  expect(notes).toEqual([expect.stringMatching(/library ID is longer than 1,024 characters; saved the design without this motor/)]);
+});
+
+it('Dec26:S1c-g1 writes known motor fields when saving', () => {
+  const ex = goodMotor();
+  const snapshot = loadedSnapshot(ex);
+  const captured = { ...ex, extra: 'future definition field', flightSnapshot: { ...snapshot, extra: 'future snapshot field' },
+    samples: ex.samples.map(sample => ({ ...sample, extra: 'future sample field' })) };
+  const ref = { designation: ex.designation, manufacturer: ex.realManufacturer, diameter: 0.018,
+    length: 0.07, delay: 0, exMotorId: ex.motorId, exDefinition: captured };
+  const { json, ids } = archiveExMotors([ref], [], () => []);
+  expect(JSON.parse(json!)).toEqual([{ ...ex, motorId: ids.get(ref), libraryMotorId: ex.motorId, flightSnapshot: snapshot }]);
+});
 
 it('OR2611-EXIT-1 archives identical design-file and library curves with their own origins', () => {
   const owned = goodMotor();
@@ -83,14 +109,45 @@ it.each([
   ['designation', { designation: 'x'.repeat(1025) }, 'delay list is longer than 1,024 characters'],
   ['maker', { realManufacturer: 'x'.repeat(1025) }, 'delay list is longer than 1,024 characters'],
   ['delay list', { delays: '5,'.repeat(513) }, 'delay list is longer than 1,024 characters'],
-  ['unknown field', { comment: 'x'.repeat(20_000) }, 'far more data than its thrust curve needs'],
-] as const)('refuses an embedded motor with an oversized %s before any mount copies it', (_, extra, reason) => {
+  ['snapshot name', { flightSnapshot: { ...loadedSnapshot(), designation: 'x'.repeat(1025) } }, 'loaded name is longer than 1,024 characters'],
+  ['motor ID', { motorId: `ex:${'x'.repeat(1022)}` }, 'motor ID is longer than 1,024 characters'],
+  ['library ID', { libraryMotorId: 'x'.repeat(1025) }, 'library ID is longer than 1,024 characters'],
+] as const)('Dec26:S1c-g1 refuses an embedded motor with an oversized %s before any mount copies it', (_, extra, reason) => {
   const notes: string[] = [];
   const good = { ...goodMotor(), motorId: 'ex:good', delays: '5,'.repeat(512), comment: 'kept' };
   const read = readArchivedExMotors(archive(JSON.stringify([{ ...goodMotor(), motorId: 'ex:bad', ...extra }, good])), notes);
   expect([...read.keys()]).toEqual(['ex:good']);
   expect(notes).toHaveLength(1);
   expect(notes[0]).toContain(reason);
+});
+
+it('Dec26:S1c-g1 keeps the curve and discards unknown fields at each level of an embedded motor', () => {
+  const ex = goodMotor();
+  const snapshot = loadedSnapshot(ex);
+  const unknown = 'x'.repeat(20_000);
+  const stored = { ...ex, future: unknown, flightSnapshot: { ...snapshot, extra: unknown },
+    samples: ex.samples.map(sample => ({ ...sample, other: unknown })) };
+  const notes: string[] = [];
+  const read = readArchivedExMotors(archive(JSON.stringify([stored])), notes);
+  expect(read.get(ex.motorId)).toEqual({ ...ex, flightSnapshot: snapshot });
+  expect(notes).toEqual([]);
+});
+
+it('Dec26:S1c-g1 counts the stored text of a motor once for every use, up to the limit of the host', () => {
+  const motor = goodMotor(), other = { ...goodMotor(), motorId: 'ex:other', designation: 'x'.repeat(1000) };
+  const size = JSON.stringify(motor).length, big = JSON.stringify(other).length;
+  const charge = embeddedMotorUseBudget(3 * size + big);
+  const stringify = vi.spyOn(JSON, 'stringify');
+  try {
+    for (let use = 0; use < 3; use++) charge(motor);
+    charge(other);
+    expect(stringify).toHaveBeenCalledTimes(2);
+  } finally { stringify.mockRestore(); }
+  expect(() => charge(motor)).toThrow(/too large to open.*limit of [\d,]+ characters/);
+  // The densest real motor file on hand, in every mount and configuration of a large design.
+  const dense = { ...goodMotor(), samples: Array.from({ length: 24_328 }, (_, i) => ({ time: i / 10_000, thrust: 1000.1234 + i })) };
+  const open = embeddedMotorUseBudget();
+  expect(() => { for (let use = 0; use < 100; use++) open(dense); }).not.toThrow();
 });
 
 it('keeps an embedded motor with the largest curve and long decimals', () => {

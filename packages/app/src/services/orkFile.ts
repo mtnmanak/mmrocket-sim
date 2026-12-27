@@ -12,7 +12,7 @@ import { extensionXmlBySimulation, hasSimulationExtensions, preserveSimulationEx
 import { tubeHoleMarks } from '../tree/tubeHoles.js';
 import { captureStageMass, completeStageMass, replaceStageMass } from './stageMassOverrides.js';
 import { boundedNozzleDiameter } from '../tree/nozzles.js';
-import { configUuid, hasMaskedWorkingNozzle, MAX_ORK_CONFIGURATIONS, snapshotLoadedConfig } from './configSnapshot.js';
+import { configUuid, hasMaskedWorkingNozzle, MAX_CONFIG_ID_LENGTH, MAX_ORK_CONFIGURATIONS, snapshotLoadedConfig, validConfigId } from './configSnapshot.js';
 import { isLoneEmptyConfig } from './emptyConfig.js';
 import { MAX_STATED_GUIDES, validStatedGuides } from './statedGuides.js';
 import { INITIAL_UNITS, noticeEqual, noticeNumber, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
@@ -68,8 +68,8 @@ import { parseXml, preflightXml, type XmlElement, type XmlDocument } from './xml
 import { checkFileLongitude, fileLongitudeNote, type FileLongitudeCheck } from './longitudeCheck.js';
 import { deployAltitudeText } from '../components/recoveryContext.js';
 import { deployOverrideNote, flightParameterOverrideNote, sameDeployment, type DeployOverride, type DeploySetting } from './deployOverrideNote.js';
-import { archiveExMotors, EX_MOTOR_ID_TAG, EX_MOTOR_NOTES_TAG, EX_MOTORS_TAG, readArchivedExMotors } from './exMotorArchive.js';
-import type { ExMotor } from './exMotors.js';
+import { archiveExMotors, embeddedMotorUseBudget, EX_MOTOR_ID_TAG, EX_MOTOR_NOTES_TAG, EX_MOTORS_TAG, readArchivedExMotors } from './exMotorArchive.js';
+import { MAX_EX_MOTOR_ID_LENGTH, type ExMotor } from './exMotors.js';
 import { CDX1_STAGING_STAMP, cdx1StagingNotes, fromCdx1 } from './cdx1StagingCheck.js';
 import { checkLegacyPositions, currentPlacementStamp, legacyPositionCandidates, recordCurrentPlacement } from './legacyPositionCheck.js';
 
@@ -491,10 +491,30 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   };
   for (const stage of rocketEl.querySelectorAll(':scope > subcomponents > stage')) countPart(stage, 0);
 
-  simulationForConfig(doc);
+  const { simEls: boundedSimulations } = simulationForConfig(doc);
   const configEls = Array.from(rocketEl.querySelectorAll(':scope > motorconfiguration'));
   if (configEls.length > MAX_ORK_CONFIGURATIONS) {
     throw new Error(`This .ork file declares ${configEls.length} flight configurations, past the ${MAX_ORK_CONFIGURATIONS} the app will open. Reduce the configurations in OpenRocket and save it again.`);
+  }
+  // Dec26:S1a-2: validate once before indexing, resolving or copying any IDs.
+  const checkConfigId = (id: string | null | undefined) => {
+    if (id != null && !validConfigId(id)) {
+      throw new Error(`This .ork file has a flight configuration ID longer than ${MAX_CONFIG_ID_LENGTH.toLocaleString('en-US')} characters. Reduce the ID length and save it again.`);
+    }
+  };
+  checkConfigId(opts?.configId);
+  const pending = [rocketEl.children[Symbol.iterator]()];
+  while (pending.length) {
+    const next = pending.at(-1)!.next();
+    if (next.done) { pending.pop(); continue; }
+    checkConfigId(next.value.getAttribute('configid'));
+    const children = next.value.children;
+    if (children.length) pending.push(children[Symbol.iterator]());
+  }
+  for (const sim of boundedSimulations) {
+    for (const field of sim.querySelectorAll(':scope > conditions > configid')) {
+      if (!field.children.length) checkConfigId(field.textContent);
+    }
   }
 
   // File-format version as major*100+minor (NEVER Number("1.10") — that is
@@ -783,6 +803,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   // Null matches any configuration, and an empty id matches unkeyed blocks.
   const duplicateBlocks = new WeakMap<XmlElement, Set<string>>();
   const blocksByElement = new WeakMap<XmlElement, Map<string, Map<string | null, XmlElement[]>>>();
+  let notedOversizedExId = false;
   const configBlocks = (el: XmlElement, tag: string, id: string | null): XmlElement[] => {
     let byTag = blocksByElement.get(el);
     if (!byTag) {
@@ -799,9 +820,10 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       blocksByElement.set(el, byTag);
     }
     const blocks = byTag.get(tag)?.get(id) ?? [];
+    if (blocks.length < 2) return blocks;
     const key = JSON.stringify([tag, id]);
     const seen = duplicateBlocks.get(el) ?? new Set<string>();
-    if (blocks.length > 1 && !seen.has(key)) {
+    if (!seen.has(key)) {
       seen.add(key);
       duplicateBlocks.set(el, seen);
       cautionNote(notes, 'I08.duplicate-config', `Duplicate <${noteField(tag)}> blocks for configuration “${noteField(id || '(legacy)')}” were read in file order, as desktop OpenRocket reads them. Later motor, deployment and stage-mass blocks replace earlier blocks; ignition and separation fields update the preceding settings. Check these settings before flying.`);
@@ -1001,8 +1023,14 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     const resolveRef = (motorEl: XmlElement, ignition: IgnitionTuple): OrkMotorRef => {
       // A present but unreadable EX id must stay an explicitly missing EX
       // reference, never fall through to matching a catalogue motor by name.
-      const exMotorId = scalarText(motorEl, `:scope > ${EX_MOTOR_ID_TAG}`, notes,
+      let exMotorId = scalarText(motorEl, `:scope > ${EX_MOTOR_ID_TAG}`, notes,
         motorEl.querySelector(`:scope > ${EX_MOTOR_ID_TAG}`) ? '' : null);
+      if (exMotorId !== null && exMotorId.length > MAX_EX_MOTOR_ID_LENGTH) {
+        exMotorId = '';
+        if (!notedOversizedExId) cautionNote(notes, 'I15.embedded-ex-refused',
+          `An embedded EX motor ID is longer than ${MAX_EX_MOTOR_ID_LENGTH.toLocaleString('en-US')} characters. Its mounts stay empty. Check the motor assignments before flying.`);
+        notedOversizedExId = true;
+      }
       // Pre-1.4 digests use the old algorithm — never carry them (see
       // digestsTrusted above). <type>/<manufacturer> are version-independent.
       const digest = digestsTrusted ? text(motorEl, ':scope > digest') : null;
@@ -2184,11 +2212,14 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     if (shown < lines.length) notes.push(`…${lines.length - shown} more notes not shown`);
   }
   const remapped = new Set<OrkMotorRef>();
+  const chargeEmbeddedMotor = embeddedMotorUseBudget(opts?.maxInflatedBytes);
   for (const refs of [motors, ...configs.map(c => c.motors)]) {
     for (const ref of Object.values(refs)) {
-      if (ref.exMotorId === undefined || remapped.has(ref)) continue;
-      remapped.add(ref);
+      if (ref.exMotorId === undefined) continue;
       const definition = exIds.get(ref.exMotorId);
+      if (definition) chargeEmbeddedMotor(definition);
+      if (remapped.has(ref)) continue;
+      remapped.add(ref);
       if (definition) ref.exDefinition = definition;
       else ref.exMotorMissing = true;
     }
@@ -3108,14 +3139,16 @@ export interface DesktopStoredPrediction {
   data: Omit<OrkExportFlightData, keyof AeroProvenance | 'runId' | 'importedSummary' | 'simWarnings' | 'firstOpeningAirspeed' | 'storedDeploymentSpeed' | 'desktopDeploymentSpeed'>;
 }
 
-export function validDesktopPredictions(value: unknown): value is DesktopStoredPrediction[] {
-  return Array.isArray(value) && value.every(p => p !== null && typeof p === 'object' && !Array.isArray(p)
-    && typeof p.name === 'string' && (p.configId === null || typeof p.configId === 'string')
+export function validDesktopPrediction(value: unknown): value is DesktopStoredPrediction {
+  const p = value as Partial<DesktopStoredPrediction> | null | undefined;
+  const data = p?.data;
+  return p != null && typeof p === 'object' && !Array.isArray(p)
+    && typeof p.name === 'string' && (p.configId === null || validConfigId(p.configId))
     && (p.status === undefined || typeof p.status === 'string')
     && (p.sourceVersion === undefined || typeof p.sourceVersion === 'string')
-    && p.data !== null && typeof p.data === 'object' && !Array.isArray(p.data)
-    && FLIGHTDATA_ATTRS.every(([, key]) => p.data[key] === undefined || Number.isFinite(p.data[key]))
-    && FLIGHTDATA_ATTRS.some(([, key]) => Number.isFinite(p.data[key])));
+    && data !== null && typeof data === 'object' && !Array.isArray(data)
+    && FLIGHTDATA_ATTRS.every(([, key]) => data[key] === undefined || Number.isFinite(data[key]))
+    && FLIGHTDATA_ATTRS.some(([, key]) => Number.isFinite(data[key]));
 }
 
 /** Tier 3 stored predictions: no provenance stamps or simulation inputs. */
@@ -3373,6 +3406,9 @@ export function exportOrk({
   if (minted) writeConfigs.push(minted);
   if (!forFingerprint && writeConfigs.length > MAX_ORK_CONFIGURATIONS) {
     throw new Error(`This design would write ${writeConfigs.length} flight configurations, past the ${MAX_ORK_CONFIGURATIONS} the app will open. Choose a saved configuration in the Flight configuration chooser, or remove an unused configuration, before saving.`);
+  }
+  if (writeConfigs.some(c => !validConfigId(c.id))) {
+    throw new Error(`This design has a flight configuration ID longer than ${MAX_CONFIG_ID_LENGTH.toLocaleString('en-US')} characters. The design could not be saved.`);
   }
   // default="true" (also what <simulation> references): the active config,
   // else the minted custom one, else the original default.

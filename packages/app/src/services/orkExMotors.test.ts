@@ -7,7 +7,7 @@ import { OrkRocket, resetEngine, type ComponentNode, type MotorSpec, type Rocket
 import { defaultTree, engineTree, motorMounts, normalizeTree } from '../tree/treeModel.js';
 import { exToMotorSpec, addExMotors, deleteExMotor, exToDbEntry, getExMotor, loadExMotors, parseEng, parseRse, restoreExMotors, type ExMotor } from './exMotors.js';
 import { archiveExMotors, MAX_EMBEDDED_EX_MOTORS, MAX_EX_ARCHIVE_BYTES, validArchivedExMotor } from './exMotorArchive.js';
-import { MAX_EX_MOTOR_SAMPLES } from './exMotorLimits.js';
+import { MAX_EX_MOTOR_SAMPLES, MAX_EX_TEXT_LENGTH } from './exMotorLimits.js';
 import { exportOrk, importOrk, type OrkExportMotor } from './orkFile.js';
 import { matchImportedMotor, refToExportMotor } from './motorMatch.js';
 import { toOrkMotor } from './orkExportMotors.js';
@@ -312,10 +312,16 @@ describe('hostile EX archives', () => {
     // Simulate damaged persisted data, bypassing the import admission gate.
     localStorage.setItem('online-openrocket.ex-motors.v1', JSON.stringify([{ ...synthetic(), totalWeightG: -1 }]));
     expect(archiveExMotors([ref()], []).json).toBeNull();
-    addExMotors([{ ...synthetic(), designation: 'x'.repeat(MAX_EX_ARCHIVE_BYTES) }]);
+    addExMotors([{ ...synthetic(), designation: 'x'.repeat(MAX_EX_TEXT_LENGTH + 1) }]);
     expect(archiveExMotors([ref()], notes).json).toBeNull();
-    expect(notes.join(' ')).toContain('disk archive budget');
+    expect(notes.join(' ')).toContain('delay list is longer than 1,024 characters; saved the design without this motor');
     deleteExMotor(synthetic().motorId);
+    // Dec26:S1c-g1: one name can no longer fill the disk budget; several motors with the longest curve do.
+    const samples = Array.from({ length: MAX_EX_MOTOR_SAMPLES }, (_, i) => ({ time: (i + 1) / 8192, thrust: 1 }));
+    const dense = ['A', 'B', 'C', 'D'].map(name => ({ ...synthetic(), motorId: `ex:${name}`, designation: name, samples }));
+    const full = archiveExMotors(dense.map(m => ref(m)), notes, () => dense);
+    expect([...full.ids.values()].filter(id => id === null)).toHaveLength(1);
+    expect(notes.join(' ')).toContain('disk archive budget');
     const many = Array.from({ length: MAX_EMBEDDED_EX_MOTORS + 1 }, (_, i) => ({ ...synthetic(), motorId: 'ex:' + i, designation: 'C' + i }));
     addExMotors(many);
     const archive = archiveExMotors(many.map(m => ref(m)), notes);

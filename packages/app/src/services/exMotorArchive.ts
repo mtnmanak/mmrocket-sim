@@ -1,12 +1,12 @@
 import { noteField, noteText } from './noteField.js';
 import { cautionNote } from './importNotes.js';
-import { validExMotor as validArchivedExMotor, validExMotorFields, exMotorBeyondLimits, exMotorBulkTooLarge, exMotorTextTooLong, validFlightSnapshot, exMotorFlightProblem, repairFlightSnapshot, repairStoredExMotor, boundedExId, exMotorIdentity, exToMotorSpec, flightIdentity, isDesignFileMotor, legacyExLibraryMatch, loadExMotors, type ExMotor, type ExFlightSnapshot } from './exMotors.js';
+import { validExMotor as validArchivedExMotor, validExMotorFields, exMotorBeyondLimits, exMotorTextRefusal, knownExMotorFields, validFlightSnapshot, exMotorFlightProblem, repairFlightSnapshot, repairStoredExMotor, boundedExId, exMotorIdentity, exToMotorSpec, flightIdentity, isDesignFileMotor, legacyExLibraryMatch, loadExMotors, MAX_EX_MOTOR_ID_LENGTH, type ExMotor, type ExFlightSnapshot } from './exMotors.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
 import { delayOptions } from './motorDelayPolicy.js';
 import type { OrkExportMotor } from './orkFile.js';
 import { escapeXml } from './xmlUtil.js';
 import { designFileMotorIdPrefix } from './exMotors.js';
-import { EX_TEXT_LIMIT_NOTE, MAX_EMBEDDED_EX_MOTORS, MAX_EX_MOTOR_SAMPLES } from './exMotorLimits.js';
+import { MAX_EMBEDDED_EX_MOTORS, MAX_EX_MOTOR_SAMPLES } from './exMotorLimits.js';
 import type { XmlElement } from './xmlParse.js';
 
 export const EX_MOTORS_TAG = 'mmrexmotors';
@@ -18,6 +18,44 @@ export const MAX_EX_ARCHIVE_BYTES = 16 * 1024 * 1024;
 export const EX_MOTOR_NOTES_TAG = 'mmrexmotornotes';
 
 export { validExMotor as validArchivedExMotor, validFlightSnapshot } from './exMotors.js';
+
+/**
+ * Dec26:S1c-g1: how much motor data one opened design may spread over its mounts and configurations, in characters of the
+ * motor's stored text, counted once for every use. Both fingerprints and the autosave write the data that often. A browser tab
+ * runs out of memory at about this size. The densest real motor file on hand (24,328 points, 0.85 million characters) fits 150
+ * times. Only opening is limited: a design that the app holds can always be saved.
+ */
+export const MAX_EMBEDDED_MOTOR_TEXT = 128 * 1024 * 1024;
+
+/** One budget per opened file. A host that accepts smaller files (the API) passes its own limit. */
+export function embeddedMotorUseBudget(limit = MAX_EMBEDDED_MOTOR_TEXT): (motor: ExMotor) => void {
+  const sizes = new Map<ExMotor, number>();
+  let used = 0;
+  return motor => {
+    let size = sizes.get(motor);
+    if (size === undefined) sizes.set(motor, size = JSON.stringify(motor).length);
+    used += size;
+    if (used > limit) {
+      throw new Error(`The motors stored in this design are too large to open: counted for every mount and flight configuration that uses them, they pass the limit of ${limit.toLocaleString('en-US')} characters. Remove configurations you do not need, or use a motor file with fewer thrust points, and save the design again.`);
+    }
+  };
+}
+
+/** Count the escaped UTF-8 representation without allocating an archive-sized escaped copy. */
+function archivedTextFits(raw: string): boolean {
+  if (raw.length > MAX_EX_ARCHIVE_BYTES) return false;
+  const encoder = new TextEncoder();
+  let bytes = 0;
+  for (let start = 0; start < raw.length;) {
+    let end = Math.min(start + 16_384, raw.length);
+    const last = raw.charCodeAt(end - 1);
+    if (end < raw.length && last >= 0xd800 && last <= 0xdbff) end++;
+    bytes += encoder.encode(escapeXml(raw.slice(start, end))).length;
+    if (bytes > MAX_EX_ARCHIVE_BYTES) return false;
+    start = end;
+  }
+  return true;
+}
 
 /** Deterministic bounded name; full identity comparison handles hash collisions. */
 function snapshotId(identity: string, motor: ExMotor): string {
@@ -108,6 +146,12 @@ export function archiveExMotors(
     } else if (!spec && !ref.exMotorMissing) {
       motor = validArchivedExMotor(captured) ? captured : current;
     }
+    const textRefusal = exMotorTextRefusal(motor);
+    if (textRefusal) {
+      ids.set(ref, null);
+      cautionNote(notes, 'export-loss', `EX motor ${name}: ${textRefusal}; saved the design without this motor.`);
+      continue;
+    }
     if (!validArchivedExMotor(motor)) {
       ids.set(ref, null);
       cautionNote(notes, 'export-loss', `EX motor ${name}: no valid loaded snapshot remains; saved the design without this motor.`);
@@ -139,7 +183,7 @@ export function archiveExMotors(
     if (definitions.has(id)) id = snapshotId(identity, motor);
     const base = id;
     for (let n = 2; definitions.has(id); n++) id = boundedExId(base, `~${n}`);
-    const definition = { ...motor, motorId: id,
+    const definition = { ...knownExMotorFields(motor), motorId: id,
       ...(id !== motor.motorId ? { libraryMotorId: motor.libraryMotorId ?? motor.motorId } : {}) };
     const size = new TextEncoder().encode(escapeXml(JSON.stringify(definition))).length + 1;
     if (definitions.size >= MAX_EMBEDDED_EX_MOTORS || bytes + size > MAX_EX_ARCHIVE_BYTES) {
@@ -162,13 +206,13 @@ export function readArchivedExMotors(rocket: XmlElement, notes: string[]): Map<s
   try {
     if (elements.length !== 1 || elements[0]!.getAttribute('version') !== '1') throw new Error('unsupported or repeated extension');
     const raw = elements[0]!.textContent ?? '';
-    if (raw.length > MAX_EX_ARCHIVE_BYTES || new TextEncoder().encode(escapeXml(raw)).length > MAX_EX_ARCHIVE_BYTES) throw new Error('over the 16 MiB disk archive limit');
+    if (!archivedTextFits(raw)) throw new Error('over the 16 MiB disk archive limit');
     const value: unknown = JSON.parse(raw);
     if (!Array.isArray(value) || value.length > MAX_EMBEDDED_EX_MOTORS) throw new Error('invalid motor list or over 1024 motors');
     const ids = new Set<string>();
     const duplicates = new Set<string>();
     for (const m of value) {
-      if (!m || typeof m !== 'object' || typeof m.motorId !== 'string') continue;
+      if (!m || typeof m !== 'object' || typeof m.motorId !== 'string' || m.motorId.length > MAX_EX_MOTOR_ID_LENGTH) continue;
       if (ids.has(m.motorId)) duplicates.add(m.motorId);
       ids.add(m.motorId);
     }
@@ -178,19 +222,18 @@ export function readArchivedExMotors(rocket: XmlElement, notes: string[]): Map<s
       const designation = typeof m?.designation === 'string' ? m.designation : '';
       const name = /[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(designation)
         ? noteField(designation, 160).trim() || '(unnamed)' : '(unnamed)';
-      const duplicate = duplicates.has(m?.motorId);
+      const id = m?.motorId;
+      const duplicate = typeof id === 'string' && id.length <= MAX_EX_MOTOR_ID_LENGTH && duplicates.has(id);
       const beyond = !duplicate && exMotorBeyondLimits(m);
       const reason = duplicate ? 'shared library id; the mount cannot identify which motor it means'
-        : exMotorBeyondLimits(m) ? 'its mass, size or thrust is beyond the numbers the simulator can handle'
-        : m && exMotorTextTooLong(m) ? EX_TEXT_LIMIT_NOTE
-        : exMotorBulkTooLarge(m) ? 'its definition holds far more data than its thrust curve needs'
-        : !validExMotorFields(m) ? `invalid definition, non-finite value, or over ${MAX_EX_MOTOR_SAMPLES} samples per motor`
-        : !validArchivedExMotor(m) ? exMotorFlightProblem(m) : null;
+        : beyond ? 'its mass, size or thrust is beyond the numbers the simulator can handle'
+        : exMotorTextRefusal(m) ?? (!validExMotorFields(m) ? `invalid definition, non-finite value, or over ${MAX_EX_MOTOR_SAMPLES} samples per motor`
+          : !validArchivedExMotor(m) ? exMotorFlightProblem(m) : null);
       if (reason) {
         if (!duplicate || !namedDuplicates.has(name)) cautionNote(notes, 'I15.embedded-ex-refused', `Embedded EX motor ${name} was not loaded: ${reason}. ${beyond ? 'Correct its source file or choose another motor before flying.' : 'Re-import its original .eng, .rse or .txt file.'}`);
         if (duplicate) namedDuplicates.add(name);
       }
-      else usable.push(m as ExMotor);
+      else usable.push(knownExMotorFields(m as ExMotor));
     }
     return new Map(usable.map(m => [m.motorId, repairStoredExMotor(m, notes)]));
   } catch (error) {

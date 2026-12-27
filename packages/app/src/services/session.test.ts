@@ -503,6 +503,25 @@ describe('closure lane persisted records', () => {
     expect(loaded.importedDocument?.storedSimulations).toEqual(Array.isArray(storedSimulations) ? [good] : []);
     expect(loaded.treeRestoreNotes?.join(' ')).toContain('simulation');
   });
+  it('Dec26:S1a-2 drops an imported summary with an oversized configuration ID', () => {
+    const good = { name: 'Readable', configId: 'x'.repeat(1024), data: { maxAltitude: 100 } };
+    const bad = { ...good, name: 'Oversized', configId: good.configId + 'x' };
+    localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(),
+      importedDocument: { name: 'Imported', storedSimulations: [bad, good] } }));
+    const restored = loadSession();
+    expect(restored?.importedDocument?.storedSimulations).toEqual([good]);
+    expect(restored?.treeRestoreNotes).toContain('Unreadable imported simulation records were removed.');
+  });
+  it('Dec26:S1a-2 drops a desktop prediction with an oversized configuration ID and keeps its siblings', () => {
+    const first = { name: 'First', configId: null, data: { maxAltitude: 100 } };
+    const last = { ...first, name: 'Last', configId: 'x'.repeat(1024) };
+    const bad = { ...last, name: 'Oversized', configId: last.configId + 'x' };
+    localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(),
+      importedDocument: { name: 'Imported', storedSimulations: [], desktopPredictions: [first, bad, last] } }));
+    const restored = loadSession();
+    expect(restored?.importedDocument?.desktopPredictions).toEqual([first, last]);
+    expect(restored?.treeRestoreNotes).toContain('Unreadable imported simulation records were removed.');
+  });
   it('Dec21:S1a-b2 retains the desktop delay basis when the saved primary delay is damaged', () => {
     localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), importedDocument: {
       name: 'Imported', storedSimulations: [{ name: 'Flight', configId: 'c', data: {
@@ -687,6 +706,25 @@ describe('audit 2026-10-11 persisted state', () => {
     const cfg = { id: 'kept', name: 'Kept', motors: {} };
     localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), savedConfigs: [null, cfg] }));
     expect(loadSession()?.savedConfigs).toEqual([cfg]);
+  });
+
+  it('Dec26:S1a-2 clears a long configuration ID and keeps readable siblings', () => {
+    const id = 'x'.repeat(1025);
+    const kept = { id: 'kept', name: 'Kept', motors: {} };
+    localStorage.setItem('online-openrocket.session.v1', JSON.stringify({
+      ...state(), activeConfigId: id, savedConfigs: [{ id, name: 'Long', motors: {} }, kept],
+    }));
+    const restored = loadSession();
+    expect(restored?.savedConfigs).toEqual([kept]);
+    expect(restored?.activeConfigId).toBeNull();
+  });
+
+  it('Dec26:S1a-2 drops the stored Auto delays keyed by an oversized configuration ID', () => {
+    const id = 'x'.repeat(1024);
+    localStorage.setItem('online-openrocket.session.v1', JSON.stringify({
+      ...state(), flownAutoDelays: { [id]: { mount: 5 }, [id + 'x']: { mount: 3 } },
+    }));
+    expect(loadSession()?.flownAutoDelays).toEqual({ [id]: { mount: 5 } });
   });
 
   const unreadableConfigs = [

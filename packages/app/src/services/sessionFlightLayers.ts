@@ -5,7 +5,7 @@ import { appendNotes, carryFlags, cautionNote, noteFlags } from './importNotes.j
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { applyFieldLimit, canonicalEnum, fieldLimit, SEPARATION_EVENT_VALUES } from '../tree/schema.js';
 import type { OrkMotorRef } from './orkFile.js';
-import { validStoredExDefinition } from './exMotors.js';
+import { knownExMotorFields, validExMotor, validStoredExDefinition } from './exMotors.js';
 import { noticeNumber } from '../prefs/units.js';
 import { noteField } from './noteField.js';
 import { nameOr } from '../tree/treeModel.js';
@@ -138,6 +138,7 @@ export function sanitizeSessionFlightLayers(input: SessionState): SessionState {
       const ref = entry as unknown as OrkMotorRef;
       const delay = ref.ignitionDelay;
       const clean = delay === undefined || delay >= 0 ? ref : { ...ref, ignitionDelay: restoreDelay(delay, 'ignition', id) };
+      if (validExMotor(clean.exDefinition)) return { ...clean, exDefinition: knownExMotorFields(clean.exDefinition) };
       if (clean.exDefinition === undefined || validStoredExDefinition(clean.exDefinition)) return clean;
       const { exDefinition: _unreadable, ...retained } = clean;
       definitionsRemoved = true;

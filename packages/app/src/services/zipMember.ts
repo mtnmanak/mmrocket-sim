@@ -84,6 +84,7 @@ export class InflatedFileTooLargeError extends Error {
  * 10,000 refuses nothing genuine while bounding the walk to milliseconds.
  */
 export const MAX_ZIP_ENTRIES = 10_000;
+const MAX_DIRECTORY_RECORDS = 2 * MAX_ZIP_ENTRIES;
 
 /**
  * The fixed part of a central-directory record (APPNOTE 4.3.12), before its
@@ -140,6 +141,14 @@ function readCentralDirectory(d: Uint8Array, kind: string): ZipEntry[] {
   const first = Math.max(0, d.length - 22 - 65535);
   let error: Error | undefined;
   let empty = false;
+  const offsets: number[] = [];
+  let remainingRecords = MAX_DIRECTORY_RECORDS;
+  let remainingFieldBytes = d.length;
+  const budgetError = new Error(`This archive's directory requires more than the limit of ${MAX_DIRECTORY_RECORDS.toLocaleString('en-US')} record checks or ${d.length.toLocaleString('en-US')} bytes of directory fields.`);
+  const chargeFields = (bytes: number) => {
+    remainingFieldBytes -= bytes;
+    if (remainingFieldBytes < 0) throw budgetError;
+  };
   for (let e = d.length - 22; e >= first; e--) {
     if (b4(d, e) !== SIG_EOCD || e + 22 + b2(d, e + 20) !== d.length) continue;
     let count = b2(d, e + 8);
@@ -171,9 +180,24 @@ function readCentralDirectory(d: Uint8Array, kind: string): ZipEntry[] {
     } else {
       // A plausible record in the comment can still point to a damaged directory.
       try {
-        return readDirectoryEntries(d, count, offset, end, damaged);
+        // Dec26:S1a-g1: reject bad spans before reading names or ZIP64 fields.
+        let o = offset;
+        for (let i = 0; i < count; i++) {
+          if (remainingRecords-- === 0) throw budgetError;
+          if (o + CD_RECORD_BYTES > end || b4(d, o) !== SIG_CENTRAL) {
+            throw damaged(`directory entry ${i + 1} of ${count} is missing`);
+          }
+          offsets[i] = o;
+          o += CD_RECORD_BYTES + b2(d, o + 28) + b2(d, o + 30) + b2(d, o + 32);
+          if (o > end) throw damaged(`directory entry ${i + 1} of ${count} runs past the end of the central directory`);
+        }
+        // APPNOTE 4.3.13: one optional directory digital-signature record.
+        if (o + 6 <= end && b4(d, o) === SIG_DIGITAL_SIGNATURE) o += 6 + b2(d, o + 4);
+        if (o !== end) throw damaged('its central directory has invalid bounds');
+        return readDirectoryEntries(d, count, offsets, damaged, chargeFields);
       } catch (cause) {
         if (!(cause instanceof Error)) throw cause;
+        if (cause === budgetError) throw error ? new Error(`${error.message} ${cause.message}`) : cause;
         error ??= cause;
       }
     }
@@ -186,20 +210,14 @@ function readCentralDirectory(d: Uint8Array, kind: string): ZipEntry[] {
  * Walk the central directory within the validated span. ZIP64 extra fields
  * and the UTF-8 name flag follow fflate's entry reader.
  */
-function readDirectoryEntries(d: Uint8Array, count: number, offset: number, end: number, damaged: (why: string) => Error): ZipEntry[] {
+function readDirectoryEntries(d: Uint8Array, count: number, offsets: readonly number[],
+  damaged: (why: string) => Error, chargeFields: (bytes: number) => void): ZipEntry[] {
   const entries: ZipEntry[] = [];
-  let o = offset;
   for (let i = 0; i < count; i++) {
-    if (o + CD_RECORD_BYTES > end || b4(d, o) !== SIG_CENTRAL) {
-      throw damaged(`directory entry ${i + 1} of ${count} is missing`);
-    }
+    const o = offsets[i]!;
     const nameStart = o + CD_RECORD_BYTES;
     const extraStart = nameStart + b2(d, o + 28);
     const extraEnd = extraStart + b2(d, o + 30);
-    const next = extraEnd + b2(d, o + 32); // + the entry comment
-    if (next > end) {
-      throw damaged(`directory entry ${i + 1} of ${count} runs past the end of the central directory`);
-    }
     let size = b4(d, o + 20);
     let originalSize = b4(d, o + 24);
     let localHeader = b4(d, o + 42);
@@ -212,11 +230,13 @@ function readDirectoryEntries(d: Uint8Array, count: number, offset: number, end:
       // present only when its 32-bit field is saturated (fflate `z64hs`).
       let found = false;
       for (let x = extraStart; x + 4 <= extraEnd; x += 4 + b2(d, x + 2)) {
+        chargeFields(4);
         const fieldEnd = x + 4 + b2(d, x + 2);
         if (fieldEnd > extraEnd) throw damaged(`directory entry ${i + 1} has a truncated zip64 extra field`);
         if (b2(d, x) !== 1) continue;
         const required = 8 * (Number(wideOriginal) + Number(wideSize) + Number(wideOffset));
         if (b2(d, x + 2) < required) throw damaged(`directory entry ${i + 1} has truncated zip64 sizes`);
+        chargeFields(required);
         if (wideOriginal) originalSize = b8(d, x + 4);
         if (wideSize) size = b8(d, x + 4 + 8 * Number(wideOriginal));
         if (wideOffset) localHeader = b8(d, x + 4 + 8 * (Number(wideOriginal) + Number(wideSize)));
@@ -226,20 +246,21 @@ function readDirectoryEntries(d: Uint8Array, count: number, offset: number, end:
       if (!found) throw damaged(`directory entry ${i + 1} of ${count} has no zip64 sizes`);
     }
     entries.push({
-      name: strFromU8(d.subarray(nameStart, extraStart), !(b2(d, o + 8) & 0x800)),
+      name: '',
       compression: b2(d, o + 10),
       size,
       originalSize,
       crc: b4(d, o + 16),
       localHeader,
     });
-    o = next;
   }
-  // APPNOTE 4.3.13: an optional digital-signature record (PK\5\5, a 2-byte
-  // size, then that many bytes) may close the central directory. Allow one
-  // well-formed record, then require the walk to end exactly at the span end.
-  if (o + 6 <= end && b4(d, o) === SIG_DIGITAL_SIGNATURE) o += 6 + b2(d, o + 4);
-  if (o !== end) throw damaged('its central directory has invalid bounds');
+  for (let i = 0; i < count; i++) {
+    const o = offsets[i]!;
+    const length = b2(d, o + 28);
+    chargeFields(length);
+    const start = o + CD_RECORD_BYTES;
+    entries[i]!.name = strFromU8(d.subarray(start, start + length), !(b2(d, o + 8) & 0x800));
+  }
   return entries;
 }
 

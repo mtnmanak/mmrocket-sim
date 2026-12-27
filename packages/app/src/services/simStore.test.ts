@@ -77,6 +77,18 @@ it('drops only invalid optional mount metadata from restored runs', () => {
   expect(restored!.batchMounts![1]).toEqual(goodBatch);
 });
 
+it('Dec26:S1a-2 drops an oversized stored configuration ID and keeps the run', () => {
+  const id = 'x'.repeat(1024);
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([
+    mkRun('oversized', { flightConfigId: id + 'x' }),
+    mkRun('readable', { flightConfigId: id }),
+  ]));
+  const [oversized, readable] = loadRuns();
+  expect(oversized?.id).toBe('oversized');
+  expect(oversized).not.toHaveProperty('flightConfigId');
+  expect(readable?.flightConfigId).toBe(id);
+});
+
 it('Dec21:S1d-10 drops malformed saved paths and fingerprints while retaining motor IDs', () => {
   const delay = testResolution([['a', testMotor()], ['b', testMotor()]], [5, 5]);
   const mountPath = 'mp1:stage[0]/bodytube[0]/innertube[0]';

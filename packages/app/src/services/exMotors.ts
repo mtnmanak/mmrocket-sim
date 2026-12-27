@@ -9,12 +9,12 @@ import { backUpUnreadableStore } from './storeBackup.js';
 import { parseXml, type XmlElement } from './xmlParse.js';
 import { usableMotorMasses } from './motorMass.js';
 import { delayOptions } from './motorDelayPolicy.js';
-import { EX_MOTOR_COUNT_NOTE, EX_SAMPLE_LIMIT_NOTE, MAX_EX_IMPORT_MOTORS, MAX_EX_MOTOR_SAMPLES, MAX_EX_TEXT_LENGTH } from './exMotorLimits.js';
+import { EX_MOTOR_COUNT_NOTE, EX_SAMPLE_LIMIT_NOTE, EX_TEXT_LIMIT_NOTE, MAX_EX_IMPORT_MOTORS, MAX_EX_MOTOR_SAMPLES, MAX_EX_TEXT_LENGTH } from './exMotorLimits.js';
 import type { MotorSpec } from '@online-openrocket/engine';
 
 /** Delay belongs to each mount; this is the exact curve the design loaded. */
 export type ExFlightSnapshot = Omit<MotorSpec, 'ejectionDelay'>;
-const MAX_EX_MOTOR_ID_LENGTH = 1024;
+export const MAX_EX_MOTOR_ID_LENGTH = 1024;
 
 /** Preserve a readable prefix while reserving room for any collision suffix. */
 export function boundedExId(id: string, suffix = ''): string {
@@ -211,21 +211,40 @@ export function exMotorBeyondLimits(v: unknown): boolean {
       || (Array.isArray(snap['masses']) && snap['masses'].some((m: unknown) => over(m, MAX_STATED_MASS_KG)))));
 }
 
-/**
- * Every mount and configuration that uses a design's own motor copies its definition,
- * so its text is bounded before that: a few kilobytes of ZIP could otherwise cost
- * minutes. exMotorBulkTooLarge bounds whatever else a stored definition holds.
- */
-export function exMotorTextTooLong(v: Partial<Record<keyof ExMotor, unknown>>): boolean {
-  return [v.designation, v.realManufacturer, v.delays].some(text => typeof text === 'string' && text.length > MAX_EX_TEXT_LENGTH);
+/** Dec26:S1c-g1: text has a separate limit from curve points. */
+export function exMotorTextRefusal(v: unknown): string | null {
+  if (!record(v)) return null;
+  const tooLong = (value: unknown) => typeof value === 'string' && value.length > MAX_EX_TEXT_LENGTH;
+  if ([v['designation'], v['realManufacturer'], v['delays']].some(tooLong)) return EX_TEXT_LIMIT_NOTE;
+  const limit = `${MAX_EX_TEXT_LENGTH.toLocaleString('en-US')} characters`;
+  const snapshot = v['flightSnapshot'];
+  if (record(snapshot) && tooLong(snapshot['designation'])) return `its loaded name is longer than ${limit}`;
+  if (typeof v['motorId'] === 'string' && v['motorId'].length > MAX_EX_MOTOR_ID_LENGTH) {
+    return `its motor ID is longer than ${MAX_EX_MOTOR_ID_LENGTH.toLocaleString('en-US')} characters`;
+  }
+  if (tooLong(v['libraryMotorId'])) return `its library ID is longer than ${limit}`;
+  return null;
 }
 
-export function exMotorBulkTooLarge(v: unknown): boolean {
-  if (!record(v)) return false;
-  const count = (list: unknown) => Array.isArray(list) ? list.length : 0;
-  const snap = v['flightSnapshot'];
-  const points = count(v['samples']) + (record(snap) ? count(snap['times']) : 0);
-  return JSON.stringify(v).length > 16_384 + 256 * points;
+/** Keep just the fields read by the motor loader, curve repair and exporter. */
+export function knownExMotorFields(ex: ExMotor): ExMotor {
+  const { motorId, libraryMotorId, designation, realManufacturer, diameter, length, totalWeightG, propWeightG,
+    delays, samples, sampleMassesKg, cgXM, exitDiameterM, source, addedAt, origin, flightSnapshot } = ex;
+  // Old arrays can carry an invalid mass on a discarded point. Preserve the
+  // aligned values while leaving a scalar placeholder for the repair checks.
+  const numericMasses = (values: number[]) => values.every(Number.isFinite)
+    ? values : values.map(value => finite(value) ? value : NaN);
+  const snapshot = flightSnapshot && {
+    designation: flightSnapshot.designation, diameter: flightSnapshot.diameter, length: flightSnapshot.length,
+    times: flightSnapshot.times, thrusts: flightSnapshot.thrusts, masses: numericMasses(flightSnapshot.masses), cgX: flightSnapshot.cgX,
+  };
+  // In the order in which the readers write them, so that a saved file stays the same text.
+  return { motorId, designation, realManufacturer, diameter, length, totalWeightG, propWeightG, delays,
+    samples: samples.map(({ time, thrust }) => ({ time, thrust })),
+    ...(sampleMassesKg !== undefined ? { sampleMassesKg: Array.isArray(sampleMassesKg) ? numericMasses(sampleMassesKg) : [] } : {}),
+    ...(cgXM !== undefined ? { cgXM } : {}), ...(exitDiameterM !== undefined ? { exitDiameterM } : {}),
+    source, addedAt, ...(origin === 'design-file' ? { origin } : {}), ...(snapshot ? { flightSnapshot: snapshot } : {}),
+    ...(typeof libraryMotorId === 'string' ? { libraryMotorId } : {}) };
 }
 
 /** A stored source at the raw limit may gain an origin when loaded, as in v0.227. */
@@ -371,7 +390,7 @@ function readExLibrary(includeCurves: boolean): ExLibraryEntry[] {
     if (!Array.isArray(list)) return [];
     return list.flatMap((value: unknown) => {
       if (!validExMotorIdentity(value)) return [];
-      if (includeCurves && validExMotor(value)) return [libraryMotor(value)];
+      if (includeCurves && validExMotor(value)) return [libraryMotor(knownExMotorFields(value))];
       // Export metadata only: never expose rejected curves to a motor loader.
       return [{ motorId: value.motorId, designation: value.designation, realManufacturer: value.realManufacturer,
         ...('delays' in value && typeof value.delays === 'string' ? { delays: value.delays } : {}) }];
@@ -492,7 +511,7 @@ export function loadExMotors(notes?: string[], units: UnitSelection = INITIAL_UN
         } else {
           firstById.set(value.motorId, value);
         }
-        valid.push(repairStoredExMotor(libraryMotor(entry), notes));
+        valid.push(repairStoredExMotor(libraryMotor(knownExMotorFields(entry)), notes));
         continue;
       }
       // The browser reports these once on opening; routine library lookups
