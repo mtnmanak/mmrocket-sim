@@ -8,7 +8,7 @@ import { arrowPan, startsGesture, wheelZoomFactor } from '../chartPanZoom.js';
 import { FIN_VIEW_W as VIEW_W, FIN_VIEW_H as VIEW_H, fitFin as makeTransform,
   finToScreen as toScreen, screenToFin as toModel, panFin, zoomFin,
   type FinTransform as Transform } from './finViewport.js';
-import { NumField } from './NumField.js';
+import { NumField, type NumFieldTransaction } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
 
 /**
@@ -104,9 +104,10 @@ function distToSegment(p: [number, number], a: [number, number], b: [number, num
   return Math.sqrt(px * px + py * py);
 }
 
-export function FinPointsEditor({ points, onChange }: {
+export function FinPointsEditor({ points, onChange, numericEdit }: {
   points: FinPoint[];
-  onChange: (next: FinPoint[]) => void;
+  onChange: (next: FinPoint[], editing?: boolean) => unknown;
+  numericEdit?: NumFieldTransaction;
 }) {
   if (points.length > MAX_FIN_OUTLINE_POINTS) return (
     <div style={{ marginTop: 10 }}>
@@ -114,13 +115,10 @@ export function FinPointsEditor({ points, onChange }: {
       <p className="fin-points-alert" role="alert">{finOutlineProblem(points)}</p>
     </div>
   );
-  return <EditableFinPoints points={points} onChange={onChange} />;
+  return <EditableFinPoints points={points} onChange={onChange} numericEdit={numericEdit} />;
 }
 
-function EditableFinPoints({ points, onChange }: {
-  points: FinPoint[];
-  onChange: (next: FinPoint[]) => void;
-}) {
+function EditableFinPoints({ points, onChange, numericEdit }: Parameters<typeof FinPointsEditor>[0]) {
   const { prefs } = usePrefs();
   const committed: FinPoint[] = points.length >= 3 ? points : STARTER_OUTLINE;
 
@@ -170,6 +168,7 @@ function EditableFinPoints({ points, onChange }: {
   const [hotRow, setHotRow] = useState<number | null>(null);
   // Why the last edit was refused, shown under the table (null = nothing wrong).
   const [refused, setRefused] = useState<string | null>(null);
+  const coordinateRefusal = useRef<string | null>(null);
   const previousPoints = useRef(points);
   const emittedPoints = useRef<FinPoint[] | null>(null);
   useLayoutEffect(() => {
@@ -211,17 +210,23 @@ function EditableFinPoints({ points, onChange }: {
    * refusing every edit would trap the user in the exact state they are trying
    * to edit their way out of. Then we let the edit through and just say so.
    */
-  const commit = (next: FinPoint[]): boolean => {
-    if (next.length > MAX_FIN_OUTLINE_POINTS) {
-      setRefused(finOutlineProblem(next, prefs.units));
+  const commit = (next: FinPoint[], editing?: boolean, deferRefusal = false): boolean => {
+    const refuse = (reason: string | null): false => {
+      // The draft already has aria-invalid. Speak the reason once, when the
+      // edit ends and the message can say what happened to the coordinate.
+      if (deferRefusal) coordinateRefusal.current = reason;
+      else setRefused(reason && `${reason} The fin is unchanged.`);
       return false;
+    };
+    coordinateRefusal.current = null;
+    if (next.length > MAX_FIN_OUTLINE_POINTS) {
+      return refuse(finOutlineProblem(next, prefs.units));
     }
     // The coordinate limit holds even on an outline that arrived broken: the
     // legacy escape below must not admit a new point beyond it (overflow).
     const outside = (pts: FinPoint[]) => pts.some(p => Math.abs(p[0]!) > MAX_DIMENSION_M || Math.abs(p[1]!) > MAX_DIMENSION_M);
     if (outside(next) && !outside(committed)) {
-      setRefused(`A point exceeds the fin coordinate limit of ${noticeQuantity('length', MAX_DIMENSION_M, prefs.units)}.`);
-      return false;
+      return refuse(`A point exceeds the fin coordinate limit of ${noticeQuantity('length', MAX_DIMENSION_M, prefs.units)}.`);
     }
     const problem = outlineProblem(next, prefs.units);
     const excess = (pts: FinPoint[]) => [0, 1].map(axis => pts
@@ -229,13 +234,11 @@ function EditableFinPoints({ points, onChange }: {
     const before = excess(committed);
     const worsensLimit = excess(next).some((values, axis) => values.some((v, i) => v > (before[axis]![i] ?? 0)));
     if (problem && (!committedProblem || worsensLimit || (finOutlineProblem(next, prefs.units) && !finOutlineProblem(committed, prefs.units)))) {
-      setRefused(problem);
-      return false;
+      return refuse(problem);
     }
     setRefused(null);
     emittedPoints.current = next;
-    onChange(next);
-    return true;
+    return (numericEdit && editing !== undefined ? onChange(next, editing) : onChange(next)) !== false;
   };
 
   const clientToSvg = useCallback((e: { clientX: number; clientY: number }): [number, number] => {
@@ -468,8 +471,26 @@ function EditableFinPoints({ points, onChange }: {
   };
   const tableStep = niceStep(siToUi('length', lenSym, 0.001));
 
-  const setPoint = (i: number, axis: 0 | 1, uiValue: number) => {
-    if (!Number.isFinite(uiValue)) return;
+  const pointEdit = (i: number, axis: 0 | 1) => ({
+    ...numericEdit,
+    onEditRollback: numericEdit && ((before: FinPoint[] | undefined) => {
+      const restored = numericEdit.onEditRollback();
+      if (restored) emittedPoints.current = before ?? null;
+      return restored;
+    }),
+    restore: { value: points, apply: (before: FinPoint[]) => {
+      emittedPoints.current = before;
+      onChange(before);
+    } },
+    onRefusedBlur: (restored: boolean, refusedByCaller: boolean) => {
+      const reason = (refusedByCaller ? coordinateRefusal.current : null) ?? 'That coordinate was refused.';
+      setRefused(`${reason}${restored ? ' The previous coordinate was restored.' : ''}`);
+    },
+    onCommit: (uiValue: number | null, editing: boolean, typing: boolean) =>
+      uiValue !== null && setPoint(i, axis, uiValue, editing, typing),
+  });
+  const setPoint = (i: number, axis: 0 | 1, uiValue: number, editing: boolean, typing: boolean) => {
+    if (!Number.isFinite(uiValue)) return false;
     const next = committed.map((p, j) => {
       if (j !== i) return [...p] as FinPoint;
       const q: FinPoint = [...p];
@@ -477,7 +498,7 @@ function EditableFinPoints({ points, onChange }: {
       return constrain(i, q, committed.length);
     });
     next[0] = [0, 0];
-    commit(next);
+    return commit(next, editing, editing && typing);
   };
 
   const addPoint = () => {
@@ -592,7 +613,7 @@ function EditableFinPoints({ points, onChange }: {
                         aria-label={`Point ${i + 1} x (fixed at the root leading edge)`} />
                     : <NumField value={toUi(p[0])} step={tableStep} allowNegative
                         ariaLabel={`Point ${i + 1} x`}
-                        onCommit={(v) => { if (v !== null) setPoint(i, 0, v); }} />}
+                        {...pointEdit(i, 0)} />}
                 </td>
                 <td>
                   {first || last
@@ -601,7 +622,7 @@ function EditableFinPoints({ points, onChange }: {
                         title={last ? 'Trailing corner stays on the body (y = 0)' : undefined} />
                     : <NumField value={toUi(p[1])} step={tableStep}
                         ariaLabel={`Point ${i + 1} y`}
-                        onCommit={(v) => { if (v !== null) setPoint(i, 1, v); }} />}
+                        {...pointEdit(i, 1)} />}
                 </td>
                 <td>
                   {!last && <button className="file-btn" aria-label={`Insert after point ${i + 1}`}
@@ -634,7 +655,7 @@ function EditableFinPoints({ points, onChange }: {
       <div className="fin-points-alert" role="alert">
         {(refused || shownProblem) && (
           <p style={{ fontSize: 11, color: 'var(--status-serious)', margin: '6px 0 0' }}>
-            {refused ?? shownProblem}{refused !== null ? ' The fin is unchanged.' : ''}
+            {refused ?? shownProblem}
           </p>
         )}
       </div>

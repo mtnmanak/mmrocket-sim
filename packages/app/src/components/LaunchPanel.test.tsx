@@ -15,7 +15,7 @@ import { importCdx1 } from '../services/rasaeroFile.js';
 import pressureFixture from '../services/__fixtures__/vb38-dragstudy02.CDX1?raw';
 import { fmtSi } from '../prefs/units.js';
 import { applyProposal, carryWeatherProvenance, undoApply, type WeatherSnapshot } from '../services/weatherSnapshot.js';
-import { profileSurface } from '../services/windProfile.js';
+import { editProfileSurface, profileSurface } from '../services/windProfile.js';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -225,6 +225,97 @@ function renderConditions(over: Partial<typeof DEFAULT_CONDITIONS>, flownAtmosph
   });
   return host.querySelector('[data-caution="pad-pressure"]');
 }
+
+function editConditions(initial = DEFAULT_CONDITIONS) {
+  const show = (value: LaunchConditions) => {
+    lastLaunch = value;
+    root.render(<PrefsProvider><LaunchPanel value={value} onChange={show} onLaunch={() => {}} simulating={false} canLaunch /></PrefsProvider>);
+  };
+  act(() => show(initial));
+  return show;
+}
+
+const typeLaunch = (box: HTMLInputElement, ...texts: string[]) => {
+  for (const text of texts) act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, text);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+
+it.each([false, true])('Dec21:S3b-b5 restores site altitude and derived air after Tab (pressure unit changed: %s)', changePressureUnit => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { altitude: 'm' } }));
+  const initial = { ...DEFAULT_CONDITIONS, launchAltitudeM: 310.1234567890123, pressureHPa: null, temperatureC: null };
+  editConditions(initial);
+  const site = launchBox('Site altitude')!;
+  const temperature = launchBox('Temperature')!;
+  const pressure = launchBox('Station pressure')!;
+  const airBefore = [temperature.placeholder, pressure.placeholder];
+  act(() => site.focus());
+  typeLaunch(site, '1', '12', '120', '1200', '12000');
+  expect(lastLaunch!.launchAltitudeM).toBe(1200);
+  expect([temperature.placeholder, pressure.placeholder]).not.toEqual(airBefore);
+  expect(site.getAttribute('aria-invalid')).toBe('true');
+  const notice = site.closest('.field')!.querySelector('[role="status"]')!;
+  expect(notice.textContent).toBe('');
+  if (changePressureUnit) act(() => {
+    const prefsKey = 'online-openrocket.prefs.v1';
+    localStorage.setItem(prefsKey, JSON.stringify({ units: { altitude: 'm', pressure: 'inHg' } }));
+    window.dispatchEvent(new StorageEvent('storage', { key: prefsKey, storageArea: localStorage }));
+    expect(document.activeElement).toBe(site);
+  });
+  act(() => temperature.focus()); // The next focus target after the site field.
+  expect(lastLaunch).toEqual(initial);
+  expect(temperature.placeholder).toBe(airBefore[0]);
+  expect(pressure.placeholder).toBe(changePressureUnit
+    ? fmtSi('pressure', 'inHg', isaPressurePa(initial.launchAltitudeM)) : airBefore[1]);
+  expect(site.closest('.field')!.querySelector('[role="status"]')).toBe(notice);
+  expect(notice.textContent).toContain('The previous altitude was restored.');
+});
+
+it('Dec21:S3b-b5 retires an altitude refusal after stepping away and back', () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { altitude: 'm' } }));
+  editConditions();
+  const site = launchBox('Site altitude')!;
+  act(() => site.focus());
+  typeLaunch(site, '1200', '12000');
+  act(() => site.blur());
+  const field = site.closest('.field')!;
+  const notice = field.querySelector('[role="status"]')!;
+  expect(notice.textContent).toContain('The previous altitude was restored.');
+  act(() => field.querySelector<HTMLButtonElement>('[aria-label="Increment"]')!.click());
+  expect(notice.textContent).toBe('');
+  act(() => field.querySelector<HTMLButtonElement>('[aria-label="Decrement"]')!.click());
+  expect(site.value).toBe(String(DEFAULT_CONDITIONS.launchAltitudeM));
+  expect(notice.textContent).toBe('');
+});
+
+it.each([
+  { start: 0, aloft: 4, keys: ['1', '12'] },
+  { start: 0, aloft: 4, keys: ['1', '0'] },
+  { start: 5, aloft: 7.3, keys: ['1', '5'] },
+  { start: 5, aloft: 7.3, keys: ['0', '0.5'], gust: true },
+  { start: 5, aloft: 7.3, keys: ['1', '12', '120'], outside: true },
+])('num270 applies $keys to the starting wind profile (pad $start, aloft $aloft, gust $gust, outside $outside)', ({ start, aloft, keys, gust, outside }) => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { windspeed: 'm/s' } }));
+  const windStdDev = gust ? 0.5 : 0;
+  const conditions = (pad: number, high: number): LaunchConditions => ({ ...DEFAULT_CONDITIONS, windAverage: pad, windStdDev,
+    windLevels: [{ altitude: 0, speed: pad, direction: 0, standardDeviation: windStdDev },
+      { altitude: 500, speed: high, direction: 0, standardDeviation: 0.1 }] });
+  const initial = conditions(start, aloft);
+  const external = { ...conditions(0, 8), launchAltitudeM: 120 };
+  const field = gust ? 'windStdDev' : 'windAverage';
+  const show = editConditions(initial);
+  const box = launchBox(gust ? 'Wind gusts' : 'Wind avg')!;
+  act(() => box.focus());
+  for (const [i, key] of keys.entries()) {
+    if (outside && i === 1) act(() => show(external));
+    typeLaunch(box, key);
+  }
+  act(() => box.blur());
+  const baseline = outside ? external : initial;
+  expect(lastLaunch).toEqual(editProfileSurface(baseline, { ...baseline, [field]: Number(keys.at(-1)) }));
+  localStorage.clear();
+});
 
 it('Dec21:S7b-10 explains why Wind avg needs room for a pad level', () => {
   const windLevels = [{ altitude: -10, speed: 4, direction: 0 },

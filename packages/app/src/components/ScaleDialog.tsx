@@ -95,6 +95,10 @@ export function ScaleDialog({
    * bug this replaces. A fourth entry point gets it for free.
    */
   const setFactorOffCatalogue = (f: number) => { setFactor(f); setTubeRow(''); };
+  const factorRestore = { value: { factor, tubeRow }, apply: (before: { factor: number; tubeRow: typeof tubeRow }) => {
+    setFactor(before.factor);
+    setTubeRow(before.tubeRow);
+  } };
 
   useEffect(() => {
     // `live` flag, copied from RecoverySizingPanel — the presets file is ~1.3 MB
@@ -313,6 +317,7 @@ export function ScaleDialog({
                 <NumField
                   id="scale-factor"
                   value={factor}
+                  restore={factorRestore}
                   onCommit={(v) => { if (v !== null && v > 0) setFactorOffCatalogue(v); }}
                   min={FACTOR_MIN}
                   max={FACTOR_MAX}
@@ -339,6 +344,7 @@ export function ScaleDialog({
               <NumField
                 id="scale-target"
                 value={siToUi('length', lenSym, targetD)}
+                restore={factorRestore}
                 onCommit={(v) => {
                   if (v === null || !(v > 0)) return;
                   const si = uiToSi('length', lenSym, v);
@@ -530,6 +536,15 @@ export function ScaleDialog({
                                   ariaLabel={`Custom mount bore for ${m.name}, ${prefs.units.motorDimensions}`}
                                   invalid={customBad(m)}
                                   value={siToUi('motorDimensions', prefs.units.motorDimensions, Number(custom[m.id]) / 1000)}
+                                  restore={{ value: { draft: custom[m.id]!, choice: choices[m.id] }, apply: before => {
+                                    setCustom(prev => lookupTable({ ...prev, [m.id]: before.draft }));
+                                    setChoices(prev => {
+                                      const next = lookupTable(prev);
+                                      if (before.choice) next[m.id] = before.choice;
+                                      else delete next[m.id];
+                                      return next;
+                                    });
+                                  } }}
                                   onCommit={value => {
                                     if (value === null) return;
                                     const mm = prefs.units.motorDimensions === 'mm' ? value : uiToSi('motorDimensions', prefs.units.motorDimensions, value) * 1000;

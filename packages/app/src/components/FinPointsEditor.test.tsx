@@ -155,6 +155,50 @@ const type = (el: HTMLInputElement, value: string) => {
 const alertText = () => host.querySelector('.fin-points-alert[role="alert"]')?.textContent ?? '';
 const outlineStroke = () => host.querySelector('polygon')!.getAttribute('stroke');
 
+it('num270 steps across refused focused fin coordinates and explains each refusal immediately', () => {
+  const points: FinPoint[] = [...GOOD.slice(0, 3), [0.03, 0.029], GOOD[3]!];
+  renderStateful(points);
+  const y = field('Point 4 y');
+  act(() => y.focus());
+  act(() => { y.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); });
+  expect(y.value).toBe('30');
+  expect(alertText()).toMatch(/cross|intersect/i);
+  expect(alertText()).toContain('The fin is unchanged.');
+  act(() => y.closest('.numfield')!.querySelector<HTMLButtonElement>('[aria-label="Increment"]')!.click());
+  expect(y.value).toBe('31');
+  expect(alertText()).toContain('The fin is unchanged.');
+  expect(committed).toEqual([]);
+  act(() => y.blur());
+  expect(y.value).toBe('29');
+});
+
+it('num270 says nothing when only a unit is typed after a coordinate', () => {
+  renderStateful(GOOD);
+  const y = field('Point 2 y');
+  act(() => y.focus());
+  type(y, `${y.value} mm`);
+  act(() => y.blur());
+  expect(alertText()).toBe('');
+  expect(committed).toEqual([]);
+});
+
+it('Dec21:S3b-b4 restores the exact outline after refusing the final coordinate', () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { length: 'mm' } }));
+  renderStateful(GOOD);
+  const height = field('Point 2 y');
+  act(() => height.focus());
+  for (const prefix of ['2', '26', '260', '2600']) type(height, prefix);
+  expect(committed.at(-1)?.[1]?.[1]).toBe(0.26);
+  const alert = host.querySelector('[role="alert"]')!;
+  expect(height.getAttribute('aria-invalid')).toBe('true');
+  expect(alert.textContent).toBe('');
+  act(() => height.blur());
+  expect(committed.at(-1)).toEqual(GOOD);
+  expect(height.value).toBe('30');
+  expect(host.querySelector('[role="alert"]')).toBe(alert);
+  expect(alert.textContent).toContain('The previous coordinate was restored.');
+});
+
 beforeEach(() => {
   localStorage.clear();
   host = document.createElement('div');

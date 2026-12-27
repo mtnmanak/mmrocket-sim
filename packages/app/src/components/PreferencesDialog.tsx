@@ -51,6 +51,12 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
   const adviceField = (key: keyof FlightAdvisories, label: string, quantity?: 'velocity' | 'altitude') => {
     const value = prefs.flightAdvisories?.[key];
     const symbol = quantity ? prefs.units[quantity] : '';
+    const setAdvisory = (si: number | undefined) => editPrefs(latest => {
+      const next = { ...latest.flightAdvisories };
+      if (si === undefined) delete next[key];
+      else next[key] = si;
+      return { ...latest, flightAdvisories: Object.keys(next).length ? next : undefined };
+    });
     return <div className="field" key={key}>
       <label htmlFor={idFor(key)}>{label}{quantity && <> <UnitChip quantity={quantity} /></>}</label>
       <NumField id={idFor(key)} nullable placeholder="Off" min={0}
@@ -60,12 +66,8 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
         value={value === undefined ? undefined : quantity ? siToUi(quantity, symbol, value) : value}
         step={key === 'maxMach' ? 0.1 : 1}
         describedBy={idFor('advice-help')}
-        onCommit={v => editPrefs(latest => {
-          const next = { ...latest.flightAdvisories };
-          if (v === null) delete next[key];
-          else next[key] = quantity ? Math.min(FLIGHT_ADVISORY_MAX[key], uiToSi(quantity, symbol, v)) : v;
-          return { ...latest, flightAdvisories: Object.keys(next).length ? next : undefined };
-        })} />
+        restore={{ value, apply: setAdvisory }}
+        onCommit={v => setAdvisory(v === null ? undefined : quantity ? Math.min(FLIGHT_ADVISORY_MAX[key], uiToSi(quantity, symbol, v)) : v)} />
     </div>;
   };
 
@@ -77,6 +79,7 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
       return safetyLimitPairError(next) ?? { ...latest, safetyLimits: nonDefaultSafetyLimits(effectiveSafetyLimits(next)) };
     });
     setSafetyError(error ? { key, text: error, editing } : undefined);
+    return !error;
   };
 
   // Build volumes are stored in metres and edited through the same
@@ -102,6 +105,7 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
         step={niceStep(toUi(0.001))}
         min={toUi(0.001)}
         max={toUi(MAX_PRINTER_DIMENSION_M)}
+        restore={{ value: printer?.[axis], apply: before => { if (before !== undefined) setAxis(axis, before); } }}
         onCommit={(v) => { if (v !== null && v > 0) setAxis(axis, printerLengthToSi(v)); }}
       />
     </div>
@@ -364,7 +368,8 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
                 invalid={invalid}
                 describedBy={[idFor('safety-help'), idFor(`${key}-default`), error && errorId].filter(Boolean).join(' ')}
                 onEditEnd={() => setSafetyError(current => current?.key === key ? undefined : current)}
-                onCommit={(value, editing) => { if (value !== null) updateSafety(key, toSi(value), editing); }} />
+                restore={{ value: safety[key], apply: before => { updateSafety(key, before); } }}
+                onCommit={(value, editing) => value !== null && updateSafety(key, toSi(value), editing)} />
               <span className="prefs-hint" id={idFor(`${key}-default`)}>Default {formatSafetyLimit(key, DEFAULT_SAFETY_LIMITS[key], prefs.units)}</span>
               <button type="button" className="file-btn" aria-label={`Reset ${label.toLowerCase()}`}
                 disabled={prefs.safetyLimits?.[key] === undefined && !invalid}
@@ -507,6 +512,7 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
                   // which is safe but silent. Refuse it at the keyboard.
                   min={toUi(0.00002)}
                   max={toUi(MAX_PRINTER_DIMENSION_M)}
+                  restore={{ value: printer.clearance, apply: clearance => editPrinter(current => ({ ...current, clearance })) }}
                   onCommit={(v) => {
                     if (v !== null) editPrinter(current => ({ ...current, clearance: printerLengthToSi(v) }));
                   }}

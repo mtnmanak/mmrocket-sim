@@ -544,7 +544,10 @@ export function App() {
   const layerRevision = useRef<object>({});
   // None clears a detached working set permanently, without resetting tree history.
   const detachedHistoryEpoch = useRef<object>({});
-  const flightEdit = useRef<{ owner: 'default' | 'detached' | { configId: string }; committed: boolean; cancel: () => void } | null>(null);
+  const flightEdit = useRef<{ owner: 'default' | 'detached' | { configId: string }; committed: boolean;
+    lastTree: RocketTree; cancel?: () => void;
+    design?: { id: string; fields: Map<string, { before: unknown; after: unknown }> };
+  } | null>(null);
   const motorAnswerRevision = useRef<MotorHistoryRevision>({});
   const restoringMotors = useRef<Record<string, MountMotor> | null>(null);
   const [openMotorQuestion, setMotorQuestionState] = useState<{ identities: OpenMotorIdentity[]; openId: number; generation: number;
@@ -763,6 +766,9 @@ export function App() {
   // on its mount, or — a fresh design — EMPTY: it gets its starter motor from
   // the effect below, the catalogue's Estes C6 with its published curve, which
   // the shipped bundle answers with no network.
+  const [refusedEjectionDelay, setRefusedEjectionDelay] = useState<{
+    mountId: string; motor: MountMotor; configId: string | null;
+  } | null>(null);
   const [otherMountOffer, setOtherMountOffer] = useState<{
     sourceId: string; configId: string | null; shape: string;
     loadedMotorDiameterMm?: number;
@@ -909,6 +915,8 @@ export function App() {
   const [savedConfigs, setSavedConfigs] = useState<SavedConfig[]>(restored.state.savedConfigs);
   const [detachedOverrides, setDetachedOverrides] = useState<FlightOverrides>(restored.state.detachedOverrides);
   const [activeConfigId, setActiveConfigId] = useState<string | null>(restored.state.activeConfigId);
+  if (refusedEjectionDelay && (refusedEjectionDelay.configId !== activeConfigId
+    || mountMotors[refusedEjectionDelay.mountId] !== refusedEjectionDelay.motor)) setRefusedEjectionDelay(null);
   /**
    * The WORKING SET's unmatched motor references, keyed by mount node id — the
    * motors the file named that nothing could resolve. Kept so Save .ork writes
@@ -985,6 +993,14 @@ export function App() {
    * (applyImported), since it would then describe numbers no longer there.
    */
   const [weather, setWeather] = useState<WeatherSnapshot | null>(session?.weather ?? null);
+  const restoreLaunchField = (next: LaunchConditions, field: keyof LaunchConditions) => {
+    setLaunch(next);
+    if (field === 'timeStepS') setTimeStepMigrated(timeStepMigrated);
+    if (field === 'windStdDev' && weather?.sigmaEstimate) {
+      setWeather(current => current?.fetched === weather.fetched && !current.sigmaEstimate
+        ? { ...current, sigmaEstimate: weather.sigmaEstimate } : current);
+    }
+  };
   const [bundleSource, setBundleSource] = useState<FlightDataBundleSource | null>(null);
   const [longitudeReview, setLongitudeReview] = useState<LongitudeReview | null>(null);
   /**
@@ -2981,9 +2997,23 @@ export function App() {
    * (padMassReconcile's typedPadMass; a clear is its dropPadMass, the one a
    * dropped legacy value goes through too).
    */
+  type PadMassState = { motors: typeof mountMotors; refs: typeof unmatchedRefs };
+  const padMassWrite = useRef<PadMassState | false>();
+  const matchesPadMassState = (snapshot: PadMassState) => snapshot.motors === mountMotorsRef.current
+    && snapshot.refs === unmatchedRefsRef.current;
   const setPadMass = (mountId: string, kg: number | null) => {
-    setMountMotors(typedPadMass(tree, mountId, kg, currentSetKey));
-    setUnmatchedRefs((prev) => stripRefPadMass(prev));
+    const motors = typedPadMass(tree, mountId, kg, currentSetKey)(mountMotorsRef.current);
+    const refs = stripRefPadMass(unmatchedRefsRef.current);
+    // Restore both maps only while every intervening write was this edit's.
+    const expected = padMassWrite.current ?? { motors: mountMotors, refs: unmatchedRefs };
+    padMassWrite.current = expected && matchesPadMassState(expected) ? { motors, refs } : false;
+    setMountMotors(motors);
+    setUnmatchedRefs(refs);
+  };
+  const restorePadMass = (before: PadMassState) => {
+    if (!padMassWrite.current || !matchesPadMassState(padMassWrite.current)) return;
+    setMountMotors(before.motors);
+    setUnmatchedRefs(before.refs);
   };
 
   /**
@@ -4397,26 +4427,73 @@ export function App() {
   // FC-4: capture defaults and all layer maps before any setter runs. FC-5's
   // default+override controls use this same transaction, one history step.
   const beginFlightEdit = () => {
-    flightEdit.current = { committed: false, cancel: flightCheckpoint(), owner: activeLayer ? { configId: activeLayer.id }
+    flightEdit.current = { committed: false, lastTree: treeRef.current, cancel: flightCheckpoint(), owner: activeLayer ? { configId: activeLayer.id }
       : detachedOwnsOverrides ? 'detached' : 'default' };
   };
   const finishFlightEdit = (commit: () => void) => {
-    if (flightEdit.current?.committed) commit();
+    if (flightEdit.current?.committed && flightEdit.current.lastTree === treeRef.current) commit();
     flightEdit.current = null;
   };
   const cancelFlightEdit = () => {
     const gesture = flightEdit.current;
     flightEdit.current = null;
-    if (gesture?.committed) gesture.cancel();
+    if (!gesture?.committed || !gesture.cancel || gesture.lastTree !== treeRef.current) return false;
+    gesture.cancel();
+    return true;
+  };
+  const writeNumericTree = (next: RocketTree, editing: boolean, write = setTree, flight = false) => {
+    const gesture = editing ? flightEdit.current : null;
+    if (gesture && gesture.lastTree !== treeRef.current) {
+      gesture.cancel = flight ? flightCheckpoint() : undefined;
+      gesture.committed = false;
+    }
+    (flight && gesture?.committed ? writeTree : write)(next);
+    if (treeRef.current !== next) return false;
+    if (gesture) {
+      gesture.committed = true;
+      gesture.lastTree = next;
+    }
+    return true;
+  };
+  const numericTreeEdit = { onEditStart: beginFlightEdit, onEditEnd: () => { flightEdit.current = null; }, onEditRollback: cancelFlightEdit };
+  const patchDesignNumber = (id: string, patch: Partial<ComponentNode>, editing: boolean, discrete?: boolean) => {
+    const gesture = editing ? flightEdit.current : null;
+    const before = gesture && findNode(treeRef.current, id);
+    const next = updateNode(treeRef.current, id, patch);
+    if (!writeNumericTree(next, editing, discrete ? commitTreeStep : setTree)) return false;
+    const after = before && findNode(next, id);
+    if (!gesture || !before || !after) return true;
+    gesture.design ??= { id, fields: new Map() };
+    const { fields } = gesture.design;
+    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      if (Object.is(before[key], after[key])) continue;
+      const prior = fields.get(key);
+      fields.set(key, { before: prior && Object.is(prior.after, before[key]) ? prior.before : before[key], after: after[key] });
+    }
+    return true;
+  };
+  const designEditBefore = (id: string, keys?: readonly string[]): Partial<ComponentNode> | undefined => {
+    const design = flightEdit.current?.design;
+    const current = design?.id === id && findNode(treeRef.current, id);
+    if (!design || !current) return undefined;
+    // Keep only properties that still hold this edit's writes.
+    const owned = [...design.fields].filter(([key, field]) => (!keys || keys.includes(key)) && Object.is(current[key], field.after));
+    return owned.length ? Object.fromEntries(owned.map(([key, field]) => [key, field.before])) : undefined;
+  };
+  const rollbackDesignNumber = () => {
+    const id = flightEdit.current?.design?.id;
+    const restore = id ? designEditBefore(id) : undefined;
+    if (cancelFlightEdit()) return true;
+    if (!id || !restore) return false;
+    const next = updateNode(treeRef.current, id, restore);
+    writeTree(next);
+    return treeRef.current === next;
   };
   const commitFlightLayers = (next: { tree?: RocketTree; configs?: SavedConfig[]; detached?: FlightOverrides }, numeric = false) => {
     // Ordinary fields use setTree's timed coalescing. Override fields also need
     // a stable owner and deferred sparsification, so their focus/blur gesture
     // explicitly keeps the first companion snapshot, even during slow typing.
-    const gesture = numeric ? flightEdit.current : null;
-    if (gesture?.committed) writeTree(next.tree ?? treeRef.current);
-    else commitTreeStep(next.tree ?? treeRef.current);
-    if (gesture) gesture.committed = true;
+    writeNumericTree(next.tree ?? treeRef.current, numeric, commitTreeStep, true);
     layerRevision.current = {};
     if (next.configs) setSavedConfigs(next.configs);
     if (next.detached) setDetachedOverrides(next.detached);
@@ -6560,6 +6637,9 @@ export function App() {
               rocketInfo={built?.info ?? null}
               completeLoadout={completeLoadout}
               onPatch={(patch) => setTree(updateNode(tree, selectedNode.id!, patch))}
+              numericEdit={{ ...numericTreeEdit, onEditRollback: rollbackDesignNumber }}
+              onNumericEditBefore={keys => designEditBefore(selectedNode.id!, keys)}
+              onNumericPatch={(patch, editing, discrete) => patchDesignNumber(selectedNode.id!, patch, editing, discrete)}
               onCommitPatch={(patch) => commitTreeStep(updateNode(tree, selectedNode.id!, patch))}
               onPatchAll={(patch) => {
                 const notes: string[] = [];
@@ -6705,12 +6785,14 @@ export function App() {
                           nozzleFor={fieldNozzleFor}
                           motorLabel={loadout?.motors[0]?.label ?? loadout?.unlitMotors?.[0]?.label ?? null}
                           clearedFor={overrideFor(nozzleCleared, nozzleStage.id!) ?? null}
-                          onCommit={(m, oneShot) => {
+                          numericEdit={numericTreeEdit}
+                          onCommit={(m, oneShot, editing = false) => {
                             const next = applyStageNozzles(treeRef.current, { [nozzleStage.id!]: m });
                             // Re-entering the same exit can change its ownership.
                             const edited = next === treeRef.current && nozzleFollowPending ? { ...next } : next;
-                            (oneShot ? commitTreeStep : setTree)(edited);
-                            if (treeRef.current === edited) recordManualExit(nozzleStage.id!, edited);
+                            if (!writeNumericTree(edited, editing, oneShot ? commitTreeStep : setTree)) return false;
+                            recordManualExit(nozzleStage.id!, edited);
+                            return true;
                           }}
                         />
                       </div>;
@@ -6735,6 +6817,20 @@ export function App() {
               const revisedDefault = delayEntry ? revisedFixedDefault(delayEntry) : undefined;
               // Edit the raw mount record so an active ignition override stays scoped to its configuration.
               const setEjectionDelay = (value: number) => setMountMotors(prev => ({ ...prev, [m.id!]: withDelay(prev[m.id!]!, value) }));
+              const delayRefused = refusedEjectionDelay !== null && refusedEjectionDelay.mountId === m.id;
+              const delayRefusalId = `ejection-delay-refused-${m.id!}`;
+              const restoreEjectionDelay = mm && {
+                value: overrideFor(mountMotors, m.id!) ?? mm,
+                apply: (before: MountMotor) => {
+                  const current = overrideFor(mountMotorsRef.current, m.id!);
+                  if (!current) return;
+                  const motor = { ...current, label: before.label,
+                    spec: { ...current.spec, ejectionDelay: before.spec.ejectionDelay },
+                    meta: { ...current.meta, autoDelay: before.meta.autoDelay, label: before.meta.label } };
+                  setMountMotors({ ...mountMotorsRef.current, [m.id!]: motor });
+                  setRefusedEjectionDelay({ mountId: m.id!, motor, configId: activeConfigId });
+                },
+              };
               return (
                 <div key={m.id} id={m.id ? `cfg-mount-${m.id}` : undefined} tabIndex={-1} className="mount-card" style={{ marginBottom: 10, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
@@ -6831,8 +6927,11 @@ export function App() {
                             delay={legacyPluggedAuto ? Infinity : mm.spec.ejectionDelay} autoDelay={!onlyPlugged && mm.meta.autoDelay === true}
                             choices={policy?.kind === 'adjustable' && mm.spec.ejectionDelay === Infinity
                               ? [...namedChoices, { delay: Infinity, label: 'Plugged — no ejection charge' }] : namedChoices}
-                            allowCustom={!onlyPlugged} onDelay={setEjectionDelay} />
+                            allowCustom={!onlyPlugged} onDelay={setEjectionDelay} restore={restoreEjectionDelay}
+                            onEditStart={() => setRefusedEjectionDelay(null)} editContext={activeConfigId}
+                            describedBy={delayRefused ? delayRefusalId : undefined} />
                             : <NumField
+                            key={motorIdentity(mm.meta, mm.spec.designation)}
                             id={`ejection-delay-${m.id!}`}
                             // A plugged motor has no numeric delay — blank the
                             // field (it used to render the literal "Infinity").
@@ -6842,6 +6941,10 @@ export function App() {
                             placeholder={mm.meta.autoDelay ? 'auto (optimal)' : mm.spec.ejectionDelay === Infinity ? 'plugged' : Number.isFinite(mm.spec.ejectionDelay) ? undefined : 'unknown'}
                             // The card heading's own fallback: never the internal id (audit 2026-09-30).
                             ariaLabel={`Ejection delay for ${displayMountNames[m.id!]!}`}
+                            onEditStart={() => setRefusedEjectionDelay(null)}
+                            editContext={activeConfigId}
+                            describedBy={delayRefused ? delayRefusalId : undefined}
+                            restore={restoreEjectionDelay}
                             onCommit={v => { if (v !== null) setEjectionDelay(v); }}
                           />}
                           {adjustmentRange && <span className="field-hint">{adjustmentRange}</span>}
@@ -6883,6 +6986,9 @@ export function App() {
                       </div>
                     </div>
                   )}
+                  <div id={delayRefusalId} className={delayRefused ? 'field-hint' : 'sr-only'} role="status">
+                    {delayRefused && 'Delay entry refused. The previous setting was restored.'}
+                  </div>
                   {mm?.meta.autoDelay === true && !onlyPlugged && <p className="field-hint">{autoDelayCardText(
                     delayRun?.delayResolution?.mounts.find((d) => d.mountId === m.id), delayCurrent,
                     knownUnlitIgnition(mm.ignition.event, !hasIgnitionSourceStage(flightTree, m.id!)) ? mm.spec.ejectionDelay : undefined,
@@ -6925,6 +7031,9 @@ export function App() {
                           valueKg={mm.padMassKg ?? null}
                           legacyPending={mm.padMassWeighedWith === LEGACY_PAD_MASS_KEY}
                           onChange={(kg) => setPadMass(m.id!, kg)}
+                          onEditStart={() => { padMassWrite.current = undefined; }}
+                          restore={{ value: { motors: mountMotors, refs: unmatchedRefs }, apply: restorePadMass }}
+                          editContext={currentSetKey}
                           computedPadMassKg={computedPadMassKg}
                           flownPadMassKg={built?.info.mass ?? null}
                           hardware={built?.hardware}
@@ -7008,6 +7117,7 @@ export function App() {
           </div>
 
           <LaunchPanel flownAtmosphere={flownAtmosphere} overrideSummary={launchOverrideSummary} onShowOverride={showFlightOverride} hasLaunchGuide={hasLaunchGuide} value={launch} onChange={editLaunch} onLaunch={onLaunch} simulating={launchInProgress}
+            onRestoreField={restoreLaunchField}
             longitudeReview={longitudeReview} onLongitudeReview={setLongitudeReview}
             canLaunch={canLaunch} launchPendingLabel={launchPendingLabel}
             lastRun={simCostRef}

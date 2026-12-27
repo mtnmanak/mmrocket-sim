@@ -14,6 +14,12 @@ export function MaximumFlightTimeField({ value, onChange }: {
     <label htmlFor={id}>Maximum flight time (s)</label>
     <NumField id={id} value={limit} step={60} min={MAX_FLIGHT_TIME_S_RANGE[0]} max={MAX_FLIGHT_TIME_S_RANGE[1]}
       clampToBounds describedBy={`${id}-help ${id}-status`}
+      restore={{ value: value.maxFlightTimeS, apply: maxFlightTimeS => {
+        const next = { ...value, maxFlightTimeS };
+        if (!Object.hasOwn(value, 'maxFlightTimeS') || maxFlightTimeS === undefined) delete next.maxFlightTimeS;
+        setClamp(null);
+        onChange(next);
+      } }}
       onCommit={v => {
         if (v === null) return;
         setClamp(null);
