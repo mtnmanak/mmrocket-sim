@@ -1382,7 +1382,7 @@ The **direction compass** above the fields shows the rod's lean **relative to wi
 
 Launch conditions are **shared by every flight configuration**. Changing configurations keeps these fields unchanged.
 
-Launch conditions follow valid entries as you type. Leaving **Site altitude** with a refused number or an unfinished entry restores the previous altitude. Extra text after an accepted number keeps that number. Blank **Temperature** and **Station pressure** use the standard air for the altitude shown. While you type in **Wind avg** or **Wind gusts σ**, the winds aloft are recalculated from the profile at the start of the edit. If weather or another control changes the conditions mid-edit, the next entry uses the updated profile.
+Launch conditions follow valid entries as you type. Leaving **Site altitude** with a refused number or an unfinished entry restores the previous altitude. Extra text after an accepted number keeps that number. Blank **Temperature** and **Station pressure** use the standard air for the altitude shown. When you change **Wind avg** or **Wind gusts σ**, the winds aloft are recalculated from the profile as it was before you first changed that box. If weather or another control changes the conditions in between, the next entry starts from the new ones.
 
 If the original `.ork` used different launch settings across simulations, saving shows a caution. The saved file uses the app’s current launch settings for every simulation. Keep the original file to use its separate sites and settings in desktop OpenRocket. When an imported `.ork` has winds aloft measured from sea level and omits the site altitude, Open uses the altitude already in the Launch panel to place the wind levels and set the surface wind and rod aim.
 

@@ -317,6 +317,38 @@ it.each([
   localStorage.clear();
 });
 
+it.each(['arrow keys', 'spinner clicks'])('starts every wind step from the original profile (%s)', way => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { windspeed: 'm/s' } }));
+  const initial: LaunchConditions = { ...DEFAULT_CONDITIONS, windAverage: 0, windStdDev: 0,
+    windLevels: [{ altitude: 0, speed: 0, direction: 0, standardDeviation: 0 }, { altitude: 500, speed: 4, direction: 0, standardDeviation: 0 }] };
+  editConditions(initial);
+  const box = launchBox('Wind avg')!;
+  const step = (name: 'Increment' | 'Decrement') => act(() => {
+    if (way === 'arrow keys') box.dispatchEvent(new KeyboardEvent('keydown', { key: name === 'Increment' ? 'ArrowUp' : 'ArrowDown', bubbles: true }));
+    else box.closest('.numfield')!.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!.click();
+  });
+  if (way === 'arrow keys') act(() => box.focus());
+  for (let i = 0; i < 6; i++) step('Increment');
+  expect(lastLaunch!.windAverage).toBeGreaterThan(1);
+  expect(lastLaunch!.windLevels!.map(l => l.speed)).toEqual([lastLaunch!.windAverage, 4]);
+  for (let i = 0; i < 6; i++) step('Decrement');
+  expect(lastLaunch!.windAverage).toBe(0);
+  expect(lastLaunch!.windLevels!.map(l => l.speed)).toEqual([0, 4]);
+  // A refused entry goes back to the wind before it, and the next one still starts from the original profile.
+  act(() => box.focus());
+  typeLaunch(box, '1', '12');
+  act(() => box.blur());
+  act(() => box.focus());
+  typeLaunch(box, '7', '-');
+  act(() => box.blur());
+  expect(lastLaunch!.windLevels!.map(l => l.speed)).toEqual([12, 4]);
+  act(() => box.focus());
+  typeLaunch(box, '1', '10');
+  act(() => box.blur());
+  expect(lastLaunch!.windLevels!.map(l => l.speed)).toEqual([10, 4]);
+  localStorage.clear();
+});
+
 it('Dec21:S7b-10 explains why Wind avg needs room for a pad level', () => {
   const windLevels = [{ altitude: -10, speed: 4, direction: 0 },
     ...Array.from({ length: 499 }, (_, i) => ({ altitude: 10 + i, speed: 4, direction: Math.PI }))];

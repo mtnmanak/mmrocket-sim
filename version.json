@@ -1,5 +1,5 @@
 {
-  "version": "0.269",
-  "released": "2026-12-26",
-  "note": "The app starts again in Safari 15.4 to 16.3. No flight number changes."
+  "version": "0.270",
+  "released": "2026-12-27",
+  "note": "Number boxes, winds aloft, spill holes and warnings about staging."
 }

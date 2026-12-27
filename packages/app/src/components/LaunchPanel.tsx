@@ -136,6 +136,8 @@ export function LaunchField({
   const altitudeRefused = field === 'launchAltitudeM' && restoredLaunch === value;
   const fullProfile = field === 'windAverage' && windProfileNeedsRoomForPad(value);
   const windField = field === 'windAverage' || field === 'windStdDev';
+  // The conditions before this box first changed the wind. While the present ones are what it wrote last, every
+  // entry, step and digit starts from them: from a calm pad, 1 and then 12 would multiply the winds aloft by 12.
   const windEdit = useRef<{ before: LaunchConditions; last: LaunchConditions }>();
   const spec = FIELD_SPEC[field];
   const symbol = spec ? prefs.units[spec.quantity] : null;
@@ -217,12 +219,9 @@ export function LaunchField({
         // committed the field's own -60 C floor, and a typed value IS flown.
         autoValue={autoStored !== undefined ? toUi(autoStored) : undefined}
         validate={fullProfile ? ui => Math.abs(fromUi(ui) - value.windAverage) <= 1e-9 : undefined}
-        onEditStart={() => { windEdit.current = undefined; setRestoredLaunch(null); }}
+        onEditStart={() => setRestoredLaunch(null)}
         restore={{ value: { launch: value, onRestoreField }, apply: ({ launch: before, onRestoreField: restoreField }) => {
-          if (windEdit.current) {
-            if (windEdit.current.last !== value) return;
-            before = windEdit.current.before;
-          }
+          if (windEdit.current && windEdit.current.last !== value) return;
           const next = { ...value, [field]: before[field] };
           if (!Object.hasOwn(before, field)) Reflect.deleteProperty(next, field);
           if (field === 'pressureHPa' || field === 'launchAltitudeM') {
@@ -233,19 +232,19 @@ export function LaunchField({
             if (before.windLevels) next.windLevels = before.windLevels;
             else delete next.windLevels;
           }
+          if (windEdit.current) windEdit.current.last = next;
           if (field === 'launchAltitudeM') setRestoredLaunch(next);
           if (restoreField) restoreField(next, field);
           else onChange(next);
         } }}
-        onCommit={(ui, editing, typing) => {
+        onCommit={ui => {
           if (fullProfile || (ui === null && !nullable)) return false;
-          const liveWindEdit = windField && editing && typing;
-          const before = liveWindEdit && windEdit.current?.last === value ? windEdit.current.before : value;
+          const before = windEdit.current?.last === value ? windEdit.current.before : value;
           const next = { ...before, [field]: ui === null ? null : fromUi(ui) };
           if (field === 'pressureHPa' || field === 'launchAltitudeM') delete next.cdx1PressureConversion;
           const edited = windField ? editProfileSurface(before, next) : next;
           if (edited === before) return false;
-          windEdit.current = liveWindEdit ? { before, last: edited } : undefined;
+          if (windField) windEdit.current = { before, last: edited };
           onChange(edited);
           return true;
         }}

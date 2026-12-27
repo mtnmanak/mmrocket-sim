@@ -40,6 +40,28 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.270",
+    "date": "2026-12-27",
+    "title": "Number boxes, winds aloft, and staging that cannot happen",
+    "summary": [
+      "When a number box refuses what you typed, the earlier value comes back. Before, its first digits could stay: 75 in a delay box with a limit of 60 left 7 s.",
+      "Winds aloft: if the wind at the pad was 0 and you typed a wind of two digits or more, or went up with the arrows, the winds aloft became far too strong. That is fixed. If you did this, get the weather again.",
+      "Retyping a canopy’s diameter could cut its spill hole to a few millimetres for good. That is fixed. Please check the spill hole in designs whose canopy you resized.",
+      "The app now says when a lower stage can never separate because no motor in it lights, and when an upper motor stays unlit because the stage below leaves too early.",
+      "The opening speed of every parachute is now its speed through the air, not only that of the first one."
+    ],
+    "items": [
+      "NUMBER BOXES KEPT PART OF A REFUSED NUMBER. A number box stores what you type while you type it, so that the drawing and the charts follow. When the finished number was refused, the part before it stayed, and nothing said so. Examples: 75 in an ejection delay box with a limit of 60 s left 7 s; 12000 m as the site altitude left 1,200 m; 2600 mm in the fin table left 260 mm under the words “The fin is unchanged”; and a canopy of 600 mm emptied with Backspace was left at 6 mm. Now the value from before the edit comes back when you leave the box, together with its Auto setting. The delay, the site altitude and the fin table say so. A number followed by a unit, such as “450mm”, still keeps the number. Undo works as before.",
+      "WINDS ALOFT WERE MULTIPLIED. This concerns flights with winds aloft where the wind at the pad was 0. When you typed 12 as the new wind at the pad, the app first stored the 1, and then multiplied every wind of the profile by 12: 4 m/s at 500 m became 48 m/s. Going up from 0 with the arrows did the same from the second step on. A typed wind of one digit was not affected. In two test designs with 4 m/s aloft, typing 10 m/s lowered the apogee from 6,106 to 5,980 m and from 217.5 to 211.4 m. The fault came with the winds aloft in v0.143. If the winds aloft of a saved design look too strong, get the weather again or clear them.",
+      "THE SPILL HOLE SHRANK. The app keeps a spill hole smaller than its canopy. When you typed 600 over a canopy of 500 mm with a hole of 100 mm, the first 6 cut the hole to 5.7 mm, and it stayed there. The parachute then flew larger than it is, and the descent looked slower than it will be. The hole now returns as the diameter grows again. The fault came with v0.156. The same correction applies to the dimensions of a rail button, the automatic fillet material, the finish after a custom roughness, and the “Use instead of everything inside” check boxes.",
+      "A STAGE THAT CANNOT SEPARATE. A lower stage or strap-on can be set to separate on its own motor’s ignition, burnout or ejection charge. If no motor is loaded in it, or its motors are set never to ignite, that moment does not come: the rocket carries the stage for the whole flight. The app said this only for plugged motors. It now says it in the preflight check on Design, and in the launch report after the flight. A design without any motor stays quiet.",
+      "AN UPPER MOTOR THAT STAYS UNLIT. If the lower stage separates before its motor burns out, an upper motor that waits for that burnout never lights. The motor card, the preflight check and the launch report now say so. The automatic nozzle exit of the stage no longer counts that motor; before, it could keep the app from using the exit of the motor that does fire, so the apogee of such a design can change. The report now also names an upper motor left unlit by a plugged booster when the stage separates at the same moment as the burnout.",
+      "OPENING SPEED OF THE MAIN. The launch report compared the first parachute’s speed through the air with the limits, but for every later one only the vertical speed. That is the same thing once the rocket has settled under its drogue. It is too low when the main opens a few seconds after a drogue at apogee, while the rocket still moves sideways: in one test 4 m/s was shown for a main that met the air at 21 m/s. Every opening now uses the speed through the air. If a flight has no such data, the report says which speed it used.",
+      "THE PARACHUTE SIZING LIST marks a fit that it could not check with ‡. Screen readers no longer read one of these marks aloud.",
+      "CHECKED on 148 design files, 126 of them flown: no flight number and no note changed against v0.269. With a wind of 5 m/s, none of the 145 parachute openings got another verdict, and the largest change of an opening speed was 0.04 m/s. Before every release the finished app is now started in the engine of Safari 15.4, the oldest version it supports, and flown once."
+    ]
+  },
+  {
     "version": "0.269",
     "date": "2026-12-26",
     "title": "The app starts again in Safari 15.4 to 16.3",
