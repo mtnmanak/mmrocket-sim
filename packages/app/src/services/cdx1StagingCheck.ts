@@ -66,7 +66,7 @@ export function cdx1StagingNotes(tree: FlightTree, configs: readonly StagedConfi
   return [
     ...(before.size ? [`This design comes from a RASAero file, and an upper motor lights before the stage below it has separated: ${list(before)}. `
       + 'RASAero counts the ignition delay from the separation; the app took it as counted from burnout until v0.271. '
-      + 'Open the .CDX1 file again, or add the separation delay to the ignition delay of that motor on Motors & Configuration, and check every configuration.'] : []),
+      + 'If you set it this way on purpose, leave it. Otherwise open the .CDX1 file again, or add the separation delay to the ignition delay of that motor on Motors & Configuration, and check every configuration.'] : []),
     ...(after.size ? [`An earlier version of the app opened this design from a RASAero file and took the ignition delay of an upper motor as counted from burnout: ${list(after)}. `
       + 'RASAero counts it from the separation, so the motor may light too early here. Compare the delay with the .CDX1 file, or open that file again.'] : [])];
 }

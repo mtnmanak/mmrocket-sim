@@ -51,8 +51,10 @@ it('legacy finish controls keep the v0.240 imported trees and save bytes', () =>
       return { file, tree, xml: exportRkt({ name, tree }) };
     }),
     ...['ARCAS-Long - 2.CDX1', 'Wildman_Mach 2 this one.CDX1'].map(file => {
-      const { name, tree } = importCdx1(load(`./__fixtures__/${file}`));
-      return { file, tree, xml: exportCdx1({ name, tree }) };
+      const { name, tree } = importCdx1(load(`./__fixtures__/${file}`)), xml = exportCdx1({ name, tree });
+      // CDX1-STAGE-1: since v0.272 the design carries RASAero's own <CP>, where <CD> stood. All other bytes are as recorded.
+      expect(xml.match(/<CP>0<\/CP>\n<ModifiedBarrowman>/g)).toHaveLength(1);
+      return { file, tree, xml: xml.replace('<CP>0</CP>\n<Mod', '<CD>0</CD>\n<Mod') };
     }),
   ];
   expect(captures.map(({ file, tree, xml }) => [

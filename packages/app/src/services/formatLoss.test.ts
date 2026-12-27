@@ -508,10 +508,12 @@ describe('lossy fix regressions', () => {
     const d = staged(); d.tree.components[1]!.separationDelay = 2;
     expect(line('cdx1', d, 'becomes burnout with 7 s delay')).toBe(true);
     // Refused late, after the staging was worked out: too many fins for the format.
-    const tube = d.tree.components[0]!.children!.find(n => n.type === 'bodytube')!, sustainer = tube.children ??= [], fins = sustainer.push({ type: 'trapezoidfinset', id: 'nine', finCount: 9, rootChord: 0.05, tipChord: 0.03, height: 0.03, sweep: 0.01, thickness: 0.002 });
+    const tube = d.tree.components[0]!.children!.find(n => n.type === 'bodytube')!, sustainer: ComponentNode[] = [...tube.children ?? []];
+    tube.children = sustainer;
+    sustainer.push({ type: 'trapezoidfinset', id: 'nine', finCount: 9, rootChord: 0.05, tipChord: 0.03, height: 0.03, sweep: 0.01, thickness: 0.002 });
     expect(checkFormatLoss('cdx1', d)).toMatchObject({ refused: expect.stringContaining('fin') });
     expect(line('cdx1', d, 'Separation “Booster”')).toBe(false);
-    sustainer.splice(fins - 1, 1);
+    sustainer.pop();
     // Refused early, before it.
     d.tree.components[1]!.children![0]!.children = [{ type: 'innertube', id: 'cluster', length: 0.1, outerRadius: 0.005, motorMount: true, clusterConfiguration: '2-row' }];
     d.motors = { ...d.motors, cluster: { ...d.motors.lowerTube! } };

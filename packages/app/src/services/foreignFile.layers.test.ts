@@ -138,11 +138,13 @@ describe('FC-3 foreign configuration layers', () => {
     const r = importCdx1(fixture('ARCAS-Long - 2.CDX1'));
     const input = { name: r.name, tree: r.tree, motors: r.motors };
     const xml = exportCdx1(input);
-    expect(xml).toMatchSnapshot();
+    // CDX1-STAGE-1: since v0.272 the design carries RASAero's own <CP>, where <CD> stood. All other text is as recorded.
+    const recorded = (text: string) => { expect(text.match(/<C[DP]>[^<]*<\/C[DP]>\n(?=<ModifiedBarrowman>)/g)).toEqual(['<CP>0</CP>\n']); return text.replace('<CP>0</CP>\n<Mod', '<CD>0</CD>\n<Mod'); };
+    expect(recorded(xml)).toMatchSnapshot();
     expect(exportCdx1({ ...input, overrides: {} })).toBe(xml);
     all(r.tree.components).find(n => n.type === 'bodytube')!.children = [
       { type: 'parachute', id: 'chute', diameter: 0.5, ...altitude },
     ];
-    expect(exportCdx1(input)).toMatchSnapshot('global recovery');
+    expect(recorded(exportCdx1(input))).toMatchSnapshot('global recovery');
   });
 });

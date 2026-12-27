@@ -39,7 +39,7 @@ describe('designs an older version opened from a RASAero file (CDX1-STAGE-1)', (
   it.each([[2, 0], [2, 0.5], [0.25, 0]])('separation %s s, ignition %s s after burnout: named on every opening until it is corrected', (separation, ignition) => {
     const line = `${EARLY}“Sustainer” ${ignition} s after burnout, the stage below it separates ${separation} s after burnout. `
       + 'RASAero counts the ignition delay from the separation; the app took it as counted from burnout until v0.271. '
-      + 'Open the .CDX1 file again, or add the separation delay to the ignition delay of that motor on Motors & Configuration, and check every configuration.';
+      + 'If you set it this way on purpose, leave it. Otherwise open the .CDX1 file again, or add the separation delay to the ignition delay of that motor on Motors & Configuration, and check every configuration.';
     const first = savedByOld(old(separation, ignition));
     expect(said(first.notes)).toEqual([line]);
     expect(headlessNoteText(line)).toBe(line.replace(' on Motors & Configuration', '')); // the API names no page of the app

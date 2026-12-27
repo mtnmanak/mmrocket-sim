@@ -1670,12 +1670,13 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     const lines = [...separationCounted].map(([times, inSims]) => times.replace('|', sims.length < 2 ? '' : ` in simulation${inSims.length > 1 ? 's' : ''} ${new Intl.ListFormat('en').format(inSims.map(String))}`));
     notes.push('RASAero counts an upper stage’s ignition delay from the separation of the stage below it. The app counts it from that stage’s burnout, '
       + `so it shows and flies the sum: ${lines.slice(0, 6).join('; ')}${lines.length > 6 ? `; and ${lines.length - 6} more` : ''}.`);
-    // RASAero writes <CP> into its design, desktop OR 24.12 and the app up to v0.271 wrote <CD>. Both passed the design's own delay on,
-    // counted from burnout. Such a file is still read as RASAero reads it: made from a RASAero file, its delays are RASAero's own.
+    // RASAero writes <CP> into its design; desktop OR 24.12 writes <CD>, as the app did up to v0.271. Both pass the design's own delay
+    // on. Such a file is still read as RASAero reads it: made from a RASAero file, its delays are RASAero's own.
     const states = (tag: string) => design.querySelector(`:scope > ${tag}`) !== null;
     if (states('CD') && !states('CP')) cautionNote(notes, 'I11.rasaero-old-writer',
-      'The app (up to v0.271) or desktop OpenRocket wrote this .CDX1 file, not RASAero. They gave the ignition delay of an upper motor as counted from burnout. '
-      + 'If the file was made from a design of your own, that motor lights too late here and in RASAero: open the design itself and save the .CDX1 again, or correct the ignition delay on Motors & Configuration.');
+      'The app (up to v0.271) or desktop OpenRocket 24.12 wrote this .CDX1 file, not RASAero. They did not count the ignition delay of an upper motor from the separation, as RASAero does. '
+      + 'If the file was made from a design of your own, that motor can light at the wrong time here and in RASAero, usually too late: open the design itself and save the .CDX1 again, or correct the ignition delay on Motors & Configuration. '
+      + 'If it was made from a RASAero file, its delays can be right.');
   }
   // Which configuration to open. The first engine-carrying simulation is the
   // natural choice, but a RASAero file's first <Simulation> is often a
