@@ -76,18 +76,32 @@ describe('runTableName — the rocket and the moment of the export', () => {
   it('writes the local date and time so that a folder sorts by them', () => {
     expect(fileTime(at)).toBe('2026-01-05_0708');
     expect(fileTime(new Date(2026, 11, 27, 23, 59))).toBe('2026-12-27_2359');
+    // CI runs in UTC, where local time and UTC read the same: hold the getters themselves to local time.
+    const local = new Proxy(at, { get: (date, key) => {
+      if (/UTC|ISO|JSON/.test(String(key))) throw new Error(`${String(key)} is not local time`);
+      const value: unknown = Reflect.get(date, key); return typeof value === 'function' ? (value as () => unknown).bind(date) : value;
+    } });
+    expect(fileTime(local)).toBe('2026-01-05_0708');
   });
 
   it.each([
     ['one rocket', ['Falcon 98', ' Falcon 98 '], undefined, 'Falcon_98'],
     ['one rocket, while another is open', ['Falcon 98'], 'Mongoose 38', 'Falcon_98'],
     ['several: the open one leads', ['Mongoose 38', 'Falcon 98', 'Weasel', 'Falcon 98'], ' Falcon 98', 'Falcon_98_and_2_more'],
-    ['several, none of them open: the last flown leads', ['Mongoose 38', 'Falcon 98'], 'Weasel', 'Mongoose_38_and_1_more'],
+    ['several, none of them open: the first row leads', ['Mongoose 38', 'Falcon 98'], 'Weasel', 'Mongoose_38_and_1_more'],
+    ['the open design has no name', ['Mongoose 38', 'Rocket'], ' ', 'Rocket_and_1_more'],
+    ['a name of one invisible character', ['\u200b'], undefined, 'rocket'],
     ['runs without a readable name beside a named one', [undefined, '', 12345, 'Falcon 98'], undefined, 'Falcon_98'],
     ['no name at all', [undefined, '  ', null], 'Weasel', 'history'],
     ['a name that a file cannot keep', ['Ракета', 'Falcon 98'], 'Ракета', 'rocket_and_1_more'],
   ])('%s', (_case, rockets, open, stem) => {
     expect(name(rockets, open)).toBe(`${stem}-run-table-2026-01-05_0708.xlsx`);
+  });
+
+  it('stays within what a file system takes, count and time included', () => {
+    const long = name(['x'.repeat(400), ...Array.from({ length: 499 }, (_, i) => `Rocket ${i}`)]);
+    expect(long).toBe(`${'x'.repeat(120)}_and_499_more-run-table-2026-01-05_0708.xlsx`);
+    expect(long.length).toBeLessThan(255);
   });
 });
 

@@ -1624,7 +1624,7 @@ describe('SimHistory — the run table names its data', () => {
   it.each([
     ['one recorded rocket', ['Big Dog 4in', 'Big Dog 4in'], [undefined, 'first'], 'Big_Dog_4in'],
     ['one recorded design key', ['Big Dog 4in', 'Big Dog 4in'], ['first', 'first'], 'Big_Dog_4in'],
-    ['multiple recorded rockets, the last flown first', ['Big Dog 4in', 'Other rocket'], ['first', 'first'], 'Big_Dog_4in_and_1_more'],
+    ['multiple recorded rockets, the first row first', ['Big Dog 4in', 'Other rocket'], ['first', 'first'], 'Big_Dog_4in_and_1_more'],
     ['the open rocket among others', ['Big Dog 4in', 'Open rocket', 'Other rocket', 'Big Dog 4in'], ['first', 'second', 'first', 'first'], 'Open_rocket_and_2_more'],
     ['a rocket changed between flights', ['Big Dog 4in', 'Big Dog 4in', 'Big Dog 4in'], [undefined, 'first', 'second'], 'Big_Dog_4in'],
   ] as const)('S13a-9-5 names both exports for %s', async (_case, names, keys, stem) => {

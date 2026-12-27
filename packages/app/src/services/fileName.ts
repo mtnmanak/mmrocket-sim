@@ -8,7 +8,6 @@
  * export's own code comment records one of those being posted to a forum with
  * nothing in it saying which rocket — or which aero model — produced it.
  */
-import { noteText } from './noteField.js';
 
 /**
  * File-name-safe stem, matching what the .ork/.rkt exports have always used —
@@ -49,14 +48,16 @@ export function fileTime(at: Date): string {
 
 /**
  * The run table's name: its rocket and the moment of the export (Eric, 27 December 2026: "history-run-table" says neither).
- * The table holds every saved flight, newest first. With several rockets in it the open design leads, or else the rocket flown
- * last, and the name counts the others. "history" is left only where no run states a rocket.
+ * The table holds every saved flight. With several rocket names in it the open design leads, or else the table's first row, and
+ * the name counts the others. "history" is left only where no run states a rocket. The rocket gets 120 characters at most, so that
+ * the whole name stays within the 255 that a file system takes.
  */
 export function runTableName(rockets: readonly unknown[], openDesign: string | undefined, at: Date, ext: string): string {
   const names = [...new Set(rockets.map(name => typeof name === 'string' ? name.trim() : '').filter(Boolean))];
-  const lead = names.find(name => name === openDesign?.trim()) ?? names[0];
+  // A design without a name is recorded as rocketDisplayName shows it.
+  const lead = names.find(name => name === rocketDisplayName(openDesign)) ?? names[0];
   const others = names.length > 1 ? `_and_${names.length - 1}_more` : '';
-  return stampedName(lead === undefined ? 'history' : rocketFileStem(noteText(lead)) + others, `run-table-${fileTime(at)}`, ext);
+  return stampedName(lead === undefined ? 'history' : rocketFileStem(lead).slice(0, 120) + others, `run-table-${fileTime(at)}`, ext);
 }
 
 // The download primitive itself lives in saveFile.ts — it is no longer a bare
