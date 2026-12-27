@@ -1,5 +1,5 @@
 {
-  "version": "0.270",
+  "version": "0.271",
   "released": "2026-12-27",
-  "note": "Number boxes, winds aloft, spill holes and warnings about staging."
+  "note": "A typed nozzle exit stays with its configuration."
 }

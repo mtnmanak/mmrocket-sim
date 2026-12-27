@@ -40,6 +40,26 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.271",
+    "date": "2026-12-27",
+    "title": "A typed nozzle exit stays with its configuration",
+    "summary": [
+      "A nozzle exit that you type is now stored with the selected flight configuration and comes back with it. Before, it could be gone after you chose another configuration or None and came back, and the rocket then flew without it.",
+      "If you typed a nozzle exit, please check the box in each of your configurations under Motors & Configuration, and launch again.",
+      "Changing “Tab offset from” on a fin keeps the tab where it is.",
+      "Some old saved flights that ran into the time limit still counted as safe landings. They no longer do.",
+      "The list of what a .rkt or .CDX1 file cannot store can be scrolled with the keyboard."
+    ],
+    "items": [
+      "A TYPED NOZZLE EXIT COULD GET LOST. If you typed an exit on one configuration, chose a configuration with another motor or “None (no motors)”, and came back, the box could be empty again, often without a message. This happened mainly in designs opened from an .ork or .rkt file. In any design it could also happen when you loaded another motor and used “+ New from loaded motors”. The next flight then used the app’s own exit, or no nozzle effect if the app has none for that motor. In a test with five tester files this lowered the apogee by 0.4 to 7 %: in one of them to 3,150 m instead of 3,394 m. Now the exit is stored with the selected configuration and its motor. It comes back with them, also after you save as .ork, reload the page or open a share link. An exit that still shows when you open a design from an earlier version is kept in the same way, if the app has the motor of that configuration. An exit that was already lost cannot be brought back, so please check the box and launch again. If you load another motor and type its exit, “+ New from loaded motors” takes both to the new configuration, and the old one keeps its own. A configuration without an exit of its own still takes over a 0, and it takes over the exit on screen if it has the same motor, or if no motor was loaded in that stage before.",
+      "SAVING WITH NO CONFIGURATION SELECTED. With “None (no motors)” selected, a saved .ork file could get an extra configuration without a name that held only an empty nozzle exit. That configuration is no longer written. A value that you typed yourself with None selected is still saved.",
+      "FIN TAB. When you chose another reference under “Tab offset from”, the offset number stayed and the tab jumped to another place. Now the tab stays where it is and the number changes, as “Relative to” already does for other parts. One Undo takes it back. A fin without a tab is not affected.",
+      "OLD SAVED FLIGHTS CUT OFF BY THE TIME LIMIT. Before v0.193 a flight that was still in the air at the time limit could be saved with a landing speed, and the Saved simulations table could call it safe. The app corrects that when it reads such flights, but it missed those whose last recorded moment lay up to half a second before the limit. They now also say that the flight ended before ground contact was recorded. Flights that really landed do not change.",
+      "THE LIST OF LOSSES before you save a .rkt or .CDX1 file can now be reached with Shift+Tab and scrolled with the arrow keys. The button that has the focus when the dialog opens is the same as before.",
+      "PART NAMES. The preflight design check names a part by its type when its name holds only spaces. Hidden characters in a name are shown as codes there and in three more notes."
+    ]
+  },
+  {
     "version": "0.270",
     "date": "2026-12-27",
     "title": "Number boxes, winds aloft, and staging that cannot happen",
