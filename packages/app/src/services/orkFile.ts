@@ -63,7 +63,7 @@ import { flownIgnition, flownSeparation } from './flightOverrideSummary.js';
 import { appendNotes, cautionNote, flagNote, noteFlags, pluggedMotorText, renameNote, zeroBulkDensityNote, zeroDensityStandIn, type ImportNote, type PluggedMotorEvidence } from './importNotes.js';
 import type { NoteTier } from '../components/Note.js';
 import type { MotorMatchContext } from './motorMatchPolicy.js';
-import { isCalmWind, profileSurface, relativeWindDirection, validWindLevels, validWindProfileSource } from './windProfile.js';
+import { isPadLevel, isCalmWind, profileSurface, relativeWindDirection, validWindLevels, validWindProfileSource } from './windProfile.js';
 import { parseXml, preflightXml, type XmlElement, type XmlDocument } from './xmlParse.js';
 import { checkFileLongitude, fileLongitudeNote, type FileLongitudeCheck } from './longitudeCheck.js';
 import { deployAltitudeText } from '../components/recoveryContext.js';
@@ -2324,7 +2324,8 @@ function readWindProfile(cond: XmlElement, launch: Partial<LaunchConditions>, no
       speed: Math.abs(speed), direction: parseDecimal(row.getAttribute('direction')) + (speed < 0 ? Math.PI : 0),
       standardDeviation: row.hasAttribute('standarddeviation') ? parseDecimal(row.getAttribute('standarddeviation')) : 0,
       relative: parseDecimal(row.getAttribute('mmrrelativedirection')),
-      ratio: parseDecimal(row.getAttribute('mmrcalmspeedratio')) };
+      ratio: parseDecimal(row.getAttribute('mmrcalmspeedratio')),
+      calmPad: parseDecimal(row.getAttribute('mmrcalmpadspeed')) };
   }).filter((l) => validWindLevels([l])).sort((a, b) => a.altitude - b.altitude)
     .filter((l, i, a) => i === 0 || l.altitude !== a[i - 1]!.altitude);
   if (levels.length !== rows.length) cautionNote(notes, 'I25.wind-levels', 'Invalid or duplicate wind levels were omitted from the file’s winds aloft.');
@@ -2337,6 +2338,9 @@ function readWindProfile(cond: XmlElement, launch: Partial<LaunchConditions>, no
   // desktop speed edit takes priority; invalid metadata must not drop winds.
   const retained = isCalmWind(windAverage) && levels.every((l) => Number.isFinite(l.ratio) && l.ratio >= 0
     && Math.abs(l.speed - l.ratio * windAverage) <= 1e-9 * Math.max(l.speed, l.ratio * windAverage));
+  // The same for a pad wind entered over a calm pad: only while every other level still has the speed it had then.
+  const raised = !isCalmWind(windAverage) && levels.every((l, i) => Number.isFinite(l.calmPad) && l.calmPad >= 0
+    && (isPadLevel(levels, i) || l.speed === l.calmPad));
   // App profiles retain their fixed compass frame, even when the lowest row
   // turns. A desktop edit to any bearing invalidates the retained frame.
   const appFrame = levels.every(l => Number.isFinite(l.relative)
@@ -2348,7 +2352,7 @@ function readWindProfile(cond: XmlElement, launch: Partial<LaunchConditions>, no
     // rotation. Desktop ignores it; edited absolute directions take priority.
     const exact = Number.isFinite(l.relative) && Math.abs(relativeWindDirection(l.relative - direction)) < 1e-12;
     return { altitude: l.altitude, speed: l.speed, direction: exact ? l.relative : direction,
-      standardDeviation: l.standardDeviation, ...(retained ? { calmSpeedRatio: l.ratio } : {}) };
+      standardDeviation: l.standardDeviation, ...(retained ? { calmSpeedRatio: l.ratio } : {}), ...(raised ? { calmPadSpeed: l.calmPad } : {}) };
   });
   launch.windAverage = windAverage;
   launch.windStdDev = windStdDev;
@@ -4689,7 +4693,7 @@ export function exportOrk({
       if (launch.windLevels?.length) {
         emit(4, `<wind model="multilevel" altituderef="agl" mmrsource="${escapeXmlAttr(JSON.stringify(launch.windProfileSource ?? { kind: 'ork' }))}">`);
         for (const l of launch.windLevels) {
-          emit(5, `<windlevel altitude="${l.altitude}" speed="${l.speed}" direction="${Math.PI / 2 + l.direction}" standarddeviation="${l.standardDeviation ?? 0}" mmrrelativedirection="${l.direction}"${l.calmSpeedRatio !== undefined ? ` mmrcalmspeedratio="${l.calmSpeedRatio}"` : ''}/>`);
+          emit(5, `<windlevel altitude="${l.altitude}" speed="${l.speed}" direction="${Math.PI / 2 + l.direction}" standarddeviation="${l.standardDeviation ?? 0}" mmrrelativedirection="${l.direction}"${l.calmSpeedRatio !== undefined ? ` mmrcalmspeedratio="${l.calmSpeedRatio}"` : ''}${l.calmPadSpeed !== undefined ? ` mmrcalmpadspeed="${l.calmPadSpeed}"` : ''}/>`);
         }
         emit(4, '</wind>');
       }

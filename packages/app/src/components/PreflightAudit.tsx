@@ -45,7 +45,7 @@ export function PreflightAudit({ result, onSelectPart }: {
         Check the real clearance; the simulation does not model a motor hitting internal parts.</p>
       <p>With a motor loaded in the design, a stage set to separate on its own motor’s ignition, burnout or ejection charge is flagged when
         no motor is loaded in it or its motors can never ignite. A stage that waits for the charge is also flagged when its motors that can ignite are all plugged.
-        A motor waiting for a burnout is flagged when the lower stage is set to separate before that burnout.
+        A motor waiting for a burnout is flagged when the lower stage is set to separate at launch or at its own ignition and does so before that burnout.
         A motor waiting for any other event counts as able to ignite, even if that event never comes in the flight.</p>
     </details>
   </section>;

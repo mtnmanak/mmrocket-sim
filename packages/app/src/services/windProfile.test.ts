@@ -235,7 +235,7 @@ describe('weather wind profile', () => {
     const noPad = { ...straddling, windLevels: [straddling.windLevels[0]!, straddling.windLevels[2]!] };
     expect(editProfileSurface(noPad, { ...noPad, windStdDev: 1 }).windLevels).toHaveLength(2);
     expect(editProfileSurface(noPad, { ...noPad, windAverage: 2 }).windLevels!.map((l) => l.altitude)).toEqual([-100, 0, 100]);
-    expect(editProfileSurface(straddling, { ...straddling, windAverage: 2 }).windLevels).toEqual([
+    expect(editProfileSurface(straddling, { ...straddling, windAverage: 2 }).windLevels).toMatchObject([
       { altitude: -100, speed: 4, direction: 0, standardDeviation: 0.8 },
       { altitude: 0, speed: 2, direction: 0, standardDeviation: 0.4 },
       { altitude: 100, speed: 4, direction: Math.PI, standardDeviation: 0.8 },
@@ -435,8 +435,11 @@ describe('profile persistence', () => {
       start = editProfileSurface(calm, { ...calm, windAverage: 4 });
     }
     const zero = editProfileSurface(start, { ...start, windAverage: speed });
-    expect(zero.windLevels!.every((l) => l.calmSpeedRatio !== undefined)).toBe(true);
-    if (speed === 0) expect(zero.windLevels!.every((l) => l.speed === 0)).toBe(true);
+    // Winds over a calm pad come back as they were (v0.270). Others keep their ratio to the pad wind.
+    const original = kind === 'originally calm' ? buildWindProfile({ ...sample, windSpeedMs: 0 }, 0.4).map(l => l.speed) : undefined;
+    if (original) expect(zero.windLevels!.map(l => l.speed)).toEqual(original);
+    expect(zero.windLevels!.every((l) => (l.calmSpeedRatio !== undefined) === !original && l.calmPadSpeed === undefined)).toBe(true);
+    if (speed === 0 && !original) expect(zero.windLevels!.every((l) => l.speed === 0)).toBe(true);
     const withoutRatios = { ...zero, windLevels: zero.windLevels!.map(({ altitude, speed, direction, standardDeviation }) =>
       ({ altitude, speed, direction, standardDeviation })) };
     expect(kernelSimOptions(zero)).toEqual(kernelSimOptions(withoutRatios));
@@ -685,5 +688,50 @@ describe('profile persistence', () => {
     expect(undoApply(applyProposal(profile, receipt.applied), receipt)).toEqual(profile);
     const edited = { ...after, windLevels: [{ altitude: 10, speed: 17, direction: 0 }] };
     expect(undoApply(edited, { before, applied: patch }).windLevels).toEqual(edited.windLevels);
+  });
+});
+
+describe('a pad wind entered over a calm pad leaves the winds aloft alone (v0.270)', () => {
+  const calm = (windLevels: LaunchConditions['windLevels']): LaunchConditions => ({ ...DEFAULT_CONDITIONS, windAverage: 0, windStdDev: 0, windLevels, windProfileSource: { kind: 'ork' } });
+  const aloft = [{ altitude: 0, speed: 0, direction: 0, standardDeviation: 0 }, { altitude: 500, speed: 4, direction: 0.5, standardDeviation: 0 }];
+  const around = [{ altitude: -10, speed: 4, direction: 0, standardDeviation: 0 }, { altitude: 10, speed: 4, direction: Math.PI, standardDeviation: 0 }];
+  const set = (l: LaunchConditions, patch: Partial<LaunchConditions>): LaunchConditions => editProfileSurface(l, { ...l, ...patch });
+  const speeds = (l: LaunchConditions) => l.windLevels!.map(v => v.speed);
+
+  it.each([[1, 12], [2, 10], [1, 2, 3, 0.5]])('for every later pad wind, whatever happens in between (%j)', (...winds) => {
+    let now = calm(aloft);
+    for (const windAverage of winds) {
+      // Launch, another tab, a reload or another field: the conditions are rebuilt, the profile keeps what it knows.
+      now = JSON.parse(JSON.stringify({ ...set(now, { windAverage }), launchRodAngleDeg: windAverage })) as LaunchConditions;
+      now = set(now, { windStdDev: 0.2 });
+    }
+    const once = set(set(calm(aloft), { windAverage: winds.at(-1)! }), { windStdDev: 0.2 });
+    expect(speeds(now)).toEqual([winds.at(-1), 4]);
+    now.windLevels!.forEach((l, i) => expect(l.standardDeviation).toBeCloseTo(once.windLevels![i]!.standardDeviation!, 12));
+    expect(validWindLevels(now.windLevels)).toBe(true);
+    const back = set(now, { windAverage: 0, windStdDev: 0 });
+    expect(back.windLevels).toEqual(aloft);
+  });
+
+  it('between winds below and above the pad', () => {
+    const raised = set(set(calm(around), { windAverage: 1 }), { windAverage: 12 });
+    expect(speeds(raised)).toEqual([4, 12, 4]);
+    expect(speeds(set(raised, { windAverage: 0 }))).toEqual([4, 0, 4]);
+    expect(speeds(set(set(raised, { windAverage: 0 }), { windAverage: 7 }))).toEqual([4, 7, 4]);
+  });
+
+  it('still scales a profile whose pad was not calm, and one that came back from a typed zero', () => {
+    const windy = { ...calm([{ ...aloft[0]!, speed: 5 }, { ...aloft[1]!, speed: 7 }]), windAverage: 5 };
+    expect(speeds(set(windy, { windAverage: 10 }))).toEqual([10, 14]);
+    expect(speeds(set(set(windy, { windAverage: 0 }), { windAverage: 10 }))).toEqual([10, 14]);
+  });
+
+  it('survives a saved .ork, unless another program changed a wind', () => {
+    const tree: RocketTree = { name: 'Wind', components: [{ type: 'stage', id: 's', children: [{ type: 'bodytube', id: 'b', length: 0.3, outerRadius: 0.02 }] }] };
+    const xml = exportOrk({ name: 'Wind', tree, launch: set(calm(aloft), { windAverage: 2 }) });
+    const reopened = importedLaunch(DEFAULT_CONDITIONS, importOrk(xml).launch);
+    expect(speeds(set(reopened, { windAverage: 10 }))).toEqual([10, 4]);
+    const changed = importedLaunch(DEFAULT_CONDITIONS, importOrk(xml.replace('speed="4"', 'speed="6"')).launch);
+    expect(speeds(set(changed, { windAverage: 10 }))).toEqual([10, 30]);
   });
 });

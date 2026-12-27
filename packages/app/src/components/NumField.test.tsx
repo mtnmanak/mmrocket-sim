@@ -113,7 +113,8 @@ it.each(['75', '75x', '-', '.', ''])('Dec21:S3b-b3 rolls back a live prefix on E
 
 it.each([
   [['450', '450mm', '456mm'], 456], [['12.5', '12.5.'], 12.5], [['480mm'], 480], [['500 mm'], 500], [['450mm', '999mm'], 500], [['450', '45', ''], 500],
-] as [string[], number][])('Dec21:S3b-b3 keeps the number in front of a suffix (%j)', (drafts, stored) => {
+  [['1', '10', '10 ', '10 0', '10 00'], 500], [['1 50'], 500], [['0x10'], 500], [['100/2'], 500], [['7', 'abc'], 500], [['12', '12 1/2'], 500],
+] as [string[], number][])('Dec21:S3b-b3 keeps the number in front of a unit, and no part of any other text (%j)', (drafts, stored) => {
   render({ value: 500, max: 600 }, { controlled: true });
   finishDraft(...drafts);
   expect(current.value).toBe(stored);

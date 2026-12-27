@@ -48,6 +48,12 @@ it('Dec21:S4a-b5 uses recorded ignition and separation times for a motor that li
   const events = [{ type: 'IGNITION', time: 5, motorMountId: 'b' }, { type: 'STAGE_SEPARATION', time: 6, sourceId: 'middle' }];
   expect(ignitionCutOffBySeparation(staged, motors)).toEqual([]);
   expect(ignitionCutOffBySeparation(staged, motors, events)).toEqual(['a']);
+  // Before the flight nobody knows when an altitude comes. The recorded events do.
+  for (const separationEvent of ['altitudeascending', 'apogee']) {
+    staged.components[1]!['separationEvent'] = separationEvent;
+    expect(ignitionCutOffBySeparation(staged, motors)).toEqual([]);
+    expect(ignitionCutOffBySeparation(staged, motors, events)).toEqual(['a']);
+  }
   events[1]!.time = 7;
   expect(ignitionCutOffBySeparation(staged, motors, events)).toEqual([]);
 });

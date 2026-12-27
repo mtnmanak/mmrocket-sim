@@ -29,9 +29,10 @@ export interface NumFieldTransaction {
  *   A single comma is a decimal separator ("1,5" is 1.5) — see `readDecimal`
  *   in prefs/units. Text the field wrote itself is read as it was written
  *   (see `ownText`).
- * - Blur/Enter keeps an accepted number followed by extra text, including
- *   an accepted clamp or step. A refused number (with or without a suffix)
- *   or incomplete draft rolls back to before typing, including a preceding
+ * - Blur/Enter keeps an accepted number followed by a unit or other text
+ *   without digits ("450mm"), including an accepted clamp or step. A refused
+ *   number (with or without a suffix), other text ("10 000", "1/2", "abc")
+ *   or an incomplete draft rolls back to before typing, including a preceding
  *   step. A caller's transaction rolls back to focus. A blank is incomplete
  *   unless nullable. A retained invalid draft stays visible after blur.
  * - Unfocused, the box always shows `value`. The draft exists only while the
@@ -403,16 +404,19 @@ export function NumField<T>({
           // "12.5." and "12.5 in" lead with 12.5.
           const leading = end.match(/^[+-]?(?:\d[\d.,]*|[.,]\d[\d.,]*)(?:[eE][+-]?\d+)?/)?.[0].replace(/[.,]+$/, '');
           const prefix = leading === undefined ? null : read(leading);
+          const digitsAfter = leading !== undefined && /\d/.test(end.slice(leading.length));
           let refusedNumber = false;
-          if (typed && !refusedByCaller && !cancelled.current && leading !== undefined && parse(end) === null
-            && (prefix === null || prefix !== edit.current.accepted)) {
-            // Digits corrected in front of a suffix ("450mm" to "456mm") were never offered on their own.
-            const corrected = keepInvalidDraft ? null : parse(leading);
-            refusedNumber = corrected === null || !commit(corrected, true, prefix);
-            if (!refusedNumber) lastTyped.current = { text: leading, value: corrected! };
+          let callerRefused = refusedByCaller;
+          if (typed && !refusedByCaller && !cancelled.current && end !== '' && !isIncomplete(end) && parse(end) === null
+            && (prefix === null || digitsAfter || prefix !== edit.current.accepted)) {
+            // Digits corrected in front of a unit ("450mm" to "456mm") were never offered on their own.
+            const corrected = keepInvalidDraft || digitsAfter || prefix === null ? null : parse(leading!);
+            if (corrected === null) refusedNumber = true;
+            else if (commit(corrected, true, prefix)) lastTyped.current = { text: String(prefix), value: corrected };
+            else callerRefused = true;
           }
           const { before } = edit.current;
-          const refused = typed && (refusedByCaller || refusedNumber || (end === '' ? !nullable : isIncomplete(end)));
+          const refused = typed && (callerRefused || refusedNumber || (end === '' ? !nullable : isIncomplete(end)));
           let restored = false;
           let rolledBackTransaction = false;
           if (!cancelled.current && refused && before) {
@@ -426,7 +430,7 @@ export function NumField<T>({
             }
             if (restored) lastTyped.current = null;
           }
-          if (!cancelled.current && refused) onRefusedBlur?.(restored, refusedByCaller);
+          if (!cancelled.current && refused) onRefusedBlur?.(restored, callerRefused);
           setFocused(false);
           if (!keepInvalidDraft || !draftInvalid || cancelled.current) {
             setDraft(null);

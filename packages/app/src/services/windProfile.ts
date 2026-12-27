@@ -8,6 +8,9 @@ export const PAD_GUST_SETTING_LABEL = 'Wind gust setting at pad';
 export type RelativeWindLevel = WindLevel & {
   /** Saved only while an edited surface is calm, so zero cannot erase its shape. */
   calmSpeedRatio?: number;
+  /** The speed of this level while the pad was calm. Present on every level after a pad wind was entered over a calm
+   * pad: a calm pad gives no ratio to scale by, so later pad winds replace the pad level and leave the others alone. */
+  calmPadSpeed?: number;
 };
 export type WindProfileSource =
   | {
@@ -128,6 +131,15 @@ function hasCalmSpeedRatios(levels: readonly RelativeWindLevel[]): boolean {
   return levels.every(l => Number.isFinite(l.calmSpeedRatio) && l.calmSpeedRatio! >= 0);
 }
 
+function raisedFromCalm(levels: readonly RelativeWindLevel[]): boolean {
+  return levels.every(l => Number.isFinite(l.calmPadSpeed) && l.calmPadSpeed! >= 0);
+}
+
+/** The level that carries the pad wind: the lowest one, or the pad level put between winds below and above the pad. */
+export function isPadLevel(sorted: readonly RelativeWindLevel[], i: number): boolean {
+  return sorted[0]!.altitude >= 0 ? i === 0 : sorted[i]!.altitude === 0;
+}
+
 export function windProfileNeedsRoomForPad(launch: WindProfileConditions & { windAverage: number }): boolean {
   const levels = launch.windLevels;
   return levels?.length === MAX_WIND_LEVELS && isCalmWind(launch.windAverage)
@@ -148,15 +160,20 @@ function rescaleProfileSurface<T extends WindProfileConditions & { windAverage: 
   const padSpeedChanged = before.windAverage !== after.windAverage;
   const calm = isCalmWind(before.windAverage);
   const retained = calm && hasCalmSpeedRatios(before.windLevels);
-  const levels = [...before.windLevels].sort((a, b) => a.altitude - b.altitude).map((l, i) => {
+  const raised = !calm && raisedFromCalm(before.windLevels);
+  const calmAfter = isCalmWind(after.windAverage);
+  const levels = [...before.windLevels].sort((a, b) => a.altitude - b.altitude).map((l, i, sorted) => {
     const speed = retained ? l.calmSpeedRatio! * after.windAverage
+      : raised ? (isPadLevel(sorted, i) && !calmAfter ? after.windAverage : l.calmPadSpeed!)
       : calm ? (padSpeedChanged && i === 0 && l.altitude >= 0 ? after.windAverage : l.speed)
       : finiteWindScale(l.speed, after.windAverage, before.windAverage);
     const next = { ...l, speed, standardDeviation: scaleWindSigma(after.windStdDev, speed, after.windAverage) };
     // NumField commits each valid keystroke (including the 0 in 0.5).
     // Keep ratios in the profile itself: autosave, receipts and Clear/Undo
     // must retain them even if the field unmounts while the wind is zero.
-    if (isCalmWind(after.windAverage) && (!calm || retained)) {
+    if (raised ? calmAfter : !calm || retained || !padSpeedChanged) delete next.calmPadSpeed;
+    else if (!raised) next.calmPadSpeed = l.speed;
+    if (calmAfter && !raised && (!calm || retained)) {
       next.calmSpeedRatio = retained ? l.calmSpeedRatio : l.speed / before.windAverage;
     } else delete next.calmSpeedRatio;
     return next;
@@ -166,7 +183,7 @@ function rescaleProfileSurface<T extends WindProfileConditions & { windAverage: 
   // needs a pad level; changing a below-ground row would also turn Rod aim.
   if (calm && !retained && padSpeedChanged && levels[0]!.altitude < 0) {
     const aboveAndBelow = levels.filter((l) => l.altitude !== 0);
-    aboveAndBelow.push({ altitude: 0, speed: after.windAverage, direction: 0, standardDeviation: after.windStdDev });
+    aboveAndBelow.push({ altitude: 0, speed: after.windAverage, direction: 0, standardDeviation: after.windStdDev, calmPadSpeed: 0 });
     if (!validWindLevels(aboveAndBelow)) return before;
     return { ...after, windLevels: aboveAndBelow.sort((a, b) => a.altitude - b.altitude) };
   }
@@ -205,6 +222,7 @@ export function validWindLevels(x: unknown): x is RelativeWindLevel[] {
       || l.speed < 0 || (l.standardDeviation !== undefined
         && (!Number.isFinite(l.standardDeviation) || l.standardDeviation < 0))
       || (l.calmSpeedRatio !== undefined && (!Number.isFinite(l.calmSpeedRatio) || l.calmSpeedRatio < 0))
+      || (l.calmPadSpeed !== undefined && (!Number.isFinite(l.calmPadSpeed) || l.calmPadSpeed < 0))
       || heights.has(l.altitude)) return false;
     heights.add(l.altitude);
     return true;

@@ -2582,7 +2582,8 @@ function judgeMissingCharge(context: IgnitionChargeContext, id: string,
         // Dec21:S4a-b5 / Dec21:S13a-15-1. The launch clock and the motor's own
         // ignition clock give a definite cutoff. A simultaneous burnout can
         // still trigger ignition, including when burnout queues the cut itself.
-        if ((!observed && context.emptyStage) || (trigger !== 'launch' && trigger !== 'ignition')) return undefined;
+        // Before the flight only these two clocks are known. The recorded events of a flight settle every trigger.
+        if (!observed && (context.emptyStage || (trigger !== 'launch' && trigger !== 'ignition'))) return undefined;
         const burn = motor.spec?.times?.at(-1);
         const ignitionTime = observed?.ignitions.get(mount) ?? launchIgnitionTime(ignition, automaticUsesLaunch);
         if (burn === undefined || !Number.isFinite(burn) || ignitionTime === undefined || !Number.isFinite(ignitionTime)) return undefined;

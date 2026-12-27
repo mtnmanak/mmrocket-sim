@@ -190,7 +190,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
         maxMach: 'dimensionless', thrustToWeightAtRod: 'dimensionless', cd: 'dimensionless', cdNominal: 'dimensionless',
         'windLevels[].altitude': 'm above launch', 'windLevels[].speed': 'm/s',
         'windLevels[].standardDeviation': 'm/s', 'windLevels[].direction': 'rad relative to surface wind',
-        'windLevels[].calmSpeedRatio': 'dimensionless',
+        'windLevels[].calmSpeedRatio': 'dimensionless', 'windLevels[].calmPadSpeed': 'm/s',
         'railProfile.segments[]': '[initial speed m/s, final speed m/s, initial travel m, final travel m]',
         'loads.maxQ.value': 'Pa', 'loads.maxQAlpha.value': 'Pa·rad',
         'loads.*.time': 's', 'loads.*.altitude': 'm', 'loads.*.mach': 'dimensionless', 'loads.*.aoa': 'rad' },
