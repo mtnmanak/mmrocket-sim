@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CSV_BOM, GLB_MIME, safeName, stampedName } from './fileName.js';
+import { CSV_BOM, GLB_MIME, fileTime, runTableName, safeName, stampedName } from './fileName.js';
 
 /**
  * The download-filename convention had no test of any kind: `safeName`,
@@ -66,6 +66,28 @@ describe('stampedName — the design leads, and never silently collides', () => 
 
   it('trims the design name before sanitising it', () => {
     expect(stampedName('  WM Goblin  ', 'sim', 'csv')).toBe('WM_Goblin-sim.csv');
+  });
+});
+
+describe('runTableName — the rocket and the moment of the export', () => {
+  const at = new Date(2026, 0, 5, 7, 8, 59);
+  const name = (rockets: unknown[], open?: string) => runTableName(rockets, open, at, 'xlsx');
+
+  it('writes the local date and time so that a folder sorts by them', () => {
+    expect(fileTime(at)).toBe('2026-01-05_0708');
+    expect(fileTime(new Date(2026, 11, 27, 23, 59))).toBe('2026-12-27_2359');
+  });
+
+  it.each([
+    ['one rocket', ['Falcon 98', ' Falcon 98 '], undefined, 'Falcon_98'],
+    ['one rocket, while another is open', ['Falcon 98'], 'Mongoose 38', 'Falcon_98'],
+    ['several: the open one leads', ['Mongoose 38', 'Falcon 98', 'Weasel', 'Falcon 98'], ' Falcon 98', 'Falcon_98_and_2_more'],
+    ['several, none of them open: the last flown leads', ['Mongoose 38', 'Falcon 98'], 'Weasel', 'Mongoose_38_and_1_more'],
+    ['runs without a readable name beside a named one', [undefined, '', 12345, 'Falcon 98'], undefined, 'Falcon_98'],
+    ['no name at all', [undefined, '  ', null], 'Weasel', 'history'],
+    ['a name that a file cannot keep', ['Ракета', 'Falcon 98'], 'Ракета', 'rocket_and_1_more'],
+  ])('%s', (_case, rockets, open, stem) => {
+    expect(name(rockets, open)).toBe(`${stem}-run-table-2026-01-05_0708.xlsx`);
   });
 });
 

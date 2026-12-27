@@ -40,6 +40,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.273",
+    "date": "2026-12-27",
+    "title": "The run table’s file name gives the rocket and the time",
+    "summary": [
+      "Results: the run table is now saved under a name with the rocket and the date and time of the export, for example Falcon_98-run-table-2026-12-27_1641.xlsx. Before, it was often only “history-run-table”.",
+      "The table holds every saved flight. With several rockets in it, the name starts with the open one and counts the others.",
+      "v0.272 came out earlier today. If you use staged RASAero files, please read its notes too: the upper motor lit too early."
+    ],
+    "items": [
+      "RUN TABLE FILE NAME. Run table (.csv) and Run table (.xlsx) on the Results page suggested the name “history-run-table” as soon as the saved flights came from more than one rocket, or from one rocket that was changed between flights. The name now gives the rocket and the date and time of the export, for example Falcon_98-run-table-2026-12-27_1641.xlsx. The table holds every saved flight. When it has several rockets, the open one comes first, or the one flown last if the open rocket has no flight in it, and the others are counted: Falcon_98_and_2_more. The columns and numbers in the table are the same as before.",
+      "ALSO NEW TODAY, IN v0.272: the ignition of upper stages in RASAero files. If you opened a .CDX1 file with a separation delay, or saved a staged design of your own as .CDX1, please read the notes of v0.272. They say what to open or save again."
+    ]
+  },
+  {
     "version": "0.272",
     "date": "2026-12-27",
     "title": "Staged RASAero files and designs from the OpenRocket 26.11 test release",

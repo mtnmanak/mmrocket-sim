@@ -5,7 +5,7 @@ import { validDelayResolution } from '../services/autoDelaySolver.js';
 import { flownCd, flownCurveDisplay, formatMach, formatThrustToWeight } from '../services/runDisplay.js';
 import { guideExitValueLabel } from '../services/guideExitValues.js';
 import type { DesignMatchKey } from '../services/simReport.js';
-import { deploymentRole, deploymentSpeedBasisLabel, openingPolicy, runComparisonKeys, mainFlightStoppedClimbing, reachedApogeeAt } from '../services/simReport.js';
+import { deploymentRole, deploymentSpeedBasisLabel, openingPolicy, mainFlightStoppedClimbing, reachedApogeeAt } from '../services/simReport.js';
 import { normalizeFlightAdvisories } from '../prefs/flightAdvisories.js';
 import { Note } from './Note.js';
 import { WarningCode } from './WarningCode.js';
@@ -32,7 +32,7 @@ import { flightNotes } from '../services/flightNotes.js';
 import { NotesBlock } from './NotesBlock.js';
 import { previousNotes } from '../services/noteArrangement.js';
 import type { WarningAckControls } from './WarningNotes.js';
-import { CSV_BOM, downloadBlob, stampedName } from '../services/fileName.js';
+import { CSV_BOM, downloadBlob, runTableName } from '../services/fileName.js';
 import { tableToXlsx, XLSX_MIME } from '../services/xlsx.js';
 import { noteText } from '../services/noteField.js';
 import { DEFAULT_RUN_COLUMNS, RUN_SUMMARY_COLUMNS, summaryCell, summaryUnitSuffix } from '../services/runSummaryColumns.js';
@@ -705,16 +705,7 @@ export function SimHistory({
     const sequence = ++exportSequence.current.value;
     setExportError(null);
     try {
-      const first = runs[0]!;
-      const rocket = typeof first.rocket === 'string' ? first.rocket.trim() : '';
-      const differentDesigns = runs.some((run, index) => runs.slice(0, index).some(other => {
-        const { saved, current } = runComparisonKeys(run, other);
-        return typeof saved.designKey === 'string' && !!saved.designKey
-          && typeof current.designKey === 'string' && !!current.designKey && saved.designKey !== current.designKey;
-      }));
-      const sharedName = rocket && !differentDesigns
-        && runs.every(run => typeof run.rocket === 'string' && run.rocket.trim() === rocket);
-      const filename = stampedName(sharedName ? noteText(rocket) : 'history', 'run-table', format);
+      const filename = runTableName(runs.map(run => run.rocket), designName, new Date(), format);
       if (format === 'csv') {
         await downloadBlob(new Blob([CSV_BOM, runsToCsv(runs, prefs.units, undefined, provenance)], { type: 'text/csv;charset=utf-8' }),
           filename);

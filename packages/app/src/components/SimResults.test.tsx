@@ -117,11 +117,17 @@ it('r3 catches run-table workbook allocation failures', () => {
 });
 
 it('S13a-9-5 surfaces filename failures in the run-table alert', async () => {
-  vi.spyOn(fileName, 'stampedName').mockImplementationOnce(() => { throw new Error('filename failed'); });
+  vi.spyOn(fileName, 'runTableName').mockImplementationOnce(() => { throw new Error('filename failed'); });
   render(<SimHistory runs={[run()]} onRunsChange={() => {}} />);
   await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Run table (.csv)'))!.click());
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('Run-table export failed: filename failed');
 });
+
+/** The run table's name carries the minute of the export: hold the clock while it is made. */
+const at1641 = async (work: () => void | Promise<void>) => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 27, 16, 41, 59) });
+  try { await work(); } finally { vi.useRealTimers(); }
+};
 
 it('S13a-9-5 exports both formats with a numeric rocket name at the history boundary', async () => {
   const runs = [
@@ -130,18 +136,19 @@ it('S13a-9-5 exports both formats with a numeric rocket name at the history boun
   ];
   const download = vi.spyOn(fileName, 'downloadBlob').mockResolvedValue(undefined);
   render(<SimHistory runs={runs} onRunsChange={() => {}} />);
-  for (const format of ['csv', 'xlsx']) {
+  await at1641(async () => { for (const format of ['csv', 'xlsx']) {
     await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes(`Run table (.${format})`))!.click());
-  }
-  expect(download.mock.calls.map(([, filename]) => filename)).toEqual(['history-run-table.csv', 'history-run-table.xlsx']);
+  } });
+  const stem = fileName.rocketFileStem(runs[0]!.rocket);
+  expect(download.mock.calls.map(([, filename]) => filename)).toEqual([`${stem}-run-table-2026-12-27_1641.csv`, `${stem}-run-table-2026-12-27_1641.xlsx`]);
   expect(await download.mock.calls[0]![0].text()).toContain('12345');
 });
 
 it.each([
-  ['an identical design after a reopen', 0.6, false, 'Rocket'],
-  ['a body tube length change after a reopen', 0.7, false, 'history'],
-  ['a legacy run and a reopened run', 0.6, true, 'history'],
-] as const)('Dec21:BX-1 names the run table for %s', async (_label, length, legacy, filename) => {
+  ['an identical design after a reopen', 0.6, false],
+  ['a body tube length change after a reopen', 0.7, false],
+  ['a legacy run and a reopened run', 0.6, true],
+] as const)('Dec21:BX-1 names the run table for its rocket: %s', async (_label, length, legacy) => {
   const keys = (id: string, length: number) => {
     const tree: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', length, children: [
       { type: 'innertube', id, motorMount: true },
@@ -153,10 +160,10 @@ it.each([
   const reopened = { ...saved, id: 'reopened', ...keys('fresh', length), ...(legacy ? { positionKeys: undefined } : {}) };
   const download = vi.spyOn(fileName, 'downloadBlob').mockResolvedValue(undefined);
   render(<SimHistory runs={[saved, reopened]} onRunsChange={() => {}} />);
-  for (const format of ['csv', 'xlsx']) {
+  await at1641(async () => { for (const format of ['csv', 'xlsx']) {
     await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes(`Run table (.${format})`))!.click());
-  }
-  expect(download.mock.calls.map(([, name]) => name)).toEqual([`${filename}-run-table.csv`, `${filename}-run-table.xlsx`]);
+  } });
+  expect(download.mock.calls.map(([, name]) => name)).toEqual(['Rocket-run-table-2026-12-27_1641.csv', 'Rocket-run-table-2026-12-27_1641.xlsx']);
 });
 
 it.each(['clear', 'clear pending', 'rename', 'retry', 'replace', 'replace pending'] as const)('S3b-g8 dismisses stale history export results after %s', async action => {
@@ -603,7 +610,7 @@ it('folds just the acknowledged landing note and keeps Results, Safe and CSV ver
   const csvExport = async () => {
     await act(async () => buttonForCsv().click());
     const [blob, filename] = download.mock.calls.at(-1)!;
-    expect(filename).toMatch(/run-table\.csv$/);
+    expect(filename).toMatch(/-run-table-\d{4}-\d\d-\d\d_\d{4}\.csv$/);
     return blob.text();
   };
   const buttonForCsv = () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Run table (.csv)'))!;
@@ -1617,9 +1624,10 @@ describe('SimHistory — the run table names its data', () => {
   it.each([
     ['one recorded rocket', ['Big Dog 4in', 'Big Dog 4in'], [undefined, 'first'], 'Big_Dog_4in'],
     ['one recorded design key', ['Big Dog 4in', 'Big Dog 4in'], ['first', 'first'], 'Big_Dog_4in'],
-    ['multiple recorded rockets', ['Big Dog 4in', 'Other rocket'], ['first', 'first'], 'history'],
-    ['different recorded design keys with one shared name', ['Big Dog 4in', 'Big Dog 4in', 'Big Dog 4in'], [undefined, 'first', 'second'], 'history'],
-  ] as const)('S13a-9-5 names both exports for %s', (_case, names, keys, stem) => {
+    ['multiple recorded rockets, the last flown first', ['Big Dog 4in', 'Other rocket'], ['first', 'first'], 'Big_Dog_4in_and_1_more'],
+    ['the open rocket among others', ['Big Dog 4in', 'Open rocket', 'Other rocket', 'Big Dog 4in'], ['first', 'second', 'first', 'first'], 'Open_rocket_and_2_more'],
+    ['a rocket changed between flights', ['Big Dog 4in', 'Big Dog 4in', 'Big Dog 4in'], [undefined, 'first', 'second'], 'Big_Dog_4in'],
+  ] as const)('S13a-9-5 names both exports for %s', async (_case, names, keys, stem) => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x');
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     const saved: string[] = [];
@@ -1632,12 +1640,14 @@ describe('SimHistory — the run table names its data', () => {
       render(<SimHistory runs={runs} onRunsChange={() => {}} designName="Open rocket" />);
       const byLabel = (t: string) => Array.from(host.querySelectorAll('button'))
         .find((b) => (b.textContent ?? '') === t) as HTMLButtonElement;
-      act(() => { byLabel('⬇ Run table (.csv)').click(); });
-      act(() => { byLabel('⬇ Run table (.xlsx)').click(); });
+      await at1641(() => {
+        act(() => { byLabel('⬇ Run table (.csv)').click(); });
+        act(() => { byLabel('⬇ Run table (.xlsx)').click(); });
+      });
     } finally {
       HTMLAnchorElement.prototype.click = origClick;
     }
-    expect(saved).toEqual([`${stem}-run-table.csv`, `${stem}-run-table.xlsx`]);
+    expect(saved).toEqual([`${stem}-run-table-2026-12-27_1641.csv`, `${stem}-run-table-2026-12-27_1641.xlsx`]);
   });
 
   it('offers Show charts only for a run the current design could reproduce', () => {
