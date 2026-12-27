@@ -1548,7 +1548,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // existing clock limit and known-mass slot rules retain their thresholds.
     // Round r2 adds the checkbox label "Use instead of everything inside" to
     // the omitted-stage note. This is a control reference, with no comparison.
-    'services/rocksimFile.ts': 337,
+    // OR2611-7: + 2, how much smaller a polygon canopy is than its circle and how much faster it lands.
+    // rocksimRecoveryCount.test states both figures for 3, 6 and 8 sides. No flight changed.
+    'services/rocksimFile.ts': 339,
     'services/statedGuides.ts': 2,
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.
@@ -1570,8 +1572,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:BX-22 r3 removes the count from the folded-site explanation. Only copy changes.
     // Dec21:S1e-g3 adds static help for a retained listed delay.
     // EXIT-BOUND-1: + 1 explains an exit wider than its motor case; help text, no measured pair.
-    // OR2611-2: + 1 explains parts moved out of a mass component; help text, no measured pair.
-    'services/noteExplanations.ts': 61 + 1 + 1,
+    // OR2611-2: + 1 explains parts moved out of a mass component; OR2611-7: + 1 the polygon canopy. Help text, no measured pair.
+    'services/noteExplanations.ts': 61 + 1 + 1 + 1,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     // W3H S4a-g3 reuses the unit-aware limit text for restored and edited

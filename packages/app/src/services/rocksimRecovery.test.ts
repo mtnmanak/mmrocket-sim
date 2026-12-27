@@ -194,7 +194,7 @@ describe('RockSim recovery and cluster export', () => {
     recovery.type = type;
     const notes: string[] = [];
     const xml = exportRkt({ name: 'Dual deploy', tree, motors: { mount: motor }, notes });
-    const loss = 'Desktop OpenRocket does not read .rkt deployment settings: it will open every recovery device at the motor\'s ejection charge, with no added delay, once a motor is assigned. RockSim reads the saved deployment settings. Check deployment in the receiving program before flying; save .ork to keep it in desktop OpenRocket.';
+    const loss = 'Desktop OpenRocket 24.12 does not read .rkt deployment settings: it will open every recovery device at the motor\'s ejection charge, with no added delay, once a motor is assigned. RockSim and OpenRocket 26.11 read the saved deployment settings. Check deployment in the receiving program before flying; save .ork to keep it in desktop OpenRocket.';
     expect(notes.filter(n => n === loss)).toHaveLength(1);
     const preview = checkFormatLoss('rkt', { tree, motors: { mount: motor }, configs: [], activeConfigId: null,
       launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, flightData: {} });

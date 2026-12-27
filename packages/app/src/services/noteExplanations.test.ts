@@ -27,7 +27,7 @@ it('RAS r2 F4-3 requires a separate design copy before deleting an excluded boos
 it('F3-1 explains circular polygon-canopy interpretation and its descent consequence', () => {
   const explanation = explanationFor('I03.polygon-canopy');
   expect(explanation.meaning).toContain('circle of its stated diameter');
-  expect(explanation.meaning).toContain('RockSim may compute the polygon area differently');
+  expect(explanation.meaning).toContain('RockSim uses the smaller area of the polygon');
   expect(explanation.remedy).toContain('area, Cd and descent speed');
 });
 
