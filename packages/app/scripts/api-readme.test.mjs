@@ -107,10 +107,10 @@ it('documents the Auto Mach probe, API flight controls and dry model selection',
   expect(readme).toContain('The API charges a single per-key work or refusal bucket per request.');
 });
 
-it('describes summary airspeed grading and the legacy recovery-opening fallback', () => {
-  expect(readme).toMatch(/Summary series include local sound speed \(`Vs`\)[^.]*graded on airspeed/);
-  expect(readme).toContain('risk of damage to the recovery gear or airframe');
-  expect(readme).toContain('Older results without usable Mach and sound-speed samples retain the ground-speed fallback');
+it('describes summary airspeed grading at every opening and the fallbacks', () => {
+  expect(readme).toMatch(/Summary series include local sound speed \(`Vs`\)[^\n]*uses airspeed \(Mach times local sound speed\) at every opening when available/);
+  expect(readme).toContain('risking damage to the recovery gear or airframe');
+  expect(readme).toContain('Without airspeed, the first opening uses ground speed and later openings fall back to vertical speed, then ground speed.');
   expect(readme).toMatch(/29 November 2026.*four files.*26–34 MiB/);
   expect(readme).toContain('The CPU timings in that run overlapped other tests.');
   expect(readme).toMatch(/idle-laptop rerun on the v0\.222 production bundle measured 31\.7 s of local Node CPU.*33\.1 s on v0\.221/);

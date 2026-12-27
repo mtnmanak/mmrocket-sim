@@ -112,6 +112,9 @@ describe('the batch dialog', () => {
       });
       act(() => input.focus());
       type('2');
+      act(() => input.blur());
+      act(() => input.focus());
+      type('7');
       type('1e306');
       expect(input.getAttribute('aria-invalid')).toBe('true');
       expect(input.className).toBe('num-invalid');
