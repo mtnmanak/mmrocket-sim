@@ -1560,7 +1560,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // the omitted-stage note. This is a control reference, with no comparison.
     // OR2611-7: + 2, how much smaller a polygon canopy is than its circle and how much faster it lands.
     // rocksimRecoveryCount.test states both figures for 3, 6 and 8 sides. No flight changed.
-    'services/rocksimFile.ts': 339,
+    // Dec26:S1b-g2 adds the configuration note text limit. The bound counts
+    // characters prepared by the importer. rocksimFile.bounds tests the boundary.
+    'services/rocksimFile.ts': 340,
     'services/statedGuides.ts': 2,
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.
