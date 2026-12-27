@@ -1,5 +1,5 @@
 {
-  "version": "0.271",
+  "version": "0.272",
   "released": "2026-12-27",
-  "note": "A typed nozzle exit stays with its configuration."
+  "note": "Staged RASAero files, and designs from the OpenRocket 26.11 test release."
 }

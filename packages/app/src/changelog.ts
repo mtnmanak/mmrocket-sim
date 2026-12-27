@@ -40,6 +40,27 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.272",
+    "date": "2026-12-27",
+    "title": "Staged RASAero files and designs from the OpenRocket 26.11 test release",
+    "summary": [
+      "RASAero .CDX1 files with two or three stages: if the file states a separation delay, the upper motor lit too early in the app, sometimes while it was still inside the booster. Now it lights when RASAero lights it. Please open such a file again. A design you saved from it keeps the old delay, and the app now warns you when you open one.",
+      "Designs from the OpenRocket 26.11 test release that have parts inside a mass component can now be flown. Before, they opened, but had no mass, no stability and no flight.",
+      "Save .CDX1 writes the staging delays the way RASAero counts them, and names an upper motor that RASAero would light although it stays unlit in the app.",
+      "RASAero files with decimal commas, and those that state a tailwind, are now read correctly.",
+      "RockSim parachutes with straight sides still fly as a circle, but the note now says how much faster the rocket comes down under them in RockSim."
+    ],
+    "items": [
+      "RASAERO FILES WITH STAGES LIT THE UPPER MOTOR TOO EARLY. RASAero counts a booster’s separation delay from its burnout, and the ignition delay of the stage above from that separation (Users Manual, page 103). The app counted both from the burnout. A file with 2 s to separation and 0 s to ignition therefore lit the upper motor 2 s too early, while it was still inside the booster. Now the app adds the two delays, and a note names both. This concerns .CDX1 files with a separation delay: 10 of the 109 RASAero files used for testing. In one of them the apogee changes from 13,002 to 16,987 ft (RASAero itself: 19,024 ft), in the second simulation of another from 39,973 to 87,828 ft (RASAero: 119,582 ft). In the other eight files it changes by less than 2.5 %. A design that you opened from such a file with an earlier version and saved as .ork, or that the browser kept for you, still has the short delay; the app now shows a caution when you open one, every time while the upper motor lights before the booster has separated, otherwise once. Open the .CDX1 file again, or add the separation delay to the ignition delay of the upper motor on Motors & Configuration.",
+      "SAVE .CDX1 AND STAGING. The app wrote the time from burnout into the field that RASAero counts from separation, so an upper stage with a separation delay below it lit too late in RASAero. It now writes the difference. A separation at the booster motor’s ejection charge or at the ignition of the upper stage was saved as 0 s with a warning; now it is saved as the time it stands for, and so is the ignition of an upper motor on Automatic. Where the design states no such time, for example with a plugged motor, the file still carries 0 s and the save dialog says so. RASAero lights a stage only after separation: a motor set to light earlier is saved to light at separation, and a note says so. The save dialog also names an upper motor that stays unlit in the app because the stage below separates before its ejection charge fires: RASAero would light it.",
+      "OPENROCKET 26.11: PARTS INSIDE A MASS COMPONENT. The OpenRocket 26.11 test release lets a mass component hold other parts, for example a parachute or a motor tube. Such a design opened here without a message, but the physics engine refused it, so it had no mass, no stability and no flight. Now these parts are listed right behind the mass component, each at its own place in the rocket, and a note names them. An automatic ring diameter follows the parts around it, which can differ from OpenRocket here, so the note asks you to check the diameter and weight of such a ring.",
+      "OPENROCKET 26.11: MATERIALS. Materials stored in a 26.11 file lost their group, and the note said that unknown groups were removed. The groups are now read. No weight changes.",
+      "OTHER RASAERO FILES. Numbers with a decimal comma are read; before, the app reported them as unreadable and used default sizes. A negative wind speed is a tailwind in RASAero: the app now keeps the speed and sets Rod aim to 180° (before, it flew without wind), and Save .CDX1 writes a rod aimed downwind back in the same way. The older nose names Ogive and Conic and the fin section Round are known. An LV-Haack nose uses the exact constant 1/3 instead of 0.33; that moves an apogee by 7 ft in 42,700 at most in the test files.",
+      "ROCKSIM PARACHUTES WITH STRAIGHT SIDES. The app flies them as a circle of the stated diameter, as OpenRocket 24.12 does. The landing speeds that RockSim stores in its own files show that it uses the area of the polygon, which is smaller. The note on such a parachute says how much smaller that is and how much faster the rocket comes down under it alone: about 10 % for six sides, 5 % for eight. The flight in the app is unchanged.",
+      "WHICH OPENROCKET IS MEANT. The user guide now says that “desktop OpenRocket” means release 24.12, the one this app’s physics come from, unless another release is named. Where the 26.11 test release behaves differently, for example with RockSim’s deployment settings, the guide and the notes name the release."
+    ]
+  },
+  {
     "version": "0.271",
     "date": "2026-12-27",
     "title": "A typed nozzle exit stays with its configuration",
