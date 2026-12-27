@@ -204,7 +204,7 @@ describe('N6 RASAero import regressions', () => {
           value === undefined ? '' : `<${field}${i}>${value}</${field}${i}>`);
         const r = importCdx1(design(tube, recovery(i === 1 ? changed : slot(1), paired ? (i === 2 ? changed : slot(2)) : '')));
         const notes = r.noteTiers?.filter(n => n.kind === 'I04.recovery-event').map(n => n.text).join(' ') ?? '';
-        expect(notes).toContain('desktop OpenRocket cannot import this file');
+        expect(notes).toContain('desktop OpenRocket 24.12 cannot import this file');
         expect(notes).toContain(`${field}${i}`);
         expect(notes).toContain('app');
         expect(notes).toContain(i === 2 && field !== 'Altitude' ? 'changes slot 2 to Altitude' : 'apogee');
@@ -220,7 +220,7 @@ describe('N6 RASAero import regressions', () => {
     const second = slot(2, 'Apogee', 'Parachute', false).replace(new RegExp(`<${field}2>[^<]*</${field}2>`), `<${field}2>bad</${field}2>`);
     const r = importCdx1(design(tube, recovery(slot(1), second)));
     const notes = r.noteTiers?.filter(n => n.kind === 'I04.recovery-event').map(n => n.text).join(' ');
-    expect(notes).toContain('desktop OpenRocket cannot import this file');
+    expect(notes).toContain('desktop OpenRocket 24.12 cannot import this file');
     expect(notes).toContain('ignored');
   });
   it.each([slot(1, 'Apogee', 'Parachute', false), slot(1, 'None'), ''])(

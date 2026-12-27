@@ -38,7 +38,7 @@ import {
 } from './atmosphere.js';
 import { findDbMotor, hasMassData, offeredInfixDelay, purchaseDelay, withoutLabelDelay, type MotorDbEntry } from './motorDb.js';
 import { delayPolicy, fixedPluggedOnly, listsOnlyPluggedDelays } from './motorDelayPolicy.js';
-import { decodeXml, escapeXml as esc, lookupTable, parseDecimal, xmlNum, xmlText as text } from './xmlUtil.js';
+import { decodeXml, escapeXml as esc, lookupTable, parseDecimal, xmlText as text } from './xmlUtil.js';
 import { matcherEngineName } from '../../scripts/matcher-engine-name.mjs';
 import { gunzipCapped, unzipMember } from './zipMember.js';
 import { MAX_ORK_CONFIGURATIONS, type OrkFlightConfig, type OrkMotorRef } from './orkFile.js';
@@ -114,18 +114,30 @@ function cdx1PadPressure(statedHPa: number, altitudeM: number):
   return reduced === null ? null : { hPa: reduced, fromStation: false, bothCredible: credibleStation };
 }
 
+/**
+ * A number of a .CDX1 file. RASAero II is a .NET program: it writes numbers with the decimal separator of the machine it runs on and
+ * reads a comma as well as a period (OpenRocket 26.11, BaseHandler.parseDouble). One comma and no period is that separator; anything
+ * with both, or with two, stays unreadable and is reported.
+ */
+const cdx1Point = <T extends string | null | undefined>(raw: T): T | string => typeof raw === 'string' && /^[^.,]*,[^.,]*$/.test(raw) ? raw.replace(',', '.') : raw;
+const cdx1Decimal = (raw: string | null | undefined): number => parseDecimal(cdx1Point(raw));
+
 const NOSE_SHAPES: Record<string, { shape: string; param?: number }> = lookupTable({
   'Conical': { shape: 'conical' },
   'Tangent Ogive': { shape: 'ogive', param: 1 },
   'Von Karman Ogive': { shape: 'haack', param: 0 },
   'Power Law': { shape: 'power' },
-  'LV-Haack': { shape: 'haack', param: 0.33 },
+  'LV-Haack': { shape: 'haack', param: 1 / 3 },
   'Parabolic': { shape: 'power', param: 0.5 },
   'Elliptical': { shape: 'ellipsoid' },
+  // Older RASAero files; RASAero reads them as Tangent Ogive and Conical (OpenRocket 26.11, #3405).
+  'Ogive': { shape: 'ogive', param: 1 },
+  'Conic': { shape: 'conical' },
 });
 
 const CROSS_SECTIONS: Record<string, string> = lookupTable({
   'square': 'square', 'rounded': 'rounded', 'subsonic naca': 'airfoil',
+  'round': 'rounded', // written by RASAero's own RockSim importer (OpenRocket 26.11, #3405)
 });
 
 /**
@@ -363,8 +375,8 @@ function readMachAltTable(el: XmlElement | null, notes: string[], units: UnitSel
     const [machStr, altStr] = fields;
     // Decimal only, as xmlNum: `Number` read "0x10" as Mach 16 and a blank
     // field (", 4750") as Mach 0 (audit 2026-09-22).
-    const mach = parseDecimal(machStr);
-    const altFt = parseDecimal(altStr);
+    const mach = cdx1Decimal(machStr);
+    const altFt = cdx1Decimal(altStr);
     // A negative Mach or a sub-sea-level altitude is not a row RASAero can
     // mean; dropping it beats handing the ISA model an altitude it clamps.
     if (!Number.isFinite(mach) || !Number.isFinite(altFt) || mach < 0 || altFt < 0) { dropped++; continue; }
@@ -568,9 +580,9 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   const ignored = new Set<string>();
   /**
    * Tag → the first raw text under it we could not turn into a number. One
-   * entry per tag, not per part: a file written under a comma-decimal culture
-   * has EVERY number unreadable, and 60 identical notes on a 20-part rocket is
-   * a banner nobody reads.
+   * entry per tag, not per part: a file can have every number of a kind
+   * unreadable, and 60 identical notes on a 20-part rocket is a banner nobody
+   * reads.
    */
   const unreadable = new Map<string, string>();
   /**
@@ -578,13 +590,11 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
    * is absent" from "the field is there and unreadable" — both land on the
    * caller's fallback, and this importer's fallbacks are real-looking
    * dimensions, not sentinels (Diameter 4 in, Length 12 in, Chord 4 in,
-   * Size 36 in). RASAero II is a .NET application, so a file written on a
-   * machine whose culture uses a comma decimal separator carries
-   * `<Diameter>2,5</Diameter>`; Number('2,5') is NaN, and a BT-20-class model
-   * (0.736 in) then imports as a 4 in tube — 5.4x the diameter, ~30x the
-   * reference area, with every drag number, the Barrowman CP and the stability
-   * margin meaningless and the import banner reporting nothing unusual.
-   * '', 'N/A' and '1e999' (Infinity) all land the same way.
+   * Size 36 in). An unreadable `<Diameter>` on a BT-20-class model (0.736 in)
+   * would import as a 4 in tube — 5.4x the diameter, ~30x the reference area,
+   * with every drag number, the Barrowman CP and the stability margin
+   * meaningless — and '', 'N/A' and '1e999' (Infinity) all land that way.
+   * (A decimal comma, `2,5`, is read: cdx1Decimal.)
    * ABSENT stays silent — RASAero legitimately omits fields — while
    * unreadable is collected here and reported once per tag at the end, the
    * same `notes` mechanism every other lossy branch in this importer uses.
@@ -597,7 +607,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     for (const element of el.querySelectorAll(`:scope > ${tag}`)) {
       const nested = element.children.length > 0;
       const raw = nested ? '(element content)' : element.textContent?.trim() ?? '';
-      const parsed = nested ? NaN : parseDecimal(raw);
+      const parsed = nested ? NaN : cdx1Decimal(raw);
       // Java Integer.parseInt accepts signed decimal integers in int range,
       // never fractions, integer-valued decimals, or exponent notation.
       const valid = Number.isFinite(parsed) && (!integer
@@ -1147,8 +1157,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         const value = rawRecovery(`${field}${slot}`);
         const required = enabled && (device === 'Parachute' || device === 'None')
           && (field !== 'Size' || device !== 'None');
-        return rawRecoveryValues(`${field}${slot}`).some(value => !javaDoubleText(value))
-          || (required && !javaDoubleText(value));
+        return rawRecoveryValues(`${field}${slot}`).some(value => !javaDoubleText(cdx1Point(value)))
+          || (required && !javaDoubleText(cdx1Point(value)));
       }).map(field => `${field}${slot}`);
       if (rawRecovery(`Event${slot}`) === null) fields.push(`Event${slot}`);
       if (enabled && rawRecovery(`EventType${slot}`) === null) fields.push(`EventType${slot}`);
@@ -1163,8 +1173,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         const fallback = appEnabled && (appDevice === 'Parachute' || appDevice === 'None')
           ? `The app uses ${slot === 2 && movePairedMain ? noticeQuantity('altitude', pairedAltitude / FT, units) : event !== 'Altitude' ? 'apogee' : noticeQuantity('altitude', num(recovery, `Altitude${slot}`, 500) * 0.3048, units)} deployment, a ${noticeQuantity('length', (appDevice === 'None' ? 0 : num(recovery, `Size${slot}`, 36)) * 0.0254, units)} diameter and ${Number.isFinite(cd) && cd !== 0 ? `Cd ${noticeNumber(cd)}` : 'automatic Cd 0.8'} for this slot.`
           : 'This slot is ignored by the app; no recovery device is added for it.';
-        const inputs = fields.map(field => `${field} (“${noteField(rawRecoveryValues(field).find(value => !javaDoubleText(value)) ?? rawRecovery(field) ?? '(missing)')}”)`).join(', ');
-        recoveryEventNote(slot, `RASAero recovery ${inputs} missing or unreadable; desktop OpenRocket cannot import this file. ${fallback} Repair the named fields and check recovery before flying.`);
+        const inputs = fields.map(field => `${field} (“${noteField(rawRecoveryValues(field).find(value => !javaDoubleText(cdx1Point(value))) ?? rawRecovery(field) ?? '(missing)')}”)`).join(', ');
+        recoveryEventNote(slot, `RASAero recovery ${inputs} missing or unreadable; desktop OpenRocket 24.12 cannot import this file. ${fallback} Repair the named fields and check recovery before flying.`);
       }
       return fields;
     });
@@ -1211,7 +1221,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         // Match num's last-readable, leaf-only selection, preserving the
         // spelling of the token that supplied the deployed height.
         const usedAltitude2 = Array.from(recovery.querySelectorAll(':scope > Altitude2'))
-          .filter(field => field.children.length === 0 && Number.isFinite(parseDecimal(field.textContent)))
+          .filter(field => field.children.length === 0 && Number.isFinite(cdx1Decimal(field.textContent)))
           .at(-1)?.textContent ?? '';
         // The shared check requires altitude only for devices desktop creates.
         // Disabled slots and unknown devices may omit it without an exception.
@@ -1226,7 +1236,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
           ? desktopPaired
             ? `${['Parachute', 'None'].includes(rawRecovery('DeviceType1') ?? '') ? '' : 'Desktop OR omits slot 1 because its untrimmed DeviceType1 is not Parachute or None. Do not assume both devices will be present. '}RASAero itself and desktop OR use an Altitude event for slot 2 at the file’s Altitude2 value “${noteField(altitude2)}” ft; desktop OR does this when it can import the file; hand-edited numeric fields can prevent that.${movePairedMain ? '' : ' Deployment can differ from apogee; at 0 ft it may not open before landing.'}`
             : 'Desktop OR reads Event, EventType and DeviceType without trimming, using the last occurrence of each: unknown, empty or padded strings can disable or omit a device, or change its deployment event. Do not assume both devices will be present or deploy as in the app. Check both slots in desktop OR if the file opens there.'
-          : 'Recovery fields are missing or unreadable; desktop OpenRocket cannot import this file. Repair the named recovery fields before opening it there.'} Check recovery before flying in those tools.`);
+          : 'Recovery fields are missing or unreadable; desktop OpenRocket 24.12 cannot import this file. Repair the named recovery fields before opening it there.'} Check recovery before flying in those tools.`);
       }
       const cd = num(recovery, `CD${slot}`, NaN);
       const chute: ComponentNode = {
@@ -1372,8 +1382,14 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     }
     const wind = num(site, 'WindSpeed', NaN);
     if (!Number.isNaN(wind)) {
-      launch.windAverage = importLaunchValue(wind / MPH, WIND_MS_RANGE,
+      launch.windAverage = importLaunchValue(Math.abs(wind) / MPH, WIND_MS_RANGE,
         { what: 'wind speed', field: 'Wind avg', show: (v, against) => noticeQuantity('windspeed', v, units, { against }) }, notes);
+      // Users Manual p. 78: "Positive wind speed is a headwind … Negative wind speed is a tailwind". The app's wind has no sign;
+      // which way the rail leans is the Rod aim. Until v0.271 a tailwind was refused and flew as no wind.
+      if (wind < 0) {
+        launch.launchRodAimDeg = 180;
+        notes.push(`The file states a tailwind of ${noticeQuantity('windspeed', launch.windAverage, units)}. The app’s wind has no sign, so Rod aim under Launch conditions is 180° (downwind).`);
+      }
     }
   }
 
@@ -1443,7 +1459,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     if (value < 0) {
       // A negative dimension is refused, never converted to durable OFF.
       const selected = Array.from(el.querySelectorAll(`:scope > ${tag}`))
-        .filter(field => field.children.length === 0 && Number.isFinite(parseDecimal(field.textContent))).at(-1);
+        .filter(field => field.children.length === 0 && Number.isFinite(cdx1Decimal(field.textContent))).at(-1);
       unreadable.set(tag, noteField(selected?.textContent?.trim() ?? '', 40));
       return null;
     }
@@ -1486,6 +1502,14 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   };
   const motorRowOf = (ref: OrkMotorRef) =>
     findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer, ref.matchContext, opts?.legacyRktDefaults);
+  /**
+   * Whether a simulation flies booster `n`. RASAero takes the second booster off when its box is clear, and the first only when its box
+   * is clear AND the second is off: an included second booster keeps the first one in the stack (OpenRocket 26.11, #3405).
+   */
+  function boosterIncluded(sim: XmlElement, n: number): boolean {
+    const ticked = (k: number) => (text(sim, `:scope > IncludeBooster${k}`) ?? 'false').toLowerCase() === 'true';
+    return n < stages.length && (ticked(n) || (n === 1 && stages.length > 2 && ticked(2)));
+  }
   let separationCounted: string | undefined;
   for (const [simIdx, sim] of sims.entries()) {
     const cfgMotors: Record<string, OrkMotorRef> = {};
@@ -1493,16 +1517,13 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     const placed: { stageIdx: number; ref: OrkMotorRef }[] = [];
     const slots = [
       { engine: 'SustainerEngine', ignitionDelay: 'SustainerIgnitionDelay' },
-      { engine: 'Booster1Engine', ignitionDelay: 'Booster1IgnitionDelay', separationDelay: 'Booster1SeparationDelay', include: 'IncludeBooster1' },
-      { engine: 'Booster2Engine', separationDelay: 'Booster2Delay', include: 'IncludeBooster2' },
+      { engine: 'Booster1Engine', ignitionDelay: 'Booster1IgnitionDelay', separationDelay: 'Booster1SeparationDelay' },
+      { engine: 'Booster2Engine', separationDelay: 'Booster2Delay' },
     ] as const;
     for (const [stageIdx, slot] of slots.entries()) {
       // The desktop passes IncludeBooster1/2 as enableMotorMount — a False
       // booster flies sustainer-only, its engine string notwithstanding.
-      if ('include' in slot
-          && (text(sim, `:scope > ${slot.include}`) ?? 'false').toLowerCase() !== 'true') {
-        continue;
-      }
+      if (stageIdx > 0 && !boosterIncluded(sim, stageIdx)) continue;
       const engineStr = poweredEngine(text(sim, `:scope > ${slot.engine}`));
       if (!engineStr) continue;
       const eng = parseCdx1Engine(engineStr, opts?.catalogue, opts?.legacyRktDefaults);
@@ -1547,7 +1568,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       cfgMotors[mount.id] = ref;
       placed.push({ stageIdx, ref });
-      if (stageIdx > 0 && 'include' in slot) { // include gate passed above
+      if (stageIdx > 0 && 'separationDelay' in slot) { // include gate passed above
         separations[stage.id] = {
           separationEvent: 'burnout',
           separationDelay: importFlightDelay(num(sim, slot.separationDelay, 0), 'separation', nameOr(stage, `Booster ${stageIdx}`), notes,
@@ -1824,9 +1845,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         num(overrideSim, 'Booster1CG', NaN) / IN,
         num(overrideSim, 'Booster2CG', NaN) / IN,
       ];
-      const include: [boolean, boolean, boolean] = [true,
-        (text(overrideSim, ':scope > IncludeBooster1') ?? 'false').toLowerCase() === 'true',
-        (text(overrideSim, ':scope > IncludeBooster2') ?? 'false').toLowerCase() === 'true'];
+      const include: [boolean, boolean, boolean] = [true, boosterIncluded(overrideSim, 1), boosterIncluded(overrideSim, 2)];
       type SlotMotor = StageMotor | null | 'absent' | 'unknown';
       const motor: [SlotMotor, SlotMotor, SlotMotor] =
         [stageMotorOf(0, chosen, catalogueStandIns), stageMotorOf(1, chosen, catalogueStandIns), stageMotorOf(2, chosen, catalogueStandIns)];
@@ -2092,7 +2111,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     c.stageMassOverrides = result.values;
     c.stageMassNotes = overrideNotes(result);
     for (const [i, stage] of stages.entries()) {
-      if (i === 0 || (text(sim, `:scope > IncludeBooster${i}`) ?? 'false').toLowerCase() === 'true') continue;
+      if (i === 0 || boosterIncluded(sim, i)) continue;
       if (stage.id) c.stageActiveness = { ...c.stageActiveness, [stage.id]: false };
       const note = `${noteField(nameOr(stage, `Stage ${i + 1}`))} is excluded in RASAero simulation ${simNumbers.get(c.id)!}. `
         + 'In the app it flies along unpowered, adding drag and mass, so the flight differs from RASAero. '
@@ -2109,13 +2128,14 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   // A simulation never run stores 0 and says nothing.
   const storedPrediction = (simNr: number): string | undefined => {
     const storedSim = sims[simNr - 1]!;
-    // xmlNum keeps unreadable predictions out of the flight-input warnings.
-    const storedApogeeFt = xmlNum(storedSim, 'MaxAltitude', 0);
+    // Read apart from num(), which would report an unreadable prediction among the flight inputs.
+    const stored = (tag: string): number => { const value = cdx1Decimal(text(storedSim, `:scope > ${tag}`)); return Number.isFinite(value) ? value : 0; };
+    const storedApogeeFt = stored('MaxAltitude');
     if (!(storedApogeeFt > 0)) return undefined;
     // Every motor that flew it — a stored apogee is the whole stack's, so naming
     // only the sustainer told a reader one K627LR reached 100,727 ft.
     const engineOf = (tag: string) => noteField((poweredEngine(text(storedSim, `:scope > ${tag}`)) ?? '').replace(/\s+/g, ' ').trim());
-    const included = (n: number) => (text(storedSim, `:scope > IncludeBooster${n}`) ?? '').toLowerCase() === 'true';
+    const included = (n: number) => boosterIncluded(storedSim, n);
     // A booster by the name it has on screen, RASAero's own beside it where they
     // differ (batch 6): the import names RASAero's Booster 1 "Booster".
     const boosterSaid = (n: number): string => {
@@ -2131,7 +2151,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         : ` with ${flown.map(([stage, e]) => `the ${e} on ${stage}`).join(' and ')}`;
     // N032: keep the file's stored feet as evidence beside the selected readout.
     const apogee = `${noticeQuantity('altitude', storedApogeeFt / FT, units, { grouped: true })} (file: ${storedApogeeFt} ft)`;
-    const vFps = xmlNum(storedSim, 'MaxVelocity', 0);
+    const vFps = stored('MaxVelocity');
     return `RASAero’s stored prediction for simulation ${simNr}, as last run in RASAero`
       + `${withMotors}: apogee ${apogee}`
       + `${vFps > 0 ? `, maximum velocity ${noticeQuantity('velocity', vFps / FT, units, { grouped: true })}` : ''}. It is RASAero’s prediction, not a `
@@ -2149,10 +2169,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   if (unreadable.size > 0) {
     cautionNote(notes, 'I04.unreadable-numbers', `Could not read ${unreadable.size} number${unreadable.size === 1 ? '' : 's'} in this file, `
       + 'so the import kept the previous valid value or its default — check these fields before trusting any '
-      + `result: ${[...unreadable].map(([tag, raw]) => `<${tag}> “${noteField(raw)}”`).join(', ')}. `
-      + 'A comma decimal separator (“2,5” for 2.5) is the usual cause: RASAero II writes numbers in '
-      + 'the format of the machine it ran on. Re-saving the file on a machine set to a period '
-      + 'decimal separator fixes it.');
+      + `result: ${[...unreadable].map(([tag, raw]) => `<${tag}> “${noteField(raw)}”`).join(', ')}.`);
   }
   if (machAlt) {
     const top = noticeQuantity('altitude', machAlt.reduce((top, [, altitude]) => Math.max(top, altitude), 0), units, { parenthesized: true });
@@ -2369,14 +2386,20 @@ const FIN_MAX = 8;
  * The line a .CDX1 save adds when the design leans its rod at an angle to the
  * wind (weather build, step 2): `<LaunchSite>` has a rod angle and no
  * direction, so the Rod aim cannot travel and the file reopens — here, as
- * aim 0 — with the rail straight into the wind. Null when nothing is lost:
- * aim 0, or a vertical rod, whose aim flies nothing (`flownRodAimDeg`).
+ * aim 0 or, for an aim past 90°, 180 — with the rail straight into the wind
+ * or straight downwind. Null when nothing is lost: aim 0 or 180, or a vertical
+ * rod, whose aim flies nothing (`flownRodAimDeg`).
  */
 export function cdx1RodAimNote(launch: Pick<LaunchConditions, 'launchRodAimDeg' | 'launchRodAngleDeg'>): string | null {
   const aim = flownRodAimDeg(launch);
-  return aim === null ? null
-    : `RASAero has no rod direction, so this file's launch rail points straight into the wind; `
+  return aim === null || aim === 180 ? null
+    : `RASAero has no rod direction, so this file's launch rail points straight ${cdx1Tailwind(launch) ? 'downwind' : 'into the wind'}; `
       + `Rod aim (${Number(aim.toPrecision(6))}°) was not saved.`;
+}
+
+/** RASAero's one way to state a rail that leans away from the wind: a negative wind speed (Users Manual p. 78). */
+function cdx1Tailwind(launch: Pick<LaunchConditions, 'launchRodAimDeg' | 'launchRodAngleDeg'>): boolean {
+  return Math.abs(flownRodAimDeg(launch) ?? 0) > 90;
 }
 
 /** Tree order chooses the two recovery devices the format can carry. */
@@ -3650,7 +3673,7 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
   if (surfaceNote) notes?.push(surfaceNote);
   if (hasCustom) notes?.push(`Custom surface roughness is saved as a single RASAero surface preset for the whole rocket (${surface}). Save as .ork to keep per-part values.`);
   emit(`<Surface>${surface}</Surface>`);
-  emit('<CD>0</CD>');
+  emit('<CP>0</CP>'); // an output cell of RASAero's; its own files carry CP, not CD
   emit('<ModifiedBarrowman>False</ModifiedBarrowman>');
   emit('<Turbulence>False</Turbulence>');
   // THE NOZZLE EXIT DIAMETER, which this exporter used to write as six zeros.
@@ -3704,7 +3727,8 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
   emit(`<RodAngle>${fmt(launch?.launchRodAngleDeg ?? 0)}</RodAngle>`);
   emit(`<RodLength>${launch?.launchRodLengthM != null ? fmt(launch.launchRodLengthM * FT) : '10'}</RodLength>`);
   emit(`<Temperature>${fmt((air.temperatureK - 273.15) * 9 / 5 + 32)}</Temperature>`);
-  emit(`<WindSpeed>${fmt((launch?.windAverage ?? 0) * MPH)}</WindSpeed>`);
+  const windMph = (launch?.windAverage ?? 0) * MPH;
+  emit(`<WindSpeed>${fmt(windMph > 0 && cdx1Tailwind({ launchRodAngleDeg: 0, ...launch }) ? -windMph : windMph)}</WindSpeed>`);
   emit('</LaunchSite>');
 
   // Recovery: cdx1RecoverySlots, shared with checkFormatLoss — the first two

@@ -418,7 +418,7 @@ describe('FMT RASAero fidelity', () => {
       expect(text).toContain('using apogee');
     } else {
       expect(text).toContain('CD1');
-      expect(text).toContain('desktop OpenRocket cannot import this file');
+      expect(text).toContain('desktop OpenRocket 24.12 cannot import this file');
     }
     expect(all(result.tree.components).filter(n => n.type === 'parachute').map(n => n['deployEvent']))
       .toEqual(paired ? ['apogee', 'apogee'] : [scenario === 'unknown event' ? 'apogee' : 'altitude']);

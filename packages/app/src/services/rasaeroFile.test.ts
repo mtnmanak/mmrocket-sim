@@ -1877,17 +1877,39 @@ describe('RASAero export', () => {
     expect(cdx1RodAimNote({ launchRodAngleDeg: 5, launchRodAimDeg: 90 })).toBe(
       "RASAero has no rod direction, so this file's launch rail points straight into the wind; "
       + 'Rod aim (90°) was not saved.');
-    expect(cdx1RodAimNote({ launchRodAngleDeg: 5, launchRodAimDeg: -180 })).toMatch(/Rod aim \(180°\)/);
+    expect(cdx1RodAimNote({ launchRodAngleDeg: 5, launchRodAimDeg: 150 })).toBe(
+      "RASAero has no rod direction, so this file's launch rail points straight downwind; "
+      + 'Rod aim (150°) was not saved.');
     expect(cdx1RodAimNote({ launchRodAngleDeg: 5, launchRodAimDeg: (15 * Math.PI / 180) / (Math.PI / 180) }))
       .toMatch(/Rod aim \(15°\)/);
     for (const l of [
       { launchRodAngleDeg: 5, launchRodAimDeg: 0 }, { launchRodAngleDeg: 5 },
       { launchRodAngleDeg: 0, launchRodAimDeg: 90 }, { launchRodAngleDeg: 5, launchRodAimDeg: 360 },
+      { launchRodAngleDeg: 5, launchRodAimDeg: 180 }, { launchRodAngleDeg: 5, launchRodAimDeg: -180 }, // a negative wind speed says it
     ]) expect(cdx1RodAimNote(l), JSON.stringify(l)).toBeNull();
     // The file itself is the same either way: <LaunchSite> has no direction.
     const at = (launchRodAimDeg: number) => exportCdx1({
       ...design, launch: { ...DEFAULT_CONDITIONS, launchRodAngleDeg: 5, launchRodAimDeg } });
     expect(at(90)).toBe(at(0));
+    expect(at(170)).toBe(at(180));
+  });
+
+  it('a tailwind travels as a negative wind speed, both ways (Users Manual p. 78)', () => {
+    const wind = (launchRodAimDeg: number, launchRodAngleDeg = 5, windAverage = 4.4704) => {
+      const xml = exportCdx1({ ...design, launch: { ...DEFAULT_CONDITIONS, launchRodAngleDeg, launchRodAimDeg, windAverage } });
+      return { stated: Number(/<WindSpeed>([^<]*)</.exec(xml)![1]), back: importCdx1(xml) };
+    };
+    const tail = wind(180);
+    expect(tail.stated).toBeCloseTo(-10, 4);
+    expect(tail.back.launch).toMatchObject({ launchRodAimDeg: 180, launchRodAngleDeg: 5 });
+    expect(tail.back.launch!.windAverage).toBeCloseTo(4.4704, 4);
+    expect(tail.back.notes.filter(note => note.includes('tailwind'))).toHaveLength(1);
+    const head = wind(0);
+    expect(head.stated).toBeCloseTo(10, 4);
+    expect(head.back.launch!.launchRodAimDeg).toBe(0);
+    expect(head.back.notes.join(' ')).not.toContain('tailwind');
+    expect(wind(180, 0).stated).toBeCloseTo(10, 4); // a vertical rod has no direction
+    expect(wind(180, 5, 0).stated).toBe(0);
   });
 
   it('defaults <LaunchSite> fields: null pressure→0, null temperature at a sea-level site→59', () => {
@@ -3015,29 +3037,41 @@ describe('RASAero import — unreadable numbers are reported, not swallowed', ()
     }
   });
 
-  const commaDecimal = `<RASAeroDocument>
+  const unreadable = `<RASAeroDocument>
   <FileVersion>2</FileVersion>
   <RocketDesign>
-    <NoseCone><PartType>NoseCone</PartType><Length>4,5</Length><Diameter>0,736</Diameter>
+    <NoseCone><PartType>NoseCone</PartType><Length>4.5.1</Length><Diameter>1,0,736</Diameter>
       <Shape>Tangent Ogive</Shape><BluntRadius>0</BluntRadius><Location>0</Location></NoseCone>
-    <BodyTube><PartType>BodyTube</PartType><Length>18,25</Length><Diameter>0,736</Diameter>
+    <BodyTube><PartType>BodyTube</PartType><Length>18.2 in</Length><Diameter>1.0,736</Diameter>
       <LaunchLugDiameter>0</LaunchLugDiameter><LaunchLugLength>0</LaunchLugLength></BodyTube>
   </RocketDesign>
 </RASAeroDocument>`;
 
   it('names every tag it could not read, once each', () => {
-    const note = importCdx1(commaDecimal).notes.find((n) => n.startsWith('Could not read'));
+    const note = importCdx1(unreadable).notes.find((n) => n.startsWith('Could not read'));
     expect(note).toBeDefined();
     // Two distinct tags across four elements — one entry per TAG, not per part,
-    // or a 20-part comma-decimal file produces 60 notes nobody reads.
+    // or a 20-part file produces 60 notes nobody reads.
     expect(note).toMatch(/Could not read 2 numbers/);
-    expect(note).toContain('<Length> “4,5”');
-    expect(note).toContain('<Diameter> “0,736”');
-    expect(note).toMatch(/comma decimal separator/);
+    expect(note).toContain('<Length> “4.5.1”');
+    expect(note).toContain('<Diameter> “1,0,736”');
+  });
+
+  it('reads a file from a machine with a decimal comma like the same file with a point (RASAero reads both)', () => {
+    // Every number of a real two-stage file, its stored results and its Mach-Alt table included, written with a comma.
+    for (const name of ['Complex.Two-Stage.CDX1', 'ThreeCarbYen-2018.CDX1', 'vb38-dragstudy02.CDX1']) {
+      const point = fixture(name), comma = point.replace(/>(-?\d*)\.(\d+(?:E[+-]?\d+)?)</gi, '>$1,$2<');
+      expect(comma.match(/>-?\d*,\d+/g)!.length).toBeGreaterThan(20);
+      // Part ids are counted up from import to import: number them within each result.
+      const read = (xml: string) => { const r = importCdx1(xml), seen = new Map<string, string>();
+        return JSON.stringify({ tree: r.tree, configs: r.configs, motors: r.motors, launch: r.launch, notes: r.notes, machAlt: r.machAlt })
+          .replace(/\bc\d+\b/g, id => seen.get(id) ?? (seen.set(id, `n${seen.size}`), seen.get(id)!)); };
+      expect(read(comma)).toBe(read(point));
+    }
   });
 
   it('still imports tolerantly, so the substituted number is visible in the design', () => {
-    const r = importCdx1(commaDecimal);
+    const r = importCdx1(unreadable);
     const tube = flatten(r.tree.components).find((c) => c.type === 'bodytube')!;
     // The 4 in fallback: on a BT-20-class model (0.736 in) that is 5.4x the
     // diameter and ~30x the reference area. The note exists to expose it.
@@ -3264,7 +3298,7 @@ describe('RASAero import — nozzle exit diameter, per simulation with the Desig
     expect(Object.values(imported.configs[0]!.nozzles!)).toEqual([expected ?? null]);
   });
 
-  it.each(['', '0,44', '-1', 'N/A', '1e999'])('J23N r5 invalid stated nozzle %s stays automatic and is noted on both sources', raw => {
+  it.each(['', '0,4,4', '-1', 'N/A', '1e999'])('J23N r5 invalid stated nozzle %s stays automatic and is noted on both sources', raw => {
     for (const source of ['design', 'simulation']) {
       const tag = source === 'design' ? 'SustainerNozzle' : 'SustainerNozzleDiameter';
       const element = raw === '' ? '<' + tag + '/>' : '<' + tag + '>' + raw + '</' + tag + '>';
@@ -3675,11 +3709,12 @@ describe('RASAero import — the launch site is held to the panel’s own bounds
       + '<WindSpeed>-5</WindSpeed>'));
     expect(r.launch!.launchRodAngleDeg).toBe(30);
     expect(r.launch!.launchRodLengthM).toBe(0);
-    expect(r.launch!.windAverage).toBe(0);
+    expect(r.launch).toMatchObject({ launchRodAimDeg: 180 }); // -5 mph is a tailwind of 5 mph
+    expect(r.launch!.windAverage).toBeCloseTo(5 / 2.23694, 9);
     const said = boundNotes(r.notes).join('\n');
     expect(said).toMatch(/launch rod angle is 80°, .*accepts -30° to 30° — imported as 30°/);
     expect(said).toMatch(/launch rod length is -3048 mm \(-120 in\), .*accepts nothing below 0 mm \(0 in\) — imported as 0 mm \(0 in\)/);
-    expect(said).toMatch(/wind speed is -2\.2 m\/s \(-7 ft\/s\), .*accepts nothing below 0 m\/s \(0 ft\/s\)/);
+    expect(said).not.toContain('wind speed');
   });
 
   it('holds the site altitude to the field’s 0-10,000 m', () => {
@@ -4421,4 +4456,41 @@ describe('RASAero staging delays: ignition counts from separation', () => {
     expect(separation - burnout).toBeCloseTo(2, 1);
     expect(ignition - separation).toBeCloseTo(1, 1);
   }, 30_000);
+});
+
+describe('RASAero files as RASAero reads them (compared with OpenRocket 26.11, #3405)', () => {
+  const nose = (shape: string) => importCdx1(`<RASAeroDocument><RocketDesign><NoseCone><Length>8</Length><Diameter>2</Diameter><Shape>${shape}</Shape></NoseCone>
+    <BodyTube><Length>20</Length><Diameter>2</Diameter></BodyTube></RocketDesign></RASAeroDocument>`);
+  it.each([['Ogive', { shape: 'ogive', shapeParameter: 1 }], ['Conic', { shape: 'conical' }], ['LV-Haack', { shape: 'haack', shapeParameter: 1 / 3 }]] as const)('reads the nose shape %s', (shape, expected) => {
+    const r = nose(shape);
+    expect(r.tree.components[0]!.children![0]).toMatchObject(expected);
+    expect(r.notes.join(' ')).not.toContain('Unknown nose shape');
+  });
+
+  it('writes LV-Haack back as LV-Haack, and CP as RASAero’s own files do', () => {
+    const xml = exportCdx1({ name: 'Haack', tree: nose('LV-Haack').tree });
+    expect(xml).toContain('<Shape>LV-Haack</Shape>');
+    expect(xml).toContain('<CP>0</CP>');
+    expect(xml).not.toContain('<CD>0</CD>\n<ModifiedBarrowman>');
+  });
+
+  it('reads the fin section Round, which RASAero’s RockSim importer writes, as rounded', () => {
+    const r = importCdx1(`<RASAeroDocument><RocketDesign><NoseCone><Length>8</Length><Diameter>2</Diameter><Shape>Conical</Shape></NoseCone><BodyTube><Length>20</Length><Diameter>2</Diameter>
+      <Fin><Count>3</Count><Chord>4</Chord><Span>2</Span><SweepDistance>1</SweepDistance><TipChord>2</TipChord><Thickness>0.125</Thickness><LERadius>0</LERadius><Location>4</Location><AirfoilSection>Round</AirfoilSection></Fin>
+      </BodyTube></RocketDesign></RASAeroDocument>`);
+    expect(r.tree.components[0]!.children![1]!.children![0]).toMatchObject({ type: 'trapezoidfinset', crossSection: 'rounded' });
+    expect(r.notes.join(' ')).not.toMatch(/fin section|cross-section/i);
+  });
+
+  it('an included second booster keeps the first one in the stack', () => {
+    const boxes = (first: string, second: string) => {
+      const r = importCdx1(fixture('ThreeCarbYen-2018.CDX1').replace(/<IncludeBooster1>[^<]*</g, `<IncludeBooster1>${first}<`).replace(/<IncludeBooster2>[^<]*</g, `<IncludeBooster2>${second}<`));
+      return { flown: r.configs.map(c => Object.values(c.motors).length), excluded: r.configs.map(c => Object.values(c.stageActiveness ?? {}).filter(on => !on).length) };
+    };
+    expect(boxes('False', 'True')).toEqual(boxes('True', 'True'));
+    expect(boxes('False', 'True').flown[0]).toBe(3);
+    expect(boxes('True', 'False').flown[0]).toBe(2);
+    expect(boxes('False', 'False').flown[0]).toBe(1);
+    expect(boxes('False', 'False').excluded[0]).toBe(2);
+  });
 });
