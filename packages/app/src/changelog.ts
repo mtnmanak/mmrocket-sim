@@ -40,6 +40,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.269",
+    "date": "2026-12-26",
+    "title": "The app starts again in Safari 15.4 to 16.3",
+    "summary": [
+      "Since v0.259 (24 December) the app did not start in Safari 15.4 to 16.3. That is fixed.",
+      "If it does not start for you: with an internet connection, open the app, leave it open for a minute, close every tab of the app, and open it again. A reload alone may not bring the new version.",
+      "Nothing else changes. No flight number moves."
+    ],
+    "items": [
+      "THE APP STARTS AGAIN IN SAFARI 15.4 TO 16.3. From v0.259 to v0.268 the page said that the app could not start and that a reload usually fixes it. Here a reload did not help. The part that reads coordinates for the weather search used a kind of text pattern that Safari has known only since 16.4, and Safari refused it while the app loaded. The same goes for other browsers on an iPhone or iPad with iOS 15.4 to 16.3, because they use Safari’s engine. The app names Safari 15.4 as the oldest version it supports, so this was a mistake in the app.",
+      "WHAT TO DO. Your browser may still hold the version that does not start, and a reload can show it again. With an internet connection, open the app and leave it open for a minute, so that the new version can download. Then close every tab and window of the app and open it again. If you start it from the Home Screen, close it in the app switcher. If it still does not start, do the same once more and wait longer: the download may not have finished.",
+      "THE WEATHER SEARCH reads coordinates as before. The old and the new patterns gave the same answer on more than a million test texts.",
+      "CHECKED: the finished app starts and flies a rocket in the engine of Safari 15.4. The build now stops when a file of the app holds such a pattern."
+    ]
+  },
+  {
     "version": "0.268",
     "date": "2026-12-26",
     "title": "Faster with very large designs",

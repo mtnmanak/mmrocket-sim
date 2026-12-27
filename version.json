@@ -1,5 +1,5 @@
 {
-  "version": "0.268",
+  "version": "0.269",
   "released": "2026-12-26",
-  "note": "Very large designs open, save and print faster. No flight number changes."
+  "note": "The app starts again in Safari 15.4 to 16.3. No flight number changes."
 }
