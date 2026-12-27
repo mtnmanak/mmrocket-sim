@@ -1,14 +1,217 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
-import { exportRkt, importRkt, MAX_RKT_SIMULATION_RECORDS } from './rocksimFile.js';
+import { exportRkt, importRkt, MAX_RKT_SIMULATION_RECORDS, rocksimConfigurationNoteBudget } from './rocksimFile.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { indexRocksimMotors, rocksimMotorEvidence, MAX_RKT_SERIAL_CHARACTERS, MAX_RKT_SERIAL_LENGTH, MAX_RKT_SERIAL_RECORDS } from './rocksimMotorEvidence.js';
 import { noteFlags } from './importNotes.js';
 import { parseXml } from './xmlParse.js';
+import * as noteFields from './noteField.js';
 import * as nodeNumbers from '../tree/nodeNum.js';
 import { currentXmlParser, setXmlParser } from './xmlParse.js';
 import * as sanitize from '../tree/sanitize.js';
+
+const comparisonChute = (serial: number, name = 'Main') =>
+  `<Parachute><SerialNo>${serial}</SerialNo><Name>${name}</Name><Dia>450</Dia></Parachute>`;
+const comparisonTube = (serial: number, angle: number, parts: string, mount = false) =>
+  `<BodyTube><SerialNo>${serial}</SerialNo><IsInsideTube>1</IsInsideTube><IsMotorMount>${mount ? 1 : 0}</IsMotorMount><Len>100</Len><OD>20</OD><ID>18</ID>
+  <RadialLoc>10</RadialLoc><RadialAngle>${angle}</RadialAngle><AttachedParts>${parts}</AttachedParts></BodyTube>`;
+const comparisonFile = (parts: string, sims: string, defaults = '') =>
+  `<RockSimDocument><DesignInformation><RocketDesign><StageCount>1</StageCount><SimulationEventList>${defaults}</SimulationEventList>
+  <Stage3Parts><BodyTube><SerialNo>7</SerialNo><IsMotorMount>1</IsMotorMount><Len>300</Len><OD>60</OD><ID>58</ID>
+  <AttachedParts>${parts}</AttachedParts></BodyTube></Stage3Parts></RocketDesign></DesignInformation>
+  <SimulationResultsList>${sims}</SimulationResultsList></RockSimDocument>`;
+const comparisonEvent = (serial: number, type: number) =>
+  `<SimulationEvent><PartSerialNo>${serial}</PartSerialNo><Type>${type}</Type></SimulationEvent>`;
+const comparisonMotor = (serial: number, delay: number) =>
+  `<EngineSet><MountSerialNo>${serial}</MountSerialNo><EngineCode>TestMotor</EngineCode><EjectionDelay>${delay}</EjectionDelay></EngineSet>`;
+const comparisonSim = (events = '', motors = '') =>
+  `<SimulationResults><SimulationEvents>${events}</SimulationEvents><Stage3Engines>${motors}</Stage3Engines></SimulationResults>`;
+
+it.each(['empty', 'motor-bearing'])('Dec26:S1b-g1 compares only actual changes as %s simulations are added', mode => {
+  const parts = comparisonTube(20, 0, comparisonChute(21)) + comparisonTube(30, Math.PI, comparisonChute(31));
+  const countTuples = (value: unknown): number => {
+    if (!value || typeof value !== 'object') return 0;
+    if ('deployEvent' in value) return 1;
+    return Object.values(value).reduce<number>((sum, item: unknown) => sum + countTuples(item), 0);
+  };
+  const count = (simulations: number) => {
+    const stringify = vi.spyOn(JSON, 'stringify');
+    try {
+      const motors = mode === 'motor-bearing' ? comparisonMotor(7, 3) : '';
+      const imported = importRkt(comparisonFile(parts, comparisonSim('', motors).repeat(simulations)));
+      expect(imported.tree.components[0]!.children![0]!.children).toHaveLength(1);
+      expect(imported.configs).toHaveLength(motors ? 1 : 0);
+      return stringify.mock.calls.reduce((sum, [input]) => sum + countTuples(input), 0);
+    } finally {
+      stringify.mockRestore();
+    }
+  };
+  expect(count(12)).toBe(count(1));
+}, 5_000);
+
+it('Dec26:S1b-g1 keeps equal preorder lists with different child nesting apart', () => {
+  const nested = comparisonTube(20, 0, comparisonTube(21, 0, comparisonChute(22)));
+  const siblings = comparisonTube(30, Math.PI, comparisonTube(31, 0, '') + comparisonChute(32));
+  const { tree } = importRkt(comparisonFile(nested + siblings, ''));
+  const twins = tree.components[0]!.children![0]!.children!;
+  expect(twins).toHaveLength(2);
+  expect(twins.map(tube => tube.children!.map(child => child.type))).toEqual([['innertube'], ['innertube', 'parachute']]);
+}, 5_000);
+
+it('Dec26:S1b-g1 applies a lower comparison-data limit during import', () => {
+  const parts = comparisonTube(20, 0, comparisonChute(21)) + comparisonTube(30, Math.PI, comparisonChute(31));
+  const xml = comparisonFile(parts, '');
+  expect(importRkt(xml).tree.components[0]!.children![0]!.children).toHaveLength(1);
+  expect(() => importRkt(xml, { maxInflatedBytes: 350 })).toThrow(/comparison-data limit \(350 characters\)/);
+}, 5_000);
+
+it('Dec26:S1b-g1 preserves the dense comparison verdict on generated recovery and loadout trees', () => {
+  const parts = comparisonTube(20, 0, comparisonChute(21) + comparisonTube(22, 0, '', true))
+    + comparisonTube(30, Math.PI, comparisonChute(31) + comparisonTube(32, 0, '', true));
+  const state = (type: number) => ({ deployEvent: type === 4 ? 'apogee' : 'ejection', deployAltitude: 200, deployDelay: 0 });
+  interface OraclePart {
+    node: ComponentNode;
+    defaults?: number;
+    events?: number[];
+    loads?: number[];
+    children?: OraclePart[];
+  }
+  // Original subtreeValue with the generated fixture's fields and file records.
+  // The fixtures have no catalogue links or counted recovery copies.
+  const denseValue = ({ node, defaults = 1, events = [], loads = [], children = [] }: OraclePart): unknown => {
+    const fields = Object.fromEntries(Object.entries(node)
+      .filter(([key]) => !['id', 'name', 'children'].includes(key))
+      .sort(([a], [b]) => a.localeCompare(b)));
+    const simulations = [0, 1, 2];
+    const recovery = node.type === 'parachute' ? [state(defaults), ...simulations.map(i => state(events[i] || defaults))] : [];
+    const simulationLoads = simulations.map(i => loads[i] ? [`TestMotor||${loads[i]}|`] : []);
+    const radial = node.type === 'innertube' ? { y: 0.01, z: 0 } : null;
+    return [fields, radial, recovery, 1, simulationLoads, null, children.map(denseValue)];
+  };
+  const denseKey = (base: number, events: number[], loads: number[]) => JSON.stringify([
+    denseValue({ node: { type: 'parachute', diameter: 0.45 }, defaults: base, events }),
+    denseValue({ node: { type: 'innertube', length: 0.1, outerRadius: 0.01, motorMount: true }, loads }),
+  ]);
+  for (const [left, right] of [
+    [[1, 0, 4, 0, 0, 3, 0], [1, 1, 4, 0, 0, 3, 0]],
+    [[1, 0, 4, 0, 0, 3, 0], [1, 4, 0, 0, 0, 3, 0]],
+    [[1, 0, 4, 0, 0, 3, 0], [1, 0, 4, 0, 3, 0, 0]],
+    [[1, 4, 4, 4, 0, 0, 0], [4, 4, 4, 4, 0, 0, 0]],
+    [[4, 0, 1, 0, 2, 2, 2], [4, 4, 1, 4, 2, 2, 2]],
+  ] as const) {
+    const sims = [1, 2, 3].map(i => comparisonSim(
+      (left[i] ? comparisonEvent(21, left[i]!) : '') + (right[i] ? comparisonEvent(31, right[i]!) : ''),
+      (left[i + 3] ? comparisonMotor(22, left[i + 3]!) : '') + (right[i + 3] ? comparisonMotor(32, right[i + 3]!) : ''),
+    )).join('');
+    const { tree } = importRkt(comparisonFile(parts, sims, comparisonEvent(21, left[0]) + comparisonEvent(31, right[0])));
+    const equal = denseKey(left[0], left.slice(1, 4), left.slice(4)) === denseKey(right[0], right.slice(1, 4), right.slice(4));
+    expect(tree.components[0]!.children![0]!.children).toHaveLength(equal ? 1 : 2);
+  }
+});
+
+it('Dec26:S1b-g2 clips a recovery name in notes and preserves the component name', () => {
+  const name = 'M'.repeat(260);
+  const clean = vi.spyOn(noteFields, 'noteField');
+  try {
+    const { configs, configNotes, tree } = importRkt(comparisonFile(comparisonChute(21, name) + comparisonChute(22, 'Main'),
+      comparisonSim('', comparisonMotor(7, 3)) + comparisonSim(comparisonEvent(21, 4), comparisonMotor(7, 3))));
+    expect(tree.components[0]!.children![0]!.children![0]!.name).toBe(name);
+    expect(configs).toHaveLength(2);
+    expect(configNotes![configs[0]!.id]).toContain(`Simulation 1 recovery: ${name.slice(0, 256)} at the ejection charge; Main at the ejection charge.`);
+    expect(configNotes![configs[1]!.id]).toContain(`Simulation 2 recovery: ${name.slice(0, 256)} at apogee; Main at the ejection charge.`);
+    expect(clean.mock.calls.filter(([text]) => text === name)).toEqual([[name, 256]]);
+  } finally {
+    clean.mockRestore();
+  }
+});
+
+it.each([undefined, 32 * 1024 * 1024])('Dec26:S1b-g2 charges each copy against the default note allowance with file limit %s', maxInflatedBytes => {
+  const charge = rocksimConfigurationNoteBudget(maxInflatedBytes);
+  const receiptLength = 64 * 1024;
+  for (let i = 0; i < 256; i++) charge(receiptLength);
+  expect(() => charge(1)).toThrow(/16,777,216 characters/);
+  expect(() => rocksimConfigurationNoteBudget()(receiptLength)).not.toThrow();
+}, 5_000);
+
+it('Dec26:S1b-g2 applies a lower shared configuration note allowance during import', () => {
+  const parts = comparisonChute(21, 'Main'.repeat(60));
+  const sims = Array.from({ length: 8 }, (_, i) => comparisonSim('', comparisonMotor(7, i + 1)));
+  const options = { maxInflatedBytes: 4096 };
+  expect(importRkt(comparisonFile(parts, sims[0]!), options).configs).toHaveLength(1);
+  const xml = comparisonFile(parts, sims.join(''));
+  expect(importRkt(xml).configs).toHaveLength(8);
+  expect(() => importRkt(xml, options)).toThrow(/import note text \(limit 4,096 characters\)/);
+}, 5_000);
+
+it.each([256, 260])('Dec26:S1b-g2 reuses the short removed-pod name across motor notes (%i characters)', length => {
+  const name = 'P'.repeat(length);
+  const part = `<ExternalPod><Name>${name}</Name><Removed>1</Removed><AttachedParts>
+    ${comparisonTube(20, 0, '', true)}${comparisonTube(30, 0, '', true)}</AttachedParts></ExternalPod>`;
+  const clean = vi.spyOn(noteFields, 'noteField');
+  try {
+    const xml = comparisonFile(part, comparisonSim('', comparisonMotor(20, 3) + comparisonMotor(30, 3)));
+    const { notes } = importRkt(xml);
+    const short = name.slice(0, 256);
+    expect(notes.filter(note => note.includes('in removed pod'))).toEqual([20, 30].map(serial =>
+      `Motor “TestMotor” assigned to mount serial “${serial}” in removed pod “${short}” is omitted; it is not loaded onto a surviving mount.`));
+    expect(clean.mock.calls.filter(([value, max]) => value === name && max !== undefined)).toEqual([[name, 256]]);
+    expect(() => importRkt(xml, { maxInflatedBytes: 500 })).toThrow(/import note text \(limit 500 characters\)/);
+  } finally {
+    clean.mockRestore();
+  }
+}, 5_000);
+
+it.each([256, 260])('Dec26:S1b-g2 reuses the short owner name across attachment notes (%i characters)', length => {
+  const name = 'H'.repeat(length);
+  const parts = '<Transition><Name>First</Name></Transition><NoseCone><Name>Second</Name></NoseCone>';
+  const xml = comparisonFile(parts, '').replace('<SerialNo>7</SerialNo>', `<SerialNo>7</SerialNo><Name>${name}</Name>`);
+  const clean = vi.spyOn(noteFields, 'noteField');
+  try {
+    const { notes, tree } = importRkt(xml);
+    const owner = `the body tube “${name.slice(0, 256)}”`;
+    expect(notes.find(note => note.startsWith('Left out'))).toBe('Left out 2 parts the file attaches where the app, like desktop OR, cannot attach '
+      + `that kind of part, so the design could not be built with them: the transition “First” on ${owner}; the nose cone “Second” on ${owner}.`);
+    expect(tree.components[0]!.children![0]!.name).toBe(name);
+    expect(clean.mock.calls.filter(([value]) => value === name)).toEqual([[name, 256]]);
+    expect(() => importRkt(xml, { maxInflatedBytes: 500 })).toThrow(/import note text \(limit 500 characters\)/);
+  } finally {
+    clean.mockRestore();
+  }
+}, 5_000);
+
+it.each(['inner-tube placement', 'cluster reconstruction', 'fin overlap'] as const)('Dec26:S1b-g2 reuses short names in %s notes', kind => {
+  const name = 'Long '.repeat(52) + 'part';
+  const hostName = `<Name>${name}</Name>`;
+  const withHostName = (xml: string) => xml.replace('<SerialNo>7</SerialNo>', `<SerialNo>7</SerialNo>${hostName}`);
+  const firstPair = comparisonTube(20, 0, '') + comparisonTube(21, Math.PI, '');
+  const secondPair = (comparisonTube(30, 0, '') + comparisonTube(31, Math.PI, '')).replaceAll('<Len>100</Len>', '<Len>120</Len>');
+  const fin = (label: string) => `<FinSet>${label}<FinCount>3</FinCount><RootChord>60</RootChord><TipChord>30</TipChord>
+    <SemiSpan>40</SemiSpan><Thickness>3</Thickness></FinSet>`;
+  const inputs = {
+    'inner-tube placement': {
+      xml: withHostName(comparisonFile('', '').replace('</Stage3Parts>', `${firstPair}</Stage3Parts>`)),
+      phrase: 'the app put it inside the body tube',
+    },
+    'cluster reconstruction': { xml: withHostName(comparisonFile(firstPair + secondPair, '')), phrase: 'Cluster:' },
+    'fin overlap': {
+      xml: comparisonFile(fin(hostName) + fin('<Name>Second</Name>') + fin('<Name>Third</Name>'), '')
+        .replace('<RockSimDocument>', '<RockSimDocument><!-- MMRocket Sim: keep fin rotations -->'),
+      phrase: 'sits at the same angle as',
+    },
+  } as const;
+  const { xml, phrase } = inputs[kind];
+  const clean = vi.spyOn(noteFields, 'noteField');
+  try {
+    const { notes } = importRkt(xml);
+    const matching = notes.filter(note => note.includes(phrase));
+    expect(matching).toHaveLength(2);
+    expect(matching.every(note => note.includes(`“${name.slice(0, 256)}”`))).toBe(true);
+    expect(clean.mock.calls.filter(([value, max]) => value === name && max !== undefined)).toEqual([[name, 256]]);
+  } finally {
+    clean.mockRestore();
+  }
+}, 5_000);
 
 // Inject only the budget. The refusal retains sanitize.ts's real count,
 // message and Error name; conversion and reconstruction stay real.
