@@ -44,6 +44,8 @@ export function autoDelayConfigKey(s: DelayInputs): string {
 
 /** The restore-time negative-delay clamp's note code (ejectionDelay.ts). */
 const DELAY_CLAMP = 'I11.negative-delay';
+/** The staging times of an old .CDX1 import (cdx1StagingCheck.ts): it names them and replaces nothing, so it travels too. */
+const OLD_STAGING = 'I11.rasaero-staging';
 
 /**
  * THE WAY OUT OF A CRASH (audit 2026-09-22).
@@ -133,7 +135,7 @@ export function autosaveToOrk(s: SessionState): { xml: string; notes: string[]; 
   if (!Array.isArray(s.tree?.components)) throw new Error('Unreadable autosave tree');
   // The crash path never mounts App; it must normalize and migrate independently.
   const restored = designStateFromSession(s, { legacyMaxMotorLengthM: null });
-  if (!restored.refused && restored.restoreNoteTiers.some(note => (note.tier === 'caution' || note.tier === 'danger') && note.kind !== DELAY_CLAMP)) {
+  if (!restored.refused && restored.restoreNoteTiers.some(note => (note.tier === 'caution' || note.tier === 'danger') && note.kind !== DELAY_CLAMP && note.kind !== OLD_STAGING)) {
     throw new Error('The recovery .ork would replace repaired autosave data; keep the raw autosave.');
   }
   // Refusal protects rendering, not recovery: export the stored logical tree
@@ -157,7 +159,7 @@ export function autosaveToOrk(s: SessionState): { xml: string; notes: string[]; 
     ...(c.stageMassOverrides ? { stageMassOverrides: c.stageMassOverrides } : {}),
   }));
   // The writer replaces the active row's stored motors with the live set.
-  const notes = [...new Set([...clamps, ...[...Object.values(motors), ...(configs ?? [])
+  const notes = [...new Set([...clamps, ...restored.restoreNoteTiers.filter(note => note.kind === OLD_STAGING).map(note => note.text), ...[...Object.values(motors), ...(configs ?? [])
     .filter(c => c.id !== s.activeConfigId).flatMap(c => Object.values(c.motors))]
     .map(m => autoDelaySaveNote(m, '.ork', 'recovery')).filter((n): n is string => n !== null)])];
   if (restored.refused) notes.push('This design exceeds the app’s expanded component limit and cannot be opened here. Keep the file for recovery or attach it to a bug report.');

@@ -15,6 +15,7 @@ import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import type { MeasuredFigures, OrkMotorRef } from './orkFile.js';
 import { sessionUnreadable, type SessionState } from './session.js';
 import { labelCatalogue, restoreMotorLabels, restoreConfigLabels } from './motorLabels.js';
+import { cdx1StagingNote, fromCdx1 } from './cdx1StagingCheck.js';
 import { checkLegacyPositions } from './legacyPositionCheck.js';
 import { highestWarningAckNodeId, pruneTreeWarningAcks, warningAcksOf } from './warningAck.js';
 import { isLoneEmptyConfig } from './emptyConfig.js';
@@ -150,7 +151,9 @@ export function designStateFromSession(
   // Released RASAero imports invented a 2 mm wall without its provenance.
   // Recover that assumption on restore; an explicitly measured wall is false.
   tree = recoverAssumedBores(tree, (session?.designFile?.format === 'cdx1' && session.designFile.via === 'opened')
-    || !!session?.savedConfigs?.some(c => /^rasaero-sim-\d+$/.test(c.id)));
+    || fromCdx1(session?.savedConfigs));
+  const oldStaging = session && session.cdx1StagingVersion !== 1 ? cdx1StagingNote(tree, session.savedConfigs ?? []) : undefined;
+  if (oldStaging) cautionNote(restoreNotes, 'I11.rasaero-staging', oldStaging);
   const defaultMountId = session?.mountId ?? motorMounts(tree)[0]?.id;
 
   // Per-mount motors (Release C). Legacy sessions carried ONE motor + the

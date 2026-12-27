@@ -116,11 +116,11 @@ function cdx1PadPressure(statedHPa: number, altitudeM: number):
 
 /**
  * A number of a .CDX1 file. RASAero II is a .NET program: it writes numbers with the decimal separator of the machine it runs on and
- * reads a comma as well as a period (OpenRocket 26.11, BaseHandler.parseDouble). One comma and no period is that separator; anything
- * with both, or with two, stays unreadable and is reported.
+ * reads a comma as well as a period (OpenRocket 26.11, BaseHandler.parseDouble). One comma and no period is that separator, in a file
+ * whose numbers have one (`comma`): a hand-typed "1,500" in a file with points stays unreadable and is reported.
  */
-const cdx1Point = <T extends string | null | undefined>(raw: T): T | string => typeof raw === 'string' && /^[^.,]*,[^.,]*$/.test(raw) ? raw.replace(',', '.') : raw;
-const cdx1Decimal = (raw: string | null | undefined): number => parseDecimal(cdx1Point(raw));
+const cdx1Point = <T extends string | null | undefined>(raw: T, comma: boolean): T | string => comma && typeof raw === 'string' && /^[^.,]*,[^.,]*$/.test(raw) ? raw.replace(',', '.') : raw;
+const cdx1Decimal = (raw: string | null | undefined, comma: boolean): number => parseDecimal(cdx1Point(raw, comma));
 
 const NOSE_SHAPES: Record<string, { shape: string; param?: number }> = lookupTable({
   'Conical': { shape: 'conical' },
@@ -362,7 +362,7 @@ export type MachAltTable = [number, number][];
  * not tidiness — the engine's interpolator walks the rows assuming each Mach
  * appears once and ascending. First row wins for a repeated Mach.
  */
-function readMachAltTable(el: XmlElement | null, notes: string[], units: UnitSelection): MachAltTable | undefined {
+function readMachAltTable(el: XmlElement | null, notes: string[], units: UnitSelection, comma: boolean): MachAltTable | undefined {
   if (!el) return undefined;
   const byMach = new Map<number, number>();
   const conflicts = new Map<number, number>();
@@ -370,13 +370,15 @@ function readMachAltTable(el: XmlElement | null, notes: string[], units: UnitSel
   for (const item of Array.from(el.querySelectorAll(':scope > Item'))) {
     const raw = item.textContent ?? '';
     if (!raw.trim()) continue;
-    const fields = raw.split(',');
+    // RASAero parts the columns with a comma and a space ("0.42, 1000"), so a decimal comma stands apart ("0,42, 1000").
+    const spaced = raw.split(/,\s+/);
+    const fields = spaced.length === 2 ? spaced : raw.split(',');
     if (fields.length !== 2) { dropped++; continue; }
     const [machStr, altStr] = fields;
     // Decimal only, as xmlNum: `Number` read "0x10" as Mach 16 and a blank
     // field (", 4750") as Mach 0 (audit 2026-09-22).
-    const mach = cdx1Decimal(machStr);
-    const altFt = cdx1Decimal(altStr);
+    const mach = cdx1Decimal(machStr, comma);
+    const altFt = cdx1Decimal(altStr, comma);
     // A negative Mach or a sub-sea-level altitude is not a row RASAero can
     // mean; dropping it beats handing the ISA model an altitude it clamps.
     if (!Number.isFinite(mach) || !Number.isFinite(altFt) || mach < 0 || altFt < 0) { dropped++; continue; }
@@ -577,6 +579,10 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       + `When this import began, the app’s aerodynamics model was ${AERO_NAME[opts.aeroChoice]}. `
       + 'Choose Classic Extended Barrowman to match the author’s setting; importing changes no aerodynamics setting.');
   }
+  // Which decimal separator the file uses (cdx1Decimal): the one most of its numbers have, so a name such as "2.6" decides nothing.
+  const written = (pattern: RegExp) => xml.match(pattern)?.length ?? 0;
+  const comma = written(/>\s*[-+]?\d*,\d+(?:[eE][-+]?\d+)?\s*</g) > written(/>\s*[-+]?\d*\.\d+(?:[eE][-+]?\d+)?\s*</g);
+  if (comma) notes.push('This file writes its numbers with a decimal comma. The app reads them; desktop OpenRocket 24.12 does not.');
   const ignored = new Set<string>();
   /**
    * Tag → the first raw text under it we could not turn into a number. One
@@ -607,7 +613,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     for (const element of el.querySelectorAll(`:scope > ${tag}`)) {
       const nested = element.children.length > 0;
       const raw = nested ? '(element content)' : element.textContent?.trim() ?? '';
-      const parsed = nested ? NaN : cdx1Decimal(raw);
+      const parsed = nested ? NaN : cdx1Decimal(raw, comma);
       // Java Integer.parseInt accepts signed decimal integers in int range,
       // never fractions, integer-valued decimals, or exponent notation.
       const valid = Number.isFinite(parsed) && (!integer
@@ -1157,8 +1163,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         const value = rawRecovery(`${field}${slot}`);
         const required = enabled && (device === 'Parachute' || device === 'None')
           && (field !== 'Size' || device !== 'None');
-        return rawRecoveryValues(`${field}${slot}`).some(value => !javaDoubleText(cdx1Point(value)))
-          || (required && !javaDoubleText(cdx1Point(value)));
+        return rawRecoveryValues(`${field}${slot}`).some(value => !javaDoubleText(cdx1Point(value, comma)))
+          || (required && !javaDoubleText(cdx1Point(value, comma)));
       }).map(field => `${field}${slot}`);
       if (rawRecovery(`Event${slot}`) === null) fields.push(`Event${slot}`);
       if (enabled && rawRecovery(`EventType${slot}`) === null) fields.push(`EventType${slot}`);
@@ -1173,7 +1179,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         const fallback = appEnabled && (appDevice === 'Parachute' || appDevice === 'None')
           ? `The app uses ${slot === 2 && movePairedMain ? noticeQuantity('altitude', pairedAltitude / FT, units) : event !== 'Altitude' ? 'apogee' : noticeQuantity('altitude', num(recovery, `Altitude${slot}`, 500) * 0.3048, units)} deployment, a ${noticeQuantity('length', (appDevice === 'None' ? 0 : num(recovery, `Size${slot}`, 36)) * 0.0254, units)} diameter and ${Number.isFinite(cd) && cd !== 0 ? `Cd ${noticeNumber(cd)}` : 'automatic Cd 0.8'} for this slot.`
           : 'This slot is ignored by the app; no recovery device is added for it.';
-        const inputs = fields.map(field => `${field} (“${noteField(rawRecoveryValues(field).find(value => !javaDoubleText(cdx1Point(value))) ?? rawRecovery(field) ?? '(missing)')}”)`).join(', ');
+        const inputs = fields.map(field => `${field} (“${noteField(rawRecoveryValues(field).find(value => !javaDoubleText(cdx1Point(value, comma))) ?? rawRecovery(field) ?? '(missing)')}”)`).join(', ');
         recoveryEventNote(slot, `RASAero recovery ${inputs} missing or unreadable; desktop OpenRocket 24.12 cannot import this file. ${fallback} Repair the named fields and check recovery before flying.`);
       }
       return fields;
@@ -1221,7 +1227,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         // Match num's last-readable, leaf-only selection, preserving the
         // spelling of the token that supplied the deployed height.
         const usedAltitude2 = Array.from(recovery.querySelectorAll(':scope > Altitude2'))
-          .filter(field => field.children.length === 0 && Number.isFinite(cdx1Decimal(field.textContent)))
+          .filter(field => field.children.length === 0 && Number.isFinite(cdx1Decimal(field.textContent, comma)))
           .at(-1)?.textContent ?? '';
         // The shared check requires altitude only for devices desktop creates.
         // Disabled slots and unknown devices may omit it without an exception.
@@ -1459,7 +1465,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
     if (value < 0) {
       // A negative dimension is refused, never converted to durable OFF.
       const selected = Array.from(el.querySelectorAll(`:scope > ${tag}`))
-        .filter(field => field.children.length === 0 && Number.isFinite(cdx1Decimal(field.textContent))).at(-1);
+        .filter(field => field.children.length === 0 && Number.isFinite(cdx1Decimal(field.textContent, comma))).at(-1);
       unreadable.set(tag, noteField(selected?.textContent?.trim() ?? '', 40));
       return null;
     }
@@ -1503,13 +1509,11 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   const motorRowOf = (ref: OrkMotorRef) =>
     findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer, ref.matchContext, opts?.legacyRktDefaults);
   /**
-   * Whether a simulation flies booster `n`. RASAero takes the second booster off when its box is clear, and the first only when its box
-   * is clear AND the second is off: an included second booster keeps the first one in the stack (OpenRocket 26.11, #3405; the Users
-   * Manual p. 72 knows three stacks: the sustainer, the sustainer plus booster, and all stages).
+   * Whether a simulation flies booster `n`, as its box says. OpenRocket 26.11 (#3405) keeps an unticked first booster when the second is
+   * ticked. No RASAero file on hand has that pair, and Save .CDX1 writes it for a middle stage that is left out, so the box stands.
    */
   function boosterIncluded(sim: XmlElement, n: number): boolean {
-    const ticked = (k: number) => (text(sim, `:scope > IncludeBooster${k}`) ?? 'false').toLowerCase() === 'true';
-    return n < stages.length && (ticked(n) || (n === 1 && stages.length > 2 && ticked(2)));
+    return (text(sim, `:scope > IncludeBooster${n}`) ?? 'false').toLowerCase() === 'true';
   }
   let separationCounted: string | undefined;
   for (const [simIdx, sim] of sims.entries()) {
@@ -2130,7 +2134,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   const storedPrediction = (simNr: number): string | undefined => {
     const storedSim = sims[simNr - 1]!;
     // Read apart from num(), which would report an unreadable prediction among the flight inputs.
-    const stored = (tag: string): number => { const value = cdx1Decimal(text(storedSim, `:scope > ${tag}`)); return Number.isFinite(value) ? value : 0; };
+    const stored = (tag: string): number => { const value = cdx1Decimal(text(storedSim, `:scope > ${tag}`), comma); return Number.isFinite(value) ? value : 0; };
     const storedApogeeFt = stored('MaxAltitude');
     if (!(storedApogeeFt > 0)) return undefined;
     // Every motor that flew it — a stored apogee is the whole stack's, so naming
@@ -2162,7 +2166,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   for (const st of stages) Object.assign(st, opening.values[st.id!]);
 
   // ---- design-level conditions table (Mach -> altitude) ----
-  const machAlt = readMachAltTable(auxiliary('MachAlt'), notes, units);
+  const machAlt = readMachAltTable(auxiliary('MachAlt'), notes, units, comma);
 
   // ---- what RASAero can't tell us (be honest, don't invent) ----
   // Leads the honesty block: a substituted dimension changes every number
@@ -2376,8 +2380,8 @@ export interface Cdx1ExportInput {
    * writer reads its own output back.
    */
   dryRun?: boolean;
-  /** Filled with the seconds from each stage's burnout to its separation, as written (0 where the format has none). */
-  staging?: number[];
+  /** Filled with each stage's separation as the file states it. */
+  staging?: Cdx1Separation[];
 }
 
 const FIN_MIN = 3;
@@ -2388,19 +2392,22 @@ const FIN_MAX = 8;
  * wind (weather build, step 2): `<LaunchSite>` has a rod angle and no
  * direction, so the Rod aim cannot travel and the file reopens — here, as
  * aim 0 or, for an aim past 90°, 180 — with the rail straight into the wind
- * or straight downwind. Null when nothing is lost: aim 0 or 180, or a vertical
- * rod, whose aim flies nothing (`flownRodAimDeg`).
+ * or, with a wind to say it, straight downwind. Null when nothing is lost: aim
+ * 0, aim 180 in a wind, or a vertical rod, whose aim flies nothing
+ * (`flownRodAimDeg`).
  */
-export function cdx1RodAimNote(launch: Pick<LaunchConditions, 'launchRodAimDeg' | 'launchRodAngleDeg'>): string | null {
+export function cdx1RodAimNote(launch: Cdx1RodAim): string | null {
   const aim = flownRodAimDeg(launch);
-  return aim === null || aim === 180 ? null
+  return aim === null || (aim === 180 && cdx1Tailwind(launch)) ? null
     : `RASAero has no rod direction, so this file's launch rail points straight ${cdx1Tailwind(launch) ? 'downwind' : 'into the wind'}; `
       + `Rod aim (${Number(aim.toPrecision(6))}°) was not saved.`;
 }
 
-/** RASAero's one way to state a rail that leans away from the wind: a negative wind speed (Users Manual p. 78). */
-function cdx1Tailwind(launch: Pick<LaunchConditions, 'launchRodAimDeg' | 'launchRodAngleDeg'>): boolean {
-  return Math.abs(flownRodAimDeg(launch) ?? 0) > 90;
+type Cdx1RodAim = Pick<LaunchConditions, 'launchRodAimDeg' | 'launchRodAngleDeg'> & Partial<Pick<LaunchConditions, 'windAverage'>>;
+
+/** RASAero's one way to state a rail that leans away from the wind: a negative wind speed (Users Manual p. 78). A calm has no sign. */
+function cdx1Tailwind(launch: Cdx1RodAim): boolean {
+  return (launch.windAverage ?? 0) > 0 && Math.abs(flownRodAimDeg(launch) ?? 0) > 90;
 }
 
 /** Tree order chooses the two recovery devices the format can carry. */
@@ -2998,6 +3005,9 @@ export function cdx1EngineSlots({ tree, motors, engineExport, stageActiveness, n
   });
 }
 
+/** A stage's separation as a .CDX1 states it: seconds after its burnout. `stated` is false where 0 only stands for "no such time". */
+export interface Cdx1Separation { seconds: number; stated: boolean }
+
 /** Seconds from burnout to a motor's ejection charge, when the design states them (an Auto delay by its current value). */
 export function cdx1ChargeTime(slot: { engine: string | null; motor?: Cdx1ExportEngine } | undefined): number | undefined {
   const delay = slot?.engine ? slot.motor?.delay : undefined;
@@ -3076,61 +3086,74 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
     const st = stagesIn[i];
     return fmt(st ? nnum(st, 'nozzleExitDiameter', 0) * IN : 0);
   };
-  const stageIgnitionDelays = stageSlots.map((s, i) => {
-    if (!s.engine) return 0;
-    if (stageSlots[i + 1]?.excludedLoadedMotor) return 0;
+  const eventOf = (s: (typeof stageSlots)[number]) => knownIgnitionEvent(s.motor?.ignitionEvent) ?? 'automatic';
+  /**
+   * When each upper motor lights, in seconds after the burnout of the stage below it. Undefined where the design states no such time:
+   * never, launch, or a charge that is plugged or unknown. The file then carries 0, and RASAero lights the motor as the stages separate.
+   */
+  const ignitionTimes = stageSlots.map((s, i): number | undefined => {
     const lower = stageSlots[i + 1];
-    const delay = lower?.motor?.delay;
-    const event = knownIgnitionEvent(s.motor?.ignitionEvent) ?? 'automatic';
-    // Automatic on an upper stage is the ejection charge of the stage below, too (AxialStage); its time is known when that delay is.
-    if (event !== 'ejectioncharge' && !(event === 'automatic' && cdx1ChargeTime(lower) !== undefined)) return s.ignitionDelay;
+    if (!s.engine || lower?.excludedLoadedMotor) return undefined;
+    const event = eventOf(s);
+    if (event === 'burnout') return s.ignitionDelay;
     const upper = `“${noteField(s.motor!.designation)}”`;
-    const plugged = delay === Infinity && !lower?.motor?.autoDelay
-      ? ` The lower motor is plugged, so ${upper} would stay unlit in the app.` : '';
-    if (lower?.engine && delay !== undefined && Number.isFinite(delay)) {
-      if (lower.motor?.autoDelay) notes?.push(`Motor ${upper}: its charge-relative ignition is saved using the lower motor's current saved delay. This burnout timer will not follow later Auto-delay changes. Save .ork to keep charge-relative staging.`);
-      return delay + (s.motor?.ignitionDelay ?? 0);
+    // Automatic on an upper stage is the ejection charge of the stage below, too (AxialStage).
+    const charge = event === 'ejectioncharge' || event === 'automatic' ? cdx1ChargeTime(lower) : undefined;
+    if (charge !== undefined) {
+      if (lower!.motor!.autoDelay) notes?.push(`Motor ${upper}: its charge-relative ignition is saved using the lower motor's current saved delay. This burnout timer will not follow later Auto-delay changes. Save .ork to keep charge-relative staging.`);
+      return charge + (s.motor?.ignitionDelay ?? 0);
     }
+    if (event !== 'ejectioncharge') return undefined;
+    const plugged = lower?.motor?.delay === Infinity && !lower.motor.autoDelay
+      ? ` The lower motor is plugged, so ${upper} would stay unlit in the app.` : '';
     const timing = !stageEngines.slice(i + 1).some(Boolean)
       ? 'reopens at launch with no delay because there is no exported lower engine. This can change the flight.'
       : !lower?.engine
         ? 'waits for burnout of the stage immediately below. That stage has no exported engine, so this motor would stay unlit on reopening.'
-        : 'reopens with 0 s ignition delay after the lower stage burns out. This can change when the motor lights.';
+        : 'lights as the stage below separates in the .CDX1. This can change when the motor lights.';
     notes?.push(`Motor ${upper} ${timing}${plugged} Save .ork to keep charge-timed ignition.`);
-    return 0;
+    return undefined;
   });
   /**
    * RASAero's staging clock (Users Manual p. 103): a booster separates so many seconds after ITS OWN burnout, and the stage above
    * it lights so many seconds after THAT SEPARATION. The app counts both from the burnout. The reader adds the two figures, so
    * the writer has to take the first off the second (CDX1-STAGE-1; until v0.271 neither did). A separation on the motor's charge
-   * or on the upper stage's ignition is written as the time it stands for; any other event as RASAero's own 0.
+   * or on the upper stage's ignition is written as the time it stands for; without such a time, and for any other event, the file
+   * carries RASAero's own 0 (`stated` false).
    */
-  const stageSeparationDelays = stageSlots.map((slot, i): number => {
+  const separations = stageSlots.map((slot, i): Cdx1Separation => {
     const st = stagesIn[i];
-    if (!st || i === 0 || !slot.engine) return 0;
+    if (!st || i === 0 || !slot.engine) return { seconds: 0, stated: false };
     const event = String(st['separationEvent'] ?? 'ejection');
     const extra = nnum(st, 'separationDelay', 0);
-    if (event === 'burnout') return extra;
-    if (event === 'upperignition' && stageSlots[i - 1]!.engine) return stageIgnitionDelays[i - 1]! + extra;
-    if (event !== 'ejection') return 0;
+    const time = event === 'burnout' ? 0 : event === 'upperignition' ? ignitionTimes[i - 1] : event === 'ejection' ? cdx1ChargeTime(slot) : undefined;
     const who = noteField(nameOr(st, `Stage ${i + 1}`));
-    const charge = cdx1ChargeTime(slot);
-    if (charge !== undefined) {
-      if (slot.motor!.autoDelay) notes?.push(`${who}: separation on the motor’s ejection charge is saved as ${noticeNumber(charge + extra)} s after burnout in RASAero, from the motor’s current Auto delay. `
-        + 'It will not follow later Auto-delay changes. Save .ork to keep charge-timed staging.');
-      return charge + extra;
-    }
-    notes?.push(`${who}: separation on the motor’s ejection charge is saved as 0 s after burnout in RASAero. `
+    if (event === 'ejection' && time === undefined) notes?.push(`${who}: separation on the motor’s ejection charge is saved as 0 s after burnout in RASAero. `
       + `${slot.motor?.delay === Infinity && !slot.motor.autoDelay ? 'The plugged motor has no charge, so this stage would not separate on that event in the app; it separates at burnout on reopening.'
         : 'Its charge or separation delay is not kept, so this booster can separate earlier on reopening.'} Save .ork to keep charge-timed staging.`);
-    return 0;
+    if (time === undefined) return { seconds: 0, stated: false };
+    if (event === 'ejection' && slot.motor!.autoDelay) notes?.push(`${who}: separation on the motor’s ejection charge is saved as ${noticeNumber(time + extra)} s after burnout in RASAero, from the motor’s current Auto delay. `
+      + 'It will not follow later Auto-delay changes. Save .ork to keep charge-timed staging.');
+    return { seconds: time + extra, stated: true };
   });
-  staging?.push(...stageSeparationDelays);
+  // A stage that has left lights nothing above it: that motor stays unlit in the app, and the file, which counts from burnout, lights it.
+  for (const [i, slot] of stageSlots.entries()) {
+    const st = stagesIn[i], above = stageSlots[i - 1];
+    if (!st || !above?.engine || !slot.engine) continue;
+    const trigger = eventOf(above), leaves = String(st['separationEvent'] ?? 'ejection'), extra = nnum(st, 'separationDelay', 0);
+    const fires = trigger === 'burnout' ? 0 : trigger === 'ejectioncharge' || trigger === 'automatic' ? cdx1ChargeTime(slot) : undefined;
+    // From launch or its own ignition the stage still has its burn before it, so the same seconds are too few there as well.
+    const tooEarly = fires !== undefined && (leaves === 'burnout' ? extra < fires : (leaves === 'launch' || leaves === 'ignition') && extra <= fires);
+    if (tooEarly) notes?.push(`Motor “${noteField(above.motor!.designation)}” stays unlit in the app, because “${noteField(nameOr(st, `Stage ${i + 1}`))}” separates before ${trigger === 'burnout' ? 'its motor burns out' : 'its ejection charge fires'}. `
+      + `RASAero and a reopened .CDX1 light it ${noticeNumber(ignitionTimes[i - 1] ?? 0)} s after the burnout of that stage. Check the staging before you use the file.`);
+  }
+  staging?.push(...separations);
   /** Seconds from the separation of the stage below to this stage's ignition. RASAero cannot light a stage that is still attached. */
-  const ignitionAfterSeparation = stageIgnitionDelays.map((ignition, i) => {
-    const after = ignition - (stageSeparationDelays[i + 1] ?? 0);
-    if (after >= 0) return after;
-    if (after < -1e-9 && stageSlots[i]!.engine) notes?.push(`Motor “${noteField(stageSlots[i]!.motor!.designation)}” is set to light ${noticeNumber(-after)} s before “${noteField(nameOr(stagesIn[i + 1]!, `Stage ${i + 2}`))}” separates. `
+  const ignitionAfterSeparation = ignitionTimes.map((time, i) => {
+    const separation = separations[i + 1]?.seconds ?? 0;
+    if (time === undefined) return 0;
+    if (time >= separation) return time - separation;
+    if (separation - time > 1e-9) notes?.push(`Motor “${noteField(stageSlots[i]!.motor!.designation)}” is set to light ${noticeNumber(separation - time)} s before “${noteField(nameOr(stagesIn[i + 1]!, `Stage ${i + 2}`))}” separates. `
       + 'RASAero lights a stage only after separation, so the file lights it at separation, that much later. Save .ork to keep the timing.');
     return 0;
   });
@@ -3729,7 +3752,7 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
   emit(`<RodLength>${launch?.launchRodLengthM != null ? fmt(launch.launchRodLengthM * FT) : '10'}</RodLength>`);
   emit(`<Temperature>${fmt((air.temperatureK - 273.15) * 9 / 5 + 32)}</Temperature>`);
   const windMph = (launch?.windAverage ?? 0) * MPH;
-  emit(`<WindSpeed>${fmt(windMph > 0 && cdx1Tailwind({ launchRodAngleDeg: 0, ...launch }) ? -windMph : windMph)}</WindSpeed>`);
+  emit(`<WindSpeed>${fmt(cdx1Tailwind({ launchRodAngleDeg: 0, ...launch }) ? -windMph : windMph)}</WindSpeed>`);
   emit('</LaunchSite>');
 
   // Recovery: cdx1RecoverySlots, shared with checkFormatLoss — the first two
@@ -3819,7 +3842,7 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
   emit(`<SustainerIgnitionDelay>${fmt(ignitionAfterSeparation[0] ?? 0)}</SustainerIgnitionDelay>`);
   if (stageEngines[1]) emit(`<Booster1Engine>${esc(stageEngines[1])}</Booster1Engine>`);
   emit(`<Booster1LaunchWt>${stackWt(1)}</Booster1LaunchWt>`);
-  emit(`<Booster1SeparationDelay>${fmt(stageSeparationDelays[1] ?? 0)}</Booster1SeparationDelay>`);
+  emit(`<Booster1SeparationDelay>${fmt(separations[1]?.seconds ?? 0)}</Booster1SeparationDelay>`);
   emit(`<Booster1IgnitionDelay>${fmt(ignitionAfterSeparation[1] ?? 0)}</Booster1IgnitionDelay>`);
   emit(`<Booster1CG>${stackCg(1)}</Booster1CG>`);
   // A simulation's nozzle is zero when its booster is excluded. The design retains the staged geometry.
@@ -3827,7 +3850,7 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
   emit(`<IncludeBooster1>${stageEngines[1] ? 'True' : 'False'}</IncludeBooster1>`);
   if (stageEngines[2]) emit(`<Booster2Engine>${esc(stageEngines[2])}</Booster2Engine>`);
   emit(`<Booster2LaunchWt>${stackWt(2)}</Booster2LaunchWt>`);
-  emit(`<Booster2Delay>${fmt(stageSeparationDelays[2] ?? 0)}</Booster2Delay>`);
+  emit(`<Booster2Delay>${fmt(separations[2]?.seconds ?? 0)}</Booster2Delay>`);
   emit(`<Booster2CG>${stackCg(2)}</Booster2CG>`);
   emit(`<Booster2NozzleDiameter>${stageEngines[2] ? stageNozzleIn(2) : '0'}</Booster2NozzleDiameter>`);
   emit(`<IncludeBooster2>${stageEngines[2] ? 'True' : 'False'}</IncludeBooster2>`);

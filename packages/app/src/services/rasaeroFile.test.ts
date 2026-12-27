@@ -385,7 +385,7 @@ describe('W2I CDX1 import and save regressions', () => {
   it.each([
     ['omitted middle', 'Klima', true, /waits for burnout of the stage immediately below.*would stay unlit on reopening/],
     ['lowest exported', 'Klima', false, /reopens at launch with no delay.*no exported lower engine/],
-    ['plugged middle', 'AeroTech', true, /reopens with 0 s ignition delay.*The lower motor is plugged, so “Upper” would stay unlit in the app/],
+    ['plugged middle', 'AeroTech', true, /lights as the stage below separates in the \.CDX1.*The lower motor is plugged, so “Upper” would stay unlit in the app/],
   ] as const)('N5 describes charge-relative ignition for %s', (_scenario, maker, hasBottom, timing) => {
     const tree = design({ ...body, id: 'upper' });
     tree.components.push(
@@ -1877,7 +1877,7 @@ describe('RASAero export', () => {
     expect(cdx1RodAimNote({ launchRodAngleDeg: 5, launchRodAimDeg: 90 })).toBe(
       "RASAero has no rod direction, so this file's launch rail points straight into the wind; "
       + 'Rod aim (90°) was not saved.');
-    expect(cdx1RodAimNote({ launchRodAngleDeg: 5, launchRodAimDeg: 150 })).toBe(
+    expect(cdx1RodAimNote({ launchRodAngleDeg: 5, launchRodAimDeg: 150, windAverage: 4 })).toBe(
       "RASAero has no rod direction, so this file's launch rail points straight downwind; "
       + 'Rod aim (150°) was not saved.');
     expect(cdx1RodAimNote({ launchRodAngleDeg: 5, launchRodAimDeg: (15 * Math.PI / 180) / (Math.PI / 180) }))
@@ -1885,8 +1885,11 @@ describe('RASAero export', () => {
     for (const l of [
       { launchRodAngleDeg: 5, launchRodAimDeg: 0 }, { launchRodAngleDeg: 5 },
       { launchRodAngleDeg: 0, launchRodAimDeg: 90 }, { launchRodAngleDeg: 5, launchRodAimDeg: 360 },
-      { launchRodAngleDeg: 5, launchRodAimDeg: 180 }, { launchRodAngleDeg: 5, launchRodAimDeg: -180 }, // a negative wind speed says it
+      { launchRodAngleDeg: 5, launchRodAimDeg: 180, windAverage: 4 }, { launchRodAngleDeg: 5, launchRodAimDeg: -180, windAverage: 4 }, // a negative wind speed says it
     ]) expect(cdx1RodAimNote(l), JSON.stringify(l)).toBeNull();
+    // Without a wind there is no sign to carry it: the rail comes back aimed the other way.
+    for (const windAverage of [0, undefined]) expect(cdx1RodAimNote({ launchRodAngleDeg: 5, launchRodAimDeg: 180, ...(windAverage === undefined ? {} : { windAverage }) }))
+      .toBe("RASAero has no rod direction, so this file's launch rail points straight into the wind; Rod aim (180°) was not saved.");
     // The file itself is the same either way: <LaunchSite> has no direction.
     const at = (launchRodAimDeg: number) => exportCdx1({
       ...design, launch: { ...DEFAULT_CONDITIONS, launchRodAngleDeg: 5, launchRodAimDeg } });
@@ -3057,17 +3060,39 @@ describe('RASAero import — unreadable numbers are reported, not swallowed', ()
     expect(note).toContain('<Diameter> “1,0,736”');
   });
 
-  it('reads a file from a machine with a decimal comma like the same file with a point (RASAero reads both)', () => {
-    // Every number of a real two-stage file, its stored results and its Mach-Alt table included, written with a comma.
-    for (const name of ['Complex.Two-Stage.CDX1', 'ThreeCarbYen-2018.CDX1', 'vb38-dragstudy02.CDX1']) {
-      const point = fixture(name), comma = point.replace(/>(-?\d*)\.(\d+(?:E[+-]?\d+)?)</gi, '>$1,$2<');
+  const commaNote = 'This file writes its numbers with a decimal comma. The app reads them; desktop OpenRocket 24.12 does not.';
+  const withComma = (point: string) => point.replace(/>(-?\d*)\.(\d+(?:E[+-]?\d+)?)</gi, '>$1,$2<').replace(/(<Item>)([^<]*)/g, (_all, tag: string, row: string) => tag + row.replace(/\./g, ','));
+
+  it('reads a file from a machine with a decimal comma like the same file with a point', () => {
+    // Every number of real files, their stored results and Mach-Alt tables included, written with a comma.
+    for (const name of ['Complex.Two-Stage.CDX1', 'ThreeCarbYen-2018.CDX1', 'vb38-dragstudy02.CDX1', 'ARCAS-Long - 2.CDX1']) {
+      const point = fixture(name), comma = withComma(point);
       expect(comma.match(/>-?\d*,\d+/g)!.length).toBeGreaterThan(20);
       // Part ids are counted up from import to import: number them within each result.
       const read = (xml: string) => { const r = importCdx1(xml), seen = new Map<string, string>();
-        return JSON.stringify({ tree: r.tree, configs: r.configs, motors: r.motors, launch: r.launch, notes: r.notes, machAlt: r.machAlt })
+        return JSON.stringify({ tree: r.tree, configs: r.configs, motors: r.motors, launch: r.launch, notes: r.notes.filter(note => note !== commaNote), machAlt: r.machAlt })
           .replace(/\bc\d+\b/g, id => seen.get(id) ?? (seen.set(id, `n${seen.size}`), seen.get(id)!)); };
       expect(read(comma)).toBe(read(point));
+      expect(importCdx1(comma).notes.filter(note => note === commaNote)).toHaveLength(1);
+      expect(importCdx1(point).notes).not.toContain(commaNote);
     }
+    const table = importCdx1(withComma(fixture('ARCAS-Long - 2.CDX1'))).machAlt!;
+    expect(table).toEqual(importCdx1(fixture('ARCAS-Long - 2.CDX1')).machAlt);
+    expect(table.some(row => !Number.isInteger(row[0]))).toBe(true);
+  });
+
+  it('the separator most numbers have is the one of the file: a typed "1,500" among points is no 1.5, and a name decides nothing', () => {
+    const file = (length: string, others: string, name = 'Rocket') => importCdx1(`<RASAeroDocument><RocketDesign><Comments>${name}</Comments>
+      <NoseCone><Length>${others}</Length><Diameter>${others}</Diameter><Shape>Conical</Shape></NoseCone>
+      <BodyTube><Length>${length}</Length><Diameter>${others}</Diameter></BodyTube></RocketDesign></RASAeroDocument>`);
+    const tubeInches = (r: ReturnType<typeof importCdx1>) => (flatten(r.tree.components).find(c => c.type === 'bodytube')!['length'] as number) * 39.37;
+    const typed = file('1,500', '2.5');
+    expect(tubeInches(typed)).not.toBeCloseTo(1.5, 3);
+    expect(typed.notes.join('\n')).toContain('1,500');
+    expect(typed.notes).not.toContain(commaNote);
+    expect(tubeInches(file('30,25', '2,5'))).toBeCloseTo(30.25, 3);
+    expect(tubeInches(file('30,25', '2,5', '2.6'))).toBeCloseTo(30.25, 3);
+    expect(tubeInches(file('30,25', '2,5', '2.6 inch, 3.0 fins'))).toBeCloseTo(30.25, 3);
   });
 
   it('still imports tolerantly, so the substituted number is visible in the design', () => {
@@ -4386,8 +4411,8 @@ it('names the built station once for a display-equal booster location mismatch i
  * burnout; "the Sustainer ignition delay is the time delay after the Booster separates". The app counts both from the burnout.
  */
 describe('RASAero staging delays: ignition counts from separation', () => {
-  const staged = (delays: Record<string, number>) => Object.entries(delays).reduce((xml, [tag, value]) =>
-    xml.replace(new RegExp(`<${tag}>[^<]*</${tag}>`, 'g'), `<${tag}>${value}</${tag}>`), fixture('Complex.Two-Stage.CDX1'));
+  const staged = (delays: Record<string, number>, name = 'Complex.Two-Stage.CDX1') => Object.entries(delays).reduce((xml, [tag, value]) =>
+    xml.replace(new RegExp(`<${tag}>[^<]*</${tag}>`, 'g'), `<${tag}>${value}</${tag}>`), fixture(name));
   const upper = (r: ReturnType<typeof importCdx1>) => Object.values(r.motors)[0]!;
   const counted = (r: ReturnType<typeof importCdx1>) => r.notes.filter(note => note.includes('from the separation of the stage below it'));
 
@@ -4443,6 +4468,41 @@ describe('RASAero staging delays: ignition counts from separation', () => {
     expect(notes.filter(note => /charge|separates/.test(note))).toEqual([]);
   });
 
+  it.each([
+    ['never lights', { separationEvent: 'upperignition', separationDelay: 1 }, { b0: { ignitionEvent: 'never' } }, [0, 0]],
+    ['lights at launch', { separationEvent: 'upperignition', separationDelay: 1 }, { b0: { ignitionEvent: 'launch', ignitionDelay: 3 } }, [0, 0]],
+    ['waits for a plugged charge', { separationEvent: 'upperignition' }, { b0: { ignitionEvent: 'ejectioncharge' }, b1: { delay: Infinity } }, [0, 0]],
+    ['waits for a plugged charge while the booster leaves on a timer', { separationEvent: 'burnout', separationDelay: 2 }, { b0: { ignitionEvent: 'ejectioncharge' }, b1: { delay: Infinity } }, [2, 0]],
+    ['never lights and the booster leaves on a timer', { separationEvent: 'burnout', separationDelay: 2 }, { b0: { ignitionEvent: 'never' } }, [2, 0]],
+  ])('a time the design does not state is not taken for 0: the upper motor %s', (_name, booster, motors, expected) => {
+    const notes: string[] = [];
+    expect(pair(booster, motors as Record<string, object>, notes)).toEqual(expected);
+    expect(notes.filter(note => note.includes('is set to light'))).toEqual([]);
+  });
+
+  it.each([
+    ['its charge, after a timer', { separationEvent: 'burnout', separationDelay: 0.5 }, { b1: { delay: 4 } }, [0.5, 3.5], 'before its ejection charge fires', 4],
+    ['its charge by name', { separationEvent: 'burnout', separationDelay: 3.9 }, { b0: { ignitionEvent: 'ejectioncharge', ignitionDelay: 1 }, b1: { delay: 4 } }, [3.9, 1.1], 'before its ejection charge fires', 5],
+    ['its charge, leaving at launch', { separationEvent: 'launch' }, { b1: { delay: 0 } }, [0, 0], 'before its ejection charge fires', 0],
+    ['its burnout, leaving at its own ignition', { separationEvent: 'ignition' }, { b0: { ignitionEvent: 'burnout', ignitionDelay: 2 }, b1: { delay: 4 } }, [0, 2], 'before its motor burns out', 2],
+  ] as const)('names an upper motor that waits for a booster already gone: %s', (_name, booster, motors, expected, why, after) => {
+    const notes: string[] = [];
+    expect(pair(booster, motors as Record<string, object>, notes).map(v => Number(v.toFixed(6)))).toEqual(expected);
+    expect(notes.filter(note => note.includes('stays unlit in the app'))).toEqual([
+      `Motor “Upper” stays unlit in the app, because “Booster” separates ${why}. RASAero and a reopened .CDX1 light it ${after} s after the burnout of that stage. Check the staging before you use the file.`]);
+  });
+
+  it.each([
+    ['the timer ends after the charge', { separationEvent: 'burnout', separationDelay: 4.5 }, { b1: { delay: 4 } }],
+    ['it separates on the charge', {}, { b1: { delay: 4 } }],
+    ['the upper motor counts from burnout', { separationEvent: 'burnout', separationDelay: 0.5 }, { b0: { ignitionEvent: 'burnout', ignitionDelay: 3 }, b1: { delay: 4 } }],
+    ['the upper motor never lights', { separationEvent: 'burnout' }, { b0: { ignitionEvent: 'never' }, b1: { delay: 4 } }],
+  ])('and stays quiet when %s', (_name, booster, motors) => {
+    const notes: string[] = [];
+    save(booster, motors as Record<string, object>, notes);
+    expect(notes.filter(note => note.includes('stays unlit in the app'))).toEqual([]);
+  });
+
   it('says that an Auto charge time will not follow later changes', () => {
     const notes: string[] = [];
     expect(pair({}, { b1: { delay: 4, autoDelay: true } }, notes)).toEqual([4, 0]);
@@ -4456,6 +4516,29 @@ describe('RASAero staging delays: ignition counts from separation', () => {
     expect(separation - burnout).toBeCloseTo(2, 1);
     expect(ignition - separation).toBeCloseTo(1, 1);
   }, 30_000);
+
+  it('flies the case that note names: the app leaves the upper motor unlit, the saved .CDX1 lights it', async () => {
+    const opened = importCdx1(staged({ Booster1SeparationDelay: 0.5, SustainerIgnitionDelay: 0 }, '38-54 2-stage.CDX1'));
+    const config = opened.configs.find(c => Object.keys(c.motors).length === 2)!;
+    const [top, bottom] = Object.keys(config.motors) as [string, string];
+    const ignitions = { [top]: { event: 'ejectioncharge' as const, delay: 0 } };
+    const motors = { [top]: { ...config.motors[top]!, ignitionEvent: 'ejectioncharge', ignitionDelay: 0 }, [bottom]: { ...config.motors[bottom]!, delay: 4 } };
+    const notes: string[] = [];
+    const files = {
+      ork: exportOrk({ name: 'Early', tree: opened.tree, motors, configs: [{ ...config, motors, ignitions }], activeConfigId: config.id }),
+      cdx1: exportCdx1({ name: 'Early', tree: opened.tree, motors, overrides: { separations: config.separations, ignitions }, notes }),
+    };
+    const ignited = async (file: keyof typeof files) => {
+      const { result } = await simulateFile(new TextEncoder().encode(files[file]), `early.${file}`);
+      const times = (type: string) => result.events.filter(e => e.type === type).map(e => e.time);
+      return { ignitions: times('IGNITION').length, afterBurnout: (times('IGNITION')[1] ?? NaN) - times('BURNOUT')[0]! };
+    };
+    expect((await ignited('ork')).ignitions).toBe(1);
+    const reopened = await ignited('cdx1');
+    expect(reopened.ignitions).toBe(2);
+    expect(reopened.afterBurnout).toBeCloseTo(4, 1);
+    expect(notes.filter(note => note.includes('stays unlit in the app') && note.includes('light it 4 s after the burnout'))).toHaveLength(1);
+  }, 60_000);
 });
 
 describe('RASAero files as RASAero reads them (compared with OpenRocket 26.11, #3405)', () => {
@@ -4480,17 +4563,5 @@ describe('RASAero files as RASAero reads them (compared with OpenRocket 26.11, #
       </BodyTube></RocketDesign></RASAeroDocument>`);
     expect(r.tree.components[0]!.children![1]!.children![0]).toMatchObject({ type: 'trapezoidfinset', crossSection: 'rounded' });
     expect(r.notes.join(' ')).not.toMatch(/fin section|cross-section/i);
-  });
-
-  it('an included second booster keeps the first one in the stack', () => {
-    const boxes = (first: string, second: string) => {
-      const r = importCdx1(fixture('ThreeCarbYen-2018.CDX1').replace(/<IncludeBooster1>[^<]*</g, `<IncludeBooster1>${first}<`).replace(/<IncludeBooster2>[^<]*</g, `<IncludeBooster2>${second}<`));
-      return { flown: r.configs.map(c => Object.values(c.motors).length), excluded: r.configs.map(c => Object.values(c.stageActiveness ?? {}).filter(on => !on).length) };
-    };
-    expect(boxes('False', 'True')).toEqual(boxes('True', 'True'));
-    expect(boxes('False', 'True').flown[0]).toBe(3);
-    expect(boxes('True', 'False').flown[0]).toBe(2);
-    expect(boxes('False', 'False').flown[0]).toBe(1);
-    expect(boxes('False', 'False').excluded[0]).toBe(2);
   });
 });

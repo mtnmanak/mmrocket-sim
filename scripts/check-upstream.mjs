@@ -347,13 +347,13 @@ export async function checkOpenRocketReleases(getJson = json) {
   say('');
   say('3a. OpenRocket releases');
   const list = await getJson('https://api.github.com/repos/openrocket/openrocket/releases?per_page=30');
-  // The list is newest first by creation, not by publication, so every entry is compared. A draft has no date and never counts.
+  // The list is newest first by creation, not by publication, so every entry is compared.
   if (!Array.isArray(list) || !list.length || !list.every(r => r && typeof r.tag_name === 'string'
     && (r.draft === true || (typeof r.published_at === 'string' && Number.isFinite(Date.parse(r.published_at)))))) {
     throw new Error('GitHub releases: invalid response shape');
   }
   checked++;
-  const newer = list.filter(r => Date.parse(r.published_at) > Date.parse(OPENROCKET_RELEASE_SEEN.publishedAt));
+  const newer = list.filter(r => r.draft !== true && Date.parse(r.published_at) > Date.parse(OPENROCKET_RELEASE_SEEN.publishedAt));
   if (!newer.length) { say(`  ok   ${OPENROCKET_RELEASE_SEEN.tag} is still the newest release`); return; }
   const names = newer.map(r => `${r.tag_name} (${r.published_at.slice(0, 10)}${r.prerelease ? ', a test release' : ''})`).join(', ');
   flag(`OpenRocket has published ${names} since ${OPENROCKET_RELEASE_SEEN.tag}. Read its notes, its file format and what it changes in the calculations, then set OPENROCKET_RELEASE_SEEN.`);

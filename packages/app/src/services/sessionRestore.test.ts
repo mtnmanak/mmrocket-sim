@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ComponentNode, MotorSpec, RocketTree } from '@online-openrocket/engine';
+import { OrkRocket, type ComponentNode, type MotorSpec, type RocketTree } from '@online-openrocket/engine';
 import { savedConfigLabel } from '../model/design.js';
 import { restoreMotorLabels, motorTooltip } from './motorLabels.js';
 import { curveQuarantineVersion, QUARANTINED_CURVE_FILES } from './curveCuration.mjs';
@@ -7,7 +7,7 @@ import { MOTOR_DB, motorLabel } from './motorDb.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { exToMotorSpec, parseEng } from './exMotors.js';
 import type { MountMotor, SavedConfig } from '../model/design.js';
-import { normalizeTree, freshId, addStage, defaultTree, motorMounts, reserveNodeIds } from '../tree/treeModel.js';
+import { engineTree, normalizeTree, freshId, addStage, defaultTree, motorMounts, reserveNodeIds } from '../tree/treeModel.js';
 import { MAX_DIMENSION_M } from '../tree/schema.js';
 import { applyStageMass, captureStageMass } from './stageMassOverrides.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
@@ -44,6 +44,19 @@ it('Dec21:A0922:34 ties the exit of an older autosave to its configuration witho
   const restored = designStateFromSession(session({ ...design, configLayers: 1, workingRefsMarkVersion: 1, savedMark: designFingerprint(design) }), NO_LIMIT);
   expect(restored.state.savedConfigs[0]!.nozzles).toEqual({ [stage]: 0.012 });
   expect(isDirty(designFingerprint(restored.state), restored.session!.savedMark, false)).toBe(false);
+});
+it('an autosave with parts inside a mass component opens like its file: a part at an absolute station keeps the stated balance point', () => {
+  // v0.271 and earlier saved such a design (OpenRocket 26.11) as it was, with no mass and no flight.
+  const nested: RocketTree = { components: [{ type: 'stage', id: 's', children: [
+    { type: 'nosecone', id: 'n', length: 0.1, aftRadius: 0.0125, thickness: 0.002, overrideMass: 0 },
+    { type: 'bodytube', id: 'b', length: 0.3, outerRadius: 0.0125, thickness: 0.001, overrideMass: 0, children: [
+      { type: 'masscomponent', id: 'm', name: 'Payload', mass: 0.1, length: 0.02, radius: 0.004, position: { method: 'top', offset: 0 }, overrideCGX: 0.01, overrideSubcomponentsCG: true, children: [
+        { type: 'masscomponent', id: 'p', name: 'Inner', mass: 0.1, length: 0.02, radius: 0.004, position: { method: 'absolute', offset: 0.23 } }] }] }] }] } as unknown as RocketTree;
+  const cg = (tree: RocketTree) => { const rocket = OrkRocket.buildTree(engineTree(tree)); try { return rocket.staticInfo().cgEmpty; } finally { rocket.release(); } };
+  const restored = designStateFromSession(session({ tree: nested }), NO_LIMIT);
+  expect(cg(normalizeTree(nested))).toBeCloseTo(0.11, 9);
+  expect(cg(restored.state.tree)).toBeCloseTo(0.11, 9);
+  expect(restored.restoreNotes.filter(note => note.startsWith('Mass component “Payload” holds other parts'))).toHaveLength(1);
 });
 it('reserves acknowledged component c7 before pruning it from the reloaded design', async () => {
   vi.resetModules();

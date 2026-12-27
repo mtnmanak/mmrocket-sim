@@ -943,7 +943,7 @@ describe('OpenRocket releases (OR2611-5)', () => {
   });
 
   it('names every newer release, wherever it stands in the list, and leaves drafts out', async () => {
-    const { status, out } = await run([seen, { tag_name: 'draft-x', draft: true, published_at: null }, older,
+    const { status, out } = await run([seen, { tag_name: 'draft-x', draft: true, published_at: null }, { tag_name: 'draft-dated', draft: true, published_at: '2027-03-01T10:00:00Z' }, older,
       { tag_name: 'release-26.11.RC.01', published_at: '2027-01-20T10:00:00Z', prerelease: true, draft: false },
       { tag_name: 'release-26.11', published_at: '2027-02-14T10:00:00Z', prerelease: false, draft: false }]);
     expect(status).toBe(1);

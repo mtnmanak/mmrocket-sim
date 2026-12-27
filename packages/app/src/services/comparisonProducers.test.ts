@@ -1430,7 +1430,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // formatLoss.test covers every way a middle stage can be left out.
     // CDX1-STAGE-1 and OR2611-9: + 4. An ignition set before separation is written as at separation, and an aim past 90° as a
     // tailwind. rasaeroFile.test covers ignition before, at and after separation, and aims of 0°, 90°, 150°, 170° and 180°.
-    'services/rasaeroFile.ts': 304,
+    // Review round: + 2. A stage that leaves before its charge fires is compared with that charge, and the reader takes the decimal
+    // separator most numbers have. rasaeroFile.test covers both sides of each, and flies the first.
+    'services/rasaeroFile.ts': 306,
+    // CDX1-STAGE-1: a separation delay above zero in a design an older version opened. cdx1StagingCheck.test covers 0 s, 0.9 s and 2 s.
+    'services/cdx1StagingCheck.ts': 3,
     // W1G r2 adds a RASAero hardware child selector for the explicit clock-angle
     // marker. The .ork round-trip test covers absent and stated zero angles.
     // S7b-b3 adds the editor's existing 1 s maximum to import and restore.
@@ -1573,7 +1577,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:S1e-g3 adds static help for a retained listed delay.
     // EXIT-BOUND-1: + 1 explains an exit wider than its motor case; help text, no measured pair.
     // OR2611-2: + 1 explains parts moved out of a mass component; OR2611-7: + 1 the polygon canopy. Help text, no measured pair.
-    'services/noteExplanations.ts': 61 + 1 + 1 + 1,
+    // CDX1-STAGE-1: + 2 explain the staging delay of an older import, "below" and "too early". Help text, no measured pair.
+    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 2,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     // W3H S4a-g3 reuses the unit-aware limit text for restored and edited

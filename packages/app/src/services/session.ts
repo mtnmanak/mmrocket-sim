@@ -78,6 +78,8 @@ export interface SessionState {
   emptyConfigVersion?: 1;
   /** Current autosaves preserve file-motor provenance; missing mount ids are not legacy file choices. */
   fileMotorProvenanceVersion?: 1;
+  /** Written by every autosave from v0.272 on: staging delays of a .CDX1 are read as RASAero counts them, or the design was named once. */
+  cdx1StagingVersion?: 1;
   /** Saved design marks include writable unresolved references in the working set. */
   workingRefsMarkVersion?: 1;
   /** One-shot time-step migration, independent of the parsing build stamp. */
@@ -1136,7 +1138,7 @@ function writeNow(): boolean {
     // silently turn that into null, so round-trip it as a string.
     const { stamp: _stale, over: _staleOver, ...state } = pending;
     const content = JSON.stringify(
-      { appVersion: APP_VERSION, ...state, nozzleModeVersion: 1, emptyConfigVersion: 1, fileMotorProvenanceVersion: 1, timeStepMigrationVersion: 1 }, (key, v) =>
+      { appVersion: APP_VERSION, ...state, nozzleModeVersion: 1, emptyConfigVersion: 1, fileMotorProvenanceVersion: 1, cdx1StagingVersion: 1, timeStepMigrationVersion: 1 }, (key, v) =>
       key === 'simWarnings' ? restoredWarnings(v)
         : typeof v === 'number' && v === Infinity ? 'Infinity' : v);
     // The stamp covers everything but the timestamp (and a takeover's `over`),

@@ -117,6 +117,37 @@ describe('parts inside a mass component (OpenRocket 26.11)', () => {
     expect(covered.flags.map(f => f.tier)).toEqual(['information']);
   });
 
+  it('names the rings whose bore follows other inner tubes here than in OpenRocket, moved or not', () => {
+    const ring = (id: string, extra: object = {}) => ({ type: 'centeringring', id, name: id, length: 0.003, density: 1000, outerRadius: 0.011, position: at('top', 0.004), ...extra }) as unknown as ComponentNode;
+    const tube = (id: string) => ({ type: 'innertube', id, name: id, length: 0.02, outerRadius: 0.006, thickness: 0.001, overrideMass: 0, position: at('top', 0) }) as unknown as ComponentNode;
+    const holder = (inner: ComponentNode[], extra: object = {}) => mass('Payload', 100, at('top', 0.1), inner, extra);
+    const checked = (inside: ComponentNode[]) => { const notes: string[] = []; const t = normalizeTree(tree(inside), notes);
+      return { rings: /Check the diameter and weight of ([^:]*):/.exec(notes.join('\n'))?.[1], tiers: noteFlags(notes).map(f => f.tier), grams: info(t).massEmpty * 1000 - 100 }; };
+    const bore = (radius: number) => Math.PI * (0.011 ** 2 - radius ** 2) * 0.003 * 1e6;
+    // A tube moves out beside a ring that stood outside: OpenRocket flies that ring without a hole.
+    const outside = checked([ring('Outside', { position: at('top', 0.104) }), holder([tube('Motor')])]);
+    expect(outside).toMatchObject({ rings: '“Outside”', tiers: ['caution'] });
+    expect(outside.grams).toBeCloseTo(bore(0.006), 6);
+    // A ring moves out beside a tube that stood outside.
+    expect(checked([{ ...tube('Motor'), position: at('top', 0.1) } as ComponentNode, holder([ring('Moved')])])).toMatchObject({ rings: '“Moved”', tiers: ['caution'] });
+    // Ring and tube move together, or the bore is typed: as in OpenRocket.
+    const together = checked([holder([ring('Moved'), tube('Motor')])]);
+    expect(together).toMatchObject({ rings: undefined, tiers: ['information'] });
+    expect(together.grams).toBeCloseTo(bore(0.006), 6);
+    expect(checked([ring('Outside', { innerRadius: 0.002 }), holder([tube('Motor')])])).toMatchObject({ rings: undefined, tiers: ['information'] });
+    // Two mass components: the ring of one and the tube of the other stand side by side now.
+    expect(checked([holder([ring('Moved')]), mass('Other', 0, at('top', 0.1), [tube('Motor')])])).toMatchObject({ rings: '“Moved”' });
+  });
+
+  it('asks for no check where an outer total weight covers the ring', () => {
+    const ring = { type: 'bulkhead', id: 'BH', name: 'Lid', length: 0.003, density: 1000, position: at('top', 0.004) } as unknown as ComponentNode;
+    const notes: string[] = [];
+    const t = normalizeTree(tree([mass('Outer', 100, at('top', 0.1), [mass('Inner', 5, at('top', 0), [ring])], { overrideMass: 0.1, overrideSubcomponentsMass: true })]), notes);
+    expect(info(t).massEmpty).toBeCloseTo(0.1, 9);
+    expect(noteFlags(notes).map(f => f.tier)).toEqual(['information', 'information']);
+    expect(notes.filter(note => note.includes('Its total weight covers them, so they carry none of their own.'))).toHaveLength(1);
+  });
+
   it('Save .ork and opening it again keep the weight, the balance point and the parts', () => {
     const t = normalizeTree(tree([mass('Payload', 100, at('middle', 0.03), [mass('Inner', 50, at('bottom', 0), undefined, { length: 0.006 })])]));
     const again = normalizeTree(importOrk(exportOrk({ name: 'x', tree: t })).tree);

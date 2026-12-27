@@ -22,16 +22,25 @@ import { axialLength, positionOf, startFromPosition } from './position.js';
  *
  * AUTOMATIC DIAMETERS. A ring (bulkhead, centering ring, coupler, engine block) sizes itself to the tube around it. A mass
  * component is no tube (`RadialParent` in 26.11), so there the ring keeps the 0 it was read with and weighs nothing.
- * Moved out, it fits the part around the mass component and has its real weight: the note asks for a check.
+ * Moved out, it fits the part around the mass component and has its real weight. A centering ring's automatic bore fits the
+ * inner tubes beside it, so a moved ring or a moved tube can change it, also on a ring that was not moved. The note names them all.
+ *
+ * NOT KEPT. A covered part has no weight of its own, so its share of the rocket's pitch inertia moves to the mass component.
  */
+/** A stated total weight: the parts inside carry none of their own. */
+const coversWeight = (node: ComponentNode): boolean => node['overrideSubcomponentsMass'] === true && numOpt(node, 'overrideMass') !== undefined;
+const isTube = (part: ComponentNode): boolean => part.type === 'innertube';
+/** A centering ring whose bore follows the inner tubes beside it. */
+const fitsTube = (part: ComponentNode): boolean => part.type === 'centeringring' && numOpt(part, 'innerRadius') === undefined;
 const RINGS: ReadonlySet<string> = new Set(['centeringring', 'bulkhead', 'tubecoupler', 'engineblock']);
 
 export function liftMassComponentParts(tree: RocketTree, notes?: string[]): RocketTree {
-  const lift = (siblings: ComponentNode[]): ComponentNode[] => {
+  const lift = (siblings: ComponentNode[], covered: boolean): ComponentNode[] => {
     let changed = false;
     const out: ComponentNode[] = [];
+    const moved: { from: ComponentNode; inner: ComponentNode[] }[] = [];
     for (const original of siblings) {
-      const inner = original.children?.length ? lift(original.children) : original.children;
+      const inner = original.children?.length ? lift(original.children, covered || coversWeight(original)) : original.children;
       let node = original;
       if (inner !== original.children) node = { ...original, children: inner };
       if (node.type !== 'masscomponent' || !inner?.length) {
@@ -40,11 +49,11 @@ export function liftMassComponentParts(tree: RocketTree, notes?: string[]): Rock
         continue;
       }
       changed = true;
-      const { children: _moved, overrideSubcomponentsMass, overrideSubcomponentsCG, overrideSubcomponentsCD: _cd, ...own } = node as ComponentNode & Record<string, unknown>;
+      const { children: _moved, overrideSubcomponentsMass: _mass, overrideSubcomponentsCG, overrideSubcomponentsCD: _cd, ...own } = node as ComponentNode & Record<string, unknown>;
       const holder = own as ComponentNode;
       const place = positionOf(holder);
       const length = axialLength(holder);
-      const noWeight = overrideSubcomponentsMass === true && numOpt(node, 'overrideMass') !== undefined;
+      const noWeight = coversWeight(node);
       const balance = overrideSubcomponentsCG === true ? numOpt(node, 'overrideCGX') : undefined;
       out.push(holder);
       for (const part of inner) {
@@ -59,16 +68,22 @@ export function liftMassComponentParts(tree: RocketTree, notes?: string[]): Rock
           ...(balance !== undefined && !noWeight && at.method !== 'absolute' ? { overrideCGX: balance - inside, overrideSubcomponentsCG: true } : {}),
         } as ComponentNode);
       }
-      if (notes) {
-        const automatic = noWeight ? [] : inner.filter(part => RINGS.has(part.type) && numOpt(part, 'outerRadius') === undefined);
-        flagNote(notes, { kind: 'I05.mass-component-parts', tier: automatic.length ? 'caution' : 'information',
-          text: `Mass component “${noteField(partName(node))}” holds other parts, which OpenRocket allows from 26.11 on. The app lists them right behind it, each at its own place in the rocket: ${named(inner)}.`
-            + (automatic.length ? ` Check the diameter and weight of ${named(automatic)}: an automatic diameter follows the part around the mass component here, and desktop OR has nothing to size it from there.` : '') });
-      }
+      moved.push({ from: node, inner });
+    }
+    for (const { from, inner } of notes ? moved : []) {
+      // Which rings may differ from OpenRocket: one without a tube around it there, and one that has other inner tubes beside it here.
+      const tubes = inner.filter(isTube).length, otherTubes = out.filter(isTube).length > tubes;
+      const automatic = covered ? [] : [
+        ...(coversWeight(from) ? [] : inner.filter(part => (RINGS.has(part.type) && numOpt(part, 'outerRadius') === undefined) || (otherTubes && fitsTube(part)))),
+        ...(tubes ? siblings.filter(fitsTube) : [])];
+      flagNote(notes!, { kind: 'I05.mass-component-parts', tier: automatic.length ? 'caution' : 'information',
+        text: `Mass component “${noteField(partName(from))}” holds other parts, which OpenRocket allows from 26.11 on. The app lists them right behind it, each at its own place in the rocket: ${named(inner)}.`
+          + (coversWeight(from) ? ' Its total weight covers them, so they carry none of their own.' : '')
+          + (automatic.length ? ` Check the diameter and weight of ${named(automatic)}: an automatic diameter follows the parts around it, and those are not the same here as in OpenRocket.` : '') });
     }
     return changed ? out : siblings;
   };
-  const components = lift(tree.components);
+  const components = lift(tree.components, false);
   return components === tree.components ? tree : { ...tree, components };
 }
 

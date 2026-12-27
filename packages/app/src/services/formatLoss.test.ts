@@ -351,7 +351,7 @@ describe('lossy fix regressions', () => {
     expect(checkFormatLoss('cdx1', d).losses.join(' ')).not.toContain('ignition trigger/timing is not kept');
     d.motors.boost!.delay = Infinity;
     const losses = checkFormatLoss('cdx1', d).losses.join(' ');
-    expect(losses).toContain('Motor “Upper” reopens with 0 s ignition delay after the lower stage burns out.');
+    expect(losses).toContain('Motor “Upper” lights as the stage below separates in the .CDX1.');
     expect(losses).not.toContain('The lower motor is plugged');
   });
   it.each(['rkt', 'cdx1'] as const)('129 discloses a nondefault Maximum flight time lost by %s', format => {
@@ -426,7 +426,7 @@ describe('lossy fix regressions', () => {
     expect(line('cdx1', d, 'not on its ejection charge')).toBe(false);
     expect(exportCdx1({ name: 'Automatic', tree: d.tree, motors: d.motors })).toContain('<Booster1SeparationDelay>5</Booster1SeparationDelay>');
     d.motors.lowerTube!.delay = Infinity;
-    expect(checkFormatLoss('cdx1', d).losses.join('\n')).toContain('Motor “G80” lights on the burnout of the stage below in the .CDX1, not on its ejection charge');
+    expect(checkFormatLoss('cdx1', d).losses.join('\n')).toContain('Motor “G80” lights as the stage below separates in the .CDX1, not on its ejection charge');
     expect(checkFormatLoss('cdx1', d).losses.join('\n')).toContain('The lower motor is plugged, so “G80” would stay unlit in the app.');
     d.motors.b!.ignitionEvent = 'burnout';
     expect(line('cdx1', d, 'not on its ejection charge')).toBe(false);
@@ -932,7 +932,7 @@ describe('design-specific format losses', () => {
     const motor = { designation: 'Sustainer', manufacturer: 'AeroTech', diameter: 0.029, length: 0.1, ignitionEvent: 'automatic', delay: 5 };
     d.motors.b = motor;
     d.motors.lower = { ...motor, designation: 'Lower booster', delay: Infinity, autoDelay: true };
-    expect(line('cdx1', d, 'lights on the burnout of the stage below')).toBe(true);
+    expect(line('cdx1', d, 'lights as the stage below separates')).toBe(true);
     expect(line('cdx1', d, 'The lower motor is plugged')).toBe(false);
   });
   it.each(['rkt', 'cdx1'] as const)('%s retains all existing writer and save-path notes', format => {
@@ -996,10 +996,10 @@ describe('design-specific format losses', () => {
     expect(line('cdx1', d, 'Exterior parts')).toBe(true);
   });
   it('keeps exact tangent-ogive and Haack parameters quiet in CDX1', () => {
-    for (const [shape, shapeParameter] of [['ogive', 1], ['haack', 0], ['haack', 0.33]] as const) {
+    for (const [shape, shapeParameter] of [['ogive', 1], ['haack', 0], ['haack', 1 / 3], ['haack', 0.33]] as const) { // 0.33: as opened up to v0.271
       expect(line('cdx1', input({ type: 'nosecone', shape, shapeParameter }), 'Nose shape parameter')).toBe(false);
     }
-    expect(line('cdx1', input({ type: 'nosecone', shape: 'haack', shapeParameter: 0.2 }), 'Nose shape parameter')).toBe(true);
+    for (const shapeParameter of [0.2, 0.32, 0.35, 0.5]) expect(line('cdx1', input({ type: 'nosecone', shape: 'haack', shapeParameter }), 'Nose shape parameter')).toBe(true);
   });
   it('Dec21:S1b-1 keeps the CG-only stage note consistent between preview and save for available figures', () => {
     const d = input(); const s = d.tree.components[0]!;

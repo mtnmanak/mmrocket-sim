@@ -1542,7 +1542,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const sides = integer(el, 'SideCount', 0, nameOr(n, 'Parachute'));
         if (sides >= 3) cautionNote(notes, 'I03.polygon-canopy', `“${noteField(nameOr(n, 'Parachute'))}”: the file gives this canopy ${sides} sides. `
           + `The app, like desktop OpenRocket 24.12, flies it as a circle of its stated diameter. RockSim uses the area of the polygon, ${polygonCanopy(sides).smaller} % smaller, `
-          + `so the rocket comes down about ${polygonCanopy(sides).faster} % faster than the app shows. Check canopy area, Cd and descent speed before relying on the flight.`);
+          + `so under this canopy alone the rocket comes down about ${polygonCanopy(sides).faster} % faster than the app shows. Check canopy area, Cd and descent speed before relying on the flight.`);
         // RockSim stores no packed size; desktop makes one up the moment <Dia>
         // is read (rktPackedChuteSize), and so does this — the kernel's own
         // 25 mm x 12.5 mm stays only where the file gives no diameter.

@@ -132,7 +132,8 @@ export function normalizeTree(
   // after shape validation, before today's equivalent top-offset conversion.
   tree = sanitizeTree(options?.preserveAbsolutePositions ? tree : resolveAbsolutePositions(tree), notes, options?.units);
   // OpenRocket 26.11 nests parts in a mass component; the kernel refuses that tree.
-  tree = liftMassComponentParts(tree, notes);
+  // Not in a pass that keeps absolute positions: a part's place inside is known only once they are resolved, in the pass that follows.
+  if (!options?.preserveAbsolutePositions) tree = liftMassComponentParts(tree, notes);
   if (tree.components.length === 0) {
     return { ...tree, components: [makeStage('Sustainer')] };
   }

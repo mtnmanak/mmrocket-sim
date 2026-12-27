@@ -12,7 +12,7 @@ import { exportIgnitions } from './foreignConfigLayers.js';
 import { DEFAULT_CONDITIONS, DEFAULT_MAX_FLIGHT_TIME_S, DEFAULT_TIME_STEP_S, flownRodAimDeg, type LaunchConditions } from './launchConditions.js';
 import { ORK_MACH_ALT_LOSS, type MeasuredFigures, type OrkExportFlightData, type OrkExportMotor } from './orkFile.js';
 import { exportRkt, rktPackedChuteSize, rktRecoveryCount, type RktPartInfo } from './rocksimFile.js';
-import { cdx1DoubleWedgeLosesTrailingEdge, cdx1ChargeTime, cdx1EngineSlots, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, rasaeroManufacturerAbbrev, type Cdx1LaunchFigures } from './rasaeroFile.js';
+import { cdx1DoubleWedgeLosesTrailingEdge, cdx1ChargeTime, cdx1EngineSlots, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, type Cdx1Separation, rasaeroManufacturerAbbrev, type Cdx1LaunchFigures } from './rasaeroFile.js';
 import { nozzleExportNotes, STATED_MOTOR_NOZZLE_RKT_LOSS } from './nozzleExport.js';
 import { windProfileSaveNotes } from './windProfile.js';
 import { designProvenanceLossNotes } from './designProvenance.js';
@@ -148,8 +148,8 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     ? '1 document material is not saved; use .ork to keep it.'
     : `${count} document materials are not saved; use .ork to keep them.`);
   let refused: string | null = null;
-  /** Seconds from each stage's burnout to its separation, as the .CDX1 writer states them. */
-  const staging: number[] = [];
+  /** Each stage's separation as the .CDX1 writer states it. */
+  const staging: Cdx1Separation[] = [];
   try {
     // Geometry/motor refusals and the writer's existing notes stay owned by the
     // writer, which runs dry: every refusal and note, no XML.
@@ -348,7 +348,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     'Nose and transition shoulders and clipping are not kept');
     parts(n => n.type === 'nosecone' && numOpt(n, 'shapeParameter') !== undefined
       && ((String(n['shape'] ?? 'ogive') === 'ogive' && n['shapeParameter'] !== 1)
-        || (n['shape'] === 'haack' && n['shapeParameter'] !== 0 && n['shapeParameter'] !== 0.33)),
+        || (n['shape'] === 'haack' && n['shapeParameter'] !== 0 && Math.abs(Number(n['shapeParameter']) - 1 / 3) > 0.004)), // 0.33: LV-Haack as opened up to v0.271
       'Nose shape parameter detail is reduced to RASAero’s tangent-ogive or Haack choices');
     for (const stage of stages.slice(1)) {
       const kids = stage.children ?? [];
@@ -411,7 +411,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
         continue;
       }
       const timing = exportedEngines[i + 1]
-        ? 'lights on the burnout of the stage below in the .CDX1, not on its ejection charge.'
+        ? 'lights as the stage below separates in the .CDX1, not on its ejection charge.'
         : 'waits for burnout of the stage immediately below. That stage has no exported engine, so this motor would stay unlit on reopening.';
       losses.push(`Motor “${noteField(m.designation)}” ${timing}`
         + (below.length > 0 && below.every(lower => lower.delay === Infinity && !lower.autoDelay)
@@ -439,12 +439,10 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       const event = String(stage['separationEvent'] ?? 'ejection');
       const delay = num(stage, 'separationDelay', 0);
       const engine = Boolean(exportedEngines[i]);
-      const timed = event === 'burnout' || (event === 'ejection' && cdx1ChargeTime(engineSlots[i]) !== undefined)
-        || (event === 'upperignition' && Boolean(exportedEngines[i - 1]));
       if (event !== (engine ? 'burnout' : 'ejection') || (!engine && delay !== 0))
-        losses.push(`Separation ${named(stage)}: ${engine ? `${event} separation becomes burnout with ${noticeNumber(staging[i] ?? 0)} s delay`
+        losses.push(`Separation ${named(stage)}: ${engine ? `${event} separation becomes burnout with ${noticeNumber(staging[i]?.seconds ?? 0)} s delay`
           : 'reopens on ejection with 0 s delay because this stage has no exported engine'}.`
-          + (delay !== 0 && (!timed || !engine) ? ` The ${delay} s delay is not kept.` : ''));
+          + (delay !== 0 && (!staging[i]?.stated || !engine) ? ` The ${delay} s delay is not kept.` : ''));
       if (num(stage, 'separationAltitude', 200) !== 200) {
         losses.push(`Separation altitude ${named(stage)} resets to ${noticeQuantity('altitude', 200, input.units ?? INITIAL_UNITS)} on reopen. Save .ork to keep the setting.`);
       }
