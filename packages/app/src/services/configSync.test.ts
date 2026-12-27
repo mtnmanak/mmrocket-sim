@@ -17,7 +17,7 @@ import { encodeShareFragment, decodeShareFragment } from './shareLink.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { motorMounts } from '../tree/treeModel.js';
 import { planConfigSwitch, planImport, resolveImportMotors } from './importApply.js';
-import { scaleConfigStageMass } from './configSync.js';
+import { ownStatedNozzles, scaleConfigStageMass } from './configSync.js';
 import { scaleRocket } from '../tree/scaleRocket.js';
 import { IMPERIAL_UNITS, INITIAL_UNITS } from '../prefs/units.js';
 
@@ -191,6 +191,22 @@ it.each(['__proto__', 'constructor', 'toString'])('keeps every own id while clea
   const tree: RocketTree = { components: [{ type: 'stage', id, nozzleExitDiameter: 0.02 }] };
   const configs = [{ ...cfg('c', {}), nozzles: Object.fromEntries([[id, 0.01]]) }];
   expect(withActiveConfigTreeSynced(configs, 'c', tree)[0]!.nozzles![id]).toBe(0.02);
+});
+
+it('Dec21:A0922:34 a stated exit goes to the open configuration only with its own motor', () => {
+  const stage = (exit: number | undefined): RocketTree => ({ components: [{ type: 'stage', id: 's', nozzleExitDiameter: exit, children: [
+    { type: 'bodytube', outerRadius: 0.03, length: 0.4, children: [
+      { type: 'innertube', id: 'mount', motorMount: true, outerRadius: 0.02, thickness: 0.001, length: 0.2 }] }] }] });
+  const own = { mount: motor('Own') };
+  const configs = [cfg('A', own), cfg('B', { mount: motor('Other') })];
+  const nozzles = (c = configs, id: string | null = 'A', exit: number | undefined = 0.012, motors: Record<string, MountMotor> = own) =>
+    ownStatedNozzles(c, id, stage(exit), motors).map(row => row.nozzles);
+  expect(nozzles()).toEqual([{ s: 0.012 }, undefined]);
+  // None, a blank exit, 0 (which every motor shares), a replacement motor, no motor, and an entry of its own.
+  for (const same of [ownStatedNozzles(configs, null, stage(0.012), own), ownStatedNozzles(configs, 'A', stage(undefined), own),
+    ownStatedNozzles(configs, 'A', stage(0), own), ownStatedNozzles(configs, 'A', stage(0.012), { mount: motor('Replacement') })]) expect(same).toBe(configs);
+  expect(nozzles([cfg('A', {})], 'A', 0.012, {})).toEqual([undefined]);
+  expect(nozzles([{ ...cfg('A', own), nozzles: { s: null } }])).toEqual([{ s: null }]);
 });
 
 it('Dec21:A0922:34 Scale does not give a configuration the exit of a replacement motor', () => {

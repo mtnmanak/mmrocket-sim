@@ -9,7 +9,7 @@ import { legacyStageLimits, migrateMotorLengths } from '../tree/motorLength.js';
 import { defaultTree, motorMounts, normalizeTree, padMassOntoRankedPrimary, reserveNodeIds, updateNode } from '../tree/treeModel.js';
 import { pruneStageMass } from './stageMassOverrides.js';
 import { parseSetIdentity } from './hardwareMass.js';
-import { migrateLegacyPadMass, restoreUnmatchedRefs } from './configSync.js';
+import { migrateLegacyPadMass, ownStatedNozzles, restoreUnmatchedRefs } from './configSync.js';
 import type { DesignState } from './designDerivation.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import type { MeasuredFigures, OrkMotorRef } from './orkFile.js';
@@ -252,8 +252,10 @@ export function designStateFromSession(
     }))];
     if (ids.length) tree = updateNode(tree, mount.id!, { fileMotorIds: ids });
   }
+  // Dec21:A0922:34. Autosaves up to v0.270 hold a typed nozzle exit on the stage only.
+  const ownedConfigs = ownStatedNozzles(labelledConfigs, activeConfigId, tree, labelledMotors);
   // Display-only migration must not turn a saved design into unsaved work.
-  if (labelledMotors !== mountMotors || labelledConfigs.some((c, i) => c !== savedConfigs[i])) {
+  if (labelledMotors !== mountMotors || ownedConfigs.some((c, i) => c !== savedConfigs[i])) {
     preRankRestore = { motors: preRankRestore?.motors ?? mountMotors, configs: preRankRestore?.configs ?? stored };
   }
 
@@ -272,7 +274,7 @@ export function designStateFromSession(
       mountMotors: labelledMotors,
       launch: session?.launch ?? DEFAULT_CONDITIONS,
       measured,
-      savedConfigs: labelledConfigs,
+      savedConfigs: ownedConfigs,
       activeConfigId,
       // The session's copy minus any mount that has a record; a session written
       // before they were stored falls back to the ACTIVE configuration's refs.

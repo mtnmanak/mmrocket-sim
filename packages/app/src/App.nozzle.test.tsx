@@ -815,6 +815,44 @@ describe('Dec21:A0922:34 nozzle ownership on configurations without snapshots', 
     expect(status(host)).toBe('No unsaved changes');
   }, 30000);
 
+  it.each(['B', ''])('keeps an exit that an older file states on the stage only, through %j and back', async other => {
+    const { host, stage } = await load({ statedExit: 0.012 });
+    expect(field(host).value).toBe('12');
+    expect(status(host)).toBe('No unsaved changes');
+    await select(host, other);
+    expect(field(host).value).toBe('');
+    await select(host, 'A');
+    expect(field(host).value).toBe('12');
+    expect(readSession().savedConfigs!.find(c => c.id === 'A')!.nozzles).toEqual({ [stage]: 0.012 });
+    expect(status(host)).toBe('No unsaved changes');
+  }, 30000);
+
+  it('gives the old motor its stated exit back after a replacement motor went to New', async () => {
+    const { host } = await load({ statedExit: 0.012 });
+    await replaceSustainerMotor(host);
+    await type(field(host), '9');
+    await act(async () => button(host.querySelector('.config-panel')!, 'New from loaded motors').click());
+    await select(host, 'A');
+    expect(field(host).value).toBe('12');
+  }, 30000);
+
+  it('stays clean when a typed exit is cleared, brought back by Undo and cleared again', async () => {
+    const { host } = await load();
+    const enter = async (value: string) => {
+      await act(async () => field(host).focus());
+      await type(field(host), value);
+      await act(async () => field(host).blur());
+    };
+    await enter('12');
+    await settle(HISTORY_COALESCE_MS + 100); // two Undo steps
+    await enter('');
+    await act(async () => button(host, '↩ Undo').click());
+    expect(field(host).value).toBe('12');
+    await enter('');
+    expect(readSession().savedConfigs!.find(c => c.id === 'A')!.nozzles).toBeUndefined();
+    expect(status(host)).toBe('No unsaved changes');
+  }, 30000);
+
   it.each(['9', ' ', 'x'])('keeps an automatic exit that was there before typing %j and clearing it', async draft => {
     const tree = defaultTree();
     const stage = tree.components[0]!.id!;

@@ -16,7 +16,7 @@ import { stableJson } from './dirtyState.js';
 import {
   LEGACY_PAD_MASS_KEY, motorIdentity, motorSetIdentity, parseSetIdentity, rekeyUnmatched,
 } from './hardwareMass.js';
-import { cachedMountMotorCount, findNode, kernelStageIdByNode, motorMounts, mountMotorCount, primaryMountOf } from '../tree/treeModel.js';
+import { cachedMountMotorCount, findNode, kernelStageIdByNode, motorMounts, mountMotorCount, nozzleStages, primaryMountOf } from '../tree/treeModel.js';
 
 /** Whether the motors loaded in a stage are the ones this configuration stores for it. A delay does not count. */
 function sameStageMotors(config: SavedConfig, tree: RocketTree, motors: Record<string, MountMotor>, stageId: string): boolean {
@@ -25,6 +25,25 @@ function sameStageMotors(config: SavedConfig, tree: RocketTree, motors: Record<s
     ?? motorIdentity(motor.meta, motor.spec.designation));
   return motorMounts(tree).every(m => !m.id || stageOf.get(m.id) !== stageId
     || identity(overrideFor(config.motors, m.id)) === identity(overrideFor(motors, m.id)));
+}
+
+/**
+ * A design from a file or an older autosave can state an exit on the stage without saying whose it is.
+ * It belongs to the configuration that is open, with that configuration's motors; without an owner,
+ * choosing another motor set or None would lose it. 0 stays shared: it applies to every motor.
+ */
+export function ownStatedNozzles(configs: SavedConfig[], activeId: string | null, tree: RocketTree,
+  motors: Record<string, MountMotor>): SavedConfig[] {
+  const active = configs.find(c => c.id === activeId);
+  if (!active) return configs;
+  const stageOf = kernelStageIdByNode(tree);
+  const added = nozzleStages(tree).flatMap(stage => {
+    const exit = boundedNozzleDiameter(stage['nozzleExitDiameter']);
+    return stage.id && exit && overrideFor(active.nozzles, stage.id) === undefined
+      && motorMounts(tree).some(m => m.id && stageOf.get(m.id) === stage.id && overrideFor(active.motors, m.id))
+      && sameStageMotors(active, tree, motors, stage.id) ? [[stage.id, exit] as const] : [];
+  });
+  return added.length ? configs.map(c => c === active ? { ...c, nozzles: { ...c.nozzles, ...Object.fromEntries(added) } } : c) : configs;
 }
 
 /**

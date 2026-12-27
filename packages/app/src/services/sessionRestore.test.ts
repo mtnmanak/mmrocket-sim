@@ -32,6 +32,19 @@ import { acknowledge, highestWarningAckNodeId, isAcknowledged, warningAcksOf, ty
  */
 
 const NO_LIMIT = { legacyMaxMotorLengthM: null };
+it('Dec21:A0922:34 ties the exit of an older autosave to its configuration without marking the design changed', async () => {
+  const base = defaultTree();
+  const stage = base.components[0]!.id!;
+  const tree: RocketTree = { ...base, components: base.components.map(n => ({ ...n, nozzleExitDiameter: 0.012 })) };
+  const mount = motorMounts(tree)[0]!.id!;
+  const spec = exToMotorSpec(parseEng('Old18 18 70 5 0.01 0.025 Home\n0 0\n0.1 100\n1 0\n')[0]!, 5);
+  const motors = { [mount]: { label: 'Old18', spec, meta: { label: 'Old18', manufacturer: 'Home' }, ignition: { event: 'automatic' as const, delay: 0 } } };
+  const savedConfigs: SavedConfig[] = [{ id: 'A', name: 'A', isDefault: true, motors }];
+  const design = { tree, mountMotors: motors, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, savedConfigs, activeConfigId: 'A' };
+  const restored = designStateFromSession(session({ ...design, configLayers: 1, workingRefsMarkVersion: 1, savedMark: designFingerprint(design) }), NO_LIMIT);
+  expect(restored.state.savedConfigs[0]!.nozzles).toEqual({ [stage]: 0.012 });
+  expect(isDirty(designFingerprint(restored.state), restored.session!.savedMark, false)).toBe(false);
+});
 it('reserves acknowledged component c7 before pruning it from the reloaded design', async () => {
   vi.resetModules();
   const { freshId: firstReloadId, removeNode } = await import('../tree/treeModel.js');

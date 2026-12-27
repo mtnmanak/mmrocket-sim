@@ -244,7 +244,7 @@ import {
 import {
   migrateLegacyPadMass, stripPadMass, scaleConfigStageMass,
   stripRefPadMass, syncActiveConfig, withoutStoredRef, withActiveConfigTreeSynced, withActiveConfigSynced,
-  createLoadedConfig, duplicateActiveConfig, renameConfig, deleteConfig, editedConfigNozzles,
+  createLoadedConfig, duplicateActiveConfig, renameConfig, deleteConfig, editedConfigNozzles, ownStatedNozzles,
 } from './services/configSync.js';
 import {
   reconcileAllIncludedMotors, OVERRIDE_INCLUDES_MOTOR, STATED_STAGE_FIGURES,
@@ -4321,6 +4321,8 @@ export function App() {
         plan.note = { ...plan.note, group, text: [group.heading, ...lines.map(n => n.text)].filter(Boolean).join('\n'),
           severity: highestTier(lines) === 'information' ? plan.note.severity : 'warn' };
       }
+      plan.snapshot.savedConfigs = ownStatedNozzles(plan.snapshot.savedConfigs, plan.snapshot.activeConfigId,
+        plan.snapshot.tree, plan.snapshot.mountMotors);
       retireMotorChoice();
       // The opened design loads its motors from the current catalogue: the replaced design's notice does not apply.
       setCatalogueChanges(new Map());
@@ -6805,8 +6807,7 @@ export function App() {
                               const madeByTyping = overrideFor(activeLayer.nozzles, stageId) === undefined || typedExitEntries.current.has(key);
                               const nozzles = editedConfigNozzles(activeLayer, savedConfigs, before,
                                 mountMotorsRef.current, stageId, boundedNozzleDiameter(m), madeByTyping);
-                              if (madeByTyping && overrideFor(nozzles, stageId) !== undefined) typedExitEntries.current.add(key);
-                              else typedExitEntries.current.delete(key);
+                              if (madeByTyping) typedExitEntries.current.add(key); // Undo can bring a cleared entry back
                               if (nozzles !== activeLayer.nozzles) {
                                 layerRevision.current = {};
                                 setSavedConfigs(prev => prev.map(c => c.id === activeLayer.id ? { ...c, nozzles } : c));
