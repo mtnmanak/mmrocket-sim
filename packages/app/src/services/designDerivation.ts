@@ -254,7 +254,8 @@ export function provenanceKeyOf(a: {
     requiresPhysicsRevision: requiresPhysicsRevision(tree),
     physicsRevisions: physicsRevisionsFor(tree, assigned, a.refusedMountIds),
   });
-  const fileKeys = flownFileKeys(tree, positionedShares);
+  // Dec26:BX26-1: made from the same components as the position key; Classic Batch passes its candidate's automatic exit that way.
+  const fileKeys = flownFileKeys(a.physicsComponents ? { ...tree, components: [...a.physicsComponents] } : tree, positionedShares);
   key.fileKey = (withShares = sharesMatter) => fileKeys(withShares);
   // Dec21:S2-3: Keep the hashes written by v0.258 and expose both share
   // policies for comparison against the model that actually flew.

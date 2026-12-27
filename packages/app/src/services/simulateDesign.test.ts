@@ -18,7 +18,7 @@ import { loadCatalogueMotor } from './motorMatch.js';
 import { assignMotorRecord } from './configSync.js';
 import { flushSession, loadSession, saveSessionDebounced } from './session.js';
 import type { OrkMotorRef } from './orkFile.js';
-import { comparable } from './simulate.testSupport.js';
+import { comparable, provenanceValues } from './simulate.testSupport.js';
 import { padMassTextFor } from './unitText.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS, uiToSi } from '../prefs/units.js';
 import { changedSinceRun, commentsOf, runMatchesDesign } from './simReport.js';
@@ -289,7 +289,7 @@ describe('simulateDesign flies the design', () => {
     const defaults = await simulateDesign(input);
     const custom = await simulateDesign(input, { safetyLimits: { minRodExitVelocity: 500, maxLandingRate: 0.25 } });
     expect(custom.result).toEqual(defaults.result);
-    expect(custom.provenance).toEqual(defaults.provenance);
+    expect(provenanceValues(custom.provenance)).toEqual(provenanceValues(defaults.provenance));
     expect(custom.run.safetyLimits).toEqual({ minRodExitVelocity: 500, maxLandingRate: 0.25 });
     expect(custom.run.safeLiftoffSpeed).toBe(false);
   }, 60_000);
@@ -343,7 +343,7 @@ describe('simulateDesign flies the design', () => {
       armingAltitudeM: 1000, armingCautionBandM: 100 } });
     // Differential comparison in one Node runtime, not a hard-coded kernel float.
     expect(advised.result).toEqual(plain.result);
-    expect(advised.provenance).toEqual(plain.provenance);
+    expect(provenanceValues(advised.provenance)).toEqual(provenanceValues(plain.provenance));
     expect(advised.run.advisoryLimits?.armingAltitudeM).toBe(1000);
     expect(advised.run.comments).toContain('your maximum');
   });
@@ -386,10 +386,10 @@ describe('simulateDesign flies the design', () => {
     expect(out.autoSupersonic).toBe(false);
     expect(out.build.hardware.state).toBe('none');
     const d = deriveLaunchInputs(s, APP_DEFAULT_AERO);
-    expect(out.provenance).toStrictEqual(provenanceKeyOf({
+    expect(provenanceValues(out.provenance)).toStrictEqual(provenanceValues(provenanceKeyOf({
       physicsKey: d.physicsKey, tree: s.tree, assigned: d.assigned, hardwareDeltaKg: 0, launch: s.launch,
       aero: APP_DEFAULT_AERO,
-    }));
+    })));
     expect(out.run.designKey).toBe(out.provenance.designKey);
     expect(out.run.motorSetKey).toBe(out.provenance.motorSetKey);
     expect(out.run.motorDataKeys).toEqual(out.provenance.motorDataKeys);

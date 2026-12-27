@@ -31,7 +31,7 @@ import type { HeldNote } from './services/notices.js';
 import type { OrkMotorRef } from './services/orkFile.js';
 import { peekSession } from './services/session.js';
 import { designStateFromSession } from './services/sessionRestore.js';
-import { comparable, idFree } from './services/simulate.testSupport.js';
+import { comparable, idFree, provenanceValues } from './services/simulate.testSupport.js';
 import type { FreshSimRun } from './services/simReport.js';
 import type { MountMotor } from './model/design.js';
 import { flyBuiltDesign, simulateDesign, type SimulateDesignResult } from './services/simulateDesign.js';
@@ -805,7 +805,7 @@ async function expectSameLaunch(app: AppSide, out: SimulateDesignResult, aero: A
   expect(out.flight.flownDelayS).toBe(app.out.flight.flownDelayS);
   expect(out.flight.usedSupersonic).toBe(app.out.flight.usedSupersonic);
   // What App handed the shared path: the provenance key, the state, the build.
-  expect(out.provenance).toStrictEqual(app.args.provenance);
+  expect(provenanceValues(out.provenance)).toStrictEqual(provenanceValues(app.args.provenance));
   expect(out.autoSupersonic).toBe(app.upgraded);
   same(deriveLaunchInputs({ ...out.state, ...effective }, aero).assigned, app.args.derived.assigned);
   same(out.state.launch, app.args.launch);

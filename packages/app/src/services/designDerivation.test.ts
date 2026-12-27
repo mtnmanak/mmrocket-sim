@@ -322,8 +322,13 @@ describe('provenanceKeyOf', () => {
     expect(changedSinceRun(run, now)).toEqual(expected);
     // Another ratio between the two nozzles is another design for the model that uses it, and only for that one.
     const otherShares = key(reopenedOf(tree), 'fresh-', isKbf, 0.04).key;
-    if (wasKbf) expect(changedSinceRun(run, otherShares)).toContain('the design');
-    else expect(changedSinceRun(run, otherShares)).toEqual(expected);
+    if (!wasKbf) { expect(changedSinceRun(run, otherShares)).toEqual(expected); return; }
+    expect(changedSinceRun(run, otherShares)).toContain('the design');
+    // Equal nozzles have no shares, and the file does not say what the nozzles are: a Kbf flight of them is no flight of unequal ones.
+    const equal = key(tree, '', true, 0.01).key;
+    const ofEqual = { ...run, ...equal, positionKeys: recordedPositionKeys(equal) } as SimRun;
+    expect(ofEqual.positionKeys!.fileKey).toBe(now.fileKey!(false));
+    expect(changedSinceRun(ofEqual, now)).toContain('the design');
   });
 
   it('Dec26:BX26-1 finds the previous Auto delay and the stored time of a design opened from its file', () => {

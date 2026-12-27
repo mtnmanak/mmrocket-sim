@@ -7,12 +7,12 @@ import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import { prepareOrkExport, exportConfigs, exportMotorsMap, flightExportInput, type ExportHardwareCache } from './exportAssembly.js';
 import * as designBuild from './buildDesign.js';
 import * as dirtyState from './dirtyState.js';
-import { DEFAULT_CONDITIONS } from './launchConditions.js';
+import { DEFAULT_CONDITIONS, DEFAULT_TIME_STEP_S } from './launchConditions.js';
 import { physicsKeyOf, provenanceKeyOf } from './designDerivation.js';
 import { flightDataForExport, flownAutoDelays } from './orkFlightData.js';
 import { withFlownNozzles } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
-import { PHYSICS_REVISION, motorDataKeyOf, type SimRun } from './simReport.js';
+import { PHYSICS_REVISION, motorDataKeyOf, recordedPositionKeys, type SimRun } from './simReport.js';
 import { addExMotors, deleteExMotor, exToMotorSpec, parseEng } from './exMotors.js';
 import { acknowledge } from './warningAck.js';
 import { exportOrk, importOrk } from './orkFile.js';
@@ -130,6 +130,29 @@ describe('Dec21:BX-1 ORK export after reopening', () => {
     expect(motor?.delay).toBe(delay);
     expect(Object.values(reopened.configs.find(cfg => cfg.id === 'A')!.motors).map(ref => ref.statedDelay)).toEqual([delay]);
     expect(reopened.storedSimulations?.find(sim => sim.configId === 'A')?.data.maxAltitude).toBe(123);
+  });
+
+  it('Dec26:BX26-1 keeps the result and the flown Auto delay when the saved file states what the design had left open', () => {
+    const loaded = testMotor(true, 9);
+    const open = importOrk(file).tree;
+    for (const tube of motorMounts(open)) delete tube['thickness'];
+    const original = assemble(open, loaded);
+    const reopened = assemble(undefined, loaded, 'A', 0, { ...DEFAULT_CONDITIONS, timeStepS: DEFAULT_TIME_STEP_S });
+    const run = record(original, loaded, 6);
+    const now = reopened.input.configurationState!('A');
+    expect(now.positionKeys?.designKey).not.toBe(run.positionKeys?.designKey);
+    expect(reopened.input.conditionsKey).not.toBe(run.conditionsKey);
+    // Without the key of the file, as every flight before v0.274: neither the delay nor the result.
+    expect(write(reopened, run)).toMatchObject({ flown: {}, motor: { delay: 9 } });
+    const keyed = { ...run, positionKeys: recordedPositionKeys(original.input.configurationState!('A')) };
+    const output = write(reopened, keyed);
+    expect(output.flown).toEqual({ A: { [reopened.id]: 6 } });
+    expect(output.motor?.delay).toBe(6);
+    expect(output.reopened.storedSimulations?.find(sim => sim.configId === 'A')?.data.maxAltitude).toBe(123);
+    // Another wall is another design.
+    const thicker = importOrk(file).tree;
+    for (const tube of motorMounts(thicker)) tube['thickness'] = 0.0011;
+    expect(write(assemble(thicker, loaded), keyed).flown).toEqual({});
   });
 
   it('keeps refusing changed inputs and uses session keys for v0.255 runs', () => {

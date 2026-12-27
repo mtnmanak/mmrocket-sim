@@ -11,32 +11,39 @@ import { exportOrk } from './orkFile.js';
  * the settings of the flown configuration and the nozzle exits that the app looked up are in it. Motors, weighed mass and launch
  * conditions have keys of their own. The nozzle shares enter only for a model that uses them, as in the design key.
  *
- * Made on demand, once per design. Undefined where the writer refuses the design; the run is then compared by its design key alone.
+ * Made on demand and once per design tree: a change of the launch conditions or of the model asks again for the same tree, and up to
+ * 500 stored flights ask for each. Undefined where the writer refuses the design; the run is then compared by its design key alone.
  */
 export function flownFileKeys(flown: RocketTree, nozzleShares: string): (withShares: boolean) => string | undefined {
   let keys: { plain: string; shared: string } | null | undefined;
   return withShares => {
     if (keys === undefined) {
-      try {
-        let id = 0;
-        const text = canonicalOrk(exportOrk({ name: '', tree: flown, newId: () => String(++id), forFingerprint: true }));
-        const plain = fileHash(text);
-        keys = { plain, shared: nozzleShares ? fileHash(text + nozzleShares) : plain };
-      } catch { keys = null; /* A design that cannot be written has no file to compare with. */ }
+      let sums = textSums.get(flown);
+      if (sums === undefined) {
+        try {
+          let id = 0;
+          sums = addText(START, canonicalOrk(exportOrk({ name: '', tree: flown, newId: () => String(++id), forFingerprint: true })));
+        } catch { sums = null; /* A design that cannot be written has no file to compare with. */ }
+        textSums.set(flown, sums);
+      }
+      keys = sums && { plain: keyOf(sums), shared: keyOf(addText(sums, nozzleShares)) };
     }
     return withShares ? keys?.shared : keys?.plain;
   };
 }
 
 /** 64 bits, two unlike sums. The 32 of the design key are enough to tell two designs apart, but here an equal key clears a flight. */
-function fileHash(text: string): string {
-  let a = 0x811c9dc5;
-  let b = 0x9e3779b9;
+type Sums = readonly [number, number];
+const START: Sums = [0x811c9dc5, 0x9e3779b9];
+const textSums = new WeakMap<RocketTree, Sums | null>();
+const keyOf = ([a, b]: Sums): string => `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
+
+function addText([a, b]: Sums, text: string): Sums {
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
     a = Math.imul(a ^ c, 0x01000193);
     b = Math.imul(b ^ c, 0x85ebca6b);
     b ^= b >>> 13;
   }
-  return `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
+  return [a, b];
 }

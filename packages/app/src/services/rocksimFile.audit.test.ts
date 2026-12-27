@@ -89,14 +89,17 @@ describe('RockSim audit regressions', () => {
     expect(named(importRkt(exportRkt({ name: r.name, tree: r.tree })), 'Lug')['thickness']).toBeCloseTo(0.00075, 12);
   });
 
-  it('S1b-7 bounds configuration-key text amplified across simulations', () => {
+  // Refused up to v0.273, because the recovery settings of the design were repeated for every simulation. The limit itself: rocksimFile.bounds.test.ts.
+  it('S1b-7 repeats no recovery text for simulations that change nothing', () => {
     const recovery = '<Parachute><Name>Recovery</Name></Parachute>'.repeat(128);
     const sim = `<SimulationResults><Stage3Engines><EngineSet><EngineCode>Audit</EngineCode>
       <EngineMfg>Home</EngineMfg><MountSerialNo>7</MountSerialNo><EngineCount>1</EngineCount>
       </EngineSet></Stage3Engines></SimulationResults>`;
     const file = xml(recovery).replace('<Len>400</Len>', '<Len>400</Len><IsMotorMount>1</IsMotorMount><SerialNo>7</SerialNo>')
       .replace('</RocketDesign>', `<SimulationResultsList>${sim.repeat(1500)}</SimulationResultsList></RocketDesign>`);
-    expect(() => importRkt(file)).toThrow(/comparison.*limit|limit.*comparison/i);
+    const opened = importRkt(file);
+    expect(opened.configs).toHaveLength(1);
+    expect(opened.tree.components[0]!.children![0]!.children).toHaveLength(128);
   }, 30_000);
 
   it.each(['Parachute', 'Streamer'])('S1b-2 round trips explicit zero Cd on %s', tag => {

@@ -9,7 +9,7 @@ import type { OrkImportResult, OrkExportFlightData, OrkMotorRef } from './orkFil
 import { ORK_PARTIAL_MOTOR_FLIGHT_NOTE } from './orkFile.js';
 import { boundedOrkRunId } from './orkSummaryRunId.js';
 import type { NoteType } from './noteTypes.js';
-import { delaysAtCurrentMounts, expectedDelayMountsOf, motorDataKeyOf, motorDataKeysMatch, runCarriesNozzleStamp, runCarriesPhysicsRevision, runComparisonKeys, runMatchesModel, runMatchesSessionDesignKey, type DesignMatchKey, type SimRun } from './simReport.js';
+import { delaysAtCurrentMounts, expectedDelayMountsOf, motorDataKeyOf, motorDataKeysMatch, runCarriesNozzleStamp, runCarriesPhysicsRevision, runComparisonKeys, runMatchesModel, runMatchesSessionDesignKey, sameConditions, sameFlownDesign, type DesignMatchKey, type SimRun } from './simReport.js';
 import { lookupTable } from './xmlUtil.js';
 import { createWarningMergeBudget, mergeImportedWarnings, summaryOf, summaryFingerprint, upgradedLastBurnoutDelay, upgradedOpeningSpeed, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
 export { summaryOf } from './storedRunIdentity.js';
@@ -255,7 +255,7 @@ export interface FlightDataForExportInput {
   tree?: RocketTree;
   /** FC-4: qualify against this owner's effective inputs, including null/detached. */
   configurationState?: (id: string | null, refusedMountIds?: readonly string[]) => Pick<DesignMatchKey,
-    'designKey' | 'positionKeys' | 'nozzleShareDesignKeys' | 'mountPaths' | 'hasNozzle' | 'requiresPhysicsRevision' | 'physicsRevisions'> & {
+    'designKey' | 'positionKeys' | 'fileKey' | 'nozzleShareDesignKeys' | 'mountPaths' | 'hasNozzle' | 'requiresPhysicsRevision' | 'physicsRevisions'> & {
     motors: [string, MountMotor][];
     hardwareDeltaKg?: number;
     /** Deferred until design, conditions, model and revision checks pass. */
@@ -367,9 +367,10 @@ function describedMotors(r: SimRun, input: FlightDataForExportInput, evidence: '
     refused = mapped;
     effective = input.configurationState?.(cfg.id, refused);
   }
-  const { saved, current } = runComparisonKeys(r, effective ?? input);
-  if (saved.designKey !== current.designKey) return null;
-  if (r.conditionsKey !== conditionsKey) return null;
+  // Dec26:BX26-1: the same evidence as the Current mark, so that a flight of this design opened from its file keeps its result and delay.
+  const { saved } = runComparisonKeys(r, effective ?? input);
+  if (!sameFlownDesign(r, effective ?? input)) return null;
+  if (!r.conditionsKey || !sameConditions(r.conditionsKey, conditionsKey)) return null;
   // The model too. Without this a run the app itself marks "flown on a
   // different model" would be written into the file as that configuration's
   // up-to-date result — the exact authoritative-looking wrong number this

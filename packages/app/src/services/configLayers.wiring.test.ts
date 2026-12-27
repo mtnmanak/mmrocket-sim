@@ -15,6 +15,7 @@ import { simulateDesign } from './simulateDesign.js';
 import { padMassTextFor } from './unitText.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 import { restoreMotorLabels } from './motorLabels.js';
+import { provenanceValues } from './simulate.testSupport.js';
 
 const own = { deployEvent: 'altitude', deployAltitude: 91.44, deployDelay: 0 };
 const override = { deployEvent: 'ejection', deployAltitude: 200, deployDelay: 0 };
@@ -107,7 +108,7 @@ describe('FC-4 layer boundaries', () => {
     const resolved = resolveFlightState(state.tree, state.savedConfigs, state.activeConfigId, {}, state.mountMotors);
     const expected = await simulateDesign({ ...state, ...resolved, tree: { ...resolved.tree, ignitionDefaults: undefined }, savedConfigs: [], activeConfigId: null });
     const actual = await simulateDesign(state);
-    expect(actual.provenance).toEqual(expected.provenance);
+    expect(provenanceValues(actual.provenance)).toEqual(provenanceValues(expected.provenance));
     expect(actual.result.events).toEqual(expected.result.events);
     expect(findNode(actual.state.tree, chute)).toMatchObject(own);
   }, 30000);

@@ -871,6 +871,8 @@ it('S7a-g3 keeps a Classic EB Batch flight current with a published exit', async
   }), { fetchSpec: fetchFrom({ cat: motor.spec }), nozzleFor: nozzles({ cat: 0.04 }) });
   expect(rows[0]?.exitM).toBeNull();
   expect(rows[0]?.run?.designKey).toBe(current.designKey);
+  // Dec26:BX26-1: the key of the saved file follows the same exit, so the row stays current after a save as well.
+  expect(rows[0]?.run?.positionKeys?.fileKey).toBe(current.fileKey!());
   expect(changedSinceRun(rows[0]!.run!, current)).not.toContain('the design');
 }, 60_000);
 
@@ -900,6 +902,7 @@ it('S7a-g3 keys three Classic EB exits like Launch when Batch puts kept motors f
   expect(rows[0]?.exitM).toBeNull();
   const run = rows[0]!.run!;
   expect(run.designKey).toBe(current.designKey);
+  expect(run.positionKeys?.fileKey).toBe(current.fileKey!());
   expect(changedSinceRun(run, current)).not.toContain('the design');
 }, 60_000);
 
@@ -924,6 +927,7 @@ it('S7a-g3 keys a Classic EB mixed flight like Launch with the same separate mou
     });
     expect(row.exitM).toBeNull();
     expect(row.run?.designKey).toBe(key.designKey);
+    expect(row.run?.positionKeys?.fileKey).toBe(key.fileKey!());
   });
 }, 60_000);
 

@@ -3701,6 +3701,9 @@ describe('Dec26:BX26-1 sameConditions — a saved file states the same condition
   it.each<[string, Partial<LaunchConditions>, Partial<LaunchConditions>, boolean]>([
     ['the default time step, stated', {}, { timeStepS: DEFAULT_TIME_STEP_S }, true],
     ['another time step', {}, { timeStepS: DEFAULT_TIME_STEP_S / 2 }, false],
+    ['a time step that differs in its last digits only', { timeStepS: 0.02 }, { timeStepS: 0.0200000005 }, false],
+    // A cap decides whether the landing is in the record: 31.05 s in the air against a ground hit at 31.72 s (review of v0.274).
+    ['a maximum flight time that differs in its last digits only', { maxFlightTimeS: 31.27971926071707 }, { maxFlightTimeS: 31.27971926271707 }, false],
     ['the last digit of a temperature and a pressure', { temperatureC: 26.666666666666668, pressureHPa: 1012.5032796154828 },
       { temperatureC: 26.666666666666686, pressureHPa: 1012.5032796154829 }, true],
     ['a tenth of a degree', { temperatureC: 26.6 }, { temperatureC: 26.7 }, false],

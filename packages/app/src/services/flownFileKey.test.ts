@@ -89,6 +89,16 @@ it('Dec26:BX26-1 the text of the file is made once, however many flights ask for
   expect(reads).toBe(once);
 });
 
+it('Dec26:BX26-1 another wind or another model asks for the same tree and does not write it again', () => {
+  let reads = 0;
+  const tree = withPayload(0.4, () => { reads++; }), shares = '[["s",[["a",1],["b",2]]]]';
+  const first = flownFileKeys(tree, shares)(true), once = reads;
+  expect(flownFileKeys(tree, shares)(true)).toBe(first);
+  expect(flownFileKeys(tree, '')(true)).toBe(flownFileKeys(tree, shares)(false));
+  expect(flownFileKeys(tree, shares.replace('2', '3'))(true)).not.toBe(first);
+  expect(reads).toBe(once);
+});
+
 it('Dec26:BX26-1 a design that cannot be written as a file is compared by its design key alone', () => {
   const unwritable = { components: [{ type: 'stage', id: 's', get children(): never { throw new Error('unreadable'); } }] };
   const key = flownFileKeys(unwritable as never, 'shares');

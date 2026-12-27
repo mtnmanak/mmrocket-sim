@@ -1,5 +1,5 @@
 import { expect } from 'vitest';
-import { normalizeRunCommentTypes, type DeploymentReport, type FreshSimRun } from './simReport.js';
+import { normalizeRunCommentTypes, type DeploymentReport, type DesignMatchKey, type FreshSimRun } from './simReport.js';
 import type { AckKey } from './warningAck.js';
 
 /**
@@ -20,6 +20,9 @@ export function comparable(run: FreshSimRun) {
     ...(rest.delayResolution ? { delayResolution: { ...rest.delayResolution, elapsedMs: 0 } } : {}),
   };
 }
+
+/** A provenance key as plain values: the key of the saved file is made on demand (Dec26:BX26-1), and two functions are never equal. */
+export const provenanceValues = <T extends Pick<DesignMatchKey, 'fileKey'>>(key: T) => ({ ...key, fileKey: [key.fileKey?.(true), key.fileKey?.(false)] });
 
 /**
  * `comparable`, less the fields that carry a node id: the design, motor-set,

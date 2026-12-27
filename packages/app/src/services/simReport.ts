@@ -1101,8 +1101,8 @@ export function storedSimCost(
     if (!Number.isFinite(run.execMs) || run.execMs <= 0) return false;
     const { saved, current } = runComparisonKeys(run, design);
     if (saved.designKey === undefined) return run.conditionsKey === undefined && run.rocket === rocketName;
-    return sameFlownDesign(run, design) && saved.motorSetKey === current.motorSetKey
-      && (saved.motorDataKey === undefined || saved.motorDataKey === current.motorDataKey);
+    return saved.motorSetKey === current.motorSetKey
+      && (saved.motorDataKey === undefined || saved.motorDataKey === current.motorDataKey) && sameFlownDesign(run, design);
   });
   if (!r) return null;
   return { ms: r.execMs, ...(r.timeStepS != null ? { timeStepS: r.timeStepS } : {}) };
@@ -1509,7 +1509,7 @@ export function runComparisonKeys<T extends ShareComparisonKeys>(run: Comparison
  * Did this run fly this design? By the key of the tree in memory or, once the design was saved and opened again, by the text of its
  * file (Dec26:BX26-1). Both follow the nozzle-share policy of the model that flew; a Classic run may carry either (comparableDesignKey).
  */
-function sameFlownDesign(run: ComparisonRun, cur: ShareComparisonKeys & Pick<DesignMatchKey, 'fileKey'>): boolean {
+export function sameFlownDesign(run: ComparisonRun, cur: ShareComparisonKeys & Pick<DesignMatchKey, 'fileKey'>): boolean {
   const { saved, current, positioned } = runComparisonKeys(run, cur);
   if (saved.designKey === current.designKey) return true;
   const file = positioned ? run.positionKeys?.fileKey : undefined;
@@ -2181,18 +2181,20 @@ export function conditionsKeyOf(launch: LaunchConditions): string {
 
 /**
  * Do two condition keys name the same conditions? A saved file states the default time step, which a design may leave open, and a
- * temperature or a pressure comes back from its other unit with another last digit (Dec26:BX26-1: 78 of 128 designs after a save).
+ * temperature or a pressure comes back from its other unit with another last digit (Dec26:BX26-1: 89 of 152 designs after a save).
+ * The time step and the maximum flight time have no other unit and decide where a flight is sampled and stopped: they must be equal.
  * The keys themselves stay as they are, because every stored run carries one.
  */
-export function sameConditions(saved: string, current: string): boolean {
+export function sameConditions(saved: string, current: string | undefined): boolean {
   if (saved === current) return true;
+  if (current === undefined) return false;
   const read = (key: string): Map<string, string> => {
     const fields = new Map(key.split('|').map(part => { const at = part.indexOf('='); return [part.slice(0, at), part.slice(at + 1)] as const; }));
     if (Number(fields.get('timeStepS')) === DEFAULT_TIME_STEP_S) fields.delete('timeStepS');
     return fields;
   };
   const a = read(saved), b = read(current);
-  return a.size === b.size && [...a].every(([field, text]) => { const other = b.get(field); return other !== undefined && sameNumbers(text, other); });
+  return a.size === b.size && [...a].every(([field, text]) => { const other = b.get(field); return other === text || (other !== undefined && field !== 'timeStepS' && field !== 'maxFlightTimeS' && sameNumbers(text, other)); });
 }
 
 /** The same text, or the same list of numbers up to their last digits. A blank is not a zero. */

@@ -2,7 +2,8 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { defaultTree, motorMounts } from '../tree/treeModel.js';
 import { exToMotorSpec, addExMotors, deleteExMotor, exToDbEntry, loadExMotors, restoreExMotors, type ExMotor } from './exMotors.js';
-import { MAX_EX_ARCHIVE_BYTES, validArchivedExMotor, validFlightSnapshot } from './exMotorArchive.js';
+import { validArchivedExMotor, validFlightSnapshot } from './exMotorArchive.js';
+import { MAX_EX_TEXT_LENGTH } from './exMotorLimits.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { fetchMotorSpec, type RepairedMotorSpec } from './thrustcurve.js';
 import { matchImportedMotor, mountMotorFromDb } from './motorMatch.js';
@@ -280,8 +281,9 @@ it('invalid loaded data uses a valid captured definition before giving up the mo
   expect(notes.join(' ')).toContain('captured source definition');
 });
 
-it('disk budget fallback saves and names the omitted motor, with matching reader bounds', async () => {
-  const huge = { ...motor(), realManufacturer: 'x'.repeat(MAX_EX_ARCHIVE_BYTES) };
+// Until v0.273 a name filled the disk budget here; one text now has a limit of its own (Dec26:S1c-g1) and leaves the motor out in the same way.
+it('saves without a motor whose text is over the limit, names it, and keeps the results of the others', async () => {
+  const huge = { ...motor(), realManufacturer: 'x'.repeat(MAX_EX_TEXT_LENGTH + 1) };
   const { tree, mount, loaded } = await fixture(huge);
   const notes: string[] = [];
   const xml = exportOrk({ name: 'Round 2', tree, launch: DEFAULT_CONDITIONS, notes,
@@ -295,7 +297,7 @@ it('disk budget fallback saves and names the omitted motor, with matching reader
       oversized: { maxAltitude: 123, aeroModel: 'classic', runId: 'flown-with-ex' },
       ordinary: { maxAltitude: 234, aeroModel: 'classic', runId: 'flown-with-ordinary' },
     } });
-  expect(notes.join(' ')).toMatch(/C6.*disk archive budget.*without this motor/);
+  expect(notes.join(' ')).toMatch(/C6.*longer than 1,024 characters.*without this motor/);
   expect(importOrk(xml).motors).toEqual({});
   expect(xml).toContain('<simulation status="notsimulated">');
   expect(importOrk(xml).storedSimulations).toMatchObject([

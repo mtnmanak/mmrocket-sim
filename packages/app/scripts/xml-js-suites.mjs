@@ -22,6 +22,8 @@
  * Paths are relative to packages/app.
  */
 export const XML_JS_SUITES = [
+  // Dec26:BX26-1: a flight stays current after Save .ork and opening it, for a .CDX1 and a .rkt.
+  'src/services/flownFileKey.test.ts',
   // Dec21:S10b-b4: catalogue links of shared part numbers through .ork and .rkt.
   'src/services/presets.test.ts',
   // J4: resolved mount evidence and shoulder-wall save/reopen parity.
