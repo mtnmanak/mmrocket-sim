@@ -1486,6 +1486,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   };
   const motorRowOf = (ref: OrkMotorRef) =>
     findDbMotor(ref.designation, undefined, opts?.catalogue, ref.manufacturer, ref.matchContext, opts?.legacyRktDefaults);
+  let separationCounted: string | undefined;
   for (const [simIdx, sim] of sims.entries()) {
     const cfgMotors: Record<string, OrkMotorRef> = {};
     const separations: Record<string, SeparationTuple> = {};
@@ -1585,9 +1586,18 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       } else {
         // Only a motor that waits for the stage below uses its delay.
         const above = stages[p.stageIdx]!;
-        p.ref.ignitionDelay = importFlightDelay(p.ref.ignitionDelay ?? 0, 'ignition',
+        const ownDelay = importFlightDelay(p.ref.ignitionDelay ?? 0, 'ignition',
           nameOr(above, p.stageIdx === 0 ? 'Sustainer' : 'Booster 1'), notes,
           `${String(above.id)}:${p.ref.ignitionDelay ?? 0}`, sims.length > 1 ? `simulation ${simIdx + 1}` : undefined); // each value once
+        // RASAero II counts an upper stage's ignition delay from the SEPARATION of the stage below it, not from its burnout
+        // (Users Manual p. 103: "the time delay after the Booster separates, where the Sustainer by itself coasts"). The app and
+        // desktop OR count from burnout, so the two delays add up. Until v0.271 this read the ignition delay alone: a file with
+        // 2 s to separation and 0 s to ignition lit the sustainer inside the booster (CDX1-STAGE-1).
+        const separation = separations[stages[p.stageIdx + 1]?.id ?? '']?.separationDelay ?? 0;
+        p.ref.ignitionDelay = ownDelay + separation;
+        if (separation > 0) separationCounted ??= `RASAero counts an upper stage’s ignition delay from the separation of the stage below it. The app counts it from that stage’s burnout, `
+          + `so it shows and flies the sum: “${noteField(nameOr(above, 'Sustainer'))}” lights ${noticeNumber(ownDelay + separation)} s after burnout`
+          + `${sims.length > 1 ? ` in simulation ${simIdx + 1}` : ''} (${noticeNumber(separation)} s to separation and ${noticeNumber(ownDelay)} s more).`;
       }
     }
     const cfgId = `rasaero-sim-${simIdx + 1}`;
@@ -1612,6 +1622,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       throw new Error(`This file would open as more than ${MAX_ORK_CONFIGURATIONS} flight configurations, past the ${MAX_ORK_CONFIGURATIONS} the app will open. Reduce the simulations in RASAero and save it again.`);
     }
   }
+  if (separationCounted) notes.push(separationCounted);
   // Which configuration to open. The first engine-carrying simulation is the
   // natural choice, but a RASAero file's first <Simulation> is often a
   // sustainer-only study — `<IncludeBooster1>False</IncludeBooster1>`, or a
@@ -2347,6 +2358,8 @@ export interface Cdx1ExportInput {
    * writer reads its own output back.
    */
   dryRun?: boolean;
+  /** Filled with the seconds from each stage's burnout to its separation, as written (0 where the format has none). */
+  staging?: number[];
 }
 
 const FIN_MIN = 3;
@@ -2961,7 +2974,13 @@ export function cdx1EngineSlots({ tree, motors, engineExport, stageActiveness, n
   });
 }
 
-export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launchMassKg, launchCgM, launchStages, launch, motors, engineExport, machAlt, notes, units = INITIAL_UNITS, dryRun }: Cdx1ExportInput): string {
+/** Seconds from burnout to a motor's ejection charge, when the design states them (an Auto delay by its current value). */
+export function cdx1ChargeTime(slot: { engine: string | null; motor?: Cdx1ExportEngine } | undefined): number | undefined {
+  const delay = slot?.engine ? slot.motor?.delay : undefined;
+  return delay !== undefined && Number.isFinite(delay) ? delay : undefined;
+}
+
+export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launchMassKg, launchCgM, launchStages, launch, motors, engineExport, machAlt, notes, units = INITIAL_UNITS, dryRun, staging }: Cdx1ExportInput): string {
   // CDX1 can carry only the effective recovery, not its separate own setting.
   // Disclose the lost layer even for one configuration (audit 2026-10-11, FC-3).
   for (const chute of cdx1Chutes(tree)) {
@@ -3036,10 +3055,12 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
   const stageIgnitionDelays = stageSlots.map((s, i) => {
     if (!s.engine) return 0;
     if (stageSlots[i + 1]?.excludedLoadedMotor) return 0;
-    if (knownIgnitionEvent(s.motor?.ignitionEvent) !== 'ejectioncharge') return s.ignitionDelay;
-    const upper = `“${noteField(s.motor!.designation)}”`;
     const lower = stageSlots[i + 1];
     const delay = lower?.motor?.delay;
+    const event = knownIgnitionEvent(s.motor?.ignitionEvent) ?? 'automatic';
+    // Automatic on an upper stage is the ejection charge of the stage below, too (AxialStage); its time is known when that delay is.
+    if (event !== 'ejectioncharge' && !(event === 'automatic' && cdx1ChargeTime(lower) !== undefined)) return s.ignitionDelay;
+    const upper = `“${noteField(s.motor!.designation)}”`;
     const plugged = delay === Infinity && !lower?.motor?.autoDelay
       ? ` The lower motor is plugged, so ${upper} would stay unlit in the app.` : '';
     if (lower?.engine && delay !== undefined && Number.isFinite(delay)) {
@@ -3052,6 +3073,41 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
         ? 'waits for burnout of the stage immediately below. That stage has no exported engine, so this motor would stay unlit on reopening.'
         : 'reopens with 0 s ignition delay after the lower stage burns out. This can change when the motor lights.';
     notes?.push(`Motor ${upper} ${timing}${plugged} Save .ork to keep charge-timed ignition.`);
+    return 0;
+  });
+  /**
+   * RASAero's staging clock (Users Manual p. 103): a booster separates so many seconds after ITS OWN burnout, and the stage above
+   * it lights so many seconds after THAT SEPARATION. The app counts both from the burnout. The reader adds the two figures, so
+   * the writer has to take the first off the second (CDX1-STAGE-1; until v0.271 neither did). A separation on the motor's charge
+   * or on the upper stage's ignition is written as the time it stands for; any other event as RASAero's own 0.
+   */
+  const stageSeparationDelays = stageSlots.map((slot, i): number => {
+    const st = stagesIn[i];
+    if (!st || i === 0 || !slot.engine) return 0;
+    const event = String(st['separationEvent'] ?? 'ejection');
+    const extra = nnum(st, 'separationDelay', 0);
+    if (event === 'burnout') return extra;
+    if (event === 'upperignition' && stageSlots[i - 1]!.engine) return stageIgnitionDelays[i - 1]! + extra;
+    if (event !== 'ejection') return 0;
+    const who = noteField(nameOr(st, `Stage ${i + 1}`));
+    const charge = cdx1ChargeTime(slot);
+    if (charge !== undefined) {
+      if (slot.motor!.autoDelay) notes?.push(`${who}: separation on the motor’s ejection charge is saved as ${noticeNumber(charge + extra)} s after burnout in RASAero, from the motor’s current Auto delay. `
+        + 'It will not follow later Auto-delay changes. Save .ork to keep charge-timed staging.');
+      return charge + extra;
+    }
+    notes?.push(`${who}: separation on the motor’s ejection charge is saved as 0 s after burnout in RASAero. `
+      + `${slot.motor?.delay === Infinity && !slot.motor.autoDelay ? 'The plugged motor has no charge, so this stage would not separate on that event in the app; it separates at burnout on reopening.'
+        : 'Its charge or separation delay is not kept, so this booster can separate earlier on reopening.'} Save .ork to keep charge-timed staging.`);
+    return 0;
+  });
+  staging?.push(...stageSeparationDelays);
+  /** Seconds from the separation of the stage below to this stage's ignition. RASAero cannot light a stage that is still attached. */
+  const ignitionAfterSeparation = stageIgnitionDelays.map((ignition, i) => {
+    const after = ignition - (stageSeparationDelays[i + 1] ?? 0);
+    if (after >= 0) return after;
+    if (after < -1e-9 && stageSlots[i]!.engine) notes?.push(`Motor “${noteField(stageSlots[i]!.motor!.designation)}” is set to light ${noticeNumber(-after)} s before “${noteField(nameOr(stagesIn[i + 1]!, `Stage ${i + 2}`))}” separates. `
+      + 'RASAero lights a stage only after separation, so the file lights it at separation, that much later. Save .ork to keep the timing.');
     return 0;
   });
 
@@ -3729,43 +3785,24 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
     throw new Error('RASAero staged saves need the loaded weight and CG of every stage stack.');
   }
   const stackCg = (i: number): string => fmt((figure(i)?.cg ?? 0) * IN);
-  // Per-stage separation timer, read back off the stage node where importCdx1
-  // bakes it (separationEvent 'burnout' + the file's Booster1SeparationDelay /
-  // Booster2Delay). RASAero counts the delay from the booster's own burnout,
-  // so only a burnout separation is what these fields mean — any other event
-  // writes RASAero's own 0, the same guard the ignition delays above apply.
-  // A hard-coded 0 here (what we used to write) silently dropped a staged
-  // design's separation timers on every .CDX1 export.
-  const stageSeparationDelay = (i: number): string => {
-    const st = stagesIn[i];
-    const motor = stageSlots[i]?.motor;
-    if (st && stageEngines[i] && String(st['separationEvent'] ?? 'ejection') === 'ejection'
-      && (motor?.autoDelay || motor?.delay === undefined || motor.delay !== 0 || nnum(st, 'separationDelay', 0) !== 0)) {
-      notes?.push(`${noteField(nameOr(st, `Stage ${i + 1}`))}: separation on the motor’s ejection charge is saved as 0 s after burnout in RASAero. `
-        + `${motor?.delay === Infinity && !motor.autoDelay ? 'The plugged motor has no charge, so this stage would not separate on that event in the app; it separates at burnout on reopening.'
-          : 'Its charge or separation delay is not kept, so this booster can separate earlier on reopening.'} Save .ork to keep charge-timed staging.`);
-    }
-    return fmt(st && stageEngines[i] && String(st['separationEvent'] ?? 'ejection') === 'burnout'
-      ? nnum(st, 'separationDelay', 0) : 0);
-  };
   emit('<SimulationList>');
   emit('<Simulation>');
   if (stageEngines[0]) emit(`<SustainerEngine>${esc(stageEngines[0])}</SustainerEngine>`);
   emit(`<SustainerLaunchWt>${stackWt(0)}</SustainerLaunchWt>`);
   emit(`<SustainerNozzleDiameter>${stageNozzleIn(0)}</SustainerNozzleDiameter>`);
   emit(`<SustainerCG>${stackCg(0)}</SustainerCG>`);
-  emit(`<SustainerIgnitionDelay>${fmt(stageIgnitionDelays[0] ?? 0)}</SustainerIgnitionDelay>`);
+  emit(`<SustainerIgnitionDelay>${fmt(ignitionAfterSeparation[0] ?? 0)}</SustainerIgnitionDelay>`);
   if (stageEngines[1]) emit(`<Booster1Engine>${esc(stageEngines[1])}</Booster1Engine>`);
   emit(`<Booster1LaunchWt>${stackWt(1)}</Booster1LaunchWt>`);
-  emit(`<Booster1SeparationDelay>${stageSeparationDelay(1)}</Booster1SeparationDelay>`);
-  emit(`<Booster1IgnitionDelay>${fmt(stageIgnitionDelays[1] ?? 0)}</Booster1IgnitionDelay>`);
+  emit(`<Booster1SeparationDelay>${fmt(stageSeparationDelays[1] ?? 0)}</Booster1SeparationDelay>`);
+  emit(`<Booster1IgnitionDelay>${fmt(ignitionAfterSeparation[1] ?? 0)}</Booster1IgnitionDelay>`);
   emit(`<Booster1CG>${stackCg(1)}</Booster1CG>`);
   // A simulation's nozzle is zero when its booster is excluded. The design retains the staged geometry.
   emit(`<Booster1NozzleDiameter>${stageEngines[1] ? stageNozzleIn(1) : '0'}</Booster1NozzleDiameter>`);
   emit(`<IncludeBooster1>${stageEngines[1] ? 'True' : 'False'}</IncludeBooster1>`);
   if (stageEngines[2]) emit(`<Booster2Engine>${esc(stageEngines[2])}</Booster2Engine>`);
   emit(`<Booster2LaunchWt>${stackWt(2)}</Booster2LaunchWt>`);
-  emit(`<Booster2Delay>${stageSeparationDelay(2)}</Booster2Delay>`);
+  emit(`<Booster2Delay>${fmt(stageSeparationDelays[2] ?? 0)}</Booster2Delay>`);
   emit(`<Booster2CG>${stackCg(2)}</Booster2CG>`);
   emit(`<Booster2NozzleDiameter>${stageEngines[2] ? stageNozzleIn(2) : '0'}</Booster2NozzleDiameter>`);
   emit(`<IncludeBooster2>${stageEngines[2] ? 'True' : 'False'}</IncludeBooster2>`);

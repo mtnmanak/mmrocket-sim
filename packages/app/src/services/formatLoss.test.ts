@@ -345,7 +345,9 @@ describe('lossy fix regressions', () => {
     d.tree.components.push({ type: 'stage', id: 'lower', children: [{ type: 'bodytube', id: 'boost', length: 0.3, outerRadius: 0.03 }] });
     d.motors.b = { designation: 'Upper', manufacturer: 'AeroTech', diameter: 0.024, length: 0.1, delay: 5, ignitionEvent: 'ejectioncharge', ignitionDelay: 1.5 };
     d.motors.boost = { designation: 'Lower', manufacturer: 'AeroTech', diameter: 0.024, length: 0.1, delay: 3, autoDelay: true };
-    expect(exportCdx1({ name: 'Timers', tree: d.tree, motors: d.motors })).toContain('<SustainerIgnitionDelay>4.5</SustainerIgnitionDelay>');
+    const timers = exportCdx1({ name: 'Timers', tree: d.tree, motors: d.motors });
+    expect(timers).toContain('<Booster1SeparationDelay>3</Booster1SeparationDelay>');
+    expect(timers).toContain('<SustainerIgnitionDelay>1.5</SustainerIgnitionDelay>');
     expect(checkFormatLoss('cdx1', d).losses.join(' ')).not.toContain('ignition trigger/timing is not kept');
     d.motors.boost!.delay = Infinity;
     const losses = checkFormatLoss('cdx1', d).losses.join(' ');
@@ -420,8 +422,11 @@ describe('lossy fix regressions', () => {
   });
   it.each([undefined, 'automatic', 'AUTOMATIC'] as const)('V1 warns about %s upper ignition and plugged lower motors', event => {
     const d = staged(); d.motors.b!.ignitionEvent = event;
-    expect(checkFormatLoss('cdx1', d).losses.join('\n')).toContain('Motor “G80” lights on the burnout of the stage below in the .CDX1, not on its ejection charge');
+    // The charge of the stage below has a stated time (5 s), so the file keeps it: separation then, ignition with it.
+    expect(line('cdx1', d, 'not on its ejection charge')).toBe(false);
+    expect(exportCdx1({ name: 'Automatic', tree: d.tree, motors: d.motors })).toContain('<Booster1SeparationDelay>5</Booster1SeparationDelay>');
     d.motors.lowerTube!.delay = Infinity;
+    expect(checkFormatLoss('cdx1', d).losses.join('\n')).toContain('Motor “G80” lights on the burnout of the stage below in the .CDX1, not on its ejection charge');
     expect(checkFormatLoss('cdx1', d).losses.join('\n')).toContain('The lower motor is plugged, so “G80” would stay unlit in the app.');
     d.motors.b!.ignitionEvent = 'burnout';
     expect(line('cdx1', d, 'not on its ejection charge')).toBe(false);
@@ -493,9 +498,12 @@ describe('lossy fix regressions', () => {
   });
   it('V3/V6 reports default booster separation, lost delay and motorless ejection', () => {
     const d = staged(); const stage = d.tree.components[1]!;
-    expect(line('cdx1', d, '“Booster”: ejection separation becomes burnout with 0 s delay')).toBe(true);
+    expect(line('cdx1', d, '“Booster”: ejection separation becomes burnout with 5 s delay')).toBe(true); // the motor's 5 s charge
     stage.separationDelay = 2;
-    expect(line('cdx1', d, '2 s delay is not kept')).toBe(true);
+    expect(line('cdx1', d, 'becomes burnout with 7 s delay')).toBe(true);
+    expect(line('cdx1', d, 'delay is not kept')).toBe(false);
+    d.motors.lowerTube!.delay = Infinity; // plugged: no time to write
+    expect(line('cdx1', d, 'becomes burnout with 0 s delay. The 2 s delay is not kept.')).toBe(true);
     stage.separationEvent = 'burnout';
     expect(line('cdx1', d, 'Separation')).toBe(false);
     d.motors = {}; stage.separationEvent = 'launch';
@@ -878,7 +886,7 @@ describe('design-specific format losses', () => {
     const includedXml = exportCdx1({ name: 'Booster', tree: d.tree, motors: d.motors });
     expect(includedXml).toContain('<IncludeBooster1>True</IncludeBooster1>');
     expect(checkFormatLoss('cdx1', d).losses.filter(note => note.startsWith('Separation “Booster”')))
-      .toEqual(separationEvent === 'burnout' ? [] : ['Separation “Booster”: ejection separation becomes burnout with 0 s delay.']);
+      .toEqual(separationEvent === 'burnout' ? [] : ['Separation “Booster”: ejection separation becomes burnout with 5 s delay.']);
   });
   it('covers manufacturer, ejection and ignition losses, including bottom-stage delay', () => {
     const d = input();

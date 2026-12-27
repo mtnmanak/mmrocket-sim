@@ -19,6 +19,7 @@ import { componentsIterated } from './componentsIterated.testSupport.js';
 import { AERO_NAME, type AeroChoice } from '../prefs/aeroChoice.js';
 import { checkFormatLoss } from './formatLoss.js';
 import { resolveFlightState } from './flightState.js';
+import { simulateFile } from './simulateFile.js';
 import { MAX_DESIGN_PARTS } from '../tree/sanitize.js';
 import { appliedFileDelayNotes, planImport, resolveImportMotors } from './importApply.js';
 import { MOTOR_DB, findDbMotor, hasMassData, motorLabel, unsoldInfixDelay } from './motorDb.js';
@@ -477,7 +478,7 @@ it.each(['', '  '])('S7b-g4 names an unnamed booster in charge-separation export
       { type: 'bodytube', id: `b${i}`, length: 0.5, outerRadius: 0.03, thickness: 0.001 },
     ] })) };
   const notes: string[] = [];
-  exportCdx1({ name: 'Timing', tree, motors: { b1: { designation: 'Test', manufacturer: 'AeroTech', delay: 3 } }, notes });
+  exportCdx1({ name: 'Timing', tree, motors: { b1: { designation: 'Test', manufacturer: 'AeroTech', delay: Infinity } }, notes });
   expect(notes.find(n => n.includes('separation on the motor’s ejection charge'))).toMatch(/^Stage 2:/);
 });
 
@@ -491,7 +492,8 @@ it.each([undefined, 0, 3, Infinity])('r2 discloses only actual charge-separation
   })) };
   const motors: NonNullable<Parameters<typeof exportCdx1>[0]['motors']> = delay === undefined ? {} : { b1: { designation: 'Test', manufacturer: 'AeroTech', delay } };
   exportCdx1({ name: 'Timing', tree, motors, notes });
-  expect(notes.some(n => n.includes('separation on the motor’s ejection charge'))).toBe(delay !== undefined && delay !== 0);
+  // A stated charge is written as its time after burnout; only a plugged motor has none to write.
+  expect(notes.some(n => n.includes('separation on the motor’s ejection charge'))).toBe(delay === Infinity);
   if (delay === Infinity) expect(notes.join(' ')).toContain('plugged');
 });
 
@@ -506,7 +508,10 @@ it('r2 translates a charge-relative upper ignition to the lower delay plus its e
     b0: { designation: 'Test upper', manufacturer: 'AeroTech', ignitionEvent: 'ejectioncharge', ignitionDelay: 1.5 },
     b1: { designation: 'Test lower', manufacturer: 'AeroTech', delay: 3 },
   } });
-  expect(xml).toContain('<SustainerIgnitionDelay>4.5</SustainerIgnitionDelay>');
+  // The charge separates the stages 3 s after burnout; RASAero counts the other 1.5 s from there.
+  expect(xml).toContain('<Booster1SeparationDelay>3</Booster1SeparationDelay>');
+  expect(xml).toContain('<SustainerIgnitionDelay>1.5</SustainerIgnitionDelay>');
+  expect(Object.values(importCdx1(xml).motors).map(m => [m.ignitionEvent, m.ignitionDelay])).toEqual([['burnout', 4.5], ['automatic', 0]]);
   const notes: string[] = [];
   exportCdx1({ name: 'Flown Auto timer', tree, motors: {
     b0: { designation: 'Test upper', manufacturer: 'AeroTech', ignitionEvent: 'ejectioncharge', ignitionDelay: 1.5 },
@@ -1537,7 +1542,7 @@ describe('RASAero import — supersonic airfoils, launch site, simulations', () 
     expect(opened.noteTiers?.filter(note => note.kind === 'I25.ignition-delay')).toEqual([
       expect.objectContaining({ tier: 'caution', text: expect.stringMatching(/Sustainer.*-0\.5 s/i) }),
     ]); // the booster lights at launch and never used its delay
-    expect(Object.values(opened.motors).map(motor => motor.ignitionDelay)).toEqual([0, 0]);
+    expect(Object.values(opened.motors).map(motor => motor.ignitionDelay)).toEqual([2, 0]); // 2 s to separation, then 0 s
     const alone = importCdx1(xml.replace(/<IncludeBooster1>True/g, '<IncludeBooster1>False'));
     expect(alone.noteTiers?.filter(note => note.kind === 'I25.ignition-delay')).toEqual([]);
   });
@@ -4339,4 +4344,81 @@ it('names the built station once for a display-equal booster location mismatch i
     + '<InsideDiameter>3</InsideDiameter><ShoulderLength>2</ShoulderLength><Location>30.011</Location></Booster></RocketDesign></RASAeroDocument>';
   expect(importCdx1(xml, { units: { ...INITIAL_UNITS, length: 'm' } }).notes.join(' '))
     .toContain('starts at a slightly different station, but the parts above it add up to 0.762 m (30 in)');
+});
+
+/**
+ * CDX1-STAGE-1. RASAero II Users Manual p. 103: the booster and the sustainer coast together for the separation delay after booster
+ * burnout; "the Sustainer ignition delay is the time delay after the Booster separates". The app counts both from the burnout.
+ */
+describe('RASAero staging delays: ignition counts from separation', () => {
+  const staged = (delays: Record<string, number>) => Object.entries(delays).reduce((xml, [tag, value]) =>
+    xml.replace(new RegExp(`<${tag}>[^<]*</${tag}>`, 'g'), `<${tag}>${value}</${tag}>`), fixture('Complex.Two-Stage.CDX1'));
+  const upper = (r: ReturnType<typeof importCdx1>) => Object.values(r.motors)[0]!;
+  const counted = (r: ReturnType<typeof importCdx1>) => r.notes.filter(note => note.includes('from the separation of the stage below it'));
+
+  it.each([[2, 0, 2], [2, 4, 6], [0.25, 3, 3.25], [0, 8, 8], [0, 0, 0]])('separation %s s and ignition %s s light the sustainer %s s after burnout', (separation, ignition, after) => {
+    const r = importCdx1(staged({ Booster1SeparationDelay: separation, SustainerIgnitionDelay: ignition }));
+    expect(upper(r)).toMatchObject({ ignitionEvent: 'burnout', ignitionDelay: after });
+    for (const config of r.configs) expect(Object.values(config.motors)[0]!.ignitionDelay).toBe(after);
+    expect(Object.values(r.configs[0]!.separations)).toEqual([{ separationEvent: 'burnout', separationDelay: separation, separationAltitude: 200 }]);
+    expect(counted(r)).toHaveLength(separation > 0 ? 1 : 0);
+    if (separation > 0) expect(counted(r)[0]).toContain(`lights ${after} s after burnout in simulation 1 (${separation} s to separation and ${ignition} s more)`);
+  });
+
+  it('adds each stage its own separation delay in a three-stage file', () => {
+    // ThreeCarbYen-2018, as its author saved it: 0.9 s and 20.6 s for the sustainer, 0.9 s and 6.5 s for booster 1; then 5 and 7.4, 1 and 8.1.
+    const delays = importCdx1(fixture('ThreeCarbYen-2018.CDX1')).configs.map(c => Object.values(c.motors).map(m => Number(m.ignitionDelay!.toFixed(6))));
+    expect(delays.slice(0, 2)).toEqual([[21.5, 7.4, 0], [12.4, 9.1, 0]]);
+  });
+
+  const read = (xml: string) => ['Booster1SeparationDelay', 'SustainerIgnitionDelay'].map(tag => Number(new RegExp(`<${tag}>([^<]*)<`).exec(xml)![1]));
+  const save = (booster: object, motors: Record<string, object>, notes: string[] = []) => {
+    const tree: RocketTree = { components: [0, 1].map(i => ({ type: 'stage', id: `s${i}`, name: i ? 'Booster' : 'Sustainer', ...(i ? booster : {}), children: [
+      ...(i === 0 ? [{ type: 'nosecone' as const, length: 0.15, aftRadius: 0.03 }] : []),
+      { type: 'bodytube', id: `b${i}`, length: 0.5, outerRadius: 0.03, thickness: 0.001 }] })) };
+    return exportCdx1({ name: 'Pair', tree, notes, motors: { b0: { designation: 'Upper', manufacturer: 'AeroTech', ...motors['b0'] }, b1: { designation: 'Lower', manufacturer: 'AeroTech', ...motors['b1'] } } });
+  };
+  const pair = (...args: Parameters<typeof save>) => read(save(...args));
+
+  it.each([[2, 0], [2, 4], [0, 6], [0.25, 3]])('Save .CDX1 writes %s s and %s s back as they were', (separation, ignition) => {
+    const xml = save({ separationEvent: 'burnout', separationDelay: separation }, { b0: { ignitionEvent: 'burnout', ignitionDelay: separation + ignition } });
+    expect(read(xml)).toEqual([separation, ignition]);
+    const opened = importCdx1(xml);
+    expect(upper(opened).ignitionDelay).toBe(separation + ignition);
+    const flown = resolveFlightState(opened.tree, opened.configs.map(c => ({ ...c, motors: {} })), opened.chosenConfigId, {}, {}).tree;
+    const notes: string[] = [];
+    expect(read(exportCdx1({ name: 'Back', tree: flown, motors: opened.motors, overrides: { ignitions: opened.configs[0]!.ignitions ?? {} }, notes }))).toEqual([separation, ignition]);
+    expect(notes.filter(note => note.includes('separates'))).toEqual([]);
+  });
+
+  it('a sustainer set to light before the booster separates is written to light at separation, and says so', () => {
+    const notes: string[] = [];
+    expect(pair({ separationEvent: 'burnout', separationDelay: 2 }, { b0: { ignitionEvent: 'burnout', ignitionDelay: 0.5 } }, notes)).toEqual([2, 0]);
+    expect(notes.filter(note => note.startsWith('Motor “Upper” is set to light 1.5 s before “Booster” separates.'))).toHaveLength(1);
+  });
+
+  it.each([
+    ['upper ignition', { separationEvent: 'upperignition' }, { b0: { ignitionEvent: 'burnout', ignitionDelay: 3 } }, [3, 0]],
+    ['the charge', { separationEvent: 'ejection' }, { b0: { ignitionEvent: 'burnout', ignitionDelay: 5 }, b1: { delay: 4 } }, [4, 1]],
+    ['the charge, everything on its default', {}, { b1: { delay: 4 } }, [4, 0]],
+    ['the charge plus a timer', { separationDelay: 0.5 }, { b0: { ignitionEvent: 'automatic', ignitionDelay: 2 }, b1: { delay: 4 } }, [4.5, 1.5]],
+  ])('writes a separation at %s as the time it stands for', (_name, booster, motors, expected) => {
+    const notes: string[] = [];
+    expect(pair(booster, motors as Record<string, object>, notes)).toEqual(expected);
+    expect(notes.filter(note => /charge|separates/.test(note))).toEqual([]);
+  });
+
+  it('says that an Auto charge time will not follow later changes', () => {
+    const notes: string[] = [];
+    expect(pair({}, { b1: { delay: 4, autoDelay: true } }, notes)).toEqual([4, 0]);
+    expect(notes.find(note => note.startsWith('Booster: separation'))).toContain('saved as 4 s after burnout in RASAero, from the motor’s current Auto delay');
+  });
+
+  it('flies it: the sustainer lights after the separation, not inside the booster', async () => {
+    const { result } = await simulateFile(new TextEncoder().encode(staged({ Booster1SeparationDelay: 2, SustainerIgnitionDelay: 1 })), 'staged.CDX1');
+    const at = (type: string, nth = 0) => result.events.filter(e => e.type === type)[nth]!.time;
+    const burnout = at('BURNOUT'), separation = at('STAGE_SEPARATION'), ignition = at('IGNITION', 1);
+    expect(separation - burnout).toBeCloseTo(2, 1);
+    expect(ignition - separation).toBeCloseTo(1, 1);
+  }, 30_000);
 });

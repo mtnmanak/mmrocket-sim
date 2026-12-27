@@ -12,14 +12,14 @@ import { exportIgnitions } from './foreignConfigLayers.js';
 import { DEFAULT_CONDITIONS, DEFAULT_MAX_FLIGHT_TIME_S, DEFAULT_TIME_STEP_S, flownRodAimDeg, type LaunchConditions } from './launchConditions.js';
 import { ORK_MACH_ALT_LOSS, type MeasuredFigures, type OrkExportFlightData, type OrkExportMotor } from './orkFile.js';
 import { exportRkt, rktPackedChuteSize, rktRecoveryCount, type RktPartInfo } from './rocksimFile.js';
-import { cdx1DoubleWedgeLosesTrailingEdge, cdx1EngineSlots, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, rasaeroManufacturerAbbrev, type Cdx1LaunchFigures } from './rasaeroFile.js';
+import { cdx1DoubleWedgeLosesTrailingEdge, cdx1ChargeTime, cdx1EngineSlots, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, rasaeroManufacturerAbbrev, type Cdx1LaunchFigures } from './rasaeroFile.js';
 import { nozzleExportNotes, STATED_MOTOR_NOZZLE_RKT_LOSS } from './nozzleExport.js';
 import { windProfileSaveNotes } from './windProfile.js';
 import { designProvenanceLossNotes } from './designProvenance.js';
 import { cleanDocumentMaterials } from './documentMaterials.js';
 import type { FlightTree } from '../model/design.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
-import { INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/units.js';
+import { INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 
 export type LossyFormat = 'rkt' | 'cdx1';
 export interface FormatLossReport {
@@ -148,6 +148,8 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     ? '1 document material is not saved; use .ork to keep it.'
     : `${count} document materials are not saved; use .ork to keep them.`);
   let refused: string | null = null;
+  /** Seconds from each stage's burnout to its separation, as the .CDX1 writer states them. */
+  const staging: number[] = [];
   try {
     // Geometry/motor refusals and the writer's existing notes stay owned by the
     // writer, which runs dry: every refusal and note, no XML.
@@ -156,7 +158,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       ...(input.distanceUnit !== undefined ? { distanceUnit: input.distanceUnit } : {}) });
     else exportCdx1({ name: input.tree.name ?? 'My Rocket', tree: input.tree,
       motors: input.motors, overrides: input.overrides, launch: input.launch, ...input.cdx1Figures,
-      stageActiveness: active?.stageActiveness, notes: losses, units: input.units, dryRun: true });
+      stageActiveness: active?.stageActiveness, notes: losses, units: input.units, dryRun: true, staging });
   } catch (e) { refused = e instanceof Error ? e.message : String(e); }
   // Remaining loss predicates must inspect the same effective settings as the writer.
   input = { ...input,
@@ -391,8 +393,8 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       add((m.delay !== undefined || Boolean(m.autoDelay)) && !engineSlots.some(slot => slot.motor === m && slot.delayLossNoted),
         `Motor “${noteField(m.designation)}”: selected ejection delay (including plugged/Auto) is not kept; the reader chooses its own delay.`);
       const ignition = knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic';
-      const chargeHandledByWriter = ignition === 'ejectioncharge' && engineSlots.some(slot => slot.engine && slot.motor === m);
       const stageIndex = engineSlots.findIndex(slot => slot.engine && slot.motor === m);
+      const chargeHandledByWriter = stageIndex >= 0 && (ignition === 'ejectioncharge' || (ignition === 'automatic' && cdx1ChargeTime(engineSlots[stageIndex + 1]) !== undefined));
       const coveredByExcludedBooster = stageIndex >= 0 && Boolean(engineSlots[stageIndex + 1]?.excludedLoadedMotor);
       add(!coveredByExcludedBooster && !launchDelayNoted(m) && !chargeHandledByWriter && (!['automatic', 'burnout'].includes(ignition) || (ignition !== 'burnout' && (m.ignitionDelay ?? 0) !== 0)),
         `Motor “${noteField(m.designation)}”: ignition trigger/timing is not kept; only burnout-relative delays can be written for the upper two stages.`);
@@ -402,7 +404,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     for (let i = 0; i < launchStage; i++) {
       const { engine, motor: m } = engineSlots[i]!;
       if (!engine || !m || (knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic') !== 'automatic') continue;
-      if (engineSlots[i + 1]?.excludedLoadedMotor) continue;
+      if (engineSlots[i + 1]?.excludedLoadedMotor || cdx1ChargeTime(engineSlots[i + 1]) !== undefined) continue; // written as the charge's time
       const below = stageMotors[i + 1] ?? [];
       if (!exportedEngines.slice(i + 1).some(Boolean)) {
         losses.push(`Motor “${noteField(m.designation)}” reopens at launch because there is no exported lower engine; its automatic ejection-charge trigger in the app is not kept.`);
@@ -437,10 +439,12 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       const event = String(stage['separationEvent'] ?? 'ejection');
       const delay = num(stage, 'separationDelay', 0);
       const engine = Boolean(exportedEngines[i]);
+      const timed = event === 'burnout' || (event === 'ejection' && cdx1ChargeTime(engineSlots[i]) !== undefined)
+        || (event === 'upperignition' && Boolean(exportedEngines[i - 1]));
       if (event !== (engine ? 'burnout' : 'ejection') || (!engine && delay !== 0))
-        losses.push(`Separation ${named(stage)}: ${engine ? `${event} separation becomes burnout with ${event === 'burnout' ? delay : 0} s delay`
+        losses.push(`Separation ${named(stage)}: ${engine ? `${event} separation becomes burnout with ${noticeNumber(staging[i] ?? 0)} s delay`
           : 'reopens on ejection with 0 s delay because this stage has no exported engine'}.`
-          + (delay !== 0 && (event !== 'burnout' || !engine) ? ` The ${delay} s delay is not kept.` : ''));
+          + (delay !== 0 && (!timed || !engine) ? ` The ${delay} s delay is not kept.` : ''));
       if (num(stage, 'separationAltitude', 200) !== 200) {
         losses.push(`Separation altitude ${named(stage)} resets to ${noticeQuantity('altitude', 200, input.units ?? INITIAL_UNITS)} on reopen. Save .ork to keep the setting.`);
       }

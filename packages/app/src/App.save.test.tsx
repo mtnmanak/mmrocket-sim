@@ -6315,7 +6315,9 @@ describe('M2 export notices', () => {
     await saveAs(host, 'Save .CDX1');
     await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'r3 CDX1 save');
     const xml = await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text();
-    expect(xml).toContain('<SustainerIgnitionDelay>4.5</SustainerIgnitionDelay>');
+    // The Launch-resolved 3 s charge separates the stages; RASAero counts the other 1.5 s from there.
+    expect(xml).toContain('<Booster1SeparationDelay>3</Booster1SeparationDelay>');
+    expect(xml).toContain('<SustainerIgnitionDelay>1.5</SustainerIgnitionDelay>');
   }, 30_000);
   it.each((['clipboard', 'prompt', 'autosave'] as const).flatMap(route =>
     [true, false].map(liveAuto => ({ route, liveAuto }))))('shows written delays for $route (live Auto: $liveAuto)', async ({ route, liveAuto }) => {
