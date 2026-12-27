@@ -496,6 +496,23 @@ describe('lossy fix regressions', () => {
     d.tree.components[0]!.children![0]!.children![0]!.deployEvent = 'apogee';
     expect(line('cdx1', d, 'ejection deployment becomes apogee')).toBe(false);
   });
+  it('a separation at an upper ignition that has no time is saved as 0 s, and its delay is named as lost', () => {
+    const d = staged(); Object.assign(d.tree.components[1]!, { separationEvent: 'upperignition', separationDelay: 1 });
+    const losses = () => checkFormatLoss('cdx1', d).losses.filter(note => note.startsWith('Separation “Booster”'));
+    d.motors.b!.ignitionEvent = 'never';
+    expect(losses()).toEqual(['Separation “Booster”: upperignition separation becomes burnout with 0 s delay. The 1 s delay is not kept.']);
+    Object.assign(d.motors.b!, { ignitionEvent: 'burnout', ignitionDelay: 3 });
+    expect(losses()).toEqual(['Separation “Booster”: upperignition separation becomes burnout with 4 s delay.']);
+  });
+  it('a refused save states no separation time', () => {
+    const d = staged(); d.tree.components[1]!.separationDelay = 2;
+    expect(line('cdx1', d, 'becomes burnout with 7 s delay')).toBe(true);
+    d.tree.components[1]!.children![0]!.children = [{ type: 'innertube', id: 'cluster', length: 0.1, outerRadius: 0.005, motorMount: true, clusterConfiguration: '2-row' }];
+    d.motors = { ...d.motors, cluster: { ...d.motors.lowerTube! } };
+    const report = checkFormatLoss('cdx1', d);
+    expect(report.refused).toBeTruthy();
+    expect(report.losses.filter(note => note.startsWith('Separation “Booster”'))).toEqual([]);
+  });
   it('V3/V6 reports default booster separation, lost delay and motorless ejection', () => {
     const d = staged(); const stage = d.tree.components[1]!;
     expect(line('cdx1', d, '“Booster”: ejection separation becomes burnout with 5 s delay')).toBe(true); // the motor's 5 s charge
@@ -996,10 +1013,10 @@ describe('design-specific format losses', () => {
     expect(line('cdx1', d, 'Exterior parts')).toBe(true);
   });
   it('keeps exact tangent-ogive and Haack parameters quiet in CDX1', () => {
-    for (const [shape, shapeParameter] of [['ogive', 1], ['haack', 0], ['haack', 1 / 3], ['haack', 0.33]] as const) { // 0.33: as opened up to v0.271
+    for (const [shape, shapeParameter] of [['ogive', 1], ['haack', 0], ['haack', 1 / 3], ['haack', 0.333], ['haack', 0.33]] as const) { // 0.33: as opened up to v0.271
       expect(line('cdx1', input({ type: 'nosecone', shape, shapeParameter }), 'Nose shape parameter')).toBe(false);
     }
-    for (const shapeParameter of [0.2, 0.32, 0.35, 0.5]) expect(line('cdx1', input({ type: 'nosecone', shape: 'haack', shapeParameter }), 'Nose shape parameter')).toBe(true);
+    for (const shapeParameter of [0.2, 0.32, 0.337, 0.35, 0.5]) expect(line('cdx1', input({ type: 'nosecone', shape: 'haack', shapeParameter }), 'Nose shape parameter')).toBe(true);
   });
   it('Dec21:S1b-1 keeps the CG-only stage note consistent between preview and save for available figures', () => {
     const d = input(); const s = d.tree.components[0]!;

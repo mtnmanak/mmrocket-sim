@@ -948,7 +948,7 @@ describe('OpenRocket releases (OR2611-5)', () => {
       { tag_name: 'release-26.11', published_at: '2027-02-14T10:00:00Z', prerelease: false, draft: false }]);
     expect(status).toBe(1);
     expect(out).toContain('release-26.11.RC.01 (2027-01-20, a test release), release-26.11 (2027-02-14)');
-    expect(out).not.toContain('draft-x');
+    expect(out).not.toContain('draft-');
   });
 
   it.each([null, [], {}, [null], [{ tag_name: 'x' }], [{ tag_name: 'x', published_at: 'soon' }]])('an unreadable answer is not a verdict: %j', async (list) => {

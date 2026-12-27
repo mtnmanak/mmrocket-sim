@@ -3093,6 +3093,21 @@ describe('RASAero import — unreadable numbers are reported, not swallowed', ()
     expect(tubeInches(file('30,25', '2,5'))).toBeCloseTo(30.25, 3);
     expect(tubeInches(file('30,25', '2,5', '2.6'))).toBeCloseTo(30.25, 3);
     expect(tubeInches(file('30,25', '2,5', '2.6 inch, 3.0 fins'))).toBeCloseTo(30.25, 3);
+    // One number with a comma, and a comment or free text with a point beside it.
+    expect(tubeInches(file('30,25', '2', '2.6'))).toBeCloseTo(30.25, 3);
+    expect(tubeInches(file('30,25', '2', 'Name<!-- <Length>20.6</Length> <Length>20.7</Length> -->'))).toBeCloseTo(30.25, 3);
+    // Whole numbers and one that may be fifteen hundred: reported, not read as 1.5. Three decimals beside a sure one are decimals.
+    const thousand = file('1,500', '2');
+    expect(tubeInches(thousand)).not.toBeCloseTo(1.5, 3);
+    expect(thousand.notes.join('\n')).toContain('1,500');
+    expect(tubeInches(file('1,125', '2,5'))).toBeCloseTo(1.125, 3);
+  });
+
+  it('a file whose only fractions stand in its Mach-Alt table still names its separator', () => {
+    const table = (rows: string) => importCdx1(`<RASAeroDocument><RocketDesign><BodyTube><Length>20</Length><Diameter>2</Diameter></BodyTube></RocketDesign>
+      <MachAlt>${rows}</MachAlt></RASAeroDocument>`).machAlt?.map(([mach]) => mach);
+    expect(table('<Item>0, 0</Item><Item>0,42, 1000</Item><Item>1,05, 2500,5</Item>')).toEqual([0, 0.42, 1.05]);
+    expect(table('<Item>0, 0</Item><Item>0.42, 1000</Item><Item>1.05, 2500.5</Item>')).toEqual([0, 0.42, 1.05]);
   });
 
   it('still imports tolerantly, so the substituted number is visible in the design', () => {
@@ -4493,7 +4508,17 @@ describe('RASAero staging delays: ignition counts from separation', () => {
   });
 
   it.each([
+    ['launch', 9, 'automatic', 0, 'its ejection charge fires', 4], ['ignition', 4.1, 'ejectioncharge', 0, 'its ejection charge fires', 4], ['launch', 1, 'burnout', 2, 'its motor burns out', 2],
+  ] as const)('a booster that leaves a set time after its %s may be gone too early: the writer does not know its burn time and says "if"', (event, delay, trigger, wait, what, after) => {
+    const notes: string[] = [];
+    save({ separationEvent: event, separationDelay: delay }, { b0: { ignitionEvent: trigger, ignitionDelay: wait }, b1: { delay: 4 } }, notes);
+    expect(notes.filter(note => note.includes('stays unlit in the app'))).toEqual([
+      `Motor “Upper” stays unlit in the app if “Booster” separates before ${what}. RASAero and a reopened .CDX1 light it ${after} s after the burnout of that stage. Check the staging before you use the file.`]);
+  });
+
+  it.each([
     ['the timer ends after the charge', { separationEvent: 'burnout', separationDelay: 4.5 }, { b1: { delay: 4 } }],
+    ['the timer ends with the charge', { separationEvent: 'burnout', separationDelay: 4 }, { b1: { delay: 4 } }],
     ['it separates on the charge', {}, { b1: { delay: 4 } }],
     ['the upper motor counts from burnout', { separationEvent: 'burnout', separationDelay: 0.5 }, { b0: { ignitionEvent: 'burnout', ignitionDelay: 3 }, b1: { delay: 4 } }],
     ['the upper motor never lights', { separationEvent: 'burnout' }, { b0: { ignitionEvent: 'never' }, b1: { delay: 4 } }],

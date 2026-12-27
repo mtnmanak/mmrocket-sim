@@ -32,15 +32,21 @@ const coversWeight = (node: ComponentNode): boolean => node['overrideSubcomponen
 const isTube = (part: ComponentNode): boolean => part.type === 'innertube';
 /** A centering ring whose bore follows the inner tubes beside it. */
 const fitsTube = (part: ComponentNode): boolean => part.type === 'centeringring' && numOpt(part, 'innerRadius') === undefined;
+/** That hole's radius, as the kernel sizes it: the widest inner tube beside the ring that shares some of its length (CenteringRing.getInnerRadius). */
+const bore = (ring: ComponentNode, beside: readonly ComponentNode[], length: number): number => {
+  const span = (part: ComponentNode): [number, number] => { const own = axialLength(part), start = startFromPosition(positionOf(part), own, length); return [start, start + own]; };
+  const [front, aft] = span(ring);
+  return Math.max(0, ...beside.filter(isTube).filter(tube => { const [from, to] = span(tube); return aft >= from && front <= to; }).map(tube => numOpt(tube, 'outerRadius') ?? 0));
+};
 const RINGS: ReadonlySet<string> = new Set(['centeringring', 'bulkhead', 'tubecoupler', 'engineblock']);
 
 export function liftMassComponentParts(tree: RocketTree, notes?: string[]): RocketTree {
-  const lift = (siblings: ComponentNode[], covered: boolean): ComponentNode[] => {
+  const lift = (siblings: ComponentNode[], covered: boolean, length: number): ComponentNode[] => {
     let changed = false;
     const out: ComponentNode[] = [];
-    const moved: { from: ComponentNode; inner: ComponentNode[] }[] = [];
+    const moved: { from: ComponentNode; inner: ComponentNode[]; parts: ComponentNode[] }[] = [];
     for (const original of siblings) {
-      const inner = original.children?.length ? lift(original.children, covered || coversWeight(original)) : original.children;
+      const inner = original.children?.length ? lift(original.children, covered || coversWeight(original), axialLength(original)) : original.children;
       let node = original;
       if (inner !== original.children) node = { ...original, children: inner };
       if (node.type !== 'masscomponent' || !inner?.length) {
@@ -52,30 +58,32 @@ export function liftMassComponentParts(tree: RocketTree, notes?: string[]): Rock
       const { children: _moved, overrideSubcomponentsMass: _mass, overrideSubcomponentsCG, overrideSubcomponentsCD: _cd, ...own } = node as ComponentNode & Record<string, unknown>;
       const holder = own as ComponentNode;
       const place = positionOf(holder);
-      const length = axialLength(holder);
+      const holderLength = axialLength(holder);
       const noWeight = coversWeight(node);
       const balance = overrideSubcomponentsCG === true ? numOpt(node, 'overrideCGX') : undefined;
-      out.push(holder);
+      const parts: ComponentNode[] = [];
       for (const part of inner) {
         const at = positionOf(part);
         const partLength = axialLength(part);
-        const inside = startFromPosition(at, partLength, length);
+        const inside = startFromPosition(at, partLength, holderLength);
         const position: ComponentPosition = at.method === 'absolute' ? at : { method: place.method, offset: place.offset + inside + (
-          place.method === 'middle' ? (partLength - length) / 2 : place.method === 'bottom' ? partLength - length : 0) };
-        out.push({
+          place.method === 'middle' ? (partLength - holderLength) / 2 : place.method === 'bottom' ? partLength - holderLength : 0) };
+        parts.push({
           ...part, position,
           ...(noWeight ? { overrideMass: 0, overrideSubcomponentsMass: true } : {}),
           ...(balance !== undefined && !noWeight && at.method !== 'absolute' ? { overrideCGX: balance - inside, overrideSubcomponentsCG: true } : {}),
         } as ComponentNode);
       }
-      moved.push({ from: node, inner });
+      out.push(holder, ...parts);
+      moved.push({ from: node, inner, parts });
     }
-    for (const { from, inner } of notes ? moved : []) {
-      // Which rings may differ from OpenRocket: one without a tube around it there, and one that has other inner tubes beside it here.
-      const tubes = inner.filter(isTube).length, otherTubes = out.filter(isTube).length > tubes;
+    for (const { from, inner, parts } of notes ? moved : []) {
+      // Which rings may differ from OpenRocket: one without a tube around it there, and one whose hole follows other inner tubes here.
+      const holderLength = axialLength(from);
       const automatic = covered ? [] : [
-        ...(coversWeight(from) ? [] : inner.filter(part => (RINGS.has(part.type) && numOpt(part, 'outerRadius') === undefined) || (otherTubes && fitsTube(part)))),
-        ...(tubes ? siblings.filter(fitsTube) : [])];
+        ...(coversWeight(from) ? [] : inner.filter((part, i) => (RINGS.has(part.type) && numOpt(part, 'outerRadius') === undefined)
+          || (fitsTube(part) && bore(part, inner, holderLength) !== bore(parts[i]!, out, length)))),
+        ...(inner.some(isTube) ? siblings.filter(part => fitsTube(part) && bore(part, siblings, length) !== bore(part, out, length)) : [])];
       flagNote(notes!, { kind: 'I05.mass-component-parts', tier: automatic.length ? 'caution' : 'information',
         text: `Mass component “${noteField(partName(from))}” holds other parts, which OpenRocket allows from 26.11 on. The app lists them right behind it, each at its own place in the rocket: ${named(inner)}.`
           + (coversWeight(from) ? ' Its total weight covers them, so they carry none of their own.' : '')
@@ -83,7 +91,7 @@ export function liftMassComponentParts(tree: RocketTree, notes?: string[]): Rock
     }
     return changed ? out : siblings;
   };
-  const components = lift(tree.components, false);
+  const components = lift(tree.components, false, 0);
   return components === tree.components ? tree : { ...tree, components };
 }
 

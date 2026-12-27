@@ -70,7 +70,7 @@ import { deployAltitudeText } from '../components/recoveryContext.js';
 import { deployOverrideNote, flightParameterOverrideNote, sameDeployment, type DeployOverride, type DeploySetting } from './deployOverrideNote.js';
 import { archiveExMotors, EX_MOTOR_ID_TAG, EX_MOTOR_NOTES_TAG, EX_MOTORS_TAG, readArchivedExMotors } from './exMotorArchive.js';
 import type { ExMotor } from './exMotors.js';
-import { CDX1_STAGING_STAMP, cdx1StagingNote, fromCdx1 } from './cdx1StagingCheck.js';
+import { CDX1_STAGING_STAMP, cdx1StagingNotes, fromCdx1 } from './cdx1StagingCheck.js';
 import { checkLegacyPositions, currentPlacementStamp, legacyPositionCandidates, recordCurrentPlacement } from './legacyPositionCheck.js';
 
 const ORK_FILLET_FALLBACK_ATTRIBUTE = 'mmrsim-fillet-fallback';
@@ -2107,8 +2107,10 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   let importedTree = recoverAssumedBores(sanitizeTree({ name, components, ...(provenance ? { provenance } : {}),
     ...(documentMaterials.length ? { documentMaterials } : {}) }, notes, units),
   fromCdx1(configs));
-  const oldStaging = appFile && root?.getAttribute('mmrsim-staging') !== 'separation' ? cdx1StagingNote(importedTree, configs) : undefined;
-  if (oldStaging) cautionNote(notes, 'I11.rasaero-staging', oldStaging);
+  // With the mounts' own ignition settings, which the finished tree carries: a delay equal to them is in no configuration.
+  if (appFile) for (const old of cdx1StagingNotes({ ...importedTree, ignitionDefaults }, configs, rocketEl.querySelector(':scope > name')?.getAttribute('mmrsim-staging') === 'separation')) {
+    cautionNote(notes, 'I11.rasaero-staging', old);
+  }
   const motorsInFile = [...motorExitEvidence.values()];
   const missing = motorsInFile.filter(m => m.exit === undefined && !m.tooWide);
   const stated = motorsInFile.filter(m => m.exit !== undefined).length;
@@ -4398,9 +4400,9 @@ export function exportOrk({
   };
 
   emit(0, "<?xml version='1.0' encoding='utf-8'?>");
-  emit(0, `<openrocket version="1.10" creator="${ORK_CREATOR}"${forFingerprint ? '' : currentPlacementStamp(tree) + (fromCdx1(configs) ? CDX1_STAGING_STAMP : '')}>`);
+  emit(0, `<openrocket version="1.10" creator="${ORK_CREATOR}"${forFingerprint ? '' : currentPlacementStamp(tree)}>`);
   emit(1, '<rocket>');
-  emit(2, `<name>${forFingerprint ? escapeXml(name) : nameXml(name, 'Rocket')}</name>`);
+  emit(2, `<name${!forFingerprint && fromCdx1(configs) ? CDX1_STAGING_STAMP : ''}>${forFingerprint ? escapeXml(name) : nameXml(name, 'Rocket')}</name>`);
   emit(2, `<id>${uuid()}</id>`);
   emit(2, '<axialoffset method="absolute">0.0</axialoffset>');
   emit(2, '<position type="absolute">0.0</position>');

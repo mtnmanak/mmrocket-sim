@@ -1428,13 +1428,13 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // above” in the line on a balance point outside its stage, and compare no figure.
     // Dec21:S1d-b5 names the motor “above” a stage .CDX1 leaves out: the word, no figure.
     // formatLoss.test covers every way a middle stage can be left out.
-    // CDX1-STAGE-1 and OR2611-9: + 4. An ignition set before separation is written as at separation, and an aim past 90° as a
-    // tailwind. rasaeroFile.test covers ignition before, at and after separation, and aims of 0°, 90°, 150°, 170° and 180°.
-    // Review round: + 2. A stage that leaves before its charge fires is compared with that charge, and the reader takes the decimal
-    // separator most numbers have. rasaeroFile.test covers both sides of each, and flies the first.
+    // CDX1-STAGE-1 and OR2611-9: + 6. The import note prints the two delays and their sum and names a tailwind; the save names a time
+    // from the charge, an ignition set before the separation, and when a motor that stays unlit here lights in the file.
+    // rasaeroFile.test covers ignition before, at and after separation, separation before, at and after the charge, and a flight of each.
     'services/rasaeroFile.ts': 306,
-    // CDX1-STAGE-1: a separation delay above zero in a design an older version opened. cdx1StagingCheck.test covers 0 s, 0.9 s and 2 s.
-    'services/cdx1StagingCheck.ts': 3,
+    // CDX1-STAGE-1: in a design an older version opened, a separation delay above zero, and the ignition before or after it.
+    // cdx1StagingCheck.test covers separation at 0 s, ignition before it, exactly at it and after it. No flight changed.
+    'services/cdx1StagingCheck.ts': 7,
     // W1G r2 adds a RASAero hardware child selector for the explicit clock-angle
     // marker. The .ork round-trip test covers absent and stated zero angles.
     // S7b-b3 adds the editor's existing 1 s maximum to import and restore.
@@ -1477,7 +1477,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:STATED-PICK-1 checks optional launch metadata against existing representation bounds.
     // EXIT-BOUND-1 compares file-stated exit and case diameters in mm. orkFile.test covers rejection and rounding.
     // NOZZLE-FAIL-2: the exit count no longer calls stated exits usable. A count of entries, no measured pair.
-    'services/orkFile.ts': 563,
+    // CDX1-STAGE-1: + 1, the ">" of the selector that reads the mark on <name>. No figure compared.
+    'services/orkFile.ts': 564,
     // Comment, CDATA and tag bounds are XML syntax. orkFile.laneM3A
     // covers the shared scanner, archive budgets and negative flight delays.
     'services/orkLargeFile.ts': 14,
@@ -1562,7 +1563,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:S1d-b5 compares the stored separation altitude with the 200 m CDX1 reopen default.
     // Dec21:S1c-g2 qualifies frontal area preservation by where the bump is attached.
     // formatLoss.test covers both cases. No flight threshold changed.
-    // CDX1-STAGE-1: + 1, the word "below" in a comment on staging. No figure compared.
+    // CDX1-STAGE-1: + 1 prints the separation time that the writer states. No threshold.
     'services/formatLoss.ts': 12,
     // BH-2 adds one static explanation for the missing-charge warning.
     // W2J adds static explanations for dropped recovery, fabric fallback,
@@ -1577,7 +1578,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:S1e-g3 adds static help for a retained listed delay.
     // EXIT-BOUND-1: + 1 explains an exit wider than its motor case; help text, no measured pair.
     // OR2611-2: + 1 explains parts moved out of a mass component; OR2611-7: + 1 the polygon canopy. Help text, no measured pair.
-    // CDX1-STAGE-1: + 2 explain the staging delay of an older import, "below" and "too early". Help text, no measured pair.
+    // CDX1-STAGE-1: + 2, meaning and remedy for the staging delay of an older import. Help text, no measured pair.
     'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 2,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,

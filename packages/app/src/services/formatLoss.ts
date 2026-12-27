@@ -348,7 +348,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     'Nose and transition shoulders and clipping are not kept');
     parts(n => n.type === 'nosecone' && numOpt(n, 'shapeParameter') !== undefined
       && ((String(n['shape'] ?? 'ogive') === 'ogive' && n['shapeParameter'] !== 1)
-        || (n['shape'] === 'haack' && n['shapeParameter'] !== 0 && Math.abs(Number(n['shapeParameter']) - 1 / 3) > 0.004)), // 0.33: LV-Haack as opened up to v0.271
+        || (n['shape'] === 'haack' && n['shapeParameter'] !== 0 && ![1 / 3, 0.33].some(lv => Math.abs(Number(n['shapeParameter']) - lv) < 5e-4))), // 0.33: LV-Haack as opened up to v0.271
       'Nose shape parameter detail is reduced to RASAero’s tangent-ogive or Haack choices');
     for (const stage of stages.slice(1)) {
       const kids = stage.children ?? [];
@@ -439,10 +439,11 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       const event = String(stage['separationEvent'] ?? 'ejection');
       const delay = num(stage, 'separationDelay', 0);
       const engine = Boolean(exportedEngines[i]);
-      if (event !== (engine ? 'burnout' : 'ejection') || (!engine && delay !== 0))
-        losses.push(`Separation ${named(stage)}: ${engine ? `${event} separation becomes burnout with ${noticeNumber(staging[i]?.seconds ?? 0)} s delay`
+      // A refused save writes no staging: nothing to compare with.
+      if (staging[i] && (event !== (engine ? 'burnout' : 'ejection') || (!engine && delay !== 0)))
+        losses.push(`Separation ${named(stage)}: ${engine ? `${event} separation becomes burnout with ${noticeNumber(staging[i].seconds)} s delay`
           : 'reopens on ejection with 0 s delay because this stage has no exported engine'}.`
-          + (delay !== 0 && (!staging[i]?.stated || !engine) ? ` The ${delay} s delay is not kept.` : ''));
+          + (delay !== 0 && (!staging[i].stated || !engine) ? ` The ${delay} s delay is not kept.` : ''));
       if (num(stage, 'separationAltitude', 200) !== 200) {
         losses.push(`Separation altitude ${named(stage)} resets to ${noticeQuantity('altitude', 200, input.units ?? INITIAL_UNITS)} on reopen. Save .ork to keep the setting.`);
       }

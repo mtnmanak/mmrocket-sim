@@ -579,9 +579,22 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       + `When this import began, the app’s aerodynamics model was ${AERO_NAME[opts.aeroChoice]}. `
       + 'Choose Classic Extended Barrowman to match the author’s setting; importing changes no aerodynamics setting.');
   }
-  // Which decimal separator the file uses (cdx1Decimal): the one most of its numbers have, so a name such as "2.6" decides nothing.
-  const written = (pattern: RegExp) => xml.match(pattern)?.length ?? 0;
-  const comma = written(/>\s*[-+]?\d*,\d+(?:[eE][-+]?\d+)?\s*</g) > written(/>\s*[-+]?\d*\.\d+(?:[eE][-+]?\d+)?\s*</g);
+  // Which decimal separator the file uses (cdx1Decimal): the one that most of its number fields have. Free text decides nothing, and a
+  // file whose only commas could part thousands ("1,500") is not one with a decimal comma: its number stays unreadable and is reported.
+  const written = { comma: 0, point: 0, sure: false };
+  for (const open: XmlElement[] = [root]; open.length;) { // a list, not recursion: a file may be nested thousands deep
+    const el = open.pop()!, tag = xmlLocalName(el.tagName);
+    if (tag === 'Comments') continue;
+    for (const child of Array.from(el.children)) open.push(child);
+    if (el.children.length) continue;
+    const raw = el.textContent ?? '';
+    for (const field of tag === 'Item' ? raw.split(/,\s+/) : [raw]) {
+      const mark = /^\s*[-+]?\d*([.,])\d+(?:[eE][-+]?\d+)?\s*$/.exec(field)?.[1];
+      if (mark === '.') written.point++;
+      else if (mark) { written.comma++; written.sure ||= !/^\s*[-+]?[1-9]\d{0,2},\d{3}\s*$/.test(field); }
+    }
+  }
+  const comma = written.sure && written.comma > written.point;
   if (comma) notes.push('This file writes its numbers with a decimal comma. The app reads them; desktop OpenRocket 24.12 does not.');
   const ignored = new Set<string>();
   /**
@@ -3142,9 +3155,11 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
     if (!st || !above?.engine || !slot.engine) continue;
     const trigger = eventOf(above), leaves = String(st['separationEvent'] ?? 'ejection'), extra = nnum(st, 'separationDelay', 0);
     const fires = trigger === 'burnout' ? 0 : trigger === 'ejectioncharge' || trigger === 'automatic' ? cdx1ChargeTime(slot) : undefined;
-    // From launch or its own ignition the stage still has its burn before it, so the same seconds are too few there as well.
-    const tooEarly = fires !== undefined && (leaves === 'burnout' ? extra < fires : (leaves === 'launch' || leaves === 'ignition') && extra <= fires);
-    if (tooEarly) notes?.push(`Motor “${noteField(above.motor!.designation)}” stays unlit in the app, because “${noteField(nameOr(st, `Stage ${i + 1}`))}” separates before ${trigger === 'burnout' ? 'its motor burns out' : 'its ejection charge fires'}. `
+    // From launch or from its own ignition the stage has its burn before it, and the writer does not know how long that is:
+    // up to the charge's own seconds it leaves too early for certain, later than that perhaps.
+    const timed = leaves === 'launch' || leaves === 'ignition';
+    if (fires === undefined || !(timed || (leaves === 'burnout' && extra < fires))) continue;
+    notes?.push(`Motor “${noteField(above.motor!.designation)}” stays unlit in the app${timed && extra > fires ? ' if' : ', because'} “${noteField(nameOr(st, `Stage ${i + 1}`))}” separates before ${trigger === 'burnout' ? 'its motor burns out' : 'its ejection charge fires'}. `
       + `RASAero and a reopened .CDX1 light it ${noticeNumber(ignitionTimes[i - 1] ?? 0)} s after the burnout of that stage. Check the staging before you use the file.`);
   }
   staging?.push(...separations);

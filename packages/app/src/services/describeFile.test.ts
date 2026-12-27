@@ -2313,6 +2313,10 @@ describe('describeFile: the motor-independent fragment', () => {
           expect(xml).toContain(tag + '-62.21742174552633');
           xml = xml.replace(tag + '-62.21742174552633', tag + '-62.2174');
         }
+        // CDX1-STAGE-1: the mark of staging read as RASAero counts it, on a text element, where desktop does not warn about it.
+        expect(xml.match(/mmrsim-staging/g)).toHaveLength(1);
+        expect(xml).toContain('<name mmrsim-staging="separation">');
+        xml = xml.replace(' mmrsim-staging="separation"', '');
         // Dec21:S7c-1: verify the sole stage flag change before comparing all other bytes.
         expect(xml.match(/active="false"/g)).toHaveLength(1);
         const excludedBooster = /(<motorconfiguration configid="rasaero-sim-2"[^>]*>\s*<stage number="0" active="true"\/>\s*<stage number="1" active=")false/;

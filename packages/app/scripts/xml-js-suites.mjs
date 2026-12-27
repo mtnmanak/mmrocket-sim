@@ -91,6 +91,7 @@ export const XML_JS_SUITES = [
   // OR2611-2, OR2611-4: designs of OpenRocket 26.11 open the same under both parsers.
   'src/tree/massComponentParts.test.ts',
   'src/services/openrocket2611.corpus.test.ts',
+  'src/services/cdx1StagingCheck.test.ts',
   // M1: custom materials named in the panel survive both file formats.
   'src/components/PropertyPanel.materials.test.tsx',
   // N028: the preflight check reads designs opened through importOrk.

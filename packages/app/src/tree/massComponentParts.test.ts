@@ -135,6 +135,10 @@ describe('parts inside a mass component (OpenRocket 26.11)', () => {
     expect(together).toMatchObject({ rings: undefined, tiers: ['information'] });
     expect(together.grams).toBeCloseTo(bore(0.006), 6);
     expect(checked([ring('Outside', { innerRadius: 0.002 }), holder([tube('Motor')])])).toMatchObject({ rings: undefined, tiers: ['information'] });
+    // No common length: the kernel leaves the ring's hole as it was.
+    expect(checked([ring('Outside', { position: at('top', 0.2) }), holder([tube('Motor')])])).toMatchObject({ rings: undefined, tiers: ['information'] });
+    // A wider tube beside it already.
+    expect(checked([ring('Outside', { position: at('top', 0.104) }), { ...tube('Wide'), outerRadius: 0.008, position: at('top', 0.1) } as ComponentNode, holder([tube('Motor')])])).toMatchObject({ rings: undefined });
     // Two mass components: the ring of one and the tube of the other stand side by side now.
     expect(checked([holder([ring('Moved')]), mass('Other', 0, at('top', 0.1), [tube('Motor')])])).toMatchObject({ rings: '“Moved”' });
   });

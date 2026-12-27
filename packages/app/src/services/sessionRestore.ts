@@ -15,7 +15,7 @@ import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import type { MeasuredFigures, OrkMotorRef } from './orkFile.js';
 import { sessionUnreadable, type SessionState } from './session.js';
 import { labelCatalogue, restoreMotorLabels, restoreConfigLabels } from './motorLabels.js';
-import { cdx1StagingNote, fromCdx1 } from './cdx1StagingCheck.js';
+import { cdx1StagingNotes, fromCdx1 } from './cdx1StagingCheck.js';
 import { checkLegacyPositions } from './legacyPositionCheck.js';
 import { highestWarningAckNodeId, pruneTreeWarningAcks, warningAcksOf } from './warningAck.js';
 import { isLoneEmptyConfig } from './emptyConfig.js';
@@ -152,8 +152,6 @@ export function designStateFromSession(
   // Recover that assumption on restore; an explicitly measured wall is false.
   tree = recoverAssumedBores(tree, (session?.designFile?.format === 'cdx1' && session.designFile.via === 'opened')
     || fromCdx1(session?.savedConfigs));
-  const oldStaging = session && session.cdx1StagingVersion !== 1 ? cdx1StagingNote(tree, session.savedConfigs ?? []) : undefined;
-  if (oldStaging) cautionNote(restoreNotes, 'I11.rasaero-staging', oldStaging);
   const defaultMountId = session?.mountId ?? motorMounts(tree)[0]?.id;
 
   // Per-mount motors (Release C). Legacy sessions carried ONE motor + the
@@ -304,6 +302,8 @@ export function designStateFromSession(
   }
   const migrated = migrateConfigLayers(session ? normalizedSession : { ...normalizedSession, configLayers: 1, detachedOverrides: {} });
   if (migrated.note) flagNote(restoreNotes, { kind: 'I10.layer-migration', tier: migrated.noteTier ?? 'information', text: migrated.note });
+  // After the migration: an autosave from before the settings layers keeps each ignition on its motor.
+  if (session && session.cdx1StagingVersion !== 1) for (const old of cdx1StagingNotes(migrated.state.tree, migrated.state.savedConfigs ?? [], false)) cautionNote(restoreNotes, 'I11.rasaero-staging', old);
   return {
     state: { ...normalized, tree: migrated.state.tree, savedConfigs: migrated.state.savedConfigs,
       mountMotors: migrated.state.mountMotors, activeConfigId: migrated.state.activeConfigId,

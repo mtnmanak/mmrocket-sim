@@ -40,7 +40,7 @@ it.each([3, 6, 8] as const)('F3-1 discloses a %i-sided canopy without changing i
     expect(notes[0]!.text).toContain('circle of its stated diameter');
     // A triangle, hexagon and octagon fill 0.41, 0.83 and 0.90 of the circle through their corners.
     const [smaller, faster] = { 3: ['59', '56'], 6: ['17', '10'], 8: ['10', '5.4'] }[sides]!;
-    expect(notes[0]!.text).toContain(`the area of the polygon, ${smaller} % smaller, so the rocket comes down about ${faster} % faster than the app shows.`);
+    expect(notes[0]!.text).toContain(`the area of the polygon, ${smaller} % smaller, so under this canopy alone the rocket comes down about ${faster} % faster than the app shows.`);
     expect(r.notes.join(' ')).not.toContain('equal total area');
   }
   expect(importRkt(xml(chute('1'))).noteTiers!.some(n => n.kind === 'I03.polygon-canopy')).toBe(false);
