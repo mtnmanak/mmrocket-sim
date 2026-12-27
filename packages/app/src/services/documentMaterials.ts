@@ -7,6 +7,8 @@ import { parseDecimal } from './xmlUtil.js';
 const DOCUMENT_MATERIAL_LIMIT = 256;
 const GROUPS = new Set(['Metals', 'Woods', 'Plastics', 'Fabrics', 'PaperProducts', 'Foams',
   'Composites', 'Fibers', 'ThreadsLines', 'Other', 'Custom']);
+/** 26.11 split "Threads & lines" in three. The app writes 1.10 files, where only the old name exists. */
+const GROUPS_26_11: Record<string, string | undefined> = Object.assign(Object.create(null), { Elastics: 'ThreadsLines', Kevlars: 'ThreadsLines', Nylons: 'ThreadsLines' });
 
 /** One validator for XML, browser storage and the material picker. Maps never index by name. */
 export function cleanDocumentMaterials(raw: unknown, notes?: string[]): DocumentMaterial[] {
@@ -62,8 +64,10 @@ export function readDocumentMaterials(root: XmlElement, notes: string[]): Docume
     ?.querySelectorAll(':scope > material') ?? [];
   return cleanDocumentMaterials(Array.from(entries, el => {
     // Java splits into at most four pieces: the optional group is the remaining text.
-    const [type, name, density, ...group] = (el.textContent ?? '').split('|');
+    const [type, name, density, ...rest] = (el.textContent ?? '').split('|');
+    // From 26.11 on a number stands before the group: the shear modulus (Material.fromStorableString), which nothing here uses.
+    const group = rest.length && Number.isFinite(parseDecimal(rest[0])) ? rest.slice(1) : rest;
     return { kind: type === 'BULK' ? 'bulk' : type === 'SURFACE' ? 'surface' : type === 'LINE' ? 'line' : undefined,
-      name, density: parseDecimal(density), ...(group.length ? { group: group.join('|') } : {}) };
+      name, density: parseDecimal(density), ...(group.length ? { group: GROUPS_26_11[group.join('|')] ?? group.join('|') } : {}) };
   }), notes);
 }

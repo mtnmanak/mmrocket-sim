@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   checkMotorCorrections, checkNozzleSource, checkOpenMeteoShape, checkThrustCurve, checkOpenMeteoTerms, main, motorCorrectionVerdicts, OPEN_METEO_HOURLY_UNITS,
-  openMeteoHourlyProblems, DEFAULT_CHECKS, checkCorrections, checkHead, checkWatch, aerotechDocumentLinks,
+  openMeteoHourlyProblems, DEFAULT_CHECKS, checkCorrections, checkHead, checkOpenRocketReleases, OPENROCKET_RELEASE_SEEN, checkWatch, aerotechDocumentLinks,
 } from '../../../scripts/check-upstream.mjs';
 import {
   auditFix, checkAdvisories, npmAdvisories, runtimeNodes, wranglerAdvisories, wranglerPins,
@@ -912,12 +912,47 @@ describe('a stop on one service skips only the checks that need it', () => {
     const source = readFileSync(new URL('../../../scripts/check-upstream.mjs', import.meta.url), 'utf8');
     const module = await import('../../../scripts/check-upstream.mjs');
     const checks = module.DEFAULT_CHECKS;
-    expect(checks).toHaveLength(11);
+    expect(checks).toHaveLength(12);
     for (const check of checks) {
       expect(source).toContain(`say('${check.section}`);
       expect(Array.isArray(check.needs)).toBe(true);
     }
     expect(checks.filter((c) => c.needs.includes('thrustcurve.org')).map((c) => c.section.split(' ')[0])).toEqual(['4b.', '5a.']);
-    expect(checks.filter((c) => c.needs.includes('GitHub')).map((c) => c.section.split(' ')[0])).toEqual(['1.', '2.', '3.']);
+    expect(checks.filter((c) => c.needs.includes('GitHub')).map((c) => c.section.split(' ')[0])).toEqual(['1.', '2.', '3.', '3a.']);
+  });
+});
+
+describe('OpenRocket releases (OR2611-5)', () => {
+  const seen = { tag_name: OPENROCKET_RELEASE_SEEN.tag, published_at: OPENROCKET_RELEASE_SEEN.publishedAt, prerelease: true, draft: false };
+  const older = { tag_name: 'release-24.12', published_at: '2025-07-27T19:43:53Z', prerelease: false, draft: false };
+  const run = async (list) => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const status = await main([() => checkOpenRocketReleases(async () => list)], () => {});
+    return { status, out: log.mock.calls.flat().join('\n') };
+  };
+
+  it('is one of the checks that run by default, and needs GitHub', () => {
+    expect(DEFAULT_CHECKS).toContain(checkOpenRocketReleases);
+    expect(checkOpenRocketReleases.needs).toEqual(['GitHub']);
+  });
+
+  it('is quiet while the release it knows is the newest', async () => {
+    const { status, out } = await run([seen, older]);
+    expect(status).toBe(0);
+    expect(out).toContain('is still the newest release');
+  });
+
+  it('names every newer release, wherever it stands in the list, and leaves drafts out', async () => {
+    const { status, out } = await run([seen, { tag_name: 'draft-x', draft: true, published_at: null }, older,
+      { tag_name: 'release-26.11.RC.01', published_at: '2027-01-20T10:00:00Z', prerelease: true, draft: false },
+      { tag_name: 'release-26.11', published_at: '2027-02-14T10:00:00Z', prerelease: false, draft: false }]);
+    expect(status).toBe(1);
+    expect(out).toContain('release-26.11.RC.01 (2027-01-20, a test release), release-26.11 (2027-02-14)');
+    expect(out).not.toContain('draft-x');
+  });
+
+  it.each([null, [], {}, [null], [{ tag_name: 'x' }], [{ tag_name: 'x', published_at: 'soon' }]])('an unreadable answer is not a verdict: %j', async (list) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await run(list)).status).toBe(2);
   });
 });

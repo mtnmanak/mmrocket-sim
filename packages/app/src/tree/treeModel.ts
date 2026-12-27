@@ -36,6 +36,7 @@ import { shroudEnds, surfaceBumpFrontalArea } from './shroud.js';
 import { clusterCount } from './cluster.js';
 import { num, numOpt, numOrNull } from './nodeNum.js';
 import { sanitizeTree } from './sanitize.js';
+import { liftMassComponentParts } from './massComponentParts.js';
 import { flownCanopyVent } from './canopyVent.js';
 import { KERNEL_DEFAULT_CD, KERNEL_DEFAULT_FIN_POINTS, kernelNum, kernelRecoveryCd } from './kernelDefaults.js';
 import { resolveTransitionRadii } from './transitionRadii.js';
@@ -130,6 +131,8 @@ export function normalizeTree(
   // A load-time historical placement check needs the stored absolute fields
   // after shape validation, before today's equivalent top-offset conversion.
   tree = sanitizeTree(options?.preserveAbsolutePositions ? tree : resolveAbsolutePositions(tree), notes, options?.units);
+  // OpenRocket 26.11 nests parts in a mass component; the kernel refuses that tree.
+  tree = liftMassComponentParts(tree, notes);
   if (tree.components.length === 0) {
     return { ...tree, components: [makeStage('Sustainer')] };
   }

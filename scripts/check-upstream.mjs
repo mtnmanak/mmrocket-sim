@@ -36,6 +36,12 @@
  *     material name. So we watch: if upstream ever corrects them, materials.ts
  *     must be re-transcribed in the same sitting. Skipped with a note when the
  *     reference checkout is not on this machine.
+ * 3a. OpenRocket's own releases. The app reads the newest file format it has
+ *     looked at (26.11 beta 1, format 1.11) and flies the 24.12 model; the next
+ *     beta, the release candidate and the final each need a look at the notes,
+ *     the file format and the claims that compare with desktop OR (board rows
+ *     OR2611-*, Tier 0 row 163). A new release moves this one value once: read
+ *     it, then set OPENROCKET_RELEASE_SEEN.
  *  4. ThrustCurve — the motor database source. `packages/app/src/data/
  *     motors.json` is a committed snapshot and thrust curves are fetched
  *     live in-app, so an API shape change breaks the running app, not just
@@ -332,6 +338,26 @@ export async function checkHead(getJson = json) {
   const issues = open.filter((i) => !i.pull_request);
   say(`  ${issues.length} open issue(s), ${open.length - issues.length} open PR(s)`);
   for (const i of issues.slice(0, 10)) say(`       #${i.number} ${i.title}`);
+}
+
+/** The newest OpenRocket release this repo has read, by its tag and the time GitHub gives for it. */
+export const OPENROCKET_RELEASE_SEEN = { tag: 'release-26.11.beta.01', publishedAt: '2026-11-18T19:48:42Z' };
+
+export async function checkOpenRocketReleases(getJson = json) {
+  say('');
+  say('3a. OpenRocket releases');
+  const list = await getJson('https://api.github.com/repos/openrocket/openrocket/releases?per_page=30');
+  // The list is newest first by creation, not by publication, so every entry is compared. A draft has no date and never counts.
+  if (!Array.isArray(list) || !list.length || !list.every(r => r && typeof r.tag_name === 'string'
+    && (r.draft === true || (typeof r.published_at === 'string' && Number.isFinite(Date.parse(r.published_at)))))) {
+    throw new Error('GitHub releases: invalid response shape');
+  }
+  checked++;
+  const newer = list.filter(r => Date.parse(r.published_at) > Date.parse(OPENROCKET_RELEASE_SEEN.publishedAt));
+  if (!newer.length) { say(`  ok   ${OPENROCKET_RELEASE_SEEN.tag} is still the newest release`); return; }
+  const names = newer.map(r => `${r.tag_name} (${r.published_at.slice(0, 10)}${r.prerelease ? ', a test release' : ''})`).join(', ');
+  flag(`OpenRocket has published ${names} since ${OPENROCKET_RELEASE_SEEN.tag}. Read its notes, its file format and what it changes in the calculations, then set OPENROCKET_RELEASE_SEEN.`);
+  notes.push(`new OpenRocket release: ${names}`);
 }
 
 /**
@@ -1027,6 +1053,7 @@ export const DEFAULT_CHECKS = [
   [checkCorrections, '1. openrocket-database rows this app corrects', ['GitHub']],
   [checkWatch, '2. openrocket-database rows we watch but do NOT correct', ['GitHub']],
   [checkHead, '3. openrocket-database HEAD', ['GitHub']],
+  [checkOpenRocketReleases, '3a. OpenRocket releases', ['GitHub']],
   [checkMaterials, '3. OpenRocket 24.12 built-in materials', []],
   // Its probe and metadata need thrustcurve.org; it handles a stop itself and runs its local checks.
   [checkThrustCurve, '4. ThrustCurve API and the bundled motor catalogue', []],

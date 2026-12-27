@@ -333,3 +333,24 @@ it.each([1, 2])('Round1 notes pluralise each repair count (%i) in one trimmed-na
   expect(notes).toEqual([`Document materials: ${count} invalid ${noun} removed (known kind, 1–80 character name, finite density greater than zero required); `
     + `${count} duplicate ${noun} removed; ${count} ${noun} omitted past the limit of 256; ${count} unknown ${count === 1 ? 'group' : 'groups'} removed.`]);
 });
+
+it('reads the five-field form of OpenRocket 26.11: a shear modulus stands before the group', () => {
+  // Material.fromStorableString, 26.11: a fourth field that is a number is the modulus, the fifth the group; else the fourth is the group.
+  const read = (line: string) => importOrk(desktop(entry(line)));
+  const group = (line: string) => read(line).tree.documentMaterials;
+  expect(group('BULK|Balsa|170.0|2.3E8|Woods')).toEqual([{ kind: 'bulk', name: 'Balsa', density: 170, group: 'Woods' }]);
+  expect(group('BULK|Mine|170.0|0.0|Custom')).toEqual([{ kind: 'bulk', name: 'Mine', density: 170, group: 'Custom' }]);
+  expect(group('BULK|Old|170.0|Woods')).toEqual([{ kind: 'bulk', name: 'Old', density: 170, group: 'Woods' }]);
+  expect(group('BULK|Bare|170.0')).toEqual([{ kind: 'bulk', name: 'Bare', density: 170 }]);
+  expect(group('BULK|No group|170.0|2.3E8')).toEqual([{ kind: 'bulk', name: 'No group', density: 170 }]);
+  expect(materialNotes(read('BULK|Balsa|170.0|2.3E8|Woods').notes)).toEqual([]);
+  expect(materialNotes(read('BULK|Odd|170.0|0.0|Concrete').notes)).toEqual(['Document materials: 1 unknown group removed.']);
+});
+
+it('reads the three groups that replaced Threads and lines in 26.11 as that group, which the saved 1.10 file has', () => {
+  for (const name of ['Elastics', 'Kevlars', 'Nylons']) {
+    const opened = importOrk(desktop(entry(`LINE|Cord|0.0018|0.0|${name}`)));
+    expect(opened.tree.documentMaterials).toEqual([{ kind: 'line', name: 'Cord', density: 0.0018, group: 'ThreadsLines' }]);
+    expect(exportOrk({ name: 'x', tree: opened.tree })).toContain('LINE|Cord|0.0018|ThreadsLines');
+  }
+});

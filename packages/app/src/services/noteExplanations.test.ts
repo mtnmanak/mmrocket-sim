@@ -104,14 +104,15 @@ it('explains a too wide nozzle exit without calling a nozzle extension impossibl
   expect(remedy).toContain('For a cluster, type the one exit');
 });
 
-it('explains every import note code emitted by services', () => {
+it('explains every import note code the app can emit, wherever its producer lives', () => {
   const codes = new Set<string>();
-  for (const file of readdirSync(new URL('.', import.meta.url), { recursive: true, encoding: 'utf8' })) {
-    if (!/\.tsx?$/.test(file) || /\.test\.tsx?$/.test(file) || file === 'noteExplanations.ts') continue;
-    const source = readFileSync(new URL(file.replace(/\\/g, '/'), import.meta.url), 'utf8');
+  for (const file of readdirSync(new URL('..', import.meta.url), { recursive: true, encoding: 'utf8' })) {
+    if (!/\.tsx?$/.test(file) || /\.test\.tsx?$/.test(file) || /noteExplanations\.ts$/.test(file) || /[\\/]?changelog/.test(file)) continue;
+    const source = readFileSync(new URL(`../${file.replace(/\\/g, '/')}`, import.meta.url), 'utf8');
     for (const [code] of source.matchAll(/\bI\d{2}\.[a-z-]+\b/g)) codes.add(code);
   }
   expect(codes.has('I03.ignored-components')).toBe(true);
+  expect(codes.has('I05.mass-component-parts')).toBe(true); // from tree/
   expect([...codes].filter(code => !NOTE_EXPLANATIONS.has(code))).toEqual([]);
   for (const code of codes) {
     expect(explanationFor(code).meaning.length, code).toBeGreaterThan(20);
