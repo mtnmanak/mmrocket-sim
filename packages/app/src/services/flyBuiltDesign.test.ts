@@ -582,7 +582,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
     expect(runArg().flightConfig).toBe('Windy day');
   });
 
-  it('labels the unnamed configuration from ignited motors and names unresolved assignments separately', async () => {
+  it('BX26-5 names installed motors in an unnamed configuration and lists unresolved assignments separately', async () => {
     const input = recorded();
     input.tree = structuredClone(input.tree);
     input.tree.components[1]!.children![0]!.children!.push({ type: 'innertube', id: 'm-unresolved', motorMount: true });
@@ -595,7 +595,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
       unmatchedRefs: { 'm-unresolved': { designation: 'Unresolved Z999', manufacturer: 'Unknown', diameter: 0.018, length: 0.07, delay: 5 } } };
     await flyBuiltDesign(input);
     expect(runArg().flightConfigId).toBe('c1');
-    expect(runArg().flightConfig).toBe('[J350-14]');
+    expect(runArg().flightConfig).toBe('[2\u00d7 H128-10, J350-14]');
     expect(runArg()).toHaveProperty('unresolvedMotors', ['Unresolved Z999']);
   });
 
@@ -622,6 +622,27 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
     expect(runArg().batchMounts?.map(m => m.ignition)).toEqual(['never', undefined]);
   });
 
+  it('S7a-7 keeps a late stage’s nozzle stamp and qualifies its pressure-thrust note', async () => {
+    const input = recorded({ aeroMode: 'supersonic', supersonic: true });
+    input.tree = structuredClone(input.tree);
+    input.tree.components[0]!.name = 'Upper | stage';
+    input.tree.components[1]!['nozzleExitDiameter'] = 0.01;
+    Object.assign(input.built.rocket, recordingHandle(0.4, [
+      { type: 'IGNITION', time: 0, motorMountId: 'm-boo' },
+      { type: 'GROUND_HIT', time: 5 },
+      { type: 'IGNITION', time: 8, motorMountId: 'm-sus' },
+    ]));
+    vi.mocked(buildSimRun).mockImplementationOnce(realBuildSimRun);
+    const { run } = await flyBuiltDesign(input);
+    expect(run.nozzleStages).toEqual(['Upper | stage', 'Booster']);
+    expect(run.flownCurves).toHaveLength(1);
+    const notes = commentsOf(run).map(n => n.text);
+    expect.soft(notes).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^Thrust was corrected for ambient pressure: Booster carries/),
+    ]));
+    expect(notes).toContain('Nozzle exit configured for Upper / stage. No motor on that stage ignited in flight.');
+  });
+
   it('r2 trusts recorded ignition IDs over the configured ignition and uses that motor’s scalars', async () => {
     const input = recorded();
     const booster = input.derived.assigned[1]![1];
@@ -629,7 +650,7 @@ describe('flyBuiltDesign hands buildSimRun what onLaunch handed it', () => {
     booster.meta = { ...booster.meta, manufacturer: 'Test booster maker' };
     Object.assign(input.built.rocket, recordingHandle(0.4, [{ type: 'IGNITION', time: 0, motorMountId: 'm-boo' }]));
     await flyBuiltDesign(input);
-    expect(runArg().flightConfig).toBe('[J350-14]');
+    expect(runArg().flightConfig).toBe('[2\u00d7 H128-10, J350-14]');
     expect(runArg().primaryMountId).toBe('m-boo');
     expect(runArg().motor.diameter).toBe(0.054);
     expect(runArg().meta?.manufacturer).toBe('Test booster maker');
@@ -918,6 +939,73 @@ const fixture = (name: string): ArrayBuffer => {
 };
 
 describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number', () => {
+  const stagedDesign = () => {
+    const base = defaultTree();
+    const upper = base.components[0]!;
+    upper.name = 'Upper | stage';
+    upper['nozzleExitDiameter'] = 0.008;
+    const { tree: staged, newId } = addStage(base);
+    const lower = findNode(staged, newId)!;
+    lower.name = 'Lower stage';
+    lower['separationEvent'] = 'never';
+    lower['nozzleExitDiameter'] = 0.008;
+    const tree = addChild(staged, newId, {
+      type: 'bodytube', id: 'lower-body', length: 0.1, outerRadius: 0.0124, thickness: 0.0003,
+      children: [{ type: 'innertube', id: 'lower-mount', name: 'Lower mount', motorMount: true,
+        length: 0.07, outerRadius: 0.0095, thickness: 0.0003 }],
+    });
+    return { tree, upperMount: motorMounts(base)[0]!.id! };
+  };
+
+  it.each(['never', 'launch'] as const)('BX26-5 records both configured motors with upper ignition set to %s', async event => {
+    const { tree, upperMount } = stagedDesign();
+    const c6 = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const motors: Record<string, MountMotor> = {
+      [upperMount]: { ...c6, ignition: { event, delay: event === 'launch' ? 1000 : 0 } },
+      'lower-mount': { ...c6, ignition: { event: 'launch', delay: 0 } },
+    };
+    const config = { id: 'two-motors', name: null, isDefault: true, motors,
+      ignitions: { [upperMount]: motors[upperMount]!.ignition, 'lower-mount': motors['lower-mount']!.ignition } };
+    const { result, run } = await simulateDesign(blank(tree, motors, {
+      activeConfigId: config.id, savedConfigs: [config],
+      ...(event === 'launch' ? { launch: { ...DEFAULT_CONDITIONS, maxFlightTimeS: 1 } } : {}),
+    }), { aero: CLASSIC });
+    expect(result.events).toContainEqual(expect.objectContaining({ type: 'IGNITION', motorMountId: 'lower-mount' }));
+    expect(result.events).not.toContainEqual(expect.objectContaining({ type: 'IGNITION', motorMountId: upperMount }));
+    const expectedName = savedConfigLabel(config, tree);
+    expect.soft(run.flightConfig).toBe(expectedName);
+    const { headers, rows } = runsToTable([run]);
+    expect.soft(rows[0]?.[headers.indexOf('Flight config')]).toBe(expectedName);
+    expect(run.batchMounts?.find(m => m.mountId === upperMount)?.ignition).toBe(event === 'launch' ? 'flight-stopped' : 'never');
+    expect(commentsOf(run).map(n => n.text)).toContain('Nozzle exit configured for Upper / stage. No motor on that stage ignited in flight.');
+  }, 30000);
+
+  it('BX26-6 labels a stopped flight whose Automatic motor has an empty stage below', async () => {
+    const { tree, upperMount } = stagedDesign();
+    const c6 = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const { result, run } = await simulateDesign(blank(tree, {
+      [upperMount]: { ...c6, ignition: { event: 'automatic', delay: 0 } },
+    }), { aero: CLASSIC });
+    expect(result.events).toContainEqual(expect.objectContaining({ type: 'SIM_ABORT', cause: 'NO_MOTORS_FIRED' }));
+    expect(run.batchMounts?.find(m => m.mountId === upperMount)?.ignition).toBe('never');
+    expect(runsToCsv([run])).toContain('(never ignites)');
+  }, 30000);
+
+  it('BX26-10 withholds apogee time for a pad abort saved before main-flight events', async () => {
+    const tree = defaultTree();
+    const core = motorMounts(tree)[0]!.id!;
+    const c6 = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const { run } = await simulateDesign(blank(tree, {
+      [core]: { ...c6, ignition: { event: 'never', delay: 0 } },
+    }), { aero: CLASSIC });
+    expect(run.mainFlightEvents?.apogee).toBe(false);
+    const legacy = { ...run, mainFlightEvents: undefined };
+    expect(legacy.timeToApogee!).toBeLessThan(legacy.totalFlightTime!);
+    addRuns([legacy]);
+    const { headers, rows } = runsToTable(loadRuns());
+    expect(rows[0]?.[headers.indexOf('Time to apogee (s)')]).toBe('');
+  }, 30000);
+
   it('matches both finish apogees to independent flights and keeps the primary run intact', async () => {
     const makeFinish = (tree: RocketTree, finish: string): RocketTree => {
       const visit = (node: ComponentNode): ComponentNode => ({

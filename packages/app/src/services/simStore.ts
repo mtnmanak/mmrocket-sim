@@ -9,7 +9,7 @@ import { BAROMETRIC_ALTITUDE_LABEL } from './barometricAltitude.js';
 import { validFlownCurveReport } from './flownCurves.js';
 import { commentAcksAlign, deploymentSpeedBasisLabel, deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, hasPositionKeys, incompleteFlightWarning, missedDeploymentWithUnavailableSpeed, normalizeRunCommentTypes, reachedApogeeAt, reconcileRunStability, runSafetyLimitsText, runStabilityState, runStoppedEarly, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
 import { flownMaxFlightTimeS, MAX_FLIGHT_TIME_S_RANGE } from './launchConditions.js';
-import { isAeroModel } from './aeroProvenance.js';
+import { isAeroModel, validHybridBand } from './aeroProvenance.js';
 import { batchRodExitSpeedLabel, railNeeded, railNeededResultCell, railNeededHeader } from './railNeeded.js';
 import { createWarningMergeBudget, mergeImportedWarnings, mergeStoredWarnings, sameStoredFlight, summaryFingerprint, summaryOf, upgradedLastBurnoutDelay, upgradedOpeningSpeed, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
 import { warningKeysCell } from './simWarnings.js';
@@ -240,8 +240,7 @@ export function loadRuns(): SimRun[] {
       if (r.rogersKbf !== undefined && typeof r.rogersKbf !== 'boolean') delete r.rogersKbf;
       if (r.recommendedDelayS != null && !Number.isFinite(r.recommendedDelayS)) r.recommendedDelayS = null;
       if (r.weathercockRisk != null && !['low', 'moderate', 'high'].includes(r.weathercockRisk)) r.weathercockRisk = null;
-      if (r.hybridBand !== undefined && (!Array.isArray(r.hybridBand) || r.hybridBand.length !== 2
-        || !r.hybridBand.every(Number.isFinite))) delete r.hybridBand;
+      if (!validHybridBand(r.hybridBand)) delete r.hybridBand;
       if (typeof r.comments !== 'string') {
         r.comments = '';
         delete r.commentLevels;
@@ -300,6 +299,8 @@ export function loadRuns(): SimRun[] {
         && !Number.isFinite(r.lastBurnoutOptimalDelayS)) delete r.lastBurnoutOptimalDelayS;
       if (r.lastDeploymentGroundSpeed !== undefined && r.lastDeploymentGroundSpeed !== null
         && (!Number.isFinite(r.lastDeploymentGroundSpeed) || r.lastDeploymentGroundSpeed < 0)) delete r.lastDeploymentGroundSpeed;
+      if (r.storedDeploymentBasis !== undefined && r.storedDeploymentBasis !== 'last-ground-speed'
+        && r.storedDeploymentBasis !== 'unknown') r.storedDeploymentBasis = 'unknown';
       // A stored run keeps the limits it was judged against, even above today's editing caps (v0.229 notes claim check).
       const advice = normalizeFlightAdvisories(r.advisoryLimits, { recorded: true });
       if (advice) r.advisoryLimits = advice;
@@ -934,10 +935,21 @@ function buildColumns(u: UnitSelection | undefined, railThreshold: number | unde
   ['Batch other mounts', batchOtherMountsText],
   ['Motor count scope', r => completeBatchCount(r) !== null ? 'installed in complete flight' : motorCountScope(r)],
   ['Guide-exit value sources', guideExitValueSources],
-  ['Deployment velocity source', r => r.importedSummary && Number.isFinite(r.velocityAtDeployment)
-    ? r.storedDeploymentBasis === 'last-ground-speed' ? 'Imported summary (ground speed at last deployment)'
-      : r.storedDeploymentBasis !== 'unknown' && r.lastDeploymentGroundSpeed !== undefined ? 'Imported summary (first-opening airspeed)'
-        : 'Imported summary (basis and device unknown)' : ''],
+  ['Deployment velocity source', r => {
+    if (!Number.isFinite(r.velocityAtDeployment)) return '';
+    if (r.importedSummary) {
+      if (r.storedDeploymentBasis === 'last-ground-speed') return 'Imported summary (ground speed at last deployment)';
+      return r.storedDeploymentBasis !== 'unknown' && r.lastDeploymentGroundSpeed !== undefined
+        ? 'Imported summary (first-opening airspeed)' : 'Imported summary (basis and device unknown)';
+    }
+    if (r.storedDeploymentBasis !== 'unknown') return '';
+    const basis = r.deployments?.[0]?.openingSpeedBasis;
+    if (basis === 'vertical') return 'Vertical speed (airspeed unavailable)';
+    if (basis === 'ground' || (basis === undefined && r.velocityAtDeployment === r.lastDeploymentGroundSpeed)) {
+      return 'Ground speed (airspeed unavailable)';
+    }
+    return 'Deployment speed (basis unavailable)';
+  }],
   ['Reported motor', reportedLaunchMotor],
   ['First booster branch', firstBoosterBranch],
   ['All booster landings OK', r => {

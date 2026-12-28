@@ -445,7 +445,18 @@ it('S3a-5 describes a Batch exit as configured when no motor ignited', () => {
   const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Unlit batch',
     execMs: 1, batch: true, nozzleStages, aeroModel: 'classic', rogersKbf: true });
   expect(run.nozzleStages).toEqual(nozzleStages);
-  expect(run.comments).toContain('Nozzle exit configured for Stage.');
+  expect(run.comments).toContain('Nozzle exit configured for Stage. Corrections apply while motors on the stage produce thrust.');
+  expect(run.comments).not.toContain('Thrust was corrected for ambient pressure');
+});
+
+it('S7a-7 describes a Batch exit as configured when its only ignition came after landing', () => {
+  const result = fakeResult();
+  result.events = [{ type: 'GROUND_HIT', time: 5 }, { type: 'IGNITION', time: 8, motorMountId: 'late' }];
+  const nozzleStages = ['Stage'];
+  const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Late Batch ignition',
+    execMs: 1, batch: true, nozzleStages, aeroModel: 'classic', rogersKbf: true });
+  expect(run.nozzleStages).toEqual(nozzleStages);
+  expect(run.comments).toContain('Nozzle exit configured for Stage. No motor on that stage ignited in flight.');
   expect(run.comments).not.toContain('Thrust was corrected for ambient pressure');
 });
 
@@ -3619,6 +3630,14 @@ describe('WIND IS NOT AN OPENING SHOCK (services-rest-1)', () => {
     result.series.velocity[result.series.time.indexOf(opening.time)] = 30;
     const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'DD', execMs: 1 });
     expect(run.deployments[0]!.openingSpeedBasis).toBe('ground');
+    const { headers, rows } = runsToTable([
+      run,
+      { ...run, deployments: [{ ...run.deployments[0]!, openingSpeedBasis: 'vertical' }] },
+      { ...run, deployments: [], lastDeploymentGroundSpeed: null },
+      { ...run, storedDeploymentBasis: undefined },
+    ]);
+    expect(rows.map(row => row[headers.indexOf('Deployment velocity source')]))
+      .toEqual(['Ground speed (airspeed unavailable)', 'Vertical speed (airspeed unavailable)', 'Deployment speed (basis unavailable)', '']);
     expect(run.comments).toMatch(/Drogue opens.*The opening check uses the ground speed fallback\./);
   });
 

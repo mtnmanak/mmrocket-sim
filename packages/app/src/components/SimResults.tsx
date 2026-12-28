@@ -27,7 +27,7 @@ import {
   isStabilityCaution, runStabilityState, WIND_BLOWS_TOWARD_DEG,
   storedDeploymentSpeedLabel, type DeploymentReport, type DeploymentVerdict, type SimRun,
 } from '../services/simReport.js';
-import { clearRuns, deleteRun, restoreRun, runsToCsv, runsToTable, type RunReportPatch } from '../services/simStore.js';
+import { clearRuns, deleteRun, persistFailed, restoreRun, runsToCsv, runsToTable, type RunReportPatch } from '../services/simStore.js';
 import { flightNotes } from '../services/flightNotes.js';
 import { NotesBlock } from './NotesBlock.js';
 import { previousNotes } from '../services/noteArrangement.js';
@@ -687,14 +687,22 @@ export function SimHistory({
   const runName = (r: SimRun) => [r.rocket, runMotorName(r)].filter(Boolean).join(' ');
   const removeRun = (r: SimRun) => {
     const i = runs.findIndex((x) => x.id === r.id);
-    setUndo({ run: r, beforeId: runs[i + 1]?.id ?? null });
-    onRunsChange(deleteRun(r.id));
+    const remaining = deleteRun(r.id);
+    if (!persistFailed()) setUndo({ run: r, beforeId: runs[i + 1]?.id ?? null });
+    onRunsChange(remaining);
   };
   const undoLine = <div role="status" className={undo ? undefined : 'sr-only'}>{undo && (
     <p className="comp-stats" style={{ margin: '6px 0 0' }}>
       {runName(undo.run) ? `Deleted run ${runName(undo.run)}.` : 'Deleted a run.'}{' '}
       <button ref={undoRef} className="file-btn" aria-label={`Undo: put back run ${runName(undo.run)}`.trim()}
-        onClick={() => { restoreUndoFocus.current = true; onRunsChange(restoreRun(undo.run, undo.beforeId)); setUndo(null); }}>
+        onClick={() => {
+          const restored = restoreRun(undo.run, undo.beforeId);
+          if (!persistFailed()) {
+            restoreUndoFocus.current = true;
+            setUndo(null);
+          }
+          onRunsChange(restored);
+        }}>
         Undo
       </button>{' '}
       <button className="file-note-dismiss" aria-label="Dismiss" onClick={() => { restoreUndoFocus.current = true; setUndo(null); }}>×</button>
@@ -853,8 +861,9 @@ export function SimHistory({
                   || (r.deployments ?? []).some((d) => descentVerdict(d, safety) === 'caution')
                   || (r.branches ?? []).some((b) => b.deployments?.some((d) => descentVerdict(d, safety) === 'caution'))
                   || isStabilityCaution(stability));
-                const checksUnavailable = r.importedSummary || (invalidChecks.size > 0 && !unsafe && !caution);
-                const partialChecks = invalidChecks.size > 0 && (unsafe || caution);
+                const missingChecks = invalidChecks.size > 0 || r.simWarnings?.some(w => w.key === 'StoredWarningsUnavailable');
+                const checksUnavailable = r.importedSummary || (missingChecks && !unsafe && !caution);
+                const partialChecks = missingChecks && (unsafe || caution);
                 // A tab stop and Enter/Space, not a bare onClick. `onSelect` is
                 // the ONLY path that loads a stored run into the launch report,
                 // so with a mouse-only row a keyboard user could reach the ✕

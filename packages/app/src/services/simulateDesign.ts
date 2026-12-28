@@ -14,7 +14,10 @@ import { effectiveAero } from '../prefs/aeroChoice.js';
 import { DEFAULT_PREFS } from '../prefs/preferences.js';
 import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import type { OrkMotorRef } from './orkFile.js';
-import { hasIgnitionSourceStage, isOnLaunchStage, launchMountOf, motorisedStagesWithNozzle, motorMountPaths, mountMotorCount, stageRecoveryById, stagesWithRecoveryDevice  } from '../tree/treeModel.js';
+import {
+  hasIgnitionSourceStage, ignitionChargeContext, isOnLaunchStage, kernelStageIdByNode, launchMountOf, missingIgnitionCharge,
+  motorisedStagesWithNozzle, motorMountPaths, mountMotorCount, stageRecoveryById, stagesWithNozzle, stagesWithRecoveryDevice,
+} from '../tree/treeModel.js';
 import { APP_VERSION } from '../version.js';
 import { LEGACY_PAD_MASS_KEY } from './hardwareMass.js';
 import { buildDesign, designSafetyInfo, KERNEL_HANDLES, type BuildHandle, type BuiltDesign, type HandleFactory } from './buildDesign.js';
@@ -241,6 +244,9 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const motorDisplayManufacturer = primary.meta.manufacturer === 'EX' && displayMaker !== 'EX' && displayMaker !== ''
     ? displayMaker : undefined;
   const stoppedEarly = flightStoppedEarly(res);
+  const charges = stoppedEarly ? ignitionChargeContext(tree, installed) : undefined;
+  const cannotIgnite = (id: string, event: string) => knownUnlitIgnition(event, !hasIgnitionSourceStage(tree, id))
+    || missingIgnitionCharge(tree, id, event, installed, undefined, charges) !== undefined;
   const frozenMounts = installedNames ? installed.map(([id, motor], i) => {
     const entry = purchasedEntries[i]!;
     const maker = recordedExManufacturer(entry.manufacturerAbbrev, displayMotorManufacturer(entry));
@@ -249,7 +255,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
       motor: installedNames[i]!, count: mountMotorCount(tree, id),
       ...(maker === undefined ? {} : { motorDisplayManufacturer: maker }),
       ...(!firingIds.has(id) ? { ignition: ignition.afterLanding.has(id) ? 'after-landing' as const
-        : stoppedEarly && !knownUnlitIgnition(motor.ignition.event, !hasIgnitionSourceStage(tree, id))
+        : stoppedEarly && !cannotIgnite(id, motor.ignition.event)
           ? 'flight-stopped' as const : 'never' as const } : {}),
     };
   }) : undefined;
@@ -263,15 +269,20 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   };
   const flownFiring = firing.map(named);
   const branchMotors = stageMotorInfo(tree, flownFiring, stageList);
-  const configMotors = firing.length > 0 ? firing : installed;
-  const configLabel = () => noteText(savedConfigLabel({ ...activeConfig!, name: null, motors: Object.fromEntries(configMotors),
-    unmatched: undefined, unmatchedRefs: undefined }, tree, (motor, id) => configNames.get(id) ?? motor.label));
+  const partlyLit = firing.length > 0 && firing.length < installed.length;
+  const configLabel = () => noteText(savedConfigLabel({ ...activeConfig!, name: null, motors: Object.fromEntries(installed),
+    unmatched: undefined, unmatchedRefs: undefined }, tree, partlyLit ? undefined : (motor, id) => configNames.get(id) ?? motor.label));
   const ignitionDisclosure = !firing.length && installed.length
     ? ignition.afterLanding.size ? ' · no ignition in flight' : ' · did not ignite'
     : '';
   const flightConfig = configName === undefined ? (assigned.length ? 'working settings' : 'none')
     : configName || configLabel() + ignitionDisclosure;
   const flownModel = { aeroModel: aeroModelFor(aeroMode, usedSupersonic), rogersKbf: rogersKbfFor(effectiveKbf, usedSupersonic) };
+  const stageOf = kernelStageIdByNode(tree);
+  const installedStages = new Set(installed.map(([id]) => stageOf.get(id)));
+  const firingStages = new Set(firing.map(([id]) => stageOf.get(id)));
+  const configuredExits = stagesWithNozzle(tree).filter(stage => installedStages.has(stage.id));
+  const unlitExits = configuredExits.filter(stage => !firingStages.has(stage.id));
   // The configuration identity and override tuples were captured before flight.
   let scanWindReserve: WindReserveScan | undefined;
   const includeWindReserve = input.reportSeries !== 'summary' && (input.windReserve || input.deferWindReserve);
@@ -341,14 +352,12 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     // What the kernel was handed for each chute — so the report can state
     // the coefficient the verdict rests on, not just the device's name.
     flownRecovery: built.flownRecovery,
-    // Which stages flew a nozzle AND a motor that can burn, so the report
-    // can say the flown thrust is not the published curve (2026-09-08).
-    // Motorised, not merely nozzle-bearing: the kernel's own gate is
-    // `getThrust(t) > 0`, so a nozzle on a stage the flown configuration
-    // left empty bought exactly nothing and must not be named as
-    // corrected. Names only: whether the term was LIVE is decided from
-    // the two model stamps above, which is the rest of that gate.
+    // Matching keeps the nozzle stamp. The report uses the in-flight receipt.
     nozzleStages: motorisedStagesWithNozzle(tree, metricMotors).map((s) => s.name),
+    ...(unlitExits.length ? { nozzleReport: {
+      applied: configuredExits.filter(stage => firingStages.has(stage.id)).map(stage => stage.name),
+      unlit: unlitExits.map(stage => stage.name),
+    } } : {}),
     ...(input.nozzleTerms ? { nozzleTerms: input.nozzleTerms } : {}),
     recoveryStages: stagesWithRecoveryDevice(tree),
     recoveryByStage: stageRecoveryById(tree),
