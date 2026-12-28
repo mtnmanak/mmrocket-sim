@@ -1,5 +1,5 @@
 {
-  "version": "0.273",
+  "version": "0.274",
   "released": "2026-12-27",
-  "note": "The run table is saved under the name of the rocket, with date and time."
+  "note": "Flights stay marked Current after you save a design and open it again. More exports have the date and time in their name."
 }

@@ -40,6 +40,25 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.274",
+    "date": "2026-12-27",
+    "title": "Flights stay current after a save; more export names with date and time",
+    "summary": [
+      "A flight now stays marked Current when you save the design as .ork and open that file again. Before, it often read Changed although nothing had changed: in 90 of 152 test designs, with the same altitude in every one of them. Flights made with v0.273 or earlier cannot be recognised in this way. Launch once more if you need the mark.",
+      "Flight data, the drag table, Batch results and the flight-data bundle now carry the date and time in their file name, after the name of the rocket, for example Falcon_98-flight-data-2026-12-27_1641.csv.",
+      "Design files that were built to use up memory or time are now refused with a sentence that says why. The 202 design files used for testing open as before.",
+      "No flight changes in this version."
+    ],
+    "items": [
+      "FLIGHTS STAY CURRENT AFTER A SAVE. Saved simulations says of each flight whether it still matches the open design: Current or Changed. After Save .ork and opening that file, many flights read Changed, with the design or the launch conditions as the reason, although nothing had changed. The file states figures that the design had left open, such as the density of a material or the standard time step, and a temperature or pressure comes back with another last digit. Of the 152 test designs that fly, 90 were marked wrongly, and the second flight reached the same altitude to the last digit in all of them. Now the app compares the design as the file states it, and the launch conditions as numbers. Now none of the 152 is marked wrongly. A changed part, motor, weighed mass, nozzle exit, recovery setting or wind still reads Changed. The same goes for rows from Batch.",
+      "WHAT FOLLOWS FROM IT. Charts of such a flight can be shown again after the reopening. When you save the reopened design once more, the results of the flight and its Auto delay go into the file again. A flight made with v0.273 or earlier does not hold the new record, so it can still read Changed after a reopening. Launch the design once more to get a flight that matches.",
+      "EXPORT NAMES. Since v0.273 the run table is saved under the rocket with the date and time of the export. Flight data (.csv and .xlsx), the drag table, the Batch table and the flight-data bundle now follow, so a second export no longer becomes “(1)”: Falcon_98-flight-data-2026-12-27_1641.csv, Falcon_98-drag-table-2026-12-27_1641.csv, Falcon_98-batch-2026-12-27_1641.xlsx. The Batch table used to begin with “batch-”; now the rocket comes first there too, and an incomplete sweep still ends in “-partial”. Design files, templates and files for printing keep their names.",
+      "FILES THAT WERE BUILT TO BLOCK THE APP. A design file can be written so that opening it uses up the memory of the browser or takes minutes. Six ways to do that are closed: in the directory of a ZIP file, in the IDs of flight configurations, in the motors stored in an .ork, and in the simulations and part names of a RockSim file. The app now refuses such a file with a sentence that names the limit, or shortens a very long part name in the notes. The 202 design files used for testing open, save and open again exactly as before. One limit can concern a real design: motors of your own with very many thrust points count once for every mount and flight configuration that uses them. A motor file with 24,000 points fits about 150 times. The user guide lists the limits.",
+      "ROCKSIM FILES WITH VERY MANY SIMULATIONS. Some of them were refused because the app compared the recovery settings of every simulation with those of every other. It now compares only what a simulation changes, so such a file can open.",
+      "NO FLIGHT CHANGES. The physics engine and its inputs are the same as in v0.273."
+    ]
+  },
+  {
     "version": "0.273",
     "date": "2026-12-27",
     "title": "The run table’s file name gives the rocket and the time",
