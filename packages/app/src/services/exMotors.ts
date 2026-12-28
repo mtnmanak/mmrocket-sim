@@ -1099,8 +1099,8 @@ export function parseEng(text: string, notes?: string[], units: UnitSelection = 
     const line = raw.trim();
     if (!line || line.startsWith(';')) continue;
     const tok = line.split(/\s+/);
-    // ENG-NOMAKER-1: OpenMotor omits the seventh field for an unknown maker.
-    const makerless = tok.length === 6
+    // ENG-NOMAKER-1: OpenMotor omits the seventh field for an unknown maker. A row of six numbers is no header: a motor has a name.
+    const makerless = tok.length === 6 && !Number.isFinite(parseDecimal(tok[0]))
       && [tok[1], tok[2], tok[4], tok[5]].every(field => Number.isFinite(parseDecimal(field)))
       && raspDelayTokens(tok[3]!).split(',').every(delay => /^p$/i.test(delay) || Number.isFinite(parseDecimal(delay)));
     if (tok.length >= 7 || makerless) {

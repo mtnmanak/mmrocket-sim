@@ -73,7 +73,7 @@ B6 18 70 0-4-6 0.00624 0.01935 Estes
 `;
 
 describe('ENG-NOMAKER-1 makerless RASP headers', () => {
-  it.each(['P', '0-4-6', '3.5-7-P'])('imports a six-field OpenMotor header with delays %s', delays => {
+  it.each(['P', 'p', '0-4-6', '3.5-7-P'])('imports a six-field OpenMotor header with delays %s', delays => {
     const text = `J510Expanded 38.100076 584.000508 ${delays} 0.675628 0.750628 \n0 0\n0.5 10\n1 0\n`;
     const notes: string[] = [];
     const [motor] = parseEng(text, notes);
@@ -92,8 +92,13 @@ describe('ENG-NOMAKER-1 makerless RASP headers', () => {
 
   it.each(['This folder stores my motor files', 'Name 18 70 delay 0.01 0.02',
     'Name 18 70 5-unknown 0.01 0.02', 'Name 18 70 P low 0.02',
-    'Name 18 70 P 0.01 high', '0.1 12'])('continues to refuse %s as the first header', line => {
+    'Name 18 70 P 0.01 high', 'Name wide 70 P 0.01 0.02', 'Name 18 long P 0.01 0.02', 'Name 18 70 - 0.01 0.02',
+    '0.5 18 70 4 0.01 0.02', '0.1 12'])('continues to refuse %s as the first header', line => {
     expect(() => parseEng(line + '\n0.1 12\n1 0\n')).toThrow(/^Not a RASP header line/);
+  });
+
+  it('keeps a row of six numbers inside a motor a bad data line, not another motor', () => {
+    expect(() => parseEng('X99 18 70 P 0.01 0.02 Test\n0.1 12\n0.5 18 70 4 0.01 0.02\n1 0\n')).toThrow(/^Bad data line/);
   });
 });
 

@@ -67,6 +67,12 @@ it.each([
   }
 });
 
+it.each(['', '<Dia>0</Dia>', '<Dia>wide</Dia>'])('RKT-POLY-1 says nothing about sides across an unknown diameter (%s)', dia => {
+  const r = importRkt(xml(chute('1').replace('<SideCount>0</SideCount>', '<SideCount>6</SideCount>').replace(/<Dia>[^<]*<\/Dia>/, dia)));
+  expect(r.noteTiers!.some(n => n.kind === 'I03.polygon-canopy')).toBe(false);
+  expect(r.notes.join(' ')).not.toContain('NaN');
+});
+
 it.each([0, 30])('RKT-POLY-1 keeps known mass and area through a catalogue link (hole: %i mm)', hole => {
   const part = chute('2', '<KnownMass>20</KnownMass><UseKnownMass>1</UseKnownMass><PartMfg>Test</PartMfg><PartNo>Canopy</PartNo>')
     .replace('<SideCount>0</SideCount>', '<SideCount>4</SideCount>')
