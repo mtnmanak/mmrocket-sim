@@ -1434,8 +1434,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // file; two are the "<" of a tag and the ">" of a selector that tell who wrote a file. rasaeroFile.test covers ignition before,
     // at and after separation, separation before, at and after the charge, and a flight of each.
     // CDX1-NAMES-1: the unchecked-name notice compares with the motor list.
-    // App.save covers it.
-    'services/rasaeroFile.ts': 310,
+    // App.save covers it. The case fit moved with the shared CDX1 name matcher.
+    'services/rasaeroFile.ts': 309,
     // CDX1-STAGE-1: in a design an older version opened, a separation delay above zero, and the ignition before or after it.
     // cdx1StagingCheck.test covers separation at 0 s, ignition before it, exactly at it and after it. No flight changed.
     'services/cdx1StagingCheck.ts': 7,
@@ -1505,7 +1505,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/importFinOutline.ts': 2,
     // W1E r3 S1c-b6 / S5-b4: the casing-fit predicate uses noticeEqual at the
     // existing 1 mm allowance. MotorBrowser and otherMountLoad test a wall-derived bore.
-    'services/motorDb.ts': 2,
+    // CDX1-NAMES-2: the moved RASAero case comparison keeps its existing tolerances.
+    // rasaeroMotorImport exercises both fitting and non-fitting cases.
+    'services/motorDb.ts': 3,
     // W1E r2 S5-b4: noticeEqual keeps the existing 1 mm peer boundary inclusive
     // despite subtraction roundoff. otherMountLoad tests the boundary and an overage.
     // W1E r4 S5-b4 restores integer bore grouping and drops its noticeEqual call.
@@ -1592,7 +1594,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // OR2611-2: + 1 explains parts moved out of a mass component; OR2611-7: + 1 the polygon canopy. Help text, no measured pair.
     // CDX1-STAGE-1: + 3, meaning and remedy for the staging delay of an older import and of an older .CDX1. Help text, no measured pair.
     // RKT-POLY-1 drops the OpenRocket version number from the canopy help.
-    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 3 - 1,
+    // CDX1-NAMES-2: + 1 lists the retry advice for the unavailable motor names. No physical limit in the note.
+    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 3 - 1 + 1,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     // W3H S4a-g3 reuses the unit-aware limit text for restored and edited

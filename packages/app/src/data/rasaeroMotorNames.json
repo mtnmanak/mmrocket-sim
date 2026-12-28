@@ -1,5 +1,5 @@
 {
-  "source": "OpenRocket 24.12 (GPL-3.0-or-later), core/src/main/resources/datafiles/thrustcurves/RASAero/RASAero_Motors.eng. Names only: maker abbreviation, exact name, case diameter and length in mm, for Save .CDX1.",
+  "source": "OpenRocket 24.12 (GPL-3.0-or-later), core/src/main/resources/datafiles/thrustcurves/RASAero/RASAero_Motors.eng. Maker abbreviation, exact name, case diameter and length in mm, for opening and saving .CDX1.",
   "motors": [
     ["AT","D9W",24,70],
     ["AT","D13W",18,70],

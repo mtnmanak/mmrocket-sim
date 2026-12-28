@@ -140,7 +140,7 @@ export async function runMatcherInput(file, libraries, emit) {
       const motorAssignments = new Map();
       const imported = kind === 'rkt' ? lib.importRkt(input, { motorAssignments })
         : kind === 'ork' ? side === 'current' ? await parseDesignFile(input, file.path, { presets: [] }) : lib.importOrk(input)
-          : lib.importCdx1(input);
+          : lib.importCdx1Flown ? await lib.importCdx1Flown(input) : lib.importCdx1(input);
       const refs = [];
       const results = new Map();
       const cachedMatch = async ref => {

@@ -20,7 +20,7 @@
 
 /**
  * The modules, relative to the app package, that no startup chunk may carry: the
- * two dialogs, their texts, and the CDX1 export motor names.
+ * two dialogs, their texts, and the CDX1 motor names.
  */
 export const LAZY_ONLY = [
   'src/changelog.ts',

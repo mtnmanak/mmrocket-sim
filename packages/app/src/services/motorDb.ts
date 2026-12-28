@@ -1218,6 +1218,194 @@ export function evidenceGatedMotorId(designation: string, manufacturer?: string)
 }
 
 /**
+ * Our manufacturer names → RASAero's engine-file abbreviations, transcribed
+ * from the desktop's RASAeroCommonConstants.OPENROCKET_TO_RASAERO_MANUFACTURER
+ * (24.12, lines 419-468). Keys are matched against the desktop Manufacturer
+ * registry's alternate names AND the thrustcurve.org abbrevs our motor
+ * database uses (measured from the live metadata endpoint), normalized:
+ * uppercase, periods/commas stripped, whitespace collapsed.
+ */
+const RASAERO_MFG: Array<[abbrev: string, names: string[]]> = [
+  ['AT', ['AEROTECH', 'AT', 'ISP']],
+  ['ES', ['ESTES', 'ESTES INDUSTRIES', 'ES', 'E']],
+  ['AP', ['APOGEE', 'APOGEE COMPONENTS', 'AP']],
+  ['QU', ['QUEST', 'QUEST AEROSPACE', 'QU', 'Q']],
+  ['CTI', ['CESARONI', 'CESARONI TECHNOLOGY', 'CESARONI TECHNOLOGY INC',
+    'CESARONI TECHNOLOGY INCORPORATED', 'CTI', 'CES', 'PRO38']],
+  ['EM', ['ELLIS', 'ELLIS MOUNTAIN', 'EM']],
+  ['Contrail', ['CONTRAIL', 'CONTRAIL ROCKETS', 'CONTRAIL ROCKET', 'CR']],
+  ['RV', ['ROCKETVISION', 'ROCKETVISION FLIGHT-STAR', 'ROCKET VISION', 'RV']],
+  ['RR', ['ROADRUNNER', 'ROADRUNNER ROCKETRY', 'RR']],
+  ['SRS', ['SKYR', 'SKY RIPPER', 'SKYRIPPER', 'SKY RIPPER SYSTEMS', 'SRS']],
+  ['LR', ['LOKI', 'LOKI RESEARCH', 'LR']],
+  ['PML', ['PML', 'PUBLIC MISSILES', 'PUBLIC MISSILES LTD', 'PUBLIC MISSILES LIMITED']],
+  ['KBA', ['KBA', 'KOSDON BY AEROTECH', 'KOSDON/AT', 'KOSDON/AEROTECH', 'K-AT']],
+  ['GM', ['GORILLA', 'GORILLA ROCKET MOTORS', 'GORILLA MOTORS', 'GM']],
+  ['RTW', ['RATT', 'RATT WORKS', 'RTW', 'RT']],
+  ['HT', ['HYPERTEK', 'HT']],
+  ['AMW', ['AMW', 'ANIMAL MOTOR WORKS', 'ANIMAL']],
+  ['AMW/ProX', ['AMW PROX', 'AMW/PROX']],
+  ['WCH', ['WCH', 'WEST COAST HYBRIDS']],
+  ['LR-EX', ['LR-EX', 'LOKI RESEARCH EX']],
+  ['DEAP-EX', ['DEAP-EX', 'DEREK DEVILLE DEAP EX']],
+  ['Hist', ['HIST', 'HISTORICAL']],
+  ['NoThrust', ['NOTHRUST']],
+];
+const RASAERO_MFG_LOOKUP: Record<string, string> = lookupTable(Object.fromEntries(
+  RASAERO_MFG.flatMap(([abbrev, names]) => names.map((n) => [n, abbrev]))));
+
+/**
+ * The RASAero abbreviation for one of our manufacturer strings (thrustcurve
+ * abbrev, .ork/.eng full name, or an already-RASAero abbreviation), or null
+ * when RASAero doesn't document the maker.
+ */
+export function rasaeroManufacturerAbbrev(mfg: string | undefined): string | null {
+  if (!mfg) return null;
+  const n = mfg.trim().toUpperCase().replace(/[.,]/g, '').replace(/\s+/g, ' ');
+  // The desktop registers AeroTech under A/AT/AERO/AEROTECH × -RMS/-RCS/RCS-/
+  // -APOGEE combinations; a prefix test covers them without enumerating.
+  if (n.startsWith('AEROTECH') || n.startsWith('AT-') || n.startsWith('RCS-')) return 'AT';
+  return RASAERO_MFG_LOOKUP[n] ?? null;
+}
+
+interface RasaeroMotorName {
+  maker: string;
+  name: string;
+  diameterMm: number;
+  lengthMm: number;
+  common: string;
+}
+export interface RasaeroMotorNames {
+  byMaker: ReadonlyMap<string, readonly RasaeroMotorName[]>;
+  written: WeakMap<MotorDbEntry[], Map<string, Map<string, MotorDbEntry[]>>>;
+}
+export let rasaeroNames: RasaeroMotorNames | undefined;
+let loadingRasaeroNames: Promise<void> | undefined;
+/** The last attempt failed. A list that is still loading, or that nobody asked for yet, is no reason for a warning. */
+export let rasaeroNamesFailed = false;
+
+export function rasaeroMotorNamesReady(): boolean { return rasaeroNames !== undefined; }
+
+/** Load on the first .CDX1 open, save or preview. The reader and writer stay synchronous. */
+export function loadRasaeroMotorNames(): Promise<void> {
+  loadingRasaeroNames ??= import('../data/rasaeroMotorNames.json').then(({ default: data }) => {
+    const byMaker = new Map<string, RasaeroMotorName[]>();
+    for (const [maker, name, diameterMm, lengthMm] of data.motors as [string, string, number, number][]) {
+      const rows = byMaker.get(maker) ?? [];
+      rows.push({ maker, name, diameterMm, lengthMm, common: commonRasaeroDesignation(name, maker) });
+      byMaker.set(maker, rows);
+    }
+    rasaeroNames = { byMaker, written: new WeakMap() };
+    rasaeroNamesFailed = false;
+  }).catch(cause => {
+    loadingRasaeroNames = undefined;
+    rasaeroNamesFailed = true;
+    throw new Error('The RASAero motor list could not be loaded.', { cause });
+  });
+  return loadingRasaeroNames;
+}
+
+// CDX1-NAMES-1: OpenRocket's common designation, with the catalogue's maker-specific spellings.
+function withoutHighPowerPrefix(name: string, maker: string): string {
+  return maker === 'AT' || maker === 'LR' ? name.replace(/^HP-/i, '') : name;
+}
+
+function commonRasaeroDesignation(name: string, maker: string): string {
+  let normalized = withoutHighPowerPrefix(name.trim(), maker).replace(/-(?:[0-9]+|[Pp])$/, '').replace(/\s+/g, '').toUpperCase();
+  if (maker === 'HT' && /^\d+CC[A-Z0-9]+-[A-Z]\d+[A-Z]*$/.test(normalized)) {
+    normalized = normalized.slice(normalized.lastIndexOf('-') + 1);
+  }
+  return /^[0-9]*[ -]*([A-Z][0-9]+)/.exec(normalized)?.[1] ?? normalized;
+}
+
+type RasaeroNameMatch = { kind: 'exact' | 'common'; entry: RasaeroMotorName }
+  | { kind: 'missing' } | { kind: 'ambiguous'; entries: RasaeroMotorName[] };
+
+// CDX1-NAMES-2: use the writer's OpenRocket motorDimensionsMatch tolerance in both directions (mm).
+export function fitsRasaeroCase(entry: RasaeroMotorName, diameterMm: number, lengthMm: number): boolean {
+  return Math.abs(diameterMm - entry.diameterMm) <= Math.max(1, diameterMm * 0.02)
+    && Math.abs(lengthMm - entry.lengthMm) <= Math.max(3, lengthMm * 0.02);
+}
+
+export function rasaeroCatalogueMotor(motor: { designation: string; manufacturer?: string }, maker: string, catalogue: MotorDbEntry[]): MotorDbEntry | undefined {
+  return catalogue.find(row => row.designation === motor.designation && rasaeroManufacturerAbbrev(row.manufacturerAbbrev) === maker);
+}
+
+export function cdx1MotorName(
+  motor: { designation: string; manufacturer?: string; diameter?: number; length?: number; exMotorId?: string },
+  names = rasaeroNames,
+  row?: MotorDbEntry,
+): RasaeroNameMatch {
+  const maker = rasaeroManufacturerAbbrev(motor.manufacturer);
+  if (!maker) return { kind: 'missing' };
+  const rows = names?.byMaker.get(maker);
+  if (!rows) return { kind: 'missing' };
+  const exact = rows.find(row => row.name === motor.designation);
+  if (exact) return { kind: 'exact', entry: exact };
+  const diameter = (motor.diameter ?? 0) * 1000, length = (motor.length ?? 0) * 1000;
+  if (!Number.isFinite(diameter) || diameter <= 0 || !Number.isFinite(length) || length <= 0) return { kind: 'missing' };
+  const fits = (row: RasaeroMotorName) => fitsRasaeroCase(row, diameter, length);
+  const withoutPrefix = withoutHighPowerPrefix(motor.designation, maker);
+  if (withoutPrefix !== motor.designation) {
+    const unprefixed = rows.find(row => row.name === withoutPrefix && fits(row));
+    if (unprefixed) return { kind: 'common', entry: unprefixed };
+  }
+  const own = motor.exMotorId === undefined
+    ? rasaeroCatalogueMotor(motor, maker, MOTOR_DB) ?? row ?? rasaeroCatalogueMotor(motor, maker, getCatalogue())
+    : undefined;
+  // CDX1-NAMES-1: AMW case codes name the propellant. White Wolf is WW in this
+  // construction, so a legacy WT code still has to pass the common-name rule.
+  const amwCode = maker === 'AMW' ? /^([A-Z]{2})-\d+-\d+$/.exec(motor.designation)?.[1] : undefined;
+  const common = amwCode && own ? commonRasaeroDesignation(own.commonName, maker)
+    : commonRasaeroDesignation(motor.designation, maker);
+  const propellant = own?.propInfo;
+  if (amwCode && propellant && PROPELLANT_CODES[amwCode.toLowerCase()]?.includes(propellant)
+    && !(amwCode === 'WT' && propellant === 'White Wolf')) {
+    const coded = rows.filter(row => row.name === common + amwCode && fits(row));
+    if (coded.length === 1) return { kind: 'common', entry: coded[0]! };
+  }
+  const matches = rows.filter(row => row.common === common && fits(row));
+  if (matches.length === 1) {
+    const entry = matches[0]!;
+    // CDX1-NAMES-1: a live update or reduced lookup must not hide a shipped propellant conflict.
+    const sibling = MOTOR_DB.some(row => row.motorId !== own?.motorId && row.commonName === (own?.commonName ?? common)
+      && row.propInfo !== own?.propInfo && rasaeroManufacturerAbbrev(row.manufacturerAbbrev) === maker
+      && fitsRasaeroCase(entry, row.diameter, row.length));
+    return sibling ? { kind: 'missing' } : { kind: 'common', entry };
+  }
+  return matches.length ? { kind: 'ambiguous', entries: matches } : { kind: 'missing' };
+}
+
+/** CDX1-NAMES-2: index the writer's decisions for the rows available to this lookup. */
+function writtenCdx1Motors(names: RasaeroMotorNames, catalogue: MotorDbEntry[], maker: string): ReadonlyMap<string, MotorDbEntry[]> {
+  let byMaker = names.written.get(catalogue);
+  if (!byMaker) names.written.set(catalogue, byMaker = new Map());
+  const cached = byMaker.get(maker);
+  if (cached) return cached;
+  const byName = new Map<string, MotorDbEntry[]>();
+  for (const row of catalogue) {
+    if (rasaeroManufacturerAbbrev(row.manufacturerAbbrev) !== maker) continue;
+    const match = cdx1MotorName({ designation: row.designation, manufacturer: row.manufacturerAbbrev,
+      diameter: row.diameter / 1000, length: row.length / 1000 }, names, row);
+    if (match.kind !== 'exact' && match.kind !== 'common') continue;
+    const written = byName.get(match.entry.name) ?? [];
+    written.push(row);
+    byName.set(match.entry.name, written);
+  }
+  byMaker.set(maker, byName);
+  return byName;
+}
+
+export function rasaeroCaseMotorIds(entry: MotorMatchContext['rasaeroCase'], catalogue = getCatalogue()): string[] | undefined {
+  if (!entry || !rasaeroNames) return undefined;
+  const written = writtenCdx1Motors(rasaeroNames, catalogue, entry.maker).get(entry.name);
+  if (!written) return undefined;
+  const listed = rasaeroNames.byMaker.get(entry.maker)?.filter(row => row.name === entry.name);
+  const fitting = written.filter(row => listed?.some(name => fitsRasaeroCase(name, row.diameter, row.length)));
+  return (fitting.length ? fitting : written).map(row => row.motorId);
+}
+
+/**
  * Finds the bundled-DB motor a design file refers to, with how firmly it was
  * found. {@link findDbMotor} is this without the detail.
  */
@@ -1240,7 +1428,38 @@ export function matchDbMotor(
   identity: MotorMatchIdentity = {},
 ): DbMotorMatch | null {
   if (outcome) outcome.conflict = false;
-  const versionCatalogue = motors;
+  const match = (rows: MotorDbEntry[], name = designation, status = outcome) =>
+    matchDbMotorRows(name, diameterMm, rows, manufacturer, context, units, status, identity, motors);
+  const listedIds = context?.source === 'rasaero' ? rasaeroCaseMotorIds(context.rasaeroCase, motors) : undefined;
+  if (listedIds?.length) {
+    const written = motors.filter(m => listedIds.includes(m.motorId));
+    if (written.length) {
+      const ranked = match(written);
+      if (ranked) {
+        // CDX1-NAMES-2: keep the original matcher advice when case evidence picks the same motor.
+        const legacy = match(motors, designation, {});
+        return legacy?.motor.motorId === ranked.motor.motorId ? legacy : ranked;
+      }
+      if (outcome?.conflict) return null;
+      // CDX1-NAMES-2: an unranked alias still identifies its sole written row.
+      // Use its catalogue spelling so the common matcher can report advice.
+      if (written.length === 1) return match(written, written[0]!.designation);
+    }
+  }
+  return match(motors);
+}
+
+function matchDbMotorRows(
+  designation: string,
+  diameterMm: number | undefined,
+  motors: MotorDbEntry[],
+  manufacturer: string | undefined,
+  context: MotorMatchContext | undefined,
+  units: UnitSelection,
+  outcome: { conflict?: boolean } | undefined,
+  identity: MotorMatchIdentity,
+  versionCatalogue: MotorDbEntry[],
+): DbMotorMatch | null {
   const want = designation.trim().toLowerCase();
   if (!want) return null;
   const fits = (m: MotorDbEntry): boolean => (diameterMm === undefined || Math.abs(m.diameter - diameterMm) <= (identity.diameterToleranceMm ?? 1.5))

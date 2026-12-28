@@ -174,6 +174,7 @@ export const XML_JS_SUITES = [
   'src/services/orkRadial.test.ts',
   'src/services/rasaeroFile.test.ts',
   'src/services/rasaeroMotorNames.test.ts',
+  'src/services/rasaeroMotorImport.test.ts', // CDX1-NAMES-2: motor identity on the first open
   'src/services/rasaeroFile.auditN6.test.ts',
   'src/services/rasaeroFile.m3e.test.ts',
   // M3: stage figures, finishes, lugs and excluded-booster cautions use both parsers.

@@ -7,6 +7,11 @@ export interface MotorMatchContext {
   mountBoreMm?: number;
   /** From the designation itself, never a format's default ejection setting. */
   explicitDelay?: number | 'plugged';
+  /** Exact list entry. The matcher finds its candidates in the catalogue used at resolution time. */
+  rasaeroCase?: {
+    maker: string;
+    name: string;
+  };
   /** Other qualifying stored results folded into this loadout. All must fit. */
   foldedPhysical?: NonNullable<MotorMatchContext['physical']>[];
   physical?: {
