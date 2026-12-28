@@ -42,7 +42,7 @@ describe('RECOVERY-CHARGES-1: bay geometry from the design', () => {
     ['solid tube', { filled: true }], ['missing wall', { thickness: undefined }],
     ['assumed wall', { boreAssumed: true }], ['bad wall', { thickness: -0.002 }],
     ['bad radius', { outerRadius: NaN }], ['missing radius', { outerRadius: undefined }],
-    ['automatic coupler', { type: 'tubecoupler', outerRadius: undefined }],
+    ['automatic coupler with a bad wall', { type: 'tubecoupler', outerRadius: undefined, thickness: undefined }],
   ] satisfies [string, Partial<ComponentNode>][])('requires a measured bore for a %s', (_label, fields) => {
     const device = chute();
     const bay = tube([device], fields);
@@ -158,15 +158,127 @@ describe('RECOVERY-CHARGES-1: bay geometry from the design', () => {
       lengthM: expect.closeTo(0.6, 10), front: 'Tube coupler' });
   });
 
-  it('reports a coupler bulkhead beyond the joint without extending the measured length', () => {
+  it.each([true, false])('runs on into a coupler to a bulkhead past the joint (front: %s)', forward => {
+    const device = chute(0.48);
+    const coupler = placed('tubecoupler', 'coupler', forward ? -0.20 : 0.90, 0.30, { children: [
+      placed('bulkhead', 'plate', forward ? 0.03 : 0.25, 0.02, { name: 'Outside plate' })] });
+    const bay = tube([device, coupler, placed('bulkhead', 'other', forward ? 0.8 : 0.18, 0.02)]);
+    // Front: 0.80 - (-0.20 + 0.05) = 0.95 m. Rear: (0.90 + 0.25) - 0.20 = 0.95 m.
+    const result = chargeBay(rocket(bay), device, empty);
+    expect(result).toMatchObject({ lengthM: expect.closeTo(0.95, 10), front: forward ? 'Outside plate' : 'Bulkhead', back: forward ? 'Bulkhead' : 'Outside plate' });
+    expect(result.note).toBeUndefined();
+  });
+
+  it('keeps the joint when the nose cone itself holds a bulkhead in its shoulder, and passes a longer one', () => {
+    const device = chute(0.4);
+    const tip = (offset: number) => nose({ shoulderLength: 0.1, shoulderRadius: 0.045, children: [placed('bulkhead', 'own', offset, 0.005)] });
+    const bay = tube([device, placed('bulkhead', 'rear', 0.7, 0.02)]);
+    // The nose is 0.2 m long: a plate ending at 0.30 sits at the tip of its shoulder and leaves with it. Still 0.70 m.
+    const result = chargeBay(rocket(tip(0.295), bay), device, empty);
+    expect(result).toMatchObject({ lengthM: expect.closeTo(0.7, 10), front: 'Nose cone', nose: { id: 'nose' } });
+    expect(result.note).toBeUndefined(); // that plate keeps the gas out of the nose
+    // A plate that the nose holds 0.15 m inside the tube, past its shoulder, is where the bay ends: 0.70 - 0.155.
+    expect(chargeBay(rocket(tip(0.35), bay), device, empty)).toMatchObject({ lengthM: expect.closeTo(0.545, 10), front: 'Bulkhead' });
+  });
+
+  it('keeps the joint over an inner tube that a transition holds within its capped shoulder', () => {
+    const device = chute(0.4);
+    const taper = part('transition', 'fore', { length: 0.2, aftShoulderLength: 0.08, aftShoulderRadius: 0.045, aftShoulderCapped: true,
+      children: [placed('innertube', 'mount', 0.0, 0.26, { motorMount: true, outerRadius: 0.02, thickness: 0.001 })] });
+    // "two stage L2.ork": the tube ends 0.06 m inside, short of the shoulder's 0.08 m. 0.70 m, not 0.64.
+    expect(chargeBay(rocket(taper, tube([device, placed('bulkhead', 'rear', 0.7, 0.02)])), device, empty))
+      .toMatchObject({ lengthM: expect.closeTo(0.7, 10), front: 'Transition' });
+  });
+
+  const tip = () => nose({ shoulderLength: 0.05, shoulderRadius: 0.045, shoulderCapped: true });
+
+  it('finds an avionics bay that reaches in through a switch band', () => {
+    const device = part('parachute', 'chute', { packedLength: 0.02, position: { method: 'top', offset: 0.2 } });
+    for (const holder of ['payload', 'band']) {
+      // Stations: nose 0 to 0.2, payload 0.2 to 0.7, band 0.70 to 0.73, booster 0.73 to 1.33; avionics bay 0.60 to 0.85.
+      const avbay = placed('tubecoupler', 'avbay', holder === 'payload' ? 0.4 : -0.1, 0.25, { children: [
+        placed('bulkhead', 'av-aft', 0.245, 0.005, { name: 'Aft bulkhead' })] });
+      const design = rocket(tip(), tube(holder === 'payload' ? [avbay] : [], { id: 'payload', length: 0.5 }),
+        tube(holder === 'band' ? [avbay] : [], { id: 'band', length: 0.03 }),
+        tube([device, placed('innertube', 'mmt', 0.35, 0.25, { outerRadius: 0.0275, motorMount: true })], { length: 0.6 }));
+      // 1.08 - 0.85 = 0.23 m, not 0.35 m to the open joint.
+      const result = chargeBay(design, device, () => 0.2);
+      expect(result, holder).toMatchObject({ lengthM: expect.closeTo(0.23, 10), front: 'Aft bulkhead', back: 'Inner tube' });
+      expect(result.note, holder).toBeUndefined();
+    }
+  });
+
+  it('asks for the bay of a device drawn between the lids of the avionics bay', () => {
+    // "CT-Concep98": a streamer listed under the aft tube and drawn 16 mm behind the joint, inside the coupler.
+    const device = chute(0.05);
+    const avbay = placed('tubecoupler', 'av', 0.9, 0.25, { children: [placed('bulkhead', 'f', 0, 0.005), placed('bulkhead', 'a', 0.245, 0.005)] });
+    const design = (at: ComponentNode) => rocket(tip(), tube([avbay], { id: 'front' }), tube([at, placed('bulkhead', 'rear', 0.8, 0.02)]));
+    expect(chargeBay(design(device), device, empty)).toMatchObject({ lengthM: null, note: expect.stringContaining('inside the coupler') });
+    // Behind the aft lid (0.15 m into the tube) it reads the bay: 0.80 - 0.15.
+    const behind = chute(0.3);
+    expect(chargeBay(design(behind), behind, empty)).toMatchObject({ lengthM: expect.closeTo(0.65, 10) });
+  });
+
+  it('does not take a hollow sleeve flush with an end of the tube for a closure', () => {
+    const device = chute(0.5);
+    const rear = placed('bulkhead', 'rear', 0.9, 0.02);
+    for (const [offset, length] of [[0, 0.2], [0, 1], [0.85, 0.15]] as const) {
+      const design = rocket(nose({ filled: true }), tube([device, rear, placed('tubecoupler', 'sleeve', offset, length)]));
+      expect(chargeBay(design, device, empty), `${offset}, ${length}`).toMatchObject({ lengthM: expect.closeTo(0.9, 10), front: 'Nose cone', back: 'Bulkhead' });
+    }
+  });
+
+  it('closes at a solid coupler that also has a plate, and at a plate beside an open one', () => {
+    const device = chute(0.5);
+    const rear = placed('bulkhead', 'rear', 0.9, 0.02);
+    const solidOne = placed('tubecoupler', 'av', -0.15, 0.45, { filled: true, children: [placed('bulkhead', 'far', 0, 0.02)] });
+    expect(chargeBay(rocket(tube([device, solidOne, rear])), device, empty)).toMatchObject({ lengthM: expect.closeTo(0.6, 10), front: 'Tube coupler' });
+    // Front tube 0 to 0.5 with a coupler 0.35 to 0.65 and, beside it in the design, a plate 0.36 to 0.37. Bay 0.5 to 1.5: 1.40 - 0.37.
+    const front = tube([placed('tubecoupler', 'av', 0.35, 0.3), placed('bulkhead', 'plate', 0.36, 0.01, { name: 'Recessed plate' })], { id: 'front', length: 0.5 });
+    expect(chargeBay(rocket(front, tube([device, rear])), device, empty)).toMatchObject({ lengthM: expect.closeTo(1.03, 10), front: 'Recessed plate' });
+  });
+
+  it('ends at a motor that reaches in from the next tube', () => {
+    const device = chute(0.15);
+    const design = rocket(tip(), tube([device], { length: 0.5 }), tube([], { id: 'fincan', length: 0.3, motorMount: true }));
+    // Fin can 0.70 to 1.00 with a 0.45 m motor from 0.55: 0.55 - 0.20 = 0.35 m.
+    expect(chargeBay(design, device, () => 0.45)).toMatchObject({ lengthM: expect.closeTo(0.35, 10), front: 'Nose cone', back: 'Motor' });
+    expect(chargeBay(design, device, () => 0.25)).toMatchObject({ lengthM: expect.closeTo(0.5, 10), back: null });
+  });
+
+  it('reads the bore of a coupler that takes its size from the tube around it', () => {
     const device = chute();
-    const reach = placed('tubecoupler', 'coupler', 0.75, 0.45, { children: [
-      placed('bulkhead', 'plate', 0.35, 0.02, { name: 'Outside plate' }),
-    ] });
-    const bay = tube([device, reach, placed('bulkhead', 'front', 0.1, 0.02)]);
-    // The plate is at 1.10 m. Measure only 1.00 - 0.12 = 0.88 m and call out the truncation at the joint.
-    expect(chargeBay(rocket(bay), device, empty)).toMatchObject({ lengthM: expect.closeTo(0.88, 10),
-      back: 'Outside plate', note: expect.stringContaining('closes beyond the tube joint') });
+    const inner = tube([device], { type: 'tubecoupler', outerRadius: undefined });
+    // 96 mm in the tube less two walls of 2 mm.
+    expect(chargeBay(rocket(tube([inner], { id: 'host' })), device, empty).boreM).toBeCloseTo(0.092, 10);
+    const zero = chargeBay(rocket(tube([device], { thickness: 0.05 })), device, empty);
+    expect(zero).toMatchObject({ boreM: null, lengthM: null, note: expect.stringContaining('bay length and inner diameter') });
+  });
+
+  it('reads an avionics bay drawn as an inner tube that fills the airframe', () => {
+    const device = chute(0.55);
+    const avbay = (outerRadius: number) => placed('innertube', 'avbay', 0.1, 0.3, { outerRadius, thickness: 0.002, children: [
+      placed('bulkhead', 'f', 0, 0.01, { name: 'Forward plate' }), placed('bulkhead', 'a', 0.29, 0.01, { name: 'Aft plate' })] });
+    const design = (radius: number) => rocket(nose({ shoulderLength: 0.05, shoulderRadius: 0.045, shoulderCapped: true }),
+      tube([device, avbay(radius), placed('bulkhead', 'rear', 0.7, 0.02)]));
+    // The bore is 48 mm in radius. 0.70 - (0.10 + 0.30) = 0.30 m behind the bay, not 0.70 m through it.
+    expect(chargeBay(design(0.0478), device, empty)).toMatchObject({ lengthM: expect.closeTo(0.3, 10), front: 'Aft plate' });
+    // A thin tube of the same length does not close the airframe.
+    expect(chargeBay(design(0.02), device, empty)).toMatchObject({ lengthM: expect.closeTo(0.7, 10), front: 'Nose cone' });
+  });
+
+  it('does not take a rod through a ring for the end of the bay, and says when the mount is empty', () => {
+    const device = chute(0.2);
+    const design = (rod: number, hole?: number) => rocket(nose({ shoulderLength: 0.05, shoulderRadius: 0.045, shoulderCapped: true }),
+      tube([device, placed('innertube', 'rod', 0.4, 0.5, { outerRadius: rod }), placed('centeringring', 'ring', 0.7, 0.01, { outerRadius: 0.048, ...(hole ? { innerRadius: hole } : {}) })]));
+    expect(chargeBay(design(0.003, 0.0275), device, empty)).toMatchObject({ lengthM: expect.closeTo(0.7, 10), back: 'Centering ring' });
+    expect(chargeBay(design(0.003), device, empty)).toMatchObject({ lengthM: expect.closeTo(0.7, 10), back: 'Centering ring' });
+    expect(chargeBay(design(0.0275, 0.0275), device, empty)).toMatchObject({ lengthM: expect.closeTo(0.4, 10) });
+    const mount = rocket(nose({ shoulderLength: 0.05, shoulderRadius: 0.045, shoulderCapped: true }),
+      tube([device, placed('innertube', 'mmt', 0.7, 0.3, { outerRadius: 0.0275, motorMount: true })]));
+    expect(chargeBay(mount, device, empty)).toMatchObject({ lengthM: expect.closeTo(0.7, 10), note: expect.stringContaining('No motor is loaded there.') });
+    expect(chargeBay(mount, device, () => 0.25).note).toBeUndefined();
+    expect(chargeBay(mount, device, () => 0.5)).toMatchObject({ lengthM: expect.closeTo(0.5, 10), back: 'Motor' });
   });
 
   it('bounds open ends at the tube joints and reports both missing closures', () => {
@@ -239,13 +351,20 @@ describe('RECOVERY-CHARGES-1: bay geometry from the design', () => {
       lengthM: expect.closeTo(0.9, 10), front: 'Nose cone', back: 'Bulkhead' });
   });
 
-  it.each([[-0.1, 0.4], [0.43, 0.4], [0.53, 0.4], [1.2, 0.4]])('uses the nearest span for a misplaced device at %s m', (offset, lengthM) => {
+  it.each([[-0.1, 0.4], [0.43, 0.4], [0.53, 0.4], [1.05, 0.4]])('uses the nearest span for a misplaced device at %s m', (offset, lengthM) => {
     const device = chute(offset);
     const bay = tube([device, placed('bulkhead', 'wall', 0.4, 0.2)]);
     // [0, 0.40] and [0.60, 1.00] are both 0.40 m. The midpoint of the chute picks a side.
     const result = chargeBay(rocket(bay), device, empty);
     expect(result).toMatchObject({ lengthM: expect.closeTo(lengthM, 10), note: expect.stringContaining('nearest free span') });
     expect(result.front).toBe(offset >= 0.53 ? 'Bulkhead' : null);
+  });
+
+  it.each([-0.2, 1.2])('asks for the bay of a device drawn outside its tube (%s m)', offset => {
+    const device = chute(offset);
+    // A 1 m tube of 100 mm; the centre is 0.19 m ahead of it or 0.21 m behind it.
+    expect(chargeBay(rocket(nose(), tube([device, placed('bulkhead', 'rear', 0.9, 0.02)])), device, empty)).toMatchObject({
+      lengthM: null, boreM: expect.closeTo(0.096, 10), note: expect.stringContaining('outside its tube') });
   });
 
   it('returns raw part names for the caller to quote', () => {
@@ -383,7 +502,8 @@ it.skipIf(!userFiles)('RECOVERY-CHARGES-1: measures every parachute and streamer
           measured++;
           totals.measured++;
           expect(bay.lengthM, file).toBeGreaterThan(0);
-          expect(bay.lengthM, file).toBeLessThanOrEqual(1.001 * (tubeLength ?? 0));
+          // A bay can run on into a coupler; no coupler in these files reaches further than half its tube or 0.3 m.
+          expect(bay.lengthM, file).toBeLessThanOrEqual((tubeLength ?? 0) + Math.max(0.3, 0.5 * (tubeLength ?? 0)));
           if (!bay.note) {
             const center = start + (end - start) / 2;
             const front = possibleEnds(stations.values(), tube!.start, bay.front, true, motorLengthM);
@@ -392,7 +512,7 @@ it.skipIf(!userFiles)('RECOVERY-CHARGES-1: measures every parachute and streamer
               && Math.abs(b - a - bay.lengthM!) <= 1e-9)), `${file}: ${node.name} (${bay.front}, ${bay.back})`).toBe(true);
           }
         }
-        for (const note of bay.note?.split(/(?<=\.) (?=Nothing|The (?:design|device)|No |Load |A coupler|Gas )/) ?? []) {
+        for (const note of bay.note?.split(/(?<=\.) (?=Nothing|The (?:design|device)|No |Load |The gas )/) ?? []) {
           noteCounts.set(note, (noteCounts.get(note) ?? 0) + 1);
         }
         rows.push([file, nameOr(node, DISPLAY_NAME[node.type]!), bay.boreM, tubeLength, bay.lengthM, bay.front, bay.back, bay.note]
@@ -405,4 +525,6 @@ it.skipIf(!userFiles)('RECOVERY-CHARGES-1: measures every parachute and streamer
   console.log(JSON.stringify({ files, rejected, devices, measured, byRoot, notes: Object.fromEntries(noteCounts),
     ms: Math.round(performance.now() - started) }));
   expect(devices, 'the available corpus must exercise the geometry reader').toBeGreaterThan(0);
+  // 155 of 174 on 28 December 2026; the others are drawn outside their bay, or miss a wall or a motor.
+  expect(measured / devices, 'most devices of real designs have a bay that can be read').toBeGreaterThan(0.8);
 }, 60_000);

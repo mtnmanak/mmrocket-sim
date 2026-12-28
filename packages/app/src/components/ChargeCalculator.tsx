@@ -4,16 +4,13 @@ import { usePrefs } from '../prefs/PrefsContext.js';
 import { fmtFieldValue, niceStep, noticeQuantity, siToUi, uiToSi } from '../prefs/units.js';
 import {
   BP_CALCULATOR_VERSION, calculateCharge, CHARGE_DEFAULTS, CHARGE_LIMITS, LBF_N, MAX_PINS, PACKINGS, PIN_CHOICES, PSI_KPA,
-  type ChargeInputs,
+  type ChargeInputs, type ChargeTyped,
 } from '../services/chargeCalculator.js';
 import type { ChargeSource, OpeningHeight } from '../services/chargeSource.js';
 import { noteField, noteText } from '../services/noteField.js';
 import type { ChargeRole } from '../tree/chargeFields.js';
 import { Note } from './Note.js';
 import { NumField } from './NumField.js';
-
-/** What the user typed for one device. An absent key follows the design or the default. */
-export type ChargeTyped = Partial<Omit<ChargeInputs, 'siteAltitudeM' | 'padTemperatureK' | 'travelM'>>;
 
 export interface ChargeCalculatorHost {
   source: (device: ComponentNode) => ChargeSource;
@@ -83,10 +80,12 @@ export function ChargeCalculator({ id, device, name, role, host, onUse }: {
     const from = design[key];
     // A typed value can outlive the design it was typed for: say what the design has now.
     const differs = own !== undefined && from !== undefined && fmtFieldValue(toUi(own), prefs.fieldPrecision) !== fmtFieldValue(toUi(from), prefs.fieldPrecision);
-    const raw = key === 'boreM' || key === 'lengthM' ? source.bay[key] : key === 'heightM' ? source.opening.heightM : null;
-    const note = differs ? `You typed this. ${key === 'heightM' && source.opening.source === 'flight' ? 'The last flight' : 'The design'} has ${fmtFieldValue(toUi(from), prefs.fieldPrecision)} ${unit}. Clear the box to use that.`
+    const raw = key === 'boreM' || key === 'lengthM' ? source.bay[key] : key === 'heightM' ? source.opening.heightM
+      : key === 'wholeKg' || key === 'pushedKg' ? source[key] : null;
+    const giver = key === 'heightM' && source.opening.source === 'flight' ? 'The last flight' : 'The design';
+    const note = differs ? `You typed this. ${giver} has ${fmtFieldValue(toUi(from), prefs.fieldPrecision)} ${unit}. Clear the box to use that.`
       : own !== undefined && from === undefined && key === 'heightM' ? 'You typed this, for this flight configuration only.'
-        : own === undefined && from === undefined && raw !== null ? `The design gives ${fmtFieldValue(toUi(raw), prefs.fieldPrecision)} ${unit}, which the formulas do not cover.`
+        : own === undefined && from === undefined && raw !== null ? `${giver} gives ${fmtFieldValue(toUi(raw), prefs.fieldPrecision)} ${unit}, which the formulas do not cover.`
           : hint;
     return <div className="field">
       <label htmlFor={`${uid}-${key}`}>{label} ({unit})</label>
@@ -141,7 +140,7 @@ export function ChargeCalculator({ id, device, name, role, host, onUse }: {
           ? 'Has to be lighter than the whole rocket.' : 'The two weights give the separation speed. They do not change the charge.')}
     </div>
     {bay.note && <Note as="p" tier="caution" className="comp-stats">{noteText(bay.note)}</Note>}
-    {!answered && <p className="charge-calculator-missing">Correct the marked number to see a result.</p>}
+    {!answered && <p className="charge-calculator-missing">Finish or correct the number you are typing to see a result.</p>}
     {answered?.state === 'missing' && <p className="charge-calculator-missing">Still needed: {answered.missing.join(', ')}.</p>}
     {answered?.state === 'ok' && <>
       <p className="charge-calculator-result">Start ground testing at <strong>{answered.grams.toFixed(2)} g</strong></p>
@@ -163,9 +162,9 @@ export function ChargeCalculator({ id, device, name, role, host, onUse }: {
       </div>
       <p className="comp-stats">
         {inputs.extraPct > 0 && 'The BP Calculator shows this number on its “extra cushion” line. '}
-        Site altitude {noticeQuantity('altitude', inputs.siteAltitudeM, altitude, { digits: 0 })} and air at {noticeQuantity('temperature', inputs.padTemperatureK, prefs.units.temperature, { digits: 0 })} are taken from the launch conditions.
+        Calculated for {noticeQuantity('altitude', answered.altitudeM, altitude, { digits: 0 })} above sea level (the site altitude in the launch conditions plus the opening height) and air at {noticeQuantity('temperature', answered.temperatureK, prefs.units.temperature, { digits: 0 })}.
         FFFFg powder, with the formulas of the BP Calculator v{BP_CALCULATOR_VERSION.replace(/\.0$/, '')} (Thomas Fetter’s model).
-        The classic formula, which RockSim’s calculator uses, gives {answered.classicGrams.toFixed(2)} g at the same pressure.
+        The classic formula, which RockSim’s calculator uses, gives {answered.classicGrams.toFixed(2)} g at the same pressure{inputs.extraPct > 0 && ', with the same extra'}.
       </p>
     </>}
   </div>;

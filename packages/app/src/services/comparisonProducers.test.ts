@@ -1044,14 +1044,14 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
     // RECOVERY-CHARGES-1: the charge calculator's warnings use the BP Calculator's own limits, and
-    // chargeCalculator.test covers both sides of each. The component's ten are field hints, step sizes and labels; its test covers
+    // chargeCalculator.test covers both sides of each. The component's comparisons are field hints, step sizes and labels; its test covers
     // a design value over the limit, a typed one that differs, and a part heavier than the rocket.
     'services/chargeCalculator.ts': 9,
-    'components/ChargeCalculator.tsx': 10,
-    // RECOVERY-CHARGES-1: outside-tube, outside-free-space and beyond-joint notes.
-    // chargeBay.test covers the nearest span and both sides of a tube joint. The fourth is the
-    // "too small" of the open-nose note, static advice with no threshold.
-    'services/chargeBay.ts': 4,
+    'components/ChargeCalculator.tsx': 11,
+    // RECOVERY-CHARGES-1: chargeBay's are positions and advice, no threshold a flight is judged by. chargeBay.test
+    // covers both sides of each: outside the tube, outside the free span, inside a coupler, past a joint, a motor
+    // longer than its tube.
+    'services/chargeBay.ts': 5,
     // Dec21:S3c-b12 marks incomplete comparisons as recorded samples. No new flight threshold.
     'components/DesktopPredictions.tsx': reviewedCensus.app['components/DesktopPredictions.tsx'] + 1,
     // Dec21:S3c-1 checks the stored export layout against the recipe at open. Preference identity only.

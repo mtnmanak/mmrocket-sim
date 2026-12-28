@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import type { ChargeRole } from '../tree/chargeFields.js';
 import type { ChargeSource } from '../services/chargeSource.js';
-import { ChargeCalculator, type ChargeTyped } from './ChargeCalculator.js';
+import type { ChargeTyped } from '../services/chargeCalculator.js';
+import { ChargeCalculator } from './ChargeCalculator.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -135,14 +136,17 @@ describe('RECOVERY-CHARGES-1 the calculator in a charge row', () => {
       expect(grams(button())).toBeGreaterThan(three);
       type(input('Number of shear pins'), '55');
       expect(button()).toBeNull();
-      expect(host.textContent).toContain('Correct the marked number to see a result.');
+      expect(host.textContent).toContain('Finish or correct the number you are typing to see a result.');
       expect(host.textContent).not.toContain('Start ground testing at');
       expect(host.textContent).toContain(GROUND_TEST);
       blur(input('Number of shear pins'));
       expect(grams(button())).toBe(three);
-      type(input('Bay length'), '50000');
-      expect(button()).toBeNull();
-      blur(input('Bay length'));
+      for (const text of ['50000', '.', '-']) {
+        type(input('Bay length'), text);
+        expect(button(), text).toBeNull();
+        blur(input('Bay length'));
+        expect(grams(button()), text).toBe(three);
+      }
       type(input('Number of shear pins'), '55');
       pick('Shear pins', 'none');
       expect(button()).not.toBeNull();
@@ -186,7 +190,7 @@ describe('RECOVERY-CHARGES-1 the calculator in a charge row', () => {
     try { expect(flown.host.textContent).toContain('You typed this. The last flight has 200 m.'); } finally { flown.cleanup(); }
     const tooHigh = setup({ opening: { heightM: 20000, source: 'flight' } }, 'primary', pins);
     try {
-      expect(tooHigh.host.textContent).toContain('which the formulas do not cover.');
+      expect(tooHigh.host.textContent).toContain('The last flight gives 20000 m, which the formulas do not cover.');
       expect(tooHigh.button()).toBeNull();
     } finally { tooHigh.cleanup(); }
   });

@@ -68,7 +68,7 @@ export function NumField<T>({
   restore?: { value: T; apply: (previous: T) => void };
   /** Called after a refusal on blur for callers that already explain refusals. */
   onRefusedBlur?: (restored: boolean, refusedByCaller: boolean) => void;
-  /** Called with the field's `id` when its draft becomes refused or stops being so. Pass a stable function. */
+  /** Called with the field's `id` when its draft becomes refused or unfinished ("-", ".") or stops being so. Pass a stable function. */
   onDraftInvalid?: (id: string, invalid: boolean) => void;
   /** Identity of the record being edited when a field can outlive that record. */
   editContext?: string | null;
@@ -266,11 +266,12 @@ export function NumField<T>({
   const shown = live !== null ? live : fmtDisplay(value);
   const draftInvalid = live !== null && (refusedByCaller
     || ((keepInvalidDraft || (live.trim() !== '' && !isIncomplete(live.trim()))) && parse(live) === null));
+  const unsettled = draftInvalid || (live !== null && live.trim() !== '' && isIncomplete(live.trim()));
   useLayoutEffect(() => {
-    if (!draftInvalid || !onDraftInvalid || id === undefined) return;
+    if (!unsettled || !onDraftInvalid || id === undefined) return;
     onDraftInvalid(id, true);
     return () => onDraftInvalid(id, false);
-  }, [draftInvalid, onDraftInvalid, id]);
+  }, [unsettled, onDraftInvalid, id]);
 
   const commit = (next: number | null, typing: boolean, entered = next): boolean => {
     if (focused && edit.current.before === null) {

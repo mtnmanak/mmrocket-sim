@@ -10,7 +10,7 @@ import { compute, K_CLASSIC, PIN_TYPES, type BpState } from '../vendor/bp-calcul
  * an unknown input is asked for, never assumed.
  */
 export const BP_CALCULATOR_VERSION = '2.31.0';
-export const BP_CALCULATOR_URL = 'https://bp.mountainmanrockets.com/';
+const BP_CALCULATOR_URL = 'https://bp.mountainmanrockets.com/';
 
 const IN = 0.0254;
 const FT = 0.3048;
@@ -74,7 +74,22 @@ export type ChargeResult =
     classicGrams: number;
     warnings: ChargeWarning[];
     link: string;
+    /** The air it was calculated for, after the formulas' limits: height above sea level (m), temperature (K). */
+    altitudeM: number;
+    temperatureK: number;
   };
+
+/** What the user typed for one device. An absent key follows the design or the default. */
+export type ChargeTyped = Partial<Omit<ChargeInputs, 'siteAltitudeM' | 'padTemperatureK' | 'travelM'>>;
+export type ChargeTypedStore = Readonly<Record<string, ChargeTyped>>;
+
+/** A typed opening height belongs to one flight configuration: another motor opens it elsewhere. */
+const heightKey = (owner: string, deviceId: string) => JSON.stringify([owner, deviceId]);
+export const typedCharge = (all: ChargeTypedStore, owner: string, deviceId: string): ChargeTyped =>
+  ({ ...all[deviceId], ...all[heightKey(owner, deviceId)] });
+export function withTypedCharge(all: ChargeTypedStore, owner: string, deviceId: string, { heightM, ...typed }: ChargeTyped): ChargeTypedStore {
+  return { ...all, [deviceId]: typed, [heightKey(owner, deviceId)]: heightM === undefined ? {} : { heightM } };
+}
 
 const within = (value: number | undefined, [min, max]: readonly [number, number]): value is number =>
   value !== undefined && Number.isFinite(value) && value >= min && value <= max;
@@ -166,10 +181,14 @@ export function calculateCharge(inputs: ChargeInputs, metric = false): ChargeRes
   if (!Number.isFinite(r.flight) || !Number.isFinite(r.charge40)) {
     return { state: 'none', warnings: [{ tier: 'danger', text: 'The formulas give no answer for these numbers: it would take more than 400 g of powder. Check the diameter, the shear pins and the opening height.' }] };
   }
+  if (round(r.flight, 2) <= 0) {
+    return { state: 'none', warnings: [{ tier: 'caution', text: 'The formulas give less than 0.01 g for these numbers. Check the shear pins, the friction and the size of the bay.' }] };
+  }
   return {
     state: 'ok', grams: round(r.flight, 2), pressurePsi: r.Ptarget, forceLbf: r.Freq,
     speed: Number.isFinite(r.vnc) ? r.vnc * FT : null,
     classicGrams: K_CLASSIC * r.Ptarget * r.Vgeo * (1 + state.margin / 100),
     warnings: chargeWarnings(state, r), link: bpCalculatorLink(state, metric),
+    altitudeM: state.alt * FT, temperatureK: (state.ambF + 459.67) * 5 / 9,
   };
 }

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import vectors from '../vendor/bp-calculator/vectors.json';
 import { compute, PIN_TYPES, type BpState } from '../vendor/bp-calculator/engine.mjs';
 import {
-  BP_CALCULATOR_VERSION, bpCalculatorLink, calculateCharge, CHARGE_DEFAULTS, PACKINGS, PIN_CHOICES, type ChargeInputs,
+  BP_CALCULATOR_VERSION, bpCalculatorLink, calculateCharge, CHARGE_DEFAULTS, PACKINGS, PIN_CHOICES, typedCharge, withTypedCharge, type ChargeInputs,
 } from './chargeCalculator.js';
 
 /** 3.9 in x 12 in, three #2-56 pins, opening 900 ft above a site at 100 ft, 70 degrees F. */
@@ -174,6 +174,27 @@ describe('RECOVERY-CHARGES-1 the charge calculator', () => {
     expect(calculateCharge({ ...inputs, pins: 'none', frictionLbf: 0 })).toEqual({ state: 'missing',
       missing: ['the friction, or shear pins (something has to hold the joint)'] });
     expect(ok({ frictionLbf: 0 }).grams).toBeGreaterThan(0);
+    expect(calculateCharge({ ...inputs, pins: 'none', frictionLbf: 0.05 })).toMatchObject({ state: 'none',
+      warnings: [{ tier: 'caution', text: expect.stringContaining('less than 0.01 g') }] });
+  });
+
+  it('names the air it calculated for, after the limits', () => {
+    expect(ok().altitudeM).toBeCloseTo(304.8, 6);
+    expect(ok().temperatureK).toBeCloseTo(294.26, 1);
+    expect(ok({ padTemperatureK: 213.15 }).temperatureK).toBeCloseTo(233.15, 6);
+    expect(ok({ siteAltitudeM: 5000, heightM: 18000 }).altitudeM).toBeCloseTo(18288, 6);
+  });
+
+  it('keeps a typed height with its flight configuration and everything else with the device', () => {
+    let all = withTypedCharge({}, 'config:a', 'main', { heightM: 500, lengthM: 0.4 });
+    expect(typedCharge(all, 'config:a', 'main')).toEqual({ heightM: 500, lengthM: 0.4 });
+    expect(typedCharge(all, 'config:b', 'main')).toEqual({ lengthM: 0.4 });
+    expect(typedCharge(all, 'config:a', 'drogue')).toEqual({});
+    all = withTypedCharge(all, 'config:b', 'main', { heightM: 900, lengthM: 0.5 });
+    expect(typedCharge(all, 'config:a', 'main')).toEqual({ heightM: 500, lengthM: 0.5 });
+    all = withTypedCharge(all, 'config:a', 'main', { lengthM: 0.5 });
+    expect(typedCharge(all, 'config:a', 'main')).toEqual({ lengthM: 0.5 });
+    expect(typedCharge(all, 'config:b', 'main').heightM).toBe(900);
   });
 
   it('keeps the link key order of the end check', () => {

@@ -35,7 +35,8 @@ import { deploymentTuple } from './services/foreignConfigLayers.js';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple } from './model/design.js';
 import { matchingRecoveryEvents } from './services/recoveryFlight.js';
 import { chargeSource } from './services/chargeSource.js';
-import type { ChargeCalculatorHost, ChargeTyped } from './components/ChargeCalculator.js';
+import { typedCharge, withTypedCharge, type ChargeTypedStore } from './services/chargeCalculator.js';
+import type { ChargeCalculatorHost } from './components/ChargeCalculator.js';
 import { editProfileSurface } from './services/windProfile.js';
 import { FlightLoadStats } from './components/FlightLoadStats.js';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -4517,14 +4518,10 @@ export function App() {
     return treeRef.current === next;
   };
   // RECOVERY-CHARGES-1, step 2: what the calculator reads. Nothing here touches the design until Use.
-  const [chargeTyped, setChargeTyped] = useState<Readonly<Record<string, ChargeTyped>>>({});
-  // A typed opening height belongs to one flight configuration: another motor opens it elsewhere.
-  const chargeHeightKey = (id: string) => JSON.stringify([flightOwnerKey, id]);
+  const [chargeTyped, setChargeTyped] = useState<ChargeTypedStore>({});
   const chargeCalculator: ChargeCalculatorHost = {
-    typed: id => ({ ...chargeTyped[id], ...chargeTyped[chargeHeightKey(id)] }),
-    onTyped: (id, { heightM, ...typed }) => setChargeTyped(all => ({
-      ...all, [id]: typed, [chargeHeightKey(id)]: heightM === undefined ? {} : { heightM },
-    })),
+    typed: id => typedCharge(chargeTyped, flightOwnerKey, id),
+    onTyped: (id, typed) => setChargeTyped(all => withTypedCharge(all, flightOwnerKey, id, typed)),
     source: device => chargeSource(device, {
       tree, flightTree, launch, atmosphereModel: flownAtmosphere, run: recoveryFlight, recoveryByStage, sectionMass,
       motorLengthM: id => overrideFor(mountMotors, id)?.spec.length ?? null,
