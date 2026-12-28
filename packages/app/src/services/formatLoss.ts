@@ -12,7 +12,7 @@ import { exportIgnitions } from './foreignConfigLayers.js';
 import { DEFAULT_CONDITIONS, DEFAULT_MAX_FLIGHT_TIME_S, DEFAULT_TIME_STEP_S, flownRodAimDeg, type LaunchConditions } from './launchConditions.js';
 import { ORK_MACH_ALT_LOSS, type MeasuredFigures, type OrkExportFlightData, type OrkExportMotor } from './orkFile.js';
 import { exportRkt, rktPackedChuteSize, rktRecoveryCount, type RktPartInfo } from './rocksimFile.js';
-import { cdx1DoubleWedgeLosesTrailingEdge, cdx1ChargeTime, cdx1EngineSlots, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, type Cdx1Separation, rasaeroManufacturerAbbrev, type Cdx1LaunchFigures } from './rasaeroFile.js';
+import { cdx1DoubleWedgeLosesTrailingEdge, cdx1ChargeTime, cdx1EngineSlots, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, type Cdx1Separation, type Cdx1LaunchFigures } from './rasaeroFile.js';
 import { nozzleExportNotes, STATED_MOTOR_NOZZLE_RKT_LOSS } from './nozzleExport.js';
 import { windProfileSaveNotes } from './windProfile.js';
 import { designProvenanceLossNotes } from './designProvenance.js';
@@ -377,25 +377,21 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     parts(n => losesWrittenTrailingEdge(n) && n['airfoilSection'] !== 'doublewedge', 'Fin trailing edge is not kept');
     parts(n => n['motorMount'] === true || n['caseAirframe'] === true || nonzero(n, 'motorOverhang'),
       'Motor mounts lose their identity, location, overhang and case-as-airframe setting');
-    const savedMotor = (m: OrkExportMotor) => !('cdx1Omission' in m && m.cdx1Omission);
-    const launchDelayNoted = (m: Pick<OrkExportMotor, 'manufacturer' | 'ignitionEvent' | 'ignitionDelay'>) => Boolean(rasaeroManufacturerAbbrev(m.manufacturer))
-      && (knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic') === 'automatic' && (m.ignitionDelay ?? 0) !== 0
+    const launchDelayNoted = (m: Pick<OrkExportMotor, 'ignitionEvent' | 'ignitionDelay'>) =>
+      (knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic') === 'automatic' && (m.ignitionDelay ?? 0) !== 0
       && nodesOf({ components: stages.slice(-1) }).some(n => overrideFor(input.motors, n.id ?? '') === m);
     const stageMotors = stages.map(s => nodesOf({ components: [s] }).flatMap(n => {
       const motor = overrideFor(input.motors, n.id ?? '');
-      return motor && savedMotor(motor) && !excludedMotors.has(motor) ? [motor] : [];
+      return motor && !('cdx1Omission' in motor && motor.cdx1Omission) && !excludedMotors.has(motor) ? [motor] : [];
     }));
-    for (const m of motors.filter(savedMotor)) {
-      if (!rasaeroManufacturerAbbrev(m.manufacturer)) {
-        losses.push(`Motor “${noteField(m.designation)}” is omitted: its manufacturer has no supported RASAero engine abbreviation.`);
-        continue;
-      }
-      add((m.delay !== undefined || Boolean(m.autoDelay)) && !engineSlots.some(slot => slot.motor === m && slot.delayLossNoted),
+    for (const [stageIndex, slot] of engineSlots.entries()) {
+      const m = slot.motor;
+      if (!slot.engine || !m) continue;
+      add((m.delay !== undefined || Boolean(m.autoDelay)) && !slot.delayLossNoted,
         `Motor “${noteField(m.designation)}”: selected ejection delay (including plugged/Auto) is not kept; the reader chooses its own delay.`);
       const ignition = knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic';
-      const stageIndex = engineSlots.findIndex(slot => slot.engine && slot.motor === m);
-      const chargeHandledByWriter = stageIndex >= 0 && (ignition === 'ejectioncharge' || (ignition === 'automatic' && cdx1ChargeTime(engineSlots[stageIndex + 1]) !== undefined));
-      const coveredByExcludedBooster = stageIndex >= 0 && Boolean(engineSlots[stageIndex + 1]?.excludedLoadedMotor);
+      const chargeHandledByWriter = ignition === 'ejectioncharge' || (ignition === 'automatic' && cdx1ChargeTime(engineSlots[stageIndex + 1]) !== undefined);
+      const coveredByExcludedBooster = Boolean(engineSlots[stageIndex + 1]?.excludedLoadedMotor);
       add(!coveredByExcludedBooster && !launchDelayNoted(m) && !chargeHandledByWriter && (!['automatic', 'burnout'].includes(ignition) || (ignition !== 'burnout' && (m.ignitionDelay ?? 0) !== 0)),
         `Motor “${noteField(m.designation)}”: ignition trigger/timing is not kept; only burnout-relative delays can be written for the upper two stages.`);
     }

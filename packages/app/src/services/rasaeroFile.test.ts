@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { referenceRoots } from '../../../../scripts/reference-docs.mjs';
 import { IMPERIAL_UNITS, INITIAL_UNITS, noticeEqual, noticeQuantity } from '../prefs/units.js';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import { applyStageNozzles, protuberanceFrontalArea } from '../tree/treeModel.js';
@@ -12,7 +12,7 @@ import { KERNEL_DEFAULT_FIN_POINTS, kernelNum, kernelRecoveryCd } from '../tree/
 import { flownTransitionEnds } from '../tree/transitionRadii.js';
 import { railInterferenceFindings, wakeShadowWarnings } from '../tree/mountAngle.js';
 import { estimateMotorRoom, measureMotorRoom } from '../tree/motorRoom.js';
-import { CDX1_ENGINE_EXPORT, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, importCdx1, rasaeroManufacturerAbbrev } from './rasaeroFile.js';
+import { CDX1_ENGINE_EXPORT, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, importCdx1, loadRasaeroMotorNames, rasaeroManufacturerAbbrev } from './rasaeroFile.js';
 import { DEFAULT_CONDITIONS, kernelSimOptions } from '../components/LaunchPanel.js';
 import { isaPressurePa, PAD_PRESSURE_HPA_RANGE } from './atmosphere.js';
 import { componentsIterated } from './componentsIterated.testSupport.js';
@@ -36,6 +36,19 @@ import { STATED_STAGE_FIGURES, type StatedStageFigures } from './statedLaunchWei
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = (name: string) => readFileSync(join(here, '__fixtures__', name), 'utf8');
+
+// CDX1-NAMES-1: the timing tests define their own motor names and case sizes.
+vi.mock(import('../data/rasaeroMotorNames.json'), async importOriginal => {
+  const { default: data } = await importOriginal();
+  const { MOTOR_DB: appMotors } = await import('./motorDb.js');
+  const fixtures = ['Upper', 'Middle', 'Bottom', 'Lower', 'Booster 1', 'Booster 2', 'Test', 'Test upper', 'Test lower']
+    .map(name => ['AT', name, 29, 100]);
+  // Keep the original 38-54 test flight's motor when exercising the staging timer.
+  const upper = appMotors.find(m => m.manufacturerAbbrev === 'Loki' && m.designation === 'K627LR')!;
+  return { default: { ...data, motors: [...data.motors, ...fixtures,
+    ['AT', 'Supported lower', 29, 200], ['LR', upper.designation, upper.diameter, upper.length]] } };
+});
+beforeAll(loadRasaeroMotorNames);
 
 it.each([
   ['1/4A3', '1/4A3-3T', 3], ['1/2A3', '1/2A3-2T', 2], ['1/2A3', '1/2A3-4T', 4],
@@ -437,7 +450,7 @@ describe('W2I CDX1 import and save regressions', () => {
       expect(xml).toContain('<SustainerIgnitionDelay>0</SustainerIgnitionDelay>');
       expect(notes.join(' ')).not.toMatch(/Unsupported upper.*(?:charge-relative ignition|may ignite)/);
       const { losses } = preview(tree, motors);
-      expect(losses.join(' ')).toMatch(/Unsupported upper.*omitted/);
+      expect(losses.join(' ')).toMatch(/no motor that fits.*Unsupported upper.*Choose the motor on RASAero’s Flight Simulation screen/);
       expect(losses.join('\n')).not.toMatch(/Unsupported upper.*(?:charge-relative ignition|ignition trigger|may ignite)/);
     });
 
@@ -2193,9 +2206,11 @@ describe('RASAero export', () => {
 });
 
 describe('RASAero engine export (gated — see CDX1_ENGINE_EXPORT)', () => {
-  // Single-stage with the mount tube id 'b'; the AeroTech J350W is a motor
-  // RASAero II's own database definitely ships (the hand-off test file in
-  // docs/User files/ uses the same one).
+  // Single-stage with the mount tube id 'b'; the shipped RASAero list spells
+  // this AeroTech motor J350W-L. Take the loaded case from the app catalogue.
+  const j350 = MOTOR_DB.find(row => row.designation === 'J350W' && row.manufacturerAbbrev === 'AeroTech')!;
+  const j350Motor = { designation: j350.designation, manufacturer: j350.manufacturerAbbrev,
+    diameter: j350.diameter / 1000, length: j350.length / 1000 };
   const design = {
     name: 'EngineOut',
     tree: {
@@ -2218,17 +2233,13 @@ describe('RASAero engine export (gated — see CDX1_ENGINE_EXPORT)', () => {
     },
     launchMassKg: 2.72,
     launchCgM: 0.762,
-    motors: { b: { designation: 'J350W', manufacturer: 'AeroTech' } },
+    motors: { b: j350Motor },
   };
 
-  it('is ON by default — proven against real RASAero II 2026-08-25', () => {
-    // docs/User files/rasaero-engine-export-test.CDX1 opened cleanly in
-    // RASAero II ("Motor: J350W  (AT)", Loaded Wt. 5.9966 lb) — screenshot
-    // alongside it. The constant stays the one-line revert if a tester ever
-    // hits the NullReferenceException on a motor RASAero's database lacks.
+  it('writes the catalogue spelling by default', () => {
     expect(CDX1_ENGINE_EXPORT).toBe(true);
     const xml = exportCdx1(design);
-    expect(xml).toContain('<SustainerEngine>J350W  (AT)</SustainerEngine>');
+    expect(xml).toContain('<SustainerEngine>J350W-L  (AT)</SustainerEngine>');
     expect(xml).toContain('<IncludeBooster1>False</IncludeBooster1>');
   });
 
@@ -2241,7 +2252,7 @@ describe('RASAero engine export (gated — see CDX1_ENGINE_EXPORT)', () => {
     const xml = exportCdx1({ ...design, engineExport: true });
     // RASAeroCommonConstants.OPENROCKET_TO_RASAERO_MOTOR parity:
     // 'DESIGNATION  (ABBREV)', exactly two spaces.
-    expect(xml).toContain('<SustainerEngine>J350W  (AT)</SustainerEngine>\n<SustainerLaunchWt>');
+    expect(xml).toContain('<SustainerEngine>J350W-L  (AT)</SustainerEngine>\n<SustainerLaunchWt>');
     // A motorless single-stage sim still claims no boosters.
     expect(xml).toContain('<IncludeBooster1>False</IncludeBooster1>');
     expect(xml).toContain('<IncludeBooster2>False</IncludeBooster2>');
@@ -2252,7 +2263,7 @@ describe('RASAero engine export (gated — see CDX1_ENGINE_EXPORT)', () => {
     expect(back.configs.length).toBe(1);
     const motors = Object.values(back.configs[0]!.motors);
     expect(motors.length).toBe(1);
-    expect(motors[0]!.designation).toBe('J350W');
+    expect(findDbMotor(motors[0]!.designation, undefined, MOTOR_DB, motors[0]!.manufacturer, motors[0]!.matchContext)).toBe(j350);
     expect(motors[0]!.manufacturer).toBe('AT');
     expect(motors[0]!.delay).toBe(Infinity); // RASAero is apogee-deploy: plugged
   });
@@ -2307,7 +2318,7 @@ describe('RASAero engine export (gated — see CDX1_ENGINE_EXPORT)', () => {
         ],
       },
       motors: {
-        b0: { designation: 'J350W', manufacturer: 'AeroTech', ignitionEvent: 'BURNOUT', ignitionDelay: 1.25 },
+        b0: { ...j350Motor, ignitionEvent: 'BURNOUT', ignitionDelay: 1.25 },
         b1: { designation: 'K550W', manufacturer: 'AeroTech' },
       },
       engineExport: true,
@@ -2319,19 +2330,17 @@ describe('RASAero engine export (gated — see CDX1_ENGINE_EXPORT)', () => {
     expect(xml).toContain('<IncludeBooster2>False</IncludeBooster2>');
     const back = importCdx1(xml);
     expect(back.configs.length).toBe(1);
-    const designations = Object.values(back.configs[0]!.motors).map((m) => m.designation).sort();
+    const designations = Object.values(back.configs[0]!.motors)
+      .map(m => findDbMotor(m.designation, undefined, MOTOR_DB, m.manufacturer, m.matchContext)?.designation).sort();
     expect(designations).toEqual(['J350W', 'K550W']);
 
     const kit = { ...labelMotor('G77R/L', 'AeroTech'), commonName: 'G77', propInfo: 'Redline' };
     const reload = { ...labelMotor('G77R', 'AeroTech'), commonName: 'G77', propInfo: 'Redline', type: 'reload' as const };
-    const loadable = exportCdx1({ ...twoStage, motors: { ...twoStage.motors,
-      b1: { designation: kit.designation, manufacturer: 'AeroTech', delay: 4 } } });
-    expect(loadable).toContain('<Booster1Engine>G77R/L  (AT)</Booster1Engine>');
-    const reopened = importCdx1(loadable.replace('G77R/L  (AT)', 'G77-4R/L  (AT)'), { catalogue: [reload, kit] });
+    const reopened = importCdx1(xml.replace('K550W  (AT)', 'G77-4R/L  (AT)'), { catalogue: [reload, kit] });
     expect(Object.values(reopened.configs[0]!.motors)).toContainEqual(expect.objectContaining({ designation: 'G77R/L', delay: 4 }));
   });
 
-  const g80 = { ...labelMotor('G80T', 'AeroTech'), delays: '6,7,8,9,10,11,12,13,14' };
+  const g80 = { ...MOTOR_DB.find(row => row.designation === 'G80T' && row.manufacturerAbbrev === 'AeroTech')!, delays: '6,7,8,9,10,11,12,13,14' };
   const g80Tree: RocketTree = { components: ['upper', 'lower'].map(id => ({
     type: 'stage', id, children: [{ type: 'bodytube', id: `${id}-tube`, length: 0.5, outerRadius: 0.0381, thickness: 0.001 }],
   })) };
@@ -2357,10 +2366,11 @@ describe('RASAero engine export (gated — see CDX1_ENGINE_EXPORT)', () => {
     expect(ref.delay).toBe(delay);
     expect(ref.statedDelay).toBe(statedDelay);
     if (statedDelay === undefined) {
+      const dimensions = MOTOR_DB.find(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === designation)!;
       const saved = exportCdx1({ tree: g80Tree, name: 'Plugged booster', motors: {
-        'lower-tube': { designation, manufacturer: 'AeroTech', delay: ref.delay },
+        'lower-tube': { designation, manufacturer: 'AeroTech', diameter: dimensions.diameter / 1000, length: dimensions.length / 1000, delay: ref.delay },
       } });
-      expect(saved).toContain('<Booster1Engine>' + designation + '  (AT)</Booster1Engine>');
+      expect(saved).toContain('<Booster1Engine>' + (designation === 'K480W' ? 'K480W-P' : designation) + '  (AT)</Booster1Engine>');
       expect(Object.values(importCdx1(saved, { catalogue: [row] }).configs[0]!.motors))
         .toContainEqual(expect.objectContaining({ designation, delay: Infinity }));
       expect(Object.values(importCdx1(xml, { catalogue: [row], legacyRktDefaults: true }).configs[0]!.motors))

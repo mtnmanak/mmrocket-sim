@@ -1433,7 +1433,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // names a time from the charge, an ignition set before the separation, and when a motor that stays unlit here lights in the
     // file; two are the "<" of a tag and the ">" of a selector that tell who wrote a file. rasaeroFile.test covers ignition before,
     // at and after separation, separation before, at and after the charge, and a flight of each.
-    'services/rasaeroFile.ts': 308,
+    // CDX1-NAMES-1: the unchecked-name notice compares with the motor list.
+    // App.save covers it.
+    'services/rasaeroFile.ts': 310,
     // CDX1-STAGE-1: in a design an older version opened, a separation delay above zero, and the ignition before or after it.
     // cdx1StagingCheck.test covers separation at 0 s, ignition before it, exactly at it and after it. No flight changed.
     'services/cdx1StagingCheck.ts': 7,

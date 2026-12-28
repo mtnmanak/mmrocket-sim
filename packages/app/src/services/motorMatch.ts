@@ -7,7 +7,7 @@ import {
   displayDesignation, motorLabel, findDbMotor, getCatalogue, isAvailable, isHighPower, manufacturerMatches, matchDbMotor, MOTOR_DB, sameExManufacturer, unsoldInfixDelay,
   type CatalogueOverlay, type DbMotorMatch, type MotorDbEntry,
 } from './motorDb.js';
-import type { OrkExportMotor, OrkMotorRef } from './orkFile.js';
+import { validCdx1SourceEngine, type OrkExportMotor, type OrkMotorRef } from './orkFile.js';
 import type { MotorMeta } from './simReport.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { namedMotorManufacturer } from './motorManufacturer.js';
@@ -88,6 +88,7 @@ export function fileMotorIdentity(ref: OrkMotorRef): Partial<MotorMeta> {
     ...(namedMotorManufacturer(ref.manufacturer)
       ? { orkManufacturer: ref.manufacturer,
         ...(ref.matchContext?.source === 'rasaero' ? { cdx1SourceManufacturer: ref.manufacturer } : {}) } : {}),
+    ...(validCdx1SourceEngine(ref.cdx1SourceEngine) ? { cdx1SourceEngine: ref.cdx1SourceEngine } : {}),
     ...(ref.motorType ? { orkType: ref.motorType } : {}),
     ...(ref.digest ? { orkDigest: ref.digest } : {}),
     ...(ref.statedNozzleExitM === undefined ? {} : { statedNozzleExitM: ref.statedNozzleExitM }),

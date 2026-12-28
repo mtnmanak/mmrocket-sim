@@ -162,6 +162,8 @@ export function toOrkMotor(
     ...(ex ? exFields : { manufacturer: weighed ? manufacturerForWeighing(fileMaker, maker, mm.spec?.designation) : fileMaker }),
     ...((sameMotor || sameExMotor) && mm.meta?.cdx1SourceManufacturer
       ? { cdx1SourceManufacturer: mm.meta.cdx1SourceManufacturer } : {}),
+    ...((sameMotor || sameExMotor) && mm.meta?.cdx1SourceEngine
+      ? { cdx1SourceEngine: mm.meta.cdx1SourceEngine } : {}),
     ...(type ? { type } : {}),
     ...(keepsDigest && mm.meta?.orkDigest ? { digest: mm.meta.orkDigest } : {}),
     diameter: mm.spec?.diameter ?? 0,

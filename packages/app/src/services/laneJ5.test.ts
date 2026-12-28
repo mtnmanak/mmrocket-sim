@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-import { expect, it, vi } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
 import { OrkRocket, resetEngine, type ComponentNode } from '@online-openrocket/engine';
 import { engineTree } from '../tree/treeModel.js';
 import { importOrk, exportOrk } from './orkFile.js';
 import { importRkt, exportRkt } from './rocksimFile.js';
-import { importCdx1, exportCdx1 } from './rasaeroFile.js';
-import { inlineXmlCdata } from './xmlUtil.js';
+import { importCdx1, exportCdx1, loadRasaeroMotorNames } from './rasaeroFile.js';
+import { escapeXml, inlineXmlCdata } from './xmlUtil.js';
 import { componentTable } from './componentTable.js';
 import { componentDxf } from './dxfExport.js';
 import { screenEntry } from './catalogueOverlay.js';
@@ -173,10 +173,14 @@ const suffixMotors = [
   MOTOR_DB.find(m => m.manufacturerAbbrev === 'Quest' && /-\d+$/.test(m.designation))!,
   MOTOR_DB.find(m => m.manufacturerAbbrev === 'AMW' && /-\d+$/.test(m.designation))!,
 ];
+beforeAll(loadRasaeroMotorNames);
+
 it.each(suffixMotors)('S1c-b1 keeps complete catalogue identity $designation', motor => {
   const { designation } = motor;
   const tree = { components: [{ type: 'stage' as const, children: [{ type: 'bodytube' as const, id: 'b', length: 0.3, outerRadius: 0.03 }] }] };
-  const reopened = importCdx1(exportCdx1({ name: 'Identity', tree, engineExport: true, motors: { b: { designation, manufacturer: motor.manufacturerAbbrev } } }));
+  const xml = exportCdx1({ name: 'Identity', tree }).replace('<SustainerLaunchWt>',
+    `<SustainerEngine>${escapeXml(designation)}  (${escapeXml(motor.manufacturerAbbrev)})</SustainerEngine>\n<SustainerLaunchWt>`);
+  const reopened = importCdx1(xml);
   const ref = Object.values(reopened.motors)[0]!;
   expect(ref.designation).toBe(designation);
   expect(findDbMotor(ref.designation, undefined, undefined, ref.manufacturer)?.motorId).toBe(motor.motorId);
@@ -353,9 +357,13 @@ it('S1b-g9 stops a large attached-part summary and labels its lower bound', () =
   expect(loaded.notes.join(' ')).toContain('and at least 395 more parts');
   expect(loaded.notes.join(' ').length).toBeLessThan(1500);
 });
+const j350 = MOTOR_DB.find(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === 'J350W')!;
+const cdx1TestMotor = { designation: j350.designation, manufacturer: j350.manufacturerAbbrev,
+  diameter: j350.diameter / 1000, length: j350.length / 1000, delay: Infinity };
+
 it('S1c-g2 zeros launch-stage burnout delay and discloses ignition loss', () => {
   const tree = { components: [{ type: 'stage' as const, children: [{ type: 'bodytube' as const, id: 'b', length: 0.3, outerRadius: 0.03 }] }] };
-  const motors = { b: { designation: 'J350W', manufacturer: 'AeroTech', diameter: 0.038, length: 0.2, delay: Infinity, ignitionEvent: 'burnout', ignitionDelay: 5 } };
+  const motors = { b: { ...cdx1TestMotor, ignitionEvent: 'burnout', ignitionDelay: 5 } };
   const notes: string[] = [];
   const xml = exportCdx1({ name: 'Timing', tree, motors, notes, engineExport: true });
   expect(xml).toContain('<SustainerIgnitionDelay>0</SustainerIgnitionDelay>');
@@ -365,7 +373,7 @@ it('S1c-g2 zeros launch-stage burnout delay and discloses ignition loss', () => 
 });
 it.each([undefined, 'Unsupported maker'])('S1c-g2 omits burnout delay above a non-exported lower motor (%s)', manufacturer => {
   const tree = { components: ['upper', 'lower'].map(id => ({ type: 'stage' as const, children: [{ type: 'bodytube' as const, id, length: 0.3, outerRadius: 0.03 }] })) };
-  const motors = { upper: { designation: 'J350W', manufacturer: 'AeroTech', diameter: 0.038, length: 0.2, delay: Infinity, ignitionEvent: 'burnout', ignitionDelay: 3 },
+  const motors = { upper: { ...cdx1TestMotor, ignitionEvent: 'burnout', ignitionDelay: 3 },
     ...(manufacturer ? { lower: { designation: 'Other', manufacturer, diameter: 0.038, length: 0.2, delay: Infinity } } : {}) };
   const notes: string[] = [];
   const xml = exportCdx1({ name: 'Timing', tree, motors, notes, engineExport: true });

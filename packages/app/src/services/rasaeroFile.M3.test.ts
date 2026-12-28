@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OrkRocket, resetEngine, type ComponentNode, type RocketTree } from '@online-openrocket/engine';
-import { cdx1SurfaceFinish, exportCdx1, importCdx1, importCdx1Flown, rasaeroManufacturerAbbrev } from './rasaeroFile.js';
+import { cdx1MotorName, cdx1SurfaceFinish, exportCdx1, importCdx1, importCdx1Flown, loadRasaeroMotorNames, rasaeroManufacturerAbbrev } from './rasaeroFile.js';
 import { cdx1StageFigures } from './cdx1StageFigures.js';
 import { engineTree } from '../tree/treeModel.js';
 import { MOTOR_DB, hasMassData } from './motorDb.js';
@@ -12,6 +12,16 @@ import { exportMotorsMap } from './exportAssembly.js';
 import { reconcileIncludedMotor, OVERRIDE_INCLUDES_MOTOR } from './statedLaunchWeight.js';
 import { testMotor } from './autoDelay.testSupport.js';
 import { exportOrk } from './orkFile.js';
+
+// CDX1-NAMES-1: this motor is loaded only in the export-eligibility fixture.
+vi.mock(import('../data/rasaeroMotorNames.json'), async importOriginal => {
+  const { default: data } = await importOriginal();
+  return { default: { ...data, motors: [...data.motors, ['AT', 'Audit motor', 29, 100]] } };
+});
+beforeAll(loadRasaeroMotorNames);
+
+const exactEngine = (motor: (typeof MOTOR_DB)[number]) => cdx1MotorName({ designation: motor.designation,
+  manufacturer: motor.manufacturerAbbrev, diameter: motor.diameter / 1000, length: motor.length / 1000 }).kind === 'exact';
 
 const all = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap(n => [n, ...all(n.children ?? [])]);
 const tree = (): RocketTree => ({ components: [{ type: 'stage', id: 's', children: [
@@ -33,7 +43,7 @@ describe('M3 RASAero regressions', () => {
     })) };
     const before = structuredClone(t);
     const motor = MOTOR_DB.find(m => hasMassData(m) && m.diameter <= 29 && m.length < 180
-      && rasaeroManufacturerAbbrev(m.manufacturerAbbrev) !== null)!;
+      && exactEngine(m))!;
     const spec = await bundledOnlyFetchSpec(motor, Infinity);
     const specs = Object.fromEntries([0, 1, 2].map(i => [`t${i}`, spec]));
     const rocket = OrkRocket.buildTree(engineTree(t));
@@ -114,7 +124,7 @@ describe('M3 RASAero regressions', () => {
   it.each([2, 3].flatMap(count => ['all', 'sustainer', 'none'].map(power => [count, power] as const)))(
     'measures and restores %i stage stacks with %s motors, including overrides', async (count, power) => {
     const motor = MOTOR_DB.find(m => hasMassData(m) && m.diameter <= 54 && m.length < 300
-      && m.totalWeightG < 500 && rasaeroManufacturerAbbrev(m.manufacturerAbbrev) !== null)!;
+      && m.totalWeightG < 500 && exactEngine(m))!;
     const spec = await bundledOnlyFetchSpec(motor, Infinity);
     const t = tree();
     t.components[0]!.overrideMass = 1;

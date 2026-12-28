@@ -1,11 +1,18 @@
 // @vitest-environment happy-dom
-import { expect, it } from 'vitest';
+import { beforeAll, expect, it } from 'vitest';
 import type { RocketTree } from '@online-openrocket/engine';
 import { exportRkt, importRkt, rktComponentInfo } from './rocksimFile.js';
-import { exportCdx1, importCdx1 } from './rasaeroFile.js';
+import { exportCdx1, importCdx1, loadRasaeroMotorNames } from './rasaeroFile.js';
 import { finOutlineProblem } from '../tree/finOutline.js';
 import { checkFormatLoss } from './formatLoss.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
+import { MOTOR_DB } from './motorDb.js';
+
+beforeAll(loadRasaeroMotorNames);
+
+const h128 = MOTOR_DB.find(m => m.manufacturerAbbrev === 'AeroTech' && m.designation === 'H128W')!;
+const engine = { manufacturer: h128.manufacturerAbbrev, designation: h128.designation,
+  diameter: h128.diameter / 1000, length: h128.length / 1000 };
 import { currentXmlParser } from './xmlParse.js';
 import { jsXmlParser } from './xmlParseJs.js';
 
@@ -67,7 +74,7 @@ it.each(['constructor', 'toString', '__proto__'])('CDX1 export and losses ignore
     { type: 'bodytube', id: 'mount', motorMount: true, length: 1, outerRadius: 0.05 },
     { type: 'parachute', id, deployEvent: 'apogee' },
   ] }] };
-  const motors = { mount: { manufacturer: 'AeroTech', designation: 'H128W', diameter: 0.029, length: 0.1, delay: 5 } };
+  const motors = { mount: { ...engine, delay: 5 } };
   expect(() => exportCdx1({ tree, name: 'One motor', motors })).not.toThrow();
   const normal = structuredClone(tree);
   normal.components[0]!.children![1]!.id = 'ordinary';
@@ -92,7 +99,7 @@ it.each(['constructor', 'toString', '__proto__'])('format-loss preview keeps the
       { type: 'bodytube', id: 'lower', motorMount: true, length: 1, outerRadius: 0.05 },
     ] },
   ] };
-  const motor = { manufacturer: 'AeroTech', designation: 'H128W', diameter: 0.029, length: 0.1, ignitionEvent: 'automatic', delay: Infinity };
+  const motor = { ...engine, ignitionEvent: 'automatic', delay: Infinity };
   const report = checkFormatLoss('cdx1', { tree, motors: { upper: motor, lower: motor }, launch: DEFAULT_CONDITIONS,
     configs: [], activeConfigId: null, measured: { massKg: null, cgM: null }, flightData: {} });
   expect(report.losses.join(' ')).not.toContain('Booster nozzle');

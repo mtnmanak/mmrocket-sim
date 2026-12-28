@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { importRkt } from './rocksimFile.js';
-import { exportCdx1, importCdx1 } from './rasaeroFile.js';
+import { exportCdx1, importCdx1, loadRasaeroMotorNames } from './rasaeroFile.js';
 import { retainedLaunchNote } from './importApply.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 
@@ -237,11 +237,14 @@ describe('H5b import fidelity', () => {
     const r = importCdx1(cdx(body.replace('<Diameter>3', '<Diameter>-2').replace('</BodyTube>', `<LaunchLugDiameter>${diameter}</LaunchLugDiameter><LaunchLugLength>1</LaunchLugLength></BodyTube>`)));
     expect(all(r.tree.components).find(n => n.type === 'launchlug')?.['angleOffset']).toBeCloseTo(-Math.PI);
   });
-  it('retains internal spaces in a motor designation', () => {
+  it('retains internal spaces on import and omits the unlisted designation on Save .CDX1', async () => {
     const r = importCdx1(cdx(body, '<SimulationList><Simulation><SustainerEngine>A  B  (AT)</SustainerEngine></Simulation></SimulationList>'));
     expect(Object.values(r.motors)[0]?.designation).toBe('A  B');
-    const xml = exportCdx1({ name: 'Spaced motor', tree: r.tree, motors: r.motors });
-    expect(Object.values(importCdx1(xml).motors)[0]?.designation).toBe('A  B');
+    await loadRasaeroMotorNames();
+    const notes: string[] = [];
+    const xml = exportCdx1({ name: 'Spaced motor', tree: r.tree, motors: r.motors, notes });
+    expect(xml).not.toContain('<SustainerEngine>');
+    expect(notes).toContainEqual(expect.stringMatching(/A {2}B.*Choose the motor on RASAero’s Flight Simulation screen/));
   });
   it.each([20, 23])('round trips a boat tail at station %s inches', station => {
     const r = importCdx1(cdx(body + '<Transition><Length>3</Length><RearDiameter>2</RearDiameter></Transition><BoatTail><Length>2</Length><RearDiameter>1</RearDiameter></BoatTail><Booster><Length>10</Length><Diameter>2</Diameter></Booster>'));

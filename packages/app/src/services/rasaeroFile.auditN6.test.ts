@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
-import { exportCdx1, importCdx1 } from './rasaeroFile.js';
+import { cdx1MotorName, exportCdx1, importCdx1, loadRasaeroMotorNames } from './rasaeroFile.js';
 import { checkFormatLoss } from './formatLoss.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { explanationFor } from './noteExplanations.js';
+import { MOTOR_DB } from './motorDb.js';
+
+beforeAll(loadRasaeroMotorNames);
 
 const tube = '<BodyTube><Length>20</Length><Diameter>3</Diameter></BodyTube>';
 const design = (parts: string, extra = '') => `<RASAeroDocument><RocketDesign>${parts}</RocketDesign>${extra}</RASAeroDocument>`;
@@ -239,8 +242,11 @@ describe('L-M3-1 RASAero launch ignition delay note', () => {
       type: 'stage' as const, id: `s${i}`, name: `Stage ${i}`,
       children: [{ type: 'bodytube' as const, id: `b${i}`, length: 0.5, outerRadius: 0.04 }],
     })) };
+    const motor = MOTOR_DB.map(row => ({ designation: row.designation, manufacturer: row.manufacturerAbbrev,
+      diameter: row.diameter / 1000, length: row.length / 1000, delay: 5 }))
+      .find(row => cdx1MotorName(row).kind === 'exact')!;
     const motors = Object.fromEntries(tree.components.map((_, i) => [`b${i}`, {
-      designation: 'Motor\n\u202e', manufacturer: 'AeroTech', diameter: 0.029, length: 0.1, delay: 5,
+      ...motor,
       ignitionEvent: i === count - 1 ? 'automatic' : 'burnout', ignitionDelay: 0,
     }]));
     const notes: string[] = [];

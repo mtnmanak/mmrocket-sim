@@ -20,13 +20,14 @@
 
 /**
  * The modules, relative to the app package, that no startup chunk may carry: the
- * two dialogs and the two texts only they import.
+ * two dialogs, their texts, and the CDX1 export motor names.
  */
 export const LAZY_ONLY = [
   'src/changelog.ts',
   'src/components/ChangelogDialog.tsx',
   'src/components/GuideDialog.tsx',
   'src/data/userGuide.ts',
+  'src/data/rasaeroMotorNames.json', // CDX1-NAMES-1
 ];
 
 function relativeModule(id, root) {

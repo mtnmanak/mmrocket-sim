@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
-import { expect, it } from 'vitest';
+import { beforeAll, expect, it } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { snapshotLoadedConfig } from './configSnapshot.js';
 import { exportRkt, rktComponentInfo } from './rocksimFile.js';
-import { exportCdx1 } from './rasaeroFile.js';
+import { exportCdx1, loadRasaeroMotorNames } from './rasaeroFile.js';
 import { createLoadedConfig, stripPadMass, stripRefPadMass, restoreUnmatchedRefs, withActiveConfigTreeSynced } from './configSync.js';
 import { mountBore, previewMounts, scaleRocket } from '../tree/scaleRocket.js';
 import { motorMounts } from '../tree/treeModel.js';
+
+beforeAll(loadRasaeroMotorNames);
 import type { MountMotor, SavedConfig } from '../model/design.js';
 import { resolveImportMotors } from './importApply.js';
 import type { ImportedDesign } from './importApply.js';

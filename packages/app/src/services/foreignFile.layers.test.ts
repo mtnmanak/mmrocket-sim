@@ -1,14 +1,16 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides } from '../model/design.js';
 import { exportRkt, importRkt } from './rocksimFile.js';
-import { exportCdx1, importCdx1 } from './rasaeroFile.js';
+import { exportCdx1, importCdx1, loadRasaeroMotorNames } from './rasaeroFile.js';
 import { resolveFlightState } from './flightState.js';
 import { checkFormatLoss } from './formatLoss.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
+
+beforeAll(loadRasaeroMotorNames);
 
 const fixture = (name: string) => readFileSync(join(process.cwd(), 'src/services/__fixtures__', name), 'utf8');
 const all = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap(n => [n, ...all(n.children ?? [])]);

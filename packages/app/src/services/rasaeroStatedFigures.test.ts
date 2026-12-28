@@ -9,6 +9,7 @@ import {
 import { captureStageMass } from './stageMassOverrides.js';
 import { bundledOnlyFetchSpec } from './thrustcurve.js';
 import { simulateFile } from './simulateFile.js';
+import { escapeXml } from './xmlUtil.js';
 
 /**
  * A RASAero file's stated launch weight, with the motor backed out by what the
@@ -24,7 +25,7 @@ const TEXT = { mass: (kg: number) => `${kg.toFixed(4)} kg`, length: (m: number) 
 
 beforeEach(() => { localStorage.clear(); });
 
-/** A one-stage design flying `designation` (AeroTech), written to .CDX1 stating `massKg` and `cgM`. */
+/** An import fixture with its own engine reference and stated weight and CG. */
 function statedFile(designation: string, radius: number, tubeM: number, massKg: number, cgM: number): string {
   return exportCdx1({
     name: 'Stated',
@@ -46,9 +47,7 @@ function statedFile(designation: string, radius: number, tubeM: number, massKg: 
     },
     launchMassKg: massKg,
     launchCgM: cgM,
-    motors: { b: { designation, manufacturer: 'AeroTech' } },
-    engineExport: true,
-  });
+  }).replace('<SustainerLaunchWt>', `<SustainerEngine>${escapeXml(designation)}  (AT)</SustainerEngine>\n<SustainerLaunchWt>`);
 }
 
 /** The figures as the file states them, read back out of its cells. */

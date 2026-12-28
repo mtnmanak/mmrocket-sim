@@ -34,7 +34,7 @@ import { MAX_EX_ARCHIVE_BYTES } from './services/exMotorArchive.js';
 import { exportOrk, importOrk, MAX_ORK_CONFIGURATIONS } from './services/orkFile.js';
 import { parseXml } from './services/xmlParse.js';
 import { importRkt } from './services/rocksimFile.js';
-import { importCdx1 } from './services/rasaeroFile.js';
+import { cdx1MotorName, importCdx1, loadRasaeroMotorNames } from './services/rasaeroFile.js';
 import { saveFile, type SaveOutcome } from './services/saveFile.js';
 import * as batchSweep from './services/batchSweep.js';
 import { safeName } from './services/fileName.js';
@@ -185,6 +185,35 @@ class NoPath { moveTo() {} lineTo() {} closePath() {} rect() {} arc() {} addPath
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SESSION_KEY = 'online-openrocket.session.v1';
+
+it('CDX1-NAMES-1 checks and saves with the old engine spelling if the list fails to load', async () => {
+  vi.doMock('./data/rasaeroMotorNames.json', () => { throw new Error('Motor names chunk unavailable'); });
+  try {
+    const tree = defaultTree();
+    const id = motorMounts(tree)[0]!.id!;
+    const row = MOTOR_DB.find(m => m.manufacturerAbbrev === 'Estes' && m.diameter === 18 && m.delays?.split(',').includes('5'))!;
+    const motor = (await loadCatalogueMotor(row.manufacturerAbbrev, row.designation, 5))!;
+    motor.spec.designation = 'Unchecked test motor';
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [id]: motor }, launch: DEFAULT_CONDITIONS,
+      savedAt: Date.now(), appVersion: APP_VERSION, designFile: { name: 'Unchecked.CDX1', format: 'cdx1', via: 'opened' } }));
+    const host = await mountApp();
+    const fallbackNote = 'Motor names could not be checked against RASAero’s list. Check each motor on RASAero’s Flight Simulation screen.';
+    await waitFor(() => !!host.querySelector('.design-loss-warning'), 'CDX1 header save check');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.design-loss-warning')!.click(); });
+    const header = host.querySelector('[role="dialog"]')!;
+    expect(header.textContent).toContain(fallbackNote);
+    await act(async () => { header.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    await saveAs(host, 'Save .CDX1', false);
+    await waitFor(() => !!host.querySelector('[role="dialog"]'), 'unchecked CDX1 save preview');
+    const preview = host.querySelector('[role="dialog"]')!;
+    expect(preview.textContent).toContain(fallbackNote);
+    await act(async () => { button(preview, 'Save .CDX1 anyway').click(); });
+    await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'unchecked CDX1 download');
+    const xml = await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text();
+    expect(xml).toContain('<SustainerEngine>Unchecked test motor  (ES)</SustainerEngine>');
+  } finally { vi.doUnmock('./data/rasaeroMotorNames.json'); }
+}, 30_000);
 
 async function bundledNozzleMotor(): Promise<MountMotor> {
   await nozzleDb.loadNozzleDb();
@@ -824,7 +853,10 @@ it.each(['plugged', 'empty', 'early separation'] as const)(
 it.each(['off', 'on', 'gap'] as const)('uses the active booster marks when saving CDX1 (%s)', async layout => {
   const tree = defaultTree();
   tree.components = asStageNodes(tree);
-  const row = (await Promise.all(MOTOR_DB.filter(m => m.manufacturerAbbrev === 'Estes')
+  await loadRasaeroMotorNames();
+  const row = (await Promise.all(MOTOR_DB.filter(m => m.manufacturerAbbrev === 'Estes' && m.diameter === 18
+    && cdx1MotorName({ designation: m.designation, manufacturer: m.manufacturerAbbrev,
+      diameter: m.diameter / 1000, length: m.length / 1000 }).kind === 'exact')
     .map(async m => await bundleHasCurve(m.motorId) ? m : null))).find(m => m !== null)!;
   const motor = (await loadCatalogueMotor(row.manufacturerAbbrev, row.designation, 0))!;
   const motors = { [motorMounts(tree)[0]!.id!]: motor };
@@ -846,6 +878,25 @@ it.each(['off', 'on', 'gap'] as const)('uses the active booster marks when savin
   expect(xml).toContain(`<IncludeBooster1>${layout === 'on' ? 'True' : 'False'}</IncludeBooster1>`);
   expect(xml.includes('<Booster1Engine>')).toBe(layout === 'on');
   expect(xml).toContain(`<IncludeBooster2>${layout === 'gap' ? 'True' : 'False'}</IncludeBooster2>`);
+}, 30_000);
+
+it('CDX1-NAMES-1 names an unlisted engine in the save dialog and leaves it out of the download', async () => {
+  const tree = defaultTree();
+  const id = motorMounts(tree)[0]!.id!;
+  const row = MOTOR_DB.find(m => m.manufacturerAbbrev === 'Estes' && m.diameter === 18 && m.delays?.split(',').includes('5'))!;
+  const motor = (await loadCatalogueMotor(row.manufacturerAbbrev, row.designation, 5))!;
+  motor.spec.designation = 'Unlisted test motor';
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [id]: motor }, launch: DEFAULT_CONDITIONS,
+    savedAt: Date.now(), appVersion: APP_VERSION }));
+  const host = await mountApp();
+  await saveAs(host, 'Save .CDX1', false);
+  await waitFor(() => !!host.querySelector('[role="dialog"]'), 'CDX1 loss preview');
+  const preview = host.querySelector('[role="dialog"]')!;
+  expect(preview.textContent).toMatch(/no motor that fits.*Unlisted test motor.*Estes.*Choose the motor on RASAero’s Flight Simulation screen/);
+  await act(async () => { button(preview, 'Save .CDX1 anyway').click(); });
+  await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'CDX1 save without the unlisted engine');
+  const xml = await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text();
+  expect(xml).not.toContain('<SustainerEngine>');
 }, 30_000);
 
 it.each([['rkt', 'empty.rkt'], ['cdx1', 'empty.CDX1']])('offers no .ork fallback in the %s header for an empty design', async (format, name) => {
@@ -6302,11 +6353,14 @@ describe('M2 export notices', () => {
     tree.components.push({ type: 'stage', id: 'booster-r3', children: [{
       type: 'bodytube', id: 'lower-r3', length: 0.3, outerRadius: 0.02, motorMount: true,
     }] });
-    const db = MOTOR_DB.find(m => m.diameter === 18 && m.delays?.split(',').some(d => /^\d+$/.test(d)))!;
+    await loadRasaeroMotorNames();
+    const db = MOTOR_DB.find(m => m.diameter === 18 && m.delays?.split(',').some(d => /^\d+$/.test(d))
+      && cdx1MotorName({ designation: m.designation, manufacturer: m.manufacturerAbbrev,
+        diameter: m.diameter / 1000, length: m.length / 1000 }).kind === 'exact')!;
     const loaded = (await loadCatalogueMotor(db.manufacturerAbbrev, db.designation, 0))!;
-    const upperMotor = { ...loaded, meta: { ...loaded.meta, manufacturer: 'AeroTech' },
+    const upperMotor = { ...loaded,
       ignition: { event: 'ejectioncharge', delay: 1.5 } };
-    const lowerMotor = { ...loaded, meta: { ...loaded.meta, manufacturer: 'AeroTech', autoDelay: true },
+    const lowerMotor = { ...loaded, meta: { ...loaded.meta, autoDelay: true },
       spec: { ...loaded.spec, ejectionDelay: 7 } };
     vi.spyOn(orkFlightData, 'flownAutoDelays').mockReturnValue({ '': { 'lower-r3': 3 } });
     localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [upper]: upperMotor, 'lower-r3': lowerMotor },

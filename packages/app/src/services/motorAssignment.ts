@@ -97,9 +97,18 @@ export function assignmentExit(droppedRef: OrkMotorRef | undefined, replaced: Mo
  * advance the tree without adding an invisible undo step.
  */
 export function planMotorAssignment(input: MotorAssignmentInput) {
-  const { tree, targetMountId, label, spec, meta, refs, savedConfigs, activeConfigId, massText, statedWeightText } = input;
+  const { tree, targetMountId, label, spec, refs, savedConfigs, activeConfigId, massText, statedWeightText, replaced } = input;
+  const { cdx1SourceEngine: _sourceEngine, ...meta } = input.meta;
   const fresh: MountMotor = { label, spec, meta,
     ignition: ignitionDefaultFor(tree, { mountId: targetMountId, propellant: meta.propellant }) };
+  // CDX1-NAMES-1: original text belongs to this mount's imported assignment.
+  if (replaced?.meta.cdx1SourceEngine && meta.motorId !== undefined
+    && replaced.meta.orkMotorId === meta.motorId && replaced.meta.motorId === meta.motorId
+    && replaced.meta.exMotorId === meta.exMotorId && replaced.spec.designation === spec.designation
+    && replaced.spec.diameter === spec.diameter && replaced.spec.length === spec.length) {
+    fresh.meta.cdx1SourceEngine = replaced.meta.cdx1SourceEngine;
+    fresh.meta.orkMotorId = meta.motorId;
+  }
   const droppedRef = overrideFor(refs, targetMountId);
   const exitNote = assignmentExit(droppedRef, input.replaced, fresh, input.exitText, input.fromOtherMount);
   const { [targetMountId]: _dropped, ...remainingRefs } = refs;
