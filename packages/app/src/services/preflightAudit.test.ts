@@ -183,7 +183,12 @@ describe('preflight design advice (N028)', () => {
     ] }));
     expect(preflightAudit(tree, masses).findings).toContainEqual(expect.objectContaining({
       kind: 'nested-mass', tier: 'information', part: { id: 'body', name: 'Body' },
+      reason: 'This part has a mass override, and so does 1 part inside it. “Use instead of everything inside” is off, so this override is the weight of this part alone, '
+        + 'and everything inside is added to it. That is right if you weighed the part empty. If you weighed it with its contents, tick that box in Overrides; '
+        + 'otherwise the contents are counted twice.',
     }));
+    const two = design(part({ overrideMass: 0.1, children: [1, 2].map(n => ({ type: 'masscomponent', id: `payload${n}`, name: `Payload ${n}`, overrideMass: 0.03 })) }));
+    expect(preflightAudit(two, masses).findings.find(f => f.kind === 'nested-mass')?.reason).toMatch(/^This part has a mass override, and so do 2 parts inside it\./);
     expect(kinds(updateNode(tree, 'payload', { overrideMass: undefined }))).toEqual([]);
   });
 

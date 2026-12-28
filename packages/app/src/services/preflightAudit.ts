@@ -192,9 +192,9 @@ export function preflightAudit(
         const overriddenChildren = allParts({ components: node.children ?? [] })
           .filter(child => !IGNORED_MASS_OVERRIDES.has(child.type) && numOpt(child, 'overrideMass') !== undefined);
         if (overriddenChildren.length) add(node, { kind: 'nested-mass', tier: 'information',
-          reason: `This part and ${overriddenChildren.length} part${overriddenChildren.length === 1 ? '' : 's'} inside it carry mass overrides. `
-            + 'This override replaces only this part’s own weight; the contents still count. '
-            + 'If you entered the weight of the whole assembly, its contents are being counted again. Review Mass in Overrides.' });
+          reason: `This part has a mass override, and so ${overriddenChildren.length === 1 ? 'does 1 part' : `do ${overriddenChildren.length} parts`} inside it. `
+            + '“Use instead of everything inside” is off, so this override is the weight of this part alone, and everything inside is added to it. '
+            + 'That is right if you weighed the part empty. If you weighed it with its contents, tick that box in Overrides; otherwise the contents are counted twice.' });
       }
     }
     const fields = densityFields(node);
