@@ -1,5 +1,5 @@
 {
-  "version": "0.277",
+  "version": "0.278",
   "released": "2026-12-28",
-  "note": "A calculator for deployment charges: a starting weight of black powder from your design, to be confirmed by a ground test."
+  "note": "Pitch rate and yaw rate are now recorded as a gyro on board would measure them, without false jumps between plus and minus. No flight changes."
 }

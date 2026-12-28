@@ -40,6 +40,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.278",
+    "date": "2026-12-28",
+    "title": "Pitch and yaw rate as a gyro measures them",
+    "summary": [
+      "The Pitch rate chart no longer jumps between plus and minus. It now shows how fast the rocket turns about its own axis, as a gyro on board would measure it.",
+      "The same goes for pitch rate and yaw rate in the flight-data CSV and Excel files.",
+      "On a rocket that rolls, the turning passes back and forth between pitch and yaw as it goes round, so both lines swing.",
+      "No flight changes: altitude, speed, stability and everything else stay the same. Only files that you downloaded before keep the old lines."
+    ],
+    "items": [
+      "PITCH RATE AND YAW RATE WITHOUT FALSE JUMPS. The simulation works out the forces in the plane of the airflow, and until now it also recorded the turning in that plane. The plane turns over each time the sideways airflow reverses, for example when the rocket swings through the wind. The recorded line then jumped from plus to minus although the rocket turned smoothly: on one of the app's test designs in a 5 m/s wind from 1.739 to -1.652 rad/s between two samples. The rates are now recorded about the rocket's own axes, as a gyro on board would measure them. This changes the Pitch rate chart, custom plots of either rate, and the dθ and dΨ columns and the Angular rates chart in the flight-data files. The names, units and places of the columns stay the same.",
+      "NO MORE FALSE ZEROS. When there was almost no sideways airflow, the old recording wrote 0 for both rates even if the rocket was turning. Those samples now hold the real rate.",
+      "ROCKETS THAT ROLL. The axes go round with the rocket. If it rolls, for example on canted fins, the turning passes back and forth between pitch and yaw, and both lines swing. To compare a flight with the gyros of a flight computer, use the combined rate, the square root of pitch rate squared plus yaw rate squared: a board that sits at another angle around the airframe splits the same turning differently.",
+      "NOTHING ELSE MOVES. The flight itself was right and stays the same, in every aerodynamics model. The pitch damping coefficient also stays as it was. It takes its sign from the turning in the plane of the airflow, so its sign can now differ from that of the Pitch rate chart; the note above the charts and the user guide say so. Flight-data files that you downloaded before keep the old lines; fly the design again for new ones."
+    ]
+  },
+  {
     "version": "0.277",
     "date": "2026-12-28",
     "title": "A calculator for deployment charges",

@@ -1,5 +1,24 @@
 # Patch ledger
 
+## RATE-FLIP-1: pitch and yaw rate are recorded about the rocket's own axes (2026-12-28)
+
+- **Why.** `AbstractSimulationStepper.calculateFlightConditions` (24.12) turns the body rates into the airflow plane before it
+  stores them. The aerodynamics need that; the recording took the same numbers. The plane's axes turn over whenever the
+  sideways airflow reverses, so the recorded lines jumped between plus and minus, and 24.12 writes 0 for both when that
+  airflow is under 1 mm/s although the rocket turns (up to 0.17 rad/s in the tester files). Eric ruled on 28 December 2026:
+  the rates about the rocket's own axes, as a gyro measures them.
+- **Change.** `DataStore.bodyPitchRate` / `bodyYawRate` keep `rot.y` / `rot.x` from before the turn; `storeData` records them.
+  `FlightConditions`, the damping and the time step still use the airflow-plane rates. The descent steppers blank the
+  conditions' rates with NaN: those rows stay blank. `landedValues` sets both to 0. Upstream's own change (OpenRocket pull 3119)
+  is NOT ported: it takes the turn out of `FlightConditions`, which this damping needs.
+- **Who moves.** Only the series d-theta and d-Psi. Every tester file that flies (121 flights with `reference.ork`, old and new kernel, same
+  Node): every other full series and the whole summary bit-identical; the combined rate hypot(pitch, yaw) equal to 3e-12 relative
+  wherever 24.12 did not write 0.
+- **Checks.** `packages/engine/src/bodyRates.test.ts` works the rates out again from the recorded nose direction and roll
+  rate, without and with canted fins, Classic and Kbf; four of its five tests fail on the old kernel. JVM golden: the 554 rows byte-identical, 4 new
+  rows `flight.bodyrate.*`. `difftest.mjs`: 558 lines, the same 2 as before (flight.nozzleImpulse.default / reliefOff, DIFFTEST-IMPULSE).
+  Artifact md5 `235bb6d7...` -> `5ed1599e...`.
+
 ## No event-queue text per event; the in-line-pod index belongs to one rocket copy (2026-12-25)
 
 - **`simulation/BasicEventSimulationEngine.java`, handleEvents.** Upstream (24.12, the same line) builds

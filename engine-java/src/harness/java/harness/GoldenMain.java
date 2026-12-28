@@ -79,6 +79,35 @@ public final class GoldenMain {
         inlinePodBaseAfterEditScenario();
         customSurfaceRoughnessScenario();
         pressureThrustScenarios(true);
+        bodyRateScenario();
+    }
+
+    // RATE-FLIP-1: the recorded pitch and yaw rates about the rocket's own axes. Appended rows.
+    private static void bodyRateScenario() {
+        for (double cant : new double[] {0, 0.02}) {
+            int rocket = api.OrkEngine.buildRocket("{\"components\":["
+                    + "{\"type\":\"nosecone\",\"length\":0.07,\"aftRadius\":0.012,\"thickness\":0.002,\"shape\":\"ogive\",\"overrideMass\":0.03},"
+                    + "{\"type\":\"bodytube\",\"length\":0.30,\"outerRadius\":0.012,\"thickness\":0.0003,\"density\":950,\"children\":["
+                    + "{\"type\":\"trapezoidfinset\",\"finCount\":3,\"rootChord\":0.05,\"tipChord\":0.03,\"sweep\":0.02,\"height\":0.03,\"thickness\":0.003,\"cant\":" + cant + "},"
+                    + "{\"type\":\"innertube\",\"id\":\"mount\",\"length\":0.07,\"outerRadius\":0.0095,\"thickness\":0.0005,\"motorMount\":true,\"position\":{\"method\":\"bottom\",\"offset\":0}}]}]}");
+            api.OrkEngine.setMotorById(rocket, "mount", "C6", 0.018, 0.070,
+                    new double[] {0, 0.1, 0.3, 0.5, 1, 1.5, 1.85, 2}, new double[] {0, 12, 6, 5.1, 4.9, 4.8, 4.5, 0},
+                    new double[] {0.024, 0.02346, 0.02238, 0.0213, 0.0186, 0.0159, 0.01401, 0.0132}, 0.035, 7);
+            java.util.Map<String, Object> s = api.JsonLite.obj(api.JsonLite.parseObject(api.OrkEngine.simulateJson(rocket,
+                    "{\"launchRodLength\":1,\"windAverage\":5,\"windStdDeviation\":0,\"randomSeed\":7,\"timeStep\":0.01,\"maxTime\":1.0,\"series\":\"full\"}")), "series");
+            for (String key : new String[] {"d\u03b8", "d\u03a8"}) {
+                java.util.List<?> v = (java.util.List<?>) s.get(key);
+                double sumSquares = 0, max = 0;
+                for (Object o : v) {
+                    if (!(o instanceof Number)) continue;
+                    double x = ((Number) o).doubleValue();
+                    sumSquares += x * x;
+                    max = Math.max(max, Math.abs(x));
+                }
+                line("flight.bodyrate." + (cant == 0 ? "straight." : "rolling.") + (key.equals("d\u03b8") ? "pitch" : "yaw"),
+                        v.size(), Math.sqrt(sumSquares / v.size()), max);
+            }
+        }
     }
 
     // Append these rows so the existing golden prefix can be compared byte-for-byte.

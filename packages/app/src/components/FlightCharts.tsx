@@ -585,7 +585,8 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
           zero and can briefly turn negative. At large angles of attack it is a stiffness estimate, not the moment the rocket actually feels.
           Where ωn is positive, ωn² equals Ccm divided by the pitch moment of inertia.
           <GlossaryHelp term={stabilityTerms.correctiveMoment} label="Corrective moment coefficient (Ccm)" /></p>
-        <p>Pitch rate is how fast the rocket turns in pitch, in rad/s.
+        <p>Pitch rate is how fast the rocket turns about its own pitch axis, in rad/s, as a gyro on board would measure it.
+          If the rocket rolls, the turning passes back and forth between pitch and yaw, so the line swings.
           <GlossaryHelp term={stabilityTerms.rate} label="Pitch rate" /> Normal force coefficient describes the force across
           the rocket&apos;s axis, scaled by dynamic pressure and reference area.
           <GlossaryHelp term={stabilityTerms.normalForce} label="Normal-force coefficient" /></p>
@@ -595,7 +596,8 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
           the simulation&apos;s damping term. Under Classic Extended Barrowman, which keeps desktop OR 24.12&apos;s model, the squared ratio of pitch
           rate to airspeed is multiplied by three and by a factor based on the body, fins and pitch center, and the aerodynamic pitch moment about the
           nose tip caps the result. Under the other models it is taken about the CG: that squared term once, capped at the pitch moment about the CG,
-          plus a part in proportion to pitch rate ÷ airspeed. Either way it takes the sign of pitch rate; it is not a damping ratio.
+          plus a part in proportion to pitch rate ÷ airspeed. Here pitch
+          rate means the turning in the plane of the airflow, so the sign can differ from the Pitch rate chart&apos;s; it is not a damping ratio.
           <GlossaryHelp term={stabilityTerms.damping} label="Pitch damping coefficient" /></p>
       </Note>}
       <div className="comparison-controls">

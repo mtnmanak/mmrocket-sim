@@ -84,6 +84,10 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 
 		// Roll, pitch and yaw rate
 		Coordinate rot = status.getRocketOrientationQuaternion().invRotate(status.getRocketRotationVelocity());
+		// PATCH (RATE-FLIP-1, see engine-java/patches/LEDGER.md): keep the rates about
+		// the rocket's own axes for recording, before they turn into the airflow plane.
+		store.bodyPitchRate = rot.y;
+		store.bodyYawRate = rot.x;
 		rot = store.thetaRotation.invRotateZ(rot);
 		
 		store.flightConditions.setRollRate(rot.z);
@@ -950,6 +954,8 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 		flightConditions.setRollRate(0);
 		flightConditions.setPitchRate(0);
 		flightConditions.setYawRate(0);
+		store.bodyPitchRate = 0;
+		store.bodyYawRate = 0;
 		
 		// note most of our forces don't end up getting set, so they're all NaN.
 		AerodynamicForces forces = new AerodynamicForces();
@@ -1010,6 +1016,9 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 		public double thrustForce = Double.NaN;
 		public double dragForce = Double.NaN;
 		public double lateralPitchRate = Double.NaN;
+		// PATCH (RATE-FLIP-1): recorded only; no force or time step reads them.
+		public double bodyPitchRate = Double.NaN;
+		public double bodyYawRate = Double.NaN;
 		
 		public Rotation2D thetaRotation;
 
@@ -1059,8 +1068,14 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 				dataBranch.setValue(FlightDataType.TYPE_REFERENCE_LENGTH, flightConditions.getRefLength());
 				dataBranch.setValue(FlightDataType.TYPE_REFERENCE_AREA, flightConditions.getRefArea());
 				
-				dataBranch.setValue(FlightDataType.TYPE_PITCH_RATE, flightConditions.getPitchRate());
-				dataBranch.setValue(FlightDataType.TYPE_YAW_RATE, flightConditions.getYawRate());
+				// PATCH (RATE-FLIP-1, see patches/LEDGER.md): 24.12 records the rates in the
+				// airflow plane, whose axes turn over whenever the lateral airflow reverses.
+				// Record the body-frame rates. The descent steppers blank the conditions'
+				// rates with NaN after computing them; keep those rows blank.
+				dataBranch.setValue(FlightDataType.TYPE_PITCH_RATE,
+						Double.isNaN(flightConditions.getPitchRate()) ? Double.NaN : bodyPitchRate);
+				dataBranch.setValue(FlightDataType.TYPE_YAW_RATE,
+						Double.isNaN(flightConditions.getYawRate()) ? Double.NaN : bodyYawRate);
 				dataBranch.setValue(FlightDataType.TYPE_ROLL_RATE, flightConditions.getRollRate());
 				
 				dataBranch.setValue(FlightDataType.TYPE_AOA, flightConditions.getAOA());
