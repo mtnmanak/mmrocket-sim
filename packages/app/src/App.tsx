@@ -4036,7 +4036,8 @@ export function App() {
     const finish = () => { if (current) setCdx1NamesStatus(rasaeroMotorNamesReady() ? 'ready' : 'unavailable'); };
     void loadRasaeroMotorNames().then(finish, finish);
     return () => { current = false; };
-  }, [checkingCdx1]);
+    // With another file open the list is asked for again, if it did not load before.
+  }, [checkingCdx1, designFile]);
   useEffect(() => {
     if (!designFile || designFile.format === 'ork' || simulating || reflying !== null) return;
     if (checkingCdx1 && cdx1NamesStatus === 'pending') return;

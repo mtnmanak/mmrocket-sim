@@ -102,12 +102,15 @@ export function planMotorAssignment(input: MotorAssignmentInput) {
   const fresh: MountMotor = { label, spec, meta,
     ignition: ignitionDefaultFor(tree, { mountId: targetMountId, propellant: meta.propellant }) };
   // CDX1-NAMES-1: original text belongs to this mount's imported assignment.
-  if (replaced?.meta.cdx1SourceEngine && meta.motorId !== undefined
-    && replaced.meta.orkMotorId === meta.motorId && replaced.meta.motorId === meta.motorId
+  // A motor picked from the user's own files comes with exMotorId alone; the file's motor holds the same id in both.
+  const pickedId = meta.motorId ?? meta.exMotorId;
+  if (replaced?.meta.cdx1SourceEngine && pickedId !== undefined
+    && replaced.meta.orkMotorId === pickedId && replaced.meta.motorId === pickedId
     && replaced.meta.exMotorId === meta.exMotorId && replaced.spec.designation === spec.designation
     && replaced.spec.diameter === spec.diameter && replaced.spec.length === spec.length) {
     fresh.meta.cdx1SourceEngine = replaced.meta.cdx1SourceEngine;
-    fresh.meta.orkMotorId = meta.motorId;
+    fresh.meta.motorId = pickedId;
+    fresh.meta.orkMotorId = pickedId;
   }
   const droppedRef = overrideFor(refs, targetMountId);
   const exitNote = assignmentExit(droppedRef, input.replaced, fresh, input.exitText, input.fromOtherMount);

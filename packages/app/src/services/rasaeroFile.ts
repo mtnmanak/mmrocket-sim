@@ -315,13 +315,6 @@ export function rasaeroManufacturerAbbrev(mfg: string | undefined): string | nul
   return RASAERO_MFG_LOOKUP[n] ?? null;
 }
 
-/** Maker spellings supported by the v0.274 writer, for an unchecked export. */
-function uncheckedRasaeroMaker(mfg: string | undefined): string | null {
-  const maker = rasaeroManufacturerAbbrev(mfg);
-  if (maker === 'AMW/ProX') return 'AMW';
-  return maker && !['WCH', 'LR-EX', 'DEAP-EX', 'Hist', 'NoThrust'].includes(maker) ? maker : null;
-}
-
 interface RasaeroMotorName {
   maker: string;
   name: string;
@@ -331,6 +324,8 @@ interface RasaeroMotorName {
 }
 let rasaeroNames: Map<string, RasaeroMotorName[]> | undefined;
 let loadingRasaeroNames: Promise<void> | undefined;
+/** The last attempt failed. A list that is still loading, or that nobody asked for yet, is no reason for a warning. */
+let rasaeroNamesFailed = false;
 
 export function rasaeroMotorNamesReady(): boolean { return rasaeroNames !== undefined; }
 
@@ -344,8 +339,10 @@ export function loadRasaeroMotorNames(): Promise<void> {
       byMaker.set(maker, rows);
     }
     rasaeroNames = byMaker;
+    rasaeroNamesFailed = false;
   }).catch(cause => {
     loadingRasaeroNames = undefined;
+    rasaeroNamesFailed = true;
     throw new Error('The RASAero motor list could not be loaded.', { cause });
   });
   return loadingRasaeroNames;
@@ -388,6 +385,19 @@ export function cdx1MotorName(motor: Cdx1ExportEngine): RasaeroNameMatch {
   const matches = rows.filter(row => row.common === common && fits(row));
   if (matches.length === 1) return { kind: 'common', entry: matches[0]! };
   return matches.length ? { kind: 'ambiguous', entries: matches } : { kind: 'missing' };
+}
+
+/**
+ * CDX1-NAMES-1: the motor this app loads when it opens a written name again, where that is another motor than the one saved
+ * (null: none). Undefined: the same motor, or one that the app's own data do not hold.
+ */
+function reopensAs(motor: Cdx1ExportEngine, engine: string): MotorDbEntry | null | undefined {
+  const own = findDbMotor(motor.designation, motor.diameter ? motor.diameter * 1000 : undefined, undefined, motor.manufacturer);
+  const read = parseCdx1Engine(engine);
+  if (!own || !read) return undefined;
+  const back = findDbMotor(read.designation, undefined, undefined, read.manufacturer, { source: 'rasaero',
+    ...(read.delay !== undefined ? { explicitDelay: Number.isFinite(read.delay) ? read.delay : 'plugged' as const } : {}) });
+  return back?.motorId === own.motorId ? undefined : back;
 }
 
 /**
@@ -2310,7 +2320,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         + `stage — clear it under Overrides to go back to the ${noticeQuantity('length', 0.002, units)}-wall geometry.`
         // CDX1-NAMES-1: RASAero's launch weight is a loaded weight, and this app writes it so for a motor that RASAero does not list.
         + (figures.noMotorNamed.length > 0 ? ` The file names no motor for ${new Intl.ListFormat('en').format(figures.noMotorNamed.map(i => `“${noteField(nameOr(stages[i]!, `Stage ${i + 1}`))}”`))}, `
-          + 'so this weight can already include one: if you load a motor there, take its loaded weight out of the stage mass, or it counts twice.' : ''));
+          + 'so this weight can already include one. If it does, take that weight out of the stage mass when you load a motor there, or it counts twice.' : ''));
     }
     if (catalogueStandIns.size > 0) {
       const list = [...catalogueStandIns].map(([d, kg]) => `${noteField(d)} (${lbTxt(kg, true)})`).join(', ');
@@ -3074,10 +3084,10 @@ export function cdx1EngineSlots({ tree, motors, engineExport, stageActiveness, n
     const original = validCdx1SourceEngine(found.cdx1SourceEngine) ? found.cdx1SourceEngine : undefined;
     const match = !original && rasaeroNames ? cdx1MotorName(found) : undefined;
     const listed = match?.kind === 'exact' || match?.kind === 'common' ? match.entry : undefined;
-    const abbrev = listed?.maker ?? (!original && !rasaeroNames ? uncheckedRasaeroMaker(found.manufacturer) : null);
+    const abbrev = listed?.maker ?? (!original && !rasaeroNames ? rasaeroManufacturerAbbrev(found.manufacturer) : null);
     const engine = original ?? (abbrev ? `${listed?.name ?? found.designation}  (${abbrev})` : null);
     const uncheckedNote = 'Motor names could not be checked against RASAero’s list. Check each motor on RASAero’s Flight Simulation screen.';
-    if (!original && !rasaeroNames && notes && !notes.includes(uncheckedNote)) notes.push(uncheckedNote);
+    if (engine && !original && rasaeroNamesFailed && !rasaeroNames && notes && !notes.includes(uncheckedNote)) notes.push(uncheckedNote);
     if (!engine) {
       const motor = `“${noteField(found.designation)}”${found.manufacturer ? ` by ${noteField(found.manufacturer)}` : ' (maker unknown)'}`;
       const nameLoss = match?.kind === 'ambiguous'
@@ -3087,6 +3097,11 @@ export function cdx1EngineSlots({ tree, motors, engineExport, stageActiveness, n
     }
     const sourceMaker = found?.cdx1SourceManufacturer
       ?? (found?.matchContext?.source === 'rasaero' ? found.manufacturer : undefined);
+    const reopened = match?.kind === 'common' ? reopensAs(found, engine) : undefined;
+    if (reopened !== undefined) {
+      notes?.push(`“${noteField(nameOr(st, `Stage ${stIdx + 1}`))}”: the file names the motor “${noteField(listed!.name)}”, as RASAero calls the ${noteField(found.designation)}. If you open the file here again, the app `
+        + `${reopened ? `loads the ${noteField(reopened.manufacturerAbbrev)} ${noteField(reopened.designation)} for that name` : 'finds no motor for that name'}, so choose the ${noteField(found.designation)} again.`);
+    }
     if (!original && sourceMaker?.toUpperCase() === 'LOKI' && abbrev === 'LR') {
       notes?.push(`Motor “${noteField(found.designation)}”: .CDX1 changes the maker in its engine text from “(${noteField(sourceMaker)})” to “(LR)”.`);
     }
