@@ -212,7 +212,10 @@ it('CDX1-NAMES-1 checks and saves with the old engine spelling if the list fails
     await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'unchecked CDX1 download');
     const xml = await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text();
     expect(xml).toContain('<SustainerEngine>Unchecked test motor  (ES)</SustainerEngine>');
-  } finally { vi.doUnmock('./data/rasaeroMotorNames.json'); }
+  } finally {
+    vi.doUnmock('./data/rasaeroMotorNames.json');
+    await loadRasaeroMotorNames(); // The tests below time their own steps: the first load must not fall into them.
+  }
 }, 30_000);
 
 async function bundledNozzleMotor(): Promise<MountMotor> {
