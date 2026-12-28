@@ -558,9 +558,15 @@ export function mainFlightIncomplete(run: SimRun): boolean {
     : run.landingRate === null && runStoppedEarly(run);
 }
 
-/** Older runs lack events. A pad stop is highest at launch, and a cut-off climb is highest at its end. */
+/** From v0.281 on, the recorded apogee mark also knows a second climb. Before, any APOGEE event set it. */
+const APOGEE_MARK_MINOR = 281;
+const reliableApogeeMark = (run: SimRun): boolean => Number(/^0\.(\d+)/.exec(run.appVersion ?? '')?.[1]) >= APOGEE_MARK_MINOR;
+
+/**
+ * Older runs lack events, and an older mark can be wrong: a pad stop is highest at launch, and a cut-off climb is highest at its end.
+ */
 export function mainFlightStoppedClimbing(run: SimRun): boolean {
-  if (run.mainFlightEvents) return !run.mainFlightEvents.apogee;
+  if (run.mainFlightEvents && (!run.mainFlightEvents.apogee || reliableApogeeMark(run))) return !run.mainFlightEvents.apogee;
   const padStop = Number.isFinite(run.maxAltitude) && run.maxAltitude <= 0 && run.timeToApogee === 0;
   return mainFlightIncomplete(run)
     && (padStop || (Number.isFinite(run.totalFlightTime) && run.timeToApogee >= run.totalFlightTime));

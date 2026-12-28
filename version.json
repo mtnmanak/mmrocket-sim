@@ -1,5 +1,5 @@
 {
-  "version": "0.281",
+  "version": "0.282",
   "released": "2026-12-28",
-  "note": "Truer notes and results for staged flights, Batch simulate and imported files. Max dynamic pressure now covers a second climb. No simulated altitude, speed or time changes."
+  "note": "More exact labels in Batch simulate and Saved simulations, the full mass of pods and clusters in the Design panel, and a corrected user guide. No flight changes."
 }
