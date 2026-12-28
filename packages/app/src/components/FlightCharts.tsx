@@ -551,7 +551,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
       </div>
       {showDiagnostics && <Note as="div" tier="information" className="chart-comparison-note">
         <p>These are diagnostics; the app gives no pass/fail on dynamic stability. They come from this flight&apos;s own
-          simulated aerodynamics, the same model that flew it. The seven diagnostic figures are blank on the launch guide
+          simulated aerodynamics, the same model that flew it. The eight diagnostic figures are blank on the launch guide
           and after recovery deployment or tumble. Stability margin and CP location also stop at deployment or tumble;
           CG location continues.</p>
         <p>Pitch natural frequency (ωn) describes how fast the rocket swings back toward the wind after a disturbance;
@@ -585,8 +585,10 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
           zero and can briefly turn negative. At large angles of attack it is a stiffness estimate, not the moment the rocket actually feels.
           Where ωn is positive, ωn² equals Ccm divided by the pitch moment of inertia.
           <GlossaryHelp term={stabilityTerms.correctiveMoment} label="Corrective moment coefficient (Ccm)" /></p>
-        <p>Pitch rate is how fast the rocket turns about its own pitch axis, in rad/s, as a gyro on board would measure it.
-          If the rocket rolls, the turning passes back and forth between pitch and yaw, so the line swings.
+        <p>Pitch rate and yaw rate are how fast the rocket turns about two axes across its body, at right angles to each
+          other, in rad/s, as gyros on board would measure them. Look at both: if the rocket does not roll, pitch rate is the
+          swing in line with the surface wind and yaw rate the swing across it, so one of them can stay nearly flat. If it
+          rolls, the turning passes back and forth between them and both lines swing.
           <GlossaryHelp term={stabilityTerms.rate} label="Pitch rate" /> Normal force coefficient describes the force across
           the rocket&apos;s axis, scaled by dynamic pressure and reference area.
           <GlossaryHelp term={stabilityTerms.normalForce} label="Normal-force coefficient" /></p>

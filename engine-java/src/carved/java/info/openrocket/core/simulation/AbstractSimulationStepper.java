@@ -40,6 +40,14 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 	protected void calculateFlightConditions(SimulationStatus status, DataStore store)
 			throws SimulationException {
 		
+		// PATCH (RATE-FLIP-1, see engine-java/patches/LEDGER.md): the rates about the
+		// rocket's own axes, for recording. They come from the status alone, so a
+		// listener that replaces the flight conditions leaves them right.
+		final Coordinate bodyRotation = status.getRocketOrientationQuaternion()
+				.invRotate(status.getRocketRotationVelocity());
+		store.bodyPitchRate = bodyRotation.y;
+		store.bodyYawRate = bodyRotation.x;
+
 		// Call pre listeners, allow complete override
 		store.flightConditions = SimulationListenerHelper.firePreFlightConditions(
 				status);
@@ -83,12 +91,7 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 		}
 
 		// Roll, pitch and yaw rate
-		Coordinate rot = status.getRocketOrientationQuaternion().invRotate(status.getRocketRotationVelocity());
-		// PATCH (RATE-FLIP-1, see engine-java/patches/LEDGER.md): keep the rates about
-		// the rocket's own axes for recording, before they turn into the airflow plane.
-		store.bodyPitchRate = rot.y;
-		store.bodyYawRate = rot.x;
-		rot = store.thetaRotation.invRotateZ(rot);
+		Coordinate rot = store.thetaRotation.invRotateZ(bodyRotation);
 		
 		store.flightConditions.setRollRate(rot.z);
 		if (len < 0.001) {

@@ -6,12 +6,14 @@ const plot = { id: 'one', name: 'Coast', panels: ['altitude', 'stabilityPercent'
 
 describe('stored flight plots', () => {
   it('reloads a saved diagnostic layout with every new panel intact', () => {
-    const panels = ['stability', 'ωn', 'rollPitchRatio', 'Ccm', 'aoa', 'dθ', 'Cn', 'CNα', 'Cθ', 'Cζθ'];
+    const panels = ['stability', 'ωn', 'rollPitchRatio', 'Ccm', 'aoa', 'dθ', 'dΨ', 'Cn', 'CNα', 'Cθ', 'Cζθ'];
     expect(STABILITY_DIAGNOSTIC_PANELS).toEqual(panels);
     const saved = { ...plot, panels, comparison: '' };
     expect(normalizeFlightPlots(JSON.parse(JSON.stringify([saved])))).toEqual([saved]);
     const older = { ...saved, panels: panels.filter(key => key !== 'rollPitchRatio') };
     expect(normalizeFlightPlots(JSON.parse(JSON.stringify([older])))).toEqual([older]);
+    const beforeYaw = { ...saved, panels: panels.filter(key => key !== 'dΨ') };
+    expect(normalizeFlightPlots(JSON.parse(JSON.stringify([beforeYaw])))).toEqual([beforeYaw]);
   });
   it('validates custom axes and event selection while accepting older layouts', () => {
     const custom = { ...plot, comparison: 'custom', custom: { x: 'Px', y: 'Py' }, events: ['BURNOUT'] };

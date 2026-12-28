@@ -14,21 +14,22 @@ const motor: MotorSpec = {
   thrusts: [0, 12, 6, 5.1, 4.9, 4.8, 4.5, 0],
   masses: times.map(t => 0.024 - 0.0108 * t / 2), cgX: 0.035, ejectionDelay: 1000,
 };
-const tree = (cant: number): RocketTree => ({ name: 'Body rates', components: [
+const tree = (cant: number, chute = false): RocketTree => ({ name: 'Body rates', components: [
   { type: 'nosecone', shape: 'ogive', length: 0.07, aftRadius: 0.012, thickness: 0.002, overrideMass: 0.03 },
   { type: 'bodytube', length: 0.30, outerRadius: 0.012, thickness: 0.0003, density: 950, children: [
     { type: 'trapezoidfinset', finCount: 3, rootChord: 0.05, tipChord: 0.03, sweep: 0.02, height: 0.03,
       thickness: 0.003, crossSection: 'rounded', cant },
     { type: 'innertube', id: 'mount', length: 0.07, outerRadius: 0.0095, thickness: 0.0005,
       motorMount: true, position: { method: 'bottom', offset: 0 } },
+    ...(chute ? [{ type: 'parachute' as const, diameter: 0.3, deployEvent: 'apogee' as const }] : []),
   ] },
 ] });
 const models: Record<string, (r: OrkRocket) => void> = {
   Classic: () => {},
   'Rogers Kbf': r => r.setRogersModifiedBarrowman(true),
 };
-function fly(cant: number, configure: (r: OrkRocket) => void, extra: Record<string, number> = {}): FlightResult {
-  const r = OrkRocket.buildTree(tree(cant));
+function fly(cant: number, configure: (r: OrkRocket) => void, extra: Record<string, number> = {}, chute = false): FlightResult {
+  const r = OrkRocket.buildTree(tree(cant, chute));
   configure(r);
   r.setMotorById('mount', motor);
   return r.simulate({ launchRodLength: 1, guideAllowance: false, windAverage: 5, windStdDeviation: 0,
@@ -87,17 +88,30 @@ describe('recorded pitch and yaw rates are about the rocket\'s own axes', () => 
       }, 60_000);
   }
 
-  it('stays blank on the way down and zero on the guide and the ground', () => {
-    const { series: s, events } = fly(0, models.Classic!, { maxTime: 600 });
-    const exit = events.find(e => e.type === 'LAUNCHROD')!.time;
-    const down = events.find(e => ['TUMBLE', 'RECOVERY_DEVICE_DEPLOYMENT', 'GROUND_HIT'].includes(e.type))!.time;
-    const at = (keep: (t: number) => boolean) => s.time.map((t, i) => ({ t, i })).filter(({ t }) => keep(t));
-    const guide = at(t => t < exit), descent = at(t => t > down);
+  it('is zero on the guide, blank under the parachute and zero after landing', () => {
+    const { series: s, events } = fly(0.02, models.Classic!, { maxTime: 600 }, true);
+    const when = (type: string) => events.find(e => e.type === type)!.time;
+    const rows = (keep: (t: number) => boolean) => s.time.map((t, i) => ({ t, i })).filter(({ t }) => keep(t));
+    const open = when('RECOVERY_DEVICE_DEPLOYMENT'), landed = when('GROUND_HIT');
+    const guide = rows(t => t < when('LAUNCHROD')), under = rows(t => t > open && t <= landed), ground = rows(t => t > landed);
     expect(guide.length).toBeGreaterThan(3);
-    expect(descent.length).toBeGreaterThan(0);
+    expect(under.length).toBeGreaterThan(20);
+    expect(ground.length).toBeGreaterThan(0);
     for (const key of [PITCH, YAW]) {
-      expect(guide.every(({ i }) => s[key]![i] === 0)).toBe(true);
-      expect(descent.every(({ i }) => s[key]![i] === null || s[key]![i] === 0)).toBe(true);
+      expect(guide.map(({ i }) => s[key]![i])).toEqual(guide.map(() => 0));
+      expect(under.map(({ i }) => s[key]![i])).toEqual(under.map(() => null));
+      expect(ground.map(({ i }) => s[key]![i])).toEqual(ground.map(() => 0));
+    }
+  }, 60_000);
+
+  it('records the rates of the impact itself when nothing opens', () => {
+    const { series: s, events } = fly(0, models.Classic!, { maxTime: 600 });
+    const hit = events.find(e => e.type === 'GROUND_HIT')!.time;
+    const i = s.time.findIndex(t => t >= hit);
+    expect(s.time[i]! - s.time[i - 1]!).toBeGreaterThan(0);
+    for (const key of [PITCH, YAW]) {
+      expect(Number.isFinite(s[key]![i])).toBe(true);
+      expect(s[key]![i]).not.toBe(s[key]![i - 1]); // a value left over from the step before
     }
   }, 60_000);
 });

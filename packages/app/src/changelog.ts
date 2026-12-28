@@ -42,18 +42,20 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     "version": "0.278",
     "date": "2026-12-28",
-    "title": "Pitch and yaw rate as a gyro measures them",
+    "title": "Pitch and yaw rate as gyros measure them, and a Yaw rate chart",
     "summary": [
-      "The Pitch rate chart no longer jumps between plus and minus. It now shows how fast the rocket turns about its own axis, as a gyro on board would measure it.",
-      "The same goes for pitch rate and yaw rate in the flight-data CSV and Excel files.",
-      "On a rocket that rolls, the turning passes back and forth between pitch and yaw as it goes round, so both lines swing.",
-      "No flight changes: altitude, speed, stability and everything else stay the same. Only files that you downloaded before keep the old lines."
+      "The Pitch rate chart no longer jumps between plus and minus when the airflow changes sides. It now shows the turning about the rocket's own pitch axis, as a gyro on board would measure it.",
+      "New: a Yaw rate chart, also in Stability diagnostics. Look at both charts: together they show the whole turning, and one of them can stay nearly flat.",
+      "If the rocket rolls, the turning passes back and forth between pitch and yaw as it goes round, so both lines swing.",
+      "The pitch and yaw rate columns in the flight-data CSV and Excel files change in the same way. Files that you saved before keep the old lines.",
+      "No flight changes: altitude, speed, stability and everything else stay the same."
     ],
     "items": [
-      "PITCH RATE AND YAW RATE WITHOUT FALSE JUMPS. The simulation works out the forces in the plane of the airflow, and until now it also recorded the turning in that plane. The plane turns over each time the sideways airflow reverses, for example when the rocket swings through the wind. The recorded line then jumped from plus to minus although the rocket turned smoothly: on one of the app's test designs in a 5 m/s wind from 1.739 to -1.652 rad/s between two samples. The rates are now recorded about the rocket's own axes, as a gyro on board would measure them. This changes the Pitch rate chart, custom plots of either rate, and the dθ and dΨ columns and the Angular rates chart in the flight-data files. The names, units and places of the columns stay the same.",
+      "PITCH RATE AND YAW RATE WITHOUT FALSE JUMPS. The simulation works out the forces in the plane of the airflow, and until now it also recorded the turning in that plane. The plane turns over each time the sideways airflow reverses, for example when the rocket swings through the wind. The recorded line then jumped from plus to minus although the rocket turned smoothly: on one of the app's test designs in a 5 m/s wind from 1.739 to -1.652 rad/s between two samples. The rates are now recorded about the rocket's own axes, as a gyro on board would measure them. This changes the Pitch rate chart, custom plots of either rate, the dθ and dΨ columns of the CSV and Excel files, and the Angular rates chart in the Excel file. The names, units and places of the columns stay the same.",
+      "A YAW RATE CHART. Flight plots have a Yaw rate button beside Pitch rate, and Stability diagnostics now selects eleven charts with Yaw rate among them. Plots that you saved stay as they are. Look at both rates. If the rocket does not roll, pitch rate is the swing in line with the surface wind and yaw rate the swing across it. One of the two can therefore stay nearly flat: with the rod leaned 5 degrees across and no wind, the turning of the same test design shows almost only in yaw rate.",
       "NO MORE FALSE ZEROS. When there was almost no sideways airflow, the old recording wrote 0 for both rates even if the rocket was turning. Those samples now hold the real rate.",
-      "ROCKETS THAT ROLL. The axes go round with the rocket. If it rolls, for example on canted fins, the turning passes back and forth between pitch and yaw, and both lines swing. To compare a flight with the gyros of a flight computer, use the combined rate, the square root of pitch rate squared plus yaw rate squared: a board that sits at another angle around the airframe splits the same turning differently.",
-      "NOTHING ELSE MOVES. The flight itself was right and stays the same, in every aerodynamics model. The pitch damping coefficient also stays as it was. It takes its sign from the turning in the plane of the airflow, so its sign can now differ from that of the Pitch rate chart; the note above the charts and the user guide say so. Flight-data files that you downloaded before keep the old lines; fly the design again for new ones."
+      "ROCKETS THAT ROLL. The axes go round with the rocket. If it rolls, for example on canted fins, the turning passes back and forth between pitch and yaw, and both lines swing. To compare a flight with the gyros of a flight computer, work out the combined rate from the two columns: the square root of pitch rate squared plus yaw rate squared. A board that sits at another angle around the airframe splits the same turning differently. If the rocket rolls, the board must also sit square to the long axis, because even 1 degree of tilt adds part of the roll rate.",
+      "NOTHING ELSE MOVES. The flight itself was right and stays the same, in every aerodynamics model. The pitch damping coefficient also stays as it was. It is worked out in the plane of the airflow, so its sign can now differ from that of the Pitch rate chart; the note above the charts and the user guide say so. Files and chart images that you saved before keep the old lines; fly the design again and download them for new ones."
     ]
   },
   {

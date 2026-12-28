@@ -5078,7 +5078,11 @@ iocs_AbstractSimulationStepper__init_ = $this => {
     jl_Object__init_($this);
 },
 iocs_AbstractSimulationStepper_calculateFlightConditions = ($this, $status, $store) => {
-    let $atmosphere, $airSpeed, var$5, $len, $velocity, $rot, $c;
+    let var$3, $bodyRotation, $atmosphere, $airSpeed, $len, $velocity, $rot, $c;
+    var$3 = $status.$getRocketOrientationQuaternion();
+    $bodyRotation = var$3.$invRotate($status.$getRocketRotationVelocity());
+    $store.$bodyPitchRate = $bodyRotation.$y;
+    $store.$bodyYawRate = $bodyRotation.$x;
     $store.$flightConditions = iocsl_SimulationListenerHelper_firePreFlightConditions($status);
     if ($store.$flightConditions !== null) {
         $store.$thetaRotation = iocu_Rotation2D__init_2($store.$flightConditions.$getTheta());
@@ -5091,35 +5095,32 @@ iocs_AbstractSimulationStepper_calculateFlightConditions = ($this, $status, $sto
     $store.$flightConditions.$setAtmosphericConditions($atmosphere);
     $store.$windVelocity = $this.$modelWindVelocity($status);
     $airSpeed = iocu_Coordinate_add($status.$getRocketVelocity(), $store.$windVelocity);
-    var$5 = ($status.$getRocketOrientationQuaternion()).$invRotate($airSpeed);
-    $len = iocu_MathUtil_hypot(var$5.$x, var$5.$y);
+    var$3 = ($status.$getRocketOrientationQuaternion()).$invRotate($airSpeed);
+    $len = iocu_MathUtil_hypot(var$3.$x, var$3.$y);
     if (!($len > 1.0E-4)) {
         iocu_Rotation2D_$callClinit();
         $store.$thetaRotation = iocu_Rotation2D_ID;
         $store.$flightConditions.$setTheta(0.0);
     } else {
-        $store.$thetaRotation = iocu_Rotation2D__init_1(var$5.$y / $len, var$5.$x / $len);
-        $store.$flightConditions.$setTheta(jl_Math_atan2(var$5.$y, var$5.$x));
+        $store.$thetaRotation = iocu_Rotation2D__init_1(var$3.$y / $len, var$3.$x / $len);
+        $store.$flightConditions.$setTheta(jl_Math_atan2(var$3.$y, var$3.$x));
     }
-    $velocity = iocu_Coordinate_length(var$5);
+    $velocity = iocu_Coordinate_length(var$3);
     $store.$flightConditions.$setVelocity($velocity);
     if (!($velocity > 0.01))
         $store.$flightConditions.$setAOA(0.0);
     else
-        $store.$flightConditions.$setAOA0(jl_Math_acos(var$5.$z / $velocity), $len / $velocity);
-    $rot = ($status.$getRocketOrientationQuaternion()).$invRotate($status.$getRocketRotationVelocity());
-    $store.$bodyPitchRate = $rot.$y;
-    $store.$bodyYawRate = $rot.$x;
-    var$5 = $store.$thetaRotation.$invRotateZ($rot);
-    $store.$flightConditions.$setRollRate(var$5.$z);
+        $store.$flightConditions.$setAOA0(jl_Math_acos(var$3.$z / $velocity), $len / $velocity);
+    $rot = $store.$thetaRotation.$invRotateZ($bodyRotation);
+    $store.$flightConditions.$setRollRate($rot.$z);
     if ($len < 0.001) {
         $store.$flightConditions.$setPitchRate(0.0);
         $store.$flightConditions.$setYawRate(0.0);
         $store.$lateralPitchRate = 0.0;
     } else {
-        $store.$flightConditions.$setPitchRate(var$5.$y);
-        $store.$flightConditions.$setYawRate(var$5.$x);
-        $store.$lateralPitchRate = iocu_MathUtil_hypot(var$5.$x, var$5.$y);
+        $store.$flightConditions.$setPitchRate($rot.$y);
+        $store.$flightConditions.$setYawRate($rot.$x);
+        $store.$lateralPitchRate = iocu_MathUtil_hypot($rot.$x, $rot.$y);
     }
     $c = iocsl_SimulationListenerHelper_firePostFlightConditions($status, $store.$flightConditions);
     if ($c !== $store.$flightConditions) {

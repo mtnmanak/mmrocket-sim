@@ -6,9 +6,9 @@ import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { loadCatalogueMotor } from './motorMatch.js';
 import { simulateDesign } from './simulateDesign.js';
 
-const expectedKeys = ['ωn', 'Ccm', 'Cn', 'CNα', 'Cθ', 'Cζθ', 'dθ'] as const;
+const expectedKeys = ['ωn', 'Ccm', 'Cn', 'CNα', 'Cθ', 'Cζθ', 'dθ', 'dΨ'] as const;
 
-it('N052 displays all seven diagnostics on the starter flight and gaps them at deployment', async () => {
+it('N052 displays all eight diagnostics on the starter flight and gaps them at deployment', async () => {
   expect(STABILITY_DIAGNOSTIC_KEYS).toEqual(expectedKeys);
   localStorage.clear();
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline (test)'); }));

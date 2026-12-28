@@ -1,5 +1,5 @@
 {
   "version": "0.278",
   "released": "2026-12-28",
-  "note": "Pitch rate and yaw rate are now recorded as a gyro on board would measure them, without false jumps between plus and minus. No flight changes."
+  "note": "Pitch rate and yaw rate are now recorded as gyros on board would measure them, without false jumps between plus and minus, and Yaw rate has its own chart. No flight changes."
 }

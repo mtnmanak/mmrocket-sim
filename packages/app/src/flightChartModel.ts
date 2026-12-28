@@ -89,6 +89,7 @@ export class StyleAllocator {
   }
 }
 
+const YAW_RATE: Unstyled = { key: 'dΨ', title: 'Yaw rate', unit: 'rad/s', token: null };
 const ROLL_PITCH_RATIO: Unstyled = { key: 'rollPitchRatio', title: 'Roll rate ÷ pitch natural frequency', unit: '', token: null };
 
 function styleCatalog(defs: Unstyled[], styles: StyleAllocator): SeriesDef[] {
@@ -247,6 +248,11 @@ function allocatedCatalog(series: FlightSeries, prefs: Pick<Preferences, 'units'
       f: quantity ? v => siToUi(quantity, unit, v) : undefined,
       toSI: quantity ? v => uiToSi(quantity, unit, v) : undefined });
   }
+  // Yaw rate has its own chart since v0.278, beside Pitch rate. It keeps the
+  // style it had as an extra, so no other series changes its ink.
+  let yaw = known.find(d => d.key === YAW_RATE.key);
+  if (!yaw) known.push(yaw = styleCatalog([YAW_RATE], styles)[0]!);
+  catalog.splice(catalog.findIndex(d => d.key === 'dθ') + 1, 0, yaw);
   if (!known.some(d => d.key === 'time')) known.unshift({ key: 'time', title: 'Time', unit: 's', ...styles.next(null) });
   if (includeRatio) {
     const ratio = styleCatalog([ROLL_PITCH_RATIO], styles)[0]!;
@@ -269,8 +275,8 @@ export function flightChartCatalogs(series: FlightSeries, prefs: Pick<Preference
   return { catalog, axesCatalog, plotCatalog };
 }
 
-export const STABILITY_DIAGNOSTIC_KEYS = ['ωn', 'Ccm', 'Cn', 'CNα', 'Cθ', 'Cζθ', 'dθ'] as const;
-export const STABILITY_DIAGNOSTIC_PANELS = ['stability', 'ωn', 'rollPitchRatio', 'Ccm', 'aoa', 'dθ', 'Cn', 'CNα', 'Cθ', 'Cζθ'];
+export const STABILITY_DIAGNOSTIC_KEYS = ['ωn', 'Ccm', 'Cn', 'CNα', 'Cθ', 'Cζθ', 'dθ', 'dΨ'] as const;
+export const STABILITY_DIAGNOSTIC_PANELS = ['stability', 'ωn', 'rollPitchRatio', 'Ccm', 'aoa', 'dθ', 'dΨ', 'Cn', 'CNα', 'Cθ', 'Cζθ'];
 
 /** The branch's own transition out of 6DOF, shared by the display gates. */
 function beforeRecovery(events: FlightEvent[]): (time: unknown) => boolean {

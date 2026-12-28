@@ -35,7 +35,7 @@ const result = (): FlightResult => ({ events: [{ type: 'RECOVERY_DEVICE_DEPLOYME
     stability: [null, 1, 1, -1], cpLocation: [null, 1, 1, 0], cgLocation: [0.8, 0.8, 0.8, 0.8],
     aoa: [0, 0.1, 0.2, null], Cn: [null, 0.1, 0.2, 99],
     'ωn': [0, 2, 3, null], 'dΦ': [0, -1, 4.5, 9], 'CNα': [99, 3, 2, 99], Ccm: [0, 0.4, -0.1, 99],
-    'dθ': [0, 0.2, 0.1, null], 'Cθ': [null, 0.1, 0.1, null], 'Cζθ': [null, 0.01, 0.02, null] },
+    'dθ': [0, 0.2, 0.1, null], 'dΨ': [0, 0.3, -0.1, null], 'Cθ': [null, 0.1, 0.1, null], 'Cζθ': [null, 0.01, 0.02, null] },
 } as unknown as FlightResult);
 const mount = (flight = result()) => act(() => root.render(<PrefsProvider><FlightCharts result={flight} flightName="Starter" /></PrefsProvider>));
 const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.flight-series-picker button')].find(b => b.textContent === name)!;
@@ -46,7 +46,7 @@ const change = (select: HTMLSelectElement, value: string) => act(() => {
   select.value = value; select.dispatchEvent(new Event('change', { bubbles: true }));
 });
 
-it('selects ten panels in one click and restores the previous session selection and comparison', () => {
+it('selects eleven panels in one click and restores the previous session selection and comparison', () => {
   mount();
   expect(note()).toBeUndefined();
   const select = host.querySelector<HTMLSelectElement>('.comparison-controls select')!;
@@ -56,7 +56,7 @@ it('selects ten panels in one click and restores the previous session selection 
   act(() => button('Stability diagnostics').click());
   expect(panelTitles()).toEqual(['Stability margin (cal)', 'Pitch natural frequency (rad/s)',
     'Roll rate ÷ pitch natural frequency',
-    'Corrective moment coefficient (N·m/rad)', 'Angle of attack', 'Pitch rate (rad/s)', 'Normal force coefficient',
+    'Corrective moment coefficient (N·m/rad)', 'Angle of attack', 'Pitch rate (rad/s)', 'Yaw rate (rad/s)', 'Normal force coefficient',
     'Normal force slope (CNα) (/rad)', 'Pitch moment coefficient (about CG)', 'Pitch damping coefficient']);
   expect(select.value).toBe('');
   expect(note()).toBeTruthy();
@@ -78,6 +78,7 @@ it('hands gated diagnostic arrays to the actual panel plot', () => {
     ['Corrective moment coefficient (N·m/rad)', [null, 0.4, -0.1, null]],
     ['Normal force coefficient', [null, 0.1, 0.2, null]],
     ['Pitch rate (rad/s)', [null, 0.2, 0.1, null]],
+    ['Yaw rate (rad/s)', [null, 0.3, -0.1, null]],
     ['Stability margin (cal)', [null, 1, 1, null]],
   ] as const) {
     const plot = recorded.find(p => p.options.series[1]?.label === title)!;
@@ -117,7 +118,7 @@ it('gates stability and CP in panels, the stability preset and custom axes while
 it('uses the separated booster events to blank finite diagnostics, stability and CP', () => {
   const flight = result();
   const booster = structuredClone(flight.series);
-  for (const key of ['ωn', 'CNα', 'Ccm', 'Cn', 'Cθ', 'Cζθ', 'dθ', 'stability', 'cpLocation']) booster[key] = [null, 1, 99, 99];
+  for (const key of ['ωn', 'CNα', 'Ccm', 'Cn', 'Cθ', 'Cζθ', 'dθ', 'dΨ', 'stability', 'cpLocation']) booster[key] = [null, 1, 99, 99];
   flight.branches = [{ name: 'Sustainer', series: flight.series, events: flight.events },
     { name: 'Separated', series: booster, events: [{ type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 2 }] }];
   mount(flight);
@@ -125,7 +126,7 @@ it('uses the separated booster events to blank finite diagnostics, stability and
   change(branch, '1');
   recorded.length = 0;
   act(() => button('Stability diagnostics').click());
-  for (const title of ['Pitch natural frequency (rad/s)', 'Pitch rate (rad/s)',
+  for (const title of ['Pitch natural frequency (rad/s)', 'Pitch rate (rad/s)', 'Yaw rate (rad/s)',
     'Normal force slope (CNα) (/rad)', 'Corrective moment coefficient (N·m/rad)',
     'Normal force coefficient', 'Pitch moment coefficient (about CG)', 'Pitch damping coefficient', 'Stability margin (cal)']) {
     const plot = recorded.find(p => p.options.series[1]?.label === title)!;
@@ -188,7 +189,7 @@ it('keeps keyboard focus in the series group when Restore is used on a branch wi
   // Closure review r2: the set's button is not rendered there, so focus needs a fallback.
   const flight = result();
   const booster = structuredClone(flight.series);
-  for (const key of ['ωn', 'CNα', 'Ccm', 'Cn', 'Cθ', 'Cζθ', 'dθ']) booster[key] = [null, null, null, null];
+  for (const key of ['ωn', 'CNα', 'Ccm', 'Cn', 'Cθ', 'Cζθ', 'dθ', 'dΨ']) booster[key] = [null, null, null, null];
   flight.branches = [{ name: 'Sustainer', series: flight.series, events: flight.events },
     { name: 'Separated', series: booster, events: flight.events }];
   mount(flight);
@@ -219,7 +220,7 @@ it('opens each diagnostic definition at its own distinct glossary anchor', async
   }
 });
 
-it.each(['Pitch natural frequency', 'Roll rate ÷ pitch natural frequency', 'Pitch rate', 'Normal force coefficient', 'Pitch moment coefficient (about CG)', 'Pitch damping coefficient',
+it.each(['Pitch natural frequency', 'Roll rate ÷ pitch natural frequency', 'Pitch rate', 'Yaw rate', 'Normal force coefficient', 'Pitch moment coefficient (about CG)', 'Pitch damping coefficient',
   'Normal force slope (CNα)', 'Corrective moment coefficient'])(
   'explains %s before the charts whenever it is selected', title => {
     mount();
@@ -238,7 +239,8 @@ it.each(['Pitch natural frequency', 'Roll rate ÷ pitch natural frequency', 'Pit
     // C12 (v0.247): the non-Classic models fly the damping about the CG.
     expect(explanation.textContent).toContain('Under the other models it is taken about the CG');
     expect(explanation.textContent).not.toContain('OpenRocket');
-    expect(explanation.textContent).toContain('seven diagnostic figures');
+    expect(explanation.textContent).toContain('eight diagnostic figures');
+    expect(explanation.textContent).toContain('one of them can stay nearly flat');
     expect(explanation.textContent).toContain('dynamic pressure × reference area × CNα × (CP − CG distance)');
     expect(explanation.textContent).toContain('signed corrective stiffness');
     expect(explanation.textContent).toContain('the restoring moment per radian of angle of attack at small angles');
@@ -262,7 +264,7 @@ it('explains a diagnostic used as a custom X axis with no diagnostic panels sele
 
 it('offers no empty diagnostic chips or set for a summary-only recording', () => {
   const summary = result();
-  for (const key of ['ωn', 'CNα', 'Ccm', 'Cn', 'Cθ', 'Cζθ', 'dθ']) delete summary.series[key];
+  for (const key of ['ωn', 'CNα', 'Ccm', 'Cn', 'Cθ', 'Cζθ', 'dθ', 'dΨ']) delete summary.series[key];
   mount(summary);
   expect(button('Stability diagnostics')).toBeUndefined();
   expect(button('Pitch natural frequency')).toBeUndefined();

@@ -2,12 +2,12 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { FlightSeries } from '@online-openrocket/engine';
 import { LIGHT_PALETTE } from './chartTheme.js';
-import { STABILITY_DIAGNOSTIC_KEYS, STABILITY_DIAGNOSTIC_PANELS, seriesCatalog, usableSeries, withStabilityDiagnostics, withStabilityPercent } from './flightChartModel.js';
+import { STABILITY_DIAGNOSTIC_KEYS, STABILITY_DIAGNOSTIC_PANELS, arbitraryCatalog, flightChartCatalogs, usableSeries, withStabilityDiagnostics, withStabilityPercent } from './flightChartModel.js';
 import { IMPERIAL_UNITS } from './prefs/units.js';
 import { exportColumnCatalog } from './services/flightDataCsv.js';
 import { stabilityTerms } from './tree/glossaryTerms.js';
 
-const expectedKeys = ['ωn', 'Ccm', 'Cn', 'CNα', 'Cθ', 'Cζθ', 'dθ'] as const;
+const expectedKeys = ['ωn', 'Ccm', 'Cn', 'CNα', 'Cθ', 'Cζθ', 'dθ', 'dΨ'] as const;
 
 describe('N052 diagnostic display gates', () => {
   it.each(['RECOVERY_DEVICE_DEPLOYMENT', 'TUMBLE'])('gates guide → flight → %s without changing the recording', type => {
@@ -20,6 +20,7 @@ describe('N052 diagnostic display gates', () => {
       'Cθ': [null, null, -0.1, 0.2, 0, 99, 99],
       'Cζθ': [null, null, 0.01, -0.02, 0, 99, 99],
       'dθ': [0, 0, 0.2, -0.3, 0, 99, 99],
+      'dΨ': [0, 0, -0.1, 0.4, 0, 99, 99],
       cpLocation: [null, null, 1, 0.5, 0.8, 0, 0],
       stability: [null, null, 1, -1, 0, -8, -8],
       cgLocation: [0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8],
@@ -55,7 +56,7 @@ describe('N052 diagnostic display gates', () => {
   });
 
   it('matches the export titles and fixed units under imperial preferences', () => {
-    const catalog = seriesCatalog({ units: IMPERIAL_UNITS }, LIGHT_PALETTE);
+    const { catalog } = flightChartCatalogs({ time: [0] } as FlightSeries, { units: IMPERIAL_UNITS }, LIGHT_PALETTE);
     for (const key of expectedKeys) {
       const def = catalog.find(d => d.key === key)!;
       const column = exportColumnCatalog().find(c => c.key === key)!;
@@ -75,8 +76,22 @@ describe('N052 diagnostic display gates', () => {
       expect(def.f).toBeUndefined();
       expect(def.toSI).toBeUndefined();
     }
-    expect(STABILITY_DIAGNOSTIC_PANELS).toEqual(['stability', 'ωn', 'rollPitchRatio', 'Ccm', 'aoa', 'dθ', 'Cn', 'CNα', 'Cθ', 'Cζθ']);
+    expect(STABILITY_DIAGNOSTIC_PANELS).toEqual(['stability', 'ωn', 'rollPitchRatio', 'Ccm', 'aoa', 'dθ', 'dΨ', 'Cn', 'CNα', 'Cθ', 'Cζθ']);
     expect(STABILITY_DIAGNOSTIC_KEYS).toEqual(expectedKeys);
+  });
+
+  it('gives Yaw rate a chart beside Pitch rate in the style it had as a custom-plot series', () => {
+    const series = { time: [0, 1], 'dΦ': [0, 1], 'dθ': [0, 1], 'dΨ': [0, 1], 'Θ': [0, 1], Px: [0, 1] } as unknown as FlightSeries;
+    const { catalog, plotCatalog } = flightChartCatalogs(series, { units: IMPERIAL_UNITS }, LIGHT_PALETTE);
+    const at = catalog.findIndex(d => d.key === 'dΨ');
+    expect(catalog[at - 1]!.key).toBe('dθ');
+    expect(catalog.filter(d => d.key === 'dΨ')).toHaveLength(1);
+    expect(plotCatalog.filter(d => d.key === 'dΨ')).toHaveLength(1);
+    const look = (d: { color: string; dash?: readonly number[] }) => `${d.color}:${(d.dash ?? []).join(',')}`;
+    // The extras are styled in recording order: roll rate, yaw rate, then the rest. The chart must not move them.
+    const extras = arbitraryCatalog(series, { units: IMPERIAL_UNITS }, LIGHT_PALETTE);
+    expect(look(catalog[at]!)).toBe(look(extras.find(d => d.key === 'dΨ')!));
+    expect(new Set(plotCatalog.map(look)).size).toBe(plotCatalog.length);
   });
 
   it('links each explanation to an existing guide glossary definition', () => {
