@@ -167,6 +167,17 @@ describe('RECOVERY-CHARGES-1 the calculator in a charge row', () => {
     } finally { cleanup(); }
   });
 
+  it('says what a closed shoulder and the motor tube are worth in bay length', () => {
+    const bay = { ...known.bay, closedShoulderM: 0.07, motorSpaceM: 0.11, note: 'The motor tube is empty.' };
+    const { host, render, cleanup } = setup({ bay }, 'primary', { pins: 'none' });
+    try {
+      expect(host.textContent).toContain('from Nose cone to Bulkhead. This counts 70 mm (2.756 in) that a closed shoulder fills.');
+      expect(host.textContent).toContain('The motor tube is empty. That space is worth about 110 mm (4.331 in) of bay length: type a longer bay to count it.');
+      render('primary', { bay: { ...bay, motorSpaceM: -0.05 } });
+      expect(host.textContent).toContain('type a shorter bay to count it.');
+    } finally { cleanup(); }
+  });
+
   it('steps a length by a small amount', () => {
     const { host, input, cleanup } = setup({}, 'primary', { pins: 'none' });
     try {

@@ -138,18 +138,18 @@ describe('RECOVERY-CHARGES-1: bay geometry from the design', () => {
       front: forward ? 'Aft plate' : 'Bulkhead', back: forward ? 'Bulkhead' : 'Forward plate' });
   });
 
-  it.each(['open', 'filled', 'wall as thick as its radius', 'closed far side'])('closes at a coupler only if it is solid (%s)', kind => {
+  it.each(['open', 'filled', 'wall as thick as its radius', 'wall as thick, radius from the tube', 'closed far side'])('closes at a coupler only if it is solid (%s)', kind => {
     const device = chute();
     const solidOne = kind === 'filled' || kind.startsWith('wall');
     const reach = placed('tubecoupler', 'coupler', 0.9, 0.4, { name: 'Electronics bay', filled: kind === 'filled',
-      ...(kind.startsWith('wall') ? { outerRadius: 0.048, thickness: 0.048 } : {}) });
+      ...(kind.startsWith('wall') ? { thickness: 0.048, ...(kind.includes('from the tube') ? {} : { outerRadius: 0.048 }) } : {}) });
     const foreTube = tube([reach, ...(kind === 'closed far side' ? [placed('engineblock', 'cap', 0.88, 0.02)] : [])], { id: 'fore' });
     const bay = tube([device, placed('bulkhead', 'other', 0.9, 0.02)]);
     // The coupler reaches 0.30 m into the bay. Solid: 0.90 - 0.30. Hollow: 0.90 m from the joint, with a note, whatever
     // closes its far side (a stage's motor can sit there: an interstage coupler).
     const result = chargeBay(rocket(foreTube, bay), device, empty);
     expect(result).toMatchObject({ lengthM: expect.closeTo(solidOne ? 0.6 : 0.9, 10), front: solidOne ? 'Electronics bay' : null });
-    if (!solidOne) expect(result.note).toContain('open to the next tube, so the bay can be longer');
+    if (!solidOne) expect(result.note).toContain('A coupler (Electronics bay) crosses the front end of this tube, and the design shows no bulkhead in it.');
   });
 
   it.each([true, false])('runs on into a coupler to a bulkhead past the joint (front: %s)', forward => {
@@ -317,6 +317,23 @@ describe('RECOVERY-CHARGES-1: bay geometry from the design', () => {
     expect(note(0.55, 0.6)).toContain('takes some of its space'); // 0.20 m into the bay
     expect(note(0.55, null)).toContain('No motor is loaded');
     expect(chargeBay(design(0.55), device, () => 0.6)).toMatchObject({ lengthM: expect.closeTo(0.6, 10), back: 'Centering ring' });
+    // As a length of this bay: (36.5 / 48)^2 = 57.8 % of 0.20 m, either way.
+    expect(chargeBay(design(0.55), device, () => 0.2).motorSpaceM).toBeCloseTo(0.2 * (0.0365 / 0.048) ** 2, 10);
+    expect(chargeBay(design(0.55), device, () => 0.6).motorSpaceM).toBeCloseTo(-0.2 * (0.0365 / 0.048) ** 2, 10);
+    expect(chargeBay(design(0.55), device, () => 0.4).motorSpaceM).toBeUndefined();
+  });
+
+  it('keeps the front of a mount whose ring does not fit it or is drawn just ahead of it', () => {
+    const device = chute(0.2);
+    // A 54 mm mount from 0.50 m. Its ring has the hole of a 75 mm tube, so nothing closes there: the mount's front does.
+    const design = (offset: number, innerRadius: number) => rocket(nose({ filled: true }), tube([device,
+      placed('innertube', 'mount', 0.5, 0.5, { motorMount: true, outerRadius: 0.0285, thickness: 0.001 }),
+      placed('centeringring', 'ring', offset, 0.005, { outerRadius: 0.048, innerRadius })]));
+    for (const offset of [0.52, 0.493]) {
+      expect(chargeBay(design(offset, 0.0385), device, () => 0.5), String(offset)).toMatchObject({ lengthM: expect.closeTo(0.5, 10), back: 'Inner tube' });
+    }
+    // With a fitting hole the ring counts, also 2 mm ahead of the tube.
+    expect(chargeBay(design(0.493, 0.0286), device, () => 0.5)).toMatchObject({ lengthM: expect.closeTo(0.493, 10), back: 'Centering ring' });
   });
 
   it('does not close at a ring with a wide open hole', () => {

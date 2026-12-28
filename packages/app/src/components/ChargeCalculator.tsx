@@ -140,7 +140,8 @@ export function ChargeCalculator({ id, device, name, role, host, onUse }: {
         inputs.wholeKg !== undefined && inputs.pushedKg !== undefined && inputs.pushedKg >= inputs.wholeKg
           ? 'Has to be lighter than the whole rocket.' : 'The two weights give the separation speed. They do not change the charge.')}
     </div>
-    {bay.note && <Note as="p" tier="caution" className="comp-stats">{noteText(bay.note)}</Note>}
+    {bay.note && <Note as="p" tier="caution" className="comp-stats">{noteText(bay.note)}{bay.motorSpaceM !== undefined
+      && ` That space is worth about ${noticeQuantity('length', Math.abs(bay.motorSpaceM), length, { digits: 1 })} of bay length: type a ${bay.motorSpaceM > 0 ? 'longer' : 'shorter'} bay to count it.`}</Note>}
     {!answered && <p className="charge-calculator-missing">Finish or correct the number you are typing to see a result.</p>}
     {answered?.state === 'missing' && <p className="charge-calculator-missing">Still needed: {answered.missing.join(', ')}.</p>}
     {answered?.state === 'ok' && <>

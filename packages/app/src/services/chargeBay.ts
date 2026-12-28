@@ -21,6 +21,8 @@ export interface ChargeBay {
   nose: ComponentNode | null;
   /** How much of the length the closed shoulder of a nose cone or transition fills (m). It is counted, as the BP Calculator does. */
   closedShoulderM?: number;
+  /** What the motor tube adds to the space (+) or a motor takes from it (-), as a length of this bay (m), when over 10 %. */
+  motorSpaceM?: number;
   /** Plain text for the user when a value is missing or doubtful. */
   note?: string;
 }
@@ -30,6 +32,8 @@ const AIRFRAME = new Set(['bodytube', 'nosecone', 'transition']);
 const PLATES = new Set(['bulkhead', 'engineblock', 'centeringring']);
 // Match joints that differ only by roundoff in the whole-stack stations.
 const EPS = 1e-9;
+/** Rings and tubes that belong together are often drawn a few millimetres apart (m). */
+const DRAWN_GAP = 0.01;
 
 interface End {
   name: string;
@@ -90,10 +94,12 @@ function partEnd(node: ComponentNode): End {
   return { name: nameOr(node, DISPLAY_NAME[node.type] ?? node.type) };
 }
 
-function solid(node: ComponentNode): boolean {
+const innerRadius = (tube: ComponentNode): number => num(tube, 'outerRadius', NaN) - num(tube, 'thickness', 0);
+
+function solid(node: ComponentNode, host?: ComponentNode): boolean {
+  const outer = numOrNull(node, 'outerRadius') ?? (host && node.type === 'tubecoupler' ? innerRadius(host) : 0);
   return node['caseAirframe'] !== true && (node['filled'] === true
-    || ((node.type === 'tubecoupler' || node.type === 'innertube') && num(node, 'outerRadius', 0) > 0
-      && num(node, 'thickness', 0) >= num(node, 'outerRadius', 0)));
+    || ((node.type === 'tubecoupler' || node.type === 'innertube') && outer > 0 && num(node, 'thickness', 0) >= outer));
 }
 
 function shoulderPrefix(part: ComponentNode, foreFace: boolean): string | null {
@@ -128,8 +134,6 @@ function motorSpan(mount: AbsoluteStation, length: number): { start: number; end
   return Number.isFinite(start) && Number.isFinite(end) ? { start, end } : null;
 }
 
-const innerRadius = (tube: ComponentNode): number => num(tube, 'outerRadius', NaN) - num(tube, 'thickness', 0);
-
 /** A coupler, or an inner tube that fills the airframe like one: a common way to draw an avionics bay. */
 function isCoupler(part: ComponentNode, host: ComponentNode): boolean {
   return part.type === 'tubecoupler' || (part.type === 'innertube' && part['motorMount'] !== true
@@ -148,7 +152,7 @@ function internalParts(root: ComponentNode, host = root): ComponentNode[] {
 function ringCloses(ring: AbsoluteStation, parts: AbsoluteStation[], host: ComponentNode): boolean {
   const hole = ring.node.type === 'centeringring' ? numOrNull(ring.node, 'innerRadius') : null;
   return hole === null || !(hole > 0.5 * innerRadius(host)) || parts.some(({ node, start, end }) => node.type === 'innertube'
-    && start < ring.end + EPS && end > ring.start - EPS && num(node, 'outerRadius', hole) >= 0.8 * hole);
+    && start < ring.end + DRAWN_GAP && end > ring.start - DRAWN_GAP && num(node, 'outerRadius', hole) >= 0.8 * hole);
 }
 
 /** A motor tube beside the bay: the part of it ahead of its motor fills with gas too. */
@@ -156,12 +160,13 @@ interface OpenMount { closure: number; area: number; motorFront: number | null; 
 
 function partSpans(
   bounds: Span, host: ComponentNode, parts: AbsoluteStation[], motorLengthM: (id: string) => number | null,
-): { closures: Blocker[]; mounts: OpenMount[] } | null {
+): { closures: Blocker[]; mounts: OpenMount[]; open: { front?: string; back?: string } } | null {
   const closures: Blocker[] = [];
   const mounts: OpenMount[] = [];
+  const open: { front?: string; back?: string } = {};
   const couplers: AbsoluteStation[] = [];
   const joint = { front: bounds.start, back: bounds.end };
-  const rings = parts.filter(({ node }) => node.type === 'centeringring' && node['holedBulkhead'] !== true);
+  const rings = parts.filter(part => part.node.type === 'centeringring' && part.node['holedBulkhead'] !== true && ringCloses(part, parts, host));
   for (const part of parts) {
     const { node, start, end } = part;
     const face = partEnd(node);
@@ -182,7 +187,7 @@ function partSpans(
         continue;
       }
       // A narrower one does not: the gas goes around it to the ring that holds it. Without a ring its own front counts.
-      const held = rings.filter(ring => ring.start < end + EPS && ring.end > start - EPS).sort((a, b) => a.start - b.start)[0];
+      const held = rings.filter(ring => ring.start < end + DRAWN_GAP && ring.end > start - DRAWN_GAP).sort((a, b) => a.start - b.start)[0];
       if (!held) closures.push({ start, end, foreFace: face, aftFace: face });
       mounts.push({ closure: held?.start ?? start, start, end, motorFront: motor ? motor.start : null,
         area: (Math.max(0, innerRadius(node)) || 0) ** 2 * clusterCount(node['cluster'] as string | undefined) });
@@ -194,7 +199,7 @@ function partSpans(
     // Only a coupler that crosses the joint comes from the next section. One flush inside the tube is a sleeve.
     const fromFront = start < joint.front - EPS && end > joint.front + EPS;
     const fromBack = end > joint.back + EPS && start < joint.back - EPS;
-    if (solid(node)) {
+    if (solid(node, host)) {
       const face = partEnd(node);
       closures.push({ start, end, foreFace: face, aftFace: face });
     } else if (fromFront || fromBack) {
@@ -206,9 +211,11 @@ function partSpans(
       const behind = fromBack ? plates.filter(p => p.start > joint.back + EPS).sort((a, b) => a.start - b.start)[0] : undefined;
       if (ahead && !bounds.front) { bounds.front = partEnd(ahead.node); bounds.start = ahead.end; }
       if (behind && !bounds.back) { bounds.back = partEnd(behind.node); bounds.end = behind.start; }
+      if (fromFront) open.front = partEnd(node).name;
+      if (fromBack) open.back = partEnd(node).name;
     }
   }
-  return { closures, mounts };
+  return { closures, mounts, open };
 }
 
 /** Split the tube on the closing parts and pick the free span closest to the device. */
@@ -360,7 +367,10 @@ export function chargeBay(
   }
   for (const [side, face, word] of [['front', front, 'front'], ['back', back, 'rear']] as const) {
     if (face) continue;
-    notes.push(opensInto[side] ? `The ${word} end of this tube is open to the next tube, so the bay can be longer. Check the bay length.`
+    const coupler = spans.open[side];
+    notes.push(coupler !== undefined
+      ? `A coupler (${coupler}) crosses the ${word} end of this tube, and the design shows no bulkhead in it. If it is closed, the bay is shorter; if it is open, the bay is longer. Measure the bay.`
+      : opensInto[side] ? `The ${word} end of this tube is open to the next tube, so the bay can be longer. Measure the bay.`
       : `Nothing in the design closes the ${word} end. Check the bay length.`);
   }
   if (front?.hollow || back?.hollow) {
@@ -375,11 +385,12 @@ export function chargeBay(
   const share = (volume: number) => volume / ((boreM / 2) ** 2 * (end - start));
   const extra = share(beside.reduce((sum, m) => sum + m.area * ((m.motorFront ?? m.closure) - m.closure), 0));
   const unknown = share(beside.reduce((sum, m) => sum + (m.motorFront === null ? m.area * (m.end - m.closure) : 0), 0));
-  if (extra > 0.1) notes.push('The motor tube is empty ahead of the motor and fills with gas too, so the charge can come out too small. Type a longer bay.');
+  const motorSpaceM = Math.abs(extra) > 0.1 ? extra * (end - start) : 0;
+  if (extra > 0.1) notes.push('The motor tube is empty ahead of the motor and fills with gas too, so the charge can come out too small.');
   else if (extra < -0.1) notes.push('The motor reaches into this bay and takes some of its space, so the charge can come out larger than needed.');
   else if (unknown > 0.1) notes.push('No motor is loaded, so the app cannot tell how much of the motor tube fills with gas too. Load the motor.');
   const closedShoulderM = Math.min(end - start, (front?.closedShoulder ?? 0) + (back?.closedShoulder ?? 0));
   return { boreM, lengthM: end - start, front: front?.name ?? null, back: back?.name ?? null, nose: front?.nose ?? null,
-    ...(closedShoulderM > EPS ? { closedShoulderM } : {}),
+    ...(closedShoulderM > EPS ? { closedShoulderM } : {}), ...(motorSpaceM ? { motorSpaceM } : {}),
     ...(notes.length ? { note: notes.join(' ') } : {}) };
 }
