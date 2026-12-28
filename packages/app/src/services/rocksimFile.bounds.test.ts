@@ -629,7 +629,7 @@ describe('S1b-g2 bounds raw RockSim simulation work before folding', () => {
     }
   });
 
-  it('indexes the design once and counts each simulation once for 300 identical simulations', () => {
+  it('S1b-7 skips the standalone serial index and counts each simulation once for 300 identical simulations', () => {
     const parser = currentXmlParser();
     let designWalks = 0;
     let simulationWalks = 0;
@@ -655,7 +655,7 @@ describe('S1b-g2 bounds raw RockSim simulation work before folding', () => {
       expect(result.configs).toHaveLength(1);
       expect(Object.values(result.motors)[0]).toMatchObject({ rktBurnTimeS: 2,
         matchContext: { mountBoreMm: 18, physical: { loadedMassG: 200, dryMassG: 100, burnTimeS: 2 } } });
-      expect(designWalks).toBe(1);
+      expect(designWalks).toBe(0);
       expect(simulationWalks).toBe(300);
     } finally {
       setXmlParser(parser);

@@ -112,3 +112,16 @@ export function noteField(text: string, max?: number): string {
   }
   return formatNote(cut, true, max === undefined ? DEFAULT_FIELD_LIMIT : Infinity);
 }
+
+export const NOTE_NAME_LIMIT = 5;
+
+/** S1b-g4: cap the displayed list of ignored source element names. */
+export function noteFileNames(names: ReadonlySet<string>): string {
+  const shown: string[] = [];
+  for (const name of names) {
+    if (shown.length === NOTE_NAME_LIMIT) break;
+    shown.push(noteField(name, 80));
+  }
+  const omitted = names.size - shown.length;
+  return `${shown.join(', ')}${omitted ? ` and ${omitted} more` : ''}`;
+}

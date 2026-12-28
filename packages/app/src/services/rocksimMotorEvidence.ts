@@ -31,6 +31,13 @@ export interface RocksimMotorIndex {
   stage3Mass: number;
 }
 
+/** S1b-7: the importer already resolves mount identity before reading evidence. */
+export function resolvedRocksimMotorIndex(doc: XmlDocument, design: XmlElement,
+  simulationSets: RocksimMotorIndex['simulationSets']): RocksimMotorIndex {
+  return { mountsBySerial: new Map(), mountFacts: new Map(), simulationSets, fileVersion: value(doc.documentElement, 'FileVersion'),
+    stageCount: value(design, 'StageCount'), useKnownMass: value(design, 'UseKnownMass'), stage3Mass: value(design, 'Stage3Mass') };
+}
+
 /** One design walk per import; duplicate serials remain ambiguous. */
 export function indexRocksimMotors(
   doc: XmlDocument, design: XmlElement, simulationSets: RocksimMotorIndex['simulationSets'], notes: string[] = [],
@@ -70,9 +77,7 @@ export function indexRocksimMotors(
     cautionNote(notes, 'I15.serial-evidence-limited',
       'Some motor mount serial fields were too large, nested or too numerous. Motor size and loaded-mass checks may be missing; check the selected motors before flying.');
   }
-  return { mountsBySerial, mountFacts: new Map(), simulationSets, fileVersion: value(doc.documentElement, 'FileVersion'),
-    stageCount: value(design, 'StageCount'), useKnownMass: value(design, 'UseKnownMass'),
-    stage3Mass: value(design, 'Stage3Mass') };
+  return { ...resolvedRocksimMotorIndex(doc, design, simulationSets), mountsBySerial };
 }
 
 const engineSetCount = (sim: XmlElement, index: RocksimMotorIndex): number =>

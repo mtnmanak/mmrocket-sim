@@ -1,4 +1,4 @@
-import { noteField } from './noteField.js';
+import { noteField, noteFileNames } from './noteField.js';
 import { MOTOR_PICKER_LABEL } from './motorPickerLabel.js';
 import { recordCurrentPlacement } from './legacyPositionCheck.js';
 import { MAX_MACH_ALT_ROWS } from './machAltLimits.js';
@@ -2309,7 +2309,7 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
     // D7 I03: Caution only when something left out could carry a part or a
     // flight input. <CP> is RASAero's own computed centre of pressure — an
     // output it stores, not an input — so a file ignoring only that is quiet.
-    const text = `Ignored RASAero elements: ${[...ignored].map(n => noteField(n)).join(', ')}.`;
+    const text = `Ignored RASAero elements: ${noteFileNames(ignored)}.`;
     if ([...ignored].every(tag => RASAERO_OUTPUT_TAGS.has(tag))) notes.push(text);
     else cautionNote(notes, 'I03.ignored-elements', text);
   }

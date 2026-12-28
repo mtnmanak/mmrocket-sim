@@ -844,12 +844,12 @@ export function planImport(
         stagingTrouble = flags.some(line => line.tier === 'caution');
       }
     }
-    // Its launch-site and guide lines describe the opened simulation's launch settings, which fly in every configuration:
-    // they do not travel. The staging lines are the ones written for the motors the app found.
+    // Launch settings are shared. S1b-8 keeps the guide-record limit with the configuration whose evidence was cut.
+    // The staging lines are the ones written for the motors the app found.
     const ownNotes = (ownEntry(imported.configNotes, cfg.id) ?? []).filter(text => !staged?.previousNotes.includes(text));
     const cautions = parsedRkt
       ? tierLines([...ownNotes, ...(staged?.notes ?? [])], [...(imported.noteTiers ?? []), ...noteFlags(staged?.notes ?? [])])
-        .filter(line => line.tier === 'caution' && !line.kind.startsWith('I24.'))
+        .filter(line => line.tier === 'caution' && (!line.kind.startsWith('I24.') || line.kind === 'I24.guide-record-limit'))
       : (cfg.stageMassNotes ?? []).map((text, index) => ({ text, kind: cfg.stageMassNoteKinds?.[index] ?? 'I17.override-not-applied' }));
     // Once each, also when a folded simulation says the same thing under its own name.
     const distinctCautions = [...new Map(cautions.map(line => [line.text, line])).values()]
@@ -1037,6 +1037,9 @@ export function planImport(
 
 // Dec21:V259-2. Keep the browser's instructions at open and use the setting itself in headless receipts.
 const headlessRewording = new Map([
+  // S1b-g9: keep the remedy without pointing API callers at an editor field.
+  ['type it again under the part’s Drag coefficient', 'set the recovery drag coefficient to 0.75 in the design'],
+  ["fine-tune via the set's Rotation field", 'adjust the fin rotation in the design if needed'],
   ['Assign them in Recovery on Motors & Configuration.', 'Assign each charge to a recovery device in the design.'],
   [' under Launch conditions on Motors & Configuration', ''],
   [' Switch between them under Motors & Configuration → Flight configurations.', ''],

@@ -1160,6 +1160,17 @@ describe('.ork audit regressions (2026-08-04)', () => {
       }
     });
 
+    it('S1b-b10 keeps ambiguous-looking ignition and delay receipt fields distinct', () => {
+      const mount = (name: string, designation: string, raw: string) => `<bodytube><name>${name}</name>
+        <motormount><ignitionevent>${raw}</ignitionevent><motor configid="cfg"><designation>${designation}</designation>
+        <delay>${raw}</delay></motor></motormount></bodytube>`;
+      const r = importOrk(`<openrocket version="1.10"><rocket><motorconfiguration configid="cfg" default="true"/>
+        <subcomponents><stage><subcomponents>${mount('First', 'X|Y', 'Z')}${mount('Second', 'X', 'Y|Z')}
+        </subcomponents></stage></subcomponents></rocket></openrocket>`);
+      expect(r.notes.filter(n => n.includes("the file's ignition event"))).toHaveLength(2);
+      expect(r.notes.filter(n => n.includes("the file's ejection delay"))).toHaveLength(2);
+    });
+
     it('keeps an explicit 0 s: a booster charge at burnout is a real delay', () => {
       const result = withDelay('<delay>0.0</delay>');
       expect(firstMountMotor(result)?.delay).toBe(0);

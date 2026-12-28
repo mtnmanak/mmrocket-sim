@@ -1245,7 +1245,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // v0.257 integration: one text comparison that leaves the app's places out for an API caller. No figure is compared.
     // Dec21:S1e-g2: the caution on an unsold delay is said only while 0 s flies. importApply.test covers 0 s and an edited delay.
     // Dec21:V259-2 adds headless wording replacements. The added matches are control names and prose, not thresholds.
-    'services/importApply.ts': reviewedCensus.app['services/importApply.ts'] + 2 + 9 + 19,
+    // S1b-8 and S1b-g9 carry a guide-record caution and reword a field label for the API.
+    // rocksimFile.m3c.test exercises the switch and headless receipts without a changed flight threshold.
+    'services/importApply.ts': reviewedCensus.app['services/importApply.ts'] + 2 + 9 + 19 + 2,
     // W3A S2-9 removes "exceeded" from the Auto-selected model label.
     // The flight threshold is unchanged. aeroChoice and orkAero cover the label.
     // W4N S13a-11-6 also recognizes old one-sided pressure copy for display.
@@ -1587,7 +1589,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // RECOVERY-CHARGES-1 counts paired XML leaf tags used to write the charge assignments. No physical comparison.
     // RECOVERY-CHARGES-1 adds charge-note leaf tags. RKT-12-1 compares only the file version to 4, covered by rocksimFileIgnored.test.
     // RECOVERY-CHARGES-1 adds a type leaf and its child selector. Both counts come from XML syntax.
-    'services/rocksimFile.ts': 351,
+    // rkt280 adds a guide-record limit receipt, rejected-density explanations and the empty-stage warning.
+    // rocksimFile.m3c.test covers the cut records, conversions and staging. No new flight threshold.
+    'services/rocksimFile.ts': 355,
     'services/statedGuides.ts': 2,
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.
@@ -1615,7 +1619,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // RKT-POLY-1 drops the OpenRocket version number from the canopy help.
     // CDX1-NAMES-2: + 1 lists the retry advice for the unavailable motor names. No physical limit in the note.
     // RKT-12-1 adds a version explanation and splits the omitted-parts text from the shared entry.
-    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 3 - 1 + 1 + 1,
+    // rkt280 adds static help for omitted pods and guide records and rejected densities.
+    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 3 - 1 + 1 + 1 + 4,
     'services/motorMatch.ts': 11,
     // v0.276: the nested-mass note names the setting that decides. Same condition, one more sentence. preflightAudit.test holds the text.
     'services/preflightAudit.ts': reviewedCensus.app['services/preflightAudit.ts'] + 1,

@@ -145,9 +145,10 @@ function rocksimCount(root: ElementCount): number | undefined {
     } else if (parent === 'stage' && tag === 'BodyTube') {
       siblings.host = attached;
     }
-    const wrap = child(el, 'AttachedParts');
-    if (level >= MAX_NESTING || !wrap) return true;
-    return wrap.children.every(c => visit(c, type, level + 1, attached));
+    if (level >= MAX_NESTING) return true;
+    // S1b-b3: follow every direct wrapper, in the same order as the converter.
+    return el.children.every(wrap => wrap.tag !== 'AttachedParts'
+      || wrap.children.every(c => visit(c, type, level + 1, attached)));
   };
   for (const slot of ['Stage3Parts', 'Stage2Parts', 'Stage1Parts'].slice(0, stages)) {
     const wrap = child(design, slot);

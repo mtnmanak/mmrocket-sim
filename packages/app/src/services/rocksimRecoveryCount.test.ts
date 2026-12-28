@@ -29,6 +29,30 @@ const chute = (count: string, known = '') => `<Parachute><Name>Recovery</Name><D
   <ShroudLineLen>300</ShroudLineLen><ShroudLineMassPerMM>0.0018</ShroudLineMassPerMM>${known}</Parachute>`;
 
 it.each([
+  [chute('2'), 'ChuteCount', /Recovery.*2 canopies.*desktop OpenRocket opens only one/i],
+  ['<Streamer><Name>Recovery</Name><Len>500</Len><Width>50</Width><StreamerCount>2</StreamerCount></Streamer>',
+    'StreamerCount', /Recovery.*2 streamers.*desktop OpenRocket opens only one/i],
+] as const)('S1b-b2 discloses the desktop recovery count loss in preview and export (%s)', (part, field, message) => {
+  const { tree } = importRkt(xml(part));
+  const notes: string[] = [];
+  const saved = exportRkt({ name: 'Counts', tree, notes });
+  const preview = checkFormatLoss('rkt', { tree, motors: {}, configs: [], activeConfigId: null,
+    launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, flightData: {} });
+  expect(saved).toContain(`<${field}>2</${field}>`);
+  expect(notes).toEqual(expect.arrayContaining([expect.stringMatching(message)]));
+  expect(preview.losses).toEqual(expect.arrayContaining([expect.stringMatching(message)]));
+});
+
+it('S1b-b2 counts combined devices beyond the five export examples', () => {
+  const parts = Array.from({ length: 7 }, (_, i) => chute('2').replace('Recovery', `Recovery ${i + 1}`)).join('');
+  const notes: string[] = [];
+  exportRkt({ name: 'Counts', tree: importRkt(xml(parts)).tree, notes });
+  expect(notes.filter(line => line.includes('Desktop OpenRocket opens only one'))).toHaveLength(5);
+  expect(notes).toContain('2 more combined recovery devices also open as one device each in desktop OpenRocket.');
+  expect(notes.join(' ')).not.toContain('Recovery 6');
+});
+
+it.each([
   { sides: undefined, areaM2: Math.PI * 0.15 ** 2 },
   { sides: 0, areaM2: Math.PI * 0.15 ** 2 },
   { sides: 4, areaM2: 0.3 ** 2 / 2 },

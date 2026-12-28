@@ -56,6 +56,16 @@ const refusal = (fn: () => unknown): Error => {
   throw new Error('not refused');
 };
 
+it.each(['.ork', '.rkt', '.CDX1'])('S1b-g4 caps the list of ignored element names in %s receipts', format => {
+  const unknown = Array.from({ length: 7 }, (_, i) => `<Unsupported${i + 1}/>`).join('');
+  const r = format === '.ork' ? importOrk(orkOf(3).replace('<masscomponent>', `${unknown}<masscomponent>`))
+    : format === '.rkt' ? importRkt(rktOf(2).replace('<AttachedParts>', `<AttachedParts>${unknown}`))
+      : importCdx1(cdxOf(2).replace('</RocketDesign>', `${unknown}</RocketDesign>`));
+  expect(r.ignored).toHaveLength(7);
+  expect(r.notes.filter(line => line.startsWith('Ignored '))).toEqual([expect.stringMatching(/Unsupported1.*Unsupported5.*2 more/)]);
+  expect(r.notes.join(' ')).not.toContain('Unsupported6');
+});
+
 describe('foreign-format pre-count (board Tier 2 part-cap early refusal)', () => {
   it.each([
     ['Dec21:S1c-8', '<Recovery/>', '<LaunchLugDiameter>0</LaunchLugDiameter>', ''],
@@ -170,9 +180,12 @@ describe('foreign-format pre-count (board Tier 2 part-cap early refusal)', () =>
     expect(countParts(importRkt(xml.replace('<FinSet/>'.repeat(2001), '<FinSet/>')).tree.components)).toBe(3);
   }, 30_000);
 
-  it('RockSim counts only the first AttachedParts wrapper', () => {
+  it('S1b-b3 RockSim counts parts from every direct AttachedParts wrapper', () => {
     const xml = rktOf(2).replace('</AttachedParts>', '</AttachedParts><AttachedParts>' + '<MassObject/>'.repeat(2001) + '</AttachedParts>');
-    expect(countParts(importRkt(xml).tree.components)).toBe(2);
+    expect(refusal(() => importRkt(xml)).message).toBe(SENTENCE('2,003'));
+    const bypass = vi.spyOn(foreignPartPrecount, 'refuseOversizedForeignXml').mockReturnValue(false);
+    try { expect(refusal(() => importRkt(xml)).message).toBe(SENTENCE('2,003')); }
+    finally { bypass.mockRestore(); }
   }, 30_000);
 
   it.each(['<StageCount>2.5</StageCount>', '<StageCount>2</StageCount><StageCount>1</StageCount><StageCount>bad</StageCount>'])(

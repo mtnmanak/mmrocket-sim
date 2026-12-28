@@ -1,7 +1,7 @@
 import { canonicalEnum, DISPLAY_NAME, ENUM_LIMITS, FIELDS, MAX_DIMENSION_M, MAX_STATED_MASS_KG, nearestFinish, supportsCustomSurfaceRoughness, surfaceFinishPresetLabel, surfaceRoughnessOf } from '../tree/schema.js';
 import { tooWideExitNote } from './exitWidth.js';
 import { recoverAssumedBores } from './assumedBore.js';
-import { noteField } from './noteField.js';
+import { noteField, noteFileNames } from './noteField.js';
 import { importFlightDelay } from './sessionFlightLayers.js';
 import { boundedWarningEvidence, readableWarning, restoredWarnings, stopWithoutDetails, storedWarnings, validStoredWarnings, storedWarningLimitNote } from './storedWarnings.js';
 import { finRootChord } from '../tree/finTab.js';
@@ -996,8 +996,10 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       const event = replayXml(src, events, base.event, raw => knownIgnitionEvent(raw) ?? undefined,
         (field, previous) => {
           const rawEvent = field.textContent?.trim() ?? '';
-          if (unknownIgnitions.has(`${designation}|${rawEvent}`)) return;
-          unknownIgnitions.add(`${designation}|${rawEvent}`);
+          // S1b-b10: both fields are free text in an imported receipt key.
+          const key = JSON.stringify([designation, rawEvent]);
+          if (unknownIgnitions.has(key)) return;
+          unknownIgnitions.add(key);
           cautionNote(notes, 'I11.ignition-event', `Motor ${noteField(designation)}: the file's ignition event “${noteField(rawEvent)}” is not one OpenRocket`
             + ` knows, so it ${previous === 'automatic' ? 'lights on Automatic' : 'keeps its previous ignition event'}. Desktop OpenRocket ignores it too, with a warning.`);
         });
@@ -1076,7 +1078,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       const malformedDelays = new Set<PluggedMotorEvidence>();
       const invalidDelay = (field: XmlElement | null, previous: { text: string | null; value: number }) => {
         const raw = field?.textContent?.trim() || null;
-        const delayKey = `${designation}|${String(raw)}`; // "|null" for no <delay>, apart from a blank one
+        const delayKey = JSON.stringify([designation, raw]); // Keep missing delay distinct from the text "null".
         if (!unreadDelays.has(delayKey)) {
           unreadDelays.add(delayKey);
           if (!Number.isNaN(previous.value)) invalidNumberNote(motorEl, 'delay', notes, 'keeping the previous ejection delay; check recovery before flying');
@@ -1849,7 +1851,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     throw new Error('No supported components found in this design.');
   }
   if (ignored.size) {
-    cautionNote(notes, 'I03.ignored-components', `Ignored unsupported components: ${[...ignored].map(n => noteField(n)).join(', ')}. ${OMITTED_PARTS_CONSEQUENCE}`);
+    cautionNote(notes, 'I03.ignored-components', `Ignored unsupported components: ${noteFileNames(ignored)}. ${OMITTED_PARTS_CONSEQUENCE}`);
   }
   if (tooDeep) cautionNote(notes, 'I03.too-deep', TOO_DEEP_NESTING);
   const noteConfig = configs.find(cf => cf.id === chosenConfigId);
