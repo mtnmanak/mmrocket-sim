@@ -232,6 +232,16 @@ it('previews exact members, defaults coordinates off and exports the selected ro
   expect(close).toHaveBeenCalledTimes(1);
 });
 
+it('names the ZIP for the minute of the export, not for the minute in which the dialog was opened', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 27, 16, 41, 59) });
+  try {
+    act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+    vi.setSystemTime(new Date(2026, 11, 27, 16, 58));
+    await click('Download ZIP');
+  } finally { vi.useRealTimers(); }
+  expect(vi.mocked(saveFile).mock.calls[0]![1].suggestedName).toBe('Test-flight-data-bundle-2026-12-27_1658.zip');
+});
+
 it('keeps failed save errors in the dialog and accepts missing measurements as unknown', async () => {
   vi.mocked(saveFile).mockRejectedValueOnce(new Error('Disk unavailable'));
   act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));

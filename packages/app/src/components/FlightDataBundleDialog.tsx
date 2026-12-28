@@ -9,6 +9,7 @@ import { flightDataBundleContents, flightDataBundleFiles, flightDataBundleLongit
 import { readDecimal, siToUi, uiToSi } from '../prefs/units.js';
 import { displayUnitDraft, type UnitDraft } from '../prefs/unitDraft.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
+import { timedName } from '../services/fileName.js';
 import { captureExportDownloadFallback, exportDownloadFallbackNote, saveFile } from '../services/saveFile.js';
 
 export type FlightDataBundleSource = Omit<FlightDataBundleInput, 'includeCoordinates' | 'measurements' | 'attachment'>;
@@ -97,7 +98,8 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
       // Zip exactly the contents being previewed, including this manifest.
       const bytes = zipSync(preview.files);
       const outcome = await saveFile(new Blob([new Uint8Array(bytes)], { type: 'application/zip' }), {
-        suggestedName: preview.filename, mime: 'application/zip', extensions: ['.zip'], description: 'Flight-data bundle',
+        // The minute of the export, however long the dialog has been open.
+        suggestedName: timedName(source.design.name, 'flight-data-bundle', 'zip'), mime: 'application/zip', extensions: ['.zip'], description: 'Flight-data bundle',
       });
       const fallback = exportDownloadFallbackNote(outcome);
       if (!fileInput.current) {
