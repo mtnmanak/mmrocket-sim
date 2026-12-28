@@ -338,6 +338,25 @@ it.each([{}, ['not-a-source'], 'cg'])('J10 drops malformed guide-exit provenance
   expect(runsToCsv([saved!])).toContain('CG: source not recorded');
 });
 
+it('S7a-6 retains only a valid guide-exit separation flag in history and exports', () => {
+  const sample: Partial<SimRun> = { launchCG: 0.26, launchGuideDesignValues: [] };
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([
+    mkRun('recorded', { ...sample, guideExitSampleAfterSeparation: true }),
+    { ...mkRun('invalid', sample), guideExitSampleAfterSeparation: 'true' },
+    mkRun('old', sample),
+  ]));
+  const saved = loadRuns();
+  expect(saved.map(run => run.guideExitSampleAfterSeparation)).toEqual([true, undefined, undefined]);
+  const { headers, rows } = runsToTable(saved);
+  const sources = headers.indexOf('Guide-exit value sources');
+  expect(rows.map(row => row[sources])).toEqual([
+    expect.stringContaining('CG: first CP sample after stage separation'),
+    expect.stringContaining('CG: flight sample'),
+    expect.stringContaining('CG: flight sample'),
+  ]);
+  expect(runsToCsv(saved)).toContain('CG: first CP sample after stage separation');
+});
+
 it.each([7, true, {}, { toString: 0 }] as unknown[])('cleans unreadable report children and motor designation: %j', bad => {
   localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([{ ...mkRun('bad'),
     motorDesignation: bad, recommendedDelayS: bad, weathercockRisk: bad, hybridBand: [bad, 1],

@@ -8,6 +8,7 @@ import { fmtSig } from '../prefs/units.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { namedBatchMounts } from './batchLoadout.js';
 import { branchLandings } from './flightAdvisories.js';
+import { branchStages } from './branchStages.js';
 
 export interface ThrustSite {
   mountId: string;
@@ -162,13 +163,11 @@ export function asymmetricThrustWarnings(
   const burnouts = new Map<string, number>();
   const charges = new Map<string, number>();
   const earliestSeparation = new Map<string, number>();
-  const separationSources = new Set<string | undefined>();
   const recordEarliest = (times: Map<string, number>, id: string, time: number) => {
     times.set(id, Math.min(times.get(id) ?? Infinity, time));
   };
   for (const event of events) {
     const { type, motorMountId, sourceId, time } = event;
-    if (type === 'STAGE_SEPARATION') separationSources.add(sourceId);
     if (!Number.isFinite(time)) continue;
     if (type === 'STAGE_SEPARATION' && sourceId !== undefined) recordEarliest(earliestSeparation, sourceId, time);
     if (motorMountId === undefined) continue;
@@ -181,28 +180,13 @@ export function asymmetricThrustWarnings(
       ignitions.set(motorMountId, times);
     }
   }
-  // The first separation on a detached branch created it. Later separations
-  // create child branches, even if the stages have the same name.
   const boosters = result ? boosterBranches(result) : [];
   const landings = branchLandings(result ? [result, ...boosters] : []);
-  const detached = new Map<string, typeof boosters[number] | undefined>();
-  let unidentifiedBranch = false;
-  for (const branch of boosters) {
-    const sourceId = branch.events.find(e => e.type === 'STAGE_SEPARATION')?.sourceId;
-    if (sourceId === undefined) unidentifiedBranch = true;
-    else detached.set(sourceId, detached.has(sourceId) ? undefined : branch);
-  }
-  const carryingBranch = (stage: ComponentNode | undefined) => {
-    for (let owner = stage; owner && owner !== serial[0]; owner = parent.get(owner)) {
-      if (owner.id !== undefined && detached.has(owner.id)) return detached.get(owner.id);
-      if (unidentifiedBranch || separationSources.has(owner.id)) return undefined;
-    }
-    return result;
-  };
+  const ownership = result ? branchStages(tree, result) : undefined;
   const stopByBranch = new Map<readonly FlightEvent[], FlightEvent | undefined>();
   const flightBoundary = (stage: ComponentNode | undefined, id?: string) => {
     const probe = id === undefined ? undefined : result?.delayProbe?.branches.find(b => b.mountIds.includes(id));
-    const carrier = carryingBranch(stage);
+    const carrier = stage?.id ? ownership?.carrier.get(stage.id) : result;
     const data = probe ?? carrier;
     const trace = data?.events;
     if (trace && !stopByBranch.has(trace)) {

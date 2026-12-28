@@ -45,6 +45,18 @@ describe('sampled ascent loads', () => {
     r.events.push({ type: 'TUMBLE', time: 2 });
     expect(flightLoads(r).maxQ?.time).toBe(1);
   });
+  it('S7a-b7 goes on to a later, higher peak only after the rocket fell and climbed past the first one', () => {
+    const r = result(); r.events = [{ type: 'APOGEE', time: 2 }];
+    r.series.altitude = [0, 50, 100, 90, 120, 110];
+    expect(flightLoads(r).maxQ?.time).toBe(4);
+    r.series.altitude = [0, 50, 100, 90, 99, 80]; // the second climb stays below the first peak
+    expect(flightLoads(r).maxQ?.time).toBe(2);
+    r.series.altitude = [0, 50, 100, 100.001, 90, 80]; // the event falls just before the highest sample
+    expect(flightLoads(r).maxQ?.time).toBe(2);
+    r.series.altitude = [0, 50, 100, 90, 120, 110];
+    r.events.push({ type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 3 });
+    expect(flightLoads(r).maxQ?.time).toBe(2);
+  });
   it('leaves missing/null/nonfinite atmosphere unavailable and does not mutate source arrays', () => {
     const r = result(), original = structuredClone(r);
     const out = withLoadSeries(r);
