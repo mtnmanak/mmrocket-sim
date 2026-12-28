@@ -1493,7 +1493,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // NOZZLE-FAIL-2: the exit count no longer calls stated exits usable. A count of entries, no measured pair.
     // CDX1-STAGE-1: + 1, the ">" of the selector that reads the mark on <name>. No figure compared.
     // RECOVERY-CHARGES-1 counts the component-id filter for charge marks. It does not compare physical quantities.
-    'services/orkFile.ts': 569,
+    // OR-EXPR-1: + 8, the markup of the <datatypes> block that carries desktop's custom expressions. No figure compared.
+    'services/orkFile.ts': 577,
+    // OR-EXPR-1: the entry limit and the text lengths of desktop's custom expressions. documentExpressions.test
+    // covers each length and the 100-entry limit. No measured pair.
+    'services/documentExpressions.ts': 3,
     // Comment, CDATA and tag bounds are XML syntax. orkFile.laneM3A
     // covers the shared scanner, archive budgets and negative flight delays.
     'services/orkLargeFile.ts': 14,
@@ -1592,7 +1596,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:S1c-g2 qualifies frontal area preservation by where the bump is attached.
     // formatLoss.test covers both cases. No flight threshold changed.
     // CDX1-STAGE-1: + 1 prints the separation time that the writer states. No threshold.
-    'services/formatLoss.ts': 12,
+    // OR-EXPR-1: + 1. A mass object whose override differs from its own mass is named in a .rkt save; no figure is shown.
+    'services/formatLoss.ts': 13,
     // BH-2 adds one static explanation for the missing-charge warning.
     // W2J adds static explanations for dropped recovery, fabric fallback,
     // cord CG and folded launch sites. The text adds no decision threshold.

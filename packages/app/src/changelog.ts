@@ -44,13 +44,13 @@ export const CHANGELOG: ChangelogEntry[] = [
     "date": "2026-12-28",
     "title": "Custom expressions from desktop OpenRocket stay in the file",
     "summary": [
-      "Custom expressions, the plot formulas that you define in desktop OpenRocket, now stay in an .ork when you open and save it here. Until now a save dropped them without telling you.",
+      "Custom expressions, the plot formulas that you define in desktop OpenRocket, now stay in an .ork when you open and save it here. Until now the app dropped them without telling you. If a desktop design is still open here from before the update, open its original file again before you save.",
       "The app does not calculate them. An import note names them, and a save as .rkt or .CDX1 says that they are lost.",
       "A save as .rkt now also tells you when the mass override of a mass object takes the place of its own mass.",
       "No flight changes."
     ],
     "items": [
-      "CUSTOM EXPRESSIONS STAY IN THE FILE. Desktop OpenRocket can plot quantities that you define with a formula. The app opened such a design without a word about them, and saving it as .ork dropped them. If you saved a desktop design here before, look in desktop OpenRocket whether its custom expressions are gone, and take them from the original file. The app now keeps the name, symbol, unit and formula of each one in the .ork, in share links and in the session that it restores after a reload.",
+      "CUSTOM EXPRESSIONS STAY IN THE FILE. Desktop OpenRocket can plot quantities that you define with a formula. The app opened such a design without a word about them, and saving it as .ork dropped them. A design that an earlier version opened has already lost them, also when it is still open here after the update. Open the original file again before you save. If you already saved over it, check in desktop OpenRocket whether the expressions are gone, and take them from a copy of the original. The app now keeps the name, symbol, unit and formula of each one in the .ork, in share links and in the session that it restores after a reload.",
       "WHAT THE APP SAYS ABOUT THEM. When you open such a file, an import note names the expressions (five at most, then a count) and says that the app does not calculate them. The .rkt and .CDX1 formats cannot hold them, and the save notice says so. The app keeps up to 100; an entry whose name, symbol or formula is missing or unreadable, or with a very long text, is removed with a note.",
       "MASS OBJECTS IN A .RKT. RockSim has one mass per mass object. If you set a mass override in the app, a save as .rkt writes the override as the object's mass. The save notice now tells you that the mass it replaces is not kept.",
       "NOTHING ELSE MOVES. No flight, stability or motor figure changes."

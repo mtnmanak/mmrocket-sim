@@ -92,6 +92,8 @@ export const XML_JS_SUITES = [
   'src/services/recoverySizing.import.test.ts',
   // M3: desktop document materials and share-link restores use both parsers.
   'src/services/documentMaterials.test.ts',
+  // OR-EXPR-1: desktop custom expressions are read, bounded and written the same under both parsers.
+  'src/services/documentExpressions.test.ts',
   // OR2611-2, OR2611-4: designs of OpenRocket 26.11 open the same under both parsers.
   'src/tree/massComponentParts.test.ts',
   'src/services/openrocket2611.corpus.test.ts',

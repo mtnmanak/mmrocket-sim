@@ -3,7 +3,7 @@ import type { DocumentExpression, FlightTree } from '../model/design.js';
 import { flagNote } from './importNotes.js';
 import { noteField } from './noteField.js';
 import type { XmlElement } from './xmlParse.js';
-import { stripXmlIllegal, xmlRawText } from './xmlUtil.js';
+import { replayXml, stripXmlIllegal } from './xmlUtil.js';
 
 /**
  * Desktop OpenRocket's custom expressions (`<datatypes>`, beside `<rocket>`): the user's own plot quantities, such
@@ -61,9 +61,14 @@ export function sanitizeDocumentExpressions<T extends RocketTree>(tree: T, notes
  * "customexpression", the last of a repeated field, and a unit only when its unittype is "auto".
  */
 export function readDocumentExpressions(root: XmlElement, notes: string[]): DocumentExpression[] {
-  const text = (el: XmlElement, selector: string) => xmlRawText(el, `:scope > ${selector}`) ?? '';
-  const expressions = cleanDocumentExpressions(Array.from(root.querySelector(':scope > datatypes')?.querySelectorAll(':scope > type[source="customexpression"]') ?? [],
-    el => ({ name: text(el, 'name'), symbol: text(el, 'symbol'), unit: text(el, 'unit[unittype="auto"]'), expression: text(el, 'expression') })), notes);
+  const children = (el: XmlElement, tag: string) => Array.from(el.children).filter(child => child.tagName === tag);
+  const last = (el: XmlElement, fields: XmlElement[]) => replayXml(el, fields, '', raw => raw);
+  const block = children(root, 'datatypes')[0];
+  const expressions = cleanDocumentExpressions((block ? children(block, 'type') : [])
+    .filter(el => el.getAttribute('source') === 'customexpression').map(el => ({
+      name: last(el, children(el, 'name')), symbol: last(el, children(el, 'symbol')),
+      unit: last(el, children(el, 'unit').filter(unit => unit.getAttribute('unittype') === 'auto')),
+      expression: last(el, children(el, 'expression')) })), notes);
   if (expressions.length) {
     const names = expressions.slice(0, 5).map(e => `“${noteField(e.name)}”`).join(', ');
     const more = expressions.length > 5 ? ` and ${expressions.length - 5} more` : '';
