@@ -1,0 +1,408 @@
+// @vitest-environment happy-dom
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
+import { unzipSync } from 'fflate';
+import { describe, expect, it } from 'vitest';
+import { referenceDir } from '../../../../scripts/reference-docs.mjs';
+import { num } from '../tree/nodeNum.js';
+import { absoluteStations, type AbsoluteStation } from '../tree/position.js';
+import { DISPLAY_NAME } from '../tree/schema.js';
+import { nameOr } from '../tree/treeModel.js';
+import { chargeBay } from './chargeBay.js';
+import { resolveDbRow } from './motorMatch.js';
+import { importOrk, type OrkMotorRef } from './orkFile.js';
+import { importCdx1 } from './rasaeroFile.js';
+import { importRkt } from './rocksimFile.js';
+
+const part = (type: ComponentNode['type'], id: string, fields: Partial<ComponentNode> = {}): ComponentNode =>
+  ({ type, id, ...fields });
+const placed = (type: ComponentNode['type'], id: string, offset: number, length: number, fields: Partial<ComponentNode> = {}) =>
+  part(type, id, { length, position: { method: 'top', offset }, ...fields });
+const chute = (offset = 0.3, fields: Partial<ComponentNode> = {}) =>
+  part('parachute', 'chute', { packedLength: 0.02, position: { method: 'top', offset }, ...fields });
+const nose = (fields: Partial<ComponentNode> = {}) => part('nosecone', 'nose', { length: 0.2, ...fields });
+const tube = (children: ComponentNode[], fields: Partial<ComponentNode> = {}) =>
+  part('bodytube', 'bay', { length: 1, outerRadius: 0.05, thickness: 0.002, children, ...fields });
+const stage = (id: string, ...children: ComponentNode[]) => part('stage', id, { children });
+const rocket = (...children: ComponentNode[]): RocketTree => ({ name: 'Test rocket', components: [stage('stage', ...children)] });
+const empty = () => null;
+
+describe('RECOVERY-CHARGES-1: bay geometry from the design', () => {
+  it.each(['bodytube', 'innertube', 'tubecoupler'] as const)('reads a %s parent and its explicit bore', type => {
+    const device = chute();
+    const bay = tube([device, placed('bulkhead', 'a', 0.10, 0.05), placed('bulkhead', 'b', 0.85, 0.05)], { type });
+    const design = type === 'bodytube' ? rocket(bay) : rocket(tube([bay], { id: 'host' }));
+    // 0.85 - (0.10 + 0.05) = 0.70 m; bore is 96 mm.
+    expect(chargeBay(design, device, empty)).toMatchObject({ boreM: expect.closeTo(0.096, 10),
+      lengthM: expect.closeTo(0.7, 10), front: 'Bulkhead', back: 'Bulkhead', nose: null });
+  });
+
+  it.each([
+    ['solid tube', { filled: true }], ['missing wall', { thickness: undefined }],
+    ['assumed wall', { boreAssumed: true }], ['bad wall', { thickness: -0.002 }],
+    ['bad radius', { outerRadius: NaN }], ['missing radius', { outerRadius: undefined }],
+    ['automatic coupler', { type: 'tubecoupler', outerRadius: undefined }],
+  ] satisfies [string, Partial<ComponentNode>][])('requires a measured bore for a %s', (_label, fields) => {
+    const device = chute();
+    const bay = tube([device], fields);
+    // A 1 m axial span alone cannot establish a usable bore.
+    const result = chargeBay(rocket(tube([bay], { id: 'host' })), device, empty);
+    expect(result.boreM).toBeNull();
+    expect(result.note).toContain('inner diameter');
+    if ('filled' in fields) expect(result.lengthM).toBeNull();
+  });
+
+  it('reads a case airframe without a wall', () => {
+    const device = chute();
+    const bay = tube([device], { caseAirframe: true, thickness: undefined });
+    // The case airframe bore is the full 100 mm; the open span is 1 m.
+    expect(chargeBay(rocket(bay), device, empty)).toMatchObject({ boreM: 0.1, lengthM: 1 });
+  });
+
+  it.each([
+    ['nosecone', { aftRadius: 0.05, thickness: 0.002 }, 0.096],
+    ['transition', { foreRadius: 0.02, aftRadius: 0.05, thickness: 0.002 }, 0.096],
+    ['stage', {}, 0.096],
+  ] as const)('asks for a length for a device in a %s', (type, fields, boreM) => {
+    const device = chute();
+    const otherBay = tube([]);
+    const design = type === 'stage' ? rocket(otherBay, device)
+      : rocket(part(type, 'taper', { ...fields, length: 0.2, children: [device] }), otherBay);
+    // No cylindrical span can be read here. For the stage recoveryBayBore uses the 96 mm tube.
+    expect(chargeBay(design, device, empty)).toMatchObject({ boreM: expect.closeTo(boreM, 10), lengthM: null,
+      note: expect.stringContaining('Enter the bay length') });
+  });
+
+  it('uses closing faces and ignores packed parts, a hollow coupler and external hardware', () => {
+    const device = chute();
+    const bay = tube([device,
+      placed('bulkhead', 'front', 0.1, 0.02), placed('engineblock', 'back', 0.9, 0.02),
+      ...(['parachute', 'streamer', 'shockcord', 'masscomponent', 'railbutton', 'launchlug', 'trapezoidfinset', 'tubecoupler'] as const)
+        .map(type => placed(type, type, 0.33, 0.2)),
+    ]);
+    // 0.90 - 0.12 = 0.78 m.
+    expect(chargeBay(rocket(nose(), bay), device, empty)).toMatchObject({ lengthM: expect.closeTo(0.78, 10),
+      front: 'Bulkhead', back: 'Engine block', nose: null });
+  });
+
+  it.each([true, false])('uses the joint for a forward shoulder (capped: %s)', shoulderCapped => {
+    const device = chute();
+    const tip = nose({ shoulderLength: 0.2, shoulderRadius: 0.045, shoulderCapped });
+    const bay = tube([device, placed('bulkhead', 'rear', 0.8, 0.02)]);
+    // 0.80 - 0 = 0.80 m from the bay's forward joint, regardless of the shoulder tip.
+    const result = chargeBay(rocket(tip, bay), device, empty);
+    expect(result).toMatchObject({ lengthM: expect.closeTo(0.8, 10), front: 'Nose cone', back: 'Bulkhead', nose: tip });
+    expect(result.note).toBe(shoulderCapped ? undefined : 'Gas also fills the hollow front part. The measured length stops at the tube joint.');
+  });
+
+  it('uses the rear joint for the fore shoulder of a transition across a stage boundary', () => {
+    const device = chute();
+    const front = placed('bulkhead', 'front', 0.10, 0.05);
+    const taper = part('transition', 'booster', { length: 0.2, foreShoulderLength: 0.25, foreShoulderRadius: 0.04,
+      foreShoulderCapped: true, name: 'Booster transition' });
+    const design = { name: 'Staged', components: [stage('top', tube([device, front])), stage('lower', taper, tube([], { id: 'lowerTube' }))] };
+    // 1.00 - 0.15 = 0.85 m, ending at the joint. The shoulder reaches 0.25 m forward.
+    expect(chargeBay(design, device, empty)).toMatchObject({ lengthM: expect.closeTo(0.85, 10), back: 'Booster transition' });
+  });
+
+  it('uses a bulkhead nearer than a shoulder and names a solid booster tube reaching the joint', () => {
+    const device = chute();
+    const front = placed('bulkhead', 'front', 0.04, 0.02);
+    const tip = nose({ shoulderLength: 0.15, shoulderRadius: 0.045, shoulderCapped: true });
+    const design = { name: 'Staged', components: [stage('top', tip, tube([device, front])),
+      stage('lower', tube([], { id: 'lowerTube', name: 'Solid booster', filled: true }))] };
+    // 1.00 - 0.06 = 0.94 m; the bulkhead is inside the shoulder's axial reach.
+    expect(chargeBay(design, device, empty)).toMatchObject({ lengthM: expect.closeTo(0.94, 10), front: 'Bulkhead',
+      back: 'Solid booster', nose: null });
+  });
+
+  it('uses an uncapped transition at the front joint and excludes its cavity', () => {
+    const device = chute();
+    const taper = part('transition', 'fore', { length: 0.2, aftShoulderLength: 0.15, aftShoulderRadius: 0.04 });
+    const bay = tube([device, placed('bulkhead', 'back', 0.8, 0.02)]);
+    // 0.80 m from the tube joint to the plate. The 0.20 m transition is excluded.
+    expect(chargeBay(rocket(taper, bay), device, empty)).toMatchObject({ lengthM: expect.closeTo(0.8, 10),
+      front: 'Transition', back: 'Bulkhead', nose: null, note: expect.stringContaining('hollow front part') });
+  });
+
+  it.each([true, false])('uses the first bulkhead seen in a reaching coupler (front: %s)', forward => {
+    const device = chute(0.48);
+    const coupler = placed('tubecoupler', 'coupler', forward ? -0.20 : 0.65, 0.55, { children: [
+      placed('bulkhead', 'coupler-front', 0.25, 0.02, { name: 'Forward plate' }),
+      placed('bulkhead', 'coupler-back', 0.45, 0.02, { name: 'Aft plate' }),
+    ] });
+    const bay = tube([device, coupler, placed('bulkhead', 'other', forward ? 0.9 : 0.1, 0.02)]);
+    // Front coupler: 0.90 - 0.27 = 0.63 m. Rear coupler: (0.65 + 0.25) - 0.12 = 0.78 m.
+    expect(chargeBay(rocket(bay), device, empty)).toMatchObject({ lengthM: expect.closeTo(forward ? 0.63 : 0.78, 10),
+      front: forward ? 'Aft plate' : 'Bulkhead', back: forward ? 'Bulkhead' : 'Forward plate' });
+  });
+
+  it.each(['open', 'filled', 'closed far side'])('reads the near edge of a coupler only if closed (%s)', kind => {
+    const device = chute();
+    const reach = placed('tubecoupler', 'coupler', 0.9, 0.4, { name: 'Electronics bay', filled: kind === 'filled' });
+    const foreTube = tube([reach, ...(kind === 'closed far side' ? [placed('engineblock', 'cap', 0.88, 0.02)] : [])], { id: 'fore' });
+    const bay = tube([device, placed('bulkhead', 'other', 0.9, 0.02)]);
+    // The coupler sits 0.90 m into the fore tube and reaches 0.30 m into the bay.
+    // Open: 0.90 - 0 = 0.90 m. Closed: 0.90 - 0.30 = 0.60 m.
+    expect(chargeBay(rocket(foreTube, bay), device, empty)).toMatchObject({
+      lengthM: expect.closeTo(kind === 'open' ? 0.9 : 0.6, 10), front: kind === 'open' ? null : 'Electronics bay' });
+  });
+
+  it('recognizes a solid neighbour at the far end of a reaching coupler', () => {
+    const device = chute(0.5);
+    const reach = placed('tubecoupler', 'coupler', -0.15, 0.45);
+    const bay = tube([device, reach, placed('bulkhead', 'rear', 0.9, 0.02)]);
+    // The solid nose seals the far side. The open span is 0.90 - 0.30 = 0.60 m.
+    expect(chargeBay(rocket(nose({ filled: true }), bay), device, empty)).toMatchObject({
+      lengthM: expect.closeTo(0.6, 10), front: 'Tube coupler' });
+  });
+
+  it('reports a coupler bulkhead beyond the joint without extending the measured length', () => {
+    const device = chute();
+    const reach = placed('tubecoupler', 'coupler', 0.75, 0.45, { children: [
+      placed('bulkhead', 'plate', 0.35, 0.02, { name: 'Outside plate' }),
+    ] });
+    const bay = tube([device, reach, placed('bulkhead', 'front', 0.1, 0.02)]);
+    // The plate is at 1.10 m. Measure only 1.00 - 0.12 = 0.88 m and call out the truncation at the joint.
+    expect(chargeBay(rocket(bay), device, empty)).toMatchObject({ lengthM: expect.closeTo(0.88, 10),
+      back: 'Outside plate', note: expect.stringContaining('closes beyond the tube joint') });
+  });
+
+  it('bounds open ends at the tube joints and reports both missing closures', () => {
+    const device = chute();
+    const bay = tube([device]);
+    // The open fore tube and the free aft end contribute no extra span: 1.00 - 0 = 1.00 m.
+    expect(chargeBay(rocket(tube([], { id: 'fore' }), bay), device, empty)).toMatchObject({ lengthM: 1, front: null, back: null,
+      note: expect.stringContaining('Nothing in the design closes either end') });
+  });
+
+  it('uses a loaded motor in a minimum-diameter bay and asks for an unloaded motor', () => {
+    const device = chute();
+    const bay = tube([device], { motorMount: true, motorOverhang: 0.05 });
+    const design = rocket(nose({ filled: true }), bay);
+    // 1.00 + 0.05 - 0.30 = 0.75 m inside the tube.
+    expect(chargeBay(design, device, id => id === 'bay' ? 0.3 : null)).toMatchObject({
+      lengthM: expect.closeTo(0.75, 10), back: 'Motor' });
+    expect(chargeBay(design, device, empty)).toMatchObject({ lengthM: null, note: expect.stringContaining('Load the motor') });
+  });
+
+  it('uses the earlier start of a ring and the inner tube it holds', () => {
+    const device = chute();
+    const tip = nose({ filled: true });
+    const liner = placed('innertube', 'liner', 0.6, 0.4);
+    // With the ring at 0.80 m, the bay ends at the inner tube's front (0.60 m).
+    // With the ring at 0.55 m, its 0.10 m thickness lets it hold the tube, and the ring wins.
+    for (const [offset, lengthM, back] of [[0.8, 0.6, 'Inner tube'], [0.55, 0.55, 'Centering ring']] as const) {
+      const ring = placed('centeringring', 'ring', offset, 0.1);
+      expect(chargeBay(rocket(tip, tube([device, liner, ring])), device, empty)).toMatchObject({
+        lengthM: expect.closeTo(lengthM, 10), back });
+    }
+    expect(chargeBay(rocket(tip, tube([device, liner])), device, empty).back).toBeNull();
+  });
+
+  it('does not treat an inner tube that merely touches a ring as held by that ring', () => {
+    const device = chute();
+    const liner = placed('innertube', 'liner', 0.6, 0.4);
+    const ring = placed('centeringring', 'ring', 1, 0.1);
+    // The ring at 1.00 m is at the aft joint and never surrounds the tube in [0.60, 1.00].
+    expect(chargeBay(rocket(nose({ filled: true }), tube([device, liner, ring])), device, empty)).toMatchObject({
+      lengthM: expect.closeTo(1, 10), back: 'Centering ring' });
+  });
+
+  it('uses a motor that protrudes through the front of an inner mount', () => {
+    const device = chute();
+    const mount = placed('innertube', 'mount', 0.8, 0.2, { motorMount: true, motorOverhang: 0.05 });
+    const design = rocket(nose({ filled: true }), tube([device, mount]));
+    // The 0.40 m motor starts 1.00 + 0.05 - 0.40 = 0.65 m in, before the mount's 0.80 m front.
+    expect(chargeBay(design, device, id => id === 'mount' ? 0.4 : null)).toMatchObject({
+      lengthM: expect.closeTo(0.65, 10), back: 'Motor' });
+    expect(chargeBay(design, device, () => 0.1)).toMatchObject({ lengthM: expect.closeTo(0.8, 10), back: 'Inner tube' });
+  });
+
+  it('keeps pod and strap-on closures in their own columns', () => {
+    const device = chute();
+    const branches = (['podset', 'parallelstage'] as const).map(type => placed(type, type, 0, 1, { children: [
+      tube([placed('bulkhead', `${type}-plug`, 0.5, 0.04)], { id: `${type}-tube` }),
+    ] }));
+    // The isolated branches' plugs at 0.50 m do not shrink the core's 0.90 m span.
+    expect(chargeBay(rocket(nose({ filled: true }), tube([device, ...branches, placed('bulkhead', 'rear', 0.9, 0.02)])),
+      device, empty)).toMatchObject({ lengthM: expect.closeTo(0.9, 10), back: 'Bulkhead' });
+  });
+
+  it('ignores a bulkhead in the host outside a nested recovery tube', () => {
+    const device = chute();
+    const bay = tube([device, placed('bulkhead', 'rear', 0.9, 0.02)], { type: 'tubecoupler' });
+    const host = tube([bay, placed('bulkhead', 'outside', 0.5, 0.04)], { id: 'host' });
+    // The host plug does not intrude into the coupler. Its rear plate is 0.90 m from its own front.
+    expect(chargeBay(rocket(nose({ filled: true }), host), device, empty)).toMatchObject({
+      lengthM: expect.closeTo(0.9, 10), front: 'Nose cone', back: 'Bulkhead' });
+  });
+
+  it.each([[-0.1, 0.4], [0.43, 0.4], [0.53, 0.4], [1.2, 0.4]])('uses the nearest span for a misplaced device at %s m', (offset, lengthM) => {
+    const device = chute(offset);
+    const bay = tube([device, placed('bulkhead', 'wall', 0.4, 0.2)]);
+    // [0, 0.40] and [0.60, 1.00] are both 0.40 m. The midpoint of the chute picks a side.
+    const result = chargeBay(rocket(bay), device, empty);
+    expect(result).toMatchObject({ lengthM: expect.closeTo(lengthM, 10), note: expect.stringContaining('nearest free span') });
+    expect(result.front).toBe(offset >= 0.53 ? 'Bulkhead' : null);
+  });
+
+  it('returns raw part names for the caller to quote', () => {
+    const device = chute();
+    const tip = nose({ name: 'Tip <tag>', filled: true });
+    const rear = placed('bulkhead', 'rear', 0.8, 0.02, { name: 'Rear — plate' });
+    // The joint at 0 and the named plate at 0.80 m bound the bay.
+    expect(chargeBay(rocket(tip, tube([device, rear])), device, empty)).toMatchObject({
+      lengthM: expect.closeTo(0.8, 10), front: 'Tip <tag>', back: 'Rear — plate', nose: tip });
+  });
+
+  it.each([NaN, -1, 0])('refuses a broken tube length (%s)', length => {
+    const device = chute();
+    expect(chargeBay(rocket(tube([device], { length })), device, empty)).toMatchObject({
+      boreM: null, lengthM: null, front: null, back: null, note: expect.any(String) });
+  });
+
+  it.each([NaN, -1, 0])('refuses a broken loaded motor length (%s)', length => {
+    const device = chute();
+    // A broken motor does not establish a rear closure or a length.
+    expect(chargeBay(rocket(tube([device], { motorMount: true })), device, () => length)).toMatchObject({
+      boreM: null, lengthM: null, front: null, back: null, note: expect.any(String) });
+  });
+
+  it('refuses a broken shoulder dimension rather than treating it as shoulderless', () => {
+    const device = chute();
+    // A broken shoulder does not establish a measured bay.
+    const tip = nose({ shoulderLength: NaN, shoulderRadius: 0.045, shoulderCapped: true });
+    expect(chargeBay(rocket(tip, tube([device])), device, empty)).toMatchObject({
+      boreM: null, lengthM: null, note: expect.any(String) });
+  });
+
+  it('refuses a broken position, missing bay or closure ID, or device absent from the tree', () => {
+    const device = chute();
+    const broken = chute(NaN);
+    const withoutId = chute(0.2, { id: undefined });
+    const noBayId = tube([device], { id: undefined });
+    const noClosureId = placed('bulkhead', '', 0.9, 0.05);
+    const badClosure = placed('bulkhead', 'bad', 0.9, NaN);
+    for (const [bay, selected] of [[tube([]), device], [tube([broken]), broken], [tube([withoutId]), withoutId],
+      [noBayId, device], [tube([device, noClosureId]), device], [tube([device, badClosure]), device]] as const) {
+      expect(chargeBay(rocket(bay), selected, empty)).toMatchObject({ boreM: null, lengthM: null, note: expect.any(String) });
+    }
+  });
+});
+
+const userFiles = referenceDir('User files');
+const corpusRoots = [
+  ['User files', userFiles], ['testing', resolve('../../docs/testing')], ['Flight Data', referenceDir('Flight Data')],
+] as const;
+const designSuffix = /\.(ork|rkt|cdx1)$/i;
+
+function* corpusFiles(dir: string, prefix: string): Generator<{ file: string; bytes: Uint8Array }> {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    const file = `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) yield* corpusFiles(path, file);
+    else if (entry.isFile() && designSuffix.test(file)) yield { file, bytes: readFileSync(path) };
+    else if (entry.isFile() && /\.zip$/i.test(file)) {
+      let members: Record<string, Uint8Array>;
+      try { members = unzipSync(readFileSync(path)); }
+      catch { continue; } // The XML corpus test skips unreadable archives too.
+      for (const [name, bytes] of Object.entries(members)) {
+        if (designSuffix.test(name)) yield { file: `${file}!${name}`, bytes };
+      }
+    }
+  }
+}
+
+function corpusMotorLength(ref: OrkMotorRef | undefined): number | null {
+  if (!ref) return null;
+  if (ref.exMotorId !== undefined) return ref.exDefinition ? ref.exDefinition.length / 1000 : null;
+  const row = resolveDbRow(ref).dbMatch;
+  return row ? row.length / 1000 : ref.length > 0 ? ref.length : null;
+}
+
+function possibleEnds(
+  stations: Iterable<AbsoluteStation>, joint: number, name: string | null, fore: boolean,
+  motorLengthM: (id: string) => number | null,
+): number[] {
+  return [...stations].flatMap(station => {
+    const { node, start, end } = station;
+    const edges: number[] = [];
+    if (name === nameOr(node, DISPLAY_NAME[node.type] ?? node.type)) {
+      if (node.type === 'nosecone' || node.type === 'transition') edges.push(joint);
+      else edges.push(fore ? end : start);
+    }
+    if (name === 'Motor' && node['motorMount'] === true && node.id) {
+      const length = motorLengthM(node.id);
+      const motorEnd = end + num(node, 'motorOverhang', 0);
+      if (length !== null) edges.push(fore ? motorEnd : motorEnd - length);
+    }
+    return edges;
+  });
+}
+
+it.skipIf(!userFiles)('RECOVERY-CHARGES-1: measures every parachute and streamer in the design corpus', () => {
+  const started = performance.now();
+  let files = 0;
+  let devices = 0;
+  let measured = 0;
+  const byRoot: Record<string, { files: number; devices: number; measured: number }> = {};
+  const rejected: string[] = [];
+  const rows = [['file', 'device', 'bore_m', 'tube_length_m', 'bay_length_m', 'front', 'back', 'note']];
+  const noteCounts = new Map<string, number>();
+  for (const [prefix, root] of corpusRoots) {
+    if (!root || !existsSync(root)) continue;
+    const totals = { files: 0, devices: 0, measured: 0 };
+    byRoot[prefix] = totals;
+    for (const { file, bytes } of corpusFiles(root, prefix)) {
+      files++;
+      totals.files++;
+      let design: ReturnType<typeof importOrk>;
+      try {
+        design = /\.ork$/i.test(file) ? importOrk(bytes) : /\.rkt$/i.test(file) ? importRkt(bytes) : importCdx1(bytes);
+      } catch (error) {
+        rejected.push(`${file}: ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
+      const stations = absoluteStations(design.tree);
+      const lengths = new Map<string, number | null>();
+      const motorLengthM = (id: string) => {
+        if (!lengths.has(id)) lengths.set(id, corpusMotorLength(design.motors[id]));
+        return lengths.get(id) ?? null;
+      };
+      for (const { node, start, end, parent } of stations.values()) {
+        if (node.type !== 'parachute' && node.type !== 'streamer') continue;
+        devices++;
+        totals.devices++;
+        const bay = chargeBay(design.tree, node, motorLengthM);
+        const tube = parent?.id && ['bodytube', 'innertube', 'tubecoupler'].includes(parent.type)
+          ? stations.get(parent.id) : undefined;
+        const tubeLength = tube && tube.end - tube.start;
+        if (bay.lengthM !== null) {
+          measured++;
+          totals.measured++;
+          expect(bay.lengthM, file).toBeGreaterThan(0);
+          expect(bay.lengthM, file).toBeLessThanOrEqual(1.001 * (tubeLength ?? 0));
+          if (!bay.note) {
+            const center = start + (end - start) / 2;
+            const front = possibleEnds(stations.values(), tube!.start, bay.front, true, motorLengthM);
+            const back = possibleEnds(stations.values(), tube!.end, bay.back, false, motorLengthM);
+            expect(front.some(a => a <= center + 1e-9 && back.some(b => b >= center - 1e-9
+              && Math.abs(b - a - bay.lengthM!) <= 1e-9)), `${file}: ${node.name} (${bay.front}, ${bay.back})`).toBe(true);
+          }
+        }
+        for (const note of bay.note?.split(/(?<=\.) (?=Nothing|The (?:design|device)|No |Load |A coupler|Gas )/) ?? []) {
+          noteCounts.set(note, (noteCounts.get(note) ?? 0) + 1);
+        }
+        rows.push([file, nameOr(node, DISPLAY_NAME[node.type]!), bay.boreM, tubeLength, bay.lengthM, bay.front, bay.back, bay.note]
+          .map(value => String(value ?? '').replace(/[\t\r\n]/g, ' ')));
+      }
+    }
+  }
+  const output = process.env['CHARGE_BAY_EVIDENCE'];
+  if (output) writeFileSync(resolve('../../.lane/evidence/bays.tsv'), `${rows.map(row => row.join('\t')).join('\n')}\n`, 'utf8');
+  console.log(JSON.stringify({ files, rejected, devices, measured, byRoot, notes: Object.fromEntries(noteCounts),
+    ms: Math.round(performance.now() - started) }));
+  expect(devices, 'the available corpus must exercise the geometry reader').toBeGreaterThan(0);
+}, 60_000);

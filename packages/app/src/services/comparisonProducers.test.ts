@@ -1043,6 +1043,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     app: comparisonCensus(fileURLToPath(new NodeURL('../', import.meta.url))),
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
+    // RECOVERY-CHARGES-1: outside-tube, outside-free-space and beyond-joint notes.
+    // chargeBay.test covers the nearest span and both sides of a tube joint.
+    'services/chargeBay.ts': 3,
     // Dec21:S3c-b12 marks incomplete comparisons as recorded samples. No new flight threshold.
     'components/DesktopPredictions.tsx': reviewedCensus.app['components/DesktopPredictions.tsx'] + 1,
     // Dec21:S3c-1 checks the stored export layout against the recipe at open. Preference identity only.
