@@ -1856,9 +1856,10 @@ it('J23-N CDX1 writes the flown automatic exit while the design stays blank', as
   await waitFor(() => !host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled, 'nozzle ready');
   await act(async () => button(host, 'Save As / Export').click());
   await act(async () => button(host, 'Save .CDX1').click());
-  await settle(50);
-  const confirm = [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Save .CDX1 anyway');
-  if (confirm) await act(async () => confirm.click());
+  // The first .CDX1 save loads RASAero's motor names before the dialog comes up (CDX1-NAMES-1).
+  const confirm = () => [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Save .CDX1 anyway');
+  await waitFor(() => confirm() !== undefined, 'CDX1 loss preview');
+  await act(async () => confirm()!.click());
   await waitFor(() => vi.mocked(exportCdx1).mock.calls.some(([arg]) => !arg.dryRun), 'CDX1 writer');
   const args = vi.mocked(exportCdx1).mock.calls.find(([arg]) => !arg.dryRun)![0];
   expect(args.tree.components[0]!['nozzleExitDiameter']).toBeCloseTo((await nozzleForMotorId(motor.meta.motorId))!.exitDiameterM, 12);

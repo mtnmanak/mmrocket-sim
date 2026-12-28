@@ -40,6 +40,27 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.275",
+    "date": "2026-12-27",
+    "title": "RockSim parachutes with straight sides; motor names that RASAero knows",
+    "summary": [
+      "Parachutes with straight sides from RockSim files are now as large as in RockSim itself. Before, the app flew the full circle, so the landing looked softer than it will be. The rocket now comes down faster: about 10 % with six sides, 5.5 % with eight.",
+      "If you saved such a design as .ork before, open the RockSim file again and look at the landing speed. The .ork keeps the parachute that is too large.",
+      "Save .CDX1 now writes motor names from RASAero's own list, so RASAero finds many more of your motors. A motor that the list does not have is left out, and the save note says what to do.",
+      "A motor file (.eng) without a maker, as OpenMotor can write it, now loads."
+    ],
+    "items": [
+      "ROCKSIM PARACHUTES WITH STRAIGHT SIDES. RockSim gives a parachute a number of sides and a diameter from corner to corner, and uses the area of that polygon. The app used the full circle through the corners, as OpenRocket 24.12 does. That is 17 % smaller for the polygon with six sides and 10 % with eight, so the app showed a softer landing than the rocket will have. Now the app flies a round parachute with the area of the polygon, and the opening note gives both sizes. This was checked against RockSim's own files: RockSim stores the weight that it works out for a parachute, and for all 471 parachutes with straight sides that could be checked, this weight fits the polygon. For none of them it fits the circle.",
+      "WHICH FLIGHTS CHANGE. Only designs that you open from a RockSim file with such a parachute. In a collection of 847 RockSim files 491 have one. With one parachute open they land about 10 % faster with six sides and 5.5 % faster with eight. In about four of five the altitude stays the same. In the others it changes, mostly by less than 1 %, because the smaller parachute weighs less or because it opens before the top of the flight. All other designs fly as before.",
+      "WHAT TO DO. A design that came from a RockSim file and was saved as .ork with v0.274 or earlier keeps the full circle, because an .ork does not say how many sides the parachute had. Open the RockSim file again, or make the parachute's diameter smaller by hand: 0.91 of the old one for six sides, 0.95 for eight. Then press Launch again.",
+      "SAVE .RKT SAYS THAT A PARACHUTE IS ROUND. The app left out the number of sides. According to the source code of OpenRocket 26.11, RockSim then takes six, which makes the parachute too small there. If you use .rkt files from the app in RockSim, save them again.",
+      "MOTOR NAMES IN SAVE .CDX1. RASAero finds a motor only by its exact name. The app wrote the names of its own motor data, for example 6251M1400-P, where RASAero has M1400. Now it looks each motor up in the list that comes with RASAero II. Of the 1,157 motors in the app, 739 get a name from that list; before, 329 had the right one. The app takes only names, makers and case sizes from the list, no thrust curves. If you saved a .CDX1 with the app before and RASAero did not find the motor, save it again.",
+      "MOTORS THAT THE LIST DOES NOT HAVE. The .CDX1 then names no motor for that stage, and the save note tells you which one is missing: choose it on RASAero's Flight Simulation screen. If it is the motor of a booster, the file also leaves the booster out of the flight, until you include it there. A motor that came from a RASAero file keeps the name that stood in that file, so motors that you added to RASAero yourself stay. In 16 cases the app itself reads RASAero's name as another motor, or as none, when it opens the file again. The save note says so too.",
+      "MOTOR FILES WITHOUT A MAKER. When a motor has no maker in OpenMotor, the first line of its .eng file has one entry less, and the app refused the file. Now the motor loads and appears under EX.",
+      "OPENING A .CDX1 WITHOUT A MOTOR. When the file gives a launch weight but names no motor for that stage, the note now says that the weight can already include one, so that it is not counted twice when you load a motor."
+    ]
+  },
+  {
     "version": "0.274",
     "date": "2026-12-27",
     "title": "Flights stay current after a save; more export names with date and time",
