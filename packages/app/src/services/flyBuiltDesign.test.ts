@@ -9,6 +9,7 @@ import type {
 import { hasSurfaceFinish } from '../tree/schema.js';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import { configurationMotorLabel, flownMotorLabel } from './motorDb.js';
+import { exToMotorSpec, parseEng } from './exMotors.js';
 import { labelCatalogue, motorLabelEntry, recordedLoadoutMotorNames } from './motorLabels.js';
 import { validDelayResolution } from './autoDelaySolver.js';
 import { labelMotor } from './motorLabels.testSupport.js';
@@ -30,7 +31,7 @@ import { DEFAULT_CONDITIONS, flownMaxFlightTimeS, kernelSimOptions, type LaunchC
 import { loadCatalogueMotor } from './motorMatch.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { designPrintHtml } from './designPrintReport.js';
-import { buildSimRun, commentAcksAlign, commentsOf, formatFlightChartLabel, formatRunLabel, recordedPositionKeys, runStabilityState, type DesignMatchKey, type FreshSimRun } from './simReport.js';
+import { appendRunComment, buildSimRun, commentAcksAlign, commentsOf, formatFlightChartLabel, formatRunLabel, recordedPositionKeys, runStabilityState, type DesignMatchKey, type FreshSimRun } from './simReport.js';
 import { flownCurveReports } from './flownCurves.js';
 import { comparable } from './simulate.testSupport.js';
 import { flyBuiltDesign, simulateDesign, type BuiltLaunchInput } from './simulateDesign.js';
@@ -724,6 +725,7 @@ async function referenceLaunch(x: {
   const branchMotors = stageMotorInfo(tree, flownFiring, stageList);
   const activeConfig = activeConfigId === null ? undefined
     : savedConfigs.find((c) => c.id === activeConfigId);
+  const exMaker = (primary.spec as ReturnType<typeof exToMotorSpec>).exDefinition?.realManufacturer;
   const run = buildSimRun({
     flownCurves: flownCurveReports(flownFiring, names, labelCatalogue()),
     maxFlightTimeS: flownMaxFlightTimeS(launch),
@@ -742,6 +744,7 @@ async function referenceLaunch(x: {
     ...(firing.length === 0 ? { launchAllUnlit: true } : {}),
     info: built.info,
     motorDisplayName: configurationMotorLabel(motorLabelEntry(primary), leadDelay === 'plugged' ? Infinity : leadDelay),
+    ...(primary.meta.exMotorId && exMaker ? { motorDisplayManufacturer: `${exMaker} (EX)` } : {}),
     motor: { ...primary.spec, ejectionDelay: leadDelay === 'plugged' ? Infinity : leadDelay },
     meta: {
       ...primary.meta,
@@ -776,6 +779,12 @@ async function referenceLaunch(x: {
     // Since v0.176 Launch records the mounts the build refused (AUTO-DELAY).
     refusedMountIds: refusedMountIdsOf(built.motorFailures),
   });
+  if (built.motorFailures.length) {
+    const omissions = built.motorFailures.map(failure =>
+      `\u201c${names[failure.mountId] ?? failure.mountId}\u201d (${failure.text})`.replaceAll('|', '/'));
+    appendRunComment('build-refused-mounts', run,
+      `Motors left out of this flight: ${omissions.join(', ')}. Check these mounts and motor assignments.`, 'info');
+  }
   return { res, run, usedSupersonic, flownDelay };
 }
 
@@ -986,13 +995,13 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     expect(built.hardware.state).toBe('ok'); // else nothing about the hardware was compared
   }, 30000);
 
-  it('a pod motor the kernel refused: left off the handle and out of the delay vector', async () => {
+  it('S7a-2 saves the name and reason for a refused pod motor alongside the flown loadout', async () => {
     const base = defaultTree();
     const body = base.components[0]!.children!.find((n) => n.type === 'bodytube')!;
     const tree = addChild(base, body.id!, {
       type: 'podset', id: 'pods', name: 'Side pods', instanceCount: 2, children: [{
         type: 'bodytube', id: 'pod-bt', name: 'Pod tube', length: 0.1, outerRadius: 0.01, thickness: 0.0005,
-        children: [{ type: 'innertube', id: 'pod-mmt', name: 'Pod MMT', motorMount: true,
+        children: [{ type: 'innertube', id: 'pod-mmt', name: 'Pod | MMT', motorMount: true,
           length: 0.07, outerRadius: 0.0095, thickness: 0.0003 } as ComponentNode],
       } as ComponentNode],
     } as ComponentNode);
@@ -1005,6 +1014,33 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     // Dec21:BX-1: neither record above names the refused mount, so the run keeps its place as well as its id.
     expect(out.run.refusedMountIds).toEqual(['pod-mmt']);
     expect(out.run.refusedMountPaths).toEqual([motorMountPaths(tree).get('pod-mmt')]);
+    addRuns([out.run]);
+    const saved = loadRuns()[0]!;
+    const note = `Motors left out of this flight: \u201cPod / MMT\u201d (${built.motorFailures[0]!.text}). Check these mounts and motor assignments.`;
+    expect(commentsOf(saved)[saved.commentTypes!.indexOf('build-refused-mounts')]).toEqual({ text: note, level: 'info' });
+    expect(runsToCsv([saved])).toContain(note);
+  }, 30000);
+
+  it('BL-4 freezes an imported motor maker in the report while preserving the EX identity and table cells', async () => {
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!.id!;
+    const ex = { ...parseEng('G100 18 70 5 0.01 0.025 EX\n0 0\n0.1 100\n1 0\n')[0]!, realManufacturer: 'HyperTEK' };
+    const motor = mm('G100-5', { spec: exToMotorSpec(ex, 5),
+      meta: { label: 'G100-5', manufacturer: 'EX', exMotorId: ex.motorId } });
+    const { out, built } = await bothWays(blank(tree, { [mount]: motor }), CLASSIC);
+    addRuns([out.run]);
+    const saved = loadRuns()[0]!;
+    expect(saved.manufacturer).toBe('EX');
+    expect(saved.motorDisplayManufacturer).toBe('HyperTEK (EX)');
+    expect(formatRunLabel(saved)).toContain('G100 (HyperTEK (EX))');
+    expect(flightMotorSummary(saved)).toContain('HyperTEK (EX)');
+    const print = designPrintHtml({ tree, info: built.info, units: INITIAL_UNITS, radiusMode: 'diameter',
+      withMotors: true, appVersion: 'test', run: saved, changedSince: [] });
+    expect(print).toContain('HyperTEK (EX) G100');
+    const legacy = { ...saved, motorDisplayManufacturer: undefined };
+    expect(historyMotorLabel(saved)).toBe(historyMotorLabel(legacy));
+    expect(runsToTable([saved])).toEqual(runsToTable([legacy]));
+    expect(runsToCsv([saved])).toBe(runsToCsv([legacy]));
   }, 30000);
 
   it('matches the reference report with recorded personal landing limits', async () => {

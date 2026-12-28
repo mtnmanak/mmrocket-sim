@@ -1,10 +1,10 @@
-import { changedSinceRun, listAnd, type DesignMatchKey, type SimRun } from './simReport.js';
+import { changedSinceRun, describeRunChanges, displayRunLoadout, LEGACY_RUN_MATCH_UNCHECKED, listAnd, type DesignMatchKey, type SimRun } from './simReport.js';
 import { describeRecordedOverride, recordedUnlitText } from './flightOverrideSummary.js';
 import { batchLoadoutText, LOADOUT_UNAVAILABLE } from './batchLoadout.js';
 import { noteField, noteText } from './noteField.js';
 
 type ConfigurationRecord = Pick<SimRun, 'flightConfig' | 'flightConfigId' | 'flightOverrides' | 'batch' | 'batchMounts' | 'delayResolution' | 'importedSummary' | 'importedConfigVerified' | 'inactiveStagesFlown' | 'batchLoadoutUnavailable'>
-  & Partial<Pick<SimRun, 'motor' | 'motorDisplayName' | 'motorConfig' | 'batchTargetMountIds'>>;
+  & Partial<Pick<SimRun, 'motor' | 'motorDisplayName' | 'motorDisplayManufacturer' | 'manufacturer' | 'motorConfig' | 'batchTargetMountIds'>>;
 
 export function inactiveStagesDisclosure(names?: readonly string[]): string {
   if (!names?.length) return '';
@@ -61,7 +61,7 @@ export function runOverrideText(run: ConfigurationRecord, unit: string): string 
 }
 
 export function runConfigurationHeading(run: ConfigurationRecord, unit: string): string {
-  const heading = configurationReportHeading(run, unit);
+  const heading = configurationReportHeading(displayRunLoadout(run), unit);
   const stages = inactiveStagesDisclosure(run.inactiveStagesFlown);
   return stages ? `${heading} · ${stages}` : heading;
 }
@@ -107,6 +107,9 @@ export function runStatus(run: SimRun, current: DesignMatchKey | null) {
 }
 
 export function runStatusFromChanges(changed: string[] | null) {
+  if (changed?.includes(LEGACY_RUN_MATCH_UNCHECKED)) {
+    return { label: changed.length === 1 ? 'Unknown' : 'Changed', title: describeRunChanges(changed, 'since this flight') };
+  }
   return changed === null ? { label: 'Unknown', title: 'Not recorded or cannot compare' }
     : changed.length ? { label: 'Changed', title: `${listAnd(changed)} changed since this flight` }
     : { label: 'Current', title: 'Matches the design, motors and launch conditions' };

@@ -1,5 +1,5 @@
 import { Note } from './Note.js';
-import { describeRunChanges } from '../services/simReport.js';
+import { describeRunChanges, LEGACY_RUN_MATCH_UNCHECKED } from '../services/simReport.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
@@ -311,6 +311,10 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
   const currentResult = useRef(result);
   useLayoutEffect(() => { currentResult.current = result; }, [result]);
   const [comparisonNote, setComparisonNote] = useState('');
+  const changes = typeof staleReason === 'string' ? [staleReason] : staleReason;
+  const staleExportTitle = changes && (changes.includes(LEGACY_RUN_MATCH_UNCHECKED)
+    ? 'The app cannot check the design match for this older run. Press Launch to fly the current design, then export.'
+    : `Unavailable: ${describeRunChanges(changes, 'since this flight was flown')}. These files are produced by re-flying the design as it stands now, so this one would describe a different rocket from the plots above it. Press Launch to fly the current design.`);
   const csvNote = onFullSeries && !staleReason
     ? exportLayout ? 'Choose Full export for every timestep in the Flight data (.csv) download.'
       : 'The Flight data (.csv) download above holds every timestep.' : undefined;
@@ -464,7 +468,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
             <button className="file-btn" disabled={exportBusy !== null || !!staleReason || !!flightRunning}
               aria-describedby={staleReason || flightRunning ? 'flight-data-stale' : undefined}
               title={staleReason
-                ? `Unavailable: ${describeRunChanges(typeof staleReason === 'string' ? [staleReason] : staleReason, 'since this flight was flown')}. These files are produced by re-flying the design as it stands now, so this one would describe a different rocket from the plots above it. Press Launch to fly the current design.`
+                ? staleExportTitle ?? undefined
                 : exportLayout ? 'Re-flies the shown flight, then exports the saved columns, order, units and event interval for each branch.'
                   : 'Re-flies the shown flight to capture every series the physics kernel records (deterministic — the same flight, more columns), one row per timestep, in your preferred units (each header names its unit; thrust and drag stay in newtons). Booster stages append as name-prefixed column groups. Not stored with run history.'}
               onClick={event => { void exportFlightData('csv', event.currentTarget); }}>
@@ -473,7 +477,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
             <button className="file-btn" disabled={exportBusy !== null || !!staleReason || !!flightRunning}
               aria-describedby={staleReason || flightRunning ? 'flight-data-stale' : undefined}
               title={staleReason
-                ? `Unavailable: ${describeRunChanges(typeof staleReason === 'string' ? [staleReason] : staleReason, 'since this flight was flown')}. These files are produced by re-flying the design as it stands now, so this one would describe a different rocket from the plots above it. Press Launch to fly the current design.`
+                ? staleExportTitle ?? undefined
                 : exportLayout ? 'The saved export layout as numeric cells, with a chart per selected quantity when Time and at least two samples are included. Each branch has its own data sheet.'
                   : 'Excel workbook of the same flight data: typed numeric cells under unit-labelled headers, plus a live Excel chart tab for every exported column — the headline quantities one per tab, the coefficient and rate families grouped — referencing the data sheet. Booster stages get their own data sheets and their own chart tabs.'}
               onClick={event => { void exportFlightData('xlsx', event.currentTarget); }}>

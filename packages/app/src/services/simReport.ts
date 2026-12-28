@@ -728,6 +728,8 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   motorDesignation?: string;
   /** Frozen motor label for a flight with known delay policy, including a sold variant when established. */
   motorDisplayName?: string;
+  /** Display maker captured for an imported motor. Manufacturer retains its identity value. */
+  motorDisplayManufacturer?: string;
   manufacturer: string;
   motorDiameterMm: number;
   /** 'single-use' | 'reload' | 'hybrid' (optional: older stored runs lack it). */
@@ -1319,12 +1321,12 @@ export function designMatchKeyOf(input: DesignMatchInput): DesignMatchKey {
 }
 
 /** The launch report's compact identity, taken from the flight as flown. */
-export function formatRunLabel(run: Pick<SimRun, 'rocket' | 'motor' | 'motorDisplayName' | 'manufacturer' | 'importedSummary' | 'motorConfig' | 'motorCount' | 'completeMotorCount' | 'boosterMotors' | 'batch' | 'batchMounts' | 'batchLoadoutUnavailable' | 'delayResolution'>): string {
+export function formatRunLabel(run: Pick<SimRun, 'rocket' | 'motor' | 'motorDisplayName' | 'motorDisplayManufacturer' | 'manufacturer' | 'importedSummary' | 'motorConfig' | 'motorCount' | 'completeMotorCount' | 'boosterMotors' | 'batch' | 'batchMounts' | 'batchLoadoutUnavailable' | 'delayResolution'>): string {
   // A stored run can lack any of the three (loadRuns blanks a non-string one);
   // the print card's rule (designPrintReport.flightCardHeader): a missing rocket
   // is left out and a missing motor reads "Unknown motor", for every run.
-  const rocket = runLabelText(run.rocket), motor = runLabelText(runMotorName(run)), maker = runLabelText(run.manufacturer);
-  const frozen = flownLoadoutText(run);
+  const rocket = runLabelText(run.rocket), motor = runLabelText(runMotorName(run)), maker = runDisplayManufacturer(run);
+  const frozen = flownLoadoutText(displayRunLoadout(run));
   const missingBreakdown = !frozen && hasLegacyLaunchPeers(run);
   const count = Number.isFinite(run.motorCount) ? run.motorCount! : 1;
   const lead = `${!missingBreakdown && !run.motorConfig?.startsWith('mixed') && count > 1 ? `${count}× ` : ''}${motor || 'Unknown motor'}${maker ? ` (${maker})` : ''}`;
@@ -1349,6 +1351,20 @@ export function formatFlightChartLabel(run: SimRun): string {
 /** A stored run's rocket, motor or manufacturer as a label reads it: a non-blank string, else ''. */
 export function runLabelText(v: unknown): string {
   return typeof v === 'string' && v.trim() ? v : '';
+}
+
+export function runDisplayManufacturer(run: Pick<SimRun, 'manufacturer' | 'motorDisplayManufacturer'>): string {
+  return runLabelText(run.motorDisplayManufacturer) || runLabelText(run.manufacturer);
+}
+
+/** Present the reported motor's maker without rewriting the recorded mount labels. */
+export function displayRunLoadout<T extends Pick<SimRun, 'motorDisplayManufacturer' | 'batchMounts'> & Partial<Pick<SimRun, 'manufacturer'>>>(run: T): T {
+  const maker = runLabelText(run.motorDisplayManufacturer);
+  if (!maker) return run;
+  const batchMounts = validBatchMounts(run.batchMounts) ? run.batchMounts.map(mount =>
+    mount.role === 'candidate' && mount.motor
+      ? { ...mount, motor: `${maker} ${mount.motor.replace(/^EX /, '')}` } : mount) : run.batchMounts;
+  return { ...run, manufacturer: maker, batchMounts };
 }
 
 /**
@@ -1591,7 +1607,12 @@ export function changedSinceRun(run: SimRun, cur: DesignMatchKey | null): string
       orderOnly = run.motorCount === 2 && (run.completeMotorCount === true || launchMountCountsMatch(run));
     }
   }
-  return compareRun(run, cur, { includeSeriesRevisions: !orderOnly });
+  const changed = compareRun(run, cur, { includeSeriesRevisions: !orderOnly });
+  if (!changed?.length || hasPositionKeys(run) || !hasPositionKeys(cur)) return changed;
+  // The old keys include session IDs. A reopened copy can have different keys
+  // even when the design and motors are identical.
+  const uncertain = (change: string) => change === 'the design' || change === 'the motor';
+  return changed.some(uncertain) ? [LEGACY_RUN_MATCH_UNCHECKED, ...changed.filter(change => !uncertain(change))] : changed;
 }
 
 function compareRun(
@@ -1950,12 +1971,13 @@ export function physicsChangeLabels(revisions: readonly PhysicsRevision[]): stri
   return revisions.map((r) => r.ambiguous ? MAY_PREDATE_TRANSONIC : `the ${r.description} physics`);
 }
 const MAY_PREDATE_TRANSONIC = 'this run may predate the transonic and ogive aerodynamics physics';
+export const LEGACY_RUN_MATCH_UNCHECKED = 'the match with the current design and motors cannot be checked for this older run';
 
 /** Keep uncertain provenance separate from changes the stored evidence proves. */
 export function describeRunChanges(changes: readonly string[], since = 'since'): string {
-  const known = changes.filter(change => change !== MAY_PREDATE_TRANSONIC);
-  return [known.length ? `${listAnd(known)} changed ${since}` : '',
-    changes.includes(MAY_PREDATE_TRANSONIC) ? MAY_PREDATE_TRANSONIC : ''].filter(Boolean).join('; ');
+  const uncertain: readonly string[] = changes.filter(change => change === MAY_PREDATE_TRANSONIC || change === LEGACY_RUN_MATCH_UNCHECKED);
+  const known = changes.filter(change => !uncertain.includes(change));
+  return [known.length ? `${listAnd(known)} changed ${since}` : '', ...uncertain].filter(Boolean).join('; ');
 }
 /** For a caller with only the boolean, which cannot say which revisions apply. */
 export const KERNEL_PHYSICS_CHANGED = 'the simulator’s physics';
@@ -2864,6 +2886,7 @@ export function buildSimRun(input: {
   info: DesignStaticInfo;
   motor: MotorSpec;
   motorDisplayName?: string;
+  motorDisplayManufacturer?: string;
   meta?: MotorMeta;
   launch: LaunchConditions;
   /** The limit handed to the flight, explicitly recorded by app runners. */
@@ -3725,6 +3748,7 @@ export function buildSimRun(input: {
     ...(mountPath ? { mountPath } : {}),
     ...(input.designFingerprint ? { designFingerprint: input.designFingerprint } : {}),
     ...(input.motorDisplayName !== undefined ? { motorDisplayName: input.motorDisplayName } : {}),
+    ...(input.motorDisplayManufacturer !== undefined ? { motorDisplayManufacturer: input.motorDisplayManufacturer } : {}),
     manufacturer: meta?.manufacturer ?? '',
     motorDiameterMm: Math.round(motor.diameter * 1000 * 10) / 10,
     motorType: motorTypeLabel(meta?.type),

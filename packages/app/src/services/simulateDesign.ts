@@ -1,7 +1,7 @@
 import { normalizeSafetyLimits, type SafetyLimits } from './safetyLimits.js';
 import { noteField, noteText } from './noteField.js';
 import { rocketDisplayName } from './fileName.js';
-import { configurationMotorLabel, flownMotorLabel, type MotorDbEntry } from './motorDb.js';
+import { configurationMotorLabel, displayMotorManufacturer, flownMotorLabel, type MotorDbEntry } from './motorDb.js';
 import { labelCatalogue, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
 import { installedMounts } from './flightRunner.js';
 import { firingMotors, flownCurveReports, ignitionEvidence } from './flownCurves.js';
@@ -236,6 +236,9 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     return [id, configurationMotorLabel(entry, entry.flownDelay, catalogue)] as const;
   }));
   const motorDisplayName = configNames.get(reportedId);
+  const displayMaker = displayMotorManufacturer(delayEntries.get(reportedId) ?? {});
+  const motorDisplayManufacturer = primary.meta.manufacturer === 'EX' && displayMaker !== 'EX' && displayMaker !== ''
+    ? displayMaker : undefined;
   const stoppedEarly = flightStoppedEarly(res);
   const frozenMounts = installedNames ? installed.map(([id, motor], i) => ({
     mountId: id, mountName: mountNames[id]!, role: id === reportedId ? 'candidate' as const : 'kept' as const,
@@ -298,6 +301,7 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     refusedMountIds,
     info: designSafetyInfo(built, safetyLimits),
     motorDisplayName,
+    ...(motorDisplayManufacturer !== undefined ? { motorDisplayManufacturer } : {}),
     motor: { ...primary.spec, ejectionDelay: reportedDelay === 'plugged' ? Infinity : reportedDelay ?? flownDelay },
     meta: {
       ...primary.meta,
@@ -343,6 +347,12 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     recoveryStages: stagesWithRecoveryDevice(tree),
     recoveryByStage: stageRecoveryById(tree),
   });
+  if (built.motorFailures.length) {
+    const failed = built.motorFailures.map(({ mountId, text }) =>
+      `\u201c${noteField(mountNames[mountId] ?? mountId)}\u201d (${noteField(text)})`).join(', ').replaceAll('|', '/');
+    appendRunComment('build-refused-mounts', run,
+      `Motors left out of this flight: ${failed}. Check these mounts and motor assignments.`, 'info');
+  }
   for (const record of delayResolution.mounts.filter(m => m.exception === 'plugged-on-charge')) {
     const note = `${noteText(record.mountName).replace(/\|/g, '/')}: motor sold plugged (no ejection charge). `
       + `Auto flew a hypothetical charge at ${record.flownDelay} s. Recovery follows the design's deployment settings; `

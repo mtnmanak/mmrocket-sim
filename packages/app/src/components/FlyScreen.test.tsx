@@ -17,6 +17,8 @@ import { layoutSchematic } from '../tree/schematicLayout.js';
 import { testMotor, testResolution } from '../services/autoDelay.testSupport.js';
 import { savedConfigLabel } from '../model/design.js';
 import { sortConfigurations } from '../prefs/configurationSort.js';
+import { simulateDesign } from '../services/simulateDesign.js';
+import { defaultTree, motorMounts } from '../tree/treeModel.js';
 
 // The real layout, counted: how often the drawing walks the design.
 vi.mock('../tree/schematicLayout.js', async (importOriginal) => {
@@ -68,6 +70,20 @@ const RUN = {
 } as SimRun;
 
 describe('FlyScreen', () => {
+  it('S3c-2 shows a high-priority separation warning from a flight and hides ordinary information', async () => {
+    const tree = defaultTree();
+    const upper = motorMounts(tree)[0]!.id!;
+    const booster = { ...testMotor(false, 3), ignition: { event: 'launch' as const, delay: 0 } };
+    tree.components.push({ type: 'stage', id: 'lower', name: 'Booster', separationEvent: 'launch', separationDelay: 0.03,
+      children: [{ type: 'bodytube', id: 'lower-tube', length: 0.15, outerRadius: 0.016, thickness: 0.001, motorMount: true }] });
+    const result = await simulateDesign({ tree, mountMotors: { [upper]: booster, 'lower-tube': booster },
+      launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, savedConfigs: [], activeConfigId: null });
+    expect(result.run.simWarnings).toContainEqual(expect.objectContaining({ key: 'EARLY_SEPARATION', priority: 'HIGH' }));
+    mount({ run: { ...result.run, simWarnings: [...result.run.simWarnings ?? [],
+      { key: 'Other', message: 'Ordinary simulator information', priority: 'LOW' }] } });
+    expect(host.textContent).toContain('Stage separated before clearing the launch guide');
+    expect(host.textContent).not.toContain('Ordinary simulator information');
+  }, 30000);
   it('Dec21:S3c-g5 reuses configuration labels and sort order after a launch-field edit', () => {
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ configurationSort: 'name' }));
     const configs = ['Zulu', 'Alpha', 'Bravo'].map(name => ({ id: name, name, motors: {}, isDefault: false }));

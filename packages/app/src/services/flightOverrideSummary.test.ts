@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { OrkRocket, type ComponentNode, type MotorSpec } from '@online-openrocket/engine';
 import type { DeploymentTuple, FlightTree, IgnitionTuple, MountMotor } from '../model/design.js';
-import { describeFlightOverrides, describeRecordedOverride, overrideFliesDifferently, recordFlightOverrides } from './flightOverrideSummary.js';
+import { describeFlightOverrides, describeRecordedOverride, ignitionOverrideFliesDifferently, overrideFliesDifferently, recordFlightOverrides } from './flightOverrideSummary.js';
 import { testMotor } from './autoDelay.testSupport.js';
 
 const own: DeploymentTuple = { deployEvent: 'altitude', deployAltitude: 91.44, deployDelay: 0 };
@@ -14,6 +14,15 @@ const tree: FlightTree = { components: [{ type: 'stage', id: 'sustainer', name: 
 const motor = { ignition: { event: 'automatic', delay: 0 } } as MountMotor;
 
 describe('launch override summary', () => {
+  it('BX26-7 treats equal Automatic and Launch timers as equivalent only without a lower stage', () => {
+    const launch = { event: 'launch', delay: 0 } as const;
+    const automatic = { event: 'automatic', delay: 0 } as const;
+    expect(ignitionOverrideFliesDifferently(automatic, launch, true)).toBe(false);
+    expect(ignitionOverrideFliesDifferently(launch, automatic, true)).toBe(false);
+    expect(ignitionOverrideFliesDifferently(automatic, launch, false)).toBe(true);
+    expect(ignitionOverrideFliesDifferently(automatic, { ...launch, delay: 1 }, true)).toBe(true);
+    expect(recordFlightOverrides(tree, { ignitions: { mount: launch } }, { mount: motor })).toEqual([]);
+  });
   it.each([
     ['empty', 'no lower-stage motor that ignites can supply the charge'], ['plugged', 'the lower-stage motors are plugged'],
     ['separated', 'the lower stage separates before the event that would light it'],

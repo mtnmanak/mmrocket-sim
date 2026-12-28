@@ -1460,11 +1460,13 @@ async function runOwnedBatchSweep(
       const candidateEntries = new Map(targetIds.map(id => [id, entry]));
       const { mounts: batchMounts } = batchMountsFor(tree, candidateEntries, f.delayResolution.mounts, designMountNames, f.res);
       const motorDisplayName = batchFlownName(entry, f.flownDelay, catalogue);
+      const displayMaker = displayMotorManufacturer(entry);
       const run = buildSimRun({
         unresolvedMotors,
         flownCurves: curveReportsFor(f, batchMounts, candidateEntries),
         ...(input.measuredDryMassKg === null ? { unweighed: carriedWeighing || f.retainedWeighing ? 'airframe' : 'pad' } : {}),
         motorDisplayName,
+        ...(entry.manufacturerAbbrev === 'EX' && displayMaker !== 'EX' ? { motorDisplayManufacturer: displayMaker } : {}),
         maxFlightTimeS: flownMaxFlightTimeS(launch),
         units,
         weatherSnapshot,
@@ -1516,7 +1518,7 @@ async function runOwnedBatchSweep(
       if (f.nozzleCaution) appendRunComment('nozzle-data-unavailable', run, f.nozzleCaution, 'caution');
       if (f.optimumForPlugged) notePluggedAtOptimum(run, 1);
       out.push({
-        key, entry, label: motorDisplayName === undefined ? label : `${displayMotorManufacturer(entry)} ${motorDisplayName}`, combo: false, run, exitM,
+        key, entry, label: motorDisplayName === undefined ? label : `${displayMaker} ${motorDisplayName}`, combo: false, run, exitM,
         ...(f.retainedWeighing ? { retainedWeighing: true } : {}),
         ...(f.optimumForPlugged ? { optimumForPlugged: true } : {}),
         ...(f.bestSoldDelayMounts.length ? { bestSoldDelayMounts: f.bestSoldDelayMounts } : {}),

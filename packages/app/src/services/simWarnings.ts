@@ -6,6 +6,7 @@ import type { NoteTier } from '../components/Note.js';
 import { INITIAL_UNITS, fmtSi, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { motorFitWarningDetail } from './motorFitWarnings.js';
 import { ackSubject, type AckKey } from './warningAck.js';
+import { surfaceRoughnessLabel } from '../tree/schema.js';
 
 /**
  * Plain-language presentation of the kernel's simulation warnings.
@@ -319,6 +320,12 @@ function quantityDetail(w: EngineWarning, units: UnitSelection, against?: number
  * halves, and mountAngle.test.ts the rail names.
  */
 export function formatWarningText(text: string, units: UnitSelection = INITIAL_UNITS): string {
+  const roughness = /^([\s\S]+): invalid custom surface roughness ([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?) m\. Using the surface finish preset \(([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?) m\) instead\.$/.exec(text);
+  if (roughness && Number.isFinite(Number(roughness[2])) && Number.isFinite(Number(roughness[3]))) {
+    const [, part, custom, preset] = roughness;
+    return `${noteText(part!)}: invalid custom surface roughness ${surfaceRoughnessLabel(Number(custom))}. `
+      + `Using the surface finish preset (${surfaceRoughnessLabel(Number(preset))}) instead. Check the part's custom roughness.`;
+  }
   const key = staticWarningKey(text);
   const label = key !== undefined ? warningLabel(key, units) : undefined;
   const rest = noteText(stripBrackets(text));

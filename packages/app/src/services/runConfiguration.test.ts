@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RocketTree } from '@online-openrocket/engine';
 import { runConfigurationLabel, runConfigurationHeading, runOverrideText, runStatus } from './runConfiguration.js';
-import { designMatchKeyOf, type SimRun, type DesignMatchKey } from './simReport.js';
+import { designMatchKeyOf, runMatchesReplayDesign, type SimRun, type DesignMatchKey } from './simReport.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import type { MountMotor } from '../model/design.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
@@ -105,6 +105,32 @@ describe('RES-1 frozen run configuration', () => {
     const status = runStatus({ designKey: 'previous' } as SimRun, key);
     expect(status.label).toBe('Changed');
     expect(status.title).toContain('the design');
+  });
+
+  it('S7a-12 cannot establish a match after reopening an unchanged design for a legacy run', () => {
+    const keys = (mountId: string) => {
+      const tree: RocketTree = { components: [{ type: 'stage', id: `stage-${mountId}`, children: [
+        { type: 'innertube', id: mountId, motorMount: true },
+      ] }] };
+      const assigned: [string, MountMotor][] = [[mountId, testMotor(false, 3)]];
+      const key = designMatchKeyOf({ physicsKey: JSON.stringify(tree.components), positionPhysicsKey: 'same parts',
+        tree, assigned, hardwareDeltaKg: 0,
+        launch: DEFAULT_CONDITIONS, aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false, hasNozzle: false });
+      return { tree, assigned, key };
+    };
+    const original = keys('old');
+    const reopened = keys('new');
+    const delayResolution = testResolution(original.assigned, [3]);
+    delayResolution.mounts[0]!.mountPath = original.key.mountPaths!.get('old');
+    const modern = { ...original.key, aeroModel: 'classic', rogersKbf: false, delayS: 3, delayMountId: 'old', delayResolution } as unknown as SimRun;
+    const old = { ...modern, positionKeys: undefined };
+    expect(runStatus(old, original.key).label).toBe('Current');
+    expect(runStatus(modern, reopened.key).label).toBe('Current');
+    expect(runStatus(old, reopened.key)).toEqual({ label: 'Unknown',
+      title: 'the match with the current design and motors cannot be checked for this older run' });
+    expect(runMatchesReplayDesign(old, reopened.key, reopened.assigned, 'new', reopened.tree)).toBe(false);
+    expect(runStatus(old, { ...reopened.key, conditionsKey: 'changed' })).toMatchObject({ label: 'Changed',
+      title: expect.stringContaining('the launch conditions changed') });
   });
 
   it.each([

@@ -66,7 +66,7 @@ import { knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
 import { namedMotorManufacturer } from './motorManufacturer.js';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple, StatedGuide } from '../model/design.js';
 import { sparsify } from './flightState.js';
-import { flownIgnition, flownSeparation } from './flightOverrideSummary.js';
+import { flownSeparation, ignitionOverrideFliesDifferently } from './flightOverrideSummary.js';
 import { appendNotes, cautionNote, flagNote, noteFlags, OMITTED_PARTS_CONSEQUENCE, pluggedMotorText, renameNote, zeroBulkDensityNote, zeroBulkDensityRemainder, zeroDensityStandIn, type ImportNote, type PluggedMotorEvidence } from './importNotes.js';
 import type { NoteTier } from '../components/Note.js';
 import type { MotorMatchContext } from './motorMatchPolicy.js';
@@ -1885,7 +1885,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (!(knownUnlitIgnition(own.event, withoutSourceStage) && knownUnlitIgnition(ignition.event, withoutSourceStage))) {
           const t = flightParameterOverrideNote('ignition', nameOr(node, 'Motor mount'), own, ignition, noteName);
           overrideNotes.push(t);
-          overrideTiers.set(t, sparsify(flownIgnition(own), flownIgnition(ignition)) ? 'caution' : 'information');
+          overrideTiers.set(t, ignitionOverrideFliesDifferently(own, ignition, withoutSourceStage) ? 'caution' : 'information');
         }
       }
       noteParameters(node.children ?? []);

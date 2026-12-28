@@ -47,8 +47,6 @@ export function flownSeparation(tuple: SeparationTuple): SeparationTuple {
 export function flownIgnition(tuple: IgnitionTuple): IgnitionTuple {
   // flightRunner.writeMountMotor uses this parser before calling OrkEngine.
   const event = knownIgnitionEvent(tuple.event) ?? tuple.event;
-  // Keep AUTOMATIC distinct: IgnitionEvent checks isLaunchStage at each event,
-  // and separation can change which core stage is the bottom active one.
   // IgnitionEvent.NEVER uses the always-false default activation handler.
   return { event, delay: event === 'never' ? 0 : tuple.delay };
 }
@@ -116,7 +114,12 @@ export function unlitOverrideReason(tree: FlightTree, id: string, tuple: Ignitio
 
 export function ignitionOverrideFliesDifferently(own: IgnitionTuple, override: IgnitionTuple, withoutSourceStage: boolean): boolean {
   if (knownUnlitIgnition(own.event, withoutSourceStage) && knownUnlitIgnition(override.event, withoutSourceStage)) return false;
-  return sparsify(flownIgnition(own), flownIgnition(override)) !== undefined;
+  // With a stage below, Automatic can respond differently as stages separate.
+  const comparable = (tuple: IgnitionTuple): IgnitionTuple => {
+    const flown = flownIgnition(tuple);
+    return withoutSourceStage && flown.event === 'automatic' ? { ...flown, event: 'launch' } : flown;
+  };
+  return sparsify(comparable(own), comparable(override)) !== undefined;
 }
 
 /** Describe effective overrides on present components / loaded motors. */

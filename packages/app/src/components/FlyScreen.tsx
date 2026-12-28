@@ -29,7 +29,7 @@ import { nameIncludesMotorDelay } from '../services/designationText.js';
 import { fmtFieldValue, fmtSi } from '../prefs/units.js';
 import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.js';
 import {
-  formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges, mainFlightStoppedClimbing,
+  formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges, displayRunLoadout, mainFlightStoppedClimbing, runDisplayManufacturer,
   runSafetyLimitsDisclosure, shownStability,
   type DesignStaticInfo, type SimRun,
 } from '../services/simReport.js';
@@ -227,7 +227,7 @@ export function FlyScreen({ tree, recoveryDeployments, info, run, motorLabel, mo
           <NotesBlock flight={run?.id} surface="fly" controls={warningAck}
             previous={run && previousFlight ? previousNotes(previousFlight, prefs.units, run) : undefined}
             notes={[
-              ...(flightNoteData?.warnings ?? []).filter(w => w.tier !== 'information').map(w => ({
+              ...(flightNoteData?.warnings ?? []).filter(w => w.tier !== 'information' || w.high).map(w => ({
                 ...w, label: [w.label, w.detail].filter(Boolean).join(' '),
                 content: <><strong>{w.label}.</strong> {w.detail}</>,
               })),
@@ -390,7 +390,7 @@ export function FlyScreen({ tree, recoveryDeployments, info, run, motorLabel, mo
  * report's header names it instead, with no delay.
  */
 export function flightMotorSummary(run: SimRun): string {
-  const frozen = flownLoadoutText(run);
+  const frozen = flownLoadoutText(displayRunLoadout(run));
   if (frozen) return frozen;
   const others = run.boosterMotors?.length ? ` + ${run.boosterMotors.join(' + ')}` : '';
   if (run.motorConfig?.startsWith('mixed')) {
@@ -403,7 +403,8 @@ export function flightMotorSummary(run: SimRun): string {
   const flownSetting = Number.isFinite(run.delayS) ? ` (${run.delayS} s)` : run.delayS === Infinity ? ' (plugged)' : '';
   const bought = run.motorDisplayName === undefined ? undefined : run.motorDisplayName
     + (nameIncludesMotorDelay(run.motorDisplayName, run.delayS) ? '' : flownSetting);
-  const lead = `${run.manufacturer ? `${run.manufacturer} ` : ''}${bought ?? (designation ? legacyMotorLabel(
+  const maker = runDisplayManufacturer(run);
+  const lead = `${maker ? `${maker} ` : ''}${bought ?? (designation ? legacyMotorLabel(
     { designation, manufacturerAbbrev: run.manufacturer }, run.delayS) : '—')}`;
   if (missingBreakdown) return `${noteText(`${lead}${others}`)} · mount breakdown unavailable`;
   if (!designation) return lead;

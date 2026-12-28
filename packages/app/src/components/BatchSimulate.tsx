@@ -1346,8 +1346,13 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                   const stability = run ? runStabilityState(run) : null;
                   const ignitionWarning = run?.simWarnings?.find(w => flightWarningCode(w) === LATE_IGNITION_CODE);
                   const lateIgnition = ignitionWarning ? formatWarning(ignitionWarning) : undefined;
-                  const commentTypes = run && commentTypesOf(run);
-                  const rowCautions = run ? commentsOf(run).filter((_, i) => FLIGHT_SETUP_CAUTIONS.includes(commentTypes?.[i] ?? '')) : [];
+                  const available = run && withoutUnavailableSafetyComments(run);
+                  const commentTypes = available && commentTypesOf(available);
+                  const rowCautions = available ? commentsOf(available).filter(({ level }, i) => {
+                    const type = commentTypes?.[i];
+                    return level === 'caution' && (FLIGHT_SETUP_CAUTIONS.includes(type ?? '')
+                      || type === 'recovery-missed' || type === 'opening-speed' || type === 'drogue-descent');
+                  }) : [];
                   const hasDanger = run && runHasDanger(run);
                   const rowDangers = run && (hasDanger || failed.includes('danger')) ? batchDangerDetails(run, prefs.units, failed, stability) : [];
                   const litTargets = hasLoadout ? run!.batchMounts!.filter(m => m.role === 'candidate' && m.ignition === undefined).length
