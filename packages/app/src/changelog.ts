@@ -47,7 +47,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "The mass \"with children\" in the Design panel now counts every pod and strap-on, and what is in every tube of a cluster. Before, it counted only one of them.",
       "Stop in Batch simulate also works while motor data is still loading. A batch waits until a newly chosen motor and its nozzle are ready, and it no longer starts with a half-typed limit.",
       "Saved simulations and Batch say so when a height is only the highest point recorded, because the flight stopped before apogee.",
-      "If the browser refuses to delete or restore a saved flight, the app no longer says that it did, and Undo stays.",
+      "If the browser refuses to delete a saved flight, the app no longer says that it did. If it refuses to put one back, Undo stays.",
       "Several statements in the user guide are corrected. No flight changes."
     ],
     "items": [
@@ -65,7 +65,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "FLIGHTS THAT NEVER LEFT THE PAD. A flight saved by an old version that ended on the pad no longer shows 0 s as its time to apogee.",
       "DOWNLOADS. If a parachute or streamer opened when no airspeed was recorded, the .csv and .xlsx run table says what the speed at deployment is: a ground speed, a vertical speed, or not known. The printed design report says when a fin tab is drawn shorter than you entered it.",
       "USER GUIDE. Several statements are corrected, among them delay advice for plugged motors, body lift, tube fins with a diameter of zero, RockSim clusters with different weights, and where the deployment speed from a desktop OpenRocket file is shown.",
-      "NO FLIGHT CHANGES. The 120 test files that fly here (112 different designs) give exactly the same numbers as before."
+      "NO FLIGHT CHANGES. The 120 test files that fly here (112 different files) give exactly the same numbers as before."
     ]
   },
   {
