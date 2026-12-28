@@ -98,6 +98,34 @@ describe('CFG-2 Recovery and Stages rows', () => {
     } finally { cleanup(); }
   });
 
+  it('RECOVERY-CHARGES-1 closes the calculator and announces the charge only when the edit was taken', () => {
+    const onUse = vi.fn(() => false);
+    const { host, row, click, cleanup } = setup({ chargeEditor: {
+      onAdd: vi.fn(), onRemove: vi.fn(), onAssign: vi.fn(), onEdit: vi.fn(),
+      numericEdit: { onEditStart: vi.fn(), onEditEnd: vi.fn(), onEditRollback: vi.fn() },
+      calculator: { typed: () => ({ boreM: 0.1, lengthM: 0.3, heightM: 100, pins: { type: '2-56', count: 2 } }), onTyped: vi.fn(), onUse,
+        source: () => ({ bay: { boreM: null, lengthM: null, front: null, back: null, nose: null }, opening: { heightM: null, source: 'unknown' },
+          siteAltitudeM: 0, padTemperatureK: 288.15, wholeKg: null, pushedKg: null, travelM: null }) },
+    } }, true);
+    const announced = () => Array.from(host.querySelectorAll('[role="status"]'), el => el.textContent).join('');
+    try {
+      const open = row('chute').querySelector('[aria-label="Calculate backup charge for Main (in Sustainer)"]')!;
+      expect(open.getAttribute('aria-expanded')).toBe('false');
+      click(open);
+      expect(open.getAttribute('aria-expanded')).toBe('true');
+      const use = row('chute').querySelector('button[aria-label^="Use "]')!;
+      const grams = /[0-9.]+/.exec(use.textContent)![0];
+      click(use);
+      expect(onUse).toHaveBeenCalledExactlyOnceWith('chute', 'backup', Number(grams));
+      expect(row('chute').querySelector('.charge-calculator')).not.toBeNull();
+      expect(announced()).toBe('');
+      onUse.mockReturnValue(true);
+      click(use);
+      expect(row('chute').querySelector('.charge-calculator')).toBeNull();
+      expect(announced()).toBe(`Backup charge for Main (in Sustainer) set to ${grams} g.`);
+    } finally { cleanup(); }
+  });
+
   it('neutralises controls and inner quotes in the configuration scope label', () => {
     expect(overrideScopeText('Field\n\u202e“North”', false)).toBe('Override for “Field[U+202E][U+201C]North[U+201D]” only');
   });

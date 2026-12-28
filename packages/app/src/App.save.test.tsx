@@ -4808,6 +4808,18 @@ describe('RECOVERY-CHARGES-1 through App', () => {
     expect(row.querySelector('.charge-calculator')).toBeNull();
     await act(async () => { button(host, 'Undo').click(); });
     expect(JSON.stringify(current())).toBe(before);
+    // An existing charge starts from what was typed for the other one, and keeps everything but its weight.
+    const old = chargePlan(current()).byDevice.get(main.id!)!.primary!;
+    await press('Calculate primary');
+    await act(async () => { row.querySelector<HTMLButtonElement>('button[aria-label^="Use "]')!.click(); });
+    const { mass, overrideMass, ...rest } = chargePlan(current()).byDevice.get(main.id!)!.primary!;
+    const { mass: oldMass, overrideMass: oldOverride, ...oldRest } = old;
+    expect(rest).toEqual(oldRest);
+    expect(overrideMass).toBeUndefined();
+    expect(Number(mass)).toBeGreaterThan(0);
+    expect([mass, undefined]).not.toEqual([oldMass, oldOverride]);
+    await act(async () => { button(host, 'Undo').click(); });
+    expect(JSON.stringify(current())).toBe(before);
   });
 
   it('clears occupied copy links, and reconnects a cut recovery device on only one paste', async () => {

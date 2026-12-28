@@ -202,6 +202,7 @@ export const XML_JS_SUITES = [
   'src/services/finSnapNote.test.ts',
   'src/services/rocksimFileIgnored.test.ts',
   'src/services/rocksimRecovery.test.ts',
+  'src/services/chargeBay.test.ts', // RECOVERY-CHARGES-1: deployment bay corpus under both parsers.
   'src/services/foreignFile.layers.test.ts',
   'src/services/rocksimRingBore.test.ts',
   'src/services/rocksimAttachRules.test.ts',

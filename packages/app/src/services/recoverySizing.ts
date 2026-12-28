@@ -556,6 +556,38 @@ function assumedPackingWall(tree: RocketTree, node: ComponentNode): ComponentNod
   return parent && parent !== 'stage' ? assumedPackingWall(tree, parent) : undefined;
 }
 
+/** The assembly column and the hardware inside a nested recovery bay. */
+export function recoveryBayColumn(
+  tree: RocketTree, stations: ReadonlyMap<string, AbsoluteStation>, bay: ComponentNode,
+): (node: ComponentNode) => boolean {
+  const lineage = (node: ComponentNode): ComponentNode[] => {
+    const result: ComponentNode[] = [];
+    let current: ComponentNode | null = node;
+    while (current) {
+      result.push(current);
+      const parent: ComponentNode | 'stage' | null = current.id
+        ? stations.get(current.id)?.parent ?? findParent(tree, current.id) : null;
+      current = parent && parent !== 'stage' ? parent : null;
+    }
+    return result;
+  };
+  const column = (chain: ComponentNode[]): ComponentNode | undefined =>
+    chain.find((node) => node.type === 'podset' || node.type === 'parallelstage');
+  const chainMember = (chain: ComponentNode[]): ComponentNode | undefined =>
+    chain.find((node) => ['bodytube', 'nosecone', 'transition'].includes(node.type));
+  const bayChain = lineage(bay);
+  const bayColumn = column(bayChain);
+  const bayMember = chainMember(bayChain);
+  const nestedTube = bay.type === 'innertube' || bay.type === 'tubecoupler';
+  return (node) => {
+    const chain = lineage(node);
+    if (column(chain) !== bayColumn) return false;
+    // Rings around a payload tube are outside it; adjacent chain members can
+    // still send hardware through its ends.
+    return !nestedTube || chainMember(chain) !== bayMember || chain.includes(bay);
+  };
+}
+
 /** Find a packing span; mass-placement anchors are not packing plans. */
 export function recoveryFit(
   tree: RocketTree, device: ComponentNode | null, preset: Preset,
@@ -652,32 +684,7 @@ function recoveryFitInBay(
   const { stations, tapers } = stationGeometry();
   const bayStart = bay.id ? stations.get(bay.id)?.start : undefined;
   const bayStage = stageOf(bay.id ?? '');
-  const lineage = (node: ComponentNode): ComponentNode[] => {
-    const result: ComponentNode[] = [];
-    let current: ComponentNode | null = node;
-    while (current) {
-      result.push(current);
-      const parent: ComponentNode | 'stage' | null = current.id
-        ? stations.get(current.id)?.parent ?? findParent(tree, current.id) : null;
-      current = parent && parent !== 'stage' ? parent : null;
-    }
-    return result;
-  };
-  const column = (chain: ComponentNode[]): ComponentNode | undefined =>
-    chain.find((node) => node.type === 'podset' || node.type === 'parallelstage');
-  const chainMember = (chain: ComponentNode[]): ComponentNode | undefined =>
-    chain.find((node) => ['bodytube', 'nosecone', 'transition'].includes(node.type));
-  const bayChain = lineage(bay);
-  const bayColumn = column(bayChain);
-  const bayMember = chainMember(bayChain);
-  const nestedTube = bay.type === 'innertube' || bay.type === 'tubecoupler';
-  const sameColumn = (node: ComponentNode): boolean => {
-    const chain = lineage(node);
-    if (column(chain) !== bayColumn) return false;
-    // Rings around a payload tube are outside it; adjacent chain members can
-    // still send hardware through its ends.
-    return !nestedTube || chainMember(chain) !== bayMember || chain.includes(bay);
-  };
+  const sameColumn = recoveryBayColumn(tree, stations, bay);
   let forwardCavity: { part: ComponentNode; start: number; shoulderEnd: number;
     boreAt: ((x: number) => number) | null; opening: number | null; unknownWall: boolean } | undefined;
   if (bay.type === 'bodytube' && bayStart !== undefined) {

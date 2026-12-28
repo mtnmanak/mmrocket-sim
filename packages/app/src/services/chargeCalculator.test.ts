@@ -95,7 +95,9 @@ describe('RECOVERY-CHARGES-1 the charge calculator', () => {
     expect(warned({ pins: { type: '2-56', count: 2 }, lengthM: 0.03 }, 'very small charge')).toBeUndefined();
     expect(warned({ extraPct: 29 }, 'times the')).toBeUndefined();
     expect(warned({ extraPct: 31 }, 'times the')).toBe('caution');
+    expect(warned({ extraPct: 98 }, 'times the')).toBe('caution');
     expect(warned({ extraPct: 100 }, 'times the')).toBe('danger');
+    expect(warned({ pins: 'none', boreM: 0.2, lengthM: 9 }, 'very small charge')).toBeUndefined();
     expect(warned({ lengthM: 0.45 }, 'this many pins')).toBeUndefined();
     expect(warned({ lengthM: 0.55 }, 'this many pins')).toBe('caution');
     expect(warned({ lengthM: 0.9, pins: { type: '2-56', count: 2 } }, 'this many pins')).toBeUndefined();
@@ -119,11 +121,17 @@ describe('RECOVERY-CHARGES-1 the charge calculator', () => {
       sh: '2.925', alt: '1000', tf: '70', cu: '25', u: 'mm', ha: '1', auto: '0', pins: '2-56*3*31' });
     expect(link).toMatch(/&e=[0-9a-z]+$/);
     expect(params(ok({ pins: 'none' }).link).get('pins')).toBe('none');
+    // Three links that the BP Calculator v2.31 itself opened as undamaged (the next test does it where its checkout exists).
+    const start = 'https://bp.mountainmanrockets.com/?cfg=1&d=3.9&l=12&pk=0.7&nf=2&sf=40';
+    expect(ok().link).toBe(`${start}&mr=0&nc=0&sh=2.925&alt=1000&tf=70&cu=0&u=in&ha=1&auto=0&pins=2-56*3*31&e=uc3eqa`);
+    expect(ok({ pins: 'none', extraPct: 25 }).link).toBe(`${start}&mr=0&nc=0&sh=2.925&alt=1000&tf=70&cu=25&u=in&ha=1&auto=0&pins=none&e=15xo3os`);
+    expect(ok({ wholeKg: 6.8, pushedKg: 0.9, travelM: 0.08 }).link)
+      .toBe(`${start}&mr=14.991&nc=1.984&sh=3.15&alt=1000&tf=70&cu=0&u=in&ha=1&auto=0&pins=2-56*3*31&e=wfk5f5`);
   });
 
   const config = 'C:/git/bp_calculator/src/config.js';
   it.skipIf(!existsSync(config))('opens in the BP Calculator as the same setup, unchanged and checked', () => {
-    for (const patch of [{}, { extraPct: 25 }, { pins: 'none' as const }, { boreM: 0.0541, lengthM: 0.3333, wholeKg: 5.1234, pushedKg: 0.4567, travelM: 0.0601 },
+    for (const patch of [{}, { extraPct: 25 }, { pins: 'none' as const }, { boreM: 0.0541, lengthM: 0.3333, wholeKg: 5.1234, pushedKg: 0.4567, travelM: 0.0601 }, { wholeKg: 6.8, pushedKg: 0.9, travelM: 0.08 },
       ...PIN_CHOICES.map(({ type }) => ({ pins: { type, count: 4 } }))]) {
       const r = ok(patch, true);
       // The original restore code, with the page's own starting state and no page.
