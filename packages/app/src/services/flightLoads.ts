@@ -22,15 +22,24 @@ export function loadSeries(series: FlightSeries, events: FlightEvent[]): FlightS
   const eventTime = (types: string[]) => Math.min(Infinity,
     ...events.filter(e => types.includes(e.type) && finite(e.time)).map(e => e.time));
   const stop = eventTime(['RECOVERY_DEVICE_DEPLOYMENT', 'TUMBLE']);
-  let apogee = eventTime(['APOGEE']);
-  if (!finite(apogee)) {
-    // Aborted/older recordings may lack an apogee event. End at the highest
-    // recorded altitude; a still-rising aborted flight includes its last sample.
-    let highest = -Infinity;
-    series.altitude.forEach((h, i) => {
-      if (finite(h) && h > highest && finite(series.time[i])) { highest = h; apogee = series.time[i]!; }
-    });
-  }
+  // Aborted/older recordings may lack an apogee event. End at the highest
+  // recorded altitude; a still-rising aborted flight includes its last sample.
+  // The kernel also records APOGEE once only, at the first peak. A motor that lights just after it can
+  // carry the rocket higher (S7a-b7): when the recording fell after that event and then passed the first
+  // peak, the ascent ends at the later one. An ordinary flight never does both, so its window stays.
+  const firstPeak = eventTime(['APOGEE']);
+  let apogee = firstPeak;
+  let before = -Infinity, highest = -Infinity, fell = false;
+  series.altitude.forEach((h, i) => {
+    const t = series.time[i];
+    if (!finite(h) || !finite(t)) return;
+    if (finite(firstPeak)) {
+      if (t <= firstPeak) { before = Math.max(before, h); return; }
+      if (h < before) fell = true;
+      if (!fell || h <= before) return;
+    }
+    if (h > highest) { highest = h; apogee = t; }
+  });
   const q = series.time.map((t, i) => {
     const rho = series['ρ']?.[i], sound = series['Vs']?.[i], mach = series.mach[i];
     if (!finite(t) || !finite(apogee) || t < 0 || t > apogee || t >= stop) return null;

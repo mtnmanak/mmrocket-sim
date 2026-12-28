@@ -11,6 +11,7 @@ import { separationEventOrDefault } from '../tree/sanitize.js';
 import type { DelayResolution } from './autoDelaySolver.js';
 import { mountNamesOf } from './batchLoadout.js';
 import { hasNoMotorsFiredAbort, knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
+import { recordedPeak } from './flightPeak.js';
 
 /** Read landings in branch order so a branch can inherit its parent's touchdown. */
 export function branchLandings<T extends { events?: readonly FlightEvent[] }>(branches: readonly T[]) {
@@ -482,14 +483,16 @@ export function flightLimitAdvice(result: FlightResult, rawLimits: FlightAdvisor
           + 'If recovery depends on these electronics, they may not be armed when needed and recovery may fail. This comparison does not prove the electronics armed.', level: 'caution' });
       }
     };
-    const aborted = flight.events.some(e => e.type === 'SIM_ABORT');
+    const groundTime = landings.get(flight)?.time;
+    const aborted = flight.events.some(e => e.type === 'SIM_ABORT' && (groundTime === undefined || e.time < groundTime));
     // N010: an incomplete flight cannot establish its final maximum, even
     // when finite AGL samples and an apogee event were recorded before abort.
     if (aborted) check('apogee', 'Apogee', null, 'the simulation aborted, so the final flight maximum is not established');
     else if (!flight.events.some(e => e.type === 'APOGEE')) {
       check('apogee', 'Apogee', null, 'no apogee event was recorded, so the flight maximum is not established');
+    } else if (recordedPeak(flight, -Infinity, groundTime !== undefined).stillClimbing) {
+      check('apogee', 'Apogee', null, 'the recording ended while the rocket was still climbing. Check Maximum flight time and fly again');
     } else check('apogee', 'Apogee', flight.apogee);
-    const groundTime = landings.get(flight)?.time;
     for (const event of flight.events.filter(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT'
       && (groundTime === undefined || e.time < groundTime))) {
       const matches = nodes.filter(n => ['parachute', 'streamer'].includes(n.type)

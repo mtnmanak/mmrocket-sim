@@ -834,6 +834,13 @@ async function bothWays(state: DesignState, aero: AeroState, nozzleTerms?: Built
   };
   expect(out.run.mainFlightEvents).toEqual(mainFlightEvents);
   expect(ref.run.mainFlightEvents).toEqual(mainFlightEvents);
+  const firstCp = ref.res.series.cpLocation.findIndex(Number.isFinite);
+  const crossing = ref.run.timeToRodDeparture;
+  const cpTime = ref.res.series.time[firstCp];
+  const afterSeparation = crossing !== null && cpTime !== undefined && ref.res.events.some(event =>
+    event.type === 'STAGE_SEPARATION' && crossing < event.time && event.time <= cpTime);
+  expect(out.run.guideExitSampleAfterSeparation).toBe(afterSeparation ? true : undefined);
+  expect(ref.run.guideExitSampleAfterSeparation).toBe(afterSeparation ? true : undefined);
   expect(commentAcksAlign(out.run)).toBe(true);
   if (out.run.simWarningAcks) expect(out.run.simWarningAcks).toHaveLength(out.run.simWarnings!.length);
   expect(out.run.stabilityFloorCal).toBe(b.built.info.stabilityFloorCal);

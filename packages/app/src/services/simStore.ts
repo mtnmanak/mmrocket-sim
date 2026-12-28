@@ -205,6 +205,8 @@ export function loadRuns(): SimRun[] {
         delete r.launchGuideDesignValues;
       }
       for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'motorDisplayName', 'motorDisplayManufacturer', 'importedRunId', 'delayMountId', 'motorId'] as const) {
+      if (r.guideExitSampleAfterSeparation !== true) delete r.guideExitSampleAfterSeparation;
+      for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'motorDisplayName', 'importedRunId', 'delayMountId', 'motorId'] as const) {
         if (typeof r[key] !== 'string') delete r[key];
       }
       if (!validConfigId(r.flightConfigId)) delete r.flightConfigId;

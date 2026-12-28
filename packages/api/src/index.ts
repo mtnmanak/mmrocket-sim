@@ -16,6 +16,8 @@ import { headlessNoteText } from '../../app/src/services/importApply.js';
 import { AutoDelayCarrierIncompleteError } from '../../app/src/services/autoDelaySolver.js';
 import { groupText, type NoteGroup } from '../../app/src/services/importNotes.js';
 import { hasIgnitionSourceStage } from '../../app/src/tree/treeModel.js';
+import { branchLandings } from '../../app/src/services/flightAdvisories.js';
+import { recordedPeak } from '../../app/src/services/flightPeak.js';
 import { boundWarningName, noteEcho, noteStrings, warningEcho, warningName } from './fileStrings.js';
 import { stampedJson } from './stamp.js';
 import { declaredBodySize, MAX_API_BODY_BYTES, BodyReservation, BodyTimeout, BodyTooLarge, readBody, ServerBusy } from './body.js';
@@ -104,14 +106,18 @@ function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
   })), MOTOR_DB);
   const { maxAltitude, maxVelocity, maxMachNumber } = out.result.summary;
   const analysis = aeroAnalysis(requested, out.run.aeroModel!, out.run.rogersKbf!);
-  const aborts = [
+  const branches = [
     { name: out.state.tree.name ?? 'Rocket', events: out.result.events },
     ...boosterBranches(out.result),
-  ].flatMap(branch => branch.events.filter(event => event.type === 'SIM_ABORT' || event.type === 'EXCEPTION')
+  ];
+  const landings = branchLandings(branches);
+  const aborts = branches.flatMap(branch => branch.events.filter(event => event.type === 'EXCEPTION'
+    || (event.type === 'SIM_ABORT' && !(event.time >= (landings.get(branch)?.time ?? Infinity))))
     // The kernel's node ids come from a module counter (see motorFailures): never returned.
     .map(({ sourceId: _sourceId, motorMountId: _motorMountId, ...event }) => ({ branch: warningName(branch.name), reason: event.cause ?? event.type,
       event: { ...event, ...(event.source !== undefined ? { source: warningName(event.source) } : {}) } })));
   const incomplete = out.run.simWarnings?.some(warning => warning.key === 'INCOMPLETE_FLIGHT') ?? false;
+  const climbingAgain = out.result.events.some(event => event.type === 'APOGEE') && recordedPeak(out.result).stillClimbing;
   const warnings = (out.run.simWarnings ?? []).map(warning => {
     const safe = { ...warning,
       ...(warning.sources ? { sources: warning.sources.map(source => source ? { ...source, name: warningName(source.name) } : null) } : {}) };
@@ -160,6 +166,8 @@ function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
       import: importNoteForModel(out.importNote, requested, analysis.aeroFlown),
       padMass: out.padMassNote && { ...out.padMassNote, text: headlessNoteText(out.padMassNote.text) } }),
       flight: [
+        ...(climbingAgain ? [{ level: 'info' as const,
+          text: 'The recording ended while the rocket was still climbing after an earlier peak, so apogeeM is the highest point recorded and not the apogee.' }] : []),
         ...warnings.filter(warning => warning.key === 'PLUGGED_CHARGE_MISSING' || warning.key === 'STAGE_SEPARATION_TRIGGER_MISSING')
           .map(warning => ({ level: 'caution' as const, text: warning.message })),
         ...commentsOf(out.run).map(entry => ({ ...noteStrings({ ...entry, text: '' }), text: warningEcho(entry.text, { format: headlessNoteText }) })),

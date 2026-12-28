@@ -1,6 +1,7 @@
 import type { FlightResult, FlightSeries } from '@online-openrocket/engine';
 import { flightAtmospherePressure, isaAltitudeForPressure, padAir, type AtmosphereModel, type PadConditions } from './atmosphere.js';
 import type { SimRun } from './simReport.js';
+import { recordedPeak } from './flightPeak.js';
 
 export const BAROMETRIC_ALTITUDE_LABEL = 'A barometric altimeter would read';
 export const BAROMETRIC_ALTITUDE_KEY = 'barometricAltitude';
@@ -51,23 +52,9 @@ export function barometricApogee(result: FlightResult, atmosphere?: BarometricAt
   if (!result.events?.some(event => event.type === 'APOGEE')) return null;
   const { series } = result;
   if (!series) return null;
-  let peak = -1;
-  let highest = -Infinity;
-  let last = -Infinity; // the last sample with a height
-  series.altitude?.forEach((height, i) => {
-    if (height == null || !Number.isFinite(height)) return;
-    last = height;
-    if (height > highest) {
-      highest = height;
-      peak = i;
-    }
-  });
-  // An earlier local peak can leave an APOGEE event even while a later
-  // ignition sends a truncated flight up to a new high.
-  if (highest - last <= 1e-6
-    && result.events.some(event => event.type === 'SIMULATION_END' || event.type === 'SIM_ABORT')
-    && !result.events.some(event => event.type === 'GROUND_HIT')) return null;
+  const { index, stillClimbing } = recordedPeak(result);
+  if (stillClimbing) return null;
   const read = barometricReader(atmosphere);
-  const altitude = read(series, peak) - barometricPadAltitude(series, read);
+  const altitude = read(series, index) - barometricPadAltitude(series, read);
   return Number.isFinite(altitude) ? altitude : null;
 }

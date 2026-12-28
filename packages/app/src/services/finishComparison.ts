@@ -4,6 +4,7 @@ import { engineTree } from '../tree/treeModel.js';
 import { fmtAltitude } from '../prefs/units.js';
 import { reflyRun, type LaunchFlight, type ReflyInput } from './flightRunner.js';
 import { throwIfAborted } from './abortSignal.js';
+import { recordedPeak } from './flightPeak.js';
 
 export const FINISH_COMPARISON_HELP = 'Runs up to two extra flights after the Launch result appears. Each part moves one step smoother or rougher on the surface finish list, using the same motors, ejection settings, weather and aerodynamic model.';
 
@@ -43,7 +44,8 @@ export interface FinishComparisonControl {
 }
 
 export function reachedApogee(result: LaunchFlight['result']): boolean {
-  return result.events.some(e => e.type === 'APOGEE') && !result.events.some(e => e.type === 'SIM_ABORT');
+  return result.events.some(e => e.type === 'APOGEE') && !result.events.some(e => e.type === 'SIM_ABORT')
+    && !recordedPeak(result).stillClimbing;
 }
 
 export async function flyFinishComparison(tree: RocketTree, flight: LaunchFlight, replay: Pick<ReflyInput,

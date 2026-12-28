@@ -2,9 +2,16 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { bytesOf, timeCappedDescentBody } from './fixtures.testSupport.js';
 import { authenticatedWorker as worker } from './auth.testSupport.js';
 
-const injection = vi.hoisted(() => ({ enabled: true, boosterOnly: false, mainLanded: false, lateEvent: false, reportedTime: 0,
+const injection = vi.hoisted(() => ({ enabled: true, boosterOnly: false, mainLanded: false, lateEvent: false, lateAbort: false,
+  reClimb: false, reportedTime: 0,
   summary: { maxAltitude: 0, maxVelocity: 0, maxMachNumber: 0, flightTime: 0 } }));
-afterEach(() => { injection.enabled = true; injection.boosterOnly = false; injection.lateEvent = false; });
+afterEach(() => {
+  injection.enabled = true;
+  injection.boosterOnly = false;
+  injection.lateEvent = false;
+  injection.lateAbort = false;
+  injection.reClimb = false;
+});
 
 // Keep the real import/build/flight response shape; isolate the summary's
 // warning contract from kernel timing and local-only corpus availability.
@@ -19,6 +26,19 @@ vi.mock('../../app/src/headless/index.js', async importOriginal => {
       const time = injection.reportedTime + 7;
       out.result = { ...out.result, summary: { ...out.result.summary, flightTime: time },
         events: out.result.events.map(event => event.type === 'IGNITION' ? { ...event, time } : event) };
+    }
+    if (injection.lateAbort) {
+      const ground = out.result.events.find(event => event.type === 'GROUND_HIT')!;
+      out.result = { ...out.result, events: [...out.result.events,
+        { type: 'SIM_ABORT', time: ground.time + 0.5, cause: 'DEPLOY_UNDER_THRUST' }] };
+    }
+    if (injection.reClimb) {
+      const { series } = out.result;
+      out.result = { ...out.result, events: [
+        ...out.result.events.filter(event => event.type !== 'GROUND_HIT' && event.type !== 'SIMULATION_END'),
+        { type: 'SIMULATION_END', time: series.time.at(-1)! },
+      ], series: { ...series, altitude: [...series.altitude.slice(0, -1), out.result.summary.maxAltitude + 1],
+        Vz: [...series['Vz']!.slice(0, -1), 1] } };
     }
     if (injection.enabled) out.run = { ...out.run, simWarnings: [{ key: 'INCOMPLETE_FLIGHT', priority: 'HIGH',
       message: injection.boosterOnly ? 'The booster stage\'s flight is incomplete; its landing rate is unavailable.'
@@ -47,6 +67,25 @@ it('Dec21:BX-8 and Dec21:S7a-b1 report the recorded duration and in-flight motor
     { method: 'POST', body: bytesOf('reference.ork') }), {}, { waitUntil() {} });
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ flightTimeS: injection.reportedTime, motors: [] });
+});
+
+it('BX26-11 reports completion when the abort follows touchdown', async () => {
+  injection.enabled = false;
+  injection.lateAbort = true;
+  const response = await worker.fetch(new Request('http://local/experimental/fly?filename=late-abort.ork',
+    { method: 'POST', body: bytesOf('reference.ork') }), {}, { waitUntil() {} });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ outcome: 'completed', partial: false, aborts: [],
+    apogeeM: injection.summary.maxAltitude, flightTimeS: injection.reportedTime });
+});
+
+it('S7a-5 says that a second-climb cutoff height is not the apogee', async () => {
+  injection.reClimb = true;
+  const response = await worker.fetch(new Request('http://local/experimental/fly?filename=re-climb.ork',
+    { method: 'POST', body: bytesOf('reference.ork') }), {}, { waitUntil() {} });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ outcome: 'incomplete', partial: true, apogeeM: injection.summary.maxAltitude,
+    notes: { flight: expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining('not the apogee') })]) } });
 });
 
 it.each([

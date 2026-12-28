@@ -624,11 +624,12 @@ it.each([
   const assigned: [string, MountMotor][] = [['a', testMotor(false, 3)], ...(peer ? [['b', testMotor(false, 3)] as [string, MountMotor]] : [])];
   const result = fakeResult();
   result.summary.optimumDelay = 8;
+  const split = { type: 'STAGE_SEPARATION', time: 2, ...(sourceKnown ? { sourceId: 'lower' } : {}) };
   result.events = [{ type: 'BURNOUT', time: 2, motorMountId: 'a' },
-    ...(peer ? [{ type: 'BURNOUT', time: 2, motorMountId: 'b' }] : []), { type: 'APOGEE', time: 10 }];
+    ...(peer ? [{ type: 'BURNOUT', time: 2, motorMountId: 'b' }] : []), split, { type: 'APOGEE', time: 10 }];
   result.branches = [{ name: 'Sustainer', events: result.events, series: result.series }, {
     name: 'Booster', events: [...result.events.filter(e => e.type === 'BURNOUT'),
-      { type: 'STAGE_SEPARATION', time: 2, ...(sourceKnown ? { sourceId: 'lower' } : {}) }, { type: 'APOGEE', time: 5 }], series: result.series,
+      split, { type: 'APOGEE', time: 5 }], series: result.series,
   }];
   const run = buildSimRun({ result, info, motor: { ...motor, ejectionDelay: 3 }, launch: DEFAULT_CONDITIONS,
     rocketName: 'Detached lead', execMs: 1, advisoryTree: tree, advisoryMotors: assigned,
@@ -650,10 +651,11 @@ it.each(['middle', 'strap'] as const)('r5 excludes every stage carried off by %s
   const assigned: [string, MountMotor][] = ['sustainer', 'a', 'b', 'c'].map(id => [id, testMotor(false, 3)]);
   const result = fakeResult();
   result.summary.optimumDelay = 8;
+  const split = { type: 'STAGE_SEPARATION', time: 2, sourceId: separating };
   result.events = [...assigned.map(([id]) => ({ type: 'BURNOUT', time: 2, motorMountId: id })),
-    { type: 'APOGEE', time: 10 }, { type: 'GROUND_HIT', time: 104 }];
+    split, { type: 'APOGEE', time: 10 }, { type: 'GROUND_HIT', time: 104 }];
   result.branches = [{ name: 'Main', events: result.events, series: result.series }, {
-    name: 'Detached', events: [...result.events, { type: 'STAGE_SEPARATION', time: 2, sourceId: separating },
+    name: 'Detached', events: [...result.events,
       { type: 'APOGEE', time: 5 }], series: result.series,
   }];
   const report = (id: string) => buildSimRun({ result, info, motor: { ...motor, ejectionDelay: 3 },
@@ -941,6 +943,11 @@ describe('short-rocket launch report and CSV', () => {
         launch: DEFAULT_CONDITIONS, rocketName: 'Fixture', execMs: 1 });
       expect(run.stabilityFloorCal).toBe(floor);
       expect(run.staticMarginState).toBe(state);
+      const { headers, rows } = runsToTable([run]);
+      expect(run.launchCG).toBe(result.series.cgLocation[1]);
+      expect(rows[0]![headers.indexOf('Guide-exit value sources')]).toBe(time === 0.15
+        ? 'CG: first CP sample after stage separation; CP: first CP sample after stage separation; Static margin: first CP sample after stage separation'
+        : 'CG: flight sample; CP: flight sample; Static margin: flight sample');
     });
 
   it.each([
@@ -2486,7 +2493,8 @@ describe('dual deployment attribution', () => {
         { type: 'GROUND_HIT', time: 29.8 },
         { type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 30, source: 'Booster main', sourceId: 'bm' },
       ] };
-      result.branches = [{ name: 'Sustainer', series: result.series, events: [...result.events, split] }, booster];
+      result.events = [...result.events, split];
+      result.branches = [{ name: 'Sustainer', series: result.series, events: result.events }, booster];
       const tree: RocketTree = { components: [...sameNamedChutes.components,
         { type: 'stage', id: 'booster', children: [
           { type: 'parachute', id: 'bd', name: 'Booster drogue' },

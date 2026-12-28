@@ -49,6 +49,8 @@ import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/fligh
 import { cachedCurveFallbackNote } from './thrustcurve.js';
 import { BASE_DRAG_MARGIN_NOTE } from './baseDragImportNotes.js';
 import { barometricApogee } from './barometricAltitude.js';
+import { recordedPeak } from './flightPeak.js';
+import { branchStages } from './branchStages.js';
 import { ignitionEvidence, type FlownCurveReport } from './flownCurves.js';
 import { ownEntry } from './ownEntry.js';
 
@@ -810,6 +812,8 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   stabilityFloorCal?: number;
   /** Explicit fallback provenance. Absent on older saved runs; [] means no design substitutes. */
   launchGuideDesignValues?: ('cg' | 'cp' | 'stability')[];
+  /** The first CP sample was taken after a stage left between guide exit and that sample. */
+  guideExitSampleAfterSeparation?: true;
   /**
    * The same margin as a percentage of aerodynamic length. Recorded at build
    * time because a stored run has no rocket to re-measure. Absent on runs
@@ -883,7 +887,7 @@ export interface SimRun extends WindProfileConditions, AeroProvenance {
   cantedFins?: boolean;
   /** Sampled ascent peaks (Pa and Pa·rad); absent on older stored runs. */
   loads?: FlightLoads;
-  /** Events from the same main branch as the figures, retained without its series. */
+  /** Whether the main branch established its apogee and recorded touchdown. */
   mainFlightEvents?: { apogee: boolean; landing: boolean };
 
   windAvg: number;
@@ -2621,8 +2625,9 @@ function stoppedFlightBranches(result: FlightResult) {
   ];
   const landings = branchLandings(branches);
   return branches.flatMap((branch, index) => {
-    const abort = branch.events?.find(e => e.type === 'SIM_ABORT');
-    return abort || !landings.has(branch) ? [{ branch, index, abort }] : [];
+    const landing = landings.get(branch);
+    const abort = branch.events?.find(e => e.type === 'SIM_ABORT' && (!landing || e.time < landing.time));
+    return abort || !landing ? [{ branch, index, abort }] : [];
   });
 }
 
@@ -3047,6 +3052,8 @@ export function buildSimRun(input: {
   const firstSeparation = Math.min(Infinity, ...[result, ...detachedCarriers].flatMap(branch =>
     branch.events.filter(e => e.type === 'STAGE_SEPARATION' && Number.isFinite(e.time)).map(e => e.time)));
   const marginSampleTime = sampleAt(series.time, iRodClear);
+  const guideExitSampleAfterSeparation = tRodExit !== null && marginSampleTime !== null
+    && result.events.some(e => e.type === 'STAGE_SEPARATION' && tRodExit < e.time && e.time <= marginSampleTime);
   const separatedByMarginSample = marginSampleTime !== null && firstSeparation <= marginSampleTime;
   const sampledMargin = sampleAt(series.stability, iRodClear);
   const sampleCp = sampleAt(series.cpLocation, iRodClear);
@@ -3106,38 +3113,69 @@ export function buildSimRun(input: {
   // descent — apogee, recovery (or tumble), and landing verdict per stage.
   const branches: BranchReport[] = [];
   const landings = branchLandings([result, ...detachedCarriers]);
-  const mountStages = input.advisoryTree ? kernelStageIdByNode(input.advisoryTree) : undefined;
+  const ownership = input.advisoryTree ? branchStages(input.advisoryTree, result) : undefined;
+  const mountStages = ownership?.stageOf;
   const missedRecovery: { device: FlownRecoveryDevice; branch?: string }[] = [];
   const { ignited, inFlight, afterLanding } = ignitionEvidence(result);
+  const firstIgnition = new Map<string, number>();
+  for (const { events } of [result, ...detachedCarriers]) {
+    for (const event of events) {
+      if (event.type === 'IGNITION' && event.motorMountId && Number.isFinite(event.time)) {
+        firstIgnition.set(event.motorMountId, Math.min(firstIgnition.get(event.motorMountId) ?? Infinity, event.time));
+      }
+    }
+  }
   const noIgnition = ignited.size === 0 && hasNoMotorsFiredAbort(result.events);
   const didNotIgnite = (id: string, mm: MountMotor) => ignited.size > 0 ? !ignited.has(id) : noIgnition || knownUnlitIgnition(mm.ignition.event,
     input.advisoryTree ? !hasIgnitionSourceStage(input.advisoryTree, id) : false);
   const recoveryById = input.recoveryByStage ?? (input.advisoryTree ? stageRecoveryById(input.advisoryTree) : undefined);
   const branchMotors = input.advisoryMotors && installedMounts(input.advisoryMotors, input.refusedMountIds)
     .filter(([id, mm]) => !didNotIgnite(id, mm));
-  const motorsByStageId = input.advisoryTree && branchMotors
-    ? motorInfoOf(input.advisoryTree, branchMotors, stages(input.advisoryTree), true) : undefined;
-  const inFlightMotorsByStageId = input.advisoryTree && branchMotors && afterLanding.size
-    ? motorInfoOf(input.advisoryTree, branchMotors.filter(([id]) => !afterLanding.has(id)), stages(input.advisoryTree), true)
-    : motorsByStageId;
+  const motorTree = input.advisoryTree;
+  const motorStages = motorTree ? stages(motorTree) : [];
+  const motorsByStage = (motors: NonNullable<typeof branchMotors>) => motorInfoOf(motorTree!, motors, motorStages, true);
+  const motorsByStageId = motorTree && branchMotors ? motorsByStage(branchMotors) : undefined;
+  const inFlightMotorsByStageId = motorTree && branchMotors && afterLanding.size
+    ? motorsByStage(branchMotors.filter(([id]) => !afterLanding.has(id))) : motorsByStageId;
   for (const b of detachedCarriers) {
     const split = b.events.find(e => e.type === 'STAGE_SEPARATION');
     const stageId = split?.sourceId;
-    const facts = stageId && motorsByStageId ? motorsByStageId[stageId] : stageMotorInfo?.[b.name];
-    const recoveryStageId = b.events.find(e => e.type === 'STAGE_SEPARATION' && e.sourceId
-      && recoveryById && Object.hasOwn(recoveryById, e.sourceId))?.sourceId;
-    const recoveryFitted = recoveryStageId !== undefined ? recoveryById![recoveryStageId]
-      : recoveryStages ? recoveryStages.includes(b.name) : undefined;
+    const membership = ownership?.membership.get(b);
+    const carriedStages = membership?.initial ?? (stageId ? [stageId] : []);
+    // A motor that first lit after its stage left belongs to the next branch.
+    // Ignition before this branch's birth can be recorded on an ancestor only.
+    const branchStageFacts = (inFlightOnly: boolean) => {
+      const stageFacts = inFlightOnly ? inFlightMotorsByStageId : motorsByStageId;
+      if (!stageId || !stageFacts) return stageMotorInfo?.[b.name];
+      if (carriedStages.length <= 1) return stageFacts[stageId];
+      const selected = membership?.departures.size && branchMotors ? motorsByStage(branchMotors.filter(([id]) => {
+        if (inFlightOnly && afterLanding.has(id)) return false;
+        const stage = mountStages?.get(id) ?? '';
+        const departure = membership.departures.get(stage);
+        if (departure === undefined || (firstIgnition.get(id) ?? Infinity) < departure.time) return true;
+        const cut = b.events.indexOf(departure);
+        return b.events.slice(0, cut).some(e => e.type === 'IGNITION' && e.motorMountId === id);
+      })) : stageFacts;
+      const facts = carriedStages.flatMap(id => selected[id] ? [selected[id]] : []);
+      return facts.length ? { highPower: facts.some(f => f.highPower),
+        label: facts.flatMap(f => f.label ? [f.label] : []).join(' + ') || undefined } : undefined;
+    };
+    const facts = branchStageFacts(false);
     const touchdown = landings.get(b);
     const impact = touchdown && !touchdown.inherited ? touchdown.time : null;
+    const recoveryCarrier = ownership?.stagesAt(b, b.events.find(e => e.type === 'GROUND_HIT')) ?? carriedStages;
+    const recoveryStageId = b.events.find(e => e.type === 'STAGE_SEPARATION' && e.sourceId
+      && recoveryById && Object.hasOwn(recoveryById, e.sourceId))?.sourceId;
+    const recoveryFitted = membership && recoveryById ? recoveryCarrier.some(id => recoveryById[id] === true)
+      : recoveryStageId !== undefined ? recoveryById![recoveryStageId]
+        : recoveryStages ? recoveryStages.includes(b.name) : undefined;
     // Dec21:S7a-b9: the kernel copies the carrier's samples into the new branch.
-    const alt = touchdown?.inherited ? [] : b.series.altitude.filter((v, i) =>
-      Number.isFinite(v) && (!split || b.series.time[i]! >= split.time));
-    const apogee = alt.length ? Math.max(...alt) : null;
+    const peak = recordedPeak(b, split?.time, impact !== null);
+    const apogee = touchdown?.inherited || peak.stillClimbing ? null : peak.altitude;
     const reached = b.series.altitude.filter(v => Number.isFinite(v));
     const highest = reached.length ? Math.max(...reached) : null;
     if (stageId && mountStages?.has(stageId)) {
-      for (const device of missedRecoveryOn(b.events, impact, id => mountStages.get(id) === stageId)) {
+      for (const device of missedRecoveryOn(b.events, impact, id => recoveryCarrier.includes(mountStages.get(id) ?? ''))) {
         missedRecovery.push({ device, branch: b.name });
       }
     }
@@ -3152,7 +3190,7 @@ export function buildSimRun(input: {
       name: b.name,
       ...(stageId ? { stageId } : {}),
       ...(facts?.highPower !== undefined ? { highPower: facts.highPower } : {}),
-      motorLabel: stageId && inFlightMotorsByStageId ? inFlightMotorsByStageId[stageId]?.label : facts?.label,
+      motorLabel: branchStageFacts(true)?.label,
       apogee,
       ...(highest !== null && highest !== apogee ? { highestAltitude: highest } : {}),
       ...(!touchdown ? { flightEnd: 'airborne' as const }
@@ -3188,27 +3226,13 @@ export function buildSimRun(input: {
   const safeLandingRate = landingRate === null ? null : (landingRate <= limits.maxLandingRate || noticeEqual(landingRate, limits.maxLandingRate));
 
   const primaryDelay = input.delayResolution?.mounts.find((m) => m.mountId === input.primaryMountId);
-  const detachedStages = new Set(detachedCarriers.flatMap(b => b.events
-    .filter(e => e.type === 'STAGE_SEPARATION' && e.sourceId).map(e => e.sourceId!)));
-  // Serial separation removes that stage, every serial stage below it and
-  // their attached parallel stages. Parallel separation removes its subtree.
-  if (input.advisoryTree) {
-    const remove = (node: ComponentNode, removed: boolean): void => {
-      const carriedOff = removed || !!node.id && detachedStages.has(node.id);
-      if (carriedOff && node.id) detachedStages.add(node.id);
-      for (const child of node.children ?? []) remove(child, carriedOff);
-    };
-    let removed = false;
-    for (const stage of stages(input.advisoryTree)) {
-      removed ||= !!stage.id && detachedStages.has(stage.id);
-      remove(stage, removed);
-    }
-  }
-  const carriersKnown = detachedCarriers.every(b => b.events.some(e => e.type === 'STAGE_SEPARATION'
-    && e.sourceId && mountStages?.has(e.sourceId)));
   const onMainCarrier = (componentId: string) => detachedCarriers.length === 0
-    || carriersKnown && !!mountStages?.has(componentId) && !detachedStages.has(mountStages.get(componentId)!);
-  for (const device of missedRecoveryOn(result.events, tGround, onMainCarrier)) missedRecovery.push({ device });
+    || ownership?.carrier.get(mountStages?.get(componentId) ?? '') === result;
+  const mainAtTouchdown = ownership?.stagesAt(result, result.events.find(e => e.type === 'GROUND_HIT'));
+  for (const device of missedRecoveryOn(result.events, tGround, id => {
+    const stage = mountStages?.get(id);
+    return stage && mainAtTouchdown ? mainAtTouchdown.includes(stage) : onMainCarrier(id);
+  })) missedRecovery.push({ device });
   // A fixed primary in a mixed-burnout flight has no carrier-ballistic probe.
   // The kernel's last-burnout scalar is not that mount's optimum.
   const fixedOptimum = (mountId: string): number | null => {
@@ -3792,6 +3816,7 @@ export function buildSimRun(input: {
     launchStaticMarginCal,
     stabilityFloorCal: floorCal,
     launchGuideDesignValues,
+    ...(guideExitSampleAfterSeparation ? { guideExitSampleAfterSeparation: true as const } : {}),
     launchStaticMarginPct,
     altitudeAtDeployment,
     velocityAtDeployment,
@@ -3832,7 +3857,7 @@ export function buildSimRun(input: {
     maxRollRateRadS,
     ...(input.advisoryTree ? { cantedFins: hasRollForcing(input.advisoryTree) } : {}),
     loads: flightLoads(result),
-    mainFlightEvents: { apogee: eventTime(result, 'APOGEE') !== null, landing: tGround !== null },
+    mainFlightEvents: { apogee: eventTime(result, 'APOGEE') !== null && !recordedPeak(result).stillClimbing, landing: tGround !== null },
     windAvg: launch.windAverage,
     windSigma: launch.windLevels?.length ? profileSurface(launch.windLevels).windStdDev : launch.windStdDev,
     ...(launch.windLevels?.length ? { windLevels: launch.windLevels.map((l) => ({ ...l })),
