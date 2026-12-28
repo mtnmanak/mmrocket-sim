@@ -51,7 +51,7 @@ it('J5 r2 distinguishes an expanded foreign file from an oversized design', () =
 
 it('RKT-12-1 explains that a total weight can include an omitted part', () => {
   expect(explanationFor('I03.ignored-components').meaning).toContain(
-    'Their weight and drag are not in the flight, unless a measured or stated total weight includes them.');
+    'Their drag is not in the flight. Their weight counts only if a weight set for the whole stage includes it.');
 });
 
 it('explains the retained recovery mass pin and how to correct it', () => {

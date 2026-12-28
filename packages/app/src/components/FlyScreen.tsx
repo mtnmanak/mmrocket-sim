@@ -5,7 +5,7 @@ import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasLegacyLaunch
 import { noSavedConfigurationsText, overrideFor } from '../services/flightState.js';
 import { deploymentTuple } from '../services/foreignConfigLayers.js';
 import { describeFlownDeployment } from '../services/flightOverrideSummary.js';
-import { CHARGE_ROLES, chargePlan, chargeRoleLabel, deploymentChargeDetails, recoveryDeviceName } from '../tree/deploymentCharges.js';
+import { CHARGE_ROLES, chargePlan, chargeRoleLabel, deploymentChargeDetails, recoveryDeviceNames } from '../tree/deploymentCharges.js';
 import { FLIGHT_SETUP_CAUTIONS } from '../services/noteTypes.js';
 import { LaunchOverrideWarning, type LaunchOverrideProps } from './LaunchOverrideWarning.js';
 import { GroundWindNote } from './GroundWindNote.js';
@@ -125,6 +125,7 @@ export function FlyScreen({ tree, recoveryDeployments, info, run, motorLabel, mo
 }) {
   const { prefs } = usePrefs();
   const charges = useMemo(() => chargePlan(tree), [tree]);
+  const deviceNames = useMemo(() => recoveryDeviceNames(tree, charges), [tree, charges]);
   const chargedDevices = [...charges.byDevice.values()].filter(({ primary, backup }) => primary || backup);
   const safetyDisclosure = run ? runSafetyLimitsDisclosure(run, prefs.units) : '';
   const flightNoteData = run ? flightNotes(run, prefs.units) : undefined;
@@ -304,7 +305,7 @@ export function FlyScreen({ tree, recoveryDeployments, info, run, motorLabel, mo
               const { device } = entry;
               const deployment = overrideFor(recoveryDeployments, device.id!) ?? deploymentTuple(device);
               return <div key={device.id} className="fly-charge-device">
-                <strong className="fly-motor-name">{recoveryDeviceName(device)}</strong>
+                <strong className="fly-motor-name">{deviceNames.get(device.id!)}</strong>
                 <p>Opens: {describeFlownDeployment(deployment, prefs.units.altitude)}</p>
                 {CHARGE_ROLES.map(role => {
                   const part = entry[role];

@@ -14,7 +14,7 @@ import { simulationExtensionLossNotes } from './orkExtensions.js';
 import { finCollisionFor, type FinComparisonBudget } from '../tree/finCollision.js';
 import { importedFinOutlineBudget, repairImportedFinOutline, savedFinOutlineBudget } from './importFinOutline.js';
 import { asStageNodes, EMPTY_DESIGN_SAVE_MESSAGE, findNode, flownInstanceCount, freshId, mountsIn, nameOr } from '../tree/treeModel.js';
-import { CHARGE_KEYS, isDeploymentCharge } from '../tree/chargeFields.js';
+import { isDeploymentCharge } from '../tree/chargeFields.js';
 import { chargePlan, deploymentChargeName } from '../tree/deploymentCharges.js';
 import {
   CHARGE_ALTIMETER_MARK, CHARGE_DEVICE_MARK, CHARGE_NOTE_MARK, CHARGE_ROLE_MARK, CHARGE_TYPE_MARK, chargeAltimeterForFile,
@@ -5255,8 +5255,8 @@ export function exportRkt(input: RktExportInput): string {
         // returns the value RockSim wrote rather than the body we simulate.
         emit(`<Len>${nnum(node, 'rocksimLen', nnum(node, 'length', 0.02)) * LEN}</Len>`);
         if (chargeLinks.has(node)) chargeOutputs.set(node, chargeOutputs.has(node) ? null : lines.length);
-        // RECOVERY-CHARGES-1: a desktop charge without app fields keeps its legacy bytes.
-        if (isDeploymentCharge(node) && CHARGE_KEYS.some(key => Object.hasOwn(node, key))) {
+        // RECOVERY-CHARGES-1: every Deployment charge keeps its type and note, so a second save loses nothing.
+        if (isDeploymentCharge(node)) {
           emit(`<${CHARGE_TYPE_MARK}>deploymentcharge</${CHARGE_TYPE_MARK}>`);
           input.writtenChargeTypes?.add(node);
           const altimeter = chargeAltimeterForFile(node);

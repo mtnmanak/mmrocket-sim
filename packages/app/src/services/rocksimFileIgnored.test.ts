@@ -22,14 +22,14 @@ describe('RockSim parts the importer does not model', () => {
   it('skips a RingTail, lists it as ignored, and says so in the notes', () => {
     const r = importRkt(design('<RingTail><Name>Ring</Name><OD>60</OD><ID>41.6</ID><Len>20</Len></RingTail>'));
     expect(r.ignored).toEqual(['RingTail']);
-    expect(r.notes).toContain('Ignored unsupported RockSim components: RingTail. Their weight and drag are not in the flight, unless a measured or stated total weight includes them.');
+    expect(r.notes).toContain('Ignored unsupported RockSim components: RingTail. Their drag is not in the flight. Their weight counts only if a weight set for the whole stage includes it.');
     expect(r.tree.components[0]!.children![0]!.children ?? []).toEqual([]);
   });
 
   it('treats a tag it has never heard of the same way', () => {
     const r = importRkt(design('<RingTail><Name>Ring</Name></RingTail><Widget><Name>W</Name></Widget>'));
     expect(r.ignored).toEqual(['RingTail', 'Widget']);
-    expect(r.notes).toContain('Ignored unsupported RockSim components: RingTail, Widget. Their weight and drag are not in the flight, unless a measured or stated total weight includes them.');
+    expect(r.notes).toContain('Ignored unsupported RockSim components: RingTail, Widget. Their drag is not in the flight. Their weight counts only if a weight set for the whole stage includes it.');
   });
 });
 
@@ -59,7 +59,7 @@ describe('RKT-12-1 file version and omitted parts', () => {
         </subcomponents></stage></subcomponents></rocket></openrocket>`);
       expect(opened.noteTiers).toContainEqual(expect.objectContaining({
         kind: 'I03.ignored-components', tier: 'caution',
-        text: `Ignored unsupported components: ${names}. Their weight and drag are not in the flight, unless a measured or stated total weight includes them.`,
+        text: `Ignored unsupported components: ${names}. Their drag is not in the flight. Their weight counts only if a weight set for the whole stage includes it.`,
       }));
     },
   );

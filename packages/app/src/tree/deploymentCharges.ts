@@ -3,7 +3,7 @@ import { isChargeRole, isDeploymentCharge, isRecoveryDevice, singleLineAltimeter
 import { defaultParams, DISPLAY_NAME, MAX_STATED_MASS_KG } from './schema.js';
 import { axialLength, offsetForStart, positionOf, startFromPosition } from './position.js';
 import { num, numOpt } from './nodeNum.js';
-import { findNode, nameOr, removeNode, updateNode } from './treeModel.js';
+import { findNode, hasParallelStage, nameOr, removeNode, stages, updateNode } from './treeModel.js';
 
 export interface DeviceCharges {
   device: ComponentNode;
@@ -25,6 +25,33 @@ export interface ChargePlan {
 export const CHARGE_ROLES = ['primary', 'backup'] as const;
 export const chargeRoleLabel = (role: ChargeRole) => role === 'primary' ? 'Primary' : 'Backup';
 export const recoveryDeviceName = (device: ComponentNode) => nameOr(device, DISPLAY_NAME[device.type] ?? 'Recovery device');
+
+/** Stage names for "(in <stage>)": every part's nearest enclosing stage or strap-on set. */
+function enclosingStages(tree: RocketTree): Map<string, string> {
+  const names = new Map<string, string>();
+  const visit = (nodes: ComponentNode[], stage: string | null) => {
+    for (const node of nodes) {
+      const own = node.type === 'stage' || node.type === 'parallelstage' ? nameOr(node, node.type === 'stage' ? 'Stage' : 'Strap-on') : stage;
+      if (node.id && stage !== null) names.set(node.id, stage);
+      visit(node.children ?? [], own);
+    }
+  };
+  visit(tree.components, null);
+  return names;
+}
+
+/** One name per recovery device, told apart by stage and, where that is not enough, by its place. Recovery, Fly and the report share it. */
+export function recoveryDeviceNames(tree: RocketTree, plan = chargePlan(tree)): Map<string, string> {
+  const devices = [...plan.byDevice.values()].map(({ device }) => device);
+  const stageNames = enclosingStages(tree);
+  const multiStage = stages(tree).length > 1 || hasParallelStage(tree);
+  const labels = devices.map(device => {
+    const stage = stageNames.get(device.id!);
+    return multiStage && stage ? `${recoveryDeviceName(device)} (in ${stage})` : recoveryDeviceName(device);
+  });
+  return new Map(devices.map((device, index) => [device.id!,
+    labels.filter(label => label === labels[index]).length === 1 ? labels[index]! : `${labels[index]!} (device ${index + 1})`]));
+}
 
 export function deploymentChargeDetails(part: ComponentNode) {
   const altimeter = part['chargeAltimeter'];

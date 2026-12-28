@@ -172,9 +172,7 @@ it.each(['duplicate', 'paste'] as const)('keeps selection after a refused %s', a
     await click(`Duplicate ${body.name}`);
   } else {
     await click(`Copy ${body.name}`);
-    const copy = excessiveTree().components[0]!.children![0]!;
-    copy.id = 'refused-copy';
-    vi.spyOn(treeModel, 'cloneSubtree').mockReturnValue(copy);
+    vi.spyOn(treeModel, 'pasteSubtree').mockReturnValue({ tree: excessiveTree(), newId: 'deep' });
     const paste = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Paste into'))!;
     expect(paste).toBeDefined();
     await act(async () => paste.click());

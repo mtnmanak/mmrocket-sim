@@ -4,7 +4,7 @@ import { fmtFieldValue, fmtSi, type Quantity, type UnitSelection } from '../pref
 import { layoutSchematic, schematicFrame, type SchematicShape } from '../tree/schematicLayout.js';
 import { COMPONENT_MASS_SCOPE, COMPONENT_OWN_FLIGHT_SETTING, componentTable, type ComponentFlightSettings } from './componentTable.js';
 import { motorMounts, mountName, nameOr } from '../tree/treeModel.js';
-import { CHARGE_ROLES, chargePlan, chargeRoleLabel, deploymentChargeDetails, recoveryDeviceName } from '../tree/deploymentCharges.js';
+import { CHARGE_ROLES, chargePlan, chargeRoleLabel, deploymentChargeDetails, recoveryDeviceNames } from '../tree/deploymentCharges.js';
 import { deploymentTuple } from './foreignConfigLayers.js';
 import { describeFlownDeployment } from './flightOverrideSummary.js';
 import { solidContextFor } from '../tree/solidContext.js';
@@ -62,6 +62,7 @@ const note = (s: string, tier: 'information' | 'caution' | 'danger' = 'informati
 function deploymentChargeTable({ tree, componentFlightSettings, units }: DesignPrintInput): string {
   const plan = chargePlan(tree);
   if (plan.links.size === 0 && plan.unassigned.length === 0) return '';
+  const names = recoveryDeviceNames(tree, plan);
   const effective = componentFlightSettings ? chargePlan(componentFlightSettings.tree).byDevice : plan.byDevice;
   const row = (device: string, opens: string, charge: string, part: Parameters<typeof deploymentChargeDetails>[0]) => {
     const { grams, altimeter, note } = deploymentChargeDetails(part);
@@ -75,7 +76,7 @@ function deploymentChargeTable({ tree, componentFlightSettings, units }: DesignP
     const opens = describeFlownDeployment(deploymentTuple(flown), units.altitude);
     return CHARGE_ROLES.flatMap(role => {
       const part = entry[role];
-      return part ? [row(recoveryDeviceName(device), opens, chargeRoleLabel(role), part)] : [];
+      return part ? [row(names.get(device.id!)!, opens, chargeRoleLabel(role), part)] : [];
     });
   });
   for (const part of plan.unassigned) rows.push(row('Unassigned', '', nameOr(part, 'Deployment charge'), part));
@@ -205,7 +206,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
     '<h2>Parts in the current design</h2>', p('Mass counts all copies of each part, including all fins of a fin set. An override can include everything inside a part or stage. Skip rows marked “Already counted” when adding masses. Unknown means no computed figure is available.'),
     ...(input.componentFlightSettings ? [p(`Deployment and separation settings for flight configuration: ${noteText(input.componentFlightSettings.name)}.`)] : []),
     `<table><thead><tr><th scope="col">Part / type / stage</th><th scope="col">Material</th><th scope="col">Dimensions</th><th scope="col">Copies</th><th scope="col">Mass (${e(u.mass)})</th></tr></thead><tbody>${cells}</tbody></table>`,
-    deploymentChargeTable(input),
+    ...[deploymentChargeTable(input)].filter(Boolean),
     '<h2>Selected flight / range card</h2>'];
   if (!run) body.push(p('No flight selected. Open a saved simulation or launch a flight, then print again.'));
   else {

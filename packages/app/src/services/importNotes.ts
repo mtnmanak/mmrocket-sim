@@ -37,7 +37,7 @@ export interface ImportNote {
 }
 
 // RKT-12-1: shared by native and RockSim import and their note explanation.
-export const OMITTED_PARTS_CONSEQUENCE = 'Their weight and drag are not in the flight, unless a measured or stated total weight includes them.';
+export const OMITTED_PARTS_CONSEQUENCE = 'Their drag is not in the flight. Their weight counts only if a weight set for the whole stage includes it.';
 
 export interface PluggedMotorEvidence {
   designation: string;

@@ -9,11 +9,11 @@ import { Note } from './Note.js';
 import { overrideFor } from '../services/flightState.js';
 import { separationTuple, type ComponentFlightTuple } from '../services/flightOverrideText.js';
 import { noteField } from '../services/noteField.js';
-import { hasParallelStage, nameOr, stages, suppressingAncestor } from '../tree/treeModel.js';
+import { nameOr, suppressingAncestor } from '../tree/treeModel.js';
 import { DEPLOY_EVENTS, DISPLAY_NAME, SEPARATION_EVENTS, MAX_EVENT_ALTITUDE_M, MAX_STATED_MASS_KG } from '../tree/schema.js';
 import { CHARGE_ALTIMETER_LIMIT, type ChargeRole } from '../tree/chargeFields.js';
 import { CHARGE_ROLES, chargePlan, chargeRoleLabel, deploymentChargeDetails,
-  recoveryDeviceName, type DeploymentChargeEdit } from '../tree/deploymentCharges.js';
+  recoveryDeviceName, recoveryDeviceNames, type DeploymentChargeEdit } from '../tree/deploymentCharges.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import { configurationParts } from './ConfigOverview.js';
 import { NumField, type NumFieldTransaction } from './NumField.js';
@@ -73,20 +73,6 @@ interface ChargePlace {
   label: string;
 }
 
-/** Stage names for "(in <stage>)": every part's nearest enclosing stage or strap-on set. */
-function enclosingStages(tree: FlightTree): Map<string, string> {
-  const names = new Map<string, string>();
-  const visit = (nodes: ComponentNode[], stage: string | null) => {
-    for (const node of nodes) {
-      const own = node.type === 'stage' || node.type === 'parallelstage' ? nameOr(node, node.type === 'stage' ? 'Stage' : 'Strap-on') : stage;
-      if (node.id && stage !== null) names.set(node.id, stage);
-      visit(node.children ?? [], own);
-    }
-  };
-  visit(tree.components, null);
-  return names;
-}
-
 function coveredChargeWeight(tree: FlightTree, part: ComponentNode | undefined): string | undefined {
   const covering = part?.id && suppressingAncestor(tree, part.id, 'overrideSubcomponentsMass', 'overrideMass');
   return covering
@@ -108,8 +94,6 @@ export function ConfigPartEditors({ tree, overrides, ownerKey, configLabel, deta
   chargeEditor?: ChargeEditor;
 }) {
   const parts = useMemo(() => configurationParts(tree), [tree]);
-  const stageNames = useMemo(() => enclosingStages(tree), [tree]);
-  const multiStage = useMemo(() => stages(tree).length > 1 || hasParallelStage(tree), [tree]);
   const overrideLabel = overrideScopeText(configLabel, detached);
   const headings = useRef(new Map<PartFamily, HTMLHeadingElement>());
   const [chargeStatus, setChargeStatus] = useState<[string, string]>(['', '']);
@@ -117,25 +101,15 @@ export function ConfigPartEditors({ tree, overrides, ownerKey, configLabel, deta
   const announce = (message: string) => setChargeStatus(([first]) => first ? ['', message] : [message, '']);
   const charges = useMemo(() => chargePlan(tree), [tree]);
   const { deviceNames, places } = useMemo(() => {
-    const devices = [...charges.byDevice.values()];
-    const qualified = devices.map(({ device }) => {
-      const name = recoveryDeviceName(device);
-      const stage = stageNames.get(device.id!);
-      return multiStage && stage ? `${name} (in ${stage})` : name;
-    });
-    const counts = new Map<string, number>();
-    for (const label of qualified) counts.set(label, (counts.get(label) ?? 0) + 1);
-    const deviceNames = new Map<string, string>();
-    const places = devices.flatMap(({ device, primary, backup }, index): ChargePlace[] => {
-      const label = qualified[index]!;
-      const name = counts.get(label) === 1 ? label : `${label} (device ${index + 1})`;
+    const deviceNames = recoveryDeviceNames(tree, charges);
+    const places = [...charges.byDevice.values()].flatMap(({ device, primary, backup }): ChargePlace[] => {
       const deviceId = device.id!;
-      deviceNames.set(deviceId, name);
+      const name = deviceNames.get(deviceId)!;
       return CHARGE_ROLES.filter(role => !(role === 'primary' ? primary : backup)).map(role =>
         ({ deviceId, role, label: `${name}, ${role}`, key: JSON.stringify([deviceId, role]) }));
     });
     return { deviceNames, places };
-  }, [charges, multiStage, stageNames]);
+  }, [charges, tree]);
   const where = configLabel !== null ? 'in this configuration' : 'in the working settings';
   const sections = (['recovery', 'separation'] as const).map(family => {
     const rows = parts.filter(p => p.family === family).map(p => p.node);

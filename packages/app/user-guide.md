@@ -135,7 +135,7 @@ Save **.ork** to keep all design notes. Designer, kit name, design comments, and
 
 ### Comments on parts
 
-Select a part or stage and use **Comment** below its name to keep as-built notes or replacement details. The tree shows a small **note** marker beside parts with comments. Comments follow duplicate, copy, undo and browser autosave; they do not affect flight numbers. Save **.ork** to keep them in desktop OpenRocket's own per-component comment field. When you reopen a **.rkt** in the app, it keeps deployment-charge notes on the mass objects written for charges with an app assignment or a recorded altimeter. Other part comments are lost in **.rkt**, and **.CDX1** loses all part comments. The save warning lists the affected parts.
+Select a part or stage and use **Comment** below its name to keep as-built notes or replacement details. The tree shows a small **note** marker beside parts with comments. Comments follow duplicate, copy, undo and browser autosave; they do not affect flight numbers. Save **.ork** to keep them in desktop OpenRocket's own per-component comment field. When you reopen a **.rkt** in the app, it keeps the notes of deployment charges. Other part comments are lost in **.rkt**, and **.CDX1** loses all part comments. The save warning lists the affected parts.
 
 ### Moving, copying and deleting parts
 
@@ -519,7 +519,7 @@ Charge weight counts for the whole flight unless a mass override for a part or s
 If the design already includes a **Deployment charge** part, look under **Charges without a parachute or streamer**. Choose a device and a free primary or backup position, then click **Assign**. The part stays in its original position and takes its name from the recovery device.
 
 - **.ork** keeps the weight, note, altimeter and valid assignments. Desktop OpenRocket shows these as mass components of type **Deployment charge**. Saving the file again there loses the device, role and altimeter.
-- **.rkt** keeps the weight of each mass object it writes. For a charge with an app assignment or a recorded altimeter, each mass object written also keeps the charge type, altimeter and note when you reopen in the app. These details survive even when the assignment cannot be written. The save warning names lost assignments, such as a device expanded into several copies. A charge with no assignment fields or altimeter reopens as a plain mass object. RockSim shows the parts as mass objects. Saving the file again in RockSim loses the assignment and can remove the app's charge details.
+- **.rkt** keeps the weight, charge type, altimeter and note when you reopen it in the app, and the valid assignments. The save warning names assignments it cannot write, for example when a device is written as several copies. RockSim shows the parts as mass objects. Saving the file again in RockSim loses the assignment and can remove the app's charge details.
 - **.CDX1** carries charge weight only in the stage weights when those figures can be saved.
 
 ### Recovery weight, and the Recovery sizing panel
@@ -2008,7 +2008,7 @@ Finally, save your work, move it between tools, and use the app with no network.
 
 ## File formats
 
-**Newer RockSim files.** The app has been checked with RockSim files through file version 4 (RockSim 11). A file with a higher version opens with a Caution. Compare the rocket's weight, balance and parts with RockSim before flying. The app skips the unsupported components named in the import notice. Their weight and drag are not in the flight, unless a measured or stated total weight includes them.
+**Newer RockSim files.** The app has been checked with RockSim files through file version 4 (RockSim 11). A file with a higher version opens with a Caution. Compare the rocket's weight, balance and parts with RockSim before flying. The app skips the unsupported components named in the import notice. Their drag is not in the flight. Their weight counts only if a weight set for the whole stage includes it.
 
 The open receipt shows a plugged-motor reminder while the named motor is still loaded on its mount with no ejection charge. If you undo deleting that mount, the reminder returns. The .CDX1 loss preview uses your current **Pressure** unit.
 

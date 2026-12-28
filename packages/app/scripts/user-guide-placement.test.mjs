@@ -9,10 +9,10 @@ it('RECOVERY-CHARGES-1 and RKT-12-1 describe charge weight, file marks and omitt
   const rendered = html();
   expect.soft(rendered).toContain('a mass override for a part or stage already stands for everything inside it');
   expect.soft(rendered).toContain('valid assignments');
-  expect.soft(rendered).toContain('For a charge with an app assignment or a recorded altimeter, each mass object written also keeps the charge type, altimeter and note');
-  expect.soft(rendered).toContain('These details survive even when the assignment cannot be written.');
+  expect.soft(rendered).toContain('keeps the weight, charge type, altimeter and note when you reopen it in the app');
+  expect.soft(rendered).toContain('The save warning names assignments it cannot write');
   expect.soft(rendered).toContain('<strong>Print design / flight report…</strong>');
-  expect.soft(rendered).toContain('Their weight and drag are not in the flight, unless a measured or stated total weight includes them.');
+  expect.soft(rendered).toContain('Their weight counts only if a weight set for the whole stage includes it.');
 });
 
 it('round 2 #17 explains 26.11 motor curves at import and hand-loaded exits with nozzle settings', () => {

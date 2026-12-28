@@ -6,11 +6,12 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { cloneSubtree, duplicateNode, findNode, freshId, makeNode, normalizeTree, pasteSubtree, removeNode,
   splitClusterPairsTree, splitClusterTree, updateNode } from '../tree/treeModel.js';
 import { singleLineAltimeter } from '../tree/chargeFields.js';
-import { addDeploymentCharge, assignDeploymentCharge, chargePlan, editDeploymentCharge,
+import { addDeploymentCharge, assignDeploymentCharge, chargePlan, editDeploymentCharge, recoveryDeviceNames,
   isLinkedDeploymentCharge, nameDeploymentCharges, removeDeploymentCharge } from '../tree/deploymentCharges.js';
 import { defaultParams } from '../tree/schema.js';
 import { absoluteStations } from '../tree/position.js';
 import { autosaveToOrk } from './autosaveBackup.js';
+import { designPrintHtml } from './designPrintReport.js';
 import { describeFile, motorFreeProjection } from './describeFile.js';
 import { deriveLaunchInputs, hardwareDeltaKgOf, physicsKeyOf, provenanceKeyOf } from './designDerivation.js';
 import { checkFormatLoss } from './formatLoss.js';
@@ -150,21 +151,38 @@ it('RECOVERY-CHARGES-1 compares unmarked file bytes with the v0.275 fixture expo
   ]);
 });
 
-it('RECOVERY-CHARGES-1 writes a legacy commented charge as a plain RockSim mass object', () => {
+it('RECOVERY-CHARGES-1 keeps the type and note of an unassigned charge over two RockSim saves', () => {
   const tree = example();
   const legacy = { ...makeNode('masscomponent'), id: 'legacy', name: 'Legacy charge',
     mass: 0.003, massComponentType: 'deploymentcharge', comment: 'Desktop note' };
   body(tree).children = [legacy];
   const input = { ...saveInput(tree), motors: {}, launch: DEFAULT_CONDITIONS, configs: [], activeConfigId: null, flightData: {} };
   const xml = exportRkt(input);
+  const chargeOf = (rkt: string) => {
+    const again = importRkt(rkt).tree;
+    return { again, part: chargePlan(again).unassigned[0] };
+  };
+  const once = chargeOf(xml);
+  const twice = chargeOf(exportRkt({ ...input, tree: once.again }));
+  for (const { part } of [once, twice]) {
+    expect(part).toMatchObject({ name: 'Legacy charge', massComponentType: 'deploymentcharge', comment: 'Desktop note' });
+  }
+  expect(checkFormatLoss('rkt', input).losses.join('\n')).not.toMatch(/Part comments are not saved.*Legacy charge|size and type.*Legacy charge/);
   body(tree).children = [{ ...legacy, massComponentType: undefined }];
-  const plainMassXml = exportRkt(input);
-  body(tree).children = [legacy];
-  expect.soft(xml).toBe(plainMassXml);
-  expect.soft(checkFormatLoss('rkt', input).losses).toEqual(expect.arrayContaining([
-    expect.stringMatching(/^Part comments are not saved.*Legacy charge/),
-    expect.stringMatching(/^Mass-object size and type.*Legacy charge/),
-  ]));
+  expect(exportRkt(input)).not.toContain('mmrsim-charge');
+});
+
+it('RECOVERY-CHARGES-1 tells parachutes of one name apart on Recovery, Fly and in the report', () => {
+  const chute = (id: string) => ({ type: 'parachute', id, name: 'Main', diameter: 0.5 });
+  const tube = (id: string, ...children: object[]) => ({ type: 'bodytube', id, length: 0.5, outerRadius: 0.03, thickness: 0.001, children });
+  const one = { components: [{ type: 'stage', id: 's', children: [tube('t', chute('a'), chute('b'))] }] } as unknown as RocketTree;
+  expect([...recoveryDeviceNames(one).values()]).toEqual(['Main (device 1)', 'Main (device 2)']);
+  const two = { components: [{ type: 'stage', id: 's', name: 'Sustainer', children: [tube('t', chute('a'))] },
+    { type: 'stage', id: 'q', name: 'Booster', children: [tube('u', chute('b'))] }] } as unknown as RocketTree;
+  expect([...recoveryDeviceNames(two).values()]).toEqual(['Main (in Sustainer)', 'Main (in Booster)']);
+  const charged = addDeploymentCharge(two, 'b', 'primary', 'new');
+  expect(designPrintHtml({ tree: charged, info: null, units: INITIAL_UNITS, radiusMode: 'diameter', withMotors: true,
+    appVersion: 'fixture', changedSince: null, run: null })).toContain('<td>Main (in Booster)</td>');
 });
 
 it('RECOVERY-CHARGES-1 chooses by tree order and gives round 2 immutable editing helpers', () => {
