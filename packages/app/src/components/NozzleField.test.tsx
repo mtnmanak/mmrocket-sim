@@ -138,8 +138,8 @@ it('Dec21:S10a-b1 explains a changed casing while preserving a file-stated exit'
     act(() => setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: MOTOR_DB_DATE,
       liveCount: MOTOR_DB.length, added: [], changed: [{ motorId: before.motorId, before,
         after: { ...before, diameter: row.casingDiameterMm! + 2 }, fields: ['diameter'] }], removed: [], rejected: [] }));
-    await flush();
-    expect(text()).toContain('catalogue casing size changed');
+    // The lookup runs again; on a busy CI machine it takes more than one flush (branch run 52208950791).
+    await vi.waitFor(async () => { await flush(); expect(text()).toContain('catalogue casing size changed'); }, { timeout: 10_000 });
     expect(host.querySelector('[data-nozzle="published"]')).toBeNull();
     // Another motor without an exit is still named beside that notice; the changed casing is not named twice.
     await render({ motors: [{ motorId: before.motorId, count: 1, label: 'Changed casing' },
