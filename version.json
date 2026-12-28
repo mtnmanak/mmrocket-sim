@@ -1,5 +1,5 @@
 {
-  "version": "0.276",
+  "version": "0.277",
   "released": "2026-12-28",
-  "note": "Each parachute can hold a primary and a backup deployment charge. RASAero files open with the motor whose case size fits."
+  "note": "A calculator for deployment charges: a starting weight of black powder from your design, to be confirmed by a ground test."
 }

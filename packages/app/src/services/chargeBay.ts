@@ -152,7 +152,9 @@ function internalParts(root: ComponentNode, host = root): ComponentNode[] {
 function ringCloses(ring: AbsoluteStation, parts: AbsoluteStation[], host: ComponentNode): boolean {
   const hole = ring.node.type === 'centeringring' ? numOrNull(ring.node, 'innerRadius') : null;
   return hole === null || !(hole > 0.5 * innerRadius(host)) || parts.some(({ node, start, end }) => node.type === 'innertube'
-    && start < ring.end + DRAWN_GAP && end > ring.start - DRAWN_GAP && num(node, 'outerRadius', hole) >= 0.8 * hole);
+    && start < ring.end + DRAWN_GAP && end > ring.start - DRAWN_GAP
+    // Around a motor tube it is a centering ring, whatever hole was typed.
+    && ((node['motorMount'] === true && start < ring.start + EPS && end > ring.end - EPS) || num(node, 'outerRadius', hole) >= 0.8 * hole));
 }
 
 /** A motor tube beside the bay: the part of it ahead of its motor fills with gas too. */

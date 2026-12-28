@@ -329,8 +329,12 @@ describe('RECOVERY-CHARGES-1: bay geometry from the design', () => {
     const design = (offset: number, innerRadius: number) => rocket(nose({ filled: true }), tube([device,
       placed('innertube', 'mount', 0.5, 0.5, { motorMount: true, outerRadius: 0.0285, thickness: 0.001 }),
       placed('centeringring', 'ring', offset, 0.005, { outerRadius: 0.048, innerRadius })]));
-    for (const offset of [0.52, 0.493]) {
-      expect(chargeBay(design(offset, 0.0385), device, () => 0.5), String(offset)).toMatchObject({ lengthM: expect.closeTo(0.5, 10), back: 'Inner tube' });
+    expect(chargeBay(design(0.493, 0.0385), device, () => 0.5)).toMatchObject({ lengthM: expect.closeTo(0.5, 10), back: 'Inner tube' });
+    // Around the tube it is its ring, whatever hole was typed; an aft ring that fits does not let the bay run past it.
+    const two = design(0.52, 0.0385);
+    two.components[0]!.children![1]!.children!.push(placed('centeringring', 'aft', 0.9, 0.005, { outerRadius: 0.048, innerRadius: 0.0286 }));
+    for (const tree of [design(0.52, 0.0385), two]) {
+      expect(chargeBay(tree, device, () => 0.5)).toMatchObject({ lengthM: expect.closeTo(0.52, 10), back: 'Centering ring' });
     }
     // With a fitting hole the ring counts, also 2 mm ahead of the tube.
     expect(chargeBay(design(0.493, 0.0286), device, () => 0.5)).toMatchObject({ lengthM: expect.closeTo(0.493, 10), back: 'Centering ring' });
