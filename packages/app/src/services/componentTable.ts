@@ -4,7 +4,7 @@ import { lineInstanceCount } from '../tree/counts.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import { blankValue, DISPLAY_NAME, FIELDS, METRES_PER_MICROMETRE, surfaceRoughnessOf, type FieldDef } from '../tree/schema.js';
 import { shroudEnds } from '../tree/shroud.js';
-import { asStageNodes, copiesInside, kernelStageIdByNode, nameOr } from '../tree/treeModel.js';
+import { ancestorsOf, asStageNodes, copiesInside, kernelStageIdByNode, nameOr } from '../tree/treeModel.js';
 import { fmtFieldValue, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { csvCell } from './csvUtil.js';
 import { materialCaption } from './designMaterials.js';
@@ -92,6 +92,32 @@ function componentFlightTuple(node: ComponentNode): ComponentFlightTuple | null 
 const hasMassOverride = (n: ComponentNode) => numOpt(n, 'overrideMass') !== undefined;
 const coversSubtree = (n: ComponentNode) =>
   n['overrideSubcomponentsMass'] === true && hasMassOverride(n);
+
+/** Includes every copy below this node and returns null if any mass is unavailable. */
+function sectionMassOf(node: ComponentNode, copies: number, infoOf: (node: ComponentNode) => ComponentInfo | null): number | null {
+  const info = infoOf(node);
+  if (!info) return null;
+  let mass = info.mass * copies;
+  if (coversSubtree(node)) return mass;
+  const childCopies = copies * copiesInside(node);
+  for (const child of node.children ?? []) {
+    const childMass = sectionMassOf(child, childCopies, infoOf);
+    if (childMass === null) return null;
+    mass += childMass;
+  }
+  return mass;
+}
+
+/** Design panel total when children contribute mass separately from their parent. */
+export function componentMassWithChildren(tree: RocketTree, node: ComponentNode, info: ComponentInfo,
+  infoFor: (id: string) => ComponentInfo | null): number | null {
+  if (!node.id || !node.children?.length) return null;
+  const parents = ancestorsOf(tree, node.id);
+  if (parents.some(coversSubtree)) return null;
+  const copies = parents.reduce((total, parent) => total * copiesInside(parent), 1);
+  const section = sectionMassOf(node, copies, part => part === node ? info : part.id ? infoFor(part.id) : null);
+  return section !== null && section > info.mass * copies + 1e-9 ? section : null;
+}
 
 export function componentTable(
   tree: RocketTree,
@@ -189,27 +215,6 @@ export function componentTable(
   };
   if (flight && flight.tree !== tree) indexProjected(flight.tree.components);
 
-  /**
-   * The mass the kernel flies for this node and everything under it, `mult`
-   * copies of it — or null when any part of it has no kernel figure, because
-   * a sum short by a part is worse than a blank. A node whose own override
-   * stands for its subtree (`getSectionMass`'s rule) is that override alone.
-   */
-  const flownSection = (n: ComponentNode, mult: number): number | null => {
-    const info = infoOf(n);
-    if (!info) return null;
-    let total = info.mass * mult;
-    // A finite override, as the kernel reads one (audit row 522).
-    if (coversSubtree(n)) return total;
-    const inner = mult * copiesInside(n);
-    for (const c of n.children ?? []) {
-      const sub = flownSection(c, inner);
-      if (sub == null) return null;
-      total += sub;
-    }
-    return total;
-  };
-
   const walk = (nodes: ComponentNode[], stageName: string, parentName: string, mult: number, parent: ComponentNode, coveredBy = '') => {
     for (const n of nodes) {
       const name = nameOr(n, DISPLAY_NAME[n.type] ?? n.type);
@@ -222,7 +227,7 @@ export function componentTable(
       const massScope = coveredBy
         ? `Already counted in ${noteText(coveredBy)}${stageMassScope ? `. ${stageMassScope}` : ''}`
         : stageMassScope || (covers ? 'Override includes everything inside' : '');
-      const section = !coveredBy && info && (n.children ?? []).length > 0 ? flownSection(n, mult) : null;
+      const section = !coveredBy && info && (n.children ?? []).length > 0 ? sectionMassOf(n, mult, infoOf) : null;
       const flown = n.id ? projectedNodes.get(n.id) ?? n : n;
       const effective = flight && n !== topStage ? componentFlightTuple(flown) : null;
       const ownTuple = effective && flown !== n ? componentFlightTuple(n) : null;

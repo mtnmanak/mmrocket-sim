@@ -149,7 +149,7 @@ import {
 } from './services/shareLink.js';
 import { exportRkt, rktComponentInfo } from './services/rocksimFile.js';
 import { loadPresets } from './services/presets.js';
-import { componentCsv, componentTable } from './services/componentTable.js';
+import { componentCsv, componentMassWithChildren, componentTable } from './services/componentTable.js';
 import { CSV_BOM, GLB_MIME, rocketDisplayName, rocketFileStem } from './services/fileName.js';
 import { offeredDesignFileName, designFileLabel, designFileTitle, documentTitle, openedDesignFileRef, savedDesignFileRef, type DesignFileRef } from './services/designFileName.js';
 import { afterFileSaves, isSavingFile, onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote, type SaveOutcome } from './services/saveFile.js';
@@ -5174,6 +5174,12 @@ export function App() {
       return null;
     }
   }, [built, selectedNode]);
+  const selectedMassWithChildren = useMemo(() => {
+    if (!built || !selectedNode || !selectedInfo) return null;
+    return componentMassWithChildren(tree, selectedNode, selectedInfo, id => {
+      try { return built.rocket.componentInfo(id); } catch { return null; }
+    });
+  }, [built, selectedNode, selectedInfo, tree]);
   // Sub-minimum mounts (caseAirframe): the motor case IS the airframe, so the
   // fit reference is the tube's OUTER diameter — bore would hide the very
   // motor the rocket is built around.
@@ -6703,6 +6709,7 @@ export function App() {
                 nozzleEditable: nozzleEditableIds,
               }}
               info={selectedInfo}
+              massWithChildrenKg={selectedMassWithChildren}
               rocketInfo={built?.info ?? null}
               completeLoadout={completeLoadout}
               onPatch={(patch) => setTree(updateNode(tree, selectedNode.id!, patch))}

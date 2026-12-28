@@ -407,8 +407,33 @@ it.each([7, true, {}, { toString: 0 }] as unknown[])('cleans unreadable report c
   expect(run).not.toHaveProperty('motorDesignation');
   expect.soft(run?.recommendedDelayS).toBe(typeof bad === 'number' ? bad : null);
   expect.soft(run?.weathercockRisk).toBeNull();
-  if (typeof bad === 'number') expect(run?.hybridBand).toEqual([bad, 1]);
-  else expect(run).not.toHaveProperty('hybridBand');
+  expect(run).not.toHaveProperty('hybridBand');
+});
+
+it('S7a-b9 drops damaged Hybrid bands and retains a valid band and a missing band', () => {
+  const bands = [[1.2, 0.1], [-0.1, 1.2], [0.8, 1.2], undefined];
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify(bands.map((hybridBand, i) => ({
+    ...mkRun(String(i)), aeroModel: 'hybrid', hybridBand,
+  }))));
+  expect(loadRuns().map(r => r.hybridBand)).toEqual([undefined, undefined, [0.8, 1.2], undefined]);
+});
+
+it('S1d-g5 preserves unknown deployment basis when a saved tag is unreadable', () => {
+  const record = { ...mkRun('base'), importedSummary: true, velocityAtDeployment: 31, lastDeploymentGroundSpeed: 29 };
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([
+    { ...record, id: 'damaged', storedDeploymentBasis: { unreadable: true } },
+    { ...record, id: 'absent' },
+    { ...record, id: 'last', storedDeploymentBasis: 'last-ground-speed' },
+  ]));
+  const runs = loadRuns();
+  expect(runs.map(r => r.storedDeploymentBasis)).toEqual(['unknown', undefined, 'last-ground-speed']);
+  expect(summaryOf(runs[0]!)).toHaveProperty('storedDeploymentSpeed', 31);
+  expect(summaryOf(runs[0]!)).not.toHaveProperty('firstOpeningAirspeed');
+  const { headers, rows } = runsToTable(runs);
+  expect(rows.map(row => row[headers.indexOf('Deployment velocity source')])).toEqual([
+    'Imported summary (basis and device unknown)', 'Imported summary (first-opening airspeed)',
+    'Imported summary (ground speed at last deployment)',
+  ]);
 });
 it.each(['windAvg', 'motorCount'])('removes coercible history sibling %s but keeps the row', field => {
   localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([{ ...mkRun('bad'),

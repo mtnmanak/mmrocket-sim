@@ -1,5 +1,5 @@
 import { fmtSi, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
-import { formatRunStability, reachedApogeeAt, runStabilityState, type SimRun } from './simReport.js';
+import { formatRunStability, mainFlightStoppedClimbing, reachedApogeeAt, runStabilityState, type SimRun } from './simReport.js';
 import { stabilityReadout } from '../components/stabilityWording.js';
 import { candidateDelayText } from './batchLoadout.js';
 import { guideExitValueSource, type GuideExitValue } from './guideExitValues.js';
@@ -81,6 +81,7 @@ export function summaryCell(column: RunColumn, run: SimRun, units: UnitSelection
   if (column.id === 'maxQAlpha') return fmtSi('pressure', units.pressure, siToUi('angle', units.angle, value));
   const text = column.quantity ? fmtSi(column.quantity, units[column.quantity], value)
     : column.id === 'optimumDelayS' ? `${value.toFixed(1)}s` : roundedUnitless(value);
+  if (column.id === 'maxAltitude' && mainFlightStoppedClimbing(run)) return `${text} (highest recorded, stopped before apogee)`;
   if (column.id === 'maxRollRateRadS' && run.cantedFins === true) return `${text} (rough estimate for canted fins)`;
   if (column.id === 'velocityAtDeployment' && run.importedSummary) {
     const basis = run.storedDeploymentBasis === 'last-ground-speed' ? 'ground speed at last deployment'

@@ -50,6 +50,21 @@ const input = { tree, info, units: IMPERIAL_UNITS, radiusMode: 'diameter' as con
   stabilityUnit: 'both' as const, withMotors: true, appVersion: 'test', run, changedSince: ['the design'], };
 function doc(html: string) { return new DOMParser().parseFromString(html, 'text/html').body; }
 
+it('S4a-8 shows the drawn fin tab length beside the entered length', () => {
+  const withFin: RocketTree = { components: [{ type: 'stage', children: [{
+    type: 'bodytube', id: 'body', length: 0.2, outerRadius: 0.025, children: [
+      { type: 'freeformfinset', id: 'fin-short', name: 'Clipped fin', points: [[0, 0], [0.02, 0.03], [0.05, 0]],
+        tabLength: 0.07, tabHeight: 0.01 },
+      { type: 'trapezoidfinset', id: 'fin-fit', name: 'Fitting fin', rootChord: 0.05, tabLength: 0.03, tabHeight: 0.01 },
+    ],
+  }] }] };
+  const body = doc(designPrintHtml({ ...input, units: { ...INITIAL_UNITS, length: 'mm' }, tree: withFin, run: null }));
+  const parts = [...body.querySelectorAll('tbody tr')];
+  const dimensions = (name: string) => parts.find(row => row.textContent?.startsWith(name))?.children[2]?.textContent;
+  expect(dimensions('Clipped fin')).toContain('Fin tab: 50 mm long as drawn, 70 mm entered. It stops at the ends of the root.');
+  expect(dimensions('Fitting fin')).not.toContain('long as drawn');
+});
+
 it('RECOVERY-CHARGES-1 prints charge text safely beside the current deployment setting', () => {
   expect(designPrintHtml(input)).not.toContain('Deployment charges (current design)');
   const withDevice: RocketTree = { components: [{ type: 'stage', id: 'stage', children: [

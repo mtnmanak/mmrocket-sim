@@ -9,7 +9,7 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { historyMotorLabel, SimHistory, SimRunDetails } from './SimResults.js';
-import { addRuns, loadRuns } from '../services/simStore.js';
+import { addRuns, loadRuns, persistFailed } from '../services/simStore.js';
 import { importedSummaryRuns } from '../services/orkFlightData.js';
 import { compassPoint } from '../services/openMeteo.js';
 import { PrefsProvider, usePrefs } from '../prefs/PrefsContext.js';
@@ -1510,6 +1510,34 @@ it('S3b-3 names every Safe verdict for assistive technology', () => {
   expect(rows.every(row => row.querySelector('span[aria-hidden="true"]'))).toBe(true);
 });
 
+it('S7a-b4 reports unreadable warnings without hiding established failures or cautions', () => {
+  const simWarnings = [{ key: 'ASYMMETRIC_THRUST_DANGER', message: 17 }];
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([
+    { ...run(), simWarnings },
+    { ...run(), id: 'failed', simWarnings, safeLandingRate: false },
+    { ...run(), id: 'caution', simWarnings, launchStaticMarginCal: 6 },
+  ]));
+  const runs = loadRuns();
+  expect(runs[0]?.simWarnings?.map(w => w.key)).toEqual(['StoredWarningsUnavailable']);
+  render(<SimHistory runs={runs} onRunsChange={() => {}} />);
+  openTable();
+  expect([...host.querySelectorAll('tr.motor-row .sr-only')].map(el => el.textContent)).toEqual([
+    'Checks unavailable', 'Failed checks (some checks unavailable)', 'Caution (some checks unavailable)',
+  ]);
+});
+
+it('S7f-2 spells out a stopped climb in the Apogee cell', () => {
+  const incomplete = { ...run(), id: 'incomplete', mainFlightEvents: { apogee: false, landing: false } };
+  render(<SimHistory runs={[incomplete, run()]} onRunsChange={() => {}} />);
+  openTable();
+  const headers = [...host.querySelectorAll('th')];
+  const column = headers.findIndex(th => th.textContent?.startsWith('Apogee ('));
+  const rows = [...host.querySelectorAll<HTMLTableRowElement>('tr.motor-row')];
+  const value = rows[1]!.cells[column]?.textContent;
+  expect(value).toBeTruthy();
+  expect(rows[0]!.cells[column]?.textContent).toBe(`${value} (highest recorded, stopped before apogee)`);
+});
+
 describe('SimRunDetails — a run stored before v0.099 (audit 2026-09-22)', () => {
   // `flownCd` guarded `d.cd === null`, and an ABSENT key is undefined, so
   // `d.cd.toFixed(2)` threw during render. With no error boundary above the
@@ -1857,6 +1885,40 @@ describe('SimHistory — nothing is destroyed by one stray click (audit 2026-09-
     act(() => { byText('Undo').click(); });
     expect(loadRuns().map((r) => r.id)).toEqual(['only']);
     expect(document.activeElement).toBe(byText('Hide'));
+  });
+
+  it('S3b-b1 keeps Undo focused and available after a failed restore', () => {
+    render(<Wired />);
+    openTable();
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label^="Delete run Bravo"]')!.click());
+    const undo = byText('Undo');
+    const refused = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('Storage full', 'QuotaExceededError');
+    });
+    act(() => undo.click());
+    refused.mockRestore();
+    expect(persistFailed()).toBe(true);
+    expect(loadRuns().map(r => r.id)).toEqual(['a', 'c']);
+    expect(undo.isConnected).toBe(true);
+    expect(document.activeElement).toBe(undo);
+    act(() => undo.click());
+    expect(persistFailed()).toBe(false);
+    expect(loadRuns().map(r => r.id)).toEqual(['a', 'b', 'c']);
+    expect(undo.isConnected).toBe(false);
+  });
+
+  it('S3b-b12 only announces a deletion after storage accepts it', () => {
+    render(<Wired />);
+    openTable();
+    const refused = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('Storage refused the write', 'SecurityError');
+    });
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label^="Delete run Bravo"]')!.click());
+    refused.mockRestore();
+    expect(persistFailed()).toBe(true);
+    expect(loadRuns().map(r => r.id)).toEqual(['a', 'b', 'c']);
+    expect(host.textContent).not.toContain('Deleted run');
+    expect(host.querySelector('button[aria-label^="Undo"]')).toBeNull();
   });
 
   it.each([1, 2])('S3c-b3 Dismiss preserves focus after deleting one of %i runs', count => {

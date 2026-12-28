@@ -558,10 +558,12 @@ export function mainFlightIncomplete(run: SimRun): boolean {
     : run.landingRate === null && runStoppedEarly(run);
 }
 
-/** No apogee on the main flight. An older run has no events, but one that was cut off while climbing is highest at its end. */
+/** Older runs lack events. A pad stop is highest at launch, and a cut-off climb is highest at its end. */
 export function mainFlightStoppedClimbing(run: SimRun): boolean {
-  return run.mainFlightEvents?.apogee === false
-    || (mainFlightIncomplete(run) && Number.isFinite(run.totalFlightTime) && run.timeToApogee >= run.totalFlightTime);
+  if (run.mainFlightEvents) return !run.mainFlightEvents.apogee;
+  const padStop = Number.isFinite(run.maxAltitude) && run.maxAltitude <= 0 && run.timeToApogee === 0;
+  return mainFlightIncomplete(run)
+    && (padStop || (Number.isFinite(run.totalFlightTime) && run.timeToApogee >= run.totalFlightTime));
 }
 
 /** Null when the main flight stopped before its top: the stored time is then that of the last sample. */
@@ -2968,6 +2970,8 @@ export function buildSimRun(input: {
    * a nozzle exit, using that exit in the row's design provenance as well.
    */
   nozzleStages?: string[];
+  /** Launch can distinguish which configured stages actually lit in flight. */
+  nozzleReport?: { applied: string[]; unlit: string[] };
   nozzleTerms?: NozzleTermOptions;
 }): FreshSimRun {
   const { result, info, motor, meta, launch, rocketName, execMs, stageMotorInfo, boosterMotors, aeroModel, rogersKbf, motorConfig, flightConfig, flightConfigId, designKey, motorSetKey, flownRecovery, nozzleStages, recoveryStages } = input;
@@ -3563,18 +3567,25 @@ export function buildSimRun(input: {
   const nozzleImpulses = usesNozzleModel && effects && summary.nozzleTermsEvaluated
       && (input.nozzleTerms?.pressureThrustEnabled !== false || input.nozzleTerms?.nozzleBaseReliefEnabled !== false)
     ? effects : undefined;
-  if (nozzleStages && nozzleStages.length > 0 && usesNozzleModel && input.nozzleTerms?.pressureThrustEnabled !== false) {
-    const unlit = input.batch === true && ignited.size === 0;
-    say(unlit ? 'nozzle-configured-unlit' : 'nozzle-pressure-model',
-      unlit
-      ? `Nozzle exit configured for ${listAnd(nozzleStages.map(stage => noteField(stage)))}. Corrections apply while motors on the stage produce thrust.`
-      : `${PRESSURE_THRUST_COMMENT_PREFIX}${listAnd(nozzleStages.map(stage => noteField(stage)))} `
-      + `${nozzleStages.length === 1 ? 'carries' : 'carry'} a nozzle exit diameter, so the motor's ${PRESSURE_THRUST_EXPLANATION}`
+  if (usesNozzleModel && input.nozzleTerms?.pressureThrustEnabled !== false) {
+    // Batch has one stage, so any in-flight ignition belongs to the stage with the configured exit.
+    const batchUnlit = input.batch === true && inFlight.size === 0;
+    const applied = input.nozzleReport?.applied ?? (batchUnlit ? [] : nozzleStages);
+    const unlit = input.nozzleReport?.unlit ?? (batchUnlit ? nozzleStages : undefined);
+    if (applied?.length) say('nozzle-pressure-model',
+      `${PRESSURE_THRUST_COMMENT_PREFIX}${listAnd(applied.map(stage => noteField(stage)))} `
+      + `${applied.length === 1 ? 'carries' : 'carry'} a nozzle exit diameter, so the motor's ${PRESSURE_THRUST_EXPLANATION}`
       + " Set the stage's Nozzle exit diameter to zero, or "
       + 'fly Classic Extended Barrowman, to fly the published curve. A blank nozzle field stays automatic.'
       + ' Pressure thrust and power-on base-drag relief use only the share of motors producing thrust at that instant. '
       + 'Usable exits weight each motor copy, including non-igniting copies in a typed total; if an exit is unknown, the typed stage area is shared by casing area when casing sizes are known. '
       + nozzleFadeText(summary.pressureThrustTailoff));
+    if (unlit?.length) {
+      const detail = input.nozzleReport || afterLanding.size
+        ? `No motor on ${unlit.length === 1 ? 'that stage' : 'those stages'} ignited in flight.`
+        : 'Corrections apply while motors on the stage produce thrust.';
+      say('nozzle-configured-unlit', `Nozzle exit configured for ${listAnd(unlit.map(stage => noteField(stage)))}. ${detail}`);
+    }
   }
   if (nozzleImpulses) {
     const { pressureThrustNs, pressureThrustPercent, baseReliefNs } = nozzleImpulses;

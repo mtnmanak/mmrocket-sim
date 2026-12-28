@@ -11,8 +11,9 @@ import { solidContextFor } from '../tree/solidContext.js';
 import { resolveAbsolutePositions } from '../tree/position.js';
 import { resolveTransitionRadii } from '../tree/transitionRadii.js';
 import { FIN_DRAWING_OMISSION_NOTE, hasOversizedFinOutline, kernelFinPoints, oversizedFinOutline } from '../tree/finOutline.js';
-import { finRootChord } from '../tree/finTab.js';
+import { finRootChord, finTabSpan } from '../tree/finTab.js';
 import { finOutline } from './finTemplate.js';
+import { finTabCutNote } from './finTabCutNote.js';
 import { paperRingDimensions, paperRingOuterRadius } from './paperTemplates.js';
 import { catalogueDelayAdvice, validDelayResolution } from './autoDelaySolver.js';
 import { guideExitValueSources } from './guideExitValues.js';
@@ -122,8 +123,12 @@ export function designPrintHtml(input: DesignPrintInput): string {
       .filter(i => row[i] !== '').map(i => `${String(table.headers[i])}: ${String(row[i])}`).join('; ');
     const n = table.nodes[index];
     const finDimensions: string[] = [];
+    let tabCaution = '';
     if (n && oversizedFinOutline(n)) {
       finDimensions.push(FIN_DRAWING_OMISSION_NOTE);
+    } else if (n?.type.endsWith('finset')) {
+      const cut = finTabCutNote(n, finTabSpan(n, finRootChord(n), undefined), u.length);
+      if (cut) tabCaution = note(cut, 'caution');
     }
     if (n?.type === 'freeformfinset') {
       const points = kernelFinPoints(finOutline(n).map(({ x, y }) => [x, y]));
@@ -179,7 +184,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
     // A stage, a pod set or a strap-on is made of its parts: it has no material or size of its own to be missing.
     const none = n && ['stage', 'parallelstage', 'podset'].includes(n.type) ? '—' : 'Unknown';
     return `<tr><td>${e(row[0])}<br>${e(row[1])}<br>${e(row[2])}</td><td>${[e(row[4] || none), ...materials.map(e)].join('<br>')}</td>
-<td>${e([dimensions, ...finDimensions, ...ringDimensions].filter(Boolean).join('; ') || none)}${flightSettings}${ownSetting ? `<br>${e(`${COMPONENT_OWN_FLIGHT_SETTING}: ${ownSetting}`)}` : ''}${ringCaution}</td>
+<td>${e([dimensions, ...finDimensions, ...ringDimensions].filter(Boolean).join('; ') || none)}${flightSettings}${ownSetting ? `<br>${e(`${COMPONENT_OWN_FLIGHT_SETTING}: ${ownSetting}`)}` : ''}${tabCaution}${ringCaution}</td>
 <td>${e(row[7])}</td><td>${e(mass === '' ? 'Unknown' : mass)}${row[massScopeColumn] ? `<br>${e(row[massScopeColumn])}` : ''}</td></tr>`;
   }).join('');
   const { lines: header, stability: designStability } = dataHeader({ name, info, units: u, stabilityUnit: input.stabilityUnit ?? 'cal', withMotors: input.withMotors,

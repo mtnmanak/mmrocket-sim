@@ -797,7 +797,7 @@ export function ScopedSurfaceFinish({ nodes, onChange }: {
 /** The note of a preset pick goes when a value it can speak about is edited. */
 const PRESET_NOTE_KEYS = ['outerRadius', 'innerRadius', 'presetPartNo', 'packedLength', 'packedRadius'] as const;
 
-export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = true, flight, onPatch, onCommitPatch = onPatch,
+export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo, completeLoadout = true, flight, onPatch, onCommitPatch = onPatch,
   numericEdit, onNumericEditBefore, onNumericPatch = (patch, _editing, discrete) => (discrete ? onCommitPatch : onPatch)(patch),
   onPatchAll, onApplyFinish, onAutoAlignFins }: {
   tree: RocketTree;
@@ -810,6 +810,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
   flight?: DesignFlightContext;
   /** Engine-computed stats for THIS component (null while a build is broken). */
   info?: ComponentInfo | null;
+  massWithChildrenKg?: number | null;
   /**
    * Whole-rocket StaticInfo (null while a build is broken). Carried for the
    * controls that place a part against ROCKET quantities — the rail-button
@@ -1555,8 +1556,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
           {' · '}{fmtSi('mass', massSym, info.mass)} {massSym}
           {node.type.endsWith('finset') ? ' (all fins)' : ''}
           {ringCopies > 1 ? ` (all ${ringCopies} copies)` : ''}
-          {info.sectionMass > info.mass + 1e-9 && (
-            <> · {fmtSi('mass', massSym, info.sectionMass)} {massSym} with children</>
+          {massWithChildrenKg != null && (
+            <>{' \u00b7 '}{fmtSi('mass', massSym, massWithChildrenKg)} {massSym} with children</>
           )}
           {' · '}CG {fmtSi('length', lengthSym, info.cgX, 3)} {lengthSym} from its front
           {' · '}starts {fmtSi('length', lengthSym, info.positionX, 3)} {lengthSym} from nose

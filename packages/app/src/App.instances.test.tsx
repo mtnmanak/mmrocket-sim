@@ -13,6 +13,7 @@ import { discardSession } from './services/session.js';
 import { exportOrk } from './services/orkFile.js';
 import { encodeShareFragment } from './services/shareLink.js';
 import { applyAllowance, BUILD_ALLOWANCE_NAME, findAllowance, solveBallast } from './services/buildAllowance.js';
+import { fmtSi, INITIAL_UNITS } from './prefs/units.js';
 
 let history: TreeHistory;
 vi.mock('./hooks/useTreeHistory.js', async importOriginal => {
@@ -61,6 +62,23 @@ afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear();
 });
 const mount = async () => { await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>)); };
+
+it('BX26-23 shows the mass of every pod in the Design panel', async () => {
+  await mount();
+  const tree: RocketTree = { components: [{ type: 'stage', id: 'stage', children: [
+    { type: 'bodytube', id: 'core', length: 0.3, outerRadius: 0.025, overrideMass: 0.01, children: [
+      { type: 'podset', id: 'pods', instanceCount: 3, children: [
+        { type: 'bodytube', id: 'pod-body', length: 0.1, outerRadius: 0.01, overrideMass: 0.007 },
+      ] },
+    ] },
+  ] }] };
+  const withChildren = (kg: number) =>
+    `${fmtSi('mass', INITIAL_UNITS.mass, kg)} ${INITIAL_UNITS.mass} with children`;
+  await act(async () => { history.setTree(tree); history.setSelectedId('core'); });
+  expect(host.querySelector('.comp-stats')?.textContent).toContain(withChildren(0.031));
+  await act(async () => history.setSelectedId('pods'));
+  expect(host.querySelector('.comp-stats')?.textContent).toContain(withChildren(0.021));
+});
 
 it('E3 shows alignment refusal as a caution and keeps every fin rotation', async () => {
   await mount();
