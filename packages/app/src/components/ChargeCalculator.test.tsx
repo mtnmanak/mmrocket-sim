@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import type { ChargeRole } from '../tree/chargeFields.js';
-import { ChargeCalculator, type ChargeSource, type ChargeTyped } from './ChargeCalculator.js';
+import type { ChargeSource } from '../services/chargeSource.js';
+import { ChargeCalculator, type ChargeTyped } from './ChargeCalculator.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -25,7 +26,7 @@ function setup(source: Partial<ChargeSource> = {}, role: ChargeRole = 'primary',
     const [typed, setTyped] = useState<Record<string, ChargeTyped>>({ main: start });
     latest = typed['main']!;
     return <ChargeCalculator id="calc" device={device} name="Main" role={shown} onUse={onUse}
-      host={{ source: () => ({ ...known, ...from }), typed, onTyped: (id, next) => setTyped({ [id]: next }), onUse: () => true }} />;
+      host={{ source: () => ({ ...known, ...from }), typed: id => typed[id] ?? {}, onTyped: (id, next) => setTyped({ [id]: next }), onUse: () => true }} />;
   }
   const render = (shown = role, from = source) => act(() => root.render(<PrefsProvider><Harness role={shown} from={from} /></PrefsProvider>));
   render();
@@ -52,9 +53,9 @@ describe('RECOVERY-CHARGES-1 the calculator in a charge row', () => {
     try {
       expect(input('Bay inner diameter').value).toBe('100');
       expect(input('Bay length').value).toBe('300');
-      expect(input('Opens at').value).toBe('200');
+      expect(input('Opening height').value).toBe('200');
       expect(host.textContent).toContain('In the design: from Nose cone to Bulkhead.');
-      expect(host.textContent).toContain('From your last flight of this design.');
+      expect(host.textContent).toContain('Above the launch site, from your last flight of this design.');
       expect(host.textContent).toContain('Still needed: the shear pins (or None).');
       expect(host.textContent).toContain(GROUND_TEST);
       expect(useButton()).toBeNull();
@@ -72,11 +73,11 @@ describe('RECOVERY-CHARGES-1 the calculator in a charge row', () => {
   });
 
   it('leaves unknown values empty and says what to do', () => {
-    const { host, input, useButton, cleanup } = setup({ opening: null,
+    const { host, input, useButton, cleanup } = setup({ opening: { heightM: null, source: 'unknown' },
       bay: { boreM: null, lengthM: null, front: null, back: null, nose: null, note: 'The bay is in the nose cone. Type its length.' } }, 'primary', { pins: 'none' });
     try {
-      for (const label of ['Bay inner diameter', 'Bay length', 'Opens at']) expect(input(label).value, label).toBe('');
-      expect(host.textContent).toContain('Fly this design, or type the height where it opens.');
+      for (const label of ['Bay inner diameter', 'Bay length', 'Opening height']) expect(input(label).value, label).toBe('');
+      expect(host.textContent).toContain('Fly this design, or type the height above the launch site.');
       expect(host.textContent).toContain('The bay is in the nose cone. Type its length.');
       expect(host.textContent).toContain('Still needed: the inner diameter of the bay, the length of the bay, the opening height.');
       expect(host.textContent).toContain(GROUND_TEST);
@@ -103,12 +104,12 @@ describe('RECOVERY-CHARGES-1 the calculator in a charge row', () => {
   it('starts the backup from the same values with a quarter more', () => {
     const { host, input, type, useButton, render, cleanup } = setup({}, 'primary', { pins: { type: '2-56', count: 3 } });
     try {
-      expect(input('Extra for the backup')).toBeNull();
+      expect(input('Backup extra')).toBeNull();
       const primary = grams(useButton());
       render('backup');
-      expect(input('Extra for the backup').value).toBe('25');
+      expect(input('Backup extra').value).toBe('25');
       expect(grams(useButton()) / primary).toBeCloseTo(1.25, 1);
-      type(input('Extra for the backup'), '0');
+      type(input('Backup extra'), '0');
       expect(grams(useButton())).toBe(primary);
       expect(host.textContent).toContain(GROUND_TEST);
     } finally { cleanup(); }
@@ -117,9 +118,72 @@ describe('RECOVERY-CHARGES-1 the calculator in a charge row', () => {
   it('shows the separation speed only with both weights', () => {
     const { host, input, type, cleanup } = setup({ wholeKg: 6.8 }, 'primary', { pins: { type: '2-56', count: 3 } });
     try {
-      expect(host.textContent).not.toContain('separate at about');
-      type(input('Part that is pushed off'), '900');
-      expect(host.textContent).toContain('separate at about');
+      expect(host.textContent).not.toContain('a separation at about');
+      type(input('Part pushed off'), '900');
+      expect(host.textContent).toContain('a separation at about');
     } finally { cleanup(); }
+  });
+
+  it('shows no number and no Use while a box holds a refused value', () => {
+    const { host, input, type, blur, pick, useButton, cleanup } = setup({}, 'primary', { pins: { type: '2-56', count: 3 } });
+    try {
+      const three = grams(useButton());
+      // "5" is accepted on the way to "55", which is refused: no button for 5 pins may stay.
+      type(input('Number of shear pins'), '5');
+      expect(grams(useButton())).toBeGreaterThan(three);
+      type(input('Number of shear pins'), '55');
+      expect(useButton()).toBeNull();
+      expect(host.textContent).toContain('Correct the marked number to see a result.');
+      expect(host.textContent).not.toContain('Start ground testing at');
+      expect(host.textContent).toContain(GROUND_TEST);
+      blur(input('Number of shear pins'));
+      expect(grams(useButton())).toBe(three);
+      type(input('Bay length'), '50000');
+      expect(useButton()).toBeNull();
+      blur(input('Bay length'));
+      type(input('Number of shear pins'), '55');
+      pick('Shear pins', 'none');
+      expect(useButton()).not.toBeNull();
+    } finally { cleanup(); }
+  });
+
+  it('passes every setting on: a fuller bay, more friction and a higher safety factor need more powder', () => {
+    const { input, type, pick, useButton, cleanup } = setup({}, 'primary', { pins: { type: '2-56', count: 3 } });
+    try {
+      let last = grams(useButton());
+      const more = () => { const now = grams(useButton()); expect(now).toBeGreaterThan(last); last = now; };
+      pick('How full is the bay', '1'); more();
+      type(input('Joint friction'), '10'); more();
+      type(input('Safety factor'), '80'); more();
+      type(input('Opening height'), '3000'); more();
+      type(input('Bay inner diameter'), '60');
+      expect(grams(useButton())).not.toBe(last);
+    } finally { cleanup(); }
+  });
+
+  it('steps a length by a small amount', () => {
+    const { host, input, cleanup } = setup({}, 'primary', { pins: 'none' });
+    try {
+      act(() => { input('Bay inner diameter').closest('.numfield')!.querySelector('button')!.click(); });
+      expect(Number(input('Bay inner diameter').value)).toBeCloseTo(101, 6);
+      expect(host.textContent).toContain('You typed this. The design has 100 mm.');
+    } finally { cleanup(); }
+  });
+
+  it('says why a height is missing or whose it is', () => {
+    const pins = { pins: { type: '2-56', count: 3 } } as const;
+    for (const [source, text] of [['never', 'set to Never'], ['not-opened', 'did not open in your last flight'], ['unknown', 'Fly this design']] as const) {
+      const { host, useButton, cleanup } = setup({ opening: { heightM: null, source } }, 'primary', pins);
+      try { expect(host.textContent).toContain(text); expect(useButton()).toBeNull(); } finally { cleanup(); }
+    }
+    const typedHeight = setup({ opening: { heightM: null, source: 'unknown' } }, 'primary', { ...pins, heightM: 500 });
+    try { expect(typedHeight.host.textContent).toContain('You typed this, for this flight configuration only.'); } finally { typedHeight.cleanup(); }
+    const flown = setup({}, 'primary', { ...pins, heightM: 500 });
+    try { expect(flown.host.textContent).toContain('You typed this. The last flight has 200 m.'); } finally { flown.cleanup(); }
+    const tooHigh = setup({ opening: { heightM: 20000, source: 'flight' } }, 'primary', pins);
+    try {
+      expect(tooHigh.host.textContent).toContain('which the formulas do not cover.');
+      expect(tooHigh.useButton()).toBeNull();
+    } finally { tooHigh.cleanup(); }
   });
 });

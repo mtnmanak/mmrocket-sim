@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import vectors from '../vendor/bp-calculator/vectors.json';
 import { compute, PIN_TYPES, type BpState } from '../vendor/bp-calculator/engine.mjs';
 import {
-  BP_CALCULATOR_VERSION, bpCalculatorLink, calculateCharge, CHARGE_DEFAULTS, openingHeight, PIN_CHOICES, type ChargeInputs,
+  BP_CALCULATOR_VERSION, bpCalculatorLink, calculateCharge, CHARGE_DEFAULTS, PACKINGS, PIN_CHOICES, type ChargeInputs,
 } from './chargeCalculator.js';
 
 /** 3.9 in x 12 in, three #2-56 pins, opening 900 ft above a site at 100 ft, 70 degrees F. */
@@ -142,17 +142,30 @@ describe('RECOVERY-CHARGES-1 the charge calculator', () => {
     }
   });
 
-  it('reads the opening height from the matching flight, else from the altitude setting, else not at all', () => {
-    const main = { type: 'parachute', id: 'main', deployEvent: 'altitude', deployAltitude: 150 } as const;
-    const at = (sourceId: string, altitude: number | null) => ({ sourceId, altitude }) as never;
-    expect(openingHeight(main, undefined)).toEqual({ heightM: 150, source: 'setting' });
-    expect(openingHeight(main, { deployments: [at('other', 900), at('main', 148)] })).toEqual({ heightM: 148, source: 'flight' });
-    expect(openingHeight(main, { deployments: [], branches: [{ deployments: [at('main', 77)] }] as never })).toEqual({ heightM: 77, source: 'flight' });
-    expect(openingHeight(main, { deployments: [at('main', null)] })).toEqual({ heightM: 150, source: 'setting' });
-    for (const deployEvent of ['apogee', 'ejection', 'never']) {
-      expect(openingHeight({ ...main, deployEvent }, undefined), deployEvent).toBeNull();
+  it('hands every input to the engine', () => {
+    const state: BpState = { target: 'force', method: 'direct', deployLoc: 'aft', dia: 3.9, len: 12, pack: 0.7,
+      pins: [{ type: '2-56', count: 3, f: 31 }], nosefric: 2, emargin: 40, mr: 0, nose: 0, shoulder: 2.925, stroke: 3.9, psi: 14,
+      useBand: false, useAlt: true, alt: 1000, ambF: 70, pistonAbs: 0.75, margin: 0 };
+    const base = ok().grams;
+    const cases: [Partial<ChargeInputs>, Partial<BpState>][] = [
+      ...PACKINGS.filter(([value]) => value !== 0.7).map(([value]): [Partial<ChargeInputs>, Partial<BpState>] => [{ packing: value }, { pack: value }]),
+      [{ frictionLbf: 10 }, { nosefric: 10 }], [{ safetyPct: 100 }, { emargin: 100 }], [{ safetyPct: 10 }, { emargin: 10 }],
+      [{ boreM: 0.0762 }, { dia: 3 }], [{ lengthM: 0.508 }, { len: 20 }], [{ heightM: 3017.52 }, { alt: 10000 }],
+      [{ siteAltitudeM: 1554.48 }, { alt: 6000 }], [{ pins: { type: '4-40', count: 2 } }, { pins: [{ type: '4-40', count: 2, f: 50 }] }],
+      [{ padTemperatureK: 233.15 }, { ambF: -40 }], [{ extraPct: 30 }, { margin: 30 }],
+    ];
+    for (const [patch, changed] of cases) {
+      const label = JSON.stringify(patch);
+      expect(ok(patch).grams, label).toBeCloseTo(compute({ ...state, ...changed }).flight, 2);
+      expect(ok(patch).grams, label).not.toBe(base);
     }
-    expect(openingHeight({ type: 'parachute', deployEvent: 'apogee' }, { deployments: [{ altitude: 500 } as never] })).toBeNull();
+    expect(PACKINGS.map(([value]) => value)).toEqual([0.25, 0.5, 0.7, 1]); // the BP Calculator's presets
+  });
+
+  it('gives no number when nothing holds the joint', () => {
+    expect(calculateCharge({ ...inputs, pins: 'none', frictionLbf: 0 })).toEqual({ state: 'missing',
+      missing: ['the friction, or shear pins (something has to hold the joint)'] });
+    expect(ok({ frictionLbf: 0 }).grams).toBeGreaterThan(0);
   });
 
   it('keeps the link key order of the end check', () => {

@@ -811,7 +811,8 @@ html {
 .charge-calculator-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 8px 10px; align-items: start; }
 .charge-calculator-grid .hint { margin-top: 3px; }
 .charge-calculator > p { margin: 8px 0 0; }
-.charge-calculator-result strong { font-size: 1.35em; }
+.charge-calculator > p:not(.comp-stats) { font-size: 13px; line-height: 1.45; }
+.charge-calculator .charge-calculator-result strong { font-size: 1.5em; }
 .deployment-charge-row > .config-part-actions { margin-top: 4px; }
 .unassigned-charges { margin-top: 1rem; }
 .flight-scope { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; margin: 6px 0; min-width: 0; width: fit-content; max-width: 100%; box-sizing: border-box; align-self: flex-start; overflow-wrap: anywhere; }

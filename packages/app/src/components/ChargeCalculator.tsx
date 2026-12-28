@@ -1,12 +1,12 @@
-import { useId, useMemo } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { usePrefs } from '../prefs/PrefsContext.js';
-import { fmtFieldValue, noticeQuantity, siToUi, uiToSi } from '../prefs/units.js';
-import type { ChargeBay } from '../services/chargeBay.js';
+import { fmtFieldValue, niceStep, noticeQuantity, siToUi, uiToSi } from '../prefs/units.js';
 import {
   BP_CALCULATOR_VERSION, calculateCharge, CHARGE_DEFAULTS, CHARGE_LIMITS, LBF_N, MAX_PINS, PACKINGS, PIN_CHOICES, PSI_KPA,
-  type ChargeInputs, type OpeningHeight,
+  type ChargeInputs,
 } from '../services/chargeCalculator.js';
+import type { ChargeSource, OpeningHeight } from '../services/chargeSource.js';
 import { noteField, noteText } from '../services/noteField.js';
 import type { ChargeRole } from '../tree/chargeFields.js';
 import { Note } from './Note.js';
@@ -15,26 +15,23 @@ import { NumField } from './NumField.js';
 /** What the user typed for one device. An absent key follows the design or the default. */
 export type ChargeTyped = Partial<Omit<ChargeInputs, 'siteAltitudeM' | 'padTemperatureK' | 'travelM'>>;
 
-/** What the design, the launch conditions and the last flight say about one device. */
-export interface ChargeSource {
-  bay: ChargeBay;
-  opening: OpeningHeight | null;
-  siteAltitudeM: number;
-  padTemperatureK: number;
-  /** Recovery weight of what this device brings down, and the nose cone with its contents (kg). */
-  wholeKg: number | null;
-  pushedKg: number | null;
-  travelM: number | null;
-}
-
 export interface ChargeCalculatorHost {
   source: (device: ComponentNode) => ChargeSource;
-  typed: Readonly<Record<string, ChargeTyped>>;
+  typed: (deviceId: string) => ChargeTyped;
   onTyped: (deviceId: string, typed: ChargeTyped) => void;
   /** Write the grams as one Undo step, adding the charge when there is none. False when refused. */
   onUse: (deviceId: string, role: ChargeRole, grams: number) => boolean;
 }
 
+/** One press of an arrow, in SI (forces in lbf). */
+const STEPS = { boreM: 0.001, lengthM: 0.01, heightM: 10, frictionLbf: 0.5, safetyPct: 5, extraPct: 5, wholeKg: 0.1, pushedKg: 0.05 } as const;
+const OPENING_HINT: Record<OpeningHeight['source'], string> = {
+  flight: 'Above the launch site, from your last flight of this design.',
+  setting: 'Above the launch site, from the deployment setting.',
+  never: 'Its deployment is set to Never. Type the height above the launch site where it would open.',
+  'not-opened': 'It did not open in your last flight. Type the height above the launch site.',
+  unknown: 'Fly this design, or type the height above the launch site.',
+};
 type NumberKey = 'boreM' | 'lengthM' | 'heightM' | 'frictionLbf' | 'safetyPct' | 'extraPct' | 'wholeKg' | 'pushedKg';
 
 export function ChargeCalculator({ id, device, name, role, host, onUse }: {
@@ -44,7 +41,15 @@ export function ChargeCalculator({ id, device, name, role, host, onUse }: {
   const { prefs } = usePrefs();
   const { length, altitude, mass, velocity } = prefs.units;
   const source = useMemo(() => host.source(device), [host, device]);
-  const typed = host.typed[device.id!] ?? {};
+  const typed = host.typed(device.id!);
+  // While a box shows a refused number, the result would belong to another one.
+  const [refused, setRefused] = useState<ReadonlySet<string>>(new Set());
+  const markRefused = useCallback((field: string, invalid: boolean) => setRefused(now => {
+    if (now.has(field) === invalid) return now;
+    const next = new Set(now);
+    if (invalid) next.add(field); else next.delete(field);
+    return next;
+  }), []);
   const set = (patch: ChargeTyped) => {
     const next = Object.fromEntries(Object.entries({ ...typed, ...patch }).filter(([, value]) => value !== undefined));
     host.onTyped(device.id!, next as ChargeTyped);
@@ -57,7 +62,7 @@ export function ChargeCalculator({ id, device, name, role, host, onUse }: {
   };
   const design: ChargeTyped = {
     boreM: usable('boreM', source.bay.boreM), lengthM: usable('lengthM', source.bay.lengthM),
-    heightM: usable('heightM', source.opening?.heightM),
+    heightM: usable('heightM', source.opening.heightM),
     wholeKg: usable('wholeKg', source.wholeKg), pushedKg: usable('pushedKg', source.pushedKg),
   };
   const backup = role === 'backup';
@@ -69,6 +74,7 @@ export function ChargeCalculator({ id, device, name, role, host, onUse }: {
   };
   const result = calculateCharge(inputs, length !== 'in' && length !== 'ft');
   const what = `${role} charge for ${name}`;
+  const answered = refused.size === 0 ? result : null;
 
   const identity = (value: number) => value;
   const field = (key: NumberKey, label: string, unit: string, toUi: (si: number) => number, toSi: (ui: number) => number, hint?: string) => {
@@ -77,11 +83,16 @@ export function ChargeCalculator({ id, device, name, role, host, onUse }: {
     const from = design[key];
     // A typed value can outlive the design it was typed for: say what the design has now.
     const differs = own !== undefined && from !== undefined && fmtFieldValue(toUi(own), prefs.fieldPrecision) !== fmtFieldValue(toUi(from), prefs.fieldPrecision);
-    const note = differs ? `You typed this. The design has ${fmtFieldValue(toUi(from), prefs.fieldPrecision)} ${unit}. Clear the box to use that.` : hint;
+    const raw = key === 'boreM' || key === 'lengthM' ? source.bay[key] : key === 'heightM' ? source.opening.heightM : null;
+    const note = differs ? `You typed this. ${key === 'heightM' && source.opening.source === 'flight' ? 'The last flight' : 'The design'} has ${fmtFieldValue(toUi(from), prefs.fieldPrecision)} ${unit}. Clear the box to use that.`
+      : own !== undefined && from === undefined && key === 'heightM' ? 'You typed this, for this flight configuration only.'
+        : own === undefined && from === undefined && raw !== null ? `The design gives ${fmtFieldValue(toUi(raw), prefs.fieldPrecision)} ${unit}, which the formulas do not cover.`
+          : hint;
     return <div className="field">
       <label htmlFor={`${uid}-${key}`}>{label} ({unit})</label>
       <NumField id={`${uid}-${key}`} ariaLabel={`${label} (${unit}), ${what}`} nullable
         value={inputs[key] === undefined ? undefined : toUi(inputs[key])} min={toUi(min)} max={toUi(max)}
+        step={niceStep(toUi(STEPS[key]))} onDraftInvalid={markRefused}
         editContext={device.id!} describedBy={note ? `${uid}-${key}-hint` : undefined}
         onCommit={value => set({ [key]: value === null ? undefined : toSi(value) })} />
       {note && <p className="hint" id={`${uid}-${key}-hint`}>{note}</p>}
@@ -104,10 +115,7 @@ export function ChargeCalculator({ id, device, name, role, host, onUse }: {
           {PACKINGS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </div>
-      {field('heightM', 'Opens at, above the launch site', altitude, ...si('altitude', altitude),
-        opening?.source === 'flight' ? 'From your last flight of this design.'
-          : opening ? 'From the deployment setting.'
-            : 'Fly this design, or type the height where it opens.')}
+      {field('heightM', 'Opening height', altitude, ...si('altitude', altitude), OPENING_HINT[opening.source])}
       <div className="field">
         <label htmlFor={`${uid}-pins`}>Shear pins</label>
         <select id={`${uid}-pins`} aria-label={`Shear pins, ${what}`} value={pins === undefined ? '' : pins === 'none' ? 'none' : pins.type}
@@ -121,38 +129,43 @@ export function ChargeCalculator({ id, device, name, role, host, onUse }: {
       {typeof pins === 'object' && <div className="field">
         <label htmlFor={`${uid}-count`}>Number of pins</label>
         <NumField id={`${uid}-count`} ariaLabel={`Number of shear pins, ${what}`} integer nullable min={1} max={MAX_PINS}
-          value={pins.count} editContext={device.id!}
+          value={pins.count} editContext={device.id!} onDraftInvalid={markRefused}
           onCommit={count => set({ pins: { type: pins.type, ...(count === null ? {} : { count }) } })} />
       </div>}
-      {field('frictionLbf', 'Friction in the joint', 'lbf', identity, identity, 'A sliding fit is 1 to 2 lbf, a snug fit more.')}
+      {field('frictionLbf', 'Joint friction', 'lbf', identity, identity, 'A sliding fit is 1 to 2 lbf, a snug fit more.')}
       {field('safetyPct', 'Safety factor', '%', identity, identity)}
-      {backup && field('extraPct', 'Extra for the backup', '%', identity, identity, 'A backup is usually 20 to 30 % larger, to free a half-open or jammed rocket.')}
-      {field('wholeKg', 'Whole rocket, as it comes down', mass, ...si('mass', mass))}
-      {field('pushedKg', 'Part that is pushed off', mass, ...si('mass', mass),
-        inputs.wholeKg === undefined || inputs.pushedKg === undefined ? 'Both weights are needed for the separation speed only.' : undefined)}
+      {backup && field('extraPct', 'Backup extra', '%', identity, identity, 'A backup is usually 20 to 30 % larger, to free a half-open or jammed rocket.')}
+      {field('wholeKg', 'Whole rocket', mass, ...si('mass', mass), 'As it comes down.')}
+      {field('pushedKg', 'Part pushed off', mass, ...si('mass', mass),
+        inputs.wholeKg !== undefined && inputs.pushedKg !== undefined && inputs.pushedKg >= inputs.wholeKg
+          ? 'Has to be lighter than the whole rocket.' : 'The two weights give the separation speed. They do not change the charge.')}
     </div>
     {bay.note && <Note as="p" tier="caution" className="comp-stats">{noteText(bay.note)}</Note>}
-    {result.state === 'missing' && <p className="charge-calculator-missing">Still needed: {result.missing.join(', ')}.</p>}
-    {result.state === 'ok' && <>
-      <p className="charge-calculator-result">Start ground testing at <strong>{result.grams.toFixed(2)} g</strong></p>
+    {!answered && <p className="charge-calculator-missing">Correct the marked number to see a result.</p>}
+    {answered?.state === 'missing' && <p className="charge-calculator-missing">Still needed: {answered.missing.join(', ')}.</p>}
+    {answered?.state === 'ok' && <>
+      <p className="charge-calculator-result">Start ground testing at <strong>{answered.grams.toFixed(2)} g</strong></p>
       <p className="comp-stats">
-        {result.pressurePsi.toFixed(1)} psi ({(result.pressurePsi * PSI_KPA).toFixed(0)} kPa), {result.forceLbf.toFixed(0)} lbf
-        ({(result.forceLbf * LBF_N).toFixed(0)} N) on the bulkhead
-        {result.speed !== null && <>; the parts separate at about {noticeQuantity('velocity', result.speed, velocity, { digits: 1 })}</>}.
+        Sized for {answered.pressurePsi.toFixed(1)} psi ({(answered.pressurePsi * PSI_KPA).toFixed(0)} kPa), {answered.forceLbf.toFixed(0)} lbf
+        ({(answered.forceLbf * LBF_N).toFixed(0)} N) on the bulkhead
+        {answered.speed !== null && <>, a separation at about {noticeQuantity('velocity', answered.speed, velocity, { digits: 1 })}</>}
+        {inputs.extraPct > 0 && <>, before the extra {fmtFieldValue(inputs.extraPct, prefs.fieldPrecision)} %</>}.
       </p>
     </>}
-    {result.state !== 'missing' && result.warnings.map(({ tier, text }) =>
+    {answered && answered.state !== 'missing' && answered.warnings.map(({ tier, text }) =>
       <Note as="p" key={text} tier={tier} className="comp-stats">{text}</Note>)}
-    <p className="charge-calculator-test"><strong>Only a ground test in the rocket as it will fly tells you the right charge.</strong> This number is where to start.</p>
-    {result.state === 'ok' && <>
+    <p className="charge-calculator-test"><strong>Only a ground test in the rocket as it will fly tells you the right charge.</strong> The calculated number is where to start.</p>
+    {answered?.state === 'ok' && <>
       <div className="config-part-actions">
-        <button type="button" className="file-btn" disabled={!(result.grams > 0)} aria-label={`Use ${result.grams.toFixed(2)} g as the ${what}`}
-          onClick={() => onUse(result.grams)}>Use {result.grams.toFixed(2)} g</button>
-        <a href={result.link} target="_blank" rel="noopener noreferrer">Open in the BP Calculator (new tab)</a>
+        <button type="button" className="file-btn" disabled={!(answered.grams > 0)} aria-label={`Use ${answered.grams.toFixed(2)} g as the ${what}`}
+          onClick={() => onUse(answered.grams)}>Use {answered.grams.toFixed(2)} g</button>
+        <a href={answered.link} target="_blank" rel="noopener noreferrer">Open in the BP Calculator (new tab)</a>
       </div>
       <p className="comp-stats">
+        {inputs.extraPct > 0 && 'The BP Calculator shows this number on its “extra cushion” line. '}
+        Site altitude {noticeQuantity('altitude', inputs.siteAltitudeM, altitude, { digits: 0 })} and air at {noticeQuantity('temperature', inputs.padTemperatureK, prefs.units.temperature, { digits: 0 })} are taken from the launch conditions.
         FFFFg powder, with the formulas of the BP Calculator v{BP_CALCULATOR_VERSION.replace(/\.0$/, '')} (Thomas Fetter’s model).
-        The classic formula, which RockSim’s calculator uses, gives {result.classicGrams.toFixed(2)} g at the same pressure.
+        The classic formula, which RockSim’s calculator uses, gives {answered.classicGrams.toFixed(2)} g at the same pressure.
       </p>
     </>}
   </div>;

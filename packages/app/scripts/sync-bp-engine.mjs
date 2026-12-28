@@ -67,7 +67,7 @@ const cases = [
   { nose: 0 }, { mr: 2, nose: 2 }, { dia: 0.5, len: 200, ...pins('8-32', 50), alt: 60000 },
 ];
 const pick = r => Object.fromEntries(['charge', 'flight', 'charge40', 'overCharge', 'Ptarget', 'Freq', 'Fshear', 'vnc', 'eta', 'altBlend', 'Vgeo', 'Patm']
-  .map(k => [k, Number.isFinite(r[k]) ? r[k] : null]));
+  .map(k => [k, Number.isFinite(r[k]) ? Number(r[k].toPrecision(12)) : null]));
 const vectors = `${JSON.stringify({ version, commit, sha256, base,
   cases: cases.map(input => ({ input, result: pick(original.compute({ ...base, ...input })) })) }, null, 1)}\n`;
 

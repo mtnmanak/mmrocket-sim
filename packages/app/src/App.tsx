@@ -34,9 +34,7 @@ import type { ComponentFlightTuple } from './services/flightOverrideText.js';
 import { deploymentTuple } from './services/foreignConfigLayers.js';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple } from './model/design.js';
 import { matchingRecoveryEvents } from './services/recoveryFlight.js';
-import { padAir } from './services/atmosphere.js';
-import { chargeBay } from './services/chargeBay.js';
-import { openingHeight } from './services/chargeCalculator.js';
+import { chargeSource } from './services/chargeSource.js';
 import type { ChargeCalculatorHost, ChargeTyped } from './components/ChargeCalculator.js';
 import { editProfileSurface } from './services/windProfile.js';
 import { FlightLoadStats } from './components/FlightLoadStats.js';
@@ -193,7 +191,7 @@ import { sessionDebugLog } from './services/sessionDebugLog.js';
 import { offlineStatusText, useOfflineStatus } from './services/offlineStatus.js';
 import { hasIgnitionSourceStage,
   addStage, nozzleStages, nozzleEditableStageIds, applyStageNozzles, autoDelayBox, duplicateNode, findNode, freshId, pasteSubtree,
-  hasParallelStage, ignitionChargeContext, kernelStageIdByNode, missingIgnitionCharge, motorMountPaths, motorMounts, moveNode,
+  hasParallelStage, ignitionChargeContext, missingIgnitionCharge, motorMountPaths, motorMounts, moveNode,
   isPristineDefault, mountCountNote, mountMotorCount, mountName, nameOr, removeNode, stageIndexOf, stages,
   suppressingAncestor, updateAllNodes, updateNode, updateSubtreeNodes,
  } from './tree/treeModel.js';
@@ -4520,26 +4518,17 @@ export function App() {
   };
   // RECOVERY-CHARGES-1, step 2: what the calculator reads. Nothing here touches the design until Use.
   const [chargeTyped, setChargeTyped] = useState<Readonly<Record<string, ChargeTyped>>>({});
+  // A typed opening height belongs to one flight configuration: another motor opens it elsewhere.
+  const chargeHeightKey = (id: string) => JSON.stringify([flightOwnerKey, id]);
   const chargeCalculator: ChargeCalculatorHost = {
-    typed: chargeTyped,
-    onTyped: (id, typed) => setChargeTyped(all => ({ ...all, [id]: typed })),
-    source: device => {
-      const air = padAir(launch, flownAtmosphere);
-      const bay = chargeBay(tree, device, id => overrideFor(mountMotors, id)?.spec.length ?? null);
-      const stageId = kernelStageIdByNode(tree).get(device.id!);
-      const group = recoveryByStage.state !== 'ok' ? undefined
-        : recoveryByStage.groups.find(g => stageId !== undefined && g.stageIds.includes(stageId))
-          ?? (recoveryByStage.groups.length === 1 ? recoveryByStage.groups[0] : undefined);
-      // A weighed stage says nothing about its nose cone alone.
-      const nose = bay.nose?.id && !suppressingAncestor(tree, bay.nose.id, 'overrideSubcomponentsMass', 'overrideMass') ? bay.nose : null;
-      const shoulder = bay.nose ? num(bay.nose, 'shoulderLength', 0) : 0;
-      return {
-        bay, opening: openingHeight(findNode(flightTree, device.id!) ?? device, recoveryFlight),
-        siteAltitudeM: air.altitudeM, padTemperatureK: air.temperatureK,
-        wholeKg: group?.mass.state === 'ok' ? group.mass.mass : null,
-        pushedKg: nose && sectionMass(nose), travelM: shoulder > 0 ? shoulder : null,
-      };
-    },
+    typed: id => ({ ...chargeTyped[id], ...chargeTyped[chargeHeightKey(id)] }),
+    onTyped: (id, { heightM, ...typed }) => setChargeTyped(all => ({
+      ...all, [id]: typed, [chargeHeightKey(id)]: heightM === undefined ? {} : { heightM },
+    })),
+    source: device => chargeSource(device, {
+      tree, flightTree, launch, atmosphereModel: flownAtmosphere, run: recoveryFlight, recoveryByStage, sectionMass,
+      motorLengthM: id => overrideFor(mountMotors, id)?.spec.length ?? null,
+    }),
     onUse: (deviceId, role, grams) => {
       const current = chargePlan(treeRef.current).byDevice.get(deviceId)?.[role];
       if (current && Math.abs(deploymentChargeDetails(current).grams - grams) < 1e-9) return true;

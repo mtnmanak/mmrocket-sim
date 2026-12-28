@@ -52,7 +52,7 @@ export function NumField<T>({
   value, onCommit, nullable = false, min, max: configuredMax, retainAboveMax = false, allowNegative = false,
   integer = false, step = 1, placeholder, autoValue, ariaLabel, id, invalid = false, describedBy,
   clampToMax = false, clampToBounds = false, onClamp, validate, onEditStart, onEditEnd, onEditCancel,
-  keepInvalidDraft = false, restore, onRefusedBlur, editContext, onEditRollback,
+  keepInvalidDraft = false, restore, onRefusedBlur, editContext, onEditRollback, onDraftInvalid,
 }: {
   value: number | undefined;
   /** Return false to refuse the value. Typing distinguishes draft changes from steps. */
@@ -68,6 +68,8 @@ export function NumField<T>({
   restore?: { value: T; apply: (previous: T) => void };
   /** Called after a refusal on blur for callers that already explain refusals. */
   onRefusedBlur?: (restored: boolean, refusedByCaller: boolean) => void;
+  /** Called with the field's `id` when its draft becomes refused or stops being so. Pass a stable function. */
+  onDraftInvalid?: (id: string, invalid: boolean) => void;
   /** Identity of the record being edited when a field can outlive that record. */
   editContext?: string | null;
   nullable?: boolean;
@@ -264,6 +266,11 @@ export function NumField<T>({
   const shown = live !== null ? live : fmtDisplay(value);
   const draftInvalid = live !== null && (refusedByCaller
     || ((keepInvalidDraft || (live.trim() !== '' && !isIncomplete(live.trim()))) && parse(live) === null));
+  useLayoutEffect(() => {
+    if (!draftInvalid || !onDraftInvalid || id === undefined) return;
+    onDraftInvalid(id, true);
+    return () => onDraftInvalid(id, false);
+  }, [draftInvalid, onDraftInvalid, id]);
 
   const commit = (next: number | null, typing: boolean, entered = next): boolean => {
     if (focused && edit.current.before === null) {

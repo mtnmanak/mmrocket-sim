@@ -4790,7 +4790,7 @@ describe('RECOVERY-CHARGES-1 through App', () => {
     await press('Calculate backup');
     await type(input('Bay inner diameter'), '99');
     await type(input('Bay length'), '300');
-    await type(input('Opens at'), '200');
+    await type(input('Opening height'), '200');
     await act(async () => {
       const pins = row.querySelector<HTMLSelectElement>('select[aria-label^="Shear pins"]')!;
       pins.value = 'none';

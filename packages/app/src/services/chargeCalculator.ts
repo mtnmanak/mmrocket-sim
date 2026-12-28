@@ -1,8 +1,4 @@
 import { compute, K_CLASSIC, PIN_TYPES, type BpState } from '../vendor/bp-calculator/engine.mjs';
-import { flownDeployEvent } from '../tree/deployEvent.js';
-import { num } from '../tree/nodeNum.js';
-import type { ComponentNode } from '@online-openrocket/engine';
-import type { SimRun } from './simReport.js';
 
 /**
  * RECOVERY-CHARGES-1, step 2: a starting charge for one recovery device.
@@ -93,6 +89,8 @@ function missingInputs(inputs: ChargeInputs): string[] {
     ...(pins === undefined ? ['the shear pins (or None)']
       : pins === 'none' || (Number.isInteger(pins.count) && within(pins.count, [1, MAX_PINS])) ? [] : ['the number of shear pins']),
     ...(within(inputs.heightM, CHARGE_LIMITS.heightM) ? [] : ['the opening height']),
+    // With neither, nothing holds the joint and the formulas answer 0 g.
+    ...(pins === 'none' && !(inputs.frictionLbf > 0) ? ['the friction, or shear pins (something has to hold the joint)'] : []),
   ];
 }
 
@@ -174,21 +172,4 @@ export function calculateCharge(inputs: ChargeInputs, metric = false): ChargeRes
     classicGrams: K_CLASSIC * r.Ptarget * r.Vgeo * (1 + state.margin / 100),
     warnings: chargeWarnings(state, r), link: bpCalculatorLink(state, metric),
   };
-}
-
-export interface OpeningHeight { heightM: number; source: 'flight' | 'setting' }
-
-/**
- * Where a device opens: as flown by the matching flight, else the altitude its
- * deployment is set to. An apogee or motor-ejection device without a matching flight
- * has no known height. `device` carries the deployment that flies.
- */
-export function openingHeight(device: ComponentNode, run: Pick<SimRun, 'deployments' | 'branches'> | undefined): OpeningHeight | null {
-  const heights = [...(run?.deployments ?? []), ...(run?.branches ?? []).flatMap(branch => branch.deployments ?? [])]
-    .filter(d => d.sourceId !== undefined && d.sourceId === device.id)
-    .flatMap(d => d.altitude !== null && Number.isFinite(d.altitude) ? [d.altitude] : []);
-  if (heights.length) return { heightM: Math.max(0, ...heights), source: 'flight' };
-  if (flownDeployEvent(device['deployEvent']) !== 'altitude') return null;
-  const set = num(device, 'deployAltitude', 200);
-  return Number.isFinite(set) && set >= 0 ? { heightM: set, source: 'setting' } : null;
 }
