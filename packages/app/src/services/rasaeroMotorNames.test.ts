@@ -171,6 +171,26 @@ describe('CDX1-NAMES-1 RASAero catalogue export', () => {
     }
   });
 
+  it('CDX1-NAMES-1 gives a file that the app saved with its own name the listed one, and leaves other texts alone', async () => {
+    const row = MOTOR_DB.find(m => cdx1MotorName(cdx1Motor(m)).kind === 'common'
+      && resolveDbRow(Object.values(importCdx1(withEngine(`${m.designation}  (${rasaeroManufacturerAbbrev(m.manufacturerAbbrev)})`), { catalogue: MOTOR_DB }).motors)[0]!,
+        { catalogue: MOTOR_DB }).dbMatch?.motorId === m.motorId)!;
+    const match = cdx1MotorName(cdx1Motor(row)), maker = rasaeroManufacturerAbbrev(row.manufacturerAbbrev);
+    const listed = match.kind === 'common' ? `${match.entry.name}  (${match.entry.maker})` : '';
+    const resave = async (text: string) => {
+      const file = importCdx1(withEngine(text), { catalogue: MOTOR_DB });
+      const [id, ref] = Object.entries(file.motors)[0]!;
+      expect(ref.cdx1SourceEngine).toBe(text);
+      const { motor } = await matchImportedMotor(ref, { catalogue: MOTOR_DB, exMotors: [], fetchSpec: async (r, delay) => curve(r, delay) });
+      expect(motor?.meta.motorId, text).toBe(row.motorId);
+      return exportCdx1({ ...design, tree: file.tree, motors: { [id]: toOrkMotor(motor!, undefined, () => []) } });
+    };
+    // v0.272 to v0.274 wrote this text into a file with RASAero's <CP>.
+    expect(await resave(`${row.designation}  (${maker})`)).toContain(`<SustainerEngine>${listed}</SustainerEngine>`);
+    // Three spaces, as one of RASAero's own spellings: not the app's text, so it stays.
+    expect(await resave(`${row.designation}   (${maker})`)).toContain(`<SustainerEngine>${row.designation}   (${maker})</SustainerEngine>`);
+  });
+
   it('CDX1-NAMES-1 round-trips a listed engine with its delay suffix and original maker text', async () => {
     const listed = MOTOR_DB.map(row => cdx1MotorName(cdx1Motor(row))).flatMap(match =>
       (match.kind === 'exact' || match.kind === 'common') && /-\d+$/.test(match.entry.name) ? [match.entry] : []);

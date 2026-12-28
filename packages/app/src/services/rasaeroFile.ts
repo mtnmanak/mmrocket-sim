@@ -3081,8 +3081,14 @@ export function cdx1EngineSlots({ tree, motors, engineExport, stageActiveness, n
     // Only a burnout-triggered motor has a delay this format can express; a
     // launch-stage motor, or any other ignition event, writes RASAero's own 0.
     if (!found) return { engine: null, ignitionDelay: 0 };
-    const original = validCdx1SourceEngine(found.cdx1SourceEngine) ? found.cdx1SourceEngine : undefined;
-    const match = !original && rasaeroNames ? cdx1MotorName(found) : undefined;
+    const fileText = validCdx1SourceEngine(found.cdx1SourceEngine) ? found.cdx1SourceEngine : undefined;
+    const listMatch = rasaeroNames ? cdx1MotorName(found) : undefined;
+    // The app's own files of v0.272 to v0.274 look like RASAero's (<CP>), with the app's designation as the motor's name.
+    // Where RASAero's list has a name for that motor, it replaces such a text; every other text of the file goes back as it stood.
+    const appsOwnText = fileText !== undefined && (listMatch?.kind === 'exact' || listMatch?.kind === 'common')
+      && fileText.trim() === `${found.designation}  (${rasaeroManufacturerAbbrev(found.manufacturer)})`;
+    const original = appsOwnText ? undefined : fileText;
+    const match = original ? undefined : listMatch;
     const listed = match?.kind === 'exact' || match?.kind === 'common' ? match.entry : undefined;
     const abbrev = listed?.maker ?? (!original && !rasaeroNames ? rasaeroManufacturerAbbrev(found.manufacturer) : null);
     const engine = original ?? (abbrev ? `${listed?.name ?? found.designation}  (${abbrev})` : null);

@@ -1,3 +1,4 @@
+import { polygonDiameterScale } from './polygonCanopy.js';
 import { noteField } from './noteField.js';
 import { cautionNote } from './importNotes.js';
 import { INITIAL_UNITS, noticeQuantity, type UnitSelection } from '../prefs/units.js';
@@ -1320,6 +1321,15 @@ export function differsFromCatalogue(tol: CatalogueTolerance, have: unknown, wan
   return false;
 }
 
+/**
+ * RKT-POLY-1: the catalogue gives a canopy with straight sides across its corners, and a RockSim file opens it as the round canopy of the
+ * same area. With the row's number of sides the two are one part, so its smaller diameter is no difference.
+ */
+function isRowsPolygon(node: ComponentNode, row: Preset, key: string, tol: CatalogueTolerance, have: unknown, want: unknown): boolean {
+  const scale = polygonDiameterScale(Number(row['sides']));
+  return node.type === 'parachute' && key === 'diameter' && scale < 1 && !differsFromCatalogue(tol, have, Number(want) * scale);
+}
+
 /** Plain words for a field, for a note — the key itself only for one the table does not know. */
 const wordsFor = (type: string, key: string): string => catalogueField(type, key)?.words ?? key;
 
@@ -1463,7 +1473,7 @@ export function catalogueDifferences(node: ComponentNode, row: Preset): Catalogu
     }
     // A blank Cd is the AUTOMATIC one, which a rated figure is meant to replace.
     const autoCd = key === 'cd' && have === undefined;
-    if (!autoCd && (have === undefined || !differsFromCatalogue(field.differs, have, want))) continue;
+    if (!autoCd && (have === undefined || !differsFromCatalogue(field.differs, have, want) || isRowsPolygon(node, row, key, field.differs, have, want))) continue;
     const take: Record<string, unknown> = { [key]: want };
     // A material is taken whole, its name with its density …
     const nameKey = MATERIAL_NAME_KEY.get(key);
@@ -1537,7 +1547,7 @@ function resolvePresetCandidates(
       if (have === undefined || want === undefined) continue;
       const tolerance = catalogueField(node.type, key)?.differs;
       if (!tolerance) continue; // A tube cut to length still has its stock diameter.
-      if (differsFromCatalogue(tolerance, have, want)) {
+      if (differsFromCatalogue(tolerance, have, want) && !isRowsPolygon(node, preset, key, tolerance, have, want)) {
         full = false;
         continue;
       }
@@ -1794,7 +1804,7 @@ export function applyPresetLinks(
         && !CANOPY_PAIR.every((k) => node[k] !== undefined)) continue;
       if (key === 'overrideMass') continue; // shared per-instance/retired-mass comparison below
       if (DENSITY_KEYS.has(key) && !byDensity) continue;
-      if (differsFromCatalogue(field.differs, have, value)) conflicts.push(field.words);
+      if (differsFromCatalogue(field.differs, have, value) && !isRowsPolygon(node, p, key, field.differs, have, value)) conflicts.push(field.words);
     }
     if (catalogueDifferences(node, p).some(d => d.key === 'overrideMass')) conflicts.push(wordsFor(node.type, 'overrideMass'));
     for (const [key, value] of Object.entries(patch)) {

@@ -1,5 +1,5 @@
 {
   "version": "0.275",
   "released": "2026-12-27",
-  "note": "Parachutes with straight sides from RockSim files land as fast as in RockSim. Save .CDX1 writes motor names that RASAero knows."
+  "note": "Parachutes with straight sides from RockSim files now have the area that RockSim uses. Save .CDX1 looks motor names up in RASAero's own list."
 }

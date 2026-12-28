@@ -1,3 +1,4 @@
+import { catalogueDifferences } from './presets.js';
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 import { OrkRocket, resetEngine, type ComponentNode } from '@online-openrocket/engine';
@@ -86,6 +87,24 @@ it.each([0, 30])('RKT-POLY-1 keeps known mass and area through a catalogue link 
   expect(device(r)['cd']).toBe(hole ? undefined : 1.4);
   expect(device(r)['diameter']).toBeCloseTo(0.6 / Math.sqrt(Math.PI), 12);
   expect(device(r)['spillHoleDiameter']).toBeCloseTo((hole ? hole / 1000 : 0.06) * Math.sqrt(2), 12);
+});
+
+it('RKT-POLY-1 counts the canopy as the catalogue part it names, measured across the corners', () => {
+  const part = (dia: number) => chute('1', '<PartMfg>Test</PartMfg><PartNo>Canopy</PartNo>')
+    .replace('<SideCount>0</SideCount>', '<SideCount>6</SideCount>').replace(/<Dia>[^<]*<\/Dia>/, `<Dia>${dia}</Dia>`)
+    .replace('<SpillHoleDia>30</SpillHoleDia>', '<SpillHoleDia>0</SpillHoleDia>');
+  const row = (sides?: number) => ({ kind: 'Parachute', manufacturer: 'Test', partNo: 'Canopy', description: '', diameter: 0.3, ...(sides ? { sides } : {}) });
+  const differs = (dia: number, sides?: number) => {
+    const r = importRkt(xml(part(dia)), { presets: [row(sides)] });
+    expect(device(r)['presetPartNo']).toBe('Canopy');
+    return { note: r.notes.some(n => /disagrees? with (its|their) catalogue row/.test(n) && n.includes('diameter')),
+      mark: catalogueDifferences(device(r), row(sides)).some(d => d.key === 'diameter') };
+  };
+  expect(differs(300, 6)).toEqual({ note: false, mark: false });
+  // Another size, another number of sides, or a round row: a difference, as before.
+  expect(differs(360, 6)).toEqual({ note: true, mark: true });
+  expect(differs(300, 4)).toEqual({ note: true, mark: true });
+  expect(differs(300)).toEqual({ note: true, mark: true });
 });
 
 it('RKT-POLY-1 distinguishes different canopy areas when comparing cluster children', () => {

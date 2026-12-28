@@ -1,4 +1,5 @@
 import { noteField } from './noteField.js';
+import { polygonDiameterScale } from './polygonCanopy.js';
 import { recordCurrentPlacement } from './legacyPositionCheck.js';
 import { appendNotes, cautionNote, flagNote, noteFlags, pluggedMotorText, tierLines, zeroBulkDensityNote, type ImportNote } from './importNotes.js';
 import { degreesFromRadians, finRotationForFile, validClockDegrees } from './fileAngles.js';
@@ -1578,8 +1579,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const statedDiameter = num(el, 'Dia', NaN) / LEN;
         const sides = integer(el, 'SideCount', NaN, nameOr(n, 'Parachute'));
         const polygon = Number.isSafeInteger(sides) && sides >= 3;
-        const diameterScale = polygon ? Math.sqrt(sides * Math.sin(2 * Math.PI / sides) / (2 * Math.PI)) : 1;
-        const diameter = Number.isFinite(statedDiameter) ? statedDiameter * diameterScale : 0.3;
+        const diameter = Number.isFinite(statedDiameter) ? statedDiameter * polygonDiameterScale(sides) : 0.3;
         n['diameter'] = diameter;
         const hole = num(el, 'SpillHoleDia', 0) / LEN;
         if (hole > 0) n['spillHoleDiameter'] = hole;
