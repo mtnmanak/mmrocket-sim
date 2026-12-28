@@ -2160,7 +2160,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     return false;
   });
   const moreRemovedMotors = removedMotorNotes.size - NOTE_NAME_LIMIT;
-  if (moreRemovedMotors > 0) notes.push(chargedNote(`And ${moreRemovedMotors} more removed-pod motor assignment${moreRemovedMotors === 1 ? ' was' : 's were'} omitted.`));
+  if (moreRemovedMotors > 0) notes.push(chargedNote(`${moreRemovedMotors} more ${moreRemovedMotors === 1 ? 'motor on a removed pod was' : 'motors on removed pods were'} left out.`));
   const acceptedSets = new Set(allEngineSets);
   const simulationSets = new Map([...rawSimulationSets].map(([s, sets]) => [s, sets.filter(e => acceptedSets.has(e))]));
   const motorIndex = resolvedRocksimMotorIndex(doc, design, rawSimulationSets);
@@ -3225,7 +3225,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (choseFromSeveralMounts.has(es)) {
           const serial = routingSerial(es, 'MountSerialNo');
           const mount = movedSets.get(es)!;
-          const number = serial ? ` (mount number “${noteField(serial)}” does not exist)` : '';
+          const number = serial ? ` (number “${noteField(serial)}” is not a motor mount in this file)` : '';
           cautionNote(mountNotes, 'I12.mount-chosen', chargedNote(`Motor “${noteField(ref.designation)}”: the file does not say which motor mount it belongs in${number}. `
             + `The app put it in “${noteField(nameOr(mount, 'Motor mount'))}”, but other mounts were free. Check that this is the right mount before flying.`));
         }
@@ -3744,7 +3744,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       // S1b-8: this is a limit of the configuration's evidence, independent of the launch settings applied.
       const omitted = sources.length - MAX_STATED_GUIDES;
       if (omitted > 0) cautionNote(site.notes, 'I24.guide-record-limit',
-        `This configuration stands for ${sources.length} RockSim simulations. The app compares the guide lengths of the first ${MAX_STATED_GUIDES} only. Check the guide length of the other ${omitted} before flying.`);
+        `This configuration stands for ${sources.length} RockSim simulations. The app compares the guide lengths of the first ${MAX_STATED_GUIDES} only. Check the guide length of the other ${omitted === 1 ? 'one' : omitted} before flying.`);
     }
     chargeNoteLines(site.notes);
     configNotes[config.id] = [...new Set([...configNotes[config.id]!, ...site.notes])];

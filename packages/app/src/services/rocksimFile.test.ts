@@ -1364,7 +1364,7 @@ describe('RockSim export → import round trip', () => {
     const r = importRkt(xml);
     const mass = flatten(r.tree.components).find((c) => c.type === 'masscomponent')!;
     expect(mass['mass']).toBeCloseTo(0.02, 9);
-    expect(r.notes.join(' ')).toMatch(/flattened/);
+    expect(r.notes).toContain('The parts of sub-assembly “Bay” were added directly to the part that holds it.');
   });
 
   it('keeps a streamer with RockSim’s default 0.75 cd on auto', () => {

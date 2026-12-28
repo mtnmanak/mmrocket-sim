@@ -147,7 +147,7 @@ it('S1b-b4 names a fallback mount when several mounts were available', () => {
   const mount = flatten(r.tree.components).find(n => n.id === Object.values(r.motors)[0]?.mountId);
   expect(mount?.name).toBe('Outboard');
   expect(auditLines(r, 'I12.mount-chosen')).toEqual([
-    'Motor “Test motor”: the file does not say which motor mount it belongs in (mount number “99” does not exist). The app put it in “Outboard”, but other mounts were free. Check that this is the right mount before flying.',
+    'Motor “Test motor”: the file does not say which motor mount it belongs in (number “99” is not a motor mount in this file). The app put it in “Outboard”, but other mounts were free. Check that this is the right mount before flying.',
   ]);
 });
 
@@ -275,9 +275,9 @@ it('Claude D5 bounds removed-pod motor assignments across loose and stored recor
   const pod = `<ExternalPod><Name>Gone pod</Name><Removed>1</Removed><AttachedParts>${auditMount(9, 'Gone mount', 0)}</AttachedParts></ExternalPod>`;
   const sets = Array.from({ length: 7 }, (_, i) => auditEngine(9, `Removed motor ${i + 1}`, 'Fixture')).join('');
   const r = importRkt(file(pod, motor() + stageEngines(sets)).replace('<SimulationResultsList>', sets + '<SimulationResultsList>'));
-  const receipt = r.notes.filter(line => /assigned to mount serial|more removed-pod motor assignments/.test(line));
+  const receipt = r.notes.filter(line => /assigned to mount serial|more motors on removed pods/.test(line));
   expect(receipt).toHaveLength(6);
-  expect(receipt.join(' ')).toMatch(/Removed motor 1.*Removed motor 5.*2 more removed-pod motor assignments/);
+  expect(receipt.join(' ')).toMatch(/Removed motor 1.*Removed motor 5.*2 more motors on removed pods were left out/);
   expect(receipt.join(' ')).not.toMatch(/Removed motor [67]/);
   expect(Object.values(r.motors).map(ref => ref.designation)).toEqual(['A8']);
 });

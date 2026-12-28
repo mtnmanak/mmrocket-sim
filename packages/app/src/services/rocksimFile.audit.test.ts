@@ -34,16 +34,19 @@ describe('RockSim audit regressions', () => {
     const file = xml('').replace('<Stage3Parts>', `<Stage3Parts>${wrapper}${fins}${wrapper ? '</Unknown>' : ''}`);
     expect(() => importRkt(file)).toThrow(/parts.*limit|limit.*parts|2,000/i);
   }, 30_000);
-  it('collapses fin attachment cautions to one count with every affected set', () => {
+  it('collapses fin attachment cautions to one count, naming five sets and counting the rest', () => {
     const fins = Array.from({ length: 6 }, (_, i) => `<FinSet><Name>Wing${i}</Name><AttachedParts><Ring><Name>Ring${i}</Name></Ring></AttachedParts></FinSet>`).join('');
     const result = importRkt(xml(fins));
     const notes = result.noteTiers?.filter(n => n.kind === 'I03.fin-attached') ?? [];
     expect(notes).toHaveLength(1);
     expect(notes[0]!.tier).toBe('caution');
     expect(notes[0]!.text).toContain('6 fin sets');
-    for (let i = 0; i < 6; i++) {
+    // Dec26:S1b-g4 sibling: no list of names without an end; the count above covers all six.
+    for (let i = 0; i < 5; i++) {
       expect(notes[0]!.text).toMatch(new RegExp(`Wing${i}.*?Ring${i}`));
     }
+    expect(notes[0]!.text).not.toContain('Wing5');
+    expect(notes[0]!.text).toMatch(/1 more/);
   });
   it('includes dropped fins in the combined retained-part limit', () => {
     const file = xml('').replace('<Stage3Parts>', '<Stage3Parts>' + '<FinSet/>'.repeat(MAX_DESIGN_PARTS - 1));
