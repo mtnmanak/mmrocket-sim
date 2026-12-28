@@ -23,7 +23,7 @@ import { Modal } from './Modal.js';
 import { UnitChip } from './UnitChip.js';
 import {
   launchGuideExplanation, aeroModelLabel, branchEndingText, deploymentVerdict, openingVerdict, descentVerdict, formatRunLabel, formatRunStability, formatRunWhen, formatRunWhenProse, describeRunChanges,
-  ROLL_RATE_MEANINGFUL_RAD_S, missedDeploymentWithUnavailableSpeed, runLabelText, runHasCaution, runHasDanger, runSafetyLimitsDisclosure, runStoppedEarly,
+  ROLL_RATE_MEANINGFUL_RAD_S, displayRunLoadout, missedDeploymentWithUnavailableSpeed, runDisplayManufacturer, runLabelText, runHasCaution, runHasDanger, runSafetyLimitsDisclosure, runStoppedEarly,
   isStabilityCaution, runStabilityState, WIND_BLOWS_TOWARD_DEG,
   storedDeploymentSpeedLabel, type DeploymentReport, type DeploymentVerdict, type SimRun,
 } from '../services/simReport.js';
@@ -245,7 +245,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
     && value !== false && value !== 'caution' && value !== 'under' && value !== 'over' && value !== 'short-ok' ? null : value;
   const safeDeployment = visibleCheck(deploymentVerdict(run));
   const motorScope = motorCountScope(run);
-  const reportedMotor = open ? reportedLaunchMotor(run) : '';
+  const reportedMotor = open ? reportedLaunchMotor(displayRunLoadout(run)) : '';
   const mixedBatch = run.motorConfig?.startsWith('mixed ') === true;
   const candidateOnly = open && !mixedBatch && hasKeptBatchMotors(run);
   const motorMetadataLabel = (label: string) => candidateOnly ? `${label} (Batch candidate)`
@@ -556,7 +556,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
               {reportedMotor && <Row label="Reported motor" value={reportedMotor} />}
               <Row label={mixedBatch ? 'Motor diameter (first Batch candidate group)' : motorMetadataLabel('Motor diameter')}
                 value={Number.isFinite(run.motorDiameterMm) ? noticeQuantity('motorDimensions', run.motorDiameterMm! / 1000, prefs.units) : '—'} />
-              <Row label={motorMetadataLabel('Manufacturer')} value={run.manufacturer || '—'} />
+              <Row label={motorMetadataLabel('Manufacturer')} value={runDisplayManufacturer(run) || '—'} />
               <Row label={motorMetadataLabel('Motor type')} value={run.motorType || '—'} />
               <Row label={motorMetadataLabel('Propellant')} value={run.propellant || '—'} />
               <Row label={motorMetadataLabel('Motor case')} value={run.motorCase || '—'} />

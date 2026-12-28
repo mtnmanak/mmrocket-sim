@@ -8,9 +8,23 @@ import { exportOrk, importOrk } from './orkFile.js';
 import { exportRkt, importRkt } from './rocksimFile.js';
 import { cdx1SurfaceFinish, exportCdx1, importCdx1 } from './rasaeroFile.js';
 import { physicsRevisionsFor } from './simReport.js';
+import { formatWarningText } from './simWarnings.js';
 import { defaultTree, duplicateNode, findNode, isPristineDefault, makeNode, updateSubtreeNodes } from '../tree/treeModel.js';
 import { sanitizeTree } from '../tree/sanitize.js';
 import { customSurfaceRoughnessLimit, hasSurfaceFinish, surfaceRoughnessOf } from '../tree/schema.js';
+
+it('S4a-g3 displays the stored roughness and preset in micrometres when the bore limit is exceeded', () => {
+  const lug: ComponentNode = { type: 'launchlug', name: '[Guide] Lug', length: 0.05,
+    outerRadius: 0.0035, thickness: 0.001, finish: 'roughunfinished', surfaceRoughness: 400e-6 };
+  const host: ComponentNode = { type: 'bodytube', length: 0.5, outerRadius: 0.02, thickness: 0.001, children: [lug] };
+  const model = OrkRocket.buildTree({ components: [host] });
+  try {
+    const raw = model.staticInfo().warningTexts.find(note => note.includes('invalid custom surface roughness'))!;
+    expect(raw).toMatch(/invalid custom surface roughness .+ m\. Using the surface finish preset \(.+ m\) instead\./);
+    expect(formatWarningText(raw)).toBe('[Guide] Lug: invalid custom surface roughness 400 \u00b5m. Using the surface finish preset (250 \u00b5m) instead. Check the part\'s custom roughness.');
+    expect(lug.surfaceRoughness).toBe(400e-6);
+  } finally { model.release(); }
+});
 
 it.each([[390e-6, undefined], [450e-6, undefined], [390e-6, 0.006], [450e-6, 0.006]] as const)(
   'Dec21:S4a-g2 matches the kernel for a tube fin that inherits its wall (%s m roughness, %s m radius)', (roughness, outerRadius) => {

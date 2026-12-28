@@ -4,7 +4,7 @@ import { Modal } from './Modal.js';
 import { Note } from './Note.js';
 import { WeatherCredit } from './WeatherCredit.js';
 import { handoffFocus, handoffFocusAfterCommit } from './useFocusHandoff.js';
-import { formatRunLabel, describeRunChanges } from '../services/simReport.js';
+import { formatRunLabel, describeRunChanges, LEGACY_RUN_MATCH_UNCHECKED } from '../services/simReport.js';
 import { flightDataBundleContents, flightDataBundleFiles, flightDataBundleLongitudeComparison, flightDataBundleWeatherCredit, type FlightDataBundleInput } from '../services/flightDataBundle.js';
 import { readDecimal, siToUi, uiToSi } from '../prefs/units.js';
 import { displayUnitDraft, type UnitDraft } from '../prefs/unitDraft.js';
@@ -119,7 +119,8 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
       <Note tier={source.changedSince?.length || longitudeComparison === 'different' ? 'caution' : 'information'} as="p">
         The design file is the current design.
         {source.changedSince === null ? ' Whether its simulation-relevant inputs match this run is unknown.' : source.changedSince.length
-          ? ` ${describeRunChanges(source.changedSince, 'since this run')}; its results describe the earlier rocket.`
+          ? ` ${describeRunChanges(source.changedSince, 'since this run')}${source.changedSince.includes(LEGACY_RUN_MATCH_UNCHECKED)
+            ? '.' : '; its results describe the earlier rocket.'}`
           : ' Simulation-relevant inputs match the selected run; this comparison excludes site longitude and design names or appearance.'}
         {longitudeComparison === 'different' && " The current design's site longitude differs from the selected run's recorded site."}
         {' '}The app does not retain an earlier design file with each run.

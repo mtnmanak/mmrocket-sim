@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import { flushTestAutosave } from '../appTestAutosave.js';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { StrictMode, act } from 'react';
 import { strFromU8, unzipSync } from 'fflate';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { IgnitionEvent, MotorSpec, RocketTree } from '@online-openrocket/engine';
+import { OrkRocket, type ComponentNode, type IgnitionEvent, type MotorSpec, type RocketTree } from '@online-openrocket/engine';
 import { PrefsProvider, usePrefs } from '../prefs/PrefsContext.js';
 import { uiToSi } from '../prefs/units.js';
 import { appendRunComment, type DesignMatchKey, type SimRun } from '../services/simReport.js';
@@ -34,6 +35,8 @@ import { asymmetricThrustWarnings } from '../services/asymmetricThrust.js';
 import { balanceMotor, balanceTree } from '../services/asymmetricThrust.testSupport.js';
 import { motorFitWarnings } from '../services/motorFitWarnings.js';
 import * as designFingerprint from '../services/designFingerprint.js';
+import { importOrk } from '../services/orkFile.js';
+import { loadCatalogueMotor } from '../services/motorMatch.js';
 
 /**
  * THE DIALOG AROUND A SWEEP — what BatchSimulate does with the rows, the
@@ -1584,6 +1587,43 @@ it('Dec21:S3a-6 names rejected recovery checks and exposes their details in the 
     expect(tr.querySelector('button[aria-label^="Open "]')).toBeNull();
   }
 });
+
+it('BX26-15 shows the real missed-main Caution alongside an accepted sweep verdict', async () => {
+  const { runBatchSweep: fly } = await vi.importActual<typeof import('../services/batchSweep.js')>('../services/batchSweep.js');
+  const { tree } = importOrk(readFileSync('src/data/examples/dual-deploy.ork'));
+  const chutes: ComponentNode[] = [];
+  const findChutes = (nodes: ComponentNode[]) => {
+    for (const node of nodes) {
+      if (node.type === 'parachute') chutes.push(node);
+      findChutes(node.children ?? []);
+    }
+  };
+  findChutes(tree.components);
+  const main = chutes.find(chute => chute.deployEvent === 'altitude')!;
+  const drogue = chutes.find(chute => chute.deployEvent === 'apogee')!;
+  main.deployAltitude = 3000;
+  drogue.diameter = 36 * 0.0254;
+  const mountId = treeModel.motorMounts(tree)[0]!.id!;
+  const target = { ...MOUNTS[0]!, id: mountId, diameterMm: 29 };
+  const candidate = MOTOR_DB.find(entry => entry.manufacturerAbbrev === 'AeroTech' && entry.designation === 'H128W')!;
+  const motor = (await loadCatalogueMotor('AeroTech', 'H128W', 8))!;
+  const rocket = OrkRocket.buildTree(treeModel.engineTree(tree));
+  try {
+    const flown = await fly({ tree, info: rocket.staticInfo(), mounts: [target], target, candidates: [candidate], splits: [],
+      assignedMotors: {}, assignedMountMotors: {}, assignedMotorIds: {}, assignedIgnitions: {}, autoDelay: false, model: 'kbf',
+      launch: DEFAULT_CONDITIONS, rocketName: tree.name! }, { signal: new AbortController().signal },
+      { fetchSpec: async () => motor.spec, nozzleFor: async () => null, yieldToUi: async () => {} });
+    expect(flown.rows[0]?.run?.commentTypes).toContain('recovery-missed');
+    sweep.mockResolvedValue(flown);
+    mount();
+    await start();
+    const verdict = bodyRows()[0]?.lastElementChild;
+    expect(verdict?.textContent).toContain('\u2713 accepted');
+    expect([...verdict!.querySelectorAll('.message-caution')].map(note => note.textContent))
+      .toContainEqual(expect.stringContaining('did not open in flight'));
+    expect(host.textContent).toContain('1 met your criteria');
+  } finally { rocket.release(); }
+}, 30000);
 
 it('Dec21:S3a-6 names recorded guidance failures on a row that passes Batch and labels the exported flags', async () => {
   localStorage.setItem('online-openrocket.batch-criteria.v1', JSON.stringify({ minRodExit: 12, minThrustToWeight: 3 }));

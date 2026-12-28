@@ -164,7 +164,7 @@ import {
 } from './services/session.js';
 import {
   AERO_MODEL_CHANGED, BARROWMAN_TRANSONIC_MARGIN_NOTE, aeroModelLabel, barrowmanMach2Evidence, changedSinceRun,
-  currentModelLabel, formatFlightChartLabel, formatRunWhenProse, formatStability, describeRunChanges,
+  currentModelLabel, formatFlightChartLabel, formatRunWhenProse, formatStability, describeRunChanges, LEGACY_RUN_MATCH_UNCHECKED,
   delaysAtCurrentMounts, hasAerodynamicForce, hasLoadedCg, mainFlightStoppedClimbing, previousAutoDelayRuns, shownStability, replayMountsForRun, runMatchesDesign, runMatchesModel, runMatchesReplayDesign, runMatchesSessionDesignKey,
   runStoppedEarly, storedSimCost,
   type DesignMatchKey, type MotorMeta, type SimRun,
@@ -7290,8 +7290,8 @@ export function App() {
             // because one of the three labels is itself plural.
             <div className="file-note file-note-warn">
               These numbers were <strong>flown {formatRunWhenProse(lastRun.when)}</strong>, and{' '}
-              <strong>{describeRunChanges(changedSinceNonModel)}</strong> — they describe the
-              rocket as it was then, not the one you have now.
+              <strong>{describeRunChanges(changedSinceNonModel)}</strong>{changedSinceNonModel.includes(LEGACY_RUN_MATCH_UNCHECKED)
+                ? '.' : ' \u2014 they describe the rocket as it was then, not the one you have now.'}{' '}
               Press <strong>Launch</strong> to fly the current design.
             </div>
           )}
@@ -7388,7 +7388,9 @@ export function App() {
                     : currentMatchKey && changedSinceRun(lastRun, currentMatchKey)?.length === 0
                       && !runMatchesDesign(lastRun, currentMatchKey)
                       ? ' Plots cannot be redrawn because the app now orders simultaneous events differently from the version that flew this run.'
-                      : ' This run no longer matches the design, so its plots cannot be redrawn for it.'}
+                      : changedSinceNonModel.includes(LEGACY_RUN_MATCH_UNCHECKED)
+                        ? ' The app cannot check the design match for this older run, so it cannot redraw its plots.'
+                        : ' This run no longer matches the design, so its plots cannot be redrawn for it.'}
                 </p>
                 {canShowCharts(lastRun) && (
                   <button className="file-btn file-btn-primary" disabled={reflying !== null || simulating}

@@ -23,7 +23,7 @@ import { loadoutBatch, recordedConfiguration, runConfigurationHeading } from './
 import { dataHeader, displayMaxDiameter, exportSvgAttribute } from './schematicExport.js';
 import { surfaceOmissionNotes } from './meshExportNotes.js';
 import { aeroModelLabel, commentsOf, formatRunStability, formatRunWhenProse, describeRunChanges, isStabilityCaution, missedDeploymentWithUnavailableSpeed, runSafetyLimitsDisclosure, withoutUnavailableSafetyComments,
-  reconcileRunStability, runLabelText, runStabilityState,
+  displayRunLoadout, LEGACY_RUN_MATCH_UNCHECKED, reconcileRunStability, runDisplayManufacturer, runLabelText, runStabilityState,
   storedDeploymentSpeedLabel, branchEndingText, deploymentSpeedBasisLabel,
   type DesignStaticInfo, type DeploymentReport, type SimRun, type StabilityUnit,
   mainFlightStoppedClimbing } from './simReport.js';
@@ -245,7 +245,10 @@ export function designPrintHtml(input: DesignPrintInput): string {
     }
     if (run.importedSummary) body.push(note('Imported summary. Design match and safety are unknown; only the file’s recorded predictions are shown.', 'caution'));
     else if (input.changedSince === null) body.push(note('Design match unknown. These stored results cannot establish a match with the current design.', 'caution'));
-    else if (input.changedSince.length) body.push(note(`${describeRunChanges(input.changedSince, 'since this flight')}. Its results describe the earlier rocket and conditions.`, 'caution'));
+    else if (input.changedSince.length) {
+      const earlier = input.changedSince.includes(LEGACY_RUN_MATCH_UNCHECKED) ? '' : ' Its results describe the earlier rocket and conditions.';
+      body.push(note(`${describeRunChanges(input.changedSince, 'since this flight')}.${earlier}`, 'caution'));
+    }
     else body.push(p('This flight matches the current design, motors, conditions and model.'));
     const unavailableDelay = unavailableBatchDelayText(run) ?? missingLaunchLoadoutDelayText(run);
     if (unavailableDelay) body.push(note(unavailableDelay, 'caution'));
@@ -352,7 +355,7 @@ function flightCardHeader(run: SimRun): string {
   const motorName = text(runMotorName(run));
   const named = (run.motorConfig ?? '').startsWith('mixed')
     && text(run.manufacturer).split('+').every(m => motorName.includes(`${m} `));
-  const motor = (run.batch !== true ? flownLoadoutText(run) : null)
-    ?? ([named ? '' : text(run.manufacturer), motorName].filter(Boolean).join(' ') || 'Unknown motor');
+  const motor = (run.batch !== true ? flownLoadoutText(displayRunLoadout(run)) : null)
+    ?? ([named ? '' : runDisplayManufacturer(run), motorName].filter(Boolean).join(' ') || 'Unknown motor');
   return [text(run.rocket), motor, `flown ${formatRunWhenProse(run.when)}`].filter(Boolean).join(' — ');
 }

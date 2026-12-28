@@ -204,13 +204,14 @@ export function loadRuns(): SimRun[] {
         || !r.launchGuideDesignValues.every(key => key === 'cg' || key === 'cp' || key === 'stability')) {
         delete r.launchGuideDesignValues;
       }
-      for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'motorDisplayName', 'importedRunId', 'delayMountId', 'motorId'] as const) {
+      for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'motorDisplayName', 'motorDisplayManufacturer', 'importedRunId', 'delayMountId', 'motorId'] as const) {
         if (typeof r[key] !== 'string') delete r[key];
       }
       if (!validConfigId(r.flightConfigId)) delete r.flightConfigId;
       if (!validMotorMountPath(r.mountPath)) delete r.mountPath;
       if (!validRunDesignFingerprint(r.designFingerprint)) delete r.designFingerprint;
       if (r.motorDisplayName !== undefined && !r.motorDisplayName.trim()) delete r.motorDisplayName;
+      if (r.motorDisplayManufacturer !== undefined && !r.motorDisplayManufacturer.trim()) delete r.motorDisplayManufacturer;
       if (r.importedSummary === true) {
         if (r.importedRunId) r.importedRunId = boundedOrkRunId(r.importedRunId);
         const base = boundedOrkRunId(r.id);

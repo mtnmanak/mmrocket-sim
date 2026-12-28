@@ -153,6 +153,10 @@ describe('warningKeysCell', () => {
 });
 
 describe('formatWarningText (static warnings from staticInfo)', () => {
+  it('S4a-g3 also accepts exponent notation from the kernel', () => {
+    expect(formatWarningText('Fin: invalid custom surface roughness 4.0E-4 m. Using the surface finish preset (2.5E-4 m) instead.'))
+      .toContain('400 \u00b5m. Using the surface finish preset (250 \u00b5m)');
+  });
   it('turns the DebugTranslator token into the app\'s own label', () => {
     expect(formatWarningText('[Warning.DISCONTINUITY]:  "Nose cone", "Body tube"'))
       .toBe(`${WARNING_LABEL['DISCONTINUITY']} — : "Nose cone", "Body tube"`);

@@ -222,9 +222,10 @@ it('retains purchase names on new exported rows and the original name on old row
 
 it.each(['  ', { toString: null }])('falls back to the existing motor name for unreadable purchase name %j', bad => {
   clearRuns();
-  addRun(mkRun('bad-name', { motorDisplayName: bad as string }));
+  addRun(mkRun('bad-name', { motorDisplayName: bad as string, motorDisplayManufacturer: bad as string }));
   const [restored] = loadRuns();
   expect(restored).not.toHaveProperty('motorDisplayName');
+  expect(restored).not.toHaveProperty('motorDisplayManufacturer');
   expect(runsToCsv([restored!])).toContain('C6');
 });
 
