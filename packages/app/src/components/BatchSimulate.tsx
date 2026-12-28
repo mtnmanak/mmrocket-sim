@@ -55,7 +55,7 @@ import { captureExportDownloadFallback, downloadBlob } from '../services/saveFil
 import { batchMatchingMounts, batchMountDisclosure, batchTargetIgnition, batchTargetsDefault, type BatchUnmatchedRefs } from '../services/batchMountDisclosure.js';
 import { flightWarningCode, formatWarning, LATE_IGNITION_CODE } from '../services/simWarnings.js';
 import { batchRingSplits, batchRingSubset } from '../services/batchRing.js';
-import { FLIGHT_SETUP_CAUTIONS, NOTE_TYPES } from '../services/noteTypes.js';
+import { FLIGHT_SUMMARY_CAUTIONS, NOTE_TYPES } from '../services/noteTypes.js';
 import { flightNotes } from '../services/flightNotes.js';
 import { batchLoadoutText, batchMotorConfigLabel, candidateDelayText, LOADOUT_UNAVAILABLE, nonFlightDelayLabels, SAME_MOTOR_CONFIG_LABEL, validBatchMounts } from '../services/batchLoadout.js';
 import { knownUnlitIgnition } from '../services/ignitionEvent.js';
@@ -1350,8 +1350,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                   const commentTypes = available && commentTypesOf(available);
                   const rowCautions = available ? commentsOf(available).filter(({ level }, i) => {
                     const type = commentTypes?.[i];
-                    return level === 'caution' && (FLIGHT_SETUP_CAUTIONS.includes(type ?? '')
-                      || type === 'recovery-missed' || type === 'opening-speed' || type === 'drogue-descent');
+                    return level === 'caution' && (FLIGHT_SUMMARY_CAUTIONS.includes(type ?? '')
+                      || type === 'opening-speed' || type === 'drogue-descent');
                   }) : [];
                   const hasDanger = run && runHasDanger(run);
                   const rowDangers = run && (hasDanger || failed.includes('danger')) ? batchDangerDetails(run, prefs.units, failed, stability) : [];

@@ -6,7 +6,7 @@ import { noSavedConfigurationsText, overrideFor } from '../services/flightState.
 import { deploymentTuple } from '../services/foreignConfigLayers.js';
 import { describeFlownDeployment } from '../services/flightOverrideSummary.js';
 import { CHARGE_ROLES, chargePlan, chargeRoleLabel, deploymentChargeDetails, recoveryDeviceNames } from '../tree/deploymentCharges.js';
-import { FLIGHT_SETUP_CAUTIONS } from '../services/noteTypes.js';
+import { FLIGHT_SUMMARY_CAUTIONS } from '../services/noteTypes.js';
 import { LaunchOverrideWarning, type LaunchOverrideProps } from './LaunchOverrideWarning.js';
 import { GroundWindNote } from './GroundWindNote.js';
 import { useId, useMemo, useRef } from 'react';
@@ -231,7 +231,7 @@ export function FlyScreen({ tree, recoveryDeployments, info, run, motorLabel, mo
                 ...w, label: [w.label, w.detail].filter(Boolean).join(' '),
                 content: <><strong>{w.label}.</strong> {w.detail}</>,
               })),
-              ...(flightNoteData?.comments ?? []).filter(c => FLIGHT_SETUP_CAUTIONS.includes(c.type ?? '')
+              ...(flightNoteData?.comments ?? []).filter(c => FLIGHT_SUMMARY_CAUTIONS.includes(c.type ?? '')
                 || (c.tier === 'danger' && !warningTexts.has(c.text)))
                 .map(c => ({ ...c, label: c.text, content: c.text })),
             ]} />

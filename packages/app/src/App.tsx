@@ -15,7 +15,7 @@ import { designPrintHtml } from './services/designPrintReport.js';
 import { displayMaxDiameter } from './services/schematicExport.js';
 import { designCdOf } from './services/designCd.js';
 import { LaunchOverrideWarning } from './components/LaunchOverrideWarning.js';
-import { describeFlightOverrides, recordFlightOverrides, type FlightOverrideSummary } from './services/flightOverrideSummary.js';
+import { automaticIgnitionAtLaunch, describeFlightOverrides, recordFlightOverrides, type FlightOverrideSummary } from './services/flightOverrideSummary.js';
 import { flightVitals } from './services/flightVitals.js';
 import { DesignConfirms } from './components/DesignConfirms.js';
 import { RecentDesignsDialog } from './components/RecentDesignsDialog.js';
@@ -2076,6 +2076,8 @@ export function App() {
   const flightTree = useMemo(() => ({ ...withoutWarningAcks(tree), components: flightState.tree.components }), [tree, flightState.tree.components]);
   const mountsWithIgnitionSource = useMemo(() => new Set(mounts
     .filter(mount => hasIgnitionSourceStage(flightTree, mount.id!)).map(mount => mount.id!)), [mounts, flightTree]);
+  const launchClockOverrides = useMemo(() => new Set(Object.keys(activeOverrides.ignitions ?? {})
+    .filter(id => automaticIgnitionAtLaunch(flightTree, id))), [activeOverrides.ignitions, flightTree]);
   const assigned = useMemo(() => assignedMotorsOf(flightState.mountMotors, mounts), [flightState.mountMotors, mounts]);
   const nozzleRevision = useSyncExternalStore(subscribeNozzleDb, nozzleDbRevision);
   const mountedMotorRecords = useMemo(() => Object.values(mountMotors), [mountMotors]);
@@ -7085,6 +7087,7 @@ export function App() {
                         override={overrideFor(activeOverrides.ignitions, m.id!)}
                         overrideLabel={overrideScopeLabel} isStaged={isStaged}
                         withoutSourceStage={!mountsWithIgnitionSource.has(m.id!)}
+                        automaticAtLaunch={launchClockOverrides.has(m.id!)}
                         missingCharge={event => missingIgnitionCharge(flightTree, m.id!, event, installedAssigned, undefined, ignitionCharges)}
                         onEdit={(scope, tuple, numeric) => editIgnition(m.id!, tuple, scope, numeric)}
                         onEditStart={beginFlightEdit}

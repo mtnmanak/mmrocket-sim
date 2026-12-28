@@ -2303,7 +2303,7 @@ describe('describeFile: the motor-independent fragment', () => {
         // Dec21:BX-22. Normalize the settings and evidence from the one 1828.8 mm guide.
         expect(xml.match(/<launchrodlength>[^<]+<\/launchrodlength>/g)).toEqual(['<launchrodlength>1.8288</launchrodlength>']);
         xml = xml.replace('<launchrodlength>1.8288</launchrodlength>', '<launchrodlength>1</launchrodlength>');
-        expect(importOrk(xml).configs[0]?.statedGuides).toEqual([{ simulation: 1, lengthM: 1.8288 }]);
+        expect(importOrk(xml).configs[0]?.statedGuides).toEqual([{ simulation: 1, lengthM: 1.8288, originalFile: true }]);
         const guideAttribute = / mmrsim-stated-guides="[^"]+"/g;
         expect(xml.match(guideAttribute)).toHaveLength(1);
         xml = xml.replace(/\n +<name mmrsim-stated-guides="[^"]+"><\/name>/, '').replace(guideAttribute, '');

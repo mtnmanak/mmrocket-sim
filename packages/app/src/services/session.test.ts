@@ -84,6 +84,8 @@ it.each([[{}], [12], [[12]]])('r3 drops malformed configuration note arrays %j a
 
 it.each([[{}], [[{ simulation: 1, lengthM: -0.09 }]],
   [[{ simulation: 1, lengthM: 'Infinity' }]], [[{ simulation: 1, lengthM: '2' }]],
+  [[{ simulation: 1, lengthM: 1, name: 7 }]], [[{ simulation: 1, lengthM: 1, name: 'Rocket|Test' }]],
+  [[{ simulation: 1, lengthM: 1, name: 'X'.repeat(801) }]], [[{ simulation: 1, lengthM: 1, originalFile: false }]],
   [Array.from({ length: 257 }, (_, i) => ({ simulation: i + 1, lengthM: 1 }))]])(
   'Dec21:BX-22 drops invalid guide records on restore', statedGuides => {
     localStorage.setItem('online-openrocket.session.v1', JSON.stringify({
@@ -103,11 +105,12 @@ it('Dec21:BX-22 saves RockSim guide evidence in session recovery and the .ork in
   expect(session.savedConfigs?.[0]?.statedGuides).toEqual(config.statedGuides);
   const backup = autosavedDesignFile()!;
   expect(backup.ork).toBe(true);
-  expect(importOrk(backup.data as string).configs[0]?.statedGuides).toEqual(config.statedGuides);
+  const carried = config.statedGuides.map(guide => ({ ...guide, originalFile: true }));
+  expect(importOrk(backup.data as string).configs[0]?.statedGuides).toEqual(carried);
   const xml = exportOrk({ name: 'Shared', tree, configs: exportConfigs(session.savedConfigs!, tree, () => []) });
   const shared = importOrk(await decodeShareFragment(await encodeShareFragment(xml)));
   expect(shared.configs[0]?.name).toBeNull();
-  expect(shared.configs[0]?.statedGuides).toEqual(config.statedGuides);
+  expect(shared.configs[0]?.statedGuides).toEqual(carried);
 });
 
 it.each(['save mark', 'nozzle label'])('restores a deep component tree with a %s', variant => {

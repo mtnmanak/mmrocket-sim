@@ -17,10 +17,10 @@ describe('launch override summary', () => {
   it('BX26-7 treats equal Automatic and Launch timers as equivalent only without a lower stage', () => {
     const launch = { event: 'launch', delay: 0 } as const;
     const automatic = { event: 'automatic', delay: 0 } as const;
-    expect(ignitionOverrideFliesDifferently(automatic, launch, true)).toBe(false);
-    expect(ignitionOverrideFliesDifferently(launch, automatic, true)).toBe(false);
-    expect(ignitionOverrideFliesDifferently(automatic, launch, false)).toBe(true);
-    expect(ignitionOverrideFliesDifferently(automatic, { ...launch, delay: 1 }, true)).toBe(true);
+    expect(ignitionOverrideFliesDifferently(automatic, launch, false, true)).toBe(false);
+    expect(ignitionOverrideFliesDifferently(launch, automatic, true, true)).toBe(false);
+    expect(ignitionOverrideFliesDifferently(automatic, launch, false, false)).toBe(true);
+    expect(ignitionOverrideFliesDifferently(automatic, { ...launch, delay: 1 }, false, true)).toBe(true);
     expect(recordFlightOverrides(tree, { ignitions: { mount: launch } }, { mount: motor })).toEqual([]);
   });
   it.each([
@@ -220,7 +220,8 @@ describe('launch override summary', () => {
     const mount = { type: 'innertube' as const, id: 'mount', motorMount: true };
     const defaults: FlightTree = { components: kind === 'flat' ? [mount] : [
       { type: 'stage', id: 'top', children: kind === 'upper' ? [mount] : [] },
-      { type: 'stage', id: 'bottom', children: kind === 'parallel' ? [{ type: 'parallelstage', id: 'strap', children: [mount] }] : kind === 'bottom' ? [mount] : [] },
+      { type: 'stage', id: 'bottom', children: kind === 'parallel' ? [{ type: 'parallelstage', id: 'strap', children: [mount] }]
+        : kind === 'bottom' ? [mount] : [{ type: 'bodytube', id: 'bottom-body' }] },
     ], ignitionDefaults: { mount: { event: 'automatic', delay: 1 } } };
     const event = kind === 'upper' ? 'ejectioncharge' : 'launch';
     expect(describeFlightOverrides(defaults, { ignitions: { mount: { event, delay: 1 } } }, { mount: motor }, null, 'm') !== null)

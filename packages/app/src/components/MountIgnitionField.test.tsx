@@ -13,11 +13,12 @@ const noop = () => {};
 const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, '');
 
-function render(own: IgnitionTuple, override: IgnitionTuple | undefined, onEdit = noop, withoutSource = false) {
+function render(own: IgnitionTuple, override: IgnitionTuple | undefined, onEdit = noop, withoutSource = false,
+  automaticAtLaunch = withoutSource) {
   const host = document.createElement('div');
   const root = createRoot(host);
   act(() => root.render(<MountIgnitionField mountId="m" mountName="Mount" ownerKey="a" own={own} override={override}
-    overrideLabel="Override for “A” only" isStaged={false} withoutSourceStage={withoutSource}
+    overrideLabel="Override for “A” only" isStaged={false} withoutSourceStage={withoutSource} automaticAtLaunch={automaticAtLaunch}
     onEdit={onEdit} onEditStart={noop} onEditEnd={noop}
     onEditCancel={noop} onReset={noop} />));
   const status = [...host.querySelectorAll('p')].find(p => p.textContent?.includes('Ignition:'))!;
@@ -30,6 +31,14 @@ function render(own: IgnitionTuple, override: IgnitionTuple | undefined, onEdit 
  * differently from the mount's own setting, the Launch warning's comparison.
  */
 describe('the motor card’s ignition status', () => {
+  it('BX26-7 treats a launch override as equivalent even when a strap-on can supply an ignition event', () => {
+    const { status, unmount } = render({ event: 'automatic', delay: 0 }, { event: 'launch', delay: 0 }, noop, false, true);
+    try {
+      expect(status.classList.contains('message-caution')).toBe(false);
+      expect(status.textContent).toContain('flies the same as the own setting');
+    } finally { unmount(); }
+  });
+
   it.each([[75, 75.5], [1199.75, 1200], [1250, 1250]])('Dec21:S3c-9 increments a %s s delay without shortening it', (delay, expected) => {
     const onEdit = vi.fn();
     const { host, unmount } = render({ event: 'launch', delay }, undefined, onEdit);
@@ -45,7 +54,7 @@ describe('the motor card’s ignition status', () => {
     const onEdit = vi.fn();
     function Editor() {
       const [own, setOwn] = useState<IgnitionTuple>({ event: 'launch', delay: start });
-      return <MountIgnitionField mountId="m" mountName="Mount" ownerKey="a" own={own} isStaged={false} withoutSourceStage
+      return <MountIgnitionField mountId="m" mountName="Mount" ownerKey="a" own={own} isStaged={false} withoutSourceStage automaticAtLaunch
         override={undefined} overrideLabel={null} onEdit={(_scope, tuple) => { setOwn(tuple); onEdit(tuple.delay); }}
         onEditStart={noop} onEditEnd={noop} onEditCancel={noop} onReset={noop} />;
     }

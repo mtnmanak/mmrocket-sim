@@ -14,7 +14,7 @@ import { equivalentExitDiameterM, mountedNozzleExit, stageMotors } from './nozzl
 import { flownThroats, nozzleLoadCaution, nozzleShareWeights, withFlownNozzles, withFlownNozzleThroats, withFlownNozzleWeights,
   type FlownThroats } from './flownNozzles.js';
 import { num, numOpt, numOrNull } from '../tree/nodeNum.js';
-import { noteField, noteText } from './noteField.js';
+import { noteField, noteNameSample, noteText } from './noteField.js';
 import { exNozzleEntry, loadNozzleDb, nozzleForMountedEx, nozzleForMotorId, publishedThroatSync } from './nozzleDb.js';
 import { exToMotorSpec, requireListedExMotor, type ExMotor } from './exMotors.js';
 import { includedMotorFigures } from './statedLaunchWeight.js';
@@ -1142,9 +1142,11 @@ async function runOwnedBatchSweep(
   const noteSweep = (run: SimRun) => {
     if (includedMotorCaution) appendRunComment('batch-included-motor', run, includedMotorCaution, 'caution');
     if (!refused.size) return;
-    const omission = `Build-refused mounts were left off this flight: ${[...refused].map(id => noteText(designMountNames.get(id) ?? id)).join(', ')}.`;
+    const ids = [...refused];
+    const names = noteNameSample(ids, id => noteText(designMountNames.get(id) ?? id));
+    const omission = `Build-refused mounts were left off this flight: ${names}.`;
     appendRunComment('build-refused-mounts', run, omission.replace(/\|/g, '/'), 'info');
-    run.refusedMountIds = [...refused];
+    run.refusedMountIds = ids;
   };
 
   const motorAdvisoriesFor = (assigned: readonly (readonly [string, MountMotor])[], delays: DelayResolution['mounts'],

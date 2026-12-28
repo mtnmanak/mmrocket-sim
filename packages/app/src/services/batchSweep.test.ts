@@ -1242,6 +1242,24 @@ it.each([{ diameter: 1001 }, { masses: [1e16] }])('J1 leaves a build-refused ove
   expect(out.rows[0]?.run?.comments).toContain('Build-refused mounts were left off');
 }, 60_000);
 
+it('S7a-2 caps names in the Batch comment for refused background motors', async () => {
+  const tree = rocket();
+  const body = tree.components[0]!.children!.find(part => part.type === 'bodytube')!;
+  const ids = Array.from({ length: 7 }, (_, i) => `refused-${i + 1}`);
+  for (const [i, id] of ids.entries()) {
+    body.children!.push({ type: 'innertube', id, name: `Mount | ${i + 1}`,
+      length: 0.07, outerRadius: 0.0125, thickness: 0.0005, motorMount: true });
+  }
+  const { rows } = await sweep(input(tree, { autoDelay: false,
+    candidates: [entry('a', 'Acme', 'E20', '5')],
+    assignedMotors: Object.fromEntries(ids.map(id => [id, { ...curve('Refused'), diameter: 1001 }])),
+  }), { fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({}) });
+  expect(rows[0]?.error).toBeUndefined();
+  expect(rows[0]?.run?.refusedMountIds).toEqual(ids);
+  expect(rows[0]?.run?.comments).toContain(
+    'Build-refused mounts were left off this flight: Mount / 1, Mount / 2, Mount / 3, Mount / 4, Mount / 5 and 2 more.');
+}, 30000);
+
 it('Round 4 groups a legacy kept catalogue motor with the same swept motor', async () => {
   const candidate = entry('round7-delayed', 'Cesaroni', '381I224-15A', '5');
   vi.spyOn(motorDb, 'getCatalogue').mockReturnValue([candidate]);
