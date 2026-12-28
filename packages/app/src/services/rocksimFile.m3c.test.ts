@@ -66,7 +66,18 @@ it.each([0, 1, 2, 4])('S1b-3 identifies children omitted from ring kind %s', usa
   const r = read('', `<Ring><Name>Ring A</Name><UsageCode>${usage}</UsageCode><AttachedParts>
     <MassObject><Name>Avionics</Name></MassObject>${chute}</AttachedParts></Ring>`);
   expect(flatten(r.tree.components).filter(n => n.name === 'Avionics' || n.name === 'Main')).toEqual([]);
-  expect(auditLines(r, 'I03.ring-attachments').join(' ')).toMatch(/Ring A.*Avionics.*Main|Avionics.*Ring A.*Main/);
+  expect(auditLines(r, 'I03.ring-attachments')).toEqual([
+    'The app left out parts that the file attaches to a ring: “Avionics” and “Main” on “Ring A”. Their mass is not counted, and a parachute or streamer among them will not open. Add them to the body tube if the rocket has them.',
+  ]);
+});
+
+it('Claude D4 reports a removed pod on a ring only as removed', () => {
+  const r = read('', '<Ring><Name>Coupler</Name><UsageCode>2</UsageCode><AttachedParts>'
+    + '<ExternalPod><Name>Pod1</Name><Removed>1</Removed></ExternalPod></AttachedParts></Ring>');
+  expect(auditLines(r, 'I03.ring-attachments')).toEqual([]);
+  expect(auditLines(r, 'I06.rkt-removed-pods')).toEqual([
+    'RockSim marks “Pod1” as removed, so the app left it out with everything attached to it. Its mass, drag and motors do not count in the flight.',
+  ]);
 });
 
 it('S1b-7 uses resolved mount evidence even when a ballast serial is too long for a standalone index', () => {
@@ -79,7 +90,7 @@ it('S1b-8 shows the number of omitted guide records when applying an inactive co
   const other = motor().replace('A8', 'B6');
   const xml = file('', guide('2000') + motor()).replace('</SimulationResultsList>',
     `<SimulationResults>${guide('2000') + other}</SimulationResults>`.repeat(MAX_STATED_GUIDES)
-      + `<SimulationResults>${guide('1000') + other}</SimulationResults></SimulationResultsList>`);
+      + `<SimulationResults>${guide('1000') + other}</SimulationResults>`.repeat(44) + '</SimulationResultsList>');
   const { snapshot, note } = auditPlan(importRkt(xml));
   expect(note.group.lines.some(line => line.kind === 'I24.guide-record-limit')).toBe(false);
   const savedConfigs = snapshot.savedConfigs!;
@@ -87,7 +98,7 @@ it('S1b-8 shows the number of omitted guide records when applying an inactive co
   const switched = planConfigSwitch({ ...snapshot, savedConfigs, activeConfigId: snapshot.activeConfigId ?? null, unmatchedRefs: {} },
     savedConfigs[1]!, { mass: String, length: String });
   expect(switched.note.group.lines).toContainEqual(expect.objectContaining({ kind: 'I24.guide-record-limit', tier: 'caution',
-    text: expect.stringContaining('1 guide record was left out') }));
+    text: 'At file import: This configuration stands for 300 RockSim simulations. The app compares the guide lengths of the first 256 only. Check the guide length of the other 44 before flying.' }));
 });
 
 it('S1b-9 ignores empty Pro fields and trailing separators in inactive conditions', () => {
@@ -102,9 +113,10 @@ it('S1b-b9 reports Pro conditions on a duplicate without changing the first reco
   expect(auditLines(r, 'I11.pro-conditions')).toEqual([expect.stringContaining('Main')]);
 });
 
-it('S1b-10 explains an overflowing density conversion and the effective material', () => {
-  const r = read('', auditStrip('Strip', '<DensityType>1</DensityType><Density>1e308</Density>'));
-  expect(auditLines(r, 'I04.recovery-density')).toEqual([expect.stringMatching(/Strip.*1e\+308.*too large.*Ripstop nylon/)]);
+it.each(['Parachute', 'Streamer'])('S1b-10 explains an overflowing density conversion for a %s', tag => {
+  const r = read('', `<${tag}><Name>Recovery</Name><Dia>300</Dia><Len>500</Len><Width>50</Width>
+    <DensityType>1</DensityType><Density>1e308</Density></${tag}>`);
+  expect(auditLines(r, 'I04.recovery-density')).toEqual([expect.stringMatching(/Recovery.*1e\+308.*too large.*Ripstop nylon/)]);
 });
 
 it('S1b-b3 reads direct attachment wrappers in order and keeps nested metadata out', () => {
@@ -114,14 +126,61 @@ it('S1b-b3 reads direct attachment wrappers in order and keeps nested metadata o
   expect(r.tree.components[0]?.children?.[0]?.children?.map(n => n.name)).toEqual(['First lug', 'Second ballast']);
 });
 
+it('S1b-b3 reads the second wrapper of a sub-assembly and names the assembly in the receipt', () => {
+  const r = read('', '<SubAssembly><Name>Engine Mount</Name><AttachedParts><LaunchLug><Name>First lug</Name></LaunchLug>'
+    + '</AttachedParts><AttachedParts><MassObject><Name>Second ballast</Name></MassObject></AttachedParts></SubAssembly>');
+  expect(r.tree.components[0]?.children?.[0]?.children?.map(n => n.name)).toEqual(['First lug', 'Second ballast']);
+  expect(auditLines(r, 'I03.flattened-subassemblies')).toEqual([
+    'The parts of sub-assembly “Engine Mount” were added directly to the part that holds it.',
+  ]);
+});
+
+const twoFallbackMounts = (first: string, second = '', differentOverhang = false) => {
+  const mounts = auditMount(2, 'Outboard', 0) + auditMount(3, 'Center', Math.PI)
+    .replace('<SerialNo>', `${differentOverhang ? '<EngineOverhang>5</EngineOverhang>' : ''}<SerialNo>`);
+  const xml = file(mounts, stageEngines(first)).replace('<IsMotorMount>1</IsMotorMount>', '<IsMotorMount>0</IsMotorMount>');
+  return second ? addSimulation(xml, stageEngines(second)) : xml;
+};
+
 it('S1b-b4 names a fallback mount when several mounts were available', () => {
-  const xml = file(auditMount(2, 'Outboard', 0), stageEngines(auditEngine(99, 'Test motor', 'Fixture')))
-    .replace('<IsMotorMount>1</IsMotorMount>', '<IsMotorMount>0</IsMotorMount>')
-    .replace('</AttachedParts></BodyTube>', `${auditMount(3, 'Center', Math.PI)}</AttachedParts></BodyTube>`);
-  const r = importRkt(xml);
+  const r = importRkt(twoFallbackMounts(auditEngine(99, 'Test motor', 'Fixture')));
   const mount = flatten(r.tree.components).find(n => n.id === Object.values(r.motors)[0]?.mountId);
   expect(mount?.name).toBe('Outboard');
-  expect(auditLines(r, 'I12.mount-chosen')).toEqual([expect.stringMatching(/Test motor.*99.*Outboard/)]);
+  expect(auditLines(r, 'I12.mount-chosen')).toEqual([
+    'Motor “Test motor”: the file does not say which motor mount it belongs in (mount number “99” does not exist). The app put it in “Outboard”, but other mounts were free. Check that this is the right mount before flying.',
+  ]);
+});
+
+it('S1b-b4 does not warn when a named motor leaves only one free mount', () => {
+  const r = importRkt(twoFallbackMounts(auditEngine(2, 'E12', 'Fixture') + auditEngine(-1, 'C6', 'Fixture')));
+  expect(Object.values(r.motors)).toHaveLength(2);
+  expect(auditLines(r, 'I12.mount-chosen')).toEqual([]);
+});
+
+it.each([false, true])('S1b-b4 does not warn when identical unmatched motors fill both mounts (different tubes: %s)', different => {
+  const r = importRkt(twoFallbackMounts(auditEngine(-1, 'C6', 'Fixture').repeat(2), '', different));
+  expect(Object.values(r.motors)).toHaveLength(different ? 2 : 1);
+  expect(auditLines(r, 'I12.mount-chosen')).toEqual([]);
+});
+
+it('S1b-b4 does not warn when a loose motor fills the only reconstructed cluster', () => {
+  const xml = twoFallbackMounts('').replace('<SimulationResultsList>', stageEngines(auditEngine(-1, 'C6', 'Fixture'))
+    + '<SimulationResultsList>');
+  const r = importRkt(xml);
+  expect(flatten(r.tree.components).find(node => node.name === 'Outboard')?.cluster).toBe('double');
+  expect(Object.values(r.motors)).toHaveLength(1);
+  expect(auditLines(r, 'I12.mount-chosen')).toEqual([]);
+});
+
+it('S1b-b4 warns for both distinct unmatched motors even when their simulation folds', () => {
+  const named = auditEngine(2, 'E12', 'Fixture') + auditEngine(3, 'C6', 'Fixture');
+  const unmatched = auditEngine(-1, 'E12', 'Fixture') + auditEngine(-1, 'C6', 'Fixture');
+  const r = importRkt(twoFallbackMounts(named, unmatched));
+  expect(r.configs).toHaveLength(1);
+  expect(auditLines(r, 'I12.mount-chosen')).toEqual([
+    expect.stringMatching(/E12.*Outboard/), expect.stringMatching(/C6.*Center/),
+  ]);
+  expect(auditPlan(r).note.group.lines.filter(line => line.kind === 'I12.mount-chosen')).toHaveLength(2);
 });
 
 it('S1b-b6 names the motor prevented from igniting by an empty intermediate stage', () => {
@@ -129,7 +188,23 @@ it('S1b-b6 names the motor prevented from igniting by an empty intermediate stag
     .replace('<StageCount>1</StageCount>', '<StageCount>3</StageCount>')
     .replace('</RocketDesign>', '<Stage2Parts><BodyTube><Len>100</Len><OD>54</OD><ID>52</ID></BodyTube></Stage2Parts>'
       + '<Stage1Parts><BodyTube><SerialNo>3</SerialNo><Len>100</Len><OD>54</OD><ID>52</ID><IsMotorMount>1</IsMotorMount></BodyTube></Stage1Parts></RocketDesign>');
-  expect(auditLines(importRkt(xml), 'I11.staging-unresolved')).toEqual([expect.stringMatching(/A8.*stage below.*no motors.*will not ignite/)]);
+  const r = importRkt(xml);
+  expect(auditLines(r, 'I11.staging-unresolved')).toEqual([
+    '“A8”: this configuration has no motor in the stage below, so this motor will not ignite. Check the staging on Motors & Configuration before flying.',
+  ]);
+  expect(auditPlan(r, true).note.text).toContain('“A8”: this configuration has no motor in the stage below, so this motor will not ignite. Check the staging before flying.');
+
+  const duplicate = xml.replace('<AttachedParts>', `<AttachedParts>${auditMount(2, 'Second', 0)}`)
+    .replace('</Stage3Engines>', `${auditEngine(2, 'A8', 'Fixture')}</Stage3Engines>`)
+    .replace(auditEngine(3, 'Booster', 'Fixture'), auditEngine(3, 'Booster', 'Fixture', -1));
+  const pending = importRkt(duplicate);
+  const matched = Object.fromEntries(Object.keys(pending.motors).map(id => [id, testMotor(false, 5)]));
+  const working = Object.fromEntries(Object.entries(matched).map(([id, motor]) => [id, { motor, note: '' }]));
+  const plan = planImport(pending, { working, configs: { [pending.chosenConfigId!]: matched } },
+    { launch: DEFAULT_CONDITIONS, text: { mass: String, length: String } });
+  expect(plan.note.group.lines.filter(line => line.kind === 'I11.staging-unresolved')).toEqual([
+    expect.objectContaining({ text: expect.stringContaining('this motor will not ignite') }),
+  ]);
 });
 
 it('S1b-b7 discloses the effective bulk density when the file states a negative bulk density', () => {
@@ -176,18 +251,74 @@ it('S1b-g3 bounds the summary of flattened sub-assemblies', () => {
 it('S1b-g4 bounds removed-pod and incompatible-part samples', () => {
   const r = read('', Array.from({ length: 7 }, (_, i) => `<ExternalPod><Name>Pod ${i + 1}</Name><Removed>1</Removed></ExternalPod>`
     + `<NoseCone><Name>Cone ${i + 1}</Name></NoseCone>`).join(''));
-  expect(r.notes.filter(line => line.includes('Removed=1'))).toEqual([expect.stringMatching(/Pod 1.*Pod 5.*2 more/)]);
+  expect(auditLines(r, 'I06.rkt-removed-pods')).toEqual([expect.stringMatching(/Pod 1.*Pod 5.*2 more.*as removed/)]);
   expect(auditLines(r, 'I03.left-out')).toEqual([expect.stringMatching(/Cone 1.*Cone 5.*2 more/)]);
   expect(r.notes.join(' ')).not.toMatch(/Pod 6|Cone 6/);
 });
 
-it('S1b-g5 says why a usable guide was not applied to a loadout outside the simulations', () => {
-  const xml = file('', '<LaunchLatitude>40</LaunchLatitude><LaunchLongitude>-110</LaunchLongitude>' + guide('2000'))
+it.each([
+  ['', ', but no usable guide length.'],
+  [guide('0'), ', but no usable guide length.'],
+  [guide('2000'), '. Its guide length was not applied to these motors.'],
+])('S1b-g5 describes Simulation 1’s guide for a loose loadout (%s)', (field, sentence) => {
+  const xml = file('', '<LaunchLatitude>40</LaunchLatitude><LaunchLongitude>-110</LaunchLongitude>' + field)
     .replace('<SimulationResultsList>', motor() + '<SimulationResultsList>');
   const r = importRkt(xml);
   expect(r.launch).toMatchObject({ latitudeDeg: 40, longitudeDeg: -110 });
   expect(r.launch?.launchRodLengthM).toBeUndefined();
-  expect(auditLines(r, 'I24.rkt-launch')).toEqual([expect.stringMatching(/Simulation 1 supplied the launch site.*guide length was not applied/)]);
+  expect(auditLines(r, 'I24.rkt-launch')).toEqual([
+    expect.stringContaining(`Simulation 1 supplied the launch site${sentence}`),
+  ]);
+});
+
+it('Claude D5 bounds removed-pod motor assignments across loose and stored records', () => {
+  const pod = `<ExternalPod><Name>Gone pod</Name><Removed>1</Removed><AttachedParts>${auditMount(9, 'Gone mount', 0)}</AttachedParts></ExternalPod>`;
+  const sets = Array.from({ length: 7 }, (_, i) => auditEngine(9, `Removed motor ${i + 1}`, 'Fixture')).join('');
+  const r = importRkt(file(pod, motor() + stageEngines(sets)).replace('<SimulationResultsList>', sets + '<SimulationResultsList>'));
+  const receipt = r.notes.filter(line => /assigned to mount serial|more removed-pod motor assignments/.test(line));
+  expect(receipt).toHaveLength(6);
+  expect(receipt.join(' ')).toMatch(/Removed motor 1.*Removed motor 5.*2 more removed-pod motor assignments/);
+  expect(receipt.join(' ')).not.toMatch(/Removed motor [67]/);
+  expect(Object.values(r.motors).map(ref => ref.designation)).toEqual(['A8']);
+});
+
+it('Claude D5 bounds unmatched recovery events in the design and folded simulations', () => {
+  const unmatched = events(Array.from({ length: 7 }, (_, i) => event(4).replace('>2<', `>${21 + i}<`)).join(''));
+  const xml = addSimulation(file(chute, motor()).replace('</RocketDesign>', unmatched + '</RocketDesign>'), motor() + unmatched);
+  const r = importRkt(xml);
+  expect(r.configs).toHaveLength(1);
+  expect(auditLines(r, 'I11.unmatched-recovery')).toEqual([
+    expect.stringMatching(/The rocket design:.*“21”.*“25”.*and 2 more/),
+    expect.stringMatching(/Simulation 2:.*“21”.*“25”.*and 2 more/),
+  ]);
+  expect(auditLines(r, 'I11.unmatched-recovery').join(' ')).not.toMatch(/“2[67]”/);
+});
+
+it('Claude D8 bounds both bulk density cautions and pairs the displayed values with the named parts', () => {
+  const parts = Array.from({ length: 8 }, (_, i) => `<Ring><Name>Ring ${i + 1}</Name><UsageCode>0</UsageCode>
+    <DensityType>0</DensityType><Density>${i % 2 === 0 ? 0 : -700 - i}</Density></Ring>`).join('');
+  const r = read('', parts);
+  const zero = auditLines(r, 'I21.zero-bulk-density').join(' ');
+  const negative = auditLines(r, 'I21.negative-bulk-density').join(' ');
+  expect(zero).toMatch(/Ring 1.*680 kg\/m³.*Ring 5.*680 kg\/m³/);
+  expect(negative).toMatch(/Ring 2.*-701 kg\/m³.*Ring 4.*-703 kg\/m³/);
+  expect(zero + negative).not.toMatch(/Ring [678]/);
+  expect(r.notes.join(' ')).toMatch(/1 more part with zero bulk density/);
+  expect(r.notes.join(' ')).toMatch(/2 more parts with negative bulk density/);
+});
+
+it.each([
+  ['I11.pro-conditions', /“Strip, 1”.*“Strip, 5” and 2 more/],
+  ['I04.auto-recovery-cd', /Strip, 1.*Strip, 5.*and 2 more/],
+  ['I04.recovery-density', /Strip, 1.*Strip, 5.*and 2 more/],
+] as const)('Claude D7 keeps the overflow count for %s', (kind, remainder) => {
+  const parts = Array.from({ length: 7 }, (_, i) => auditStrip(`Strip, ${i + 1}`,
+    `<SerialNo>${i + 2}</SerialNo><DragCoefficient>0.75</DragCoefficient><DensityType>1</DensityType><Density>1e308</Density>`)).join('');
+  const pro = events(Array.from({ length: 7 }, (_, i) => event(4, '<ProEvent>1</ProEvent>').replace('>2<', `>${i + 2}<`)).join(''));
+  const r = read(pro, parts);
+  const lines = auditLines(r, kind);
+  expect(lines).toEqual([expect.stringMatching(remainder)]);
+  expect(lines[0]).not.toContain('Strip, 6');
 });
 
 it('S1b-g9 rewords recovery Cd and fin-rotation instructions in headless output', () => {

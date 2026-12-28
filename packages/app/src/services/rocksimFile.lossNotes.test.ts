@@ -33,6 +33,13 @@ describe('RockSim discloses losses without moving or retaining the lost parts', 
     const loss = importRkt(rkt(tube(sets.join('')))).noteTiers?.find(n => n.kind === 'I03.fin-attached');
     expect(loss?.text).toMatch(/Wing 4.*Weight 4/);
   });
+  it('Claude D5 names only five fin sets with dropped parts and counts the rest', () => {
+    const sets = Array.from({ length: 7 }, (_, i) => fin('FinSet', `<MassObject><Name>Weight ${i + 1}</Name></MassObject>`)
+      .replace('>Wing<', `>Wing ${i + 1}<`));
+    const loss = importRkt(rkt(tube(sets.join('')))).noteTiers?.find(n => n.kind === 'I03.fin-attached');
+    expect(loss?.text).toMatch(/Wing 1.*Weight 1.*Wing 5.*Weight 5” and 2 more fin sets/);
+    expect(loss?.text).not.toMatch(/Wing [67]|Weight [67]/);
+  });
   it.each(['FinSet', 'CustomFinSet', 'TubeFinSet'])('names every %s attachment, including unsupported parts and descendants', tag => {
     const attached = '<ExternalPod><Name>Engine pod</Name><AttachedParts><BodyTube><Name>Pod tube</Name></BodyTube>'
       + '</AttachedParts></ExternalPod><Mystery><Name>Antenna</Name></Mystery>';
@@ -93,6 +100,14 @@ describe('RockSim discloses losses without moving or retaining the lost parts', 
     expect(promoted?.text).not.toContain('like desktop OR');
     expect(ordinary?.text).toContain('like desktop OR');
     expect(ordinary?.text).not.toContain('Wing');
+  });
+
+  it('Claude D7 keeps the remainder count on the promoted-tube loss', () => {
+    const fins = Array.from({ length: 7 }, (_, i) => fin('FinSet', '').replace('>Wing<', `>Wing ${i + 1}<`)).join('');
+    const result = importRkt(rkt(tube(fins, '<IsInsideTube>1</IsInsideTube>')));
+    const loss = result.noteTiers?.find(n => n.kind === 'I03.left-out');
+    expect(loss?.text).toMatch(/Wing 1.*Wing 5.*and 2 more/);
+    expect(loss?.text).not.toMatch(/Wing [67]/);
   });
 
   it.each(['FinSet', 'CustomFinSet', 'TubeFinSet'])('%s discloses nested fin attachments once in the outer note', tag => {

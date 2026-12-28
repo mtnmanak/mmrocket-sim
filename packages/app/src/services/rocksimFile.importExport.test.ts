@@ -815,7 +815,7 @@ describe('FMT RockSim fidelity', () => {
       <EngineSet>${code}<MountSerialNo>2</MountSerialNo></EngineSet></SimulationResults>`));
     expect(result.notes.filter(n => n.includes('assigned to mount serial'))).toHaveLength(0);
     expect(Object.values(result.motors).map(ref => ref.designation)).toEqual(['FMT-core']);
-    expect(result.notes.join(' ')).toMatch(/Gonepod.*Removed=1.*omitted/);
+    expect(result.notes.join(' ')).toMatch(/Gonepod.*as removed.*left it out/);
   });
 
   it('S1b-b2 r4 reports each real removed assignment once across loose and stored records', () => {
@@ -872,7 +872,7 @@ describe('FMT RockSim fidelity', () => {
     const source = host === 'SubAssembly' ? `<SubAssembly>${pod}</SubAssembly>`
       : `<${host}><Name>Host</Name><Len>100</Len><OD>100</OD><RearDia>80</RearDia><AttachedParts>${pod}</AttachedParts></${host}>`;
     const result = importRkt(host === 'NoseCone' || host === 'Transition' ? xml(source) : rkt(source));
-    expect(result.notes.join(' ')).toMatch(/Gone.*Removed=1.*omitted/);
+    expect(result.notes.join(' ')).toMatch(/Gone.*as removed.*left it out/);
     expect(result.noteTiers?.filter(n => n.kind === 'I03.fin-attached' || n.kind === 'I03.left-out')).toHaveLength(0);
   });
 
@@ -884,8 +884,8 @@ describe('FMT RockSim fidelity', () => {
     expect(all(result.tree.components).map(n => n.name)).not.toContain('Removed\npod');
     expect(all(result.tree.components).map(n => n.name)).not.toContain('Removed\npod motor');
     expect(all(result.tree.components).map(n => n.name)).toContain('Kept motor');
-    expect(result.notes.join('\n')).toMatch(/Removedpod.*attached.*omitted.*mass.*drag.*motors/s);
-    expect(tierLines(result.notes, result.noteTiers).find(n => n.text.includes('Removed=1'))?.tier).toBe('information');
+    expect(result.notes.join('\n')).toMatch(/Removedpod.*left it out.*attached.*mass.*drag.*motors/s);
+    expect(tierLines(result.notes, result.noteTiers).find(n => n.kind === 'I06.rkt-removed-pods')?.tier).toBe('information');
   });
 
   it.each(['top', 'middle', 'bottom', 'absolute'] as const)('S1b-b3 keeps nested coupler children at their absolute fronts and packed sizes: %s', method => {

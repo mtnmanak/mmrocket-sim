@@ -71,6 +71,10 @@ export function zeroBulkDensityNote(notes: string[], part: string, units: UnitSe
   cautionNote(notes, 'I21.zero-bulk-density', `“${noteField(part)}”: zero bulk density cannot be flown by the app's engine; it uses ${replacement} instead, adding mass. Saving replaces the zero density. Check the part mass before flying.`);
 }
 
+export function zeroBulkDensityRemainder(notes: string[], count: number): void {
+  cautionNote(notes, 'I21.zero-bulk-density', `${count} more part${count === 1 ? '' : 's'} with zero bulk density also use${count === 1 ? 's' : ''} a replacement, adding mass. Saving replaces the zero density. Check the part mass before flying.`);
+}
+
 /** Push a flagged line: the text into `notes`, the entry into its record. */
 export function flagNote(notes: string[], entry: ImportNote): void {
   notes.push(entry.text);

@@ -1591,6 +1591,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // RECOVERY-CHARGES-1 adds a type leaf and its child selector. Both counts come from XML syntax.
     // rkt280 adds a guide-record limit receipt, rejected-density explanations and the empty-stage warning.
     // rocksimFile.m3c.test covers the cut records, conversions and staging. No new flight threshold.
+    // S1b-b4 / Claude D5 and D8 use mount occupancy and receipt sample counts.
+    // rocksimFile.m3c and orkFile.closure cover these display and identity checks.
     'services/rocksimFile.ts': 355,
     'services/statedGuides.ts': 2,
     'services/rocksimMotorEvidence.ts': 3,
@@ -1620,7 +1622,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // CDX1-NAMES-2: + 1 lists the retry advice for the unavailable motor names. No physical limit in the note.
     // RKT-12-1 adds a version explanation and splits the omitted-parts text from the shared entry.
     // rkt280 adds static help for omitted pods and guide records and rejected densities.
-    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 3 - 1 + 1 + 1 + 4,
+    // S1b-b4 adds “More than one” to explain how many mounts were free, with no physical threshold.
+    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 3 - 1 + 1 + 1 + 4 + 1,
     'services/motorMatch.ts': 11,
     // v0.276: the nested-mass note names the setting that decides. Same condition, one more sentence. preflightAudit.test holds the text.
     'services/preflightAudit.ts': reviewedCensus.app['services/preflightAudit.ts'] + 1,

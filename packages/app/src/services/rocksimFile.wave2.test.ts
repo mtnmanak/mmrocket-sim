@@ -67,7 +67,7 @@ it.each(['mount definition', 'removed pod', 'motor reference', 'recovery definit
 
 it('S1b-6 still reads 8,192 short routing fields with a repeated serial', () => {
   const input = file(host(''), withEvents(event('1').repeat(8192)));
-  expect(importRkt(input).notes.join(' ')).toMatch(/serial.*1.*no recovery device/);
+  expect(importRkt(input).notes.join(' ')).toContain('8192 active recovery events could not be matched to a recovery device (serial “1”)');
 });
 
 it('S1b-1 refuses an oversized parsed design before allocating components', () => {
@@ -797,9 +797,9 @@ const missingAltitudeEvent = event('12').replace('<DeployAltitude>150</DeployAlt
 
 it.each([
   ['Main', event('12', 71) + event('13', 71), 'I11.unknown-trigger', '(71)'],
-  ['Main', proEvent('12') + proEvent('13'), 'I11.pro-conditions', 'RockSim Pro conditions for Main'],
+  ['Main', proEvent('12') + proEvent('13'), 'I11.pro-conditions', 'RockSim Pro conditions for “Main”'],
   ['Drogue', missingAltitudeEvent + event('13', 28), 'I11.unknown-trigger', '(28)'],
-  ['Drogue', missingAltitudeEvent + proEvent('13'), 'I11.pro-conditions', 'RockSim Pro conditions for Drogue'],
+  ['Drogue', missingAltitudeEvent + proEvent('13'), 'I11.pro-conditions', 'RockSim Pro conditions for “Drogue”'],
 ])('N11 inherits the design summary with a second %s (%#)', (secondName, events, kind, summary) => {
   const recovery = '<Parachute><Name>Main</Name><SerialNo>12</SerialNo></Parachute>'
     + `<Parachute><Name>${secondName}</Name><SerialNo>13</SerialNo></Parachute>`;

@@ -148,6 +148,19 @@ it('discloses zero-density fillets as an engine limit rather than malformed XML'
   expect(r.notes.join('\n')).not.toMatch(/invalid.*density/);
 });
 
+it('Claude D8 names five zero-density entries across parts and fillets and counts the rest', () => {
+  const tubes = Array.from({ length: 4 }, (_, i) => `<bodytube><name>Tube ${i + 1}</name><material type="bulk" density="0">Zero</material></bodytube>`).join('');
+  const fins = Array.from({ length: 3 }, (_, i) => `<trapezoidfinset><name>Fin ${i + 1}</name><filletradius>0.006</filletradius>
+    <filletmaterial type="bulk" density="0">Zero</filletmaterial></trapezoidfinset>`).join('');
+  const r = importOrk(fixture(tubes + fins));
+  const cautions = r.noteTiers?.filter(note => note.kind === 'I21.zero-bulk-density').map(note => note.text);
+  expect(cautions).toHaveLength(6);
+  expect(cautions?.join(' ')).toMatch(/Tube 4/);
+  expect(cautions?.join(' ')).toMatch(/Fin 1 fillets/);
+  expect(cautions?.join(' ')).not.toMatch(/Fin [23] fillets/);
+  expect(cautions?.at(-1)).toContain('2 more parts with zero bulk density');
+});
+
 it.each([['bodytube', 0], ['bodytube', 0.1], ['trapezoidfinset', 0], ['trapezoidfinset', 0.1]])('does not warn about zero density when %s mass is overridden to %s kg', (type, mass) => {
   const r = importOrk(fixture(`<${type}><overridemass>${mass}</overridemass><material type="bulk" density="0">Zero</material><filletradius>0.006</filletradius><filletmaterial type="bulk" density="0">Zero</filletmaterial></${type}>`));
   expect(r.noteTiers?.filter(note => note.kind === 'I21.zero-bulk-density')).toEqual([]);

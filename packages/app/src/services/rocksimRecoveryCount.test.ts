@@ -29,9 +29,9 @@ const chute = (count: string, known = '') => `<Parachute><Name>Recovery</Name><D
   <ShroudLineLen>300</ShroudLineLen><ShroudLineMassPerMM>0.0018</ShroudLineMassPerMM>${known}</Parachute>`;
 
 it.each([
-  [chute('2'), 'ChuteCount', /Recovery.*2 canopies.*desktop OpenRocket opens only one/i],
+  [chute('2'), 'ChuteCount', /Recovery.*2 canopies.*desktop OpenRocket 24\.12 opens only one/i],
   ['<Streamer><Name>Recovery</Name><Len>500</Len><Width>50</Width><StreamerCount>2</StreamerCount></Streamer>',
-    'StreamerCount', /Recovery.*2 streamers.*desktop OpenRocket opens only one/i],
+    'StreamerCount', /Recovery.*2 streamers.*desktop OpenRocket 24\.12 opens only one/i],
 ] as const)('S1b-b2 discloses the desktop recovery count loss in preview and export (%s)', (part, field, message) => {
   const { tree } = importRkt(xml(part));
   const notes: string[] = [];
@@ -47,9 +47,47 @@ it('S1b-b2 counts combined devices beyond the five export examples', () => {
   const parts = Array.from({ length: 7 }, (_, i) => chute('2').replace('Recovery', `Recovery ${i + 1}`)).join('');
   const notes: string[] = [];
   exportRkt({ name: 'Counts', tree: importRkt(xml(parts)).tree, notes });
-  expect(notes.filter(line => line.includes('Desktop OpenRocket opens only one'))).toHaveLength(5);
-  expect(notes).toContain('2 more combined recovery devices also open as one device each in desktop OpenRocket.');
+  expect(notes.filter(line => line.includes('Desktop OpenRocket 24.12 opens only one'))).toHaveLength(5);
+  expect(notes).toContain('2 more devices with several canopies or streamers have the same problem.');
   expect(notes.join(' ')).not.toContain('Recovery 6');
+});
+
+it.each(['cluster', 'pod set'])('S1b-b2 counts a combined chute once when a %s emits six copies', holder => {
+  const recovery: ComponentNode = { ...device(importRkt(xml(chute('2')))), id: 'main', name: 'Main' };
+  const tube: ComponentNode = { type: 'bodytube', id: 'outer', length: 0.3, outerRadius: 0.05, thickness: 0.002, children: [] };
+  tube.children!.push(holder === 'cluster'
+    ? { type: 'innertube', id: 'cluster', length: 0.2, outerRadius: 0.01, thickness: 0.001, cluster: '6-ring', children: [recovery] }
+    : { type: 'podset', id: 'pods', instanceCount: 6, radiusMethod: 'free', radiusOffset: 0.06,
+      children: [{ type: 'bodytube', id: 'pod-tube', length: 0.2, outerRadius: 0.01, thickness: 0.001, children: [recovery] }] });
+  const tree = { components: [{ type: 'stage' as const, id: 'stage', children: [tube] }] };
+  const notes: string[] = [];
+  const saved = exportRkt({ name: 'Counts', tree, notes });
+  const preview = checkFormatLoss('rkt', { tree, motors: {}, configs: [], activeConfigId: null,
+    launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, flightData: {} });
+  const message = '“Main” is saved as 2 canopies. Desktop OpenRocket 24.12 opens only one of them, so the rocket comes down faster there. Check recovery there before flying.';
+  expect(saved.match(/<ChuteCount>2<\/ChuteCount>/g)).toHaveLength(6);
+  for (const lines of [notes, preview.losses]) {
+    expect(lines.filter(line => line.includes('“Main”') && /opens only one/.test(line))).toEqual([message]);
+    expect(lines.join(' ')).not.toMatch(/more (combined recovery )?devices?/);
+  }
+});
+
+it('S1b-b2 counts one further distinct device after five names', () => {
+  const parts = Array.from({ length: 6 }, (_, i) => chute('2').replace('Recovery', `Recovery ${i + 1}`)).join('');
+  const notes: string[] = [];
+  exportRkt({ name: 'Counts', tree: importRkt(xml(parts)).tree, notes });
+  expect(notes).toContain('1 more device with several canopies or streamers has the same problem.');
+});
+
+it('S1b-b2 keeps two separate combined devices with the same name in the preview', () => {
+  const { tree } = importRkt(xml(chute('2').repeat(2)));
+  const notes: string[] = [];
+  exportRkt({ name: 'Counts', tree, notes });
+  const preview = checkFormatLoss('rkt', { tree, motors: {}, configs: [], activeConfigId: null,
+    launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, flightData: {} });
+  for (const lines of [notes, preview.losses]) {
+    expect(lines.filter(line => line.includes('“Recovery”') && line.includes('is saved as 2 canopies'))).toHaveLength(2);
+  }
 });
 
 it.each([

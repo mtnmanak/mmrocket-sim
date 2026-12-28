@@ -188,6 +188,16 @@ describe('foreign-format pre-count (board Tier 2 part-cap early refusal)', () =>
     finally { bypass.mockRestore(); }
   }, 30_000);
 
+  it('S1b-b3 RockSim counts the second wrapper of a sub-assembly at both limits', () => {
+    const xml = rktOf(2).replace('</AttachedParts>', '<SubAssembly><AttachedParts><MassObject/></AttachedParts>'
+      + '<AttachedParts>' + '<MassObject/>'.repeat(2000) + '</AttachedParts></SubAssembly></AttachedParts>');
+    expect(countParts(importRkt(xml.replace('<MassObject/>'.repeat(2000), '<MassObject/>')).tree.components)).toBe(4);
+    expect(refusal(() => importRkt(xml)).message).toBe(SENTENCE('2,003'));
+    const bypass = vi.spyOn(foreignPartPrecount, 'refuseOversizedForeignXml').mockReturnValue(false);
+    try { expect(refusal(() => importRkt(xml)).message).toBe(SENTENCE('2,003')); }
+    finally { bypass.mockRestore(); }
+  }, 30_000);
+
   it.each(['<StageCount>2.5</StageCount>', '<StageCount>2</StageCount><StageCount>1</StageCount><StageCount>bad</StageCount>'])(
     'RockSim ignores oversized dormant stages with %s', stageCount => {
       const xml = rktOf(2).replace('<StageCount>1</StageCount>', stageCount)
@@ -202,7 +212,7 @@ describe('foreign-format pre-count (board Tier 2 part-cap early refusal)', () =>
       const pod = `<ExternalPod>${removed}<AttachedParts>${'<FinSet/>'.repeat(2000)}</AttachedParts></ExternalPod>`;
       const loaded = importRkt(rktOf(2).replace('<AttachedParts>', `<AttachedParts>${pod}`));
       expect(countParts(loaded.tree.components)).toBe(2);
-      expect(loaded.notes.join(' ')).toContain('Removed=1');
+      expect(loaded.notes.join(' ')).toContain('RockSim marks “Pod” as removed');
     }, 30_000);
 
   it.each(['rkt', 'CDX1'] as const)('%s uncertain retention falls back and still enforces the late cap', format => {

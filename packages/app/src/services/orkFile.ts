@@ -1,7 +1,7 @@
 import { canonicalEnum, DISPLAY_NAME, ENUM_LIMITS, FIELDS, MAX_DIMENSION_M, MAX_STATED_MASS_KG, nearestFinish, supportsCustomSurfaceRoughness, surfaceFinishPresetLabel, surfaceRoughnessOf } from '../tree/schema.js';
 import { tooWideExitNote } from './exitWidth.js';
 import { recoverAssumedBores } from './assumedBore.js';
-import { noteField, noteFileNames } from './noteField.js';
+import { NOTE_NAME_LIMIT, noteField, noteFileNames } from './noteField.js';
 import { importFlightDelay } from './sessionFlightLayers.js';
 import { boundedWarningEvidence, readableWarning, restoredWarnings, stopWithoutDetails, storedWarnings, validStoredWarnings, storedWarningLimitNote } from './storedWarnings.js';
 import { finRootChord } from '../tree/finTab.js';
@@ -67,7 +67,7 @@ import { namedMotorManufacturer } from './motorManufacturer.js';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple, StatedGuide } from '../model/design.js';
 import { sparsify } from './flightState.js';
 import { flownIgnition, flownSeparation } from './flightOverrideSummary.js';
-import { appendNotes, cautionNote, flagNote, noteFlags, OMITTED_PARTS_CONSEQUENCE, pluggedMotorText, renameNote, zeroBulkDensityNote, zeroDensityStandIn, type ImportNote, type PluggedMotorEvidence } from './importNotes.js';
+import { appendNotes, cautionNote, flagNote, noteFlags, OMITTED_PARTS_CONSEQUENCE, pluggedMotorText, renameNote, zeroBulkDensityNote, zeroBulkDensityRemainder, zeroDensityStandIn, type ImportNote, type PluggedMotorEvidence } from './importNotes.js';
 import type { NoteTier } from '../components/Note.js';
 import type { MotorMatchContext } from './motorMatchPolicy.js';
 import { isPadLevel, isCalmWind, profileSurface, relativeWindDirection, validWindLevels, validWindProfileSource } from './windProfile.js';
@@ -579,6 +579,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   const pendingLinks: PendingPresetLink[] = [];
   const keptPresetLinks = new WeakSet<ComponentNode>();
   const zeroDensityParts: ComponentNode[] = [];
+  const zeroDensityFillets: string[] = [];
   const motors: Record<string, OrkMotorRef> = {};
 
   const fileRocketName = text(rocketEl, ':scope > name');
@@ -1378,7 +1379,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         readAngularSetters(el, n, notes, ['cant'], 'cant');
         const cs = text(el, ':scope > crosssection');
         if (cs && cs !== 'square') n['crossSection'] = cs;
-        readAirfoil(el, n, notes, units);
+        readAirfoil(el, n, notes, units, zeroDensityFillets);
         readFinTabs(el, n, notes, units);
         readFinRotation(el, n, notes);
         return n;
@@ -1390,7 +1391,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         readAngularSetters(el, n, notes, ['cant'], 'cant');
         const csF = text(el, ':scope > crosssection');
         if (csF && csF !== 'square') n['crossSection'] = csF;
-        readAirfoil(el, n, notes, units);
+        readAirfoil(el, n, notes, units, zeroDensityFillets);
         readFinRotation(el, n, notes);
         // CAPPED before validation, not after: `finOutlineProblem` is O(n^2)
         // with no early exit on a non-crossing outline, so an uncapped list is
@@ -1449,7 +1450,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         readAngularSetters(el, n, notes, ['cant'], 'cant');
         const csE = text(el, ':scope > crosssection');
         if (csE && csE !== 'square') n['crossSection'] = csE;
-        readAirfoil(el, n, notes, units);
+        readAirfoil(el, n, notes, units, zeroDensityFillets);
         readFinTabs(el, n, notes, units);
         readFinRotation(el, n, notes);
         return n;
@@ -2115,7 +2116,11 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       imported[key] ||= numOpt(node, key) !== undefined;
     }
   }
-  for (const node of zeroDensityParts) zeroBulkDensityNote(notes, nameOr(node, node.type), units, node.density);
+  // Claude D8: parts and fillets share the receipt's five zero-density examples.
+  for (const node of zeroDensityParts.slice(0, NOTE_NAME_LIMIT)) zeroBulkDensityNote(notes, nameOr(node, node.type), units, node.density);
+  for (const name of zeroDensityFillets.slice(0, Math.max(0, NOTE_NAME_LIMIT - zeroDensityParts.length))) zeroBulkDensityNote(notes, name, units);
+  const moreZeroDensity = zeroDensityParts.length + zeroDensityFillets.length - NOTE_NAME_LIMIT;
+  if (moreZeroDensity > 0) zeroBulkDensityRemainder(notes, moreZeroDensity);
   const { simEls, simEl } = simulationForConfig(doc, chosenConfigId, notes);
   const settingsConfig = simEl && simulationConfigId(simEl);
   if (simEl && chosenConfigId && settingsConfig && settingsConfig !== chosenConfigId
@@ -5583,7 +5588,7 @@ function readInstances(el: XmlElement, node: ComponentNode, notes: string[]): vo
  * desktop loader warns on unknown elements and continues, so files stay
  * openable there). Absent tags leave the classic cross-section behavior.
  */
-function readAirfoil(el: XmlElement, node: ComponentNode, notes: string[], units: UnitSelection): void {
+function readAirfoil(el: XmlElement, node: ComponentNode, notes: string[], units: UnitSelection, zeroDensityFillets: string[]): void {
   const section = text(el, ':scope > airfoilsection', notes);
   if (section) node['airfoilSection'] = section;
   const led = num(el, 'airfoillediamond', 0, notes, ['length', units], { valid: nonnegative });
@@ -5592,7 +5597,7 @@ function readAirfoil(el: XmlElement, node: ComponentNode, notes: string[], units
   if (ted > 0) node['airfoilTeDiamond'] = ted;
   const ler = num(el, 'finleradius', 0, notes, ['length', units], { valid: nonnegative });
   if (ler > 0) node['finLeRadius'] = ler;
-  readFillet(el, node, notes, units);
+  readFillet(el, node, notes, units, zeroDensityFillets);
 }
 
 /**
@@ -5607,7 +5612,7 @@ function readAirfoil(el: XmlElement, node: ComponentNode, notes: string[], units
  * (FinSet.setFilletRadius / setFilletMaterial), so the epoxy counts in mass and
  * CG as desktop counts it, and the import note that said it did not is gone.
  */
-function readFillet(el: XmlElement, node: ComponentNode, notes: string[], units: UnitSelection): void {
+function readFillet(el: XmlElement, node: ComponentNode, notes: string[], units: UnitSelection, zeroDensityFillets: string[]): void {
   const r = num(el, 'filletradius', 0, notes, ['length', units], { valid: nonnegative });
   if (r > 0) node['filletRadius'] = r;
   // Keep the chosen material even with fillets disabled; increasing the
@@ -5620,7 +5625,7 @@ function readFillet(el: XmlElement, node: ComponentNode, notes: string[], units:
     && m.field.getAttribute(ORK_FILLET_FALLBACK_ATTRIBUTE) === 'true';
   if (d > 0 && !savedFallback) node['filletDensity'] = d;
   else if (d === 0) {
-    if (r > 0 && numOpt(node, 'overrideMass') === undefined) zeroBulkDensityNote(notes, `${text(el, ':scope > name', notes) ?? el.tagName} fillets`, units);
+    if (r > 0 && numOpt(node, 'overrideMass') === undefined) zeroDensityFillets.push(`${text(el, ':scope > name', notes) ?? el.tagName} fillets`);
   }
   if (m.group) node['filletMaterialGroup'] = m.group;
   if (m.name) node['filletMaterialName'] = m.name;

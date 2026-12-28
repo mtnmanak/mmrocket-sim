@@ -266,7 +266,7 @@ it('S1b-b1 imports pod subassemblies as an external chain with fins', () => {
 }, 30_000);
 it('S1b-b2 omits a removed pod with a named note', () => {
   const loaded = importRkt(rkt(body.replace('</AttachedParts>', '<ExternalPod><Name>Removed pod</Name><Removed>1</Removed><AttachedParts><BodyTube><Len>100</Len><OD>20</OD></BodyTube></AttachedParts></ExternalPod></AttachedParts>')));
-  expect(loaded.notes.join(' ')).toMatch(/Removed pod.*[Rr]emoved.*omitted/);
+  expect(loaded.notes.join(' ')).toMatch(/Removed pod.*as removed.*left it out/);
   expect(flat(loaded.tree.components).some(n => n.name === 'Removed pod')).toBe(false);
 });
 it('S1b-b3 previews repacking against emitted parent', () => {
@@ -766,7 +766,7 @@ it('r4 S1b-g6 filters cached aggregate diagnostics by serial and keeps tiers at 
   expect(partialNotes.find(n => n.includes('Pro conditions'))).not.toContain('Main');
   expect(loaded.configNotes![all!.id]!.join(' ')).not.toMatch(/Pro conditions|does not recognise/);
   expect(loaded.noteTiers?.filter(n => n.kind === 'I11.pro-conditions' || n.kind === 'I11.unknown-trigger')).toEqual(expect.arrayContaining([
-    { kind: 'I11.pro-conditions', tier: 'caution', text: expect.stringContaining('Pro conditions for Main, Drogue') },
+    { kind: 'I11.pro-conditions', tier: 'caution', text: expect.stringContaining('Pro conditions for “Main”, “Drogue”') },
     { kind: 'I11.unknown-trigger', tier: 'caution', text: expect.stringContaining('does not recognise (28)') },
   ]));
   // W2N r3 regression (Claude): the opened configuration's FILTERED line keeps its Caution tier (exact-text lookup),

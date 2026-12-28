@@ -1,7 +1,7 @@
 import { NOTE_NAME_LIMIT, noteField, noteFileNames } from './noteField.js';
 import { polygonDiameterScale } from './polygonCanopy.js';
 import { recordCurrentPlacement } from './legacyPositionCheck.js';
-import { appendNotes, cautionNote, flagNote, noteFlags, OMITTED_PARTS_CONSEQUENCE, pluggedMotorText, tierLines, zeroBulkDensityNote, type ImportNote } from './importNotes.js';
+import { appendNotes, cautionNote, flagNote, noteFlags, OMITTED_PARTS_CONSEQUENCE, pluggedMotorText, tierLines, zeroBulkDensityNote, zeroBulkDensityRemainder, type ImportNote } from './importNotes.js';
 import { degreesFromRadians, finRotationForFile, validClockDegrees } from './fileAngles.js';
 import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelNum, kernelRecoveryCd } from '../tree/kernelDefaults.js';
 import { displayTransitionEnds, flownTransitionEnds, resolveTransitionRadii } from '../tree/transitionRadii.js';
@@ -307,7 +307,11 @@ function stageIgnitions(motors: Record<string, OrkMotorRef>, stageOfMount: Reado
   sentinelKind: (id: string) => RktDelayKind | undefined, stagingNotes: string[],
   matched?: Readonly<Record<string, MountMotor>>, emptied?: ReadonlySet<string>,
   charge?: (length: number) => void): Record<string, IgnitionTuple> {
+  // S1b-b6: re-resolving the staging after motor matching uses this same writer.
+  const seenCautions = new Set(stagingNotes);
   const stageCaution = (kind: string, text: string) => {
+    if (seenCautions.has(text)) return;
+    seenCautions.add(text);
     charge?.(text.length + 1);
     cautionNote(stagingNotes, kind, text);
   };
@@ -336,7 +340,7 @@ function stageIgnitions(motors: Record<string, OrkMotorRef>, stageOfMount: Reado
       } else {
         // S1b-b6: the file itself left the intermediate stage empty.
         stageCaution('I11.staging-unresolved',
-          `“${noteField(ref.designation)}”: the stage below has no motors in the file, so this motor will not ignite. Check the staging on Motors & Configuration before flying.`);
+          `“${noteField(ref.designation)}”: this configuration has no motor in the stage below, so this motor will not ignite. Check the staging on Motors & Configuration before flying.`);
       }
       continue;
     }
@@ -350,7 +354,7 @@ function stageIgnitions(motors: Record<string, OrkMotorRef>, stageOfMount: Reado
       const plugged = below.every(m => !m.unresolved && !Number.isFinite(m.delay));
       if (unresolved) {
         const note = `“${noteField(ref.designation)}”: the app cannot fix the stage below's ejection delay as a number at import. RockSim counts this motor's stated ${ig} s ignition delay from that stage's separation; the app lights it ${ig} s after that stage's burnout. Check the staging on Motors & Configuration before flying.`;
-        if (!stagingNotes.includes(note)) stageCaution('I11.staging-unresolved', note);
+        stageCaution('I11.staging-unresolved', note);
         continue;
       }
       const delayNames = plugged ? [] : [...delays].map(d => Number.isFinite(d) ? `${d} s` : Number.isNaN(d) ? 'Auto' : 'plugged');
@@ -359,13 +363,20 @@ function stageIgnitions(motors: Record<string, OrkMotorRef>, stageOfMount: Reado
         : `the motors on that stage carry different delays (${delayList})`;
       const separation = plugged ? " With the app's default separation setting, the lower stage stays attached because it has no charge." : '';
       const note = `“${noteField(ref.designation)}”: RockSim counts its ${ig} s ignition delay from the separation of the stage below, which that stage's ejection charge sets off, and ${reason}. The app lights it ${ig} s after that stage's burnout.${separation} Check ${plugged ? 'the staging' : 'the ignition setting'} on Motors & Configuration before flying.`;
-      if (!stagingNotes.includes(note)) stageCaution(plugged ? 'I11.staging-plugged' : 'I11.staging-delays', note);
+      stageCaution(plugged ? 'I11.staging-plugged' : 'I11.staging-delays', note);
     }
   }
   return ignitions;
 }
 
 const pluggedFieldText = (value: RktPluggedField) => value === 'legacy' ? 'legacy infinity' : String(value).replace(/^-/, '−');
+
+const recordSample = <T,>(sample: { count: number; entries: T[] }, entry: () => T): void => {
+  sample.count++;
+  if (sample.entries.length < NOTE_NAME_LIMIT) sample.entries.push(entry());
+};
+const showSample = (entries: readonly string[], count: number, separator = ', '): string =>
+  `${entries.join(separator)}${count > entries.length ? ` and ${count - entries.length} more` : ''}`;
 
 // One note per motor that IS loaded — the opened configuration's, however
 // many stored simulations repeat its engine sets — and one per motor and
@@ -661,12 +672,6 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const chargeNoteLines = (lines: readonly string[]) => {
     for (const line of lines) chargeNote(line.length + 1);
   };
-  const recordSample = <T,>(sample: { count: number; entries: T[] }, entry: () => T): void => {
-    sample.count++;
-    if (sample.entries.length < NOTE_NAME_LIMIT) sample.entries.push(entry());
-  };
-  const showSample = (entries: readonly string[], count: number, separator = ', '): string =>
-    `${entries.join(separator)}${count > entries.length ? ` and ${count - entries.length} more` : ''}`;
   const shortNoteNames = new Map<string, string>();
   const shortNoteName = (raw: string): string => {
     let name = shortNoteNames.get(raw);
@@ -1164,7 +1169,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const ordinaryLeftOut: LeftOutSample = { count: 0, entries: [] };
   const chainLeftOut = new Map<ComponentNode, LeftOutSample>();
   let leftOutOrder = 0;
-  const ringAttachments = { count: 0, entries: [] as string[] };
+  const ringAttachments = { count: 0, entries: [] as { ring: ComponentNode; part: string }[] };
   /** <BodyTube>s marked <IsInsideTube> that sit in a stage's (or a pod's) own chain — see placeChainInnerTubes. */
   const chainInside = new Set<ComponentNode>();
   /** The stage being read, for a part left out of the stage itself. */
@@ -1434,10 +1439,11 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           n['thickness'] = tubeThickness(el) ?? 0.001;
         }
         // S1b-3: desktop also leaves these children out. Report the loss without converting them.
-        for (const part of attachedParts(el)) recordSample(ringAttachments, () => {
-          const label = text(part, ':scope > Name') ?? part.tagName;
-          return `“${shortNoteName(label)}” on ring “${shortNoteName(nameOr(n, 'Ring'))}”`;
-        });
+        for (const part of attachedParts(el)) {
+          // Claude D4: the part pre-scan already reports removed pods.
+          if (isRemovedPod(part)) continue;
+          recordSample(ringAttachments, () => ({ ring: n, part: `“${shortNoteName(text(part, ':scope > Name') ?? part.tagName)}”` }));
+        }
         return n;
       }
       case 'FinSet':
@@ -1869,8 +1875,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     refusePartCount(preCount + retainedFins + (canRegroup ? 0 : extensions));
   }
   let fileFins = 0;
-  let attachedFinCount = 0;
-  const attachedFinDetails: string[] = [];
+  const attachedFinDetails = { count: 0, entries: [] as string[] };
   for (const slotParts of slots) {
     // Tier 2 fin-attached pod note: disclose even under a fin/host that is
     // itself left out. Keep desktop-parity trees; moving a pod is Eric's row 92.
@@ -1891,13 +1896,15 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const parts = Array.from(fin.children).filter(c => c.tagName === 'AttachedParts')
           .flatMap(wrap => Array.from(wrap.children)).filter(part => !omitRemovedPod(part));
         if (!parts.length) continue;
-        attachedFinCount++;
+        // Claude D5: retain examples for at most five fin sets, but still
+        // scan descendants for removed pods and their mount serials.
+        const sampleFin = attachedFinDetails.entries.length < NOTE_NAME_LIMIT;
         const names: string[] = [];
         let truncated = false;
         for (let at = 0; at < parts.length; at++) {
           if (at >= 256) { truncated = true; break; }
           const part = parts[at]!;
-          if (names.length < 5) {
+          if (sampleFin && names.length < NOTE_NAME_LIMIT) {
             const word = PART_KIND[part.tagName]?.word ?? (part.tagName === 'SubAssembly' ? 'sub-assembly' : noteField(part.tagName, 80));
             const partName = text(part, ':scope > Name');
             names.push(named(word, partName));
@@ -1909,7 +1916,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
             else if (part.tagName === 'ExternalPod' && !POD_FIELDS.has(c.tagName) && !omitRemovedPod(c)) parts.push(c);
           }
         }
-        attachedFinDetails.push(`${named(PART_KIND[fin.tagName]?.word ?? 'fin set', text(fin, ':scope > Name'))}: ${names.join('; ')}${parts.length > 5 ? `; and ${truncated ? 'at least ' : ''}${parts.length - 5} more parts` : ''}`);
+        recordSample(attachedFinDetails, () => `${named(PART_KIND[fin.tagName]?.word ?? 'fin set', text(fin, ':scope > Name'))}: ${names.join('; ')}`
+          + (parts.length > names.length ? `; and ${truncated ? 'at least ' : ''}${parts.length - names.length} more parts` : ''));
       }
     }
   }
@@ -1927,9 +1935,12 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     }
     return stage;
   });
-  if (attachedFinCount) {
-    cautionNote(notes, 'I03.fin-attached', `Left out the parts attached to ${attachedFinCount === 1 ? '' : `${attachedFinCount} fin sets: `}`
-      + attachedFinDetails.join('; ')
+  if (attachedFinDetails.count) {
+    const { count, entries } = attachedFinDetails;
+    const omitted = count - entries.length;
+    const more = omitted > 0 ? ` and ${omitted} more fin set${omitted === 1 ? '' : 's'}` : '';
+    cautionNote(notes, 'I03.fin-attached', `Left out the parts attached to ${count === 1 ? '' : `${count} fin sets: `}`
+      + entries.join('; ') + more
       + '. The app, like desktop OR, leaves out every part attached to a fin set.');
   }
 
@@ -2140,10 +2151,16 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const code = text(e, ':scope > EngineCode');
     if (code) {
       const note = chargedNote(`Motor “${noteField(code)}” assigned to mount serial “${noteField(serial)}” in removed pod “${shortNoteName(removedMountPods.get(serial)!)}” is omitted; it is not loaded onto a surviving mount.`);
-      if (!removedMotorNotes.has(note)) { removedMotorNotes.add(note); notes.push(note); }
+      if (!removedMotorNotes.has(note)) {
+        removedMotorNotes.add(note);
+        // Claude D5: only the first five distinct assignments are shown.
+        if (removedMotorNotes.size <= NOTE_NAME_LIMIT) notes.push(note);
+      }
     }
     return false;
   });
+  const moreRemovedMotors = removedMotorNotes.size - NOTE_NAME_LIMIT;
+  if (moreRemovedMotors > 0) notes.push(chargedNote(`And ${moreRemovedMotors} more removed-pod motor assignment${moreRemovedMotors === 1 ? ' was' : 's were'} omitted.`));
   const acceptedSets = new Set(allEngineSets);
   const simulationSets = new Map([...rawSimulationSets].map(([s, sets]) => [s, sets.filter(e => acceptedSets.has(e))]));
   const motorIndex = resolvedRocksimMotorIndex(doc, design, rawSimulationSets);
@@ -2223,7 +2240,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
    * and the stale-serial repair in `groupLoadouts`.
    */
   const movedSets = new Map<XmlElement, ComponentNode>();
-  const choseFromSeveralMounts = new Set<XmlElement>();
+  const unmatchedPlacements: { mounts: ComponentNode[]; occupied: Set<ComponentNode>; sets: XmlElement[] }[] = [];
+  const mountsByStage = components.map(stage => mountsIn(stage.children ?? []));
   /**
    * Per loadout, its engine sets and the tube each flies on, before
    * any regrouping. RockSim flies EVERY engine set as a motor, and real files
@@ -2241,19 +2259,27 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const sets = group.filter(el => !!text(el, ':scope > EngineCode'));
     // Refused assignments cannot establish different loadouts on real tubes.
     if (sets.some(el => duplicateMountSerials.has(routingSerial(el, 'MountSerialNo') ?? ''))) return [];
-    const taken = new Set(sets.map(namedMount).filter((n): n is ComponentNode => n !== undefined));
-    return sets.flatMap((el) => {
+    const occupied = new Set(sets.map(namedMount).filter((n): n is ComponentNode => n !== undefined));
+    const taken = new Set(occupied);
+    const unmatchedByStage = new Map<number, XmlElement[]>();
+    const assignments = sets.flatMap((el) => {
       const named = namedMount(el);
       if (named) return [{ el, node: named }];
-      const mounts = mountsIn(components[stageOfSet(el)]?.children ?? []);
+      const stage = stageOfSet(el);
+      const mounts = mountsByStage[stage] ?? [];
       const node = mounts.find((m) => !taken.has(m)) ?? mounts[0];
       if (!node) return [];
       taken.add(node);
-      // S1b-b4: keep the existing choice and record when it was not the only free mount.
-      if (mounts.some(m => !taken.has(m))) choseFromSeveralMounts.add(el);
+      const unmatched = unmatchedByStage.get(stage) ?? [];
+      unmatched.push(el);
+      unmatchedByStage.set(stage, unmatched);
       movedSets.set(el, node);
       return [{ el, node }];
     });
+    for (const [stage, unmatched] of unmatchedByStage) {
+      unmatchedPlacements.push({ mounts: mountsByStage[stage]!, occupied, sets: unmatched });
+    }
+    return assignments;
   };
   const simSets = simEls.map(sim => placeEngineSets(simulationSets.get(sim)!));
   // Keep the effective loadout indexed by node. Cluster repair changes the
@@ -2304,13 +2330,13 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     return delays;
   };
   /** Keep absent ignition distinct from a stated zero when comparing assignments. */
-  const setKey = (el: XmlElement): string => {
+  const engineLoadout = (el: XmlElement) => {
     const { ejection, ignition } = engineDelays(el);
     const ignitionKey = Number.isFinite(ignition) ? ignition : (text(el, ':scope > IgnitionDelay') ?? '').trim().toLowerCase();
     // S1b-2: keep field boundaries when a name contains a pipe.
-    return comparisonJson([text(el, ':scope > EngineCode') ?? '', text(el, ':scope > EngineMfg') ?? '',
-      String(ejection), String(ignitionKey)]);
+    return [text(el, ':scope > EngineCode') ?? '', text(el, ':scope > EngineMfg') ?? '', String(ejection), String(ignitionKey)];
   };
+  const setKey = (el: XmlElement): string => comparisonJson(engineLoadout(el));
   /**
    * How every simulation loads a group of identical tubes, and whether any two
    * of them differ. Tubes are merged into one cluster only when EVERY
@@ -2716,6 +2742,19 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     while (mergedParts.has(node)) node = mergedParts.get(node)!;
     return node;
   };
+  // S1b-b4: every unmatched assignment on this stage shared the initial choice.
+  // Reconstructed twins count as one destination when their loadout fills the cluster.
+  const choseFromSeveralMounts = new Set<XmlElement>();
+  for (const { mounts, occupied, sets } of unmatchedPlacements) {
+    const free = new Set(mounts.filter(mount => !occupied.has(mount)).map(survivingPart));
+    if (free.size <= 1) continue;
+    const filled = new Set(sets.map(set => survivingPart(movedSets.get(set)!)));
+    if ([...free].every(mount => filled.has(mount))) {
+      const loadout = JSON.stringify(engineLoadout(sets[0]!));
+      if (sets.every(set => JSON.stringify(engineLoadout(set)) === loadout)) continue;
+    }
+    for (const set of sets) choseFromSeveralMounts.add(set);
+  }
   const rejectedDensityNotes = new Map<string, Set<string>>();
   for (const { node: source, density, kind, shroud } of rejectedRecoveryDensities) {
     const node = survivingPart(source);
@@ -2737,18 +2776,38 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   for (const [explanation, names] of rejectedDensityNotes) {
     cautionNote(notes, 'I04.recovery-density', `${showSample([...names].slice(0, NOTE_NAME_LIMIT), names.size)}: ${explanation}`);
   }
-  const seenBulkDensities = new Map<ComponentNode, Set<number>>();
+  const bulkDensities = new Map<ComponentNode, Set<number>>();
   for (const { node: source, density } of rejectedBulkDensities) {
     const node = survivingPart(source);
     if (!liveNodes.has(node)) continue;
-    const seen = seenBulkDensities.get(node) ?? new Set<number>();
-    if (seen.has(density)) continue;
-    seen.add(density);
-    seenBulkDensities.set(node, seen);
-    const name = nameOr(node, node.type);
-    if (density === 0) zeroBulkDensityNote(notes, name, units, node.density);
-    else cautionNote(notes, 'I21.negative-bulk-density', `“${noteField(name)}”: the file states a negative bulk density of ${noticeQuantity('density', density, units)}. The app uses ${noticeQuantity('density', node.density ?? KERNEL_DEFAULT_MATERIALS.bulk.density, units)} instead. Check the part’s material, mass and balance before flying.`);
+    const densities = bulkDensities.get(node) ?? new Set<number>();
+    densities.add(density);
+    bulkDensities.set(node, densities);
   }
+  // Claude D8: a merged part may have several rejected values from its copies.
+  // Keep each named part's values with it and count unnamed parts by reason.
+  let shownBulkParts = 0;
+  let moreZeroBulk = 0;
+  let moreNegativeBulk = 0;
+  for (const [node, densities] of bulkDensities) {
+    const zero = densities.has(0);
+    const negatives = [...densities].filter(density => density < 0);
+    if (++shownBulkParts > NOTE_NAME_LIMIT) {
+      if (zero) moreZeroBulk++;
+      if (negatives.length) moreNegativeBulk++;
+      continue;
+    }
+    const name = nameOr(node, node.type);
+    if (zero) zeroBulkDensityNote(notes, name, units, node.density);
+    if (negatives.length) {
+      const values = negatives.slice(0, NOTE_NAME_LIMIT).map(density => noticeQuantity('density', density, units));
+      const stated = negatives.length === 1 ? `a negative bulk density of ${values[0]!}`
+        : `negative bulk densities of ${showSample(values, negatives.length, '; ')}`;
+      cautionNote(notes, 'I21.negative-bulk-density', `“${noteField(name)}”: the file states ${stated}. The app uses ${noticeQuantity('density', node.density ?? KERNEL_DEFAULT_MATERIALS.bulk.density, units)} instead. Check the part’s material, mass and balance before flying.`);
+    }
+  }
+  if (moreZeroBulk) zeroBulkDensityRemainder(notes, moreZeroBulk);
+  if (moreNegativeBulk) cautionNote(notes, 'I21.negative-bulk-density', `${moreNegativeBulk} more part${moreNegativeBulk === 1 ? '' : 's'} with negative bulk density also use${moreNegativeBulk === 1 ? 's' : ''} a replacement. Check material, mass and balance before flying.`);
   for (const node of recoveryNodes) {
     const count = recoveryCounts.get(node);
     if (count === undefined) continue;
@@ -2867,18 +2926,30 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   if (flattenedAssemblies.count) {
     const { count, entries } = flattenedAssemblies;
     flagNote(notes, { kind: 'I03.flattened-subassemblies', tier: 'information', text: count === 1
-      ? `Sub-assembly ${entries[0]!} flattened into its parent.`
-      : `Sub-assemblies ${showSample(entries, count)} were flattened into their parents.` });
+      ? `The parts of sub-assembly ${entries[0]!} were added directly to the part that holds it.`
+      : `The parts of sub-assemblies ${showSample(entries, count)} were added directly to the parts that hold them.` });
   }
   if (removedPodNames.count) {
     const { count, entries } = removedPodNames;
     flagNote(notes, { kind: 'I06.rkt-removed-pods', tier: 'information', text: count === 1
-      ? `${entries[0]!}: Removed=1; the pod and all attached parts are omitted. Their mass, drag and motors do not count in flight.`
-      : `${showSample(entries, count)}: Removed=1. These pods and their attached parts were left out. Their mass, drag and motors do not count in flight.` });
+      ? `RockSim marks ${entries[0]!} as removed, so the app left it out with everything attached to it. Its mass, drag and motors do not count in the flight.`
+      : `RockSim marks ${showSample(entries, count)} as removed, so the app left them out with everything attached to them. Their mass, drag and motors do not count in the flight.` });
   }
   if (ringAttachments.count) {
-    cautionNote(notes, 'I03.ring-attachments', `The app left out ${showSample(ringAttachments.entries, ringAttachments.count, '; ')}. `
-      + 'RockSim attached these parts to rings. The omitted parts do not count in mass, balance or recovery. Check the parts before flying.');
+    const byRing = new Map<ComponentNode, string[]>();
+    for (const { ring, part } of ringAttachments.entries) {
+      const parts = byRing.get(ring) ?? [];
+      parts.push(part);
+      byRing.set(ring, parts);
+    }
+    const examples = [...byRing].map(([ring, parts]) => {
+      const labels = parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)!}`;
+      return `${labels} on “${shortNoteName(nameOr(ring, 'Ring'))}”`;
+    });
+    const omitted = ringAttachments.count - ringAttachments.entries.length;
+    const more = omitted > 0 ? ` and ${omitted} more` : '';
+    cautionNote(notes, 'I03.ring-attachments', `The app left out parts that the file attaches to a ring: ${examples.join('; ')}${more}. `
+      + 'Their mass is not counted, and a parachute or streamer among them will not open. Add them to the body tube if the rocket has them.');
   }
   // Tier 2 import loss notes: a hostless IsInsideTube becomes a body tube
   // after its attachments were filtered; desktop does not share that loss.
@@ -3154,9 +3225,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (choseFromSeveralMounts.has(es)) {
           const serial = routingSerial(es, 'MountSerialNo');
           const mount = movedSets.get(es)!;
-          const stated = serial ? `mount serial “${noteField(serial)}” names no usable mount` : 'the file gives no usable mount serial';
-          cautionNote(mountNotes, 'I12.mount-chosen', chargedNote(`Motor “${noteField(ref.designation)}”: ${stated}. `
-            + `The app chose “${noteField(nameOr(mount, 'Motor mount'))}” from several available mounts. Check its placement before flying.`));
+          const number = serial ? ` (mount number “${noteField(serial)}” does not exist)` : '';
+          cautionNote(mountNotes, 'I12.mount-chosen', chargedNote(`Motor “${noteField(ref.designation)}”: the file does not say which motor mount it belongs in${number}. `
+            + `The app put it in “${noteField(nameOr(mount, 'Motor mount'))}”, but other mounts were free. Check that this is the right mount before flying.`));
         }
       }
     }
@@ -3644,8 +3715,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         }
       }
       if (guideM === undefined && launch?.latitudeDeg !== undefined) {
-        // S1b-g5: an unconsulted guide was never tested for usability.
-        const guideUse = guide ? ', but no usable guide length.' : '. Its guide length was not applied to these motors.';
+        // S1b-g5: loose motors can borrow Simulation 1's site without borrowing its guide.
+        const guideUse = !guide && guides[0]?.metres !== undefined
+          ? '. Its guide length was not applied to these motors.' : ', but no usable guide length.';
         launchSummary(`${source} supplied the launch site${guideUse} ${otherConditions} Check Rod length, wind and Rod angle ${location} before flying.`);
       } else if (guideM === undefined && !ownLaunchShape) {
         launchSummary(hasUsableGuide || candidateSites.length
@@ -3672,7 +3744,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       // S1b-8: this is a limit of the configuration's evidence, independent of the launch settings applied.
       const omitted = sources.length - MAX_STATED_GUIDES;
       if (omitted > 0) cautionNote(site.notes, 'I24.guide-record-limit',
-        `${omitted} guide record${omitted === 1 ? ' was' : 's were'} left out of this configuration. The app keeps the first ${MAX_STATED_GUIDES}. Check the remaining simulations’ guide lengths before flying.`);
+        `This configuration stands for ${sources.length} RockSim simulations. The app compares the guide lengths of the first ${MAX_STATED_GUIDES} only. Check the guide length of the other ${omitted} before flying.`);
     }
     chargeNoteLines(site.notes);
     configNotes[config.id] = [...new Set([...configNotes[config.id]!, ...site.notes])];
@@ -3890,6 +3962,7 @@ export function rktEveryDelay(
  * the design, then kernel defaults; never another simulation.
  */
 interface RktDeploymentNotes {
+  unmatched?: ImportNote;
   cautions: Map<string, string[]>;
   pro: Map<string, string>;
   unknown: Map<number, Set<string>>;
@@ -3900,6 +3973,10 @@ const newDeploymentNotes = (): RktDeploymentNotes => ({ cautions: new Map(), pro
 const writeDeploymentNotes = (
   diagnostics: RktDeploymentNotes, notes: string[], charge: (length: number) => void, overridden?: ReadonlyMap<string, RktTrigger>,
 ): void => {
+  if (diagnostics.unmatched) {
+    charge(diagnostics.unmatched.text.length + 1);
+    flagNote(notes, diagnostics.unmatched);
+  }
   for (const [serial, own] of diagnostics.cautions) {
     if (overridden?.has(serial)) continue;
     for (const line of own) charge(line.length + 1);
@@ -3909,7 +3986,7 @@ const writeDeploymentNotes = (
   const unknown = [...diagnostics.unknown].filter(([, serials]) => [...serials].some(serial => !overridden?.has(serial)))
     .map(([code]) => code);
   if (pro.size) cautionNote(notes, 'I11.pro-conditions', chargedJoin([
-    'RockSim Pro conditions for ', chargedJoin([...pro].slice(0, NOTE_NAME_LIMIT), ', ', charge),
+    'RockSim Pro conditions for ', chargedJoin([...pro].slice(0, NOTE_NAME_LIMIT).map(name => `“${name}”`), ', ', charge),
     pro.size > NOTE_NAME_LIMIT ? ` and ${pro.size - NOTE_NAME_LIMIT} more` : '', ' are not supported; '
     + 'only the simple deployment trigger is read. Check the deployment settings before flying.',
   ], '', charge));
@@ -3941,6 +4018,15 @@ const readDeploymentEvents = (
   const statedTriggers = new Map<string, string>();
   const ambiguous = new Set<string>();
   const conflicts = new Map<string, Set<string>>();
+  const unmatched = { count: 0, entries: [] as (string | null)[] };
+  const unmatchedSerials = new Set<string | null>();
+  let unmatchedEvents = 0;
+  const recordUnmatched = (serial: string | null) => {
+    unmatchedEvents++;
+    if (unmatchedSerials.has(serial)) return;
+    unmatchedSerials.add(serial);
+    recordSample(unmatched, () => serial === null ? null : `“${noteField(serial)}”`);
+  };
   const describe = (t: RktTrigger) => t.deployEvent === 'altitude'
     ? `at ${noticeQuantity('altitude', t.deployAltitude!, units)} descending`
     : t.deployEvent === 'apogee' ? 'at apogee'
@@ -3962,15 +4048,13 @@ const readDeploymentEvents = (
     if (num(ev, 'Type', 0) === 0) continue;
     const serial = serialOf(ev);
     if (!serial || serial === '0') {
-      if (!diagnostics.cautions.has('')) cautionNote(ownNotes(''), 'I11.unmatched-recovery',
-        `${source}: an active recovery event has no usable device serial, so the trigger was ignored. Check the intended deployment before flying.`);
+      recordUnmatched(null);
       continue;
     }
     if (ambiguous.has(serial)) continue;
     const node = serialToNode.get(serial);
     if (!node) {
-      cautionNote(ownNotes(serial), 'I11.unmatched-recovery', `${source}: recovery event serial “${noteField(serial)}” names no recovery device, so the trigger was ignored. Check the intended deployment before flying.`);
-      ambiguous.add(serial);
+      recordUnmatched(serial);
       continue;
     }
     if (ambiguousSerials.has(serial)) {
@@ -4027,6 +4111,18 @@ const readDeploymentEvents = (
     const examples = [...discarded].slice(0, 5);
     const more = discarded.size > examples.length ? ` and ${discarded.size - examples.length} more` : '';
     cautionNote(ownNotes(serial), 'I11.conflicting-recovery', `${source}: “${deviceName(node)}” has conflicting recovery events. The app deploys ${describe(seen.get(serial)!)} and skips the later events (${examples.join(', ')}${more}). Check deployment before flying.`);
+  }
+  // Claude D5: keep one bounded caution per design or simulation, including folded simulations.
+  if (unmatchedEvents) {
+    const { entries, count } = unmatched;
+    const detail = unmatchedEvents > 1
+      ? `${unmatchedEvents} active recovery events could not be matched to a recovery device (${showSample(entries.map(serial =>
+        serial === null ? 'no usable device serial' : `serial ${serial}`), count)}), so the triggers were ignored`
+      : entries[0]
+        ? `recovery event serial ${entries[0]} names no recovery device, so the trigger was ignored`
+        : 'an active recovery event has no usable device serial, so the trigger was ignored';
+    diagnostics.unmatched = { kind: 'I11.unmatched-recovery', tier: 'caution',
+      text: `${source}: ${detail}. Check the intended deployment before flying.` };
   }
   writeDeploymentNotes(diagnostics, notes, charge);
   return seen;
@@ -5500,15 +5596,23 @@ export function exportRkt(input: RktExportInput): string {
   })) notes?.push('Desktop OpenRocket 24.12 does not read .rkt deployment settings: it will open every recovery device at the motor\'s ejection charge, with no added delay, once a motor is assigned. RockSim and OpenRocket 26.11 read the saved deployment settings. Check deployment in the receiving program before flying; save .ork to keep it in desktop OpenRocket.');
   // S1b-b2: the same writer supplies the save preview and the export receipt.
   if (notes) {
+    const examples: string[] = [];
     let combined = 0;
-    for (const { node } of recoveryCopies) {
+    for (const node of new Set(recoveryCopies.map(copy => copy.node))) {
       const count = rktRecoveryCount(node);
       if (count <= 1) continue;
       if (++combined > NOTE_NAME_LIMIT) continue;
       const kind = node.type === 'parachute' ? 'canopies' : 'streamers';
-      notes.push(`“${noteField(nameOr(node, node.type), 80)}” saves ${count} ${kind}. Desktop OpenRocket opens only one, reducing recovery area. The rocket can descend faster. Check recovery there before flying.`);
+      examples.push(`“${noteField(nameOr(node, node.type), 80)}” is saved as ${count} ${kind}. Desktop OpenRocket 24.12 opens only one of them, so the rocket comes down faster there. Check recovery there before flying.`);
     }
-    if (combined > NOTE_NAME_LIMIT) notes.push(`${combined - NOTE_NAME_LIMIT} more combined recovery devices also open as one device each in desktop OpenRocket.`);
+    for (const [index, line] of examples.entries()) {
+      // Separate devices can share a name. Keep their lines distinct in the save preview.
+      const matching = examples.filter(example => example === line).length;
+      const ordinal = examples.slice(0, index + 1).filter(example => example === line).length;
+      notes.push(matching === 1 ? line : `${line} Device ${ordinal} of ${matching} shown with this name and count.`);
+    }
+    const more = combined - NOTE_NAME_LIMIT;
+    if (more > 0) notes.push(`${more} more ${more === 1 ? 'device with several canopies or streamers has' : 'devices with several canopies or streamers have'} the same problem.`);
   }
   if (!hasMotors && recoveryCopies.some(({ node }) => {
     const override = node.id ? overrideFor(overrides.deployments, node.id) : undefined;
