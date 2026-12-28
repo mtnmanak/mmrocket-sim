@@ -74,8 +74,9 @@ async function saveCdx1With(launch: LaunchConditions, { aimListed }: { aimListed
   await waitFor(() => button('Save As / Export') !== undefined, 'the Save As menu');
   await act(async () => { button('Save As / Export')!.click(); });
   await act(async () => { button('Save .CDX1')!.click(); });
+  // The first .CDX1 save loads RASAero's motor names before the dialog comes up (CDX1-NAMES-1).
+  await waitFor(() => host.querySelector('[role="dialog"]') !== null, 'the loss dialog');
   const dialog = host.querySelector('[role="dialog"]');
-  expect(dialog).not.toBeNull();
   expect(saveFile).not.toHaveBeenCalled();
   expect(dialog!.getAttribute('aria-label')).toBe('Save in RASAero II format (.CDX1)?');
   expect(dialog!.textContent?.includes('RASAero has no rod direction')).toBe(aimListed);

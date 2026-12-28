@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { OrkRocket, type MotorSpec } from '@online-openrocket/engine';
 import rasaeroNames from '../data/rasaeroMotorNames.json';
 import { APP_VERSION } from '../version.js';
@@ -146,7 +146,7 @@ describe('CDX1-NAMES-1 RASAero catalogue export', () => {
           massText: String, exitText: String, statedWeightText: { mass: String, length: String },
         }).fresh;
         expect(setMotor(motor!).meta.cdx1SourceEngine).toBeUndefined();
-        const repick = { ...motor!, meta: { ...motor!.meta, cdx1SourceEngine: undefined, orkMotorId: undefined } };
+        const repick = { ...motor!, meta: { ...motor!.meta, cdx1SourceEngine: undefined, orkMotorId: undefined, motorId: undefined } }; // as loadMotorForMount returns it
         assertRoundTrip(setMotor(repick, motor!));
         const sessionKey = 'online-openrocket.session.v1';
         try {
@@ -184,6 +184,34 @@ describe('CDX1-NAMES-1 RASAero catalogue export', () => {
     expect(reopened?.cdx1SourceEngine).toMatch(/-\d+ {3}\(/);
     expect(reopened?.cdx1SourceEngine).toBe(ref.cdx1SourceEngine);
     expect(motor?.meta.motorId).toBe(resolveDbRow(reopened!, { catalogue: MOTOR_DB }).dbMatch?.motorId);
+  });
+
+  it('CDX1-NAMES-1 takes a leading HP- off for AeroTech and Loki only, and Hypertek alone reads the name behind the tank', () => {
+    const rows = rasaeroNames.motors as [string, string, number, number][];
+    const fits = (a: typeof rows[number], b: typeof rows[number]) => a[2] === b[2] && Math.abs(a[3] - b[3]) < 1;
+    // A name that shares its letter and number and its case with another one: only the exact spelling can tell them apart.
+    const twin = rows.find(row => row[0] === 'AT' && /^[A-Z]\d+[A-Z]$/.test(row[1])
+      && rows.some(other => other !== row && other[0] === 'AT' && fits(other, row) && other[1].startsWith(row[1].slice(0, -1)) && !/\d/.test(other[1][row[1].length - 1] ?? 'x')))!;
+    const motor = (manufacturer: string, designation: string, row = twin) => ({ manufacturer, designation, diameter: row[2] / 1000, length: row[3] / 1000 });
+    expect(cdx1MotorName(motor('AeroTech', `HP-${twin[1]}`))).toMatchObject({ kind: 'common', entry: { name: twin[1] } });
+    const cesaroni = rows.find(row => row[0] === 'CTI' && /^[A-Z]\d+$/.test(row[1]))!;
+    expect(cdx1MotorName(motor('Cesaroni', cesaroni[1], cesaroni))).toMatchObject({ kind: 'exact' });
+    expect(cdx1MotorName(motor('Cesaroni', `HP-${cesaroni[1]}`, cesaroni))).toEqual({ kind: 'missing' });
+    expect(cdx1MotorName(motor('Cesaroni', `440CC076J-${cesaroni[1]}`, cesaroni))).toEqual({ kind: 'missing' });
+  });
+
+  it('CDX1-NAMES-1 warns about unchecked names after a failed load, not while the list is still loading', async () => {
+    vi.resetModules();
+    const fresh = await import('./rasaeroFile.js');
+    const motor = { designation: 'Any motor', manufacturer: 'AeroTech', diameter: 0.054, length: 0.3 };
+    const save = () => { const notes: string[] = []; return { xml: fresh.exportCdx1({ ...design, motors: { b: motor }, notes }), notes }; };
+    expect(fresh.rasaeroMotorNamesReady()).toBe(false);
+    expect(save().xml).toContain('<SustainerEngine>Any motor  (AT)</SustainerEngine>');
+    expect(save().notes.join(' ')).not.toContain('could not be checked');
+    vi.doMock('../data/rasaeroMotorNames.json', () => { throw new Error('offline'); });
+    try { await expect(fresh.loadRasaeroMotorNames()).rejects.toThrow('could not be loaded'); }
+    finally { vi.doUnmock('../data/rasaeroMotorNames.json'); }
+    expect(save().notes.join(' ')).toContain('could not be checked');
   });
 
   it('CDX1-NAMES-1 explains the different effects of reopening an omitted sustainer or booster', () => {
@@ -243,7 +271,8 @@ describe('CDX1-NAMES-1 RASAero catalogue export', () => {
       counts[row.manufacturerAbbrev] ??= {};
       const tally = counts[row.manufacturerAbbrev]!;
       tally[match.kind] = (tally[match.kind] ?? 0) + 1;
-      const xml = exportCdx1({ ...design, motors: { b: motor } });
+      const notes: string[] = [];
+      const xml = exportCdx1({ ...design, motors: { b: motor }, notes });
       if (match.kind === 'missing' || match.kind === 'ambiguous') {
         expect(xml, row.motorId).not.toContain('<SustainerEngine>');
         continue;
@@ -257,6 +286,10 @@ describe('CDX1-NAMES-1 RASAero catalogue export', () => {
       expect(ref?.manufacturer, row.motorId).toBe(match.entry.maker);
       const { dbMatch, conflict } = resolveDbRow(ref!, { catalogue: MOTOR_DB });
       if (match.kind === 'exact') expect(dbMatch?.motorId, row.designation).toBe(row.motorId);
+      // The save says it wherever this app would read the name as another motor, or as none.
+      const said = notes.filter(note => note.includes('If you open the file here again') && note.includes(`choose the ${row.designation} again`));
+      expect(said, `${row.designation}: ${notes.join(' ')}`).toHaveLength(dbMatch?.motorId === row.motorId ? 0 : 1);
+      if (said.length) expect(said[0]).toContain(dbMatch ? `loads the ${dbMatch.manufacturerAbbrev} ${dbMatch.designation} for that name` : 'finds no motor for that name');
       if (dbMatch?.motorId === row.motorId) reopened++;
       else differences.push(`${row.manufacturerAbbrev} ${row.designation} [${row.motorId}] -> ${match.entry.name} (${match.entry.maker}) -> ${dbMatch ? `${dbMatch.manufacturerAbbrev} ${dbMatch.designation} [${dbMatch.motorId}]` : conflict ? 'ambiguous app match' : 'no app match'}`);
     }

@@ -12,7 +12,7 @@ import { KERNEL_DEFAULT_FIN_POINTS, kernelNum, kernelRecoveryCd } from '../tree/
 import { flownTransitionEnds } from '../tree/transitionRadii.js';
 import { railInterferenceFindings, wakeShadowWarnings } from '../tree/mountAngle.js';
 import { estimateMotorRoom, measureMotorRoom } from '../tree/motorRoom.js';
-import { CDX1_ENGINE_EXPORT, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, importCdx1, loadRasaeroMotorNames, rasaeroManufacturerAbbrev } from './rasaeroFile.js';
+import { cdx1MotorName, CDX1_ENGINE_EXPORT, cdx1RecoveryDelayNote, cdx1RodAimNote, cdx1WrittenParts, exportCdx1, importCdx1, loadRasaeroMotorNames, rasaeroManufacturerAbbrev } from './rasaeroFile.js';
 import { DEFAULT_CONDITIONS, kernelSimOptions } from '../components/LaunchPanel.js';
 import { isaPressurePa, PAD_PRESSURE_HPA_RANGE } from './atmosphere.js';
 import { componentsIterated } from './componentsIterated.testSupport.js';
@@ -2370,7 +2370,8 @@ describe('RASAero engine export (gated — see CDX1_ENGINE_EXPORT)', () => {
       const saved = exportCdx1({ tree: g80Tree, name: 'Plugged booster', motors: {
         'lower-tube': { designation, manufacturer: 'AeroTech', diameter: dimensions.diameter / 1000, length: dimensions.length / 1000, delay: ref.delay },
       } });
-      expect(saved).toContain('<Booster1Engine>' + (designation === 'K480W' ? 'K480W-P' : designation) + '  (AT)</Booster1Engine>');
+      const listed = cdx1MotorName({ designation, manufacturer: 'AeroTech', diameter: dimensions.diameter / 1000, length: dimensions.length / 1000 });
+      expect(saved).toContain(`<Booster1Engine>${listed.kind === 'exact' || listed.kind === 'common' ? listed.entry.name : 'no listed name'}  (AT)</Booster1Engine>`);
       expect(Object.values(importCdx1(saved, { catalogue: [row] }).configs[0]!.motors))
         .toContainEqual(expect.objectContaining({ designation, delay: Infinity }));
       expect(Object.values(importCdx1(xml, { catalogue: [row], legacyRktDefaults: true }).configs[0]!.motors))
