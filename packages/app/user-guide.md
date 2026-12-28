@@ -512,7 +512,19 @@ A **My parts** pick skips packed dimensions outside the app’s limits and names
 
 ### Deployment charges
 
-Deployment charges are the black-powder charges used to open recovery bays. In **Motors & Configuration → Recovery**, each parachute and streamer has a **Primary charge** and a **Backup charge**. Use **Add** to enter **Weight (g)**, the **Altimeter** that fires it, and a **Note**. **Remove** deletes that charge part. A zero weight shows **Weight not entered**. Enter the grams yourself. The app has no charge calculator yet. A ground test determines the charge for your rocket.
+Deployment charges are the black-powder charges used to open recovery bays. In **Motors & Configuration → Recovery**, each parachute and streamer has a **Primary charge** and a **Backup charge**. Use **Add** to enter **Weight (g)**, the **Altimeter** that fires it, and a **Note**. **Remove** deletes that charge part. A zero weight shows **Weight not entered**. Type the grams yourself, or let **Calculate** work out a starting value. Only a ground test in the rocket as it will fly tells you the right charge.
+
+**Calculate** opens a calculator under the charge. It uses the formulas of the [BP Calculator](https://bp.mountainmanrockets.com) for FFFFg black powder, based on Thomas Fetter's combustion model, so the two give the same number for the same values.
+
+- **From the design:** the bay's inner diameter and length, and the weights. **Bay length** runs from the rear bulkhead to where the rocket separates, and the line below it names the two parts it was measured between. Check it: twice the length needs about twice the powder. If the design does not show where the bay ends, measure it and type it.
+- **From the last flight of the unchanged design:** the height where the parachute opens. Without such a flight, a parachute set to open at an altitude uses that altitude; for any other, fly the design or type the height. Thin air needs more powder.
+- **From you:** how full the bay is, the shear pins and the friction in the joint. You have to choose the pins, or **None**, before a number appears. A forgotten pin would make the charge too small.
+- The **safety factor** starts at 40 %. A **backup** charge gets 25 % extra on top, which you can change.
+- What you type replaces the value from the design. Clear the box to go back to it. The calculator forgets what you typed when you close or reload the app.
+
+**Use** writes the grams into the charge, and adds the charge if there is none yet. One **Undo** takes it back. Nothing else from the calculator is saved, and the weight does not follow later changes to the design. **Open in the BP Calculator** opens the full tool in a new tab with the same values, for example for mixed shear pins, a piston or a charge you want to check.
+
+RockSim's calculator uses the classic formula. It counts only the gas from the powder, not the air in the bay that the powder heats, nor the heat that the parachute soaks up. The app shows that number too, for the same pressure, so you can compare the two.
 
 Charge weight counts for the whole flight unless a mass override for a part or stage already stands for everything inside it. In that case, Recovery names the override and the grams you enter add no weight. Every flight configuration uses the same charge parts. Each recovery device's own deployment setting or configuration override determines when it opens in the simulation.
 

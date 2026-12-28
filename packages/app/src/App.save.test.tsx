@@ -4778,6 +4778,38 @@ describe('RECOVERY-CHARGES-1 through App', () => {
     expect(current().unassigned.map(n => n.id)).toContain('loose-charge');
   });
 
+  it('RECOVERY-CHARGES-1 calculates a charge, and only Use changes the design, in one Undo step', async () => {
+    const { main } = fixtureWithCharges();
+    const host = await mountApp();
+    const current = () => { window.dispatchEvent(new Event('pagehide')); return storedSession()!.tree; };
+    await openTab(host, 'Motors & Configuration');
+    const row = host.querySelector<HTMLElement>(`#cfg-part-${main.id!}`)!;
+    const input = (label: string) => row.querySelector<HTMLInputElement>(`input[aria-label^="${label}"]`)!;
+    const press = async (label: string) => act(async () => { row.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`)!.click(); });
+    const before = JSON.stringify(current());
+    await press('Calculate backup');
+    await type(input('Bay inner diameter'), '99');
+    await type(input('Bay length'), '300');
+    await type(input('Opens at'), '200');
+    await act(async () => {
+      const pins = row.querySelector<HTMLSelectElement>('select[aria-label^="Shear pins"]')!;
+      pins.value = 'none';
+      pins.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(JSON.stringify(current())).toBe(before);
+    const use = row.querySelector<HTMLButtonElement>('button[aria-label^="Use "]')!;
+    const grams = Number(/^Use ([0-9.]+) g$/.exec(use.textContent)![1]);
+    expect(grams).toBeGreaterThan(0);
+    await act(async () => { use.click(); });
+    const charges = chargePlan(current()).byDevice.get(main.id!)!;
+    expect(Number(charges.backup!['mass']) * 1000).toBeCloseTo(grams, 9);
+    expect(charges.primary).toEqual(chargePlan(JSON.parse(before) as ReturnType<typeof current>).byDevice.get(main.id!)!.primary);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Backup charge weight (g) for Main');
+    expect(row.querySelector('.charge-calculator')).toBeNull();
+    await act(async () => { button(host, 'Undo').click(); });
+    expect(JSON.stringify(current())).toBe(before);
+  });
+
   it('clears occupied copy links, and reconnects a cut recovery device on only one paste', async () => {
     const { tube, main } = fixtureWithCharges();
     const rendered = vi.spyOn(componentTree, 'ComponentTree');

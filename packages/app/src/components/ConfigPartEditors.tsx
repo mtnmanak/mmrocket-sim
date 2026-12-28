@@ -15,6 +15,7 @@ import { CHARGE_ALTIMETER_LIMIT, type ChargeRole } from '../tree/chargeFields.js
 import { CHARGE_ROLES, chargePlan, chargeRoleLabel, deploymentChargeDetails,
   recoveryDeviceName, recoveryDeviceNames, type DeploymentChargeEdit } from '../tree/deploymentCharges.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
+import { ChargeCalculator, type ChargeCalculatorHost } from './ChargeCalculator.js';
 import { configurationParts } from './ConfigOverview.js';
 import { NumField, type NumFieldTransaction } from './NumField.js';
 
@@ -64,6 +65,7 @@ interface ChargeEditor {
   onAssign: (id: string, deviceId: string, role: ChargeRole) => boolean;
   onEdit: (id: string, fields: DeploymentChargeEdit, numeric?: boolean) => unknown;
   numericEdit: NumFieldTransaction;
+  calculator?: ChargeCalculatorHost;
 }
 
 interface ChargePlace {
@@ -133,7 +135,7 @@ export function ConfigPartEditors({ tree, overrides, ownerKey, configLabel, deta
           override={overrideFor(map, node.id!)} configLabel={configLabel} overrideLabel={overrideLabel} {...handlers}
           chargeRows={recovery && chargeEditor && CHARGE_ROLES.map(role => {
             const part = charges.byDevice.get(node.id!)?.[role];
-            return <ChargeRow key={role} deviceId={node.id!} name={name} chargeRole={role} part={part}
+            return <ChargeRow key={role} device={node} name={name} chargeRole={role} part={part}
               weightHint={coveredChargeWeight(tree, part)} editor={chargeEditor} announce={announce} />;
           })} />;
       })}
@@ -267,22 +269,27 @@ function PartRow({ node, family, name, override, configLabel, overrideLabel, cha
 }
 
 // RECOVERY-CHARGES-1: these edits belong to the design, separate from the scoped deployment settings.
-function ChargeRow({ deviceId, name, chargeRole: role, part, weightHint, editor, announce }: {
-  deviceId: string; name: string; chargeRole: ChargeRole; part?: ComponentNode; weightHint?: string;
+function ChargeRow({ device, name, chargeRole: role, part, weightHint, editor, announce }: {
+  device: ComponentNode; name: string; chargeRole: ChargeRole; part?: ComponentNode; weightHint?: string;
   editor: ChargeEditor; announce: (message: string) => void;
 }) {
   const uid = useId();
   const row = useRef<HTMLDivElement>(null);
   const focusAfter = useRef<'add' | 'weight' | null>(null);
+  const [calculating, setCalculating] = useState(false);
+  const deviceId = device.id!;
   const label = chargeRoleLabel(role);
   useLayoutEffect(() => {
     if (part ? focusAfter.current === 'weight' : focusAfter.current === 'add') {
       row.current?.querySelector<HTMLElement>(part ? 'input' : 'button')?.focus();
       focusAfter.current = null;
     }
-  }, [part]);
+  }, [part, calculating]);
 
   const details = part && deploymentChargeDetails(part);
+  const { calculator } = editor;
+  const calculate = calculator && <button type="button" className="file-btn" aria-label={`Calculate ${role} charge for ${name}`}
+    aria-expanded={calculating} aria-controls={`${uid}-calculator`} onClick={() => setCalculating(!calculating)}>Calculate</button>;
   return <div ref={row} className="deployment-charge-row" role="group" aria-label={`${label} charge for ${name}`}>
     <div className="deployment-charge-header">
       <strong>{label} charge</strong>
@@ -293,6 +300,7 @@ function ChargeRow({ deviceId, name, chargeRole: role, part, weightHint, editor,
           focusAfter.current = 'weight';
           announce(`Added ${role} charge for ${noteField(name)}.`);
         }}>Add</button>
+        {calculate}
       </>}
     </div>
     {part && details && <>
@@ -320,12 +328,22 @@ function ChargeRow({ deviceId, name, chargeRole: role, part, weightHint, editor,
             onChange={event => editor.onEdit(part.id!, { note: event.target.value })} />
         </div>
       </div>
-      <button type="button" className="file-btn" aria-label={`Remove ${role} charge for ${name}`} onClick={() => {
-        if (!editor.onRemove(part.id!)) return;
-        focusAfter.current = 'add';
-        announce(`Removed ${role} charge for ${noteField(name)}.`);
-      }}>Remove</button>
+      <div className="config-part-actions">
+        {calculate}
+        <button type="button" className="file-btn" aria-label={`Remove ${role} charge for ${name}`} onClick={() => {
+          if (!editor.onRemove(part.id!)) return;
+          focusAfter.current = 'add';
+          announce(`Removed ${role} charge for ${noteField(name)}.`);
+        }}>Remove</button>
+      </div>
     </>}
+    {calculator && calculating && <ChargeCalculator id={`${uid}-calculator`} device={device} name={name} role={role} host={calculator}
+      onUse={grams => {
+        if (!calculator.onUse(deviceId, role, grams)) return;
+        focusAfter.current = 'weight';
+        setCalculating(false);
+        announce(`${label} charge for ${noteField(name)} set to ${grams.toFixed(2)} g.`);
+      }} />}
   </div>;
 }
 

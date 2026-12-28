@@ -34,6 +34,10 @@ import type { ComponentFlightTuple } from './services/flightOverrideText.js';
 import { deploymentTuple } from './services/foreignConfigLayers.js';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple } from './model/design.js';
 import { matchingRecoveryEvents } from './services/recoveryFlight.js';
+import { padAir } from './services/atmosphere.js';
+import { chargeBay } from './services/chargeBay.js';
+import { openingHeight } from './services/chargeCalculator.js';
+import type { ChargeCalculatorHost, ChargeTyped } from './components/ChargeCalculator.js';
 import { editProfileSurface } from './services/windProfile.js';
 import { FlightLoadStats } from './components/FlightLoadStats.js';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -49,7 +53,7 @@ import { BatchSimulate, batchUnavailableReason } from './components/BatchSimulat
 import { batchMotorIds } from './services/batchSweep.js';
 import { ConfigOverview } from './components/ConfigOverview.js';
 import { ConfigPartEditors, overrideScopeText, type FlightEditScope } from './components/ConfigPartEditors.js';
-import { addDeploymentCharge, assignDeploymentCharge, editDeploymentCharge, removeDeploymentCharge } from './tree/deploymentCharges.js';
+import { addDeploymentCharge, assignDeploymentCharge, chargePlan, deploymentChargeDetails, editDeploymentCharge, removeDeploymentCharge } from './tree/deploymentCharges.js';
 import { MountIgnitionField } from './components/MountIgnitionField.js';
 import { ConfigPanel } from './components/ConfigPanel.js';
 import type { LongitudeReview } from './components/LongitudeCheck.js';
@@ -189,7 +193,7 @@ import { sessionDebugLog } from './services/sessionDebugLog.js';
 import { offlineStatusText, useOfflineStatus } from './services/offlineStatus.js';
 import { hasIgnitionSourceStage,
   addStage, nozzleStages, nozzleEditableStageIds, applyStageNozzles, autoDelayBox, duplicateNode, findNode, freshId, pasteSubtree,
-  hasParallelStage, ignitionChargeContext, missingIgnitionCharge, motorMountPaths, motorMounts, moveNode,
+  hasParallelStage, ignitionChargeContext, kernelStageIdByNode, missingIgnitionCharge, motorMountPaths, motorMounts, moveNode,
   isPristineDefault, mountCountNote, mountMotorCount, mountName, nameOr, removeNode, stageIndexOf, stages,
   suppressingAncestor, updateAllNodes, updateNode, updateSubtreeNodes,
  } from './tree/treeModel.js';
@@ -2487,6 +2491,15 @@ export function App() {
     } catch { return null; }
   }, [built]);
 
+  /** A part with everything inside it (kg), or null: what a charge pushes off with the nose cone. */
+  const sectionMass = (node: ComponentNode): number | null => {
+    if (!built || !node.id) return null;
+    try {
+      const v = built.rocket.componentInfo(node.id).sectionMass;
+      return Number.isFinite(v) && v > 0 ? v : null;
+    } catch { return null; }
+  };
+
   // Cosmetic edits (rocket/component names, display colors) must NOT wipe the
   // current flight result — reset on a physics-relevant projection of the
   // tree, not on tree identity (renaming used to clear Results per keystroke).
@@ -4504,6 +4517,36 @@ export function App() {
     if (next === treeRef.current) return false;
     commitTreeStep(next);
     return treeRef.current === next;
+  };
+  // RECOVERY-CHARGES-1, step 2: what the calculator reads. Nothing here touches the design until Use.
+  const [chargeTyped, setChargeTyped] = useState<Readonly<Record<string, ChargeTyped>>>({});
+  const chargeCalculator: ChargeCalculatorHost = {
+    typed: chargeTyped,
+    onTyped: (id, typed) => setChargeTyped(all => ({ ...all, [id]: typed })),
+    source: device => {
+      const air = padAir(launch, flownAtmosphere);
+      const bay = chargeBay(tree, device, id => overrideFor(mountMotors, id)?.spec.length ?? null);
+      const stageId = kernelStageIdByNode(tree).get(device.id!);
+      const group = recoveryByStage.state !== 'ok' ? undefined
+        : recoveryByStage.groups.find(g => stageId !== undefined && g.stageIds.includes(stageId))
+          ?? (recoveryByStage.groups.length === 1 ? recoveryByStage.groups[0] : undefined);
+      // A weighed stage says nothing about its nose cone alone.
+      const nose = bay.nose?.id && !suppressingAncestor(tree, bay.nose.id, 'overrideSubcomponentsMass', 'overrideMass') ? bay.nose : null;
+      const shoulder = bay.nose ? num(bay.nose, 'shoulderLength', 0) : 0;
+      return {
+        bay, opening: openingHeight(findNode(flightTree, device.id!) ?? device, recoveryFlight),
+        siteAltitudeM: air.altitudeM, padTemperatureK: air.temperatureK,
+        wholeKg: group?.mass.state === 'ok' ? group.mass.mass : null,
+        pushedKg: nose && sectionMass(nose), travelM: shoulder > 0 ? shoulder : null,
+      };
+    },
+    onUse: (deviceId, role, grams) => {
+      const current = chargePlan(treeRef.current).byDevice.get(deviceId)?.[role];
+      if (current && Math.abs(deploymentChargeDetails(current).grams - grams) < 1e-9) return true;
+      const id = current?.id ?? freshId();
+      return commitChargeStep(editDeploymentCharge(
+        current ? treeRef.current : addDeploymentCharge(treeRef.current, deviceId, role, id), id, { grams }));
+    },
   };
   const designEditBefore = (id: string, keys?: readonly string[]): Partial<ComponentNode> | undefined => {
     const design = flightEdit.current?.design;
@@ -7136,6 +7179,7 @@ export function App() {
                   return treeRef.current === next;
                 },
                 numericEdit: { ...numericTreeEdit, onEditRollback: rollbackDesignNumber },
+                calculator: chargeCalculator,
               }}
               onEdit={(node, scope, tuple, patch, numeric) => scope === 'own'
                 ? editComponentDefault(node, patch, numeric) : editComponentOverride(node, tuple, numeric)}

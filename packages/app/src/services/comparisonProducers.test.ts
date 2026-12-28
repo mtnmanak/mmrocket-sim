@@ -1043,6 +1043,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     app: comparisonCensus(fileURLToPath(new NodeURL('../', import.meta.url))),
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
+    // RECOVERY-CHARGES-1: the charge calculator's warnings use the BP Calculator's own limits, and
+    // chargeCalculator.test covers both sides of each. The component's three are field hints and labels.
+    'services/chargeCalculator.ts': 9,
+    'components/ChargeCalculator.tsx': 3,
     // Dec21:S3c-b12 marks incomplete comparisons as recorded samples. No new flight threshold.
     'components/DesktopPredictions.tsx': reviewedCensus.app['components/DesktopPredictions.tsx'] + 1,
     // Dec21:S3c-1 checks the stored export layout against the recipe at open. Preference identity only.
