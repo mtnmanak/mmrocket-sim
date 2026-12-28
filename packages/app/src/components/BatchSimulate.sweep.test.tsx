@@ -1776,30 +1776,31 @@ it.each(defaultOracleUnits.flatMap(display => [undefined, 14].map(criterion => (
   });
 
 // Dec21:S3a-6 shows recorded guidance failures in the verdict cells unless Batch already names that check.
+// BX26-15 adds the recorded recovery Cautions to the verdict cells.
 // Headers and export digests still use the base values.
 const BASE_BATCH_BOUNDARY_DIGESTS: Record<string, Record<string, string>> = {
   'm/s default': {
     headers: '65d84861b97e3117d790fc46411f5500123a936c630186364d46533b62ed62f9',
-    cells: 'bb6069fbdb594e138153ab6965f18d6edb227c3738f5311c2d0a3a51a246b009',
+    cells: '0fb2d1115acb45b28c14bcae40a6724934e02de3631f6de63e67e936b45a2841',
     csv: 'fc7d6cb6dbe34b5c505b6f59b7cc4020bbc91343ea52a6706c4b277a9de92690',
     xlsxSheet: '86c1847bc50b2fe19c7e6a2cc5e32e8f66002551a1e021a50877d38997bcdc2c',
   },
   'm/s 14': {
     headers: '252c780e00b547ca7c19625fc08dbeb1ad6be832547fe25b35ffda4e46055e98',
-    cells: '2e1b79d7ccb9a2eb940b94229f28ce5b58084d3178ce46e90f778f03f6790f31',
+    cells: '3ada8598e5697ab3dd599413761a85413a50e29a2f5861f955526fae6edb088e',
     csv: '2dffd693ee4afb898cd5d0b7613779fbf5c66337002a924208d60122405162da',
     xlsxSheet: 'fed77a54a089e6d7eebdeb34811021a30330c3c26b7c8771d1828512ceb3fbf6',
   },
   'ft/s default': {
     headers: '161f25058295a16a663abb7cc2d0ee2ea46f24a74a7723f9de2ab75bb3184072',
-    cells: '0039a7e63f5ee3ee1055144e68c1a3ec8f57663e886010757fa2336c41f80bae',
+    cells: 'ac9ae8eda83f140c3f13caf385c261f66e75038729a6e3af24e1a93189604dcb',
     csv: 'e7bab29963116a1e8301308f24d65aa5edddc6ca71a8566ee69ae5851baa017d',
     xlsxSheet: '62bd45c2e596bfd9f013428e1a4f44492f61f3232e75904a2fd32bf2b4fe0407',
   },
   'ft/s 14': {
     // Dec21:S3a-3 quotes 45.932 ft/s in the headings and unreached cells.
     headers: 'ba9001c5103f92090a023a386ee2d71591df195c894c40167a9096448809d23f',
-    cells: '3cdbf0e34de03c923782625eb1550cfdb91a48195010817c402bda02a8d3548a',
+    cells: '710982c417317bd85ead87133fb9870b158c1ed943012bb1174316f42e1873d6',
     csv: '0058013776d75068347ed67911fd4018a1d942746ac863b2d26ed446212a9714',
     xlsxSheet: '19efe987f38fb20491a9b68335f94ff1fb14a3e77538de3928fe39a9844c4a86',
   },

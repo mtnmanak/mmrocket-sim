@@ -781,9 +781,9 @@ async function referenceLaunch(x: {
   });
   if (built.motorFailures.length) {
     const omissions = built.motorFailures.map(failure =>
-      `\u201c${names[failure.mountId] ?? failure.mountId}\u201d (${failure.text})`.replaceAll('|', '/'));
+      `\u201c${names[failure.mountId] ?? failure.mountId}\u201d (${failure.text.replace(/\.$/, '')})`.replaceAll('|', '/'));
     appendRunComment('build-refused-mounts', run,
-      `Motors left out of this flight: ${omissions.join(', ')}. Check these mounts and motor assignments.`, 'info');
+      `This flight left out the motors on ${omissions.join(', ')}. Check these mounts and motor assignments.`, 'info');
   }
   return { res, run, usedSupersonic, flownDelay };
 }
@@ -1016,7 +1016,8 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     expect(out.run.refusedMountPaths).toEqual([motorMountPaths(tree).get('pod-mmt')]);
     addRuns([out.run]);
     const saved = loadRuns()[0]!;
-    const note = `Motors left out of this flight: \u201cPod / MMT\u201d (${built.motorFailures[0]!.text}). Check these mounts and motor assignments.`;
+    expect(built.motorFailures[0]!.text).toContain('negative mass');
+    const note = 'This flight left out the motors on \u201cPod / MMT\u201d (Motor C6: thrust curve ends at a negative mass (propellant mass exceeds loaded mass)). Check these mounts and motor assignments.';
     expect(commentsOf(saved)[saved.commentTypes!.indexOf('build-refused-mounts')]).toEqual({ text: note, level: 'info' });
     expect(runsToCsv([saved])).toContain(note);
   }, 30000);

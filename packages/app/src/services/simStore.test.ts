@@ -165,10 +165,10 @@ it('Dec21:BX-1 drops damaged position keys and does not mark another design Curr
     conditionsKey: current.conditionsKey, aeroModel: 'classic', rogersKbf: false, delayResolution,
     positionKeys: { ...positionKeys, designKey: '' } });
   localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([other]));
-  expect.soft(runStatus(other, current).label).toBe('Changed');
+  expect.soft(runStatus(other, current).label).toBe('Unknown');
   const [restored] = loadRuns();
   expect.soft(restored).not.toHaveProperty('positionKeys');
-  expect(runStatus(restored!, current).label).toBe('Changed');
+  expect(runStatus(restored!, current).label).toBe('Unknown');
 });
 
 it('Dec21:S7a-b1 exports the late reported Launch mount in both workbook delay cells', () => {

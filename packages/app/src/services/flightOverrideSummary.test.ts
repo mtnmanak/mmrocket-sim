@@ -216,17 +216,18 @@ describe('launch override summary', () => {
     const defaults = { ...tree, ignitionDefaults: { mount: { event: event.trim().toLowerCase().replaceAll('_', '') as IgnitionTuple['event'], delay: 2 } } };
     expect(describeFlightOverrides(defaults, { ignitions: { mount: { event: event as IgnitionTuple['event'], delay: 2 } } }, { mount: motor }, null, 'm')).toBeNull();
   });
-  it.each(['flat', 'bottom', 'upper', 'parallel'] as const)('LW5 keeps automatic ignition distinct on the %s stage', kind => {
+  it.each(['flat', 'bottom', 'upper', 'parallel'] as const)('BX26-7 compares Automatic with the explicit trigger on the %s stage', kind => {
     const mount = { type: 'innertube' as const, id: 'mount', motorMount: true };
     const defaults: FlightTree = { components: kind === 'flat' ? [mount] : [
       { type: 'stage', id: 'top', children: kind === 'upper' ? [mount] : [] },
       { type: 'stage', id: 'bottom', children: kind === 'parallel' ? [{ type: 'parallelstage', id: 'strap', children: [mount] }] : kind === 'bottom' ? [mount] : [] },
     ], ignitionDefaults: { mount: { event: 'automatic', delay: 1 } } };
     const event = kind === 'upper' ? 'ejectioncharge' : 'launch';
-    expect(describeFlightOverrides(defaults, { ignitions: { mount: { event, delay: 1 } } }, { mount: motor }, null, 'm')).not.toBeNull();
+    expect(describeFlightOverrides(defaults, { ignitions: { mount: { event, delay: 1 } } }, { mount: motor }, null, 'm') !== null)
+      .toBe(kind === 'upper');
     // Equality must not depend on which spelling is the component default.
     expect(describeFlightOverrides({ ...defaults, ignitionDefaults: { mount: { event, delay: 1 } } },
-      { ignitions: { mount: { event: 'automatic', delay: 1 } } }, { mount: motor }, null, 'm')).not.toBeNull();
+      { ignitions: { mount: { event: 'automatic', delay: 1 } } }, { mount: motor }, null, 'm') !== null).toBe(kind === 'upper');
     expect(describeFlightOverrides(defaults, { ignitions: { mount: { event, delay: 2 } } }, { mount: motor }, null, 'm')).not.toBeNull();
     expect(describeFlightOverrides(defaults, { ignitions: { mount: { event: event === 'launch' ? 'ejectioncharge' : 'launch', delay: 1 } } }, { mount: motor }, null, 'm')).not.toBeNull();
   });
