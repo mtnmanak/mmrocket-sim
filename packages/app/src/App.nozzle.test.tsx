@@ -1435,7 +1435,7 @@ describe('K9/K15 upgrade with an unchanged design, motor and conditions', () => 
   );
 });
 
-it('blocks Launch and hashes the pending exit in Batch while a motor swap waits for its nozzle lookup', async () => {
+it('S2-b1 blocks Launch and Batch while a motor swap waits for its nozzle lookup', async () => {
   const tree = defaultTree();
   const mount = motorMounts(tree)[0]!;
   seedSession(tree, { [mount.id!]: await c6() });
@@ -1448,23 +1448,34 @@ it('blocks Launch and hashes the pending exit in Batch while a motor swap waits 
   const sweep = vi.spyOn(batchSweep, 'runBatchSweep').mockResolvedValue({ stopped: false, rows: [] });
   try {
     const a8 = (await loadCatalogueMotor('Estes', 'A8', 3))!;
+    await act(async () => { pickerProps.beginSelection?.(a8.label); });
+    await act(async () => button(host, 'Batch simulate motors').click());
+    await waitFor(() => !!host.querySelector('[aria-label="Batch simulate motors"]'), 'Batch during motor selection');
+    const batch = host.querySelector<HTMLElement>('[aria-label="Batch simulate motors"]')!;
+    const simulate = button(batch, 'Simulate');
+    expect(simulate.disabled).toBe(true);
+    expect(batch.textContent).toContain('Wait for the selected motor to finish loading before starting Batch.');
+    await act(async () => simulate.click());
+    expect(sweep).not.toHaveBeenCalled();
+
     await act(async () => { pickerProps.onSelect(a8.label, a8.spec, a8.meta); });
     await waitFor(() => host.textContent?.includes(a8.label) === true, 'the motor swap');
     const launchButton = host.querySelector<HTMLButtonElement>('.vitals-launch')!;
     expect(launchButton.disabled).toBe(true);
     await act(async () => { launchButton.click(); });
     expect(storedRuns()).toHaveLength(0);
-    await act(async () => button(host, 'Batch simulate motors').click());
-    await waitFor(() => !!host.querySelector('[aria-label="Batch simulate motors"]'), 'Batch during nozzle lookup');
-    const batch = host.querySelector<HTMLElement>('[aria-label="Batch simulate motors"]')!;
-    await act(async () => button(batch, 'Simulate').click());
-    expect(sweep).toHaveBeenCalledOnce();
-    expect(await sweep.mock.calls[0]![1].designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
-    expect(vi.mocked(flightDesignFingerprint).mock.lastCall?.[0].tree.components[0]!.nozzleExitDiameter).toBe(0.005);
+    expect(simulate.disabled).toBe(true);
+    expect(batch.textContent).toContain('Wait for the nozzle to update for the new motor before starting Batch.');
+    await act(async () => simulate.click());
+    expect(sweep).not.toHaveBeenCalled();
     expect(launchButton.disabled).toBe(true);
-    await act(async () => button(batch, 'Close').click());
     await act(async () => { release(); await gate; });
     await waitFor(() => !host.querySelector<HTMLButtonElement>('.vitals-launch')!.disabled, 'the nozzle decision');
+    expect(simulate.disabled).toBe(false);
+    await act(async () => simulate.click());
+    expect(sweep).toHaveBeenCalledOnce();
+    expect(await sweep.mock.calls[0]![1].designFingerprint).toMatch(/^fp1:[a-f0-9]{64}$/);
+    expect(sweep.mock.calls[0]![0].tree.components[0]!.nozzleExitDiameter).toBeUndefined();
     expect(input(host, 'Nozzle exit diameter for Sustainer').value).toBe('');
   } finally {
     release();

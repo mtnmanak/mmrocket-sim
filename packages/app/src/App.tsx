@@ -5946,6 +5946,8 @@ export function App() {
       {showBatch && built && mounts.length > 0 && !isStaged && (
         <BatchSimulate
           warningAckDesignId={warningAckDesignId}
+          startPendingReason={pendingMotorChoices.length ? 'Wait for the selected motor to finish loading before starting Batch.'
+            : nozzleFollowPending ? 'Wait for the nozzle to update for the new motor before starting Batch.' : undefined}
           guideNotes={statedGuideNotes(activeLayer, launch.launchRodLengthM)}
           configurationForMount={(targetId, targetIds) => {
             // As in a Launch of the row: a candidate replaces what the file names for its mount, and switches on a stage

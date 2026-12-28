@@ -12,7 +12,7 @@ import {
 } from '../services/batchCriteria.js';
 // App retains this re-export until its owning lane updates the import (audit 2026-10-11, S3a-7).
 export { batchUnavailableReason } from '../services/batchCriteria.js';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSettledStatus } from './useSettledStatus.js';
 import type { MountMotor } from '../model/design.js';
 import { flightDesignFingerprint, type FingerprintDesign } from '../services/designFingerprint.js';
@@ -30,7 +30,7 @@ import {
 import { acknowledgeExMotorIdRepair, exToDbEntry, loadExMotors } from '../services/exMotors.js';
 import { delayPolicy, fixedPluggedOnly } from '../services/motorDelayPolicy.js';
 import { loadoutMotorNames, mountedDelayEntry } from '../services/motorLabels.js';
-import { commentChecksOf, commentsOf, commentTypesOf, runHasDanger, runStabilityState, withoutUnavailableSafetyComments, type DesignMatchKey, type SimRun } from '../services/simReport.js';
+import { commentChecksOf, commentsOf, commentTypesOf, mainFlightStoppedClimbing, runHasDanger, runStabilityState, withoutUnavailableSafetyComments, type DesignMatchKey, type SimRun } from '../services/simReport.js';
 import { STABILITY_CLASS, STABILITY_GLYPH, STABILITY_WORD } from './stabilityWording.js';
 import { batchRodExitSpeedLabel, railNeededCell, railNeededHeader } from '../services/railNeeded.js';
 import {
@@ -180,8 +180,9 @@ function batchDangerDetails(run: SimRun, units: UnitSelection, failed: string[],
   return [...details.values()];
 }
 
-export function BatchSimulate({ configurationForMount, overrideSummaryForMount, onShowOverride, provenance = null, guideNotes, info, tree, mounts, initialMountId, assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, unmatchedRefs, weighed, retainedHardware, launch, weatherSnapshot, fingerprintDesign, rocketName, warningAckDesignId, onRunsChange, onOpenRun, onClose }: {
+export function BatchSimulate({ configurationForMount, overrideSummaryForMount, onShowOverride, provenance = null, guideNotes, info, tree, mounts, initialMountId, assignedMountMotors, assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays, refusedMountIds, unmatchedRefs, weighed, retainedHardware, launch, weatherSnapshot, fingerprintDesign, rocketName, warningAckDesignId, startPendingReason, onRunsChange, onOpenRun, onClose }: {
   warningAckDesignId?: string;
+  startPendingReason?: string;
   guideNotes?: readonly ImportNote[];
   /** The editing tree — the batch builds its OWN engine handles from it, so
    *  the design's shared handle is never touched (no restore, no stale
@@ -251,6 +252,14 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const len = prefs.units.length;
 
   const [criteria, setCriteriaRaw] = useState<Criteria>(loadCriteria);
+  const [invalidDrafts, setInvalidDrafts] = useState<ReadonlySet<string>>(new Set());
+  const markInvalidDraft = useCallback((id: string, invalid: boolean) => setInvalidDrafts(previous => {
+    if (previous.has(id) === invalid) return previous;
+    const next = new Set(previous);
+    if (invalid) next.add(id); else next.delete(id);
+    return next;
+  }), []);
+  const criteriaDraftError = invalidDrafts.size ? 'Correct the highlighted acceptance criteria before starting Batch.' : null;
   const personalMinimumOverrides = (limits?: Partial<SafetyLimits>) => {
     const safety = effectiveSafetyLimits(limits);
     const waives = batchMinimumOverrides(criteria, safety);
@@ -804,7 +813,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const sweepRefusal = batchRefusal({
     candidates: candidates.length, withoutOOP, modes: ticked, solverFlights, timeStepS: launch.timeStepS, includeSingles: effectiveIncludeSingles, myMotors: onlyMyMotors,
   });
-  const refusal = apogeeError ?? sweepRefusal;
+  const refusal = startPendingReason ?? criteriaDraftError ?? apogeeError ?? sweepRefusal;
 
   // Disarm when the proposed sweep changes, even at the same flight count.
   // Include every runBatchSweep input, the criteria and count. Identity changes
@@ -947,19 +956,22 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
             <label className="motor-inline-label" htmlFor="batch-rod">
               Min rod-exit <UnitChip quantity="velocity" />
               <NumField id="batch-rod" value={velUi(criteria.minRodExit)} step={1} nullable placeholder="—"
+                keepInvalidDraft onDraftInvalid={markInvalidDraft}
                 max={siToUi('velocity', vel, MAX_CRITERIA_VELOCITY_MS)}
                 ariaLabel={`Minimum rod-exit velocity (${vel})`}
                 restore={{ value: criteria.minRodExit, apply: minRodExit => setCriteria({ ...criteria, minRodExit }) }}
                 onCommit={(v) => setCriteria({ ...criteria, minRodExit: v === null ? null : uiToSi('velocity', vel, v) })} />
             </label>
-            <label className="motor-inline-label">
+            <label className="motor-inline-label" htmlFor="batch-thrust">
               Min thrust:weight
-              <NumField value={criteria.minThrustToWeight ?? undefined} step={0.5} nullable placeholder="—"
+              <NumField id="batch-thrust" value={criteria.minThrustToWeight ?? undefined} step={0.5} nullable placeholder={'\u2014'}
+                keepInvalidDraft onDraftInvalid={markInvalidDraft}
                 onCommit={(v) => setCriteria({ ...criteria, minThrustToWeight: v })} />
             </label>
             <label className="motor-inline-label" htmlFor="batch-min">
               Apogee min <UnitChip quantity="altitude" />
               <NumField id="batch-min" value={altUi(criteria.minApogee)} step={10} nullable placeholder="—"
+                keepInvalidDraft onDraftInvalid={markInvalidDraft}
                 min={siToUi('altitude', alt, -MAX_EVENT_ALTITUDE_M)} max={siToUi('altitude', alt, MAX_EVENT_ALTITUDE_M)}
                 ariaLabel={`Minimum apogee (${alt})`}
                 invalid={apogeeError !== null} describedBy={apogeeError ? apogeeErrorId : undefined}
@@ -973,6 +985,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
             <label className="motor-inline-label" htmlFor="batch-max">
               max <UnitChip quantity="altitude" />
               <NumField id="batch-max" value={altUi(criteria.maxApogee)} step={10} nullable placeholder="—"
+                keepInvalidDraft onDraftInvalid={markInvalidDraft}
                 min={siToUi('altitude', alt, -MAX_EVENT_ALTITUDE_M)} max={siToUi('altitude', alt, MAX_EVENT_ALTITUDE_M)}
                 ariaLabel={`Maximum apogee (${alt})`}
                 invalid={apogeeError !== null} describedBy={apogeeError ? apogeeErrorId : undefined}
@@ -985,6 +998,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
             </label>
             <div id={apogeeErrorId} role="alert">
               {apogeeError && <Note as="p" tier="caution">{apogeeError}{(running || rows.length > 0) && ` Until then the results use the last window, ${windowInForce()}.`}</Note>}
+              {criteriaDraftError && <Note as="p" tier="caution">{criteriaDraftError}</Note>}
             </div>
             <label className="motor-inline-label" title="Which physics model the batch flies. Auto is recommended: candidates often straddle Mach 1, and each motor gets the model its own flight calls for.">
               aero model
@@ -1101,6 +1115,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
           )}
         </div>
 
+        <div role="status">{!running && startPendingReason && <Note as="p" tier="information">{startPendingReason}</Note>}</div>
         <div className="sr-only" role="status"><span ref={candidateStatus} /></div>
         <div className="motor-load-row">
           <span style={{ flex: 1 }} className="motor-db-meta">
@@ -1385,7 +1400,9 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                         Best sold delay{(combo || bestSoldDelayMounts.length < litTargets) && `: ${bestSoldDelayMounts.map(noteText).join(', ')}`}
                       </div>}
                     </td>
-                    <td>{run ? fmtSi('altitude', alt, run.maxAltitude) : '—'}</td>
+                    <td>{run ? fmtSi('altitude', alt, run.maxAltitude) : '\u2014'}
+                      {run && mainFlightStoppedClimbing(run) && <div className="motor-db-meta">highest recorded</div>}
+                    </td>
                     <td>{run?.rodExitVelocity != null ? fmtSi('velocity', vel, run.rodExitVelocity) : '—'}</td>
                     <td>{run && !run.importedSummary ? railNeededCell(run.railProfile, rowRailThreshold, len, 'travel', rowRailLabel) : ''}</td>
                     <td>{run && !run.importedSummary ? railNeededCell(run.railProfile, rowRailThreshold, len, 'rail', rowRailLabel) : ''}</td>
