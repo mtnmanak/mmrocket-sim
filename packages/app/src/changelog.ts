@@ -40,6 +40,34 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.281",
+    "date": "2026-12-28",
+    "title": "Truer notes and results for staged flights, Batch and imported files",
+    "summary": [
+      "If a motor lights just after the first peak and carries the rocket higher, max dynamic pressure now covers that second climb too. Before, it could be far too low.",
+      "A flight that stops while the rocket is climbing a second time no longer calls its last height the apogee.",
+      "Results for a dropped booster now count every stage and strap-on that leaves with it: motors, high-power rating, parachutes and delay advice.",
+      "Batch simulate shows a caution when a parachute did not open, opened fast or comes down fast under the drogue, even when the row is accepted.",
+      "Several notes on opening .ork and .rkt files are corrected. No altitude, speed or time of any flight changes."
+    ],
+    "items": [
+      "MAX DYNAMIC PRESSURE AFTER A SECOND CLIMB. The app looked for max q and max q·α only up to the first peak. If an upper stage or another motor lights just after that peak and carries the rocket higher, the highest load comes later. In one test design the app showed 1,232 Pa and the flight reached 24,499 Pa. Launch such a design again to get the right figure. A parachute that opens, or tumbling, still ends the search, and all other flights keep their numbers.",
+      "FLIGHTS THAT STOP DURING A SECOND CLIMB. If Maximum flight time ends the flight while the rocket is climbing past an earlier peak, the last height was shown as the apogee. It now says highest recorded, the time to apogee stays empty, and the impulse band, the finish comparison and the arming-altitude check say that they cannot use it. The same goes for a booster whose recording ends on the way up.",
+      "BOOSTERS THAT CARRY MORE THAN ONE STAGE. When a stage separates, everything below it leaves with it, and strap-ons on it too. The report looked only at the stage that gave the booster its name. It now names all motors that burned on that booster, judges whether it is high power from all of them, and checks the parachutes of all its stages. A strap-on that takes a lower stage along is handled the same way, also in the delay advice and the off-axis thrust warning.",
+      "AN ABORT AFTER LANDING. If the simulation stops after the rocket is already on the ground, for example because a late motor lights there, the results are complete. They no longer carry the Danger that says otherwise, and recovery weight, Rail needed and the other checks are there as for any landed flight.",
+      "BATCH SIMULATE. A row now shows the caution for a parachute that did not open, a fast opening and a fast descent under the drogue. Whether the row is accepted still depends only on your criteria.",
+      "FLY. The Fly tab now also shows the simulator's high-priority warnings, such as a stage that separates on the launch guide, and a caution when a parachute did not open. Before, only Results showed them.",
+      "DIFFERENT ROD LENGTHS IN AN .ORK. If the simulations in an OpenRocket file state different rod lengths, the app tells you when you choose a configuration that was flown on another one, and names the simulation. Rod length is still one setting for all configurations.",
+      "NOTES ON ROCKSIM FILES. The caution about a deployment code that the app does not know now names the parachutes it affects. The caution about RockSim Pro conditions no longer appears twice. The note about launch conditions says which ones were read. The parts catalogue note says when the catalogue's spill hole replaced a zero in the file.",
+      "MOTOR MAKERS. A flight on a motor from a file or from My motors names its maker in the report, in print and on Fly, for example HyperTEK (EX), and no longer only EX. The run table and its downloads stay as they are.",
+      "IGNITION. In the lowest stage, Automatic and Launch light the motor at the same moment, also with strap-ons or an empty stage below. The app no longer warns that a configuration overrides one with the other.",
+      "MOTORS THAT WERE LEFT OUT. If the simulator refuses a motor, the saved flight now says which mount flew without it, and why. It names up to five and then gives a count.",
+      "FLIGHTS SAVED BEFORE v0.256. After you open the same design again, such a flight read Changed although nothing had changed. The app cannot compare these old flights any more, so it now says Unknown. A change it can prove is still shown.",
+      "SMALLER CORRECTIONS. If a stage separates between guide exit and the first sample of CG, CP and stability margin, the report and the run table say so. A roughness that the simulator cannot use is given in µm.",
+      "NO FLIGHT CHANGES. 120 test files fly exactly as before. Only the max q figures in the case above are new."
+    ]
+  },
+  {
     "version": "0.280",
     "date": "2026-12-28",
     "title": "RockSim files: clearer notes; a rail button at the very front",
