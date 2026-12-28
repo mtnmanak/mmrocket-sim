@@ -282,6 +282,20 @@ it('S2-b6 describes a touch at unity without implying it went above unity', () =
   expect(note()!.textContent).toContain('reached or crossed ωn 1 time (at 1.00 s)');
 });
 
+it.each([
+  ['above the first peak', [0, 20, 15, 30], 'Up to the end of the recording (the rocket was still climbing)'],
+  ['below the first peak', [0, 20, 10, 15], 'Before apogee on this flight'],
+])('names the window that the resonance figures cover when a second climb is cut off %s', (_case, altitude, label) => {
+  const flight = result();
+  const n = flight.series.time.length;
+  flight.series.altitude = [...altitude].slice(0, n);
+  flight.series['Vz'] = altitude.map((_, i) => i === n - 1 ? 12 : 0).slice(0, n);
+  flight.events = [{ type: 'APOGEE', time: flight.series.time[1]! }, { type: 'SIMULATION_END', time: flight.series.time[n - 1]! }];
+  mount(flight);
+  act(() => button('Roll rate \u00f7 pitch natural frequency').click());
+  expect(note()!.textContent).toContain(label);
+});
+
 it('shows the ratio alone with its band, accessible description and interpolated figures', () => {
   const flight = result();
   flight.events.push({ type: 'APOGEE', time: 2 });
