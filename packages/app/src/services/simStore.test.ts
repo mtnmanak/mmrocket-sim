@@ -7,7 +7,7 @@ import {
 } from './simStore.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS, noticeQuantity } from '../prefs/units.js';
 import { densityAltitudeM } from './atmosphere.js';
-import { commentsOf, deploymentVerdict, incompleteFlightWarning, KERNEL_MAX_FLIGHT_TIME_S, runStoppedEarly, SAFETY, type DesignMatchKey, type SimRun } from './simReport.js';
+import { commentsOf, deploymentVerdict, incompleteFlightWarning, KERNEL_MAX_FLIGHT_TIME_S, launchGuideExplanation, runStoppedEarly, SAFETY, type DesignMatchKey, type SimRun } from './simReport.js';
 import { gradeBatchRun } from './batchCriteria.js';
 import { runExportContext } from './runExportContext.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
@@ -19,6 +19,14 @@ import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import { delayMountsOf } from './autoDelaySolver.js';
 import { unreadableBackupKey } from './storeBackup.js';
 import { tableToXlsx } from './xlsx.js';
+
+it('S7b-b7 only restores and displays the ignored rail buttons flag as a boolean', () => {
+  const runs = [mkRun('bad', { launchGuideReason: 'lug' }), mkRun('true', { launchGuideReason: 'lug', launchGuideIgnoredButtons: true }),
+    mkRun('false', { launchGuideReason: 'lug', launchGuideIgnoredButtons: false }), mkRun('legacy', { launchGuideReason: 'lug' })];
+  localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([{ ...runs[0], launchGuideIgnoredButtons: 'false' }, ...runs.slice(1)]));
+  expect(loadRuns().map(run => run.launchGuideIgnoredButtons)).toEqual([undefined, true, false, undefined]);
+  expect(launchGuideExplanation('lug', 'false' as unknown as boolean)).toBe('Guidance ends when the last launch lug clears the top.');
+});
 
 it('Dec21:BX-19 labels the roll rate heading in canted CSV and XLSX exports', () => {
   const uncanted = mkRun('uncanted', { maxRollRateRadS: 2 * Math.PI });

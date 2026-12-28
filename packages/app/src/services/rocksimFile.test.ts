@@ -2956,6 +2956,14 @@ describe('RockSim import — a part matched to its catalogue row by <PartMfg>/<P
     expect(r.notes.some((n) => /matched the parts catalogue/.test(n))).toBe(true);
   });
 
+  it('BX26-20 discloses the catalogue spill hole exception to keeping file dimensions', async () => {
+    const r = importRkt(rebadged.replace(/<SpillHoleDia>[^<]*<\/SpillHoleDia>/, '<SpillHoleDia>0</SpillHoleDia>'),
+      { presets: await loadPresets() });
+    expect(r.noteTiers?.find(note => note.kind === 'I19.catalogue-filled')?.text).toContain(
+      'except that an automatic canopy drag coefficient takes the catalogue\u2019s spill hole with it',
+    );
+  });
+
   it('without a catalogue nothing changes: the auto Cd stays auto', () => {
     const chute = chuteOf(importRkt(rebadged));
     expect(chute['cd']).toBeUndefined();

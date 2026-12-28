@@ -15,7 +15,7 @@ import { captureStageMass, completeStageMass, replaceStageMass } from './stageMa
 import { boundedNozzleDiameter } from '../tree/nozzles.js';
 import { configUuid, hasMaskedWorkingNozzle, MAX_CONFIG_ID_LENGTH, MAX_ORK_CONFIGURATIONS, snapshotLoadedConfig, validConfigId } from './configSnapshot.js';
 import { isLoneEmptyConfig } from './emptyConfig.js';
-import { MAX_STATED_GUIDES, validStatedGuides } from './statedGuides.js';
+import { MAX_STATED_GUIDES, sameRktGuideLength, validStatedGuides } from './statedGuides.js';
 import { INITIAL_UNITS, noticeEqual, noticeNumber, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import type { StageMassOverride } from './stageMassOverrides.js';
 import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelDefault, kernelNum } from '../tree/kernelDefaults.js';
@@ -2231,6 +2231,29 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       || storedSimulations.some(sim => sim.configId === id)
       || simEls.some(sim => simulationConfigId(sim, notes) === id && sim.querySelector(':scope > flightdata'));
   });
+  // Keep the source lengths as note evidence after deciding which configurations to show.
+  if (!emptyDefault && simEls.length > 1) {
+    const simulationGuides = simEls.flatMap((sim, index) => {
+      const conditions = sim.querySelector(':scope > conditions');
+      const lengthM = conditions ? num(conditions, 'launchrodlength', NaN, []) : NaN;
+      if (!Number.isFinite(lengthM) || lengthM < 0) return [];
+      return [{ configId: simulationConfigId(sim), guide: { simulation: index + 1, lengthM } }];
+    });
+    const firstGuide = simulationGuides[0]?.guide;
+    if (firstGuide && simulationGuides.some(({ guide }) => !sameRktGuideLength(guide.lengthM, firstGuide.lengthM))) {
+      const guidesByConfig = new Map<string, StatedGuide[]>();
+      for (const { configId, guide } of simulationGuides) {
+        if (!configId) continue;
+        const guides = guidesByConfig.get(configId);
+        if (!guides) guidesByConfig.set(configId, [guide]);
+        else if (guides.length < MAX_STATED_GUIDES) guides.push(guide);
+      }
+      for (const config of configs) {
+        const guides = guidesByConfig.get(config.id);
+        if (guides) config.statedGuides ??= guides;
+      }
+    }
+  }
   // Definitions stay document-local. Only an accepted, current open persists them.
   const exIds = readArchivedExMotors(rocketEl, notes);
   const savedExNotes = rawText(rocketEl, `:scope > ${EX_MOTOR_NOTES_TAG}`, notes);

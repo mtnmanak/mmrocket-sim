@@ -228,6 +228,7 @@ export function loadRuns(): SimRun[] {
         if (r[key] != null && !Number.isFinite(r[key])) Object.assign(r, { [key]: null });
       }
       if (typeof r.cantedFins !== 'boolean') delete r.cantedFins;
+      if (typeof r.launchGuideIgnoredButtons !== 'boolean') delete r.launchGuideIgnoredButtons;
       // Absent is "model not recorded", as on a run stored before v0.025. A
       // value that is not a model printed "[object Object]" in the export, and
       // a non-boolean Kbf printed "+kbf" beside a model it never flew.

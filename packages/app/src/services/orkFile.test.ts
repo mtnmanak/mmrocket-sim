@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { INITIAL_UNITS, noticeQuantity } from '../prefs/units.js';
-import { configOntoTree, importedLaunch, retainedLaunchNote } from './importApply.js';
+import { configOntoTree, importedLaunch, planConfigSwitch, planImport, retainedLaunchNote } from './importApply.js';
 import type { FlightTree } from '../model/design.js';
 import { preservedSimulationExtensions } from './orkExtensions.js';
 import { currentXmlParser, browserXmlParser, setXmlParser } from './xmlParse.js';
@@ -1771,6 +1771,23 @@ describe('.ork launch conditions come from the CHOSEN configuration', () => {
     expect(launch.launchRodLengthM).toBeCloseTo(3.0, 12);
     expect(launch.launchAltitudeM).toBeCloseTo(2000, 12);
     expect(launch.temperatureC).toBeCloseTo(310.15 - 273.15, 9);
+  });
+
+  it('BX26-13 warns on switching to a shorter .ork guide and keeps the opened Rod length', () => {
+    const imported = importOrk(TWO_SIMS, { configId: 'cfg-b' });
+    const display = { mass: String, length: String };
+    const { snapshot, note } = planImport(imported, { working: {}, configs: {} }, {
+      launch: DEFAULT_CONDITIONS, text: display,
+    });
+    expect(snapshot.launch.launchRodLengthM).toBe(3);
+    expect(note.group.lines.some(line => line.kind.startsWith('I24.configuration-'))).toBe(false);
+    const savedConfigs = snapshot.savedConfigs!;
+    const switched = planConfigSwitch({ ...snapshot, savedConfigs, activeConfigId: 'cfg-b', unmatchedRefs: {} },
+      savedConfigs.find(config => config.id === 'cfg-a')!, display);
+    expect(switched.note.group.lines).toContainEqual(expect.objectContaining({
+      kind: 'I24.configuration-shorter-guide', tier: 'caution',
+      text: expect.stringMatching(/Simulation 2 states a guide length of 1 m.*but Rod length is 3 m/),
+    }));
   });
 
   it('falls back to the first simulation when none names the chosen config', () => {

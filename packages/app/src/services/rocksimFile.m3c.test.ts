@@ -9,6 +9,7 @@ import { testMotor } from './autoDelay.testSupport.js';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { MAX_RKT_SERIAL_LENGTH } from './rocksimMotorEvidence.js';
 import { MAX_STATED_GUIDES } from './statedGuides.js';
+import { tierLines } from './importNotes.js';
 
 const flatten = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap(node => [node, ...flatten(node.children ?? [])]);
 
@@ -111,6 +112,46 @@ it('S1b-b9 reports Pro conditions on a duplicate without changing the first reco
   const device = flatten(r.tree.components).find(n => n.name === 'Main')!;
   expect((r.configs[0]?.deployments?.[device.id!] ?? device).deployEvent).toBe('apogee');
   expect(auditLines(r, 'I11.pro-conditions')).toEqual([expect.stringContaining('Main')]);
+});
+
+it('BX26-17 counts and names the devices using the same unsupported trigger code', () => {
+  const named = (serial: number) => `<Parachute><Name>Canopy ${serial}</Name><SerialNo>${serial}</SerialNo></Parachute>`;
+  const serials = [2, 3, 4, 5];
+  const r = read(events(serials.map(serial => event(28).replace('>2<', `>${serial}<`)).join('')), serials.map(named).join(''));
+  expect(auditLines(r, 'I11.unknown-trigger')).toEqual([
+    '4 recovery devices (\u201cCanopy 2\u201d, \u201cCanopy 3\u201d, \u201cCanopy 4\u201d, \u201cCanopy 5\u201d) use a RockSim deployment code this app does not recognise (28). '
+      + 'The app skips those triggers. Check the deployment settings before flying.',
+  ]);
+});
+
+it.each([
+  ['simulation includes design', [2, 3], [3, 4, 2], 1, '\u201cDrogue\u201d, \u201cBackup\u201d'],
+  ['design includes simulation', [2, 3, 4], [3, 4], 1, '\u201cMain\u201d, \u201cDrogue\u201d, \u201cBackup\u201d'],
+  ['neither includes the other', [2, 3], [3, 4], 2, '\u201cDrogue\u201d, \u201cBackup\u201d'],
+] as const)('BX26-18 keeps the Pro notes that add devices (%s)', (_case, designSerials, simSerials, count, names) => {
+  const parts = chute + '<Parachute><Name>Drogue</Name><SerialNo>3</SerialNo></Parachute>'
+    + '<Parachute><Name>Backup</Name><SerialNo>4</SerialNo></Parachute>';
+  const pro = (serial: number) => event(28, '<ProEvent>1</ProEvent>').replace('>2<', `>${serial}<`);
+  const xml = file(parts, motor() + events(simSerials.map(pro).join('')))
+    .replace('</RocketDesign>', events(designSerials.map(pro).join('')) + '</RocketDesign>');
+  const r = importRkt(xml);
+  const opened = tierLines(r.notes, r.noteTiers).filter(line => line.kind === 'I11.pro-conditions');
+  expect(opened).toHaveLength(count);
+  expect(opened.at(-1)?.text).toContain(names);
+  expect(auditPlan(r).note.group.lines.filter(line => line.kind === 'I11.pro-conditions')).toEqual(opened);
+  expect(auditPlan(r, true).note.group.lines.filter(line => line.kind === 'I11.pro-conditions')).toEqual(opened);
+});
+
+it.each([true, false])('BX26-19 names the launch site fields read with a guide (altitude present: %s)', altitude => {
+  const r = { ...read(guide('2000') + '<LaunchLatitude>40</LaunchLatitude><LaunchLongitude>-110</LaunchLongitude>'
+    + (altitude ? '<LaunchAltitude>1200</LaunchAltitude>' : '')), sourceFormat: 'rkt' as const };
+  const browser = auditPlan(r).note.group.lines.find(line => line.text.includes('The app set Rod length'));
+  const api = auditPlan(r, true).note.group.lines.find(line => line.text.includes('The app set Rod length'));
+  const fieldsRead = altitude
+    ? 'The app reads no other launch condition from a .rkt than the guide length and the launch site\'s latitude, longitude and site altitude.'
+    : 'The app reads no other launch condition from a .rkt than the guide length and the launch site\'s latitude and longitude.';
+  expect(browser?.text).toContain(fieldsRead);
+  expect(api?.text).toContain(fieldsRead);
 });
 
 it.each(['Parachute', 'Streamer'])('S1b-10 explains an overflowing density conversion for a %s', tag => {

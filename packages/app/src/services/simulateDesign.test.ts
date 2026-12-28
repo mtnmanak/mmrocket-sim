@@ -21,7 +21,7 @@ import type { OrkMotorRef } from './orkFile.js';
 import { comparable, provenanceValues } from './simulate.testSupport.js';
 import { padMassTextFor } from './unitText.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS, uiToSi } from '../prefs/units.js';
-import { changedSinceRun, commentsOf, runMatchesDesign } from './simReport.js';
+import { changedSinceRun, commentsOf, commentTypesOf, runMatchesDesign } from './simReport.js';
 import {
   APP_DEFAULT_AERO, flyBuiltDesign, simulateDesign, SimulateDesignError, withKernel,
 } from './simulateDesign.js';
@@ -170,6 +170,22 @@ it('KS2 r3 a failed nozzle chunk reports equal shares for a typed mixed flight',
     expect(result.run.comments).toContain('thrust and power-on drag');
   } finally { loader.mockRestore(); resetNozzleDbCache(); }
 }, 60_000);
+
+it('S7a-1 a stage name with a pipe leaves flight comment levels and types aligned', async () => {
+  resetNozzleDbCache();
+  const loader = vi.spyOn(nozzleData, 'load').mockRejectedValue(new Error('offline chunk'));
+  try {
+    const s = await starter();
+    const stage = s.tree.components[0]!;
+    stage.name = 'Booster | Test';
+    stage.nozzleExitDiameter = 0.003;
+    const { run } = await simulateDesign(s, { aero: CLASSIC });
+    expect(commentsOf(run)).toContainEqual(expect.objectContaining({
+      level: 'caution', text: expect.stringContaining('nozzle throats for Booster / Test.'),
+    }));
+    expect(commentTypesOf(run)).toContain('nozzle-data-unavailable');
+  } finally { loader.mockRestore(); resetNozzleDbCache(); }
+}, 30_000);
 
 /** The starter rocket with its C6. */
 async function starter(): Promise<DesignState> {

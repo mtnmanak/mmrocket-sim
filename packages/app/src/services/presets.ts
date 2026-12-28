@@ -1700,6 +1700,7 @@ export function applyPresetLinks(
   const ambiguousCustomLinks = new Set<string>();
   /** D7 I19: the catalogue supplied a missing value, or could not apply a Cd/vent pair. */
   let changedFlight = false;
+  let tookVentedCanopy = false;
   let linked = 0;
   for (const link of pending) {
     const { node } = link;
@@ -1752,6 +1753,7 @@ export function applyPresetLinks(
     // and it has no vent, so it keeps the plain per-key gate below.
     const isCanopy = node.type === 'parachute';
     const { stated, canFill, takePair, canopyStatesHalf, orkRecovery } = presetFillRules(node, patch, opts);
+    if (isCanopy && takePair && (numOpt(patch, 'spillHoleDiameter') ?? 0) > 0) tookVentedCanopy = true;
     const fileVent = node['spillHoleDiameter'];
     const replacedVent = isCanopy && takePair && fileVent !== undefined && fileVent !== patch['spillHoleDiameter'];
     if (isCanopy && takePair && orkRecovery) {
@@ -1836,8 +1838,10 @@ export function applyPresetLinks(
   if (lines.length > 0) {
     // Caution only when a value the flight uses came from the catalogue (or a
     // stated pair kept it from applying); a link that filled nothing is a receipt.
+    const canopyException = opts?.orkRecovery || (opts?.perDeviceRecovery && tookVentedCanopy)
+      ? ', except that an automatic canopy drag coefficient takes the catalogue\u2019s spill hole with it' : '';
     const matched = `${lines.length} part${lines.length === 1 ? '' : 's'} matched the parts catalogue by manufacturer and part number. `
-      + `The file's own values stand${opts?.orkRecovery ? ' except that an automatic canopy drag coefficient takes the catalogue’s spill hole with it' : ''}, including zero dimensions and thicknesses; the catalogue fills missing values: ${lines.join('; ')}.`;
+      + `The file's own values stand, including zero dimensions and thicknesses${canopyException}; the catalogue fills missing values: ${lines.join('; ')}.`;
     if (changedFlight) cautionNote(notes, 'I19.catalogue-filled', matched); else notes.push(matched);
     // Said once, after the match sentence, and only when there is something to
     // say. It names the parts and the fields so a reader can go and look, and

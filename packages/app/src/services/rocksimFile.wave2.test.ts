@@ -808,8 +808,14 @@ it.each([
   expect(r.configs).toHaveLength(2);
   const records = r.noteTiers?.filter(note => note.kind === kind);
   expect(records?.[0]).toEqual({ kind, tier: 'caution', text: expect.stringContaining(summary) });
-  for (const config of r.configs) expect(r.configNotes?.[config.id]).toContain(records?.[0]?.text);
-  expect(records).toHaveLength(1);
+  const distinctDeviceCounts = kind === 'I11.unknown-trigger' && secondName === 'Main';
+  expect(records).toHaveLength(distinctDeviceCounts ? 2 : 1);
+  expect(r.configNotes?.[r.configs[0]!.id]).toContain(records?.[0]?.text);
+  expect(r.configNotes?.[r.configs[1]!.id]).toContain(records?.[distinctDeviceCounts ? 1 : 0]?.text);
+  if (distinctDeviceCounts) {
+    expect(records?.[0]?.text).toContain('2 recovery devices');
+    expect(records?.[1]?.text).toContain('One recovery device');
+  }
 });
 
 it.each(['missing', 'zero', 'padding'])('S1b-b2 reports unusable serials only on active deployment events (%s)', kind => {

@@ -82,7 +82,7 @@ it.each([[{}], [12], [[12]]])('r3 drops malformed configuration note arrays %j a
     .toBe('I17.override-not-applied');
 });
 
-it.each([[{}], [[{ simulation: 1, lengthM: 100.01 }]], [[{ simulation: 1, lengthM: 0.09 }]],
+it.each([[{}], [[{ simulation: 1, lengthM: -0.09 }]],
   [[{ simulation: 1, lengthM: 'Infinity' }]], [[{ simulation: 1, lengthM: '2' }]],
   [Array.from({ length: 257 }, (_, i) => ({ simulation: i + 1, lengthM: 1 }))]])(
   'Dec21:BX-22 drops invalid guide records on restore', statedGuides => {

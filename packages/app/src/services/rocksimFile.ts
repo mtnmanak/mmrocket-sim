@@ -2169,8 +2169,13 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const recoverySerial = (el: XmlElement) => routingSerial(el, 'PartSerialNo');
   const designRecovery = readDeploymentEvents(design, recoverySerialToNode, designRecoveryNotes, num, units, recoverySerial, 'The rocket design', duplicateRecoverySerials, recoveryNoteName, chargeNote, designRecoveryDiagnostics);
   const simulationRecoveryNotes = simEls.map(() => [] as string[]);
-  const simulationRecovery = simEls.map((el, i) =>
-    readDeploymentEvents(el, recoverySerialToNode, simulationRecoveryNotes[i]!, num, units, recoverySerial, `Simulation ${i + 1}`, duplicateRecoverySerials, recoveryNoteName, chargeNote));
+  const simulationProDevices: Map<string, string>[] = [];
+  const simulationRecovery = simEls.map((el, i) => {
+    const diagnostics = newDeploymentNotes();
+    simulationProDevices.push(diagnostics.pro);
+    return readDeploymentEvents(el, recoverySerialToNode, simulationRecoveryNotes[i]!, num, units, recoverySerial,
+      `Simulation ${i + 1}`, duplicateRecoverySerials, recoveryNoteName, chargeNote, diagnostics);
+  });
   const originalSerial = new Map([...recoverySerialToNode].map(([serial, node]) => [node, serial]));
   const deploymentFor = (node: ComponentNode, simulation?: Map<string, RktTrigger>): DeploymentTuple => {
     const serial = originalSerial.get(node) ?? '';
@@ -3474,9 +3479,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // stored metres with a hard-coded "m", so a 500 ft main read "152.4 m".
   const distanceUnit = units?.altitude ?? opts?.distanceUnit ?? INITIAL_UNITS.altitude;
   const diagnosticSerials = new Set([...designRecoveryDiagnostics.cautions.keys(), ...designRecoveryDiagnostics.pro.keys()]);
-  for (const serials of designRecoveryDiagnostics.unknown.values()) {
-    for (const serial of serials) diagnosticSerials.add(serial);
-  }
+  for (const serial of designRecoveryDiagnostics.unknownNames.keys()) diagnosticSerials.add(serial);
   const inheritedRecoveryCache = new Map<string, string[]>([['[]', designRecoveryNotes]]);
   // Rebuilt inherited receipts keep their tier flags: a filtered line ("for Drogue" when Main is overridden) has text the
   // design receipt does not, and the tier lookup matches exact text. Exact duplicate records are dropped below.
@@ -3494,6 +3497,19 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       inheritedRecoveryCache.set(key, inheritedNotes);
       inheritedRecoveryNotes.push(inheritedNotes);
     }
+    let ownNotes = number == null ? [] : simulationRecoveryNotes[number - 1]!;
+    const simulationPro = number == null ? undefined : simulationProDevices[number - 1];
+    if (simulationPro?.size && designRecoveryDiagnostics.pro.size) {
+      const inheritedPro = [...designRecoveryDiagnostics.pro.keys()].filter(serial => !overridden?.has(serial));
+      const withoutPro = (lines: string[]) => {
+        const covered = noteFlags(lines).find(line => line.kind === 'I11.pro-conditions');
+        return covered ? lines.filter(line => line !== covered.text) : lines;
+      };
+      if (inheritedPro.every(serial => simulationPro.has(serial))) inheritedNotes = withoutPro(inheritedNotes);
+      else if ([...simulationPro.keys()].every(serial => designRecoveryDiagnostics.pro.has(serial) && !overridden?.has(serial))) {
+        ownNotes = withoutPro(ownNotes);
+      }
+    }
     const summary = recoveryNodes.map((n, i) => {
       const d = c.deployments[n.id!] ?? deploymentFor(n);
       const trigger = (d.deployEvent === 'altitude'
@@ -3501,7 +3517,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           ? 'at apogee' : 'at the ejection charge') + (d.deployDelay ? ' + ' + d.deployDelay + ' s' : '');
       return joinNotes([recoveryNames[i]!, trigger], ' ');
     });
-    return [...new Set([...inheritedNotes, ...(number == null ? [] : simulationRecoveryNotes[number - 1]!),
+    return [...new Set([...inheritedNotes, ...ownNotes,
       ...(summary.length ? [joinNotes([simLabel(c), ' recovery: ', joinNotes(summary, '; '), '.'], '')] : [])])];
   };
   if (!chosen) {
@@ -3695,9 +3711,12 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       if (guideM !== undefined) {
         launch = { ...launch, launchRodLengthM: guideM };
         const different = guides.filter(other => other.metres !== undefined && !sameRktGuideLength(other.metres, guideM)).length;
+        const fieldsRead = launch.latitudeDeg === undefined ? otherConditions
+          : `The app reads no other launch condition from a .rkt than the guide length and the launch site's ${launch.launchAltitudeM === undefined
+            ? 'latitude and longitude' : 'latitude, longitude and site altitude'}.`;
         notes.push(`${source} states a guide length of ${rktGuideLengthText(guideM)}. The app set Rod length to that value ${location}.`
           + (different ? ` ${different} other simulation${different === 1 ? ' states' : 's state'} a different guide length.` : '')
-          + ` ${otherConditions} Check wind and Rod angle before flying.`);
+          + ` ${fieldsRead} Check wind and Rod angle before flying.`);
         if (guide?.unreadable !== undefined) cautionNote(notes, 'I24.guide-length', `${source} has an unreadable guide length (“${guide.unreadable}”). The app uses the readable length in this record for Rod length ${location}.`);
       } else if (hasGuideFields && guide && (guide.stated !== undefined || !hasUsableGuide)) {
         const stated = guide.stated === undefined ? 'does not state a guide length'
@@ -3966,8 +3985,11 @@ interface RktDeploymentNotes {
   cautions: Map<string, string[]>;
   pro: Map<string, string>;
   unknown: Map<number, Set<string>>;
+  unknownNames: Map<string, string>;
 }
-const newDeploymentNotes = (): RktDeploymentNotes => ({ cautions: new Map(), pro: new Map(), unknown: new Map() });
+const newDeploymentNotes = (): RktDeploymentNotes => ({
+  cautions: new Map(), pro: new Map(), unknown: new Map(), unknownNames: new Map(),
+});
 
 /** Filter parsed diagnostics by overridden serial, without querying the XML again. */
 const writeDeploymentNotes = (
@@ -3983,8 +4005,17 @@ const writeDeploymentNotes = (
     appendNotes(notes, own);
   }
   const pro = new Set([...diagnostics.pro].filter(([serial]) => !overridden?.has(serial)).map(([, name]) => name));
-  const unknown = [...diagnostics.unknown].filter(([, serials]) => [...serials].some(serial => !overridden?.has(serial)))
-    .map(([code]) => code);
+  const unknown: number[] = [];
+  const affected = new Set<string>();
+  for (const [code, serials] of diagnostics.unknown) {
+    let applies = false;
+    for (const serial of serials) {
+      if (overridden?.has(serial)) continue;
+      affected.add(serial);
+      applies = true;
+    }
+    if (applies) unknown.push(code);
+  }
   if (pro.size) cautionNote(notes, 'I11.pro-conditions', chargedJoin([
     'RockSim Pro conditions for ', chargedJoin([...pro].slice(0, NOTE_NAME_LIMIT).map(name => `“${name}”`), ', ', charge),
     pro.size > NOTE_NAME_LIMIT ? ` and ${pro.size - NOTE_NAME_LIMIT} more` : '', ' are not supported; '
@@ -3993,11 +4024,14 @@ const writeDeploymentNotes = (
   if (unknown.length) {
     const listed = unknown.slice(0, 5).sort((a, b) => a - b);
     const remaining = unknown.length - listed.length;
-    cautionNote(notes, 'I11.unknown-trigger',
-      `${unknown.length === 1 ? 'One deployment trigger uses' : 'Some deployment triggers use'} a RockSim `
-      + `code this app does not recognise (${listed.join(', ')}${remaining ? ` and ${remaining} more code${remaining === 1 ? '' : 's'}` : ''}); `
-      + 'the app skips such events. Check the deployment settings before flying.',
-    );
+    const names = showSample([...affected].slice(0, NOTE_NAME_LIMIT)
+      .map(serial => `\u201c${diagnostics.unknownNames.get(serial)!}\u201d`), affected.size);
+    const devices = affected.size === 1 ? `One recovery device (${names}) uses` : `${affected.size} recovery devices (${names}) use`;
+    const codes = unknown.length === 1 ? 'a RockSim deployment code' : 'RockSim deployment codes';
+    cautionNote(notes, 'I11.unknown-trigger', chargedJoin([
+      `${devices} ${codes} this app does not recognise (${listed.join(', ')}${remaining ? ` and ${remaining} more code${remaining === 1 ? '' : 's'}` : ''}). `,
+      'The app skips those triggers. Check the deployment settings before flying.',
+    ], '', charge));
   }
 };
 
@@ -4012,7 +4046,7 @@ const readDeploymentEvents = (
   ambiguousSerials: ReadonlySet<string>,
   deviceName: (node: ComponentNode) => string,
   charge: (length: number) => void,
-  diagnostics = newDeploymentNotes(),
+  diagnostics: RktDeploymentNotes,
 ): Map<string, RktTrigger> => {
   const seen = new Map<string, RktTrigger>();
   const statedTriggers = new Map<string, string>();
@@ -4087,6 +4121,7 @@ const readDeploymentEvents = (
       const serials = diagnostics.unknown.get(t) ?? new Set<string>();
       serials.add(serial);
       diagnostics.unknown.set(t, serials);
+      if (!diagnostics.unknownNames.has(serial)) diagnostics.unknownNames.set(serial, deviceName(node));
       continue;
     }
     statedTriggers.set(serial, triggerKey(t));

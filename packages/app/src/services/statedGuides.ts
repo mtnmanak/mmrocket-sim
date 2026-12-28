@@ -9,7 +9,7 @@ export function validStatedGuides(value: unknown): value is StatedGuide[] {
   return Array.isArray(value) && value.length <= MAX_STATED_GUIDES && value.every(entry =>
     entry && typeof entry === 'object' && Object.keys(entry).length === 2
     && Number.isSafeInteger(entry.simulation) && entry.simulation > 0
-    && (entry.lengthM === null || (Number.isFinite(entry.lengthM) && usableRktGuideLength(entry.lengthM))));
+    && (entry.lengthM === null || (Number.isFinite(entry.lengthM) && entry.lengthM >= 0)));
 }
 
 /** Compare guides at the same 0.01 mm precision used to corroborate their units. */

@@ -98,7 +98,7 @@ it.each([undefined, 0.08, 0.04])('reports only actual spill-hole fills or replac
   expect(note).toBeDefined();
   expect(/took[^—]*spill hole/.test(note)).toBe(vent === undefined);
   expect(note.includes('replaced the file’s spill hole')).toBe(vent === 0.04);
-  if (vent === 0.04) expect(note).not.toContain("The file's own values stand, including");
+  if (vent === 0.04) expect(note).toContain("The file's own values stand, including zero dimensions and thicknesses, except that an automatic canopy drag coefficient takes the catalogue\u2019s spill hole with it;");
 });
 
 it.each([0, 0.4])('writes and reopens the flown rod with lowest relative direction %s', direction => {

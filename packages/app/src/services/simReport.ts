@@ -3960,7 +3960,8 @@ export function appendRunComment(type: NoteType, run: SimRun, text: string, leve
   const types = commentTypesOf(run);
   const checks = commentChecksOf(run);
   if (!commentAcksAlign(run)) delete run.commentAcks;
-  run.comments = run.comments ? `${run.comments}${COMMENT_SEP}${text}` : text;
+  const comment = text.replace(/\|/g, '/');
+  run.comments = run.comments ? `${run.comments}${COMMENT_SEP}${comment}` : comment;
   if (run.commentLevels) run.commentLevels = [...run.commentLevels, level];
   if (types && commentLevelsAlign(run)) run.commentTypes = [...types, type];
   else delete run.commentTypes;
@@ -3974,7 +3975,7 @@ export function launchGuideExplanation(reason: FlightResult['launchGuideReason']
   switch (reason) {
     case 'none': return 'No launch lug or rail button: the whole length guides it, as for a tower.';
     case 'lug': return 'Guidance ends when the last launch lug clears the top.'
-      + (ignoredButtons ? ' Rail buttons without two stations on one line were not counted.' : '');
+      + (ignoredButtons === true ? ' Rail buttons without two stations on one line were not counted.' : '');
     case 'buttons': return 'Guidance ends when the second-to-last rail-button station on the best line clears the top; one station alone cannot hold the angle.';
     case 'mixed-lug': return 'This design has both lugs and a usable rail-button line. The app used the shorter guidance: the last lug clearing the top.';
     case 'mixed-buttons': return 'This design has both lugs and a usable rail-button line. The app used the shorter guidance: the second-to-last rail-button station clearing the top.';
