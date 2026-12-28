@@ -1,5 +1,5 @@
 {
   "version": "0.274",
   "released": "2026-12-27",
-  "note": "Flights stay marked Current after you save a design and open it again. More exports have the date and time in their name."
+  "note": "Flights can stay marked Current after you save a design and open it again. More exports have the date and time in their name."
 }
