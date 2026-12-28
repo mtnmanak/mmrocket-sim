@@ -26,7 +26,22 @@ export function hasMultipleBatchTargets(run: Pick<SimRun, 'batch' | 'batchTarget
   return run.batch === true && validBatchTargetMountIds(run.batchTargetMountIds) && run.batchTargetMountIds.length > 1;
 }
 
-const boundedMountText = (v: unknown): v is string => typeof v === 'string' && v.length <= 1024 && noteText(v).length <= 1024;
+const MAX_MOUNT_TEXT_LENGTH = 1024;
+const boundedMountText = (v: unknown): v is string => typeof v === 'string'
+  && v.length <= MAX_MOUNT_TEXT_LENGTH && noteText(v).length <= MAX_MOUNT_TEXT_LENGTH;
+
+/** Validate the optional maker at recording and storage boundaries. */
+export function recordedExManufacturer(manufacturer: unknown, value: unknown): string | undefined {
+  if (manufacturer !== 'EX' || typeof value !== 'string' || value.length > MAX_MOUNT_TEXT_LENGTH) return undefined;
+  const maker = noteText(value).trim();
+  return maker && maker !== 'EX' && maker.length <= MAX_MOUNT_TEXT_LENGTH ? maker : undefined;
+}
+
+export function displayedMountMotor(motor: string, maker: string): string {
+  if (motor.startsWith(`${maker} `)) return motor;
+  const label = `${maker} ${motor.replace(/^EX /, '')}`;
+  return boundedMountText(label) ? label : motor;
+}
 
 /** Persisted evidence is accepted whole or discarded; never infer missing roles. */
 export function validBatchMounts(value: unknown): value is BatchMountRecord[] {

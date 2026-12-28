@@ -67,6 +67,12 @@ describe('sampled ascent loads', () => {
     r.series['Vs'] = [null, NaN, Infinity, -1, 300, 300];
     expect(flightLoads(r)).toEqual({ maxQ: null, maxQAlpha: null });
   });
+  it.each(['RECOVERY_DEVICE_DEPLOYMENT', 'TUMBLE'])('ignores a higher peak after %s when finding the load window', type => {
+    const r = result();
+    r.series.altitude = [0, 100, 90, 75, 80, 120];
+    r.events = [{ type: 'APOGEE', time: 1 }, { type, time: 3 }, { type: 'IGNITION', time: 4 }];
+    expect(loadSeries(r.series, r.events)['dynamicPressure']).toEqual([0, 15360, null, null, null, null]);
+  });
   it('uses each booster branch’s own recovery window', () => {
     const r = result(); r.branches = [{ name: 'Sustainer', events: r.events, series: r.series },
       { name: 'Booster', events: [{ type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 1 }], series: series() }];

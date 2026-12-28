@@ -12,6 +12,7 @@ import { withFlownNozzles } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
 import { testMotor } from './autoDelay.testSupport.js';
 import { noteFlags } from './importNotes.js';
+import { MAX_STATED_GUIDES } from './statedGuides.js';
 import { decodeShareFragment, encodeShareFragment } from './shareLink.js';
 import { BASE_DRAG_DECLARATION } from './baseDragImportNotes.js';
 import { mountBore, previewMounts, scaleRocket } from '../tree/scaleRocket.js';
@@ -1774,7 +1775,10 @@ describe('.ork launch conditions come from the CHOSEN configuration', () => {
   });
 
   it('BX26-13 warns on switching to a shorter .ork guide and keeps the opened Rod length', () => {
-    const imported = importOrk(TWO_SIMS, { configId: 'cfg-b' });
+    const long = 'x'.repeat(120);
+    const imported = importOrk(TWO_SIMS.replace('The default one', 'Simulation 7 | Short')
+      .replace('The other one', long), { configId: 'cfg-b' });
+    expect(imported.configs.find(config => config.id === 'cfg-b')?.statedGuides?.[0]?.name).toBe(long.slice(0, 80));
     const display = { mass: String, length: String };
     const { snapshot, note } = planImport(imported, { working: {}, configs: {} }, {
       launch: DEFAULT_CONDITIONS, text: display,
@@ -1786,8 +1790,57 @@ describe('.ork launch conditions come from the CHOSEN configuration', () => {
       savedConfigs.find(config => config.id === 'cfg-a')!, display);
     expect(switched.note.group.lines).toContainEqual(expect.objectContaining({
       kind: 'I24.configuration-shorter-guide', tier: 'caution',
-      text: expect.stringMatching(/Simulation 2 states a guide length of 1 m.*but Rod length is 3 m/),
+      text: expect.stringMatching(/Simulation \u201cSimulation 7 \/ Short\u201d states a guide length of 1 m.*but Rod length is 3 m/),
     }));
+  });
+
+  it('BX26-13 attributes carried guide lengths to the original file after changing Rod length and saving', () => {
+    const opened = importOrk(TWO_SIMS.replace(/<name>The default one<\/name>/, ''));
+    const launch = { ...DEFAULT_CONDITIONS, launchRodLengthM: 3.7432 };
+    const xml = exportOrk({ name: opened.name, tree: opened.tree, launch, activeConfigId: 'cfg-a',
+      configs: opened.configs.map(config => ({ id: config.id, name: config.name, isDefault: config.isDefault,
+        motors: {}, statedGuides: config.statedGuides })) });
+    expect([...xml.matchAll(/<launchrodlength>([^<]+)/g)].map(match => Number(match[1]))).toEqual([3.7432, 3.7432]);
+    const reopened = importOrk(xml);
+    const { snapshot, note } = planImport(reopened, { working: {}, configs: {} }, {
+      launch: DEFAULT_CONDITIONS, text: { mass: String, length: String },
+    });
+    expect(snapshot.launch.launchRodLengthM).toBe(3.7432);
+    expect(note.group.lines).toContainEqual(expect.objectContaining({
+      kind: 'I24.configuration-shorter-guide', tier: 'caution',
+      text: expect.stringMatching(/Simulation 2 states a guide length of 1 m.* in the original file, but Rod length is 3\.7432 m/),
+    }));
+    expect(reopened.configs.find(config => config.id === 'cfg-b')?.statedGuides?.[0])
+      .toMatchObject({ simulation: 1, lengthM: 3, name: 'The other one' });
+  });
+
+  it('BX26-13 keeps a late distinct .ork guide and reports omitted records with its configuration', () => {
+    const sim = (id: string, length: number) => `<simulation status="uptodate"><conditions>
+      <configid>${id}</configid><launchrodlength>${length}</launchrodlength>
+    </conditions></simulation>`;
+    const xml = TWO_SIMS.replace(/<simulations>[\s\S]*<\/simulations>/, '<simulations>'
+      + sim('cfg-a', 4) + sim('cfg-b', 4).repeat(MAX_STATED_GUIDES) + sim('cfg-b', 1) + '</simulations>');
+    const display = { mass: String, length: String };
+    const apply = (configId: string) => planImport(importOrk(xml, { configId }), { working: {}, configs: {} }, {
+      launch: DEFAULT_CONDITIONS, text: display,
+    });
+    const { snapshot, note } = apply('cfg-a');
+    expect(snapshot.launch.launchRodLengthM).toBe(4);
+    expect(note.group.lines.some(line => line.kind === 'I24.guide-record-limit')).toBe(false);
+    const savedConfigs = snapshot.savedConfigs!;
+    expect(savedConfigs[1]!.statedGuides).toHaveLength(MAX_STATED_GUIDES);
+    const switched = planConfigSwitch({ ...snapshot, savedConfigs, activeConfigId: 'cfg-a', unmatchedRefs: {} },
+      savedConfigs[1]!, display);
+    expect.soft(switched.note.group.lines).toContainEqual(expect.objectContaining({
+      kind: 'I24.configuration-shorter-guide', tier: 'caution',
+      text: expect.stringMatching(/Simulation 258 states a guide length of 1 m.*but Rod length is 4 m/),
+    }));
+    const limit = {
+      kind: 'I24.guide-record-limit', tier: 'caution',
+      text: 'The app kept guide length information from 256 of 257 simulations in this configuration. Check the original guide lengths and set Rod length before flying.',
+    };
+    expect.soft(switched.note.group.lines).toContainEqual({ ...limit, text: `At file import: ${limit.text}` });
+    expect(apply('cfg-b').note.group.lines).toContainEqual(expect.objectContaining(limit));
   });
 
   it('falls back to the first simulation when none names the chosen config', () => {

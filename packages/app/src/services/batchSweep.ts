@@ -14,13 +14,13 @@ import { equivalentExitDiameterM, mountedNozzleExit, stageMotors } from './nozzl
 import { flownThroats, nozzleLoadCaution, nozzleShareWeights, withFlownNozzles, withFlownNozzleThroats, withFlownNozzleWeights,
   type FlownThroats } from './flownNozzles.js';
 import { num, numOpt, numOrNull } from '../tree/nodeNum.js';
-import { noteField, noteText } from './noteField.js';
+import { noteField, noteNameSample, noteText } from './noteField.js';
 import { exNozzleEntry, loadNozzleDb, nozzleForMountedEx, nozzleForMotorId, publishedThroatSync } from './nozzleDb.js';
 import { exToMotorSpec, requireListedExMotor, type ExMotor } from './exMotors.js';
 import { includedMotorFigures } from './statedLaunchWeight.js';
 import { configurationMotorLabel, displayDesignation, displayMotorManufacturer, fitsMount, flownMotorLabel, getCatalogue, legacyMotorLabel, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
 import { labelCatalogue, loadoutMotorNames, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
-import { batchLoadoutText, keptBatchMotorLabels, mountLoadoutGroups, mountLoadoutText, namedBatchMounts, nonFlightDelayLabels, validBatchMounts } from './batchLoadout.js';
+import { batchLoadoutText, keptBatchMotorLabels, mountLoadoutGroups, mountLoadoutText, namedBatchMounts, nonFlightDelayLabels, recordedExManufacturer, validBatchMounts } from './batchLoadout.js';
 import { delayPolicy, policyDelayOptions } from './motorDelayPolicy.js';
 import { defaultDelay, fetchMotorSpec, requireCurveBundle, type TcMotor } from './thrustcurve.js';
 import { motorIdentity, shiftMotorMass } from './hardwareMass.js';
@@ -1142,9 +1142,11 @@ async function runOwnedBatchSweep(
   const noteSweep = (run: SimRun) => {
     if (includedMotorCaution) appendRunComment('batch-included-motor', run, includedMotorCaution, 'caution');
     if (!refused.size) return;
-    const omission = `Build-refused mounts were left off this flight: ${[...refused].map(id => noteText(designMountNames.get(id) ?? id)).join(', ')}.`;
+    const ids = [...refused];
+    const names = noteNameSample(ids, id => noteText(designMountNames.get(id) ?? id));
+    const omission = `Build-refused mounts were left off this flight: ${names}.`;
     appendRunComment('build-refused-mounts', run, omission.replace(/\|/g, '/'), 'info');
-    run.refusedMountIds = [...refused];
+    run.refusedMountIds = ids;
   };
 
   const motorAdvisoriesFor = (assigned: readonly (readonly [string, MountMotor])[], delays: DelayResolution['mounts'],
@@ -1183,6 +1185,7 @@ async function runOwnedBatchSweep(
         ...meta, label: '', motorId: overrideFor(assignedMotorIds, id) ?? meta?.motorId,
       } }, catalogue) : undefined;
       const entry = candidate ?? loaded;
+      const maker = entry && recordedExManufacturer(entry.manufacturerAbbrev, displayMotorManufacturer(entry));
       const ignition = !kept && candidate === undefined ? undefined
         : afterLanding.has(id) ? 'after-landing' as const
           : ignited.has(id) ? undefined
@@ -1200,6 +1203,7 @@ async function runOwnedBatchSweep(
         role: candidate !== undefined ? 'candidate' as const : kept ? 'kept' as const : 'empty' as const,
         motor: candidate || loaded ? '' : null,
         count: mountMotorCount(flownTree, id),
+        ...(maker === undefined ? {} : { motorDisplayManufacturer: maker }),
         ...(ignition === undefined ? {} : { ignition }),
       };
     });

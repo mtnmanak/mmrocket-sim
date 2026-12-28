@@ -1,7 +1,7 @@
 import { knownNoteType, type NoteType } from './noteTypes.js';
 import { noteField, noteText } from './noteField.js';
 import { nameIncludesMotorDelay } from './designationText.js';
-import { flownLoadoutText, mountNamesOf, runMotorName, hasLegacyLaunchPeers, launchMountCountsMatch, recordedScalarIgnition, validBatchMounts } from './batchLoadout.js';
+import { displayedMountMotor, flownLoadoutText, mountNamesOf, runMotorName, hasLegacyLaunchPeers, launchMountCountsMatch, recordedExManufacturer, recordedScalarIgnition, validBatchMounts } from './batchLoadout.js';
 import { NO_LIFTOFF_ABORT_DETAIL } from './guideExitValues.js';
 import { scanWindAngleReserve, scanWindAngleReserveAsync, type WindAngleReserve, type WindReserveRocket, type WindReserveScan } from './windAngleReserve.js';
 import { noticeEqual, INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
@@ -44,7 +44,7 @@ import { affectsRollInertia, hasRecoveryRadialOffset, hasRollForcing } from './r
 import { affectsBurningNozzles, affectsNozzleFade, affectsPodsOnlyBase, affectsStrapOnNozzle } from './revisionNozzle.js';
 import { affectsSupersonicBoatTail, boatTailRunReached, usesSupersonicBoatTail } from './revisionBoatTail.js';
 import { completedRecoveryEvents, type RecoveryEvent } from './recoveryMass.js';
-import { BURNOUT_CUTOFF, branchLandings, flightLimitAdvice, groundWindAdvice, ignitionCutOffBySeparation, peakAirspeed, pluggedChargeFlightAdvice, zeroDelayRecoveryAdvice } from './flightAdvisories.js';
+import { BURNOUT_CUTOFF, abortBeforeLanding, branchLandings, flightLimitAdvice, groundWindAdvice, ignitionCutOffBySeparation, peakAirspeed, pluggedChargeFlightAdvice, zeroDelayRecoveryAdvice } from './flightAdvisories.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
 import { cachedCurveFallbackNote } from './thrustcurve.js';
 import { BASE_DRAG_MARGIN_NOTE } from './baseDragImportNotes.js';
@@ -77,6 +77,8 @@ export interface BatchMountRecord {
   mountName: string;
   role: 'candidate' | 'kept' | 'empty';
   motor: string | null;
+  /** Imported maker as shown on reports. The recorded motor label stays exportable. */
+  motorDisplayManufacturer?: string;
   /** Physical motors: cluster times enclosing pod multiplicity. */
   count: number;
   ignition?: 'never' | 'flight-stopped' | 'after-landing';
@@ -558,8 +560,8 @@ export function mainFlightIncomplete(run: SimRun): boolean {
 
 /** No apogee on the main flight. An older run has no events, but one that was cut off while climbing is highest at its end. */
 export function mainFlightStoppedClimbing(run: SimRun): boolean {
-  return run.mainFlightEvents ? !run.mainFlightEvents.apogee
-    : mainFlightIncomplete(run) && Number.isFinite(run.totalFlightTime) && run.timeToApogee >= run.totalFlightTime;
+  return run.mainFlightEvents?.apogee === false
+    || (mainFlightIncomplete(run) && Number.isFinite(run.totalFlightTime) && run.timeToApogee >= run.totalFlightTime);
 }
 
 /** Null when the main flight stopped before its top: the stored time is then that of the last sample. */
@@ -675,6 +677,8 @@ export interface BranchReport {
   recoveryMass?: number | null;
   /** The stage carries a parachute or streamer; absent when not known (older runs). */
   recoveryFitted?: boolean;
+  /** A device still aboard opened on an earlier carrier. */
+  openedBeforeSeparation?: true;
 }
 
 /** How high the stage has been, attached or not: what an altitude-triggered device aboard has seen. Older runs hold it in `apogee`. */
@@ -684,7 +688,7 @@ export function branchReach(branch: Pick<BranchReport, 'apogee' | 'highestAltitu
 
 export function branchEndingText(branch: BranchReport): string | null {
   if (branch.flightEnd === 'ground-separation') return 'separated on the ground';
-  if (branch.flightEnd === 'airborne') return branch.recoveryFitted && !branch.deployments.length
+  if (branch.flightEnd === 'airborne') return branch.recoveryFitted && !branch.deployments.length && !branch.openedBeforeSeparation
     ? 'deployment and landing unconfirmed' : 'landing unconfirmed';
   return null;
 }
@@ -1358,17 +1362,39 @@ export function runLabelText(v: unknown): string {
 }
 
 export function runDisplayManufacturer(run: Pick<SimRun, 'manufacturer' | 'motorDisplayManufacturer'>): string {
-  return runLabelText(run.motorDisplayManufacturer) || runLabelText(run.manufacturer);
+  return (run.manufacturer === 'EX' && runLabelText(run.motorDisplayManufacturer)) || runLabelText(run.manufacturer);
 }
 
-/** Present the reported motor's maker without rewriting the recorded mount labels. */
-export function displayRunLoadout<T extends Pick<SimRun, 'motorDisplayManufacturer' | 'batchMounts'> & Partial<Pick<SimRun, 'manufacturer'>>>(run: T): T {
-  const maker = runLabelText(run.motorDisplayManufacturer);
-  if (!maker) return run;
-  const batchMounts = validBatchMounts(run.batchMounts) ? run.batchMounts.map(mount =>
-    mount.role === 'candidate' && mount.motor
-      ? { ...mount, motor: `${maker} ${mount.motor.replace(/^EX /, '')}` } : mount) : run.batchMounts;
-  return { ...run, manufacturer: maker, batchMounts };
+/** Present the frozen imported makers without changing the recorded mount labels. */
+export function displayRunLoadout<T extends Pick<SimRun, 'motorDisplayManufacturer' | 'batchMounts' | 'delayResolution'>
+  & Partial<Pick<SimRun, 'manufacturer' | 'flownCurves'>>>(run: T): T {
+  const maker = run.manufacturer === 'EX' ? runLabelText(run.motorDisplayManufacturer) : '';
+  const mounts = run.batchMounts;
+  if (!validBatchMounts(mounts)) return maker ? { ...run, manufacturer: maker } : run;
+  if (!maker && !mounts.some(mount => mount.motorDisplayManufacturer)) return run;
+  // Before makers were recorded per mount, only the reported motor's maker was known.
+  const identities = maker && validDelayResolution(run.delayResolution)
+    ? new Map(run.delayResolution.mounts.map(mount => [mount.mountId, mount.motorIdentity])) : undefined;
+  const reportedId = mounts.find(mount => mount.role === 'candidate')?.mountId;
+  const reportedIdentity = reportedId === undefined ? undefined : identities?.get(reportedId);
+  const displayedNames = new Map<string, string>();
+  const batchMounts = mounts.map(mount => {
+    const identity = identities?.get(mount.mountId);
+    const isReportedMotor = identity && reportedIdentity ? identity === reportedIdentity : mount.role === 'candidate';
+    const mountMaker = mount.motorDisplayManufacturer ?? (isReportedMotor ? maker : '');
+    if (!mount.motor || !mountMaker) return mount;
+    const motor = displayedMountMotor(mount.motor, mountMaker);
+    if (motor === mount.motor) return mount;
+    displayedNames.set(mount.mountName, motor);
+    return { ...mount, motor };
+  });
+  const withMaker = maker ? { ...run, manufacturer: maker } : run;
+  if (!displayedNames.size) return withMaker;
+  const flownCurves = Array.isArray(run.flownCurves) ? run.flownCurves.map(curve => {
+    const motor = displayedNames.get(curve.mount);
+    return motor === undefined ? curve : { ...curve, motor };
+  }) : undefined;
+  return { ...withMaker, batchMounts, ...(flownCurves ? { flownCurves } : {}) };
 }
 
 /**
@@ -1612,12 +1638,15 @@ export function changedSinceRun(run: SimRun, cur: DesignMatchKey | null): string
     }
   }
   const changed = compareRun(run, cur, { includeSeriesRevisions: !orderOnly });
-  if (!changed?.length || hasPositionKeys(run) || !hasPositionKeys(cur) || runMatchesSessionDesignKey(run, cur)) return changed;
+  if (!changed?.length || hasPositionKeys(run) || !hasPositionKeys(cur) || runMatchesSessionDesignKey(run, cur)
+    || (saved.motorSetKey && saved.motorSetKey === current.motorSetKey)) return changed;
   // The old keys include session IDs. A reopened copy can have different keys
   // even when the design and motors are identical.
-  const uncertain = (change: string) => change === 'the design' || change === 'the motor';
+  const uncertain = (change: string) => change === 'the design' || change === DESIGN_OR_UNLOADED_NOZZLES || change === 'the motor';
   return changed.some(uncertain) ? [LEGACY_RUN_MATCH_UNCHECKED, ...changed.filter(change => !uncertain(change))] : changed;
 }
+
+const DESIGN_OR_UNLOADED_NOZZLES = 'the design (or only its nozzle data, which the app could not load)';
 
 function compareRun(
   run: SimRun, cur: DesignMatchKey | null,
@@ -1630,7 +1659,7 @@ function compareRun(
   // A key the run does not carry cannot be compared — but one that IS carried
   // and differs is a real mismatch worth naming, so a partial run still reports.
   if (saved.designKey && !sameFlownDesign(run, cur)) changed.push(cur.nozzleDataMissing
-    ? 'the design (or only its nozzle data, which the app could not load)' : 'the design');
+    ? DESIGN_OR_UNLOADED_NOZZLES : 'the design');
   if (saved.motorSetKey && saved.motorSetKey !== current.motorSetKey) {
     // The motor-set key ends in a `|hw:<0.1 g>` term when a weighed pad mass
     // carries hardware (motorSetKeyOf, above). Split it off before comparing:
@@ -2626,7 +2655,7 @@ function stoppedFlightBranches(result: FlightResult) {
   const landings = branchLandings(branches);
   return branches.flatMap((branch, index) => {
     const landing = landings.get(branch);
-    const abort = branch.events?.find(e => e.type === 'SIM_ABORT' && (!landing || e.time < landing.time));
+    const abort = abortBeforeLanding(branch.events, landing?.time);
     return abort || !landing ? [{ branch, index, abort }] : [];
   });
 }
@@ -2959,6 +2988,7 @@ export function buildSimRun(input: {
   // and the summary's deploymentVelocity came from that late event.
   const onlyLateDeploys = tDeploy === null && result.events.some((e) => e.type === 'RECOVERY_DEVICE_DEPLOYMENT');
   const tGround = eventTime(result, 'GROUND_HIT');
+  const mainAborted = abortBeforeLanding(result.events);
 
   // K9 (docs/open-items.md): the rocket leaves the guide at the kernel's guide-aware
   // EFFECTIVE length (the chosen lug or rail line/station clearing), which the
@@ -3024,7 +3054,7 @@ export function buildSimRun(input: {
   // to landing, so every one of those instants reads the same number.
   // Stopping after a booster burnout or separation can leave the sustainer
   // burning or still carrying a stage. A partial branch cannot confirm the mass.
-  const tRecoveryMass = tGround === null || result.events.some(e => e.type === 'SIM_ABORT')
+  const tRecoveryMass = tGround === null || mainAborted
     ? null : recoveryMassTime(result.events);
   const burnoutMass = tRecoveryMass !== null ? at(series.time, series.mass, tRecoveryMass) : null;
   const rodExitAoa = guideLength === 0
@@ -3080,11 +3110,27 @@ export function buildSimRun(input: {
   }
   const recoveryFor = (event: FlightEvent) => event.sourceId ? recoveryByComponent.get(event.sourceId)
     : event.source ? recoveryByName.get(event.source) : undefined;
-  const missedRecoveryOn = (events: FlightEvent[], touchdown: number | null, onCarrier: (id: string) => boolean) => {
+  const flightBranches = [result, ...detachedCarriers];
+  const ownership = input.advisoryTree ? branchStages(input.advisoryTree, result) : undefined;
+  const mountStages = ownership?.stageOf;
+  // The kernel copies only the new branch's own stage events. Use the original
+  // opening of a carried device even when the child has no copy of its event.
+  const openings = flightBranches.flatMap((branch, index) => {
+    const born = branch.events.findIndex(event => event.type === 'STAGE_SEPARATION');
+    return branch.events.flatMap((event, i) => {
+      if (event.type !== 'RECOVERY_DEVICE_DEPLOYMENT' || (index > 0 && (born < 0 || i <= born))) return [];
+      const device = recoveryFor(event);
+      const id = event.sourceId ?? (device === 'shared-name' ? undefined : device?.id);
+      const stage = id ? mountStages?.get(id) : undefined;
+      return stage && ownership?.stagesAt(branch, event)?.includes(stage) ? [{ event, stage, branch }] : [];
+    });
+  });
+  const missedRecoveryOn = (branch: typeof flightBranches[number], touchdown: number | null, onCarrier: (id: string) => boolean) => {
     if (touchdown === null || !Number.isFinite(touchdown)) return [];
-    const openings = events.filter(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT' && e.time < touchdown);
-    const openedIds = new Set(openings.map(e => e.sourceId).filter(Boolean));
-    const legacyNames = new Set(openings.filter(e => !e.sourceId).map(e => e.source));
+    const recorded = branch.events.filter(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT' && e.time < touchdown)
+      .concat(openings.filter(o => o.branch !== branch && o.event.time < touchdown).map(o => o.event));
+    const openedIds = new Set(recorded.map(e => e.sourceId).filter(Boolean));
+    const legacyNames = new Set(recorded.filter(e => !e.sourceId).map(e => e.source));
     // An unidentified opening could be any fitted device on this carrier.
     if (legacyNames.has(undefined)) return [];
     return (flownRecovery ?? []).filter(device => device.deployEvent !== 'never' && device.id && onCarrier(device.id)
@@ -3112,13 +3158,11 @@ export function buildSimRun(input: {
   // Booster branches (staged flights): each separated stage flies its OWN
   // descent — apogee, recovery (or tumble), and landing verdict per stage.
   const branches: BranchReport[] = [];
-  const landings = branchLandings([result, ...detachedCarriers]);
-  const ownership = input.advisoryTree ? branchStages(input.advisoryTree, result) : undefined;
-  const mountStages = ownership?.stageOf;
+  const landings = branchLandings(flightBranches);
   const missedRecovery: { device: FlownRecoveryDevice; branch?: string }[] = [];
   const { ignited, inFlight, afterLanding } = ignitionEvidence(result);
   const firstIgnition = new Map<string, number>();
-  for (const { events } of [result, ...detachedCarriers]) {
+  for (const { events } of flightBranches) {
     for (const event of events) {
       if (event.type === 'IGNITION' && event.motorMountId && Number.isFinite(event.time)) {
         firstIgnition.set(event.motorMountId, Math.min(firstIgnition.get(event.motorMountId) ?? Infinity, event.time));
@@ -3160,10 +3204,15 @@ export function buildSimRun(input: {
       return facts.length ? { highPower: facts.some(f => f.highPower),
         label: facts.flatMap(f => f.label ? [f.label] : []).join(' + ') || undefined } : undefined;
     };
-    const facts = branchStageFacts(false);
     const touchdown = landings.get(b);
     const impact = touchdown && !touchdown.inherited ? touchdown.time : null;
     const recoveryCarrier = ownership?.stagesAt(b, b.events.find(e => e.type === 'GROUND_HIT')) ?? carriedStages;
+    const facts = branchStageFacts(false);
+    const highPower = membership?.departures.size && motorsByStageId && facts
+      ? recoveryCarrier.some(id => motorsByStageId[id]?.highPower === true) : facts?.highPower;
+    const openedBeforeSeparation = !!split && openings.some(o => o.branch !== b
+      && o.event.time <= split.time && (touchdown === undefined || o.event.time < touchdown.time)
+      && recoveryCarrier.includes(o.stage));
     const recoveryStageId = b.events.find(e => e.type === 'STAGE_SEPARATION' && e.sourceId
       && recoveryById && Object.hasOwn(recoveryById, e.sourceId))?.sourceId;
     const recoveryFitted = membership && recoveryById ? recoveryCarrier.some(id => recoveryById[id] === true)
@@ -3175,7 +3224,7 @@ export function buildSimRun(input: {
     const reached = b.series.altitude.filter(v => Number.isFinite(v));
     const highest = reached.length ? Math.max(...reached) : null;
     if (stageId && mountStages?.has(stageId)) {
-      for (const device of missedRecoveryOn(b.events, impact, id => recoveryCarrier.includes(mountStages.get(id) ?? ''))) {
+      for (const device of missedRecoveryOn(b, impact, id => recoveryCarrier.includes(mountStages.get(id) ?? ''))) {
         missedRecovery.push({ device, branch: b.name });
       }
     }
@@ -3189,7 +3238,7 @@ export function buildSimRun(input: {
     branches.push({
       name: b.name,
       ...(stageId ? { stageId } : {}),
-      ...(facts?.highPower !== undefined ? { highPower: facts.highPower } : {}),
+      ...(highPower !== undefined ? { highPower } : {}),
       motorLabel: branchStageFacts(true)?.label,
       apogee,
       ...(highest !== null && highest !== apogee ? { highestAltitude: highest } : {}),
@@ -3197,13 +3246,14 @@ export function buildSimRun(input: {
         : touchdown.inherited ? { flightEnd: 'ground-separation' as const } : {}),
       tumbles: b.events.some((e) => e.type === 'TUMBLE'),
       deployments: bDeployments,
-      recoveryMass: impact !== null && !b.events.some(e => e.type === 'SIM_ABORT')
+      recoveryMass: impact !== null && !abortBeforeLanding(b.events, impact)
         ? boosterRecoveryMass(b.events, b.series, impact) : null,
       // Vertical, like the sustainer's — a booster drifts in the same wind, and
       // judging its arrival on ground speed charged the wind against it too.
       landingRate: bLanding,
       safeLandingRate: bLanding === null ? null : (bLanding <= limits.maxLandingRate || noticeEqual(bLanding, limits.maxLandingRate)),
       ...(recoveryFitted !== undefined ? { recoveryFitted } : {}),
+      ...(openedBeforeSeparation && !bDeployments.length ? { openedBeforeSeparation: true } : {}),
     });
   }
   const landingRaw = tGround === null ? null : Number.isFinite(summary.groundHitVelocity)
@@ -3227,11 +3277,11 @@ export function buildSimRun(input: {
 
   const primaryDelay = input.delayResolution?.mounts.find((m) => m.mountId === input.primaryMountId);
   const onMainCarrier = (componentId: string) => detachedCarriers.length === 0
-    || ownership?.carrier.get(mountStages?.get(componentId) ?? '') === result;
+    || (ownership?.carriersKnown === true && ownership.carrier.get(mountStages?.get(componentId) ?? '') === result);
   const mainAtTouchdown = ownership?.stagesAt(result, result.events.find(e => e.type === 'GROUND_HIT'));
-  for (const device of missedRecoveryOn(result.events, tGround, id => {
+  for (const device of missedRecoveryOn(result, tGround, id => {
     const stage = mountStages?.get(id);
-    return stage && mainAtTouchdown ? mainAtTouchdown.includes(stage) : onMainCarrier(id);
+    return stage && mainAtTouchdown && ownership?.carriersKnown ? mainAtTouchdown.includes(stage) : onMainCarrier(id);
   })) missedRecovery.push({ device });
   // A fixed primary in a mixed-burnout flight has no carrier-ballistic probe.
   // The kernel's last-burnout scalar is not that mount's optimum.
@@ -3248,7 +3298,7 @@ export function buildSimRun(input: {
     // scalar remains valid even when the reported flight stops before landing.
     if (input.delayResolution?.mounts.length === 1 && own[0] === lastBurnout) return summary.optimumDelay!;
     const apogee = eventTime(result, 'APOGEE');
-    if (result.events.some(e => e.type === 'SIM_ABORT' || e.type === 'EXCEPTION')
+    if (mainAborted || result.events.some(e => e.type === 'EXCEPTION')
       || tGround === null || !Number.isFinite(tGround) || apogee === null || !Number.isFinite(apogee)
       || apogee > tGround || lastBurnout >= apogee) return null;
     // The summary subtracts the last burnout on this branch. Translate its
@@ -3307,7 +3357,7 @@ export function buildSimRun(input: {
   const safeDeployment = deploymentVerdict({ deployments, branches, velocityAtDeployment, missedRecoveryDeployment, safetyLimits });
   let windAngleReserve: WindAngleReserve | undefined;
   const diagnose = input.windReserveRocket?.aeroDiagnostics?.bind(input.windReserveRocket);
-  if (diagnose && tGround !== null && tRodExit !== null && !result.events.some(e => e.type === 'SIM_ABORT')) {
+  if (diagnose && tGround !== null && tRodExit !== null && !mainAborted) {
     // Diagnostics read the pad configuration. The bridge cannot select a
     // continuing branch's active stages or its reference diameter.
     const separatedByExit = [result, ...boosterBranches(result)].some(branch =>
@@ -3465,7 +3515,7 @@ export function buildSimRun(input: {
     chargeWarnings.push({ key: 'STAGE_SEPARATION_TRIGGER_MISSING', priority: 'NORMAL', message: stage.caution });
     say('plugged-separation-consequence', stage.danger, 'warning');
   }
-  if (input.advisoryTree && tGround !== null && !result.events.some(e => e.type === 'SIM_ABORT')) {
+  if (input.advisoryTree && tGround !== null && !mainAborted) {
     const cutOff = ignitionCutOffBySeparation(input.advisoryTree, installedMounts(input.advisoryMotors ?? [], input.refusedMountIds), result.events)
       .filter(id => !ignited.has(id));
     const names = cutOff.length ? input.advisoryMountNames ?? mountNamesOf(motorMounts(input.advisoryTree), noteField) : {};
@@ -3712,7 +3762,7 @@ export function buildSimRun(input: {
   // so the data was always there and only the branching hid it.
   for (const b of branches) {
     const landTxt = b.landingRate !== null ? speed(b.landingRate) : 'unknown speed';
-    if (b.deployments.length === 0 && b.highPower === true) {
+    if (b.deployments.length === 0 && !b.openedBeforeSeparation && b.highPower === true) {
       const name = noteField(b.name);
       const descent = b.flightEnd === 'ground-separation' ? 'it separated on the ground'
         : b.flightEnd === 'airborne' ? 'the recording ended before landing'
@@ -3761,6 +3811,7 @@ export function buildSimRun(input: {
   const mountPath = input.mountPaths?.get(input.launchMountId ?? input.primaryMountId ?? '')?.mountPath;
   const motorId = catalogueMotorId(meta?.motorId);
   const exportContext = runExportContext(launch, input.weatherSnapshot ?? null);
+  const motorDisplayManufacturer = recordedExManufacturer(meta?.manufacturer, input.motorDisplayManufacturer);
   return {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
     when: Date.now(),
@@ -3772,7 +3823,7 @@ export function buildSimRun(input: {
     ...(mountPath ? { mountPath } : {}),
     ...(input.designFingerprint ? { designFingerprint: input.designFingerprint } : {}),
     ...(input.motorDisplayName !== undefined ? { motorDisplayName: input.motorDisplayName } : {}),
-    ...(input.motorDisplayManufacturer !== undefined ? { motorDisplayManufacturer: input.motorDisplayManufacturer } : {}),
+    ...(motorDisplayManufacturer === undefined ? {} : { motorDisplayManufacturer }),
     manufacturer: meta?.manufacturer ?? '',
     motorDiameterMm: Math.round(motor.diameter * 1000 * 10) / 10,
     motorType: motorTypeLabel(meta?.type),

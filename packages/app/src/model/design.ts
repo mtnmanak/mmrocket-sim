@@ -256,6 +256,8 @@ export function loadoutRefusalMessage(config: SavedConfig | undefined, tree: Roc
 export interface StatedGuide {
   simulation: number;
   lengthM: number | null;
+  name?: string;
+  originalFile?: true;
 }
 
 /** Older RockSim saves contain the same refusal with an undecorated simulation name. */

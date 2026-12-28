@@ -1,5 +1,5 @@
 {
-  "version": "0.280",
+  "version": "0.281",
   "released": "2026-12-28",
-  "note": "Clearer notes when you open a RockSim file, and a rail button at the very front of a rocket no longer stops the flight. No other flight changes."
+  "note": "Truer notes and results for staged flights, Batch simulate and imported files. Max dynamic pressure now covers a second climb. No flight changes."
 }

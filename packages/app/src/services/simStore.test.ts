@@ -7,7 +7,7 @@ import {
 } from './simStore.js';
 import { INITIAL_UNITS, IMPERIAL_UNITS, noticeQuantity } from '../prefs/units.js';
 import { densityAltitudeM } from './atmosphere.js';
-import { commentsOf, deploymentVerdict, incompleteFlightWarning, KERNEL_MAX_FLIGHT_TIME_S, launchGuideExplanation, runStoppedEarly, SAFETY, type DesignMatchKey, type SimRun } from './simReport.js';
+import { commentsOf, deploymentVerdict, incompleteFlightWarning, KERNEL_MAX_FLIGHT_TIME_S, launchGuideExplanation, motorSetKeyOf, runStoppedEarly, SAFETY, type DesignMatchKey, type SimRun } from './simReport.js';
 import { gradeBatchRun } from './batchCriteria.js';
 import { runExportContext } from './runExportContext.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
@@ -164,12 +164,14 @@ it('V255-TESTS round-trips branch endings, attained height and the canted-fin fl
 
 it('Dec21:BX-1 drops damaged position keys and does not mark another design Current', () => {
   const positionKeys = { designKey: 'current-position', motorSetKey: 'motor-position', motorDataKey: 'curve-position' };
-  const assigned: [string, ReturnType<typeof testMotor>][] = [['mount', testMotor(false, 5)]];
-  const delayResolution = testResolution(assigned, [5]);
-  const current = { designKey: 'current-session', motorSetKey: 'same-motor', motorDataKey: 'curve-session',
+  const motor = testMotor(false, 5);
+  const assigned: [string, ReturnType<typeof testMotor>][] = [['current-mount', motor]];
+  const previous: typeof assigned = [['previous-mount', motor]];
+  const delayResolution = testResolution(previous, [5]);
+  const current = { designKey: 'current-session', motorSetKey: motorSetKeyOf(assigned, 0), motorDataKey: 'curve-session',
     conditionsKey: 'pad', positionKeys, delayMounts: delayMountsOf(assigned), aeroMode: 'classic', effectiveKbf: false,
     autoSupersonic: false, hasNozzle: false } satisfies DesignMatchKey;
-  const other = mkRun('other-design', { designKey: 'other-session', motorSetKey: current.motorSetKey,
+  const other = mkRun('other-design', { designKey: 'other-session', motorSetKey: motorSetKeyOf(previous, 0),
     conditionsKey: current.conditionsKey, aeroModel: 'classic', rogersKbf: false, delayResolution,
     positionKeys: { ...positionKeys, designKey: '' } });
   localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([other]));
@@ -227,6 +229,36 @@ it.each(['  ', { toString: null }])('falls back to the existing motor name for u
   expect(restored).not.toHaveProperty('motorDisplayName');
   expect(restored).not.toHaveProperty('motorDisplayManufacturer');
   expect(runsToCsv([restored!])).toContain('C6');
+});
+
+it('BL-4 restores only bounded, cleaned display makers for saved EX motors', () => {
+  addRuns([
+    mkRun('clean', { manufacturer: 'EX', motorDisplayManufacturer: ' \u0000Hyper\u202eTEK (EX) \t' }),
+    mkRun('controls', { manufacturer: 'EX', motorDisplayManufacturer: '\u0000' }),
+    mkRun('oversize', { manufacturer: 'EX', motorDisplayManufacturer: 'A'.repeat(1025) }),
+    mkRun('expanded', { manufacturer: 'EX', motorDisplayManufacturer: '\u200b'.repeat(200) }),
+    mkRun('spoof', { manufacturer: 'AeroTech', motorDisplayManufacturer: 'Spoofed' }),
+  ]);
+  expect(loadRuns().map(run => [run.id, run.motorDisplayManufacturer])).toEqual([
+    ['clean', 'Hyper[U+202E]TEK (EX)'], ['controls', undefined], ['oversize', undefined],
+    ['expanded', undefined], ['spoof', undefined],
+  ]);
+});
+
+it('BL-4 validates each saved mount maker against its own motor evidence', () => {
+  const catalogue = testMotor(false, 5);
+  const experimental = { ...catalogue, meta: { ...catalogue.meta, motorId: 'ex:test' } };
+  addRun(mkRun('mount-makers', {
+    batchMounts: [
+      { mountId: 'a', mountName: 'A', role: 'candidate', count: 1, motor: 'G100', motorDisplayManufacturer: ' HyperTEK (EX) ' },
+      { mountId: 'b', mountName: 'B', role: 'kept', count: 1, motor: 'C6', motorDisplayManufacturer: 'Spoofed' },
+      { mountId: 'c', mountName: 'C', role: 'kept', count: 1, motor: 'G100', motorDisplayManufacturer: 'A'.repeat(1025) },
+    ],
+    delayResolution: testResolution([['a', experimental], ['b', catalogue], ['c', experimental]], [5, 5, 5]),
+  }));
+  expect(loadRuns()[0]!.batchMounts?.map(mount => [mount.motor, mount.motorDisplayManufacturer])).toEqual([
+    ['G100', 'HyperTEK (EX)'], ['C6', undefined], ['G100', undefined],
+  ]);
 });
 
 it('J6 leaves the export date empty for an uncoercible stored timestamp', () => {

@@ -2,6 +2,7 @@ import type { FlightResult } from '@online-openrocket/engine';
 import type { LaunchConditions } from './launchConditions.js';
 import { noticeQuantity, noticeEqual, fmtSi } from '../prefs/units.js';
 import { formatCustomSafetySpeed } from './safetyLimits.js';
+import { abortBeforeLanding, branchLandings } from './flightAdvisories.js';
 
 /** On-guide speed segments, retained for editable batch criteria. */
 export interface RailProfile {
@@ -40,8 +41,10 @@ export function railProfileFromFlight(result: FlightResult, launch: LaunchCondit
   const railM = launch.launchRodLengthM;
   const guideM = result.effectiveLaunchRodLength;
   if (!Number.isFinite(railM) || guideM == null || !Number.isFinite(guideM)
-    || guideM < 0 || guideM > railM || result.events.some((e) => e.type === 'SIM_ABORT')
-    || result.branches?.some((b) => b.events.some((e) => e.type === 'SIM_ABORT'))) return undefined;
+    || guideM < 0 || guideM > railM) return undefined;
+  const branches = [result, ...(result.branches ?? [])];
+  const landings = branchLandings(branches);
+  if (branches.some(b => abortBeforeLanding(b.events, landings.get(b)?.time))) return undefined;
   if (guideM === 0) return { segments: [], firstPassage: true, railM, offsetM: null,
     allowance: launch.launchGuideAllowance !== false, guideKind: result.launchGuideReason, thrustEnded: false };
   const s = result.series;

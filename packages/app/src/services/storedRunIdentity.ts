@@ -1,5 +1,5 @@
 import { boundedWarningEvidence, createStoredWarningCache, MAX_WARNING_FIELDS, restoredWarnings, storedWarnings, type StoredWarningCache } from './storedWarnings.js';
-import type { SimRun } from './simReport.js';
+import { mainFlightStoppedClimbing, type SimRun } from './simReport.js';
 import type { OrkExportFlightData } from './orkFile.js';
 import { APP_HYBRID_BAND } from './aeroProvenance.js';
 import type { EngineWarning } from '@online-openrocket/engine';
@@ -274,7 +274,8 @@ export function summaryOf(r: SimRun): OrkExportFlightData {
       ? { hybridBand: r.hybridBand ?? APP_HYBRID_BAND } : {}),
     maxAltitude: r.maxAltitude, maxVelocity: r.maxVelocity,
     maxAcceleration: r.maxAcceleration, maxMach: r.maxMach,
-    timeToApogee: r.timeToApogee, flightTime: r.totalFlightTime,
+    ...(mainFlightStoppedClimbing(r) ? {} : { timeToApogee: r.timeToApogee }),
+    flightTime: r.totalFlightTime,
     groundHitVelocity: r.groundHitVelocity, launchRodVelocity: r.rodExitVelocity,
     ...(Number.isFinite(deploymentVelocity) ? { deploymentVelocity } : {}),
     ...(unknownBasis && !desktop && Number.isFinite(r.velocityAtDeployment) ? { storedDeploymentSpeed: r.velocityAtDeployment! } : {}),

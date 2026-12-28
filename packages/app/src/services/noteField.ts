@@ -115,6 +115,11 @@ export function noteField(text: string, max?: number): string {
 
 export const NOTE_NAME_LIMIT = 5;
 
+export function noteNameSample<T>(items: readonly T[], describe: (item: T) => string): string {
+  const omitted = items.length - NOTE_NAME_LIMIT;
+  return items.slice(0, NOTE_NAME_LIMIT).map(describe).join(', ') + (omitted > 0 ? ` and ${omitted} more` : '');
+}
+
 /** S1b-g4: cap the displayed list of ignored source element names. */
 export function noteFileNames(names: ReadonlySet<string>): string {
   const shown: string[] = [];

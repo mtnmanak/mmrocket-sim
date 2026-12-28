@@ -127,9 +127,20 @@ describe('RES-1 frozen run configuration', () => {
     expect(runStatus(old, original.key).label).toBe('Current');
     expect(runStatus(old, { ...original.key, motorSetKey: 'different motor' })).toEqual({ label: 'Changed',
       title: 'the motor changed since this flight' });
+    expect.soft(runStatus(old, { ...original.key, designKey: 'edited fin' })).toEqual({ label: 'Changed',
+      title: 'the design changed since this flight' });
     expect(runStatus(modern, reopened.key).label).toBe('Current');
     expect(runStatus(old, reopened.key)).toEqual({ label: 'Unknown',
       title: 'the match with the current design and motors cannot be checked for this older run' });
+    for (const motorSetKey of [undefined, '']) {
+      expect.soft(runStatus({ ...old, motorSetKey }, { ...reopened.key, motorSetKey: '' })).toEqual({ label: 'Unknown',
+        title: 'the match with the current design and motors cannot be checked for this older run' });
+    }
+    const missingNozzles = { ...reopened.key, nozzleDataMissing: true };
+    expect.soft(runStatus(old, missingNozzles)).toEqual({ label: 'Unknown',
+      title: 'the match with the current design and motors cannot be checked for this older run' });
+    expect.soft(runStatus(old, { ...missingNozzles, conditionsKey: 'changed' })).toEqual({ label: 'Changed',
+      title: 'the launch conditions changed since this flight; the match with the current design and motors cannot be checked for this older run' });
     expect(runMatchesReplayDesign(old, reopened.key, reopened.assigned, 'new', reopened.tree)).toBe(false);
     expect(runStatus(old, { ...reopened.key, conditionsKey: 'changed' })).toMatchObject({ label: 'Changed',
       title: expect.stringContaining('the launch conditions changed') });

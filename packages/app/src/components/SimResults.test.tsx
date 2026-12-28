@@ -1593,6 +1593,23 @@ describe('SimRunDetails — booster recovery weight', () => {
     addRuns([r]);
     expect(loadRuns()[0]?.branches?.[0]?.recoveryMass).toBeCloseTo(0.025, 9);
   });
+
+  it('preserves an inherited chute opening in Results and discards a malformed saved flag', () => {
+    const r = run();
+    const branch = { name: 'Booster', apogee: 120, tumbles: false, recoveryFitted: true,
+      deployments: [], landingRate: 5, safeLandingRate: true };
+    r.branches = [{ ...branch, openedBeforeSeparation: true },
+      { ...branch, name: 'Old booster' },
+      { ...branch, name: 'Malformed booster', openedBeforeSeparation: 'false' as unknown as true }];
+    addRuns([r]);
+    const saved = loadRuns()[0]!;
+    expect(saved.branches?.map(b => b.openedBeforeSeparation)).toEqual([true, undefined, undefined]);
+    render(<SimRunDetails run={saved} />);
+    const rows = Array.from(host.querySelectorAll('p')).filter(p => p.textContent?.includes('separate flight:'));
+    expect(rows[0]?.textContent).toContain('Recovery device opened before separation.');
+    expect(rows[0]?.textContent).not.toContain('never opened');
+    expect(rows[1]?.textContent).toContain('recovery device never opened');
+  });
 });
 
 describe('SimHistory — the run table names its data', () => {
@@ -2197,6 +2214,24 @@ it('Dec21:S1d-4 labels the diameter of the Batch candidate when another diameter
   // The candidate's own fields need no scope when it flew alone.
   render(<SimRunDetails run={{ ...selected, batchMounts: [candidate], delayResolution: undefined }} />);
   for (const name of scoped) expect(labels()).not.toContain(name);
+});
+
+it('BL-4 uses the imported motor maker in the Results delay table and curve label', () => {
+  const motor = testMotor(false, 5);
+  const ex = { ...motor, meta: { ...motor.meta, motorId: 'ex:hypertek' } };
+  const saved: SimRun = { ...run(), manufacturer: 'EX', motorDisplayManufacturer: 'HyperTEK (EX)',
+    batchMounts: [
+      { mountId: 'a', mountName: 'Core', motor: 'G100', role: 'candidate', count: 1 },
+      { mountId: 'b', mountName: 'Side', motor: 'G100', role: 'kept', count: 1 },
+    ],
+    delayResolution: testResolution([['a', ex], ['b', ex]], [5, 5]),
+    flownCurves: [{ mount: 'Side', motor: 'G100', impulseNs: 40, catalogueImpulseNs: null,
+      catalogueRatio: null, source: 'Imported .eng curve' }],
+  };
+  render(<SimRunDetails run={saved} />);
+  expect(host.textContent).toContain('Flown curve for HyperTEK (EX) G100 (Side)');
+  const delayRows = host.querySelectorAll<HTMLTableRowElement>('[aria-label="Per-mount ejection delays"] tbody tr');
+  expect([...delayRows].map(row => row.cells[1]?.textContent)).toEqual(['HyperTEK (EX) G100', 'HyperTEK (EX) G100']);
 });
 
 it('uses the report opening threshold in mph role guidance', () => {

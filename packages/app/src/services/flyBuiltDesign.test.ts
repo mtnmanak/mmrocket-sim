@@ -7,8 +7,9 @@ import type {
   ComponentNode, FlightResult, IgnitionEvent, MotorSpec, RocketTree, StaticInfo,
 } from '@online-openrocket/engine';
 import { hasSurfaceFinish } from '../tree/schema.js';
-import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
-import { configurationMotorLabel, flownMotorLabel } from './motorDb.js';
+import { savedConfigLabel, type FlightTree, type MountMotor, type SavedConfig } from '../model/design.js';
+import { configurationMotorLabel, displayMotorManufacturer, flownMotorLabel } from './motorDb.js';
+import { recordedExManufacturer } from './batchLoadout.js';
 import { exToMotorSpec, parseEng } from './exMotors.js';
 import { labelCatalogue, motorLabelEntry, recordedLoadoutMotorNames } from './motorLabels.js';
 import { validDelayResolution } from './autoDelaySolver.js';
@@ -196,6 +197,28 @@ function recorded(over: { mach?: number; aeroMode?: AeroState['aeroMode']; super
 
 const flyArg = () => vi.mocked(flyLaunch).mock.calls[0]![1];
 const runArg = () => vi.mocked(buildSimRun).mock.calls[0]![0];
+
+it('carries a pre-separation opening into the saved Launch branch without adding a deployment event', async () => {
+  const input = recorded();
+  input.tree = structuredClone(input.tree);
+  input.tree.components.push({ type: 'stage', id: 'lower', separationEvent: 'never', children: [
+    { type: 'bodytube', id: 'lower-body', children: [{ type: 'parachute', id: 'chute', name: 'Chute', deployEvent: 'apogee' }] },
+  ] });
+  const split = { type: 'STAGE_SEPARATION', time: 3, sourceId: 'boo' };
+  const opening = { type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 2, sourceId: 'chute', source: 'Chute' };
+  const result = recordingHandle(0.4, [opening, split, { type: 'GROUND_HIT', time: 4 }]).simulate({});
+  result.branches = [
+    { name: 'Sustainer', events: result.events, series: result.series },
+    { name: 'Booster', events: [split, { type: 'GROUND_HIT', time: 5 }], series: result.series },
+  ];
+  const assigned = input.derived.assigned;
+  vi.mocked(flyLaunch).mockResolvedValueOnce({ result, usedSupersonic: false, execMs: 1, flownDelayS: 10,
+    delayResolution: testResolution(assigned, assigned.map(([, motor]) => motor.spec.ejectionDelay)) });
+  const { run } = await flyBuiltDesign(input);
+  expect(run.branches?.[0]).toMatchObject({ stageId: 'boo', recoveryFitted: true, openedBeforeSeparation: true, deployments: [] });
+  addRuns([run]);
+  expect(loadRuns()[0]?.branches?.[0]?.openedBeforeSeparation).toBe(true);
+});
 
 it.each([
   { kbf: false, mass: null, padWeighed: false, exit: null, unweighed: 'pad', missing: undefined },
@@ -704,10 +727,15 @@ async function referenceLaunch(x: {
     return { ...motorLabelEntry(mm), flownDelay: delay === 'plugged' ? Infinity : delay ?? NaN };
   }));
   const names = mountNamesOf(mounts);
-  const batchMounts = labels ? installed.map(([id, mm], i) => ({
-    mountId: id, mountName: names[id]!, role: id === leadId ? 'candidate' as const : 'kept' as const,
-    motor: labels[i]!, count: mountMotorCount(tree, id), ...(unlit(id, mm) ? { ignition: 'never' as const } : {}),
-  })) : undefined;
+  const batchMounts = labels ? installed.map(([id, mm], i) => {
+    const entry = motorLabelEntry(mm);
+    const maker = recordedExManufacturer(entry.manufacturerAbbrev, displayMotorManufacturer(entry));
+    return {
+      mountId: id, mountName: names[id]!, role: id === leadId ? 'candidate' as const : 'kept' as const,
+      motor: labels[i]!, count: mountMotorCount(tree, id), ...(unlit(id, mm) ? { ignition: 'never' as const } : {}),
+      ...(maker === undefined ? {} : { motorDisplayManufacturer: maker }),
+    };
+  }) : undefined;
   const named = ([id, mm]: readonly [string, MountMotor]) => {
     const delay = delayResolution.mounts.find(record => record.mountId === id)?.flownDelay;
     const label = flownMotorLabel(motorLabelEntry(mm), delay === 'plugged' ? Infinity : delay ?? NaN);
@@ -1002,6 +1030,68 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     expect(built.hardware.state).toBe('ok'); // else nothing about the hardware was compared
   }, 30000);
 
+  it.each(['never', 'launch', 'burnout', 'empty lower stage'] as const)(
+    'BX26-7 flies identical Automatic and Launch settings on the bottom core (%s)', async variant => {
+      const tree = defaultTree();
+      const core = motorMounts(tree)[0]!.id!;
+      const c6 = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+      const motors = { [core]: c6 };
+      if (variant === 'empty lower stage') {
+        tree.components.push({ type: 'stage', id: 'empty-lower', children: [] });
+      } else {
+        const body = tree.components[0]!.children!.find(part => part.type === 'bodytube')!;
+        body.children!.push({ type: 'parallelstage', id: 'strap-ons', instanceCount: 2,
+          separationEvent: variant, radiusMethod: 'relative', radiusOffset: 0,
+          position: { method: 'bottom', offset: 0 }, children: [
+            { type: 'nosecone', length: 0.04, aftRadius: 0.010, thickness: 0.001 },
+            { type: 'bodytube', id: 'strap-mount', length: 0.15, outerRadius: 0.010, thickness: 0.0003, motorMount: true },
+          ] });
+        motors['strap-mount'] = c6;
+      }
+      const fly = (event: IgnitionEvent) => {
+        const design: FlightTree = { ...tree, ignitionDefaults: { [core]: { event: 'automatic', delay: 0 } } };
+        const config = { id: 'comparison', name: 'Comparison', isDefault: true, motors, ignitions: { [core]: { event, delay: 0 } } };
+        return simulateDesign(blank(design, motors,
+          { activeConfigId: config.id, savedConfigs: [config] }), { aero: CLASSIC });
+      };
+      const automatic = await fly('automatic');
+      const launch = await fly('launch');
+      const events = [automatic.result, ...(automatic.result.branches ?? [])].flatMap(branch => branch.events);
+      expect(events).toContainEqual(expect.objectContaining({ type: 'IGNITION', motorMountId: core }));
+      expect(automatic.result.events.some(event => event.type === 'APOGEE')).toBe(true);
+      if (variant === 'never' || variant === 'empty lower stage') {
+        expect(events.some(event => event.type === 'STAGE_SEPARATION')).toBe(false);
+      } else {
+        expect(events.some(event => event.type === 'STAGE_SEPARATION')).toBe(true);
+      }
+      expect(launch.result).toStrictEqual(automatic.result);
+      expect(launch.run.flightOverrides).toEqual([]);
+    }, 30000);
+
+  it('S7a-2 caps refused mount names without dropping their stored IDs', async () => {
+    const tree = defaultTree();
+    const core = motorMounts(tree)[0]!.id!;
+    const body = tree.components[0]!.children!.find(part => part.type === 'bodytube')!;
+    const c6 = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const invalid = { ...c6, spec: { ...c6.spec, masses: c6.spec.masses.map((mass, i, all) =>
+      i === all.length - 1 ? -0.001 : mass) } };
+    const ids = Array.from({ length: 7 }, (_, i) => `refused-${i + 1}`);
+    for (const [i, id] of ids.entries()) {
+      body.children!.push({ type: 'innertube', id, name: `Mount | ${i + 1}`, motorMount: true,
+        length: 0.07, outerRadius: 0.0095, thickness: 0.0003 });
+    }
+    const output = await simulateDesign(blank(tree, { [core]: c6,
+      ...Object.fromEntries(ids.map(id => [id, invalid])) }), { aero: CLASSIC });
+    expect(output.result.events).toContainEqual(expect.objectContaining({ type: 'IGNITION', motorMountId: core }));
+    addRuns([output.run]);
+    const saved = loadRuns()[0]!;
+    expect(saved.refusedMountIds).toEqual(ids);
+    const note = commentsOf(saved)[saved.commentTypes!.indexOf('build-refused-mounts')]!.text;
+    expect(note.match(/Mount \/ \d/g)).toEqual(ids.slice(0, 5).map((_, i) => `Mount / ${i + 1}`));
+    expect(note).toContain(' and 2 more. Check these mounts and motor assignments.');
+    expect(runsToCsv([saved])).toContain(note);
+  }, 30000);
+
   it('S7a-2 saves the name and reason for a refused pod motor alongside the flown loadout', async () => {
     const base = defaultTree();
     const body = base.components[0]!.children!.find((n) => n.type === 'bodytube')!;
@@ -1046,6 +1136,48 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
       withMotors: true, appVersion: 'test', run: saved, changedSince: [] });
     expect(print).toContain('HyperTEK (EX) G100');
     const legacy = { ...saved, motorDisplayManufacturer: undefined };
+    expect(historyMotorLabel(saved)).toBe(historyMotorLabel(legacy));
+    expect(runsToTable([saved])).toEqual(runsToTable([legacy]));
+    expect(runsToCsv([saved])).toBe(runsToCsv([legacy]));
+  }, 30000);
+
+  it.each([1019, 1020])('BL-4 keeps the multi-mount report with a %i-character imported maker', async makerLength => {
+    const { tree, targetMountIds: [first, second] } = separateRing();
+    const ex = parseEng(`G100 18 70 5 0.01 0.025 ${'A'.repeat(makerLength)}\n0 0\n0.1 100\n1 0\n`)[0]!;
+    const motor = mm('G100-5', { spec: exToMotorSpec(ex, 5),
+      meta: { label: 'G100-5', manufacturer: 'EX', exMotorId: ex.motorId } });
+    const { out, built } = await bothWays(blank(tree, { [first!]: motor, [second!]: motor }), CLASSIC);
+    expect(out.run.motorDisplayManufacturer?.length).toBe(makerLength === 1019 ? 1024 : undefined);
+    addRuns([out.run]);
+    const saved = loadRuns()[0]!;
+    expect.soft(saved.motorDisplayManufacturer?.length).toBe(makerLength === 1019 ? 1024 : undefined);
+    expect.soft(formatRunLabel(saved)).toContain('G100 in MMT 1, MMT 2');
+    expect.soft(flightMotorSummary(saved)).toContain('G100 in MMT 1, MMT 2');
+    expect(designPrintHtml({ tree, info: built.info, units: INITIAL_UNITS, radiusMode: 'diameter',
+      withMotors: true, appVersion: 'test', run: saved, changedSince: [] })).toContain('G100 in MMT 1, MMT 2');
+  }, 30000);
+
+  it('BL-4 groups matching EX motors and keeps a different EX maker through Launch and reload', async () => {
+    const { tree, targetMountIds: [first, second, third] } = separateRing();
+    const makeMotor = (maker: string, thrust: number) => {
+      const ex = parseEng(`G100 18 70 5 0.01 0.025 ${maker}\n0 0\n0.1 ${thrust}\n1 0\n`)[0]!;
+      return mm('G100-5', { spec: exToMotorSpec(ex, 5),
+        meta: { label: 'G100-5', manufacturer: 'EX', exMotorId: ex.motorId } });
+    };
+    const hyper = makeMotor('HyperTEK', 100);
+    const other = makeMotor('Other', 95);
+    const { out, built } = await bothWays(blank(tree, { [first!]: hyper, [second!]: hyper, [third!]: other }), CLASSIC);
+    addRuns([out.run]);
+    const saved = loadRuns()[0]!;
+    expect.soft(formatRunLabel(saved)).toMatch(/HyperTEK \(EX\) G100(?: \(\d+\))? in MMT 1, MMT 2; Other \(EX\) G100(?: \(\d+\))? in MMT 3/);
+    expect.soft(flightMotorSummary(saved)).toContain('Other (EX) G100');
+    const print = designPrintHtml({ tree, info: built.info, units: INITIAL_UNITS, radiusMode: 'diameter',
+      withMotors: true, appVersion: 'test', run: saved, changedSince: [] });
+    expect.soft(print).toMatch(/<td>Other \(EX\) G100(?: \(\d+\))?<\/td>/);
+    expect.soft(print).toMatch(/Flown curve for HyperTEK \(EX\) G100(?: \(\d+\))? \(MMT 2\)/);
+    expect.soft(print).not.toContain('Other motor:');
+    const legacy = { ...saved, batchMounts: saved.batchMounts?.map(mount => ({ ...mount, motorDisplayManufacturer: undefined })) };
+    expect.soft(formatRunLabel(legacy)).toMatch(/HyperTEK \(EX\) G100(?: \(\d+\))? in MMT 1, MMT 2; EX G100/);
     expect(historyMotorLabel(saved)).toBe(historyMotorLabel(legacy));
     expect(runsToTable([saved])).toEqual(runsToTable([legacy]));
     expect(runsToCsv([saved])).toBe(runsToCsv([legacy]));

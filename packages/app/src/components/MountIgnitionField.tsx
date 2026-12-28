@@ -14,13 +14,14 @@ import { NumField } from './NumField.js';
  * the mount's own setting, or the active owner's override. A switched owner
  * starts again from its own default scope; the controls stay mounted.
  */
-export function MountIgnitionField({ mountId, mountName, ownerKey, own, override, overrideLabel, isStaged, withoutSourceStage,
+export function MountIgnitionField({ mountId, mountName, ownerKey, own, override, overrideLabel, isStaged, withoutSourceStage, automaticAtLaunch,
   missingCharge, onEdit, onEditStart, onEditEnd, onEditCancel, onReset }: {
   mountId: string; mountName: string; ownerKey: string;
   own: IgnitionTuple; override: IgnitionTuple | undefined;
   /** The override scope's wording; null when no configuration or working set is active. */
   overrideLabel: string | null; isStaged: boolean;
   withoutSourceStage: boolean;
+  automaticAtLaunch: boolean;
   missingCharge?: (event: IgnitionTuple['event']) => import('../tree/treeModel.js').MissingCharge | undefined;
   onEdit: (scope: FlightEditScope, tuple: IgnitionTuple, numeric: boolean) => void;
   onEditStart: () => void;
@@ -46,7 +47,7 @@ export function MountIgnitionField({ mountId, mountName, ownerKey, own, override
   // The Launch warning's comparison (describeFlightOverrides): an override that
   // flies differently is Caution, as on the Recovery and Stages rows (D7 I10);
   // one that flies the same is said quietly (review of b9-int, finding 12).
-  const differs = !!override && ignitionOverrideFliesDifferently(own, override, withoutSourceStage);
+  const differs = !!override && ignitionOverrideFliesDifferently(own, override, withoutSourceStage, automaticAtLaunch);
   const describe = (tuple: IgnitionTuple) => {
     const reason = unlitIgnitionReason(tuple.event, withoutSourceStage) ?? missingCharge?.(tuple.event);
     return reason ? `Does ${unlitIgnitionText(reason)}` : describeFlownIgnition(tuple);

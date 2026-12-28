@@ -18,6 +18,8 @@ import { testMotor, testResolution } from '../services/autoDelay.testSupport.js'
 import { savedConfigLabel } from '../model/design.js';
 import { sortConfigurations } from '../prefs/configurationSort.js';
 import { simulateDesign } from '../services/simulateDesign.js';
+import { importOrk } from '../services/orkFile.js';
+import { loadCatalogueMotor } from '../services/motorMatch.js';
 import { defaultTree, motorMounts } from '../tree/treeModel.js';
 
 // The real layout, counted: how often the drawing walks the design.
@@ -70,6 +72,23 @@ const RUN = {
 } as SimRun;
 
 describe('FlyScreen', () => {
+  it('BX26-15 shows the recorded caution when the main parachute misses opening', async () => {
+    const { tree } = importOrk(readFileSync('src/data/examples/dual-deploy.ork'));
+    const findChutes = (nodes: typeof tree.components): typeof tree.components => nodes.flatMap(node =>
+      node.type === 'parachute' ? [node] : findChutes(node.children ?? []));
+    const chutes = findChutes(tree.components);
+    const main = chutes.find(chute => chute.deployEvent === 'altitude')!;
+    main.deployAltitude = 3000;
+    chutes.find(chute => chute.deployEvent === 'apogee')!.diameter = 36 * 0.0254;
+    const motor = (await loadCatalogueMotor('AeroTech', 'H128W', 8))!;
+    const result = await simulateDesign({ tree, mountMotors: { [motorMounts(tree)[0]!.id!]: motor },
+      launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null }, savedConfigs: [], activeConfigId: null });
+    expect(result.run.commentTypes).toContain('recovery-missed');
+    mount({ run: result.run });
+    expect([...host.querySelectorAll('.message-caution')].map(note => note.textContent))
+      .toContainEqual(expect.stringContaining(`\u201c${main.name}\u201d did not open in flight.`));
+  }, 30000);
+
   it('S3c-2 shows a high-priority separation warning from a flight and hides ordinary information', async () => {
     const tree = defaultTree();
     const upper = motorMounts(tree)[0]!.id!;

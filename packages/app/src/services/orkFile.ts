@@ -15,7 +15,7 @@ import { captureStageMass, completeStageMass, replaceStageMass } from './stageMa
 import { boundedNozzleDiameter } from '../tree/nozzles.js';
 import { configUuid, hasMaskedWorkingNozzle, MAX_CONFIG_ID_LENGTH, MAX_ORK_CONFIGURATIONS, snapshotLoadedConfig, validConfigId } from './configSnapshot.js';
 import { isLoneEmptyConfig } from './emptyConfig.js';
-import { MAX_STATED_GUIDES, sameRktGuideLength, validStatedGuides } from './statedGuides.js';
+import { limitStatedGuides, MAX_STATED_GUIDES_ATTRIBUTE, sameRktGuideLength, statedGuideName, validStatedGuides } from './statedGuides.js';
 import { INITIAL_UNITS, noticeEqual, noticeNumber, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import type { StageMassOverride } from './stageMassOverrides.js';
 import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelDefault, kernelNum } from '../tree/kernelDefaults.js';
@@ -66,7 +66,7 @@ import { knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
 import { namedMotorManufacturer } from './motorManufacturer.js';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple, StatedGuide } from '../model/design.js';
 import { sparsify } from './flightState.js';
-import { flownSeparation, ignitionOverrideFliesDifferently } from './flightOverrideSummary.js';
+import { automaticIgnitionAtLaunch, flownSeparation, ignitionOverrideFliesDifferently } from './flightOverrideSummary.js';
 import { appendNotes, cautionNote, flagNote, noteFlags, OMITTED_PARTS_CONSEQUENCE, pluggedMotorText, renameNote, zeroBulkDensityNote, zeroBulkDensityRemainder, zeroDensityStandIn, type ImportNote, type PluggedMotorEvidence } from './importNotes.js';
 import type { NoteTier } from '../components/Note.js';
 import type { MotorMatchContext } from './motorMatchPolicy.js';
@@ -92,10 +92,11 @@ const namelessGuideCarrier = (config: XmlElement): boolean => {
 
 function readStatedGuides(config: XmlElement): { statedGuides?: StatedGuide[] } {
   const raw = config.querySelector(':scope > name')?.getAttribute(STATED_GUIDES_ATTRIBUTE);
-  if (!raw || raw.length > MAX_STATED_GUIDES * 64) return {};
+  if (!raw || raw.length > MAX_STATED_GUIDES_ATTRIBUTE) return {};
   try {
     const statedGuides: unknown = JSON.parse(raw);
-    return validStatedGuides(statedGuides) && statedGuides.length ? { statedGuides } : {};
+    return validStatedGuides(statedGuides) && statedGuides.length
+      ? { statedGuides: statedGuides.map(guide => ({ ...guide, originalFile: true })) } : {};
   } catch {
     return {};
   }
@@ -1885,7 +1886,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (!(knownUnlitIgnition(own.event, withoutSourceStage) && knownUnlitIgnition(ignition.event, withoutSourceStage))) {
           const t = flightParameterOverrideNote('ignition', nameOr(node, 'Motor mount'), own, ignition, noteName);
           overrideNotes.push(t);
-          overrideTiers.set(t, ignitionOverrideFliesDifferently(own, ignition, withoutSourceStage) ? 'caution' : 'information');
+          overrideTiers.set(t, ignitionOverrideFliesDifferently(own, ignition, withoutSourceStage,
+            automaticIgnitionAtLaunch({ components }, node.id!)) ? 'caution' : 'information');
         }
       }
       noteParameters(node.children ?? []);
@@ -2237,7 +2239,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       const conditions = sim.querySelector(':scope > conditions');
       const lengthM = conditions ? num(conditions, 'launchrodlength', NaN, []) : NaN;
       if (!Number.isFinite(lengthM) || lengthM < 0) return [];
-      return [{ configId: simulationConfigId(sim), guide: { simulation: index + 1, lengthM } }];
+      const name = statedGuideName(text(sim, ':scope > name') ?? '');
+      return [{ configId: simulationConfigId(sim), guide: { simulation: index + 1, lengthM, ...(name ? { name } : {}) } }];
     });
     const firstGuide = simulationGuides[0]?.guide;
     if (firstGuide && simulationGuides.some(({ guide }) => !sameRktGuideLength(guide.lengthM, firstGuide.lengthM))) {
@@ -2246,11 +2249,18 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (!configId) continue;
         const guides = guidesByConfig.get(configId);
         if (!guides) guidesByConfig.set(configId, [guide]);
-        else if (guides.length < MAX_STATED_GUIDES) guides.push(guide);
+        else guides.push(guide);
       }
       for (const config of configs) {
         const guides = guidesByConfig.get(config.id);
-        if (guides) config.statedGuides ??= guides;
+        if (!guides || config.statedGuides) continue;
+        const limited = limitStatedGuides(guides);
+        config.statedGuides = limited.guides;
+        if (limited.note) {
+          (config.stageMassNotes ??= []).push(limited.note.text);
+          (config.stageMassNoteKinds ??= []).push(limited.note.kind);
+          if (config.id === chosenConfigId) flagNote(notes, limited.note);
+        }
       }
     }
   }
