@@ -26,7 +26,7 @@ if (import.meta.main) {
   const root = requireOpenrocketSrc(values.source, 'build-rasaero-motor-names');
   const rows = rasaeroMotorNameRows(readFileSync(join(root, path), 'latin1'));
   if (!rows.length) throw new Error(`No motor headers in ${path}`);
-  const source = `OpenRocket 24.12 (GPL-3.0-or-later), ${path}. Names only: maker abbreviation, exact name, case diameter and length in mm, for Save .CDX1.`;
+  const source = `OpenRocket 24.12 (GPL-3.0-or-later), ${path}. Maker abbreviation, exact name, case diameter and length in mm, for opening and saving .CDX1.`;
   const data = `{
   "source": ${JSON.stringify(source)},
   "motors": [

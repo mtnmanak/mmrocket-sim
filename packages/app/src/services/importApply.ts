@@ -277,7 +277,7 @@ export async function resolveImportMotors(
     // saved or displayed evidence are still handled for each reference.
     const key = JSON.stringify([ref.designation, ref.manufacturer, String(ref.diameter), String(ref.length),
       digestOwners, context?.source, String(context?.mountBoreMm), String(context?.explicitDelay),
-      context?.physical, context?.foldedPhysical, deps.legacyRktDefaults ?? false, deps.units ?? INITIAL_UNITS]);
+      context?.physical, context?.foldedPhysical, context?.rasaeroCase, deps.legacyRktDefaults ?? false, deps.units ?? INITIAL_UNITS]);
     let resolution = matches.get(key);
     if (!resolution) {
       resolution = resolveDbRow(ref, { ...deps, catalogue }, digestOwners);

@@ -36,7 +36,11 @@ import { MAX_DIMENSION_M, presetSurfaceRoughness, supportsCustomSurfaceRoughness
 import {
   isaPressurePa, PAD_PRESSURE_HPA_RANGE, PAD_PRESSURE_SEA_LEVEL_MARGIN, PAD_TEMP_C_RANGE, padAir, SITE_ALTITUDE_M_RANGE,
 } from './atmosphere.js';
-import { findDbMotor, hasMassData, offeredInfixDelay, purchaseDelay, withoutLabelDelay, type MotorDbEntry } from './motorDb.js';
+import {
+  cdx1MotorName, findDbMotor, fitsRasaeroCase, getCatalogue, hasMassData, loadRasaeroMotorNames, offeredInfixDelay, purchaseDelay,
+  rasaeroCatalogueMotor, rasaeroCaseMotorIds, rasaeroManufacturerAbbrev, rasaeroNames, rasaeroNamesFailed,
+  withoutLabelDelay, type MotorDbEntry, type RasaeroMotorNames,
+} from './motorDb.js';
 import { delayPolicy, fixedPluggedOnly, listsOnlyPluggedDelays } from './motorDelayPolicy.js';
 import { decodeXml, escapeXml as esc, lookupTable, parseDecimal, xmlRawText, xmlText as text } from './xmlUtil.js';
 import { matcherEngineName } from '../../scripts/matcher-engine-name.mjs';
@@ -264,140 +268,23 @@ const FINISH_TO_SURFACE: Record<string, string> = lookupTable({
  * opened in RASAero II. A stage without a name omits the engine element. */
 export const CDX1_ENGINE_EXPORT = true;
 
-/**
- * Our manufacturer names → RASAero's engine-file abbreviations, transcribed
- * from the desktop's RASAeroCommonConstants.OPENROCKET_TO_RASAERO_MANUFACTURER
- * (24.12, lines 419-468). Keys are matched against the desktop Manufacturer
- * registry's alternate names AND the thrustcurve.org abbrevs our motor
- * database uses (measured from the live metadata endpoint), normalized:
- * uppercase, periods/commas stripped, whitespace collapsed.
- */
-const RASAERO_MFG: Array<[abbrev: string, names: string[]]> = [
-  ['AT', ['AEROTECH', 'AT', 'ISP']],
-  ['ES', ['ESTES', 'ESTES INDUSTRIES', 'ES', 'E']],
-  ['AP', ['APOGEE', 'APOGEE COMPONENTS', 'AP']],
-  ['QU', ['QUEST', 'QUEST AEROSPACE', 'QU', 'Q']],
-  ['CTI', ['CESARONI', 'CESARONI TECHNOLOGY', 'CESARONI TECHNOLOGY INC',
-    'CESARONI TECHNOLOGY INCORPORATED', 'CTI', 'CES', 'PRO38']],
-  ['EM', ['ELLIS', 'ELLIS MOUNTAIN', 'EM']],
-  ['Contrail', ['CONTRAIL', 'CONTRAIL ROCKETS', 'CONTRAIL ROCKET', 'CR']],
-  ['RV', ['ROCKETVISION', 'ROCKETVISION FLIGHT-STAR', 'ROCKET VISION', 'RV']],
-  ['RR', ['ROADRUNNER', 'ROADRUNNER ROCKETRY', 'RR']],
-  ['SRS', ['SKYR', 'SKY RIPPER', 'SKYRIPPER', 'SKY RIPPER SYSTEMS', 'SRS']],
-  ['LR', ['LOKI', 'LOKI RESEARCH', 'LR']],
-  ['PML', ['PML', 'PUBLIC MISSILES', 'PUBLIC MISSILES LTD', 'PUBLIC MISSILES LIMITED']],
-  ['KBA', ['KBA', 'KOSDON BY AEROTECH', 'KOSDON/AT', 'KOSDON/AEROTECH', 'K-AT']],
-  ['GM', ['GORILLA', 'GORILLA ROCKET MOTORS', 'GORILLA MOTORS', 'GM']],
-  ['RTW', ['RATT', 'RATT WORKS', 'RTW', 'RT']],
-  ['HT', ['HYPERTEK', 'HT']],
-  ['AMW', ['AMW', 'ANIMAL MOTOR WORKS', 'ANIMAL']],
-  ['AMW/ProX', ['AMW PROX', 'AMW/PROX']],
-  ['WCH', ['WCH', 'WEST COAST HYBRIDS']],
-  ['LR-EX', ['LR-EX', 'LOKI RESEARCH EX']],
-  ['DEAP-EX', ['DEAP-EX', 'DEREK DEVILLE DEAP EX']],
-  ['Hist', ['HIST', 'HISTORICAL']],
-  ['NoThrust', ['NOTHRUST']],
-];
-const RASAERO_MFG_LOOKUP: Record<string, string> = lookupTable(Object.fromEntries(
-  RASAERO_MFG.flatMap(([abbrev, names]) => names.map((n) => [n, abbrev]))));
+export { cdx1MotorName, loadRasaeroMotorNames, rasaeroManufacturerAbbrev, rasaeroMotorNamesReady } from './motorDb.js';
 
 /**
- * The RASAero abbreviation for one of our manufacturer strings (thrustcurve
- * abbrev, .ork/.eng full name, or an already-RASAero abbreviation), or null
- * when RASAero doesn't document the maker.
- */
-export function rasaeroManufacturerAbbrev(mfg: string | undefined): string | null {
-  if (!mfg) return null;
-  const n = mfg.trim().toUpperCase().replace(/[.,]/g, '').replace(/\s+/g, ' ');
-  // The desktop registers AeroTech under A/AT/AERO/AEROTECH × -RMS/-RCS/RCS-/
-  // -APOGEE combinations; a prefix test covers them without enumerating.
-  if (n.startsWith('AEROTECH') || n.startsWith('AT-') || n.startsWith('RCS-')) return 'AT';
-  return RASAERO_MFG_LOOKUP[n] ?? null;
-}
-
-interface RasaeroMotorName {
-  maker: string;
-  name: string;
-  diameterMm: number;
-  lengthMm: number;
-  common: string;
-}
-let rasaeroNames: Map<string, RasaeroMotorName[]> | undefined;
-let loadingRasaeroNames: Promise<void> | undefined;
-/** The last attempt failed. A list that is still loading, or that nobody asked for yet, is no reason for a warning. */
-let rasaeroNamesFailed = false;
-
-export function rasaeroMotorNamesReady(): boolean { return rasaeroNames !== undefined; }
-
-/** Load on the first save or preview. Keep the writer and its dry run synchronous once ready. */
-export function loadRasaeroMotorNames(): Promise<void> {
-  loadingRasaeroNames ??= import('../data/rasaeroMotorNames.json').then(({ default: data }) => {
-    const byMaker = new Map<string, RasaeroMotorName[]>();
-    for (const [maker, name, diameterMm, lengthMm] of data.motors as [string, string, number, number][]) {
-      const rows = byMaker.get(maker) ?? [];
-      rows.push({ maker, name, diameterMm, lengthMm, common: commonRasaeroDesignation(name, maker) });
-      byMaker.set(maker, rows);
-    }
-    rasaeroNames = byMaker;
-    rasaeroNamesFailed = false;
-  }).catch(cause => {
-    loadingRasaeroNames = undefined;
-    rasaeroNamesFailed = true;
-    throw new Error('The RASAero motor list could not be loaded.', { cause });
-  });
-  return loadingRasaeroNames;
-}
-
-// CDX1-NAMES-1: OpenRocket's common designation, with the catalogue's maker-specific spellings.
-function withoutHighPowerPrefix(name: string, maker: string): string {
-  return maker === 'AT' || maker === 'LR' ? name.replace(/^HP-/i, '') : name;
-}
-
-function commonRasaeroDesignation(name: string, maker: string): string {
-  let normalized = withoutHighPowerPrefix(name.trim(), maker).replace(/-(?:[0-9]+|[Pp])$/, '').replace(/\s+/g, '').toUpperCase();
-  if (maker === 'HT' && /^\d+CC[A-Z0-9]+-[A-Z]\d+[A-Z]*$/.test(normalized)) {
-    normalized = normalized.slice(normalized.lastIndexOf('-') + 1);
-  }
-  return /^[0-9]*[ -]*([A-Z][0-9]+)/.exec(normalized)?.[1] ?? normalized;
-}
-
-type RasaeroNameMatch = { kind: 'exact' | 'common'; entry: RasaeroMotorName }
-  | { kind: 'missing' } | { kind: 'ambiguous'; entries: RasaeroMotorName[] };
-
-export function cdx1MotorName(motor: Cdx1ExportEngine): RasaeroNameMatch {
-  const maker = rasaeroManufacturerAbbrev(motor.manufacturer);
-  if (!maker) return { kind: 'missing' };
-  const rows = rasaeroNames?.get(maker) ?? [];
-  const exact = rows.find(row => row.name === motor.designation);
-  if (exact) return { kind: 'exact', entry: exact };
-  const diameter = (motor.diameter ?? 0) * 1000, length = (motor.length ?? 0) * 1000;
-  if (!Number.isFinite(diameter) || diameter <= 0 || !Number.isFinite(length) || length <= 0) return { kind: 'missing' };
-  // OpenRocket's motorDimensionsMatch, in mm, for all alternate spellings.
-  const fits = (row: RasaeroMotorName) =>
-    Math.abs(diameter - row.diameterMm) <= Math.max(1, diameter * 0.02)
-    && Math.abs(length - row.lengthMm) <= Math.max(3, length * 0.02);
-  const withoutPrefix = withoutHighPowerPrefix(motor.designation, maker);
-  if (withoutPrefix !== motor.designation) {
-    const unprefixed = rows.find(row => row.name === withoutPrefix && fits(row));
-    if (unprefixed) return { kind: 'common', entry: unprefixed };
-  }
-  const common = commonRasaeroDesignation(motor.designation, maker);
-  const matches = rows.filter(row => row.common === common && fits(row));
-  if (matches.length === 1) return { kind: 'common', entry: matches[0]! };
-  return matches.length ? { kind: 'ambiguous', entries: matches } : { kind: 'missing' };
-}
-
-/**
- * CDX1-NAMES-1: the motor this app loads when it opens a written name again, where that is another motor than the one saved
- * (null: none). Undefined: the same motor, or one that the app's own data do not hold.
+ * CDX1-NAMES-2: the motor this app loads when it opens a written name again, where that is another motor than the one saved
+ * (null: none for a catalogue assignment). An added curve only needs this note if a catalogue motor wins.
  */
 function reopensAs(motor: Cdx1ExportEngine, engine: string): MotorDbEntry | null | undefined {
-  const own = findDbMotor(motor.designation, motor.diameter ? motor.diameter * 1000 : undefined, undefined, motor.manufacturer);
-  const read = parseCdx1Engine(engine);
-  if (!own || !read) return undefined;
-  const back = findDbMotor(read.designation, undefined, undefined, read.manufacturer, { source: 'rasaero',
-    ...(read.delay !== undefined ? { explicitDelay: Number.isFinite(read.delay) ? read.delay : 'plugged' as const } : {}) });
-  return back?.motorId === own.motorId ? undefined : back;
+  const catalogue = getCatalogue();
+  const maker = rasaeroManufacturerAbbrev(motor.manufacturer);
+  const own = maker && motor.exMotorId === undefined ? rasaeroCatalogueMotor(motor, maker, catalogue) : undefined;
+  const read = readCdx1Motor(engine, rasaeroNames, catalogue);
+  if (!read || (!own && motor.exMotorId === undefined)) return undefined;
+  const back = findDbMotor(read.designation, undefined, catalogue, read.manufacturer, read.matchContext);
+  if (motor.exMotorId !== undefined) {
+    return back && rasaeroManufacturerAbbrev(back.manufacturerAbbrev) === rasaeroManufacturerAbbrev(read.manufacturer) ? back : undefined;
+  }
+  return back?.motorId === own?.motorId ? undefined : back;
 }
 
 /**
@@ -511,12 +398,14 @@ export interface Cdx1ImportResult extends LayeredOrkImportResult {
  * to the catalogue's mass, and the import note names it. Without `flownSpec`
  * this IS `importCdx1`.
  */
-export async function importCdx1Flown(data: ArrayBuffer | Uint8Array | string, opts: Omit<NonNullable<Parameters<typeof importCdx1>[1]>, 'flownMotor'> & {
+export async function importCdx1Flown(data: ArrayBuffer | Uint8Array | string, opts: Omit<Cdx1ImportOptions, 'flownMotor'> & {
   flownSpec?: (row: MotorDbEntry, ejectionDelay: number) => Promise<MotorSpec>;
 } = {}): Promise<Cdx1ImportResult> {
   const { flownSpec, ...rest } = opts;
+  // CDX1-NAMES-2: keep one snapshot through both passes, even if another open retries a failed load.
+  const names = await loadRasaeroMotorNames().then(() => rasaeroNames, () => null);
   const rows = new Map<string, MotorDbEntry>();
-  const first = importCdx1(data, { ...rest, flownMotor: (row) => { rows.set(row.motorId, row); return undefined; } });
+  const first = readCdx1(data, { ...rest, flownMotor: (row) => { rows.set(row.motorId, row); return undefined; } }, names);
   if (!flownSpec || rows.size === 0) return first;
   const figures = new Map(await Promise.all([...rows.values()].map(async (row) => {
     try {
@@ -529,7 +418,7 @@ export async function importCdx1Flown(data: ArrayBuffer | Uint8Array | string, o
       return [row.motorId, null] as const;
     }
   })));
-  return importCdx1(data, { ...rest, flownMotor: (row) => figures.get(row.motorId) ?? null });
+  return readCdx1(data, { ...rest, flownMotor: (row) => figures.get(row.motorId) ?? null }, names);
 }
 
 /** Design-level elements RASAero writes as its own computed results, not as inputs (D7 I03). */
@@ -581,7 +470,23 @@ export function parseCdx1Engine(s: string, catalogue?: MotorDbEntry[], legacyRkt
   return { designation, manufacturer, delay, explicitDelay };
 }
 
-export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
+function readCdx1Motor(engine: string, names: RasaeroMotorNames | null | undefined,
+  catalogue = getCatalogue(), legacyRktDefaults = false) {
+  const parsed = parseCdx1Engine(engine, catalogue, legacyRktDefaults);
+  if (!parsed) return null;
+  const parts = names && matcherEngineName(engine);
+  const maker = parts && rasaeroManufacturerAbbrev(parts[1]);
+  const rasaeroCase = parts && maker && names?.byMaker.get(maker)?.some(entry => entry.name === parts[0])
+    ? { maker, name: parts[0] } : undefined;
+  const matchContext: NonNullable<OrkMotorRef['matchContext']> = {
+    source: 'rasaero',
+    ...(parsed.delay !== undefined ? { explicitDelay: Number.isFinite(parsed.delay) ? parsed.delay : 'plugged' as const } : {}),
+    ...(rasaeroCase ? { rasaeroCase } : {}),
+  };
+  return { ...parsed, matchContext };
+}
+
+interface Cdx1ImportOptions {
   /** Optional host cap; browser imports retain the shared 64 MiB default. */
   maxInflatedBytes?: number;
   units?: UnitSelection;
@@ -600,7 +505,14 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
    * Filled by {@link importCdx1Flown}, which is what the app's open calls.
    */
   flownMotor?: (row: MotorDbEntry) => BackedOutMotor | null | undefined;
-}): Cdx1ImportResult {
+}
+
+export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: Cdx1ImportOptions): Cdx1ImportResult {
+  return readCdx1(data, opts, rasaeroNamesFailed ? null : rasaeroNames);
+}
+
+function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptions | undefined,
+  names: RasaeroMotorNames | null | undefined): Cdx1ImportResult {
   // decodeXml, not a blind UTF-8 read: see its note (audit 2026-09-22). A
   // GZIP-compressed file (magic 1f 8b) is inflated first, under the .ork's
   // cap: desktop's GeneralRocketLoader sniffs gzip before the format, so it
@@ -1599,6 +1511,8 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
   }
   /** Each upper motor that waits for a late separation, with the simulations it stands in. */
   const separationCounted = new Map<string, number[]>();
+  let notedMissingMotorList = false;
+  let notedPluggedD5 = false;
   for (const [simIdx, sim] of sims.entries()) {
     const cfgMotors: Record<string, OrkMotorRef> = {};
     const separations: Record<string, SeparationTuple> = {};
@@ -1615,12 +1529,17 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       const rawEngine = xmlRawText(sim, `:scope > ${slot.engine}`);
       const engineStr = poweredEngine(rawEngine?.trim() ?? null);
       if (!engineStr) continue;
-      const eng = parseCdx1Engine(engineStr, opts?.catalogue, opts?.legacyRktDefaults);
+      const eng = readCdx1Motor(engineStr, names, opts?.catalogue, opts?.legacyRktDefaults);
       const stage = stages[stageIdx];
       if (!eng) {
         const stageName = nameOr(stage, stageIdx === 0 ? 'Sustainer' : `Booster ${stageIdx}`);
         unreadableEngines.add(`${noteField(stageName)}: the motor entry “${noteField(engineStr)}” could not be read`);
         continue;
+      }
+      if (names === null && !notedMissingMotorList) {
+        cautionNote(notes, 'I12.rasaero-motor-list',
+          'Motor names were read without RASAero’s list. A different motor can change the predicted flight. Check the motor of each stage before flying.');
+        notedMissingMotorList = true;
       }
       const mount = aftTube(stage);
       if (!stage?.id || !mount?.id) {
@@ -1632,11 +1551,10 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
       const ref: OrkMotorRef = {
         designation: eng.designation,
         ...(hasRasaeroDesignMarker && validCdx1SourceEngine(rawEngine) ? { cdx1SourceEngine: rawEngine } : {}),
-        matchContext: { source: 'rasaero', ...(eng.delay !== undefined
-          ? { explicitDelay: Number.isFinite(eng.delay) ? eng.delay : 'plugged' as const } : {}) },
+        matchContext: eng.matchContext,
         ...(eng.explicitDelay !== undefined ? { statedDelay: eng.explicitDelay } : {}),
         manufacturer: eng.manufacturer, // RASAero abbreviation (AT/CTI/…) — a HINT, used by both motor lookups
-        diameter: 0, // unknown in the file — match by designation alone
+        diameter: 0, // no dimensions stated in the file; list evidence lives in matchContext
         length: 0,
         // RASAero requires apogee deployment, so the sustainer motor is
         // PLUGGED (the desktop sets Motor.PLUGGED_DELAY = +Inf).
@@ -1654,6 +1572,19 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (row) {
           const policy = delayPolicy(row);
           if (fixedPluggedOnly(policy) || (policy.kind === 'unknown' && listsOnlyPluggedDelays(row))) ref.delay = Infinity;
+        }
+      }
+      // CDX1-NAMES-2: keep the file's D5-0 delay as evidence, but a plugged
+      // D5-P cannot supply the burnout charge a 0 s simulation delay would add.
+      if (stageIdx > 0 && eng.explicitDelay === 0 && rasaeroCaseMotorIds(eng.matchContext.rasaeroCase, opts?.catalogue)?.length
+        && rasaeroManufacturerAbbrev(eng.manufacturer) === 'QU' && matcherEngineName(engineStr)?.[0] === 'D5-0') {
+        const row = motorRowOf(ref);
+        if (row?.designation === 'D5-P' && listsOnlyPluggedDelays(row)) {
+          ref.delay = Infinity;
+          if (!notedPluggedD5) {
+            cautionNote(notes, 'I11.delay-plugged', 'The file gives a 0 s ejection delay for the Quest D5-0 booster. The matching catalogue motor, Quest D5-P, is plugged and flies without an ejection charge. Check the motor and staging before flying.');
+            notedPluggedD5 = true;
+          }
         }
       }
       cfgMotors[mount.id] = ref;
@@ -2428,6 +2359,7 @@ export function importCdx1(data: ArrayBuffer | Uint8Array | string, opts?: {
 export interface Cdx1ExportEngine {
   designation: string;
   manufacturer?: string;
+  exMotorId?: string;
   /** Loaded case dimensions, in metres. */
   diameter?: number;
   length?: number;
@@ -3103,10 +3035,19 @@ export function cdx1EngineSlots({ tree, motors, engineExport, stageActiveness, n
     }
     const sourceMaker = found?.cdx1SourceManufacturer
       ?? (found?.matchContext?.source === 'rasaero' ? found.manufacturer : undefined);
-    const reopened = match?.kind === 'common' ? reopensAs(found, engine) : undefined;
-    if (reopened !== undefined) {
-      notes?.push(`“${noteField(nameOr(st, `Stage ${stIdx + 1}`))}”: the file names the motor “${noteField(listed!.name)}”, as RASAero calls the ${noteField(found.designation)}. If you open the file here again, the app `
-        + `${reopened ? `loads the ${noteField(reopened.manufacturerAbbrev)} ${noteField(reopened.designation)} for that name` : 'finds no motor for that name'}, so choose the ${noteField(found.designation)} again.`);
+    const reopened = notes ? reopensAs(found, engine) : undefined;
+    if (found.exMotorId !== undefined && reopened) {
+      const name = matcherEngineName(engine)?.[0] ?? engine;
+      notes?.push(`“${noteField(nameOr(st, `Stage ${stIdx + 1}`))}”: the file holds only the name “${noteField(name)}”, so on reopening the app replaces your added curve with the ${noteField(reopened.manufacturerAbbrev)} ${noteField(reopened.designation)} from the catalogue, and you’ll need to choose the added motor again before flying.`);
+    } else if (reopened !== undefined) {
+      const parts = matcherEngineName(engine);
+      const maker = parts && rasaeroManufacturerAbbrev(parts[1]);
+      const entry = maker ? rasaeroNames?.byMaker.get(maker)?.find(row => row.name === parts[0]) : undefined;
+      const caseDetail = entry && reopened && fitsRasaeroCase(entry, reopened.diameter, reopened.length)
+        && !fitsRasaeroCase(entry, (found.diameter ?? 0) * 1000, (found.length ?? 0) * 1000)
+        ? ` RASAero lists that name with a ${entry.diameterMm} × ${entry.lengthMm} mm case, which fits the ${noteField(reopened.designation)}.` : '';
+      notes?.push(`“${noteField(nameOr(st, `Stage ${stIdx + 1}`))}”: the file names the motor “${noteField(parts?.[0] ?? engine)}”.${caseDetail} If you open the file here again, the app `
+        + `${reopened ? `loads the ${noteField(reopened.manufacturerAbbrev)} ${noteField(reopened.designation)} for that name` : 'finds no motor for that name'}, so choose the ${noteField(found.designation)} again before flying.`);
     }
     if (!original && sourceMaker?.toUpperCase() === 'LOKI' && abbrev === 'LR') {
       notes?.push(`Motor “${noteField(found.designation)}”: .CDX1 changes the maker in its engine text from “(${noteField(sourceMaker)})” to “(LR)”.`);
