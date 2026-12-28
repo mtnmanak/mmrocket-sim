@@ -260,6 +260,7 @@ exports[`FC-3 foreign configuration layers > preserves pre-FC-3 no-override Rock
 <LocationMode>0</LocationMode>
 <Xb>0</Xb>
 <Dia>450</Dia>
+<SideCount>0</SideCount>
 <DragCoefficient>0.8</DragCoefficient>
 <ShroudLineCount>6</ShroudLineCount>
 <ShroudLineLen>300</ShroudLineLen>
