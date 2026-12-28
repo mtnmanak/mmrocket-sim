@@ -778,6 +778,19 @@ function assertBatchStage(tree: RocketTree): void {
   if (stages(tree).length > 1 || hasParallelStage(tree)) throw new Error('Batch requires a rocket with one stage.');
 }
 
+/** Stop waiting when this sweep ends. The shared load still settles for other callers. */
+async function waitForBatchLoad<T>(load: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  let onAbort = () => {};
+  const stopped = new Promise<undefined>(resolve => { onAbort = () => resolve(undefined); });
+  signal.addEventListener('abort', onAbort, { once: true });
+  if (signal.aborted) onAbort();
+  try {
+    return await Promise.race([load, stopped]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
 /**
  * Fly the sweep. Resolves with every row, and whether it was stopped; a flight
  * that fails becomes an error row, and a download cut short by Stop becomes
@@ -867,8 +880,11 @@ async function runOwnedBatchSweep(
     throw new Error('Mixed batches cannot keep the motors nested inside the cluster.');
   }
   const { signal } = hooks;
+  if (signal.aborted) return { rows: [], stopped: true };
   const curveEntries = [...new Map(candidates.map(c => [c.motorId, c])).values()];
-  const cacheOnly = !deps.fetchSpec && curveEntries.some(m => !m.motorId.startsWith('ex:')) && await requireCurveBundle(curveEntries);
+  const cacheOnly = !deps.fetchSpec && curveEntries.some(m => !m.motorId.startsWith('ex:'))
+    && await waitForBatchLoad(requireCurveBundle(curveEntries), signal) === true;
+  if (signal.aborted) return { rows: [], stopped: true };
   const retainedHardware = input.retainedHardware ?? weighed;
   const designMountIds = new Set(motorMounts(tree).map(m => m.id));
   const kbf = model !== 'eb';
@@ -959,7 +975,8 @@ async function runOwnedBatchSweep(
   // flight fallback, but only the latter needs the Launch caution. The catalogue
   // is settled once, as for a Launch: one that loads halfway through a sweep
   // would fly the same motor with and without its exit in one table.
-  const nozzlesLoaded = deps.nozzleFor !== undefined || await loadNozzleDb() === 'ready';
+  const nozzlesLoaded = deps.nozzleFor !== undefined || await waitForBatchLoad(loadNozzleDb(), signal) === 'ready';
+  if (signal.aborted) return { rows: [], stopped: true };
   const exitLookups = new Map<string, Promise<number | null | undefined>>();
   const unavailableExits = new Set<string>();
   const exitFor = (id: string | undefined): Promise<number | null | undefined> => {
@@ -1052,10 +1069,13 @@ async function runOwnedBatchSweep(
   })();
   const loadedIdOnTarget = targets.every(m => overrideFor(assignedMotorIds, m.id) === overrideFor(assignedMotorIds, target.id))
     ? overrideFor(assignedMotorIds, target.id) : undefined;
+  // Batch allows one stage. A hand load keeps explicit OFF and keeps a positive exit on an empty stage.
+  const classicKeepsTyped = !kbf && typedStageExitM !== null && (typedStageExitM === 0
+    || !mounts.some(m => overrideFor(assignedMotors, m.id) !== undefined && !input.refusedMountIds?.includes(m.id)));
 
   /** Match Launch's resolved design key while keeping Classic EB's flight nozzle-free. */
   const classicKeyTree = async (base: RocketTree, assigned: readonly [string, MountMotor][], keepTyped: boolean) => {
-    if (stageIdOfTarget === '' || (keepTyped && typedStageExitM !== null)) return tree;
+    if (stageIdOfTarget === '' || classicKeepsTyped || (keepTyped && typedStageExitM !== null)) return tree;
     const automatic = typedStageExitM === null ? base : applyStageNozzles(base, { [stageIdOfTarget]: null });
     const loadout = stageMotors(automatic, assigned, [...refused]);
     const motorIds = new Set(loadout.flatMap(stage => stage.motors.map(m => m.motorId)));
@@ -1146,7 +1166,6 @@ async function runOwnedBatchSweep(
     const names = noteNameSample(ids, id => noteText(designMountNames.get(id) ?? id));
     const omission = `Build-refused mounts were left off this flight: ${names}.`;
     appendRunComment('build-refused-mounts', run, omission.replace(/\|/g, '/'), 'info');
-    run.refusedMountIds = ids;
   };
 
   const motorAdvisoriesFor = (assigned: readonly (readonly [string, MountMotor])[], delays: DelayResolution['mounts'],
@@ -1483,7 +1502,7 @@ async function runOwnedBatchSweep(
         boosterMotors: keptBatchMotorLabels(batchMounts),
         result: f.res,
         delayResolution: f.delayResolution, primaryMountId: f.primaryMountId,
-        mountPaths,
+        mountPaths, refusedMountIds: [...refused],
         info,
         motor: { ...flown, ejectionDelay: f.flownDelay },
         meta: {
@@ -1704,7 +1723,7 @@ async function runOwnedBatchSweep(
           boosterMotors: keptBatchMotorLabels(batchMounts),
           result: f.res,
           delayResolution: f.delayResolution, primaryMountId: f.primaryMountId,
-          mountPaths: splitPaths,
+          mountPaths: splitPaths, refusedMountIds: [...refused],
           batchGroups: groups,
           info,
           motor: { ...specs[0]!, ejectionDelay: f.flownDelay },

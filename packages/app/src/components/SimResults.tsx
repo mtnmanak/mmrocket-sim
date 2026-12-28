@@ -564,7 +564,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
               <Row label={motorMetadataLabel('Motor case')} value={run.motorCase || '—'} />
               <Row label="Motors" value={run.importedSummary || !Number.isFinite(run.motorCount === undefined ? 1 : run.motorCount) ? '—'
                 : `${run.motorCount ?? 1} ${motorScope === 'scope unknown' ? '(scope unknown)'
-                  : motorScope === 'candidate group' ? 'in candidate group' : motorScope}`} />
+                  : motorScope === 'candidate group' || motorScope === 'all candidate groups' ? `in ${motorScope}` : motorScope}`} />
             </tbody>
           </table>
           </div>

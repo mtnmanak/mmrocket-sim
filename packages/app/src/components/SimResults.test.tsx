@@ -1320,14 +1320,14 @@ describe('SimRunDetails — the Motors row (audit 2026-09-22, row 351)', () => {
     expect(motorsCell()).toBe('4 installed in candidate mounts');
   });
 
-  it('Round 3 preserves firing-together wording on a saved v0.200 mixed cluster', () => {
+  it('S7f-1 gives the total scope on a saved v0.200 mixed cluster', () => {
     render(<SimRunDetails run={{ ...run(), batch: true, motorCount: 4, motorConfig: 'mixed 2+2', batchMounts: [
       { mountId: 'a', mountName: 'Pair A', motor: 'E20', role: 'candidate', count: 2 },
       { mountId: 'b', mountName: 'Pair B', motor: 'E22', role: 'candidate', count: 2 },
       { mountId: 'core', mountName: 'Core', motor: 'G80', role: 'kept', count: 1 },
     ] }} />);
     showAll();
-    expect(motorsCell()).toBe('4 in candidate group');
+    expect(motorsCell()).toBe('4 in all candidate groups');
   });
 
   it('S13b-g7 uses the candidate-group label when target IDs repeat', () => {

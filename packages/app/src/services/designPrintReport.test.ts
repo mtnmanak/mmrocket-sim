@@ -790,7 +790,7 @@ it('reads default and explicitly closed freeform outlines without treating exten
 it.each([
   [{}, 'scope unknown'],
   [{ batch: true }, 'candidate group'],
-  [{ batch: true, motorConfig: 'mixed 2+2' }, 'candidate group'],
+  [{ batch: true, motorConfig: 'mixed 2+2' }, 'all candidate groups'],
   [{ motorConfig: 'single' }, 'candidate group'],
 ])('scopes multiple-mount recorded motor counts for %s', (provenance, scope) => {
   const selected = { ...run, ...provenance, motor: 'C6-5', motorCount: 1, boosterMotors: ['C6-0'] };

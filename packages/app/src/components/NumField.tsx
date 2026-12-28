@@ -265,7 +265,8 @@ export function NumField<T>({
 
   const shown = live !== null ? live : fmtDisplay(value);
   const draftInvalid = live !== null && (refusedByCaller
-    || ((keepInvalidDraft || (live.trim() !== '' && !isIncomplete(live.trim()))) && parse(live) === null));
+    || (live.trim() === '' ? keepInvalidDraft && !nullable
+      : (keepInvalidDraft || !isIncomplete(live.trim())) && parse(live) === null));
   const unsettled = draftInvalid || (live !== null && live.trim() !== '' && isIncomplete(live.trim()));
   useLayoutEffect(() => {
     if (!unsettled || !onDraftInvalid || id === undefined) return;

@@ -155,6 +155,7 @@ export function launchMountCountsMatch(run: Pick<SimRun, 'batch' | 'batchMounts'
 export function motorCountScope(run: Pick<SimRun, 'importedSummary' | 'batch' | 'motorConfig' | 'batchTargetMountIds' | 'batchMounts' | 'completeMotorCount'>): string {
   if (run.importedSummary) return 'not recorded';
   if (hasMultipleBatchTargets(run)) return 'installed in candidate mounts';
+  if (run.motorConfig?.startsWith('mixed')) return 'all candidate groups';
   if (run.batch === true || run.motorConfig) return 'candidate group';
   return completeFlightMotorCount(run) ? 'installed in complete flight' : 'scope unknown';
 }
@@ -170,15 +171,20 @@ export function hasKeptBatchMotors(run: Pick<SimRun, 'batch' | 'motorConfig' | '
   return targets.length ? run.delayResolution.mounts.some(m => !targets.includes(m.mountId)) : run.delayResolution.mounts.length > 1;
 }
 
+/** A 4+2 row flew three pairs, two of which shared a motor. */
+function mixedGroupCount(config: string): number {
+  return config === 'mixed 4+2' ? 3 : config.split('+').length;
+}
+
 /** Explain where the three scalar motor identity fields come from. */
 export function motorIdScope(run: SimRun): string {
   if (run.importedSummary) return '';
   const mounts = validBatchMounts(run.batchMounts) ? run.batchMounts : [];
   const delays = validDelayResolution(run.delayResolution) ? run.delayResolution.mounts : [];
-  const pattern = /^mixed (\d+(?:\+\d+)+)$/.exec(run.motorConfig ?? '')?.[1];
-  if (pattern) {
+  const config = run.motorConfig;
+  if (config && /^mixed \d+(?:\+\d+)+$/.test(config)) {
     // A 4+2 row flies three groups of two: count them as Mount composition and Group delays number them.
-    const groups = Math.max(pattern.split('+').length, ...delays.map(m => m.group ?? 0));
+    const groups = Math.max(mixedGroupCount(config), ...delays.map(m => m.group ?? 0));
     return `Diameter, Motor ID and Mount path: first of ${groups} motor groups`;
   }
 
@@ -428,7 +434,7 @@ export function batchLoadoutText(run: LoadoutRun): string | null {
   const targets = validBatchTargetMountIds(run.batchTargetMountIds) ? run.batchTargetMountIds : [];
   // Legacy split-cluster sweeps appended the candidate mounts after all retained assignments.
   // A 4+2 pattern used three pairs, two of which had the same motor.
-  const groups = run.motorConfig === 'mixed 4+2' ? 3 : run.motorConfig.split('+').length;
+  const groups = mixedGroupCount(run.motorConfig);
   const kept = targets.length ? legacy.filter(m => !targets.includes(m.mountId)) : legacy.slice(0, Math.max(0, legacy.length - groups));
   return kept.length ? `${recorded}; ${mountLoadoutText(kept)}` : recorded;
 }

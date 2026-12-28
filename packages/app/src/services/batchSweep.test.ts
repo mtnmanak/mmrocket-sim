@@ -1,4 +1,5 @@
 import * as flightRunner from './flightRunner.js';
+import * as thrustcurve from './thrustcurve.js';
 import { batchFlightCount, gradeBatchRun } from './batchCriteria.js';
 import { targetDelaySearch, notePluggedAtOptimum } from './batchSweep.js';
 import type { SimRun } from './simReport.js';
@@ -87,6 +88,43 @@ it('Dec21:S7b-5 settles the nozzle data once: a catalogue that loads halfway cha
     expect(row.run?.comments).not.toContain('could not be loaded');
   }
 }, 60_000);
+
+it.each([
+  { audit: 'S3a-7', chunk: 'nozzle' },
+  { audit: 'S3a-b8', chunk: 'curve' },
+] as const)('$audit stops while the shared $chunk chunk is pending and handles its late failure', async ({ chunk }) => {
+  const ctrl = new AbortController();
+  let rejectChunk!: (error: Error) => void;
+  const gate = new Promise<never>((_resolve, reject) => { rejectChunk = reject; });
+  resetNozzleDbCache();
+  onTestFinished(resetNozzleDbCache);
+  const loader = chunk === 'nozzle'
+    ? vi.spyOn(nozzleData, 'load').mockReturnValue(gate)
+    : vi.spyOn(thrustcurve, 'requireCurveBundle').mockReturnValue(gate);
+  const fetchSpec = vi.fn(fetchFrom({ a: curve('E20') }));
+  const candidate = entry('a', 'Acme', 'E20', '5');
+  const args = input(rocket(), { candidates: [candidate], model: 'eb', autoDelay: false });
+  const progress = vi.fn();
+  let stopped: Awaited<ReturnType<typeof runBatchSweep>> | undefined;
+  const pending = runBatchSweep(args, { signal: ctrl.signal, onProgress: progress },
+    chunk === 'nozzle' ? { fetchSpec, yieldToUi: noYield } : { yieldToUi: noYield });
+  const observed = pending.then(result => { stopped = result; }, () => {});
+  try {
+    await vi.waitFor(() => expect(loader).toHaveBeenCalledOnce());
+    const sharedNozzles = chunk === 'nozzle' ? loadNozzleDb() : undefined;
+    ctrl.abort();
+    await vi.waitFor(() => expect(stopped).toEqual({ rows: [], stopped: true }));
+    expect(progress).not.toHaveBeenCalled();
+    expect(fetchSpec).not.toHaveBeenCalled();
+
+    rejectChunk(new Error('late chunk failure'));
+    if (sharedNozzles) await expect(sharedNozzles).resolves.toBe('failed');
+    else await expect(gate).rejects.toThrow('late chunk failure');
+  } finally {
+    rejectChunk(new Error('test cleanup'));
+    await observed;
+  }
+}, 30000);
 
 it('Dec21:S10a-b1 keeps one catalogue for the nozzle exits of a sweep', async () => {
   await loadNozzleDb();
@@ -876,6 +914,38 @@ it('S7a-g3 keeps a Classic EB Batch flight current with a published exit', async
   expect(changedSinceRun(rows[0]!.run!, current)).not.toContain('the design');
 }, 60_000);
 
+it.each([
+  { starting: 'empty', typed: 0.012, kept: 0.012 },
+  { starting: 'unmatched', typed: 0.012, kept: 0.012 },
+  { starting: 'loaded', typed: 0, kept: 0 },
+  { starting: 'loaded', typed: 0.012, kept: undefined },
+  { starting: 'empty', typed: undefined, kept: undefined },
+] as const)('BX26-14 Classic EB matches a hand load when starting $starting with typed exit $typed', async ({ starting, typed, kept }) => {
+  const tree = rocket({ nozzleExitDiameter: typed });
+  const handLoaded = rocket({ nozzleExitDiameter: kept });
+  const launch = { ...DEFAULT_CONDITIONS, maxFlightTimeS: 5 };
+  const candidate = entry('cat', 'Acme', 'E22', '5');
+  const motor = loadedMotor('cat', 'E22');
+  const old = loadedMotor('old', 'E20');
+  const assigned: [string, MountMotor][] = [['mount', motor]];
+  const expectedTree = withFlownNozzles(handLoaded, stageMotors(handLoaded, assigned), () => 0.02).tree;
+  const expected = provenanceKeyOf({
+    tree: expectedTree, assigned, physicsKey: physicsKeyOf(expectedTree.components), hardwareDeltaKg: 0, launch,
+    aero: { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false },
+  });
+  const { rows } = await sweep(input(tree, {
+    launch, model: 'eb', autoDelay: false, candidates: [candidate],
+    ...(starting === 'loaded' ? { assignedMountMotors: { mount: old }, assignedMotors: { mount: old.spec },
+      assignedMotorIds: { mount: 'old' } } : {}),
+    ...(starting === 'unmatched' ? { unmatchedRefs: { mount: { designation: 'Unmatched E20' } } } : {}),
+  }), { fetchSpec: fetchFrom({ cat: motor.spec }), nozzleFor: nozzles({ cat: 0.02 }) });
+  expect(rows[0]?.exitM).toBeNull();
+  const run = rows[0]!.run!;
+  expect(run.designKey).toBe(expected.designKey);
+  expect(run.positionKeys?.fileKey).toBe(expected.fileKey!());
+  expect(changedSinceRun(run, expected)).not.toContain('the design');
+}, 30000);
+
 it('S7a-g3 keys three Classic EB exits like Launch when Batch puts kept motors first', async () => {
   const tree = rocket({ sideMount: true });
   const tubes = tree.components[0]!.children![1]!.children!;
@@ -1258,6 +1328,37 @@ it('S7a-2 caps names in the Batch comment for refused background motors', async 
   expect(rows[0]?.run?.refusedMountIds).toEqual(ids);
   expect(rows[0]?.run?.comments).toContain(
     'Build-refused mounts were left off this flight: Mount / 1, Mount / 2, Mount / 3, Mount / 4, Mount / 5 and 2 more.');
+}, 30000);
+
+it('S7f-7 bundles the structural path of a refused mount without a saved mount breakdown', async () => {
+  const tree = clusterRocket('4-ring');
+  const body = tree.components[0]!.children!.find(part => part.type === 'bodytube')!;
+  const refused = 'extra-0';
+  for (let i = 0; i < 64; i++) {
+    body.children!.push({ type: 'innertube', id: `extra-${i}`, name: `Extra | ${i}`,
+      length: 0.07, outerRadius: 0.0125, thickness: 0.0005, motorMount: true });
+  }
+  const target = { ...MOUNT, diameterMm: 24, motorCount: 4 };
+  const launch = { ...DEFAULT_CONDITIONS, maxFlightTimeS: 5 };
+  const { rows } = await sweep(input(tree, {
+    target, mounts: [target], launch, autoDelay: false, splits: [splitClusterTree(tree, target.id)!],
+    candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')],
+    assignedMotors: { [refused]: { ...curve('Refused'), diameter: 1001 } },
+  }), { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({}) });
+  expect(rows.map(row => row.combo)).toEqual([false, false, true]);
+  for (const row of rows) {
+    expect(row.error).toBeUndefined();
+    const files = unzipSync(buildFlightDataBundle({ design: { name: tree.name!, tree, launch }, run: row.run!,
+      changedSince: [], includeCoordinates: false,
+      measurements: { altimeterType: '', apogeeM: null, maxVelocityMs: null, liftoffMassKg: null, notes: '' },
+    }).bytes);
+    const run = JSON.parse(strFromU8(files['run.json']!)) as SimRun;
+    expect(run.batchMounts).toBeUndefined();
+    expect(run.batchLoadoutUnavailable).toBe(true);
+    expect(run.refusedMountIds).toEqual([refused]);
+    expect(run.refusedMountPaths).toEqual([motorMountPaths(tree).get(refused)]);
+    expect(run.comments).toContain('Build-refused mounts were left off this flight: Extra / 0.');
+  }
 }, 30000);
 
 it('Round 4 groups a legacy kept catalogue motor with the same swept motor', async () => {
@@ -2409,6 +2510,7 @@ describe('the sweep, flown on the real kernel', () => {
     expect(combo.run!.motorConfig).toBe('mixed 2+2');
     const table = runsToTable([combo.run!], INITIAL_UNITS);
     expect(table.rows[0]?.[table.headers.indexOf('Motor config')]).toBe('mixed 2+2 per cluster');
+    expect(table.rows[0]?.[table.headers.indexOf('Motor count scope')]).toBe('all candidate groups');
     expect(combo.run!.batchMounts?.map(m => [m.role, m.motor, m.count])).toEqual([
       ['candidate', 'E20', 6], ['candidate', 'E22', 6],
     ]);
@@ -3744,7 +3846,7 @@ it('Round 4 synchronous reversed loaded pairs retain nozzle OFF and match ordina
   console.log('Round 4 loaded OFF SI:', { batchApogeeM: row.run!.maxAltitude, launchApogeeM: ordinary.run.maxAltitude });
 }, 60_000);
 
-it.each([4, 6])('Round 4 retains v0.200 cluster-split %s-ring counts and multiset keys', async n => {
+it.each([4, 6])('S7f-8 retains v0.200 cluster-split %s-ring counts and multiset keys', async n => {
   const tree = clusterRocket(n === 4 ? '4-ring' : '6-ring', 'apogee');
   const halves = splitClusterTree(tree, 'mount')!;
   const pairs = n === 6 ? splitClusterPairsTree(tree, 'mount')! : null;
@@ -3765,6 +3867,9 @@ it.each([4, 6])('Round 4 retains v0.200 cluster-split %s-ring counts and multise
     const composition = JSON.parse(String(rows[0]![headers.indexOf('Mount composition')])) as { group: number; motorId: string }[];
     expect(composition.map(m => m.group)).toEqual([1, 2, 3]);
     expect(rows[0]![headers.indexOf('Motor ID')]).toBe(composition[0]!.motorId);
+    // S7f-8: an archived row can lack the vector even though it records the 4+2 mix.
+    const { delayResolution: _vector, batchMounts: _mounts, ...archived } = fourTwo[0]!.run!;
+    expect(runsToTable([archived]).rows[0]?.at(-1)).toBe('Diameter, Motor ID and Mount path: first of 3 motor groups');
     const threeGroups = result.rows.filter(r => r.run!.motorConfig === 'mixed 2+2+2');
     expect(threeGroups).toHaveLength(1);
     expect(runsToTable([threeGroups[0]!.run!]).rows[0]?.at(-1)).toBe('Diameter, Motor ID and Mount path: first of 3 motor groups');

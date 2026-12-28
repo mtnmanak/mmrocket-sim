@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrkRocket, type ComponentNode, type IgnitionEvent, type MotorSpec, type RocketTree } from '@online-openrocket/engine';
 import { PrefsProvider, usePrefs } from '../prefs/PrefsContext.js';
 import { uiToSi } from '../prefs/units.js';
-import { appendRunComment, type DesignMatchKey, type SimRun } from '../services/simReport.js';
+import { appendRunComment, mainFlightStoppedClimbing, type DesignMatchKey, type SimRun } from '../services/simReport.js';
 import { MOTOR_DB, MOTOR_DB_DATE, fitsMount, getCatalogue, impulseClassesForMount, isAvailable, setCatalogueOverlay } from '../services/motorDb.js';
 import { batchLoadoutText } from '../services/batchLoadout.js';
 import { defaultBoundaryRuns, defaultOracleUnits } from '../services/defaultSafetyOracle.testSupport.js';
@@ -27,6 +27,7 @@ import {
   batchMotorNames, candidateIdentity, expandBatchCandidates, mixedComboCount, runBatchSweep, type BatchMountOption, type BatchRow, type BatchSweepHooks, type BatchWeighed,
 } from '../services/batchSweep.js';
 import * as batchSweepService from '../services/batchSweep.js';
+import { curve, entry, fetchFrom, input, nozzles, rocket } from '../services/batchSweep.testSupport.js';
 import * as treeModel from '../tree/treeModel.js';
 import { downloadBlob, onExportDownloadFallback } from '../services/saveFile.js';
 import { addRuns, loadRuns } from '../services/simStore.js';
@@ -1623,6 +1624,32 @@ it('BX26-15 shows the real missed-main Caution alongside an accepted sweep verdi
       .toContainEqual(expect.stringContaining('did not open in flight'));
     expect(host.textContent).toContain('1 met your criteria');
   } finally { rocket.release(); }
+}, 30000);
+
+it('S13b-5 qualifies the Apogee cell when a real Batch flight stops climbing before apogee', async () => {
+  const { runBatchSweep: fly } = await vi.importActual<typeof import('../services/batchSweep.js')>('../services/batchSweep.js');
+  const candidate = entry('a', 'Acme', 'E20', '5');
+  const tree = rocket({ deployEvent: 'apogee' });
+  const run = (maxFlightTimeS: number) => fly(input(tree, {
+    candidates: [candidate], autoDelay: false, launch: { ...DEFAULT_CONDITIONS, maxFlightTimeS },
+  }), { signal: new AbortController().signal },
+  { fetchSpec: fetchFrom({ a: curve('E20') }), nozzleFor: nozzles({}) });
+  const short = await run(1);
+  const complete = await run(1200);
+  expect(mainFlightStoppedClimbing(short.rows[0]!.run!)).toBe(true);
+  expect(mainFlightStoppedClimbing(complete.rows[0]!.run!)).toBe(false);
+  mount();
+  const apogeeCell = () => {
+    const column = [...host.querySelectorAll('th')].findIndex(th => th.textContent?.startsWith('Apogee ('));
+    return bodyRows()[0]?.cells[column]?.textContent;
+  };
+  sweep.mockResolvedValueOnce(short);
+  await start();
+  expect(apogeeCell()).toContain('highest recorded');
+  sweep.mockResolvedValueOnce(complete);
+  await start();
+  expect(apogeeCell()).toMatch(/^\d/);
+  expect(apogeeCell()).not.toContain('highest recorded');
 }, 30000);
 
 it('Dec21:S3a-6 names recorded guidance failures on a row that passes Batch and labels the exported flags', async () => {

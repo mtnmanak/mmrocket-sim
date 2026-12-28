@@ -7,6 +7,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { ComponentNode, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
+import { uiToSi } from '../prefs/units.js';
 import { DEFAULT_CONDITIONS } from './LaunchPanel.js';
 import { BatchSimulate } from './BatchSimulate.js';
 import {
@@ -101,7 +102,7 @@ describe('the batch dialog', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   });
 
-  it.each(['km', 'mi'])('refuses apogee conversion overflows in %s, preserving both criteria', (unit) => {
+  it.each(['km', 'mi'])('S3a-5 keeps refused apogee overflows visible in %s and preserves the committed criteria', (unit) => {
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { distance: unit } }));
     mount();
     for (const label of ['Minimum', 'Maximum']) {
@@ -119,7 +120,10 @@ describe('the batch dialog', () => {
       expect(input.getAttribute('aria-invalid')).toBe('true');
       expect(input.className).toBe('num-invalid');
       act(() => input.blur());
-      expect(input.value).toBe('2');
+      expect(input.value).toBe('1e306');
+      expect(primary().disabled).toBe(true);
+      const criterion = label === 'Minimum' ? 'minApogee' : 'maxApogee';
+      expect(JSON.parse(localStorage.getItem(CRITERIA_KEY)!)[criterion]).toBe(uiToSi('altitude', unit, 2));
       act(() => input.focus());
       type('3');
       expect(input.hasAttribute('aria-invalid')).toBe(false);
@@ -129,6 +133,7 @@ describe('the batch dialog', () => {
       type('');
       act(() => input.blur());
       expect(input.value).toBe('');
+      expect(primary().disabled).toBe(false);
     }
   });
 
@@ -136,6 +141,34 @@ describe('the batch dialog', () => {
   const primaryText = () => (primary().textContent ?? '').trim();
   const primary = () => Array.from(host.querySelectorAll('button'))
     .find((b) => /^(Simulate|Yes —)/.test((b.textContent ?? '').trim())) as HTMLButtonElement;
+
+  it.each(['batch-rod', 'batch-thrust', 'batch-min', 'batch-max'])(
+    'S3a-5 keeps the invalid draft in %s when focus moves to Simulate', async id => {
+      mount();
+      const input = id === 'batch-thrust' ? [...host.querySelectorAll('label')]
+        .find(label => label.textContent?.startsWith('Min thrust:weight'))!.querySelector('input')!
+        : host.querySelector<HTMLInputElement>(`#${id}`)!;
+      const type = (value: string) => act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      act(() => input.focus());
+      type('1');
+      type('1oops');
+      act(() => input.blur());
+      expect(input.value).toBe('1oops');
+      expect(alertTexts().join(' ')).toContain('Correct the highlighted acceptance criteria before starting Batch.');
+      expect(primary().disabled).toBe(true);
+      await act(async () => primary().click());
+      expect(batchSweep.runBatchSweep).not.toHaveBeenCalled();
+      act(() => input.focus());
+      type('2');
+      act(() => input.blur());
+      expect(primary().disabled).toBe(false);
+      await act(async () => primary().click());
+      expect(batchSweep.runBatchSweep).toHaveBeenCalledOnce();
+    },
+  );
 
   /** A combination-mode checkbox, by the words on its label. */
   const box = (words: string) => Array.from(host.querySelectorAll('label'))
@@ -380,6 +413,27 @@ describe('the batch dialog', () => {
     expect(modal()).toBeNull();
     expect(sweep).not.toHaveBeenCalled();
     expect(closes).toBe(0);
+
+    const rod = host.querySelector<HTMLInputElement>('#batch-rod')!;
+    act(() => rod.focus());
+    // Simulate an edit arriving as Run anyway is being clicked.
+    await click(primary());
+    const staleProceed = action('Run anyway');
+    act(() => {
+      rod.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(rod, 'oops');
+      rod.dispatchEvent(new Event('input', { bubbles: true }));
+      rod.blur();
+    });
+    expect(modal()).toBeNull();
+    await click(staleProceed);
+    expect(sweep).not.toHaveBeenCalled();
+    act(() => {
+      rod.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(rod, '');
+      rod.dispatchEvent(new Event('input', { bubbles: true }));
+      rod.blur();
+    });
 
     await click(primary());
     expect(modal()).not.toBeNull();
