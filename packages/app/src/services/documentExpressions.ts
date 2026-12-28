@@ -3,6 +3,7 @@ import type { DocumentExpression, FlightTree } from '../model/design.js';
 import { flagNote } from './importNotes.js';
 import { noteField } from './noteField.js';
 import type { XmlElement } from './xmlParse.js';
+import { stripXmlIllegal, xmlRawText } from './xmlUtil.js';
 
 /**
  * Desktop OpenRocket's custom expressions (`<datatypes>`, beside `<rocket>`): the user's own plot quantities, such
@@ -26,16 +27,17 @@ export function cleanDocumentExpressions(raw: unknown, notes?: string[]): Docume
     const e = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
     const text = (key: keyof typeof LENGTHS): string | undefined => {
       const value = e[key];
-      // Length first: trimming must not walk a huge string.
-      return typeof value === 'string' && value.length <= LENGTHS[key] * 4 && value.trim().length <= LENGTHS[key] ? value.trim() : undefined;
+      // The text stays as the desktop wrote it, spaces included. One that XML cannot carry is refused, not shortened:
+      // the writer would drop the character and change the formula.
+      return typeof value === 'string' && value.length <= LENGTHS[key] && stripXmlIllegal(value) === value ? value : undefined;
     };
     const name = text('name'), symbol = text('symbol'), unit = text('unit'), expression = text('expression');
     // A blank unit is a quantity without one; the desktop needs the other three.
-    if (!name || !symbol || unit === undefined || !expression) { invalid++; continue; }
+    if (!name?.trim() || !symbol?.trim() || unit === undefined || !expression?.trim()) { invalid++; continue; }
     if (kept.length >= LIMIT) { capped++; continue; }
     kept.push({ name, symbol, unit, expression });
   }
-  const repairs = [invalid ? `${invalid} removed because the name, symbol or formula is missing, or a text is too long` : '',
+  const repairs = [invalid ? `${invalid} removed because the name, symbol or formula is missing or unreadable, or a text is too long` : '',
     capped ? `${capped} omitted past the limit of ${LIMIT}` : ''].filter(Boolean);
   if (repairs.length) notes?.push(`Custom expressions: ${repairs.join('; ')}.`);
   return kept;
@@ -54,11 +56,14 @@ export function sanitizeDocumentExpressions<T extends RocketTree>(tree: T, notes
   return { ...tree, documentExpressions };
 }
 
-/** Desktop reads the first block only and takes every `<type>` in it. */
+/**
+ * As desktop 24.12 reads them (DatatypeHandler, CustomExpressionHandler): the first block only, entries whose source is
+ * "customexpression", the last of a repeated field, and a unit only when its unittype is "auto".
+ */
 export function readDocumentExpressions(root: XmlElement, notes: string[]): DocumentExpression[] {
-  const text = (el: XmlElement, tag: string) => el.querySelector(`:scope > ${tag}`)?.textContent ?? '';
-  const expressions = cleanDocumentExpressions(Array.from(root.querySelector(':scope > datatypes')?.querySelectorAll(':scope > type') ?? [],
-    el => ({ name: text(el, 'name'), symbol: text(el, 'symbol'), unit: text(el, 'unit'), expression: text(el, 'expression') })), notes);
+  const text = (el: XmlElement, selector: string) => xmlRawText(el, `:scope > ${selector}`) ?? '';
+  const expressions = cleanDocumentExpressions(Array.from(root.querySelector(':scope > datatypes')?.querySelectorAll(':scope > type[source="customexpression"]') ?? [],
+    el => ({ name: text(el, 'name'), symbol: text(el, 'symbol'), unit: text(el, 'unit[unittype="auto"]'), expression: text(el, 'expression') })), notes);
   if (expressions.length) {
     const names = expressions.slice(0, 5).map(e => `“${noteField(e.name)}”`).join(', ');
     const more = expressions.length > 5 ? ` and ${expressions.length - 5} more` : '';

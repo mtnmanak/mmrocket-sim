@@ -20,7 +20,7 @@ const desktop = (blocks: string) => '<openrocket version="1.10" creator="OpenRoc
   + `</subcomponents></rocket>${blocks}<simulations></simulations></openrocket>`;
 const pressure: DocumentExpression = { name: 'Dynamic Pressure', symbol: 'Q', unit: 'Pa', expression: '0.5 * Vt^2 * P / (T*287)' };
 const slow: DocumentExpression = { name: 'Drag & "lift"', symbol: 'DL', unit: '', expression: 'max(Fd[1:3]) < 5' };
-const file = desktop(`<datatypes>${type('Dynamic Pressure', 'Q', 'Pa', ' 0.5 * Vt^2 * P / (T*287) ')}`
+const file = desktop(`<datatypes>${type('Dynamic Pressure', 'Q', 'Pa', '0.5 * Vt^2 * P / (T*287)')}`
   + `${type('Drag &amp; "lift"', 'DL', '', 'max(Fd[1:3]) &lt; 5')}</datatypes>`);
 const tree = (documentExpressions?: unknown): FlightTree => ({ name: 'T', ...(documentExpressions === undefined ? {} : { documentExpressions }),
   components: [{ type: 'stage', id: 's', children: [
@@ -61,15 +61,28 @@ describe('desktop custom expressions', () => {
     expect(importOrk(desktop(`<datatypes>${type('First', 'F', 'm', 'h')}</datatypes>${second}`)).tree.documentExpressions)
       .toEqual([{ name: 'First', symbol: 'F', unit: 'm', expression: 'h' }]);
     expect(importOrk(desktop(`<wrapper>${second}</wrapper>`)).tree.documentExpressions).toBeUndefined();
+    const one = (body: string, source = 'customexpression') => importOrk(desktop(`<datatypes><type source="${source}">${body}</type></datatypes>`));
+    const rest = '<name> Height </name><symbol>H</symbol>';
+    // Spaces stay, the last repeated field wins, and only an automatic unit counts.
+    expect(one(`${rest}<unit unittype="auto">m</unit><expression>h</expression><expression>2*h</expression>`).tree.documentExpressions)
+      .toEqual([{ name: ' Height ', symbol: 'H', unit: 'm', expression: '2*h' }]);
+    expect(one(`${rest}<unit unittype="manual">Pa</unit><expression>h</expression>`).tree.documentExpressions![0]!.unit).toBe('');
+    expect(one(`${rest}<expression>h</expression>`).tree.documentExpressions![0]!.unit).toBe('');
+    expect(one(`${rest}<expression>h</expression>`, 'foreign').tree.documentExpressions).toBeUndefined();
+    // Markup inside a formula cannot be written back as it was: refused with a note, never flattened.
+    const nested = one(`${rest}<expression>h<x>+2</x></expression>`);
+    expect(nested.tree.documentExpressions).toBeUndefined();
+    expect(nested.notes.join()).toContain('Custom expressions: 1 removed');
   });
 
   it('are bounded in number and in every text, with one counted note', () => {
     for (const key of ['name', 'symbol', 'unit', 'expression'] as const) {
       const notes: string[] = [];
       expect(cleanDocumentExpressions([{ ...pressure, [key]: 'x'.repeat(1_000_000) }], notes)).toEqual([]);
-      expect(notes).toEqual(['Custom expressions: 1 removed because the name, symbol or formula is missing, or a text is too long.']);
+      expect(notes).toEqual(['Custom expressions: 1 removed because the name, symbol or formula is missing or unreadable, or a text is too long.']);
     }
     for (const key of ['name', 'symbol', 'expression'] as const) expect(cleanDocumentExpressions([{ ...pressure, [key]: '  ' }])).toEqual([]);
+    expect(cleanDocumentExpressions([{ ...pressure, expression: `1${String.fromCharCode(1)}2` }])).toEqual([]);
     for (const bad of [null, 5, 'text', [], {}, { ...pressure, unit: undefined }]) expect(cleanDocumentExpressions([bad])).toEqual([]);
     const notes: string[] = [];
     expect(cleanDocumentExpressions(Array.from({ length: 130 }, () => pressure), notes)).toHaveLength(100);
@@ -86,6 +99,14 @@ describe('desktop custom expressions', () => {
     saveSessionDebounced({ tree: good, launch: DEFAULT_CONDITIONS } as never);
     flushSession();
     expect((loadSession()?.tree as FlightTree).documentExpressions).toEqual([pressure, slow]);
+    const notes: string[] = [];
+    localStorage.clear();
+    saveSessionDebounced({ tree: tree([pressure, { ...slow, expression: '   ' }]), launch: DEFAULT_CONDITIONS } as never);
+    flushSession();
+    const restored = loadSession()!;
+    expect((restored.tree as FlightTree).documentExpressions).toEqual([pressure]);
+    notes.push(...((restored as { treeRestoreNotes?: string[] }).treeRestoreNotes ?? []));
+    expect(notes.join()).toContain('Custom expressions: 1 removed');
     const shared = importOrk(await decodeShareFragment(await encodeShareFragment(save(good))));
     expect(shared.tree.documentExpressions).toEqual([pressure, slow]);
     const hostile = tree([{ ...pressure, name: '</name></type></datatypes><simulations/>', extra: '<x/>' }]);
@@ -109,6 +130,7 @@ it('a .rkt save says when a mass override takes the place of a mass object’s o
   const withMass = (extra: object) => { const t = tree(); t.components[0]!.children![1]!.children = [{ type: 'masscomponent', id: 'm', name: 'Ballast', mass: 0.1, ...extra }]; return t; };
   const losses = (t: FlightTree) => checkFormatLoss('rkt', input(t)).losses.join('\n');
   expect(losses(withMass({ overrideMass: 0.5 }))).toContain('A mass override becomes the mass object’s own mass');
+  expect(losses(withMass({ overrideMass: 0.5, massComponentType: 'deploymentcharge' }))).toContain('A mass override becomes the mass object’s own mass');
   expect(losses(withMass({ overrideMass: 0.1 }))).not.toContain('A mass override becomes');
   expect(losses(withMass({}))).not.toContain('A mass override becomes');
 });

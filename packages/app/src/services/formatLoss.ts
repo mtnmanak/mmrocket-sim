@@ -272,7 +272,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     parts(n => n.type === 'masscomponent' && !writtenChargeTypes.has(n) && (has(n, 'radius') || Boolean(n['massComponentType'])),
       'Mass-object size and type (such as electronics) are not kept', originalNodes);
     // RockSim has one mass per object. The writer states the one that flies.
-    parts(n => n.type === 'masscomponent' && !writtenChargeTypes.has(n) && numOpt(n, 'overrideMass') !== undefined
+    parts(n => n.type === 'masscomponent' && numOpt(n, 'overrideMass') !== undefined
       && numOpt(n, 'overrideMass') !== num(n, 'mass', 0.01),
       'A mass override becomes the mass object’s own mass; the mass it replaces is not kept', originalNodes);
     parts(n => ['parachute', 'streamer'].includes(n.type) && numOpt(n, 'cd') === 0.75,
