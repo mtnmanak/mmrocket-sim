@@ -27,23 +27,67 @@ const chute = (count: string, known = '') => `<Parachute><Name>Recovery</Name><D
   <DensityType>1</DensityType><Density>0.0067</Density><ShroudLineCount>6</ShroudLineCount>
   <ShroudLineLen>300</ShroudLineLen><ShroudLineMassPerMM>0.0018</ShroudLineMassPerMM>${known}</Parachute>`;
 
-it.each([3, 6, 8] as const)('F3-1 discloses a %i-sided canopy without changing its flown circle', sides => {
+it.each([
+  { sides: undefined, areaM2: Math.PI * 0.15 ** 2 },
+  { sides: 0, areaM2: Math.PI * 0.15 ** 2 },
+  { sides: 4, areaM2: 0.3 ** 2 / 2 },
+  { sides: 6, areaM2: 6 * Math.sqrt(3) / 4 * 0.15 ** 2 },
+  { sides: 8, areaM2: 2 * Math.sqrt(2) * 0.15 ** 2 },
+])('RKT-POLY-1 preserves canopy area on import and round trip (sides: $sides)', ({ sides, areaM2 }) => {
   for (const count of [1, 2]) {
-    const part = chute(String(count)).replace('<SideCount>0</SideCount>', `<SideCount>${sides}</SideCount>`);
-    const r = importRkt(xml(part));
-    expect(device(r)['diameter']).toBeCloseTo(0.3 * Math.sqrt(count), 12);
+    const part = chute(String(count)).replace('<SideCount>0</SideCount>', sides === undefined ? '' : `<SideCount>${sides}</SideCount>`);
+    const r = importRkt(xml(part), { units: IMPERIAL_UNITS });
+    const diameter = Math.sqrt(4 * areaM2 / Math.PI);
+    const totalDiameter = diameter * Math.sqrt(count);
+    const totalHole = 0.03 * Math.sqrt(count);
+    expect.soft(device(r)['diameter']).toBeCloseTo(totalDiameter, 12);
+    expect(device(r)['spillHoleDiameter']).toBeCloseTo(totalHole, 12);
+    expect(device(r)['packedLength']).toBeCloseTo(0.3 * 0.025, 12);
+    expect(device(r)['packedRadius']).toBeCloseTo(0.3 * 0.025, 12);
+    expect(device(r)['overrideMass']).toBeUndefined();
+    // The kernel weighs the nominal canopy. The vent reduces drag separately.
+    const expectedMass = count * (areaM2 * 0.067 + 6 * 0.3 * 0.0018);
+    expect.soft(mass(r)).toBeCloseTo(expectedMass, 10);
     const notes = r.noteTiers!.filter(n => n.kind === 'I03.polygon-canopy');
-    expect(notes).toHaveLength(1);
-    expect(notes[0]).toMatchObject({ tier: 'caution' });
-    expect(notes[0]!.text).toContain('Recovery');
-    expect(notes[0]!.text).toContain(`${sides} sides`);
-    expect(notes[0]!.text).toContain('circle of its stated diameter');
-    // A triangle, hexagon and octagon fill 0.41, 0.83 and 0.90 of the circle through their corners.
-    const [smaller, faster] = { 3: ['59', '56'], 6: ['17', '10'], 8: ['10', '5.4'] }[sides]!;
-    expect(notes[0]!.text).toContain(`the area of the polygon, ${smaller} % smaller, so under this canopy alone the rocket comes down about ${faster} % faster than the app shows.`);
-    expect(r.notes.join(' ')).not.toContain('equal total area');
+    if (sides) {
+      expect(notes).toHaveLength(1);
+      expect.soft(notes[0]).toMatchObject({ tier: 'information' });
+      expect.soft(notes[0]!.text).toContain(`“Recovery”: the file gives this canopy ${sides} sides across ${noticeQuantity('length', 0.3, IMPERIAL_UNITS)}`);
+      expect.soft(notes[0]!.text).toContain(`round canopy of ${noticeQuantity('length', diameter, IMPERIAL_UNITS)} with the same area`);
+    } else {
+      expect(notes).toHaveLength(0);
+    }
+    const saved = saveWithComponentInfo(r);
+    expect.soft(saved).toContain('<SideCount>0</SideCount>');
+    const reopened = importRkt(saved);
+    expect.soft(device(reopened)['diameter']).toBeCloseTo(totalDiameter, 12);
+    expect(device(reopened)['spillHoleDiameter']).toBeCloseTo(totalHole, 12);
+    expect(device(reopened)['rktRecoveryCount']).toBe(count > 1 ? count : undefined);
+    expect(reopened.noteTiers!.some(n => n.kind === 'I03.polygon-canopy')).toBe(false);
   }
-  expect(importRkt(xml(chute('1'))).noteTiers!.some(n => n.kind === 'I03.polygon-canopy')).toBe(false);
+});
+
+it.each([0, 30])('RKT-POLY-1 keeps known mass and area through a catalogue link (hole: %i mm)', hole => {
+  const part = chute('2', '<KnownMass>20</KnownMass><UseKnownMass>1</UseKnownMass><PartMfg>Test</PartMfg><PartNo>Canopy</PartNo>')
+    .replace('<SideCount>0</SideCount>', '<SideCount>4</SideCount>')
+    .replace('<SpillHoleDia>30</SpillHoleDia>', `<SpillHoleDia>${hole}</SpillHoleDia>`)
+    .replace('<DragCoefficient>1.1</DragCoefficient>', '<DragCoefficient>0.75</DragCoefficient>');
+  const r = importRkt(xml(part), { presets: [{
+    kind: 'Parachute', manufacturer: 'Test', partNo: 'Canopy', description: '', diameter: 0.5,
+    spillHoleDiameter: 0.06, dragCoefficient: 1.4, mass: 0.04,
+  }] });
+  expect(device(r)).toMatchObject({ presetPartNo: 'Canopy', overrideMass: 0.02 });
+  expect(device(r)['cd']).toBe(hole ? undefined : 1.4);
+  expect(device(r)['diameter']).toBeCloseTo(0.6 / Math.sqrt(Math.PI), 12);
+  expect(device(r)['spillHoleDiameter']).toBeCloseTo((hole ? hole / 1000 : 0.06) * Math.sqrt(2), 12);
+});
+
+it('RKT-POLY-1 distinguishes different canopy areas when comparing cluster children', () => {
+  const tubes = [4, 6].map((sides, i) => `<BodyTube><Name>Tube ${i}</Name><IsInsideTube>1</IsInsideTube>
+    <Len>100</Len><OD>24</OD><ID>22</ID><RadialLoc>12</RadialLoc><RadialAngle>${i * Math.PI}</RadialAngle>
+    <AttachedParts>${chute('1').replace('<SideCount>0</SideCount>', `<SideCount>${sides}</SideCount>`)}</AttachedParts></BodyTube>`).join('');
+  const r = importRkt(xml(tubes));
+  expect(all(r.tree.components).filter(n => n.type === 'parachute')).toHaveLength(2);
 });
 
 describe('row 132 recovery CalcMass plausibility', () => {

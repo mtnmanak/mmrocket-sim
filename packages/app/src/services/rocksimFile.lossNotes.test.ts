@@ -144,9 +144,17 @@ describe('RockSim discloses losses without moving or retaining the lost parts', 
       expect(losses.length).toBeGreaterThan(0);
       const result = importRkt(xml);
       expect(countParts(result.tree.components)).toBe(parts);
-      expect(createHash('sha256').update(JSON.stringify(result.tree.components, withoutIds)).digest('hex')).toBe(digest);
+      // RKT-POLY-1: these files give their canopies straight sides. Opened as round ones, every part is what it was when the digest was recorded.
+      const sides = /<SideCount>[^<]*<\/SideCount>/g;
+      const round = importRkt(xml.replace(sides, '<SideCount>0</SideCount>'));
+      expect(createHash('sha256').update(JSON.stringify(round.tree.components, withoutIds)).digest('hex')).toBe(digest);
+      const canopies = (r: typeof result) => flatten(r.tree.components).filter(n => n.type === 'parachute').map(n => Number(n['diameter']));
+      expect(canopies(result)).toHaveLength(canopies(round).length);
+      expect(canopies(result).some((d, i) => d < canopies(round)[i]! * 0.999)).toBe(true);
       // Kernel arithmetic can vary by Node version: 1e-9 kg is far below the files' precision.
-      expect(mass(result.tree)).toBeCloseTo(massKg, 9);
+      expect(mass(round.tree)).toBeCloseTo(massKg, 9);
+      // The smaller canopy holds less fabric where the file states no known mass.
+      expect(mass(result.tree)).toBeLessThanOrEqual(massKg + 1e-9);
       const notes = result.noteTiers?.filter(n => n.kind === 'I03.fin-attached') ?? [];
       expect(notes).toHaveLength(1);
       expect(notes[0]?.tier).toBe('caution');

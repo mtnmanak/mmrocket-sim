@@ -72,6 +72,31 @@ B6 18 70 0-4-6 0.00624 0.01935 Estes
 1.1 0.0
 `;
 
+describe('ENG-NOMAKER-1 makerless RASP headers', () => {
+  it.each(['P', '0-4-6', '3.5-7-P'])('imports a six-field OpenMotor header with delays %s', delays => {
+    const text = `J510Expanded 38.100076 584.000508 ${delays} 0.675628 0.750628 \n0 0\n0.5 10\n1 0\n`;
+    const notes: string[] = [];
+    const [motor] = parseEng(text, notes);
+    expect(motor).toMatchObject({
+      motorId: 'ex:ex-j510expanded', designation: 'J510Expanded', realManufacturer: 'EX',
+      diameter: 38.100076, length: 584.000508, source: 'eng', delays: delays.replaceAll('-', ','),
+    });
+    expect(exToDbEntry(motor!).manufacturerAbbrev).toBe('EX');
+    expect(notes).toEqual([]);
+  });
+
+  it('starts another block after a standard header and continues to a later motor', () => {
+    const text = ENG + 'X99 18 70 P 0.01 0.02\n0.1 12\n1 0\n' + ENG_MULTI;
+    expect(parseEng(text).map(m => m.designation)).toEqual(['K550W', 'X99', 'A8', 'B6']);
+  });
+
+  it.each(['This folder stores my motor files', 'Name 18 70 delay 0.01 0.02',
+    'Name 18 70 5-unknown 0.01 0.02', 'Name 18 70 P low 0.02',
+    'Name 18 70 P 0.01 high', '0.1 12'])('continues to refuse %s as the first header', line => {
+    expect(() => parseEng(line + '\n0.1 12\n1 0\n')).toThrow(/^Not a RASP header line/);
+  });
+});
+
 const RSE = `<engine-database>
  <engine-list>
   <engine mfg="EX Labs" code="M1234-EX" Type="single-use" dia="75" len="620"

@@ -1023,7 +1023,8 @@ function massProblem(propG: number, totG: number, units: UnitSelection = INITIAL
  * points after the last positive sample are kept, as in the RockSim reader.
  *
  * Seven or more fields start a header attempt. Invalid header fields skip
- * that block and name the motor in `notes`.
+ * that block and name the motor in `notes`. A six-field header is accepted
+ * for a makerless motor when its numeric fields and delay list are readable.
  */
 export function parseEng(text: string, notes?: string[], units: UnitSelection = INITIAL_UNITS): ExMotor[] {
   const motors: ExMotor[] = [];
@@ -1098,7 +1099,11 @@ export function parseEng(text: string, notes?: string[], units: UnitSelection = 
     const line = raw.trim();
     if (!line || line.startsWith(';')) continue;
     const tok = line.split(/\s+/);
-    if (tok.length >= 7) {
+    // ENG-NOMAKER-1: OpenMotor omits the seventh field for an unknown maker.
+    const makerless = tok.length === 6
+      && [tok[1], tok[2], tok[4], tok[5]].every(field => Number.isFinite(parseDecimal(field)))
+      && raspDelayTokens(tok[3]!).split(',').every(delay => /^p$/i.test(delay) || Number.isFinite(parseDecimal(delay)));
+    if (tok.length >= 7 || makerless) {
       finish();
       if (++motorCount > MAX_EX_IMPORT_MOTORS) throw new Error(EX_MOTOR_COUNT_NOTE);
       header = tok;

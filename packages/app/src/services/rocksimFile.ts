@@ -479,18 +479,6 @@ function uniqueNoteRecords(records: ImportNote[]): ImportNote[] {
   });
 }
 
-/**
- * How a regular polygon compares with the circle through its corners, in percent: the area RockSim uses, and the descent speed that goes
- * with it. RockSim's own stored landing speeds hold it to the polygon (27 December 2026): 57 simulations of four files with 8-, 10- and
- * 12-sided mains give 0.93 to 0.98 of the polygon's area, 26 simulations of two files with round mains 0.97 to 0.98 of the circle's.
- * (Two more files with round mains miss both by 14 %, for a reason of their own.)
- */
-function polygonCanopy(sides: number): { smaller: string; faster: string } {
-  const area = sides / (2 * Math.PI) * Math.sin(2 * Math.PI / sides);
-  const percent = (value: number) => noticeNumber(Number((100 * value).toPrecision(2)));
-  return { smaller: percent(1 - area), faster: percent(1 / Math.sqrt(area) - 1) };
-}
-
 export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   units?: UnitSelection;
   presets?: readonly Preset[];
@@ -712,7 +700,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const autoRecoveryIds = new Set<string>();
   const rejectedRecoveryDensities: { node: ComponentNode; density: number; kind: 'surface' | 'line'; shroud?: boolean }[] = [];
   const recoveryStatedMass = new Map<ComponentNode, { originalG: number; addedFabric: boolean }>();
-  const readRecoveryCount = (el: XmlElement, node: ComponentNode, tag: string) => {
+  const readRecoveryCount = (el: XmlElement, node: ComponentNode, tag: string, fabricAreaM2: () => number) => {
     const count = num(el, tag, 1);
     if (Number.isSafeInteger(count) && count > 1) {
       recoveryCounts.set(node, count);
@@ -723,20 +711,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       const density = num(el, 'Density', NaN);
       if (!(density >= 0) || (densityType !== 0 && densityType !== 1)) totalG = NaN;
       else if (densityType === 1) {
-        let fabricArea: number;
-        if (node.type === 'streamer') {
-          const length = num(el, 'Len', NaN) / LEN;
-          const width = num(el, 'Width', NaN) / LEN;
-          fabricArea = length > 0 && width > 0 ? length * width : NaN;
-        } else {
-          const diameter = num(el, 'Dia', NaN) / LEN;
-          const hole = num(el, 'SpillHoleDia', 0) / LEN;
-          const sides = num(el, 'SideCount', NaN);
-          // RockSim's 0 is circular; otherwise Dia spans a regular polygon's vertices.
-          const area = sides === 0 ? Math.PI * diameter ** 2 / 4
-            : Number.isSafeInteger(sides) && sides >= 3 ? sides * diameter ** 2 * Math.sin(2 * Math.PI / sides) / 8 : NaN;
-          fabricArea = diameter > 0 && hole >= 0 ? area - Math.PI * hole ** 2 / 4 : NaN;
-        }
+        const fabricArea = fabricAreaM2();
         // Surface-density CalcMass counts device fabric only once.
         totalG = fabricArea >= 0 ? calcMassG + (count - 1) * fabricArea * (density / 0.1) * MASS : NaN;
         addedFabric = true;
@@ -1598,18 +1573,28 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       case 'Parachute': {
         const n = mk('parachute');
-        readRecoveryCount(el, n, 'ChuteCount');
-        n['diameter'] = num(el, 'Dia', 300) / LEN;
-        const sides = integer(el, 'SideCount', 0, nameOr(n, 'Parachute'));
-        if (sides >= 3) cautionNote(notes, 'I03.polygon-canopy', `“${noteField(nameOr(n, 'Parachute'))}”: the file gives this canopy ${sides} sides. `
-          + `The app, like desktop OpenRocket 24.12, flies it as a circle of its stated diameter. RockSim uses the area of the polygon, ${polygonCanopy(sides).smaller} % smaller, `
-          + `so under this canopy alone the rocket comes down about ${polygonCanopy(sides).faster} % faster than the app shows. Check canopy area, Cd and descent speed before relying on the flight.`);
+        // RKT-POLY-1: Dia spans the polygon's corners. Store the diameter of a
+        // circle with the same area before comparing children or linking presets.
+        const statedDiameter = num(el, 'Dia', NaN) / LEN;
+        const sides = integer(el, 'SideCount', NaN, nameOr(n, 'Parachute'));
+        const polygon = Number.isSafeInteger(sides) && sides >= 3;
+        const diameterScale = polygon ? Math.sqrt(sides * Math.sin(2 * Math.PI / sides) / (2 * Math.PI)) : 1;
+        const diameter = Number.isFinite(statedDiameter) ? statedDiameter * diameterScale : 0.3;
+        n['diameter'] = diameter;
+        const hole = num(el, 'SpillHoleDia', 0) / LEN;
+        if (hole > 0) n['spillHoleDiameter'] = hole;
+        readRecoveryCount(el, n, 'ChuteCount', () =>
+          (polygon || sides === 0) && statedDiameter > 0 && hole >= 0
+            ? Math.PI * (diameter ** 2 - hole ** 2) / 4 : NaN);
+        if (polygon && statedDiameter > 0) flagNote(notes, { kind: 'I03.polygon-canopy', tier: 'information',
+          text: `“${noteField(nameOr(n, 'Parachute'))}”: the file gives this canopy ${sides} sides across ${noticeQuantity('length', statedDiameter, units)}. `
+            + `RockSim uses the area of the polygon, so the app flies a round canopy of ${noticeQuantity('length', diameter, units)} with the same area.`,
+        });
         // RockSim stores no packed size; desktop makes one up the moment <Dia>
         // is read (rktPackedChuteSize), and so does this — the kernel's own
         // 25 mm x 12.5 mm stays only where the file gives no diameter.
-        const dia = num(el, 'Dia', NaN);
-        if (Number.isFinite(dia)) {
-          const packed = rktPackedChuteSize(parent, dia / LEN);
+        if (Number.isFinite(statedDiameter)) {
+          const packed = rktPackedChuteSize(parent, statedDiameter);
           n['packedRadius'] ??= packed;
           n['packedLength'] ??= packed;
         }
@@ -1623,8 +1608,6 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           n['lineCount'] = lines;
           n['lineLength'] = num(el, 'ShroudLineLen', 300) / LEN;
         }
-        const spill = num(el, 'SpillHoleDia', 0);
-        if (spill > 0) n['spillHoleDiameter'] = spill / LEN;
         readRecoveryMaterial(el, n, 'surface');
         // SHROUD LINES — their own material, in their own pair of tags, and
         // separate from the canopy's <Density>/<DensityType> that
@@ -1650,7 +1633,11 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       case 'Streamer': {
         const n = mk('streamer');
-        readRecoveryCount(el, n, 'StreamerCount');
+        readRecoveryCount(el, n, 'StreamerCount', () => {
+          const length = num(el, 'Len', NaN) / LEN;
+          const width = num(el, 'Width', NaN) / LEN;
+          return length > 0 && width > 0 ? length * width : NaN;
+        });
         n['stripLength'] = num(el, 'Len', 500) / LEN;
         n['stripWidth'] = num(el, 'Width', 50) / LEN;
         // 0.75 is RockSim's "auto" default — keep our auto instead of pinning it.
@@ -2695,8 +2682,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       if (numOpt(node, 'spillHoleDiameter') !== undefined) {
         node['spillHoleDiameter'] = nnum(node, 'spillHoleDiameter', 0) * Math.sqrt(count);
       }
-      cautionNote(notes, 'I03.recovery-count', `${noteField(nameOr(node, 'Parachute'))}: the file's ${count} × ${noticeQuantity('length', diameter, units)} canopies `
-        + `are flown as circles and combined into one equivalent ${noticeQuantity('length', diameter * Math.sqrt(count), units)} circular canopy, keeping the total area of those circles. `
+      cautionNote(notes, 'I03.recovery-count', `${noteField(nameOr(node, 'Parachute'))}: the file's canopies are read as ${count} × ${noticeQuantity('length', diameter, units)} circles `
+        + `and combined into one equivalent ${noticeQuantity('length', diameter * Math.sqrt(count), units)} circular canopy with the same total canopy area. `
         + massNote
         + 'Separate-canopy inflation and interaction are not simulated.');
     } else {
@@ -5140,6 +5127,8 @@ export function exportRkt(input: RktExportInput): string {
         common(node, parent, 'Parachute');
         const count = rktRecoveryCount(node);
         emit(`<Dia>${nnum(node, 'diameter', 0.3) / Math.sqrt(count) * LEN}</Dia>`);
+        // RKT-POLY-1: RockSim assumes six sides when SideCount is absent.
+        emit('<SideCount>0</SideCount>');
         // The Cd it flies, as desktop's ParachuteDTO writes getCD(): a blank
         // one is the kernel's automatic 0.8 (kernelRecoveryCd). This wrote
         // RockSim's 0.75, which RockSim flies and this app's reader turns back
