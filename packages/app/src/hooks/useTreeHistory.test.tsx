@@ -3,7 +3,8 @@ import { act } from 'react-dom/test-utils';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RocketTree } from '@online-openrocket/engine';
-import { addChild, removeNode } from '../tree/treeModel.js';
+import { addChild, findNode, removeNode, updateNode } from '../tree/treeModel.js';
+import { chargePlan } from '../tree/deploymentCharges.js';
 import { FirstRunTour } from '../components/FirstRunTour.js';
 import { Modal } from '../components/Modal.js';
 import {
@@ -23,6 +24,30 @@ import {
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const t = (name: string): RocketTree => ({ name, components: [] });
+
+it('RECOVERY-CHARGES-1 keeps charge names and links in the same tree history step as their device', () => {
+  const starting: RocketTree = { components: [{ type: 'stage', id: 'stage', children: [
+    { type: 'parachute', id: 'chute', name: 'Main' },
+    { type: 'masscomponent', id: 'charge', name: 'Stale', massComponentType: 'deploymentcharge',
+      chargeFor: 'chute', chargeRole: 'primary' },
+  ] }] };
+  const h = renderHistory(starting);
+  const name = () => findNode(h.current.tree, 'charge')?.name;
+  expect(name()).toBe('Main, primary charge');
+  act(() => h.current.commitStep(updateNode(h.current.tree, 'chute', { name: 'New main' })));
+  expect(name()).toBe('New main, primary charge');
+  act(() => h.current.undo());
+  expect(name()).toBe('Main, primary charge');
+  act(() => h.current.redo());
+  expect(name()).toBe('New main, primary charge');
+  act(() => h.current.commitStep(removeNode(h.current.tree, 'chute')));
+  expect(chargePlan(h.current.tree).unassigned.map(n => n.id)).toEqual(['charge']);
+  act(() => h.current.undo());
+  expect(chargePlan(h.current.tree).byDevice.get('chute')?.primary?.id).toBe('charge');
+  expect(name()).toBe('New main, primary charge');
+  act(() => h.current.reset(updateNode(starting, 'chute', { name: 'Opened' })));
+  expect(name()).toBe('Opened, primary charge');
+});
 
 let roots: Root[] = [];
 let containers: HTMLElement[] = [];

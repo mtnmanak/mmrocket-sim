@@ -150,11 +150,14 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
   let refused: string | null = null;
   /** Each stage's separation as the .CDX1 writer states it. */
   const staging: Cdx1Separation[] = [];
+  const writtenChargeTypes = new Set<ComponentNode>();
+  const originalTree = input.tree;
   try {
     // Geometry/motor refusals and the writer's existing notes stay owned by the
     // writer, which runs dry: every refusal and note, no XML.
     if (format === 'rkt') exportRkt({ name: input.tree.name ?? 'My Rocket', tree: input.tree,
-      motors: input.motors, overrides: input.overrides, measured: input.measured, compInfo: input.compInfo ?? {}, notes: losses, dryRun: true,
+      motors: input.motors, overrides: input.overrides, measured: input.measured, compInfo: input.compInfo ?? {},
+      notes: losses, dryRun: true, writtenChargeTypes,
       ...(input.distanceUnit !== undefined ? { distanceUnit: input.distanceUnit } : {}) });
     else exportCdx1({ name: input.tree.name ?? 'My Rocket', tree: input.tree,
       motors: input.motors, overrides: input.overrides, launch: input.launch, ...input.cdx1Figures,
@@ -174,17 +177,18 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     for (const note of [cdx1RodAimNote(input.launch), cdx1RecoveryDelayNote(input.tree, input.units)]) if (note) losses.push(note);
   }
   const nodes = nodesOf(input.tree);
+  const originalNodes = input.tree === originalTree ? nodes : nodesOf(originalTree);
   const stages = asStageNodes(input.tree);
   const excludedMotors = new Set(stages.flatMap((stage, i) => engineSlots[i]?.switchedOff
     ? nodesOf({ components: [stage] }).map(n => overrideFor(input.motors, n.id ?? '')) : []));
   const add = (condition: boolean, text: string) => { if (condition) losses.push(text); };
-  const parts = (predicate: (n: ComponentNode) => boolean, text: string) => {
-    const found = nodes.filter(predicate);
+  const parts = (predicate: (n: ComponentNode) => boolean, text: string, source = nodes) => {
+    const found = source.filter(predicate);
     if (found.length) losses.push(`${text}: ${found.map(named).join(', ')}.`);
   };
-  // C-B8: neither foreign writer has a per-component comment field.
-  parts(n => typeof n['comment'] === 'string' && n['comment'].length > 0,
-    'Part comments are not saved; use .ork to keep them');
+  // RECOVERY-CHARGES-1: only mass objects emitted with the charge type leaf can keep their comments.
+  parts(n => !writtenChargeTypes.has(n) && typeof n['comment'] === 'string' && n['comment'].length > 0,
+    'Part comments are not saved; use .ork to keep them', originalNodes);
   const launchFields = lostLaunchFields(format, input.launch);
   add(launchFields.length > 0, `Launch settings (${launchFields.join(', ')}) are not saved; another reader opens with its own defaults.`);
   const otherConfigs = input.configs.filter(c => c.id !== input.activeConfigId);
@@ -258,8 +262,10 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     parts(n => n.type === 'parachute' ? repacks(n)
       : ['streamer', 'shockcord'].includes(n.type) && has(n, 'packedLength', 'packedRadius'),
     'Packed recovery dimensions are not kept by other readers; the app preserves them in extra fields');
-    parts(n => n.type === 'masscomponent' && (has(n, 'radius') || Boolean(n['massComponentType'])),
-      'Mass-object size and type (such as electronics) are not kept');
+    // The writer reports lost assignments separately from the mass objects' type and radius.
+    parts(n => writtenChargeTypes.has(n) && has(n, 'radius'), 'Deployment-charge radius is not kept', originalNodes);
+    parts(n => n.type === 'masscomponent' && !writtenChargeTypes.has(n) && (has(n, 'radius') || Boolean(n['massComponentType'])),
+      'Mass-object size and type (such as electronics) are not kept', originalNodes);
     parts(n => ['parachute', 'streamer'].includes(n.type) && numOpt(n, 'cd') === 0.75,
       'Fixed recovery Cd of 0.75 reopens on Auto');
     // exportRkt writes a blank Cd as the one the kernel flies (kernelRecoveryCd),
@@ -294,15 +300,16 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     const boosterNose = (n: ComponentNode) => n.type === 'nosecone' && stages.slice(1).some(s => s.children?.includes(n));
     parts(n => (['nosecone', 'bodytube', 'transition'].includes(n.type) && !written.exterior.has(n) && !boosterNose(n))
       || (n.type.endsWith('finset') && !written.fins.has(n)),
-    'Exterior parts outside the written body/fin-can chain lose their geometry and drag; their mass is kept only in the cumulative stage weights and CGs of stages saved as included (a booster saved with no engine is excluded, and its mass is not kept)');
+    'Exterior parts outside the written body/fin-can chain lose their geometry and drag. Their weight and balance count only in the figures the file writes for included stages. A booster with no engine is excluded');
     const innerKinds: Record<string, string> = { innertube: 'inner tubes', tubecoupler: 'couplers', centeringring: 'centering rings',
       bulkhead: 'bulkheads', engineblock: 'engine blocks', shockcord: 'shock cords', masscomponent: 'mass objects', fairing: 'camera shrouds' };
     // Unknown restored types must not read Object.prototype (audit 2026-10-11, S1d-6).
     const kinds = [...new Set(nodes.filter(n => !written.canLiners.has(n))
       .map(n => Object.hasOwn(innerKinds, n.type) ? innerKinds[n.type] : undefined).filter(Boolean))];
-    add(kinds.length > 0, `Inner parts (${kinds.join(', ')}) are kept only in the cumulative stage weights and CGs of stages saved as included (a booster saved with no engine is excluded, and its mass is not kept); their geometry, placement and individual settings are not kept.`);
+    add(kinds.length > 0, `Inner parts (${kinds.join(', ')}) lose their geometry, placement and individual settings. Their weight and balance count only in the cumulative stage weights and CGs written for included stages. A booster with no engine is excluded. If no stage weights can be written, this save also loses the weight of those parts.`);
     add(input.measured.massKg != null || input.measured.cgM != null, 'Measured mass & CG entries are not kept as editable measurements.');
-    parts(n => has(n, 'overrideMass', 'overrideCGX'), 'Individual mass and CG overrides are kept only in the cumulative stage weights and CGs of stages saved as included (a booster saved with no engine is excluded, and its mass is not kept); individual overrides and included-motor settings are not editable after reopening');
+    parts(n => has(n, 'overrideMass', 'overrideCGX'),
+      'Individual mass and CG overrides affect only the figures the file writes for included stages. A booster with no engine is excluded. The overrides and included-motor settings are lost as editable settings');
     // The names importCdx1 gives the parts it rebuilds (formatLoss.test.ts
     // reads them back through it), keyed by the part each one is written from.
     const recreatedNames = new Map<ComponentNode, string>();

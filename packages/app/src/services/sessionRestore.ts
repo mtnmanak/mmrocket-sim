@@ -7,6 +7,7 @@ import type { RocketTree } from '@online-openrocket/engine';
 import type { MountMotor, SavedConfig } from '../model/design.js';
 import { legacyStageLimits, migrateMotorLengths } from '../tree/motorLength.js';
 import { defaultTree, motorMounts, normalizeTree, padMassOntoRankedPrimary, reserveNodeIds, updateNode } from '../tree/treeModel.js';
+import { nameDeploymentCharges } from '../tree/deploymentCharges.js';
 import { pruneStageMass } from './stageMassOverrides.js';
 import { parseSetIdentity } from './hardwareMass.js';
 import { migrateLegacyPadMass, ownStatedNozzles, restoreUnmatchedRefs } from './configSync.js';
@@ -147,7 +148,7 @@ export function designStateFromSession(
   }
   const before = normalizeTree(checkLegacyPositions(storedTree, session !== null, restoreNotes), restoreNotes, { units: opts.units });
   const limits = legacyStageLimits(before, session, opts.legacyMaxMotorLengthM);
-  let tree = pruneTreeWarningAcks(migrateMotorLengths(before, limits));
+  let tree = nameDeploymentCharges(pruneTreeWarningAcks(migrateMotorLengths(before, limits)));
   // Released RASAero imports invented a 2 mm wall without its provenance.
   // Recover that assumption on restore; an explicitly measured wall is false.
   tree = recoverAssumedBores(tree, (session?.designFile?.format === 'cdx1' && session.designFile.via === 'opened')

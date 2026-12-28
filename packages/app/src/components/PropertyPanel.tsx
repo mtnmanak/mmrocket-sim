@@ -33,6 +33,8 @@ import {
   mountName, nameOr, protuberanceCd, protuberanceClass, protuberanceDeliveredCd,
   protuberanceExplicitCd, protuberanceFrontalArea, suppressingAncestor, surfaceFinishes, updateNode,
 } from '../tree/treeModel.js';
+import { isDeploymentCharge } from '../tree/chargeFields.js';
+import { chargePlan } from '../tree/deploymentCharges.js';
 import { anchorStarts, axialLength, offsetForStart, positionOf, snapStart, startFromPosition } from '../tree/position.js';
 import { effectiveRailButtonHeights, filletMaterialPatch, numericFieldRules, RAIL_BUTTON_COUPLED_FIELDS, RAIL_BUTTON_DIMENSIONS, railButtonCoupledBounds, railButtonDimensionEdit } from '../tree/numericFieldRules.js';
 import { finSnapAngles } from '../tree/mountAngle.js';
@@ -1014,6 +1016,8 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
     }
     return `${rowName} in the catalogue: ${figure}. This part: ${have}.`;
   };
+  const deploymentCharge = isDeploymentCharge(node);
+  const chargeLink = deploymentCharge ? chargePlan(tree).links.get(node) : undefined;
   const fields = FIELDS[node.type] ?? [];
   // Reflect the kernel's existing Cardboard fallback without writing
   // defaults on selection. A custom density keeps the Custom option.
@@ -1564,7 +1568,11 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
             picker", and every other control in the panel carries one. */}
         <div className="field-label-help"><label htmlFor={idFor('name')}>Name</label>{definition('name', 'Name')}</div>
         <input id={idFor('name')} aria-label="Component name"
-          value={node.name ?? ''} onChange={(e) => onPatch({ name: e.target.value })} />
+          readOnly={!!chargeLink} aria-describedby={deploymentCharge ? idFor('charge-help') : undefined}
+          value={node.name ?? ''} onChange={(e) => { if (!chargeLink) onPatch({ name: e.target.value }); }} />
+        {deploymentCharge && <p className="hint" id={idFor('charge-help')}>{chargeLink
+          ? `Named after its ${chargeLink.device.type}. Change its weight, altimeter and note in Recovery on Motors & Configuration. To give it to another ${chargeLink.device.type}, remove it there and add a new one.`
+          : 'Assign this charge in Recovery on Motors & Configuration.'}</p>}
       </div>
       <div className="field" style={{ marginTop: 8 }}>
         <label htmlFor={idFor('comment')}>Comment</label>
@@ -2048,6 +2056,7 @@ export function PropertyPanel({ tree, node, info, rocketInfo, completeLoadout = 
                 <select
                   id={idFor(f.key)}
                   aria-label={f.label}
+                  disabled={!!chargeLink && f.key === 'massComponentType'}
                   aria-describedby={isFinish ? idFor('finish-help') : undefined}
                   // An unset select shows what the READERS fall back to, never
                   // options[0]. Those two disagreed until v0.088: unset finish

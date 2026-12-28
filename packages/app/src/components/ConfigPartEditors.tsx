@@ -1,19 +1,22 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ComponentNode } from '@online-openrocket/engine';
 import type { DeploymentTuple, FlightOverrides, FlightTree, SeparationTuple } from '../model/design.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
-import { siToUi, uiToSi } from '../prefs/units.js';
+import { fmtFieldValue, siToUi, uiToSi } from '../prefs/units.js';
 import { deploymentTuple } from '../services/foreignConfigLayers.js';
 import { describeFlownDeployment, describeFlownSeparation, overrideFliesDifferently } from '../services/flightOverrideSummary.js';
 import { Note } from './Note.js';
 import { overrideFor } from '../services/flightState.js';
 import { separationTuple, type ComponentFlightTuple } from '../services/flightOverrideText.js';
 import { noteField } from '../services/noteField.js';
-import { hasParallelStage, nameOr, stages } from '../tree/treeModel.js';
-import { DEPLOY_EVENTS, SEPARATION_EVENTS, MAX_EVENT_ALTITUDE_M } from '../tree/schema.js';
+import { hasParallelStage, nameOr, stages, suppressingAncestor } from '../tree/treeModel.js';
+import { DEPLOY_EVENTS, DISPLAY_NAME, SEPARATION_EVENTS, MAX_EVENT_ALTITUDE_M, MAX_STATED_MASS_KG } from '../tree/schema.js';
+import { CHARGE_ALTIMETER_LIMIT, type ChargeRole } from '../tree/chargeFields.js';
+import { CHARGE_ROLES, chargePlan, chargeRoleLabel, deploymentChargeDetails,
+  recoveryDeviceName, type DeploymentChargeEdit } from '../tree/deploymentCharges.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import { configurationParts } from './ConfigOverview.js';
-import { NumField } from './NumField.js';
+import { NumField, type NumFieldTransaction } from './NumField.js';
 
 /** Which layer a configuration-tab editor writes (CFG-SPEC A2/A3). */
 export type FlightEditScope = 'own' | 'override';
@@ -55,6 +58,21 @@ interface EditorHandlers {
   onEverywhere: (node: ComponentNode) => void;
 }
 
+interface ChargeEditor {
+  onAdd: (deviceId: string, role: ChargeRole) => boolean;
+  onRemove: (id: string) => boolean;
+  onAssign: (id: string, deviceId: string, role: ChargeRole) => boolean;
+  onEdit: (id: string, fields: DeploymentChargeEdit, numeric?: boolean) => unknown;
+  numericEdit: NumFieldTransaction;
+}
+
+interface ChargePlace {
+  deviceId: string;
+  role: ChargeRole;
+  key: string;
+  label: string;
+}
+
 /** Stage names for "(in <stage>)": every part's nearest enclosing stage or strap-on set. */
 function enclosingStages(tree: FlightTree): Map<string, string> {
   const names = new Map<string, string>();
@@ -69,27 +87,60 @@ function enclosingStages(tree: FlightTree): Map<string, string> {
   return names;
 }
 
+function coveredChargeWeight(tree: FlightTree, part: ComponentNode | undefined): string | undefined {
+  const covering = part?.id && suppressingAncestor(tree, part.id, 'overrideSubcomponentsMass', 'overrideMass');
+  return covering
+    ? `Not added to the rocket's weight: the mass override of ${noteField(nameOr(covering, DISPLAY_NAME[covering.type] ?? covering.type))} stands for everything inside it.`
+    : undefined;
+}
+
 /**
  * CFG-SPEC A2: one row per recovery device and per stage whose separation flies
  * (never the top axial stage), each with its own setting, what the active owner
  * flies, and an inline scoped editor. Rows keep the `cfg-part-<id>` destinations.
  */
-export function ConfigPartEditors({ tree, overrides, ownerKey, configLabel, detached, onResetAll, ...handlers }: EditorHandlers & {
+export function ConfigPartEditors({ tree, overrides, ownerKey, configLabel, detached, onResetAll, chargeEditor, ...handlers }: EditorHandlers & {
   tree: FlightTree; overrides: FlightOverrides;
   /** Changes whenever the owner of the overrides changes, so open editors and scope choices reset. */
   ownerKey: string;
   configLabel: string | null; detached: boolean;
   onResetAll: (family: PartFamily, ids: string[]) => void;
+  chargeEditor?: ChargeEditor;
 }) {
   const parts = useMemo(() => configurationParts(tree), [tree]);
   const stageNames = useMemo(() => enclosingStages(tree), [tree]);
   const multiStage = useMemo(() => stages(tree).length > 1 || hasParallelStage(tree), [tree]);
   const overrideLabel = overrideScopeText(configLabel, detached);
   const headings = useRef(new Map<PartFamily, HTMLHeadingElement>());
+  const [chargeStatus, setChargeStatus] = useState<[string, string]>(['', '']);
+  // RECOVERY-CHARGES-1: alternate the live regions so even identical text is new after Undo.
+  const announce = (message: string) => setChargeStatus(([first]) => first ? ['', message] : [message, '']);
+  const charges = useMemo(() => chargePlan(tree), [tree]);
+  const { deviceNames, places } = useMemo(() => {
+    const devices = [...charges.byDevice.values()];
+    const qualified = devices.map(({ device }) => {
+      const name = recoveryDeviceName(device);
+      const stage = stageNames.get(device.id!);
+      return multiStage && stage ? `${name} (in ${stage})` : name;
+    });
+    const counts = new Map<string, number>();
+    for (const label of qualified) counts.set(label, (counts.get(label) ?? 0) + 1);
+    const deviceNames = new Map<string, string>();
+    const places = devices.flatMap(({ device, primary, backup }, index): ChargePlace[] => {
+      const label = qualified[index]!;
+      const name = counts.get(label) === 1 ? label : `${label} (device ${index + 1})`;
+      const deviceId = device.id!;
+      deviceNames.set(deviceId, name);
+      return CHARGE_ROLES.filter(role => !(role === 'primary' ? primary : backup)).map(role =>
+        ({ deviceId, role, label: `${name}, ${role}`, key: JSON.stringify([deviceId, role]) }));
+    });
+    return { deviceNames, places };
+  }, [charges, multiStage, stageNames]);
   const where = configLabel !== null ? 'in this configuration' : 'in the working settings';
-  return <>{(['recovery', 'separation'] as const).map(family => {
+  const sections = (['recovery', 'separation'] as const).map(family => {
     const rows = parts.filter(p => p.family === family).map(p => p.node);
-    if (rows.length === 0) return null;
+    const recovery = family === 'recovery';
+    if (rows.length === 0 && !(recovery && chargeEditor && charges.unassigned.length)) return null;
     const map: Readonly<Record<string, DeploymentTuple | SeparationTuple>> | undefined =
       family === 'recovery' ? overrides.deployments : overrides.separations;
     const overridden = rows.filter(node => overrideFor(map, node.id!));
@@ -98,9 +149,32 @@ export function ConfigPartEditors({ tree, overrides, ownerKey, configLabel, deta
       {/* Focusable by script only: a section reset removes its own button, and
           keyboard focus lands here rather than on the page (review of CFG-2). */}
       <h3 tabIndex={-1} ref={el => { if (el) headings.current.set(family, el); else headings.current.delete(family); }}>{title}</h3>
-      {rows.map(node => <PartRow key={`${node.id!}:${ownerKey}`} node={node} family={family}
-        stageName={multiStage && family === 'recovery' ? stageNames.get(node.id!) ?? null : null}
-        override={overrideFor(map, node.id!)} configLabel={configLabel} overrideLabel={overrideLabel} {...handlers} />)}
+      {recovery && chargeEditor && rows.length > 0 && <p className="comp-stats">
+        Charges are the same in every flight configuration. Their weight counts for the whole flight.
+      </p>}
+      {rows.map(node => {
+        const name = recovery ? deviceNames.get(node.id!) ?? recoveryDeviceName(node)
+          : nameOr(node, node.type === 'parallelstage' ? 'Strap-on' : 'Stage');
+        return <PartRow key={`${node.id!}:${ownerKey}`} node={node} family={family} name={name}
+          override={overrideFor(map, node.id!)} configLabel={configLabel} overrideLabel={overrideLabel} {...handlers}
+          chargeRows={recovery && chargeEditor && CHARGE_ROLES.map(role => {
+            const part = charges.byDevice.get(node.id!)?.[role];
+            return <ChargeRow key={role} deviceId={node.id!} name={name} chargeRole={role} part={part}
+              weightHint={coveredChargeWeight(tree, part)} editor={chargeEditor} announce={announce} />;
+          })} />;
+      })}
+      {recovery && chargeEditor && charges.unassigned.length > 0 &&
+        <section className="unassigned-charges" aria-label="Charges without a parachute or streamer">
+          <h4>Charges without a parachute or streamer</h4>
+          <p>These Deployment charge parts are in the design, and nothing says which parachute or streamer they belong to.</p>
+          {charges.unassigned.map(part => <UnassignedChargeRow key={part.id} part={part} places={places}
+            weightHint={coveredChargeWeight(tree, part)}
+            onAssign={place => {
+              if (!chargeEditor.onAssign(part.id!, place.deviceId, place.role)) return;
+              announce(`Assigned to ${noteField(place.label)}.`);
+              headings.current.get(family)?.focus();
+            }} />)}
+        </section>}
       {overrideLabel !== null && overridden.length > 0 && <button type="button" className="file-btn"
         onClick={() => {
           onResetAll(family, overridden.map(node => node.id!));
@@ -109,14 +183,20 @@ export function ConfigPartEditors({ tree, overrides, ownerKey, configLabel, deta
         {`Reset all ${family === 'recovery' ? 'recovery' : 'stage'} overrides ${where}`}
       </button>}
     </section>;
-  })}</>;
+  });
+  return <>
+    <p className="sr-only" role="status">{chargeStatus[0]}</p>
+    <p className="sr-only" role="status">{chargeStatus[1]}</p>
+    {sections}
+  </>;
 }
 
-function PartRow({ node, family, stageName, override, configLabel, overrideLabel,
+function PartRow({ node, family, name, override, configLabel, overrideLabel, chargeRows,
   onEdit, onEditStart, onEditEnd, onEditCancel, onReset, onEverywhere }: EditorHandlers & {
-  node: ComponentNode; family: PartFamily; stageName: string | null;
+  node: ComponentNode; family: PartFamily; name: string;
   override: DeploymentTuple | SeparationTuple | undefined;
   configLabel: string | null; overrideLabel: string | null;
+  chargeRows?: ReactNode;
 }) {
   const { prefs } = usePrefs();
   const uid = useId();
@@ -129,7 +209,6 @@ function PartRow({ node, family, stageName, override, configLabel, overrideLabel
   const recovery = family === 'recovery';
   const own: ComponentFlightTuple = recovery ? deploymentTuple(node) : separationTuple(node);
   const describe = (t: ComponentFlightTuple) => 'deployEvent' in t ? describeFlownDeployment(t, unit) : describeFlownSeparation(t, unit);
-  const name = nameOr(node, recovery ? node.type : node.type === 'parallelstage' ? 'Strap-on' : 'Stage');
   const shown: ComponentFlightTuple = scope === 'override' && override ? override : own;
   const values = 'deployEvent' in shown
     ? { event: shown.deployEvent, altitude: shown.deployAltitude, delay: shown.deployDelay }
@@ -151,7 +230,7 @@ function PartRow({ node, family, stageName, override, configLabel, overrideLabel
   const differs = !!override && overrideFliesDifferently(own, override);
   const verb = recovery ? 'deploy' : 'separation';
   return <div id={`cfg-part-${node.id!}`} tabIndex={-1} className="config-part-row" role="group" aria-labelledby={`${uid}-name`}>
-    <strong id={`${uid}-name`}>{name}{stageName && ` (in ${stageName})`}</strong>
+    <strong id={`${uid}-name`}>{name}</strong>
     {/* D7 I10: say beside each setting whether it is the one that flies. An
         override that flies differently is Caution; one that flies the same as
         the own setting is explained quietly (the retired banner's rule). */}
@@ -209,5 +288,95 @@ function PartRow({ node, family, stageName, override, configLabel, overrideLabel
         onEverywhere(node);
       }}>Use the override everywhere</button>}
     </div>}
+    {chargeRows}
+  </div>;
+}
+
+// RECOVERY-CHARGES-1: these edits belong to the design, separate from the scoped deployment settings.
+function ChargeRow({ deviceId, name, chargeRole: role, part, weightHint, editor, announce }: {
+  deviceId: string; name: string; chargeRole: ChargeRole; part?: ComponentNode; weightHint?: string;
+  editor: ChargeEditor; announce: (message: string) => void;
+}) {
+  const uid = useId();
+  const row = useRef<HTMLDivElement>(null);
+  const focusAfter = useRef<'add' | 'weight' | null>(null);
+  const label = chargeRoleLabel(role);
+  useLayoutEffect(() => {
+    if (part ? focusAfter.current === 'weight' : focusAfter.current === 'add') {
+      row.current?.querySelector<HTMLElement>(part ? 'input' : 'button')?.focus();
+      focusAfter.current = null;
+    }
+  }, [part]);
+
+  const details = part && deploymentChargeDetails(part);
+  return <div ref={row} className="deployment-charge-row" role="group" aria-label={`${label} charge for ${name}`}>
+    <div className="deployment-charge-header">
+      <strong>{label} charge</strong>
+      {!part && <>
+        <span>none</span>
+        <button type="button" className="file-btn" aria-label={`Add ${role} charge for ${name}`} onClick={() => {
+          if (!editor.onAdd(deviceId, role)) return;
+          focusAfter.current = 'weight';
+          announce(`Added ${role} charge for ${noteField(name)}.`);
+        }}>Add</button>
+      </>}
+    </div>
+    {part && details && <>
+      <div className="field-grid">
+        <div className="field">
+          <label htmlFor={`${uid}-weight`}>Weight (g)</label>
+          <NumField id={`${uid}-weight`} ariaLabel={`${label} charge weight (g) for ${name}`}
+            value={details.grams} min={0} max={MAX_STATED_MASS_KG * 1000} step={0.1}
+            onEditStart={editor.numericEdit.onEditStart} onEditEnd={editor.numericEdit.onEditEnd}
+            onEditCancel={editor.numericEdit.onEditRollback} onEditRollback={editor.numericEdit.onEditRollback} editContext={part.id}
+            describedBy={[details.grams === 0 && `${uid}-unweighed`, weightHint && `${uid}-covered`].filter(Boolean).join(' ') || undefined}
+            onCommit={(grams, editing) => grams !== null && editor.onEdit(part.id!, { grams }, editing)} />
+          {details.grams === 0 && <p className="hint" id={`${uid}-unweighed`}>Weight not entered</p>}
+          {weightHint && <p className="hint" id={`${uid}-covered`}>{weightHint}</p>}
+        </div>
+        <div className="field">
+          <label htmlFor={`${uid}-altimeter`}>Altimeter</label>
+          <input id={`${uid}-altimeter`} aria-label={`Altimeter for ${role} charge for ${name}`}
+            value={details.altimeter} maxLength={CHARGE_ALTIMETER_LIMIT}
+            onChange={event => editor.onEdit(part.id!, { altimeter: event.target.value })} />
+        </div>
+        <div className="field">
+          <label htmlFor={`${uid}-note`}>Note</label>
+          <textarea id={`${uid}-note`} aria-label={`Note for ${role} charge for ${name}`} rows={2} value={details.note}
+            onChange={event => editor.onEdit(part.id!, { note: event.target.value })} />
+        </div>
+      </div>
+      <button type="button" className="file-btn" aria-label={`Remove ${role} charge for ${name}`} onClick={() => {
+        if (!editor.onRemove(part.id!)) return;
+        focusAfter.current = 'add';
+        announce(`Removed ${role} charge for ${noteField(name)}.`);
+      }}>Remove</button>
+    </>}
+  </div>;
+}
+
+function UnassignedChargeRow({ part, places, weightHint, onAssign }: {
+  part: ComponentNode; places: ChargePlace[]; weightHint?: string; onAssign: (place: ChargePlace) => void;
+}) {
+  const uid = useId();
+  const { prefs } = usePrefs();
+  const [selection, setSelection] = useState('');
+  const place = places.find(option => option.key === selection);
+  const name = nameOr(part, 'Deployment charge');
+  const { grams } = deploymentChargeDetails(part);
+  return <div className="deployment-charge-row">
+    <strong>{name}</strong> · {fmtFieldValue(grams, prefs.fieldPrecision)} g
+    {weightHint && <p className="hint">{weightHint}</p>}
+    {places.length ? <div className="config-part-actions">
+      <div className="field">
+        <label htmlFor={uid}>Assign to</label>
+        <select id={uid} aria-label={`Assign ${name} to`} value={place?.key ?? ''}
+          onChange={event => setSelection(event.target.value)}>
+          <option value="">Choose a place</option>
+          {places.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
+        </select>
+      </div>
+      <button type="button" className="file-btn" disabled={!place} onClick={() => { if (place) onAssign(place); }}>Assign</button>
+    </div> : <p>No free charge positions.</p>}
   </div>;
 }

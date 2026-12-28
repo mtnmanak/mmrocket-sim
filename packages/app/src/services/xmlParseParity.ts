@@ -371,7 +371,7 @@ export function stableJson(value: RktImportResult | ExMotor[], round: boolean): 
     return ids.get(id)!;
   };
   return JSON.stringify(value, function (this: object, key, x: unknown) {
-    if (typeof x === 'string' && (key === 'mountId' || (key === 'id' && nodes.has(this as ComponentNode)))) {
+    if (typeof x === 'string' && (key === 'mountId' || ((key === 'id' || key === 'chargeFor') && nodes.has(this as ComponentNode)))) {
       return renumber(x);
     }
     if (key === 'pending' && this === tree?.legacyPositionCheck && Array.isArray(x)) {

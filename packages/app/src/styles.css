@@ -797,6 +797,16 @@ html {
 .config-part-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .config-part-actions .file-btn, .config-part-section > .file-btn { max-width: 100%; white-space: normal; }
 .config-part-editor { margin-top: 8px; }
+.deployment-charge-row { margin-top: 8px; overflow-wrap: anywhere; }
+.config-part-row > .deployment-charge-row { margin-inline-start: 12px; }
+.deployment-charge-header { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.deployment-charge-header strong { font-weight: 600; }
+.deployment-charge-row .field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.deployment-charge-row .field-grid > :last-child { grid-column: 1 / -1; }
+.deployment-charge-row .field textarea { min-height: 0; }
+.deployment-charge-row .field { min-width: 0; }
+.deployment-charge-row > .file-btn { margin-top: 4px; }
+.unassigned-charges { margin-top: 1rem; }
 .flight-scope { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; margin: 6px 0; min-width: 0; width: fit-content; max-width: 100%; box-sizing: border-box; align-self: flex-start; overflow-wrap: anywhere; }
 .flight-scope label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; align-items: baseline; font-weight: normal; }
 /* Outrank the later .field input width:100% on motor cards as well as part editors. */
@@ -1524,7 +1534,8 @@ html {
    MotorPicker's motor readout), dressed as the labels beside it: the 1600px
    type step and Daylight's bold carry it too. */
 .field label,
-.field .field-caption {
+.field .field-caption,
+.deployment-charge-header {
   font-family: var(--font-data);
   font-size: 11px;
   color: var(--text-secondary);
@@ -2027,7 +2038,8 @@ html {
   padding: 10px 12px;
 }
 
-.stat-tile .stat-label {
+.stat-tile .stat-label,
+.fly-deployment-charges > .stat-label {
   font-family: var(--font-data);
   font-size: 11.5px;
   font-weight: 600;
@@ -2758,7 +2770,8 @@ html {
 }
 
 /* Two words side by side at 320 px: at 16 px "Optimum" and "Recovery" stuck out of their cards. */
-.fly-stat .stat-label {
+.fly-stat .stat-label,
+.fly-deployment-charges > .stat-label {
   font-size: 14px;
 }
 
@@ -2800,6 +2813,11 @@ html {
   font-weight: 700;
   overflow-wrap: anywhere;
 }
+.fly-deployment-charges { overflow-wrap: anywhere; }
+.fly-deployment-charges > .stat-label { margin: 0 0 4px; }
+.fly-charge-device { margin-bottom: 8px; }
+.fly-charge-device p { margin: 2px 0; }
+.fly-charge-note { white-space: pre-wrap; }
 
 .fly-go {
   color: var(--accent-text);
@@ -4969,7 +4987,8 @@ select.unit-chip:hover {
   }
 
   .field label,
-  .field .field-caption {
+  .field .field-caption,
+  .deployment-charge-header {
     font-size: 12.5px;
   }
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import type { RocketTree } from '@online-openrocket/engine';
 import { openModalCount } from '../components/useDialog.js';
 import { ancestorsOf, findNode } from '../tree/treeModel.js';
+import { nameDeploymentCharges } from '../tree/deploymentCharges.js';
 import { refuseTooManyInstances, TOO_MANY_INSTANCES_ERROR_NAME } from '../tree/sanitize.js';
 
 /**
@@ -121,7 +122,7 @@ function pushCapped<T>(stack: T[], t: T): void {
 }
 
 export function useTreeHistory<T = undefined>(initial: RocketTree, options: TreeHistoryOptions<T> = {}): TreeHistory {
-  const [tree, setTreeRaw] = useState<RocketTree>(initial);
+  const [tree, setTreeRaw] = useState<RocketTree>(() => nameDeploymentCharges(initial));
   const [selectedId, setSelectedIdRaw] = useState<string | null>(null);
   const selectionRef = useRef<string | null>(null);
   const treeElementRef = useRef<HTMLDivElement | null>(null);
@@ -173,6 +174,8 @@ export function useTreeHistory<T = undefined>(initial: RocketTree, options: Tree
   /** setTreeRaw + the mirror, so no writer can leave the two disagreeing. */
   const writeTree = useCallback((next: RocketTree) => {
     if (!allowed(next)) return;
+    // RECOVERY-CHARGES-1: a recovery rename and its charge names share one history entry.
+    next = nameDeploymentCharges(next);
     treeRef.current = next;
     setTreeRaw(next);
   }, [allowed]);

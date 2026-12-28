@@ -10,6 +10,7 @@ import { finCoordinateProblem, finOutlineProblem, finOutlineWorkBudget, kernelFi
 import { TUBE_HOLE_DEFAULTS } from './tubeHoles.js';
 import { num, numOpt } from './nodeNum.js';
 import { clusterCount } from './cluster.js';
+import { isChargeRole, isDeploymentCharge, singleLineAltimeter } from './chargeFields.js';
 import { ventLimit } from './canopyVent.js';
 import { RAIL_BUTTON_COUPLED_FIELDS, railButtonCoupledBounds, railButtonDimensionEdit } from './numericFieldRules.js';
 import {
@@ -346,6 +347,21 @@ function walk(nodes: ComponentNode[], found: Finding[], units: UnitSelection, pa
     if (n['comment'] !== undefined && typeof n['comment'] !== 'string') {
       fixed = { ...fixed };
       delete fixed['comment'];
+    }
+    // RECOVERY-CHARGES-1: retain dangling ids for the editor to show as unassigned.
+    if (isDeploymentCharge(fixed)) {
+      const device = fixed['chargeFor'], role = fixed['chargeRole'], altimeter = fixed['chargeAltimeter'];
+      const line = typeof altimeter === 'string' ? singleLineAltimeter(altimeter) : undefined;
+      for (const [key, value, clean] of [
+        ['chargeFor', device, typeof device === 'string' ? device : undefined],
+        ['chargeRole', role, isChargeRole(role) ? role : undefined],
+        ['chargeAltimeter', altimeter, line],
+      ] as const) {
+        if (value === clean) continue;
+        if (fixed === n) fixed = { ...fixed };
+        if (clean === undefined) delete fixed[key];
+        else fixed[key] = clean;
+      }
     }
     // Restored sessions can predate the importers writing the default outline.
     if (n.type === 'freeformfinset' && n['points'] == null) {

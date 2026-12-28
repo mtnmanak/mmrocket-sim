@@ -1037,6 +1037,7 @@ export function planImport(
 
 // Dec21:V259-2. Keep the browser's instructions at open and use the setting itself in headless receipts.
 const headlessRewording = new Map([
+  ['Assign them in Recovery on Motors & Configuration.', 'Assign each charge to a recovery device in the design.'],
   [' under Launch conditions on Motors & Configuration', ''],
   [' Switch between them under Motors & Configuration → Flight configurations.', ''],
   ['set it on Motors & Configuration', 'set its ejection delay in the design'],

@@ -1,9 +1,12 @@
 import { recordedSafetyLimits } from './safetyLimits.js';
 import type { ComponentInfo, RocketTree } from '@online-openrocket/engine';
-import { fmtSi, type Quantity, type UnitSelection } from '../prefs/units.js';
+import { fmtFieldValue, fmtSi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { layoutSchematic, schematicFrame, type SchematicShape } from '../tree/schematicLayout.js';
 import { COMPONENT_MASS_SCOPE, COMPONENT_OWN_FLIGHT_SETTING, componentTable, type ComponentFlightSettings } from './componentTable.js';
-import { motorMounts, mountName } from '../tree/treeModel.js';
+import { motorMounts, mountName, nameOr } from '../tree/treeModel.js';
+import { CHARGE_ROLES, chargePlan, chargeRoleLabel, deploymentChargeDetails, recoveryDeviceName } from '../tree/deploymentCharges.js';
+import { deploymentTuple } from './foreignConfigLayers.js';
+import { describeFlownDeployment } from './flightOverrideSummary.js';
 import { solidContextFor } from '../tree/solidContext.js';
 import { resolveAbsolutePositions } from '../tree/position.js';
 import { resolveTransitionRadii } from '../tree/transitionRadii.js';
@@ -55,6 +58,31 @@ const e = (value: unknown) => escapeXml(String(value));
 const p = (s: string) => `<p>${e(s)}</p>`;
 const note = (s: string, tier: 'information' | 'caution' | 'danger' = 'information') =>
   `<p class="note ${tier}">${tier === 'information' ? '' : `${tier === 'caution' ? 'Caution' : 'Danger'}: `}${e(s)}</p>`;
+
+function deploymentChargeTable({ tree, componentFlightSettings, units }: DesignPrintInput): string {
+  const plan = chargePlan(tree);
+  if (plan.links.size === 0 && plan.unassigned.length === 0) return '';
+  const effective = componentFlightSettings ? chargePlan(componentFlightSettings.tree).byDevice : plan.byDevice;
+  const row = (device: string, opens: string, charge: string, part: Parameters<typeof deploymentChargeDetails>[0]) => {
+    const { grams, altimeter, note } = deploymentChargeDetails(part);
+    return `<tr>${[device, opens, charge, grams === 0 ? 'Weight not entered' : `${fmtFieldValue(grams)} g`, altimeter, note]
+      .map(cell => `<td>${e(cell)}</td>`).join('')}</tr>`;
+  };
+  const rows = [...plan.byDevice.values()].flatMap(entry => {
+    if (!entry.primary && !entry.backup) return [];
+    const { device } = entry;
+    const flown = effective.get(device.id!)?.device ?? device;
+    const opens = describeFlownDeployment(deploymentTuple(flown), units.altitude);
+    return CHARGE_ROLES.flatMap(role => {
+      const part = entry[role];
+      return part ? [row(recoveryDeviceName(device), opens, chargeRoleLabel(role), part)] : [];
+    });
+  });
+  for (const part of plan.unassigned) rows.push(row('Unassigned', '', nameOr(part, 'Deployment charge'), part));
+  return '<h2>Deployment charges (current design)</h2><table><thead><tr>'
+    + ['Device', 'Opens', 'Charge', 'Weight', 'Altimeter', 'Note'].map(label => `<th scope="col">${e(label)}</th>`).join('')
+    + `</tr></thead><tbody>${rows.join('')}</tbody></table>`;
+}
 
 function schematic(tree: RocketTree): string {
   const frame = schematicFrame(tree, { cw: 900, chPx: 120, maxHeight: 120, rulers: false,
@@ -177,6 +205,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
     '<h2>Parts in the current design</h2>', p('Mass counts all copies of each part, including all fins of a fin set. An override can include everything inside a part or stage. Skip rows marked “Already counted” when adding masses. Unknown means no computed figure is available.'),
     ...(input.componentFlightSettings ? [p(`Deployment and separation settings for flight configuration: ${noteText(input.componentFlightSettings.name)}.`)] : []),
     `<table><thead><tr><th scope="col">Part / type / stage</th><th scope="col">Material</th><th scope="col">Dimensions</th><th scope="col">Copies</th><th scope="col">Mass (${e(u.mass)})</th></tr></thead><tbody>${cells}</tbody></table>`,
+    deploymentChargeTable(input),
     '<h2>Selected flight / range card</h2>'];
   if (!run) body.push(p('No flight selected. Open a saved simulation or launch a flight, then print again.'));
   else {

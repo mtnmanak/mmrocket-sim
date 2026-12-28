@@ -396,7 +396,7 @@ function remapOverrides(o: FlightOverrides | undefined, ids: ReadonlyMap<string,
 }
 
 /** Keys whose string value names a part by its node id. */
-const REFERENCE_KEYS = new Set(['mountId', 'nodeId', 'stageId']);
+const REFERENCE_KEYS = new Set(['mountId', 'nodeId', 'stageId', 'chargeFor']);
 
 /**
  * The opened design with every MOTOR SELECTION removed and every identity made
@@ -444,8 +444,12 @@ export function motorFreeProjection(opened: OpenedDesign): MotorFreeProjection {
     if (value === null || typeof value !== 'object') return;
     const record = value as Record<string, unknown>;
     for (const [key, v] of Object.entries(record)) {
-      if (REFERENCE_KEYS.has(key) && typeof v === 'string' && ids.has(v)) record[key] = ids.get(v);
-      else follow(v);
+      if (REFERENCE_KEYS.has(key) && typeof v === 'string') {
+        const id = ids.get(v);
+        if (id !== undefined) record[key] = id;
+        // A dangling reference must not start matching a newly generated id.
+        else if (key === 'chargeFor') delete record[key];
+      } else follow(v);
     }
   };
   follow(clone);
