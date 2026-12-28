@@ -34,20 +34,22 @@ const open = (xml: string) => {
 beforeEach(() => localStorage.clear());
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
-it('withholds cutoff time from a v0.280 run and its saved .ork summary', () => {
-  const source = importOrk(write(undefined, { timeToApogee: 12, flightTime: 12 }));
-  const old = { ...planSummaryImport(source).runs[0]!, appVersion: '0.280', importedSummary: false,
+it('hides the cutoff time of a v0.280 run, keeps it in the .ork and recognises the reopened flight', () => {
+  const xml = write(undefined, { timeToApogee: 12, flightTime: 12 });
+  const old = { ...planSummaryImport(importOrk(xml)).runs[0]!, appVersion: '0.280', importedSummary: false,
     mainFlightEvents: { apogee: true, landing: false } };
-  expect.soft(reachedApogeeAt(old)).toBeNull();
+  expect(reachedApogeeAt(old)).toBeNull();
   expect(old.timeToApogee).toBe(12);
-  const xml = write(undefined, summaryOf(old));
-  expect.soft(xml).not.toContain('timetoapogee=');
-  const imported = planSummaryImport(importOrk(xml)).runs[0]!;
-  expect.soft(imported.timeToApogee).toBeNaN();
-  expect(imported.totalFlightTime).toBe(12);
-  expect(write(undefined, summaryOf({ ...old, mainFlightEvents: { apogee: false, landing: false } })))
-    .not.toContain('timetoapogee=');
   expect(reachedApogeeAt({ ...old, mainFlightEvents: { apogee: true, landing: true } })).toBe(12);
+  // The value stays in the file: the reader tells a cutoff from an apogee by it, and the same flight is recognised by it.
+  const saved = write(undefined, summaryOf(old));
+  expect(saved).toContain('timetoapogee="12');
+  const first = planSummaryImport(importOrk(saved)).runs;
+  expect(first).toHaveLength(1);
+  expect(first[0]).toMatchObject({ timeToApogee: 12, totalFlightTime: 12 });
+  addRuns(first);
+  expect(planSummaryImport(importOrk(saved), loadRuns()).runs).toHaveLength(0);
+  expect(loadRuns()).toHaveLength(1);
 });
 
 describe('warning evidence on matching imported runs', () => {

@@ -144,6 +144,40 @@ it.each([
   }
 });
 
+it('BX26-18 drops both repeated cautions when the same devices carry Pro conditions and an unknown code', () => {
+  const parts = chute + '<Parachute><Name>Drogue</Name><SerialNo>3</SerialNo></Parachute>';
+  const both = (serial: number) => event(28, '<ProEvent>1</ProEvent>').replace('>2<', `>${serial}<`);
+  const xml = file(parts, motor() + events([3, 2].map(both).join('')))
+    .replace('</RocketDesign>', events([2, 3].map(both).join('')) + '</RocketDesign>');
+  for (const headless of [false, true]) {
+    const lines = auditPlan(importRkt(xml), headless).note.group.lines;
+    expect(lines.filter(line => line.kind === 'I11.pro-conditions')).toHaveLength(1);
+    expect(lines.filter(line => line.kind === 'I11.unknown-trigger')).toHaveLength(1);
+  }
+});
+
+it('BX26-17 keeps both cautions when the design and the simulation use different unknown codes on one device', () => {
+  const xml = file(chute, motor() + events(event(99))).replace('</RocketDesign>', events(event(28)) + '</RocketDesign>');
+  const lines = auditPlan(importRkt(xml)).note.group.lines.filter(line => line.kind === 'I11.unknown-trigger');
+  expect(lines.map(line => /\((\d+)\)/.exec(line.text)?.[1])).toEqual(['28', '99']);
+});
+
+it.each([
+  ['the same device', [2], 1],
+  ['another device', [3], 2],
+] as const)('BX26-18 a simulation that shares the configuration repeats the cautions only for %s it adds', (_case, second, count) => {
+  const parts = chute + '<Parachute><Name>Drogue</Name><SerialNo>3</SerialNo></Parachute>';
+  const both = (serial: number) => event(28, '<ProEvent>1</ProEvent>').replace('>2<', `>${serial}<`);
+  const one = file(parts, motor() + events(both(2)));
+  const block = one.match(/<SimulationResults>[\s\S]*?<\/SimulationResults>/)![0];
+  const xml = one.replace(block, block + block.replace(both(2), second.map(both).join('')));
+  const r = importRkt(xml);
+  expect(r.configs).toHaveLength(1);
+  const lines = auditPlan(r).note.group.lines;
+  expect(lines.filter(line => line.kind === 'I11.pro-conditions')).toHaveLength(count);
+  expect(lines.filter(line => line.kind === 'I11.unknown-trigger')).toHaveLength(count);
+});
+
 it.each([
   ['simulation includes design', [2, 3], [3, 4, 2], 1, '\u201cDrogue\u201d, \u201cBackup\u201d'],
   ['design includes simulation', [2, 3, 4], [3, 4], 1, '\u201cMain\u201d, \u201cDrogue\u201d, \u201cBackup\u201d'],

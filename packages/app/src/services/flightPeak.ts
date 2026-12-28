@@ -27,7 +27,8 @@ export function recordedPeak(
   const stillAtApogee = events.some(event => event.type === 'APOGEE'
     && event.time >= penultimateTime);
   const lastTime = series?.time?.[lastIndex] ?? -Infinity;
-  const deployment = events.find(event => event.type === 'RECOVERY_DEVICE_DEPLOYMENT' && event.time <= lastTime);
+  // The latest canopy: a motor between drogue and main says nothing about the descent under the main.
+  const deployment = events.filter(event => event.type === 'RECOVERY_DEVICE_DEPLOYMENT' && event.time <= lastTime).at(-1);
   // Under a canopy, a gust can briefly reverse the descent. Only use the
   // below-peak climb rule if another motor has fired since deployment.
   const canClimbBelowPeak = !deployment || events.some(event => event.type === 'IGNITION'

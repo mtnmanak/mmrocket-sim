@@ -21,7 +21,8 @@ export function validStatedGuides(value: unknown): value is StatedGuide[] {
     && Number.isSafeInteger(entry.simulation) && entry.simulation > 0
     && (entry.lengthM === null || (Number.isFinite(entry.lengthM) && entry.lengthM >= 0))
     && (entry.name === undefined || (typeof entry.name === 'string' && entry.name.length > 0
-      && entry.name.length <= GUIDE_NAME_LIMIT && !entry.name.includes('|') && noteField(entry.name) === entry.name))
+      && entry.name.length <= GUIDE_NAME_LIMIT && !entry.name.includes('|') && noteField(entry.name) === entry.name
+      && entry.name.trim() === entry.name))
     && (entry.originalFile === undefined || entry.originalFile === true));
 }
 

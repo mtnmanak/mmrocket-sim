@@ -1,7 +1,7 @@
 import { NOTE_NAME_LIMIT, noteField, noteFileNames } from './noteField.js';
 import { polygonDiameterScale } from './polygonCanopy.js';
 import { recordCurrentPlacement } from './legacyPositionCheck.js';
-import { appendNotes, cautionNote, flagNote, noteFlags, OMITTED_PARTS_CONSEQUENCE, pluggedMotorText, tierLines, zeroBulkDensityNote, zeroBulkDensityRemainder, type ImportNote } from './importNotes.js';
+import { appendNotes, carryFlags, cautionNote, flagNote, noteFlags, OMITTED_PARTS_CONSEQUENCE, pluggedMotorText, tierLines, zeroBulkDensityNote, zeroBulkDensityRemainder, type ImportNote } from './importNotes.js';
 import { degreesFromRadians, finRotationForFile, validClockDegrees } from './fileAngles.js';
 import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelNum, kernelRecoveryCd } from '../tree/kernelDefaults.js';
 import { displayTransitionEnds, flownTransitionEnds, resolveTransitionRadii } from '../tree/transitionRadii.js';
@@ -2169,10 +2169,10 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const recoverySerial = (el: XmlElement) => routingSerial(el, 'PartSerialNo');
   const designRecovery = readDeploymentEvents(design, recoverySerialToNode, designRecoveryNotes, num, units, recoverySerial, 'The rocket design', duplicateRecoverySerials, recoveryNoteName, chargeNote, designRecoveryDiagnostics);
   const simulationRecoveryNotes = simEls.map(() => [] as string[]);
-  const simulationDevices: Pick<RktDeploymentNotes, 'pro' | 'unknownNames'>[] = [];
+  const simulationDevices: Pick<RktDeploymentNotes, 'pro' | 'unknown'>[] = [];
   const simulationRecovery = simEls.map((el, i) => {
     const diagnostics = newDeploymentNotes();
-    simulationDevices.push({ pro: diagnostics.pro, unknownNames: diagnostics.unknownNames });
+    simulationDevices.push({ pro: diagnostics.pro, unknown: diagnostics.unknown });
     return readDeploymentEvents(el, recoverySerialToNode, simulationRecoveryNotes[i]!, num, units, recoverySerial,
       `Simulation ${i + 1}`, duplicateRecoverySerials, recoveryNoteName, chargeNote, diagnostics);
   });
@@ -3336,7 +3336,17 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       diagnostics.push(...pluggedNotes);
       if (g.number !== null) {
         const own = simulationRecoveryNotes[g.number - 1]!;
+        // A simulation that shares this configuration repeats a device caution only when it adds a device to it.
+        const keptNumber = cfgSim.get(same)?.number;
+        const addsDevice = (kind: string): boolean => {
+          if (kind !== 'I11.pro-conditions' && kind !== 'I11.unknown-trigger') return true;
+          const kept = keptNumber == null ? undefined : simulationDevices[keptNumber - 1];
+          const overridden = keptNumber == null ? undefined : simulationRecovery[keptNumber - 1];
+          return cautionDevices(simulationDevices[g.number! - 1]!, kind).some(([serial, code]) => !cautionNames(kept, serial, code)
+            && !(cautionNames(designRecoveryDiagnostics, serial, code) && !overridden?.has(serial)));
+        };
         for (const e of tierLines(own, noteFlags(own))) {
+          if (!addsDevice(e.kind)) continue;
           // Unmatched event text already names its simulation and carries its original tier record.
           if (e.kind === 'I11.unmatched-recovery' || e.kind === 'I11.conflicting-recovery') flagNote(diagnostics, e);
           else flagNote(diagnostics, { ...e, text: joinNotes([label, e.text], ': ') });
@@ -3501,20 +3511,23 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     }
     let ownNotes = number == null ? [] : simulationRecoveryNotes[number - 1]!;
     const diagnostics = number == null ? undefined : simulationDevices[number - 1];
-    const keepDistinctDevices = (kind: string, design: ReadonlyMap<string, string>, own?: ReadonlyMap<string, string>) => {
-      if (!own?.size || !design.size) return;
-      const inherited = [...design.keys()].filter(serial => !overridden?.has(serial));
+    const keepDistinctDevices = (kind: DeviceCaution) => {
+      const field = kind === 'I11.pro-conditions' ? 'pro' : 'unknown';
+      if (!diagnostics?.[field].size || !designRecoveryDiagnostics[field].size) return;
+      const own = cautionDevices(diagnostics, kind);
+      const inherited = cautionDevices(designRecoveryDiagnostics, kind).filter(([serial]) => !overridden?.has(serial));
       const withoutCovered = (lines: string[]) => {
         const covered = noteFlags(lines).find(line => line.kind === kind);
-        return covered ? lines.filter(line => line !== covered.text) : lines;
+        // The copy keeps its records: the next kind is found by them.
+        return covered ? carryFlags(lines.filter(line => line !== covered.text), noteFlags(lines).filter(line => line !== covered)) : lines;
       };
-      if (inherited.every(serial => own.has(serial))) inheritedNotes = withoutCovered(inheritedNotes);
-      else if ([...own.keys()].every(serial => design.has(serial) && !overridden?.has(serial))) {
+      if (inherited.every(([serial, code]) => cautionNames(diagnostics, serial, code))) inheritedNotes = withoutCovered(inheritedNotes);
+      else if (own.every(([serial, code]) => cautionNames(designRecoveryDiagnostics, serial, code) && !overridden?.has(serial))) {
         ownNotes = withoutCovered(ownNotes);
       }
     };
-    keepDistinctDevices('I11.pro-conditions', designRecoveryDiagnostics.pro, diagnostics?.pro);
-    keepDistinctDevices('I11.unknown-trigger', designRecoveryDiagnostics.unknownNames, diagnostics?.unknownNames);
+    keepDistinctDevices('I11.pro-conditions');
+    keepDistinctDevices('I11.unknown-trigger');
     const summary = recoveryNodes.map((n, i) => {
       const d = c.deployments[n.id!] ?? deploymentFor(n);
       const trigger = (d.deployEvent === 'altitude'
@@ -3992,6 +4005,14 @@ interface RktDeploymentNotes {
 const newDeploymentNotes = (): RktDeploymentNotes => ({
   cautions: new Map(), pro: new Map(), unknown: new Map(), unknownNames: new Map(),
 });
+
+type DeviceCaution = 'I11.pro-conditions' | 'I11.unknown-trigger';
+/** What a device caution is about: the device, and for an unknown code also the code. */
+const cautionDevices = (notes: Pick<RktDeploymentNotes, 'pro' | 'unknown'>, kind: DeviceCaution): [serial: string, code?: number][] =>
+  kind === 'I11.pro-conditions' ? [...notes.pro.keys()].map(serial => [serial])
+    : [...notes.unknown].flatMap(([code, serials]) => [...serials].map((serial): [string, number] => [serial, code]));
+const cautionNames = (notes: Pick<RktDeploymentNotes, 'pro' | 'unknown'> | undefined, serial: string, code?: number): boolean =>
+  !!notes && (code === undefined ? notes.pro.has(serial) : !!notes.unknown.get(code)?.has(serial));
 
 /** Filter parsed diagnostics by overridden serial, without querying the XML again. */
 const writeDeploymentNotes = (
