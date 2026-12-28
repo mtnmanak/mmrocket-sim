@@ -214,7 +214,8 @@ it('CDX1-NAMES-1 checks and saves with the old engine spelling if the list fails
     expect(xml).toContain('<SustainerEngine>Unchecked test motor  (ES)</SustainerEngine>');
   } finally {
     vi.doUnmock('./data/rasaeroMotorNames.json');
-    await loadRasaeroMotorNames(); // The tests below time their own steps: the first load must not fall into them.
+    // The tests below time their own steps: the first load must not fall into them. The broken module can answer once more.
+    await vi.waitFor(() => loadRasaeroMotorNames(), { timeout: 10_000 });
   }
 }, 30_000);
 
