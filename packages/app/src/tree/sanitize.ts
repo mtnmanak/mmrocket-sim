@@ -2,6 +2,7 @@ import { noteField, noteText } from '../services/noteField.js';
 import { INITIAL_UNITS, noticeEqual, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { cautionNote, noteFlags } from '../services/importNotes.js';
 import { sanitizeDesignProvenance } from '../services/designProvenance.js';
+import { sanitizeDocumentExpressions } from '../services/documentExpressions.js';
 import { sanitizeDocumentMaterials } from '../services/documentMaterials.js';
 import { ORK_PRESET_IMPORT_STATE, presetImportState } from '../services/orkPresetState.js';
 import { KERNEL_DEFAULT_FIN_POINTS } from './kernelDefaults.js';
@@ -479,6 +480,7 @@ export function refusePartCount(parts: number, qualifier: '' | 'at least ' = '')
 export function sanitizeTree(tree: RocketTree, notes?: string[], units: UnitSelection = INITIAL_UNITS): RocketTree {
   tree = sanitizeDesignProvenance(tree, notes);
   tree = sanitizeDocumentMaterials(tree, notes);
+  tree = sanitizeDocumentExpressions(tree, notes);
   const found: Finding[] = [];
   if (tree.name !== undefined && typeof tree.name !== 'string') {
     tree = { ...tree, name: 'Rocket' };

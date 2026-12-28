@@ -40,6 +40,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.279",
+    "date": "2026-12-28",
+    "title": "Custom expressions from desktop OpenRocket stay in the file",
+    "summary": [
+      "Custom expressions, the plot formulas that you define in desktop OpenRocket, now stay in an .ork when you open and save it here. Until now a save dropped them without telling you.",
+      "The app does not calculate them. An import note names them, and a save as .rkt or .CDX1 says that they are lost.",
+      "A save as .rkt now also tells you when the mass override of a mass object takes the place of its own mass.",
+      "No flight changes."
+    ],
+    "items": [
+      "CUSTOM EXPRESSIONS STAY IN THE FILE. Desktop OpenRocket can plot quantities that you define with a formula, for example dynamic pressure. The app opened such a design without a word about them, and saving it as .ork dropped them. If you saved a desktop design here before, look in desktop OpenRocket whether its custom expressions are gone, and take them from the original file. The app now keeps the name, symbol, unit and formula of each one in the .ork, in share links and in the session that it restores after a reload.",
+      "WHAT THE APP SAYS ABOUT THEM. When you open such a file, an import note names the expressions and says that the app does not calculate them. The .rkt and .CDX1 formats cannot hold them, and the save notice says so. The app keeps up to 100; an entry without a name, symbol or formula, or with a very long text, is removed with a note.",
+      "MASS OBJECTS IN A .RKT. RockSim has one mass per mass object. If you set a mass override in the app, a save as .rkt writes the override as the object's mass, which is right for the flight. The save notice now tells you that the mass it replaces is not kept.",
+      "NOTHING ELSE MOVES. No flight, stability or motor figure changes."
+    ]
+  },
+  {
     "version": "0.278",
     "date": "2026-12-28",
     "title": "Pitch and yaw rate as gyros measure them, and a Yaw rate chart",

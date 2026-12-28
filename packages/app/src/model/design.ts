@@ -38,6 +38,8 @@ export interface FlightTree extends RocketTree {
   ignitionDefaults?: Record<string, IgnitionTuple>;
   /** Reusable document metadata; parts retain their own flight densities. */
   documentMaterials?: DocumentMaterial[];
+  /** Desktop's custom plot expressions, carried through a save and never calculated here. */
+  documentExpressions?: DocumentExpression[];
   /** C-A9: design notes travel with the root, outside the physical component tree. */
   provenance?: DesignProvenance;
 }
@@ -48,6 +50,8 @@ export interface DocumentMaterial {
   density: number;
   group?: string;
 }
+
+export interface DocumentExpression { name: string; symbol: string; unit: string; expression: string }
 
 export interface DesignRevision { date: string; text: string }
 export interface DesignProvenance {

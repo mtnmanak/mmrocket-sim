@@ -7,6 +7,7 @@ import { boundedWarningEvidence, readableWarning, restoredWarnings, stopWithoutD
 import { finRootChord } from '../tree/finTab.js';
 import { readDesignProvenance, writeDesignProvenance } from './designProvenance.js';
 import { importedEjectionDelay } from './ejectionDelay.js';
+import { cleanDocumentExpressions, readDocumentExpressions } from './documentExpressions.js';
 import { cleanDocumentMaterials, readDocumentMaterials } from './documentMaterials.js';
 import { extensionXmlBySimulation, hasSimulationExtensions, preserveSimulationExtensions, preservedSimulationExtensions, simulationConfigId } from './orkExtensions.js';
 import { tubeHoleMarks } from '../tree/tubeHoles.js';
@@ -2155,8 +2156,10 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   refuseTooManyParts(components);
   const provenance = readDesignProvenance(rocketEl, notes);
   const documentMaterials = readDocumentMaterials(root!, notes);
+  const documentExpressions = readDocumentExpressions(root!, notes);
   let importedTree = recoverAssumedBores(sanitizeTree({ name, components, ...(provenance ? { provenance } : {}),
-    ...(documentMaterials.length ? { documentMaterials } : {}) }, notes, units),
+    ...(documentMaterials.length ? { documentMaterials } : {}),
+    ...(documentExpressions.length ? { documentExpressions } : {}) }, notes, units),
   fromCdx1(configs));
   // With the mounts' own ignition settings, which the finished tree carries: a delay equal to them is in no configuration.
   if (appFile) for (const old of cdx1StagingNotes({ ...importedTree, ignitionDefaults }, configs, rocketEl.querySelector(':scope > name')?.getAttribute('mmrsim-staging') === 'separation')) {
@@ -4628,6 +4631,20 @@ export function exportOrk({
   if (forFingerprint) {
     emit(0, '</openrocket>');
     return lines.join('\n') + '\n';
+  }
+  // Desktop's own place and shape (OpenRocketSaver.saveCustomDatatypes), with the text escaped, which 24.12 forgets.
+  const documentExpressions = cleanDocumentExpressions((tree as FlightTree).documentExpressions, notes);
+  if (documentExpressions.length) {
+    emit(1, '<datatypes>');
+    for (const e of documentExpressions) {
+      emit(2, '<type source="customexpression">');
+      emit(3, `<name>${escapeXml(e.name)}</name>`);
+      emit(3, `<symbol>${escapeXml(e.symbol)}</symbol>`);
+      emit(3, `<unit unittype="auto">${escapeXml(e.unit)}</unit>`);
+      emit(3, `<expression>${escapeXml(e.expression)}</expression>`);
+      emit(2, '</type>');
+    }
+    emit(1, '</datatypes>');
   }
   emit(1, '<simulations>');
   const preservedExtensions = preservedSimulationExtensions(tree);

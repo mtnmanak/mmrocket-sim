@@ -9,6 +9,7 @@ import { boundedOrkRunId } from './orkSummaryRunId.js';
 import { validConfigId } from './configSnapshot.js';
 import { isAeroModel, validHybridBand, type AeroProvenance } from './aeroProvenance.js';
 import { sanitizeDesignProvenance } from './designProvenance.js';
+import { sanitizeDocumentExpressions } from './documentExpressions.js';
 import { sanitizeDocumentMaterials } from './documentMaterials.js';
 import type { ComponentNode, MotorSpec } from '@online-openrocket/engine';
 import { DEFAULT_CONDITIONS, flownMaxFlightTimeS, GEODETIC_METHODS, PANEL_TIME_STEP_CEILING_S, PANEL_TIME_STEP_FLOOR_S, validStoredLaunchNumber, type LaunchConditions } from './launchConditions.js';
@@ -611,6 +612,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
     }
     s.tree = sanitizeDesignProvenance(s.tree, s.treeRestoreNotes ??= []);
     s.tree = sanitizeDocumentMaterials(s.tree, s.treeRestoreNotes);
+    s.tree = sanitizeDocumentExpressions(s.tree, s.treeRestoreNotes);
     // Optional metadata outside the tree reaches the same recursive writer.
     let trimmedDepth = trimStoredDepth(s.tree);
     for (const [key, value] of Object.entries(s)) {

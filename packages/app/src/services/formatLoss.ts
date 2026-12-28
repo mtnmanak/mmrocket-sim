@@ -16,6 +16,7 @@ import { cdx1DoubleWedgeLosesTrailingEdge, cdx1ChargeTime, cdx1EngineSlots, cdx1
 import { nozzleExportNotes, STATED_MOTOR_NOZZLE_RKT_LOSS } from './nozzleExport.js';
 import { windProfileSaveNotes } from './windProfile.js';
 import { designProvenanceLossNotes } from './designProvenance.js';
+import { cleanDocumentExpressions } from './documentExpressions.js';
 import { cleanDocumentMaterials } from './documentMaterials.js';
 import type { FlightTree } from '../model/design.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
@@ -147,6 +148,10 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
   if (count) losses.push(count === 1
     ? '1 document material is not saved; use .ork to keep it.'
     : `${count} document materials are not saved; use .ork to keep them.`);
+  const expressions = cleanDocumentExpressions((input.tree as FlightTree).documentExpressions).length;
+  if (expressions) losses.push(expressions === 1
+    ? '1 custom expression for desktop OpenRocket plots is not saved; use .ork to keep it.'
+    : `${expressions} custom expressions for desktop OpenRocket plots are not saved; use .ork to keep them.`);
   let refused: string | null = null;
   /** Each stage's separation as the .CDX1 writer states it. */
   const staging: Cdx1Separation[] = [];
@@ -266,6 +271,10 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     parts(n => writtenChargeTypes.has(n) && has(n, 'radius'), 'Deployment-charge radius is not kept', originalNodes);
     parts(n => n.type === 'masscomponent' && !writtenChargeTypes.has(n) && (has(n, 'radius') || Boolean(n['massComponentType'])),
       'Mass-object size and type (such as electronics) are not kept', originalNodes);
+    // RockSim has one mass per object. The writer states the one that flies.
+    parts(n => n.type === 'masscomponent' && !writtenChargeTypes.has(n) && numOpt(n, 'overrideMass') !== undefined
+      && numOpt(n, 'overrideMass') !== num(n, 'mass', 0.01),
+      'A mass override becomes the mass object’s own mass; the mass it replaces is not kept', originalNodes);
     parts(n => ['parachute', 'streamer'].includes(n.type) && numOpt(n, 'cd') === 0.75,
       'Fixed recovery Cd of 0.75 reopens on Auto');
     // exportRkt writes a blank Cd as the one the kernel flies (kernelRecoveryCd),

@@ -1735,9 +1735,10 @@ export type FlightNozzleNode = ComponentNode & {
 };
 
 export function engineTree(tree: RocketTree): RocketTree {
-  // Reusable document materials are metadata, never kernel input.
+  // Reusable document materials and desktop's plot expressions are metadata, never kernel input.
   tree = { ...tree };
   delete (tree as RocketTree & { documentMaterials?: unknown }).documentMaterials;
+  delete (tree as RocketTree & { documentExpressions?: unknown }).documentExpressions;
   // N045: remove annotations before reference-area and body-CD probes as well as the kernel build.
   // A malformed saved mark carrying children must not resize another part's drag reference.
   const withoutMarks = (nodes: ComponentNode[]): ComponentNode[] => nodes.filter(n => (n.type as string) !== 'tubehole').map(n => {
