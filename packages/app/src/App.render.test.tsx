@@ -1937,12 +1937,13 @@ describe('the Design tab\'s hero canvas', () => {
  * narrow window's Design tab (hooks/useHeroDrawer.ts has the mechanism).
  */
 describe('the All-stats drawer on a first look at the Design tab', () => {
-  it('S3c-b2 identifies a different saved rocket and motor beside its historical loads', async () => {
+  it.each([true, false])('S3c-b2 / S7a-12 identifies the recorded flight beside its historical loads (position keys: %s)', async positioned => {
     viewport(1200);
     await seedStarterSession();
     const historical = {
       id: 'historical-loads', when: Date.now(), rocket: 'Different rocket', motor: 'Recorded motor', manufacturer: 'Test',
       designKey: 'different-design', motorSetKey: 'different-loadout', maxAltitude: 100, maxVelocity: 25, maxMach: 0.1,
+      ...(positioned ? { positionKeys: { designKey: 'different design by position', motorSetKey: 'different motors', motorDataKey: 'different curves' } } : {}),
       loads: { maxQ: { value: 2000, time: 2, altitude: 100, mach: 0.1, aoa: 0.01 }, maxQAlpha: null },
       comments: '', simWarnings: [], deployments: [],
     } as unknown as SimRun;
@@ -1958,8 +1959,12 @@ describe('the All-stats drawer on a first look at the Design tab', () => {
     expect(drawer.textContent).toContain('Max dynamic pressure (max Q)');
     expect(drawer.textContent).toContain('Different rocket');
     expect(drawer.textContent).toContain('Recorded motor');
-    expect(drawer.textContent).toContain('the design');
-    expect(drawer.textContent).toContain('the motor');
+    if (positioned) {
+      expect(drawer.textContent).toContain('the design');
+      expect(drawer.textContent).toContain('the motor');
+    } else {
+      expect(drawer.textContent).toContain('the match with the current design and motors cannot be checked for this older run');
+    }
   }, 30000);
 
   it('is open on a desktop', async () => {

@@ -1612,7 +1612,7 @@ export function changedSinceRun(run: SimRun, cur: DesignMatchKey | null): string
     }
   }
   const changed = compareRun(run, cur, { includeSeriesRevisions: !orderOnly });
-  if (!changed?.length || hasPositionKeys(run) || !hasPositionKeys(cur)) return changed;
+  if (!changed?.length || hasPositionKeys(run) || !hasPositionKeys(cur) || runMatchesSessionDesignKey(run, cur)) return changed;
   // The old keys include session IDs. A reopened copy can have different keys
   // even when the design and motors are identical.
   const uncertain = (change: string) => change === 'the design' || change === 'the motor';

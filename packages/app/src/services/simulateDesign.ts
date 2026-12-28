@@ -349,9 +349,9 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   });
   if (built.motorFailures.length) {
     const failed = built.motorFailures.map(({ mountId, text }) =>
-      `\u201c${noteField(mountNames[mountId] ?? mountId)}\u201d (${noteField(text)})`).join(', ').replaceAll('|', '/');
+      `\u201c${noteField(mountNames[mountId] ?? mountId)}\u201d (${noteField(text).replace(/\.$/, '')})`).join(', ').replaceAll('|', '/');
     appendRunComment('build-refused-mounts', run,
-      `Motors left out of this flight: ${failed}. Check these mounts and motor assignments.`, 'info');
+      `This flight left out the motors on ${failed}. Check these mounts and motor assignments.`, 'info');
   }
   for (const record of delayResolution.mounts.filter(m => m.exception === 'plugged-on-charge')) {
     const note = `${noteText(record.mountName).replace(/\|/g, '/')}: motor sold plugged (no ejection charge). `

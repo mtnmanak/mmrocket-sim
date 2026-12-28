@@ -125,6 +125,8 @@ describe('RES-1 frozen run configuration', () => {
     const modern = { ...original.key, aeroModel: 'classic', rogersKbf: false, delayS: 3, delayMountId: 'old', delayResolution } as unknown as SimRun;
     const old = { ...modern, positionKeys: undefined };
     expect(runStatus(old, original.key).label).toBe('Current');
+    expect(runStatus(old, { ...original.key, motorSetKey: 'different motor' })).toEqual({ label: 'Changed',
+      title: 'the motor changed since this flight' });
     expect(runStatus(modern, reopened.key).label).toBe('Current');
     expect(runStatus(old, reopened.key)).toEqual({ label: 'Unknown',
       title: 'the match with the current design and motors cannot be checked for this older run' });

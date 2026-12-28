@@ -32,7 +32,7 @@ import type { OrkMotorRef } from './services/orkFile.js';
 import { peekSession } from './services/session.js';
 import { designStateFromSession } from './services/sessionRestore.js';
 import { comparable, idFree, provenanceValues } from './services/simulate.testSupport.js';
-import type { FreshSimRun } from './services/simReport.js';
+import { PHYSICS_REVISION, type FreshSimRun } from './services/simReport.js';
 import type { MountMotor } from './model/design.js';
 import { flyBuiltDesign, simulateDesign, type SimulateDesignResult } from './services/simulateDesign.js';
 import type { FinishComparisonControl } from './services/finishComparison.js';
@@ -324,17 +324,19 @@ it.each(['Fly', 'Batch'])('RES-1b %s counts override entries rather than empty c
 it('RES-1c Batch window exports Status against the same provenance key as Saved simulations', async () => {
   prefs(CLASSIC);
   const tree = defaultTree();
+  const motor = await loadCatalogueMotor('Estes', 'C6', 5, { fetchSpec: bundledOnlyFetchSpec });
   localStorage.setItem(SESSION_KEY, JSON.stringify({ tree,
-    mountMotors: {}, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null },
+    mountMotors: { [motorMounts(tree)[0]!.id!]: motor }, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null },
     savedAt: 1, appVersion: APP_VERSION, configLayers: 1, activeConfigId: null, savedConfigs: [] }));
   const host = await mountApp();
   await waitFor(() => shownName(host) === tree.name, 'restored design');
-  // Flown against a design key this rocket no longer has: Changed, never Unknown.
+  // A position-based key establishes that this flight used a different design.
   const run = { id: 'stale', when: 0, rocket: tree.name, motor: 'Acme E20', manufacturer: 'Acme', motorDiameterMm: 18,
     delayS: 5, maxAltitude: 300, maxVelocity: 60, maxMach: 0.2, maxAcceleration: 120, timeToApogee: 8,
     timeToBurnout: 1.2, timeToRodDeparture: 0.3, rodExitVelocity: 15, thrustToWeightAtRod: 8, launchMass: 0.5,
     rodExitAoa: null, launchCG: null, launchCP: null, launchStaticMarginCal: null, altitudeAtDeployment: null,
-    velocityAtDeployment: null, optimumDelayS: 5, designKey: 'a design this rocket is not' } as unknown as FreshSimRun;
+    velocityAtDeployment: null, optimumDelayS: 5, designKey: 'a design this rocket is not',
+    positionKeys: { designKey: 'different design by position', motorSetKey: 'motors', motorDataKey: 'curves' } } as unknown as FreshSimRun;
   const sweep = vi.spyOn(batchSweep, 'runBatchSweep').mockResolvedValue({ stopped: false, rows: [{ key: 'stale',
     label: 'Acme E20', combo: false, run, entry: { motorId: 'stale', manufacturerAbbrev: 'Acme', designation: 'E20' } as never }] });
   const blobs: Blob[] = [];
@@ -527,20 +529,22 @@ it.each(['Fly', 'Batch'])('RES-1b %s counts override entries rather than empty c
   }
 }, 30000);
 
-it('RES-1c Batch window exports Status against the same provenance key as Saved simulations', async () => {
+it('S7a-12 Batch CSV leaves status Unknown for a legacy run with a differing session key', async () => {
   prefs(CLASSIC);
   const tree = defaultTree();
+  const motor = await loadCatalogueMotor('Estes', 'C6', 5, { fetchSpec: bundledOnlyFetchSpec });
   localStorage.setItem(SESSION_KEY, JSON.stringify({ tree,
-    mountMotors: {}, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null },
+    mountMotors: { [motorMounts(tree)[0]!.id!]: motor }, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null },
     savedAt: 1, appVersion: APP_VERSION, configLayers: 1, activeConfigId: null, savedConfigs: [] }));
   const host = await mountApp();
   await waitFor(() => shownName(host) === tree.name, 'restored design');
-  // Flown against a design key this rocket no longer has: Changed, never Unknown.
+  // This older run lacks a stable key for comparison after a reopen.
   const run = { id: 'stale', when: 0, rocket: tree.name, motor: 'Acme E20', manufacturer: 'Acme', motorDiameterMm: 18,
     delayS: 5, maxAltitude: 300, maxVelocity: 60, maxMach: 0.2, maxAcceleration: 120, timeToApogee: 8,
     timeToBurnout: 1.2, timeToRodDeparture: 0.3, rodExitVelocity: 15, thrustToWeightAtRod: 8, launchMass: 0.5,
     rodExitAoa: null, launchCG: null, launchCP: null, launchStaticMarginCal: null, altitudeAtDeployment: null,
-    velocityAtDeployment: null, optimumDelayS: 5, designKey: 'a design this rocket is not' } as unknown as FreshSimRun;
+    velocityAtDeployment: null, optimumDelayS: 5, designKey: 'a design this rocket is not',
+    physicsRevision: PHYSICS_REVISION } as unknown as FreshSimRun;
   const sweep = vi.spyOn(batchSweep, 'runBatchSweep').mockResolvedValue({ stopped: false, rows: [{ key: 'stale',
     label: 'Acme E20', combo: false, run, entry: { motorId: 'stale', manufacturerAbbrev: 'Acme', designation: 'E20' } as never }] });
   const blobs: Blob[] = [];
@@ -560,7 +564,7 @@ it('RES-1c Batch window exports Status against the same provenance key as Saved 
     const lines = (await blobs[0]!.text()).trim().split('\n');
     const statusAt = lines[0]!.split(',').indexOf('Status');
     expect(statusAt).toBeGreaterThan(-1);
-    expect(lines[1]!.split(',')[statusAt]!.trim()).toBe('Changed');
+    expect(lines[1]!.split(',')[statusAt]!.trim()).toBe('Unknown');
   } finally {
     objectUrl.mockRestore();
     sweep.mockRestore();
