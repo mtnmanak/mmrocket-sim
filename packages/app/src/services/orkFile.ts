@@ -104,7 +104,13 @@ function readStatedGuides(config: XmlElement): { statedGuides?: StatedGuide[] } 
  * XML — both are accepted; export writes bare XML.
  */
 
+export function validCdx1SourceEngine(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 512;
+}
+
 export interface OrkMotorRef {
+  /** Original engine text from a RASAero-written CDX1. */
+  cdx1SourceEngine?: string;
   statedNozzleExitM?: number;
   /** Stored RockSim burnout minus ignition, only for one stage and one motor. Diagnostic, never identity evidence. */
   rktBurnTimeS?: number;
@@ -2910,6 +2916,7 @@ export interface OrkExportMotor {
   manufacturer?: string;
   /** Maker token from a confirmed .CDX1 engine reference. */
   cdx1SourceManufacturer?: string;
+  cdx1SourceEngine?: string;
   /** Desktop <type> (single|reload|hybrid); omitted from the file when unknown. */
   type?: string;
   /** Desktop motor digest, carried from import — its silent-match tier. */

@@ -35,6 +35,9 @@ function cleanBundle() {
     'assets/ChangelogDialog-BymykZtK.js': chunk('assets/ChangelogDialog-BymykZtK.js', false, {
       'src/components/ChangelogDialog.tsx': 1100, 'src/changelog.ts': 448000,
     }),
+    'assets/rasaeroMotorNames.js': chunk('assets/rasaeroMotorNames.js', false, {
+      'src/data/rasaeroMotorNames.json': 26400, // CDX1-NAMES-1
+    }),
     'assets/index-B7c9.css': { type: 'asset', fileName: 'assets/index-B7c9.css' },
   };
 }

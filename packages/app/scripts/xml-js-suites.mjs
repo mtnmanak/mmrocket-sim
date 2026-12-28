@@ -173,6 +173,7 @@ export const XML_JS_SUITES = [
   'src/services/orkPackedSize.test.ts',
   'src/services/orkRadial.test.ts',
   'src/services/rasaeroFile.test.ts',
+  'src/services/rasaeroMotorNames.test.ts',
   'src/services/rasaeroFile.auditN6.test.ts',
   'src/services/rasaeroFile.m3e.test.ts',
   // M3: stage figures, finishes, lugs and excluded-booster cautions use both parsers.

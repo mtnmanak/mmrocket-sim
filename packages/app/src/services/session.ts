@@ -16,7 +16,7 @@ import type { FlightTree, FlightOverrides, MountMotor, SavedConfig } from '../mo
 import { savedConfigLabel } from '../model/design.js';
 import { shortHash, type MotorMeta } from './simReport.js';
 import { APP_VERSION } from '../version.js';
-import { fmtStepS, MIN_IMPORTED_TIME_STEP_S, oversizedTimeStepText, validDesktopPrediction, type MeasuredFigures, type OrkMotorRef } from './orkFile.js';
+import { fmtStepS, MIN_IMPORTED_TIME_STEP_S, oversizedTimeStepText, validCdx1SourceEngine, validDesktopPrediction, type MeasuredFigures, type OrkMotorRef } from './orkFile.js';
 import { noticeEqual } from '../prefs/units.js';
 import { validWeatherSnapshot, type WeatherSnapshot } from './weatherSnapshot.js';
 import { validWindLevels, validWindProfileSource } from './windProfile.js';
@@ -652,6 +652,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
         const note = 'An unreadable motor Auto delay policy was cleared; check its delay before flying.';
         if (!(s.treeRestoreNotes ??= []).includes(note)) cautionNote(s.treeRestoreNotes, 'G04.motors-removed', note);
       }
+      if (isTable(meta) && !validCdx1SourceEngine(meta['cdx1SourceEngine'])) delete meta['cdx1SourceEngine'];
       return isTable(spec) && isTable(meta) && typeof spec['designation'] === 'string'
         && ['times', 'thrusts', 'masses'].every(key => Array.isArray(spec[key])
           && spec[key].length >= 2 && spec[key].length === (spec['times'] as unknown[]).length
@@ -842,6 +843,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
       for (const ref of Object.values(refs ?? {})) {
         boundPadMass(ref);
         validateStatedExit(ref);
+        if (!validCdx1SourceEngine(ref.cdx1SourceEngine)) delete ref.cdx1SourceEngine;
       }
     }
     if (unmatchedRebuilt.size) {

@@ -150,7 +150,7 @@ import { CSV_BOM, GLB_MIME, rocketDisplayName, rocketFileStem } from './services
 import { offeredDesignFileName, designFileLabel, designFileTitle, documentTitle, openedDesignFileRef, savedDesignFileRef, type DesignFileRef } from './services/designFileName.js';
 import { afterFileSaves, isSavingFile, onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote, type SaveOutcome } from './services/saveFile.js';
 import { tableToXlsx, XLSX_MIME } from './services/xlsx.js';
-import { exportCdx1 } from './services/rasaeroFile.js';
+import { exportCdx1, loadRasaeroMotorNames, rasaeroMotorNamesReady } from './services/rasaeroFile.js';
 import { cdx1StageFigures } from './services/cdx1StageFigures.js';
 import { checkFormatLossOf, checkFormatLossSafely, formatPhrase, lossItems, nativeSaveNote, type CheckedFormatLossReport, type FormatLossInput, type FormatLossReport, type LossyFormat } from './services/formatLoss.js';
 import { gateLossySave, lossySaveStatus, replacementLossNote, type LossySaveMark } from './services/lossySave.js';
@@ -4027,8 +4027,19 @@ export function App() {
     snapshot: designSnapshot, unmatchedRefs };
   const lossInputRef = useRef(lossySaveInput);
   useLayoutEffect(() => { lossInputRef.current = lossySaveInput; });
+  // CDX1-NAMES-1: opening a CDX1 also starts its header's save check.
+  const checkingCdx1 = designFile?.format === 'cdx1';
+  const [cdx1NamesStatus, setCdx1NamesStatus] = useState(() => rasaeroMotorNamesReady() ? 'ready' : 'pending');
+  useEffect(() => {
+    if (!checkingCdx1) return;
+    let current = true;
+    const finish = () => { if (current) setCdx1NamesStatus(rasaeroMotorNamesReady() ? 'ready' : 'unavailable'); };
+    void loadRasaeroMotorNames().then(finish, finish);
+    return () => { current = false; };
+  }, [checkingCdx1]);
   useEffect(() => {
     if (!designFile || designFile.format === 'ork' || simulating || reflying !== null) return;
+    if (checkingCdx1 && cdx1NamesStatus === 'pending') return;
     const file = designFile;
     const format = designFile.format;
     const timer = window.setTimeout(() => {
@@ -4039,7 +4050,8 @@ export function App() {
     }, 500);
     return () => window.clearTimeout(timer);
   }, [designFile, designSnapshot, unmatchedRefs, flightHistory, importedDocument, simulating, reflying, flightExportInput,
-    prefs.units.altitude, prefs.units.length, prefs.units.pressure, built, catalogue, exLibraryRevision, fileMachAlt, flightHoldsHandle]);
+    prefs.units.altitude, prefs.units.length, prefs.units.pressure, built, catalogue, exLibraryRevision, fileMachAlt, flightHoldsHandle,
+    checkingCdx1, cdx1NamesStatus]);
   // The Open, ✕ New and share confirms say what the .rkt or .CDX1 on disk does
   // not keep. Computed now, from the design on screen, while one is open: the
   // header's debounced preview may not have run yet (just after an Open or an
@@ -4054,7 +4066,7 @@ export function App() {
   // export values), not on lossInput itself, which is rebuilt every render.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on lossInput's inputs, not its per-render identity
   }, [replacing, designFile, designSnapshot, unmatchedRefs, flownForAutosave, flightDataNow,
-    prefs.units.altitude, prefs.units.length, prefs.units.pressure, built, catalogue, exLibraryRevision, fileMachAlt]);
+    prefs.units.altitude, prefs.units.length, prefs.units.pressure, built, catalogue, exLibraryRevision, fileMachAlt, cdx1NamesStatus]);
   const replaceLoss = replacementLossNote(designFile, replaceReport);
 
   const saveLossy = async (format: LossyFormat, accepted?: FormatLossReport) => {
@@ -4066,8 +4078,13 @@ export function App() {
     }
     const saveId = ++saveCounter.current;
     const refresh = exportNozzlePending || (format === 'cdx1' && withFlownNozzles(flightTree, cdx1NozzleLoadout, publishedExit).unresolved);
+    if (format === 'cdx1' && !rasaeroMotorNamesReady()) {
+      try { await loadRasaeroMotorNames(); }
+      catch { /* The writer falls back to unchecked names and reports the loss. */ }
+    }
     if (refresh) await loadNozzleDb();
     if (exportDocumentChanged(generation)) return;
+    if (format === 'cdx1') setCdx1NamesStatus(rasaeroMotorNamesReady() ? 'ready' : 'unavailable');
     // Nozzle readiness can rebuild the rocket and retire the previous handle.
     const current = lossInputRef.current;
     const stillBlocked = motorChoicePending() ? motorSaveTitle : format === 'cdx1' ? current.nozzleSaveTitle : undefined;

@@ -2,19 +2,32 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { OrkRocket, resetEngine, type ComponentNode } from '@online-openrocket/engine';
 import { engineTree } from '../tree/treeModel.js';
 import { DEFAULT_CONDITIONS, type LaunchConditions } from './launchConditions.js';
 import { checkFormatLoss, type FormatLossInput, type LossyFormat } from './formatLoss.js';
 import { exportRkt, rktComponentInfo } from './rocksimFile.js';
-import { cdx1WrittenParts, exportCdx1, importCdx1 } from './rasaeroFile.js';
+import { cdx1WrittenParts, exportCdx1, importCdx1, loadRasaeroMotorNames } from './rasaeroFile.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { MOTOR_DB } from './motorDb.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { fileMotorIdentity } from './motorMatch.js';
 import { toOrkMotor } from './orkExportMotors.js';
 import { testMotor } from './autoDelay.testSupport.js';
+
+// CDX1-NAMES-1: these preview cases use synthetic loaded motors and case sizes.
+vi.mock(import('../data/rasaeroMotorNames.json'), async importOriginal => {
+  const { default: data } = await importOriginal();
+  const fixtures = [
+    ...['G80', 'H101', 'H102', 'H123', 'H128W', 'K100', 'Sustainer', 'Bottom booster', 'Lower booster']
+      .map(name => ['AT', name, 29, 100]),
+    ['LR', 'Test', 29, 100], ['AT', 'G100', 38, 150], ['AT', 'Upper', 24, 100], ['AT', 'Lower', 24, 100],
+    ['AT', 'Test booster', 18, 100], ['AT', 'EX-1', 20, 100],
+  ];
+  return { default: { ...data, motors: [...data.motors, ...fixtures] } };
+});
+beforeAll(loadRasaeroMotorNames);
 
 describe('lossy fix regressions', () => {
   it('Dec21:S1c-b4 refuses empty file saves with the same reason in both foreign previews', () => {
@@ -94,7 +107,7 @@ describe('lossy fix regressions', () => {
     expect(line('cdx1', d, 'Temperature is blank')).toBe(false);
   });
 
-  it.each(['Loki', 'LOKI'])('Dec21:BX-28 discloses the imported %s maker changing to LR', maker => {
+  it.each(['Loki', 'LOKI'])('Dec21:BX-28 discloses the imported %s maker changing to LR for old-writer files', maker => {
     const d = input();
     const picked = testMotor(false);
     picked.meta = { ...picked.meta, manufacturer: 'Loki', motorId: 'test-loki' };
@@ -103,7 +116,7 @@ describe('lossy fix regressions', () => {
     const xml = exportCdx1({ name: 'Loki test', tree: d.tree, motors: d.motors });
     expect(xml).toContain('Test  (LR)');
     expect(line('cdx1', d, 'changes the maker in its engine text')).toBe(false);
-    const imported = importCdx1(xml.replace('Test  (LR)', `Test  (${maker})`));
+    const imported = importCdx1(xml.replace('Test  (LR)', `Test  (${maker})`).replace('<CP>0</CP>', '<CD>0</CD>'));
     expect(line('cdx1', { ...d, tree: imported.tree, motors: imported.motors }, `from “(${maker})” to “(LR)”`)).toBe(true);
     const ref = Object.values(imported.motors)[0]!;
     const loaded = { ...picked, meta: { ...picked.meta, ...fileMotorIdentity(ref), orkMotorId: picked.meta.motorId } };
@@ -916,15 +929,15 @@ describe('design-specific format losses', () => {
   it('covers manufacturer, ejection and ignition losses, including bottom-stage delay', () => {
     const d = input();
     d.motors.b = { designation: 'EX-1', manufacturer: 'Unknown', diameter: 0.02, length: 0.1, delay: 5, ignitionEvent: 'never', ignitionDelay: 1 };
-    expect(line('cdx1', d, 'manufacturer has no supported')).toBe(true);
-    expect(line('cdx1', input(), 'manufacturer has no supported')).toBe(false);
+    expect(line('cdx1', d, 'Choose the motor on RASAero’s Flight Simulation screen')).toBe(true);
+    expect(line('cdx1', input(), 'Choose the motor on RASAero’s Flight Simulation screen')).toBe(false);
     for (const text of ['selected ejection delay', 'ignition trigger/timing']) expect(line('cdx1', d, text)).toBe(false);
     d.motors.b.manufacturer = 'AeroTech';
     for (const text of ['selected ejection delay', 'ignition trigger/timing']) {
       expect(line('cdx1', d, text)).toBe(true); expect(line('cdx1', input(), text)).toBe(false);
     }
     d.motors.b.ignitionEvent = 'burnout';
-    expect(line('cdx1', d, 'manufacturer has no supported')).toBe(false);
+    expect(line('cdx1', d, 'Choose the motor on RASAero’s Flight Simulation screen')).toBe(false);
     expect(line('cdx1', d, 'ignition trigger/timing')).toBe(false);
     d.tree.components.unshift({ type: 'stage', children: [{ type: 'bodytube' }] }, { type: 'stage', children: [{ type: 'bodytube' }] });
     expect(line('cdx1', d, 'Bottom-stage ignition delay')).toBe(true);
@@ -945,7 +958,7 @@ describe('design-specific format losses', () => {
     d.motors.middle = { ...motor, designation: 'Middle booster', manufacturer: 'Klima', delay: Infinity };
     d.motors.bottom = { ...motor, designation: 'Bottom booster' };
     const { losses } = checkFormatLoss('cdx1', d);
-    expect(losses).toContainEqual(expect.stringMatching(/Middle booster.*omitted/));
+    expect(losses).toContainEqual(expect.stringMatching(/no motor that fits.*Middle booster.*flies without this booster.*include the booster/));
     expect(losses).toContainEqual(expect.stringMatching(/Motor “Sustainer”.*immediately below\. That stage has no exported engine.*would stay unlit.*The lower motor is plugged, so “Sustainer” would stay unlit in the app\./));
     expect(losses).not.toContainEqual(expect.stringMatching(/Motor “Sustainer”.*(?:lights on the burnout|reopens at launch)/));
     delete d.motors.bottom;

@@ -228,7 +228,10 @@ export async function applyOpenMotorChoices(
     const ownMotor = choice.kind === 'ex' ? sameEx
       : !namesOtherMaker(ref, db) && (!old?.meta.orkMotorId || old.meta.orkMotorId === db.motorId)
         && (old?.meta.motorId === db.motorId || looseDesignation(ref.designation.toLowerCase()) === looseDesignation(db.designation.toLowerCase()));
-    if (!ownMotor) delete identity.statedNozzleExitM;
+    if (!ownMotor) {
+      delete identity.statedNozzleExitM;
+      delete identity.cdx1SourceEngine;
+    }
     const wideNote = tooWideExitNote(ref.designation, identity.statedNozzleExitM, spec.diameter);
     if (wideNote) delete identity.statedNozzleExitM;
     const motor = mountMotorFromDb(db, spec, delay,
