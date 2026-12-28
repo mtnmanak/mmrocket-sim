@@ -3,7 +3,7 @@ import { num } from '../tree/nodeNum.js';
 import { noticeQuantity } from '../prefs/units.js';
 import { ancestorsOf, hasSeparatingParallelStage, kernelStageIdByNode, mountMotorCount, nameOr, nozzleStages, stageIndexOf, stages } from '../tree/treeModel.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
-import { branchLandings } from './flightAdvisories.js';
+import { abortBeforeLanding, branchLandings } from './flightAdvisories.js';
 
 /**
  * RECOVERY WEIGHT — the mass that actually comes down under the recovery
@@ -205,8 +205,7 @@ export type RecoveryEvent = FlightEvent & { burningAtLandingS?: number };
 export function completedRecoveryEvents(result: FlightResult): RecoveryEvent[] | undefined {
   const branches = [result, ...(result.branches ?? [])];
   const landings = branchLandings(branches);
-  if (branches.some((b) => !landings.has(b)
-    || b.events.some((e) => e.type === 'SIM_ABORT'))) return undefined;
+  if (branches.some(b => !landings.has(b) || abortBeforeLanding(b.events, landings.get(b)?.time))) return undefined;
   const ignitions = branches.flatMap((b) => b.events).filter((e) => e.type === 'IGNITION');
   const events = branches.flatMap((b) => {
     const ground = landings.get(b)!.time;

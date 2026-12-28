@@ -2,6 +2,7 @@ import type { FlightEvent, FlightSeries } from '@online-openrocket/engine';
 import type { Preferences } from './prefs/PrefsContext.js';
 import { siToUi, uiToSi, type Quantity } from './prefs/units.js';
 import { exportColumnCatalog } from './services/flightDataCsv.js';
+import { ascentWindow } from './services/flightLoads.js';
 import { CHART_TOKENS, LIGHT_PALETTE, REFERENCE_DASH, lineStyle, slotOf, type ChartToken } from './chartTheme.js';
 
 export interface SeriesDef {
@@ -350,7 +351,7 @@ export function flightChartTitle(flightName: string, modelLimit?: string | null)
 export function rollPitchResonance(series: FlightSeries, events: FlightEvent[]): {
   crossings: number[]; secondsInBand: number; windowEnd: number | null; sampled: boolean;
 } {
-  const apogee = Math.min(Infinity, ...events.filter(e => e.type === 'APOGEE' && finiteSample(e.time)).map(e => e.time));
+  const { apogee } = ascentWindow(series, events, true);
   const result = { crossings: [] as number[], secondsInBand: 0, windowEnd: null as number | null, sampled: false };
   let previous: { time: number; ratio: number } | null = null;
   for (let i = 0; i < series.time.length; i++) {

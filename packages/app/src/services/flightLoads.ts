@@ -13,12 +13,7 @@ export interface LoadPeak {
 }
 export interface FlightLoads { maxQ: LoadPeak | null; maxQAlpha: LoadPeak | null }
 
-/** Kernel Mach = air-relative speed / local sound speed. Never use ground velocity.
- * Density and sound speed are full-series outputs from the atmosphere actually flown.
- * Keep gaps as null, including the deployment sample: its AoA may already be stale.
- */
-export function loadSeries(series: FlightSeries, events: FlightEvent[]): FlightSeries {
-  if (!series['ρ'] || !series['Vs']) return series;
+export function ascentWindow(series: FlightSeries, events: readonly FlightEvent[], recordedApogeeOnly = false) {
   const eventTime = (types: string[]) => Math.min(Infinity,
     ...events.filter(e => types.includes(e.type) && finite(e.time)).map(e => e.time));
   const stop = eventTime(['RECOVERY_DEVICE_DEPLOYMENT', 'TUMBLE']);
@@ -30,9 +25,9 @@ export function loadSeries(series: FlightSeries, events: FlightEvent[]): FlightS
   const firstPeak = eventTime(['APOGEE']);
   let apogee = firstPeak;
   let before = -Infinity, highest = -Infinity, fell = false;
-  series.altitude.forEach((h, i) => {
+  if (!recordedApogeeOnly || finite(firstPeak)) series.altitude?.forEach((h, i) => {
     const t = series.time[i];
-    if (!finite(h) || !finite(t)) return;
+    if (!finite(h) || !finite(t) || (finite(firstPeak) && t >= stop)) return;
     if (finite(firstPeak)) {
       if (t <= firstPeak) { before = Math.max(before, h); return; }
       if (h < before) fell = true;
@@ -40,6 +35,16 @@ export function loadSeries(series: FlightSeries, events: FlightEvent[]): FlightS
     }
     if (h > highest) { highest = h; apogee = t; }
   });
+  return { apogee, stop };
+}
+
+/** Kernel Mach = air-relative speed / local sound speed. Never use ground velocity.
+ * Density and sound speed are full-series outputs from the atmosphere actually flown.
+ * Keep gaps as null, including the deployment sample: its AoA may already be stale.
+ */
+export function loadSeries(series: FlightSeries, events: FlightEvent[]): FlightSeries {
+  if (!series['ρ'] || !series['Vs']) return series;
+  const { apogee, stop } = ascentWindow(series, events);
   const q = series.time.map((t, i) => {
     const rho = series['ρ']?.[i], sound = series['Vs']?.[i], mach = series.mach[i];
     if (!finite(t) || !finite(apogee) || t < 0 || t > apogee || t >= stop) return null;

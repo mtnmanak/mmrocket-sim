@@ -198,6 +198,28 @@ function recorded(over: { mach?: number; aeroMode?: AeroState['aeroMode']; super
 const flyArg = () => vi.mocked(flyLaunch).mock.calls[0]![1];
 const runArg = () => vi.mocked(buildSimRun).mock.calls[0]![0];
 
+it('carries a pre-separation opening into the saved Launch branch without adding a deployment event', async () => {
+  const input = recorded();
+  input.tree = structuredClone(input.tree);
+  input.tree.components.push({ type: 'stage', id: 'lower', separationEvent: 'never', children: [
+    { type: 'bodytube', id: 'lower-body', children: [{ type: 'parachute', id: 'chute', name: 'Chute', deployEvent: 'apogee' }] },
+  ] });
+  const split = { type: 'STAGE_SEPARATION', time: 3, sourceId: 'boo' };
+  const opening = { type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 2, sourceId: 'chute', source: 'Chute' };
+  const result = recordingHandle(0.4, [opening, split, { type: 'GROUND_HIT', time: 4 }]).simulate({});
+  result.branches = [
+    { name: 'Sustainer', events: result.events, series: result.series },
+    { name: 'Booster', events: [split, { type: 'GROUND_HIT', time: 5 }], series: result.series },
+  ];
+  const assigned = input.derived.assigned;
+  vi.mocked(flyLaunch).mockResolvedValueOnce({ result, usedSupersonic: false, execMs: 1, flownDelayS: 10,
+    delayResolution: testResolution(assigned, assigned.map(([, motor]) => motor.spec.ejectionDelay)) });
+  const { run } = await flyBuiltDesign(input);
+  expect(run.branches?.[0]).toMatchObject({ stageId: 'boo', recoveryFitted: true, openedBeforeSeparation: true, deployments: [] });
+  addRuns([run]);
+  expect(loadRuns()[0]?.branches?.[0]?.openedBeforeSeparation).toBe(true);
+});
+
 it.each([
   { kbf: false, mass: null, padWeighed: false, exit: null, unweighed: 'pad', missing: undefined },
   { kbf: true, mass: null, padWeighed: true, exit: null, unweighed: 'airframe', missing: true },

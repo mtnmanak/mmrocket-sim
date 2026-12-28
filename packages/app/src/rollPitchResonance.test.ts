@@ -149,6 +149,11 @@ describe('linearly interpolated resonance figures', () => {
     expect(rollPitchResonance(input, [{ type: 'APOGEE', time: 0.5 }]).crossings).toEqual([]);
     expect(rollPitchResonance(input, [{ type: 'APOGEE', time: 1 }]).crossings).toEqual([1]);
   });
+  it('includes the second climb to a higher peak before recovery', () => {
+    const input = { ...series([0, 1, 2, 3, 4], [0.4, 0.5, 0.5, 1, 1.2]), altitude: [0, 100, 90, 115, 80] };
+    const events = [{ type: 'APOGEE', time: 1 }, { type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 4 }];
+    expect(rollPitchResonance(input, events)).toMatchObject({ crossings: [3], windowEnd: 3 });
+  });
 
   it('handles absent/all-null data, isolated samples and a window before data begins', () => {
     const empty = { crossings: [], secondsInBand: 0, windowEnd: null, sampled: false };

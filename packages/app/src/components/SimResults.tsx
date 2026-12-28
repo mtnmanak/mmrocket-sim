@@ -396,7 +396,8 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
               {b.recoveryMass != null && (
                 <>{' '}· recovery weight {fmtSi('mass', mass, b.recoveryMass)} <UnitChip quantity="mass" /></>
               )}
-              {b.deployments.length === 0 && !(b.flightEnd === 'airborne' && b.recoveryFitted) && (
+              {b.openedBeforeSeparation && <span className="simdet-comments">{' \u00b7 Recovery device opened before separation.'}</span>}
+              {b.deployments.length === 0 && !b.openedBeforeSeparation && !(b.flightEnd === 'airborne' && b.recoveryFitted) && (
                 <span className="simdet-comments"> · {b.recoveryFitted
                   ? b.flightEnd === 'ground-separation' ? 'recovery device never opened before touchdown' : 'recovery device never opened'
                   : 'no recovery device'}{b.tumbles ? ' (tumbles)' : ''}</span>

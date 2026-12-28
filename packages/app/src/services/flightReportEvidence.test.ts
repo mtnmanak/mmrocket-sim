@@ -54,7 +54,7 @@ function motor(label: string, peak: number, burn: number, delay = 0, highPower =
 }
 
 async function fly(tree: RocketTree, assigned: [string, MountMotor][], conditions: LaunchConditions = launch,
-  armingAltitudeM?: number) {
+  armingAltitudeM?: number, editTrace?: (result: FlightResult) => void) {
   const { OrkRocket } = await import('@online-openrocket/engine');
   const builtTree = engineTree(tree);
   const rocket = OrkRocket.buildTree(builtTree);
@@ -66,10 +66,11 @@ async function fly(tree: RocketTree, assigned: [string, MountMotor][], condition
       rocket.setMotorIgnitionById(id, mm.ignition.event, mm.ignition.delay);
     }
     const result = rocket.simulate(simOptions);
+    editTrace?.(result);
     const [primaryMountId, primary] = assigned[0]!;
     const run = buildSimRun({ result, info: rocket.staticInfo(), motor: primary.spec, launch: conditions,
       rocketName: 'Report evidence', execMs: 0, advisoryTree: tree, advisoryMotors: assigned, primaryMountId, delayResolution,
-      flownRecovery: flownRecoveryDevices(builtTree),
+      flownRecovery: flownRecoveryDevices(builtTree), windReserveRocket: rocket,
       ...(armingAltitudeM === undefined ? {} : { advisoryLimits: { armingAltitudeM } }) });
     const flight = { result, usedSupersonic: false, execMs: 0, flownDelayS: primary.spec.ejectionDelay, delayResolution };
     return { result, run, simOptions, flight, primaryMountId };
@@ -128,6 +129,32 @@ it('S7a-3, S7a-4 and S7a-5 withhold a new high at cutoff after an earlier apogee
   expect(reachedApogee(laterDescent.result)).toBe(true);
   expect(reachedApogeeAt(laterDescent.run)).toBeGreaterThan(second);
   expect(reachedApogee(coast.result)).toBe(true);
+
+  const laterStart = earlier.time + 0.5;
+  const gentle = motor('Second', 65, 1.5, laterStart);
+  const below = await fly(tree, [first, ['second motor', gentle]], { ...vertical, maxFlightTimeS: laterStart + 0.2 });
+  expect(below.result.series['Vz']?.at(-1)).toBeGreaterThan(0);
+  expect(below.result.series.altitude.at(-1)).toBeLessThan(below.result.summary.maxAltitude);
+  expect.soft(below.run.mainFlightEvents).toEqual({ apogee: false, landing: false });
+  expect.soft(reachedApogeeAt(below.run)).toBeNull();
+  expect.soft(barometricApogee(below.result)).toBeNull();
+}, 30000);
+
+it('keeps an apogee recorded just before cutoff and during a gusty drogue descent', async () => {
+  const body = airframe('upper motor');
+  body.children!.push({ type: 'parachute', id: 'drogue', diameter: 0.15, deployEvent: 'apogee' });
+  const tree = { components: [sustainer(body)] };
+  const assigned: [string, MountMotor][] = [['upper motor', motor('Upper test', 95, 1)]];
+  const conditions = { ...launch, windAverage: 2, windStdDev: 15 };
+  const completed = await fly(tree, assigned, conditions);
+  const apogee = completed.result.events.find(e => e.type === 'APOGEE')!.time;
+  const near = await fly(tree, assigned, { ...conditions, maxFlightTimeS: apogee + 0.01 });
+  expect(near.result.events.some(e => e.type === 'APOGEE')).toBe(true);
+  expect(near.run.mainFlightEvents).toEqual({ apogee: true, landing: false });
+  const descent = await fly(tree, assigned, { ...conditions, maxFlightTimeS: apogee + 1 });
+  expect(descent.result.events.some(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT')).toBe(true);
+  expect(descent.result.series['Vz']?.at(-1)).toBeLessThan(0);
+  expect(descent.run.mainFlightEvents).toEqual({ apogee: true, landing: false });
 }, 30000);
 
 it('recognizes a last sample at the peak when vertical speed reaches zero', () => {
@@ -263,10 +290,29 @@ it('moves recovery ownership to the branch produced by a later split', async () 
   const membership = branchStages(tree, result);
   expect(membership.membership.get(middle!)?.initial).toEqual(['Middle', 'Bottom']);
   expect(membership.carrier.get('Bottom')).toBe(lower);
-  expect(run.branches?.[0]).toMatchObject({ stageId: 'Middle', recoveryFitted: false, highPower: true });
+  expect(run.branches?.[0]).toMatchObject({ stageId: 'Middle', recoveryFitted: false, highPower: false });
   expect(run.branches?.[1]).toMatchObject({ stageId: 'Bottom', recoveryFitted: true, highPower: true });
   expect(run.comments).toContain('Bottom: \u201cBottom chute\u201d did not open in flight');
   expect(run.comments).not.toContain('Middle: \u201cBottom chute\u201d did not open in flight');
+  const birth = middle!.events.find(e => e.type === 'STAGE_SEPARATION')!;
+  middle!.events.push({ ...birth, time: birth.time + 0.2 });
+  expect(branchStages(tree, result).membership.has(middle!)).toBe(false);
+}, 30000);
+
+it('grades the detached core at landing using its own motor after the high-power strap-ons leave', async () => {
+  const core = stage('Core', airframe('core motor'), 'launch', 0.8);
+  core.children![0]!.children!.push(ring('Strap-ons', 1.1));
+  const tree = { components: [sustainer(), core] };
+  const { result, run } = await fly(tree, [['upper motor', motor('Upper test', 95, 1)],
+    ['core motor', motor('F test', 70, 0.7)], ['Strap-ons motor', motor('H test', 100, 0.75, 0, true)]]);
+  const [coreTrace, ringTrace] = boosterBranches(result);
+  expect(coreTrace?.events.filter(e => e.type === 'STAGE_SEPARATION').map(e => e.sourceId)).toEqual(['Core', 'Strap-ons']);
+  expect(coreTrace?.events.some(e => e.type === 'GROUND_HIT')).toBe(true);
+  expect(ringTrace?.events.some(e => e.type === 'GROUND_HIT')).toBe(true);
+  expect(run.branches?.[0]).toMatchObject({ stageId: 'Core', motorLabel: expect.stringContaining('H test'), highPower: false });
+  expect(run.branches?.[1]).toMatchObject({ stageId: 'Strap-ons', highPower: true });
+  const dangers = flightNotes(run, INITIAL_UNITS).comments.filter(note => note.type === 'booster-no-recovery');
+  expect(dangers.map(note => note.text)).toEqual([expect.stringContaining('Strap-ons has NO recovery device')]);
 }, 30000);
 
 it('S7a-g2 uses the end of the detached ring branch for the lower stage motor', async () => {
@@ -294,7 +340,8 @@ it('BX26-11 retains a completed flight when a late deployment aborts after touch
   const completed = await fly(tree, [first, ['late motor', motor('Late', 5, 1, 300)]], { ...launch, maxFlightTimeS: 40 });
   const ground = completed.result.events.find(e => e.type === 'GROUND_HIT')!.time;
   body.children!.at(-1)!.deployDelay = ground + 0.7;
-  const { result, run } = await fly(tree, [first, ['late motor', motor('Late', 5, 1, ground + 0.2)]]);
+  const late: [string, MountMotor] = ['late motor', motor('Late', 5, 1, ground + 0.2)];
+  const { result, run, flight, simOptions, primaryMountId } = await fly(tree, [first, late]);
   const touchdown = result.events.find(e => e.type === 'GROUND_HIT')!;
   const abort = result.events.find(e => e.type === 'SIM_ABORT')!;
   expect(abort?.time).toBeGreaterThan(touchdown.time);
@@ -304,4 +351,82 @@ it('BX26-11 retains a completed flight when a late deployment aborts after touch
   expect(flightStoppedEarly(result)).toBe(false);
   expect(runStoppedEarly(run)).toBe(false);
   expect(run.simWarnings).toContainEqual(expect.objectContaining({ key: 'EventAfterLanding' }));
+  expect(completed.run.burnoutMass).toBeGreaterThan(0);
+  expect.soft(run.burnoutMass).toBeCloseTo(completed.run.burnoutMass!, 8);
+  expect(completed.run.recoveryEvents).toHaveLength(1);
+  expect.soft(run.recoveryEvents).toEqual(completed.run.recoveryEvents);
+  expect(completed.run.optimumDelayS).toBeGreaterThan(0);
+  expect.soft(run.optimumDelayS).toBeCloseTo(completed.run.optimumDelayS!, 8);
+  expect(completed.run.railProfile).toBeDefined();
+  expect.soft(run.railProfile).toEqual(completed.run.railProfile);
+  expect(completed.run.windAngleReserve).toBeDefined();
+  expect.soft(run.windAngleReserve).toEqual(completed.run.windAngleReserve);
+  expect.soft(await flyFinishComparison(tree, flight, {
+    assigned: [first, late], hardware: undefined, refusedMountIds: [], primaryMountId, simOptions,
+    fly: { hybrid: false, supersonic: false, kbf: false },
+  })).toBeDefined();
+  expect.soft(flyImpulseBand({ tree, assigned: [first, late], hardware: undefined, refusedMountIds: [],
+    launch, primaryMountId, flight, run })).not.toBeNull();
+}, 30000);
+
+it.each(['lower stage', 'attached ring', 'later split'])('credits an inherited chute on a %s', async carrier => {
+  const middle = stage('Middle', airframe('middle motor'));
+  const bottom = carrier === 'attached ring' ? ring('Bottom', Infinity) : stage('Bottom', airframe('Bottom motor'));
+  const chute: ComponentNode = { type: 'parachute', id: 'bottom-chute', name: 'Bottom | chute',
+    diameter: 0.25, deployEvent: 'apogee' };
+  bottom.children![0]!.children!.push(chute);
+  if (carrier === 'attached ring') middle.children![0]!.children!.push(bottom);
+  const tree = { components: [sustainer(), middle, ...(carrier === 'attached ring' ? [] : [bottom])] };
+  const assigned: [string, MountMotor][] = [['upper motor', motor('Upper test', 95, 1)],
+    ['middle motor', motor('Middle test', 70, 1, 0, true)], ['Bottom motor', motor('Bottom test', 55, 1, 0, true)]];
+  const intact = await fly(tree, assigned);
+  const apogee = intact.result.events.find(e => e.type === 'APOGEE')!.time;
+  Object.assign(middle, { separationEvent: 'launch', separationDelay: apogee + 0.5 });
+  if (carrier === 'later split') Object.assign(bottom, { separationEvent: 'launch', separationDelay: apogee + 1 });
+  const { result, run } = await fly(tree, assigned);
+  const [branch] = boosterBranches(result).slice(-1);
+  expect(result.events.find(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT' && e.sourceId === chute.id)?.time)
+    .toBeLessThan(branch!.events.find(e => e.type === 'STAGE_SEPARATION')!.time);
+  expect(branch?.events.some(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT' && e.sourceId === chute.id)).toBe(false);
+  expect(branch?.events.some(e => e.type === 'GROUND_HIT')).toBe(true);
+  expect.soft(run.comments).not.toContain('Bottom / chute\u201d did not open in flight');
+  expect.soft(run.branches?.at(-1)).toMatchObject({ recoveryFitted: true, openedBeforeSeparation: true });
+  expect.soft(run.commentTypes).not.toContain('booster-recovery-never-opened');
+}, 30000);
+
+it('does not assign a lower stage to the sustainer when a detached trace cannot be identified', async () => {
+  const middle = stage('Middle', airframe('middle motor'), 'launch', 1.3);
+  const lower = stage('Lower', airframe('lower motor'));
+  lower.children![0]!.children!.push({ type: 'parachute', id: 'lower-chute', name: 'Lower chute',
+    diameter: 0.3, deployEvent: 'launch', deployDelay: 300 });
+  const tree = { components: [sustainer(), middle, lower] };
+  const { result, run } = await fly(tree, [['upper motor', motor('Upper test', 95, 1)],
+    ['middle motor', motor('Middle test', 70, 1)], ['lower motor', motor('Lower test', 55, 1)]],
+  launch, undefined, trace => {
+    for (const branch of [trace, ...trace.branches ?? []]) {
+      branch.events = branch.events.filter(e => e.type !== 'STAGE_SEPARATION');
+    }
+  });
+  const ownership = branchStages(tree, result);
+  expect.soft(ownership.stagesAt(result)).toEqual(['Upper']);
+  expect.soft([...ownership.carrier.keys()]).toEqual(['Upper']);
+  expect.soft(ownership.membership.has(boosterBranches(result)[0]!)).toBe(false);
+  expect.soft(run.comments).not.toContain('Lower chute\u201d did not open in flight');
+}, 30000);
+
+it('checks arming height using only the detached booster flight', async () => {
+  const lower = stage('Lower', airframe('lower motor'));
+  lower.children![0]!.children!.push({ type: 'parachute', id: 'lower-chute', diameter: 0.3, deployEvent: 'apogee' });
+  const tree = { components: [sustainer(), lower] };
+  const assigned: [string, MountMotor][] = [['upper motor', motor('Upper test', 95, 1)],
+    ['lower motor', motor('Lower test', 60, 1)]];
+  const intact = await fly(tree, assigned);
+  const apogee = intact.result.events.find(e => e.type === 'APOGEE')!.time;
+  Object.assign(lower, { separationEvent: 'launch', separationDelay: apogee + 2 });
+  const arming = intact.run.maxAltitude - 3;
+  const { result, run } = await fly(tree, assigned, launch, arming);
+  const [branch] = boosterBranches(result);
+  expect(Math.max(...branch!.series.altitude)).toBeGreaterThan(arming);
+  expect(run.branches?.[0]?.apogee).toBeLessThan(arming);
+  expect(run.comments).toMatch(/Lower: Apogee .* below your arming altitude/);
 }, 30000);

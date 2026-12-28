@@ -41,6 +41,12 @@ export function branchLandings<T extends { events?: readonly FlightEvent[] }>(br
   return landings;
 }
 
+/** An abort after touchdown cannot invalidate the completed flight. */
+export function abortBeforeLanding(events: readonly FlightEvent[],
+  landing = events.find(event => event.type === 'GROUND_HIT')?.time) {
+  return events.find(event => event.type === 'SIM_ABORT' && (landing === undefined || event.time < landing));
+}
+
 // N004: NAR Model Rocket Safety Code §9 (Launch Site), NAR High Power Rocket
 // Safety Code §9 (Flight Safety): no launch above 20 mph. Tripoli Unified
 // Safety Code §9-3: no launch when sustained surface winds exceed 20 MPH.
@@ -264,7 +270,10 @@ export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly Cha
   const unnamedSeparations = new Set<string>();
   let anyUnnamedSeparation = false;
   let firstSeparatedRank = Infinity;
-  const branches = [result, ...boosterBranches(result)].map(({ events }, index) => {
+  const tracks = [result, ...boosterBranches(result)];
+  const landings = branchLandings(tracks);
+  const branches = tracks.map((track, index) => {
+    const { events } = track;
     const cuts = events.flatMap((event, i) => event.type === 'STAGE_SEPARATION'
       ? [{ event, i, stage: stageOrder.get(event.sourceId ?? '') }] : []);
     // The detached branch records its own separation first. Earlier events
@@ -317,9 +326,9 @@ export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly Cha
       }
       return known ? true : undefined;
     };
-    return { events, carries, autoUsesCharge, aborted: events.some(event => event.type === 'SIM_ABORT') };
+    return { events, carries, autoUsesCharge, abort: abortBeforeLanding(events, landings.get(track)?.time) };
   });
-  for (const { events, carries, autoUsesCharge, aborted } of branches) {
+  for (const { events, carries, autoUsesCharge, abort } of branches) {
     for (const [i, event] of events.entries()) {
       const { type, sourceId, motorMountId } = event;
       if (type === 'RECOVERY_DEVICE_DEPLOYMENT' && sourceId !== undefined) deployed.add(sourceId);
@@ -335,7 +344,7 @@ export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly Cha
         firstSeparatedRank = Math.min(firstSeparatedRank, stageOrder.get(sourceId ?? '') ?? Infinity);
       }
       if (motorMountId === undefined || !(type === 'EJECTION_CHARGE'
-        || (type === 'BURNOUT' && !aborted && plugged.has(motorMountId)))) continue;
+        || (type === 'BURNOUT' && !abort && plugged.has(motorMountId)))) continue;
       for (const kind of ['recovery', 'separation', 'ignition'] as const) {
         const scope = sourceScope(motorMountId, kind);
         if (scope === undefined) continue;
@@ -376,7 +385,7 @@ export function pluggedChargeFlightAdvice(tree: RocketTree, motors: readonly Cha
     // known to exclude the target never counts). Naming the plug as the cause needs affirmative ownership, below.
     return missed && reaches(target, 'BURNOUT', false) && !reaches(target, 'EJECTION_CHARGE');
   });
-  const missingStageTriggers = separations.length && landed && !branches[0]?.aborted
+  const missingStageTriggers = separations.length && landed && !branches[0]?.abort
     ? separationTriggerFailures(tree, motors, separations).flatMap(stage => {
       // A recorded ignition (or evidence of a burn) takes precedence over the static prediction.
       if (stage.cause === 'plugged' || litStages.has(stage.id) || !stayedAttached(stage)) return [];
@@ -442,12 +451,12 @@ export function flightLimitAdvice(result: FlightResult, rawLimits: FlightAdvisor
     const valid = (values ?? []).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
     return valid.length ? valid.reduce((max, v) => Math.max(max, v)) : null;
   };
-  const flights = [{ name: 'Flight', series: result.series, events: result.events,
-    apogee: result.summary.maxAltitude, mach: result.summary.maxMachNumber },
+  const flights = [{ name: 'Flight', series: result.series, events: result.events, split: undefined,
+    mach: result.summary.maxMachNumber },
   ...boosterBranches(result).map(b => ({ name: b.name, series: b.series, events: b.events,
-    apogee: peak(b.series.altitude), mach: peak(b.series.mach) }))];
+    split: b.events.find(e => e.type === 'STAGE_SEPARATION'), mach: peak(b.series.mach) }))];
   const landings = branchLandings(flights);
-  for (const flight of flights) {
+  for (const [index, flight] of flights.entries()) {
     const context = `${noteField(configuration)} — ${noteField(flight.name)}`;
     if (limits.maxAirspeedMs !== undefined) {
       const peak = peakAirspeed(flight.series);
@@ -483,17 +492,25 @@ export function flightLimitAdvice(result: FlightResult, rawLimits: FlightAdvisor
           + 'If recovery depends on these electronics, they may not be armed when needed and recovery may fail. This comparison does not prove the electronics armed.', level: 'caution' });
       }
     };
-    const groundTime = landings.get(flight)?.time;
-    const aborted = flight.events.some(e => e.type === 'SIM_ABORT' && (groundTime === undefined || e.time < groundTime));
+    const landing = landings.get(flight);
+    const groundTime = landing?.time;
+    const since = flight.split?.time ?? -Infinity;
+    const aborted = abortBeforeLanding(flight.events, groundTime);
+    const apogee = recordedPeak(flight, since, groundTime !== undefined);
+    const recordedApogee = flight.events.some(e => e.type === 'APOGEE');
+    const completedBooster = !!flight.split && !!landing && !landing.inherited;
     // N010: an incomplete flight cannot establish its final maximum, even
     // when finite AGL samples and an apogee event were recorded before abort.
     if (aborted) check('apogee', 'Apogee', null, 'the simulation aborted, so the final flight maximum is not established');
-    else if (!flight.events.some(e => e.type === 'APOGEE')) {
-      check('apogee', 'Apogee', null, 'no apogee event was recorded, so the flight maximum is not established');
-    } else if (recordedPeak(flight, -Infinity, groundTime !== undefined).stillClimbing) {
+    else if (apogee.stillClimbing && recordedApogee) {
       check('apogee', 'Apogee', null, 'the recording ended while the rocket was still climbing. Check Maximum flight time and fly again');
-    } else check('apogee', 'Apogee', flight.apogee);
-    for (const event of flight.events.filter(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT'
+    } else if (!recordedApogee && !completedBooster) {
+      check('apogee', 'Apogee', null, 'no apogee event was recorded, so the flight maximum is not established');
+    } else {
+      const height = index === 0 ? result.summary.maxAltitude : landing?.inherited ? null : apogee.altitude;
+      check('apogee', 'Apogee', height);
+    }
+    for (const event of flight.events.filter(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT' && e.time >= since
       && (groundTime === undefined || e.time < groundTime))) {
       const matches = nodes.filter(n => ['parachute', 'streamer'].includes(n.type)
         && (event.sourceId ? n.id === event.sourceId : n.name === event.source));
@@ -506,7 +523,7 @@ export function flightLimitAdvice(result: FlightResult, rawLimits: FlightAdvisor
         if (hi > 0) {
           const t0 = flight.series.time[hi - 1], t1 = flight.series.time[hi];
           const h0 = flight.series.altitude?.[hi - 1], h1 = flight.series.altitude?.[hi];
-          if (typeof t0 === 'number' && typeof t1 === 'number' && t1 > t0
+          if (typeof t0 === 'number' && typeof t1 === 'number' && t0 >= since && t1 > t0
             && typeof h0 === 'number' && typeof h1 === 'number' && Number.isFinite(h0) && Number.isFinite(h1)) {
             altitude = h0 + (h1 - h0) * (event.time - t0) / (t1 - t0);
           }
