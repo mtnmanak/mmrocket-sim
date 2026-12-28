@@ -15,6 +15,28 @@ export function validStatedGuides(value: unknown): value is StatedGuide[] {
 /** Compare guides at the same 0.01 mm precision used to corroborate their units. */
 export const sameRktGuideLength = (a: number, b: number): boolean => Math.abs(a - b) * 1000 <= 0.01;
 
+/** Keep an example of each length before spending the remaining slots on repeats. */
+export function limitStatedGuides(guides: StatedGuide[]): { guides: StatedGuide[]; note?: ImportNote } {
+  if (guides.length <= MAX_STATED_GUIDES) return { guides };
+  const distinct: StatedGuide[] = [];
+  const repeats: StatedGuide[] = [];
+  for (const guide of guides) {
+    const length = guide.lengthM;
+    if (distinct.some(first => length === null || first.lengthM === null
+      ? length === first.lengthM : sameRktGuideLength(length, first.lengthM))) repeats.push(guide);
+    else distinct.push(guide);
+    if (distinct.length === MAX_STATED_GUIDES) break;
+  }
+  const kept = new Set([...distinct, ...repeats.slice(0, MAX_STATED_GUIDES - distinct.length)]);
+  return {
+    guides: guides.filter(guide => kept.has(guide)),
+    note: {
+      kind: 'I24.guide-record-limit', tier: 'caution',
+      text: `The app kept guide length information from ${kept.size} of ${guides.length} simulations in this configuration. Check the original guide lengths and set Rod length before flying.`,
+    },
+  };
+}
+
 export function rktGuideLengthText(metres: number): string {
   return noticeQuantity('length', metres, 'm', { digits: 6, otherUnit: 'ft', otherDigits: 4 });
 }

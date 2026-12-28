@@ -2199,6 +2199,24 @@ it('Dec21:S1d-4 labels the diameter of the Batch candidate when another diameter
   for (const name of scoped) expect(labels()).not.toContain(name);
 });
 
+it('BL-4 uses the imported motor maker in the Results delay table and curve label', () => {
+  const motor = testMotor(false, 5);
+  const ex = { ...motor, meta: { ...motor.meta, motorId: 'ex:hypertek' } };
+  const saved: SimRun = { ...run(), manufacturer: 'EX', motorDisplayManufacturer: 'HyperTEK (EX)',
+    batchMounts: [
+      { mountId: 'a', mountName: 'Core', motor: 'G100', role: 'candidate', count: 1 },
+      { mountId: 'b', mountName: 'Side', motor: 'G100', role: 'kept', count: 1 },
+    ],
+    delayResolution: testResolution([['a', ex], ['b', ex]], [5, 5]),
+    flownCurves: [{ mount: 'Side', motor: 'G100', impulseNs: 40, catalogueImpulseNs: null,
+      catalogueRatio: null, source: 'Imported .eng curve' }],
+  };
+  render(<SimRunDetails run={saved} />);
+  expect(host.textContent).toContain('Flown curve for HyperTEK (EX) G100 (Side)');
+  const delayRows = host.querySelectorAll<HTMLTableRowElement>('[aria-label="Per-mount ejection delays"] tbody tr');
+  expect([...delayRows].map(row => row.cells[1]?.textContent)).toEqual(['HyperTEK (EX) G100', 'HyperTEK (EX) G100']);
+});
+
 it('uses the report opening threshold in mph role guidance', () => {
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { velocity: 'mph' } }));
   render(<SimRunDetails run={run()} />);

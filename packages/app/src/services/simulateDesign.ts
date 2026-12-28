@@ -3,6 +3,7 @@ import { noteField, noteText } from './noteField.js';
 import { rocketDisplayName } from './fileName.js';
 import { configurationMotorLabel, displayMotorManufacturer, flownMotorLabel, type MotorDbEntry } from './motorDb.js';
 import { labelCatalogue, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
+import { recordedExManufacturer } from './batchLoadout.js';
 import { installedMounts } from './flightRunner.js';
 import { firingMotors, flownCurveReports, ignitionEvidence } from './flownCurves.js';
 import { recordFlightOverrides, type RecordedFlightOverride } from './flightOverrideSummary.js';
@@ -240,13 +241,18 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const motorDisplayManufacturer = primary.meta.manufacturer === 'EX' && displayMaker !== 'EX' && displayMaker !== ''
     ? displayMaker : undefined;
   const stoppedEarly = flightStoppedEarly(res);
-  const frozenMounts = installedNames ? installed.map(([id, motor], i) => ({
-    mountId: id, mountName: mountNames[id]!, role: id === reportedId ? 'candidate' as const : 'kept' as const,
-    motor: installedNames[i]!, count: mountMotorCount(tree, id),
-    ...(!firingIds.has(id) ? { ignition: ignition.afterLanding.has(id) ? 'after-landing' as const
-      : stoppedEarly && !knownUnlitIgnition(motor.ignition.event, !hasIgnitionSourceStage(tree, id))
-        ? 'flight-stopped' as const : 'never' as const } : {}),
-  })) : undefined;
+  const frozenMounts = installedNames ? installed.map(([id, motor], i) => {
+    const entry = purchasedEntries[i]!;
+    const maker = recordedExManufacturer(entry.manufacturerAbbrev, displayMotorManufacturer(entry));
+    return {
+      mountId: id, mountName: mountNames[id]!, role: id === reportedId ? 'candidate' as const : 'kept' as const,
+      motor: installedNames[i]!, count: mountMotorCount(tree, id),
+      ...(maker === undefined ? {} : { motorDisplayManufacturer: maker }),
+      ...(!firingIds.has(id) ? { ignition: ignition.afterLanding.has(id) ? 'after-landing' as const
+        : stoppedEarly && !knownUnlitIgnition(motor.ignition.event, !hasIgnitionSourceStage(tree, id))
+          ? 'flight-stopped' as const : 'never' as const } : {}),
+    };
+  }) : undefined;
   // Per-stage motor info so booster branches can be safety-checked
   // (a chuteless booster above the high-power line must warn). The branch
   // naming rule, and the reason it is not simply the stage's name, lives

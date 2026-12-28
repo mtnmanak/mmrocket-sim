@@ -62,7 +62,7 @@ import { knownIgnitionEvent } from './ignitionEvent.js';
 import { refuseOversizedForeignXml, rocksimStageCount, rktSiblingTubePair, type RktTubeSiblings } from './foreignPartPrecount.js';
 import { readAuditMasses } from './preflightAudit.js';
 import { flownCanopyVent } from '../tree/canopyVent.js';
-import { MAX_STATED_GUIDES, rktGuideLengthText, sameRktGuideLength, usableRktGuideLength } from './statedGuides.js';
+import { limitStatedGuides, rktGuideLengthText, sameRktGuideLength, usableRktGuideLength } from './statedGuides.js';
 
 export const MAX_RKT_SIMULATION_RECORDS = 4096;
 const MAX_RKT_NOTE_NAME = 256;
@@ -3758,12 +3758,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     if (hasUsableGuide && simulation !== null) {
       const folded = foldedSources.get(config)!;
       const sources = [simulation, ...folded.map(source => source.number)];
-      config.statedGuides = sources.slice(0, MAX_STATED_GUIDES)
-        .map(number => ({ simulation: number, lengthM: guides[number - 1]!.metres ?? null }));
-      // S1b-8: this is a limit of the configuration's evidence, independent of the launch settings applied.
-      const omitted = sources.length - MAX_STATED_GUIDES;
-      if (omitted > 0) cautionNote(site.notes, 'I24.guide-record-limit',
-        `This configuration stands for ${sources.length} RockSim simulations. The app compares the guide lengths of the first ${MAX_STATED_GUIDES} only. Check the guide length of the other ${omitted === 1 ? 'one' : omitted} before flying.`);
+      const limited = limitStatedGuides(sources.map(number => ({ simulation: number, lengthM: guides[number - 1]!.metres ?? null })));
+      config.statedGuides = limited.guides;
+      if (limited.note) flagNote(site.notes, limited.note);
     }
     chargeNoteLines(site.notes);
     configNotes[config.id] = [...new Set([...configNotes[config.id]!, ...site.notes])];

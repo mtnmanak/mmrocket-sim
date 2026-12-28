@@ -245,7 +245,8 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
     && value !== false && value !== 'caution' && value !== 'under' && value !== 'over' && value !== 'short-ok' ? null : value;
   const safeDeployment = visibleCheck(deploymentVerdict(run));
   const motorScope = motorCountScope(run);
-  const reportedMotor = open ? reportedLaunchMotor(displayRunLoadout(run)) : '';
+  const displayedRun = displayRunLoadout(run);
+  const reportedMotor = open ? reportedLaunchMotor(displayedRun) : '';
   const mixedBatch = run.motorConfig?.startsWith('mixed ') === true;
   const candidateOnly = open && !mixedBatch && hasKeptBatchMotors(run);
   const motorMetadataLabel = (label: string) => candidateOnly ? `${label} (Batch candidate)`
@@ -316,7 +317,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
           {' '}Higher thrust <strong>{altitude(impulseBand.higherThrustApogeeM)}</strong>
         </>}
       </p>}</div>
-      {Array.isArray(run.flownCurves) && run.flownCurves.map((curve, i) => {
+      {Array.isArray(displayedRun.flownCurves) && displayedRun.flownCurves.map((curve, i) => {
         const { label, impulse, detail } = flownCurveDisplay(curve);
         return <p className="comp-stats" key={i}>{label} <strong>{impulse}</strong>{detail}</p>;
       })}
@@ -335,7 +336,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
           : 'Re-fly this design to download its raw flight data — time series aren’t saved with run history.'}
       </p>
       {unavailableDelay ? <p className="simdet-delay">{unavailableDelay}</p>
-        : validDelays ? <MountDelayReport resolution={run.delayResolution} run={run} mountOrder={mountOrder} />
+        : validDelays ? <MountDelayReport resolution={run.delayResolution} run={displayedRun} mountOrder={mountOrder} />
         : invalidDelays ? <p className="simdet-delay">Per-mount delays unavailable because the saved record is invalid or incomplete.</p> : null}
       {!unavailableDelay && scalarState && <p className="simdet-delay">Primary motor ejection delay: {scalarState}</p>}
       {!unavailableDelay && !scalarState && !validDelays && (Number.isFinite(run.optimumDelayS) || Number.isFinite(run.recommendedDelayS)) && (

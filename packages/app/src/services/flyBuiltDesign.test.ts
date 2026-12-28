@@ -8,7 +8,8 @@ import type {
 } from '@online-openrocket/engine';
 import { hasSurfaceFinish } from '../tree/schema.js';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
-import { configurationMotorLabel, flownMotorLabel } from './motorDb.js';
+import { configurationMotorLabel, displayMotorManufacturer, flownMotorLabel } from './motorDb.js';
+import { recordedExManufacturer } from './batchLoadout.js';
 import { exToMotorSpec, parseEng } from './exMotors.js';
 import { labelCatalogue, motorLabelEntry, recordedLoadoutMotorNames } from './motorLabels.js';
 import { validDelayResolution } from './autoDelaySolver.js';
@@ -704,10 +705,15 @@ async function referenceLaunch(x: {
     return { ...motorLabelEntry(mm), flownDelay: delay === 'plugged' ? Infinity : delay ?? NaN };
   }));
   const names = mountNamesOf(mounts);
-  const batchMounts = labels ? installed.map(([id, mm], i) => ({
-    mountId: id, mountName: names[id]!, role: id === leadId ? 'candidate' as const : 'kept' as const,
-    motor: labels[i]!, count: mountMotorCount(tree, id), ...(unlit(id, mm) ? { ignition: 'never' as const } : {}),
-  })) : undefined;
+  const batchMounts = labels ? installed.map(([id, mm], i) => {
+    const entry = motorLabelEntry(mm);
+    const maker = recordedExManufacturer(entry.manufacturerAbbrev, displayMotorManufacturer(entry));
+    return {
+      mountId: id, mountName: names[id]!, role: id === leadId ? 'candidate' as const : 'kept' as const,
+      motor: labels[i]!, count: mountMotorCount(tree, id), ...(unlit(id, mm) ? { ignition: 'never' as const } : {}),
+      ...(maker === undefined ? {} : { motorDisplayManufacturer: maker }),
+    };
+  }) : undefined;
   const named = ([id, mm]: readonly [string, MountMotor]) => {
     const delay = delayResolution.mounts.find(record => record.mountId === id)?.flownDelay;
     const label = flownMotorLabel(motorLabelEntry(mm), delay === 'plugged' ? Infinity : delay ?? NaN);
@@ -1046,6 +1052,48 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
       withMotors: true, appVersion: 'test', run: saved, changedSince: [] });
     expect(print).toContain('HyperTEK (EX) G100');
     const legacy = { ...saved, motorDisplayManufacturer: undefined };
+    expect(historyMotorLabel(saved)).toBe(historyMotorLabel(legacy));
+    expect(runsToTable([saved])).toEqual(runsToTable([legacy]));
+    expect(runsToCsv([saved])).toBe(runsToCsv([legacy]));
+  }, 30000);
+
+  it.each([1019, 1020])('BL-4 keeps the multi-mount report with a %i-character imported maker', async makerLength => {
+    const { tree, targetMountIds: [first, second] } = separateRing();
+    const ex = parseEng(`G100 18 70 5 0.01 0.025 ${'A'.repeat(makerLength)}\n0 0\n0.1 100\n1 0\n`)[0]!;
+    const motor = mm('G100-5', { spec: exToMotorSpec(ex, 5),
+      meta: { label: 'G100-5', manufacturer: 'EX', exMotorId: ex.motorId } });
+    const { out, built } = await bothWays(blank(tree, { [first!]: motor, [second!]: motor }), CLASSIC);
+    expect(out.run.motorDisplayManufacturer?.length).toBe(makerLength === 1019 ? 1024 : undefined);
+    addRuns([out.run]);
+    const saved = loadRuns()[0]!;
+    expect.soft(saved.motorDisplayManufacturer?.length).toBe(makerLength === 1019 ? 1024 : undefined);
+    expect.soft(formatRunLabel(saved)).toContain('G100 in MMT 1, MMT 2');
+    expect.soft(flightMotorSummary(saved)).toContain('G100 in MMT 1, MMT 2');
+    expect(designPrintHtml({ tree, info: built.info, units: INITIAL_UNITS, radiusMode: 'diameter',
+      withMotors: true, appVersion: 'test', run: saved, changedSince: [] })).toContain('G100 in MMT 1, MMT 2');
+  }, 30000);
+
+  it('BL-4 groups matching EX motors and keeps a different EX maker through Launch and reload', async () => {
+    const { tree, targetMountIds: [first, second, third] } = separateRing();
+    const makeMotor = (maker: string, thrust: number) => {
+      const ex = parseEng(`G100 18 70 5 0.01 0.025 ${maker}\n0 0\n0.1 ${thrust}\n1 0\n`)[0]!;
+      return mm('G100-5', { spec: exToMotorSpec(ex, 5),
+        meta: { label: 'G100-5', manufacturer: 'EX', exMotorId: ex.motorId } });
+    };
+    const hyper = makeMotor('HyperTEK', 100);
+    const other = makeMotor('Other', 95);
+    const { out, built } = await bothWays(blank(tree, { [first!]: hyper, [second!]: hyper, [third!]: other }), CLASSIC);
+    addRuns([out.run]);
+    const saved = loadRuns()[0]!;
+    expect.soft(formatRunLabel(saved)).toMatch(/HyperTEK \(EX\) G100(?: \(\d+\))? in MMT 1, MMT 2; Other \(EX\) G100(?: \(\d+\))? in MMT 3/);
+    expect.soft(flightMotorSummary(saved)).toContain('Other (EX) G100');
+    const print = designPrintHtml({ tree, info: built.info, units: INITIAL_UNITS, radiusMode: 'diameter',
+      withMotors: true, appVersion: 'test', run: saved, changedSince: [] });
+    expect.soft(print).toMatch(/<td>Other \(EX\) G100(?: \(\d+\))?<\/td>/);
+    expect.soft(print).toMatch(/Flown curve for HyperTEK \(EX\) G100(?: \(\d+\))? \(MMT 2\)/);
+    expect.soft(print).not.toContain('Other motor:');
+    const legacy = { ...saved, batchMounts: saved.batchMounts?.map(mount => ({ ...mount, motorDisplayManufacturer: undefined })) };
+    expect.soft(formatRunLabel(legacy)).toMatch(/HyperTEK \(EX\) G100(?: \(\d+\))? in MMT 1, MMT 2; EX G100/);
     expect(historyMotorLabel(saved)).toBe(historyMotorLabel(legacy));
     expect(runsToTable([saved])).toEqual(runsToTable([legacy]));
     expect(runsToCsv([saved])).toBe(runsToCsv([legacy]));

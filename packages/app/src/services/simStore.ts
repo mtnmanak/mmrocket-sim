@@ -19,7 +19,7 @@ import { DISPLAY_NAME } from '../tree/schema.js';
 import { PAD_GUST_SETTING_LABEL, relativeWindDirection, validWindLevels, validWindProfileSource } from './windProfile.js';
 import { batchLoadoutText, batchOtherMountsText, candidateDelayText, completeFlightMotorCount, flownLoadoutText, keptBatchMotorLabels,
   launchMountCountsMatch, motorCountScope, motorIdScope, mountLoadoutText, namedBatchMounts, oversizedBatchMounts, reportedLaunchMotor,
-  runMotorName, batchMotorConfigLabel, validBatchMounts, validBatchTargetMountIds } from './batchLoadout.js';
+  runMotorName, batchMotorConfigLabel, recordedExManufacturer, validBatchMounts, validBatchTargetMountIds } from './batchLoadout.js';
 import { noteField, noteText } from './noteField.js';
 import { guideExitValueSources } from './guideExitValues.js';
 import { validWindAngleReserve } from './windAngleReserve.js';
@@ -205,14 +205,16 @@ export function loadRuns(): SimRun[] {
         delete r.launchGuideDesignValues;
       }
       if (r.guideExitSampleAfterSeparation !== true) delete r.guideExitSampleAfterSeparation;
-      for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'motorDisplayName', 'motorDisplayManufacturer', 'importedRunId', 'delayMountId', 'motorId'] as const) {
+      for (const key of ['motorSetKey', 'designKey', 'conditionsKey', 'motorConfig', 'flightConfig', 'flightConfigId', 'motorType', 'propellant', 'motorCase', 'motorDesignation', 'motorDisplayName', 'importedRunId', 'delayMountId', 'motorId'] as const) {
         if (typeof r[key] !== 'string') delete r[key];
       }
       if (!validConfigId(r.flightConfigId)) delete r.flightConfigId;
       if (!validMotorMountPath(r.mountPath)) delete r.mountPath;
       if (!validRunDesignFingerprint(r.designFingerprint)) delete r.designFingerprint;
       if (r.motorDisplayName !== undefined && !r.motorDisplayName.trim()) delete r.motorDisplayName;
-      if (r.motorDisplayManufacturer !== undefined && !r.motorDisplayManufacturer.trim()) delete r.motorDisplayManufacturer;
+      const maker = recordedExManufacturer(r.manufacturer, r.motorDisplayManufacturer);
+      if (maker === undefined) delete r.motorDisplayManufacturer;
+      else r.motorDisplayManufacturer = maker;
       if (r.importedSummary === true) {
         if (r.importedRunId) r.importedRunId = boundedOrkRunId(r.importedRunId);
         const base = boundedOrkRunId(r.id);
@@ -270,9 +272,19 @@ export function loadRuns(): SimRun[] {
         }
       }
       if (validBatchMounts(r.batchMounts)) {
+        const importedMounts = r.batchMounts.some(mount => mount.motorDisplayManufacturer !== undefined)
+          && validDelayResolution(r.delayResolution)
+          ? new Set(r.delayResolution.mounts.filter(mount => /^(ex:|EX\/)/.test(mount.motorIdentity)).map(mount => mount.mountId))
+          : undefined;
         for (const mount of r.batchMounts) {
           if (!validMotorMountPath(mount.mountPath)) delete mount.mountPath;
           if (!positiveInteger(mount.group)) delete mount.group;
+          if (mount.motorDisplayManufacturer !== undefined) {
+            const maker = recordedExManufacturer(mount.motor !== null && importedMounts?.has(mount.mountId) ? 'EX' : undefined,
+              mount.motorDisplayManufacturer);
+            if (maker === undefined) delete mount.motorDisplayManufacturer;
+            else mount.motorDisplayManufacturer = maker;
+          }
         }
       } else if (r.batchMounts !== undefined) {
         if (completeFlightMotorCount(r) || launchMountCountsMatch(r)) r.completeMotorCount = true;

@@ -96,10 +96,11 @@ it('S1b-8 shows the number of omitted guide records when applying an inactive co
   expect(note.group.lines.some(line => line.kind === 'I24.guide-record-limit')).toBe(false);
   const savedConfigs = snapshot.savedConfigs!;
   expect(savedConfigs[1]?.statedGuides).toHaveLength(MAX_STATED_GUIDES);
+  expect.soft(savedConfigs[1]?.statedGuides).toContainEqual({ simulation: 258, lengthM: 1 });
   const switched = planConfigSwitch({ ...snapshot, savedConfigs, activeConfigId: snapshot.activeConfigId ?? null, unmatchedRefs: {} },
     savedConfigs[1]!, { mass: String, length: String });
   expect(switched.note.group.lines).toContainEqual(expect.objectContaining({ kind: 'I24.guide-record-limit', tier: 'caution',
-    text: 'At file import: This configuration stands for 300 RockSim simulations. The app compares the guide lengths of the first 256 only. Check the guide length of the other 44 before flying.' }));
+    text: 'At file import: The app kept guide length information from 256 of 300 simulations in this configuration. Check the original guide lengths and set Rod length before flying.' }));
 });
 
 it('S1b-9 ignores empty Pro fields and trailing separators in inactive conditions', () => {

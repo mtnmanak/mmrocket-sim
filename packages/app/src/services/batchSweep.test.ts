@@ -1349,8 +1349,29 @@ it('Round 3 names both roles together and never exports the imported real maker'
   expect(out.rows.map(row => row.run!.batchMounts!.map(m => m.motor))).toEqual([
     ['E20', 'E20'], ['Bolt E20', 'Acme E20'], ['E22', 'E20'],
   ]);
-  expect(JSON.stringify(out.rows.map(row => row.run!.batchMounts))).not.toContain('Private maker');
+  const importedRun = out.rows[2]!.run!;
+  expect(flightMotorSummary(importedRun)).toContain('Private maker (EX) E22');
+  expect(runsToCsv([importedRun])).not.toContain('Private maker');
+  expect(JSON.stringify(runsToTable([importedRun]))).not.toContain('Private maker');
 }, 60_000);
+
+it('BL-4 keeps the distinct EX makers of mixed Batch candidates in the flight report', async () => {
+  const ring = separateRing();
+  const candidates = [
+    { ...entry('ex:first', 'EX', 'E20', '5'), realManufacturer: 'First Maker' },
+    { ...entry('ex:second', 'EX', 'E22', '5'), realManufacturer: 'Second Maker' },
+  ];
+  const { rows } = await sweep(input(ring.tree, { ...ring, candidates, autoDelay: false, splits: [batchRingSplits(ring.tree, ring.mounts).halves!] }),
+    { fetchSpec: fetchFrom({ 'ex:first': curve('E20'), 'ex:second': curve('E22', 1.1) }), nozzleFor: nozzles({}) });
+  const mixed = rows.find(row => row.combo)!.run!;
+  const report = flightMotorSummary(mixed);
+  expect(report).toContain('First Maker (EX) E20');
+  expect(report).toContain('Second Maker (EX) E22');
+  const csv = runsToCsv([mixed]);
+  const table = runsToTable([mixed]);
+  expect(csv).not.toMatch(/First Maker|Second Maker/);
+  expect(JSON.stringify(table.rows)).not.toMatch(/First Maker|Second Maker/);
+}, 30_000);
 
 it('records actual ordinary and mixed loadouts in tree order, including kept-never and empty mounts', async () => {
   const tree = clusterRocket('4-ring');

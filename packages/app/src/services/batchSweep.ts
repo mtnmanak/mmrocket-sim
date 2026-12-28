@@ -20,7 +20,7 @@ import { exToMotorSpec, requireListedExMotor, type ExMotor } from './exMotors.js
 import { includedMotorFigures } from './statedLaunchWeight.js';
 import { configurationMotorLabel, displayDesignation, displayMotorManufacturer, fitsMount, flownMotorLabel, getCatalogue, legacyMotorLabel, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
 import { labelCatalogue, loadoutMotorNames, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
-import { batchLoadoutText, keptBatchMotorLabels, mountLoadoutGroups, mountLoadoutText, namedBatchMounts, nonFlightDelayLabels, validBatchMounts } from './batchLoadout.js';
+import { batchLoadoutText, keptBatchMotorLabels, mountLoadoutGroups, mountLoadoutText, namedBatchMounts, nonFlightDelayLabels, recordedExManufacturer, validBatchMounts } from './batchLoadout.js';
 import { delayPolicy, policyDelayOptions } from './motorDelayPolicy.js';
 import { defaultDelay, fetchMotorSpec, requireCurveBundle, type TcMotor } from './thrustcurve.js';
 import { motorIdentity, shiftMotorMass } from './hardwareMass.js';
@@ -1183,6 +1183,7 @@ async function runOwnedBatchSweep(
         ...meta, label: '', motorId: overrideFor(assignedMotorIds, id) ?? meta?.motorId,
       } }, catalogue) : undefined;
       const entry = candidate ?? loaded;
+      const maker = entry && recordedExManufacturer(entry.manufacturerAbbrev, displayMotorManufacturer(entry));
       const ignition = !kept && candidate === undefined ? undefined
         : afterLanding.has(id) ? 'after-landing' as const
           : ignited.has(id) ? undefined
@@ -1200,6 +1201,7 @@ async function runOwnedBatchSweep(
         role: candidate !== undefined ? 'candidate' as const : kept ? 'kept' as const : 'empty' as const,
         motor: candidate || loaded ? '' : null,
         count: mountMotorCount(flownTree, id),
+        ...(maker === undefined ? {} : { motorDisplayManufacturer: maker }),
         ...(ignition === undefined ? {} : { ignition }),
       };
     });

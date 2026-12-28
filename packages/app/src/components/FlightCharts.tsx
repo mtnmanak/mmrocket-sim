@@ -312,9 +312,12 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
   useLayoutEffect(() => { currentResult.current = result; }, [result]);
   const [comparisonNote, setComparisonNote] = useState('');
   const changes = typeof staleReason === 'string' ? [staleReason] : staleReason;
-  const staleExportTitle = changes && (changes.includes(LEGACY_RUN_MATCH_UNCHECKED)
+  const olderRun = changes?.includes(LEGACY_RUN_MATCH_UNCHECKED);
+  const staleExportTitle = changes && (olderRun && changes.length === 1
     ? 'The app cannot check the design match for this older run. Press Launch to fly the current design, then export.'
-    : `Unavailable: ${describeRunChanges(changes, 'since this flight was flown')}. These files are produced by re-flying the design as it stands now, so this one would describe a different rocket from the plots above it. Press Launch to fly the current design.`);
+    : `Unavailable: ${describeRunChanges(changes, 'since this flight was flown')}. ${olderRun
+      ? 'Press Launch to fly the current design, then export.'
+      : 'These files are produced by re-flying the design as it stands now, so this one would describe a different rocket from the plots above it. Press Launch to fly the current design.'}`);
   const csvNote = onFullSeries && !staleReason
     ? exportLayout ? 'Choose Full export for every timestep in the Flight data (.csv) download.'
       : 'The Flight data (.csv) download above holds every timestep.' : undefined;

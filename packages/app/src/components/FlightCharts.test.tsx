@@ -6,6 +6,7 @@ import type { FlightResult } from '@online-openrocket/engine';
 import { FlightCharts } from './FlightCharts.js';
 import { PrefsProvider, usePrefs } from '../prefs/PrefsContext.js';
 import { onExportDownloadFallback } from '../services/saveFile.js';
+import { LEGACY_RUN_MATCH_UNCHECKED } from '../services/simReport.js';
 
 /**
  * The raw flight-data downloads live beside the plots they produce.
@@ -47,7 +48,7 @@ function fakeResult(): FlightResult {
   } as unknown as FlightResult;
 }
 
-const mount = (onFullSeries?: () => Promise<FlightResult>, staleReason?: string | null) => act(() => root.render(
+const mount = (onFullSeries?: () => Promise<FlightResult>, staleReason?: string | readonly string[] | null) => act(() => root.render(
   <PrefsProvider>
     <FlightCharts flightName="Big Dog 4in · C6 (Estes)" result={fakeResult()} onFullSeries={onFullSeries} designName="Big Dog 4in"
       staleReason={staleReason} />
@@ -352,6 +353,18 @@ describe('FlightCharts — the Flight plots block', () => {
       const csv = labelled('⬇ Flight data (.csv)')!;
       expect(csv.getAttribute('aria-describedby')).toBe('flight-data-stale');
       expect(host.querySelector('#flight-data-stale')!.getAttribute('role')).toBe('status');
+    });
+
+    it('S7a-12 names known changes alongside the older-run uncertainty in both download titles', () => {
+      const titles = () => ['\u2b07 Flight data (.csv)', '\u2b07 Flight data + charts (.xlsx)'].map(label => {
+        const button = labelled(label)!;
+        expect(button.disabled).toBe(true);
+        return button.title;
+      });
+      mount(vi.fn(), [LEGACY_RUN_MATCH_UNCHECKED, 'the launch conditions']);
+      expect(titles()).toEqual(Array(2).fill('Unavailable: the launch conditions changed since this flight was flown; the match with the current design and motors cannot be checked for this older run. Press Launch to fly the current design, then export.'));
+      mount(vi.fn(), [LEGACY_RUN_MATCH_UNCHECKED]);
+      expect(titles()).toEqual(Array(2).fill('The app cannot check the design match for this older run. Press Launch to fly the current design, then export.'));
     });
 
     it('leaves them alone, and the caption unchanged, when nothing has changed', () => {

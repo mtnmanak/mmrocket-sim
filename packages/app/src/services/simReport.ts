@@ -1,7 +1,7 @@
 import { knownNoteType, type NoteType } from './noteTypes.js';
 import { noteField, noteText } from './noteField.js';
 import { nameIncludesMotorDelay } from './designationText.js';
-import { flownLoadoutText, mountNamesOf, runMotorName, hasLegacyLaunchPeers, launchMountCountsMatch, recordedScalarIgnition, validBatchMounts } from './batchLoadout.js';
+import { displayedMountMotor, flownLoadoutText, mountNamesOf, runMotorName, hasLegacyLaunchPeers, launchMountCountsMatch, recordedExManufacturer, recordedScalarIgnition, validBatchMounts } from './batchLoadout.js';
 import { NO_LIFTOFF_ABORT_DETAIL } from './guideExitValues.js';
 import { scanWindAngleReserve, scanWindAngleReserveAsync, type WindAngleReserve, type WindReserveRocket, type WindReserveScan } from './windAngleReserve.js';
 import { noticeEqual, INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
@@ -77,6 +77,8 @@ export interface BatchMountRecord {
   mountName: string;
   role: 'candidate' | 'kept' | 'empty';
   motor: string | null;
+  /** Imported maker as shown on reports. The recorded motor label stays exportable. */
+  motorDisplayManufacturer?: string;
   /** Physical motors: cluster times enclosing pod multiplicity. */
   count: number;
   ignition?: 'never' | 'flight-stopped' | 'after-landing';
@@ -1358,17 +1360,39 @@ export function runLabelText(v: unknown): string {
 }
 
 export function runDisplayManufacturer(run: Pick<SimRun, 'manufacturer' | 'motorDisplayManufacturer'>): string {
-  return runLabelText(run.motorDisplayManufacturer) || runLabelText(run.manufacturer);
+  return (run.manufacturer === 'EX' && runLabelText(run.motorDisplayManufacturer)) || runLabelText(run.manufacturer);
 }
 
-/** Present the reported motor's maker without rewriting the recorded mount labels. */
-export function displayRunLoadout<T extends Pick<SimRun, 'motorDisplayManufacturer' | 'batchMounts'> & Partial<Pick<SimRun, 'manufacturer'>>>(run: T): T {
-  const maker = runLabelText(run.motorDisplayManufacturer);
-  if (!maker) return run;
-  const batchMounts = validBatchMounts(run.batchMounts) ? run.batchMounts.map(mount =>
-    mount.role === 'candidate' && mount.motor
-      ? { ...mount, motor: `${maker} ${mount.motor.replace(/^EX /, '')}` } : mount) : run.batchMounts;
-  return { ...run, manufacturer: maker, batchMounts };
+/** Present the frozen imported makers without changing the recorded mount labels. */
+export function displayRunLoadout<T extends Pick<SimRun, 'motorDisplayManufacturer' | 'batchMounts' | 'delayResolution'>
+  & Partial<Pick<SimRun, 'manufacturer' | 'flownCurves'>>>(run: T): T {
+  const maker = run.manufacturer === 'EX' ? runLabelText(run.motorDisplayManufacturer) : '';
+  const mounts = run.batchMounts;
+  if (!validBatchMounts(mounts)) return maker ? { ...run, manufacturer: maker } : run;
+  if (!maker && !mounts.some(mount => mount.motorDisplayManufacturer)) return run;
+  // Before makers were recorded per mount, only the reported motor's maker was known.
+  const identities = maker && validDelayResolution(run.delayResolution)
+    ? new Map(run.delayResolution.mounts.map(mount => [mount.mountId, mount.motorIdentity])) : undefined;
+  const reportedId = mounts.find(mount => mount.role === 'candidate')?.mountId;
+  const reportedIdentity = reportedId === undefined ? undefined : identities?.get(reportedId);
+  const displayedNames = new Map<string, string>();
+  const batchMounts = mounts.map(mount => {
+    const identity = identities?.get(mount.mountId);
+    const isReportedMotor = identity && reportedIdentity ? identity === reportedIdentity : mount.role === 'candidate';
+    const mountMaker = mount.motorDisplayManufacturer ?? (isReportedMotor ? maker : '');
+    if (!mount.motor || !mountMaker) return mount;
+    const motor = displayedMountMotor(mount.motor, mountMaker);
+    if (motor === mount.motor) return mount;
+    displayedNames.set(mount.mountName, motor);
+    return { ...mount, motor };
+  });
+  const withMaker = maker ? { ...run, manufacturer: maker } : run;
+  if (!displayedNames.size) return withMaker;
+  const flownCurves = Array.isArray(run.flownCurves) ? run.flownCurves.map(curve => {
+    const motor = displayedNames.get(curve.mount);
+    return motor === undefined ? curve : { ...curve, motor };
+  }) : undefined;
+  return { ...withMaker, batchMounts, ...(flownCurves ? { flownCurves } : {}) };
 }
 
 /**
@@ -1612,12 +1636,15 @@ export function changedSinceRun(run: SimRun, cur: DesignMatchKey | null): string
     }
   }
   const changed = compareRun(run, cur, { includeSeriesRevisions: !orderOnly });
-  if (!changed?.length || hasPositionKeys(run) || !hasPositionKeys(cur) || runMatchesSessionDesignKey(run, cur)) return changed;
+  if (!changed?.length || hasPositionKeys(run) || !hasPositionKeys(cur) || runMatchesSessionDesignKey(run, cur)
+    || (saved.motorSetKey && saved.motorSetKey === current.motorSetKey)) return changed;
   // The old keys include session IDs. A reopened copy can have different keys
   // even when the design and motors are identical.
-  const uncertain = (change: string) => change === 'the design' || change === 'the motor';
+  const uncertain = (change: string) => change === 'the design' || change === DESIGN_OR_UNLOADED_NOZZLES || change === 'the motor';
   return changed.some(uncertain) ? [LEGACY_RUN_MATCH_UNCHECKED, ...changed.filter(change => !uncertain(change))] : changed;
 }
+
+const DESIGN_OR_UNLOADED_NOZZLES = 'the design (or only its nozzle data, which the app could not load)';
 
 function compareRun(
   run: SimRun, cur: DesignMatchKey | null,
@@ -1630,7 +1657,7 @@ function compareRun(
   // A key the run does not carry cannot be compared — but one that IS carried
   // and differs is a real mismatch worth naming, so a partial run still reports.
   if (saved.designKey && !sameFlownDesign(run, cur)) changed.push(cur.nozzleDataMissing
-    ? 'the design (or only its nozzle data, which the app could not load)' : 'the design');
+    ? DESIGN_OR_UNLOADED_NOZZLES : 'the design');
   if (saved.motorSetKey && saved.motorSetKey !== current.motorSetKey) {
     // The motor-set key ends in a `|hw:<0.1 g>` term when a weighed pad mass
     // carries hardware (motorSetKeyOf, above). Split it off before comparing:
@@ -3761,6 +3788,7 @@ export function buildSimRun(input: {
   const mountPath = input.mountPaths?.get(input.launchMountId ?? input.primaryMountId ?? '')?.mountPath;
   const motorId = catalogueMotorId(meta?.motorId);
   const exportContext = runExportContext(launch, input.weatherSnapshot ?? null);
+  const motorDisplayManufacturer = recordedExManufacturer(meta?.manufacturer, input.motorDisplayManufacturer);
   return {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
     when: Date.now(),
@@ -3772,7 +3800,7 @@ export function buildSimRun(input: {
     ...(mountPath ? { mountPath } : {}),
     ...(input.designFingerprint ? { designFingerprint: input.designFingerprint } : {}),
     ...(input.motorDisplayName !== undefined ? { motorDisplayName: input.motorDisplayName } : {}),
-    ...(input.motorDisplayManufacturer !== undefined ? { motorDisplayManufacturer: input.motorDisplayManufacturer } : {}),
+    ...(motorDisplayManufacturer === undefined ? {} : { motorDisplayManufacturer }),
     manufacturer: meta?.manufacturer ?? '',
     motorDiameterMm: Math.round(motor.diameter * 1000 * 10) / 10,
     motorType: motorTypeLabel(meta?.type),

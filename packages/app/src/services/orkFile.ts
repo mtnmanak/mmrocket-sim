@@ -15,7 +15,7 @@ import { captureStageMass, completeStageMass, replaceStageMass } from './stageMa
 import { boundedNozzleDiameter } from '../tree/nozzles.js';
 import { configUuid, hasMaskedWorkingNozzle, MAX_CONFIG_ID_LENGTH, MAX_ORK_CONFIGURATIONS, snapshotLoadedConfig, validConfigId } from './configSnapshot.js';
 import { isLoneEmptyConfig } from './emptyConfig.js';
-import { MAX_STATED_GUIDES, sameRktGuideLength, validStatedGuides } from './statedGuides.js';
+import { limitStatedGuides, MAX_STATED_GUIDES, sameRktGuideLength, validStatedGuides } from './statedGuides.js';
 import { INITIAL_UNITS, noticeEqual, noticeNumber, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import type { StageMassOverride } from './stageMassOverrides.js';
 import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelDefault, kernelNum } from '../tree/kernelDefaults.js';
@@ -2246,11 +2246,18 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         if (!configId) continue;
         const guides = guidesByConfig.get(configId);
         if (!guides) guidesByConfig.set(configId, [guide]);
-        else if (guides.length < MAX_STATED_GUIDES) guides.push(guide);
+        else guides.push(guide);
       }
       for (const config of configs) {
         const guides = guidesByConfig.get(config.id);
-        if (guides) config.statedGuides ??= guides;
+        if (!guides || config.statedGuides) continue;
+        const limited = limitStatedGuides(guides);
+        config.statedGuides = limited.guides;
+        if (limited.note) {
+          (config.stageMassNotes ??= []).push(limited.note.text);
+          (config.stageMassNoteKinds ??= []).push(limited.note.kind);
+          if (config.id === chosenConfigId) flagNote(notes, limited.note);
+        }
       }
     }
   }

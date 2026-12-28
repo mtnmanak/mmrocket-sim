@@ -221,13 +221,15 @@ export function designPrintHtml(input: DesignPrintInput): string {
     const stabilityRow = stabilityVerdict && stabilityTier
       ? `<p class="${stabilityTier}">Launch stability: ${e(stabilityReadout(stabilityVerdict, stabilityText))}</p>`
       : p(`Launch stability: ${stabilityText}`);
+    const displayedRun = displayRunLoadout(run);
+    const namedLaunchLoadout = run.batch !== true && displayedRun.batchMounts !== run.batchMounts;
     const countScope = run.importedSummary ? 'scope not recorded' : motorCountScope(run);
     const installed = validBatchMounts(run.batchMounts)
       ? run.batchMounts.filter(m => m.role !== 'empty') : null;
     const unlit = installed?.filter(mountDidNotIgnite).reduce((sum, m) => sum + m.count, 0) ?? 0;
     const motorConfig = batchMotorConfigLabel(run);
     const motorConfigSuffix = motorConfig ? ` (${motorConfig})` : '';
-    body.push(p(flightCardHeader(run)), p(`Run ID: ${run.id}`),
+    body.push(p(flightCardHeader(displayedRun)), p(`Run ID: ${run.id}`),
       // A batch row that records its flown loadout says it once, in the heading (closure review r4).
       ...(loadoutBatch(run) ? [p(`${runConfigurationHeading(run, u.altitude)}${motorConfigSuffix}`)]
         : [p(`Configuration: ${noteText(recordedConfiguration(run) ?? 'Unknown')}${motorConfigSuffix}`),
@@ -237,9 +239,9 @@ export function designPrintHtml(input: DesignPrintInput): string {
         : completeFlightMotorCount(run) && Number.isFinite(run.motorCount)
           ? `Complete flight motor count: ${run.motorCount!} (installed). Mount breakdown unavailable.`
           : 'Complete flight motor count: Unknown (not recorded).'),
-      ...(loadoutBatch(run) && installed ? [] : (run.boosterMotors ?? []).map(m => p(`Other motor: ${m}`))),
+      ...(namedLaunchLoadout || (loadoutBatch(run) && installed) ? [] : (run.boosterMotors ?? []).map(m => p(`Other motor: ${m}`))),
       p(`Aerodynamics: ${aeroModelLabel(run.aeroModel, run.rogersKbf)}`));
-    for (const curve of Array.isArray(run.flownCurves) ? run.flownCurves : []) {
+    for (const curve of Array.isArray(displayedRun.flownCurves) ? displayedRun.flownCurves : []) {
       const { label, impulse, detail } = flownCurveDisplay(curve);
       body.push(p(`${label} ${impulse}${detail}`));
     }
@@ -253,7 +255,7 @@ export function designPrintHtml(input: DesignPrintInput): string {
     const unavailableDelay = unavailableBatchDelayText(run) ?? missingLaunchLoadoutDelayText(run);
     if (unavailableDelay) body.push(note(unavailableDelay, 'caution'));
     else if (validDelayResolution(run.delayResolution)) {
-      const motorNames = delayReportMotorNames(run.delayResolution.mounts, run, motorMounts(tree).map(m => m.id!));
+      const motorNames = delayReportMotorNames(run.delayResolution.mounts, displayedRun, motorMounts(tree).map(m => m.id!));
       const excluded = nonFlightDelayLabels(run);
       const bands = run.delayResolution.mounts.map(m => excluded.has(m.mountId) ? null : publishedDelayBand(m.motorIdentity, m.flownDelay));
       const averages = run.delayResolution.mounts.map((m, i) => excluded.has(m.mountId) || bands[i] ? null : publishedDelayAverage(m.motorIdentity, m.flownDelay));
@@ -355,7 +357,7 @@ function flightCardHeader(run: SimRun): string {
   const motorName = text(runMotorName(run));
   const named = (run.motorConfig ?? '').startsWith('mixed')
     && text(run.manufacturer).split('+').every(m => motorName.includes(`${m} `));
-  const motor = (run.batch !== true ? flownLoadoutText(displayRunLoadout(run)) : null)
+  const motor = (run.batch !== true ? flownLoadoutText(run) : null)
     ?? ([named ? '' : runDisplayManufacturer(run), motorName].filter(Boolean).join(' ') || 'Unknown motor');
   return [text(run.rocket), motor, `flown ${formatRunWhenProse(run.when)}`].filter(Boolean).join(' — ');
 }
