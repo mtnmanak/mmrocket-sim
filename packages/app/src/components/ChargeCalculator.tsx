@@ -101,7 +101,8 @@ export function ChargeCalculator({ id, device, name, role, host, onUse }: {
     [(value: number) => siToUi(quantity, symbol, value), (value: number) => uiToSi(quantity, symbol, value)] as const;
   const { bay, opening } = source;
   const bayEnds = bay.lengthM === null ? undefined
-    : `In the design: from ${noteField(bay.front ?? 'an open end')} to ${noteField(bay.back ?? 'an open end')}.`;
+    : `In the design: from ${noteField(bay.front ?? 'an open end')} to ${noteField(bay.back ?? 'an open end')}.${bay.closedShoulderM
+      ? ` This counts ${noticeQuantity('length', bay.closedShoulderM, length, { digits: 2 })} that a closed shoulder fills.` : ''}`;
   const pins = inputs.pins;
 
   return <div id={id} className="charge-calculator" role="group" aria-label={`Calculator for the ${what}`}>
@@ -163,7 +164,7 @@ export function ChargeCalculator({ id, device, name, role, host, onUse }: {
       <p className="comp-stats">
         {inputs.extraPct > 0 && 'The BP Calculator shows this number on its “extra cushion” line. '}
         Calculated for {noticeQuantity('altitude', answered.altitudeM, altitude, { digits: 0 })} above sea level (the site altitude in the launch conditions plus the opening height) and air at {noticeQuantity('temperature', answered.temperatureK, prefs.units.temperature, { digits: 0 })}.
-        FFFFg powder, with the formulas of the BP Calculator v{BP_CALCULATOR_VERSION.replace(/\.0$/, '')} (Thomas Fetter’s model).
+        FFFFg powder, with the formulas of the BP Calculator v{BP_CALCULATOR_VERSION.replace(/\.0$/, '')} (Thomas Fetter’s model), for a charge that fires straight into the bay. With a piston less powder is needed: use the BP Calculator.
         The classic formula, which RockSim’s calculator uses, gives {answered.classicGrams.toFixed(2)} g at the same pressure{inputs.extraPct > 0 && ', with the same extra'}.
       </p>
     </>}
