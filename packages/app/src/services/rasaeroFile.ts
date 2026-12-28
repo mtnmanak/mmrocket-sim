@@ -3086,7 +3086,7 @@ export function cdx1EngineSlots({ tree, motors, engineExport, stageActiveness, n
     // The app's own files of v0.272 to v0.274 look like RASAero's (<CP>), with the app's designation as the motor's name.
     // Where RASAero's list has a name for that motor, it replaces such a text; every other text of the file goes back as it stood.
     const appsOwnText = fileText !== undefined && (listMatch?.kind === 'exact' || listMatch?.kind === 'common')
-      && fileText.trim() === `${found.designation}  (${rasaeroManufacturerAbbrev(found.manufacturer)})`;
+      && fileText.trim() === `${found.designation}  (${listMatch.entry.maker})`;
     const original = appsOwnText ? undefined : fileText;
     const match = original ? undefined : listMatch;
     const listed = match?.kind === 'exact' || match?.kind === 'common' ? match.entry : undefined;
