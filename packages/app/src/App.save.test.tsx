@@ -68,6 +68,7 @@ import * as flightRunner from './services/flightRunner.js';
 import * as addComponent from './services/addComponent.js';
 import * as treeModel from './tree/treeModel.js';
 import * as treeHistory from './hooks/useTreeHistory.js';
+import { addDeploymentCharge, chargePlan } from './tree/deploymentCharges.js';
 import * as otherMountLoad from './services/otherMountLoad.js';
 import * as formatLoss from './services/formatLoss.js';
 import * as nozzleDb from './services/nozzleDb.js';
@@ -4707,6 +4708,130 @@ afterEach(async () => {
   setCatalogueOverlay(null);
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', window.location.pathname);
+});
+
+describe('RECOVERY-CHARGES-1 through App', () => {
+  function fixtureWithCharges(deviceType: 'parachute' | 'streamer' = 'parachute') {
+    let tree = defaultTree();
+    const tube = tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    const main = tube.children!.find(n => n.type === 'parachute')!;
+    tree = updateNode(tree, main.id!, { name: 'Main', type: deviceType });
+    tree = addDeploymentCharge(tree, main.id!, 'primary', 'charge-primary');
+    tree = updateNode(tree, 'charge-primary', { mass: 0.002, overrideMass: 0.004, chargeAltimeter: 'RRC3', comment: 'Field note' });
+    tree = addChild(tree, tube.id!, { ...treeModel.makeNode('masscomponent'), id: 'loose-charge',
+      name: 'Spare charge', massComponentType: 'deploymentcharge', mass: 0.001 });
+    localStorage.setItem(SESSION_KEY, JSON.stringify({
+      tree, mountMotors: {}, launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(),
+    }));
+    return { tube, main };
+  }
+
+  it('edits charge data in Recovery, focuses the changing row and undoes each action', async () => {
+    const { main } = fixtureWithCharges();
+    const host = await mountApp();
+    const current = () => { window.dispatchEvent(new Event('pagehide')); return chargePlan(storedSession()!.tree); };
+    const undo = () => act(async () => { button(host, 'Undo').click(); });
+    await openTab(host, 'Motors & Configuration');
+    const row = host.querySelector<HTMLElement>(`#cfg-part-${main.id!}`)!;
+    const primaryWeight = row.querySelector<HTMLInputElement>('[aria-label="Primary charge weight (g) for Main"]')!;
+    expect(primaryWeight.value).toBe('4');
+    await act(async () => { primaryWeight.focus(); });
+    await type(primaryWeight, '2');
+    await type(primaryWeight, '2,5');
+    await act(async () => { primaryWeight.blur(); });
+    expect(current().byDevice.get(main.id!)?.primary).toMatchObject({ mass: 0.0025 });
+    expect(current().byDevice.get(main.id!)?.primary?.['overrideMass']).toBeUndefined();
+    await undo();
+    expect(current().byDevice.get(main.id!)?.primary?.['overrideMass']).toBe(0.004);
+
+    const add = () => row.querySelector<HTMLButtonElement>('[aria-label="Add backup charge for Main"]')!;
+    const announcement = () => [...host.querySelectorAll('[role="status"]')]
+      .find(el => el.textContent === 'Added backup charge for Main.');
+    await act(async () => { add().click(); });
+    const firstAnnouncement = announcement();
+    expect(firstAnnouncement).toBeDefined();
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Backup charge weight (g) for Main');
+    expect(row.textContent).toContain('Weight not entered');
+    expect(current().byDevice.get(main.id!)?.backup?.['mass']).toBe(0);
+    await undo();
+    expect(current().byDevice.get(main.id!)?.backup).toBeUndefined();
+    await act(async () => { add().click(); });
+    expect.soft(firstAnnouncement?.textContent).toBe('');
+    expect.soft(announcement()).toBeDefined();
+    await act(async () => { row.querySelector<HTMLButtonElement>('[aria-label="Remove backup charge for Main"]')!.click(); });
+    expect(document.activeElement).toBe(add());
+    await undo();
+    expect(current().byDevice.get(main.id!)?.backup).toBeDefined();
+    await undo();
+    expect(current().byDevice.get(main.id!)?.backup).toBeUndefined();
+
+    const group = host.querySelector<HTMLElement>('[aria-label="Charges without a parachute or streamer"]')!;
+    const select = group.querySelector('select')!;
+    expect(Array.from(select.options).map(option => option.textContent)).toContain('Main, backup');
+    await act(async () => {
+      select.value = Array.from(select.options).find(option => option.textContent === 'Main, backup')!.value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => { button(group, 'Assign').click(); });
+    expect(current().byDevice.get(main.id!)?.backup?.id).toBe('loose-charge');
+    await undo();
+    expect(current().unassigned.map(n => n.id)).toContain('loose-charge');
+  });
+
+  it('clears occupied copy links, and reconnects a cut recovery device on only one paste', async () => {
+    const { tube, main } = fixtureWithCharges();
+    const rendered = vi.spyOn(componentTree, 'ComponentTree');
+    const host = await mountApp();
+    const props = () => rendered.mock.lastCall![0];
+    const plan = () => chargePlan(props().tree);
+    const undo = () => act(async () => { button(host, 'Undo').click(); });
+    await act(async () => { props().onDuplicate('charge-primary'); });
+    await act(async () => { props().onCut('charge-primary'); });
+    expect(plan().byDevice.get(main.id!)?.primary).toBeUndefined();
+    await undo();
+    expect(plan().byDevice.get(main.id!)?.primary?.id).toBe('charge-primary');
+    await act(async () => { props().onCut(main.id!); });
+    await act(async () => { props().onPaste(tube.id!); });
+    const moved = [...plan().byDevice.values()].find(entry => entry.device.name === 'Main')!;
+    expect(moved.device.id).not.toBe(main.id);
+    expect(moved.primary?.id).toBe('charge-primary');
+    await undo();
+    expect(plan().unassigned.some(n => n.id === 'charge-primary')).toBe(true);
+    await act(async () => { props().onPaste(tube.id!); });
+    expect([...plan().links.keys()].some(n => n.id === 'charge-primary')).toBe(false);
+    await undo();
+    await undo();
+    expect(plan().byDevice.get(main.id!)?.primary?.id).toBe('charge-primary');
+  });
+
+  it.each(['parachute', 'streamer'] as const)('shows current charges on Fly and in the print design and protects linked %s names and types', async deviceType => {
+    fixtureWithCharges(deviceType);
+    const rendered = vi.spyOn(componentTree, 'ComponentTree');
+    const host = await mountApp();
+    await act(async () => { rendered.mock.lastCall![0].onSelect('charge-primary'); });
+    expect(input(host, 'Component name').readOnly).toBe(true);
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Type"]')?.disabled).toBe(true);
+    expect.soft(host.textContent).toContain(`Named after its ${deviceType}. Change its weight, altimeter and note in Recovery on Motors & Configuration. To give it to another ${deviceType}, remove it there and add a new one.`);
+    await act(async () => { rendered.mock.lastCall![0].onSelect('loose-charge'); });
+    expect(input(host, 'Component name').readOnly).toBe(false);
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Type"]')?.disabled).toBe(false);
+
+    await openTab(host, 'Fly');
+    const charges = host.querySelector('[aria-label="Deployment charges"]')!;
+    expect.soft(charges.querySelector('h3.stat-label')?.textContent).toBe('Deployment charges');
+    expect.soft(charges.querySelector('.fly-charge-device .fly-motor-name')?.textContent).toBe('Main');
+    expect(charges.textContent).toContain('Primary 4 g, RRC3');
+    expect(charges.textContent).toContain('Field note');
+    expect(charges.textContent).not.toContain('Spare charge');
+    expect(host.textContent).toContain('1 charge without a parachute or streamer');
+    expect(charges.querySelector('input, select, textarea')).toBeNull();
+    await act(async () => { button(host, 'Save As / Export').click(); });
+    await act(async () => { button(host, 'Print design / flight report').click(); });
+    const html = vi.mocked(openPrintDocument).mock.lastCall![0];
+    expect(html).toContain('Deployment charges (current design)');
+    expect(html).toContain('<td>Primary</td><td>4 g</td><td>RRC3</td><td>Field note</td>');
+    expect(html.indexOf('Deployment charges (current design)')).toBeLessThan(html.indexOf('Selected flight / range card'));
+  });
 });
 
 describe('lane C2 save and share fidelity', () => {

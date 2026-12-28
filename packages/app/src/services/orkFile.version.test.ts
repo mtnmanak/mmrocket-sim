@@ -76,7 +76,7 @@ describe('.ork newer-format warning', () => {
       launch: DEFAULT_CONDITIONS,
       text: { mass: kg => `${kg} kg`, length: m => `${m} m` },
     });
-    expect(plan.note.text).toContain('Ignored unsupported components: futurepart.');
+    expect(plan.note.text).toContain('Ignored unsupported components: futurepart. Their weight and drag are not in the flight, unless a measured or stated total weight includes them.');
     expect(plan.note.severity).toBe('info');
   });
 
@@ -90,6 +90,6 @@ describe('.ork newer-format warning', () => {
     expect(plan.snapshot.tree.components[0]!.children![0]!.type).toBe('bodytube');
     expect(plan.note.text).toMatch(/Loaded.*Version check/);
     expect(plan.note.text).toMatch(/newer OpenRocket/);
-    expect(plan.note.text).toContain('Ignored unsupported components: futurepart.');
+    expect(plan.note.text).toContain('Ignored unsupported components: futurepart. Their weight and drag are not in the flight, unless a measured or stated total weight includes them.');
   });
 });

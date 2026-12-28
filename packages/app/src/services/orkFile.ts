@@ -31,6 +31,12 @@ import {
 import {
   applyStageNozzles, asStageNodes, EMPTY_DESIGN_SAVE_MESSAGE, freshId, hasIgnitionSourceStage, hasStageParts, nameOr, stageDefaultName,
 } from '../tree/treeModel.js';
+import { isDeploymentCharge, isRecoveryDevice } from '../tree/chargeFields.js';
+import { chargePlan, deploymentChargeName } from '../tree/deploymentCharges.js';
+import {
+  CHARGE_ALTIMETER_MARK, CHARGE_DEVICE_MARK, CHARGE_ROLE_MARK, chargeAltimeterForFile,
+  readChargeFileMark, restoreChargeFileLinks, type ChargeFileMark,
+} from './chargeFileLinks.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
 import { shapeIsClippable, shapeParamDefault } from '../tree/shapeProfile.js';
 import { importedFinOutlineBudget, savedFinOutlineBudget } from './importFinOutline.js';
@@ -60,7 +66,7 @@ import { namedMotorManufacturer } from './motorManufacturer.js';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple, StatedGuide } from '../model/design.js';
 import { sparsify } from './flightState.js';
 import { flownIgnition, flownSeparation } from './flightOverrideSummary.js';
-import { appendNotes, cautionNote, flagNote, noteFlags, pluggedMotorText, renameNote, zeroBulkDensityNote, zeroDensityStandIn, type ImportNote, type PluggedMotorEvidence } from './importNotes.js';
+import { appendNotes, cautionNote, flagNote, noteFlags, OMITTED_PARTS_CONSEQUENCE, pluggedMotorText, renameNote, zeroBulkDensityNote, zeroDensityStandIn, type ImportNote, type PluggedMotorEvidence } from './importNotes.js';
 import type { NoteTier } from '../components/Note.js';
 import type { MotorMatchContext } from './motorMatchPolicy.js';
 import { isPadLevel, isCalmWind, profileSurface, relativeWindDirection, validWindLevels, validWindProfileSource } from './windProfile.js';
@@ -1209,6 +1215,9 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   };
 
   const validateFinOutline = importedFinOutlineBudget();
+  const chargeMarks = new Map<string, ChargeFileMark>();
+  const componentElements: XmlElement[] = [];
+  const chargeRecoveryIds = new Map<XmlElement, string>();
   const convertElement = (el: XmlElement): ComponentNode | null => {
     const tag = el.tagName;
     const base = (type: ComponentType, withPosition: boolean): ComponentNode => {
@@ -1656,6 +1665,11 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         // No mass/CG effect, but the desktop shows it and users set it there.
         const mct = text(el, ':scope > masscomponenttype');
         if (mct && mct !== 'masscomponent') n['massComponentType'] = mct;
+        if (isDeploymentCharge(n)) {
+          const leaf = el.querySelector(':scope > name');
+          const mark = leaf && !leaf.children.length && readChargeFileMark(key => leaf.getAttribute(key));
+          if (mark) chargeMarks.set(n.id!, mark);
+        }
         readRadialPlacement(el, n, notes);
         return n;
       }
@@ -1737,6 +1751,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         ignored.add(el.tagName);
         continue;
       }
+      componentElements.push(el);
+      if (isRecoveryDevice(node)) chargeRecoveryIds.set(el, node.id!);
       const kids = convertChildren(el, depth + 1);
       if (kids.length > 0) node.children = kids;
       out.push(node);
@@ -1747,6 +1763,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   // EVERY stage imports (Release C) — each becomes a stage node carrying its
   // separation config (desktop writes defaults bare under <stage>).
   const components: ComponentNode[] = stages.map((stageEl, i) => {
+    componentElements.push(stageEl);
     const stage: ComponentNode = {
       type: 'stage',
       id: freshId(),
@@ -1831,7 +1848,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     throw new Error('No supported components found in this design.');
   }
   if (ignored.size) {
-    cautionNote(notes, 'I03.ignored-components', `Ignored unsupported components: ${[...ignored].map(n => noteField(n)).join(', ')}.`);
+    cautionNote(notes, 'I03.ignored-components', `Ignored unsupported components: ${[...ignored].map(n => noteField(n)).join(', ')}. ${OMITTED_PARTS_CONSEQUENCE}`);
   }
   if (tooDeep) cautionNote(notes, 'I03.too-deep', TOO_DEEP_NESTING);
   const noteConfig = configs.find(cf => cf.id === chosenConfigId);
@@ -2166,7 +2183,11 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     ? recordCurrentPlacement(importedTree)
     : checkLegacyPositions(importedTree, appFile, notes);
 
-  const tree: FlightTree = { ...preserveSimulationExtensions(placedTree, rawExtensions, simEls, chosenConfigId, configs.length > 0, notes),
+  // Lifting parts from a mass holder preserves their ids and preorder.
+  // Leave that repair to the normal import step so it can report its caution.
+  const linkedTree = chargeMarks.size ? restoreChargeFileLinks(placedTree, chargeMarks,
+    componentElements, 'id', chargeRecoveryIds, notes) : placedTree;
+  const tree: FlightTree = { ...preserveSimulationExtensions(linkedTree, rawExtensions, simEls, chosenConfigId, configs.length > 0, notes),
     ...(distinctOrkLaunch ? { distinctOrkLaunch: true } : {}),
     ...(Object.keys(ignitionDefaults).length ? { ignitionDefaults } : {}) };
   if (autoRecoveryLengths.size) {
@@ -3568,9 +3589,16 @@ export function exportOrk({
     return raw.length > 4096 ? '' : ` ${STATED_STAGE_ATTRIBUTE}="${escapeXmlAttr(raw)}"`;
   };
   const motorNozzleEntries: string[] = [];
+  const chargeLinks = forFingerprint ? undefined : chargePlan(tree).links;
+  const chargeDeviceIds = new Set([...chargeLinks?.values() ?? []].map(({ device }) => device.id));
   const header = (depth: number, node: ComponentNode, fallback: string) => {
-    emit(depth, `<name>${nameXml(nameOr(node, fallback), DISPLAY_NAME[node.type] ?? fallback)}</name>`);
-    const savedId = !forFingerprint && node.id && (node['motorMount'] === true || mountConfigs(node.id).length > 0)
+    const link = chargeLinks?.get(node);
+    const altimeter = !forFingerprint && isDeploymentCharge(node) ? chargeAltimeterForFile(node) : '';
+    const mark = (link ? ` ${CHARGE_ROLE_MARK}="${link.role}" ${CHARGE_DEVICE_MARK}="${escapeXmlAttr(savedMountId(link.device.id!))}"` : '')
+      + (altimeter ? ` ${CHARGE_ALTIMETER_MARK}="${escapeXmlAttr(altimeter)}"` : '');
+    const label = link ? deploymentChargeName(link.device, link.role) : nameOr(node, fallback);
+    emit(depth, `<name${mark}>${nameXml(label, DISPLAY_NAME[node.type] ?? fallback)}</name>`);
+    const savedId = !forFingerprint && node.id && (chargeDeviceIds.has(node.id) || node['motorMount'] === true || mountConfigs(node.id).length > 0)
       ? savedMountId(node.id) : uuid();
     emit(depth, `<id>${savedId}</id>`);
     commentXml(depth, node);

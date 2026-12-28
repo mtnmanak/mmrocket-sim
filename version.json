@@ -1,5 +1,5 @@
 {
-  "version": "0.275",
-  "released": "2026-12-27",
-  "note": "Parachutes with straight sides from RockSim files now have the area that RockSim uses. Save .CDX1 looks motor names up in RASAero's own list."
+  "version": "0.276",
+  "released": "2026-12-28",
+  "note": "Each parachute can hold a primary and a backup deployment charge. RASAero files open with the motor whose case size fits."
 }

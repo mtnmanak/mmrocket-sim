@@ -43,6 +43,61 @@ function setup(props: Partial<Parameters<typeof ConfigPartEditors>[0]> = {}, wit
 }
 
 describe('CFG-2 Recovery and Stages rows', () => {
+  it('RECOVERY-CHARGES-1 names free places for duplicate devices and explains when there are none', () => {
+    const design = structuredClone(tree);
+    const loose = { type: 'masscomponent', id: 'loose', name: 'Spare', mass: 0.002, massComponentType: 'deploymentcharge' } as const;
+    const sustainer = design.components[0]!;
+    sustainer.children!.push({ id: 'second-main', type: 'parachute', name: 'Main' }, loose);
+    design.components[1]!.children![0]!.name = 'Main';
+    const { host, row, render, cleanup } = setup({ tree: design, chargeEditor: {
+      onAdd: vi.fn(), onRemove: vi.fn(), onAssign: vi.fn(), onEdit: vi.fn(),
+      numericEdit: { onEditStart: vi.fn(), onEditEnd: vi.fn(), onEditRollback: vi.fn() },
+    } }, true);
+    try {
+      const group = () => host.querySelector('[aria-label="Charges without a parachute or streamer"]')!;
+      const labels = Array.from(group().querySelectorAll('option'), option => option.textContent);
+      expect(labels.filter(label => label?.startsWith('Main') && label.endsWith(', primary'))).toEqual([
+        'Main (in Sustainer) (device 1), primary', 'Main (in Sustainer) (device 3), primary', 'Main (in Booster), primary',
+      ]);
+      const selectedRows = ['chute', 'second-main', 'drogue'].map(id => row(id));
+      const names = ['Main (in Sustainer) (device 1)', 'Main (in Sustainer) (device 3)', 'Main (in Booster)'];
+      expect.soft(selectedRows.map(el => el.querySelector('strong')?.textContent)).toEqual(names);
+      expect.soft(selectedRows.map(el => el.querySelector('button[aria-label^="Add primary"]')?.getAttribute('aria-label')))
+        .toEqual(names.map(name => `Add primary charge for ${name}`));
+      expect.soft(group().textContent).toContain('nothing says which parachute or streamer they belong to.');
+      expect.soft(host.textContent).toContain('Charges are the same in every flight configuration. Their weight counts for the whole flight.');
+      expect.soft(row('chute').querySelector('.deployment-charge-header')?.textContent).toBe('Primary chargenoneAdd');
+      render({ tree: { components: [{ ...sustainer, children: [loose] }] } });
+      expect(group().textContent).toContain('No free charge positions.');
+      expect(group().querySelector('select')).toBeNull();
+      expect(host.textContent).not.toContain('Charges are the same in every flight configuration.');
+    } finally { cleanup(); }
+  });
+
+  it('RECOVERY-CHARGES-1 explains a covering override beside the stored charge weight', () => {
+    const design = structuredClone(tree);
+    const charge = { type: 'masscomponent', id: 'charge', massComponentType: 'deploymentcharge',
+      mass: 0.002, chargeFor: 'chute', chargeRole: 'primary' } as const;
+    const stage = design.components[0]!;
+    stage.children!.push(charge);
+    stage.overrideMass = 0.8;
+    stage.overrideSubcomponentsMass = true;
+    const { row, render, cleanup } = setup({ tree: design, chargeEditor: {
+      onAdd: vi.fn(), onRemove: vi.fn(), onAssign: vi.fn(), onEdit: vi.fn(),
+      numericEdit: { onEditStart: vi.fn(), onEditEnd: vi.fn(), onEditRollback: vi.fn() },
+    } }, true);
+    const weight = () => row('chute').querySelector<HTMLInputElement>('[aria-label^="Primary charge weight"]')!;
+    const hint = "Not added to the rocket's weight: the mass override of Sustainer stands for everything inside it.";
+    try {
+      expect(weight().value).toBe('2');
+      expect.soft(row('chute').textContent).toContain(hint);
+      const description = weight().getAttribute('aria-describedby');
+      expect.soft(description && document.getElementById(description)?.textContent).toBe(hint);
+      render({ tree: { ...design, components: [{ ...stage, overrideSubcomponentsMass: false }, design.components[1]!] } });
+      expect(row('chute').textContent).not.toContain(hint);
+    } finally { cleanup(); }
+  });
+
   it('neutralises controls and inner quotes in the configuration scope label', () => {
     expect(overrideScopeText('Field\n\u202e“North”', false)).toBe('Override for “Field[U+202E][U+201C]North[U+201D]” only');
   });
@@ -156,7 +211,7 @@ describe('CFG-2 Recovery and Stages rows', () => {
       act(() => { select.value = 'apogee'; select.dispatchEvent(new Event('change', { bubbles: true })); });
       expect(handlers.onEdit).toHaveBeenLastCalledWith(node, 'own',
         { deployEvent: 'apogee', deployAltitude: 100, deployDelay: 0 }, { deployEvent: 'apogee' }, false);
-      const delay = row('chute').querySelector<HTMLInputElement>('[aria-label="Main deploy delay (s)"]')!;
+      const delay = row('chute').querySelector<HTMLInputElement>('[aria-label="Main (in Sustainer) deploy delay (s)"]')!;
       act(() => { delay.focus(); });
       expect(handlers.onEditStart).toHaveBeenCalledTimes(1);
       act(() => { delay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });

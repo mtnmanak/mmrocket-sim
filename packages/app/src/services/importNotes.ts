@@ -36,6 +36,9 @@ export interface ImportNote {
   pluggedMotor?: PluggedMotorEvidence;
 }
 
+// RKT-12-1: shared by native and RockSim import and their note explanation.
+export const OMITTED_PARTS_CONSEQUENCE = 'Their weight and drag are not in the flight, unless a measured or stated total weight includes them.';
+
 export interface PluggedMotorEvidence {
   designation: string;
   fileField?: string;

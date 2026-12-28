@@ -1317,7 +1317,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // STAB1 uses the shared verdict to color the printed design and launch margin.
     // designPrintReport.test exercises both caution lines with their recorded floors.
     // Dec21:S7c-3, Dec21:S7f-7 and Dec21:S13b-3 add parts-table and recorded-evidence wording with no measured threshold.
-    'services/designPrintReport.ts': reviewedCensus.app['services/designPrintReport.ts'] + 6 + 3 + 1,
+    // RECOVERY-CHARGES-1 hides an empty charge table and labels an unentered weight. The HTML adds comparison tokens too.
+    'services/designPrintReport.ts': reviewedCensus.app['services/designPrintReport.ts'] + 6 + 3 + 1 + 5,
     // Dec21:S7d-g1 uses the credit flag to include GeoNames when the print names a searched place.
     // The print test compares both HTML variants with WeatherCredit.
     'components/WeatherCredit.tsx': 1,
@@ -1482,7 +1483,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // EXIT-BOUND-1 compares file-stated exit and case diameters in mm. orkFile.test covers rejection and rounding.
     // NOZZLE-FAIL-2: the exit count no longer calls stated exits usable. A count of entries, no measured pair.
     // CDX1-STAGE-1: + 1, the ">" of the selector that reads the mark on <name>. No figure compared.
-    'services/orkFile.ts': 568, // Dec26:S1a-2 and Dec26:S1c-g1 add ID length refusals and selector syntax.
+    // RECOVERY-CHARGES-1 counts the component-id filter for charge marks. It does not compare physical quantities.
+    'services/orkFile.ts': 569,
     // Comment, CDATA and tag bounds are XML syntax. orkFile.laneM3A
     // covers the shared scanner, archive budgets and negative flight delays.
     'services/orkLargeFile.ts': 14,
@@ -1569,7 +1571,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // RKT-POLY-1 uses the same polygon geometry for the flown diameter and
     // the CalcMass fabric correction. The import notice formats the stated
     // and equivalent diameters, covered by rocksimRecoveryCount.test.
-    'services/rocksimFile.ts': 341,
+    // RECOVERY-CHARGES-1 counts paired XML leaf tags used to write the charge assignments. No physical comparison.
+    // RECOVERY-CHARGES-1 adds charge-note leaf tags. RKT-12-1 compares only the file version to 4, covered by rocksimFileIgnored.test.
+    // RECOVERY-CHARGES-1 adds a type leaf and its child selector. Both counts come from XML syntax.
+    'services/rocksimFile.ts': 351,
     'services/statedGuides.ts': 2,
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.
@@ -1595,8 +1600,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // CDX1-STAGE-1: + 3, meaning and remedy for the staging delay of an older import and of an older .CDX1. Help text, no measured pair.
     // RKT-POLY-1 drops the OpenRocket version number from the canopy help.
     // CDX1-NAMES-2: + 1 lists the retry advice for the unavailable motor names. No physical limit in the note.
-    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 3 - 1 + 1,
+    // RKT-12-1 adds a version explanation and splits the omitted-parts text from the shared entry.
+    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 3 - 1 + 1 + 1,
     'services/motorMatch.ts': 11,
+    // v0.276: the nested-mass note names the setting that decides. Same condition, one more sentence. preflightAudit.test holds the text.
+    'services/preflightAudit.ts': reviewedCensus.app['services/preflightAudit.ts'] + 1,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     // W3H S4a-g3 reuses the unit-aware limit text for restored and edited
     // rail-button dimensions. numericFieldRules.test pins both paths at the bounds.

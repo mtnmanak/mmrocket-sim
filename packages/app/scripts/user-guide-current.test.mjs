@@ -348,7 +348,7 @@ it.each([
   ['S13a-2-4', 'Cardboard marked as the default when there is no usable positive fillet density'],
   ['S7d-g1', 'deployment, serial-stage separation and parallel-stage separation altitudes in the parts list'],
 ])('%s describes the printed Parts rows', (_id, wording) => {
-  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('Choose **Save As / Export → Print design'));
+  const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('Choose **Print design / flight report…**'));
   expect(paragraph).toContain(wording);
 });
 

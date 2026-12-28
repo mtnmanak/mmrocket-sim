@@ -1,8 +1,11 @@
 import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, formatSafetyLimit, type SafetyLimits } from '../services/safetyLimits.js';
-import { savedConfigLabel, type SavedConfig } from '../model/design.js';
+import { savedConfigLabel, type FlightOverrides, type SavedConfig } from '../model/design.js';
 import { recordedConfiguration, runConfigurationLabel } from '../services/runConfiguration.js';
 import { batchLoadoutText, candidateDelayText, flownLoadoutText, hasLegacyLaunchPeers, runMotorName } from '../services/batchLoadout.js';
-import { noSavedConfigurationsText } from '../services/flightState.js';
+import { noSavedConfigurationsText, overrideFor } from '../services/flightState.js';
+import { deploymentTuple } from '../services/foreignConfigLayers.js';
+import { describeFlownDeployment } from '../services/flightOverrideSummary.js';
+import { CHARGE_ROLES, chargePlan, chargeRoleLabel, deploymentChargeDetails, recoveryDeviceName } from '../tree/deploymentCharges.js';
 import { FLIGHT_SETUP_CAUTIONS } from '../services/noteTypes.js';
 import { LaunchOverrideWarning, type LaunchOverrideProps } from './LaunchOverrideWarning.js';
 import { GroundWindNote } from './GroundWindNote.js';
@@ -23,7 +26,7 @@ import { usePrefs } from '../prefs/PrefsContext.js';
 import { sortConfigurations } from '../prefs/configurationSort.js';
 import { legacyMotorLabel } from '../services/motorDb.js';
 import { nameIncludesMotorDelay } from '../services/designationText.js';
-import { fmtSi } from '../prefs/units.js';
+import { fmtFieldValue, fmtSi } from '../prefs/units.js';
 import { recoveryMassTitle, type RecoveryMass } from '../services/recoveryMass.js';
 import {
   formatRunWhenProse, formatStability, hasAerodynamicForce, hasLoadedCg, describeRunChanges, mainFlightStoppedClimbing,
@@ -50,7 +53,7 @@ const NO_CONFIGS: SavedConfig[] = [];
  * below the phone breakpoint the app opens HERE. Everything on this screen is
  * a view over App's existing state — no state of its own.
  */
-export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onLaunchChange,
+export function FlyScreen({ tree, recoveryDeployments, info, run, motorLabel, motorTitle, launch, onLaunchChange,
   onLaunch, simulating, overrideSummary, onShowOverride, recovery, unresolvedLoadout, canLaunch, launchPendingLabel, onChangeMotor, onCompare, canCompare,
   staleModel, changedSince, onGetWeather, weather, configs = NO_CONFIGS, activeConfigId = null,
    hasWorkingSettings = false, onApplyConfig, onClearConfig, thrustWarnings = [], configurationLoading = false,
@@ -66,6 +69,7 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
   onApplyConfig?: (config: SavedConfig) => void;
   onClearConfig?: () => void;
   tree: RocketTree;
+  recoveryDeployments?: FlightOverrides['deployments'];
   info: DesignStaticInfo | null;
   /** The newest flight (current result's summary, else the last stored run). */
   run: SimRun | null;
@@ -120,6 +124,8 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
   weather?: WeatherSnapshot | null;
 }) {
   const { prefs } = usePrefs();
+  const charges = useMemo(() => chargePlan(tree), [tree]);
+  const chargedDevices = [...charges.byDevice.values()].filter(({ primary, backup }) => primary || backup);
   const safetyDisclosure = run ? runSafetyLimitsDisclosure(run, prefs.units) : '';
   const flightNoteData = run ? flightNotes(run, prefs.units) : undefined;
   const warningTexts = new Set(flightNoteData?.warnings.filter(w => w.tier === 'danger').map(w => w.text));
@@ -291,6 +297,32 @@ export function FlyScreen({ tree, info, run, motorLabel, motorTitle, launch, onL
             </span>
             <span className="fly-go">Change ▸</span>
           </button>
+
+          {chargedDevices.length > 0 && <section className="fly-deployment-charges" aria-label="Deployment charges">
+            <h3 className="stat-label">Deployment charges</h3>
+            {chargedDevices.map(entry => {
+              const { device } = entry;
+              const deployment = overrideFor(recoveryDeployments, device.id!) ?? deploymentTuple(device);
+              return <div key={device.id} className="fly-charge-device">
+                <strong className="fly-motor-name">{recoveryDeviceName(device)}</strong>
+                <p>Opens: {describeFlownDeployment(deployment, prefs.units.altitude)}</p>
+                {CHARGE_ROLES.map(role => {
+                  const part = entry[role];
+                  if (!part) return null;
+                  const { grams, altimeter, note } = deploymentChargeDetails(part);
+                  return <div key={role}>
+                    <p>{chargeRoleLabel(role)} {grams === 0 ? 'weight not entered' : `${fmtFieldValue(grams, prefs.fieldPrecision)} g`}
+                      {altimeter && `, ${altimeter}`}</p>
+                    {note && <p className="fly-charge-note">{note}</p>}
+                  </div>;
+                })}
+              </div>;
+            })}
+          </section>}
+          {charges.unassigned.length > 0 && <p className="comp-stats">
+            {charges.unassigned.length} {charges.unassigned.length === 1 ? 'charge' : 'charges'} without a parachute or streamer.
+            {' '}Assign them in Recovery on Motors &amp; Configuration.
+          </p>}
 
           {/* The pad-side conditions, in the panel's own bounds (the *_RANGE
               arrays, not literals). Rod aim (weather build, step 2; decision

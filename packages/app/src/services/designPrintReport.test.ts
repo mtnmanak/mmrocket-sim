@@ -15,7 +15,8 @@ import { candidateDelayText, recordedScalarIgnition } from './batchLoadout.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import { LATE_BURNOUT_CAUTION, validDelayResolution } from './autoDelaySolver.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
-import { defaultTree, motorMounts } from '../tree/treeModel.js';
+import { defaultTree, motorMounts, updateNode } from '../tree/treeModel.js';
+import { addDeploymentCharge, editDeploymentCharge } from '../tree/deploymentCharges.js';
 import type { MountMotor } from '../model/design.js';
 import { importedSummaryRuns } from './orkFlightData.js';
 import { importOrk } from './orkFile.js';
@@ -48,6 +49,24 @@ const run = { id: 'selected', rocket: 'Earlier design', motor: 'F40', manufactur
 const input = { tree, info, units: IMPERIAL_UNITS, radiusMode: 'diameter' as const,
   stabilityUnit: 'both' as const, withMotors: true, appVersion: 'test', run, changedSince: ['the design'], };
 function doc(html: string) { return new DOMParser().parseFromString(html, 'text/html').body; }
+
+it('RECOVERY-CHARGES-1 prints charge text safely beside the current deployment setting', () => {
+  expect(designPrintHtml(input)).not.toContain('Deployment charges (current design)');
+  const withDevice: RocketTree = { components: [{ type: 'stage', id: 'stage', children: [
+    { type: 'bodytube', id: 'tube', length: 0.254, outerRadius: 0.0254, children: [
+      { type: 'streamer', id: 'device', name: 'Drogue <A>', deployEvent: 'apogee' },
+    ] },
+  ] }] };
+  const withCharge = editDeploymentCharge(addDeploymentCharge(withDevice, 'device', 'backup', 'charge'), 'charge',
+    { altimeter: 'A & B', note: '<img src=example>' });
+  const effective = updateNode(withCharge, 'device', { deployEvent: 'launch', deployDelay: 2 });
+  const html = designPrintHtml({ ...input, tree: withCharge, componentFlightSettings: { tree: effective, name: 'Current' } });
+  const headings = [...doc(html).querySelectorAll('h2')];
+  const table = headings.find(h => h.textContent === 'Deployment charges (current design)')!.nextElementSibling!;
+  expect(Array.from(table.querySelectorAll('td'), td => td.textContent)).toEqual(
+    ['Drogue <A>', 'Launch, delay 2 s', 'Backup', 'Weight not entered', 'A & B', '<img src=example>']);
+  expect(table.querySelector('img')).toBeNull();
+});
 
 it('reuses transition radii for ring dimensions and print fit advice', () => {
   const rings: ComponentNode[] = Array.from({ length: 32 }, (_, i) => ({

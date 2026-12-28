@@ -49,6 +49,7 @@ import { BatchSimulate, batchUnavailableReason } from './components/BatchSimulat
 import { batchMotorIds } from './services/batchSweep.js';
 import { ConfigOverview } from './components/ConfigOverview.js';
 import { ConfigPartEditors, overrideScopeText, type FlightEditScope } from './components/ConfigPartEditors.js';
+import { addDeploymentCharge, assignDeploymentCharge, editDeploymentCharge, removeDeploymentCharge } from './tree/deploymentCharges.js';
 import { MountIgnitionField } from './components/MountIgnitionField.js';
 import { ConfigPanel } from './components/ConfigPanel.js';
 import type { LongitudeReview } from './components/LongitudeCheck.js';
@@ -187,7 +188,7 @@ import { knownUnlitIgnition } from './services/ignitionEvent.js';
 import { sessionDebugLog } from './services/sessionDebugLog.js';
 import { offlineStatusText, useOfflineStatus } from './services/offlineStatus.js';
 import { hasIgnitionSourceStage,
-  addChild, addStage, nozzleStages, nozzleEditableStageIds, applyStageNozzles, autoDelayBox, cloneSubtree, duplicateNode, findNode,
+  addStage, nozzleStages, nozzleEditableStageIds, applyStageNozzles, autoDelayBox, duplicateNode, findNode, freshId, pasteSubtree,
   hasParallelStage, ignitionChargeContext, missingIgnitionCharge, motorMountPaths, motorMounts, moveNode,
   isPristineDefault, mountCountNote, mountMotorCount, mountName, nameOr, removeNode, stageIndexOf, stages,
   suppressingAncestor, updateAllNodes, updateNode, updateSubtreeNodes,
@@ -743,7 +744,7 @@ export function App() {
   };
   // Component clipboard (copy/cut → paste into another parent). Holds the
   // node AS COPIED — a later cut/delete of the original doesn't affect it.
-  const [clipboard, setClipboard] = useState<ComponentNode | null>(null);
+  const [clipboard, setClipboard] = useState<{ node: ComponentNode; cut: boolean } | null>(null);
   // Per-mount motors (Release C). Legacy sessions carried ONE motor + the
   // mount it applied to — migrate it onto that mount.
   const { defaultMountId } = restored;
@@ -4482,10 +4483,9 @@ export function App() {
     return true;
   };
   const numericTreeEdit = { onEditStart: beginFlightEdit, onEditEnd: () => { flightEdit.current = null; }, onEditRollback: cancelFlightEdit };
-  const patchDesignNumber = (id: string, patch: Partial<ComponentNode>, editing: boolean, discrete?: boolean) => {
+  const writeDesignNumber = (id: string, next: RocketTree, editing: boolean, discrete?: boolean) => {
     const gesture = editing ? flightEdit.current : null;
     const before = gesture && findNode(treeRef.current, id);
-    const next = updateNode(treeRef.current, id, patch);
     if (!writeNumericTree(next, editing, discrete ? commitTreeStep : setTree)) return false;
     const after = before && findNode(next, id);
     if (!gesture || !before || !after) return true;
@@ -4497,6 +4497,13 @@ export function App() {
       fields.set(key, { before: prior && Object.is(prior.after, before[key]) ? prior.before : before[key], after: after[key] });
     }
     return true;
+  };
+  const patchDesignNumber = (id: string, patch: Partial<ComponentNode>, editing: boolean, discrete?: boolean) =>
+    writeDesignNumber(id, updateNode(treeRef.current, id, patch), editing, discrete);
+  const commitChargeStep = (next: RocketTree) => {
+    if (next === treeRef.current) return false;
+    commitTreeStep(next);
+    return treeRef.current === next;
   };
   const designEditBefore = (id: string, keys?: readonly string[]): Partial<ComponentNode> | undefined => {
     const design = flightEdit.current?.design;
@@ -6293,6 +6300,7 @@ export function App() {
             onApplyConfig={applyConfig} onClearConfig={clearConfig}
             overrideSummary={launchOverrideSummary} onShowOverride={showFlightOverride}
             tree={tree}
+            recoveryDeployments={activeOverrides.deployments}
             info={built?.info ?? null}
             completeLoadout={completeLoadout}
             run={lastRun}
@@ -6390,24 +6398,26 @@ export function App() {
                 commitTreeStep(next);
                 if (newId && findNode(treeRef.current, newId)) setSelectedId(newId);
               }}
-              clipboard={clipboard}
+              clipboard={clipboard?.node ?? null}
               onCopy={(id) => {
                 const n = findNode(tree, id);
-                if (n) setClipboard(n);
+                if (n) setClipboard({ node: n, cut: false });
               }}
               onCut={(id) => {
                 const n = findNode(tree, id);
                 if (!n) return;
-                setClipboard(n);
                 commitTreeStep(removeNode(tree, id));
+                setClipboard({ node: n, cut: !findNode(treeRef.current, id) });
                 if (selectedId === id) setSelectedId(null);
               }}
               onPaste={(parentId) => {
                 if (!clipboard) return;
-                // Fresh ids at every level — pasting twice must never collide.
-                const copy = cloneSubtree(clipboard);
-                commitTreeStep(addChild(tree, parentId, copy));
-                if (findNode(treeRef.current, copy.id!)) setSelectedId(copy.id!);
+                const { tree: next, newId } = pasteSubtree(tree, parentId, clipboard.node, clipboard.cut);
+                commitTreeStep(next);
+                if (findNode(treeRef.current, newId)) {
+                  setSelectedId(newId);
+                  if (clipboard.cut) setClipboard({ ...clipboard, cut: false });
+                }
               }}
               onAdd={(parentId, type: ComponentType) => {
                 // services/addComponent.ts: inherited diameter and material,
@@ -7115,6 +7125,18 @@ export function App() {
             {/* CFG-SPEC A2: own settings and overrides for recovery and separation are edited here. */}
             <ConfigPartEditors tree={tree} overrides={activeOverrides} ownerKey={flightOwnerKey}
               configLabel={overrideConfigLabel} detached={detachedOwnsOverrides}
+              chargeEditor={{
+                onAdd: (id, role) => commitChargeStep(addDeploymentCharge(treeRef.current, id, role, freshId())),
+                onRemove: id => commitChargeStep(removeDeploymentCharge(treeRef.current, id)),
+                onAssign: (id, device, role) => commitChargeStep(assignDeploymentCharge(treeRef.current, id, device, role)),
+                onEdit: (id, fields, editing) => {
+                  const next = editDeploymentCharge(treeRef.current, id, fields);
+                  if (fields.grams !== undefined) return writeDesignNumber(id, next, editing ?? false, !editing);
+                  setTree(next);
+                  return treeRef.current === next;
+                },
+                numericEdit: { ...numericTreeEdit, onEditRollback: rollbackDesignNumber },
+              }}
               onEdit={(node, scope, tuple, patch, numeric) => scope === 'own'
                 ? editComponentDefault(node, patch, numeric) : editComponentOverride(node, tuple, numeric)}
               onEditStart={beginFlightEdit}

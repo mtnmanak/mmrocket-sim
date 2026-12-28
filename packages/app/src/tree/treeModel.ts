@@ -34,6 +34,8 @@ import { axialLength, positionOf, resolveAbsolutePositions } from './position.js
 import { defaultParams, DISPLAY_NAME, FIELDS, FINISH, hasSurfaceFinish, supportsCustomSurfaceRoughness, surfaceFinishPresetLabel, surfaceRoughnessLabel, surfaceRoughnessOf, type EditorComponentType } from './schema.js';
 import { shroudEnds, surfaceBumpFrontalArea } from './shroud.js';
 import { clusterCount } from './cluster.js';
+import { isChargeRole, isDeploymentCharge, isRecoveryDevice } from './chargeFields.js';
+import { chargePlan, type DeviceCharges } from './deploymentCharges.js';
 import { num, numOpt, numOrNull } from './nodeNum.js';
 import { sanitizeTree } from './sanitize.js';
 import { liftMassComponentParts } from './massComponentParts.js';
@@ -81,6 +83,8 @@ function reseedIds(tree: RocketTree): void {
   const walk = (nodes: ComponentNode[]) => {
     for (const n of nodes) {
       if (n.id) reserveNodeIds([n.id]);
+      const chargeFor = isDeploymentCharge(n) ? n['chargeFor'] : undefined;
+      if (typeof chargeFor === 'string') reserveNodeIds([chargeFor]);
       walk(n.children ?? []);
     }
   };
@@ -2102,7 +2106,7 @@ export function splitClusterTree(tree: RocketTree, mountId: string): ClusterSpli
   // hand every group mount a NaN.
   const s = num(mount, 'clusterScale', 1);
   const phi = num(mount, 'clusterRotation', 0);
-  const mk = (sub: string, scaleMul: number, rotAdd: number, suffix: string): ComponentNode => ({
+  const mk = (sub: string, scaleMul: number, rotAdd: number, suffix: string, externalLinks?: 'drop-external'): ComponentNode => ({
     ...mount,
     ...overrideMassShare(mount, 2),
     id: freshId(),
@@ -2110,11 +2114,11 @@ export function splitClusterTree(tree: RocketTree, mountId: string): ClusterSpli
     cluster: sub,
     clusterScale: s * scaleMul,
     clusterRotation: phi + rotAdd,
-    children: mount.children?.map(cloneSubtree),
+    children: mount.children && cloneParts(mount.children, externalLinks),
   } as ComponentNode);
   const groups = pattern === '4-ring'
-    ? [mk('double', Math.SQRT2, Math.PI / 4, '(pair A)'), mk('double', Math.SQRT2, (3 * Math.PI) / 4, '(pair B)')]
-    : [mk('3-ring', Math.sqrt(3), 0, '(trio A)'), mk('3-ring', Math.sqrt(3), Math.PI / 3, '(trio B)')];
+    ? [mk('double', Math.SQRT2, Math.PI / 4, '(pair A)'), mk('double', Math.SQRT2, (3 * Math.PI) / 4, '(pair B)', 'drop-external')]
+    : [mk('3-ring', Math.sqrt(3), 0, '(trio A)'), mk('3-ring', Math.sqrt(3), Math.PI / 3, '(trio B)', 'drop-external')];
   const walk = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap((n) => {
     if (n.id === mountId) return groups;
     return [n.children ? ({ ...n, children: walk(n.children) } as ComponentNode) : n];
@@ -2142,7 +2146,7 @@ export function splitClusterPairsTree(tree: RocketTree, mountId: string): Cluste
   if (!mount || mount.type !== 'innertube' || mount['cluster'] !== '6-ring') return null;
   const s = num(mount, 'clusterScale', 1); // as splitClusterTree (audit row 522)
   const phi = num(mount, 'clusterRotation', 0);
-  const mk = (rotAdd: number, suffix: string): ComponentNode => ({
+  const mk = (rotAdd: number, suffix: string, externalLinks?: 'drop-external'): ComponentNode => ({
     ...mount,
     ...overrideMassShare(mount, 3),
     id: freshId(),
@@ -2150,12 +2154,12 @@ export function splitClusterPairsTree(tree: RocketTree, mountId: string): Cluste
     cluster: 'double',
     clusterScale: s * 2,
     clusterRotation: phi + rotAdd,
-    children: mount.children?.map(cloneSubtree),
+    children: mount.children && cloneParts(mount.children, externalLinks),
   } as ComponentNode);
   const groups = [
     mk(Math.PI / 2, '(pair A)'),
-    mk(Math.PI / 6, '(pair B)'),
-    mk(-Math.PI / 6, '(pair C)'),
+    mk(Math.PI / 6, '(pair B)', 'drop-external'),
+    mk(-Math.PI / 6, '(pair C)', 'drop-external'),
   ];
   const walk = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap((n) => {
     if (n.id === mountId) return groups;
@@ -2189,21 +2193,73 @@ export function splitClusterPairsTree(tree: RocketTree, mountId: string): Cluste
  * of that shape must be added here.
  */
 export function cloneSubtree(node: ComponentNode): ComponentNode {
-  const next: ComponentNode = {
-    ...node,
-    id: freshId(),
-    children: node.children?.map(cloneSubtree),
-  } as ComponentNode;
-  delete next['fileMotorIds'];
-  if (node['motorMount'] === true) next['fileMotorIds'] = [];
-  const pts = node['points'];
-  if (Array.isArray(pts)) {
-    next['points'] = pts.map((r) => (Array.isArray(r) ? [...r] : r));
+  return cloneParts([node])[0]!;
+}
+
+function cloneParts(nodes: ComponentNode[], landing?: ReadonlyMap<string, DeviceCharges> | 'drop-external',
+  deviceIds = new Map<string, string>()): ComponentNode[] {
+  const charges: ComponentNode[] = [];
+  const copy = (node: ComponentNode): ComponentNode => {
+    const deviceId = isRecoveryDevice(node) ? node.id : undefined;
+    const id = freshId();
+    if (deviceId) deviceIds.set(deviceId, id);
+    const next: ComponentNode = { ...node, id, children: node.children?.map(copy) };
+    if (isDeploymentCharge(next)) charges.push(next);
+    delete next['fileMotorIds'];
+    if (node['motorMount'] === true) next['fileMotorIds'] = [];
+    const pts = node['points'];
+    if (Array.isArray(pts)) next['points'] = pts.map((r) => (Array.isArray(r) ? [...r] : r));
+    if (node.position && typeof node.position === 'object') next.position = { ...node.position };
+    return next;
+  };
+  const copies = nodes.map(copy);
+  // RECOVERY-CHARGES-1: a device in the same copy gets a new link. Only the first cluster group keeps external links.
+  const claimed = new Set<string>();
+  for (const charge of charges) {
+    const target = charge['chargeFor'];
+    if (typeof target !== 'string') continue;
+    const id = deviceIds.get(target);
+    if (id) {
+      charge['chargeFor'] = id;
+    } else if (landing) {
+      const slot = landing === 'drop-external' ? undefined : landing.get(target);
+      const role = charge['chargeRole'];
+      const key = JSON.stringify([target, role]);
+      if (slot && isChargeRole(role) && !slot[role] && !claimed.has(key)) {
+        claimed.add(key);
+      } else {
+        delete charge['chargeFor'];
+        delete charge['chargeRole'];
+      }
+    }
   }
-  if (node.position && typeof node.position === 'object') {
-    next.position = { ...node.position };
+  return copies;
+}
+
+export function pasteSubtree(tree: RocketTree, parentId: ParentId, node: ComponentNode, cut = false): { tree: RocketTree; newId: string } {
+  const deviceIds = new Map<string, string>();
+  const copy = cloneParts([node], chargePlan(tree).byDevice, deviceIds)[0]!;
+  const pasted = addChild(tree, parentId, copy);
+  if (!cut || !deviceIds.size || pasted === tree) return { tree: pasted, newId: copy.id! };
+
+  // Undo might already have restored the device. In that case the old links stay with it.
+  for (const id of deviceIds.keys()) if (findNode(tree, id)) deviceIds.delete(id);
+  const retarget = (nodes: ComponentNode[]): ComponentNode[] => {
+    let next: ComponentNode[] | undefined;
+    for (const [i, part] of nodes.entries()) {
+      const target = isDeploymentCharge(part) ? part['chargeFor'] : undefined;
+      const id = typeof target === 'string' ? deviceIds.get(target) : undefined;
+      const children = part.children && retarget(part.children);
+      if (id || children !== part.children) {
+        (next ??= nodes.slice())[i] = { ...part, children, ...(id ? { chargeFor: id } : {}) };
+      }
+    }
+    return next ?? nodes;
+  };
+  if (deviceIds.size) {
+    return { tree: { ...pasted, components: retarget(pasted.components) }, newId: copy.id! };
   }
-  return next;
+  return { tree: pasted, newId: copy.id! };
 }
 
 /**
@@ -2216,7 +2272,7 @@ export function duplicateNode(tree: RocketTree, id: string): { tree: RocketTree;
     const idx = nodes.findIndex((n) => n.id === id);
     if (idx >= 0) {
       const src = nodes[idx]!;
-      const copy = cloneSubtree(src);
+      const copy = cloneParts([src], chargePlan(tree).byDevice)[0]!;
       // A STAGE is the one node whose name is positional, so "(copy)" names
       // the one thing the copy is not: duplicating the Sustainer left a
       // "Sustainer (copy)" sitting in the BOOSTER slot (Eric, 18 Sep item 17).

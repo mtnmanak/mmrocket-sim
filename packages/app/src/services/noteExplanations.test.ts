@@ -49,6 +49,11 @@ it('J5 r2 distinguishes an expanded foreign file from an oversized design', () =
   expect(help.remedy).toContain('which formats can reopen');
 });
 
+it('RKT-12-1 explains that a total weight can include an omitted part', () => {
+  expect(explanationFor('I03.ignored-components').meaning).toContain(
+    'Their weight and drag are not in the flight, unless a measured or stated total weight includes them.');
+});
+
 it('explains the retained recovery mass pin and how to correct it', () => {
   const explanation = explanationFor('I18.recovery-mass-pinned');
   expect(explanation.meaning).toContain('one tenth');

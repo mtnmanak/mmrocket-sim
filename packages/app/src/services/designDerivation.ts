@@ -1,5 +1,6 @@
 import type { UnitSelection } from '../prefs/units.js';
 import { installedMounts } from './flightRunner.js';
+import { CHARGE_KEYS } from '../tree/chargeFields.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, FlightTree, MountMotor, SavedConfig } from '../model/design.js';
 import { FLIGHT_NOZZLE_COPY_EXIT, FLIGHT_NOZZLE_THROAT, FLIGHT_NOZZLE_WEIGHT, type FlightNozzleNode, motorisedStagesWithNozzle, motorMounts, primaryMountOf, stages } from '../tree/treeModel.js';
@@ -109,7 +110,9 @@ export function effectiveSupersonicOf(aeroMode: AeroMode, autoSupersonic: boolea
 }
 
 /** Fields shared by physics projection and identical-tube comparison. */
-export const NON_PHYSICAL_COMPONENT_KEYS: readonly string[] = ['name', 'color', 'comment', 'fileMotorIds', 'boreAssumed'];
+export const NON_PHYSICAL_COMPONENT_KEYS: readonly string[] = [
+  'name', 'color', 'comment', 'fileMotorIds', 'boreAssumed', ...CHARGE_KEYS, // RECOVERY-CHARGES-1
+];
 
 function componentPositions(components: readonly ComponentNode[]): Map<string, string> {
   const positions = new Map<string, string>();

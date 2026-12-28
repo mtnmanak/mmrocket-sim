@@ -1,7 +1,7 @@
 import { noteField } from './noteField.js';
 import { polygonDiameterScale } from './polygonCanopy.js';
 import { recordCurrentPlacement } from './legacyPositionCheck.js';
-import { appendNotes, cautionNote, flagNote, noteFlags, pluggedMotorText, tierLines, zeroBulkDensityNote, type ImportNote } from './importNotes.js';
+import { appendNotes, cautionNote, flagNote, noteFlags, OMITTED_PARTS_CONSEQUENCE, pluggedMotorText, tierLines, zeroBulkDensityNote, type ImportNote } from './importNotes.js';
 import { degreesFromRadians, finRotationForFile, validClockDegrees } from './fileAngles.js';
 import { KERNEL_DEFAULT_FIN_POINTS, KERNEL_DEFAULT_MATERIALS, kernelNum, kernelRecoveryCd } from '../tree/kernelDefaults.js';
 import { displayTransitionEnds, flownTransitionEnds, resolveTransitionRadii } from '../tree/transitionRadii.js';
@@ -14,6 +14,12 @@ import { simulationExtensionLossNotes } from './orkExtensions.js';
 import { finCollisionFor, type FinComparisonBudget } from '../tree/finCollision.js';
 import { importedFinOutlineBudget, repairImportedFinOutline, savedFinOutlineBudget } from './importFinOutline.js';
 import { asStageNodes, EMPTY_DESIGN_SAVE_MESSAGE, findNode, flownInstanceCount, freshId, mountsIn, nameOr } from '../tree/treeModel.js';
+import { CHARGE_KEYS, isDeploymentCharge } from '../tree/chargeFields.js';
+import { chargePlan, deploymentChargeName } from '../tree/deploymentCharges.js';
+import {
+  CHARGE_ALTIMETER_MARK, CHARGE_DEVICE_MARK, CHARGE_NOTE_MARK, CHARGE_ROLE_MARK, CHARGE_TYPE_MARK, chargeAltimeterForFile,
+  readChargeFileMark, restoreChargeFileLinks, type ChargeFileMark,
+} from './chargeFileLinks.js';
 import { mountBore } from '../tree/scaleRocket.js';
 import { CLUSTER_POINTS, clusterCount, clusterOffsets } from '../tree/cluster.js';
 import { resolveAssemblyRadius } from '../tree/assembly.js';
@@ -27,7 +33,7 @@ import { airfoilFinMassEstimate } from '../tree/finMassEstimate.js';
 import { MAX_FIN_ALIGN_COMPARISONS, spansOverlap } from '../tree/finAlign.js';
 import { isFinSet, reducePi } from '../tree/mountAngle.js';
 import { absoluteStations, axialLength, positionOf, resolveAbsolutePositions, startFromPosition } from '../tree/position.js';
-import { MAX_FIN_POINTS, MAX_NESTING, TOO_DEEP_NESTING, TOO_MANY_FIN_POINTS, decodeXml, escapeXml as esc, inlineXmlCdata, lookupTable, parseDecimal, unreadableFinPoints, xmlText as text } from './xmlUtil.js';
+import { MAX_FIN_POINTS, MAX_NESTING, TOO_DEEP_NESTING, TOO_MANY_FIN_POINTS, decodeXml, escapeXml as esc, inlineXmlCdata, lookupTable, parseDecimal, unreadableFinPoints, xmlRawText, xmlText as text } from './xmlUtil.js';
 import { gunzipCapped, unzipMember, MAX_ZIP_MEMBER_BYTES } from './zipMember.js';
 import { shapeParamDefault } from '../tree/shapeProfile.js';
 import { solidContextFor } from '../tree/solidContext.js';
@@ -606,6 +612,12 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const ambiguousPodFrame = podAngleFrame === undefined;
 
   const notes: string[] = encodingNote ? [encodingNote] : [];
+  // RKT-12-1. Version 4 is the newest format checked against RockSim 11 files.
+  const versionText = text(root, ':scope > FileVersion');
+  const fileVersion = versionText === null ? undefined : finiteDecimal(versionText);
+  const newerFormat = fileVersion !== undefined && fileVersion > 4;
+  if (newerFormat) cautionNote(notes, 'I01.rkt-version',
+    `This file is from a newer version of RockSim (file version ${fileVersion}) than the app has been checked with (version 4, RockSim 11). Parts or settings that are new there can be missing here. Compare weight, balance and parts with RockSim before flying.`);
   const zeroDensityParts: ComponentNode[] = [];
   const designs = rootFallback ? root.querySelectorAll(':scope > DesignInformation > RocketDesign')
     : doc.querySelectorAll('RockSimDocument > DesignInformation > RocketDesign');
@@ -738,6 +750,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const duplicateMountSerials = new Set<string>();
   const recoverySerialToNode = new Map<string, ComponentNode>();
   const duplicateRecoverySerials = new Set<string>();
+  const chargeMarks = new Map<string, ChargeFileMark>();
+  const chargeRecoveryIds = new Map<XmlElement, string>();
   // Cache each routing field once, across the active, removed and recovery maps.
   // Refusing these files avoids guessing a new mount or silently changing deployment.
   const routingSerials = new WeakMap<XmlElement, string | null>();
@@ -862,6 +876,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       pendingLinks.push({ node, manufacturer: mfg.trim(), partNo: partNo.trim() });
     }
     if (node.type === 'parachute' || node.type === 'streamer') {
+      chargeRecoveryIds.set(el, node.id!);
       const serial = routingSerial(el, 'SerialNo');
       if (serial) {
         if (recoverySerialToNode.has(serial)) duplicateRecoverySerials.add(serial);
@@ -1650,6 +1665,14 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       case 'MassObject': {
         const isCord = num(el, 'TypeCode', 0) === 1;
         const n = mk(isCord ? 'shockcord' : 'masscomponent');
+        if (!isCord) {
+          const mark = readChargeFileMark(key => {
+            const leaf = el.querySelector(`:scope > ${key}`);
+            return leaf ? (leaf.children.length ? '' : leaf.textContent ?? '') : null;
+          }, xmlRawText(el, `:scope > ${CHARGE_NOTE_MARK}`, undefined, true) ?? undefined,
+          text(el, `:scope > ${CHARGE_TYPE_MARK}`) === 'deploymentcharge');
+          if (mark) chargeMarks.set(n.id!, mark);
+        }
         if (isCord) {
           n['cordLength'] = num(el, 'Len', 300) / LEN;
           readRecoveryMaterial(el, n, 'line');
@@ -2331,6 +2354,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     }
     return comparisonJson([link.manufacturer, link.partNo]);
   };
+  const referencedSerials = new Set(Array.from(chargeMarks.values(), mark => mark.device));
+  const markedRecoverySerials = new Map([...recoverySerialToNode]
+    .filter(([serial]) => referencedSerials.has(serial)).map(([serial, node]) => [node, serial]));
   // Dec26:S1b-g1: charge one node at a time before visiting its descendants.
   // Preorder plus the child count preserves child order and tree boundaries.
   const appendSubtreeKey = (node: ComponentNode, lines: string[]): void => {
@@ -2349,7 +2375,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     loads.sort(([a], [b]) => a - b);
     const children = node.children ?? [];
     lines.push(comparisonJson([fields, radialByNode.get(node) ?? null, recovery, recoveryCounts.get(node) ?? 1,
-      loads, presetKey(node), children.length]));
+      loads, presetKey(node), children.length,
+      ...(chargeMarks.size ? [chargeMarks.get(node.id ?? ''), markedRecoverySerials.get(node)] : [])]));
     for (const child of children) appendSubtreeKey(child, lines);
   };
   const remapSubtree = (from: ComponentNode, to: ComponentNode): void => {
@@ -2774,7 +2801,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     'Too much fin-outline work to finish checking this import. Remaining fin sets were checked by axial span only and may have been rotated even where their outlines are apart. Saved angles in app-written files are kept. Check fin rotations and physical clearance before flying.');
 
   if (ignored.size) {
-    cautionNote(notes, 'I03.ignored-components', `Ignored unsupported RockSim components: ${[...ignored].map(n => noteField(n)).join(', ')}.`);
+    cautionNote(notes, 'I03.ignored-components', `Ignored unsupported RockSim components: ${[...ignored].map(n => noteField(n)).join(', ')}. ${OMITTED_PARTS_CONSEQUENCE}`);
   }
   // Tier 2 import loss notes: a hostless IsInsideTube becomes a body tube
   // after its attachments were filtered; desktop does not share that loss.
@@ -3580,7 +3607,10 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
 
   // The part limit (board row 84): refused here, before a motor is matched or the kernel builds anything.
   refuseTooManyParts(components);
-  const tree: FlightTree = { ...recordCurrentPlacement(sanitizeTree({ name, components }, notes, units)),
+  const placedTree = recordCurrentPlacement(sanitizeTree({ name, components }, notes, units));
+  const linkedTree = chargeMarks.size ? restoreChargeFileLinks(placedTree, chargeMarks,
+    importedPartElements, 'SerialNo', chargeRecoveryIds, notes) : placedTree;
+  const tree: FlightTree = { ...linkedTree,
     ...(Object.keys(ignitionDefaults).length ? { ignitionDefaults } : {}) };
   const autoDevices = new Map<'information' | 'caution', Map<string, string[]>>();
   for (const node of recoveryIn(tree.components)) {
@@ -3637,6 +3667,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   }
   return {
     sourceFormat: 'rkt',
+    ...(newerFormat ? { newerFormat } : {}),
     name,
     hasRocketName: !!fileRocketName?.trim(),
     // The limits table (audit 2026-09-22), applied where its notes still reach
@@ -4064,6 +4095,8 @@ export interface RktExportInput {
    * output back, so the notes and the refusal cannot tell the difference.
    */
   dryRun?: boolean;
+  /** Original parts emitted with the app's charge type leaf, also collected in dry runs. */
+  writtenChargeTypes?: Set<ComponentNode>;
   /**
    * The user's altitude unit (`prefs.units.altitude`), for a refused altitude
    * deployment's altitude. This module holds no unit preference, so App hands
@@ -4196,6 +4229,8 @@ export function exportRkt(input: RktExportInput): string {
   /** Mount node id → the SerialNo of every copy written (cluster tubes, pod instances). */
   const mountCopies = new Map<string, number[]>();
   const recoveryCopies: { node: ComponentNode; serial: number }[] = [];
+  const chargeLinks = chargePlan(tree).links;
+  const chargeOutputs = new Map<ComponentNode, number | null>();
   const emitRecovery = (wrapper: 'SimulationEventList' | 'SimulationEvents', resolved = false) => {
     emit(`<${wrapper}>`);
     // Preserve canonical no-override text; when layers differ only differing
@@ -4638,7 +4673,9 @@ export function exportRkt(input: RktExportInput): string {
       emit('<DensityType>0</DensityType>');
       emit(`<Material>${esc(typeof node['materialName'] === 'string' ? (node['materialName'] as string) : 'custom')}</Material>`);
     }
-    emit(`<Name>${esc(nameOr(node, dfltName))}</Name>`);
+    const chargeLink = chargeLinks.get(node);
+    const label = chargeLink ? deploymentChargeName(chargeLink.device, chargeLink.role) : nameOr(node, dfltName);
+    emit(`<Name>${esc(label)}</Name>`);
     // The catalogue row this part came from, when it came from one - RockSim's
     // own convention (it writes "Custom" otherwise), and what our importer reads
     // back into a catalogue link.
@@ -5217,6 +5254,16 @@ export function exportRkt(input: RktExportInput): string {
         // The file's OWN <Len> where we clamped one on import, so a .rkt round trip
         // returns the value RockSim wrote rather than the body we simulate.
         emit(`<Len>${nnum(node, 'rocksimLen', nnum(node, 'length', 0.02)) * LEN}</Len>`);
+        if (chargeLinks.has(node)) chargeOutputs.set(node, chargeOutputs.has(node) ? null : lines.length);
+        // RECOVERY-CHARGES-1: a desktop charge without app fields keeps its legacy bytes.
+        if (isDeploymentCharge(node) && CHARGE_KEYS.some(key => Object.hasOwn(node, key))) {
+          emit(`<${CHARGE_TYPE_MARK}>deploymentcharge</${CHARGE_TYPE_MARK}>`);
+          input.writtenChargeTypes?.add(node);
+          const altimeter = chargeAltimeterForFile(node);
+          if (altimeter) emit(`<${CHARGE_ALTIMETER_MARK}>${esc(altimeter)}</${CHARGE_ALTIMETER_MARK}>`);
+          const comment = node['comment'];
+          if (typeof comment === 'string' && comment) emit(`<${CHARGE_NOTE_MARK}>${esc(comment)}</${CHARGE_NOTE_MARK}>`);
+        }
         emit('</MassObject>');
         break;
       }
@@ -5550,6 +5597,29 @@ export function exportRkt(input: RktExportInput): string {
     emit('</SimulationResultsList>');
   }
   emit('</RockSimDocument>');
+  // RECOVERY-CHARGES-1. Both parts must have exactly one emitted record for
+  // a link. Type, altimeter text and notes can be written on every emitted copy.
+  if (chargeLinks.size) {
+    const uniqueRecovery = new Map<ComponentNode, number | null>();
+    for (const { node, serial: deviceSerial } of recoveryCopies) {
+      uniqueRecovery.set(node, uniqueRecovery.has(node) ? null : deviceSerial);
+    }
+    const lost: string[] = [];
+    for (const [part, { device, role }] of chargeLinks) {
+      const at = chargeOutputs.get(part);
+      const target = uniqueRecovery.get(device);
+      if (at == null || target == null) {
+        if (notes) lost.push(`“${noteField(deploymentChargeName(device, role))}”`);
+        continue;
+      }
+      if (!dryRun) {
+        lines[at] = `<${CHARGE_ROLE_MARK}>${role}</${CHARGE_ROLE_MARK}>\n`
+          + `<${CHARGE_DEVICE_MARK}>${target}</${CHARGE_DEVICE_MARK}>\n`
+          + lines[at];
+      }
+    }
+    if (lost.length) notes?.push(`This .rkt save loses the recovery assignments for ${lost.join(', ')}.`);
+  }
   // Each folded extension reopens as a separate tube, including every pod copy.
   const fileParts = serial + stagesIn.length;
   let emittedParts = fileParts > MAX_DESIGN_PARTS ? fileParts : fileParts + baseExtensions;
