@@ -1,5 +1,18 @@
 # Patch ledger
 
+## BUTTON-FRONT-1: a rail button at the very front no longer stops the flight (2026-12-28)
+
+- **Why.** `RailButtonCalc.calculatePressureCD` (24.12) works out the boundary layer from the button's distance behind the
+  front of the rocket. At distance 0 that is 0 / 0, ahead of the front a root of a negative number: the drag is NaN and the flight
+  fails with "The number NaN cannot be converted to a BigInt". A design that starts with a body tube (no nose cone) and has a button
+  at its front end does this; 1 mm further back it flies. OpenRocket pull 3531 (merged 4 December 2026) guards the same place.
+- **Change.** At or ahead of the front the button sees the full airspeed (a boundary layer of thickness 0). Every other
+  position takes the unchanged path. The other guards of pull 3531 are not ported: no flight reaches them here, and its rewrite of
+  `TubeCalc` changes rounding.
+- **Checks.** `packages/engine/src/railButtonFront.test.ts`: all three tests fail on the old kernel. JVM golden: 558 rows byte-identical.
+  `difftest.mjs`: the same 2 lines as before (flight.nozzleImpulse.default / reliefOff, DIFFTEST-IMPULSE). Tester files: 121
+  flights, old and new kernel, same Node, every series and the summary bit-identical. Artifact md5 `e0a06e4a...` -> `43376fae...`.
+
 ## RATE-FLIP-1: pitch and yaw rate are recorded about the rocket's own axes (2026-12-28)
 
 - **Why.** `AbstractSimulationStepper.calculateFlightConditions` (24.12) turns the body rates into the airflow plane before it

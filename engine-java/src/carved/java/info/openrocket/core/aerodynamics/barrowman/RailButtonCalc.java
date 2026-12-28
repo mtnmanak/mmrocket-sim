@@ -82,7 +82,12 @@ public class RailButtonCalc extends RocketComponentCalc {
 				// neither of which is true but both are plenty close enough for our purposes
 
 				double mach;
-				if (buttonHt > del) {
+				if (!(x > 0)) {
+					// PATCH (BUTTON-FRONT-1, see engine-java/patches/LEDGER.md): at or ahead of the
+					// front of the rocket there is no boundary layer. 24.12 divides 0 by 0 here
+					// (or takes a root of a negative number) and the flight fails on the NaN.
+					mach = conditions.getMach();
+				} else if (buttonHt > del) {
 					// Case 1: button extends beyond boundary layer
 					// Mean velocity is 1/2 rocket velocity up to limit of boundary layer,
 					// full velocity after that

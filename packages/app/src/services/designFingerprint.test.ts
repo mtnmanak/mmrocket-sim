@@ -177,6 +177,7 @@ describe('flight design fingerprint', () => {
       filletMaterialGroup: 'Other group', orkPresetDigest: 'abc', orkPresetImportState: { own: true },
       massComponentType: 'altimeter', mmrBaseDragDeclaration: true });
     Object.assign(f.design.tree, { documentMaterials: [{ name: 'Unused material', density: 1 }] });
+    Object.assign(f.design.tree, { documentExpressions: [{ name: 'Q', symbol: 'Q', unit: 'Pa', expression: 'Vt^2' }] });
     f.design.tree.components[0]!.children![0]!.children!.unshift({ type: 'tubehole', id: 'hole' } as unknown as ComponentNode);
     expect(await fingerprintOf(f.design)).toBe(before);
   });
