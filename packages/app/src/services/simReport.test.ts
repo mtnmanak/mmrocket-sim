@@ -262,6 +262,11 @@ it('BH-2 names the missing ejection charge and its separate consequences in the 
     tier: 'caution', detail: expect.stringMatching(/plugged.*no ejection charge.*Drogue.*Upper mount/i),
   });
   expect(cause(3)).toBeUndefined();
+  const completed = report(Infinity);
+  result.events.push({ type: 'SIM_ABORT', time: 12 });
+  expect.soft(cause(Infinity)).toEqual(completed.simWarnings?.find(w => w.key === 'PLUGGED_CHARGE_MISSING'));
+  expect.soft(report(Infinity).pluggedChargeConsequences).toEqual(completed.pluggedChargeConsequences);
+  result.events.pop();
   result.events.unshift({ type: 'IGNITION', time: 0, motorMountId: 'b' });
   expect(cause(Infinity)?.message).toMatch(/Drogue.*Upper mount/);
   result.events.splice(3, 0, { type: 'EJECTION_CHARGE', time: 5, motorMountId: 'b' });
@@ -346,6 +351,10 @@ it.each(['ignition', 'burnout', 'ejection'] as const)('Dec21:BX26-2 reports an a
   result.events = [lit, landed];
   const run = report();
   expect(missing()?.message).toContain('no motor is loaded in that stage');
+  result.events.push({ type: 'SIM_ABORT', time: 12 });
+  expect.soft(missing()).toEqual(run.simWarnings?.find(w => w.key === 'STAGE_SEPARATION_TRIGGER_MISSING'));
+  expect.soft(report().pluggedChargeConsequences).toEqual(run.pluggedChargeConsequences);
+  result.events.pop();
   expect(flightNotes(run, INITIAL_UNITS).comments).toContainEqual(expect.objectContaining({
     tier: 'danger', text: expect.stringMatching(/“Booster” did not separate.*remained attached/),
   }));
@@ -377,6 +386,10 @@ it('Dec21:S4a-b5 reports the observed separation that cuts off burnout ignition'
   const split = { type: 'STAGE_SEPARATION', time: 1, sourceId: 'booster' };
   result.events = [{ type: 'IGNITION', time: 0, motorMountId: 'booster-mount' }, split, { type: 'GROUND_HIT', time: 11 }];
   expect(notes()).toEqual([expect.objectContaining({ tier: 'danger', text: expect.stringMatching(/Airstart mount.*before its motor burnout/) })]);
+  const completed = notes();
+  result.events.push({ type: 'SIM_ABORT', time: 12 });
+  expect.soft(notes()).toEqual(completed);
+  result.events.pop();
   result.events.splice(1, 1);
   expect(notes()).toEqual([]);
   result.events.splice(1, 0, split, { type: 'IGNITION', time: 2, motorMountId: 'upper-mount' });
@@ -1045,7 +1058,7 @@ it.each(['ground', 'abort', 'guide', 'separation', 'no-lift'])('qualifies missin
   const result = fakeResult();
   result.series.cpLocation[0] = NaN;
   if (reason === 'ground') result.events = result.events.filter(e => e.type !== 'GROUND_HIT');
-  if (reason === 'abort') result.events.push({ type: 'SIM_ABORT', time: 104 });
+  if (reason === 'abort') result.events.push({ type: 'SIM_ABORT', time: 103 });
   if (reason === 'guide') result.events = result.events.filter(e => e.type !== 'LAUNCHROD');
   if (reason === 'separation') result.events.push({ type: 'STAGE_SEPARATION', time: 0.12 });
   if (reason === 'no-lift') result.series.cpLocation.fill(NaN);
@@ -1099,9 +1112,9 @@ it('withholds recovery weight when time runs out after booster separation during
   expect(run.simWarnings?.find(w => w.key === 'INCOMPLETE_FLIGHT')?.message).toContain('recovery weight');
 });
 
-it('withholds sustainer recovery weight when an abort accompanies a ground event', () => {
+it('withholds sustainer recovery weight when an abort precedes the ground event', () => {
   const result = fakeResult();
-  result.events.push({ type: 'SIM_ABORT', time: 104 });
+  result.events.push({ type: 'SIM_ABORT', time: 103 });
   const run = buildSimRun({ result, info, motor, launch: DEFAULT_CONDITIONS, rocketName: 'Aborted', execMs: 1 });
   expect(run.burnoutMass).toBeNull();
   expect(run.burnoutMassSettled).toBe(false);
@@ -1605,7 +1618,7 @@ describe('buildSimRun — staged branches (Release C)', () => {
     const stopped = input.result.branches![1]!;
     input.result.branches!.push({ ...stopped, name: 'Landed sibling' });
     stopped.events = reason === 'airborne' ? stopped.events.filter(e => e.type !== 'GROUND_HIT')
-      : [...stopped.events, { type: 'SIM_ABORT', time: stopped.series.time.at(-1)! }];
+      : [...stopped.events, { type: 'SIM_ABORT', time: stopped.events.find(e => e.type === 'GROUND_HIT')!.time - 0.1 }];
     expect(buildSimRun(input).branches?.map(b => b.recoveryMass)).toEqual([null, 0.025]);
   });
 

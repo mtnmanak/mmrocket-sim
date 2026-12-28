@@ -21,12 +21,21 @@ export function recordedPeak(
       index = i;
     }
   });
-  // The kernel records APOGEE only once. A later burn can set a new high as the recording ends.
-  // Vertical speed distinguishes a cutoff exactly at the peak from one still climbing.
+  // The kernel records APOGEE once. A second climb can be underway below that peak.
   const verticalSpeed = series?.['Vz']?.[lastIndex];
+  const penultimateTime = series?.time?.at(-2) ?? Infinity;
+  const stillAtApogee = events.some(event => event.type === 'APOGEE'
+    && event.time >= penultimateTime);
+  const lastTime = series?.time?.[lastIndex] ?? -Infinity;
+  const deployment = events.find(event => event.type === 'RECOVERY_DEVICE_DEPLOYMENT' && event.time <= lastTime);
+  // Under a canopy, a gust can briefly reverse the descent. Only use the
+  // below-peak climb rule if another motor has fired since deployment.
+  const canClimbBelowPeak = !deployment || events.some(event => event.type === 'IGNITION'
+    && event.time > deployment.time && event.time <= lastTime);
   const rising = typeof verticalSpeed === 'number' && Number.isFinite(verticalSpeed)
-    ? verticalSpeed > 0 : last >= previous - 1e-6;
-  const stillClimbing = !landed && altitude - last <= 1e-6 && rising
+    ? verticalSpeed > 0 && (canClimbBelowPeak || altitude - last <= 1e-6)
+    : altitude - last <= 1e-6 && last >= previous - 1e-6;
+  const stillClimbing = !landed && !stillAtApogee && rising
     && events.some(event => event.type === 'SIMULATION_END' || event.type === 'SIM_ABORT' || event.type === 'EXCEPTION');
   return { index, altitude: index === -1 ? null : altitude, stillClimbing };
 }

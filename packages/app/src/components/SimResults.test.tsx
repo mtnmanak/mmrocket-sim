@@ -1593,6 +1593,23 @@ describe('SimRunDetails — booster recovery weight', () => {
     addRuns([r]);
     expect(loadRuns()[0]?.branches?.[0]?.recoveryMass).toBeCloseTo(0.025, 9);
   });
+
+  it('preserves an inherited chute opening in Results and discards a malformed saved flag', () => {
+    const r = run();
+    const branch = { name: 'Booster', apogee: 120, tumbles: false, recoveryFitted: true,
+      deployments: [], landingRate: 5, safeLandingRate: true };
+    r.branches = [{ ...branch, openedBeforeSeparation: true },
+      { ...branch, name: 'Old booster' },
+      { ...branch, name: 'Malformed booster', openedBeforeSeparation: 'false' as unknown as true }];
+    addRuns([r]);
+    const saved = loadRuns()[0]!;
+    expect(saved.branches?.map(b => b.openedBeforeSeparation)).toEqual([true, undefined, undefined]);
+    render(<SimRunDetails run={saved} />);
+    const rows = Array.from(host.querySelectorAll('p')).filter(p => p.textContent?.includes('separate flight:'));
+    expect(rows[0]?.textContent).toContain('Recovery device opened before separation.');
+    expect(rows[0]?.textContent).not.toContain('never opened');
+    expect(rows[1]?.textContent).toContain('recovery device never opened');
+  });
 });
 
 describe('SimHistory — the run table names its data', () => {

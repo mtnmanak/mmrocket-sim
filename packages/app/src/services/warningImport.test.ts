@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineWarning } from '@online-openrocket/engine';
 import { exportOrk, importOrk, type OrkExportFlightData } from './orkFile.js';
-import { planSummaryImport, summaryImportCounts } from './orkFlightData.js';
+import { planSummaryImport, summaryImportCounts, summaryOf } from './orkFlightData.js';
 import { addRun, addRuns, appendImportedRuns, deleteRun, loadRuns, MAX_RUNS, persistFailed, restoreRun } from './simStore.js';
 import { boundedWarningEvidence, MAX_STORED_WARNINGS, MAX_WARNING_EVIDENCE_DEPTH, MAX_WARNING_EVIDENCE_VALUES, MAX_WARNING_FIELDS } from './storedWarnings.js';
 import * as warningStorage from './storedWarnings.js';
@@ -12,6 +12,7 @@ import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { simulateFile } from './simulateFile.js';
+import { reachedApogeeAt } from './simReport.js';
 
 const text: EngineWarning = { key: 'HighSpeedDeployment', message: 'Deployment at 30 m/s', priority: 'HIGH' };
 const structured: EngineWarning = { ...text, quantity: { kind: 'velocity', value: 30 },
@@ -32,6 +33,22 @@ const open = (xml: string) => {
 
 beforeEach(() => localStorage.clear());
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
+
+it('withholds cutoff time from a v0.280 run and its saved .ork summary', () => {
+  const source = importOrk(write(undefined, { timeToApogee: 12, flightTime: 12 }));
+  const old = { ...planSummaryImport(source).runs[0]!, appVersion: '0.280', importedSummary: false,
+    mainFlightEvents: { apogee: true, landing: false } };
+  expect.soft(reachedApogeeAt(old)).toBeNull();
+  expect(old.timeToApogee).toBe(12);
+  const xml = write(undefined, summaryOf(old));
+  expect.soft(xml).not.toContain('timetoapogee=');
+  const imported = planSummaryImport(importOrk(xml)).runs[0]!;
+  expect.soft(imported.timeToApogee).toBeNaN();
+  expect(imported.totalFlightTime).toBe(12);
+  expect(write(undefined, summaryOf({ ...old, mainFlightEvents: { apogee: false, landing: false } })))
+    .not.toContain('timetoapogee=');
+  expect(reachedApogeeAt({ ...old, mainFlightEvents: { apogee: true, landing: true } })).toBe(12);
+});
 
 describe('warning evidence on matching imported runs', () => {
   it('Dec21:S1a-b2 fills in a legacy history row from a matching file and persists it once', () => {

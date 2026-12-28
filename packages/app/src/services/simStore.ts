@@ -350,6 +350,7 @@ export function loadRuns(): SimRun[] {
         if (typeof b.motorLabel !== 'string') delete b.motorLabel;
         if (b.flightEnd !== 'airborne' && b.flightEnd !== 'ground-separation') delete b.flightEnd;
         if (b.highestAltitude !== undefined && !Number.isFinite(b.highestAltitude)) delete b.highestAltitude;
+        if (b.openedBeforeSeparation !== true) delete b.openedBeforeSeparation;
         if (!Array.isArray(b.deployments)) b.deployments = [];
         else b.deployments = b.deployments.filter((d) => d !== null && typeof d === 'object' && !Array.isArray(d));
       }

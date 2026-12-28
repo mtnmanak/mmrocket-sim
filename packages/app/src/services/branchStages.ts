@@ -28,18 +28,27 @@ export function branchStages(tree: RocketTree, result: FlightResult) {
     let end = entry.end;
     const initial = ids.slice(start, end);
     const departures = new Map<string, FlightEvent>();
-    for (const id of initial) carrier.set(id, branch);
+    const birthEntries = new Map<string, { end: number; time: number }>();
     const leave = (split: FlightEvent) => {
       const rank = ranks.get(split.sourceId ?? '');
-      if (rank === undefined || rank < start || rank >= end || !Number.isFinite(split.time)) return false;
-      starts.set(split.sourceId!, { end, time: split.time });
+      if (rank === undefined || rank <= start || rank >= end || !Number.isFinite(split.time)) return false;
+      birthEntries.set(split.sourceId!, { end, time: split.time });
       for (const id of ids.slice(rank, end)) departures.set(id, split);
       end = rank;
       return true;
     };
-    if (cuts.every(leave)) membership.set(branch, { initial, departures });
-    else for (const id of ids.slice(Math.max(start, 1), end)) carrier.delete(id);
-    for (const id of departures.keys()) carrier.delete(id);
+    if (!cuts.every(leave)) continue;
+    membership.set(branch, { initial, departures });
+    for (const [id, entry] of birthEntries) starts.set(id, entry);
+    for (const id of ids.slice(start, end)) carrier.set(id, branch);
+  }
+
+  const carriersKnown = branches.every(branch => membership.has(branch));
+  if (!carriersKnown) {
+    for (const [id, branch] of carrier) if (branch === result) carrier.delete(id);
+    const firstStage = ids.slice(0, 1);
+    for (const id of firstStage) carrier.set(id, result);
+    membership.set(result, { initial: firstStage, departures: new Map() });
   }
 
   const stagesAt = (branch: typeof branches[number], through?: FlightEvent) => {
@@ -54,5 +63,5 @@ export function branchStages(tree: RocketTree, result: FlightResult) {
       return departure.time === through.time ? branch.events.indexOf(departure) > eventIndex : departure.time > through.time;
     });
   };
-  return { stageOf, membership, carrier, stagesAt };
+  return { stageOf, membership, carrier, stagesAt, carriersKnown };
 }
