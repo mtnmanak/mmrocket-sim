@@ -7,7 +7,7 @@ import type {
   ComponentNode, FlightResult, IgnitionEvent, MotorSpec, RocketTree, StaticInfo,
 } from '@online-openrocket/engine';
 import { hasSurfaceFinish } from '../tree/schema.js';
-import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
+import { savedConfigLabel, type FlightTree, type MountMotor, type SavedConfig } from '../model/design.js';
 import { configurationMotorLabel, displayMotorManufacturer, flownMotorLabel } from './motorDb.js';
 import { recordedExManufacturer } from './batchLoadout.js';
 import { exToMotorSpec, parseEng } from './exMotors.js';
@@ -1006,6 +1006,68 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     } }, { measured: { massKg: 0.1, cgM: null } });
     const { built } = await bothWays(state, CLASSIC);
     expect(built.hardware.state).toBe('ok'); // else nothing about the hardware was compared
+  }, 30000);
+
+  it.each(['never', 'launch', 'burnout', 'empty lower stage'] as const)(
+    'BX26-7 flies identical Automatic and Launch settings on the bottom core (%s)', async variant => {
+      const tree = defaultTree();
+      const core = motorMounts(tree)[0]!.id!;
+      const c6 = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+      const motors = { [core]: c6 };
+      if (variant === 'empty lower stage') {
+        tree.components.push({ type: 'stage', id: 'empty-lower', children: [] });
+      } else {
+        const body = tree.components[0]!.children!.find(part => part.type === 'bodytube')!;
+        body.children!.push({ type: 'parallelstage', id: 'strap-ons', instanceCount: 2,
+          separationEvent: variant, radiusMethod: 'relative', radiusOffset: 0,
+          position: { method: 'bottom', offset: 0 }, children: [
+            { type: 'nosecone', length: 0.04, aftRadius: 0.010, thickness: 0.001 },
+            { type: 'bodytube', id: 'strap-mount', length: 0.15, outerRadius: 0.010, thickness: 0.0003, motorMount: true },
+          ] });
+        motors['strap-mount'] = c6;
+      }
+      const fly = (event: IgnitionEvent) => {
+        const design: FlightTree = { ...tree, ignitionDefaults: { [core]: { event: 'automatic', delay: 0 } } };
+        const config = { id: 'comparison', name: 'Comparison', isDefault: true, motors, ignitions: { [core]: { event, delay: 0 } } };
+        return simulateDesign(blank(design, motors,
+          { activeConfigId: config.id, savedConfigs: [config] }), { aero: CLASSIC });
+      };
+      const automatic = await fly('automatic');
+      const launch = await fly('launch');
+      const events = [automatic.result, ...(automatic.result.branches ?? [])].flatMap(branch => branch.events);
+      expect(events).toContainEqual(expect.objectContaining({ type: 'IGNITION', motorMountId: core }));
+      expect(automatic.result.events.some(event => event.type === 'APOGEE')).toBe(true);
+      if (variant === 'never' || variant === 'empty lower stage') {
+        expect(events.some(event => event.type === 'STAGE_SEPARATION')).toBe(false);
+      } else {
+        expect(events.some(event => event.type === 'STAGE_SEPARATION')).toBe(true);
+      }
+      expect(launch.result).toStrictEqual(automatic.result);
+      expect(launch.run.flightOverrides).toEqual([]);
+    }, 30000);
+
+  it('S7a-2 caps refused mount names without dropping their stored IDs', async () => {
+    const tree = defaultTree();
+    const core = motorMounts(tree)[0]!.id!;
+    const body = tree.components[0]!.children!.find(part => part.type === 'bodytube')!;
+    const c6 = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+    const invalid = { ...c6, spec: { ...c6.spec, masses: c6.spec.masses.map((mass, i, all) =>
+      i === all.length - 1 ? -0.001 : mass) } };
+    const ids = Array.from({ length: 7 }, (_, i) => `refused-${i + 1}`);
+    for (const [i, id] of ids.entries()) {
+      body.children!.push({ type: 'innertube', id, name: `Mount | ${i + 1}`, motorMount: true,
+        length: 0.07, outerRadius: 0.0095, thickness: 0.0003 });
+    }
+    const output = await simulateDesign(blank(tree, { [core]: c6,
+      ...Object.fromEntries(ids.map(id => [id, invalid])) }), { aero: CLASSIC });
+    expect(output.result.events).toContainEqual(expect.objectContaining({ type: 'IGNITION', motorMountId: core }));
+    addRuns([output.run]);
+    const saved = loadRuns()[0]!;
+    expect(saved.refusedMountIds).toEqual(ids);
+    const note = commentsOf(saved)[saved.commentTypes!.indexOf('build-refused-mounts')]!.text;
+    expect(note.match(/Mount \/ \d/g)).toEqual(ids.slice(0, 5).map((_, i) => `Mount / ${i + 1}`));
+    expect(note).toContain(' and 2 more. Check these mounts and motor assignments.');
+    expect(runsToCsv([saved])).toContain(note);
   }, 30000);
 
   it('S7a-2 saves the name and reason for a refused pod motor alongside the flown loadout', async () => {

@@ -1,5 +1,5 @@
 import { normalizeSafetyLimits, type SafetyLimits } from './safetyLimits.js';
-import { noteField, noteText } from './noteField.js';
+import { noteField, noteNameSample, noteText } from './noteField.js';
 import { rocketDisplayName } from './fileName.js';
 import { configurationMotorLabel, displayMotorManufacturer, flownMotorLabel, type MotorDbEntry } from './motorDb.js';
 import { labelCatalogue, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
@@ -354,8 +354,8 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     recoveryByStage: stageRecoveryById(tree),
   });
   if (built.motorFailures.length) {
-    const failed = built.motorFailures.map(({ mountId, text }) =>
-      `\u201c${noteField(mountNames[mountId] ?? mountId)}\u201d (${noteField(text).replace(/\.$/, '')})`).join(', ').replaceAll('|', '/');
+    const failed = noteNameSample(built.motorFailures, ({ mountId, text }) =>
+      `\u201c${noteField(mountNames[mountId] ?? mountId)}\u201d (${noteField(text).replace(/\.$/, '')})`).replaceAll('|', '/');
     appendRunComment('build-refused-mounts', run,
       `This flight left out the motors on ${failed}. Check these mounts and motor assignments.`, 'info');
   }

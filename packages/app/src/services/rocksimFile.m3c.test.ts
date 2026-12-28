@@ -126,6 +126,25 @@ it('BX26-17 counts and names the devices using the same unsupported trigger code
 });
 
 it.each([
+  ['same serials in reverse order', [2, 3], [3, 2], ['Drogue']],
+  ['simulation covers design', [2, 3], [3, 4, 2], ['Backup']],
+  ['design covers simulation', [2, 3, 4], [3, 4], ['Main']],
+  ['each adds a device', [2, 3], [3, 4], ['Main', 'Backup']],
+] as const)('BX26-17 keeps unsupported trigger notes that add devices (%s)', (_case, designSerials, simSerials, shown) => {
+  const parts = chute + '<Parachute><Name>Drogue</Name><SerialNo>3</SerialNo></Parachute>'
+    + '<Parachute><Name>Backup</Name><SerialNo>4</SerialNo></Parachute>';
+  const unknown = (serial: number) => event(28).replace('>2<', `>${serial}<`);
+  const xml = file(parts, motor() + events(simSerials.map(unknown).join('')))
+    .replace('</RocketDesign>', events(designSerials.map(unknown).join('')) + '</RocketDesign>');
+  const imported = importRkt(xml);
+  for (const headless of [false, true]) {
+    const lines = auditPlan(imported, headless).note.group.lines.filter(line => line.kind === 'I11.unknown-trigger');
+    expect(lines).toHaveLength(shown.length);
+    for (const [index, name] of shown.entries()) expect(lines[index]?.text).toContain(name);
+  }
+});
+
+it.each([
   ['simulation includes design', [2, 3], [3, 4, 2], 1, '\u201cDrogue\u201d, \u201cBackup\u201d'],
   ['design includes simulation', [2, 3, 4], [3, 4], 1, '\u201cMain\u201d, \u201cDrogue\u201d, \u201cBackup\u201d'],
   ['neither includes the other', [2, 3], [3, 4], 2, '\u201cDrogue\u201d, \u201cBackup\u201d'],
@@ -388,7 +407,7 @@ it('Dec21:BX-22 compares folded and opened guides with the current shared length
   const reopened = planImport(importOrk(saved), { working: {}, configs: {} }, { launch: DEFAULT_CONDITIONS, text });
   const { snapshot } = reopened;
   expect(snapshot.launch.launchRodLengthM).toBe(1.5);
-  expect(reopened.note.text).toMatch(/Simulation 1 states a guide length of 2 m.*but Rod length is 1.5 m/);
+  expect(reopened.note.text).toMatch(/Simulation 1 states a guide length of 2 m.*in the original file, but Rod length is 1.5 m/);
   const savedConfigs = snapshot.savedConfigs!;
   const next = planConfigSwitch({ ...snapshot, savedConfigs, activeConfigId: snapshot.activeConfigId ?? null, unmatchedRefs: {} },
     savedConfigs[1]!, text);
@@ -450,7 +469,10 @@ it('Dec21:BX-22 keeps the stated guides of a configuration that an .ork lists tw
   const block = /<motorconfiguration configid="[^"]+"[^>]*>[\s\S]*?<\/motorconfiguration>/.exec(saved)![0];
   expect(block).toContain('mmrsim-stated-guides');
   const twice = saved.replace(block, block.replace(/ mmrsim-stated-guides="[^"]*"/, '') + block);
-  expect(importOrk(twice).configs[0]!.statedGuides).toEqual([{ simulation: 1, lengthM: 2 }, { simulation: 2, lengthM: 1.5 }]);
+  expect(importOrk(twice).configs[0]!.statedGuides).toEqual([
+    { simulation: 1, lengthM: 2, originalFile: true },
+    { simulation: 2, lengthM: 1.5, originalFile: true },
+  ]);
 });
 
 it('Dec21:BX-22 leaves launch-site lines with the opened simulation, whose site flies in every configuration', () => {

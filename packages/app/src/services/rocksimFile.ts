@@ -2169,10 +2169,10 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const recoverySerial = (el: XmlElement) => routingSerial(el, 'PartSerialNo');
   const designRecovery = readDeploymentEvents(design, recoverySerialToNode, designRecoveryNotes, num, units, recoverySerial, 'The rocket design', duplicateRecoverySerials, recoveryNoteName, chargeNote, designRecoveryDiagnostics);
   const simulationRecoveryNotes = simEls.map(() => [] as string[]);
-  const simulationProDevices: Map<string, string>[] = [];
+  const simulationDevices: Pick<RktDeploymentNotes, 'pro' | 'unknownNames'>[] = [];
   const simulationRecovery = simEls.map((el, i) => {
     const diagnostics = newDeploymentNotes();
-    simulationProDevices.push(diagnostics.pro);
+    simulationDevices.push({ pro: diagnostics.pro, unknownNames: diagnostics.unknownNames });
     return readDeploymentEvents(el, recoverySerialToNode, simulationRecoveryNotes[i]!, num, units, recoverySerial,
       `Simulation ${i + 1}`, duplicateRecoverySerials, recoveryNoteName, chargeNote, diagnostics);
   });
@@ -3490,26 +3490,31 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const overridden = number == null ? undefined : simulationRecovery[number - 1];
     // Trigger values do not affect inherited diagnostics, only which serials they replace.
     const key = JSON.stringify([...overridden?.keys() ?? []].filter(serial => diagnosticSerials.has(serial)).sort());
-    let inheritedNotes = inheritedRecoveryCache.get(key);
-    if (!inheritedNotes) {
+    const cachedNotes = inheritedRecoveryCache.get(key);
+    let inheritedNotes: string[];
+    if (cachedNotes) inheritedNotes = cachedNotes;
+    else {
       inheritedNotes = [];
       writeDeploymentNotes(designRecoveryDiagnostics, inheritedNotes, chargeNote, overridden);
       inheritedRecoveryCache.set(key, inheritedNotes);
       inheritedRecoveryNotes.push(inheritedNotes);
     }
     let ownNotes = number == null ? [] : simulationRecoveryNotes[number - 1]!;
-    const simulationPro = number == null ? undefined : simulationProDevices[number - 1];
-    if (simulationPro?.size && designRecoveryDiagnostics.pro.size) {
-      const inheritedPro = [...designRecoveryDiagnostics.pro.keys()].filter(serial => !overridden?.has(serial));
-      const withoutPro = (lines: string[]) => {
-        const covered = noteFlags(lines).find(line => line.kind === 'I11.pro-conditions');
+    const diagnostics = number == null ? undefined : simulationDevices[number - 1];
+    const keepDistinctDevices = (kind: string, design: ReadonlyMap<string, string>, own?: ReadonlyMap<string, string>) => {
+      if (!own?.size || !design.size) return;
+      const inherited = [...design.keys()].filter(serial => !overridden?.has(serial));
+      const withoutCovered = (lines: string[]) => {
+        const covered = noteFlags(lines).find(line => line.kind === kind);
         return covered ? lines.filter(line => line !== covered.text) : lines;
       };
-      if (inheritedPro.every(serial => simulationPro.has(serial))) inheritedNotes = withoutPro(inheritedNotes);
-      else if ([...simulationPro.keys()].every(serial => designRecoveryDiagnostics.pro.has(serial) && !overridden?.has(serial))) {
-        ownNotes = withoutPro(ownNotes);
+      if (inherited.every(serial => own.has(serial))) inheritedNotes = withoutCovered(inheritedNotes);
+      else if ([...own.keys()].every(serial => design.has(serial) && !overridden?.has(serial))) {
+        ownNotes = withoutCovered(ownNotes);
       }
-    }
+    };
+    keepDistinctDevices('I11.pro-conditions', designRecoveryDiagnostics.pro, diagnostics?.pro);
+    keepDistinctDevices('I11.unknown-trigger', designRecoveryDiagnostics.unknownNames, diagnostics?.unknownNames);
     const summary = recoveryNodes.map((n, i) => {
       const d = c.deployments[n.id!] ?? deploymentFor(n);
       const trigger = (d.deployEvent === 'altitude'

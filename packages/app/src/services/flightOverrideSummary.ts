@@ -1,7 +1,7 @@
 import { noteField } from './noteField.js';
 import type { ComponentNode } from '@online-openrocket/engine';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, MountMotor, SavedConfig, SeparationTuple } from '../model/design.js';
-import { hasIgnitionSourceStage, ignitionChargeContext, missingIgnitionCharge, motorMounts, nameOr, stages, type MissingCharge } from '../tree/treeModel.js';
+import { hasIgnitionSourceStage, ignitionChargeContext, kernelStageIdByNode, missingIgnitionCharge, motorMounts, nameOr, stageIndexOf, stages, type MissingCharge } from '../tree/treeModel.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import { effectiveDeploymentDelay } from './deployOverrideNote.js';
 import { deploymentTuple } from './foreignConfigLayers.js';
@@ -112,12 +112,23 @@ export function unlitOverrideReason(tree: FlightTree, id: string, tuple: Ignitio
     ?? missingIgnitionCharge(tree, id, tuple.event, motors, overrides);
 }
 
-export function ignitionOverrideFliesDifferently(own: IgnitionTuple, override: IgnitionTuple, withoutSourceStage: boolean): boolean {
+// A strap-on lights on the launch clock if active. For core stages the kernel
+// ignores empty stages and strap-ons when finding the bottom active core stage.
+export function automaticIgnitionAtLaunch(tree: FlightTree, id: string): boolean {
+  const containing = stageIndexOf(tree, id);
+  const core = tree.components[containing];
+  const owner = core?.id && kernelStageIdByNode(tree).get(id);
+  if (owner && owner !== core?.id) return true;
+  return !tree.components.some((stage, index) => index > containing && stage.type === 'stage' && stage.children?.length);
+}
+
+export function ignitionOverrideFliesDifferently(own: IgnitionTuple, override: IgnitionTuple, withoutSourceStage: boolean,
+  automaticAtLaunch: boolean): boolean {
   if (knownUnlitIgnition(own.event, withoutSourceStage) && knownUnlitIgnition(override.event, withoutSourceStage)) return false;
   // With a stage below, Automatic can respond differently as stages separate.
   const comparable = (tuple: IgnitionTuple): IgnitionTuple => {
     const flown = flownIgnition(tuple);
-    return withoutSourceStage && flown.event === 'automatic' ? { ...flown, event: 'launch' } : flown;
+    return automaticAtLaunch && flown.event === 'automatic' ? { ...flown, event: 'launch' } : flown;
   };
   return sparsify(comparable(own), comparable(override)) !== undefined;
 }
@@ -171,7 +182,7 @@ export function describeFlightOverrides(
         const tuple = overrideFor(overrides.ignitions, id);
         const own = overrideFor(tree.ignitionDefaults, id) ?? motor?.ignition ?? { event: 'automatic' as const, delay: 0 };
         const withoutSourceStage = !!tuple && !hasIgnitionSourceStage(tree, id);
-        if (tuple && ignitionOverrideFliesDifferently(own, tuple, withoutSourceStage)) {
+        if (tuple && ignitionOverrideFliesDifferently(own, tuple, withoutSourceStage, automaticIgnitionAtLaunch(tree, id))) {
           const unlit = missingIgnitionCharge(tree, id, tuple.event, sourceMotors, overrides, charges ??= ignitionChargeContext(tree, sourceMotors, overrides));
           records.push({ family: 'ignition', kind: 'motor mount', partName: nameOr(node, 'motor mount'),
             flies: { ...tuple }, own: { ...own }, ...(unlit ? { unlit } : {}) });
