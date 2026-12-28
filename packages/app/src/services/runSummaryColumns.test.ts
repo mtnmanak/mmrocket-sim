@@ -25,8 +25,10 @@ describe('saved-run summary columns (N058)', () => {
   });
   it('shows no time to apogee for a flight that stopped on its way up', () => {
     const column = RUN_SUMMARY_COLUMNS.find(c => c.id === 'timeToApogee')!;
-    const run = { timeToApogee: 3.99, totalFlightTime: 3.99, mainFlightEvents: { apogee: true, landing: false } } as SimRun;
+    const run = { timeToApogee: 3.99, totalFlightTime: 3.99, mainFlightEvents: { apogee: true, landing: true } } as SimRun;
     expect(summaryCell(column, run, INITIAL_UNITS)).toBe('3.99');
+    // A recording that ends at its highest point without a landing (runs that v0.280 marked as an apogee).
+    expect(summaryCell(column, { ...run, mainFlightEvents: { apogee: true, landing: false } }, INITIAL_UNITS)).toBe('');
     expect(summaryCell(column, { ...run, mainFlightEvents: { apogee: false, landing: false } }, INITIAL_UNITS)).toBe('');
   });
   it('J10 identifies static substitutes in selected numeric history columns', () => {

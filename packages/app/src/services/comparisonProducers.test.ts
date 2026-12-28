@@ -1,3 +1,7 @@
+// v0.281 N1 inventory review: FlightCharts 14 -> 13 shares one stale-export sentence. flightAdvisories 31 -> 32 orders an
+// abort against touchdown. orkFile 577 -> 579 and statedGuides 2 -> 3 read, bound and compare stated rod lengths (the same
+// 0.01 mm rule). runConfiguration 2 -> 3 and simWarnings 14 -> 15 word an older run and a roughness in micrometres.
+// flightReportEvidence, orkFile, runConfiguration and simWarnings tests cover them. No flight threshold or tolerance changes.
 // W2B r2 inventory review: PropertyPanel 94 -> 95 compares the saved material
 // with the same-key entry at click time to detect a concurrent storage edit.
 // The material-panel tests cover both stale Save and stale Update. No flight threshold changes.
@@ -1070,7 +1074,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'components/WarningNotes.tsx': 2,
     // N077 r3a scope exemption: producer IDs, labels, comparison keys and the
     // additional IDs in batchSweep/simReport carry existing wording and thresholds.
-    'services/flightAdvisories.ts': reviewedCensus.app['services/flightAdvisories.ts'] + 4,
+    'services/flightAdvisories.ts': reviewedCensus.app['services/flightAdvisories.ts'] + 4 + 1,
     // N077 r3c: +3, a type name and the counts "unchanged danger(s)" in the after-launch sentence; noteArrangement.test covers them.
     'services/noteArrangement.ts': 1 + 3,
     'services/noteTypes.ts': 21,
@@ -1093,7 +1097,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // batchCriteria.test covers the residue boundary and the matching warning waiver.
     'services/safetyLimits.ts': 18, // safetyLimits.test covers either sign when rounding would display zero.
     // N077 r2f: mixed-band formatting and wording for tiny bounds. Tests cover both unit systems and sizing; thresholds did not change.
-    'services/simWarnings.ts': reviewedCensus.app['services/simWarnings.ts'] + 1 + 4,
+    'services/simWarnings.ts': reviewedCensus.app['services/simWarnings.ts'] + 1 + 4 + 1,
     // Dec21:S7b-b3 renders the companion-only rate in the header and band when present.
     'components/RecoverySizingPanel.tsx': reviewedCensus.app['components/RecoverySizingPanel.tsx'] + 1 + 3 + 2,
     // Dec21:S7b-b2 checks the stated outside diameter. The catalogue and packing tests cover the estimated bore and outside limit.
@@ -1114,7 +1118,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // C12 (v0.247): the pitch damping explanation names Classic's term and the other models' term
     // ("Under Classic Extended Barrowman ..."). Scope exemption: static help text, no threshold or
     // comparison of values; FlightCharts.diagnostics.test pins both sentences.
-    'components/FlightCharts.tsx': reviewedCensus.app['components/FlightCharts.tsx'] - 1 + 1 + 1,
+    'components/FlightCharts.tsx': reviewedCensus.app['components/FlightCharts.tsx'] - 1 + 1,
     'flightChartModel.ts': reviewedCensus.app['flightChartModel.ts'] + 1,
     // Dec21:S2-8 shows the existing canted-fin qualification on custom charts.
     // FlightCharts.diagnostics tests roll rate on each axis. No flight threshold changes.
@@ -1496,7 +1500,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // CDX1-STAGE-1: + 1, the ">" of the selector that reads the mark on <name>. No figure compared.
     // RECOVERY-CHARGES-1 counts the component-id filter for charge marks. It does not compare physical quantities.
     // OR-EXPR-1: + 8, the markup of the <datatypes> block that carries desktop's custom expressions. No figure compared.
-    'services/orkFile.ts': 577,
+    'services/orkFile.ts': 579,
     // OR-EXPR-1: the entry limit and the text lengths of desktop's custom expressions. documentExpressions.test
     // covers each length and the 100-entry limit. No measured pair.
     'services/documentExpressions.ts': 3,
@@ -1594,7 +1598,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // S1b-b4 / Claude D5 and D8 use mount occupancy and receipt sample counts.
     // rocksimFile.m3c and orkFile.closure cover these display and identity checks.
     'services/rocksimFile.ts': 355,
-    'services/statedGuides.ts': 2,
+    'services/runConfiguration.ts': reviewedCensus.app['services/runConfiguration.ts'] + 1,
+    'services/statedGuides.ts': 3,
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.
     // formatLoss.test covers adjacent, skipped and absent lower engines. No physical threshold changed.

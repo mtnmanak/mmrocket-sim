@@ -507,8 +507,8 @@ export function flightLimitAdvice(result: FlightResult, rawLimits: FlightAdvisor
     } else if (!recordedApogee && !completedBooster) {
       check('apogee', 'Apogee', null, 'no apogee event was recorded, so the flight maximum is not established');
     } else {
-      const height = index === 0 ? result.summary.maxAltitude : landing?.inherited ? null : apogee.altitude;
-      check('apogee', 'Apogee', height);
+      // Electronics in a booster rode up with the stack: what can arm them is the highest the stage has been, attached or not (branchReach).
+      check('apogee', 'Apogee', index === 0 ? result.summary.maxAltitude : peak(flight.series.altitude));
     }
     for (const event of flight.events.filter(e => e.type === 'RECOVERY_DEVICE_DEPLOYMENT' && e.time >= since
       && (groundTime === undefined || e.time < groundTime))) {

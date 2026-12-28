@@ -1,5 +1,5 @@
 {
   "version": "0.281",
   "released": "2026-12-28",
-  "note": "Truer notes and results for staged flights, Batch simulate and imported files. Max dynamic pressure now covers a second climb. No flight changes."
+  "note": "Truer notes and results for staged flights, Batch simulate and imported files. Max dynamic pressure now covers a second climb. No simulated altitude, speed or time changes."
 }

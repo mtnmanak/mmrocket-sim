@@ -35,6 +35,7 @@ import { PlotImage } from './PlotImage.js';
 import { ChartKeyboardControls } from './ChartKeyboardControls.js';
 import { handoffFocus } from './useFocusHandoff.js';
 import { resonanceBandPlugin, rollPitchRange } from '../flightPlotResonance.js';
+import { recordedPeak } from '../services/flightPeak.js';
 
 /**
  * Separate panels remain the default; optional comparisons use explicit
@@ -402,8 +403,8 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
   const showDiagnostics = [...STABILITY_DIAGNOSTIC_KEYS, 'rollPitchRatio'].some(key => legend.some(d => d.key === key)
     || (preset?.x === key && usableSeries(shown.series, [key])));
   const resonance = useMemo(() => rollPitchResonance(shown.series, shown.events), [shown]);
-  const resonanceWindow = shown.events.some(e => e.type === 'APOGEE' && Number.isFinite(e.time))
-    ? 'Before apogee on this flight' : 'Up to the last recorded ratio sample (no apogee was recorded)';
+  const resonanceWindow = recordedPeak(shown).stillClimbing ? 'Up to the end of the recording (the rocket was still climbing)'
+    : shown.events.some(e => e.type === 'APOGEE' && Number.isFinite(e.time)) ? 'Before apogee on this flight' : 'Up to the last recorded ratio sample (no apogee was recorded)';
   const requested = hovered ?? focused ?? pinned;
   const emphasis = legend.some((d) => d.key === requested) ? requested : null;
 

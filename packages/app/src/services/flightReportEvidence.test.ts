@@ -164,6 +164,14 @@ it('recognizes a last sample at the peak when vertical speed reaches zero', () =
   expect(reachedApogee(trace)).toBe(true);
 });
 
+it('does not call a gust under the main a climb because a motor fired between drogue and main', () => {
+  const trace = { series: { time: [0, 8, 12, 24, 25], altitude: [0, 400, 350, 60, 60.2], Vz: [50, 0, -8, -5, 1] },
+    events: [{ type: 'APOGEE', time: 8 }, { type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 8 }, { type: 'IGNITION', time: 10 },
+      { type: 'RECOVERY_DEVICE_DEPLOYMENT', time: 15 }, { type: 'SIMULATION_END', time: 25 }] } as unknown as FlightResult;
+  expect(recordedPeak(trace).stillClimbing).toBe(false);
+  expect(recordedPeak({ ...trace, events: trace.events.filter(e => e.time !== 15) }).stillClimbing).toBe(true);
+});
+
 it('S7a-6 qualifies the CG, CP and static margin sampled after a guide-exit split', async () => {
   const lower = stage('Lower', airframe('lower motor'));
   const tree = { components: [sustainer(), lower] };
@@ -414,7 +422,7 @@ it('does not assign a lower stage to the sustainer when a detached trace cannot 
   expect.soft(run.comments).not.toContain('Lower chute\u201d did not open in flight');
 }, 30000);
 
-it('checks arming height using only the detached booster flight', async () => {
+it('compares arming height with the highest a booster has been, attached or not', async () => {
   const lower = stage('Lower', airframe('lower motor'));
   lower.children![0]!.children!.push({ type: 'parachute', id: 'lower-chute', diameter: 0.3, deployEvent: 'apogee' });
   const tree = { components: [sustainer(), lower] };
@@ -426,7 +434,11 @@ it('checks arming height using only the detached booster flight', async () => {
   const arming = intact.run.maxAltitude - 3;
   const { result, run } = await fly(tree, assigned, launch, arming);
   const [branch] = boosterBranches(result);
-  expect(Math.max(...branch!.series.altitude)).toBeGreaterThan(arming);
+  const reached = Math.max(...branch!.series.altitude);
+  expect(reached).toBeGreaterThan(arming);
+  // It separated on the way down below the arming altitude, but its electronics rode up with the stack.
   expect(run.branches?.[0]?.apogee).toBeLessThan(arming);
-  expect(run.comments).toMatch(/Lower: Apogee .* below your arming altitude/);
+  expect(run.comments).not.toMatch(/Lower: Apogee/);
+  const higher = await fly(tree, assigned, launch, reached + 5);
+  expect(higher.run.comments).toMatch(/Lower: Apogee .* below your arming altitude/);
 }, 30000);
