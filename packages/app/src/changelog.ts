@@ -40,6 +40,30 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.280",
+    "date": "2026-12-28",
+    "title": "RockSim files: clearer notes; a rail button at the very front",
+    "summary": [
+      "A rail button exactly at the front end of a rocket without a nose cone no longer stops the flight with an error.",
+      "Opening a RockSim file tells you more: parts attached to a ring that the app leaves out, a motor whose mount the file does not name, an empty stage below a motor, and a density that cannot be used.",
+      "Notes that were wrong or endless are fixed. A list names up to five parts and then gives a count.",
+      "A save as .rkt tells you when desktop OpenRocket will open only one of several canopies or streamers.",
+      "No flight changes for a design that flew before."
+    ],
+    "items": [
+      "A RAIL BUTTON AT THE VERY FRONT. If a design had no nose cone and a rail button exactly at its front end, Launch stopped with an error about a number (\"NaN\"). The flight now works. A button a little further back always worked, and those flights stay the same.",
+      "PARTS THAT ROCKSIM ATTACHES TO A RING. The app does not read parts attached to a centering ring, a bulkhead or a coupler in a RockSim file, and until now it did not say so. An import note now names them, because their mass is not counted and a parachute among them does not open.",
+      "MOTORS WITHOUT A MOUNT. If a RockSim file does not say which mount a motor belongs in and more than one was free, the app picks one. The import note now names the motor and the mount, so that you can check it.",
+      "STAGES WITHOUT A MOTOR. If the stage below a motor has none, that motor does not ignite. The import note now says so for every such configuration.",
+      "DENSITIES. A negative density, or one that is too large to use, is now named together with the density that the app uses instead.",
+      "MORE THAN ONE LIST OF PARTS. A RockSim part can carry its attached parts in more than one list. The app now reads all of them, as desktop OpenRocket does. None of the RockSim files that the app was checked with has this.",
+      "NOTES THAT WERE WRONG. Empty or unreadable fields no longer give a warning about RockSim Pro conditions, and a real condition is found also when it stands in a second event. A warning about motor checks no longer appears when it does not matter. The note on the launch guide of Simulation 1 says what was used.",
+      "SHORTER LISTS. Notes about sub-assemblies, removed pods, left-out parts and recovery events name up to five and then give a count.",
+      "SAVING .RKT. If a parachute or streamer stands for several, the save notice tells you that desktop OpenRocket 24.12 opens only one of them, so the rocket comes down faster there. RockSim and this app read the number.",
+      "NOTHING ELSE MOVES. 856 RockSim files open with the same parts, motors and launch settings as before, and 121 test flights are identical."
+    ]
+  },
+  {
     "version": "0.279",
     "date": "2026-12-28",
     "title": "Custom expressions from desktop OpenRocket stay in the file",
