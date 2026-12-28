@@ -560,7 +560,10 @@ export function mainFlightIncomplete(run: SimRun): boolean {
 
 /** From v0.281 on, the recorded apogee mark also knows a second climb. Before, any APOGEE event set it. */
 const APOGEE_MARK_MINOR = 281;
-const reliableApogeeMark = (run: SimRun): boolean => Number(/^0\.(\d+)/.exec(run.appVersion ?? '')?.[1]) >= APOGEE_MARK_MINOR;
+const reliableApogeeMark = (run: SimRun): boolean => {
+  const version = /^(\d+)\.(\d+)(?:\.\d+)?$/.exec(run.appVersion ?? '');
+  return version !== null && (Number(version[1]) > 0 || Number(version[2]) >= APOGEE_MARK_MINOR);
+};
 
 /**
  * Older runs lack events, and an older mark can be wrong: a pad stop is highest at launch, and a cut-off climb is highest at its end.

@@ -232,7 +232,7 @@ export function installedMotorLabel(label: string, count: number): string {
  * would read as "No motors".
  */
 export function savedConfigLabel(c: SavedConfig, tree?: RocketTree,
-  labelFor: (motor: MountMotor, id: string) => string = configuredMountMotorLabel,
+  labelFor: (motor: MountMotor, id: string) => string = motor => configuredMountMotorLabel(motor),
   count: (id: string) => number = id => tree ? mountMotorCount(tree, id) : 1): string {
   if (c.name) return c.name;
   const refs = Object.entries(c.unmatchedRefs ?? {});

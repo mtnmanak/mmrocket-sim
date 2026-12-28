@@ -5176,10 +5176,10 @@ export function App() {
   }, [built, selectedNode]);
   const selectedMassWithChildren = useMemo(() => {
     if (!built || !selectedNode || !selectedInfo) return null;
-    return componentMassWithChildren(tree, selectedNode, selectedInfo, id => {
+    return componentMassWithChildren(selectedNode, selectedInfo, id => {
       try { return built.rocket.componentInfo(id); } catch { return null; }
     });
-  }, [built, selectedNode, selectedInfo, tree]);
+  }, [built, selectedNode, selectedInfo]);
   // Sub-minimum mounts (caseAirframe): the motor case IS the airframe, so the
   // fit reference is the tube's OUTER diameter — bore would hide the very
   // motor the rocket is built around.

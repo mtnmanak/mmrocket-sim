@@ -31,7 +31,9 @@ describe('saved-run summary columns (N058)', () => {
     expect(summaryCell(column, { ...run, mainFlightEvents: { apogee: true, landing: false } }, INITIAL_UNITS)).toBe('');
     expect(summaryCell(column, { ...run, appVersion: '0.280', mainFlightEvents: { apogee: true, landing: false } }, INITIAL_UNITS)).toBe('');
     // From v0.281 on the mark is reliable: this recording stopped exactly at its peak.
-    expect(summaryCell(column, { ...run, appVersion: '0.281', mainFlightEvents: { apogee: true, landing: false } }, INITIAL_UNITS)).toBe('3.99');
+    for (const appVersion of ['0.281', '0.300', '1.0', '1.2.3']) {
+      expect(summaryCell(column, { ...run, appVersion, mainFlightEvents: { apogee: true, landing: false } }, INITIAL_UNITS)).toBe('3.99');
+    }
     expect(summaryCell(column, { ...run, mainFlightEvents: { apogee: false, landing: false } }, INITIAL_UNITS)).toBe('');
   });
   it('J10 identifies static substitutes in selected numeric history columns', () => {

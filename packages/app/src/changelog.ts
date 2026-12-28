@@ -44,28 +44,28 @@ export const CHANGELOG: ChangelogEntry[] = [
     "date": "2026-12-28",
     "title": "Batch simulate, saved flights and the user guide: more exact",
     "summary": [
-      "The mass \"with children\" in the Design panel now counts every pod, strap-on and cluster tube. Before, it counted one of each.",
-      "Batch simulate stops at once when you press Stop, waits until a newly chosen motor and its nozzle are ready, and no longer starts with a half-typed limit.",
+      "The mass \"with children\" in the Design panel now counts every pod and strap-on, and what is in every tube of a cluster. Before, it counted only one of them.",
+      "Stop in Batch simulate also works while motor data is still loading. A batch waits until a newly chosen motor and its nozzle are ready, and it no longer starts with a half-typed limit.",
       "Saved simulations and Batch say so when a height is only the highest point recorded, because the flight stopped before apogee.",
-      "If the browser refuses to store a change, Undo stays, and a flight is not reported as deleted.",
-      "Ten statements in the user guide are corrected. No flight changes."
+      "If the browser refuses to delete or restore a saved flight, the app no longer says that it did, and Undo stays.",
+      "Several statements in the user guide are corrected. No flight changes."
     ],
     "items": [
-      "MASS WITH CHILDREN. The line under a part's name in the Design panel gives its mass with children. For pods, strap-ons and cluster tubes it counted only one copy, so a stage could show far less than it weighs. It now counts all of them, like the component table and the dry mass. The flight always used the right mass.",
+      "MASS WITH CHILDREN. The line under a part's name in the Design panel gives its mass with children. For pods, strap-ons and the contents of cluster tubes it counted only one copy, so a stage could show far less than it weighs. It now counts every copy inside the part you select, like the component table and the dry mass. The flight always used the right mass.",
       "HIGHEST RECORDED. If a flight stops before apogee, for example at Maximum flight time, the Apogee column of Saved simulations and of Batch simulate now says that the height is only the highest one recorded. The numbers in the downloads and their columns stay as they are.",
-      "STOPPING A BATCH. Stop now ends a batch at once, also while the app is still loading its motor curves or nozzle data.",
+      "STOPPING A BATCH. Stop now also works while the app is still loading its motor curves or nozzle data. During a flight it takes effect when that flight ends, as before.",
       "STARTING A BATCH. Simulate waits until a motor you just chose has loaded and its nozzle exit is settled, and says so. Before, a very quick start could fly the new motor with the exit of the old one. A limit with a typing mistake stays visible and has to be corrected first. Before, leaving the box could keep the first digits as the limit.",
-      "BATCH UNDER CLASSIC. If you typed a nozzle exit, or 0, a motor flown in a batch and then loaded by hand could read Changed although nothing had changed. It now reads Current.",
+      "BATCH UNDER CLASSIC. If you typed a nozzle exit, or 0, and then loaded a motor from the batch by hand, its saved batch flight could read Changed although nothing had changed. It now reads Current.",
       "MIXED CLUSTERS IN A BATCH. The motor count of a mixed cluster now says that it covers all candidate groups, and an old 4+2 row says that it had three groups.",
-      "NAMES OF CONFIGURATIONS. If some motors of an unnamed configuration never light, a saved flight now carries the name that the chooser shows, with all its motors. Before, it could carry the name of another configuration.",
+      "NAMES OF CONFIGURATIONS. If some motors of an unnamed configuration never light, a saved flight now carries a name with all its loaded motors, as the chooser shows them. Before, it could carry the name of another configuration.",
       "MOTORS THAT CANNOT LIGHT. If a flight stops early, a motor that nothing could light now reads never ignites. Before, it read did not ignite before the flight stopped.",
       "NOZZLE NOTES. The note about thrust corrected for air pressure names only stages whose motor lit in flight. A stage with a nozzle exit whose motor did not light is named separately.",
       "STORAGE. If the browser refuses to store a deletion, the app no longer says that the flight is deleted. If it refuses to restore one, Undo stays so that you can try again.",
       "SAVED WARNINGS. If saved warnings of a flight cannot be read, its Safe column no longer says Passed checks.",
       "FLIGHTS THAT NEVER LEFT THE PAD. A flight saved by an old version that ended on the pad no longer shows 0 s as its time to apogee.",
-      "DOWNLOADS. If a parachute opened when no airspeed was recorded, the run table says that the speed at deployment is a ground speed or a vertical speed. The printed design report says when a fin tab is drawn shorter than you entered it.",
-      "USER GUIDE. Ten statements are corrected, among them delay advice for plugged motors, body lift, tube fins with a diameter of zero, RockSim clusters with different weights, and where the deployment speed from a desktop OpenRocket file is shown.",
-      "NO FLIGHT CHANGES. The 120 test files that fly here give exactly the same numbers as before."
+      "DOWNLOADS. If a parachute or streamer opened when no airspeed was recorded, the .csv and .xlsx run table says what the speed at deployment is: a ground speed, a vertical speed, or not known. The printed design report says when a fin tab is drawn shorter than you entered it.",
+      "USER GUIDE. Several statements are corrected, among them delay advice for plugged motors, body lift, tube fins with a diameter of zero, RockSim clusters with different weights, and where the deployment speed from a desktop OpenRocket file is shown.",
+      "NO FLIGHT CHANGES. The 120 test files that fly here (112 different designs) give exactly the same numbers as before."
     ]
   },
   {

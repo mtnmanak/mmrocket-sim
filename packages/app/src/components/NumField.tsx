@@ -273,6 +273,10 @@ export function NumField<T>({
     onDraftInvalid(id, true);
     return () => onDraftInvalid(id, false);
   }, [unsettled, onDraftInvalid, id]);
+  // A refused text that a unit change makes readable was never entered: show the value in force again.
+  useLayoutEffect(() => {
+    if (keepInvalidDraft && !focused && draft !== null && !unsettled) setDraft(null);
+  }, [keepInvalidDraft, focused, draft, unsettled]);
 
   const commit = (next: number | null, typing: boolean, entered = next): boolean => {
     if (focused && edit.current.before === null) {
@@ -417,7 +421,8 @@ export function NumField<T>({
           let refusedNumber = false;
           let callerRefused = refusedByCaller;
           if (typed && !refusedByCaller && !cancelled.current && end !== '' && !isIncomplete(end) && parse(end) === null
-            && (prefix === null || digitsAfter || prefix !== edit.current.accepted)) {
+            && (keepInvalidDraft || prefix === null || digitsAfter || prefix !== edit.current.accepted)) {
+            // A box that keeps showing the refused text must not fly its first digits meanwhile.
             // Digits corrected in front of a unit ("450mm" to "456mm") were never offered on their own. A pasted
             // "2 in" is not taken: nothing here reads units, and it would store 2 of the box's own.
             const corrected = !edit.current.before || keepInvalidDraft || digitsAfter || prefix === null ? null : parse(leading!);

@@ -137,6 +137,42 @@ describe('the batch dialog', () => {
     }
   });
 
+  it('S3a-5 does not keep the first digits of a refused limit', () => {
+    localStorage.setItem(CRITERIA_KEY, JSON.stringify({ ...JSON.parse(localStorage.getItem(CRITERIA_KEY) ?? '{}'), minRodExit: 15 }));
+    mount();
+    const input = host.querySelector<HTMLInputElement>('#batch-rod')!;
+    const type = (value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const stored = () => JSON.parse(localStorage.getItem(CRITERIA_KEY)!).minRodExit as number;
+    const before = stored();
+    act(() => input.focus());
+    type('1');
+    type('1oops');
+    act(() => input.blur());
+    expect(input.value).toBe('1oops');
+    expect(primary().disabled).toBe(true);
+    expect(stored()).toBeCloseTo(before, 9);
+  });
+
+  it('S3a-5 shows the value in force again when a unit change makes a refused text readable', () => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { distance: 'km' } }));
+    mount();
+    const box = () => host.querySelector<HTMLInputElement>('#batch-min')!;
+    act(() => box().focus());
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box(), '1e306');
+      box().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => box().blur());
+    if (box().getAttribute('aria-invalid') !== 'true') throw new Error('1e306 km is not a height in metres');
+    const chip = [...host.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'km') && [...s.options].some(o => o.value === 'm'))!;
+    act(() => { chip.value = 'm'; chip.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(box().value).toBe('');
+    expect(JSON.parse(localStorage.getItem(CRITERIA_KEY) ?? '{}').minApogee ?? null).toBeNull();
+  });
+
   /** The rocket Icon renders before the label, so the text has a leading space. */
   const primaryText = () => (primary().textContent ?? '').trim();
   const primary = () => Array.from(host.querySelectorAll('button'))

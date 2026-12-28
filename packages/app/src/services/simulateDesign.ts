@@ -2,7 +2,7 @@ import { normalizeSafetyLimits, type SafetyLimits } from './safetyLimits.js';
 import { noteField, noteNameSample, noteText } from './noteField.js';
 import { rocketDisplayName } from './fileName.js';
 import { configurationMotorLabel, displayMotorManufacturer, flownMotorLabel, type MotorDbEntry } from './motorDb.js';
-import { labelCatalogue, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
+import { configuredMountMotorLabel, labelCatalogue, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
 import { recordedExManufacturer } from './batchLoadout.js';
 import { installedMounts } from './flightRunner.js';
 import { firingMotors, flownCurveReports, ignitionEvidence } from './flownCurves.js';
@@ -271,7 +271,9 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   const branchMotors = stageMotorInfo(tree, flownFiring, stageList);
   const partlyLit = firing.length > 0 && firing.length < installed.length;
   const configLabel = () => noteText(savedConfigLabel({ ...activeConfig!, name: null, motors: Object.fromEntries(installed),
-    unmatched: undefined, unmatchedRefs: undefined }, tree, partlyLit ? undefined : (motor, id) => configNames.get(id) ?? motor.label));
+    unmatched: undefined, unmatchedRefs: undefined }, tree,
+    // The chooser's wording, read from the catalogue this flight used, never from a newer one.
+    (motor, id) => partlyLit ? configuredMountMotorLabel(motor, catalogue) : configNames.get(id) ?? motor.label));
   const ignitionDisclosure = !firing.length && installed.length
     ? ignition.afterLanding.size ? ' · no ignition in flight' : ' · did not ignite'
     : '';

@@ -1071,7 +1071,7 @@ async function runOwnedBatchSweep(
     ? overrideFor(assignedMotorIds, target.id) : undefined;
   // Batch allows one stage. A hand load keeps explicit OFF and keeps a positive exit on an empty stage.
   const classicKeepsTyped = !kbf && typedStageExitM !== null && (typedStageExitM === 0
-    || !mounts.some(m => overrideFor(assignedMotors, m.id) !== undefined && !input.refusedMountIds?.includes(m.id)));
+    || !mounts.some(m => overrideFor(assignedMotors, m.id) !== undefined && !input.refusedMountIds?.includes(m.id) && !refused.has(m.id)));
 
   /** Match Launch's resolved design key while keeping Classic EB's flight nozzle-free. */
   const classicKeyTree = async (base: RocketTree, assigned: readonly [string, MountMotor][], keepTyped: boolean) => {

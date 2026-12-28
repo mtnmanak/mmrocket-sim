@@ -68,7 +68,9 @@ it('BX26-23 shows the mass of every pod in the Design panel', async () => {
   const tree: RocketTree = { components: [{ type: 'stage', id: 'stage', children: [
     { type: 'bodytube', id: 'core', length: 0.3, outerRadius: 0.025, overrideMass: 0.01, children: [
       { type: 'podset', id: 'pods', instanceCount: 3, children: [
-        { type: 'bodytube', id: 'pod-body', length: 0.1, outerRadius: 0.01, overrideMass: 0.007 },
+        { type: 'bodytube', id: 'pod-body', length: 0.1, outerRadius: 0.01, overrideMass: 0.004, children: [
+          { type: 'masscomponent', id: 'pod-weight', mass: 0.003, length: 0.01, radius: 0.005 },
+        ] },
       ] },
     ] },
   ] }] };
@@ -78,6 +80,13 @@ it('BX26-23 shows the mass of every pod in the Design panel', async () => {
   expect(host.querySelector('.comp-stats')?.textContent).toContain(withChildren(0.031));
   await act(async () => history.setSelectedId('pods'));
   expect(host.querySelector('.comp-stats')?.textContent).toContain(withChildren(0.021));
+  // A part inside a pod: one copy beside its own mass, not three.
+  await act(async () => history.setSelectedId('pod-body'));
+  expect(host.querySelector('.comp-stats')?.textContent).toContain(withChildren(0.007));
+  // A weighed stage does not take the figure away from the parts inside it.
+  const weighed: RocketTree = { components: [{ ...tree.components[0]!, overrideMass: 0.5, overrideSubcomponentsMass: true }] };
+  await act(async () => { history.setTree(weighed); history.setSelectedId('core'); });
+  expect(host.querySelector('.comp-stats')?.textContent).toContain(withChildren(0.031));
 });
 
 it('E3 shows alignment refusal as a caution and keeps every fin rotation', async () => {

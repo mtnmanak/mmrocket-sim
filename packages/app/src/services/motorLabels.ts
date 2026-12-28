@@ -68,9 +68,8 @@ export function mountedDelayEntry(mm: Pick<MountMotor, 'spec' | 'meta'>, catalog
 }
 
 /** Configuration pickers show a known setting and keep pending Auto visible. */
-export function configuredMountMotorLabel(mm: MountMotor): string {
+export function configuredMountMotorLabel(mm: MountMotor, catalogue = labelCatalogue()): string {
   if (!mm.spec || !mm.meta) return mm.label;
-  const catalogue = labelCatalogue();
   return knownMountedMotorLabel(mm, mountedDelayEntry(mm, catalogue), catalogue) ?? mm.label;
 }
 

@@ -4,7 +4,7 @@ import { lineInstanceCount } from '../tree/counts.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import { blankValue, DISPLAY_NAME, FIELDS, METRES_PER_MICROMETRE, surfaceRoughnessOf, type FieldDef } from '../tree/schema.js';
 import { shroudEnds } from '../tree/shroud.js';
-import { ancestorsOf, asStageNodes, copiesInside, kernelStageIdByNode, nameOr } from '../tree/treeModel.js';
+import { asStageNodes, copiesInside, kernelStageIdByNode, nameOr } from '../tree/treeModel.js';
 import { fmtFieldValue, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { csvCell } from './csvUtil.js';
 import { materialCaption } from './designMaterials.js';
@@ -108,15 +108,12 @@ function sectionMassOf(node: ComponentNode, copies: number, infoOf: (node: Compo
   return mass;
 }
 
-/** Design panel total when children contribute mass separately from their parent. */
-export function componentMassWithChildren(tree: RocketTree, node: ComponentNode, info: ComponentInfo,
+/** Design panel total for one copy of this part, beside its own mass, when children contribute mass separately. Copies BELOW it all count. */
+export function componentMassWithChildren(node: ComponentNode, info: ComponentInfo,
   infoFor: (id: string) => ComponentInfo | null): number | null {
-  if (!node.id || !node.children?.length) return null;
-  const parents = ancestorsOf(tree, node.id);
-  if (parents.some(coversSubtree)) return null;
-  const copies = parents.reduce((total, parent) => total * copiesInside(parent), 1);
-  const section = sectionMassOf(node, copies, part => part === node ? info : part.id ? infoFor(part.id) : null);
-  return section !== null && section > info.mass * copies + 1e-9 ? section : null;
+  if (!node.children?.length) return null;
+  const section = sectionMassOf(node, 1, part => part === node ? info : part.id ? infoFor(part.id) : null);
+  return section !== null && section > info.mass + 1e-9 ? section : null;
 }
 
 export function componentTable(
