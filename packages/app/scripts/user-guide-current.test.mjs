@@ -266,11 +266,12 @@ it('S13a-9-9 describes the whole-file motor limit and continued scanning', () =>
   expect(paragraph).not.toContain('stops an import at its ten-thousandth motor');
 });
 
-it('S13a-14-4 describes how RASP separates data pairs from header attempts', () => {
+it('S13a-14-4 and ENG-NOMAKER-1 describe RASP header boundaries and makerless motors', () => {
   const lines = readFileSync(SRC, 'utf8').split('\n');
   for (const start of ['You can **import experimental motors**', '| **.eng** (RASP motor file)']) {
     const entry = lines.find(line => line.startsWith(start));
     expect(entry).toMatch(/two decimal numbers.*seven or more fields start a new header: the motor before it ends there, even if that header is invalid, and the app then skips and names only the invalid one/);
+    expect(entry).toContain('An `.eng` from OpenMotor can leave the maker out when the size, delays and masses are readable; that motor appears as EX.');
     expect(entry).toContain('A file whose first such line is prose rather than a header is refused as not RASP.');
     expect(entry).toContain('Unrecognized delay values give no prescribed delay.');
   }

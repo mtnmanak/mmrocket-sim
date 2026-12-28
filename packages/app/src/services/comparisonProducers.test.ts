@@ -1562,7 +1562,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // rocksimRecoveryCount.test states both figures for 3, 6 and 8 sides. No flight changed.
     // Dec26:S1b-g2 adds the configuration note text limit. The bound counts
     // characters prepared by the importer. rocksimFile.bounds tests the boundary.
-    'services/rocksimFile.ts': 340,
+    // RKT-POLY-1 uses the same polygon geometry for the flown diameter and
+    // the CalcMass fabric correction. The import notice formats the stated
+    // and equivalent diameters, covered by rocksimRecoveryCount.test.
+    'services/rocksimFile.ts': 341,
     'services/statedGuides.ts': 2,
     'services/rocksimMotorEvidence.ts': 3,
     // W2I r4: CDX1 ignition copy names the omitted engine immediately below.
@@ -1586,7 +1589,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // EXIT-BOUND-1: + 1 explains an exit wider than its motor case; help text, no measured pair.
     // OR2611-2: + 1 explains parts moved out of a mass component; OR2611-7: + 1 the polygon canopy. Help text, no measured pair.
     // CDX1-STAGE-1: + 3, meaning and remedy for the staging delay of an older import and of an older .CDX1. Help text, no measured pair.
-    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 3,
+    // RKT-POLY-1 drops the OpenRocket version number from the canopy help.
+    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 3 - 1,
     'services/motorMatch.ts': 11,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     // W3H S4a-g3 reuses the unit-aware limit text for restored and edited

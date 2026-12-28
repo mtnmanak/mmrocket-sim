@@ -574,7 +574,7 @@ describe('RockSim import — desktop fixture files', () => {
     expect(Number.isFinite(info.cp)).toBe(true);
   }, 60000);
 
-  it("converts a chute's RockSim bulk density to a surface density that matches its CalcMass", () => {
+  it("converts a chute's RockSim bulk density and weighs the canopy as RockSim does", () => {
     // RockSim stores a canopy as BULK density + Thickness; this app and the
     // kernel want kg/m². Without the conversion (the desktop does it in
     // RecoveryDeviceHandler.computeDensity) the chute silently fell back to the
@@ -584,11 +584,13 @@ describe('RockSim import — desktop fixture files', () => {
     const chute = flatten(r.tree.components).find((c) => c.type === 'parachute')!;
     expect(chute['surfaceDensity']).toBeDefined();
     expect(chute['surfaceMaterialName']).toBe('Polyethylene LDPE');
-    // The file's own <CalcMass> is 6.87 g.
+    // RKT-POLY-1: RockSim stores the weight it computes for the part, polygon and shroud lines. The equal-area circle weighs the same.
+    const source = /<Parachute>[\s\S]*?<\/Parachute>/.exec(String(fixture('TubeFins2.rkt')))![0];
+    const stated = (tag: string) => Number(new RegExp(`<${tag}>([^<]*)<`).exec(source)![1]);
+    expect(stated('SideCount')).toBe(6);
     const area = Math.PI * ((chute['diameter'] as number) / 2) ** 2;
-    const massG = (chute['surfaceDensity'] as number) * area * 1000;
-    expect(massG).toBeGreaterThan(6.5);
-    expect(massG).toBeLessThan(7.2);
+    const lines = (chute['lineCount'] as number) * (chute['lineLength'] as number) * (chute['lineDensity'] as number);
+    expect(((chute['surfaceDensity'] as number) * area + lines) * 1000).toBeCloseTo(stated('CalcMass'), 3);
     // The dead bulk density must not linger on a recovery device.
     expect(chute['density']).toBeUndefined();
   });
@@ -2946,7 +2948,9 @@ describe('RockSim import — a part matched to its catalogue row by <PartMfg>/<P
     // 29185 was dropped as a duplicate on 2026-09-03; the link resolves through
     // the surviving row's altPartNos and stamps that row's number.
     expect(chute['presetPartNo']).toBe('IFC-096-N');
-    expect(chute['diameter']).toBeCloseTo(0.6096, 9);   // the file's 609.6 mm, not the catalogue's 96 in
+    // RKT-POLY-1 keeps the file's hexagon area when linking the 96 in catalogue chute.
+    const hexagonArea = 6 * Math.sqrt(3) / 4 * (0.6096 / 2) ** 2;
+    expect(chute['diameter']).toBeCloseTo(Math.sqrt(4 * hexagonArea / Math.PI), 9);
     expect(chute['lineCount']).toBe(6);                  // the file's 6, not the catalogue's
     expect(chute['overrideMass']).toBeUndefined();       // the catalogue never supplies the mass
     expect(r.notes.some((n) => /matched the parts catalogue/.test(n))).toBe(true);

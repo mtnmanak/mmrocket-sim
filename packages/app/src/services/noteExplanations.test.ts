@@ -24,10 +24,10 @@ it('RAS r2 F4-3 requires a separate design copy before deleting an excluded boos
   expect(remedy).toContain('removes it from every flight configuration');
 });
 
-it('F3-1 explains circular polygon-canopy interpretation and its descent consequence', () => {
+it('RKT-POLY-1 explains the equivalent round canopy area and save behavior', () => {
   const explanation = explanationFor('I03.polygon-canopy');
-  expect(explanation.meaning).toContain('circle of its stated diameter');
-  expect(explanation.meaning).toContain('RockSim uses the smaller area of the polygon');
+  expect(explanation.meaning).toContain('with the same area');
+  expect(explanation.meaning).toContain('Saving .rkt writes the equivalent round canopy');
   expect(explanation.remedy).toContain('area, Cd and descent speed');
 });
 
