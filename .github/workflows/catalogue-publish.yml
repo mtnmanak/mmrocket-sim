@@ -1,13 +1,18 @@
 # Independent of the app PR: only a successful, main-branch refresh job can feed
-# this workflow. Publisher validation holds no write secrets. Approval gates R2 writes.
+# this workflow. Publisher validation holds no write secrets.
+# WHO APPROVES (the owner's decision of 29 December 2026). A normal week is published by itself. The job
+# `approve` asks him first (environment catalogue-review) when a motor would disappear, when impulse,
+# propellant or total weight of a motor changes by more than 5%, when more than 10 motors change in a figure
+# that affects a flight, or when the live version cannot be read (packages/app/scripts/catalogue-limits.mjs).
+# If he would have to be asked and catalogue-review has no required reviewer, the run stops.
 # First-run assumptions (UNVERIFIED offline): ubuntu-24.04 has AWS CLI;
 # R2 honors S3 If-Match/If-None-Match; gh --paginate --slurp returns REST pages
 # with run_attempt, job steps, artifact created_at, expired and sha256 digest.
 # Node parses API Z/fractional/offset timestamps. Artifact time fixes freshness.
-# Environment catalogue-publish: reviewer mtnmanak, main only, environment-scoped
-# R2 secrets, self-review allowed. Keep WAF/Bot challenges off the catalogue host
-# for runner GETs (both curl and Node fetch). Approval review is the guard against
-# a compromised dependency; the pre-install window detects naive tampering only.
+# Environment catalogue-review: reviewer mtnmanak, main only, no secrets, self-review allowed.
+# Environment catalogue-publish: main only, environment-scoped R2 secrets, no reviewer. Keep WAF/Bot challenges off the catalogue host
+# for runner GETs (both curl and Node fetch). The limits catch large
+# changes by a compromised dependency, not small ones; the pre-install window detects naive tampering only.
 # Ineligible workflow/event/branch/unfinished/failed gate is green-neutral;
 # missing/expired/ambiguous input from an eligible source is red with a reason.
 name: Publish curated motor catalogue
@@ -50,7 +55,7 @@ jobs:
       - run: npm run lint -- --max-warnings 0
       - name: Test the publisher and its workflow gates
         working-directory: packages/app
-        run: npx vitest run --project app scripts/catalogue-source.test.mjs scripts/catalogue-publish.test.mjs scripts/deploy-workflow.test.mjs
+        run: npx vitest run --project app scripts/catalogue-source.test.mjs scripts/catalogue-limits.test.mjs scripts/catalogue-publish.test.mjs scripts/deploy-workflow.test.mjs
 
   plan:
     needs: validate
@@ -67,6 +72,7 @@ jobs:
     outputs:
       changed: ${{ steps.catalogue.outputs.changed }}
       update: ${{ steps.catalogue.outputs.update }}
+      review: ${{ steps.catalogue.outputs.review }}
       publisher_sha: ${{ needs.validate.outputs.publisher_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -111,14 +117,15 @@ jobs:
           unzip -q "$RUNNER_TEMP/catalogue-input.zip" -d "$RUNNER_TEMP/catalogue-input"
 
       - name: Check approval protection (informational)
+        id: protection
         if: steps.input.outputs.eligible == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        # Never fails. A 404 means no environment, so no approval gate: GitHub
-        # creates it unprotected when the catalogue job names it.
+        # Never fails by itself; the last step of this job stops a run that needs the owner while nobody would
+        # be asked. A 404 means no environment: GitHub creates it unprotected when a job names it.
         run: |
-          if gh api "repos/$GITHUB_REPOSITORY/environments/catalogue-publish" > "$RUNNER_TEMP/approval.json" 2> "$RUNNER_TEMP/approval-error.txt"; then
-            node packages/app/scripts/catalogue-source.mjs approval --run "$RUNNER_TEMP/approval.json" >> "$GITHUB_STEP_SUMMARY" ||
+          if gh api "repos/$GITHUB_REPOSITORY/environments/catalogue-review" > "$RUNNER_TEMP/approval.json" 2> "$RUNNER_TEMP/approval-error.txt"; then
+            node packages/app/scripts/catalogue-source.mjs approval --run "$RUNNER_TEMP/approval.json" --out "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" ||
               echo 'could not confirm the approval rule' >> "$GITHUB_STEP_SUMMARY"
           else
             cat "$RUNNER_TEMP/approval-error.txt" >&2 || true
@@ -164,15 +171,33 @@ jobs:
           # job of the same attempt reads only the plan this attempt wrote.
           overwrite: true
 
-  catalogue:
+      - name: Stop if approval is due and nobody would be asked
+        if: steps.catalogue.outputs.update == 'true' && steps.catalogue.outputs.review != 'false' && steps.protection.outputs.asks != 'true'
+        run: |
+          echo "::error::This publication needs the owner's approval, and the environment catalogue-review would not ask for it. Set a required reviewer there, then run this again."
+          exit 1
+
+  # Holds no secret and changes nothing: it only waits for the owner.
+  approve:
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'mtnmanak/mmrocket-sim' && github.ref == 'refs/heads/main' && needs.plan.outputs.update == 'true' }}
-    # Only eligible publications/checks compete for the approval slot; an
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'mtnmanak/mmrocket-sim' && github.ref == 'refs/heads/main' && needs.plan.outputs.update == 'true' && needs.plan.outputs.review != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    environment: catalogue-review
+    permissions: {}
+    steps:
+      - run: echo "Approved."
+
+  # approve is skipped when nothing needs the owner, so its result is asked for by name.
+  catalogue:
+    needs: [plan, approve]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'mtnmanak/mmrocket-sim' && github.ref == 'refs/heads/main' && needs.plan.outputs.update == 'true' && (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && needs.plan.outputs.review == 'false')) }}
+    # Only eligible publications/checks compete for this slot; an
     # ineligible run must never replace an eligible pending publication.
     concurrency:
       group: catalogue-publish
       cancel-in-progress: false
-    # Approval for both kinds of write is controlled here, in one place.
+    # Holds the R2 secrets, for main only. The approval is the job before.
     environment: catalogue-publish
     runs-on: ubuntu-24.04
     # Three resources can each need six one-minute sleeps AND seven bounded

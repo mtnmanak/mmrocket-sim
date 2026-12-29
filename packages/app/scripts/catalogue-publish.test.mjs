@@ -587,7 +587,7 @@ describe('planPublication and contentHash', () => {
       '--source-run-id', after.sourceRunId, '--fetched-at', after.fetchedAt], {
       env: {}, stdout, stderr, fetchImpl, runCommand: readTestNozzles,
     })).toBe(0);
-    expect(stdout).toHaveBeenCalledWith(`changed=false\nsnapshot=${JSON.parse(documents.previous).current}\nupdate=true\n`);
+    expect(stdout).toHaveBeenCalledWith(`changed=false\nsnapshot=${JSON.parse(documents.previous).current}\nupdate=true\nreview=false\n`);
     expect(readPublication(out).uploads).toEqual([]);
     expect(readFileSync(summary, 'utf8')).toContain('Only curve file order changed for 1 motor; nothing is published.');
     expect(stderr).not.toHaveBeenCalled();
@@ -1407,7 +1407,7 @@ describe('CLI main (all external dependencies faked)', () => {
     const args = ['plan', '--source-run-id', '123', '--fetched-at', '2026-10-25T00:00:00.000Z', '--motors', motors, '--curves', curves, '--previous', 'none', '--out', out, '--summary', summary,
       '--inputs', join(frozen, 'inputs.json')];
     expect(await main(args, options)).toBe(0);
-    expect(stdout).toHaveBeenCalledWith('changed=true\nsnapshot=2026-10-22\nupdate=true\n');
+    expect(stdout).toHaveBeenCalledWith('changed=true\nsnapshot=2026-10-22\nupdate=true\nreview=true\n');
     expect(readFileSync(summary, 'utf8')).toContain('Motors: 1');
     const b = bucket();
     expect(await main(['upload', '--plan', out], { env, now, runCommand: b.runCommand, stdout, stderr })).toBe(0);
@@ -1569,7 +1569,7 @@ describe('CLI main (all external dependencies faked)', () => {
     const stdout = vi.fn(), stderr = vi.fn();
     expect(await main(args, { env: {}, stdout, stderr, runCommand: readTestNozzles })).toBe(0);
     expect(stderr).toHaveBeenCalledWith('already published as 2026-10-22');
-    expect(stdout).toHaveBeenCalledWith('changed=false\nsnapshot=2026-10-22\nupdate=false\n');
+    expect(stdout).toHaveBeenCalledWith('changed=false\nsnapshot=2026-10-22\nupdate=false\nreview=false\n');
     const b = bucket([[plan.uploads[0].key, bytes({ orphan: true })]]);
     expect(await main(['upload', '--plan', staged(plan)], { env: { ...env, GITHUB_STEP_SUMMARY: summary },
       stdout, stderr, runCommand: b.runCommand })).toBe(0);

@@ -124,10 +124,10 @@ export function selectSource({ run, attempts, artifacts }) {
 
 export function approvalNotice(environment) {
   const rules = environment.protection_rules?.filter((rule) => rule.type === 'required_reviewers' && rule.reviewers?.length) ?? [];
-  if (!rules.length) return '**WARNING: catalogue-publish has no required_reviewers approval protection.**\n';
+  if (!rules.length) return '**WARNING: catalogue-review has no required_reviewers approval protection.**\n';
   // The sole reviewer also triggers the run, so prevented self-review waits until the job times out.
   if (rules.some((rule) => rule.prevent_self_review === true)) {
-    return '**WARNING: catalogue-publish prevents self-review; the reviewer who triggered the run cannot approve it.**\n';
+    return '**WARNING: catalogue-review prevents self-review; the reviewer who triggered the run cannot approve it.**\n';
   }
   return 'Approval rule: required reviewers configured.\n';
 }
@@ -135,7 +135,7 @@ export function approvalNotice(environment) {
 /** A failed `gh api` environment read, from its stderr: only a 404 says the environment is missing. */
 export function approvalErrorNotice(stderrText) {
   return /\bHTTP 404\b/.test(stderrText)
-    ? '**WARNING: environment catalogue-publish does not exist; GitHub will create it with no approval rule.**\n'
+    ? '**WARNING: environment catalogue-review does not exist; GitHub will create it with no approval rule.**\n'
     : 'could not confirm the approval rule\n';
 }
 
@@ -168,7 +168,13 @@ export function main(argv = process.argv.slice(2), {
       return 0;
     }
     const run = JSON.parse(readFileSync(values.run, 'utf8'));
-    if (command === 'approval') { stdout(approvalNotice(run)); return 0; }
+    if (command === 'approval') {
+      const notice = approvalNotice(run);
+      stdout(notice);
+      // The workflow stops a publication that needs the owner while nobody would be asked.
+      if (values.out) appendFileSync(values.out, `asks=${!notice.includes('WARNING')}\n`);
+      return 0;
+    }
     if (command === 'attempts') {
       stdout(`${Array.from({ length: countAttempts(run) }, (_, i) => i + 1).join('\n')}\n`);
       return 0;

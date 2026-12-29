@@ -335,7 +335,7 @@ describe('GitHub REST source eligibility', () => {
   it('R4 #4: classifies a failed environment read: 404 is a missing environment, anything else is unconfirmed', () => {
     const dir = mkdtempSync(join(tmpdir(), 'catalogue-source-')); dirs.push(dir);
     const missing = approvalErrorNotice('gh: Not Found (HTTP 404)\n');
-    expect(missing).toMatch(/^\*\*WARNING: environment catalogue-publish does not exist/);
+    expect(missing).toMatch(/^\*\*WARNING: environment catalogue-review does not exist/);
     expect(missing).toContain('no approval rule');
     for (const text of ['gh: Resource not accessible by integration (HTTP 403)\n', 'gh: Server Error (HTTP 500)\n', 'HTTP 4040', '']) {
       expect(approvalErrorNotice(text)).toBe('could not confirm the approval rule\n');
@@ -410,4 +410,18 @@ describe('GitHub REST source eligibility', () => {
     expect(approvalNotice({ protection_rules: [{ type: 'required_reviewers', prevent_self_review: false,
       reviewers: [{ type: 'User', reviewer: { login: 'mtnmanak' } }] }] })).not.toContain('WARNING');
   });
+});
+
+it('writes asks=true only for an environment that would really ask the owner', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'catalogue-asks-'));
+  try {
+    const reviewers = [{ type: 'User', reviewer: { login: 'mtnmanak' } }];
+    for (const [rules, asks] of [[[{ type: 'required_reviewers', reviewers }], true], [[], false], [[{ type: 'required_reviewers', reviewers: [] }], false],
+      [[{ type: 'required_reviewers', reviewers, prevent_self_review: true }], false]]) {
+      const run = join(dir, 'approval.json'), out = join(dir, `out-${asks}-${rules.length}-${Math.random()}`);
+      writeFileSync(run, JSON.stringify({ protection_rules: rules }));
+      expect(await main(['approval', '--run', run, '--out', out], { stdout: () => {}, stderr: () => {} })).toBe(0);
+      expect(readFileSync(out, 'utf8')).toBe(`asks=${asks}\n`);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -209,7 +209,7 @@ const runs = (lines, job) => steps(lines, job).map((s) => value(s, 'run')).filte
 
 function reservedStepEnvOverrides(catalogue = CATALOGUE) {
   const reserved = [];
-  for (const [lines, jobs] of [[REFRESH, ['week', 'refresh', 'publish']], [catalogue, ['validate', 'plan', 'catalogue']]]) {
+  for (const [lines, jobs] of [[REFRESH, ['week', 'refresh', 'publish']], [catalogue, ['validate', 'plan', 'approve', 'catalogue']]]) {
     for (const job of jobs) for (const step of steps(lines, job)) {
       const keys = (child(step, 'env') ?? []).filter(isContent).map(l => l.trim().split(':')[0]);
       reserved.push(...keys.filter(key => /^(GITHUB_|RUNNER_)/.test(key)));
@@ -989,7 +989,7 @@ it('requires the stability worker during the standalone refresh gate', () => {
   expect(value(child(fullSuite, 'env') ?? [], 'REQUIRE_STABILITY_WORKER')).toBe("'1'");
 });
 
-const publisherTests = 'npx vitest run --project app scripts/catalogue-source.test.mjs scripts/catalogue-publish.test.mjs scripts/deploy-workflow.test.mjs';
+const publisherTests = 'npx vitest run --project app scripts/catalogue-source.test.mjs scripts/catalogue-limits.test.mjs scripts/catalogue-publish.test.mjs scripts/deploy-workflow.test.mjs';
 
 it('validates one immutable publisher checkout without write credentials before planning or upload', () => {
   const assertPublisher = lines => {
@@ -1250,12 +1250,32 @@ describe('catalogue workflow isolation and approval boundary', () => {
     expect(value(child(upload, 'with'), 'overwrite')).toBe('true');
   });
 
+  it('asks the owner in a job of its own, for every answer of the plan but a clear false', () => {
+    const jobs = path(CATALOGUE, 'jobs').filter((l) => indentOf(l) === 2 && isContent(l)).map((l) => l.trim());
+    expect(jobs).toEqual(['validate:', 'plan:', 'approve:', 'catalogue:']);
+    const approve = path(CATALOGUE, 'jobs', 'approve');
+    expect(value(approve, 'needs')).toBe('plan');
+    expect(value(approve, 'if')).toBe("${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'mtnmanak/mmrocket-sim' && github.ref == 'refs/heads/main' && needs.plan.outputs.update == 'true' && needs.plan.outputs.review != 'false' }}");
+    expect(value(approve, 'environment')).toBe('catalogue-review');
+    expect(value(approve, 'permissions')).toBe('{}');
+    expect(approve.join('\n')).not.toMatch(/\bsecrets\b|uses:|continue-on-error/);
+    expect(value(path(CATALOGUE, 'jobs', 'catalogue'), 'environment')).toBe('catalogue-publish');
+    expect(value(path(CATALOGUE, 'jobs', 'plan', 'outputs'), 'review')).toBe('${{ steps.catalogue.outputs.review }}');
+    // The last step of the plan: approval is due, and nobody would be asked.
+    const list = steps(CATALOGUE, 'plan'), stop = list.at(-1);
+    expect(value(stop, 'name')).toBe('Stop if approval is due and nobody would be asked');
+    expect(value(stop, 'if')).toBe("steps.catalogue.outputs.update == 'true' && steps.catalogue.outputs.review != 'false' && steps.protection.outputs.asks != 'true'");
+    expect(child(stop, 'run').filter(isContent).map(l => l.trim()).at(-1)).toBe('exit 1');
+    expect(value(list.find(s => value(s, 'name') === 'Check approval protection (informational)'), 'id')).toBe('protection');
+    for (const step of list) expect(value(step, 'continue-on-error'), value(step, 'name')).toBeUndefined();
+  });
+
   it('R4 #4/#5: classifies a 404 environment and records manifest/plan failures in the step summary', () => {
     const approval = child(steps(CATALOGUE, 'plan').find((s) => value(s, 'name') === 'Check approval protection (informational)'), 'run')
       .filter(isContent).map((l) => l.trim());
     expect(approval).toEqual([
-      'if gh api "repos/$GITHUB_REPOSITORY/environments/catalogue-publish" > "$RUNNER_TEMP/approval.json" 2> "$RUNNER_TEMP/approval-error.txt"; then',
-      'node packages/app/scripts/catalogue-source.mjs approval --run "$RUNNER_TEMP/approval.json" >> "$GITHUB_STEP_SUMMARY" ||',
+      'if gh api "repos/$GITHUB_REPOSITORY/environments/catalogue-review" > "$RUNNER_TEMP/approval.json" 2> "$RUNNER_TEMP/approval-error.txt"; then',
+      'node packages/app/scripts/catalogue-source.mjs approval --run "$RUNNER_TEMP/approval.json" --out "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" ||',
       'echo \'could not confirm the approval rule\' >> "$GITHUB_STEP_SUMMARY"',
       'else',
       'cat "$RUNNER_TEMP/approval-error.txt" >&2 || true',
@@ -1269,7 +1289,7 @@ describe('catalogue workflow isolation and approval boundary', () => {
   it('T1/T8: forbids reserved step env overrides and checks approval protection without failing on denied reads', () => {
     expect(reservedStepEnvOverrides()).toEqual([]);
     const approval = steps(CATALOGUE, 'plan').find((s) => value(s, 'name') === 'Check approval protection (informational)').join('\n');
-    expect(approval).toContain('if gh api "repos/$GITHUB_REPOSITORY/environments/catalogue-publish"');
+    expect(approval).toContain('if gh api "repos/$GITHUB_REPOSITORY/environments/catalogue-review"');
     expect(approval).toContain('could not confirm the approval rule');
     expect(approval).toContain('catalogue-source.mjs approval');
   });
@@ -1289,7 +1309,7 @@ describe('catalogue workflow isolation and approval boundary', () => {
       seen.add(url.href);
       for (const spec of importsOf(readFileSync(url, 'utf8'), url.pathname)) if (spec.startsWith('.')) builtinOnly(new URL(spec, url));
     }
-    for (const file of ['fetch-motor-db.mjs', 'fetch-motor-curves.mjs', 'catalogue-publish.mjs', 'catalogue-source.mjs', '../../../scripts/build-user-guide.mjs']) builtinOnly(new URL(file, import.meta.url));
+    for (const file of ['fetch-motor-db.mjs', 'fetch-motor-curves.mjs', 'catalogue-publish.mjs', 'catalogue-limits.mjs', 'catalogue-source.mjs', '../../../scripts/build-user-guide.mjs']) builtinOnly(new URL(file, import.meta.url));
     expect(seen.size).toBeGreaterThanOrEqual(6);
     expect(seen.has(new URL('../src/services/net.ts', import.meta.url).href)).toBe(true);
     for (const bad of ["await import('marked')", "import ( 'marked' )", "require('marked')", 'createRequire(import.meta.url)', 'import(variable)']) {
@@ -1345,8 +1365,8 @@ describe('catalogue workflow isolation and approval boundary', () => {
   });
 
   it('R8: confines ALL secret references and the environment to upload; pins commands and every action', () => {
-    expect(value(path(CATALOGUE, 'jobs', 'catalogue'), 'needs')).toBe('plan');
-    expect(value(path(CATALOGUE, 'jobs', 'catalogue'), 'if')).toBe("${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'mtnmanak/mmrocket-sim' && github.ref == 'refs/heads/main' && needs.plan.outputs.update == 'true' }}");
+    expect(value(path(CATALOGUE, 'jobs', 'catalogue'), 'needs')).toBe('[plan, approve]');
+    expect(value(path(CATALOGUE, 'jobs', 'catalogue'), 'if')).toBe("${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'mtnmanak/mmrocket-sim' && github.ref == 'refs/heads/main' && needs.plan.outputs.update == 'true' && (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && needs.plan.outputs.review == 'false')) }}");
     expect(value(path(CATALOGUE, 'jobs', 'plan', 'outputs'), 'update')).toBe('${{ steps.catalogue.outputs.update }}');
     const artifact = steps(CATALOGUE, 'plan').find(s => value(s, 'uses')?.startsWith('actions/upload-artifact@'));
     expect(value(artifact, 'if')).toBe("steps.catalogue.outputs.update == 'true'");
@@ -1365,7 +1385,7 @@ describe('catalogue workflow isolation and approval boundary', () => {
       'CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}'];
     const secretLines = (lines) => lines.filter((l) => isContent(l) && /\bsecrets\b/i.test(l)).map((l) => l.trim());
     expect(secretLines(CATALOGUE)).toEqual(expected); expect(secretLines(upload)).toEqual(expected);
-    expect(CATALOGUE.filter((l) => /^\s*environment:/.test(l)).map((l) => l.trim())).toEqual(['environment: catalogue-publish']);
+    expect(CATALOGUE.filter((l) => /^\s*environment:/.test(l)).map((l) => l.trim())).toEqual(['environment: catalogue-review', 'environment: catalogue-publish']);
     expect(path(CATALOGUE, 'jobs', 'catalogue', 'env')).toBeNull();
     expect(path(CATALOGUE, 'jobs', 'catalogue', 'permissions').filter(isContent).map((l) => l.trim())).toEqual(['contents: read']);
     for (const step of list) expect(value(step, 'continue-on-error')).toBeUndefined();

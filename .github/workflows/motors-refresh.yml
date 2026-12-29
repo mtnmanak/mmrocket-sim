@@ -2,9 +2,9 @@
 # delivered as a PULL REQUEST — never as a push to main.
 #
 # CATALOGUE PUBLICATION: pre-install inputs feed the separate catalogue-publish.yml
-# workflow after this refresh job succeeds. That workflow requires Eric's approval
-# before uploading immutable rows/curves and changing the public pointer, or
-# recording an unchanged refresh's fetchedAt and run ID in the manifest only.
+# workflow after this refresh job succeeds. That workflow uploads immutable rows/curves and
+# changes the public pointer, or records an unchanged refresh's fetchedAt and run ID in the
+# manifest only. It asks Eric first when a change is over the limits of catalogue-limits.mjs.
 #
 # WHY A PR AND NOT A PUSH. In this repo a push to main IS the production deploy
 # (.github/workflows/deploy.yml, `on: push: branches: [main]`). A motor-data diff

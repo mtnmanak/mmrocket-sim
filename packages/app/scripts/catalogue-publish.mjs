@@ -1,5 +1,5 @@
 /**
- * Offline planning, approval-gated S3 upload, and public verification of the
+ * Offline planning, S3 upload, and public verification of the
  * curated catalogue. No fetch or child command runs when this module is imported.
  * plan --motors <file> --curves <file> --previous <manifest|none> --out <dir>
  *      --source-run-id <id> --fetched-at <artifact created_at> --source-attempt <n> --commit <sha>
@@ -19,7 +19,7 @@
  * remain usable. Before releasing a reader that looks up a historical id, add
  * that id to retainedSnapshotIds; never remove a pin a released reader may use.
  * Refuse a manifest above the readers' 256 KiB limit rather than dropping pins.
- * Publication still requires the owner's approval.
+ * catalogue-limits.mjs decides whether the owner is asked before the upload.
  */
 import { isMain } from '../../../scripts/is-main.mjs';
 import { createHash } from 'node:crypto';
@@ -31,6 +31,7 @@ import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { hasSimFileIdentity } from './simfile-identity.mjs';
 import { curveFileIdentity, curveFileMultiset, diffCurveFiles } from './curve-file-diff.mjs';
+import { publicationReview, reviewSummary } from './catalogue-limits.mjs';
 import { projectNozzleRow } from '../src/services/nozzleProjection.mjs';
 import { catalogueIdsMatch } from './fetch-motor-db.mjs';
 import { noteField } from '../src/services/noteField.ts';
@@ -396,7 +397,7 @@ export function publicationSummary(plan, { motorsBytes, curvesBytes, previousMot
       'The final snapshot id may gain a suffix at upload time if an orphan occupies this id.']
       : [plan.alreadyPublished ? `already published as ${plan.snapshotId}` : `No content change; keeping live snapshot ${plan.snapshotId}.`]),
     ...(!plan.changed && plan.fileOrderOnlyMotors ? [`Only curve file order changed for ${plan.fileOrderOnlyMotors} motor${plan.fileOrderOnlyMotors === 1 ? '' : 's'}; nothing is published.`] : []),
-    ...(plan.checkedUpdate ? [`Approval requested: record checked ${source.fetchedAt} (run ${source.sourceRunId}); only manifest.json changes, with no new snapshot.`] : []),
+    ...(plan.checkedUpdate ? [`Record checked ${source.fetchedAt} (run ${source.sourceRunId}); only manifest.json changes, with no new snapshot.`] : []),
     ...unavailable.map((reason) => `**UNAVAILABLE: ${reason}**`),
     `Catalogue rows: ${rowCount} ${hasPrevious ? 'changed' : 'added'} · Curves: ${curveCount} motors changed · Dates only: ${datesOnly}`,
     `Content vs recorded hash: motors ${motorContent}, curves ${curveContent}${hasPrevious && motorContent === 'unchanged' && curveContent === 'unchanged' ? ' (identical content)' : ''}.`,
@@ -816,11 +817,14 @@ export async function main(argv = process.argv.slice(2), { env = process.env, st
         previousSnapshotUnavailable: unavailable.length > 0, commit, sourceRunId: values['source-run-id'], fetchedAt: values['fetched-at'], sourceAttempt: values['source-attempt'] });
       const summary = publicationSummary(plan, { motorsBytes, curvesBytes, previousMotorsBytes, previousCurvesBytes,
         unavailable, hasPrevious: !!previousManifest, nozzleJoin: { rawMotorsBytes, unusedNozzleRows, nozzleDiameterConflicts } });
+      // A run that changes only the checked date changes nothing for a flight, so it never asks.
+      const verdict = plan.changed ? publicationReview({ motorsBytes, curvesBytes, previousMotorsBytes, previousCurvesBytes }) : { review: false, reasons: [], changes: [] };
+      const text = `${reviewSummary(verdict)}${summary}`;
       stagePublication(plan, values.out);
-      if (values.summary) writeFileSync(values.summary, summary);
-      else stderr(summary);
+      if (values.summary) writeFileSync(values.summary, text);
+      else stderr(text);
       if (plan.alreadyPublished) stderr(`already published as ${plan.snapshotId}`);
-      stdout(`changed=${plan.changed}\nsnapshot=${plan.snapshotId}\nupdate=${plan.changed || !!plan.checkedUpdate}\n`);
+      stdout(`changed=${plan.changed}\nsnapshot=${plan.snapshotId}\nupdate=${plan.changed || !!plan.checkedUpdate}\nreview=${verdict.review}\n`);
     }
     return 0;
   } catch (error) {
