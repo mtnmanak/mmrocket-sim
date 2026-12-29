@@ -1012,8 +1012,8 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
       return `${rowName} in the catalogue: Cd ${fmtFieldValue(d.patch['cd'] as number, prefs.fieldPrecision)} with `
         + `${vent(numOpt(d.patch, 'spillHoleDiameter'))}. This part flies `
         + `${cdNow === undefined ? 'the automatic Cd' : `Cd ${fmtFieldValue(cdNow, prefs.fieldPrecision)}`} with `
-        + `${vent(numOpt(node, 'spillHoleDiameter'))}. In the catalogue the Cd belongs to its size `
-        + 'and spill hole, so the two are one figure: “use” sets both.';
+        + `${vent(numOpt(node, 'spillHoleDiameter'))}. In the catalogue the Cd and the spill hole `
+        + 'belong together: “use” sets both, not the diameter.';
     }
     return `${rowName} in the catalogue: ${figure}. This part: ${have}.`;
   };
