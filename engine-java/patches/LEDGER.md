@@ -1,5 +1,26 @@
 # Patch ledger
 
+## TUMBLE-GATE-1: an airframe that turns nose first even broadside does not tumble (2026-12-28)
+
+- **Why.** The detector of OR #3183 asks one thing: did a high angle of attack last? In still air every rocket has that just
+  after apogee. So a nose-heavy rocket without a working recovery was handed to the slow tumble descent in calm air and came
+  down nose first in 2 m/s of wind: 11.9 against 56.9 m/s for the test rocket. The slow figure is the unsafe one. Eric ruled on
+  28 December 2026 (Tier 0 row 226): build our own rule. OpenRocket's pull 3473 is NOT ported: it changes the detector's time
+  constant, leaves this case as it is, and loses the stop for a stable rocket that turns over while its motor burns.
+- **Change.** `simulation/BasicEventSimulationEngine.java`: when the detector says "tumbling", `staysNoseFirst()` asks the
+  flight's own aerodynamic model for the CP at 1e-4 rad and at 90 degrees (at the row's Mach number, at least 0.05 for the second,
+  because the kernel scales body lift down below that). CP behind the recorded CG at both, and thrust at or under the 0.01 N of
+  the TUMBLE handler: no TUMBLE event, the 6DOF flight goes on. Any missing number, a branch on which nothing makes lift, or a
+  burning motor leaves the detector's verdict as it was. The detector itself, its filter and the 60 degrees are untouched.
+- **All models, Classic too:** this is a rule about flight events, not an aerodynamic law. It can only take a TUMBLE away.
+- **Limit.** The CP at 90 degrees is the kernel's own, and the kernel keeps the nose's lift there (board row BODY-90-1). No
+  recorded real flight on file settles how such rockets fall (`docs/research/tumble-tc-2026-12-28/CHECK.md`).
+- **App.** Physics revision `tumble-gate-v18` (`services/revisionTumble.ts`): a saved flight reads Changed only if it tumbled
+  or fell for more than 0.5 s before its first canopy, or has no opening on record.
+@@WHO@@
+- **Checks.** `packages/engine/src/tumbleGate.test.ts`: all six tests fail on the old kernel. `difftest.mjs`: the same 2 lines as
+  before (flight.nozzleImpulse.default / reliefOff, DIFFTEST-IMPULSE). Artifact md5 `43376fae...` -> `bae5745b...`.
+
 ## BUTTON-FRONT-1: a rail button at the very front no longer stops the flight (2026-12-28)
 
 - **Why.** `RailButtonCalc.calculatePressureCD` (24.12) works out the boundary layer from the button's distance behind the

@@ -45,6 +45,38 @@ public class BasicEventSimulationEngine implements SimulationEngine {
 	// The thrust must be below this value for the transition to tumbling.
 	// TODO HIGH: this is an arbitrary value
 	private final static double THRUST_TUMBLE_CONDITION = 0.01;
+
+	// PATCH (TUMBLE-GATE-1, see patches/LEDGER.md): the two angles of attack at which
+	// staysNoseFirst() asks for the CP, and the lowest Mach number it asks at.
+	private static final double GATE_SMALL_AOA = 1e-4;
+	private static final double GATE_BROADSIDE_AOA = Math.PI / 2;
+	private static final double GATE_MIN_MACH = 0.05;
+
+	/**
+	 * PATCH (TUMBLE-GATE-1, see patches/LEDGER.md): true for an airframe that the air turns
+	 * nose first nearly head-on and broadside: its CP is behind its CG at both angles. Such a
+	 * branch does not settle into a tumble; it comes down nose first. False whenever a number is missing, so the detector's verdict then stands.
+	 * Mass and Mach are the recorded row's, the CP is worked out for the present configuration.
+	 */
+	private boolean staysNoseFirst(FlightDataBranch branch) {
+		return cpBehindCG(branch, GATE_SMALL_AOA, 0) && cpBehindCG(branch, GATE_BROADSIDE_AOA, GATE_MIN_MACH);
+	}
+
+	/** SymmetricComponentCalc scales body lift down below Mach 0.05 past 45 deg, hence minMach. */
+	private boolean cpBehindCG(FlightDataBranch branch, double aoa, double minMach) {
+		final double mach = branch.getLast(FlightDataType.TYPE_MACH_NUMBER);
+		final double cg = branch.getLast(FlightDataType.TYPE_CG_LOCATION);
+		if (!(mach > 0) || Double.isNaN(cg))
+			return false;
+		final FlightConfiguration configuration = currentStatus.getConfiguration();
+		final FlightConditions conditions = new FlightConditions(configuration);
+		conditions.setMach(Math.max(mach, minMach));
+		conditions.setAOA(aoa);
+		// A WarningSet of its own: this is a question about the shape, not a moment of the flight.
+		final Coordinate cp = currentStatus.getSimulationConditions().getAerodynamicCalculator()
+				.getCP(configuration, conditions, new WarningSet());
+		return cp.weight > 0 && cp.x > cg;
+	}
 	
 	private SimulationStepper currentStepper;
 	
@@ -306,7 +338,11 @@ public class BasicEventSimulationEngine implements SimulationEngine {
 							branch.getLast(FlightDataType.TYPE_AIR_DENSITY),
 							branch.getLast(FlightDataType.TYPE_NATURAL_FREQUENCY));
 
-					if (tumbling) {
+					// PATCH (TUMBLE-GATE-1): under thrust the detector's verdict always stands, so
+					// a rocket that turns over while its motor burns is stopped as before.
+					if (tumbling && (((RK4SimulationStepper) flightStepper)
+							.calculateEventThrust(currentStatus) > THRUST_TUMBLE_CONDITION
+							|| !staysNoseFirst(branch))) {
 						currentStatus.addEvent(new FlightEvent(FlightEvent.Type.TUMBLE, currentStatus.getSimulationTime()));
 					} else if (aoa > stallAngle
 							&& !currentStatus.isSeparatedStage()

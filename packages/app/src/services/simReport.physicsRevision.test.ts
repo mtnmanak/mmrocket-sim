@@ -41,7 +41,7 @@ it('marks delayed and sourced staged ignition as stale even in Classic', () => {
   const revision = 'delayed-thrust-knots-v13';
   // C17, C12 and C18 appended the body-base, damping and boat-tail revisions after v13 (model-scoped:
   // Classic never reaches them).
-  expect(PHYSICS_REVISION).toBe('nozzle-fade-v17');
+  expect(PHYSICS_REVISION).toBe('tumble-gate-v18');
 
   expect(physicsRevisionsFor(single, [onPad])).not.toContain(revision);
   expect(physicsRevisionsFor(single, [delayed])).toContain(revision);
@@ -306,7 +306,7 @@ describe('ordered physics revision history', () => {
 describe('in-line pod base drag provenance', () => {
   it('stamps new runs and flags older Classic runs with a one-copy coaxial or free zero-offset pod', () => {
     const id = 'inline-pod-base-drag-v11';
-    expect(PHYSICS_REVISION).toBe('nozzle-fade-v17');
+    expect(PHYSICS_REVISION).toBe('tumble-gate-v18');
     const old = { physicsRevision: 'radius-ring-instances-v10' };
     for (const instanceCount of [undefined, 1, 2]) {
       for (const radiusMethod of [undefined, 'coaxial', 'free', 'relative', 'surface']) {
@@ -618,5 +618,31 @@ describe('C18 boat-tail provenance reads the run\'s recorded peak Mach', () => {
     const kbfCur = { ...cur, aeroMode: 'classic', effectiveKbf: true } as const;
     const kbfRun = { physicsRevision: 'body-base-law-a-v14', aeroModel: 'classic', rogersKbf: true, maxMach: 0.5 } as const;
     expect(physicsRevisionsMissed(kbfRun, kbfCur).map(r => r.id)).toEqual(['pitch-damping-arm-linear-v15']);
+  });
+});
+
+describe('tumble gate provenance (TUMBLE-GATE-1)', () => {
+  const landed = { physicsRevision: 'nozzle-fade-v17', aeroModel: 'classic', rogersKbf: true, timeToApogee: 10, totalFlightTime: 60 } as const;
+  const cur = { aeroMode: 'classic', effectiveKbf: true, autoSupersonic: false } as const;
+  const warned = (noRecoveryDescent: string) => [{ key: 'NO_RECOVERY_DEVICE', noRecoveryDescent }] as unknown as SimRun['simWarnings'];
+  const opened = (...times: number[]) => times.map(time => ({ device: 'Main', time })) as unknown as SimRun['deployments'];
+  it.each([
+    ['a chute at apogee', { deployments: opened(10.001, 40) }, false],
+    ['a chute half a second after apogee', { deployments: opened(10.5) }, false],
+    ['a long fall before the first chute', { deployments: opened(25) }, true],
+    ['a chute on the way up', { deployments: opened(8) }, false],
+    ['a chute that never opened', { deployments: [] }, true],
+    ['no opening on record', {}, true],
+    ['no device, tumbled', { simWarnings: warned('tumble') }, true],
+    ['no device, nose first', { simWarnings: warned('ballistic') }, false],
+    ['a booster that tumbled', { deployments: opened(10), branches: [{ tumbles: false }, { tumbles: true }] }, true],
+    ['a flight that stopped before apogee', { timeToApogee: 60 }, false],
+  ] as [string, Partial<SimRun>, boolean][])('%s', (_name, evidence, stale) => {
+    for (const model of [{}, { rogersKbf: false }, { aeroModel: 'supersonic' }, { aeroModel: 'hybrid' }] as Partial<SimRun>[]) {
+      const now = model.aeroModel ? { ...cur, aeroMode: model.aeroModel as 'supersonic' | 'hybrid' } : { ...cur, effectiveKbf: model.rogersKbf ?? true };
+      const run = { ...landed, ...model, ...evidence } as Parameters<typeof physicsRevisionsMissed>[0];
+      expect(physicsRevisionsMissed(run, now).map(r => r.id)).toEqual(stale ? ['tumble-gate-v18'] : []);
+      expect(physicsRevisionsMissed({ ...run, physicsRevision: PHYSICS_REVISION }, now)).toEqual([]);
+    }
   });
 });

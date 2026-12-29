@@ -43,6 +43,7 @@ import { flightLoads, type FlightLoads } from './flightLoads.js';
 import { affectsRollInertia, hasRecoveryRadialOffset, hasRollForcing } from './revisionInertia.js';
 import { affectsBurningNozzles, affectsNozzleFade, affectsPodsOnlyBase, affectsStrapOnNozzle } from './revisionNozzle.js';
 import { affectsSupersonicBoatTail, boatTailRunReached, usesSupersonicBoatTail } from './revisionBoatTail.js';
+import { tumbleGateRunReached, type TumbleRunEvidence } from './revisionTumble.js';
 import { completedRecoveryEvents, type RecoveryEvent } from './recoveryMass.js';
 import { BURNOUT_CUTOFF, abortBeforeLanding, branchLandings, flightLimitAdvice, groundWindAdvice, ignitionCutOffBySeparation, peakAirspeed, pluggedChargeFlightAdvice, zeroDelayRecoveryAdvice } from './flightAdvisories.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
@@ -1864,7 +1865,7 @@ export interface PhysicsRevision {
 }
 
 /** What a stored run recorded that a revision's {@link PhysicsRevision.affectsRun} may read. */
-export interface RevisionRunEvidence { maxMach?: number }
+export interface RevisionRunEvidence extends TumbleRunEvidence { maxMach?: number }
 
 const MOTOR_RECOVERY_ORDER_REVISION = 'motor-recovery-order-v7a';
 
@@ -2003,6 +2004,10 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
   // instead of stopping in one step at burnout. Every model except Classic.
   { id: 'nozzle-fade-v17', description: 'nozzle thrust at the end of the burn',
     affectsTree: affectsNozzleFade, affectsModel: usesGeopotentialIsa },
+  // Tier 0 row 226 (Eric, 2026-12-28: yes): an airframe whose CP is behind its CG even broadside no
+  // longer tumbles once its motors are out. Every model, Classic too: the rule belongs to the flight
+  // events, not to the aerodynamics. Only a flight that tumbled can differ.
+  { id: 'tumble-gate-v18', description: 'tumbling', affectsModel: () => true, affectsRun: tumbleGateRunReached },
 ];
 export const PHYSICS_REVISION = PHYSICS_REVISIONS[PHYSICS_REVISIONS.length - 1]!.id;
 
