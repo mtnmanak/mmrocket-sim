@@ -15,18 +15,25 @@
   flight goes on. Any missing number, a branch on which nothing makes lift, or a burning motor leaves the detector's verdict as
   it was. The detector itself, its filter and the 60 degrees are untouched.
 - **Why half a caliber for a separated stage.** The CP at 90 degrees is an estimate. With a nose cone it lies too far forward (see
-  *Limit*), so 0 is a careful limit for a whole rocket. A booster has no nose. Without a margin 5 of 35 random Estes-like boosters turned from a
+  *Limit*), so 0 is a careful limit for a whole rocket. A dropped stage usually has no nose, so no such bias; a strap-on with a nose is
+  held to the same margin. Without a margin 5 of 35 random Estes-like boosters turned from a
   tumble (7 to 10 m/s) into a nose-first fall (20 to 25 m/s) in Classic, on arms of 0.2 to 6 mm; such boosters are built to tumble.
 - **All models, Classic too:** this is a rule about flight events, not an aerodynamic law.
 - **What else can move in a flight that loses a TUMBLE.** The tumble descent ignores a motor that lights later; the 6DOF flight
   burns it, or stops with TUMBLE_UNDER_THRUST if the rocket is still broadside. Another branch of the same flight can shift a
   little (the RK4 stepper keeps its last time step from branch to branch, as upstream). In a flight that is stopped under thrust the counts
-  in `summary.pressureThrustTailoff` can be one higher (the thrust is asked twice); the app only reads whether they are above 0.
+  in `summary.pressureThrustTailoff` can be higher (the thrust is asked again; by one as a rule, at every excused step in a thrust tail under 0.01 N); the app only reads whether they are above 0.
+- **Residue.** The eight planes can miss a fin plane by 11 degrees: a two-fin rocket with its CG in the front quarter can still be
+  judged by its clocking (built case: 300 g in the nose of the small test rocket).
 - **Limit.** The CP at 90 degrees is the kernel's own, and the kernel keeps the nose's lift there (board row BODY-90-1). No
   recorded real flight on file settles how such rockets fall (`docs/research/tumble-tc-2026-12-28/CHECK.md`).
 - **App.** Physics revision `tumble-gate-v18` (`services/revisionTumble.ts`): a saved flight reads Changed only if it tumbled
   or fell for more than 0.5 s before its first canopy, or has no opening on record.
-@@WHO@@
+- **Who moves.** 121 tester files that fly (`reference.ork` included), old and new kernel, same Node, every series, event and summary value:
+  as the files are, 6 change in each of Classic, Kbf, Hybrid and Supersonic, all without an open device (in Kbf LOC2P1-1 and -2, two copies each,
+  and the two ThreeStageEstes: landing 18 to 24 -> 97 to 161 m/s); with 2 m/s of wind 1 (Project Y's booster, 40 -> 137 m/s),
+  in Classic 3. Branches in which a device opens: 0 of 91 to 95 change. With all recovery set to Never: 12, 6 and 0 of 121 in Kbf at
+  the file's wind, 2 and 5 m/s; 12, 9 and 2 in Classic. No apogee of a main flight moves.
 - **Checks.** `packages/engine/src/tumbleGate.test.ts`: the tests of the rule fail on the old kernel; *two fins* fails if one roll plane is asked, *small booster* without the margin. `difftest.mjs`: the same 2 lines as
   before (flight.nozzleImpulse.default / reliefOff, DIFFTEST-IMPULSE). Artifact md5 `43376fae...` -> `64712494...`.
 

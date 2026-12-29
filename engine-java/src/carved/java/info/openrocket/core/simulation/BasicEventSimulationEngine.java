@@ -62,8 +62,8 @@ public class BasicEventSimulationEngine implements SimulationEngine {
 	 * attack and at 90 deg, whichever side faces the wind. Such a branch does not settle into
 	 * a tumble; it comes down nose first. The CP at 90 deg is an estimate. With a nose cone it
 	 * lies too far forward (the kernel keeps the nose's lift there), so 0 is a careful limit;
-	 * a separated stage has no nose and must pass by half a caliber. False whenever a number
-	 * is missing, so the detector's verdict then stands. Mass and Mach are the recorded row's,
+	 * a separated stage, mostly without a nose, must pass by half a caliber. False whenever a
+	 * number is missing, so the detector's verdict then stands. Mass and Mach are the recorded row's,
 	 * the CP is worked out for the present configuration.
 	 */
 	private boolean staysNoseFirst(FlightDataBranch branch) {
