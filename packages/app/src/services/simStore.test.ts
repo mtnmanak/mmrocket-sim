@@ -28,15 +28,25 @@ it('S7b-b7 only restores and displays the ignored rail buttons flag as a boolean
   expect(launchGuideExplanation('lug', 'false' as unknown as boolean)).toBe('Guidance ends when the last launch lug clears the top.');
 });
 
-it('Dec21:BX-19 labels the roll rate heading in canted CSV and XLSX exports', () => {
-  const uncanted = mkRun('uncanted', { maxRollRateRadS: 2 * Math.PI });
-  const canted = { ...uncanted, cantedFins: true } satisfies SimRun;
-  const heading = 'Max roll rate (r/s) — rough estimate for canted fins';
-  expect.soft(runsToCsv([canted])).toBe(runsToCsv([uncanted]).replace('Max roll rate (r/s)', heading));
-  const table = runsToTable([uncanted, canted]);
-  const col = table.headers.indexOf(heading);
-  expect.soft(col).toBeGreaterThanOrEqual(0);
-  expect(table.rows.map(row => row[col])).toEqual([1, 1]);
+it('BX26-9 keeps the roll rate heading fixed and records the estimate only on canted rows', () => {
+  const uncanted = mkRun('uncanted', { maxRollRateRadS: 0, cantedFins: false });
+  const canted = mkRun('canted', { maxRollRateRadS: 2 * Math.PI, cantedFins: true, motorConfig: 'mixed 2+2' });
+  const legacy = mkRun('legacy', { maxRollRateRadS: 2 * Math.PI });
+  const runs = [canted, uncanted, legacy];
+  const options = { partialSweep: 'Stopped' };
+  const heading = 'Max roll rate (r/s)';
+  const note = 'Roll rate note';
+  expect(runsToTable([uncanted, legacy]).headers).not.toContain(note);
+  expect(runsToCsv([uncanted, legacy]).split('\n')[0]).not.toContain(note);
+  const table = runsToTable(runs, undefined, undefined, null, options);
+  expect.soft(table.headers.slice(-3)).toEqual(['Sweep status', note, 'Motor ID scope']);
+  expect.soft(table.rows.map(row => row[table.headers.indexOf(heading)])).toEqual([1, 0, 1]);
+  expect.soft(table.rows.map(row => row[table.headers.indexOf(note)])).toEqual(['rough estimate for canted fins', '', '']);
+  const [header, ...rows] = runsToCsv(runs, undefined, undefined, null, options).split('\n')
+    .map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
+  expect.soft(header!.slice(-3)).toEqual(['Sweep status', note, 'Motor ID scope']);
+  expect.soft(header).toContain(heading);
+  expect(rows.slice(0, 3).map(row => row[header!.indexOf(note)])).toEqual(['rough estimate for canted fins', '', '']);
 });
 
 it('attaches a late fingerprint by run ID and leaves a deleted run out of history', () => {

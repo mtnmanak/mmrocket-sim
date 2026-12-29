@@ -6,6 +6,7 @@ import type { BatchSweepInput } from './batchSweep.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { delayPolicy } from './motorDelayPolicy.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
+import { catalogueFetch, daysAfter, manifestOf, publication } from './catalogueFixture.testSupport.js';
 
 beforeEach(() => { vi.resetModules(); localStorage.clear(); });
 afterEach(() => { vi.unstubAllGlobals(); vi.doUnmock('../data/motorCurves.json'); localStorage.clear(); });
@@ -25,8 +26,8 @@ async function setup() {
     candidates: [], splits: [splitClusterTree(tree, mount.id!)!], assignedMountMotors: {}, assignedMotors: {},
     assignedMotorIds: {}, assignedIgnitions: {}, model: 'eb', autoDelay: false, launch: DEFAULT_CONDITIONS, rocketName: 'Traffic test',
   };
-  const sweep = () => runBatchSweep(input, { signal: new AbortController().signal }, {
-    yieldToUi: async () => {}, nozzleFor: async () => null,
+  const sweep = (yieldToUi = async () => {}) => runBatchSweep(input, { signal: new AbortController().signal }, {
+    yieldToUi, nozzleFor: async () => null,
   });
   return { input, sweep, MOTOR_DB, OrkRocket };
 }
@@ -61,6 +62,50 @@ it('Batch flies the same curated samples that Load returns', async () => {
     installed.mockRestore();
   }
 });
+
+it('S7f-4 flies the sweep-start curated curve after another publication arrives', async () => {
+  const { input, sweep, OrkRocket } = await setup();
+  const db = await import('./motorDb.js');
+  const candidate = { ...labelMotor('D12', 'Fixture', 'batch-snapshot-added'), batchDelay: 5 };
+  input.candidates = [candidate];
+  input.splits = [];
+  input.model = 'kbf';
+  const generated = daysAfter(db.MOTOR_DB_DATE, 1);
+  const file = (peak: number) => ({ simfileId: 'batch-snapshot-fixture', source: 'cert', format: 'RASP',
+    samples: [[0, 0], [0.1, peak], [0.5, 12], [1, 0]] });
+  const publish = (revision: number, peak: number) => publication(
+    `${generated}.${revision}`, [candidate], { [candidate.motorId]: [file(peak)] },
+  );
+  const [earlier, later] = await Promise.all([publish(2, 22), publish(3, 31)]);
+  const install = (pub: typeof earlier) => db.setCatalogueOverlay({
+    baseGenerated: db.MOTOR_DB_DATE, fetchedAt: generated, liveCount: 1, added: [candidate], changed: [], removed: [], rejected: [],
+    snapshot: { id: pub.id, generated, motorsSha256: pub.entry.motors.sha256, curves: pub.entry.curves },
+  });
+  const fetch = vi.fn(catalogueFetch(manifestOf(later), [earlier, later]));
+  vi.stubGlobal('fetch', fetch);
+  install(earlier);
+  const update = vi.fn().mockImplementationOnce(() => install(later));
+  const installed = vi.spyOn(OrkRocket.prototype, 'setMotorById');
+  try {
+    const { rows } = await sweep(async () => { update(); });
+    expect.soft(fetch.mock.calls.map(([url]) => String(url))).toEqual([expect.stringContaining(earlier.entry.curves.path)]);
+    expect(rows[0]?.run, rows[0]?.error).toBeDefined();
+    expect(installed).toHaveBeenCalled();
+    expect(installed.mock.calls.map(([, spec]) => Array.from(spec.thrusts))).toEqual(
+      installed.mock.calls.map(() => [0, 22, 12, 0]),
+    );
+    expect(rows[0]?.run?.motorId).toBe(candidate.motorId);
+    const { fetchMotorSpec } = await import('./thrustcurve.js');
+    const current = await fetchMotorSpec(candidate, 5);
+    expect(Array.from(current.thrusts)).toEqual([0, 31, 12, 0]);
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+      expect.stringContaining(earlier.entry.curves.path), expect.stringContaining(later.entry.curves.path),
+    ]);
+  } finally {
+    installed.mockRestore();
+    db.setCatalogueOverlay(null);
+  }
+}, 30_000);
 
 it('a Batch over every known no-curve catalogue motor makes zero requests, including mixed combinations', async () => {
   const { input, sweep, MOTOR_DB } = await setup();

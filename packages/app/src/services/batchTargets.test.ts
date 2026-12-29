@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { batchMatchingMounts, batchTargetsDefault, batchMountDisclosure } from './batchMountDisclosure.js';
-import { batchRingSplits, batchRingSubset } from './batchRing.js';
+import { batchRingChoice, batchRingSplits } from './batchRing.js';
 import { testMotor } from './autoDelay.testSupport.js';
 import type { BatchMountOption } from './batchSweep.js';
 
@@ -60,7 +60,7 @@ it.each([{ angles: [0, 90.8, 181.6, -89.2] }, { angles: [0, 89.1, 180.9, 270] }]
   const tree = ring([...angles, 0]);
   const tubes = tree.components[0]!.children![0]!.children!;
   tubes[4]!.radialPosition = 0;
-  const subset = () => batchRingSubset(tree, options(tree), 'm1')?.map(m => m.id).sort();
+  const subset = () => batchRingChoice(tree, options(tree), 'm1').ring?.map(m => m.id).sort();
   expect(subset()).toEqual(['m0', 'm1', 'm2', 'm3']);
   tubes.push(tubes.shift()!);
   expect(subset()).toEqual(['m0', 'm1', 'm2', 'm3']);
@@ -141,6 +141,57 @@ it.each(['spacing', 'radius', 'parent', 'cluster', 'copies', 'bore'] as const)('
   expect(batchRingSplits(tree, mounts).halves).toBeNull();
   expect(batchMountDisclosure(tree, mounts, mounts[0]!, {}, {}, {}, {}, mounts.map(m => m.id)).mixedUnavailable)
     .toContain('four or six single inner tubes evenly spaced on one ring');
+});
+
+it('S7f-b7 includes a ring with a 0.5 mm full bore and radius range', () => {
+  const tree = ring();
+  const tubes = tree.components[0]!.children![0]!.children!;
+  [0.019875, 0.01975, 0.019875, 0.020].forEach((radius, i) => { tubes[i]!.outerRadius = radius; });
+  const mounts = options(tree);
+  expect.soft(batchRingSplits(tree, mounts).halves?.groupSize).toBe(2);
+  expect.soft(batchRingSplits(tree, [mounts[1]!, mounts[0]!, ...mounts.slice(2)]).halves?.groupSize).toBe(2);
+  tubes.forEach(tube => { tube.outerRadius = 0.020; });
+  tubes[2]!.radialPosition = 0.0605;
+  expect(batchRingSplits(tree, mounts).halves?.groupSize).toBe(2);
+});
+
+it.each([[0.0005, true], [0.00051, false]] as const)('S7f-b7 checks the centre offset at %s m', (radialPosition, eligible) => {
+  const tree = ring();
+  const tubes = tree.components[0]!.children![0]!.children!;
+  tubes.push({ ...tubes[0]!, id: 'centre', radialPosition, radialDirection: Math.PI / 180 });
+  expect(batchRingChoice(tree, options(tree), 'm0').ring !== null).toBe(eligible);
+});
+
+it.each([false, true])('S3a-4 offers the peer ring with an unrelated matching mount and centre=%s', withCentre => {
+  const tree = ring([0, 60, 120, 180, 240, 300]);
+  const mounts = options(tree);
+  const stage = tree.components[0]!;
+  const tubes = stage.children![0]!.children!;
+  if (withCentre) tubes.push({ ...tubes[0]!, id: 'centre', name: 'Centre', radialPosition: 0 });
+  stage.children!.push({ type: 'bodytube', id: 'other', children: [{ ...tubes[0]!, id: 'stray' }] });
+  const all = [...options(tree), option('stray')];
+  expect.soft(batchMatchingMounts(tree, all, all[0]!)).toEqual(all);
+  expect.soft(batchRingChoice(tree, all, all[0]!.id).ring).toEqual(mounts);
+  if (withCentre) {
+    const centre = all.find(m => m.id === 'centre')!;
+    expect.soft(batchRingChoice(tree, all, centre.id).ring).toBeNull();
+    expect(batchMountDisclosure(tree, all, centre, {}, {}, {}, {}).mixedUnavailable).toContain('Choose MMT 1 in the mount picker');
+  }
+});
+
+it('S3a-4 offers the selected ring among two peer rings and reports a shared tube as ambiguous', () => {
+  const tree = ring();
+  const tubes = tree.components[0]!.children![0]!.children!;
+  const selectedRing = options(tree);
+  const second = tubes.map((tube, i) => ({ ...tube, id: `outer${i}`, radialPosition: 0.08 }));
+  tubes.push(...second);
+  expect(batchRingChoice(tree, options(tree), 'm0').ring).toEqual(selectedRing);
+  // Put a second tube in the same angular slot and radius so two rings include m0.
+  tubes[4] = { ...tubes[1]!, id: 'alternate' };
+  const mounts = options(tree);
+  expect(batchRingChoice(tree, mounts, 'm0')).toMatchObject({ ring: null, ambiguous: true });
+  expect(batchMountDisclosure(tree, mounts, mounts[0]!, {}, {}, {}, {}).mixedUnavailable)
+    .toBe('More than one ring qualifies, so there is no single ring to select.');
 });
 
 it.each([[0.00049, true], [0.00051, false]] as const)('125 enforces the half-millimetre radius and bore limits (%s m)', (difference, eligible) => {

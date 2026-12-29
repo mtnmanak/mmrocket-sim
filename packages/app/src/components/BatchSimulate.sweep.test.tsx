@@ -300,7 +300,7 @@ it('Dec21:S3a-10 applies every other criterion as it reads now while the apogee 
 });
 
 it('Dec21:S3a-g3 does not say that no motor is loaded for one the list does not know', () => {
-  mount({ tree: { ...TREE, components: [{ ...TREE.components[0]!, nozzleExitDiameter: 0 }] },
+  mount({ tree: { ...TREE, components: [{ ...TREE.components[0]!, nozzleExitDiameter: 0.01 }] },
     assignedMotorIds: {}, assignedMotors: { mount: testMotor().spec } });
   const preview = host.querySelector('.batch-nozzle')?.textContent;
   expect(preview).toContain('do not all hold the same listed motor');
@@ -360,19 +360,20 @@ it('Dec21:S3a-2 hands the displayed EX definition and the start snapshot to the 
   expect(sweepInput.exLibrary?.current.get(motor.motorId)?.diameter).toBe(38);
 });
 
-it('Dec21:S3a-g3 previews a typed OFF and names the matching loaded motor', () => {
+it('BX26-4 previews typed OFF for every row even when a motor is loaded', () => {
   const motor = labelMotor('E20');
   mount({ tree: { ...TREE, components: [{ ...TREE.components[0]!, nozzleExitDiameter: 0 }] },
     assignedMotorIds: { mount: motor.motorId }, assignedMotors: { mount: { ...testMotor().spec, designation: motor.designation } } });
   const preview = host.querySelector('.batch-nozzle')?.textContent;
   expect(preview).toContain('Sustainer');
-  expect(preview).toContain(motor.designation);
   expect(preview).toContain('Nozzle OFF (typed)');
+  expect(preview).toContain('Nozzle effects are off for this stage in every row.');
+  expect(preview).not.toContain(motor.designation);
 });
 
 it.each(['empty', 'same label, different ID'] as const)(
-  'Dec21:S3a-g3 says typed OFF applies to no row when another target is %s', other => {
-    const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0,
+  'Dec21:S3a-g3 says a positive typed exit applies to no row when another target is %s', other => {
+    const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.01,
       children: ['mount', 'other'].map(id => ({
         type: 'innertube', id, name: id, motorMount: true, outerRadius: 0.013, thickness: 0.001,
       })),
@@ -391,15 +392,15 @@ it.each(['empty', 'same label, different ID'] as const)(
     expect(all.checked).toBe(false);
     act(() => all.click());
     const preview = host.querySelector('.batch-nozzle')?.textContent;
-    expect(preview).toContain('Nozzle OFF (typed)');
+    expect(preview).toContain('Typed nozzle exit');
     expect(preview).toContain('applies to no row because the target mounts do not all hold the same listed motor');
     expect(preview).not.toContain('E20');
   },
 );
 
-it('Dec21:S3a-g3 explains that a matching mixed row can use typed OFF on separate tubes', () => {
+it('Dec21:S3a-g3 explains that a matching mixed row can use a positive typed exit on separate tubes', () => {
   const ids = ['mount', 'm1', 'm2', 'm3'];
-  const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0, children: [
+  const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.01, children: [
     { type: 'bodytube', id: 'b', children: ids.map((id, i) => ({
       type: 'innertube', id, motorMount: true, length: 0.2, outerRadius: 0.0125, thickness: 0.0005,
       radialPosition: 0.025, radialDirection: i * Math.PI / 2,
@@ -548,18 +549,22 @@ it('r5 keeps the sibling rod-exit criterion displayable after a unit change or r
 
 const checkbox = (text: string) => [...host.querySelectorAll('label')].find(l => l.textContent?.trim().endsWith(text))!.querySelector<HTMLInputElement>('input')!;
 
-it.each([4, 6])('r3 explicitly targets the %s ring tubes and exposes mixed controls beside a kept centre', n => {
+it.each([4, 6])('S3a-4 targets the %s ring tubes beside a kept centre and a mount in another body tube', n => {
   const mounts = Array.from({ length: n + 1 }, (_, i) => ({ ...MOUNTS[0]!, id: `tube${i}`, label: `Tube ${i}` }));
   const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [{ type: 'bodytube', id: 'b',
     outerRadius: 0.2, length: 0.6, children: mounts.map((m, i) => ({ type: 'innertube', id: m.id, name: m.label,
       motorMount: true, outerRadius: 0.0125, thickness: 0.0005,
       radialPosition: i === n ? 0 : 0.05, radialDirection: i * Math.PI * 2 / n })) }] }] };
-  mount({ tree, mounts });
+  tree.components[0]!.children!.push({ type: 'bodytube', id: 'other', children: [{
+    ...tree.components[0]!.children![0]!.children![0]!, id: 'stray', name: 'Stray',
+  }] });
+  mount({ tree, mounts: [...mounts, { ...mounts[0]!, id: 'stray', label: 'Stray' }] });
+  expect(host.textContent).toContain(`Use all ${n + 2} matching mounts`);
   const control = [...host.querySelectorAll('label')].find(l => l.textContent?.includes(`Use only ${n} ring mounts`))!.querySelector('input')!;
   expect(control.checked).toBe(false);
   act(() => control.click());
   expect(host.textContent).toContain(`mixed ${n / 2}+${n / 2}`);
-  expect(host.textContent).toContain(`Tube ${n} stays empty`);
+  expect(host.textContent).toContain(`Tube ${n} and Stray stay empty.`);
 });
 
 it('J1 retains a single row’s frozen loadout after a completed sweep and matching-checkbox change', async () => {

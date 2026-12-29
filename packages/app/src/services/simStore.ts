@@ -730,7 +730,7 @@ const G_MS2 = 9.80665;
  */
 function buildColumns(u: UnitSelection | undefined, railThreshold: number | undefined, status: (run: SimRun) => string,
   spreadsheet = false, includeWeatherPlace = false, recordedRodLimits = false,
-  recordedChecks?: RunTableOptions['recordedChecks'], cantedFins = false): [string, (r: SimRun) => string | number][] {
+  recordedChecks?: RunTableOptions['recordedChecks']): [string, (r: SimRun) => string | number][] {
   const delayText = (r: SimRun, field: Parameters<typeof candidateDelayText>[1], format: (value: number) => string = String) =>
     candidateDelayText(r, field, format, spreadsheet ? 'workbook' : 'display');
   // Convert an SI value to the user's unit for `quantity` (SI when no prefs).
@@ -806,7 +806,7 @@ function buildColumns(u: UnitSelection | undefined, railThreshold: number | unde
   ['Max Mach', (r) => round(r.maxMach, 3)],
   [`Max acceleration (${sym('acceleration', 'm/s2')})`, (r) => cv('acceleration', r.maxAcceleration)],
   // r/s (revolutions/second) matches the desktop's UNITS_ROLL default unit.
-  [cantedFins ? 'Max roll rate (r/s) — rough estimate for canted fins' : 'Max roll rate (r/s)',
+  ['Max roll rate (r/s)',
     (r) => round(scaled(r.maxRollRateRadS, 1 / (2 * Math.PI)), 3)],
   // Empty for a flight that stopped on its way up: the stored time is then that of its last sample.
   ['Time to apogee (s)', (r) => round(reachedApogeeAt(r))],
@@ -1062,7 +1062,7 @@ export function runsToCsv(runs: SimRun[], units?: UnitSelection, railThreshold?:
   { includeWeatherPlace = false, recordedChecks, partialSweep, changedSince }: RunTableOptions & { changedSince?: (run: SimRun) => string[] | null } = {}): string {
   const status = (run: SimRun) => (changedSince ? runStatusFromChanges(changedSince(run)) : runStatus(run, provenance)).label;
   const cols = buildColumns(units, railThreshold, status, false, includeWeatherPlace,
-    runs.some(hasRecordedRodLimit), recordedChecks, runs.some(r => r.cantedFins === true));
+    runs.some(hasRecordedRodLimit), recordedChecks);
   cols.push(...endColumns(runs, units, partialSweep));
   const header = cols.map(([label]) => csvCell(label)).join(',');
   const rows = runs.map((r) => cols.map(([, f]) => csvCell(f(r))).join(','));
@@ -1080,8 +1080,12 @@ function motorIdScopeColumn(runs: SimRun[]): [string, (run: SimRun) => string][]
 
 /** What both downloads end with, in one order. The scope of the identity cells is always the last column. */
 function endColumns(runs: SimRun[], units?: UnitSelection, partialSweep?: string): [string, (run: SimRun) => number | string][] {
-  return [...trailingRunColumns(units), ...safetyLimitColumns(runs, units),
-    ...(partialSweep ? [['Sweep status', () => partialSweep] as [string, () => string]] : []), ...motorIdScopeColumn(runs)];
+  const columns = [...trailingRunColumns(units), ...safetyLimitColumns(runs, units)];
+  if (partialSweep) columns.push(['Sweep status', () => partialSweep]);
+  if (runs.some(run => run.cantedFins === true)) {
+    columns.push(['Roll rate note', run => run.cantedFins === true ? 'rough estimate for canted fins' : '']);
+  }
+  return [...columns, ...motorIdScopeColumn(runs)];
 }
 
 function barometricRunColumn(units?: UnitSelection): [string, (run: SimRun) => number | string] {
@@ -1147,7 +1151,7 @@ export function runsToTable(runs: SimRun[], units?: UnitSelection, railThreshold
   headers: string[]; rows: (string | number)[][];
 } {
   const cols = buildColumns(units, railThreshold, run => runStatus(run, provenance).label, true, false,
-    runs.some(hasRecordedRodLimit), recordedChecks, runs.some(r => r.cantedFins === true));
+    runs.some(hasRecordedRodLimit), recordedChecks);
   const headers = cols.map(([label]) => label);
   const rows = runs.map(r => cols.map(([, f]) => f(r)));
   for (const [label, field, format] of [

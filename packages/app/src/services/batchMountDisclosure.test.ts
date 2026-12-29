@@ -3,7 +3,7 @@ import * as motorDb from './motorDb.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import * as exMotors from './exMotors.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
-import { batchMountDisclosure } from './batchMountDisclosure.js';
+import { batchMatchingMounts, batchMountDisclosure } from './batchMountDisclosure.js';
 
 it('Dec21:S3c-b9 omits a dormant Never delay from the single-target sweep disclosure', () => {
   const selected = option('a');
@@ -14,7 +14,7 @@ it('Dec21:S3c-b9 omits a dormant Never delay from the single-target sweep disclo
 });
 import type { BatchMountOption } from './batchSweep.js';
 import { testMotor } from './autoDelay.testSupport.js';
-import { batchRingSubset, batchRingSplits } from './batchRing.js';
+import { batchRingChoice, batchRingSplits } from './batchRing.js';
 
 it.each([4, 6])('r3 offers the %s-tube ring while retaining a same-bore centre mount', n => {
   const mounts = ['centre', ...Array.from({ length: n }, (_, i) => `ring${i}`)].map(option);
@@ -23,14 +23,14 @@ it.each([4, 6])('r3 offers the %s-tube ring while retaining a same-bore centre m
       type: 'innertube', id: m.id, motorMount: true, outerRadius: 0.0385, thickness: 0.001,
       radialPosition: i === 0 ? 0 : 0.1, radialDirection: (i - 1) * Math.PI * 2 / n,
     })) }] }] };
-  const ring = batchRingSubset(tree, mounts, 'ring0');
+  const { ring } = batchRingChoice(tree, mounts, 'ring0');
   expect(ring?.map(m => m.id)).toEqual(mounts.slice(1).map(m => m.id));
   expect(batchRingSplits(tree, ring!).halves?.groupSize).toBe(n / 2);
-  expect(batchRingSubset(tree, mounts, 'centre')).toBeNull();
+  expect(batchRingChoice(tree, mounts, 'centre').ring).toBeNull();
   expect(batchMountDisclosure(tree, mounts, mounts[1]!, {}, {}, {}, {}).mixedUnavailable)
     .toContain(`Tick Use only ${n} ring mounts`);
   tree.components[0]!.children![0]!.children![0]!.radialPosition = 0.03;
-  expect(batchRingSubset(tree, mounts, 'ring0')).toBeNull();
+  expect(batchRingChoice(tree, mounts, 'ring0').ring).toBeNull();
 });
 
 const option = (id: string): BatchMountOption => ({ id, label: id, diameterMm: 75, motorCount: 1, maxMotorLengthM: null });
@@ -174,6 +174,14 @@ it.each([
       .toContain(`MMT 2 keeps ${estesName} and MMT 3 keeps ${klimaName} for every flight.`);
   } finally { spy.mockRestore(); }
 });
+it('S7f-b6 includes 38 and 37.5 mm bores in the same batch', () => {
+  const mounts = ['a', 'b'].map(option);
+  const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [0.02, 0.01975].map((outerRadius, i) => ({
+    type: 'innertube', id: mounts[i]!.id, outerRadius, thickness: 0.001, motorMount: true,
+  })) }] };
+  expect(batchMatchingMounts(tree, mounts, mounts[0]!)).toEqual(mounts);
+});
+
 it.each([[0.00049, true], [0.00051, false]])('matches actual bores within half a millimetre: %s m', (difference, matching) => {
   const tube = (id: string, bore: number): ComponentNode => ({ type: 'innertube', id, outerRadius: bore / 2 + 0.001, thickness: 0.001, motorMount: true });
   const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [tube('a', 0.075), tube('b', 0.075 + difference)] }] };

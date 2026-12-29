@@ -209,7 +209,7 @@ import { flyLaunch } from './flightRunner.js';
 import { simulateDesign } from './simulateDesign.js';
 import { flightDesignFingerprint } from './designFingerprint.js';
 import { withFlownNozzles, type PublishedExitLookup } from './flownNozzles.js';
-import { stageMotors } from './nozzleFollow.js';
+import { followNozzle, stageMotors } from './nozzleFollow.js';
 import { loadNozzleDb, publishedExitSync, resetNozzleDbCache } from './nozzleDb.js';
 import { nozzleData } from './nozzleData.js';
 import nozzlesJson from '../data/nozzles.json';
@@ -242,7 +242,7 @@ import { batchMountDisclosure } from './batchMountDisclosure.js';
 import { batchRingSplits } from './batchRing.js';
 import { batchMyCandidates } from './batchMyMotors.js';
 import { batchLoadoutText } from './batchLoadout.js';
-import { runConfigurationLabel } from './runConfiguration.js';
+import { runConfigurationLabel, runStatus } from './runConfiguration.js';
 import { runsToCsv, runsToTable } from './simStore.js';
 import { tableToXlsx } from './xlsx.js';
 import { matchingRecoveryEvents } from './recoveryFlight.js';
@@ -250,6 +250,9 @@ import { IMPERIAL_UNITS, INITIAL_UNITS, uiToSi } from '../prefs/units.js';
 import { designPrintHtml } from './designPrintReport.js';
 import type { MountMotor } from '../model/design.js';
 import { resolveFlightState } from './flightState.js';
+import { importCdx1 } from './rasaeroFile.js';
+import { browserXmlParser, setXmlParser } from './xmlParse.js';
+import { jsXmlParser } from './xmlParseJs.js';
 import { strFromU8, unzipSync } from 'fflate';
 import { buildFlightDataBundle } from './flightDataBundle.js';
 import type { WeatherSnapshot } from './weatherSnapshot.js';
@@ -1822,7 +1825,7 @@ it('S7a-5: the live combo probe uses split mounts and drops the replaced motor',
   expect(flights.mock.calls[atComboStart]![0]!.maxTime).toBe(12);
 }, 30_000);
 
-it('S7a-1 keeps explicit nozzle OFF for the loaded candidate only', async () => {
+it('BX26-4 keeps explicit nozzle OFF for the loaded and replacement candidates', async () => {
   const { rows } = await sweep(input(rocket({ nozzleExitDiameter: 0 }), {
     candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')],
     assignedMotorIds: { mount: 'a' }, autoDelay: false,
@@ -1831,7 +1834,8 @@ it('S7a-1 keeps explicit nozzle OFF for the loaded candidate only', async () => 
   expect(rows[0]?.exitM).toBe(0);
   expect(rows[0]?.run).toBeDefined();
   expect(rows[0]?.run?.nozzleStages).toBeUndefined();
-  expect(rows[1]?.exitM).toBeCloseTo(0.012, 12);
+  expect(rows[1]?.exitM).toBe(0);
+  expect(rows[1]?.run?.nozzleStages).toBeUndefined();
 }, 30_000);
 
 it('rail-needed sweep timing control: three fixed-delay motors, one flight each', async () => {
@@ -2981,6 +2985,62 @@ const designState = (tree: RocketTree, mountMotors: Record<string, MountMotor>):
   savedConfigs: [], activeConfigId: null,
 });
 
+it.each([
+  ['kbf', provenanceAero],
+  ['supersonic', { aeroMode: 'supersonic', effectiveKbf: true, autoSupersonic: false }],
+  ['eb', { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false }],
+] as const)('BX26-4 keeps typed OFF when Batch and Launch fly different motors in %s', async (model, aero) => {
+  setXmlParser(jsXmlParser);
+  onTestFinished(() => setXmlParser(browserXmlParser));
+  const source = readFileSync(new URL('./__fixtures__/Wildman_Mach 2 this one.CDX1', import.meta.url));
+  const { tree: design } = importCdx1(source);
+  const tree = applyStageNozzles(design, { [design.components[0]!.id!]: 0 });
+  const mount = motorMounts(tree)[0]!;
+  const target = { ...MOUNT, id: mount.id!, diameterMm: 54 };
+  await loadNozzleDb();
+  const candidates = ['K805G', 'K250-LW', 'K1275R'].map(name => {
+    const motor = MOTOR_DB.find(m => m.designation === name);
+    if (!motor) throw new Error(`Expected catalogue motor ${name}`);
+    return { ...motor, batchDelay: Infinity };
+  });
+  for (const candidate of candidates) expect(publishedExitSync(candidate.motorId)).toBeGreaterThan(0);
+  const motors = await Promise.all(candidates.map(async candidate => ({
+    spec: await fetchMotorSpec(candidate, Infinity, undefined, { bundleOnly: true }),
+    ignition: { event: 'automatic' as const, delay: 0 }, label: candidate.designation,
+    meta: { label: candidate.designation, motorId: candidate.motorId, manufacturer: candidate.manufacturerAbbrev },
+  })));
+  const assignedMountMotors = { [target.id]: motors[0]! };
+  const { rows } = await sweep(input(tree, { model, target, mounts: [target], candidates, autoDelay: false,
+    assignedMountMotors, assignedMotorIds: batchMotorIds(assignedMountMotors), assignedMotors: { [target.id]: motors[0]!.spec },
+  }), {});
+  expect(rows).toHaveLength(candidates.length);
+  for (const [i, row] of rows.entries()) {
+    const motor = motors[i]!;
+    expect(followNozzle({ hadMotorsBefore: true, previousLabel: motors[0]!.label, currentValueM: 0,
+      publishedM: publishedExitSync(candidates[i]!.motorId) ?? null })).toEqual({ kind: 'none' });
+    const launch = await simulateDesign(designState(tree, { [target.id]: motor }), { aero, yieldToUi: noYield });
+    expect(row.run, row.error).toBeDefined();
+    const run = row.run!;
+    expect.soft(row.exitM, motor.label).toBe(model === 'eb' ? null : 0);
+    expect.soft(Math.abs(run.maxAltitude / launch.run.maxAltitude - 1), motor.label).toBeLessThanOrEqual(1e-9);
+    expect.soft(Math.abs(run.maxVelocity / launch.run.maxVelocity - 1), motor.label).toBeLessThanOrEqual(1e-9);
+    expect.soft(runStatus(run, launch.provenance).label, motor.label).toBe('Current');
+  }
+}, 30_000);
+
+it('BX26-4 switches off the exit for a mixed batch with published exits', async () => {
+  const tree = clusterRocket('4-ring', 'apogee');
+  tree.components[0]!.nozzleExitDiameter = 0;
+  const split = splitClusterTree(tree, MOUNT.id)!;
+  const { rows } = await sweep(input(tree, { autoDelay: false, includeSingles: false, splits: [split],
+    candidates: [entry('a', 'Acme', 'E20', '5'), entry('b', 'Acme', 'E22', '5')],
+  }), { fetchSpec: fetchFrom({ a: curve('E20'), b: curve('E22') }), nozzleFor: nozzles({ a: 0.01, b: 0.012 }) });
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.run, rows[0]?.error).toBeDefined();
+  expect(rows[0]?.exitM).toBe(0);
+  expect(rows[0]?.run?.nozzleStages).toBeUndefined();
+}, 30_000);
+
 function designPageKey(state: DesignState, lookup: PublishedExitLookup = publishedExitSync) {
   state = { ...state, tree: withFlownNozzles(state.tree,
     stageMotors(state.tree, Object.entries(state.mountMotors)), lookup).tree };
@@ -3749,7 +3809,9 @@ it.each([0, 0.03])('Round 3 matching mixed loadout preserves the typed stage exi
     Object.fromEntries(Object.entries(ids).map(([id, motorId]) => [id,
       loadedMotor(motorId, motorId === 'a' ? 'E20' : 'E22')]))),
   id => id === 'a' ? 0.01 : 0.012).designKey);
-  expect(result.rows.filter(r => r.combo)[1]!.exitM).toBeCloseTo(Math.sqrt(2 * 0.01 ** 2 + 2 * 0.012 ** 2), 12);
+  const swappedExit = result.rows.filter(r => r.combo)[1]!.exitM;
+  if (exit === 0) expect(swappedExit).toBe(0);
+  else expect(swappedExit).toBeCloseTo(Math.sqrt(2 * 0.01 ** 2 + 2 * 0.012 ** 2), 12);
 }, 60_000);
 
 it('ORK111-EXIT preserves the stated exits of a loaded mixed ring and matching single-motor mounts', async () => {
