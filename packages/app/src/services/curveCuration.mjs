@@ -76,8 +76,9 @@ export const PREFERRED_CURVE_FILES = Object.freeze([
   ['5f4294d200023100000000ab', '6ab5415684e29c0002a5c600'], // SkyR I147 (user/RockSim)
 ].map(([motorId, simfileId]) => Object.freeze({
   motorId, simfileId,
-  reason: simfileId === '6ae12ec28f42880002951e10' ? preferredReason + ' on 27 Oct 2026' : preferredReason,
-  ruledOn: '2026-11-01',
+  reason: simfileId === '6ae12ec28f42880002951e10' ? preferredReason + ' on 27 Oct 2026'
+    : simfileId === '6b33e3667c84770002855af3' ? preferredReason + ' on 29 Dec 2026, traced from the kit label' : preferredReason,
+  ruledOn: simfileId === '6b33e3667c84770002855af3' ? '2026-12-29' : '2026-11-01',
   source: preferredSource,
 })));
 
