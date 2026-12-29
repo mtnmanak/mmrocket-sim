@@ -1085,7 +1085,7 @@ export interface RecoverySizingInput {
  * each other — and all three otherwise qualify. Spherachutes' HS-108-CL and
  * HS-108-UL are the same pair of shoes. Keying on the alpha prefix keeps them
  * apart from genuinely different products at the same size: Rocketman's LS-08
- * and PX-08 are both 96 in at Cd 0.97 but are a parabolic and a Pro-X, weigh
+ * and PX-08 are both 96 in at Cd 0.83 but are a parabolic and a Pro-X, weigh
  * 138 g and 519 g, and both deserve a line.
  */
 function familyKey(p: Preset): string {

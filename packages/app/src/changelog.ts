@@ -40,6 +40,26 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.285",
+    "date": "2026-12-29",
+    "title": "SkyAngle and Rocketman parachutes: the drag that the makers' own loads give",
+    "summary": [
+      "The parts catalogue gave some SkyAngle and Rocketman parachutes too much drag, so the landing looked softer than it will be. The worst cases are the SkyAngle 44, which lands 24 % faster than the app showed, and the Cert-3 XL with 22 %.",
+      "The catalogue now has the drag coefficients that give the makers' own load tables.",
+      "A design that you saved keeps the old number. Select its parachute: if a small ≠ sits beside the drag coefficient, press “use” and then Launch.",
+      "Three parachutes in the catalogue had the wrong size: Front Range FR3-12-60 and LOC LP-14, old and new."
+    ],
+    "items": [
+      "WHAT WAS WRONG. The app works out the drag of a parachute from its drag coefficient (Cd) and the full circle of its stated size. Some makers measure their Cd on another area. SkyAngle uses only the round cap of the canopy, and Rocketman measures its parabolic parachutes over the top, not across the opening. The catalogue put those Cd values on the full circle.",
+      "SKYANGLE. The maker states which weight each size carries at 17 and at 25 ft/s, and the new values give those weights. Landing speed against what the app showed before: Classic and Classic II 20: 8 % slower, 24: 11 % faster, 28: 4 % slower, 32: 3 % faster, 36: 10 % faster, 44: 24 % faster, 52: 4 % faster, 60: 12 % faster. Cert-3 drogue: 11 % faster, L: 3 % slower, XL: 22 % faster, XXL: 15 % faster.",
+      "ROCKETMAN. Ballistic, Pro X and Light Std Parabolic have Cd 0.83 instead of 0.97 and land 8 % faster. Elliptical has 1.35 instead of 1.6 and lands 9 % faster. Light Annular has 0.99 instead of 0.85 and lands 7 % slower. Hexagonal has 0.83 instead of 0.75 and lands 5 % slower, because the maker measures it from flat edge to flat edge, which makes the cloth larger than the circle. The other Rocketman parachutes keep their values.",
+      "ROCKETMAN TARC PARACHUTES keep Cd 1.5, but the catalogue now says that it may be too high. The maker's load table gives much less for most sizes, but it contradicts itself, so there is no better number to put in. Time the descent before you rely on it. The TC-24 now weighs 23 g instead of 15 g.",
+      "SIZES. Front Range FR3-12-60 is a 60 in parachute; the catalogue said 48 in. LOC sells the LP-14 as 14 in and says that it really measures 15 in.",
+      "YOUR DESIGNS. A design saved in the app keeps the number it was saved with. If its parachute is linked to the catalogue, a small ≠ beside the drag coefficient or the diameter shows the difference, and “use” takes the new value. Or pick the parachute again. Then press Launch. A file from OpenRocket or RockSim that names one of these parachutes and leaves its drag coefficient open gets the new value when you open it.",
+      "PARACHUTES WITH STRAIGHT SIDES KEEP THEIR SIZE. The catalogue states a number of sides for most of its parachutes. None of its makers is known to measure from corner to corner, as RockSim assumes. Apogee measures its nylon parachutes from flat edge to flat edge, and most makers do not say. So the catalogue sizes stay as the makers state them. A RockSim file still opens with the size that RockSim uses. Picking the same parachute from the catalogue gives a larger one and a softer landing."
+    ]
+  },
+  {
     "version": "0.284",
     "date": "2026-12-28",
     "title": "Rockets that fall without recovery: a more careful landing speed",

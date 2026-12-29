@@ -545,8 +545,9 @@ describe('the size line — the owner’s worked example, 8.786 kg at sea level'
 });
 
 describe('the catalogue, sized for the same 8.786 kg rocket', () => {
-  it('has 33 mains in the band and 28 drogues', () => {
-    // The owner's own measurement, reproduced from the shipped presets.json.
+  it('has 33 mains in the band and 26 drogues', () => {
+    // The owner's own measurement, reproduced from the shipped presets.json. 28 drogues until the Cd values of
+    // SkyAngle and Rocketman were put on the circle of the stated size (28 December 2026).
     const count = (min: number, max: number) => canopies.filter((p) => {
       const cdA = canopyCdA(p);
       if (cdA === null) return false;
@@ -554,7 +555,7 @@ describe('the catalogue, sized for the same 8.786 kg rocket', () => {
       return v >= min && v <= max;
     }).length;
     expect(count(15, 20)).toBe(33);
-    expect(count(50, 75)).toBe(28);
+    expect(count(50, 75)).toBe(26);
   });
 
   /**
@@ -570,20 +571,20 @@ describe('the catalogue, sized for the same 8.786 kg rocket', () => {
   it('finds exactly the owner’s 33 mains — an empty slot weighs each candidate with its own mass', () => {
     const r = ok(sizing({ tree: tube(10) }));
     expect(r.main.inBand).toBe(33);
-    expect(r.drogue.inBand).toBe(28);
+    expect(r.drogue.inBand).toBe(26);
     for (const c of [...r.main.candidates, ...r.drogue.candidates]) {
       const row = canopies.find((p) => p.partNo === c.partNo && p.manufacturer === c.manufacturer)!;
       expect(c.rate, c.partNo).toBeCloseTo(
         descentRate(WILDMAN_KG + (row.mass as number), canopyCdA(row)!, SEA_LEVEL_DENSITY), 12);
     }
 
-    // The canopy the defect listed: 19.25 ft/s without its 964 g, 20.28 with it
-    // — past the landing limit, so it is not offered at all.
-    const crt = canopies.find((p) => p.partNo === 'CRT-080 L')!;
-    expect(fps(descentRate(WILDMAN_KG, canopyCdA(crt)!, SEA_LEVEL_DENSITY))).toBeCloseTo(19.25, 2);
-    expect(fps(descentRate(WILDMAN_KG + (crt.mass as number), canopyCdA(crt)!, SEA_LEVEL_DENSITY)))
-      .toBeCloseTo(20.28, 2);
-    expect(r.main.candidates.some((c) => c.partNo === 'CRT-080 L')).toBe(false);
+    // A canopy as in the defect: 19.73 ft/s without its 309 g, 20.08 with it, past the landing limit, so it is
+    // not offered at all. (The defect named CRT-080 L, whose Cd was corrected on 28 December 2026.)
+    const iris = canopies.find((p) => p.partNo === 'IFC-060-N')!;
+    expect(fps(descentRate(WILDMAN_KG, canopyCdA(iris)!, SEA_LEVEL_DENSITY))).toBeCloseTo(19.73, 2);
+    expect(fps(descentRate(WILDMAN_KG + (iris.mass as number), canopyCdA(iris)!, SEA_LEVEL_DENSITY)))
+      .toBeCloseTo(20.08, 2);
+    expect(r.main.candidates.some((c) => c.partNo === 'IFC-060-N')).toBe(false);
 
     // And the sliver the old note blamed: empty once each canopy carries its mass.
     const sliver = canopies.filter((p) => {
@@ -772,16 +773,16 @@ describe('a chute inside a pod set is one canopy per pod', () => {
 
 describe('the 70-vs-75 ft/s conflict — ordered and marked, never dropped or hidden', () => {
   /**
-   * 0.9 kg is chosen, not arbitrary: it is a mass where the catalogue offers
-   * only THREE drogues in the 50-75 band, one of them (Rocketman HX-009, 71.4
+   * 1.3 kg is chosen, not arbitrary: it is a mass where the catalogue offers
+   * only THREE families of drogues in the 50-75 band, one of them (Spherachutes AD-12-SM, 71.9
    * ft/s) above the app's own 70 ft/s complaint threshold. Under five
    * unflagged candidates is the only way a flagged one is ever SHOWN — at
-   * 8.786 kg there are six over 70 and all six are correctly pushed off the
+   * 8.786 kg there are five over 70 and all five are correctly pushed off the
    * end of the list — so this is the case that proves the marked path renders
    * at all rather than merely existing.
    */
   const light = () => ok(sizing({
-    recovery: { state: 'ok', mass: 0.9, multiStage: false },
+    recovery: { state: 'ok', mass: 1.3, multiStage: false },
     tree: tube(10),
   }));
 
@@ -802,7 +803,7 @@ describe('the 70-vs-75 ft/s conflict — ordered and marked, never dropped or hi
   });
 
   it('drops a flagged candidate off the end rather than off the list', () => {
-    // The owner's own rocket: six catalogue drogues sit between 70 and 75
+    // The owner's own rocket: five catalogue drogues sit between 70 and 75
     // ft/s, and none of them reaches the visible five because ordering, not
     // exclusion, is what keeps them back.
     const r = ok(sizing({ tree: tube(10) }));
@@ -812,7 +813,7 @@ describe('the 70-vs-75 ft/s conflict — ordered and marked, never dropped or hi
       const v = descentRate(WILDMAN_KG, cdA, SEA_LEVEL_DENSITY);
       return v > DROGUE_BAND.warnAbove! && v <= DROGUE_BAND.max;
     });
-    expect(over70.length).toBe(6);
+    expect(over70.length).toBe(5);
     expect(r.drogue.candidates.some((c) => c.flagged)).toBe(false);
     expect(r.drogue.candidates).toHaveLength(5);
   });

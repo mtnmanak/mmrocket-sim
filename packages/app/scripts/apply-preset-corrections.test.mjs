@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { presetKey } from './manufacturers.mjs';
-import { CORRECTIONS, setAt } from './apply-preset-corrections.mjs';
+import { CORRECTIONS, describeCd, setAt } from './apply-preset-corrections.mjs';
 
 it('J4 r2 S10b-g1 watches the corrected upstream decimal strings without float residue', () => {
   const target = partNo => CORRECTIONS.find(c => c.upstream?.partNo === partNo).upstream.fields.OutsideDiameter.good;
@@ -46,11 +46,13 @@ const retiredMasses = {
   'NoseCone|rocketarium|bt70nosecone75long': [0.059],
   'NoseCone|aerotech|11261': [0.0680389],
   'Transition|semroc|btc20bbr': [0.00595339985625],
+  'Parachute|rocketman|tc24': [0.015],
 };
 const replacementMasses = {
   'NoseCone|rocketarium|bt80knosecone825long': 0.072,
   'NoseCone|rocketarium|bt70nosecone75long': 0.062,
   'NoseCone|aerotech|11261': 0.106,
+  'Parachute|rocketman|tc24': 0.023,
 };
 /**
  * Corrections upstream has since made itself (RETIRED_MASS_CORRECTIONS): no
@@ -315,4 +317,12 @@ describe.each(Object.entries(retiredCorrections))('%s: a retired correction', (k
     expect(readFileSync(path, 'utf8')).toBe(raw);
     expect(existsSync(join(dir, 'packages/app/src/data/retiredPresetMasses.json'))).toBe(false);
   });
+});
+
+it('writes both Cd figures into a description once, and refuses one that states neither', () => {
+  const once = describeCd('SkyAngle Classic 44 [Cd 1.87 (7 oz) 63.6 in^3]', 1.87, 1.21);
+  expect(once).toBe('SkyAngle Classic 44 [Cd 1.21, maker states 1.87 (7 oz) 63.6 in^3]');
+  expect(describeCd(once, 1.87, 1.21)).toBe(once);
+  expect(describeCd('Ballistic Parachute [Cd .97 (3.3 oz) 28.27 in^3]', 0.97, 0.83)).toContain('[Cd 0.83, maker states 0.97 (');
+  expect(() => describeCd('SkyAngle Classic 44', 1.87, 1.21)).toThrow('UNEXPECTED DESCRIPTION');
 });

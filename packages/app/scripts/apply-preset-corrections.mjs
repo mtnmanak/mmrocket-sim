@@ -58,7 +58,67 @@ const RETIRED_MASSES_PATH = join(here, '..', 'src', 'data', 'retiredPresetMasses
  * fix the issue on their end, so maintain vigilance on anything we rely on from
  * third party sources."*
  */
+/**
+ * Canopies whose stated Cd does not belong to the circle of their stated size (28 December 2026, owner ruling "go").
+ * The app flies Cd times that circle. SkyAngle rates its Cd on "the circular cap only", Rocketman measures a parabolic
+ * canopy over the top and a hexagon from flat to flat. The size stays what the maker prints; the Cd becomes the one that
+ * gives the maker's own loads at the maker's own speeds. Sources and sums: docs/research/catalogue-canopies-2026-12-28.
+ * [part numbers, Cd in the source, Cd on the circle of the size]
+ */
+const B2 = 'https://www.b2rocketry.com/Classic.htm and Cert-3.htm: loads for 17 to 25 ft/s at sea level; "Cd calculation is based on reference surface area of the circular cap only".';
+const RATED_ON_ANOTHER_AREA = [
+  ['b2rocketrycompany', 0.8, 0.94, ['CL-20', 'CL2-20'], B2],
+  ['b2rocketrycompany', 1.16, 0.94, ['CL-24-N', 'CRT-024-D'], B2],
+  ['b2rocketrycompany', 0.93, 1, ['CL-28', 'CL2-28'], B2],
+  ['b2rocketrycompany', 1.14, 1.07, ['CL-32-N', 'CL2-32-N'], B2],
+  ['b2rocketrycompany', 1.34, 1.1, ['CL-36', 'CL2-36'], B2],
+  ['b2rocketrycompany', 1.87, 1.21, ['CL-44', 'CL2-44'], B2],
+  ['b2rocketrycompany', 1.46, 1.35, ['CL-52', 'CL2-52'], B2],
+  ['b2rocketrycompany', 1.89, 1.52, ['CL-60', 'CL2-60'], B2],
+  ['b2rocketrycompany', 1.26, 1.35, ['CRT-080 L'], B2],
+  ['b2rocketrycompany', 2.59, 1.74, ['CRT-100-XL'], B2],
+  ['b2rocketrycompany', 2.92, 2.22, ['CRT-120-XXL'], B2],
+  ['rocketman', 0.97, 0.83, [...[1, 2, 3, 4, 5, 6, 7, 12].map(n => `BA-${two(n)}`), ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14].map(n => `PX-${two(n)}`),
+    ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 19, 20].map(n => `LS-${two(n)}`)],
+  'the-rocketman.com: "Sizes are measured over the top: from the line, to top loop, back down to the line." Its load tables give a median of 0.86 to 0.81 at 15 to 25 ft/s on the circle of the size, from 24 in. up.'],
+  ['rocketman', 1.6, 1.35, [24, 36, 48, 60, 72, 84, 96, 120].map(n => `EL-0${n}`.replace('EL-0120', 'EL-120')),
+    'the-rocketman.com: the loads give 1.26 to 1.44 on the circle of the size; the stated projected area is 0.96 of it, less a spill hole.'],
+  ['rocketman', 0.85, 0.99, [3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16].map(n => `LA-${two(n)}`),
+    'the-rocketman.com: the loads give 0.99 to 1.02 on the circle of the size in all eleven sizes. The vent is inside that figure: add no spill hole.'],
+  ['rocketman', 0.75, 0.83, [9, 12, 15, 18, 24, 30, 36, 42, 48, 60, 72, 84, 96, 120].map(n => `HX-${String(n).padStart(3, '0')}`),
+    'the-rocketman.com: the stated areas are 0.866 x D2, a hexagon measured flat to flat, 1.103 times the circle.'],
+];
+function two(n) { return String(n).padStart(2, '0'); }
+const LOCAL_ORC = 'value comes from a desktop 24.12 internal .orc, a released artifact that will not change';
+
 export const CORRECTIONS = [
+  ...RATED_ON_ANOTHER_AREA.flatMap(([maker, bad, good, partNos, why]) => partNos.map(partNo => ({
+    key: `Parachute|${maker}|${partNo.toLowerCase().replace(/[^a-z0-9+]/g, '')}`, why,
+    fields: { dragCoefficient: { bad, good } }, statedCd: [bad, good], unwatched: LOCAL_ORC,
+  }))),
+  {
+    key: 'Parachute|frontrangerocketrecovery|fr31260',
+    why: 'Front_Range_Rocket_Recovery.orc repeats the 48 in. of FR3-12-48. Its own descent table (6300 g at 20 ft/s with Cd 1.5), the 90 in. lines (1.5 times the size, as in every row) and the part number say 60 in.',
+    fields: { diameter: { bad: 1.2192, good: 1.524 } }, unwatched: LOCAL_ORC,
+  },
+  ...['lp14', 'lp142022'].map(partNo => ({
+    key: `Parachute|locprecision|${partNo}`,
+    why: 'locprecision.com sells it as 14 in. and says that the canopy is really 15 in. in diameter.',
+    fields: { diameter: { bad: 0.3556, good: 0.381 } },
+    unwatched: 'upstream states the trade size 14 in., which is no error there; the real size is on the maker\'s page',
+  })),
+  {
+    key: 'Parachute|rocketman|tc24',
+    why: 'Rocketman_2021.orc repeats the 15 g of TC-18; the-rocketman.com states 23 g for the 24 in. canopy.',
+    fields: { mass: { bad: 0.015, good: 0.023 },
+      description: { bad: 'TARC Parachute [Cd 1.5 (15.0 g) 2.62 in^3]', good: 'TARC Parachute [Cd 1.5, may be too high (23.0 g) 2.62 in^3]' } }, unwatched: LOCAL_ORC,
+  },
+  // The maker's loads give 0.5 to 1.2 on the circle, but grow with the speed instead of its square: no figure to put in.
+  ...[['tc12', '9.0 g', '1.77'], ['tc15', '10.0 g', '1.84'], ['tc18', '15.0 g', '2.62'], ['tc30', '34.0 g', '5.69']].map(([partNo, grams, packed]) => ({
+    key: `Parachute|rocketman|${partNo}`,
+    why: 'the-rocketman.com: the load table does not fit Cd 1.5 on the circle of the size and contradicts itself. The value stays, the name warns.',
+    fields: { description: { bad: `TARC Parachute [Cd 1.5 (${grams}) ${packed} in^3]`, good: `TARC Parachute [Cd 1.5, may be too high (${grams}) ${packed} in^3]` } }, unwatched: LOCAL_ORC,
+  })),
   // BMS CONES1.asp (19 November 2026), nose-block OD in inches.
   // bms-legacy.orc has no NB rows; its BHT80 siblings confirm 2.558 in.
   ...[
@@ -480,6 +540,15 @@ export function setAt(obj, path, value) {
   else target[last] = value;
 }
 
+/** "[Cd 1.87 (7 oz)" becomes "[Cd 1.21, maker states 1.87 (7 oz)". Loud when the text states neither. */
+export function describeCd(description, stated, flown) {
+  if (description.includes(`[Cd ${flown}, maker states ${stated} (`)) return description;
+  const text = String(stated).replace(/^0/, '');
+  const found = [`[Cd ${stated} (`, `[Cd ${text} (`].find(start => description.includes(start));
+  if (!found) throw new Error(`UNEXPECTED DESCRIPTION "${description}": expected Cd ${stated}.`);
+  return description.replace(found, `[Cd ${flown}, maker states ${stated} (`);
+}
+
 function main() {
   const raw = readFileSync(DB_PATH, 'utf8');
   const db = JSON.parse(raw);
@@ -509,6 +578,7 @@ function main() {
       console.error(`AMBIGUOUS KEY "${c.key}" matches more than one row — the dedupe contract changed; re-check before shipping.`);
       process.exit(1);
     }
+    if (c.statedCd && row.description) row.description = describeCd(row.description, ...c.statedCd);
     for (const [field, { bad, good }] of Object.entries(c.fields)) {
       if (field.includes('.') && (bad === undefined || good === undefined)) {
         const parent = field.split('.')[0];
@@ -547,7 +617,7 @@ function main() {
     }
   }
 
-  if (applied > 0) {
+  if (applied > 0 || JSON.stringify(db, null, 1) + '\n' !== raw) {
     atomicWriteFileSync(DB_PATH, JSON.stringify(db, null, 1) + '\n');
   }
   // Saved designs can still carry these overrides after the catalogue changes.

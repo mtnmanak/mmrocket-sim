@@ -134,3 +134,43 @@ describe('Fruity Chutes — the manufacturer\'s own data is canonical (ruled 202
     expect(others.map((p) => `${p.manufacturer} ${p.partNo}`)).toEqual([]);
   });
 });
+
+/** Pounds that the canopy carries at this speed in the app: Cd times the circle of the stated size, less the hole. */
+const poundsAt = (row, feetPerSecond) => row.dragCoefficient * Math.PI / 4 * (row.diameter ** 2 - (row.spillHoleDiameter ?? 0) ** 2)
+  * 0.5 * 1.225 * (feetPerSecond * 0.3048) ** 2 / 4.4482216;
+
+describe('a Cd belongs to the circle of the stated size (28 December 2026)', () => {
+  // b2rocketry.com, Classic.htm and Cert-3.htm, "Tested Load Capacity for 17-25 fps descent", sea level.
+  it.each([
+    [['CL-20', 'CL2-20'], 0.7, 1.5], [['CL-24-N', 'CRT-024-D'], 1, 2.2], [['CL-28', 'CL2-28'], 1.5, 3.2], [['CL-32-N', 'CL2-32-N'], 2.1, 4.4],
+    [['CL-36', 'CL2-36'], 2.7, 5.7], [['CL-44', 'CL2-44'], 4.4, 9.5], [['CL-52', 'CL2-52'], 6.8, 14.8], [['CL-60', 'CL2-60'], 10.2, 22.1],
+    [['CRT-080 L'], 16.2, 35], [['CRT-100-XL'], 32.6, 70.6], [['CRT-120-XXL'], 60, 129.8],
+  ])('SkyAngle %j carries the maker\'s loads', (partNos, at17, at25) => {
+    for (const partNo of partNos) {
+      const row = byPartNo(partNo);
+      // The table is rounded to 0.1 lb.
+      expect(Math.abs(poundsAt(row, 17) - at17), partNo).toBeLessThan(0.05 + 0.01 * at17);
+      expect(Math.abs(poundsAt(row, 25) - at25), partNo).toBeLessThan(0.05 + 0.01 * at25);
+    }
+  });
+
+  it('every row of a corrected Rocketman line has the corrected Cd, and names the maker\'s figure', () => {
+    for (const [prefix, cd, stated, rows] of [['BA', 0.83, 0.97, 8], ['PX', 0.83, 0.97, 12], ['LS', 0.83, 0.97, 16], ['EL', 1.35, 1.6, 8], ['LA', 0.99, 0.85, 11], ['HX', 0.83, 0.75, 14]]) {
+      const line = chutes.filter(p => p.manufacturer === 'Rocketman' && p.partNo.startsWith(`${prefix}-`));
+      expect(line.map(p => p.dragCoefficient), prefix).toEqual(Array(rows).fill(cd));
+      for (const p of line) expect(p.description).toContain(`[Cd ${cd}, maker states ${stated} (`);
+    }
+  });
+
+  it('leaves the lines alone whose Cd is on the opening diameter or whose table is doubtful', () => {
+    expect(new Set(chutes.filter(p => /^LP-\d{3}$/.test(p.partNo)).map(p => p.dragCoefficient))).toEqual(new Set([2.2]));
+    const tarc = chutes.filter(p => p.manufacturer === 'Rocketman' && p.partNo.startsWith('TC-'));
+    expect(tarc.map(p => p.dragCoefficient)).toEqual([1.5, 1.5, 1.5, 1.5, 1.5]);
+    for (const p of tarc) expect(p.description).toContain('Cd 1.5, may be too high');
+  });
+
+  it('holds the real size of three rows that stated another one', () => {
+    expect(byPartNo('FR3-12-60').diameter).toBeCloseTo(60 * 0.0254, 6);
+    for (const partNo of ['LP-14', 'LP-14-2022']) expect(byPartNo(partNo).diameter).toBeCloseTo(15 * 0.0254, 6);
+  });
+});

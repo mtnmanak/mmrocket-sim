@@ -1,5 +1,5 @@
 {
-  "version": "0.284",
-  "released": "2026-12-28",
+  "version": "0.285",
+  "released": "2026-12-29",
   "note": "A nose-heavy rocket that falls without recovery now comes down nose first and fast in calm air too, instead of tumbling slowly. A rocket whose parachute or streamer opens at apogee flies as before."
 }

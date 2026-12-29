@@ -2049,3 +2049,12 @@ describe('Round 1 preset regressions', () => {
     expect(conflicts.join(' ')).toContain('outer radius');
   });
 });
+
+it('marks a parachute saved with the Cd that the catalogue had before v0.285, and offers the new one', () => {
+  const db = presetsJson.presets as unknown as Preset[];
+  const row = db.find(p => p.partNo === 'CL-44')!;
+  const saved = { id: 'c', type: 'parachute', presetManufacturer: row.manufacturer, presetPartNo: 'CL-44',
+    ...presetPatch('parachute', row), cd: 1.87 } as unknown as ComponentNode;
+  expect(catalogueDifferences(saved, row).map(d => d.key)).toEqual(['cd']);
+  expect(catalogueDifferences({ ...saved, cd: 1.21 } as ComponentNode, row)).toEqual([]);
+});
