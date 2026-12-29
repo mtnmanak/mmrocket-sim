@@ -307,12 +307,18 @@ export interface BatchWeighed {
   deltaKg: number;
 }
 
+/** A zero switches the stage off; a positive override belongs to its loaded motors. */
+export function typedExitApplies(typed: number | null, matchesLoaded: boolean): boolean {
+  return typed === 0 || (typed !== null && matchesLoaded);
+}
+
 /**
  * THE STAGE EXIT ONE BATCH CANDIDATE FLIES, as one equivalent nozzle — pure, so
  * the headline behaviour of this dialog has a test that would fail if it broke.
  *
- * Two rules, in order:
+ * Three rules, in order:
  *
+ *  0. A typed ZERO switches the stage off for every candidate, as Launch keeps it.
  *  1. If the user has TYPED an exit under the stage and this candidate is the
  *     motor still loaded on the mount being swept, that row flies THEIR number.
  *     The field is already the whole stage's equivalent, so it is used as-is.
@@ -331,11 +337,6 @@ export interface BatchWeighed {
  * Null means "fly with no nozzle", which is what every candidate did before.
  * @internal Exported for components/BatchSimulate.test.tsx; no other module imports it.
  */
-/** A zero switches the stage off; a positive override belongs to its loaded motors. */
-export function typedExitApplies(typed: number | null, matchesLoaded: boolean): boolean {
-  return typed === 0 || (typed !== null && matchesLoaded);
-}
-
 export function batchStageExit(input: {
   candidateId: string;
   /** Motors firing on the swept mount (a cluster count), not the whole stage. */

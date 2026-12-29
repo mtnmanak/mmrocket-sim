@@ -1,5 +1,5 @@
 {
-  "version": "0.282",
+  "version": "0.283",
   "released": "2026-12-28",
-  "note": "More exact labels in Batch simulate and Saved simulations, the full mass of pods, strap-ons and clusters in the Design panel, and a corrected user guide. No flight changes."
+  "note": "Batch simulate: a typed nozzle exit of 0 now counts for every motor, rings of motor tubes are found more often, and the run table keeps one roll-rate heading. Launch gives the same numbers as before."
 }
