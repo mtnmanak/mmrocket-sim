@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { assertApprovalIsOn, currentVersion, decide, lastDeployed, liveFault, liveVersion, UPLOAD_STEP, WATCHED, waitUntilLive } from '../../../scripts/api-release.mjs';
+import { assertApprovalIsOn, assertStillFree, currentVersion, decide, lastDeployed, liveFault, liveVersion, UPLOAD_STEP, WATCHED, waitUntilLive } from '../../../scripts/api-release.mjs';
 
 const REVIEWED = { protection_rules: [{ type: 'branch_policy' }, { type: 'required_reviewers', reviewers: [{ type: 'User' }] }] };
 /** A repository as the gate sees it: files by commit, and API deployments newest first as [sha, ...states]. */
@@ -49,6 +49,15 @@ describe('who approves an API deploy', () => {
     for (const upload of ['success', 'failure', 'cancelled']) expect((await ask({ deployments, upload })).review).toBe(true);
   });
 
+  it('asks when a failed deploy cannot be looked up, and not for one that never started', async () => {
+    const deployments = [['bad', 'failure'], ['old', 'success']];
+    const without = change => { const get = repository({ deployments }); return async path => change(path, await get(path)); };
+    const review = async change => (await ask({}, { get: without(change) })).review;
+    expect(await review((path, answer) => (path === 'actions/jobs/77' ? null : answer))).toBe(true);
+    expect(await review((path, answer) => (path.includes('/statuses') ? answer.map(({ state }) => ({ state })) : answer))).toBe(true);
+    expect(await review((path, answer) => (path === 'actions/jobs/77' ? { steps: [] } : answer))).toBe(false);
+  });
+
   it('names every reason, not only the first', async () => {
     const { why } = await ask({ files: (file, ref) => ref }, { live: async () => null });
     expect(why).toContain('does not answer');
@@ -66,7 +75,19 @@ describe('who approves an API deploy', () => {
     await expect(ask({ files: () => { throw new Error('GitHub answered 500'); } })).rejects.toThrow('500');
   });
 
-  it('watches files that exist', () => {
+  it('stops an upload that nobody approved and that needs approval by now', async () => {
+    expect(() => assertStillFree({ review: true, why: 'Changed.' })).toThrow('Changed.');
+    expect(() => assertStillFree({ review: false, why: '' })).not.toThrow();
+  });
+
+  it('counts a deploy that GitHub closed with "error", as it does for a cancelled one', async () => {
+    expect((await ask({ deployments: [['bad', 'error'], ['old', 'success']], upload: 'cancelled' })).review).toBe(true);
+  });
+
+  it('watches the contract and every file of the procedure', () => {
+    expect([...WATCHED].sort()).toEqual(['.github/workflows/api-deploy.yml', '.github/workflows/test-suites.yml',
+      'packages/api/contract.json', 'packages/api/src/contract.test.ts', 'packages/api/wrangler.toml',
+      'scripts/api-release.mjs', 'scripts/is-main.mjs', 'scripts/stage-deploy-wrangler.mjs']);
     for (const file of WATCHED) expect(readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8').length).toBeGreaterThan(0);
   });
 });
@@ -103,8 +124,10 @@ describe('the live check after an upload', () => {
 
   it('reads the live version, and null for every other answer', async () => {
     expect(await liveVersion(answers('0.285'))).toBe('0.285');
-    expect(await liveVersion(answers(null))).toBeNull();
-    expect(await liveVersion(async () => { throw new Error('refused'); })).toBeNull();
+    expect(await liveVersion(answers(null), 0)).toBeNull();
+    expect(await liveVersion(async () => { throw new Error('refused'); }, 0)).toBeNull();
+    let asked = 0;
+    expect(await liveVersion(async (url) => (++asked < 3 ? answers(null)(url) : answers('0.285')(url)), 0)).toBe('0.285');
   });
 
   it('reads the version that serves all traffic', () => {

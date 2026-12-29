@@ -6,8 +6,8 @@
  *   node scripts/api-release.mjs current   Reads `wrangler deployments status --json`, writes version=<id> and app=<n>.
  *   node scripts/api-release.mjs live      Does the live API answer, with the version of version.json?
  *
- * Every doubt ends in "the owner approves": no earlier deploy on record, a file that cannot be read, an API that
- * does not answer. It guards against mistakes, not against someone who can push to main: they can change this file.
+ * A doubt ends in "the owner approves" (no earlier deploy on record, a watched file that is missing, an API that
+ * does not answer), or stops the run (GitHub answers with an error). It guards against mistakes, not against someone who can push to main: they can change this file.
  * The run stops if the approval itself is not switched on: GitHub creates a missing
  * environment on first use, WITHOUT a reviewer, and the approval job would then pass by itself.
  */
@@ -40,19 +40,21 @@ export function github(repository, token, fetchImpl = fetch) {
 
 /**
  * The commit of the newest deploy that finished, or null, and whether a newer one failed after its upload had begun
- * (`broken`: its commit). A run that was rejected or overtaken never came to its upload and does not count.
+ * (`broken`: its commit). A run that was rejected or overtaken never came to its upload and does not count; a failed
+ * one that cannot be looked up does.
  */
 export async function lastDeployed(get) {
   const deployments = await get(`deployments?environment=${DEPLOY_ENVIRONMENT}&per_page=30`) ?? [];
   let broken = null;
-  for (const { id, sha } of deployments) {
-    const statuses = await get(`deployments/${id}/statuses?per_page=30`) ?? [];
+  for (const { id: deployment, sha } of deployments) {
+    const statuses = await get(`deployments/${deployment}/statuses?per_page=30`) ?? [];
     if (statuses.some(status => status.state === 'success')) return { sha, broken };
     const failed = statuses.find(status => ['failure', 'error'].includes(status.state));
-    const job = /\/job\/(\d+)/.exec(failed?.log_url ?? '')?.[1];
-    if (broken || !job) continue;
-    const upload = (await get(`actions/jobs/${job}`))?.steps?.find(step => step.name === UPLOAD_STEP);
-    if (upload && upload.conclusion !== 'skipped') broken = sha;
+    if (broken || !failed) continue;
+    const id = /\/job\/(\d+)/.exec(failed.log_url ?? '')?.[1];
+    const job = id ? await get(`actions/jobs/${id}`) : null;
+    const upload = job?.steps?.find(step => step.name === UPLOAD_STEP);
+    if (!job || (upload && upload.conclusion !== 'skipped')) broken = sha;
   }
   return { sha: null, broken };
 }
@@ -77,7 +79,7 @@ export async function decide({ action, sha, get, live }) {
   if (!serving) reasons.push('The live API does not answer. It may have been deleted on purpose.');
   const recorded = JSON.parse(await get(`contents/version.json?ref=${last}`, 'application/vnd.github.raw+json') ?? '{}').version;
   if (serving && serving !== recorded) reasons.push(`The live API is ${serving}, but the last finished deploy was ${recorded}. Someone may have gone back to it on purpose.`);
-  if (broken) reasons.push(`The deploy of ${broken.slice(0, 8)} failed after its upload.`);
+  if (broken) reasons.push(`The deploy of ${broken.slice(0, 8)} failed after its upload, or its log is gone.`);
   for (const file of WATCHED) {
     const at = ref => get(`contents/${file}?ref=${ref}`, 'application/vnd.github.raw+json');
     const [before, now] = [await at(last), await at(sha)];
@@ -86,6 +88,11 @@ export async function decide({ action, sha, get, live }) {
   if (changed.length) reasons.push(`Changed since the last API deploy (${last.slice(0, 8)}): ${changed.join(', ')}.`);
   return reasons.length ? { review: true, why: reasons.join(' ') }
     : { review: false, why: `Nothing that callers rely on has changed since the last API deploy (${last.slice(0, 8)}).` };
+}
+
+/** Just before an upload that nobody approved: throws when it would need approval by now. */
+export function assertStillFree({ review, why }) {
+  if (review) throw new Error(`This run was let through without approval, and now it needs one. ${why} Start a new run.`);
 }
 
 /** The one version that serves all traffic, from Wrangler's JSON. */
@@ -115,22 +122,30 @@ export async function liveFault(expected, fetchImpl = fetch) {
   }
 }
 
-/** The version that the live API names, or null when it does not answer. */
-export async function liveVersion(fetchImpl = fetch) {
-  try {
-    const response = await fetchImpl(`${API}/health`, { headers: AGENT, signal: AbortSignal.timeout(10_000) });
-    const body = response.status === 200 ? await response.json() : null;
-    return body?.ok === true && typeof body.appVersion === 'string' ? body.appVersion : null;
-  } catch {
-    return null;
+/**
+ * The version that the live API names, or null when it does not answer in three tries. It is the app's version
+ * number, so going back by hand to another build with the same number is not seen.
+ */
+export async function liveVersion(fetchImpl = fetch, pauseMs = 3_000) {
+  for (let i = 0; i < 3; i++) {
+    if (i) await new Promise(resolve => { setTimeout(resolve, pauseMs); });
+    try {
+      const response = await fetchImpl(`${API}/health`, { headers: AGENT, signal: AbortSignal.timeout(10_000) });
+      const body = response.status === 200 ? await response.json() : null;
+      if (body?.ok === true && typeof body.appVersion === 'string') return body.appVersion;
+    } catch { /* the next try */ }
   }
+  return null;
 }
+
+export const LIVE_LIMIT_MS = 180_000;
+export const SAME_VERSION_MS = 60_000;
 
 /**
  * Right three times in a row: for some seconds after an upload the old and the new version both answer. When
  * `before` had the same version number, the answers cannot tell them apart, so the first question waits a minute.
  */
-export async function waitUntilLive(expected, { before = '', fault = liveFault, limitMs = 180_000, pauseMs = 5_000, sameMs = 60_000 } = {}) {
+export async function waitUntilLive(expected, { before = '', fault = liveFault, limitMs = LIVE_LIMIT_MS, pauseMs = 5_000, sameMs = SAME_VERSION_MS } = {}) {
   if (before === expected) await new Promise(resolve => { setTimeout(resolve, sameMs); });
   let inRow = 0, last = 'not asked';
   for (const end = Date.now() + limitMs; Date.now() < end;) {
@@ -149,12 +164,10 @@ const output = (name, value) => {
 
 async function main(command) {
   if (command === 'gate' || command === 'regate') {
-    const { review, why } = await decide({ action: process.env.ACTION, sha: process.env.GITHUB_SHA,
-      get: github(process.env.GITHUB_REPOSITORY, process.env.GITHUB_TOKEN), live: liveVersion });
-    if (command === 'regate') {
-      if (review) throw new Error(`This run was let through without approval, and now it needs one. ${why} Start a new run.`);
-      return;
-    }
+    const answer = await decide({ action: process.env.ACTION, sha: process.env.GITHUB_SHA,
+      get: github(process.env.GITHUB_REPOSITORY, process.env.GITHUB_TOKEN), live: () => liveVersion() });
+    if (command === 'regate') return assertStillFree(answer);
+    const { review, why } = answer;
     console.log(`${review ? 'The owner approves this run' : 'This run deploys by itself'}. ${why}`);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${review ? '**Needs approval.**' : '**Deploys by itself.**'} ${why}\n`);
     output('review', review);

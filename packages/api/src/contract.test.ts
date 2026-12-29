@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { ALTERNATIVE_FIELDS, MEDUSA_FIELDS, MOTOR_FIELDS } from '../../app/src/services/nozzleProjection.mjs';
+import { ALTERNATIVE_FIELDS, MEDUSA_FIELDS, MOTOR_FIELDS, projectNozzleRow } from '../../app/src/services/nozzleProjection.mjs';
 import { authenticatedWorker } from './auth.testSupport.js';
 import { bytesOf, clusterBody, rktWithMotor } from './fixtures.testSupport.js';
 import { worker } from './index.js';
@@ -54,7 +54,7 @@ async function currentContract(meaning: number) {
     expect(json.link.endsWith(json.fragment)).toBe(true);
   }
   const get = async (route: string) => (await authenticatedWorker.fetch(new Request(`https://local${route}`), undefined, ctx)).json();
-  // The envelope from an answer, the fields of a motor from the code: which motors have them depends on the data.
+  // The envelope from an answer. The fields of a motor from the code, and their types from every motor there is.
   const nozzles = await get('/nozzles?motorId=' + /"([0-9a-f]{24})"/.exec(source('../../app/src/data/nozzles.json'))![1]);
   expect(nozzles.nozzles.motors.length).toBeGreaterThan(0);
   const refusal = await worker.fetch(new Request('https://local/describe', { method: 'POST' }), { API_KEYS: 'x:' + '0'.repeat(64) } as never, ctx);
@@ -72,11 +72,13 @@ async function currentContract(meaning: number) {
     errors: [...new Set([...['./index.ts', './auth.ts', './admission.ts', './body.ts'].flatMap(name =>
       [...source(name).matchAll(/'([A-Z]{2,}(?:_[A-Z0-9]+)+|[A-Z]+_[A-Z]+)'/g)].map(m => m[1]!))])].filter(name => name !== 'RATE_LIMITER').sort(),
     // Only the codes with a fixed status; a refused flight takes its code from the engine.
-    status: Object.fromEntries([...new Set([...index.matchAll(/error\('([A-Z_]+)',.*?, (4\d\d|5\d\d)[,)]/g)].map(m => `${m[1]} ${m[2]}`))].sort()
-      .map(pair => pair.split(' '))),
+    status: listed([...index.matchAll(/error\('([A-Z_]+)',.*?, (4\d\d|5\d\d)[,)]/g)].reduce(
+      (codes, [, code, status]) => codes.set(code!, (codes.get(code!) ?? new Set()).add(status!)),
+      new Map([['API_KEY_REQUIRED', new Set([String(refusal.status)])]]))),
     limits: Object.fromEntries([...(index + source('./body.ts')).matchAll(/const (MAX_(?:API_BODY_BYTES|API_INFLATED_BYTES|NOZZLE_MOTOR_IDS)) = ([^;]+);/g)].map(m => [m[1]!, m[2]!])),
     health: listed(shape(await get('/health'))),
     nozzles: listed(new Map([...shape(nozzles)].filter(([path]) => !path.startsWith('nozzles.motors[].')))),
+    nozzleMotor: listed(shape((JSON.parse(source('../../app/src/data/nozzles.json')) as { motors: Parameters<typeof projectNozzleRow>[0][] }).motors.map(projectNozzleRow), 'motor')),
     nozzleFields: { motor: MOTOR_FIELDS, alternative: ALTERNATIVE_FIELDS, medusa: MEDUSA_FIELDS },
     error: listed(shape(await refusal.json())),
     describe: listed(describe),

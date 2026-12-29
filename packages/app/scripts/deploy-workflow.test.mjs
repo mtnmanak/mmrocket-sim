@@ -21,7 +21,7 @@
  * Read as text, the way scripts/upstream-advisories.mjs reads the wrangler pin:
  * no YAML parser is installed, and these files keep one key per line.
  */
-import { UPLOAD_STEP as API_UPLOAD_STEP } from '../../../scripts/api-release.mjs';
+import { LIVE_LIMIT_MS, SAME_VERSION_MS, UPLOAD_STEP as API_UPLOAD_STEP } from '../../../scripts/api-release.mjs';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -674,9 +674,25 @@ it('checks the live API after the upload and brings the version before back if i
   expect(value(list[live], 'run')).toBe('node scripts/api-release.mjs live');
   for (const name of ['if', 'continue-on-error']) expect(value(list[live], name)).toBeUndefined();
   expect(value(list[back], 'if')).toBe("${{ (failure() || cancelled()) && steps.upload.outcome != 'skipped' && steps.live.outcome != 'success' && steps.before.outputs.version != '' }}");
+  // The step must outlast the wait and one more round of questions; the job must outlast the step.
+  expect(Number(value(list[live], 'timeout-minutes')) * 60_000).toBeGreaterThan(LIVE_LIMIT_MS + SAME_VERSION_MS + 30_000);
+  expect(SAME_VERSION_MS).toBeGreaterThanOrEqual(60_000);
+  expect(value(child(list[live], 'env'), 'BEFORE')).toBe('${{ steps.before.outputs.app }}');
+  for (const step of list) expect(value(step, 'continue-on-error'), value(step, 'name')).toBeUndefined();
+  expect(value(child(list[before], 'env'), 'APPROVED')).toBe('${{ needs.approve.result }}');
   // The version reaches the shell through the environment, never through text in the command.
   expect(value(list[back], 'run')).toContain('/node_modules/.bin/wrangler" rollback "$VERSION" --config packages/api/wrangler.toml');
   expect(value(child(list[back], 'env'), 'VERSION')).toBe('${{ steps.before.outputs.version }}');
+});
+
+it.skipIf(!BASH)('goes on without a version to go back to only when the owner approved', () => {
+  const step = steps(API_DEPLOY, 'deploy').find(s => value(s, 'name') === 'Note the version that serves now');
+  // The two programs become functions: Wrangler answers or fails, and api-release.mjs passes its input on.
+  const script = child(step, 'run').filter(isContent).map(l => l.trim()).join('\n')
+    .replace('"$RUNNER_TEMP/deploy-wrangler/node_modules/.bin/wrangler"', 'wrangler').replace('node scripts/api-release.mjs current', 'current');
+  const run = (known, approved) => spawnSync(BASH, ['--noprofile', '--norc', '-eo', 'pipefail', '-c',
+    `wrangler() { return ${known ? 0 : 1}; }\ncurrent() { cat; }\n${script}`], { encoding: 'utf8', env: { ...process.env, APPROVED: approved } }).status;
+  expect([run(true, 'success'), run(true, 'skipped'), run(false, 'success'), run(false, 'skipped')]).toEqual([0, 0, 0, 1]);
 });
 
 describe('branch-tests.yml — the same gate for a ci/ branch, under its own name', () => {

@@ -13,8 +13,8 @@
 # This guards against mistakes, not against someone who can push to main: they can change this file.
 # Running a failed job again by hand keeps the approval that the run already had.
 # After the upload the live API is asked for its version. If it is not right within a few minutes, the
-# version that served before comes back and the run fails. Routes and the domain do not come back that way.
-# If an older API run is still waiting for approval, reject it; only the newest can deploy.
+# version that served before comes back, if it is known, and the run fails. Routes and the domain do not come back that way.
+# If an older API run is still waiting for approval, reject it: a commit that is no longer the tip of main cannot deploy.
 #
 # Go-live configuration: api.mmrsim.mountainmanrockets.com as a Workers Custom Domain.
 # The default and preview hosts are disabled. Configure the API_KEYS Worker secret before use;
