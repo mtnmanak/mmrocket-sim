@@ -1322,8 +1322,8 @@ export function differsFromCatalogue(tol: CatalogueTolerance, have: unknown, wan
 }
 
 /**
- * RKT-POLY-1: the catalogue gives a canopy with straight sides across its corners, and a RockSim file opens it as the round canopy of the
- * same area. With the row's number of sides the two are one part, so its smaller diameter is no difference.
+ * RKT-POLY-1: a RockSim file opens a canopy with straight sides as the round canopy of the same area, measured across the corners as
+ * RockSim does. How the maker measured is mostly unknown (docs/research/catalogue-canopies-2026-12-28). With the row's number of sides the two are one part, so its smaller diameter is no difference.
  */
 function isRowsPolygon(node: ComponentNode, row: Preset, key: string, tol: CatalogueTolerance, have: unknown, want: unknown): boolean {
   const scale = polygonDiameterScale(Number(row['sides']));

@@ -43,22 +43,6 @@ const RETIRED_MASSES_PATH = join(here, '..', 'src', 'data', 'retiredPresetMasses
 
 
 /**
- * Reference values agreed by three independent sources: desktop 24.12
- * datafiles/components/internal/bms-legacy.orc, RockSim CRDATA.CSV rows
- * 147/151 (docs/materials, local-only), and the same manufacturers' FIBER
- * siblings already shipped correct. 1.593 in = 0.0404622 m (centres BT-60),
- * 2.556 in = 0.0649224 m (centres BT-80), 0.978 in = 0.0248412 m (rides a
- * BT-50 motor tube), 0.125 in = 0.003175 m lite-ply thickness.
- *
- * EXPORTED, and each entry carries an `upstream` descriptor naming the file,
- * the part number and the raw inch strings the upstream .orc is expected to
- * hold. `scripts/check-upstream.mjs` reads exactly this table over the network,
- * so the corrections and the vigilance check cannot drift apart — there is one
- * list, not two. Eric, 2026-08-31: *"i have no way of knowing whether they will
- * fix the issue on their end, so maintain vigilance on anything we rely on from
- * third party sources."*
- */
-/**
  * Canopies whose stated Cd does not belong to the circle of their stated size (28 December 2026, owner ruling "go").
  * The app flies Cd times that circle. SkyAngle rates its Cd on "the circular cap only", Rocketman measures a parabolic
  * canopy over the top and a hexagon from flat to flat. The size stays what the maker prints; the Cd becomes the one that
@@ -82,7 +66,7 @@ const RATED_ON_ANOTHER_AREA = [
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 19, 20].map(n => `LS-${two(n)}`)],
   'the-rocketman.com: "Sizes are measured over the top: from the line, to top loop, back down to the line." Its load tables give a median of 0.86 to 0.81 at 15 to 25 ft/s on the circle of the size, from 24 in. up.'],
   ['rocketman', 1.6, 1.35, [24, 36, 48, 60, 72, 84, 96, 120].map(n => `EL-0${n}`.replace('EL-0120', 'EL-120')),
-    'the-rocketman.com: the loads give 1.26 to 1.44 on the circle of the size; the stated projected area is 0.96 of it, less a spill hole.'],
+    'the-rocketman.com: the loads give 1.26 to 1.44 on the circle of the size from 36 in. up (EL-024: 1.00 on the shop page, 1.47 on an older one); the stated projected area is 0.96 of it, less a spill hole.'],
   ['rocketman', 0.85, 0.99, [3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16].map(n => `LA-${two(n)}`),
     'the-rocketman.com: the loads give 0.99 to 1.02 on the circle of the size in all eleven sizes. The vent is inside that figure: add no spill hole.'],
   ['rocketman', 0.75, 0.83, [9, 12, 15, 18, 24, 30, 36, 42, 48, 60, 72, 84, 96, 120].map(n => `HX-${String(n).padStart(3, '0')}`),
@@ -91,6 +75,22 @@ const RATED_ON_ANOTHER_AREA = [
 function two(n) { return String(n).padStart(2, '0'); }
 const LOCAL_ORC = 'value comes from a desktop 24.12 internal .orc, a released artifact that will not change';
 
+/**
+ * Reference values agreed by three independent sources: desktop 24.12
+ * datafiles/components/internal/bms-legacy.orc, RockSim CRDATA.CSV rows
+ * 147/151 (docs/materials, local-only), and the same manufacturers' FIBER
+ * siblings already shipped correct. 1.593 in = 0.0404622 m (centres BT-60),
+ * 2.556 in = 0.0649224 m (centres BT-80), 0.978 in = 0.0248412 m (rides a
+ * BT-50 motor tube), 0.125 in = 0.003175 m lite-ply thickness.
+ *
+ * EXPORTED, and each entry carries an `upstream` descriptor naming the file,
+ * the part number and the raw inch strings the upstream .orc is expected to
+ * hold. `scripts/check-upstream.mjs` reads exactly this table over the network,
+ * so the corrections and the vigilance check cannot drift apart — there is one
+ * list, not two. Eric, 2026-08-31: *"i have no way of knowing whether they will
+ * fix the issue on their end, so maintain vigilance on anything we rely on from
+ * third party sources."*
+ */
 export const CORRECTIONS = [
   ...RATED_ON_ANOTHER_AREA.flatMap(([maker, bad, good, partNos, why]) => partNos.map(partNo => ({
     key: `Parachute|${maker}|${partNo.toLowerCase().replace(/[^a-z0-9+]/g, '')}`, why,
@@ -109,7 +109,7 @@ export const CORRECTIONS = [
   })),
   {
     key: 'Parachute|rocketman|tc24',
-    why: 'Rocketman_2021.orc repeats the 15 g of TC-18; the-rocketman.com states 23 g for the 24 in. canopy.',
+    why: 'Rocketman.orc repeats the 15 g of TC-18; the-rocketman.com states 23 g for the 24 in. canopy.',
     fields: { mass: { bad: 0.015, good: 0.023 },
       description: { bad: 'TARC Parachute [Cd 1.5 (15.0 g) 2.62 in^3]', good: 'TARC Parachute [Cd 1.5, may be too high (23.0 g) 2.62 in^3]' } }, unwatched: LOCAL_ORC,
   },
@@ -578,7 +578,10 @@ function main() {
       console.error(`AMBIGUOUS KEY "${c.key}" matches more than one row — the dedupe contract changed; re-check before shipping.`);
       process.exit(1);
     }
-    if (c.statedCd && row.description) row.description = describeCd(row.description, ...c.statedCd);
+    if (c.statedCd) {
+      const text = describeCd(row.description ?? '', ...c.statedCd);
+      if (text !== row.description) { row.description = text; applied++; }
+    }
     for (const [field, { bad, good }] of Object.entries(c.fields)) {
       if (field.includes('.') && (bad === undefined || good === undefined)) {
         const parent = field.split('.')[0];
@@ -617,7 +620,7 @@ function main() {
     }
   }
 
-  if (applied > 0 || JSON.stringify(db, null, 1) + '\n' !== raw) {
+  if (applied > 0) {
     atomicWriteFileSync(DB_PATH, JSON.stringify(db, null, 1) + '\n');
   }
   // Saved designs can still carry these overrides after the catalogue changes.

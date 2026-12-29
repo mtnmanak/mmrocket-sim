@@ -337,6 +337,16 @@ describe('RecoverySizingPanel', () => {
     }
   });
 
+  it('says beside the canopy, not only in a tooltip, that the catalogue doubts its Cd', async () => {
+    const row = { kind: 'Parachute', manufacturer: 'Test', diameter: 0.82, dragCoefficient: 1, packedDiameter: 0.04, packedLength: 0.1 };
+    const recovery = { state: 'ok' as const, mass: 1, multiStage: false };
+    const t: RocketTree = { components: [{ type: 'stage', id: 'stage', children: [{ type: 'bodytube', id: 'bay', length: 1, outerRadius: 0.1,
+      children: [{ type: 'parachute', id: 'chute', diameter: 0.82 }] }] }] };
+    vi.spyOn(presetService, 'loadPresets').mockResolvedValue([{ ...row, partNo: 'A', description: 'TARC [Cd 1.5, may be too high (9 g)]' }]);
+    await mount({ tree: t, recovery });
+    expect(text()).toContain('Cd may be too high');
+  });
+
   it('ROUND3 explains solid bay exclusions and names shared items without an unverified mark', async () => {
     vi.spyOn(presetService, 'loadPresets').mockResolvedValue([{ kind: 'Parachute', manufacturer: 'Test', partNo: 'M',
       description: 'Main', diameter: 0.82, dragCoefficient: 1, packedDiameter: 0.04, packedLength: 0.1 }]);
@@ -846,11 +856,11 @@ describe('RecoverySizingPanel', () => {
   });
 
   it('marks a drogue over the app’s own 70 ft/s threshold in the report’s words', async () => {
-    // 0.9 kg: only three catalogue drogues make the 50-75 band, one of them
+    // 1.3 kg: only three families of catalogue drogues make the 50-75 band, one of them
     // past 70 ft/s. With fewer than five unflagged candidates the marked one
     // is actually SHOWN, which is what makes this a test of the marking rather
     // than of the ordering (recoverySizing.test.ts covers the ordering).
-    await mount({ recovery: { state: 'ok', mass: 0.9, multiStage: false } });
+    await mount({ recovery: { state: 'ok', mass: 1.3, multiStage: false } });
     const drogue = bands()[1]!;
     expect(drogue.querySelector('.recovery-part-warn')).not.toBeNull();
     // The report's three tiers, in the report's words (audit 2026-09-22): the
@@ -868,26 +878,28 @@ describe('RecoverySizingPanel', () => {
     expect(mark.getAttribute('aria-label')).toBeNull();
     expect(drogue.querySelector('.recovery-part-warn .recovery-part-rate .sr-only')?.textContent)
       .toBe(' (above the preferred drogue rate — a caution)');
-    // The ‡ beside "packed size unpublished" repeats what the words say, so
-    // it is hidden too, and carries no name a reader would ignore anyway.
-    const unpublished = [...host.querySelectorAll('.recovery-part .recovery-mark:not(.recovery-mark-warn)')];
-    expect(unpublished.length).toBeGreaterThan(0);
-    for (const m of unpublished) {
-      expect(m.getAttribute('aria-hidden')).toBe('true');
-      expect(m.getAttribute('aria-label')).toBeNull();
-    }
     // Marked, and LAST — never ahead of a canopy that clears the threshold.
     const flagged = rows(1).map((r) => r.classList.contains('recovery-part-warn'));
     expect(flagged[flagged.length - 1]).toBe(true);
     expect(flagged[0]).toBe(false);
     // Nothing above the owner's 75 ft/s is ever offered, marked or not.
     for (const r of rows(1)) expect(rowRate(r)).toBeLessThanOrEqual(75.01);
+    // The ‡ beside "packed size unpublished" repeats what the words say, so
+    // it is hidden too, and carries no name a reader would ignore anyway.
+    // (At 0.9 kg a canopy without a published packed size is on the list.)
+    await mount({ recovery: { state: 'ok', mass: 0.9, multiStage: false } });
+    const unpublished = [...host.querySelectorAll('.recovery-part .recovery-mark:not(.recovery-mark-warn)')];
+    expect(unpublished.length).toBeGreaterThan(0);
+    for (const m of unpublished) {
+      expect(m.getAttribute('aria-hidden')).toBe('true');
+      expect(m.getAttribute('aria-label')).toBeNull();
+    }
   });
 
   it('prints both limits of a mixed drogue caution band precisely', async () => {
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { velocity: 'm/s' },
       safetyLimits: { maxDrogueDescentRate: 21.35 } }));
-    await mount({ recovery: { state: 'ok', mass: 0.9, multiStage: false } });
+    await mount({ recovery: { state: 'ok', mass: 1.3, multiStage: false } });
     const drogue = bands()[1]!;
     expect(drogue.querySelector('.recovery-part-warn')).not.toBeNull();
     expect(drogue.textContent).toContain('above the preferred 21.35 m/s (70.046 ft/s) for a drogue');

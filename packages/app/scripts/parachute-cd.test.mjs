@@ -154,6 +154,10 @@ describe('a Cd belongs to the circle of the stated size (28 December 2026)', () 
     }
   });
 
+  it('knows every SkyAngle row', () => {
+    expect(chutes.filter(p => /^b2/.test(p.manufacturer)).length).toBe(19);
+  });
+
   it('every row of a corrected Rocketman line has the corrected Cd, and names the maker\'s figure', () => {
     for (const [prefix, cd, stated, rows] of [['BA', 0.83, 0.97, 8], ['PX', 0.83, 0.97, 12], ['LS', 0.83, 0.97, 16], ['EL', 1.35, 1.6, 8], ['LA', 0.99, 0.85, 11], ['HX', 0.83, 0.75, 14]]) {
       const line = chutes.filter(p => p.manufacturer === 'Rocketman' && p.partNo.startsWith(`${prefix}-`));

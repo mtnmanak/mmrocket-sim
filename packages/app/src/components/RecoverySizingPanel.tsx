@@ -576,6 +576,8 @@ function PartRow({ c, lenSym, velSym, massSym }: {
               {' '}+{c.variants - 1}
             </span>
           )}
+          {/* The catalogue doubts this Cd (Rocketman TARC). In words: a title does not exist on a phone. */}
+          {c.description.includes('may be too high') && <span className="recovery-part-variants"> Cd may be too high</span>}
         </span>
         {/* The rate is why this canopy is on the list, so it is the one figure
             on the same line as the name and the one set in the panel's ink. */}
