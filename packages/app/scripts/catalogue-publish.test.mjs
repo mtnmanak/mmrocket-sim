@@ -1409,6 +1409,8 @@ describe('CLI main (all external dependencies faked)', () => {
     expect(await main(args, options)).toBe(0);
     expect(stdout).toHaveBeenCalledWith('changed=true\nsnapshot=2026-10-22\nupdate=true\nreview=true\n');
     expect(readFileSync(summary, 'utf8')).toContain('Motors: 1');
+    // What the owner reads comes first.
+    expect(readFileSync(summary, 'utf8')).toMatch(/^### Your approval is needed\n/);
     const b = bucket();
     expect(await main(['upload', '--plan', out], { env, now, runCommand: b.runCommand, stdout, stderr })).toBe(0);
     const published = JSON.parse(b.objects.get('manifest.json'));

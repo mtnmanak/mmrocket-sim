@@ -385,7 +385,7 @@ jobs:
           fi
 
       # Nothing moved: no PR artifact is uploaded. Publish can close an older proposal.
-      # No PR, branch or deploy. The separate approval-gated catalogue workflow
+      # No PR, branch or deploy. The separate catalogue workflow
       # still records this successful check in the manifest.
       # Not shipping them is not cosmetic: see FRESHNESS_FLOOR_DAYS in
       # motor-diff-summary.mjs for why a date-only bump has a real cost to users

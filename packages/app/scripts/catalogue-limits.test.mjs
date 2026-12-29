@@ -1,108 +1,145 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { curveImpulse, LARGE_CHANGE, MANY_MOTORS, publicationReview, reviewSummary } from './catalogue-limits.mjs';
+import { pickSampleFile } from '../src/services/thrustcurve.ts';
+import { curveImpulse, flownFile, LARGE_CHANGE, MANY_MOTORS, publicationReview, reviewSummary } from './catalogue-limits.mjs';
 
+const read = name => readFileSync(new URL(`../src/data/${name}.json`, import.meta.url));
+const shippedRows = JSON.parse(read('motors')).motors, shippedCurves = JSON.parse(read('motorCurves')).curves;
 const bytes = value => Buffer.from(JSON.stringify(value));
-const flat = (newtons, seconds = 2) => [[0, 0], [0, newtons], [seconds, newtons]];
 const motor = (n, over = {}) => ({ motorId: `m${n}`, manufacturerAbbrev: 'AeroTech', designation: `J${n}W`, diameter: 38, length: 300,
-  totImpulseNs: 1000, propWeightG: 500, totalWeightG: 900, avgThrustN: 500, maxThrustN: 700, burnTimeS: 2, delays: '6,10', ...over });
-const curve = (newtons, id = 'a') => ({ simfileId: id, source: 'cert', samples: flat(newtons) });
+  totImpulseNs: 1000, propWeightG: 500, totalWeightG: 900, avgThrustN: 500, burnTimeS: 2, delays: '6,10', ...over });
+const curve = (newtons, id = 'a', over = {}) => ({ simfileId: id, source: 'cert', format: 'RASP', digests: [`d-${id}-${newtons}`],
+  masses: { totalWeightG: 900, propWeightG: 500 }, samples: [[0, newtons], [1, newtons], [2, newtons]], ...over });
 /** The verdict for a change from one catalogue to another. */
 function verdict(before, after, oldCurves = {}, newCurves = oldCurves) {
   return publicationReview({ previousMotorsBytes: bytes({ motors: before }), motorsBytes: bytes({ motors: after }),
     previousCurvesBytes: bytes({ curves: oldCurves }), curvesBytes: bytes({ curves: newCurves }) });
 }
+const lines = answer => Object.values(answer.groups).flat();
 const many = (count, over) => Array.from({ length: count }, (_, i) => motor(i, over));
+
+describe('the curve that flies is the one the app picks', () => {
+  const app = (files, row) => pickSampleFile(files.map(file => ({ ...file, bundledMasses: file.masses ?? undefined,
+    samples: file.samples.map(([time, thrust]) => ({ time, thrust })) })), row)?.simfileId;
+  const compare = (files, row, what) => expect(flownFile(files, row)?.simfileId, `${row.designation} ${row.motorId} ${what}`).toBe(app(files, row));
+
+  it('for every shipped motor, and with changed rows and files wherever there is a choice', () => {
+    let choices = 0;
+    for (const row of shippedRows) {
+      const files = shippedCurves[row.motorId] ?? [];
+      compare(files, row, 'as shipped');
+      if (files.length < 2) continue;
+      choices++;
+      for (const [key, factors] of Object.entries({ burnTimeS: [0.7, 0.84, 0.9, 1.1, 1.19, 1.3], totImpulseNs: [0.95, 0.98, 1.02, 1.05], totalWeightG: [0.9, 1.1], propWeightG: [0.8, 1.05] })) {
+        for (const factor of factors) compare(files, { ...row, [key]: row[key] * factor }, `${key} x ${factor}`);
+        compare(files, { ...row, [key]: null }, `${key} null`);
+      }
+      for (const [i] of files.entries()) for (const change of [{ source: 'cert' }, { source: 'user' }, { format: 'RASP' }, { format: 'RockSim' }, { masses: null }]) {
+        compare(files.map((file, k) => (k === i ? { ...file, ...change } : file)), row, `${JSON.stringify(change)} on file ${i}`);
+      }
+      compare([...files].reverse(), row, 'other order');
+    }
+    expect(choices).toBeGreaterThan(300);
+  }, 60_000);
+});
 
 describe('who approves a catalogue publication', () => {
   it('has the limits that the owner set on 29 December 2026', () => {
     expect([LARGE_CHANGE, MANY_MOTORS]).toEqual([0.05, 10]);
   });
 
-  it('lets an unchanged catalogue, new motors and other text through', () => {
-    expect(verdict([motor(1)], [motor(1)])).toEqual({ review: false, reasons: [], changes: [] });
-    expect(verdict([motor(1)], [motor(1), motor(2)])).toMatchObject({ review: false, changes: ['AeroTech J2W is new'] });
-    expect(verdict(many(30), many(30, { delays: '4,8', availability: 'OOP', updatedOn: '2026-12-29' }))).toMatchObject({ review: false, changes: [] });
+  it('lets an unchanged catalogue, new motors, nozzles, other text and rounding noise through', () => {
+    expect(verdict([motor(1)], [motor(1)])).toEqual({ review: false, reasons: [], groups: { gone: [], large: [], small: [], shown: [], added: [] } });
+    expect(verdict([motor(1)], [motor(1), motor(2)])).toMatchObject({ review: false, groups: { added: ['AeroTech J2W'] } });
+    expect(lines(verdict(many(30), many(30, { availability: 'OOP', updatedOn: '2026-12-29', maxThrustN: 5 })))).toEqual([]);
+    expect(lines(verdict([motor(1, { propWeightG: 13.000000000000002 })], [motor(1, { propWeightG: 13 })]))).toEqual([]);
+    const nozzles = verdict(many(30), many(30, { nozzle: { exitDiameterM: 0.02 } }));
+    expect(nozzles.review).toBe(false);
+    expect(nozzles.groups.shown).toHaveLength(30);
   });
 
   it('asks when a motor disappears', () => {
-    const answer = verdict([motor(1), motor(2)], [motor(1)]);
-    expect(answer.review).toBe(true);
-    expect(answer.changes[0]).toBe('AeroTech J2W is no longer in the catalogue');
+    expect(verdict([motor(1), motor(2)], [motor(1)])).toMatchObject({ review: true, groups: { gone: ['AeroTech J2W'] } });
   });
 
   it.each(['totImpulseNs', 'propWeightG', 'totalWeightG'])('asks above 5% in %s, in both directions, and not at 5%', (key) => {
     const base = motor(1)[key];
     for (const factor of [1.05, 0.95, 1.001]) expect(verdict([motor(1)], [motor(1, { [key]: base * factor })]).review, String(factor)).toBe(false);
     for (const factor of [1.051, 0.949, 10]) expect(verdict([motor(1)], [motor(1, { [key]: base * factor })]).review, String(factor)).toBe(true);
-    // The figure is gone, null, zero or not a number.
     for (const value of [undefined, null, 0, 'x']) expect(verdict([motor(1)], [motor(1, { [key]: value })]).review, String(value)).toBe(true);
     // One that was missing and is there now is a small change.
     expect(verdict([motor(1, { [key]: null })], [motor(1)]).review).toBe(false);
   });
 
-  it.each([['burnTimeS', 3], ['avgThrustN', 600], ['maxThrustN', 900], ['diameter', 54], ['length', 400],
-    ['nozzle', { exitDiameterM: 0.02 }], ['nozzle', { throatDiameterM: 0.01 }]])('counts motors with another %s: 10 go out, 11 ask', (key, value) => {
-    const change = count => many(20).map((row, i) => (i < count ? { ...row, [key]: value } : row));
-    expect(verdict(many(20), change(10)).review).toBe(false);
-    const answer = verdict(many(20), change(11));
+  it.each([['burnTimeS', 3], ['avgThrustN', 600], ['diameter', 54], ['length', 400], ['delays', 'P'], ['delayAdjustable', true]])(
+    'counts motors with another %s: 10 go out, 11 ask', (key, value) => {
+      const change = count => many(20).map((row, i) => (i < count ? { ...row, [key]: value } : row));
+      expect(verdict(many(20), change(10))).toMatchObject({ review: false, groups: { small: { length: 10 } } });
+      const answer = verdict(many(20), change(11));
+      expect(answer.review).toBe(true);
+      expect(answer.reasons.join()).toContain('11 motors would change in a figure that affects a flight');
+    });
+
+  it('asks when the curve that flies moves by more than 5% in impulse or weight, or is lost', () => {
+    const one = [motor(1)], from = { m1: [curve(500)] };
+    const small = verdict(one, one, from, { m1: [curve(520)] });
+    expect(small.review).toBe(false);
+    expect(small.groups.small[0]).toContain('the app flies (impulse / propellant / weight) 1000 Ns / 500 g / 900 g -> 1040 Ns / 500 g / 900 g');
+    for (const files of [[curve(530)], [], [curve(500, 'a', { masses: { totalWeightG: 960, propWeightG: 500 } })]]) expect(verdict(one, one, from, { m1: files }).review).toBe(true);
+    // Without header weights the row's fly, and the row can state others.
+    const light = [motor(1, { totalWeightG: 700 })];
+    expect(verdict(light, light, from, { m1: [curve(500, 'a', { masses: null })] }).review).toBe(true);
+    // The app adds a ramp from zero to a curve that starts later.
+    const late = start => ({ m1: [curve(500, 'a', { samples: [[start, 1000], [start + 1, 1000]] })] });
+    expect(curveImpulse(late(0.3).m1[0])).toBeCloseTo(1150, 6);
+    expect(verdict(one, one, late(0.1), late(0.3)).review).toBe(true);
+    // A first curve, the order of the files and a file that never flies.
+    expect(verdict(one, one, {}, from)).toMatchObject({ review: false, groups: { small: [expect.stringContaining('first thrust curve')] } });
+    const two = { m1: [curve(500), curve(800, 'b', { source: 'user', digests: [] })] };
+    expect(lines(verdict(one, one, two, { m1: [...two.m1].reverse() }))).toEqual([]);
+    expect(lines(verdict(one, one, from, two))).toEqual([]);
+  });
+
+  it('asks when a small change of the row makes the app fly another file', () => {
+    // AeroTech J125W: +4% listed impulse, and the app flies 1115 g instead of 1288 g.
+    const row = shippedRows.find(m => m.manufacturerAbbrev === 'AeroTech' && m.commonName === 'J125');
+    const files = shippedCurves[row.motorId], next = { ...row, totImpulseNs: row.totImpulseNs * 1.04 };
+    expect(flownFile(files, next).simfileId).not.toBe(flownFile(files, row).simfileId);
+    const answer = verdict([row], [next], { [row.motorId]: files });
     expect(answer.review).toBe(true);
-    expect(answer.reasons.join()).toContain('11 motors would change in a figure that affects a flight');
+    expect(answer.groups.large[0]).toContain('the app flies');
   });
 
-  it('asks when a curve that comes or goes could change the flown impulse or weight by more than 5%', () => {
-    const one = [motor(1)], from = { m1: [curve(500)] }, two = { m1: [curve(500), curve(600, 'b')] };
-    expect(verdict(one, one, from, { m1: [curve(520)] })).toMatchObject({ review: false, changes: [expect.stringContaining('thrust curves 1000 Ns -> 1040 Ns')] });
-    expect(verdict(one, one, from, { m1: [curve(530)] }).review).toBe(true);
-    expect(verdict(one, one, from, {}).review).toBe(true);
-    expect(verdict(one, one, from, { m1: [curve(500), curve(800, 'b')] }).review).toBe(true);
-    // One of two goes, and the app may have flown it.
-    for (const left of two.m1) expect(verdict(one, one, two, { m1: [left] }).review).toBe(true);
-    // The weight in the file's header flies too.
-    const heavy = grams => ({ m1: [{ ...curve(500), masses: { totalWeightG: grams, propWeightG: 500 } }] });
-    expect(verdict(one, one, heavy(900), heavy(930)).review).toBe(false);
-    expect(verdict(one, one, heavy(900), heavy(950)).review).toBe(true);
-    expect(verdict(one, one, heavy(23.9), heavy(23.900000000000002)).changes).toEqual([]);
-    // A mark that changes which of two different files is preferred.
-    expect(verdict(one, one, two, { m1: [two.m1[0], { ...two.m1[1], preferred: true }] }).review).toBe(true);
-    // A first curve for a motor that had none is a small change; the order of the files is none.
-    expect(verdict(one, one, {}, from).review).toBe(false);
-    expect(verdict(one, one, two, { m1: [...two.m1].reverse() })).toEqual({ review: false, reasons: [], changes: [] });
+  it('asks when a saved design names a removed curve and would now fly another by more than 5%', () => {
+    const one = [motor(1)], other = curve(800, 'b', { source: 'user' });
+    const answer = verdict(one, one, { m1: [curve(500), other] }, { m1: [curve(500)] });
+    expect(answer.review).toBe(true);
+    expect(answer.groups.large[0]).toContain('a saved design that names a removed curve flies 1600 Ns');
   });
 
-  it('asks when the live version could not be read', () => {
+  it('asks when the live version could not be read, or there is none', () => {
     const doc = { motorsBytes: bytes({ motors: [] }), curvesBytes: bytes({ curves: {} }) };
     for (const previous of [{}, { previousMotorsBytes: doc.motorsBytes }, { previousCurvesBytes: doc.curvesBytes }]) {
-      expect(publicationReview({ ...doc, ...previous }).review).toBe(true);
+      const answer = publicationReview({ ...doc, ...previous });
+      expect(answer.review).toBe(true);
+      expect(reviewSummary(answer)).toContain('nothing could be compared');
     }
   });
 
-  it('names the motors with old and new values, the largest first, and keeps upstream text harmless', () => {
-    const before = [motor(1), motor(2, { designation: 'K1\n# <b>[x](y)' }), motor(3)];
-    const answer = verdict(before, [motor(1, { burnTimeS: 2.1 }), { ...before[1], totImpulseNs: 2792.84 }, motor(3)]);
-    const text = reviewSummary(answer);
+  it('names the motors with old and new values, the largest change first, and keeps upstream text harmless', () => {
+    const before = [...many(59), motor(99, { designation: 'K1\n# <b>[x](y)' })];
+    const after = [...many(59, { totImpulseNs: 1060 }), { ...before[59], totImpulseNs: 10_000 }];
+    const answer = verdict(before, after), text = reviewSummary(answer);
     expect(text).toContain('### Your approval is needed');
-    expect(answer.changes[0]).toBe('AeroTech K1?? ?b??x?(y): impulse 1000 Ns -> 2792.84 Ns');
-    expect(answer.changes[1]).toBe('AeroTech J1W: burn time 2 s -> 2.1 s');
+    expect(answer.groups.large[0]).toBe('AeroTech K1?? ?b??x?(y): impulse 1000 Ns -> 10000 Ns');
+    expect(text).toContain(answer.groups.large[0]);
+    expect(text).toContain('- and 30 more');
     expect(text).not.toMatch(/<b>|\]\(/);
     expect(reviewSummary(verdict(before, before))).toContain('### This goes out by itself');
-    const long = reviewSummary(verdict(many(60), many(60, { burnTimeS: 3 })));
-    expect(long).toContain('- and 20 more.');
-  });
-
-  it('reads the shape of the shipped catalogue', () => {
-    const read = name => readFileSync(new URL(`../src/data/${name}.json`, import.meta.url));
-    const motorsBytes = read('motors'), curvesBytes = read('motorCurves');
-    const args = { motorsBytes, curvesBytes, previousMotorsBytes: motorsBytes, previousCurvesBytes: curvesBytes };
-    expect(publicationReview(args)).toEqual({ review: false, reasons: [], changes: [] });
-    // Every curve has an impulse and the weights of its header under these names, so a comparison is never one of zero with zero.
-    const { curves } = JSON.parse(curvesBytes);
-    for (const [id, files] of Object.entries(curves)) for (const file of files) {
-      expect(curveImpulse(file), id).toBeGreaterThan(0);
-      expect(Object.keys(file.masses), id).toEqual(['totalWeightG', 'propWeightG']);
-    }
-    const doc = JSON.parse(motorsBytes);
-    doc.motors[0].totImpulseNs *= 1.2;
-    expect(publicationReview({ ...args, motorsBytes: bytes(doc) }).review).toBe(true);
+    // Every reason has its own group, so a long one hides no other.
+    const both = reviewSummary(verdict([...many(40), motor(50)], [motor(50, { totalWeightG: 1800 })]));
+    expect(both).toContain('Motors that disappear: 40');
+    expect(both).toContain('AeroTech J50W: total weight 900 g -> 1800 g');
+    expect(reviewSummary(verdict([motor(1)], [motor(1, { delays: 'x'.repeat(500) })])).length).toBeLessThan(400);
   });
 });

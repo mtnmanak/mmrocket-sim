@@ -4,7 +4,10 @@
 # `approve` asks him first (environment catalogue-review) when a motor would disappear, when impulse,
 # propellant or total weight of a motor changes by more than 5%, when more than 10 motors change in a figure
 # that affects a flight, or when the live version cannot be read (packages/app/scripts/catalogue-limits.mjs).
+# Impulse and weights count as listed and as the app flies them, so a small change that makes the app choose
+# another curve counts too. New motors and nozzles are named in the summary and do not ask.
 # If he would have to be asked and catalogue-review has no required reviewer, the run stops.
+# An unreadable manifest fails the plan; only an unreadable snapshot asks. A checked-date-only update never asks.
 # First-run assumptions (UNVERIFIED offline): ubuntu-24.04 has AWS CLI;
 # R2 honors S3 If-Match/If-None-Match; gh --paginate --slurp returns REST pages
 # with run_attempt, job steps, artifact created_at, expired and sha256 digest.
@@ -174,7 +177,7 @@ jobs:
       - name: Stop if approval is due and nobody would be asked
         if: steps.catalogue.outputs.update == 'true' && steps.catalogue.outputs.review != 'false' && steps.protection.outputs.asks != 'true'
         run: |
-          echo "::error::This publication needs the owner's approval, and the environment catalogue-review would not ask for it. Set a required reviewer there, then run this again."
+          echo "::error::This publication needs the owner's approval, and the environment catalogue-review would not ask for it. Either it has no required reviewer, or its settings could not be read just now. Check that, then run this again."
           exit 1
 
   # Holds no secret and changes nothing: it only waits for the owner.

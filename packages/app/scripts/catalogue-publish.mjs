@@ -818,7 +818,7 @@ export async function main(argv = process.argv.slice(2), { env = process.env, st
       const summary = publicationSummary(plan, { motorsBytes, curvesBytes, previousMotorsBytes, previousCurvesBytes,
         unavailable, hasPrevious: !!previousManifest, nozzleJoin: { rawMotorsBytes, unusedNozzleRows, nozzleDiameterConflicts } });
       // A run that changes only the checked date changes nothing for a flight, so it never asks.
-      const verdict = plan.changed ? publicationReview({ motorsBytes, curvesBytes, previousMotorsBytes, previousCurvesBytes }) : { review: false, reasons: [], changes: [] };
+      const verdict = plan.changed ? publicationReview({ motorsBytes, curvesBytes, previousMotorsBytes, previousCurvesBytes }) : publicationReview({ motorsBytes, curvesBytes, previousMotorsBytes: motorsBytes, previousCurvesBytes: curvesBytes });
       const text = `${reviewSummary(verdict)}${summary}`;
       stagePublication(plan, values.out);
       if (values.summary) writeFileSync(values.summary, text);

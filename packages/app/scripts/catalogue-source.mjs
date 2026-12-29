@@ -4,8 +4,8 @@
  * ambiguous or malformed input for an otherwise eligible source is red.
  * Fetch every attempt's paginated jobs: an artifact belongs to the attempt whose
  * pre-install window contains its service-created timestamp, never the latest
- * run_started_at. This detects naive post-install tampering; approval review is
- * still the guard against a dependency that compromises the runner itself.
+ * run_started_at. This detects naive post-install tampering; the limits of
+ * catalogue-limits.mjs catch only large changes by a dependency that compromises the runner itself.
  */
 import { isMain } from '../../../scripts/is-main.mjs';
 import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
