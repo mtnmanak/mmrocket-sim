@@ -494,7 +494,8 @@ describe('recovery weight — a strap-on that never separates', () => {
 
     for (const type of ['parallelstage', 'podset'] as const) {
       it(`refuses the booster and sums the sustainer — a ${type} on the booster`, async () => {
-        const { rocket, sectionMass, byStage } = await onKernel(staged(type), { m1: C6(), m2: C6() });
+        // The booster's charge fires at burnout, so the upper motor lights on the way up and both parts land.
+        const { rocket, sectionMass, byStage } = await onKernel(staged(type), { m1: C6(), m2: { ...C6(), ejectionDelay: 0 } });
         const [sustainerLands, boosterLands] = await branchLandings(rocket);
         expect(byStage.state).toBe('ok');
         if (byStage.state !== 'ok') return;

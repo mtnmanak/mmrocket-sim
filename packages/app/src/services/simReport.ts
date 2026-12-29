@@ -1859,6 +1859,8 @@ export interface PhysicsRevision {
   /** Run-level reach, read from what the run recorded (C18: its peak Mach). Absent evidence counts as reached. */
   affectsRun?: (run: RevisionRunEvidence) => boolean;
   atmosphereOnly?: boolean;
+  /** Acts only while the rocket falls without thrust: Auto delays and recovery evidence stay valid. */
+  descentOnly?: boolean;
   seriesOnly?: boolean;
   shippedRelease?: number;
   ambiguous?: boolean;
@@ -2007,7 +2009,7 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
   // Tier 0 row 226 (Eric, 2026-12-28: yes): an airframe whose CP is behind its CG even broadside no
   // longer tumbles once its motors are out. Every model, Classic too: the rule belongs to the flight
   // events, not to the aerodynamics. Only a flight that tumbled can differ.
-  { id: 'tumble-gate-v18', description: 'tumbling', affectsModel: () => true, affectsRun: tumbleGateRunReached },
+  { id: 'tumble-gate-v18', description: 'tumbling', affectsModel: () => true, descentOnly: true, affectsRun: tumbleGateRunReached },
 ];
 export const PHYSICS_REVISION = PHYSICS_REVISIONS[PHYSICS_REVISIONS.length - 1]!.id;
 
@@ -2069,12 +2071,12 @@ export function physicsRevisionsMissed(
   const aeroShipped = Number.isSafeInteger(major) && Number.isSafeInteger(release)
     ? major > 0 || release >= 180 : undefined;
   const v6Aero = (id: string) => id === 'transonic-ogive-aero-v6a' && run.physicsRevision === 'recovery-radial-mass-v6';
-  return PHYSICS_REVISIONS.filter(({ id, affectsModel, affects, affectsTree, affectsRun, atmosphereOnly, seriesOnly, shippedRelease }, i) => (i > flownIndex || v6Aero(id))
+  return PHYSICS_REVISIONS.filter(({ id, affectsModel, affects, affectsTree, affectsRun, atmosphereOnly, descentOnly, seriesOnly, shippedRelease }, i) => (i > flownIndex || v6Aero(id))
     && !(v6Aero(id) && aeroShipped === true)
     && !(affectsRun && !affectsRun(run))
     && !(seriesOnly && options?.includeSeriesRevisions === false)
     && !(shippedRelease !== undefined && (major > 0 || release >= shippedRelease))
-    && (affectsModel ? (!atmosphereOnly || options?.includeModelRevisions !== false)
+    && (affectsModel ? (!(atmosphereOnly || descentOnly) || options?.includeModelRevisions !== false)
       && (!(affects || affectsTree) || affected.includes(id))
       && affectsModel(cur) && (unknownModel || affectsModel(runModel)) : affected.includes(id)))
     .map(revision => v6Aero(revision.id) && aeroShipped === undefined ? { ...revision, ambiguous: true } : revision);

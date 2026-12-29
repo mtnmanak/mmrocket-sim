@@ -316,7 +316,9 @@ describe('Round 2 atmosphere export provenance', () => {
   ] as const)('checks v6 runs on %s Kbf=%s Auto-supersonic=%s', (aeroMode, effectiveKbf, autoSupersonic, accepted) => {
     const auto = { ...MOTOR, meta: { ...MOTOR.meta, autoDelay: true } };
     const assigned: [string, MountMotor][] = [['m1', auto]];
+    // A chute at apogee on record: without one the tumble gate (v0.284) could have reached the flight.
     const saved: SimRun = { ...RUN, physicsRevision: 'recovery-radial-mass-v6',
+      deployments: [{ device: 'Main', time: RUN.timeToApogee }] as unknown as SimRun['deployments'],
       aeroModel: aeroMode === 'auto' ? autoSupersonic ? 'auto-supersonic' : 'classic' : aeroMode,
       rogersKbf: effectiveKbf, delayResolution: testResolution(assigned, [7]),
     };

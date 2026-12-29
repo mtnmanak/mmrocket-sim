@@ -1231,7 +1231,7 @@ describe('motor relabeling preserves flight state', () => {
     const chute = body.children!.find(n => n.type === 'parachute')!;
     const withMain = updateNode(starter, chute.id!, { deployEvent: 'altitude', deployAltitude: 15, diameter: 0.35 });
     const withHigher = addChild(withMain, body.id!, { ...chute, id: 'historical-higher', name: 'Higher chute',
-      deployEvent: 'altitude', deployAltitude: 30, diameter: 0.15 });
+      deployEvent: 'apogee', diameter: 0.15 }); // no long fall before it: the tumble gate (v0.284) cannot reach the run
     const booster = addStage(withHigher);
     const tree = addChild(booster.tree, booster.newId, { type: 'bodytube', id: 'historical-booster-body',
       name: 'Booster body', length: 0.08, outerRadius: 0.0125, thickness: 0.0003, children: [
@@ -1260,7 +1260,9 @@ describe('motor relabeling preserves flight state', () => {
     expect(current.deployments).toContainEqual(expect.objectContaining({ sourceId: 'historical-higher', isLanding: false }));
     await unmountAll();
     const historical = { ...current, completeMotorCount: undefined, physicsRevision: 'geopotential-isa-v7',
-      exportContext: { ...current.exportContext!, appVersion: '0.217' } };
+      exportContext: { ...current.exportContext!, appVersion: '0.217' },
+      // A booster that tumbled would make the run predate the tumble gate as well (v0.284).
+      branches: current.branches?.map(b => ({ ...b, tumbles: false })) };
     localStorage.setItem(RUNS_KEY, JSON.stringify([historical]));
     host = await mountApp();
     if (surface === 'sizing') {

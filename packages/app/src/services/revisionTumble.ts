@@ -24,7 +24,7 @@ export function tumbleGateRunReached(run: TumbleRunEvidence): boolean {
   const descent = run.simWarnings?.map(w => (w as { noRecoveryDescent?: unknown }).noRecoveryDescent).find(d => d !== undefined);
   if (descent !== undefined) return descent !== 'ballistic';
   const apogee = run.timeToApogee;
-  if (typeof apogee !== 'number' || !Number.isFinite(apogee)
-    || (typeof run.totalFlightTime === 'number' && run.totalFlightTime <= apogee)) return false;
+  if (typeof apogee !== 'number' || !Number.isFinite(apogee)) return false;
+  if (typeof run.totalFlightTime === 'number' && run.totalFlightTime <= apogee) return false;
   return Math.min(...(run.deployments ?? []).map(d => d.time).filter(Number.isFinite)) - apogee > SHORT_FALL_S;
 }
