@@ -89,8 +89,8 @@ asked first (environment `catalogue-review`). Upload preserves history
 and schema-1 extensions, resumes matching objects (bytes AND headers), and chooses
 another suffix for different orphan bytes or headers (20 attempts). The pointer
 is written last with a conditional PUT. Re-running upload of an already-live plan
-reconstructs its receipt and retries public verification. Nozzles and measured
-delays are excluded.
+reconstructs its receipt and retries public verification. The nozzle data of
+the source commit is joined to the rows; measured delays are excluded.
 The pre-install window detects naive tampering; against a dependency that compromises
 the runner, the limits catch only large changes. The input pair check enforces
 matching generated dates and curve IDs being a subset of rows; it cannot

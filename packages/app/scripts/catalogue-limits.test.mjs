@@ -89,6 +89,12 @@ describe('who approves a catalogue publication', () => {
     // Without header weights the row's fly, and the row can state others.
     const light = [motor(1, { totalWeightG: 700 })];
     expect(verdict(light, light, from, { m1: [curve(500, 'a', { masses: null })] }).review).toBe(true);
+    const near = [motor(1, { totalWeightG: 910 })];
+    expect(verdict(near, near, from, { m1: [curve(500, 'a', { masses: null })] }).review).toBe(false);
+    // Another shape with the same impulse is counted and named.
+    const peaky = { m1: [curve(500, 'a', { samples: [[0, 1000], [0.5, 500], [1, 250], [2, 500]] })] };
+    const same = { m1: [{ ...peaky.m1[0], samples: [[0, curveImpulse(peaky.m1[0]) / 2], [2, curveImpulse(peaky.m1[0]) / 2]] }] };
+    expect(verdict(one, one, peaky, same)).toMatchObject({ review: false, groups: { small: [expect.stringContaining('another shape of the thrust curve, peak 1000 N ->')] } });
     // The app adds a ramp from zero to a curve that starts later.
     const late = start => ({ m1: [curve(500, 'a', { samples: [[start, 1000], [start + 1, 1000]] })] });
     expect(curveImpulse(late(0.3).m1[0])).toBeCloseTo(1150, 6);
@@ -98,6 +104,12 @@ describe('who approves a catalogue publication', () => {
     const two = { m1: [curve(500), curve(800, 'b', { source: 'user', digests: [] })] };
     expect(lines(verdict(one, one, two, { m1: [...two.m1].reverse() }))).toEqual([]);
     expect(lines(verdict(one, one, from, two))).toEqual([]);
+  });
+
+  it('leaves out files that the app would not fly', () => {
+    const one = [motor(1)], good = curve(500), broken = [curve(900, 'b', { samples: [[0, 900]] }), curve(900, 'c', { samples: [[0, 900], [1, null], [2, 900]] })];
+    expect(flownFile([...broken, good], one[0])).toBe(good);
+    expect(flownFile(broken, one[0])).toBeNull();
   });
 
   it('asks when a small change of the row makes the app fly another file', () => {

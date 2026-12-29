@@ -7,7 +7,7 @@
 # Impulse and weights count as listed and as the app flies them, so a small change that makes the app choose
 # another curve counts too. New motors and nozzles are named in the summary and do not ask.
 # If he would have to be asked and catalogue-review has no required reviewer, the run stops.
-# An unreadable manifest fails the plan; only an unreadable snapshot asks. A checked-date-only update never asks.
+# An unreadable manifest fails the plan; an unreadable snapshot, or no earlier version, asks. A checked-date-only update never asks.
 # First-run assumptions (UNVERIFIED offline): ubuntu-24.04 has AWS CLI;
 # R2 honors S3 If-Match/If-None-Match; gh --paginate --slurp returns REST pages
 # with run_attempt, job steps, artifact created_at, expired and sha256 digest.

@@ -81,11 +81,21 @@ const UNITS = { impulse: 'Ns', propellant: 'g', weight: 'g' };
 const inWords = state => (state ? Object.entries(UNITS).map(([key, unit]) => show(state[key], unit)).join(' / ') : 'no curve');
 const apart = (a, b) => (a && b ? Math.max(...Object.keys(UNITS).map(key => distance(a[key], b[key]))) : a || b ? Infinity : 0);
 
+const sameShape = (a, b) => {
+  const [x, y] = [a, b].map(file => flownCurve(points(file)).samples);
+  return x.length === y.length && x.every((point, i) => point.time === y[i].time && point.thrust === y[i].thrust);
+};
+
 /** The changes of one motor in flight: freshly picked, and in a saved design that names a file which is gone. */
 function flightChanges(oldFiles, oldRow, newFiles, newRow) {
   const was = flight(flownFile(oldFiles, oldRow), oldRow), picked = flownFile(newFiles, newRow), now = flight(picked, newRow), out = [];
   if (!was && now) return [{ text: `first thrust curve: ${inWords(now)}`, size: 0 }];
   if (apart(was, now) > 1e-9) out.push({ text: `the app flies (impulse / propellant / weight) ${inWords(was)} -> ${inWords(now)}`, size: apart(was, now) });
+  // The same impulse and weights in another shape: counted, never large.
+  else if (was && !sameShape(flownFile(oldFiles, oldRow), picked)) {
+    const peak = file => show(Math.max(...points(file).map(point => point.thrust)), 'N');
+    out.push({ text: `another shape of the thrust curve, peak ${peak(flownFile(oldFiles, oldRow))} -> ${peak(picked)}`, size: 0 });
+  }
   const left = new Set(newFiles.flatMap(file => file.digests ?? []));
   for (const file of oldFiles) {
     if (!(file.digests ?? []).length || file.digests.some(digest => left.has(digest))) continue;
@@ -118,7 +128,7 @@ export function publicationReview({ motorsBytes, curvesBytes, previousMotorsByte
     for (const [key, [name, unit]] of Object.entries({ ...WEIGHED, ...COUNTED })) {
       if (equal(old[key], row[key]) || (!known(old[key]) && !known(row[key]))) continue;
       parts.push(`${name} ${show(old[key], unit)} -> ${show(row[key], unit)}`);
-      // A figure that is new is a small change, one that is gone is a large one.
+      // A listed figure that is new is a small change, one that is gone is a large one.
       if (WEIGHED[key] && known(old[key])) size = Math.max(size, distance(old[key], row[key]));
     }
     for (const [key, name] of Object.entries(DELAYS)) {
