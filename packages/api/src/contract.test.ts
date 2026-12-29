@@ -59,6 +59,9 @@ async function currentContract(meaning: number) {
   expect(nozzles.nozzles.motors.length).toBeGreaterThan(0);
   const refusal = await worker.fetch(new Request('https://local/describe', { method: 'POST' }), { API_KEYS: 'x:' + '0'.repeat(64) } as never, ctx);
   expect(refusal.status).toBe(401);
+  const wrongKey = await worker.fetch(new Request('https://local/describe', { method: 'POST', headers: { Authorization: 'Bearer wrong' } }),
+    { API_KEYS: 'x:' + '0'.repeat(64) } as never, ctx);
+  expect(await wrongKey.clone().json()).toMatchObject({ error: { code: 'API_KEY_INVALID' } });
   const toml = source('../wrangler.toml');
   return {
     meaning,
@@ -74,7 +77,7 @@ async function currentContract(meaning: number) {
     // Only the codes with a fixed status; a refused flight takes its code from the engine.
     status: listed([...index.matchAll(/error\('([A-Z_]+)',.*?, (4\d\d|5\d\d)[,)]/g)].reduce(
       (codes, [, code, status]) => codes.set(code!, (codes.get(code!) ?? new Set()).add(status!)),
-      new Map([['API_KEY_REQUIRED', new Set([String(refusal.status)])]]))),
+      new Map([['API_KEY_REQUIRED', new Set([String(refusal.status)])], ['API_KEY_INVALID', new Set([String(wrongKey.status)])]]))),
     limits: Object.fromEntries([...(index + source('./body.ts')).matchAll(/const (MAX_(?:API_BODY_BYTES|API_INFLATED_BYTES|NOZZLE_MOTOR_IDS)) = ([^;]+);/g)].map(m => [m[1]!, m[2]!])),
     health: listed(shape(await get('/health'))),
     nozzles: listed(new Map([...shape(nozzles)].filter(([path]) => !path.startsWith('nozzles.motors[].')))),

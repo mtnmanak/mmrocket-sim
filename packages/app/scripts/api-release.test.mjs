@@ -78,6 +78,8 @@ describe('who approves an API deploy', () => {
   it('stops an upload that nobody approved and that needs approval by now', async () => {
     expect(() => assertStillFree({ review: true, why: 'Changed.' })).toThrow('Changed.');
     expect(() => assertStillFree({ review: false, why: '' })).not.toThrow();
+    expect(readFileSync(new URL('../../../scripts/api-release.mjs', import.meta.url), 'utf8'))
+      .toContain("if (command === 'regate') return assertStillFree(answer);");
   });
 
   it('counts a deploy that GitHub closed with "error", as it does for a cancelled one', async () => {

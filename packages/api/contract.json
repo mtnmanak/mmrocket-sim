@@ -51,6 +51,7 @@
     "TOO_MANY_MOTOR_IDS"
   ],
   "status": {
+    "API_KEY_INVALID": "401",
     "API_KEY_REQUIRED": "401",
     "BODY_TIMEOUT": "408",
     "EMPTY_FILE": "400",
