@@ -645,4 +645,17 @@ describe('tumble gate provenance (TUMBLE-GATE-1)', () => {
       expect(physicsRevisionsMissed({ ...run, physicsRevision: PHYSICS_REVISION }, now)).toEqual([]);
     }
   });
+
+  it.each([
+    ['one stage', {}, false],
+    ['a booster that left before apogee', { branches: [{ tumbles: true }], recoveryEvents: [{ type: 'BURNOUT', time: 2 }, { type: 'STAGE_SEPARATION', time: 2.1 }] }, false],
+    // Flown on both kernels: the charge at 17 s came before the landing (28.8 s) and comes after it now (15.9 s),
+    // so the sustainer lands with the booster on: 92 g on the chute, not 55 g.
+    ['a separation after apogee', { branches: [{ tumbles: false }], recoveryEvents: [{ type: 'BURNOUT', time: 2 }, { type: 'STAGE_SEPARATION', time: 17 }] }, true],
+    ['stages without that evidence', { branches: [{ tumbles: true }] }, true],
+  ] as [string, Partial<SimRun>, boolean][])('keeps Auto delays and recovery evidence across it only if staging was over by apogee: %s', (_name, evidence, stale) => {
+    const run = { ...landed, deployments: opened(30), ...evidence } as Parameters<typeof physicsRevisionsMissed>[0];
+    expect(physicsRevisionsMissed(run, cur).map(r => r.id)).toEqual(['tumble-gate-v18']);
+    expect(physicsRevisionsMissed(run, cur, { includeModelRevisions: false }).map(r => r.id)).toEqual(stale ? ['tumble-gate-v18'] : []);
+  });
 });

@@ -5,6 +5,7 @@ export interface TumbleRunEvidence {
   timeToApogee?: number;
   totalFlightTime?: number;
   deployments?: readonly { time: number }[];
+  recoveryEvents?: readonly { time: number }[];
   branches?: readonly { tumbles?: boolean }[];
   simWarnings?: readonly EngineWarning[];
 }
@@ -27,4 +28,17 @@ export function tumbleGateRunReached(run: TumbleRunEvidence): boolean {
   if (typeof apogee !== 'number' || !Number.isFinite(apogee)) return false;
   if (typeof run.totalFlightTime === 'number' && run.totalFlightTime <= apogee) return false;
   return Math.min(...(run.deployments ?? []).map(d => d.time).filter(Number.isFinite)) - apogee > SHORT_FALL_S;
+}
+
+/**
+ * Whether the gate can have moved the Auto delays and recovery events a run recorded. They are settled by
+ * apogee in an ordinary flight, and the gate acts on the fall after it. A separation or burnout after
+ * apogee is another matter: a faster fall can put it after the landing. Staged runs without that evidence
+ * count as reached.
+ */
+export function tumbleGateReachedStaging(run: TumbleRunEvidence): boolean {
+  const apogee = run.timeToApogee;
+  if (run.recoveryEvents === undefined) return (run.branches?.length ?? 0) > 0;
+  if (typeof apogee !== 'number' || !Number.isFinite(apogee)) return false;
+  return run.recoveryEvents.some(event => !(event.time <= apogee));
 }
