@@ -1316,7 +1316,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:S4b-b1 names positive stock in the STL refusal. PropertyPanel.fabrication
     // covers the zero-stock hint and click outcome. Its existing print requirement stays fixed.
     // Dec21:S3a-g1 and S3a-b7 show a fallback only when the stored roughness or applicable density cannot fly.
-    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 15 + 6,
+    // v0.285: the canopy mark no longer says that the maker measures the Cd against the vented canopy: one word less, no comparison changed.
+    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 15 + 6 - 1,
     // W4I S3b-g5 converts a spinner step to the preferred motor dimension.
     // ScaleDialog.test covers clicking and ArrowUp. Fit limits are unchanged.
     'components/ScaleDialog.tsx': reviewedCensus.app['components/ScaleDialog.tsx'] + 1 + 2, // Dec21:S13b-g1 renders the shared verdict and outside limit.
