@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
+import { ALTERNATIVE_FIELDS, MEDUSA_FIELDS, MOTOR_FIELDS } from '../../app/src/services/nozzleProjection.mjs';
 import { authenticatedWorker } from './auth.testSupport.js';
 import { bytesOf, clusterBody, rktWithMotor } from './fixtures.testSupport.js';
 import { worker } from './index.js';
@@ -12,6 +13,7 @@ import { worker } from './index.js';
  *
  * It holds names and types, not numbers or sentences. A field that keeps its name and changes its MEANING
  * (a unit, a reference point) is invisible to it: raise `meaning` in contract.json by hand for that.
+ * Nor does it see that a field is empty (null) in designs other than the ones below.
  * /experimental/fly is for testing and is no contract (README.md), so only its address and errors are here.
  */
 const FILE = new URL('../contract.json', import.meta.url);
@@ -52,10 +54,9 @@ async function currentContract(meaning: number) {
     expect(json.link.endsWith(json.fragment)).toBe(true);
   }
   const get = async (route: string) => (await authenticatedWorker.fetch(new Request(`https://local${route}`), undefined, ctx)).json();
-  // Motors with and without a throat, so that a catalogue refresh does not look like a change of the API.
-  const nozzleIds = [...source('../../app/src/data/nozzles.json').matchAll(/"([0-9a-f]{24})"/g)].map(m => m[1]!).slice(0, 60);
-  const nozzles = await get(`/nozzles?${nozzleIds.map(id => `motorId=${id}`).join('&')}`);
-  expect(nozzles).toHaveProperty('nozzles');
+  // The envelope from an answer, the fields of a motor from the code: which motors have them depends on the data.
+  const nozzles = await get('/nozzles?motorId=' + /"([0-9a-f]{24})"/.exec(source('../../app/src/data/nozzles.json'))![1]);
+  expect(nozzles.nozzles.motors.length).toBeGreaterThan(0);
   const refusal = await worker.fetch(new Request('https://local/describe', { method: 'POST' }), { API_KEYS: 'x:' + '0'.repeat(64) } as never, ctx);
   expect(refusal.status).toBe(401);
   const toml = source('../wrangler.toml');
@@ -70,8 +71,13 @@ async function currentContract(meaning: number) {
     linkStartsWith: link,
     errors: [...new Set([...['./index.ts', './auth.ts', './admission.ts', './body.ts'].flatMap(name =>
       [...source(name).matchAll(/'([A-Z]{2,}(?:_[A-Z0-9]+)+|[A-Z]+_[A-Z]+)'/g)].map(m => m[1]!))])].filter(name => name !== 'RATE_LIMITER').sort(),
+    // Only the codes with a fixed status; a refused flight takes its code from the engine.
+    status: Object.fromEntries([...new Set([...index.matchAll(/error\('([A-Z_]+)',.*?, (4\d\d|5\d\d)[,)]/g)].map(m => `${m[1]} ${m[2]}`))].sort()
+      .map(pair => pair.split(' '))),
+    limits: Object.fromEntries([...(index + source('./body.ts')).matchAll(/const (MAX_(?:API_BODY_BYTES|API_INFLATED_BYTES|NOZZLE_MOTOR_IDS)) = ([^;]+);/g)].map(m => [m[1]!, m[2]!])),
     health: listed(shape(await get('/health'))),
-    nozzles: listed(shape(nozzles)),
+    nozzles: listed(new Map([...shape(nozzles)].filter(([path]) => !path.startsWith('nozzles.motors[].')))),
+    nozzleFields: { motor: MOTOR_FIELDS, alternative: ALTERNATIVE_FIELDS, medusa: MEDUSA_FIELDS },
     error: listed(shape(await refusal.json())),
     describe: listed(describe),
   };

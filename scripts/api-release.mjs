@@ -2,11 +2,13 @@
  * What .github/workflows/api-deploy.yml asks before and after it uploads the API Worker. No dependencies.
  *
  *   node scripts/api-release.mjs gate      Must the owner approve this run? Writes review=true|false.
- *   node scripts/api-release.mjs current   Reads `wrangler deployments status --json`, writes version=<id>.
+ *   node scripts/api-release.mjs regate    The same question just before the upload; fails if the answer is now yes.
+ *   node scripts/api-release.mjs current   Reads `wrangler deployments status --json`, writes version=<id> and app=<n>.
  *   node scripts/api-release.mjs live      Does the live API answer, with the version of version.json?
  *
  * Every doubt ends in "the owner approves": no earlier deploy on record, a file that cannot be read, an API that
- * does not answer. And the run stops if the approval itself is not switched on: GitHub creates a missing
+ * does not answer. It guards against mistakes, not against someone who can push to main: they can change this file.
+ * The run stops if the approval itself is not switched on: GitHub creates a missing
  * environment on first use, WITHOUT a reviewer, and the approval job would then pass by itself.
  */
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -16,8 +18,11 @@ export const API = 'https://api.mmrsim.mountainmanrockets.com';
 export const REVIEW_ENVIRONMENT = 'api-review';
 export const DEPLOY_ENVIRONMENT = 'api-production';
 /** A change in one of these since the last deploy waits for the owner. */
-export const WATCHED = ['packages/api/contract.json', 'packages/api/wrangler.toml',
-  '.github/workflows/api-deploy.yml', 'scripts/api-release.mjs'];
+export const WATCHED = ['packages/api/contract.json', 'packages/api/src/contract.test.ts', 'packages/api/wrangler.toml',
+  '.github/workflows/api-deploy.yml', '.github/workflows/test-suites.yml',
+  'scripts/api-release.mjs', 'scripts/is-main.mjs', 'scripts/stage-deploy-wrangler.mjs'];
+/** The name of the step in api-deploy.yml after which the live API may have changed. */
+export const UPLOAD_STEP = 'Upload the built Worker';
 // Cloudflare refuses requests without a named client.
 const AGENT = { 'User-Agent': 'mmrsim-api-release' };
 
@@ -33,14 +38,23 @@ export function github(repository, token, fetchImpl = fetch) {
   };
 }
 
-/** The commit of the newest deploy that finished, or null. A rejected, failed or rolled-back one does not count. */
+/**
+ * The commit of the newest deploy that finished, or null, and whether a newer one failed after its upload had begun
+ * (`broken`: its commit). A run that was rejected or overtaken never came to its upload and does not count.
+ */
 export async function lastDeployed(get) {
   const deployments = await get(`deployments?environment=${DEPLOY_ENVIRONMENT}&per_page=30`) ?? [];
+  let broken = null;
   for (const { id, sha } of deployments) {
     const statuses = await get(`deployments/${id}/statuses?per_page=30`) ?? [];
-    if (statuses.some(status => status.state === 'success')) return sha;
+    if (statuses.some(status => status.state === 'success')) return { sha, broken };
+    const failed = statuses.find(status => ['failure', 'error'].includes(status.state));
+    const job = /\/job\/(\d+)/.exec(failed?.log_url ?? '')?.[1];
+    if (broken || !job) continue;
+    const upload = (await get(`actions/jobs/${job}`))?.steps?.find(step => step.name === UPLOAD_STEP);
+    if (upload && upload.conclusion !== 'skipped') broken = sha;
   }
-  return null;
+  return { sha: null, broken };
 }
 
 export async function assertApprovalIsOn(get) {
@@ -52,21 +66,25 @@ export async function assertApprovalIsOn(get) {
   }
 }
 
-/** { review, why } for this run. `health` fetches the live /health answer. */
-export async function decide({ action, sha, get, health }) {
+/** { review, why } for this run. `live` gives the version that the live API names, or null if it does not answer. */
+export async function decide({ action, sha, get, live }) {
   await assertApprovalIsOn(get);
   if (action === 'delete') return { review: true, why: 'This run deletes the API.' };
-  if (!await health()) return { review: true, why: 'The live API does not answer. It may have been deleted on purpose.' };
-  const last = await lastDeployed(get);
+  const serving = await live();
+  const { sha: last, broken } = await lastDeployed(get);
   if (!last) return { review: true, why: 'No finished API deploy is on record.' };
-  const changed = [];
+  const reasons = [], changed = [];
+  if (!serving) reasons.push('The live API does not answer. It may have been deleted on purpose.');
+  const recorded = JSON.parse(await get(`contents/version.json?ref=${last}`, 'application/vnd.github.raw+json') ?? '{}').version;
+  if (serving && serving !== recorded) reasons.push(`The live API is ${serving}, but the last finished deploy was ${recorded}. Someone may have gone back to it on purpose.`);
+  if (broken) reasons.push(`The deploy of ${broken.slice(0, 8)} failed after its upload.`);
   for (const file of WATCHED) {
     const at = ref => get(`contents/${file}?ref=${ref}`, 'application/vnd.github.raw+json');
     const [before, now] = [await at(last), await at(sha)];
     if (before === null || now === null || before !== now) changed.push(file);
   }
-  return changed.length
-    ? { review: true, why: `Changed since the last API deploy (${last.slice(0, 8)}): ${changed.join(', ')}.` }
+  if (changed.length) reasons.push(`Changed since the last API deploy (${last.slice(0, 8)}): ${changed.join(', ')}.`);
+  return reasons.length ? { review: true, why: reasons.join(' ') }
     : { review: false, why: `Nothing that callers rely on has changed since the last API deploy (${last.slice(0, 8)}).` };
 }
 
@@ -81,7 +99,7 @@ export function currentVersion(text) {
 /** Null when the live API is right, else what is wrong. */
 export async function liveFault(expected, fetchImpl = fetch) {
   const ask = async (path, init) => {
-    const response = await fetchImpl(API + path, { ...init, headers: AGENT, signal: AbortSignal.timeout(20_000) });
+    const response = await fetchImpl(API + path, { ...init, headers: AGENT, signal: AbortSignal.timeout(10_000) });
     return { status: response.status, body: await response.json().catch(() => null) };
   };
   try {
@@ -97,10 +115,25 @@ export async function liveFault(expected, fetchImpl = fetch) {
   }
 }
 
-/** Right three times in a row: for some seconds after an upload the old and the new version both answer. */
-export async function waitUntilLive(expected, { fault = liveFault, attempts = 30, pauseMs = 5_000 } = {}) {
+/** The version that the live API names, or null when it does not answer. */
+export async function liveVersion(fetchImpl = fetch) {
+  try {
+    const response = await fetchImpl(`${API}/health`, { headers: AGENT, signal: AbortSignal.timeout(10_000) });
+    const body = response.status === 200 ? await response.json() : null;
+    return body?.ok === true && typeof body.appVersion === 'string' ? body.appVersion : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Right three times in a row: for some seconds after an upload the old and the new version both answer. When
+ * `before` had the same version number, the answers cannot tell them apart, so the first question waits a minute.
+ */
+export async function waitUntilLive(expected, { before = '', fault = liveFault, limitMs = 180_000, pauseMs = 5_000, sameMs = 60_000 } = {}) {
+  if (before === expected) await new Promise(resolve => { setTimeout(resolve, sameMs); });
   let inRow = 0, last = 'not asked';
-  for (let i = 0; i < attempts; i++) {
+  for (const end = Date.now() + limitMs; Date.now() < end;) {
     last = await fault(expected);
     inRow = last === null ? inRow + 1 : 0;
     if (inRow === 3) return;
@@ -115,19 +148,24 @@ const output = (name, value) => {
 };
 
 async function main(command) {
-  if (command === 'gate') {
+  if (command === 'gate' || command === 'regate') {
     const { review, why } = await decide({ action: process.env.ACTION, sha: process.env.GITHUB_SHA,
-      get: github(process.env.GITHUB_REPOSITORY, process.env.GITHUB_TOKEN), health: async () => await liveFault(null) === null });
+      get: github(process.env.GITHUB_REPOSITORY, process.env.GITHUB_TOKEN), live: liveVersion });
+    if (command === 'regate') {
+      if (review) throw new Error(`This run was let through without approval, and now it needs one. ${why} Start a new run.`);
+      return;
+    }
     console.log(`${review ? 'The owner approves this run' : 'This run deploys by itself'}. ${why}`);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${review ? '**Needs approval.**' : '**Deploys by itself.**'} ${why}\n`);
     output('review', review);
   } else if (command === 'current') {
     output('version', currentVersion(readFileSync(0, 'utf8')));
+    output('app', await liveVersion() ?? '');
   } else if (command === 'live') {
-    await waitUntilLive(JSON.parse(readFileSync('version.json', 'utf8')).version);
+    await waitUntilLive(JSON.parse(readFileSync('version.json', 'utf8')).version, { before: process.env.BEFORE });
     console.log('The live API answers with the new version.');
   } else {
-    throw new Error('Usage: node scripts/api-release.mjs <gate|current|live>');
+    throw new Error('Usage: node scripts/api-release.mjs <gate|regate|current|live>');
   }
 }
 

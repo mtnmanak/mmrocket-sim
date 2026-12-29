@@ -21,6 +21,7 @@
  * Read as text, the way scripts/upstream-advisories.mjs reads the wrangler pin:
  * no YAML parser is installed, and these files keep one key per line.
  */
+import { UPLOAD_STEP as API_UPLOAD_STEP } from '../../../scripts/api-release.mjs';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -660,14 +661,19 @@ it('installs and executes only locked Wrangler for each Cloudflare write', () =>
 it('checks the live API after the upload and brings the version before back if it is wrong', () => {
   const list = steps(API_DEPLOY, 'deploy');
   const at = name => list.findIndex(step => value(step, 'name') === name);
-  const [before, tip, upload, live, back] = ['Note the version that serves now', 'Require the current main commit',
+  const [before, regate, tip, upload, live, back] = ['Note the version that serves now', 'Does it still need no approval?', 'Require the current main commit',
     'Upload the built Worker', 'Ask the live API', 'Bring the version before back'].map(at);
-  expect([before, tip, upload, live, back]).toEqual([before, before + 1, before + 2, before + 3, before + 4]);
+  expect([before, regate, tip, upload, live, back]).toEqual([0, 1, 2, 3, 4, 5].map(i => before + i));
+  expect(value(list[regate], 'if')).toBe("${{ needs.approve.result != 'success' }}");
+  expect(value(list[regate], 'run')).toBe('node scripts/api-release.mjs regate');
+  expect(value(list[upload], 'name')).toBe(API_UPLOAD_STEP);
+  // Its own limit, well inside the job's: a job that runs out of time would never reach the way back.
+  expect(Number(value(list[live], 'timeout-minutes'))).toBeLessThan(Number(value(path(API_DEPLOY, 'jobs', 'deploy'), 'timeout-minutes')) / 2);
   expect(back).toBe(list.length - 1);
   expect(['before', 'upload', 'live'].map(id => list.findIndex(step => value(step, 'id') === id))).toEqual([before, upload, live]);
   expect(value(list[live], 'run')).toBe('node scripts/api-release.mjs live');
-  for (const name of ['if', 'continue-on-error', 'env']) expect(value(list[live], name)).toBeUndefined();
-  expect(value(list[back], 'if')).toBe("${{ failure() && steps.upload.outcome != 'skipped' && steps.live.outcome != 'success' && steps.before.outputs.version != '' }}");
+  for (const name of ['if', 'continue-on-error']) expect(value(list[live], name)).toBeUndefined();
+  expect(value(list[back], 'if')).toBe("${{ (failure() || cancelled()) && steps.upload.outcome != 'skipped' && steps.live.outcome != 'success' && steps.before.outputs.version != '' }}");
   // The version reaches the shell through the environment, never through text in the command.
   expect(value(list[back], 'run')).toContain('/node_modules/.bin/wrangler" rollback "$VERSION" --config packages/api/wrangler.toml');
   expect(value(child(list[back], 'env'), 'VERSION')).toBe('${{ steps.before.outputs.version }}');

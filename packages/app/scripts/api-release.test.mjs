@@ -1,20 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { assertApprovalIsOn, currentVersion, decide, lastDeployed, liveFault, WATCHED, waitUntilLive } from '../../../scripts/api-release.mjs';
+import { assertApprovalIsOn, currentVersion, decide, lastDeployed, liveFault, liveVersion, UPLOAD_STEP, WATCHED, waitUntilLive } from '../../../scripts/api-release.mjs';
 
 const REVIEWED = { protection_rules: [{ type: 'branch_policy' }, { type: 'required_reviewers', reviewers: [{ type: 'User' }] }] };
 /** A repository as the gate sees it: files by commit, and API deployments newest first as [sha, ...states]. */
-function repository({ environment = REVIEWED, deployments = [['old', 'success', 'in_progress']], files = () => 'same' } = {}) {
+function repository({ environment = REVIEWED, deployments = [['old', 'success', 'in_progress']], files = () => 'same', upload = 'skipped' } = {}) {
   return async (path) => {
     if (path.startsWith('environments/')) return environment;
     if (path.startsWith('deployments?')) return deployments.map(([sha], id) => ({ id, sha }));
     const status = /^deployments\/(\d+)\/statuses/.exec(path);
-    if (status) return deployments[Number(status[1])].slice(1).map(state => ({ state }));
+    if (status) return deployments[Number(status[1])].slice(1).map(state => ({ state, log_url: 'https://github.com/x/y/actions/runs/1/job/77' }));
+    if (path === 'actions/jobs/77') return { steps: [{ name: 'Set up job', conclusion: 'success' }, { name: UPLOAD_STEP, conclusion: upload }] };
     const [, file, ref] = /^contents\/(.+)\?ref=(.+)$/.exec(path);
-    return files(file, ref);
+    return file === 'version.json' ? '{"version":"0.284"}' : files(file, ref);
   };
 }
-const ask = (over = {}, input = {}) => decide({ action: '', sha: 'new', get: repository(over), health: async () => true, ...input });
+const ask = (over = {}, input = {}) => decide({ action: '', sha: 'new', get: repository(over), live: async () => '0.284', ...input });
 
 describe('who approves an API deploy', () => {
   it('lets a release through by itself when nothing that callers rely on has changed', async () => {
@@ -31,14 +32,27 @@ describe('who approves an API deploy', () => {
 
   it('asks for a delete, for an API that does not answer, and when no finished deploy is known', async () => {
     expect((await ask({}, { action: 'delete' })).review).toBe(true);
-    expect((await ask({}, { health: async () => false })).review).toBe(true);
+    expect((await ask({}, { live: async () => null })).review).toBe(true);
     expect((await ask({ deployments: [] })).review).toBe(true);
     expect((await ask({ deployments: [['x', 'failure', 'waiting'], ['y', 'waiting']] })).review).toBe(true);
   });
 
   it('compares with the last deploy that finished, not with one that failed or waited', async () => {
     const get = repository({ deployments: [['waited', 'failure', 'waiting'], ['done', 'inactive', 'success'], ['older', 'success']] });
-    expect(await lastDeployed(get)).toBe('done');
+    expect(await lastDeployed(get)).toEqual({ sha: 'done', broken: null });
+  });
+
+  it('asks after a way back: by hand in Cloudflare, or by a deploy that failed after its upload', async () => {
+    expect(await ask({}, { live: async () => '0.283' })).toMatchObject({ review: true, why: expect.stringContaining('0.283') });
+    const deployments = [['overtaken', 'failure'], ['bad', 'failure'], ['old', 'success']];
+    expect((await ask({ deployments })).review).toBe(false);
+    for (const upload of ['success', 'failure', 'cancelled']) expect((await ask({ deployments, upload })).review).toBe(true);
+  });
+
+  it('names every reason, not only the first', async () => {
+    const { why } = await ask({ files: (file, ref) => ref }, { live: async () => null });
+    expect(why).toContain('does not answer');
+    expect(why).toContain('contract.json');
   });
 
   it('stops when the approval is not switched on, also for a run that needs none', async () => {
@@ -76,7 +90,21 @@ describe('the live check after an upload', () => {
     const fault = vi.fn(async () => (seen.length ? seen.shift() : 'asked too often'));
     await waitUntilLive('0.285', { fault, pauseMs: 0 });
     expect(fault).toHaveBeenCalledTimes(6);
-    await expect(waitUntilLive('0.285', { fault: async () => 'old', attempts: 4, pauseMs: 0 })).rejects.toThrow('old');
+    await expect(waitUntilLive('0.285', { fault: async () => 'old', limitMs: 30, pauseMs: 5 })).rejects.toThrow('old');
+  });
+
+  it('gives an upload with the same version number time to spread before the first question', async () => {
+    const started = Date.now();
+    let first = 0;
+    const fault = async () => { first ||= Date.now(); return null; };
+    await waitUntilLive('0.285', { before: '0.285', fault, pauseMs: 0, sameMs: 60 });
+    expect(first - started).toBeGreaterThanOrEqual(50);
+  });
+
+  it('reads the live version, and null for every other answer', async () => {
+    expect(await liveVersion(answers('0.285'))).toBe('0.285');
+    expect(await liveVersion(answers(null))).toBeNull();
+    expect(await liveVersion(async () => { throw new Error('refused'); })).toBeNull();
   });
 
   it('reads the version that serves all traffic', () => {

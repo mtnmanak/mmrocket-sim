@@ -9,12 +9,12 @@ Live at `https://api.mmrsim.mountainmanrockets.com` since 2026-10-29 (commit `99
 
 A normal release deploys by itself once build and tests have passed. The owner is asked first (the job `approve`, environment `api-review`):
 
-- when something that callers rely on has changed since the last API deploy. `contract.json` holds it: addresses, parameters, the fields of the answers with their types, error codes, the link format and the rate limit. `src/contract.test.ts` compares it with what the Worker does. After a wanted change, tell the people who call the API, then run `UPDATE_API_CONTRACT=1 npx vitest run src/contract.test.ts` in this folder. A field that keeps its name but changes its meaning is invisible to that test: raise `meaning` in `contract.json` by hand;
-- when `wrangler.toml`, `api-deploy.yml` or `scripts/api-release.mjs` has changed;
-- when the live API does not answer, or no finished deploy is on record;
+- when something that callers rely on has changed since the last API deploy. `contract.json` holds it: addresses, parameters, the fields of the answers with their types, error codes, the link format and the rate limit. `src/contract.test.ts` compares it with what the Worker does. After a wanted change, tell the people who call the API, then run `UPDATE_API_CONTRACT=1 npx vitest run src/contract.test.ts` in this folder. A field that keeps its name but changes its meaning is invisible to that test, and so is a field that is now sometimes empty. Raise `meaning` in `contract.json` by hand for both;
+- when `wrangler.toml` or a file of the deploy procedure has changed (`scripts/api-release.mjs` lists them);
+- when the live API does not answer or is not the version last deployed, when the deploy before failed after its upload, or when no finished deploy is on record;
 - always for a delete.
 
-The run stops if `api-review` has no required reviewer. After an upload the workflow asks the live API for its version. If the answer is not right within a few minutes, the version that served before comes back and the run fails. That check uses no key, so it proves that the Worker starts, routes and refuses, not that it can fly a design; the test suites do that before the upload.
+The run stops if `api-review` has no required reviewer. All this guards against mistakes, not against someone who can push to `main`: they can change the procedure itself. Running a failed job again by hand keeps the approval that the run already had. After an upload the workflow asks the live API for its version. If the answer is not right within a few minutes, the version that served before comes back and the run fails. Routes and the domain do not come back that way, nor does anything after a delete: a delete also removes the `API_KEYS` secret, so set it again after the next deploy. That check uses no key, so it proves that the Worker starts, routes and refuses, not that it can fly a design; the test suites do that before the upload.
 
 ## Access and limits
 
