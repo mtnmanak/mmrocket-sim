@@ -1,9 +1,17 @@
 # Deploy the headless API Worker (packages/api; Worker name mmrsim-api) to Cloudflare Workers,
-# or delete it. A successful app deploy on main starts this workflow automatically. The upload
-# waits for the owner's approval on api-production (required reviewer). A manual dispatch
-# ("Run workflow" in the Actions tab) from main also asks for approval. Delete is dispatch-only.
-# If an older API run is still waiting for approval, reject it first, then approve the newest.
-# Before a manual delete, reject or cancel any API run waiting for approval.
+# or delete it. A successful app deploy on main starts this workflow automatically.
+#
+# WHO APPROVES (the owner's decision of 28 December 2026). A normal release deploys by itself once build and
+# test have passed. The owner is asked first, in the job `approve` (environment api-review, required reviewer):
+#   - when something that callers rely on has changed since the last API deploy: packages/api/contract.json
+#     (addresses, parameters, fields and their types, error codes, link format), wrangler.toml, or this
+#     procedure itself (scripts/api-release.mjs lists the files);
+#   - when the live API does not answer, or no finished deploy is on record;
+#   - always for a delete, which is dispatch-only.
+# The run stops if api-review has no required reviewer. api-production holds the token and has no reviewer.
+# After the upload the live API is asked for its version. If it is not right within a few minutes, the
+# version that served before comes back and the run fails.
+# If an older API run is still waiting for approval, reject it; only the newest can deploy.
 #
 # Go-live configuration: api.mmrsim.mountainmanrockets.com as a Workers Custom Domain.
 # The default and preview hosts are disabled. Configure the API_KEYS Worker secret before use;
@@ -19,7 +27,7 @@
 #           Uploads index.js only.
 #   test    runs the full suite in parallel shards, with no secret and a read-only token.
 #           Build and test must both pass before deploy can upload.
-#   deploy  holds the token and runs only Wrangler and its locked dependencies. Environment
+#   deploy  holds the token and runs only Wrangler, its locked dependencies and api-release.mjs. Environment
 #           api-production (deployment branches: main only), whose CLOUDFLARE_API_TOKEN is the
 #           Workers deploy token - an account token with Workers Scripts Write, Workers Tail
 #           Read and Account Settings Read, plus Workers Routes Write on mountainmanrockets.com
@@ -28,7 +36,7 @@
 #           installed in a step with no secret in it, then the built
 #           index.js is uploaded with --no-bundle; the Worker's name, compatibility date and
 #           limits (cpu_ms) come from the committed packages/api/wrangler.toml.
-#   delete  the same environment and the same install; `wrangler delete --force` on the name in
+#   delete  after approve; the same environment and the same install; `wrangler delete --force` on the name in
 #           wrangler.toml. --force skips wrangler's interactive confirmation and its dependants
 #           check (nothing binds to this Worker).
 #
@@ -117,10 +125,16 @@ jobs:
 
   preflight:
     needs: [build, test]
+    outputs:
+      review: ${{ steps.gate.outputs.review }}
+    permissions:
+      contents: read
+      deployments: read
+      actions: read
     # Delete skips the bundling and suite jobs. Uploads wait for both to pass.
     if: ${{ github.ref == 'refs/heads/main' && !cancelled() && (inputs.action == 'delete' || (((github.event_name == 'workflow_dispatch' && inputs.action == 'deploy') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_sha == github.sha)) && needs.build.result == 'success' && needs.test.result == 'success')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
       - name: Require the current main commit
         shell: bash
@@ -131,10 +145,37 @@ jobs:
             exit 1
           fi
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/api-release.mjs
+            /scripts/is-main.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Must the owner approve this run?
+        id: gate
+        env:
+          ACTION: ${{ inputs.action }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/api-release.mjs gate
+
+  # Holds no secret and changes nothing: it only waits for the owner.
+  approve:
+    needs: preflight
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.preflight.result == 'success' && needs.preflight.outputs.review != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    environment: api-review
+    permissions: {}
+    steps:
+      - run: echo "Approved."
+
   # A failed-job rerun can reuse successful preflight. Both writers rerun their final tip check.
+  # approve is skipped when nothing needs the owner, so its result is asked for by name.
   deploy:
-    needs: [build, test, preflight]
-    if: ((github.event_name == 'workflow_dispatch' && inputs.action == 'deploy') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_sha == github.sha)) && github.ref == 'refs/heads/main' && needs.preflight.result == 'success'
+    needs: [build, test, preflight, approve]
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.action == 'deploy') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_sha == github.sha)) && github.ref == 'refs/heads/main' && needs.preflight.result == 'success' && needs.build.result == 'success' && needs.test.result == 'success' && (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && needs.preflight.outputs.review == 'false')) }}
     concurrency:
       group: api-deploy
       cancel-in-progress: false
@@ -153,8 +194,10 @@ jobs:
             /package.json
             /package-lock.json
             /packages/api/wrangler.toml
+            /scripts/api-release.mjs
             /scripts/is-main.mjs
             /scripts/stage-deploy-wrangler.mjs
+            /version.json
           sparse-checkout-cone-mode: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -172,6 +215,18 @@ jobs:
       - name: Install Wrangler without Cloudflare credentials
         run: npm ci --prefix "$RUNNER_TEMP/deploy-wrangler" --ignore-scripts --no-audit
 
+      # Empty when the Worker does not exist yet: then there is nothing to go back to.
+      - name: Note the version that serves now
+        id: before
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/deploy-wrangler/node_modules/.bin/wrangler" deployments status --json --config packages/api/wrangler.toml \
+            | node scripts/api-release.mjs current || echo "::warning::No earlier version is known, so this deploy cannot be undone by itself."
+
       - name: Require the current main commit
         shell: bash
         run: |
@@ -182,6 +237,7 @@ jobs:
           fi
 
       - name: Upload the built Worker
+        id: upload
         working-directory: packages/api
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -189,11 +245,23 @@ jobs:
         # The build job already bundled and minified index.js.
         run: '"$RUNNER_TEMP/deploy-wrangler/node_modules/.bin/wrangler" deploy dist/index.js --no-bundle --minify=false'
 
+      - name: Ask the live API
+        id: live
+        run: node scripts/api-release.mjs live
+
+      - name: Bring the version before back
+        if: ${{ failure() && steps.upload.outcome != 'skipped' && steps.live.outcome != 'success' && steps.before.outputs.version != '' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VERSION: ${{ steps.before.outputs.version }}
+        run: '"$RUNNER_TEMP/deploy-wrangler/node_modules/.bin/wrangler" rollback "$VERSION" --config packages/api/wrangler.toml --message "The live check failed" --yes'
+
   # build and test are skipped on a delete, and a job with no status function gets an implicit
   # success() that fails on a skipped ancestor: !cancelled() keeps the delete from skipping (green, nothing deleted).
   delete:
-    needs: preflight
-    if: ${{ !cancelled() && inputs.action == 'delete' && github.ref == 'refs/heads/main' && needs.preflight.result == 'success' }}
+    needs: [preflight, approve]
+    if: ${{ !cancelled() && inputs.action == 'delete' && github.ref == 'refs/heads/main' && needs.preflight.result == 'success' && needs.approve.result == 'success' }}
     concurrency:
       group: api-deploy
       cancel-in-progress: false

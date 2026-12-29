@@ -23,8 +23,9 @@ function isolatedPinnedWorkflow(text: string): boolean {
   if (!jobs) return false;
   const job = (name: string) => jobs.find(field => field.name === name)?.text ?? '';
   if (/^ {4}secrets:/m.test(job('test'))) return false;
-  if (['build', 'preflight', 'deploy', 'delete'].some(name => !/^ {4}runs-on: ubuntu-24\.04(?:\s*#.*)?$/m.test(job(name)))) return false;
+  if (['build', 'preflight', 'approve', 'deploy', 'delete'].some(name => !/^ {4}runs-on: ubuntu-24\.04(?:\s*#.*)?$/m.test(job(name)))) return false;
   if (['build', 'preflight'].some(name => secretReference.test(job(name)) || /^ {4}environment:/m.test(job(name)))) return false;
+  if (secretReference.test(job('approve'))) return false;
   // Job/global env could expose secrets to npm before step-level checks apply.
   for (const name of ['deploy', 'delete']) {
     const fields = properties(job(name));
@@ -253,7 +254,12 @@ it.each(["'", '"'])('checks equivalent %s-quoted workflow keys', quote => {
   expect(isolatedPinnedWorkflow(quoted(unpinned))).toBe(false);
 });
 
-const productionCheckout = '/.gitignore\n/package.json\n/package-lock.json\n/packages/api/wrangler.toml\n/scripts/is-main.mjs\n/scripts/stage-deploy-wrangler.mjs';
+const wranglerCheckout = '/.gitignore\n/package.json\n/package-lock.json\n/packages/api/wrangler.toml\n/scripts/is-main.mjs\n/scripts/stage-deploy-wrangler.mjs';
+const productionCheckouts: Record<string, string> = {
+  preflight: '/scripts/api-release.mjs\n/scripts/is-main.mjs',
+  deploy: '/.gitignore\n/package.json\n/package-lock.json\n/packages/api/wrangler.toml\n/scripts/api-release.mjs\n/scripts/is-main.mjs\n/scripts/stage-deploy-wrangler.mjs\n/version.json',
+  delete: wranglerCheckout,
+};
 const automaticEligibilityClauses = [
   "github.event_name == 'workflow_run'",
   "github.event.workflow_run.conclusion == 'success'",
@@ -272,9 +278,11 @@ const productionConditions = {
   build: deployFromMain,
   test: deployFromMain,
   preflight: `\${{ ${mainRef} && !cancelled() && (${dispatchDelete} || (${deployAction} && needs.build.result == 'success' && needs.test.result == 'success')) }}`,
-  deploy: `${deployFromMain} && ${preflightPassed}`,
+  // Any answer of the gate but a clear "false" asks the owner. Skipped then means: nothing needed approval.
+  approve: `\${{ !cancelled() && ${mainRef} && ${preflightPassed} && needs.preflight.outputs.review != 'false' }}`,
+  deploy: `\${{ !cancelled() && ${deployFromMain} && ${preflightPassed} && needs.build.result == 'success' && needs.test.result == 'success' && (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && needs.preflight.outputs.review == 'false')) }}`,
   // Delete skips build and test. The explicit status function bypasses the implicit success() on skipped ancestors.
-  delete: `\${{ !cancelled() && ${dispatchDelete} && ${mainRef} && ${preflightPassed} }}`,
+  delete: `\${{ !cancelled() && ${dispatchDelete} && ${mainRef} && ${preflightPassed} && needs.approve.result == 'success' }}`,
 };
 
 function productionJobs(block: string) {
@@ -323,15 +331,18 @@ function productionGuards(workflow: string, suites = testSuites): boolean {
       return /^ {4}uses:/m.test(block) && !/^ {4}secrets:/m.test(block)
         && checkouts.length > 0 && checkouts.every(usesEventCheckoutRef);
     }
-    if (job === 'preflight') return true;
+    if (job === 'approve') {
+      // It only waits: no code of the repository, no token, nothing it could write.
+      return /^ {4}environment: api-review$/m.test(block) && /^ {4}permissions: \{\}$/m.test(block) && !/\buses:/.test(block);
+    }
     const checkouts = checkoutSettings(block);
-    return (job === 'build' || /^ {4}environment: api-production$/m.test(block))
+    return (['build', 'preflight'].includes(job) || /^ {4}environment: api-production$/m.test(block))
       && checkouts.length > 0 && checkouts.every(settings => {
         if (!usesEventCheckoutRef(settings) || !/^ {10}persist-credentials: false$/m.test(settings)) return false;
         if (job === 'build') return true;
         return /^ {10}sparse-checkout-cone-mode: false$/m.test(settings)
           && settings.match(/^ {10}sparse-checkout: \|\n((?: {12}[^\n]*\n)*)/m)?.[1]
-            ?.trim().split(/\n */).join('\n') === productionCheckout;
+            ?.trim().split(/\n */).join('\n') === productionCheckouts[job];
       });
   });
 }
@@ -381,7 +392,7 @@ it('pins the automatic trigger to completed Deploy runs on main alongside manual
   }
 });
 
-it('allows only build, test, preflight, deploy and delete in the API workflow', () => {
+it('allows only build, test, preflight, approve, deploy and delete in the API workflow', () => {
   const workflow = readFileSync(new URL('../../../.github/workflows/api-deploy.yml', import.meta.url), 'utf8');
   expect(productionGuards(workflow)).toBe(true);
   expect(isolatedPinnedWorkflow(workflow)).toBe(true);
@@ -417,7 +428,7 @@ it('requires the event SHA in every API and reusable suite checkout', () => {
   const workflow = readFileSync(new URL('../../../.github/workflows/api-deploy.yml', import.meta.url), 'utf8');
   expect(productionGuards(workflow, testSuites)).toBe(true);
   for (const [source, job] of [
-    [workflow, 'build'], [workflow, 'deploy'], [workflow, 'delete'],
+    [workflow, 'build'], [workflow, 'preflight'], [workflow, 'deploy'], [workflow, 'delete'],
     [testSuites, 'suite'], [testSuites, 'stability-worker'],
   ] as const) {
     const jobs = properties(source, 0).find(field => field.name === 'jobs')?.text ?? '';
@@ -454,13 +465,15 @@ it('requires every automatic eligibility clause for each deploy job and rejects 
 
 it('refuses missing, widened or cone-mode production checkouts', () => {
   const workflow = readFileSync(new URL('../../../.github/workflows/api-deploy.yml', import.meta.url), 'utf8');
-  for (const job of ['deploy', 'delete']) {
+  for (const job of ['preflight', 'deploy', 'delete']) {
+    const productionCheckout = productionCheckouts[job]!;
+    const last = productionCheckout.split('\n').at(-1)!;
     const at = workflow.indexOf(`\n  ${job}:`);
     const head = workflow.slice(0, at), tail = workflow.slice(at);
     for (const [from, to] of [
       ['          sparse-checkout-cone-mode: false', '          sparse-checkout-cone-mode: true'],
       [`          sparse-checkout: |\n${productionCheckout.split('\n').map(line => `            ${line}\n`).join('')}`, ''],
-      ['            /packages/api/wrangler.toml', '            /packages/api/wrangler.toml\n            /packages/api/package.json'],
+      [`            ${last}\n`, `            ${last}\n            /packages/api/package.json\n`],
     ]) {
       expect(tail).toContain(from);
       const changed = head + tail.replace(from!, to!);
@@ -489,7 +502,7 @@ it('requires checks of the checked-out SHA before uploading the Worker', () => {
     const test = job('test');
     expect(test).not.toMatch(/^ {4}secrets:/m);
     expect(test.match(/^ {4}permissions:\n((?: {6}[^\n]*\n)*)/m)?.[1]?.trim()).toBe('contents: read');
-    expect(job('deploy')).toMatch(/^ {4}needs: \[build, test, preflight\]$/m);
+    expect(job('deploy')).toMatch(/^ {4}needs: \[build, test, preflight, approve\]$/m);
   };
   assertGate(workflow);
   for (const [from, to] of [
@@ -497,7 +510,7 @@ it('requires checks of the checked-out SHA before uploading the Worker', () => {
     ['- run: npm run lint -- --max-warnings 0', '- run: echo skip lint'],
     ['- run: npm ci', '- run: npm test'],
     ['uses: ./.github/workflows/test-suites.yml', 'uses: ./wrong.yml'],
-    ['needs: [build, test, preflight]', 'needs: [build, preflight]'], ['needs: [build, test, preflight]', 'needs: [test, preflight]'],
+    ['needs: [build, test, preflight, approve]', 'needs: [build, preflight, approve]'], ['needs: [build, test, preflight, approve]', 'needs: [build, test, preflight]'],
     ['- run: npm ci', '- run: npm ci\n        continue-on-error: true'],
     ['- run: npm ci', "- run: npm ci\n        if: always()"],
     ['- run: npm run typecheck', '- run: npm run typecheck\n        if: false'],
@@ -515,6 +528,22 @@ it('requires checks of the checked-out SHA before uploading the Worker', () => {
     const late = workflow.replace(`      - run: ${command}`, '      # moved check')
       .replace('\n  test:', `\n      - run: ${command}\n\n  test:`);
     expect(() => assertGate(late), `late ${command}`).toThrow();
+  }
+});
+
+it('keeps the approval: its environment, its result, and what the gate says', () => {
+  const workflow = readFileSync(new URL('../../../.github/workflows/api-deploy.yml', import.meta.url), 'utf8');
+  for (const [from, to] of [
+    ['    environment: api-review\n', ''],
+    ['    environment: api-review\n', '    environment: api-production\n'],
+    ["needs.preflight.outputs.review != 'false'", "needs.preflight.outputs.review == 'true'"],
+    ["(needs.approve.result == 'skipped' && needs.preflight.outputs.review == 'false')", "needs.approve.result == 'skipped'"],
+    ["needs.approve.result == 'success' || (", "needs.approve.result != 'failure' || ("],
+    [" && needs.preflight.result == 'success' && needs.approve.result == 'success' }}", " && needs.preflight.result == 'success' }}"],
+    ['    permissions: {}\n', '    permissions:\n      contents: write\n'],
+  ] as const) {
+    expect(workflow).toContain(from);
+    expect(productionGuards(workflow.replace(from, to)), `${from.trim()} -> ${to.trim()}`).toBe(false);
   }
 });
 

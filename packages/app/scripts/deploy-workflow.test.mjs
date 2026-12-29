@@ -519,6 +519,13 @@ const apiAutomaticEligibility = [
 ].join(' && ');
 const apiDeployAction = `((github.event_name == 'workflow_dispatch' && inputs.action == 'deploy') || (${apiAutomaticEligibility}))`;
 
+/** Steps up to and including the one that writes to Cloudflare; the API deploy checks the live answer after it. */
+const untilWrite = (workflow, job) => {
+  const list = steps(workflow, job);
+  const after = list.findIndex(step => value(step, 'name') === 'Ask the live API');
+  return after < 0 ? list : list.slice(0, after);
+};
+
 it('retains the API Worker artifact for 35 days to cover the approval window', () => {
   const assertRetention = (workflow) => {
     const upload = steps(workflow, 'build').find(step => value(step, 'uses')?.startsWith('actions/upload-artifact@')
@@ -539,13 +546,15 @@ it.each(productionJobs)('lets $writer reuse successful preflight on retry', ({ w
   const expectedCondition = api
     ? `${job === 'delete' ? "inputs.action == 'delete'" : apiDeployAction} && github.ref == 'refs/heads/main'`
     : "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'";
-  expect(value(write, 'needs')).toBe(job === 'delete' ? 'preflight' : api ? '[build, test, preflight]' : '[build, test, oldest-browser, preflight]');
+  expect(value(write, 'needs')).toBe(job === 'delete' ? '[preflight, approve]' : api ? '[build, test, preflight, approve]' : '[build, test, oldest-browser, preflight]');
   // A delete dispatch skips build and test. The delete job's only dependency is preflight, but GitHub's implicit
   // success() also fails on a skipped ancestor, so without an explicit status function the delete would skip and the
   // run would end green with nothing deleted (W4A round-3 review). The deploy writers' ancestors all run.
+  // The API deploy asks for each ancestor by name: approve is skipped when nothing needs the owner.
   expect(value(write, 'if')).toBe(job === 'delete'
-    ? `\${{ !cancelled() && ${expectedCondition} && needs.preflight.result == 'success' }}`
-    : `${expectedCondition} && needs.preflight.result == 'success'`);
+    ? `\${{ !cancelled() && ${expectedCondition} && needs.preflight.result == 'success' && needs.approve.result == 'success' }}`
+    : api ? `\${{ !cancelled() && ${expectedCondition} && needs.preflight.result == 'success' && needs.build.result == 'success' && needs.test.result == 'success' && (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && needs.preflight.outputs.review == 'false')) }}`
+      : `${expectedCondition} && needs.preflight.result == 'success'`);
   expect(preflight, job).not.toBeNull();
   expect(child(preflight, 'concurrency')).toBeNull();
   expect(value(preflight, 'needs')).toBe('[build, test]');
@@ -604,7 +613,7 @@ it('installs and starts the locked Wrangler on the credential-free Node 22 build
 
 it('rejects stale or unverified main commits immediately before each Cloudflare write', () => {
   for (const [workflow, job] of productionWrites) {
-    const list = steps(workflow, job);
+    const list = untilWrite(workflow, job);
     const guard = list.at(-2);
     expect(value(guard, 'name'), job).toBe('Require the current main commit');
     expect(value(guard, 'shell')).toBe('bash');
@@ -622,7 +631,7 @@ it('rejects stale or unverified main commits immediately before each Cloudflare 
 
 it('installs and executes only locked Wrangler for each Cloudflare write', () => {
   for (const [workflow, job, command] of productionWrites) {
-    const list = steps(workflow, job);
+    const list = untilWrite(workflow, job);
     const install = list.find(step => value(step, 'run') === 'npm ci --prefix "$RUNNER_TEMP/deploy-wrangler" --ignore-scripts --no-audit');
     expect(install, job).toBeDefined();
     const stage = list[list.indexOf(install) - 1];
@@ -634,7 +643,9 @@ it('installs and executes only locked Wrangler for each Cloudflare write', () =>
     expect(value(checkout, 'sparse-checkout-cone-mode')).toBe('false');
     expect(child(checkout, 'sparse-checkout').filter(isContent).map(l => l.trim())).toEqual([
       '/.gitignore', '/package.json', '/package-lock.json',
-      ...(workflow === API_DEPLOY ? ['/packages/api/wrangler.toml'] : []), '/scripts/is-main.mjs', '/scripts/stage-deploy-wrangler.mjs',
+      ...(workflow === API_DEPLOY ? ['/packages/api/wrangler.toml'] : []),
+      ...(workflow === API_DEPLOY && job === 'deploy' ? ['/scripts/api-release.mjs'] : []), '/scripts/is-main.mjs', '/scripts/stage-deploy-wrangler.mjs',
+      ...(workflow === API_DEPLOY && job === 'deploy' ? ['/version.json'] : []),
     ]);
     expect(value(stage, 'run')).toMatch(/^node scripts\/stage-deploy-wrangler\.mjs "\$RUNNER_TEMP\/deploy-wrangler" wrangler@\d+\.\d+\.\d+$/);
     const write = list.at(-1);
@@ -644,6 +655,22 @@ it('installs and executes only locked Wrangler for each Cloudflare write', () =>
     expect(value(child(write, 'env'), 'CLOUDFLARE_ACCOUNT_ID')).toBe('${{ secrets.CLOUDFLARE_ACCOUNT_ID }}');
     expect(list.filter(s => value(s, 'uses')?.startsWith('cloudflare/wrangler-action@'))).toEqual([]);
   }
+});
+
+it('checks the live API after the upload and brings the version before back if it is wrong', () => {
+  const list = steps(API_DEPLOY, 'deploy');
+  const at = name => list.findIndex(step => value(step, 'name') === name);
+  const [before, tip, upload, live, back] = ['Note the version that serves now', 'Require the current main commit',
+    'Upload the built Worker', 'Ask the live API', 'Bring the version before back'].map(at);
+  expect([before, tip, upload, live, back]).toEqual([before, before + 1, before + 2, before + 3, before + 4]);
+  expect(back).toBe(list.length - 1);
+  expect(['before', 'upload', 'live'].map(id => list.findIndex(step => value(step, 'id') === id))).toEqual([before, upload, live]);
+  expect(value(list[live], 'run')).toBe('node scripts/api-release.mjs live');
+  for (const name of ['if', 'continue-on-error', 'env']) expect(value(list[live], name)).toBeUndefined();
+  expect(value(list[back], 'if')).toBe("${{ failure() && steps.upload.outcome != 'skipped' && steps.live.outcome != 'success' && steps.before.outputs.version != '' }}");
+  // The version reaches the shell through the environment, never through text in the command.
+  expect(value(list[back], 'run')).toContain('/node_modules/.bin/wrangler" rollback "$VERSION" --config packages/api/wrangler.toml');
+  expect(value(child(list[back], 'env'), 'VERSION')).toBe('${{ steps.before.outputs.version }}');
 });
 
 describe('branch-tests.yml — the same gate for a ci/ branch, under its own name', () => {
