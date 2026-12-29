@@ -5,7 +5,7 @@ const preferredReason = 'corrected curve uploaded to thrustcurve.org';
 export const PREFERRED_CURVE_FILES = Object.freeze([
   ['5f4294d2000231000000001d', '6ae12ec28f42880002951e10'], // AeroTech D9W (user/RASP)
   ['5f4294d20002310000000251', '6ab402553bbe8a0002268603'], // AeroTech F32T (user/RASP)
-  ['5f4294d2000231000000004d', '6ab529f984e29c0002a509db'], // AeroTech F62T (user/RockSim)
+  ['5f4294d2000231000000004d', '6b33e3667c84770002855af3'], // AeroTech F62T (user/RockSim)
   ['5f4294d2000231000000006c', '6ab53d3884e29c0002a58672'], // AeroTech G101T (user/RASP)
   ['5f4294d2000231000000006d', '6ab5567a84e29c0002a64fe1'], // AeroTech G104T (user/RockSim)
   ['5f4294d20002310000000230', '682f41400b264d0002aaad78'], // AeroTech G78G/L (user/RASP)

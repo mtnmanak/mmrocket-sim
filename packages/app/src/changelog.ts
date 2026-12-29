@@ -40,6 +40,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.286",
+    "date": "2026-12-29",
+    "title": "Corrected thrust curves for 24 motors",
+    "summary": [
+      "The motor data is refreshed to 29 December. 27 corrected thrust-curve files are new, and 13 motors now fly another file than before.",
+      "Seven of them change clearly: Quest C6, AeroTech F62T, Ellis E12, Ellis J228, Gorilla H225BL, KBA L1000S and TSP D20. Fly designs with these motors again.",
+      "The Quest C6 matters most for small models: its peak thrust is 15.5 N instead of 23 N, and it weighs 25 g instead of 21.6 g.",
+      "A motor that is already loaded in an open design keeps its old curve until you pick it again. A design saved in the app takes the new curve when you open it."
+    ],
+    "items": [
+      "MOTOR DATA REFRESHED (29 December). The catalogue still has 1,157 motors, none added or removed, and no listed figure changed. New are 27 corrected thrust-curve files for 24 motors, which Mountain Man Rockets uploaded to thrustcurve.org. For 11 of the 24 motors the app flies the same file as before.",
+      "CLEARLY DIFFERENT. Quest C6: total impulse 8.8 N·s (was 9.2), peak 15.5 N (23.2), burn 2.54 s (2.25), loaded 25 g (21.6), propellant 12.5 g (8.3); the thrust curve is the one that NAR prints on its data sheet. AeroTech F62T: 51.4 N·s (50.1), peak 73.3 N (59.5), burn 0.91 s (1.00), traced from AeroTech’s kit label. Ellis J228: propellant 569 g (270) at the same loaded weight and thrust, so the rocket is lighter after burnout. KBA L1000S: 2,593 N·s (2,557), peak 1,310 N (1,250), burn 2.70 s (3.07), propellant 1,301 g (1,232).",
+      "SCALED CURVES. For three motors the old file did not match the listed total impulse, and no published curve was found. Their thrust is scaled down to the listed total: Gorilla H225BL 226 N·s (was 313.5), Ellis E12 35.8 N·s (41.3) and TSP D20 20 N·s (22.8). The totals now match the listing; the shape of the curve is a best guess. Leave some margin with these.",
+      "HARDLY DIFFERENT. AeroTech J1299N, AMW SK-38-640, Cesaroni 2372K1440-17A, 2440K1620-P and 29990O5100-P, and Hypertek 2800CC300M-L970 fly a corrected file, for example with repeated or unordered points put right. Total impulse changes by 0.3 % at most.",
+      "YOUR DESIGNS. A motor that is already loaded keeps the curve it was loaded with, also after a reload of the page. Pick it again to fly the new one. A design that you saved in the app takes the new curve when you open the file. An OpenRocket file that names the old curve still flies that curve, and a note says so; pick the motor again to change it."
+    ]
+  },
+  {
     "version": "0.285",
     "date": "2026-12-29",
     "title": "SkyAngle and Rocketman parachutes: the drag that the makers' own loads give",
