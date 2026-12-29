@@ -1,5 +1,5 @@
 {
   "version": "0.283",
   "released": "2026-12-28",
-  "note": "Batch simulate: a typed nozzle exit of 0 now counts for every motor, rings of motor tubes are found more often, and the run table keeps one roll-rate heading. Launch gives the same numbers as before."
+  "note": "Batch simulate: a nozzle exit of 0 now counts for every motor, rings of motor tubes are found more often, and the run table keeps one roll-rate heading. Launch gives the same numbers as before."
 }

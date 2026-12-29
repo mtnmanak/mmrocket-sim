@@ -1063,6 +1063,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:S3c-9 removes the ceiling disclosure comparison. NumField uses its existing bound checks.
     // Dec21:S11-b1 retains the zero-entry fallback for older workers. No physical comparison.
     'services/precacheGuard.ts': 1,
+    // S3a-4: batchMountDisclosure picks one of two pieces of advice about rings. No flight threshold; batchTargets.test
+    // covers both.
+    'services/batchMountDisclosure.ts': 2,
     // Dec21:S1e-3: "catalogue changed" gives retry advice for a publication swap.
     // It compares no physical quantity. Covered in thrustcurve.snapshotCurves.test.ts.
     'services/thrustcurve.ts': 14,
@@ -1226,7 +1229,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // each, with no limit and no verdict. BatchSimulate.sweep.test pins the sentence.
     // Dec21:S3a-6 matches the categorical strings "under" and "static-margin-under" to avoid repeating the stability mark.
     // The verdict still uses the recorded classification. There is no new numeric comparison.
-    'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1 + 2 + 4 + 2 + 2 + 2,
+    // BX26-4 asks typedExitApplies which sentence the preview shows. BatchSimulate.sweep.test covers 0 and a positive exit.
+    'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1 + 2 + 4 + 2 + 2 + 2 + 1,
     // Dec21:S3a-5 says which way apogee, rod-exit speed and the stability margin read when a stage still includes the
     // RASAero motor. batchSweep.test flies the four cases and checks each direction; no limit is compared.
     // ORK111-EXIT adds a mirror-arrangement refusal for a stated motor exit.

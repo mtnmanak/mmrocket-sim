@@ -1314,7 +1314,7 @@ async function runOwnedBatchSweep(
         .map(m => [m.id, displayNames.get(m.id!) ?? mountName(m)])]);
     const flight = await flyLaunch(rocket, {
       assigned, tree: probeTree, adviseFixedDelays,
-      candidateDelayEntries: new Map(legs.map(l => [l.mountId, l.entry])),
+      candidateDelayEntries: new Map(legs.map(l => [l.mountId, l.entry])), motorCatalogue: catalogue,
       refusedMountIds: [...refused], hardware: undefined, primaryMountId: legs[0]!.mountId,
       mountNames,
       simOptions: simOpts, aeroMode, supersonic: model === 'supersonic',
@@ -1486,7 +1486,7 @@ async function runOwnedBatchSweep(
       const motorDisplayName = batchFlownName(entry, f.flownDelay, catalogue);
       const displayMaker = displayMotorManufacturer(entry);
       const run = buildSimRun({
-        unresolvedMotors,
+        unresolvedMotors, motorCatalogue: catalogue,
         flownCurves: curveReportsFor(f, batchMounts, candidateEntries),
         ...(input.measuredDryMassKg === null ? { unweighed: carriedWeighing || f.retainedWeighing ? 'airframe' : 'pad' } : {}),
         motorDisplayName,
@@ -1709,7 +1709,7 @@ async function runOwnedBatchSweep(
         const { mounts: batchMounts, motors: recordedMotors } = batchMountsFor(split.tree, candidateEntries,
           f.delayResolution.mounts, splitMountNames, f.res, split.mountGroups ? undefined : target.id);
         const run = buildSimRun({
-          unresolvedMotors,
+          unresolvedMotors, motorCatalogue: catalogue,
           flownCurves: curveReportsFor(f, batchMounts, candidateEntries),
           ...(input.measuredDryMassKg === null ? { unweighed: appliedWeighed || f.retainedWeighing ? 'airframe' : 'pad' } : {}),
           maxFlightTimeS: flownMaxFlightTimeS(launch),

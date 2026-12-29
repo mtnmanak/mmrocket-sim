@@ -276,6 +276,8 @@ export const XML_JS_SUITES = [
 
 /** Files that call an importer but are NOT run twice, each with the reason. */
 export const XML_JS_EXCLUDED = {
+  'src/services/batchSweep.test.ts': 'opens one committed .CDX1 with the JS parser set in the test itself, only to have a design to '
+    + 'sweep with a nozzle exit of 0; the importer suites above read that file under both parsers',
   'src/components/FlyScreen.test.tsx': 'opens one shipped example only to have a design to fly; the importer suites above read it under both parsers',
   'src/components/BatchSimulate.sweep.test.tsx': 'opens one shipped example only to have a design to sweep; the importer suites above read it under both parsers',
   'src/App.catalogueCheck.test.tsx': 'mocks the Open reader to let two designs reuse a mount ID when checking notice retirement.',

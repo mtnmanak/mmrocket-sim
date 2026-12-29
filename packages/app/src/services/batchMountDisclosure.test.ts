@@ -29,8 +29,10 @@ it.each([4, 6])('r3 offers the %s-tube ring while retaining a same-bore centre m
   expect(batchRingChoice(tree, mounts, 'centre').ring).toBeNull();
   expect(batchMountDisclosure(tree, mounts, mounts[1]!, {}, {}, {}, {}).mixedUnavailable)
     .toContain(`Tick Use only ${n} ring mounts`);
+  // A fifth tube beside the ring does not hide it, and it is no centre tube to give advice from.
   tree.components[0]!.children![0]!.children![0]!.radialPosition = 0.03;
-  expect(batchRingChoice(tree, mounts, 'ring0').ring).toBeNull();
+  expect(batchRingChoice(tree, mounts, 'ring0').ring).toHaveLength(n);
+  expect(batchRingChoice(tree, mounts, 'centre')).toEqual({ ring: null, suggested: null, several: null });
 });
 
 const option = (id: string): BatchMountOption => ({ id, label: id, diameterMm: 75, motorCount: 1, maxMotorLengthM: null });

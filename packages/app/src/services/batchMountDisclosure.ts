@@ -168,10 +168,14 @@ export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMou
     }
   }
   if (mixedUnavailable) {
-    const { ring, suggested, ambiguous } = ringChoice ?? batchRingChoice(tree, matchingMounts, selected.id);
-    if (ambiguous) mixedUnavailable = 'More than one ring qualifies, so there is no single ring to select.';
+    const { ring, suggested, several } = ringChoice ?? batchRingChoice(tree, matchingMounts, selected.id);
+    if (several === 'tube') mixedUnavailable = 'This tube fits more than one ring of four or six tubes, so Batch does not offer mixed batches on a ring.';
+    else if (several === 'axis') mixedUnavailable = 'More than one ring of tubes fits. For mixed batches, choose a tube of the ring you want in the mount picker.';
     else if (ring) mixedUnavailable = `Tick Use only ${ring.length} ring mounts for mixed batches on the ring alone.`;
-    else if (suggested) mixedUnavailable = `Choose ${nameOf(suggested[0]!.id)} in the mount picker, then tick Use only ${suggested.length} ring mounts for mixed batches.`;
+    // The ring tube matches other mounts than the centre tube does, so ask again from there.
+    else if (suggested && batchRingChoice(tree, batchMatchingMounts(tree, mounts, suggested[0]!), suggested[0]!.id).ring) {
+      mixedUnavailable = `Choose ${nameOf(suggested[0]!.id)} in the mount picker, then tick Use only ${suggested.length} ring mounts for mixed batches.`;
+    }
   }
   if (targetIds.length === 1 && childMounts.length) {
     mixedUnavailable = `Mixed batches cannot keep the motors nested inside this cluster (${and(childMounts.map(nameOf))}). The same-motor sweep keeps those motors.`;

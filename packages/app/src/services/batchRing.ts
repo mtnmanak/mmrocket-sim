@@ -1,7 +1,7 @@
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { aftLayout } from '../tree/aftLayout.js';
 import { mountBore } from '../tree/scaleRocket.js';
-import { findParent, stageIdByNode } from '../tree/treeModel.js';
+import { findNode, findParent, stageIdByNode } from '../tree/treeModel.js';
 import type { BatchMountOption, BatchSplit } from './batchSweep.js';
 
 /** Inclusive 0.5 mm with a metre allowance for computed tube dimensions and offsets. */
@@ -9,80 +9,77 @@ export function withinHalfMillimetre(differenceM: number): boolean {
   return Math.abs(differenceM) <= 0.0005 + 1e-9;
 }
 
-const turn = 2 * Math.PI;
-const inSlot = (angle: number, anchor: number, slotAngle: number) =>
-  Math.abs((angle - anchor + turn) % turn - slotAngle) <= Math.PI / 180 + 1e-12;
+const TURN = 2 * Math.PI;
+const DEGREE = Math.PI / 180;
+/** How far an angle lies from its slot, across 0 as well. */
+const slotError = (angle: number, slot: number) => Math.abs((angle - slot + 1.5 * TURN) % TURN - TURN / 2);
 
 function ringPositions(tree: RocketTree) {
   return new Map(aftLayout(tree, 0).inner.filter(s => s.kind === 'circle').map(s => [s.key, {
-    radius: Math.hypot(s.y, s.z), angle: (Math.atan2(s.z, s.y) + turn) % turn,
+    radius: Math.hypot(s.y, s.z), angle: (Math.atan2(s.z, s.y) + TURN) % TURN,
   }]));
 }
 
-function* ringCombinations(slots: readonly BatchMountOption[][], chosen: BatchMountOption[]): Generator<BatchMountOption[]> {
-  if (!slots.length) { yield chosen; return; }
-  for (const mount of slots[0]!) yield* ringCombinations(slots.slice(1), [...chosen, mount]);
+/** What Batch can say about a ring of single tubes. */
+export interface BatchRingChoice {
+  /** The one ring that holds the selected tube, when other mounts match too. */
+  ring: BatchMountOption[] | null;
+  /** The selected tube sits on the axis and there is exactly one ring to choose: that ring. */
+  suggested: BatchMountOption[] | null;
+  /** Several rings: through the selected tube, or to choose from when it sits on the axis. */
+  several: 'tube' | 'axis' | null;
 }
 
-/** Find a ring among the selected tube's peers while leaving the all-mounts choice stage-wide. */
-export function batchRingChoice(tree: RocketTree, matching: readonly BatchMountOption[], selectedId: string): {
-  ring: BatchMountOption[] | null; suggested: BatchMountOption[] | null; ambiguous: boolean;
-} {
-  const absent = { ring: null, suggested: null, ambiguous: false };
+/**
+ * Find the ring of the selected tube among the tubes beside it; the all-mounts choice stays
+ * stage-wide. Two tubes in one place of a ring count as several rings, so no combination is ever
+ * tried and the work grows with the number of tubes only.
+ */
+export function batchRingChoice(tree: RocketTree, matching: readonly BatchMountOption[], selectedId: string): BatchRingChoice {
+  const absent: BatchRingChoice = { ring: null, suggested: null, several: null };
   if (matching.length < 5) return absent;
-  const parent = findParent(tree, selectedId);
-  if (!parent || parent === 'stage' || !['bodytube', 'innertube', 'tubecoupler'].includes(parent.type)) return absent;
-  const tubes = new Map((parent.children ?? []).filter(n => n.type === 'innertube'
-    && (n['cluster'] === undefined || n['cluster'] === 'single')).map(n => [n.id, mountBore(n)]));
-  const peers = matching.filter(m => m.motorCount === 1 && tubes.has(m.id));
-  if (peers.length < 4) return absent;
   const positions = ringPositions(tree);
-  const offset = (id: string) => positions.get(id)?.radius ?? Infinity;
-  const seen = new Set<string>();
-  let selectedRing: BatchMountOption[] | undefined;
-  let otherRing: BatchMountOption[] | undefined;
-  let otherAmbiguous = false;
-  for (const anchor of peers) {
-    const position = positions.get(anchor.id);
-    if (!position || position.radius <= 0) continue;
-    const neighbours = peers.filter(m => m !== anchor && offset(m.id) > 0
-      && withinHalfMillimetre(offset(m.id) - position.radius)
-      && withinHalfMillimetre(tubes.get(m.id)! - tubes.get(anchor.id)!));
+  const tubes = matching.flatMap(mount => {
+    const node = findNode(tree, mount.id), parent = findParent(tree, mount.id), at = positions.get(mount.id);
+    return mount.motorCount === 1 && at && node?.type === 'innertube' && (node['cluster'] === undefined || node['cluster'] === 'single')
+      && parent && parent !== 'stage' && ['bodytube', 'innertube', 'tubecoupler'].includes(parent.type)
+      ? [{ mount, parent, bore: mountBore(node), ...at }] : [];
+  });
+  const selected = tubes.find(t => t.mount.id === selectedId);
+  if (!selected) return absent;
+
+  const ringsThrough = (tube: typeof selected): { rings: BatchMountOption[][]; crowded: boolean } => {
+    const rings: BatchMountOption[][] = [];
+    let crowded = false;
+    const near = tubes.filter(t => t !== tube && t.parent === tube.parent && t.radius > 0
+      && withinHalfMillimetre(t.radius - tube.radius) && withinHalfMillimetre(t.bore - tube.bore));
     for (const count of [4, 6]) {
-      if (neighbours.length < count - 1) continue;
-      // Prune by angular slot before testing the full bore and radius ranges.
-      const slots = Array.from({ length: count - 1 }, (_, i) => neighbours.filter(m =>
-        inSlot(positions.get(m.id)!.angle, position.angle, (i + 1) * turn / count)));
-      if (slots.some(slot => !slot.length)) continue;
-      if (otherAmbiguous && anchor.id !== selectedId) {
-        const selectedSlot = slots.findIndex(slot => slot.some(m => m.id === selectedId));
-        if (selectedSlot < 0) continue;
-        slots[selectedSlot] = slots[selectedSlot]!.filter(m => m.id === selectedId);
-      }
-      for (const combination of ringCombinations(slots, [anchor])) {
-        const ring = peers.filter(m => combination.includes(m));
-        const containsSelected = ring.some(m => m.id === selectedId);
-        if (!containsSelected && otherAmbiguous) continue;
-        const key = JSON.stringify(ring.map(m => m.id));
-        if (seen.has(key)) continue;
-        seen.add(key);
-        if (!batchRingSplits(tree, ring, positions).halves) continue;
-        if (containsSelected) {
-          if (selectedRing) return { ...absent, ambiguous: true };
-          selectedRing = ring;
-        } else if (otherRing) otherAmbiguous = true;
-        else otherRing = ring;
-      }
+      if (near.length < count - 1) continue;
+      // Any tube of a ring may be its anchor, 1 degree each way, so two of them can be 2 degrees off.
+      const slots = Array.from({ length: count - 1 }, (_, i) =>
+        near.filter(t => slotError(t.angle, tube.angle + (i + 1) * TURN / count) <= 2 * DEGREE + 1e-12));
+      if (slots.some(slot => slot.length === 0)) continue;
+      if (slots.some(slot => slot.length > 1)) { crowded = true; continue; }
+      const ids = new Set([tube.mount.id, ...slots.map(slot => slot[0]!.mount.id)]);
+      const ring = matching.filter(m => ids.has(m.id));
+      if (batchRingSplits(tree, ring, positions).halves) rings.push(ring);
     }
+    return { rings, crowded };
+  };
+
+  if (!withinHalfMillimetre(selected.radius)) {
+    const { rings, crowded } = ringsThrough(selected);
+    if (crowded || rings.length > 1) return { ...absent, several: 'tube' };
+    return rings[0] && rings[0].length < matching.length ? { ...absent, ring: rings[0] } : absent;
   }
-  if (selectedRing) {
-    if (selectedRing.length === matching.length) return absent;
-    if (selectedRing.length === peers.length || otherRing || peers.some(m => !selectedRing.includes(m) && withinHalfMillimetre(offset(m.id)))) {
-      return { ...absent, ring: selectedRing };
-    }
-  } else if (otherAmbiguous) return { ...absent, ambiguous: true };
-  else if (otherRing && withinHalfMillimetre(offset(selectedId))) return { ...absent, suggested: otherRing };
-  return absent;
+  let only: BatchMountOption[] | null = null;
+  for (const tube of tubes) {
+    if (withinHalfMillimetre(tube.radius)) continue;
+    const { rings, crowded } = ringsThrough(tube);
+    if (crowded || rings.length > 1 || (rings[0] && only && rings[0][0] !== only[0])) return { ...absent, several: 'axis' };
+    only ??= rings[0] ?? null;
+  }
+  return { ...absent, suggested: only };
 }
 
 /** Use the Aft view's actual tube centres, including radial offsets and inherited rotation. */
@@ -127,7 +124,7 @@ export function batchRingSplits(tree: RocketTree, targets: readonly BatchMountOp
   // Dec21:S3d-2 / Dec21:S3d-b5: any tube can anchor the evenly spaced positions.
   if (!sorted.some((anchor, anchorIndex) => sorted.every((p, i) => {
     const slot = (i - anchorIndex + n) % n;
-    return inSlot(p.angle, anchor.angle, slot * turn / n);
+    return slotError(p.angle, anchor.angle + slot * TURN / n) <= DEGREE + 1e-12;
   }))) return absent;
   const make = (groups: string[][]): BatchSplit => ({ tree, mountIds: groups.map(g => g[0]!),
     mountGroups: groups, groupSize: groups[0]!.length, pattern: n === 4 ? '4-ring' : '6-ring' });

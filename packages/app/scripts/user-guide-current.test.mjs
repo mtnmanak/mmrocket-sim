@@ -211,7 +211,7 @@ describe('W4Q guide disclosures', () => {
   it('OWNER-1 credits measurements and uses source-neutral wording for automatic nozzle exits', () => {
     expect(paragraph('When **Nozzle exit diameter** is blank')).toMatch(/measured.*source.*note/);
     expect(paragraph('**Nozzle exit diameter** —')).toMatch(/exit the app looks up.*published by the maker or measured/);
-    expect(paragraph('Mixed batches work on one inner tube')).toContain("other mixes use the motors' equivalent exit from the automatic lookup.");
+    expect(paragraph('Mixed batches work on one inner tube')).toContain('Other mixed rows use the automatic equivalent exit when');
     expect(markdown).not.toMatch(/published (?:nozzle lookup|exits? (?:areas|across|used to divide)|equivalent|figure when the two differ)/);
   });
 
