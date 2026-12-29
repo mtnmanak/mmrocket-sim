@@ -8,18 +8,27 @@
   28 December 2026 (Tier 0 row 226): build our own rule. OpenRocket's pull 3473 is NOT ported: it changes the detector's time
   constant, leaves this case as it is, and loses the stop for a stable rocket that turns over while its motor burns.
 - **Change.** `simulation/BasicEventSimulationEngine.java`: when the detector says "tumbling", `staysNoseFirst()` asks the
-  flight's own aerodynamic model for the CP at 1e-4 rad and at 90 degrees (at the row's Mach number, at least 0.05 for the second,
-  because the kernel scales body lift down below that). CP behind the recorded CG at both, and thrust at or under the 0.01 N of
-  the TUMBLE handler: no TUMBLE event, the 6DOF flight goes on. Any missing number, a branch on which nothing makes lift, or a
-  burning motor leaves the detector's verdict as it was. The detector itself, its filter and the 60 degrees are untouched.
-- **All models, Classic too:** this is a rule about flight events, not an aerodynamic law. It can only take a TUMBLE away.
+  flight's own aerodynamic model for the CP at 1e-4 rad and at 90 degrees, in eight roll planes over half a turn (with one or two
+  fins, or one or two finned pods, the CP moves with the side that faces the wind), at the row's Mach number, at least 0.05 for the
+  second, because the kernel scales body lift down below that. CP behind the recorded CG at both angles (for a separated stage
+  by half a reference length at 90 degrees) and thrust at or under the 0.01 N of the TUMBLE handler: no TUMBLE event, the 6DOF
+  flight goes on. Any missing number, a branch on which nothing makes lift, or a burning motor leaves the detector's verdict as
+  it was. The detector itself, its filter and the 60 degrees are untouched.
+- **Why half a caliber for a separated stage.** The CP at 90 degrees is an estimate. With a nose cone it lies too far forward (see
+  *Limit*), so 0 is a careful limit for a whole rocket. A booster has no nose. Without a margin 5 of 35 random Estes-like boosters turned from a
+  tumble (7 to 10 m/s) into a nose-first fall (20 to 25 m/s) in Classic, on arms of 0.2 to 6 mm; such boosters are built to tumble.
+- **All models, Classic too:** this is a rule about flight events, not an aerodynamic law.
+- **What else can move in a flight that loses a TUMBLE.** The tumble descent ignores a motor that lights later; the 6DOF flight
+  burns it, or stops with TUMBLE_UNDER_THRUST if the rocket is still broadside. Another branch of the same flight can shift a
+  little (the RK4 stepper keeps its last time step from branch to branch, as upstream). In a flight that is stopped under thrust the counts
+  in `summary.pressureThrustTailoff` can be one higher (the thrust is asked twice); the app only reads whether they are above 0.
 - **Limit.** The CP at 90 degrees is the kernel's own, and the kernel keeps the nose's lift there (board row BODY-90-1). No
   recorded real flight on file settles how such rockets fall (`docs/research/tumble-tc-2026-12-28/CHECK.md`).
 - **App.** Physics revision `tumble-gate-v18` (`services/revisionTumble.ts`): a saved flight reads Changed only if it tumbled
   or fell for more than 0.5 s before its first canopy, or has no opening on record.
 @@WHO@@
-- **Checks.** `packages/engine/src/tumbleGate.test.ts`: all six tests fail on the old kernel. `difftest.mjs`: the same 2 lines as
-  before (flight.nozzleImpulse.default / reliefOff, DIFFTEST-IMPULSE). Artifact md5 `43376fae...` -> `bae5745b...`.
+- **Checks.** `packages/engine/src/tumbleGate.test.ts`: the tests of the rule fail on the old kernel; *two fins* fails if one roll plane is asked, *small booster* without the margin. `difftest.mjs`: the same 2 lines as
+  before (flight.nozzleImpulse.default / reliefOff, DIFFTEST-IMPULSE). Artifact md5 `43376fae...` -> `64712494...`.
 
 ## BUTTON-FRONT-1: a rail button at the very front no longer stops the flight (2026-12-28)
 

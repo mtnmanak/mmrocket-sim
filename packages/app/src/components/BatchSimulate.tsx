@@ -39,7 +39,7 @@ import {
 import { XLSX_MIME } from '../services/xlsx.js';
 import { TimeStepCaution, type LaunchConditions } from './LaunchPanel.js';
 import {
-  batchCandidateKey, batchCandidateLabel, batchIncludedMotorCaution, batchMirrorReason, batchMotorNames, expandBatchCandidates, batchSolverFlights, batchSplitCombination, deploysOnEjectionCharge, isWeighedCandidate, mixedComboCount, mixedGroupUsesWeighing, runBatchSweep,
+  batchCandidateKey, batchCandidateLabel, batchIncludedMotorCaution, batchMirrorReason, batchMotorNames, expandBatchCandidates, batchSolverFlights, batchSplitCombination, deploysOnEjectionCharge, isWeighedCandidate, mixedComboCount, mixedGroupUsesWeighing, runBatchSweep, typedExitApplies,
   type BatchModel, type BatchMountOption, type BatchRow, type BatchSplit, type BatchWeighed,
 } from '../services/batchSweep.js';
 import { useCatalogue } from './useCatalogue.js';
@@ -54,7 +54,7 @@ import { timedName } from '../services/fileName.js';
 import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
 import { batchMatchingMounts, batchMountDisclosure, batchTargetIgnition, batchTargetsDefault, type BatchUnmatchedRefs } from '../services/batchMountDisclosure.js';
 import { flightWarningCode, formatWarning, LATE_IGNITION_CODE } from '../services/simWarnings.js';
-import { batchRingSplits, batchRingSubset } from '../services/batchRing.js';
+import { batchRingChoice, batchRingSplits } from '../services/batchRing.js';
 import { FLIGHT_SUMMARY_CAUTIONS, NOTE_TYPES } from '../services/noteTypes.js';
 import { flightNotes } from '../services/flightNotes.js';
 import { batchLoadoutText, batchMotorConfigLabel, candidateDelayText, LOADOUT_UNAVAILABLE, nonFlightDelayLabels, SAME_MOTOR_CONFIG_LABEL, validBatchMounts } from '../services/batchLoadout.js';
@@ -144,8 +144,8 @@ function nozzleCorrectionsActive(run: SimRun): boolean {
 
 function batchNozzleMark(run: SimRun, exitM: BatchRow['exitM']): ReactNode {
   if (!nozzleCorrectionsActive(run)) return <div className="motor-db-meta">Nozzle corrections inactive in Classic EB</div>;
-  if (run.nozzleStages?.length) return <span className="motor-db-meta"> · nozzle</span>;
   if (exitM === 0) return <div className="motor-db-meta">Nozzle OFF (typed)</div>;
+  if (run.nozzleStages?.length) return <span className="motor-db-meta"> · nozzle</span>;
   return exitM === null ? <div className="motor-db-meta">Stage nozzle exit unavailable</div> : null;
 }
 
@@ -309,7 +309,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const motorSettings = useMemo(() => JSON.stringify([assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays]),
     [assignedMotors, assignedMotorIds, assignedIgnitions, assignedAutoDelays]);
   const [targetChoice, setTargetChoice] = useState<{ tree: RocketTree; id: string; settings: string; on: boolean; ring?: boolean } | null>(null);
-  const ringSubset = useMemo(() => batchRingSubset(tree, matchingMounts, sel.id), [tree, matchingMounts, sel.id]);
+  const ringChoice = useMemo(() => batchRingChoice(tree, matchingMounts, sel.id), [tree, matchingMounts, sel.id]);
+  const ringSubset = ringChoice.ring;
   const ringOnly = !!ringSubset && targetChoice?.tree === tree && targetChoice.id === sel.id
     && targetChoice.settings === motorSettings && targetChoice.ring === true;
   const allMatching = matchingMounts.length > 1 && (targetChoice?.tree === tree && targetChoice.id === sel.id && targetChoice.settings === motorSettings
@@ -369,8 +370,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const deploysOnCharge = useMemo(() => deploysOnEjectionCharge(tree), [tree]);
   const includedMotor = useMemo(() => batchIncludedMotorCaution(tree, `“${MOTOR_PICKER_LABEL}”`), [tree]);
   const disclosure = useMemo(() => batchMountDisclosure(tree, mounts, sel, assignedMotors, assignedMountMotors, assignedMotorIds,
-    assignedIgnitions, targetIds, refusedMountIds, includeSingles, unmatchedRefs),
-  [tree, mounts, sel, assignedMotors, assignedMountMotors, assignedMotorIds, assignedIgnitions, targetIds, refusedMountIds, includeSingles, unmatchedRefs]);
+    assignedIgnitions, targetIds, refusedMountIds, includeSingles, unmatchedRefs, ringChoice),
+  [tree, mounts, sel, assignedMotors, assignedMountMotors, assignedMotorIds, assignedIgnitions, targetIds, refusedMountIds, includeSingles, unmatchedRefs, ringChoice]);
   const selectableRingSplits = useMemo(() => batchRingSplits(tree, ringSubset ?? matchingMounts), [tree, ringSubset, matchingMounts]);
   const ringSplits = useMemo(() => allMatching ? batchRingSplits(tree, targets) : null, [tree, allMatching, targets]);
   const clusterSplit = useMemo<BatchSplit | null>(() => allMatching ? ringSplits?.halves ?? null
@@ -1211,14 +1212,15 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
         )}
         {nozzleStages.map(stage => (
           <p key={stage.id} className="comp-stats batch-nozzle" style={{ margin: '4px 0 0' }}>
-            Next sweep: {stage.exitDiameterM === 0 ? 'Nozzle OFF (typed)' : 'Typed nozzle exit'} under {noteText(stage.name)}.
-            {nozzleMotorName
+            {typedExitApplies(stage.exitDiameterM, false)
+              ? <>Next sweep: Nozzle OFF (typed) under {noteText(stage.name)}. Nozzle effects are off for this stage in every row.</>
+              : <>Next sweep: Typed nozzle exit under {noteText(stage.name)}.{nozzleMotorName
               ? ` This setting applies to rows that fly ${nozzleMotorName} on every target mount.`
               : matchingMixedNozzle
                 ? ' No same-motor row can use this setting. A mixed row uses it if it matches the motor on every target mount.'
                 : targetIds.some(id => assignedMotors[id])
                   ? ' This setting applies to no row because the target mounts do not all hold the same listed motor.'
-                  : ' This setting applies only to rows that fly the motor loaded on every target mount, and none is loaded.'}
+                  : ' This setting applies only to rows that fly the motor loaded on every target mount, and none is loaded.'}</>}
           </p>
         ))}
         {includedMotor && (

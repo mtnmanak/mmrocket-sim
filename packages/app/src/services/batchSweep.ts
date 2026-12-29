@@ -18,7 +18,7 @@ import { noteField, noteNameSample, noteText } from './noteField.js';
 import { exNozzleEntry, loadNozzleDb, nozzleForMountedEx, nozzleForMotorId, publishedThroatSync } from './nozzleDb.js';
 import { exToMotorSpec, requireListedExMotor, type ExMotor } from './exMotors.js';
 import { includedMotorFigures } from './statedLaunchWeight.js';
-import { configurationMotorLabel, displayDesignation, displayMotorManufacturer, fitsMount, flownMotorLabel, getCatalogue, legacyMotorLabel, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
+import { configurationMotorLabel, displayDesignation, displayMotorManufacturer, fitsMount, flownMotorLabel, getCatalogue, getCatalogueOverlay, legacyMotorLabel, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
 import { labelCatalogue, loadoutMotorNames, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
 import { batchLoadoutText, keptBatchMotorLabels, mountLoadoutGroups, mountLoadoutText, namedBatchMounts, nonFlightDelayLabels, recordedExManufacturer, validBatchMounts } from './batchLoadout.js';
 import { delayPolicy, policyDelayOptions } from './motorDelayPolicy.js';
@@ -307,12 +307,18 @@ export interface BatchWeighed {
   deltaKg: number;
 }
 
+/** A zero switches the stage off; a positive override belongs to its loaded motors. */
+export function typedExitApplies(typed: number | null, matchesLoaded: boolean): boolean {
+  return typed === 0 || (typed !== null && matchesLoaded);
+}
+
 /**
  * THE STAGE EXIT ONE BATCH CANDIDATE FLIES, as one equivalent nozzle — pure, so
  * the headline behaviour of this dialog has a test that would fail if it broke.
  *
- * Two rules, in order:
+ * Three rules, in order:
  *
+ *  0. A typed ZERO switches the stage off for every candidate, as Launch keeps it.
  *  1. If the user has TYPED an exit under the stage and this candidate is the
  *     motor still loaded on the mount being swept, that row flies THEIR number.
  *     The field is already the whole stage's equivalent, so it is used as-is.
@@ -347,7 +353,7 @@ export function batchStageExit(input: {
   loadedIdOnTarget: string | undefined;
 }): number | null {
   const { candidateId, count, ownExitM, otherParts, typedStageExitM, loadedIdOnTarget } = input;
-  if (typedStageExitM !== null && loadedIdOnTarget && candidateId === loadedIdOnTarget) {
+  if (typedExitApplies(typedStageExitM, !!loadedIdOnTarget && candidateId === loadedIdOnTarget)) {
     return typedStageExitM;
   }
   return equivalentExitDiameterM([...(input.candidateParts ?? (count > 0 ? [{ count, exitDiameterM: ownExitM }] : [])), ...otherParts]);
@@ -766,7 +772,7 @@ export interface BatchSweepHooks {
 
 /** What a test swaps out: the network, the lazy nozzle table, and the yield to the browser. */
 export interface BatchSweepDeps {
-  fetchSpec: (motor: TcMotor, ejectionDelay: number, signal?: AbortSignal) => Promise<MotorSpec>;
+  fetchSpec: (motor: TcMotor, ejectionDelay: number, signal?: AbortSignal, options?: Parameters<typeof fetchMotorSpec>[3]) => Promise<MotorSpec>;
   nozzleFor: typeof nozzleForMotorId;
   /** Lets the progress bar paint between flights. */
   yieldToUi: () => Promise<void>;
@@ -843,6 +849,8 @@ async function runOwnedBatchSweep(
   const safetyLimits = normalizeSafetyLimits(input.safetyLimits);
   const units = { ...(input.units ?? INITIAL_UNITS) };
   const sweepCatalogue = getCatalogue();
+  const sweepOverlay = getCatalogueOverlay();
+  const sweepLabelCatalogue = labelCatalogue();
   const {
     fetchSpec = fetchMotorSpec,
     // One catalogue for the whole sweep: an update that lands halfway must not withhold the exit of a listed row.
@@ -1051,31 +1059,22 @@ async function runOwnedBatchSweep(
       exitDiameterM: (await keptExitFor(m.id, overrideFor(assignedMotorIds, m.id))) ?? null,
     }))) : [];
 
-  /*
-   * The one case where the database is not the answer: the user has typed
-   * their own exit over the published one, and the candidate IS the motor
-   * they typed it for. Then that row flies what they typed — which is what
-   * keeps the nozzle value the same in both places, including for a
-   * machined-out nozzle the app cannot look up. Flight parity also needs
-   * matching ignition, delays, retained motors and other flight inputs.
-   * The field is already the whole stage's equivalent, so it is used as-is.
-   */
+  // The field stores the whole stage's equivalent exit, including explicit OFF.
   const typedStageExitM = (() => {
-    // Zero is explicit OFF for the loaded candidate, not missing data to
-    // replace with its published exit (audit 2026-10-11, S7a-1).
     const st = findNode(tree, stageIdOfTarget);
     const value = st ? numOrNull(st, 'nozzleExitDiameter') : null;
     return value !== null && value >= 0 ? value : null;
   })();
   const loadedIdOnTarget = targets.every(m => overrideFor(assignedMotorIds, m.id) === overrideFor(assignedMotorIds, target.id))
     ? overrideFor(assignedMotorIds, target.id) : undefined;
-  // Batch allows one stage. A hand load keeps explicit OFF and keeps a positive exit on an empty stage.
-  const classicKeepsTyped = !kbf && typedStageExitM !== null && (typedStageExitM === 0
-    || !mounts.some(m => overrideFor(assignedMotors, m.id) !== undefined && !input.refusedMountIds?.includes(m.id) && !refused.has(m.id)));
+  const candidateKeepsTyped = (id: string) => typedExitApplies(typedStageExitM, id === loadedIdOnTarget);
+  // A hand load onto an empty stage keeps a positive exit. Classic stores it in the design key.
+  const classicKeepsTyped = !kbf && typedStageExitM !== null
+    && !mounts.some(m => overrideFor(assignedMotors, m.id) !== undefined && !input.refusedMountIds?.includes(m.id) && !refused.has(m.id));
 
   /** Match Launch's resolved design key while keeping Classic EB's flight nozzle-free. */
   const classicKeyTree = async (base: RocketTree, assigned: readonly [string, MountMotor][], keepTyped: boolean) => {
-    if (stageIdOfTarget === '' || classicKeepsTyped || (keepTyped && typedStageExitM !== null)) return tree;
+    if (stageIdOfTarget === '' || classicKeepsTyped || keepTyped) return tree;
     const automatic = typedStageExitM === null ? base : applyStageNozzles(base, { [stageIdOfTarget]: null });
     const loadout = stageMotors(automatic, assigned, [...refused]);
     const motorIds = new Set(loadout.flatMap(stage => stage.motors.map(m => m.motorId)));
@@ -1128,9 +1127,9 @@ async function runOwnedBatchSweep(
     kbf ? batchStageExit({
       candidateId: e.motorId,
       count,
-      ownExitM: count > 0 && (typedStageExitM === null || e.motorId !== loadedIdOnTarget)
+      ownExitM: count > 0 && !candidateKeepsTyped(e.motorId)
         && !multiple && !unlitTarget(target.id) ? (await pickedExitFor(target.id, { entry: e, spec })) ?? null : null,
-      ...(multiple && (typedStageExitM === null || e.motorId !== loadedIdOnTarget) ? {
+      ...(multiple && !candidateKeepsTyped(e.motorId) ? {
         candidateParts: await Promise.all(targets.filter(m => !unlitTarget(m.id)).map(async m => ({
           count: m.motorCount, exitDiameterM: (await pickedExitFor(m.id, { entry: e, spec })) ?? null,
         }))),
@@ -1147,7 +1146,7 @@ async function runOwnedBatchSweep(
   const deploysOnCharge = deploysOnEjectionCharge(tree);
 
   // Keep distinguishing prefixes even when the filters leave only one member of a catalogue clash.
-  const catalogueById = new Map(labelCatalogue().map(m => [m.motorId, m]));
+  const catalogueById = new Map(sweepLabelCatalogue.map(m => [m.motorId, m]));
   for (const candidate of curveEntries) catalogueById.set(candidate.motorId, candidate);
   const catalogue = [...catalogueById.values()];
   // @atestani, TRF #162, 2026-10-06: maker display must not rewrite exported runs.
@@ -1298,7 +1297,7 @@ async function runOwnedBatchSweep(
         delayPolicyMotor: l.entry,
       };
       if (unlit) meta.autoDelay = false;
-      const label = motorLabel(l.entry, l.spec.ejectionDelay, meta);
+      const label = motorLabel(l.entry, l.spec.ejectionDelay, meta, sweepCatalogue);
       assigned.push([l.mountId, {
         spec: l.spec, label, meta: { ...meta, label },
         ignition,
@@ -1315,7 +1314,7 @@ async function runOwnedBatchSweep(
         .map(m => [m.id, displayNames.get(m.id!) ?? mountName(m)])]);
     const flight = await flyLaunch(rocket, {
       assigned, tree: probeTree, adviseFixedDelays,
-      candidateDelayEntries: new Map(legs.map(l => [l.mountId, l.entry])),
+      candidateDelayEntries: new Map(legs.map(l => [l.mountId, l.entry])), motorCatalogue: catalogue,
       refusedMountIds: [...refused], hardware: undefined, primaryMountId: legs[0]!.mountId,
       mountNames,
       simOptions: simOpts, aeroMode, supersonic: model === 'supersonic',
@@ -1405,7 +1404,8 @@ async function runOwnedBatchSweep(
       return exToMotorSpec(requireListedExMotor(entry.designation,
         exLibrary.listed.get(entry.motorId), exLibrary.current.get(entry.motorId)), delay);
     }
-    return cacheOnly ? fetchMotorSpec(entry, delay, signal, { cacheOnly }) : fetchSpec(entry, delay, signal);
+    return cacheOnly ? fetchMotorSpec(entry, delay, signal, { cacheOnly, overlay: sweepOverlay })
+      : fetchSpec(entry, delay, signal, { overlay: sweepOverlay });
   };
   const specFor = (entry: BatchCandidate): Promise<MotorSpec> => {
     const key = batchCandidateKey(entry);
@@ -1447,10 +1447,11 @@ async function runOwnedBatchSweep(
       // for a motor with no published exit — about two thirds of a 54 mm
       // sweep — which gets the nozzle-free handle and today's numbers.
       const exitM = await exitForCandidate(entry, spec, firingTargetCount);
+      const keepTypedExit = candidateKeepsTyped(entry.motorId);
       const keyTree = kbf && stageIdOfTarget !== '' && (exitM !== null || typedStageExitM !== null)
         ? applyStageNozzles(tree, { [stageIdOfTarget]: exitM }) : tree;
       const picks = new Map(targets.map(m => [m.id, { entry, spec }]));
-      const weights = await weightsFor(sweepTree, picks, entry.motorId === loadedIdOnTarget && typedStageExitM !== null);
+      const weights = await weightsFor(sweepTree, picks, keepTypedExit);
       const throats = await throatsFor(sweepTree, exitM, weights, picks);
       const { rocket, flownRecovery } = sweepHandle(exitM, weights, throats);
       const f = await flyLegs(rocket,
@@ -1459,16 +1460,16 @@ async function runOwnedBatchSweep(
           entry,
           spec: batchFlownSpec(entry, spec, m.id, weighed),
           meta: {
-            label: motorLabel(entry, flown.ejectionDelay, { autoDelay }),
+            label: motorLabel(entry, flown.ejectionDelay, { autoDelay }, sweepCatalogue),
             manufacturer: entry.manufacturerAbbrev,
             motorId: entry.motorId,
             ...(entry.motorId.startsWith('ex:') ? { exMotorId: entry.motorId } : {}),
           },
           noListedDelay: listsNoDelay(entry),
-        })), tree, undefined, designMountNames, entry.motorId === loadedIdOnTarget && typedStageExitM !== null);
+        })), tree, undefined, designMountNames, keepTypedExit);
       const appliedWeighed = weighed && targetIds.includes(weighed.mountId) && isWeighedCandidate(entry, weighed);
       const carriedWeighing = appliedWeighed && f.delayResolution.mounts.some(mount => mount.mountId === weighed.mountId);
-      const physicsComponents = (kbf ? keyTree : await classicKeyTree(tree, f.assigned, entry.motorId === loadedIdOnTarget)).components;
+      const physicsComponents = (kbf ? keyTree : await classicKeyTree(tree, f.assigned, keepTypedExit)).components;
       const provenance = provenanceKeyOf({
         physicsKey: physicsKeyOf(physicsComponents), physicsComponents,
         tree: withFlownNozzleThroats(withFlownNozzleWeights(keyTree, weights), throats),
@@ -1485,7 +1486,7 @@ async function runOwnedBatchSweep(
       const motorDisplayName = batchFlownName(entry, f.flownDelay, catalogue);
       const displayMaker = displayMotorManufacturer(entry);
       const run = buildSimRun({
-        unresolvedMotors,
+        unresolvedMotors, motorCatalogue: catalogue,
         flownCurves: curveReportsFor(f, batchMounts, candidateEntries),
         ...(input.measuredDryMassKg === null ? { unweighed: carriedWeighing || f.retainedWeighing ? 'airframe' : 'pad' } : {}),
         motorDisplayName,
@@ -1506,7 +1507,7 @@ async function runOwnedBatchSweep(
         info,
         motor: { ...flown, ejectionDelay: f.flownDelay },
         meta: {
-          label: motorLabel(entry, f.flownDelay, { autoDelay: f.autoDelay }),
+          label: motorLabel(entry, f.flownDelay, { autoDelay: f.autoDelay }, sweepCatalogue),
           manufacturer: entry.manufacturerAbbrev,
           motorId: entry.motorId,
           delayPolicyMotor: entry,
@@ -1659,7 +1660,8 @@ async function runOwnedBatchSweep(
         })));
         const matchesLoaded = split.mountGroups && groups.every((ids, k) =>
           ids.every(id => overrideFor(assignedMotorIds, id) === entries[k]!.motorId));
-        const exitM = !kbf ? null : matchesLoaded && typedStageExitM !== null ? typedStageExitM
+        const keepTypedExit = typedExitApplies(typedStageExitM, matchesLoaded === true);
+        const exitM = !kbf ? null : keepTypedExit ? typedStageExitM
           : equivalentExitDiameterM([...(await comboParts()).filter(p => p.count > 0), ...otherParts]);
         // Group mount ids are temporary flight machinery, not a design edit.
         const keyTree = kbf && stageIdOfTarget !== '' && (exitM !== null || typedStageExitM !== null)
@@ -1670,7 +1672,7 @@ async function runOwnedBatchSweep(
         const appliedWeighed = split.mountGroups?.some((ids, k) => mixedGroupUsesWeighing(entries[k]!, ids, weighed)) ?? false;
         const picks = new Map(groups.flatMap((ids, k) => ids.map(id => [id, { entry: entries[k]!, spec: specs[k]! }] as const)));
         const weights = await weightsFor(split.tree, picks,
-          !!matchesLoaded && typedStageExitM !== null, split.mountGroups ? undefined : target.id);
+          keepTypedExit, split.mountGroups ? undefined : target.id);
         const { rocket, flownRecovery } = comboHandle(exitM, weights,
           await throatsFor(split.tree, exitM, weights, picks, split.mountGroups ? undefined : target.id));
         const f = await flyLegs(rocket,
@@ -1679,16 +1681,16 @@ async function runOwnedBatchSweep(
             entry: entries[k]!,
             spec: split.mountGroups ? batchFlownSpec(entries[k]!, specs[k]!, id, weighed) : specs[k]!,
             meta: {
-              label: motorLabel(entries[k]!, specs[k]!.ejectionDelay, { autoDelay }),
+              label: motorLabel(entries[k]!, specs[k]!.ejectionDelay, { autoDelay }, sweepCatalogue),
               manufacturer: entries[k]!.manufacturerAbbrev,
               motorId: entries[k]!.motorId,
               ...(entries[k]!.motorId.startsWith('ex:') ? { exMotorId: entries[k]!.motorId } : {}),
             },
             noListedDelay: listsNoDelay(entries[k]!),
           }))),
-          split.tree, split.mountGroups ? undefined : target.id, splitMountNames, !!matchesLoaded && typedStageExitM !== null);
+          split.tree, split.mountGroups ? undefined : target.id, splitMountNames, keepTypedExit);
         const manuf = [...new Set(entries.map((e) => e.manufacturerAbbrev))].join('+');
-        const physicsComponents = (kbf ? keyTree : await classicKeyTree(split.tree, f.assigned, matchesLoaded === true)).components;
+        const physicsComponents = (kbf ? keyTree : await classicKeyTree(split.tree, f.assigned, keepTypedExit)).components;
         const provenance = provenanceKeyOf({
           physicsKey: physicsKeyOf(physicsComponents), physicsComponents,
           tree: withFlownNozzleWeights(keyTree, weights),
@@ -1707,7 +1709,7 @@ async function runOwnedBatchSweep(
         const { mounts: batchMounts, motors: recordedMotors } = batchMountsFor(split.tree, candidateEntries,
           f.delayResolution.mounts, splitMountNames, f.res, split.mountGroups ? undefined : target.id);
         const run = buildSimRun({
-          unresolvedMotors,
+          unresolvedMotors, motorCatalogue: catalogue,
           flownCurves: curveReportsFor(f, batchMounts, candidateEntries),
           ...(input.measuredDryMassKg === null ? { unweighed: appliedWeighed || f.retainedWeighing ? 'airframe' : 'pad' } : {}),
           maxFlightTimeS: flownMaxFlightTimeS(launch),

@@ -13,11 +13,11 @@ export interface TumbleRunEvidence {
 const SHORT_FALL_S = 0.5;
 
 /**
- * The run-level reach of the kernel's tumble gate (TUMBLE-GATE-1). It can only take a tumble AWAY, so a
- * flight without one is bit-identical. A separated branch records its tumble, and so does the main
- * flight when the design has no recovery device. Otherwise the main flight's tumble is not recorded: it
- * can lie only between apogee and the first opening, so a run counts as reached when that gap is long or
- * when no opening is on record. A run that never came over the top cannot have fallen.
+ * The run-level reach of the kernel's tumble gate (TUMBLE-GATE-1). A flight in which nothing tumbled is
+ * bit-identical. A separated branch records its tumble, and so does the main flight when the design has no
+ * recovery device. Otherwise the main flight's tumble is not recorded; the gate acts on a rocket that
+ * falls, so a run counts as reached when its fall before the first opening is long or when no opening is on
+ * record. This names more runs than really change: a saved run does not say whether the gate applies.
  */
 export function tumbleGateRunReached(run: TumbleRunEvidence): boolean {
   if (run.branches?.some(branch => branch.tumbles === true)) return true;

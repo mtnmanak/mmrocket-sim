@@ -477,7 +477,7 @@ describe('flight-data bundle', () => {
       { ...delayResolution.mounts[0]!, mountPath: reportedPath, motorId: 'upper', count: 1 },
       { ...delayResolution.mounts[1]!, mountPath: launchPath, motorId: 'lower', count: 1 },
     ];
-    const selected = { ...run, mountPath: launchPath, motorId: 'upper', delayMountId: 'sustainer',
+    const selected = { ...run, mountPath: launchPath, motorId: 'upper', delayMountId: 'sustainer', cantedFins: true,
       delayResolution: { ...delayResolution, mounts } };
     const files = filesOf({ ...input(), run: selected });
     const table = runsToTable([selected]);
@@ -492,8 +492,9 @@ describe('flight-data bundle', () => {
     expect.soft(exported.delayResolution.mounts.map(({ mountPath, motorId }: typeof mounts[number]) => ({ mountPath, motorId })))
       .toEqual([{ mountPath: reportedPath, motorId: 'upper' }, { mountPath: launchPath, motorId: 'lower' }]);
     const [header, row] = strFromU8(files['run.csv']!).split('\n');
-    expect.soft(header?.split(',').at(-1)).toBe('Motor ID scope');
-    expect.soft(row).toMatch(/,Diameter and Motor ID: reported motor; Mount path: launch mount$/);
+    expect.soft(header?.split(',').slice(-2)).toEqual(['Roll rate note', 'Motor ID scope']);
+    expect.soft(header?.split(',')).toContain('Max roll rate (r/s)');
+    expect.soft(row).toMatch(/,rough estimate for canted fins,Diameter and Motor ID: reported motor; Mount path: launch mount$/);
     const manifest = JSON.parse(strFromU8(files['manifest.json']!));
     const description = manifest.files.find((f: { path: string }) => f.path === 'run.json').description;
     expect.soft(description).toContain('motorId identifies the reported motor');

@@ -47,23 +47,33 @@ public class BasicEventSimulationEngine implements SimulationEngine {
 	private final static double THRUST_TUMBLE_CONDITION = 0.01;
 
 	// PATCH (TUMBLE-GATE-1, see patches/LEDGER.md): the two angles of attack at which
-	// staysNoseFirst() asks for the CP, and the lowest Mach number it asks at.
+	// staysNoseFirst() asks for the CP, the lowest Mach number it asks at broadside, how far
+	// behind the CG the broadside CP of a separated stage must lie (in reference lengths), and
+	// the roll planes.
 	private static final double GATE_SMALL_AOA = 1e-4;
 	private static final double GATE_BROADSIDE_AOA = Math.PI / 2;
 	private static final double GATE_MIN_MACH = 0.05;
+	private static final double GATE_STAGE_BROADSIDE_ARM = 0.5;
+	private static final int GATE_ROLL_PLANES = 8;
 
 	/**
 	 * PATCH (TUMBLE-GATE-1, see patches/LEDGER.md): true for an airframe that the air turns
-	 * nose first nearly head-on and broadside: its CP is behind its CG at both angles. Such a
-	 * branch does not settle into a tumble; it comes down nose first. False whenever a number is missing, so the detector's verdict then stands.
-	 * Mass and Mach are the recorded row's, the CP is worked out for the present configuration.
+	 * nose first nearly head-on and broadside: its CP is behind its CG at a small angle of
+	 * attack and at 90 deg, whichever side faces the wind. Such a branch does not settle into
+	 * a tumble; it comes down nose first. The CP at 90 deg is an estimate. With a nose cone it
+	 * lies too far forward (the kernel keeps the nose's lift there), so 0 is a careful limit;
+	 * a separated stage has no nose and must pass by half a caliber. False whenever a number
+	 * is missing, so the detector's verdict then stands. Mass and Mach are the recorded row's,
+	 * the CP is worked out for the present configuration.
 	 */
 	private boolean staysNoseFirst(FlightDataBranch branch) {
-		return cpBehindCG(branch, GATE_SMALL_AOA, 0) && cpBehindCG(branch, GATE_BROADSIDE_AOA, GATE_MIN_MACH);
+		return cpBehindCG(branch, GATE_SMALL_AOA, 0, 0)
+				&& cpBehindCG(branch, GATE_BROADSIDE_AOA, GATE_MIN_MACH,
+						currentStatus.isSeparatedStage() ? GATE_STAGE_BROADSIDE_ARM : 0);
 	}
 
 	/** SymmetricComponentCalc scales body lift down below Mach 0.05 past 45 deg, hence minMach. */
-	private boolean cpBehindCG(FlightDataBranch branch, double aoa, double minMach) {
+	private boolean cpBehindCG(FlightDataBranch branch, double aoa, double minMach, double minArm) {
 		final double mach = branch.getLast(FlightDataType.TYPE_MACH_NUMBER);
 		final double cg = branch.getLast(FlightDataType.TYPE_CG_LOCATION);
 		if (!(mach > 0) || Double.isNaN(cg))
@@ -72,10 +82,18 @@ public class BasicEventSimulationEngine implements SimulationEngine {
 		final FlightConditions conditions = new FlightConditions(configuration);
 		conditions.setMach(Math.max(mach, minMach));
 		conditions.setAOA(aoa);
-		// A WarningSet of its own: this is a question about the shape, not a moment of the flight.
-		final Coordinate cp = currentStatus.getSimulationConditions().getAerodynamicCalculator()
-				.getCP(configuration, conditions, new WarningSet());
-		return cp.weight > 0 && cp.x > cg;
+		final double least = cg + minArm * conditions.getRefLength();
+		// One or two fins, or one or two finned pods, move the CP with the side that faces the
+		// wind. Lift repeats after half a turn. Three or more equal fins give the same CP throughout.
+		for (int i = 0; i < GATE_ROLL_PLANES; i++) {
+			conditions.setTheta(i * Math.PI / GATE_ROLL_PLANES);
+			// A WarningSet of its own: this is a question about the shape, not a moment of the flight.
+			final Coordinate cp = currentStatus.getSimulationConditions().getAerodynamicCalculator()
+					.getCP(configuration, conditions, new WarningSet());
+			if (!(cp.weight > 0) || !(cp.x > least))
+				return false;
+		}
+		return true;
 	}
 	
 	private SimulationStepper currentStepper;
@@ -340,9 +358,9 @@ public class BasicEventSimulationEngine implements SimulationEngine {
 
 					// PATCH (TUMBLE-GATE-1): under thrust the detector's verdict always stands, so
 					// a rocket that turns over while its motor burns is stopped as before.
-					if (tumbling && (((RK4SimulationStepper) flightStepper)
-							.calculateEventThrust(currentStatus) > THRUST_TUMBLE_CONDITION
-							|| !staysNoseFirst(branch))) {
+					// The thrust is asked last: the question adds to the nozzle fade's step counters.
+					if (tumbling && (!staysNoseFirst(branch) || ((RK4SimulationStepper) flightStepper)
+							.calculateEventThrust(currentStatus) > THRUST_TUMBLE_CONDITION)) {
 						currentStatus.addEvent(new FlightEvent(FlightEvent.Type.TUMBLE, currentStatus.getSimulationTime()));
 					} else if (aoa > stallAngle
 							&& !currentStatus.isSeparatedStage()

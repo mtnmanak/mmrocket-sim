@@ -1,5 +1,5 @@
 {
-  "version": "0.282",
+  "version": "0.284",
   "released": "2026-12-28",
-  "note": "More exact labels in Batch simulate and Saved simulations, the full mass of pods, strap-ons and clusters in the Design panel, and a corrected user guide. No flight changes."
+  "note": "A nose-heavy rocket that falls without recovery now comes down nose first and fast in calm air too, instead of tumbling slowly. Flights in which a parachute or streamer opens at apogee do not change."
 }

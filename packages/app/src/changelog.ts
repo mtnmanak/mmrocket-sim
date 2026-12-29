@@ -40,6 +40,45 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.284",
+    "date": "2026-12-28",
+    "title": "Rockets that fall without recovery: a truer landing speed",
+    "summary": [
+      "A nose-heavy rocket whose recovery does not open now comes down nose first and fast in calm air too. Before, the app let it tumble down slowly there, and only wind showed the fast fall.",
+      "This can raise the landing speed several times over. It can also raise the opening speed if a parachute opens long after apogee. Check such designs again before you fly.",
+      "Flights in which a parachute or streamer opens at apogee do not change. None of our test files with an opening device changed.",
+      "Small boosters that are built to tumble still tumble."
+    ],
+    "items": [
+      "TUMBLING. Without an open parachute or streamer, a rocket either tumbles down sideways, which is slow, or comes down nose first, which is fast. The app decided that only by how long the rocket stayed sideways to the air. In calm air every rocket does that for a moment after apogee, so even a nose-heavy one was taken for a tumbling one. Now the app also looks at the rocket itself: if its center of pressure stays behind its center of gravity even when the air comes from the side, it does not tumble while no motor gives thrust. A separated stage needs a margin of half a caliber for that. A small test rocket now lands at 57 m/s in calm air instead of 12 m/s, the same as in a light wind before and now.",
+      "WHO IS AFFECTED. Rockets and separated stages that fall without recovery, mostly in calm air or light wind. @@FILES@@",
+      "LATE PARACHUTES. If a nose-heavy rocket falls for some seconds before its first parachute opens, for example with only a main at low altitude, it can now be much faster when it opens. That is the case to check first.",
+      "MOTORS THAT LIGHT LATE. A motor that lights while the rocket is falling now burns in the simulation. Before, a tumbling rocket ignored it. If the rocket is still sideways at that moment, the flight stops with an explanation.",
+      "BOOSTERS. Light boosters with their fins at the end, as in small kits, still tumble as before.",
+      "AN ESTIMATE. The rule is the app's own; desktop OpenRocket does not have it. It rests on a calculated center of pressure at 90 degrees, and there is no recorded flight to check it against yet. The new landing speed is the more careful of the two.",
+      "SAVED FLIGHTS. A saved flight reads Changed if one of its stages tumbled, if it had no opening, or if it fell for more than half a second before the first one. Most of these flights give the same numbers when you fly them again."
+    ]
+  },
+  {
+    "version": "0.283",
+    "date": "2026-12-28",
+    "title": "Batch simulate: a nozzle exit of 0, rings of tubes, and one steady heading",
+    "summary": [
+      "If a stage's nozzle exit is 0, Batch simulate now switches the nozzle effects off for every motor in the list, as Launch does. You can have typed the 0, and many RASAero files carry one. Heights in such a batch can change.",
+      "Batch offers a ring of four or six motor tubes on its own, even if the same size of tube is used elsewhere in the stage.",
+      "Motor tubes whose bores differ by exactly 0.5 mm now count as matching, as the guide says.",
+      "The run table always has the heading Max roll rate (r/s). The remark about canted fins has a column of its own."
+    ],
+    "items": [
+      "NOZZLE EXIT 0 IN A BATCH. A nozzle exit of 0 means that nozzle effects are off for that stage. Batch simulate did that only for the motor that was loaded and flew the other motors with the exits it knows for them, so the same motor could give another height in Batch than with Launch. Now 0 counts for every row, also in mixed batches, and the dialog says so. This also concerns RASAero files: if a file gives no nozzle exit above 0, the app can open it with 0, and says so. In one test file with the default launch conditions the K250-LW goes from 4,731 to 4,589 m and the K1275R from 5,168 to 5,104 m in Rogers Kbf. Classic does not use nozzle exits, so nothing changes there. A typed exit above 0 still counts only for the motor it belongs to.",
+      "RINGS OF MOTOR TUBES. For four or six separate tubes on one ring, Batch can fly mixed motors or only the ring. Apart from one centre tube, any other tube with the same bore in the stage prevented that. Now Batch offers the ring of the tube you chose, whatever other tubes there are. If that tube fits more than one ring, it says so instead of guessing.",
+      "EXACTLY 0.5 MM. Tubes whose bores differ by exactly 0.5 mm could be left out of Use all matching mounts because of a rounding error. They now count, also for a ring. 0.51 mm is still too much.",
+      "CATALOGUE UPDATE DURING A BATCH. If a catalogue update arrives while a batch runs, the whole batch now keeps the thrust curves of the catalogue it started with. Before, a motor added by an update could fly with the new curve and the old data.",
+      "RUN TABLE. As soon as one flight with canted fins was in the list, the heading Max roll rate (r/s) got longer, for all rows. It now stays the same, so programs that read the table find it. The remark is in a new column, Roll rate note, which appears only if a flight has canted fins.",
+      "NO OTHER FLIGHT CHANGES. Launch gives exactly the same numbers as before."
+    ]
+  },
+  {
     "version": "0.282",
     "date": "2026-12-28",
     "title": "Batch simulate, saved flights and the user guide: more exact",

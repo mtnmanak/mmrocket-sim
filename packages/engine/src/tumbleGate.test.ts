@@ -75,9 +75,57 @@ describe('an airframe that turns nose first even broadside does not tumble', () 
     expect(light.flight.summary.groundHitVelocity!).toBeLessThan(0.4 * heavy.flight.summary.groundHitVelocity!);
   }, 60_000);
 
+  it('a small booster that only just turns nose first still tumbles after it separates', () => {
+    // 14 g, 18 mm tube, a spent B6-0: broadside its CP lies 6 mm behind its CG, a third of a caliber.
+    const tube = { outerRadius: 0.00935, thickness: 0.00033, density: 680 };
+    const mountTube = (id: string) => ({ type: 'innertube', id, length: 0.07, outerRadius: 0.00892, thickness: 0.0002,
+      density: 680, motorMount: true, position: { method: 'bottom', offset: 0 } });
+    const fins = (o: object) => ({ type: 'trapezoidfinset', crossSection: 'square', position: { method: 'bottom', offset: 0 }, ...o });
+    const input = { name: 'Small booster', components: [
+      { type: 'stage', name: 'Sustainer', children: [
+        { type: 'nosecone', shape: 'ellipsoid', length: 0.05588, aftRadius: 0.00935, thickness: 0.0015, density: 130 },
+        { type: 'bodytube', length: 0.2265, ...tube, children: [mountTube('upper'),
+          fins({ finCount: 3, rootChord: 0.06127, tipChord: 0.03619, sweep: 0.033, height: 0.04901, thickness: 0.0016, density: 130 }),
+          { type: 'parachute', diameter: 0.3, cd: 0.8, deployEvent: 'ejection' }] }] },
+      { type: 'stage', name: 'Booster', separationEvent: 'ejection', separationDelay: 0, children: [
+        { type: 'bodytube', length: 0.07374, ...tube, children: [mountTube('lower'),
+          fins({ finCount: 4, rootChord: 0.04509, tipChord: 0.02935, sweep: 0.03133, height: 0.03125, thickness: 0.0024, density: 150 }),
+          { type: 'tubecoupler', length: 0.025, outerRadius: 0.00902, thickness: 0.0005, density: 680,
+            position: { method: 'top', offset: -0.012 } }] }] },
+    ] } as unknown as RocketTree;
+    const curve = [0, 0.03, 0.18, 0.25, 0.75, 0.83, 0.86];
+    const b6 = (loaded: number, ejectionDelay: number): MotorSpec => ({ designation: 'B6', diameter: 0.018, length: 0.07,
+      times: curve, thrusts: [0, 2, 12, 5, 4.6, 4.2, 0], masses: curve.map((t) => loaded - 0.0056 * t / 0.86), cgX: 0.035, ejectionDelay });
+    const r = OrkRocket.buildTree(input);
+    r.setMotorById('lower', b6(0.0158, 0));
+    r.setMotorById('upper', b6(0.0182, 6));
+    const f = r.simulate({ launchRodLength: 0.9, windAverage: 0, windStdDeviation: 0, randomSeed: 6, series: 'full', maxTime: 60 });
+    const booster = f.branches!.find((b) => b.name === 'Booster')!;
+    expect(booster.events.map((e) => e.type)).toContain('TUMBLE');
+    expect(booster.events.map((e) => e.type)).toContain('GROUND_HIT');
+  }, 60_000);
+
+  it('two fins are judged from every side, whichever way they point', () => {
+    // At 90 degrees of roll the two fins stand edge-on and the CP lies far ahead of the CG.
+    const flights = [Math.PI / 4, Math.PI / 2].map((rotation) => {
+      const input = tree(0.05);
+      const fins = input.components[1]!.children![0]!;
+      Object.assign(fins, { finCount: 2, rotation });
+      const r = OrkRocket.buildTree(input);
+      r.setMotorById('mount', motor);
+      const arm = (theta: number) => r.forceSamples([0.06], Math.PI / 2, 0, 0, 0, undefined, theta)[0]![0]!;
+      const arms = [0, 1, 2, 3].map(i => arm(i * Math.PI / 4));
+      return { spread: Math.max(...arms) - Math.min(...arms), flight: r.simulate({ launchRodLength: 1, windAverage: 0,
+        windStdDeviation: 0, randomSeed: 0x3183, timeStep: 0.01, maxTime: 200, series: 'full' }) };
+    });
+    expect(flights[0]!.spread, 'precondition: the side matters').toBeGreaterThan(0.005);
+    // Asked from one side only, the rule would let one of these two come down nose first.
+    for (const { flight } of flights) expect(has(flight, 'TUMBLE')).toBe(true);
+  }, 60_000);
+
   it('under thrust the detector still stops the flight: a motor lit while the rocket falls broadside', () => {
     // The gate lets the falling rocket through; the late motor lights before it has swung round.
-    const input = tree(0.03);
+    const input = tree(0.05);
     const body = input.components[1]!;
     body.children!.push({ type: 'innertube', id: 'late', length: 0.07, outerRadius: 0.0095, thickness: 0.0005,
       motorMount: true, position: { method: 'bottom', offset: 0 } } as never);

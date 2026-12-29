@@ -50643,10 +50643,21 @@ iocs_BasicEventSimulationEngine__init_ = () => {
     return var_0;
 },
 iocs_BasicEventSimulationEngine_staysNoseFirst = ($this, $branch) => {
-    return iocs_BasicEventSimulationEngine_cpBehindCG($this, $branch, 1.0E-4, 0.0) && iocs_BasicEventSimulationEngine_cpBehindCG($this, $branch, 1.5707963267948966, 0.05) ? 1 : 0;
+    let var$2, var$3;
+    a: {
+        if (iocs_BasicEventSimulationEngine_cpBehindCG($this, $branch, 1.0E-4, 0.0, 0.0)) {
+            var$2 = !$this.$currentStatus.$isSeparatedStage() ? 0.0 : 0.5;
+            if (iocs_BasicEventSimulationEngine_cpBehindCG($this, $branch, 1.5707963267948966, 0.05, var$2)) {
+                var$3 = 1;
+                break a;
+            }
+        }
+        var$3 = 0;
+    }
+    return var$3;
 },
-iocs_BasicEventSimulationEngine_cpBehindCG = ($this, $branch, $aoa, $minMach) => {
-    let $mach, $cg, $configuration, $conditions, var$8, var$9, $cp;
+iocs_BasicEventSimulationEngine_cpBehindCG = ($this, $branch, $aoa, $minMach, $minArm) => {
+    let $mach, $cg, $configuration, $conditions, $least, $i, var$11, var$12, $cp;
     iocs_FlightDataType_$callClinit();
     $mach = $branch.$getLast(iocs_FlightDataType_TYPE_MACH_NUMBER);
     $cg = $branch.$getLast(iocs_FlightDataType_TYPE_CG_LOCATION);
@@ -50655,10 +50666,23 @@ iocs_BasicEventSimulationEngine_cpBehindCG = ($this, $branch, $aoa, $minMach) =>
         $conditions = ioca_FlightConditions__init_($configuration);
         $conditions.$setMach(jl_Math_max($mach, $minMach));
         $conditions.$setAOA($aoa);
-        var$8 = ($this.$currentStatus.$getSimulationConditions()).$getAerodynamicCalculator();
-        var$9 = iocl_WarningSet__init_();
-        $cp = var$8.$getCP0($configuration, $conditions, var$9);
-        return $cp.$weight0 > 0.0 && $cp.$x > $cg ? 1 : 0;
+        $least = $cg + $minArm * $conditions.$getRefLength();
+        $i = 0;
+        a: {
+            while ($i < 8) {
+                $conditions.$setTheta($i * 3.141592653589793 / 8.0);
+                var$11 = ($this.$currentStatus.$getSimulationConditions()).$getAerodynamicCalculator();
+                var$12 = iocl_WarningSet__init_();
+                $cp = var$11.$getCP0($configuration, $conditions, var$12);
+                if (!($cp.$weight0 > 0.0))
+                    break a;
+                if (!($cp.$x > $least))
+                    break a;
+                $i = $i + 1 | 0;
+            }
+            return 1;
+        }
+        return 0;
     }
     return 0;
 },
@@ -50878,28 +50902,32 @@ iocs_BasicEventSimulationEngine_simulateLoop = ($this, $simulationConditions) =>
                         if (!(var$9.$getDeployedRecoveryDevices()).$size()) {
                             var$9 = $this.$currentStatus;
                             if (!var$9.$isLanded()) {
-                                $branch = $this.$currentStatus.$getFlightDataBranch();
-                                iocs_FlightDataType_$callClinit();
-                                $aoa = $branch.$getLast(iocs_FlightDataType_TYPE_AOA);
-                                var$9 = $this.$currentStatus;
-                                $stallAngle = ((var$9.$getSimulationConditions()).$getAerodynamicCalculator()).$getStallAngle();
-                                var$10 = $branch.$getLast(iocs_FlightDataType_TYPE_MACH_NUMBER);
-                                var$9 = iocs_FlightDataType_TYPE_SPEED_OF_SOUND;
-                                $airSpeed = var$10 * $branch.$getLast(var$9);
-                                var$12 = $this.$currentStatus.$getTumbleDetector();
-                                var$9 = $this.$currentStatus;
-                                var$10 = var$9.$getSimulationTime();
-                                var$9 = $this.$currentStatus;
-                                var$19 = var$9.$isLaunchRodCleared();
-                                var$9 = iocs_FlightDataType_TYPE_AIR_DENSITY;
-                                var$20 = $branch.$getLast(var$9);
-                                var$9 = iocs_FlightDataType_TYPE_NATURAL_FREQUENCY;
-                                var$21 = $branch.$getLast(var$9);
-                                $tumbling = iocs_SimulationStatus$TumbleDetector_update(var$12, var$10, var$19, $aoa, $airSpeed, var$20, var$21);
-                                if ($tumbling) {
-                                    var$9 = $this.$flightStepper;
-                                    var$12 = $this.$currentStatus;
-                                    if (!(!(var$9.$calculateEventThrust(var$12) > 0.01) && iocs_BasicEventSimulationEngine_staysNoseFirst($this, $branch))) {
+                                c: {
+                                    $branch = $this.$currentStatus.$getFlightDataBranch();
+                                    iocs_FlightDataType_$callClinit();
+                                    $aoa = $branch.$getLast(iocs_FlightDataType_TYPE_AOA);
+                                    var$9 = $this.$currentStatus;
+                                    $stallAngle = ((var$9.$getSimulationConditions()).$getAerodynamicCalculator()).$getStallAngle();
+                                    var$10 = $branch.$getLast(iocs_FlightDataType_TYPE_MACH_NUMBER);
+                                    var$9 = iocs_FlightDataType_TYPE_SPEED_OF_SOUND;
+                                    $airSpeed = var$10 * $branch.$getLast(var$9);
+                                    var$12 = $this.$currentStatus.$getTumbleDetector();
+                                    var$9 = $this.$currentStatus;
+                                    var$10 = var$9.$getSimulationTime();
+                                    var$9 = $this.$currentStatus;
+                                    var$19 = var$9.$isLaunchRodCleared();
+                                    var$9 = iocs_FlightDataType_TYPE_AIR_DENSITY;
+                                    var$20 = $branch.$getLast(var$9);
+                                    var$9 = iocs_FlightDataType_TYPE_NATURAL_FREQUENCY;
+                                    var$21 = $branch.$getLast(var$9);
+                                    $tumbling = iocs_SimulationStatus$TumbleDetector_update(var$12, var$10, var$19, $aoa, $airSpeed, var$20, var$21);
+                                    if ($tumbling) {
+                                        if (iocs_BasicEventSimulationEngine_staysNoseFirst($this, $branch)) {
+                                            var$9 = $this.$flightStepper;
+                                            var$12 = $this.$currentStatus;
+                                            if (!(var$9.$calculateEventThrust(var$12) > 0.01))
+                                                break c;
+                                        }
                                         var$9 = $this.$currentStatus;
                                         var$12 = new iocs_FlightEvent;
                                         iocs_FlightEvent$Type_$callClinit();

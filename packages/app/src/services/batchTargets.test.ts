@@ -1,7 +1,7 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { batchMatchingMounts, batchTargetsDefault, batchMountDisclosure } from './batchMountDisclosure.js';
-import { batchRingSplits, batchRingSubset } from './batchRing.js';
+import { batchRingChoice, batchRingSplits } from './batchRing.js';
 import { testMotor } from './autoDelay.testSupport.js';
 import type { BatchMountOption } from './batchSweep.js';
 
@@ -60,7 +60,7 @@ it.each([{ angles: [0, 90.8, 181.6, -89.2] }, { angles: [0, 89.1, 180.9, 270] }]
   const tree = ring([...angles, 0]);
   const tubes = tree.components[0]!.children![0]!.children!;
   tubes[4]!.radialPosition = 0;
-  const subset = () => batchRingSubset(tree, options(tree), 'm1')?.map(m => m.id).sort();
+  const subset = () => batchRingChoice(tree, options(tree), 'm1').ring?.map(m => m.id).sort();
   expect(subset()).toEqual(['m0', 'm1', 'm2', 'm3']);
   tubes.push(tubes.shift()!);
   expect(subset()).toEqual(['m0', 'm1', 'm2', 'm3']);
@@ -143,6 +143,82 @@ it.each(['spacing', 'radius', 'parent', 'cluster', 'copies', 'bore'] as const)('
     .toContain('four or six single inner tubes evenly spaced on one ring');
 });
 
+it('S7f-b7 includes a ring with a 0.5 mm full bore and radius range', () => {
+  const tree = ring();
+  const tubes = tree.components[0]!.children![0]!.children!;
+  [0.019875, 0.01975, 0.019875, 0.020].forEach((radius, i) => { tubes[i]!.outerRadius = radius; });
+  const mounts = options(tree);
+  expect.soft(batchRingSplits(tree, mounts).halves?.groupSize).toBe(2);
+  expect.soft(batchRingSplits(tree, [mounts[1]!, mounts[0]!, ...mounts.slice(2)]).halves?.groupSize).toBe(2);
+  tubes.forEach(tube => { tube.outerRadius = 0.020; });
+  tubes[2]!.radialPosition = 0.0605;
+  expect(batchRingSplits(tree, mounts).halves?.groupSize).toBe(2);
+});
+
+it.each([[0.0005, true], [0.00051, false]] as const)('S7f-b7 checks the centre offset at %s m', (radialPosition, onAxis) => {
+  const tree = ring();
+  const tubes = tree.components[0]!.children![0]!.children!;
+  tubes.push({ ...tubes[0]!, id: 'centre', radialPosition, radialDirection: Math.PI / 180 });
+  expect(batchRingChoice(tree, options(tree), 'm0').ring).toHaveLength(4);
+  expect(batchRingChoice(tree, options(tree), 'centre').suggested !== null).toBe(onAxis);
+});
+
+it.each([4, 6])('S3a-4 offers the %s-ring whatever single tubes lie beside it', n => {
+  const angles = Array.from({ length: n }, (_, i) => i * 360 / n);
+  for (const extra of [[0.03, 0.0385], [0.03, 0.03875], [0.0605, 0.0385], [0.1, 0.0385]] as const) {
+    const tree = ring(angles), wanted = options(tree).map(m => m.id);
+    const tubes = tree.components[0]!.children![0]!.children!;
+    tubes.push({ ...tubes[0]!, id: 'extra', radialPosition: extra[0], radialDirection: 0.3, outerRadius: extra[1] });
+    const mounts = options(tree);
+    expect(batchMatchingMounts(tree, mounts, mounts[0]!)).toHaveLength(n + 1);
+    expect(batchRingChoice(tree, mounts, 'm0').ring?.map(m => m.id)).toEqual(wanted);
+  }
+});
+
+it('S3a-4 stays quick with many tubes and never tries combinations', () => {
+  const tree = ring(Array.from({ length: 60 }, (_, i) => (i % 6) * 60));
+  const tubes = tree.components[0]!.children![0]!.children!;
+  tubes.forEach((tube, i) => { tube.radialPosition = 0.05 + (i % 6 % 3 - 1) * 0.0003; });
+  const layouts = vi.spyOn(Math, 'atan2');
+  // m1 sees ten tubes in each place of its ring: 100,000 rings if they were tried one by one.
+  expect(batchRingChoice(tree, options(tree), 'm1').several).toBe('tube');
+  // One look at the drawing gives every position.
+  expect(layouts.mock.calls.length).toBeLessThan(500);
+  layouts.mockRestore();
+});
+
+it.each([false, true])('S3a-4 offers the peer ring with an unrelated matching mount and centre=%s', withCentre => {
+  const tree = ring([0, 60, 120, 180, 240, 300]);
+  const mounts = options(tree);
+  const stage = tree.components[0]!;
+  const tubes = stage.children![0]!.children!;
+  if (withCentre) tubes.push({ ...tubes[0]!, id: 'centre', name: 'Centre', radialPosition: 0 });
+  stage.children!.push({ type: 'bodytube', id: 'other', children: [{ ...tubes[0]!, id: 'stray' }] });
+  const all = [...options(tree), option('stray')];
+  expect.soft(batchMatchingMounts(tree, all, all[0]!)).toEqual(all);
+  expect.soft(batchRingChoice(tree, all, all[0]!.id).ring).toEqual(mounts);
+  if (withCentre) {
+    const centre = all.find(m => m.id === 'centre')!;
+    expect.soft(batchRingChoice(tree, all, centre.id).ring).toBeNull();
+    expect(batchMountDisclosure(tree, all, centre, {}, {}, {}, {}).mixedUnavailable).toContain('Choose MMT 1 in the mount picker');
+  }
+});
+
+it('S3a-4 offers the selected ring among two peer rings and reports a shared tube as ambiguous', () => {
+  const tree = ring();
+  const tubes = tree.components[0]!.children![0]!.children!;
+  const selectedRing = options(tree);
+  const second = tubes.map((tube, i) => ({ ...tube, id: `outer${i}`, radialPosition: 0.08 }));
+  tubes.push(...second);
+  expect(batchRingChoice(tree, options(tree), 'm0').ring).toEqual(selectedRing);
+  // Put a second tube in the same angular slot and radius so two rings include m0.
+  tubes[4] = { ...tubes[1]!, id: 'alternate' };
+  const mounts = options(tree);
+  expect(batchRingChoice(tree, mounts, 'm0')).toEqual({ ring: null, suggested: null, several: 'tube' });
+  expect(batchMountDisclosure(tree, mounts, mounts[0]!, {}, {}, {}, {}).mixedUnavailable)
+    .toContain('This tube fits more than one ring of four or six tubes');
+});
+
 it.each([[0.00049, true], [0.00051, false]] as const)('125 enforces the half-millimetre radius and bore limits (%s m)', (difference, eligible) => {
   const tree = ring(); const mounts = options(tree);
   const tube = tree.components[0]!.children![0]!.children![1]!;
@@ -156,4 +232,25 @@ it.each([[0.00049, true], [0.00051, false]] as const)('125 enforces the half-mil
 it.each([[0.99, true], [1.01, false]] as const)('125 enforces the one-degree spacing limit (%s degrees)', (difference, eligible) => {
   const tree = ring([0, 90 + difference, 180, 270]);
   expect(batchRingSplits(tree, options(tree)).halves !== null).toBe(eligible);
+});
+
+it('S3a-4 gives a centre tube advice that works, and leaves the advice for a cluster alone', () => {
+  const tree = ring();
+  const tubes = tree.components[0]!.children![0]!.children!;
+  const outer = tubes.map((tube, i) => ({ ...tube, id: `outer${i}`, radialPosition: 0.09 }));
+  const centre = { ...tubes[0]!, id: 'centre', name: 'Centre', radialPosition: 0 };
+  const said = (id: string, targets?: string[]) => {
+    const mounts = options(tree);
+    return batchMountDisclosure(tree, mounts, mounts.find(m => m.id === id)!, {}, {}, {}, {}, targets).mixedUnavailable;
+  };
+  tubes.push(centre);
+  expect(said('centre')).toContain('Choose MMT 1 in the mount picker, then tick Use only 4 ring mounts');
+  tubes.push(...outer);
+  expect(said('centre')).toBe('More than one ring of tubes fits. For mixed batches, choose a tube of the ring you want in the mount picker.');
+  expect(batchRingChoice(tree, options(tree), 'outer2').ring?.map(m => m.id)).toEqual(outer.map(m => m.id));
+  // A tube on the axis of another body tube gets the same advice as one inside the ring.
+  const apart = ring();
+  apart.components[0]!.children!.push({ type: 'bodytube', id: 'other', children: [centre] });
+  const mounts = [...options(apart), option('centre')];
+  expect(batchRingChoice(apart, mounts, 'centre').suggested).toHaveLength(4);
 });

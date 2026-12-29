@@ -13,7 +13,7 @@ import { describeFlownIgnition } from './flightOverrideSummary.js';
 import { mountLoadoutText, namedBatchMounts } from './batchLoadout.js';
 import type { BatchMountRecord } from './simReport.js';
 import { motorIdentity } from './hardwareMass.js';
-import { batchRingSplits, batchRingSubset } from './batchRing.js';
+import { batchRingChoice, batchRingSplits, withinHalfMillimetre } from './batchRing.js';
 import type { OrkMotorRef } from './orkFile.js';
 
 export type BatchUnmatchedRefs = Readonly<Record<string, Pick<OrkMotorRef, 'designation'> & Partial<OrkMotorRef>>>;
@@ -45,7 +45,7 @@ export function batchMatchingMounts(tree: RocketTree, mounts: readonly BatchMoun
     if (m.id === selected.id) return true;
     const node = findNode(tree, m.id);
     return !!target && !!node && stage !== undefined && stages.get(m.id) === stage
-      && Math.abs(mountBore(node) - mountBore(target)) <= 0.0005;
+      && withinHalfMillimetre(mountBore(node) - mountBore(target));
   });
 }
 
@@ -71,7 +71,8 @@ export function retainedClusterChildMounts(tree: RocketTree, selectedId: string,
 export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMountOption[], selected: BatchMountOption,
   motors: Record<string, MotorSpec>, metadata: Record<string, MountMotor>, ids: Record<string, string | undefined>,
   ignitions: Record<string, { event: IgnitionEvent; delay: number }>, targetIds: readonly string[] = [selected.id],
-  refusedMountIds?: readonly string[], includeSingles = true, unmatchedRefs?: BatchUnmatchedRefs) {
+  refusedMountIds?: readonly string[], includeSingles = true, unmatchedRefs?: BatchUnmatchedRefs,
+  ringChoice?: ReturnType<typeof batchRingChoice>) {
   const target = findNode(tree, selected.id);
   const names = new Map(namedBatchMounts(motorMounts(tree).map(m => ({ id: m.id, mountName: mountName(m) })))
     .map(m => [m.id, m.mountName]));
@@ -166,12 +167,15 @@ export function batchMountDisclosure(tree: RocketTree, mounts: readonly BatchMou
       mixedUnavailable += ` Untick Use all ${matchingMounts.length} matching mounts for mixed ${half}+${half} on ${nameOf(selected.id)}.`;
     }
   }
-  const ringSubset = batchRingSubset(tree, matchingMounts, selected.id);
-  if (mixedUnavailable && ringSubset) {
-    mixedUnavailable = `Tick Use only ${ringSubset.length} ring mounts for mixed batches on the ring alone.`;
-  } else if (mixedUnavailable) {
-    const ring = batchRingSubset(tree, matchingMounts);
-    if (ring) mixedUnavailable = `Choose ${nameOf(ring[0]!.id)} in the mount picker, then tick Use only ${ring.length} ring mounts for mixed batches.`;
+  if (mixedUnavailable) {
+    const { ring, suggested, several } = ringChoice ?? batchRingChoice(tree, matchingMounts, selected.id);
+    if (several === 'tube') mixedUnavailable = 'This tube fits more than one ring of four or six tubes, so Batch does not offer mixed batches on a ring.';
+    else if (several === 'axis') mixedUnavailable = 'More than one ring of tubes fits. For mixed batches, choose a tube of the ring you want in the mount picker.';
+    else if (ring) mixedUnavailable = `Tick Use only ${ring.length} ring mounts for mixed batches on the ring alone.`;
+    // The ring tube matches other mounts than the centre tube does, so ask again from there.
+    else if (suggested && batchRingChoice(tree, batchMatchingMounts(tree, mounts, suggested[0]!), suggested[0]!.id).ring) {
+      mixedUnavailable = `Choose ${nameOf(suggested[0]!.id)} in the mount picker, then tick Use only ${suggested.length} ring mounts for mixed batches.`;
+    }
   }
   if (targetIds.length === 1 && childMounts.length) {
     mixedUnavailable = `Mixed batches cannot keep the motors nested inside this cluster (${and(childMounts.map(nameOf))}). The same-motor sweep keeps those motors.`;
