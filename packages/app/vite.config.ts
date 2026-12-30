@@ -416,6 +416,10 @@ export default defineConfig({
   // vitest 2 -> 5):
   test: {
     sequence: { sequencer: ProjectShardSequencer },
+    // Vitest's own default is 5 s. On GitHub 310 tests took 2.5 to 5 s (30 December 2026), and one that needs
+    // 2.8 to 3.9 s went over it on a slower machine and stopped the v0.289 deploy. The limit is there to end a
+    // hang, not to measure: a test that must be fast counts its work. A longer test names its own limit.
+    testTimeout: 20_000,
     // Vitest 4 cut its default exclude to node_modules and .git. This is
     // vitest 2's own list, so exactly the same files are collected — dist/
     // included, and the `*.config.*` rule that
