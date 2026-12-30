@@ -7,6 +7,8 @@ import type { Notice, NoticeSeverity } from '../components/NoticeBar.js';
 import type { MountMotor } from '../model/design.js';
 import { nozzleOversize, nozzleOversizeText } from './nozzleCheck.js';
 import { installedMounts } from './flightRunner.js';
+import { stageIndexOf } from '../tree/treeModel.js';
+import { ignitionDefaultFor } from './ignitionDefault.js';
 import { fmtStepS } from './orkFile.js';
 import { runCapNote } from './simStore.js';
 import { cachedCurveFallbackNote, isImpulseNote } from './thrustcurve.js';
@@ -232,6 +234,16 @@ export function designNotices(input: NoticeInput, dismiss: NoticeDismissers): No
   // only the unit formatting comes from the caller, because that is the one
   // part that needs prefs.
   const installed = installedMounts(input.assigned, input.motorFailures.map(f => f.mountId));
+  const lowestMotorStage = Math.max(-1, ...installed.map(([id]) => stageIndexOf(input.tree, id)));
+  for (const [mountId, motor] of installed) {
+    if (motor.ignition.event !== 'automatic' || !motor.meta.propellant || stageIndexOf(input.tree, mountId) >= lowestMotorStage) continue;
+    if (ignitionDefaultFor(input.tree, { mountId, propellant: motor.meta.propellant }).event !== 'burnout') continue;
+    out.push({
+      id: `automatic-upper-ignition:${mountId}`,
+      severity: 'warn',
+      text: `${noteField(motor.label)} uses Automatic ignition on an upper stage. Check its ignition setting for the installed booster before flying.`,
+    });
+  }
   for (const w of nozzleOversize(input.tree, installed)) {
     out.push({
       id: `nozzle-oversize:${w.stageId}`,

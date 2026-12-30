@@ -5,7 +5,7 @@ import { overrideFor } from './flightState.js';
 import type { MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { loadoutRefusalEvidence, savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import { motorMounts, primaryMountSelector } from '../tree/treeModel.js';
-import { adoptsRefPadMass, assignMotorRecord } from './configSync.js';
+import { adoptsRefPadMass, assignMotorRecord, sameMotorCaseSize } from './configSync.js';
 import { loadExMotorIdentities } from './exMotors.js';
 import { ignitionDefaultFor } from './ignitionDefault.js';
 import { attachedOf } from './importApply.js';
@@ -17,7 +17,7 @@ import { reconcileIncludedMotor, type StatedWeightText } from './statedLaunchWei
 import { mountedMotorName } from './motorLabels.js';
 import { manufacturerMatches, sameExManufacturer, sameMotorManufacturer } from './motorDb.js';
 import { displayNamedMotorManufacturer } from './motorManufacturer.js';
-import { baseDesignation, MOTOR_LENGTH_TOLERANCE_MM } from './motorMatch.js';
+import { baseDesignation } from './motorMatch.js';
 import { mountedNozzleExit } from './nozzleFollow.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
 
@@ -64,8 +64,7 @@ export function assignmentExit(droppedRef: OrkMotorRef | undefined, replaced: Mo
   const sourceExId = droppedRef?.exMotorId ?? previous?.meta.exMotorId;
   const { designation, diameter, length } = fresh.spec;
   const sizesKnown = source.diameter > 0 && source.length > 0 && diameter > 0 && length > 0;
-  const sameSize = sizesKnown && Math.abs(source.diameter * 1000 - diameter * 1000) <= 0.5
-    && Math.abs(source.length * 1000 - length * 1000) <= MOTOR_LENGTH_TOLERANCE_MM;
+  const sameSize = sameMotorCaseSize(source, fresh.spec);
   // An import can replace a library motor's case under the same id.
   if (sourceExId?.trim() && sourceExId === fresh.meta.exMotorId && (sameSize || !sizesKnown)) return adopt();
   // One catalogue row on both mounts, whatever the file calls its maker ("Kosdon by AeroTech" names two).

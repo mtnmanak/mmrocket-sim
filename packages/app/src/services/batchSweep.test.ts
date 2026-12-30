@@ -4100,3 +4100,45 @@ it('Dec21:S13a-12-4 aligns Results and export columns with the tree order of thr
     expect.soft(xlsxValue('Case')?.split(' + ')[i]).toBe(casing);
   }
 }, 30_000);
+
+it.each([0, 0.016])('S7e-b1 a same-ID replacement case keeps only explicit off (%s m)', async typed => {
+  const original = { ...parseEng('E65 24 70 5 0.028 0.062 Home\n0 0\n0.1 65\n1 0\n')[0]!, exitDiameterM: 0.012 };
+  const replacement = { ...original, length: 100, exitDiameterM: 0.01 };
+  const mounted: MountMotor = { spec: exToMotorSpec(original, 5), label: 'E65',
+    meta: { label: 'E65', exMotorId: original.motorId }, ignition: { event: 'automatic', delay: 0 } };
+  const tree = rocket({ nozzleExitDiameter: typed });
+  const { rows } = await sweep(input(tree, { autoDelay: false, candidates: [exToDbEntry(replacement)],
+    assignedMountMotors: { mount: mounted }, assignedMotors: { mount: mounted.spec },
+    assignedMotorIds: { mount: original.motorId },
+    exLibrary: { listed: new Map([[replacement.motorId, replacement]]), current: new Map([[replacement.motorId, replacement]]) },
+  }), {});
+  expect(rows[0]?.error).toBeUndefined();
+  expect(rows[0]?.exitM).toBeCloseTo(typed === 0 ? 0 : 0.01, 12);
+}, 30_000);
+
+it('S7e-b2 a mixed arrangement with a same-ID replacement case uses automatic exits', async () => {
+  const setup = separateRing();
+  setup.tree.components[0]!.nozzleExitDiameter = 0.032;
+  const split = batchRingSplits(setup.tree, setup.mounts).halves!;
+  const old = { ...parseEng('E65 24 70 5 0.028 0.062 Home\n0 0\n0.1 65\n1 0\n')[0]!, exitDiameterM: 0.012 };
+  const replacement = { ...old, length: 100, exitDiameterM: 0.01 };
+  const other = { ...old, motorId: 'ex:mixed-second', designation: 'E66', exitDiameterM: 0.009 };
+  const mounts = Object.fromEntries(split.mountGroups!.flatMap((group, i) => {
+    const motor = i ? other : old;
+    const mounted: MountMotor = { spec: exToMotorSpec(motor, 5), label: motor.designation,
+      meta: { label: motor.designation, exMotorId: motor.motorId }, ignition: { event: 'automatic', delay: 0 } };
+    return group.map(id => [id, mounted] as const);
+  }));
+  const library = new Map([replacement, other].map(motor => [motor.motorId, motor]));
+  const { rows } = await sweep(input(setup.tree, { ...setup, autoDelay: false, includeSingles: false, splits: [split],
+    candidates: [exToDbEntry(replacement), exToDbEntry(other)],
+    assignedMountMotors: mounts, assignedMotorIds: batchMotorIds(mounts),
+    assignedMotors: Object.fromEntries(Object.entries(mounts).map(([id, mounted]) => [id, mounted.spec])),
+    exLibrary: { listed: library, current: library },
+  }), {});
+  expect(rows).toHaveLength(2);
+  for (const row of rows) {
+    expect(row.error).toBeUndefined();
+    expect(row.exitM).toBeCloseTo(Math.hypot(0.01, 0.01, 0.009, 0.009), 12);
+  }
+}, 30_000);

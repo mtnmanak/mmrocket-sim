@@ -26,6 +26,30 @@ function loadMyPartsOnly(): boolean {
   try { return localStorage.getItem(MY_PARTS_FILTER_KEY) === 'true'; } catch { return false; }
 }
 
+function matchingRows(ofKind: readonly Preset[], mfr: string, text: string, sort: { key: SortKey; dir: 1 | -1 } | null): Preset[] {
+  const q = text.trim().toLowerCase();
+  const filtered = ofKind.filter((p) =>
+    (!mfr || p.manufacturer === mfr)
+    && (!q || p.partNo.toLowerCase().includes(q)
+      || p.description.toLowerCase().includes(q)
+      // Manufacturer too. Without it, typing the most obvious thing — the
+      // company's name — matched nothing at all, while the dropdown beside
+      // the box filtered on exactly that field. Added alongside the
+      // 2026-09-01a manufacturer consolidation, because one canonical
+      // spelling is only useful if you can search for it.
+      || p.manufacturer.toLowerCase().includes(q)));
+  if (sort) filtered.sort((a, b) => {
+    const av = sortValue(a, sort.key);
+    const bv = sortValue(b, sort.key);
+    // N026: unpublished measurements stay blank and sort after known ones in either direction.
+    if (av == null || av === '') return bv == null || bv === '' ? 0 : 1;
+    if (bv == null || bv === '') return -1;
+    return sort.dir * (typeof av === 'number' && typeof bv === 'number'
+      ? av - bv : String(av).localeCompare(String(bv), undefined, { numeric: true }));
+  });
+  return filtered;
+}
+
 function survivingManufacturer(selected: string, manufacturers: readonly string[]): string {
   if (!selected || manufacturers.includes(selected)) return selected;
   const key = customManufacturerKey(selected);
@@ -160,29 +184,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
   const catalogueNote = [catalogueFailure, ...storageNotes,
     catalogueFailure && !myPartsOnly && ofKind.length > 0 && customReadable
       ? 'Turn on My parts only to export your stored parts.' : null].filter(Boolean).join(' ');
-  const rows = useMemo(() => {
-    const q = text.trim().toLowerCase();
-    const filtered = ofKind.filter((p) =>
-      (!mfr || p.manufacturer === mfr)
-      && (!q || p.partNo.toLowerCase().includes(q)
-        || p.description.toLowerCase().includes(q)
-        // Manufacturer too. Without it, typing the most obvious thing — the
-        // company's name — matched nothing at all, while the dropdown beside
-        // the box filtered on exactly that field. Added alongside the
-        // 2026-09-01a manufacturer consolidation, because one canonical
-        // spelling is only useful if you can search for it.
-        || p.manufacturer.toLowerCase().includes(q)));
-    if (sort) filtered.sort((a, b) => {
-      const av = sortValue(a, sort.key);
-      const bv = sortValue(b, sort.key);
-      // N026: unpublished measurements stay blank and sort after known ones in either direction.
-      if (av == null || av === '') return bv == null || bv === '' ? 0 : 1;
-      if (bv == null || bv === '') return -1;
-      return sort.dir * (typeof av === 'number' && typeof bv === 'number'
-        ? av - bv : String(av).localeCompare(String(bv), undefined, { numeric: true }));
-    });
-    return filtered;
-  }, [ofKind, mfr, text, sort]);
+  const rows = useMemo(() => matchingRows(ofKind, mfr, text, sort), [ofKind, mfr, text, sort]);
 
   const columns: { key: SortKey; label: string }[] = [
     { key: 'manufacturer', label: 'Manufacturer' },
@@ -225,16 +227,35 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
   const exportCsv = async () => {
     if (!canExport) return;
     setNote(null);
+    const restoreNotes: string[] = [];
+    const custom = loadCustomPresets(restoreNotes);
+    if (restoreNotes.includes(CUSTOM_PRESETS_UNREADABLE)) {
+      setNoteTier('caution');
+      setNote(CUSTOM_PRESETS_UNREADABLE);
+      return;
+    }
+    const refreshed = JSON.stringify(custom) !== JSON.stringify(all?.filter(row => !bundledRows.has(row)));
+    const next = [...bundledRows, ...custom];
+    const refreshNote = refreshed ? 'My parts list was refreshed before export.' : '';
+    let exportRows = rows;
+    if (refreshed) {
+      const refreshedKind = (myPartsOnly ? custom : next).filter(row => row.kind === kind);
+      const refreshedManufacturer = survivingManufacturer(mfr, refreshedKind.map(row => row.manufacturer));
+      exportRows = matchingRows(refreshedKind, refreshedManufacturer, text, sort);
+      replaceRows(next, bundledRows, restoreNotes);
+      setNoteTier('information');
+      setNote(refreshNote);
+    }
     const receiveOutside = captureExportDownloadFallback();
     try {
-      await downloadBlob(new Blob([presetsToCsv(rows)], { type: 'text/csv' }),
+      await downloadBlob(new Blob([presetsToCsv(exportRows)], { type: 'text/csv' }),
         `presets-${kind}.csv`, 'Comma-separated values', receipt => {
           if (!dialogRef.current) {
             receiveOutside(receipt);
             return;
           }
           setNoteTier('caution');
-          setNote(receipt);
+          setNote([refreshNote, receipt].filter(Boolean).join(' '));
         });
     } catch (e) {
       setNoteTier('danger');
@@ -315,7 +336,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
         });
       }
       const dropped = parsed.length - eligible.length;
-      const { rows: good, canReplace, conflicts, importError } = mergeCustomPresetImport(loadCustomPresets(), eligible);
+      const { rows: good, canReplace, conflicts, importError, replacedSpellings } = mergeCustomPresetImport(loadCustomPresets(), eligible);
       if (conflicts.length) {
         const identities = conflicts.map(({ kind, manufacturer, partNo }) =>
           `${noteField(kind)}, ${noteField(manufacturer)}, ${noteField(partNo)}`);
@@ -359,10 +380,11 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
       sessionDebugLog.record(missing > 0 ? 'import-failed' : 'import-complete',
         missing > 0 ? new Error('Preset storage refused the import.') : undefined);
       setNoteTier(dropped > 0 || cautions.length > 0 || missing > 0 || next.backedUp ? 'caution' : 'information');
+      const replacementNote = replacedSpellings.map(p => ` Replaced My part ${noteField(p.manufacturer)} ${noteField(p.partNo)}.`).join('');
       const imported = missing > 0
         ? `Could not store ${missing} of ${good.length} preset(s) — this browser's storage`
           + ` is full or blocked, so the new values were not saved.${droppedNote}${next.backedUp ? ` ${CUSTOM_PRESETS_BACKUP_FAILED}` : ''}`
-        : `Imported ${good.length} preset(s) — stored in this browser.${droppedNote}${next.backedUp ? ` ${CUSTOM_PRESETS_BACKED_UP}` : ''}`;
+        : `Imported ${good.length} preset(s) — stored in this browser.${replacementNote}${droppedNote}${next.backedUp ? ` ${CUSTOM_PRESETS_BACKED_UP}` : ''}`;
       // Keep the displayed list until its replacement is ready.
       const restoreNotes: string[] = [];
       Promise.all([loadPresets(restoreNotes), loadBundledPresets()]).then(([rows, bundled]) => {

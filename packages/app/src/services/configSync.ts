@@ -375,6 +375,15 @@ export function stripRefPadMass(refs: Record<string, OrkMotorRef>): Record<strin
   return out;
 }
 
+type MotorCase = { diameter: number; length: number };
+
+/** Both case dimensions are in SI. Compare at the precision of the measured cases. */
+export function sameMotorCaseSize(source: MotorCase, picked: MotorCase): boolean {
+  return source.diameter > 0 && source.length > 0 && picked.diameter > 0 && picked.length > 0
+    && Math.abs(source.diameter * 1000 - picked.diameter * 1000) <= 0.5
+    && Math.abs(source.length * 1000 - picked.length * 1000) <= MOTOR_LENGTH_TOLERANCE_MM;
+}
+
 const sameDesignation = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 export function matchesWeighedMotor(ref: OrkMotorRef, { spec, meta }: MountMotor): boolean {
@@ -383,9 +392,7 @@ export function matchesWeighedMotor(ref: OrkMotorRef, { spec, meta }: MountMotor
     if (!ref.exMotorId?.trim() || ref.exMotorId !== meta.exMotorId) return false;
   } else if (!meta.manufacturer || !sameMotorManufacturer(ref.manufacturer, meta.manufacturer, spec.designation)) return false;
   // Compare physical sizes at the catalogue's precision (file sizes are in SI).
-  return ref.diameter > 0 && ref.length > 0
-    && Math.abs(spec.diameter * 1000 - ref.diameter * 1000) <= 0.5
-    && Math.abs(spec.length * 1000 - ref.length * 1000) <= MOTOR_LENGTH_TOLERANCE_MM;
+  return sameMotorCaseSize(ref, spec);
 }
 
 /**
@@ -446,7 +453,8 @@ export function assignMotorRecord(
   const old = overrideFor(prev, mountId);
   // eslint-disable-next-line mmr/compound-number-guard -- carries a pad-mass record unchanged (audit row 522)
   if (old && typeof old.padMassKg === 'number' && typeof old.padMassWeighedWith === 'string'
-      && motorIdentity(old.meta, old.spec.designation) === identity) {
+      && motorIdentity(old.meta, old.spec.designation) === identity
+      && (fresh.meta.exMotorId === undefined || sameMotorCaseSize(old.spec, fresh.spec))) {
     record = { ...fresh, padMassKg: old.padMassKg, padMassWeighedWith: old.padMassWeighedWith };
   }
   const next: Record<string, MountMotor> = { ...prev, [mountId]: record };

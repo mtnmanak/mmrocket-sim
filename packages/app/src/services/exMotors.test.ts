@@ -1328,3 +1328,10 @@ describe('library writes keep stored entries the loader refuses', () => {
     expect(localStorage.getItem(KEY)).toBe(raw);
   });
 });
+
+it('S1c-b5 retains independently stated decimal boundaries of the nozzle range', () => {
+  expect(exitDiameterFromRse(2.715, 18.1)).toEqual({ exitDiameterM: 0.002715 });
+  expect(exitDiameterFromRse(7.575, 10.1)).toEqual({ exitDiameterM: 0.007575 });
+  expect(exitDiameterFromRse(2.7149, 18.1)).toHaveProperty('rejected');
+  expect(exitDiameterFromRse(7.5751, 10.1)).toHaveProperty('rejected');
+});

@@ -1196,7 +1196,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:S10a-b1 displays the case change already checked by nozzleDb.test.
     // Dec21:S13a-17-1 counts a mixed-loadout disclosure and keeps the existing just-cleared wording.
     // Both branches describe lookup evidence without changing a flight threshold.
-    'components/NozzleField.tsx': reviewedCensus.app['components/NozzleField.tsx'] + 2,
+    'components/NozzleField.tsx': reviewedCensus.app['components/NozzleField.tsx'] + 2 + 1, // Dec26:S3d-2: the spinner starts from the exact automatic exit.
+    // Dec26:S3d-b5, S3d-b4: the spinners start from the exact computed values; Dec26:S7b-b8 names the models a nozzle warning applies to.
+    'components/MeasuredMassBox.tsx': reviewedCensus.app['components/MeasuredMassBox.tsx'] + 2,
+    'services/nozzleCheck.ts': reviewedCensus.app['services/nozzleCheck.ts'] + 1,
     // Dec21:S3d-b1 compares choice counts to disambiguate labels; OpenMotorDialog.test covers tied figures.
     'components/OpenMotorDialog.tsx': reviewedCensus.app['components/OpenMotorDialog.tsx'] + 3,
     // W3E bounds preference inputs, with stored and typed regressions in
@@ -1231,7 +1234,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // W2C compares the built launch mass to the scale reading, rejects
     // nonpositive catalogue thrust, and distinguishes equal from oversized
     // ring bores. MotorPadMass, catalogueOverlay and dxfExport pin the cases.
-    'components/MotorPadMass.tsx': reviewedCensus.app['components/MotorPadMass.tsx'] + 1,
+    'components/MotorPadMass.tsx': reviewedCensus.app['components/MotorPadMass.tsx'] + 1 + 2, // Dec26:S3d-b4, S3c-b8
     // W4K S7d-b7 applies the existing field comparisons to successive effective
     // catalogues for the receipt. The automatic and manual reversion tests cover it.
     'services/catalogueOverlay.ts': reviewedCensus.app['services/catalogueOverlay.ts'] + 2,
@@ -1536,7 +1539,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/exMotorLimits.ts': reviewedCensus.app['services/exMotorLimits.ts'] + 1, // v0.264 text limit of 1,024 characters; a refusal note, no measured pair.
     // DIGEST-NOTE-1 compares measured impulse and burn time at the existing 1% tolerance. fileMotorCurve.test covers silence and both differences.
     // The peak thrust speaks above 10%, so its two figures at four digits always differ on screen.
-    'services/fileMotorCurve.ts': 2, // Round 3 #6 budgets attached points only. App archives keep their existing limits.
+    'services/fileMotorCurve.ts': 2 + 1, // Dec26:S1e-6 also compares peak and masses. // Round 3 #6 budgets attached points only. App archives keep their existing limits.
     'services/sessionFlightLayers.ts': 1,
     // The canonicalizer has two markup literals (closing the XML declaration
     // and emitting a start tag). Motor inputs now serialize in orkFile above.

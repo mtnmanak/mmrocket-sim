@@ -1034,6 +1034,7 @@ export type RecoverySizing =
     drogue: BandAdvice;
     coDeployedMainCount?: number;
     drogueCompanions?: string[];
+    excludedDrogueCanopies?: string[];
     earlierMainCanopies?: string[];
     uncertainMainCanopies?: string[];
     unconfirmedAltitudeMainCanopies?: { names: string[]; knownApogee: boolean };
@@ -1491,6 +1492,8 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
     massPinned: slotMassPinned(tree, main, scope), instances: deviceInstances(tree, main), canopies,
     otherCdA: companionCdA([...(coDeployedMains ?? []), ...(earlierCanopies ?? [])]),
   });
+  const excludedDrogueCanopies = drogue ? (earlierCanopies ?? [])
+    .filter(canopy => canopy !== drogue && !coDeployedDrogues?.includes(canopy)) : [];
   const drogueAdvice = bandAdvice('drogue', drogueBand, {
     massKg: recovery.mass, rho, boreM: drogueBoreM, device: drogue, otherDevice: main,
     fitFor: recoveryFitFor(tree, drogue, scope),
@@ -1519,6 +1522,7 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
     ...(coDeployedMains ? { coDeployedMainCount: [main!, ...coDeployedMains]
       .reduce((total, device) => total + deviceInstances(tree, device), 0) } : {}),
     ...(earlierCanopies ? { earlierMainCanopies: earlierCanopies.map(n => noteField(nameOr(n, 'Parachute'))) } : {}),
+    ...(excludedDrogueCanopies.length ? { excludedDrogueCanopies: excludedDrogueCanopies.map(n => noteField(nameOr(n, 'Parachute'))) } : {}),
     ...(coDeployedDrogues ? { drogueCompanions: coDeployedDrogues.map(n => noteField(nameOr(n, 'Parachute'))) } : {}),
     ...(uncertainCanopies ? { uncertainMainCanopies: uncertainCanopies.map(n => noteField(nameOr(n, 'Parachute'))) } : {}),
     ...(unconfirmedAltitudeCanopies ? { unconfirmedAltitudeMainCanopies: {

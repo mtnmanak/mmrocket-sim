@@ -32,6 +32,7 @@ import type { MountMotor } from '../model/design.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { overrideFor } from './flightState.js';
 import { assignmentExit } from './motorAssignment.js';
+import { sameMotorCaseSize } from './configSync.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import type { DelayResolution } from './autoDelaySolver.js';
 import { flyLaunch, installedMounts, writeMountMotor } from './flightRunner.js';
@@ -876,7 +877,6 @@ async function runOwnedBatchSweep(
   // Ruling 157: a one-mount sweep keeps its mount's ignition too; a split mount takes its source mount's.
   const unlitTarget = (id: string, t = tree, source = id) => knownUnlitIgnition(targetIgnition(source).event, !hasIgnitionSourceStage(t, id));
   const targetMotorCount = targets.reduce((sum, m) => sum + m.motorCount, 0);
-  const firingTargetCount = targets.reduce((sum, m) => sum + (unlitTarget(m.id) ? 0 : m.motorCount), 0);
   const refused = new Set((input.refusedMountIds ?? []).filter(id => !targetIds.includes(id)));
   const unresolvedMotors = [...batchUnresolvedMounts(mounts, targetIds, assignedMotors, refused, input.unmatchedRefs).values()];
   const includedMotorCaution = batchIncludedMotorCaution(tree);
@@ -1065,9 +1065,12 @@ async function runOwnedBatchSweep(
     const value = st ? numOrNull(st, 'nozzleExitDiameter') : null;
     return value !== null && value >= 0 ? value : null;
   })();
-  const loadedIdOnTarget = targets.every(m => overrideFor(assignedMotorIds, m.id) === overrideFor(assignedMotorIds, target.id))
-    ? overrideFor(assignedMotorIds, target.id) : undefined;
-  const candidateKeepsTyped = (id: string) => typedExitApplies(typedStageExitM, id === loadedIdOnTarget);
+  const matchesLoadedMotor = (mountId: string, motorId: string, spec: MotorSpec) => {
+    if (overrideFor(assignedMotorIds, mountId) !== motorId) return false;
+    if (!motorId.startsWith('ex:')) return true;
+    const mounted = overrideFor(input.assignedMountMotors, mountId)?.spec ?? overrideFor(assignedMotors, mountId);
+    return mounted === undefined || sameMotorCaseSize(mounted, spec);
+  };
   // A hand load onto an empty stage keeps a positive exit. Classic stores it in the design key.
   const classicKeepsTyped = !kbf && typedStageExitM !== null
     && !mounts.some(m => overrideFor(assignedMotors, m.id) !== undefined && !input.refusedMountIds?.includes(m.id) && !refused.has(m.id));
@@ -1123,21 +1126,14 @@ async function runOwnedBatchSweep(
   };
 
   /** The equivalent stage exit this candidate should fly, or null for none. */
-  const exitForCandidate = async (e: BatchCandidate, spec: MotorSpec, count: number): Promise<number | null> =>
-    kbf ? batchStageExit({
-      candidateId: e.motorId,
-      count,
-      ownExitM: count > 0 && !candidateKeepsTyped(e.motorId)
-        && !multiple && !unlitTarget(target.id) ? (await pickedExitFor(target.id, { entry: e, spec })) ?? null : null,
-      ...(multiple && !candidateKeepsTyped(e.motorId) ? {
-        candidateParts: await Promise.all(targets.filter(m => !unlitTarget(m.id)).map(async m => ({
-          count: m.motorCount, exitDiameterM: (await pickedExitFor(m.id, { entry: e, spec })) ?? null,
-        }))),
-      } : {}),
-      otherParts,
-      typedStageExitM,
-      loadedIdOnTarget,
-    }) : null;
+  const exitForCandidate = async (pick: NozzlePick, keepTypedExit: boolean): Promise<number | null> => {
+    if (!kbf) return null;
+    if (keepTypedExit) return typedStageExitM;
+    const parts = await Promise.all(targets.filter(m => !unlitTarget(m.id)).map(async m => ({
+      count: m.motorCount, exitDiameterM: (await pickedExitFor(m.id, pick)) ?? null,
+    })));
+    return equivalentExitDiameterM([...parts, ...otherParts]);
+  };
   // The shared construction — this used to be a private copy that omitted
   // `timeStep`, so a design carrying its own step from its .ork gave one set
   // of numbers here and a different set on the Launch button.
@@ -1446,8 +1442,8 @@ async function runOwnedBatchSweep(
       // This candidate's own stage nozzle, and the handle carrying it. Null
       // for a motor with no published exit — about two thirds of a 54 mm
       // sweep — which gets the nozzle-free handle and today's numbers.
-      const exitM = await exitForCandidate(entry, spec, firingTargetCount);
-      const keepTypedExit = candidateKeepsTyped(entry.motorId);
+      const keepTypedExit = typedExitApplies(typedStageExitM, targets.every(m => matchesLoadedMotor(m.id, entry.motorId, spec)));
+      const exitM = await exitForCandidate({ entry, spec }, keepTypedExit);
       const keyTree = kbf && stageIdOfTarget !== '' && (exitM !== null || typedStageExitM !== null)
         ? applyStageNozzles(tree, { [stageIdOfTarget]: exitM }) : tree;
       const picks = new Map(targets.map(m => [m.id, { entry, spec }]));
@@ -1659,7 +1655,7 @@ async function runOwnedBatchSweep(
           }))];
         })));
         const matchesLoaded = split.mountGroups && groups.every((ids, k) =>
-          ids.every(id => overrideFor(assignedMotorIds, id) === entries[k]!.motorId));
+          ids.every(id => matchesLoadedMotor(id, entries[k]!.motorId, specs[k]!)));
         const keepTypedExit = typedExitApplies(typedStageExitM, matchesLoaded === true);
         const exitM = !kbf ? null : keepTypedExit ? typedStageExitM
           : equivalentExitDiameterM([...(await comboParts()).filter(p => p.count > 0), ...otherParts]);

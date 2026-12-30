@@ -24,12 +24,12 @@ import { discardSession, flushSession, loadSession, saveSessionDebounced } from 
 import { fitsMount } from './motorDb.js';
 
 it.each([[25.4, 23, true], [76, 74, true], [29, 28.956, false], [24, 23, false], [23, 23, false]])(
-  'S7a-b4 checks a %d mm casing in a %d mm measured bore', (diameter, bore, warns) => {
+  'S7a-b4 and BX26-16 agree on a %d mm casing in a %d mm measured bore', (diameter, bore, warns) => {
     const thickness = 0.001;
     const tree = updateNode(balanceTree(1), 'm0', { outerRadius: bore / 2000 + thickness, thickness });
     const motor = balanceMotor();
     motor.spec.diameter = diameter / 1000;
-    expect(fitsMount(bore, { diameter })).toBe(true);
+    expect(fitsMount(bore, { diameter })).toBe(!warns);
     expect(motorFitWarnings(tree, [['m0', motor]]).some(w => w.key === 'MOTOR_TOO_WIDE')).toBe(warns);
   });
 

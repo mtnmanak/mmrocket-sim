@@ -1212,3 +1212,14 @@ describe('assignMotorRecord keys an adopted pad mass by the on-screen rule', () 
     expect(next['p-mmt']!.padMassWeighedWith).toBe(padMassSetKey(tree, next));
   });
 });
+
+it('S7e-b3 drops a weighing on explicit EX case replacement and keeps it for a mass correction', () => {
+  const original = motor('I284W');
+  const ex = { ...original, meta: { ...original.meta, exMotorId: 'ex:weighed' } };
+  const previous = { 's-mmt': { ...ex, padMassKg: 1.25, padMassWeighedWith: 'ex:weighed' } };
+  const context = { tree: twoStage(), primaryMountId: 's-mmt', droppedRef: undefined, remainingRefs: {} };
+  const newMass = { ...ex, spec: { ...ex.spec, masses: ex.spec.masses.map(mass => mass + 0.03) } };
+  const newCase = { ...newMass, spec: { ...newMass.spec, length: ex.spec.length + 0.03 } };
+  expect(assignMotorRecord(previous, 's-mmt', newMass, context)['s-mmt']?.padMassKg).toBe(1.25);
+  expect(assignMotorRecord(previous, 's-mmt', newCase, context)['s-mmt']?.padMassKg).toBeUndefined();
+});

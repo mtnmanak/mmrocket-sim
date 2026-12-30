@@ -96,7 +96,9 @@ export interface NozzleEntry {
    * where nothing checks it.
    */
   customExitNote?: string;
-  /** The published drawings the reading came from, for the provenance line. */
+  /** The source of the exit diameter, when the database identifies it. */
+  exitFrom?: string;
+  /** Assembly drawings that identify the nozzle used by this motor. */
   drawings: string[];
 }
 
@@ -126,7 +128,7 @@ interface RawMotor {
   exitConfidence?: string;
   confidenceNote?: string;
   customExitNote?: string;
-  provenance?: { assemblyDrawings?: string[] };
+  provenance?: { assemblyDrawings?: string[]; exitFrom?: string };
 }
 
 interface RawDb {
@@ -230,6 +232,7 @@ function toEntry(m: RawMotor): NozzleEntry | null {
     confidence,
     ...(m.confidenceNote ? { note: m.confidenceNote } : {}),
     ...(m.customExitNote ? { customExitNote: m.customExitNote } : {}),
+    ...(m.provenance?.exitFrom ? { exitFrom: m.provenance.exitFrom } : {}),
     drawings: m.provenance?.assemblyDrawings ?? [],
   };
 }

@@ -601,7 +601,7 @@ function classFitsBore(classMm: number, boreMm: number): boolean {
 
 /** Classes that physically fit a mount with the given bore (inner diameter, mm). */
 export function classesFittingMount(boreMm: number, motors: MotorDbEntry[] = getCatalogue()): number[] {
-  return allClasses(motors).filter((c) => classFitsBore(c, boreMm));
+  return [...new Set(motors.filter(m => fitsMount(boreMm, m)).map(m => diameterClass(m.diameter)))].sort((a, b) => a - b);
 }
 
 /**
@@ -614,7 +614,7 @@ export function classesFittingMount(boreMm: number, motors: MotorDbEntry[] = get
 export function fitsMount(
   boreMm: number, m: Pick<MotorDbEntry, 'diameter'>, _motors?: MotorDbEntry[],
 ): boolean {
-  return classFitsBore(diameterClass(m.diameter), boreMm);
+  return classFitsBore(diameterClass(m.diameter), boreMm) && classFitsBore(m.diameter, boreMm);
 }
 
 export interface MotorFilter {
@@ -743,10 +743,9 @@ export function matchesMotorText(motor: MotorDbEntry, text: string, catalogue: r
 
 export function filterMotors(filter: MotorFilter, motors: MotorDbEntry[] = getCatalogue()): MotorDbEntry[] {
   const text = filter.text.trim().toLowerCase();
-  const fitting = new Set(classesFittingMount(filter.boreMm, motors));
   return motors.filter((m) => {
     const cls = diameterClass(m.diameter);
-    if (!fitting.has(cls) && !filter.fileMotorIds?.includes(m.motorId)) return false;
+    if (!fitsMount(filter.boreMm, m) && !filter.fileMotorIds?.includes(m.motorId)) return false;
     if (filter.classes.size > 0 && !filter.classes.has(cls)) return false;
     if (filter.manufacturers.size > 0 && !filter.manufacturers.has(m.manufacturerAbbrev)) return false;
     if (m.manufacturerAbbrev === 'EX' && filter.exSources?.size

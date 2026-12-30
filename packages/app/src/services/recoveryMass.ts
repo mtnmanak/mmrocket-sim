@@ -550,7 +550,10 @@ export function recoveryMassByStage(input: RecoveryMassInput): RecoveryByStage {
     const retained = (id: string) => !stageIdx || stageIdx.has(stageIndexOf(tree, id));
     const loadedWithoutBurnout = motors.some(([id]) => retained(id) && unburned(id));
     const burning = motors.some(([id]) => retained(id) && burningAtLanding(id) !== undefined);
+    const assumesDelayedBurnout = !flightEvents && motors.some(([id, motor]) =>
+      retained(id) && timeline?.burned.has(id) && (motor.ignition?.delay ?? 0) > 0);
     const groupNote = [note,
+      assumesDelayedBurnout && 'This estimate assumes that each retained motor’s scheduled burnout after an ignition delay happens before landing.',
       loadedWithoutBurnout && (flightEvents
         ? 'The app counts each retained motor that did not light before landing at its full loaded mass.'
         : 'The estimate counts retained motors without a reachable burnout at full loaded mass.'),
@@ -558,7 +561,7 @@ export function recoveryMassByStage(input: RecoveryMassInput): RecoveryByStage {
         && 'When event timing cannot be determined, the estimate treats that source as out of reach.',
       burning && 'A retained motor still burning at landing is counted at its mass on landing, read from its curve.',
     ].filter(Boolean).join(' ') || undefined;
-    const result = finish(mass, info, multiStage, groupNote, estimate);
+    const result = finish(mass, info, multiStage, groupNote, estimate || assumesDelayedBurnout);
     return result.state === 'ok' && (loadedWithoutBurnout || burning)
       ? { ...result, ...(loadedWithoutBurnout ? { loadedWithoutBurnout: true } : {}),
         ...(burning ? { burningAtLanding: true } : {}) }

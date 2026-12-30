@@ -55,26 +55,33 @@ const figures = (ex: ExMotor, spec: MotorSpec, { totImpulseNs, burnTimeS } = exT
   return [round(totImpulseNs), round(burnTimeS), round(loadedKg), round(loadedKg - spec.masses.at(-1)!)];
 };
 
-const withinFileTolerance = (flown: number, file: number): boolean => Math.abs(flown - file) <= file * 0.01;
+const withinFileTolerance = (flown: number, file: number, tolerance = 0.01): boolean =>
+  Math.abs(flown - file) <= file * tolerance * (1 + 1e-9);
 
-function catalogueDifference(ref: OrkMotorRef, spec: MotorSpec, file: Figures, peakThrustN: number): string | undefined {
+function catalogueDifference(ref: OrkMotorRef, spec: MotorSpec, file: Figures, peakThrustN: number, units: UnitSelection): string | undefined {
   const thrusts = specFileThrusts(spec);
   const samples = spec.times.map((time, i) => ({ time, thrust: thrusts[i]! }));
   const describeDifference = (actual: number, expected: number, label: string, unit: string, tolerance = 0.01) => {
-    // The last factor keeps a difference of exactly the tolerance silent despite rounding.
-    return !(Math.abs(actual - expected) <= expected * tolerance * (1 + 1e-9))
-      ? `${label} (${Number(actual.toPrecision(4))} ${unit} in the catalogue file, ${Number(expected.toPrecision(4))} ${unit} in the design file)`
+    const format = (value: number) => unit === 'kg' ? noticeQuantity('mass', value, units, { parenthesized: true })
+      : `${Number(value.toPrecision(4))} ${unit}`;
+    return !withinFileTolerance(actual, expected, tolerance)
+      ? `${label} (${format(actual)} in the catalogue file, ${format(expected)} in the design file)`
       : undefined;
   };
+  const loaded = spec.masses[0];
+  const casing = spec.masses.at(-1);
   const differences = [
     describeDifference(fileImpulseNs({ samples }), file[0], 'total impulse', 'N·s'),
     describeDifference(spec.times.at(-1) ?? 0, file[1], 'burn time', 's'),
     describeDifference(thrusts.reduce((peak, thrust) => Math.max(peak, thrust), 0), peakThrustN, 'peak thrust', 'N', 0.10),
-  ].filter(Boolean);
-  return differences.length
-    ? `Motor “${noteField(ref.designation)}”: the catalogue file differs from the design file in ${differences.length > 2 ? `${differences.slice(0, 2).join(', ')} and ${differences.slice(2).join()}` : differences.join(' and ')}.`
-      + scaledCurveFlightNote(spec)
-    : undefined;
+    loaded === undefined ? undefined : describeDifference(loaded, file[2], 'loaded mass', 'kg'),
+    loaded === undefined || casing === undefined ? undefined : describeDifference(loaded - casing, file[3], 'propellant mass', 'kg'),
+  ].filter(text => text !== undefined);
+  const last = differences.pop();
+  if (last === undefined) return;
+  const list = differences.length ? `${differences.join(', ')} and ${last}` : last;
+  return `Motor “${noteField(ref.designation)}”: the catalogue file differs from the design file in ${list}.`
+    + scaledCurveFlightNote(spec);
 }
 
 function describeFigures([impulse, burnTime, loadedKg, propellantKg]: Figures, units: UnitSelection,
@@ -95,7 +102,7 @@ function describeApart(values: Figures, others: readonly Figures[], units: UnitS
   return describeFigures(values, units, { propellant: true, digits: FIGURE_DIGITS, exactMass: true });
 }
 
-type ParsedCurve = { ex: ExMotor; cautions: string[]; points: number; figures: Figures } | { reason: string };
+type ParsedCurve = { ex: ExMotor; cautions: string[]; points: number; figures: Figures; peakThrustN: number } | { reason: string };
 
 /** One reason without its full stop. A cut one never ends inside an escape marker or an open quotation. */
 function shortReason(message: string): string {
@@ -121,7 +128,9 @@ function parseMember(member: Uint8Array | Error, units: UnitSelection): ParsedCu
     const prefix = `${noteField(ex.designation)}: `;
     const cautions = [...new Set(notes.map(note => shortReason(note.startsWith(prefix) ? note.slice(prefix.length) : note)))];
     const spec = exToMotorSpec(ex, Infinity);
-    return { ex, cautions, points: Math.max(ex.samples.length, spec.times.length), figures: figures(ex, spec) };
+    const dbEntry = exToDbEntry(ex);
+    return { ex, cautions, points: Math.max(ex.samples.length, spec.times.length),
+      figures: figures(ex, spec, dbEntry), peakThrustN: dbEntry.maxThrustN ?? 0 };
   } catch (error) {
     // Its own advice, to delete a line, is about the design file and not about the curve inside it.
     if (error instanceof XmlDoctypeRefused) return { reason: 'the stored curve starts with a DOCTYPE line, which the app does not read' };
@@ -185,18 +194,22 @@ export function fileCurveResolver(curves: FileMotorCurves | undefined, units: Un
       if (catalogueMotor) {
         const { digestNote, openNote: priorNote, ...rest } = result;
         const otherNotes = priorNote?.split('\n').filter(note => note !== digestNote) ?? [];
-        const difference = catalogueDifference(ref, catalogueMotor.spec, base.figures, exToDbEntry(ex).maxThrustN ?? 0);
+        const difference = catalogueDifference(ref, catalogueMotor.spec, base.figures, base.peakThrustN, units);
         const openNote = [...otherNotes, difference].filter(Boolean).join('\n') || undefined;
         return { ...rest, openNote, motor: { ...catalogueMotor, openNote } };
       }
       if (ownMotor) {
         const ownDefinition = (ownMotor.spec as RepairedMotorSpec).exDefinition;
         if (!ownDefinition) return result;
-        const own = figures(ownDefinition, ownMotor.spec);
+        const ownRow = exToDbEntry(ownDefinition);
+        const own = figures(ownDefinition, ownMotor.spec, ownRow);
         const file = base.figures;
-        if (own.every((value, i) => withinFileTolerance(value, file[i]!))) return result;
-        const openNote = (result.openNote ? `${result.openNote}\n` : '') + `Motor “${noteField(ref.designation)}”: your imported motor flies (${describeApart(own, [file], units)}). `
-          + `This file carries a different curve for it (${describeApart(file, [own], units)}). `
+        const ownPeak = ownRow.maxThrustN ?? 0;
+        const peakDiffers = !withinFileTolerance(ownPeak, base.peakThrustN, 0.10);
+        if (!peakDiffers && own.every((value, i) => withinFileTolerance(value, file[i]!))) return result;
+        const peakText = (peak: number) => peakDiffers ? `, ${Number(peak.toPrecision(4))} N peak thrust` : '';
+        const openNote = (result.openNote ? `${result.openNote}\n` : '') + `Motor “${noteField(ref.designation)}”: your imported motor flies (${describeApart(own, [file], units)}${peakText(ownPeak)}). `
+          + `This file carries a different curve for it (${describeApart(file, [own], units)}${peakText(base.peakThrustN)}). `
           + 'To fly the file’s curve, remove yours from the EX library and open the file again.';
         return { ...result, infoNote: undefined, openNote, motor: { ...ownMotor, openNote } };
       }
@@ -205,7 +218,7 @@ export function fileCurveResolver(curves: FileMotorCurves | undefined, units: Un
       if (!loaded.motor) return refused(result, shortReason(loaded.note));
       if (!base.cautions.length) return charge(loaded, base.points);
       const openNote = [loaded.openNote, ...base.cautions.map(caution => `Motor “${noteField(ref.designation, 160)}”: ${caution}.`)]
-        .filter(Boolean).join(' ');
+        .filter(Boolean).join('\n');
       return charge({ ...loaded, openNote, motor: { ...loaded.motor, openNote } }, base.points);
     } catch (error) {
       return refused(result, shortReason(error instanceof Error ? error.message : String(error)));

@@ -732,7 +732,7 @@ function activeSnapshot(overlay: CatalogueOverlay | null): CatalogueSnapshotRef 
   return validSnapshotRef(snapshot) && snapshot.generated >= MOTOR_DB_DATE ? snapshot : null;
 }
 
-function curveSnapshot(motorId: string, overlay: CatalogueOverlay | null): CatalogueSnapshotRef | null {
+export function curveSnapshot(motorId: string, overlay: CatalogueOverlay | null): CatalogueSnapshotRef | null {
   const sources = overlay?.carriedCurveSnapshots;
   const source = sources && Object.hasOwn(sources, motorId) ? sources[motorId] : undefined;
   return validSnapshotRef(source) && source.generated >= MOTOR_DB_DATE ? source : activeSnapshot(overlay);
@@ -1952,7 +1952,7 @@ async function pickUnbundledCurve(
     }
     return await downloadCurveFiles(motor, {
       signal, openingDesign, bundleFailed, chosen, evidence, unread, unusable, publicationChanged, absenceSource, publication,
-      confirms: now => !now || !curated || (answered && now === publication),
+      confirms: now => !now || (!(shipped && bundleFailed) && (!curated || (answered && now === publication))),
     });
   } catch (err) {
     // A named file the network could not give: the usual pick, from the

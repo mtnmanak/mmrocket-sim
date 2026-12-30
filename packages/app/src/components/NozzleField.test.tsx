@@ -312,7 +312,7 @@ describe('NozzleField with shipped catalogue data', () => {
       // empty one, because it looks like their own input.
       expect(text()).toContain(`AeroTech’s published figure for ${aeroTech.designation}`);
       expect(text()).toContain(`nozzle ${aeroTech.nozzlePartNo}`);
-      expect(text()).toContain(`Source: ${aeroTech.drawings[0]}`);
+      expect(text()).toContain(`Nozzle assembly: ${aeroTech.drawings[0]}`);
     });
 
     it('does not fill, or say anything, when the motor has no usable exit', async () => {
@@ -684,4 +684,42 @@ it.each([0, 1])('S3c-4: blank unknown exit spinner %i does not invent a value', 
   expect(committed).toEqual([]);
   expect(input.value).toBe('');
   expect(document.activeElement).toBe(input);
+});
+
+it('S3d-2 increments the automatic exit before rounding the display', async () => {
+  const entry: NozzleEntry = { motorId: 'fixture', designation: 'Demo', manufacturer: 'Fixture', drawings: [],
+    exitSource: 'assembly-description', exitDiameterM: 0.011938, confidence: 'high' };
+  await render({ motorIds: ['fixture'], nozzleFor: async () => entry });
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Increment"]')!.click());
+  expect(committed.at(-1)).toBeCloseTo(0.012438, 9);
+});
+
+it('BL-7 and S3d-g1 describe a typed exit beside a safe imported motor label', async () => {
+  const label = 'Imported\u202e motor';
+  const entry: NozzleEntry = { motorId: 'ex:fixture', designation: label, manufacturer: 'EX', drawings: [],
+    fromImportedFile: true, exitDiameterM: 0.011, confidence: 'high' };
+  const props = { motorIds: ['ex:fixture'], motorLabel: label, nozzleFor: async () => entry };
+  await render(props);
+  expect.soft(host.querySelector('[data-nozzle="published"]')?.textContent).toContain('Imported[U+202E] motor');
+  await render({ ...props, exitDiameterM: 0.012 });
+  const caution = host.querySelector('[data-nozzle="disagrees"]')?.textContent;
+  expect.soft(caution).toContain('Imported[U+202E] motor');
+  expect(caution).toContain('Yours is kept until you change the motor.');
+});
+
+it('S3d-1 and S10a-b9 cite the dimension source separately from the assembly drawing', async () => {
+  const loki = MOTOR_DB.find(motor => motor.designation === 'G66-LR' && motor.manufacturerAbbrev === 'Loki')!;
+  const { default: data } = await nozzleData.load();
+  const rcs = data.motors.find(motor => motor.designation === 'I65W-PS')!;
+  const exitSource = (id: string) => data.motors.find(row => row.motorId === id)?.provenance?.exitFrom;
+  const lokiSource = exitSource(loki.motorId);
+  expect(lokiSource).toBeTruthy();
+  await render({ motorIds: [loki.motorId] });
+  expect.soft(host.querySelector('[data-nozzle="published"]')?.textContent).toContain('Exit source: ' + lokiSource);
+  expect.soft(host.querySelector('[data-nozzle="published"]')?.textContent).toMatch(/Nozzle assembly:.*38mm Red\.pdf/);
+  await render({ motorIds: [loki.motorId, rcs.motorId!] });
+  const mixed = host.querySelector('[data-nozzle="sources"]')?.textContent;
+  expect.soft(mixed).toContain('Exit source: ' + lokiSource);
+  expect(mixed).toContain('Exit source: ' + exitSource(rcs.motorId!));
+  expect(mixed).toMatch(/Nozzle assembly:.*54mm\/I65W-PS\.pdf/);
 });

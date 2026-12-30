@@ -683,3 +683,70 @@ describe('S7-3 My parts writes keep rows they cannot read', () => {
     expect(host.textContent).not.toContain('Imported 1 preset(s)');
   });
 });
+
+it('S3d-b1 exports a fresh view of stored parts after another tab edits them', async () => {
+  const latest = { ...CUSTOM, length: 0.5 };
+  const newPart = { ...CUSTOM, partNo: 'M2' };
+  saveCustomPresets([CUSTOM]);
+  await render();
+  act(() => toggle().click());
+  saveCustomPresets([latest, newPart]);
+  await act(async () => button('⬇ CSV').click());
+  const exported = csvToPresets(await vi.mocked(downloadBlob).mock.calls[0]![0].text());
+  expect(exported).toEqual([latest, newPart]);
+  expect(host.textContent).toContain('My parts list was refreshed before export.');
+  expect(rows().map(row => row.cells[1]?.textContent)).toEqual(['M1', 'M2']);
+});
+
+it('S7c-1 replaces an exact My part without deleting other spellings', async () => {
+  const first = { ...CUSTOM, partNo: 'AB-1' };
+  const second = { ...CUSTOM, partNo: 'ab-1', length: 0.25 };
+  const edited = { ...first, length: 0.51 };
+  saveCustomPresets([first, second]);
+  await render();
+  await importCsv(presetsToCsv([edited]));
+  expect(loadCustomPresets()).toEqual([second, edited]);
+});
+
+it('S7c-1 names a lone spelling variant replaced by CSV import', async () => {
+  saveCustomPresets([{ ...CUSTOM, partNo: 'ab-1' }]);
+  await render();
+  await importCsv(presetsToCsv([{ ...CUSTOM, partNo: 'AB-1' }]));
+  expect(host.textContent).toContain('Replaced My part My parts ab-1');
+  expect(loadCustomPresets().map(part => part.partNo)).toEqual(['AB-1']);
+});
+
+it('S7c-g2 preserves a user weighing with an unrelated non-Latin My part', () => {
+  const other = { ...CUSTOM, manufacturer: 'Ракета', partNo: 'Б-1', mass: 0.05 };
+  saveCustomPresets([other]);
+  const tube: ComponentNode = { type: 'bodytube', overrideMass: 0.05, massOverridden: true,
+    presetManufacturer: '東京ロケット', presetPartNo: '甲-1' };
+  const rows = loadCustomPresets();
+  expect(linkedPreset(tube, rows)).toBeUndefined();
+  expect(presets.holdsCatalogueMass(tube, rows)).toBe(false);
+});
+
+it('S3d-b1 keeps an alias filter on the freshly exported rows', async () => {
+  const original = { ...CUSTOM, manufacturer: 'Estes Industries' };
+  const current = { ...original, manufacturer: 'Estes', length: 0.5 };
+  const unrelated = { ...CUSTOM, partNo: 'M2' };
+  saveCustomPresets([original, unrelated]);
+  await render();
+  act(() => toggle().click());
+  const select = host.querySelector('select')!;
+  act(() => { select.value = original.manufacturer; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  saveCustomPresets([current, unrelated]);
+  await act(async () => button('⬇ CSV').click());
+  expect(csvToPresets(await vi.mocked(downloadBlob).mock.calls[0]![0].text())).toEqual([current]);
+  expect(select.value).toBe(current.manufacturer);
+});
+
+it('S7c-g2 does not apply an unrelated retired catalogue mass to a linked My part', () => {
+  const custom = { ...CUSTOM, manufacturer: 'Apogee 東京', partNo: '10064', mass: 0.004 };
+  saveCustomPresets([custom]);
+  const tube: ComponentNode = { type: 'bodytube', overrideMass: 0.0081, massOverridden: true,
+    presetManufacturer: custom.manufacturer, presetPartNo: custom.partNo };
+  const rows = loadCustomPresets();
+  expect(linkedPreset(tube, rows)).toMatchObject({ mass: 0.004 });
+  expect(presets.holdsCatalogueMass(tube, rows)).toBe(false);
+});

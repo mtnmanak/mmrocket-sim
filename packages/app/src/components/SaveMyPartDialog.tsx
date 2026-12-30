@@ -4,7 +4,7 @@ import type { ComponentNode } from '@online-openrocket/engine';
 import { Modal } from './Modal.js';
 import { Note } from './Note.js';
 import {
-  CUSTOM_PRESETS_BACKED_UP, CUSTOM_PRESETS_BACKUP_FAILED, CUSTOM_PRESETS_UNREADABLE, bundledPresetLinkCheck, componentToPreset, customPartKey, customPresetLinkError, editCustomPresets, loadBundledPresets, loadCustomPresets, sameCustomPreset, saveCustomPresets,
+  CUSTOM_PRESETS_BACKED_UP, CUSTOM_PRESETS_BACKUP_FAILED, CUSTOM_PRESETS_UNREADABLE, bundledPresetLinkCheck, componentToPreset, customPartKey, customPresetLinkError, editCustomPresets, loadBundledPresets, loadCustomPresets, customPresetReplacement, saveCustomPresets,
 } from '../services/presets.js';
 import { CHUNK_LOAD_GUIDANCE, isChunkLoadError } from '../services/lazyLoadFailure.js';
 
@@ -51,13 +51,15 @@ export function SaveMyPartDialog({ node, onClose, onSaved }: { node: ComponentNo
         rejectPartNumber(bundleError);
         return;
       }
-      const keep = loadCustomPresets().filter((p) => !sameCustomPreset(p, row));
+      const stored = loadCustomPresets();
+      const canReplace = customPresetReplacement(stored, row);
+      const keep = stored.filter(p => !canReplace(p));
       const linkError = customPresetLinkError(row, keep);
       if (linkError) {
         rejectPartNumber(linkError);
         return;
       }
-      const next = editCustomPresets((p) => sameCustomPreset(p, row), [row]);
+      const next = editCustomPresets(canReplace, [row]);
       if (!next) {
         setError(`Could not save My part. ${CUSTOM_PRESETS_UNREADABLE}`);
         return;

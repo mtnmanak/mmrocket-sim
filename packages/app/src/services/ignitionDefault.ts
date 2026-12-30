@@ -1,5 +1,5 @@
 import type { IgnitionEvent, RocketTree } from '@online-openrocket/engine';
-import { findParent, stageIndexOf, stages } from '../tree/treeModel.js';
+import { findParent, stageIndexOf } from '../tree/treeModel.js';
 import { isBlackPowder } from './motorDb.js';
 
 /**
@@ -63,7 +63,7 @@ export function ignitionDefaultFor(
    * TOP stage, so the launch stage is the last one.
    */
   const idx = stageIndexOf(tree, mountId);
-  const aboveLaunchStage = idx >= 0 && idx < stages(tree).length - 1;
+  const aboveLaunchStage = idx >= 0 && tree.components.slice(idx + 1).some(stage => stage.type === 'stage' && stage.children?.length);
   if (!aboveLaunchStage) return automatic;
 
   // Black powder takes from the charge below; anything else needs an igniter.

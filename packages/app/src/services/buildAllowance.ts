@@ -113,7 +113,7 @@ export function withoutAllowance(
   allowanceCgM: number,
 ): { massKg: number; cgM: number } {
   const massKg = computedMassKg - allowanceMassKg;
-  if (massKg <= MASS_TOLERANCE_KG) return { massKg: computedMassKg, cgM: computedCgM };
+  if (massKg <= MASS_TOLERANCE_KG) return { massKg: Math.max(0, massKg), cgM: 0 };
   return {
     massKg,
     cgM: (computedMassKg * computedCgM - allowanceMassKg * allowanceCgM) / massKg,

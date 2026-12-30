@@ -1893,3 +1893,42 @@ describe('B: a cached curve never beats a curve the loaded bundle has (audit S5-
     expect(tc.lastCurveFiles(bundled.motorId)).toMatchObject({ origin: 'bundle', digest: { named: 'absent' } });
   });
 });
+
+it('S1e-1 refreshes a provisional download after the shipped bundle reloads', async () => {
+  const live = file(40);
+  const curated = file(70);
+  vi.resetModules();
+  vi.doMock('../data/motorCurves.json', () => { throw new Error('chunk failed'); });
+  tc = await import('./thrustcurve.js');
+  db = await import('./motorDb.js');
+  await install({ [curveless.motorId]: [curated] }, { tcAnswer: () => downloadResponse(curveless, live) });
+  expect(await tc.curveFiles(curveless)).toMatchObject({ origin: 'download', flown: { simfileId: live.simfileId } });
+  vi.doUnmock('../data/motorCurves.json');
+  vi.resetModules();
+  tc = await import('./thrustcurve.js');
+  db = await import('./motorDb.js');
+  await install({ [curveless.motorId]: [curated] });
+  expect(await tc.curveFiles(curveless)).toMatchObject({ origin: 'snapshot', flown: { simfileId: curated.simfileId } });
+});
+
+it('S7c-2 and S7f-b2 re-pick matching mounts across configurations after a curve-only publication', async () => {
+  const motor = { ...curveless, totImpulseNs: 0 };
+  await install({ [motor.motorId]: [file(40)] });
+  const { resolveImportMotors } = await import('./importApply.js');
+  const { matchImportedMotor } = await import('./motorMatch.js');
+  const ref = { designation: motor.designation, manufacturer: motor.manufacturerAbbrev,
+    diameter: motor.diameter / 1000, length: motor.length / 1000, delay: 5 };
+  const design = { name: 'Curve snapshot fixture', tree: { components: [] }, notes: [], motors: { m1: ref, m2: ref },
+    configs: [{ id: 'other', name: 'Other', isDefault: false, motors: { m1: ref }, deployments: {}, separations: {} }] };
+  let matches = 0;
+  const resolved = await resolveImportMotors(design, async (lookup, resolveRow) => {
+    const result = await matchImportedMotor(lookup, { resolveRow,
+      fetchSpec: (row, delay, digest) => tc.fetchMotorSpec(row, delay, undefined, { digest }) });
+    if (++matches === 1) await install({ [motor.motorId]: [file(70)] }, { revision: 3 });
+    return result;
+  });
+  const specs = [resolved.working.m1?.motor, resolved.working.m2?.motor, resolved.configs.other?.m1].map(m => m?.spec);
+  expect(specs[0]?.thrusts).toEqual(specs[2]?.thrusts);
+  expect(specs[1]?.thrusts).toEqual(specs[0]?.thrusts);
+  expect(Math.max(...(specs[0]?.thrusts ?? []))).toBeGreaterThan(40);
+});

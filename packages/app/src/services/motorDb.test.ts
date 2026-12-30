@@ -1136,3 +1136,16 @@ describe('configurationMotorLabel (DLY-r8): an unnamed configuration keeps a set
     expect(configurationMotorLabel(fixed, NaN, catalogue)).toBe(flownMotorLabel(fixed, NaN, catalogue));
   });
 });
+
+it('BX26-16 checks the actual casing within a shared diameter class', () => {
+  const motor75 = { ...labelMotor('L100', 'Fixture', '75'), diameter: 75 };
+  const motor76 = { ...labelMotor('L200', 'Fixture', '76'), diameter: 76 };
+  const filter: MotorFilter = { manufacturers: new Set(), classes: new Set([75]),
+    boreMm: 74, includeOOP: true, text: '' };
+  expect(fitsMount(74, motor75)).toBe(true);
+  expect(fitsMount(74, motor76)).toBe(false);
+  expect(fitsMount(75, motor76)).toBe(true);
+  expect(classesFittingMount(74, [motor76])).toEqual([]);
+  expect(filterMotors(filter, [motor75, motor76])).toEqual([motor75]);
+  expect(filterMotors({ ...filter, fileMotorIds: ['76'] }, [motor75, motor76])).toEqual([motor75, motor76]);
+});

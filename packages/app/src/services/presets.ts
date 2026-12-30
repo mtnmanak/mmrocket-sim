@@ -253,11 +253,20 @@ export function customPresetLinkError(row: Preset, remaining: Preset[]): string 
 const exactPresetId = ({ kind, manufacturer, partNo }: Preset): string =>
   JSON.stringify([kind, manufacturer, partNo]);
 
+/** Replace an exact spelling first. A lone normalized match also allows a rename. */
+export function customPresetReplacement(stored: readonly Preset[], incoming: Preset): (row: Preset) => boolean {
+  const exact = exactPresetId(incoming);
+  const matches = stored.filter(row => sameCustomPreset(row, incoming));
+  const spelling = matches.find(row => exactPresetId(row) === exact) ?? (matches.length === 1 ? matches[0] : undefined);
+  return spelling ? row => exactPresetId(row) === exactPresetId(spelling) : () => false;
+}
+
 /** Skip exact conflicts before checking design links or working out which stored rows to replace. */
 export function mergeCustomPresetImport(stored: Preset[], good: Preset[]): {
   rows: Preset[];
   canReplace: (row: Preset) => boolean;
   conflicts: Preset[];
+  replacedSpellings: Preset[];
   importError?: string;
 } {
   const firstByExact = new Map<string, Preset>();
@@ -275,13 +284,23 @@ export function mergeCustomPresetImport(stored: Preset[], good: Preset[]): {
     link: linkKey(row.kind, row.manufacturer, row.partNo),
   });
   const incoming = rows.map(identify);
-  const replaced = new Set(incoming.map((p) => p.id));
-  // An accepted spelling variant can replace other spellings, but must not
-  // remove a stored row whose exact identity was skipped as a conflict.
-  const replaces = (row: Preset, id: string) => replaced.has(id) && !conflicts.has(exactPresetId(row));
-  const canReplace = (row: Preset) => replaces(row, customPresetId(row));
-  const prepared = { rows, canReplace, conflicts: [...conflicts.values()] };
-  const keep = stored.map(identify).filter((p) => !replaces(p.row, p.id));
+  const known = stored.map(identify);
+  const byId = new Map<string, Preset[]>();
+  for (const { id, row } of known) {
+    const variants = byId.get(id);
+    if (variants) variants.push(row);
+    else byId.set(id, [row]);
+  }
+  const replaced = new Set<string>();
+  for (const { id, row } of incoming) {
+    const variants = byId.get(id) ?? [];
+    const replacement = variants.find(customPresetReplacement(variants, row));
+    if (replacement && !conflicts.has(exactPresetId(replacement))) replaced.add(exactPresetId(replacement));
+  }
+  const canReplace = (row: Preset) => replaced.has(exactPresetId(row));
+  const replacedSpellings = stored.filter(row => canReplace(row) && !firstByExact.has(exactPresetId(row)));
+  const prepared = { rows, canReplace, conflicts: [...conflicts.values()], replacedSpellings };
+  const keep = known.filter(({ row }) => !canReplace(row));
   const firstByLink = new Map<string, ReturnType<typeof identify>>();
   // Legacy stored collisions alone do not refuse an unrelated import.
   for (const p of keep) {
@@ -564,6 +583,10 @@ export function presetPatch(
       set('foreRadius', half(n(p, 'foreOutsideDiameter')));
       set('aftRadius', half(n(p, 'aftOutsideDiameter')));
       setShape();
+      if (p['filled'] === true && (n(p, 'mass') ?? 0) <= 0 && /\bbored\b/i.test(p.description)
+          && /\bbalsa\b/i.test(p.material?.name ?? p.description)) {
+        options?.notes?.push(`${noteField(p.manufacturer)} ${noteField(p.partNo)} is weighed as solid balsa. Weigh the bored part and enter its mass.`);
+      }
       // A balsa reducer is solid. Until v0.097 only the nose-cone branch honoured
       // `filled`, so every one of the 314 catalogue transitions marked solid and
       // carrying no catalogue mass applied as a hollow 2 mm shell - measured
@@ -872,6 +895,7 @@ export function csvToPresets(csv: string, notes: string[] = []): Preset[] {
     seen.add(column);
   }
   const out: Preset[] = [];
+  const shortRows: number[] = [];
   for (const { cells, rowNumber } of records.slice(1)) {
     if (cells.length > header.length) {
       notes.push(`Preset CSV row ${rowNumber} has more cells than the header. This row was skipped. Use decimal points in numbers and quote any text containing commas.`);
@@ -973,6 +997,12 @@ export function csvToPresets(csv: string, notes: string[] = []): Preset[] {
       if (/^\s*(true|false)\s*$/i.test(row[key] ?? '')) p[key] = row[key]!.trim().toLowerCase() === 'true';
     }
     out.push(p);
+    if (cells.length < header.length) shortRows.push(rowNumber);
+  }
+  if (shortRows.length) {
+    const listed = shortRows.slice(0, 5).join(', ');
+    const extra = shortRows.length > 5 ? ` and ${shortRows.length - 5} more` : '';
+    notes.push(`Check short CSV ${shortRows.length === 1 ? 'row' : 'rows'} ${listed}${extra}. An unquoted decimal comma can split one number into two fields.`);
   }
   return out;
 }
@@ -1055,7 +1085,7 @@ const matchesMass = (held: number, mass: unknown): boolean =>
 
 /** A removed/replaced catalogue figure, at the same saved-file tolerance as a current one. */
 const matchesRetiredMass = (held: number, row: Preset): boolean =>
-  partNumbersOf(row).some((pn) =>
+  !customPresetCsvRows.has(row) && partNumbersOf(row).some((pn) =>
     retiredMasses[linkKey(row.kind, row.manufacturer, pn)]?.some((mass) => matchesMass(held, mass)));
 
 /** Match the pick's link, or its original name after Detach. */
@@ -1066,9 +1096,12 @@ function massRows(node: ComponentNode, presets: readonly Preset[]): readonly Pre
     const name = typeof node.name === 'string' ? node.name.trim() : '';
     return name === '' ? [] : presets.filter(p => p.kind === kind && `${p.manufacturer} ${p.partNo}` === name);
   }
-  const want = linkKey(kind, node['presetManufacturer'], node['presetPartNo']);
-  return presets.filter(p => p.kind === kind
-    && partNumbersOf(p).some(pn => linkKey(kind, p.manufacturer, pn) === want));
+  const bundledKey = linkKey(kind, node['presetManufacturer'], node['presetPartNo']);
+  const customKey = myPartLinkKey(kind, String(node['presetManufacturer'] ?? ''), String(node['presetPartNo']));
+  const matches = (key: string) => presets.filter(p => p.kind === kind
+    && partNumbersOf(p).some(pn => rowLinkKey(p, pn) === key));
+  const bundled = matches(bundledKey);
+  return bundled.length ? bundled : matches(customKey);
 }
 
 /** Keep a recognized per-tube catalogue weight when editing the cluster count. */

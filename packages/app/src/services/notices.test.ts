@@ -346,3 +346,22 @@ describe('designNotices', () => {
     ]);
   });
 });
+
+it('S7f-b1 warns when a composite motor left on Automatic now has a lower motor', () => {
+  const tree = design();
+  const sustainer = mm(spec('E20', 24));
+  sustainer.meta.propellant = 'Blue Thunder';
+  const booster = mm(spec('D12', 24));
+  tree.components.push({ type: 'stage', id: 'booster', children: [] });
+  const current = () => {
+    const assigned: [string, MountMotor][] = [['mount', sustainer]];
+    if (tree.components[1]?.children?.length) assigned.push(['booster-mount', booster]);
+    return designNotices(quiet({ tree, assigned }), dismissers());
+  };
+  expect(current()).toEqual([]);
+  tree.components[1]!.children!.push({ type: 'bodytube', id: 'booster-mount', motorMount: true });
+  expect(current()).toContainEqual(expect.objectContaining({ id: 'automatic-upper-ignition:mount',
+    text: expect.stringContaining('E20 uses Automatic ignition on an upper stage') }));
+  sustainer.ignition = { event: 'burnout', delay: 1 };
+  expect(current()).toEqual([]);
+});
