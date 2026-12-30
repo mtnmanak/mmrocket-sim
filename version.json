@@ -1,5 +1,5 @@
 {
   "version": "0.287",
   "released": "2026-12-29",
-  "note": "Thrust curves now give the total impulse that the motor is listed with: 267 motors fly differently, about half of them by less than 2 %. The motor card shows it and can switch it off. Launch saved designs again."
+  "note": "The app now scales 267 thrust curves to the total impulse that the motor is listed with. For about half of them the thrust changes by less than 2 %. The motor card shows it and can switch it off. Press Launch again for designs with these motors."
 }

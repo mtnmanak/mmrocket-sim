@@ -14,6 +14,9 @@ import * as thrustcurve from './services/thrustcurve.js';
 import type { SessionState } from './services/session.js';
 import { MOTOR_PICKER_LABEL } from './services/motorPickerLabel.js';
 import * as designFile from './services/designFile.js';
+import { defaultTree, motorMounts } from './tree/treeModel.js';
+import { DEFAULT_CONDITIONS } from './services/launchConditions.js';
+import { mountMotorFromDb } from './services/motorMatch.js';
 
 /**
  * The automatic catalogue check beside the running App (row 110, part C):
@@ -144,6 +147,34 @@ it('an automatic result shows once, leaves flight data as it was, and clears on 
   });
   await waitFor(() => !quickPicks.disabled && !plugged.checked, 'the same curve to be picked again');
   expect(notice()).not.toContain('In this design');
+}, 30_000);
+
+it('the choice to fly the file as it is keeps a catalogue notice of the same motor', async () => {
+  const row = await (async () => {
+    for (const m of MOTOR_DB.filter(m => m.diameter === 18)) {
+      const spec = await thrustcurve.fetchMotorSpec(m, 5, undefined, { cacheOnly: true }).catch(() => null);
+      if (spec?.curveScale) return { m, spec };
+    }
+    throw new Error('no scaled 18 mm motor in the shipped data');
+  })();
+  const changed = { ...row.m, burnTimeS: row.m.burnTimeS + 0.1 };
+  const pub = await publication(`${daysAfter(MOTOR_DB_DATE, 2)}.2`, MOTOR_DB.map(m => m.motorId === row.m.motorId ? changed : m));
+  stubFetch(catalogueFetch(manifestOf(pub), [pub]));
+  const tree = defaultTree();
+  const id = motorMounts(tree)[0]!.id!;
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS,
+    mountMotors: { [id]: mountMotorFromDb(row.m, row.spec, 5, { event: 'automatic', delay: 0 }) } }));
+  const host = await mountApp();
+  expect(await startCatalogueAutoCheck()).toBe('checked');
+  await waitFor(() => /In this design/.test(notice()), 'the notice');
+  await act(async () => {
+    [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Motors & Configuration')!.click();
+  });
+  const box = [...host.querySelectorAll('label')].find(l => l.textContent?.trim() === 'Fly the file as it is')!
+    .querySelector<HTMLInputElement>('input')!;
+  await act(async () => { box.click(); });
+  expect(box.checked).toBe(true);
+  expect(notice()).toContain('In this design');
 }, 30_000);
 
 // The notice is derived from what is loaded: a Discard of the fetched catalogue takes it away

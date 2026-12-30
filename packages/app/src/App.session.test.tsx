@@ -144,6 +144,12 @@ it.each(['keep', 'unload', 'replace'] as const)('undoes the curve choice after t
   else if (action === 'replace') {
     expect(host.querySelector('.mount-card')?.textContent).toContain('B6');
     expect(curveChoice(host)?.checked).not.toBe(true);
+    // Redo would tick the box on whatever motor stands there now.
+    const loaded = storedSession()?.mountMotors?.[id]?.spec as RepairedMotorSpec;
+    await act(async () => { button(host, 'Redo').click(); });
+    expect(curveChoice(host)?.checked).not.toBe(true);
+    await waitFor(() => storedSession()?.mountMotors?.[id]?.spec.designation === 'B6', 'autosave after Redo');
+    expect(storedSession()?.mountMotors?.[id]?.spec).toEqual(loaded);
   } else {
     expect(curveChoice(host)?.checked).toBe(false);
     await act(async () => { button(host, 'Redo').click(); });

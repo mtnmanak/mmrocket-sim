@@ -404,7 +404,7 @@ function motorWaitsForExportNozzle(motor: MountMotor): boolean {
 /** A notice stays with this mount and configuration through delay edits. */
 function catalogueMotorNoticeKey(configId: string | null, mountId: string, { spec, meta }: MountMotor): string {
   return JSON.stringify([configId, mountId, meta.motorId ?? motorIdentity(meta, spec.designation), meta.availableDelays,
-    spec.times, spec.thrusts, spec.masses, spec.length, spec.diameter, spec.cgX]);
+    spec.times, specFileThrusts(spec), spec.masses, spec.length, spec.diameter, spec.cgX]);
 }
 
 export function App() {
