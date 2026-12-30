@@ -48,6 +48,28 @@ describe('flight-data bundle', () => {
     expect(() => buildFlightDataBundle(x)).toThrow(/45 degrees/);
     expect(() => buildFlightDataBundle({ ...x, sharedFlight: sharedFlightFixture({ ...run, id: 'other' }) })).toThrow(/45 degrees/);
   });
+
+  it('omits imported simulation extensions and document expressions only from unchecked designs', () => {
+    const x = input();
+    const extension = '<extension extensionid="org.example.Site"><entry key="location" type="string">63.456789, -146.987654</entry></extension>';
+    const expressions = '<datatypes><type source="customexpression"><name>Site</name><symbol>site</symbol>'
+      + '<unit unittype="auto">deg</unit><expression>64.987123</expression></type></datatypes>';
+    const imported = importOrk(exportOrk(x.design)
+      .replace(/<motorconfiguration\b[\s\S]*?<\/motorconfiguration>/, '')
+      .replace('</conditions>', '</conditions>' + extension)
+      .replace('<simulations>', expressions + '<simulations>'));
+    const bundle = { ...x, design: { ...x.design, tree: imported.tree } };
+    const checked = flightDataBundleContents(bundle);
+    const unchecked = flightDataBundleContents(withoutSite(bundle));
+    const checkedXml = strFromU8(checked.files['design.ork']!);
+    const uncheckedXml = strFromU8(unchecked.files['design.ork']!);
+    expect(checkedXml).toContain(extension);
+    expect(checkedXml).toContain('<expression>64.987123</expression>');
+    expect(uncheckedXml).not.toMatch(/<extension|<datatypes|63\.456789|-146\.987654|64\.987123/);
+    expect(unchecked.notices).toContain('The bundle leaves out extra data that another program stored in the simulations of the opened file.');
+    expect(unchecked.notices).toContain('The bundle leaves out custom expressions from the opened file.');
+    expect(checked.notices).not.toContain('The bundle leaves out extra data that another program stored in the simulations of the opened file.');
+  });
   it('exports a recorded run when the current design is empty', () => {
     const x = input();
     const files = filesOf({ ...x, design: { ...x.design, tree: { components: [] } } });
@@ -480,13 +502,17 @@ describe('flight-data bundle', () => {
     { recorded: undefined, current: -80.6, expected: 'same' },
   ])('separates site longitude from the physics comparison ($recorded / $current)', ({ recorded, current, expected }) => {
     const x = input();
-    const files = filesOf(withoutSite({ ...x, changedSince: [],
+    const bundle = { ...x, changedSince: [],
       design: { ...x.design, launch: { ...x.design.launch, longitudeDeg: current } },
       run: { ...run, exportContext: runExportContext({ ...x.design.launch, longitudeDeg: recorded }) },
-    }));
-    expect(JSON.parse(strFromU8(files['manifest.json']!))).toMatchObject({ changedSince: [],
+    };
+    const files = filesOf(withoutSite(bundle));
+    const manifest = JSON.parse(strFromU8(files['manifest.json']!));
+    expect(manifest).toMatchObject({ changedSince: [],
       changedSinceScope: 'simulation-relevant inputs; excludes site longitude and design presentation',
-      siteLongitudeComparison: expected, coordinatesIncluded: false });
+      coordinatesIncluded: false });
+    expect(manifest).not.toHaveProperty('siteLongitudeComparison');
+    expect(JSON.parse(strFromU8(filesOf(bundle)['manifest.json']!))).toMatchObject({ siteLongitudeComparison: expected });
     const all = Object.values(files).map(f => strFromU8(f)).join('\n');
     expect(all).not.toContain('-149.765432');
     expect(all).not.toContain('61.234567');
@@ -753,9 +779,15 @@ describe('flight-data bundle', () => {
       timezone: 'America/Anchorage', validUnix: 1700000000, retrievedAt: '2026-10-13T00:00:00Z',
       fetched: { temperatureC: 12, pressureHPa: 1000, windSpeedMs: 4, windGustMs: 7, windFromDeg: 20 },
       applied: { latitudeDeg: 61.234567, longitudeDeg: -149.765432, temperatureC: 12 },
-      before: { latitudeDeg: 61.234567, longitudeDeg: -149.765432, temperatureC: null },
+      before: { latitudeDeg: 61.234567, longitudeDeg: -149.765432, temperatureC: null, launchAltitudeM: 209 },
     };
-    const context = runExportContext({ ...input().design.launch, temperatureC: 12 }, weather);
+    const nestedSource = { ...weather, demElevationM: 307 };
+    weather.retainedAir = { pressureHPa: { value: 1000, endpoint: 'forecast', forAltitudeM: 100, source: nestedSource } };
+    weather.beforeAir = { temperatureC: { value: 11, endpoint: 'forecast', forAltitudeM: 100,
+      source: { ...nestedSource, demElevationM: 411 } } };
+    weather.sigmaEstimate = { applied: 1, before: 0,
+      origin: { endpoint: 'forecast', windSpeedMs: 4, windGustMs: 7 }, source: { ...nestedSource, demElevationM: 619 } };
+    const context = runExportContext({ ...input().design.launch, temperatureC: 12, launchAltitudeM: 137 }, weather);
     weather.fetched.windSpeedMs = 99; // later weather edits cannot rewrite the run's receipt
     const x = { ...input(), run: { ...run, exportContext: context }, measurements: {
       altimeterType: 'Baro model', apogeeM: 121.5, maxVelocityMs: 44, liftoffMassKg: 0.125, notes: 'Calm at pad',
@@ -766,12 +798,23 @@ describe('flight-data bundle', () => {
     expect(receipt.weather.fetched.windSpeedMs).toBe(4);
     expect(receipt.weather.place).toBeUndefined();
     expect(receipt.weather.grid).toBeUndefined();
+    expect(receipt.launch.launchAltitudeM).toBe(137);
+    expect(receipt.weather.before).not.toHaveProperty('launchAltitudeM');
+    expect(receipt.weather.retainedAir.pressureHPa.source.forAltitudeM).toBe(100);
+    expect(receipt.weather.beforeAir.temperatureC.source.forAltitudeM).toBe(100);
+    expect(receipt.weather.sigmaEstimate.source.forAltitudeM).toBe(100);
+    expect(JSON.stringify(receipt)).not.toContain('demElevationM');
     expect(Object.values(files).map(f => strFromU8(f)).join('\n')).not.toContain('61.234567');
     expect(strFromU8(files['manifest.json']!)).toContain('https://open-meteo.com/');
     expect(JSON.parse(strFromU8(files['measurements.json']!)).liftoffMassKg).toBe(0.125);
-    expect(JSON.parse(strFromU8(files['run.json']!)).aeroModel).toBe('classic');
+    expect(JSON.parse(strFromU8(files['run.json']!))).toMatchObject({ aeroModel: 'classic', exportContext: receipt });
+    expect(strFromU8(files['run.json']!)).not.toContain('demElevationM');
     const included = unzipSync(buildFlightDataBundle({ ...x, includeCoordinates: true }).bytes);
     expect(JSON.parse(strFromU8(included['launch-and-weather.json']!))).toEqual(context);
+    const sameAltitude = withoutSite({ ...x, run: { ...x.run, exportContext: {
+      ...context, weather: { ...context.weather!, before: { ...context.weather!.before, launchAltitudeM: 137 } },
+    } } });
+    expect(JSON.parse(strFromU8(filesOf(sameAltitude)['launch-and-weather.json']!)).weather.before.launchAltitudeM).toBe(137);
   });
 
   it('marks imported summaries and unknown matches without inventing launch metadata or raw series', () => {
@@ -796,6 +839,24 @@ describe('flight-data bundle', () => {
     expect(notices.some((n: string) => n.includes('stage mass'))).toBe(true);
     expect(JSON.parse(strFromU8(second['manifest.json']!)).designExportNotes).toEqual(notices);
     expect(x.design.notes).toEqual(['Caller notice']);
+  });
+
+  it('uses the selected configuration notes when saved flight summaries are omitted', () => {
+    const summaryNote = 'This copy leaves out 2 additional app flight summaries.';
+    const selectedDelay = 'The Launch configuration saved Auto delay at 5 s.';
+    const otherDelay = 'The other configuration saved Auto delay at 7 s.';
+    const x = input();
+    const bundle = {
+      ...x, design: { ...x.design, notes: [summaryNote, selectedDelay, otherDelay], flightDataDefault: { maxAltitude: 100 } },
+      sharedDesignNotes: [selectedDelay],
+    };
+    const unchecked = flightDataBundleContents(withoutSite(bundle));
+    const checked = flightDataBundleContents(bundle);
+    expect(strFromU8(unchecked.files['design.ork']!)).not.toContain('<flightdata');
+    expect(unchecked.notices).toEqual([selectedDelay]);
+    expect(JSON.parse(strFromU8(unchecked.files['manifest.json']!)).designExportNotes).toEqual([selectedDelay]);
+    expect(strFromU8(checked.files['design.ork']!)).toContain('<flightdata');
+    expect(checked.notices).toEqual([summaryNote, selectedDelay, otherDelay]);
   });
 
   it('keeps a user attachment byte-for-byte under a safe, separate archive path', () => {

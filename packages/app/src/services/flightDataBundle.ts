@@ -24,6 +24,8 @@ export interface FlightMeasurements {
 }
 export interface FlightDataBundleInput {
   design: OrkTreeExportInput;
+  /** Export notes relevant to the unchecked design, whose stored summaries are omitted. */
+  sharedDesignNotes?: readonly string[];
   run: SimRun;
   changedSince: string[] | null;
   /** The selected run's series is used only with coordinate consent. */
@@ -78,18 +80,19 @@ export function flightDataBundleWeatherCredit(input: Pick<FlightDataBundleInput,
 
 // Coordinates can also live in weather receipts, profile place labels and keys.
 // Remove structured location data throughout; user-authored text/files stay intact.
-function withoutCoordinates(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutCoordinates);
+function withoutCoordinates(value: unknown, flownAltitudeM: number | undefined, inWeather = false): unknown {
+  if (Array.isArray(value)) return value.map(item => withoutCoordinates(item, flownAltitudeM, inWeather));
   if (value === null || typeof value !== 'object') return value;
   return Object.fromEntries(Object.entries(value).flatMap(([key, v]) => {
     // A blank profile place keeps ordinary .ork provenance valid while
     // withholding the label (empirical flight-data collection, open-items §4).
     if (key === 'place' && typeof v === 'string') return [[key, '']];
-    if (/latitude|longitude/i.test(key) || ['φ', 'λ', 'place', 'grid'].includes(key)) return [];
+    if (/latitude|longitude/i.test(key) || ['φ', 'λ', 'place', 'grid', 'demElevationM'].includes(key)) return [];
+    if (inWeather && key === 'launchAltitudeM' && v !== flownAltitudeM) return [];
     if (key === 'conditionsKey' && typeof v === 'string') {
       return [[key, v.split('|').filter(p => !/^(latitude|longitude)/i.test(p)).join('|')]];
     }
-    return [[key, withoutCoordinates(v)]];
+    return [[key, withoutCoordinates(v, flownAltitudeM, inWeather || key === 'weather')]];
   }));
 }
 
@@ -102,7 +105,7 @@ function sharedDesign(design: OrkTreeExportInput): OrkTreeExportInput {
     do { id = '00000000-0000-4000-8000-' + String(++next).padStart(12, '0'); } while (reserved.has(id));
     return id;
   };
-  return { ...design, newId, flightData: undefined, flightDataDefault: undefined };
+  return { ...design, newId, flightData: undefined, flightDataDefault: undefined, omitOpaqueData: true };
 }
 
 export function flightDataBundleContents(input: FlightDataBundleInput): { files: Record<string, Uint8Array>; filename: string; notices: string[] } {
@@ -119,9 +122,9 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
   const context = validRunExportContext(selected.exportContext) ? selected.exportContext : null;
   const credit = flightDataBundleWeatherCredit(input);
   const { source, licence, places } = WEATHER_CREDIT;
-  const clean = <T,>(v: T): T => includeCoordinates ? v : withoutCoordinates(v) as T;
+  const clean = <T,>(v: T): T => includeCoordinates ? v : withoutCoordinates(v, context?.launch.launchAltitudeM) as T;
   const design = copy ? sharedDesign(clean(input.design)) : input.design;
-  const designExportNotes = [...(design.notes ?? [])];
+  const designExportNotes = [...((copy ? input.sharedDesignNotes : design.notes) ?? [])];
   let xml = exportOrk({ ...design, allowEmptyRecovery: true, notes: designExportNotes, onOmittedMotor: () => {
     designExportNotes.push('A motor could not be included in the design file. Review its motor assignments before using the file for another simulation.');
   } });
@@ -188,7 +191,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
     selectedRunId: input.run.id, runTimeUnixMs: input.run.when,
     design: 'current design at export', changedSince,
     changedSinceScope: 'simulation-relevant inputs; excludes site longitude and design presentation',
-    siteLongitudeComparison: flightDataBundleLongitudeComparison(input),
+    ...(includeCoordinates ? { siteLongitudeComparison: flightDataBundleLongitudeComparison(input) } : {}),
     designExportNotes: [...new Set(designExportNotes)],
     runSource: input.run.importedSummary ? 'imported summary' : 'saved simulation',
     series: result ? 'available in memory; may be sampled' : 'not available',

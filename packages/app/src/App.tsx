@@ -139,7 +139,7 @@ import { adjustableDelayRange, delayConstraint, delayPolicy, fixedPluggedOnly, i
 import { FixedMotorDelayPicker } from './components/FixedMotorDelayPicker.js';
 import { autoDelayCardText } from './components/MountDelayReport.js';
 import { installedMounts, reflyRun } from './services/flightRunner.js';
-import { prepareSharedFlight } from './services/sharedFlight.js';
+import { prepareSharedFlight, type BundleReplay } from './services/sharedFlight.js';
 import { flyBuiltDesign } from './services/simulateDesign.js';
 import { flyImpulseBand, type ImpulseBand } from './services/impulseBand.js';
 import type { FinishComparison } from './services/finishComparison.js';
@@ -148,7 +148,7 @@ import { buildDesign, designSafetyInfo, KERNEL_HANDLES, type DesignBuild } from 
 import { preflightAudit, readAuditMasses } from './services/preflightAudit.js';
 import { loadExMotorExportLibrary, loadExMotors, subscribeExMotors } from './services/exMotors.js';
 import { asymmetricThrustWarnings } from './services/asymmetricThrust.js';
-import { exportOrk, importOrk, NEWER_ORK_FORMAT_PREFIX, type MeasuredFigures, type OrkMotorRef } from './services/orkFile.js';
+import { autoDelaySaveNote, exportOrk, importOrk, NEWER_ORK_FORMAT_PREFIX, ORK_MACH_ALT_LOSS, type MeasuredFigures, type OrkMotorRef } from './services/orkFile.js';
 import {
   decodeShareFragment, encodeShareFragment, hasSharePayload, shareLinkOpenFailure,
 } from './services/shareLink.js';
@@ -3205,6 +3205,8 @@ export function App() {
   const launchInProgress = simulating || reflying !== null;
   const launchReady = canLaunch && !launchInProgress;
   const launchMotorRefusal = loadoutRefusalMessage(savedConfigs.find(c => c.id === activeConfigId), tree);
+  const nozzleCautionFor: BundleReplay['nozzleCautionFor'] = aero =>
+    nozzleLoadCaution(flightTree, stageMotorLoadout, publishedExit, aero, nozzleDbFailed());
   const launchInputs = (flightBuild: NonNullable<typeof built>, primaryMountId: string) => ({
     measuredDryMassKg: measured.massKg,
     publishedExit: (id: string) => !id.startsWith('ex:') && nozzleDbFailed() ? undefined : publishedExit(id),
@@ -3215,7 +3217,6 @@ export function App() {
     built: flightBuild,
     tree: flownTree,
     mountPaths,
-    nozzleCaution: nozzleLoadCaution(flightTree, stageMotorLoadout, publishedExit, { aeroMode, effectiveKbf }, nozzleDbFailed()),
     flightOverrides: launchOverrideSummary?.records ?? [],
     derived: { mounts, stageList, assigned, effectiveSupersonic, primaryMountId },
     launch,
@@ -3298,6 +3299,7 @@ export function App() {
           deferWindReserve: true,
           compareFinishes: prefs.compareFinishes,
           ...launchInputs(built, primaryMountId),
+          nozzleCaution: nozzleCautionFor({ aeroMode, effectiveKbf }),
           // Rebuilds the engine handle with the flag on after this callback
           // finishes, so the design's displayed statics follow the flight. The
           // runner calls it after its last await: on a design opened meanwhile
@@ -3558,6 +3560,20 @@ export function App() {
       && latest.motorFlightKey === replay.motorFlightKey && latest.launch === replay.launch
       && latest.hardwareDeltaKg === replay.hardwareDeltaKg;
   }, []);
+
+  const bundleReplay = (generation: number, design: typeof designNow.current): BundleReplay => ({
+    input: built && primaryMountId ? { ...launchInputs(built, primaryMountId), onSupersonicUpgrade: () => {} } : null,
+    restore: { supersonic: effectiveSupersonic, kbf: effectiveKbf, hybrid: effectiveHybrid },
+    nozzleCautionFor, nozzlePending, flightHoldsHandle, afterPaint,
+    stillMatches: () => built?.rocket === editorRocket.current && replayStillMatches(generation, design),
+    hold: () => {
+      const release = holdFlightBuild();
+      postFlightHandleHolds.current += 1;
+      return () => { release(); postFlightHandleHolds.current -= 1; };
+    },
+  });
+  const bundleReplayRef = useRef(bundleReplay);
+  useLayoutEffect(() => { bundleReplayRef.current = bundleReplay; });
 
   const replayOnCurrentBuild = useCallback((run: SimRun, flightBuild: NonNullable<typeof built>, mountId: string) => {
     const current = { supersonic: effectiveSupersonic, kbf: effectiveKbf, hybrid: effectiveHybrid };
@@ -3944,7 +3960,7 @@ export function App() {
       tier: 'information', stopped: true });
     return true;
   };
-  const prepareCurrentOrk = async (context?: 'share' | 'bundle') => {
+  const prepareCurrentOrk = async (context?: 'share' | 'bundle', bundleConfigKey?: string) => {
     requireResolvedMotorChoice();
     if (nozzleSaveTitle) throw new Error(nozzleSaveTitle);
     const generation = documentGeneration.current;
@@ -3961,8 +3977,16 @@ export function App() {
     const exportInput = { ...current.makeFlightExportInput(), runs: flightHistory };
     const flown = flownAutoDelays(exportInput);
     const flightNotes: string[] = [];
-    return { ...prepareOrkExport({ snapshot, assigned, unmatchedRefs, exLibrary: loadExMotorExportLibrary,
-      flown, flightData: flightDataForExportPure(exportInput, flown, flightNotes, context !== 'bundle'), flightNotes, fileMachAlt, context: context === 'share' ? context : undefined }),
+    const prepared = prepareOrkExport({ snapshot, assigned, unmatchedRefs, exLibrary: loadExMotorExportLibrary,
+      flown, flightData: flightDataForExportPure(exportInput, flown, flightNotes, context !== 'bundle'), flightNotes, fileMachAlt, context: context === 'share' ? context : undefined });
+    const { design } = prepared;
+    const bundleMotors = bundleConfigKey === (design.activeConfigId ?? '') ? design.motors
+      : design.configs?.find(config => config.id === bundleConfigKey)?.motors;
+    const sharedDesignNotes = context === 'bundle' ? [
+      ...Object.values(bundleMotors ?? {}).flatMap(motor => autoDelaySaveNote(motor, '.ork') ?? []),
+      ...(fileMachAlt?.length ? [ORK_MACH_ALT_LOSS] : []),
+    ] : undefined;
+    return { ...prepared, sharedDesignNotes,
       snapshot, download: current.download, designFile: current.designFile, flightsAtSnapshot, provenanceKey: current.provenanceKey };
   };
 
@@ -7569,27 +7593,21 @@ export function App() {
               const generation = documentGeneration.current;
               const saveId = ++saveCounter.current;
               const request: { id: string; designFingerprint?: string } = { id: reportRun.id };
-              const replay = designNow.current;
-              const flightRunning = flightHoldsHandle.current;
               preparingBundles.current.add(request);
               void (async () => {
                 try {
-                  const { design, provenanceKey } = await prepareCurrentOrk('bundle');
                   await realFlightStore.load();
                   if (generation !== documentGeneration.current) return;
+                  const { design, provenanceKey, sharedDesignNotes } = await prepareCurrentOrk('bundle', reportRun.flightConfigId ?? '');
+                  if (generation !== documentGeneration.current) return;
+                  const replay = designNow.current;
                   setBundleSource({
-                    design,
-                    prepare: signal => prepareSharedFlight(reportRun, {
-                      input: built && primaryMountId ? { ...launchInputs(built, primaryMountId), onSupersonicUpgrade: () => {} } : null,
-                      restore: { supersonic: effectiveSupersonic, kbf: effectiveKbf, hybrid: effectiveHybrid },
-                      nozzlePending, flightHoldsHandle, flightRunning, afterPaint,
-                      stillMatches: () => replayStillMatches(generation, replay),
-                      hold: () => {
-                        const release = holdFlightBuild();
-                        postFlightHandleHolds.current += 1;
-                        return () => { release(); postFlightHandleHolds.current -= 1; };
-                      },
-                    }, signal),
+                    design, sharedDesignNotes,
+                    prepare: async signal => {
+                      const readReplay = () => bundleReplayRef.current(generation, replay);
+                      if (readReplay().nozzlePending) await loadNozzleDb();
+                      return prepareSharedFlight(reportRun, readReplay, signal);
+                    },
                     run: request.designFingerprint ? { ...reportRun, designFingerprint: request.designFingerprint } : reportRun,
                     changedSince: inspectedSummary ? null : changedSinceRun(reportRun, provenanceKey),
                     ...(!inspectedSummary && shownResult ? { result: shownResult } : {}),

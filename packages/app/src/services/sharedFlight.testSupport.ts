@@ -2,7 +2,7 @@ import { strFromU8 } from 'fflate';
 import { expect, vi } from 'vitest';
 import { defaultTree, motorMounts } from '../tree/treeModel.js';
 import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
-import { deriveLaunchInputs, designBuildInputOf, hardwareDeltaKgOf, provenanceKeyOf, type DesignState } from './designDerivation.js';
+import { deriveLaunchInputs, designBuildInputOf, hardwareDeltaKgOf, provenanceKeyOf, type AeroState, type DesignState } from './designDerivation.js';
 import { exportConfigs, exportMotorsMap } from './exportAssembly.js';
 import { CSV_BOM } from './fileName.js';
 import { flightDataCsv } from './flightDataCsv.js';
@@ -18,6 +18,9 @@ import { readRealFlightArchive } from './realFlights.js';
 import { prepareSharedFlight } from './sharedFlight.js';
 import { APP_DEFAULT_AERO, flyBuiltDesign } from './simulateDesign.js';
 import { openHeadlessDesign, planHeadlessImport } from './simulateFile.js';
+import type { WeatherSnapshot } from './weatherSnapshot.js';
+
+const extension = '<extension extensionid="org.example.Site"><entry key="latitude" type="double">61.2346</entry></extension>';
 
 export async function design(kind: string, example?: Uint8Array): Promise<DesignState> {
   if (example) {
@@ -25,7 +28,10 @@ export async function design(kind: string, example?: Uint8Array): Promise<Design
     const imported = await openHeadlessDesign(example, file);
     return (await planHeadlessImport(imported)).snapshot;
   }
-  const tree = defaultTree();
+  const starter = defaultTree();
+  const tree = kind === 'imported data' ? importOrk(exportOrk({ tree: starter, name: starter.name!, launch: DEFAULT_CONDITIONS })
+    .replace(/<motorconfiguration\b[\s\S]*?<\/motorconfiguration>/, '')
+    .replace('</conditions>', '</conditions>' + extension)).tree : starter;
   const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
   const mount = motorMounts(tree)[0]!.id!;
   return { tree, mountMotors: { [mount]: { ...motor, meta: { ...motor.meta, autoDelay: kind === 'Auto' } } },
@@ -34,8 +40,7 @@ export async function design(kind: string, example?: Uint8Array): Promise<Design
       windStdDev: kind === 'gusts' ? 0.6 : 0 } };
 }
 
-export function build(state: DesignState) {
-  const aero = APP_DEFAULT_AERO;
+export function build(state: DesignState, aero: AeroState = APP_DEFAULT_AERO) {
   const { tree, launch, activeConfigId, savedConfigs } = state;
   const derived = deriveLaunchInputs(state, aero);
   const { assigned, physicsKey, primaryMountId } = derived;
@@ -50,7 +55,7 @@ export function build(state: DesignState) {
 
 export const controls = () => ({
   restore: { kbf: true, supersonic: false, hybrid: false }, flightHoldsHandle: { current: false },
-  nozzlePending: false, afterPaint: async () => {}, hold: () => () => {}, stillMatches: () => true,
+  nozzlePending: false, nozzleCautionFor: () => undefined, afterPaint: async () => {}, hold: () => () => {}, stillMatches: () => true,
 });
 
 function sameMembers(a: Record<string, Uint8Array>, b: Record<string, Uint8Array>) {
@@ -70,7 +75,15 @@ export async function checkBundleAtTwoSites(kind: string, example?: Uint8Array) 
   const exportAt = async (latitudeDeg: number, longitudeDeg: number) => {
     const input = build({ ...state, launch: { ...state.launch, latitudeDeg, longitudeDeg } });
     try {
-      const { run: original, flight } = await flyBuiltDesign({ ...input, windReserve: kind === 'starter' });
+      const weatherSnapshot: WeatherSnapshot | undefined = kind === 'imported data' ? {
+        v: 1, provider: 'open-meteo', endpoint: 'forecast', model: 'best_match', timezone: 'UTC',
+        place: { label: 'Weather lookup', method: 'coordinates', latitudeDeg, longitudeDeg },
+        grid: { latitudeDeg, longitudeDeg }, demElevationM: latitudeDeg > 45 ? 184 : 275,
+        forAltitudeM: 137, validUnix: 1700000000, retrievedAt: '2026-10-13T00:00:00Z',
+        fetched: { temperatureC: 12, pressureHPa: 1000, windSpeedMs: 0, windGustMs: 0, windFromDeg: 0 },
+        applied: { temperatureC: 12 }, before: { temperatureC: null, launchAltitudeM: latitudeDeg > 45 ? 181 : 273 },
+      } : undefined;
+      const { run: original, flight } = await flyBuiltDesign({ ...input, weatherSnapshot, windReserve: kind === 'starter' });
       const run = { ...original, id: 'selected', when: 123456 };
       expect(flight.result.events.some(e => e.type === 'GROUND_HIT')).toBe(true);
       const summary = { maxAltitude: run.maxAltitude, simWarnings: run.simWarnings };
@@ -86,7 +99,7 @@ export async function checkBundleAtTwoSites(kind: string, example?: Uint8Array) 
         realFlights: kind === 'starter' ? [{ ...recordedFlight('saved', run.id), log: recordedLog(),
           simulated: freezeRealFlightSimulation(run, '', flight.result) }] : [],
       };
-      const copy = await prepareSharedFlight(run, { input, ...controls() }, new AbortController().signal);
+      const copy = await prepareSharedFlight(run, () => ({ input, ...controls() }), new AbortController().signal);
       const { files } = flightDataBundleContents({ ...source, sharedFlight: copy, includeCoordinates: false });
       expect(copy.result.events.some(e => e.type === 'GROUND_HIT')).toBe(true);
       expect(copy.run.exportContext?.launch).toMatchObject({ latitudeDeg: 45, longitudeDeg: 0 });
@@ -125,6 +138,12 @@ export async function checkBundleAtTwoSites(kind: string, example?: Uint8Array) 
       id = 0;
       expect(strFromU8(open['design.ork']!)).toBe(exportOrk(source.design));
       expect(strFromU8(open['design.ork']!)).toContain('<flightdata');
+      if (kind === 'imported data') {
+        expect(strFromU8(open['design.ork']!)).toContain(extension);
+        expect(xml).not.toContain('<extension');
+        expect(run.exportContext?.weather?.demElevationM).toBe(weatherSnapshot?.demElevationM);
+        expect(strFromU8(files['launch-and-weather.json']!)).not.toContain('demElevationM');
+      }
       const decode = new TextDecoder('utf-8', { ignoreBOM: true });
       expect(decode.decode(open['run.csv']!)).toBe(CSV_BOM + runsToCsv([run], undefined, undefined, null,
         { includeWeatherPlace: true, changedSince: () => [] }));

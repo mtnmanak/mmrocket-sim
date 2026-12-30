@@ -1596,6 +1596,97 @@ it('exports the selected saved summary as a local bundle without launching or ma
   expect(peekSession()?.savedMark).toBe(savedBefore);
 }, 30000);
 
+it.each(['cosmetic Undo', 'aerodynamic model switch', 'nozzle data settling'])(
+  'uses the current bundle replay handle after %s', async change => {
+    prefs(CLASSIC);
+    const tree = defaultTree();
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS,
+      mountMotors: { [motorMounts(tree)[0]!.id!]: await c6() }, measured: { massKg: null, cgM: null },
+      savedAt: 1, appVersion: APP_VERSION }));
+    let revision = 0;
+    const listeners = new Set<() => void>();
+    if (change === 'nozzle data settling') {
+      vi.spyOn(nozzleDb, 'subscribeNozzleDb').mockImplementation(listener => {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      });
+      vi.spyOn(nozzleDb, 'nozzleDbRevision').mockImplementation(() => revision);
+      const lookup = nozzleDb.publishedExitSync;
+      vi.spyOn(nozzleDb, 'publishedExitSync').mockImplementation((...args) => revision === 1 ? undefined : lookup(...args));
+    }
+    const build = vi.spyOn(KERNEL_HANDLES, 'build');
+    const replay = vi.spyOn(flightRunner, 'reflyRun');
+    const frame = vi.spyOn(globalThis, 'requestAnimationFrame');
+    try {
+      const host = await mountApp();
+      const button = (label: string) => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === label)!;
+      const click = (label: string) => act(async () => button(label).click());
+      const dialog = () => host.querySelector('[role=dialog][aria-label="Export flight-data bundle"]');
+      const setRevision = (next: number) => act(async () => {
+        revision = next;
+        for (const listener of listeners) listener();
+      });
+      await waitFor(() => button('Launch')?.disabled === false, 'Launch enabled');
+      await launch(host);
+      await waitFor(() => !!writtenRuns()[0]?.windAngleReserve, 'the saved Launch');
+      if (change === 'cosmetic Undo') {
+        await click('Design');
+        const nose = [...host.querySelectorAll('.tree-label')].find(label => label.textContent === 'Nose cone')!;
+        await act(async () => nose.closest<HTMLElement>('[role=treeitem]')!.click());
+        const name = [...host.querySelectorAll('input')].find(field => field.getAttribute('aria-label') === 'Component name')!;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'Painted nose');
+          name.dispatchEvent(new Event('input', { bubbles: true }));
+          name.blur();
+        });
+        expect(host.textContent).toContain('Painted nose');
+        await click('Results');
+      } else if (change === 'nozzle data settling') {
+        await setRevision(1);
+        expect(button('Launch').disabled).toBe(true);
+      }
+      const stale = build.mock.results.at(-1)!.value;
+      if (change === 'aerodynamic model switch') {
+        let paint: FrameRequestCallback | undefined;
+        frame.mockImplementationOnce(callback => { paint = callback; return 0; });
+        await click('Export flight-data bundle');
+        await waitFor(() => !!paint && !!dialog(), 'scheduled bundle replay');
+        await act(async () => {
+          prefs(KBF_OFF);
+          window.dispatchEvent(new StorageEvent('storage', { key: 'online-openrocket.prefs.v1', storageArea: localStorage }));
+        });
+        expect(build.mock.results.at(-1)!.value).not.toBe(stale);
+        await act(async () => paint!(performance.now()));
+      } else {
+        let finish!: (value: 'ready') => void;
+        const loading = new Promise<'ready'>(resolve => { finish = resolve; });
+        const readiness = vi.spyOn(nozzleDb, 'loadNozzleDb').mockReturnValueOnce(loading);
+        await click('Export flight-data bundle');
+        await waitFor(() => readiness.mock.calls.length > 0, 'bundle waiting on nozzle data');
+        expect(dialog()).toBeNull();
+        if (change === 'cosmetic Undo') {
+          await click('↩ Undo');
+        } else {
+          await setRevision(2);
+          expect(button('Launch').disabled).toBe(false);
+        }
+        expect(build.mock.results.at(-1)!.value).not.toBe(stale);
+        await act(async () => finish('ready'));
+      }
+      await waitFor(() => dialog()?.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled === false,
+        'unchecked bundle ready', 5000);
+      const bundleFlights = replay.mock.calls.filter(([, options]) =>
+        options.simOptions.launchLatitude === 45 && options.simOptions.launchLongitude === 0);
+      expect(bundleFlights).toHaveLength(1);
+      expect(bundleFlights[0]![0]).toBe(build.mock.results.at(-1)!.value);
+      expect(bundleFlights[0]![1].restore.kbf).toBe(change !== 'aerodynamic model switch');
+      expect(dialog()?.textContent).not.toContain('stale engine handle');
+      expect(writtenRuns()).toHaveLength(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }, 30000);
+
 /** The pad mass that carries 20 g of hardware over `motor` on `tree` with a 100 g Measured dry mass. */
 const weighed = (tree: RocketTree, mount: string, motor: Awaited<ReturnType<typeof c6>>) =>
   0.1 + catalogueMotorMass(tree, [[mount, motor]])! + 0.02;
@@ -1992,7 +2083,7 @@ function bundleWeather() {
   return { weather, launchSettings };
 }
 
-it('exports the matched weather flight without site fields and keeps the saved result intact', async () => {
+it('exports the matched weather flight bundle without site fields and keeps the saved result intact', async () => {
   prefs(CLASSIC);
   const tree = defaultTree();
   const { weather, launchSettings } = bundleWeather();
@@ -2070,6 +2161,8 @@ it('bundle metadata retains scalar applied weather through Batch simulate and sa
     // The swept motor isn't installed in this design. Only the consented original is available.
     expect(host.querySelector<HTMLButtonElement>('.flight-bundle button[type=submit]')!.disabled).toBe(true);
     expect(host.querySelector('.flight-bundle details')).toBeNull();
+    expect(host.querySelector('.flight-bundle')?.textContent).toContain(
+      'This is a Batch run. Press Launch and export that run, or include the coordinates.');
     await act(async () => host.querySelector<HTMLInputElement>('.bundle-coordinate-choice input')!.click());
     await click('Download ZIP');
     const zip = unzipSync(new Uint8Array(await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).arrayBuffer()));

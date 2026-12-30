@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate';
-import { prepareSharedFlight } from '../services/sharedFlight.js';
+import { BundleReplayBusy, prepareSharedFlight } from '../services/sharedFlight.js';
 import { sharedFlightFixture } from '../services/flightDataBundle.testSupport.js';
 import { FlightDataBundleDialog } from './FlightDataBundleDialog.js';
 import { defaultTree } from '../tree/treeModel.js';
@@ -47,20 +47,26 @@ it.each([
   ['physics', 'different version of the simulation physics'],
   ['nozzles', 'nozzle data is still loading'],
   ['busy', 'A flight is running'],
+  ['batch', 'This is a Batch run. Press Launch and export that run, or include the coordinates.'],
 ])('offers no unchecked preview or ZIP when replay is blocked by %s', async (reason, explanation) => {
   const selection = source();
-  const run = { ...selection.run, importedSummary: reason === 'imported',
+  const run = { ...selection.run, importedSummary: reason === 'imported', batch: reason === 'batch',
     physicsRevision: reason === 'physics' ? 'older' : PHYSICS_REVISION };
   const hold = vi.fn(() => () => {});
-  const prepare = (signal: AbortSignal) => prepareSharedFlight(run, {
+  const prepare = (signal: AbortSignal) => prepareSharedFlight(run, () => ({
     input: null, hold, flightHoldsHandle: { current: reason === 'busy' }, nozzlePending: reason === 'nozzles',
-    afterPaint: async () => {}, stillMatches: () => true, restore: { supersonic: false, kbf: true },
-  }, signal);
+    afterPaint: async () => {}, stillMatches: () => true, restore: { supersonic: false, kbf: true }, nozzleCautionFor: () => undefined,
+  }), signal);
   await act(async () => root.render(<FlightDataBundleDialog source={{ ...selection, run, prepare }} onClose={() => {}} />));
   const submit = host.querySelector<HTMLButtonElement>('button[type=submit]')!;
   expect(submit.disabled).toBe(true);
   expect(host.textContent).toContain(explanation);
-  expect(host.textContent).toContain('Press Launch and export the new run, or include the coordinates.');
+  if (reason === 'nozzles' || reason === 'busy') {
+    expect(host.textContent).not.toContain('Press Launch');
+    expect(host.textContent).toContain('Try again');
+  } else if (reason !== 'batch') {
+    expect(host.textContent).toContain('Press Launch and export the new run, or include the coordinates.');
+  }
   expect(host.querySelector('details')).toBeNull();
   await click('Download ZIP');
   await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true })));
@@ -80,7 +86,8 @@ it('prepares one copy across consent changes and keeps the original out of the d
   const altitude = () => JSON.parse(host.querySelectorAll('details pre')[2]!.textContent!).maxAltitude;
   expect(host.querySelectorAll('input[type=checkbox]')).toHaveLength(1);
   expect(host.textContent).toContain('45 degrees latitude');
-  expect(host.textContent).toContain('saved real flights can still point to the place');
+  expect(host.textContent).toContain('your computer’s time zone (inferred from the file name and export time)');
+  expect(host.textContent).not.toContain('A saved real flight or a flight log can give the exact place.');
   expect(altitude()).toBe(91);
   await act(async () => toggle.click());
   expect(altitude()).toBe(100);
@@ -88,6 +95,47 @@ it('prepares one copy across consent changes and keeps the original out of the d
   expect(altitude()).toBe(91);
   expect(prepare).toHaveBeenCalledOnce();
   expect(selection.run.maxAltitude).toBe(100);
+});
+
+it('can retry a transient refusal without closing the bundle or launching again', async () => {
+  const selection = source();
+  const prepare = vi.fn(selection.prepare).mockRejectedValueOnce(new BundleReplayBusy('A flight is running.'));
+  await act(async () => root.render(<FlightDataBundleDialog source={{ ...selection, prepare }} onClose={() => {}} />));
+  const submit = host.querySelector<HTMLButtonElement>('button[type=submit]')!;
+  expect(submit.disabled).toBe(true);
+  expect(host.textContent).not.toContain('Press Launch');
+  await click('Try again');
+  expect(prepare).toHaveBeenCalledTimes(2);
+  expect(submit.disabled).toBe(false);
+  expect(host.textContent).not.toContain('A flight is running.');
+});
+
+it('cancels a pending unchecked copy on consent and prepares once again when unchecked', async () => {
+  const selection = source();
+  const pending: Array<() => void> = [];
+  const prepare = vi.fn(async (signal: AbortSignal) => {
+    await new Promise<void>(resolve => { pending.push(resolve); });
+    signal.throwIfAborted();
+    return selection.prepare();
+  });
+  await act(async () => root.render(<FlightDataBundleDialog source={{ ...selection, prepare }} onClose={() => {}} />));
+  const toggle = host.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+  const submit = host.querySelector<HTMLButtonElement>('button[type=submit]')!;
+  expect(submit.disabled).toBe(true);
+  await act(async () => toggle.click());
+  expect(prepare.mock.calls[0]![0].aborted).toBe(true);
+  expect(submit.disabled).toBe(false);
+  await act(async () => pending[0]!());
+  expect(prepare).toHaveBeenCalledOnce();
+  await act(async () => toggle.click());
+  expect(submit.disabled).toBe(true);
+  expect(prepare).toHaveBeenCalledTimes(2);
+  await act(async () => pending[1]!());
+  expect(submit.disabled).toBe(false);
+  expect(JSON.parse(host.querySelectorAll('details pre')[2]!.textContent!).maxAltitude).toBe(91);
+  await act(async () => toggle.click());
+  await act(async () => toggle.click());
+  expect(prepare).toHaveBeenCalledTimes(2);
 });
 
 it('keeps the form usable and cancels the scheduled copy when closed', async () => {
@@ -129,6 +177,7 @@ it.each([[44, 44], [null, 150]] as const)('prefills apogee and speed from the ne
   expect(Number(field('Measured apogee').value)).toBe(33);
   expect(Number(field('Measured max velocity').value)).toBe(expected);
   expect([...host.querySelectorAll('summary')].some(el => el.textContent?.startsWith('real-flights.json'))).toBe(true);
+  expect(host.textContent).toContain('A saved real flight or a flight log can give the exact place.');
 });
 
 it('requires correction of an invalid prefilled apogee before export', async () => {
@@ -437,11 +486,13 @@ it('reads only the chosen attachment, previews it, and lets the flyer leave it o
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
   expect(host.textContent).toContain('attachment/flight.log');
+  expect(host.textContent).toContain('A saved real flight or a flight log can give the exact place.');
   await click('Download ZIP');
   const files = unzipSync(new Uint8Array(await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).arrayBuffer()));
   expect(files['attachment/flight.log']).toEqual(new Uint8Array([0, 255, 42]));
   await click('Leave out attachment');
   expect(host.textContent).not.toContain('attachment/flight.log');
+  expect(host.textContent).not.toContain('A saved real flight or a flight log can give the exact place.');
   Object.defineProperty(input, 'files', { value: [{ name: 'large.log', size: 26 * 1024 * 1024 }], configurable: true });
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
   expect(host.querySelector('[role=alert]')!.textContent).toContain('no larger than 25 MiB');

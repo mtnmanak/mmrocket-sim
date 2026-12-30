@@ -11,7 +11,7 @@ import { displayUnitDraft, type UnitDraft } from '../prefs/unitDraft.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { timedName } from '../services/fileName.js';
 import { captureExportDownloadFallback, exportDownloadFallbackNote, saveFile } from '../services/saveFile.js';
-import { replayAdvice, type SharedFlight } from '../services/sharedFlight.js';
+import { BundleReplayBusy, replayAdvice, type SharedFlight } from '../services/sharedFlight.js';
 import { newestRealFlight, realFlightMeasurements } from '../services/realFlights.js';
 
 export type FlightDataBundleSource = Omit<FlightDataBundleInput, 'includeCoordinates' | 'measurements' | 'attachment' | 'sharedFlight'> & {
@@ -28,25 +28,27 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
   const { prefs } = usePrefs();
   const units = prefs.units;
   const [includeCoordinates, setIncludeCoordinates] = useState(false);
-  // A fingerprint can arrive while the dialog is open. Only a new preparation request
-  // replaces the flight, never an edit to the form or a change of coordinate consent.
+  // A fingerprint or a form edit keeps the same request. Coordinate consent
+  // cancels pending work and a finished copy stays available for reuse.
   const { prepare } = source;
-  const [prepared, setPrepared] = useState<{ request: typeof prepare; copy?: SharedFlight; error?: string }>();
+  const [prepared, setPrepared] = useState<{ request: typeof prepare; copy?: SharedFlight; error?: Error }>();
+  const [retry, setRetry] = useState(0);
+  const current = prepared?.request === prepare ? prepared : undefined;
+  const sharedFlight = current?.copy;
+  const unavailable = prepare ? current?.error?.message : 'The app could not repeat this flight.';
+  const canRetry = current?.error instanceof BundleReplayBusy;
   useEffect(() => {
-    if (!prepare) return;
+    if (!prepare || includeCoordinates || sharedFlight) return;
     const controller = new AbortController();
     const { signal } = controller;
     void prepare(signal).then(copy => {
       if (!signal.aborted) setPrepared({ request: prepare, copy });
     }, (error: unknown) => {
       if (!signal.aborted) setPrepared({ request: prepare,
-        error: error instanceof Error ? error.message : 'The app could not repeat this flight.' });
+        error: error instanceof Error ? error : new Error('The app could not repeat this flight.') });
     });
     return () => controller.abort();
-  }, [prepare]);
-  const current = prepared?.request === prepare ? prepared : undefined;
-  const sharedFlight = current?.copy;
-  const unavailable = prepare ? current?.error : 'The app could not repeat this flight.';
+  }, [prepare, includeCoordinates, sharedFlight, retry]);
   const [altimeterType, setAltimeterType] = useState('');
   const [notes, setNotes] = useState('');
   const newest = newestRealFlight(source.realFlights?.filter(flight => flight.runId === source.run.id) ?? []);
@@ -196,13 +198,22 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
               }, () => fileInput.current);
             }}>Leave out attachment</button></p>}
           <label className="bundle-coordinate-choice"><input type="checkbox" checked={includeCoordinates}
-            onChange={e => setIncludeCoordinates(e.target.checked)} /> Include launch site coordinates</label>
+            onChange={e => {
+              if (e.target.checked && !sharedFlight) setPrepared(undefined);
+              setIncludeCoordinates(e.target.checked);
+            }} /> Include launch site coordinates</label>
           <p>{includeCoordinates ? 'Latitude and longitude are included in the design, recorded launch/weather data and available flight series.'
-            : 'Without the coordinates, the app flies the rocket again at 45 degrees latitude for the bundle. The numbers differ slightly from the flight on screen. The app leaves out latitude, longitude and weather place labels. Enter the coordinates again before flying the design file. The site altitude stays in. Weather, the time zone, names, notes, a data log and saved real flights can still point to the place. If the site must stay private, do not share this bundle.'}
+            : 'Without the coordinates, the app flies the rocket again at 45 degrees latitude for the bundle. Results can differ a little from the flight on screen, as can warnings and events near a limit. The app leaves out latitude, longitude and weather place labels. Enter the coordinates again before flying the design file. The site altitude stays in. Weather, your computer’s time zone (inferred from the file name and export time), names and notes can still point to the place. If the site must stay private, do not share this bundle.'}
             {' '}Design names, comments, your notes, and attachment contents are unchanged. Check them for location or personal details before sharing.</p>
+          {(newest || attachment) && <p>A saved real flight or a flight log can give the exact place.</p>}
         </fieldset>
         <p role="status">{!includeCoordinates && !sharedFlight && (unavailable
-          ? [unavailable, replayAdvice].join(' ') : 'Preparing the bundle flight at 45 degrees latitude…')}</p>
+          ? (canRetry || source.run.batch ? unavailable : `${unavailable} ${replayAdvice}`)
+          : 'Preparing the bundle flight at 45 degrees latitude…')}</p>
+        {!includeCoordinates && canRetry && <button type="button" className="file-btn" onClick={() => {
+          setPrepared(undefined);
+          setRetry(attempt => attempt + 1);
+        }}>Try again</button>}
         <h3>Inside this ZIP</h3>
         {preview.notices.length > 0 && <Note tier="caution">{preview.notices.map(n => <p key={n}>{n}</p>)}</Note>}
         <p>Expand each file to review its exact contents before downloading. JSON measurements use null for unknown values.

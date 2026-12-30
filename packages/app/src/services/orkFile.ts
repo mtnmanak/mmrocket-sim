@@ -3165,6 +3165,8 @@ export interface OrkTreeExportInput {
   forFingerprint?: boolean;
   /** Crash recovery and flight-data bundles can carry settings from a design with no parts. */
   allowEmptyRecovery?: boolean;
+  /** A bundle without coordinates omits opaque simulation and document data. */
+  omitOpaqueData?: boolean;
   /** Preserve the current v1 /describe fragment bytes. */
   legacyAngleText?: boolean;
   exLibrary?: () => readonly ExMotor[];
@@ -3520,7 +3522,8 @@ export function orkNozzleInheritance(node: ComponentNode, nozzle: number | null,
 
 export function exportOrk({
   name, tree, motors, launch, configs, activeConfigId, measured, flightData,
-  flightDataDefault, notes, onOmittedMotor, workingOverrides = {}, newId, forFingerprint = false, allowEmptyRecovery = false, legacyAngleText = false, exLibrary,
+  flightDataDefault, notes, onOmittedMotor, workingOverrides = {}, newId, forFingerprint = false, allowEmptyRecovery = false,
+  omitOpaqueData = false, legacyAngleText = false, exLibrary,
 }: OrkTreeExportInput): string {
   if (!forFingerprint && !allowEmptyRecovery && !hasStageParts(tree)) {
     throw new Error(EMPTY_DESIGN_SAVE_MESSAGE);
@@ -4794,7 +4797,9 @@ export function exportOrk({
   }
   // Desktop's own place and shape (OpenRocketSaver.saveCustomDatatypes), with the text escaped, which 24.12 forgets.
   const documentExpressions = cleanDocumentExpressions((tree as FlightTree).documentExpressions, notes);
-  if (documentExpressions.length) {
+  if (documentExpressions.length && omitOpaqueData) {
+    notes?.push('The bundle leaves out custom expressions from the opened file.');
+  } else if (documentExpressions.length) {
     emit(1, '<datatypes>');
     for (const e of documentExpressions) {
       emit(2, '<type source="customexpression">');
@@ -4807,7 +4812,10 @@ export function exportOrk({
     emit(1, '</datatypes>');
   }
   emit(1, '<simulations>');
-  const preservedExtensions = preservedSimulationExtensions(tree);
+  if (omitOpaqueData && hasSimulationExtensions(tree)) {
+    notes?.push('The bundle leaves out extra data that another program stored in the simulations of the opened file.');
+  }
+  const preservedExtensions = omitOpaqueData ? [] : preservedSimulationExtensions(tree);
   const mappedExtensions = new Set<typeof preservedExtensions[number]>();
   type SimulationWrite = {
     config: typeof writeConfigs[number]; group?: typeof preservedExtensions[number]; fd?: OrkExportFlightData; name?: string;
