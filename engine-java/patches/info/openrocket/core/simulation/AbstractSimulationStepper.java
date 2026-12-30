@@ -171,23 +171,23 @@ public abstract class AbstractSimulationStepper implements SimulationStepper {
 	}
 
 	/**
-	 * PATCH (round 2 row 25, C25, research switch; see engine-java/patches/LEDGER.md and
+	 * PATCH (round 2 row 25, C25; see engine-java/patches/LEDGER.md and
 	 * BarrowmanCalculator.PressureThrustTailoff). Sets each thrusting stage's two tail-off
 	 * factors: g, which RK4SimulationStepper.calculatePressureThrust multiplies into the
 	 * stage's burning share, and (round 2, Tier 0 row 202 (a)) the relief's own flight-state
 	 * factor R, which both base-relief paths in BarrowmanCalculator.calculateBaseCD multiply
-	 * into it. With the switch OFF (the default), under Classic, or with no thrusting stage,
-	 * this returns before any arithmetic and the conditions carry no factor at all (both
-	 * read 1.0 everywhere).
+	 * into it. The default mode is SEP_LINEAR. In OFF mode, under Classic, or with no
+	 * thrusting stage, this returns before computing the factors and both read 1.0.
 	 * <p>
 	 * Per burning motor copy with a published throat and copy exit (set by the app from the
-	 * nozzle database and the stage's flown exit), f and r come from {@link NozzleTailoff#fade} (r is
+	 * nozzle database and the stage's flown exit, including typed and imported exits),
+	 * f and r come from {@link NozzleTailoff#fade} (r is
 	 * {@link NozzleTailoff#lastRelief}); the stage's g and R are the exit-area-weighted means
 	 * over its burning motors, sum(copies d_e^2 f) / sum(copies d_e^2) and likewise for r, so
 	 * the term is the shipped A_e dP x share x g and the credited exit A_e x share x R. A
-	 * motor without a throat (imported ones: no chamber pressure, no fade) enters with
-	 * f = r = 1, so the others fade beside it and nothing jumps when it burns out (v0.265).
-	 * Without its copy exit there is no area to weigh it by: the stage then keeps g = R = 1.
+	 * motor without a throat enters with f = r = 1 and keeps its own share in full
+	 * while the others fade beside it. If any burning mount lacks its copy exit,
+	 * the stage keeps g = R = 1 because the weighting is incomplete.
 	 * A stage whose every motor returns exactly 1 gets no entry, so the main burn is
 	 * bit-identical with the step ("off").
 	 */

@@ -460,9 +460,10 @@ public class FlightConditions implements Cloneable, ChangeSource, Monitorable {
 	}
 
 	/**
-	 * PATCH C25: the tail-off fade g in [0, 1] of the stage's pressure-thrust term; exactly 1.0
-	 * when the fade is "off", before separation is reached and for any stage
-	 * the fade does not cover (no throat, typed or imported exits).
+	 * PATCH C25: the tail-off factor g in [0, 1] for the stage's pressure thrust.
+	 * Defaults to 1.0 when no factor was computed, including when a burning mount
+	 * lacks a copy exit. A motor with a copy exit but no throat contributes its
+	 * full share to the weighted factor. Typed and imported exits are eligible.
 	 */
 	public double getStageNozzleFade(int stageNumber) {
 		return stageNozzleFades.getOrDefault(stageNumber, 1.0);
@@ -474,9 +475,10 @@ public class FlightConditions implements Cloneable, ChangeSource, Monitorable {
 	}
 
 	/**
-	 * PATCH C25 round 2: the base relief's own flight-state factor in [0, 1]; exactly 1.0
-	 * when the fade is "off", while the flight nozzle flows full and for any stage
-	 * the fade does not cover (no throat, typed or imported exits).
+	 * PATCH C25 round 2: the base relief's flight-state factor R in [0, 1].
+	 * As with g, the factor defaults to 1.0 when a burning mount lacks a copy exit.
+	 * A motor with a copy exit but no throat keeps its own share in full.
+	 * Typed and imported exits are eligible.
 	 */
 	public double getStageReliefFade(int stageNumber) {
 		return stageReliefFades.getOrDefault(stageNumber, 1.0);

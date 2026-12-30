@@ -133,9 +133,10 @@ export interface NozzleTermOptions {
   /**
    * How BOTH nozzle terms (pressure thrust and base relief) fade with the motor's thrust at the end
    * of the burn (C25). Default 'sep-linear' since Tier 0 row 203 (Eric, 25 Dec 2026); the other values are
-   * research arms, 'off' being the step at burnout shipped until v0.264. It acts only on motors the
-   * flight copy gives a published throat; a stage that fires a motor without one keeps the full term.
-   * Classic ignores it.
+   * research arms, with 'off' retaining the step at burnout shipped until v0.264.
+   * A motor without a throat keeps its own share in full while the others fade beside it.
+   * If any burning mount lacks a copy exit, the stage keeps both terms in full.
+   * Typed and imported exits are eligible for the fade. Classic ignores it.
    */
   pressureThrustTailoff?: PressureThrustTailoff;
 }
@@ -262,7 +263,7 @@ export interface SimulationOptions extends NozzleTermOptions {
   /**
    * Series payload mode. 'summary' (the default) returns the 12 friendly-named
    * arrays plus only the symbol series the app's flight report reads every run
-   * (Pl, θl, Px, Py, dΦ). 'full' additionally returns every series the branch
+   * (Pl, θl, Px, Py, dΦ, Vz, Vs). 'full' additionally returns every series the branch
    * carries — except tc (wall-clock noise, nondeterministic) and the symbols
    * duplicating the friendly dozen. Full costs ~45% extra single-sim wall
    * clock in serialization, so request it only when the extra series are

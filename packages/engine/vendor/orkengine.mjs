@@ -14511,14 +14511,26 @@ iocr_FinSet_getFinCantYOffset = ($this, $xStart, $xEnd, $xCurr) => {
         }
         return 0.0;
     }
-    $x = jl_Math_max($xCurr, 0.0);
-    var$7 = jl_Math_min($x, $parent.$getLength());
-    $xCenter = ($xStart + $xEnd) / 2.0;
-    $dx = var$7 - $xCenter;
-    $xCurr_rot = $xCenter + $dx * jl_Math_abs(jl_Math_cos($cantAngle));
-    $radius_rot = $parent.$getRadius0($xCurr_rot);
-    $dz = jl_Math_abs(jl_Math_sin($cantAngle)) * $dx;
-    $dy = $dz >= $radius_rot ? 0.0 : $radius_rot - jl_Math_sqrt(jl_Math_pow($radius_rot, 2.0) - jl_Math_pow($dz, 2.0));
+    b: {
+        c: {
+            $x = jl_Math_max($xCurr, 0.0);
+            var$7 = jl_Math_min($x, $parent.$getLength());
+            $xCenter = ($xStart + $xEnd) / 2.0;
+            $dx = var$7 - $xCenter;
+            $xCurr_rot = $xCenter + $dx * jl_Math_abs(jl_Math_cos($cantAngle));
+            $radius_rot = $parent.$getRadius0($xCurr_rot);
+            $dz = jl_Math_abs(jl_Math_sin($cantAngle)) * $dx;
+            if (!($dz >= $radius_rot)) {
+                if (!(jl_Math_abs($dz) > $radius_rot))
+                    break c;
+                if (!(jl_Math_pow($dz, 2.0) > jl_Math_pow($radius_rot, 2.0)))
+                    break c;
+            }
+            $dy = 0.0;
+            break b;
+        }
+        $dy = $radius_rot - jl_Math_sqrt(jl_Math_pow($radius_rot, 2.0) - jl_Math_pow($dz, 2.0));
+    }
     return  -$dy;
 },
 iocr_FinSet_getFinPointsWithRoot = $this => {

@@ -1560,8 +1560,8 @@ public final class OrkEngine {
         num(sb, "pressureThrustPercent", curveImpulse > 0 ? 100 * pressureImpulse / curveImpulse : 0).append(',');
         num(sb, "baseReliefNs", reliefImpulse).append(',');
         num(sb, "curveImpulseNs", curveImpulse).append('}');
-        // C25: SP-8039 tail-off diagnostics, summed over branches; emitted only when the research
-        // switch counted anything, so a switch-off flight's JSON is unchanged.
+        // C25: tail-off diagnostics, summed over branches. Emit them when at least
+        // one counter was recorded. OFF mode records none.
         long[] tailoff = new long[FlightDataBranch.TAILOFF_COUNT_NAMES.length];
         boolean anyTailoff = false;
         for (int i = 0; i < data.getBranchCount(); i++) {

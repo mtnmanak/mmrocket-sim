@@ -1,4 +1,5 @@
 import { knownNoteType, type NoteType } from './noteTypes.js';
+import { noteField } from './noteField.js';
 import { staticWarningKey } from './simWarnings.js';
 import { DEFAULT_SAFETY_LIMITS, effectiveSafetyLimits, normalizeSafetyLimits, type SafetyLimits } from './safetyLimits.js';
 import {
@@ -9,9 +10,10 @@ import type { MountMotor } from '../model/design.js';
 import { railInterferenceFindings, wakeShadowFindings } from '../tree/mountAngle.js';
 import { kernelNum } from '../tree/kernelDefaults.js';
 import { numOpt } from '../tree/nodeNum.js';
+import { DISPLAY_NAME } from '../tree/schema.js';
 import { tubeFinWall } from '../tree/tubefins.js';
 import { combinedFinOutlineProblem, prepareBuildFailure, oversizedFinProblems } from '../tree/sanitize.js';
-import { engineTree, flownRecoveryDevices, type FlownRecoveryDevice } from '../tree/treeModel.js';
+import { engineTree, flownRecoveryDevices, nameOr, type FlownRecoveryDevice } from '../tree/treeModel.js';
 import { shroudWarningFilter } from './shroudWarnings.js';
 import { writeMountMotor, type FlightHandle } from './flightRunner.js';
 import { effectiveWeighedWith, flownSpec, hardwareMass, type HardwareMassResult } from './hardwareMass.js';
@@ -46,7 +48,8 @@ import { motorFitWarnings } from './motorFitWarnings.js';
  */
 
 /** The handle calls a build makes — `OrkRocket`'s, narrowed so a test can stand in for it. */
-export type BuildHandle = FlightHandle & Pick<OrkRocket, 'staticInfo'> & Partial<Pick<OrkRocket, 'aeroDiagnostics'>>;
+export type BuildHandle = FlightHandle & Pick<OrkRocket, 'staticInfo'>
+  & Partial<Pick<OrkRocket, 'aeroDiagnostics' | 'componentInfo' | 'release'>>;
 
 /** Where a build gets its handle. */
 export interface HandleFactory<R extends BuildHandle> {
@@ -137,6 +140,37 @@ const planarFinNames: Partial<Record<ComponentNode['type'], string>> = {
   ellipticalfinset: '[EllipticalFinSet.Ellipticalfinset]',
   freeformfinset: '[FreeformFinSet.FreeformFinSet]',
 };
+
+function partWithInvalidMassProperties(
+  nodes: ComponentNode[], readPart: NonNullable<BuildHandle['componentInfo']>,
+): ComponentNode | undefined {
+  // A child's mass can also affect its parent's section, so check children first.
+  for (const node of nodes) {
+    const child = node.children && partWithInvalidMassProperties(node.children, readPart);
+    if (child) return child;
+    if (!node.id) continue;
+    try {
+      const { mass, cgX } = readPart(node.id);
+      if (!Number.isFinite(mass) || !Number.isFinite(cgX)) return node;
+    } catch {
+      // A part absent from the kernel handle gives no evidence about the cause.
+    }
+  }
+  return undefined;
+}
+
+function massPropertiesFailure(info: DesignStaticInfo, engine: RocketTree, rocket: BuildHandle): string | undefined {
+  // The bridge serializes non-finite values as JSON null.
+  if ([info.mass, info.massEmpty, info.cg, info.cgEmpty].every(Number.isFinite)) return undefined;
+  const part = rocket.componentInfo
+    && partWithInvalidMassProperties(engine.components, rocket.componentInfo.bind(rocket));
+  rocket.release?.();
+  if (part) {
+    const name = noteField(nameOr(part, DISPLAY_NAME[part.type] ?? part.type));
+    return `The mass or center of gravity could not be calculated for “${name}”.`;
+  }
+  return 'The design’s mass or center of gravity could not be calculated.';
+}
 
 function tubeFinHasBore(fin: ComponentNode, body: ComponentNode): boolean {
   // ComponentFactory and TubeFinSet resolve count, radius and inherited wall
@@ -249,6 +283,8 @@ function buildWithRefusals<R extends BuildHandle>(
       }
     }
     let info = rocket.staticInfo();
+    const massFailure = massPropertiesFailure(info, engine, rocket);
+    if (massFailure) return { error: massFailure };
     // WEIGHED PAD MASS (2026-09-07; moved onto the motor's record 2026-09-08).
     // The catalogue motor weight leaves out the adapter, retainer and
     // closure; when the user has weighed the rocket with the motor in, the
@@ -306,6 +342,8 @@ function buildWithRefusals<R extends BuildHandle>(
           ), deferDisplay);
         }
         info = rocket.staticInfo();
+        const shiftedMassFailure = massPropertiesFailure(info, engine, rocket);
+        if (shiftedMassFailure) return { error: shiftedMassFailure };
       }
     }
     // Camera shrouds lower to deliberately thick strake "fins" — the

@@ -259,10 +259,10 @@ public abstract class RocketComponent implements ChangeSource, Cloneable, Iterab
 		this.nozzleExitWeight = weight;
 	}
 
-	// PATCH C25 (round 2 row 25): the motor copy's published throat and exit diameters (m),
-	// bridge-only flight inputs for the tail-off fade. NaN (the
-	// default, and every mount the app did not resolve from the catalogue) means no throat:
-	// the fade leaves that stage's nozzle terms unchanged.
+	// PATCH C25 (round 2 row 25): the motor copy's catalogue throat and share of the
+	// flown exit (m), bridge-only inputs for the tail-off fade. A missing throat
+	// (NaN) leaves this motor's share in full. A missing exit on a burning mount
+	// (also NaN) leaves the whole stage's nozzle terms in full.
 	private double nozzleThroatDiameter = Double.NaN;
 	private double nozzleCopyExitDiameter = Double.NaN;
 

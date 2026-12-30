@@ -623,9 +623,10 @@ final class ComponentFactory {
                 && Double.isFinite(nozzleWeight) && nozzleWeight >= 0 && nozzleWeight <= 1e6) {
             c.setNozzleExitWeight(nozzleWeight);
         }
-        // C25 (round 2 row 25): the motor copy's published throat and exit, flight-only inputs
-        // for the SP-8039 tail-off research switch. Emitted by the app for automatic
-        // catalogue motors (throat) and for every flown stage exit (copy exit); NaN means unknown.
+        // C25 (round 2 row 25): flight-only throat and copy-exit inputs to the
+        // tail-off fade (default SEP_LINEAR). The app supplies catalogue throats
+        // and apportions every flown stage exit, including typed and imported exits.
+        // NaN means unknown.
         if (c instanceof info.openrocket.core.rocketcomponent.MotorMount) {
             double throat = dbl(node, "nozzleThroatDiameter", Double.NaN);
             double copyExit = dbl(node, "nozzleCopyExitDiameter", Double.NaN);

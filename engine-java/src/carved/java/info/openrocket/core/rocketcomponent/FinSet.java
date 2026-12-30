@@ -1264,7 +1264,7 @@ public abstract class FinSet extends ExternalComponent
 		final double dz = Math.abs(Math.sin(cantAngle)) * dx;
 
 		final double dy;
-		if (dz >= radius_rot) {
+		if (dz >= radius_rot || (Math.abs(dz) > radius_rot && Math.pow(dz, 2) > Math.pow(radius_rot, 2))) {
 			dy = 0;
 		} else {
 				/*
