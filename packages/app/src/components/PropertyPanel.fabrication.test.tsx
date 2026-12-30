@@ -137,11 +137,14 @@ it.each(['centeringring', 'bulkhead'] as const)('S13b-2 labels the aggregate %s 
 it('S13a-11-1 explains retained drag only for a zero-radius tube-fin set with a Cd override', () => {
   const tubeFin = { ...makeNode('tubefinset'), outerRadius: 0, overrideCD: 0.2 };
   const hint = 'The Cd override still applies once per tube at zero diameter.';
-  mount(tubeFin);
+  const mountOnBody = (node: ComponentNode) => mount(node, {
+    ...tree, components: [{ ...tree.components[0]!, children: [{ ...tube, children: [node] }] }],
+  });
+  mountOnBody(tubeFin);
   expect(host.textContent).toContain(hint);
-  mount({ ...tubeFin, overrideCD: undefined });
+  mountOnBody({ ...tubeFin, overrideCD: undefined });
   expect(host.textContent).not.toContain(hint);
-  mount({ ...tubeFin, outerRadius: 0.02 });
+  mountOnBody({ ...tubeFin, outerRadius: 0.02 });
   expect(host.textContent).not.toContain(hint);
 });
 

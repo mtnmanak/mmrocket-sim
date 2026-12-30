@@ -581,7 +581,7 @@ export async function describeFile(
     }), { ...KERNEL_HANDLES, build: engine => {
       kernelTree = engine;
       return KERNEL_HANDLES.build(engine);
-    } });
+    } }, { purpose: 'describe' });
     if ('error' in built) throw new SimulateDesignError('build', built.error);
     // The Design tab's own figure (App's designCd memo), and its fallback: drag is a nicety.
     let cd: number | null = null;

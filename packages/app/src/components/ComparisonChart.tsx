@@ -242,6 +242,7 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
   const tableValues = phase ? [altitudeValues, ...values] : values;
   const pageSize = 100;
   const start = Math.min(page * pageSize, Math.max(0, Math.floor((series.time.length - 1) / pageSize) * pageSize));
+  const sampleRange = `Samples ${start + 1}-${Math.min(start + pageSize, series.time.length)} of ${series.time.length}`;
   return <section className="chart-panel comparison-panel">
     <div className="chart-panel-head">
       <h3>{preset.title}{title.identity}{title.qualification && <span className="chart-model-limit">{title.qualification}</span>}</h3>
@@ -267,6 +268,7 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
       : 'Increasing X is drawn in the series’ own line pattern and decreasing X in a second pattern of the same colour; the legend shows both.'} The readout gives the time of each sample. Repeated-X and isolated samples appear as points.</p>}
     {preset.id === 'ground-track' && <p className="chart-comparison-note">Positions are relative to launch. East is horizontal; North is vertical. The axes can have different scales, so this plot does not show the landing bearing to scale.</p>}
     {!available && <p>{status}</p>}
+    <span role="status" className="sr-only">{available && tableOpen && sampleRange}</span>
     {available && <>
       {phase && <div className="chart-toolbar">
         <button className="chart-btn" disabled={!zoom.zoomed} onClick={event => {
@@ -296,7 +298,7 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
             </table>
           </div>
           <div className="chart-toolbar">
-            <span role="status">Samples {start + 1}-{Math.min(start + pageSize, series.time.length)} of {series.time.length}</span>
+            <span aria-hidden="true">{sampleRange}</span>
             <button className="chart-btn" disabled={start === 0} onClick={event => {
               if (page === 1) handoffFocus(event.currentTarget, tableRegion.current);
               setPage(Math.max(0, page - 1));

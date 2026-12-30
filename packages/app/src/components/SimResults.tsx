@@ -869,13 +869,14 @@ export function SimHistory({
                 // Only the current row and its actions take Tab. Arrows move
                 // between rows, while Enter or Space opens the focused report.
                 const rowControls = rove(index, () => onSelect?.(r));
+                const actionTabIndex = onSelect ? rowControls.tabIndex : undefined;
                 return (
                   <tr
                     key={r.id}
                     className={`motor-row ${selectedId === r.id ? 'motor-row-picked' : ''}`}
                     aria-current={selectedId === r.id ? 'true' : undefined}
-                    title="Click to open this run in the launch report"
-                    {...rowControls}
+                    title={onSelect ? 'Click to open this run in the launch report' : undefined}
+                    {...(onSelect ? rowControls : {})}
                   >
                     <td>{r.rocket || '—'}</td>
                     <td>{historyMotorLabel(r)}</td>
@@ -909,7 +910,7 @@ export function SimHistory({
                           are in memory. stopPropagation so it does not also
                           fire the row's own select. */}
                       {onShowCharts && !hasChartsFor?.(r) && canShowCharts?.(r) && (
-                        <button className="file-btn" tabIndex={rowControls.tabIndex} style={{ marginRight: 6, fontSize: 11, padding: '2px 6px' }}
+                        <button className="file-btn" tabIndex={actionTabIndex} style={{ marginRight: 6, fontSize: 11, padding: '2px 6px' }}
                           aria-label={`${reflyingId === r.id ? 'Re-flying charts for' : 'Show charts for'} ${[r.rocket, runMotorName(r)].filter(Boolean).join(' ')}`.trim()}
                           disabled={reflyingId != null || flightRunning}
                           title="Re-fly the design at this run's conditions to draw its plots. Deterministic — the same flight, not a new one — and it does not add a row here."
@@ -929,7 +930,7 @@ export function SimHistory({
                           Naming the RUN as well, because a history table has
                           many of these and "Delete run" alone does not say
                           which. */}
-                      <button className="fin-row-del" title="Delete run" tabIndex={rowControls.tabIndex}
+                      <button className="fin-row-del" title="Delete run" tabIndex={actionTabIndex}
                         aria-label={`Delete run ${[r.rocket, runMotorName(r)].filter(Boolean).join(' ')}`.trim()}
                         onClick={(e) => { e.stopPropagation(); removeRun(r); }}>✕</button>
                     </td>

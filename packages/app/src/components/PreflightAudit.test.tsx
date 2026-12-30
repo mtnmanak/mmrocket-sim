@@ -146,15 +146,15 @@ describe('PreflightAudit part navigation', () => {
     });
 
   it.each([
-    [{ type: 'bodytube', id: 'bad', name: 'Light tube', overrideMass: 0.001 }, {}, 'bad', 'caution'],
-    [{ type: 'bodytube', id: 'bad', name: 'Material tube', density: 10000, materialName: 'Balsa' }, {}, 'bad', 'caution'],
-    [{ type: 'bodytube', id: 'bad', children: [{ type: 'parachute', id: 'never', name: 'Main', deployEvent: 'never' }] }, {}, 'never', 'danger'],
-    [{ type: 'bodytube', id: 'bad' }, { overrideMass: 2, overrideSubcomponentsMass: true }, 'stage', 'caution'],
+    [{ type: 'bodytube', id: 'bad', name: 'Light tube', overrideMass: 0.001 }, {}, 'bad', 'caution', undefined],
+    [{ type: 'bodytube', id: 'bad', name: 'Material tube', density: 10000, materialName: 'Balsa' }, {}, 'bad', 'caution', undefined],
+    [{ type: 'bodytube', id: 'bad', children: [{ type: 'parachute', id: 'never', name: 'Main', deployEvent: 'never' }] }, {}, 'never', 'danger', 'deployment'],
+    [{ type: 'bodytube', id: 'bad' }, { overrideMass: 2, overrideSubcomponentsMass: true }, 'stage', 'caution', undefined],
     [{ type: 'bodytube', id: 'bad', overrideMass: 0.1, overrideSubcomponentsMass: true,
-      children: [{ type: 'masscomponent', id: 'child', name: 'Payload', overrideMass: 0.01 }] }, {}, 'child', 'information'],
+      children: [{ type: 'masscomponent', id: 'child', name: 'Payload', overrideMass: 0.01 }] }, {}, 'child', 'information', 'mass-note'],
     [{ type: 'bodytube', id: 'bad', overrideMass: 0.1,
-      children: [{ type: 'masscomponent', id: 'child', name: 'Payload', overrideMass: 0.01 }] }, {}, 'bad', 'information'],
-  ])('selects the part named by each check without editing the design', (body, stage, expectedId, tier) => {
+      children: [{ type: 'masscomponent', id: 'child', name: 'Payload', overrideMass: 0.01 }] }, {}, 'bad', 'information', undefined],
+  ])('selects the part named by each check without editing the design', (body, stage, expectedId, tier, target) => {
     const tree: RocketTree = { components: [{ type: 'stage', id: 'stage', name: 'Airframe', ...stage,
       children: [body as ComponentNode, { type: 'bodytube', id: 'bay', children: [
         { type: 'streamer', id: 'streamer', deployEvent: 'apogee' },
@@ -169,7 +169,7 @@ describe('PreflightAudit part navigation', () => {
     expect(button.disabled).toBe(false);
     button.focus(); expect(document.activeElement).toBe(button);
     act(() => button.click());
-    expect(select).toHaveBeenCalledExactlyOnceWith(expectedId);
+    expect(select).toHaveBeenCalledExactlyOnceWith(expectedId, target);
     expect(selected).toBe(findNode(tree, expectedId));
     expect(tree).toEqual(before);
     if (tier !== 'information') {
@@ -184,7 +184,7 @@ describe('PreflightAudit part navigation', () => {
     const result = preflightAudit({ components: [{ type: 'stage', id: 's', name: 'Airframe' }] }, {});
     act(() => root.render(<PreflightAudit result={result} onSelectPart={select} />));
     act(() => host.querySelector<HTMLButtonElement>('button')!.click());
-    expect(select).toHaveBeenCalledExactlyOnceWith('s');
+    expect(select).toHaveBeenCalledExactlyOnceWith('s', undefined);
     expect(host.textContent).toContain('Danger:');
   });
 

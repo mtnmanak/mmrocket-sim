@@ -99,18 +99,6 @@ const ALLOWED: { file: string; pattern: Pattern; snippet: string; reason: string
       + 'with the earlier error in it: accepted for now, an owner question of cloud lane 21.',
   },
   {
-    file: 'components/MyMaterialsDialog.tsx', pattern: 'nested',
-    snippet: '{deleting && <Modal label={`Delete ${deleting.kind} material ${deleting.name}?`}',
-    reason: "Delete clears the message in the click that opens this modal (setMessage(''); setDeleting(m)), so the "
-      + 'region mounts empty and the result of Delete material lands in it.',
-  },
-  {
-    file: 'components/PropertyPanel.tsx', pattern: 'nested',
-    snippet: '{(linked || detachNote) && ( … <div role="status" className={detachNote ? undefined : \'sr-only\'}>',
-    reason: 'Mounted while the part is linked; Detach unlinks it and sets the note in one click, and the note then '
-      + 'holds the block mounted, so the sentence lands in the region that was already there.',
-  },
-  {
     file: 'components/PropertyPanel.tsx', pattern: 'nested',
     snippet: '{PRINTABLE.has(node.type) && ( … <div className="part-export-alert" role="alert">',
     reason: 'The block depends only on the part type, and App keys the panel by component, so it mounts with the '

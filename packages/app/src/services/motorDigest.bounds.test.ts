@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { digestMotorFile } from './motorDigest.js';
-import { motorHeaderMasses } from '../../scripts/motor-digest.mjs';
+import { hasSingleMotorHeader, motorHeaderMasses } from '../../scripts/motor-digest.mjs';
 
 const rasp = (points: string[]) => 'X1 18 70 P 0.01 0.02 Home\n' + points.join('\n');
 
@@ -21,6 +21,15 @@ describe('E3 bounded motor digest work', () => {
     expect(result).toBeNull();
     expect(visits).toBeLessThan(5000);
     expect(motorHeaderMasses('<engine-list><x></x><engine initWt="20" propWt="10"/>')).toEqual({ totalWeightG: 20, propWeightG: 10 });
+  });
+
+  it('uses a truncated header for masses without accepting the curve as evidence', () => {
+    const text = '<engine-list><engine initWt="20" propWt="10"><data>'
+      + '<eng-data t="0" f="0"/><eng-data t="1" f="1"/></data></engine>';
+    expect(motorHeaderMasses(text)).toEqual({ totalWeightG: 20, propWeightG: 10 });
+    expect(hasSingleMotorHeader(text)).toBe(false);
+    expect(digestMotorFile(text, 'RockSim')).toEqual([]);
+    expect(digestMotorFile(text + '</engine-list>', 'RockSim')).toHaveLength(1);
   });
   it('sorts descending samples without repeated adjacent swaps', () => {
     const text = rasp(Array.from({ length: 120 }, (_, i) => `${120 - i} ${i % 7}`));

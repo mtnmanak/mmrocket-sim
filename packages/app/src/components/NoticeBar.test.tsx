@@ -94,6 +94,7 @@ it('BL-3 stays closed and silent for retirement or lower severity, then opens an
   update('info', [information]);
   expect.soft(toggle().getAttribute('aria-expanded')).toBe('false');
   expect.soft(status.textContent).toBe('');
+  expect.soft(alert.textContent).toBe('');
   update('warn', [information]);
   expect(toggle().getAttribute('aria-expanded')).toBe('true');
   expect(alert.firstElementChild).not.toBe(first);

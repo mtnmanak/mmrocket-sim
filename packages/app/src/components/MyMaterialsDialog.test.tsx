@@ -101,7 +101,13 @@ it.each(['import', 'delete'])('R4 shows the recovery copy at Caution after %s fa
     real.call(localStorage, key, value);
   });
   if (action === 'import') await upload('kind,name,density,unit\nbulk,My foam,42,kg/m3\n');
-  else { click(button('Delete bulk material Mix')); click(button('Delete material')); }
+  else {
+    click(button('Delete bulk material Mix'));
+    const status = host.querySelector('[aria-label="Delete bulk material Mix?"] [role="status"]');
+    expect(status?.textContent).toBe('');
+    click(button('Delete material'));
+    expect(status?.textContent).toContain('Nothing new was saved');
+  }
   const region = action === 'delete' ? host.querySelector('[aria-label="Delete bulk material Mix?"]')! : host;
   expect(region.querySelector('.message-caution')?.textContent).toContain('Nothing new was saved');
   expect(region.querySelector('.message-caution')?.textContent).toContain('recovery copy');

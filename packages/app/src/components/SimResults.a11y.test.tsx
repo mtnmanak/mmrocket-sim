@@ -116,9 +116,10 @@ describe('SimHistory rows — reachable without a mouse', () => {
   it('is not a tab stop when there is nothing to select', () => {
     // SimHistory is also rendered read-only; a row that activates nothing must
     // not sit in the tab order pretending it does.
-    render(<SimHistory runs={[run('a')]} onRunsChange={() => {}} />);
+    render(<SimHistory runs={[run('a'), run('b')]} onRunsChange={() => {}} />);
     openTable();
     expect(rowEl().tabIndex).toBe(-1);
+    expect([...host.querySelectorAll<HTMLButtonElement>('.fin-row-del')].map(button => button.tabIndex)).toEqual([0, 0]);
   });
 
   it('still opens the run on a plain click', () => {

@@ -20,6 +20,22 @@ export const MATERIAL_STORAGE_FAILURE = 'My materials could not be saved in this
 export const MATERIAL_EXPORT_ADVICE = 'Export CSV to keep a copy before trying again.';
 const displayName = (m: UserMaterial) => noteField(materialCaption(m.kind, m.name));
 
+function DeleteMaterialDialog({ material, onClose, onDelete }: {
+  material: UserMaterial;
+  onClose: () => void;
+  onDelete: (reportFailure: (text: string) => void) => void;
+}) {
+  const [failure, setFailure] = useState('');
+  const label = `Delete ${material.kind} material ${displayName(material)}?`;
+  return <Modal label={label} onClose={onClose}>
+    <h2>{label}</h2>
+    <p>This removes it from My materials in this browser. Parts already using it keep their material. Import a saved CSV to restore the library entry.</p>
+    <div role="status">{failure && <Note as="p" tier="caution">{failure}</Note>}</div>
+    <button className="file-btn" type="button" onClick={onClose}>Cancel</button>{' '}
+    <button type="button" className="file-btn modal-danger" onClick={() => onDelete(setFailure)}>Delete material</button>
+  </Modal>;
+}
+
 export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
   const { materials, note, available } = useUserMaterials();
   const { prefs } = usePrefs();
@@ -63,13 +79,13 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
     focusAfterEdit.current = null;
   });
   const uid = useId();
-  const persist = (next: UserMaterial[], success: string, refused = ''): boolean => {
+  const persist = (next: UserMaterial[], success: string, refused = '', reportFailure = setMessage): boolean => {
     const written = writeUserMaterials(next);
     if (written === 'unreadable' || written === 'failed' || written === 'backup-write-failed') {
       const failure = written === 'unreadable' ? USER_MATERIALS_UNREADABLE
         : written === 'backup-write-failed' ? USER_MATERIALS_BACKUP_FAILED : MATERIAL_STORAGE_FAILURE;
       const advice = available && written !== 'unreadable' ? MATERIAL_EXPORT_ADVICE : '';
-      setMessage([failure, advice, refused].filter(Boolean).join(' '));
+      reportFailure([failure, advice, refused].filter(Boolean).join(' '));
       return false;
     }
     setMessage(written === 'backed-up' ? `${success} ${USER_MATERIALS_BACKED_UP}`
@@ -205,20 +221,15 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
           })}
         </ul>
       </section>)}
-      {deleting && <Modal label={`Delete ${deleting.kind} material ${displayName(deleting)}?`} onClose={() => setDeleting(null)}>
-        <h2>Delete {deleting.kind} material {displayName(deleting)}?</h2>
-        <p>This removes it from My materials in this browser. Parts already using it keep their material. Import a saved CSV to restore the library entry.</p>
-        <div role="status">{message && <Note as="p" tier={messageTier}>{message}</Note>}</div>
-        <button className="file-btn" type="button" onClick={() => setDeleting(null)}>Cancel</button>{' '}
-        <button type="button" className="file-btn modal-danger" onClick={() => {
+      {deleting && <DeleteMaterialDialog material={deleting} onClose={() => setDeleting(null)}
+        onDelete={reportFailure => {
           const key = userMaterialKey(deleting);
-          if (persist(loadUserMaterials().filter(m => userMaterialKey(m) !== key), 'Material deleted.')) {
+          if (persist(loadUserMaterials().filter(m => userMaterialKey(m) !== key), 'Material deleted.', '', reportFailure)) {
             if (editing?.key === key) setEditing(null);
             focusAfterEdit.current = '';
             setDeleting(null);
           }
-        }}>Delete material</button>
-      </Modal>}
+        }} />}
     </div>
   </Modal>;
 }

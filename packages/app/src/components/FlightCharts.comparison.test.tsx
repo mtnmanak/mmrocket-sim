@@ -642,10 +642,11 @@ it('pages comparison samples without truncating the recording', () => {
     altitude: Array.from({ length: 205 }, (_, i) => i), velocity: Array<number>(205).fill(3) };
   render(flight); select('Comparison chart', 'altitude-velocity');
   const details = host.querySelector('details')!;
+  const pageStatus = host.querySelector('.comparison-panel [role="status"].sr-only');
+  expect(pageStatus?.textContent).toBe('');
   act(() => { details.open = true; details.dispatchEvent(new Event('toggle')); });
   expect(host.querySelectorAll('tbody tr')).toHaveLength(100);
-  const pageStatus = [...host.querySelectorAll('[role="status"]')].find(el => el.textContent === 'Samples 1-100 of 205');
-  expect(pageStatus).toBeDefined();
+  expect(pageStatus?.textContent).toBe('Samples 1-100 of 205');
   act(() => button('Next samples').click());
   expect(pageStatus?.textContent).toBe('Samples 101-200 of 205');
   expect(host.querySelector('tbody td')!.textContent).toBe('100');

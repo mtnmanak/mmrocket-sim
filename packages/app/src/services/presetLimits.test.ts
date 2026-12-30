@@ -14,20 +14,26 @@ describe('limitPatch — a preset patch brought inside the limits table', () => 
   const coupler = { id: 'c1', type: 'tubecoupler', name: 'Coupler', length: 0.05, thickness: 0.0005 } as ComponentNode;
 
   it("repairs a row's negative wall, in the words a reopened file gives", () => {
-    // SEMROC HTC-11 as it shipped: the upstream .orc's inside diameter (1.968 in,
-    // 49.99 mm) over its outside one (28.65 mm), which the catalogue now
-    // corrects (apply-preset-corrections.mjs). A user's CSV can still say it.
-    const row: Preset = {
-      kind: 'TubeCoupler', manufacturer: 'SEMROC', partNo: 'HTC-11', description: 'Tube coupler',
-      insideDiameter: 0.0499872, outsideDiameter: 0.0286512, length: 0.03175,
-    };
-    const patch = presetPatch('tubecoupler', row);
+    // My parts CSV carries the wall directly, without requiring a catalogue bore.
+    const [row] = csvToPresets('kind,manufacturer,partNo,description,outsideDiameter,length,thickness,savedComponent\n'
+      + 'TubeCoupler,My parts,Test,Tube coupler,0.0286512,0.03175,-0.010668,true\n');
+    const patch = presetPatch('tubecoupler', row!, undefined, undefined, { saved: true });
     expect(patch['thickness']).toBeCloseTo(-0.010668, 9);
     const notes: string[] = [];
     const fixed = limitPatch(coupler, patch, notes);
     expect(fixed['thickness']).toBe(0);
     expect(fixed['outerRadius']).toBe(patch['outerRadius']);
-    expect(notes).toEqual(['“SEMROC HTC-11”: wall thickness -10.668 mm (-0.42 in) cannot be negative — set to 0 mm (0 in).']);
+    expect(notes).toEqual(['“My parts Test”: wall thickness -10.668 mm (-0.42 in) cannot be negative — set to 0 mm (0 in).']);
+  });
+
+  it('S10b-b1 refuses a catalogue coupler whose bore exceeds its outside diameter', () => {
+    // The original HTC-11 fixture reproduced upstream dimensions, not a usable pick.
+    const row: Preset = { kind: 'TubeCoupler', manufacturer: 'SEMROC', partNo: 'HTC-11', description: 'Tube coupler',
+      insideDiameter: 0.0499872, outsideDiameter: 0.0286512, length: 0.03175 };
+    const notes: string[] = [];
+    expect(presetPatch('tubecoupler', row, undefined, undefined, { notes })).toEqual({});
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('Both diameters were left unchanged; the catalogue part was not applied.');
   });
 
   it('caps a CSV canopy of a million shroud lines, which weighed 540 kg', () => {
@@ -58,8 +64,8 @@ describe('limitPatch — a preset patch brought inside the limits table', () => 
   /**
    * THE SCREEN, on the SHIPPED catalogue (review of the seam fixes, 2026-09-22):
    * a row the pick has to repair is a row that is wrong, and the repair stores
-   * a part that is not the catalogue's — the HTC-11 pick above stored a coupler
-   * that weighs nothing. The row is corrected at its source, and this keeps a
+   * a part that is not the catalogue's. HTC-11 formerly picked a coupler that
+   * weighs nothing. The row is corrected at its source, and this keeps a
    * regeneration from bringing it, or one like it, back.
    */
   it('every row the shipped catalogue offers picks inside the limits table', async () => {

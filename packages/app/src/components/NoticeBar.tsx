@@ -203,10 +203,16 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
       // away: a receipt ("Saved") must not hide behind the count.
       const arriving = notices.filter(n => !previousKeys.has(n));
       const inView = view === 'closed' ? [] : notices.filter(n => view.has(previousKeys.get(n) ?? noticeKey(n)));
+      // A new caution can explain why the file's opening note lost a line.
+      // Keep that revised note beside the caution when it opens the bar.
+      const revised = arriving.some(n => n.severity !== 'info') ? notices.filter(n => {
+        const previous = previousKeys.get(n);
+        return n.group?.heading && previous !== undefined && previous !== noticeKey(n);
+      }) : [];
       const visible = view !== 'closed' || arriving.some(n => n.severity !== 'info' || n.expand
         // A group without a heading is a new routine note each time, such as a configuration switch.
         || (!!n.group?.heading && age.notices.some(old => sameGroup(old, n))))
-        ? [...inView, ...arriving] : [];
+        ? [...inView, ...arriving, ...revised] : [];
       nextView = visible.length ? new Set(visible.map(noticeKey)) : 'closed';
     }
     setAge({ textKey, notices, batch, next: age.next + 1, view: nextView });
@@ -222,24 +228,29 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
    * text arrives. `seq` keys the spoken element: the same words said again
    * after they went away are a new event, and replacing the element is a DOM
    * change a screen reader hears where re-setting identical text is not.
-   * Nothing new → the last announcement is left in place rather than cleared,
-   * which would announce nothing anyway and would wipe it under StrictMode's
-   * double-run of this effect.
+   * Leave the last announcement in place on a quiet update, except when
+   * a warning has been downgraded and should leave the assertive region.
    */
   const onBar = useRef<readonly Notice[]>([]);
-  const [said, setSaid] = useState({ seq: 0, polite: '', assertive: '' });
+  const [said, setSaid] = useState({ seq: 0, polite: '', assertive: [] as Notice[] });
   const spokenKey = all.map(noticeKey).join('\u0001');
   useEffect(() => {
     const before = onBar.current;
     onBar.current = all;
     const keys = new Set(before.map(noticeKey));
     const fresh = all.filter(n => !keys.has(noticeKey(n)) && !before.some(old => isQuietUpdate(old, n)));
-    if (fresh.length === 0) return;
-    const say = (want: (n: Notice) => boolean) => fresh.filter(want).map(spoken).join(' ');
+    if (fresh.length === 0) {
+      const downgraded = all.filter(n => before.some(old => RANK[old.severity] > RANK[n.severity] && isQuietUpdate(old, n)));
+      if (downgraded.length) {
+        setSaid(prev => ({ ...prev, assertive: prev.assertive.filter(n =>
+          !downgraded.some(current => RANK[current.severity] < RANK[n.severity] && isQuietUpdate(n, current))) }));
+      }
+      return;
+    }
     setSaid((prev) => ({
       seq: prev.seq + 1,
-      polite: say((n) => n.severity === 'info'),
-      assertive: say((n) => n.severity !== 'info'),
+      polite: fresh.filter(n => n.severity === 'info').map(spoken).join(' '),
+      assertive: fresh.filter(n => n.severity !== 'info'),
     }));
   }, [spokenKey, all]);
 
@@ -399,7 +410,7 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
         {said.polite && <span key={said.seq}>{said.polite}</span>}
       </div>
       <div className="notice-announce sr-only" role="alert" aria-live="assertive">
-        {said.assertive && <span key={said.seq}>{said.assertive}</span>}
+        {said.assertive.map((n, i) => <span key={`${said.seq}:${noticeKey(n)}`}>{i > 0 && ' '}{spoken(n)}</span>)}
       </div>
     </>
   );

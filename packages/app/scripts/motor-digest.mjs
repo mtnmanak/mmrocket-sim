@@ -306,7 +306,7 @@ function unescapeXml(s) {
  * processing instructions are dropped; each start tag yields its name and
  * attributes, each end (or self-closing) tag a close.
  */
-function* xmlEvents(text) {
+function* xmlEvents(text, { strict = true } = {}) {
   const pieces = [];
   const opener = /<!--|<!\[CDATA\[|<\?|<!DOCTYPE/g;
   let start = 0;
@@ -325,30 +325,30 @@ function* xmlEvents(text) {
   let position = 0;
   const names = [];
   for (const m of body.matchAll(TAG)) {
-    if (body.slice(position, m.index).includes('<')) throw new Error('RSE: malformed XML tag');
+    if (strict && body.slice(position, m.index).includes('<')) throw new Error('RSE: malformed XML tag');
     position = m.index + m[0].length;
     const [, closing, name, attrText, selfClosing] = m;
     if (closing) {
-      if (attrText || selfClosing || names.pop() !== name) throw new Error('RSE: mismatched XML close');
+      if (strict && (attrText || selfClosing || names.pop() !== name)) throw new Error('RSE: mismatched XML close');
       yield { close: name };
       continue;
     }
-    if (!selfClosing) names.push(name);
+    if (strict && !selfClosing) names.push(name);
     const attrs = new Map();
     for (const [, key, doubleQuoted, singleQuoted] of attrText.matchAll(ATTR)) {
-      if (attrs.has(key)) throw new Error(`RSE: duplicate attribute ${key}`);
+      if (strict && attrs.has(key)) throw new Error(`RSE: duplicate attribute ${key}`);
       attrs.set(key, unescapeXml(doubleQuoted ?? singleQuoted));
     }
     yield { open: name, attrs };
     if (selfClosing) yield { close: name };
   }
-  if (body.slice(position).includes('<') || names.length) throw new Error('RSE: unclosed XML tag');
+  if (strict && (body.slice(position).includes('<') || names.length)) throw new Error('RSE: unclosed XML tag');
 }
 
-function* rseMotorHeaders(text) {
+function* rseMotorHeaders(text, strict) {
   const stack = [];
   let ignored = 0;
-  for (const ev of xmlEvents(text)) {
+  for (const ev of xmlEvents(text, { strict })) {
     if (ev.close) { if (stack.pop()) ignored--; continue; }
     if (ev.open === 'engine' && ignored === 0) yield ev.attrs;
     const skip = ev.open !== 'engine-database' && ev.open !== 'engine-list';
@@ -372,9 +372,9 @@ function* raspMotorHeaders(text) {
   }
 }
 
-function singleMotorHeader(text) {
+function singleMotorHeader(text, strict = true) {
   text = text.replace(/^(?:\uFEFF|\xEF\xBB\xBF)/, '');
-  const headers = text.trimStart().startsWith('<') ? rseMotorHeaders(text) : raspMotorHeaders(text);
+  const headers = text.trimStart().startsWith('<') ? rseMotorHeaders(text, strict) : raspMotorHeaders(text);
   const first = headers.next();
   return !first.done && headers.next().done ? first.value : null;
 }
@@ -387,7 +387,8 @@ export function hasSingleMotorHeader(text) {
 /** A single engine's header masses in grams, shared by downloads and the bundle builder. */
 export function motorHeaderMasses(text) {
   try {
-    const header = singleMotorHeader(text);
+    // Header masses have historically been usable even when a container was left open.
+    const header = singleMotorHeader(text, false);
     if (!header) return null;
     const totalWeightG = Array.isArray(header) ? parseJavaDouble(header[5]) * 1000 : parseJavaDouble(header.get('initWt'));
     const propWeightG = Array.isArray(header) ? parseJavaDouble(header[4]) * 1000 : parseJavaDouble(header.get('propWt'));

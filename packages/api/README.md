@@ -43,7 +43,7 @@ The secret replaces the whole list, so leaving an entry out revokes that key. `n
 
 Every route uses the stamped error envelope described below. A design-route error can include an `error.importNote` with this shape.
 
-```ts
+```typescript
 {
   text: string,
   severity: "info" | "warn" | "error",
@@ -218,7 +218,7 @@ Success includes `Cache-Control: private, max-age=3600` and `Vary: Authorization
     minStabilityCalibers: number,           // static stability warning floor at the app's default limits
     referenceDiameterM: number,             // the kernel's aerodynamic reference diameter
     dryMassKg: number,
-    dryCgM: number | null,                  // unavailable when dry mass is zero
+    dryCgM: number | null,                  // unavailable when dry mass is zero or the kernel returns no finite CG
     measuredMassKg: number | null,          // stated airframe measurement, when supplied
     measuredCgM: number | null,             // stated balance point, when supplied
     cpM: number | null,                     // forward CP over all roll angles
@@ -282,7 +282,7 @@ Success includes `Cache-Control: private, max-age=3600` and `Vary: Authorization
 }
 ```
 
-`reference.ork` captured with app 0.259. The fragment and link are shortened for display. The figures and catalogue stamp describe this capture. Current responses also include `deployDelayS` on each recovery device.
+`reference.ork` captured with app 0.259. The fragment and link are shortened for display. The figures and catalogue stamp describe this capture. Each recovery device also shows the `deployDelayS` returned by the current schema.
 
 ```json
 {
@@ -360,6 +360,7 @@ Success includes `Cache-Control: private, max-age=3600` and `Vary: Authorization
           "name": "Parachute",
           "deployEvent": "ejection",
           "deployAltitudeM": null,
+          "deployDelayS": 0,
           "kind": "parachute",
           "diameterM": 0.3
         }
