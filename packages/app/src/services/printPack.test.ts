@@ -786,3 +786,22 @@ describe('the shrinkage sum is this part\'s bore, not a hardcoded 72 mm (D7)', (
       .toMatch(/0\.431 mm \(0\.017 in\) off the DIAMETER — 4\.3x the\s+0\.1 mm \(0\.00394 in\) diametral joint clearance/);
   });
 });
+
+describe('Dec26 S4b-3 a shoulder without a wall of its own', () => {
+  const cone = (wall?: number) => node('nosecone', { shape: 'ogive', length: 0.1, aftRadius: 0.025, thickness: 0.002,
+    shoulderRadius: 0.023, shoulderLength: 0.03, shoulderThickness: wall });
+  const said = "A shoulder has no wall of its own, so the STL uses the part's wall, 2 mm (0.0787 in). The simulation counts no mass for that shoulder.";
+  it('is announced beside the button, with or without a printer', () => {
+    for (const printer of [null, H2D]) {
+      expect(printOffer(cone(), {}, printer).note).toContain(said);
+      expect(printOffer(cone(0.002), {}, printer).note ?? '').not.toContain('no wall of its own');
+      expect(printOffer(cone(0), {}, printer)).toMatchObject({ tone: 'warn', note: expect.stringContaining('leaves out any shoulder') });
+    }
+    expect(printOffer(cone(), {}, null).tone).toBe('info');
+  });
+  it('is announced in the README of a split part', () => {
+    const offer = printOffer(cone(), {}, { x: 0.2, y: 0.2, z: 0.07, margin: 0 });
+    expect(offer.kind).toBe('split');
+    expect(printPackReadme(offer.split!, 'Nose', { x: 0.2, y: 0.2, z: 0.07, margin: 0 }, 'printer').replace(/\s+/g, ' ')).toContain(said);
+  });
+});

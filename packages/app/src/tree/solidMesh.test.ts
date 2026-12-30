@@ -682,7 +682,19 @@ it.each(['nosecone', 'transition'] as const)('Dec26 S4b-1 refuses a zero-length 
   expect(componentLoop(node, {})?.loop).toEqual([]);
 });
 
-it.each([undefined, 0])('Dec26 S4b-3 omits both open shoulders with wall %s', thickness => {
+it.each([[undefined, true], [0, false], [0.001, false]])('Dec26 S4b-3 says when a shoulder with wall %s prints at the body wall', (thickness, said) => {
+  const nose: ComponentNode = { type: 'nosecone', length: 0.1, thickness: 0.002, aftRadius: 0.03, shape: 'ogive',
+    shoulderRadius: 0.025, shoulderLength: 0.02, shoulderThickness: thickness };
+  const profile = componentLoop(nose, {})!;
+  expect(profile.shoulderUsesBodyWall).toBe(said);
+  expect(profile.zeroWallShouldersOmitted).toBe(thickness === 0);
+  const inShoulder = profile.loop.filter(([x]) => x > 0.11).map(([, r]) => r);
+  expect(inShoulder.length > 0).toBe(thickness !== 0);
+  if (thickness !== 0) expect(Math.max(...inShoulder) - Math.min(...inShoulder)).toBeCloseTo(thickness ?? 0.002, 9);
+});
+
+it('Dec26 S4b-3 omits both open shoulders with an entered zero wall', () => {
+  const thickness = 0;
   const node: ComponentNode = { type: 'transition', length: 0.1, thickness: 0.002, aftRadius: 0.03, foreRadius: 0.03,
     aftShoulderRadius: 0.025, aftShoulderLength: 0.02, aftShoulderThickness: thickness,
     foreShoulderRadius: 0.025, foreShoulderLength: 0.02, foreShoulderThickness: thickness };

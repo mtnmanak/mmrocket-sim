@@ -303,11 +303,12 @@ export function printOffer(
   // componentLoop() returns null and the splitter has nothing to say about
   // them. Nothing changes for those.
   const base = componentLoop(node, ctx);
-  const shoulderNote = base?.zeroWallShouldersOmitted
-    ? OMITTED_SHOULDER_NOTE : undefined;
-  const withShoulderNote = (note: string | null) => [note, shoulderNote?.replace('\n', ' ')].filter(Boolean).join(' ') || null;
+  const shoulderNote = [base?.zeroWallShouldersOmitted && OMITTED_SHOULDER_NOTE,
+    base?.shoulderUsesBodyWall && `A shoulder has no wall of its own, so the STL uses the part's wall, ${dim(base.wall)}.\n`
+      + 'The simulation counts no mass for that shoulder.'].filter(Boolean).join('\n') || undefined;
+  const withShoulderNote = (note: string | null) => [note, shoulderNote?.replaceAll('\n', ' ')].filter(Boolean).join(' ') || null;
   const single = (note: string | null, tone: PrintTone): PrintOffer =>
-    ({ kind: 'single', button: SINGLE_BUTTON, note: withShoulderNote(note), tone: shoulderNote ? 'warn' : tone, split: null });
+    ({ kind: 'single', button: SINGLE_BUTTON, note: withShoulderNote(note), tone: base?.zeroWallShouldersOmitted ? 'warn' : shoulderNote && tone === 'none' ? 'info' : tone, split: null });
   if (!base) return single(null, 'none');
   if (!hasPrintableRevolvedVolume(base.loop)) return {
     kind: 'refuse', button: SINGLE_BUTTON, note: NO_PRINTABLE_VOLUME_NOTE, tone: 'warn', split: null,
@@ -494,7 +495,7 @@ ${list.join('\n')}
 Made by MMRocket Sim. STL coordinates are millimetres.
 
 WHAT IS IN HERE
-${files}${split.shoulderNote ? `\n\n  ${split.shoulderNote.replace('\n', '\n  ')}` : ''}
+${files}${split.shoulderNote ? `\n\n  ${split.shoulderNote.replaceAll('\n', '\n  ')}` : ''}
 
   Assembled length ${dim(assembled)}. The segment lengths above add up to it exactly:
   the spigot is a plug that vanishes inside the joint, and the two flat faces meeting

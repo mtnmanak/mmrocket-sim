@@ -440,19 +440,27 @@ function shapeOf(node: ComponentNode): { shape: string; param: number | undefine
   };
 }
 
-function shoulderOf(node: ComponentNode, prefix: string): ShoulderIn {
+/** A blank shoulder wall prints at the body's wall: no hollow catalogue nose cone states one, and without a wall
+ * it would print without its shoulder. The simulation counts no mass for it, so the export says what it used.
+ * An entered 0 leaves the shoulder out. */
+function shoulderOf(node: ComponentNode, prefix: string, bodyWall: number): ShoulderIn {
   const key = (k: string): string => (prefix ? prefix + k.charAt(0).toUpperCase() + k.slice(1) : k);
   return {
     radius: num(node, key('shoulderRadius'), 0),
     length: num(node, key('shoulderLength'), 0),
-    thickness: num(node, key('shoulderThickness'), 0),
+    thickness: num(node, key('shoulderThickness'), bodyWall),
     capped: node[key('shoulderCapped')] === true,
   };
 }
 
+function usesBodyWall(node: ComponentNode, prefix: string, shoulder: ShoulderIn): boolean {
+  return shoulder.radius > EPS && shoulder.length > EPS && shoulder.thickness > EPS
+    && numOpt(node, prefix ? `${prefix}ShoulderThickness` : 'shoulderThickness') === undefined;
+}
+
 /** The fitted STL shoulder radius, absent when the profile leaves the shoulder out. */
 export function printableShoulderRadius(node: ComponentNode, prefix: '' | 'fore' | 'aft', bodyR: number): number | undefined {
-  return fitShoulder(shoulderOf(node, prefix), bodyR)?.rs;
+  return fitShoulder(shoulderOf(node, prefix, kernelNum(node, 'thickness')), bodyR)?.rs;
 }
 
 /** The printable body's radius at the shoulder joint, before shoulder fitting. */
@@ -1315,6 +1323,8 @@ export interface PrintableLoop {
   /** nominal wall thickness as authored (m) */
   wall: number;
   zeroWallShouldersOmitted?: boolean;
+  /** A shoulder with a blank wall was given the body's wall. */
+  shoulderUsesBodyWall?: boolean;
   /**
    * The part's OUTER diameter is a placeholder, not a measurement: nothing
    * stated it and the context could not resolve the bore it sits in (see
@@ -1429,17 +1439,17 @@ export function componentLoop(
       const wall = kernelNum(node, 'thickness');
       // A tail cone prints base forward with its shoulder at the front.
       const tailCone = isTailCone(node);
-      const shoulder = shoulderOf(node, '');
+      const shoulder = shoulderOf(node, '', wall);
       const loop = L <= EPS || hasZeroWallHollowBody(node) ? [] : bodyLoop(outer, wall, node['filled'] === true,
         tailCone ? shoulder : null, tailCone ? null : shoulder);
       return { loop, label: tailCone ? 'Tail cone' : 'Nose cone', bodySpan: [0, L], wall,
-        zeroWallShouldersOmitted: zeroWallShoulder(shoulder) };
+        zeroWallShouldersOmitted: zeroWallShoulder(shoulder), shoulderUsesBodyWall: usesBodyWall(node, '', shoulder) };
     }
     case 'transition': {
       const { length: L, sizeAssumed: assumed, outer } = shoulderedBodyProfile(node, ctx, extraX);
       const wall = kernelNum(node, 'thickness');
-      const foreShoulder = shoulderOf(node, 'fore');
-      const aftShoulder = shoulderOf(node, 'aft');
+      const foreShoulder = shoulderOf(node, 'fore', wall);
+      const aftShoulder = shoulderOf(node, 'aft', wall);
       const loop = L <= EPS || hasZeroWallHollowBody(node) ? [] : bodyLoop(
         outer, wall, node['filled'] === true,
         foreShoulder, aftShoulder,
@@ -1447,6 +1457,7 @@ export function componentLoop(
       return {
         loop, label: assumed ? 'Transition (assumed size)' : 'Transition', bodySpan: [0, L], wall,
         zeroWallShouldersOmitted: zeroWallShoulder(foreShoulder) || zeroWallShoulder(aftShoulder),
+        shoulderUsesBodyWall: usesBodyWall(node, 'fore', foreShoulder) || usesBodyWall(node, 'aft', aftShoulder),
         ...(assumed ? { sizeAssumed: true } : {}),
       };
     }
