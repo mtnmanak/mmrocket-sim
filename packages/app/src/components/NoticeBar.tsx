@@ -203,7 +203,9 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
       // away: a receipt ("Saved") must not hide behind the count.
       const arriving = notices.filter(n => !previousKeys.has(n));
       const inView = view === 'closed' ? [] : notices.filter(n => view.has(previousKeys.get(n) ?? noticeKey(n)));
-      const visible = view !== 'closed' || arriving.some(n => n.severity !== 'info' || n.expand || age.notices.some(old => sameGroup(old, n)))
+      const visible = view !== 'closed' || arriving.some(n => n.severity !== 'info' || n.expand
+        // A group without a heading is a new routine note each time, such as a configuration switch.
+        || (!!n.group?.heading && age.notices.some(old => sameGroup(old, n))))
         ? [...inView, ...arriving] : [];
       nextView = visible.length ? new Set(visible.map(noticeKey)) : 'closed';
     }

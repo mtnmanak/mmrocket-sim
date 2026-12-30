@@ -66,6 +66,15 @@ it('BL-3 keeps the spoken file notice when a retired line is removed, and announ
   expect(region.firstElementChild?.textContent).toContain('Another motor is missing.');
 });
 
+it('stays closed when one routine note without a heading follows another', () => {
+  const note = (name: string): Notice => ({ id: 'file-note', severity: 'info', text: 'Flight configuration “' + name + '” applied.',
+    group: { lines: [{ tier: 'information', kind: 'I99.test', text: 'Flight configuration “' + name + '” applied.' }] } } as unknown as Notice);
+  for (const name of ['A', 'B', 'C', 'A']) {
+    draw([note(name)]);
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  }
+});
+
 it('BL-3 stays closed and silent for retirement or lower severity, then opens and speaks on escalation or addition', () => {
   const caution = { kind: 'test.delay', tier: 'caution', text: 'The motor was plugged.' } as const;
   const information = { kind: 'test.import', tier: 'information', text: 'Imported a saved run.' } as const;
