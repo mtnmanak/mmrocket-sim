@@ -100,7 +100,7 @@ export interface DescribedMount {
   placement: ReturnType<typeof mountPlacementAndCount>['placement'];
 }
 
-type DescribedRecovery = { name: string; deployEvent: DeployEvent; deployAltitudeM: number | null } & (
+type DescribedRecovery = { name: string; deployEvent: DeployEvent; deployAltitudeM: number | null; deployDelayS: number } & (
   | { kind: 'parachute'; diameterM: number }
   | { kind: 'streamer'; stripLengthM: number; stripWidthM: number }
 );
@@ -263,7 +263,7 @@ function describeStages(tree: RocketTree, rocket: OrkRocket, info: StaticInfo) {
         const deployment = deploymentTuple(node);
         const deployEvent = flownDeployEvent(deployment.deployEvent);
         const recovery = { name: nameOr(node, DISPLAY_NAME[node.type]), deployEvent,
-          deployAltitudeM: deployEvent === 'altitude' ? deployment.deployAltitude : null };
+          deployAltitudeM: deployEvent === 'altitude' ? deployment.deployAltitude : null, deployDelayS: deployment.deployDelay };
         entry.recovery.push(node.type === 'parachute'
           ? { ...recovery, kind: 'parachute', diameterM: kernelNum(node, 'diameter') }
           : { ...recovery, kind: 'streamer', stripLengthM: kernelNum(node, 'stripLength'), stripWidthM: kernelNum(node, 'stripWidth') });
@@ -396,7 +396,7 @@ function remapOverrides(o: FlightOverrides | undefined, ids: ReadonlyMap<string,
 }
 
 /** Keys whose string value names a part by its node id. */
-const REFERENCE_KEYS = new Set(['mountId', 'nodeId', 'stageId', 'chargeFor']);
+const REFERENCE_KEYS = new Set(['mountId', 'loadedMountId', 'nodeId', 'stageId', 'chargeFor']);
 
 /**
  * The opened design with every MOTOR SELECTION removed and every identity made

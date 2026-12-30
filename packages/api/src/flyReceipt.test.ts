@@ -1,20 +1,56 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { expect, it } from 'vitest';
 import { parseEng } from '../../app/src/services/exMotors.js';
+import { simulateFile } from '../../app/src/services/simulateFile.js';
 import { authenticatedWorker } from './auth.testSupport.js';
 import { bytesOf, orkOf } from './fixtures.testSupport.js';
 
 const reference = () => strFromU8(unzipSync(bytesOf('reference.ork'))['rocket.ork']!);
 const configId = 'b61d1bfe-9ef0-4607-9756-382bf2bab907';
 
-async function fly(xml: string) {
-  const response = await authenticatedWorker.fetch(new Request('http://local/experimental/fly?filename=receipt.ork', {
-    method: 'POST', body: new Uint8Array(orkOf(xml)).buffer,
+async function fly(xml: string, filename = 'receipt.ork') {
+  const body = filename.endsWith('.rkt') ? new TextEncoder().encode(xml) : orkOf(xml);
+  const response = await authenticatedWorker.fetch(new Request(`http://local/experimental/fly?filename=${filename}`, {
+    method: 'POST', body: new Uint8Array(body).buffer,
   }), {}, { waitUntil() {} });
   const out = await response.json();
   expect(response.status, out.error?.message).toBe(200);
   return out;
 }
+
+const measured = '<measuredmass>0.1</measuredmass>';
+const pad = (kg: number) => `<measuredpadmass configid="${configId}">${kg}</measuredpadmass>`;
+
+it.each([
+  ['neither', '', 'pad'],
+  ['airframe only', measured, 'pad'],
+  ['pad only', pad(0.06), 'airframe'],
+  ['both', measured + pad(0.15), null],
+  ['airframe and an implausible pad mass', measured + pad(0.06), 'pad'],
+  ['airframe and a pad mass for an unknown configuration', measured + pad(0.15).replace(configId, 'missing'), 'pad'],
+])('S8a-b4 reports the mass basis with %s weighed', async (_label, figures, massBasis) => {
+  const xml = reference().replace('<rocket>', `<rocket>${figures}`);
+  expect(await fly(xml)).toMatchObject({ massBasis, notes: { padMass: null } });
+});
+
+it('S8a-b4 reports an unweighed pad when the recorded motor set is stale', async () => {
+  const xml = reference().replace('<rocket>', `<rocket>${measured}${pad(0.15)}`)
+    .replace(/<innertube>[\s\S]*?<\/innertube>/, tube => tube + tube
+      .replace('<name>Inner Tube</name>', '<name>Unavailable mount</name>')
+      .replace(/<id>[^<]*<\/id>/, '<id>unavailable-mount</id>')
+      .replace(/<digest>[^<]*<\/digest>/, '')
+      .replace('<designation>C6</designation>', '<designation>Fixture-Missing-C6</designation>'));
+  expect((await simulateFile(orkOf(xml), 'receipt.ork')).build.hardware.state).toBe('stale-set');
+  expect(await fly(xml)).toMatchObject({ massBasis: 'pad' });
+});
+
+it('S8a-b4 reports an unweighed pad for a RockSim file with a known airframe mass', async () => {
+  const xml = new TextDecoder().decode(bytesOf('TubeFins2.rkt'))
+    .replace('<UseKnownMass>0</UseKnownMass>', '<UseKnownMass>1</UseKnownMass>')
+    .replace('<Stage3Mass>0.</Stage3Mass>', '<Stage3Mass>120</Stage3Mass>');
+  expect(await fly(xml, 'receipt.rkt')).toMatchObject({ massBasis: 'pad',
+    notes: { import: { text: expect.stringContaining('This file states a measured mass') } } });
+});
 
 it('Dec21:S8a-b1 reports both guide lengths and the recorded single-button reason', async () => {
   const xml = reference().replace('<innertube>', '<railbutton><name>One button</name><outerdiameter>0.0097</outerdiameter>'

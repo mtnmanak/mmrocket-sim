@@ -17,6 +17,7 @@
  *
  * A <tree> is a checkout root (for the baseline, `git worktree add <dir> <sha>`).
  * In that worktree, first run `npm ci` and `npm run build -w @online-openrocket/engine`.
+ * Bundled dependencies must resolve to real paths inside that checkout.
  * Each tree's packages/api/src/index.ts is bundled with esbuild (ESM, minified,
  * the Worker's browser/workerd conditions) and imported by a probe, so the
  * Worker's module-scope parser install is the one measured. `import` runs
@@ -52,12 +53,18 @@ const repo = resolve(here, '../../..');
 /** The CLI's scratch directory, made when the CLI runs: importing this module has no side effects. */
 let work;
 
+function inside(root, path) {
+  const local = relative(root, path);
+  return !isAbsolute(local) && local !== '..' && !local.startsWith('..' + sep);
+}
+
 export async function bundle(entry, outfile, root) {
+  const checkout = realpathSync(root);
   await build({ entryPoints: [entry], outfile, bundle: true, format: 'esm', platform: 'node', minify: true,
     conditions: ['workerd', 'worker', 'browser'], mainFields: ['browser', 'module', 'main'],
-    nodePaths: [join(root, 'node_modules'), join(repo, 'node_modules')], logLevel: 'error', charset: 'ascii',
+    nodePaths: [join(root, 'node_modules')], logLevel: 'error', charset: 'ascii',
     plugins: [{
-      name: 'measured-workspace-engine',
+      name: 'measured-checkout-dependencies',
       setup(plugin) {
         plugin.onResolve({ filter: /^@online-openrocket\/engine$/ }, () => {
           const engine = join(root, 'packages', 'engine');
@@ -66,11 +73,25 @@ export async function bundle(entry, outfile, root) {
           let path;
           try { path = realpathSync(entry); }
           catch (error) { throw new Error(`Build the engine in the measured checkout first: ${entry}`, { cause: error }); }
-          const local = relative(join(realpathSync(root), 'packages', 'engine'), path);
-          if (isAbsolute(local) || local === '..' || local.startsWith('..' + sep)) {
+          if (!inside(join(checkout, 'packages', 'engine'), path)) {
             throw new Error(`Engine entry is outside the measured checkout: ${path}`);
           }
           return { path };
+        });
+        const checking = Symbol('checking resolution');
+        plugin.onResolve({ filter: /.*/, namespace: 'file' }, async args => {
+          // The probe entry is generated in scratch space. Validate its imports,
+          // using esbuild's own resolution including package exports and conditions.
+          if (args.kind === 'entry-point' || args.pluginData === checking) return;
+          const { importer, namespace, resolveDir, kind, with: attributes } = args;
+          const result = await plugin.resolve(args.path, {
+            importer, namespace, resolveDir, kind, with: attributes, pluginData: checking,
+          });
+          if (result.path && result.namespace === 'file' && !result.external
+              && !inside(checkout, realpathSync(result.path))) {
+            return { errors: [{ text: `${args.path} resolves outside the measured checkout: ${result.path}` }] };
+          }
+          return { ...result, pluginData: undefined };
         });
       },
     }],
@@ -210,7 +231,7 @@ export function measureOptions(argv) {
   for (let i = 0; i < argv.length; i += 2) {
     const flag = argv[i], value = argv[i + 1];
     if (!flags.has(flag)) throw new Error(`Unexpected measurement argument: ${flag}`);
-    if (value === undefined || value.startsWith('--')) throw new Error(`${flag} requires a value`);
+    if (!value?.trim() || value.startsWith('--')) throw new Error(`${flag} requires a value`);
     if (options.has(flag)) throw new Error(`Repeated measurement argument: ${flag}`);
     options.set(flag, value);
   }

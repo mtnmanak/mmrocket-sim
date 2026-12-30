@@ -1,5 +1,6 @@
+import { strFromU8, unzipSync } from 'fflate';
 import { afterEach, expect, it, vi } from 'vitest';
-import { bytesOf, timeCappedDescentBody } from './fixtures.testSupport.js';
+import { bytesOf, orkOf, timeCappedDescentBody } from './fixtures.testSupport.js';
 import { authenticatedWorker as worker } from './auth.testSupport.js';
 
 const injection = vi.hoisted(() => ({ enabled: true, boosterOnly: false, mainLanded: false, lateEvent: false, lateAbort: false,
@@ -55,6 +56,7 @@ it('preserves the completed main flight numbers when only a booster warning make
   const result = await response.json();
   expect(injection.mainLanded).toBe(true);
   expect(result).toMatchObject({ outcome: 'incomplete', partial: true, aborts: [],
+    mainFlightEvents: { apogee: true, landing: true },
     apogeeM: injection.summary.maxAltitude, maxVelocityMs: injection.summary.maxVelocity,
     maxMach: injection.summary.maxMachNumber, flightTimeS: injection.reportedTime });
   expect(result.warnings[0].message).toContain('booster');
@@ -89,15 +91,28 @@ it('S7a-5 says that a second-climb cutoff height is not the apogee', async () =>
 });
 
 it.each([
-  ['reference.ork', 'completed', false],
-  ['TubeFins2.rkt', 'completed', false],
-  ['Show-off.CDX1', 'aborted', true],
-] as const)('reports the independent expected outcome for %s', async (name, outcome, partial) => {
+  ['reference.ork', 'completed', false, { apogee: true, landing: true }],
+  ['TubeFins2.rkt', 'completed', false, { apogee: true, landing: true }],
+  ['Show-off.CDX1', 'aborted', true, { apogee: true, landing: false }],
+] as const)('reports the independent expected outcome and main-flight events for %s', async (name, outcome, partial, mainFlightEvents) => {
   injection.enabled = false;
   const response = await worker.fetch(new Request(`http://local/experimental/fly?filename=${name}`,
     { method: 'POST', body: bytesOf(name) }), {}, { waitUntil() {} });
   expect(response.status, await response.clone().text()).toBe(200);
-  expect(await response.json()).toMatchObject({ outcome, partial });
+  expect(await response.json()).toMatchObject({ outcome, partial, mainFlightEvents });
+});
+
+it('S8a-1 reports no apogee when the main flight aborts during the climb', async () => {
+  injection.enabled = false;
+  const xml = strFromU8(unzipSync(bytesOf('reference.ork'))['rocket.ork']!)
+    .replace('<deployevent>ejection</deployevent>', '<deployevent>launch</deployevent>')
+    .replace('<deploydelay>0.0</deploydelay>', '<deploydelay>0.25</deploydelay>');
+  const response = await worker.fetch(new Request('http://local/experimental/fly?filename=early-deploy.ork',
+    { method: 'POST', body: Uint8Array.from(orkOf(xml)) }), {}, { waitUntil() {} });
+  expect(response.status, await response.clone().text()).toBe(200);
+  const result = await response.json();
+  expect(result).toMatchObject({ outcome: 'aborted', partial: true, aborts: [{ reason: 'DEPLOY_UNDER_THRUST' }] });
+  expect(result.mainFlightEvents).toEqual({ apogee: false, landing: false });
 });
 
 it('honors incomplete-flight warnings without inventing an abort event', async () => {
@@ -120,11 +135,13 @@ it('Dec21:S5a-2 reports a real 1,200 s cutoff at the last sample', async () => {
   expect(response.status, await response.clone().text()).toBe(200);
   const result = await response.json() as {
     warnings: { key: string; message: string }[]; aborts: unknown[]; outcome: string; partial: boolean; flightTimeS: number;
+    mainFlightEvents: { apogee: boolean; landing: boolean };
   };
   expect(result.aborts).toEqual([]);
   expect(result.flightTimeS).toBeCloseTo(1200, 0);
   expect(result.outcome).toBe('incomplete');
   expect(result.partial).toBe(true);
+  expect(result.mainFlightEvents).toEqual({ apogee: true, landing: false });
   const warning = result.warnings.find(w => w.key === 'INCOMPLETE_FLIGHT')!;
   const quotedTime = Number(/T\+(\d+\.\d+) s/.exec(warning.message)![1]);
   // The note rounds the same last sample to hundredths; no fixed kernel float.
