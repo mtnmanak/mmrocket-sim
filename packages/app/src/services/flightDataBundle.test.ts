@@ -21,6 +21,8 @@ import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { isaPressurePa } from './atmosphere.js';
 import { tableToXlsx } from './xlsx.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
+import { recordedFlight } from './realFlights.testSupport.js';
+import { readRealFlightArchive } from './realFlights.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -782,6 +784,45 @@ it('keeps the bundle and its share payload byte-identical when report types are 
     const fragment = (archive: Uint8Array) => encodeShareFragment(strFromU8(unzipSync(archive)['design.ork']!));
     expect(await fragment(typed.bytes) === await fragment(baseline.bytes)).toBe(true);
     expect(Buffer.compare(typed.bytes, baseline.bytes)).toBe(0);
+  } finally {
+    uuid.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it('exports only the selected simulation’s records as an importable archive', async () => {
+  const selected = [recordedFlight('first', run.id), recordedFlight('second', run.id)];
+  const other = recordedFlight('other', 'another-simulation');
+  const files = filesOf({ ...input(), realFlights: [...selected, other] });
+  const bytes = files['real-flights.json']!;
+  expect(await readRealFlightArchive(new File([strFromU8(bytes)], 'real-flights.json'))).toEqual(selected);
+  const manifest = JSON.parse(strFromU8(files['manifest.json']!));
+  expect(manifest.files.map((entry: { path: string }) => entry.path)).toContain('real-flights.json');
+  expect(JSON.parse(strFromU8(files['run.json']!))).not.toHaveProperty('realFlights');
+  expect(strFromU8(files['design.ork']!)).not.toContain('real-flights');
+});
+
+it('keeps saved run, bundle, CSV, XLSX, .ork and share link bytes identical with an empty real-flight collection', async () => {
+  const source = input();
+  vi.useFakeTimers();
+  const uuid = vi.spyOn(crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000001');
+  try {
+    vi.setSystemTime(new Date(2026, 11, 21, 12));
+    const original = JSON.stringify(source.run);
+    const csv = runsToCsv([run]);
+    const table = runsToTable([run]);
+    const xlsx = tableToXlsx(table.headers, table.rows);
+    const baseline = buildFlightDataBundle(source);
+    const empty = buildFlightDataBundle({ ...source, realFlights: [] });
+    expect(empty.bytes).toEqual(baseline.bytes);
+    expect(buildFlightDataBundle({ ...source, realFlights: [recordedFlight('other', 'another-simulation')] }).bytes).toEqual(baseline.bytes);
+    expect(JSON.stringify(source.run)).toBe(original);
+    expect(runsToCsv([run])).toBe(csv);
+    const after = runsToTable([run]);
+    expect(tableToXlsx(after.headers, after.rows)).toEqual(xlsx);
+    const design = (bytes: Uint8Array) => strFromU8(unzipSync(bytes)['design.ork']!);
+    expect(design(empty.bytes)).toBe(design(baseline.bytes));
+    expect(await encodeShareFragment(design(empty.bytes))).toBe(await encodeShareFragment(design(baseline.bytes)));
   } finally {
     uuid.mockRestore();
     vi.useRealTimers();

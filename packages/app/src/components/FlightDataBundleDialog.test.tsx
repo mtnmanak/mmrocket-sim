@@ -15,6 +15,7 @@ import * as bundleService from '../services/flightDataBundle.js';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { DEFAULT_PREFS } from '../prefs/preferences.js';
 import { IMPERIAL_UNITS } from '../prefs/units.js';
+import { recordedFlight, recordedLog } from '../services/realFlights.testSupport.js';
 vi.mock('../services/saveFile.js', async original => ({
   ...(await original<typeof import('../services/saveFile.js')>()),
   saveFile: vi.fn(async () => ({ kind: 'cancelled' })),
@@ -38,6 +39,30 @@ const fill = (input: HTMLInputElement, value: string) => act(() => {
 it('sizes the bundle dialog without requiring a :has selector', () => {
   act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
   expect(host.querySelector('[role="dialog"]')?.classList.contains('flight-bundle-dialog')).toBe(true);
+});
+
+it.each([[44, 44], [null, 150]] as const)('prefills apogee and speed from the newest real flight with typed speed %s', (typed, expected) => {
+  const selection = source();
+  const first = { ...recordedFlight('first', selection.run.id), apogeeM: 11, topSpeedMs: 22 };
+  const second = { ...recordedFlight('new', selection.run.id), recordedAt: first.recordedAt + 100,
+    apogeeM: 33, topSpeedMs: typed, log: recordedLog() };
+  const other = { ...recordedFlight('other', 'another-run'), recordedAt: second.recordedAt + 100, apogeeM: 99 };
+  act(() => root.render(<FlightDataBundleDialog source={{ ...selection, realFlights: [first, second, other] }} onClose={() => {}} />));
+  const field = (label: string) => [...host.querySelectorAll('label')].find(el => el.textContent?.startsWith(label))!.querySelector('input')!;
+  expect(Number(field('Measured apogee').value)).toBe(33);
+  expect(Number(field('Measured max velocity').value)).toBe(expected);
+  expect([...host.querySelectorAll('summary')].some(el => el.textContent?.startsWith('real-flights.json'))).toBe(true);
+});
+
+it('requires correction of an invalid prefilled apogee before export', async () => {
+  const selection = source();
+  const flight = { ...recordedFlight('saved', selection.run.id), apogeeM: null, log: recordedLog(-10) };
+  act(() => root.render(<FlightDataBundleDialog source={{ ...selection, realFlights: [flight] }} onClose={() => {}} />));
+  const invalid = host.querySelector<HTMLInputElement>('input[aria-invalid="true"]');
+  expect(invalid?.value).toBe('-10');
+  await click('Download ZIP');
+  expect(saveFile).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(invalid);
 });
 
 it('updates measurement previews without rebuilding the design and flight files on each keystroke', async () => {

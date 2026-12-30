@@ -17,12 +17,16 @@ import { flyLaunch, reflyRun } from './services/flightRunner.js';
 import { catalogueMotorMass } from './services/hardwareMass.js';
 import { MOTOR_DB, setCatalogueOverlay } from './services/motorDb.js';
 import { discardCatalogueOverlay } from './services/catalogueOverlay.js';
+import { CURVE_IMPULSE_POLICY } from './services/curveImpulsePolicy.mjs';
+import { coastFromSim } from './services/flightLog/coastFromSim.js';
+import * as realFlightStore from './services/realFlightStore.js';
+import { applyCatalogueCurveChoice, type RepairedMotorSpec } from './services/thrustcurve.js';
 import { loadCatalogueMotor } from './services/motorMatch.js';
 import * as nozzleDb from './services/nozzleDb.js';
 import * as flownNozzles from './services/flownNozzles.js';
 import { importOrk } from './services/orkFile.js';
 import type { SessionState } from './services/session.js';
-import type { SimRun } from './services/simReport.js';
+import { PHYSICS_REVISION, type SimRun } from './services/simReport.js';
 import type { FlightTree, MountMotor } from './model/design.js';
 import { addChild, addStage, defaultTree, findNode, FLIGHT_NOZZLE_WEIGHT, motorMounts, updateNode, type FlightNozzleNode } from './tree/treeModel.js';
 import { APP_VERSION } from './version.js';
@@ -563,6 +567,15 @@ describe('Show charts and the flight-data download, while a Launch holds the eng
       await settle(50);
       expect(vi.mocked(reflyRun), 'nothing re-flew on the Launch’s handle').not.toHaveBeenCalled();
 
+      const realFlight = host.querySelector<HTMLElement>('.real-flight')!;
+      await act(async () => button(realFlight, 'Add a real flight').click());
+      const speed = [...realFlight.querySelectorAll('label')].find(el => el.textContent?.startsWith('Top speed'))!.querySelector('input')!;
+      await type(speed, '25');
+      expect(realFlight.textContent).toContain('A simulation is running. Coast drag is available after it finishes.');
+      expect(button(realFlight, 'Save real flight').disabled).toBe(true);
+      expect(vi.mocked(reflyRun), 'real flight lets the active Launch finish').not.toHaveBeenCalled();
+      await act(async () => button(realFlight, 'Cancel').click());
+
       // Landed: both work again.
       await land();
       await waitFor(() => runs() === 3, 'the held flight to be saved');
@@ -634,6 +647,118 @@ describe('Show charts and the flight-data download, while a Launch holds the eng
     await waitFor(() => runs() === 2, 'the held flight to be saved');
     await settle(0);
     expect(vi.mocked(reflyRun)).not.toHaveBeenCalled();
+  }, 30000);
+});
+
+it('replays a Current run for Real flight with its recorded settings and leaves run history byte-identical', async () => {
+  const host = await mountApp();
+  await waitFor(starterStored, 'the starter motor to be autosaved');
+  await launch(host);
+  await waitFor(() => runs() === 1, 'the selected flight to be saved');
+  await openTab(host, 'Results');
+  const panel = host.querySelector<HTMLElement>('.real-flight')!;
+  const run = history!.runs[0]!;
+  const before = localStorage.getItem('online-openrocket.sim-runs.v1');
+  await act(async () => button(panel, 'Add a real flight').click());
+  const speed = [...panel.querySelectorAll('label')].find(el => el.textContent?.startsWith('Top speed'))!.querySelector('input')!;
+  await type(speed, '25');
+  await waitFor(() => vi.mocked(reflyRun).mock.calls.length === 1 && !button(panel, 'Save real flight').disabled, 'the comparison replay');
+  const [, input] = vi.mocked(reflyRun).mock.calls[0]!;
+  expect(input.delayS).toBe(run.delayS);
+  expect(input.fly).toEqual(input.restore);
+  expect(input.motorIdentityVerified).toBe(true);
+  await act(async () => button(panel, 'Save real flight').click());
+  expect(panel.querySelector('article')).toBeTruthy();
+  expect(history!.selectedId).toBe(run.id);
+  expect(localStorage.getItem('online-openrocket.sim-runs.v1')).toBe(before);
+}, 30000);
+
+describe('Real flight thrust-curve provenance', () => {
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!.id!;
+  const file = syntheticFlightMotor();
+  const motorId = 'real-flight-curve-fixture';
+  const listedNs = 10;
+
+  function seedMotor(spec: RepairedMotorSpec, curveImpulsePolicyVersion?: number) {
+    const motor = { ...file, spec, meta: { ...file.meta, motorId } };
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [mount]: motor },
+      launch: DEFAULT_CONDITIONS, curveImpulsePolicyVersion, appVersion: curveImpulsePolicyVersion ? APP_VERSION : '0.286' }));
+  }
+
+  async function mountWithStore() {
+    const factory = vi.spyOn(realFlightStore, 'createRealFlightStore');
+    try {
+      const host = await mountApp();
+      const store = factory.mock.results[0]!.value as ReturnType<typeof realFlightStore.createRealFlightStore>;
+      return { host, store };
+    } finally {
+      factory.mockRestore();
+    }
+  }
+
+  it.each(['scaled', 'as filed'])('replays and freezes the saved %s curve', async choice => {
+    const asFiled = choice === 'as filed';
+    const spec = applyCatalogueCurveChoice(file.spec, motorId, listedNs, asFiled);
+    expect(spec.thrusts).toEqual(asFiled ? file.spec.thrusts : file.spec.thrusts.map(value => value * spec.curveScale!.factor));
+    seedMotor(spec, CURVE_IMPULSE_POLICY);
+    const { host, store } = await mountWithStore();
+    await launchWhenReady(host);
+    await waitFor(() => runs() === 1, 'the flight to be saved');
+    await openTab(host, 'Results');
+    const panel = host.querySelector<HTMLElement>('.real-flight')!;
+    const run = history!.runs[0]!;
+    expect(run.flownCurves?.[0]?.curveScale).toEqual(spec.curveScale);
+    await act(async () => button(panel, 'Add a real flight').click());
+    await type(input(panel, 'Top speed'), '25');
+    await waitFor(() => vi.mocked(reflyRun).mock.calls.length === 1 && !button(panel, 'Save real flight').disabled,
+      'the comparison replay');
+    const [, replayInput] = vi.mocked(reflyRun).mock.calls[0]!;
+    const replayed = vi.mocked(reflyRun).mock.results[0]!.value;
+    const launched = await vi.mocked(flyLaunch).mock.results[0]!.value;
+    expect(replayInput.assigned[0]![1].spec.thrusts).toEqual(spec.thrusts);
+    expect(replayed.summary.maxAltitude).toBeCloseTo(launched.result.summary.maxAltitude, 6);
+    expect(replayed.summary.maxVelocity).toBeCloseTo(launched.result.summary.maxVelocity, 6);
+    await act(async () => button(panel, 'Save real flight').click());
+    const saved = store.getSnapshot().records[0]!;
+    const coast = coastFromSim(replayed);
+    expect(saved.simulated).toMatchObject({ apogeeM: run.maxAltitude, groundSpeedMs: run.maxVelocity,
+      replayPhysicsRevision: PHYSICS_REVISION });
+    expect(saved.simulated.airSpeedMs).toBe(coast.topSpeed?.ms ?? run.maxAirspeedMs ?? null);
+    expect(coast.bins.length).toBeGreaterThan(0);
+    expect(saved.simulated.bins.map(bin => bin.mach)).toEqual(coast.bins.map(bin => bin.mach));
+    for (const [index, bin] of coast.bins.entries()) {
+      expect(saved.simulated.bins[index]!.cdaPerMassM2Kg * saved.simulated.burnoutKg!).toBeCloseTo(bin.cdaM2, 10);
+    }
+    expect(runs()).toBe(1);
+  }, 30000);
+
+  it('gives the motor reason and keeps a v0.286 run\'s saved readings when its curve now scales', async () => {
+    const fileSpec = { ...file.spec, catalogueImpulseNs: listedNs };
+    seedMotor(fileSpec, CURVE_IMPULSE_POLICY);
+    const first = await mountApp();
+    await launchWhenReady(first);
+    await waitFor(() => runs() === 1, 'the as-filed run to be saved');
+    expect(vi.mocked(flyLaunch).mock.calls[0]![1].assigned[0]![1].spec.thrusts).toEqual(fileSpec.thrusts);
+    await unmountAll();
+    const [run] = JSON.parse(localStorage.getItem(RUNS_KEY)!) as [SimRun];
+    localStorage.setItem(RUNS_KEY, JSON.stringify([{ ...run, appVersion: '0.286' }]));
+    seedMotor(fileSpec);
+    const { host, store } = await mountWithStore();
+    await openTab(host, 'Results');
+    await openHistory(host);
+    await act(async () => history!.onSelect!(history!.runs[0]!));
+    const panel = host.querySelector<HTMLElement>('.real-flight')!;
+    await act(async () => button(panel, 'Add a real flight').click());
+    await type(input(panel, 'Top speed'), '25');
+    expect(panel.textContent).toContain('This simulation is Changed (the motor changed since this flight).');
+    expect(vi.mocked(reflyRun)).not.toHaveBeenCalled();
+    await act(async () => button(panel, 'Save real flight').click());
+    expect(store.getSnapshot().records[0]?.simulated).toMatchObject({
+      apogeeM: run.maxAltitude, groundSpeedMs: run.maxVelocity, bins: [], replayPhysicsRevision: null,
+      dragReason: expect.stringContaining('the motor changed since this flight'),
+    });
+    expect(runs()).toBe(1);
   }, 30000);
 });
 

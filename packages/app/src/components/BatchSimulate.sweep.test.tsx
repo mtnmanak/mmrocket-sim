@@ -923,7 +923,7 @@ it('W4-r18(e) keeps both Batch fallbacks in App until each is dismissed', async 
   // Batch waits while the starter motor's nozzle settles; a click before that does nothing (CI, 29 December 2026).
   await vi.waitFor(() => expect(control(batch()!, 'Simulate')?.disabled).toBe(false), { timeout: 15_000 });
   await act(async () => control(batch()!, 'Simulate')!.click());
-  await vi.waitFor(() => expect(control(batch()!, 'CSV')).toBeDefined());
+  await vi.waitFor(() => expect(control(batch()!, 'CSV')).toBeDefined(), { timeout: 15_000 });
   await act(async () => {
     control(batch()!, 'CSV')!.click();
     control(batch()!, 'XLSX')!.click();

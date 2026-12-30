@@ -4066,6 +4066,40 @@ label.file-btn:focus-within {
 .flight-bundle pre { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 .flight-bundle summary:focus-visible, .flight-bundle pre:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 
+.real-flight { min-width: 0; overflow-wrap: anywhere; }
+.real-flight fieldset { min-inline-size: 0; border: 1px solid var(--border); margin: 12px 0; }
+.real-flight-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.real-flight-wide { grid-column: 1 / -1; }
+.real-flight label { display: grid; gap: 4px; min-width: 0; }
+.real-flight label.real-flight-check { display: flex; align-items: center; margin-top: 4px; }
+.real-flight .real-flight-hint { margin: 4px 0 0; }
+.real-flight input:not([type='checkbox'], [type='file']), .real-flight select, .real-flight textarea {
+  box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; padding: 5px 7px;
+  font: inherit; background: var(--field-bg); color: var(--text-primary); border: 1px solid var(--border-control); border-radius: 5px;
+}
+.real-flight textarea { resize: vertical; }
+.real-flight [aria-invalid='true'] { outline: 2px solid var(--status-serious); }
+.real-flight :is(input, select, textarea, summary):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.real-flight-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0; }
+.real-flight-actions > * { min-width: 0; max-width: 100%; white-space: normal; }
+.real-flight-record { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.real-flight summary { cursor: pointer; }
+.real-flight-notes { white-space: pre-wrap; }
+.real-flight-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 8px 0; font-size: .875rem; }
+.real-flight-table caption { font-weight: bold; text-align: left; padding: 4px; }
+.real-flight-table th, .real-flight-table td { text-align: left; vertical-align: top; padding: 5px 4px; border-bottom: 1px solid var(--border); }
+.real-flight-table small { display: block; color: var(--text-secondary); }
+.real-flight-column-label { display: none; }
+@media screen and (max-width: 767px) {
+  .real-flight-fields { grid-template-columns: minmax(0, 1fr); }
+  .real-flight-table { display: block; overflow-wrap: normal; word-break: normal; }
+  .real-flight-table caption, .real-flight-table tbody, .real-flight-table tbody :is(tr, th, td) { display: block; }
+  .real-flight-table thead { position: absolute; clip: rect(0 0 0 0); width: 1px; height: 1px; overflow: hidden; }
+  .real-flight-table tbody tr { padding: 6px 0; border-bottom: 1px solid var(--border); }
+  .real-flight-table tbody :is(th, td) { padding: 2px 4px; border-bottom: 0; }
+  .real-flight-column-label { display: inline; }
+}
+
 /* N038: keep all editor controls reachable on supported clients predating dvh. */
 .flight-export-layout-editor {
   width: min(400px, calc(100vw - 76px));

@@ -6,14 +6,16 @@ import { WeatherCredit } from './WeatherCredit.js';
 import { handoffFocus, handoffFocusAfterCommit } from './useFocusHandoff.js';
 import { formatRunLabel, describeRunChanges, LEGACY_RUN_MATCH_UNCHECKED } from '../services/simReport.js';
 import { flightDataBundleContents, flightDataBundleFiles, flightDataBundleLongitudeComparison, flightDataBundleWeatherCredit, type FlightDataBundleInput } from '../services/flightDataBundle.js';
-import { readDecimal, siToUi, uiToSi } from '../prefs/units.js';
+import { fmtFieldValue, readDecimal, siToUi, uiToSi } from '../prefs/units.js';
 import { displayUnitDraft, type UnitDraft } from '../prefs/unitDraft.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { timedName } from '../services/fileName.js';
 import { captureExportDownloadFallback, exportDownloadFallbackNote, saveFile } from '../services/saveFile.js';
+import { newestRealFlight, realFlightMeasurements } from '../services/realFlights.js';
 
 export type FlightDataBundleSource = Omit<FlightDataBundleInput, 'includeCoordinates' | 'measurements' | 'attachment'>;
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+type BundleDraft = UnitDraft & { originalSi?: number };
 const MEASUREMENT_ERROR = Symbol('measurement error');
 const MEASUREMENT_ERRORS = {
   'bundle-number-error': 'Enter zero or a positive number (1.5 or 1,5), without thousands separators, or leave it blank.',
@@ -25,8 +27,10 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
   const [includeCoordinates, setIncludeCoordinates] = useState(false);
   const [altimeterType, setAltimeterType] = useState('');
   const [notes, setNotes] = useState('');
-  const [apogee, setApogee] = useState<UnitDraft>({ text: '', unit: units.altitude });
-  const [velocity, setVelocity] = useState<UnitDraft>({ text: '', unit: units.velocity });
+  const newest = newestRealFlight(source.realFlights?.filter(flight => flight.runId === source.run.id) ?? []);
+  const prefill = newest && realFlightMeasurements(newest);
+  const [apogee, setApogee] = useState<BundleDraft>(() => ({ text: '', unit: units.altitude, originalSi: prefill?.apogeeM ?? undefined }));
+  const [velocity, setVelocity] = useState<BundleDraft>(() => ({ text: '', unit: units.velocity, originalSi: prefill?.topSpeedMs ?? undefined }));
   const [mass, setMass] = useState<UnitDraft>({ text: '', unit: units.mass });
   const [attachment, setAttachment] = useState<FlightDataBundleInput['attachment']>();
   const [reading, setReading] = useState(false);
@@ -51,16 +55,18 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
     .filter(([path]) => !path.startsWith('attachment/'))
     .map(([path, bytes]) => [path, strFromU8(bytes)])), [basePreview]);
   const measurement = (quantity: 'altitude' | 'velocity' | 'mass', label: string,
-    draft: UnitDraft, setDraft: (next: UnitDraft) => void) => {
+    draft: BundleDraft, setDraft: (next: BundleDraft) => void) => {
     const unit = units[quantity];
     const n = readDecimal(draft.text);
-    const si = n === null ? null : uiToSi(quantity, draft.unit, n);
+    const si = draft.originalSi ?? (n === null ? null : uiToSi(quantity, draft.unit, n));
     let errorId: keyof typeof MEASUREMENT_ERRORS | undefined;
-    if (draft.text.trim() !== '' && (n === null || n < 0 || !Number.isFinite(si))) errorId = 'bundle-number-error';
+    if ((draft.originalSi !== undefined || draft.text.trim() !== '')
+      && (si === null || si < 0 || !Number.isFinite(si))) errorId = 'bundle-number-error';
     else if (draft.unit !== unit && si !== null && !Number.isFinite(siToUi(quantity, unit, si))) errorId = 'bundle-unit-range-error';
     return {
-      quantity, label: `${label} (${unit})`, si: n === null || n < 0 ? null : si,
-      value: displayUnitDraft(quantity, draft, unit, si, prefs.fieldPrecision),
+      quantity, label: `${label} (${unit})`, si: errorId === 'bundle-number-error' ? null : si,
+      value: draft.originalSi === undefined ? displayUnitDraft(quantity, draft, unit, si, prefs.fieldPrecision)
+        : fmtFieldValue(siToUi(quantity, unit, draft.originalSi), prefs.fieldPrecision),
       errorId,
       set: (text: string) => {
         setError(e => e === MEASUREMENT_ERROR ? '' : e);
@@ -177,7 +183,7 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
         {preview.notices.length > 0 && <Note tier="caution">{preview.notices.map(n => <p key={n}>{n}</p>)}</Note>}
         <p>Expand each file to review its exact contents before downloading. JSON measurements use null for unknown values.
           {' '}The attachment is copied unchanged and is not displayed here.</p>
-        {preview.files ? flightDataBundleFiles(!!source.result, attachment?.name).map(f => <details key={f.path}>
+        {preview.files ? flightDataBundleFiles(!!source.result, attachment?.name, !!preview.files['real-flights.json']).map(f => <details key={f.path}>
           <summary>{f.path} ({preview.files![f.path]!.byteLength} bytes)</summary>
           <p>{f.description}</p>
           {!f.path.startsWith('attachment/') && <pre tabIndex={0}>{f.path === 'measurements.json'

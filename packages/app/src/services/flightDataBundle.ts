@@ -11,6 +11,7 @@ import { validRunExportContext } from './runExportContext.js';
 import { WEATHER_CREDIT, weatherUsesGeoNames, windProfileUsesGeoNames } from './weatherSnapshot.js';
 import { flownLongitudeDeg } from './launchConditions.js';
 import { invalidRecordedSafetyLimits } from './safetyLimits.js';
+import { realFlightArchive, type RealFlight } from './realFlights.js';
 
 export interface FlightMeasurements {
   altimeterType: string;
@@ -28,6 +29,7 @@ export interface FlightDataBundleInput {
   includeCoordinates: boolean;
   measurements: FlightMeasurements;
   attachment?: { name: string; bytes: Uint8Array };
+  realFlights?: readonly RealFlight[];
 }
 
 function attachmentPath(name: string): string {
@@ -35,7 +37,7 @@ function attachmentPath(name: string): string {
   return `attachment/${base}`;
 }
 
-export function flightDataBundleFiles(hasSeries: boolean, attachmentName?: string) {
+export function flightDataBundleFiles(hasSeries: boolean, attachmentName?: string, hasRealFlights = false) {
   return [
     { path: 'manifest.json', description: 'App versions, selected run, design comparison, units and file list' },
     { path: 'design.ork', description: 'Current design, motors and saved configurations, as the app writes them' },
@@ -46,6 +48,7 @@ export function flightDataBundleFiles(hasSeries: boolean, attachmentName?: strin
     { path: 'run.csv', description: 'Existing run-table export, one selected row; fixed flight-day columns and SI detail columns, with units in headers' },
     { path: 'launch-and-weather.json', description: 'Launch settings and applied weather receipt recorded with this run, or null if unavailable' },
     { path: 'measurements.json', description: 'Your measured values and notes; blank values are null' },
+    ...(hasRealFlights ? [{ path: 'real-flights.json', description: 'Saved real flights for this simulation, with measurements and frozen comparisons in SI units' }] : []),
     ...(hasSeries ? [{ path: 'flight-data.csv', description: 'Available per-step simulation data; units in each column header; may be sampled' }] : []),
     ...(attachmentName !== undefined ? [{ path: attachmentPath(attachmentName), description: 'Your chosen data-log file, unchanged' }] : []),
   ];
@@ -89,6 +92,7 @@ function withoutCoordinates(value: unknown): unknown {
 
 export function flightDataBundleContents(input: FlightDataBundleInput): { files: Record<string, Uint8Array>; filename: string; notices: string[] } {
   const { includeCoordinates, attachment, result, changedSince } = input;
+  const realFlights = input.realFlights?.filter(flight => flight.runId === input.run.id) ?? [];
   const context = validRunExportContext(input.run.exportContext) ? input.run.exportContext : null;
   const credit = flightDataBundleWeatherCredit(input);
   const { source, licence, places } = WEATHER_CREDIT;
@@ -147,6 +151,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
     if (n !== null && (!Number.isFinite(n) || n < 0)) throw new Error('Measured values must be zero or greater, or left blank.');
   }
   json('measurements.json', input.measurements);
+  if (realFlights.length) files['real-flights.json'] = strToU8(JSON.stringify(realFlightArchive(realFlights)) + '\n');
   if (result) files['flight-data.csv'] = strToU8(CSV_BOM + flightDataCsv(clean(result), undefined, undefined,
     barometricRunAtmosphere(run)));
   if (attachment) files[attachmentPath(attachment.name)] = attachment.bytes;
@@ -202,7 +207,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
     privacy: 'User text and attachment contents are unchanged and may contain location or other personal details.',
     weatherCredit: credit.openMeteo ? { source, licence, ...(includeCoordinates && credit.geoNames ? { places } : {}) } : null,
     attachment: attachment ? { path: attachmentPath(attachment.name), originalName: attachment.name, bytes: attachment.bytes.byteLength } : null,
-    files: flightDataBundleFiles(!!result, attachment?.name),
+    files: flightDataBundleFiles(!!result, attachment?.name, realFlights.length > 0),
   });
   return { files, filename: timedName(input.design.name, 'flight-data-bundle', 'zip'), notices: [...new Set(designExportNotes)] };
 }

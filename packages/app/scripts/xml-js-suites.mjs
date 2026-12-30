@@ -22,6 +22,8 @@
  * Paths are relative to packages/app.
  */
 export const XML_JS_SUITES = [
+  // Flight-log truth uses imported app examples as the engine inputs.
+  'src/services/flightLog/coastReduction.test.ts',
   // RECOVERY-CHARGES-1: charge marks in both design formats and share links.
   'src/services/deploymentCharges.test.ts',
   // Dec26:BX26-1: a flight stays current after Save .ork and opening it, for a .CDX1 and a .rkt.
@@ -276,6 +278,8 @@ export const XML_JS_SUITES = [
 
 /** Files that call an importer but are NOT run twice, each with the reason. */
 export const XML_JS_EXCLUDED = {
+  'src/components/RealFlights.test.tsx':
+    'its files are Blue Raven CSV logs and the JSON archive of real flights; no design or motor file, no XML',
   'src/services/batchSweep.test.ts': 'opens one committed .CDX1 with the JS parser set in the test itself, only to have a design to '
     + 'sweep with a nozzle exit of 0; the importer suites above read that file under both parsers',
   'src/components/FlyScreen.test.tsx': 'opens one shipped example only to have a design to fly; the importer suites above read it under both parsers',

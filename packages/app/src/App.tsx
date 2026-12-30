@@ -83,6 +83,10 @@ import { PropertyPanel, ScopedSurfaceFinish } from './components/PropertyPanel.j
 import { PreflightAudit } from './components/PreflightAudit.js';
 import { SimHistory, SimRunDetails, type SimHistoryHandle } from './components/SimResults.js';
 import { FlightDataBundleDialog, type FlightDataBundleSource } from './components/FlightDataBundleDialog.js';
+import { RealFlights } from './components/RealFlights.js';
+import { createRealFlightStore } from './services/realFlightStore.js';
+import { freezeRealFlightSimulation, realFlightDefaults } from './services/realFlightComparison.js';
+import { runStatus } from './services/runConfiguration.js';
 import { DesktopPredictions } from './components/DesktopPredictions.js';
 import {
   DesignStats, FlightStats, StatsChip, stabilityGlyphClass,
@@ -1125,6 +1129,9 @@ export function App() {
    */
   const [lastSimCost, setLastSimCost] = useState<{ ms: number; timeStepS?: number } | null>(null);
   const [runs, setRuns] = useState<SimRun[]>(() => loadRuns());
+  const [realFlightStore] = useState(createRealFlightStore);
+  const realFlights = useSyncExternalStore(realFlightStore.subscribe, realFlightStore.getSnapshot);
+  useEffect(() => { void realFlightStore.load(); }, [realFlightStore]);
   const [historyRevision, setHistoryRevision] = useState(0);
   // A fingerprint stamp updates the displayed rows without invalidating flight evidence.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- recordRuns increments the revision on every evidence change
@@ -3418,16 +3425,35 @@ export function App() {
    * reproduced" for the whole length of the flight reproducing it. The
    * buttons carry `disabled` for that instead.
    */
-  const canShowCharts = useCallback((run: SimRun): boolean => {
+  const canReplayRun = useCallback((run: SimRun): boolean => {
     if (run.importedSummary) return false;
     // Before the nozzle data arrives this build cannot fade at the end of the burn, and the run did.
     if (!currentMatchKey || !built || !primaryMountId || nozzleDbPending) return false;
-    if (reflightCache.has(run.id)) return false;
     // The mounts the run FLEW, as reflyRun will see them — a refused motor
     // was never in its delay vector (flightRunner.installedMounts).
     return runMatchesReplayDesign(run, currentMatchKey, installedAssigned,
       recordedPrimaryMountId(run, primaryMountId), flightTree, replayDelayMounts);
-  }, [currentMatchKey, built, primaryMountId, nozzleDbPending, reflightCache, installedAssigned, flightTree, replayDelayMounts]);
+  }, [currentMatchKey, built, primaryMountId, nozzleDbPending, installedAssigned, flightTree, replayDelayMounts]);
+  const canShowCharts = useCallback((run: SimRun) => !reflightCache.has(run.id) && canReplayRun(run), [canReplayRun, reflightCache]);
+
+  const replayStillMatches = useCallback((generation: number, replay: typeof designNow.current) => {
+    const latest = designNow.current;
+    return generation === documentGeneration.current && latest.flightPhysicsKey === replay.flightPhysicsKey
+      && latest.motorFlightKey === replay.motorFlightKey && latest.launch === replay.launch
+      && latest.hardwareDeltaKg === replay.hardwareDeltaKg;
+  }, []);
+
+  const replayOnCurrentBuild = useCallback((run: SimRun, flightBuild: NonNullable<typeof built>, mountId: string) => {
+    const current = { supersonic: effectiveSupersonic, kbf: effectiveKbf, hybrid: effectiveHybrid };
+    return reflyRun(flightBuild.rocket, {
+      assigned, tree: flightTree, hardware: flightBuild.hardware, refusedMountIds,
+      ...replayMountsForRun(run, flightTree, recordedPrimaryMountId(run, mountId)), delayS: run.delayS,
+      motorIdentityVerified: true,
+      simOptions: kernelSimOptions(replayLaunchFor(run, launch), { aeroMode: effectiveHybrid ? 'hybrid' : effectiveSupersonic ? 'supersonic' : 'classic', effectiveKbf }),
+      fly: current,
+      restore: current,
+    });
+  }, [assigned, flightTree, refusedMountIds, launch, effectiveSupersonic, effectiveKbf, effectiveHybrid]);
 
   /**
    * The newest stored run this design could still reproduce — what the
@@ -3473,24 +3499,8 @@ export function App() {
     // Let the busy state paint before the synchronous simulation blocks.
     await afterPaint();
     try {
-      const latest = designNow.current;
-      if (generation !== documentGeneration.current || latest.flightPhysicsKey !== replay.flightPhysicsKey
-          || latest.motorFlightKey !== replay.motorFlightKey || latest.launch !== replay.launch
-          || latest.hardwareDeltaKg !== replay.hardwareDeltaKg) return;
-      // canShowCharts already required the run's model to equal the current
-      // one, so the handle is right as it stands. It is set explicitly anyway
-      // — in Auto the same effective model can be reached with the session's
-      // upgrade flag either way, and a handle rebuilt since the flag flipped
-      // would otherwise be silently one model behind.
-      const current = { supersonic: effectiveSupersonic, kbf: effectiveKbf, hybrid: effectiveHybrid };
-      const res = reflyRun(built.rocket, {
-        assigned, tree: flightTree, hardware: built.hardware, refusedMountIds,
-        ...replayMountsForRun(run, flightTree, recordedPrimaryMountId(run, primaryMountId)), delayS: run.delayS,
-        motorIdentityVerified: true,
-        simOptions: kernelSimOptions(replayLaunchFor(run, launch), { aeroMode: effectiveHybrid ? 'hybrid' : effectiveSupersonic ? 'supersonic' : 'classic', effectiveKbf }),
-        fly: current,
-        restore: current,
-      });
+      if (!replayStillMatches(generation, replay)) return;
+      const res = replayOnCurrentBuild(run, built, primaryMountId);
       if (focusPlots) replayFocus.current = run.id;
       cacheFlight(run.id, res);
       setSimError(null);
@@ -3501,7 +3511,7 @@ export function App() {
       flightHoldsHandle.current = false;
       setReflying(null);
     }
-  }, [built, primaryMountId, assigned, refusedMountIds, flightTree, launch, effectiveSupersonic, effectiveKbf, effectiveHybrid, cacheFlight, canShowCharts, flightHoldsHandle, holdFlightBuild]);
+  }, [built, primaryMountId, replayOnCurrentBuild, replayStillMatches, cacheFlight, canShowCharts, flightHoldsHandle, holdFlightBuild]);
 
   /**
    * Re-flies the LAST launch with `series: 'full'` for the flight-data CSV.
@@ -5333,6 +5343,38 @@ export function App() {
     : result?.runId === lastRun.id ? result.value
     : reflightCache.get(lastRun.id) ?? null;
   const reportRun = inspectedSummary ?? lastRun;
+  const realFlightRun = runs.find(run => run.id === reportRun?.id);
+  const realFlightMatch = realFlightRun ? runStatus(realFlightRun, provenanceKey) : null;
+  const realFlightStatus = realFlightMatch?.label;
+  const realFlightDragReason = realFlightMatch?.label === 'Changed'
+    ? `This simulation is Changed (${realFlightMatch.title}). Coast drag needs the design and conditions it flew with.`
+    : realFlightStatus === 'Unknown' ? 'This simulation is Unknown. The app cannot confirm the design and conditions it flew with.'
+      : realFlightRun && !canReplayRun(realFlightRun) ? 'The app cannot replay this saved simulation to compare coast drag.'
+        : simulating || reflying !== null ? 'A simulation is running. Coast drag is available after it finishes.' : '';
+  const replayForRealFlight = useCallback(async (signal: AbortSignal) => {
+    const run = realFlightRun!;
+    if (!built || !primaryMountId || flightHoldsHandle.current) {
+      return freezeRealFlightSimulation(run, 'A simulation is running. Try again when it finishes.');
+    }
+    const generation = documentGeneration.current;
+    const replay = designNow.current;
+    postFlightHandleHolds.current += 1;
+    const release = holdFlightBuild();
+    try {
+      await afterPaint();
+      if (signal.aborted || !replayStillMatches(generation, replay)) {
+        return freezeRealFlightSimulation(run, 'The design or launch settings changed before the simulation could be replayed.');
+      }
+      // Let Launch or Charts take priority while the busy message paints.
+      if (flightHoldsHandle.current) return freezeRealFlightSimulation(run, 'A simulation is running. Try again when it finishes.');
+      return freezeRealFlightSimulation(run, '', replayOnCurrentBuild(run, built, primaryMountId), !isStaged);
+    } catch {
+      return freezeRealFlightSimulation(run, 'The simulation could not be replayed. Its saved apogee and speed are shown.');
+    } finally {
+      release();
+      postFlightHandleHolds.current -= 1;
+    }
+  }, [realFlightRun, built, primaryMountId, flightHoldsHandle, holdFlightBuild, replayStillMatches, replayOnCurrentBuild, isStaged]);
   useLayoutEffect(() => {
     const replay = replayFocus.current;
     replayFocus.current = null;
@@ -7382,12 +7424,14 @@ export function App() {
               void (async () => {
                 try {
                   const { design, provenanceKey } = await prepareCurrentOrk('bundle');
+                  await realFlightStore.load();
                   if (generation !== documentGeneration.current) return;
                   setBundleSource({
                     design,
                     run: request.designFingerprint ? { ...reportRun, designFingerprint: request.designFingerprint } : reportRun,
                     changedSince: inspectedSummary ? null : changedSinceRun(reportRun, provenanceKey),
                     ...(!inspectedSummary && shownResult ? { result: shownResult } : {}),
+                    realFlights: realFlightStore.getSnapshot().records.filter(flight => flight.runId === reportRun.id),
                   });
                 } catch (e) {
                   documentNote(generation, `Flight-data bundle could not be prepared: ${noteText(e instanceof Error ? e.message : String(e))}`, 'error', undefined, 'information');
@@ -7398,6 +7442,16 @@ export function App() {
             }}>Export flight-data bundle</button>
             <p className="download-caption">Selected run, current design and your measurements in one ZIP for sharing with the app owner.</p>
           </div>}
+          <PanelBoundary what="Real flights" resetKey={reportRun?.id}>
+            <RealFlights selected={realFlightRun ? {
+              run: realFlightRun,
+              defaults: realFlightDefaults(realFlightRun, realFlightStatus === 'Current' ? launch : undefined,
+                realFlightStatus === 'Current' && !isStaged),
+              summary: freezeRealFlightSimulation(realFlightRun, realFlightDragReason || 'Coast drag comparison needs a replay of this simulation.'),
+              replay: realFlightDragReason ? undefined : replayForRealFlight,
+              waitingForReplay: realFlightStatus === 'Current' && canReplayRun(realFlightRun) && (simulating || reflying !== null),
+            } : undefined} runs={runs} store={realFlightStore} snapshot={realFlights} />
+          </PanelBoundary>
           {!inspectedSummary && shownResult && lastRun ? (
             <>
               <PanelBoundary what="This flight's report" resetKey={lastRun.id}>

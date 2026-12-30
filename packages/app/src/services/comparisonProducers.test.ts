@@ -1047,6 +1047,19 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     app: comparisonCensus(fileURLToPath(new NodeURL('../', import.meta.url))),
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
+    // Real flight reports compare recorded readings and shared coast bins without
+    // assigning flight verdicts. Blue Raven tests cover paired traces, clock offsets and
+    // optional file limits. The coast tests cover tilt and force qualification and bin
+    // uncertainty. RealFlights.test covers the display thresholds, including SI rounding.
+    'components/RealFlightForm.tsx': 4,
+    'components/RealFlightResult.tsx': 7,
+    'services/flightLog/blueRaven.ts': 8,
+    'services/flightLog/coastReduction.ts': 8,
+    'services/realFlightComparison.ts': 1,
+    'services/realFlightLog.ts': 3,
+    // The store compares the current record with the edit's original snapshot. realFlights.test covers stale edits.
+    'services/realFlightStore.ts': 2,
+    'services/realFlights.ts': 1,
     // RECOVERY-CHARGES-1: the charge calculator's warnings use the BP Calculator's own limits, and
     // chargeCalculator.test covers both sides of each. The component's comparisons are field hints, step sizes and labels; its test covers
     // a design value over the limit, a typed one that differs, and a part heavier than the rocket.
@@ -1140,7 +1153,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // This compares document identity and adds no measurement threshold.
     // Dec21:V257-2 and V259-1 report replaced-document exports and changes during Save, then open. Identity checks only.
     // OR2611-EXIT-1 formats the rejected file exit in the selected motor units. App.nozzle exercises the caution.
-    'App.tsx': reviewedCensus.app['App.tsx'] - 2 + 1 - 1 + 1 + 1 + 1,
+    'App.tsx': reviewedCensus.app['App.tsx'] - 2 + 1 - 1 + 1 + 1 + 1 + 3, // Real flight replay status and saved-reading copy.
     'components/DragPanel.tsx': reviewedCensus.app['components/DragPanel.tsx'] + 1,
     'components/DesignConfirms.tsx': reviewedCensus.app['components/DesignConfirms.tsx'] + 1,
     // S7d-2 displays the existing altitude comparison on Fly. App.weather
@@ -1174,7 +1187,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // filename receipt. FlightDataBundleDialog.test covers the local status.
     // Dec21:S3c-4 also counts the display conversion, its error ID and range copy.
     // The bundle tests cover overflow and recovery for altitude, velocity and mass.
-    'components/FlightDataBundleDialog.tsx': reviewedCensus.app['components/FlightDataBundleDialog.tsx'] - 1 + 4,
+    'components/FlightDataBundleDialog.tsx': reviewedCensus.app['components/FlightDataBundleDialog.tsx'] - 1 + 4 + 1, // Real flight prefill uses the selected unit.
     // W2A S3c-g1 applies the existing dimension limit at the motor-length editor.
     // MotorLengthField.test covers oversized metric, imperial and exponent input.
     'components/MotorLengthField.tsx': reviewedCensus.app['components/MotorLengthField.tsx'] + 1,
