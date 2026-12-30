@@ -37,6 +37,13 @@ it('Dec21:S4b-b10 stays quiet when the entering and drawing precision show the s
   }
 });
 
+it('S7c-b9 stays quiet when the entered and cut tab depths display the same number', () => {
+  const fin = { ...clippedFin, tabLength: 0.08, tabHeight: 0.012000005 };
+  const context = { tabMaxDepth: 0.012 };
+  expect(finTemplateSvg(fin, 'Rocket', context)).not.toContain('deep as drawn');
+  expect(componentDxf(fin, context, 'Rocket', 'mm')!.text).not.toContain('deep as drawn');
+});
+
 it('Dec21:S4b-b10 Dec21:S4b-9 report the omitted tab on a zero-radius transition', () => {
   const fin: ComponentNode = { type: 'freeformfinset', id: 'fin', points: [[0, 0], [0.05, 0.06], [0.1, 0]],
     position: { method: 'top', offset: 0 }, tabLength: 0.12, tabHeight: 0.01 };

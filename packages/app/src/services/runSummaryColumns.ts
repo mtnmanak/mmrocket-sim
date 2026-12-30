@@ -1,4 +1,4 @@
-import { fmtSig, fmtSi, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
+import { fmtSi, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { formatRunStability, mainFlightStoppedClimbing, reachedApogeeAt, runStabilityState, type SimRun } from './simReport.js';
 import { stabilityReadout } from '../components/stabilityWording.js';
 import { candidateDelayText } from './batchLoadout.js';
@@ -80,8 +80,10 @@ export function summaryCell(column: RunColumn, run: SimRun, units: UnitSelection
   if (typeof value !== 'number' || !Number.isFinite(value)) return '';
   if (column.id === 'maxQAlpha') {
     const load = siToUi('angle', units.angle, value);
-    return units.pressure === 'bar' || units.pressure === 'atm'
-      ? fmtSig(siToUi('pressure', units.pressure, load), 4, 3)
+    const display = siToUi('pressure', units.pressure, load);
+    // At this scale the three-decimal ladder can keep at most one significant digit.
+    return display !== 0 && Math.abs(display) < 0.01
+      ? String(Number(display.toPrecision(4)))
       : fmtSi('pressure', units.pressure, load);
   }
   const text = column.quantity ? fmtSi(column.quantity, units[column.quantity], value)

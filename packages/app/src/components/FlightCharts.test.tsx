@@ -48,9 +48,10 @@ function fakeResult(): FlightResult {
   } as unknown as FlightResult;
 }
 
-const mount = (onFullSeries?: () => Promise<FlightResult>, staleReason?: string | readonly string[] | null) => act(() => root.render(
+const mount = (onFullSeries?: () => Promise<FlightResult>, staleReason?: string | readonly string[] | null,
+  result: FlightResult = fakeResult()) => act(() => root.render(
   <PrefsProvider>
-    <FlightCharts flightName="Big Dog 4in · C6 (Estes)" result={fakeResult()} onFullSeries={onFullSeries} designName="Big Dog 4in"
+    <FlightCharts flightName="Big Dog 4in · C6 (Estes)" result={result} onFullSeries={onFullSeries} designName="Big Dog 4in"
       staleReason={staleReason} />
   </PrefsProvider>,
 ));
@@ -550,7 +551,6 @@ it('the plot-series alert is sr-only while empty, and the same region shows the 
 });
 
 it.each([
-  ['Load all plot series', 'More series are available in Custom X axis and Custom Y axis.'],
   ['Flight data (.csv)', 'The browser started the CSV download.'],
   ['Flight data + charts (.xlsx)', 'The browser started the XLSX download.'],
 ])('announces progress and success for %s', async (label, complete) => {
@@ -568,9 +568,44 @@ it.each([
   expect(status?.textContent).toBe(complete);
 });
 
+it.each(['Sustainer', 'Booster'])('announces added Custom axis choices for the %s and reports when a second re-flight adds none', async branch => {
+  let resolve!: (result: FlightResult) => void;
+  const original = fakeResult();
+  if (branch === 'Booster') original.branches = [
+    { ...original, name: 'Sustainer' }, { ...fakeResult(), name: 'Booster' },
+  ];
+  mount(() => new Promise(done => { resolve = done; }), null, original);
+  const comparison = [...host.querySelectorAll('select')].find(el => [...el.options].some(o => o.value === 'custom'))!;
+  act(() => {
+    if (branch === 'Booster') {
+      const select = [...host.querySelectorAll('select')].find(el => el.labels?.[0]?.textContent?.startsWith('Flight branch'))!;
+      select.value = '1'; select.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    comparison.value = 'custom'; comparison.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const axes = ['X', 'Y'].map(axis => host.querySelector<HTMLSelectElement>(`select[aria-label="Custom ${axis} axis"]`)!);
+  const hasMach = (axis: HTMLSelectElement) => [...axis.options].some(option => option.value === 'mach');
+  expect(axes.map(hasMach)).toEqual([false, false]);
+  const button = labelled('Load all plot series')!;
+  act(() => { button.focus(); button.click(); });
+  const status = [...host.querySelectorAll('[role="status"]')].find(el => el.textContent === 'Re-flying…')!;
+  expect(document.activeElement).toBe(host.querySelector('h2'));
+  const full = { ...original, series: { ...original.series },
+    branches: original.branches?.map(recording => ({ ...recording, series: { ...recording.series } })) };
+  const series = branch === 'Booster' ? full.branches![1]!.series : full.series;
+  series.mach = [0, 0.1, 0.12];
+  await act(async () => resolve(full));
+  expect(axes.map(hasMach)).toEqual([true, true]);
+  expect(status.textContent).toBe('More series are available in Custom X axis and Custom Y axis.');
+  act(() => button.click());
+  await act(async () => resolve(full));
+  expect(status.textContent).toBe('No additional series are available for this branch.');
+});
+
 it.each([
   [{ kind: 'saved', name: 'flight.csv' }, 'CSV file saved.'],
   [{ kind: 'cancelled' }, ''],
+  [{ kind: 'downloaded', name: 'flight.csv', fellBack: 'Check Downloads.' }, ''],
 ] as const)('announces the actual Flight data save outcome: %j', async (outcome, text) => {
   vi.spyOn(saving, 'downloadBlobWithOutcome').mockResolvedValue(outcome);
   let resolve!: (result: FlightResult) => void;

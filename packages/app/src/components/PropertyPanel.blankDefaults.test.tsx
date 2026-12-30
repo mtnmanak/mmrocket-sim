@@ -146,6 +146,9 @@ describe('PropertyPanel — a blank that flies one known value', () => {
     show({ ...limited, thickness: 0.002 });
     expect(host.textContent).not.toContain('Entered 400 µm.');
     expect(host.textContent).toContain('is not used');
+    show({ ...limited, outerRadius: 0.005 });
+    expect(host.textContent).toContain('Range 0 to 400 µm');
+    expect(host.textContent).not.toContain('Entered 400 µm.');
   });
 
   it('a parachute saved with no canopy diameter shows the 0.3 m the kernel flies, and steps from it', () => {

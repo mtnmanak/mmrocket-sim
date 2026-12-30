@@ -1709,11 +1709,14 @@ describe('guide allowance controls', () => {
 
 
 describe('OR #2731 model-selected pad displays', () => {
-  it.each([false, true])('includes pressure thrust in the pad caution only with Kbf (%s)', effectiveKbf => {
+  const models = [['classic', false], ['classic', true], ['supersonic', false]] as const;
+  it.each(models)('qualifies pressure thrust in the pad caution for %s (Kbf %s)', (aeroMode, effectiveKbf) => {
     const text = renderConditions({ launchAltitudeM: 1200, pressureHPa: 1013 },
-      { aeroMode: 'classic', effectiveKbf })?.textContent;
+      { aeroMode, effectiveKbf })?.textContent;
+    const pressureModel = aeroMode === 'supersonic' || effectiveKbf;
     expect(text).toContain('more drag');
-    expect(text?.includes('extra thrust')).toBe(effectiveKbf);
+    expect(text?.includes('extra thrust')).toBe(pressureModel);
+    if (pressureModel) expect(text).toContain('when the app applies nozzle pressure corrections');
     expect(DENSITY_ALTITUDE_HELP).toContain('Models that include motor pressure thrust use the actual pressure.');
   });
 

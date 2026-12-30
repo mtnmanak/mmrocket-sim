@@ -23,6 +23,8 @@ export function finTabCutNote(
   }
   const cut = length(drawn.x1 - drawn.x0);
   const long = clipsLength && cut !== entered ? `Fin tab: ${cut} long as drawn, ${entered} entered. It stops at the ends of the root.` : '';
-  const deep = clipsDepth ? `Fin tab: ${length(cutDepth)} deep as drawn, ${length(depth)} entered.` : '';
+  const drawnDepth = length(cutDepth);
+  const enteredDepth = length(depth);
+  const deep = clipsDepth && drawnDepth !== enteredDepth ? `Fin tab: ${drawnDepth} deep as drawn, ${enteredDepth} entered.` : '';
   return [long, deep].filter(Boolean).join(' ') || undefined;
 }

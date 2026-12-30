@@ -531,7 +531,7 @@ function PadPressureCaution({ value, atmosphereModel }: { value: LaunchCondition
         pressure</strong>, and this pad is {site} up, where a barometer reads about{' '}
         {standing}. That looks like an altimeter setting rather than what the pad reads. The flight would
         then fly air that is too dense — more drag
-        {usesGeopotentialIsa(atmosphereModel) && ', and less of the extra thrust a motor gains as the air thins'}
+        {usesGeopotentialIsa(atmosphereModel) && ', and, when the app applies nozzle pressure corrections, less of the extra thrust a motor gains as the air thins'}
         {' '}— so it under-predicts apogee.{' '}
         Clear the field and the app uses {standing}, the standing pressure for your site
         altitude.</>

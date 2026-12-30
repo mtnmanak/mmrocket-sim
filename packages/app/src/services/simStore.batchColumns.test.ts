@@ -173,12 +173,38 @@ it('exports the first booster ending and leaves it blank when unrecorded', () =>
   ];
   const { headers, rows } = runsToTable(records);
   const i = headers.indexOf('First booster ending');
-  expect(i).toBeGreaterThan(headers.indexOf('First booster branch'));
+  expect(i).toBe(headers.length - 1);
   expect(rows.map(r => r[i])).toEqual(['separated on the ground', 'recording ended before landing', 'landed', '']);
   expect(runsToCsv(records)).toContain(',recording ended before landing');
   const sheet = strFromU8(unzipSync(tableToXlsx(headers, rows))['xl/worksheets/sheet1.xml']!);
   expect(sheet).toContain('>First booster ending<');
   expect(sheet).toContain('>separated on the ground<');
+});
+
+const runTableTail = ['Safety limits', 'Sweep status', 'Roll rate note', 'Motor ID scope'];
+const conditionalTails = [[], ...runTableTail.map(name => [name]), runTableTail].map(conditional => ({ conditional }));
+it.each(conditionalTails)('preserves the v0.289 headings with conditional columns $conditional', ({ conditional }) => {
+  const options = conditional.includes('Sweep status') ? { partialSweep: 'Stopped' } : undefined;
+  const launch = row('launch', {
+    motorConfig: conditional.includes('Motor ID scope') ? 'mixed 4+2' : undefined,
+    cantedFins: conditional.includes('Roll rate note'),
+    safetyLimits: conditional.includes('Safety limits') ? { minRodExitVelocity: 25 } : undefined,
+  });
+  const staged = { ...launch, branches: [{ name: 'Booster', apogee: 80, landingRate: 4,
+    safeLandingRate: true, tumbles: false, deployments: [] }] };
+  const csvHeaders = (run: SimRun) => runsToCsv([run], undefined, undefined, null, options)
+    .split('\n')[0]!.split(',');
+  const sheetHeaders = (run: SimRun) => {
+    const { headers, rows } = runsToTable([run], undefined, undefined, null, options);
+    const sheet = strFromU8(unzipSync(tableToXlsx(headers, rows))['xl/worksheets/sheet1.xml']!);
+    return [...sheet.match(/<row\b.*?<\/row>/)![0].matchAll(/<t[^>]*>(.*?)<\/t>/g)].map(match => match[1]!);
+  };
+  for (const headings of [csvHeaders, sheetHeaders]) {
+    const previous = headings(launch);
+    expect(previous).not.toContain('First booster ending');
+    expect(previous.filter(name => runTableTail.includes(name))).toEqual(conditional);
+    expect.soft(headings(staged)).toEqual([...previous, 'First booster ending']);
+  }
 });
 
 it('labels the count of two single-motor stages without calling them a cluster', () => {

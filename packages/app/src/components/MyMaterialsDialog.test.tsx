@@ -29,6 +29,20 @@ const type = (el: HTMLInputElement, value: string) => act(() => {
 });
 const mount = () => act(() => root.render(<PrefsProvider><MyMaterialsDialog onClose={() => root.render(null)} /></PrefsProvider>));
 
+it('S3c-g3 shows a safe material name in the row and dialog while the raw name stays editable', () => {
+  const name = 'Mixed\u202e foam';
+  saveUserMaterials([{ kind: 'bulk', name, density: 680 }]);
+  mount();
+  expect(host.textContent).toContain('Mixed[U+202E] foam (');
+  click(button('Edit bulk material Mixed[U+202E] foam'));
+  expect(input('Material name').value).toBe(name);
+  click(button('Cancel'));
+  click(button('Delete bulk material Mixed[U+202E] foam'));
+  const dialog = host.querySelector('[role="dialog"][aria-label="Delete bulk material Mixed[U+202E] foam?"]');
+  expect(dialog?.querySelector('h2')?.textContent).toBe('Delete bulk material Mixed[U+202E] foam?');
+  expect(loadUserMaterials()[0]?.name).toBe(name);
+});
+
 it.each([
   ['g/cm³', 'kg/m³', '2', '2000', 2000],
   ['g/cm³', 'kg/m³', '1.234567', '1234.567', 1234.567],

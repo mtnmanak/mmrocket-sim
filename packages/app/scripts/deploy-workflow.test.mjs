@@ -630,12 +630,36 @@ it('rejects stale or unverified main commits immediately before each Cloudflare 
   }
 });
 
+const lockedInstall = 'npm ci --prefix "$RUNNER_TEMP/deploy-wrangler" --ignore-scripts --no-audit';
+function assertLockedInstall(list, job) {
+  const installers = list.flatMap(step => {
+    const run = value(step, 'run');
+    const commands = /^[|>]/.test(run ?? '') ? child(step, 'run').filter(isContent).join('\n') : run ?? '';
+    return [...commands.matchAll(/(?:^|[;&|\n])[ \t]*npm[ \t]+(?:ci|clean-install|install-clean|ic|install|i|add)\b/g)]
+      .map(() => step);
+  });
+  expect(installers.map(step => value(step, 'run')), job).toEqual([lockedInstall]);
+  return installers[0];
+}
+
+it.each([
+  ['second staged npm ci', ['        run: npm ci --prefix "$RUNNER_TEMP/deploy-wrangler" --no-audit']],
+  ['second npm install in a block', ['        run: |', '          npm install wrangler']],
+])('rejects a %s in a production write job', (_name, added) => {
+  for (const [workflow, job] of productionWrites) {
+    const list = untilWrite(workflow, job);
+    const pinned = list.findIndex(step => value(step, 'run') === lockedInstall);
+    expect(pinned).toBeGreaterThanOrEqual(0);
+    expect(() => assertLockedInstall(list.toSpliced(pinned + 1, 0, added), job)).toThrow();
+  }
+});
+
 it('installs and executes only locked Wrangler for each Cloudflare write', () => {
   for (const [workflow, job, command] of productionWrites) {
     const list = untilWrite(workflow, job);
-    const install = list.find(step => value(step, 'run') === 'npm ci --prefix "$RUNNER_TEMP/deploy-wrangler" --ignore-scripts --no-audit');
-    expect(install, job).toBeDefined();
-    const stage = list[list.indexOf(install) - 1];
+    const allSteps = steps(workflow, job);
+    const install = assertLockedInstall(allSteps, job);
+    const stage = allSteps[allSteps.indexOf(install) - 1];
     for (const step of [stage, install, list.at(-2), list.at(-1)]) {
       expect(value(step, 'if')).toBeUndefined();
       expect(value(step, 'continue-on-error')).toBeUndefined();

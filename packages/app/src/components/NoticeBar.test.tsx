@@ -66,6 +66,34 @@ it('BL-3 keeps the spoken file notice when a retired line is removed, and announ
   expect(region.firstElementChild?.textContent).toContain('Another motor is missing.');
 });
 
+it('BL-3 stays closed and silent for retirement or lower severity, then opens and speaks on escalation or addition', () => {
+  const caution = { kind: 'test.delay', tier: 'caution', text: 'The motor was plugged.' } as const;
+  const information = { kind: 'test.import', tier: 'information', text: 'Imported a saved run.' } as const;
+  const update = (severity: Notice['severity'], lines: (typeof caution | typeof information)[]) => {
+    draw([{ id: 'file-note', severity, text: ['Loaded rocket.', ...lines.map(l => l.text)].join('\n'),
+      group: { heading: 'Loaded rocket.', lines } }]);
+  };
+  update('warn', [caution, information]);
+  act(() => toggle().click());
+  const alert = host.querySelector('.notice-announce[role="alert"]')!;
+  const status = host.querySelector('.notice-announce[role="status"]')!;
+  const first = alert.firstElementChild;
+  expect(first?.textContent).toContain('Loaded rocket.');
+  update('warn', [information]);
+  expect.soft(toggle().getAttribute('aria-expanded')).toBe('false');
+  expect.soft(alert.firstElementChild).toBe(first);
+  update('info', [information]);
+  expect.soft(toggle().getAttribute('aria-expanded')).toBe('false');
+  expect.soft(status.textContent).toBe('');
+  update('warn', [information]);
+  expect(toggle().getAttribute('aria-expanded')).toBe('true');
+  expect(alert.firstElementChild).not.toBe(first);
+  act(() => toggle().click());
+  update('info', [caution, information]);
+  expect(toggle().getAttribute('aria-expanded')).toBe('true');
+  expect(status.textContent).toContain(caution.text);
+});
+
 it.each([false, true])('S3c-b3 keeps focus after dismissing a global receipt (another remains: %s)', another => {
   function Receipts() {
     const [show, setShow] = useState(true);

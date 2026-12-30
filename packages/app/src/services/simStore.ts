@@ -1078,9 +1078,15 @@ function motorIdScopeColumn(runs: SimRun[]): [string, (run: SimRun) => string][]
   return runs.some(motorIdScope) ? [['Motor ID scope', motorIdScope]] : [];
 }
 
-/** What both downloads end with, in one order. The scope of the identity cells is always the last column. */
+/** Both downloads keep the existing headings in order and append the booster ending last. */
 function endColumns(runs: SimRun[], units?: UnitSelection, partialSweep?: string): [string, (run: SimRun) => number | string][] {
   const columns = trailingRunColumns(units);
+  columns.push(...safetyLimitColumns(runs, units));
+  if (partialSweep) columns.push(['Sweep status', () => partialSweep]);
+  if (runs.some(run => run.cantedFins === true)) {
+    columns.push(['Roll rate note', run => run.cantedFins === true ? 'rough estimate for canted fins' : '']);
+  }
+  columns.push(...motorIdScopeColumn(runs));
   if (runs.some(run => run.branches?.length)) {
     columns.push(['First booster ending', run => {
       const branch = run.branches?.[0];
@@ -1089,12 +1095,7 @@ function endColumns(runs: SimRun[], units?: UnitSelection, partialSweep?: string
       return Number.isFinite(branch?.landingRate) ? 'landed' : '';
     }]);
   }
-  columns.push(...safetyLimitColumns(runs, units));
-  if (partialSweep) columns.push(['Sweep status', () => partialSweep]);
-  if (runs.some(run => run.cantedFins === true)) {
-    columns.push(['Roll rate note', run => run.cantedFins === true ? 'rough estimate for canted fins' : '']);
-  }
-  return [...columns, ...motorIdScopeColumn(runs)];
+  return columns;
 }
 
 function barometricRunColumn(units?: UnitSelection): [string, (run: SimRun) => number | string] {

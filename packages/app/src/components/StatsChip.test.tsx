@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
@@ -45,6 +45,45 @@ describe('StatsChip — the floating readout', () => {
     <PrefsProvider><StatsChip info={INFO} drawerOpen={drawerOpen} /></PrefsProvider>,
   ));
   const chip = () => host.querySelector('.stats-chip') as HTMLDivElement;
+
+  it('BL-1 measures the live drawing toolbar after 3D and vertical round trips at 360 px', () => {
+    Object.defineProperties(host, { clientWidth: { value: 360 }, clientHeight: { value: 600 } });
+    Object.defineProperty(HTMLElement.prototype, 'offsetParent', { configurable: true, get: () => host });
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(210);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(124);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return DOMRect.fromRect({ height: this.isConnected ? Number(this.dataset.height ?? 0) : 0 });
+    });
+    let deliver: (() => void) | undefined;
+    vi.stubGlobal('MutationObserver', class {
+      constructor(callback: () => void) { deliver = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    onTestFinished(() => {
+      delete (HTMLElement.prototype as { offsetParent?: unknown }).offsetParent;
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+    const view = (name: '2D' | '3D' | 'vertical', height = 0) => {
+      act(() => root.render(<PrefsProvider>
+        {name === '2D' && <div className="schematic-controls" data-height={height}><button>Walls</button></div>}
+        <StatsChip info={INFO} />
+      </PrefsProvider>));
+      act(() => deliver?.());
+    };
+    view('2D', 52);
+    expect(chip().style.top).toBe('60px');
+    for (const [other, height] of [['3D', 76], ['vertical', 88]] as const) {
+      const toolbar = host.querySelector('.schematic-controls')!;
+      view(other);
+      expect(toolbar.isConnected).toBe(false);
+      expect.soft(chip().style.top).toBe(`${RULER_TOP + 8}px`);
+      view('2D', height);
+      expect(host.querySelector('.schematic-controls button')?.textContent).toBe('Walls');
+      expect.soft(chip().style.top).toBe(`${height + 8}px`);
+    }
+  });
 
   it.each(['button', 'pill'] as const)('S3a-10: keeps a manual fold after opening via %s while the drawer is open', (via) => {
     mount(false);

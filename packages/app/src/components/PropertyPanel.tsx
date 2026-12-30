@@ -46,8 +46,7 @@ import { finTabFit, shoulderFit } from '../tree/fitHelpers.js';
 import { ventLimit } from '../tree/canopyVent.js';
 import { num, numOpt } from '../tree/nodeNum.js';
 import { lineInstanceCount } from '../tree/counts.js';
-import { isChunkLoadError } from './View3DBoundary.js';
-import { CHUNK_LOAD_GUIDANCE } from '../services/lazyLoadFailure.js';
+import { CHUNK_LOAD_GUIDANCE, isChunkLoadError } from '../services/lazyLoadFailure.js';
 import { KERNEL_DEFAULT_MATERIALS, kernelDefault, kernelNum } from '../tree/kernelDefaults.js';
 import { tubeFinRadius, tubeFinWall } from '../tree/tubefins.js';
 import { RAIL_BUTTON_AFT_GAP, RAIL_BUTTON_MIN_SPACING, railButtonPlacement } from '../services/railButtonPlacement.js';
@@ -324,7 +323,7 @@ function MaterialSelect({ label, list, nameKey, densityKey, node, tree, onPatch,
   // own material, almost always. Offer it, selected, with the density the node
   // is actually flying, rather than silently calling it Custom.
   const foreign = named !== null && !known ? named : null;
-  const displayName = (name: string) => materialCaption(kind, name);
+  const displayName = (name: string) => noteField(materialCaption(kind, name));
   // A non-finite density is no density (audit row 522): the option would read "(NaN kg/m³)".
   const id = useId();
   const selectRef = useRef<HTMLSelectElement>(null);
@@ -843,7 +842,7 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
   const uid = useId();
   const idFor = (key: string) => `${uid}-${key}`;
   // Shown only while the part still holds the value it speaks about (Undo, a later edit).
-  const [roughnessNotice, setRoughnessNotice] = useState<{ text: string; value: number } | null>(null);
+  const [roughnessNotice, setRoughnessNotice] = useState<{ text: string; value: number; cap: number } | null>(null);
   useEffect(() => { setRoughnessNotice(null); }, [node.id]);
   const [showPresets, setShowPresets] = useState(false);
   const [saveMyPart, setSaveMyPart] = useState(false);
@@ -914,7 +913,7 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
    * localStorage.
    */
   const [pickerCloses, setPickerCloses] = useState(0);
-  const [read, setRead] = useState<{ after: number; presets: readonly Preset[] | null } | null>(null);
+  const [read, setRead] = useState<{ after: number; presets: readonly Preset[] | null; chunkFailed?: boolean } | null>(null);
   const needsCatalogue = linked || (node.type === 'innertube' && numOpt(node, 'overrideMass') !== undefined);
   useEffect(() => {
     if (!needsCatalogue || read?.after === pickerCloses) return;
@@ -924,7 +923,7 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
     let live = true;
     loadPresets().then(
       presets => { if (live) setRead({ after: pickerCloses, presets }); },
-      () => { if (live) setRead({ after: pickerCloses, presets: null }); },
+      (error: unknown) => { if (live) setRead({ after: pickerCloses, presets: null, chunkFailed: isChunkLoadError(error) }); },
     );
     return () => { live = false; };
   }, [needsCatalogue, pickerCloses, read]);
@@ -933,6 +932,7 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
   const catalogue = read?.presets ?? null;
   const catalogueIsCurrent = read !== null && read.after === pickerCloses;
   const catalogueFailed = catalogueIsCurrent && catalogue === null;
+  const catalogueChunkFailed = catalogueFailed && read.chunkFailed;
   const match = useMemo(
     () => (linked && catalogue ? linkedPresetMatch(node, catalogue) : undefined),
     [linked, catalogue, node],
@@ -1617,8 +1617,9 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
                     : ' — this part number has several sizes or shapes. Check the actual part dimensions before using catalogue values.')
                   : ' — not in this browser’s catalogue, so nothing here is compared with it')}
               </span>
-              <span role="status">{catalogueFailed && 'The parts catalogue could not be loaded, so nothing here is compared with it.'}</span>
-              {catalogueFailed && <button type="button" className="finish-all-btn" onClick={event => {
+              <span role="status">{catalogueFailed && 'The parts catalogue could not be loaded, so nothing here is compared with it.'}
+                {catalogueChunkFailed && ` ${CHUNK_LOAD_GUIDANCE}`}</span>
+              {catalogueFailed && !catalogueChunkFailed && <button type="button" className="finish-all-btn" onClick={event => {
                 handoffFocusAfterCommit(event.currentTarget, () => setRead(null), () => document.getElementById(idFor('detach')));
               }}>Retry</button>}
               <button type="button" className="finish-all-btn" id={idFor('detach')} onClick={event => {
@@ -2112,7 +2113,7 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
                     step={1} placeholder="Use preset" clampToBounds
                     describedBy={roughnessOverLimit ? `${idFor('roughness-limit')} ${idFor('roughness-fallback')}` : idFor('roughness-limit')}
                     autoValue={presetSurfaceRoughness(String(node['finish'] ?? FINISH.dflt)) / METRES_PER_MICROMETRE}
-                    onClamp={(requested, flown) => setRoughnessNotice({ value: Math.min(maxRoughness, flown * METRES_PER_MICROMETRE),
+                    onClamp={(requested, flown) => setRoughnessNotice({ cap: maxRoughness, value: Math.min(maxRoughness, flown * METRES_PER_MICROMETRE),
                       text: `Entered ${requested} µm. The app uses ${Number(flown.toPrecision(12))} µm instead.` })}
                     onCommit={(value, editing) => {
                       setRoughnessNotice(null);
@@ -2124,7 +2125,8 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
                   {roughnessOverLimit && <p className="hint" id={idFor('roughness-fallback')}>
                     Custom roughness {surfaceRoughnessLabel(storedRoughness)} is not used: with this bore the limit is {surfaceRoughnessLabel(maxRoughness)}. The part flies {surfaceFinishPresetLabel(node)}.
                   </p>}
-                  <div role="status">{roughnessNotice && !roughnessOverLimit && storedRoughness === roughnessNotice.value && <Note as="p" tier="caution">{roughnessNotice.text}</Note>}</div>
+                  <div role="status">{roughnessNotice && !roughnessOverLimit && storedRoughness === roughnessNotice.value
+                    && roughnessNotice.cap === maxRoughness && <Note as="p" tier="caution">{roughnessNotice.text}</Note>}</div>
                 </div>}
                 {sdiff && typeof sdiff.want === 'string' && (() => {
                   // A catalogue shape comes with its default parameter, as a

@@ -242,6 +242,10 @@ function Panel({ result, def, flightName, plots, expanded, onToggleExpand, onZoo
   );
 }
 
+function chartSeries({ series, events }: Pick<FlightResult, 'series' | 'events'>): FlightSeries {
+  return withRollPitchRatio(withStabilityDiagnostics(withStabilityPercent(series, events), events));
+}
+
 export function FlightCharts({ result, flightName, onFullSeries, designName, staleReason, flightRunning, headingRef, atmosphere, cantedFins = false }: {
   result: FlightResult;
   /**
@@ -344,10 +348,12 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
   const branchName = branch ? `Booster ${branchIndex}: ${branch.name}` : 'Sustainer stack';
   const plotIdentity = boosters.length > 0 ? `${flightName} · ${branchName}` : flightName;
   const shown = useMemo(() => ({ ...recording, events: branch?.events ?? recording.events,
-    series: withRollPitchRatio(withStabilityDiagnostics(withStabilityPercent(branch?.series ?? recording.series, branch?.events ?? recording.events), branch?.events ?? recording.events)),
+    series: chartSeries(branch ?? recording),
   }), [recording, branch]);
   const { catalog, axesCatalog, plotCatalog } = useMemo(() => flightChartCatalogs(shown.series, { units: prefs.units }, palette),
     [shown.series, prefs.units, palette]);
+  const currentAxes = useRef({ branchIndex, axesCatalog });
+  useLayoutEffect(() => { currentAxes.current = { branchIndex, axesCatalog }; }, [branchIndex, axesCatalog]);
   const panelKey = `${branchChoice.generation}-${branchIndex}`;
   const preset = useMemo<ComparisonPreset | undefined>(() => comparison === 'custom'
     ? { id: 'custom', title: 'Custom plot', x: custom.x, left: [custom.y], right: [] }
@@ -446,7 +452,8 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
         ? new Blob([CSV_BOM, flightDataCsv(full, prefs.units, exportLayout, atmosphere)], { type: 'text/csv;charset=utf-8' })
         : new Blob([flightXlsx(full, prefs.units, exportLayout, atmosphere, cantedFins) as BlobPart], { type: XLSX_MIME });
       const outcome = await downloadBlobWithOutcome(blob, timedName(designName, 'flight-data', kind), 'File', receiveFallback);
-      if (mounted.current && currentResult.current === result && outcome.kind !== 'cancelled') {
+      if (mounted.current && currentResult.current === result && (outcome.kind === 'saved'
+        || (outcome.kind === 'downloaded' && outcome.fellBack === undefined))) {
         const format = kind.toUpperCase();
         setOperationMessage(outcome.kind === 'saved' ? `${format} file saved.` : `The browser started the ${format} download.`);
       }
@@ -654,8 +661,13 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
             setExportBusy('plots'); setPlotError(null); setOperationMessage('');
             onFullSeries().then(full => {
               if (mounted.current && currentResult.current === result) {
+                const { branchIndex: selectedIndex, axesCatalog: previous } = currentAxes.current;
+                const selectedBranch = boosterBranches(full)[selectedIndex - 1] ?? full;
+                const next = flightChartCatalogs(chartSeries(selectedBranch), { units: prefs.units }, palette).axesCatalog;
+                const added = next.some(series => !previous.some(option => option.key === series.key));
                 setFullRecording({ original: result, full });
-                setOperationMessage('More series are available in Custom X axis and Custom Y axis.');
+                setOperationMessage(added ? 'More series are available in Custom X axis and Custom Y axis.'
+                  : 'No additional series are available for this branch.');
               }
             })
               .catch((e: unknown) => { if (mounted.current && currentResult.current === result) setPlotError(e instanceof Error ? e.message : String(e)); })

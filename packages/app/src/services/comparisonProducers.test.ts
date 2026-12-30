@@ -1052,7 +1052,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // the existing reference area to two drag readouts. runSummaryColumns
     // 3 -> 5 converts and formats the saved load in bar or atm. These are
     // model-specific copy and display conversions with no new flight limits.
-    'services/runSummaryColumns.ts': 5,
+    // S7f-b8 replaces the bar/atm unit gate with a small-value boundary for every unit.
+    // runSummaryColumns.test keeps the ordinary pressure ladder and covers both angle units.
+    'services/runSummaryColumns.ts': 4,
     // Real flight reports compare recorded readings and shared coast bins without
     // assigning flight verdicts. Blue Raven tests cover paired traces, clock offsets and
     // optional file limits. The coast tests cover tilt and force qualification and bin

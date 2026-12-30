@@ -37,7 +37,8 @@ export type RailNeeded =
  * physical rail = travel + (entered rail - effective length). A zero
  * effective length has a clamped/unknown offset, so cannot supply a number.
  */
-export function railProfileFromFlight(result: FlightResult, launch: LaunchConditions): RailProfile | undefined {
+export function railProfileFromFlight(result: FlightResult, launch: LaunchConditions,
+  expectedMounts?: readonly string[] | null): RailProfile | undefined {
   const railM = launch.launchRodLengthM;
   const guideM = result.effectiveLaunchRodLength;
   if (!Number.isFinite(railM) || guideM == null || !Number.isFinite(guideM)
@@ -84,15 +85,21 @@ export function railProfileFromFlight(result: FlightResult, launch: LaunchCondit
   if (lastOnGuide === 0) return undefined;
   const burnouts = result.events.filter((e) => e.type === 'BURNOUT');
   const lastBurnout = burnouts.length ? Math.max(...burnouts.map((e) => e.time)) : Infinity;
+  // A time limit can cut off the run before the end of the guide or a later ignition.
+  const stoppedEarly = rod === Infinity && highWaterM < guideM
+    && result.events.some(e => e.type === 'SIMULATION_END')
+    && !result.events.some(e => e.type === 'GROUND_HIT');
+  // Undefined means no second possible mount is known. Null means there could
+  // be one, but the loadout does not identify it.
+  const allBurned = expectedMounts === undefined || (expectedMounts !== null && expectedMounts.length > 0
+    && expectedMounts.every(id => burnouts.some(e => e.motorMountId === id
+      || (expectedMounts.length === 1 && !e.motorMountId))));
   // A first burnout alone is insufficient for a cluster or staged flight.
   // Only a completed final burn observed while guided establishes this limit.
   const thrustEnded = lastBurnout <= lastOnGuide && s.time.some((t) => t > lastBurnout)
     && s.thrust.every((v, i) => s.time[i]! <= lastBurnout || (Number.isFinite(v) && v <= 0))
-    && !result.events.some((e) => e.type === 'IGNITION' && e.time > lastBurnout);
-  // Dec21:S7b-4: a time limit can cut off a run before the end of the guide.
-  const stoppedEarly = rod === Infinity && highWaterM < guideM
-    && result.events.some(e => e.type === 'SIMULATION_END')
-    && !result.events.some(e => e.type === 'GROUND_HIT');
+    && !result.events.some((e) => e.type === 'IGNITION' && e.time > lastBurnout)
+    && (!stoppedEarly || allBurned);
   return { segments, firstPassage: true, railM, guideM, offsetM: launch.launchGuideAllowance === false ? 0 : railM - guideM,
     ...(stoppedEarly ? { stoppedEarly: true } : {}),
     allowance: launch.launchGuideAllowance !== false, guideKind: result.launchGuideReason, thrustEnded };

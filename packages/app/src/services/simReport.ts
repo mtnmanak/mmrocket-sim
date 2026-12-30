@@ -3854,6 +3854,12 @@ export function buildSimRun(input: {
   const motorId = catalogueMotorId(meta?.motorId);
   const exportContext = runExportContext(launch, input.weatherSnapshot ?? null);
   const motorDisplayManufacturer = recordedExManufacturer(meta?.manufacturer, input.motorDisplayManufacturer);
+  const expectedRailMounts = validBatchMounts(input.batchMounts)
+    ? input.batchMounts.filter(m => m.role !== 'empty' && m.ignition !== 'never' && m.ignition !== 'after-landing').map(m => m.mountId)
+    : advisoryMotors.length > 0
+      ? advisoryMotors.filter(([id, motor]) => !knownUnlitIgnition(motor.ignition.event,
+        input.advisoryTree ? !hasIgnitionSourceStage(input.advisoryTree, id) : false)).map(([id]) => id)
+      : (meta?.motorCount ?? 1) > 1 || boosterMotors?.length ? null : undefined;
   return {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
     when: Date.now(),
@@ -3891,7 +3897,7 @@ export function buildSimRun(input: {
     timeToBurnout: tBurnout,
     timeToRodDeparture: tRodExit,
     rodExitVelocity,
-    railProfile: railProfileFromFlight(result, launch),
+    railProfile: railProfileFromFlight(result, launch, expectedRailMounts),
     guidedLengthM: guideLength,
     enteredRodLengthM: launch.launchRodLengthM,
     launchGuideReason: result.launchGuideReason,

@@ -8,7 +8,7 @@ import type uPlot from 'uplot';
 import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { FlightCharts } from './FlightCharts.js';
 import { PRESETS } from '../flightChartModel.js';
-import * as fileName from '../services/fileName.js';
+import * as saving from '../services/saveFile.js';
 
 const recorded = vi.hoisted(() => [] as { options: uPlot.Options; data: uPlot.AlignedData }[]);
 vi.mock('uplot', () => ({ default: class {
@@ -499,7 +499,7 @@ it.each(['grouped', 'layout', 'ratio'] as const)('Dec21:S3b-b5 qualifies only af
     delete flight.series['dΦ'];
     flight.series['rollPitchRatio'] = [null, 0.5, 1, null];
   }
-  const save = vi.spyOn(fileName, 'downloadBlob').mockResolvedValue(undefined);
+  const save = vi.spyOn(saving, 'downloadBlobWithOutcome').mockResolvedValue({ kind: 'downloaded', name: 'flight.xlsx' });
   try {
     const exportWorkbook = async (cantedFins: boolean) => {
       act(() => root.render(<PrefsProvider><FlightCharts result={flight} flightName="Starter"

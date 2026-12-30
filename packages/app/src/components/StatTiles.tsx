@@ -346,25 +346,41 @@ export function StatsChip({ info, drawerOpen = false, tight = false, unresolvedL
     const el = ref.current;
     const host = el?.offsetParent as HTMLElement | null;
     if (!el || !host) return;
-    const toolbar = host.querySelector('.schematic-controls');
-    const reclamp = () => setChip((c) => {
-      const from = dragFrom.current ? c : placed.current;
-      const belowToolbar = toolbar && !dragFrom.current && !from.positioned
-        ? toolbar.getBoundingClientRect().bottom - host.getBoundingClientRect().top + 8 : 0;
-      const { x, y } = clamp(from.x, Math.max(from.y, belowToolbar));
-      return x === c.x && y === c.y ? c : { ...c, x, y };
-    });
-    reclamp();
+    let observedToolbar: Element | null = null;
+    const findToolbar = () => host.querySelector('.schematic-controls');
+    const reclamp = () => {
+      const toolbar = findToolbar();
+      const belowToolbar = toolbar ? toolbar.getBoundingClientRect().bottom - host.getBoundingClientRect().top + 8 : 0;
+      setChip((c) => {
+        const from = dragFrom.current ? c : placed.current;
+        const yMin = dragFrom.current || from.positioned ? from.y : Math.max(from.y, belowToolbar);
+        const { x, y } = clamp(from.x, yMin);
+        return x === c.x && y === c.y ? c : { ...c, x, y };
+      });
+    };
     const ro = new ResizeObserver(reclamp);
     ro.observe(host);
     // The chip's OWN size is half the clamp too (audit 2026-09-30): a readout
     // that grows where it stands — a label wrapping after a unit change, the
     // display font arriving — runs past the edge with nothing else moving.
     ro.observe(el);
-    if (toolbar) ro.observe(toolbar);
+    const observeCurrentToolbar = () => {
+      const toolbar = findToolbar();
+      if (toolbar === observedToolbar) return;
+      if (observedToolbar) ro.unobserve(observedToolbar);
+      if (toolbar) ro.observe(toolbar);
+      observedToolbar = toolbar;
+      reclamp();
+    };
+    observeCurrentToolbar();
+    if (!observedToolbar) reclamp();
+    // The drawing swaps its toolbar out while the chip stays mounted.
+    const views = new MutationObserver(observeCurrentToolbar);
+    views.observe(host, { childList: true, subtree: true });
     window.addEventListener('resize', reclamp);
     return () => {
       ro.disconnect();
+      views.disconnect();
       window.removeEventListener('resize', reclamp);
     };
     // Re-runs when the drawer opens or closes: that changes how much of the

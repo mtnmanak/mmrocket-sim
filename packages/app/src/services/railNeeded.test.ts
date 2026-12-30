@@ -38,6 +38,21 @@ describe('rail travel from the existing flight', () => {
     expect(railNeededCell(profile, 45, 'm')).toBe('Cannot reach: thrust ended');
     expect(railNeededCell(profile, 45, 'm', 'travel')).toBe('Cannot reach: thrust ended');
   });
+  it('S7b-2 waits for evidence from every possibly firing mount after a cap on the guide', () => {
+    const f = flight();
+    f.events = [{ type: 'BURNOUT', time: 0.03, motorMountId: 'first' }, { type: 'SIMULATION_END', time: 0.04 }];
+    f.series.thrust[4] = 0;
+    f.effectiveLaunchRodLength = 2;
+    const guided = { ...launch, launchRodLengthM: 2 };
+    for (const expectedMounts of [['first', 'later'], null]) {
+      const profile = railProfileFromFlight(f, guided, expectedMounts);
+      expect(railNeeded(profile, 15)?.status).toBe('reached');
+      expect(railNeeded(profile, 45)?.status).toBe('undetermined');
+    }
+    expect(railNeeded(railProfileFromFlight(f, guided, ['first']), 45)?.status).toBe('thrust-ended');
+    f.events.unshift({ type: 'BURNOUT', time: 0.02, motorMountId: 'later' });
+    expect(railNeeded(railProfileFromFlight(f, guided, ['first', 'later']), 45)?.status).toBe('thrust-ended');
+  });
   it('inverts the first upward crossing exactly, including an endpoint', () => {
     const crossing = railNeeded(extract(), 15);
     expect(crossing?.status).toBe('reached');

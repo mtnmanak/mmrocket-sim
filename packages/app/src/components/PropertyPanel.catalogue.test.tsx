@@ -134,6 +134,15 @@ afterEach(() => {
 });
 
 describe('the conflict marker in the property panel — tier (b), the ≠ chip', () => {
+  it('offers save and reload when a linked catalogue chunk could not be loaded', async () => {
+    loadPresets.mockRejectedValueOnce(new TypeError('Failed to fetch dynamically imported module'));
+    await show(linkedChute({ diameter: 0.7 }));
+    const line = host.querySelector('.catalogue-line')!;
+    expect(line.querySelector('[role="status"]')?.textContent).toMatch(/Save this tab.*reload the page/);
+    expect([...line.querySelectorAll('button')].some(b => b.textContent === 'Retry')).toBe(false);
+    expect(useButtons()).toHaveLength(0);
+  });
+
   it('reports a failed linked catalogue comparison and reloads it on Retry', async () => {
     loadPresets.mockRejectedValueOnce(new Error('offline'));
     await show(linkedChute({ diameter: 0.7 }));

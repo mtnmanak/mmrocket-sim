@@ -7,7 +7,8 @@ import { Note, type NoteTier } from './Note.js';
 import { fmtFieldValue, readDecimal, siToUi, uiToSi } from '../prefs/units.js';
 import { displayUnitDraft, type UnitDraft } from '../prefs/unitDraft.js';
 import { useUserMaterials } from './useUserMaterials.js';
-import { MATERIAL_UNITS, type MaterialKind } from '../services/designMaterials.js';
+import { MATERIAL_UNITS, materialCaption, type MaterialKind } from '../services/designMaterials.js';
+import { noteField } from '../services/noteField.js';
 import {
   importUserMaterialsCsv, loadUserMaterials, materialProblem, USER_MATERIALS_BACKED_UP, USER_MATERIALS_BACKUP_FAILED, USER_MATERIALS_PARTLY_BACKED_UP, USER_MATERIALS_UNREADABLE, userMaterialKey, userMaterialsToCsv, writeUserMaterials,
   type UserMaterial,
@@ -17,6 +18,7 @@ import { handoffFocus } from './useFocusHandoff.js';
 
 export const MATERIAL_STORAGE_FAILURE = 'My materials could not be saved in this browser. Storage may be full or blocked.';
 export const MATERIAL_EXPORT_ADVICE = 'Export CSV to keep a copy before trying again.';
+const displayName = (m: UserMaterial) => noteField(materialCaption(m.kind, m.name));
 
 export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
   const { materials, note, available } = useUserMaterials();
@@ -176,8 +178,8 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
                 <button className="file-btn" type="submit">Save material</button>{' '}
                 <button className="file-btn" type="button" onClick={() => { focusAfterEdit.current = key; setEditing(null); }}>Cancel</button>
               </form> : <>
-                <span>{m.name} ({kind === 'bulk' ? fmtFieldValue(siToUi('density', prefs.units.density, m.density), prefs.fieldPrecision) : m.density} {kind === 'bulk' ? prefs.units.density : MATERIAL_UNITS[kind]})</span>{' '}
-                <button className="file-btn" type="button" aria-label={`Edit ${kind} material ${m.name}`} ref={el => {
+                <span>{displayName(m)} ({kind === 'bulk' ? fmtFieldValue(siToUi('density', prefs.units.density, m.density), prefs.fieldPrecision) : m.density} {kind === 'bulk' ? prefs.units.density : MATERIAL_UNITS[kind]})</span>{' '}
+                <button className="file-btn" type="button" aria-label={`Edit ${kind} material ${displayName(m)}`} ref={el => {
                   if (el) editButtons.current.set(key, el);
                   else editButtons.current.delete(key);
                 }} onClick={() => {
@@ -186,14 +188,14 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
                   setEditing({ key, original: m, draft: m, density: { text: densitySeed(m, densityUnit), unit: densityUnit } });
                   setMessage('');
                 }}>Edit</button>{' '}
-                <button className="file-btn" type="button" aria-label={`Delete ${kind} material ${m.name}`} onClick={() => { setMessage(''); setDeleting(m); }}>Delete</button>
+                <button className="file-btn" type="button" aria-label={`Delete ${kind} material ${displayName(m)}`} onClick={() => { setMessage(''); setDeleting(m); }}>Delete</button>
               </>}
             </li>;
           })}
         </ul>
       </section>)}
-      {deleting && <Modal label={`Delete ${deleting.kind} material ${deleting.name}?`} onClose={() => setDeleting(null)}>
-        <h2>Delete {deleting.kind} material {deleting.name}?</h2>
+      {deleting && <Modal label={`Delete ${deleting.kind} material ${displayName(deleting)}?`} onClose={() => setDeleting(null)}>
+        <h2>Delete {deleting.kind} material {displayName(deleting)}?</h2>
         <p>This removes it from My materials in this browser. Parts already using it keep their material. Import a saved CSV to restore the library entry.</p>
         <div role="status">{message && <Note as="p" tier={messageTier}>{message}</Note>}</div>
         <button className="file-btn" type="button" onClick={() => setDeleting(null)}>Cancel</button>{' '}

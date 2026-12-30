@@ -149,6 +149,20 @@ it('shows the corrected Paraline width on a saved material option without changi
   expect(patches.at(-1)).toMatchObject({ lineMaterialName: name, lineDensity: 0.004 });
 });
 
+it('S3c-g3 shows a safe material caption and retains the raw option value', () => {
+  const name = 'Mixed\u202e foam';
+  const library = vi.spyOn(userMaterialsHook, 'useUserMaterials');
+  onTestFinished(() => library.mockRestore());
+  library.mockReturnValue({ materials: [{ kind: 'bulk', name, density: 680 }], note: '', available: true });
+  show({ type: 'bodytube', id: 'tube' });
+  const menu = select();
+  const option = menu.querySelector<HTMLOptionElement>('optgroup[label="My materials"] option')!;
+  expect(option.textContent).toContain('Mixed[U+202E] foam (');
+  expect(option.value).toContain(name);
+  pick(menu, option.value);
+  expect(patches.at(-1)).toMatchObject({ materialName: name, density: 680 });
+});
+
 it.each([
   ['bodytube', 'Material', 'materialName', 'density', 'Cardboard', 680],
   ['parachute', 'Canopy material', 'surfaceMaterialName', 'surfaceDensity', 'Ripstop nylon', 0.067],

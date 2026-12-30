@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { railNeeded, railNeededLine } from './railNeeded.js';
 import type { ComponentNode, MotorSpec, RocketTree } from '@online-openrocket/engine';
-import type { FlightSeries } from '@online-openrocket/engine';
+import type { FlightResult, FlightSeries } from '@online-openrocket/engine';
 import { buildSimRun, extractLandingDrift, flightStoppedEarly, kernelGravity, rodExitFromSeries, WIND_BLOWS_TOWARD_DEG } from './simReport.js';
 import { runsToCsv } from './simStore.js';
 import { formatWarning } from './simWarnings.js';
@@ -308,6 +308,40 @@ it('re-flies exactly the computed rail and exits within 0.1 m/s of the target', 
     console.log({ allowance, travelM: needed.travelM, railM: needed.railM, exitMps: reflown.rodExitVelocity });
   }
 }, 30000);
+
+it('S7b-2 uses the recorded loadout for the rail verdict and its CSV cell', async () => {
+  const { OrkRocket } = await import('@online-openrocket/engine');
+  const rocket = OrkRocket.buildTree(tree(true));
+  const info = rocket.staticInfo();
+  const launch = { ...DEFAULT_CONDITIONS, launchRodLengthM: 3 };
+  rocket.setMotorById('mount', C6);
+  const complete = rocket.simulate(kernelSimOptions(launch));
+  rocket.release();
+  const series = Object.fromEntries(Object.entries(complete.series).map(([key, data]) => [key, data?.slice(0, 4)]));
+  const result = { ...complete, effectiveLaunchRodLength: 3,
+    events: [{ type: 'BURNOUT', time: 0.02, motorMountId: 'first' }, { type: 'SIMULATION_END', time: 0.03 }],
+    series: { ...series, time: [0, 0.01, 0.02, 0.03], altitude: [0, 0.02, 0.07, 0.12],
+      velocity: [0, 4, 5, 4], thrust: [0, 12, 5, 0] },
+  } as FlightResult;
+  const first = { mountId: 'first', mountName: 'First', role: 'candidate', motor: 'C6', count: 1 } as const;
+  const later = { mountId: 'later', mountName: 'Later', role: 'kept', motor: 'C6', count: 1 } as const;
+  for (const [batchMounts, status] of [
+    [[first, { ...later, ignition: 'flight-stopped' }], 'undetermined'],
+    [[first, { ...later, ignition: 'never' }], 'thrust-ended'],
+    [[first], 'thrust-ended'],
+  ] as const) {
+    const run = buildSimRun({ result, info, motor: C6, launch, rocketName: 'Rail test', execMs: 0,
+      batchMounts: [...batchMounts] });
+    expect(railNeeded(run.railProfile, 15)?.status).toBe(status);
+    expect(runsToCsv([run], undefined, 15)).toContain(status === 'undetermined'
+      ? 'Cannot be determined: run stopped early on the guide' : 'Cannot reach: thrust ended');
+  }
+  for (const motorCount of [1, 2]) {
+    const run = buildSimRun({ result, info, motor: C6, launch, rocketName: 'Rail test', execMs: 0,
+      meta: { label: 'C6', motorCount } });
+    expect(railNeeded(run.railProfile, 15)?.status).toBe(motorCount === 1 ? 'thrust-ended' : 'undetermined');
+  }
+});
 
 describe('kernel warnings + drift, end-to-end', () => {
   it.each([
