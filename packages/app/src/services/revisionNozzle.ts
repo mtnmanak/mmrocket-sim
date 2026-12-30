@@ -3,22 +3,36 @@ import { findNode, FLIGHT_NOZZLE_COPY_EXIT, FLIGHT_NOZZLE_THROAT, FLIGHT_NOZZLE_
 import { numOrNull } from '../tree/nodeNum.js';
 import type { MountMotor } from '../model/design.js';
 import { stageMotors } from './nozzleFollow.js';
-import { nozzleDbFailed } from './nozzleDb.js';
+import { nozzleDbFailed, nozzleDbReady, publishedThroatSync } from './nozzleDb.js';
 
 /** Part of the design key while a catalogue motor's throat cannot be looked up. */
 export const NO_NOZZLE_DATA = 'no-nozzle-data';
+
+/** An old outage key can match when no firing motor on a positive-exit stage gained a throat. */
+export function acceptsNozzleOutageKey(
+  tree: RocketTree, assigned: readonly (readonly [string, MountMotor])[], refusedMountIds?: readonly string[],
+): boolean {
+  if (!nozzleDbReady() || affectsNozzleFade(tree)) return false;
+  const ids = stageMotors(tree, assigned, refusedMountIds).flatMap(stage => {
+    const node = findNode(tree, stage.stageId);
+    return node && (numOrNull(node, 'nozzleExitDiameter') ?? 0) > 0
+      ? stage.motors.map(m => m.motorId).filter(id => id && !id.startsWith('ex:')) : [];
+  });
+  return ids.length > 0 && ids.every(id => publishedThroatSync(id) === null);
+}
 
 /** Capture nonuniform splits and version the older ambiguous key for mixed lit/unlit stages. */
 export function nozzleShareKeyOf(
   tree: RocketTree, assigned: readonly (readonly [string, MountMotor])[], refusedMountIds?: readonly string[],
   positions?: ReadonlyMap<string, string>,
+  outage = nozzleDbFailed(),
 ): string {
   const shares = stageMotors(tree, assigned, refusedMountIds).flatMap(stage => {
     const node = findNode(tree, stage.stageId);
     const diameter = node && numOrNull(node, 'nozzleExitDiameter');
     if (diameter == null || diameter <= 0) return [];
     // Without the nozzle data this flight could not fade at the end of the burn; with it, the same design would.
-    const noThroats = nozzleDbFailed() && stage.motors.some(m => m.motorId && !m.motorId.startsWith('ex:'))
+    const noThroats = outage && stage.motors.some(m => m.motorId && !m.motorId.startsWith('ex:'))
       ? [[positions?.get(stage.stageId) ?? stage.stageId, NO_NOZZLE_DATA]] : [];
     // Sorted by mount id: the key, and the first part it normalises by, must not
     // depend on assignment order (unlitMotors keep insertion order).

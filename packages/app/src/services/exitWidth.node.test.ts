@@ -3,6 +3,9 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { simulateFile } from './simulateFile.js';
 import { setXmlParser } from './xmlParse.js';
 import { jsXmlParser } from './xmlParseJs.js';
+import { importOrk } from './orkFile.js';
+import { motorOpenCautions } from './importApply.js';
+import { IMPERIAL_UNITS } from '../prefs/units.js';
 /** EXIT-BOUND-2: a 41 mm rocket on a 38 mm J510W with a nozzle extension. */
 const ork = (motorExit = '', stageExit = '') => new TextEncoder().encode(`<?xml version="1.0"?><openrocket version="1.11" creator="OpenRocket 26.11"><rocket><name>Ext</name>
 <motorconfiguration configid="a" default="true"/><subcomponents><stage><name>S</name>${stageExit}<subcomponents>
@@ -14,6 +17,21 @@ const ork = (motorExit = '', stageExit = '') => new TextEncoder().encode(`<?xml 
 </subcomponents></stage></subcomponents></rocket><simulations><simulation status="outdated"><name>s</name><conditions><configid>a</configid><launchrodlength>3</launchrodlength><launchaltitude>4000</launchaltitude><atmosphere model="isa"/></conditions></simulation></simulations></openrocket>`);
 beforeAll(() => setXmlParser(jsXmlParser));
 afterAll(() => setXmlParser(null));
+
+it('S7b-g4 formats the refusal in Motor dimensions and keeps its caution code', () => {
+  const xml = new TextDecoder().decode(ork('<nozzleexitdiameter>0.0508</nozzleexitdiameter>'));
+  const out = importOrk(xml, { units: IMPERIAL_UNITS });
+  const text = out.notes.find(note => note.includes('but the case is'))!;
+  expect(text).toContain('states a 2 in nozzle exit, but the case is 1.49606 in wide');
+  expect(motorOpenCautions([text, text])).toMatchObject([{ kind: 'I11.motor-nozzle-exit-too-wide' }]);
+});
+
+it('S7b-g4 distinguishes close widths just outside the half-micrometre allowance', () => {
+  const open = (exit: number) => importOrk(ork(`<nozzleexitdiameter>${exit}</nozzleexitdiameter>`), { units: IMPERIAL_UNITS });
+  expect(open(0.0380004).notes.some(note => note.includes('ignored this exit'))).toBe(false);
+  const warning = open(0.0380006).notes.find(note => note.includes('but the case is'))!;
+  expect(warning).toContain('1.49609 in nozzle exit, but the case is 1.49606 in wide');
+});
 
 it('leaves out a stated exit wider than the case, says to type it, and flies a typed one', async () => {
   const tag = '<nozzleexitdiameter>0.04</nozzleexitdiameter>';

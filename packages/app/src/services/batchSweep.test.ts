@@ -318,9 +318,10 @@ it.each(['mass', 'CG', 'both', 'unmarked'] as const)(
     }
   }, 60_000);
 
-it.each(['changed', 'removed', 'unchanged'] as const)(
+it.each(['changed', 'removed', 'unchanged', 'classic'] as const)(
   'Dec21:S3a-2 keeps EX candidates and curves in sync (%s)', async change => {
-    const motor = { ...parseEng('E60 24 70 5 0.01 0.025 Home\n0 0\n0.1 60\n1 0\n')[0]!, exitDiameterM: 0.008 };
+    const classic = change === 'classic';
+    const motor = { ...parseEng('E60 24 70 5 0.01 0.025 Home\n0 0\n0.1 60\n1 0\n')[0]!, exitDiameterM: classic ? undefined : 0.008 };
     const replacement = { ...motor, diameter: 38, exitDiameterM: 0.012 };
     addExMotors([motor]);
     onTestFinished(() => { deleteExMotor(motor.motorId); });
@@ -328,12 +329,13 @@ it.each(['changed', 'removed', 'unchanged'] as const)(
       [motor.motorId, change === 'changed' ? replacement : motor],
     ]);
     const { rows } = await sweep(input(rocket(), { candidates: [exToDbEntry(motor)], autoDelay: false,
+      ...(classic ? { model: 'eb' as const } : {}),
       exLibrary: { listed: new Map([[motor.motorId, motor]]), current } }),
     { yieldToUi: async () => { addExMotors([{ ...replacement, exitDiameterM: undefined }]); } });
     expect(rows).toHaveLength(1);
-    if (change === 'unchanged') {
+    if (change === 'unchanged' || classic) {
       expect(rows[0]?.run?.motorDiameterMm).toBeCloseTo(24);
-      expect(rows[0]?.exitM).toBeCloseTo(motor.exitDiameterM);
+      if (!classic) expect(rows[0]?.exitM).toBeCloseTo(motor.exitDiameterM!);
       expect(rows[0]?.run?.flownCurves).toEqual([expect.objectContaining({ motor: expect.stringContaining(motor.designation) })]);
       expect(rows[0]?.run?.flownCurves?.[0]).not.toHaveProperty('missingPublishedExit');
     } else {
@@ -3111,7 +3113,7 @@ it('gives Batch and Launch the same nozzle share key for either order of collati
   expect(keys[0]).toEqual(keys[1]);
 }, 30000);
 
-it('J23N r5 Batch candidates and companions use the same live EX library definition', async () => {
+it('J23-EX Batch uses the candidate and the retained companion definitions separately', async () => {
   const ex = { ...parseEng('G100 18 70 5 0.01 0.025 Home\n0 0\n0.1 100\n1 0\n')[0]!, exitDiameterM: 0.008 };
   const updated = { ...ex, exitDiameterM: 0.012 };
   addExMotors([updated]);
@@ -3124,8 +3126,9 @@ it('J23N r5 Batch candidates and companions use the same live EX library definit
     assignedMotors: { mount: mounted.spec, side: mounted.spec }, assignedMotorIds: batchMotorIds(motors),
   }), { fetchSpec: fetchFrom({ [ex.motorId]: exToMotorSpec(updated, 5) }) });
   expect(rows[0]!.error).toBeUndefined();
-  expect(rows[0]!.exitM).toBeCloseTo(Math.sqrt(2) * updated.exitDiameterM, 10);
-  expect(rows[0]!.run!.designKey).toBe(designPageKey(designState(tree, motors), () => updated.exitDiameterM).designKey);
+  expect(rows[0]!.exitM).toBeCloseTo(Math.hypot(ex.exitDiameterM, updated.exitDiameterM), 10);
+  const flownMotors = { ...motors, mount: { ...mounted, spec: exToMotorSpec(updated, 5) } };
+  expect(rows[0]!.run!.designKey).toBe(designPageKey(designState(tree, flownMotors), () => null).designKey);
   deleteExMotor(ex.motorId);
 }, 30000);
 
@@ -4114,6 +4117,29 @@ it.each([0, 0.016])('S7e-b1 a same-ID replacement case keeps only explicit off (
   }), {});
   expect(rows[0]?.error).toBeUndefined();
   expect(rows[0]?.exitM).toBeCloseTo(typed === 0 ? 0 : 0.01, 12);
+}, 30_000);
+
+it('S3a-1 a same-ID mass correction is a new Batch candidate and does not inherit weighed hardware or a typed exit', async () => {
+  const original = { ...parseEng('E65 24 70 5 0.028 0.062 Home\n0 0\n0.1 65\n1 0\n')[0]!, exitDiameterM: 0.012 };
+  const replacement = { ...original, totalWeightG: 82, exitDiameterM: 0.01 };
+  const mounted: MountMotor = { spec: exToMotorSpec(original, 5), label: 'E65',
+    meta: { label: 'E65', exMotorId: original.motorId }, ignition: { event: 'automatic', delay: 0 } };
+  const tree = rocket({ nozzleExitDiameter: 0.016 });
+  const library = new Map([[replacement.motorId, replacement]]);
+  const { rows } = await sweep(input(tree, { autoDelay: false, candidates: [exToDbEntry(replacement)],
+    assignedMountMotors: { mount: mounted }, assignedMotors: { mount: mounted.spec },
+    assignedMotorIds: { mount: original.motorId }, exLibrary: { listed: library, current: library },
+    weighed: { mountId: 'mount', identity: original.motorId, pinned: true, name: 'E65', perMotorShiftKg: 0.02, deltaKg: 0.02 },
+  }), {});
+  expect(rows[0]?.error).toBeUndefined();
+  const clean = await sweep(input(tree, { autoDelay: false, candidates: [exToDbEntry(replacement)],
+    assignedMountMotors: { mount: mounted }, assignedMotors: { mount: mounted.spec },
+    assignedMotorIds: { mount: original.motorId }, exLibrary: { listed: library, current: library },
+  }), {});
+  expect(rows[0]?.run?.launchMass).toBeCloseTo(clean.rows[0]!.run!.launchMass!, 10);
+  expect(rows[0]?.exitM).toBeCloseTo(0.01, 12);
+  expect(rows[0]).toMatchObject({ replacementEx: true, replacementWeighing: true });
+  expect(rows[0]?.weighed).toBeUndefined();
 }, 30_000);
 
 it('S7e-b2 a mixed arrangement with a same-ID replacement case uses automatic exits', async () => {

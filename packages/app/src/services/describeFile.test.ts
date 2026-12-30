@@ -1328,7 +1328,7 @@ describe('describeFile: the motor-independent fragment', () => {
       await fingerprintOf({ ...state, mountMotors: { [mount]: catalogue } }));
   });
 
-  it('tracks the live EX nozzle after a same-id motor reimport', async () => {
+  it('keeps the fingerprint on the mounted EX nozzle until a same-ID replacement is loaded', async () => {
     const text = strFromU8(bytes('synthetic-ex-labs.rse'));
     const source = (exit: number) => parseRse(text.replace('dia="75"', `dia="75" exitDia="${exit}"`))[0]!;
     const original = source(15);
@@ -1338,15 +1338,17 @@ describe('describeFile: the motor-independent fragment', () => {
     const motor = { label: original.designation, spec: exToMotorSpec(original, 5),
       meta: { label: original.designation, manufacturer: 'EX', exMotorId: original.motorId },
       ignition: { event: 'automatic' as const, delay: 0 } };
-    const design = { tree, savedConfigs: [], activeConfigId: null, mountMotors: { [motorMounts(tree)[0]!.id!]: motor },
+    const mount = motorMounts(tree)[0]!.id!;
+    const design = { tree, savedConfigs: [], activeConfigId: null, mountMotors: { [mount]: motor },
       measured: { massKg: null, cgM: null } };
     addExMotors([original]);
-    expect(nozzleForMountedEx(original.motorId, [motor])?.exitDiameterM).toBe(0.015);
+    expect(nozzleForMountedEx(original.motorId, motor.spec)?.exitDiameterM).toBe(0.015);
     const before = await fingerprintOf(design, loadExMotors());
     addExMotors([updated]);
-    expect(nozzleForMountedEx(original.motorId, [motor])?.exitDiameterM).toBe(0.020);
-    expect(await fingerprintOf(design, loadExMotors())).not.toBe(before);
+    expect(nozzleForMountedEx(original.motorId, motor.spec)?.exitDiameterM).toBe(0.015);
+    expect(await fingerprintOf(design, loadExMotors())).toBe(before);
     expect(await fingerprintOf(design)).toBe(before);
+    expect(await fingerprintOf({ ...design, mountMotors: { [mount]: { ...motor, spec: exToMotorSpec(updated, 5) } } })).not.toBe(before);
   });
 
   it('distinguishes an exactly matching unresolved reference from the loaded motor', async () => {
@@ -1393,7 +1395,7 @@ describe('describeFile: the motor-independent fragment', () => {
     await expect(simulateFile(data, file, { network: 'forbid' })).rejects.toMatchObject({ kind: 'no-motor' });
   });
 
-  it('changes fp1 with live EX exit or maker text even when a typed exit leaves the flight identical', async () => {
+  it('keeps fp1 on the mounted EX exit and maker even when the library changes under a typed exit', async () => {
     const picked = (await loadCatalogueMotor('Estes', 'C6', 5))!;
     const source = { ...parseRse(strFromU8(bytes('synthetic-ex-labs.rse')))[0]!,
       designation: picked.spec.designation, flightSnapshot: picked.spec, diameter: picked.spec.diameter * 1000,
@@ -1417,10 +1419,10 @@ describe('describeFile: the motor-independent fragment', () => {
     const otherMaker = { ...source, realManufacturer: 'EX' };
     const maker = await fly(otherMaker, otherMaker);
     expect(before.flight.summary.maxAltitude).toBeGreaterThan(250);
-    for (const changed of [otherExit, maker]) {
-      expect(changed.fingerprint).not.toBe(before.fingerprint);
-      expect(changed.flight).toEqual(before.flight);
-    }
+    expect(otherExit.fingerprint).toBe(before.fingerprint);
+    expect(otherExit.flight).toEqual(before.flight);
+    expect(maker.fingerprint).not.toBe(before.fingerprint);
+    expect(maker.flight).toEqual(before.flight);
   });
 
   it('uses the first design mount when equally ranked launched motors were assigned in reverse', async () => {

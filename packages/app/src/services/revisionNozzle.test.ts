@@ -5,9 +5,10 @@ import type { MountMotor } from '../model/design.js';
 import { testMotor } from './autoDelay.testSupport.js';
 import { withFlownNozzles } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
-import { loadNozzleDb, resetNozzleDbCache } from './nozzleDb.js';
+import { loadNozzleDb, publishedThroatSync, resetNozzleDbCache } from './nozzleDb.js';
+import { MOTOR_DB } from './motorDb.js';
 import { nozzleData } from './nozzleData.js';
-import { changedSinceRun, describeRunChanges, physicsRevisionsFor, type SimRun } from './simReport.js';
+import { changedSinceRun, describeRunChanges, physicsRevisionsFor, sameFlownDesign, type SimRun } from './simReport.js';
 import { physicsKeyOf, provenanceKeyOf } from './designDerivation.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 
@@ -42,6 +43,37 @@ it('row 203 keys a flight apart when failed nozzle data kept it from fading', as
     expect(await loadNozzleDb()).toBe('failed');
     expect(nozzleShareKeyOf(t, assigned)).toContain('no-nozzle-data');
     expect(nozzleShareKeyOf(t, [['m', { ...testMotor(), meta: { ...testMotor().meta, motorId: 'ex:own', exMotorId: 'ex:own' } }]])).toBe('');
+  } finally {
+    load.mockRestore();
+    resetNozzleDbCache();
+  }
+});
+
+it('S7b-b4 matches an outage flight with a typed exit only if the restored database supplies no throat', async () => {
+  const t = tree({ ...mount, id: 'm' });
+  Object.assign(t.components[0]!, { id: 'stage', nozzleExitDiameter: 0.025 });
+  const snapshot = (motorId: string) => {
+    const base = testMotor();
+    const assigned: [string, MountMotor][] = [['m', { ...base, meta: { ...base.meta, motorId } }]];
+    const flown = withFlownNozzles(t, stageMotors(t, assigned), () => null).tree;
+    return provenanceKeyOf({ tree: flown, assigned, physicsKey: physicsKeyOf(flown.components), hardwareDeltaKg: 0,
+      launch: DEFAULT_CONDITIONS, aero: { aeroMode: 'supersonic', effectiveKbf: true, autoSupersonic: false } });
+  };
+  const estes = MOTOR_DB.find(m => m.designation === 'C6' && m.manufacturerAbbrev === 'Estes')!;
+  resetNozzleDbCache();
+  await loadNozzleDb();
+  const hasThroat = MOTOR_DB.find(m => (publishedThroatSync(m.motorId) ?? 0) > 0 && publishedThroatSync(m.motorId)! < 0.025)!;
+  expect(publishedThroatSync(estes.motorId)).toBeNull();
+  resetNozzleDbCache();
+  const load = vi.spyOn(nozzleData, 'load').mockRejectedValue(new Error('offline'));
+  try {
+    expect(await loadNozzleDb()).toBe('failed');
+    const noThroatRun = { ...snapshot(estes.motorId), aeroModel: 'supersonic' as const };
+    const throatRun = { ...snapshot(hasThroat.motorId), aeroModel: 'supersonic' as const };
+    load.mockRestore();
+    expect(await loadNozzleDb()).toBe('ready');
+    expect(sameFlownDesign(noThroatRun, snapshot(estes.motorId))).toBe(true);
+    expect(sameFlownDesign(throatRun, snapshot(hasThroat.motorId))).toBe(false);
   } finally {
     load.mockRestore();
     resetNozzleDbCache();

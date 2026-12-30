@@ -335,15 +335,15 @@ export async function matchImportedMotor(
   const live = deps.catalogue || ref.exMotorId !== undefined ? null : getCatalogue();
   const resolveRow = deps.resolveRow ?? resolveDbRow;
   const before = live && JSON.stringify(resolveRow(ref, deps, digestOwners));
-  const first = checkedExit(ref, await matchImportedMotorOnce(ref, deps, digestOwners));
+  const first = checkedExit(ref, await matchImportedMotorOnce(ref, deps, digestOwners), deps.units);
   if (!live || getCatalogue() === live || JSON.stringify(resolveRow(ref, deps, digestOwners)) === before) return first;
-  return checkedExit(ref, await matchImportedMotorOnce(ref, deps, digestOwners));
+  return checkedExit(ref, await matchImportedMotorOnce(ref, deps, digestOwners), deps.units);
 }
 
 /** The file may leave out the case size or state another one, so a stated exit is checked against the motor that loaded. */
-function checkedExit(ref: OrkMotorRef, result: MotorMatchResult): MotorMatchResult {
+function checkedExit(ref: OrkMotorRef, result: MotorMatchResult, units?: UnitSelection): MotorMatchResult {
   const { motor } = result;
-  const wide = motor && tooWideExitNote(ref.designation, motor.meta.statedNozzleExitM, motor.spec.diameter);
+  const wide = motor && tooWideExitNote(ref.designation, motor.meta.statedNozzleExitM, motor.spec.diameter, units);
   if (!wide) return result;
   const { statedNozzleExitM: _tooWide, ...meta } = motor.meta;
   const openNote = [result.openNote, wide].filter(Boolean).join('\n');

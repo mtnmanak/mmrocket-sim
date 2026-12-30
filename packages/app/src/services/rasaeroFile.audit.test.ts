@@ -168,7 +168,7 @@ it.each(['overrideSubcomponentsMass', 'overrideSubcomponentsCG'])(
     const restored = captureStageMass(reopened.tree.components[0]!);
     expect(restored).toEqual({ overrideMass: 10, overrideCGX: 0.7, overrideIncludesMotor: 'M787',
       [flag === 'overrideSubcomponentsMass' ? 'overrideSubcomponentsCG' : 'overrideSubcomponentsMass']: true,
-      statedStageFigures: { motor: 'M787', includesMotor: true, launchKg: 10, massKg: 10, launchCgM: 0.7, cgM: 0.7 } });
+      statedStageFigures: { motor: 'M787', manufacturer: 'KIP', includesMotor: true, launchKg: 10, massKg: 10, launchCgM: 0.7, cgM: 0.7 } });
     const mount = reopened.tree.components[0]!.children!.find(c => c['motorMount'])!.id!;
     const changed = reconcileIncludedMotor(reopened.tree, mount, motor('M1297', 1), TEXT)!;
     expect(changed.tree.components[0]!['overrideMass']).toBeUndefined();

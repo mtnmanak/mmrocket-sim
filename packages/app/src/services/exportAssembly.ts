@@ -15,7 +15,7 @@ import { buildDesign, KERNEL_HANDLES } from './buildDesign.js';
 import { stableJson, type DesignSnapshot } from './dirtyState.js';
 import { withFlownNozzles, type PublishedExitLookup } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
-import { nozzleForMountedEx, publishedExitSync } from './nozzleDb.js';
+import { publishedExitSync } from './nozzleDb.js';
 import { rocketDisplayName } from './fileName.js';
 import { loadExMotorIdentities } from './exMotors.js';
 
@@ -137,11 +137,7 @@ export function flightExportInput(input: ExportFlightState, hardwareCache: Expor
     ownerTrees.set(cfg.id, result);
     return result;
   };
-  const ownerLookup = (motors: Record<string, MountMotor>): PublishedExitLookup => {
-    return id => id.startsWith('ex:')
-      ? nozzleForMountedEx(id, Object.values(motors))?.exitDiameterM ?? null
-      : (input.publishedExit ?? publishedExitSync)(id);
-  };
+  const publishedExit = input.publishedExit ?? publishedExitSync;
   for (const id of hardwareCache.keys()) if (!savedConfigs.some(c => c.id === id)) hardwareCache.delete(id);
   return {
     runs, importedDocument, savedConfigs, activeConfigId, assigned, unmatchedRefs: input.unmatchedRefs, refusedMountIds, tree,
@@ -158,7 +154,7 @@ export function flightExportInput(input: ExportFlightState, hardwareCache: Expor
         savedConfigs, id, detachedOverrides, working ? mountMotors : cfg?.motors ?? mountMotors);
       const motors = assignedMotorsOf(resolved.mountMotors, mounts);
       resolved.tree = withFlownNozzles(resolved.tree,
-        stageMotors(resolved.tree, motors, refusals), ownerLookup(resolved.mountMotors)).tree;
+        stageMotors(resolved.tree, motors, refusals), publishedExit).tree;
       let hardwareDelta: number | undefined;
       const calculateHardwareDeltaKg = () => {
         if (working) return hardwareDeltaKg;
@@ -215,7 +211,7 @@ export function flightExportInput(input: ExportFlightState, hardwareCache: Expor
       return stagesWithNozzle(withFlownNozzles(resolved.tree,
         stageMotors(resolved.tree, assignedMotorsOf(resolved.mountMotors, mounts), working ? refusedMountIds
           : runs.find(run => run.flightConfigId === id)?.refusedMountIds),
-        ownerLookup(resolved.mountMotors)).tree).length > 0;
+        publishedExit).tree).length > 0;
     }),
     requiresPhysicsRevision: provenanceKey.requiresPhysicsRevision,
     physicsRevisions: provenanceKey.physicsRevisions,

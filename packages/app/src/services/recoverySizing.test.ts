@@ -12,7 +12,7 @@ import { DEFAULT_CONDITIONS, kernelSimOptions } from '../components/LaunchPanel.
 import { isaPressurePa, isaTemperatureK } from './atmosphere.js';
 import {
   canopyCdA, classifyRecoveryDevices, DEFAULT_CANOPY_CD, descentRate, diameterForRate,
-  DROGUE_BAND, MAIN_BAND, recoveryBayBore, recoveryFit, recoverySizing, SEA_LEVEL_DENSITY, siteAirDensity,
+  DROGUE_BAND, MAIN_BAND, recoveryBayBore, recoveryBayColumn, recoveryFit, recoverySizing, SEA_LEVEL_DENSITY, siteAirDensity,
 } from './recoverySizing.js';
 import { sustainerScope } from './recoveryMass.js';
 import { exportOrk, importOrk } from './orkFile.js';
@@ -308,6 +308,32 @@ it('Dec21:S13a-9-1 discloses the installed canopy mass used for an unweighed rep
   expect([weightless.massExcluded, weightless.keepsInstalledMass]).toEqual([true, undefined]);
   expect(ok(sizing({ ...options, presets: [{ ...candidate, mass: 0.02 }] }))
     .main.candidates[0]!.keepsInstalledMass).toBeUndefined();
+});
+
+it.each([
+  { deployments: [{ sourceId: 'p0', isLanding: true }], missed: ['Main 60in'] },
+  { deployments: [], missed: ['Drogue 18in', 'Main 60in'] },
+])('S7b-b2 identifies unopened parachutes in the matching flight', ({ deployments, missed }) => {
+  const tree = tube(0.3, [
+    { name: 'Drogue 18in', diameter: 0.46, deployEvent: 'apogee' },
+    { name: 'Main 60in', diameter: 1.52, deployEvent: 'altitude', deployAltitude: 150 },
+  ]);
+  expect(sizing({ tree, apogeeM: 120, deployments })).toMatchObject({ state: 'ok', missedOpenings: missed });
+  expect(sizing({ tree, apogeeM: 120 })).not.toHaveProperty('missedOpenings');
+});
+
+it('CR-5 terminates the bay lineage for nested tubes with a duplicated ID', () => {
+  const bay: ComponentNode = { type: 'innertube', id: 'c2' };
+  const body: ComponentNode = { type: 'bodytube', id: 'c2', children: [bay] };
+  const tree: RocketTree = { components: [{ type: 'stage', children: [body] }] };
+  const stations = position.absoluteStations(tree);
+  const get = stations.get.bind(stations);
+  let reads = 0;
+  vi.spyOn(stations, 'get').mockImplementation(id => {
+    if (++reads > 12) throw new Error('Recovery bay parent walk repeated');
+    return get(id);
+  });
+  expect(recoveryBayColumn(tree, stations, bay)(bay)).toBe(true);
 });
 
 it('W3C r3 preserves a recorded last group containing only a streamer', () => {

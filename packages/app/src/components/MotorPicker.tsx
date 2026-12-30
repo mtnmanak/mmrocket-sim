@@ -48,8 +48,10 @@ const QUICK_PICKS: ReadonlyArray<{ mfr: string; des: string; delay: number }> = 
 
 const pickLabel = (p: { mfr: string; des: string; delay: number }): string => `${p.mfr} ${p.des}-${p.delay}`;
 
-export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, selectedLabel, onSelect, beginSelection, onQuickPickFailure, quickPickFailure, loadedMotors, showQuickPicks, primaryControlId, recoveryAdviceFor, fileMotorIds }: {
+export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, selectedLabel, onSelect, beginSelection, onQuickPickFailure, quickPickFailure, loadedMotors, showQuickPicks, primaryControlId, recoveryAdviceFor, fileMotorIds, replacementExId, exLibraryMissing }: {
   fileMotorIds?: readonly string[];
+  replacementExId?: string;
+  exLibraryMissing?: boolean;
   recoveryAdviceFor?: (delay: number, auto: boolean) => string | null;
   mountDiameterMm: number;
   boreAssumed?: boolean;
@@ -72,7 +74,7 @@ export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, sel
    *  such as the card's Remove button. */
   primaryControlId?: string;
 }) {
-  const [browsing, setBrowsing] = useState(false);
+  const [browsing, setBrowsing] = useState<boolean | string>(false);
   const [loading, setLoading] = useState<string | null>(null);
   const { prefs } = usePrefs();
   const [localProblem, setProblem] = useState<string | null>(null);
@@ -194,10 +196,16 @@ export function MotorPicker({ mountDiameterMm, boreAssumed, maxMotorLengthM, sel
       >
         🔎 {MOTOR_PICKER_LABEL}
       </button>
+      {replacementExId && <p className="motor-db-meta">
+        Using the mounted motor definition. The library has a different definition.{' '}
+        <button className="file-btn" onClick={() => setBrowsing(replacementExId)}>Replace with library definition</button>
+      </p>}
+      {exLibraryMissing && <p className="motor-db-meta">Using the mounted motor definition. Its library entry is unavailable.</p>}
       {browsing && (
         <MotorBrowser
           beginSelection={beginSelection}
-          fileMotorIds={fileMotorIds}
+          initialExId={typeof browsing === 'string' ? browsing : undefined}
+          fileMotorIds={replacementExId ? fileMotorIds?.filter(id => id !== replacementExId) : fileMotorIds}
           mountDiameterMm={mountDiameterMm}
           boreAssumed={boreAssumed}
           maxMotorLengthM={maxMotorLengthM}

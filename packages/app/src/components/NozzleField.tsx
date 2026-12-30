@@ -53,7 +53,8 @@ import { useCatalogue } from './useCatalogue.js';
  * "filled from AeroTech" flag would, silently, the first time a drawing was
  * re-read.
  */
-type NozzleFieldMotor = { motorId: string; count: number; label?: string; statedNozzleExitM?: number };
+type NozzleFieldMotor = { motorId: string; count: number; label?: string; statedNozzleExitM?: number;
+  exDefinitionKey?: string; exNozzle?: NozzleEntry | null };
 type NozzleFieldEntry = NozzleEntry & { fromDesignFile?: true };
 
 function nozzleSources(entry: NozzleEntry): string {
@@ -109,7 +110,8 @@ export function NozzleField({
 
   // A library write need not render the parent (audit 2026-10-11, S3c-2).
   useSyncExternalStore(subscribeExMotors, exMotorRevision);
-  const key = `${useAutomatic ? 'auto' : 'typed'}:${motors.map(m => `${motorNozzleKey(m.motorId)}@${m.statedNozzleExitM ?? ''}x${m.count}`).join(',')}`;
+  const key = JSON.stringify([useAutomatic, motors.map(m =>
+    [m.exDefinitionKey ?? motorNozzleKey(m.motorId), m.exNozzle?.exitDiameterM, m.statedNozzleExitM, m.count])]);
   useEffect(() => {
     let live = true;
     void (async () => {
@@ -125,6 +127,7 @@ export function NozzleField({
           motorId: m.motorId, designation: m.label ?? '', manufacturer: '',
           exitDiameterM: stated, confidence: 'high', drawings: [], fromDesignFile: true,
         };
+        if (m.exNozzle !== undefined) return m.exNozzle;
         return m.motorId ? nozzleFor(m.motorId) : null;
       }));
       // A settled miss already rules out the sum, even if another lookup fails.
@@ -160,7 +163,7 @@ export function NozzleField({
   // Single-source attribution; mixed loadouts list every contributing source.
   const entry = entries?.find((e): e is NozzleFieldEntry => e != null) ?? null;
   const clustered = motors.length > 1 || motors.some((m) => m.count > 1);
-  const mixed = new Set(motors.map(m => JSON.stringify([m.motorId, m.statedNozzleExitM]))).size > 1;
+  const mixed = new Set(motors.map(m => JSON.stringify([m.motorId, m.exDefinitionKey, m.statedNozzleExitM]))).size > 1;
 
   const ui = (m: number) => noticeQuantity('motorDimensions', m, prefs.units);
   // 0.05 mm: finer than any drawing states, coarse enough that a unit

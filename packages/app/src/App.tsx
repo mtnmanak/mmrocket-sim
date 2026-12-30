@@ -145,7 +145,7 @@ import type { FinishComparison } from './services/finishComparison.js';
 import { flightDesignFingerprint } from './services/designFingerprint.js';
 import { buildDesign, designSafetyInfo, KERNEL_HANDLES, type DesignBuild } from './services/buildDesign.js';
 import { preflightAudit, readAuditMasses } from './services/preflightAudit.js';
-import { loadExMotorExportLibrary, loadExMotors, subscribeExMotors } from './services/exMotors.js';
+import { exToMotorSpec, isDesignFileMotor, loadExMotorExportLibrary, loadExMotors, sameMountedExDefinition, subscribeExMotors } from './services/exMotors.js';
 import { asymmetricThrustWarnings } from './services/asymmetricThrust.js';
 import { exportOrk, importOrk, type MeasuredFigures, type OrkMotorRef } from './services/orkFile.js';
 import {
@@ -231,7 +231,7 @@ import {
   flightBuildKeyOf, launchPrimaryOf, legacyPadMassStepOf, mountNamesOf, physicsKeyOf, provenanceKeyOf, refusedMountIdsOf,
 } from './services/designDerivation.js';
 import { mountedNozzleExit, stageMotors } from './services/nozzleFollow.js';
-import { loadNozzleDb, nozzleDbFailed, nozzleDbRevision, publishedExitSync, subscribeNozzleDb, nozzleForMotorId, nozzleForMountedEx } from './services/nozzleDb.js';
+import { loadNozzleDb, nozzleDbFailed, nozzleDbRevision, publishedExitSync, subscribeNozzleDb, nozzleForMotorId } from './services/nozzleDb.js';
 import { barometricRunAtmosphere } from './services/barometricAltitude.js';
 import { nozzleLoadCaution, withFlownNozzles } from './services/flownNozzles.js';
 import { stableJson, designFingerprint, type DesignSnapshot } from './services/dirtyState.js';
@@ -2118,16 +2118,19 @@ export function App() {
       ? loadExMotors() : [];
     // eslint-disable-next-line react-hooks/exhaustive-deps -- an EX import can replace a library entry under the same id
   }, [mountedMotorRecords, savedConfigs, exLibraryRevision]);
-  const publishedExit = useCallback((id: string) => id.startsWith('ex:')
-    ? nozzleForMountedEx(id, mountedMotorRecords, key => exLibrary.find(m => m.motorId === key))?.exitDiameterM ?? null
-    : publishedExitSync(id, catalogue),
-  // Revisions invalidate external library/database data used by the build.
+  const changedExMounts = useMemo(() => {
+    const byId = new Map(exLibrary.map(ex => [ex.motorId, ex]));
+    return new Map(assigned.flatMap(([mount, { meta, spec }]) => {
+      const id = meta.exMotorId ?? meta.motorId;
+      if (!id?.startsWith('ex:') || isDesignFileMotor((spec as RepairedMotorSpec).exDefinition)) return [];
+      const live = byId.get(id);
+      return live && sameMountedExDefinition(spec, exToMotorSpec(live, spec.ejectionDelay)) ? [] : [[mount, live?.motorId ?? null] as const];
+    }));
+  }, [assigned, exLibrary]);
+  const publishedExit = useCallback((id: string) => publishedExitSync(id, catalogue),
+  // Revisions invalidate external catalogue data used by the build.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- external store revisions
-  [mountedMotorRecords, exLibrary, nozzleRevision, catalogue]);
-  const fieldNozzleFor = useCallback((id: string | undefined) => id?.startsWith('ex:')
-    ? Promise.resolve(nozzleForMountedEx(id, mountedMotorRecords)) : nozzleForMotorId(id),
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- external library revision
-  [mountedMotorRecords, exLibraryRevision]);
+  [nozzleRevision, catalogue]);
   useEffect(() => {
     // Live motors (re)start the load whenever the loadout changes, so a failed chunk is retried.
     if (assigned.length || savedConfigs.some(c => Object.keys(c.motors).length)) void loadNozzleDb();
@@ -2387,7 +2390,7 @@ export function App() {
   const {
     cleared: nozzleCleared, pending: nozzleFollowPending, pendingExitClears, seed: seedNozzleFollow, restoring: restoreNozzleFollow, recordManualExit,
     stampHistoryTree: stampNozzleHistoryTree,
-  } = useNozzleFollow({ loadout: stageMotorLoadout, treeRef, writeTree, lookup: fieldNozzleFor });
+  } = useNozzleFollow({ loadout: stageMotorLoadout, treeRef, writeTree });
   const nozzlePending = nozzleFollowPending || nozzleDbPending;
   const nozzleSaveTitle = nozzleFollowPending ? 'Wait for the nozzle to update for the new motor before saving or sharing' : undefined;
   const motorSaveTitle = 'Wait for the selected motor to load before saving';
@@ -2486,6 +2489,7 @@ export function App() {
       mountId: h.appliedTo,
       identity: motorIdentity(mm.meta, mm.spec.designation),
       pinned: !!mm.meta.exMotorId,
+      ...(mm.meta.exMotorId || mm.meta.manufacturer === 'EX' ? { exSpec: mm.spec } : {}),
       name: mountedMotorName(mm),
       perMotorShiftKg: h.perMotorShiftKg,
       deltaKg: h.deltaKg,
@@ -2874,7 +2878,7 @@ export function App() {
     const plan = planMotorAssignment({ tree: live, targetMountId, label, spec, meta,
       refs: unmatchedRefsRef.current, replaced, savedConfigs, activeConfigId, massText, statedWeightText,
       fromOtherMount: sourceMountId !== undefined,
-      exitText: m => noticeQuantity('motorDimensions', m, prefs.units) });
+      exitText: m => noticeQuantity('motorDimensions', m, prefs.units), units: prefs.units });
     if (sourceMountId !== undefined) {
       plan.fresh = otherMountMotor(plan.fresh, replaced, plan.droppedRef);
     }
@@ -6941,7 +6945,6 @@ export function App() {
                           exitDiameterM={numOrNull(nozzleStage, 'nozzleExitDiameter')}
                           motors={loadout?.motors ?? []}
                           unlitMotors={loadout?.unlitMotors}
-                          nozzleFor={fieldNozzleFor}
                           motorLabel={loadout?.motors[0]?.label ?? loadout?.unlitMotors?.[0]?.label ?? null}
                           clearedFor={overrideFor(nozzleCleared, nozzleStage.id!) ?? null}
                           numericEdit={numericTreeEdit}
@@ -7063,6 +7066,8 @@ export function App() {
                     fileMotorIds={Array.isArray(mNode?.['fileMotorIds']) ? mNode['fileMotorIds'].filter((id): id is string => typeof id === 'string') : undefined}
                     maxMotorLengthM={motorLengthLimit(mNode)}
                     selectedLabel={mm?.label ?? ''}
+                    replacementExId={changedExMounts.get(m.id!) ?? undefined}
+                    exLibraryMissing={changedExMounts.get(m.id!) === null}
                     beginSelection={label => beginMotorChoice(m.id!, label)}
                     onQuickPickFailure={text => setQuickPickFailure({ mountId: m.id!, text: noteText(text) })}
                     quickPickFailure={quickPickFailure?.mountId === m.id ? quickPickFailure?.text : undefined}
