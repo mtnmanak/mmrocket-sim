@@ -11,8 +11,9 @@
   yielded null fin and rocket mass and CG. The nearby 200 mm / 14.4 degree
   case stays finite. If the bridge still reports invalid mass or CG, the app
   refuses the design and names the part when identified by its own mass or CG.
-- **Verification.** Engine and app regressions for the two over-radius cases
-  require a TeaVM rebuild. See the lane report for the finite-case proof.
+- **Verification.** Rebuilt 30 December 2026; the artifact differs only in getFinCantYOffset. Regressions pass (engine 3,
+  app 122). `difftest.mjs`: 2 of 558 lines on Node 24 and 3 on Node 22, the known lines (board DIFFTEST-N22), and the
+  JavaScript values of every differing line are identical with the kernel before this change.
 
 ## TUMBLE-GATE-1: an airframe that turns nose first even broadside does not tumble (2026-12-28)
 
