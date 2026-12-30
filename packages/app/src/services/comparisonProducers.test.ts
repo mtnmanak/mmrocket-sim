@@ -1370,6 +1370,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // The place search table covers the resulting requests and corrections.
     // S7d-1 (Safari 15.4): three of the counted signs were the lookbehinds of regular expressions. No comparison changed.
     'services/openMeteo.ts': reviewedCensus.app['services/openMeteo.ts'] - 1 + 3 - 3,
+    // S3c-6: “under this name” describes the material's storage key. The dialog tests cover a rename and a deletion.
+    'components/MyMaterialsDialog.tsx': reviewedCensus.app['components/MyMaterialsDialog.tsx'] + 1,
     // Dec21:S7a-b10 moves the existing vent comparisons into the shared formatter.
     // The Results vent cases and corrupt Cd print case cover the same boundaries.
     'services/runDisplay.ts': 2,
@@ -1479,7 +1481,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // at and after separation, separation before, at and after the charge, and a flight of each.
     // CDX1-NAMES-1: the unchecked-name notice compares with the motor list.
     // App.save covers it. The case fit moved with the shared CDX1 name matcher.
-    'services/rasaeroFile.ts': 309,
+    // Lane B covers negative and zero transition fin dimensions, omitted negative drag
+    // area, and the reported capped stage mass in the RASAero import tests.
+    'services/rasaeroFile.ts': 313,
     // CDX1-STAGE-1: in a design an older version opened, a separation delay above zero, and the ignition before or after it.
     // cdx1StagingCheck.test covers separation at 0 s, ignition before it, exactly at it and after it. No flight changed.
     'services/cdx1StagingCheck.ts': 7,
@@ -1529,7 +1533,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // RECOVERY-CHARGES-1 counts the component-id filter for charge marks. It does not compare physical quantities.
     // OR-EXPR-1: + 8, the markup of the <datatypes> block that carries desktop's custom expressions. No figure compared.
     // Row 227 reads the per-motor choice on the delay leaf. digestPick.test covers its round trip.
-    'services/orkFile.ts': 580,
+    // Lane B coalesces wind selector replay and distinguishes readable nozzle exits.
+    // The XML shape, wind-order and nozzle fallback cases are covered by the ORK tests.
+    'services/orkFile.ts': 579,
     // OR-EXPR-1: the entry limit and the text lengths of desktop's custom expressions. documentExpressions.test
     // covers each length and the 100-entry limit. No measured pair.
     'services/documentExpressions.ts': 3,
@@ -1626,7 +1632,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // rocksimFile.m3c.test covers the cut records, conversions and staging. No new flight threshold.
     // S1b-b4 / Claude D5 and D8 use mount occupancy and receipt sample counts.
     // rocksimFile.m3c and orkFile.closure cover these display and identity checks.
-    'services/rocksimFile.ts': 355,
+    // Lane B covers zero and negative transition fin dimensions and the two automatic
+    // ring-bore cases in rocksimFile.audit.test and formatLoss.test.
+    // S13a-5-3 names the ring's outside diameter cap. The payload-tube round trip checks the capped bore.
+    'services/rocksimFile.ts': 360,
     'services/runConfiguration.ts': reviewedCensus.app['services/runConfiguration.ts'] + 1,
     'services/statedGuides.ts': 3,
     'services/rocksimMotorEvidence.ts': 3,
@@ -1660,7 +1669,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 3 - 1 + 1 + 1 + 4 + 1,
     'services/motorMatch.ts': 11,
     // v0.276: the nested-mass note names the setting that decides. Same condition, one more sentence. preflightAudit.test holds the text.
-    'services/preflightAudit.ts': reviewedCensus.app['services/preflightAudit.ts'] + 1,
+    // BX26-12 adds two geometry comparisons. preflightAudit.test covers a different radius and wall.
+    'services/preflightAudit.ts': reviewedCensus.app['services/preflightAudit.ts'] + 1 + 2,
+    // S1a-g4 names the limit on stored warning characters. The ORK tests cover both sides of the document budget.
+    'services/storedWarnings.ts': reviewedCensus.app['services/storedWarnings.ts'] + 1,
     'components/WindProfile.tsx': reviewedCensus.app['components/WindProfile.tsx'] + 1,
     // W3H S4a-g3 reuses the unit-aware limit text for restored and edited
     // rail-button dimensions. numericFieldRules.test pins both paths at the bounds.

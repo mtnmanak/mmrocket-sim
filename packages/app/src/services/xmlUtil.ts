@@ -110,7 +110,7 @@ export function decodeXml(bytes: Uint8Array, checkNames?: string): { xml: string
       return decodeWithRepairNote(bytes, decoder, checkNames);
     }
   }
-  return decodeUtf8(bytes, checkNames);
+  return decodeUtf8(bytes, checkNames, false, label);
 }
 
 /** The comment opener must be fully consumed before looking for its close. */
@@ -190,7 +190,8 @@ function decodeWindows1252(bytes: Uint8Array): string {
   return runtime1252 ? runtime1252.decode(bytes) : decodeWithTable(bytes);
 }
 
-function decodeUtf8(bytes: Uint8Array, checkNames = 'Check the part and material names.', hasEncodingHint = false): { xml: string; note?: string } {
+function decodeUtf8(bytes: Uint8Array, checkNames = 'Check the part and material names.', hasEncodingHint = false,
+  unusableLabel?: string): { xml: string; note?: string } {
   try {
     return { xml: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
   } catch {
@@ -201,7 +202,8 @@ function decodeUtf8(bytes: Uint8Array, checkNames = 'Check the part and material
       xml,
       note: `${n.toLocaleString('en-US')} character${n === 1 ? '' : 's'} in this file could not be read and `
         + `${n === 1 ? 'was' : 'were'} replaced`
-        + (hasEncodingHint ? ' while reading it as UTF-8. ' : ' — it is not UTF-8 and does not say which encoding it uses. ')
+        + (unusableLabel ? ` while reading it as UTF-8. The declared encoding “${unusableLabel}” could not be used. `
+          : hasEncodingHint ? ' while reading it as UTF-8. ' : ' — it is not UTF-8 and does not say which encoding it uses. ')
         + checkNames,
     };
   }

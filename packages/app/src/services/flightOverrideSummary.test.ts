@@ -3,6 +3,9 @@ import { OrkRocket, type ComponentNode, type MotorSpec } from '@online-openrocke
 import type { DeploymentTuple, FlightTree, IgnitionTuple, MountMotor } from '../model/design.js';
 import { describeFlightOverrides, describeRecordedOverride, ignitionOverrideFliesDifferently, overrideFliesDifferently, recordFlightOverrides } from './flightOverrideSummary.js';
 import { testMotor } from './autoDelay.testSupport.js';
+import { runConfigurationHeading } from './runConfiguration.js';
+import { runsToTable } from './simStore.js';
+import type { SimRun } from './simReport.js';
 
 const own: DeploymentTuple = { deployEvent: 'altitude', deployAltitude: 91.44, deployDelay: 0 };
 const flown: DeploymentTuple = { ...own, deployEvent: 'ejection' };
@@ -87,6 +90,16 @@ describe('launch override summary', () => {
     expect(describeFlightOverrides(staged, { ignitions: { mount: { event: 'never', delay: 5 } } },
       { mount: motor }, 'Club', 'm')).toBeNull();
   });
+  it('S13a-12-5 omits the warning when the mount already waits for a plugged booster', () => {
+    const staged = structuredClone(tree);
+    staged.components[0]!.children = [{ type: 'innertube', id: 'upper', motorMount: true }];
+    staged.ignitionDefaults = { upper: { event: 'ejectioncharge', delay: 0 } };
+    const overrides = { ignitions: { upper: { event: 'never' as const, delay: 0 } } };
+    const motors = { upper: testMotor(false, 5), mount: testMotor(false, Infinity) };
+    expect(describeFlightOverrides(staged, overrides, motors, null, 'm')).toBeNull();
+    expect(describeFlightOverrides(staged, overrides, { ...motors, mount: testMotor(false, 5) }, null, 'm'))
+      .not.toBeNull();
+  });
   it.each(['burnout', 'ejectioncharge'] as const)('Dec21:S7f-b4 discloses when a %s override has no source stage', event => {
     const tuple = { event, delay: 2 };
     const overrides = { ignitions: { mount: tuple } };
@@ -97,6 +110,11 @@ describe('launch override summary', () => {
     const summary = describeFlightOverrides(tree, overrides, mounts, null, 'm')!;
     for (const text of [summary.text, summary.shortText]) expect(text).toContain('does not ignite because no lower stage supplies this event');
     expect(summary.records[0]?.flies).toEqual(tuple);
+    expect(summary.records[0]).toMatchObject({ unlit: 'no-source' });
+    const run = { flightConfig: 'Test', flightOverrides: summary.records } as SimRun;
+    expect(runConfigurationHeading(run, 'm')).toContain('no lower stage supplies this event');
+    const table = runsToTable([run]);
+    expect(table.rows[0]?.[table.headers.indexOf('Overrides')]).toContain('no lower stage supplies this event');
     expect(describeFlightOverrides(withSource, overrides, { ...mounts, source: testMotor(false, 3) }, null, 'm')?.text)
       .toContain('ignites at Lower stage');
   });
@@ -209,8 +227,10 @@ describe('launch override summary', () => {
   it.each(['automatic', 'launch', 'burnout', 'ejectioncharge'] as const)('LW4 retains active ignition delay for %s', event => {
     const defaults = structuredClone(tree);
     defaults.components[0]!.children = [defaults.components[1]!.children!.pop()!];
+    defaults.components[1]!.children!.push({ type: 'innertube', id: 'lower', motorMount: true });
     defaults.ignitionDefaults = { mount: { event, delay: 0 } };
-    expect(describeFlightOverrides(defaults, { ignitions: { mount: { event, delay: 2 } } }, { mount: motor }, null, 'm')).not.toBeNull();
+    expect(describeFlightOverrides(defaults, { ignitions: { mount: { event, delay: 2 } } },
+      { mount: motor, lower: testMotor(false, 3) }, null, 'm')).not.toBeNull();
   });
   it.each(['LAUNCH', 'EJECTION_CHARGE', 'BURNOUT', 'NEVER', ' AUTOMATIC '])('LW4 folds ignition event %s like the flight runner', event => {
     const defaults = { ...tree, ignitionDefaults: { mount: { event: event.trim().toLowerCase().replaceAll('_', '') as IgnitionTuple['event'], delay: 2 } } };
@@ -221,16 +241,17 @@ describe('launch override summary', () => {
     const defaults: FlightTree = { components: kind === 'flat' ? [mount] : [
       { type: 'stage', id: 'top', children: kind === 'upper' ? [mount] : [] },
       { type: 'stage', id: 'bottom', children: kind === 'parallel' ? [{ type: 'parallelstage', id: 'strap', children: [mount] }]
-        : kind === 'bottom' ? [mount] : [{ type: 'bodytube', id: 'bottom-body' }] },
+        : kind === 'bottom' ? [mount] : [{ type: 'bodytube', id: 'bottom-body', motorMount: true }] },
     ], ignitionDefaults: { mount: { event: 'automatic', delay: 1 } } };
     const event = kind === 'upper' ? 'ejectioncharge' : 'launch';
-    expect(describeFlightOverrides(defaults, { ignitions: { mount: { event, delay: 1 } } }, { mount: motor }, null, 'm') !== null)
+    const motors = { mount: motor, 'bottom-body': testMotor(false, 3) };
+    expect(describeFlightOverrides(defaults, { ignitions: { mount: { event, delay: 1 } } }, motors, null, 'm') !== null)
       .toBe(kind === 'upper');
     // Equality must not depend on which spelling is the component default.
     expect(describeFlightOverrides({ ...defaults, ignitionDefaults: { mount: { event, delay: 1 } } },
-      { ignitions: { mount: { event: 'automatic', delay: 1 } } }, { mount: motor }, null, 'm') !== null).toBe(kind === 'upper');
-    expect(describeFlightOverrides(defaults, { ignitions: { mount: { event, delay: 2 } } }, { mount: motor }, null, 'm')).not.toBeNull();
-    expect(describeFlightOverrides(defaults, { ignitions: { mount: { event: event === 'launch' ? 'ejectioncharge' : 'launch', delay: 1 } } }, { mount: motor }, null, 'm')).not.toBeNull();
+      { ignitions: { mount: { event: 'automatic', delay: 1 } } }, motors, null, 'm') !== null).toBe(kind === 'upper');
+    expect(describeFlightOverrides(defaults, { ignitions: { mount: { event, delay: 2 } } }, motors, null, 'm')).not.toBeNull();
+    expect(describeFlightOverrides(defaults, { ignitions: { mount: { event: event === 'launch' ? 'ejectioncharge' : 'launch', delay: 1 } } }, motors, null, 'm')).not.toBeNull();
   });
   it('LW5 warns when retained strap-ons eject after the lower core separates', () => {
     const mount = (id: string): ComponentNode => ({ type: 'innertube', id, motorMount: true,
@@ -284,10 +305,11 @@ describe('launch override summary', () => {
       }
     }
     const overrides = { ignitions: { 'upper-mount': { event: 'ejectioncharge' as const, delay: 0 } } };
-    const summary = describeFlightOverrides(defaults, overrides, { 'upper-mount': motor }, null, 'm');
+    const loaded = { ...motor, spec };
+    const summary = describeFlightOverrides(defaults, overrides, { 'upper-mount': loaded, 'lower-mount': loaded, 'strap-mount': loaded }, null, 'm');
     expect(summary).not.toBeNull();
     expect(summary!.first).toEqual({ id: 'upper-mount', family: 'ignition' });
-  }, 60_000);
+  }, 30_000);
   it('omits absent, equal, deleted and wrong-family entries', () => {
     expect(describeFlightOverrides(tree, {}, {}, '[F67C-9]', 'ft')).toBeNull();
     expect(describeFlightOverrides(tree, { deployments: { a: own, gone: flown, mount: flown } }, {}, null, 'ft')).toBeNull();

@@ -289,7 +289,8 @@ export function componentTable(
         mult * (lineParts.has(n.type) ? lineInstanceCount(n) : 1),
         coveredBy ? '' : mass,
         info && section != null && (covers || section > info.mass * mult + 1e-9) ? uiMass(section) : '',
-        info ? uiLen(info.cgX) : '',
+        info && (!['stage', 'parallelstage', 'podset'].includes(n.type) || numOpt(n, 'overrideCGX') !== undefined)
+          ? uiLen(info.cgX) : '',
         ...fieldCells,
         surface ? material('surfaceMaterialName') : '', surface ? density('surfaceDensity') : '',
         lineMaterial, line ? density('lineDensity') : '',

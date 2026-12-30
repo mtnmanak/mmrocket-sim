@@ -160,12 +160,12 @@ it('goes on looking when the worker ends or is too busy to answer during a downl
   expect(open).not.toHaveBeenCalled();
 });
 
-it('asks once more when the first answer took longer than a second', async () => {
-  const page = live(null);
+it.each([true, false])('S11-b2 asks once more before claiming readiness, online=%s', async online => {
+  const page = live(null, online);
   start();
   await page.pass(1000);
   // Nothing tells it from a worker of before the protocol: the entries are counted.
-  expect(store.getSnapshot()).toMatchObject({ kind: 'ready', detail: expect.stringContaining('1 precache entries') });
+  expect(store.getSnapshot()).toEqual({ kind: 'unknown' });
   page.answer = { ready: false, repairing: true };
   await page.pass(10_000);
   expect(store.getSnapshot()).toMatchObject(MISSING);
@@ -176,7 +176,7 @@ it('asks a worker from before the protocol twice, not for ever', async () => {
   start();
   await page.pass(3_600_000);
   expect(page.asked).toHaveLength(2);
-  expect(store.getSnapshot()).toMatchObject({ kind: 'ready' });
+  expect(store.getSnapshot()).toEqual({ kind: 'unknown' });
   await page.back();
   await page.pass(3_600_000);
   expect(page.asked).toHaveLength(4);
@@ -393,7 +393,7 @@ it('J6 notices a removed precache on return without a direct recheck', async () 
   sw.controller = controller;
   start();
   await settle();
-  expect(store.getSnapshot().kind).toBe('ready');
+  expect(store.getSnapshot().kind).toBe('unknown');
   entries.mockResolvedValue([]);
   win.dispatchEvent(new Event('pageshow'));
   await settle();
@@ -435,17 +435,20 @@ describe('offline copy status', () => {
     expect(keys).not.toHaveBeenCalled();
   });
 
-  it('recognizes a later load without another offline-ready callback', async () => {
+  it('S7d-3 leaves a populated legacy cache unverified without a readiness answer', async () => {
     sw.controller = controller;
     start();
     await settle();
-    expect(store.getSnapshot()).toMatchObject({ kind: 'ready', detail: expect.stringContaining('1 precache entries') });
+    expect(store.getSnapshot()).toEqual({ kind: 'unknown' });
     expect(open).toHaveBeenCalledWith(precacheCacheName(scope));
   });
 
   it('checks when the worker takes control, and clears readiness when control is lost', async () => {
+    live({ ready: true });
+    const worker = sw.controller;
+    sw.controller = null;
     start();
-    sw.controller = controller;
+    sw.controller = worker;
     sw.dispatchEvent(new Event('controllerchange'));
     await settle();
     expect(store.getSnapshot().kind).toBe('ready');
@@ -468,7 +471,7 @@ describe('offline copy status', () => {
   it('rejects an empty precache and notices removal on a subsequent check', async () => {
     sw.controller = controller;
     await store.recheck();
-    expect(store.getSnapshot().kind).toBe('ready');
+    expect(store.getSnapshot().kind).toBe('unknown');
     entries.mockResolvedValue([]);
     await store.recheck();
     expect(offlineStatusText(store.getSnapshot())).toBe('Offline copy not available — download missing');
@@ -498,7 +501,7 @@ describe('offline copy status', () => {
   });
 
   it('a failed update registration still recognizes an existing offline copy', async () => {
-    sw.controller = controller;
+    live({ ready: true });
     start();
     options.onRegisterError?.('offline');
     await settle();

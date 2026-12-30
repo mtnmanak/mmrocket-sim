@@ -69,6 +69,7 @@ export function stableJson(value: unknown): string {
   const pending: Token[] = [{ value }];
   const chunks: string[] = [];
   const ancestors = new WeakSet<object>();
+  const numberArrays = new WeakMap<object, string>();
   while (pending.length) {
     const token = pending.pop()!;
     if ('text' in token) {
@@ -85,6 +86,19 @@ export function stableJson(value: unknown): string {
       continue;
     }
     if (ancestors.has(current)) throw new TypeError('Cannot serialize a cyclic value');
+    if (Array.isArray(current)) {
+      let encoded = numberArrays.get(current);
+      if (encoded === undefined && Object.keys(current).length === current.length
+        && current.every((item: unknown, i: number) => Object.hasOwn(current, i) && typeof item === 'number')) {
+        const numbers = current as number[];
+        encoded = `[${numbers.map(n => JSON.stringify(Number.isFinite(n) ? n : String(n))).join(',')}]`;
+        numberArrays.set(current, encoded);
+      }
+      if (encoded !== undefined) {
+        chunks.push(encoded);
+        continue;
+      }
+    }
     ancestors.add(current);
     if (Array.isArray(current)) {
       chunks.push('[');

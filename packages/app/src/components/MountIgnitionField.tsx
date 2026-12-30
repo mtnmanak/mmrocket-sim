@@ -59,7 +59,7 @@ export function MountIgnitionField({ mountId, mountName, ownerKey, own, override
     {override
       ? <Note as="p" tier={differs ? 'caution' : 'information'} className="comp-stats">
         Ignition: <strong>overridden here</strong> — {describe(override)}; own setting: {ownText}
-        {differs ? '.' : ' (flies the same as the own setting).'}
+        {differs ? '.' : '. The stored override does not change this flight.'}
       </Note>
       : <p className="comp-stats">Ignition: uses the mount's own setting — {ownText}.</p>}
     {overrideLabel !== null && <FlightScopeChoice scope={scope} overrideLabel={overrideLabel} onChange={setScope}

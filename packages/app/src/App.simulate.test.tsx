@@ -648,7 +648,7 @@ describe('RASAero import note uses the effective choice', () => {
     await waitFor(() => shownName(host) === 'Aero note', 'RASAero open');
     const note = notes.fileNote?.text ?? '';
     if (label) {
-      expect(note.match(/author turned Modified Barrowman off/g)).toHaveLength(1);
+      expect(note.match(/Modified Barrowman is off in this file/g)).toHaveLength(1);
       expect(note).toContain(`When this import began, the app’s aerodynamics model was ${label}.`);
     } else expect(note).not.toContain('Modified Barrowman');
     expect(select.value).toBe(selectedBefore);

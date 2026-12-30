@@ -51,10 +51,10 @@ export function createOfflineStatusStore() {
 
   let nextLook: ReturnType<typeof setTimeout> | undefined;
   let looks = { repairing: 0, waiting: 0 };
-  /** Without a connection there is nothing to look for: its return is an event of its own. */
-  function lookLater(phase: keyof typeof LOOK_AGAIN_MS): void {
+  /** A silent worker gets a second local readiness check even while offline. */
+  function lookLater(phase: keyof typeof LOOK_AGAIN_MS, silent = false): void {
     clearTimeout(nextLook);
-    if (navigator.onLine === false) return;
+    if (navigator.onLine === false && !silent) return;
     if (phase === 'waiting') looks.repairing = 0;
     const delays = LOOK_AGAIN_MS[phase];
     nextLook = setTimeout(() => { void recheck(); }, delays[Math.min(looks[phase]++, delays.length - 1)]);
@@ -74,6 +74,7 @@ export function createOfflineStatusStore() {
     let next: OfflineStatus;
     let empty: ServiceWorkerRegistration | undefined;
     let again = false;
+    let silent = false;
     try {
       const sw = navigator.serviceWorker;
       if (!sw) {
@@ -97,7 +98,8 @@ export function createOfflineStatusStore() {
           }
           // A worker from before the protocol, or one that was slow with its first answer: ask once more.
           again = looks.waiting === 0;
-          next = copy.ready ? readyStatus(controller, copy.detail) : downloadMissing(controller, copy.detail);
+          silent = true;
+          next = copy.ready ? { kind: 'unknown' } : downloadMissing(controller, copy.detail);
           if (!copy.ready) empty = reg;
         }
       }
@@ -109,7 +111,7 @@ export function createOfflineStatusStore() {
     if (ticket !== generation) return;
     onChecked?.(next, empty);
     publish(next);
-    if (again) lookLater('waiting');
+    if (again) lookLater('waiting', silent);
   }
 
   function start(register: Register, onRegisteredSW: Registered,

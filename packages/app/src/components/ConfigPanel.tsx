@@ -159,8 +159,9 @@ export function ConfigPanel({ configs, activeConfigId, hasMotors, tree, motors, 
         }} />}
     </div>
     {noSaved !== null && <p className="comp-stats">{noSaved}</p>}
-    <p id={summaryId} className="comp-stats">{summary?.shortText ?? (active || working
-      ? "Uses every part's own setting." : "No configuration: the parts' own settings, with no motors")}</p>
+    <p id={summaryId} className="comp-stats">{summary?.shortText ?? (hasOverrides
+      ? 'Overrides are stored, but none of them changes this flight.'
+      : active || working ? "Uses every part's own setting." : "No configuration: the parts' own settings, with no motors")}</p>
     {hasOverrides && <button ref={resetButton} className="file-btn" onClick={() => setResetting(true)}>
       Reset every override {resetScope}
     </button>}

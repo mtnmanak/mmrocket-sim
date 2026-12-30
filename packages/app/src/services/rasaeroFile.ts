@@ -54,6 +54,8 @@ import { parseXml, preflightXml, xmlLocalName, type XmlElement } from './xmlPars
 import type { FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple } from '../model/design.js';
 import type { LayeredOrkFlightConfig, LayeredOrkImportResult } from './orkFile.js';
 import { overrideFor, resolveFlightState, sparsify } from './flightState.js';
+import { separationTuple } from './flightOverrideText.js';
+import { overrideFliesDifferently } from './flightOverrideSummary.js';
 import { repairImportedFinOutline } from './importFinOutline.js';
 import { degreesFromRadians, radiansFromDegrees } from './fileAngles.js';
 
@@ -552,13 +554,12 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
   }
   const units = opts?.units ?? { ...INITIAL_UNITS, altitude: opts?.distanceUnit ?? INITIAL_UNITS.altitude };
   const altitudeUnit = units.altitude;
-  // Only an explicit False states the author's intent; missing or malformed
-  // values must not be mistaken for switching the model off.
+  // Only an explicit False says the file has the model switched off.
   if (text(design, ':scope > ModifiedBarrowman')?.toLowerCase() === 'false'
       && opts?.aeroChoice !== undefined && opts.aeroChoice !== 'eb') {
-    cautionNote(notes, 'I23.aero-model', 'The file’s author turned Modified Barrowman off. '
+    cautionNote(notes, 'I23.aero-model', 'Modified Barrowman is off in this file. '
       + `When this import began, the app’s aerodynamics model was ${AERO_NAME[opts.aeroChoice]}. `
-      + 'Choose Classic Extended Barrowman to match the author’s setting; importing changes no aerodynamics setting.');
+      + 'Classic Extended Barrowman matches this setting. Importing leaves the app’s aerodynamics setting as it was.');
   }
   // Which decimal separator the file uses (cdx1Decimal): the one that most of its number fields have. Free text decides nothing, and a
   // file whose only commas could part thousands ("1,500") is not one with a decimal comma: its number stays unreadable and is reported.
@@ -655,6 +656,10 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
       position: { method: 'bottom', offset: rootChord - locIn / IN },
     };
     if (onTransition) {
+      if (height <= 0) cautionNote(notes, 'I04.limits',
+        `Fins on “${noteField(nameOr(parentNode, 'Transition'))}”: Span is ${noticeQuantity('length', height, units)}, which gives no usable fin. Check the fin shape before flying.`);
+      if (tipChord < 0) cautionNote(notes, 'I04.limits',
+        `Fins on “${noteField(nameOr(parentNode, 'Transition'))}”: TipChord is ${noticeQuantity('length', tipChord, units)}. The fin opens as a triangle. Check fin geometry before flying.`);
       // A zero tip chord (an ordinary triangular/delta fin, and RASAero's
       // default) would repeat the tip point. The kernel refuses that zero-length
       // edge as a self-intersection, so the build dies (with "Unknown format
@@ -718,7 +723,10 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
    */
   const readProtuberances = (el: XmlElement, tube: ComponentNode, name: string): void => {
     const IN2 = IN * IN; // in² per m²
-    const add = (areaIn2: number, dragClass: string, angleDeg: number, label: string) => {
+    const add = (prot: XmlElement, field: string, dragClass: string, angleDeg: number, label: string) => {
+      const areaIn2 = num(prot, field, 0);
+      if (areaIn2 < 0) cautionNote(notes, 'I03.hardware',
+        `“${noteField(name)}”: ${field} is negative. The protuberance was omitted, so its drag was omitted too. Check the hardware before flying.`);
       if (!(areaIn2 > 0)) return;
       const side = Math.sqrt(areaIn2 / IN2);
       const node: ComponentNode = {
@@ -735,10 +743,10 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
       (tube.children ??= []).push(node);
     };
     for (const prot of Array.from(el.querySelectorAll(':scope > Protuberance'))) {
-      add(num(prot, 'StreamlinedNoBaseDrag', 0), 'streamlined', 0, 'Protuberance (streamlined)');
-      add(num(prot, 'StreamlinedWithBaseDrag', 0), 'streamlinedbase', 0, 'Protuberance (with base drag)');
+      add(prot, 'StreamlinedNoBaseDrag', 'streamlined', 0, 'Protuberance (streamlined)');
+      add(prot, 'StreamlinedWithBaseDrag', 'streamlinedbase', 0, 'Protuberance (with base drag)');
       for (const i of [1, 2] as const) {
-        add(num(prot, `InclinedPlate${i}FrontalArea`, 0), 'plate',
+        add(prot, `InclinedPlate${i}FrontalArea`, 'plate',
           num(prot, `InclinedPlate${i}Angle`, 0), `Protuberance (flat plate ${i})`);
       }
     }
@@ -1411,7 +1419,8 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
   const simNumbers = new Map<string, number>();
   const unattached = new Set<string>();
   const unreadableEngines = new Set<string>();
-  const sims = Array.from(doc.querySelectorAll('SimulationList > Simulation'));
+  const lists = Array.from(design.parentElement?.querySelectorAll(':scope > SimulationList') ?? []);
+  const sims = lists.flatMap(list => Array.from(list.querySelectorAll(':scope > Simulation')));
   const simulationOrdinals = new Map(sims.map((sim, i) => [sim, i + 1]));
   /*
    * NOZZLE EXIT DIAMETER — RASAero keeps it in TWO places and flies with one.
@@ -1704,10 +1713,10 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
     if (stage && m !== null) stage['nozzleExitDiameter'] = m;
   }
 
-  // ---- measured launch weight + CG -> stage mass/CG overrides ----
+  // ---- stated launch weight + CG -> stage mass/CG overrides ----
   /*
    * `<SustainerLaunchWt>` / `<SustainerCG>` and their Booster1/Booster2 twins
-   * are the author's OWN as-flown numbers. We used to read them only to print
+   * are the file's stated as-flown numbers. We used to read them only to print
    * a note saying they were NOT applied, and fly the fabricated 2 mm-wall mass
    * distribution instead: over the 42-file TRF corpus that put 36 of the 39
    * files carrying a weight at under HALF their own stated loaded weight
@@ -1852,6 +1861,7 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
     /** Per-stage note fragments for what actually landed, and why anything didn't. */
     const massDetail: (string | undefined)[] = [];
     const cgDetail: (string | undefined)[] = [];
+    const overrideCgM: (number | undefined)[] = [];
     const skipped: string[] = [];
     /** Stages whose stated weight was applied WITH an unidentified motor still in
      *  it — nothing is mounted there, so the figure is right for what flies, but
@@ -2105,6 +2115,7 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
           motorless.push(weightApplied ? 'Its stated CG includes that motor too.' : `${asStated(`CG of ${inTxt(cg[i])}`)}it still includes that motor.`);
         }
         if (m) backedOut = true;
+        overrideCgM[i] = stageCg;
         cgDetail[i] = `CG ${inTxt(stageCg)}${i > 0 ? ' from its own front' : ''}`;
       }
     }
@@ -2123,7 +2134,7 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
       }
       return [s.id!, snapshot];
     }));
-    return { values, massDetail, cgDetail, skipped, motorless, noMotorNamed, overrideMassKg, backedOut, catalogueStandIns };
+    return { values, massDetail, cgDetail, skipped, motorless, noMotorNamed, overrideMassKg, overrideCgM, backedOut, catalogueStandIns };
   };
   // Keep each simulation's cautions beside its figures, so a later switch
   // cannot silently install a rejected weight (audit 2026-10-11, S1c-3).
@@ -2232,17 +2243,23 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
     }
     const prediction = simNr === undefined ? undefined : storedPrediction(simNr);
     if (prediction) configNotes.push(prediction);
-    const { massDetail, cgDetail, overrideMassKg, catalogueStandIns } = figures;
+    const { massDetail, cgDetail, overrideMassKg, overrideCgM, catalogueStandIns } = figures;
     if (stages.length <= 3 && stages.every((_, i) => overrideMassKg[i] !== undefined && cgDetail[i] !== undefined)) {
       configNotes.push(`RASAero designs carry no material or wall data — walls default to ${noticeQuantity('length', 0.002, units, { preserveSmall: false })}, but every stage’s `
-        + 'mass and CG come from the simulation’s measured launch weight below, so the wall default '
+        + 'mass and CG come from the launch weight and CG stated in the simulation, so the wall default '
         + 'does not drive the numbers.');
     } else {
       cautionNote(configNotes, 'I22.default-walls',
         `RASAero designs carry no material or wall data — walls default to ${noticeQuantity('length', 0.002, units, { preserveSmall: false })}; review masses before trusting the numbers.`);
     }
     const appliedParts = stages.flatMap((st, i) => {
-      const bits = [massDetail[i], cgDetail[i]].filter((s): s is string => s !== undefined);
+      const captured = figures.values[st.id!]?.overrideMass;
+      const mass = massDetail[i] && captured !== undefined && captured !== overrideMassKg[i]
+        ? `${lbTxt(captured)} applied (file calculation: ${massDetail[i]})` : massDetail[i];
+      const capturedCg = figures.values[st.id!]?.overrideCGX;
+      const cg = cgDetail[i] && capturedCg !== undefined && capturedCg !== overrideCgM[i]
+        ? `CG ${inTxt(capturedCg)}${i > 0 ? ' from its own front' : ''} applied (file calculation: ${cgDetail[i]})` : cgDetail[i];
+      const bits = [mass, cg].filter((s): s is string => s !== undefined);
       return bits.length > 0 ? [`${noteField(nameOr(st, `Stage ${i + 1}`))} ${bits.join(', ')}`] : [];
     });
     if (appliedParts.length > 0) {
@@ -2264,20 +2281,25 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
     const sources = nozzleSource.get(candidate?.id ?? 'design') ?? [];
     const nozzles = candidate?.nozzles ?? openingNozzles;
     const fromSim: string[] = [];
+    const excluded: string[] = [];
     const fromDesign: string[] = [];
+    const sourceSim = simNr === undefined ? nozzleSim : sims[simNr - 1];
     let positive = false;
     for (const [i, src] of sources.entries()) {
       const st = stages[i];
       const m = st?.id !== undefined ? nozzles[st.id] : undefined;
       if (!src || !st || m == null) continue;
       positive ||= m > 0;
-      (src === 'sim' ? fromSim : fromDesign).push(`${noteField(nameOr(st, `Stage ${i + 1}`))} ${m === 0 ? 'OFF' : inTxt(m)}`);
+      const list = src === 'design' ? fromDesign
+        : i > 0 && sourceSim && !boosterIncluded(sourceSim, i) ? excluded : fromSim;
+      list.push(`${noteField(nameOr(st, `Stage ${i + 1}`))} ${m === 0 ? 'OFF' : inTxt(m)}`);
     }
-    if (fromSim.length > 0 || fromDesign.length > 0) {
+    if (fromSim.length || fromDesign.length || excluded.length) {
       const parts: string[] = [];
       const motorlessSimNr = nozzleSim ? simulationOrdinals.get(nozzleSim) : undefined;
       const nozzleSimTxt = motorlessSimNr === undefined ? simTxt : `simulation ${motorlessSimNr}`;
       if (fromSim.length > 0) parts.push(`${fromSim.join(', ')} from ${nozzleSimTxt} (the value RASAero flies with)`);
+      for (const exit of excluded) parts.push(`${exit} stored in ${nozzleSimTxt}, but RASAero does not fly this stage`);
       if (fromDesign.length > 0) {
         parts.push(`${fromDesign.join(', ')} from the Design tab`
           + (candidate || nozzleSim ? `, because ${nozzleSimTxt} has no positive exit` : ' (this file carries no simulation)'));
@@ -2294,7 +2316,7 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
       const effects = !positive ? '' : ' While a stage’s motor burns, a positive exit both '
         + 'trims base drag and adjusts thrust from the published sea-level curve, as in RASAero. '
         + 'The correction can raise thrust below standard sea-level pressure or lower it above standard sea-level pressure (Rogers '
-        + 'Kbf and Supersonic models only); set the stage’s Nozzle exit diameter to 0, or fly Classic '
+        + 'Kbf, Auto, Supersonic and Hybrid); set the stage’s Nozzle exit diameter to 0, or fly Classic '
         + 'Extended Barrowman, to use the published curve and power-off drag; blank stays automatic.';
       configNotes.push(`Nozzle exit diameter: ${parts.join('; ')}.${effects}`
         + `${differs ? ' Other simulations in this file carry their own — switching '
@@ -2878,7 +2900,6 @@ export function cdx1SurfaceFinish(tree: RocketTree): { surface: string; note: st
   const hasCustom = parts.some(n => surfaceRoughnessOf(n) !== undefined);
   const surfaceKey = (n: ComponentNode): string => {
     const finish = finishOf(n);
-    if (!hasCustom) return finish; // Keep the preset-only area vote used by older saves.
     const roughness = surfaceRoughnessOf(n);
     return roughness === undefined ? FINISH_TO_SURFACE[finish]! : nearestCdx1Surface(roughness);
   };
@@ -2918,9 +2939,8 @@ export function cdx1SurfaceFinish(tree: RocketTree): { surface: string; note: st
     totals.set(finish, (totals.get(finish) ?? 0) + (Number.isFinite(wetted) ? wetted : 0));
   }
   // Stable ties keep the first represented finish; an empty design uses normal.
-  const chosen = [...totals].reduce((best, entry) => entry[1] > best[1] ? entry : best,
+  const surface = [...totals].reduce((best, entry) => entry[1] > best[1] ? entry : best,
     [FINISH_TO_SURFACE[DEFAULT_SURFACE_FINISH]!, -1] as [string, number])[0];
-  const surface = hasCustom ? chosen : FINISH_TO_SURFACE[chosen] ?? chosen;
   const reopenedRoughness = PAINT_ROUGHNESS_M[surface]
     ?? presetSurfaceRoughness(SURFACE_TO_FINISH[surface] ?? DEFAULT_SURFACE_FINISH);
   const different = parts.filter(n => {
@@ -3089,6 +3109,14 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
     const override = chute.id ? overrideFor(overrides.deployments, chute.id) : undefined;
     if (override && sparsify(deploymentTuple(chute), override)) {
       notes?.push(`“${noteField(nameOr(chute, 'Parachute'))}”: the parachute's own setting is not kept; the file carries the configuration's.`);
+    }
+  }
+  for (const booster of asStageNodes(tree).slice(1)) {
+    const override = booster.id ? overrideFor(overrides.separations, booster.id) : undefined;
+    const own = separationTuple(booster);
+    const defaults = { separationEvent: 'ejection', separationDelay: 0, separationAltitude: 200 };
+    if (override && overrideFliesDifferently(own, override) && overrideFliesDifferently(own, defaults)) {
+      notes?.push(`“${noteField(nameOr(booster, 'Booster'))}”: the booster’s own separation setting is lost on save.`);
     }
   }
   motors = exportIgnitions(tree, motors, overrides);

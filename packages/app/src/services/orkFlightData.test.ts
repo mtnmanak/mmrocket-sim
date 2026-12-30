@@ -2,7 +2,7 @@
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import { delayMountsOf, solveAutoDelays } from './autoDelaySolver.js';
 import { labelMotor } from './motorLabels.testSupport.js';
-import { mountMotorFromDb } from './motorMatch.js';
+import { matchImportedMotor, mountMotorFromDb } from './motorMatch.js';
 import { describe, expect, it } from 'vitest';
 import { flightDataForExport, flownAutoDelays, importedSummaryRuns, planSummaryImport, preserveImportedFlightSummaries, summaryImportCounts, summaryDocument, summaryOf, type FlightDataForExportInput } from './orkFlightData.js';
 import { addRuns, appendImportedRuns, deleteRun, restoreRun, loadRuns, runCapNote, runsEvictedByLastWrite, runsUnsavedByLastWrite } from './simStore.js';
@@ -22,7 +22,7 @@ import { MOTOR_DB } from './motorDb.js';
 import { restoreMotorLabels } from './motorLabels.js';
 import { withAuto } from './mountDelayEdits.js';
 import { simulateDesign } from './simulateDesign.js';
-import { applyCatalogueCurveChoice } from './thrustcurve.js';
+import { applyCatalogueCurveChoice, bundledOnlyFetchSpec } from './thrustcurve.js';
 
 /**
  * SIX INDEPENDENT REFUSAL RULES, none of which had a test until this function
@@ -392,6 +392,36 @@ describe('RES-1c imported configuration identity', () => {
     ({ id: 'c1', name: null, isDefault: true, motors, deployments: {}, separations: {} });
   const sim = (name: string, status?: string) => ({ name, configId: 'c1', data: { maxAltitude: 123 },
     ...(status ? { status } : {}) });
+
+  it.each([false, true])('S1a-3 and S1a-b4 use the flown designation with a substituted motor (existing row %s)', existing => {
+    const reopened = importOrk(exportOrk({ name: 'Imported', activeConfigId: 'c1', launch: DEFAULT_CONDITIONS,
+      tree: { components: [{ type: 'stage', children: [{ type: 'bodytube', id: 'm1', motorMount: true }] }] },
+      motors: { m1: ref('C6') },
+      configs: [{ ...unnamed({ m1: ref('C6') }), motors: { m1: ref('C6') } }],
+      flightData: { c1: { ...sim('Flight').data, aeroModel: 'classic' } },
+    }));
+    const mount = Object.keys(reopened.configs[0]!.motors)[0]!;
+    const [old] = importedSummaryRuns({ ...reopened, configs: [] }, []);
+    const plan = planSummaryImport(reopened, existing ? [old!] : [], [{
+      ...CONFIG, name: null, motors: { [mount]: { ...MOTOR, meta: { ...MOTOR.meta, manufacturer: 'AeroTech' } } },
+    }]);
+    expect((existing ? plan.updatedRuns : plan.runs)[0]).toMatchObject({ flightConfig: '[C6]', importedConfigVerified: true });
+  });
+
+  it.each([false, true])('round 2 S1a-3 and S1a-b4 retain the file label for an ambiguous motor (legacy %s)', async existing => {
+    const source = { ...ref('H255'), manufacturer: 'Cesaroni', diameter: 0.029, length: 0 };
+    const { motor, openNote } = await matchImportedMotor(source, { fetchSpec: bundledOnlyFetchSpec, exMotors: [] });
+    expect(openNote).toMatch(/another motor matches|other motors match/i);
+    expect(motor?.spec.designation).toContain('229H255');
+    expect(motor?.meta.orkMotorId).toBe(motor?.meta.motorId);
+    const imported = { name: 'Imported', configs: [unnamed({ m1: source })],
+      storedSimulations: [sim('Flight', 'uptodate')] };
+    const [old] = importedSummaryRuns({ ...imported, configs: [] });
+    const plan = planSummaryImport(imported, existing ? [old!] : [],
+      [{ ...CONFIG, name: null, motors: { m1: motor! } }]);
+    expect((existing ? plan.updatedRuns : plan.runs)[0])
+      .toMatchObject({ flightConfig: '[H255]', importedConfigVerified: true });
+  });
 
   it('records an unnamed matched configuration under its motor-derived label, never the simulation name', () => {
     localStorage.clear();

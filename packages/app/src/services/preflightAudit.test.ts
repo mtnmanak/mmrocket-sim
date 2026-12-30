@@ -441,15 +441,20 @@ describe('computed mass evidence is read-only', () => {
 it('Dec21:BX-6 exempts only the zero override on a RockSim base extension behind a weighed cone', () => {
   const behind = (cone: Record<string, unknown>, tube: Record<string, unknown>) => {
     const tree = design(part({ overrideMass: 0, ...tube }));
-    tree.components[0]!.children!.unshift({ type: 'nosecone', id: 'cone', name: 'Nose', length: 0.1, aftRadius: 0.02, ...cone } as ComponentNode);
+    tree.components[0]!.children!.unshift({ type: 'nosecone', id: 'cone', name: 'Nose', length: 0.1, aftRadius: 0.02, thickness: 0.001, ...cone } as ComponentNode);
     return tree;
   };
   const ratio = (tree: RocketTree) => preflightAudit(tree, masses).findings.filter(f => f.kind === 'mass-ratio' && f.part.id === 'body').length;
   const extension = behind({ overrideMass: 0.9 }, { rktBaseExtension: true });
   expect(ratio(extension)).toBe(0);
   // A .ork round trip keeps the name and the zero, not the mark.
-  expect(ratio(behind({ overrideMass: 0.9 }, { name: 'Nose base extension' }))).toBe(0);
+  const legacy = { name: 'Nose base extension', outerRadius: 0.02, position: { method: 'top', offset: 0 } };
+  expect(ratio(behind({ overrideMass: 0.9 }, legacy))).toBe(0);
+  expect(ratio(behind({ overrideMass: 0.9, name: 'Renamed cone' }, legacy))).toBe(0);
   expect(ratio(behind({ overrideMass: 0.9 }, { name: 'Payload bay' }))).toBe(1);
+  expect(ratio(behind({ overrideMass: 0.9 }, { ...legacy, name: 'Avionics base extension', outerRadius: 0.025 }))).toBe(1);
+  expect(ratio(behind({ overrideMass: 0.9 }, { ...legacy, position: { method: 'top', offset: 0.05 } }))).toBe(1);
+  expect(ratio(behind({ overrideMass: 0.9 }, { ...legacy, thickness: 0.003 }))).toBe(1);
   // With the cone back on its computed weight, the extension's weight is missing.
   expect(ratio(behind({}, { rktBaseExtension: true }))).toBe(1);
   expect(ratio(updateNode(extension, 'body', { overrideMass: 0.001 }))).toBe(1);

@@ -63,7 +63,7 @@ it('C-F2-4 uses singular inference copy and omits zero inference copy', () => {
   expect(capped.notes.join('\n')).not.toContain('were inferred');
 });
 it.each(['parachute', 'streamer'])('C-F2-2 cautions on bare lower-stage %s defaults, without repeating on reopen', tag => {
-  const r = importOrk(file(`<${tag}><deployevent>lowerstageseparation</deployevent><deploymentconfiguration configid="a"><deployevent>lowerstageseparation</deployevent></deploymentconfiguration></${tag}>`, config('a')));
+  const r = importOrk(file(`<${tag}><deployevent>lowerstageseparation</deployevent><deploymentconfiguration configid="a"><deployevent>LowerStageSeparation</deployevent></deploymentconfiguration></${tag}>`, config('a')));
   const bare = importOrk(file(`<${tag}><deployevent>lowerstageseparation</deployevent></${tag}>`));
   for (const imported of [r, bare]) {
     expect(imported.notes.filter(n => n.includes('deployment event lowerstageseparation'))).toHaveLength(1);

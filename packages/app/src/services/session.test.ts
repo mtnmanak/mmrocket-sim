@@ -1948,6 +1948,34 @@ const exMounted = () => {
   const ex = definition();
   return mountMotorFromDb(exToDbEntry(ex), exToMotorSpec(ex, 5), 5, { event: 'automatic', delay: 0 }, { exMotorId: ex.motorId });
 };
+it('S1a-1 strips extra metadata from an older autosaved wind profile before the next save', () => {
+  const provenance = { kind: 'ork', extra: 'x'.repeat(70000) };
+  const launch = { ...DEFAULT_CONDITIONS, windLevels: [{ altitude: 0, speed: 3, direction: 0 }], windProfileSource: provenance };
+  localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), launch }));
+  const restored = loadSession()!;
+  expect(restored.launch?.windProfileSource).toEqual({ kind: 'ork' });
+  saveSessionDebounced(restored);
+  flushSession();
+  expect(JSON.parse(localStorage.getItem('online-openrocket.session.v1')!).launch.windProfileSource).toEqual({ kind: 'ork' });
+});
+it('S1d-1 drops a stated nozzle exit wider than its case from working and saved motors and references', () => {
+  const motor = exMounted();
+  const diameter = motor.spec.diameter;
+  const wide = { ...motor, meta: { ...motor.meta, statedNozzleExitM: diameter + 0.01 } };
+  const valid = { ...motor, meta: { ...motor.meta, statedNozzleExitM: diameter - 0.001 } };
+  const ref = { designation: motor.spec.designation, diameter, statedNozzleExitM: diameter + 0.01 };
+  localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(),
+    mountMotors: { wide, valid }, unmatchedRefs: { missing: ref },
+    savedConfigs: [{ id: 'c', name: 'C', motors: { wide }, unmatchedRefs: { missing: ref } }],
+  }));
+  const restored = loadSession()!;
+  expect(restored.mountMotors?.wide?.meta.statedNozzleExitM).toBeUndefined();
+  expect(restored.mountMotors?.valid?.meta.statedNozzleExitM).toBe(diameter - 0.001);
+  expect(restored.savedConfigs?.[0]?.motors.wide?.meta.statedNozzleExitM).toBeUndefined();
+  expect(restored.unmatchedRefs?.missing?.statedNozzleExitM).toBeUndefined();
+  expect(restored.savedConfigs?.[0]?.unmatchedRefs?.missing?.statedNozzleExitM).toBeUndefined();
+  expect(noteKinds(restored).filter(kind => kind === 'caution:I11.motor-nozzle-exit-too-wide')).toHaveLength(1);
+});
 it('HF2 final bounds pad readings in current and legacy session locations', () => {
   const bad = { ...exMounted(), padMassKg: 1e20 };
   localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(),

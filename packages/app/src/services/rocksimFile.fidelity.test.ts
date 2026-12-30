@@ -142,6 +142,8 @@ describe('RockSim shroud line count (audit 2026-10-11, S1b-5)', () => {
   });
   it.each(['', '<ShroudLineCount>bad</ShroudLineCount>'])('keeps defaults for absent or unreadable counts: %s', count => {
     const r = importRkt(chute(count));
-    expect(r.tree.components[0]!.children![0]!.children![0]!['lineCount']).toBeUndefined();
+    const node = r.tree.components[0]!.children![0]!.children![0]!;
+    expect(node['lineCount']).toBeUndefined();
+    expect(node['lineLength']).toBeCloseTo(0.45, 10);
   });
 });

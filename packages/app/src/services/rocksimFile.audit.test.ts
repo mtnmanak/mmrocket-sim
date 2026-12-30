@@ -2,6 +2,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { OrkRocket, resetEngine, type ComponentNode } from '@online-openrocket/engine';
 import { exportRkt, importRkt } from './rocksimFile.js';
+import { exportOrk, importOrk } from './orkFile.js';
+import { preflightAudit, readAuditMasses } from './preflightAudit.js';
 import { KERNEL_DEFAULT_FIN_POINTS } from '../tree/kernelDefaults.js';
 import { engineTree } from '../tree/treeModel.js';
 import { parseXml, type XmlElement } from './xmlParse.js';
@@ -16,6 +18,50 @@ const all = (nodes: ComponentNode[]): ComponentNode[] => nodes.flatMap(n => [n, 
 const named = (r: ReturnType<typeof importRkt>, name: string) => all(r.tree.components).find(n => n.name === name)!;
 
 describe('RockSim audit regressions', () => {
+  it.each([[0, 0], [0, -30], [1, 0], [1, -30]])('A1025:52 warns about transition fin shape %i with span %i mm', (shape, span) => {
+    const fins = `<FinSet><Name>Short fins</Name><ShapeCode>${shape}</ShapeCode><SemiSpan>${span}</SemiSpan></FinSet>`;
+    const opened = importRkt(xml('').replace('</Stage3Parts>',
+      `<Transition><Name>Tail</Name><Len>50</Len><FrontDia>100</FrontDia><RearDia>50</RearDia><AttachedParts>${fins}</AttachedParts></Transition></Stage3Parts>`));
+    expect(named(opened, 'Short fins').type).toBe('freeformfinset');
+    expect(opened.noteTiers?.some(note => note.tier === 'caution' && /Short fins.*SemiSpan.*no usable fin/.test(note.text))).toBe(true);
+  });
+  it.each([-30, 0])('S1c-b8 sibling reports a negative RockSim transition tip chord (%s)', tip => {
+    const fins = `<FinSet><Name>Tail fins</Name><TipChord>${tip}</TipChord><SemiSpan>30</SemiSpan></FinSet>`;
+    const opened = importRkt(xml('').replace('</Stage3Parts>',
+      `<Transition><Name>Tail</Name><Len>50</Len><FrontDia>100</FrontDia><RearDia>50</RearDia><AttachedParts>${fins}</AttachedParts></Transition></Stage3Parts>`));
+    expect(opened.noteTiers?.some(note => note.tier === 'caution' && /Tail fins.*TipChord.*triangle/.test(note.text))).toBe(tip < 0);
+  });
+  it('round 2 BX26-12 recognizes a weighed RockSim extension after ORK reopen and cone rename', () => {
+    const original = importRkt(xml('').replace('<Stage3Parts>', `<Stage3Parts><NoseCone>
+      <Name>Cone</Name><Len>100</Len><BaseDia>100</BaseDia><WallThickness>1</WallThickness>
+      <ConstructionType>1</ConstructionType><BaseExtensionLen>50</BaseExtensionLen>
+      <UseKnownMass>1</UseKnownMass><KnownMass>25</KnownMass></NoseCone>`));
+    expect(named(original, 'Cone base extension')).toMatchObject({ rktBaseExtension: true, overrideMass: 0 });
+    const { tree } = importOrk(exportOrk({ name: original.name, tree: original.tree }));
+    const [cone, extension] = tree.components[0]!.children!;
+    expect(extension).toMatchObject({ name: 'Cone base extension', overrideMass: 0 });
+    expect(extension?.['rktBaseExtension']).toBeUndefined();
+    cone!.name = 'Renamed';
+    expect(preflightAudit(tree, readAuditMasses(tree)).findings.some(f => f.kind === 'mass-ratio' && f.part.id === extension!.id))
+      .toBe(false);
+  });
+
+  it('S1b-b1 retains a stated parachute line length without a line count', () => {
+    const opened = importRkt(xml('<Parachute><Name>Recovery</Name><ShroudLineLen>450</ShroudLineLen></Parachute>'));
+    expect(named(opened, 'Recovery')['lineLength']).toBe(0.45);
+    expect(named(opened, 'Recovery')['lineCount']).toBeUndefined();
+  });
+  it('A1118:p14 counts surviving mass objects after cluster reconstruction', () => {
+    const opened = importRkt(xml(''));
+    opened.tree.components[0]!.children![0]!.children = [{
+      type: 'innertube', name: 'Cluster', id: 'cluster', motorMount: true, cluster: '4-ring',
+      outerRadius: 0.012, thickness: 0.001, length: 0.1,
+      children: [{ type: 'masscomponent', name: 'Weight', length: 0.02, mass: 0.01 }],
+    }];
+    const reopened = importRkt(exportRkt({ name: opened.name, tree: opened.tree }));
+    expect(all(reopened.tree.components).filter(node => node.type === 'masscomponent')).toHaveLength(1);
+    expect(reopened.notes.join('\n')).toContain('1 mass object placed at the exact point');
+  });
   it.each(['FinSet', 'CustomFinSet', 'TubeFinSet'])('includes the retained host in the lexical %s refusal count', tag => {
     const file = xml(`<${tag}/>`
       .repeat(MAX_DESIGN_PARTS + 1));
@@ -134,13 +180,34 @@ describe('RockSim audit regressions', () => {
     const notes: string[] = [];
     const saved = exportRkt({ name: first.name, tree: first.tree, notes });
     expect(notes.join('\n')).toMatch(/Solid ring.*solid centering ring.*inside diameter 0.*automatic hole/);
-    expect(notes.join('\n')).toContain('reopens with a hole sized to the motor tube. Save as .ork to keep it solid.');
+    expect(notes.join('\n')).toContain('reopens with an automatic hole sized by the widest overlapping inner tube, up to the ring’s outside diameter. Save as .ork to keep it solid.');
     const reopened = importRkt(saved);
     const ring = named(reopened, 'Solid ring');
     expect(ring['innerRadius']).toBeUndefined();
     resetEngine();
     expect(OrkRocket.buildTree(engineTree(reopened.tree)).componentInfo(ring.id!).mass)
       .toBeCloseTo(Math.PI * (0.049 ** 2 - 0.015 ** 2) * 0.002 * 680, 12);
+  });
+
+  it('round 2 S13a-5-3 identifies an overlapping payload tube and the ring diameter cap', () => {
+    const opened = importRkt(xml(`<Ring><Name>Solid ring</Name><UsageCode>0</UsageCode><OD>30</OD><Len>2</Len></Ring>
+      <BodyTube><Name>Payload tube</Name><OD>40</OD><ID>38</ID><Len>100</Len><IsInsideTube>1</IsInsideTube></BodyTube>`));
+    const ring = named(opened, 'Solid ring');
+    ring['innerRadius'] = 0;
+    const notes: string[] = [];
+    const saved = exportRkt({ name: opened.name, tree: opened.tree, notes });
+    expect(notes.join('\n')).toContain('widest overlapping inner tube, up to the ring’s outside diameter');
+    const reopened = importRkt(saved);
+    expect(exportRkt({ name: reopened.name, tree: reopened.tree })).toMatch(/<Name>Solid ring<\/Name>[\s\S]*?<OD>30<\/OD>\s*<ID>30<\/ID>/);
+  });
+
+  it('S13a-5-3 explains how a solid centering ring reopens without a tube through it', () => {
+    const first = importRkt(xml('<Ring><Name>Solid ring</Name><UsageCode>0</UsageCode><OD>98</OD><ID>30</ID><Len>2</Len></Ring>'));
+    named(first, 'Solid ring')['innerRadius'] = 0;
+    const notes: string[] = [];
+    const back = importRkt(exportRkt({ name: first.name, tree: first.tree, notes }));
+    expect(named(back, 'Solid ring')['innerRadius']).toBeUndefined();
+    expect(notes.join('\n')).toContain('It stays solid until a tube passes through it.');
   });
 
   it.each(['<!-- example <![CDATA[ -->', '<!--> <![CDATA[ -->', '<!---> <![CDATA[ -->',

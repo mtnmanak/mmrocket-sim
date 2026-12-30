@@ -162,6 +162,48 @@ it('applies an update by itself only after the questions to the old worker are a
   await vi.waitFor(() => expect(s.worker.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'SKIP_WAITING' }));
 });
 
+it.each(['manual', 'automatic'])('S7d-2 rechecks %s takeover after a pending worker question', async mode => {
+  vi.useFakeTimers();
+  const automatic = mode === 'automatic';
+  let answer!: () => void;
+  const question = trackWorkerQuestion(new Promise<void>(resolve => { answer = resolve; }));
+  const s = setup({ waiting: true, untouched: automatic });
+  let allowed = true;
+  if (!automatic) await s.store.applyUpdate(() => allowed);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(s.store.getSnapshot().applying).toBe(true);
+  allowed = false;
+  s.isUntouched.mockReturnValue(false);
+  answer();
+  await question;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(s.worker.postMessage).not.toHaveBeenCalled();
+  expect(s.store.getSnapshot()).toMatchObject({ kind: 'ready', applying: false });
+  await s.store.applyUpdate();
+  expect(s.worker.postMessage).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])('S11-g2 clears interrupted reload state when a first installation finishes (claims the page %s)', async claims => {
+  const s = setup({ first: true, installing: true });
+  let finish!: () => void;
+  s.reg.update.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+  let allowed = true;
+  const check = s.store.applyUpdate(() => allowed);
+  allowed = false;
+  finish();
+  await check;
+  expect(s.store.getSnapshot().kind).toBe('downloading');
+  s.reg.installing = null;
+  if (claims) {
+    s.container.controller = s.worker;
+    s.changeController();
+  } else {
+    s.worker.change('redundant');
+  }
+  expect(s.store.getSnapshot()).toMatchObject({ kind: claims ? 'idle' : 'failed', applying: false, reloadRequired: false });
+  expect(s.reload).not.toHaveBeenCalled();
+});
+
 it('gives the new worker its five seconds after the wait for open questions', async () => {
   vi.useFakeTimers();
   const s = setup({ waiting: true });
@@ -809,7 +851,7 @@ describe('round 3 lifecycle guards', () => {
     finish();
     await check;
     if (timing === 'after') {
-      expect(s.store.getSnapshot()).toMatchObject({ kind: 'downloading', reloadRequired: true });
+      expect(s.store.getSnapshot()).toMatchObject({ kind: 'downloading', reloadRequired: false });
       failInstallation();
     }
     expect(s.store.getSnapshot()).toMatchObject({ kind: 'failed', applying: false, reloadRequired: false });

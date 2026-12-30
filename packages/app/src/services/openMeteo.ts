@@ -416,9 +416,11 @@ export function estimatedCloudBaseM(temperatureC: number | null | undefined, dew
 /** Missing aloft values do not discard usable surface weather. Units are
  * checked independently because the archive cannot supply these variables. */
 export function readWindsAloft(h: Record<string, unknown>, units: Record<string, unknown>, hour: number, elevation: number): NonNullable<HourSample['windsAloft']> {
+  const hours = Array.isArray(h['time']) ? h['time'].length : undefined;
   const value = (key: string, unit: string): number | null => {
     const a = h[key];
-    return units[key] === unit && Array.isArray(a) ? finiteOrNull(a[hour]) : null;
+    return units[key] === unit && Array.isArray(a) && (hours === undefined || a.length === hours)
+      ? finiteOrNull(a[hour]) : null;
   };
   const levels: NonNullable<HourSample['windsAloft']> = [];
   const add = (altitude: number, suffix: string) => {
@@ -701,6 +703,7 @@ function oneCoordinate(s: string): Coord | null {
  */
 function coordinateList(s: string): Coord[] | null {
   const tokens = s.match(/[+-]?\d+(?:\.\d+)?|[°'"]|[NSEW]|,|\s+|./g) ?? [];
+  const lastMarker = tokens.reduce((last, token, i) => /^[NSEW,]$/.test(token) ? i : last, -1);
   const out: Coord[] = [];
   let cur: { deg: number | null; min: number | null; sec: number | null; hemi: string | null } =
     { deg: null, min: null, sec: null, hemi: null };
@@ -723,15 +726,31 @@ function coordinateList(s: string): Coord[] | null {
       continue;
     }
     if (/^[NSEW]$/.test(tok)) {
+      const separated = /^\s+$/.test(tokens[i - 1] ?? '');
+      const touchesNext = /^\d/.test(tokens[i + 1] ?? '');
       if (cur.deg === null) {
         if (cur.hemi !== null) return null;
         cur.hemi = tok; // a prefix: N40.87
       } else if (cur.hemi !== null) {
-        // The coordinate in hand already had its letter in FRONT (N40.87), so
-        // this one prefixes the next: "N40.87 W119.06".
+        // The first coordinate already has its own prefix.
         if (!flush()) return null;
         cur.hemi = tok;
       } else {
+        // A lone spaced letter can prefix an unsigned coordinate only if the
+        // resulting latitude and longitude are both in range.
+        const spacedNext = /^\s+$/.test(tokens[i + 1] ?? '') && /^\d/.test(tokens[i + 2] ?? '');
+        if (i === lastMarker && separated && (touchesNext || spacedNext)) {
+          const before = tokens.slice(0, i).join('');
+          const after = tokens.slice(i + 1).join('');
+          const suffix = coordinateHalves(before + tok, after);
+          const prefix = coordinateHalves(before, tok + after);
+          if (spacedNext && prefix?.ok && suffix?.ok) return null;
+          if ((touchesNext && !suffix?.ok) || prefix?.ok) {
+            if (!flush()) return null;
+            cur.hemi = tok;
+            continue;
+          }
+        }
         cur.hemi = tok; // a suffix: 40.87N — it closes the coordinate
         if (!flush()) return null;
       }
@@ -764,6 +783,12 @@ function coordinateList(s: string): Coord[] | null {
   }
   if (!flush()) return null;
   return out;
+}
+
+function coordinateHalves(before: string, after: string): ParsedCoordinates | null {
+  const a = oneCoordinate(before);
+  const b = oneCoordinate(after);
+  return a && b ? assign(a, b) : null;
 }
 
 /** Two read coordinates as (latitude, longitude), by their letters or their order. */
@@ -851,6 +876,7 @@ export const SEARCH_COPY = {
 
 function coordinateShape(text: string): 'pair' | 'prefix' | null {
   const pair = withoutGpsAltitude(text.replace(/[()[\]]/g, '').trim());
+  if (/^[+-]?\d+\s*[NSEW]\s*[+-]?\d+$/i.test(pair)) return 'pair';
   if (/^[\d\sNSEW.,;+'"°º˚′’‘″”“−/-]+$/i.test(pair)
     && /[.,;°º˚'"′″]/.test(pair) && /\d\D+\d/.test(pair)) return 'pair';
 
@@ -962,7 +988,8 @@ function isCompassStreetAddress(text: string): boolean {
  * US comma retry is the second). A postal code with no country is refused
  * BEFORE any request — Open-Meteo would silently pick one country's match.
  */
-export async function searchPlace(text: string, countryCode: string | undefined, o: FetchOpts = {}): Promise<SearchOutcome> {
+export async function searchPlace(text: string, countryCode: string | undefined,
+  o: FetchOpts & { onRequest?: () => void } = {}): Promise<SearchOutcome> {
   const q = text.trim();
   if (q === '') return { kind: 'none', message: SEARCH_COPY.nothing };
   const c = parseCoordinates(q);
@@ -978,6 +1005,7 @@ export async function searchPlace(text: string, countryCode: string | undefined,
   }
   const digits = isDigitsOnly(q);
   if (digits && !countryCode) return { kind: 'none', message: SEARCH_COPY.pickCountry };
+  o.onRequest?.();
   let found = await fetchGeocode(q, countryCode, o);
   const retry = countryCode === 'US' && found.length === 0 && !streetAddress ? usCommaRetry(q) : null;
   if (retry !== null) found = await fetchGeocode(retry, countryCode, o);

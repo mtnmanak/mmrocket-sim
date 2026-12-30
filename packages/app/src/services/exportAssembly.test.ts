@@ -15,7 +15,11 @@ import { stageMotors } from './nozzleFollow.js';
 import { PHYSICS_REVISION, motorDataKeyOf, recordedPositionKeys, type SimRun } from './simReport.js';
 import { addExMotors, deleteExMotor, exToMotorSpec, parseEng } from './exMotors.js';
 import { acknowledge } from './warningAck.js';
-import { exportOrk, importOrk } from './orkFile.js';
+import { exportOrk, importOrk, orkNozzleInheritance } from './orkFile.js';
+import { editedConfigNozzles } from './configSync.js';
+import { planConfigSwitch } from './importApply.js';
+import { matchImportedMotor } from './motorMatch.js';
+import { bundledOnlyFetchSpec } from './thrustcurve.js';
 
 const motor = testMotor(true, 4);
 const tree: FlightTree = { name: 'Layers', ignitionDefaults: { a: { event: 'launch', delay: 2 } }, components: [
@@ -83,11 +87,14 @@ describe('Dec21:BX-1 ORK export after reopening', () => {
   const classic = { aeroMode: 'classic' as const, effectiveKbf: false, autoSupersonic: false };
   const assemble = (opened = importOrk(file).tree, loaded = testMotor(true, 9), active = 'A',
     slot = 0, launch = DEFAULT_CONDITIONS, aero: { aeroMode: 'classic'; effectiveKbf: boolean; autoSupersonic: boolean } = classic,
-    refusedMotor?: ReturnType<typeof testMotor>) => {
+    refusedMotor?: ReturnType<typeof testMotor>, otherNozzle?: number) => {
     const mounts = motorMounts(opened);
     const id = mounts[slot]!.id!;
     const owner = config({ motors: { [id]: loaded, ...(refusedMotor ? { [mounts[1]!.id!]: refusedMotor } : {}) } });
-    const other = config({ id: 'B', motors: { [id]: testMotor(false, 3) } });
+    const alternative = testMotor(false, 3);
+    if (otherNozzle !== undefined) alternative.spec.designation = 'Different motor';
+    const other = config({ id: 'B', motors: { [id]: alternative },
+      ...(otherNozzle === undefined ? {} : { nozzles: { [opened.components[0]!.id!]: otherNozzle } }) });
     const mountMotors = active === 'A' ? owner.motors : other.motors;
     const assigned = Object.entries(mountMotors);
     const refusedMountIds = active === 'A' && refusedMotor ? [mounts[1]!.id!] : undefined;
@@ -130,6 +137,74 @@ describe('Dec21:BX-1 ORK export after reopening', () => {
     expect(motor?.delay).toBe(delay);
     expect(Object.values(reopened.configs.find(cfg => cfg.id === 'A')!.motors).map(ref => ref.statedDelay)).toEqual([delay]);
     expect(reopened.storedSimulations?.find(sim => sim.configId === 'A')?.data.maxAltitude).toBe(123);
+  });
+
+  it('S7c-b2 exports an inactive flight with its automatic exit and flown Auto delay', () => {
+    const loaded = testMotor(true, 9);
+    const original = assemble(undefined, loaded);
+    const opened = importOrk(file).tree;
+    const stage = opened.components[0]!;
+    stage['nozzleExitDiameter'] = 0.02;
+    const current = assemble(opened, loaded, 'B', 0, DEFAULT_CONDITIONS, classic, undefined, 0.02);
+    const result = write(current, record(original, loaded, 6));
+    expect(result.reopened.configs.find(cfg => cfg.id === 'A')?.nozzles?.[result.reopened.tree.components[0]!.id!]).toBeNull();
+    expect(result.flown).toEqual({ A: { [current.id]: 6 } });
+    expect(result.reopened.storedSimulations?.find(sim => sim.configId === 'A')?.data.maxAltitude).toBe(123);
+  });
+
+  it.each([false, true])('round 2 S13b-2 and S7c-b2 keep the switched exit on save (live stage has a motor %s)', async withMotor => {
+    const match = async (manufacturer: string) => (await matchImportedMotor({
+      designation: 'C6', manufacturer, diameter: 0.018, length: 0.07, delay: 5,
+    }, { fetchSpec: bundledOnlyFetchSpec, exMotors: [] })).motor!;
+    const [estes, alias] = await Promise.all([match('Estes'), match('Estes Industries')]);
+    expect(estes.meta.motorId).toBeTruthy();
+    expect(alias.meta.motorId).toBe(estes.meta.motorId);
+    const opened = importOrk(file).tree;
+    const stage = opened.components[0]!;
+    const mounts = motorMounts(opened);
+    const id = mounts[0]!.id!;
+    const owner = config({ motors: withMotor ? { [id]: estes } : {} });
+    const other = config({ id: 'B', motors: { [id]: alias } });
+    const exit = 0.01;
+    owner.nozzles = editedConfigNozzles(owner, [owner, other], opened, owner.motors, stage.id!, exit, true);
+    expect(owner.nozzles).toEqual({ [stage.id!]: exit });
+    stage['nozzleExitDiameter'] = exit;
+    const savedConfigs = [owner, other];
+    const switched = planConfigSwitch({ savedConfigs, activeConfigId: 'A', mountMotors: owner.motors, unmatchedRefs: {}, tree: opened },
+      other, { mass: String, length: String });
+    expect(switched.tree.components[0]?.['nozzleExitDiameter']).toBe(exit);
+    const assigned = Object.entries(owner.motors);
+    const launch = DEFAULT_CONDITIONS;
+    const input = flightExportInput({ tree: opened, savedConfigs, activeConfigId: 'A', mountMotors: owner.motors, assigned,
+      mounts, runs: [], detachedOverrides: {}, hardwareDeltaKg: 0, launch, ...classic,
+      provenanceKey: provenanceKeyOf({ tree: opened, physicsKey: physicsKeyOf(opened.components), assigned,
+        hardwareDeltaKg: 0, launch, aero: classic }) });
+    const b = input.configurationState!('B');
+    const otherAssigned = Object.entries(other.motors);
+    const bAsActive = flightExportInput({ tree: switched.tree, savedConfigs, activeConfigId: 'B', mountMotors: other.motors,
+      assigned: otherAssigned, mounts, runs: [], detachedOverrides: {}, hardwareDeltaKg: 0,
+      launch, ...classic, provenanceKey: provenanceKeyOf({ tree: switched.tree, physicsKey: physicsKeyOf(switched.tree.components),
+        assigned: otherAssigned, hardwareDeltaKg: 0, launch, aero: classic }) });
+    const flownB = bAsActive.configurationState!('B');
+    expect.soft(b.designKey).toBe(flownB.designKey);
+    const delayResolution = testResolution(flownB.motors, [5]);
+    delayResolution.mounts[0]!.mountPath = flownB.mountPaths?.get(id);
+    const run = { ...flownB, id: 'fly-b', flightConfigId: 'B', delayResolution,
+      conditionsKey: input.conditionsKey, aeroModel: 'classic', rogersKbf: false, physicsRevision: PHYSICS_REVISION,
+      nozzleStages: ['Stage'], maxAltitude: 123 } as unknown as SimRun;
+    const configs = exportConfigs(savedConfigs, opened, exLibrary);
+    const flightData = flightDataForExport({ ...input, runs: [run] });
+    const reopened = importOrk(exportOrk({ name: 'Layers', tree: opened, motors: configs[0]!.motors,
+      configs, activeConfigId: 'A', launch, flightData }));
+    expect(reopened.configs.find(cfg => cfg.id === 'B')?.nozzles?.[reopened.tree.components[0]!.id!]).toBe(exit);
+    expect(reopened.storedSimulations?.find(sim => sim.configId === 'B')?.data.maxAltitude).toBe(123);
+  });
+
+  it('round 2 S7c-b2 distinguishes legacy EX motors that share a writer placeholder', () => {
+    const legacy = { exMotorId: 'ex:snapshot', manufacturer: 'Maker', designation: 'F50', diameter: 0.029, length: 0.1, delay: 5 };
+    const inherit = orkNozzleInheritance(tree.components[0]!, 0.01, { a: legacy }, true);
+    expect(inherit({ a: { ...legacy } })).toBe(0.01);
+    expect(inherit({ a: { ...legacy, designation: 'F60' } })).toBeNull();
   });
 
   it('Dec26:BX26-1 keeps the result and the flown Auto delay when the saved file states what the design had left open', () => {

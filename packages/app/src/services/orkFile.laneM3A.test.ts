@@ -37,6 +37,18 @@ it('Dec21:S1a-2 describes missing and unnamed fallback configurations', () => {
     + '<designation>C6-5</designation><delay>5</delay></motor></motormount>')).toContain('“[C6-5]”');
 });
 
+it.each(['', '<configid> </configid>'])('round 2 S1a-b7 names a fallback with no configuration (%s)', id => {
+  const fields = configuration('a', 'Alpha') + configuration('b', 'Bravo', 'default="true"');
+  const sim = simulation('a', '<launchrodlength>3</launchrodlength><windaverage>6</windaverage>')
+    .replace('<configid>a</configid>', id);
+  const opened = importOrk(fixture(sim, fields));
+  expect(opened.launch).toMatchObject({ launchRodLengthM: 3, windAverage: 6 });
+  expect(opened.noteTiers?.find(note => note.kind === 'I25.launch-source')?.text)
+    .toContain('simulation “Flight a”, which names no configuration.');
+  expect(importOrk(fixture(sim, configuration('b'))).noteTiers?.some(note => note.kind === 'I25.launch-source'))
+    .toBeFalsy();
+});
+
 it.each([
   ['293.15', '1013.25', 'pressure', 'temperature'],
   ['20', '90000', 'temperature', 'pressure'],

@@ -555,6 +555,8 @@ it('HF2 bounds every RASAero stated launch-weight snapshot', () => {
   expect(masses.length).toBeGreaterThan(0);
   expect(Math.max(...masses)).toBe(1e15);
   expect(loaded.notes.join(' ')).toMatch(/mass.*over the limit/i);
+  expect(loaded.notes.find(n => n.startsWith('Applied from simulation')))
+    .toContain(`${noticeQuantity('mass', 1e15, INITIAL_UNITS)} applied (file calculation:`);
 });
 
 describe('RASAero Modified Barrowman import note', () => {
@@ -567,9 +569,9 @@ describe('RASAero Modified Barrowman import note', () => {
 
   it.each(['kbf', 'auto', 'supersonic', 'hybrid'] as const)('False + %s gives exactly one historical note', (choice) => {
     expect(modelNotes('False', choice)).toEqual([
-      'The file’s author turned Modified Barrowman off. '
+      'Modified Barrowman is off in this file. '
       + `When this import began, the app’s aerodynamics model was ${AERO_NAME[choice]}. `
-      + 'Choose Classic Extended Barrowman to match the author’s setting; importing changes no aerodynamics setting.',
+      + 'Classic Extended Barrowman matches this setting. Importing leaves the app’s aerodynamics setting as it was.',
     ]);
   });
 
@@ -3512,7 +3514,7 @@ describe('RASAero import — nozzle exit diameter, per simulation with the Desig
     expect(note).toContain('raise thrust below standard sea-level pressure or lower it above standard sea-level pressure');
     expect(note).toMatch(/sea-level curve/);
     // Still says which model it applies under, and still says the way out.
-    expect(note).toMatch(/Rogers Kbf and Supersonic/);
+    expect(note).toMatch(/Rogers Kbf, Auto, Supersonic and Hybrid/);
     expect(note).toMatch(/set the stage’s Nozzle exit diameter to 0/);
     expect(note).toContain('blank stays automatic');
     // And still leads with where each value came from.

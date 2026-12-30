@@ -481,6 +481,7 @@ describe('guardPrecache — unregister and reload, once, only where that heals',
       e.caches = env({ entries: 1 }).e.caches;
       e.online = () => online;
       container.controller = {} as ServiceWorker;
+      Object.assign(reg, { active: container.controller });
       container.dispatchEvent(new Event('controllerchange'));
       await swUpdate.applyUpdate();
       expect(unregister).not.toHaveBeenCalled();

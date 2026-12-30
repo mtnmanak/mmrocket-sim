@@ -80,7 +80,7 @@ describe.each(DECODERS)('decodeXml windows-1252 under a %s runtime decoder', (_n
     const doc = (label: string) => Uint8Array.from([...ascii(`<?xml version="1.0" encoding="${label}"?><a>`), 0xe9, ...ascii('</a>')]);
     for (const label of ['utf-16', 'x-no-such-thing']) {
       expect(decodeXml(doc(label))).toEqual({ xml: `<?xml version="1.0" encoding="${label}"?><a>\u{FFFD}</a>`,
-        note: `1 character in this file could not be read and was replaced${NOTE_TAIL}` });
+        note: `1 character in this file could not be read and was replaced while reading it as UTF-8. The declared encoding “${label}” could not be used. Check the part and material names.` });
     }
     expect(decodeXml(doc('utf-8'))).toEqual({ xml: '<?xml version="1.0" encoding="utf-8"?><a>\u{FFFD}</a>',
       note: '1 character in this file could not be read and was replaced while reading it as UTF-8. Check the part and material names.' });
