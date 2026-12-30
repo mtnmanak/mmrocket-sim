@@ -69,8 +69,17 @@ function weighedWithCone(tree: RocketTree, node: ComponentNode): boolean {
   const parent = findParent(tree, node.id!);
   const chain = parent && parent !== 'stage' ? parent.children ?? [] : tree.components;
   const cone = chain[chain.findIndex(n => n.id === node.id) - 1];
-  return cone?.type === 'nosecone' && numOpt(cone, 'overrideMass') !== undefined
-    && (node['rktBaseExtension'] === true || node.name?.endsWith(' base extension') === true);
+  if (cone?.type !== 'nosecone' || numOpt(cone, 'overrideMass') === undefined) return false;
+  if (node['rktBaseExtension'] === true) return true;
+  const aftRadius = numOpt(cone, 'aftRadius');
+  const radius = numOpt(node, 'outerRadius');
+  const expectedWall = cone['filled'] === true ? aftRadius : numOpt(cone, 'thickness') ?? 0;
+  const wall = numOpt(node, 'thickness');
+  const position = node.position?.method.toLowerCase() ?? 'after';
+  return node.name?.endsWith(' base extension') === true
+    && aftRadius !== undefined && radius !== undefined && noticeEqual(radius, aftRadius)
+    && expectedWall !== undefined && wall !== undefined && noticeEqual(wall, expectedWall)
+    && (position === 'top' || position === 'after') && (node.position?.offset ?? 0) === 0;
 }
 function comparableMass(tree: RocketTree, node: ComponentNode): boolean {
   return !!node.id && numOpt(node, 'overrideMass') !== undefined && !weighedWithCone(tree, node)

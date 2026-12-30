@@ -17,6 +17,7 @@ export { summaryOf } from './storedRunIdentity.js';
 import { MAX_RUNS } from './simStore.js';
 import { stripDelay } from './designationText.js';
 import { sameMotorManufacturer } from './motorDb.js';
+import { resolveDbRow } from './motorMatch.js';
 
 /** File-owned evidence, independent of the global history's dedup/cap/Undo.
  * Array position and name identify the source simulation within this document.
@@ -94,9 +95,16 @@ function verifiedConfigLabel(configId: string | null | undefined, status: string
   const substituted = saved && !saved.name && Object.entries(config.motors).some(([id, ref]) => {
     const loaded = ownEntry(saved.motors, id);
     if (!loaded?.spec?.designation) return false;
-    if (loaded.meta?.orkMotorId && loaded.meta.motorId) return loaded.meta.orkMotorId !== loaded.meta.motorId;
+    if (loaded.meta?.orkMotorId && loaded.meta.motorId && loaded.meta.orkMotorId !== loaded.meta.motorId) return true;
+    // An exact embedded id names the file's own motor, including custom labels.
+    if (ref.exMotorId && ref.exMotorId === loaded.meta?.exMotorId) return false;
     const designation = loaded.spec.designation.trim().toLowerCase();
-    return (ref.designation.trim().toLowerCase() !== designation && stripDelay(ref.designation).toLowerCase() !== designation)
+    const fileDesignation = ref.designation.trim().toLowerCase();
+    if (fileDesignation !== designation && stripDelay(fileDesignation).toLowerCase() !== designation) return true;
+    // The importer attaches a note to an uncertain match. Recheck those rows
+    // for ambiguity even when the chosen catalogue spelling matches the file.
+    const match = loaded.openNote && !loaded.meta?.exMotorId && loaded.meta?.motorId ? resolveDbRow(ref).how : null;
+    return Boolean(match?.rivals.length)
       || (loaded.meta?.manufacturer && ref.manufacturer !== 'unknown'
         && loaded.meta.manufacturer !== 'EX' && !sameMotorManufacturer(ref.manufacturer, loaded.meta.manufacturer, ref.designation));
   });

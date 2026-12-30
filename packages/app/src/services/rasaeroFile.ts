@@ -55,6 +55,7 @@ import type { FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple } from
 import type { LayeredOrkFlightConfig, LayeredOrkImportResult } from './orkFile.js';
 import { overrideFor, resolveFlightState, sparsify } from './flightState.js';
 import { separationTuple } from './flightOverrideText.js';
+import { overrideFliesDifferently } from './flightOverrideSummary.js';
 import { repairImportedFinOutline } from './importFinOutline.js';
 import { degreesFromRadians, radiansFromDegrees } from './fileAngles.js';
 
@@ -1418,8 +1419,8 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
   const simNumbers = new Map<string, number>();
   const unattached = new Set<string>();
   const unreadableEngines = new Set<string>();
-  const simList = design.parentElement?.querySelector(':scope > SimulationList');
-  const sims = Array.from(simList?.querySelectorAll(':scope > Simulation') ?? []);
+  const lists = Array.from(design.parentElement?.querySelectorAll(':scope > SimulationList') ?? []);
+  const sims = lists.flatMap(list => Array.from(list.querySelectorAll(':scope > Simulation')));
   const simulationOrdinals = new Map(sims.map((sim, i) => [sim, i + 1]));
   /*
    * NOZZLE EXIT DIAMETER — RASAero keeps it in TWO places and flies with one.
@@ -1860,6 +1861,7 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
     /** Per-stage note fragments for what actually landed, and why anything didn't. */
     const massDetail: (string | undefined)[] = [];
     const cgDetail: (string | undefined)[] = [];
+    const overrideCgM: (number | undefined)[] = [];
     const skipped: string[] = [];
     /** Stages whose stated weight was applied WITH an unidentified motor still in
      *  it — nothing is mounted there, so the figure is right for what flies, but
@@ -2113,6 +2115,7 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
           motorless.push(weightApplied ? 'Its stated CG includes that motor too.' : `${asStated(`CG of ${inTxt(cg[i])}`)}it still includes that motor.`);
         }
         if (m) backedOut = true;
+        overrideCgM[i] = stageCg;
         cgDetail[i] = `CG ${inTxt(stageCg)}${i > 0 ? ' from its own front' : ''}`;
       }
     }
@@ -2131,7 +2134,7 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
       }
       return [s.id!, snapshot];
     }));
-    return { values, massDetail, cgDetail, skipped, motorless, noMotorNamed, overrideMassKg, backedOut, catalogueStandIns };
+    return { values, massDetail, cgDetail, skipped, motorless, noMotorNamed, overrideMassKg, overrideCgM, backedOut, catalogueStandIns };
   };
   // Keep each simulation's cautions beside its figures, so a later switch
   // cannot silently install a rejected weight (audit 2026-10-11, S1c-3).
@@ -2240,7 +2243,7 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
     }
     const prediction = simNr === undefined ? undefined : storedPrediction(simNr);
     if (prediction) configNotes.push(prediction);
-    const { massDetail, cgDetail, overrideMassKg, catalogueStandIns } = figures;
+    const { massDetail, cgDetail, overrideMassKg, overrideCgM, catalogueStandIns } = figures;
     if (stages.length <= 3 && stages.every((_, i) => overrideMassKg[i] !== undefined && cgDetail[i] !== undefined)) {
       configNotes.push(`RASAero designs carry no material or wall data — walls default to ${noticeQuantity('length', 0.002, units, { preserveSmall: false })}, but every stage’s `
         + 'mass and CG come from the launch weight and CG stated in the simulation, so the wall default '
@@ -2253,7 +2256,10 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
       const captured = figures.values[st.id!]?.overrideMass;
       const mass = massDetail[i] && captured !== undefined && captured !== overrideMassKg[i]
         ? `${lbTxt(captured)} applied (file calculation: ${massDetail[i]})` : massDetail[i];
-      const bits = [mass, cgDetail[i]].filter((s): s is string => s !== undefined);
+      const capturedCg = figures.values[st.id!]?.overrideCGX;
+      const cg = cgDetail[i] && capturedCg !== undefined && capturedCg !== overrideCgM[i]
+        ? `CG ${inTxt(capturedCg)}${i > 0 ? ' from its own front' : ''} applied (file calculation: ${cgDetail[i]})` : cgDetail[i];
+      const bits = [mass, cg].filter((s): s is string => s !== undefined);
       return bits.length > 0 ? [`${noteField(nameOr(st, `Stage ${i + 1}`))} ${bits.join(', ')}`] : [];
     });
     if (appliedParts.length > 0) {
@@ -3109,7 +3115,7 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
     const override = booster.id ? overrideFor(overrides.separations, booster.id) : undefined;
     const own = separationTuple(booster);
     const defaults = { separationEvent: 'ejection', separationDelay: 0, separationAltitude: 200 };
-    if (override && sparsify(own, override) && sparsify(own, defaults)) {
+    if (override && overrideFliesDifferently(own, override) && overrideFliesDifferently(own, defaults)) {
       notes?.push(`“${noteField(nameOr(booster, 'Booster'))}”: the booster’s own separation setting is lost on save.`);
     }
   }

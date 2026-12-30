@@ -19,6 +19,18 @@ import { nozzleForMountedEx, publishedExitSync } from './nozzleDb.js';
 import { rocketDisplayName } from './fileName.js';
 import { loadExMotorIdentities } from './exMotors.js';
 
+/** Use the same installed motor id as stageMotors when carrying a typed exit into another configuration. */
+function exportMotorSet(input: Parameters<typeof orkMotorSet>[0]): ReturnType<typeof orkMotorSet> {
+  const motors = orkMotorSet(input);
+  for (const [id, record] of Object.entries(input.records)) {
+    if (!Object.hasOwn(motors, id)) continue;
+    const identity = record.meta?.motorId ?? record.meta?.exMotorId;
+    // The ID guides inheritance inside the writer and stays out of the exported motor payload.
+    if (identity) Object.defineProperty(motors[id]!, 'nozzleMotorId', { value: identity });
+  }
+  return motors;
+}
+
 /** One synchronous snapshot for Save, share and the flight-data bundle.
  * Route-specific callbacks and save bookkeeping remain with the caller. */
 export function prepareOrkExport(input: {
@@ -65,7 +77,7 @@ export function exportMotorsMap(input: {
 }, flown: FlownAutoDelays = {}): Record<string, OrkExportMotor> {
   const { assigned, unmatchedRefs, tree, activeConfigId, exLibrary } = input;
   // Loaded motors first: on a tied primary, keep the pad mass shown on its card.
-  const motors = orkMotorSet({ records: Object.fromEntries(assigned), refs: unmatchedRefs, tree, flown,
+  const motors = exportMotorSet({ records: Object.fromEntries(assigned), refs: unmatchedRefs, tree, flown,
     configKey: activeConfigId ?? '', exLibrary, first: 'records' });
   const loaded = new Set(assigned.map(([id]) => id));
   for (const [id, motor] of Object.entries(motors)) {
@@ -102,12 +114,13 @@ export function flightExportInput(input: ExportFlightState, hardwareCache: Expor
   const sharedNozzles = nozzleStages(tree).filter(stage => stage.id && ownedNozzles.has(stage.id)
     && (boundedNozzleDiameter(stage['nozzleExitDiameter']) ?? 0) > 0);
   const exLibrary = memoizeExLibrary(loadExMotorIdentities);
-  const written = sharedNozzles.length ? orkMotorSet({
+  const written = sharedNozzles.length ? exportMotorSet({
     records: Object.fromEntries(assigned), refs: input.unmatchedRefs, tree, flown: {},
     configKey: activeConfigId ?? '', exLibrary, first: 'records',
   }) : {};
+  const fromSavedConfig = savedConfigs.some(config => config.id === activeConfigId);
   const inherited = sharedNozzles.map(stage => ({ id: stage.id!,
-    from: orkNozzleInheritance(stage, boundedNozzleDiameter(stage['nozzleExitDiameter']), written) }));
+    from: orkNozzleInheritance(stage, boundedNozzleDiameter(stage['nozzleExitDiameter']), written, fromSavedConfig) }));
   const ownerTrees = new Map<string, FlightTree>();
   const ownerTree = (cfg: SavedConfig): FlightTree => {
     const cached = ownerTrees.get(cfg.id);
@@ -115,7 +128,7 @@ export function flightExportInput(input: ExportFlightState, hardwareCache: Expor
     const missing = inherited.filter(stage => !Object.hasOwn(cfg.nozzles ?? {}, stage.id));
     let projected = cfg;
     if (missing.length) {
-      const ownerMotors = orkMotorSet({ records: cfg.motors, refs: cfg.unmatchedRefs, tree, flown: {},
+      const ownerMotors = exportMotorSet({ records: cfg.motors, refs: cfg.unmatchedRefs, tree, flown: {},
         configKey: cfg.id, exLibrary, first: 'refs', ignitions: { ...tree.ignitionDefaults, ...cfg.ignitions } });
       const automatic = missing.filter(stage => stage.from(ownerMotors) === null).map(stage => [stage.id, null]);
       projected = { ...cfg, nozzles: { ...cfg.nozzles, ...Object.fromEntries(automatic) } };
@@ -222,7 +235,7 @@ export function exportConfigs(
     ...(c.stageActiveness ? { stageActiveness: c.stageActiveness } : {}),
     ...(c.motorLoadoutRefusal ? { motorLoadoutRefusal: c.motorLoadoutRefusal } : {}),
     ...(c.statedGuides ? { statedGuides: c.statedGuides } : {}),
-    motors: orkMotorSet({ records: c.motors, refs: c.unmatchedRefs, tree, flown, configKey: c.id, exLibrary: lookupExLibrary, first: 'refs',
+    motors: exportMotorSet({ records: c.motors, refs: c.unmatchedRefs, tree, flown, configKey: c.id, exLibrary: lookupExLibrary, first: 'refs',
       ignitions: { ...tree.ignitionDefaults, ...c.ignitions } }),
     ...(c.ignitions ? { ignitions: c.ignitions } : {}),
     ...(c.deployments ? { deployments: c.deployments } : {}),

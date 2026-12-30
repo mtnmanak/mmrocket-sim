@@ -180,6 +180,8 @@ const levelWind = '<wind model="multilevel" altituderef="agl"><windlevel altitud
 it.each([
   [levelWind + averageWind, 2],
   [averageWind + levelWind, 12],
+  [levelWind + averageWind.replace('average', 'Average'), 12],
+  [levelWind + levelWind.replace('multilevel', 'MultiLevel').replace('speed="12"', 'speed="8"'), 12],
   ['<windmodeltype>MultiLevel</windmodeltype>' + levelWind + averageWind, 2],
   ['<windmodeltype>Average</windmodeltype>' + averageWind + levelWind, 12],
 ])('S1a-b3 uses the last wind selector in %s', (conditions, speed) => {
@@ -198,11 +200,62 @@ it('S1a-1 projects wind provenance before saving it again', () => {
 
 const warningBlock = (json: string) => `<simwarnings version="1">${json}</simwarnings>`;
 const warningsIn = (blocks: string) => '<aeromodel>classic</aeromodel><flightdata maxaltitude="123"/>' + blocks;
-it('S1a-b9 keeps a readable stop warning when the next setter is a JSON object', () => {
+it.each(['{}', '[{}]'])('S1a-b9 keeps a readable stop warning when the next setter is %s', invalid => {
   const good = warningBlock('[{"key":"SIM_ABORT","message":"Stopped early"}]');
-  const opened = importOrk(fixture(tube(''), configuration('a'), simulation('a', '', warningsIn(good + warningBlock('{}')))));
+  const opened = importOrk(fixture(tube(''), configuration('a'), simulation('a', '', warningsIn(good + warningBlock(invalid)))));
   expect(opened.storedSimulations?.[0]?.data.simWarnings).toEqual([{ key: 'SIM_ABORT', message: 'Stopped early' }]);
   expect(opened.notes.join('\n')).toContain('The previous readable warnings were kept.');
+});
+
+it.each([false, true])('round 2 S1a-g4 names the document budget and accepts an empty list (critical warnings %s)', hasCritical => {
+  const ordinary = Array.from({ length: 900 }, () => ({ key: 'Ordinary', message: 'a'.repeat(250) }));
+  const critical = [
+    { key: 'SIM_ABORT', message: 'Stopped on the pad' },
+    { key: 'INCOMPLETE_FLIGHT', message: 'The flight was incomplete' },
+    { key: 'CriticalOne', priority: 'HIGH', message: 'First high-priority warning' },
+    { key: 'CriticalTwo', priority: 'HIGH', message: 'Second high-priority warning' },
+  ];
+  const withWarnings = (rows: unknown[]) => simulation('a', '', warningsIn(warningBlock(JSON.stringify(rows))));
+  const opened = importOrk(fixture(tube(''), configuration('a'),
+    withWarnings(ordinary).repeat(4) + withWarnings([...ordinary, ...(hasCritical ? critical : [])]) + withWarnings([])));
+  const summaries = opened.storedSimulations!;
+  expect(summaries[4]!.data.simWarnings).toEqual([
+    ...(hasCritical ? critical : []), expect.objectContaining({ key: 'StoredWarningsUnavailable' }),
+  ]);
+  if (!hasCritical) expect(opened.notes.join('\n')).toContain('No warning details were kept.');
+  expect(summaries[5]!.data.simWarnings).toEqual([]);
+  expect(opened.notes.join('\n')).toContain('total warning limit for this file');
+});
+
+it('round 2 S1a-g4 bounds the warnings written across all configurations', () => {
+  const ordinary = Array.from({ length: 900 }, () => ({ key: 'Joint', message: 'a'.repeat(250) }));
+  const critical = [{ key: 'SIM_ABORT', message: 'Stopped on the pad' }];
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+  const opened = importOrk(fixture(mount(ids.map(motor).join('')), ids.map(configuration).join('')));
+  const notes: string[] = [];
+  const flightData = Object.fromEntries(ids.map((id, i) => [id, { importedSummary: true, maxAltitude: 123,
+    aeroModel: 'classic' as const, simWarnings: i < 4 ? ordinary : i === 4 ? [...ordinary, ...critical] : [] }]));
+  const xml = save(opened, { flightData, notes });
+  expect(notes.join('\n')).toContain('total warning limit for this file');
+  const reopened = importOrk(xml);
+  expect(reopened.noteTiers?.some(note => note.kind === 'I28.stored-warnings')).toBeFalsy();
+  expect(reopened.storedSimulations?.find(sim => sim.configId === 'e')?.data.simWarnings)
+    .toEqual([...critical, expect.objectContaining({ key: 'StoredWarningsUnavailable' })]);
+  expect(reopened.storedSimulations?.find(sim => sim.configId === 'f')?.data.simWarnings).toEqual([]);
+});
+
+it('round 2 S1a-g4 leaves room for actual warning lists only', () => {
+  const ordinary = Array.from({ length: 900 }, () => ({ key: 'Joint', message: 'a'.repeat(250) }));
+  const ids = Array.from({ length: 160 }, (_, i) => `c${i}`);
+  const opened = importOrk(fixture(mount(ids.map(motor).join('')), ids.map(configuration).join(''),
+    ids.map((id, i) => simulation(id, '', warningsIn(i < 4 ? warningBlock(JSON.stringify(ordinary)) : ''))).join('')));
+  expect(opened.storedSimulations?.slice(0, 4).map(sim => sim.data.simWarnings?.length)).toEqual([900, 900, 900, 900]);
+  const notes: string[] = [];
+  const flightData = Object.fromEntries(ids.slice(0, 4).map(id => [id, { importedSummary: true,
+    maxAltitude: 123, aeroModel: 'classic' as const, simWarnings: ordinary }]));
+  const reopened = importOrk(save(opened, { flightData, notes }));
+  expect(notes.join('\n')).not.toContain('total warning limit for this file');
+  expect(reopened.storedSimulations?.map(sim => sim.data.simWarnings?.length)).toEqual([900, 900, 900, 900]);
 });
 
 it('S1a-g4 bounds oversized warning messages and the total of individually readable warning blocks', () => {

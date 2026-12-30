@@ -250,6 +250,7 @@ export function createSwUpdateStore() {
         controllerSwitched = true;
         reloadOnce();
       } else if (controller && !activeAtStart && state.kind === 'downloading') {
+        if (!controllerSwitched) reloadInterrupted = false;
         publishUpdate('idle');
       }
     };

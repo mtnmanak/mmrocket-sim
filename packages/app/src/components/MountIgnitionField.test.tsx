@@ -35,7 +35,7 @@ describe('the motor card’s ignition status', () => {
     const { status, unmount } = render({ event: 'automatic', delay: 0 }, { event: 'launch', delay: 0 }, noop, false, true);
     try {
       expect(status.classList.contains('message-caution')).toBe(false);
-      expect(status.textContent).toContain('flies the same as the own setting');
+      expect(status.textContent).toContain('The stored override does not change this flight.');
     } finally { unmount(); }
   });
 
@@ -170,7 +170,7 @@ describe('the motor card’s ignition status', () => {
     try {
       expect(same.status.className).not.toContain('message-caution');
       expect(same.status.textContent).not.toContain('Caution:');
-      expect(same.status.textContent).toContain('(flies the same as the own setting).');
+      expect(same.status.textContent).toContain('The stored override does not change this flight.');
     } finally { same.unmount(); }
     const own = render({ event: 'automatic', delay: 0 }, undefined);
     try {

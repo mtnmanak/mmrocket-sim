@@ -182,16 +182,16 @@ it('S3c-g1 does not report an update after another tab deleted the edited materi
   expect(loadUserMaterials()).toEqual([]);
   expect(host.textContent).toContain('no longer in My materials');
 });
-it('S3c-6 announces an edit removed by a storage event and restores focus', () => {
+it.each(['[]', '[{"kind":"bulk","name":"Renamed","density":900}]'])('S3c-6 announces a name removed by a storage event and restores focus (%s)', stored => {
   saveUserMaterials([{ kind: 'bulk', name: 'Mix', density: 900 }]); mount();
   click(button('Edit bulk material Mix'));
   const density = input('Density (kg/m³)');
   type(density, '1234');
   act(() => density.focus());
-  localStorage.setItem(USER_MATERIALS_KEY, '[]');
+  localStorage.setItem(USER_MATERIALS_KEY, stored);
   act(() => { window.dispatchEvent(new StorageEvent('storage', { key: USER_MATERIALS_KEY })); });
   expect(host.querySelector('form')).toBeNull();
-  expect(host.querySelector('[role="status"]')?.textContent).toMatch(/Mix.*another tab.*1234 kg\/m³/);
+  expect(host.querySelector('[role="status"]')?.textContent).toMatch(/Mix.*is no longer in My materials under this name.*1234 kg\/m³/);
   expect(document.activeElement).toBe(host.querySelector('h2'));
 });
 it('refuses to save an edit over a newer density from another tab', () => {

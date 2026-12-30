@@ -428,6 +428,15 @@ describe('ConfigPanel', () => {
     expect(document.getElementById(chooser().getAttribute('aria-describedby')!)?.textContent).toBe("Uses every part's own setting.");
   });
 
+  it('round 2 S13a-12-5 describes stored overrides that do not affect the flight', () => {
+    mount({ configs: [{ ...CONFIGS[0]!, ignitions: { m1: { event: 'never', delay: 0 } } }],
+      tree: { ignitionDefaults: { m1: { event: 'never', delay: 0 } },
+        components: [{ type: 'bodytube', id: 'm1', motorMount: true }] } });
+    expect(document.getElementById(chooser().getAttribute('aria-describedby')!)?.textContent)
+      .toBe('Overrides are stored, but none of them changes this flight.');
+    expect(button('Reset every override in this configuration')).toBeTruthy();
+  });
+
   it('reset confirms inline with Cancel focused, Escape cancels, and confirmation calls once', () => {
     const onResetOverrides = vi.fn();
     mount({ configs: [{ ...CONFIGS[0]!, ignitions: { m1: { event: 'never', delay: 0 } } }], onResetOverrides });

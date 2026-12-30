@@ -183,7 +183,7 @@ it.each(['manual', 'automatic'])('S7d-2 rechecks %s takeover after a pending wor
   expect(s.worker.postMessage).toHaveBeenCalledOnce();
 });
 
-it('S11-g2 clears interrupted reload state when a first installation fails', async () => {
+it.each([false, true])('S11-g2 clears interrupted reload state when a first installation finishes (claims the page %s)', async claims => {
   const s = setup({ first: true, installing: true });
   let finish!: () => void;
   s.reg.update.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
@@ -194,8 +194,14 @@ it('S11-g2 clears interrupted reload state when a first installation fails', asy
   await check;
   expect(s.store.getSnapshot().kind).toBe('downloading');
   s.reg.installing = null;
-  s.worker.change('redundant');
-  expect(s.store.getSnapshot()).toMatchObject({ kind: 'failed', applying: false, reloadRequired: false });
+  if (claims) {
+    s.container.controller = s.worker;
+    s.changeController();
+  } else {
+    s.worker.change('redundant');
+  }
+  expect(s.store.getSnapshot()).toMatchObject({ kind: claims ? 'idle' : 'failed', applying: false, reloadRequired: false });
+  expect(s.reload).not.toHaveBeenCalled();
 });
 
 it('gives the new worker its five seconds after the wait for open questions', async () => {

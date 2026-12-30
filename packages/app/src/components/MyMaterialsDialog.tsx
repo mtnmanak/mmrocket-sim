@@ -47,7 +47,7 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
     if (!available || !editing || materials.some(m => userMaterialKey(m) === editing.key)) return;
     const typed = editing.density.text.trim();
     const density = typed ? `The unsaved density was “${noteField(typed, 80)} ${editing.density.unit}”.` : 'The density field was blank.';
-    setMessageText(`“${noteField(editing.original.name)}” was deleted in another tab. ${density}`);
+    setMessageText(`“${noteField(editing.original.name)}” is no longer in My materials under this name. ${density}`);
     setMessageTier('caution');
     setEditing(null);
     if (document.activeElement === document.body || !document.activeElement?.isConnected) heading.current?.focus();

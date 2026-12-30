@@ -3,7 +3,8 @@ import { tooWideExitNote } from './exitWidth.js';
 import { recoverAssumedBores } from './assumedBore.js';
 import { NOTE_NAME_LIMIT, noteField, noteFileNames } from './noteField.js';
 import { importFlightDelay } from './sessionFlightLayers.js';
-import { boundedWarningEvidence, readableWarning, restoredWarnings, stopWithoutDetails, storedWarnings, validStoredWarnings, storedWarningLimitNote } from './storedWarnings.js';
+import { boundedWarningEvidence, compactStoredWarnings, documentWarningLimitNote, hasStopKey, MAX_DOCUMENT_WARNING_CHARACTERS,
+  readableWarning, restoredWarnings, stopWithoutDetails, storedWarnings, storedWarningLimitNote, validStoredWarnings, warningDocumentRoom } from './storedWarnings.js';
 import { finRootChord } from '../tree/finTab.js';
 import { readDesignProvenance, writeDesignProvenance } from './designProvenance.js';
 import { importedEjectionDelay } from './ejectionDelay.js';
@@ -70,6 +71,7 @@ import { automaticIgnitionAtLaunch, flownSeparation, ignitionOverrideFliesDiffer
 import { appendNotes, cautionNote, flagNote, noteFlags, OMITTED_PARTS_CONSEQUENCE, pluggedMotorText, renameNote, zeroBulkDensityNote, zeroBulkDensityRemainder, zeroDensityStandIn, type ImportNote, type PluggedMotorEvidence } from './importNotes.js';
 import type { NoteTier } from '../components/Note.js';
 import type { MotorMatchContext } from './motorMatchPolicy.js';
+import { matchDbMotor } from './motorDb.js';
 import { isPadLevel, isCalmWind, profileSurface, relativeWindDirection, validWindLevels, validWindProfileSource } from './windProfile.js';
 import { parseXml, preflightXml, type XmlElement, type XmlDocument } from './xmlParse.js';
 import { checkFileLongitude, fileLongitudeNote, type FileLongitudeCheck } from './longitudeCheck.js';
@@ -2142,13 +2144,16 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   const moreZeroDensity = zeroDensityParts.length + zeroDensityFillets.length - NOTE_NAME_LIMIT;
   if (moreZeroDensity > 0) zeroBulkDensityRemainder(notes, moreZeroDensity);
   const { simEls, simEl } = simulationForConfig(doc, chosenConfigId, notes);
-  const settingsConfig = simEl && simulationConfigId(simEl);
-  if (simEl && chosenConfigId && settingsConfig && settingsConfig !== chosenConfigId
+  const simConfigId = simEl && simulationConfigId(simEl);
+  const settingsConfig = simConfigId?.trim() ? simConfigId : undefined;
+  if (simEl && chosenConfigId && (settingsConfig ? settingsConfig !== chosenConfigId : configById.size > 1)
       && simEl.querySelector(':scope > conditions')) {
     const simName = noteField(text(simEl, ':scope > name') || 'Unnamed simulation');
-    const config = configById.get(settingsConfig);
-    const source = config ? `configuration “${configLabel(config)}”` : 'a configuration the file no longer has';
-    cautionNote(notes, 'I25.launch-source', `Launch settings came from simulation “${simName}” for ${source}. Check the site, weather and guide under Launch conditions on Motors & Configuration before flying this configuration.`);
+    const config = settingsConfig ? configById.get(settingsConfig) : undefined;
+    const source = settingsConfig
+      ? config ? ` for configuration “${configLabel(config)}”` : ' for a configuration the file no longer has'
+      : ', which names no configuration';
+    cautionNote(notes, 'I25.launch-source', `Launch settings came from simulation “${simName}”${source}. Check the site, weather and guide under Launch conditions on Motors & Configuration before flying this configuration.`);
   }
   const readLaunch = (sim: XmlElement | undefined, messages: string[]) => readLaunchConditions(
     sim, ownFile, messages, opts?.distanceUnit, units,
@@ -2393,7 +2398,7 @@ function readAverageWind(condEl: XmlElement, notes: string[], clampGusts: (sd: n
   const fields = Array.from(condEl.children).flatMap(el => {
     const tag = el.tagName.toLowerCase();
     if (tag === 'windaverage' || tag === 'winddirection' || tag === 'windturbulence') return [el];
-    return tag === 'wind' && el.getAttribute('model') === 'average'
+    return tag === 'wind' && windBlockModel(el) === 'average'
       ? Array.from(el.children).filter(c => ['speed', 'direction', 'standarddeviation'].includes(c.tagName)) : [];
   });
   const wind = replayXml(condEl, fields, {
@@ -2426,9 +2431,14 @@ function readAverageWind(condEl: XmlElement, notes: string[], clampGusts: (sd: n
   return wind;
 }
 
+function windBlockModel(wind: XmlElement): 'average' | 'multilevel' | null {
+  const model = wind.getAttribute('model');
+  return model === 'average' || model === 'multilevel' ? model : null;
+}
+
 function multilevelWindBlock(cond: XmlElement | null | undefined): XmlElement | undefined {
   return Array.from(cond?.querySelectorAll(':scope > wind') ?? [])
-    .filter((w) => w.getAttribute('model')?.toLowerCase() === 'multilevel').pop();
+    .filter(w => windBlockModel(w) === 'multilevel').pop();
 }
 
 /** Fly the selected desktop profile; retain below-pad levels for interpolation. */
@@ -2603,10 +2613,9 @@ function readLaunchConditions(
 
   let windModel = 'average';
   for (const field of condEl.children) {
-    const model = field.tagName === 'wind' ? field.getAttribute('model')
-      : field.tagName === 'windmodeltype' ? scalarText(condEl, [field], notes, windModel) : null;
-    const normalized = model?.trim().toLowerCase();
-    if (normalized === 'average' || normalized === 'multilevel') windModel = normalized;
+    const model = field.tagName === 'wind' ? windBlockModel(field)
+      : field.tagName === 'windmodeltype' ? scalarText(condEl, [field], notes, windModel)?.trim().toLowerCase() : null;
+    if (model === 'average' || model === 'multilevel') windModel = model;
   }
   const multilevel = windModel === 'multilevel';
   const clampGusts = (sd: number) => importLaunchValue(sd, WIND_MS_RANGE,
@@ -3022,6 +3031,8 @@ function readLaunchConditions(
 // ============================ EXPORT ============================
 
 export interface OrkExportMotor {
+  /** Mounted catalogue or EX id for deciding which configuration keeps a typed exit. */
+  nozzleMotorId?: string;
   curveAsFiled?: true;
   statedNozzleExitM?: number;
   /** Canonical flight inputs from the resolved spec, for the fingerprint only. */
@@ -3327,8 +3338,14 @@ export interface OrkStoredSimulation {
 function readStoredSimulations(simEls: XmlElement[], notes: string[], appFile: boolean): OrkStoredSimulation[] {
   const stored: OrkStoredSimulation[] = [];
   let repairedRunId = false;
-  let warningCharactersLeft = 1024 * 1024;
-  for (const sim of simEls) {
+  const warningBlocks = simEls.map(sim => Array.from(sim.querySelectorAll(':scope > simwarnings'))
+    .filter(field => field.getAttribute('version') === '1'));
+  let remainingWarningLists = warningBlocks.filter(fields => fields.length > 0).length;
+  let warningCharactersLeft = MAX_DOCUMENT_WARNING_CHARACTERS;
+  for (const [i, sim] of simEls.entries()) {
+    const warningFields = warningBlocks[i]!;
+    if (warningFields.length) remainingWarningLists--;
+    const warningRoom = warningDocumentRoom(warningCharactersLeft, remainingWarningLists);
     const model = replayXml<{ field: XmlElement; value: OrkExportFlightData['aeroModel'] } | null>(sim, ':scope > aeromodel', null,
       (raw, field) => isAeroModel(raw.trim()) ? { field, value: raw.trim() as OrkExportFlightData['aeroModel'] } : undefined,
       () => invalidNumberNote(sim, 'aeromodel', notes));
@@ -3376,42 +3393,46 @@ function readStoredSimulations(simEls: XmlElement[], notes: string[], appFile: b
     const missingEvidence = 'This does not mean the flight had no warnings.';
     let unreadableWarnings = false;
     // Future extension versions are opaque, as before; only v1 is our setter.
-    const warningFields = Array.from(sim.querySelectorAll(':scope > simwarnings')).filter(field => field.getAttribute('version') === '1');
     const warnings = replayXml<{ parsed: unknown[]; characters: number } | null>(sim, warningFields, null, raw => {
       try {
         const parsed: unknown = JSON.parse(raw);
-        return Array.isArray(parsed) ? { parsed, characters: raw.length } : undefined;
+        return Array.isArray(parsed) && (parsed.length === 0 || parsed.some(w => readableWarning(w) || hasStopKey(w)))
+          ? { parsed, characters: raw.length } : undefined;
       } catch { return undefined; }
     }, (_field, previous) => {
       unreadableWarnings = true;
       cautionNote(notes, 'I28.stored-warnings', `${unreadable} ${previous ? 'The previous readable warnings were kept.' : 'No warnings could be read.'} ${missingEvidence}`);
     });
-    if (!warnings && unreadableWarnings) data.simWarnings = storedWarnings([null] as unknown as EngineWarning[]);
+    if (!warnings && unreadableWarnings) {
+      data.simWarnings = storedWarnings([null] as unknown as EngineWarning[]);
+      warningCharactersLeft -= JSON.stringify(data.simWarnings).length;
+    }
     if (warnings) {
       try {
         const parsed = warnings.parsed;
         // Keep readable evidence with an unavailable marker for damaged entries.
         // Optional new fields survive; the display validates them before use.
-        const documentLimit = warnings.characters > warningCharactersLeft;
+        const documentLimit = parsed.length > 0 && warnings.characters > warningRoom;
         if (!documentLimit && validStoredWarnings(parsed)) {
           data.simWarnings = storedWarnings(parsed);
         } else {
           // A too-wide warning never reaches matching. Keep a bounded, explicit
           // unavailable record, including readable stop/HIGH evidence.
-          data.simWarnings = restoredWarnings(parsed as EngineWarning[], undefined, documentLimit);
+          data.simWarnings = documentLimit ? compactStoredWarnings(parsed, warningRoom) : restoredWarnings(parsed as EngineWarning[]);
           const kept = data.simWarnings?.filter(w => w.key !== 'StoredWarningsUnavailable') ?? [];
-          const oversized = documentLimit || !boundedWarningEvidence(parsed);
+          const oversized = !boundedWarningEvidence(parsed);
           const readable = parsed.some(w => readableWarning(w) && w.key !== 'StoredWarningsUnavailable');
           const stopLeft = kept.some(stopWithoutDetails) ? 'The stop signal was kept without its original details.' : '';
           const retained = [
-            !kept.length && !readable ? 'No warnings could be read.'
+            !kept.length ? readable ? 'No warning details were kept.' : 'No warnings could be read.'
+              : documentLimit ? 'Only stop and high-priority warnings were kept, as space allowed.'
               : oversized ? 'Only stop and high-priority warnings were kept, without oversized details.'
               : kept.every(stopWithoutDetails) ? '' : 'The readable warnings were kept.',
             stopLeft].filter(Boolean).join(' ');
           cautionNote(notes, 'I28.stored-warnings',
-            `${unreadable} ${retained} ${oversized ? storedWarningLimitNote + ' ' : ''}${missingEvidence}`);
+            `${unreadable} ${retained} ${documentLimit ? documentWarningLimitNote + ' ' : ''}${oversized ? storedWarningLimitNote + ' ' : ''}${missingEvidence}`);
         }
-        const retainedCharacters = !documentLimit && data.simWarnings === parsed ? warnings.characters
+        const retainedCharacters = !documentLimit && parsed.length > 0 && data.simWarnings === parsed ? warnings.characters
           : JSON.stringify(data.simWarnings ?? []).length;
         warningCharactersLeft = Math.max(0, warningCharactersLeft - retainedCharacters);
       } catch {
@@ -3452,8 +3473,22 @@ const hasSummaryData = (fd: OrkExportFlightData | undefined): boolean =>
   Boolean(flightDataAttrs(fd)) || Number.isFinite(fd?.storedDeploymentSpeed)
   || Number.isFinite(fd?.firstOpeningAirspeed) || Number.isFinite(fd?.primaryMountOptimumDelay);
 
+/** A typed exit follows the same motor, or carries forward from a motorless stage. */
+function writtenNozzleMotorIdentity(motor: OrkExportMotor): readonly string[] {
+  if (motor.nozzleMotorId) return ['id', motor.nozzleMotorId];
+  // Older EX records without a recorded identity share a placeholder in the writer.
+  if (motor.exMotorId === 'ex:snapshot') return ['file', motor.designation, motor.manufacturer ?? '', motor.exMotorId];
+  if (motor.exMotorId) return ['id', motor.exMotorId];
+  const diameterMm = motor.diameter > 0 ? motor.diameter * 1000 : undefined;
+  const lengthMm = motor.length > 0 ? motor.length * 1000 : undefined;
+  const match = matchDbMotor(motor.designation, diameterMm, undefined, motor.manufacturer, undefined, undefined, undefined,
+    { lengthMm, unique: true });
+  return match ? ['id', match.motor.motorId] : ['file', motor.designation, motor.manufacturer ?? ''];
+}
+
 /** Match written motors within this stage before inheriting the on-screen nozzle. */
-export function orkNozzleInheritance(node: ComponentNode, nozzle: number | null, live: Readonly<Record<string, OrkExportMotor>>) {
+export function orkNozzleInheritance(node: ComponentNode, nozzle: number | null,
+  live: Readonly<Record<string, OrkExportMotor>>, inheritMotorless: boolean) {
   if (!nozzle) return () => nozzle;
   const mounts: string[] = [];
   const collect = (nodes: readonly ComponentNode[]) => {
@@ -3466,10 +3501,13 @@ export function orkNozzleInheritance(node: ComponentNode, nozzle: number | null,
   collect(node.children ?? []);
   const motorKey = (motors: Readonly<Record<string, OrkExportMotor>>) => JSON.stringify(mounts.flatMap(id => {
     const motor = Object.hasOwn(motors, id) ? motors[id] : undefined;
-    return motor ? [[id, motor.designation, motor.manufacturer ?? '', motor.exMotorId ?? '']] : [];
+    return motor && !motor.unresolvedReference ? [[id, ...writtenNozzleMotorIdentity(motor)]] : [];
   }));
-  const liveKey = motorKey(live);
-  return (motors: Readonly<Record<string, OrkExportMotor>>) => liveKey !== '[]' && motorKey(motors) === liveKey ? nozzle : null;
+  let liveKey: string | undefined;
+  return (motors: Readonly<Record<string, OrkExportMotor>>) => {
+    liveKey ??= motorKey(live);
+    return (liveKey === '[]' ? inheritMotorless : motorKey(motors) === liveKey) ? nozzle : null;
+  };
 }
 
 export function exportOrk({
@@ -4044,7 +4082,7 @@ export function exportOrk({
       if (nozzle !== null) emit(depth, `<nozzleexitdiameter>${nozzle}</nozzleexitdiameter>`);
     }
     if (!forFingerprint && !writeConfigs.some(c => node.id && Object.hasOwn(c.nozzles ?? {}, node.id))) return;
-    const inherited = orkNozzleInheritance(node, nozzle, motorMap);
+    const inherited = orkNozzleInheritance(node, nozzle, motorMap, active !== null);
     const exits = writeConfigs.map((c): number | null => {
       const owns = node.id && c.nozzles && Object.hasOwn(c.nozzles, node.id);
       return forFingerprint
@@ -4825,6 +4863,9 @@ export function exportOrk({
     // into-wind lookup, including calm winds and sampled turbulence.
     const manualRod = aimDeg !== 0 || (!!launch.windLevels?.length
       && Number.isFinite(launch.launchRodAngleDeg) && launch.launchRodAngleDeg !== 0);
+    let remainingWarningLists = simulationWrites.filter(({ fd }) =>
+      fd?.simWarnings !== undefined && isAeroModel(fd.aeroModel) && hasSummaryData(fd)).length;
+    let warningCharactersLeft = MAX_DOCUMENT_WARNING_CHARACTERS;
     simulationWrites.forEach(({ config: c, group, fd, name }, i) => {
       // App flights have passed the caller's design/motor/conditions checks.
       // Imported historical summaries retain OUTDATED in desktop's loader:
@@ -4863,7 +4904,15 @@ export function exportOrk({
           ? ' deploymentbasis="last-ground-speed"' : '';
         emit(3, `<aeromodel${kbf}${band}${runId}${opening}${legacy}${desktop}${primaryDelay}>${fd.aeroModel}</aeromodel>`);
         if (fd.simWarnings !== undefined) {
-          emit(3, `<simwarnings version="1">${escapeXml(JSON.stringify(restoredWarnings(fd.simWarnings)))}</simwarnings>`);
+          const warnings = restoredWarnings(fd.simWarnings)!;
+          const available = warningDocumentRoom(warningCharactersLeft, --remainingWarningLists);
+          let json = JSON.stringify(warnings);
+          if (warnings.length && json.length > available) {
+            json = JSON.stringify(compactStoredWarnings(warnings, available));
+            if (notes && !notes.includes(documentWarningLimitNote)) notes.push(documentWarningLimitNote);
+          }
+          warningCharactersLeft -= json.length;
+          emit(3, `<simwarnings version="1">${escapeXml(json)}</simwarnings>`);
         }
       }
       emit(3, '<conditions>');

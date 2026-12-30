@@ -727,18 +727,30 @@ function coordinateList(s: string): Coord[] | null {
     }
     if (/^[NSEW]$/.test(tok)) {
       const separated = /^\s+$/.test(tokens[i - 1] ?? '');
-      const touchesNext = /^[+-]?\d/.test(tokens[i + 1] ?? '');
+      const touchesNext = /^\d/.test(tokens[i + 1] ?? '');
       if (cur.deg === null) {
         if (cur.hemi !== null) return null;
         cur.hemi = tok; // a prefix: N40.87
-      } else if (cur.hemi !== null || (separated && touchesNext)) {
-        // A second prefix, or a letter attached to the next number.
+      } else if (cur.hemi !== null) {
+        // The first coordinate already has its own prefix.
         if (!flush()) return null;
         cur.hemi = tok;
       } else {
-        // A lone letter spaced on both sides of a pair could belong to either number.
-        if (i === lastMarker && separated && /^\s+$/.test(tokens[i + 1] ?? '')
-          && /^[+-]?\d/.test(tokens[i + 2] ?? '')) return null;
+        // A lone spaced letter can prefix an unsigned coordinate only if the
+        // resulting latitude and longitude are both in range.
+        const spacedNext = /^\s+$/.test(tokens[i + 1] ?? '') && /^\d/.test(tokens[i + 2] ?? '');
+        if (i === lastMarker && separated && (touchesNext || spacedNext)) {
+          const before = tokens.slice(0, i).join('');
+          const after = tokens.slice(i + 1).join('');
+          const suffix = coordinateHalves(before + tok, after);
+          const prefix = coordinateHalves(before, tok + after);
+          if (spacedNext && prefix?.ok && suffix?.ok) return null;
+          if ((touchesNext && !suffix?.ok) || prefix?.ok) {
+            if (!flush()) return null;
+            cur.hemi = tok;
+            continue;
+          }
+        }
         cur.hemi = tok; // a suffix: 40.87N — it closes the coordinate
         if (!flush()) return null;
       }
@@ -771,6 +783,12 @@ function coordinateList(s: string): Coord[] | null {
   }
   if (!flush()) return null;
   return out;
+}
+
+function coordinateHalves(before: string, after: string): ParsedCoordinates | null {
+  const a = oneCoordinate(before);
+  const b = oneCoordinate(after);
+  return a && b ? assign(a, b) : null;
 }
 
 /** Two read coordinates as (latitude, longitude), by their letters or their order. */
@@ -858,6 +876,7 @@ export const SEARCH_COPY = {
 
 function coordinateShape(text: string): 'pair' | 'prefix' | null {
   const pair = withoutGpsAltitude(text.replace(/[()[\]]/g, '').trim());
+  if (/^[+-]?\d+\s*[NSEW]\s*[+-]?\d+$/i.test(pair)) return 'pair';
   if (/^[\d\sNSEW.,;+'"°º˚′’‘″”“−/-]+$/i.test(pair)
     && /[.,;°º˚'"′″]/.test(pair) && /\d\D+\d/.test(pair)) return 'pair';
 

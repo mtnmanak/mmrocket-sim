@@ -29,9 +29,25 @@ beforeEach(() => localStorage.clear());
 it('S1c-b1 reads simulations only from the selected design document', () => {
   const design = file(simulation('Real  (AT)')).replace('<RocketDesign>',
     `<Other><SimulationList>${simulation('Stray  (AT)')}</SimulationList></Other><RocketDesign>`);
-  const opened = importCdx1(design);
+  const opened = importCdx1(design.replace('</RocketDesign>',
+    `<SimulationList>${simulation('Nested  (AT)')}</SimulationList></RocketDesign><SimulationList/>`));
   expect(opened.configs).toHaveLength(1);
   expect(Object.values(opened.motors).map(ref => ref.designation)).toEqual(['Real']);
+});
+
+it('round 2 S1c-b1 reads each sibling simulation list in order', () => {
+  const design = file(simulation('First  (AT)')).replace('</RASAeroDocument>',
+    `<SimulationList>${simulation('Second  (AT)')}</SimulationList></RASAeroDocument>`);
+  const opened = importCdx1(design);
+  expect(opened.configs.map(cfg => Object.values(cfg.motors)[0]?.designation)).toEqual(['First', 'Second']);
+});
+
+it('round 2 S1c-b7 reports the applied CG when the file calculation exceeds the length limit', () => {
+  const design = file(simulation('', 1, 1270)).replace(`<Length>${IN}</Length>`, '<Length>100000</Length>');
+  const opened = importCdx1(design);
+  expect(opened.tree.components[0]?.['overrideCGX']).toBe(1000);
+  expect(opened.notes.find(note => note.startsWith('Applied from')))
+    .toMatch(/CG .*applied \(file calculation: CG/);
 });
 
 it('S1c-b6 describes the Modified Barrowman flag after saving and opening', () => {
@@ -82,11 +98,18 @@ it('S1c-b11 adds the wetted areas of both finishes written as Polished', () => {
   expect(cdx1SurfaceFinish({ components: [{ type: 'stage', children }] }).surface).toBe('Polished');
 });
 
-it('S1d-b5 previews loss of the booster’s own separation when exporting the override', () => {
+it.each([
+  ['burnout', 5, 200, true],
+  ['ejection', 0, 300, false],
+  ['EJECTION', 0, 200, false],
+  ['burnout', 2, 300, false],
+  ['altitudeascending', 0, 300, true],
+])('S1d-b5 previews separation loss for %s at %s s and %s m (%s)', (event, delay, altitude, loss) => {
   const { tree } = importCdx1(file().replace('</RocketDesign>', '<Booster><Length>30</Length><Diameter>4</Diameter></Booster></RocketDesign>'));
   const stage = tree.components[1]!;
-  stage['separationEvent'] = 'burnout';
-  stage['separationDelay'] = 5;
+  stage['separationEvent'] = event;
+  stage['separationDelay'] = delay;
+  stage['separationAltitude'] = altitude;
   const mount = stage.children!.find(part => part.type === 'bodytube')!;
   mount['motorMount'] = true;
   const notes: string[] = [];
@@ -95,7 +118,7 @@ it('S1d-b5 previews loss of the booster’s own separation when exporting the ov
   }, notes, overrides: {
     separations: { [stage.id!]: { separationEvent: 'burnout', separationDelay: 2, separationAltitude: 200 } },
   } });
-  expect(notes.join('\n')).toMatch(/Booster.*own separation setting/);
+  expect(notes.some(note => /Booster.*own separation setting/.test(note))).toBe(loss);
   expect(saved).toContain('<Booster1SeparationDelay>2</Booster1SeparationDelay>');
 });
 

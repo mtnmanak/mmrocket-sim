@@ -5206,7 +5206,7 @@ export function exportRkt(input: RktExportInput): string {
           notes?.push(`“${noteField(nameOr(node, 'Centering ring'))}”: a solid centering ring is saved with inside diameter 0, `
             + 'which RockSim files use for an automatic hole. '
             + (ctx.mountOuterRadius === undefined ? 'It stays solid until a tube passes through it. '
-              : 'It reopens with a hole sized to the motor tube. ')
+              : 'It reopens with an automatic hole sized by the widest overlapping inner tube, up to the ring’s outside diameter. ')
             + 'Save as .ork to keep it solid.');
         }
         emit(`<ID>${idMm}</ID>`);

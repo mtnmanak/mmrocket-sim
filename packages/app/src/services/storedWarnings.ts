@@ -8,6 +8,8 @@ export const MAX_WARNING_EVIDENCE_VALUES = MAX_STORED_WARNINGS * 4;
 export const MAX_WARNING_FIELDS = 32;
 const MAX_WARNING_STRING = 16 * 1024;
 const MAX_WARNING_CHARACTERS = 256 * 1024;
+export const MAX_DOCUMENT_WARNING_CHARACTERS = 1024 * 1024;
+export const documentWarningLimitNote = 'The total warning limit for this file was reached.';
 export const storedWarningLimitNote = `The saved summary has more than ${MAX_STORED_WARNINGS.toLocaleString('en-US')} warnings, more than ${MAX_WARNING_FIELDS} fields in one warning, or warning details nested too deeply or too large to read safely.`;
 
 /** Payloads are immutable during one synchronous import. Cache nested walks,
@@ -72,8 +74,15 @@ export function validStoredWarnings(warnings: unknown): warnings is EngineWarnin
   return Array.isArray(warnings) && boundedWarningEvidence(warnings) && warnings.every(readableWarning);
 }
 
-const hasStopKey = (warning: EngineWarning | null | undefined): boolean =>
-  warning?.key === 'SIM_ABORT' || warning?.key === 'INCOMPLETE_FLIGHT';
+export function hasStopKey(warning: unknown): warning is Pick<EngineWarning, 'key'> {
+  if (!warning || typeof warning !== 'object' || !('key' in warning)) return false;
+  return warning.key === 'SIM_ABORT' || warning.key === 'INCOMPLETE_FLIGHT';
+}
+
+/** Leave enough room for an unavailable marker and short stop signals in each later summary. */
+export function warningDocumentRoom(charactersLeft: number, remainingSummaries: number): number {
+  return charactersLeft - remainingSummaries * 512;
+}
 const missingStopMessage = 'The saved flight stopped early.';
 /** A stop signal that was kept although its own text could not be read. */
 export const stopWithoutDetails = (warning: EngineWarning): boolean => hasStopKey(warning) && warning.message === missingStopMessage;
@@ -83,31 +92,67 @@ export const stopWithoutDetails = (warning: EngineWarning): boolean => hasStopKe
  * oversized details. Live results use storedWarnings directly; saved copies
  * use this bounded representation on both write and read.
  */
-export function restoredWarnings(warnings: EngineWarning[] | undefined, cache?: StoredWarningCache, compact = false): EngineWarning[] | undefined {
-  if (!Array.isArray(warnings) || (!compact && boundedWarningEvidence(warnings, cache))) return storedWarnings(warnings, cache);
-  const critical: EngineWarning[] = [];
-  let remaining = MAX_WARNING_CHARACTERS;
-  // Stop signals take precedence if even the critical list exceeds the cap.
-  for (const aborts of [true, false]) {
+export function restoredWarnings(warnings: EngineWarning[] | undefined, cache?: StoredWarningCache): EngineWarning[] | undefined {
+  if (Array.isArray(warnings) && !boundedWarningEvidence(warnings, cache)) return compactStoredWarnings(warnings);
+  const normalized = storedWarnings(warnings, cache);
+  if (normalized && normalized !== warnings && !boundedWarningEvidence(normalized, cache)) return compactStoredWarnings(normalized);
+  return normalized;
+}
+
+export function compactStoredWarnings(warnings: readonly unknown[], jsonLimit?: number): EngineWarning[] {
+  const unavailable: EngineWarning = { key: 'StoredWarningsUnavailable',
+    message: 'Some saved simulation warnings could not be read; this does not mean the flight had none. '
+      + (jsonLimit === undefined ? storedWarningLimitNote : documentWarningLimitNote) };
+  const evidenceSize = ({ key, message, priority }: EngineWarning) =>
+    'key'.length + key.length + 'message'.length + (message?.length ?? 0)
+    + (priority ? 'priority'.length + priority.length : 0);
+  const jsonSize = (warning: EngineWarning) => JSON.stringify(warning).length + 1;
+  const compact: { minimum: EngineWarning; full: EngineWarning }[] = [];
+  let remainingEvidence = MAX_WARNING_CHARACTERS - evidenceSize(unavailable);
+  let remainingJson = jsonLimit === undefined ? Infinity : jsonLimit - JSON.stringify([unavailable]).length;
+  const seen = new Set<string>();
+  const duplicates: EngineWarning[] = [];
+  const keep = (row: EngineWarning) => {
+    if (compact.length >= MAX_STORED_WARNINGS - 1) return;
+    const fallback = { ...row, message: hasStopKey(row) ? missingStopMessage : 'A saved high-priority warning has no readable details.' };
+    const minimum = (row.message?.length ?? 0) <= MAX_WARNING_STRING
+      && evidenceSize(row) <= evidenceSize(fallback) && jsonSize(row) <= jsonSize(fallback) ? row : fallback;
+    const evidence = evidenceSize(minimum);
+    const json = jsonSize(minimum);
+    if (evidence > remainingEvidence || json > remainingJson) return;
+    remainingEvidence -= evidence;
+    remainingJson -= json;
+    compact.push({ minimum, full: row });
+  };
+  for (const stops of [true, false]) {
     for (const warning of warnings) {
-      if (critical.length >= MAX_STORED_WARNINGS - 1) break;
       const readable = readableWarning(warning);
       const stop = hasStopKey(warning);
-      if (aborts ? !stop : stop || !readable || warning.priority !== 'HIGH') continue;
-      const key = stop || (!compact && warning.key.length <= 128) ? warning.key : 'StoredHighPriorityWarning';
-      const original = readable ? warning.message ?? '' : missingStopMessage;
-      const message = !compact && original.length <= MAX_WARNING_STRING && original.length <= remaining
-        ? original : stop ? missingStopMessage : 'A saved high-priority warning has no readable details.';
-      if (!compact && critical.length && remaining < key.length + message.length) break;
-      critical.push({ key, message,
-        ...(['LOW', 'NORMAL', 'HIGH'].includes(warning.priority ?? '') ? { priority: warning.priority } : {}),
-      });
-      remaining -= key.length + message.length;
-      if (compact) break;
+      if (stops ? !stop : stop || !readable || warning.priority !== 'HIGH') continue;
+      const key = (readable || stop) && warning.key.length <= 128 ? warning.key : 'StoredHighPriorityWarning';
+      const row: EngineWarning = { key, message: readable ? warning.message ?? '' : missingStopMessage };
+      if (readable && (warning.priority === 'LOW' || warning.priority === 'NORMAL' || warning.priority === 'HIGH')) {
+        row.priority = warning.priority;
+      }
+      if (seen.has(key)) duplicates.push(row);
+      else {
+        seen.add(key);
+        keep(row);
+      }
     }
   }
-  return [...critical, { key: 'StoredWarningsUnavailable',
-    message: `Some saved simulation warnings could not be read; this does not mean the flight had none. ${storedWarningLimitNote}` }];
+  for (const row of duplicates) keep(row);
+  // Reserve signals first, then use the remaining budget for their original text.
+  const restored = compact.map(({ minimum, full }) => {
+    if (minimum === full || (full.message?.length ?? 0) > MAX_WARNING_STRING) return minimum;
+    const evidence = evidenceSize(full) - evidenceSize(minimum);
+    const json = jsonSize(full) - jsonSize(minimum);
+    if (evidence > remainingEvidence || json > remainingJson) return minimum;
+    remainingEvidence -= evidence;
+    remainingJson -= json;
+    return full;
+  });
+  return [...restored, unavailable];
 }
 
 /** Component IDs belong to one open design, never to stored warning evidence.

@@ -551,6 +551,29 @@ describe('place search', () => {
     expect(f.urls).toEqual([]);
   });
 
+  it.each([
+    ['35 N -106', 35, -106],
+    ['40.87 N 119.06', 40.87, 119.06],
+    ['40.87 N119.06', 40.87, 119.06],
+    ['40.87 N119.06 W', 40.87, -119.06],
+    [`40° 52' 12" N119° 3' 36" W`, 40.87, -119.06],
+    ['42.50 N71.10 W', 42.5, -71.1],
+    ['42.50 N -71.10', 42.5, -71.1],
+    ['42.50 W71.10', 42.5, -71.1],
+  ])('round 2 S7d-b1 reads %s without geocoding', async (input, latitudeDeg, longitudeDeg) => {
+    const f = fakeFetch(() => ({ body: {} }));
+    expect(await searchPlace(input, undefined, f)).toMatchObject({
+      kind: 'place', place: { latitudeDeg: expect.closeTo(latitudeDeg, 9), longitudeDeg: expect.closeTo(longitudeDeg, 9), method: 'coordinates' },
+    });
+    expect(f.urls).toEqual([]);
+  });
+
+  it.each(['42.50 W 71.10', '35 W 71', '95 N -106'])('round 2 S7d-b1 refuses %s locally', async input => {
+    const f = fakeFetch(() => ({ body: {} }));
+    expect(await searchPlace(input, undefined, f)).toMatchObject({ kind: 'none', message: expect.stringMatching(/coordinates|latitude/i) });
+    expect(f.urls).toEqual([]);
+  });
+
   it('reads coordinates with no request at all', async () => {
     const f = fakeFetch(() => ({ body: {} }));
     const r = await searchPlace('40.87, -119.06', undefined, { fetchImpl: f.fetchImpl });
