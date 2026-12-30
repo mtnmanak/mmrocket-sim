@@ -120,8 +120,11 @@ export function validRealFlight(value: unknown): value is RealFlight {
   return json.length * 3 <= MAX_RECORD_BYTES || new TextEncoder().encode(json).byteLength <= MAX_RECORD_BYTES;
 }
 
+/** The file for a backup or a bundle. The browser keeps the site's exact gravity; the file gets one decimal,
+ * because the exact figure and the site altitude give the latitude. */
 export function realFlightArchive(records: readonly RealFlight[]) {
-  return { format: 'mmrocket-real-flights', schemaVersion: 1, records };
+  return { format: 'mmrocket-real-flights', schemaVersion: 1, records: records.map(row => row.log
+    ? { ...row, log: { ...row.log, gravityMs2: Math.round(row.log.gravityMs2 * 10) / 10 } } : row) };
 }
 
 export async function readRealFlightArchive(file: Pick<File, 'size' | 'text'>): Promise<RealFlight[]> {

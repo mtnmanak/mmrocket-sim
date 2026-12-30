@@ -90,6 +90,17 @@ function withoutCoordinates(value: unknown): unknown {
   }));
 }
 
+/** Columns that state the latitude in other words: gravity depends on it (and thrust-to-weight on gravity,
+ * with thrust and mass in the columns beside it), and so does the Coriolis acceleration. This does not hide
+ * the latitude: (thrust - drag) / mass - acceleration still gives gravity. The dialog and the guide say so. */
+const LATITUDE_COLUMNS = new Set(['g', 'Twr', 'Ac']);
+function withoutLatitudeColumns(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutLatitudeColumns);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, key === 'series' && v !== null && typeof v === 'object'
+    ? Object.fromEntries(Object.entries(v).filter(([column]) => !LATITUDE_COLUMNS.has(column))) : withoutLatitudeColumns(v)]));
+}
+
 export function flightDataBundleContents(input: FlightDataBundleInput): { files: Record<string, Uint8Array>; filename: string; notices: string[] } {
   const { includeCoordinates, attachment, result, changedSince } = input;
   const realFlights = input.realFlights?.filter(flight => flight.runId === input.run.id) ?? [];
@@ -113,6 +124,9 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
     exportContext: context ?? undefined, groupDelays: recordedGroupDelays(input.run) };
   reconcileRunStability(run);
   const jsonRun = { ...withoutUnavailableSafetyComments(run) };
+  // One decimal, as run.csv shows it: at full precision it gives the site's gravity, and so its latitude.
+  const liftRatio = jsonRun.thrustToWeightAtRod;
+  if (!includeCoordinates && Number.isFinite(liftRatio)) jsonRun.thrustToWeightAtRod = Math.round(liftRatio! * 10) / 10;
   delete jsonRun.windAngleReserve;
   delete jsonRun.commentChecks;
   delete jsonRun.commentTypes;
@@ -152,7 +166,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
   }
   json('measurements.json', input.measurements);
   if (realFlights.length) files['real-flights.json'] = strToU8(JSON.stringify(realFlightArchive(realFlights)) + '\n');
-  if (result) files['flight-data.csv'] = strToU8(CSV_BOM + flightDataCsv(clean(result), undefined, undefined,
+  if (result) files['flight-data.csv'] = strToU8(CSV_BOM + flightDataCsv(includeCoordinates ? result : withoutLatitudeColumns(clean(result)) as FlightResult, undefined, undefined,
     barometricRunAtmosphere(run)));
   if (attachment) files[attachmentPath(attachment.name)] = attachment.bytes;
   json('manifest.json', {

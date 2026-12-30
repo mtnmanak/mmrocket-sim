@@ -46,6 +46,29 @@ describe('flight-data bundle', () => {
     expect(JSON.parse(strFromU8(files['run.json']!))).toMatchObject({ id: run.id, maxAltitude: run.maxAltitude });
     expect(files['run.csv']).toBeDefined();
   });
+  it('leaves out the figures that give the latitude away, unless coordinates are included', () => {
+    const series = { time: [0, 1], altitude: [0, 10], velocity: [0, 20], mass: [1, 1], thrust: [80, 80],
+      g: [9.8191234, 9.8190926], Twr: [8.1473662, 8.1473917], Ac: [0, 0.0021], Az: [1, 2] };
+    const result = { summary: {}, events: [], series, branches: [{ name: 'Sustainer', events: [], series },
+      { name: 'Booster', events: [], series: { ...series, g: [9.8187654, 9.8187654] } }] } as unknown as FlightResult;
+    const flight = recordedFlight();
+    const realFlights = [{ ...flight, runId: run.id, log: { ...flight.log!, gravityMs2: 9.8191234 } }];
+    const x = { ...input(), run: { ...run, thrustToWeightAtRod: 8.1473662 }, result, realFlights };
+    const closed = filesOf(x), open = filesOf({ ...x, includeCoordinates: true });
+    const header = (files: Record<string, Uint8Array>) => strFromU8(files['flight-data.csv']!).split('\n').slice(0, 3).join('\n');
+    for (const name of ['Gravitational acceleration', 'Thrust-to-weight ratio', 'Coriolis acceleration']) {
+      expect(header(open)).toContain(name);
+      expect(header(open)).toMatch(new RegExp('Booster — .*' + name));
+      expect(header(closed)).not.toContain(name);
+    }
+    expect(header(closed)).toContain('Vertical acceleration');
+    const text = Object.values(closed).map(file => strFromU8(file)).join('');
+    for (const figure of ['9.8191', '9.8187', '8.1473']) expect(text).not.toContain(figure);
+    expect(JSON.parse(strFromU8(closed['run.json']!)).thrustToWeightAtRod).toBe(8.1);
+    expect(JSON.parse(strFromU8(open['run.json']!)).thrustToWeightAtRod).toBe(8.1473662);
+    expect(JSON.parse(strFromU8(closed['real-flights.json']!)).records[0].log.gravityMs2).toBe(9.8);
+    expect(result.series).toHaveProperty('g');
+  });
   const deployment = { openingOk: true, descentOk: true, velocityAtDeployment: 10, descentRate: 5,
     device: 'Main', isLanding: true, time: 2 } as DeploymentReport;
   const checked = { ...run, safeLiftoffSpeed: true, safeThrustToWeight: true, staticMarginOk: true,
