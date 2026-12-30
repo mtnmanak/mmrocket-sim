@@ -44,13 +44,13 @@ export const CHANGELOG: ChangelogEntry[] = [
     "date": "2026-12-30",
     "title": "The TSP D20 flies the maker’s curve again",
     "summary": [
-      "Since v0.286 the app flew the TSP D20 with too little thrust. The corrected file for this motor was itself wrong; it is repaired on thrustcurve.org, and the app has the good curve again.",
-      "The D20 now has a total impulse of 22.8 N·s instead of 20 and a peak thrust of 35.1 N instead of 30.8, so rockets fly higher than v0.286 to v0.291 showed.",
-      "If a D20 is already loaded in an open design, pick it again and press Launch. No other motor changed."
+      "Since v0.286 the TSP D20 from the motor list flew with too little thrust. The corrected file for this motor was itself wrong; it is repaired on thrustcurve.org, and the app has the good curve again.",
+      "The D20 now has a total impulse of 22.8 N·s instead of 20 and a peak thrust of 35.1 N instead of 30.8, so a rocket that you flew with the weaker curve now flies higher.",
+      "If a D20 is already loaded in an open design, pick it again in every flight configuration that uses it, and press Launch. No other motor changed."
     ],
     "items": [
-      "TSP D20 CORRECTED. v0.286 brought a file for this motor that was scaled down to the listed total impulse of 20 N·s. That was a mistake: 20 N·s is only the listed average thrust times the listed burn time, and the file before it was the curve that TSP publishes. Total impulse 22.8 N·s (was 20), peak thrust 35.1 N (30.8); burn time and masses stay the same. The app does not scale this curve, and a note says that it has 14 % more impulse than the listing.",
-      "YOUR DESIGNS. A D20 that is already loaded keeps the weaker curve, also after a reload of the page. Pick it again to fly the good one. A design that you saved in the app takes the good curve when you open the file. If you chose a delay for a D20 with v0.286 to v0.291, check it again.",
+      "TSP D20 CORRECTED. v0.286 brought a file for this motor that was scaled down to the listed total impulse of 20 N·s. That was a mistake: 20 N·s is only the listed average thrust times the listed burn time, and the file before it was the curve that TSP publishes. Total impulse 22.8 N·s (was 20), peak thrust 35.1 N (30.8); burn time and masses stay the same. The app does not scale this curve. It still shows a caution that the curve has 14.2 % more impulse than the listing and that the altitude may read high, because thrustcurve.org lists 20 N·s.",
+      "YOUR DESIGNS. A D20 that was loaded with the weaker curve keeps it, also after a reload of the page and in the other flight configurations of the design. Pick it again in each of them. An .ork or RockSim file that you saved in the app takes the good curve when you open it, but the flight and the delay saved in it are from the weaker curve: press Launch, and check the delay.",
       "MOTOR DATA REFRESHED (30 December). The catalogue still has 1,157 motors, none added or removed, and no listed figure changed. The curve of the D20 is the only one that differs."
     ]
   },
