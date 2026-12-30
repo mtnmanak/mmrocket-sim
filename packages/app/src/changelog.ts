@@ -40,6 +40,25 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.294",
+    "date": "2026-12-30",
+    "title": "A shared flight-data bundle no longer gives the launch latitude away",
+    "summary": [
+      "If you export a flight-data bundle without the launch site coordinates, the app now flies the rocket again at 45 degrees latitude for the bundle. The latitude of your launch site can then no longer be calculated from the numbers.",
+      "The results in such a bundle can differ a little from the flight on your screen. In a test with a small rocket the altitude changed by 0.04 % at most.",
+      "Bundles that you exported with an earlier version still give the latitude away, also without the coordinates.",
+      "Weather, names, notes, a flight log or a saved real flight can still point to the place, and the dialog says so."
+    ],
+    "items": [
+      "WHY. The app always calculates a flight in exactly the same way. Someone with a bundle could fly the design again at different latitudes until the results matched, and had the latitude of the launch site almost exactly, even without the per-step data. v0.289 only warned about this.",
+      "WITHOUT THE COORDINATES. The bundle holds a copy of the flight at 45 degrees latitude, with the same motors, delays, wind, guide and aerodynamic model. Run, tables, per-step data and the comparison with saved real flights all come from that copy, and the bundle says so. The columns for gravity, thrust-to-weight ratio and Coriolis acceleration are back. Your flight on the screen and your saved simulations stay as they are.",
+      "WHAT IS LEFT OUT. Besides latitude, longitude and place names, such a bundle no longer holds the terrain height from the weather service, saved flight results in the design file, custom expressions, and extra data that another program stored in the simulations of an opened file.",
+      "WHEN IT CANNOT FLY AGAIN. If the design or the motors have changed since the flight, or for a Batch run or an imported summary, the dialog says why and Download ZIP is not available. Press Launch and export the new run, or include the coordinates.",
+      "WHAT CAN STILL GIVE THE PLACE AWAY. A flight log or a saved real flight can give the exact place. Weather, the time zone of your computer, the site altitude, names and notes can point to it. In rare cases a delay or an aerodynamic model that Auto chose shows on which side of a latitude the site lies. If the site must stay private, do not share the bundle.",
+      "WITH THE COORDINATES the bundle is the same as before."
+    ]
+  },
+  {
     "version": "0.293",
     "date": "2026-12-30",
     "title": "Motor data with the corrections from thrustcurve.org",

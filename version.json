@@ -1,5 +1,5 @@
 {
-  "version": "0.293",
+  "version": "0.294",
   "released": "2026-12-30",
-  "note": "Motor data with the corrections thrustcurve.org made on 30 December."
+  "note": "A shared flight-data bundle without coordinates no longer gives the launch latitude away."
 }
