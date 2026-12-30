@@ -798,6 +798,9 @@ describe('Dec26 S4b-3 a shoulder without a wall of its own', () => {
       expect(printOffer(cone(0), {}, printer)).toMatchObject({ tone: 'warn', note: expect.stringContaining('leaves out any shoulder') });
     }
     expect(printOffer(cone(), {}, null).tone).toBe('info');
+    const weighed = printOffer({ ...cone(), overrideMass: 0.05 }, {}, null).note;
+    expect(weighed).toContain('no wall of its own');
+    expect(weighed).not.toContain('counts no mass');
   });
   it('is announced in the README of a split part', () => {
     const offer = printOffer(cone(), {}, { x: 0.2, y: 0.2, z: 0.07, margin: 0 });

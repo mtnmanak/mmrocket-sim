@@ -53,6 +53,13 @@ it.each([undefined, 'never'])('S7f-b1 an empty stage with separation %s is ignor
   expect(groupMass(byStage, 'Sustainer')).toBeCloseTo(info.massEmpty + BURNOUT, 8);
 }, 30_000);
 
+it.each(['automatic', 'burnout'] as const)('does not estimate past an empty stage in the middle, upper motor on %s', async ignition => {
+  const tree = twoStage();
+  tree.components.splice(1, 0, { type: 'stage', id: 'empty', name: 'Empty', children: [] });
+  const { byStage } = await onKernel(tree, { m1: C6(), m2: C6() }, { m1: ignition, m2: 'automatic' });
+  expect(byStage).toMatchObject({ state: 'unavailable', reason: expect.stringContaining('without parts lies between') });
+}, 30_000);
+
 const singleStage = (mount: Partial<ComponentNode> = {}): RocketTree => ({
   name: 'single',
   components: [{

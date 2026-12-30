@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OrkRocket, resetEngine } from '@online-openrocket/engine';
+import { OrkRocket, resetEngine, type ComponentNode } from '@online-openrocket/engine';
 import { engineTree, motorMounts } from '../tree/treeModel.js';
 import type { FlightTree, SavedConfig } from '../model/design.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
@@ -198,6 +198,14 @@ describe('Dec21:BX-1 ORK export after reopening', () => {
       configs, activeConfigId: 'A', launch, flightData }));
     expect(reopened.configs.find(cfg => cfg.id === 'B')?.nozzles?.[reopened.tree.components[0]!.id!]).toBe(exit);
     expect(reopened.storedSimulations?.find(sim => sim.configId === 'B')?.data.maxAltitude).toBe(123);
+  });
+
+  it('does not hand on an exit that was typed for a motor the app could not load', () => {
+    const lost = { designation: 'M2700W', manufacturer: 'AeroTech', diameter: 0.098, length: 0.6, delay: 0, unresolvedReference: true as const };
+    const other = { designation: 'C6', manufacturer: 'Estes', diameter: 0.018, length: 0.07, delay: 5 };
+    const stage: ComponentNode = { type: 'stage', id: 's', children: [{ type: 'bodytube', id: 'a' }] };
+    expect(orkNozzleInheritance(stage, 0.055, { a: lost }, true)({ a: other })).toBeNull();
+    expect(orkNozzleInheritance(stage, 0.055, {}, true)({ a: other })).toBe(0.055);
   });
 
   it('round 2 S7c-b2 distinguishes legacy EX motors that share a writer placeholder', () => {

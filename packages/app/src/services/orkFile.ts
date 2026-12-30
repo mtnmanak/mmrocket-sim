@@ -3503,10 +3503,12 @@ export function orkNozzleInheritance(node: ComponentNode, nozzle: number | null,
     const motor = Object.hasOwn(motors, id) ? motors[id] : undefined;
     return motor && !motor.unresolvedReference ? [[id, ...writtenNozzleMotorIdentity(motor)]] : [];
   }));
+  // An exit typed for a motor that the app could not load belongs to that motor; the stage is not motorless.
+  const unresolved = mounts.some(id => Object.hasOwn(live, id) && live[id]?.unresolvedReference);
   let liveKey: string | undefined;
   return (motors: Readonly<Record<string, OrkExportMotor>>) => {
     liveKey ??= motorKey(live);
-    return (liveKey === '[]' ? inheritMotorless : motorKey(motors) === liveKey) ? nozzle : null;
+    return (liveKey === '[]' ? inheritMotorless && !unresolved : motorKey(motors) === liveKey) ? nozzle : null;
   };
 }
 

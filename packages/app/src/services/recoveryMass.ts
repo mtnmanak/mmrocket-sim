@@ -511,6 +511,13 @@ export function recoveryMassByStage(input: RecoveryMassInput): RecoveryByStage {
     };
   }
   const serial = tree.components.filter(isNonemptySerialStage);
+  // The kernel asks the ADJACENT stage for a burnout or a charge, also when that stage has no parts: nothing
+  // passes an empty stage in the middle, so what comes down together is known only after a flight.
+  const kernelStages = stages(tree);
+  if (!flightEvents && serial.length > 1
+      && kernelStages.indexOf(serial.at(-1)!) - kernelStages.indexOf(serial[0]!) !== serial.length - 1) {
+    return { state: 'unavailable', reason: 'a stage without parts lies between two other stages; remove it, or fly the design once' };
+  }
   const timeline = flightEvents ? undefined : recoveryTimeline(tree, serial, motors);
   const unburned = (id: string): boolean => flightEvents
     ? !flightEvents.some((e) => e.type === 'BURNOUT' && (e.motorMountId ?? e.sourceId) === id)

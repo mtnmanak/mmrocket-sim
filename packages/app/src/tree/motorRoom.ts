@@ -530,6 +530,9 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
         const length = num(node, `${key}Length`, 0);
         const radius = Math.min(body ?? Infinity, num(node, `${key}Radius`, 0));
         if (length <= 0 || radius <= 0) continue;
+        // A mount tube that runs through the shoulder of a tail cone shows that the cone is bored for it. The
+        // catalogue lists such cones as solid.
+        if (side === 'fore' && mount.type === 'innertube' && start > mine.start && start - length < mountAft) continue;
         const thickness = Math.max(0, num(node, `${key}Thickness`, 0));
         const fore = side === 'aft' ? end : start - length;
         const aft = fore + length;
@@ -541,7 +544,7 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
         contact = Math.max(contact, shoulderContact(fore, aft, Math.max(0, radius - thickness)));
         if (node[`${key}Capped`] === true) {
           // A cap closes the free end of its shoulder.
-          const cap = Math.min(length, thickness);
+          const cap = Math.min(length, Math.max(thickness, 2 * STATION_TOLERANCE_M));
           const capFore = side === 'aft' ? aft - cap : fore;
           const capAft = side === 'aft' ? aft : fore + cap;
           contact = Math.max(contact, shoulderContact(capFore, capAft, 0));

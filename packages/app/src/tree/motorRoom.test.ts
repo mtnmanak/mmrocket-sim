@@ -1646,10 +1646,18 @@ describe('round 2 motor room', () => {
     check(t, 0.35, false, 0.0294, 0.325);
   });
 
-  it('stops an aft-flush inner mount at the fore cap behind it', () => {
-    const cap = { ...tail, foreShoulderCapped: true };
-    check(build([mount], [], [cap]), 0.038, true);
-    check(build([mount], [], [{ ...cap, foreShoulderThickness: 0.028 }]), 0, true);
+  it.each([0, 0.04])('takes a tail cone as bored where the mount tube runs through its shoulder (%s m past the body)', past => {
+    const t = (cone: ComponentNode) => build([{ ...mount, position: { method: 'bottom', offset: past } }], [], [cone]);
+    for (const cone of [tail, { ...tail, foreShoulderCapped: true }, { ...tail, filled: true, foreShoulderThickness: 0.028 }]) {
+      check(t(cone), 0.3 + past, false);
+    }
+  });
+
+  it('stops a body-tube mount at a closed shoulder, and at a cap without a wall', () => {
+    const body = { outerRadius: 0.016, thickness: 0.0013, motorMount: true };
+    const nose = { type: 'transition', id: 'nose', length: 0.05, shape: 'conical', foreRadius: 0.01, aftRadius: 0.016,
+      aftShoulderLength: 0.03, aftShoulderRadius: 0.0147, aftShoulderCapped: true } as ComponentNode;
+    for (const wall of [undefined, 0, 0.002]) check(build([], [{ ...nose, aftShoulderThickness: wall }], [], body), 0.27, true, 0.029, 0.29, 'body');
   });
 
   it('checks an aft cap through the front of a long mount and clears a cap beside the motor', () => {

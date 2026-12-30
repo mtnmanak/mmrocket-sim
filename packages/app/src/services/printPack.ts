@@ -1,3 +1,4 @@
+import { numOpt } from '../tree/nodeNum.js';
 import { INITIAL_UNITS, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import { strToU8, zipSync } from 'fflate';
 import type { ComponentNode } from '@online-openrocket/engine';
@@ -305,7 +306,7 @@ export function printOffer(
   const base = componentLoop(node, ctx);
   const shoulderNote = [base?.zeroWallShouldersOmitted && OMITTED_SHOULDER_NOTE,
     base?.shoulderUsesBodyWall && `A shoulder has no wall of its own, so the STL uses the part's wall, ${dim(base.wall)}.\n`
-      + 'The simulation counts no mass for that shoulder.'].filter(Boolean).join('\n') || undefined;
+      + (numOpt(node, 'overrideMass') === undefined ? 'The simulation counts no mass for that shoulder.' : '')].filter(Boolean).join('\n') || undefined;
   const withShoulderNote = (note: string | null) => [note, shoulderNote?.replaceAll('\n', ' ')].filter(Boolean).join(' ') || null;
   const single = (note: string | null, tone: PrintTone): PrintOffer =>
     ({ kind: 'single', button: SINGLE_BUTTON, note: withShoulderNote(note), tone: base?.zeroWallShouldersOmitted ? 'warn' : shoulderNote && tone === 'none' ? 'info' : tone, split: null });
