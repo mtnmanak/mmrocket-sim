@@ -1,5 +1,19 @@
 # Patch ledger
 
+## S4b-b1: canted fin roots beyond the tube radius
+
+- **Change.** `rocketcomponent/FinSet.java` keeps the original aft cutoff and uses
+  the same zero-offset fallback ahead of the pivot when the squared radicand is
+  negative. The magnitude check and the comparison of the rounded squares leave
+  already-finite offsets bit-identical, including exact forward tangency.
+- **Regression.** On a 50 mm OD tube, a 200 mm root at 15 degrees or a 600 mm
+  root at 5 degrees put the forward corner beyond the available radius and
+  yielded null fin and rocket mass and CG. The nearby 200 mm / 14.4 degree
+  case stays finite. If the bridge still reports invalid mass or CG, the app
+  refuses the design and names the part when identified by its own mass or CG.
+- **Verification.** Engine and app regressions for the two over-radius cases
+  require a TeaVM rebuild. See the lane report for the finite-case proof.
+
 ## TUMBLE-GATE-1: an airframe that turns nose first even broadside does not tumble (2026-12-28)
 
 - **Why.** The detector of OR #3183 asks one thing: did a high angle of attack last? In still air every rocket has that just
@@ -312,6 +326,10 @@
   to burnout, so its step stays there.
   Evidence: no thrust step on 1326, 1319, 131, 333, 340 and BadaBoom at Seymour (28 Feb 2026: largest 30 ms drop 6.5 N against
   47.6 N); the size in the main burn of motors separated on the stand (K250W, K270W) is not measured.
+- **KL2-1 contract clarification.** With a copy exit present, a burning motor
+  without a throat contributes its full share and other motors can fade beside
+  it. A missing copy exit on any burning mount leaves both stage factors at 1.
+  Typed and imported exits are eligible for the same per-copy fade.
 - **Limits.** The separated-flow correlation is extrapolated below P_c/P_a = 10 (SP-8039 Fig. 14 plots no lower) and was
   built on large conical nozzles; hobby-nozzle validity is unmeasured; the primary source (Kalt and Badal 1965) is not in
   the library. No thrust-against-altitude anchor exists. The closing rule is a continuity device, not a measured law.
@@ -1007,6 +1025,13 @@ git diff --no-index <openrocket-src>/<path> patches/<path>
   wraps, pods, axis-line isolation, mixed launchers and liftoff ordering. App tests
   pin the event-state metrics and every reason/note. Delegate cannot build TeaVM;
   Claude must rebuild, verify shipped symbols, run engine mutations and difftest.
+- **KL1-4 closure.** Rebuilt in `b0399319` and `64fa771a` and shipped in v0.144.
+  The current vendor artifact contains `effectiveLaunchRodLength` 12 times and
+  `launchGuideReason`, `launchGuideIgnoredButtons` and `guideAllowance` once each.
+  `64fa771a` records 37/37 rod-clearance tests and two regressions failing on
+  the greedy implementation. No difftest result specific to the two-station
+  rebuild was found in the feature commits or the v0.144 release record.
+  The later integrated v0.148 rebuild (`78d3015d`) records a 421-line difftest pass.
 
 ## Determinism fixes (documented behavior change — within upstream's own envelope)
 

@@ -105,7 +105,10 @@ it.each(['cache', 'overlay'].flatMap(source => [1e150, 1.7e308].map(totalWeightG
   const id = motorMounts(tree)[0]!.id!;
   const result = buildDesign({ tree, assigned: [[id, mm({ spec })]], kbf: false, supersonic: false,
     measuredDryMassKg: null, primaryMountId: id, currentSetKey: '' }, {
-    reset: () => {}, build: () => ({ ...handle, staticInfo: () => ({ massEmpty: 0.03, warningTexts: [] }) as never }),
+    reset: () => {}, build: () => ({
+      ...handle,
+      staticInfo: () => ({ massEmpty: 0.03, mass: 0.03, cgEmpty: 0.2, cg: 0.2, warningTexts: [] }) as never,
+    }),
   });
   expect('error' in result).toBe(false);
   if ('error' in result) return;

@@ -55,7 +55,7 @@ function recordingFactory(opts: {
     staticInfo: () => {
       calls.push(['staticInfo']);
       return {
-        massEmpty: opts.massEmpty ?? 0.03, mass: 0.05, warningTexts: [...(opts.warningTexts ?? [])],
+        massEmpty: opts.massEmpty ?? 0.03, mass: 0.05, cgEmpty: 0.2, cg: 0.3, warningTexts: [...(opts.warningTexts ?? [])],
       } as unknown as StaticInfo;
     },
   };
@@ -79,6 +79,64 @@ const SPEC: MotorSpec = {
   times: [0, 0.2, 1.8], thrusts: [0, 14, 0], masses: [0.024, 0.02, 0.0122],
   cgX: 0.035, ejectionDelay: 5,
 };
+
+function cantedDesign(root: number, degrees: number, crossSection: string): DesignBuildInput {
+  return {
+    tree: { name: 'Cant test', components: [{ type: 'stage', id: 'stage', children: [{
+      type: 'bodytube', id: 'tube', name: 'Airframe', length: root + 0.1, outerRadius: 0.025, thickness: 0.001,
+      children: [{
+        type: 'freeformfinset', id: 'fins', name: 'Swept fins',
+        points: [[0, 0], [0.02, 0.04], [root - 0.02, 0.04], [root, 0]],
+        cant: degrees * Math.PI / 180, thickness: 0.003, crossSection,
+      }],
+    }] }] },
+    assigned: [], kbf: false, supersonic: false, measuredDryMassKg: null, primaryMountId: null, currentSetKey: '',
+  };
+}
+
+it.each([
+  { field: 'mass', value: null, id: 'fins', name: 'Swept fins' },
+  { field: 'cgEmpty', value: NaN, id: 'tube', name: 'Airframe' },
+  { field: 'cg', value: Infinity, id: 'fins', name: 'Swept fins' },
+] as const)('refuses a design with an invalid $field and names $name', ({ field, value, id, name }) => {
+  const { handles } = recordingFactory();
+  const result = buildDesign(cantedDesign(0.2, 15, 'airfoil'), {
+    ...handles,
+    build: tree => {
+      const handle = handles.build(tree);
+      return {
+        ...handle,
+        staticInfo: () => ({ ...handle.staticInfo(), [field]: value } as StaticInfo),
+        componentInfo: partId => ({
+          length: 0.2, positionX: 0.1, sectionMass: 0.02, mass: partId === id ? NaN : 0.02, cgX: 0.1,
+        }),
+      };
+    },
+  });
+  expect(result).toEqual({ error: `The mass or center of gravity could not be calculated for “${name}”.` });
+});
+
+it.each([[0.2, 15], [0.6, 5]])('needs rebuilt kernel: builds rounded fins with a %s m root at %s degrees', (root, degrees) => {
+  const built = buildDesign(cantedDesign(root, degrees, 'rounded'), KERNEL_HANDLES);
+  if ('error' in built) throw new Error(built.error);
+  try {
+    const { mass, massEmpty, cg, cgEmpty } = built.info;
+    expect([mass, massEmpty, cg, cgEmpty].every(Number.isFinite)).toBe(true);
+    expect(mass).toBeGreaterThan(0);
+  } finally {
+    built.rocket.release();
+  }
+});
+
+it('builds normally at 14.4 degrees on a 50 mm tube', () => {
+  const built = buildDesign(cantedDesign(0.2, 14.4, 'airfoil'), KERNEL_HANDLES);
+  if ('error' in built) throw new Error(built.error);
+  try {
+    expect([built.info.mass, built.info.massEmpty, built.info.cg, built.info.cgEmpty].every(Number.isFinite)).toBe(true);
+  } finally {
+    built.rocket.release();
+  }
+});
 
 it.each([false, true])('HF19 reports a failed shifted write only if the full set was accepted (secondary failure %s)', laterFailure => {
   const { input, mount } = starter({ event: 'automatic', delay: 0 }, null);
