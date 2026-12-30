@@ -313,6 +313,7 @@ export function classifyRecoveryDevices(
   earlierUncountedDrogueCanopies?: ComponentNode[];
   uncertainCanopies?: ComponentNode[];
   unconfirmedAltitudeCanopies?: ComponentNode[];
+  missedOpenings?: string[];
   recordedOrder?: true;
   provisionalOrder?: true;
   streamerOnly?: true;
@@ -343,7 +344,13 @@ export function classifyRecoveryDevices(
 
   // Reuse the report's grouping and ground-hit exclusion for this branch.
   // Older reports with names alone cannot establish which component opened.
-  if (deployments?.length && deployments.every(d => typeof d.sourceId === 'string' && typeof d.isLanding === 'boolean')) {
+  const knownOpenings = deployments?.every(d => typeof d.sourceId === 'string' && typeof d.isLanding === 'boolean');
+  const openedIds = new Set(knownOpenings ? deployments?.map(d => d.sourceId) : []);
+  const missed = knownOpenings
+    ? chutes.filter(n => n.id !== undefined && !openedIds.has(n.id)).map(n => noteField(nameOr(n, 'Parachute')))
+    : [];
+  const openingEvidence = missed.length ? { missedOpenings: missed } : {};
+  if (deployments?.length && knownOpenings) {
     const landingIds = new Set(deployments.filter(d => d.isLanding).map(d => d.sourceId));
     const earlierIds = new Set(deployments.filter(d => !d.isLanding).map(d => d.sourceId));
     const landing = chutes.filter(n => landingIds.has(n.id));
@@ -358,12 +365,12 @@ export function classifyRecoveryDevices(
       const drogueGroup = groupOf[recorded.findIndex(d => d.sourceId === drogue?.id && !d.isLanding)];
       const companionIds = new Set(recorded.filter((d, i) => !d.isLanding && groupOf[i] === drogueGroup).map(d => d.sourceId));
       const coDeployedDrogues = earlierCanopies.filter(n => n !== drogue && companionIds.has(n.id));
-      return { main, drogue, recordedOrder: true,
+      return { main, drogue, recordedOrder: true, ...openingEvidence,
         ...(coDeployedMains.length ? { coDeployedMains } : {}),
         ...(coDeployedDrogues.length ? { coDeployedDrogues } : {}),
         ...(earlierCanopies.length ? { earlierCanopies } : {}) };
     }
-    if (landingIds.size > 0) return { main: null, drogue: null, recordedOrder: true };
+    if (landingIds.size > 0) return { main: null, drogue: null, recordedOrder: true, ...openingEvidence };
   }
   if (chutes.length === 0) return { main: null, drogue: null };
 
@@ -419,7 +426,7 @@ export function classifyRecoveryDevices(
   const drogue = biggest(separate);
   const coDeployedDrogues = drogue ? separate.filter(n => coDeploys(n, drogue)) : [];
   const earlierUncountedDrogueCanopies = drogue ? separate.filter(n => shorterDelayOnSameTrigger(n, drogue)) : [];
-  return { main, drogue, ...(coDeployedMains.length ? { coDeployedMains } : {}),
+  return { main, drogue, ...openingEvidence, ...(coDeployedMains.length ? { coDeployedMains } : {}),
     ...(coDeployedDrogues.length ? { coDeployedDrogues } : {}),
     ...(provisionalOrder ? { provisionalOrder: true } : {}),
     ...(earlierCanopies.length ? { earlierCanopies } : {}), ...(uncertainCanopies.length ? { uncertainCanopies } : {}),
@@ -575,8 +582,10 @@ export function recoveryBayColumn(
 ): (node: ComponentNode) => boolean {
   const lineage = (node: ComponentNode): ComponentNode[] => {
     const result: ComponentNode[] = [];
+    const seen = new Set<ComponentNode>();
     let current: ComponentNode | null = node;
-    while (current) {
+    while (current && !seen.has(current)) {
+      seen.add(current);
       result.push(current);
       const parent: ComponentNode | 'stage' | null = current.id
         ? stations.get(current.id)?.parent ?? findParent(tree, current.id) : null;
@@ -737,17 +746,19 @@ function recoveryFitInBay(
   const openings: [start: number, end: number, bore: number | null, unknownWall: boolean, otherStage: boolean, own: boolean][] = [];
   const ancestors = new Set<ComponentNode>([bay]);
   let parent = bay.id ? findParent(tree, bay.id) : null;
-  while (parent && parent !== 'stage') {
+  while (parent && parent !== 'stage' && !ancestors.has(parent)) {
     ancestors.add(parent);
     parent = parent.id ? findParent(tree, parent.id) : null;
   }
   const intersects = (a: number, b: number): boolean => a < bayMax - 1e-9 && b > bayMin + 1e-9;
   const ownsPackingPart = (child: ComponentNode): boolean => {
     let owner = child.id ? stations.get(child.id)?.parent ?? null : null;
-    while (owner && owner !== bay && owner !== forwardCavity?.part) {
+    const seen = new Set<ComponentNode>();
+    while (owner && owner !== bay && owner !== forwardCavity?.part && !seen.has(owner)) {
+      seen.add(owner);
       owner = owner.id ? stations.get(owner.id)?.parent ?? null : null;
     }
-    return !!owner;
+    return owner === bay || owner === forwardCavity?.part;
   };
   const addObstacle = (a: number, b: number, child: ComponentNode): void => {
     obstacles.push([a, b, !ownsPackingPart(child), child.type === 'centeringring' ? 2 * Math.max(0, nnum(child, 'innerRadius', 0)) : 0]);
@@ -1030,7 +1041,7 @@ export interface BandAdvice {
 
 export type RecoverySizing =
   | { state: 'no-motor' }
-  | { state: 'unavailable'; reason: string }
+  | { state: 'unavailable'; reason: string; missedOpenings?: string[] }
   | {
     state: 'ok';
     /** Recovery weight as the design stands (kg) — `recoveryMass`'s number. */
@@ -1052,6 +1063,7 @@ export type RecoverySizing =
     earlierMainCanopies?: string[];
     uncertainMainCanopies?: string[];
     unconfirmedAltitudeMainCanopies?: { names: string[]; knownApogee: boolean };
+    missedOpenings?: string[];
     recordedOrder?: true;
     provisionalOrder?: true;
   };
@@ -1466,13 +1478,14 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
   // sustainer's group; the per-stage panel passes each booster group in turn.
   const scope = input.scope ?? sustainerScope(tree);
   const { main, drogue, coDeployedMains, coDeployedDrogues, earlierCanopies, uncertainCanopies, unconfirmedAltitudeCanopies,
-    earlierUncountedMainCanopies, earlierUncountedDrogueCanopies, recordedOrder, provisionalOrder, streamerOnly } =
+    earlierUncountedMainCanopies, earlierUncountedDrogueCanopies, recordedOrder, provisionalOrder, streamerOnly, missedOpenings } =
     classifyRecoveryDevices(tree, scope, input.apogeeM, input.deployments);
+  const openingEvidence = missedOpenings ? { missedOpenings } : {};
   if (streamerOnly) {
     return { state: 'unavailable', reason: 'this recovery group has no parachute set to deploy' };
   }
   if (recordedOrder && !main) {
-    return { state: 'unavailable', reason: 'the last recovery group in the matching flight had no parachute' };
+    return { state: 'unavailable', reason: 'the last recovery group in the matching flight had no parachute', ...openingEvidence };
   }
   // Each canopy has to fit the bay it actually rides in.
   const boreM = recoveryBayBore(tree, main, scope);
@@ -1532,6 +1545,7 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
     boreM,
     main: mainAdvice,
     drogue: drogueAdvice,
+    ...openingEvidence,
     ...(recordedOrder ? { recordedOrder } : {}),
     ...(provisionalOrder ? { provisionalOrder } : {}),
     ...(coDeployedMains ? { coDeployedMainCount: [main!, ...coDeployedMains]

@@ -45,20 +45,18 @@ function exPick(maker = 'AeroTech', lengthMm = 250, name = 'J33N') {
     meta: { label: name, manufacturer: 'EX', motorId: ex.motorId, exMotorId: ex.motorId } };
 }
 
-it.each(['a', 'b'])('S7e-b3 retires the set weighing held on %s after replacing an EX booster case', holder => {
+it.each(['a', 'b'])('J23-EX retires the set weighing held on %s after replacing an EX booster definition', holder => {
   const booster = exPick();
   const loaded: Record<string, MountMotor> = { a: picked, b: booster };
   const prev = { ...loaded, [holder]: { ...loaded[holder]!, padMassKg: 2, padMassWeighedWith: padMassSetKey(tree, loaded) } };
-  const assign = (changeLength: boolean) => {
-    const spec = { ...booster.spec, length: booster.spec.length + (changeLength ? 0.03 : 0),
-      masses: booster.spec.masses.map(mass => mass + 0.03) };
+  const assign = (spec: MountMotor['spec']) => {
     const plan = planMotorAssignment({ ...input(), ...booster, targetMountId: 'b', spec, refs: {}, replaced: booster });
     return { next: assignMotorRecords(prev, tree, 'b', plan), plan };
   };
-  const same = assign(false);
+  const same = assign(exToMotorSpec(booster.spec.exDefinition!, 9));
   expect(same.next[holder]?.padMassKg).toBe(2);
   expect(same.plan.padMassNote).toBeUndefined();
-  const changed = assign(true);
+  const changed = assign({ ...booster.spec, masses: booster.spec.masses.map(mass => mass + 0.03) });
   expect.soft(changed.next[holder]).not.toHaveProperty('padMassKg');
   expect.soft(changed.next[holder]).not.toHaveProperty('padMassWeighedWith');
   expect.soft(changed.plan.padMassNote).toContain('Re-weigh');
@@ -70,7 +68,7 @@ it.each(['a', 'b'])('S7e-b3 retires the set weighing held on %s after replacing 
       padMassKg: motors.a?.padMassKg, weighedWith: motors.a?.padMassWeighedWith, currentSetKey: padMassSetKey(tree, motors),
     });
     const retained = hardware(same.next);
-    expect(retained.state === 'ok' && retained.perMotorShiftKg).toBeCloseTo(0.02, 10);
+    expect(retained.state === 'ok' && retained.perMotorShiftKg).toBeCloseTo(0.05, 10);
     expect(hardware(changed.next)).toEqual({ state: 'none', why: 'no-pad-mass' });
   }
 });

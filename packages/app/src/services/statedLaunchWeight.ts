@@ -6,6 +6,8 @@ import { numOpt } from '../tree/nodeNum.js';
 import { ancestorsOf, nameOr } from '../tree/treeModel.js';
 import { axialLength } from '../tree/position.js';
 import { IMPULSE_PREFIX, looseDesignation, prefixWithoutSplit } from './designationText.js';
+import { sameExManufacturer, sameMotorManufacturer } from './motorDb.js';
+import { displayNamedMotorManufacturer } from './motorManufacturer.js';
 
 /**
  * A stage mass/CG override that STILL CONTAINS a motor's weight, and putting
@@ -110,12 +112,20 @@ export const OVERRIDE_INCLUDES_MOTOR = 'overrideIncludesMotor';
 export interface AttachedMotor {
   /** What the user actually loaded — may differ from the motor the file named. */
   designation: string;
+  manufacturer?: string;
   /** Loaded mass at t = 0 (kg): `spec.masses[0]`. */
   launchMassKg: number;
   /** Overall length (m): `spec.length`. */
   lengthM: number;
   /** CG from the motor's leading end (m): `spec.cgX`. */
   cgXFromFrontM: number;
+}
+
+function sameStatedMotorMaker(fileMaker: string | undefined, motor: AttachedMotor): boolean {
+  const file = displayNamedMotorManufacturer(fileMaker);
+  const loaded = displayNamedMotorManufacturer(motor.manufacturer);
+  return !file || !loaded || sameExManufacturer(file, loaded)
+    || sameMotorManufacturer(file, loaded, motor.designation);
 }
 
 /** Unit-aware formatters, injected — this module holds no unit preference. */
@@ -344,6 +354,8 @@ export interface StatedStageFigures {
   includesMotor?: true;
   /** The originally backed-out motor: catalogue name, or the unresolved file name. */
   motor: string;
+  /** The maker named for an unresolved motor, if the file supplied one. */
+  manufacturer?: string;
   /** The file's designation, which can differ from another maker's catalogue fallback. */
   fileMotor?: string;
   /**
@@ -390,7 +402,9 @@ export function retireIncludedMotorFigure(stage: ComponentNode, figure: 'mass' |
       ? { [STATED_STAGE_FIGURES]: undefined } : {};
   }
   // The other figure keeps the file's motor and mount.
-  const kept: StatedStageFigures = { motor: figures.motor, includesMotor: true, ...(figures.mountId ? { mountId: figures.mountId } : {}) };
+  const kept: StatedStageFigures = { motor: figures.motor, includesMotor: true,
+    ...(figures.manufacturer ? { manufacturer: figures.manufacturer } : {}),
+    ...(figures.mountId ? { mountId: figures.mountId } : {}) };
   if (figure === 'mass' && figures.cgM !== undefined) {
     return { [STATED_STAGE_FIGURES]: { ...kept, cgM: figures.cgM, launchCgM: figures.launchCgM } };
   }
@@ -409,6 +423,7 @@ export function statedFiguresOf(stage: ComponentNode): StatedStageFigures | null
   const fin = (k: string) => (typeof r[k] === 'number' && Number.isFinite(r[k]) ? (r[k] as number) : undefined);
   const out: StatedStageFigures = { motor: r['motor'] };
   if (r['includesMotor'] === true) out.includesMotor = true;
+  if (typeof r['manufacturer'] === 'string' && r['manufacturer'].trim()) out.manufacturer = r['manufacturer'].trim();
   if (typeof r['fileMotor'] === 'string' && r['fileMotor'] !== '') out.fileMotor = r['fileMotor'];
   if (typeof r['mountId'] === 'string' && r['mountId'] !== '') out.mountId = r['mountId'];
   if (typeof r['loadedMountId'] === 'string' && r['loadedMountId'] !== '') out.loadedMountId = r['loadedMountId'];
@@ -471,7 +486,7 @@ export function restateBackedOutMotor(
   const rec = statedFiguresOf(stage);
   // The file's motor may load as an EX after a differently named catalogue
   // fallback was backed out (audit 2026-10-11, S1c-1). Keep both identities.
-  if (!rec || !(namesSameMotor(motor.designation, rec.motor)
+  if (!rec || !sameStatedMotorMaker(rec.manufacturer, motor) || !(namesSameMotor(motor.designation, rec.motor)
       || (rec.fileMotor && namesSameMotor(motor.designation, rec.fileMotor)))) return null;
 
   const { [STATED_STAGE_FIGURES]: _rec, ...rest } = stage as ComponentNode & Record<string, unknown>;
@@ -515,6 +530,7 @@ export function restateBackedOutMotor(
   // Rejection by the loaded fallback must not spend the launch inputs: a
   // later EX motor can recover them (audit 2026-10-11, S1c-1).
   const after: StatedStageFigures = { motor: rec.motor, ...(rec.fileMotor ? { fileMotor: rec.fileMotor } : {}),
+    ...(rec.manufacturer ? { manufacturer: rec.manufacturer } : {}),
     ...(rec.mountId ? { mountId: rec.mountId } : {}),
     ...(rec.launchKg !== undefined ? { launchKg: rec.launchKg } : {}),
     ...(rec.launchCgM !== undefined ? { launchCgM: rec.launchCgM } : {}) };
@@ -633,7 +649,9 @@ export function reconcileIncludedMotor(
   const stated = numOpt(cleared, 'overrideMass');
   if (stated === undefined) delete cleared['overrideMass'];
   const name = nameOr(stage, 'Stage');
-  const who = `“${noteField(named)}”`;
+  const fileMaker = included?.manufacturer;
+  const sameMaker = sameStatedMotorMaker(fileMaker, motor);
+  const who = `“${noteField(!sameMaker && fileMaker ? `${fileMaker} ${named}` : named)}”`;
   const hasMass = stated !== undefined && stated > 0;
   const hasCg = numOpt(cleared, 'overrideCGX') !== undefined;
   const clearedOverrides = hasMass && hasCg ? 'mass and CG overrides have' : hasMass ? 'mass override has' : 'CG override has';
@@ -644,7 +662,7 @@ export function reconcileIncludedMotor(
   // different motor. Clear rather than subtract — the module header measures
   // what subtracting did on PePe2 (+94 %) — and quote the file's own figure in
   // the note so the user can put it back by hand.
-  if (!namesSameMotor(motor.designation, named)) {
+  if (!namesSameMotor(motor.designation, named) || !sameMaker) {
     if (!hasMass && !hasCg) {
       // Nothing left to clear — both were cleared by hand already. Drop the
       // stale mark quietly, exactly as the matching path does below.
@@ -657,6 +675,7 @@ export function reconcileIncludedMotor(
     delete bare['overrideSubcomponentsCG'];
     if (cleared['overrideSubcomponentsMass'] === true && (!hasCg || cleared['overrideSubcomponentsCG'] === true)) {
       bare[STATED_STAGE_FIGURES] = { motor: named, ...(recorded?.mountId ? { mountId: recorded.mountId } : {}),
+        ...(fileMaker ? { manufacturer: fileMaker } : {}),
         ...(hasMass ? { launchKg: stated } : {}),
         ...(hasCg ? { launchCgM: numOpt(cleared, 'overrideCGX') } : {}) } satisfies StatedStageFigures;
     }
@@ -679,7 +698,7 @@ export function reconcileIncludedMotor(
       // from one it misread — the wording motorMatch uses for the same reason.
       note: `“${noteField(name)}”: the RASAero file's ${figures} still include${hasMass && hasCg ? '' : 's'} ${who}. `
         + `${who} matched no motor in the motor database when the file was imported. The motor loaded now is `
-        + `“${noteField(motor.designation)}”.${weight}${stability} The stage’s ${clearedOverrides} been cleared `
+        + `“${noteField(!sameMaker && motor.manufacturer ? `${motor.manufacturer} ${motor.designation}` : motor.designation)}”.${weight}${stability} The stage’s ${clearedOverrides} been cleared `
         + (Object.keys(authored).length ? `and the figure you entered is still in use. ` : 'and it is back on its computed geometry. ')
         + `Enter ${remedy} under Overrides if you have it.`,
     };
@@ -723,7 +742,8 @@ export function reconcileIncludedMotor(
     delete bare['overrideSubcomponentsCG'];
     if (cleared['overrideSubcomponentsMass'] === true
       && (numOpt(cleared, 'overrideCGX') === undefined || cleared['overrideSubcomponentsCG'] === true)) {
-      bare[STATED_STAGE_FIGURES] = { motor: named, ...(recorded?.mountId ? { mountId: recorded.mountId } : {}), launchKg: stated,
+      bare[STATED_STAGE_FIGURES] = { motor: named, ...(fileMaker ? { manufacturer: fileMaker } : {}),
+        ...(recorded?.mountId ? { mountId: recorded.mountId } : {}), launchKg: stated,
         ...(numOpt(cleared, 'overrideCGX') !== undefined ? { launchCgM: numOpt(cleared, 'overrideCGX') } : {}) } satisfies StatedStageFigures;
     }
     const statedText = text.mass(stated);
@@ -748,7 +768,8 @@ export function reconcileIncludedMotor(
   // catalogue back-out (audit 2026-10-11, S7b-1).
   // A saved file does not name the mount: the import would have used the aft-most tube, as restateBackedOutMotor reads it.
   const own = recorded?.mountId ?? stage.children?.filter(c => c.type === 'bodytube').at(-1)?.id ?? mountId;
-  const figures: StatedStageFigures = { motor: named, mountId: own, ...(own !== mountId ? { loadedMountId: mountId } : {}),
+  const figures: StatedStageFigures = { motor: named, mountId: own, ...(fileMaker ? { manufacturer: fileMaker } : {}),
+    ...(own !== mountId ? { loadedMountId: mountId } : {}),
     launchKg: stated, massKg: dry };
   const parts = [`its mass override is now ${text.mass(dry)} of airframe`];
   let severity: ReconciledStatedWeight['severity'] = 'info';
@@ -879,8 +900,12 @@ export function reconcileAllIncludedMotors(
 
   const ids = Object.keys(motors);
   const matchesItsMark = (mountId: string): boolean => {
-    const named = includedMotorOf(tree, mountId);
-    return named !== null && namesSameMotor(motors[mountId]!.designation, named);
+    const stage = stageOf(tree, mountId)?.stage;
+    const named = stage?.[OVERRIDE_INCLUDES_MOTOR];
+    if (typeof named !== 'string' || !named) return false;
+    const motor = motors[mountId]!;
+    return namesSameMotor(motor.designation, named)
+      && sameStatedMotorMaker(stage && statedFiguresOf(stage)?.manufacturer, motor);
   };
   const ordered = [...ids.filter(matchesItsMark), ...ids.filter((id) => !matchesItsMark(id))];
 

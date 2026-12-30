@@ -25,7 +25,7 @@ import type { SaveOutcome } from './services/saveFile.js';
 import { saveFile } from './services/saveFile.js';
 import type { SessionState } from './services/session.js';
 import * as sessionService from './services/session.js';
-import { PHYSICS_REVISION, type SimRun } from './services/simReport.js';
+import { PHYSICS_REVISION, runMatchesDesign, type SimRun } from './services/simReport.js';
 import { loadNozzleDb, nozzleForMotorId, publishedExitSync, resetNozzleDbCache } from './services/nozzleDb.js';
 import { buildDesign } from './services/buildDesign.js';
 import { flightDesignFingerprint } from './services/designFingerprint.js';
@@ -190,6 +190,11 @@ function button(host: ParentNode, text: string): HTMLButtonElement {
   return b;
 }
 
+async function fileAction(host: HTMLElement, label: string): Promise<void> {
+  await act(async () => button(host, 'Save As / Export').click());
+  await act(async () => button(host.querySelector('.file-menu')!, label).click());
+}
+
 function input(host: HTMLElement, ariaLabelStart: string): HTMLInputElement {
   const el = [...host.querySelectorAll('input')]
     .find((i) => i.getAttribute('aria-label')?.startsWith(ariaLabelStart));
@@ -251,7 +256,27 @@ it.each([0.008, undefined])('J23N r5 same-id EX reimport preserves typed 12 mm f
   expect(storedSession().tree.components[0]!.nozzleExitDiameter).toBe(0.012);
 }, 30000);
 
-it('J23N r5 automatic EX uses the library until deletion then retains its mounted exit', async () => {
+it('S13a-9-2 and S7e-1 keep the typed exit through re-import and clear it on explicit same-ID load', async () => {
+  const ex = parseEng('G100 18 70 5 0.01 0.025 Home\n0 0\n0.1 100\n1 0\n')[0]!;
+  addExMotors([ex]);
+  const tree = withNozzle(defaultTree(), 0.012);
+  const mount = motorMounts(tree)[0]!.id!;
+  const meta = { label: 'G100', exMotorId: ex.motorId };
+  seedSession(tree, { [mount]: { spec: exToMotorSpec(ex, 5), label: 'G100', meta, ignition: { event: 'automatic', delay: 0 } } });
+  const host = await mountApp();
+  await openTab(host, 'Motors & Configuration');
+  const replacement = { ...ex, length: 85 };
+  await act(async () => { addExMotors([replacement]); });
+  expect(input(host, 'Nozzle exit diameter for Sustainer').value).toBe('12');
+  await act(async () => { button(host, 'Replace with library definition').click(); });
+  const load = button(host, 'Load motor');
+  expect(load.disabled).toBe(false);
+  await act(async () => { load.click(); });
+  await waitFor(() => input(host, 'Nozzle exit diameter for Sustainer').value === '', 'cleared typed exit');
+  expect(host.textContent).toContain('Cleared');
+}, 30_000);
+
+it('S3a-b1 automatic EX uses the mounted exit after re-import and deletion', async () => {
   const ex = { ...parseEng('G100 18 70 5 0.01 0.025 Home\n0 0\n0.1 100\n1 0\n')[0]!, exitDiameterM: 0.008 };
   addExMotors([ex]);
   const tree = defaultTree();
@@ -261,8 +286,8 @@ it('J23N r5 automatic EX uses the library until deletion then retains its mounte
   await openTab(host, 'Motors & Configuration');
   await act(async () => { addExMotors([{ ...ex, exitDiameterM: 0.009 }]); });
   await settle(20);
-  expect(host.querySelector('[data-nozzle="published"]')?.textContent).toContain('9 mm');
-  expect(vi.mocked(buildDesign).mock.calls.at(-1)![0].tree.components[0]!.nozzleExitDiameter).toBe(0.009);
+  expect(host.querySelector('[data-nozzle="published"]')?.textContent).toContain('8 mm');
+  expect(vi.mocked(buildDesign).mock.calls.at(-1)![0].tree.components[0]!.nozzleExitDiameter).toBe(0.008);
   await act(async () => { deleteExMotor(ex.motorId); });
   await settle(20);
   expect(host.querySelector('[data-nozzle="published"]')?.textContent).toContain('8 mm');
@@ -271,6 +296,51 @@ it('J23N r5 automatic EX uses the library until deletion then retains its mounte
   await waitFor(() => !!host.querySelector('[aria-label="Batch simulate motors"]'), 'Batch');
   expect(batchProps.tree.components[0]!.nozzleExitDiameter).toBeUndefined();
   expect(batchProps).not.toHaveProperty('nozzleFor');
+}, 30000);
+
+it.each(['0.289', '0.290'])('J23-EX saves, restores and shares a v%s mounted definition while the replacement is in the library', async appVersion => {
+  vi.mocked(saveFile).mockClear();
+  const ex = { ...parseEng('G100 18 70 5 0.01 0.025 Home\n0 0\n0.1 100\n1 0\n')[0]!, exitDiameterM: 0.008 };
+  const replacement = { ...ex, length: 80, totalWeightG: 30, exitDiameterM: 0.009 };
+  addExMotors([ex]);
+  const tree = defaultTree();
+  const mount = motorMounts(tree)[0]!.id!;
+  seedSession(tree, { [mount]: { spec: exToMotorSpec(ex, 5), label: 'G100',
+    meta: { label: 'G100', exMotorId: ex.motorId }, ignition: { event: 'automatic', delay: 0 } } }, { appVersion });
+  let host = await mountApp();
+  await launch(host);
+  const [saved] = storedRuns();
+  await act(async () => { addExMotors([replacement]); });
+  const writeText = vi.fn<(url: string) => Promise<void>>().mockResolvedValue(undefined);
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  const check = (xml: string) => {
+    const reopened = importOrk(xml);
+    const [archived] = reopened.embeddedExMotors ?? [];
+    expect(archived, reopened.notes.join('\n')).toMatchObject({
+      length: ex.length, totalWeightG: ex.totalWeightG, exitDiameterM: ex.exitDiameterM, samples: ex.samples,
+    });
+  };
+  try {
+    await fileAction(host, 'Save .ork');
+    await waitFor(() => vi.mocked(saveFile).mock.calls.some(([, opts]) => opts.suggestedName.endsWith('.ork')), 'saved ORK');
+    const [data] = vi.mocked(saveFile).mock.calls.findLast(([, opts]) => opts.suggestedName.endsWith('.ork'))!;
+    check(await (data as Blob).text());
+    check(autosavedDesignFile()!.data);
+    await unmountAll();
+    host = await mountApp();
+    await openTab(host, 'Results');
+    expect(runMatchesDesign(saved!, historyProps.provenance!, { includeSeriesRevisions: false })).toBe(true);
+    await openTab(host, 'Motors & Configuration');
+    expect(host.querySelector('[data-nozzle="published"]')?.textContent).toContain('8 mm');
+    expect(button(host, 'Replace with library definition')).toBeDefined();
+    await fileAction(host, 'Copy share link');
+    await waitFor(() => writeText.mock.calls.length === 1, 'copied link');
+    check(await decodeShareFragment(new URL(writeText.mock.calls[0]![0]).hash));
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
 }, 30000);
 
 it('J23N r3 CDX1 loss preview names an automatic booster nozzle whose EX engine cannot export', async () => {
@@ -627,10 +697,6 @@ describe('Dec21:A0922:34 nozzle ownership on configurations without snapshots', 
     await waitFor(() => shownName(host) === name, 'design opened');
     await openTab(host, 'Motors & Configuration');
     await waitFor(() => !chooser(host).disabled, 'configuration chooser');
-  };
-  const fileAction = async (host: HTMLElement, label: string) => {
-    await act(async () => button(host, 'Save As / Export').click());
-    await act(async () => button(host.querySelector('.file-menu')!, label).click());
   };
   const load = async ({ published = false, sameMotor = false, noMotorOnB = false, statedExit, strapOn = false }: {
     published?: boolean; sameMotor?: boolean; noMotorOnB?: boolean; statedExit?: number; strapOn?: boolean;

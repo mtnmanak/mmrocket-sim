@@ -11,6 +11,7 @@ import type { RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, MountMotor, SavedConfig } from '../model/design.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { sameMotorManufacturer } from './motorDb.js';
+import { exToMotorSpec, sameMountedExDefinition, validExMotor } from './exMotors.js';
 import { MOTOR_LENGTH_TOLERANCE_MM } from './motorMatch.js';
 import { stableJson } from './dirtyState.js';
 import {
@@ -384,10 +385,10 @@ export function sameMotorCaseSize(source: MotorCase, picked: MotorCase): boolean
     && Math.abs(source.length * 1000 - picked.length * 1000) <= MOTOR_LENGTH_TOLERANCE_MM;
 }
 
-/** An EX library entry can acquire a new case while keeping its ID. */
-export function replacesExCase(old: MountMotor | undefined, fresh: MountMotor): boolean {
+/** A library replacement under the same EX ID needs a fresh weighing of the installed set. */
+export function replacesExDefinition(old: MountMotor | undefined, fresh: MountMotor): boolean {
   return old !== undefined && fresh.meta.exMotorId !== undefined && old.meta.exMotorId === fresh.meta.exMotorId
-    && !sameMotorCaseSize(old.spec, fresh.spec);
+    && !sameMountedExDefinition(old.spec, fresh.spec);
 }
 
 const sameDesignation = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
@@ -396,6 +397,7 @@ export function matchesWeighedMotor(ref: OrkMotorRef, { spec, meta }: MountMotor
   if (!sameDesignation(ref.designation, spec.designation)) return false;
   if (ref.exMotorId !== undefined || meta.exMotorId !== undefined) {
     if (!ref.exMotorId?.trim() || ref.exMotorId !== meta.exMotorId) return false;
+    if (validExMotor(ref.exDefinition) && !sameMountedExDefinition(exToMotorSpec(ref.exDefinition, spec.ejectionDelay), spec)) return false;
   } else if (!meta.manufacturer || !sameMotorManufacturer(ref.manufacturer, meta.manufacturer, spec.designation)) return false;
   // Compare physical sizes at the catalogue's precision (file sizes are in SI).
   return sameMotorCaseSize(ref, spec);
@@ -457,15 +459,15 @@ export function assignMotorRecord(
   // 1. Same motor, keys carried. The weighing is carried as it stands:
   // hardwareMass refuses a non-finite one before any arithmetic.
   const old = overrideFor(prev, mountId);
-  const changedCase = replacesExCase(old, fresh);
+  const changedDefinition = replacesExDefinition(old, fresh);
   // eslint-disable-next-line mmr/compound-number-guard -- carries a pad-mass record unchanged (audit row 522)
   if (old && typeof old.padMassKg === 'number' && typeof old.padMassWeighedWith === 'string'
       && motorIdentity(old.meta, old.spec.designation) === identity
-      && !changedCase) {
+      && !changedDefinition) {
     record = { ...fresh, padMassKg: old.padMassKg, padMassWeighedWith: old.padMassWeighedWith };
   }
   const next: Record<string, MountMotor> = { ...prev, [mountId]: record };
-  if (changedCase) {
+  if (changedDefinition) {
     for (const [id, held] of Object.entries(prev)) {
       if (id === mountId || !held.padMassWeighedWith
         || !parseSetIdentity(held.padMassWeighedWith)?.some(([member]) => member === mountId)) continue;

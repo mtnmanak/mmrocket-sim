@@ -8,7 +8,7 @@ import { nozzleLoadAffectsFlight } from './flownNozzles.js';
 import { flownFileKeys } from './flownFileKey.js';
 import { nozzleDbFailed, publishedExitSync } from './nozzleDb.js';
 import { stageMotors } from './nozzleFollow.js';
-import { NO_NOZZLE_DATA, nozzleShareKeyOf } from './revisionNozzle.js';
+import { acceptsNozzleOutageKey, NO_NOZZLE_DATA, nozzleShareKeyOf } from './revisionNozzle.js';
 import type { BuiltDesign, DesignBuildInput } from './buildDesign.js';
 import { padMassSetKey } from './configSync.js';
 import type { AeroMode } from './flightPipeline.js';
@@ -234,7 +234,8 @@ export function provenanceKeyOf(a: {
   const sharesMatter = a.aero.aeroMode !== 'classic' || a.aero.effectiveKbf;
   const byId = [...assigned].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   const shares = nozzleShareKeyOf(tree, byId, a.refusedMountIds);
-  const positionedShares = shares ? nozzleShareKeyOf(tree, byId, a.refusedMountIds, componentPositions(tree.components)) : '';
+  const positions = () => componentPositions(tree.components);
+  const positionedShares = shares ? nozzleShareKeyOf(tree, byId, a.refusedMountIds, positions()) : '';
   const positionPhysicsKey = physicsKeyOf(a.physicsComponents ?? tree.components, false);
   const key = designMatchKeyOf({
     refusedMountIds: a.refusedMountIds,
@@ -258,7 +259,8 @@ export function provenanceKeyOf(a: {
     physicsRevisions: physicsRevisionsFor(tree, assigned, a.refusedMountIds),
   });
   // Dec26:BX26-1: made from the same components as the position key; Classic Batch passes its candidate's automatic exit that way.
-  const fileKeys = flownFileKeys(a.physicsComponents ? { ...tree, components: [...a.physicsComponents] } : tree, positionedShares);
+  const fileTree = a.physicsComponents ? { ...tree, components: [...a.physicsComponents] } : tree;
+  const fileKeys = flownFileKeys(fileTree, positionedShares);
   key.fileKey = (withShares = sharesMatter) => fileKeys(withShares);
   // Dec21:S2-3: Keep the hashes written by v0.258 and expose both share
   // policies for comparison against the model that actually flew.
@@ -267,6 +269,15 @@ export function provenanceKeyOf(a: {
       stampedWithShares: sharesMatter,
       other: shortHash(a.physicsKey + (sharesMatter ? '' : shares)),
       positionedOther: shortHash(positionPhysicsKey + (sharesMatter ? '' : positionedShares)),
+    };
+  }
+  if (acceptsNozzleOutageKey(tree, byId, a.refusedMountIds)) {
+    const outageShares = nozzleShareKeyOf(tree, byId, a.refusedMountIds, undefined, true);
+    const positionedOutageShares = nozzleShareKeyOf(tree, byId, a.refusedMountIds, positions(), true);
+    key.nozzleOutageKeys = {
+      design: shortHash(a.physicsKey + outageShares),
+      positioned: shortHash(positionPhysicsKey + positionedOutageShares),
+      file: flownFileKeys(fileTree, positionedOutageShares),
     };
   }
   // An automatic exit enters the design key in every model, Classic included, although Classic does not fly it.

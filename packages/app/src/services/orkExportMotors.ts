@@ -67,26 +67,25 @@ function exExportFields(mm: MountMotor, exLibrary: ExLibrary): Pick<OrkExportMot
   const mounted = mm.meta.availableDelays;
   const listedDelays = mounted?.length ? mounted.map(d => Number.isFinite(d) ? String(d) : 'P').join(',') : undefined;
   const storedDelays = typeof definition?.delays === 'string' ? definition.delays : undefined;
-  // A captured identity and its available delays are sufficient. Retain the
-  // legacy fallback for an embedded definition with no recorded delay listing.
-  const lib = definition && (listedDelays !== undefined || storedDelays) ? [] : exLibrary();
+  // A captured definition owns the delay listing, including its absence.
+  const lib = definition ? [] : exLibrary();
   // The exact library entry (meta.exMotorId, pinned at pick time) wins over
   // the designation-only find: two vendors' same-designation curves coexist
   // (motorId = slug(manufacturer+designation)), and the designation find
   // wrote whichever vendor imported first into the file.
-  const id = mm.meta.exMotorId || definition?.motorId;
+  const pinned = mm.meta.exMotorId ?? (mm.meta.motorId?.startsWith('ex:') ? mm.meta.motorId : undefined);
+  const id = pinned || definition?.motorId;
   const match = id && !definition ? legacyExLibraryMatch(lib, id, mm.spec, mounted) : undefined;
   const entry = id ? (match ? match.entry : lib.find(m => m.motorId === id))
     : lib.find(m => m.designation === mm.spec?.designation);
   const raw = (definition ?? entry)?.realManufacturer;
-  const exDelays = listedDelays ?? (storedDelays || (match?.ambiguous ? undefined : entry?.delays)
-    || (mounted || storedDelays !== undefined ? '' : undefined));
+  const exDelays = listedDelays ?? storedDelays ?? (match?.ambiguous ? undefined : entry?.delays) ?? (mounted ? '' : undefined);
   // An .rse with no mfg attribute carries the 'EX' sentinel — a display
   // badge, not a manufacturer. Omit it from the file: no desktop motor is
   // literally named EX (the match would always fail), while omission lets
   // the designation-only description tier still find the motor.
   return { manufacturer: raw && raw !== 'EX' ? raw : undefined,
-    exMotorId: definition ? (mm.meta.exMotorId ?? definition.motorId) : (entry?.motorId ?? mm.meta.exMotorId ?? 'ex:snapshot'),
+    exMotorId: definition ? (pinned ?? definition.motorId) : (entry?.motorId ?? pinned ?? 'ex:snapshot'),
     ...(exDelays !== undefined ? { exDelays } : {}) };
 }
 
@@ -120,7 +119,8 @@ export function toOrkMotor(
   // .eng/.rse, never the "EX" browser badge (the desktop would hunt for a
   // manufacturer literally named EX and lose the motor). Only design-file
   // EX curves have a digest from the same desktop motor to carry forward.
-  const ex = mm.meta?.manufacturer === 'EX';
+  const ex = mm.meta?.manufacturer === 'EX' || mm.meta?.exMotorId?.startsWith('ex:') === true
+    || mm.meta?.motorId?.startsWith('ex:') === true;
   const exFields = ex ? exExportFields(mm, exLibrary) : undefined;
   const designation = mm.spec?.designation ?? mm.label ?? 'Unknown EX motor';
   // A substitution can retain the file's digest/type. Desktop prefers a digest

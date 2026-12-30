@@ -495,7 +495,7 @@ it('S1d-b8 r3 preserves the new import notice when the old schematic is still en
   expect(host.querySelector('.earlier-save-note')?.textContent).toMatch(/disk full.*browser's downloads.*\.png/);
 }, 30000);
 
-it.each(['offscreen', 'below', 'covered', 'wheel', 'visible', 'clamped', 'already visible'])('BL-5 reveals the start of Results when needed (%s)', async scenario => {
+it.each(['offscreen', 'below', 'sliver', 'covered', 'wheel', 'visible', 'clamped', 'already visible'])('BL-5 reveals the start of Results when needed (%s)', async scenario => {
   if (scenario === 'covered') localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, stickyWorkspaceBar: true }));
   const host = await mountApp();
   await waitFor(starterStored, 'starter motor');
@@ -505,7 +505,7 @@ it.each(['offscreen', 'below', 'covered', 'wheel', 'visible', 'clamped', 'alread
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (this.matches('.workspace-bar, .vitals-strip')) return new DOMRect(0, 0, 360, 40);
     if (this !== results()) return new DOMRect();
-    const top = scenario === 'below' ? window.innerHeight + 10 : scenario === 'covered' ? 20
+    const top = scenario === 'below' ? window.innerHeight + 10 : scenario === 'sliver' ? window.innerHeight * 0.9 : scenario === 'covered' ? 20
       : scenario === 'visible' || scenario === 'already visible' && scrollY === 0 ? 100 : -150;
     return new DOMRect(0, top, 360, 600);
   });
@@ -521,7 +521,7 @@ it.each(['offscreen', 'below', 'covered', 'wheel', 'visible', 'clamped', 'alread
   await fly(host);
   expect(results()).toBe(document.activeElement);
   const calls = scroll.mock.calls.filter((_, index) => scroll.mock.contexts[index] === results());
-  expect(calls).toEqual(['offscreen', 'below', 'covered', 'clamped'].includes(scenario) ? [[{ block: 'start' }]] : []);
+  expect(calls).toEqual(['offscreen', 'below', 'sliver', 'covered', 'clamped'].includes(scenario) ? [[{ block: 'start' }]] : []);
 }, 30000);
 
 it('BL-6 leaves the empty export status silent', async () => {
