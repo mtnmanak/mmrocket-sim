@@ -281,17 +281,16 @@ describe('every correction is sourced, and none from thrustcurve.org', () => {
   });
 });
 
-describe('Tier 0 row 57 rulings, 2026-10-04', () => {
+describe('Tier 0 row 57 rulings, 2026-10-04, as amended 2026-12-30', () => {
+  // Row 57 set 74.6 and 50.4 N from undated drafts. The final letters are dated September 14, 2020.
   it.each([
-    ['F52C', { maxThrustN: { bad: 64.33, good: 74.6 } }],
-    ['H13ST', { maxThrustN: { bad: 43.51, good: 50.4 } }],
-  ])('%s corrects exactly the ruled fields', (designation, fields) => {
-    const c = MOTOR_CORRECTIONS.find((c) => c.designation === designation);
-    expect(c?.fields).toEqual(fields);
-    const row = shipped.motors.find((m) => m.motorId === c.motorId);
-    const before = { ...row, ...Object.fromEntries(Object.entries(fields).map(([f, v]) => [f, v.bad])) };
-    expect(correctMotorRow(before)).toEqual(row);
-    expect(applyMotorCorrections([before]).applied).toHaveLength(Object.keys(fields).length);
+    ['F52C', { totImpulseNs: 66.2, maxThrustN: 64.33, avgThrustN: 52.65 }],
+    ['H13ST', { totImpulseNs: 211.19, maxThrustN: 43.51, avgThrustN: 13.89 }],
+  ])('%s ships the figures of its final Tripoli letter, uncorrected', (designation, letter) => {
+    expect(MOTOR_CORRECTIONS.some((c) => c.designation === designation)).toBe(false);
+    const row = shipped.motors.find((m) => m.manufacturerAbbrev === 'AeroTech' && m.designation === designation);
+    expect(row).toMatchObject(letter);
+    expect(correctMotorRow(row)).toEqual(row);
   });
 
   it('keeps J99N and B6W unchanged when their conditions are not met', () => {

@@ -10,8 +10,9 @@ the F52C and the H13ST ship 13.7 % under their certification letters on
 total impulse, peak AND average thrust, with both bundled curves agreeing with
 the low figure (docs/research/aerotech-document-set-2026-09-08.md section 1).
 These letters are a reference from outside thrustcurve.org, and a reference
-can be wrong too: for those two, AeroTech's own pages side with thrustcurve.org
-on total impulse (aerotech-certified.test.mjs, KNOWN).
+can be wrong too: for those two, the files AeroTech links are undated drafts, and
+Tripoli's final letters of September 14, 2020 agree with thrustcurve.org
+(aerotech-certified.test.mjs, KNOWN).
 
 WHAT IS READ. `Cert Docs/TRA` under `docs/RCS Schematics` (local-only,
 gitignored): the TRA certification documents AeroTech's maker, RCS Rocket Motor

@@ -5,8 +5,8 @@ import { motorCorrectionsSentence } from '../../../scripts/build-user-guide.mjs'
 
 const motors = JSON.parse(readFileSync(new URL('../src/data/motors.json', import.meta.url), 'utf8')).motors;
 const cases = [
-  ['F52C', { maxThrustN: 64.33 }, '5f5e57811e865c0004c955d8'],
-  ['H13ST', { maxThrustN: 43.51 }, '5f5e58171e865c0004c955f8'],
+  ['F52C', { maxThrustN: 74.6 }, '5f5e57811e865c0004c955d8'],
+  ['H13ST', { maxThrustN: 50.4 }, '5f5e58171e865c0004c955f8'],
   ['N2700W-PS', { totImpulseNs: 10637, maxThrustN: 5553.5 }, '6623cf91f873440002ac6a28'],
 ];
 

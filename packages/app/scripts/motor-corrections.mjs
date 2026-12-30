@@ -51,8 +51,11 @@
  * `states`, and is not the second: the K62N's drawing gives its case alone, a
  * floor under its length.
  * Where the sources disagree, nothing is corrected unless Eric explicitly rules
- * for a source. Tier 0 row 57 (2026-10-04) rules for the F52C/H13ST product-page
- * peaks (the letters agree when rounded to the pages' tenths).
+ * for a source. Two such corrections were wrong and are gone since 2026-12-30:
+ * the F52C's and H13ST's peaks (74.6 and 50.4 N, Tier 0 row 57) came from the
+ * drafts and from product pages that copy them. Tripoli's final letters, dated
+ * September 14, 2020, give the listed 64.33 and 43.51 N. A letter without a date
+ * is no source.
  *
  * CONTRACT, as apply-preset-corrections.mjs's: idempotent, and loud on surprise.
  * A row holding the known-bad figure is corrected. A row already holding the
@@ -67,56 +70,6 @@
  * retired (or moved to the motor's new id), and says so before writing anything.
  */
 export const MOTOR_CORRECTIONS = [
-  {
-    motorId: '5f5e57811e865c0004c955d8',
-    manufacturer: 'AeroTech',
-    designation: 'F52C',
-    fields: { maxThrustN: { bad: 64.33, good: 74.6 } },
-    why: 'Eric, Tier 0 row 57, 2026-10-04: keep catalogue impulse and average thrust; correct only the peak. '
-      + 'AeroTech publishes 74.6 beside 66.2 N-s total, agreeing with the letter only on peak after rounding. '
-      + 'The product page mislabels peak as N-sec; peak thrust is in N. The flown samples are unchanged.',
-    sources: [
-      {
-        by: 'AeroTech, Enerjet F52-5C 2-Motor Pack, 65212',
-        url: 'https://aerotech-rocketry.com/products/product_f5da1f55-0034-c13d-9f5a-3ef5f1d395f1',
-        says: 'Total Impulse: 66.2 N-sec; Average Thrust: 52 newtons; Peak Thrust: 74.6 N-sec',
-        states: { maxThrustN: '74.6' },
-        read: '2026-10-04',
-      },
-      {
-        by: 'Tripoli Motor Testing, F52C certification draft, tested September 10, 2020; aerotech-certified.json',
-        url: 'https://d3l66gvjdr7rqw.cloudfront.net/Templates/170652/myimages/f52c%20cert%20letter_1656516242122.pdf',
-        says: 'Max Impulse 74.57 N',
-        states: { maxThrustN: '74.57' },
-        read: '2026-10-04',
-      },
-    ],
-  },
-  {
-    motorId: '5f5e58171e865c0004c955f8',
-    manufacturer: 'AeroTech',
-    designation: 'H13ST',
-    fields: { maxThrustN: { bad: 43.51, good: 50.4 } },
-    why: 'Eric, Tier 0 row 57, 2026-10-04: keep catalogue impulse and average thrust; correct only the peak. '
-      + 'AeroTech publishes 50.4 beside 211 N-s total, agreeing with the letter only on peak after rounding. '
-      + 'The product page mislabels peak as N-sec; peak thrust is in N. The flown samples are unchanged.',
-    sources: [
-      {
-        by: 'AeroTech, H13ST-P Single Use DMS 1-Motor Kit, 081300',
-        url: 'https://aerotech-rocketry.com/products/product_b7697119-7d82-3db0-694e-7de6ea74dd90',
-        says: 'Total Impulse: 211 N-sec; Average Thrust: 13 newtons; Peak Thrust: 50.4 N-sec',
-        states: { maxThrustN: '50.4' },
-        read: '2026-10-04',
-      },
-      {
-        by: 'Tripoli Motor Testing, H13ST certification draft, tested September 10, 2020; aerotech-certified.json',
-        url: 'https://d3l66gvjdr7rqw.cloudfront.net/Templates/170652/myimages/h13st%20cert%20letter_1656524721164.pdf',
-        says: 'Max Impulse 50.42 N',
-        states: { maxThrustN: '50.42' },
-        read: '2026-10-04',
-      },
-    ],
-  },
   {
     motorId: '5f4294d200023100000003b8',
     manufacturer: 'Cesaroni',
