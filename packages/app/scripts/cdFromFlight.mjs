@@ -628,7 +628,12 @@ export function detectBurnout(t, aAxG, { rate = null, smoothS = SMOOTH_S, holdS 
     }
     // A candidate whose hold window runs off the end of the trace is not a
     // crossing we can trust — treat the end of file as failure, not success.
-    if (held && j < n) return t[i];
+    if (held && j < n) {
+      if (i === 0 || (t[i - 1] < tMin && s[i - 1] < 0)) {
+        fail('R7', `the smoothed axial force was already negative at the ${tMin} s burnout search floor. Pass --burnout-s with a known time.`);
+      }
+      return t[i];
+    }
   }
   fail('R7', 'no burnout was found: the smoothed axial specific force never goes negative and '
     + `stays negative for ${hold} s after t = ${tMin} s. Either the trace ends during the burn, `
@@ -896,21 +901,19 @@ const PRESSURE_COLUMNS = ['Baro_Press_(atm)', 'Baro_Press_(hPa)', 'Baro_Press_(m
 const ALTITUDE_COLUMNS = ['Baro_Altitude_AGL_(feet)', 'Baro_Altitude_AGL_(m)', 'Altitude_AGL_(feet)',
   'Altitude_AGL_(m)', 'Altitude_(feet)', 'Altitude_(m)', 'altitude_ft', 'altitude_m'];
 
-function requireSamples(values, label, { increasing = false, offset = 0 } = {}) {
+function requireSamples(values, label, { increasing = false, positive = false, offset = 0 } = {}) {
   if (values.length < 2) fail('R6', `${label} needs at least two samples.`);
   for (let i = 0; i < values.length; i++) {
-    if (!Number.isFinite(values[i]) || (increasing && i > 0 && values[i] < values[i - 1])) {
+    if (!Number.isFinite(values[i]) || (positive && values[i] <= 0) || (increasing && i > 0 && values[i] < values[i - 1])) {
       fail('R6', `${label} has an invalid ${increasing ? 'or decreasing time ' : ''}sample at data row ${offset + i + 1}; supply a complete numeric log. Cd cannot be inferred from missing readings.`);
     }
   }
 }
 
-function requireNoGaps(times, dt, label) {
-  // Five nominal intervals allow timestamp jitter and isolated dropped rows,
-  // but cannot justify bridging a missing section of thrust or coast data.
+function requireNoGaps(times, maxInterval, label, advice = '') {
   for (let i = 1; i < times.length; i++) {
-    if (times[i] - times[i - 1] > 5 * dt + 1e-9) {
-      fail('R6', `${label} has a telemetry gap from ${times[i - 1].toFixed(3)} to ${times[i].toFixed(3)} s; Cd cannot be inferred across missing readings.`);
+    if (times[i] - times[i - 1] > maxInterval + 1e-9) {
+      fail('R6', `${label} has a telemetry gap from ${times[i - 1].toFixed(3)} to ${times[i].toFixed(3)} s; Cd cannot be inferred across missing readings.${advice}`);
     }
   }
 }
@@ -930,7 +933,7 @@ const PRESSURE_UNITS = [
  * altimeter's own event flags. The flags are REPORTED, never used to drive the
  * answer, so a board that flags burnout during tail-off cannot move Cd.
  */
-function readBaro(text, { label, altitudeUnitOverride = null }) {
+function readBaro(text, { label, altitudeUnitOverride, altitudeDatum, siteElevationM }) {
   const { header, rows } = parseCsv(text);
   refuseNonAccelFile(header, label); // a GPS track handed to --baro is the same mistake
   if (rows.length === 0) {
@@ -963,12 +966,18 @@ function readBaro(text, { label, altitudeUnitOverride = null }) {
   let altitudeM = null;
   let altitudeLabel = null;
   if (ac) {
+    const markedAgl = /(?:^|[^a-z0-9])agl(?=$|[^a-z0-9])/i.test(ac.name);
+    if (markedAgl && altitudeDatum === 'msl') fail('R9', `--altitude-datum msl conflicts with the AGL heading "${ac.name}".`);
+    const datum = markedAgl ? 'agl' : altitudeDatum;
+    if (!datum) fail('R9', `the altitude heading "${ac.name}" needs --altitude-datum agl or msl.`);
+    if (datum === 'msl' && !Number.isFinite(siteElevationM)) fail('R9', '--altitude-datum msl requires --site-elevation-m.');
     const unit = altitudeUnitOverride ?? detectAltitudeUnit(header, ac.name);
     const raw = column(rows, ac.index);
     const k = unit === 'ft' ? FT : 1;
     altitudeM = new Float64Array(raw.length);
-    for (let i = 0; i < raw.length; i++) altitudeM[i] = raw[i] * k;
-    altitudeLabel = `${ac.name} (${unit})`;
+    const originM = datum === 'msl' ? siteElevationM : 0;
+    for (let i = 0; i < raw.length; i++) altitudeM[i] = raw[i] * k - originM;
+    altitudeLabel = `${ac.name}, ${unit} ${datum === 'msl' ? `MSL converted to AGL using ${siteElevationM} m site elevation` : 'AGL'}`;
   }
 
   const flagWarnings = [];
@@ -1041,11 +1050,14 @@ function interpAt(xs, ys, x, cursor, label) {
 export function prepare(options) {
   const {
     accelPath = null, accelText = null, baroPath = null, baroText = null,
-    timeColumn = null, accelColumn = null, altitudeUnit = null,
+    timeColumn = null, accelColumn = null, altitudeUnit = null, altitudeDatum = null, siteElevationM = null,
   } = options;
 
   if (altitudeUnit !== null && !['ft', 'm'].includes(altitudeUnit)) {
     fail('R9', '--altitude-unit must be ft or m. Other spellings cannot be used to scale altitude.');
+  }
+  if (altitudeDatum !== null && !['agl', 'msl'].includes(altitudeDatum)) {
+    fail('R9', '--altitude-datum must be agl or msl.');
   }
 
   const label = accelPath ? basename(accelPath) : 'the accelerometer file';
@@ -1093,7 +1105,7 @@ export function prepare(options) {
   if (baroPath || baroText != null) {
     baro = readBaro(
       baroText != null ? baroText : readFileSync(baroPath, 'utf8'),
-      { label: baroPath ? basename(baroPath) : 'the baro file', altitudeUnitOverride: altitudeUnit },
+      { label: baroPath ? basename(baroPath) : 'the baro file', altitudeUnitOverride: altitudeUnit, altitudeDatum, siteElevationM },
     );
   }
 
@@ -1215,6 +1227,7 @@ export function solve(prepared, options) {
 
   // ── apogee ──────────────────────────────────────────────────────────────
   let apogee;
+  let confirmUntil = -1;
   if (apogeeS != null) {
     apogee = { t: apogeeS, source: 'given (--apogee-s)' };
   } else if (hasBaroAlt) {
@@ -1227,6 +1240,7 @@ export function solve(prepared, options) {
     }
     requireSamples(baro.t.subarray(peak, after + 1), `${baro.label} time`, { increasing: true, offset: peak });
     requireSamples(baro.altitudeM.subarray(peak, after + 1), `${baro.label} altitude`, { offset: peak });
+    confirmUntil = after;
   } else {
     apogee = detectApogee(t, v, { tBurnout });
   }
@@ -1257,7 +1271,8 @@ export function solve(prepared, options) {
       + 'extraction already moves 1.8 % at 50 Hz, and by 10 Hz a single sample spans 25 m of a '
       + 'coast whose density is changing under it. Use the high-rate log.');
   }
-  requireNoGaps(usedTimes, dt, prepared.label);
+  // Five nominal intervals allow jitter and isolated dropped rows during coast.
+  requireNoGaps(usedTimes, 5 * dt, prepared.label);
   requireSamples(prepared.rawAxial.subarray(launch, usedEnd), `${prepared.label} ${prepared.accelColumnName}`, { offset: launch });
   t = t.subarray(0, usedEnd);
   if (baro && (useMeasured || hasBaroAlt)) {
@@ -1266,11 +1281,29 @@ export function solve(prepared, options) {
     for (let i = 0; i < baro.t.length; i++) if (baro.t[i] <= apogee.t) end = i;
     const lo = Math.max(0, start >= 0 && baro.t[start] === tBurnout ? start : start - 1);
     const hi = Math.min(baro.t.length, end + (baro.t[end] === apogee.t ? 1 : 2));
-    baro = { ...baro, t: baro.t.subarray(lo, hi),
+    const originalTimes = baro.t;
+    baro = { ...baro, t: originalTimes.subarray(lo, hi),
       altitudeM: baro.altitudeM?.subarray(lo, hi), pressurePa: baro.pressurePa?.subarray(lo, hi) };
     requireSamples(baro.t, `${baro.label} time`, { increasing: true, offset: lo });
-    requireNoGaps(baro.t, medianDt(baro.t), baro.label);
+    const coastDt = medianDt(baro.t);
+    requireNoGaps(baro.t, 5 * coastDt, baro.label);
     if (hasBaroAlt) requireSamples(baro.altitudeM, `${baro.label} altitude`, { offset: lo });
+    if (useMeasured) requireSamples(baro.pressurePa, `${baro.label} pressure`, { positive: true, offset: lo });
+    if (confirmUntil >= 0) {
+      // A sustained slower descent cadence can explain one interval across the
+      // peak. Allow one coast interval for the changeover between the clocks.
+      const descentTimes = originalTimes.subarray(confirmUntil, confirmUntil + 7);
+      let increasing = 0;
+      let i = 1;
+      for (; i < descentTimes.length; i++) {
+        if (!Number.isFinite(descentTimes[i]) || descentTimes[i] < descentTimes[i - 1]) break;
+        if (descentTimes[i] > descentTimes[i - 1]) increasing++;
+      }
+      const descentDt = increasing >= 3 ? medianDt(descentTimes.subarray(0, i)) : coastDt;
+      const confirmationLimit = Math.max(5 * coastDt, descentDt + coastDt);
+      requireNoGaps(originalTimes.subarray(apogee.peak, confirmUntil + 1), confirmationLimit,
+        `${baro.label} around apogee`, ' Pass --apogee-s with a known time.');
+    }
   }
   if (baro && (useMeasured || hasBaroAlt)
     && (baro.t[0] > tBurnout || baro.t[baro.t.length - 1] < apogee.t)) {
@@ -1575,6 +1608,8 @@ Optional
   --apogee-s N         Override the detected apogee time.
   --settle-s N         Post-burnout guard, default ${SETTLE_S} s.
   --altitude-unit ft|m For an altitude column whose name carries no unit.
+  --altitude-datum agl|msl Required unless the altitude heading says AGL.
+                       For msl, give --site-elevation-m to convert to AGL.
   --mach-band lo,hi    Headline band, default ${REPORT_BAND[0]},${REPORT_BAND[1]}.
   --accel-column NAME  Exact header text of the axial channel.
   --time-column NAME   Exact header text of the flight clock.
@@ -1585,7 +1620,7 @@ Optional
 const BOOLEAN_FLAGS = new Set(['json', 'help']);
 const VALUE_FLAGS = new Set(['baro', 'mass-kg', 'diameter-m', 'diameter-in', 'length-m',
   'site-elevation-m', 'pad-temp-c', 'accel-scale', 'burnout-s', 'apogee-s', 'settle-s',
-  'altitude-unit', 'mach-band', 'accel-column', 'time-column', 'csv']);
+  'altitude-unit', 'altitude-datum', 'mach-band', 'accel-column', 'time-column', 'csv']);
 
 /** Known value flags and boolean switches; typos must not change the analysis. */
 export function parseArgs(argv) {
@@ -1632,7 +1667,7 @@ export function main(argv) {
     if (args._.length !== 1 || !args._[0].trim() || args._[0].startsWith('-')) {
       fail('R9', 'Supply exactly one accelerometer CSV path and use --baro for a companion log.');
     }
-    for (const name of ['baro', 'accel-scale', 'mach-band', 'altitude-unit', 'accel-column', 'time-column', 'csv']) {
+    for (const name of ['baro', 'accel-scale', 'mach-band', 'altitude-unit', 'altitude-datum', 'accel-column', 'time-column', 'csv']) {
       if (args[name] !== undefined && (typeof args[name] !== 'string' || !args[name].trim())) {
         fail('R9', `--${name} was given with no value.`);
       }
@@ -1657,6 +1692,7 @@ export function main(argv) {
       apogeeS: numFlag(args, 'apogee-s'),
       settleS: numFlag(args, 'settle-s') ?? SETTLE_S,
       altitudeUnit: typeof args['altitude-unit'] === 'string' ? args['altitude-unit'] : null,
+      altitudeDatum: typeof args['altitude-datum'] === 'string' ? args['altitude-datum'] : null,
       machBand: machBandRaw ?? REPORT_BAND,
       accelColumn: typeof args['accel-column'] === 'string' ? args['accel-column'] : null,
       timeColumn: typeof args['time-column'] === 'string' ? args['time-column'] : null,

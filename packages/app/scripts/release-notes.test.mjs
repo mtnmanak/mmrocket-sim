@@ -82,6 +82,13 @@ describe('the release-notes page', () => {
     expect(() => plugin.generateBundle.call({ emitFile() {} })).toThrow(/version.json.*released/);
   });
 
+  it('S10b-b14 refuses a stale latest entry on the same release date', () => {
+    const emitted = [];
+    const plugin = releaseNotesPlugin([{ ...CHANGELOG[0], version: '0.1' }], PRE_VERSIONING_NOTE);
+    expect(() => plugin.generateBundle.call({ emitFile: entry => emitted.push(entry) })).toThrow(/version 0\.1 disagrees with version.json/);
+    expect(emitted).toEqual([]);
+  });
+
   it('is plain HTML with no script, and links back to the app and its source', () => {
     expect(page.startsWith('<!doctype html>')).toBe(true);
     expect(page).not.toMatch(/<script/i);

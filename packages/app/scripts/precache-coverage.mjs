@@ -50,14 +50,19 @@ export const DELIBERATELY_UNCACHED = [
 
 // Workbox generateSW binds its runtime to a parameter of the AMD factory.
 // Other objects can have a method with the same name, including inside the factory.
-export function precacheManifest(swSource) {
-  const source = ts.createSourceFile('sw.js', swSource, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
-  const entries = [];
-  function readManifest(node, binding) {
+function precacheCalls(swSource) {
+  const source = ts.createSourceFile('sw.js', swSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const calls = [];
+  function findCalls(node, binding) {
     // The minifier combines consecutive calls into a comma expression.
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken) {
-      readManifest(node.left, binding);
-      readManifest(node.right, binding);
+      findCalls(node.left, binding);
+      findCalls(node.right, binding);
+      return;
+    }
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'mmrGuardPrecacheInstall') {
+      const install = node.arguments[0];
+      if (install && ts.isArrowFunction(install)) findCalls(install.body, binding);
       return;
     }
     if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
@@ -65,17 +70,7 @@ export function precacheManifest(swSource) {
     const manifest = node.arguments[0];
     if (!ts.isIdentifier(receiver) || receiver.text !== binding || name.text !== 'precacheAndRoute'
       || !manifest || !ts.isArrayLiteralExpression(manifest)) return;
-    for (const entry of manifest.elements) {
-      if (ts.isStringLiteral(entry)) entries.push({ url: entry.text, revision: null });
-      if (!ts.isObjectLiteralExpression(entry)) continue;
-      const property = name => entry.properties.find(prop => ts.isPropertyAssignment(prop)
-        && (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) && prop.name.text === name)?.initializer;
-      const url = property('url');
-      const revision = property('revision');
-      if (url && ts.isStringLiteral(url)) {
-        entries.push({ url: url.text, revision: revision && ts.isStringLiteral(revision) ? revision.text : null });
-      }
-    }
+    calls.push(node);
   }
   for (const statement of source.statements) {
     if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) continue;
@@ -89,7 +84,33 @@ export function precacheManifest(swSource) {
     const binding = factory.parameters[index]?.name;
     if (!binding || !ts.isIdentifier(binding)) continue;
     for (const bodyStatement of factory.body.statements) {
-      if (ts.isExpressionStatement(bodyStatement)) readManifest(bodyStatement.expression, binding.text);
+      if (ts.isExpressionStatement(bodyStatement)) findCalls(bodyStatement.expression, binding.text);
+    }
+  }
+  return calls;
+}
+
+export function wrapPrecacheInstall(swSource) {
+  const calls = precacheCalls(swSource);
+  if (calls.length !== 1) throw new Error('Expected one generated Workbox precacheAndRoute call.');
+  const start = calls[0].getStart();
+  const end = calls[0].getEnd();
+  return `${swSource.slice(0, start)}mmrGuardPrecacheInstall(() => ${swSource.slice(start, end)})${swSource.slice(end)}`;
+}
+
+export function precacheManifest(swSource) {
+  const entries = [];
+  for (const call of precacheCalls(swSource)) {
+    for (const entry of call.arguments[0].elements) {
+      if (ts.isStringLiteral(entry)) entries.push({ url: entry.text, revision: null });
+      if (!ts.isObjectLiteralExpression(entry)) continue;
+      const property = name => entry.properties.find(prop => ts.isPropertyAssignment(prop)
+        && (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) && prop.name.text === name)?.initializer;
+      const url = property('url');
+      const revision = property('revision');
+      if (url && ts.isStringLiteral(url)) {
+        entries.push({ url: url.text, revision: revision && ts.isStringLiteral(revision) ? revision.text : null });
+      }
     }
   }
   return entries;

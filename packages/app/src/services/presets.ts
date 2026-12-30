@@ -456,9 +456,11 @@ export function presetPatch(
    */
   options?: { saved?: boolean; notes?: string[]; units?: UnitSelection },
 ): Partial<ComponentNode> {
-  if (type === 'centeringring' && n(p, 'insideDiameter') !== undefined && n(p, 'outsideDiameter') !== undefined
-    && n(p, 'insideDiameter')! >= n(p, 'outsideDiameter')!) {
-    options?.notes?.push(`${noteField(p.manufacturer)} ${noteField(p.partNo)}: the catalogue's inside diameter is not smaller than its outside diameter. Both diameters were left unchanged; the catalogue part was not applied. Check the ring's fit before flying or cutting it.`);
+  const out = n(p, 'outsideDiameter');
+  const inn = n(p, 'insideDiameter');
+  if (['centeringring', 'bodytube', 'innertube', 'tubecoupler', 'engineblock', 'launchlug'].includes(type)
+    && inn !== undefined && out !== undefined && inn >= out) {
+    options?.notes?.push(`${noteField(p.manufacturer)} ${noteField(p.partNo)}: the catalogue's inside diameter is not smaller than its outside diameter. Both diameters were left unchanged; the catalogue part was not applied. Check the ${type === 'centeringring' ? 'ring' : 'part'}'s fit before flying or cutting it.`);
     return {};
   }
   const patch: Partial<ComponentNode> = { name: `${p.manufacturer} ${p.partNo}` };
@@ -534,8 +536,6 @@ export function presetPatch(
   // .ork's <preset>, carried for the next save) names the wrong row now.
   for (const key of Object.values(ORK_PRESET_KEYS)) own(key, undefined);
 
-  const out = n(p, 'outsideDiameter');
-  const inn = n(p, 'insideDiameter');
   /**
    * A row that names a shape brings that shape's DEFAULT parameter with it, and
    * (transitions) its default clipping — desktop's Transition.loadFromPreset

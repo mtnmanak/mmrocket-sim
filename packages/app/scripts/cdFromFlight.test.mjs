@@ -81,6 +81,63 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 
+it('S10c-b8 refuses to report the search floor as a measured burnout', () => {
+  const time = Float64Array.from({ length: 101 }, (_, i) => i / 100);
+  const axial = time.map(t => t < 0.21 ? 4 : -1);
+  expect(() => detectBurnout(time, axial)).toThrow(/^R7:.*--burnout-s/);
+  expect(detectBurnout(time, axial, { tMin: 0.1 })).toBeLessThan(0.3);
+});
+
+it('S10c-b2 rejects a zero pressure reading before clock-offset interpolation', () => {
+  const fx = synthFlight();
+  const rows = fx.baroCsv.trimEnd().split('\n');
+  const dataRow = rows.findIndex(row => Number(row.split(',')[0]) === 8);
+  const cells = rows[dataRow].split(',');
+  cells[0] = '8.001';
+  cells[1] = '0';
+  rows[dataRow] = cells.join(',');
+  expect(() => analyse(synthOpts(fx, { baroText: rows.join('\n'), padTempC: 15, siteElevationM: 0 })))
+    .toThrow(new RegExp(`^R6:.*pressure.*data row ${dataRow}\\b`));
+});
+
+it('S10c-b4 requires an altitude datum and converts MSL back to height above the pad', () => {
+  const fx = synthFlight();
+  const siteElevationM = 250;
+  const rows = fx.baroCsv.trimEnd().split('\n').slice(1).map(row => {
+    const [time, , altitude] = row.split(',');
+    return `${time},${Number(altitude) * 0.3048 + siteElevationM}`;
+  });
+  const options = synthOpts(fx, { baroText: ['Flight_Time_(s),Altitude_(m)', ...rows].join('\n'), siteElevationM });
+  expect(() => analyse(options)).toThrow(/^R9:.*--altitude-datum/);
+  const msl = analyse({ ...options, altitudeDatum: 'msl' });
+  const agl = analyse({ ...options, baroText: ['Flight_Time_(s),Altitude_AGL_(m)', ...rows.map(row => {
+    const [time, altitude] = row.split(',');
+    return `${time},${Number(altitude) - siteElevationM}`;
+  })].join('\n') });
+  expect(msl.altitudeSource).toMatch(/MSL.*AGL/);
+  expect(msl.band.cd).toBeCloseTo(agl.band.cd, 12);
+});
+
+it('S10c-1 refuses an isolated gap across barometric apogee and accepts a slower descent rate', () => {
+  const fx = synthFlight({ descentS: 10 });
+  const options = synthOpts(fx, { baroText: fx.baroCsv, padTempC: 15 });
+  const { apogeeS } = analyse(options);
+  const [header, ...rows] = fx.baroCsv.trimEnd().split('\n');
+  const before = [], after = [];
+  for (const row of rows) (Number(row.split(',')[0]) <= apogeeS ? before : after).push(row);
+  const companion = (tail) => [header, ...before, ...tail].join('\n');
+  const dropout = companion(after.slice(32));
+  expect(() => analyse({ ...options, baroText: dropout })).toThrow(/^R6:.*gap.*--apogee-s/);
+  expect(analyse({ ...options, baroText: dropout, apogeeS }).apogeeS).toBe(apogeeS);
+  const slower = companion(after.filter((_, i) => (i + 1) % 10 === 0));
+  expect(analyse({ ...options, baroText: slower }).apogeeS).toBe(apogeeS);
+  const hiddenPeak = [header, ...rows.filter(row => {
+    const t = Number(row.split(',')[0]);
+    return t <= 16 || (t >= 19.86 && Math.abs((t - 19.86) / 2 - Math.round((t - 19.86) / 2)) < 1e-8);
+  })].join('\n');
+  expect(() => analyse({ ...options, baroText: hiddenPeak })).toThrow(/^R6:.*gap.*--apogee-s/);
+});
+
 it.each([['accelCsv', 0], ['accelCsv', 3], ['baroCsv', 0], ['baroCsv', 1], ['baroCsv', 2]])(
   'skips an unused prelaunch blank in %s column %s', (file, col) => {
     const fx = synthFlight();
@@ -248,7 +305,7 @@ it('refuses missing measured coast pressure even when ISA is available', () => {
     return cells.join(',');
   }).join('\n');
   const opts = synthOpts(fx, { baroText, siteElevationM: 0, padTempC: 30 });
-  expect(() => solve(prepare(opts), opts)).toThrow(/R5:.*measured pressure/);
+  expect(() => solve(prepare(opts), opts)).toThrow(/^R6:.*pressure.*data row/);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

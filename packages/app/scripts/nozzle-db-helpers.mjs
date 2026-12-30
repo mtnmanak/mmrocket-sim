@@ -16,9 +16,8 @@
  * conversion, the store-page reader, the readers that turn an assembly
  * drawing's LIST OF MATERIAL nozzle row into a throat, an exit and a Medusa's
  * open throats (and the equivalent diameter those combine to), the merge of
- * hand-measured nozzles into the motor rows. The sourceDocuments helper lists
- * paths for its inventory test. The builder dates the database from the
- * evidence that contributes to published rows. These helpers do no I/O.
+ * hand-measured nozzles into the motor rows. The builder dates the database
+ * from the evidence that contributes to published rows. These helpers do no I/O.
  */
 import measurement from './nozzle-measurement.json' with { type: 'json' };
 
@@ -213,22 +212,30 @@ export function exitFromDescription(desc) {
  * the outer throats "plugged". Rows resolved that way are marked, never hidden.
  */
 export function medusaOpening(desc) {
-  let m = new RegExp(String.raw`${tokenStart}1C\s*${numberToken}"?\s*\+\s*${numberToken}M\s*${numberToken}${tokenEnd}`, 'i').exec(desc)
+  const outerDrill = String.raw`M\s*DRILL(?:ED)?\b(?:\s+TO\b)?`;
+  const combinedDrill = center => new RegExp(String.raw`${center}\s*\+\s*${numberToken}\s*${outerDrill}\s*${numberToken}${tokenEnd}`, 'i');
+  const centerFirst = String.raw`${tokenStart}1C\s*${numberToken}"?`;
+  const countFirst = String.raw`${tokenStart}1\s*x\s*${numberToken}"?C\b`;
+  let m = combinedDrill(centerFirst).exec(desc) ?? combinedDrill(countFirst).exec(desc)
+    ?? new RegExp(String.raw`${centerFirst}\s*\+\s*${numberToken}M\s*${numberToken}${tokenEnd}`, 'i').exec(desc)
     ?? new RegExp(String.raw`${tokenStart}1\s*x\s*${numberToken}"?C?\s*${slash}\s*${numberToken}\s*x\s*${numberToken}(?:"?M\b|${tokenEnd})`, 'i').exec(desc);
   if (m) {
     const centerThroatIn = decimalMeasurement(m[1]), outerCount = countOpenings(m[2]), outerThroatIn = decimalMeasurement(m[3]);
     return centerThroatIn !== undefined && outerThroatIn !== undefined && outerCount !== undefined
       ? { centerThroatIn, outerCount, outerThroatIn } : null;
   }
-  m = new RegExp(String.raw`${tokenStart}1\s*x\s*${numberToken}"?C\b(\s*${slash})?`, 'i').exec(desc);
+  // An unresolved combined opening must not fall through to either opening alone.
+  if (new RegExp(String.raw`(?:${centerFirst}|${countFirst})\s*\+`, 'i').test(desc)) return null;
+  const explicitOuter = new RegExp(String.raw`(?:\b|\d)${outerDrill}`, 'i');
+  m = new RegExp(String.raw`${countFirst}(\s*${slash})?`, 'i').exec(desc);
   if (m) {
     const centerThroatIn = decimalMeasurement(m[1]);
-    return centerThroatIn === undefined || m[2] ? null : { centerThroatIn, outerCount: 0 };
+    return centerThroatIn === undefined || m[2] || explicitOuter.test(desc) ? null : { centerThroatIn, outerCount: 0 };
   }
   // No `\.?` in front of the capture: the descriptions write ".242" with no
   // leading zero, and a separate optional dot ate it, turning 0.242 in into
   // 242 in and a 12 m throat (caught 2026-09-08 by the report's own numbers).
-  m = new RegExp(String.raw`${tokenStart}${numberToken}\s*M\s*DRILLED\b\s*${numberToken}${tokenEnd}`, 'i').exec(desc);
+  m = new RegExp(String.raw`${tokenStart}(?<!\d\s*[^\w\s()]\s*)${numberToken}\s*${outerDrill}\s*${numberToken}${tokenEnd}`, 'i').exec(desc);
   if (m) {
     const outerCount = countOpenings(m[1]), outerThroatIn = decimalMeasurement(m[2]);
     return outerThroatIn !== undefined && outerCount !== undefined ? { outerCount, outerThroatIn } : null;
@@ -236,7 +243,7 @@ export function medusaOpening(desc) {
   // A failed explicit count must not turn into an assumed centre-only opening.
   const casing = new RegExp(String.raw`\(\s*(?:RMS\s*-\s*)?\d{2,3}\s*${slash}\s*\d+\s+MEDUSA\s*\)`, 'i');
   const withoutCase = desc.replace(casing, '');
-  if (/(?:\b|\d)M\s*DRILLED\b/i.test(withoutCase) || slashConnectedNumbers.test(withoutCase)) return null;
+  if (explicitOuter.test(withoutCase) || slashConnectedNumbers.test(withoutCase)) return null;
   const t = throatFromDescription(desc);
   if (t !== undefined) return { centerThroatIn: t, outerCount: 0, outerCountAssumed: true };
   return null;
@@ -401,30 +408,3 @@ export const ASSEMBLY_FOLDER = {
   dms: 'DMS Motor Designs',
   instructions: 'Instructions',
 };
-
-/**
- * Every source document a build read, as `{ root, file }` — `root` 'rcs' for
- * the AeroTech set and 'loki' for `docs/Loki Data`. The helper's test checks
- * these paths. The builder derives `generated` from recorded evidence dates.
- *
- * Before 2026-09-22 the date was taken over the AeroTech set alone and joined
- * EVERY assembly to "Motor Assembly Drawings": the 51 DMS sheets (read since
- * 2026-09-13) were looked up in a folder they are not in, the lookup failed
- * silently, and the 21 Loki sheets were never looked at at all. So a rebuild
- * that took in either could not move the date. An unknown docFamily throws: a
- * third family must be given its folder here, not silently mis-joined.
- */
-export function sourceDocuments(raw, lokiSheetFiles = []) {
-  const assemblyPath = (a) => {
-    const folder = ASSEMBLY_FOLDER[a.docFamily ?? 'reloadable'];
-    if (!folder) throw new Error(`assembly ${a.file}: unknown docFamily "${a.docFamily}"`);
-    return `${folder}/${a.file}`;
-  };
-  return [
-    ...raw.assemblies.map((a) => ({ root: 'rcs', file: assemblyPath(a) })),
-    ...raw.specPages.map((f) => ({ root: 'rcs', file: f.file })),
-    ...raw.nozzleDrawings.map((f) => ({ root: 'rcs', file: f.file })),
-    ...(raw.certNozzles ?? []).map((f) => ({ root: 'rcs', file: f.file })),
-    ...lokiSheetFiles.map((file) => ({ root: 'loki', file })),
-  ];
-}

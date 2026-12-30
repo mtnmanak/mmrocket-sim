@@ -483,6 +483,14 @@ export function main({
     console.error('--json must name a file other than the catalogue. Options: --csv-dir <path>, --dry-run, --json <path>');
     return 4;
   }
+  if (jsonOut) {
+    const destination = canonicalOutput(jsonOut);
+    const inputs = [...FILES.map(({ file }) => file), ...SKIPPED_FILES];
+    if (inputs.some(file => !path.relative(canonicalOutput(path.join(csvDir, file)), destination))) {
+      console.error('--json must name a file other than a RockSim source CSV.');
+      return 4;
+    }
+  }
   unmappedMaterials.clear();
   const db = JSON.parse(fs.readFileSync(presetsPath, 'utf8'));
 
@@ -584,8 +592,13 @@ need this to regenerate it.`);
         console.warn(diagnostic);
       });
       const { insideDiameter = 0, outsideDiameter, length } = fields;
+      if (fields.insideDiameter !== undefined && outsideDiameter !== undefined && insideDiameter >= outsideDiameter) {
+        stats.skipped++;
+        report.badRows.push(`${location}: ${manufacturer} ${partNo} (inside diameter must be smaller than outside diameter)`);
+        continue;
+      }
       const usable = spec.kind === 'LaunchLug'
-        ? length > 0 && outsideDiameter > 0 && insideDiameter < outsideDiameter
+        ? length > 0 && outsideDiameter > 0
         : dims.some(d => typeof fields[d] === 'number' && fields[d] > 0);
       if (!usable) {
         stats.skipped++;

@@ -7,9 +7,8 @@
  *
  *   - Node-only globals (`Buffer.from`, `process.env.X`) lint and test clean —
  *     typescript-eslint turns no-undef off for .ts and vitest runs under Node —
- *     and packages/engine's tsc still sees @types/node (packages/app's shipped
- *     source stopped seeing it in the 2026-09-22 tsconfig split); then they
- *     throw or read `undefined` in a user's browser. The tests themselves DO
+ *     even though browser build projects exclude ambient @types/node. The
+ *     globals throw or read `undefined` in a user's browser. The tests themselves DO
  *     run under Node, so the rule must stay off there.
  *   - A lone `typeof n[k] === 'number'` passes NaN and Infinity, where
  *     tree/nodeNum.ts is the one reader (audit 2026-09-22). It began as the
@@ -39,11 +38,19 @@
 import { describe, expect, it } from 'vitest';
 import { ESLint, Linter } from 'eslint';
 import tseslint from 'typescript-eslint';
+import ts from 'typescript';
 import jsxA11y from 'eslint-plugin-jsx-a11y';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+it('S5b-b7 excludes ambient Node globals from the engine build', () => {
+  const path = fileURLToPath(new URL('../../engine/tsconfig.build.json', import.meta.url));
+  const { config, error } = ts.readConfigFile(path, ts.sys.readFile);
+  expect(error).toBeUndefined();
+  expect(config.compilerOptions.types).toEqual([]);
+});
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const eslint = new ESLint({ cwd: ROOT });

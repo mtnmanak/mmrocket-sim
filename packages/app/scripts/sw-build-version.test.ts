@@ -20,19 +20,21 @@ it('changes the import filename with the build version to avoid a cached import 
 });
 
 it('Dec21:S11-b1 checks every manifest entry without modifying the precache', async () => {
+  const shellHtml = '<meta name="mmr-headers-revision" content="test-revision">'
+    + '<script type="module" src="./assets/index-this-build.js"></script>';
   const source = workerPrecacheCheck([
     { url: 'index.html', revision: 'this-shell' },
     { url: 'assets/index-this-build.js', revision: null },
     { url: 'assets/other.js', revision: null },
-  ], '<script type="module" src="./assets/index-this-build.js"></script>');
+  ], shellHtml);
   const scope = 'https://app.test/sim/';
   const shell = `${scope}index.html?__WB_REVISION__=this-shell`;
   const chunk = `${scope}assets/index-this-build.js`;
   const main = `${scope}assets/other.js`;
-  const html = new Response('', { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+  const html = new Response(shellHtml, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
   const script = new Response('', { headers: { 'Content-Type': 'text/javascript' } });
   const cached = new Map([[chunk, script], [main, script], [`${scope}index.html?__WB_REVISION__=another-shell`, html]]);
-  const match = vi.fn(async (key: string) => cached.get(key));
+  const match = vi.fn(async (key: string) => cached.get(key)?.clone());
   const open = vi.fn();
   let onMessage!: (event: unknown) => void;
   runInNewContext(source, { URL, caches: { match, open }, self: {

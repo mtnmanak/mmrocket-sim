@@ -47,14 +47,17 @@ const ROOT = join(APP, '..', '..');
 const CURVES = join(APP, 'src', 'data', 'motorCurves.json');
 
 /** Every *.ork under `dir`, skipping the reference source and tool folders. */
-function walk(dir, found = []) {
+function walk(dir, unreadable, found = []) {
   let entries;
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return found; }
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch (error) {
+    unreadable.push(`${dir}: ${error.message}`);
+    return found;
+  }
   for (const e of entries) {
     const p = join(dir, e.name);
     if (e.isDirectory()) {
       if (['Open_Rocket_Source_Code', 'node_modules', '.git'].includes(e.name)) continue;
-      walk(p, found);
+      walk(p, unreadable, found);
     } else if (/\.ork$/i.test(e.name)) {
       found.push(p);
     }
@@ -79,11 +82,23 @@ export function uniqueByPath(entries, platform = process.platform) {
 }
 
 /** Living docs plus relocated static folders, without counting a path twice. */
-export function localDesignPaths(repoRoot = ROOT) {
-  const roots = [join(repoRoot, 'docs'), ...REFERENCE_FOLDERS
-    .map(name => referenceDir(name, { repoRoot })).filter(Boolean)];
-  return uniqueByPath(roots.flatMap(root => walk(root)).map(path => ({ path: resolve(path) })))
+export function localDesignPaths(repoRoot = ROOT, unreadable) {
+  const docs = join(repoRoot, 'docs');
+  const failures = unreadable ?? [];
+  const onReadError = (path, error) => failures.push(`${path}: ${error.message}`);
+  const roots = REFERENCE_FOLDERS.map(name => referenceDir(name, { repoRoot, onReadError })).filter(Boolean);
+  // docs/ can be absent from a worktree. An existing root must be readable.
+  try {
+    if (statSync(docs, { throwIfNoEntry: false })) roots.unshift(docs);
+  } catch (error) { onReadError(docs, error); }
+  const paths = roots.flatMap(root => walk(root, failures));
+  if (!unreadable) refuseUnreadable(failures);
+  return uniqueByPath(paths.map(path => ({ path: resolve(path) })))
     .map(entry => entry.path);
+}
+
+function refuseUnreadable(paths) {
+  if (paths.length) throw new Error(`Cannot enumerate these corpus directories:\n${[...new Set(paths)].join('\n')}`);
 }
 
 function isRawMap(held) {
@@ -176,16 +191,20 @@ export async function main(argv = process.argv.slice(2)) {
       try { dropbox = resolveSetting(settings).value; } catch { /* use cwd */ }
     } else {
       dropbox = resolveSetting({ ...settings, required: true }).value;
+      if (!statSync(dropbox, { throwIfNoEntry: false })?.isDirectory()) {
+        throw new Error(`Dropbox corpus root must be a directory: ${resolve(dropbox)}`);
+      }
     }
   }
   const listed = list ? listedDesignPaths(list, dropbox ?? '.') : [];
-  mkdirSync(out, { recursive: true });
-  const paths = localDesignPaths().map((p) => ({ path: p, corpus: 'docs' }));
+  const unreadable = [];
+  const paths = localDesignPaths(ROOT, unreadable).map((p) => ({ path: p, corpus: 'docs' }));
   if (list) {
     paths.push(...listed);
-  } else if (dropbox && existsSync(dropbox)) {
-    paths.push(...walk(dropbox).map((p) => ({ path: p, corpus: 'dropbox' })));
+  } else if (dropbox) {
+    paths.push(...walk(dropbox, unreadable).map((p) => ({ path: p, corpus: 'dropbox' })));
   }
+  refuseUnreadable(unreadable);
   // Keep explicit paths through to the read, which reports a concurrent removal.
   const explicit = new Set(listed.map(f => pathKey(f.path, process.platform)));
   const files = uniqueByPath(paths)
@@ -193,6 +212,7 @@ export async function main(argv = process.argv.slice(2)) {
     .map((f) => ({ ...f, sha256: createHash('sha256').update(readFileSync(f.path)).digest('hex') }));
   console.log(`${files.length} .ork files (${new Set(files.map((f) => f.sha256)).size} distinct by content)`);
 
+  mkdirSync(out, { recursive: true });
   const rawPath = await cachedRawFiles(JSON.parse(readFileSync(CURVES, 'utf8')), out);
 
   const { manifest, results } = writeCensusManifest(out, files, rawPath);

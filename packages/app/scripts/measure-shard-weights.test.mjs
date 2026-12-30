@@ -6,15 +6,17 @@ const script = fileURLToPath(new URL('./measure-shard-weights.mjs', import.meta.
 const dataUrl = code => `data:text/javascript,${encodeURIComponent(code)}`;
 const line = (project, path, ms) => `2026-01-01T00:00:00Z  ✓  ${project}  ${path} (12 tests) ${ms}ms`;
 
-function run(args, logs = [], { stall = false, prefix = '' } = {}) {
+function run(args, logs = [], { stall = false, prefix = '', shards = [
+  { name: prefix + 'test / app 1/2', databaseId: 11, conclusion: 'success' },
+  { name: prefix + 'test / app 2/2', databaseId: 12, conclusion: 'success' },
+] } = {}) {
   const modules = {
     'node:child_process': `
       let call = 0;
       export function execFileSync(_command, args, options) {
         console.log('GH_TIMEOUT=' + options.timeout);
         if (args[0] === 'run') return JSON.stringify({ jobs: [
-          { name: ${JSON.stringify(prefix + 'test / app 1/2')}, databaseId: 11 },
-          { name: ${JSON.stringify(prefix + 'test / app 2/2')}, databaseId: 12 },
+          ...${JSON.stringify(shards)},
           { name: 'test / engine', databaseId: 13 },
         ] });
         if (${stall}) throw Object.assign(new Error('simulated timeout'), { code: 'ETIMEDOUT' });
@@ -44,6 +46,20 @@ function run(args, logs = [], { stall = false, prefix = '' } = {}) {
   expect(result.error).toBeUndefined();
   return result;
 }
+
+it.each([
+  ['cancelled', [{ name: 'test / app 2/2', databaseId: 12, conclusion: 'cancelled' }]],
+  ['missing', []],
+  ['duplicate', [{ name: 'test / app 1/2', databaseId: 12, conclusion: 'success' }]],
+])('S10b-3 rejects %s shards before reading timings', (_kind, rest) => {
+  const result = run(['101'], [line('app', 'src/a.test.ts', 20000), line('app', 'src/b.test.ts', 20000)], {
+    shards: [{ name: 'test / app 1/2', databaseId: 11, conclusion: 'success' }, ...rest],
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('complete set of successful app shard jobs');
+  expect(result.stdout.match(/GH_TIMEOUT/g)).toHaveLength(1);
+  expect(result.stdout).not.toContain('ATOMIC_WRITE');
+});
 
 it.each([['--dryrun'], ['--min='], ['--min'], ['other'], ['--min', '0']])(
   'Dec21:S10b-g8 rejects invalid arguments before gh: %j', (...args) => {

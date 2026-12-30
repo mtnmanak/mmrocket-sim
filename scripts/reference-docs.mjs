@@ -24,12 +24,12 @@ function repositoryRoot() {
 }
 
 /** Ordered optional roots. Invalid/foreign profiles must not hide local docs. */
-export function referenceRoots({ env = process.env, repoRoot = repositoryRoot() } = {}) {
+export function referenceRoots({ env = process.env, repoRoot = repositoryRoot(), onReadError } = {}) {
   const roots = [];
   if (typeof env.MMRSIM_REFERENCE_ROOT === 'string' && env.MMRSIM_REFERENCE_ROOT) roots.push(env.MMRSIM_REFERENCE_ROOT);
   try {
     const { value } = resolveSetting({ key: 'repos.online_open_rocket.referenceDocs', env,
-      profile: loadMachineProfile({ env }), isPath: true });
+      profile: loadMachineProfile({ env }), isPath: !onReadError });
     if (typeof value === 'string') roots.push(value);
   } catch { /* Missing, stale, unreadable or foreign profile: try the checkout. */ }
   roots.push(join(repoRoot, 'docs'), join(repoRoot, '..', '..', 'online_open_rocket', 'docs'));
@@ -40,14 +40,14 @@ const isDirectory = path => statSync(path).isDirectory();
 
 /** First existing directory for a static reference folder, or null (CI). */
 export function referenceDir(name, options = {}) {
-  try {
-    for (const root of referenceRoots(options)) {
-      try {
-        const path = join(root, name);
-        if ((options.isDirectory ?? isDirectory)(path)) return path;
-      } catch { /* An inaccessible candidate is not an available corpus. */ }
+  for (const root of referenceRoots(options)) {
+    const path = join(root, name);
+    try {
+      if ((options.isDirectory ?? isDirectory)(path)) return path;
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') options.onReadError?.(path, error);
     }
-  } catch { /* Optional reference discovery never throws. */ }
+  }
   return null;
 }
 

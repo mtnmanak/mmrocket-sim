@@ -280,6 +280,16 @@ it('refuses an inverted ring pick without assigning a false catalogue identity',
   expect(presetPatch('centeringring', p, { node, presets: [] })).toEqual({});
 });
 
+it.each([
+  ['bodytube', 'BodyTube'], ['innertube', 'BodyTube'], ['tubecoupler', 'TubeCoupler'],
+  ['engineblock', 'EngineBlock'], ['launchlug', 'LaunchLug'],
+] as const)('S10b-b1 refuses a zero-wall %s pick with a note', (type, kind) => {
+  const p: Preset = { kind, manufacturer: 'AeroTech', partNo: 'CP-2.6', description: '', outsideDiameter: 0.066, insideDiameter: 0.066 };
+  const notes: string[] = [];
+  expect(presetPatch(type, p, undefined, undefined, { notes })).toEqual({});
+  expect(notes).toEqual([expect.stringContaining('CP-2.6')]);
+});
+
 it.each(['=', '+', '-', '@', '\t', '\r', '-1', '+1'])('S7c-1 preserves apostrophes before %j through CSV', lead => {
   for (const prefix of ['', "'", "''", "'''"]) {
     const value = `${prefix}${lead}example`;

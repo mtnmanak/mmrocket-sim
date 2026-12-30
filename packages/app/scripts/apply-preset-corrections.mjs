@@ -30,6 +30,7 @@ import { atomicWriteFileSync } from './atomic-write.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { presetKey } from './manufacturers.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -643,4 +644,12 @@ function main() {
 // Run only when invoked directly. check-upstream.mjs imports CORRECTIONS from
 // here, and an unguarded main() would rewrite presets.json as a side effect of
 // a read-only network check.
-if (isMain(import.meta.url)) main();
+if (isMain(import.meta.url)) {
+  try {
+    if (parseArgs({ args: process.argv.slice(2), tokens: true }).tokens.length) throw new Error('This script takes no arguments');
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 4;
+  }
+  if (process.exitCode !== 4) main();
+}

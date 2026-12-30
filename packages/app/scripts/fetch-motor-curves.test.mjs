@@ -146,6 +146,16 @@ it.each(['batch', 'individual retry'])('rejects a foreign quarantined row in the
   expect(curvesDocument(got, '2026-12-10', '2026-12-11').complete).toBeUndefined();
 });
 
+it.each([true, false])('S10c-g4 accounts for an advertised quarantined file only for its recorded owner (%s)', async owner => {
+  const motorId = owner ? quarantined.motorId : 'different-motor';
+  const output = await fetchCurves([{ motorId, designation: 'Fixture', dataFiles: 1 }], {
+    fetchImpl: async () => ({ ok: true, json: async () => ({ results: [countedFile({ ...quarantined, motorId })] }) }),
+    sleep: async () => {}, log: () => {},
+  });
+  expect(output.files).toBe(0);
+  expect(output.failed).toHaveLength(owner ? 0 : 1);
+});
+
 it('recurates offline, preserving record evidence and becoming byte-idempotent', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'recurate-'));
   try {
@@ -412,6 +422,7 @@ describe('raw census: a 200 batch with no usable raw file for motors that had cu
     ['{results: []}', () => []],
     ['results only for motors it did not request', (ids) => ids.map((id) => raw(`${id}-other`))],
     ['results without simfileId or data', (ids) => ids.flatMap((id) => [{ ...raw(id), simfileId: undefined }, { ...raw(id), data: '' }])],
+    ['results with blank simfileId', (ids) => ids.map(id => ({ ...raw(id), simfileId: ' ' }))],
   ])('rejects %s and pauses before rejecting', async (_what, pick) => {
     const { operation, events } = census(['a', 'b'], pick);
     await expect(operation).rejects.toThrow(/download\.json returned no usable raw file for a batch whose motors had curves/);
@@ -460,8 +471,9 @@ describe('headerMasses, the build-time mirror of thrustcurve.ts', () => {
       ['non-decimal RASP masses', `E20 29 100 P ${masses} Home\n`, null]),
     ['a RASP header, kilograms', '; comment\n\nC6 18 70 3-5-7 0.0125 0.025 Estes\n0.1 5\n',
       { totalWeightG: 25, propWeightG: 12.5 }],
-    ['RockSim attributes, grams', '<engine code="K480W" initWt="2059" propWt="1232" mfg="AeroTech">',
+    ['RockSim attributes, grams', '<engine code="K480W" initWt="2059" propWt="1232" mfg="AeroTech"/>',
       { totalWeightG: 2059, propWeightG: 1232 }],
+    ['incomplete RockSim header', '<engine initWt="2059" propWt="1232">', null],
     ['attributes outside an engine are not motor masses',
       'X initWt="100" propWt="40"\nC6 18 70 3 0.0125 0.025 Estes\n', null],
     ['propellant heavier than the motor', 'C6 18 70 3 0.0300 0.0231 Estes\n', null],
@@ -557,7 +569,7 @@ describe("desktop OpenRocket's digest, stored per file", () => {
     const twoHeaders = one + '<engine code="C2" initWt="20" propWt="10"><data>';
     const file = { simfileId: 'x', source: 'user', format: 'RockSim', data: Buffer.from(twoHeaders, 'latin1').toString('base64'),
       samples: [{ time: 0, thrust: 0 }, { time: 1, thrust: 5 }] };
-    expect(digestMotorFile(twoHeaders, 'RockSim')).toHaveLength(1);
+    expect(digestMotorFile(twoHeaders, 'RockSim')).toEqual([]);
     expect(hasSingleMotorHeader(twoHeaders)).toBe(false);
     expect(rawDigests(file)).toEqual([]);
   });
@@ -742,6 +754,28 @@ describe('ci-3: a 200 batch with no usable file for motors that had curves', () 
   };
   const bundleOf = (ids) => ({ generated: '2026-09-21', complete: true, curves: Object.fromEntries(ids.map((id) => [id, [compactFile(sample(id))]])) });
 
+  it('S10c-7 writes a repeated identical simulator file once', async () => {
+    const result = await fetchCurves([{ motorId: 'm1', dataFiles: 1 }], {
+      fetchImpl: answer(() => [sample('m1'), sample('m1')]), sleep: noSleep, log: quiet,
+    });
+    const doc = curvesDocument(result, '2026-09-21', '2026-09-22');
+    expect(doc).toMatchObject({ files: 1, curves: { m1: [{ simfileId: 'f-m1' }] } });
+  });
+
+  it('S10c-g4 does not count simulator files with missing or blank IDs', async () => {
+    const malformed = id => ({ ...sample('m1'), simfileId: id });
+    const motor = { motorId: 'm1', manufacturerAbbrev: 'Test', designation: 'F1' };
+    const lines = [];
+    const run = (dataFiles, rows) => fetchCurves([{ ...motor, dataFiles }], {
+      fetchImpl: answer(() => rows), sleep: noSleep, log: line => lines.push(line),
+    });
+    const empty = await run(1, [malformed(undefined)]);
+    expect.soft(empty.failed).toEqual([expect.stringContaining('no usable file')]);
+    const partial = await run(2, [sample('m1'), malformed(' ')]);
+    expect(partial.failed).toEqual([]);
+    expect(lines.join('')).toContain('fewer simulator files than the 2 listed');
+  });
+
   it.each([true, false])('Dec21:S10c-b4 retries a new advertised motor alone (curve arrives: %s)', async arrives => {
     const w = prepared(2, bundleOf(['m0']));
     const lines = [];
@@ -765,34 +799,35 @@ describe('ci-3: a 200 batch with no usable file for motors that had curves', () 
     }
   });
 
-  it('Dec21:S10c-b4 warns without failing when one usable file arrives out of two advertised', async () => {
-    const lines = [];
-    const result = await fetchCurves([{ motorId: 'm1', manufacturerAbbrev: 'Test', designation: 'F1', dataFiles: 2 }], {
-      fetchImpl: answer(() => [sample('m1')]), sleep: noSleep, log: line => lines.push(line),
-    });
-    expect(result.failed).toEqual([]);
-    expect(curvesDocument(result, '2026-09-21', '2026-09-22').complete).toBe(true);
-    expect(lines).toContain('  WARNING Test F1: download.json returned fewer simulator files than the 2 listed\n');
-  });
-
-  it.each([['all returned', 1, 0], ['one omitted', 2, 1]])(
-    'Dec21:S10c-b4 counts unusable returned files before deciding whether advertised files are missing (%s)',
-    async (_case, advertised, exit) => {
-      const w = prepared(2, bundleOf(['m0']));
+  it.each([{ state: 'absent', extra: [] }, { state: 'unusable', extra: [{ ...sample('m1'), simfileId: 'unusable', samples: [] }] }])(
+    'S10c-g4 warns when one of two advertised files is $state', async ({ extra }) => {
       const lines = [];
+      const result = await fetchCurves([{ motorId: 'm1', manufacturerAbbrev: 'Test', designation: 'F1', dataFiles: 2 }], {
+        fetchImpl: answer(() => [sample('m1'), ...extra]), sleep: noSleep, log: line => lines.push(line),
+      });
+      expect(result.failed).toEqual([]);
+      expect(curvesDocument(result, '2026-09-21', '2026-09-22').complete).toBe(true);
+      expect(lines).toContain('  WARNING Test F1: download.json returned fewer simulator files than the 2 listed\n');
+    });
+
+  it.each([1, 2])(
+    'S10c-g4 does not satisfy %i advertised files with an unusable return',
+    async advertised => {
+      const w = prepared(2, bundleOf(['m0']));
+      const summary = vi.spyOn(console, 'log').mockImplementation(() => {});
       try {
         const db = JSON.parse(readFileSync(w.dbPath, 'utf8'));
         writeFileSync(w.dbPath, JSON.stringify({ ...db, advertisedSimulatorFiles: { m1: advertised } }));
         const fetchImpl = answer(() => [sample('m0'), { ...sample('m1'), samples: [] }]);
-        const refresh = allowPartial => main({ ...w, fetchImpl, sleep: noSleep, log: line => lines.push(line), allowPartial });
-        expect(await refresh(false)).toBe(exit);
-        if (exit === 0) {
-          expect(await refresh(true)).toBe(0);
-          expect(await refresh(false)).toBe(0);
-          expect(JSON.parse(readFileSync(w.outPath, 'utf8')).complete).toBe(true);
-          expect(lines.join('')).toMatch(/WARNING Test F1: no usable curve/);
-        }
-      } finally { rmSync(w.dir, { recursive: true, force: true }); }
+        const refresh = () => main({ ...w, fetchImpl, sleep: noSleep, log: quiet });
+        const before = readFileSync(w.outPath, 'utf8');
+        expect(await refresh()).toBe(1);
+        expect(readFileSync(w.outPath, 'utf8')).toBe(before);
+        expect(summary).toHaveBeenCalledWith(expect.stringMatching(/Test F1.*no usable file.*advertised simulator files/));
+      } finally {
+        summary.mockRestore();
+        rmSync(w.dir, { recursive: true, force: true });
+      }
     });
 
   it.each(['writer', 'validation'])('Dec21:S10c-b5 covers catalogue ID stamp %s in main', async kind => {

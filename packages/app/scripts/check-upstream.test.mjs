@@ -15,7 +15,26 @@ import * as thrustcurveClient from './thrustcurve-client.mjs';
 import { parseOrc } from './fetch-component-presets.mjs';
 import { catalogueIdHash } from './fetch-motor-db.mjs';
 
+const moduleFixture = vi.hoisted(() => ({ missingSemver: false }));
+vi.mock('node:module', async original => {
+  const module = await original();
+  return { ...module, createRequire: url => {
+    const require = module.createRequire(url);
+    return Object.assign(name => {
+      if (name === 'semver' && moduleFixture.missingSemver) {
+        throw Object.assign(new Error('Cannot find module semver'), { code: 'MODULE_NOT_FOUND' });
+      }
+      return require(name);
+    }, require);
+  } };
+});
+
 const noPublishedCatalogue = async () => { throw new Error('offline catalogue fixture'); };
+
+it('S5b-b3 refuses a truncated motor correction search', async () => {
+  await expect(checkMotorCorrections(async () => ({ matches: 2, results: [] })))
+    .rejects.toThrow(/motor search: .* returned 0 of 2 matches/);
+});
 
 it.each(['missing', 'invalid'])('Dec21:S5b-8 names %s nozzle data in the incomplete verdict', async kind => {
   const check = DEFAULT_CHECKS.find(fn => fn.name === 'checkNozzles');
@@ -47,6 +66,16 @@ it.each([
     expect(message).toContain('(no row for: A), the catalogue now gives');
     expect(message).toContain('(no row for: B).');
   }
+});
+
+it('S10a-b3 notices a changed Loki case at the same casing diameter', async () => {
+  const check = DEFAULT_CHECKS.find(fn => fn.name === 'checkNozzles');
+  const motor = { motorId: 'id', designation: 'J300LR', manufacturerAbbrev: 'Loki', diameter: 54, caseInfo: '54/2000' };
+  const nozzle = { motorId: 'id', designation: 'J300LR', catalogDesignation: 'J300LR', casingDiameterMm: 54,
+    caseFamily: '54/1200', exitSource: 'loki-case-table', exitDiameterM: 0.0254 };
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await main([() => check(path => JSON.stringify({ motors: [path.endsWith('nozzles.json') ? nozzle : motor] }))], () => {});
+  expect(log.mock.calls.flat().join('\n')).toContain('catalogue lists case 54/2000, nozzle case table used 54/1200');
 });
 
 it('NOZZLE-SOURCE-1 flags a nozzle size that differs from thrustcurve.org and only notes one-sided values', async () => {
@@ -127,6 +156,8 @@ const lock = { packages: {
   'node_modules/engineDep': {},
   'node_modules/esbuild': { dev: true },
   'node_modules/vite-node': { dev: true },
+  'node_modules/vite': { version: '5.4.20' },
+  'node_modules/vitest': { version: '3.2.0' },
   'node_modules/tool/node_modules/react': { dev: true },
   'node_modules/rootOnly': {},
   '': { dependencies: { rootOnly: '*' } },
@@ -440,10 +471,27 @@ describe('npm audit records', () => {
   });
   it.each([
     [true, 'in range: npm audit fix'], [false, 'no fix available'],
-    [{ name: 'vite', version: '8.3.1', isSemVerMajor: true }, 'MAJOR: vite@8.3.1'],
+    [{ name: 'vite', version: '8.3.1', isSemVerMajor: true }, 'MAJOR: vite@8.3.1', '7.0.0'],
     [{ name: 'vite', version: '5.4.22', isSemVerMajor: false }, 'outside declared range (non-major): vite@5.4.22'],
     [undefined, 'fix unknown'], [{}, 'fix unknown'],
-  ])('routes fixAvailable %j honestly', (fix, route) => expect(auditFix(fix)).toBe(route));
+  ])('routes fixAvailable %j honestly', (fix, route, installed) => expect(auditFix(fix, installed)).toBe(route));
+  it('S5b-15 labels a proposed version below the lockfile version as a downgrade', () => {
+    const name = 'vite-plugin-pwa';
+    const node = `node_modules/${name}`;
+    const locked = { packages: { ...lock.packages, [node]: { version: '1.3.0' } } };
+    const report = { vulnerabilities: { [name]: { severity: 'low', nodes: [node], via: ['vite'],
+      fixAvailable: { name, version: '1.1.0', isSemVerMajor: true } } } };
+    expect(npmAdvisories(report, locked)[0]).toContain('downgrade: vite-plugin-pwa@1.1.0');
+  });
+  it('S5b-15 keeps npm advisory lines when the app dependencies are absent', () => {
+    moduleFixture.missingSemver = true;
+    try {
+      const { output } = runSection(result(audit, 1), result([[]]));
+      expect(output).toContain('outside declared range: vite@8.3.1');
+      expect(output).toContain('esbuild moderate (dev/build-only)');
+      expect(output).toContain('vite-node moderate (dev/build-only)');
+    } finally { moduleFixture.missingSemver = false; }
+  });
   it.each([null, {}, { vulnerabilities: [] }, { vulnerabilities: 'bad' }, fixture('npm-error')])('refuses malformed or failed audit %j', (report) => {
     expect(() => npmAdvisories(report, lock)).toThrow();
   });
@@ -636,7 +684,7 @@ describe('thrustcurve.org rows this app corrects', () => {
       asked.push(url);
       const c = MOTOR_CORRECTIONS.find((x) => x.designation === new URL(url).searchParams.get('designation'));
       const bad = Object.fromEntries(Object.entries(c.fields).map(([f, { bad }]) => [f, bad]));
-      return { results: [{ motorId: 'someone-else', ...bad }, { motorId: c.motorId, ...bad }] };
+      return { matches: 2, results: [{ motorId: 'someone-else', ...bad }, { motorId: c.motorId, ...bad }] };
     };
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     await checkMotorCorrections(getJson);
@@ -654,6 +702,33 @@ describe('thrustcurve.org rows this app corrects', () => {
 
 describe('Open-Meteo answer shape (section 6b)', () => {
   const fx = (name) => JSON.parse(readFileSync(new URL(`../src/services/__fixtures__/open-meteo/${name}.json`, import.meta.url), 'utf8'));
+
+  it('S5b-8 requires exactly one site for an array answer', () => {
+    const item = fx('archive-blackrock-2025-06-14');
+    expect(openMeteoHourlyProblems([item], 1190)).toEqual([]);
+    expect(openMeteoHourlyProblems([item, item], 1190)).toEqual(['expected 1 site, received 2']);
+  });
+
+  it('S5b-b5 refuses a place list with only invalid names or coordinates', async () => {
+    const results = [{ name: ' ', latitude: 12, longitude: 30 }, { name: 'North', latitude: 91, longitude: 0 },
+      { name: 'West', latitude: 0, longitude: -181 }];
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const status = await main([() => checkOpenMeteoShape(async url => url.includes('/search') ? { results }
+      : url.includes('/elevation') ? { elevation: [1190] } : fx('archive-blackrock-2025-06-14'))], () => {});
+    expect(status).toBe(1);
+    expect(log.mock.calls.flat().join('\n')).toContain('place search: no result with valid latitude, longitude and name');
+  });
+
+  it('S5b-b8 excludes an unreachable weather response from the count', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const status = await main([() => checkOpenMeteoShape(async url => {
+      if (url.includes('archive-api')) throw new Error('offline fixture');
+      return fx('archive-blackrock-2025-06-14');
+    })], () => {});
+    expect(status).toBe(2);
+    expect(log.mock.calls.flat().join('\n')).toContain('0 of 1 completed watched values');
+  });
 
   it('watches the units and variables the weather parser asserts, not a copy that drifted', async () => {
     const { HOURLY_UNITS, HOURLY_VARS } = await import('../src/services/openMeteo.ts');
@@ -796,7 +871,7 @@ describe('a stop on one service skips only the checks that need it', () => {
         }
         const correction = MOTOR_CORRECTIONS.find(c => url.includes(encodeURIComponent(c.designation)));
         const body = path === 'metadata' ? { manufacturers: [{ abbrev: 'A', name: 'A' }] }
-          : path === '4b' ? { results: [{ ...correction, ...Object.fromEntries(
+          : path === '4b' ? { matches: 1, results: [{ ...correction, ...Object.fromEntries(
             Object.entries(correction.fields).map(([key, value]) => [key, value.bad]),
           ) }] } : { matches: 1 };
         return new Response(JSON.stringify(body));
@@ -840,7 +915,7 @@ describe('a stop on one service skips only the checks that need it', () => {
           if (url.includes('metadata.json')) return new Response(JSON.stringify({ manufacturers: [{ abbrev: 'A', name: 'A' }] }),
             { status: failMetadata ? 503 : 200 });
           const correction = MOTOR_CORRECTIONS.find(c => url.includes(encodeURIComponent(c.designation)));
-          return new Response(JSON.stringify({ results: [{ ...correction, ...Object.fromEntries(
+          return new Response(JSON.stringify({ matches: 1, results: [{ ...correction, ...Object.fromEntries(
             Object.entries(correction.fields).map(([key, value]) => [key, value.bad]),
           ) }] }));
         },

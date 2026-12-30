@@ -172,6 +172,17 @@ describe('the loaders\' steps', () => {
     + `<comments>x</comments><data>${points.map(([t, f, m, cg]) => `<eng-data t="${t}" f="${f}" m="${m}" cg="${cg}"/>`).join('')}</data>`
     + '</engine></engine-list></engine-database>';
 
+  it('S10c-g2 refuses a mismatched close, unfinished document and skipped data tag', () => {
+    const plain = rse('', [[0, 0, 40, 35], [0.5, 10, 20, 35], [1, 0, 0, 35]]);
+    expect(digestMotorFile(plain, 'RockSim')).toHaveLength(1);
+    for (const malformed of [plain.replace('</data>', '</datum>'), plain.replace('</engine-database>', ''),
+      plain.replace('<eng-data t="0.5" f=', '<eng-data t="0.5" f '),
+      plain.replace('code="F10"', 'code="OTHER" code="F10"'),
+      plain.replace('f="10"', 'f="5" f="10"')]) {
+      expect.soft(digestMotorFile(malformed, 'RockSim')).toEqual([]);
+    }
+  });
+
   it('an .rse with RockSim\'s own mass and CG: the two header masses, as RASP', () => {
     expect(digestRse(rse('', [[0, 0, 40, 35], [0.5, 10, 20, 35], [1, 0, 0, 35]]))).toEqual([digestOf([
       [DIGEST_DATA_TYPE.TIME_ARRAY, [0, 0.5, 1]],

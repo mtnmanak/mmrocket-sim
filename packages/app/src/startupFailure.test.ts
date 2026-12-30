@@ -127,6 +127,7 @@ describe('index.html — the startup-failure painter', () => {
     expect(box!.textContent).toMatch(/could not start/);
     const reload = [...box!.querySelectorAll('button')].find((b) => /Reload/.test(b.textContent ?? ''));
     expect(reload, 'the reload button').toBeTruthy();
+    expect(box!.textContent).toContain('close every tab and window of the app, then open it again');
     expect(box!.textContent).toContain('./assets/index-x.js');
   });
 

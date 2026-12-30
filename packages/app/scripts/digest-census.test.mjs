@@ -7,6 +7,19 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { downloadRawFiles } from './fetch-motor-curves.mjs';
 
+vi.mock('node:fs', async original => {
+  const fs = await original();
+  return { ...fs, statSync: (path, options) => {
+    if (String(path).endsWith(join('blocked-reference-fixture', 'User files'))) {
+      throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    }
+    return fs.statSync(path, options);
+  }, readdirSync: (path, options) => {
+    if (String(path).endsWith('unreadable-census-fixture')) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    return fs.readdirSync(path, options);
+  } };
+});
+
 /**
  * digest-census.mjs's raw-file cache against a stand-in for thrustcurve.org —
  * never the network, and only in its own temp folder. Until 2026-10-28 the
@@ -33,6 +46,32 @@ it.each(['absent.ork', '.'])('Dec21:S10c-b14 rejects an explicit non-file %s bef
   const invalid = join(dir, entry);
   writeFileSync(list, invalid);
   await expect(main(['--list', list, '--no-dropbox', '--out', out])).rejects.toThrow(invalid);
+  expect(existsSync(out)).toBe(false);
+});
+
+it('S10c-12 refuses and names an unreadable discovered subtree', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'digest-unreadable-')); dirs.push(dir);
+  const child = join(dir, 'docs', 'unreadable-census-fixture');
+  mkdirSync(child, { recursive: true });
+  expect(() => localDesignPaths(dir)).toThrow(/unreadable-census-fixture.*permission denied/s);
+});
+
+it('S10c-12 refuses an inaccessible configured reference folder before writing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'digest-configured-')); dirs.push(dir);
+  const reference = join(dir, 'blocked-reference-fixture');
+  const out = join(dir, 'out');
+  vi.stubEnv('MMRSIM_REFERENCE_ROOT', reference);
+  await expect(main(['--no-dropbox', '--out', out])).rejects.toThrow(/blocked-reference-fixture.*User files.*permission denied/);
+  expect(existsSync(out)).toBe(false);
+});
+
+it.each(['missing', 'file'])('S10c-b13 refuses a Dropbox root that is %s before creating output', async kind => {
+  const dir = mkdtempSync(join(tmpdir(), 'digest-root-')); dirs.push(dir);
+  const dropbox = join(dir, kind);
+  if (kind === 'file') writeFileSync(dropbox, 'not a root');
+  const out = join(dir, 'out');
+  const result = await main(['--dropbox', dropbox, '--out', out]).catch(error => error);
+  expect(String(result)).toMatch(/Dropbox corpus root.*directory/);
   expect(existsSync(out)).toBe(false);
 });
 

@@ -127,6 +127,9 @@ export function mergeFruityChutes(db, data) {
     if (!Number.isFinite(m.diameterIn) || m.diameterIn <= 0) {
       throw new Error(`${m.sku}: published diameter must be finite and positive (in)`);
     }
+    if (Math.abs(m.diameterIn * 0.0254 - m.diameterM) > 0.0005) {
+      throw new Error(`${m.sku}: published diameters disagree (${m.diameterIn} in and ${m.diameterM} m)`);
+    }
     if (!Number.isFinite(m.weightOz) || m.weightOz <= 0) {
       throw new Error(`${m.sku}: published weight must be finite and positive (oz)`);
     }

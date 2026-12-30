@@ -181,7 +181,7 @@ LENGTH_FIELDS.delete('ScrewMass');
 const MASS_FIELDS = new Set(['Mass', 'ScrewMass', 'NutMass']);
 
 // Integer / plain-number fields (no unit conversion).
-const COUNT_FIELDS = new Set(['Sides', 'LineCount', 'DragCoefficient', 'CD']);
+const COUNT_FIELDS = new Set(['Sides', 'LineCount', 'DragCoefficient']);
 
 // String fields.
 const STRING_FIELDS = new Set(['Shape', 'FinishMaterial']);
@@ -192,6 +192,7 @@ const BOOL_FIELDS = new Set(['Filled']);
 // A source row needs enough geometry to identify a usable preset. Optional
 // dimensions, masses and materials are still read when the source provides them.
 const TUBE_GEOMETRY = ['length', 'outsideDiameter'];
+const HOLLOW_KINDS = new Set(['BodyTube', 'TubeCoupler', 'LaunchLug', 'EngineBlock', 'CenteringRing']);
 const MINIMUM_GEOMETRY = new Map([
   ...['BodyTube', 'TubeCoupler', 'CenteringRing', 'EngineBlock', 'LaunchLug', 'BulkHead', 'NoseCone']
     .map(kind => [kind, TUBE_GEOMETRY]),
@@ -413,21 +414,50 @@ export function parseMaterials(xml, fileName, warnings) {
  * falling back to `globalMaterials` (materials pooled from all files, e.g.
  * generic_materials.orc). Returns { presets, skippedComponents, skippedFiles, warnings }.
  */
-export function parseOrc(xml, fileName, globalMaterials) {
-  const warnings = [];
-  const presets = [];
-  let skippedComponents = 0;
-
+function orcSections(xml, fileName, warnings) {
+  const refuse = message => {
+    warnings.push(`${fileName}: ${message}`);
+    return { componentsBlock: null, materials: new Map(), skippedFiles: 1 };
+  };
   // Section fragments are supported, but a document root must be complete.
   // A cut just after Materials otherwise looks like a materials-only file.
   try {
     extractBlock(xml, 'OpenRocketComponent');
   } catch (err) {
-    return { presets, skippedComponents, skippedFiles: 1, warnings: [`${fileName}: FILE SKIPPED: ${err.message}`] };
+    return refuse(`FILE SKIPPED: ${err.message}`);
   }
-
+  const componentsBlock = extractBlock(xml, 'Components');
+  let seenComponents = false;
+  for (const tag of xmlTags(xml)) {
+    if (tag.closing || tag.tag.toLowerCase() !== 'components') continue;
+    if (seenComponents) return refuse('multiple <Components> sections');
+    seenComponents = true;
+  }
   const materials = parseMaterials(xml, fileName, warnings);
-  const lookupDensity = (name, type) => {
+  const materialsOnly = ['generic_materials.orc', 'materials.orc'].includes(fileName.replace(/^desktop:/, ''))
+    && materials.size > 0;
+  if (componentsBlock === null || elementBlocks(componentsBlock).next().done) {
+    warnings.push(`${fileName}: ${componentsBlock === null ? 'no' : 'empty'} <Components> section${componentsBlock === null ? ' found' : ''}`);
+    // Only known materials-only sources may omit their component population.
+    return { componentsBlock: null, materials, skippedFiles: materialsOnly ? 0 : 1 };
+  }
+  return { componentsBlock, materials, skippedFiles: 0 };
+}
+
+export function parseOrc(xml, fileName, globalMaterials, pooledDensities = new Map()) {
+  const warnings = [];
+  const presets = [];
+  let skippedComponents = 0;
+  const { componentsBlock, materials, skippedFiles } = orcSections(xml, fileName, warnings);
+  if (componentsBlock === null) return { presets, skippedComponents, warnings, skippedFiles };
+  const pooledDensity = (name, type, key, density, partNo) => {
+    const alternatives = pooledDensities.get(JSON.stringify([key.toLowerCase(), type]));
+    if (alternatives?.size > 1) {
+      warnings.push(`${fileName}: "${partNo}" borrowed pooled material "${name}" (${type}); using ${density} from conflicting densities ${[...alternatives].join(', ')} (SI)`);
+    }
+    return density;
+  };
+  const lookupDensity = (name, type, partNo) => {
     let n = name;
     // A desktop-24.12 legacy .orc names a material by REFERENCE — "[material:X]"
     // — and its <Materials> block declares it under that same literal string, so
@@ -440,43 +470,19 @@ export function parseOrc(xml, fileName, globalMaterials) {
     // included: once the shared database declared a "polystyrene PS" of its own (1049), the
     // peel reached that before the case-folded match to LOC's own "[material:Polystyrene PS]"
     // (1049.2093527), and the density correction's guard refused the run (2026-11-27).
-    const foldedGet = (map, key) => {
-      const k = [...map.keys()].find((x) => x.toLowerCase() === key.toLowerCase() && map.get(x)?.[type] !== undefined);
-      return k === undefined ? undefined : map.get(k)?.[type];
-    };
+    const foldedKey = (map, key) => [...map.keys()].find(x => x.toLowerCase() === key.toLowerCase() && map.get(x)?.[type] !== undefined);
     for (let tries = 0; tries < 3; tries++) {
-      const hit = materials.get(n)?.[type] ?? foldedGet(materials, n) ?? globalMaterials.get(n)?.[type];
+      const hit = materials.get(n)?.[type] ?? materials.get(foldedKey(materials, n))?.[type];
       if (hit !== undefined) return hit;
+      const pooled = globalMaterials.get(n)?.[type];
+      if (pooled !== undefined) return pooledDensity(name, type, n, pooled, partNo);
       const m = /^\[material:(.*)\]$/.exec(n);
       if (!m) break;
       n = m[1];
     }
-    return foldedGet(globalMaterials, n);
+    const key = foldedKey(globalMaterials, n);
+    return key === undefined ? undefined : pooledDensity(name, type, key, globalMaterials.get(key)[type], partNo);
   };
-
-  // --- Components section ---
-  const materialsOnly = ['generic_materials.orc', 'materials.orc'].includes(fileName.replace(/^desktop:/, ''))
-    && materials.size > 0;
-  const componentsBlock = extractBlock(xml, 'Components');
-  let seenComponents = false;
-  for (const tag of xmlTags(xml)) {
-    if (tag.closing || tag.tag.toLowerCase() !== 'components') continue;
-    if (seenComponents) {
-      warnings.push(`${fileName}: multiple <Components> sections`);
-      return { presets, skippedComponents, warnings, skippedFiles: 1 };
-    }
-    seenComponents = true;
-  }
-  if (componentsBlock === null) {
-    warnings.push(`${fileName}: no <Components> section found`);
-    return { presets, skippedComponents, warnings, skippedFiles: materialsOnly ? 0 : 1 };
-  }
-
-  if (elementBlocks(componentsBlock).next().done) {
-    warnings.push(`${fileName}: empty <Components> section`);
-    // Only known materials-only sources may omit their component population.
-    return { presets, skippedComponents, warnings, skippedFiles: materialsOnly ? 0 : 1 };
-  }
 
   // Top-level children of <Components> are the presets themselves.
   for (const { tag: kind, body } of elementBlocks(componentsBlock)) {
@@ -490,13 +496,13 @@ export function parseOrc(xml, fileName, globalMaterials) {
       const setMeasurement = (tag, value) => {
         const key = camel(tag);
         if (Object.hasOwn(dims, key) && dims[key] !== value) {
-          conflicts.push(`conflicting <${tag}> values ${dims[key]} and ${value} (SI); using the last`);
+          conflicts.push(`conflicting <${tag}> values ${dims[key]} and ${value}${COUNT_FIELDS.has(tag) ? '' : ' (SI)'}; using the last`);
         }
         dims[key] = value;
       };
 
       for (const el of fields) {
-        const tag = el.tag;
+        const tag = el.tag === 'CD' ? 'DragCoefficient' : el.tag;
         const unit = el.attrs.Unit;
         const ctx = `${kind} in ${fileName}`;
 
@@ -508,7 +514,7 @@ export function parseOrc(xml, fileName, globalMaterials) {
         else if (tag === 'Material' || tag === 'LineMaterial') {
           const type = (el.attrs.Type || 'BULK').toUpperCase();
           const name = el.text;
-          const density = lookupDensity(name, type);
+          const density = lookupDensity(name, type, preset.partNo || name);
           const mat = { name, type };
           if (density !== undefined) mat.density = density;
           else warnings.push(`${fileName}: ${kind} "${preset.partNo || name}": material "${name}" (${type}) not in <Materials>; density omitted`);
@@ -528,7 +534,9 @@ export function parseOrc(xml, fileName, globalMaterials) {
         } else if (COUNT_FIELDS.has(tag)) {
           const v = numericToken(el.text);
           if (!Number.isFinite(v)) throw new Error(`bad ${tag} "${el.text}"`);
-          dims[camel(tag)] = v;
+          if (v < 0) throw new Error(`${tag} must be nonnegative`);
+          if ((tag === 'Sides' || tag === 'LineCount') && !Number.isInteger(v)) throw new Error(`${tag} must be an integer`);
+          setMeasurement(tag, v);
         } else if (LENGTH_FIELDS.has(tag)) {
           const v = numericToken(el.text);
           if (!Number.isFinite(v)) throw new Error(`bad ${tag} "${el.text}"`);
@@ -555,11 +563,13 @@ export function parseOrc(xml, fileName, globalMaterials) {
       if (!preset.manufacturer || !preset.partNo) throw new Error('missing Manufacturer or PartNumber');
       const required = MINIMUM_GEOMETRY.get(kind);
       if (!required) throw new Error('unsupported component kind');
+      for (const [key, alias] of [['outsideDiameter', 'outerDiameter'], ['insideDiameter', 'innerDiameter'],
+        ['foreOutsideDiameter', 'foreOuterDiameter'], ['aftOutsideDiameter', 'aftOuterDiameter']]) {
+        if (kind !== 'RailButton' && dims[alias] !== undefined && dims[key] === undefined) dims[key] = dims[alias];
+      }
       const endDiameters = [];
       for (const field of required) {
-        // For .orc files using the other OpenRocket diameter spelling.
-        const alternate = field.replace('OutsideDiameter', 'OuterDiameter');
-        const value = dims[field] ?? dims[alternate];
+        const value = dims[field];
         if (!Number.isFinite(value)) throw new Error(`missing ${field}`);
         if (kind === 'Transition' && field !== 'length') {
           if (value < 0) throw new Error(`${field} must be nonnegative`);
@@ -571,8 +581,14 @@ export function parseOrc(xml, fileName, globalMaterials) {
       if (kind === 'Transition' && endDiameters.every(value => value === 0)) {
         throw new Error('at least one transition end diameter must be positive');
       }
-      if (kind === 'BodyTube' && dims.filled !== true && !(dims.insideDiameter > 0 || dims.thickness > 0)) {
-        throw new Error('hollow body tube requires a positive inside diameter or wall thickness');
+      if (dims.filled !== true && HOLLOW_KINDS.has(kind)) {
+        if (dims.insideDiameter === undefined) {
+          if (!(dims.thickness > 0)) throw new Error('hollow component requires a positive inside diameter or wall thickness');
+          dims.insideDiameter = round(dims.outsideDiameter - 2 * dims.thickness);
+          if (!(dims.insideDiameter > 0)) throw new Error('hollow wall thickness leaves no positive bore');
+        }
+        if (dims.insideDiameter <= 0) throw new Error('hollow component requires a positive inside diameter');
+        if (dims.insideDiameter >= dims.outsideDiameter) throw new Error('inside diameter must be smaller than outside diameter');
       }
 
       if (material) preset.material = material;
@@ -664,7 +680,7 @@ export async function main({
       throw new Error(`unexpected GitHub API listing entry at index ${i}`);
     }
   }
-  const orcFiles = listing.filter((f) => f.type === 'file' && /\.orc$/i.test(f.name));
+  const orcFiles = listing.filter((f) => f.type === 'file' && /\.orc$/i.test(f.name)).sort((a, b) => byNtfsName(a.name, b.name));
   console.log(`Found ${orcFiles.length} .orc files.`);
   if (!orcFiles.length) {
     console.error('No .orc sources found; nothing was written.');
@@ -676,20 +692,32 @@ export async function main({
   let skippedFiles = 0;
   let skippedComponents = 0;
 
-  // Pass 1: fetch everything and pool all <Materials> definitions so a file
-  // can reference a material defined elsewhere (e.g. generic_materials.orc).
+  // Pool definitions from sources that pass component validation, including
+  // the named materials-only files. Missing densities do not affect acceptance.
   const fetched = [];
   const globalMaterials = new Map();
+  const pooledDensities = new Map();
+  const pool = (xml, fileName) => {
+    // Pass 2 reports material diagnostics with the component diagnostics.
+    const { materials, skippedFiles: refused } = orcSections(xml, fileName, []);
+    if (refused || parseOrc(xml, fileName, new Map()).skippedFiles) return;
+    for (const [name, byType] of materials) {
+      const existing = globalMaterials.get(name) ?? {};
+      globalMaterials.set(name, { ...byType, ...existing });
+      for (const [type, density] of Object.entries(byType)) {
+        const key = JSON.stringify([name.toLowerCase(), type]);
+        const densities = pooledDensities.get(key) ?? new Set();
+        densities.add(density);
+        pooledDensities.set(key, densities);
+      }
+    }
+  };
   for (const file of orcFiles) {
     process.stdout.write(`  fetching ${file.name} ... `);
     try {
       const xml = stripComments(await fetchWithRetry(file.download_url, net));
+      pool(xml, file.name);
       fetched.push({ name: file.name, xml });
-      // (warnings from this pass are discarded; pass 2 re-parses and reports)
-      for (const [name, byType] of parseMaterials(xml, file.name, [])) {
-        const existing = globalMaterials.get(name) || {};
-        globalMaterials.set(name, { ...byType, ...existing }); // first definition wins
-      }
       console.log('ok');
     } catch (err) {
       skippedFiles++;
@@ -706,10 +734,7 @@ export async function main({
       if (!/\.orc$/i.test(name)) continue;
       const xml = stripComments(readFileSync(join(desktopDir, name), 'utf8'));
       localFiles.push({ name: `desktop:${name}`, xml });
-      for (const [matName, byType] of parseMaterials(xml, name, [])) {
-        const existing = globalMaterials.get(matName) || {};
-        globalMaterials.set(matName, { ...byType, ...existing }); // github still wins
-      }
+      pool(xml, `desktop:${name}`); // GitHub definitions take precedence over desktop definitions.
     }
     console.log(`Found ${localFiles.length} desktop-internal .orc files in ${desktopDir}`);
   } else {
@@ -723,8 +748,10 @@ export async function main({
   // Pass 2: parse components. Github first (canonical), then desktop-internal
   // files deduped against everything already collected.
   const seen = new Set();
+  const githubSources = [];
   for (const { name, xml } of fetched) {
-    const { presets, skippedComponents: sk, warnings, skippedFiles: sf = 0 } = parseOrc(xml, name, globalMaterials);
+    const { presets, skippedComponents: sk, warnings, skippedFiles: sf = 0 } = parseOrc(xml, name, globalMaterials, pooledDensities);
+    if (!sf) githubSources.push(name);
     skippedFiles += sf;
     for (const p of presets) seen.add(presetKey(p));
     allPresets.push(...presets);
@@ -734,8 +761,10 @@ export async function main({
   }
   const githubParsed = allPresets.length;
   let desktopParsed = 0;
+  const desktopSources = [];
   for (const { name, xml } of localFiles) {
-    const { presets, skippedComponents: sk, warnings, skippedFiles: sf = 0 } = parseOrc(xml, name, globalMaterials);
+    const { presets, skippedComponents: sk, warnings, skippedFiles: sf = 0 } = parseOrc(xml, name, globalMaterials, pooledDensities);
+    if (!sf) desktopSources.push(name.slice('desktop:'.length));
     skippedFiles += sf;
     desktopParsed += presets.length;
     let dupes = 0;
@@ -836,9 +865,9 @@ export async function main({
 
   // These counts describe the raw refresh, before catalogue curation.
   const sources = {
-    github: { available: true, parsed: githubParsed, retained: githubParsed, files: orcFiles.map(file => file.name).sort() },
+    github: { available: true, parsed: githubParsed, retained: githubParsed, files: githubSources.sort() },
     desktop: { available: desktopAvailable, parsed: desktopParsed, retained: allPresets.length - githubParsed,
-      files: localFiles.map(file => file.name.slice('desktop:'.length)) },
+      files: desktopSources },
   };
   const source = [
     sources.github.retained && 'github.com/openrocket/openrocket-database',
@@ -872,6 +901,7 @@ export async function main({
 }
 
 function catalogueLosses(previous, sources, presets) {
+  if (!Array.isArray(previous?.presets)) throw new Error('expected a presets array');
   const losses = [];
   for (const [name, source] of Object.entries(sources)) {
     const previousSource = previous.sources?.[name];
@@ -885,7 +915,7 @@ function catalogueLosses(previous, sources, presets) {
   }
   const currentKeys = new Set(presets.map(presetKey));
   const makers = new Map();
-  for (const row of previous.presets ?? []) {
+  for (const row of previous.presets) {
     // The previous file may already include the later RockSim, CW and Fruity Chutes merges.
     if (row.source && row.source !== 'desktop-24.12') continue;
     const key = mfrKey(row.manufacturer);

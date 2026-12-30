@@ -1,7 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { posix, join } from 'node:path';
 import { deployWranglerProject } from './stage-deploy-wrangler.mjs';
+
+const requireApp = createRequire(new URL('../packages/app/package.json', import.meta.url));
 
 // open-items.md: “Nothing raises an advisory whose fix is a major version”
 // (Tier 0 row 43, approved 2026-09-30): report exposure, never gate a deploy.
@@ -33,11 +36,23 @@ export function runtimeNodes(lock) {
   return seen;
 }
 
-export function auditFix(fix) {
+export function auditFix(fix, installed) {
   if (fix === true) return 'in range: npm audit fix';
   if (fix === false) return 'no fix available';
   if (fix && typeof fix.name === 'string' && typeof fix.version === 'string') {
-    return `${fix.isSemVerMajor ? 'MAJOR' : 'outside declared range (non-major)'}: ${fix.name}@${fix.version}`;
+    let route = fix.isSemVerMajor ? 'outside declared range' : 'outside declared range (non-major)';
+    if (installed) {
+      let semver;
+      try { semver = requireApp('semver'); }
+      catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
+      if (!semver) route = 'outside declared range';
+      else if (semver.valid(installed) && semver.valid(fix.version)) {
+        if (semver.lt(fix.version, installed)) route = 'downgrade';
+        else if (semver.major(fix.version) > semver.major(installed)) route = 'MAJOR';
+        else route = 'outside declared range (non-major)';
+      }
+    }
+    return `${route}: ${fix.name}@${fix.version}`;
   }
   return 'fix unknown';
 }
@@ -65,7 +80,9 @@ export function npmAdvisories(report, lock) {
     const scope = nodes?.some((node) => runtime.has(node)) ? 'RUNTIME'
       : deployment && nodes?.some((node) => Object.hasOwn(deployment, node)) ? 'deployment'
       : deployment && nodes?.length && nodes.every((node) => lock.packages[node]) ? 'dev/build-only' : 'scope unknown';
-    const route = auditFix(vuln.fixAvailable);
+    const fixName = vuln.fixAvailable?.name;
+    const version = fixName === name ? nodes?.map(node => lock.packages[node]?.version).find(Boolean) : undefined;
+    const route = auditFix(vuln.fixAvailable, version ?? lock.packages[`node_modules/${fixName}`]?.version);
     const own = new Map(vuln.via.filter((a) => typeof a === 'object').map((a) => [a.url, a]));
     for (const a of own.values()) {
       lines.push(`${name} ${a.severity} (${scope}) ${a.url} — ${route} — ${a.title}`);

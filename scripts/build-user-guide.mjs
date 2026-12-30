@@ -36,10 +36,11 @@
  * checkout.
  */
 import { isMain } from './is-main.mjs';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { atomicWriteFileSync as writeFileSync } from '../packages/app/scripts/atomic-write.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { MOTOR_CORRECTIONS } from '../packages/app/scripts/motor-corrections.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -421,43 +422,39 @@ function nozzleFacts(data) {
 /** Wherever the guide states one of nozzleFacts()'s figures in words, it must be the file's. */
 function checkNozzleClaims(raw, facts) {
   const lines = raw.split('\n');
-  const find = (re) => {
-    for (let ln = 0; ln < lines.length; ln++) {
-      const m = lines[ln].match(re);
-      if (m) return { m, ln, line: lines[ln] };
-    }
-    return null;
-  };
+  const find = re => lines.flatMap((line, ln) => Array.from(line.matchAll(re), m => ({ m, ln })));
   const named = (rows) => rows.map((m) => m.designation).join(', ');
+  const problems = [];
+  const report = (message, line) => problems.push(`${message}\n  at packages/app/user-guide.md:${line + 1}`);
 
-  let at = find(new RegExp(String.raw`\b${SAID_COUNT} (\w+) motors have two published nozzles\b`, 'i'));
-  if (at) {
+  for (const at of find(new RegExp(String.raw`\b${SAID_COUNT} (\w+) motors have two published nozzles\b`, 'gi'))) {
     const [said, count, maker] = at.m;
     const two = facts.twoNozzles;
     if (asCount(count) !== two.length || two.some((m) => m.manufacturer !== maker)) {
-      fail(`user-guide.md says "${said}"; nozzles.json has ${inWords(two.length)} motors with two published `
+      report(`user-guide.md says "${said}"; nozzles.json has ${inWords(two.length)} motors with two published `
         + `nozzles (${named(two)}) — rewrite the sentence`, at.ln);
     }
   }
 
   // An AREA, from two diameters — the comparison this project has got wrong most often.
-  at = find(/\b([A-Z]\d+[A-Z]*)'s two options differ by (\d+) % in area\b/);
-  if (at) {
+  for (const at of find(/\b([A-Z]\d+[A-Z]*)'s two options differ by (\d+)\s*% in area\b/g)) {
     const [, name, said] = at.m;
     const row = facts.rows.find((m) => m.designation.startsWith(name) && m.alternatives?.length);
-    if (!row) fail(`user-guide.md compares the ${name}'s two nozzles; nozzles.json has no ${name} row with two`, at.ln);
+    if (!row) {
+      report(`user-guide.md compares the ${name}'s two nozzles; nozzles.json has no ${name} row with two`, at.ln);
+      continue;
+    }
     const exits = [row.exitDiameterIn, ...row.alternatives.map((a) => a.exitDiameterIn)];
     const pct = Math.round(100 * ((Math.max(...exits) / Math.min(...exits)) ** 2 - 1));
     if (Number(said) !== pct) {
-      fail(`user-guide.md says the ${name}'s two options differ by ${said} % in area; nozzles.json's exits `
+      report(`user-guide.md says the ${name}'s two options differ by ${said} % in area; nozzles.json's exits `
         + `(${exits.join(' in and ')} in) give ${pct} %`, at.ln);
     }
   }
 
   // Loki's 76 mm exit machined out, against each standard exit the app fills in
   // for that casing: two areas from three diameters, every one of them the file's.
-  at = find(/\b(\d*\.\d+)″ against the standard (\d*\.\d+)″ is (\d+) % more area, and against the (\d*\.\d+)″ band it is (\d+) %/);
-  if (at) {
+  for (const at of find(/\b(\d*\.\d+)″ against the standard (\d*\.\d+)″ is (\d+)\s*% more area, and against the (\d*\.\d+)″ band it is (\d+)\s*%/g)) {
     const [, out, ...said] = at.m;
     const pairs = [[said[0], said[1]], [said[2], said[3]]];
     // A figure is the file's when it reads the same at the decimals the guide writes.
@@ -465,23 +462,26 @@ function checkNozzleClaims(raw, facts) {
     const l76 = facts.rows.filter((m) => m.manufacturer === 'Loki' && m.casingDiameterMm === 76
       && m.exitDiameterIn !== undefined);
     const bands = [...new Set(l76.map((m) => m.exitDiameterIn))].sort((a, b) => b - a);
-    if (bands.length !== pairs.length || !pairs.every(([d]) => bands.some((x) => asWritten(d, x)))) {
-      fail(`user-guide.md compares a machined-out 76 mm Loki exit with ${pairs.map(([d]) => `${d}″`).join(' and ')}; `
+    const diameters = pairs.map(([d]) => d).sort((a, b) => Number(b) - Number(a));
+    if (bands.length !== diameters.length || new Set(diameters.map(Number)).size !== bands.length
+      || !diameters.every((d, i) => asWritten(d, bands[i]))) {
+      report(`user-guide.md compares a machined-out 76 mm Loki exit with ${pairs.map(([d]) => `${d}″`).join(' and ')}; `
         + `nozzles.json's 76 mm Loki exits are ${bands.length > 1 ? `${bands.slice(0, -1).join(', ')} and ${bands.at(-1)}` : bands[0]} in`, at.ln);
     }
     const limits = [...new Set(l76.map((m) => m.customExitNote?.match(/\bout to (\d*\.\d+) in\b/)?.[1]))];
     if (limits.length !== 1 || limits[0] === undefined || !asWritten(out, Number(limits[0]))) {
-      fail(`user-guide.md says a 76 mm Loki exit can be machined out to ${out}″; nozzles.json's 76 mm Loki rows say `
+      report(`user-guide.md says a 76 mm Loki exit can be machined out to ${out}″; nozzles.json's 76 mm Loki rows say `
         + `${limits.map((l) => (l === undefined ? 'nothing' : `${l} in`)).join(' or ')}`, at.ln);
     }
     for (const [d, pct] of pairs) {
       const area = Math.round(100 * ((Number(out) / Number(d)) ** 2 - 1));
       if (Number(pct) !== area) {
-        fail(`user-guide.md's ${out}″ against ${d}″ says ${pct} %; the area grows ${area} % (the diameter `
+        report(`user-guide.md's ${out}″ against ${d}″ says ${pct} %; the area grows ${area} % (the diameter `
           + `${Math.round(100 * (Number(out) / Number(d) - 1))} %)`, at.ln);
       }
     }
   }
+  if (problems.length) throw new GuideError(`build-user-guide: ${problems.join('\n')}`);
 }
 
 /**
@@ -679,6 +679,13 @@ ${sections.map((s) => `  {\n${field('id', s.id)},\n${field('title', s.title)},\n
 }
 
 function main() {
+  try {
+    if (parseArgs({ args: process.argv.slice(2), tokens: true }).tokens.length) throw new Error('This script takes no arguments');
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 4;
+    return;
+  }
   let out;
   try {
     out = compileGuide();
@@ -686,6 +693,10 @@ function main() {
     if (!(err instanceof GuideError)) throw err;
     console.error(err.message);
     process.exit(1);
+  }
+  if (existsSync(OUT) && readFileSync(OUT, 'utf8') === out.ts) {
+    console.log('build-user-guide: committed guide is current');
+    return;
   }
   writeFileSync(OUT, out.ts);
   console.log(`build-user-guide: wrote ${out.sections} sections to packages/app/src/data/userGuide.ts`);

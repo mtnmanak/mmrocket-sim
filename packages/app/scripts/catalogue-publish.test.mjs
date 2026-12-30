@@ -83,6 +83,23 @@ it('Dec21:S10a-3 withholds and names a same-ID nozzle with a different casing di
   expect(() => joinCatalogueNozzles(twoMotors.motorsBytes, second)).toThrow(/2.*casing diameter/i);
 });
 
+it('S10a-b3 withholds an exit from a stale Loki case table row at the same diameter', () => {
+  const nozzles = { ...nozzleSnapshot, motors: [{ motorId: 'a', caseFamily: '54/1200', casingDiameterMm: 54,
+    exitSource: 'loki-case-table', exitDiameterIn: 1 }] };
+  const joinCase = caseInfo => {
+    const input = inputs({ motors: [{ motorId: 'a', designation: 'J300LR', diameter: 54, caseInfo }] });
+    return { input, joined: joinCatalogueNozzles(input.motorsBytes, nozzles) };
+  };
+  expect(JSON.parse(joinCase('54 / 1200').joined.motorsBytes).motors[0]).toHaveProperty('nozzle.exitDiameterIn', 1);
+  for (const caseInfo of ['54/2000', null]) {
+    const { input, joined } = joinCase(caseInfo);
+    expect(JSON.parse(joined.motorsBytes).motors[0]).not.toHaveProperty('nozzle');
+    const plan = planPublication({ ...input, ...joined });
+    expect(publicationSummary(plan, { ...input, ...joined, nozzleJoin: { ...joined, rawMotorsBytes: input.motorsBytes } }))
+      .toMatch(/Nozzle withheld: .*J300LR.*54\/1200/);
+  }
+});
+
 function inputs({ fetchedAt = '2026-10-25T00:00:00.000Z', sourceRunId = '123', generated = '2026-10-22', motors = [{ motorId: 'a', designation: 'F1', manufacturer: 'Maker' }], force = 1 } = {}) {
   return { motorsBytes: bytes({ generated, source: 'thrustcurve.org API v1', count: motors.length, fields: FULL_FIELDS, motors }),
     curvesBytes: bytes({ generated, catalogueGenerated: generated, complete: true, motors: 1, files: 1,
@@ -169,7 +186,12 @@ const missing = (operation) => ({ status: 254, stderr: operation === 'get-object
   ? 'An error occurred (NoSuchKey) when calling the GetObject operation: The specified key does not exist.'
   : 'An error occurred (404) when calling the HeadObject operation: Not Found' });
 const ok = { status: 0, stdout: '{}', stderr: '' };
-const response = (body, status = 200) => ({ ok: status === 200, status, arrayBuffer: async () => Buffer.from(body) });
+const response = (body, status = 200) => {
+  const manifest = Buffer.from(body ?? '').toString('utf8').includes('"current"');
+  const headers = new Headers({ 'Access-Control-Allow-Origin': '*',
+    'Cache-Control': manifest ? 'public, max-age=300' : 'public, max-age=31536000, immutable' });
+  return { ok: status === 200, status, headers, arrayBuffer: async () => Buffer.from(body) };
+};
 function streamed(chunks) {
   const cancel = vi.fn(async () => {});
   const read = vi.fn(async () => chunks.length ? { value: chunks.shift(), done: false } : { done: true });
@@ -240,8 +262,8 @@ describe('CAT-CHECKED', () => {
     await expect(uploadPublication(staged(plan), { env, now, runCommand: b.runCommand }))
       .rejects.toThrow('original checked PUT diagnostic');
   });
-  it('records a no-change check in one conditional manifest PUT and verifies without snapshots', async () => {
-    const { live, plan, now } = fixture();
+  it('records a no-change check in one conditional manifest PUT and verifies the retained objects', async () => {
+    const { live, next, plan, now } = fixture();
     expect(plan.changed).toBe(false);
     expect(plan.checkedUpdate).toBe(true);
     expect(plan.uploads).toEqual([]);
@@ -252,9 +274,14 @@ describe('CAT-CHECKED', () => {
     expect(final).toEqual({ ...live, checkedAt: plan.input.fetchedAt, checkedRunId: '456' });
     const put = b.calls.find(([, args]) => args[1] === 'put-object')[1];
     expect(put[put.indexOf('--if-match') + 1]).toBe(`"${sha(bytes(live))}"`);
-    const fetchImpl = vi.fn(async () => response(b.objects.get('manifest.json')));
+    const files = new Map([[plan.entry.motors.path, next.previousMotorsBytes], [plan.entry.curves.path, next.previousCurvesBytes]]);
+    const fetchImpl = vi.fn(async url => {
+      const key = new URL(url).pathname.slice(1);
+      return response(files.get(key) ?? b.objects.get(key));
+    });
     await verifyPublication(dir, { base: 'https://catalogue.example.invalid', fetchImpl });
-    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(fetchImpl.mock.calls.map(([url]) => new URL(url).pathname.slice(1)))
+      .toEqual(['manifest.json', plan.entry.motors.path, plan.entry.curves.path]);
     expect(await uploadPublication(dir, { env, now, runCommand: b.runCommand })).toBe('already checked');
     expect(puts(b)).toEqual(['manifest.json']);
   });
@@ -1110,6 +1137,20 @@ describe('uploadPublication', () => {
 
 describe('verifyPublication', () => {
   const base = 'https://catalogue.example.invalid';
+  it.each(['manifest.json', 'motors.json', 'motorCurves.json'])('S10a-b4 checks both public headers for %s', async file => {
+    const { dir, final } = await uploaded();
+    const data = { 'manifest.json': final, 'motors.json': inputs().motorsBytes, 'motorCurves.json': inputs().curvesBytes };
+    for (const header of ['access-control-allow-origin', 'cache-control']) {
+      const fetchImpl = vi.fn(async url => {
+        const leaf = new URL(url).pathname.split('/').pop();
+        const result = response(data[leaf]);
+        if (leaf === file) result.headers.delete(header);
+        return result;
+      });
+      await expect(verifyPublication(dir, { base, fetchImpl, attempts: 1 })).rejects.toThrow(new RegExp(header, 'i'));
+      expect(fetchImpl.mock.calls.every(([, init]) => init.headers.Origin === 'https://mmrsim.mountainmanrockets.com')).toBe(true);
+    }
+  });
   it.each(['manifest', 'snapshot'])('rejects byte-identical redirected %s responses', async kind => {
     const { dir, final } = await uploaded();
     const { motorsBytes, curvesBytes } = inputs();

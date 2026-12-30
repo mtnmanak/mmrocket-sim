@@ -132,7 +132,8 @@ export function bundleLicences() {
         }
         if (oxcVersion) {
           const grants = readFileSync(new URL('./licences/oxc-runtime.txt', import.meta.url), 'utf8').trimEnd();
-          thirdParty.push(`@oxc-project/runtime ${oxcVersion} — MIT\n\n${grants}`);
+          thirdParty.push(`@oxc-project/runtime ${oxcVersion} — MIT\n\n`
+            + `Sources: https://github.com/oxc-project/oxc/tree/crates_v${oxcVersion}/npm/runtime\n\n${grants}`);
         }
         const notices = [
           'OpenRocket 24.12 — GPL-3.0-or-later\n'

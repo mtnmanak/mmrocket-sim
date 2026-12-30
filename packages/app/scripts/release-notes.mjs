@@ -184,9 +184,12 @@ export function releaseNotesPlugin(changelog, preNote) {
     apply: 'build',
     generateBundle() {
       const source = renderReleaseNotes(changelog, preNote);
-      const { released } = JSON.parse(readFileSync(new URL('../../../version.json', import.meta.url), 'utf8'));
+      const { released, version } = JSON.parse(readFileSync(new URL('../../../version.json', import.meta.url), 'utf8'));
       if (changelog[0].date !== released) {
         throw new Error(`release notes: latest changelog date ${changelog[0].date} disagrees with version.json released (${released})`);
+      }
+      if (changelog[0].version !== version) {
+        throw new Error(`release notes: latest changelog version ${changelog[0].version} disagrees with version.json (${version})`);
       }
       this.emitFile({ type: 'asset', fileName: RELEASES_FILE, source });
     },

@@ -34,6 +34,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { partKey } from './manufacturers.mjs';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DB_PATH = join(here, '../src/data/presets.json');
@@ -68,6 +69,14 @@ export function planDedupe(rows) {
 }
 
 function main() {
+  let write;
+  try {
+    ({ values: { write } } = parseArgs({ args: process.argv.slice(2), options: { write: { type: 'boolean' } } }));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 4;
+    return;
+  }
   const raw = readFileSync(DB_PATH, 'utf8');
   const db = JSON.parse(raw);
   if (JSON.stringify(JSON.parse(raw), null, 1) + '\n' !== raw) {
@@ -82,7 +91,7 @@ function main() {
     + 'each needs its own ruling:');
   for (const k of keep) console.log(`  keep  ${k.key}  (${k.rows} rows)`);
 
-  if (!process.argv.includes('--write')) {
+  if (!write) {
     console.log('\n(report only — pass --write to apply)');
     return;
   }
