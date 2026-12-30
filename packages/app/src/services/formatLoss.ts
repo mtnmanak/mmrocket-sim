@@ -1,4 +1,5 @@
 import { noteField } from './noteField.js';
+import { rocketDisplayName } from './fileName.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { getCatalogue, matchDbMotor, manufacturerMatches, type MotorDbEntry } from './motorDb.js';
 import { asStageNodes, hasStageParts, nameOr, stageDefaultName } from '../tree/treeModel.js';
@@ -46,8 +47,8 @@ export interface FormatLossInput {
   storedNozzleTree?: RocketTree;
   /** The same computed component snapshot passed to the real RockSim save. */
   compInfo?: Record<string, RktPartInfo>;
-  /** The same loaded figures passed to the real RASAero save. */
-  cdx1Figures?: Cdx1LaunchFigures;
+  /** The figures passed to the real RASAero save. null means the build is unavailable. */
+  cdx1Figures?: Cdx1LaunchFigures | null;
   /** Active/detached layered tuples, supplied with the component-default tree. */
   overrides?: FlightOverrides;
   motors: Record<string, OrkExportMotor>;
@@ -165,14 +166,17 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
   try {
     // Geometry/motor refusals and the writer's existing notes stay owned by the
     // writer, which runs dry: every refusal and note, no XML.
-    if (format === 'rkt') exportRkt({ name: input.tree.name ?? 'My Rocket', tree: input.tree,
+    if (format === 'rkt') exportRkt({ name: rocketDisplayName(input.tree.name), tree: input.tree,
       motors: input.motors, overrides: input.overrides, measured: input.measured, compInfo: input.compInfo ?? {},
       notes: losses, dryRun: true, writtenChargeTypes,
       ...(input.distanceUnit !== undefined ? { distanceUnit: input.distanceUnit } : {}) });
-    else exportCdx1({ name: input.tree.name ?? 'My Rocket', tree: input.tree,
+    else exportCdx1({ name: rocketDisplayName(input.tree.name), tree: input.tree,
       motors: input.motors, overrides: input.overrides, launch: input.launch, ...input.cdx1Figures,
       stageActiveness: active?.stageActiveness, notes: losses, units: input.units, dryRun: true, staging });
   } catch (e) { refused = e instanceof Error ? e.message : String(e); }
+  if (!refused && format === 'cdx1' && asStageNodes(input.tree).length > 1 && input.cdx1Figures === null) {
+    refused = 'The app could not calculate the stage weights and CGs. Fix the design before saving .CDX1.';
+  }
   // Remaining loss predicates must inspect the same effective settings as the writer.
   input = { ...input,
     motors: exportIgnitions(input.tree, input.motors, input.overrides ?? {})!,

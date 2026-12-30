@@ -8,7 +8,7 @@ import { ROLL_COL } from './RollControl.js';
 import { fmtSi, type Quantity } from '../prefs/units.js';
 import {
   formatRunStability, formatStability, hasAerodynamicForce, hasLoadedCg, runStabilityState, runStoppedEarly, shownCp, shownStability,
-  designStabilityReadout, stabilityPercent, stabilityState,
+  designStabilityReadout, drogueDescentRate, stabilityPercent, stabilityState,
   type DesignStaticInfo, type SimRun, type StabilityUnit,
   mainFlightStoppedClimbing, reachedApogeeAt,
 } from '../services/simReport.js';
@@ -680,7 +680,7 @@ export const RESULT_TILE_METRICS: TileSpec[] = [
   {
     id: 'drogueRate', label: 'Drogue descent',
     render: (r, u) => ({
-      value: tileSi('velocity', u.vel, (r.deployments ?? []).find((x) => !x.isLanding)?.descentRate),
+      value: tileSi('velocity', u.vel, drogueDescentRate(r.deployments)),
       quantity: 'velocity',
     }),
   },

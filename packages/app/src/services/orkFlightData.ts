@@ -2,7 +2,7 @@ import { ownEntry } from './ownEntry.js';
 import { orkMotorDelay } from './orkExportMotors.js';
 import type { RocketTree } from '@online-openrocket/engine';
 import { restoredWarnings, storedWarnings } from './storedWarnings.js';
-import { delayMountsOf, readDelay, resolutionMatchesPolicy, validDelayResolution, type DelayResolution } from './autoDelaySolver.js';
+import { delayMountsOf, mountDelayContexts, readDelay, resolutionMatchesPolicy, validDelayResolution, type DelayResolution } from './autoDelaySolver.js';
 import { validBatchMounts } from './batchLoadout.js';
 import { savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import type { OrkImportResult, OrkExportFlightData, OrkMotorRef } from './orkFile.js';
@@ -496,9 +496,9 @@ export function flightDataForExport(
     // refused motor the file names the delays its Auto flew (flownAutoDelays)
     // and carries no flight data.
     if (!resolutionMatchesPolicy(resolution, delayMountsOf(motors, undefined, input.tree), { allowLegacyAuto: true })) continue;
+    const contextOf = mountDelayContexts(input.tree, motors);
     if (!motors.every(([id, mm]) => {
-      const { delay: named } = orkMotorDelay(mm, ownEntry(ownEntry(autoDelays, r.flightConfigId!), id),
-        input.tree && { tree: input.tree, mountId: id });
+      const { delay: named } = orkMotorDelay(mm, ownEntry(ownEntry(autoDelays, r.flightConfigId!), id), contextOf(id, mm));
       return readDelay(resolution.mounts.find((m) => m.mountId === id)!.flownDelay) === named;
     })) continue;
     const active = r.flightConfigId === input.activeConfigId;

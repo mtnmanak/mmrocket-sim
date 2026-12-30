@@ -203,7 +203,7 @@ describe('motor assignment plan (S2-8)', () => {
   });
 
   it('keeps the newer-format warning after repairing a refused loadout', () => {
-    const warning = 'Warning: this file uses format 1.11 from a newer OpenRocket than the app understands. '
+    const warning = 'This file uses format 1.11 from a newer OpenRocket than the app understands. '
       + 'Some settings may be ignored or lost if you save it again.';
     const heading = 'Loaded test.ork.';
     const next = retireLoadoutNote({ text: [heading, warning, 'ambiguous'].join('\n'), severity: 'warn',

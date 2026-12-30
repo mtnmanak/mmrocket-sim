@@ -1161,7 +1161,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // This compares document identity and adds no measurement threshold.
     // Dec21:V257-2 and V259-1 report replaced-document exports and changes during Save, then open. Identity checks only.
     // OR2611-EXIT-1 formats the rejected file exit in the selected motor units. App.nozzle exercises the caution.
-    'App.tsx': reviewedCensus.app['App.tsx'] - 2 + 1 - 1 + 1 + 1 + 1 + 3, // Real flight replay status and saved-reading copy.
+    // E2: move the oversized share fragment receipt into shareLink. No flight threshold.
+    'App.tsx': reviewedCensus.app['App.tsx'] - 2 + 1 - 1 + 1 + 1 + 1 + 3 - 1, // Real flight replay status and saved-reading copy.
     'components/DragPanel.tsx': reviewedCensus.app['components/DragPanel.tsx'] + 1,
     'components/DesignConfirms.tsx': reviewedCensus.app['components/DesignConfirms.tsx'] + 1,
     // S7d-2 displays the existing altitude comparison on Fly. App.weather
@@ -1274,7 +1275,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // S6-3: "over HTTPS" is connection guidance, not a measured comparison.
     // browserSupport.test covers insecure HTTP versus missing APIs on secure origins.
     'services/browserSupport.ts': 1,
-    'services/shareLink.ts': reviewedCensus.app['services/shareLink.ts'] + 1,
+    // E2: two share-size receipts and their preserved diagnostic text refer to existing file limits. shareLink.test exercises both refusals.
+    'services/shareLink.ts': reviewedCensus.app['services/shareLink.ts'] + 1 + 3,
     // S8-b3: the import receipt now names the Time step setting. C43–C46
     // cover the same bounds and precision without changing either floor.
     // W4-r21(c) follows the .ork reader's positive-weighing rule. The Open
@@ -1424,6 +1426,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // The side and aft regressions cover retained oversized outlines. Flight
     // validation keeps its existing point limit and refusal.
     'tree/finOutline.ts': reviewedCensus.app['tree/finOutline.ts'] + 1,
+    // E2: finTabFit explains why a common tab depth is unavailable. fitHelpers.test covers the same geometry branches.
+    'tree/fitHelpers.ts': 1,
     // Dec21:S4a-8 formats a suggested angle and checks the typed value against
     // the existing wake window. mountAngle.test covers both sides of the rounding boundary.
     // Dec26 round 2 adds the wake-gap precision disclosure. The wake window stays fixed.

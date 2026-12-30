@@ -72,6 +72,15 @@ const render = (tree: RocketTree, node: ComponentNode, extra: Record<string, unk
 const button = (label: RegExp) => [...host.querySelectorAll('button')]
   .find((b) => label.test(b.textContent ?? '')) ?? null;
 
+it('A1025:89 explains why the fin-tab fit is unavailable for a clustered mount', () => {
+  const fins: ComponentNode = { id: 'fins', type: 'trapezoidfinset', rootChord: 0.12, tipChord: 0.06 };
+  const mount: ComponentNode = { id: 'mount', type: 'innertube', outerRadius: 0.01, length: 0.4, motorMount: true, cluster: 'double' };
+  render(stageOf([{ type: 'bodytube', outerRadius: 0.03, length: 0.4, children: [fins, mount] }]), fins);
+  const fit = button(/^Fit fin tab$/)!;
+  expect(fit.disabled).toBe(true);
+  expect(document.getElementById(fit.getAttribute('aria-describedby')!)?.textContent).toContain('clustered motor mount');
+});
+
 /** What a one-shot button offers: its hover text, whether it is live, and what one press writes. */
 const press = (label: RegExp) => {
   const b = button(label);

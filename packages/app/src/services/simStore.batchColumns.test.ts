@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it } from 'vitest';
 import { addRun, addRuns, deleteRun, loadRuns, MAX_RUNS, restoreRun, runsToCsv, runsToTable } from './simStore.js';
-import { formatRunLabel, type BatchMountRecord, type SimRun } from './simReport.js';
+import { formatRunLabel, type BatchMountRecord, type DeploymentReport, type SimRun } from './simReport.js';
 import { strFromU8, unzipSync } from 'fflate';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
 import { IMPERIAL_UNITS } from '../prefs/units.js';
@@ -23,6 +23,19 @@ const mounts: BatchMountRecord[] = [
 ];
 const row = (id: string, fields: Partial<SimRun> = {}) => ({ id, when: 0, motor: 'M1780NT', rocket: 'Batch',
   manufacturer: 'Test', comments: '', delayS: 5, ...fields }) as SimRun;
+
+it('S3b-1 exports the descent of the recovery group just before landing', () => {
+  const run = row('three groups', { deployments: [
+    { device: 'Streamer', time: 5, descentRate: 30, isLanding: false },
+    { device: 'Drogue', time: 20, descentRate: 15, isLanding: false },
+    { device: 'Main', time: 50, descentRate: 5, isLanding: true },
+  ] as DeploymentReport[] });
+  const { headers, rows } = runsToTable([run]);
+  const column = headers.indexOf('Drogue descent rate (m/s)');
+  expect(rows[0]?.[column]).toBe(15);
+  const [, values] = runsToCsv([run]).split('\n').map(line => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
+  expect(values?.[column]).toBe('15');
+});
 
 it('appends the wind-angle reserve to CSV and XLSX and leaves legacy cells empty', () => {
   const newer = row('new', { windAngleReserve: {

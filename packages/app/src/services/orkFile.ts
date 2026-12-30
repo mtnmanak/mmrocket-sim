@@ -118,6 +118,8 @@ export function validCdx1SourceEngine(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 512;
 }
 
+export const NEWER_ORK_FORMAT_PREFIX = 'This file uses format ';
+
 export interface OrkMotorRef {
   curveAsFiled?: true;
   /** Original engine text from a RASAero-written CDX1. */
@@ -573,7 +575,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   // Format 1.10 is the newest the app understands (and the format we write).
   const newerFormat = fileVersion > 110;
   if (newerFormat) {
-    notes.push(`Warning: this file uses format ${versionMatch![0]} from a newer OpenRocket than the app understands. `
+    notes.push(`${NEWER_ORK_FORMAT_PREFIX}${versionMatch![0]} from a newer OpenRocket than the app understands. `
       + 'Some settings may be ignored or lost if you save it again.');
   }
   /**
@@ -3085,9 +3087,9 @@ export interface OrkExportMotor {
   autoDelay?: true;
   /**
    * The mount's fixed exported delay comes from a complete settled flight vector,
-   * or its provisional field when no qualifying flight exists.
+   * or its provisional field when no qualifying Auto delay exists.
    */
-  autoDelayFrom?: 'flown' | 'provisional';
+  autoDelayFrom?: 'flown' | 'provisional' | 'unlit';
 }
 
 export const ORK_MACH_ALT_LOSS = 'This copy leaves out the RASAero Mach-Alt table for Drag analysis. Reopen the original .CDX1 to use its table again.';
@@ -3100,6 +3102,10 @@ export const ORK_MACH_ALT_LOSS = 'This copy leaves out the RASAero Mach-Alt tabl
 export function autoDelaySaveNote(m: OrkExportMotor, format: '.ork' | '.rkt', action: 'save' | 'share' | 'recovery' = 'save'): string | null {
   if (!m.autoDelay || !m.autoDelayFrom) return null;
   const has = `“${noteField(m.designation)}” is on Auto (optimal) delay, which a ${format} has no setting for`;
+  if (m.autoDelayFrom === 'unlit') {
+    const delay = Number.isFinite(m.delay) ? `at ${m.delay} s` : 'plugged (no ejection charge)';
+    return `${has}. This mount does not ignite with the current loadout. The motor is saved ${delay} and reopens fixed at that.`;
+  }
   const advice = action === 'share' ? 'Launch, then copy the share link again'
     : action === 'recovery' ? 'After reopening this backup in the app, select Auto, launch, then save'
       : 'Launch, then save';

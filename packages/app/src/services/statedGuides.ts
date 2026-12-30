@@ -51,8 +51,8 @@ export function limitStatedGuides(guides: StatedGuide[]): { guides: StatedGuide[
   };
 }
 
-export function rktGuideLengthText(metres: number): string {
-  return noticeQuantity('length', metres, 'm', { digits: 6, otherUnit: 'ft', otherDigits: 4 });
+export function rktGuideLengthText(metres: number, unit = 'm'): string {
+  return noticeQuantity('length', metres, unit, { digits: 6, otherUnit: unit === 'in' || unit === 'ft' ? 'm' : 'ft', otherDigits: 4 });
 }
 
 export const isStatedGuideNote = (kind: string): boolean =>
@@ -66,7 +66,7 @@ const simulationsText = (guides: readonly StatedGuide[]): string => {
 };
 
 /** The configuration's stated guides that differ from the Rod length in use: one line per length, however many simulations share it. */
-export function statedGuideNotes(config: Pick<SavedConfig, 'statedGuides'> | undefined, rodM: number): ImportNote[] {
+export function statedGuideNotes(config: Pick<SavedConfig, 'statedGuides'> | undefined, rodM: number, unit?: string): ImportNote[] {
   const groups: { lengthM: number | null; originalFile?: true; simulations: StatedGuide[] }[] = [];
   for (const guide of config?.statedGuides ?? []) {
     const { simulation, lengthM, originalFile } = guide;
@@ -85,8 +85,8 @@ export function statedGuideNotes(config: Pick<SavedConfig, 'statedGuides'> | und
       kind: shorter ? 'I24.configuration-shorter-guide' : 'I24.configuration-longer-guide',
       tier: shorter ? 'caution' : 'information',
       text: lengthM === null
-        ? `${states} no usable guide length${source}; ${one ? 'it flies' : 'they fly'} the Rod length setting, ${rktGuideLengthText(rodM)}.`
-        : `${states} a guide length of ${rktGuideLengthText(lengthM)}${source}, but Rod length is ${rktGuideLengthText(rodM)}. `
+        ? `${states} no usable guide length${source}; ${one ? 'it flies' : 'they fly'} the Rod length setting, ${rktGuideLengthText(rodM, unit)}.`
+        : `${states} a guide length of ${rktGuideLengthText(lengthM, unit)}${source}, but Rod length is ${rktGuideLengthText(rodM, unit)}. `
           + 'Rod length is one setting for all configurations; set it under Launch conditions on Motors & Configuration before you fly this one.'
           + (shorter ? ' A longer guide can make the reported guide-exit speed too high.' : ''),
     };

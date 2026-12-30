@@ -14,6 +14,7 @@ import { delayMountsOf } from './services/autoDelaySolver.js';
 import { catalogueSuffixPair, labelMotor, listedCustomDmsMotor } from './services/motorLabels.testSupport.js';
 import { DEFAULT_CONDITIONS, hasLaunchGuides, rodLengthHelp } from './components/LaunchPanel.js';
 import { FixedMotorDelayPicker } from './components/FixedMotorDelayPicker.js';
+import * as dragPanel from './components/DragPanel.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
 import { INITIAL_UNITS, noticeQuantity } from './prefs/units.js';
 import { findAllowance, solePinnedStage } from './services/buildAllowance.js';
@@ -32,6 +33,7 @@ import * as motorMatch from './services/motorMatch.js';
 import { nozzleOversize } from './services/nozzleCheck.js';
 import { peekSession } from './services/session.js';
 import { resolveFlightState } from './services/flightState.js';
+import * as flightState from './services/flightState.js';
 import { commentsOf, designMatchKeyOf, runMatchesDesign, type SimRun } from './services/simReport.js';
 import { flightExportInput } from './services/exportAssembly.js';
 import * as simStore from './services/simStore.js';
@@ -854,10 +856,13 @@ describe('a keystroke in the Rocket name re-runs none of the five memos row 513 
     mountSizes: vi.mocked(classLabel).mock.calls.length,
   });
 
-  it('S2-1 reuses assigned-copy counts and installed labels on unrelated renders', async () => {
+  it.each(['single', 'double'])('S2-1/S3b-b8 reuses the assigned-copy count for Drag analysis (%s)', async cluster => {
+    await seedStarterSession({ edit: tree => updateNode(tree, motorMounts(tree)[0]!.id!, { cluster }) });
+    const drag = vi.spyOn(dragPanel, 'DragPanel');
     const host = await mountApp();
     await waitFor(starterStored, 'the starter motor to be autosaved');
     await settle(50);
+    expect(drag.mock.lastCall?.[0].multipleMotors).toBe(cluster === 'double');
     const before = vi.mocked(mountMotorCount).mock.calls.length;
     expect(before).toBeGreaterThan(0);
     await act(async () => button(host, 'Save As / Export').click());
@@ -2520,7 +2525,11 @@ describe('FC-5 configuration editors', () => {
     expect(peekSession()!.savedConfigs![0]!.separations?.[stage.id!]).toBeUndefined();
     await act(async () => { button(host, '↩ Undo').click(); });
     expect(banner()).not.toBeNull();
+    const adopt = vi.spyOn(flightState, 'useOverrideEverywhere');
     await act(async () => { button(row(), 'Use the override everywhere').click(); });
+    expect(adopt).toHaveBeenCalledWith(stage.id, tuple, [
+      { [stage.id!]: tuple }, { [stage.id!]: tuple }, { [stage.id!]: tuple },
+    ]);
     await settle(450);
     expect(findNode(peekSession()!.tree, stage.id!)).toMatchObject(tuple);
     for (const config of peekSession()!.savedConfigs!) expect(config.separations?.[stage.id!]).toBeUndefined();

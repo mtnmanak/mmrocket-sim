@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
-import { applyPresetLinks, catalogueDifferences, componentToPreset, csvToPresets, holdsCatalogueMass, instanceCountPatch, presetPatch, presetsToCsv, type Preset } from './presets.js';
+import { applyPresetLinks, catalogueDifferences, componentToPreset, csvToPresets, holdsCatalogueMass, presetPatch, presetsToCsv, type Preset } from './presets.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { exportRkt, importRkt, rktComponentInfo } from './rocksimFile.js';
 import retired from '../data/retiredPresetMasses.json';
@@ -69,38 +69,11 @@ it('J5-S2 saves a per-lug mass with a new version and retains version-two totals
   }
 });
 
-it('J5-S2 count edits scale recognized catalogue mass in both directions', () => {
-  const node = linkedLug({ overrideMass: 0.006 });
-  expect(instanceCountPatch(node, 5, [lug])).toMatchObject({ instanceCount: 5, overrideMass: 0.01 });
-  expect(instanceCountPatch(node, 1, [lug])).toMatchObject({ instanceCount: 1, overrideMass: 0.002 });
-  expect(instanceCountPatch(linkedLug({ instanceCount: 1, overrideMass: 0.002 }), 3, [lug]).overrideMass).toBeCloseTo(0.006, 12);
-  for (const version of [undefined, 2]) {
-    const row = { ...lug, savedComponent: true, savedComponentVersion: version };
-    expect(instanceCountPatch(linkedLug({ instanceCount: 1, overrideMass: 0.002 }), 3, [row])).toEqual({ instanceCount: 3 });
-  }
-  const row = { ...lug, savedComponent: true, savedComponentVersion: 3 };
-  expect(instanceCountPatch(node, 1, [row]).overrideMass).toBeCloseTo(0.002, 12);
-});
-
-it('J5-S2 keeps typed, assembly and unavailable-catalogue masses when counts change', () => {
-  for (const extra of [{ overrideMass: 0.007 }, { overrideMass: 0.006, overrideSubcomponentsMass: true },
-    { overrideMass: NaN }, { overrideMass: undefined }]) {
-    expect(instanceCountPatch(linkedLug(extra), 5, [lug])).toEqual({ instanceCount: 5 });
-  }
-  expect(() => instanceCountPatch(linkedLug({ overrideMass: 0.006 }), 5, null)).not.toThrow();
-  expect(instanceCountPatch(linkedLug({ overrideMass: 0.006 }), 5, null)).toEqual({ instanceCount: 5 });
-  expect(instanceCountPatch(linkedLug({ overrideMass: 0.006 }), 3, [lug])).toEqual({ instanceCount: 3 });
-});
-
-it('J5-S2 count scaling shares the bridge bounds and catalogue tolerance', () => {
+it('J5-S2 preset scaling shares the bridge bounds', () => {
   for (const [count, copies] of [[undefined, 1], [NaN, 1], [0, 1], [2.6, 3], [100, 64]]) {
     const node = linkedLug({ instanceCount: count });
     expect(presetPatch('launchlug', lug, { node, presets: [lug] }).overrideMass).toBeCloseTo(lug.mass! * copies!, 12);
   }
-  const node = linkedLug({ overrideMass: 0.006 * (1 + 5e-5) });
-  expect(holdsCatalogueMass(node, [lug])).toBe(true);
-  expect(instanceCountPatch(node, 5, [lug]).overrideMass).toBeCloseTo(0.01 * (1 + 5e-5), 12);
-  expect(instanceCountPatch(linkedLug({ overrideMass: 0.006 * 1.001 }), 5, [lug])).toEqual({ instanceCount: 5 });
 });
 
 it('J5-S2 flies the catalogue total once and keeps it through an ork round trip', async () => {

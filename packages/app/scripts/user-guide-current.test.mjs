@@ -882,5 +882,5 @@ it.each(['Each separated booster has its own', '**Recovery mass / recovery weigh
 it('W4N names the sustainer scope for the deployment scalar and drogue tile', () => {
   const guide = readFileSync(SRC, 'utf8').split('\n');
   expect(guide.find(line => line.startsWith('**Deployment velocity / opening speed**'))).toContain('first device on the sustainer branch');
-  expect(guide.find(line => line.startsWith('**Drogue**'))).toContain('first drogue on the sustainer branch');
+  expect(guide.find(line => line.startsWith('**Drogue**'))).toContain('on the sustainer branch just before the final recovery group opens');
 });

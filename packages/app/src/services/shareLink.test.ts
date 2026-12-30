@@ -1,7 +1,7 @@
 import { deflateSync, strToU8 } from 'fflate';
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { decodeShareFragment, encodeShareFragment, hasSharePayload, MAX_FRAGMENT_CHARS, MAX_INFLATED_BYTES, shareLinkOpenFailure } from './shareLink.js';
+import { decodeShareFragment, encodeShareFragment, hasSharePayload, MAX_FRAGMENT_CHARS, MAX_INFLATED_BYTES, SHARE_TOO_LARGE_ERROR_NAME, shareLinkOpenFailure } from './shareLink.js';
 
 it('r3 identifies unavailable parts code instead of blaming a share link', () => {
   const note = shareLinkOpenFailure(new TypeError('Failed to fetch dynamically imported module'));
@@ -122,7 +122,9 @@ describe('share-link codec', () => {
     // the same ~1000:1 ratio as the measured 49 KB → 12 MB attack fragment.
     const bomb = '#d=1.' + Buffer.from(deflateSync(strToU8('A'.repeat(32 * 1024 * 1024)))).toString('base64url');
     expect(bomb.length).toBeLessThan(64 * 1024); // it IS a plausible-size link
-    await expect(decodeShareFragment(bomb)).rejects.toThrow(/expands past 4 MB/);
+    const error = await decodeShareFragment(bomb).then(() => null, (e: unknown) => e);
+    expect(error).toMatchObject({ name: SHARE_TOO_LARGE_ERROR_NAME, message: expect.stringContaining('expands past 4 MB') });
+    expect(shareLinkOpenFailure(error)).toBe("Couldn't open the design because this link expands past the 4 MiB limit. Ask for the .ork file.");
     // Not a time budget: the refusal is what is tested. Building a 32 MB input
     // and deflating it took 5.3 s on a loaded desktop (232 ms idle), past
     // vitest's 5 s default — room for a slow runner, not a stopwatch.
@@ -134,6 +136,12 @@ describe('share-link codec', () => {
       '<bodytube><length>0.3</length><radius>0.0125</radius></bodytube>'.repeat(5000)
     }</subcomponents></rocket></openrocket>`;
     expect(await decodeShareFragment(await encodeShareFragment(big))).toBe(big);
+  });
+
+  it('S1d-b9 names the limit for an oversized fragment and asks for the design file', async () => {
+    const fragment = `#d=1.${'a'.repeat(MAX_FRAGMENT_CHARS)}`;
+    const error = await decodeShareFragment(fragment).then(() => null, (e: unknown) => e);
+    expect(shareLinkOpenFailure(error)).toMatch(/exceeds the .*character limit\. Ask for the \.ork file\./);
   });
 });
 

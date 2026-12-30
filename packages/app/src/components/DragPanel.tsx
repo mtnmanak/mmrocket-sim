@@ -571,10 +571,11 @@ function SweepAltitudeBox({ altM, altUnit, onCommit }: {
   );
 }
 
-export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, aeroLabel, designName, fileMachAlt, unresolvedLoadout, multiStage = false, open: openProp, onOpenChange }: {
+export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, aeroLabel, designName, fileMachAlt, unresolvedLoadout, multiStage = false, multipleMotors = false, open: openProp, onOpenChange }: {
   rocket: OrkRocket;
   /** Serial and parallel stages both count. */
   multiStage?: boolean;
+  multipleMotors?: boolean;
   /**
    * Controlled open state. Design holds it (CFG-SPEC B2) so the panel stays as
    * the user left it across workspace switches for the session; omitted, the
@@ -715,21 +716,22 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
     setExportError(null);
     return () => { sequence.value++; };
   }, [designName, rocket, sweepInputs]);
-  const [settled, setSettled] = useState({ rocket, inputs: sweepInputs, multiStage });
+  const qualifyPowerOn = multiStage || multipleMotors;
+  const [settled, setSettled] = useState({ rocket, inputs: sweepInputs, qualifyPowerOn });
   const pending = open && settled.rocket !== rocket && settled.inputs === sweepInputs;
   const sweepRocket = pending ? settled.rocket : rocket;
-  const sweepMultiStage = pending ? settled.multiStage : multiStage;
+  const sweepQualifiesPowerOn = pending ? settled.qualifyPowerOn : qualifyPowerOn;
   useEffect(() => {
     if (!open) return;
     if (!pending) {
-      if (settled.rocket !== rocket || settled.inputs !== sweepInputs || settled.multiStage !== multiStage) {
-        setSettled({ rocket, inputs: sweepInputs, multiStage });
+      if (settled.rocket !== rocket || settled.inputs !== sweepInputs || settled.qualifyPowerOn !== qualifyPowerOn) {
+        setSettled({ rocket, inputs: sweepInputs, qualifyPowerOn });
       }
       return;
     }
-    const t = setTimeout(() => setSettled({ rocket, inputs: sweepInputs, multiStage }), DRAG_SWEEP_IDLE_MS);
+    const t = setTimeout(() => setSettled({ rocket, inputs: sweepInputs, qualifyPowerOn }), DRAG_SWEEP_IDLE_MS);
     return () => clearTimeout(t);
-  }, [open, pending, rocket, settled, sweepInputs, multiStage]);
+  }, [open, pending, rocket, settled, sweepInputs, qualifyPowerOn]);
 
   // Only pay the sweep cost while the panel is open. Recomputes when the design
   // (rocket handle), the range or the conditions change — and not on a return
@@ -772,7 +774,7 @@ export function DragPanel({ rocket, supersonicModel, hybridModel, effectiveKbf, 
   // chart needs the length to scale by, and the roll note below needs the
   // single-plane and swept CPs.
   const hasSweep = Boolean(sweep && !('error' in sweep));
-  const showPowerOnAssumption = sweepMultiStage && !!sweep && !('error' in sweep) && sweep.hasNozzle;
+  const showPowerOnAssumption = sweepQualifiesPowerOn && !!sweep && !('error' in sweep) && sweep.hasNozzle;
   const info = useMemo<StaticInfo | null>(() => {
     if (!hasSweep) return null;
     try {

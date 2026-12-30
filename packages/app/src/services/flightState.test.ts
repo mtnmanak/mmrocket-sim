@@ -98,9 +98,10 @@ describe('flight-state layer algebra (FC-1)', () => {
   });
 
   it('use everywhere adopts the tuple and clears every entry, including detached and removed ids', () => {
-    const maps: Record<string, DeploymentTuple>[] = [{ chute: other, gone: own }, { chute: own }, { chute: other }];
+    const partial = { deployDelay: own.deployDelay };
+    const maps: Record<string, Partial<DeploymentTuple>>[] = [{ chute: other, gone: partial }, { chute: own }, { chute: other }];
     const result = useOverrideEverywhere('chute', other, maps);
-    expect(result).toEqual({ defaultTuple: other, overrideMaps: [{ gone: own }, {}, {}] });
+    expect(result).toEqual({ defaultTuple: other, overrideMaps: [{ gone: partial }, {}, {}] });
     expect(maps[0]!.chute).toBe(other);
   });
 

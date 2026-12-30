@@ -29,7 +29,7 @@ import { prepareOrkExport, exportMotorsMap as assembleExportMotors,
 import { OpenMotorDialog } from './components/OpenMotorDialog.js';
 import { applyOpenMotorChoices, collectOpenMotorIdentities, commitOpenMotorChoices, refreshOpenMotorFileIds, type OpenMotorIdentity, type OpenMotorState } from './services/openMotorChoices.js';
 import { activeFlightOverrides, holdsOverrides, overrideFor, resolveFlightState, resetOverride, setOverride, sparsify,
-  workingSettingsOwnOverrides, isWorkingSettings, inactiveStageNames, stageActivenessWith } from './services/flightState.js';
+  workingSettingsOwnOverrides, isWorkingSettings, inactiveStageNames, stageActivenessWith, useOverrideEverywhere as applyOverrideEverywhere } from './services/flightState.js';
 import type { ComponentFlightTuple } from './services/flightOverrideText.js';
 import { deploymentTuple } from './services/foreignConfigLayers.js';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple } from './model/design.js';
@@ -147,16 +147,16 @@ import { buildDesign, designSafetyInfo, KERNEL_HANDLES, type DesignBuild } from 
 import { preflightAudit, readAuditMasses } from './services/preflightAudit.js';
 import { loadExMotorExportLibrary, loadExMotors, subscribeExMotors } from './services/exMotors.js';
 import { asymmetricThrustWarnings } from './services/asymmetricThrust.js';
-import { exportOrk, importOrk, type MeasuredFigures, type OrkMotorRef } from './services/orkFile.js';
+import { exportOrk, importOrk, NEWER_ORK_FORMAT_PREFIX, type MeasuredFigures, type OrkMotorRef } from './services/orkFile.js';
 import {
-  decodeShareFragment, encodeShareFragment, hasSharePayload, MAX_FRAGMENT_CHARS, shareLinkOpenFailure,
+  decodeShareFragment, encodeShareFragment, hasSharePayload, shareLinkOpenFailure,
 } from './services/shareLink.js';
 import { exportRkt, rktComponentInfo } from './services/rocksimFile.js';
 import { loadPresets } from './services/presets.js';
 import { componentCsv, componentMassWithChildren, componentTable } from './services/componentTable.js';
 import { CSV_BOM, GLB_MIME, rocketDisplayName, rocketFileStem } from './services/fileName.js';
 import { offeredDesignFileName, designFileLabel, designFileTitle, documentTitle, openedDesignFileRef, savedDesignFileRef, type DesignFileRef } from './services/designFileName.js';
-import { afterFileSaves, isSavingFile, onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote, type SaveOutcome } from './services/saveFile.js';
+import { afterFileSaves, holdFileSave, isSavingFile, onCompletedSave, onExportDownloadFallback, saveFile, saveOutcomeNote, type SaveOutcome } from './services/saveFile.js';
 import { tableToXlsx, XLSX_MIME } from './services/xlsx.js';
 import { exportCdx1, loadRasaeroMotorNames, rasaeroMotorNamesReady } from './services/rasaeroFile.js';
 import { cdx1StageFigures } from './services/cdx1StageFigures.js';
@@ -191,7 +191,7 @@ import { useVersionCheck } from './services/versionCheck.js';
 import { applyUpdate, SAVE_BEFORE_RELOAD, setIsUntouched, setReloadHold, settleReloadHold, useSwUpdate } from './services/swUpdate.js';
 import { pageActivity } from './services/pageActivity.js';
 import { DebugLogDownload } from './components/DebugLogDownload.js';
-import { knownUnlitIgnition } from './services/ignitionEvent.js';
+import { knownIgnitionEvent, knownUnlitIgnition } from './services/ignitionEvent.js';
 import { sessionDebugLog } from './services/sessionDebugLog.js';
 import { offlineStatusText, useOfflineStatus } from './services/offlineStatus.js';
 import { hasIgnitionSourceStage,
@@ -259,7 +259,7 @@ import {
 } from './services/statedLaunchWeight.js';
 import { RecoverySizingPanel } from './components/RecoverySizingPanel.js';
 import {
-  appliedFileDelayNotes, applyConfigSwitchPlan, applyImportPlan, attachedSet, configurationImportNotes, configOntoTree, isFileDelayNote, isMotorOpenCaution, openShareLink,
+  appliedFileDelayNotes, applyConfigSwitchPlan, applyImportPlan, attachedSet, configurationImportNotes, configOntoTree, isFileDelayNote, isMotorOpenCaution, motorOpenCautions, openShareLink,
   bindPluggedMotorNote, planConfigSwitch, planImport, planNewDesign, resolveImportMotors, starterMotorMayLand, type ImportedDesign,
 } from './services/importApply.js';
 import { ScaleDialog } from './components/ScaleDialog.js';
@@ -378,15 +378,67 @@ type FileNote = HeldNote & {
   motorAnswer?: { revision: object; provisional: ImportNote[]; confirmed: ImportNote[] };
 };
 
-/** A pick that corrected a stated launch weight, and the mounts it changed. The history entries hold the motors of both sides. */
+/** A motor answer can replace the answered records and recalculate ignition on other mounts. */
+type MotorAnswerMountChanges = { mountIds: string[]; ignitionIds: string[] };
+
+/** The history entries hold the motor records on both sides of these edits. */
 type MotorHistoryRevision = {
   correction?: { previous: MotorHistoryRevision; mountIds: string[]; configId: string | null };
+  answer?: MotorAnswerMountChanges & { previous: MotorHistoryRevision; configId: string | null;
+    configs: Map<string, MotorAnswerMountChanges & { nozzleIds: string[] }> };
   curve?: { previous: MotorHistoryRevision; mountId: string; configId: string | null;
     motorId: string; fileThrusts: number[]; asFiled: boolean };
 };
 
+function changedMotorEntries<T>(before: Record<string, T> = {}, after: Record<string, T> = {}): string[] {
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter(id => ownEntry(before, id) !== ownEntry(after, id));
+}
+
+function recordedIgnition(motor?: MountMotor, ref?: OrkMotorRef) {
+  return motor?.ignition ?? { event: ref?.ignitionEvent, delay: ref?.ignitionDelay };
+}
+
+function changedAnswerMounts(
+  beforeMotors: Record<string, MountMotor>, afterMotors: Record<string, MountMotor>,
+  beforeRefs: Record<string, OrkMotorRef> | undefined, afterRefs: Record<string, OrkMotorRef> | undefined,
+  answered: ReadonlySet<string> | undefined,
+): MotorAnswerMountChanges {
+  const changed = new Set([...changedMotorEntries(beforeMotors, afterMotors), ...changedMotorEntries(beforeRefs, afterRefs)]);
+  const mountIds: string[] = [];
+  const ignitionIds: string[] = [];
+  for (const id of changed) {
+    if (answered?.has(id)) {
+      mountIds.push(id);
+    } else {
+      const before = recordedIgnition(ownEntry(beforeMotors, id), ownEntry(beforeRefs, id));
+      const after = recordedIgnition(ownEntry(afterMotors, id), ownEntry(afterRefs, id));
+      if (before.event !== after.event || before.delay !== after.delay) ignitionIds.push(id);
+    }
+  }
+  return { mountIds, ignitionIds };
+}
+
+function restoreAnswerMounts(
+  motors: Record<string, MountMotor>, refs: Record<string, OrkMotorRef>,
+  savedMotors: Record<string, MountMotor>, savedRefs: Record<string, OrkMotorRef>,
+  { mountIds, ignitionIds }: MotorAnswerMountChanges,
+) {
+  const restoredMotors = restoreMotorEntries(motors, savedMotors, mountIds);
+  const restoredRefs = restoreMotorEntries(refs, savedRefs, mountIds);
+  for (const id of ignitionIds) {
+    const ignition = recordedIgnition(ownEntry(savedMotors, id), ownEntry(savedRefs, id));
+    const motor = ownEntry(restoredMotors, id);
+    const ref = ownEntry(restoredRefs, id);
+    const event = knownIgnitionEvent(ignition.event);
+    if (motor && event !== null) restoredMotors[id] = { ...motor, ignition: { event, delay: ignition.delay ?? 0 } };
+    if (ref) restoredRefs[id] = { ...ref, ignitionEvent: ignition.event, ignitionDelay: ignition.delay };
+  }
+  return { motors: restoredMotors, refs: restoredRefs };
+}
+
 function restoreMotorEntries<T>(current: Record<string, T>, saved: Record<string, T>, ids: readonly string[]): Record<string, T> {
-  const restored = { ...current };
+  const restored = lookupTable(current);
   for (const id of ids) {
     if (Object.hasOwn(saved, id)) restored[id] = saved[id]!;
     else delete restored[id];
@@ -396,7 +448,7 @@ function restoreMotorEntries<T>(current: Record<string, T>, saved: Record<string
 
 function withFileNoteGroup(note: FileNote | null, group: NoteGroup): FileNote {
   const severity = highestTier(group.lines) === 'information'
-    && !group.lines.some(line => line.text.startsWith('Warning: this file uses format ')) ? 'info' : 'warn';
+    && !group.lines.some(line => line.text.startsWith(NEWER_ORK_FORMAT_PREFIX)) ? 'info' : 'warn';
   return { ...note, group, text: groupText(group), severity: note?.severity === 'error' ? 'error' : severity };
 }
 
@@ -652,9 +704,11 @@ export function App() {
         const undoCorrection = currentRevision.correction?.previous === motorRevision ? currentRevision.correction : undefined;
         const redoCorrection = motorRevision.correction?.previous === currentRevision ? motorRevision.correction : undefined;
         const correction = undoCorrection ?? redoCorrection;
+        const answer = currentRevision.answer?.previous === motorRevision ? currentRevision.answer
+          : motorRevision.answer?.previous === currentRevision ? motorRevision.answer : undefined;
         const mountIds = correction?.mountIds ?? [];
         // Unloading every motor is a boundary, as for the detached settings: past it, the tree alone comes back.
-        const acrossUnload = correction !== undefined && detachedEpoch !== detachedHistoryEpoch.current;
+        const acrossUnload = !!(correction || answer) && detachedEpoch !== detachedHistoryEpoch.current;
         motorAnswerRevision.current = motorRevision;
         setFileNoteState(note => {
           if (!note?.motorAnswer) return note;
@@ -672,18 +726,39 @@ export function App() {
           const lines = [...group.lines.filter(line => !outgoing.has(line)), ...incoming];
           return { ...withFileNoteGroup(note, { ...group, lines }), motorAnswer: answer };
         });
-        if (!acrossUnload) {
-          restoringMotors.current = correction
-            ? restoreMotorEntries(mountMotorsRef.current, motorState.mountMotors, mountIds) : motorState.mountMotors;
-          setMountMotors(restoringMotors.current);
-          setUnmatchedRefs(correction
-            ? restoreMotorEntries(unmatchedRefsRef.current, motorState.unmatchedRefs, mountIds) : motorState.unmatchedRefs);
+        const detachedOwner = answer && activeConfigId === null && answer.configId !== null && !savedConfigs.some(c => c.id === answer.configId);
+        const workingConfig = answer && !detachedOwner && answer.configId !== activeConfigId
+          ? motorState.savedConfigs.find(c => c.id === activeConfigId) : undefined;
+        const workingChanges = answer && !detachedOwner && answer.configId !== activeConfigId
+          ? answer.configs.get(activeConfigId ?? '') : answer;
+        if (!acrossUnload && (!answer || workingChanges?.mountIds.length || workingChanges?.ignitionIds.length)) {
+          const savedMotors = workingConfig?.motors ?? motorState.mountMotors;
+          const savedRefs = workingConfig ? workingConfig.unmatchedRefs ?? {} : motorState.unmatchedRefs;
+          const restored = workingChanges
+            ? restoreAnswerMounts(mountMotorsRef.current, unmatchedRefsRef.current, savedMotors, savedRefs, workingChanges)
+            : correction ? {
+              motors: restoreMotorEntries(mountMotorsRef.current, savedMotors, mountIds),
+              refs: restoreMotorEntries(unmatchedRefsRef.current, savedRefs, mountIds),
+            } : { motors: savedMotors, refs: savedRefs };
+          restoringMotors.current = restored.motors;
+          setMountMotors(restored.motors);
+          setUnmatchedRefs(restored.refs);
         }
         // Configuration names and deletions are not tree-history edits; keep
         // them when crossing a motor answer (audit 2026-10-11, S2-1).
         if (!acrossUnload) setSavedConfigs(prev => prev.map(c => {
           const old = motorState.savedConfigs.find(row => row.id === c.id);
           if (!old) return c;
+          if (answer) {
+            const changes = answer.configs.get(c.id);
+            if (!changes) return c;
+            const { motors, refs } = restoreAnswerMounts(c.motors, c.unmatchedRefs ?? {}, old.motors, old.unmatchedRefs ?? {}, changes);
+            const nozzles = restoreMotorEntries(c.nozzles ?? {}, old.nozzles ?? {}, changes.nozzleIds);
+            const unmatched = Object.values(refs).map(ref => ref.designation);
+            return { ...c, motors, unmatchedRefs: unmatched.length || old.unmatchedRefs ? refs : undefined,
+              unmatched: unmatched.length || old.unmatched ? unmatched : undefined,
+              nozzles: Object.keys(nozzles).length || old.nozzles ? nozzles : undefined };
+          }
           if (correction) {
             if (correction.configId !== c.id) return c;
             const refs = restoreMotorEntries(c.unmatchedRefs ?? {}, old.unmatchedRefs ?? {}, mountIds);
@@ -1434,10 +1509,6 @@ export function App() {
   // File writes may finish after Open/New or a newer save has taken ownership.
   const documentGeneration = useRef(0);
   const renderedDocumentGeneration = documentGeneration.current;
-  const documentNote = useCallback((generation: number, text: string, severity: NoticeSeverity = 'info', expand?: boolean, tier?: NoteTier) => {
-    if (generation === documentGeneration.current) setFileNote(text, severity, expand, tier);
-    else showEarlierSaveNote({ text, tier: tier ?? (severity === 'error' ? 'danger' : severity === 'warn' ? 'caution' : 'information') });
-  }, [setFileNote, showEarlierSaveNote]);
   const saveCounter = useRef(0);
   const appliedSave = useRef(0);
   const appliedOrkSave = useRef(0);
@@ -1445,10 +1516,11 @@ export function App() {
   const appliedOrkSaveDestination = useRef<object | null>(null);
   const recentSaveByName = useRef(new Map<string, number>());
   const recentNoteSave = useRef(0);
-  const designSaveNote = (generation: number, saveId: number, text: string, severity: 'info' | 'warn' | 'error', tier: NoteTier) => {
-    if (generation === documentGeneration.current && saveId >= recentNoteSave.current) {
-      recentNoteSave.current = saveId;
-      setFileNote(text, severity, undefined, tier);
+  const latestSaveReceipt = useRef(0);
+  const saveReceipt = (generation: number, saveId: number, text: string, severity: NoticeSeverity, tier: NoteTier, expand?: boolean) => {
+    if (generation === documentGeneration.current && saveId >= latestSaveReceipt.current) {
+      latestSaveReceipt.current = saveId;
+      setFileNote(text, severity, expand, tier);
     } else showEarlierSaveNote({ text, tier, saveId });
   };
   /**
@@ -2013,8 +2085,8 @@ export function App() {
   // motors, so every label the user reads — the chooser, the Launch warning,
   // the scope wording, a run's record and Batch's — comes from this list, or a
   // run flown on a D12-5 was filed under “[C6-5]” (review of b9-int, finding 1).
-  const liveConfigs = useMemo(() => withActiveConfigSynced(savedConfigs, activeConfigId, mountMotors, unmatchedRefs, tree),
-    [savedConfigs, activeConfigId, mountMotors, unmatchedRefs, tree]);
+  const liveConfigs = useMemo(() => withActiveConfigSynced(savedConfigs, activeConfigId, mountMotors, unmatchedRefs,
+    { components: tree.components }), [savedConfigs, activeConfigId, mountMotors, unmatchedRefs, tree.components]);
   const liveActiveLayer = liveConfigs.find(c => c.id === activeConfigId);
   const overrideConfigLabel = useMemo(() => liveActiveLayer ? savedConfigLabel(liveActiveLayer, tree) : null,
     [liveActiveLayer, tree]);
@@ -2069,6 +2141,14 @@ export function App() {
   // A motor card's "set on Design ▸" lands on that mount's Max motor length
   // field in the Design property panel (CFG-SPEC A4).
   const [designLengthTarget, setDesignLengthTarget] = useState<string | null>(null);
+  const [preflightMassTarget, setPreflightMassTarget] = useState<string | null>(null);
+  useEffect(() => {
+    if (tab !== 'design' || preflightMassTarget === null || selectedId !== preflightMassTarget) return;
+    const field = document.getElementById(`design-override-mass-${preflightMassTarget}`);
+    field?.scrollIntoView({ block: 'center' });
+    field?.focus({ preventScroll: true });
+    setPreflightMassTarget(null);
+  }, [tab, preflightMassTarget, selectedId]);
   // Design's Drag analysis section: collapsed by default, session-only (CFG-SPEC B2).
   const [dragOpen, setDragOpen] = useState(false);
   useEffect(() => {
@@ -2792,8 +2872,9 @@ export function App() {
    * without waiting for another note, does not come back with each save receipt, and once dismissed it stays away until
    * the configuration, Rod length or the design changes. The receipt of an open or a switch leaves its copy to this one.
    */
-  const guideLines = useMemo(() => statedGuideNotes(activeLayer, launch.launchRodLengthM), [activeLayer, launch.launchRodLengthM]);
-  const guideKey = guideLines.length ? JSON.stringify([warningAckDesignId, activeConfigId, guideLines.map(line => line.text)]) : null;
+  const guideLines = useMemo(() => statedGuideNotes({ statedGuides: activeLayer?.statedGuides }, launch.launchRodLengthM, prefs.units.length),
+    [activeLayer?.statedGuides, launch.launchRodLengthM, prefs.units.length]);
+  const guideKey = guideLines.length ? JSON.stringify([warningAckDesignId, activeConfigId, activeLayer?.statedGuides, launch.launchRodLengthM]) : null;
   const [dismissedGuide, setDismissedGuide] = useState<string | null>(null);
   // A dismissal ends with the state it was for: the same mismatch is news again after another length or configuration.
   if (dismissedGuide !== null && dismissedGuide !== guideKey) setDismissedGuide(null);
@@ -2909,10 +2990,14 @@ export function App() {
       setMotorLoadoutRepair({ ...repairNotice, onDismiss: () => setMotorLoadoutRepair(null) });
     }
     if (plan.exitNote || plan.padMassNote) {
-      const text = [plan.padMassNote, plan.exitNote].filter(Boolean).join(' ');
-      const tier = plan.exitNote ? 'caution' : plan.padMassTier;
-      if (bulkNotes) bulkNotes.push({ ...infoLine(text), tier: tier ?? 'information' });
-      else setFileNote(text, plan.exitNote ? 'warn' : 'info', undefined, tier);
+      const lines: ImportNote[] = [];
+      if (plan.padMassNote) lines.push({ ...infoLine(plan.padMassNote), tier: plan.padMassTier ?? 'information' });
+      if (plan.exitNote) {
+        const [caution] = motorOpenCautions([plan.exitNote]);
+        lines.push(caution?.kind === 'I11.motor-nozzle-exit-too-wide' ? caution : { ...infoLine(plan.exitNote), tier: 'caution' });
+      }
+      if (bulkNotes) bulkNotes.push(...lines);
+      else setGroupNote(lines.map(line => line.text).join('\n'), highestTier(lines) === 'information' ? 'info' : 'warn', undefined, { lines });
     }
     setUnmatchedRefs((prev) => {
       if (!Object.hasOwn(prev, targetMountId)) return prev;
@@ -3155,9 +3240,24 @@ export function App() {
     // Flying hands off to the Results workspace — land the user there, focus
     // included: on the Results <main>, before the flight blocks the thread,
     // because the button just pressed is gone or disabled (see resultsMainRef).
+    const visibleTop = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--workspace-bar-h')) || 0;
+    const previousResults = resultsMainRef.current?.getBoundingClientRect();
+    const resultsWereVisible = previousResults !== undefined
+      && previousResults.bottom > visibleTop() && previousResults.top < window.innerHeight;
+    // Results can shrink and clamp the scroll position without any input from the user.
+    const scrollInput = new AbortController();
+    let userMoved = false;
+    const noteScrollInput = () => { userMoved = true; };
+    const inputOptions = { capture: true, passive: true, signal: scrollInput.signal };
+    for (const event of ['wheel', 'touchmove', 'pointerdown']) window.addEventListener(event, noteScrollInput, inputOptions);
+    window.addEventListener('keydown', event => {
+      if ([' ', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(event.key)) noteScrollInput();
+    }, inputOptions);
     setTab('results');
     void afterPaint().then(async () => {
-      resultsMainRef.current?.focus();
+      const resultsMain = resultsMainRef.current;
+      resultsMain?.focus({ preventScroll: true });
+      let resultsLanded = false;
       try {
         // THE LAUNCH — services/simulateDesign.ts's flyBuiltDesign (2026-10-01):
         // the flight (flightRunner.flyLaunch: the probe, the Auto upgrade, the
@@ -3241,6 +3341,7 @@ export function App() {
         // the history table come back to these charts.
         setResult({ runId: run.id, value: res });
         setLastRun(run);
+        resultsLanded = true;
         setInspectedSummary(null);
         setLastSimCost({ ms: execMs, ...(launch.timeStepS != null ? { timeStepS: launch.timeStepS } : {}) });
         // A flight is work even though it does not touch the design, and the
@@ -3331,6 +3432,15 @@ export function App() {
       } finally {
         releaseFlightBuild();
         setSimulating(false);
+        if (!resultsLanded || resultsWereVisible) scrollInput.abort();
+        else void afterPaint().then(() => {
+          scrollInput.abort();
+          if (!userMoved && resultsMain?.isConnected && document.activeElement === resultsMain
+            && stillFlown() && request === bandRequest.current.id) {
+            const { top } = resultsMain.getBoundingClientRect();
+            if (top < visibleTop() || top >= window.innerHeight) resultsMain.scrollIntoView({ block: 'start' });
+          }
+        });
       }
     });
   };
@@ -3656,6 +3766,7 @@ export function App() {
     rogersKbf: effectiveKbf,
     ...(effectiveHybrid ? { hybridBand: APP_HYBRID_BAND } : {}),
   }), [effectiveSupersonic, effectiveHybrid, effectiveKbf]);
+  const [restoredAutosaveDelays] = useState(() => session ? verifiedAutosaveDelays(session) : undefined);
   const lastAutosaveDelays = useRef<{
     generation: number;
     snapshot: DelaySnapshot;
@@ -3665,7 +3776,7 @@ export function App() {
   }>({
     generation: documentGeneration.current,
     snapshot: session?.flownAutoDelayHardwareKey !== undefined ? session : designSnapshot,
-    delays: session ? verifiedAutosaveDelays(session) : undefined,
+    delays: restoredAutosaveDelays,
     model: session?.flownAutoDelayModel,
     models: session?.flownAutoDelayModels,
   });
@@ -3785,24 +3896,27 @@ export function App() {
   const downloadAutosavedDesign = async () => {
     setAutosaveDownloadError(null);
     const generation = documentGeneration.current;
+    const saveId = ++saveCounter.current;
     try {
-    const file = autosavedDesignFile();
-    if (!file) {
-      const text = 'There is no autosaved design to download.';
-      setAutosaveDownloadError(text);
-      setFileNote(text, 'warn', true, 'caution');
-      return;
-    }
-    const out = await saveFile(file.data, { suggestedName: file.name, mime: file.mime,
-      extensions: [file.extension], description: file.description });
-    const note = saveOutcomeNote(out);
-    if (note) documentNote(generation, file.ork ? [note.text, ...file.notes].join('\n')
-      : `${note.text} ${recoveryJsonReceipt}`,
-      file.notes.length ? 'warn' : note.severity, true, file.notes.length ? 'caution' : undefined);
+      const file = autosavedDesignFile();
+      if (!file) {
+        const text = 'There is no autosaved design to download.';
+        setAutosaveDownloadError(text);
+        saveReceipt(generation, saveId, text, 'warn', 'caution', true);
+        return;
+      }
+      const out = await saveFile(file.data, { suggestedName: file.name, mime: file.mime,
+        extensions: [file.extension], description: file.description });
+      const note = saveOutcomeNote(out);
+      if (note) {
+        const severity = file.notes.length ? 'warn' : note.severity;
+        saveReceipt(generation, saveId, file.ork ? [note.text, ...file.notes].join('\n') : `${note.text} ${recoveryJsonReceipt}`,
+          severity, severity === 'warn' ? 'caution' : 'information', true);
+      }
     } catch (e) {
       const text = `Autosave download failed: ${noteText(e instanceof Error ? e.message : String(e))}`;
       setAutosaveDownloadError(text);
-      documentNote(generation, text, 'error', undefined, 'danger');
+      saveReceipt(generation, saveId, text, 'error', 'danger');
     }
   };
 
@@ -3860,8 +3974,8 @@ export function App() {
     // then no file exists to have lost anything.
     losses: readonly string[] = [],
     lossTier: NoteTier = losses.length ? 'caution' : 'information',
-    generation = documentGeneration.current,
-    saveId = 0,
+    generation: number,
+    saveId: number,
   ) => {
     if (exportDocumentChanged(generation)) return { kind: 'cancelled' } as const;
     // CSV gets a UTF-8 BOM: headers can carry non-ASCII (units, symbols), and
@@ -3917,17 +4031,7 @@ export function App() {
     }
     // Where it went, and what it could not carry (saveOutcomeNote); a
     // cancelled dialog says nothing.
-    if (said) {
-      if (designSave) {
-        designSaveNote(generation, saveId, said.text, said.severity, tier);
-      } else if (generation === documentGeneration.current) {
-        setFileNote(said.text, said.severity, undefined, tier);
-      } else {
-        // A delayed write still needs a receipt, especially if the chosen
-        // folder failed. Keep the opened design's import notes intact.
-        showEarlierSaveNote({ ...said, tier });
-      }
-    }
+    if (said) saveReceipt(generation, saveId, said.text, said.severity, tier);
     return out;
   };
   const orkExportInputRef = useRef({
@@ -3952,18 +4056,20 @@ export function App() {
 
   const exportComponentData = async (kind: 'csv' | 'xlsx') => {
     const generation = documentGeneration.current;
+    const saveId = ++saveCounter.current;
     try {
       requireResolvedMotorChoice();
       const t = buildComponentTable();
-      await download(kind === 'csv' ? componentCsv(t) : tableToXlsx(t.headers, t.rows, 'Components'), kind, '-components', [], undefined, generation);
+      await download(kind === 'csv' ? componentCsv(t) : tableToXlsx(t.headers, t.rows, 'Components'), kind, '-components', [], undefined, generation, saveId);
     } catch (e) {
-      documentNote(generation, `Component ${kind.toUpperCase()} export failed: ${noteText(e instanceof Error ? e.message : String(e))}`, 'error', undefined, 'danger');
+      saveReceipt(generation, saveId, `Component ${kind.toUpperCase()} export failed: ${noteText(e instanceof Error ? e.message : String(e))}`, 'error', 'danger');
     }
   };
 
   const onSaveOrk = async (): Promise<SaveOutcome | { kind: 'failed' | 'incomplete' }> => {
     const generation = documentGeneration.current;
     const saveId = ++saveCounter.current;
+    const releaseSave = holdFileSave();
     // Caught, like onSaveRkt and onSaveCdx1 below (audit 2026-09-22): the
     // writer can throw on a design it cannot represent, and none of this
     // handler's five callers catches, so a throw was an unhandled rejection —
@@ -3998,9 +4104,15 @@ export function App() {
         // For the same picked file, the last close determines its bytes, even
         // when an older snapshot finishes last. Downloads may be renamed.
         const overwritesSavedOrk = out.kind === 'saved' && out.destination && out.destination === appliedOrkSaveDestination.current;
+        const namesCurrentFile = saveId > appliedSave.current
+          || (out.kind === 'saved' && out.destination && out.destination === appliedSaveDestination.current);
         if (omittedMotor) {
-          // An opened design can have a clean mark before any destination is tracked.
-          if (overwritesSavedOrk || !appliedOrkSaveDestination.current) {
+          // An opened design and a complete download can both have a clean mark without a destination.
+          if (overwritesSavedOrk || (saveId > appliedOrkSave.current && (namesCurrentFile || !appliedOrkSaveDestination.current))) {
+            if (namesCurrentFile) {
+              appliedOrkSave.current = Math.max(appliedOrkSave.current, saveId);
+              appliedOrkSaveDestination.current = null;
+            }
             savedOrkFlight.current = null;
             invalidateSaved();
           }
@@ -4017,7 +4129,7 @@ export function App() {
           // eslint-disable-next-line no-restricted-syntax -- the .ork writer kept every motor
           markSaved(mark, flightsAtSnapshot);
         }
-        if (saveId > appliedSave.current || (out.kind === 'saved' && out.destination && out.destination === appliedSaveDestination.current)) {
+        if (namesCurrentFile) {
           // A cancelled or failed newer attempt must not supersede a real write.
           appliedSave.current = Math.max(appliedSave.current, saveId);
           appliedSaveDestination.current = out.kind === 'saved' ? out.destination ?? null : null;
@@ -4027,8 +4139,10 @@ export function App() {
       }
       return omittedMotor && (out.kind === 'saved' || out.kind === 'downloaded') ? { kind: 'incomplete' } : out;
     } catch (e) {
-      designSaveNote(generation, saveId, `Save .ork failed — nothing was written: ${noteText(e instanceof Error ? e.message : String(e))}`, 'error', 'danger');
+      saveReceipt(generation, saveId, `Save .ork failed — nothing was written: ${noteText(e instanceof Error ? e.message : String(e))}`, 'error', 'danger');
       return { kind: 'failed' };
+    } finally {
+      releaseSave();
     }
   };
 
@@ -4068,11 +4182,11 @@ export function App() {
           ? cdx1StageFigures(exportTree, Object.fromEntries(assigned.filter(([id]) => !refusedMountIds.includes(id))
             .map(([id, mm]) => [id, flownSpec(id, mm.spec, built.hardware)])), built.info)
           : undefined,
-      } : undefined,
+      } : format === 'cdx1' ? null : undefined,
     };
   };
   const lossyExportFailed = (format: LossyFormat, e: unknown, generation: number, saveId: number) =>
-    designSaveNote(generation, saveId, `${format === 'rkt' ? 'RockSim' : 'RASAero'} export failed: ${noteText(e instanceof Error ? e.message : String(e))}`, 'error', 'danger');
+    saveReceipt(generation, saveId, `${format === 'rkt' ? 'RockSim' : 'RASAero'} export failed: ${noteText(e instanceof Error ? e.message : String(e))}`, 'error', 'danger');
   // Use the latest render at the idle edge, without restarting the timer for
   // unrelated UI renders. The preview reads the current built rocket. The ref is
   // written after render, in a layout effect, so before the timer's effect.
@@ -4121,16 +4235,21 @@ export function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on lossInput's inputs, not its per-render identity
   }, [replacing, designFile, designSnapshot, unmatchedRefs, flownForAutosave, flightDataNow,
     prefs.units.altitude, prefs.units.length, prefs.units.pressure, built, catalogue, exLibraryRevision, fileMachAlt, cdx1NamesStatus]);
-  const replaceLoss = replacementLossNote(designFile, replaceReport);
+  const replaceLoss = [replaceReport?.refused, replacementLossNote(designFile, replaceReport)].filter(Boolean).join(' ') || null;
 
   const saveLossy = async (format: LossyFormat, accepted?: FormatLossReport) => {
+    const releaseSave = holdFileSave();
+    try { await prepareLossySave(format, accepted); }
+    finally { releaseSave(); }
+  };
+  const prepareLossySave = async (format: LossyFormat, accepted?: FormatLossReport) => {
     const generation = documentGeneration.current;
+    const saveId = ++saveCounter.current;
     const blocked = motorChoicePending() ? motorSaveTitle : format === 'cdx1' ? nozzleSaveTitle : undefined;
     if (blocked) {
-      documentNote(generation, blocked, 'warn', undefined, 'caution');
+      saveReceipt(generation, saveId, blocked, 'warn', 'caution');
       return;
     }
-    const saveId = ++saveCounter.current;
     const refresh = exportNozzlePending || (format === 'cdx1' && withFlownNozzles(flightTree, cdx1NozzleLoadout, publishedExit).unresolved);
     if (format === 'cdx1' && !rasaeroMotorNamesReady()) {
       try { await loadRasaeroMotorNames(); }
@@ -4143,7 +4262,7 @@ export function App() {
     const current = lossInputRef.current;
     const stillBlocked = motorChoicePending() ? motorSaveTitle : format === 'cdx1' ? current.nozzleSaveTitle : undefined;
     if (stillBlocked) {
-      designSaveNote(generation, saveId, stillBlocked, 'warn', 'caution');
+      saveReceipt(generation, saveId, stillBlocked, 'warn', 'caution');
       return;
     }
     let data: FormatLossInput;
@@ -4163,8 +4282,7 @@ export function App() {
     const write = async () => {
       setLossDialog(null);
       try {
-        if (format === 'cdx1' && stages(data.tree).length > 1 && !data.cdx1Figures) throw new Error('The app could not calculate the stage weights and CGs. Fix the design before saving .CDX1.');
-        const name = data.tree.name ?? 'My Rocket';
+        const name = rocketDisplayName(data.tree.name);
         const xml = format === 'rkt'
           ? exportRkt({ name, tree: data.tree, overrides: data.overrides, motors: data.motors, measured: data.measured,
             compInfo: data.compInfo ?? {},
@@ -4204,11 +4322,12 @@ export function App() {
   // chunks on every page load to keep a dialog for three rarely-used exports.
   const onSaveObj = async () => {
     const generation = documentGeneration.current;
+    const saveId = ++saveCounter.current;
     try {
       const { rocketToObj } = await import('./services/objExport.js');
-      await download(rocketToObj(tree, rocketDisplayName(tree.name)), 'obj', '', meshExportNotes(tree, prefs.units), undefined, generation);
+      await download(rocketToObj(tree, rocketDisplayName(tree.name)), 'obj', '', meshExportNotes(tree, prefs.units), undefined, generation, saveId);
     } catch (e) {
-      documentNote(generation, `OBJ export failed: ${geometryExportFailure(e)}`, 'error', undefined, 'danger');
+      saveReceipt(generation, saveId, `OBJ export failed: ${geometryExportFailure(e)}`, 'error', 'danger');
     }
   };
 
@@ -4222,25 +4341,27 @@ export function App() {
 
   const onSaveGlb = async () => {
     const generation = documentGeneration.current;
+    const saveId = ++saveCounter.current;
     try {
       const { rocketToGlb } = await import('./services/gltfExport.js');
-      await download(new Uint8Array(await rocketToGlb(tree, rocketDisplayName(tree.name))), 'glb', '', meshExportNotes(tree, prefs.units), undefined, generation);
+      await download(new Uint8Array(await rocketToGlb(tree, rocketDisplayName(tree.name))), 'glb', '', meshExportNotes(tree, prefs.units), undefined, generation, saveId);
     } catch (e) {
-      documentNote(generation, `glTF export failed: ${geometryExportFailure(e)}`, 'error', undefined, 'danger');
+      saveReceipt(generation, saveId, `glTF export failed: ${geometryExportFailure(e)}`, 'error', 'danger');
     }
   };
 
   const onSaveStl = async () => {
     const generation = documentGeneration.current;
+    const saveId = ++saveCounter.current;
     try {
       const [{ buildPieces }, { piecesToStl }] = await Promise.all([
         import('./tree/pieces.js'),
         import('./services/stlExport.js'),
       ]);
       const { pieces } = buildPieces(tree);
-      await download(piecesToStl(pieces, rocketDisplayName(tree.name)), 'stl', '', meshExportNotes(tree, prefs.units), undefined, generation);
+      await download(piecesToStl(pieces, rocketDisplayName(tree.name)), 'stl', '', meshExportNotes(tree, prefs.units), undefined, generation, saveId);
     } catch (e) {
-      documentNote(generation, `STL export failed: ${geometryExportFailure(e)}`, 'error', undefined, 'danger');
+      saveReceipt(generation, saveId, `STL export failed: ${geometryExportFailure(e)}`, 'error', 'danger');
     }
   };
 
@@ -4698,15 +4819,17 @@ export function App() {
   };
   const adoptComponentOverrideEverywhere = (node: ComponentNode) => {
     const id = node.id!;
-    const recovery = node.type === 'parachute' || node.type === 'streamer';
-    const tuple = recovery ? overrideFor(activeOverrides.deployments, id) : overrideFor(activeOverrides.separations, id);
+    const family = node.type === 'parachute' || node.type === 'streamer' ? 'deployments' : 'separations';
+    const tuple = overrideFor<ComponentFlightTuple>(activeOverrides[family], id);
     if (!tuple) return;
-    // Clear every owner, including detached choices, in the SAME history step (FC-5).
-    commitFlightLayers({ tree: updateNode(tree, id, { ...tuple }),
-      configs: savedConfigs.map(c => recovery ? { ...c, deployments: resetOverride(c.deployments, id) }
-        : { ...c, separations: resetOverride(c.separations, id) }),
-      detached: recovery ? { ...detachedOverrides, deployments: resetOverride(detachedOverrides.deployments, id) }
-        : { ...detachedOverrides, separations: resetOverride(detachedOverrides.separations, id) },
+    // Clear every owner, including detached choices, in the same history step (FC-5).
+    const { defaultTuple, overrideMaps } = applyOverrideEverywhere<ComponentFlightTuple, Partial<ComponentFlightTuple>>(
+      id, tuple, [...savedConfigs.map(config => config[family]), detachedOverrides[family]],
+    );
+    commitFlightLayers({
+      tree: updateNode(tree, id, { ...defaultTuple }),
+      configs: savedConfigs.map((config, index) => ({ ...config, [family]: overrideMaps[index] })),
+      detached: { ...detachedOverrides, [family]: overrideMaps[savedConfigs.length] },
     });
   };
 
@@ -4900,10 +5023,11 @@ export function App() {
     }
     eligibleMotorLinks.current.add(imported);
     const checkingNote = { text: 'Checking the motor catalogue… This can take up to 10 seconds.', severity: 'info' as const };
+    if (!openSeq.isCurrent(openId)) return imported;
     setFileNoteState(checkingNote);
     await catalogueCheckSettled(10_000);
-    if (!openSeq.isCurrent(openId)) return imported;
     setFileNoteState(previous => previous === checkingNote ? null : previous);
+    if (!openSeq.isCurrent(openId)) return imported;
     const resolved = await resolveOpenMotors(imported, openId);
     if (!openSeq.isCurrent(openId)) return imported;
     imported.resolvedMotors = resolved;
@@ -4997,13 +5121,6 @@ export function App() {
           throw declined;
         }
         if (!openSeq.isCurrent(openId) || autosaveReplacementUnmounted.current) throw declined;
-        // Cheap pre-decode cap: no real share link approaches 1 MB of
-        // fragment, and a crafted one can inflate to hundreds of MB — refuse
-        // it before base64/inflate ever run (same soft-fail path as a
-        // corrupt link; the current design stays untouched either way).
-        if (h.length > MAX_FRAGMENT_CHARS) {
-          throw new Error('the link is far longer than any real design — refusing to decode it');
-        }
         const imported = importOrk(await decodeShareFragment(h), { units: prefs.units, presets: await loadPresets(), distanceUnit: prefs.units.altitude,
           horizontalDistanceUnit: prefs.units.distance });
         if (!imported.hasRocketName) {
@@ -5043,6 +5160,7 @@ export function App() {
    */
   const onCopyShareLink = async () => {
     const generation = documentGeneration.current;
+    const saveId = ++saveCounter.current;
     try {
       const { design } = await prepareCurrentOrk('share');
       const saveNotes = design.notes!;
@@ -5066,20 +5184,20 @@ export function App() {
         : '';
       try {
         await navigator.clipboard.writeText(url);
-        documentNote(generation, [`Share link copied for “${noteField(design.name)}”.${sizeNote}`,
-          ...saveNotes].join('\n'), saveNotes.length ? 'warn' : 'info', undefined, lossTier);
+        saveReceipt(generation, saveId, [`Share link copied for “${noteField(design.name)}”.${sizeNote}`,
+          ...saveNotes].join('\n'), saveNotes.length ? 'warn' : 'info', lossTier);
       } catch {
         if (exportDocumentChanged(generation)) return;
         // Clipboard refused (permissions, iframe embed, non-secure context):
         // hand the link over for a manual Ctrl+C — prompt() pre-selects it.
         window.prompt('Copy this share link (Ctrl+C):', url);
         const fallbackNotes = [sizeNote.trim(), ...saveNotes].filter(Boolean).join('\n');
-        if (fallbackNotes) documentNote(generation, fallbackNotes, 'warn', undefined, lossTier);
+        if (fallbackNotes) saveReceipt(generation, saveId, fallbackNotes, 'warn', lossTier);
       }
     } catch (e) {
       // 'error' — nothing was copied and nothing is on screen to say so
       // otherwise, matching what onSaveRkt/onSaveCdx1 already do.
-      documentNote(generation, `Share link failed: ${noteText(e instanceof Error ? e.message : String(e))}`, 'error');
+      saveReceipt(generation, saveId, `Share link failed: ${noteText(e instanceof Error ? e.message : String(e))}`, 'error', 'danger');
     }
   };
 
@@ -5935,7 +6053,7 @@ export function App() {
             setRecentNote(null);
           }} aria-label="Dismiss recent storage note">Dismiss</button></>}
         </Note>
-        <Note tier="caution" role="status" className={`export-download-note ${exportDownloadNote ? 'file-note' : 'sr-only'}`}>
+        <Note tier={exportDownloadNote ? 'caution' : 'information'} role="status" className={`export-download-note ${exportDownloadNote ? 'file-note' : 'sr-only'}`}>
           {exportDownloadNote && <>{exportDownloadNote}
           {' '}<button className="file-btn" onClick={event => {
             handoffHeaderFocus(event.currentTarget, fileMenuButton.current);
@@ -5945,7 +6063,7 @@ export function App() {
         </Note>
         <Note tier={earlierSaveNote?.tier ?? 'information'}
           role="status" className={`earlier-save-note ${earlierSaveNote ? 'file-note' : 'sr-only'}`}>
-          {earlierSaveNote && <>{earlierSaveNote.stopped ? '' : 'An earlier export finished: '}{earlierSaveNote.text}
+          {earlierSaveNote && <>{earlierSaveNote.stopped ? '' : earlierSaveNote.tier === 'danger' ? 'An earlier export failed: ' : 'An earlier export finished: '}{earlierSaveNote.text}
           {' '}<button className="file-btn" onClick={event => {
             if (earlierSaveNotes.length === 1) handoffHeaderFocus(event.currentTarget, fileMenuButton.current);
             setEarlierSaveNotes(previous => previous.slice(1));
@@ -6037,7 +6155,7 @@ export function App() {
           warningAckDesignId={warningAckDesignId}
           startPendingReason={pendingMotorChoices.length ? 'Wait for the selected motor to finish loading before starting Batch.'
             : nozzleFollowPending ? 'Wait for the nozzle to update for the new motor before starting Batch.' : undefined}
-          guideNotes={statedGuideNotes(activeLayer, launch.launchRodLengthM)}
+          guideNotes={guideLines}
           configurationForMount={(targetId, targetIds) => {
             // As in a Launch of the row: a candidate replaces what the file names for its mount, and switches on a stage
             // that was switched off and held no other motor.
@@ -6166,7 +6284,24 @@ export function App() {
             const spent = reconcileAllIncludedMotors(chosenTree, attachedSet(next.mountMotors), statedWeightText);
             const fitNotes: ImportNote[] = motorFitWarnings(spent.tree, Object.entries(next.mountMotors), prefs.units)
               .map(w => ({ kind: 'I12.motor-fit', tier: 'caution', text: w.message }));
-            const answerRevision = {};
+            const answered = new Map<string | null, Set<string>>();
+            for (const { locations } of identities) for (const { configId, mountId } of locations) {
+              let mounts = answered.get(configId);
+              if (!mounts) answered.set(configId, mounts = new Set());
+              mounts.add(mountId);
+            }
+            const configs = new Map<string, MotorAnswerMountChanges & { nozzleIds: string[] }>();
+            for (const config of next.savedConfigs) {
+              const before = savedConfigs.find(row => row.id === config.id);
+              if (!before) continue;
+              const changes = changedAnswerMounts(before.motors, config.motors, before.unmatchedRefs, config.unmatchedRefs, answered.get(config.id));
+              const nozzleIds = changedMotorEntries(before.nozzles, config.nozzles);
+              if (changes.mountIds.length || changes.ignitionIds.length || nozzleIds.length) configs.set(config.id, { ...changes, nozzleIds });
+            }
+            const answerRevision: MotorHistoryRevision = { answer: {
+              previous: motorAnswerRevision.current, configId: activeConfigId, configs,
+              ...changedAnswerMounts(mountMotors, next.mountMotors, unmatchedRefs, next.unmatchedRefs, answered.get(activeConfigId)),
+            } };
             commitOpenMotorChoices(next, {
               commitStep: () => {
                 commitTreeStep(spent.tree);
@@ -6571,7 +6706,7 @@ export function App() {
                   };
                 };
                 try {
-                  const { tree: next, node } = addNewComponent(tree, parentId, type, measure);
+                  const { tree: next, node } = addNewComponent(tree, parentId, type, unresolvedLoadout ? null : measure);
                   commitTreeStep(next);
                   if (findNode(treeRef.current, node.id!)) setSelectedId(node.id!);
                 } finally {
@@ -6753,7 +6888,10 @@ export function App() {
                 })),
               ]} />;
             })()}
-            <PreflightAudit result={designAudit} onSelectPart={setSelectedId} />
+            <PreflightAudit result={designAudit} onSelectPart={(id, target) => {
+              setSelectedId(id);
+              if (target === 'mass-note') setPreflightMassTarget(id);
+            }} />
           </div>
           {/* Drag analysis is a property of the geometry, so it sits under the
               rocket on Design (CFG-SPEC B2, ruling D5), collapsed until asked
@@ -6764,6 +6902,7 @@ export function App() {
               <DragPanel rocket={built.rocket} supersonicModel={effectiveSupersonic || aeroMode === 'hybrid'} hybridModel={aeroMode === 'hybrid'}
                 effectiveKbf={effectiveKbf}
                 multiStage={nozzleStages(flownTree).length > 1}
+                multipleMotors={assignedCopies > 1}
                 aeroLabel={currentModelLabel({ aeroMode, effectiveKbf, autoSupersonic })}
                 designName={tree.name} fileMachAlt={fileMachAlt} unresolvedLoadout={unresolvedLoadout}
                 open={dragOpen} onOpenChange={setDragOpen} />
@@ -6795,6 +6934,7 @@ export function App() {
               massWithChildrenKg={selectedMassWithChildren}
               rocketInfo={built?.info ?? null}
               completeLoadout={completeLoadout}
+              unresolvedLoadout={unresolvedLoadout}
               onPatch={(patch) => setTree(updateNode(tree, selectedNode.id!, patch))}
               numericEdit={{ ...numericTreeEdit, onEditRollback: rollbackDesignNumber }}
               onNumericEditBefore={keys => designEditBefore(selectedNode.id!, keys)}
@@ -7179,7 +7319,9 @@ export function App() {
                   </div>
                   {mm?.meta.autoDelay === true && !onlyPlugged && <p className="field-hint">{autoDelayCardText(
                     delayRun?.delayResolution?.mounts.find((d) => d.mountId === m.id), delayCurrent,
-                    knownUnlitIgnition(mm.ignition.event, !hasIgnitionSourceStage(flightTree, m.id!)) ? mm.spec.ejectionDelay : undefined,
+                    knownUnlitIgnition(mm.ignition.event, !hasIgnitionSourceStage(flightTree, m.id!))
+                      || missingIgnitionCharge(flightTree, m.id!, mm.ignition.event, installedAssigned, undefined, ignitionCharges)
+                      ? mm.spec.ejectionDelay : undefined,
                   )}</p>}
                   {/* FC-5: keep the same ignition controls visible for every loaded
                       motor, so an inherited default can also be inspected and edited. */}
@@ -7329,7 +7471,7 @@ export function App() {
 
           <ConfigOverview configs={stabilityRangeInput.configs}
             configurationLoading={configurationLoading}
-            activeConfigId={activeConfigId} tree={tree} onApply={applyConfig}
+            activeConfigId={activeConfigId} tree={tree} onApply={applyConfig} refusedMountIds={refusedMountIds}
             onShowPart={(id, family) => setConfigPartTarget({ id, family })} />
         </main>
         )}
@@ -7419,6 +7561,7 @@ export function App() {
           {reportRun && <div className="panel">
             <button className="file-btn" disabled={!!saveTitle} title={saveTitle} onClick={() => {
               const generation = documentGeneration.current;
+              const saveId = ++saveCounter.current;
               const request: { id: string; designFingerprint?: string } = { id: reportRun.id };
               preparingBundles.current.add(request);
               void (async () => {
@@ -7434,7 +7577,7 @@ export function App() {
                     realFlights: realFlightStore.getSnapshot().records.filter(flight => flight.runId === reportRun.id),
                   });
                 } catch (e) {
-                  documentNote(generation, `Flight-data bundle could not be prepared: ${noteText(e instanceof Error ? e.message : String(e))}`, 'error', undefined, 'information');
+                  saveReceipt(generation, saveId, `Flight-data bundle could not be prepared: ${noteText(e instanceof Error ? e.message : String(e))}`, 'error', 'danger');
                 } finally {
                   preparingBundles.current.delete(request);
                 }

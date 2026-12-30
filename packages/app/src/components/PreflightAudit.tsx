@@ -1,10 +1,10 @@
-import type { PreflightAuditResult } from '../services/preflightAudit.js';
+import type { AuditFinding, PreflightAuditResult } from '../services/preflightAudit.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity } from '../prefs/units.js';
 import { Note } from './Note.js';
 
 export function PreflightAudit({ result, onSelectPart }: {
-  result: PreflightAuditResult; onSelectPart: (id: string) => void;
+  result: PreflightAuditResult; onSelectPart: (id: string, target: AuditFinding['target']) => void;
 }) {
   const { prefs } = usePrefs();
   const mass = (kg: number) => noticeQuantity('mass', kg, prefs.units);
@@ -18,7 +18,7 @@ export function PreflightAudit({ result, onSelectPart }: {
           {finding.mass && <> Override: {mass(finding.mass.overrideKg)}; computed: {mass(finding.mass.computedKg)}.</>}
           {' '}{finding.target === 'design-notes'
             ? <a className="file-btn preflight-select" href="#design-notes">View Design notes</a>
-            : <button type="button" className="file-btn preflight-select" onClick={() => onSelectPart(finding.part.id)}>
+            : <button type="button" className="file-btn preflight-select" onClick={() => onSelectPart(finding.part.id, finding.target)}>
               {finding.target === 'mass-note' ? 'View mass note for' : 'Select'} “{finding.part.name}”
             </button>}
         </Note>

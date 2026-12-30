@@ -497,12 +497,18 @@ it('Dec21:BX-22 names a folded simulation’s unusable guide length', () => {
   expect(notes.join('\n')).toMatch(/Simulation 2 .*states an unusable guide length \(“0”\)/);
 });
 
-it('Dec21:BX-22 keeps the stated guides of a configuration that an .ork lists twice', () => {
+it('S7b-g3 names both guide lengths in the selected Rocket dimensions unit', () => {
+  const [line] = statedGuideNotes({ statedGuides: [{ simulation: 2, lengthM: 1.8288 }] }, 0.9144, 'in');
+  expect(line?.text).toContain('a guide length of 72 in (1.8288 m), but Rod length is 36 in (0.9144 m)');
+});
+
+it.each([false, true])('Dec21:BX-22 keeps the stated guides of a configuration that an .ork lists twice (attribute first: %s)', first => {
   const r = importRkt(addSimulation(file('', guide('2000') + motor()), guide('1500') + motor()));
   const saved = exportOrk({ name: 'Saved', tree: r.tree, configs: r.configs, activeConfigId: r.chosenConfigId, launch: DEFAULT_CONDITIONS });
   const block = /<motorconfiguration configid="[^"]+"[^>]*>[\s\S]*?<\/motorconfiguration>/.exec(saved)![0];
   expect(block).toContain('mmrsim-stated-guides');
-  const twice = saved.replace(block, block.replace(/ mmrsim-stated-guides="[^"]*"/, '') + block);
+  const plain = block.replace(/ mmrsim-stated-guides="[^"]*"/, '');
+  const twice = saved.replace(block, first ? block + plain : plain + block);
   expect(importOrk(twice).configs[0]!.statedGuides).toEqual([
     { simulation: 1, lengthM: 2, originalFile: true },
     { simulation: 2, lengthM: 1.5, originalFile: true },

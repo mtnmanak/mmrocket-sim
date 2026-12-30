@@ -28,6 +28,7 @@ import { applyImportPlan, planImport } from './services/importApply.js';
 import { flushTestAutosave } from './appTestAutosave.js';
 import { saveSessionDebounced } from './services/session.js';
 import * as saveFiles from './services/saveFile.js';
+import * as presets from './services/presets.js';
 import type { useMotorLinkFlight } from './hooks/useMotorLinkFlight.js';
 vi.mock('./services/session.js', async original => {
   const real = await original<typeof import('./services/session.js')>();
@@ -409,6 +410,58 @@ it.each(['catalogue', 'curve'])('New cancels a pending %s wait without assigning
   expect(flyBuiltDesign).not.toHaveBeenCalled();
   expect(host.querySelector('.results-column')).toBeNull();
 });
+
+it('S2-1 never publishes the catalogue check for a link superseded during preset loading', async () => {
+  const gate = deferred();
+  const check = deferred();
+  const loadPresets = presets.loadPresets;
+  const load = vi.spyOn(presets, 'loadPresets').mockImplementation(async () => {
+    await gate.promise;
+    return loadPresets();
+  });
+  vi.mocked(catalogueCheckSettled).mockReturnValueOnce(check.promise);
+  try {
+    await open(`&motor=${motor.motorId}`);
+    await waitFor(() => load.mock.calls.length > 0);
+    expect(catalogueCheckSettled).not.toHaveBeenCalled();
+    await newDesign();
+    await act(async () => { gate.resolve(); await gate.promise; await loadPresets(); });
+    await settle();
+    expect(catalogueCheckSettled).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain('Checking the motor catalogue');
+  } finally {
+    await act(async () => { gate.resolve(); check.resolve(); });
+    load.mockRestore();
+  }
+});
+
+it('S2-1 clears its own waiting note after a newer file starts loading', async () => {
+  const catalogue = deferred();
+  vi.mocked(catalogueCheckSettled).mockReturnValueOnce(catalogue.promise);
+  await open(`&motor=${motor.motorId}`);
+  const notice = () => host.querySelector('[aria-label="Notices"]')?.textContent ?? '';
+  await waitFor(() => notice().includes('Checking the motor catalogue'));
+  const heldPresets = deferred();
+  const loadPresets = presets.loadPresets;
+  const load = vi.spyOn(presets, 'loadPresets').mockImplementation(async () => {
+    await heldPresets.promise;
+    return loadPresets();
+  });
+  try {
+    const input = host.querySelector<HTMLInputElement>('[aria-label="Open a design file"]')!;
+    const xml = exportOrk({ name: 'Newer open', tree: defaultTree() });
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File([xml], 'Newer.ork')] });
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+    const discard = host.querySelector<HTMLButtonElement>('[aria-label="Unsaved changes"] .modal-danger');
+    if (discard) await act(async () => discard.click());
+    await waitFor(() => load.mock.calls.length > 0);
+    await act(async () => { catalogue.resolve(); await catalogue.promise; });
+    expect(notice()).not.toContain('Checking the motor catalogue');
+  } finally {
+    await act(async () => { catalogue.resolve(); heldPresets.resolve(); await loadPresets(); });
+    load.mockRestore();
+  }
+});
 it.each([true, false])('offers a restored design; accept=%s controls the motor and flight', async accept => {
   localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ tree: { ...defaultTree(), name: 'My existing rocket' },
     mountMotors: {}, launch: DEFAULT_CONDITIONS, savedConfigs: [], activeConfigId: null,
@@ -454,7 +507,8 @@ it.each(['unknown', 'failure'])('merges the %s caution with the import format ca
     .replace(/version="1.10"/, 'version="999.0"'));
   await open(`&motor=${kind === 'unknown' ? '000000000000000000000000' : motor.motorId}`, fragment);
   await waitFor(() => host.textContent!.includes(kind === 'unknown' ? 'which this app\'s motor list' : 'could not be loaded'));
-  expect(host.textContent).toContain('Warning: this file uses format');
+  expect(host.textContent).toContain('This file uses format');
+  expect(host.textContent).not.toContain('Warning: this file uses format');
   expect(host.querySelector('[aria-label="Dismiss: Loaded “Future format”."]')).not.toBeNull();
   expect(flyBuiltDesign).not.toHaveBeenCalled();
 });
@@ -483,7 +537,8 @@ it('merges the stated-weight reconciliation with the original import cautions', 
     .replace(/version="1.10"/, 'version="999.0"'));
   await open(`&motor=${motor.motorId}`, fragment);
   await waitFor(() => host.textContent!.includes('matched no motor in the motor database'));
-  expect(host.textContent).toContain('Warning: this file uses format');
+  expect(host.textContent).toContain('This file uses format');
+  expect(host.textContent).not.toContain('Warning: this file uses format');
   expect(host.querySelector('[aria-label="Dismiss: Loaded “Future format”."]')).not.toBeNull();
 });
 it.each(['catalogue', 'curve'])('keeps an active configuration refusal across a %s macrotask', async kind => {

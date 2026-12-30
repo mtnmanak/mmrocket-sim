@@ -26,7 +26,7 @@ import { matchImportedMotor, resolveDbRow, withMountCount, type MotorMatchDeps, 
 import { listedDmsDelayNote } from './motorDelayPolicy.js';
 import { ambiguousMotorManufacturer, getCatalogue, getCatalogueOverlay, manufacturerMatches, sameMotorManufacturer } from './motorDb.js';
 import {
-  fmtStepS, type MeasuredFigures, type OrkFlightConfig, type OrkImportResult, type OrkMotorRef,
+  fmtStepS, NEWER_ORK_FORMAT_PREFIX, type MeasuredFigures, type OrkFlightConfig, type OrkImportResult, type OrkMotorRef,
   type OrkTreeImportResult,
 } from './orkFile.js';
 import { adoptsRefPadMass, padMassSetKey, syncActiveConfig } from './configSync.js';
@@ -623,7 +623,7 @@ export function planImport(
   };
   // After launchForSite: a RASAero file without a site altitude gets its pad pressure at the altitude that stays.
   const appliedLaunch = importedLaunch(ctx.launch, imported.launch);
-  if (imported.newerFormat) carryFlags(notes, readerNotes.filter(n => n.startsWith('Warning: this file uses format '))
+  if (imported.newerFormat) carryFlags(notes, readerNotes.filter(n => n.startsWith(NEWER_ORK_FORMAT_PREFIX))
     .map(text => ({ kind: 'note', tier: 'caution', text })));
   if (pick) carryFlags(notes, [{ kind: 'I12.reader-pick-skipped', tier: 'caution', text: pick.skipNote }]);
   const parsedRkt = imported.sourceFormat === 'rkt' && !!imported.configLaunch;
@@ -638,7 +638,7 @@ export function planImport(
   }
   if (ctx.headless && parsedRkt && imported.launch?.launchRodLengthM === undefined
     && (rktSummary || tierLines(readerNotes, imported.noteTiers).some(line => line.kind === 'I24.guide-length'))) {
-    const rod = rktGuideLengthText(appliedLaunch.launchRodLengthM);
+    const rod = rktGuideLengthText(appliedLaunch.launchRodLengthM, ctx.units?.length);
     const setting = appliedLaunch.launchRodLengthM === DEFAULT_CONDITIONS.launchRodLengthM
       ? `The app flies its default Rod length of ${rod}.` : `The app flies with a Rod length of ${rod}.`;
     if (rktSummary) notes.splice(notes.indexOf(rktSummary.text), 1);
@@ -922,7 +922,7 @@ export function planImport(
   // audit 2026-10-11, S7c-1: retained launch settings do not need motor attention.
   // The previous design's conditions stay, off-screen (D7 I24).
   if (keptLaunch) cautionNote(notes, 'I24.launch-retained', keptLaunch);
-  for (const line of statedGuideNotes(nextConfigs.find(config => config.id === chosenId), appliedLaunch.launchRodLengthM)) {
+  for (const line of statedGuideNotes(nextConfigs.find(config => config.id === chosenId), appliedLaunch.launchRodLengthM, ctx.units?.length)) {
     flagNote(notes, line);
   }
   // @atestani TRF #162, Eric 2026-10-06: confirmed EX matches are information,
@@ -1305,7 +1305,7 @@ export function planConfigSwitch(
   // a second note that would overwrite the first: the mass that just
   // changed by tens of pounds belongs in the box the switch already writes.
   const fileNotes = configurationImportNotes(cfg);
-  const guideNotes = statedGuideNotes(cfg, state.launch?.launchRodLengthM ?? DEFAULT_CONDITIONS.launchRodLengthM);
+  const guideNotes = statedGuideNotes(cfg, state.launch?.launchRodLengthM ?? DEFAULT_CONDITIONS.launchRodLengthM, units?.length);
   const stageDisclosure = fileNotes.some(note => note.kind === 'I12.booster-excluded')
     ? '' : inactiveStagesDisclosure(inactiveStageNames(next, cfg));
   const withSpent = (lines: ImportNote[], sev: NoticeSeverity): ConfigSwitchPlan['note'] => {

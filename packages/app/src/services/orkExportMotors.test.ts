@@ -4,7 +4,7 @@ import type { ComponentNode, MotorSpec, RocketTree } from '@online-openrocket/en
 import type { MountMotor } from '../model/design.js';
 import { addChild, defaultTree, motorMounts } from '../tree/treeModel.js';
 import { orkMotorSet, toOrkMotor, type ExLibrary } from './orkExportMotors.js';
-import { exportOrk, importOrk, type OrkMotorRef } from './orkFile.js';
+import { autoDelaySaveNote, exportOrk, importOrk, type OrkMotorRef } from './orkFile.js';
 import { fileMotorIdentity, matchImportedMotor } from './motorMatch.js';
 import { autosaveToOrk } from './autosaveBackup.js';
 import { delayMountsOf } from './autoDelaySolver.js';
@@ -683,6 +683,13 @@ describe('toOrkMotor — the Auto delay', () => {
   it('with no flight keeps the provisional delay, and says it is provisional', () => {
     expect(toOrkMotor(auto, undefined, noLibrary))
       .toMatchObject({ delay: 5, autoDelay: true, autoDelayFrom: 'provisional' });
+  });
+
+  it.each(['never', 'burnout'] as const)('explains an unlit Auto mount without asking for another launch (%s)', event => {
+    const tree = defaultTree(), mountId = motorMounts(tree)[0]!.id!;
+    const saved = toOrkMotor({ ...auto, ignition: { event, delay: 0 } }, undefined, noLibrary, false, { tree, mountId });
+    expect(saved).toMatchObject({ autoDelay: true, autoDelayFrom: 'unlit', delay: 5 });
+    expect(autoDelaySaveNote(saved, '.ork')).toContain('This mount does not ignite with the current loadout');
   });
 
   it('writes a whole-second adjustable Auto placeholder and preserves an explicit or legacy flown delay', () => {

@@ -355,7 +355,7 @@ describe('DragPanel — sweep conditions', () => {
     const rocket = stubRocket(calls);
     vi.spyOn(rocket, 'dragSweep').mockReturnValue({ ...stubSweep(), hasNozzle });
     act(() => root.render(<PrefsProvider><DragPanel rocket={rocket} open multiStage={multiStage} /></PrefsProvider>));
-    const note = 'Power-on assumes all stages are thrusting.';
+    const note = 'Power-on assumes every motor is burning.';
     expect(host.textContent?.split(note).length).toBe(multiStage && hasNozzle ? 2 : 1);
   });
 
@@ -383,9 +383,17 @@ describe('DragPanel — sweep conditions', () => {
     const single = (await exportCsv()).csv;
     render(true);
     const multi = (await exportCsv()).csv;
-    const disclosure = '# Power-on assumes all stages are thrusting.\n';
+    const disclosure = '# Power-on assumes every motor is burning.\n';
     expect(multi).toContain(disclosure);
     expect(multi.replace(disclosure, '')).toBe(single);
+  });
+
+  it('S3b-b8 qualifies the power-on curve and CSV for a single-stage cluster', async () => {
+    const rocket = stubRocket(calls);
+    vi.spyOn(rocket, 'dragSweep').mockReturnValue({ ...stubSweep(), hasNozzle: true });
+    act(() => root.render(<PrefsProvider><DragPanel rocket={rocket} open multipleMotors /></PrefsProvider>));
+    expect(host.textContent).toContain('Power-on assumes every motor is burning.');
+    expect((await exportCsv()).csv).toContain('# Power-on assumes every motor is burning.\n');
   });
 
   it('Dec21:S3b-b2 says nothing in the CSV of a multistage design without a nozzle exit', async () => {
@@ -616,7 +624,7 @@ describe('DragPanel — sweep conditions', () => {
         vi.spyOn(rocket, 'dragSweep').mockReturnValue({ ...stubSweep(), hasNozzle: true });
         return rocket;
       };
-      const caption = 'Power-on assumes all stages are thrusting.';
+      const caption = 'Power-on assumes every motor is burning.';
       renderWith(nozzledRocket(), true);
       expect(host.textContent).toContain(caption);
       renderWith(nozzledRocket(), false);

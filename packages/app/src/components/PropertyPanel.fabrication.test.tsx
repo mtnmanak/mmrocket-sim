@@ -134,7 +134,18 @@ it.each(['centeringring', 'bulkhead'] as const)('S13b-2 labels the aggregate %s 
   expect(host.querySelector('.comp-stats')?.textContent).toContain('(all 3 copies)');
 });
 
-it('S8-b1 disables rail-button auto-placement when loaded CG is unavailable', () => {
+it('S13a-11-1 explains retained drag only for a zero-radius tube-fin set with a Cd override', () => {
+  const tubeFin = { ...makeNode('tubefinset'), outerRadius: 0, overrideCD: 0.2 };
+  const hint = 'The Cd override still applies once per tube at zero diameter.';
+  mount(tubeFin);
+  expect(host.textContent).toContain(hint);
+  mount({ ...tubeFin, overrideCD: undefined });
+  expect(host.textContent).not.toContain(hint);
+  mount({ ...tubeFin, outerRadius: 0.02 });
+  expect(host.textContent).not.toContain(hint);
+});
+
+it('S8-b1 and S3a-b5 disable rail-button auto-placement when loaded CG is unavailable', () => {
   const button = { ...makeNode('railbutton'), position: { method: 'top', offset: 0 } } as ComponentNode;
   const design = { ...tree, components: [{ ...tree.components[0]!, children: [
     { ...tube, length: 0.6, children: [button] },
@@ -142,9 +153,9 @@ it('S8-b1 disables rail-button auto-placement when loaded CG is unavailable', ()
   const info = { length: 0.01, positionX: 0 } as ComponentInfo;
   const rocketInfo = { length: 0.6, cg: 0.2 } as StaticInfo;
   const onPatch = vi.fn();
-  const render = (mass: number) => act(() => root.render(
+  const render = (mass: number, unresolvedLoadout?: string) => act(() => root.render(
     <PrefsProvider><PropertyPanel tree={design} node={button} info={info}
-      rocketInfo={{ ...rocketInfo, mass }} onPatch={onPatch} /></PrefsProvider>,
+      rocketInfo={{ ...rocketInfo, mass }} unresolvedLoadout={unresolvedLoadout} onPatch={onPatch} /></PrefsProvider>,
   ));
   const autoPlace = () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Auto-place rail buttons'))!;
   render(0);
@@ -156,6 +167,12 @@ it('S8-b1 disables rail-button auto-placement when loaded CG is unavailable', ()
   expect(autoPlace().disabled).toBe(false);
   act(() => autoPlace().click());
   expect(onPatch).toHaveBeenCalledWith(expect.objectContaining({ instanceCount: 2 }));
+  onPatch.mockClear();
+  render(0.1, 'motor not loaded at Aft mount');
+  expect(autoPlace().disabled).toBe(true);
+  expect(autoPlace().title).toContain('motor not loaded at Aft mount');
+  act(() => autoPlace().click());
+  expect(onPatch).not.toHaveBeenCalled();
 });
 
 it('J10 describes each disconnected fin region as its own DXF contour', () => {
